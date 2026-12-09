@@ -46,6 +46,7 @@ class SceneBlueprint:
     props: list[dict] = field(default_factory=list)
     crosswalks: list[dict] = field(default_factory=list)
     source_dir: Path | None = None
+    floor_center_y: float = 0.0
 
 
 def _rgb_tuple(val, default=(20, 26, 42)) -> tuple[int, int, int]:
@@ -100,6 +101,7 @@ def load_scene_blueprint(path) -> SceneBlueprint:
         props=list(raw.get("props", ())),
         crosswalks=list(raw.get("crosswalks", ())),
         source_dir=p.parent,
+        floor_center_y=float(raw.get("floor_center_y", 0.0)),
     )
 
 
@@ -114,7 +116,7 @@ def discover_scenes(scenes_dir=DEFAULT_SCENES_DIR) -> dict[str, Path]:
 # Procedural Urban / Architectural Prefabs (Hollow Shells + Material Tags)
 # ---------------------------------------------------------------------------
 
-def _add_flat_city_ground(builder, extent: float, crosswalks: list[dict]):
+def _add_flat_city_ground(builder, extent: float, crosswalks: list[dict], y: float = 0.0):
     """Wet night asphalt + crisp white crosswalk stripes (100% crater/trench deformable!)."""
     step = 1.30
     n = int(extent / step)
@@ -136,17 +138,17 @@ def _add_flat_city_ground(builder, extent: float, crosswalks: list[dict]):
                         in_stripe = True
                         break
             if in_stripe:
-                builder.add((x, 0.02, z), (0.0, 1.0, 0.0), "#", "#e2e9f6", "road")
+                builder.add((x, y + 0.02, z), (0.0, 1.0, 0.0), "#", "#e2e9f6", "road")
             else:
                 # Subtle wet asphalt sheen variation
                 on_road = (abs(x) <= 13.0) or (abs(z) <= 13.0)
                 if on_road:
                     ch = "."
                     col = "#101520" if (ix * 7 + iz * 13) % 5 else "#141b29"
-                    builder.add((x, 0.0, z), (0.0, 1.0, 0.0), ch, col, "road")
+                    builder.add((x, y, z), (0.0, 1.0, 0.0), ch, col, "road")
                 else:
                     col = "#2a3140" if (ix + iz) % 2 == 0 else "#232a38"
-                    builder.add((x, 0.14, z), (0.0, 1.0, 0.0), ".", "#161c28", "path")
+                    builder.add((x, y + 0.14, z), (0.0, 1.0, 0.0), ".", "#161c28", "path")
 
 
 def _add_skyscraper(builder, colliders, prop: dict, box_collider_cls, auto_lights: list, *, solid_roof=False):
@@ -419,7 +421,7 @@ def build_scene_world(blueprint: SceneBlueprint, *, boss_preset: str | None = No
     flat_ground = lambda _x, _z: 0.0
 
     # 1) Terrain
-    _add_flat_city_ground(builder, blueprint.extent, blueprint.crosswalks)
+    _add_flat_city_ground(builder, blueprint.extent, blueprint.crosswalks, blueprint.floor_center_y)
 
     # 2) Props (procedural + external .obj/.glb)
     for prop_index, prop in enumerate(blueprint.props):

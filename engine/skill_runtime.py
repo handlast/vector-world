@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from mahoraga_adaptation import AdaptationExposure
 import scene_destruction
 import skill_composition
 
@@ -64,6 +65,7 @@ class DomainExpansionField:
     clashed_actors: set[str] = field(default_factory=set)
     visual_only: bool = False
     owner_id: str = ""
+    adaptation_exposure: AdaptationExposure = field(default_factory=AdaptationExposure, repr=False)
 
 
 @dataclass
@@ -283,7 +285,7 @@ def start_telegraph_cast(game, kind, skill_id, action, *, center=None, radius=16
     return tc
 
 
-def apply_boss_damage_and_counterplay(game, actor, skill_id, skill_group, raw_damage, *, force_pressure=0.0, ignore_armor=False, hit_parts=(), is_domain=False, combo_size=1):
+def apply_boss_damage_and_counterplay(game, actor, skill_id, skill_group, raw_damage, *, force_pressure=0.0, ignore_armor=False, hit_parts=(), is_domain=False, combo_size=1, adaptation_exposure=None):
     """Gameplay-Tag-driven boss interaction, burst-cap, DoT modifiers, and active counterplay."""
     _ensure_destruction_state(game)
     actor_tags = get_actor_tags(actor)
@@ -291,6 +293,7 @@ def apply_boss_damage_and_counterplay(game, actor, skill_id, skill_group, raw_da
     inter = actor.resolve_skill_interaction(
         skill_id, skill_group, raw_damage,
         force_pressure=force_pressure, ignore_armor=ignore_armor, hit_parts=hit_parts, is_domain=is_domain,
+        adaptation_exposure=adaptation_exposure,
     )
     # Optional custom boss combat controller hook (e.g., Grand Archmage Merlin)
     ctrl = getattr(actor, "combat_controller", None)
@@ -384,6 +387,8 @@ def cast_vector_field(game, kind, skill_id, *, center=None, radius=13.0, duratio
         if not actor.roster_visible or not actor.alive or math.hypot(actor.anchor[0] - fx.center[0], actor.anchor[1] - fx.center[2]) > fx.radius:
             continue
         inter = apply_boss_damage_and_counterplay(game, actor, skill_id, grp, spec.hp_damage * fx.power_multiplier, force_pressure=fp, ignore_armor=ign, combo_size=combo_size)
+        if inter.get("adaptation_blocked"):
+            continue
         if inter["absorbed"] <= 0.0:
             if spec.poise_damage > 0.0:
                 actor.apply_poise_damage(spec.poise_damage * fx.power_multiplier)
@@ -427,12 +432,15 @@ def tick_domain(game, dom, *, initial=False):
             inter = apply_boss_damage_and_counterplay(
                 game, actor, "cleave", "slash_spatial", adaptive_dmg,
                 force_pressure=45.0 if initial else 16.0, ignore_armor=True, hit_parts=hit_parts, is_domain=True,
+                adaptation_exposure=dom.adaptation_exposure,
             )
         else:
             inter = apply_boss_damage_and_counterplay(
                 game, actor, dom.kind, "domain_expansion", 0.0,
                 force_pressure=45.0 if initial else 10.0, ignore_armor=False, is_domain=True,
             )
+        if inter.get("adaptation_blocked"):
+            continue
         if dom.kind == "unlimited_void":
             actor.time_lock_remaining, actor.freeze_remaining, actor.vector_mode = max(actor.time_lock_remaining, 2.2), max(actor.freeze_remaining, 2.5), "domain_void"
         elif dom.kind == "malevolent_shrine":
@@ -515,12 +523,23 @@ def update_fields_and_domains(game, dt):
         game.restore_waves = kept_w
 
 
+def plan_composite_slash_lanes(composite, make_curve, pointer_distance, gesture, camera_snapshot):
+    """Share the same lane planning between native casts and locked web casts."""
+    yaws = (-0.28, 0.0, 0.28) if "wand_multicast" in composite.actions else (0.0,)
+    samples = tuple(gesture or [(0.0, 0.0)])
+    return tuple(
+        make_curve(pointer_distance, [(float(y) + yaw, float(p)) for y, p in samples], camera_snapshot)
+        for yaw in yaws
+    )
+
+
 def execute_composite(game, composite, pointer_distance, gesture, camera_snapshot):
     acts = set(composite.actions)
     bps = [skill_composition.SKILL_BLUEPRINTS[c] for c in composite.components if c in skill_composition.SKILL_BLUEPRINTS]
     if "hollow_purple" in acts and not any(b.skill_id == "hollow_purple" for b in bps):
         bps.append(skill_composition.SKILL_BLUEPRINTS["hollow_purple"])
     combo_n = len(composite.components)
+    slash_exposure = AdaptationExposure()
     p_mult, r_mult = composite.power_multiplier * game.player_power_multiplier, composite.radius_multiplier
     if "power_buff" in acts:
         game.player_power_buff_remaining, game.player_power_multiplier = max(game.player_power_buff_remaining, 6.0), max(game.player_power_multiplier, 1.6)
@@ -533,16 +552,14 @@ def execute_composite(game, composite, pointer_distance, gesture, camera_snapsho
         if bp.cast_kind == "domain":
             cast_domain_expansion(game, bp.skill_id, radius=bp.radius * r_mult, power_multiplier=p_mult)
     trig_center = None
-    yaws = (-0.28, 0.0, 0.28) if "wand_multicast" in acts else (0.0,)
     for bp in bps:
         if bp.cast_kind != "slash":
             continue
-        for yo in yaws:
-            curve = game._make_slash_curve(pointer_distance, [(float(y) + yo, float(p)) for y, p in (gesture or [(0.0, 0.0)])], camera_snapshot)
+        for curve in plan_composite_slash_lanes(composite, game._make_slash_curve, pointer_distance, gesture, camera_snapshot):
             game.slash_system.fire_curve(curve)
             hits = tuple(game.roster.hit_curve(curve))
             trig_center = trig_center or (hits[0].actor.center() if hits else (curve.points[-1] if curve.points else None))
-            game._apply_slash_hits(curve, hits, power_multiplier=p_mult, skill_key=bp.skill_id, freeze_seconds=bp.freeze_seconds, ignore_armor=bp.ignore_armor, split_gap=bp.split_gap)
+            game._apply_slash_hits(curve, hits, power_multiplier=p_mult, skill_key=bp.skill_id, freeze_seconds=bp.freeze_seconds, ignore_armor=bp.ignore_armor, split_gap=bp.split_gap, adaptation_exposure=slash_exposure)
     ch = game.crosshair_world()
     center = trig_center if ("wand_trigger" in acts and trig_center is not None) else (ch[0], ch[1] + 1.2, ch[2])
     if "wand_homing" in acts and (t := game.roster.find_best_target(game.camera)) is not None:

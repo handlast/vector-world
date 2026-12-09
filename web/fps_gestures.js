@@ -40,10 +40,42 @@ export function preferredDuelist(actors, previousId, filter = isFpsDuelist) {
     ?? null;
 }
 
+function directorGesture(actor, director) {
+  const signs = SIGN_TABLE[actor.preset];
+  const chant = director?.chant;
+  const ownsChant = chant?.caster_id === actor.id;
+  const chantSign = ownsChant ? signs.get(chant.skill) ?? signs.get(chant.cast_action) : null;
+  if (chantSign && !chant.released) {
+    return { name: chantSign, progress: fraction(chant.progress), stage: "windup" };
+  }
+  const view = director?.actor_actions?.[actor.id];
+  if (typeof view?.action !== "string") return null;
+  const release = view.action.endsWith("_release");
+  const action = view.action.replace(/_release$/, "");
+  const name = release && chantSign && (chant.cast_action == null || chant.cast_action === action)
+    ? chantSign : signs.get(action);
+  if (!name) return null;
+  const p = fraction(view.progress);
+  return { name, progress: release ? 0.78 + 0.22 * p : p, stage: release ? "release" : "windup" };
+}
+
+// Controlled actors expose player casts through the director's per-owner
+// snapshots, not ai_pending_skill; a local key press is not proof of a cast.
+export function playerFpsGesture(snapshot, actorId) {
+  const actor = snapshot?.actors?.find((candidate) => candidate.id === actorId);
+  if (!isFpsDuelist(actor) || actor.player_controlled !== true) return null;
+  return directorGesture(actor, snapshot.director);
+}
+
 export class FpsWatchGestures {
   constructor() {
     this.windups = new Map();
     this.gestures = new Map();
+    this.reset();
+  }
+  reset() {
+    this.windups.clear();
+    this.gestures.clear();
     this.scene = null;
     this.tick = 0;
   }
@@ -70,23 +102,10 @@ export class FpsWatchGestures {
         });
         continue;
       }
-      const chant = director?.chant;
-      if (chant?.caster_id === actor.id && !chant.released) {
-        const name = signs.get(chant.skill) ?? signs.get(chant.cast_action);
-        if (name) {
-          this.gestures.set(actor.id, { name, progress: fraction(chant.progress), stage: "windup" });
-          continue;
-        }
-      }
-      const view = director?.actor_actions?.[actor.id];
-      if (typeof view?.action === "string") {
-        const release = view.action.endsWith("_release");
-        const name = signs.get(view.action.replace(/_release$/, ""));
-        if (name) {
-          const p = fraction(view.progress);
-          this.gestures.set(actor.id, { name, progress: release ? 0.78 + 0.22 * p : p, stage: release ? "release" : "windup" });
-          continue;
-        }
+      const gesture = directorGesture(actor, director);
+      if (gesture) {
+        this.gestures.set(actor.id, gesture);
+        continue;
       }
       const opened = domains.find((domain) =>
         domain.owner === actor.id && Number.isFinite(domain.age) && domain.age >= 0

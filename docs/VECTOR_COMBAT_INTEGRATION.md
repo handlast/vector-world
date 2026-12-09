@@ -1,0 +1,48 @@
+# Vector World: vector combat integration
+
+This is a private Three.js experiment, not the hackathon release. The terminal
+entry point is unchanged. This branch is also not a promise of a new complete
+six-Boss mode: the web round has Gojo and Sukuna, can summon Mahoraga and Agito,
+has no Merlin web actor, and has no Yuta actor or model. The Merlin fire module
+is an original demonstration modifier, not the complete Merlin Boss.
+
+## Try it
+
+1. Use the ordinary Windows launcher or run `python engine/web_bridge.py`.
+2. Default camera: let the Bosses fight. Use **操控主角** to play the same arena.
+3. Open **向量技能装配 · 实验**. Pick an actor, a slot, one projectile carrier,
+   and optional modifiers; click **装入**. **测试施放** offers a direct comparison.
+   In first person the equipped left/right mouse or number slot takes priority.
+   Otherwise those inputs retain their original behavior.
+4. Compare **解** to **解 + 梅林·火元素附着**, then try a second projectile with
+   雷元素 and 三重散射. A miss must not produce element damage. Judge the
+   module from the server receipt, not the color.
+
+The initial supported subset is five projectile carriers and three modifiers.
+Loadout slots use a shared per-actor mana and cast cooldown, and reconfiguration
+doesn't reset that budget. An autonomous actor can use a matching configured
+plan when its normal policy selects that carrier. This does not replace the
+scripted tactical opening or cover all special move paths.
+
+## Rule boundaries
+
+- Keep **carrier** (collision and delivery permission), **trajectory** (aim
+  samples), and **payload** (delivery-independent damage fractions) separate.
+  Modifiers cannot turn a normal projectile into a domain sure-hit or a
+  spatial-boundary bypass. Resolve domain overlap then sure-hit independently.
+- Relative attributes populate the existing eight-component clash vector.
+  Split shots divide power rather than duplicate it. Same-cast rays share one
+  adaptation exposure; slash/fire or force/lightning remain distinct phenomena.
+- For the next version, add a server-owned trigger graph with typed on-contact,
+  on-damage and on-expire events, explicit stack policies, and worst-case
+  branching/work budgets. Do not expose the engine to arbitrary user code, use
+  names to confer privileges, or claim that a multiplier is a new mechanic.
+- Visual slash and contact marks consume real runtime events. Changing geometry or material
+  does not establish a hit. Cleave uses approximate body reach and vector
+  obstruction, not hand-bone collision.
+- Building holes support real passage after debris clears; the intact adjacent
+  wall still blocks. Reconnection presently opens a fresh round.
+
+Design references: [Epic Gameplay Effects](https://dev.epicgames.com/documentation/unreal-engine/gameplay-effects-for-the-gameplay-ability-system-in-unreal-engine),
+[Path of Exile 2 Support Gems](https://pathofexile2.com/en/early-access),
+[Noita](https://noitagame.com/), and [Warframe explicit status stacking](https://www.warframe.com/en/patch-notes/psn/36-0-0).

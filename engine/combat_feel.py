@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from mahoraga_adaptation import AdaptationExposure
 import scene_destruction
 import skeleton_rig
 import sound_fx
@@ -26,6 +27,7 @@ class SlashArc:
     combo_step: int
     remaining: float
     duration: float
+    skill: str = ""
 
 
 @dataclass
@@ -78,6 +80,11 @@ class CombatProjectile:
     _last_pierce_pos: tuple[float, float] | None = None
     slash_lock: tuple[tuple[float, float, float], tuple[float, float, float]] | None = None
     slash_passed: bool = False
+    hit_actor_id: str = ""
+    adaptation_exposure: AdaptationExposure = field(default_factory=AdaptationExposure, repr=False)
+    cast_plan: object | None = None
+    power_scale: float = 1.0
+    loadout_cast_id: str = ""
 
 
 PROJECTILE_VISUALS = {
@@ -113,6 +120,10 @@ class CombatFeelEngine:
         self.clash_events: list[str] = []
         self.world_slash_events = deque(maxlen=16)
         self._world_slash_seq = 0
+        self.skill_contacts = deque(maxlen=24)
+        self.loadout_impacts = deque(maxlen=24)
+        self._skill_contact_seq = 0
+        self.loadout_impact_seq = 0
 
     def observe_world_slash(self, game, kind, *, owner, **data):
         self._world_slash_seq += 1
@@ -124,6 +135,19 @@ class CombatFeelEngine:
             **data,
         })
 
+    def observe_skill_contact(self, skill, kind, *, point, direction, actor_id, target_id=None, damage=0.0):
+        if skill not in ("dismantle", "cleave"):
+            return
+        length = math.sqrt(sum(float(v) ** 2 for v in direction))
+        direction = tuple(round(float(v) / length, 4) for v in direction) if length > 1e-9 else (0.0, 0.0, 1.0)
+        self._skill_contact_seq += 1
+        self.skill_contacts.append(dict(
+            seq=self._skill_contact_seq, skill=skill, kind=kind,
+            point=tuple(round(float(v), 3) for v in point), direction=direction,
+            actor_id=actor_id, damage=round(float(damage), 4),
+            **({"target_id": target_id} if target_id is not None else {}),
+        ))
+
     def reset(self):
         self.hitstop_remaining = 0.0
         self.hitstop_kind = "impact"
@@ -134,6 +158,8 @@ class CombatFeelEngine:
         self.afterimages.clear()
         self.clash_events.clear()
         self.world_slash_events.clear()
+        self.skill_contacts.clear()
+        self.loadout_impacts.clear()
 
     # ------------------------------------------------------------------
     # 1. Hitstop, Screen Shake & 3D Floating Text
@@ -170,7 +196,7 @@ class CombatFeelEngine:
             )
         )
 
-    def spawn_slash_arc(self, origin, target, color: str = "#00f5ff", combo_step: int = 0, duration: float = 0.14):
+    def spawn_slash_arc(self, origin, target, color: str = "#00f5ff", combo_step: int = 0, duration: float = 0.14, *, skill: str = ""):
         if len(self.slash_arcs) >= 2:
             self.slash_arcs.pop(0)
         self.slash_arcs.append(
@@ -179,6 +205,7 @@ class CombatFeelEngine:
                 target=(float(target[0]), float(target[1]), float(target[2])),
                 color=str(color),
                 combo_step=int(combo_step) % 3,
+                skill=skill,
                 remaining=float(duration),
                 duration=float(duration),
             )
@@ -284,6 +311,20 @@ class CombatFeelEngine:
         self.projectiles.append(proj)
         return proj
 
+    def spawn_cast_plan(self, actor, plan, origin, aim, *, power, dest_mode, dest_radius, strength, request_id=""):
+        """Compile-time bounded lanes share a cast exposure, not a damage multiplier."""
+        points = plan.aim_points(origin, aim)
+        exposure = AdaptationExposure()
+        cast_id = request_id or f"loadout-{self._seq + 1}"
+        for point in points:
+            shot = self.spawn_projectile(actor.identifier, actor.faction, plan.carrier_id, origin, point,
+                                         power=plan.per_projectile_power(power), dest_mode=dest_mode,
+                                         dest_radius=dest_radius, strength=strength / len(points))
+            shot.cast_plan = plan
+            shot.loadout_cast_id = cast_id
+            shot.power_scale = 1.0 / len(points)
+            shot.adaptation_exposure = exposure
+
     def step_feel_timers(self, dt: float) -> bool:
         """Advance hitstop, shake, and floating text. Returns True if combat simulation is in hitstop freeze."""
         self.shake_phase += dt
@@ -372,6 +413,8 @@ class CombatFeelEngine:
                         game, proj.dest_mode, tuple(impact), pierce_r, strength=proj.strength
                     )
                     self.trigger_shake(0.55, 0.22, origin=proj.position, cam_pos=cam_pos)
+                    self.observe_skill_contact(proj.skill_name, "terrain_hit", point=impact,
+                                               direction=proj.velocity, actor_id=proj.owner_id)
                     events.append(f"pierce:{proj.skill_name}")
                     proj.pierce_budget -= 1
                     if not proj.pierce_buildings or proj.pierce_budget <= 0:
@@ -407,7 +450,7 @@ class CombatFeelEngine:
                         origin=_np.asarray(p1.position, dtype=_np.float32),
                         velocity=_np.asarray(p1.velocity, dtype=_np.float32),
                         magnitude=float(p1.power),
-                        attr=_vr.skill_attr_vector(p1.skill_name),
+                        attr=_np.asarray(p1.cast_plan.attributes, dtype=_np.float32) if p1.cast_plan else _vr.skill_attr_vector(p1.skill_name),
                         scale=1.0,
                         skill=p1.skill_name,
                         owner_id=p1.owner_id,
@@ -416,7 +459,7 @@ class CombatFeelEngine:
                         origin=_np.asarray(p2.position, dtype=_np.float32),
                         velocity=_np.asarray(p2.velocity, dtype=_np.float32),
                         magnitude=float(p2.power),
-                        attr=_vr.skill_attr_vector(p2.skill_name),
+                        attr=_np.asarray(p2.cast_plan.attributes, dtype=_np.float32) if p2.cast_plan else _vr.skill_attr_vector(p2.skill_name),
                         scale=1.0,
                         skill=p2.skill_name,
                         owner_id=p2.owner_id,
@@ -468,10 +511,20 @@ class CombatFeelEngine:
                 tx, ty, tz = boss_ai._actor_pos(target)
                 hit_r = proj.radius + 3.2 * float(getattr(target, "size", 1.0))
                 if math.hypot(proj.position[0] - tx, proj.position[2] - tz) <= hit_r:
+                    proj.hit_actor_id = target.identifier
                     if attacker is not None:
                         prof = boss_ai.resolve_profile(attacker)
                         hp_before = target.hp if proj.slash_lock else None
-                        boss_ai._resolve_skill_hit(game, attacker, target, proj.skill_name, prof)
+                        boss_ai._resolve_skill_hit(
+                            game, attacker, target, proj.skill_name, prof,
+                            adaptation_exposure=proj.adaptation_exposure,
+                            impact=(proj.position, proj.velocity),
+                            cast_plan=proj.cast_plan,
+                            power_scale=(min(proj.power_scale, max(0.0, proj.power) /
+                                             max(1e-6, boss_ai.SKILL_DAMAGE_PROFILE[proj.skill_name][0]))
+                                         if proj.cast_plan else 1.0),
+                            loadout_cast_id=proj.loadout_cast_id,
+                        )
                         if proj.slash_lock:
                             self.observe_world_slash(
                                 game, "hit", owner=proj.owner_id, shot=proj.identifier,

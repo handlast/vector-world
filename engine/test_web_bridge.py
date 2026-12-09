@@ -68,10 +68,18 @@ class WebBridgeTest(unittest.TestCase):
             self.assertEqual(cast("dismantle", actor_id=gojo.identifier)["reason"], "wrong_caster")
             for _ in range(3):
                 self.assertTrue(cast("dismantle")["ok"])
+            self.assertFalse(cast("cleave")["ok"])
+            sx, sz = sukuna.anchor
+            gojo.anchor = (sx + 5.0, sz)
             self.assertTrue(cast("cleave")["ok"])
             self.assertEqual(cast("world_cutting_slash")["reason"], "world_slash_locked")
             self.assertTrue(cast("cleave")["ok"])
             self.assertEqual(sukuna._duel_slash_progress, (gojo.identifier, 3, 2))
+            contacts = bridge.public_state()["skill_contacts"]
+            self.assertEqual([contact["skill"] for contact in contacts], ["cleave", "cleave"])
+            self.assertEqual([contact["target_id"] for contact in contacts], [gojo.identifier] * 2)
+            self.assertTrue(all(c["damage"] > 0 if c["kind"] == "actor_hit" else c["damage"] == 0 for c in contacts))
+            self.assertFalse(bridge.public_state()["slash_arcs"])
             self.assertTrue(cast("world_cutting_slash")["ok"])
         finally:
             bridge.close()
@@ -342,6 +350,65 @@ class WebBridgeTest(unittest.TestCase):
             self.assertNotEqual(gojo.anchor, pos_before)
         finally:
             bridge.close()
+
+    def test_mahoraga_snapshot_only_reports_real_family_progress(self):
+        bridge = web_bridge.ArenaBridge()
+        try:
+            actor = bridge._spawn_rule_actor("mahoraga", "sukuna")
+            self.assertIsNotNone(actor)
+
+            def adaptation():
+                actors = bridge.public_state()["actors"]
+                self.assertTrue(all("adaptation" not in other for other in actors
+                                    if other["id"] != actor.identifier))
+                return next(item["adaptation"] for item in actors if item["id"] == actor.identifier)
+
+            idle = {"last_family": None, "turn_seq": 0, "families": []}
+            self.assertEqual(adaptation(), idle)
+            actor.ai_pending_skill = "dismantle"
+            actor.ai_telegraph = 0.4
+            self.assertEqual(adaptation(), idle, "A telegraph is not a hit")
+            actor.resolve_skill_interaction("dismantle", "slash_spatial", 30.0)
+            cut = {"last_family": "slash", "turn_seq": 1,
+                   "families": [{"id": "slash", "stacks": 1, "immune": False}]}
+            self.assertEqual(adaptation(), cut)
+            self.assertEqual(adaptation(), cut, "Reading a snapshot must not rotate the wheel")
+            actor.reset()
+            self.assertEqual(adaptation(), idle)
+        finally:
+            bridge.close()
+
+
+    def test_ten_shadows_snapshot_reports_actual_summon_gates(self):
+        bridge = web_bridge.ArenaBridge()
+        try:
+            sukuna = bridge._duelist("ryomen_sukuna")
+            state = lambda: bridge.public_state()["ten_shadows"]
+            sukuna.hp = sukuna.max_hp * 0.30
+            bridge.game.battle_phase = 1
+            self.assertEqual(state()["mahoraga"]["state"], "phase_locked")
+            bridge.game.battle_phase = 2
+            m, a = state()["mahoraga"], state()["agito"]
+            self.assertEqual((m["threshold"], a["threshold"]), (0.42, 0.36))
+            self.assertTrue(m["ready"])
+            self.assertEqual(a["state"], "wait_mahoraga")
+            sukuna._mahoraga_summoned = True
+            self.assertTrue(state()["agito"]["ready"])
+            sukuna.domain_burnout = 1.0
+            self.assertEqual(state()["agito"]["state"], "burnout")
+            sukuna.domain_burnout = 0.0
+            sukuna.hp = sukuna.max_hp * 0.36
+            self.assertFalse(state()["agito"]["ready"])
+
+            gojo = bridge._duelist("gojo_satoru")
+            self.assertIn("无穷", bridge._actor_tags(gojo))
+            gojo.domain_burnout = 1.0
+            tags = bridge._actor_tags(gojo)
+            self.assertNotIn("无穷", tags)
+            self.assertTrue(any(tag.startswith("术式熔断") for tag in tags))
+        finally:
+            bridge.close()
+
 
 if __name__ == "__main__":
     unittest.main()

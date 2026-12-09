@@ -1,6 +1,8 @@
 import * as THREE from "three";
 import { bindArenaRig } from "./rig_rules.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { AdaptationWheelMotion } from "./mahoraga_adaptation.js";
+import { DuelMotionMemory, duelRigGround } from "./duel_readability.js";
 
 const BODY_SHAPES = {
   gojo_satoru: { torso: [0.98, 1.04, 0.94], shoulder: 0.43, thigh: 1.06, arm: 1.04, stance: 0.19, scale: [0.99, 1.05, 0.99] },
@@ -185,6 +187,8 @@ export class AnimeCombatRig {
     const shape = BODY_SHAPES[preset] ?? DEFAULT_SHAPE;
     this.shape = shape;
     this.scaleTarget = new THREE.Vector3();
+    this.duelMotion = new DuelMotionMemory();
+    this.duelDisplay = null;
     const isAgito = preset === "merged_beast_agito";
     const isMahoraga = preset === "mahoraga";
     const isGojo = preset === "gojo_satoru";
@@ -546,10 +550,18 @@ export class AnimeCombatRig {
           .translate(0, 0.65, 0).rotateZ(a));
       }
       wheel.add(joinedDetail(wheelParts, goldMat, "mahoraga-eight-handles-wheel", true));
-      wheel.position.set(0, 1.65, -0.41);
+      const marker = new THREE.Mesh(new THREE.SphereGeometry(0.070, 8, 6),
+        new THREE.MeshBasicMaterial({ color: 0xffe0a3, toneMapped: false }));
+      marker.name = "mahoraga-wheel-turn-mark";
+      marker.position.set(0, 0.67, 0.074);
+      wheel.add(marker);
+      wheel.position.set(0, 1.79, -0.41);
       wheel.rotation.x = 0.80;
       this.chest.add(wheel);
       this.wheel = wheel;
+      this.wheelMarker = marker;
+      this.wheelMaterial = goldMat;
+      this.wheelCue = new AdaptationWheelMotion(globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
     }
 
     // Shoulders + Arms with rounded deltoids
@@ -935,10 +947,44 @@ export class AnimeCombatRig {
     this.afterimages.push({ mesh: ghost, mat, life: 0.20, maxLife: 0.20 });
   }
 
-  update(actorState, actionInfo, dt) {
+  update(actorState, actionInfo, dt, adaptation = null, duel = false, slash = null) {
+    if (duel) {
+      if (this.duelActorId !== actorState.id) this.duelMotion.reset();
+      this.duelActorId = actorState.id;
+      actionInfo = this.duelMotion.motion(actorState, actionInfo, dt);
+      this.duelDisplay = {
+        action: actionInfo.action,
+        progress: actionInfo.progress ?? null,
+        skill: actionInfo.skill ?? actorState.skill_windup?.skill ?? actorState.duel_intent?.skill ?? null,
+        intent: actionInfo.intent || null,
+      };
+    } else if (this.duelActorId !== undefined) {
+      this.duelMotion.reset();
+      this.duelActorId = undefined;
+      this.duelDisplay = null;
+    }
+    const native = actorState.skill_windup;
+    if (actorState.pose !== "hit" && actorState.pose !== "stun" && native?.skill === "cleave" && native.remaining > 0) {
+      // Distinct shoulder/hand leading silhouette, from this caster's own
+      // reported wind-up; no outstretched attack on announced cancel.
+      const key = `${actorState.id}:${native.id}`;
+      if (key !== this.cleaveWindupKey) {
+        this.cleaveWindupKey = key;
+        this.cleaveWindupTotal = native.remaining;
+      }
+      actionInfo = {
+        action: "native_cleave_windup",
+        progress: THREE.MathUtils.clamp(1 - native.remaining / this.cleaveWindupTotal, 0, 1),
+      };
+    } else {
+      this.cleaveWindupKey = "";
+      if (actorState.pose !== "hit" && actorState.pose !== "stun" && slash?.followThrough?.skill === "cleave") {
+        actionInfo = { action: "native_cleave_touch", progress: slash.followThrough.progress };
+      }
+    }
     const targetPos = new THREE.Vector3(
       actorState.pos[0],
-      Math.max(0.0, actorState.pos[1] - 3.4),
+      duelRigGround(actorState),
       actorState.pos[2],
     );
     const followSpeed = actionInfo?.dashing ? 28.0 : 18.0;
@@ -959,11 +1005,127 @@ export class AnimeCombatRig {
 
     this.leftHandOrb.visible = false;
     this.rightHandOrb.visible = false;
+    this.rightHandOrb.scale.setScalar(1);
     this.flameBow.visible = false;
     this.smearMat.opacity = 0.0;
     this.smearArc.scale.setScalar(1.0);
 
-    if (action === "dash_in" || action === "dash") {
+    if (action === "duel_stride") {
+      // Feet advance with real root travel rather than looping at a fixed
+      // world-clock speed while the fighter is planting or watching.
+      const lead = this.preset === "gojo_satoru" ? -1 : 1;
+      const stride = Math.sin(p);
+      this.hips.position.y = 1.73 + 0.045 * Math.abs(stride);
+      this.spine.rotation.set(0.21, 0.22 * lead, 0.03 * stride);
+      this.leftShoulder.rotation.set(-0.75 + 0.14 * stride, 0.24, 0.20);
+      this.rightShoulder.rotation.set(-0.73 - 0.14 * stride, -0.22, -0.19);
+      this.leftElbow.rotation.x = -1.13;
+      this.rightElbow.rotation.x = -1.21;
+      this.leftHip.rotation.x = 0.46 * stride;
+      this.rightHip.rotation.x = -0.46 * stride;
+      this.leftKnee.rotation.x = 0.19 + Math.max(0, -stride * 0.30);
+      this.rightKnee.rotation.x = 0.19 + Math.max(0, stride * 0.30);
+    } else if (action === "duel_evade") {
+      const side = actionInfo.side ?? 1;
+      const drift = 1 - THREE.MathUtils.smoothstep(p, .34, 1);
+      this.hips.position.y = 1.73 - 0.32 * drift;
+      this.hips.rotation.z = -side * 0.16 * drift;
+      this.spine.rotation.set(0.16, -side * .30 * drift, -side * .38 * drift);
+      this.neck.rotation.z = side * .16 * drift;
+      this.leftShoulder.rotation.set(-.72, 0.38, 0.27 + .30 * drift);
+      this.rightShoulder.rotation.set(-.74, -.36, -.24 - .25 * drift);
+      this.leftElbow.rotation.x = -1.42;
+      this.rightElbow.rotation.x = -1.35;
+      this.leftHip.rotation.set(-.2, 0, .25 + drift * (side < 0 ? .34 : .08));
+      this.rightHip.rotation.set(.2, 0, -.25 - drift * (side > 0 ? .34 : .08));
+      this.leftKnee.rotation.x = .35 + .34 * drift;
+      this.rightKnee.rotation.x = .36 + .38 * drift;
+    } else if (action === "duel_read") {
+      // Weight stays back and lead hand sits loose until authority says he
+      // actually committed a guard or moved. A read isn't already an evade.
+      const watch = THREE.MathUtils.smoothstep(p, 0, 1);
+      this.hips.position.y = 1.85 - .08 * watch;
+      this.spine.rotation.set(-.04, -.37 + .1 * watch, -.095);
+      this.neck.rotation.set(.045, .32, .03);
+      this.leftShoulder.rotation.set(-.48 - .31 * watch, .31, .23);
+      this.leftElbow.rotation.x = -1.02;
+      this.rightShoulder.rotation.set(-.27, -.12, -.18);
+      this.rightElbow.rotation.x = -.54;
+      this.leftHip.rotation.set(-.16, 0, .14);
+      this.rightHip.rotation.set(.30, 0, -.13);
+      this.leftKnee.rotation.x = .20;
+      this.rightKnee.rotation.x = .41;
+    } else if (action === "duel_guard") {
+      const settle = 1 - THREE.MathUtils.smoothstep(p, .51, 1) * .35;
+      this.hips.position.y = 1.84 - .36 * settle;
+      this.spine.rotation.set(.24 * settle, -.22, -.15);
+      this.neck.rotation.x = -.12;
+      this.leftShoulder.rotation.set(-1.32, .60, .19);
+      this.rightShoulder.rotation.set(-.92, -.53, -.14);
+      this.leftElbow.rotation.x = -1.57;
+      this.rightElbow.rotation.x = -1.45;
+      this.leftHip.rotation.set(-.33, 0, .14);
+      this.rightHip.rotation.set(.28, 0, -.17);
+      this.leftKnee.rotation.x = .54;
+      this.rightKnee.rotation.x = .48;
+    } else if (action === "native_cleave_windup" || action === "native_cleave_touch") {
+      // Palm moves from hip to target-side face; the near contact mark
+      // carries the cut, not a line between fighters.
+      const touched = action === "native_cleave_touch";
+      const extend = touched ? 1 - THREE.MathUtils.smoothstep(p, .25, 1)
+        : .48 * THREE.MathUtils.smoothstep(p, .15, .88);
+      const brace = touched ? .21 + .17 * extend : .17 + .24 * p;
+      this.hips.position.y = 1.81 - brace;
+      this.spine.rotation.set(.13 + .22 * extend, -.48 + .71 * extend, -.13 * extend);
+      this.neck.rotation.y = .29 - .40 * extend;
+      this.rightShoulder.rotation.set(-.47 - 1.16 * extend, -.30 + .29 * extend, -.33 + .23 * extend);
+      this.rightElbow.rotation.x = -.31 - .72 * (1 - extend);
+      this.rightHand.rotation.x = .26 + .47 * extend;
+      this.leftShoulder.rotation.set(-.50, .31, .30);
+      this.leftElbow.rotation.x = -1.38;
+      this.leftHip.rotation.set(-.37 * extend - .14, 0, .15);
+      this.rightHip.rotation.set(.25 * extend, 0, -.17);
+      this.leftKnee.rotation.x = .31 + .20 * extend;
+      this.rightKnee.rotation.x = .23 + .19 * extend;
+    } else if (action === "duel_prepare" || action === "duel_recover_strike") {
+      const release = action === "duel_recover_strike";
+      const form = actionInfo.form;
+      const load = THREE.MathUtils.smoothstep(p, 0, .55);
+      const swing = release ? 1 - THREE.MathUtils.smoothstep(p, .14, 1) : 0;
+      const muscle = release ? swing : .25 + .75 * load;
+      const projection = form === "project" || form === "technique";
+      this.hips.position.y = 1.81 - muscle * (projection ? .18 : .37);
+      this.spine.rotation.set(.10 + swing * .26, (release ? .52 : -.76) * muscle, -.13 * muscle);
+      this.neck.rotation.y = (release ? -.36 : .42) * muscle;
+      this.leftShoulder.rotation.set(-.64 - .36 * muscle, .40 * muscle, .35);
+      this.leftElbow.rotation.x = -1.21 * muscle;
+      this.rightShoulder.rotation.set(
+        release ? -.50 - 1.26 * swing : -.56 - (projection ? .92 : .62) * muscle,
+        (release ? .40 : -.58) * muscle,
+        (form === "cleave" ? -.77 : -.28) * muscle,
+      );
+      this.rightElbow.rotation.x = release ? -.21 : -.55 - .98 * muscle;
+      if (!release && actionInfo.skill === "reversal_red" && actionInfo.intent === "punish") {
+        this.rightHandOrb.visible = true;
+        this.rightHandOrb.material.color.setHex(0xff526b).multiplyScalar(1.35);
+        this.rightHandOrb.scale.setScalar(.48 + .38 * load);
+      }
+      this.leftHip.rotation.set(-.34 * muscle, 0, .14);
+      this.rightHip.rotation.set(.25 * muscle, 0, -.11);
+      this.leftKnee.rotation.x = .18 + .38 * muscle;
+      this.rightKnee.rotation.x = .22 + .37 * muscle;
+    } else if (action === "duel_recovery") {
+      // Open stance means real recovery vulnerability, not a decorative stagger.
+      this.hips.position.y = 1.57 + .18 * p;
+      this.spine.rotation.set(.38 - .19 * p, .35, -.18 + .15 * p);
+      this.neck.rotation.set(-.2, -.26, .05);
+      this.leftShoulder.rotation.set(-.34, .17, .28);
+      this.rightShoulder.rotation.set(.30 - .25 * p, -.17, -.26);
+      this.leftElbow.rotation.x = -.63;
+      this.rightElbow.rotation.x = -.60;
+      this.leftKnee.rotation.x = .53 - .24 * p;
+      this.rightKnee.rotation.x = .57 - .29 * p;
+    } else if (action === "dash_in" || action === "dash") {
       this.hips.position.y = 1.66;
       this.spine.rotation.x = 0.68;
       this.neck.rotation.x = -0.42;
@@ -1051,6 +1213,20 @@ export class AnimeCombatRig {
       this.rightShoulder.rotation.set(-1.42, -0.45, -0.78);
       this.rightElbow.rotation.set(released ? -0.15 : -1.78, 0, 0);
       this.flameBow.visible = !released;
+    } else if (action === "cast_spatial_slash" || action === "cast_spatial_slash_release") {
+      // The same anticipation and recovery for every module on this base move.
+      const released = action.endsWith("_release");
+      const load = Math.min(1, p * 3.4);
+      const swing = released ? Math.min(1, p * 3.0) : 0;
+      const weight = released ? 1 - Math.max(0, (p - 0.48) / 0.52) : load;
+      this.hips.position.y = 1.84 - 0.22 * weight;
+      this.spine.rotation.set(0.10 + 0.22 * swing * weight, (-0.67 + 1.28 * swing) * weight, -0.19 * weight);
+      this.rightShoulder.rotation.set(-0.62 + (-1.27 + 1.03 * swing) * weight, -0.56 * weight, (-0.71 + 0.52 * swing) * weight);
+      this.rightElbow.rotation.set((-1.34 + 1.16 * swing) * weight, 0, 0);
+      this.leftShoulder.rotation.set(-0.36 - 0.62 * weight, 0.38 * weight, 0.34 * weight);
+      this.leftElbow.rotation.x = -0.78 * weight;
+      this.leftHip.rotation.x = -0.32 * weight;
+      this.rightHip.rotation.x = 0.28 * weight;
     } else if (action === "cast_world_slash" || action === "cast_world_slash_release") {
       const released = action.endsWith("_release");
       const sweep = released ? Math.min(1.0, p * 1.6) : 0.0;
@@ -1169,7 +1345,11 @@ export class AnimeCombatRig {
       this.coatTails[i].rotation.x = 0.22 + (actionInfo?.dashing ? 0.58 : 0.0) + Math.sin(now * 7.5 + i) * 0.12;
     }
     if (this.wheel) {
-      this.wheel.rotation.z += dt * 1.4;
+      this.wheelCue.sync(adaptation);
+      this.wheelCue.step(dt);
+      this.wheel.rotation.z = this.wheelCue.rotation;
+      this.wheelMaterial.emissiveIntensity = 0.18 + 0.55 * this.wheelCue.pulse;
+      this.wheelMarker.scale.setScalar(1 + 0.17 * this.wheelCue.pulse);
     }
 
     if (this.voidStunGroup) {
@@ -1194,6 +1374,16 @@ export class AnimeCombatRig {
       }
     }
 
+    if (slash?.hit?.hold > 0 && action !== "stun") {
+      const weight = slash.hit.hold;
+      const [fromX, , fromZ] = slash.hit.direction;
+      const side = Math.sign(fromX * Math.cos(actorState.yaw) - fromZ * Math.sin(actorState.yaw)) || 1;
+      // Tiny pose-only hold: no freeze of simulation/interpolation or camera.
+      this.spine.rotation.x -= .26 * weight;
+      this.spine.rotation.z -= side * .22 * weight;
+      this.neck.rotation.x -= .13 * weight;
+      this.rightShoulder.rotation.x += .19 * weight;
+    }
     this.rigBinding.constrainPose();
 
     for (let i = this.afterimages.length - 1; i >= 0; i -= 1) {

@@ -1776,11 +1776,13 @@ class PlanarSlashSystem:
         self.next_identifier += 1
         return True
 
-    def emit_curve(self, curve, half_width=1.15):
-        """Cut each environment group at most once along a curved slash."""
+    def crossed_environment_indexes(self, curve, half_width):
+        """Find live authored vector centers inside the curve's 3D capsules."""
         if self.rasterizer is None:
-            return 0
+            return np.empty(0, dtype=np.intp)
         candidate_ids = set()
+        span = max(1, int(math.ceil(float(half_width) / self.environment_cell_size + 0.5)))
+        neighbors = range(-span, span + 1)
         for start, end, length in curve.sample_segments():
             steps = max(1, int(math.ceil(length / self.environment_cell_size)))
             for step in range(steps + 1):
@@ -1790,9 +1792,9 @@ class PlanarSlashSystem:
                     for index in range(3)
                 )
                 cx, cy, cz = self._environment_cell(point)
-                for dx in (-1, 0, 1):
-                    for dy in (-1, 0, 1):
-                        for dz in (-1, 0, 1):
+                for dx in neighbors:
+                    for dy in neighbors:
+                        for dz in neighbors:
                             candidate_ids.update(
                                 self.environment_cells.get(
                                     (cx + dx, cy + dy, cz + dz),
@@ -1800,7 +1802,7 @@ class PlanarSlashSystem:
                                 )
                             )
         if not candidate_ids:
-            return 0
+            return np.empty(0, dtype=np.intp)
         base_indexes = np.asarray(sorted(candidate_ids), dtype=np.intp)
         active = self.rasterizer.active[base_indexes]
         points = (
@@ -1821,7 +1823,11 @@ class PlanarSlashSystem:
                 )
                 <= radius_squared
             )
-        hits = set(base_indexes[hit_mask & active & near_mask].tolist())
+        return base_indexes[hit_mask & active & near_mask]
+
+    def emit_curve(self, curve, half_width=1.15):
+        """Cut each environment group at most once along a curved slash."""
+        hits = set(self.crossed_environment_indexes(curve, half_width).tolist())
         groups = {}
         for index in hits:
             part = self.entity.glyphs[index].part
@@ -3021,7 +3027,8 @@ class PendingTimeSlash:
 class MonsterRoster:
     """Keep versioned roster documents and the live shared glyph scene in sync."""
 
-    def __init__(self, actors, rasterizer, entity=None, runtime_dir=None):
+    def __init__(self, actors, rasterizer, entity=None, runtime_dir=None, *, controller_actor=None):
+        self.controller_actor = controller_actor
         self.runtime_dir = Path(runtime_dir or world_runtime.default_runtime_dir())
         self.roster_path = self.runtime_dir / "world-roster.json"
         self.rasterizer = rasterizer
@@ -3261,6 +3268,13 @@ class MonsterRoster:
                     self._hide(actor)
                     visibility_changed = True
                 continue
+            # The scene's native BossController ticks its own actor. Dynamic
+            # fighters must tick here even when they share a preset with it.
+            if actor is not self.controller_actor and actor.stagger_remaining > 0.0:
+                actor.stagger_remaining = max(0.0, actor.stagger_remaining - dt)
+                if actor.stagger_remaining <= 1e-9:
+                    actor.stagger_remaining = 0.0
+                    actor.poise = actor.max_poise
             if actor.vector_control_remaining > 0.0 and actor.preset != "colossus":
                 actor.vector_control_remaining = max(
                     0.0,
@@ -3761,6 +3775,7 @@ class WorldGame:
             self.rasterizer,
             entity=self.world.entity,
             runtime_dir=self.runtime_dir,
+            controller_actor=self.boss_controller.actor,
         )
         self.poses = {
             entity.identifier: {
@@ -4064,16 +4079,29 @@ class WorldGame:
         )
         return curve
 
-    def _apply_slash_hits(self, curve, targets, *, power_multiplier=1.0, skill_key="spatial_slash", freeze_seconds=0.35, ignore_armor=False, split_gap=1.15):
-        _eye, cam_fwd, _r, _u = self.camera.basis()
+    def _apply_slash_hits(self, curve, targets, *, power_multiplier=1.0, skill_key="spatial_slash", freeze_seconds=0.35, ignore_armor=False, split_gap=1.15, caster=None, adaptation_exposure=None):
+        if caster is not None:
+            # Actor-owned casts have neither the native camera's direction nor
+            # the native player's buffs. The immutable curve owns this input.
+            cam_fwd = _normalize(tuple(b - a for a, b in zip(curve.points[0], curve.points[-1])))
+            native_power = 1.0
+        else:
+            _eye, cam_fwd, _r, _u = self.camera.basis()
+            native_power = self.player_power_multiplier
         spec = skill_composition.COMPONENTS.get(skill_key, skill_effects.SPATIAL_SLASH)
-        grp, eff_p = skill_composition.skill_group(skill_key), float(power_multiplier) * self.player_power_multiplier
+        grp, eff_p = skill_composition.skill_group(skill_key), float(power_multiplier) * native_power
         for hit in targets:
             actor = hit.actor
             self.cast_sequence += 1
             cast_id = f"slash-{self.cast_sequence}"
             base_hp = (6.0 if actor.preset == "thrall" else (spec.hp_damage or skill_effects.SPATIAL_SLASH.hp_damage)) * eff_p
-            hp_damage = actor.resolve_skill_interaction(skill_key, grp, base_hp, ignore_armor=ignore_armor, hit_parts=hit.parts)["effective_damage"]
+            inter = actor.resolve_skill_interaction(
+                skill_key, grp, base_hp, ignore_armor=ignore_armor, hit_parts=hit.parts,
+                adaptation_exposure=adaptation_exposure,
+            )
+            if inter.get("adaptation_blocked"):
+                continue  # A fully adapted slash must not still poise-break or sever glyphs.
+            hp_damage = inter["effective_damage"]
             if freeze_seconds > 0.0 and hp_damage > 0.0:
                 actor.freeze_remaining = max(actor.freeze_remaining, float(freeze_seconds))
             if self.rasterizer is not None and len(curve.points) >= 2 and actor.glyph_indexes and hp_damage > 0.0:
@@ -4123,7 +4151,7 @@ class WorldGame:
                 )
             if not len(hit_positions):
                 hit_positions = np.asarray(
-                    (self.camera.position,),
+                    (curve.points[0] if caster is not None else self.camera.position,),
                     dtype=np.float32,
                 )
             impact_point = tuple(
@@ -4598,7 +4626,7 @@ class WorldGame:
         self._set_message(f"TIME SCALE: {self.time_scale:.2f}x (Press T to toggle)")
         return self.time_scale
 
-    def spawn_duel_preset(self, preset: str):
+    def spawn_duel_preset(self, preset: str, *, anchors=None):
         if str(preset or "").lower() != "shinjuku":
             return
         for _aid, _act in list(self.roster.actors.items()):
@@ -4612,11 +4640,12 @@ class WorldGame:
             self.world.boss.hp = 0.0
         self.roster._sync_visibility()
         ax, az = self.world.shrine
+        gojo_anchor, sukuna_anchor = anchors or ((ax - 7.0, az), (ax + 7.0, az))
         sp_g = world_runtime.basic_spawn(
-            shinjuku_duel.GOJO_PRESET, anchor=(ax - 7.0, az), hp=1800.0, faction="team_a"
+            shinjuku_duel.GOJO_PRESET, anchor=gojo_anchor, hp=1800.0, faction="team_a"
         )
         sp_s = world_runtime.basic_spawn(
-            shinjuku_duel.SUKUNA_PRESET, anchor=(ax + 7.0, az), hp=1850.0, faction="team_b"
+            shinjuku_duel.SUKUNA_PRESET, anchor=sukuna_anchor, hp=1850.0, faction="team_b"
         )
         for sp in (sp_g, sp_s):
             actor = self.roster._create_dynamic_actor(sp)

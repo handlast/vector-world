@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import skill_composition
+from universal_combat_rules import compile_attack_spec
 import world_boss
 import world_runtime
 
@@ -24,8 +25,12 @@ def load_skill_blueprints_dir(directory) -> list[str]:
     loaded = []
     for file_path in sorted(path.glob("*.json")):
         data = json.loads(file_path.read_text(encoding="utf-8"))
+        skill_id = str(data["skill_id"])
+        cast_kind = str(data.get("cast_kind", "field"))
+        combat_rule = (compile_attack_spec(skill_id, data["combat_rule"], cast_kind=cast_kind)
+                       if "combat_rule" in data else None)
         bp = skill_composition.SkillBlueprint(
-            skill_id=str(data["skill_id"]),
+            skill_id=skill_id,
             group=str(data["group"]),
             label=str(data["label"]),
             action=str(data["action"]),
@@ -39,7 +44,7 @@ def load_skill_blueprints_dir(directory) -> list[str]:
             poise_damage=float(data.get("poise_damage", 0.0)),
             control_seconds=float(data.get("control_seconds", 0.0)),
             mass_limit=None if data.get("mass_limit") is None else float(data["mass_limit"]),
-            cast_kind=str(data.get("cast_kind", "field")),
+            cast_kind=cast_kind,
             radius=float(data.get("radius", 13.0)),
             duration=float(data.get("duration", 1.4)),
             ignore_armor=bool(data.get("ignore_armor", False)),
@@ -47,6 +52,7 @@ def load_skill_blueprints_dir(directory) -> list[str]:
             split_gap=float(data.get("split_gap", 1.15)),
             mana_cost=float(data.get("mana_cost", 18.0)),
             cooldown=float(data.get("cooldown", 1.0)),
+            combat_rule=combat_rule,
         )
         skill_composition.register_skill(bp)
         loaded.append(bp.skill_id)

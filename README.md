@@ -32,11 +32,25 @@ python3.12 -m venv .venv
 ## 操作
 
 - **O**：AI 第一视角，实时随施术显示结印，不接管角色；**G** 切换观战对象。
-- **P**：玩家第一视角；**WASD** 移动，**Space / Shift** 瞬步，**1–6** 施术，**G** 换人。
+- 点击 **操控主角** 或按 **P** 进入玩家第一视角；想直接进入可打开
+  `http://127.0.0.1:8765/?play=1`。不带参数仍先进入观战。
+- 玩家第一视角中，**WASD** 移动，**Space / Shift** 瞬步，**1–6** 施术，**G** 换人。
+  双手模型会随实际施法结印；切到观战或配招对照不会接管玩家。
 - **C**：切换镜头；**F**：固定镜头；**T**：子弹时间；场景选择器切换涩谷/新宿。
 - 可拖入自己有权使用的 **VRM / GLB** 模型；也可在底部输入规则，如「召唤魔虚罗」。
 - 输入「召唤黑洞吞噬大楼」会攻击实际摩天楼；正式向量模式不叠不可破坏的楼壳。
   **V** 只是在向量战场和简模对照间切换，简模不显示真实破口。
+
+## 配招对照
+
+点击「技能对照」，依次选择基础斩或三重散射，再点施放。每轮都从相同的
+站位和完整的测试柱开始；只换 `multicast_split` 模块。固定镜头下的预警线
+是实际斩击轨迹的地面投影，命中、扣血和断柱都由服务器判定。此对照台
+使用固定朝向，不是完整的自由配招或 PvE 模式。退出会在原场景开新一局，
+不会恢复进对照前的对局进度。
+
+运行 `python tools/verify_standalone_browser.py --skill-ab` 可额外走通两轮网页对照。
+运行 `python tools/verify_standalone_browser.py --player-fps-only` 可单独复验第一人称结印。
 
 ## 文件与验证
 
@@ -45,7 +59,8 @@ python3.12 -m venv .venv
 - `python -m unittest discover -s engine -p "test_*.py"`：引擎与网页命令回归。
 - `node --test web/tests/*.test.mjs`：需要 Node.js 的前端逻辑回归。
 - `python -m pip install -r requirements-dev.txt` 后，`python -m playwright install chromium`；
-  `python tools/verify_standalone_browser.py` 验证实际浏览器里加载资源、切换场景和召唤。
+  `python tools/verify_standalone_browser.py` 用真实浏览器和 WebSocket 验证本地资源、
+  整栋楼体破坏、切图、观战不接管、单次瞬步、结印字幕、召唤与重置。
 - 已有 GPU 压测工具与普通验收不同，不把云端软件渲染测量当作 Windows 实机帧率。
 
 保留代码与第三方许可；角色与美术出处说明见 [ASSET_NOTICES.md](ASSET_NOTICES.md)。

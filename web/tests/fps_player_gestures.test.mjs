@@ -1,0 +1,30 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { playerFpsGesture } from '../fps_gestures.js';
+
+const controlled = { id: 'hero', preset: 'gojo_satoru', player_controlled: true };
+const opponent = { id: 'rival', preset: 'ryomen_sukuna', player_controlled: false };
+const snapshot = (director, actors = [controlled, opponent]) => ({ actors, director });
+
+test('a player hand seal follows only their own confirmed cast', () => {
+  assert.equal(playerFpsGesture(snapshot({}), controlled.id), null);
+  assert.equal(playerFpsGesture(snapshot({
+    chant: { caster_id: opponent.id, skill: 'malevolent_shrine', progress: 0.4 },
+  }), controlled.id), null);
+  const chant = { caster_id: controlled.id, skill: 'reversal_red', progress: 0.5 };
+  assert.equal(playerFpsGesture(snapshot({ chant }, [{ ...controlled, player_controlled: false }]), controlled.id), null);
+  assert.deepEqual(playerFpsGesture(snapshot({ chant }), controlled.id),
+    { name: 'sign_red', stage: 'windup', progress: 0.5 });
+});
+
+test('the confirmed two-hand merge follows windup and release progress, then clears', () => {
+  const chant = { caster_id: controlled.id, skill: 'unlimited_purple', cast_action: 'cast_purple', progress: 0.63 };
+  assert.deepEqual(playerFpsGesture(snapshot({ chant }), controlled.id),
+    { name: 'sign_unlimited_purple', stage: 'windup', progress: 0.63 });
+  const actor_actions = { [controlled.id]: { action: 'cast_purple_release', progress: 0.5 } };
+  const release = playerFpsGesture(snapshot({ chant: { ...chant, released: true }, actor_actions }), controlled.id);
+  assert.equal(release.name, 'sign_unlimited_purple');
+  assert.equal(release.stage, 'release');
+  assert.ok(Math.abs(release.progress - 0.89) < 1e-9);
+  assert.equal(playerFpsGesture(snapshot({ chant: { ...chant, released: true } }), controlled.id), null);
+});

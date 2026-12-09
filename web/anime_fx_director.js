@@ -1,5 +1,6 @@
 import { createEnergyFlowMaterial, createSlashRibbonMaterial } from "/anime_shaders.js";
 import * as THREE from "three";
+import { autonomousDuel } from "./duel_readability.js";
 import { ImpactFx } from "/impact_fx.js";
 
 const BEAM_KINDS = new Set(["purple_beam", "fuga_flame", "red_blast", "blue_vortex", "world_slash"]);
@@ -250,13 +251,18 @@ export class AnimeFxDirector {
     const chant = directorState.chant;
     this.activeChant = this.authoritativeSlash && chant?.skill === "world_cutting_slash"
       ? null : chant ?? null;
-    this._syncChantVisuals(this.activeChant);
+    const duelCast = autonomousDuel(payload)?.find((actor) => actor.id === chant?.caster_id)?.duel_intent;
+    // For the actual opening punish, stage the charge on the rig's hand.
+    // Keep the current caption/audio and every other signature effect intact.
+    this._syncChantVisuals(this.activeChant, {
+      localCharge: chant?.skill === "reversal_red" && duelCast?.kind === "punish" && duelCast.skill === chant.skill,
+    });
     this._syncDashTrails(directorState.dash_trails || []);
     this._syncSignatureBeams((directorState.signature_beams || []).filter((beam) => BEAM_KINDS.has(beam.kind) && !(this.authoritativeSlash && beam.kind === "world_slash")));
     this._syncLimitlessOrbs(directorState.limitless_orbs || []);
   }
 
-  _syncChantVisuals(chant) {
+  _syncChantVisuals(chant, { localCharge = false } = {}) {
     if (!chant) {
       this.chantGroup.visible = false;
       this.chantOverlay.classList.remove("active", "released");
@@ -270,7 +276,7 @@ export class AnimeFxDirector {
     this.chantOverlay.style.setProperty("--chant-accent", chant.accent);
 
     // Position 3D chanting aura & converging orbs around caster
-    this.chantGroup.visible = !chant.released;
+    this.chantGroup.visible = !chant.released && !localCharge;
     this.chantGroup.position.set(chant.origin[0], chant.origin[1], chant.origin[2]);
     const mainColor = new THREE.Color(chant.color);
     const accentColor = new THREE.Color(chant.accent);

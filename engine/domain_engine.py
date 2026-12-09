@@ -16,6 +16,7 @@ import math
 from collections import deque
 from dataclasses import dataclass, field, replace
 
+import mahoraga_adaptation as adaptation
 import scene_destruction
 import sound_fx
 
@@ -45,6 +46,7 @@ class DomainSpec:
     inner_resistance: float = 1.0
     shell_pressure_dps: float = 0.0
     form: str = "standard"
+    sure_hit_phenomenon: str = ""
 
 
 @dataclass
@@ -65,6 +67,7 @@ class ActiveDomainInstance:
     opened_at: float = 0.0
     applied_until: float = 0.0
     last_contact_at: dict[str, float] = field(default_factory=dict)
+    adaptation_exposure: adaptation.AdaptationExposure = field(default_factory=adaptation.AdaptationExposure)
 
 
 @dataclass
@@ -104,6 +107,7 @@ BUILTIN_DOMAINS: dict[str, DomainSpec] = {
         sure_hit_effect="info_overload",
         sure_hit_dps=48.0,
         tint_rgb=(14, 24, 62),
+        sure_hit_phenomenon="domain_void",
     ),
     "malevolent_shrine": DomainSpec(
         domain_id="malevolent_shrine",
@@ -118,6 +122,7 @@ BUILTIN_DOMAINS: dict[str, DomainSpec] = {
         sure_hit_effect="endless_slash",
         sure_hit_dps=50.0,
         tint_rgb=(58, 10, 16),
+        sure_hit_phenomenon="adaptive_cut",
     ),
     "unlimited_blade_works": DomainSpec(
         domain_id="unlimited_blade_works",
@@ -432,9 +437,8 @@ class DomainManager:
             already_hit = math.isclose(rival.last_contact_at.get(inst.owner_id, -math.inf),
                                        rival.applied_until, abs_tol=_EPSILON, rel_tol=0.0)
             if exposure > _EPSILON and rival.spec.sure_hit_dps > 0.0:
-                self._apply_sure_hit(game, rival, owner, exposure, at)
+                already_hit |= self._apply_sure_hit(game, rival, owner, exposure, at)
                 self._opening_credits[(rival.owner_id, inst.owner_id)] = at
-                already_hit = True
             if already_hit:
                 self._record("opening_hit", at, rival.owner_id, target=inst.owner_id,
                              point=inst.center, reason="unopposed_activation")
@@ -483,7 +487,14 @@ class DomainManager:
         return amount
 
     def _apply_sure_hit(self, game, dom, target, dt, at):
+        """Apply a contact already authorized by this manager's spatial checks."""
         damage = dom.spec.sure_hit_dps * dt
+        family = dom.spec.sure_hit_phenomenon
+        resistance = (adaptation.hit_multiplier(target, family)
+                      if family and hasattr(target, "adaptation_immune") else 1.0)
+        if resistance <= 0.0 or not target.alive:
+            return False
+        damage *= resistance
         before = target.hp
         if dom.spec.sure_hit_effect == "info_overload":
             target.vector_mode = "domain_void"
@@ -498,9 +509,12 @@ class DomainManager:
         else:
             target.hp = max(0.0, target.hp - damage)
         applied = max(0.0, before - target.hp)
+        if family and target.alive and applied > _EPSILON and hasattr(target, "register_adaptation"):
+            target.register_adaptation(family, exposure=dom.adaptation_exposure)
         if applied > _EPSILON or dom.spec.sure_hit_effect == "info_overload":
             dom.last_contact_at[target.identifier] = at
         self.notify_owner_damaged(game, target.identifier, applied)
+        return applied > _EPSILON or dom.spec.sure_hit_effect == "info_overload"
 
     def _resolve_losses(self, game, at, losses, pairs):
         if not losses:

@@ -20,6 +20,7 @@ import numpy as np
 
 import combat_feel
 import domain_engine
+import mahoraga_adaptation as adaptation
 import tactical_combat
 import sound_fx
 import scene_destruction
@@ -174,6 +175,25 @@ def _actor_pos(actor) -> tuple[float, float, float]:
     ax, az = actor.anchor
     by = float(getattr(actor, "base_y", 0.0)) + float(getattr(actor, "center_height", 2.0))
     return (float(ax), by, float(az))
+
+
+def cleave_can_reach(game, attacker, target) -> bool:
+    """Contact-range approximation shared by the AI and web cast paths."""
+    start, end = _actor_pos(attacker), _actor_pos(target)
+    reach = (3.2 * (float(getattr(attacker, "size", 1.0)) +
+                    float(getattr(target, "size", 1.0))) + 2.0)
+    distance = math.dist(start, end)
+    if distance > reach:
+        return False
+    collision = getattr(game, "collision", None)
+    vectors = getattr(collision, "vector_buildings", None)
+    if vectors is not None:
+        steps = max(2, math.ceil(distance / 0.75))
+        for i in range(1, steps):
+            point = tuple(a + (b - a) * i / steps for a, b in zip(start, end))
+            if vectors.blocked(point[0], point[1] - 0.2, point[2], radius=0.3, height=0.4):
+                return False
+    return True
 
 
 def _nearest_intact_structure(game, x: float, z: float, max_dist: float = 28.0):
@@ -344,7 +364,8 @@ def _pick_skill(actor, target, profile: AIProfile, *, game=None) -> str:
     for sk in profile.skills:
         dmg, dtype, *_ = SKILL_DAMAGE_PROFILE.get(sk, (40.0, "impact", "blast", 5.0, 1.0))
         # Avoid spamming damage types the opponent has already adapted to!
-        penalty = 0.08 if dtype in immune else 1.0
+        family = adaptation.phenomenon_for(sk, dtype) if getattr(target, "preset", "") == "mahoraga" else dtype
+        penalty = 0.08 if family in immune else 1.0
         # Prefer domain/ultimate when below 70% HP
         hp_ratio = actor.hp / max(1.0, actor.max_hp)
         ult_bonus = 1.65 if (sk in ("malevolent_shrine", "hollow_purple", "fuga_flame", "starfall_meteor") and hp_ratio < 0.72) else 1.0
@@ -356,11 +377,13 @@ def _pick_skill(actor, target, profile: AIProfile, *, game=None) -> str:
     return top_pool[cast_n % len(top_pool)]
 
 
-def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIProfile) -> float:
+def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIProfile, *, adaptation_exposure=None, impact=None, cast_plan=None, power_scale=1.0, loadout_cast_id="") -> float:
     """Apply damage, adaptation wheel progression, knockback impulse, and VFX/destruction."""
     base_dmg, dtype, dest_mode, dest_r, dest_str = SKILL_DAMAGE_PROFILE.get(
         skill_name, (40.0, "impact", "blast", 5.5, 1.1)
     )
+    base_dmg *= power_scale
+    payload_multipliers = {}
     # Apply 100-Rule Vector Engine 8x8 Attribute Matrix (R04/R05) + signature skill telemetry
     _vre = getattr(game, "vector_rule_engine", None)
     if _vre is not None and hasattr(_vre, "resolve_hit_multiplier"):
@@ -384,6 +407,11 @@ def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIP
             defender_name=getattr(target, "preset", "")[:8],
             elapsed=float(getattr(game, "elapsed", 0.0)),
         )
+        if cast_plan:
+            for component in cast_plan.payloads:
+                payload_multipliers[component.phenomenon] = _vre.resolve_hit_multiplier(
+                    component.attribute, _d_attr, elapsed=float(getattr(game, "elapsed", 0.0)),
+                ) / max(1e-6, _mult)
         base_dmg = base_dmg * _mult
         if "purple" in skill_name:
             _vre.record_rule("R72", "虚式茈·双矢量湮灭掘进", outcome="fusion", dom=2.5, elapsed=float(getattr(game, "elapsed", 0.0)))
@@ -401,39 +429,23 @@ def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIP
             if msg_part:
                 hook_msg = msg_part
     # Universal 5-Interface Cross-System Rule Evaluation (Priority, Defense Boundary, Cost-Exchange, Window, Mimicry)
-    u_verdict = universal_combat_rules.evaluate_universal_combat_hit(game, attacker, target, skill_name)
+    u_verdict = universal_combat_rules.evaluate_universal_combat_hit(
+        game, attacker, target, skill_name, adaptation_exposure=adaptation_exposure,
+    )
     base_dmg *= float(u_verdict.damage_mult)
     if u_verdict.cost_exchange_hp > 0.0 and getattr(attacker, "alive", True):
         attacker.hp = max(1.0, float(attacker.hp) - float(u_verdict.cost_exchange_hp))
     if u_verdict.note and not hook_msg:
         hook_msg = u_verdict.note
-    # Canonical Mahoraga Wheel: progressive resistance (0% -> 35% -> 65% -> 85% -> 100% immune),
-    # AND every wheel spin triggers instant regeneration of missing HP unless obliterated by a huge unadapted burst!
-    wheel_healed = 0.0
-    if target.preset == "mahoraga":
-        if dtype in target.adaptation_immune:
-            applied = 0.0
-            # Even adapted hits keep the wheel humming & top off minor scratches
-            wheel_healed = min(target.max_hp - target.hp, target.max_hp * 0.12)
-            target.hp += wheel_healed
-        else:
-            prior_stacks = target.adaptation_stacks.get(dtype, 0)
-            resist_curve = (1.0, 0.65, 0.35, 0.15)
-            applied = base_dmg * resist_curve[min(3, prior_stacks)]
-            # Only unadapted obliteration finishers (unlimited_purple / fuga_flame / world_cutting_slash) bypass emergency wheel regen
-            is_obliteration = skill_name in ("unlimited_purple", "fuga_flame", "world_cutting_slash") and prior_stacks == 0
-            if not is_obliteration:
-                stacks = prior_stacks + 1
-                target.adaptation_stacks[dtype] = stacks
-                target.adaptation_wheel_angle = getattr(target, "adaptation_wheel_angle", 0.0) + math.pi * 0.25
-                if stacks >= 4:
-                    target.adaptation_immune.add(dtype)
-                    # Pass offensive adaptation blueprint to allied Sukuna!
-                    for ally in game.roster.actors.values():
-                        if getattr(ally, "preset", "") == "ryomen_sukuna" and not are_factions_hostile(target.faction, ally.faction):
-                            ally._world_slash_unlocked = True
-    else:
-        applied = base_dmg
+    family = adaptation.phenomenon_for(skill_name, dtype) if target.preset == "mahoraga" else ""
+    resistance = adaptation.hit_multiplier(target, family) if family else 1.0
+    portions = [(family, (cast_plan.carrier_share if cast_plan else 1.0) * resistance)]
+    for component in cast_plan.payloads if cast_plan else ():
+        payload_resistance = adaptation.hit_multiplier(target, component.phenomenon) if family else 1.0
+        portions.append((component.phenomenon, component.share * payload_resistance *
+                         payload_multipliers.get(component.phenomenon, 1.0)))
+    effective_share = sum(weight for _, weight in portions)
+    applied = base_dmg * effective_share
 
     # Universal Tactical Combat Arbitration:
     # 1) Overwhelming Power-Scale Check -> bypass counterplay & instant-kill!
@@ -492,15 +504,36 @@ def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIP
         target.hp = 0.0
         target.dead = True
 
-    # Canonical Mahoraga Wheel-Turn Regeneration: if not vaporized, spinning the wheel regenerates 45% missing HP!
-    if target.preset == "mahoraga" and target.alive and actual > 0.0:
-        is_oblit = skill_name in ("unlimited_purple", "fuga_flame", "world_cutting_slash") and target.adaptation_stacks.get(dtype, 0) <= 1
-        if not is_oblit:
-            regen = min(target.max_hp - target.hp, (target.max_hp - target.hp) * 0.48 + 75.0)
-            target.hp = min(target.max_hp, target.hp + regen)
+    # An unfamiliar finisher lands at full strength. No per-hit or
+    # immunity healing can undo it; only a survived hit can teach the wheel.
+    if family and target.alive and actual > 0.0:
+        previous_turn = target.adaptation_turn_count
+        newly_immune = False
+        for i, (phenomenon, weight) in enumerate(portions):
+            if weight <= 0.0:
+                continue
+            _, _, immune_now = target.register_adaptation(
+                skill_name if i == 0 else phenomenon, kind=dtype if i == 0 else phenomenon,
+                exposure=adaptation_exposure,
+            )
+            newly_immune = newly_immune or (i == 0 and immune_now)
+        if target.adaptation_turn_count > previous_turn:
             sound_fx.play("wheel_klang")
-            if not hook_msg:
-                hook_msg = f"KLANG! 魔虚罗转动法轮适应 [{dtype}] 并瞬间再生 +{regen:.0f} HP！"
+        if newly_immune and family in target.adaptation_immune:
+            for ally in game.roster.actors.values():
+                if getattr(ally, "preset", "") == "ryomen_sukuna" and not are_factions_hostile(target.faction, ally.faction):
+                    ally._world_slash_unlocked = True
+
+    if cast_plan and hasattr(getattr(game, "combat_feel", None), "loadout_impacts"):
+        game.combat_feel.loadout_impact_seq += 1
+        game.combat_feel.loadout_impacts.append({
+            "seq": game.combat_feel.loadout_impact_seq, "cast_id": loadout_cast_id,
+            "carrier": skill_name, "caster": attacker.identifier, "target": target.identifier,
+            "damage": round(actual, 3),
+            "payloads": [{"attribute": entry.attribute, "phenomenon": entry.phenomenon,
+                          "damage": round(actual * weight / effective_share, 3) if effective_share > 0 else 0.0}
+                         for entry, (_, weight) in zip(cast_plan.payloads, portions[1:])],
+        })
 
     register_aggro(target, attacker.identifier, actual + 25.0)
     attacker._strike_timer = 0.28
@@ -522,7 +555,7 @@ def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIP
     dist = max(0.25, math.hypot(dx, dz))
     ux_kb, uz_kb = dx / dist, dz / dist
     blue_pull = skill_name == "lapse_blue" and getattr(attacker, "preset", "") == "gojo_satoru"
-    is_mega_launch = not blue_pull and (applied >= 52.0 or skill_name in ("black_flash", "reversal_red", "hollow_purple", "unlimited_purple", "fuga_flame", "world_cutting_slash"))
+    is_mega_launch = resistance > 0.0 and not blue_pull and (applied >= 52.0 or skill_name in ("black_flash", "reversal_red", "hollow_purple", "unlimited_purple", "fuga_flame", "world_cutting_slash"))
     if is_mega_launch:
         coll = getattr(game, "collision", None)
         boxes = getattr(coll, "boxes", None) or getattr(coll, "colliders", None) or []
@@ -555,7 +588,7 @@ def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIP
         kb = profile.knockback_power * 1.15
     if blue_pull:
         kb = -min(kb, 3.8 * dist)
-    if not blue_pull or actual > 0.0:
+    if resistance > 0.0 and (not blue_pull or actual > 0.0):
         target.knockback_vel = [ux_kb * kb, uz_kb * kb]
 
     # Trigger real universal environment destruction at impact point!
@@ -620,6 +653,14 @@ def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIP
         )
     feel = getattr(game, "combat_feel", None)
     if feel is not None:
+        if skill_name in ("dismantle", "cleave") and hasattr(feel, "observe_skill_contact"):
+            origin, center = _actor_pos(attacker), _actor_pos(target)
+            point, direction = impact if impact is not None else (
+                center, tuple(b - a for a, b in zip(origin, center)),
+            )
+            kind = "actor_hit" if actual > 0.0 else ("immune" if resistance <= 0.0 else "blocked")
+            feel.observe_skill_contact(skill_name, kind, point=point, direction=direction,
+                                       actor_id=attacker.identifier, target_id=target.identifier, damage=actual)
         cam_pos = getattr(getattr(game, "camera", None), "position", None)
         tpos = (tx, ty + 2.8, tz)
         # Spawn crisp 3D anime melee slash arc & impact cross spark so every hit reads clearly!
@@ -629,7 +670,7 @@ def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIP
                 arc_col = "#ffffff"
             elif "fuga" in skill_name:
                 arc_col = "#ffae42"
-            game.combat_feel.spawn_slash_arc(_actor_pos(attacker), _actor_pos(target), color=arc_col, combo_step=int(getattr(attacker, "_combo_step", 0)))
+            game.combat_feel.spawn_slash_arc(_actor_pos(attacker), _actor_pos(target), color=arc_col, combo_step=int(getattr(attacker, "_combo_step", 0)), skill=skill_name)
         if skill_name in ("black_flash", "unlimited_purple", "world_cutting_slash", "fuga_flame") or actual >= 70.0:
             feel.trigger_hitstop(
                 0.085 if actual >= 100.0 else 0.055,
@@ -1010,23 +1051,6 @@ def step_all(game, dt: float) -> list[str]:
                     actor.base_y = 0.0
                     actor._jump_vy = 0.0
                 _step_knockback_and_wall_slam(game, actor, dt)
-        # Canonical time-based Mahoraga wheel rotation: once a phenomenon is experienced, adaptation progresses over time
-        if actor.preset == "mahoraga" and actor.adaptation_stacks:
-            actor._wheel_timer = float(getattr(actor, "_wheel_timer", 0.0)) + dt
-            if actor._wheel_timer >= 4.5:
-                actor._wheel_timer = 0.0
-                for dkey, st in list(actor.adaptation_stacks.items()):
-                    if dkey not in actor.adaptation_immune and st < 4:
-                        actor.adaptation_stacks[dkey] = st + 1
-                        actor.adaptation_wheel_angle = getattr(actor, "adaptation_wheel_angle", 0.0) + math.pi * 0.25
-                        regen = min(actor.max_hp - actor.hp, (actor.max_hp - actor.hp) * 0.45 + 60.0)
-                        actor.hp = min(actor.max_hp, actor.hp + regen)
-                        if st + 1 >= 4:
-                            actor.adaptation_immune.add(dkey)
-                            for ally in all_actors:
-                                if getattr(ally, "preset", "") == "ryomen_sukuna" and not are_factions_hostile(actor.faction, ally.faction):
-                                    ally._world_slash_unlocked = True
-                        break
         return []
 
     dm = getattr(game, "domain_manager", None)
@@ -1036,6 +1060,10 @@ def step_all(game, dt: float) -> list[str]:
     proj_events = feel.step_projectiles(game, dt) if feel is not None else []
 
     events: list[str] = list(proj_events)
+    if getattr(game, "duel_preset", None) == "shinjuku":
+        from shinjuku_duel import step_opening_read
+        if step_opening_read(game, all_actors, feel, dt):
+            return events
     for actor in all_actors:
         if not actor.alive or not getattr(actor, "roster_visible", True):
             continue
@@ -1164,10 +1192,23 @@ def step_all(game, dt: float) -> list[str]:
                 skill = getattr(actor, "ai_pending_skill", "") or _pick_skill(actor, target, profile, game=game)
                 if not skill:
                     continue
-                if contextual_style and skill in (
-                    "arcane_impact", "spatial_slash", "cleave", "black_flash",
-                    "domain_amplification", "agito_serpent_lash",
-                ) and math.dist(_actor_pos(actor), _actor_pos(target)) > 14.0:
+                if actor.preset == "ryomen_sukuna" and skill in ("summon_mahoraga", "summon_agito"):
+                    # Recovery, burnout or another summon can invalidate a
+                    # legal start before the cast dispatches its spawn hook.
+                    from shinjuku_duel import ten_shadows_status
+                    phase = int(getattr(game, "battle_phase", 2))
+                    gate = ten_shadows_status(actor, phase)[skill.removeprefix("summon_")]
+                    if not gate["ready"]:
+                        actor.ai_pending_skill = ""
+                        actor.ai_cooldown = 0.35
+                        events.append(f"{actor.identifier}:summon_cancelled:{skill}:{gate['state']}")
+                        continue
+                if (skill == "cleave" and not cleave_can_reach(game, actor, target)) or (
+                    contextual_style and skill in (
+                        "arcane_impact", "spatial_slash", "black_flash",
+                        "domain_amplification", "agito_serpent_lash",
+                    ) and math.dist(_actor_pos(actor), _actor_pos(target)) > 14.0
+                ):
                     actor.ai_pending_skill = ""
                     actor.ai_cooldown = 0.35
                     events.append(f"{actor.identifier}:melee_out_of_reach:{skill}")
@@ -1191,7 +1232,9 @@ def step_all(game, dt: float) -> list[str]:
                         actor.ai_pending_skill = ""
                         actor.ai_cooldown = 0.35
                         continue
-                if feel is not None and skill in combat_feel.PROJECTILE_VISUALS and (dist >= 16.0 or locked_world_slash):
+                loadout = getattr(actor, "_vector_loadout", None)
+                plan = loadout.find_carrier(skill) if loadout is not None else None
+                if feel is not None and skill in combat_feel.PROJECTILE_VISUALS and (plan or dist >= 16.0 or locked_world_slash or skill == "dismantle"):
                     base_dmg, _dt, dest_mode, dest_r, dest_str = SKILL_DAMAGE_PROFILE.get(
                         skill, (48.0, "impact", "blast", 5.5, 1.15)
                     )
@@ -1200,17 +1243,19 @@ def step_all(game, dt: float) -> list[str]:
                     if locked_world_slash:
                         # Aim was captured before the tell. No reacquisition after Blue moves.
                         aim = tuple(x + d for x, d in zip(origin, actor._duel_slash_vector))
-                    feel.spawn_projectile(
-                        actor.identifier,
-                        getattr(actor, "faction", "hostile"),
-                        skill,
-                        origin,
-                        aim,
-                        power=base_dmg,
-                        dest_mode=dest_mode,
-                        dest_radius=dest_r,
-                        strength=dest_str,
-                    )
+                    if plan:
+                        if float(getattr(actor, "domain_burnout", 0.0)) > 0.0 or not loadout.reserve(plan, float(getattr(game, "elapsed", 0.0))):
+                            actor.ai_pending_skill = ""
+                            actor.ai_cooldown = 0.35
+                            events.append(f"{actor.identifier}:loadout_unavailable:{skill}")
+                            continue
+                        feel.spawn_cast_plan(actor, plan, origin, aim, power=base_dmg, dest_mode=dest_mode,
+                                             dest_radius=dest_r, strength=dest_str)
+                    else:
+                        feel.spawn_projectile(
+                            actor.identifier, getattr(actor, "faction", "hostile"), skill, origin, aim,
+                            power=base_dmg, dest_mode=dest_mode, dest_radius=dest_r, strength=dest_str,
+                        )
                     actor.ai_cast_count = int(getattr(actor, "ai_cast_count", 0)) + 1
                     actor.ai_cooldown = profile.attack_cooldown
                     actor.ai_pending_skill = ""

@@ -200,21 +200,22 @@ class UniversalBossAITest(unittest.TestCase):
                 game.close()
 
 
-    def test_mahoraga_wheel_turn_regeneration_and_sukuna_burden_inheritance(self):
+    def test_mahoraga_wheel_learns_from_a_survived_hit_without_free_healing(self):
         import shinjuku_duel
-        with tempfile.TemporaryDirectory(prefix="maho-regen-") as td:
+        with tempfile.TemporaryDirectory(prefix="maho-wheel-") as td:
             game = world_game.WorldGame(96, 32, backend="raster", runtime_dir=Path(td), scene_id="shibuya_crossing")
             try:
                 maho = game.world.boss
                 maho.faction = "team_a"
-                # Injure Mahoraga first, then hit with non-obliteration slash -> wheel spins & heals!
+                # An ordinary hit still deals damage; learning it is not a heal.
                 maho.hp = maho.max_hp * 0.40
                 hp_before = maho.hp
                 sp_s = world_runtime.basic_spawn(shinjuku_duel.SUKUNA_PRESET, anchor=(6.0, -4.0), faction="team_b")
                 sukuna = game.roster._create_dynamic_actor(sp_s)
                 prof = boss_ai.resolve_profile(sukuna)
                 boss_ai._apply_damage_to_actor(game, sukuna, maho, "dismantle", prof)
-                self.assertGreater(maho.hp, hp_before, "Mahoraga wheel spin should regenerate missing HP!")
+                self.assertLess(maho.hp, hp_before)
+                self.assertEqual(maho.adaptation_turn_count, 1)
                 self.assertEqual(maho.adaptation_stacks.get("slash"), 1)
             finally:
                 game.close()

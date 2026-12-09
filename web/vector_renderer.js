@@ -4,6 +4,35 @@ import { CITY_OUTER_CELL_WIDTH, classifyOuterCityFloor } from "./city_floor_layo
 const VEC1_MAGIC = 0x31434556; // "VEC1" little-endian
 const ENV_MAX_SCALE = 6.0;
 const ACTOR_MAX_SCALE = 1.25;
+const fullUploadsPending = new WeakSet();
+
+function queueVectorUpload(attribute, start = 0, count = 0) {
+  if (count === 0) {
+    attribute.clearUpdateRanges();
+    if (!fullUploadsPending.has(attribute)) {
+      fullUploadsPending.add(attribute);
+      const previous = attribute.onUploadCallback;
+      attribute.onUpload(() => {
+        fullUploadsPending.delete(attribute);
+        attribute.onUpload(previous);
+        previous?.call(attribute);
+      });
+    }
+  } else if (!fullUploadsPending.has(attribute)) {
+    // Multiple packets can land between two animation frames. Keep every
+    // pending dirty index; otherwise a later packet drops the earlier upload.
+    let end = start + count;
+    for (const range of attribute.updateRanges) {
+      start = Math.min(start, range.start);
+      end = Math.max(end, range.start + range.count);
+    }
+    attribute.clearUpdateRanges();
+    attribute.addUpdateRange(start, end - start);
+  }
+  // While a full upload is queued, deltas already update the same CPU array
+  // and must not replace that upload with a partial GPU copy.
+  attribute.needsUpdate = true;
+}
 
 // Widen only the stable terrain topology identified on the full VEC1 upload.
 // A live voxel still uses its own Y offset; detached structure isn't tagged.
@@ -356,6 +385,7 @@ export class VectorArenaRenderer {
   }
 
   clear() {
+    this.hasReceivedFrame = false;
     this.envLayer.geometry.instanceCount = 0;
     this.cityLayer.geometry.instanceCount = 0;
     this.cityCount = 0;
@@ -365,6 +395,7 @@ export class VectorArenaRenderer {
     this.stats.envTotal = 0;
     this.stats.actorPoints = 0;
     this.stats.envDestroyed = 0;
+    this.stats.outerGroundPoints = 0;
   }
 
   applyBinaryFrame(buffer) {
@@ -406,8 +437,8 @@ export class VectorArenaRenderer {
       this.envLayer.outerFloorAttr.needsUpdate = true;
       // Render 100% of the live backend VEC1 vector world (ground, craters, monumental
       // skyscrapers, and Python scene_destruction.py structural collapse & falling rubble)!
-      this.envLayer.posAttr.needsUpdate = true;
-      this.envLayer.colorAttr.needsUpdate = true;
+      queueVectorUpload(this.envLayer.posAttr);
+      queueVectorUpload(this.envLayer.colorAttr);
       this.envLayer.geometry.instanceCount = envTotal;
       this.stats.envTotal = envTotal;
     } else if (envDeltaCount > 0) {
@@ -447,14 +478,8 @@ export class VectorArenaRenderer {
       }
       if (maxIdx >= minIdx) {
         const span = maxIdx - minIdx + 1;
-        if (typeof this.envLayer.posAttr.clearUpdateRanges === "function") {
-          this.envLayer.posAttr.clearUpdateRanges();
-          this.envLayer.posAttr.addUpdateRange(minIdx * 3, span * 3);
-          this.envLayer.colorAttr.clearUpdateRanges();
-          this.envLayer.colorAttr.addUpdateRange(minIdx * 4, span * 4);
-        }
-        this.envLayer.posAttr.needsUpdate = true;
-        this.envLayer.colorAttr.needsUpdate = true;
+        queueVectorUpload(this.envLayer.posAttr, minIdx * 3, span * 3);
+        queueVectorUpload(this.envLayer.colorAttr, minIdx * 4, span * 4);
       }
     }
 

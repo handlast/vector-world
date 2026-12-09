@@ -1,3 +1,4 @@
+import math
 import tempfile
 import unittest
 from pathlib import Path
@@ -92,30 +93,59 @@ class CombatFeelAndProjectileTest(unittest.TestCase):
 
     def test_long_range_ai_launches_physical_projectile_and_hits(self):
         with tempfile.TemporaryDirectory(prefix="ai-proj-") as td:
-            game = world_game.WorldGame(120, 40, backend="raster", runtime_dir=Path(td), scene_id="shibuya_crossing")
+            game = world_game.WorldGame(
+                120, 40, backend="raster", runtime_dir=Path(td),
+                scene_id="shibuya_crossing", duel_preset="shinjuku",
+            )
             try:
-                game.world.boss.roster_visible = False
-                game.world.boss.dead = True
-                sp_g = world_runtime.basic_spawn(shinjuku_duel.GOJO_PRESET, anchor=(-28.0, 0.0), hp=1800.0, faction="team_a")
-                sp_s = world_runtime.basic_spawn(shinjuku_duel.SUKUNA_PRESET, anchor=(28.0, 0.0), hp=1850.0, faction="team_b")
-                gojo = game.roster._create_dynamic_actor(sp_g)
-                sukuna = game.roster._create_dynamic_actor(sp_s)
-                game.roster._apply_spawn_stats(gojo, sp_g)
-                game.roster._apply_spawn_stats(sukuna, sp_s)
-                game.roster.actors[gojo.identifier] = gojo
-                game.roster.actors[sukuna.identifier] = sukuna
-
+                gojo = next(a for a in game.roster.actors.values() if a.preset == shinjuku_duel.GOJO_PRESET)
+                sukuna = next(a for a in game.roster.actors.values() if a.preset == shinjuku_duel.SUKUNA_PRESET)
+                # Exercise the real opening policy in a clear lane. The
+                # player-controlled opponent provides no inputs: this checks
+                # projectile flight, not whether a dueling AI counters it.
+                game.battle_phase = 1
+                sukuna._player_controlled = True
+                boss_ai.resolve_actor_motion(game, gojo, -14.0, -4.0)
+                boss_ai.resolve_actor_motion(game, sukuna, 14.0, -4.0)
+                hp_before = sukuna.hp
+                launch = f"{gojo.identifier}:proj_launch:lapse_blue:{sukuna.identifier}"
+                hit = f"proj_hit:lapse_blue:{sukuna.identifier}"
                 evs = []
+
                 for _ in range(45):
+                    game.elapsed += 0.04
                     evs.extend(boss_ai.step_all(game, 0.04))
-                self.assertTrue(any("proj_launch:" in e for e in evs), evs)
-                self.assertTrue(any("proj_hit:" in e for e in evs), evs)
-                self.assertLess(sukuna.hp, 1850.0)
-                # Render with active projectiles / floating text to verify zero draw errors
-                game.render()
+                    if launch in evs:
+                        break
+                self.assertIn(launch, evs)
+                self.assertEqual(game.battle_phase, 1)
+                self.assertFalse(game.domain_manager.active)
+                self.assertNotIn(hit, evs)
+                self.assertEqual(sukuna.hp, hp_before, "launch must not inflict hitscan damage")
+                shot, = game.combat_feel.projectiles
+                self.assertEqual((shot.owner_id, shot.skill_name), (gojo.identifier, "lapse_blue"))
+                self.assertGreaterEqual(math.dist(shot.position, boss_ai._actor_pos(sukuna)), 16.0)
+                origin = tuple(shot.position)
+
+                game.elapsed += 0.04
+                evs.extend(boss_ai.step_all(game, 0.04))
+                self.assertIn(shot, game.combat_feel.projectiles)
+                self.assertGreater(shot.position[0], origin[0])
+                self.assertLess(math.dist(shot.position, boss_ai._actor_pos(sukuna)),
+                                math.dist(origin, boss_ai._actor_pos(sukuna)))
+                game.render()  # The in-flight projectile is renderable.
+
+                for _ in range(30):
+                    game.elapsed += 0.04
+                    evs.extend(boss_ai.step_all(game, 0.04))
+                    if hit in evs:
+                        break
+                self.assertIn(hit, evs)
+                self.assertNotIn(shot, game.combat_feel.projectiles)
+                self.assertLess(sukuna.hp, hp_before)
+                self.assertEqual(gojo._duel_blue_hit[0], sukuna.identifier)
             finally:
                 game.close()
-
 
     def test_procedural_limb_animation_moves_parts_without_drift_and_draws_vs_bars(self):
         with tempfile.TemporaryDirectory(prefix="anim-bars-") as td:

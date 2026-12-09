@@ -86,6 +86,7 @@ class RigidBlock:
     settled: bool = False
     can_shatter: bool = False    # True for large collapsing building super-blocks
     fracture_stage: int = 0      # Increments when re-hit; >=2 or tiny fragment -> pulverizes to dust
+    support: tuple[float, float, float, float, float] | None = None
 
 
 @dataclass
@@ -119,6 +120,7 @@ def _ensure_state(game):
         ("destruction_waves", list),
         ("erased_env_indexes", set),
         ("displaced_env_indexes", set),
+        ("_settled_debris", dict),
     ):
         if not hasattr(game, attr):
             setattr(game, attr, factory())
@@ -607,6 +609,65 @@ def _rotate_local_pts(local_pts: np.ndarray, omega: np.ndarray, dt: float) -> np
 MIN_PULVERIZE_VOXELS = 14
 
 
+def _remove_block_support(game, blk: RigidBlock):
+    collision = getattr(game, "collision", None)
+    if collision is not None and blk.support is not None:
+        surfaces = getattr(collision, "rubble_surfaces", ())
+        for i, surface in enumerate(surfaces):
+            if surface is blk.support:
+                del surfaces[i]
+                break
+    blk.support = None
+
+
+def _add_block_support(game, blk: RigidBlock, points, ground_fn):
+    collision = getattr(game, "collision", None)
+    if collision is None or not hasattr(collision, "add_rubble_surface") or not len(points):
+        return
+    min_x, min_z = float(points[:, 0].min()), float(points[:, 2].min())
+    max_x, max_z = float(points[:, 0].max()), float(points[:, 2].max())
+    base_g = float(ground_fn(float(blk.centroid[0]), float(blk.centroid[2])))
+    top_y = min(float(points[:, 1].max()), base_g + 2.8)
+    collision.add_rubble_surface(min_x, max_x, min_z, max_z, top_y)
+    surfaces = getattr(collision, "rubble_surfaces", ())
+    blk.support = surfaces[-1] if surfaces else None
+
+
+def _settle_block(game, blk: RigidBlock, ground_fn):
+    blk.settled = True
+    blk.velocity[:] = 0.0
+    blk.omega[:] = 0.0
+    _add_block_support(game, blk, blk.centroid[None, :] + blk.local_pts, ground_fn)
+    collision = getattr(game, "collision", None)
+    if len(blk.indices) and getattr(collision, "vector_buildings", None) is not None:
+        # Keep material ownership after this block leaves the active physics
+        # budget. Authored vector IDs bound the number of settled records.
+        game._settled_debris[int(blk.indices[0])] = blk
+
+
+def _sync_restored_rubble(game):
+    if not game._settled_debris or not getattr(game, "restore_waves", None):
+        return
+    for key, blk in tuple(game._settled_debris.items()):
+        kept = game._destruction_claimed[blk.indices]
+        if kept.all():
+            continue
+        _remove_block_support(game, blk)
+        del game._settled_debris[key]
+        if kept.any():
+            idx = blk.indices[kept]
+            points = game.rasterizer.positions[idx] + game.rasterizer.offsets[idx]
+            # Do not mutate a block still referenced by an updating chunk.
+            centroid = points.mean(axis=0)
+            remaining = RigidBlock(
+                idx, blk.base_positions[kept], points - centroid, centroid,
+                blk.velocity.copy(), blk.omega.copy(), blk.radius_y,
+                settled=True, fracture_stage=blk.fracture_stage,
+            )
+            _add_block_support(game, remaining, points, _ground_height_fn(game))
+            game._settled_debris[int(idx[0])] = remaining
+
+
 def _vaporize_block(game, blk: RigidBlock):
     """Turn a devoured or pulverized rigid debris block into invisible dust (frees rasterizer & physics, still 100% restorable)."""
     if game.rasterizer is not None and len(blk.indices):
@@ -614,6 +675,9 @@ def _vaporize_block(game, blk: RigidBlock):
         if len(valid):
             game.rasterizer.active[valid] = False
             game.erased_env_indexes.update(int(i) for i in valid)
+    if len(blk.indices):
+        game._settled_debris.pop(int(blk.indices[0]), None)
+    _remove_block_support(game, blk)
     blk.settled = True
     blk.velocity[:] = 0.0
     blk.omega[:] = 0.0
@@ -639,38 +703,53 @@ def _process_existing_debris_interaction(game, mode: str, center: np.ndarray, ra
     - Gravity / Singularity / Erasure (uproot with strength>=1.05, or erase): devours existing rigid debris blocks!
     - Shredding / Repeated impacts (shred / blast): fractures debris blocks; once small or hit twice -> pulverizes to dust!
     """
-    if not game.debris_chunks:
+    if not game.debris_chunks and not game._settled_debris:
         return 0
+    _sync_restored_rubble(game)
     devoured_voxels = 0
     r = float(radius)
     is_devour = (mode == "erase") or (mode == "uproot" and float(strength) >= 1.05)
     is_shred = mode in ("shred", "blast")
+    if not (is_devour or is_shred):
+        return 0
 
-    if is_devour:
+    vector_collision = getattr(getattr(game, "collision", None), "vector_buildings", None)
+    if is_devour and vector_collision is None:
         _prune_rubble_surfaces_near(game, center, r * 0.95)
+
+    def removes(blk):
+        dist = float(np.linalg.norm(blk.centroid - center))
+        if dist > r:
+            return False
+        if is_devour and (mode == "erase" or dist <= r * 0.85):
+            return True
+        if is_shred:
+            blk.fracture_stage += 1
+            return blk.fracture_stage >= 2 or len(blk.indices) <= MIN_PULVERIZE_VOXELS
+        return False
+
+    settled = tuple(game._settled_debris.values())
+    for blk in settled:
+        if removes(blk):
+            _vaporize_block(game, blk)
+            devoured_voxels += len(blk.indices)
 
     for chunk in game.debris_chunks:
         remaining_blocks = []
         for blk in chunk.blocks:
-            dist = float(np.linalg.norm(blk.centroid - center))
-            if dist > r:
-                remaining_blocks.append(blk)
-                continue
-            if is_devour and (mode == "erase" or dist <= r * 0.85):
+            if blk.settled and vector_collision is not None:
+                # Settled blocks may remain in a moving chunk but are
+                # tested once, through the stationary ledger above.
+                if int(blk.indices[0]) in game._settled_debris:
+                    remaining_blocks.append(blk)
+            elif removes(blk):
                 _vaporize_block(game, blk)
                 devoured_voxels += len(blk.indices)
-            elif is_shred:
-                blk.fracture_stage += 1
-                if blk.fracture_stage >= 2 or len(blk.indices) <= MIN_PULVERIZE_VOXELS:
-                    _vaporize_block(game, blk)
-                    devoured_voxels += len(blk.indices)
-                else:
-                    remaining_blocks.append(blk)
             else:
                 remaining_blocks.append(blk)
         chunk.blocks = remaining_blocks
     game.debris_chunks = [ch for ch in game.debris_chunks if ch.blocks]
-    if devoured_voxels and is_shred:
+    if devoured_voxels and is_shred and vector_collision is None:
         _prune_rubble_surfaces_near(game, center, r * 0.75)
     return devoured_voxels
 
@@ -746,7 +825,7 @@ def destroy(
 
     c_vec = np.asarray(center, dtype=np.float32)
     # Universal debris devouring (gravity/erase) & pulverization (repeated slash/blast)
-    _process_existing_debris_interaction(game, mode, c_vec, radius, strength)
+    debris_hits = _process_existing_debris_interaction(game, mode, c_vec, radius, strength)
 
     terrain_hits = 0
     if deform_ground and inner_radius <= 0.1:
@@ -756,7 +835,7 @@ def destroy(
 
     hits = _query(game, center, radius, inner_radius=inner_radius, mode=mode, strength=strength)
     if not len(hits):
-        return terrain_hits
+        return debris_hits + terrain_hits
 
     game._destruction_claimed[hits] = True
     collision = getattr(game, "collision", None)
@@ -783,7 +862,7 @@ def destroy(
             _push(game, DebrisChunk(rim, blocks, 2.2, "blast", anchor))
         if check_collapse:
             _trigger_structural_collapse(game, c, radius, strength=strength, structure_hits=hits)
-        return int(len(hits))
+        return debris_hits + int(len(hits))
 
     if mode not in ("blast", "uproot", "shred"):
         game._destruction_claimed[hits] = False
@@ -799,7 +878,40 @@ def destroy(
     # Universal structural gravity check: topple any unsupported upper floors/roofs!
     if check_collapse:
         _trigger_structural_collapse(game, c, radius, strength=strength, structure_hits=hits)
-    return int(len(hits))
+    return debris_hits + int(len(hits))
+
+
+def shred_curve(game, curve, half_width: float, *, strength: float = 1.0) -> tuple[int, ...]:
+    """Detach structure vectors crossed by a slash capsule, not an impact sphere.
+
+    The returned glyph IDs are direct cuts. Unsupported pieces may additionally
+    fall through ordinary structural physics and aren't reported as lane hits.
+    """
+    if game.rasterizer is None:
+        return ()
+    _ensure_state(game)
+    slash = game.slash_system
+    hits = slash.crossed_environment_indexes(curve, half_width)
+    hits = hits[
+        game._destructible_env_mask[hits]
+        & ~game._destruction_claimed[hits]
+        & ~slash.claimed[hits]
+        & (game._material_min_strength[hits] <= strength)
+    ][:MAX_INDICES_PER_CAST]
+    if not len(hits):
+        return ()
+    game._destruction_claimed[hits] = True
+    slash.claimed[hits] = True
+    points = game.rasterizer.positions[hits] + game.rasterizer.offsets[hits]
+    center = points.mean(axis=0)
+    start, end = curve.points[0], curve.points[-1]
+    dx, dz = end[0] - start[0], end[2] - start[2]
+    span = max(1e-5, math.hypot(dx, dz))
+    normal = (-dz / span, 0.28, dx / span)
+    blocks = _cluster_into_rigid_blocks(game, hits, "shred", center, strength, normal)
+    _push(game, DebrisChunk(hits, blocks, 2.2, "shred", tuple(map(float, center))))
+    _trigger_structural_collapse(game, center, half_width, strength=strength, structure_hits=hits)
+    return tuple(int(index) for index in hits)
 
 
 def update(game, dt: float):
@@ -807,6 +919,7 @@ def update(game, dt: float):
     if game.rasterizer is None:
         return
     _ensure_state(game)
+    _sync_restored_rubble(game)
 
     # 1) Advance multi-frame expanding shockwaves (Shibuya-safe bounded ring slices)
     if game.destruction_waves:
@@ -904,19 +1017,7 @@ def update(game, dt: float):
                     blk.velocity[2] *= GROUND_FRICTION
                     blk.omega *= 0.55
                 else:
-                    blk.velocity[:] = 0.0
-                    blk.omega[:] = 0.0
-                    blk.settled = True
-                    collision = getattr(game, "collision", None)
-                    if collision is not None and hasattr(collision, "add_rubble_surface") and len(blk.local_pts):
-                        world_pts = blk.centroid[None, :] + blk.local_pts
-                        min_x, max_x = float(world_pts[:, 0].min()), float(world_pts[:, 0].max())
-                        min_z, max_z = float(world_pts[:, 2].min()), float(world_pts[:, 2].max())
-                        top_y = float(world_pts[:, 1].max())
-                        # Cap single rubble step-up surface cleanly above ground for solid walkable ruins
-                        base_g = float(ground_fn(float(blk.centroid[0]), float(blk.centroid[2])))
-                        top_y = min(top_y, base_g + 2.8)
-                        collision.add_rubble_surface(min_x, max_x, min_z, max_z, top_y)
+                    _settle_block(game, blk, ground_fn)
 
             new_world = blk.centroid[None, :] + blk.local_pts
             game.rasterizer.offsets[blk.indices] = new_world - blk.base_positions
@@ -931,9 +1032,7 @@ def update(game, dt: float):
                         continue
                     eff_ry = min(float(blk.radius_y), 1.35)
                     blk.centroid[1] = float(ground_fn(float(blk.centroid[0]), float(blk.centroid[2]))) + eff_ry
-                    blk.velocity[:] = 0.0
-                    blk.omega[:] = 0.0
-                    blk.settled = True
+                    _settle_block(game, blk, ground_fn)
                     new_world = blk.centroid[None, :] + blk.local_pts
                     game.rasterizer.offsets[blk.indices] = new_world - blk.base_positions
             else:
@@ -973,6 +1072,7 @@ def reset(game):
     game.erased_env_indexes.clear()
     game.displaced_env_indexes.clear()
     game.debris_chunks.clear()
+    game._settled_debris.clear()
     game.destruction_waves.clear()
     collision = getattr(game, "collision", None)
     if collision is not None and hasattr(collision, "reset_destruction"):

@@ -53,6 +53,11 @@
         <meter id="shrine-barrier" min="0" max="1" aria-label="伏魔御厨子结界强度"></meter>
         <meter id="shrine-maintain" min="0" max="1" aria-label="伏魔御厨子维持力"></meter>
       </div>
+      <div id="mahoraga-adaptation" class="adapt-hud" role="status" aria-label="魔虚罗法轮适应" hidden>
+        <div class="adapt-heading"><b>魔虚罗 · 法轮</b><span id="mahoraga-adapt-status"></span></div>
+        <div class="adapt-track" id="mahoraga-adapt-track" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+        <small id="mahoraga-adapt-previous" hidden></small>
+      </div>
     </section>
     <section class="fighter sukuna">
       <div class="fighter-name"><b>两面宿傩</b><span>RYOMEN SUKUNA</span></div>
@@ -62,6 +67,10 @@
         <div class="health-shine"></div>
       </div>
       <div class="fighter-meta"><span class="tagline" id="sukuna-tags">CURSED KING</span><span id="sukuna-hp">1850 / 1850</span></div>
+      <div class="ten-shadows-status" id="ten-shadows-status" aria-label="十影自动召唤条件" hidden>
+        <div><b>魔虚罗</b><span id="ten-shadows-mahoraga"></span></div>
+        <div><b>颚吐</b><span id="ten-shadows-agito"></span></div>
+      </div>
     </section>
   </header>
 
@@ -88,6 +97,9 @@
       </select>
       <button id="prompt-toggle-btn" class="utility-button" type="button" aria-expanded="false" aria-controls="prompt-dock">
         <span>术式指令</span>
+      </button>
+      <button id="ab-toggle" class="utility-button" type="button" aria-expanded="false" aria-controls="skill-ab-dock">
+        <span>技能 A/B</span>
       </button>
     </nav>
 
@@ -132,6 +144,27 @@
     </details>
   </section>
 
+  <section class="skill-ab-dock" id="skill-ab-dock" aria-labelledby="ab-title" hidden>
+    <div class="ab-header">
+      <div><small>COMBAT LAB / 01</small><h2 id="ab-title">空间斩 · 受控对照</h2></div>
+      <button id="ab-exit" type="button" class="ab-quiet" title="返回并重新开始原战场的对局">关闭</button>
+    </div>
+    <p class="ab-hint">固定机位、站位与施放方向。只改变分裂模块。</p>
+    <div class="ab-variants" role="group" aria-label="选择对照技能模块">
+      <button id="ab-setup-basic" type="button" aria-pressed="false"><b>A</b><span>基础</span></button>
+      <button id="ab-setup-spread" type="button" aria-pressed="false"><b>B</b><span>加装分裂</span></button>
+    </div>
+    <div class="ab-bottom">
+      <div>
+        <span class="ab-loadout" id="ab-loadout">尚未装配</span>
+        <p id="ab-status" role="status">连接向量引擎…</p>
+      </div>
+      <button id="ab-cast" type="button" disabled>施放</button>
+    </div>
+    <progress id="ab-progress" max="1" value="0" aria-label="施放进度" hidden></progress>
+  </section>
+  <div id="ab-readout" class="ab-readout" hidden></div>
+
   <div class="message-pill" id="message-pill">ANIME ARENA ONLINE</div>
   <div class="winner-banner" id="winner-banner"><small>FINAL VERDICT</small><strong></strong></div>
   <div class="speed-lines" id="speed-lines"></div>
@@ -141,5 +174,6 @@
   <div class="fatal" id="fatal" hidden></div>
 
   <script type="module" src="/anime_arena.js"></script>
+  <script type="module" src="/loadout_lab.js"></script>
 </body>
 </html>

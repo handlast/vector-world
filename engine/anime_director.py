@@ -17,6 +17,11 @@ from dataclasses import dataclass
 import shinjuku_duel
 
 
+FUSION_DAMAGE = 320.0
+FUSION_START_RADIUS = 5.5
+FUSION_END_RADIUS = 20.0
+
+
 @dataclass(frozen=True)
 class ChantSpec:
     skill: str
@@ -839,6 +844,32 @@ class AnimeBattleDirector:
                 "accent": "#ffffff",
             })
 
+    def _apply_limitless_fusion_hits(self, bridge, orb, caster):
+        if caster is None:
+            return
+        x, y, z = orb["pos"]
+        radius_sq = orb["radius"] ** 2
+        hit_ids = orb.setdefault("_hit_actor_ids", set())
+        for actor in bridge.game.roster.actors.values():
+            if (not actor.alive or not actor.roster_visible or actor.identifier == caster.identifier
+                    or actor.identifier in hit_ids
+                    or not boss_ai.are_factions_hostile(caster.faction, actor.faction)):
+                continue
+            ax, ay, az = boss_ai._actor_pos(actor)
+            foot_y = float(actor.base_y)
+            # Test the standing body's vertical span, not just its ground
+            # point or a high Boss's pivot. Adjacent floors remain distinct.
+            top_y = max(foot_y, 2.0 * ay - foot_y)
+            dy = y - min(top_y, max(foot_y, y))
+            if (x - ax) ** 2 + dy ** 2 + (z - az) ** 2 > radius_sq:
+                continue
+            hit_ids.add(actor.identifier)
+            # Retain the original damage and nonlethal rule, but only once per
+            # hostile inside this exact expanding orb. Terrain carving is separate.
+            hp = float(actor.hp)
+            actor.hp = max(min(1.0, hp), hp - FUSION_DAMAGE)
+            self._set_action(actor.identifier, "hit_heavy", 1.1, hit_flash=0.45)
+
     def _step_limitless_orbs(self, bridge, dt: float):
         if not self.limitless_orbs:
             return
@@ -848,10 +879,10 @@ class AnimeBattleDirector:
 
         for orb in self.limitless_orbs:
             orb["remaining"] -= dt
-            if orb["remaining"] <= 0.0:
+            kind = orb["kind"]
+            if orb["remaining"] <= 0.0 and kind != "unlimited_purple":
                 continue
 
-            kind = orb["kind"]
             pos = orb["pos"]
             vel = orb["vel"]
 
@@ -902,24 +933,21 @@ class AnimeBattleDirector:
                             bridge.game, "erase", (blue["pos"][0], blue["pos"][1], blue["pos"][2]),
                             radius=24.0, strength=2.6, check_collapse=True,
                         )
-                        spawned_fusion.append({
+                        fusion = {
                             "id": f"unlim-purple-{self._seq_id}",
                             "kind": "unlimited_purple",
                             "pos": [blue["pos"][0], blue["pos"][1], blue["pos"][2]],
                             "vel": [0.0, 0.0, 0.0],
-                            "radius": 5.5,
+                            "radius": FUSION_START_RADIUS,
                             "remaining": 2.8,
                             "duration": 2.8,
                             "color": "#c864ff",
                             "accent": "#ffffff",
-                        })
+                        }
+                        self._apply_limitless_fusion_hits(bridge, fusion, gojo)
+                        spawned_fusion.append(fusion)
                         bridge.game._set_message("九纲·偏光·乌与声明·表里之间 — 无限制虚式「茈」引爆!!", 3.8)
                         self._emit_cue("technique_release", vfx="purple_beam", color="#c864ff")
-                        if gojo is not None:
-                            for other in bridge.game.roster.actors.values():
-                                if other.alive and other.faction != gojo.faction:
-                                    other.hp = max(1.0, float(other.hp) - 320.0)
-                                    self._set_action(other.identifier, "hit_heavy", 1.1, hit_flash=0.45)
                         continue
                     spd = 36.0
                     pos[0] += (dx / d) * spd * dt
@@ -955,9 +983,11 @@ class AnimeBattleDirector:
 
             elif kind == "unlimited_purple":
                 # Expanding omnidirectional Imaginary Mass annihilation sphere!
-                prog = 1.0 - (orb["remaining"] / max(0.01, orb["duration"]))
-                orb["radius"] = 5.5 + prog * 14.5
-                survivors.append(orb)
+                prog = 1.0 - (max(0.0, orb["remaining"]) / max(0.01, orb["duration"]))
+                orb["radius"] = FUSION_START_RADIUS + prog * (FUSION_END_RADIUS - FUSION_START_RADIUS)
+                self._apply_limitless_fusion_hits(bridge, orb, gojo)
+                if orb["remaining"] > 0.0:
+                    survivors.append(orb)
 
             else:
                 pos[0] += vel[0] * dt
