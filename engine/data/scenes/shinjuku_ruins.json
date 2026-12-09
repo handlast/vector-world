@@ -1,0 +1,186 @@
+{
+  "scene_id": "shinjuku_ruins",
+  "name": "新宿决战废墟 · 极简高反差决斗场 (320m x 320m)",
+  "terrain": "flat_city",
+  "extent": 160.0,
+  "start": [
+    0.0,
+    31.0
+  ],
+  "arena_center": [
+    0.0,
+    -4.0
+  ],
+  "boss_preset": "mahoraga",
+  "atmosphere": {
+    "sky_top": [
+      3,
+      5,
+      11
+    ],
+    "sky_horizon": [
+      14,
+      14,
+      24
+    ],
+    "fog_color": [
+      9,
+      10,
+      18
+    ],
+    "fog_density": 0.006,
+    "fog_start": 48.0,
+    "weather": "none",
+    "weather_intensity": 0.0
+  },
+  "lights": [
+    {
+      "pos": [
+        0.0,
+        28.0,
+        -4.0
+      ],
+      "color": [
+        140,
+        190,
+        255
+      ],
+      "radius": 46.0,
+      "intensity": 0.45
+    },
+    {
+      "pos": [
+        -46.0,
+        18.0,
+        -34.0
+      ],
+      "color": [
+        255,
+        95,
+        70
+      ],
+      "radius": 34.0,
+      "intensity": 0.42
+    },
+    {
+      "pos": [
+        46.0,
+        18.0,
+        -34.0
+      ],
+      "color": [
+        70,
+        220,
+        255
+      ],
+      "radius": 34.0,
+      "intensity": 0.42
+    }
+  ],
+  "crosswalks": [
+    {
+      "x": 0.0,
+      "z": 12.0,
+      "width": 28.0,
+      "depth": 4.2,
+      "axis": "x"
+    },
+    {
+      "x": 0.0,
+      "z": -20.0,
+      "width": 28.0,
+      "depth": 4.2,
+      "axis": "x"
+    },
+    {
+      "x": -18.0,
+      "z": -4.0,
+      "width": 4.2,
+      "depth": 28.0,
+      "axis": "z"
+    },
+    {
+      "x": 18.0,
+      "z": -4.0,
+      "width": 4.2,
+      "depth": 28.0,
+      "axis": "z"
+    }
+  ],
+  "props": [
+    {
+      "kind": "skyscraper",
+      "x": -56.0,
+      "z": -56.0,
+      "width": 24.0,
+      "depth": 22.0,
+      "height": 74.0,
+      "wall_color": "#161d2b",
+      "glass_color": "#102033"
+    },
+    {
+      "kind": "skyscraper",
+      "x": 56.0,
+      "z": -56.0,
+      "width": 24.0,
+      "depth": 22.0,
+      "height": 82.0,
+      "wall_color": "#161d2b",
+      "glass_color": "#102033"
+    },
+    {
+      "kind": "skyscraper",
+      "x": 0.0,
+      "z": -92.0,
+      "width": 34.0,
+      "depth": 22.0,
+      "height": 108.0,
+      "wall_color": "#131926",
+      "glass_color": "#0e1c2e"
+    },
+    {
+      "kind": "skyscraper",
+      "x": -68.0,
+      "z": 18.0,
+      "width": 22.0,
+      "depth": 22.0,
+      "height": 58.0,
+      "wall_color": "#161d2b",
+      "glass_color": "#102033"
+    },
+    {
+      "kind": "skyscraper",
+      "x": 68.0,
+      "z": 18.0,
+      "width": 22.0,
+      "depth": 22.0,
+      "height": 62.0,
+      "wall_color": "#161d2b",
+      "glass_color": "#102033"
+    },
+    {
+      "kind": "skyscraper",
+      "x": 0.0,
+      "z": 86.0,
+      "width": 30.0,
+      "depth": 22.0,
+      "height": 72.0,
+      "wall_color": "#131926",
+      "glass_color": "#0e1c2e"
+    },
+    {
+      "kind": "streetlamp",
+      "x": -22.0,
+      "z": 14.0,
+      "height": 7.5,
+      "color": "#ffd98a"
+    },
+    {
+      "kind": "streetlamp",
+      "x": 22.0,
+      "z": 14.0,
+      "height": 7.5,
+      "color": "#8ee8ff"
+    }
+  ]
+}

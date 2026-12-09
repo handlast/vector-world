@@ -1,0 +1,817 @@
+"""Universal Combat Feel (Hitstop, Distance-Attenuated Camera Shake, 3D Floating Text)
+and Physical 3D Projectiles (Building-Piercing Flight & Mid-Air Beam Clashes).
+
+Completely scene- and franchise-agnostic: works identically for Gojo, Sukuna, Mahoraga,
+Merlin, custom BossBlueprints, external .obj/.glb Bosses, and player skills on any map.
+"""
+
+from __future__ import annotations
+
+import math
+from collections import deque
+from dataclasses import dataclass, field
+
+import numpy as np
+
+import scene_destruction
+import skeleton_rig
+import sound_fx
+
+
+@dataclass
+class SlashArc:
+    origin: tuple[float, float, float]
+    target: tuple[float, float, float]
+    color: str
+    combo_step: int
+    remaining: float
+    duration: float
+
+
+@dataclass
+class ShockRing:
+    center: tuple[float, float, float]
+    max_radius: float
+    color: str
+    remaining: float
+    duration: float
+
+
+@dataclass
+class Afterimage:
+    position: tuple[float, float, float]
+    height: float
+    color: str
+    remaining: float
+    duration: float
+
+
+@dataclass
+class FloatingText:
+    position: list[float]        # [x, y, z] in 3D world space
+    text: str
+    color: str
+    remaining: float
+    duration: float
+    rise_speed: float = 3.2
+
+
+@dataclass
+class CombatProjectile:
+    identifier: str
+    owner_id: str
+    faction: str
+    skill_name: str
+    position: list[float]        # [x, y, z]
+    velocity: list[float]        # [vx, vy, vz]
+    radius: float
+    power: float                 # Used to resolve mid-air Beam Clashes
+    dest_mode: str               # "erase" | "blast" | "shred" | "uproot"
+    dest_radius: float
+    strength: float
+    color: str
+    glyph: str
+    remaining: float
+    pierce_buildings: bool = True
+    pierce_budget: int = 3       # How many buildings it can bore through before detonating
+    trail: list[tuple[float, float, float]] = field(default_factory=list)
+    _last_pierce_pos: tuple[float, float] | None = None
+    slash_lock: tuple[tuple[float, float, float], tuple[float, float, float]] | None = None
+    slash_passed: bool = False
+
+
+PROJECTILE_VISUALS = {
+    "hollow_purple":       ("#d68cff", "@", 2.4, 58.0, True,  5),
+    "unlimited_purple":    ("#e8a8ff", "@", 3.2, 52.0, True,  6),
+    "reversal_red":        ("#ff5252", "O", 1.8, 64.0, True,  3),
+    "lapse_blue":          ("#48c6ff", "O", 2.0, 48.0, True,  2),
+    "dismantle":           ("#ff7888", "/", 1.5, 76.0, True,  2),
+    "world_cutting_slash": ("#ffffff", "=", 2.6, 86.0, True,  6),
+    "fuga_flame":          ("#ff9b38", "*", 2.4, 56.0, False, 1),
+    "starfall_meteor":     ("#ffaa44", "@", 2.5, 50.0, False, 1),
+    "agito_nue_lightning": ("#72eeff", "Z", 1.7, 72.0, True,  2),
+    "black_hole":          ("#9b6bff", "@", 2.3, 40.0, True,  3),
+}
+
+
+class CombatFeelEngine:
+    """Universal hitstop, screen shake, 3D floating combat callouts, and physical projectiles."""
+
+    def __init__(self):
+        self.hitstop_remaining: float = 0.0
+        self.hitstop_sequence: int = 0
+        self.hitstop_kind: str = "impact"
+        self.shake_intensity: float = 0.0
+        self.shake_remaining: float = 0.0
+        self.shake_phase: float = 0.0
+        self.floating_texts: list[FloatingText] = []
+        self.projectiles: list[CombatProjectile] = []
+        self.afterimages: list[Afterimage] = []
+        self.slash_arcs: list[SlashArc] = []
+        self.shock_rings: list[ShockRing] = []
+        self._seq: int = 0
+        self.clash_events: list[str] = []
+        self.world_slash_events = deque(maxlen=16)
+        self._world_slash_seq = 0
+
+    def observe_world_slash(self, game, kind, *, owner, **data):
+        self._world_slash_seq += 1
+        self.world_slash_events.append({
+            "seq": self._world_slash_seq,
+            "kind": kind,
+            "at": round(float(getattr(game, "elapsed", 0.0)), 4),
+            "owner": owner,
+            **data,
+        })
+
+    def reset(self):
+        self.hitstop_remaining = 0.0
+        self.hitstop_kind = "impact"
+        self.shake_intensity = 0.0
+        self.shake_remaining = 0.0
+        self.floating_texts.clear()
+        self.projectiles.clear()
+        self.afterimages.clear()
+        self.clash_events.clear()
+        self.world_slash_events.clear()
+
+    # ------------------------------------------------------------------
+    # 1. Hitstop, Screen Shake & 3D Floating Text
+    # ------------------------------------------------------------------
+
+    def trigger_hitstop(self, duration: float, *, kind: str = "impact"):
+        duration = min(0.16, float(duration))
+        if duration <= 0.0:
+            return
+        self.hitstop_remaining = max(self.hitstop_remaining, duration)
+        self.hitstop_sequence += 1
+        self.hitstop_kind = kind
+
+    def trigger_shake(self, intensity: float, duration: float = 0.28, *, origin=None, cam_pos=None):
+        scale = 1.0
+        if origin is not None and cam_pos is not None:
+            dist = math.hypot(float(origin[0]) - float(cam_pos[0]), float(origin[2]) - float(cam_pos[2]))
+            scale = max(0.18, min(1.0, 1.0 - dist / 95.0))
+        eff = float(intensity) * scale
+        if eff > self.shake_intensity or self.shake_remaining <= 0.02:
+            self.shake_intensity = min(1.6, max(self.shake_intensity, eff))
+            self.shake_remaining = max(self.shake_remaining, float(duration))
+
+    def spawn_afterimage(self, position, height: float = 12.0, color: str = "#75e8ff", duration: float = 0.42):
+        if len(self.afterimages) >= 24:
+            self.afterimages.pop(0)
+        self.afterimages.append(
+            Afterimage(
+                position=(float(position[0]), float(position[1]), float(position[2])),
+                height=float(height),
+                color=str(color),
+                remaining=float(duration),
+                duration=float(duration),
+            )
+        )
+
+    def spawn_slash_arc(self, origin, target, color: str = "#00f5ff", combo_step: int = 0, duration: float = 0.14):
+        if len(self.slash_arcs) >= 2:
+            self.slash_arcs.pop(0)
+        self.slash_arcs.append(
+            SlashArc(
+                origin=(float(origin[0]), float(origin[1]), float(origin[2])),
+                target=(float(target[0]), float(target[1]), float(target[2])),
+                color=str(color),
+                combo_step=int(combo_step) % 3,
+                remaining=float(duration),
+                duration=float(duration),
+            )
+        )
+
+    def spawn_shock_ring(self, center, max_radius: float = 14.0, color: str = "#ffe082", duration: float = 0.55):
+        if len(self.shock_rings) >= 6:
+            self.shock_rings.pop(0)
+        self.shock_rings.append(
+            ShockRing(
+                center=(float(center[0]), float(center[1]), float(center[2])),
+                max_radius=float(max_radius),
+                color=str(color),
+                remaining=float(duration),
+                duration=float(duration),
+            )
+        )
+
+    def spawn_text(self, position, text: str, color: str = "#ffe896", duration: float = 0.95, rise_speed: float = 3.6):
+        label = str(text).strip()
+        if not label:
+            return
+        if label.startswith("-") and label[1:].isdigit() and int(label[1:]) < 30:
+            return
+        if "_" in label and len(label) > 16:
+            parts = label.split()
+            if len(parts) >= 2 and parts[-1].startswith("-") and parts[-1][1:].isdigit() and int(parts[-1][1:]) < 45:
+                return
+            label = label.replace("_", " ")[:18]
+        for existing in self.floating_texts:
+            if existing.text == label and existing.remaining > 0.35:
+                return
+        if len(self.floating_texts) >= 4:
+            self.floating_texts.pop(0)
+        self.floating_texts.append(
+            FloatingText(
+                position=[float(position[0]), float(position[1]), float(position[2])],
+                text=label,
+                color=str(color),
+                remaining=float(min(duration, 1.0)),
+                duration=float(min(duration, 1.0)),
+                rise_speed=float(rise_speed),
+            )
+        )
+
+    def current_camera_shake_offset(self) -> tuple[float, float, float]:
+        if self.shake_remaining <= 0.0 or self.shake_intensity <= 1e-4:
+            return (0.0, 0.0, 0.0)
+        amp = self.shake_intensity * min(1.0, self.shake_remaining / 0.25)
+        ox = math.sin(self.shake_phase * 53.0) * amp * 0.45
+        oy = math.cos(self.shake_phase * 67.0) * amp * 0.55
+        oz = math.sin(self.shake_phase * 41.0 + 1.2) * amp * 0.30
+        return (ox, oy, oz)
+
+    # ------------------------------------------------------------------
+    # 2. Physical 3D Projectiles (Building-Piercing & Beam Clashes)
+    # ------------------------------------------------------------------
+
+    def spawn_projectile(
+        self,
+        owner_id: str,
+        faction: str,
+        skill_name: str,
+        origin: tuple[float, float, float],
+        target_pos: tuple[float, float, float],
+        *,
+        power: float,
+        dest_mode: str,
+        dest_radius: float,
+        strength: float,
+    ) -> CombatProjectile:
+        color, glyph, radius, speed, pierce, budget = PROJECTILE_VISUALS.get(
+            skill_name, ("#ffdd77", "*", 1.6, 58.0, True, 2)
+        )
+        dx = float(target_pos[0]) - float(origin[0])
+        dy = float(target_pos[1]) - float(origin[1])
+        dz = float(target_pos[2]) - float(origin[2])
+        dist = max(0.25, math.sqrt(dx * dx + dy * dy + dz * dz))
+        vx, vy, vz = dx / dist * speed, dy / dist * speed, dz / dist * speed
+        self._seq += 1
+        proj = CombatProjectile(
+            identifier=f"proj-{self._seq}",
+            owner_id=owner_id,
+            faction=faction,
+            skill_name=skill_name,
+            position=[float(origin[0]), float(origin[1]), float(origin[2])],
+            velocity=[vx, vy, vz],
+            radius=radius,
+            power=float(power),
+            dest_mode=dest_mode,
+            dest_radius=float(dest_radius),
+            strength=float(strength),
+            color=color,
+            glyph=glyph,
+            remaining=max(1.2, min(3.2, (dist + 28.0) / max(10.0, speed))),
+            pierce_buildings=pierce,
+            pierce_budget=budget,
+        )
+        if skill_name == "world_cutting_slash":
+            proj.slash_lock = (tuple(origin), tuple(target_pos))
+        if len(self.projectiles) >= 24:
+            self.projectiles.pop(0)
+        self.projectiles.append(proj)
+        return proj
+
+    def step_feel_timers(self, dt: float) -> bool:
+        """Advance hitstop, shake, and floating text. Returns True if combat simulation is in hitstop freeze."""
+        self.shake_phase += dt
+        if self.shake_remaining > 0.0:
+            self.shake_remaining = max(0.0, self.shake_remaining - dt)
+            if self.shake_remaining <= 0.0:
+                self.shake_intensity = 0.0
+
+        kept_txt = []
+        for ft in self.floating_texts:
+            ft.remaining -= dt
+            ft.position[1] += ft.rise_speed * dt
+            if ft.remaining > 0.0:
+                kept_txt.append(ft)
+        self.floating_texts = kept_txt
+        if self.afterimages:
+            kept_ai = []
+            for ai in self.afterimages:
+                ai.remaining -= dt
+                if ai.remaining > 0.0:
+                    kept_ai.append(ai)
+            self.afterimages = kept_ai
+        if self.slash_arcs:
+            self.slash_arcs = [sa for sa in self.slash_arcs if (setattr(sa, "remaining", sa.remaining - dt) or True) and sa.remaining > 0.0]
+        if self.shock_rings:
+            self.shock_rings = [sr for sr in self.shock_rings if (setattr(sr, "remaining", sr.remaining - dt) or True) and sr.remaining > 0.0]
+
+        if self.hitstop_remaining > 0.0:
+            self.hitstop_remaining = max(0.0, self.hitstop_remaining - dt)
+            return self.hitstop_remaining > 0.0
+        return False
+
+    def step_projectiles(self, game, dt: float) -> list[str]:
+        """Advance all 3D projectiles: mid-air beam clashes, building piercing, and actor impacts."""
+        if not self.projectiles or dt <= 0.0:
+            return []
+        import boss_ai
+
+        events: list[str] = []
+        actors = list(game.roster.actors.values()) if (game is not None and hasattr(game, "roster")) else []
+        by_id = {a.identifier: a for a in actors}
+        cam_pos = getattr(getattr(game, "camera", None), "position", None)
+        collision = getattr(game, "collision", None)
+
+        # 1) Advance flight & record trail + building piercing!
+        dead_ids: set[str] = set()
+        for proj in self.projectiles:
+            proj.remaining -= dt
+            if proj.remaining <= 0.0:
+                if proj.slash_passed:
+                    self.observe_world_slash(game, "miss", owner=proj.owner_id, shot=proj.identifier,
+                                             point=proj.slash_lock[1])
+                dead_ids.add(proj.identifier)
+                continue
+            proj.trail.append((proj.position[0], proj.position[1], proj.position[2]))
+            if len(proj.trail) > 6:
+                proj.trail.pop(0)
+            proj.position[0] += proj.velocity[0] * dt
+            proj.position[1] += proj.velocity[1] * dt
+            proj.position[2] += proj.velocity[2] * dt
+
+            # Web projectile flight is 3-D: a shot above a surviving roof
+            # doesn't hit, and a shot through a real opening doesn't consume
+            # its pierce budget on the old building footprint.
+            vectors = getattr(collision, "vector_buildings", None)
+            if vectors is None:
+                structure_hit = collision is not None and collision.blocked(proj.position[0], proj.position[2])
+            else:
+                x, y, z = proj.position
+                x0, y0, z0 = proj.trail[-1]
+                steps = max(1, math.ceil(math.dist((x, y, z), (x0, y0, z0)) / 1.4))
+                structure_hit = False
+                for i in range(1, steps + 1):
+                    fraction = i / steps
+                    point = (x0 + (x - x0) * fraction, y0 + (y - y0) * fraction, z0 + (z - z0) * fraction)
+                    if vectors.blocked(point[0], point[1] - 0.2, point[2], radius=0.35, height=0.4):
+                        structure_hit = True
+                        break
+            if structure_hit:
+                impact = point if vectors is not None else proj.position
+                lp = proj._last_pierce_pos
+                if lp is None or math.hypot(impact[0] - lp[0], impact[2] - lp[1]) >= 3.2:
+                    proj._last_pierce_pos = (impact[0], impact[2])
+                    pierce_r = max(3.6, proj.dest_radius * 0.72)
+                    scene_destruction.destroy(
+                        game, proj.dest_mode, tuple(impact), pierce_r, strength=proj.strength
+                    )
+                    self.trigger_shake(0.55, 0.22, origin=proj.position, cam_pos=cam_pos)
+                    events.append(f"pierce:{proj.skill_name}")
+                    proj.pierce_budget -= 1
+                    if not proj.pierce_buildings or proj.pierce_budget <= 0:
+                        self.spawn_text(proj.position, "IMPACT!", proj.color, duration=0.8)
+                        dead_ids.add(proj.identifier)
+
+        # 2) Mid-air Projectile-vs-Projectile Beam Clashes!
+        n_p = len(self.projectiles)
+        for i in range(n_p):
+            p1 = self.projectiles[i]
+            if p1.identifier in dead_ids:
+                continue
+            for j in range(i + 1, n_p):
+                p2 = self.projectiles[j]
+                if p2.identifier in dead_ids:
+                    continue
+                if not boss_ai.are_factions_hostile(p1.faction, p2.faction):
+                    continue
+                dist = math.sqrt(
+                    (p1.position[0] - p2.position[0]) ** 2
+                    + (p1.position[1] - p2.position[1]) ** 2
+                    + (p1.position[2] - p2.position[2]) ** 2
+                )
+                if dist <= (p1.radius + p2.radius + 1.8):
+                    mid = (
+                        (p1.position[0] + p2.position[0]) * 0.5,
+                        (p1.position[1] + p2.position[1]) * 0.5,
+                        (p1.position[2] + p2.position[2]) * 0.5,
+                    )
+                    import numpy as _np
+                    import vector_rules_100 as _vr
+                    imp1 = _vr.VectorImpulse(
+                        origin=_np.asarray(p1.position, dtype=_np.float32),
+                        velocity=_np.asarray(p1.velocity, dtype=_np.float32),
+                        magnitude=float(p1.power),
+                        attr=_vr.skill_attr_vector(p1.skill_name),
+                        scale=1.0,
+                        skill=p1.skill_name,
+                        owner_id=p1.owner_id,
+                    )
+                    imp2 = _vr.VectorImpulse(
+                        origin=_np.asarray(p2.position, dtype=_np.float32),
+                        velocity=_np.asarray(p2.velocity, dtype=_np.float32),
+                        magnitude=float(p2.power),
+                        attr=_vr.skill_attr_vector(p2.skill_name),
+                        scale=1.0,
+                        skill=p2.skill_name,
+                        owner_id=p2.owner_id,
+                    )
+                    cres = _vr.resolve_vector_clash(imp1, imp2)
+                    vre = getattr(game, "vector_rule_engine", None)
+                    if vre is not None:
+                        vre.record_clash(cres, float(getattr(game, "elapsed", 0.0)))
+                    scene_destruction.destroy(game, "blast", mid, max(p1.dest_radius, p2.dest_radius) * 1.15, strength=1.55)
+                    self.trigger_hitstop(0.09)
+                    sound_fx.play("black_flash")
+                    self.trigger_shake(1.15, 0.40, origin=mid, cam_pos=cam_pos)
+                    if cres.outcome in ("cancelled", "fused_singularity"):
+                        dead_ids.add(p1.identifier)
+                        dead_ids.add(p2.identifier)
+                        banner = "VECTOR CANCEL!!" if cres.outcome == "cancelled" else "VECTOR FUSION!!"
+                        self.spawn_text(mid, banner, "#ffffff", duration=1.35)
+                    elif cres.outcome == "deflected":
+                        p1.power = cres.a_remaining_power
+                        p2.power = cres.b_remaining_power
+                        nlen = float(_np.linalg.norm(cres.net_vector)) or 1.0
+                        sp1 = math.sqrt(p1.velocity[0]**2 + p1.velocity[1]**2 + p1.velocity[2]**2) or 20.0
+                        p1.velocity = [float(cres.net_vector[0] / nlen * sp1), float(cres.net_vector[1] / nlen * sp1), float(cres.net_vector[2] / nlen * sp1)]
+                        self.spawn_text(mid, "VECTOR DEFLECT!", "#5cf4ff", duration=1.15)
+                    elif cres.outcome == "a_wins":
+                        dead_ids.add(p2.identifier)
+                        p1.power = cres.a_remaining_power
+                        self.spawn_text(mid, f"{p1.skill_name.upper()} DOMINATES!", p1.color, duration=1.25)
+                    else:
+                        dead_ids.add(p1.identifier)
+                        p2.power = cres.b_remaining_power
+                        self.spawn_text(mid, f"{p2.skill_name.upper()} DOMINATES!", p2.color, duration=1.25)
+                    msg = cres.summary
+                    self.clash_events.append(msg)
+                    events.append(f"beam_clash:{p1.skill_name}:{p2.skill_name}")
+                    if hasattr(game, "_set_message"):
+                        game._set_message(msg)
+
+        # 3) Actor Direct Hit Detection
+        for proj in self.projectiles:
+            if proj.identifier in dead_ids:
+                continue
+            attacker = by_id.get(proj.owner_id)
+            for target in actors:
+                if target.identifier == proj.owner_id or not target.alive:
+                    continue
+                if not boss_ai.are_factions_hostile(proj.faction, getattr(target, "faction", "hostile")):
+                    continue
+                tx, ty, tz = boss_ai._actor_pos(target)
+                hit_r = proj.radius + 3.2 * float(getattr(target, "size", 1.0))
+                if math.hypot(proj.position[0] - tx, proj.position[2] - tz) <= hit_r:
+                    if attacker is not None:
+                        prof = boss_ai.resolve_profile(attacker)
+                        hp_before = target.hp if proj.slash_lock else None
+                        boss_ai._resolve_skill_hit(game, attacker, target, proj.skill_name, prof)
+                        if proj.slash_lock:
+                            self.observe_world_slash(
+                                game, "hit", owner=proj.owner_id, shot=proj.identifier,
+                                target=target.identifier, point=(tx, ty, tz),
+                                damage=round(max(0.0, hp_before - target.hp), 2),
+                            )
+                    dead_ids.add(proj.identifier)
+                    events.append(f"proj_hit:{proj.skill_name}:{target.identifier}")
+                    break
+
+        self.projectiles = [p for p in self.projectiles if p.identifier not in dead_ids]
+        for proj in self.projectiles:
+            if proj.slash_lock is None or proj.slash_passed or not proj.trail:
+                continue
+            origin, aim = proj.slash_lock
+            previous = proj.trail[-1]
+            before = sum((pos - end) * (end - start) for pos, end, start in zip(previous, aim, origin))
+            after = sum((pos - end) * (end - start) for pos, end, start in zip(proj.position, aim, origin))
+            if before < 0.0 <= after:
+                ratio = -before / (after - before)
+                point = tuple(a + ratio * (b - a) for a, b in zip(previous, proj.position))
+                if math.dist(point, aim) <= proj.radius:
+                    proj.slash_passed = True
+                    self.observe_world_slash(game, "passed", owner=proj.owner_id, shot=proj.identifier,
+                                             point=point)
+        return events
+
+    @staticmethod
+    def _set_cell_bg_dark(grid, cols: int, x: int, y: int, packed_bgr: int = 0x100A08):
+        bgs = getattr(grid, "_bg_colors", None)
+        if bgs is not None:
+            idx = y * cols + x
+            if 0 <= idx < len(bgs):
+                bgs[idx] = packed_bgr
+
+    def draw(self, game):
+        """Render active 3D projectiles (with dark contrast halo + white-hot core) & high-contrast 3D callouts."""
+        grid = getattr(game, "grid", None)
+        proj_fn = getattr(game, "_project_world", None)
+        if grid is None or proj_fn is None:
+            return
+        cols, rows = int(game.columns), int(game.rows)
+
+        # Draw projectiles with 3-layer anime figure-ground separation:
+        # Outer dark halo (prevents mushing into neon buildings) -> Saturated ring -> Pure white core!
+        for p in self.projectiles:
+            for ti, tpos in enumerate(p.trail):
+                sc = proj_fn(tpos)
+                if sc is not None:
+                    cx, cy = int(sc[0]), int(sc[1])
+                    if 0 <= cx < cols and 0 <= cy < rows:
+                        self._set_cell_bg_dark(grid, cols, cx, cy, 0x140C0A)
+                        grid.put(cx, cy, "-" if ti < 3 else "*", p.color)
+            sc = proj_fn(tuple(p.position))
+            if sc is not None:
+                cx, cy = int(sc[0]), int(sc[1])
+                rad_px = 2 if p.radius >= 2.2 else 1
+                halo_r = rad_px + 1
+                for dy in range(-halo_r, halo_r + 1):
+                    for dx in range(-halo_r, halo_r + 1):
+                        xx, yy = cx + dx, cy + dy
+                        if not (0 <= xx < cols and 0 <= yy < rows):
+                            continue
+                        d2 = dx * dx + dy * dy
+                        if d2 <= rad_px * rad_px + 1:
+                            self._set_cell_bg_dark(grid, cols, xx, yy, 0x160D12)
+                            if d2 <= 1:
+                                grid.put(xx, yy, p.glyph if d2 == 0 else "@", "#ffffff")
+                            else:
+                                grid.put(xx, yy, "#", p.color)
+                        elif d2 <= halo_r * halo_r + 1:
+                            # 1-cell dark outline halo separating the beam from bright skyscrapers behind it
+                            self._set_cell_bg_dark(grid, cols, xx, yy, 0x0C0808)
+
+        # Draw at most 4 non-overlapping 3D floating callouts cleanly separated vertically
+        used_rows: set[int] = set()
+        for ft in self.floating_texts[-4:]:
+            sc = proj_fn(tuple(ft.position))
+            if sc is not None:
+                txt = ft.text[: max(0, cols - 4)]
+                cx, cy = int(sc[0]) - len(txt) // 2, int(sc[1])
+                while cy in used_rows or (cy - 1) in used_rows or (cy + 1) in used_rows:
+                    cy -= 2
+                if 5 <= cy < rows - 5:
+                    used_rows.add(cy)
+                    cx = max(1, min(cols - len(txt) - 2, cx))
+                    for px in range(max(0, cx - 1), min(cols, cx + len(txt) + 1)):
+                        self._set_cell_bg_dark(grid, cols, px, cy, 0x18100C)
+                    grid.text(cx, cy, txt, ft.color)
+
+
+# ---------------------------------------------------------------------------
+# 3. Universal Procedural Limb & Body Combat Animation (Zero Extra Voxels!)
+# ---------------------------------------------------------------------------
+
+def _classify_anim_zone(part_name: str) -> str:
+    low = str(part_name or "").lower()
+    if any(k in low for k in ("wheel", "halo", "aura", "orb", "ring")):
+        return "aura"
+    if any(k in low for k in ("wing", "feather")):
+        return "wing"
+    if any(k in low for k in ("arm", "hand", "blade", "sword", "claw", "staff", "weapon")):
+        return "arm"
+    if any(k in low for k in ("head", "hair", "crown", "antler", "horn", "face")):
+        return "head"
+    if any(k in low for k in ("leg", "shin", "foot", "pants", "hakama", "tail")):
+        return "leg"
+    return "torso"
+
+
+def step_actor_animations(game, dt: float, elapsed: float):
+    """Delegate to universal 6-joint 3D articulated skeleton rig (facing, run gait, slash arc, dodge lean, jump)."""
+    skeleton_rig.step_articulated_rig(game, dt, elapsed)
+    return
+    rasterizer = getattr(game, "rasterizer", None)
+    roster = getattr(game, "roster", None)
+    if rasterizer is None or roster is None or dt <= 0.0:
+        return
+
+    n_off = len(rasterizer.offsets)
+    actors = list(roster.actors.values())
+    by_id = {a.identifier: a for a in actors}
+
+    for actor in actors:
+        if not actor.part_glyphs:
+            continue
+        # Decay short pose timers
+        actor._strike_timer = max(0.0, float(getattr(actor, "_strike_timer", 0.0)) - dt)
+        actor._recoil_timer = max(0.0, float(getattr(actor, "_recoil_timer", 0.0)) - dt)
+
+        # Undo previous frame's animation delta so anchor movement & cut_offsets NEVER drift!
+        prev_deltas: dict[str, tuple[float, float, float]] = getattr(actor, "_anim_prev_deltas", None) or {}
+        if prev_deltas:
+            for pname, (pdx, pdy, pdz) in prev_deltas.items():
+                idxs = actor.part_glyphs.get(pname)
+                if idxs and (abs(pdx) > 1e-5 or abs(pdy) > 1e-5 or abs(pdz) > 1e-5):
+                    arr = np.asarray(idxs, dtype=np.intp)
+                    arr = arr[arr < n_off]
+                    if len(arr):
+                        rasterizer.offsets[arr, 0] -= pdx
+                        rasterizer.offsets[arr, 1] -= pdy
+                        rasterizer.offsets[arr, 2] -= pdz
+        actor._anim_prev_deltas = {}
+
+        if not actor.alive or not getattr(actor, "roster_visible", True):
+            continue
+
+        # Determine facing vector toward current target (defaults to +Z)
+        fx, fz = 0.0, 1.0
+        tid = getattr(actor, "ai_target_id", "")
+        if tid and tid in by_id:
+            tx, tz = by_id[tid].anchor
+            ax, az = actor.anchor
+            d = math.hypot(tx - ax, tz - az)
+            if d > 0.1:
+                fx, fz = (tx - ax) / d, (tz - az) / d
+
+        tele = float(getattr(actor, "ai_telegraph", 0.0))
+        strike = float(getattr(actor, "_strike_timer", 0.0))
+        recoil = float(getattr(actor, "_recoil_timer", 0.0))
+        h_scale = max(1.15, float(getattr(actor, "center_height", 6.5)) / 4.2)
+        phase = elapsed * 3.8 + (hash(actor.identifier) % 13) * 0.45
+        breathe = math.sin(phase) * 0.48 * h_scale
+        arm_sway = math.sin(phase * 1.35) * 0.62 * h_scale
+        stride = math.sin(elapsed * 10.5 + (hash(actor.identifier) % 7)) * 0.58 * h_scale
+
+        new_deltas: dict[str, tuple[float, float, float]] = {}
+        for pname, idxs in actor.part_glyphs.items():
+            if not idxs or pname in getattr(actor, "severed_parts", ()):
+                continue
+            zone = _classify_anim_zone(pname)
+            dx = dy = dz = 0.0
+            side_sign = 1.0 if ("left" in pname.lower() or (hash(pname) & 1)) else -1.0
+
+            # 1) Bold rhythmic battle stance breathing, arm guard sway & aura hover
+            if zone in ("torso", "head"):
+                dy += breathe
+            elif zone == "arm":
+                dy += breathe * 0.8 + arm_sway * side_sign * 0.55
+                dx += fx * arm_sway * side_sign * 0.45
+                dz += fz * arm_sway * side_sign * 0.45
+            elif zone == "aura":
+                dy += math.sin(phase * 2.0) * 0.72 * h_scale
+            elif zone == "wing":
+                dy += math.sin(phase * 2.4) * 0.95 * h_scale
+            elif zone == "leg":
+                dy += max(0.0, stride * side_sign)
+                dx += fx * stride * side_sign * 0.45
+                dz += fz * stride * side_sign * 0.45
+
+            # 2) Telegraph Wind-Up: arms shoot up high overhead & pull back!
+            if tele > 0.0:
+                w = min(1.0, tele / 0.35)
+                if zone == "arm":
+                    dy += 2.15 * h_scale * w
+                    dx -= fx * 1.15 * h_scale * w
+                    dz -= fz * 1.15 * h_scale * w
+                elif zone in ("torso", "head"):
+                    dx -= fx * 0.70 * h_scale * w
+                    dz -= fz * 0.70 * h_scale * w
+                elif zone == "aura":
+                    dy += 1.10 * h_scale * w
+
+            # 3) Strike Follow-Through Lunge: body & arms snap forward aggressively!
+            if strike > 0.0:
+                s = min(1.0, strike / 0.28)
+                if zone == "arm":
+                    dx += fx * 2.80 * h_scale * s
+                    dz += fz * 2.80 * h_scale * s
+                    dy -= 0.95 * h_scale * s
+                elif zone in ("torso", "head"):
+                    dx += fx * 1.45 * h_scale * s
+                    dz += fz * 1.45 * h_scale * s
+
+            # 4) Hit Recoil Flinch: head & torso snap back with crisp impact jitter!
+            if recoil > 0.0:
+                r = min(1.0, recoil / 0.22)
+                jitter = math.sin(elapsed * 65.0) * 0.42 * h_scale * r
+                if zone in ("head", "torso", "arm"):
+                    dx += (-fx * 1.55 * h_scale + jitter) * r
+                    dz += (-fz * 1.55 * h_scale - jitter) * r
+                    dy += 0.35 * h_scale * r
+
+            if abs(dx) > 1e-4 or abs(dy) > 1e-4 or abs(dz) > 1e-4:
+                arr = np.asarray(idxs, dtype=np.intp)
+                arr = arr[arr < n_off]
+                if len(arr):
+                    rasterizer.offsets[arr, 0] += dx
+                    rasterizer.offsets[arr, 1] += dy
+                    rasterizer.offsets[arr, 2] += dz
+                    new_deltas[pname] = (dx, dy, dz)
+
+        actor._anim_prev_deltas = new_deltas
+
+
+# ---------------------------------------------------------------------------
+# 4. Fighting-Game Top VS Health Bars (with Delayed Damage Trail) + 3D Overhead Bars
+# ---------------------------------------------------------------------------
+
+def _actor_status_tag(actor) -> str:
+    tags = []
+    if actor.preset == "gojo_satoru":
+        tags.append("INFINITY")
+    if float(getattr(actor, "domain_burnout", 0.0)) > 0.0:
+        tags.append("BURNOUT")
+    if actor.preset == "mahoraga":
+        if actor.adaptation_immune:
+            tags.append(f"IMMUNE:{len(actor.adaptation_immune)}")
+        elif actor.adaptation_stacks:
+            top = max(actor.adaptation_stacks.values())
+            tags.append(f"WHEEL {top}/4")
+    if actor.preset == "merged_beast_agito":
+        tags.append("RCT")
+    if float(getattr(actor, "time_lock_remaining", 0.0)) > 0.0:
+        tags.append("STUN")
+    return f" [{' '.join(tags)}]" if tags else ""
+
+
+def _build_bar_segments(hp: float, trail_hp: float, max_hp: float, width: int) -> tuple[str, str, str]:
+    m = max(1.0, float(max_hp))
+    fill_n = max(0, min(width, int(round((max(0.0, hp) / m) * width))))
+    trail_n = max(fill_n, min(width, int(round((max(hp, trail_hp) / m) * width))))
+    return ("█" * fill_n, "▒" * (trail_n - fill_n), "░" * (width - trail_n))
+
+
+def draw_boss_health_bars(game, dt: float = 0.033):
+    """Draw polished fighting-game VS health bars (with damage trail & status badges) + 3D overhead bars."""
+    grid = getattr(game, "grid", None)
+    roster = getattr(game, "roster", None)
+    if grid is None or roster is None:
+        return
+    cols, rows = int(game.columns), int(game.rows)
+    if cols < 48 or rows < 18:
+        return
+
+    alive_bosses = [
+        a for a in roster.actors.values()
+        if a.alive and getattr(a, "roster_visible", True) and a.max_hp >= 300.0
+    ]
+    if not alive_bosses:
+        return
+
+    # Smoothly drain delayed damage trail (`_display_hp`) toward actual `hp`
+    for a in alive_bosses:
+        dhp = float(getattr(a, "_display_hp", a.hp))
+        if dhp < a.hp:
+            dhp = a.hp
+        elif dhp > a.hp:
+            dhp = max(a.hp, dhp - max(60.0, a.max_hp * 0.35) * dt)
+        a._display_hp = dhp
+
+    import boss_ai
+    duel = boss_ai.active_duel_pair(game)
+
+    # 1) Top Fighting-Game Split VS Health Bars when two opposing Bosses are fighting!
+    if duel is not None:
+        left_a, right_a = duel
+        bar_w = max(12, min(32, (cols - 30) // 2))
+        mid_x = cols // 2
+
+        # Left fighter (Team A - Cyan/Ice)
+        l_name = f"{left_a.preset.upper()}{_actor_status_tag(left_a)} {left_a.hp:.0f}/{left_a.max_hp:.0f}"
+        l_fill, l_trail, l_empty = _build_bar_segments(left_a.hp, getattr(left_a, "_display_hp", left_a.hp), left_a.max_hp, bar_w)
+        lx = max(2, mid_x - 4 - bar_w)
+        grid.text(lx, 2, l_name[: bar_w + 10], "#75e8ff")
+        grid.text(lx, 3, l_fill, "#48d6ff")
+        grid.text(lx + len(l_fill), 3, l_trail, "#ffe066")
+        grid.text(lx + len(l_fill) + len(l_trail), 3, l_empty, "#263448")
+
+        # Center VS badge
+        grid.text(mid_x - 2, 3, " VS ", "#ffdd66")
+
+        # Right fighter (Team B - Crimson/Gold)
+        r_name = f"{right_a.preset.upper()}{_actor_status_tag(right_a)} {right_a.hp:.0f}/{right_a.max_hp:.0f}"
+        r_fill, r_trail, r_empty = _build_bar_segments(right_a.hp, getattr(right_a, "_display_hp", right_a.hp), right_a.max_hp, bar_w)
+        rx = min(cols - bar_w - 2, mid_x + 3)
+        grid.text(rx, 2, r_name[: max(8, cols - rx - 1)], "#ff7b8a")
+        grid.text(rx, 3, r_fill, "#ff4f64")
+        grid.text(rx + len(r_fill), 3, r_trail, "#ffd24d")
+        grid.text(rx + len(r_fill) + len(r_trail), 3, r_empty, "#3a222c")
+
+    # 2) Clean single-word head markers (no bulky bars blocking fighter silhouettes; top VS bar shows exact HP)
+    proj_fn = getattr(game, "_project_world", None)
+    if proj_fn is None:
+        return
+    used_tag_rows: list[tuple[int, int]] = []
+    for actor in alive_bosses:
+        ax, az = actor.anchor
+        head_y = float(getattr(actor, "base_y", 0.0)) + float(getattr(actor, "center_height", 6.0)) * 2.35 + 2.8
+        sc = proj_fn((ax, head_y, az))
+        if sc is None:
+            continue
+        cx, cy = int(sc[0]), int(sc[1])
+        if not (7 <= cy < rows - 6 and 6 <= cx < cols - 6):
+            continue
+        short_name = actor.preset.split("_")[-1].upper()[:8]
+        for ox, oy in used_tag_rows:
+            if abs(oy - cy) <= 1 and abs(ox - cx) < 12:
+                cy = max(7, cy - 2)
+        used_tag_rows.append((cx, cy))
+        tx0 = max(2, min(cols - len(short_name) - 2, cx - len(short_name) // 2))
+        col_main = "#75e8ff" if getattr(actor, "faction", "") == "team_a" else "#ff7888"
+        grid.text(tx0, cy, short_name, col_main)

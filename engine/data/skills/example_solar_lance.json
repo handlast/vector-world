@@ -1,0 +1,19 @@
+{
+  "skill_id": "solar_lance",
+  "group": "magic_arcane",
+  "label": "烈阳贯枪",
+  "action": "solar_lance",
+  "stage": 3,
+  "sigil": "=>",
+  "accent": "#ffcf56",
+  "channels": ["hp_damage", "poise_damage", "movement"],
+  "vector_mode": "repulse_blast",
+  "vector_strength": 1.45,
+  "hp_damage": 135.0,
+  "poise_damage": 65.0,
+  "cast_kind": "field",
+  "radius": 14.0,
+  "duration": 1.0,
+  "mana_cost": 26.0,
+  "cooldown": 1.6
+}

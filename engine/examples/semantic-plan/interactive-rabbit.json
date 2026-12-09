@@ -1,0 +1,224 @@
+{
+  "format": "semantic-model-plan/1",
+  "entity": {
+    "id": "interactive-rabbit",
+    "name": "草地兔子",
+    "kind": "animal/rabbit",
+    "material": "warm fur, pink ears and dark eyes",
+    "description": "面向右侧的兔子，具有长耳、圆尾和可辨识前腿，可接受植物性食物。"
+  },
+  "composition": {
+    "category": "animal",
+    "behavior": "idle",
+    "collision": "ellipse",
+    "identity": [
+      "rounded body and head",
+      "two long upright ears",
+      "visible side eye",
+      "short fore and hind legs",
+      "small round tail",
+      "herbivorous"
+    ]
+  },
+  "bones": [
+    {"id": "head", "parent": "body", "position": [7, 5.5, 0.5]},
+    {"id": "ear-left", "parent": "head", "position": [5.5, 9, 0.5]},
+    {"id": "ear-right", "parent": "head", "position": [9, 9.5, 0.5]},
+    {"id": "front-leg", "parent": "body", "position": [5.5, -3.5, 1]},
+    {"id": "back-leg", "parent": "body", "position": [-5.5, -3.5, 1]}
+  ],
+  "primitives": [
+    {
+      "op": "ellipsoid",
+      "center": [0, 0, 0],
+      "radii": [8.4, 6.2, 4.2],
+      "part": "body",
+      "role": "body",
+      "material": "warm grey-brown rabbit fur",
+      "top_color": "#c9b8a8",
+      "side_color": "#8e7769",
+      "bottom_color": "#5c4a45",
+      "latitude_steps": 10,
+      "longitude_steps": 26
+    },
+    {
+      "op": "ellipsoid",
+      "center": [2.5, -1.0, 3.5],
+      "radii": [5.1, 3.8, 0.8],
+      "part": "belly",
+      "role": "surface",
+      "material": "pale belly fur",
+      "top_color": "#f1e7d9",
+      "side_color": "#d8c9b7",
+      "bottom_color": "#ad9b8a",
+      "latitude_steps": 5,
+      "longitude_steps": 18
+    },
+    {
+      "op": "ellipsoid",
+      "center": [7.2, 5.8, 0.8],
+      "radii": [5.0, 4.6, 4.1],
+      "part": "head",
+      "role": "head",
+      "material": "rabbit head fur",
+      "top_color": "#d4c4b5",
+      "side_color": "#998175",
+      "bottom_color": "#67534e",
+      "weights": [["head", 1.0]],
+      "latitude_steps": 9,
+      "longitude_steps": 22
+    },
+    {
+      "op": "tube",
+      "points": [[5.5, 8.7, 0.5], [4.2, 13.0, 0.7], [3.8, 17.5, 0.8]],
+      "radii": [1.35, 1.0, 0.55],
+      "bones": ["ear-left", "ear-left"],
+      "part": "ear-left",
+      "role": "head",
+      "material": "long rabbit ear",
+      "color": "#b79e91"
+    },
+    {
+      "op": "tube",
+      "points": [[9.0, 9.0, 0.5], [10.2, 13.5, 0.7], [10.7, 18.0, 0.8]],
+      "radii": [1.3, 0.98, 0.52],
+      "bones": ["ear-right", "ear-right"],
+      "part": "ear-right",
+      "role": "head",
+      "material": "long rabbit ear",
+      "color": "#b79e91"
+    },
+    {
+      "op": "tube",
+      "points": [[5.3, 9.0, 1.2], [4.0, 12.8, 1.4], [3.7, 16.8, 1.5]],
+      "radii": [0.7, 0.48, 0.12],
+      "bones": ["ear-left", "ear-left"],
+      "part": "ear-inner-left",
+      "role": "sensor",
+      "material": "pink inner ear",
+      "color": "#e9a9ad"
+    },
+    {
+      "op": "tube",
+      "points": [[10.2, 9.5, 1.2], [11.4, 13.0, 1.4], [11.9, 16.7, 1.5]],
+      "radii": [0.68, 0.46, 0.12],
+      "bones": ["ear-right", "ear-right"],
+      "part": "ear-inner-right",
+      "role": "sensor",
+      "material": "pink inner ear",
+      "color": "#e9a9ad"
+    },
+    {
+      "op": "cylinder",
+      "center": [10.6, 6.5, 4.25],
+      "radius": 0.56,
+      "length": 0.25,
+      "axis": "z",
+      "part": "eye",
+      "role": "sensor",
+      "material": "dark rabbit eye",
+      "color": "#201818",
+      "accent": "#f5e8ca",
+      "sections": 2,
+      "ring_size": 12,
+      "weights": [["head", 1.0]]
+    },
+    {
+      "op": "ellipsoid",
+      "center": [12.2, 4.7, 1.8],
+      "radii": [0.75, 0.52, 1.2],
+      "part": "nose",
+      "role": "sensor",
+      "material": "pink rabbit nose",
+      "top_color": "#ffc9ca",
+      "side_color": "#e89a9f",
+      "bottom_color": "#a85f68",
+      "weights": [["head", 1.0]],
+      "latitude_steps": 3,
+      "longitude_steps": 10
+    },
+    {
+      "op": "tube",
+      "points": [[11.0, 5.1, 2.5], [14.6, 5.6, 2.8]],
+      "radii": [0.12, 0.06],
+      "bones": ["head"],
+      "part": "whiskers-upper",
+      "role": "sensor",
+      "material": "fine whisker",
+      "color": "#e8ded0",
+      "ring_size": 4
+    },
+    {
+      "op": "tube",
+      "points": [[11.0, 4.3, 2.5], [14.4, 3.7, 2.8]],
+      "radii": [0.12, 0.06],
+      "bones": ["head"],
+      "part": "whiskers-lower",
+      "role": "sensor",
+      "material": "fine whisker",
+      "color": "#e8ded0",
+      "ring_size": 4
+    },
+    {
+      "op": "tube",
+      "points": [[5.8, -3.8, 0.8], [6.5, -7.8, 1.3], [7.3, -9.2, 2.1]],
+      "radii": [1.25, 0.82, 0.62],
+      "bones": ["front-leg", "front-leg"],
+      "part": "front-leg",
+      "role": "limb",
+      "material": "rabbit foreleg",
+      "color": "#8f796d"
+    },
+    {
+      "op": "tube",
+      "points": [[-5.7, -3.8, 0.5], [-7.0, -7.5, 1.0], [-5.4, -9.3, 2.0]],
+      "radii": [1.55, 0.95, 0.7],
+      "bones": ["back-leg", "back-leg"],
+      "part": "back-leg",
+      "role": "limb",
+      "material": "folded rabbit hind leg",
+      "color": "#806b62"
+    },
+    {
+      "op": "ellipsoid",
+      "center": [7.5, -9.2, 2.4],
+      "radii": [1.65, 0.6, 2.2],
+      "part": "front-paw",
+      "role": "limb",
+      "material": "rabbit paw",
+      "top_color": "#d3c1b1",
+      "side_color": "#a08778",
+      "bottom_color": "#65514b",
+      "weights": [["front-leg", 1.0]],
+      "latitude_steps": 3,
+      "longitude_steps": 10
+    },
+    {
+      "op": "ellipsoid",
+      "center": [-5.0, -9.2, 2.2],
+      "radii": [2.0, 0.65, 2.5],
+      "part": "back-paw",
+      "role": "limb",
+      "material": "rabbit hind paw",
+      "top_color": "#d3c1b1",
+      "side_color": "#9b8175",
+      "bottom_color": "#604d47",
+      "weights": [["back-leg", 1.0]],
+      "latitude_steps": 3,
+      "longitude_steps": 10
+    },
+    {
+      "op": "ellipsoid",
+      "center": [-8.3, 0.0, -1.2],
+      "radii": [2.0, 2.0, 1.8],
+      "part": "tail",
+      "role": "body",
+      "material": "round pale tail",
+      "top_color": "#fff8eb",
+      "side_color": "#ded2c2",
+      "bottom_color": "#a99a8b",
+      "latitude_steps": 4,
+      "longitude_steps": 12
+    }
+  ]
+}

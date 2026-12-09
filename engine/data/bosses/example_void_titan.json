@@ -1,0 +1,23 @@
+{
+  "preset": "void_titan",
+  "name": "虚空泰坦（JSON蓝图示例Boss）",
+  "max_hp": 1100.0,
+  "max_poise": 380.0,
+  "speed": 1.15,
+  "center_height": 9.0,
+  "move_axis": [1.0, 0.0],
+  "move_span": 3.0,
+  "ellipsoids": [
+    [0.0, 8.8, 0.0, 3.0, 4.5, 2.4, "titan-torso", "▓", "#7a70a8", 7, 20],
+    [0.0, 14.0, 0.2, 1.4, 1.5, 1.3, "titan-head", "◆", "#d6ccff", 5, 14]
+  ],
+  "rings": [
+    [0.0, 16.5, 0.0, 3.4, 24, "titan-halo", "O", "#9bf6ff"]
+  ],
+  "beams": [
+    [[3.0, 8.0, 0.0], [6.8, 4.5, 1.2], 12, "titan-blade", "/", "#ffd670"],
+    [[-3.0, 8.0, 0.0], [-6.8, 4.5, 1.2], 12, "titan-arm-left", "\\", "#b8a8ff"]
+  ],
+  "armor_parts": ["titan-halo"],
+  "core_part": "titan-head"
+}

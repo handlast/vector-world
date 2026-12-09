@@ -1,0 +1,851 @@
+import * as THREE from "three";
+import { CITY_OUTER_CELL_WIDTH, classifyOuterCityFloor } from "./city_floor_layout.js";
+
+const VEC1_MAGIC = 0x31434556; // "VEC1" little-endian
+const ENV_MAX_SCALE = 6.0;
+const ACTOR_MAX_SCALE = 1.25;
+
+// Widen only the stable terrain topology identified on the full VEC1 upload.
+// A live voxel still uses its own Y offset; detached structure isn't tagged.
+const CITY_GROUND_SHAPE = /* glsl */ `
+  vec3 glyphExtents(vec3 p, float outerGround, float scale) {
+    vec3 size = vec3(scale);
+    if (uFlattenGround > 0.5) {
+      if (outerGround > 0.5 || (p.y < 0.45 && p.y > -0.35)) size.y = scale * 0.28;
+      if (outerGround > 0.5) size.xz = vec2(${CITY_OUTER_CELL_WIDTH.toFixed(3)});
+    }
+    return size;
+  }
+`;
+
+const FILL_VERTEX = /* glsl */ `
+  attribute vec3 instancePos;
+  attribute vec4 instanceColorScale;
+  attribute float instanceOuterFloor;
+
+  uniform float uMaxScale;
+  uniform float uFlattenGround;
+
+  varying vec3 vNormalWorld;
+  varying vec3 vColor;
+  varying vec3 vWorldPos;
+  varying float vVisible;
+
+  ${CITY_GROUND_SHAPE}
+
+  void main() {
+    float scale = instanceColorScale.a * uMaxScale;
+    if (scale <= 0.001) {
+      vVisible = 0.0;
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      return;
+    }
+    vVisible = 1.0;
+    vec3 localScale = glyphExtents(instancePos, instanceOuterFloor, scale);
+    vec3 worldPos = instancePos + position * localScale;
+    vWorldPos = worldPos;
+    vNormalWorld = normalize(normal);
+    vColor = instanceColorScale.rgb;
+    gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
+  }
+`;
+
+const FILL_FRAGMENT = /* glsl */ `
+  uniform vec3 uKeyDir;
+  uniform vec3 uRimColor;
+  uniform vec3 uShadowTint;
+  uniform vec3 uFogColor;
+  uniform float uFogNear;
+  uniform float uFogFar;
+  uniform float uEmissiveBoost;
+
+  varying vec3 vNormalWorld;
+  varying vec3 vColor;
+  varying vec3 vWorldPos;
+  varying float vVisible;
+
+  void main() {
+    if (vVisible < 0.5) discard;
+
+    vec3 N = normalize(vNormalWorld);
+    vec3 V = normalize(cameraPosition - vWorldPos);
+    float ndotl = dot(N, uKeyDir);
+
+    // MAPPA / BMX_Racer Chromatic Cel-Shading: hue-shifted nocturnal violet shadows (never muddy gray!)
+    vec3 surface = mix(vColor * vColor, vColor, 0.38);
+    vec3 shadowCol = mix(surface * vec3(0.31, 0.39, 0.60), vec3(0.025, 0.028, 0.065), 0.35);
+    vec3 midCol = surface * vec3(0.65, 0.74, 0.92);
+    vec3 highCol = surface * vec3(0.82, 0.91, 1.04);
+    vec3 lit = ndotl > 0.46 ? highCol : (ndotl > 0.02 ? midCol : shadowCol);
+
+    // Height-based Shibuya Neon Street Bounce Light (magenta-cyan urban glow on lower floors & road)
+    float streetGlow = exp(-max(0.0, vWorldPos.y) * 0.055);
+    vec3 bounceCol = mix(vec3(0.17, 0.08, 0.25), vec3(0.055, 0.18, 0.26), smoothstep(-14.0, 14.0, vWorldPos.x));
+    lit += bounceCol * streetGlow * 0.24;
+
+    // Wet-asphalt moonlight specular sheen on road tiles + crisp stepped Fresnel rim on buildings
+    float rim = pow(1.0 - max(dot(N, V), 0.0), 2.4);
+    float rimStep = smoothstep(0.42, 0.62, rim);
+    lit += uRimColor * rimStep * (N.y > 0.85 ? 0.12 : 0.27);
+
+    // Auto-boost bright neon windows / cursed-energy voxels cleanly
+    float maxC = max(vColor.r, max(vColor.g, vColor.b));
+    float minC = min(vColor.r, min(vColor.g, vColor.b));
+    float sat = maxC > 0.001 ? (maxC - minC) / maxC : 0.0;
+    float energy = smoothstep(0.64, 0.92, maxC) * smoothstep(0.32, 0.70, sat);
+    lit = mix(lit, vColor * uEmissiveBoost, energy * 0.75);
+
+    // Quantised 4-Plateau Anime Atmospheric Depth Fog (stacks foreground / mid / distant skyline cleanly!)
+    float dist = length(cameraPosition - vWorldPos);
+    float rawFog = smoothstep(uFogNear * 0.85, uFogFar * 1.15, dist);
+    float steppedFog = mix(rawFog, floor(rawFog * 4.0) / 4.0, 0.45);
+    vec3 fogTint = mix(vec3(0.042, 0.056, 0.105), uFogColor, 0.35);
+    vec3 finalColor = mix(lit, fogTint, steppedFog * 0.82);
+
+    gl_FragColor = vec4(finalColor, 1.0);
+  }
+`;
+
+const OUTLINE_VERTEX = /* glsl */ `
+  attribute vec3 instancePos;
+  attribute vec4 instanceColorScale;
+  attribute float instanceOuterFloor;
+
+  uniform float uMaxScale;
+  uniform float uOutlineExpand;
+  uniform float uFlattenGround;
+
+  varying float vVisible;
+  varying float vFogFactor;
+
+  uniform float uFogNear;
+  uniform float uFogFar;
+
+  ${CITY_GROUND_SHAPE}
+
+  void main() {
+    float scale = instanceColorScale.a * uMaxScale;
+    if (scale <= 0.001) {
+      vVisible = 0.0;
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      return;
+    }
+    vVisible = 1.0;
+    vec3 localScale = glyphExtents(instancePos, instanceOuterFloor, scale);
+    vec3 expanded = position * localScale + normal * (scale * uOutlineExpand);
+    vec3 worldPos = instancePos + expanded;
+    float dist = length(cameraPosition - worldPos);
+    vFogFactor = smoothstep(uFogNear, uFogFar, dist);
+    gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
+  }
+`;
+
+const OUTLINE_FRAGMENT = /* glsl */ `
+  uniform vec3 uInkColor;
+  uniform vec3 uFogColor;
+
+  varying float vVisible;
+  varying float vFogFactor;
+
+  void main() {
+    if (vVisible < 0.5) discard;
+    vec3 color = mix(uInkColor, uFogColor, vFogFactor * 0.90);
+    gl_FragColor = vec4(color, 1.0);
+  }
+`;
+
+function createInstancedLayer({
+  capacity,
+  maxScale,
+  outlineExpand,
+  flattenGround,
+  rimColor,
+  inkColor,
+  emissiveBoost,
+  fogNear,
+  fogFar,
+}) {
+  const baseBox = new THREE.BoxGeometry(1, 1, 1);
+  const geometry = new THREE.InstancedBufferGeometry();
+  geometry.index = baseBox.index;
+  geometry.attributes.position = baseBox.attributes.position;
+  geometry.attributes.normal = baseBox.attributes.normal;
+
+  const posArray = new Float32Array(capacity * 3);
+  const colorArray = new Uint8Array(capacity * 4);
+  const outerFloorArray = new Uint8Array(capacity);
+
+  const posAttr = new THREE.InstancedBufferAttribute(posArray, 3);
+  posAttr.setUsage(THREE.DynamicDrawUsage);
+  const colorAttr = new THREE.InstancedBufferAttribute(colorArray, 4, true);
+  colorAttr.setUsage(THREE.DynamicDrawUsage);
+  const outerFloorAttr = new THREE.InstancedBufferAttribute(outerFloorArray, 1);
+
+  geometry.setAttribute("instancePos", posAttr);
+  geometry.setAttribute("instanceColorScale", colorAttr);
+  geometry.setAttribute("instanceOuterFloor", outerFloorAttr);
+  geometry.instanceCount = 0;
+
+  const keyDir = new THREE.Vector3(0.42, 0.84, 0.34).normalize();
+  const fogColor = new THREE.Color(0x050711);
+
+  const fillMaterial = new THREE.ShaderMaterial({
+    vertexShader: FILL_VERTEX,
+    fragmentShader: FILL_FRAGMENT,
+    uniforms: {
+      uMaxScale: { value: maxScale },
+      uFlattenGround: { value: flattenGround ? 1.0 : 0.0 },
+      uKeyDir: { value: keyDir },
+      uRimColor: { value: new THREE.Color(rimColor) },
+      uShadowTint: { value: new THREE.Color(0x0c132a) },
+      uFogColor: { value: fogColor },
+      uFogNear: { value: fogNear },
+      uFogFar: { value: fogFar },
+      uEmissiveBoost: { value: emissiveBoost },
+    },
+    side: THREE.FrontSide,
+    depthWrite: true,
+    depthTest: true,
+  });
+
+  const outlineMaterial = new THREE.ShaderMaterial({
+    vertexShader: OUTLINE_VERTEX,
+    fragmentShader: OUTLINE_FRAGMENT,
+    uniforms: {
+      uMaxScale: { value: maxScale },
+      uOutlineExpand: { value: outlineExpand },
+      uFlattenGround: { value: flattenGround ? 1.0 : 0.0 },
+      uInkColor: { value: new THREE.Color(inkColor) },
+      uFogColor: { value: fogColor },
+      uFogNear: { value: fogNear },
+      uFogFar: { value: fogFar },
+    },
+    side: THREE.BackSide,
+    depthWrite: true,
+    depthTest: true,
+  });
+
+  const fillMesh = new THREE.Mesh(geometry, fillMaterial);
+  fillMesh.frustumCulled = false;
+  fillMesh.renderOrder = 1;
+
+  const outlineMesh = new THREE.Mesh(geometry, outlineMaterial);
+  outlineMesh.frustumCulled = false;
+  outlineMesh.renderOrder = 0;
+
+  const group = new THREE.Group();
+  group.add(outlineMesh);
+  group.add(fillMesh);
+
+  return {
+    group,
+    geometry,
+    fillMaterial,
+    outlineMaterial,
+    posArray,
+    colorArray,
+    posAttr,
+    colorAttr,
+    outerFloorArray,
+    outerFloorAttr,
+    capacity,
+    resize(nextCapacity) {
+      const target = Math.max(nextCapacity, 1024);
+      this.posArray = new Float32Array(target * 3);
+      this.colorArray = new Uint8Array(target * 4);
+      this.posAttr = new THREE.InstancedBufferAttribute(this.posArray, 3);
+      this.posAttr.setUsage(THREE.DynamicDrawUsage);
+      this.colorAttr = new THREE.InstancedBufferAttribute(this.colorArray, 4, true);
+      this.colorAttr.setUsage(THREE.DynamicDrawUsage);
+      this.geometry.setAttribute("instancePos", this.posAttr);
+      this.geometry.setAttribute("instanceColorScale", this.colorAttr);
+      this.outerFloorArray = new Uint8Array(target);
+      this.outerFloorAttr = new THREE.InstancedBufferAttribute(this.outerFloorArray, 1);
+      this.geometry.setAttribute("instanceOuterFloor", this.outerFloorAttr);
+      this.capacity = target;
+    },
+    dispose() {
+      this.geometry.dispose();
+      this.fillMaterial.dispose();
+      this.outlineMaterial.dispose();
+    },
+  };
+}
+
+export class VectorArenaRenderer {
+  constructor(scene) {
+    this.scene = scene;
+    this.root = new THREE.Group();
+    this.root.name = "vector-arena-root";
+    this.scene.add(this.root);
+
+    this.envLayer = createInstancedLayer({
+      capacity: 30000,
+      maxScale: ENV_MAX_SCALE,
+      outlineExpand: 0.036,
+      flattenGround: true,
+      rimColor: 0x3b8cff,
+      inkColor: 0x050712,
+      emissiveBoost: 1.55,
+      fogNear: 95.0,
+      fogFar: 280.0,
+    });
+
+    this.actorLayer = createInstancedLayer({
+      capacity: 28000,
+      maxScale: ACTOR_MAX_SCALE,
+      outlineExpand: 0.085,
+      flattenGround: false,
+      rimColor: 0x62f6ff,
+      inkColor: 0x04050c,
+      emissiveBoost: 1.75,
+      fogNear: 120.0,
+      fogFar: 320.0,
+    });
+
+    this.cityLayer = createInstancedLayer({
+      capacity: 36000,
+      maxScale: 6.0,
+      outlineExpand: 0.032,
+      flattenGround: false,
+      rimColor: 0x4ca8ff,
+      inkColor: 0x050712,
+      emissiveBoost: 1.48,
+      fogNear: 105.0,
+      fogFar: 300.0,
+    });
+
+    this.root.add(this.envLayer.group);
+    this.root.add(this.cityLayer.group);
+    this.root.add(this.actorLayer.group);
+
+    this.cityCount = 0;
+    this.cityState = new Uint8Array(0); // 0=intact, 1=flying, 2=settled, 3=vaporized
+    this.cityVel = new Float32Array(0);
+    this.cityBuildingId = new Int16Array(0);
+    this.cityBaseY = new Float32Array(0);
+    this.cityDestroyed = 0;
+    this.citySignature = "";
+    this.processedBeams = new Set();
+    this.processedSlashes = new Set();
+    this.shrineSliceAccum = 0;
+
+    this.enabled = true;
+    this.actorsEnabled = true;
+    this.envEnabled = true;
+    this.hasReceivedFrame = false;
+
+    this.stats = {
+      envTotal: 0,
+      envDeltaLast: 0,
+      envDestroyed: 0,
+      outerGroundPoints: 0,
+      actorPoints: 0,
+      binaryFrames: 0,
+      lastBytes: 0,
+    };
+  }
+
+  setMode({ envEnabled = this.envEnabled, actorsEnabled = this.actorsEnabled } = {}) {
+    this.envEnabled = Boolean(envEnabled);
+    this.actorsEnabled = Boolean(actorsEnabled);
+    this.enabled = this.envEnabled || this.actorsEnabled;
+    this.envLayer.group.visible = this.envEnabled && this.hasReceivedFrame;
+    this.cityLayer.group.visible = false;
+    this.actorLayer.group.visible = this.actorsEnabled && this.hasReceivedFrame;
+  }
+
+  clear() {
+    this.envLayer.geometry.instanceCount = 0;
+    this.cityLayer.geometry.instanceCount = 0;
+    this.cityCount = 0;
+    this.citySignature = "";
+    this.cityDestroyed = 0;
+    this.actorLayer.geometry.instanceCount = 0;
+    this.stats.envTotal = 0;
+    this.stats.actorPoints = 0;
+    this.stats.envDestroyed = 0;
+  }
+
+  applyBinaryFrame(buffer) {
+    if (!(buffer instanceof ArrayBuffer) || buffer.byteLength < 24) {
+      return false;
+    }
+    const header = new Uint32Array(buffer, 0, 6);
+    if (header[0] !== VEC1_MAGIC) {
+      return false;
+    }
+
+    const flags = header[1];
+    const fullEnv = (flags & 1) !== 0;
+    const hasActors = (flags & 2) !== 0;
+    const envTotal = header[2];
+    const envDeltaCount = header[3];
+    const actorCount = header[4];
+    const envDestroyed = header[5];
+
+    let offset = 24;
+
+    // 1. Environment layer (full upload on scene load/reset, sparse delta thereafter)
+    if (fullEnv) {
+      if (envTotal > this.envLayer.capacity) {
+        this.envLayer.resize(Math.ceil(envTotal * 1.25));
+      }
+      const posBytes = envTotal * 12;
+      const colorBytes = envTotal * 4;
+      if (offset + posBytes + colorBytes > buffer.byteLength) return false;
+
+      const srcPos = new Float32Array(buffer, offset, envTotal * 3);
+      offset += posBytes;
+      const srcColor = new Uint8Array(buffer, offset, colorBytes);
+      offset += colorBytes;
+
+      this.envLayer.posArray.set(srcPos, 0);
+      this.envLayer.colorArray.set(srcColor, 0);
+      this.stats.outerGroundPoints = classifyOuterCityFloor(srcPos, this.envLayer.outerFloorArray, envTotal);
+      this.envLayer.outerFloorAttr.needsUpdate = true;
+      // Render 100% of the live backend VEC1 vector world (ground, craters, monumental
+      // skyscrapers, and Python scene_destruction.py structural collapse & falling rubble)!
+      this.envLayer.posAttr.needsUpdate = true;
+      this.envLayer.colorAttr.needsUpdate = true;
+      this.envLayer.geometry.instanceCount = envTotal;
+      this.stats.envTotal = envTotal;
+    } else if (envDeltaCount > 0) {
+      const idxBytes = envDeltaCount * 4;
+      const posBytes = envDeltaCount * 12;
+      const colorBytes = envDeltaCount * 4;
+      if (offset + idxBytes + posBytes + colorBytes > buffer.byteLength) return false;
+
+      const deltaIdx = new Uint32Array(buffer, offset, envDeltaCount);
+      offset += idxBytes;
+      const deltaPos = new Float32Array(buffer, offset, envDeltaCount * 3);
+      offset += posBytes;
+      const deltaColor = new Uint8Array(buffer, offset, colorBytes);
+      offset += colorBytes;
+
+      const dstPos = this.envLayer.posArray;
+      const dstColor = this.envLayer.colorArray;
+      const limit = this.envLayer.capacity;
+      let minIdx = limit;
+      let maxIdx = -1;
+      for (let i = 0; i < envDeltaCount; i += 1) {
+        const idx = deltaIdx[i];
+        if (idx >= limit) continue;
+        if (idx < minIdx) minIdx = idx;
+        if (idx > maxIdx) maxIdx = idx;
+        const p3 = idx * 3;
+        const s3 = i * 3;
+        dstPos[p3] = deltaPos[s3];
+        dstPos[p3 + 1] = deltaPos[s3 + 1];
+        dstPos[p3 + 2] = deltaPos[s3 + 2];
+        const c4 = idx * 4;
+        const s4 = i * 4;
+        dstColor[c4] = deltaColor[s4];
+        dstColor[c4 + 1] = deltaColor[s4 + 1];
+        dstColor[c4 + 2] = deltaColor[s4 + 2];
+        dstColor[c4 + 3] = deltaColor[s4 + 3];
+      }
+      if (maxIdx >= minIdx) {
+        const span = maxIdx - minIdx + 1;
+        if (typeof this.envLayer.posAttr.clearUpdateRanges === "function") {
+          this.envLayer.posAttr.clearUpdateRanges();
+          this.envLayer.posAttr.addUpdateRange(minIdx * 3, span * 3);
+          this.envLayer.colorAttr.clearUpdateRanges();
+          this.envLayer.colorAttr.addUpdateRange(minIdx * 4, span * 4);
+        }
+        this.envLayer.posAttr.needsUpdate = true;
+        this.envLayer.colorAttr.needsUpdate = true;
+      }
+    }
+
+    // 2. Dynamic actor layer (sculpted Python 3D vector models + dismemberment + aura)
+    if (hasActors) {
+      if (actorCount > this.actorLayer.capacity) {
+        this.actorLayer.resize(Math.ceil(actorCount * 1.35));
+      }
+      const posBytes = actorCount * 12;
+      const colorBytes = actorCount * 4;
+      if (offset + posBytes + colorBytes > buffer.byteLength) return false;
+
+      if (actorCount > 0) {
+        const srcPos = new Float32Array(buffer, offset, actorCount * 3);
+        offset += posBytes;
+        const srcColor = new Uint8Array(buffer, offset, colorBytes);
+        offset += colorBytes;
+        if (this.actorsEnabled) {
+          this.actorLayer.posArray.set(srcPos, 0);
+          this.actorLayer.colorArray.set(srcColor, 0);
+          this.actorLayer.posAttr.needsUpdate = true;
+          this.actorLayer.colorAttr.needsUpdate = true;
+        }
+      }
+      this.actorLayer.geometry.instanceCount = actorCount;
+      this.stats.actorPoints = actorCount;
+    }
+
+    this.hasReceivedFrame = true;
+    this.envLayer.group.visible = this.envEnabled;
+    this.actorLayer.group.visible = this.actorsEnabled;
+    this.stats.envDeltaLast = envDeltaCount;
+    this.stats.envDestroyed = envDestroyed;
+    this.stats.binaryFrames += 1;
+    this.stats.lastBytes = buffer.byteLength;
+    return true;
+  }
+
+
+  buildVectorCity(buildings) {
+    if (!Array.isArray(buildings) || buildings.length === 0) return;
+    if (!this.cityLayer?.group?.visible) return;
+    const sig = buildings.map((b) => `${b.id}:${b.pos.join(",")}:${b.size.join(",")}`).join("|");
+    if (sig === this.citySignature && this.cityCount > 0) return;
+    this.citySignature = sig;
+    this.processedBeams.clear();
+    this.processedSlashes.clear();
+    this.cityDestroyed = 0;
+
+    // Monumental Tokyo/Shibuya proportions relative to ~3.8m anime fighters (25x-30x taller than Gojo!)
+    const step = 3.85;
+    const voxelScale = 3.92;
+    const scaleByte = Math.min(255, Math.max(1, Math.round((voxelScale / 6.0) * 255)));
+
+    const positions = [];
+    const colors = [];
+    const bIds = [];
+
+    const parseHex = (hex, fallback) => {
+      const clean = String(hex || "").replace("#", "");
+      if (clean.length === 6) {
+        const n = parseInt(clean, 16);
+        if (!Number.isNaN(n)) return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+      }
+      return fallback;
+    };
+
+    for (let bi = 0; bi < buildings.length; bi += 1) {
+      const item = buildings[bi];
+      const [rawCx, , rawCz] = item.pos;
+      const [rawW, rawH, rawD] = item.size;
+      // Push skyscrapers slightly outward so Shibuya Crossing stays wide while towers loom massive overhead
+      const rDist = Math.max(1.0, Math.hypot(rawCx, rawCz));
+      const pushOut = 14.0;
+      const cx = rawCx + (rawCx / rDist) * pushOut;
+      const cz = rawCz + (rawCz / rDist) * pushOut;
+      const w = Math.max(18.0, rawW * 1.55);
+      const d = Math.max(18.0, rawD * 1.55);
+      const h = Math.max(66.0, Math.min(rawH * 1.65, 112.0));
+      const nx = Math.max(3, Math.round(w / step));
+      const ny = Math.max(4, Math.round(h / step));
+      const nz = Math.max(3, Math.round(d / step));
+      const dx = w / nx;
+      const dy = h / ny;
+      const dz = d / nz;
+
+      const wallRgb = parseHex(item.base_color, [42, 54, 78]);
+      const glassRgb = parseHex(item.glass_color, [72, 214, 255]);
+      let seed = (item.seed || (bi + 1) * 977) % 233280;
+      const rnd = () => {
+        seed = (seed * 9301 + 49297) % 233280;
+        return seed / 233280;
+      };
+
+      const neonSignY = Math.max(2, Math.floor(ny * 0.28));
+      const accentSign = bi % 3 === 0 ? [255, 76, 138] : bi % 3 === 1 ? [66, 224, 255] : [255, 212, 110];
+
+      for (let iy = 0; iy < ny; iy += 1) {
+        const py = (iy + 0.5) * dy;
+        const isRoof = iy === ny - 1;
+        for (let ix = 0; ix < nx; ix += 1) {
+          const px = cx - w * 0.5 + (ix + 0.5) * dx;
+          for (let iz = 0; iz < nz; iz += 1) {
+            const onWall = ix === 0 || ix === nx - 1 || iz === 0 || iz === nz - 1;
+            if (!onWall && !isRoof) continue;
+            const pz = cz - d * 0.5 + (iz + 0.5) * dz;
+
+            let r = wallRgb[0];
+            let g = wallRgb[1];
+            let b = wallRgb[2];
+
+            if (isRoof) {
+              // Roof concrete + glowing edge parapet
+              const onEdge = ix === 0 || ix === nx - 1 || iz === 0 || iz === nz - 1;
+              if (onEdge) {
+                r = 28; g = 38; b = 58;
+              } else {
+                r = 22; g = 28; b = 44;
+              }
+            } else if (iy === neonSignY && (ix > 0 && ix < nx - 1 || iz > 0 && iz < nz - 1)) {
+              // Iconic Shibuya horizontal neon billboard band
+              r = accentSign[0]; g = accentSign[1]; b = accentSign[2];
+            } else {
+              // Crisp alternating window grid with glowing cyan / warm-gold / Shibuya-pink lit panes
+              const isCorner = (ix === 0 || ix === nx - 1) && (iz === 0 || iz === nz - 1);
+              const isWindowRow = iy > 0 && iy % 2 === 1;
+              const isWindowCol = !isCorner && ((ix + iz) % 2 === 0);
+              if (isWindowRow && isWindowCol) {
+                const litRoll = rnd();
+                if (litRoll > 0.42) {
+                  if (litRoll > 0.86) {
+                    r = 255; g = 96; b = 150; // Shibuya pink neon
+                  } else if (litRoll > 0.64) {
+                    r = glassRgb[0]; g = glassRgb[1]; b = glassRgb[2]; // Cool cyan glass
+                  } else {
+                    r = 255; g = 226; b = 152; // Warm office glow
+                  }
+                } else {
+                  r = 22; g = 30; b = 48; // Dark unlit window
+                }
+              } else {
+                // Concrete frame with subtle vertical gradient
+                const shade = 0.84 + (iy / ny) * 0.28;
+                r = Math.min(255, Math.round(wallRgb[0] * shade));
+                g = Math.min(255, Math.round(wallRgb[1] * shade));
+                b = Math.min(255, Math.round(wallRgb[2] * shade));
+              }
+            }
+
+            positions.push(px, py, pz);
+            colors.push(r, g, b, scaleByte);
+            bIds.push(bi);
+          }
+        }
+      }
+    }
+
+    const total = bIds.length;
+    if (total > this.cityLayer.capacity) {
+      this.cityLayer.resize(Math.ceil(total * 1.2));
+    }
+    this.cityLayer.posArray.set(positions, 0);
+    this.cityLayer.colorArray.set(colors, 0);
+    this.cityLayer.posAttr.needsUpdate = true;
+    this.cityLayer.colorAttr.needsUpdate = true;
+    this.cityLayer.geometry.instanceCount = total;
+    this.cityLayer.group.visible = false;
+
+    this.cityCount = total;
+    this.cityState = new Uint8Array(total);
+    this.cityVel = new Float32Array(total * 3);
+    this.cityBuildingId = Int16Array.from(bIds);
+    this.cityBaseY = new Float32Array(total);
+    for (let i = 0; i < total; i += 1) {
+      this.cityBaseY[i] = positions[i * 3 + 1];
+    }
+  }
+
+  carveRay(origin, target, radius = 6.5, { mode = "blast", force = 26.0, tint = null } = {}) {
+    if (this.cityCount <= 0 || !origin || !target) return 0;
+    const ox = origin[0], oy = origin[1], oz = origin[2];
+    const tx = target[0], ty = target[1], tz = target[2];
+    const vx = tx - ox, vy = ty - oy, vz = tz - oz;
+    const lenSq = Math.max(0.001, vx * vx + vy * vy + vz * vz);
+    const rSq = radius * radius;
+    const coreSq = (radius * 0.56) * (radius * 0.56);
+
+    const pos = this.cityLayer.posArray;
+    const col = this.cityLayer.colorArray;
+    const st = this.cityState;
+    const vel = this.cityVel;
+    const bHit = new Set();
+    let carved = 0;
+
+    for (let i = 0; i < this.cityCount; i += 1) {
+      if (st[i] !== 0) continue;
+      const p3 = i * 3;
+      const px = pos[p3], py = pos[p3 + 1], pz = pos[p3 + 2];
+      const t = Math.max(0, Math.min(1, ((px - ox) * vx + (py - oy) * vy + (pz - oz) * vz) / lenSq));
+      const cx = ox + vx * t;
+      const cy = oy + vy * t;
+      const cz = oz + vz * t;
+      const dx = px - cx, dy = py - cy, dz = pz - cz;
+      const dSq = dx * dx + dy * dy + dz * dz;
+      if (dSq > rSq) continue;
+
+      const c4 = i * 4;
+      carved += 1;
+      bHit.add(this.cityBuildingId[i]);
+      if (dSq < coreSq && Math.random() < 0.52) {
+        // Vaporize inner tunnel core cleanly so a jagged hole punches straight through the skyscraper!
+        st[i] = 3;
+        col[c4 + 3] = 0;
+      } else {
+        // Detach & launch glowing charred facade blocks outward with physics!
+        st[i] = 1;
+        const inv = 1.0 / Math.max(0.4, Math.sqrt(dSq));
+        const spd = force * (0.45 + Math.random() * 0.85);
+        vel[p3] = dx * inv * spd + (Math.random() - 0.5) * 8.0;
+        vel[p3 + 1] = Math.abs(dy * inv) * spd * 0.45 + 5.0 + Math.random() * 9.0;
+        vel[p3 + 2] = dz * inv * spd + (Math.random() - 0.5) * 8.0;
+        // Shrink flying debris chunk slightly & sear edges with cursed energy glow
+        col[c4 + 3] = Math.max(24, Math.round(col[c4 + 3] * (0.55 + Math.random() * 0.35)));
+        if (tint) {
+          col[c4] = Math.min(255, Math.round(col[c4] * 0.45 + tint[0] * 0.55));
+          col[c4 + 1] = Math.min(255, Math.round(col[c4 + 1] * 0.45 + tint[1] * 0.55));
+          col[c4 + 2] = Math.min(255, Math.round(col[c4 + 2] * 0.45 + tint[2] * 0.55));
+        }
+      }
+    }
+
+    // Secondary structural fracture: overhang blocks above carved slice crack loose and cascade!
+    if (carved >= 12 && bHit.size > 0) {
+      const cutY = (oy + ty) * 0.5;
+      for (let i = 0; i < this.cityCount; i += 1) {
+        if (st[i] !== 0) continue;
+        if (!bHit.has(this.cityBuildingId[i])) continue;
+        const p3 = i * 3;
+        if (pos[p3 + 1] > cutY + radius * 0.4 && Math.random() < (mode === "shred" ? 0.22 : 0.14)) {
+          st[i] = 1;
+          vel[p3] = (Math.random() - 0.5) * 7.5;
+          vel[p3 + 1] = -2.0 + Math.random() * 4.0;
+          vel[p3 + 2] = (Math.random() - 0.5) * 7.5;
+          col[i * 4 + 3] = Math.max(24, Math.round(col[i * 4 + 3] * 0.72));
+          carved += 1;
+        }
+      }
+    }
+
+    if (carved > 0) {
+      this.cityDestroyed += carved;
+      this.cityLayer.colorAttr.needsUpdate = true;
+    }
+    return carved;
+  }
+
+  carveSphere(center, radius = 9.0, { mode = "blast", force = 22.0, tint = null } = {}) {
+    if (!center) return 0;
+    return this.carveRay(
+      [center[0], center[1], center[2]],
+      [center[0] + 0.01, center[1] + 0.01, center[2] + 0.01],
+      radius,
+      { mode, force, tint },
+    );
+  }
+
+  syncCombatDestruction(payload, dt) {
+    if (!payload) return;
+    if (Array.isArray(payload.buildings) && payload.buildings.length > 0 && this.cityCount === 0) {
+      this.buildVectorCity(payload.buildings);
+    }
+
+    // 1. Signature beams (Hollow Purple, World Slash, Fuga Flame, Red, Blue) carve skyscrapers along full ray!
+    const beams = payload.director?.signature_beams || [];
+    for (const beam of beams) {
+      if (!beam || !beam.id || this.processedBeams.has(beam.id)) continue;
+      this.processedBeams.add(beam.id);
+      const isPurple = beam.kind === "hollow_purple" || beam.kind === "purple_beam";
+      const isFuga = beam.kind === "fuga_flame";
+      const isSlash = beam.kind === "world_slash";
+      const radius = isPurple ? 9.5 : isFuga ? 11.0 : isSlash ? 6.5 : 7.0;
+      const tint = isPurple ? [196, 102, 255] : isFuga ? [255, 132, 48] : isSlash ? [255, 58, 92] : [96, 224, 255];
+      // Extend beam ray across the arena so distant Shibuya skyscrapers in the line of fire get blasted too!
+      const o = beam.origin || [0, 4, 0];
+      const t = beam.target || [0, 4, -40];
+      const dx = t[0] - o[0], dy = t[1] - o[1], dz = t[2] - o[2];
+      const dist = Math.max(0.1, Math.hypot(dx, dy, dz));
+      const ext = Math.max(dist, 75.0) / dist;
+      const farTarget = [o[0] + dx * ext, Math.max(2.0, o[1] + dy * ext), o[2] + dz * ext];
+      this.carveRay(o, farTarget, radius, { mode: isSlash ? "shred" : "blast", force: isPurple ? 32 : 24, tint });
+    }
+
+    // 2. Malevolent Shrine continuously slices nearby skyscrapers with Cleave & Dismantle!
+    const domains = payload.domains || [];
+    const shrine = domains.find((d) => d.id === "malevolent_shrine");
+    if (shrine) {
+      this.shrineSliceAccum += dt;
+      if (this.shrineSliceAccum >= 0.45) {
+        this.shrineSliceAccum = 0;
+        const c = shrine.center || [0, 0, 0];
+        const a = Math.random() * Math.PI * 2;
+        const h = 4.0 + Math.random() * 24.0;
+        const r = 38.0;
+        this.carveRay(
+          [c[0] + Math.cos(a) * r, h, c[2] + Math.sin(a) * r],
+          [c[0] - Math.cos(a) * r, h + (Math.random() - 0.5) * 8.0, c[2] - Math.sin(a) * r],
+          5.2,
+          { mode: "shred", force: 18.0, tint: [255, 56, 88] },
+        );
+      }
+    }
+
+    // 2a. Persistent Limitless Orbs (Blue pull, Traveling Hollow Purple tunnel, Unlimited Purple 360 nuke!)
+    const orbs = payload.director?.limitless_orbs || [];
+    for (const orb of orbs) {
+      if (!orb || !orb.pos) continue;
+      if (orb.kind === "purple_traveling" || orb.kind === "unlimited_purple") {
+        this.carveSphere(orb.pos, Math.max(7.5, (orb.radius || 4.0) * 1.85), {
+          mode: "blast",
+          force: orb.kind === "unlimited_purple" ? 38.0 : 28.0,
+          tint: [198, 102, 255],
+        });
+      } else if (orb.kind === "blue_persistent") {
+        // Blue singularity gently pulls skyscraper blocks inward!
+        this.carveSphere(orb.pos, 8.5, { mode: "blast", force: -14.0, tint: [72, 224, 255] });
+      }
+    }
+
+    // 2b. Slashes, shockwaves, and projectiles also carve vector skyscrapers on impact!
+    const slashes = payload.slashes || [];
+    for (const sl of slashes) {
+      if (!sl || !sl.id || this.processedSlashes.has(sl.id)) continue;
+      this.processedSlashes.add(sl.id);
+      if (sl.start && sl.end) {
+        this.carveRay(sl.start, sl.end, 5.4, { mode: "shred", force: 22.0, tint: [255, 62, 96] });
+      } else if (sl.pos) {
+        this.carveSphere(sl.pos, 6.2, { mode: "shred", force: 20.0, tint: [255, 62, 96] });
+      }
+    }
+    const projectiles = payload.projectiles || [];
+    for (const pr of projectiles) {
+      if (!pr || !pr.pos) continue;
+      const r = Math.max(4.5, Number(pr.radius || 2.5) * 2.2);
+      const isPurple = String(pr.kind || "").includes("purple");
+      const tint = isPurple ? [196, 102, 255] : String(pr.kind || "").includes("red") ? [255, 68, 92] : [76, 224, 255];
+      this.carveSphere(pr.pos, r, { mode: "blast", force: isPurple ? 30 : 20, tint });
+    }
+
+    // 3. Step 3D gravity + ground bounce physics for all detached skyscraper voxels
+    this.updateCityPhysics(dt);
+  }
+
+  updateCityPhysics(dt) {
+    if (this.cityCount <= 0 || this.cityDestroyed <= 0) return;
+    const pos = this.cityLayer.posArray;
+    const st = this.cityState;
+    const vel = this.cityVel;
+    let moved = false;
+    const g = 34.0 * dt;
+
+    for (let i = 0; i < this.cityCount; i += 1) {
+      if (st[i] !== 1) continue;
+      const p3 = i * 3;
+      vel[p3 + 1] -= g;
+      pos[p3] += vel[p3] * dt;
+      pos[p3 + 1] += vel[p3 + 1] * dt;
+      pos[p3 + 2] += vel[p3 + 2] * dt;
+      if (pos[p3 + 1] <= 0.65) {
+        pos[p3 + 1] = 0.65;
+        vel[p3] *= 0.52;
+        vel[p3 + 2] *= 0.52;
+        vel[p3 + 1] = Math.abs(vel[p3 + 1]) > 4.2 ? -vel[p3 + 1] * 0.34 : 0;
+        if (Math.abs(vel[p3]) < 0.45 && Math.abs(vel[p3 + 2]) < 0.45 && vel[p3 + 1] === 0) {
+          st[i] = 2; // Settled rubble pile on Shibuya Crossing!
+        }
+      }
+      moved = true;
+    }
+
+    if (moved) {
+      this.cityLayer.posAttr.needsUpdate = true;
+    }
+  }
+
+  getStats() {
+    return {
+      enabled: this.enabled,
+      envEnabled: this.envEnabled,
+      actorsEnabled: this.actorsEnabled,
+      ready: this.hasReceivedFrame,
+      ...this.stats,
+    };
+  }
+}

@@ -1,0 +1,67 @@
+{
+  "format": "semantic-model-plan/1",
+  "entity": {
+    "id": "orbital-crawler",
+    "name": "轨道甲虫",
+    "kind": "animal/mechanical-hybrid",
+    "material": "chitin, brass and cold blue light",
+    "description": "中央甲壳、两条关节步足和一个环绕身体的能量环。"
+  },
+  "composition": {
+    "category": "animal",
+    "behavior": "scuttle",
+    "collision": "ellipse",
+    "identity": [
+      "rounded central shell",
+      "two articulated legs",
+      "floating concentric halo"
+    ]
+  },
+  "bones": [
+    {"id": "leg-left", "parent": "body", "position": [-10, 0, 0]},
+    {"id": "leg-right", "parent": "body", "position": [10, 0, 0]}
+  ],
+  "primitives": [
+    {
+      "op": "ellipsoid",
+      "center": [0, 0, 0],
+      "radii": [12, 6, 7],
+      "part": "shell",
+      "role": "body",
+      "material": "amber chitin",
+      "top_color": "#e6a35f",
+      "side_color": "#9f5742",
+      "bottom_color": "#f3d3a0"
+    },
+    {
+      "op": "tube",
+      "points": [[-10, 0, 0], [-18, -6, 0], [-22, -10, 0]],
+      "radii": [1.5, 1.0, 0.4],
+      "bones": ["leg-left"],
+      "part": "leg-left",
+      "role": "limb",
+      "material": "jointed dark chitin",
+      "color": "#9b4338"
+    },
+    {
+      "op": "tube",
+      "points": [[10, 0, 0], [18, -6, 0], [22, -10, 0]],
+      "radii": [1.5, 1.0, 0.4],
+      "bones": ["leg-right"],
+      "part": "leg-right",
+      "role": "limb",
+      "material": "jointed dark chitin",
+      "color": "#9b4338"
+    },
+    {
+      "op": "ring",
+      "radius": 16,
+      "count": 96,
+      "part": "halo",
+      "role": "magic",
+      "material": "contained cold fire",
+      "color": "#78dfff",
+      "char": "✦"
+    }
+  ]
+}

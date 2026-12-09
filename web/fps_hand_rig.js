@@ -1,0 +1,423 @@
+import * as THREE from "three";
+
+/**
+ * 3D Cel-Shaded First-Person Hands & Authentic JJK Mudra / Hand-Sign Viewmodel.
+ * Attached directly to the PerspectiveCamera so the player sees sculpted hands
+ * performing Gojo's Taishakuten Mudra (Unlimited Void), Blue/Red/Purple merges,
+ * Black Flash fists, and Sukuna's Enmaten Mudra (Malevolent Shrine) & Fuga Flame Bow.
+ */
+
+function celMat(hex, emissiveHex = 0x000000, emissiveIntensity = 0.0) {
+  return new THREE.MeshToonMaterial({
+    color: hex,
+    emissive: emissiveHex,
+    emissiveIntensity,
+  });
+}
+
+function buildArticulatedHand(side, palette) {
+  // side: -1 = left, +1 = right
+  const arm = new THREE.Group();
+
+  // Forearm sleeve
+  const sleeve = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.052, 0.068, 0.44, 10),
+    celMat(palette.sleeve),
+  );
+  sleeve.rotation.x = Math.PI * 0.5;
+  sleeve.position.set(0, -0.02, 0.28);
+  arm.add(sleeve);
+
+  // Cuff accent (gold button for Gojo / black cursed band for Sukuna)
+  const cuff = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.055, 0.055, 0.045, 10),
+    celMat(palette.cuff),
+  );
+  cuff.rotation.x = Math.PI * 0.5;
+  cuff.position.set(0, -0.02, 0.085);
+  arm.add(cuff);
+
+  // Palm
+  const skinMat = celMat(palette.skin);
+  const palm = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.036, 0.105), skinMat);
+  palm.position.set(0, -0.015, 0.01);
+  arm.add(palm);
+
+  // 5 Articulated fingers (thumb, index, middle, ring, pinky)
+  const fingers = {};
+  const specs = [
+    ["thumb",  -side * 0.055, -0.01,  0.015, 0.020, 0.068],
+    ["index",  -side * 0.032, -0.01, -0.042, 0.017, 0.092],
+    ["middle", -side * 0.008, -0.01, -0.046, 0.018, 0.102],
+    ["ring",    side * 0.016, -0.01, -0.044, 0.017, 0.090],
+    ["pinky",   side * 0.038, -0.01, -0.038, 0.015, 0.072],
+  ];
+  for (const [name, fx, fy, fz, radius, len] of specs) {
+    const pivot = new THREE.Group();
+    pivot.position.set(fx, fy, fz);
+    const seg = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius * 0.78, radius, len, 7),
+      skinMat,
+    );
+    seg.rotation.x = Math.PI * 0.5;
+    seg.position.z = -len * 0.5;
+    pivot.add(seg);
+    arm.add(pivot);
+    fingers[name] = pivot;
+  }
+
+  // Hand-mounted energy focal point (for Blue / Red / Black Flash / RCT)
+  const fxAnchor = new THREE.Group();
+  fxAnchor.position.set(0, 0.02, -0.15);
+  arm.add(fxAnchor);
+
+  return { arm, fingers, fxAnchor };
+}
+
+export class FpsHandRig {
+  constructor(camera) {
+    this.camera = camera;
+    this.root = new THREE.Group();
+    this.root.name = "fps-hand-rig";
+    this.root.visible = false;
+    this.camera.add(this.root);
+
+    // Subtle local light so hands read crisply even in dark domains
+    this.handLight = new THREE.PointLight(0xd8ecff, 1.4, 3.0);
+    this.handLight.position.set(0, 0.25, 0.1);
+    this.root.add(this.handLight);
+
+    this.preset = "gojo_satoru";
+    this.gesture = "idle";
+    this.gestureTimer = 0;
+    this.gestureDuration = 0.6;
+    this.bobPhase = 0;
+    this.punchToggle = 0;
+    this.handSets = new Map();
+    this.renderedGesture = "idle";
+
+    this._buildForPreset("gojo_satoru");
+    this._buildSkillProps();
+  }
+
+  _paletteFor(preset) {
+    if (preset === "ryomen_sukuna") {
+      return { sleeve: 0x26121b, cuff: 0x0b070c, skin: 0xf0c9b8, accent: 0xff284d };
+    }
+    return { sleeve: 0x151e34, cuff: 0xd9b86c, skin: 0xf7dcd0, accent: 0x4ee8ff };
+  }
+
+  _buildForPreset(preset) {
+    if (this.left) this.root.remove(this.left.arm);
+    if (this.right) this.root.remove(this.right.arm);
+    this.preset = preset;
+    let set = this.handSets.get(preset);
+    if (!set) {
+      const pal = this._paletteFor(preset);
+      set = { left: buildArticulatedHand(-1, pal), right: buildArticulatedHand(1, pal) };
+      this.handSets.set(preset, set);
+    }
+    this.left = set.left;
+    this.right = set.right;
+    this.root.add(this.left.arm, this.right.arm);
+  }
+
+  _buildSkillProps() {
+    // 1. Gojo Blue Singularity Orb (left hand / right fingertip)
+    this.blueOrb = new THREE.Group();
+    this.blueOrb.visible = false;
+    this.blueOrb.add(new THREE.Mesh(
+      new THREE.SphereGeometry(0.055, 16, 12),
+      new THREE.MeshBasicMaterial({ color: 0x051730 }),
+    ));
+    this.blueRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.088, 0.008, 6, 28),
+      new THREE.MeshBasicMaterial({ color: 0x48ecff, transparent: true, opacity: 0.92, blending: THREE.AdditiveBlending, depthWrite: false }),
+    );
+    this.blueOrb.add(this.blueRing);
+    this.root.add(this.blueOrb);
+
+    // 2. Gojo Red Compressed Core
+    this.redOrb = new THREE.Group();
+    this.redOrb.visible = false;
+    this.redOrb.add(new THREE.Mesh(
+      new THREE.SphereGeometry(0.048, 16, 12),
+      new THREE.MeshBasicMaterial({ color: 0xffe4ec, transparent: true, opacity: 0.98, blending: THREE.AdditiveBlending, depthWrite: false }),
+    ));
+    this.redRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.082, 0.009, 6, 28),
+      new THREE.MeshBasicMaterial({ color: 0xff1e44, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false }),
+    );
+    this.redOrb.add(this.redRing);
+    this.root.add(this.redOrb);
+
+    // 3. Purple Fusion Core
+    this.purpleOrb = new THREE.Group();
+    this.purpleOrb.visible = false;
+    this.purpleOrb.add(new THREE.Mesh(
+      new THREE.SphereGeometry(0.075, 18, 14),
+      new THREE.MeshBasicMaterial({ color: 0x22043c }),
+    ));
+    this.purpleRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.115, 0.011, 6, 30),
+      new THREE.MeshBasicMaterial({ color: 0xc864ff, transparent: true, opacity: 0.92, blending: THREE.AdditiveBlending, depthWrite: false }),
+    );
+    this.purpleOrb.add(this.purpleRing);
+    this.root.add(this.purpleOrb);
+
+    // 4. Sukuna First-Person Blazing Fuga Bow & Arrow
+    this.fugaBow = new THREE.Group();
+    this.fugaBow.visible = false;
+    const bowArc = new THREE.Mesh(
+      new THREE.TorusGeometry(0.28, 0.016, 8, 24, Math.PI * 0.92),
+      new THREE.MeshBasicMaterial({ color: 0xff7a18, transparent: true, opacity: 0.92, blending: THREE.AdditiveBlending, depthWrite: false }),
+    );
+    bowArc.rotation.z = -Math.PI * 0.46;
+    this.fugaBow.add(bowArc);
+    this.fugaArrow = new THREE.Mesh(
+      new THREE.ConeGeometry(0.028, 0.44, 6),
+      new THREE.MeshBasicMaterial({ color: 0xfff0aa, transparent: true, opacity: 0.96, blending: THREE.AdditiveBlending, depthWrite: false }),
+    );
+    this.fugaArrow.rotation.x = -Math.PI * 0.5;
+    this.fugaBow.add(this.fugaArrow);
+    this.root.add(this.fugaBow);
+
+    // 5. Black Flash Knuckle Spark (pitch-black core + crimson halo)
+    this.bfSpark = new THREE.Group();
+    this.bfSpark.visible = false;
+    this.bfSpark.add(new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.075, 0),
+      new THREE.MeshBasicMaterial({ color: 0x050208 }),
+    ));
+    this.bfSpark.add(new THREE.Mesh(
+      new THREE.TorusGeometry(0.11, 0.012, 6, 20),
+      new THREE.MeshBasicMaterial({ color: 0xff1638, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false }),
+    ));
+    this.root.add(this.bfSpark);
+
+    // 6. Domain Seal Aura Ring (Gojo Cyan / Sukuna Crimson)
+    this.sealRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.16, 0.008, 6, 36),
+      new THREE.MeshBasicMaterial({ color: 0x62f2ff, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false }),
+    );
+    this.sealRing.visible = false;
+    this.root.add(this.sealRing);
+  }
+
+  setPreset(preset) {
+    if (preset && preset !== this.preset) {
+      this._buildForPreset(preset);
+    }
+  }
+
+  setVisible(vis) {
+    this.root.visible = Boolean(vis);
+  }
+
+  triggerGesture(name, duration = 0.85) {
+    if (name === "punch") {
+      this.punchToggle = 1 - this.punchToggle;
+      this.gesture = this.punchToggle ? "punch_r" : "punch_l";
+      this.gestureDuration = 0.28;
+    } else {
+      this.gesture = name;
+      this.gestureDuration = duration;
+    }
+    this.gestureTimer = this.gestureDuration;
+  }
+
+  clearGesture() {
+    this.gesture = "idle";
+    this.gestureTimer = 0;
+    this.renderedGesture = "idle";
+  }
+
+  _setFingers(hand, pose) {
+    // pose: map of finger name -> [rotX (curl down +), rotY (spread), rotZ]
+    for (const [fname, pivot] of Object.entries(hand.fingers)) {
+      const cfg = pose[fname] || [0, 0, 0];
+      pivot.rotation.set(cfg[0], cfg[1], cfg[2]);
+    }
+  }
+
+  // undefined retains the input-driven player timer; null means the watched AI
+  // is idle. A cast snapshot holds its pose until the next authoritative frame.
+  update(dt, isMoving = false, observedGesture = undefined) {
+    if (!this.root.visible) return;
+    this.bobPhase += dt * (isMoving ? 10.5 : 2.6);
+    const bobX = Math.cos(this.bobPhase * 0.5) * (isMoving ? 0.016 : 0.004);
+    const bobY = Math.sin(this.bobPhase) * (isMoving ? 0.018 : 0.005);
+
+    // Hide all skill props by default each frame
+    this.blueOrb.visible = false;
+    this.redOrb.visible = false;
+    this.purpleOrb.visible = false;
+    this.fugaBow.visible = false;
+    this.bfSpark.visible = false;
+    this.sealRing.visible = false;
+
+    if (observedGesture === undefined && this.gestureTimer > 0) {
+      this.gestureTimer = Math.max(0, this.gestureTimer - dt);
+      if (this.gestureTimer <= 0) this.gesture = "idle";
+    }
+
+    const p = observedGesture !== undefined
+      ? observedGesture?.progress ?? 0
+      : this.gestureDuration > 0 ? 1.0 - this.gestureTimer / this.gestureDuration : 0;
+    const g = observedGesture !== undefined ? observedGesture?.name ?? "idle" : this.gesture;
+    this.renderedGesture = g;
+
+    // Default martial-arts guard position
+    const lPos = new THREE.Vector3(-0.26 + bobX, -0.22 + bobY, -0.44);
+    const rPos = new THREE.Vector3( 0.26 + bobX, -0.22 - bobY, -0.44);
+    const lRot = new THREE.Euler(0.18, 0.22, -0.15);
+    const rRot = new THREE.Euler(0.18, -0.22, 0.15);
+
+    const openHand = {
+      thumb: [0.1, 0.35, 0], index: [0.05, 0, 0], middle: [0.05, 0, 0], ring: [0.12, 0, 0], pinky: [0.18, 0, 0],
+    };
+    const fist = {
+      thumb: [0.95, -0.4, 0], index: [1.55, 0, 0], middle: [1.60, 0, 0], ring: [1.60, 0, 0], pinky: [1.55, 0, 0],
+    };
+    this._setFingers(this.left, openHand);
+    this._setFingers(this.right, openHand);
+
+    if (g === "punch_l") {
+      const thrust = Math.sin(p * Math.PI);
+      lPos.set(-0.18 + thrust * 0.14, -0.16 + thrust * 0.08, -0.44 - thrust * 0.36);
+      lRot.set(0.05, 0.1, -0.35 * thrust);
+      this._setFingers(this.left, fist);
+    } else if (g === "punch_r") {
+      const thrust = Math.sin(p * Math.PI);
+      rPos.set(0.18 - thrust * 0.14, -0.16 + thrust * 0.08, -0.44 - thrust * 0.36);
+      rRot.set(0.05, -0.1, 0.35 * thrust);
+      this._setFingers(this.right, fist);
+    } else if (g === "sign_void_seal") {
+      // GOJO CANON TAISHAKUTEN MUDRA: Right hand center-screen, middle finger crosses over index!
+      lPos.set(-0.34, -0.32, -0.42);
+      rPos.set(0.02, -0.10, -0.38);
+      rRot.set(-1.18, -0.15, 0.06);
+      this._setFingers(this.right, {
+        thumb:  [0.9, -0.45, 0],
+        index:  [0.02, -0.08, 0],
+        middle: [0.08, -0.32, -0.22], // Crossed visibly over index finger!
+        ring:   [1.55, 0, 0],
+        pinky:  [1.55, 0, 0],
+      });
+      this.sealRing.visible = true;
+      this.sealRing.material.color.setHex(0x62f2ff);
+      this.sealRing.position.set(0.02, -0.05, -0.46);
+      this.sealRing.rotation.z = p * 6.0;
+    } else if (g === "sign_shrine_seal") {
+      // SUKUNA CANON ENMATEN MUDRA: Both hands clasp center-screen, upright fingers!
+      lPos.set(-0.055, -0.11, -0.39);
+      rPos.set( 0.055, -0.11, -0.39);
+      lRot.set(-1.12, 0.45, -0.22);
+      rRot.set(-1.12, -0.45, 0.22);
+      const shrineFingers = {
+        thumb: [0.35, 0.2, 0], index: [0.95, 0, 0], middle: [0.02, 0, 0], ring: [0.02, 0, 0], pinky: [0.95, 0, 0],
+      };
+      this._setFingers(this.left, shrineFingers);
+      this._setFingers(this.right, shrineFingers);
+      this.sealRing.visible = true;
+      this.sealRing.material.color.setHex(0xff1e44);
+      this.sealRing.position.set(0, -0.06, -0.46);
+      this.sealRing.rotation.z = -p * 6.0;
+    } else if (g === "sign_blue") {
+      // Gojo Lapse Blue: index + middle point forward, dark-navy singularity spinning at fingertips!
+      rPos.set(0.08, -0.11, -0.42);
+      rRot.set(0.04, -0.12, 0.05);
+      this._setFingers(this.right, {
+        thumb: [0.9, -0.3, 0], index: [0.0, 0, 0], middle: [0.0, 0, 0], ring: [1.5, 0, 0], pinky: [1.5, 0, 0],
+      });
+      this.blueOrb.visible = true;
+      this.blueOrb.position.set(0.07, -0.07, -0.60);
+      this.blueOrb.scale.setScalar(0.85 + Math.sin(p * Math.PI) * 0.55);
+      this.blueRing.rotation.z = p * 12.0;
+      this.blueRing.rotation.x = 0.7;
+    } else if (g === "sign_red") {
+      // Gojo Reversal Red: single index finger pointing dead-center with compressed crimson core!
+      const recoil = p > 0.72 ? (p - 0.72) * 0.45 : 0;
+      rPos.set(0.04, -0.10, -0.43 + recoil);
+      rRot.set(0.02 + recoil * 0.8, -0.08, 0.02);
+      this._setFingers(this.right, {
+        thumb: [0.95, -0.3, 0], index: [0.0, 0, 0], middle: [1.55, 0, 0], ring: [1.55, 0, 0], pinky: [1.55, 0, 0],
+      });
+      this.redOrb.visible = true;
+      this.redOrb.position.set(0.03, -0.07, -0.62);
+      this.redOrb.scale.setScalar(0.7 + p * 0.75);
+      this.redRing.rotation.y = p * 14.0;
+    } else if (g === "sign_purple" || g === "sign_unlimited_purple") {
+      // Gojo Hollow Purple: Blue in left hand + Red in right hand physically converge & merge into Purple!
+      const merge = Math.min(1.0, p * 1.45);
+      const spread = 0.24 * (1.0 - merge) + 0.05;
+      lPos.set(-spread, -0.12, -0.44);
+      rPos.set( spread, -0.12, -0.44);
+      lRot.set(0.08, 0.55 * merge, -0.2);
+      rRot.set(0.08, -0.55 * merge, 0.2);
+      if (merge < 0.82) {
+        this.blueOrb.visible = true;
+        this.redOrb.visible = true;
+        this.blueOrb.position.set(-spread, -0.08, -0.62);
+        this.redOrb.position.set( spread, -0.08, -0.62);
+        this.blueRing.rotation.z = p * 14.0;
+        this.redRing.rotation.z = -p * 14.0;
+      } else {
+        this.purpleOrb.visible = true;
+        this.purpleOrb.position.set(0, -0.08, -0.64);
+        this.purpleOrb.scale.setScalar(0.95 + (p - 0.55) * 1.1);
+        this.purpleRing.rotation.z = p * 16.0;
+      }
+    } else if (g === "sign_fuga") {
+      // Sukuna Fuga Flame Bow: Left hand holds blazing bow forward, right hand draws arrow back!
+      const draw = Math.min(1.0, p * 1.4);
+      lPos.set(-0.12, -0.10, -0.52);
+      rPos.set( 0.14, -0.10, -0.34 + draw * 0.14);
+      lRot.set(0.0, 0.35, 0.0);
+      rRot.set(0.0, -0.45, 0.0);
+      this._setFingers(this.left, fist);
+      this._setFingers(this.right, fist);
+      this.fugaBow.visible = true;
+      this.fugaBow.position.set(-0.04, -0.08, -0.62);
+      this.fugaArrow.position.z = 0.05 + draw * 0.14;
+    } else if (g === "sign_dismantle" || g === "sign_cleave" || g === "sign_world_slash") {
+      // Sukuna Slash / World Slash: sweeping palm slash across screen!
+      const sweep = Math.sin(Math.min(1.0, p * 1.5) * Math.PI);
+      rPos.set(0.24 - sweep * 0.44, -0.12 + sweep * 0.06, -0.44 - sweep * 0.14);
+      rRot.set(0.08, -0.35 + sweep * 1.1, -0.55 + sweep * 1.1);
+      if (g === "sign_world_slash") {
+        lPos.set(-0.10, -0.13, -0.40);
+        lRot.set(-1.0, 0.4, -0.2);
+        this.sealRing.visible = true;
+        this.sealRing.material.color.setHex(0xff143c);
+        this.sealRing.position.set(0, -0.08, -0.52);
+        this.sealRing.rotation.z = p * 9.0;
+      }
+    } else if (g === "sign_black_flash") {
+      // Black Flash: Right fist cocks back then rockets dead-center with pitch-black + crimson spark!
+      const thrust = p < 0.3 ? -p * 0.4 : Math.sin(((p - 0.3) / 0.7) * Math.PI);
+      rPos.set(0.14 - thrust * 0.14, -0.14 + thrust * 0.08, -0.42 - thrust * 0.38);
+      rRot.set(0.04, -0.1, 0.25 * thrust);
+      this._setFingers(this.right, fist);
+      this.bfSpark.visible = true;
+      this.bfSpark.position.set(rPos.x, rPos.y + 0.04, rPos.z - 0.16);
+      this.bfSpark.rotation.z = p * 20.0;
+      this.bfSpark.scale.setScalar(0.8 + Math.abs(thrust) * 0.9);
+    } else if (g === "sign_rct") {
+      // RCT Brain Heal: hands rise near brow flashing cyan-white healing energy
+      lPos.set(-0.14, -0.05, -0.34);
+      rPos.set( 0.14, -0.05, -0.34);
+      lRot.set(-0.9, 0.3, 0);
+      rRot.set(-0.9, -0.3, 0);
+      this.sealRing.visible = true;
+      this.sealRing.material.color.setHex(0x88fff0);
+      this.sealRing.position.set(0, -0.02, -0.42);
+      this.sealRing.rotation.z = p * 8.0;
+    }
+
+    this.left.arm.position.copy(lPos);
+    this.left.arm.rotation.copy(lRot);
+    this.right.arm.position.copy(rPos);
+    this.right.arm.rotation.copy(rRot);
+  }
+}

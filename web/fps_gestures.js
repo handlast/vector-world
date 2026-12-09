@@ -1,0 +1,110 @@
+// A spectator's hands are a read-only projection of cast telemetry, not a
+// second action timer or a simulated key press.
+const SIGN_TABLE = {
+  gojo_satoru: new Map(Object.entries({
+    lapse_blue: "sign_blue",
+    reversal_red: "sign_red",
+    hollow_purple: "sign_purple",
+    unlimited_purple: "sign_unlimited_purple",
+    unlimited_void: "sign_void_seal",
+    black_flash: "sign_black_flash",
+    cast_blue: "sign_blue",
+    cast_red: "sign_red",
+    cast_purple: "sign_purple",
+    cast_void_seal: "sign_void_seal",
+  })),
+  ryomen_sukuna: new Map(Object.entries({
+    malevolent_shrine: "sign_shrine_seal",
+    summon_mahoraga: "sign_shrine_seal",
+    summon_agito: "sign_shrine_seal",
+    fuga_flame: "sign_fuga",
+    world_cutting_slash: "sign_world_slash",
+    dismantle: "sign_dismantle",
+    cleave: "sign_cleave",
+    black_flash: "sign_black_flash",
+    cast_shrine_seal: "sign_shrine_seal",
+    cast_fuga_bow: "sign_fuga",
+    cast_world_slash: "sign_world_slash",
+  })),
+};
+
+const fraction = (value) => Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0;
+const DOMAIN_FLASH = 0.55;
+export const isFpsDuelist = (actor) => Object.hasOwn(SIGN_TABLE, actor?.preset);
+export const isWatchableDuelist = (actor) => isFpsDuelist(actor) && actor.player_controlled !== true;
+
+export function preferredDuelist(actors, previousId, filter = isFpsDuelist) {
+  return actors.find((actor) => filter(actor) && actor.id === previousId)
+    ?? actors.find((actor) => filter(actor) && actor.preset === "gojo_satoru")
+    ?? actors.find(filter)
+    ?? null;
+}
+
+export class FpsWatchGestures {
+  constructor() {
+    this.windups = new Map();
+    this.gestures = new Map();
+    this.scene = null;
+    this.tick = 0;
+  }
+  sync({ tick, scene_id: scene, actors = [], director, domains = [] }) {
+    if (this.scene !== scene || tick < this.tick) this.windups.clear();
+    this.scene = scene;
+    this.tick = tick;
+    this.gestures.clear();
+    const active = new Set();
+    for (const actor of actors) {
+      if (!isWatchableDuelist(actor)) continue;
+      const signs = SIGN_TABLE[actor.preset];
+      const windup = actor.skill_windup;
+      const sign = signs.get(windup?.skill);
+      if (sign && windup.id != null && Number.isFinite(windup.remaining) && windup.remaining > 0) {
+        let duration = this.windups.get(actor.id);
+        if (duration?.id !== windup.id) {
+          duration = { id: windup.id, initial: windup.remaining };
+          this.windups.set(actor.id, duration);
+        }
+        active.add(actor.id);
+        this.gestures.set(actor.id, {
+          name: sign, progress: fraction(1 - windup.remaining / duration.initial), stage: "windup",
+        });
+        continue;
+      }
+      const chant = director?.chant;
+      if (chant?.caster_id === actor.id && !chant.released) {
+        const name = signs.get(chant.skill) ?? signs.get(chant.cast_action);
+        if (name) {
+          this.gestures.set(actor.id, { name, progress: fraction(chant.progress), stage: "windup" });
+          continue;
+        }
+      }
+      const view = director?.actor_actions?.[actor.id];
+      if (typeof view?.action === "string") {
+        const release = view.action.endsWith("_release");
+        const name = signs.get(view.action.replace(/_release$/, ""));
+        if (name) {
+          const p = fraction(view.progress);
+          this.gestures.set(actor.id, { name, progress: release ? 0.78 + 0.22 * p : p, stage: release ? "release" : "windup" });
+          continue;
+        }
+      }
+      const opened = domains.find((domain) =>
+        domain.owner === actor.id && Number.isFinite(domain.age) && domain.age >= 0
+        && domain.age < DOMAIN_FLASH && signs.has(domain.id));
+      if (opened) {
+        this.gestures.set(actor.id, { name: signs.get(opened.id), progress: opened.age / DOMAIN_FLASH, stage: "open" });
+      }
+    }
+    for (const actorId of this.windups.keys()) {
+      if (!active.has(actorId)) this.windups.delete(actorId);
+    }
+  }
+  forActor(actorId) {
+    return this.gestures.get(actorId) ?? null;
+  }
+  choose(actors, previousId, autoFollow) {
+    const previouslyWatched = preferredDuelist(actors, previousId, isWatchableDuelist);
+    if (!autoFollow || this.forActor(previouslyWatched?.id)) return previouslyWatched;
+    return actors.find((actor) => isWatchableDuelist(actor) && this.gestures.has(actor.id)) ?? previouslyWatched;
+  }
+}

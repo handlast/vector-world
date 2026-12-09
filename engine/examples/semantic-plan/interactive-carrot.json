@@ -1,0 +1,84 @@
+{
+  "format": "semantic-model-plan/1",
+  "entity": {
+    "id": "interactive-carrot",
+    "name": "可拔胡萝卜",
+    "kind": "plant/carrot",
+    "material": "orange root and green leaves",
+    "description": "带三片叶子的胡萝卜，根部可被点击拔出，可作为食草动物的食物。"
+  },
+  "composition": {
+    "category": "plant",
+    "behavior": "sway",
+    "collision": "aabb",
+    "identity": [
+      "tapered orange root",
+      "green crown",
+      "three distinct leaves",
+      "grounded and pullable"
+    ]
+  },
+  "bones": [
+    {"id": "stem", "parent": "body", "position": [0, 4, 0]},
+    {"id": "leaf-left", "parent": "stem", "position": [-1.5, 6, 0]},
+    {"id": "leaf-center", "parent": "stem", "position": [0, 7, 0]},
+    {"id": "leaf-right", "parent": "stem", "position": [1.5, 6, 0]}
+  ],
+  "primitives": [
+    {
+      "op": "tube",
+      "points": [[0, -11, 0], [0, -6, 0.2], [0, 1.5, 0.2], [0, 4.5, 0]],
+      "radii": [0.18, 1.15, 2.35, 1.45],
+      "bones": ["body", "body", "body"],
+      "part": "root",
+      "role": "body",
+      "material": "orange taproot",
+      "color": "#ef8b35",
+      "ring_size": 9
+    },
+    {
+      "op": "tube",
+      "points": [[0, 4, 0], [-2.0, 8.0, 0.1], [-4.8, 11.5, 0.2]],
+      "radii": [0.9, 0.65, 0.16],
+      "bones": ["leaf-left", "leaf-left"],
+      "part": "leaf-left",
+      "role": "structure",
+      "material": "green carrot leaf",
+      "color": "#4daa5a"
+    },
+    {
+      "op": "tube",
+      "points": [[0, 4.2, 0], [0.5, 9.0, 0.2], [0.2, 13.5, 0.2]],
+      "radii": [0.9, 0.62, 0.14],
+      "bones": ["leaf-center", "leaf-center"],
+      "part": "leaf-center",
+      "role": "structure",
+      "material": "green carrot leaf",
+      "color": "#63c56b"
+    },
+    {
+      "op": "tube",
+      "points": [[0, 4, 0], [2.1, 8.0, 0.1], [4.9, 11.0, 0.2]],
+      "radii": [0.9, 0.65, 0.16],
+      "bones": ["leaf-right", "leaf-right"],
+      "part": "leaf-right",
+      "role": "structure",
+      "material": "green carrot leaf",
+      "color": "#3d9950"
+    },
+    {
+      "op": "ellipsoid",
+      "center": [0, 3.8, 0.2],
+      "radii": [1.8, 1.2, 1.4],
+      "part": "stem",
+      "role": "structure",
+      "material": "green crown",
+      "top_color": "#8bd36d",
+      "side_color": "#4c9f4f",
+      "bottom_color": "#246e3d",
+      "weights": [["stem", 1.0]],
+      "latitude_steps": 4,
+      "longitude_steps": 12
+    }
+  ]
+}
