@@ -19,6 +19,8 @@ def main() -> int:
     parser.add_argument("--pitch", type=float, default=0.0)
     parser.add_argument("--grayscale", action="store_true")
     parser.add_argument("--actor-preset")
+    parser.add_argument("--erase-point", action="append", nargs=3, type=float)
+    parser.add_argument("--erase-radius", type=float, default=10.0)
     args = parser.parse_args()
     out_dir = args.out_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -68,6 +70,20 @@ def main() -> int:
                         arg=args.actor_preset,
                         timeout=10000,
                     )
+            hole_setup = None
+            if args.erase_point is not None:
+                hole_setup = page.evaluate(
+                    """([points,radius]) => {
+                      const api = window.__ANIME_ARENA__;
+                      const actor = api.state.actors.find((item) => item.id === api.diagnostics.playerActorId);
+                      api.send({type:'set_replay_dummy', active:true});
+                      const accepted = api.send({type:'destroy_replay_facade', points, radius});
+                      if (actor) api.send({type:'player_control', actor_id:actor.id, active:true});
+                      return {points, radius, accepted};
+                    }""",
+                    [args.erase_point, args.erase_radius],
+                )
+                page.wait_for_timeout(100)
             page.evaluate("() => document.body.classList.add('cinema-clean')")
             if args.grayscale:
                 page.evaluate("() => { document.documentElement.style.filter = 'grayscale(1)'; }")
@@ -84,7 +100,8 @@ def main() -> int:
             before = page.evaluate(
                 """() => { const a=window.__ANIME_ARENA__; return {
                   targetLock:a.state.target_lock, actor:a.state.actors.find(x=>x.preset==='gojo_satoru'),
-                  camera:a.diagnostics.cameraPosition }; }"""
+                  camera:a.diagnostics.cameraPosition,
+                  targetBuildings:(a.state.buildings ?? []).filter(x => String(x.kind).startsWith('vector_block_')) }; }"""
             )
             page.screenshot(path=str(out_dir / "skill-before.png"))
             page.keyboard.press(args.skill_key)
@@ -122,6 +139,8 @@ def main() -> int:
                 )
                 page.wait_for_timeout(130)
                 page.screenshot(path=str(out_dir / "skill-fixed-after.png"))
+                page.wait_for_timeout(900)
+                page.screenshot(path=str(out_dir / "skill-fixed-settled.png"))
             final = page.evaluate(
                 """() => { const a=window.__ANIME_ARENA__; return {
                   diagnostics:a.diagnostics, state:{scene:a.state.scene_id, tick:a.state.tick,
@@ -138,8 +157,10 @@ def main() -> int:
         "config": {
             "skill_key": args.skill_key, "yaw": args.yaw, "pitch": args.pitch,
             "grayscale": args.grayscale, "actor_preset": args.actor_preset,
+            "erase_points": args.erase_point, "erase_radius": args.erase_radius,
         },
         "errors": errors,
+        "holeSetup": hole_setup,
         "before": before,
         "launch": launch,
         "impact": impact,
@@ -152,6 +173,7 @@ def main() -> int:
         "outDir": str(out_dir),
         "errors": errors,
         "target": before.get("targetLock"),
+        "holeSetup": hole_setup,
         "projectiles": len(launch.get("projectiles", [])),
         "events": impact.get("events", []),
     }, ensure_ascii=False, indent=2))

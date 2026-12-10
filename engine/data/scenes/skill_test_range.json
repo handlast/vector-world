@@ -160,6 +160,34 @@
       "block_size": 7.52,
       "wall_color": "#ff4655",
       "glass_color": "#ff9aa5"
+    },
+    {
+      "kind": "vector_block_target",
+      "hardness": "soft",
+      "label": "M4 独立前靶 · 20×20×7m · 可贯穿首碰",
+      "target_role": "duplex_front",
+      "x": 22.0,
+      "z": 85.0,
+      "width": 7.0,
+      "depth": 20.0,
+      "height": 20.0,
+      "block_size": 4.02,
+      "wall_color": "#39d9ff",
+      "glass_color": "#b5f7ff"
+    },
+    {
+      "kind": "vector_block_target",
+      "hardness": "medium",
+      "label": "M4 独立后靶 · 20×20×20m · 前靶洞口后锁定",
+      "target_role": "duplex_back",
+      "x": 56.0,
+      "z": 85.0,
+      "width": 20.0,
+      "depth": 20.0,
+      "height": 20.0,
+      "block_size": 6.12,
+      "wall_color": "#f2b84b",
+      "glass_color": "#ffe08a"
     }
   ]
 }

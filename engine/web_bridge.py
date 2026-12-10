@@ -207,6 +207,7 @@ class ArenaBridge:
                     "seed": int(prop.get("seed", index * 977 + 31)),
                     "hardness": str(prop.get("hardness", "")),
                     "label": str(prop.get("label", "")),
+                    "target_role": str(prop.get("target_role", "")),
                 }
             )
             if box.label.startswith("vector_block_"):
@@ -1467,7 +1468,8 @@ class ArenaBridge:
         if kind == "destroy_replay_facade":
             if not any(getattr(a, "_replay_frozen", False) for a in self.game.roster.actors.values()):
                 return {"ok": False, "reason": "replay_only"}
-            radius = max(0.2, min(3.0, _finite(command.get("radius", 1.0))))
+            radius_limit = 10.0 if self.scene_id == "skill_test_range" else 3.0
+            radius = max(0.2, min(radius_limit, _finite(command.get("radius", 1.0))))
             destroyed = 0
             points = []
             for raw in list(command.get("points", ()))[:12]:

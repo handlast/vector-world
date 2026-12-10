@@ -356,12 +356,13 @@ class WebBridgeTest(unittest.TestCase):
             st0 = bridge.public_state()
             self.assertEqual(st0["scene_id"], "skill_test_range")
             bldgs = st0["buildings"]
-            hardnesses = [b.get("hardness") for b in bldgs]
+            standard = [b for b in bldgs if not b.get("target_role")]
+            hardnesses = [b.get("hardness") for b in standard]
             self.assertEqual(hardnesses.count("soft"), 1)
             self.assertEqual(hardnesses.count("medium"), 1)
             self.assertEqual(hardnesses.count("hard"), 1)
-            self.assertTrue(all(b["size"] == [33.333, 100.0, 100.0] for b in bldgs))
-            by_hardness = {b["hardness"]: b for b in bldgs}
+            self.assertTrue(all(b["size"] == [33.333, 100.0, 100.0] for b in standard))
+            by_hardness = {b["hardness"]: b for b in standard}
             self.assertEqual(by_hardness["soft"]["unit_block_size"], [4.02, 4.02, 4.02])
             self.assertEqual(by_hardness["medium"]["unit_block_size"], [6.12, 6.12, 6.12])
             self.assertEqual(by_hardness["hard"]["unit_block_size"], [7.52, 7.52, 7.52])
