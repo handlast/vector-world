@@ -22,6 +22,7 @@ import mahoraga_adaptation as adaptation
 import mesh_sculptor
 import scene_destruction
 import tactical_combat
+import universal_combat_rules
 import world_boss
 import world_runtime
 
@@ -303,6 +304,7 @@ def add_merged_beast_agito(
 GOJO_AI_PROFILE = boss_ai.AIProfile(
     archetype="gojo_satoru",
     preferred_range=18.0,
+    burnout_spacing=24.0,
     move_speed=16.8,
     attack_cooldown=3.10,
     telegraph_time=0.82,
@@ -323,6 +325,7 @@ GOJO_AI_PROFILE = boss_ai.AIProfile(
 SUKUNA_AI_PROFILE = boss_ai.AIProfile(
     archetype="ryomen_sukuna",
     preferred_range=9.5,
+    seek_touch=True,
     move_speed=16.0,
     attack_cooldown=2.65,
     telegraph_time=0.78,
@@ -679,7 +682,7 @@ def ten_shadows_status(actor, phase: int) -> dict | None:
     }
 
 
-def _duel_style_skill(actor, target, *, now: float, phase: int = 2, wounded_ally: bool = False) -> str | None:
+def _duel_style_skill(actor, target, *, now: float, phase: int = 2, wounded_ally: bool = False, game=None) -> str | None:
     """Choose a named fighter's next action from shared, authoritative battle state.
 
     Empty string means keep moving/wait for a legal opening rather than falling
@@ -727,7 +730,7 @@ def _duel_style_skill(actor, target, *, now: float, phase: int = 2, wounded_ally
 
     if actor.preset == SUKUNA_PRESET:
         if burnout:
-            if not melee:
+            if not melee or not boss_ai.cleave_can_reach(game, actor, target):
                 return ""
             if hp_ratio < 0.85 and (vulnerable or punish):
                 return "black_flash"
@@ -744,13 +747,24 @@ def _duel_style_skill(actor, target, *, now: float, phase: int = 2, wounded_ally
         ):
             return "world_cutting_slash"
         if melee:
-            if punish and hp_ratio < 0.82 and "impact" not in immune:
+            in_touch = boss_ai.cleave_can_reach(game, actor, target)
+            if in_touch and punish and hp_ratio < 0.82 and "impact" not in immune:
                 return "black_flash"
-            if getattr(target, "preset", "") == GOJO_PRESET and "pierce" not in immune:
+            # A filter that will still be down when the windup completes
+            # is not worth paying the amplification cooldown to bypass.
+            boundary = universal_combat_rules.get_universal_profile(target).defense
+            filter_on_release = (
+                boundary.kind == universal_combat_rules.SPATIAL_SUBDIVISION
+                and float(getattr(target, "domain_burnout", 0)) <= SUKUNA_AI_PROFILE.telegraph_time
+            )
+            if in_touch and filter_on_release and "pierce" not in immune:
                 if not vulnerable and _skill_ready(actor, "domain_amplification", now, 7.0):
                     return "domain_amplification"
-            if "adaptive_cut" not in immune:
+            if in_touch and "adaptive_cut" not in immune:
                 return "cleave"
+            if not in_touch:
+                # A real projectile, not melee damage through a wall or a gap.
+                return "dismantle" if "slash" not in immune else ""
             return "black_flash" if "impact" not in immune else ""
         if phase >= 2 and "slash" in immune and "fire" not in immune and _skill_ready(actor, "fuga_flame", now, 9.0):
             return "fuga_flame"
@@ -794,7 +808,7 @@ def _shinjuku_pick_skill(actor, target, profile: boss_ai.AIProfile, *, game=None
             and other.hp / max(1.0, float(other.max_hp)) < 0.68
             for other in game.roster.actors.values()
         )
-    chosen = _duel_style_skill(actor, target, now=now, phase=int(getattr(game, "battle_phase", 2)), wounded_ally=wounded_ally)
+    chosen = _duel_style_skill(actor, target, now=now, phase=int(getattr(game, "battle_phase", 2)), wounded_ally=wounded_ally, game=game)
     if chosen:
         history[chosen] = now
         actor._duel_last_intent = history  # bounded by the finite set of named skills

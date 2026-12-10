@@ -33,7 +33,8 @@ class ShinjukuStyleTests(unittest.TestCase):
     def test_named_styles_at_matching_distances_and_height(self):
         for range_, gojo_skill, sukuna_skill in (
             (22.0, "lapse_blue", "dismantle"),
-            (9.0, "reversal_red", "domain_amplification"),
+            (11.0, "reversal_red", "dismantle"),  # short range, still outside touch
+            (8.0, "reversal_red", "domain_amplification"),
         ):
             with self.subTest(range=range_):
                 self.sukuna.anchor = (range_, 0)

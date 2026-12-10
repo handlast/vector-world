@@ -51,6 +51,9 @@ class AIProfile:
     ranged_skills: tuple[str, ...] = ()
     has_gap_closer: bool = False
     dash_cooldown: float = 2.6
+    # A spacing preference, not immunity or permission to move through cover.
+    burnout_spacing: float = 0.0
+    seek_touch: bool = False
 
 
 ARCHETYPE_PROFILES = {
@@ -177,11 +180,14 @@ def _actor_pos(actor) -> tuple[float, float, float]:
     return (float(ax), by, float(az))
 
 
+def _touch_radius(attacker, target):
+    return 3.2 * (float(getattr(attacker, "size", 1.0)) + float(getattr(target, "size", 1.0))) + 2.0
+
+
 def cleave_can_reach(game, attacker, target) -> bool:
     """Contact-range approximation shared by the AI and web cast paths."""
     start, end = _actor_pos(attacker), _actor_pos(target)
-    reach = (3.2 * (float(getattr(attacker, "size", 1.0)) +
-                    float(getattr(target, "size", 1.0))) + 2.0)
+    reach = _touch_radius(attacker, target)
     distance = math.dist(start, end)
     if distance > reach:
         return False
@@ -194,6 +200,44 @@ def cleave_can_reach(game, attacker, target) -> bool:
             if vectors.blocked(point[0], point[1] - 0.2, point[2], radius=0.3, height=0.4):
                 return False
     return True
+
+
+def _space_while_recovering(game, actor, target, profile, dt: float) -> bool:
+    """Use ordinary ground movement to regain a safe band when a ranged kit is offline.
+
+    Prefer a direct retreat; if a wall or the arena rim closes that route,
+    try a lateral exit. Score from actual positions, never spend a dodge,
+    and allow ordinary close-range defense if every exit is sealed.
+    """
+    if profile.burnout_spacing <= 0 or float(getattr(actor, "domain_burnout", 0)) <= 0:
+        return False
+    ax, az = actor.anchor
+    tx, tz = target.anchor
+    dist = math.hypot(ax - tx, az - tz)
+    if dist >= profile.burnout_spacing:
+        return True  # already safe: hold rather than close the gap again
+    if dist < 1e-5:
+        return False
+    dx, dz = (ax - tx) / dist, (az - tz) / dist
+    stride = min(profile.move_speed * float(getattr(actor, "speed", 1.0)) * dt,
+                 profile.burnout_spacing - dist)
+    collision = getattr(game, "collision", None)
+    center = getattr(getattr(game, "world", None), "shrine", (0.0, -4.0))
+    foot_y = float(getattr(actor, "base_y", 0.0))
+    for cos, sin in ((1, 0), (.6, .8), (.6, -.8), (0, 1), (0, -1)):
+        mx, mz = stride * (cos * dx - sin * dz), stride * (cos * dz + sin * dx)
+        nx, nz = ax + mx, az + mz
+        if math.hypot(nx - center[0], nz - center[1]) > 95:
+            continue
+        if collision is not None and (
+            collision.blocked_3d(nx, foot_y, nz) if hasattr(collision, "blocked_3d")
+            else collision.blocked(nx, nz)
+        ):
+            continue
+        _move_actor(game, actor, mx, mz)
+        if math.dist((ax, az), actor.anchor) > 1e-5:
+            return True
+    return False
 
 
 def _nearest_intact_structure(game, x: float, z: float, max_dist: float = 28.0):
@@ -1083,7 +1127,23 @@ def step_all(game, dt: float) -> list[str]:
         _step_knockback_and_wall_slam(game, actor, dt)
         _step_vertical_physics(game, actor, dt)
 
-        target = _select_target(game, actor, all_actors)
+        # A windup belongs to the opponent it advertised. Aggro may change
+        # mid-tell (especially when a summon enters); choose anew *after*
+        # recovery, never redirect a committed attack onto an uninvolved actor.
+        intent = getattr(actor, "_committed_ai_target", None)
+        if intent and actor.ai_telegraph > 0.0 and actor.ai_pending_skill == intent[0]:
+            target = game.roster.actors.get(intent[1])
+            if (target is None or not target.alive or not getattr(target, "roster_visible", True)
+                    or not are_factions_hostile(actor.faction, target.faction)):
+                actor.ai_target_id = actor.ai_pending_skill = ""
+                actor._committed_ai_target = None
+                actor.ai_telegraph = 0.0
+                actor.ai_cooldown = max(actor.ai_cooldown, .35)
+                events.append(f"{actor.identifier}:commit_lost:{intent[0]}")
+                continue
+        else:
+            actor._committed_ai_target = None
+            target = _select_target(game, actor, all_actors)
         if target is None:
             actor.ai_target_id = ""
             continue
@@ -1192,6 +1252,13 @@ def step_all(game, dt: float) -> list[str]:
                 skill = getattr(actor, "ai_pending_skill", "") or _pick_skill(actor, target, profile, game=game)
                 if not skill:
                     continue
+                if contextual_style and float(getattr(actor, "domain_burnout", 0)) > 0:
+                    from shinjuku_duel import INNATE_CT_SKILLS
+                    if skill in INNATE_CT_SKILLS:
+                        actor.ai_pending_skill = ""
+                        actor.ai_cooldown = max(actor.ai_cooldown, .35)
+                        events.append(f"{actor.identifier}:cast_cancelled:{skill}:burnout")
+                        continue
                 if actor.preset == "ryomen_sukuna" and skill in ("summon_mahoraga", "summon_agito"):
                     # Recovery, burnout or another summon can invalidate a
                     # legal start before the cast dispatches its spawn hook.
@@ -1203,7 +1270,8 @@ def step_all(game, dt: float) -> list[str]:
                         actor.ai_cooldown = 0.35
                         events.append(f"{actor.identifier}:summon_cancelled:{skill}:{gate['state']}")
                         continue
-                if (skill == "cleave" and not cleave_can_reach(game, actor, target)) or (
+                contact_skill = skill == "cleave" or (profile.seek_touch and skill in ("domain_amplification", "black_flash"))
+                if (contact_skill and not cleave_can_reach(game, actor, target)) or (
                     contextual_style and skill in (
                         "arcane_impact", "spatial_slash", "black_flash",
                         "domain_amplification", "agito_serpent_lash",
@@ -1271,6 +1339,13 @@ def step_all(game, dt: float) -> list[str]:
                     record_completed_duel_skill(actor, target, skill)
             continue
 
+        if _space_while_recovering(game, actor, target, profile, dt):
+            if not getattr(actor, "_resetting_spacing", False):
+                tactical_combat.record_tactical_event(game, f"{actor.identifier} 拉开距离等待术式恢复", kind="reset_spacing")
+            actor._resetting_spacing = True
+            continue
+        actor._resetting_spacing = False
+
         # 1) Opening Long-Range Ambush Snipe (e.g. Gojo 200% Hollow Purple from beyond enemy vision!)
         if (
             profile.snipe_skill
@@ -1280,6 +1355,7 @@ def step_all(game, dt: float) -> list[str]:
             and 24.0 <= dist <= profile.snipe_range
         ):
             actor._opening_snipe_used = True
+            actor._committed_ai_target = (profile.snipe_skill, target.identifier)
             actor.ai_pending_skill = profile.snipe_skill
             actor.ai_telegraph = max(0.30, profile.telegraph_time * 0.85)
             events.append(f"{actor.identifier}:ambush_snipe:{profile.snipe_skill}")
@@ -1306,6 +1382,13 @@ def step_all(game, dt: float) -> list[str]:
             if getattr(actor, "preset", "") != "mahoraga": actor._jump_vy = max(float(getattr(actor, "_jump_vy", 0.0)), 8.5)
             actor._dash_cd = profile.dash_cooldown
             events.append(f"{actor.identifier}:gap_close_dash:{target.identifier}")
+        elif profile.seek_touch and dist <= profile.preferred_range + 1.5 and (
+            abs(_actor_pos(actor)[1] - _actor_pos(target)[1]) < _touch_radius(actor, target)
+            and math.dist(_actor_pos(actor), _actor_pos(target)) > _touch_radius(actor, target) - .15
+        ):
+            # Close the last gap rather than circling just outside reach.
+            # Expensive occlusion is checked on intent and release, not each step.
+            blocked_wall = _move_actor(game, actor, ux * speed * dt, uz * speed * dt)
         elif dist > profile.preferred_range + 1.5:
             blocked_wall = _move_actor(game, actor, ux * speed * dt, uz * speed * dt)
         else:
@@ -1369,6 +1452,7 @@ def step_all(game, dt: float) -> list[str]:
             if actor.preset == "ryomen_sukuna" and target.preset == "gojo_satoru" and picked == "world_cutting_slash":
                 actor._duel_slash_target_id = target.identifier
                 actor._duel_slash_vector = tuple(b - a for a, b in zip(_actor_pos(actor), _actor_pos(target)))
+            actor._committed_ai_target = (picked, target.identifier)
             actor.ai_pending_skill = picked
             actor.ai_telegraph = profile.telegraph_time
 
