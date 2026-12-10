@@ -36,6 +36,11 @@ export class FpsControls {
   }
 }
 
+// The wire carries intent only. The server takes the eye origin from its actor.
+export function fpsSight(yaw,pitch) {
+  return {view:"first_person", yaw, pitch:Math.max(-1.25,Math.min(1.25,pitch))};
+}
+
 export function lookAfterDelta(yaw,pitch,dx,dy,touch=false) {
   const sx=touch ? .005 : .0024, sy=touch ? .0045 : .0022;
   return [yaw-dx*sx, Math.min(1.25,Math.max(-1.25,pitch-dy*sy))];

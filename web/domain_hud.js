@@ -3,6 +3,7 @@ import { skillPixelMarkup } from "./skill_pixel_icons.js";
 
 const REASONS = Object.freeze({
   active: "领域正在展开",
+  out_of_range: "两域范围不相交", manual: "等待玩家展开", locked:"施术者被定身", staggered:"施术者硬直",
   ct_burnout: "术式熔断",
   insufficient_energy: "领域咒力不足",
   no_domain: "没有可展开的领域",
@@ -26,6 +27,7 @@ export function domainHudChips(status) {
   else if (state === "active") add("domain_active", `领域 ${secs(status.active_remaining)}s`);
   else if (state === "burnout") add("domain_burnout", `熔断 ${secs(status.burnout_remaining)}s`);
   else add("domain_burnout", REASONS[status.expand_reason] || REASONS.unavailable);
+  if (status.counter_reason && REASONS[status.counter_reason]) add("domain_ready", "未对拼：" + REASONS[status.counter_reason]);
   if (state === "burnout") {
     if (status.can_force_recover && Number.isFinite(status.next_recovery_hp_cost)) {
       add("domain_recovery", `R 修复 · −${Math.ceil(status.next_recovery_hp_cost)} HP`, "强行恢复术式会积累损伤");

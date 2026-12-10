@@ -17,6 +17,7 @@ from collections import deque
 from dataclasses import dataclass, field, replace
 
 import mahoraga_adaptation as adaptation
+from shrine_vector_field import ShrineVectorField
 import scene_destruction
 import sound_fx
 
@@ -87,6 +88,8 @@ class ActiveDomainInstance:
     furnace_release_at: float = 0.0
     furnace_retry_at: float = 0.0
     furnace_ground_y: float | None = None
+    terrain_field: ShrineVectorField | None = None
+    last_environment_cut: dict | None = None
     tick_accum: float = 0.0
     maintain_hp: float = 420.0
     max_maintain_hp: float = 420.0
@@ -437,6 +440,7 @@ class DomainManager:
                 expand_reason, "ready" if expand_reason is None else "unavailable"
             ),
             "can_expand": expand_reason is None,
+            "counter_reason": self.counter_reason(actor),
             "expand_reason": expand_reason,
             "active_remaining": max(0.0, active.remaining) if active is not None else 0.0,
             "furnace": self._furnace_status(active),
@@ -473,6 +477,30 @@ class DomainManager:
                      reason="technique_strain")
         return {"ok": True, "actor": actor.identifier, "burnout_cleared": True,
                 "hp_cost": hp_cost, "recovery_strain": actor._domain_recovery_strain}
+
+    def counter_reason(self, actor):
+        """HUD reason only while an opposing domain is actually present."""
+        if not self.active or get_actor_domain_spec(actor) is None:
+            return None
+        from boss_ai import are_factions_hostile
+        if not any(d.owner_id != actor.identifier and
+                   are_factions_hostile(getattr(actor,"faction","hostile"),d.faction)
+                   for d in self.active.values()):
+            return None
+        if actor.identifier in self.active:
+            return None if self.active[actor.identifier].clashing else "out_of_range"
+        reason = self._expand_reason(actor)
+        if reason:
+            return reason
+        if not self.overlaps_hostile_field(actor):
+            return "out_of_range"
+        if getattr(actor, "_player_controlled", False):
+            return "manual"
+        if getattr(actor,"frozen",False) or getattr(actor,"time_lock_remaining",0.)>0.:
+            return "locked"
+        if getattr(actor,"stagger_remaining",0.)>0.:
+            return "staggered"
+        return None
 
     def overlaps_hostile_field(self, actor) -> bool:
         from boss_ai import are_factions_hostile
@@ -768,13 +796,18 @@ class DomainManager:
         self._refresh_clash(game, at)
         previously_contested = {field.owner_id for pair in pairs for field in pair}
         for dom in self.active.values():
-            if dom.owner_id in previously_contested or dom.clashing or dom.spec.sure_hit_effect != "endless_slash":
+            if dom.spec.sure_hit_effect != "endless_slash":
                 continue
-            dom.tick_accum += dt
+            # Neutralization is pointwise. A closed shell protects objects
+            # inside it, not the entire exterior of an open-barrier Shrine.
+            rivals = [r for r in domains if self._competitors(dom,r)]
+            dom.tick_accum += active_step.get(dom.owner_id, 0.0)
             if dom.tick_accum + _EPSILON >= _SURE_HIT_INTERVAL:
                 dom.tick_accum %= _SURE_HIT_INTERVAL
-                self._shred_for_dust(game, dom)
-            self._step_furnace(game, dom, actors, at, dt)
+                if not any(math.dist(dom.center,r.center)+dom.spec.radius <= r.spec.radius for r in rivals):
+                    self._shred_for_dust(game, dom, rivals, at)
+            if dom.owner_id not in previously_contested and not dom.clashing:
+                self._step_furnace(game, dom, actors, at, dt)
         self._resolve_losses(game, at, self._collect_losses(by_id, contacts), self._choose_pairs())
         self._refresh_clash(game, at)
         if self.active:
@@ -784,18 +817,23 @@ class DomainManager:
                     actor.hp = min(actor.max_hp, actor.hp + GOJO_DOMAIN_RCT_PER_SECOND * dt)
 
     @staticmethod
-    def _shred_for_dust(game, dom):
+    def _shred_for_dust(game, dom, rivals, at):
         if getattr(game, "rasterizer", None) is None:
             return
-        # destroy() also reports disturbed ground and kicked, still-solid chunks.
-        # Only count newly pulverized vectors, measured around this one synchronous
-        # call. No scan/copy of the world's point buffer and no income from time.
-        erased_before = len(game.erased_env_indexes)
-        scene_destruction.destroy(game, "shred", dom.center, min(dom.spec.radius * 0.72, 30.0),
-                                  strength=1.35)
-        if not dom.fuga_detonated:
-            new_dust = max(0, len(game.erased_env_indexes) - erased_before)
-            dom.dust_fuel = min(_FURNACE_FUEL_COST, dom.dust_fuel + new_dust * _FUEL_PER_PULVERIZED_VECTOR)
+        if dom.terrain_field is None:
+            dom.terrain_field = ShrineVectorField(dom.center,dom.spec.radius)
+        field = dom.terrain_field
+        field.begin([(r.center,r.spec.radius) for r in rivals])
+        hits = scene_destruction.destroy(
+            game, "shred", dom.center, dom.spec.radius, strength=1.35, domain_field=field,
+            deform_ground=False, check_collapse=False, bound_outer=True,
+        )
+        # Fuel is actual pulverized material, never changed offsets or retired
+        # old physics blocks. During a clash the furnace remains fully sealed.
+        if not rivals and not dom.fuga_detonated:
+            dom.dust_fuel = min(_FURNACE_FUEL_COST, dom.dust_fuel + field.pulverized * _FUEL_PER_PULVERIZED_VECTOR)
+        dom.last_environment_cut = {"pulse": field.turn, "at":round(at,4), "contacts":field.contacts,
+                                    "affected":int(hits), "pulverized":field.pulverized}
 
     def is_furnace_charging(self, owner_id):
         dom = self.active.get(owner_id)

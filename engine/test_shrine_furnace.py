@@ -124,11 +124,12 @@ class ShrineFurnaceTest(unittest.TestCase):
                 self.assertEqual(self.dom.dust_fuel, 100)
                 wave.assert_not_called()
 
-    def test_domain_clash_does_not_shred_or_ignite(self):
+    def test_fully_covered_shrine_does_not_shred_or_ignite(self):
         self.arena()
         self.dom.dust_fuel = 100
         self.t.domain_id = VOID.domain_id
         self.t.ai_telegraph = 2
+        self.t.anchor = self.s.anchor
         self.dm.expand(self.g, self.t, VOID)
         self.g.rasterizer = object()
         with patch("scene_destruction.destroy") as shred:

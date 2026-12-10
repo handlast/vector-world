@@ -31,3 +31,9 @@ test('acquisition click never punches, locked click fires once, unlock/blur canc
  click(2);assert.equal(right,2);win.emit('blur');assert.equal(releases,2);
  gate=false;click(0);assert.equal(taps,1);
 });
+
+test('FPS aim sends angles only, with signed Y pitch and matching visual limits',async()=>{
+ const {fpsSight}=await import('../fps_controls.js');
+ assert.deepEqual(fpsSight(-Math.PI/2,.4),{view:"first_person",yaw:-Math.PI/2,pitch:.4});
+ assert.equal(fpsSight(0,2).pitch,1.25);assert.equal(fpsSight(0,-2).pitch,-1.25);
+});

@@ -15,3 +15,8 @@ test("finite reserve and an unavailable reason are separate badges", () => {
   assert.equal(chips[1].label, "领域咒力不足");
   assert.deepEqual(domainHudChips(null), []);
 });
+
+test("a ready fighter can still be unable to counter if the two fields do not intersect",()=>{
+ const label=domainHudChips({state:"ready",energy:{mode:"effective_infinite"},counter_reason:"out_of_range"}).at(-1).label;
+ assert.equal(label,"未对拼：两域范围不相交");
+});

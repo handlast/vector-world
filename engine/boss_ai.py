@@ -27,6 +27,7 @@ import scene_destruction
 import skill_scene_interactions as scene_skills
 import skill_runtime
 import universal_combat_rules
+import vertical_traversal
 
 
 CUSTOM_SKILL_PICKERS: dict = {}
@@ -816,7 +817,9 @@ def _try_evade_incoming_projectiles(game, actor, dt: float, events: list[str]) -
     """Universal active combat evasion: detects incoming hostile projectiles and triggers
     either a high-speed Side-Step Flash Dodge (with afterimages) or an Aerial Jump Evade!"""
     actor._dodge_cd = max(0.0, float(getattr(actor, "_dodge_cd", 0.0)) - dt)
-    if actor._dodge_cd > 0.0 or not getattr(actor, "aggro_table", None):
+    if (actor._dodge_cd > 0.0 or vertical_traversal.immobilized(actor)
+            or getattr(actor, "ai_telegraph", 0.) > 0.
+            or getattr(actor, "_traverse_in_air", False)):
         return False
     feel = getattr(game, "combat_feel", None)
     if feel is None or not feel.projectiles:
@@ -830,7 +833,7 @@ def _try_evade_incoming_projectiles(game, actor, dt: float, events: list[str]) -
             continue
         rx, rz = ax - proj.position[0], az - proj.position[2]
         dist = math.hypot(rx, rz)
-        if dist > 22.0 or dist < 1.5:
+        if dist > 48.0 or dist < 1.5:
             continue
         vx, vz = float(proj.velocity[0]), float(proj.velocity[2])
         vlen = max(1e-4, math.hypot(vx, vz))
@@ -841,13 +844,14 @@ def _try_evade_incoming_projectiles(game, actor, dt: float, events: list[str]) -
         if universal_combat_rules.should_skip_dodge_for_pressure(actor, proj.skill_name):
             continue
 
+        threat, clears = vertical_traversal.projectile_threat(game, actor, proj, dt)
+        if not threat:
+            continue
         # Trigger active evasion!
         actor._dodge_cd = 1.85
         ai_col = "#75e8ff" if my_faction == "team_a" else "#ff6878"
-        if getattr(actor, "preset", "") != "mahoraga" and (int(getattr(actor, "ai_cast_count", 0)) + hash(proj.identifier)) % 3 == 0:
-            # Aerial Jump Evade!
-            actor._jump_vy = 18.5
-            actor._dodge_timer = 0.32
+        mode = vertical_traversal.launch(game, actor)[0] if clears else None
+        if mode:
             feel.spawn_afterimage((ax, float(getattr(actor, "base_y", 0.0)), az), height=12.0, color=ai_col)
             feel.spawn_text((ax, ay + 4.0, az), "JUMP EVADE!", ai_col, duration=0.95)
             sound_fx.play("slash")
@@ -889,16 +893,32 @@ def _step_vertical_physics(game, actor, dt: float):
             actor._jump_vy = 0.0
             return
         actor._jump_vy = min(0.0, float(getattr(actor, "_jump_vy", 0.0)))
+    traversing = getattr(actor, "_traverse_in_air", False)
+    if traversing and vertical_traversal.immobilized(actor):
+        actor._traverse_drive = 0.
+        actor._jump_vy = min(0., float(getattr(actor, "_jump_vy", 0.)))
     # Signed foot height: a legitimate vector trench can be below world Y=0.
     vy = float(getattr(actor, "_jump_vy", 0.0))
-    if cur_y > support_y + 0.06 or vy > 0.05:
-        vy -= 34.0 * float(getattr(game, "gravity_scale", 1.0)) * dt
+    if cur_y > support_y + 0.06 or vy > 0.05 or traversing:
+        vy -= vertical_traversal.GRAVITY * float(getattr(game, "gravity_scale", 1.0)) * dt
         new_y = cur_y + vy * dt
-        if new_y <= support_y:
-            new_y = support_y
-            vy = 0.0
-        actor.base_y = new_y
-        actor._jump_vy = vy
+        sweep = vertical_traversal.sweep_for(game, actor)
+        clipped = sweep.vertical_limit(cur_y, new_y, actor.anchor) if sweep else new_y
+        touched_top = new_y < cur_y and clipped > new_y + 1e-6
+        if abs(clipped - new_y) > 1e-6:
+            vy = 0.
+        new_y = clipped
+        # A nearby roof is not a valid landing from *under* it. Check
+        # descending feet only; an upward head contact is a ceiling.
+        if new_y <= cur_y and new_y <= support_y <= cur_y + .025:
+            new_y, vy = support_y, 0.
+        actor.base_y, actor._jump_vy = new_y, vy
+        if traversing and sweep:
+            h = sweep.head - sweep.feet
+            sweep.feet, sweep.head = new_y, new_y+h
+            vertical_traversal.glide(game,actor,dt,sweep)
+        if traversing and (touched_top or (new_y <= cur_y and abs(new_y-support_y) < .065 and vy <= 0.)):
+            actor._traverse_in_air, actor._traverse_drive = False, 0.
     else:
         actor.base_y = support_y
         actor._jump_vy = 0.0
@@ -953,47 +973,22 @@ def _find_rooftop_vantage(game, actor, target, *, min_dist: float = 10.0, max_di
     return best
 
 
-def _teleport_to_rooftop(game, actor, box, rx: float, ry: float, rz: float, events: list[str], tag: str):
-    """Shunpo / high-leap an actor cleanly onto an intact building rooftop with afterimage trail."""
-    ax, az = float(actor.anchor[0]), float(actor.anchor[1])
-    ay = float(getattr(actor, "base_y", 0.0))
-    feel = getattr(game, "combat_feel", None)
-    if feel is not None:
-        ai_col = "#56e6ff" if getattr(actor, "preset", "") == "gojo_satoru" else "#ff4c6e"
-        for frac in (0.15, 0.45, 0.75):
-            feel.spawn_afterimage(
-                (ax + (rx - ax) * frac, ay + (ry - ay) * frac + math.sin(frac * math.pi) * 4.0, az + (rz - az) * frac),
-                height=11.0,
-                color=ai_col,
-            )
-        feel.spawn_text((rx, ry + 5.0, rz), tag, ai_col, duration=1.15)
-    dx, dz = rx - ax, rz - az
-    actor.anchor = (float(rx), float(rz))
-    actor.base_y = float(ry)
-    actor._jump_vy = 0.0
-    actor._rooftop_box_id = id(box)
-    if game.rasterizer is not None and actor.glyph_indexes:
-        idx = np.asarray(actor.glyph_indexes, dtype=np.intp)
-        idx = idx[idx < len(game.rasterizer.offsets)]
-        if len(idx):
-            game.rasterizer.offsets[idx, 0] += float(dx)
-            game.rasterizer.offsets[idx, 2] += float(dz)
-    vre = getattr(game, "vector_rule_engine", None)
-    if vre is not None and hasattr(vre, "record_rule"):
-        vre.record_rule(
-            "R49",
-            f"{actor.preset} 瞬步登顶 ({ry:.0f}m 高地放风筝)",
-            outcome="tactical",
-            dom=1.6,
-            elapsed=float(getattr(game, "elapsed", 0.0)),
-            cooldown=2.0,
-        )
-    events.append(f"{actor.identifier}:rooftop_shunpo:{ry:.1f}")
+def _start_roof_approach(game, actor, rx, ry, rz, events):
+    """A vantage is an intention, not permission to jump to its coordinates."""
+    dx, dz = rx - actor.anchor[0], rz - actor.anchor[1]
+    if math.hypot(dx, dz) > 13.:
+        return False
+    mode, _ = vertical_traversal.launch(game,actor,(dx,dz),
+                                        wall_only=ry > actor.base_y + 4.)
+    if not mode:
+        return False
+    events.append(f"{actor.identifier}:roof_approach:{mode}")
+    return True
 
 
 def _try_rooftop_kiting_tactic(game, actor, target, dist: float, dt: float, events: list[str]) -> bool:
     """Smart 3D Rooftop High-Ground Kiting AI:
-    - Ranged fighters (Gojo/Sukuna) Shunpo onto intact building roofs to kite & snipe from elevation.
+    - Nearby high ground is a goal; launch only through a legal terrain-supported route.
     - If chased on a roof, leap roof-to-roof to another intact building.
     - If opponent is camping on a roof, leap up to pursue or reposition to adjacent high ground.
     """
@@ -1012,7 +1007,8 @@ def _try_rooftop_kiting_tactic(game, actor, target, dist: float, dt: float, even
         vantage = _find_rooftop_vantage(game, actor, target, min_dist=12.0, max_dist=52.0)
         if vantage is not None:
             box, rx, ry, rz = vantage
-            _teleport_to_rooftop(game, actor, box, rx, ry, rz, events, "高地瞬步 · ROOFTOP KITE")
+            if not _start_roof_approach(game,actor,rx,ry,rz,events):
+                return False
             actor._rooftop_cd = 6.2
             return True
 
@@ -1021,7 +1017,8 @@ def _try_rooftop_kiting_tactic(game, actor, target, dist: float, dt: float, even
         vantage = _find_rooftop_vantage(game, actor, target, min_dist=15.0, max_dist=58.0)
         if vantage is not None:
             box, rx, ry, rz = vantage
-            _teleport_to_rooftop(game, actor, box, rx, ry, rz, events, "屋顶换位 · ROOF HOP")
+            if not _start_roof_approach(game,actor,rx,ry,rz,events):
+                return False
             actor._rooftop_cd = 5.5
             return True
 
@@ -1030,7 +1027,8 @@ def _try_rooftop_kiting_tactic(game, actor, target, dist: float, dt: float, even
         vantage = _find_rooftop_vantage(game, actor, target, min_dist=4.0, max_dist=54.0)
         if vantage is not None:
             box, rx, ry, rz = vantage
-            _teleport_to_rooftop(game, actor, box, rx, ry, rz, events, "高空追击 · ROOF PURSUIT")
+            if not _start_roof_approach(game,actor,rx,ry,rz,events):
+                return False
             actor._rooftop_cd = 5.0
             return True
 
@@ -1113,12 +1111,31 @@ def step_all(game, dt: float) -> list[str]:
         return []
 
     dm = getattr(game, "domain_manager", None)
+    # Respond to an actual hostile field before this tick's sure-hit, target
+    # selection or a stale committed target can consume the AI's whole turn.
+    # This is never a free domain: normal reserve, burnout and 3-D overlap apply.
+    counters = {}
     if dm is not None:
+        if dm.active:
+            for defender in all_actors:
+                if (not defender.alive or not getattr(defender, "roster_visible", True)
+                        or getattr(defender, "_player_controlled", False) or getattr(defender, "frozen", False)
+                        or getattr(defender, "time_lock_remaining", 0.) > 0.
+                        or getattr(defender, "stagger_remaining", 0.) > 0.
+                        or not dm.can_expand(defender) or not dm.overlaps_hostile_field(defender)):
+                    continue
+                inst = dm.expand(game, defender)
+                if inst is not None:
+                    defender.ai_pending_skill = ""
+                    defender.ai_telegraph = 0.
+                    defender._committed_ai_target = None
+                    defender.ai_cooldown = max(defender.ai_cooldown, .9)
+                    counters[defender.identifier] = inst.spec.domain_id
         dm.update(game, dt)
     feel = getattr(game, "combat_feel", None)
     proj_events = feel.step_projectiles(game, dt) if feel is not None else []
 
-    events: list[str] = list(proj_events)
+    events: list[str] = list(proj_events) + [f"{k}:domain_expand:{v}" for k,v in counters.items()]
     special = set()
     if getattr(game, "duel_preset", None) == "shinjuku":
         from shinjuku_duel import step_opening_read, step_ten_shadows
@@ -1129,9 +1146,13 @@ def step_all(game, dt: float) -> list[str]:
         if not actor.alive or not getattr(actor, "roster_visible", True):
             continue
         if getattr(actor, "time_lock_remaining", 0.0) > 0.0:
+            if getattr(actor, "_traverse_in_air", False):
+                _step_vertical_physics(game, actor, dt)
             actor.time_lock_remaining = max(0.0, float(actor.time_lock_remaining) - dt)
             continue
         if getattr(actor, "frozen", False):
+            if getattr(actor, "_traverse_in_air", False):
+                _step_vertical_physics(game, actor, dt)
             continue
         if getattr(actor, "_player_controlled", False):
             _step_knockback_and_wall_slam(game, actor, dt)
@@ -1141,7 +1162,7 @@ def step_all(game, dt: float) -> list[str]:
         _step_knockback_and_wall_slam(game, actor, dt)
         _step_vertical_physics(game, actor, dt)
 
-        if actor.identifier in special:
+        if actor.identifier in special or actor.identifier in counters:
             continue
 
         # A windup belongs to the opponent it advertised. Aggro may change
@@ -1168,7 +1189,7 @@ def step_all(game, dt: float) -> list[str]:
         actor.ai_target_id = target.identifier
         # Domain defense takes priority over optional movement. The named web
         # duel preserves its Phase 1 wind-up before a proactive opening cast.
-        if dm is not None and dm.can_expand(actor):
+        if dm is not None and dm.can_expand(actor) and getattr(actor, "stagger_remaining", 0.) <= 0.:
             dist_to_target = math.dist(actor.anchor, target.anchor)
             opening_allowed = (not getattr(game, "duel_preset", None)
                                or int(getattr(game, "battle_phase", 2)) >= 2)
@@ -1415,7 +1436,7 @@ def step_all(game, dt: float) -> list[str]:
             # Pure melee gap-closer dash: burst lunge across the arena to punish kiting!
             dash_step = min(dist - profile.preferred_range * 0.6, 10.5)
             blocked_wall = _move_actor(game, actor, ux * dash_step, uz * dash_step)
-            if getattr(actor, "preset", "") != "mahoraga": actor._jump_vy = max(float(getattr(actor, "_jump_vy", 0.0)), 8.5)
+            # This step is horizontal; airborne maneuvers require legal purchase.
             actor._dash_cd = profile.dash_cooldown
             events.append(f"{actor.identifier}:gap_close_dash:{target.identifier}")
         elif profile.seek_touch and dist <= profile.preferred_range + 1.5 and (
@@ -1432,13 +1453,13 @@ def step_all(game, dt: float) -> list[str]:
 
         if blocked_wall:
             # Parkour Wall-Kick Vault (R49): kick off the building facade and flank around!
-            if getattr(actor, "preset", "") != "mahoraga" and float(getattr(actor, "base_y", 0.0)) <= 4.0:
-                actor._jump_vy = max(float(getattr(actor, "_jump_vy", 0.0)), 13.5)
+            wall_mode, _ = vertical_traversal.launch(game, actor, (ux,uz), wall_only=True)
             _move_actor(game, actor, -uz * sign * 2.4, ux * sign * 2.4)
             _vre_pk = getattr(game, "vector_rule_engine", None)
-            if _vre_pk is not None and hasattr(_vre_pk, "record_rule"):
+            if wall_mode and _vre_pk is not None and hasattr(_vre_pk, "record_rule"):
                 _vre_pk.record_rule("R49", f"{actor.preset.upper()} 墙面蹬踏跃迁绕侧", outcome="wall_kick", dom=1.2, elapsed=float(getattr(game, "elapsed", 0.0)), cooldown=1.8)
-            events.append(f"{actor.identifier}:wall_kick")
+            if wall_mode:
+                events.append(f"{actor.identifier}:wall_kick")
 
         # 2.5) Update 4-Stage Battle Phase Director (universal across any boss duel)
         _combatants = [a for a in all_actors if a.alive and getattr(a, "roster_visible", True) and getattr(a, "max_hp", 0.0) >= 400.0]

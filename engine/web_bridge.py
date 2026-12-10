@@ -37,6 +37,7 @@ import tactical_combat
 import vector_rules_100
 import llm_vector_compiler
 import web_movement
+import web_fps_aim
 import world_game
 import world_runtime
 
@@ -150,6 +151,7 @@ class ArenaBridge:
             self.game.collision.vector_buildings = web_movement.VectorBuildings(
                 self.game, self._building_geometry, self._vector_half_sizes,
             )
+            self.game.collision.vector_buildings.movement_solid = self._vector_solid
         self.director.reset()
         self.vector_compiler.reset()
 
@@ -418,6 +420,9 @@ class ArenaBridge:
         dz = opponent.anchor[1] - actor.anchor[1]
         return math.atan2(dx, dz)
 
+    _fps_aim = staticmethod(web_fps_aim.from_input)
+    _fps_trace = web_fps_aim.trace
+
     def _player_direction(self, actor, command, forward, strafe):
         camera_relative = command.get("yaw") is not None
         yaw = (_finite(command["yaw"]) if camera_relative
@@ -519,7 +524,7 @@ class ArenaBridge:
             manual = self._manual_cleave.get(actor.identifier) if player_controlled else None
             now = float(self.game.elapsed)
             if manual is not None:
-                cast_id, _, due = manual
+                cast_id, _, due = manual[:3]
                 skill_windup = {"id": cast_id, "skill": "cleave", "remaining": max(0.0, due - now),
                                 "duration": CLEAVE_PLAYER_WINDUP}
             elif not player_controlled and pending_skill and windup_remaining > 0.0:
@@ -548,6 +553,7 @@ class ArenaBridge:
                     ],
                     "yaw": round(self._actor_yaw(actor, opponent), 4),
                     "scale": round(float(actor.size), 3),
+                    "eye_height": round(web_fps_aim.dims(actor)[0], 4),
                     "pose": self._actor_pose(actor),
                     "tags": self._actor_tags(actor),
                     "player_controlled": player_controlled,
@@ -682,6 +688,7 @@ class ArenaBridge:
                     "opened_at": instance.opened_at,
                     "age": round(max(0.0, self.game.elapsed - instance.opened_at), 3),
                     "clash_percent": clash_percent if side else 100,
+                    **({"environment_cut":instance.last_environment_cut} if instance.last_environment_cut else {}),
                     "barrier_hp": round(float(instance.barrier_hp), 3),
                     "max_barrier_hp": round(float(instance.max_barrier_hp), 3),
                     "maintain_hp": round(float(instance.maintain_hp), 3),
@@ -967,7 +974,9 @@ class ArenaBridge:
 
     def _advance_manual_cleave(self):
         now = float(self.game.elapsed)
-        for owner_id, (cast_id, target_id, due) in tuple(self._manual_cleave.items()):
+        for owner_id, entry in tuple(self._manual_cleave.items()):
+            cast_id, target_id, due = entry[:3]
+            sight = entry[3] if len(entry) > 3 else None
             actor = self._actor(owner_id)
             if (actor is None or not actor.alive or not getattr(actor, "_player_controlled", False)
                     or getattr(actor, "frozen", False) or getattr(actor, "time_lock_remaining", 0) > 0
@@ -978,16 +987,24 @@ class ArenaBridge:
                 continue
             del self._manual_cleave[owner_id]
             boss_ai.mark_cleave_release(self.game, actor, cast_id)
-            target = self._actor(target_id)
+            if sight is not None:
+                # The hand moves with the actor; never track a victim after windup.
+                eye = (actor.anchor[0], actor.base_y + web_fps_aim.dims(actor)[0], actor.anchor[1])
+                sight = web_fps_aim.Sight(eye, sight.direction)
+                distance, target, wall = self._fps_trace(actor, sight, 3.5)
+                if wall:
+                    scene_skills.try_touch_surface(self.game, actor, None, aim=sight.point(distance))
+            else:
+                target = self._actor(target_id)
             if (target is not None and target.alive and target.roster_visible
                     and boss_ai.are_factions_hostile(actor.faction, target.faction)):
                 self._spawn_skill(actor, "cleave", target=target)
 
-    def _spawn_skill(self, actor, skill: str, *, aim=None, target=None, point_blank=False):
+    def _spawn_skill(self, actor, skill: str, *, aim=None, origin=None, target=None, point_blank=False):
         if actor is None:
             return False
         opponent = target if target is not None else self._opponent(actor)
-        if opponent is None:
+        if opponent is None and not (aim is not None and skill in combat_feel.PROJECTILE_VISUALS):
             return False
         if skill in ("summon_mahoraga", "summon_agito"):
             return shinjuku_duel.release_shadow(self.game, actor, skill.removeprefix("summon_"), opponent) is not None
@@ -1013,8 +1030,8 @@ class ArenaBridge:
                 actor.identifier,
                 actor.faction,
                 skill,
-                shot_point(actor),
-                aim if skill == "world_cutting_slash" and aim is not None else shot_point(opponent),
+                origin if origin is not None else shot_point(actor),
+                aim if aim is not None else shot_point(opponent),
                 power=base_damage,
                 dest_mode=mode,
                 dest_radius=radius,
@@ -1032,13 +1049,13 @@ class ArenaBridge:
         shinjuku_duel.record_completed_duel_skill(actor, opponent, skill)
         return True
 
-    def _cast_loadout_slot(self, actor, slot, *, request_id=""):
+    def _cast_loadout_slot(self, actor, slot, *, request_id="", sight=None):
         loadout = getattr(actor, "_vector_loadout", None)
         plan = loadout.get(slot) if loadout is not None else None
         if not plan:
             return {"ok": False, "reason": "empty_slot"}
         opponent = self._opponent(actor)
-        if not actor.alive or opponent is None:
+        if not actor.alive or (sight is None and opponent is None):
             return {"ok": False, "reason": "no_target"}
         if float(getattr(actor, "domain_burnout", 0.0)) > 0.0:
             return {"ok": False, "reason": "ct_burnout"}
@@ -1046,7 +1063,8 @@ class ArenaBridge:
         if not loadout.reserve(plan, float(self.game.elapsed)):
             return {"ok": False, "reason": "loadout_resource_or_cooldown"}
         shot_point = boss_ai.furnace_cast_point if plan.carrier_id == "fuga_flame" else boss_ai._actor_pos
-        self.game.combat_feel.spawn_cast_plan(actor, plan, shot_point(actor), shot_point(opponent),
+        origin, point = (sight.origin, sight.point(100.)) if sight else (shot_point(actor), shot_point(opponent))
+        self.game.combat_feel.spawn_cast_plan(actor, plan, origin, point,
                                              power=damage, dest_mode=mode, dest_radius=radius, strength=strength,
                                              request_id=request_id)
         return {"ok": True, "actor": actor.identifier, "skill": plan.carrier_id, "slot": slot}
@@ -1107,7 +1125,7 @@ class ArenaBridge:
             request_id = str(command.get("request_id", ""))
             if len(request_id) > 48 or (request_id and not request_id.replace("-", "").isalnum()):
                 return {"ok": False, "reason": "invalid_request_id"}
-            return {**self._cast_loadout_slot(actor, slot, request_id=request_id), "command": kind}
+            return {**self._cast_loadout_slot(actor, slot, request_id=request_id, sight=self._fps_aim(actor, command)), "command": kind}
         if kind == "toggle_slowmo":
             value = self.game.toggle_slow_motion()
             return {"ok": True, "time_scale": value}
@@ -1178,9 +1196,10 @@ class ArenaBridge:
                 vx, vz = self._player_direction(actor, command, forward, strafe)
                 blocked = self._move_player(actor, vx * 19.5 / 60.0, vz * 19.5 / 60.0, slide=True)
             if skill_key := str(command.get("skill_key", "")):
+                sight = self._fps_aim(actor, command)
                 loadout = getattr(actor, "_vector_loadout", None)
                 if loadout is not None and skill_key in ("1", "2", "3", "4", "5") and loadout.get(skill_key):
-                    return {**self._cast_loadout_slot(actor, skill_key), "blocked": blocked, "pos": list(actor.anchor)}
+                    return {**self._cast_loadout_slot(actor, skill_key, sight=sight), "blocked": blocked, "pos": list(actor.anchor)}
                 preset_skills = (
                     {
                         "1": "dismantle",
@@ -1225,9 +1244,9 @@ class ArenaBridge:
                             return {"ok": False, "reason": "cast_busy", "skill": skill}
                         self._manual_cleave_seq += 1
                         cast_id = f"{actor.identifier}:manual-cleave:{self._manual_cleave_seq}"
-                        target = self._opponent(actor)
+                        target = None if sight is not None else self._opponent(actor)
                         self._manual_cleave[actor.identifier] = (cast_id, target.identifier if target else "",
-                            float(self.game.elapsed) + CLEAVE_PLAYER_WINDUP)
+                            float(self.game.elapsed) + CLEAVE_PLAYER_WINDUP, sight)
                         return {"ok": True, "actor": actor.identifier, "skill": "cleave", "windup": True,
                                 "phase": "windup", "windup_remaining": CLEAVE_PLAYER_WINDUP,
                                 "pos": list(actor.anchor), "blocked": blocked}
@@ -1237,18 +1256,22 @@ class ArenaBridge:
                         # separate state and do not block manual casting.
                         if self.director.active_chant is not None:
                             return {"ok": False, "reason": "cast_busy", "skill": skill}
-                        if not self.director.start_chant(self, actor, skill):
+                        if not self.director.start_chant(self, actor, skill, sight=sight):
                             return {"ok": False, "reason": "cast_unavailable", "skill": skill}
                     elif skill == "black_flash":
-                        opponent = self._opponent(actor)
+                        opponent = self._fps_trace(actor, sight, 3.5)[1] if sight else self._opponent(actor)
+                        if sight and opponent is None:
+                            return {"ok": False, "reason": "aim_miss", "skill": skill}
                         if opponent is not None:
-                            self.director._set_action(actor.identifier, "combo_kick", 0.34, dashing=True)
+                            self.director._set_action(actor.identifier, "combo_kick", 0.34)
                             self.director._set_action(opponent.identifier, "hit_heavy", 0.45, hit_flash=0.35)
-                        self._spawn_skill(actor, skill)
+                        self._spawn_skill(actor, skill, target=opponent)
                     else:
-                        target = self._opponent(actor) if skill == "dismantle" else None
+                        target = ((self._fps_trace(actor, sight, 3.5)[1] if sight else self._opponent(actor))
+                                  if skill == "dismantle" else None)
                         point_blank = target is not None and boss_ai.cleave_can_reach(self.game, actor, target)
-                        ok = self._spawn_skill(actor, skill, target=target, point_blank=point_blank)
+                        ok = self._spawn_skill(actor, skill, target=target, point_blank=point_blank,
+                             origin=sight.origin if sight else None, aim=sight.point(100.) if sight else None)
                         if skill in ("cleave", "dismantle"):
                             result = {"ok": ok, "actor": actor.identifier, "skill": skill,
                                       "pos": list(actor.anchor), "blocked": blocked}
@@ -1284,42 +1307,36 @@ class ArenaBridge:
             )
             if actor is None:
                 raise ValueError("player actor unavailable")
+            sight = self._fps_aim(actor, command)
+            if sight is not None and not getattr(actor, "_player_controlled", False):
+                return {"ok": False, "reason": "not_controlled", "command": kind}
+            if getattr(actor, "_player_controlled", False) and sight is None:
+                return {"ok": False, "reason": "aim_required", "command": kind}
             loadout = getattr(actor, "_vector_loadout", None)
             if loadout is not None and loadout.get("LMB"):
-                return self._cast_loadout_slot(actor, "LMB")
-            opponent = self._opponent(actor)
-            if opponent is None:
-                return {"ok": False, "reason": "no target"}
-            dx = opponent.anchor[0] - actor.anchor[0]
-            dz = opponent.anchor[1] - actor.anchor[1]
-            dist = math.hypot(dx, dz)
-            dy = abs(float(actor.base_y) - float(opponent.base_y))
-            if dy > 3.0:
-                return {"ok": False, "reason": "target_out_of_reach"}
-            dash_blocked = False
-            # The normal attack can close horizontal distance, not teleport
-            # through a wall or to an opponent on a different floor.
-            if dist > 3.5:
-                old_p = (float(actor.anchor[0]), float(actor.base_y) + 1.8, float(actor.anchor[1]))
-                ratio = (dist - 2.4) / dist
-                dash_blocked = self._move_player(actor, dx * ratio, dz * ratio)
-                new_p = (float(actor.anchor[0]), float(actor.base_y) + 1.8, float(actor.anchor[1]))
-                if math.dist(old_p, new_p) > 0.05:
-                    self.director._spawn_dash_trail(actor, old_p, new_p)
-                    self.director._emit_cue("shunpo", preset=actor.preset)
-            if _distance(actor.anchor, opponent.anchor) > 3.5:
-                return {"ok": False, "reason": "path_blocked" if dash_blocked else "target_out_of_reach"}
-            # A close opponent can still be separated by a thin wall.
-            _, obstructed = self._player_sweep(actor).resolve(actor.anchor, opponent.anchor)
-            if obstructed:
-                return {"ok": False, "reason": "path_blocked"}
+                return {**self._cast_loadout_slot(actor, "LMB", sight=sight), "command": kind}
+            if sight is not None:
+                dist, opponent, wall = self._fps_trace(actor, sight, 3.5)
+                if opponent is None:
+                    return {"ok": False, "reason": "path_blocked" if wall else "aim_miss",
+                            "command": kind, "actor": actor.identifier}
+                hit_pos = sight.point(dist)
+            else:
+                # Legacy non-FPS camera control: preserve target-facing combos,
+                # but NEVER move the attacker as a side effect of a punch.
+                opponent = self._opponent(actor)
+                if opponent is None or abs(actor.base_y-opponent.base_y)>3.0 or _distance(actor.anchor, opponent.anchor)>3.5:
+                    return {"ok": False, "reason": "target_out_of_reach"}
+                if self._player_sweep(actor).resolve(actor.anchor,opponent.anchor)[1]:
+                    return {"ok": False, "reason": "path_blocked"}
+                hit_pos = boss_ai._actor_pos(opponent)
 
             step = int(getattr(actor, "_player_combo_idx", 0)) % 4
             actor._player_combo_idx = (step + 1) % 4
             actions = ["combo_jab", "combo_hook", "combo_kick", "combo_launch"]
             act_name = actions[step]
             self.director.active_combo = None
-            self.director._set_action(actor.identifier, act_name, 0.30, dashing=(step == 2))
+            self.director._set_action(actor.identifier, act_name, 0.30)
             self.director._set_action(
                 opponent.identifier,
                 "launched" if step == 3 else "hit_flinch",
@@ -1329,9 +1346,8 @@ class ArenaBridge:
             )
             dmg = [24.0, 30.0, 42.0, 48.0][step]
             opponent.hp = max(1.0, float(opponent.hp) - dmg)
-            hit_pos = (float(opponent.anchor[0]), float(opponent.base_y) + 2.2, float(opponent.anchor[1]))
             self.game.combat_feel.spawn_slash_arc(
-                (float(actor.anchor[0]), float(actor.base_y) + 2.2, float(actor.anchor[1])),
+                sight.origin if sight else (float(actor.anchor[0]), float(actor.base_y) + 2.2, float(actor.anchor[1])),
                 hit_pos,
                 color="#5cf4ff",
                 combo_step=step,
@@ -1345,7 +1361,23 @@ class ArenaBridge:
                     except Exception:
                         pass
             self.director._emit_cue("chant_beat", beat=step, total=4, color="#5cf4ff")
-            return {"ok": True, "action": act_name, "combo_step": step + 1}
+            return {"ok": True, "command": kind, "actor": actor.identifier, "target": opponent.identifier,
+                    "contact": list(hit_pos), "action": act_name, "combo_step": step + 1}
+        if kind == "player_traverse":
+            import vertical_traversal
+            actor = self._actor(str(command.get("actor_id", "")))
+            if actor is None or not getattr(actor, "_player_controlled", False):
+                return {"ok": False, "command": kind, "reason": "not_controlled"}
+            if (self.director.active_chant and self.director.active_chant.caster_id == actor.identifier
+                    or actor.identifier in self._manual_cleave):
+                return {"ok": False, "command": kind, "reason": "committed"}
+            f = max(-1., min(1., _finite(command.get("forward", 0.))))
+            s = max(-1., min(1., _finite(command.get("strafe", 0.))))
+            direction = self._player_direction(actor, command, f if f or s else 1., s)
+            actor._last_player_input_at = float(self.game.elapsed)
+            mode, reason = vertical_traversal.launch(self.game, actor, direction)
+            return {"ok": True, "command": kind, "actor": actor.identifier, "mode": mode} if mode else {
+                "ok": False, "command": kind, "actor": actor.identifier, "reason": reason}
         if kind == "player_dash":
             actor = self._actor(str(command.get("actor_id", ""))) or self._duelist(
                 shinjuku_duel.GOJO_PRESET

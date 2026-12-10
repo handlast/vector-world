@@ -336,6 +336,8 @@ class WebBridgeTest(unittest.TestCase):
         try:
             gojo = bridge._duelist("gojo_satoru")
             sukuna = bridge._duelist("ryomen_sukuna")
+            gojo.anchor, sukuna.anchor = (-2., -4.), (0., -4.)
+            gojo.base_y = sukuna.base_y = 0.
             hp0 = sukuna.hp
             actions = []
             for _ in range(4):

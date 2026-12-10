@@ -242,10 +242,12 @@ def _query(
     mode: str = "blast",
     strength: float = 1.0,
     bound_outer: bool = False,
+    domain_field=None,
 ):
     _ensure_state(game)
     # Query slightly wider to catch fragile glass curtain walls shattered by outer shockwave
-    indexes = _query_cells(game, center, float(radius) * 1.38)
+    indexes = (_query_cells(game, center, float(radius) * 1.38) if domain_field is None
+               else domain_field.candidates(game))
     if not len(indexes):
         return indexes
     mask = game._destructible_env_mask
@@ -266,7 +268,7 @@ def _query(
     eff_r = float(radius) * (r_scale[indexes] if r_scale is not None else 1.0)
     if bound_outer:
         eff_r = np.minimum(eff_r, float(radius))
-    keep = distances <= eff_r
+    keep = distances <= eff_r if domain_field is None else domain_field.inside(positions)
     if min_str is not None and mode not in ("erase",):
         # High-durability materials (e.g. steel girders) resist weak impacts unless strength >= min_strength
         eff_str = float(strength) * (1.25 if mode == "shred" else 1.0)
@@ -274,6 +276,8 @@ def _query(
     if inner_radius > 0.0:
         keep &= distances >= float(inner_radius)
     indexes = indexes[keep]
+    if domain_field is not None:
+        return domain_field.spread(indexes, max_count)
     if len(indexes) > max_count:
         order = np.argsort(distances[keep])[:max_count]
         indexes = indexes[order]
@@ -730,7 +734,7 @@ def _prune_rubble_surfaces_near(game, center: np.ndarray, radius: float):
     collision.rubble_surfaces = kept
 
 
-def _process_existing_debris_interaction(game, mode: str, center: np.ndarray, radius: float, strength: float) -> int:
+def _process_existing_debris_interaction(game, mode: str, center: np.ndarray, radius: float, strength: float, domain_field=None) -> int:
     """Universal debris cleanup rules for ALL skills:
     - Gravity / Singularity / Erasure (uproot with strength>=1.05, or erase): devours existing rigid debris blocks!
     - Shredding / Repeated impacts (shred / blast): fractures debris blocks; once small or hit twice -> pulverizes to dust!
@@ -755,6 +759,12 @@ def _process_existing_debris_interaction(game, mode: str, center: np.ndarray, ra
         dist = float(np.linalg.norm(blk.centroid - center))
         if dist > r:
             return False
+        if domain_field is not None:
+            points = game.rasterizer.positions[blk.indices] + game.rasterizer.offsets[blk.indices]
+            # A rigid block straddling a barrier is not wholly pulverized
+            # because its pivot happens to be outside the contested lens.
+            if not domain_field.inside(points).all():
+                return False
         if is_devour and (mode == "erase" or dist <= r * 0.85):
             return True
         if is_shred:
@@ -785,6 +795,8 @@ def _process_existing_debris_interaction(game, mode: str, center: np.ndarray, ra
     game.debris_chunks = [ch for ch in game.debris_chunks if ch.blocks]
     if devoured_voxels and is_shred and vector_collision is None:
         _prune_rubble_surfaces_near(game, center, r * 0.75)
+    if domain_field is not None:
+        domain_field.pulverized += devoured_voxels
     return devoured_voxels
 
 def _push(game, chunk: DebrisChunk):
@@ -854,6 +866,7 @@ def destroy(
     deform_ground: bool = True,
     check_collapse: bool = True,
     bound_outer: bool = False,
+    domain_field=None,
 ) -> int:
     """Universal engine destruction entry point (erase | blast | uproot | shred)."""
     if game.rasterizer is None:
@@ -862,11 +875,26 @@ def destroy(
 
     c_vec = np.asarray(center, dtype=np.float32)
     # Universal debris devouring (gravity/erase) & pulverization (repeated slash/blast)
-    debris_hits = _process_existing_debris_interaction(game, mode, c_vec, radius, strength)
+    debris_hits = _process_existing_debris_interaction(game, mode, c_vec, radius, strength, domain_field)
 
     for assembly in getattr(game, "_bonded_assemblies", ()):
         delivered = assembly.sphere(game,c_vec,float(radius),float(inner_radius),float(strength))
-        debris_hits += len(bonded_debris.resolve(game,assembly,delivered,mode,c_vec,slash_normal))
+        if domain_field is not None and delivered:
+            for key in tuple(delivered):
+                ids = assembly.ids[key]
+                points = game.rasterizer.positions[ids] + game.rasterizer.offsets[ids]
+                if not domain_field.inside(points).any():
+                    del delivered[key]
+        if not delivered:
+            continue
+        detached = bonded_debris.resolve(game,assembly,delivered,mode,c_vec,slash_normal)
+        debris_hits += len(detached)
+        if domain_field is not None and len(detached) and len(domain_field.contacts)<4:
+            # Record actual impulses, not a scheduled pulse or merely a nearby
+            # anchored member. Pieces dropping only by lost support are not hits.
+            direct = np.intersect1d(detached,np.concatenate([assembly.ids[k] for k in delivered]))
+            points = game.rasterizer.positions[direct] + game.rasterizer.offsets[direct]
+            domain_field.witness(points[domain_field.inside(points)])
 
     terrain_hits = 0
     if deform_ground and inner_radius <= 0.1:
@@ -875,13 +903,13 @@ def destroy(
         )
 
     hits = _query(game, center, radius, inner_radius=inner_radius, mode=mode,
-                  strength=strength, bound_outer=bound_outer)
+                  strength=strength, bound_outer=bound_outer, domain_field=domain_field)
     if not len(hits):
         return debris_hits + terrain_hits
 
     game._destruction_claimed[hits] = True
     collision = getattr(game, "collision", None)
-    if collision is not None and hasattr(collision, "breach_colliders_near"):
+    if domain_field is None and collision is not None and hasattr(collision, "breach_colliders_near"):
         collision.breach_colliders_near(float(center[0]), float(center[2]), float(radius))
     if getattr(game, "slash_system", None) is not None and getattr(game.slash_system, "claimed", None) is not None:
         valid_c = hits[hits < len(game.slash_system.claimed)]
@@ -915,7 +943,21 @@ def destroy(
 
     duration = {"blast": 2.6, "uproot": 2.8, "shred": 2.2}[mode]
     blocks = _cluster_into_rigid_blocks(game, hits, mode, c, strength, slash_normal)
-    _push(game, DebrisChunk(hits, blocks, duration, mode, anchor))
+    if domain_field is None:
+        _push(game, DebrisChunk(hits, blocks, duration, mode, anchor))
+    else:
+        domain_field.witness(points)
+        # Only the vectors just cut may turn to dust on budget overflow.
+        # Never evict an unrelated existing chunk (possibly across a barrier).
+        slots = MAX_ACTIVE_BLOCKS - sum(len(c.blocks) for c in game.debris_chunks)
+        room = max(0,slots) if len(game.debris_chunks)<MAX_ACTIVE_CHUNKS else 0
+        for block in blocks[room:]:
+            _vaporize_block(game, block)
+            domain_field.pulverized += len(block.indices)
+        if blocks[:room]:
+            kept = blocks[:room]
+            ids = np.concatenate([b.indices for b in kept])
+            _push(game, DebrisChunk(ids, kept, duration, mode, anchor))
 
     # Universal structural gravity check: topple any unsupported upper floors/roofs!
     if check_collapse:

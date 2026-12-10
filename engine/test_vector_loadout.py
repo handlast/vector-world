@@ -123,7 +123,12 @@ class VectorLoadoutArenaTest(unittest.TestCase):
         self.assertTrue(self.command(caster, "player_control", active=True)["ok"])
         self.assertTrue(self.command(caster, "set_loadout", slot=slot, components=components)["ok"])
         command = "player_attack" if slot == "LMB" else "cast_loadout"
-        self.assertTrue(self.command(caster, command, slot=slot)["ok"])
+        import web_fps_aim
+        dx, dz = (b-a for a,b in zip(caster.anchor,target.anchor))
+        eye_y = caster.base_y + web_fps_aim.dims(caster)[0]
+        pitch = math.atan2(target.base_y+target.center_height-eye_y, math.hypot(dx,dz))
+        self.assertTrue(self.command(caster, command, slot=slot, view="first_person",
+                                     yaw=math.atan2(-dx,-dz),pitch=pitch)["ok"])
         self.assertEqual(
             self.command(caster, "cast_loadout", slot=slot)["reason"], "loadout_resource_or_cooldown",
         )

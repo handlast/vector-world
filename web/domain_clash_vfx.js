@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { ShrineCutMarks } from "./shrine_cut_marks.js";
 import { ShrineFurnaceBlastFx } from "./shrine_furnace_blast_fx.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
@@ -259,11 +260,13 @@ function seam(){
 export class DomainClashVfx {
   constructor(scene){
     this.root=new THREE.Group();this.root.name="domain-clash-vfx-root";scene.add(this.root);
+    this.cuts=new ShrineCutMarks(this.root);
     this.furnace=new ShrineFurnaceBlastFx(this.root);
     this.domains=new Map();this.clashWallGroup=seam();this.root.add(this.clashWallGroup);
     this.wasClashing=false;this.shrineWeight=0;this.voidWeight=0;this.sky=null;
   }
   sync(items,{clashPoint=null,events,actors}={}){
+    this.cuts.sync(items);
     this.furnace.sync(items,events,actors);
     const live=new Set();let fresh=false,voidDom=null,shrineDom=null;
     for(const item of Array.isArray(items)?items:[]){
@@ -287,6 +290,7 @@ export class DomainClashVfx {
   }
   update(dt,camera,sky,environmentMaterial){
     const step=Math.min(.16,Math.max(0,Number(dt)||0));
+    this.cuts.update(step);
     this.furnace.update(step);
     this.furnace.bindSurface(environmentMaterial);
     let shrine=0,insideVoid=0;
@@ -324,6 +328,7 @@ export class DomainClashVfx {
     sky.uniforms.uTime.value+=step;
   }
   clear(){
+    this.cuts.clear();
     this.furnace.clear();
     for(const obj of this.domains.values()){this.root.remove(obj);dispose(obj);}
     this.domains.clear();this.wasClashing=false;this.clashWallGroup.visible=false;

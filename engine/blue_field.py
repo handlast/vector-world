@@ -17,7 +17,7 @@ TRAVEL_SKILLS = frozenset(("dismantle", "reversal_red", "lapse_blue", "fuga_flam
                            "debris_throw", "stone_shard"))
 
 
-def create(director, bridge, owner, aim, *, origin=None):
+def create(director, bridge, owner, aim, *, origin=None, placement=None):
     """Place an anchor along the actual cast's near lane, never behind a wall."""
     ax, az = map(float, owner.anchor)
     ox, oy, oz = origin or (ax, float(owner.base_y) + 3.4, az)
@@ -25,12 +25,15 @@ def create(director, bridge, owner, aim, *, origin=None):
     dist = math.hypot(dx, dz)
     reach = min(.65 * dist, 9.)
     dest = (ax + dx * reach / max(.001, dist), az + dz * reach / max(.001, dist))
-    landing, _ = bridge._player_sweep(owner).resolve((ax, az), dest)
+    if placement is None:
+        landing, _ = bridge._player_sweep(owner).resolve((ax, az), dest)
+        placement = (landing[0], float(oy), landing[1])
+    # Otherwise the caller already traced the actual 3D eye ray against live geometry.
     director.limitless_orbs[:] = [
         b for b in director.limitless_orbs
         if not (b["kind"] == "blue_persistent" and b.get("owner") == owner.identifier)]
     orb = dict(id=f"blue-{director._seq_id}", owner=owner.identifier, kind="blue_persistent",
-               pos=[landing[0], float(oy), landing[1]], vel=[0., 0., 0.],
+               pos=list(placement), vel=[0., 0., 0.],
                radius=2.4, remaining=LIFETIME, duration=LIFETIME, color="#38d8ff", accent="#ffffff",
                level=1, cooldown=0., focus=None, ride_left=0., bent_count=0, _bent_ids=set(), _pulse=.5)
     director.limitless_orbs.append(orb)

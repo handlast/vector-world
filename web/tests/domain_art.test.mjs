@@ -53,3 +53,16 @@ test('crowning ox skull has open eye sockets, a solid brow, paired horns and fla
  }
  assert.equal(hits(0,2.).length,0,'bone ornament never occupies the open doorway');
 });
+
+test('only fresh, actual Shrine material contacts produce short depth-tested surface marks',()=>{
+ const [v,c,s]=fixture(),d=(pulse,contacts,age)=>packet('malevolent_shrine','s',{age,opened_at:3,
+    environment_cut:{pulse,at:3+age,contacts}});
+ v.sync([d(4,[[8,1,2]],2)]);assert.equal(v.cuts.owners.size,0,'no replay after reconnect');
+ v.sync([d(5,[[8,1,2],[NaN,4,1]],2.65)]);assert.equal(v.cuts.owners.size,1);
+ const mesh=[...v.cuts.owners.values()][0];assert.ok(mesh.material.depthTest);assert.equal(mesh.geometry.getAttribute('position').count,6);
+ for(let i=0;i<4;i++)v.update(.07,c,s);
+ assert.equal(v.cuts.owners.size,0);
+ v.sync([d(5,[[8,1,2]],2.65)]);assert.equal(v.cuts.owners.size,0,'no duplicate');
+ v.sync([d(6,[[7,1,2]],3.3)]);v.sync([]);assert.equal(v.cuts.owners.size,0);
+ v.clear();assert.equal(v.cuts.seen.size,0);
+});

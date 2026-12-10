@@ -24,7 +24,7 @@ import { DomainClashVfx } from "/domain_clash_vfx.js";
 import { CinematicCameraRig } from "/cinematic_camera_rig.js";
 import { autonomousDuel } from "/duel_readability.js";
 import { tenShadowsLabels } from "/ten_shadows_status.js";
-import { bindFpsPointers, FpsControls, lookAfterDelta } from "/fps_controls.js";
+import { bindFpsPointers, FpsControls, fpsSight, lookAfterDelta } from "/fps_controls.js";
 import { FpsHandRig } from "/fps_hand_rig.js";
 import { FpsWatchGestures, isFpsDuelist, isWatchableDuelist, playerFpsGesture, preferredDuelist } from "/fps_gestures.js";
 import { ArenaSceneFrames, isCompleteVectorSnapshot } from "/arena_scene_frames.js";
@@ -209,7 +209,7 @@ function renderFpsSkillbar(preset, watching = false) {
     : [["1","苍","lapse_blue"],["2","赫","reversal_red"],["3","虚式茈","hollow_purple"],["4","黑闪","black_flash"],["5","无量空处","unlimited_void"],["6","无限制茈","unlimited_purple"],["R","反转","rct"],["G","换宿傩","swap_actor"]];
   const action = ([k, lbl, icon]) => `<button type="button" class="fps-slot" data-fps-key="${k}"${k === "5" ? " data-domain-slot" : ""} aria-label="${lbl}"><kbd>${k}</kbd>${skillPixelMarkup(icon)}${lbl}</button>`;
   fpsUi.bar.innerHTML = `<span class="fps-who">${name} · 玩家第一视角</span>` +
-    [...slots, ["LMB","平A","basic_attack"], ["Space","瞬步","dash"]].map(action).join("");
+    [...slots, ["LMB","平A","basic_attack"], ["Space","瞬步","dash"], ["Shift","踏空／走壁","dash"]].map(action).join("");
 }
 renderFpsSkillbar("gojo_satoru");
 for (const button of document.querySelectorAll("[data-skill-icon]")) {
@@ -1929,7 +1929,7 @@ function setCameraMode(mode) {
     if (controlled) setPlayerFpsActor(controlled);
     showToast(window.matchMedia("(pointer: coarse)").matches
       ? "左侧滑动移动 · 右侧拖动转向、轻点平A · 点技能栏施术或瞬步"
-      : "点击锁定鼠标，再点平A · WASD 移动 · 空格瞬步 · 1–6 结印 · G 换人 · P 退出");
+      : "点击锁定鼠标，再点平A · WASD 移动 · 空格瞬步 · Shift 踏空／走壁 · 1–6 结印 · G 换人 · P 退出");
   } else if (isSpectator) {
     spectatorAutoFollow = true;
     spectatorActorId = "";
@@ -1951,7 +1951,7 @@ function castFpsSlot(key) {
     type: "player_control",
     actor_id: playerActorId,
     skill_key: key,
-    yaw: fpsYaw,
+    ...fpsSight(fpsYaw,fpsPitch),
     active: true,
   });
   if (!queued) return;
@@ -1970,11 +1970,14 @@ function dashFps() {
   if (!fpsInputEnabled() || !playerActorId) return;
   send({type:"player_dash", actor_id:playerActorId, ...fpsInput.axes(pressedKeys), yaw:fpsYaw});
 }
+function traverseFps() {
+  if (!fpsInputEnabled() || !playerActorId) return;
+  send({type:"player_traverse", actor_id:playerActorId, ...fpsInput.axes(pressedKeys), yaw:fpsYaw});
+}
 function fpsPrimaryAttack() {
   if (!fpsInputEnabled() || !playerActorId) return;
-  if (send({type:"player_attack",actor_id:playerActorId})) {
+  if (send({type:"player_attack",actor_id:playerActorId,...fpsSight(fpsYaw,fpsPitch)})) {
     if (!state?.vector_loadouts?.[playerActorId]?.LMB) fpsHands.triggerGesture("punch");
-    pulseCrosshair();
   }
 }
 
@@ -1990,6 +1993,7 @@ function sendPlayerMovement() {
 }
 
 function firstPersonEyeY(actor) {
+  if (Number.isFinite(actor.eye_height)) return actor.pos[1]+actor.eye_height;
   const rest=combatRigs.get(actor.preset)?.standingEyeHeight;
   return Number.isFinite(rest) ? actor.pos[1]+rest*(actor.scale??1) : Math.max(2.6,actor.pos[1]+.85);
 }
@@ -2478,6 +2482,15 @@ function connectWebSocket() {
         if (!fullFrameTimedOut) ui.socketStatus.textContent = "等待完整向量场景";
       }
       if (skillAB.acknowledge(payload)) return;
+      if (payload.command === "player_attack" && cameraMode === "player") {
+        if (payload.ok && payload.target && payload.actor === playerActorId) pulseCrosshair();
+        return; // A hand swinging is not evidence of contact.
+      }
+      if (payload.command === "player_traverse" && cameraMode === "player") {
+        if (payload.ok) showToast(payload.mode === "wall_run" ? "走壁" : "踏空");
+        else showToast("当前无法踏空或走壁");
+        return;
+      }
       if (payload.ok && (payload.skill === "dismantle" || payload.skill === "cleave")
           && payload.actor === playerActorId && cameraMode === "player") {
         // A windup ACK admits the cast; it does not mean hand or hit
@@ -2591,7 +2604,7 @@ function send(command) {
   if (!comparisonCommand && (skillAB.active || skillAB.request)) return false;
   if (comparisonCommand && sceneFramePending()) return false;
   if (sceneFramePending() && [
-    "player_control", "player_attack", "player_dash", "cast_skill", "rct_ct_recovery", "domain_clash", "prompt_rule",
+    "player_control", "player_attack", "player_dash", "player_traverse", "cast_skill", "rct_ct_recovery", "domain_clash", "prompt_rule",
     "set_loadout", "cast_loadout", "blue_focus",
   ].includes(command.type)) return false;
   if (command.type === "reset" || command.type === "switch_scene") manualSceneFrameRequest = true;
@@ -2872,15 +2885,15 @@ function bindUi() {
       event.preventDefault();
     } else if (key === "j") {
       event.preventDefault();
-      if (cameraMode === "player" && !event.repeat && !state?.vector_loadouts?.[playerActorId]?.LMB) {
-        fpsHands.triggerGesture("punch");
-        pulseCrosshair();
-      }
-      if (!event.repeat && playerActorId) send({ type: "player_attack", actor_id: playerActorId });
+      if (event.repeat) return;
+      if (cameraMode === "player") fpsPrimaryAttack();
+      else if (playerActorId) send({ type:"player_attack", actor_id:playerActorId });
     } else if (key === " " || key === "shift") {
       event.preventDefault();
       if (event.repeat) return;
-      if (cameraMode === "player") dashFps();
+      if (cameraMode === "player") {
+        if (key === "shift") traverseFps(); else dashFps();
+      } else if (key === "shift") pressedKeys.add(key);
       else send({type:"player_dash",actor_id:playerActorId,...fpsInput.axes(pressedKeys)});
     } else if (key === "f") {
       event.preventDefault();
@@ -2952,6 +2965,7 @@ function bindUi() {
     const key = e.target.closest("[data-fps-key]")?.dataset.fpsKey;
     if (!key || !fpsInputEnabled()) return;
     if (key==="Space") dashFps();
+    else if (key==="Shift") traverseFps();
     else if(key==="LMB") fpsPrimaryAttack();
     else if(key==="R") send({type:"rct_ct_recovery",actor_id:playerActorId});
     else if(key==="G") {
@@ -2967,7 +2981,7 @@ function bindUi() {
     attack: fpsPrimaryAttack,
     secondary() {
       if (playerActorId && state?.vector_loadouts?.[playerActorId]?.RMB)
-        send({type:"cast_loadout",actor_id:playerActorId,slot:"RMB"});
+        send({type:"cast_loadout",actor_id:playerActorId,slot:"RMB",...fpsSight(fpsYaw,fpsPitch)});
     },
   });
   // A/B may open its drawer without taking over the arena yet.

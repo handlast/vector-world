@@ -295,3 +295,26 @@ class PlayerSweep:
             z_only, _ = self._clip(landing, (landing[0], end[1]))
             landing = min((x_only, z_only, landing), key=lambda pos: math.dist(pos, end))
         return landing, blocked
+
+    def vertical_limit(self, start_y, end_y, xz):
+        """Sweep sole/head planes against the live boxes, including moved debris.
+
+        Upward queries use the underside, not the rooftop support heuristic.
+        A box already intersecting the body can never be promoted to a floor.
+        """
+        if abs(end_y - start_y) < 1e-9:
+            return end_y
+        height = self.head - self.feet
+        centers, half, half_y = _nearby_boxes(
+            self.game, self.solid, self.half_sizes, self.half_max, xz, xz,
+            min(start_y, end_y) - .06, max(start_y, end_y) + height + .06, self.radius)
+        x, z = xz
+        near = ((np.abs(centers[:, 0] - x) < half + self.radius)
+                & (np.abs(centers[:, 2] - z) < half + self.radius))
+        if end_y > start_y:
+            underside = centers[near, 1] - half_y[near] - height
+            crossing = underside[(underside >= start_y - _CLEARANCE) & (underside <= end_y + _CLEARANCE)]
+            return max(start_y, float(crossing.min()) - _CLEARANCE) if len(crossing) else end_y
+        top = centers[near, 1] + half_y[near]
+        crossing = top[(top <= start_y + _CLEARANCE) & (top >= end_y)]
+        return float(crossing.max()) if len(crossing) else end_y
