@@ -1,7 +1,8 @@
 import * as THREE from "three";
 
+import { WorldSlashNegative, isWorldSlashShot } from "./world_slash_negative.js";
+
 const Y = new THREE.Vector3(0, 1, 0);
-const Z = new THREE.Vector3(0, 0, 1);
 const CYAN = "#55e6ff";
 const AMBER = "#ffc880";
 
@@ -21,11 +22,8 @@ export class WorldSlashFx {
     this.step = mesh(new THREE.CylinderGeometry(0.10, 0.19, 1, 7), CYAN, 0.76, false);
     this.landing = mesh(new THREE.RingGeometry(0.72, 0.87, 28), CYAN, 0.9, false);
     this.landing.rotation.x = -Math.PI / 2;
-    this.flight = new THREE.Group();
-    const ink = mesh(new THREE.BoxGeometry(6.3, 0.26, 0.34), "#2a0d16", 0.94);
-    const edge = mesh(new THREE.BoxGeometry(6.65, 0.065, 0.45), "#fff2e8", 1);
-    edge.position.y = 0.14;
-    this.flight.add(ink, edge);
+    this.negative = new WorldSlashNegative();
+    this.flight = this.negative.mesh;
     this.burst = new THREE.Group();
     for (const [angle, length] of [[0, 4.1], [0.9, 2.4], [-0.8, 3.0]]) {
       const spark = mesh(new THREE.PlaneGeometry(length, 0.17), "#ff976e", 0.88, false);
@@ -43,6 +41,7 @@ export class WorldSlashFx {
   reset() {
     for (const child of this.root.children) child.visible = false;
     this.readout.hidden = true;
+    this.negative.reset();
     this.lastSeq = 0;
     this.stage = "";
     this.labelAge = 0;
@@ -74,8 +73,8 @@ export class WorldSlashFx {
   }
 
   sync({ world_slash_windup: windup, world_slash_events: events, projectiles, actors }) {
-    if (!Array.isArray(events)) return;
-    const shot = projectiles.find((item) => item.world_slash_lock);
+    if (!Array.isArray(events)) { this.negative.reset(); return; }
+    const shot = projectiles.find(isWorldSlashShot);
     const line = windup ? [windup.origin, windup.aim] : shot?.world_slash_lock;
     const target = actors.find(({ id, preset }) => windup ? id === windup.target : preset === "gojo_satoru");
     if (windup && !this.pending) this.laneY = (target?.pos[1] ?? 0) + 0.16;
@@ -93,15 +92,7 @@ export class WorldSlashFx {
     if (shot && !this.activeShot) this.mark("release", "世界斩 · 沿锁线释放");
     this.pending = Boolean(windup);
     this.activeShot = Boolean(shot);
-    this.flight.visible = Boolean(shot);
-    if (shot) {
-      this.flight.position.set(...shot.pos);
-      this.direction.set(...shot.velocity);
-      if (this.direction.lengthSq() > 0.01) {
-        this.flight.quaternion.setFromUnitVectors(Z, this.direction.normalize());
-        this.flight.rotateZ(0.18);
-      }
-    }
+    this.negative.sync(shot);
 
     for (const event of events) {
       if (event.seq <= this.lastSeq) continue;
@@ -118,10 +109,8 @@ export class WorldSlashFx {
         this.mark("miss", "未命中 · 斩线掠过");
       } else if (event.kind === "hit") {
         this.mark("hit", event.damage > 0 ? `世界斩命中 · −${Math.round(event.damage)}` : "世界斩 · 接触");
-        const struck = actors.find(({ id }) => id === event.target);
-        const [x, contactY, z] = event.point;
-        const markerY = struck ? struck.pos[1] + 2.1 : contactY;
-        this.burst.position.set(x, markerY, z);
+        if (!(event.damage > 0)) continue;
+        this.burst.position.fromArray(event.point);
         this.burst.visible = true;
         this.burstAge = 0.28;
       }
@@ -129,6 +118,7 @@ export class WorldSlashFx {
   }
 
   update(dt) {
+    this.negative.update(dt);
     this.labelAge = Math.max(0, this.labelAge - dt);
     if (this.stepAge > 0) this.stepAge = Math.max(this.pending ? 0.42 : 0, this.stepAge - dt);
     this.burstAge = Math.max(0, this.burstAge - dt);

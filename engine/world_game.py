@@ -732,6 +732,7 @@ class WorldCollision:
                     self.breached_colliders.add(id(collider))
 
     def reset_destruction(self):
+        self.skill_ground_traces = None
         self.rubble_surfaces.clear()
         self.terrain_craters.clear()
         self.breached_colliders.clear()
@@ -774,6 +775,9 @@ class WorldCollision:
                 else:
                     t_rim = (u - 0.78) / 0.37
                     height += rim_h * math.sin(t_rim * math.pi)
+        traces = getattr(self, "skill_ground_traces", None)
+        if traces is not None:
+            height -= traces.depth_at(x, z)
         pad = 0.35
         for min_x, max_x, min_z, max_z, top_y in self.rubble_surfaces:
             if (min_x - pad) <= x <= (max_x + pad) and (min_z - pad) <= z <= (max_z + pad):

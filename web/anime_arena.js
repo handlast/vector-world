@@ -1,12 +1,13 @@
 import { skillPixelMarkup } from "/skill_pixel_icons.js";
 import { syncDomainHud } from "/domain_hud.js";
+import { mountBlueFocus } from "/blue_focus_controls.js";
 import { createChantHud } from "/chant_hud.js";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
-import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+import { WorldSlashOutputPass, preserveCutMask } from "/world_slash_negative.js";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { createAnimeSkyDome, AnimeCinemaShader } from "/anime_shaders.js";
 import { ImpactPulseTracker } from "/impact_pulse.js";
@@ -242,10 +243,10 @@ const bloom = new UnrealBloomPass(
   0.16,
   0.94,
 );
-composer.addPass(bloom);
+composer.addPass(preserveCutMask(bloom));
 const cinemaPass = new ShaderPass(AnimeCinemaShader);
 composer.addPass(cinemaPass);
-composer.addPass(new OutputPass());
+composer.addPass(new WorldSlashOutputPass());
 
 const animeSky = createAnimeSkyDome();
 scene.add(animeSky.mesh);
@@ -292,6 +293,7 @@ let externalVRM = null;
 let firstStateReceived = false;
 let cameraMode = "cinematic";
 let playerActorId = "";
+const syncBlueFocus = mountBlueFocus(fpsUi.bar, () => fpsInputEnabled() ? playerActorId : null, send);
 let lastPlayerFpsActorId = "";
 let spectatorActorId = "";
 let lastWatchActorId = "";
@@ -2590,7 +2592,7 @@ function send(command) {
   if (comparisonCommand && sceneFramePending()) return false;
   if (sceneFramePending() && [
     "player_control", "player_attack", "player_dash", "cast_skill", "rct_ct_recovery", "domain_clash", "prompt_rule",
-    "set_loadout", "cast_loadout",
+    "set_loadout", "cast_loadout", "blue_focus",
   ].includes(command.type)) return false;
   if (command.type === "reset" || command.type === "switch_scene") manualSceneFrameRequest = true;
   socket.send(JSON.stringify(command));
@@ -2679,6 +2681,7 @@ function applyState(payload, reset, fullVectorFrame) {
   }
   if (fullVectorFrame) vectorRenderer.applyBinaryFrame(fullVectorFrame);
   chantHud.update(payload.director?.hud_chants, payload.actors);
+  syncBlueFocus(payload);
   mahoragaAdaptation = skillAB.active ? null
     : readMahoragaAdaptation(payload.actors.find(({ preset }) => preset === "mahoraga"));
   adaptationReadout(mahoragaAdaptation);

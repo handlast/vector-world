@@ -923,7 +923,7 @@ def destroy(
     return debris_hits + int(len(hits))
 
 
-def shred_curve(game, curve, half_width: float, *, strength: float = 1.0) -> tuple[int, ...]:
+def shred_curve(game, curve, half_width: float, *, strength: float = 1.0, shape_hits=None) -> tuple[int, ...]:
     """Detach structure vectors crossed by a slash capsule, not an impact sphere.
 
     The returned glyph IDs are direct cuts. Unsupported pieces may additionally
@@ -933,10 +933,17 @@ def shred_curve(game, curve, half_width: float, *, strength: float = 1.0) -> tup
         return ()
     _ensure_state(game)
     slash = game.slash_system
-    hits = slash.crossed_environment_indexes(curve, half_width)
+    hits = slash.crossed_environment_indexes(curve, half_width) if shape_hits is None else shape_hits
+    shaped_bonds = None if shape_hits is None else set(hits[game._bonded_mask[hits]])
     bonded_ids = []
     for assembly in getattr(game, "_bonded_assemblies", ()):
-        delivered = assembly.curve(game,curve,half_width,strength)
+        if shaped_bonds is None:
+            delivered = assembly.curve(game,curve,half_width,strength)
+        else:
+            if not shaped_bonds or shaped_bonds.isdisjoint(assembly.all_ids):
+                continue
+            delivered = {name:strength for name, indices in assembly.ids.items()
+                         if name not in assembly.removed and not shaped_bonds.isdisjoint(indices)}
         bonded_ids.extend(bonded_debris.resolve(game,assembly,delivered,"shred",np.asarray(curve.points[0])))
     hits = hits[
         game._destructible_env_mask[hits]

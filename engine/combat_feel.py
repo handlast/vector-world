@@ -15,6 +15,7 @@ import numpy as np
 
 from mahoraga_adaptation import AdaptationExposure
 import scene_destruction
+import skill_scene_interactions as scene_skills
 import skeleton_rig
 import sound_fx
 
@@ -114,6 +115,7 @@ class CombatFeelEngine:
         self.shake_phase: float = 0.0
         self.floating_texts: list[FloatingText] = []
         self.projectiles: list[CombatProjectile] = []
+        self.blue_releases = deque(maxlen=24)
         self.afterimages: list[Afterimage] = []
         self.slash_arcs: list[SlashArc] = []
         self.shock_rings: list[ShockRing] = []
@@ -158,6 +160,7 @@ class CombatFeelEngine:
         self.shake_remaining = 0.0
         self.floating_texts.clear()
         self.projectiles.clear()
+        self.blue_releases.clear()
         self.afterimages.clear()
         self.clash_events.clear()
         self.world_slash_events.clear()
@@ -313,6 +316,8 @@ class CombatFeelEngine:
         if len(self.projectiles) >= 24:
             self.projectiles.pop(0)
         self.projectiles.append(proj)
+        if skill_name == "lapse_blue":
+            self.blue_releases.append((proj, tuple(origin), tuple(target_pos)))
         return proj
 
     def spawn_cast_plan(self, actor, plan, origin, aim, *, power, dest_mode, dest_radius, strength, request_id=""):
@@ -409,6 +414,7 @@ class CombatFeelEngine:
         expirations: list[CombatProjectile] = []
         for proj in self.projectiles:
             flight_dt = dt
+            scene_rule = scene_skills.rule(proj.skill_name)
             has_terminal = proj.cast_plan and proj.cast_plan.terminals
             if has_terminal and proj.remaining <= dt:
                 # Resolve contacts on the last real segment before expiring.
@@ -432,7 +438,14 @@ class CombatFeelEngine:
             # doesn't hit, and a shot through a real opening doesn't consume
             # its pierce budget on the old building footprint.
             vectors = getattr(collision, "vector_buildings", None)
-            if vectors is None:
+            planar = scene_rule is not None and scene_rule.contact == "plane"
+            if planar:
+                # Full travelling width can graze a wall while its centerline misses.
+                structure_hit = scene_skills.terrain_contact(
+                    game, proj.skill_name, proj.trail[-1], proj.position, proj.position,
+                    scale=proj.power_scale) > 0
+                point = proj.position
+            elif vectors is None:
                 structure_hit = collision is not None and collision.blocked(proj.position[0], proj.position[2])
             else:
                 x, y, z = proj.position
@@ -447,13 +460,16 @@ class CombatFeelEngine:
                         break
             if structure_hit:
                 impact = point if vectors is not None else proj.position
+                lane_cut = scene_rule is not None and scene_rule.contact in ("sweep","plane")
+                if lane_cut and not planar:
+                    scene_skills.terrain_contact(game, proj.skill_name, proj.trail[-1], proj.position,
+                                                 impact, scale=proj.power_scale)
                 lp = proj._last_pierce_pos
                 if lp is None or math.hypot(impact[0] - lp[0], impact[2] - lp[1]) >= 3.2:
                     proj._last_pierce_pos = (impact[0], impact[2])
-                    pierce_r = max(3.6, proj.dest_radius * 0.72)
-                    scene_destruction.destroy(
-                        game, proj.dest_mode, tuple(impact), pierce_r, strength=proj.strength
-                    )
+                    if not lane_cut:
+                        scene_skills.terrain_contact(game, proj.skill_name, proj.trail[-1],
+                                                    proj.position, impact, scale=proj.power_scale)
                     self.trigger_shake(0.55, 0.22, origin=proj.position, cam_pos=cam_pos)
                     self.observe_skill_contact(proj.skill_name, "terrain_hit", point=impact,
                                                direction=proj.velocity, actor_id=proj.owner_id)
@@ -463,10 +479,18 @@ class CombatFeelEngine:
                         effect.event == "on_block" and effect.action == "surface_chip"
                         for effect in proj.cast_plan.terminals
                     )
-                    if stop_on_terrain or not proj.pierce_buildings or proj.pierce_budget <= 0:
+                    stopped_by_material = (scene_rule is None or scene_rule.contact == "loose" or (
+                        scene_rule.contact == "pressure" and vectors is not None
+                        and vectors.blocked(impact[0],impact[1]-.2,impact[2],radius=.35,height=.4)))
+                    if stop_on_terrain or stopped_by_material or not proj.pierce_buildings or proj.pierce_budget <= 0:
+                        proj.position[:] = impact
                         self._resolve_loadout_terminal(game, proj, "on_block", impact, reason="terrain")
                         self.spawn_text(proj.position, "IMPACT!", proj.color, duration=0.8)
                         dead_ids.add(proj.identifier)
+
+            # Ground responds only to the part of the directed carrier which
+            # has already travelled; stopping at cover truncates this frame.
+            scene_skills.step_flight_scene(game, proj, proj.trail[-1], proj.position)
 
         # 2) Mid-air Projectile-vs-Projectile Beam Clashes!
         n_p = len(self.projectiles)
@@ -517,7 +541,8 @@ class CombatFeelEngine:
                     vre = getattr(game, "vector_rule_engine", None)
                     if vre is not None:
                         vre.record_clash(cres, float(getattr(game, "elapsed", 0.0)))
-                    scene_destruction.destroy(game, "blast", mid, max(p1.dest_radius, p2.dest_radius) * 1.15, strength=1.55)
+                    # The vector clash is not a second, free demolition spell.
+                    scene_skills.move_loose(game, mid, radius=6., impulse=4.)
                     self.trigger_hitstop(0.09)
                     sound_fx.play("black_flash")
                     self.trigger_shake(1.15, 0.40, origin=mid, cam_pos=cam_pos)
@@ -569,6 +594,8 @@ class CombatFeelEngine:
                     height_r = 2.0 * float(getattr(target, "size", 1.0)) + proj.radius
                     if abs(proj.position[1] - ty) > height_r:
                         continue
+                elif abs(proj.position[1] - ty) > hit_r:
+                    continue
                 if math.hypot(proj.position[0] - tx, proj.position[2] - tz) <= hit_r:
                     proj.hit_actor_id = target.identifier
                     actual = 0.0

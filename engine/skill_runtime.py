@@ -234,10 +234,19 @@ def restore_environment(game, mode, center, radius, *, duration=1.6, power_multi
         return 0
     arr = np.asarray(sorted(pool), dtype=np.intp)
     targets = arr[np.linalg.norm(game.rasterizer.positions[arr] - c[None, :], axis=1) <= r]
+    terrain_count = 0
+    traces = getattr(getattr(game,"collision",None),"skill_ground_traces",None)
+    if traces is not None and len(targets):
+        is_trench = np.fromiter((int(i) in traces.vector_depth for i in targets),
+                                count=len(targets), dtype=np.bool_)
+        terrain_count = traces.restore(game,targets[is_trench],c,r)
+        # Even if its bounded repair ledger is full, never restore only the
+        # skin of a trench while the same authoritative surface still dips.
+        targets = targets[~is_trench]
     from bonded_debris import restore_bonded_members
     targets, bonded_count = restore_bonded_members(game, targets)
     if not len(targets):
-        return bonded_count
+        return terrain_count + bonded_count
     erased_in = np.asarray([int(i) for i in targets if int(i) in game.erased_env_indexes], dtype=np.intp)
     if len(erased_in):
         game.rasterizer.active[erased_in] = True
@@ -252,7 +261,7 @@ def restore_environment(game, mode, center, radius, *, duration=1.6, power_multi
         game.slash_system.claimed[valid_s] = False
     game.debris_chunks = [ch for ch in game.debris_chunks if not any(int(i) in tset for i in ch.indices)]
     game.restore_waves.append(RestoreWave(targets, float(duration), float(duration), mode, tuple(map(float, center))))
-    return bonded_count + int(len(targets))
+    return terrain_count + bonded_count + int(len(targets))
 
 
 def reset_destruction(game):

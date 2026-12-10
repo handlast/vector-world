@@ -19,6 +19,7 @@ import numpy as np
 import boss_ai
 import mesh_sculptor
 import scene_destruction
+import skill_scene_interactions as scene_skills
 from ten_shadows import observe_hit as observe_shadow_hit, release_shadow, step_ten_shadows, ten_shadows_status
 import tactical_combat
 import universal_combat_rules
@@ -779,7 +780,7 @@ def _shinjuku_pick_skill(actor, target, profile: boss_ai.AIProfile, *, game=None
         wounded_ally = any(
             other is not actor and other.alive and getattr(other, "roster_visible", True)
             and not boss_ai.are_factions_hostile(actor.faction, other.faction)
-            and math.dist(boss_ai._actor_pos(actor), boss_ai._actor_pos(other)) <= 32.0
+            and scene_skills.clear_segment(game,boss_ai._actor_pos(actor),boss_ai._actor_pos(other),reach=32.)
             and other.hp / max(1.0, float(other.max_hp)) < 0.68
             for other in game.roster.actors.values()
         )
@@ -820,12 +821,14 @@ def _shinjuku_on_cast(game, attacker, target, skill_name: str, base_dmg: float) 
         who = "GOJO" if attacker.preset == GOJO_PRESET else "SUKUNA"
         msg = f"BLACK FLASH! {who} 120% ZONE +{heal:.0f} HP!"
 
-    # 5) Gojo's Unlimited Hollow Purple -> massive spherical erasure + hits ALL hostile shikigami
+    # 5) A directed empowered Purple may splash nearby hostile shikigami at impact.
     if attacker.preset == GOJO_PRESET and skill_name == "unlimited_purple":
         tx, ty, tz = boss_ai._actor_pos(target)
-        scene_destruction.queue_wave(game, "erase", (tx, ty, tz), 15.0, strength=1.90, speed=26.0)
+        # Terrain follows the real directed carrier, not a second blast.
         for other in list(game.roster.actors.values()):
-            if other is not attacker and other is not target and other.alive:
+            if (other is not attacker and other is not target and other.alive
+                    and getattr(other, "roster_visible", True)
+                    and math.dist((tx, ty, tz), boss_ai._actor_pos(other)) <= 8.0):
                 if boss_ai.are_factions_hostile(attacker.faction, other.faction):
                     aoe_dmg = 240.0 if other.preset == AGITO_PRESET else 125.0
                     if hasattr(other, "apply_damage"):
@@ -844,7 +847,9 @@ def _shinjuku_on_cast(game, attacker, target, skill_name: str, base_dmg: float) 
         attacker.hp += self_heal
         allies = [
             a for a in game.roster.actors.values()
-            if a is not attacker and a.alive and not boss_ai.are_factions_hostile(attacker.faction, a.faction)
+            if a is not attacker and a.alive and getattr(a, "roster_visible", True)
+            and not boss_ai.are_factions_hostile(attacker.faction, a.faction)
+            and scene_skills.clear_segment(game, boss_ai._actor_pos(attacker), boss_ai._actor_pos(a), reach=32.)
         ]
         if allies:
             wounded = min(allies, key=lambda a: a.hp / max(1.0, a.max_hp))
@@ -856,8 +861,7 @@ def _shinjuku_on_cast(game, attacker, target, skill_name: str, base_dmg: float) 
 
     # 9) Sukuna's World-Cutting Slash
     if attacker.preset == SUKUNA_PRESET and skill_name == "world_cutting_slash":
-        tx, ty, tz = boss_ai._actor_pos(target)
-        scene_destruction.queue_wave(game, "erase", (tx, ty, tz), 13.5, strength=1.85, speed=28.0)
+        # The traversed cutting plane is the only source of structural cuts.
         msg = "WORLD-CUTTING SLASH! 宿傩拓展术式对象「世界斩」斩断空间！"
 
     return base_dmg, msg

@@ -24,6 +24,7 @@ import mahoraga_adaptation as adaptation
 import tactical_combat
 import sound_fx
 import scene_destruction
+import skill_scene_interactions as scene_skills
 import skill_runtime
 import universal_combat_rules
 
@@ -464,6 +465,16 @@ def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIP
     base_dmg, dtype, dest_mode, dest_r, dest_str = SKILL_DAMAGE_PROFILE.get(
         skill_name, (40.0, "impact", "blast", 5.5, 1.1)
     )
+    # Healing is an action by the caster, not a damaging hit on its enemy.
+    # Duelists share a cast hook; invoking both ends would heal twice.
+    scene_rule = scene_skills.rule(skill_name)
+    if scene_rule and scene_rule.contact == "healing_los":
+        hook = CUSTOM_CAST_HOOKS.get(getattr(attacker, "preset", ""))
+        if hook:
+            _, note = hook(game,attacker,target,skill_name,0.)
+            if note and hasattr(game,"_set_message"):
+                game._set_message(note)
+        return 0.
     base_dmg *= power_scale
     if skill_name == "cleave":
         # Applies only to the direct contact technique, not Shrine's domain ticks.
@@ -677,53 +688,13 @@ def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIP
     if resistance > 0.0 and (not blue_pull or actual > 0.0):
         target.knockback_vel = [ux_kb * kb, uz_kb * kb]
 
-    # Trigger real universal environment destruction at impact point!
-    scene_destruction.destroy(game, dest_mode, (tx, max(1.0, ty * 0.5), tz), dest_r, strength=dest_str)
-    # Super-long skill ray-carving: Dismantle / World Slash / Purple / Red / Fuga slice straight through background skyscrapers!
-    if contact_variant != "point_blank" and skill_name in ("dismantle", "world_cutting_slash", "hollow_purple", "unlimited_purple", "reversal_red", "fuga_flame"):
-        ray_mode = "shred" if skill_name in ("dismantle", "world_cutting_slash") else "erase"
-        ray_r = 9.5 if skill_name in ("world_cutting_slash", "unlimited_purple", "hollow_purple") else 6.8
-        ray_hit_total = 0
-        for step_d in (18.0, 34.0, 50.0, 68.0, 84.0):
-            rx = ax + ux_kb * step_d
-            rz = az + uz_kb * step_d
-            ray_hit_total += scene_destruction.destroy(game, ray_mode, (rx, 14.0, rz), ray_r, strength=2.2)
-        if ray_hit_total >= 12:
-            _vre2 = getattr(game, "vector_rule_engine", None)
-            if _vre2 is not None and hasattr(_vre2, "record_rule"):
-                _vre2.record_rule(
-                    "R24",
-                    f"超长技能贯通大楼 · {skill_name} 斩碎 {ray_hit_total} 建筑向量",
-                    outcome="collapse",
-                    dom=2.2,
-                    elapsed=float(getattr(game, "elapsed", 0.0)),
-                    cooldown=0.8,
-                )
-    # Environmental Debris Throw (R26): hurl massive concrete skyscraper rubble at opponent!
-    if int(getattr(attacker, "ai_cast_count", 0)) % 3 == 2 and getattr(game, "combat_feel", None) is not None:
-        _feel_env = game.combat_feel
-        if hasattr(_feel_env, "spawn_projectile"):
-            _feel_env.spawn_projectile(
-                owner_id=attacker.identifier,
-                faction=getattr(attacker, "faction", "hostile"),
-                skill_name="debris_throw",
-                origin=(ax + ux_kb * 2.5, 4.2, az + uz_kb * 2.5),
-                target_pos=(tx, 2.5, tz),
-                power=34.0,
-                dest_mode="crater",
-                dest_radius=6.5,
-                strength=1.55,
-            )
-            _vre3 = getattr(game, "vector_rule_engine", None)
-            if _vre3 is not None and hasattr(_vre3, "record_rule"):
-                _vre3.record_rule(
-                    "R26",
-                    f"场景建筑投掷 · {attacker.preset[:8]} 掀飞摩天楼残骸砸击",
-                    outcome="collapse",
-                    dom=1.6,
-                    elapsed=float(getattr(game, "elapsed", 0.0)),
-                    cooldown=1.5,
-                )
+    # The actual carrier owns its path. A hit on an actor is not five extra
+    # hits on distant buildings, nor a source of fictional free rubble.
+    if actual > 0:
+        point = tuple(impact[0]) if impact is not None else (tx, ty, tz)
+        scene_skills.actor_contact(game, skill_name, point, scale=power_scale)
+        if skill_name == "reversal_red" and target.alive:
+            target.stagger_remaining = max(getattr(target, "stagger_remaining", 0.), .9)
 
     # Trigger visible 3D VFX field so spectator sees the actual clash!
     if hasattr(skill_runtime, "VectorFieldEffect") and hasattr(game, "vector_fields"):
@@ -1337,6 +1308,8 @@ def step_all(game, dt: float) -> list[str]:
                         "domain_amplification", "agito_serpent_lash",
                     ) and math.dist(_actor_pos(actor), _actor_pos(target)) > 14.0
                 ):
+                    if skill == "cleave" and not cleave_can_reach(game, actor, target):
+                        scene_skills.try_touch_surface(game, actor, target)
                     actor.ai_pending_skill = ""
                     actor.ai_cooldown = 0.35
                     events.append(f"{actor.identifier}:melee_out_of_reach:{skill}")

@@ -6,6 +6,7 @@ engine = Path(__file__).resolve().parent
 if str(engine) not in sys.path:
     sys.path.insert(0, str(engine))
 
+import combat_feel
 import web_bridge
 
 
@@ -96,12 +97,9 @@ class LimitlessFusionBalanceTest(unittest.TestCase):
         self.assertEqual(self.director.active_chant.spec.skill, "reversal_red")
 
     def test_a_real_red_stagger_recovers_for_a_dynamic_fighter(self):
-        # Replace the arena rival with one dynamic non-duelist. This isolates
-        # recovery from the JJK characters' extra domain/phase triggers.
-        self.enemy.dead = True
-        self.enemy.roster_visible = False
-        target = self.bridge._spawn_rule_actor("warden", "sukuna")
-        self.assertIsNotNone(target)
+        # A 180-HP warden is killed on contact by the existing tier rule;
+        # a living peer exercises the real post-hit recovery timer instead.
+        target = self.enemy
         target.anchor = (18.0, -40.0)
         target.ai_cooldown = 99.0
         self.assertTrue(self.bridge.apply_command({
@@ -112,11 +110,40 @@ class LimitlessFusionBalanceTest(unittest.TestCase):
             self.director.step(self.bridge, 0.04)
             if self.director.active_chant.released:
                 break
+        self.assertEqual(target.stagger_remaining, 0., "a chant is not a hit")
+        for _ in range(40):
+            self.bridge.game.combat_feel.step_projectiles(self.bridge.game, .035)
+            if target.stagger_remaining > 0:
+                break
+        self.assertTrue(target.alive)
+        self.assertLess(target.hp, target.max_hp)
         self.assertAlmostEqual(target.stagger_remaining, 0.9)
         self.assertEqual(self.bridge._actor_pose(target), "hit")
         self.assertAlmostEqual(target.hp_multiplier(), 1.5)
         for _ in range(24):
             self.bridge.game.roster.update(0.04, self.bridge.game.elapsed)
+            combat_feel.step_actor_animations(self.bridge.game, .04, self.bridge.game.elapsed)
         self.assertEqual(target.stagger_remaining, 0.0)
         self.assertAlmostEqual(target.hp_multiplier(), 1.0)
         self.assertNotEqual(self.bridge._actor_pose(target), "hit")
+
+
+    def test_real_red_only_kills_a_lower_tier_warden_on_arrival(self):
+        self.enemy.dead, self.enemy.roster_visible = True, False
+        target = self.bridge._spawn_rule_actor("warden", "sukuna")
+        target.anchor = (18., -40.)
+        self.assertTrue(self.bridge.apply_command({
+            "type":"player_control","skill_key":"2","actor_id": self.gojo.identifier,
+            "active":True})["ok"])
+        for _ in range(80):
+            self.director.step(self.bridge, .04)
+            if self.director.active_chant.released:
+                break
+        self.assertTrue(target.alive)
+        self.assertEqual(target.stagger_remaining,0.)
+        for _ in range(40):
+            self.bridge.game.combat_feel.step_projectiles(self.bridge.game,.035)
+            if not target.alive:
+                break
+        self.assertFalse(target.alive)
+        self.assertEqual(target.hp,0.)

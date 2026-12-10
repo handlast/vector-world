@@ -291,11 +291,12 @@ export const AnimeCinemaShader = {
       float dist = length(dir);
 
       // Crisp anime color contrast & gentle cinema vignette
-      vec3 col = pow(max(texture2D(tDiffuse, vUv).rgb, vec3(0.0)), vec3(1.03));
+      vec4 sampleColor = texture2D(tDiffuse, vUv);
+      vec3 col = pow(max(sampleColor.rgb, vec3(0.0)), vec3(1.03));
       float vig = 1.0 - smoothstep(0.46, 1.05, dist) * uVignette;
       col *= vig;
 
-      gl_FragColor = vec4(col, 1.0);
+      gl_FragColor = vec4(col, sampleColor.a); // signed local World Slash mask, or ordinary alpha
     }
   `,
 };

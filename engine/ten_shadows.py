@@ -9,6 +9,7 @@ import math
 import boss_ai
 import domain_engine
 import mahoraga_adaptation as adaptation
+from ten_shadows_registry import ShadowRegistry
 import tactical_combat
 import world_runtime
 
@@ -21,6 +22,7 @@ ADAPTED_BLADE_POWER = 550.0
 
 @dataclass
 class ShadowPlan:
+    ledger: ShadowRegistry | None = None
     void_turns: int = 0
     burden: dict = field(default_factory=dict)
     hit_at: float = -math.inf
@@ -37,7 +39,7 @@ class ShadowPlan:
 def _plan(owner):
     plan = getattr(owner, "_shadow_plan", None)
     if plan is None:
-        owner._shadow_plan = plan = ShadowPlan()
+        owner._shadow_plan = plan = ShadowPlan(ledger=ShadowRegistry.shinjuku(owner.identifier))
     return plan
 
 
@@ -118,7 +120,8 @@ def ten_shadows_status(actor, phase, game=None):
          else "wait_pressure" if p.shell or void or not (pincer or pressure and (heavy or wounded)) else "ready")
     return {"hp_ratio": actor.hp / max(1., actor.max_hp), "phase": phase, "mahoraga": stage(m),
             "agito": stage(a), "void_turns": p.void_turns, "turns_required": adaptation.MAX_TURNS,
-            "emergency": emergency, "reserved": p.reserve}
+            "emergency": emergency, "reserved": p.reserve,
+            "registry": p.ledger.snapshot() if p.ledger else None}
 
 
 def _spawn_spot(game, owner):
@@ -149,6 +152,8 @@ def release_shadow(game, owner, kind, target, *, rescue_field=None):
     if pos is None:
         return None
     p = _plan(owner)
+    if p.ledger.eligibility(kind) != "ready":
+        return None
     is_maho = kind == "mahoraga"
     if is_maho and p.reserve:
         actor = _actor(game, p.maho_id)
@@ -175,6 +180,9 @@ def release_shadow(game, owner, kind, target, *, rescue_field=None):
                     actor.register_adaptation(family)
         else:
             p.agito_id = ident
+    # Only commit a receipt once the authoritative world actually produced a live
+    # entity; the ledger never invents hitpoints, upgrades, or a second body.
+    p.ledger.manifest(kind, actor.identifier)
     if rescue_field is not None:
         p.rescued, p.shell = True, rescue_field
     return actor
@@ -221,6 +229,7 @@ def _blade_contact(game, dm, maho, p, now, dt, events):
     events.append(f"{maho.identifier}:adapted_shell_strike:{field.owner_id}")
     dm._record("shell_hit", dm._sim_time, maho.identifier, target=field.owner_id, point=point, reason="adapted_blade_contact")
     if field.barrier_hp <= 1.e-6:
+        p.ledger.end(p.ledger.active.get("mahoraga"))
         p.shell, p.reserve = None, True
         maho.roster_visible = False
         _clear(maho)
@@ -239,6 +248,11 @@ def step_ten_shadows(game, dt, events):
     roster = list(game.roster.actors.values())
     for owner in (a for a in roster if a.preset == SUKUNA and _alive(a)):
         p = _plan(owner)
+        # Mirror confirmed deaths, not visibility changes or missing snapshots.
+        for receipt in tuple(p.ledger.active.values()):
+            bound = _actor(game, receipt.entity)
+            if bound is not None and not bound.alive:
+                p.ledger.end(receipt, defeated=True)
         maho = _actor(game, p.maho_id)
         if p.shell is not None:
             if dm.active.get(p.shell.owner_id) is not p.shell or not _alive(maho):

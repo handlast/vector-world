@@ -29,6 +29,7 @@ import combat_feel
 import domain_engine
 import prompt_rule_compiler
 import scene_destruction
+import skill_scene_interactions as scene_skills
 import shinjuku_duel
 import skill_ab
 import vector_loadout
@@ -991,7 +992,7 @@ class ArenaBridge:
         if skill in ("summon_mahoraga", "summon_agito"):
             return shinjuku_duel.release_shadow(self.game, actor, skill.removeprefix("summon_"), opponent) is not None
         if skill == "cleave" and not boss_ai.cleave_can_reach(self.game, actor, opponent):
-            return False
+            return scene_skills.try_touch_surface(self.game, actor, opponent, aim=aim)
         if skill == "dismantle" and point_blank:
             if not boss_ai.cleave_can_reach(self.game, actor, opponent):
                 return False
@@ -1079,6 +1080,10 @@ class ArenaBridge:
             return self.reset(scene_id)
         if self.skill_ab is not None:
             return {"ok": False, "command": kind, "reason": "range_uses_locked_cast"}
+        if kind == "blue_focus":
+            from blue_field import request
+            return request(self, str(command.get("actor_id", "")), str(command.get("field_id", "")),
+                           str(command.get("mode", "")))
         if kind == "set_loadout":
             actor = self._actor(str(command.get("actor_id", "")))
             if actor is None:
