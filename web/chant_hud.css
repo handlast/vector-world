@@ -1,27 +1,34 @@
-/* The authoritative comic lives below each fighter, not in a center cut-in.
- * Leave the legacy captions available against older servers only. */
-.chant-hud-authoritative .anime-chant-overlay { display: none; }
-.fighter-chant-slot { display: flex; min-width: 0; isolation: isolate; pointer-events: none; }
-.sukuna .fighter-chant-slot { justify-content: flex-end; }
-.fighter-chant-card {
-  display: inline-flex; align-items: center; gap: 7px;
-  max-width: 100%; box-sizing: border-box; padding: 3px 6px;
-  margin: 5px 2px 3px;
-  border: 1px solid #070c12; border-inline-start: 3px solid var(--fighter-accent, #7ed8e7);
-  background: #f1f0eb; color: #151825;
-  box-shadow: 2px 2px 0 #0b1325;
-  font: 800 clamp(11px, 1.28vw, 16px)/1.18 system-ui, sans-serif;
-  text-shadow: none; transform-origin: left top;
-  animation: fighter-chant-pop 130ms ease-out both;
+/* Authoritative speech is a page-margin balloon in the live scene. There is
+ * one visible copy per fighter; the old full-screen sequence is legacy only. */
+.chant-hud-authoritative .anime-chant-overlay { display:none; }
+.manga-chant-stage { position:fixed; inset:0; z-index:5; overflow:hidden; pointer-events:none; contain:layout paint; }
+.skill-ab-active .manga-chant-stage { display:none; }
+.fighter-chant-slot { position:absolute; left:0; top:0; display:flex; isolation:isolate; pointer-events:none; }
+.fighter-chant-slot[data-side="left"] { justify-content:flex-end; }
+.fighter-chant-slot[data-side="right"] { justify-content:flex-start; }
+.fighter-chant-card { --tilt:-3deg; position:relative; isolation:isolate; box-sizing:border-box;
+  display:flex; flex-direction:column; align-items:flex-start; max-width:100%;
+  filter:drop-shadow(3px 4px 0 #090b13);
+  padding:clamp(9px,1.1vw,16px) clamp(15px,2vw,30px) clamp(10px,1.3vw,19px);
+  color:#12141a; transform:rotate(var(--tilt)); animation:ink-cut-in 140ms ease-out both;
 }
-.sukuna .fighter-chant-card { transform-origin: right top; }
-.fighter-chant-card--release { background: #182234; color: #fff8dc; border-color: var(--fighter-accent, #7ed8e7); }
-.fighter-chant-card--interrupted { background: #2c1c27; color: #fce1e8; border-color: #d28ea5; }
-.fighter-chant-phase {
-  flex: none; font: 750 9px/1.2 system-ui, sans-serif;
-  letter-spacing: .02em; border-inline-end: 1px solid currentColor; padding-inline-end: 4px;
+.fighter-chant-slot[data-side="right"] .fighter-chant-card { --tilt:2.5deg; }
+.fighter-chant-card::before,.fighter-chant-card::after { content:""; position:absolute; inset:0; z-index:-1; pointer-events:none;
+  clip-path:polygon(3% 8%,31% 4%,34% 0,95% 3%,93% 14%,100% 12%,96% 66%,99% 70%,92% 96%,28% 92%,14% 100%,15% 90%,0 93%,3% 61%,0 65%);
 }
-.fighter-chant-words { min-width: 0; overflow-wrap: anywhere; }
+.fighter-chant-card::before { background:#101319; }
+.fighter-chant-card::after { inset:3px; background:linear-gradient(105deg,#fffdf4 0 64%,transparent 100%),
+  radial-gradient(#929084 .75px,transparent .9px) 0 0 / 4px 4px,#ebeadf; }
+.fighter-chant-phase { font:900 clamp(9px,.82vw,12px)/1.05 "Noto Sans CJK SC",system-ui,sans-serif; color:#414553; padding-bottom:3px; white-space:nowrap; }
+.fighter-chant-words { display:block; max-width:100%; overflow-wrap:anywhere;
+  font:900 clamp(18px,2.45vw,36px)/1.15 "STKaiti","KaiTi","Noto Serif CJK SC","Songti SC",serif;
+  letter-spacing:.015em; -webkit-text-stroke:.35px currentColor; }
+.fighter-chant-card--release .fighter-chant-words { font-size:clamp(21px,3.4vw,46px); line-height:1.12; -webkit-text-stroke:.7px currentColor; }
+.fighter-chant-card--release::before { background:#090910; }
+.fighter-chant-card--release::after { inset:4px; background:linear-gradient(109deg,#fffbec 0 65%,transparent),repeating-linear-gradient(119deg,#f7f4df 0 3px,#a4a097 3.5px 4px); }
+.fighter-chant-card--interrupted::after { background:repeating-linear-gradient(110deg,#d9d6d0 0 3px,#c7c4bf 3.5px 4px); }
+@keyframes ink-cut-in { from { opacity:.45; transform:translateY(5px) rotate(var(--tilt)) scale(.93); } to { opacity:1; transform:rotate(var(--tilt)); } }
+@media (prefers-reduced-motion:reduce) { .fighter-chant-card { animation:none; } }
 .chant-voice-toggle {
   pointer-events: auto; font: 700 10px/1.15 system-ui, sans-serif; white-space: nowrap;
   border: 1px solid #607e9c; border-radius: 3px; padding: 4px 6px;
@@ -30,13 +37,3 @@
 .chant-voice-toggle[aria-pressed="true"] { color: #a1f3ff; border-color: #77dbed; }
 .chant-voice-toggle:disabled { cursor: default; color: #bfcbd9; border-color: #495769; }
 body.cinema-clean .chant-voice-toggle { pointer-events: none; }
-@keyframes fighter-chant-pop {
-  from { transform: translateY(-2px) scale(.94); opacity: .65; }
-  to { transform: none; opacity: 1; }
-}
-@media (max-width: 450px) {
-  .fighter-chant-card { gap: 4px; padding: 3px 4px; margin-top: 4px; }
-  .fighter-chant-phase { font-size: 8px; padding-inline-end: 3px; }
-  .chant-voice-toggle { padding: 3px 4px; }
-}
-@media (prefers-reduced-motion: reduce) { .fighter-chant-card { animation: none; } }

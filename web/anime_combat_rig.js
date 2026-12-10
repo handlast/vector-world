@@ -755,6 +755,10 @@ export class AnimeCombatRig {
     );
     this.leftHandOrb.visible = false;
     this.leftHand.add(this.leftHandOrb);
+    this.fusedHandOrb = new THREE.Mesh(orbGeo,new THREE.MeshBasicMaterial({color:0xb16cf4}));
+    this.fusedHandOrb.visible=false;
+    this.chest.add(this.fusedHandOrb);
+    this.handMidpoint = new THREE.Vector3();
 
     this.rightHandOrb = new THREE.Mesh(
       orbGeo,
@@ -1054,6 +1058,7 @@ export class AnimeCombatRig {
     }
 
     this.leftHandOrb.visible = false;
+    this.fusedHandOrb.visible = false;
     this.rightHandOrb.visible = false;
     this.rightHandOrb.scale.setScalar(1);
     this.furnaceFlame.visible = false;
@@ -1446,6 +1451,29 @@ export class AnimeCombatRig {
       this.rightShoulder.rotation.x += .19 * weight;
     }
     this.rigBinding.constrainPose();
+    // Prefer the caster's actual cast to a generic director action. This also
+    // suppresses an auxiliary charge reappearing while a release pose recovers.
+    const charge = slash?.handChant;
+    const ownGojo = !!charge && charge.caster_id===actorState.id && this.preset==="gojo_satoru";
+    const skill = ownGojo ? charge.skill : native?.remaining>0 ? native.skill : actionInfo?.skill;
+    const kind=({lapse_blue:"blue",reversal_red:"red",hollow_purple:"purple",unlimited_purple:"purple"})[skill]
+      ?? (/^cast_(blue|red|purple)(?:_release)?$/.exec(action)?.[1]);
+    if (this.preset==="gojo_satoru" && kind) {
+      const load=ownGojo ? THREE.MathUtils.clamp(charge.progress||0,0,1) : THREE.MathUtils.clamp(p,0,1);
+      const release=(ownGojo && charge.released) || action.endsWith("_release") || ["duel_recovery","duel_recover_strike"].includes(action);
+      const gathering=!release && (ownGojo || native?.remaining>0 || action.startsWith("cast_") || action==="duel_prepare");
+      const fuse=kind==="purple" && load>.67;
+      this.leftHandOrb.visible=gathering && kind==="purple" && !fuse;
+      this.rightHandOrb.visible=gathering && !fuse;
+      this.rightHandOrb.material.color.setHex(kind==="blue"?0x52dfff:0xff344c);
+      this.rightHandOrb.scale.setScalar(.68+load*.28);
+      this.fusedHandOrb.visible=gathering && fuse;
+      if(this.fusedHandOrb.visible) {
+        this.leftHandOrb.getWorldPosition(this.handMidpoint);
+        this.rightHandOrb.getWorldPosition(this.fusedHandOrb.position);
+        this.chest.worldToLocal(this.fusedHandOrb.position.lerp(this.handMidpoint,.5));
+      }
+    }
     // A crouch, hit recoil, or asymmetric stride changes which boot supports
     // the pose. Take the lowest actual transformed sole vertex; the swinging
     // leg remains free. No per-preset lift, no change to network/cast origins.

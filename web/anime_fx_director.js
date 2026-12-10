@@ -1,7 +1,9 @@
 import { createEnergyFlowMaterial, createSlashRibbonMaterial } from "/anime_shaders.js";
 import * as THREE from "three";
-import { autonomousDuel } from "./duel_readability.js";
 import { ImpactFx } from "/impact_fx.js";
+// Gojo's rig/FPS hand sockets are the sole source of charge geometry.
+export const hasHandCharge = (chant) => chant?.caster_preset === "gojo_satoru"
+  && ["lapse_blue","reversal_red","hollow_purple","unlimited_purple"].includes(chant.skill);
 
 const BEAM_KINDS = new Set(["purple_beam", "red_blast", "blue_vortex", "world_slash"]);
 
@@ -224,14 +226,14 @@ export class AnimeFxDirector {
     const chant = directorState.chant;
     this.activeChant = this.authoritativeSlash && chant?.skill === "world_cutting_slash"
       ? null : chant ?? null;
-    const duelCast = autonomousDuel(payload)?.find((actor) => actor.id === chant?.caster_id)?.duel_intent;
+
     // For the actual opening punish, stage the charge on the rig's hand.
     // Keep the current caption/audio and every other signature effect intact.
     this._syncChantVisuals(this.activeChant, {
       // The controlled caster already has an articulated, hand-mounted tell.
       // Opponents, released projectiles and hits remain in the world layer.
       localCharge: Boolean(firstPersonCasterId && chant?.caster_id === firstPersonCasterId)
-        || chant?.skill === "fuga_flame" || chant?.skill === "reversal_red" && duelCast?.kind === "punish" && duelCast.skill === chant.skill,
+        || chant?.skill === "fuga_flame" || hasHandCharge(chant),
     });
     this._syncDashTrails(directorState.dash_trails || []);
     this._syncSignatureBeams((directorState.signature_beams || []).filter((beam) => BEAM_KINDS.has(beam.kind) && !(this.authoritativeSlash && beam.kind === "world_slash")));

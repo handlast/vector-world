@@ -1,6 +1,6 @@
 const FIGHTERS = Object.freeze({
-  gojo_satoru: { anchor: "gojo-buffs", name: "五条悟" },
-  ryomen_sukuna: { anchor: "sukuna-buffs", name: "两面宿傩" },
+  gojo_satoru: { name: "五条悟" },
+  ryomen_sukuna: { name: "两面宿傩" },
 });
 const PHASE_LABEL = Object.freeze({ line: "咏唱", release: "术式", interrupted: "中断" });
 const owns = (obj, key) => Object.hasOwn(obj, key);
@@ -119,6 +119,22 @@ export function createChantSpeech({ engine, Utterance, now = () => performance.n
   };
 }
 
+// Each page-margin stays outside the centre crosshair. An on-screen opponent's
+// lettering tracks their chest; a POV caster/offscreen actor uses a named margin
+// rather than making a false world-space marker behind the camera.
+export function chantPlacement(preset, point, w, h, both) {
+  const gojo = preset === "gojo_satoru";
+  const seen = point?.visible && Number.isFinite(point.x) && Number.isFinite(point.y);
+  const left = both || !seen || point.local ? gojo : point.x < .5;
+  const gap = Math.min(35, Math.max(18, w * .035));
+  const pad = Math.max(10, Math.min(26, w*.035));
+  const columns = Math.min(288, w*.5-gap-pad);
+  const x = left ? Math.min(w*.5-gap-columns,Math.max(pad,(seen?point.x*w:0)-columns*.96))
+    : Math.min(w-pad-columns,Math.max(w*.5+gap,(seen?point.x*w:w)+8));
+  const y = seen ? point.y*h - Math.min(60,h*.10) : (gojo ? .37 : .44)*h;
+  return { x:Math.round(x), y:Math.round(Math.max(h*.31,Math.min(h*(w<600 ? .48 : .62),y))), w:Math.round(columns), left };
+}
+
 export function createChantHud(doc = document, host = doc.defaultView) {
   const state = new ChantHudState();
   const speech = createChantSpeech({engine: host?.speechSynthesis, Utterance: host?.SpeechSynthesisUtterance});
@@ -130,9 +146,10 @@ export function createChantHud(doc = document, host = doc.defaultView) {
     style.dataset.chantHudStyle = "";
     doc.head.append(style);
   }
-  for (const [preset, { anchor, name }] of Object.entries(FIGHTERS)) {
-    const near = doc.getElementById(anchor);
-    if (!near) continue;
+  const stage = doc.createElement("div");
+  stage.className = "manga-chant-stage";
+  doc.body.append(stage);
+  for (const [preset, { name }] of Object.entries(FIGHTERS)) {
     const region = doc.createElement("div");
     region.className = "fighter-chant-slot";
     region.id = `chant-hud-${preset}`;
@@ -140,7 +157,7 @@ export function createChantHud(doc = document, host = doc.defaultView) {
     region.setAttribute("aria-live", "polite");
     region.setAttribute("aria-atomic", "true");
     region.setAttribute("aria-label", `${name}的咏唱与术式`);
-    near.after(region);
+    stage.append(region);
     nodes.set(preset, { region, id: 0 });
   }
   const button = doc.createElement("button");
@@ -167,13 +184,14 @@ export function createChantHud(doc = document, host = doc.defaultView) {
       const next = cards.get(preset);
       if ((next?.id ?? 0) === node.id) continue;
       node.id = next?.id ?? 0;
+      node.card = next;
       if (!next) { node.region.replaceChildren(); continue; }
       const card = doc.createElement("div");
       card.className = `fighter-chant-card fighter-chant-card--${next.phase}`;
       card.dataset.phase = next.phase;
       const phase = doc.createElement("span");
       phase.className = "fighter-chant-phase";
-      phase.textContent = PHASE_LABEL[next.phase];
+      phase.textContent = FIGHTERS[preset].name + " ／ " + PHASE_LABEL[next.phase];
       const words = doc.createElement("span");
       words.className = "fighter-chant-words";
       words.textContent = next.text;
@@ -182,6 +200,19 @@ export function createChantHud(doc = document, host = doc.defaultView) {
     }
   }
   return {
+    place(project, width, height) {
+      const both = [...nodes.values()].every(n=>n.card);
+      for (const [preset,node] of nodes) {
+        if (!node.card) continue;
+        const pos=chantPlacement(preset,project(preset,node.card.actor),width,height,both);
+        const signature=pos.x+":"+pos.y+":"+pos.w+":"+pos.left;
+        if(node.position===signature) continue;
+        node.position=signature;
+        node.region.style.transform=`translate3d(${pos.x}px,${pos.y}px,0)`;
+        node.region.style.width=pos.w+"px";
+        node.region.dataset.side=pos.left?"left":"right";
+      }
+    },
     update(records, actors) {
       doc.body.classList.toggle("chant-hud-authoritative", Array.isArray(records));
       const { cards, fresh } = state.update(records, actors);
@@ -196,7 +227,7 @@ export function createChantHud(doc = document, host = doc.defaultView) {
     dispose() {
       this.reset();
       doc.body.classList.remove("chant-hud-authoritative");
-      for (const { region } of nodes.values()) region.remove();
+      stage.remove();
       button.remove();
       host?.speechSynthesis?.removeEventListener?.("voiceschanged", refreshToggle);
     },

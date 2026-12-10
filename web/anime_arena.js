@@ -1,6 +1,7 @@
 import { skillPixelMarkup } from "/skill_pixel_icons.js";
 import { syncDomainHud } from "/domain_hud.js";
 import { mountBlueFocus } from "/blue_focus_controls.js";
+import { makeDebrisHurl, updateDebrisHurl } from "/debris_hurl_fx.js";
 import { createChantHud } from "/chant_hud.js";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -1435,6 +1436,7 @@ function syncProjectiles(items) {
 }
 
 function makeProjectile(item, cuttingEdge = false) {
+  if (item.skill === "debris_hurl") return makeDebrisHurl(item);
   if (item.skill === "fuga_flame") {
     const group=makeFurnacePlume(item.radius);
     const art=makeProjectileElementArt(item.radius,{...projectileArtTraits(item),fire:false},false);
@@ -2736,6 +2738,16 @@ function showToast(message) {
 
 const slashMarkPoint = new THREE.Vector3();
 const slashMarkFacing = new THREE.Vector3();
+const chantPoint = new THREE.Vector3();
+function projectChantSpeaker(preset,id) {
+  if ((cameraMode==="player" && id===playerActorId)||(cameraMode==="spectate" && id===spectatorActorId)) return {local:true};
+  const rig=combatRigs.get(preset);
+  if (!rig?.root.visible) return null;
+  rig.chest.getWorldPosition(chantPoint).project(camera);
+  const {x,y,z}=chantPoint;
+  return {x:(x+1)/2,y:(1-y)/2,visible:z>=-1 && z<=1 && Math.abs(x)<=1 && Math.abs(y)<=1};
+}
+
 function slashDisplayAnchor(id) {
   const victim = state?.actors.find((actor) => actor.id === id);
   const rig = victim && combatRigs.get(victim.preset);
@@ -2756,7 +2768,10 @@ function animate() {
   updateCamera(dt); // Select the POV before deciding which world model to hide.
   skillABFx.update(frameStart);
   for (const [id,start] of wristReleases) if (frameStart-start>=190) wristReleases.delete(id);
-  for (const shot of projectiles.values()) if (shot.furnace) updateFurnacePlume(shot.group,frameStart*.001);
+  for (const shot of projectiles.values()) {
+    if (shot.furnace) updateFurnacePlume(shot.group,frameStart*.001);
+    else if (shot.rubble) updateDebrisHurl(shot,frameStart*.001);
+  }
   for (const rig of combatRigs.values()) if(rig.cutSurface) rig.cutSurface.alpha.value.set(0,0);
   slashContactFx.advance(dt, camera, !skillAB.active, slashDisplayAnchor, (e,r,size,ink,chalk)=>{
     const victim=state?.actors.find(a=>a.id===e.targetId);
@@ -2788,6 +2803,7 @@ function animate() {
       rig.root.visible = !useVrmForActors && !hideOwnFpsBody;
       const motion = skillAB.active ? skillABFx.actionFor(actorState.id) : actionsMap[actorState.id];
       rig.update(actorState, motion, dt, adaptation, duelPose, {
+        handChant: !skillAB.active ? state.director?.chant : null,
         hit: slashContactFx.impactFor(actorState.id),
         followThrough: slashContactFx.followThroughFor(actorState.id)
           ?? (wristReleases.has(actorState.id) ? {skill:"dismantle",progress:(frameStart-wristReleases.get(actorState.id))/190} : null),
@@ -2819,6 +2835,7 @@ function animate() {
     field.group.rotation.y += 0.003;
   }
 
+  chantHud.place(projectChantSpeaker,innerWidth,innerHeight);
   composer.render();
   performanceProbe.renderedFrames += 1;
   performanceProbe.frameCount += 1;

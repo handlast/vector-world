@@ -132,6 +132,8 @@ export class FpsHandRig {
     this.renderedGesture = "idle";
     this.renderedPose = idlePose();
 
+    this.castTip = new THREE.Vector3();
+    this.otherCastTip = new THREE.Vector3();
     this._buildForPreset("gojo_satoru");
     this._buildSkillProps();
   }
@@ -375,8 +377,7 @@ export class FpsHandRig {
       this._setFingers(this.right, {
         thumb: [0.9, -0.3, 0], index: [0.0, 0, 0], middle: [0.0, 0, 0], ring: [1.5, 0, 0], pinky: [1.5, 0, 0],
       });
-      this.blueOrb.visible = true;
-      this.blueOrb.position.set(0.07, -0.07, -0.60);
+      this.blueOrb.visible = observedGesture?.stage !== "release";
       this.blueOrb.scale.setScalar(0.85 + Math.sin(p * Math.PI) * 0.55);
       this.blueRing.rotation.z = p * 12.0;
       this.blueRing.rotation.x = 0.7;
@@ -391,8 +392,7 @@ export class FpsHandRig {
       this._setFingers(this.right, {
         thumb: [0.95, -0.3, 0], index: [0.0, 0, 0], middle: [1.55, 0, 0], ring: [1.55, 0, 0], pinky: [1.55, 0, 0],
       });
-      this.redOrb.visible = true;
-      this.redOrb.position.set(0.03, -0.07, -0.62);
+      this.redOrb.visible = observedGesture?.stage !== "release";
       this.redOrb.scale.setScalar(0.7 + p * 0.75);
       this.redRing.rotation.y = p * 14.0;
     } else if (g === "sign_purple" || g === "sign_unlimited_purple") {
@@ -409,18 +409,16 @@ export class FpsHandRig {
       };
       this._setFingers(this.left, mergeFingers);
       this._setFingers(this.right, mergeFingers);
-      if (merge < 0.82) {
+      if (merge < 0.82 && observedGesture?.stage !== "release") {
         this.blueOrb.visible = true;
         this.redOrb.visible = true;
-        this.blueOrb.position.set(-spread, -0.08, -0.62);
-        this.redOrb.position.set( spread, -0.08, -0.62);
+        this.blueOrb.scale.setScalar(.94);
+        this.redOrb.scale.setScalar(.94);
         this.blueRing.rotation.z = p * 14.0;
         this.redRing.rotation.z = -p * 14.0;
       } else {
-        this.purpleOrb.visible = true;
-        // Leave the converging fingertips readable below the first-person
-        // focus. This is the viewmodel prop, not the world projectile.
-        this.purpleOrb.position.set(0, 0.017, -0.68);
+        this.purpleOrb.visible = observedGesture?.stage !== "release";
+        // The posed fingertips determine the fusion point after viewport fit.
         this.purpleOrb.scale.setScalar(0.78 + (p - 0.55) * 0.48);
         this.purpleRing.rotation.z = p * 16.0;
       }
@@ -526,6 +524,23 @@ export class FpsHandRig {
     this.left.arm.rotation.copy(lRot);
     this.right.arm.position.copy(rPos);
     this.right.arm.rotation.copy(rRot);
+    // Posed fingertip -> viewmodel-local. Do this *after* viewport fit and
+    // joint rotation so a portrait viewport or a moving camera cannot detach it.
+    const atTip=(hand,out)=>{
+      out.set(0,.008,-.036);
+      hand.fingers.index.userData.tip.localToWorld(out);
+      return this.root.worldToLocal(out);
+    };
+    if(this.blueOrb.visible || this.redOrb.visible || this.purpleOrb.visible) {
+      atTip(this.right,this.castTip);
+      const fusion=g==="sign_purple" || g==="sign_unlimited_purple";
+      if(fusion)atTip(this.left,this.otherCastTip);
+      if(this.blueOrb.visible)this.blueOrb.position.copy(fusion?this.otherCastTip:this.castTip);
+      if(this.redOrb.visible)this.redOrb.position.copy(this.castTip);
+      if(this.purpleOrb.visible)this.purpleOrb.position.copy(this.castTip).lerp(this.otherCastTip,.5);
+      this.blueOrb.scale.multiplyScalar(this.blueOrb.visible ? .56 : 1);
+      this.redOrb.scale.multiplyScalar(this.redOrb.visible ? .56 : 1);
+    }
   }
 
   get handMeshes() {

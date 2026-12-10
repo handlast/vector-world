@@ -70,3 +70,17 @@ test("speech is opt-in, deduplicated by state, interruptible, and stale queues d
   assert.equal(speech.setEnabled(true), false);
   assert.equal(createChantSpeech().setEnabled(true), false);
 });
+
+test("manga captions sit beside the speaking actor, not across the reticle or in the fighter HUD",async()=>{
+  const {chantPlacement}=await import('../chant_hud.js');
+  for(const [w,h] of [[1280,720],[420,790],[320,530]]){
+    for(const point of [{visible:true,x:.12,y:.4},{visible:true,x:.86,y:.84},{local:true},null]){
+      const a=chantPlacement(G,point,w,h,false), b=chantPlacement(S,point,w,h,true);
+      assert.ok(a.x>=0 && a.x+a.w<=w && a.y>0 && a.y<h);
+      assert.ok(a.x+a.w<=w/2-16 || a.x>=w/2+16);
+      assert.equal(b.left,false);
+      assert.ok(chantPlacement(G,point,w,h,true).x+chantPlacement(G,point,w,h,true).w<b.x);
+    }
+    assert.equal(chantPlacement(G,{visible:true,x:.89,y:.7},w,h,false).left,false);
+  }
+});
