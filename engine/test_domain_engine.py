@@ -71,7 +71,7 @@ class UniversalDomainEngineTest(unittest.TestCase):
             finally:
                 game.close()
 
-    def test_uncontested_shrine_builds_dust_fuel_and_detonates_thermobaric_fuga(self):
+    def test_shibuya_shrine_pulverizes_real_vectors_and_times_furnace_for_an_opening(self):
         with tempfile.TemporaryDirectory(prefix="shrine-fuga-") as td:
             game = world_game.WorldGame(96, 32, backend="raster", runtime_dir=Path(td), scene_id="shibuya_crossing")
             try:
@@ -85,9 +85,24 @@ class UniversalDomainEngineTest(unittest.TestCase):
 
                 dom = game.domain_manager.expand(game, sukuna)
                 self.assertIsNotNone(dom)
-                for _ in range(90):
+                for _ in range(46):
                     game.domain_manager.update(game, 0.05)
-                self.assertTrue(dom.fuga_detonated, "Uncontested Shrine must accumulate dust fuel and detonate Thermobaric Fuga!")
+                self.assertGreaterEqual(len(game.erased_env_indexes), 100)
+                self.assertEqual(dom.dust_fuel, 100.0)
+                self.assertFalse(dom.fuga_detonated, "Full dust is ammunition, not a trigger")
+                self.assertEqual(game.domain_manager.actor_status(sukuna)["furnace"]["state"], "ready")
+                maho.stagger_remaining = 2.0  # a real opening, not scripted HP
+                game.domain_manager.update(game, 0.05)
+                charge = game.domain_manager.actor_status(sukuna)["furnace"]
+                self.assertEqual((charge["state"], charge["target"]), ("charging", maho.identifier))
+                self.assertGreater(charge["remaining"], 0.0)
+                for _ in range(50):
+                    game.domain_manager.update(game, 0.05)
+                self.assertTrue(dom.fuga_detonated)
+                self.assertEqual(dom.dust_fuel, 0.0)
+                self.assertEqual([e["kind"] for e in game.domain_manager.domain_events],
+                                 ["furnace_charge", "furnace_release"])
+                self.assertEqual(len(game.destruction_waves), 1)
                 self.assertLess(maho.hp, maho_hp0 - 300.0)
             finally:
                 game.close()

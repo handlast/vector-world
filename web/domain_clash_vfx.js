@@ -1,980 +1,328 @@
 import * as THREE from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
-// ============================================================================
-//  JJK ANIME DOMAIN EXPANSION VFX (V22 — ZERO-SMOKE ARCHITECTURAL EDITION)
-//  - Unlimited Void: Crisp Black Event Horizon + Lensing Accretion Disk +
-//    Swirling Infinite-Data Light Ribbons + Geodesic Obsidian-Glass Barrier Dome
-//    with razor-sharp Voronoi fracture cracks (zero hazy additive smoke!)
-//  - Malevolent Shrine: High-Contrast Lacquer & Ivory-Bone Twin-Tier Pagoda +
-//    Demon Skull Crown + Ribcage Arches + Ukiyo-e Crimson Eclipse Moon +
-//    Open-Barrier Ground Mandala + Razor-Edge Cleave/Dismantle Slash Marks
-//  - Domain Clash Seam: Pure Geometric Jagged Spatial Fracture Ribbon +
-//    Branching 3D Arcs + Ground Tug-of-War Semicircles (zero noise fog wall!)
-//  - Domain Collapse (R78): 96 Angular Glass-Dome Shards with 0.14s crack-freeze,
-//    centrifugal burst, gravity, and Shibuya asphalt bounce.
-// ============================================================================
+// Visuals are consumers of DomainManager snapshots. No casts, timers dealing damage,
+// invented radii/owners, or moves to make two domains appear to collide.
+const VOID = "unlimited_void", SHRINE = "malevolent_shrine";
+const finite3 = v => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
+const ease = THREE.MathUtils.smoothstep;
 
-const DOME_VERTEX = /* glsl */ `
-  varying vec3 vNormalWorld;
-  varying vec3 vViewDir;
-  varying vec3 vLocalPos;
-  void main() {
-    vLocalPos = position;
-    vec4 worldPos = modelMatrix * vec4(position, 1.0);
-    vNormalWorld = normalize(mat3(modelMatrix) * normal);
-    vViewDir = normalize(cameraPosition - worldPos.xyz);
-    gl_Position = projectionMatrix * viewMatrix * worldPos;
-  }
-`;
-
-// Crisp obsidian-crystal glass barrier — NO hazy additive glow, sharp Fresnel rim & Voronoi cracks only
-const DOME_FRAGMENT = /* glsl */ `
-  uniform vec3 uEdgeColor;
-  uniform vec3 uCrackColor;
-  uniform float uTime;
-  uniform float uCrackIntensity;
-  varying vec3 vNormalWorld;
-  varying vec3 vViewDir;
-  varying vec3 vLocalPos;
-
-  float hash2(vec2 p) {
-    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-  }
-
-  float voronoiEdge(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    float md = 8.0;
-    float md2 = 8.0;
-    for (int y = -1; y <= 1; y++) {
-      for (int x = -1; x <= 1; x++) {
-        vec2 g = vec2(float(x), float(y));
-        vec2 o = vec2(hash2(i + g), hash2(i + g + 17.3));
-        vec2 r = g + o - f;
-        float d = dot(r, r);
-        if (d < md) { md2 = md; md = d; }
-        else if (d < md2) { md2 = d; }
-      }
-    }
-    return sqrt(md2) - sqrt(md);
-  }
-
-  void main() {
-    float ndotv = abs(dot(normalize(vNormalWorld), normalize(vViewDir)));
-    // Razor-thin glass rim only at silhouette grazing angle (never a foggy ball!)
-    float sharpRim = smoothstep(0.55, 0.94, pow(1.0 - ndotv, 3.2));
-
-    // Clean hexagonal/geodesic barrier latitude & longitude seams
-    float angle = atan(vLocalPos.z, vLocalPos.x);
-    float latLine = smoothstep(0.985, 0.999, abs(sin(vLocalPos.y * 0.48)));
-    float lonLine = smoothstep(0.988, 0.999, abs(sin(angle * 12.0)));
-    float seam = max(latLine, lonLine) * 0.42;
-
-    // Razor-sharp Voronoi glass fracture cracks when clashing or collapsing
-    vec2 uv = vec2(angle * 4.2, vLocalPos.y * 0.34);
-    float edgeDist = voronoiEdge(uv);
-    float sharpCrack = 1.0 - smoothstep(0.0, 0.038, edgeDist);
-    float clashSide = smoothstep(-0.2, 0.45, normalize(vLocalPos).x);
-    float cracks = sharpCrack * mix(0.35, 1.0, clashSide) * uCrackIntensity;
-
-    // Base dark smoked obsidian glass (subtle tint so buildings behind stay crisp)
-    vec3 glassTint = vec3(0.02, 0.05, 0.14);
-    vec3 col = mix(glassTint, uEdgeColor, clamp(sharpRim * 0.9 + seam, 0.0, 1.0));
-    col = mix(col, mix(uCrackColor, vec3(1.0, 0.95, 0.98), 0.45), clamp(cracks * 1.4, 0.0, 1.0));
-
-    float groundFade = smoothstep(-0.8, 1.8, vLocalPos.y);
-    float alpha = clamp((0.11 + sharpRim * 0.62 + seam * 0.35 + cracks * 0.92) * groundFade, 0.0, 0.92);
-    if (alpha < 0.02) discard;
-    gl_FragColor = vec4(col, alpha);
-  }
-`;
-
-// Crisp high-contrast accretion horizon disk for Unlimited Void (radial light streaks, zero bloom fog)
-const HORIZON_DISK_VERTEX = /* glsl */ `
-  varying vec2 vUv;
-  void main() {
-    vUv = uv;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-  }
-`;
-
-const HORIZON_DISK_FRAGMENT = /* glsl */ `
-  uniform float uTime;
-  varying vec2 vUv;
-
-  void main() {
-    vec2 p = (vUv - 0.5) * 2.0;
-    float r = length(p);
-    if (r < 0.44 || r > 1.0) discard;
-
-    float ang = atan(p.y, p.x);
-    // Crisp rotating spiral streaks (anime white/cyan/indigo cosmic lensing)
-    float streak1 = smoothstep(0.35, 0.95, sin(ang * 14.0 - uTime * 3.2 + r * 9.0) * 0.5 + 0.5);
-    float streak2 = smoothstep(0.55, 0.98, sin(ang * 26.0 + uTime * 4.8 - r * 14.0) * 0.5 + 0.5);
-
-    // Razor-sharp inner photon ring at r = 0.46..0.53
-    float innerRing = exp(-pow((r - 0.475) * 26.0, 2.0));
-    // Crisp outer ring edge at r = 0.88..0.96
-    float outerBand = smoothstep(0.44, 0.54, r) * (1.0 - smoothstep(0.84, 1.0, r));
-
-    vec3 deepIndigo = vec3(0.08, 0.24, 0.72);
-    vec3 electricCyan = vec3(0.32, 0.92, 1.0);
-    vec3 pureWhite = vec3(0.96, 0.99, 1.0);
-
-    vec3 col = mix(deepIndigo, electricCyan, streak1 * 0.75 + streak2 * 0.4);
-    col = mix(col, pureWhite, clamp(innerRing * 1.1 + streak2 * 0.35, 0.0, 1.0));
-
-    float alpha = clamp(innerRing * 0.98 + outerBand * (0.32 + streak1 * 0.45 + streak2 * 0.25), 0.0, 0.96);
-    if (alpha < 0.04) discard;
-    gl_FragColor = vec4(col, alpha);
-  }
-`;
-
-function addCrispOutline(mesh, color = 0xff4568, opacity = 0.85) {
-  const edges = new THREE.EdgesGeometry(mesh.geometry, 24);
-  const line = new THREE.LineSegments(
-    edges,
-    new THREE.LineBasicMaterial({ color, transparent: opacity < 1, opacity }),
-  );
-  mesh.add(line);
-  return line;
-}
-
-function createVoidSetpiece() {
-  const group = new THREE.Group();
-  group.name = "domain-unlimited-void";
-
-  // 1. Monumental Cosmic Black-Hole Event Horizon ("无量空处·宇宙之眼")
-  const eyeGroup = new THREE.Group();
-  eyeGroup.position.set(0, 13.8, 0);
-
-  // Pure pitch-black singularity sphere
-  const blackCore = new THREE.Mesh(
-    new THREE.SphereGeometry(4.6, 36, 26),
-    new THREE.MeshBasicMaterial({ color: 0x000000 }),
-  );
-  eyeGroup.add(blackCore);
-
-  // Crisp flat lensing accretion disk (NormalBlending, razor-sharp streaks, zero fog!)
-  const diskMat = new THREE.ShaderMaterial({
-    vertexShader: HORIZON_DISK_VERTEX,
-    fragmentShader: HORIZON_DISK_FRAGMENT,
-    uniforms: { uTime: { value: 0 } },
-    transparent: true,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-  });
-  const accretionDisk = new THREE.Mesh(new THREE.PlaneGeometry(21.0, 21.0), diskMat);
-  accretionDisk.rotation.x = Math.PI * 0.42;
-  accretionDisk.rotation.y = 0.22;
-  eyeGroup.add(accretionDisk);
-
-  // Crisp perpendicular photon halo (vertical gravitational lensing arch)
-  const verticalHalo = new THREE.Mesh(new THREE.PlaneGeometry(15.5, 15.5), diskMat);
-  verticalHalo.rotation.y = 0.15;
-  eyeGroup.add(verticalHalo);
-
-  // 3 razor-thin solid orbital rings (non-additive, crisp anime graphic lines)
-  const haloRings = [];
-  const ringSpecs = [
-    [5.0, 0.09, 0xffffff, 0.96, 0.0, 0.0],
-    [6.4, 0.065, 0x58f0ff, 0.88, 0.42, 0.35],
-    [8.2, 0.055, 0x4f7cff, 0.78, -0.52, 0.85],
-  ];
-  for (const [radius, tube, hex, opacity, rx, ry] of ringSpecs) {
-    const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(radius, tube, 8, 72),
-      new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity }),
-    );
-    ring.rotation.set(rx, ry, 0);
-    eyeGroup.add(ring);
-    haloRings.push(ring);
-  }
-  group.add(eyeGroup);
-
-  // 2. Sculpted "Infinite Information" Light-Ribbons sweeping in orbits (replaces foggy point cloud!)
-  const ribbonGroup = new THREE.Group();
-  const ribbons = [];
-  for (let i = 0; i < 14; i += 1) {
-    const r = 9.5 + (i % 5) * 2.8;
-    const arcLen = 0.75 + (i % 4) * 0.38;
-    const ribbonGeo = new THREE.TorusGeometry(r, 0.055 + (i % 3) * 0.022, 5, 28, arcLen);
-    const col = i % 3 === 0 ? 0xffffff : i % 3 === 1 ? 0x5aefff : 0x6f7dff;
-    const ribbon = new THREE.Mesh(
-      ribbonGeo,
-      new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.86 }),
-    );
-    ribbon.position.y = 4.5 + (i % 6) * 2.2;
-    ribbon.rotation.set(
-      (Math.random() - 0.5) * 0.65 + Math.PI * 0.5,
-      Math.random() * Math.PI * 2,
-      (Math.random() - 0.5) * 0.45,
-    );
-    ribbon.userData = { speed: (i % 2 === 0 ? 1 : -1) * (0.45 + (i % 4) * 0.18) };
-    ribbonGroup.add(ribbon);
-    ribbons.push(ribbon);
-  }
-  group.add(ribbonGroup);
-
-  // 3. Architectural Obsidian-Glass Barrier Dome (NormalBlending — crisp glass shell, zero smoke!)
-  const domeMat = new THREE.ShaderMaterial({
-    vertexShader: DOME_VERTEX,
-    fragmentShader: DOME_FRAGMENT,
+function makeVoid() {
+  // Draw the FAR surface of the actual barrier. Inside the eye can see to
+  // infinity, but ordinary depth testing leaves every intervening fighter intact.
+  const mat = new THREE.ShaderMaterial({
+    side: THREE.BackSide, transparent:true, depthWrite:false, toneMapped:false,
     uniforms: {
-      uEdgeColor: { value: new THREE.Color(0x52e8ff) },
-      uCrackColor: { value: new THREE.Color(0xff2a55) },
-      uTime: { value: 0 },
-      uCrackIntensity: { value: 0.0 },
+      age:{value:0}, opened:{value:0}, pressure:{value:0},
+      facing:{value:new THREE.Vector3(0,.32,-.95).normalize()},
     },
-    transparent: true,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-  });
-  const domeGeo = new THREE.SphereGeometry(22.5, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.52);
-  const dome = new THREE.Mesh(domeGeo, domeMat);
-  dome.position.y = -0.5;
-  group.add(dome);
-
-  // Crisp geodesic structural ribs on the dome exterior so it unmistakably reads as a crystal barrier!
-  const domeWire = new THREE.LineSegments(
-    new THREE.EdgesGeometry(new THREE.IcosahedronGeometry(22.55, 2), 1),
-    new THREE.LineBasicMaterial({ color: 0x38c8ff, transparent: true, opacity: 0.24 }),
-  );
-  // Clip lower half visually by lifting slightly and keeping subtle
-  domeWire.scale.set(1, 0.92, 1);
-  domeWire.position.y = 0.0;
-  // Filter wire vertices below y = 0 so it forms a clean hemisphere
-  const posAttr = domeWire.geometry.attributes.position;
-  for (let i = 0; i < posAttr.count; i += 2) {
-    if (posAttr.getY(i) < -0.5 || posAttr.getY(i + 1) < -0.5) {
-      posAttr.setXYZ(i, 0, -100, 0);
-      posAttr.setXYZ(i + 1, 0, -100, 0);
-    }
-  }
-  posAttr.needsUpdate = true;
-  group.add(domeWire);
-
-  // 4. Crisp Ground Territory Mandala (Dark Void Disc + Sharp White/Cyan Concentric Rings & Spokes)
-  const floorGroup = new THREE.Group();
-  floorGroup.position.y = 0.14;
-  const floorDisc = new THREE.Mesh(
-    new THREE.CircleGeometry(22.2, 64),
-    new THREE.MeshBasicMaterial({
-      color: 0x03081a,
-      transparent: true,
-      opacity: 0.55,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    }),
-  );
-  floorDisc.rotation.x = -Math.PI * 0.5;
-  floorGroup.add(floorDisc);
-
-  const floorRings = [];
-  for (const [rIn, rOut, hex, op] of [
-    [3.8, 4.02, 0xffffff, 0.85],
-    [9.8, 10.06, 0x52e8ff, 0.72],
-    [16.2, 16.45, 0x4585ff, 0.65],
-    [21.9, 22.35, 0x70f5ff, 0.92],
-  ]) {
-    const fr = new THREE.Mesh(
-      new THREE.RingGeometry(rIn, rOut, 64),
-      new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: op, side: THREE.DoubleSide, depthWrite: false }),
-    );
-    fr.rotation.x = -Math.PI * 0.5;
-    fr.position.y = 0.02;
-    floorGroup.add(fr);
-    floorRings.push(fr);
-  }
-  // 8 crisp radial compass rays on the floor
-  for (let i = 0; i < 8; i += 1) {
-    const ray = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.12, 18.0),
-      new THREE.MeshBasicMaterial({ color: 0x52e8ff, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false }),
-    );
-    ray.rotation.x = -Math.PI * 0.5;
-    ray.rotation.z = (i * Math.PI) / 4;
-    ray.position.y = 0.03;
-    floorGroup.add(ray);
-  }
-  group.add(floorGroup);
-
-  group.userData = {
-    kind: "unlimited_void",
-    eyeGroup,
-    diskMat,
-    haloRings,
-    ribbons,
-    domeMat,
-    floorRings,
-    spawnAge: 0,
-  };
-  return group;
-}
-
-function createShrineSetpiece() {
-  const group = new THREE.Group();
-  group.name = "domain-malevolent-shrine";
-
-  // High-contrast anime cel materials so the Shrine POPS against Shibuya's dark skyline!
-  const lacquerDark = new THREE.MeshBasicMaterial({ color: 0x260812 });
-  const lacquerRed = new THREE.MeshBasicMaterial({ color: 0x8f1128 });
-  const roofSlate = new THREE.MeshBasicMaterial({ color: 0x3b0c1c });
-  const boneIvory = new THREE.MeshBasicMaterial({ color: 0xebe0d2 });
-  const boneShadow = new THREE.MeshBasicMaterial({ color: 0x9e8c7e });
-  const goldTrim = new THREE.MeshBasicMaterial({ color: 0xffc864 });
-  const scarletGlow = new THREE.MeshBasicMaterial({ color: 0xff2448 });
-
-  const shrineBody = new THREE.Group();
-
-  // 1. Stepped Obsidian-Red Stone Platform with Crisp Crimson Edge Lines
-  const base1 = new THREE.Mesh(new THREE.BoxGeometry(14.6, 1.4, 12.2), lacquerDark);
-  base1.position.y = 0.7;
-  addCrispOutline(base1, 0xff2a4d, 0.72);
-  shrineBody.add(base1);
-
-  const base2 = new THREE.Mesh(new THREE.BoxGeometry(11.4, 1.3, 9.4), lacquerRed);
-  base2.position.y = 2.0;
-  addCrispOutline(base2, 0xff8098, 0.65);
-  shrineBody.add(base2);
-
-  // 2. Four Vermilion-Lacquer Torii Pillars with Gold Collars & Crisp Outlines
-  for (const px of [-4.4, 4.4]) {
-    for (const pz of [-3.4, 3.4]) {
-      const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.62, 9.4, 8), lacquerRed);
-      pillar.position.set(px, 7.2, pz);
-      addCrispOutline(pillar, 0x180308, 0.9);
-      shrineBody.add(pillar);
-
-      for (const cy of [3.4, 11.4]) {
-        const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.68, 0.42, 8), goldTrim);
-        collar.position.set(px, cy, pz);
-        shrineBody.add(collar);
-      }
-    }
-  }
-
-  // 3. Dark Inner Sanctum + Compact Faceted Cursed Core Crystal (replaces smoky glowing cylinder!)
-  const sanctumBack = new THREE.Mesh(new THREE.BoxGeometry(6.8, 7.8, 4.4), lacquerDark);
-  sanctumBack.position.set(0, 6.6, -1.2);
-  addCrispOutline(sanctumBack, 0xd41838, 0.6);
-  shrineBody.add(sanctumBack);
-
-  const mawCore = new THREE.Mesh(new THREE.OctahedronGeometry(1.65, 0), scarletGlow);
-  mawCore.scale.set(0.85, 1.9, 0.85);
-  mawCore.position.set(0, 6.5, 1.4);
-  addCrispOutline(mawCore, 0xffffff, 0.9);
-  shrineBody.add(mawCore);
-
-  // 4. Sculpted Ivory-Bone Demon Skull Crown + Jaw Fangs (unmistakable Malevolent Shrine!)
-  const skullGroup = new THREE.Group();
-  skullGroup.position.set(0, 10.6, 3.5);
-  const cranium = new THREE.Mesh(new THREE.DodecahedronGeometry(1.85, 0), boneIvory);
-  cranium.scale.set(1.15, 0.92, 0.95);
-  addCrispOutline(cranium, 0x260812, 0.85);
-  skullGroup.add(cranium);
-  // Glowing crimson demon eyes inside the skull
-  for (const ex of [-0.62, 0.62]) {
-    const socket = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.36, 0.4), lacquerDark);
-    socket.position.set(ex, 0.15, 1.42);
-    skullGroup.add(socket);
-    const pupil = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.16, 0.46), scarletGlow);
-    pupil.position.set(ex, 0.15, 1.45);
-    skullGroup.add(pupil);
-  }
-  shrineBody.add(skullGroup);
-
-  // Upper & lower ivory fang rows framing the shrine maw
-  for (let i = -3; i <= 3; i += 1) {
-    const toothTop = new THREE.Mesh(new THREE.ConeGeometry(0.26, 1.45, 5), boneIvory);
-    toothTop.rotation.x = Math.PI;
-    toothTop.position.set(i * 0.92, 9.2, 3.6);
-    shrineBody.add(toothTop);
-
-    const toothBot = new THREE.Mesh(new THREE.ConeGeometry(0.24, 1.25, 5), boneShadow);
-    toothBot.position.set(i * 0.92, 3.35, 3.6);
-    shrineBody.add(toothBot);
-  }
-
-  // Twin curved ivory ribcage arches flanking the shrine left & right
-  for (const side of [-1, 1]) {
-    for (let r = 0; r < 3; r += 1) {
-      const rib = new THREE.Mesh(
-        new THREE.TorusGeometry(4.2 + r * 0.7, 0.24, 6, 16, Math.PI * 0.65),
-        boneIvory,
-      );
-      rib.position.set(side * (4.6 + r * 0.55), 5.2 + r * 0.6, -0.5 + r * 0.4);
-      rib.rotation.z = side > 0 ? -0.45 : Math.PI + 0.45;
-      rib.rotation.y = side * 0.32;
-      addCrispOutline(rib, 0x2a0812, 0.65);
-      shrineBody.add(rib);
-    }
-  }
-
-  // 5. Twin-Tiered Upturned Japanese Pagoda Roofs with Razor-Sharp Crimson & Gold Eave Outlines
-  const buildRoofTier = (y, w, h, d) => {
-    const tier = new THREE.Group();
-    tier.position.y = y;
-
-    const roofBody = new THREE.Mesh(new THREE.ConeGeometry(w * 0.72, h, 4), roofSlate);
-    roofBody.rotation.y = Math.PI * 0.25;
-    roofBody.scale.set(1.0, 1.0, d / w);
-    addCrispOutline(roofBody, 0xff3b5c, 0.92);
-    tier.add(roofBody);
-
-    const eaveEdge = new THREE.Mesh(new THREE.BoxGeometry(w * 1.04, 0.42, d * 1.04), lacquerRed);
-    eaveEdge.position.y = -h * 0.46;
-    addCrispOutline(eaveEdge, 0xffc864, 0.85);
-    tier.add(eaveEdge);
-
-    // Upturned corner horns on all 4 eaves
-    for (const sx of [-1, 1]) {
-      for (const sz of [-1, 1]) {
-        const tip = new THREE.Mesh(new THREE.ConeGeometry(0.42, 2.8, 5), lacquerRed);
-        tip.position.set(sx * w * 0.55, -h * 0.22, sz * d * 0.55);
-        tip.rotation.z = -sx * 0.72;
-        tip.rotation.x = sz * 0.58;
-        addCrispOutline(tip, 0xffc864, 0.85);
-        tier.add(tip);
-      }
-    }
-    return tier;
-  };
-  shrineBody.add(buildRoofTier(13.2, 16.0, 4.4, 13.0));
-  shrineBody.add(buildRoofTier(18.0, 11.2, 4.0, 9.2));
-
-  // Sweeping Giant Bone Demon Horns crowning the upper roof
-  for (const sx of [-1, 1]) {
-    const horn = new THREE.Mesh(new THREE.ConeGeometry(0.58, 7.2, 7), boneIvory);
-    horn.position.set(sx * 5.6, 17.6, 0.6);
-    horn.rotation.z = -sx * 0.62;
-    addCrispOutline(horn, 0x260812, 0.85);
-    shrineBody.add(horn);
-  }
-
-  group.add(shrineBody);
-
-  // 6. Monumental Ukiyo-e Crimson Eclipse Moon (Sharp Solid Disk + Crisp White-Scarlet Rim + Dark Cloud Bars)
-  const moonGroup = new THREE.Group();
-  moonGroup.position.set(0, 18.0, -7.2);
-  const bloodMoon = new THREE.Mesh(
-    new THREE.CircleGeometry(8.2, 56),
-    new THREE.MeshBasicMaterial({ color: 0xb80b2c, side: THREE.DoubleSide }),
-  );
-  moonGroup.add(bloodMoon);
-
-  const moonRim = new THREE.Mesh(
-    new THREE.RingGeometry(8.05, 8.55, 56),
-    new THREE.MeshBasicMaterial({ color: 0xff5a72, side: THREE.DoubleSide }),
-  );
-  moonRim.position.z = 0.05;
-  moonGroup.add(moonRim);
-
-  // Crisp black silhouette cloud bars cutting across the blood moon (classic anime framing!)
-  for (const [cx, cy, cw, ch] of [[-4.2, -2.4, 9.2, 0.85], [4.5, 2.8, 8.4, 0.72]]) {
-    const bar = new THREE.Mesh(
-      new THREE.PlaneGeometry(cw, ch),
-      new THREE.MeshBasicMaterial({ color: 0x090206, side: THREE.DoubleSide }),
-    );
-    bar.position.set(cx, cy, 0.12);
-    moonGroup.add(bar);
-  }
-  group.add(moonGroup);
-
-  // 7. Crisp 3D Cleave & Dismantle Slash Storm (Sharp Black-Core + White/Crimson Edge Blades — zero fog!)
-  const slashGroup = new THREE.Group();
-  const slashes = [];
-  const slashCoreGeo = new THREE.BoxGeometry(5.6, 0.07, 0.07);
-  const slashEdgeGeo = new THREE.BoxGeometry(6.4, 0.14, 0.04);
-  for (let i = 0; i < 42; i += 1) {
-    const blade = new THREE.Group();
-    const core = new THREE.Mesh(
-      slashCoreGeo,
-      new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? 0xffffff : 0x0a0104 }),
-    );
-    const edge = new THREE.Mesh(
-      slashEdgeGeo,
-      new THREE.MeshBasicMaterial({ color: 0xff1e45, transparent: true, opacity: 0.88 }),
-    );
-    blade.add(edge);
-    blade.add(core);
-    const angle = Math.random() * Math.PI * 2;
-    const radius = 6.5 + Math.random() * 17.5;
-    blade.position.set(Math.cos(angle) * radius, 1.4 + Math.random() * 13.0, Math.sin(angle) * radius);
-    blade.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, (Math.random() - 0.5) * 1.4);
-    blade.userData = { phase: Math.random() * Math.PI * 2, speed: 7 + Math.random() * 10, edge };
-    slashGroup.add(blade);
-    slashes.push(blade);
-  }
-  group.add(slashGroup);
-
-  // 8. Open-Barrier Crimson Ground Mandala (Crisp Dark-Blood Disc + Sharp Concentric Rings & Slash Ticks)
-  const floorGroup = new THREE.Group();
-  floorGroup.position.y = 0.14;
-  const floorDisc = new THREE.Mesh(
-    new THREE.CircleGeometry(22.5, 64),
-    new THREE.MeshBasicMaterial({
-      color: 0x1a0308,
-      transparent: true,
-      opacity: 0.52,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    }),
-  );
-  floorDisc.rotation.x = -Math.PI * 0.5;
-  floorGroup.add(floorDisc);
-
-  for (const [rIn, rOut, hex, op] of [
-    [7.2, 7.55, 0xff284d, 0.88],
-    [14.2, 14.55, 0xd41436, 0.78],
-    [22.0, 22.65, 0xff3b5c, 0.94],
-  ]) {
-    const fr = new THREE.Mesh(
-      new THREE.RingGeometry(rIn, rOut, 64),
-      new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: op, side: THREE.DoubleSide, depthWrite: false }),
-    );
-    fr.rotation.x = -Math.PI * 0.5;
-    fr.position.y = 0.02;
-    floorGroup.add(fr);
-  }
-  // 12 radial slash-tracks radiating from the shrine
-  for (let i = 0; i < 12; i += 1) {
-    const tick = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.14, 15.0),
-      new THREE.MeshBasicMaterial({ color: 0xff284d, transparent: true, opacity: 0.42, side: THREE.DoubleSide, depthWrite: false }),
-    );
-    tick.rotation.x = -Math.PI * 0.5;
-    tick.rotation.z = (i * Math.PI) / 6;
-    tick.position.y = 0.03;
-    floorGroup.add(tick);
-  }
-  group.add(floorGroup);
-
-  group.userData = {
-    kind: "malevolent_shrine",
-    shrineBody,
-    mawCore,
-    moonGroup,
-    slashes,
-    spawnAge: 0,
-  };
-  return group;
-}
-
-// Build a crisp polygonal jagged spatial fracture seam (NO noise smoke wall!)
-function createClashSeamGroup() {
-  const group = new THREE.Group();
-  group.visible = false;
-
-  // 3 stacked crisp geometric zig-zag ribbons (white core + cyan Void edge + crimson Shrine edge)
-  const buildSeamRibbon = (width, color, zOffset) => {
-    const segs = 18;
-    const positions = new Float32Array((segs + 1) * 2 * 3);
-    const indices = [];
-    for (let i = 0; i < segs; i += 1) {
-      const a = i * 2;
-      const b = a + 1;
-      const c = a + 2;
-      const d = a + 3;
-      indices.push(a, b, c, b, d, c);
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-    geo.setIndex(indices);
-    const mesh = new THREE.Mesh(
-      geo,
-      new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }),
-    );
-    mesh.position.z = zOffset;
-    mesh.userData = { segs, width };
-    return mesh;
-  };
-
-  const seamCyan = buildSeamRibbon(1.35, 0x4ef0ff, -0.14);
-  const seamCrimson = buildSeamRibbon(1.35, 0xff2448, 0.14);
-  const seamCore = buildSeamRibbon(0.42, 0xffffff, 0.0);
-  group.add(seamCyan, seamCrimson, seamCore);
-
-  // 10 sharp 3D branching lightning arcs snapping horizontally across the clash line
-  const bolts = [];
-  for (let i = 0; i < 10; i += 1) {
-    const pts = new Float32Array(10 * 3);
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.BufferAttribute(pts, 3));
-    const mat = new THREE.LineBasicMaterial({
-      color: i % 3 === 0 ? 0xffffff : i % 2 === 0 ? 0x58f2ff : 0xff3055,
-    });
-    const line = new THREE.Line(geo, mat);
-    group.add(line);
-    bolts.push({ line, geo, yBase: 1.5 + i * 2.2 });
-  }
-
-  // Ground clash line spark strip
-  const groundSeam = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.65, 28.0),
-    new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide }),
-  );
-  groundSeam.rotation.x = -Math.PI * 0.5;
-  groundSeam.rotation.z = Math.PI * 0.5;
-  groundSeam.position.y = 0.22;
-  group.add(groundSeam);
-
-  group.userData = { seamCyan, seamCrimson, seamCore, bolts, groundSeam };
-  return group;
-}
-
-export class DomainClashVfx {
-  constructor(scene) {
-    this.scene = scene;
-    this.root = new THREE.Group();
-    this.root.name = "domain-clash-vfx-root";
-    this.scene.add(this.root);
-
-    this.domains = new Map();
-    this.shards = [];
-    this.elapsed = 0;
-    this.wasClashing = false;
-    this.clashBannerTimer = 0;
-    this._lastBoltJitter = 0;
-
-    // Razor-sharp Geometric Spatial Fracture Clash Seam (replaces smoky plasma plane!)
-    this.clashWallGroup = createClashSeamGroup();
-    this.root.add(this.clashWallGroup);
-
-    this._buildSplitBannerDom();
-  }
-
-  _buildSplitBannerDom() {
-    if (typeof document === "undefined") return;
-    let el = document.getElementById("domain-clash-banner");
-    if (!el) {
-      el = document.createElement("div");
-      el.id = "domain-clash-banner";
-      el.className = "domain-clash-banner";
-      el.innerHTML = `
-        <div class="dc-half dc-void">
-          <div class="dc-tag">DOMAIN EXPANSION</div>
-          <div class="dc-title">无量空处</div>
-          <div class="dc-sub">UNLIMITED VOID</div>
-        </div>
-        <div class="dc-crack"></div>
-        <div class="dc-half dc-shrine">
-          <div class="dc-tag">DOMAIN EXPANSION</div>
-          <div class="dc-title">伏魔御厨子</div>
-          <div class="dc-sub">MALEVOLENT SHRINE</div>
-        </div>
-      `;
-      document.body.appendChild(el);
-    }
-    this.bannerEl = el;
-  }
-
-  _spawnShatterBurst(center, isVoid) {
-    // Canon JJK Glass-Dome Barrier Shatter (R78): 96 angular crystalline panes + 0.14s crack freeze + pavement bounce!
-    const edgeColor = isVoid ? 0x62f2ff : 0xff284d;
-    const darkGlass = isVoid ? 0x07142b : 0x24060e;
-    const paneGeo = new THREE.CircleGeometry(1.0, 3);
-    const domeR = isVoid ? 21.0 : 14.5;
-    for (let i = 0; i < 96; i += 1) {
-      const phi = Math.random() * Math.PI * 0.48;
-      const theta = Math.random() * Math.PI * 2.0;
-      const nx = Math.cos(theta) * Math.cos(phi);
-      const ny = Math.sin(phi);
-      const nz = Math.sin(theta) * Math.cos(phi);
-      const isEdge = i % 3 !== 0;
-      const mat = new THREE.MeshBasicMaterial({
-        color: isEdge ? edgeColor : darkGlass,
-        transparent: true,
-        opacity: isEdge ? 0.94 : 0.9,
-        side: THREE.DoubleSide,
-      });
-      const mesh = new THREE.Mesh(paneGeo, mat);
-      mesh.position.set(
-        center.x + nx * domeR,
-        Math.max(1.2, ny * domeR + 1.2),
-        center.z + nz * domeR,
-      );
-      mesh.lookAt(center.x, 4.0, center.z);
-      const sx = 1.4 + Math.random() * 2.8;
-      const sy = 1.1 + Math.random() * 2.4;
-      mesh.scale.set(sx, sy, 1.0);
-      this.root.add(mesh);
-      const burstSpeed = 14.0 + Math.random() * 22.0;
-      this.shards.push({
-        mesh,
-        vel: new THREE.Vector3(nx * burstSpeed, ny * burstSpeed * 0.65 + 4.0 + Math.random() * 6.0, nz * burstSpeed),
-        spin: new THREE.Vector3((Math.random() - 0.5) * 10, (Math.random() - 0.5) * 10, (Math.random() - 0.5) * 10),
-        delay: 0.14,
-        life: 2.35,
-        bounced: false,
-      });
-    }
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: edgeColor,
-      transparent: true,
-      opacity: 0.85,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    const ringMesh = new THREE.Mesh(new THREE.RingGeometry(domeR * 0.9, domeR * 1.02, 56), ringMat);
-    ringMesh.rotation.x = -Math.PI * 0.5;
-    ringMesh.position.set(center.x, 0.35, center.z);
-    this.root.add(ringMesh);
-    this.shards.push({
-      mesh: ringMesh,
-      vel: new THREE.Vector3(0, 0, 0),
-      spin: new THREE.Vector3(0, 0, 0),
-      delay: 0.0,
-      life: 0.65,
-      isRing: true,
-    });
-  }
-
-  _updateClashRibbons() {
-    const { seamCyan, seamCrimson, seamCore, bolts } = this.clashWallGroup.userData;
-    const segs = seamCore.userData.segs;
-    const offsetsX = new Float32Array(segs + 1);
-    const offsetsZ = new Float32Array(segs + 1);
-    for (let i = 0; i <= segs; i += 1) {
-      const t = i / segs;
-      const env = Math.sin(t * Math.PI);
-      offsetsX[i] = (Math.random() - 0.5) * 2.4 * env;
-      offsetsZ[i] = (Math.random() - 0.5) * 1.1 * env;
-    }
-    const fillRibbon = (mesh, shiftX) => {
-      const pos = mesh.geometry.attributes.position.array;
-      const halfW = mesh.userData.width * 0.5;
-      for (let i = 0; i <= segs; i += 1) {
-        const y = 0.2 + (i / segs) * 24.5;
-        const cx = offsetsX[i] + shiftX;
-        const cz = offsetsZ[i];
-        const idx = i * 6;
-        pos[idx] = cx - halfW;
-        pos[idx + 1] = y;
-        pos[idx + 2] = cz;
-        pos[idx + 3] = cx + halfW;
-        pos[idx + 4] = y;
-        pos[idx + 5] = cz;
-      }
-      mesh.geometry.attributes.position.needsUpdate = true;
-    };
-    fillRibbon(seamCyan, -0.55);
-    fillRibbon(seamCrimson, 0.55);
-    fillRibbon(seamCore, 0.0);
-
-    for (let b = 0; b < bolts.length; b += 1) {
-      const bolt = bolts[b];
-      const pos = bolt.geo.attributes.position.array;
-      const span = 5.5 + (b % 3) * 2.6;
-      for (let i = 0; i < 10; i += 1) {
-        const t = i / 9 - 0.5;
-        pos[i * 3] = t * span * 2.0;
-        pos[i * 3 + 1] = bolt.yBase + (Math.random() - 0.5) * 2.2;
-        pos[i * 3 + 2] = (Math.random() - 0.5) * 1.6;
-      }
-      bolt.geo.attributes.position.needsUpdate = true;
-    }
-  }
-
-  sync(items, { authoritative = false, clashPoint = null } = {}) {
-    const list = Array.isArray(items) ? items : [];
-    const wanted = new Set(list.map((item) => `${item.owner}:${item.id}`));
-
-    for (const [key, obj] of this.domains) {
-      if (!wanted.has(key)) {
-        if (!authoritative) this._spawnShatterBurst(obj.position, obj.userData.kind === "unlimited_void");
-        this.root.remove(obj);
-        this.domains.delete(key);
-      }
-    }
-
-    let fresh = false;
-    for (const item of list) {
-      const key = `${item.owner}:${item.id}`;
-      if (!this.domains.has(key)) {
-        const obj = item.id === "unlimited_void" ? createVoidSetpiece() : createShrineSetpiece();
-        obj.position.set(item.center[0], 0, item.center[2]);
-        this.root.add(obj);
-        this.domains.set(key, obj);
-        fresh = true;
-      }
-      const dom = this.domains.get(key);
-      dom.userData.rawCenter = item.center;
-      dom.userData.clashPercent = Number(item.clash_percent ?? 50);
-      if (authoritative) dom.position.set(...item.center);
-      if (dom.userData.domeMat && Number.isFinite(item.radius) && item.radius > 0) {
-        dom.userData.radiusScale = item.radius / 22.5;
-        if (dom.userData.form !== item.form) {
-          const inverted = item.form === "inverted";
-          dom.userData.domeMat.uniforms.uEdgeColor.value.setHex(inverted ? 0xa39aff : 0x52e8ff);
-          dom.userData.domeMat.uniforms.uCrackColor.value.setHex(inverted ? 0xff80d2 : 0xff2a55);
-          dom.userData.form = item.form;
+    vertexShader:`
+      varying vec3 vLocal;
+      void main(){
+        vLocal=position;
+        gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+      }`,
+    fragmentShader:`
+      varying vec3 vLocal; uniform vec3 facing; uniform float age,opened,pressure;
+      float ink(float d,float width){ return 1.-smoothstep(width,width+max(fwidth(d),.001),abs(d)); }
+      void main(){
+        vec3 dir=normalize(vLocal), f=normalize(facing);
+        vec3 right=normalize(cross(f,vec3(0.,1.,0.))), up=cross(right,f);
+        float front=dot(dir,f);
+        vec2 p=vec2(dot(dir,right), dot(dir,up));
+        float r=length(p), a=atan(p.y,p.x);
+        vec3 col=mix(vec3(.008,.010,.024),vec3(.033,.038,.087),clamp(dir.y+.12,0.,1.));
+        // Three remote contour shelves slide at different rates as the observer
+        // moves relative to the sphere. No independent random stars or strobe.
+        for(int i=0;i<3;i++){
+          float n=float(i);
+          float y=-.22+n*.09+.065*sin(dir.x*(2.+n)+dir.z*2.+age*(.026+n*.007));
+          float shelf=1.-smoothstep(y-.025,y+.004,dir.y);
+          col=mix(col,vec3(.026+n*.013,.045+n*.012,.091+n*.024),shelf*.6);
+          col+=vec3(.035,.066,.11)*ink(dir.y-y,.0011)*(.8-n*.16);
         }
-      }
-    }
-
-    const voidDom = [...this.domains.values()].find((d) => d.userData.kind === "unlimited_void");
-    const shrineDom = [...this.domains.values()].find((d) => d.userData.kind === "malevolent_shrine");
-    const explicitClash = list.some(({ clashing }) => typeof clashing === "boolean");
-    const isClashing = Boolean(voidDom && shrineDom)
-      && (!explicitClash || list.some(({ clashing }) => clashing === true));
-
-    if (isClashing) {
-      const vc = voidDom.userData.rawCenter || [-8, 0, 0];
-      const sc = shrineDom.userData.rawCenter || [8, 0, 0];
-      const midX = (vc[0] + sc[0]) * 0.5;
-      const midZ = (vc[2] + sc[2]) * 0.5;
-      let dx = sc[0] - vc[0];
-      let dz = sc[2] - vc[2];
-      const dist = Math.hypot(dx, dz);
-      if (dist < 1.0) {
-        dx = 1;
-        dz = 0;
-      } else {
-        dx /= dist;
-        dz /= dist;
-      }
-
-      if (!authoritative) {
-        const sep = Math.max(16.0, dist * 0.5 + 9.0);
-        voidDom.position.set(midX - dx * sep, 0, midZ - dz * sep);
-        shrineDom.position.set(midX + dx * sep, 0, midZ + dz * sep);
-      }
-      shrineDom.rotation.y = Math.atan2(-dx, -dz);
-
-      const voidPct = Math.max(5, Math.min(95, voidDom.userData.clashPercent ?? 50));
-      const balance = voidPct / 100.0;
-      const slide = (balance - 0.5) * 18.0;
-      if (Array.isArray(clashPoint) && clashPoint.length === 3 && clashPoint.every(Number.isFinite)) {
-        this.clashWallGroup.position.set(...clashPoint);
-      } else {
-        this.clashWallGroup.position.set(midX + dx * slide, 0, midZ + dz * slide);
-      }
-      this.clashWallGroup.rotation.y = Math.atan2(dx, dz) + Math.PI * 0.5;
-      this.clashWallGroup.visible = true;
-
-      if (voidDom.userData.domeMat) {
-        const pressure = Math.max(0.38, 1.0 - balance * 0.85);
-        voidDom.userData.domeMat.uniforms.uCrackIntensity.value = pressure;
-      }
-
-      if (!this.wasClashing) {
-        this.clashBannerTimer = 0.85;
-        if (this.bannerEl) this.bannerEl.classList.add("active");
-      }
-    } else {
-      this.clashWallGroup.visible = false;
-      if (voidDom && voidDom.userData.domeMat) {
-        voidDom.userData.domeMat.uniforms.uCrackIntensity.value = 0.0;
-      }
-      if (this.bannerEl) this.bannerEl.classList.remove("active");
-    }
-
-    this.wasClashing = isClashing;
-    return fresh;
-  }
-
-  update(dt) {
-    this.elapsed += dt;
-    if (this.clashBannerTimer > 0) {
-      this.clashBannerTimer = Math.max(0, this.clashBannerTimer - dt);
-      if (this.clashBannerTimer === 0 && this.bannerEl) {
-        this.bannerEl.classList.remove("active");
-      }
-    }
-
-    for (const dom of this.domains.values()) {
-      dom.userData.spawnAge = (dom.userData.spawnAge || 0) + dt;
-      if (dom.userData.kind === "unlimited_void") {
-        // Crisp anime pop-in expansion over 0.55s
-        const popT = Math.min(1.0, dom.userData.spawnAge / 0.55);
-        const eased = 1.0 - Math.pow(1.0 - popT, 3);
-        dom.scale.setScalar((0.12 + 0.88 * eased) * (dom.userData.radiusScale ?? 1));
-
-        dom.userData.domeMat.uniforms.uTime.value = this.elapsed;
-        dom.userData.diskMat.uniforms.uTime.value = this.elapsed;
-        dom.userData.haloRings.forEach((ring, idx) => {
-          ring.rotation.z += dt * (idx % 2 ? -0.65 : 0.82);
-          ring.rotation.x += dt * 0.16 * (idx - 1.0);
-        });
-        for (const rib of dom.userData.ribbons) {
-          rib.rotation.z += dt * rib.userData.speed;
-        }
-      } else if (dom.userData.kind === "malevolent_shrine") {
-        // Dramatic Shrine rising out of the Shibuya asphalt over 0.65s!
-        const riseT = Math.min(1.0, dom.userData.spawnAge / 0.65);
-        const eased = 1.0 - Math.pow(1.0 - riseT, 3);
-        dom.userData.shrineBody.position.y = (1.0 - eased) * -18.5;
-
-        const pulse = 0.9 + Math.sin(this.elapsed * 8.0) * 0.14;
-        dom.userData.mawCore.scale.set(0.85 * pulse, 1.9, 0.85 * pulse);
-        dom.userData.mawCore.rotation.y += dt * 1.4;
-
-        for (const blade of dom.userData.slashes) {
-          const wave = Math.sin(this.elapsed * blade.userData.speed + blade.userData.phase);
-          blade.visible = wave > 0.35;
-          if (blade.visible) {
-            blade.scale.x = 0.7 + wave * 0.75;
-            blade.userData.edge.material.opacity = 0.45 + wave * 0.5;
+        if(front>0.){
+          // A dark, off-centre lens. Its thin crescent is torn into an inclined
+          // current; neither the bright edge nor the corona fills the screen.
+          float rim=.195+.0016*sin(5.*a+.10*age);
+          float halo=exp(-abs(r-rim)*15.);
+          col+=vec3(.07,.115,.25)*halo;
+          float lobe=.5+.5*sin(a+.72);
+          float gap=.008+.016*lobe*lobe;
+          float edge=ink(r-rim,.0018)+(.14+.49*lobe)*ink(r-rim-gap,.0009);
+          col+=vec3(.12,.12,.30)*exp(-abs(r-rim-gap)*65.)*lobe;
+          col+=edge*mix(vec3(.18,.33,.68),vec3(.64,.84,1.),.5+.5*sin(a-.7));
+          vec2 q=mat2(.976,.218,-.218,.976)*p;
+          float curved=.16*exp(-q.x*q.x*15.);
+          float bend=.022-.12*q.x+.085*q.x*q.x-curved;
+          float luminous=exp(-abs(q.y-bend)*51.);
+          col+=vec3(.047,.064,.134)*luminous;
+          float gate=smoothstep(.12,.21,r)*(1.-smoothstep(.66,1.,abs(q.x)));
+          for(int j=0;j<5;j++){
+            float k=float(j); float stripe=(k-2.)*.0071;
+            float m=q.y-bend-stripe*(.45+2.7*abs(q.x))+(.008*k-.011)*sin(q.x*5.+k*.43);
+            float tail=.2+.8*pow(max(0.,.5+.5*sin(4.*q.x-k*.78+.18)),2.);
+            float stroke=ink(m,.0011+.00036*k);
+            col+=gate*tail*stroke*mix(vec3(.17,.20,.46),vec3(.46,.59,.74),k*.23);
           }
+          // The far arc of the disk is bent up behind the occluding event horizon.
+          float folded=length(vec2(q.x*.96,(q.y+.004)*1.27));
+          float lip=ink(folded-.246,.0016)+.22*ink(folded-.260,.001);
+          col+=vec3(.36,.48,.69)*lip*smoothstep(.016,.12,q.y)*smoothstep(-.21,.12,-q.x);
+          float well=1.-smoothstep(rim-.012,rim-.004,r);
+          col=mix(col,vec3(.004,.006,.014),well);
+          // Sparse long striations shaped by the same lens, not a field of particles.
+          for(int j=0;j<4;j++){
+            float k=float(j);
+            float s=q.y+.29+.044*k-.29*q.x*q.x+.045*sin(q.x*4.+k*.7+.055*age);
+            float taper=.25+.75*pow(max(0.,.5+.5*cos(q.x*4.-k)),2.);
+            col+=taper*ink(s,.0012)*vec3(.070,.094,.19)*smoothstep(.22,.5,r)*(1.-smoothstep(.78,1.,r));
+          }
+          col+=pressure*vec3(.21,.045,.08)*ink(r-rim-.030,.0018)*smoothstep(-.12,.15,q.x);
+        }
+        float alpha=opened*.95*smoothstep(-.48,-.06,dir.y);
+        gl_FragColor=vec4(col,alpha);
+        #include <colorspace_fragment>
+      }`
+  });
+  const body = new THREE.Mesh(new THREE.SphereGeometry(1,64,40),mat);
+  body.name="void-far-horizon"; body.renderOrder=1;
+  const group=new THREE.Group(); group.name="domain-unlimited-void"; group.add(body);
+  group.userData.body=body;
+  return group;
+}
+
+// A single open sanctuary, built from architectural geometry. Batch by palette:
+// beams, stairs, eaves and lanterns need seven draws, not one draw per rafter.
+function makeShrine(){
+  const group=new THREE.Group(), body=new THREE.Group();
+  group.name="domain-malevolent-shrine"; body.name="open-shrine-building";
+  const palette=[0x292431,0x69332e,0x943f36,0x252a36,0xb38364,0xb9ad99,0xf5b78a];
+  const buckets=palette.map(()=>[]), tmp=new THREE.Object3D();
+  function shape(geo,c,x,y,z,rx=0,ry=0,rz=0){
+    tmp.position.set(x,y,z); tmp.rotation.set(rx,ry,rz); tmp.updateMatrix();
+    const g=geo.index?geo.toNonIndexed():geo;
+    g.applyMatrix4(tmp.matrix); g.deleteAttribute('uv'); buckets[c].push(g);
+    if(g!==geo)geo.dispose();
+  }
+  const box=(x,y,z,w,h,d,c)=>shape(new THREE.BoxGeometry(w,h,d),c,x,y,z);
+  box(0,.31,0,10.3,.62,7.6,0);
+  box(0,.84,0,9.5,.47,6.9,1);
+  for(let i=0;i<3;i++)box(0,.10+i*.16,4.6-i*.39,4.5,.2+i*.16,.65,0);
+  for(const x of [-3.68,3.68])for(const z of [-2.5,2.5]){
+    shape(new THREE.CylinderGeometry(.26,.33,4.9,8),2,x,3.49,z);
+    box(x,1.26,z,.79,.4,.79,4); box(x,5.72,z,.87,.46,.87,1);
+  }
+  for(const z of [-2.5,2.5]){
+    box(0,5.82,z,8.86,.37,.49,2); box(0,5.59,z,8.3,.09,.5,4);
+    for(let x=-3.3;x<3.31;x+=1.1)box(x,6.12,z,.32,.46,.58,1);
+  }
+  box(0,3.1,-1.3,4.5,4.05,.62,0); box(0,4.79,-.85,3.83,.33,.56,4);
+  for (const z of [-2.50,2.50]){
+    for (const side of [-1,1]){
+      box(side*3.65,2.14,z,1.18,.12,.18,4);
+      for(let i=0;i<4;i++)box(side*(3.1+i*.31),1.75,z,.055,.75,.08,2);
+    }
+  }
+  for(const x of [-2.05,2.05])box(x,3,-.85,.19,3.35,.55,1);
+  for(const side of [-1,1]){
+    // Decaying pale brackets frame the unlit sanctuary mouth.
+    shape(new THREE.ConeGeometry(.30,.92,5),5,side*1.47,4.27,-.36,0,0,Math.PI+side*.18);
+    box(side*3.1,4.67,2.87,.08,1.28,.08,4);
+    shape(new THREE.CylinderGeometry(.35,.30,.64,6),6,side*3.1,3.94,2.87);
+    box(side*3.1,4.30,2.87,.74,.13,.74,3);
+  }
+  // Carved ox reliquary. The hollow orbits and split nasal opening are cuts
+  // THROUGH a bevelled relief, so the brow casts a rim from oblique views too.
+  const skullY=6.65, skullZ=4.15;
+  function outline(ctor,points){
+    const path=new ctor();path.moveTo(...points[0]);
+    for(const p of points.slice(1))path.lineTo(...p);
+    path.closePath();return path;
+  }
+  const face=outline(THREE.Shape,[
+    [-.12,1.13],[-.72,1.24],[-1.15,.91],[-1.26,.46],[-1.09,.08],
+    [-.84,-.13],[-.64,-.27],[-.38,-.93],[-.32,-1.21],[-.10,-1.28],
+    [0,-1.22],[.12,-1.28],[.34,-1.20],[.41,-.91],[.63,-.28],
+    [.85,-.12],[1.09,.07],[1.26,.46],[1.16,.91],[.70,1.23],[.14,1.13]
+  ]);
+  for(const side of [-1,1]){
+    face.holes.push(outline(THREE.Path,[[.61,.43],[.94,.61],[1.04,.44],[.90,.20],[.66,.16]].map(([x,y])=>[side*x,y])));
+    face.holes.push(outline(THREE.Path,[[.07,-.55],[.25,-.39],[.25,-.71],[.11,-1.04]].map(([x,y])=>[side*x,y])));
+  }
+  shape(new THREE.ExtrudeGeometry(face,{depth:.58,bevelEnabled:true,bevelSegments:1,
+    bevelThickness:.07,bevelSize:.035,curveSegments:4}),5,0,skullY,skullZ);
+  function bone(points,radii,color){
+    // Low-poly, tapered 3D cross-sections; unlike flat antler decals these
+    // retain a horn- or rib-like silhouette after the camera orbits the shrine.
+    const rings=[],tri=[],spine=points.map(v=>new THREE.Vector3(...v)),sides=7;
+    for(let i=0;i<spine.length;i++){
+      const tangent=spine[Math.min(i+1,spine.length-1)].clone().sub(spine[Math.max(0,i-1)]).normalize();
+      const helper=Math.abs(tangent.z)>.92?new THREE.Vector3(0,1,0):new THREE.Vector3(0,0,1);
+      const u=tangent.clone().cross(helper).normalize(),v=tangent.clone().cross(u).normalize();
+      rings.push(Array.from({length:sides},(_,j)=>spine[i].clone()
+        .addScaledVector(u,radii[i]*Math.cos(j*Math.PI*2/sides))
+        .addScaledVector(v,radii[i]*Math.sin(j*Math.PI*2/sides))));
+    }
+    for(let i=1;i<rings.length;i++)for(let j=0;j<sides;j++){
+      const t=(j+1)%sides, a=rings[i-1][j],b=rings[i-1][t],c=rings[i][t],d=rings[i][j];
+      tri.push(...a.toArray(),...b.toArray(),...c.toArray(),...a.toArray(),...c.toArray(),...d.toArray());
+    }
+    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(tri,3));
+    g.computeVertexNormals();buckets[color].push(g);
+  }
+  for(const side of [-1,1]){
+    const horn=[[.90,.80,.25],[1.32,.80,.28],[1.78,.92,.29],[2.16,1.19,.27],[2.46,1.57,.19],[2.61,1.95,.01],[2.63,2.24,-.14]];
+    const path=horn.map(([x,y,z])=>[side*x,skullY+y,skullZ+z]);
+    bone(path.slice(0,6),[.29,.31,.26,.205,.15,.078],5);
+    bone(path.slice(-2),[.080,.01],4);
+    // Highlight the sloped frontal ridges above the dark orbits and the long
+    // projecting snout along the centre; they read without painted eye dots.
+    bone([[side*.17,skullY+.89,skullZ+.58],[side*.53,skullY+.74,skullZ+.70],
+          [side*.93,skullY+.69,skullZ+.65]],[.115,.14,.085],5);
+    bone([[side*.36,skullY+.19,skullZ+.57],[side*.24,skullY-.12,skullZ+.78],
+          [side*.14,skullY-.43,skullZ+.79],[side*.065,skullY-.67,skullZ+.65]],[.15,.13,.09,.045],5);
+    // Each flank has its own receding rack of bowed ribs on a vertebral rail;
+    // two splayed floor bones leave the gate/steps visibly open.
+    bone([[side*4.32,1.18,-2.3],[side*4.46,1.24,-.42],[side*4.70,1.12,2.0],[side*4.97,.99,3.41]],
+      [.20,.25,.23,.14],5);
+    for(let i=0;i<4;i++){
+      const z=3.03-i*1.45, h=2.1+(3-i)*.19;
+      bone([[side*4.65,1.15,z],[side*5.16,1.63,z+.14],[side*5.40,h+.11,z+.16],
+         [side*5.30,h+.81,z+.02],[side*4.96,h+1.21,z-.17],[side*4.72,h+1.23,z-.32]],
+         [.20,.21,.158,.12,.070,.015],5);
+    }
+    bone([[side*3.25,.63,4.25],[side*3.55,.57,4.07],[side*4.19,.52,3.85],[side*4.43,.55,3.61]],
+      [.19,.12,.11,.19],5);
+  }
+  function roof(y,w,d,rise){
+    // Four continuous sloped faces; a low curved field and turned-up corners,
+    // not a stack of flat pyramids. The warm underside traces the eaves.
+    for(const [ax,az,bx,bz] of [[-1,1,1,1],[1,1,1,-1],[1,-1,-1,-1],[-1,-1,-1,1]]){
+      const verts=[],apron=[];
+      for(let i=0;i<16;i++){
+        function at(j,k){
+          const t=j/16,s=k/5,c=1.-s;
+          const ex=ax+(bx-ax)*t,ez=az+(bz-az)*t,corner=Math.pow(Math.abs(2*t-1),3);
+          return [ex*(w*c+.29*w*s), y+corner*.73*c*c+rise*Math.pow(s,1.62), ez*(d*c+.15*d*s)];
+        }
+        for(let k=0;k<5;k++){
+          const a=at(i,k),b=at(i+1,k),c=at(i+1,k+1),e=at(i,k+1);
+          verts.push(...a,...b,...c,...a,...c,...e);
+        }
+        const a=at(i,0),b=at(i+1,0),aa=[a[0],a[1]-.16,a[2]],bb=[b[0],b[1]-.16,b[2]];
+        apron.push(...aa,...bb,...b,...aa,...b,...a);
+      }
+      for(const [pts,c] of [[verts,3],[apron,4]]){
+        const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pts,3));g.computeVertexNormals();buckets[c].push(g);
+      }
+    }
+    box(0,y+rise,0,w*.62,.21,d*.34,4);
+  }
+  roof(6.25,5.72,4.1,2.18);box(0,8.48,0,5.1,1.35,3.25,1);
+  for(const z of [-1.635,1.635]){
+    box(0,8.53,z,4.85,.64,.07,0);
+    for(let i=-6;i<=6;i++)box(i*.342,8.53,z*1.035,.066,.67,.07,4);
+  }
+  roof(8.98,3.95,2.84,1.76);box(0,10.87,0,3,.26,.58,3);
+  for(const side of [-1,1])shape(new THREE.ConeGeometry(.16,1.02,5),4,side*1.43,11.10,0,0,0,-side*.68);
+  buckets.forEach((geos,i)=>{
+    const merged=mergeGeometries(geos,false);
+    const normal=merged.getAttribute('normal'),color=new Float32Array(normal.count*3);
+    for(let v=0;v<normal.count;v++){
+      const light=.52+.48*Math.max(0,normal.getX(v)*-.43+normal.getY(v)*.72+normal.getZ(v)*.53);
+      color.set([light,light*.975,light*.955],v*3);
+    }
+    merged.setAttribute('color',new THREE.BufferAttribute(color,3));
+    const mat=new THREE.MeshBasicMaterial({color:palette[i],vertexColors:true,side:THREE.DoubleSide});
+    const batch=new THREE.Mesh(merged,mat);
+    if(i===5)batch.name="shrine-carved-bone";
+    body.add(batch);geos.forEach(g=>g.dispose());
+  });
+  group.add(body);group.userData.body=body;return group;
+}
+
+function dispose(group){
+  group.traverse(o=>{
+    o.geometry?.dispose();
+    if(o.material){const list=Array.isArray(o.material)?o.material:[o.material];list.forEach(m=>m.dispose());}
+  });
+}
+function seam(){
+  const g=new THREE.Group();g.visible=false;g.name="authoritative-clash-seam";
+  const p=[];
+  for(let i=0;i<=12;i++){const y=i*.46; p.push(new THREE.Vector3(.15*Math.sin(i*2.03)*Math.sin(i/12*Math.PI),y,.035*Math.sin(i*4.1)));}
+  g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(p),new THREE.LineBasicMaterial({color:0xb4a0bc,transparent:true,opacity:.62})));
+  return g;
+}
+export class DomainClashVfx {
+  constructor(scene){
+    this.root=new THREE.Group();this.root.name="domain-clash-vfx-root";scene.add(this.root);
+    this.domains=new Map();this.clashWallGroup=seam();this.root.add(this.clashWallGroup);
+    this.wasClashing=false;this.shrineWeight=0;this.voidWeight=0;this.sky=null;
+  }
+  sync(items,{clashPoint=null}={}){
+    const live=new Set();let fresh=false,voidDom=null,shrineDom=null;
+    for(const item of Array.isArray(items)?items:[]){
+      if(![VOID,SHRINE].includes(item?.id)||!finite3(item.center)||!(Number.isFinite(item.radius)&&item.radius>0)||item.remaining<=0)continue;
+      const key=item.owner+':'+item.id;live.add(key);
+      let obj=this.domains.get(key);
+      if(!obj){obj=item.id===VOID?makeVoid():makeShrine();obj.userData.age=0;obj.userData.yawSet=false;obj.userData.kind=item.id;this.root.add(obj);this.domains.set(key,obj);fresh=true;}
+      obj.userData.radius=item.radius;
+      obj.userData.clashing=item.clashing===true;
+      obj.userData.pressure=item.max_barrier_hp>0?1-THREE.MathUtils.clamp(item.barrier_hp/item.max_barrier_hp,0,1):0;
+      obj.position.fromArray(item.center);
+      if(item.id===VOID)voidDom=obj;else shrineDom=obj;
+    }
+    for(const [key,obj] of this.domains)if(!live.has(key)){this.root.remove(obj);dispose(obj);this.domains.delete(key);}
+    const clash=Boolean(voidDom?.userData.clashing && shrineDom?.userData.clashing);
+    if(clash){
+      if(finite3(clashPoint))this.clashWallGroup.position.fromArray(clashPoint);
+      else if(!this.wasClashing)this.clashWallGroup.position.copy(voidDom.position).lerp(shrineDom.position,.5);
+    }
+    this.clashWallGroup.visible=clash;this.wasClashing=clash;return fresh;
+  }
+  update(dt,camera,sky){
+    const step=Math.min(.16,Math.max(0,Number(dt)||0));
+    let shrine=0,insideVoid=0;
+    if(sky)this.sky=sky;
+    for(const obj of this.domains.values()){
+      const u=obj.userData,body=u.body;
+      u.age+=step;
+      const open=ease(u.age,0,.82);
+      if(camera && !u.yawSet){
+        const dx=camera.position.x-obj.position.x,dz=camera.position.z-obj.position.z;
+        if(Math.hypot(dx,dz)>.05){
+          u.yawSet=true;const yaw=Math.atan2(dx,dz);
+          if(u.kind===VOID)body.material.uniforms.facing.value.set(-Math.sin(yaw+.132),.39,-Math.cos(yaw+.132)).normalize();
+          else obj.rotation.y=yaw;
         }
       }
+      const d=camera?camera.position.distanceTo(obj.position):Infinity;
+      const local=1-ease(d,u.radius*.86,u.radius);
+      if(u.kind===VOID){
+        body.scale.setScalar(u.radius);
+        const uni=body.material.uniforms;uni.opened.value=open;uni.age.value=u.age;uni.pressure.value=u.clashing?u.pressure:0;
+        insideVoid=Math.max(insideVoid,local*open);
+      }else{
+        // The shrine rises slightly behind the caster: no structure encloses
+        // the origin, and it does not become an invisible gameplay collider.
+        body.position.set(1.15,-1.5-(1-open)*8.5,-Math.min(7.6,u.radius*.20));
+        // Open-barrier sky has a penumbra at the edge, unlike the closed shell.
+        shrine=Math.max(shrine,open*(1-ease(d,u.radius*.82,u.radius*1.18)));
+      }
     }
-
-    if (this.clashWallGroup.visible && this.elapsed - this._lastBoltJitter > 0.048) {
-      this._lastBoltJitter = this.elapsed;
-      this._updateClashRibbons();
-    }
-
-    for (let i = this.shards.length - 1; i >= 0; i -= 1) {
-      const sh = this.shards[i];
-      if (sh.delay && sh.delay > 0) {
-        sh.delay -= dt;
-        sh.mesh.position.x += (Math.random() - 0.5) * 0.08;
-        sh.mesh.position.z += (Math.random() - 0.5) * 0.08;
-        continue;
-      }
-      sh.life -= dt;
-      if (sh.life <= 0) {
-        this.root.remove(sh.mesh);
-        sh.mesh.material.dispose();
-        this.shards.splice(i, 1);
-        continue;
-      }
-      if (sh.isRing) {
-        sh.mesh.scale.addScalar(dt * 1.8);
-        sh.mesh.material.opacity = Math.max(0, sh.life / 0.65) * 0.78;
-        continue;
-      }
-      sh.vel.y -= 24.0 * dt;
-      sh.mesh.position.addScaledVector(sh.vel, dt);
-      if (sh.mesh.position.y < 0.25) {
-        sh.mesh.position.y = 0.25;
-        if (!sh.bounced) {
-          sh.bounced = true;
-          sh.vel.y = -sh.vel.y * 0.32;
-          sh.vel.x *= 0.62;
-          sh.vel.z *= 0.62;
-        } else {
-          sh.vel.set(0, 0, 0);
-        }
-      }
-      sh.mesh.rotation.x += sh.spin.x * dt;
-      sh.mesh.rotation.y += sh.spin.y * dt;
-      sh.mesh.rotation.z += sh.spin.z * dt;
-      sh.mesh.material.opacity = Math.min(0.94, sh.life * 0.65);
-    }
+    if(!sky)return;
+    const factor=1-Math.exp(-step*5);
+    this.shrineWeight+=(shrine-this.shrineWeight)*factor;this.voidWeight+=(insideVoid-this.voidWeight)*factor;
+    sky.uniforms.uShrineWeight.value=this.shrineWeight;sky.uniforms.uVoidWeight.value=this.voidWeight;
+    sky.uniforms.uTime.value+=step;
   }
-
-  clear() {
-    for (const obj of this.domains.values()) this.root.remove(obj);
-    this.domains.clear();
-    this.clashWallGroup.visible = false;
-    this.wasClashing = false;
-    if (this.bannerEl) this.bannerEl.classList.remove("active");
+  clear(){
+    for(const obj of this.domains.values()){this.root.remove(obj);dispose(obj);}
+    this.domains.clear();this.wasClashing=false;this.clashWallGroup.visible=false;
+    this.shrineWeight=this.voidWeight=0;
+    if(this.sky){this.sky.uniforms.uVoidWeight.value=0;this.sky.uniforms.uShrineWeight.value=0;}
   }
-
-  get size() {
-    return this.domains.size;
-  }
+  get size(){return this.domains.size;}
 }

@@ -137,7 +137,7 @@ class CombatFeelEngine:
             **data,
         })
 
-    def observe_skill_contact(self, skill, kind, *, point, direction, actor_id, target_id=None, damage=0.0):
+    def observe_skill_contact(self, skill, kind, *, point, direction, actor_id, target_id=None, damage=0.0, variant=None):
         if skill not in ("dismantle", "cleave"):
             return
         length = math.sqrt(sum(float(v) ** 2 for v in direction))
@@ -148,6 +148,7 @@ class CombatFeelEngine:
             point=tuple(round(float(v), 3) for v in point), direction=direction,
             actor_id=actor_id, damage=round(float(damage), 4),
             **({"target_id": target_id} if target_id is not None else {}),
+            **({"variant": variant} if variant == "point_blank" and skill == "dismantle" else {}),
         ))
 
     def reset(self):
@@ -561,6 +562,13 @@ class CombatFeelEngine:
                     continue
                 tx, ty, tz = boss_ai._actor_pos(target)
                 hit_r = proj.radius + 3.2 * float(getattr(target, "size", 1.0))
+                if proj.skill_name == "fuga_flame":
+                    # The flame arrow needs both horizontal contact and body
+                    # height; an overflight must not hit the same XZ column.
+                    ty = boss_ai.furnace_cast_point(target)[1]
+                    height_r = 2.0 * float(getattr(target, "size", 1.0)) + proj.radius
+                    if abs(proj.position[1] - ty) > height_r:
+                        continue
                 if math.hypot(proj.position[0] - tx, proj.position[2] - tz) <= hit_r:
                     proj.hit_actor_id = target.identifier
                     actual = 0.0

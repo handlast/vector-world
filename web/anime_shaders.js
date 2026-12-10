@@ -47,8 +47,8 @@ export function createAnimeSkyDome() {
     fog: false,
     uniforms: {
       uTime: { value: 0 },
-      uDomainTint: { value: new THREE.Color(0x000000) },
-      uDomainMix: { value: 0.0 },
+      uVoidWeight: {value:0},
+      uShrineWeight: {value:0},
     },
     vertexShader: /* glsl */ `
       varying vec3 vDir;
@@ -62,8 +62,8 @@ export function createAnimeSkyDome() {
     `,
     fragmentShader: /* glsl */ `
       uniform float uTime;
-      uniform vec3 uDomainTint;
-      uniform float uDomainMix;
+      uniform float uVoidWeight;
+      uniform float uShrineWeight;
       varying vec3 vDir;
       ${NOISE_GLSL}
       void main() {
@@ -112,7 +112,13 @@ export function createAnimeSkyDome() {
         }
 
         // Smooth domain atmosphere takeover (Unlimited Void cosmic indigo / Malevolent Shrine crimson)
-        col = mix(col, uDomainTint, clamp(uDomainMix, 0.0, 0.85));
+        // Iron-oxide horizon, lacquer-red cloud banks and a dark upper sky.
+        // Do not tint the actual actors/street or put a wall around an open field.
+        vec3 shrineSky=mix(vec3(.34,.045,.046),vec3(.108,.009,.022),smoothstep(.0,.77,h));
+        float relief=dot(col,vec3(.24,.58,.18));
+        shrineSky+=vec3(.205,.029,.036)*(relief-.15);
+        col=mix(col,shrineSky,clamp(uShrineWeight,0.,1.));
+        col=mix(col,vec3(.012,.018,.042),clamp(uVoidWeight*.8,0.,1.));
         gl_FragColor = vec4(col, 1.0);
       }
     `,

@@ -6,7 +6,7 @@ const NAMES = new Set(["dismantle", "cleave"]);
 const KIND = new Set(["actor_hit", "terrain_hit", "blocked", "immune"]);
 const MAX_CONTACTS = 7;
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
-const ON_SCREEN_TIME = { dismantle: .19, cleave: .20 };
+const ON_SCREEN_TIME = { dismantle: .19, cleave: .17 };
 const CLEAVE_ACTION_TIME = .12;
 const CLEAVE_TURN_TIME = .07;
 const CLEAVE_BITE_TIME = .055;
@@ -15,7 +15,7 @@ const coord = (a) => Array.isArray(a) && a.length === 3 && a.every(Number.isFini
 const finite = (v, fallback) => Number.isFinite(v) ? v : fallback;
 
 export const isNativeSlash = (skill) => NAMES.has(skill);
-export const isTravelingSlash = (item) => item?.skill === "dismantle" && !item.world_slash_lock;
+export const isTravelingSlash = (item) => item?.skill === "dismantle" && item.variant !== "point_blank" && !item.world_slash_lock;
 
 // A bright, short transverse front with an uncertain dark wake, never a
 // caster-to-target span. Note the mesh width is not collision authority.
@@ -138,6 +138,7 @@ export class SlashContactCursor {
       this.sequence = e.seq;
       accepted.push({
         seq: e.seq, skill: e.skill, kind: e.kind, point: e.point.slice(),
+        variant: e.skill === "dismantle" && e.variant === "point_blank" ? "point_blank" : null,
         direction: coord(e.direction) ? e.direction.slice() : [0, 0, 0],
         targetId: typeof e.target_id === "string" ? e.target_id : "",
         actorId: typeof e.actor_id === "string" ? e.actor_id : "",
@@ -166,24 +167,73 @@ function slashMarkGeometry(angle, span, bend, width, centered = false) {
   return surface({ vertices: coords, indices });
 }
 
-const MARKS = [
-  [0, 2.55, .20, .102], // 解: one clear line across the real contact point
-  [0, 1.85, .046, .062, true], // 捌: one short incision centered on its pivot
+const CL_SCORES = [
+  [-.83, -.24,  .55, .28, .030],
+  [-.68, -.38,  .68, .09, .023],
+  [-.40, -.25,  .78, .49, .024],
+  [-.49,  .28,  .19, -.20, .022],
+  [-.02,  .39,  .53, -.24, .025],
+  [-.61,  .12, -.19, -.26, .017],
 ];
 
-// Four small bevel-like chips expose the two sides of the incision for a
-// moment. They share the cut's plane and axis, not a second projectile or
-// weapon streak; nothing scatters away from the victim's silhouette.
-function cleaveBiteFlecks() {
-  const xyz = [];
-  for (const [x, side, y, width] of [
-    [-.49, 1, .095, .14], [-.20, -1, .112, .135],
-    [.17, 1, .082, .19], [.49, -1, .105, .135],
-  ]) {
-    xyz.push(x, side * .038, 0, x + width, side * .035, 0,
-      x + width * .39, side * (.049 + y), 0);
+// Victim-local skin overlay: map the cuts to the actual curved cel mesh so
+// they cannot float in front of a hand or protrude beyond a shoulder.
+export function bindCleaveSurface(mat) {
+  const u = { tip:{value:new THREE.Vector4()}, alpha:{value:new THREE.Vector2()} };
+  const strokes = CL_SCORES.map(s => "scar(p,vec2("+s.slice(0,2).join(",")+"),vec2("+s.slice(2,4).join(",")+"),"+s[4]+",m);").join("\n");
+  mat.onBeforeCompile = shader=>{
+    shader.uniforms.uCleavePose=u.tip; shader.uniforms.uCleaveInk=u.alpha;
+    shader.vertexShader="varying vec3 vCutSkin;\n"+shader.vertexShader.replace("#include <begin_vertex>","#include <begin_vertex>\n vCutSkin=position;");
+    shader.fragmentShader=`varying vec3 vCutSkin;
+uniform vec4 uCleavePose;
+uniform vec2 uCleaveInk;
+void scar(vec2 p,vec2 a,vec2 b,float w,inout vec2 m){
+ vec2 d=b-a; float u=clamp(dot(p-a,d)/dot(d,d),0.,1.);
+ vec2 n=normalize(vec2(-d.y,d.x)); vec2 delta=p-mix(a,b,u);
+ float t=sin(u*3.14159); float noise=sin(u*28.+a.x)*.0035*t;
+ float sd=dot(delta,n)-noise;
+ float dist=length(delta-n*noise), aa=clamp(fwidth(sd),.004,.04);
+ m.x=max(m.x,1.-smoothstep(-aa,aa,dist-w*t));
+ m.y=max(m.y,1.-smoothstep(-aa,aa,length(delta-n*(noise+w*.30*t))-w*.52*t));
+}
+`+shader.fragmentShader.replace("#include <opaque_fragment>",`#include <opaque_fragment>
+if (uCleaveInk.x>0.001) {
+ float ang=atan(vCutSkin.x/1.06,vCutSkin.z/.68)-uCleavePose.x;
+ float arc=atan(sin(ang),cos(ang));
+ vec2 v=vec2(arc*.78,(vCutSkin.y-.54)*2.05);
+ float r=uCleavePose.y;
+ vec2 p=vec2(cos(r)*v.x+sin(r)*v.y,-sin(r)*v.x+cos(r)*v.y)/max(uCleavePose.zw,vec2(.01));
+ vec2 m=vec2(0.);
+ ${strokes}
+ gl_FragColor.rgb=mix(gl_FragColor.rgb,vec3(.010,.006,.012),m.x*uCleaveInk.x);
+ gl_FragColor.rgb=mix(gl_FragColor.rgb,vec3(1.,.91,.80),m.y*uCleaveInk.y);
+}`);
+  };
+  mat.customProgramCacheKey=()=>"cleave-surface-v1";
+  return u;
+}
+
+// One ink-card, six fine tapered strokes, two material layers. The smaller
+// cross-grain marks pinch the denser parallel grain near the actual impact;
+// no pair forms a large, perfectly symmetrical X. Shared by all pooled hits.
+function cleaveInkGeometry(edge = false) {
+  const vertices = [], indices = [];
+  for (const [x0, y0, x1, y1, w] of CL_SCORES) {
+    const dx = x1 - x0, dy = y1 - y0, length = Math.hypot(dx, dy);
+    const nx = -dy / length, ny = dx / length;
+    for (let i = 0; i <= 6; i++) {
+      const u = i / 6;
+      const taper = Math.sin(Math.PI * u);
+      const dryEdge = [0, -.008, .016, -.01, .012, -.006, 0][i];
+      const shift = dryEdge + (edge ? w * .28 * taper : 0);
+      const x = x0 + dx * u + nx * shift, y = y0 + dy * u + ny * shift;
+      const width = w * taper * (edge ? .42 : 1);
+      const k = vertices.length / 3;
+      vertices.push(x - nx * width, y - ny * width, 0, x + nx * width, y + ny * width, 0);
+      if (i) indices.push(k - 2, k, k - 1, k - 1, k, k + 1);
+    }
   }
-  return new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(xyz, 3));
+  return surface({ vertices, indices });
 }
 
 export class SlashContactFx {
@@ -194,30 +244,25 @@ export class SlashContactFx {
     this.viewInverse = new THREE.Quaternion();
     this.points = new Map();
     this.casterContacts = new Map();
-    const bodies = MARKS.map((args) => slashMarkGeometry(...args));
-    const rims = MARKS.map(([angle, span, bend, width, centered]) => slashMarkGeometry(angle, span * .97, bend, width * .43, centered));
-    const biteFlecks = cleaveBiteFlecks();
+    const bodies = [slashMarkGeometry(0, 2.55, .20, .102), cleaveInkGeometry(), slashMarkGeometry(0, 1.48, .016, .042, true)];
+    const rims = [slashMarkGeometry(0, 2.55 * .97, .20, .102 * .43), cleaveInkGeometry(true), slashMarkGeometry(0, 1.48, .016, .012, true)];
     this.pool = Array.from({ length: MAX_CONTACTS }, () => {
       const group = new THREE.Group();
       group.name = "native-slash-contact";
       group.visible = false;
       const marks = bodies.map((geometry, i) => {
-        const body = ink(geometry, 0x381325, .89);
+        const body = ink(geometry, i === 1 ? 0x211821 : 0x381325, .89);
         const rim = ink(rims[i], 0xffecea, .92);
-        rim.position.z = .032;
+        body.name = i === 2 ? "point-blank-ink" : i === 1 ? "cleave-interlaced-ink" : "dismantle-contact-ink";
+        rim.name = i === 2 ? "point-blank-chalk" : i === 1 ? "cleave-interlaced-chalk" : "dismantle-contact-edge";
+        rim.position.z = .031;
         body.renderOrder = 23;
         rim.renderOrder = 24;
         group.add(body, rim);
         return { body, rim };
       });
-      const flecks = ink(biteFlecks, 0xf7c4ae, .85);
-      flecks.name = "cleave-bite-flecks";
-      flecks.position.z = .044;
-      flecks.renderOrder = 25;
-      flecks.visible = false;
-      group.add(flecks);
       scene.add(group);
-      return { group, marks, flecks, event: null, age: 0, duration: 0, painted: false };
+      return { group, marks, event: null, age: 0, duration: 0, painted: false };
     });
     this.recent = null;
     this.next = 0;
@@ -252,17 +297,17 @@ export class SlashContactFx {
         this.nextCleaveHeading = (this.nextCleaveHeading + 1) % CLEAVE_HEADINGS.length;
       }
       p.roll = 0;
-      p.duration = event.kind === "actor_hit" ? ON_SCREEN_TIME[event.skill] : .105;
+      p.duration = event.kind === "actor_hit" ? (event.variant ? .14 : ON_SCREEN_TIME[event.skill]) : .105;
       this.recent = event;
     }
   }
 
-  advance(dt, camera, visible = true, displayAnchor = null) {
+  advance(dt, camera, visible = true, displayAnchor = null, surface = null) {
     this.points.clear();
     this.casterContacts.clear();
     this.viewInverse.copy(camera.quaternion).invert();
     for (const pulse of this.pool) {
-      const { group, marks, flecks, event, duration } = pulse;
+      const { group, marks, event, duration } = pulse;
       if (!event || !visible) {
         group.visible = false;
         continue;
@@ -276,6 +321,7 @@ export class SlashContactFx {
         continue;
       }
       pulse.painted = true;
+      pulse.onSkin = false;
       group.visible = true;
       const local = pulse.age / duration;
       const actual = event.kind === "actor_hit";
@@ -283,7 +329,10 @@ export class SlashContactFx {
       if (actual && cleave && event.actorId && event.targetId && pulse.age < CLEAVE_ACTION_TIME) {
         this.casterContacts.set(event.actorId, { skill: event.skill, progress: pulse.age / CLEAVE_ACTION_TIME });
       }
-      if (cleave && (event.kind === "blocked" || event.kind === "immune")) {
+      const touch = event.variant === "point_blank";
+      if (actual && touch && event.actorId && pulse.age < .11)
+        this.casterContacts.set(event.actorId,{skill:"dismantle",variant:"point_blank",progress:pulse.age/.11});
+      if ((cleave || touch) && (event.kind === "blocked" || event.kind === "immune")) {
         group.visible = false; // A stopped hand does not leave a wound.
         continue;
       }
@@ -309,7 +358,7 @@ export class SlashContactFx {
         continue;
       }
       group.position.set(...(coord(renderedPoint) ? renderedPoint : event.point));
-      if (actual && cleave && coord(renderedPoint)) {
+      if (actual && (cleave || touch) && coord(renderedPoint)) {
         // Expose the same score in front of the visible wrist/forearm, not
         // by drawing through the whole scene. Moving along the view ray
         // does not move its screen center or the authoritative hit point.
@@ -318,27 +367,35 @@ export class SlashContactFx {
         if (distance > .75) group.position.addScaledVector(this.scratch, .34 / distance);
       }
       const cleanCleave = actual && cleave;
-      const mark = cleanCleave ? 1 : 0;
+      const mark = cleanCleave ? 1 : actual && touch ? 2 : 0;
       const snap = THREE.MathUtils.smoothstep(pulse.age, 0, .029);
       const relax = THREE.MathUtils.smoothstep(pulse.age, .029, .13);
       const bite = Math.max(0, 1 - pulse.age / CLEAVE_BITE_TIME);
-      flecks.visible = cleanCleave && bite > 0;
-      if (flecks.visible) {
-        flecks.scale.set(.82 + .23 * snap, .74 + 1.46 * snap, 1);
-        flecks.material.opacity = .84 * bite;
-      }
       for (const [i, { body, rim }] of marks.entries()) {
         body.visible = rim.visible = i === mark;
         if (i !== mark) continue;
         if (cleanCleave) {
-          // Pop out from the hit center, then contract to a dull, compact
-          // seam. The pale first frame is local to the same edge, not bloom.
-          body.scale.set(.64 + .43 * snap - .28 * relax, .96 - .36 * relax, 1);
+          // All scratches snap together, then the chalk goes gray and the
+          // ink dies down. There are never multiple punctuations or hits.
+          body.scale.set(.71 + .37 * snap - .24 * relax, .91 + .17 * snap - .30 * relax, 1);
           rim.scale.copy(body.scale);
-          const tail = Math.pow(1 - local, 1.28);
-          body.material.opacity = .94 * tail;
-          rim.material.opacity = .58 * tail + .37 * bite;
-          rim.material.color.setHex(bite > .54 ? 0xfff1d1 : 0xdba29c);
+          const tail = Math.pow(1 - local, 1.18);
+          body.material.opacity = .97 * tail;
+          rim.material.opacity = .42 * tail + .52 * bite;
+          rim.material.color.setHex(bite > .35 ? 0xf8eee0 : 0xd1b9b7);
+          if (surface && surface(event,pulse.roll,body.scale,body.material.opacity,rim.material.opacity)){
+            pulse.onSkin=true;
+            body.visible=rim.visible=false;
+          }
+        } else if (actual && touch) {
+          const cut = .59 + .41*THREE.MathUtils.smoothstep(pulse.age,0,.033);
+          body.scale.set(cut,1,1);
+          // The short incision opens outward from one end, not a miniature X.
+          body.position.x = (cut - 1)*.74;
+          rim.position.x=body.position.x; rim.scale.copy(body.scale);
+          body.material.opacity=.96*Math.pow(1-local,.72);
+          rim.material.opacity=.95*Math.pow(1-local,2);
+          rim.material.color.setHex(0xfff6dd);
         } else {
           const alpha = Math.pow(1 - local, 1.5);
           body.material.opacity = alpha * (actual ? .92 : .54);
@@ -373,13 +430,13 @@ export class SlashContactFx {
     return {
       sequence: this.cursor.sequence,
       recent: this.recent,
-      active: this.pool.filter((p) => p.group.visible && p.event).map(({ group, event, marks, flecks, age, roll, cleaveBaseHeading }) => ({
+      active: this.pool.filter((p) => p.group.visible && p.event).map(({ group, event, marks, age, roll, onSkin, cleaveBaseHeading }) => ({
         seq: event.seq, skill: event.skill, kind: event.kind, pos: group.position.toArray(), point: event.point,
-        targetId: event.targetId, age, cuts: marks.filter(({ body }) => body.visible).length,
+        targetId: event.targetId, variant:event.variant, age, cuts:onSkin ? 1 : marks.filter(({ body }) => body.visible).length, onSkin:Boolean(onSkin),
         ...(cleaveBaseHeading === null ? {} : {
           roll, baseHeading: cleaveBaseHeading,
-          bite: flecks.visible, edgeOpacity: marks[1].rim.material.opacity,
-          edgeSpan: marks[1].rim.scale.x * MARKS[1][1] * .97,
+          bite: age < CLEAVE_BITE_TIME, scores: CL_SCORES.length, edgeOpacity: marks[1].rim.material.opacity,
+          edgeSpan: marks[1].rim.scale.x * (CL_SCORES[2][2] - CL_SCORES[0][0]),
         }),
       })),
     };

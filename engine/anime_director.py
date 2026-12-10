@@ -12,6 +12,7 @@ import boss_ai
 import scene_destruction
 
 import math
+from collections import deque
 from dataclasses import dataclass
 
 import shinjuku_duel
@@ -288,6 +289,11 @@ class AnimeBattleDirector:
         self._observed_chant: dict | None = None
         self._observed_key: tuple | None = None
         self._observed_total = 0.0
+        self._hud_clock = 0.0
+        self._hud_seq = 0
+        self._hud_cast_seq = 0
+        self._hud_events: deque = deque(maxlen=24)
+        self._hud_ai: dict = {}
 
     def reset(self):
         self.active_chant = None
@@ -301,6 +307,42 @@ class AnimeBattleDirector:
         self._observed_chant = None
         self._observed_key = None
         self._observed_total = 0.0
+        self._hud_clock = 0.0
+        self._hud_events.clear()
+        self._hud_ai.clear()
+
+    def _hud_event(self, actor_id, preset, cast_id, spec, step, phase, text):
+        self._hud_seq += 1
+        expires = self._hud_clock + (1.45 if phase == "line" else 1.9)
+        self._hud_events.append((expires, {
+            "id": self._hud_seq, "actor_id": actor_id, "caster_preset": preset,
+            "cast_id": cast_id, "skill": spec.skill, "step": step,
+            "phase": phase, "text": text,
+        }))
+
+    def _hud_manual(self, chant, step, phase, text):
+        self._hud_event(chant.caster_id, chant.caster_preset, f"manual:{chant.chant_id}",
+                        chant.spec, step, phase, text)
+
+    @staticmethod
+    def _chant_status_blocked(actor, skill):
+        return (
+            actor is None or not actor.alive
+            or float(getattr(actor, "freeze_remaining", 0.0)) > 0.0
+            or float(getattr(actor, "time_lock_remaining", 0.0)) > 0.0
+            or (skill in shinjuku_duel.INNATE_CT_SKILLS
+                and float(getattr(actor, "domain_burnout", 0.0)) > 0.0)
+        )
+
+    def _interrupt_chant(self, chant, actor):
+        self._hud_manual(chant, len(chant.spec.beats) - 1, "interrupted", "咏唱中断")
+        if actor is not None:
+            if chant.spec.skill == "world_cutting_slash":
+                actor._duel_manual_slash_until = 0.0
+            if actor.alive:
+                self._set_action(actor.identifier, "idle", 0.3)
+        self.active_chant = None
+        self._exchange_cooldown = 0.85
 
     def _state_for(self, actor_id: str) -> ActorActionState:
         st = self.actor_actions.get(actor_id)
@@ -355,10 +397,14 @@ class AnimeBattleDirector:
 
     def start_chant(self, bridge, actor, skill: str, target=None) -> bool:
         spec = CHANT_LIBRARY.get(skill)
-        if spec is None or actor is None or not actor.alive:
+        if spec is None or self._chant_status_blocked(actor, skill):
             return False
         if target is None:
             target = bridge._opponent(actor)
+        if skill == "summon_mahoraga":
+            status = shinjuku_duel.ten_shadows_status(actor, int(getattr(bridge.game, "battle_phase", 2)), bridge.game)
+            if not status or not status["mahoraga"]["ready"] or status["emergency"] or target is None:
+                return False
         if skill == "world_cutting_slash" and (
             target is None or not target.alive or not shinjuku_duel.world_slash_ready(actor, target)
         ):
@@ -415,6 +461,8 @@ class AnimeBattleDirector:
             self._set_action(target.identifier, "guard", total_time)
         bridge.game._set_message(f"{self._actor_name(actor.preset)}：{spec.beats[0]}", 1.8)
         self._emit_cue("chant_beat", beat=0, total=len(spec.beats), color=spec.color, skill=skill)
+        if len(spec.beats) > 1:
+            self._hud_manual(self.active_chant, 0, "line", spec.beats[0])
         return True
 
     def _spawn_dash_trail(self, actor, origin, target):
@@ -671,31 +719,51 @@ class AnimeBattleDirector:
                 pass
 
     def _release_chant(self, bridge, chant: ActiveChant):
-        chant.released = True
         actor = bridge._actor(chant.caster_id)
-        target = bridge._actor(chant.target_id) or (bridge._opponent(actor) if actor else None)
         spec = chant.spec
+        if self._chant_status_blocked(actor, spec.skill):
+            self._interrupt_chant(chant, actor)
+            return
+        target = bridge._actor(chant.target_id) or bridge._opponent(actor)
         locked_slash = spec.skill == "world_cutting_slash"
+        is_domain = spec.skill in ("unlimited_void", "malevolent_shrine")
+        is_summon = spec.skill == "summon_mahoraga"
+        is_flame_projectile = spec.skill == "fuga_flame"
         if locked_slash:
-            if actor is None or not actor.alive:
-                return
             actor._duel_manual_slash_until = 0.0
             if (chant.aim_delta is None or target is None or not target.alive
                     or target.identifier != chant.target_id or not shinjuku_duel.world_slash_ready(actor, target)):
+                self._interrupt_chant(chant, actor)
                 return
             chant.origin = boss_ai._actor_pos(actor)
             chant.target_pos = tuple(a + d for a, d in zip(chant.origin, chant.aim_delta))
-            if not bridge._spawn_skill(actor, spec.skill, aim=chant.target_pos):
-                return
-
-        if spec.skill in ("unlimited_void", "malevolent_shrine"):
-            if actor is None or bridge._open_domain(actor, spec.skill) is None:
-                return  # a rejected expansion has no beam, damage, or release cue
+            released = bridge._spawn_skill(actor, spec.skill, aim=chant.target_pos)
+        elif is_domain:
+            released = bridge._open_domain(actor, spec.skill) is not None
+        elif is_summon:
+            released = shinjuku_duel.release_shadow(bridge.game, actor, "mahoraga", target) is not None
+        else:
+            released = bridge._spawn_skill(actor, spec.skill)
+        if not released:
+            self._interrupt_chant(chant, actor)
+            return  # a rejected cast has no beam, damage, or release cue
+        chant.released = True
+        self._hud_manual(chant, len(spec.beats) - 1, "release", spec.title_cn)
 
         if actor is not None:
             if not locked_slash:
                 chant.origin = (float(actor.anchor[0]), float(actor.base_y) + 2.4, float(actor.anchor[1]))
             self._set_action(actor.identifier, f"{spec.cast_action}_release", 1.35, airborne=True)
+        if is_summon:
+            self._emit_cue("wheel_clank", color=spec.color)
+            bridge.game._set_message(f"{chant.caster_name} · {spec.title_cn}", 2.8)
+            return  # an ally entered; the enemy was never hit
+        if is_flame_projectile:
+            # The projectile already exists. Its actual swept collision, not
+            # this release cue, owns victim reactions and scenery destruction.
+            self._emit_cue("technique_release", vfx=spec.vfx_kind, color=spec.color)
+            bridge.game._set_message(f"{chant.caster_name} · {spec.title_cn}!", 2.8)
+            return
         if target is not None and not locked_slash:
             chant.target_pos = (float(target.anchor[0]), float(target.base_y) + 2.4, float(target.anchor[1]))
             self._set_action(target.identifier, "hit_heavy", 0.75, hit_flash=0.35)
@@ -715,7 +783,7 @@ class AnimeBattleDirector:
             )
         )
 
-        if spec.skill in ("unlimited_void", "malevolent_shrine"):
+        if is_domain:
             if hasattr(bridge.game, "destruct_environment"):
                 try:
                     bridge.game.destruct_environment(
@@ -725,12 +793,8 @@ class AnimeBattleDirector:
                 except Exception:
                     pass
             self._emit_cue("domain_release", skill=spec.skill, color=spec.color)
-        elif spec.skill == "summon_mahoraga":
-            bridge._spawn_rule_actor("mahoraga", "sukuna")
-            self._emit_cue("wheel_clank", color=spec.color)
         else:
-            if actor is not None and not locked_slash:
-                bridge._spawn_skill(actor, spec.skill)
+            if not locked_slash:
                 if actor.preset == shinjuku_duel.GOJO_PRESET and spec.skill in (
                     "lapse_blue", "reversal_red", "unlimited_purple", "hollow_purple"
                 ):
@@ -1051,6 +1115,44 @@ class AnimeBattleDirector:
             "target": target_pos,
         }
 
+    def _observe_hud_windups(self, bridge):
+        """Track each distinct engine tell; only a matching dispatch is a release."""
+        actors = {a.identifier: a for a in bridge.game.roster.actors.values()}
+        announced = {}
+        for actor_id, actor in actors.items():
+            if (not actor.alive or not actor.roster_visible or getattr(actor, "_player_controlled", False)
+                    or (self.active_chant and self.active_chant.caster_id == actor_id)):
+                continue
+            skill = str(getattr(actor, "ai_pending_skill", ""))
+            spec = CHANT_LIBRARY.get(skill)
+            remaining = float(getattr(actor, "ai_telegraph", 0.0))
+            if spec is not None and remaining > 0.0:
+                announced[actor_id] = (spec, int(getattr(actor, "ai_cast_count", 0)), remaining)
+
+        for actor_id, old in list(self._hud_ai.items()):
+            spec, count, cast_id, preset, _, _ = old
+            new = announced.get(actor_id)
+            if new is not None and new[:2] == (spec, count):
+                continue
+            actor = actors.get(actor_id)
+            committed = getattr(actor, "_chant_hud_release", None) == (spec.skill, count + 1)
+            self._hud_event(actor_id, preset, cast_id, spec, len(spec.beats) - 1,
+                            "release" if committed else "interrupted",
+                            spec.title_cn if committed else "咏唱中断")
+            del self._hud_ai[actor_id]
+
+        for actor_id, (spec, count, remaining) in announced.items():
+            old = self._hud_ai.get(actor_id)
+            if old is None:
+                self._hud_cast_seq += 1
+                old = (spec, count, f"ai:{self._hud_cast_seq}", actors[actor_id].preset, remaining, -1)
+            _, _, cast_id, preset, total, last = old
+            progress = max(0.0, 1.0 - remaining / total)
+            step = min(len(spec.beats) - 2, int(progress * max(1, len(spec.beats) - 1)))
+            for next_step in range(last + 1, step + 1):
+                self._hud_event(actor_id, preset, cast_id, spec, next_step, "line", spec.beats[next_step])
+            self._hud_ai[actor_id] = (spec, count, cast_id, preset, total, max(last, step))
+
     def _step_gojo_limitless_and_rct(self, bridge, dt: float):
         """Canon Gojo survivability: Full-Output RCT under Shrine, 3v1 Infinity mitigation,
         and auto-releasing manual control lock after 2.5s idle so Gojo never stands idle."""
@@ -1101,6 +1203,7 @@ class AnimeBattleDirector:
                 sukuna.hp = min(float(sukuna.max_hp), float(sukuna.hp) + s_rct * dt)
 
     def step(self, bridge, dt: float):
+        self._hud_clock += max(0.0, dt)
         for _ma in bridge.game.roster.actors.values():
             if getattr(_ma, "preset", "") == "mahoraga":
                 _ma.base_y = 0.0
@@ -1108,6 +1211,7 @@ class AnimeBattleDirector:
         self._step_gojo_limitless_and_rct(bridge, dt)
         self._step_limitless_orbs(bridge, dt)
         self._observe_engine_windup(bridge)
+        self._observe_hud_windups(bridge)
         # Advance per-actor action timers
         for st in self.actor_actions.values():
             st.elapsed += dt
@@ -1134,7 +1238,13 @@ class AnimeBattleDirector:
             actor = bridge._actor(chant.caster_id)
             target = bridge._actor(chant.target_id)
             if actor is None or not actor.alive:
-                self.active_chant = None
+                if not chant.released:
+                    self._interrupt_chant(chant, actor)
+                else:
+                    self.active_chant = None
+                return
+            if not chant.released and self._chant_status_blocked(actor, spec.skill):
+                self._interrupt_chant(chant, actor)
                 return
 
             chant.elapsed += dt
@@ -1156,8 +1266,11 @@ class AnimeBattleDirector:
 
                 next_beat = min(len(spec.beats) - 1, int(chant.elapsed / spec.beat_interval))
                 if next_beat > chant.beat_index:
+                    for line_index in range(chant.beat_index + 1, min(next_beat + 1, len(spec.beats) - 1)):
+                        self._hud_manual(chant, line_index, "line", spec.beats[line_index])
                     chant.beat_index = next_beat
-                    bridge.game._set_message(f"{chant.caster_name}：{spec.beats[next_beat]}", 1.6)
+                    if next_beat < len(spec.beats) - 1:
+                        bridge.game._set_message(f"{chant.caster_name}：{spec.beats[next_beat]}", 1.6)
                     self._emit_cue(
                         "chant_beat",
                         beat=next_beat,
@@ -1215,6 +1328,8 @@ class AnimeBattleDirector:
             }
         return {
             "chant": chant_data,
+            "hud_chants": [{**event, "remaining": round(expiry - self._hud_clock, 3)}
+                           for expiry, event in self._hud_events if expiry > self._hud_clock],
             "actor_actions": {
                 actor_id: {
                     "action": st.action,

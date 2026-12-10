@@ -26,6 +26,9 @@ class TenShadowsDecisionsTest(unittest.TestCase):
         self.game.battle_phase = 3
         self.sukuna.ai_cast_count = 5
         self.sukuna.hp = self.sukuna.max_hp * hp_ratio
+        # A confirmed impact, not the HP setting alone, makes this summon a response.
+        import ten_shadows
+        ten_shadows.observe_hit(self.game, self.gojo, self.sukuna, "black_flash", 40)
         self.bridge.advance(DT)
         self.assertEqual(self.sukuna.ai_pending_skill, "summon_mahoraga")
         self.assertGreater(self.sukuna.ai_telegraph, 0.0)
@@ -47,12 +50,12 @@ class TenShadowsDecisionsTest(unittest.TestCase):
                 return
         self.fail("The real windup did not resolve")
 
-    def test_recovery_above_threshold_during_windup_cancels(self):
+    def test_pressure_expiring_during_windup_cancels(self):
         self._late_duel_at(0.416)
+        # Advance past the evidence window; a stale hit is no longer a threat.
+        self.game.elapsed += 5.0
         self._finish_pending()
-        status = self.bridge.public_state()["ten_shadows"]["mahoraga"]
-        self.assertGreaterEqual(self.sukuna.hp / self.sukuna.max_hp, status["threshold"])
-        self.assertEqual(status["state"], "hp_above_threshold")
+        self.assertEqual(self.bridge.public_state()["ten_shadows"]["mahoraga"]["state"], "wait_pressure")
         self.assertEqual(self._allies(), [])
         self.assertEqual(self.sukuna.ai_cast_count, 5)
         self.assertEqual(self.sukuna.ai_pending_skill, "")

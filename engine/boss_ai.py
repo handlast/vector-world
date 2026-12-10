@@ -180,6 +180,17 @@ def _actor_pos(actor) -> tuple[float, float, float]:
     return (float(ax), by, float(az))
 
 
+def furnace_cast_point(actor) -> tuple[float, float, float]:
+    """Match the humanoid chest band in legacy scene units for the flame arrow.
+
+    Old sprite hit heights are higher than the Three.js bodies; retain those
+    values for other techniques while this projectile uses an explicit band.
+    """
+    ax, az = actor.anchor
+    y = float(getattr(actor, "base_y", 0.0)) + 3.4 * float(getattr(actor, "size", 1.0))
+    return float(ax), y, float(az)
+
+
 def _touch_radius(attacker, target):
     return 3.2 * (float(getattr(attacker, "size", 1.0)) + float(getattr(target, "size", 1.0))) + 2.0
 
@@ -442,7 +453,7 @@ def cleave_release_state(release, now: float):
             "duration": CLEAVE_RELEASE_DURATION}
 
 
-def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIProfile, *, adaptation_exposure=None, impact=None, cast_plan=None, power_scale=1.0, loadout_cast_id="") -> float:
+def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIProfile, *, adaptation_exposure=None, impact=None, cast_plan=None, power_scale=1.0, loadout_cast_id="", contact_variant=None) -> float:
     """Apply damage, adaptation wheel progression, knockback impulse, and VFX/destruction."""
     base_dmg, dtype, dest_mode, dest_r, dest_str = SKILL_DAMAGE_PROFILE.get(
         skill_name, (40.0, "impact", "blast", 5.5, 1.1)
@@ -663,7 +674,7 @@ def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIP
     # Trigger real universal environment destruction at impact point!
     scene_destruction.destroy(game, dest_mode, (tx, max(1.0, ty * 0.5), tz), dest_r, strength=dest_str)
     # Super-long skill ray-carving: Dismantle / World Slash / Purple / Red / Fuga slice straight through background skyscrapers!
-    if skill_name in ("dismantle", "world_cutting_slash", "hollow_purple", "unlimited_purple", "reversal_red", "fuga_flame"):
+    if contact_variant != "point_blank" and skill_name in ("dismantle", "world_cutting_slash", "hollow_purple", "unlimited_purple", "reversal_red", "fuga_flame"):
         ray_mode = "shred" if skill_name in ("dismantle", "world_cutting_slash") else "erase"
         ray_r = 9.5 if skill_name in ("world_cutting_slash", "unlimited_purple", "hollow_purple") else 6.8
         ray_hit_total = 0
@@ -729,7 +740,8 @@ def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIP
             )
             kind = "actor_hit" if actual > 0.0 else ("immune" if resistance <= 0.0 else "blocked")
             feel.observe_skill_contact(skill_name, kind, point=point, direction=direction,
-                                       actor_id=attacker.identifier, target_id=target.identifier, damage=actual)
+                                       actor_id=attacker.identifier, target_id=target.identifier, damage=actual,
+                                       **({"variant": contact_variant} if contact_variant else {}))
         cam_pos = getattr(getattr(game, "camera", None), "position", None)
         tpos = (tx, ty + 2.8, tz)
         # Spawn crisp 3D anime melee slash arc & impact cross spark so every hit reads clearly!
@@ -1130,8 +1142,10 @@ def step_all(game, dt: float) -> list[str]:
     proj_events = feel.step_projectiles(game, dt) if feel is not None else []
 
     events: list[str] = list(proj_events)
+    special = set()
     if getattr(game, "duel_preset", None) == "shinjuku":
-        from shinjuku_duel import step_opening_read
+        from shinjuku_duel import step_opening_read, step_ten_shadows
+        special = step_ten_shadows(game, dt, events)
         if step_opening_read(game, all_actors, feel, dt):
             return events
     for actor in all_actors:
@@ -1149,6 +1163,9 @@ def step_all(game, dt: float) -> list[str]:
 
         _step_knockback_and_wall_slam(game, actor, dt)
         _step_vertical_physics(game, actor, dt)
+
+        if actor.identifier in special:
+            continue
 
         # A windup belongs to the opponent it advertised. Aggro may change
         # mid-tell (especially when a summon enters); choose anew *after*
@@ -1204,6 +1221,11 @@ def step_all(game, dt: float) -> list[str]:
 
         # Universal Tactical Timers (counter cooldown, recovery-open, punish buff)
         tactical_combat.step_tactical_timers(actor, dt)
+
+        # Environmental Furnace has its own telegraph clock in DomainManager;
+        # physics and tactical timers above continue, but no second AI cast.
+        if dm is not None and dm.is_furnace_charging(actor.identifier):
+            continue
 
         # Telegraph -> Execute state machine
         tele = float(getattr(actor, "ai_telegraph", 0.0))
@@ -1285,14 +1307,20 @@ def step_all(game, dt: float) -> list[str]:
                 if actor.preset == "ryomen_sukuna" and skill in ("summon_mahoraga", "summon_agito"):
                     # Recovery, burnout or another summon can invalidate a
                     # legal start before the cast dispatches its spawn hook.
-                    from shinjuku_duel import ten_shadows_status
-                    phase = int(getattr(game, "battle_phase", 2))
-                    gate = ten_shadows_status(actor, phase)[skill.removeprefix("summon_")]
-                    if not gate["ready"]:
-                        actor.ai_pending_skill = ""
-                        actor.ai_cooldown = 0.35
+                    from shinjuku_duel import release_shadow, ten_shadows_status
+                    kind = skill.removeprefix("summon_")
+                    shadow = release_shadow(game, actor, kind, target)
+                    actor.ai_pending_skill = ""
+                    if shadow is None:
+                        gate = ten_shadows_status(actor, int(getattr(game, "battle_phase", 2)), game)[kind]
+                        actor.ai_cooldown = .35
                         events.append(f"{actor.identifier}:summon_cancelled:{skill}:{gate['state']}")
-                        continue
+                    else:
+                        actor.ai_cast_count += 1
+                        actor._chant_hud_release = (skill, actor.ai_cast_count)
+                        actor.ai_cooldown = profile.attack_cooldown
+                        events.append(f"{actor.identifier}:{skill}:{shadow.identifier}")
+                    continue  # spawning allies is not a damaging hit against the foe
                 contact_skill = skill == "cleave" or (profile.seek_touch and skill in ("domain_amplification", "black_flash"))
                 if skill == "cleave":
                     cast_id = getattr(actor, "_cleave_ai_windup_id", f"{actor.identifier}:{actor.ai_cast_count}:cleave")
@@ -1314,6 +1342,7 @@ def step_all(game, dt: float) -> list[str]:
                     actor.ai_pending_skill = ""
                     if inst is not None:
                         actor.ai_cast_count = int(getattr(actor, "ai_cast_count", 0)) + 1
+                        actor._chant_hud_release = (skill, actor.ai_cast_count)
                         events.append(f"{actor.identifier}:domain_expand:{skill}")
                     continue
                 locked_world_slash = (
@@ -1328,12 +1357,13 @@ def step_all(game, dt: float) -> list[str]:
                         continue
                 loadout = getattr(actor, "_vector_loadout", None)
                 plan = loadout.find_carrier(skill) if loadout is not None else None
-                if feel is not None and skill in combat_feel.PROJECTILE_VISUALS and (plan or dist >= 16.0 or locked_world_slash or skill == "dismantle"):
+                if feel is not None and skill in combat_feel.PROJECTILE_VISUALS and (plan or dist >= 16.0 or locked_world_slash or skill in ("dismantle", "fuga_flame")):
                     base_dmg, _dt, dest_mode, dest_r, dest_str = SKILL_DAMAGE_PROFILE.get(
                         skill, (48.0, "impact", "blast", 5.5, 1.15)
                     )
-                    origin = _actor_pos(actor)
-                    aim = _actor_pos(target)
+                    shot_point = furnace_cast_point if skill == "fuga_flame" else _actor_pos
+                    origin = shot_point(actor)
+                    aim = shot_point(target)
                     if locked_world_slash:
                         # Aim was captured before the tell. No reacquisition after Blue moves.
                         aim = tuple(x + d for x, d in zip(origin, actor._duel_slash_vector))
@@ -1363,6 +1393,7 @@ def step_all(game, dt: float) -> list[str]:
                 if actor.preset == "ryomen_sukuna" and target.preset == "gojo_satoru":
                     from shinjuku_duel import record_completed_duel_skill
                     record_completed_duel_skill(actor, target, skill)
+                actor._chant_hud_release = (skill, actor.ai_cast_count)
             continue
 
         if _space_while_recovering(game, actor, target, profile, dt):

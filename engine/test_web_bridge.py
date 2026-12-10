@@ -389,16 +389,15 @@ class WebBridgeTest(unittest.TestCase):
             self.assertEqual(state()["mahoraga"]["state"], "phase_locked")
             bridge.game.battle_phase = 2
             m, a = state()["mahoraga"], state()["agito"]
-            self.assertEqual((m["threshold"], a["threshold"]), (0.42, 0.36))
-            self.assertTrue(m["ready"])
+            self.assertEqual(state()["void_turns"], 0)
+            self.assertEqual(state()["turns_required"], 4)
+            self.assertEqual(m["state"], "wait_pressure")
             self.assertEqual(a["state"], "wait_mahoraga")
             sukuna._mahoraga_summoned = True
-            self.assertTrue(state()["agito"]["ready"])
+            self.assertFalse(state()["agito"]["ready"])
             sukuna.domain_burnout = 1.0
             self.assertEqual(state()["agito"]["state"], "burnout")
             sukuna.domain_burnout = 0.0
-            sukuna.hp = sukuna.max_hp * 0.36
-            self.assertFalse(state()["agito"]["ready"])
 
             gojo = bridge._duelist("gojo_satoru")
             self.assertIn("无穷", bridge._actor_tags(gojo))

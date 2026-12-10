@@ -3,6 +3,8 @@ import { bindArenaRig } from "./rig_rules.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { AdaptationWheelMotion } from "./mahoraga_adaptation.js";
 import { DuelMotionMemory, duelRigGround } from "./duel_readability.js";
+import { bindCleaveSurface } from "./slash_contact_fx.js";
+import { makeFurnaceEmber, updateFurnaceEmber } from "./furnace_flame_fx.js";
 
 const BODY_SHAPES = {
   gojo_satoru: { torso: [0.98, 1.04, 0.94], shoulder: 0.43, thigh: 1.06, arm: 1.04, stance: 0.19, scale: [0.99, 1.05, 0.99] },
@@ -225,6 +227,10 @@ export class AnimeCombatRig {
     torsoMesh.position.y = -0.10;
     torsoMesh.scale.set(...shape.torso);
     this.chest.add(torsoMesh);
+    if (isGojo || isSukuna) {
+      this.cutSurface=bindCleaveSurface(torsoMesh.material);
+      this.cutOrient=new THREE.Quaternion(); this.cutDir=new THREE.Vector3();
+    }
 
     if (isGojo) {
       // Shinjuku combat outfit: fitted short black shirt, woven sash, loose white pants.
@@ -583,7 +589,8 @@ export class AnimeCombatRig {
     this.leftHand = new THREE.Group();
     this.leftHand.position.y = -0.58;
     this.leftElbow.add(this.leftHand);
-    this.leftHand.add(outlined(new THREE.SphereGeometry(0.088, 10, 10), handMat));
+    this.leftHandDefault = outlined(new THREE.SphereGeometry(0.088, 10, 10), handMat);
+    this.leftHand.add(this.leftHandDefault);
 
     this.rightShoulder = new THREE.Group();
     this.rightShoulder.position.set(shape.shoulder, 0.70, 0);
@@ -612,6 +619,14 @@ export class AnimeCombatRig {
       ], handMat, "cleave-open-knife-hand", true);
       this.cleaveKnifeHand.visible = false;
       this.rightHand.add(this.cleaveKnifeHand);
+      this.furnaceLeftPalm = joinedDetail([
+        new THREE.BoxGeometry(.138,.149,.071).translate(0,-.037,0),
+        ...[.091,.108,.104,.08].map((len,i) =>
+          new THREE.BoxGeometry(.025,len,.046).rotateZ((i-1.5)*.10).translate((i-1.5)*.035,-.103-len/2,.016)),
+        new THREE.BoxGeometry(.045,.071,.043).rotateZ(.70).translate(.077,-.051,.019),
+      ], handMat, "furnace-channeling-palm", true);
+      this.furnaceLeftPalm.visible = false;
+      this.leftHand.add(this.furnaceLeftPalm);
     }
 
     if (hasBattleClothes) {
@@ -766,42 +781,12 @@ export class AnimeCombatRig {
       this.rightElbow.add(holder);
     }
 
-    // Sukuna Vertical Flaming Bow + Glowing Arrow (properly oriented along aim direction!)
-    this.flameBow = new THREE.Group();
-    const bowMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(0xff8a3d).multiplyScalar(1.45),
-      transparent: true,
-      opacity: 0.92,
-      depthWrite: false,
-    });
-    const bowArc = new THREE.Mesh(
-      new THREE.TorusGeometry(0.88, 0.045, 10, 28, Math.PI * 1.1),
-      bowMat,
-    );
-    bowArc.rotation.y = -Math.PI * 0.5;
-    bowArc.rotation.z = -Math.PI * 0.55;
-    bowArc.position.set(0, 0, -0.78);
-    this.flameBow.add(bowArc);
-
-    const arrowShaft = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.028, 0.028, 1.85, 8),
-      new THREE.MeshBasicMaterial({ color: 0xffe88c }),
-    );
-    arrowShaft.rotation.x = Math.PI * 0.5;
-    arrowShaft.position.set(0, 0, -0.35);
-    this.flameBow.add(arrowShaft);
-
-    const arrowHead = new THREE.Mesh(
-      new THREE.ConeGeometry(0.09, 0.28, 6),
-      new THREE.MeshBasicMaterial({ color: 0xffffff }),
-    );
-    arrowHead.rotation.x = Math.PI * 0.5;
-    arrowHead.position.set(0, 0, 0.65);
-    this.flameBow.add(arrowHead);
-
-    this.flameBow.rotation.x = Math.PI * 0.5;
-    this.flameBow.visible = false;
-    this.leftHand.add(this.flameBow);
+    // Short flame envelope gathered at the palms. The released projectile
+    // belongs exclusively to authoritative projectile telemetry.
+    this.furnaceFlame = makeFurnaceEmber(.62);
+    this.furnaceFlame.rotation.x = -.24;
+    this.furnaceFlame.position.set(0, -.10, .15);
+    this.furnaceFlame.visible = false;
 
     // Gojo = Limitless Blue Spatial Shockwave Ring (NEVER a sword slash!); Sukuna = crimson razor slash smear
     const smearGeo = preset === "gojo_satoru"
@@ -866,16 +851,38 @@ export class AnimeCombatRig {
     this.rigBinding = bindArenaRig(this);
     this.rigBinding.socket("cast_left").add(this.leftHandOrb);
     this.rigBinding.socket("cast_right").add(this.rightHandOrb);
-    this.rigBinding.socket("grip_left").add(this.flameBow);
+    this.rigBinding.socket("cast_left").add(this.furnaceFlame);
     const mountedSword = this.rightElbow.getObjectByName("mahoraga-extermination-sword");
     if (mountedSword?.parent === this.rightElbow) {
       this.rigBinding.socket("grip_forearm_right").add(mountedSword);
     }
     this.root.scale.set(...shape.scale).multiplyScalar(1.45);
     this.scene.add(this.root);
+    // Measure the sculpt in its rest stance once. Using the animated eyes each
+    // frame would make a player's view tilt and bounce with every flinch.
+    const eyes = (isGojo || isSukuna) && this.neck.getObjectByName("fighter-eyes");
+    if (eyes) {
+      this.root.updateWorldMatrix(true,true);
+      const box=new THREE.Box3().setFromObject(eyes,true);
+      const heel=Math.min(...this.soles.map(sole=>new THREE.Box3().setFromObject(sole,true).min.y));
+      this.standingEyeHeight=(box.min.y+box.max.y)*.5-heel;
+    }
 
     this.afterimages = [];
     this.lastAfterimageAt = 0;
+  }
+
+  paintCleave(event,roll,scale,ink,chalk) {
+    if (!this.cutSurface || !this.root.visible) return false;
+    if (this.cutSeq!==event.seq){
+      this.cutSeq=event.seq;
+      this.chest.getWorldQuaternion(this.cutOrient).invert();
+      this.cutDir.fromArray(event.direction).negate().applyQuaternion(this.cutOrient);
+      this.cutAzimuth=Math.atan2(this.cutDir.x,this.cutDir.z);
+    }
+    this.cutSurface.tip.value.set(this.cutAzimuth,roll,scale.x,scale.y);
+    this.cutSurface.alpha.value.set(ink,chalk);
+    return true;
   }
 
   _paletteFor(preset) {
@@ -1004,6 +1011,17 @@ export class AnimeCombatRig {
         actionInfo = { action: "native_cleave_chop", progress: .27 + slash.followThrough.progress * .73 };
       }
     }
+    if (canChop && slash?.followThrough?.skill==="dismantle")
+      actionInfo={action:"native_wrist_release",progress:slash.followThrough.progress};
+    if (native?.skill === "fuga_flame" && native.remaining > 0 && canChop
+        && !actionInfo?.action?.startsWith("cast_fuga_bow")) {
+      if (this.furnaceWindup?.id !== native.id) {
+        this.furnaceWindup = { id: native.id, duration: native.duration > 0 ? native.duration : native.remaining };
+      }
+      actionInfo = { action:"cast_fuga_bow", progress:THREE.MathUtils.clamp(1-native.remaining/this.furnaceWindup.duration,0,1) };
+    } else if (native?.skill !== "fuga_flame") {
+      this.furnaceWindup = null;
+    }
     const targetPos = new THREE.Vector3(
       actorState.pos[0],
       duelRigGround(actorState),
@@ -1028,14 +1046,17 @@ export class AnimeCombatRig {
 
     this.rigBinding.resetCorePose();
     if (this.cleaveKnifeHand) {
-      this.cleaveKnifeHand.visible = action === "native_cleave_windup" || action === "native_cleave_chop";
+      const furnace = action === "cast_fuga_bow" || action === "cast_fuga_bow_release";
+      this.cleaveKnifeHand.visible = furnace || action === "native_wrist_release" || action === "native_cleave_windup" || action === "native_cleave_chop";
       this.rightHandDefault.visible = !this.cleaveKnifeHand.visible;
+      this.furnaceLeftPalm.visible = furnace;
+      this.leftHandDefault.visible = !furnace;
     }
 
     this.leftHandOrb.visible = false;
     this.rightHandOrb.visible = false;
     this.rightHandOrb.scale.setScalar(1);
-    this.flameBow.visible = false;
+    this.furnaceFlame.visible = false;
     this.smearMat.opacity = 0.0;
     this.smearArc.scale.setScalar(1.0);
 
@@ -1097,6 +1118,12 @@ export class AnimeCombatRig {
       this.rightHip.rotation.set(.28, 0, -.17);
       this.leftKnee.rotation.x = .54;
       this.rightKnee.rotation.x = .48;
+    } else if (action==="native_wrist_release") {
+      const flick=1-THREE.MathUtils.smoothstep(p,.22,1);
+      this.spine.rotation.y=.14*flick;
+      this.rightShoulder.rotation.set(-.61-.34*flick,.28*flick,-.22);
+      this.rightElbow.rotation.set(-.94+.60*flick,.14+.32*flick,-.32*flick);
+      this.rightHand.rotation.set(.05-.34*flick,.22*flick,-.46*flick);
     } else if (action === "native_cleave_windup" || action === "native_cleave_chop") {
       // Load the open, edge-on palm beside the right shoulder. On
       // authoritative release slice down and across; never hold onto a target.
@@ -1237,13 +1264,16 @@ export class AnimeCombatRig {
       this.rightHandOrb.scale.setScalar(orbS);
     } else if (action === "cast_fuga_bow" || action === "cast_fuga_bow_release") {
       const released = action.endsWith("_release");
-      this.spine.rotation.set(0.06, 0.85, 0);
-      this.neck.rotation.y = -0.78;
-      this.leftShoulder.rotation.set(-1.55, 0, 0.12);
-      this.leftElbow.rotation.set(-0.08, 0, 0);
-      this.rightShoulder.rotation.set(-1.42, -0.45, -0.78);
-      this.rightElbow.rotation.set(released ? -0.15 : -1.78, 0, 0);
-      this.flameBow.visible = !released;
+      const gather = THREE.MathUtils.smoothstep(p, 0, .68);
+      const cast = released ? 1 - THREE.MathUtils.smoothstep(p, .25, .92) : 0;
+      this.spine.rotation.set(.04 + .17 * cast, .40 * gather - .48 * cast, -.08 * gather);
+      this.neck.rotation.y = -.31 * gather + .36 * cast;
+      this.leftShoulder.rotation.set(-.96 - .56 * cast, -.19 + .21 * cast, .26 * gather);
+      this.leftElbow.rotation.set(-1.20 + 1.12 * cast, -.21 * gather, 0);
+      this.rightShoulder.rotation.set(-1.03 - .20 * cast, .33 * gather, -.52 + .13 * cast);
+      this.rightElbow.rotation.set(-1.56 + .98 * cast, 0, 0);
+      this.furnaceFlame.visible = !released;
+      updateFurnaceEmber(this.furnaceFlame, now, {charge:gather,opacity:.54+.46*gather});
     } else if (action === "cast_spatial_slash" || action === "cast_spatial_slash_release") {
       // The same anticipation and recovery for every module on this base move.
       const released = action.endsWith("_release");

@@ -3,8 +3,7 @@
   Reversal Red, Black Flash (+95 HP RCT & +25% next-cast zone), Unlimited Void (authoritative domain timing),
   Unlimited Hollow Purple (165 dmg AoE erasure).
 - Ryomen Sukuna (两面宿傩): 1850 HP, Domain Amplification (pierces Infinity), Dismantle, Cleave,
-  Malevolent Shrine (Domain Clash), Ten Shadows: Summon Mahoraga (<42% HP) & Summon Merged Beast
-  Agito (<36% HP) for 3v1, Fuga Flame, World-Cutting Slash (built up through Dismantle/Cleave in this duel).
+  Malevolent Shrine (Domain Clash), prepared Mahoraga rescue & tactical Agito support, Fuga Flame, World-Cutting Slash (built up through Dismantle/Cleave in this duel).
 - Merged Beast Agito (嵌合兽·颚吐): 720 HP, Smooth-SDF Nue wings + Great Serpent tail + Round Deer
   antlers, Round Deer RCT healing (+55 self / +45 ally), Nue Lightning, Serpent Lash.
 """
@@ -18,9 +17,9 @@ from dataclasses import dataclass
 import numpy as np
 
 import boss_ai
-import mahoraga_adaptation as adaptation
 import mesh_sculptor
 import scene_destruction
+from ten_shadows import observe_hit as observe_shadow_hit, release_shadow, step_ten_shadows, ten_shadows_status
 import tactical_combat
 import universal_combat_rules
 import world_boss
@@ -464,6 +463,7 @@ def blue_evade_destination(gojo_pos, slash_origin, slash_delta, blocked):
 
 def _record_shinjuku_hit(game, attacker, target, skill: str, damage: float):
     """Remember confirmed contact only; a launched projectile that never hits is not a setup."""
+    observe_shadow_hit(game, attacker, target, skill, damage)
     if attacker.preset != GOJO_PRESET or damage <= 0.0:
         return
     now = float(getattr(game, "elapsed", 0.0))
@@ -657,31 +657,6 @@ def step_opening_read(game, actors, feel, dt) -> bool:
     return True
 
 
-def ten_shadows_status(actor, phase: int) -> dict | None:
-    """Read-only readiness from the same gates used by the autonomous selector."""
-    if actor.preset != SUKUNA_PRESET:
-        return None
-    ratio = actor.hp / max(1.0, actor.max_hp)
-    burnout = float(getattr(actor, "domain_burnout", 0.0)) > 0.0
-    maho = bool(getattr(actor, "_mahoraga_summoned", False))
-    agito = bool(getattr(actor, "_agito_summoned", False))
-
-    def stage(threshold, summoned, prerequisite=True):
-        state = (
-            "summoned" if summoned else "burnout" if burnout else "phase_locked" if phase < 2
-            else "wait_mahoraga" if not prerequisite else "hp_above_threshold" if ratio >= threshold
-            else "ready"
-        )
-        return {"state": state, "ready": state == "ready", "threshold": threshold}
-
-    return {
-        "hp_ratio": ratio,
-        "phase": phase,
-        "mahoraga": stage(0.42, maho),
-        "agito": stage(0.36, agito, maho),
-    }
-
-
 def _duel_style_skill(actor, target, *, now: float, phase: int = 2, wounded_ally: bool = False, game=None) -> str | None:
     """Choose a named fighter's next action from shared, authoritative battle state.
 
@@ -735,7 +710,7 @@ def _duel_style_skill(actor, target, *, now: float, phase: int = 2, wounded_ally
             if hp_ratio < 0.85 and (vulnerable or punish):
                 return "black_flash"
             return "domain_amplification"
-        summons = ten_shadows_status(actor, phase)
+        summons = ten_shadows_status(actor, phase, game)
         if summons["mahoraga"]["ready"]:
             return "summon_mahoraga"
         if summons["agito"]["ready"]:
@@ -819,18 +794,6 @@ def _shinjuku_on_cast(game, attacker, target, skill_name: str, base_dmg: float) 
     """Balanced canonical Shinjuku 3v1 combat rules."""
     msg = ""
 
-    # -1) Canonical Sukuna 'Bearing the Burden of Adaptation': before Mahoraga is summoned,
-    #     hits absorbed by Sukuna (when not using Domain Amplification) pre-spin Mahoraga's wheel!
-    if target.preset == SUKUNA_PRESET and not getattr(target, "_mahoraga_summoned", False):
-        if getattr(target, "ai_pending_skill", "") != "domain_amplification":
-            _, dtype, *_ = boss_ai.SKILL_DAMAGE_PROFILE.get(skill_name, (40.0, "impact", "blast", 5.0, 1.0))
-            burden = getattr(target, "_burden_stacks", None)
-            if burden is None:
-                burden = {}
-                target._burden_stacks = burden
-            family = adaptation.phenomenon_for(skill_name, dtype)
-            burden[family] = min(3, burden.get(family, 0) + 1)
-
     # 0) Black Flash Zone Buff: +25% damage on Gojo's next technique!
     if getattr(attacker, "_black_flash_zone", False):
         base_dmg *= 1.25
@@ -873,45 +836,7 @@ def _shinjuku_on_cast(game, attacker, target, skill_name: str, base_dmg: float) 
                             other.dead = True
         msg = "UNLIMITED HOLLOW PURPLE! 无限制虚式「茈」引爆新宿！"
 
-    # 6) Sukuna's Ten Shadows -> Summon Mahoraga (<42% HP) inheriting Sukuna's pre-spun adaptation burden!
-    if attacker.preset == SUKUNA_PRESET and skill_name == "summon_mahoraga" and not getattr(attacker, "_mahoraga_summoned", False):
-        attacker._mahoraga_summoned = True
-        ax, az = attacker.anchor
-        sp = world_runtime.basic_spawn(
-            "mahoraga",
-            anchor=(ax + 6.0, az + 4.0),
-            hp=1150.0,
-            faction=attacker.faction,
-            identifier=f"mahoraga-shadow-{attacker.identifier[:8]}",
-        )
-        maho = game.roster._create_dynamic_actor(sp)
-        if maho is not None:
-            game.roster._apply_spawn_stats(maho, sp)
-            inherited = getattr(attacker, "_burden_stacks", {}) or {}
-            for dkey, st in inherited.items():
-                family = adaptation.phenomenon_for(dkey)
-                maho.adaptation_stacks[family] = min(3, max(maho.adaptation_stacks.get(family, 0), int(st)))
-            maho.adaptation_turn_count = sum(maho.adaptation_stacks.values())
-            maho.adaptation_wheel_angle = (math.pi * 0.25 * maho.adaptation_turn_count) % math.tau
-            game.roster.actors[maho.identifier] = maho
-            msg = "TEN SHADOWS! 宿傩继承法轮适应进度，召唤「八握剑异戒神将·魔虚罗」入场！"
-
-    # 7) Sukuna's Ten Shadows -> Summon Merged Beast Agito (<36% HP) for 3v1!
-    if attacker.preset == SUKUNA_PRESET and skill_name == "summon_agito" and not getattr(attacker, "_agito_summoned", False):
-        attacker._agito_summoned = True
-        ax, az = attacker.anchor
-        sp = world_runtime.basic_spawn(
-            AGITO_PRESET,
-            anchor=(ax - 6.0, az + 4.5),
-            hp=720.0,
-            faction=attacker.faction,
-            identifier=f"agito-shadow-{attacker.identifier[:8]}",
-        )
-        agito = game.roster._create_dynamic_actor(sp)
-        if agito is not None:
-            game.roster._apply_spawn_stats(agito, sp)
-            game.roster.actors[agito.identifier] = agito
-            msg = "TEN SHADOWS! 宿傩融合四影召唤「嵌合兽·颚吐」组成 3v1！"
+    # Ten Shadows releases via the AI or domain reflex, not a damaging cast hook.
 
     # 8) Agito's Round Deer RCT: regenerates self (+55 HP) & heals wounded Sukuna/Mahoraga (+45 HP)!
     if attacker.preset == AGITO_PRESET and skill_name == "agito_deer_rct":

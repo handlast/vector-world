@@ -1,5 +1,6 @@
 import { skillPixelMarkup } from "/skill_pixel_icons.js";
 import { syncDomainHud } from "/domain_hud.js";
+import { createChantHud } from "/chant_hud.js";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
@@ -9,6 +10,7 @@ import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { createAnimeSkyDome, AnimeCinemaShader } from "/anime_shaders.js";
 import { ImpactPulseTracker } from "/impact_pulse.js";
+import { makeFurnacePlume, updateFurnacePlume } from "/furnace_flame_fx.js";
 import { isTravelingSlash, makeDismantleBlade, makeProjectileElementArt, projectileArtTraits, SlashContactFx } from "/slash_contact_fx.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { VRMLoaderPlugin, VRMUtils } from "/vendor/three-vrm/three-vrm.module.min.js";
@@ -82,6 +84,8 @@ const ui = {
   ruleJson: $("#rule-json"),
   dropVeil: $("#drop-veil"),
 };
+
+const chantHud = createChantHud();
 
 const COLORS = {
   cyan: 0x5cf4ff,
@@ -244,6 +248,7 @@ const clock = new THREE.Clock();
 const actors = new Map();
 const buildings = new Map();
 const projectiles = new Map();
+const wristReleases = new Map(); // cosmetic phase keyed by an authoritative projectile spawn
 const blackHoles = new Map();
 const domains = new Map();
 const slashEffects = new Map();
@@ -1393,7 +1398,7 @@ function syncProjectiles(items) {
   for (const item of items) {
     const cuttingEdge = isTravelingSlash(item);
     let object = projectiles.get(item.id);
-    if (object && object.cuttingEdge !== cuttingEdge) {
+    if (object && (object.cuttingEdge !== cuttingEdge || object.skill !== item.skill)) {
       removeProjectile(object);
       projectiles.delete(item.id);
       object = null;
@@ -1401,6 +1406,8 @@ function syncProjectiles(items) {
     if (!object) {
       object = makeProjectile(item, cuttingEdge);
       projectiles.set(item.id, object);
+      object.skill=item.skill;
+      if (cuttingEdge && typeof item.owner_id==="string") wristReleases.set(item.owner_id,performance.now());
       scene.add(object.group);
       if (object.trail) scene.add(object.trail);
     }
@@ -1419,6 +1426,12 @@ function syncProjectiles(items) {
 }
 
 function makeProjectile(item, cuttingEdge = false) {
+  if (item.skill === "fuga_flame") {
+    const group=makeFurnacePlume(item.radius);
+    const art=makeProjectileElementArt(item.radius,{...projectileArtTraits(item),fire:false},false);
+    if (art) group.add(art);
+    return { group, cuttingEdge:false, furnace:true };
+  }
   const traits = projectileArtTraits(item);
   const { fire: thermal, electric } = traits;
   let edgeColor = item.color;
@@ -1934,6 +1947,11 @@ function sendPlayerMovement() {
   });
 }
 
+function firstPersonEyeY(actor) {
+  const rest=combatRigs.get(actor.preset)?.standingEyeHeight;
+  return Number.isFinite(rest) ? actor.pos[1]+rest*(actor.scale??1) : Math.max(2.6,actor.pos[1]+.85);
+}
+
 function updateCamera(dt) {
   if (skillAB.active) {
     fpsHands.setVisible(false);
@@ -1966,14 +1984,14 @@ function updateCamera(dt) {
     renderFpsSkillbar(actor.preset, true);
     fpsHands.setVisible(true);
     fpsHands.update(dt, ["run", "dash"].includes(actor.pose), watchedHands.forActor(actor.id));
-    const eyeY = Math.max(2.6, actor.pos[1] + 0.85);
+    const eyeY = firstPersonEyeY(actor);
     fpsWatchAim.set(actor.pos[0], eyeY, actor.pos[2]);
     // Cut directly on a different actor; never drag the camera across the map.
     if (switched || camera.position.distanceToSquared(fpsWatchAim) > 36) camera.position.copy(fpsWatchAim);
     else camera.position.lerp(fpsWatchAim, 1 - Math.exp(-26 * dt));
     const opponent = state.actors.find((target) => target.id === actor.target);
     if (opponent && Math.hypot(opponent.pos[0] - actor.pos[0], opponent.pos[2] - actor.pos[2]) > 0.05) {
-      fpsWatchAim.set(opponent.pos[0], Math.max(2.2, opponent.pos[1] + 0.35), opponent.pos[2]);
+      fpsWatchAim.set(opponent.pos[0], opponent.pos[1]+.78*(firstPersonEyeY(opponent)-opponent.pos[1]), opponent.pos[2]);
     } else {
       const yaw = actor.yaw ?? 0;
       fpsWatchAim.copy(camera.position).add(fpsWatchDirection.set(Math.sin(yaw), -0.04, Math.cos(yaw)));
@@ -1995,7 +2013,7 @@ function updateCamera(dt) {
       -Math.cos(fpsYaw) * Math.cos(fpsPitch),
     ).normalize();
     // Eye-level first-person view with subtle stride bob.
-    const eyeY = Math.max(2.6, actor.pos[1] + 0.85);
+    const eyeY = firstPersonEyeY(actor);
     const bobY = isMoving ? Math.sin(performance.now() * 0.013) * 0.08 : 0.0;
     const eyePos = new THREE.Vector3(actor.pos[0], eyeY + bobY, actor.pos[2]);
     if (lastPlayerFpsActorId !== actor.id || camera.position.distanceToSquared(eyePos) > 36) {
@@ -2245,7 +2263,7 @@ function syncRenderModeVisibility() {
     // and shallow base otherwise cover the bottom of an authentic crater.
     groundLandscape.decor.visible = !vectorCityActive;
     groundLandscape.backing.position.y = vectorCityActive ? -4.8 : -0.58;
-    groundLandscape.shrine.visible = !skillAB.active;
+    groundLandscape.shrine.visible = !skillAB.active && !state?.domains?.some(d => d.id === "malevolent_shrine" || d.id === "unlimited_void");
   }
   const useVrmForActors = Boolean(externalModel) && !skillAB.active;
   // Real 24,711-voxel destructible city ALWAYS active in vectorMode;
@@ -2418,7 +2436,8 @@ function connectWebSocket() {
         // A windup ACK admits the cast; it does not mean hand or hit
         // release yet. The following snapshots animate the open palm.
         if (payload.skill !== "cleave" || payload.phase !== "windup") {
-          fpsHands.triggerGesture(payload.skill === "cleave" ? "sign_cleave" : "sign_dismantle", .30);
+          const touch=payload.variant==="point_blank" && payload.skill==="dismantle";
+          fpsHands.triggerGesture(touch ? "sign_zero_dismantle" : payload.skill === "cleave" ? "sign_cleave" : "sign_dismantle", touch ? .16 : .24);
           pulseCrosshair();
         }
         return;
@@ -2567,6 +2586,7 @@ const vectorRuleHud = (() => {
 
 function applyState(payload, reset, fullVectorFrame) {
   if (reset) {
+    chantHud.reset();
     currentScene = payload.scene_id;
     if (!skillAB.active) ui.scene.value = currentScene;
     clearBuildingProxies();
@@ -2580,6 +2600,7 @@ function applyState(payload, reset, fullVectorFrame) {
     for (const mesh of projectiles.rigidBlocks?.values() ?? []) scene.remove(mesh);
     projectiles.rigidBlocks?.clear();
     projectiles.clear();
+    wristReleases.clear();
     for (const object of blackHoles.values()) scene.remove(object.group);
     blackHoles.clear();
     fxDirector.clear();
@@ -2603,6 +2624,7 @@ function applyState(payload, reset, fullVectorFrame) {
     vectorRenderer.clear();
   }
   if (fullVectorFrame) vectorRenderer.applyBinaryFrame(fullVectorFrame);
+  chantHud.update(payload.director?.hud_chants, payload.actors);
   mahoragaAdaptation = skillAB.active ? null
     : readMahoragaAdaptation(payload.actors.find(({ preset }) => preset === "mahoraga"));
   adaptationReadout(mahoragaAdaptation);
@@ -2663,7 +2685,13 @@ function animate() {
   const dt = Math.min(0.05, clock.getDelta());
   updateCamera(dt); // Select the POV before deciding which world model to hide.
   skillABFx.update(frameStart);
-  slashContactFx.advance(dt, camera, !skillAB.active, slashDisplayAnchor);
+  for (const [id,start] of wristReleases) if (frameStart-start>=190) wristReleases.delete(id);
+  for (const shot of projectiles.values()) if (shot.furnace) updateFurnacePlume(shot.group,frameStart*.001);
+  for (const rig of combatRigs.values()) if(rig.cutSurface) rig.cutSurface.alpha.value.set(0,0);
+  slashContactFx.advance(dt, camera, !skillAB.active, slashDisplayAnchor, (e,r,size,ink,chalk)=>{
+    const victim=state?.actors.find(a=>a.id===e.targetId);
+    return victim && combatRigs.get(victim.preset)?.paintCleave(e,r,size,ink,chalk);
+  });
   if (state?.actors) {
     const useVrmForActors = Boolean(externalModel) && !skillAB.active;
     const alivePresets = new Set(state.actors.map((a) => a.preset));
@@ -2691,7 +2719,8 @@ function animate() {
       const motion = skillAB.active ? skillABFx.actionFor(actorState.id) : actionsMap[actorState.id];
       rig.update(actorState, motion, dt, adaptation, duelPose, {
         hit: slashContactFx.impactFor(actorState.id),
-        followThrough: slashContactFx.followThroughFor(actorState.id),
+        followThrough: slashContactFx.followThroughFor(actorState.id)
+          ?? (wristReleases.has(actorState.id) ? {skill:"dismantle",progress:(frameStart-wristReleases.get(actorState.id))/190} : null),
       });
       const extActor = actors.get(actorState.preset);
       if (extActor?.root) {
@@ -2714,23 +2743,12 @@ function animate() {
       slashEffects.delete(key);
     }
   }
-  domainClashVfx.update(dt);
+  domainClashVfx.update(dt, camera, animeSky?.material);
   for (const field of blackHoles.values()) {
     field.disk.rotation.z += 0.018;
     field.group.rotation.y += 0.003;
   }
 
-  // Animate the Shibuya night sky and domain tint.
-  if (animeSky?.material?.uniforms) {
-    animeSky.material.uniforms.uTime.value += dt;
-    const domActive = Boolean(state?.domain?.active);
-    const domOwner = state?.domain?.owner_preset || "";
-    const targetMix = domActive ? 0.55 : 0.0;
-    animeSky.material.uniforms.uDomainMix.value += (targetMix - animeSky.material.uniforms.uDomainMix.value) * Math.min(1, dt * 4.0);
-    if (domActive) {
-      animeSky.material.uniforms.uDomainTint.value.setHex(domOwner === "gojo_satoru" ? 0x0b2a5c : 0x3b0812);
-    }
-  }
   composer.render();
   performanceProbe.renderedFrames += 1;
   performanceProbe.frameCount += 1;
@@ -3109,10 +3127,12 @@ window.__ANIME_ARENA__ = {
         handPose: fpsHands.renderedPose,
         handMeshes: fpsHands.handMeshes,
         cameraEye: camera.position.toArray(),
-        handProps: ["blueOrb", "redOrb", "purpleOrb", "fugaBow", "sealRing", "bfSpark"]
+        handProps: ["blueOrb", "redOrb", "purpleOrb", "fugaFlame", "sealRing", "bfSpark"]
           .filter((prop) => fpsHands.root.visible && fpsHands[prop].visible),
       },
       lastImpactKind,
+      furnaceFlights: Array.from(projectiles.entries()).filter(([,p])=>p.furnace)
+        .map(([id,p])=>({id,pos:p.group.position.toArray(),name:p.group.name,trail:Boolean(p.trail)})),
       nativeSlash: {
         ...slashContactFx.diagnostics,
         travelingBlades: Array.from(projectiles.entries())

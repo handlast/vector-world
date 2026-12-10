@@ -146,24 +146,20 @@ class UniversalBossAITest(unittest.TestCase):
                 game.roster.actors[gojo.identifier] = gojo
                 game.roster.actors[sukuna.identifier] = sukuna
 
-                # Push Sukuna below 65% HP partway so Ten Shadows Mahoraga summon triggers during the test
+                # A clash in a generic roster is still genuine; HP alone must not
+                # inject a shadow at any point. The prepared Void rescue has a live
+                # Shinjuku ArenaBridge replay in test_ten_shadows_rescue.
+                sukuna.hp = sukuna.max_hp * .40
                 events = []
-                for step_i in range(180):
-                    if step_i == 60 and sukuna.hp > sukuna.max_hp * 0.41:
-                        sukuna.hp = sukuna.max_hp * 0.40
-                    events.extend(boss_ai.step_all(game, 0.05))
-
+                for i in range(100):
+                    game.elapsed += .05
+                    events.extend(boss_ai.step_all(game, .05))
                 joined = " ".join(events)
                 self.assertIn("gojo", joined.lower())
                 self.assertIn("sukuna", joined.lower())
                 self.assertTrue(gojo.domain_clashed or sukuna.domain_clashed)
-                self.assertTrue(getattr(sukuna, "_mahoraga_summoned", False))
-                # Verify Mahoraga was genuinely spawned onto Sukuna's faction!
-                maho_allies = [
-                    a for a in game.roster.actors.values()
-                    if a.preset == "mahoraga" and a.faction == "team_b" and a.alive
-                ]
-                self.assertTrue(maho_allies, "Sukuna must summon Mahoraga onto team_b")
+                self.assertFalse(any(a.preset == "mahoraga" and a.faction == "team_b"
+                                     and a.alive for a in game.roster.actors.values()))
             finally:
                 game.close()
 
@@ -184,18 +180,24 @@ class UniversalBossAITest(unittest.TestCase):
                 game.roster.actors[gojo.identifier] = gojo
                 game.roster.actors[sukuna.identifier] = sukuna
 
-                # Drive Sukuna across Phase 2 (<70% Mahoraga) and Phase 2.5 (<55% Agito)
-                for step_i in range(240):
-                    if step_i == 40 and sukuna.hp > sukuna.max_hp * 0.41:
-                        sukuna.hp = sukuna.max_hp * 0.40
-                    if step_i == 110 and sukuna.hp > sukuna.max_hp * 0.35:
-                        sukuna.hp = sukuna.max_hp * 0.34
-                    boss_ai.step_all(game, 0.05)
-
-                self.assertTrue(getattr(sukuna, "_mahoraga_summoned", False))
-                self.assertTrue(getattr(sukuna, "_agito_summoned", False))
-                agito_list = [a for a in game.roster.actors.values() if a.preset == shinjuku_duel.AGITO_PRESET]
-                self.assertTrue(agito_list, "Sukuna must summon Merged Beast Agito for 3v1")
+                game.duel_preset, game.battle_phase = "shinjuku", 2
+                # Genuine nearby Black Flash contact, not a scripted HP threshold.
+                boss_ai._move_actor(game, gojo, 8., 0.)
+                self.assertTrue(boss_ai.cleave_can_reach(game, gojo, sukuna))
+                self.assertGreater(boss_ai._apply_damage_to_actor(
+                    game, gojo, sukuna, "black_flash", boss_ai.resolve_profile(gojo)), 0)
+                maho = shinjuku_duel.release_shadow(game, sukuna, "mahoraga", gojo)
+                agito = shinjuku_duel.release_shadow(game, sukuna, "agito", gojo)
+                self.assertIsNotNone(maho)
+                self.assertIsNotNone(agito)
+                self.assertEqual((maho.faction, agito.faction), ("team_b", "team_b"))
+                # The real surviving ally's skill is still functional in the same roster.
+                agito.hp *= .5
+                damaged = agito.hp
+                shinjuku_duel._shinjuku_on_cast(game, agito, gojo, "agito_deer_rct", 18.)
+                self.assertGreater(agito.hp, damaged)
+                damage, _ = shinjuku_duel._shinjuku_on_cast(game, gojo, agito, "lapse_blue", 34.)
+                self.assertAlmostEqual(damage, 34. * 3.2 * 1.25)  # Black Flash boosted the next technique
             finally:
                 game.close()
 

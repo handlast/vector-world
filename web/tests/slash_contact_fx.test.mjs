@@ -147,22 +147,41 @@ test("Cleave rig loads an open hand by the shoulder, then chops across and down 
   rig.dispose();
 });
 
-test("Cleave is one short readable score that outlasts the hit pose, not a flying blade or a large X", () => {
+test("Cleave is a cluster of fine intersecting scratches, not a flying blade or a large X", () => {
   const scene = new Scene();
   const camera = new PerspectiveCamera();
   const fx = new SlashContactFx(scene);
   fx.sync([contact({ skill: "cleave" })]);
   fx.advance(0, camera);
   const group = scene.children.find((child) => child.visible);
-  const distinctCuts = group.children.filter((child) => child.visible && child.name !== "cleave-bite-flecks");
-  assert.equal(distinctCuts.length, 2); // one short score, body and edge
+  const distinctCuts = group.children.filter((child) => child.visible);
+  assert.equal(distinctCuts.length, 2); // six scores in one ink/chalk pair
+  assert.deepEqual(distinctCuts.map((m) => m.name), ["cleave-interlaced-ink", "cleave-interlaced-chalk"]);
+  assert.equal(fx.diagnostics.active[0].cuts, 1);
+  assert.equal(fx.diagnostics.active[0].scores, 6);
   const { geometry, material } = distinctCuts[1];
   geometry.computeBoundingBox();
   const size = geometry.boundingBox.getSize(new Vector3());
-  assert.ok(size.x > 1.75 && size.x < 2 && size.y < .2);
+  assert.ok(size.x > 1.5 && size.x < 1.75 && size.y > .7 && size.y < .95);
   const points = geometry.getAttribute("position");
-  assert.equal(points.getX(8), 0);
-  assert.ok(Math.abs(points.getY(8) + points.getY(9)) < 1e-6);
+  const tip = (i) => [points.getX(i), points.getY(i)];
+  const directions = [];
+  const stroke = [];
+  for (let i = 0; i < 6; i++) {
+    const [a, b] = [tip(i * 14), tip(i * 14 + 12)];
+    assert.deepEqual(a, tip(i * 14 + 1));
+    assert.deepEqual(b, tip(i * 14 + 13));
+    directions.push(Math.sign((b[0] - a[0]) * (b[1] - a[1])));
+    stroke.push([a, b]);
+    const middleA = tip(i * 14 + 6), middleB = tip(i * 14 + 7);
+    assert.ok(Math.hypot(...middleB.map((v,k) => v - middleA[k])) < .026);
+  }
+  assert.ok(directions.includes(1) && directions.includes(-1));
+  const side = ([a,b], [x,y]) => (b[0]-a[0])*(y-a[1]) - (b[1]-a[1])*(x-a[0]);
+  for (const pair of [[0,3], [1,4]]) {
+    const [a,b] = pair.map(i => stroke[i]);
+    assert.ok(side(a,b[0]) * side(a,b[1]) < 0 && side(b,a[0]) * side(b,a[1]) < 0);
+  }
   const initialOpacity = material.opacity;
   fx.advance(.05, camera);
   assert.ok(material.opacity < initialOpacity);
@@ -250,7 +269,7 @@ test("Cleave mark draws above the victim wrist along the same projected ray", ()
 });
 
 
-test("Cleave uses one short contact snap and local edge flecks, then drops into a compact seam", () => {
+test("Cleave snaps a single compact contact cluster, then fades without repeat impacts", () => {
   const fx = new SlashContactFx(new Scene());
   const camera = new PerspectiveCamera();
   fx.sync([contact({ skill: "cleave" })]);
@@ -261,7 +280,7 @@ test("Cleave uses one short contact snap and local edge flecks, then drops into 
   assert.ok(fx.impactFor("g").hold > 1.3);
   fx.advance(.03, camera);
   const snap = fx.diagnostics.active[0];
-  assert.ok(snap.edgeSpan > first.edgeSpan * 1.5 && snap.edgeSpan < 2);
+  assert.ok(snap.edgeSpan > first.edgeSpan * 1.45 && snap.edgeSpan < 2);
   assert.deepEqual(snap.point, first.point);
   fx.advance(.05, camera);
   const tail = fx.diagnostics.active[0];
@@ -278,4 +297,58 @@ test("Cleave uses one short contact snap and local edge flecks, then drops into 
   fx.advance(0, camera);
   assert.equal(fx.diagnostics.active.length, 0);
   assert.equal(fx.impactFor("g"), null);
+});
+
+test("zero-distance Dismantle is a single short seam from confirmed touch, never a projectile or cross-hatch",()=>{
+  const scene=new Scene(), fx=new SlashContactFx(scene);
+  const camera=new PerspectiveCamera();
+  const zero={skill:"dismantle",variant:"point_blank"};
+  assert.equal(isTravelingSlash(zero),false);
+  fx.sync([contact({...zero,kind:"blocked",damage:0})]);fx.advance(0,camera);
+  assert.equal(fx.diagnostics.active.length,0);
+  fx.sync([contact({...zero,seq:2}),contact({...zero,seq:2})]);fx.advance(0,camera);
+  assert.equal(fx.diagnostics.active.length,1);
+  const group=scene.children.find(o=>o.visible);
+  assert.deepEqual(group.children.filter(o=>o.visible).map(o=>o.name),["point-blank-ink","point-blank-chalk"]);
+  assert.equal(fx.followThroughFor("s").variant,"point_blank");
+  const ink=group.children.find(o=>o.visible);
+  ink.geometry.computeBoundingBox();
+  const extent=ink.geometry.boundingBox.getSize(new Vector3());
+  assert.ok(extent.x/extent.y>15 && extent.x<1.6);
+  fx.advance(.06,camera);fx.advance(.06,camera);fx.advance(.03,camera);
+  assert.equal(fx.diagnostics.active.length,0);
+});
+
+test("first-person casting fingers actually bend at the knuckles, show different silhouettes, and fit both viewports",()=>{
+  for(const aspect of [16/9,9/16]){
+    const camera=new PerspectiveCamera(46,aspect,.1,420), hands=new FpsHandRig(camera);
+    hands.setVisible(true);hands.setPreset("ryomen_sukuna");
+    for(const [name,stage,p] of [
+      ["sign_cleave","windup",.82],["sign_cleave","release",.48],
+      ["sign_dismantle","release",.33],["sign_zero_dismantle","release",.33],["sign_fuga","windup",.79]]){
+      hands.update(.016,false,{name,stage,progress:p});
+      for(const hand of [hands.left,hands.right]) for(const [finger,pivot] of Object.entries(hand.fingers)){
+        const pt=pivot.userData.tip.getWorldPosition(new Vector3()).project(camera);
+        assert.ok(pt.toArray().every(v=>Number.isFinite(v)&&Math.abs(v)<1),[aspect,name,finger,pt.toArray()]);
+        assert.ok(pivot.userData.knuckles.length===(finger==="thumb"?1:2));
+      }
+      const r=hands.handMeshes.right.fingerCurl;
+      if(name==="sign_cleave") assert.ok(r.thumb>1 && r.index<.1 && r.middle<.1 && r.ring<.1 && r.pinky<.1);
+      if(name.includes("dismantle")) assert.ok(r.index<.12 && r.middle<.12 && r.ring>1 && r.pinky>1);
+      if(name==="sign_fuga") for(const f of ["index","pinky"])
+        assert.equal(hands.left.fingers[f].rotation.y,-hands.right.fingers[f].rotation.y);
+    }
+    // Shared palm/knuckle mesh must not clip or replace the other fighter's signs.
+    hands.setPreset("gojo_satoru");
+    for(const name of ["sign_blue","sign_red","sign_purple","sign_void_seal"]){
+      for(const progress of [.15,.5,.85]){
+        hands.update(.016,false,{name,stage:"windup",progress});
+        assert.equal(hands.renderedGesture,name);
+        for(const hand of [hands.left,hands.right]) for(const pivot of Object.values(hand.fingers)){
+          const p=pivot.userData.tip.getWorldPosition(new Vector3()).project(camera);
+          assert.ok(p.toArray().every(v=>Number.isFinite(v)&&Math.abs(v)<1),[aspect,name,progress,p.toArray()]);
+        }
+      }
+    }
+  }
 });

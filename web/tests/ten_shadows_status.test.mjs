@@ -1,12 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { tenShadowsLabels } from "../ten_shadows_status.js";
-
-test("the summon HUD renders thresholds and prerequisites reported by the server", () => {
-  const pending = { mahoraga: { threshold: 0.42, state: "ready" },
-    agito: { threshold: 0.36, state: "wait_mahoraga" } };
-  assert.deepEqual(tenShadowsLabels(pending), ["<42% HP · 已满足", "<36% HP · 需先召魔虚罗"]);
-  assert.deepEqual(tenShadowsLabels({ ...pending, mahoraga: { threshold: 0.51, state: "burnout" } }),
-    ["<51% HP · 熔断中", "<36% HP · 需先召魔虚罗"]);
+test("the HUD reports adaptation, actual presence and opportunity without hard HP cutoffs", () => {
+  const snap = {mahoraga: {state: "wait_pressure"}, agito: {state: "wait_mahoraga"},
+    void_turns: 3, turns_required: 4};
+  assert.deepEqual(tenShadowsLabels(snap), ["无量适应 3/4 · 等待战机", "需魔虚罗在场"]);
+  assert.deepEqual(tenShadowsLabels({...snap, void_turns: 4, emergency: true}),
+    ["无量适应 4/4 · 可迎击结界", "需魔虚罗在场"]);
   assert.deepEqual(tenShadowsLabels(null), ["", ""]);
 });

@@ -619,6 +619,7 @@ class ArenaBridge:
             projectiles.append(
                 {
                     "id": projectile.identifier,
+                    "owner_id": projectile.owner_id,
                     "pos": [round(float(v), 3) for v in projectile.position],
                     "velocity": [round(float(v), 3) for v in projectile.velocity],
                     "trail": [
@@ -748,7 +749,7 @@ class ArenaBridge:
             "winner": self._winner(),
             "actors": self._serialize_actors(),
             "skill_ab": self.skill_ab.serialize(self) if self.skill_ab is not None else None,
-            "ten_shadows": shinjuku_duel.ten_shadows_status(sukuna, phase) if sukuna else None,
+            "ten_shadows": shinjuku_duel.ten_shadows_status(sukuna, phase, self.game) if sukuna else None,
             "buildings": self._serialize_buildings(),
             "rigid_blocks": self._serialize_rigid_blocks(),
             "projectiles": self._serialize_projectiles(),
@@ -974,14 +975,23 @@ class ArenaBridge:
                     and boss_ai.are_factions_hostile(actor.faction, target.faction)):
                 self._spawn_skill(actor, "cleave", target=target)
 
-    def _spawn_skill(self, actor, skill: str, *, aim=None, target=None):
+    def _spawn_skill(self, actor, skill: str, *, aim=None, target=None, point_blank=False):
         if actor is None:
             return False
         opponent = target if target is not None else self._opponent(actor)
         if opponent is None:
             return False
+        if skill in ("summon_mahoraga", "summon_agito"):
+            return shinjuku_duel.release_shadow(self.game, actor, skill.removeprefix("summon_"), opponent) is not None
         if skill == "cleave" and not boss_ai.cleave_can_reach(self.game, actor, opponent):
             return False
+        if skill == "dismantle" and point_blank:
+            if not boss_ai.cleave_can_reach(self.game, actor, opponent):
+                return False
+            boss_ai._apply_damage_to_actor(self.game, actor, opponent, skill, boss_ai.resolve_profile(actor),
+                                          contact_variant="point_blank")
+            shinjuku_duel.record_completed_duel_skill(actor, opponent, skill)
+            return True
         if skill == "world_cutting_slash" and not self._world_slash_ready(actor):
             return False
         profile = boss_ai.SKILL_DAMAGE_PROFILE.get(
@@ -990,12 +1000,13 @@ class ArenaBridge:
         )
         base_damage, _damage_type, mode, radius, strength = profile
         if skill in combat_feel.PROJECTILE_VISUALS:
+            shot_point = boss_ai.furnace_cast_point if skill == "fuga_flame" else boss_ai._actor_pos
             self.game.combat_feel.spawn_projectile(
                 actor.identifier,
                 actor.faction,
                 skill,
-                boss_ai._actor_pos(actor),
-                aim if skill == "world_cutting_slash" and aim is not None else boss_ai._actor_pos(opponent),
+                shot_point(actor),
+                aim if skill == "world_cutting_slash" and aim is not None else shot_point(opponent),
                 power=base_damage,
                 dest_mode=mode,
                 dest_radius=radius,
@@ -1026,7 +1037,8 @@ class ArenaBridge:
         damage, _, mode, radius, strength = boss_ai.SKILL_DAMAGE_PROFILE[plan.carrier_id]
         if not loadout.reserve(plan, float(self.game.elapsed)):
             return {"ok": False, "reason": "loadout_resource_or_cooldown"}
-        self.game.combat_feel.spawn_cast_plan(actor, plan, boss_ai._actor_pos(actor), boss_ai._actor_pos(opponent),
+        shot_point = boss_ai.furnace_cast_point if plan.carrier_id == "fuga_flame" else boss_ai._actor_pos
+        self.game.combat_feel.spawn_cast_plan(actor, plan, shot_point(actor), shot_point(opponent),
                                              power=damage, dest_mode=mode, dest_radius=radius, strength=strength,
                                              request_id=request_id)
         return {"ok": True, "actor": actor.identifier, "skill": plan.carrier_id, "slot": slot}
@@ -1094,13 +1106,19 @@ class ArenaBridge:
         if kind == "cast_skill":
             skill = str(command.get("skill", ""))
             owner_id = str(command.get("actor_id", ""))
-            sukuna_skill = skill in ("malevolent_shrine", "dismantle", "cleave", "world_cutting_slash")
+            sukuna_skill = skill in ("summon_mahoraga", "summon_agito", "malevolent_shrine", "dismantle", "zero_dismantle", "cleave", "world_cutting_slash")
             preset = shinjuku_duel.SUKUNA_PRESET if sukuna_skill else shinjuku_duel.GOJO_PRESET
             actor = self._actor(owner_id) if owner_id else self._duelist(preset)
-            if skill in ("dismantle", "cleave", "world_cutting_slash") and (
+            if skill in ("dismantle", "zero_dismantle", "cleave", "world_cutting_slash") and (
                 actor is None or actor.preset != shinjuku_duel.SUKUNA_PRESET
             ):
                 return {"ok": False, "skill": skill, "reason": "wrong_caster"}
+            if skill == "zero_dismantle":
+                if float(getattr(actor, "domain_burnout", 0.0)) > 0.0:
+                    return {"ok": False, "skill": "dismantle", "reason": "ct_burnout"}
+                ok = self._spawn_skill(actor, "dismantle", point_blank=True)
+                return {"ok": ok, "skill": "dismantle", "variant": "point_blank", "actor": actor.identifier,
+                        **({} if ok else {"reason": "point_blank_out_of_range"})}
             if skill == "world_cutting_slash":
                 if not self._world_slash_ready(actor):
                     return {"ok": False, "skill": skill, "reason": "world_slash_locked"}
@@ -1216,10 +1234,14 @@ class ArenaBridge:
                             self.director._set_action(opponent.identifier, "hit_heavy", 0.45, hit_flash=0.35)
                         self._spawn_skill(actor, skill)
                     else:
-                        ok = self._spawn_skill(actor, skill)
+                        target = self._opponent(actor) if skill == "dismantle" else None
+                        point_blank = target is not None and boss_ai.cleave_can_reach(self.game, actor, target)
+                        ok = self._spawn_skill(actor, skill, target=target, point_blank=point_blank)
                         if skill in ("cleave", "dismantle"):
                             result = {"ok": ok, "actor": actor.identifier, "skill": skill,
                                       "pos": list(actor.anchor), "blocked": blocked}
+                            if point_blank and ok:
+                                result["variant"] = "point_blank"
                             if not ok:
                                 result["reason"] = "cleave_out_of_range" if skill == "cleave" else "cast_unavailable"
                             return result

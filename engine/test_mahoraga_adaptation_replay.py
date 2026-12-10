@@ -48,12 +48,13 @@ class MahoragaAdaptationReplayTest(unittest.TestCase):
         feel = self.game.combat_feel
         power, _family, dest_mode, radius, strength = boss_ai.SKILL_DAMAGE_PROFILE[skill]
         owner = self.gojo if skill in {"lapse_blue", "reversal_red", "arcane_impact"} else self.attacker
-        to = boss_ai._actor_pos(self.mahoraga)
+        aim_point = boss_ai.furnace_cast_point if skill == "fuga_flame" else boss_ai._actor_pos
+        to = aim_point(self.mahoraga)
         if misses:
             to = (to[0], to[1], to[2] + 22.0)
         shot = feel.spawn_projectile(
             owner.identifier, owner.faction, skill,
-            boss_ai._actor_pos(owner), to, power=power,
+            aim_point(owner), to, power=power,
             dest_mode=dest_mode, dest_radius=radius, strength=strength,
         )
         start = tuple(shot.position)

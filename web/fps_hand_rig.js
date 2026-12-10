@@ -1,10 +1,11 @@
 import * as THREE from "three";
+import { makeFurnaceEmber, updateFurnaceEmber } from "./furnace_flame_fx.js";
 
 /**
  * 3D Cel-Shaded First-Person Hands & Authentic JJK Mudra / Hand-Sign Viewmodel.
  * Attached directly to the PerspectiveCamera so the player sees sculpted hands
  * performing Gojo's Taishakuten Mudra (Unlimited Void), Blue/Red/Purple merges,
- * Black Flash fists, and Sukuna's Enmaten Mudra (Malevolent Shrine) & Fuga Flame Bow.
+ * Black Flash fists, and Sukuna's Enmaten Mudra (Malevolent Shrine) & Furnace flame.
  */
 
 function celMat(hex, emissiveHex = 0x000000, emissiveIntensity = 0.0) {
@@ -50,7 +51,16 @@ function buildArticulatedHand(side, palette) {
 
   // Palm
   const skinMat = celMat(palette.skin);
-  const palm = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.036, 0.105), skinMat);
+  // A palm tapers from a narrow wrist into broad knuckles; an extruded
+  // six-sided silhouette leaves room for a distinct thumb web.
+  const outline = new THREE.Shape();
+  [[-.035,.054],[-.047,.015],[-.049,-.036],[-.035,-.050],[.033,-.052],[.047,-.039],[.044,.013],[.031,.054]]
+    .forEach(([x,z],i) => i ? outline.lineTo(x*side,-z) : outline.moveTo(x*side,-z));
+  outline.closePath();
+  const palmGeo = new THREE.ExtrudeGeometry(outline, {depth:.024, bevelEnabled:true,
+    bevelThickness:.004, bevelSize:.004, bevelSegments:1, steps:1, curveSegments:1});
+  palmGeo.rotateX(-Math.PI/2).translate(0,-.012,0);
+  const palm = new THREE.Mesh(palmGeo, skinMat);
   palm.name = "palm";
   palm.position.set(0, -0.015, 0.01);
   arm.add(palm);
@@ -67,13 +77,24 @@ function buildArticulatedHand(side, palette) {
   for (const [name, fx, fy, fz, radius, len] of specs) {
     const pivot = new THREE.Group();
     pivot.position.set(fx, fy, fz);
-    const seg = new THREE.Mesh(
-      new THREE.CylinderGeometry(radius * 0.78, radius, len, 7),
-      skinMat,
-    );
-    seg.rotation.x = Math.PI * 0.5;
-    seg.position.z = -len * 0.5;
-    pivot.add(seg);
+    // Three tapered phalanges rather than a single cylinder hinged like a
+    // lever. Curl distributes over two additional knuckles; straight poses
+    // keep visible finger gaps and all five fingertips stay independent.
+    const joints=[], parts=name==="thumb" ? [.54,.46] : [.43,.32,.25];
+    let joint=pivot;
+    for (let i=0;i<parts.length;i++) {
+      const l=len*parts[i], width=radius*.68*(1-.12*i);
+      const seg=new THREE.Mesh(new THREE.CylinderGeometry(width*.82,width,l+.001,7),skinMat);
+      seg.rotation.x=-Math.PI*.5;
+      seg.position.z=-l*.5;
+      joint.add(seg);
+      const next=new THREE.Group(); next.position.z=-l;
+      joint.add(next);
+      if (i<parts.length-1) joints.push(next);
+      else { next.name=name+"-tip"; pivot.userData.tip=next; }
+      joint=next;
+    }
+    pivot.userData.knuckles=joints;
     arm.add(pivot);
     fingers[name] = pivot;
   }
@@ -180,22 +201,11 @@ export class FpsHandRig {
     this.purpleOrb.add(this.purpleRing);
     this.root.add(this.purpleOrb);
 
-    // 4. Sukuna First-Person Blazing Fuga Bow & Arrow
-    this.fugaBow = new THREE.Group();
-    this.fugaBow.visible = false;
-    const bowArc = new THREE.Mesh(
-      new THREE.TorusGeometry(0.28, 0.016, 8, 24, Math.PI * 0.92),
-      new THREE.MeshBasicMaterial({ color: 0xff7a18, transparent: true, opacity: 0.92, blending: THREE.AdditiveBlending, depthWrite: false }),
-    );
-    bowArc.rotation.z = -Math.PI * 0.46;
-    this.fugaBow.add(bowArc);
-    this.fugaArrow = new THREE.Mesh(
-      new THREE.ConeGeometry(0.028, 0.44, 6),
-      new THREE.MeshBasicMaterial({ color: 0xfff0aa, transparent: true, opacity: 0.96, blending: THREE.AdditiveBlending, depthWrite: false }),
-    );
-    this.fugaArrow.rotation.x = -Math.PI * 0.5;
-    this.fugaBow.add(this.fugaArrow);
-    this.root.add(this.fugaBow);
+    // 4. Two hands channel a flame; there is no held implement.
+    this.fugaFlame = makeFurnaceEmber(.066);
+    this.fugaFlame.rotation.set(0,.1,-.16);
+    this.fugaFlame.visible = false;
+    this.root.add(this.fugaFlame);
 
     // 5. Black Flash Knuckle Spark (pitch-black core + crimson halo)
     this.bfSpark = new THREE.Group();
@@ -255,6 +265,8 @@ export class FpsHandRig {
       // Mesh fingers extend along local -Z, so positive semantic curl is
       // negative X rotation (towards the underside of the palm).
       pivot.rotation.set(-cfg[0], cfg[1], cfg[2]);
+      for (const [i,knuckle] of pivot.userData.knuckles.entries())
+        knuckle.rotation.x = -Math.min(1.15,cfg[0] * (i ? .57 : .83));
     }
   }
 
@@ -270,7 +282,7 @@ export class FpsHandRig {
     this.blueOrb.visible = false;
     this.redOrb.visible = false;
     this.purpleOrb.visible = false;
-    this.fugaBow.visible = false;
+    this.fugaFlame.visible = false;
     this.bfSpark.visible = false;
     this.sealRing.visible = false;
 
@@ -413,17 +425,20 @@ export class FpsHandRig {
         this.purpleRing.rotation.z = p * 16.0;
       }
     } else if (g === "sign_fuga") {
-      // Sukuna Fuga Flame Bow: Left hand holds blazing bow forward, right hand draws arrow back!
-      const draw = Math.min(1.0, p * 1.4);
-      lPos.set(-0.12, -0.10, -0.52);
-      rPos.set( 0.14, -0.10, -0.34 + draw * 0.14);
-      lRot.set(0.0, 0.35, 0.0);
-      rRot.set(0.0, -0.45, 0.0);
-      this._setFingers(this.left, fist);
-      this._setFingers(this.right, fist);
-      this.fugaBow.visible = true;
-      this.fugaBow.position.set(-0.04, -0.08, -0.62);
-      this.fugaArrow.position.z = 0.05 + draw * 0.14;
+      const released = observedGesture?.stage === "release";
+      const gather = THREE.MathUtils.smoothstep(p, 0, .72);
+      const thrust = released ? 1 - THREE.MathUtils.smoothstep(p,.22,.98) : 0;
+      lPos.set(-.18+.063*gather, -.12+.05*gather, -.47-.16*thrust);
+      rPos.set(.18-.069*gather, -.13+.047*gather, -.44-.12*thrust);
+      lRot.set(1.12-.30*thrust,-.48,-.34);
+      rRot.set(1.05-.24*thrust,.48,.34);
+      const channel = side => ({thumb:[.23,side*.60,0],index:[.32,side*.21,0],
+        middle:[.40,side*.055,0],ring:[.53,-side*.11,0],pinky:[.68,-side*.26,0]});
+      this._setFingers(this.left,channel(-1));
+      this._setFingers(this.right,channel(1));
+      this.fugaFlame.visible = !released;
+      this.fugaFlame.position.set(0,-.045,-.65);
+      updateFurnaceEmber(this.fugaFlame,performance.now()*.001,{charge:gather,opacity:.55+.45*gather});
     } else if (g === "sign_cleave") {
       const windup = observedGesture?.stage === "windup";
       const ease = THREE.MathUtils.smoothstep;
@@ -439,10 +454,20 @@ export class FpsHandRig {
         -.28 + .74 * load - .58 * sweep - .16 * recover,
         .16 + .91 * load - 1.65 * sweep + .65 * recover);
       this._setFingers(this.right, {
-        thumb: [.49, -.23, 0], index: [.038, 0, 0], middle: [.038, 0, 0],
-        ring: [.045, 0, 0], pinky: [.06, 0, 0],
+        thumb: [1.02, -.29, -.16], index: [.032, .075, 0], middle: [.035, .018, 0],
+        ring: [.045, -.036, 0], pinky: [.06, -.085, 0],
       });
-    } else if (g === "sign_dismantle" || g === "sign_world_slash") {
+    } else if (g === "sign_dismantle" || g === "sign_zero_dismantle") {
+      // A two-finger wrist cut from below the shoulder. The variant at touch
+      // stops at the fingertips: no shoulder-wide sword swing or midair beam.
+      const touch=g==="sign_zero_dismantle", wind=observedGesture?.stage==="windup";
+      const kick=wind ? -.17*p : Math.sin(Math.min(1,p/.76)*Math.PI);
+      rPos.set(.153-(touch?.053:.111)*kick,-.135+.038*kick,-.49-(touch?.074:.12)*kick);
+      rRot.set(.61+.13*kick,-.55+.73*kick,.78-(touch?.49:1.02)*kick);
+      this._setFingers(this.right,{thumb:[.82,-.20,0],index:[.07,.14,0],middle:[.10,-.03,0],
+        ring:[1.15,-.04,0],pinky:[1.38,-.07,0]});
+      this._setFingers(this.left,brace);
+    } else if (g === "sign_world_slash") {
       // Sukuna Slash / World Slash: sweeping palm slash across screen!
       const sweep = Math.sin(Math.min(1.0, p * 1.5) * Math.PI);
       rPos.set(0.24 - sweep * 0.44, -0.12 + sweep * 0.06, -0.44 - sweep * 0.14);
@@ -492,7 +517,7 @@ export class FpsHandRig {
     };
     fit(lPos);
     fit(rPos);
-    for (const prop of [this.blueOrb, this.redOrb, this.purpleOrb, this.fugaBow, this.bfSpark, this.sealRing]) {
+    for (const prop of [this.blueOrb, this.redOrb, this.purpleOrb, this.fugaFlame, this.bfSpark, this.sealRing]) {
       if (prop.visible) fit(prop.position);
     }
     this.left.arm.scale.setScalar(armScale);
