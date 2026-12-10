@@ -27,6 +27,8 @@ from dataclasses import dataclass
 import numpy as np
 
 import sound_fx
+import bonded_structure
+import bonded_debris
 
 
 FLUID_PARTS = frozenset({"water", "river"})
@@ -87,6 +89,8 @@ class RigidBlock:
     can_shatter: bool = False    # True for large collapsing building super-blocks
     fracture_stage: int = 0      # Increments when re-hit; >=2 or tiny fragment -> pulverizes to dust
     support: tuple[float, float, float, float, float] | None = None
+    assembly: bonded_structure.Assembly | None = None
+    member_keys: tuple[str, ...] = ()
 
 
 @dataclass
@@ -164,6 +168,20 @@ def _ensure_state(game):
         game._terrain_env_mask = terrain_mask
         game._material_min_strength = mat_min_strength
         game._material_radius_scale = mat_radius_scale
+        game._bonded_assemblies = []
+        game._bonded_mask = np.zeros(base_n, dtype=bool)
+        props = getattr(getattr(game, "scene_blueprint", None), "props", ())
+        for geo in getattr(game.world, "prop_geometry", ()):
+            if props[geo.prop_index].get("structure") != bonded_structure.PREFAB:
+                continue
+            # Non-web/ASCII retains its original procedural midrise.
+            if not glyphs[geo.start].part.startswith("bond-"):
+                continue
+            obj = bonded_structure.Assembly(*bonded_structure.arcade(), geo.start)
+            if geo.stop - geo.start != len(obj.all_ids):
+                raise ValueError("bonded prefab sample ownership mismatch")
+            game._bonded_assemblies.append(obj)
+            game._bonded_mask[obj.all_ids] = True
 
 
 def _ground_height_fn(game):
@@ -224,6 +242,7 @@ def _query(
     indexes = indexes[indexes < limit]
     indexes = indexes[
         mask[indexes]
+        & ~game._bonded_mask[indexes]
         & game.rasterizer.active[indexes]
         & ~game._destruction_claimed[indexes]
     ]
@@ -446,7 +465,7 @@ def _trigger_structural_collapse(
     mask = game._destructible_env_mask
     limit = min(len(mask), len(game.rasterizer.positions))
     cand = cand[cand < limit]
-    cand = cand[mask[cand] & game.rasterizer.active[cand] & ~game._destruction_claimed[cand]]
+    cand = cand[mask[cand] & ~game._bonded_mask[cand] & game.rasterizer.active[cand] & ~game._destruction_claimed[cand]]
     if not len(cand):
         return 0
 
@@ -718,6 +737,8 @@ def _process_existing_debris_interaction(game, mode: str, center: np.ndarray, ra
         _prune_rubble_surfaces_near(game, center, r * 0.95)
 
     def removes(blk):
+        if getattr(blk, "assembly", None) is not None:
+            return False  # Explicit connections, not the legacy two-hit dust rule.
         dist = float(np.linalg.norm(blk.centroid - center))
         if dist > r:
             return False
@@ -827,6 +848,10 @@ def destroy(
     # Universal debris devouring (gravity/erase) & pulverization (repeated slash/blast)
     debris_hits = _process_existing_debris_interaction(game, mode, c_vec, radius, strength)
 
+    for assembly in getattr(game, "_bonded_assemblies", ()):
+        delivered = assembly.sphere(game,c_vec,float(radius),float(inner_radius),float(strength))
+        debris_hits += len(bonded_debris.resolve(game,assembly,delivered,mode,c_vec,slash_normal))
+
     terrain_hits = 0
     if deform_ground and inner_radius <= 0.1:
         terrain_hits = _deform_terrain(
@@ -892,14 +917,19 @@ def shred_curve(game, curve, half_width: float, *, strength: float = 1.0) -> tup
     _ensure_state(game)
     slash = game.slash_system
     hits = slash.crossed_environment_indexes(curve, half_width)
+    bonded_ids = []
+    for assembly in getattr(game, "_bonded_assemblies", ()):
+        delivered = assembly.curve(game,curve,half_width,strength)
+        bonded_ids.extend(bonded_debris.resolve(game,assembly,delivered,"shred",np.asarray(curve.points[0])))
     hits = hits[
         game._destructible_env_mask[hits]
+        & ~game._bonded_mask[hits]
         & ~game._destruction_claimed[hits]
         & ~slash.claimed[hits]
         & (game._material_min_strength[hits] <= strength)
     ][:MAX_INDICES_PER_CAST]
     if not len(hits):
-        return ()
+        return tuple(bonded_ids)
     game._destruction_claimed[hits] = True
     slash.claimed[hits] = True
     points = game.rasterizer.positions[hits] + game.rasterizer.offsets[hits]
@@ -911,7 +941,7 @@ def shred_curve(game, curve, half_width: float, *, strength: float = 1.0) -> tup
     blocks = _cluster_into_rigid_blocks(game, hits, "shred", center, strength, normal)
     _push(game, DebrisChunk(hits, blocks, 2.2, "shred", tuple(map(float, center))))
     _trigger_structural_collapse(game, center, half_width, strength=strength, structure_hits=hits)
-    return tuple(int(index) for index in hits)
+    return tuple(bonded_ids) + tuple(int(index) for index in hits)
 
 
 def update(game, dt: float):
@@ -975,7 +1005,8 @@ def update(game, dt: float):
             blk.local_pts = _rotate_local_pts(blk.local_pts, blk.omega, dt)
             blk.omega *= ang_drag
 
-            eff_ry = min(float(blk.radius_y), 1.35)
+            eff_ry = (-float(blk.local_pts[:,1].min()) + bonded_structure.HALF
+                      if getattr(blk, "assembly", None) is not None else min(float(blk.radius_y), 1.35))
             floor_y = float(ground_fn(float(blk.centroid[0]), float(blk.centroid[2]))) + eff_ry
             if blk.centroid[1] <= floor_y:
                 impact_speed = -float(blk.velocity[1])
@@ -1068,6 +1099,8 @@ def reset(game):
         if len(erased):
             game.rasterizer.active[erased] = True
             game.rasterizer.offsets[erased] = 0.0
+    for assembly in getattr(game, "_bonded_assemblies", ()):
+        assembly.reset()
     game._destruction_claimed[:] = False
     game.erased_env_indexes.clear()
     game.displaced_env_indexes.clear()

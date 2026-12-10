@@ -433,6 +433,9 @@ def build_scene_world(blueprint: SceneBlueprint, *, boss_preset: str | None = No
             _add_streetlamp(builder, colliders, prop, world_game.CircleCollider, auto_lights)
         elif kind == "train_car":
             _add_train_car(builder, colliders, prop, world_game.BoxCollider)
+        elif kind == "midrise" and solid_roofs and prop.get("structure") == "bonded_arcade_v1":
+            import bonded_structure
+            bonded_structure.add_arcade(builder, colliders, prop, world_game.BoxCollider)
         elif kind == "midrise":
             _add_midrise_block(builder, colliders, prop, world_game.BoxCollider, auto_lights, solid_roof=solid_roofs)
         elif kind == "pillar":

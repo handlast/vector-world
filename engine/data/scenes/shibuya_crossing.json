@@ -249,6 +249,7 @@
       "glass_color": "#1d2c48"
     },
     {
+      "structure": "bonded_arcade_v1",
       "kind": "midrise",
       "x": -46.0,
       "z": 24.0,
