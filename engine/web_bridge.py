@@ -187,13 +187,14 @@ class ArenaBridge:
         for geometry in self.game.world.prop_geometry:
             index, box = geometry.prop_index, geometry.collider
             prop = self.game.scene_blueprint.props[index]
-            if box.label not in ("skyscraper", "midrise", "pillar"):
+            if box.label not in ("skyscraper", "midrise", "pillar", "viaduct"):
                 continue
             self._building_geometry.append((box, np.arange(geometry.start, geometry.stop, dtype=np.intp)))
             self._buildings.append(
                 {
                     "id": f"building-{index}",
                     "kind": box.label,
+                    **({"vector_only": True} if prop.get("kind") == "viaduct" else {}),
                     "pos": [round(box.x, 3), 0.0, round(box.z, 3)],
                     "size": [round(box.half_width * 2.0, 3), round(box.height, 3), round(box.half_depth * 2.0, 3)],
                     "base_color": str(prop.get("wall_color", "#29354b")),
@@ -224,6 +225,15 @@ class ArenaBridge:
         scales[y <= 0.5] = 2.45
         # Solid cel-shaded architectural vector cubes for monumental skyscrapers (y > 1.8m)
         scales[y > 1.8] = 3.68
+        if any(prop.get("kind") == "viaduct" for prop in self.game.scene_blueprint.props):
+            from vector_viaduct import sample_width
+            glyphs = self.game.world.entity.glyphs
+            for box, indexes in self._building_geometry:
+                if box.label == "viaduct":
+                    for i in indexes:
+                        width = sample_width(glyphs[i].part)
+                        if width is not None:
+                            scales[i] = width
         if self.scene_id == skill_ab.SCENE_ID:
             # Scale the low range columns to their actual compact voxel model;
             # use the same quantization in VEC1 and VectorBuildings collision.
@@ -579,6 +589,7 @@ class ArenaBridge:
         return [
             {**definition, "integrity": round(self._building_integrity(indexes), 3)}
             for definition, (_, indexes) in zip(self._buildings, self._building_geometry)
+            if not definition.get("vector_only")
         ]
 
     def _serialize_rigid_blocks(self):

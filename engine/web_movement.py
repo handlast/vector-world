@@ -156,8 +156,11 @@ class VectorBuildings:
         centers = raster.positions[idx] + raster.offsets[idx]
         half = self.half_sizes[idx]
         tops = centers[:, 1] + half
-        above_support = ((np.abs(centers[:, 0] - x) <= half + _SOLE_RADIUS)
-                         & (np.abs(centers[:, 2] - z) <= half + _SOLE_RADIUS)
+        # Viaduct stairs must step up as the movement capsule reaches their
+        # leading edge; a narrower footprint collides before it can climb.
+        sole_radius = .58 if collider.label == "viaduct" else _SOLE_RADIUS
+        above_support = ((np.abs(centers[:, 0] - x) <= half + sole_radius)
+                         & (np.abs(centers[:, 2] - z) <= half + sole_radius)
                          & (y + 2.4 >= tops))
         return float(tops[above_support].max(initial=0.0))
 

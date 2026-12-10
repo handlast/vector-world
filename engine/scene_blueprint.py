@@ -440,6 +440,11 @@ def build_scene_world(blueprint: SceneBlueprint, *, boss_preset: str | None = No
             _add_midrise_block(builder, colliders, prop, world_game.BoxCollider, auto_lights, solid_roof=solid_roofs)
         elif kind == "pillar":
             _add_overpass_pillar(builder, colliders, prop, world_game.BoxCollider)
+        elif kind == "viaduct" and solid_roofs:
+            import vector_viaduct
+            for marker, first, stop in vector_viaduct.add_viaduct(builder, colliders, prop, world_game.BoxCollider):
+                prop_geometry.append(PropGeometry(prop_index, marker, first, stop))
+            continue
         elif kind == "vehicle":
             _add_vehicle(builder, colliders, prop, world_game.BoxCollider)
         elif kind == "mesh":
