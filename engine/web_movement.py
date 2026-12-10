@@ -14,6 +14,8 @@ import numpy as np
 
 _CLEARANCE = 0.025
 _MAX_ESCAPE = 2.75
+_MAX_STEP = 0.6
+_SOLE_RADIUS = 0.22  # finite footprint bridges sub-voxel rooftop seams, not a missing tile
 
 
 def _nearby_boxes(game, solid, half_sizes, half_max, start, end, feet, head, radius):
@@ -59,11 +61,67 @@ class VectorBuildings:
         self.owner = np.full(len(half_sizes), -1, dtype=np.int16)
         self.bodies = [indexes for _, indexes in geometry]
         self.roofs = {}
+        # Flat-city glyph centers have zero thickness in the analytic floor,
+        # but their VEC1 boxes do not. Index the authored XZ cells once;
+        # craters, trenches and uproot edit Y in place. At query time read
+        # active flags and current offsets, never a cached top height.
+        self.floor_bins = {}
+        self.floor_outer = np.zeros(len(half_sizes), dtype=bool)
+        scene = getattr(game, "scene_blueprint", None)
+        if getattr(scene, "terrain", "") == "flat_city":
+            pos = game.rasterizer.positions
+            is_outer_grid = float(scene.extent) == 160.0
+            for i, glyph in enumerate(game.world.entity.glyphs[:len(half_sizes)]):
+                if glyph.part not in ("road", "path"):
+                    continue
+                x, _, z = pos[i]
+                self.floor_outer[i] = is_outer_grid and max(abs(x), abs(z)) > 42.0
+                # Include every static bucket the rendered tile touches.
+                half = 1.951 if self.floor_outer[i] else float(half_sizes[i])
+                for cx in range(math.floor((x-half)/4), math.floor((x+half)/4)+1):
+                    for cz in range(math.floor((z-half)/4), math.floor((z+half)/4)+1):
+                        self.floor_bins.setdefault((cx,cz), []).append(i)
+            self.floor_bins = {key: np.asarray(indexes, dtype=np.intp)
+                               for key, indexes in self.floor_bins.items()}
         for i, (collider, indexes) in enumerate(geometry):
             self.solid[indexes] = True
             self.owner[indexes] = i
             ys = game.rasterizer.positions[indexes, 1]
             self.roofs[id(collider)] = indexes[np.abs(ys - collider.height) < 0.15]
+
+    def floor_height(self, x, z):
+        idx = self.floor_bins.get((math.floor(x / 4), math.floor(z / 4)))
+        if idx is None:
+            return None
+        raster = self.game.rasterizer
+        pos = raster.positions[idx] + raster.offsets[idx]
+        half = self.half_sizes[idx]
+        outer = self.floor_outer[idx]
+        half_xz = np.where(outer, 1.951, half)
+        inside = ((np.abs(pos[:,0] - x) <= half_xz) & (np.abs(pos[:,2] - z) <= half_xz)
+                  & raster.active[idx])
+        if not inside.any():
+            return None
+        y = pos[:,1]
+        flat = outer | ((y > -0.35) & (y < 0.45))
+        tops = y + half * np.where(flat, 0.28, 1.0)
+        return float(tops[inside].max())
+
+    def rubble_height(self, x, cy, z):
+        # Settled fragments keep claimed ownership; a cleared/re-hit piece
+        # must not keep supporting an actor at its old bounding rectangle.
+        g = self.game
+        claimed = np.flatnonzero(g.slash_system.claimed[:len(self.solid)] & self.solid)
+        if not len(claimed):
+            return None
+        r = g.rasterizer
+        pos = r.positions[claimed] + r.offsets[claimed]
+        half = self.half_sizes[claimed]
+        y = pos[:,1]
+        top = y + np.where((y > -0.35) & (y < 0.45), 0.28 * half, half)
+        within = (r.active[claimed] & (np.abs(pos[:,0]-x) <= half + _SOLE_RADIUS)
+                  & (np.abs(pos[:,2]-z) <= half + _SOLE_RADIUS) & (top <= cy + _MAX_STEP))
+        return float(top[within].max()) if within.any() else None
 
     def affected_buildings(self, indexes):
         owners = np.unique(self.owner[indexes])
@@ -98,8 +156,8 @@ class VectorBuildings:
         centers = raster.positions[idx] + raster.offsets[idx]
         half = self.half_sizes[idx]
         tops = centers[:, 1] + half
-        above_support = ((np.abs(centers[:, 0] - x) <= half)
-                         & (np.abs(centers[:, 2] - z) <= half)
+        above_support = ((np.abs(centers[:, 0] - x) <= half + _SOLE_RADIUS)
+                         & (np.abs(centers[:, 2] - z) <= half + _SOLE_RADIUS)
                          & (y + 2.4 >= tops))
         return float(tops[above_support].max(initial=0.0))
 
@@ -190,6 +248,25 @@ class PlayerSweep:
 
     def resolve(self, start, end, *, slide=False):
         landing, blocked = self._clip(start, end)
+        collision = self.game.collision
+        vectors = getattr(collision, "vector_buildings", None)
+        # Only a grounded walk may step onto a low support. Keep the exact
+        # sweep at the higher sole/head elevation: stairs cannot bypass a
+        # wall, a low ceiling, or a blink landing inside one.
+        if blocked and slide and vectors is not None:
+            support = collision.support_height(start[0], self.feet, start[1])
+            height = collision.support_height(end[0], self.feet, end[1])
+            rise = height - self.feet
+            if abs(self.feet - support) <= 0.065 and _CLEARANCE < rise <= _MAX_STEP:
+                self.feet += rise
+                self.head += rise
+                try:
+                    raised, still_blocked = self._clip(start, end)
+                    if not still_blocked:
+                        return raised, False
+                finally:
+                    self.feet -= rise
+                    self.head -= rise
         if blocked and slide:
             # Retain ordinary wall-slide without nudging a blink sideways.
             x_only, _ = self._clip(landing, (end[0], landing[1]))

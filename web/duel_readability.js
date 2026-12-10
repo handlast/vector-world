@@ -9,7 +9,7 @@ const validPos = (pos) => Array.isArray(pos) && pos.length >= 3 && pos.slice(0, 
 
 // Keep camera focus and the actual procedural model on the same display-space
 // floor convention. Actor wire Y is not a chest or camera-height position.
-export const duelRigGround = (actor) => Math.max(0, actor.pos[1] - 3.4);
+export const duelRigGround = (actor) => actor.pos[1];
 
 export function autonomousDuel(state) {
   if (state?.skill_ab || state?.winner || state?.actors?.length !== 2) return null;

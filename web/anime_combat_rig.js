@@ -713,6 +713,9 @@ export class AnimeCombatRig {
     const rightBoot = outlined(footGeometry(), bootMat);
     rightBoot.position.set(0, -0.86, 0.09);
     this.rightKnee.add(rightBoot);
+    // Only the two small sole meshes (including their visible outline), not
+    // the whole actor, are needed for a post-pose foot contact constraint.
+    this.soles = [leftBoot.children[0], rightBoot.children[0]];
 
     if (isAgito) {
       const clawMat = celMat(0xa7a398);
@@ -1008,6 +1011,9 @@ export class AnimeCombatRig {
     );
     const followSpeed = actionInfo?.dashing ? 28.0 : 18.0;
     this.root.position.lerp(targetPos, 1 - Math.exp(-followSpeed * dt));
+    // The engine already integrates jumps and falls. Don't blend the soles
+    // through a solid roof when the authoritative support rises this tick.
+    this.root.position.y = targetPos.y;
 
     const targetScale = 1.45 * (actorState.scale ?? 1.0);
     this.scaleTarget.set(...this.shape.scale).multiplyScalar(targetScale);
@@ -1410,6 +1416,22 @@ export class AnimeCombatRig {
       this.rightShoulder.rotation.x += .19 * weight;
     }
     this.rigBinding.constrainPose();
+    // A crouch, hit recoil, or asymmetric stride changes which boot supports
+    // the pose. Take the lowest actual transformed sole vertex; the swinging
+    // leg remains free. No per-preset lift, no change to network/cast origins.
+    let low = Infinity;
+    for (const sole of this.soles) {
+      sole.updateWorldMatrix(true, false);
+      const e = sole.matrixWorld.elements;
+      const coords = sole.geometry.attributes.position.array;
+      for (let i = 0; i < coords.length; i += 3) {
+        low = Math.min(low, e[1] * coords[i] + e[5] * coords[i+1] + e[9] * coords[i+2] + e[13]);
+      }
+    }
+    const plant = this.root.position.y - low;
+    if (plant > 0 || (action !== "launched" && action !== "jump" && action !== "airborne")) {
+      this.hips.position.y += plant / this.root.scale.y;
+    }
 
     for (let i = this.afterimages.length - 1; i >= 0; i -= 1) {
       const ghost = this.afterimages[i];

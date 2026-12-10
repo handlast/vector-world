@@ -815,7 +815,20 @@ class WorldCollision:
         """Return highest walkable support surface (ground/rubble or intact rooftop) beneath current_y."""
         gh = self.ground_height(x, z)
         rh = self.rooftop_height(x, z, current_y)
-        return max(gh, rh)
+        vectors = self.vector_buildings
+        if (vectors is not None and vectors.floor_bins
+                and not any(h.kind in ("terrain", "bridge")
+                            and math.hypot(x - h.x, z - h.z) <= h.radius for h in self.holes.values())):
+            floor = vectors.floor_height(x, z)
+            if floor is not None:
+                # VEC1 is the actual deformed top, not the analytic crater
+                # function or a cluster-wide rubble rectangle.
+                gh = floor
+            rubble = vectors.rubble_height(x, current_y, z)
+            if rubble is not None:
+                gh = max(gh, rubble)
+        # 0 is the legacy sentinel for "no roof", not a plane across pits.
+        return max(gh, rh) if rh > 0.0 else gh
 
     def blocked_3d(self, x, y, z, *, include_vector_buildings=True):
         """Check terrain, obstacles and (when installed by the web arena) live building vectors."""

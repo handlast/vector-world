@@ -886,18 +886,21 @@ def _step_vertical_physics(game, actor, dt: float):
     coll = getattr(game, "collision", None)
     ax, az = float(actor.anchor[0]), float(actor.anchor[1])
     cur_y = float(getattr(actor, "base_y", 0.0))
-    if getattr(actor, "preset", "") == "mahoraga":
-        support_y = float(coll.ground_height(ax, az)) if coll is not None else 0.0
-        actor.base_y = max(0.0, support_y)
-        actor._jump_vy = 0.0
-        return
     if coll is not None and hasattr(coll, "support_height"):
         support_y = float(coll.support_height(ax, cur_y, az))
     elif coll is not None:
         support_y = float(coll.ground_height(ax, az))
     else:
         support_y = 0.0
-    support_y = max(0.0, support_y)
+    if getattr(actor, "preset", "") == "mahoraga":
+        # This fighter is ground-bound; don't jump him onto an overhanging
+        # roof or teleport him to sea level underneath a real terrace.
+        if getattr(coll, "vector_buildings", None) is None:
+            actor.base_y = max(0.0, float(coll.ground_height(ax, az))) if coll else 0.0
+            actor._jump_vy = 0.0
+            return
+        actor._jump_vy = min(0.0, float(getattr(actor, "_jump_vy", 0.0)))
+    # Signed foot height: a legitimate vector trench can be below world Y=0.
     vy = float(getattr(actor, "_jump_vy", 0.0))
     if cur_y > support_y + 0.06 or vy > 0.05:
         vy -= 34.0 * float(getattr(game, "gravity_scale", 1.0)) * dt
@@ -1116,10 +1119,8 @@ def step_all(game, dt: float) -> list[str]:
         # Still process knockback even for a single actor
         for actor in all_actors:
             if actor.alive:
-                if getattr(actor, "preset", "") == "mahoraga":
-                    actor.base_y = 0.0
-                    actor._jump_vy = 0.0
                 _step_knockback_and_wall_slam(game, actor, dt)
+                _step_vertical_physics(game, actor, dt)
         return []
 
     dm = getattr(game, "domain_manager", None)
@@ -1146,9 +1147,6 @@ def step_all(game, dt: float) -> list[str]:
             _step_vertical_physics(game, actor, dt)
             continue
 
-        if getattr(actor, "preset", "") == "mahoraga":
-            actor.base_y = 0.0
-            actor._jump_vy = 0.0
         _step_knockback_and_wall_slam(game, actor, dt)
         _step_vertical_physics(game, actor, dt)
 

@@ -60,3 +60,26 @@ for (const preset of presets) {
 }
 assert.equal(scene.children.length, 0);
 console.log("PASS anime-rig/1: four rigs, 32 poses, limits, rest offsets, named sockets, parent validation");
+
+// Use the actual outlined boot vertices, not the root or an unposed capsule.
+for (const preset of presets) {
+  const rig = new AnimeCombatRig(preset, new Scene());
+  const v = new Vector3();
+  for (const y of [-1.17, .3426, 28.8]) {
+    for (const [action,p] of [["idle",0],["duel_stride",.71],["hit",.5],["native_cleave_windup",.7],["duel_prepare",.43]]) {
+      rig.update({pos:[4,y,-7],yaw:.62,scale:1.2,pose:action},{action,progress:p},1/60);
+      rig.root.updateMatrixWorld(true);
+      const lows = [rig.leftKnee,rig.rightKnee].map(knee => {
+        const boot = knee.children.find(n => n.isMesh && Math.abs(n.position.y + .86) < 1e-5);
+        let low = Infinity;
+        boot.traverse(mesh => {
+          const verts=mesh.geometry.attributes.position;
+          for(let i=0;i<verts.count;i++) low=Math.min(low,v.fromBufferAttribute(verts,i).applyMatrix4(mesh.matrixWorld).y);
+        });
+        return low;
+      });
+      assert.ok(Math.abs(Math.min(...lows) - y) < 1e-5, [preset,y,action,lows]);
+    }
+  }
+  rig.dispose();
+}
