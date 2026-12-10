@@ -154,7 +154,7 @@ test("Cleave is one short readable score that outlasts the hit pose, not a flyin
   fx.sync([contact({ skill: "cleave" })]);
   fx.advance(0, camera);
   const group = scene.children.find((child) => child.visible);
-  const distinctCuts = group.children.filter((child) => child.visible);
+  const distinctCuts = group.children.filter((child) => child.visible && child.name !== "cleave-bite-flecks");
   assert.equal(distinctCuts.length, 2); // one short score, body and edge
   const { geometry, material } = distinctCuts[1];
   geometry.computeBoundingBox();
@@ -247,4 +247,35 @@ test("Cleave mark draws above the victim wrist along the same projected ray", ()
   assert.ok(rendered.distanceTo(camera.position) < anchor.distanceTo(camera.position));
   const projection = rendered.project(camera).sub(anchor.project(camera));
   assert.ok(Math.hypot(projection.x, projection.y) < 1e-9);
+});
+
+
+test("Cleave uses one short contact snap and local edge flecks, then drops into a compact seam", () => {
+  const fx = new SlashContactFx(new Scene());
+  const camera = new PerspectiveCamera();
+  fx.sync([contact({ skill: "cleave" })]);
+  fx.advance(0, camera);
+  const first = fx.diagnostics.active[0];
+  assert.equal(first.cuts, 1);
+  assert.equal(first.bite, true);
+  assert.ok(fx.impactFor("g").hold > 1.3);
+  fx.advance(.03, camera);
+  const snap = fx.diagnostics.active[0];
+  assert.ok(snap.edgeSpan > first.edgeSpan * 1.5 && snap.edgeSpan < 2);
+  assert.deepEqual(snap.point, first.point);
+  fx.advance(.05, camera);
+  const tail = fx.diagnostics.active[0];
+  assert.equal(tail.cuts, 1);
+  assert.equal(tail.bite, false);
+  assert.ok(tail.edgeOpacity < .38);
+  assert.ok(tail.edgeSpan < snap.edgeSpan);
+  assert.ok(fx.impactFor("g").hold < .7);
+  fx.advance(.061, camera);
+  fx.advance(.061, camera);
+  assert.equal(fx.diagnostics.active.length, 0);
+
+  fx.sync([contact({ seq: 2, skill: "cleave", kind: "blocked", damage: 0 })]);
+  fx.advance(0, camera);
+  assert.equal(fx.diagnostics.active.length, 0);
+  assert.equal(fx.impactFor("g"), null);
 });

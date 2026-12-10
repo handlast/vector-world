@@ -6,9 +6,10 @@ const NAMES = new Set(["dismantle", "cleave"]);
 const KIND = new Set(["actor_hit", "terrain_hit", "blocked", "immune"]);
 const MAX_CONTACTS = 7;
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
-const ON_SCREEN_TIME = { dismantle: .19, cleave: .23 };
+const ON_SCREEN_TIME = { dismantle: .19, cleave: .20 };
 const CLEAVE_ACTION_TIME = .12;
 const CLEAVE_TURN_TIME = .07;
+const CLEAVE_BITE_TIME = .055;
 const CLEAVE_HEADINGS = [0, Math.PI / 2, Math.PI / 4, -Math.PI / 4];
 const coord = (a) => Array.isArray(a) && a.length === 3 && a.every(Number.isFinite);
 const finite = (v, fallback) => Number.isFinite(v) ? v : fallback;
@@ -167,8 +168,23 @@ function slashMarkGeometry(angle, span, bend, width, centered = false) {
 
 const MARKS = [
   [0, 2.55, .20, .102], // 解: one clear line across the real contact point
-  [0, 1.92, .10, .085, true], // 捌: one short score centered on its pivot
+  [0, 1.85, .046, .062, true], // 捌: one short incision centered on its pivot
 ];
+
+// Four small bevel-like chips expose the two sides of the incision for a
+// moment. They share the cut's plane and axis, not a second projectile or
+// weapon streak; nothing scatters away from the victim's silhouette.
+function cleaveBiteFlecks() {
+  const xyz = [];
+  for (const [x, side, y, width] of [
+    [-.49, 1, .095, .14], [-.20, -1, .112, .135],
+    [.17, 1, .082, .19], [.49, -1, .105, .135],
+  ]) {
+    xyz.push(x, side * .038, 0, x + width, side * .035, 0,
+      x + width * .39, side * (.049 + y), 0);
+  }
+  return new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(xyz, 3));
+}
 
 export class SlashContactFx {
   constructor(scene) {
@@ -180,6 +196,7 @@ export class SlashContactFx {
     this.casterContacts = new Map();
     const bodies = MARKS.map((args) => slashMarkGeometry(...args));
     const rims = MARKS.map(([angle, span, bend, width, centered]) => slashMarkGeometry(angle, span * .97, bend, width * .43, centered));
+    const biteFlecks = cleaveBiteFlecks();
     this.pool = Array.from({ length: MAX_CONTACTS }, () => {
       const group = new THREE.Group();
       group.name = "native-slash-contact";
@@ -193,8 +210,14 @@ export class SlashContactFx {
         group.add(body, rim);
         return { body, rim };
       });
+      const flecks = ink(biteFlecks, 0xf7c4ae, .85);
+      flecks.name = "cleave-bite-flecks";
+      flecks.position.z = .044;
+      flecks.renderOrder = 25;
+      flecks.visible = false;
+      group.add(flecks);
       scene.add(group);
-      return { group, marks, event: null, age: 0, duration: 0, painted: false };
+      return { group, marks, flecks, event: null, age: 0, duration: 0, painted: false };
     });
     this.recent = null;
     this.next = 0;
@@ -239,7 +262,7 @@ export class SlashContactFx {
     this.casterContacts.clear();
     this.viewInverse.copy(camera.quaternion).invert();
     for (const pulse of this.pool) {
-      const { group, marks, event, duration } = pulse;
+      const { group, marks, flecks, event, duration } = pulse;
       if (!event || !visible) {
         group.visible = false;
         continue;
@@ -294,21 +317,43 @@ export class SlashContactFx {
         const distance = this.scratch.length();
         if (distance > .75) group.position.addScaledVector(this.scratch, .34 / distance);
       }
-      const mark = actual && cleave ? 1 : 0;
+      const cleanCleave = actual && cleave;
+      const mark = cleanCleave ? 1 : 0;
+      const snap = THREE.MathUtils.smoothstep(pulse.age, 0, .029);
+      const relax = THREE.MathUtils.smoothstep(pulse.age, .029, .13);
+      const bite = Math.max(0, 1 - pulse.age / CLEAVE_BITE_TIME);
+      flecks.visible = cleanCleave && bite > 0;
+      if (flecks.visible) {
+        flecks.scale.set(.82 + .23 * snap, .74 + 1.46 * snap, 1);
+        flecks.material.opacity = .84 * bite;
+      }
       for (const [i, { body, rim }] of marks.entries()) {
         body.visible = rim.visible = i === mark;
         if (i !== mark) continue;
-        const alpha = actual && cleave
-          ? Math.pow(Math.min(1, (duration - pulse.age) / (duration - .047)), 1.45)
-          : Math.pow(1 - local, 1.5);
-        body.material.opacity = alpha * (actual ? .92 : .54);
-        rim.material.opacity = alpha * (actual && cleave ? .94 : actual ? .90 : .38);
-        rim.material.color.setHex(actual && cleave ? 0xffdbca : actual ? 0xffecea : event.kind === "terrain_hit" ? 0xe3cdad : 0xb3d3e2);
+        if (cleanCleave) {
+          // Pop out from the hit center, then contract to a dull, compact
+          // seam. The pale first frame is local to the same edge, not bloom.
+          body.scale.set(.64 + .43 * snap - .28 * relax, .96 - .36 * relax, 1);
+          rim.scale.copy(body.scale);
+          const tail = Math.pow(1 - local, 1.28);
+          body.material.opacity = .94 * tail;
+          rim.material.opacity = .58 * tail + .37 * bite;
+          rim.material.color.setHex(bite > .54 ? 0xfff1d1 : 0xdba29c);
+        } else {
+          const alpha = Math.pow(1 - local, 1.5);
+          body.material.opacity = alpha * (actual ? .92 : .54);
+          rim.material.opacity = alpha * (actual ? .90 : .38);
+          rim.material.color.setHex(actual ? 0xffecea : event.kind === "terrain_hit" ? 0xe3cdad : 0xb3d3e2);
+        }
       }
       if (actual && pulse.age < .12) {
-        const weight = cleave ? 1 : .68;
+        const recoil = cleave
+          // Short sharp flinch, not a longer stun. Uses existing chest
+          // deflection; no animation, camera, or simulation is actually frozen.
+          ? 1.47 * (1 - THREE.MathUtils.smoothstep(pulse.age, .028, .118))
+          : .68 * (pulse.age < .052 ? 1 : 1 - (pulse.age - .052) / .068);
         this.points.set(event.targetId, {
-          hold: pulse.age < .052 ? weight : weight * (1 - (pulse.age - .052) / .068),
+          hold: recoil,
           direction: event.direction,
           skill: event.skill,
         });
@@ -328,10 +373,14 @@ export class SlashContactFx {
     return {
       sequence: this.cursor.sequence,
       recent: this.recent,
-      active: this.pool.filter((p) => p.group.visible && p.event).map(({ group, event, marks, age, roll, cleaveBaseHeading }) => ({
+      active: this.pool.filter((p) => p.group.visible && p.event).map(({ group, event, marks, flecks, age, roll, cleaveBaseHeading }) => ({
         seq: event.seq, skill: event.skill, kind: event.kind, pos: group.position.toArray(), point: event.point,
         targetId: event.targetId, age, cuts: marks.filter(({ body }) => body.visible).length,
-        ...(cleaveBaseHeading === null ? {} : { roll, baseHeading: cleaveBaseHeading }),
+        ...(cleaveBaseHeading === null ? {} : {
+          roll, baseHeading: cleaveBaseHeading,
+          bite: flecks.visible, edgeOpacity: marks[1].rim.material.opacity,
+          edgeSpan: marks[1].rim.scale.x * MARKS[1][1] * .97,
+        }),
       })),
     };
   }
