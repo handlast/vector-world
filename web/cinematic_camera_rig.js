@@ -1,5 +1,4 @@
 import * as THREE from "three";
-import { autonomousDuel, DuelShotPlanner, duelRigGround } from "./duel_readability.js";
 
 /**
  * AAA Anime Action Cinematic Camera Rig (One-Writer Architecture).
@@ -33,7 +32,6 @@ export class CinematicCameraRig {
     this._lastTacticalKey = "";
     this._lastRuleKey = "";
     this._safeDistRatio = 1.0;
-    this.duelShot = new DuelShotPlanner();
 
     // Scratch vectors (zero per-frame GC)
     this._vMid = new THREE.Vector3();
@@ -42,7 +40,6 @@ export class CinematicCameraRig {
     this._vDesired = new THREE.Vector3();
     this._vFocus = new THREE.Vector3();
     this._vRay = new THREE.Vector3();
-    this._vScreen = new THREE.Vector3();
     this._vUp = new THREE.Vector3(0, 1, 0);
     this._shakeEuler = new THREE.Euler(0, 0, 0, "YXZ");
   }
@@ -187,61 +184,6 @@ export class CinematicCameraRig {
 
   update(dt, state, { cameraMode = "cinematic", now = performance.now(), domainWide = false, impactClose = false } = {}) {
     if (!state?.actors?.length) return false;
-    const pair = cameraMode === "cinematic" ? autonomousDuel(state) : null;
-    if (pair) {
-      // Free camera, FPV, comparison and multi-actor scenes retain their
-      // original paths. In this duel the camera never cuts for a hit/chant.
-      this.shotKind = "duel_framing";
-      this.shotRemaining = 0;
-      this.targetDutchRoll = 0;
-      this.dutchRoll = 0;
-      this.trauma = 0;
-      const frame = this.duelShot.plan(pair, state.buildings, {
-        dt, aspect: this.camera.aspect, eye: this.camera.position.toArray(), sceneId: state.scene_id,
-      });
-      this._vDesired.set(...frame.position);
-      this._vFocus.set(...frame.focus);
-      const visualWidthChanged = (this.camera.aspect < 0.85) !== (this._duelAspect < 0.85);
-      this._duelAspect = this.camera.aspect;
-      if (frame.fresh || visualWidthChanged) {
-        this.camera.position.copy(this._vDesired);
-        this.controls.target.copy(this._vFocus);
-        this.currentFov = frame.fov;
-        this.camera.fov = frame.fov;
-        this.camera.updateProjectionMatrix();
-      } else {
-        // Fast actual knockback can cross several metres between network/render
-        // frames. Keep the same side and lens, but prioritize a safe two-shot
-        // before part of either body leaves frame.
-        this.camera.updateMatrixWorld();
-        let edge = 0;
-        for (const actor of pair) {
-          this._vScreen.set(actor.pos[0], duelRigGround(actor) + 2.2, actor.pos[2]).project(this.camera);
-          edge = Math.max(edge, Math.abs(this._vScreen.x), Math.abs(this._vScreen.y) * .9);
-        }
-        const catchUp = THREE.MathUtils.smoothstep(edge, .58, .97) * .78;
-        const spread = this.camera.position.distanceTo(this._vFocus) < frame.distance - 1;
-        this.camera.position.lerp(this._vDesired, Math.max(catchUp, 1 - Math.exp(-(spread ? 9 : 5) * dt)));
-        this.controls.target.lerp(this._vFocus, Math.max(catchUp, 1 - Math.exp(-7 * dt)));
-      }
-      this.targetFov = frame.fov;
-      if (this.camera.fov !== frame.fov) {
-        this.camera.fov = frame.fov;
-        this.camera.updateProjectionMatrix();
-      }
-      this.camera.lookAt(this.controls.target);
-      return true;
-    }
-    if (this.duelShot.lastFrame) {
-      this.duelShot.reset();
-      this.targetFov = this.baseFov;
-      // Don't consume old exchange log entries as new closeups on returning
-      // to the general director after a round, player swap or summon.
-      const latest = state.tactical_log?.at(-1);
-      if (latest) this._lastTacticalKey = `${latest.t}:${latest.kind}:${latest.text}`;
-      const rule = state.vector_rules?.recent?.at(-1);
-      if (rule) this._lastRuleKey = `${rule.t}:${rule.rule}:${rule.outcome}`;
-    }
     this._inspectStateEvents(state);
 
     // Decay semantic shot timer & trauma

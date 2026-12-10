@@ -12,6 +12,22 @@ import world_game
 
 
 class SceneBlueprintAndCreationTest(unittest.TestCase):
+    def test_shibuya_geometry_calibrates_the_100m_city_block(self):
+        blueprint = scene_blueprint.load_scene_blueprint(
+            scene_blueprint.DEFAULT_SCENES_DIR / "shibuya_crossing.json"
+        )
+        buildings = [
+            prop for prop in blueprint.props
+            if str(prop.get("kind")) in ("skyscraper", "midrise")
+        ]
+        footprint = sum(float(prop["width"]) * float(prop["depth"]) for prop in buildings)
+        skyscraper_heights = sorted(
+            float(prop["height"]) for prop in buildings if prop["kind"] == "skyscraper"
+        )
+        self.assertAlmostEqual(footprint / 10_000.0, 1.0296, places=4)
+        self.assertEqual(skyscraper_heights[len(skyscraper_heights) // 2], 106.0)
+        self.assertAlmostEqual(scene_destruction.CITY_BLOCK_SIDE_M, 100.0)
+
     def test_shibuya_crossing_blueprint_loads_renders_and_destructs(self):
         with tempfile.TemporaryDirectory(prefix="shibuya-test-") as td:
             game = world_game.WorldGame(
@@ -58,38 +74,17 @@ class SceneBlueprintAndCreationTest(unittest.TestCase):
                 scene_id="shibuya_crossing",
             )
             try:
-                # Test direct material damage, not structural support
-                # fallout: an unsupported steel column can fall intact.
-                glyphs = game.world.entity.glyphs
-                glass = next(i for i, glyph in enumerate(glyphs) if "glass" in glyph.part)
-                positions = game.rasterizer.positions
-                center = tuple(map(float, positions[glass]))
-                radius = 6.0
-                within_steel_blast = np.linalg.norm(positions[:len(glyphs)] - center, axis=1) <= 5.0
-                nearby_steel = [
-                    i for i in np.flatnonzero(within_steel_blast)
-                    if scene_destruction.classify_material(glyphs[i].part) == "steel"
-                ]
-                self.assertTrue(nearby_steel, "the fixture must expose steel to both shocks")
-
-                count = scene_destruction.destroy(
-                    game, "blast", center, radius, strength=0.35,
-                    check_collapse=False, deform_ground=False,
-                )
-                self.assertGreater(count, 0)
-                self.assertTrue(game._destruction_claimed[glass])
-                self.assertFalse(game._destruction_claimed[nearby_steel].any())
-
-                # The same geometry responds differently to a sufficiently
-                # strong direct impact; steel wasn't merely out of range.
-                game.reset()
-                count = scene_destruction.destroy(
-                    game, "blast", center, radius, strength=1.35,
-                    check_collapse=False, deform_ground=False,
-                )
-                self.assertGreater(count, 0)
-                self.assertTrue(game._destruction_claimed[glass])
-                self.assertTrue(game._destruction_claimed[nearby_steel].all())
+                # Weak shockwave (strength=0.35) should shatter fragile glass but spare steel pillars
+                glass_idx = next(i for i, g in enumerate(game.world.entity.glyphs) if "glass" in g.part)
+                gx, gy, gz = (float(v) for v in game.rasterizer.positions[glass_idx])
+                hits_weak = scene_destruction.destroy(game, "blast", (gx, gy, gz), 6.0, strength=0.35)
+                self.assertGreater(hits_weak, 0)
+                claimed_parts = {
+                    game.world.entity.glyphs[i].part
+                    for i in np.flatnonzero(game._destruction_claimed)
+                }
+                self.assertTrue(any("glass" in p for p in claimed_parts))
+                self.assertFalse(any("steel" in p for p in claimed_parts))
             finally:
                 game.close()
 

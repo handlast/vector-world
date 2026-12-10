@@ -6,7 +6,7 @@ import numpy as np
 
 from boss_ai import _step_vertical_physics
 from vector_viaduct import DECK_TOP, approach, sample_width
-from web_bridge import ArenaBridge, VEC1_MAGIC
+from web_bridge import ArenaBridge, ENV_MAX_SCALE, VEC1_MAGIC
 
 
 class VectorViaductTests(unittest.TestCase):
@@ -46,12 +46,15 @@ class VectorViaductTests(unittest.TestCase):
                 continue
             self.assertTrue(vector_buildings.solid[indexes].all())
             np.testing.assert_array_equal(pos[indexes], self.game.rasterizer.positions[indexes])
-            np.testing.assert_allclose(width_byte[indexes] * 6 / 510, vector_buildings.half_sizes[indexes])
+            np.testing.assert_allclose(
+                width_byte[indexes] * ENV_MAX_SCALE / 510,
+                vector_buildings.half_sizes[indexes],
+            )
             for i in indexes:
                 part = self.game.world.entity.glyphs[i].part
                 part_kinds.add(part.split(":")[0])
                 if sample_width(part) is not None:
-                    self.assertAlmostEqual(sample_width(part), width_byte[i] * 6 / 255)
+                    self.assertAlmostEqual(sample_width(part), width_byte[i] * ENV_MAX_SCALE / 255)
         self.assertEqual(part_kinds, {
             "concrete-viaduct-deck", "concrete-viaduct-pier", "concrete-viaduct-approach",
             "steel-viaduct-rail", "steel-viaduct-brace",

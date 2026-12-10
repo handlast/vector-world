@@ -33,8 +33,7 @@ class ShinjukuStyleTests(unittest.TestCase):
     def test_named_styles_at_matching_distances_and_height(self):
         for range_, gojo_skill, sukuna_skill in (
             (22.0, "lapse_blue", "dismantle"),
-            (11.0, "reversal_red", "dismantle"),  # short range, still outside touch
-            (8.0, "reversal_red", "domain_amplification"),
+            (9.0, "reversal_red", "domain_amplification"),
         ):
             with self.subTest(range=range_):
                 self.sukuna.anchor = (range_, 0)
@@ -103,12 +102,13 @@ class ShinjukuStyleTests(unittest.TestCase):
                         feel.step_projectiles(game, 0.035)
                     self.assertEqual(hit.call_count, int(obstructed))
 
-    def test_low_health_and_historical_flag_do_not_invent_an_ally(self):
-        self.sukuna.hp = 35
-        self.sukuna._mahoraga_summoned = True  # previous flag is not a live roster entity
-        self.assertNotIn(duel._duel_style_skill(self.sukuna, self.gojo, now=10),
-                         ("summon_mahoraga", "summon_agito"))
-        self.assertEqual(duel.ten_shadows_status(self.sukuna, 2)["agito"]["state"], "wait_mahoraga")
+    def test_summons_threshold_and_order_not_automatic(self):
+        self.sukuna.hp = 421
+        self.assertNotIn(duel._duel_style_skill(self.sukuna, self.gojo, now=10), ("summon_mahoraga", "summon_agito"))
+        self.sukuna.hp = 350
+        self.assertEqual(duel._duel_style_skill(self.sukuna, self.gojo, now=10), "summon_mahoraga")
+        self.sukuna._mahoraga_summoned = True
+        self.assertEqual(duel._duel_style_skill(self.sukuna, self.gojo, now=10), "summon_agito")
         self.sukuna.domain_burnout = 1.0
         self.assertEqual(duel._duel_style_skill(self.sukuna, self.gojo, now=10), "")
 

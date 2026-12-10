@@ -1,6 +1,11 @@
+import math
 import struct
 import unittest
 
+import numpy as np
+
+import domain_engine
+import scene_destruction
 import web_bridge
 
 
@@ -68,18 +73,10 @@ class WebBridgeTest(unittest.TestCase):
             self.assertEqual(cast("dismantle", actor_id=gojo.identifier)["reason"], "wrong_caster")
             for _ in range(3):
                 self.assertTrue(cast("dismantle")["ok"])
-            self.assertFalse(cast("cleave")["ok"])
-            sx, sz = sukuna.anchor
-            gojo.anchor = (sx + 5.0, sz)
             self.assertTrue(cast("cleave")["ok"])
             self.assertEqual(cast("world_cutting_slash")["reason"], "world_slash_locked")
             self.assertTrue(cast("cleave")["ok"])
             self.assertEqual(sukuna._duel_slash_progress, (gojo.identifier, 3, 2))
-            contacts = bridge.public_state()["skill_contacts"]
-            self.assertEqual([contact["skill"] for contact in contacts], ["cleave", "cleave"])
-            self.assertEqual([contact["target_id"] for contact in contacts], [gojo.identifier] * 2)
-            self.assertTrue(all(c["damage"] > 0 if c["kind"] == "actor_hit" else c["damage"] == 0 for c in contacts))
-            self.assertFalse(bridge.public_state()["slash_arcs"])
             self.assertTrue(cast("world_cutting_slash")["ok"])
         finally:
             bridge.close()
@@ -336,8 +333,6 @@ class WebBridgeTest(unittest.TestCase):
         try:
             gojo = bridge._duelist("gojo_satoru")
             sukuna = bridge._duelist("ryomen_sukuna")
-            gojo.anchor, sukuna.anchor = (-2., -4.), (0., -4.)
-            gojo.base_y = sukuna.base_y = 0.
             hp0 = sukuna.hp
             actions = []
             for _ in range(4):
@@ -353,62 +348,184 @@ class WebBridgeTest(unittest.TestCase):
         finally:
             bridge.close()
 
-    def test_mahoraga_snapshot_only_reports_real_family_progress(self):
-        bridge = web_bridge.ArenaBridge()
+    def test_skill_test_range_standard_bodies_auto_lock_and_three_hardness_tiers(self):
+        bridge = web_bridge.ArenaBridge(scene_id="skill_test_range")
         try:
-            actor = bridge._spawn_rule_actor("mahoraga", "sukuna")
-            self.assertIsNotNone(actor)
+            st0 = bridge.public_state()
+            self.assertEqual(st0["scene_id"], "skill_test_range")
+            bldgs = st0["buildings"]
+            hardnesses = [b.get("hardness") for b in bldgs]
+            self.assertEqual(hardnesses.count("soft"), 1)
+            self.assertEqual(hardnesses.count("medium"), 1)
+            self.assertEqual(hardnesses.count("hard"), 1)
+            self.assertTrue(all(b["size"] == [33.333, 100.0, 100.0] for b in bldgs))
+            by_hardness = {b["hardness"]: b for b in bldgs}
+            self.assertEqual(by_hardness["soft"]["unit_block_size"], [4.02, 4.02, 4.02])
+            self.assertEqual(by_hardness["medium"]["unit_block_size"], [6.12, 6.12, 6.12])
+            self.assertEqual(by_hardness["hard"]["unit_block_size"], [7.52, 7.52, 7.52])
+            self.assertEqual(by_hardness["soft"]["block_counts"], [8, 25, 25])
+            self.assertEqual(by_hardness["medium"]["block_counts"], [5, 16, 16])
+            self.assertEqual(by_hardness["hard"]["block_counts"], [4, 13, 13])
 
-            def adaptation():
-                actors = bridge.public_state()["actors"]
-                self.assertTrue(all("adaptation" not in other for other in actors
-                                    if other["id"] != actor.identifier))
-                return next(item["adaptation"] for item in actors if item["id"] == actor.identifier)
+            # VEC1 must render each target at its authored lattice pitch; a
+            # shared 3.68m facade scale makes the wider materials look porous.
+            packet = bridge.vector_frame(force_full=True, include_actors=False)
+            magic, flags, count, delta_count, actor_count, _ = struct.unpack_from("<6I", packet)
+            self.assertEqual((magic, flags, delta_count, actor_count), (web_bridge.VEC1_MAGIC, 1, count, 0))
+            scale_bytes = np.frombuffer(
+                packet, "<u4", count=count, offset=24 + count * 12,
+            ) >> 24
+            for box, indexes in bridge._building_geometry:
+                if not str(box.label).startswith("vector_block_"):
+                    continue
+                points = bridge.game.rasterizer.positions[indexes]
+                expected_pitch = max(
+                    float(np.diff(np.unique(points[:, axis])).max())
+                    for axis in range(3)
+                )
+                rendered_pitch = float(scale_bytes[indexes].mean()) * web_bridge.ENV_MAX_SCALE / 255.0
+                self.assertAlmostEqual(rendered_pitch, expected_pitch, delta=0.05)
 
-            idle = {"last_family": None, "turn_seq": 0, "families": []}
-            self.assertEqual(adaptation(), idle)
-            actor.ai_pending_skill = "dismantle"
-            actor.ai_telegraph = 0.4
-            self.assertEqual(adaptation(), idle, "A telegraph is not a hit")
-            actor.resolve_skill_interaction("dismantle", "slash_spatial", 30.0)
-            cut = {"last_family": "slash", "turn_seq": 1,
-                   "families": [{"id": "slash", "stacks": 1, "immune": False}]}
-            self.assertEqual(adaptation(), cut)
-            self.assertEqual(adaptation(), cut, "Reading a snapshot must not rotate the wheel")
-            actor.reset()
-            self.assertEqual(adaptation(), idle)
-        finally:
-            bridge.close()
-
-
-    def test_ten_shadows_snapshot_reports_actual_summon_gates(self):
-        bridge = web_bridge.ArenaBridge()
-        try:
-            sukuna = bridge._duelist("ryomen_sukuna")
-            state = lambda: bridge.public_state()["ten_shadows"]
-            sukuna.hp = sukuna.max_hp * 0.30
-            bridge.game.battle_phase = 1
-            self.assertEqual(state()["mahoraga"]["state"], "phase_locked")
-            bridge.game.battle_phase = 2
-            m, a = state()["mahoraga"], state()["agito"]
-            self.assertEqual(state()["void_turns"], 0)
-            self.assertEqual(state()["turns_required"], 4)
-            self.assertEqual(m["state"], "wait_pressure")
-            self.assertEqual(a["state"], "wait_mahoraga")
-            sukuna._mahoraga_summoned = True
-            self.assertFalse(state()["agito"]["ready"])
-            sukuna.domain_burnout = 1.0
-            self.assertEqual(state()["agito"]["state"], "burnout")
-            sukuna.domain_burnout = 0.0
-
+            # Free-roam movement & passive dummy
             gojo = bridge._duelist("gojo_satoru")
-            self.assertIn("无穷", bridge._actor_tags(gojo))
-            gojo.domain_burnout = 1.0
-            tags = bridge._actor_tags(gojo)
-            self.assertNotIn("无穷", tags)
-            self.assertTrue(any(tag.startswith("术式熔断") for tag in tags))
+            sukuna = bridge._duelist("ryomen_sukuna")
+            self.assertTrue(getattr(gojo, "_player_controlled", False))
+            self.assertTrue(getattr(sukuna, "_test_dummy", False))
+            self.assertEqual(gojo.faction, sukuna.faction)
+            start_pos = tuple(gojo.anchor)
+            dummy_pos = tuple(sukuna.anchor)
+            for _ in range(10):
+                res = bridge.apply_command({
+                    "type": "player_control",
+                    "actor_id": gojo.identifier,
+                    "forward": 1.0,
+                    "strafe": -0.5,
+                    "yaw": 0.0,
+                    "active": True,
+                })
+                self.assertTrue(res["ok"])
+                bridge.advance(1.0 / 30.0)
+            self.assertGreater(
+                ((gojo.anchor[0] - start_pos[0]) ** 2 + (gojo.anchor[1] - start_pos[1]) ** 2) ** 0.5,
+                1.0,
+            )
+            # Passive dummy stays stationary and never attacks
+            self.assertAlmostEqual(sukuna.anchor[0], dummy_pos[0], delta=0.5)
+            self.assertAlmostEqual(sukuna.anchor[1], dummy_pos[1], delta=0.5)
+            hp_before = float(sukuna.hp)
+            self.assertEqual(
+                bridge.apply_command({"type": "player_attack", "actor_id": gojo.identifier}),
+                {"ok": False, "reason": "training_range_no_combat"},
+            )
+            self.assertEqual(float(sukuna.hp), hp_before)
+
+            # The reticle ray chooses the target. Looking left at soft must not
+            # silently lock the nearer middle body.
+            soft = by_hardness["soft"]
+            eye_y = max(2.6, float(gojo.base_y) + 0.85)
+            eye = (float(gojo.anchor[0]), eye_y, float(gojo.anchor[1]))
+            visible_point = (
+                soft["pos"][0],
+                45.0,
+                soft["pos"][2] + soft["size"][2] * 0.5,
+            )
+            dx = visible_point[0] - eye[0]
+            dz = visible_point[2] - eye[2]
+            dy = visible_point[1] - eye[1]
+            aim_yaw = math.atan2(-dx, -dz)
+            aim_pitch = math.atan2(dy, math.hypot(dx, dz))
+            lock = bridge._test_range_lock(gojo, aim_yaw, aim_pitch)
+            self.assertIsNotNone(lock)
+            self.assertEqual(lock["id"], soft["id"])
+            cast_res = bridge.apply_command({
+                "type": "player_control",
+                "actor_id": gojo.identifier,
+                "skill_key": "3",
+                "yaw": aim_yaw,
+                "pitch": aim_pitch,
+                "active": True,
+            })
+            self.assertTrue(cast_res["ok"])
+            self.assertTrue(bridge.game.combat_feel.projectiles)
+            shot = bridge.game.combat_feel.projectiles[-1]
+            self.assertEqual(tuple(shot.origin), tuple(lock["origin"]))
+            self.assertEqual(tuple(shot.target), tuple(lock["impact"]))
+            direction = [lock["impact"][i] - shot.position[i] for i in range(3)]
+            distance = math.sqrt(sum(v * v for v in direction))
+            speed = math.sqrt(sum(v * v for v in shot.velocity))
+            alignment = sum(direction[i] * shot.velocity[i] for i in range(3)) / (distance * speed)
+            self.assertGreater(alignment, 0.9999)
+            self.assertEqual(float(sukuna.hp), hp_before)
+
+            # Strict 3-tier hardness calibration (Soft=0.20, Medium=0.65, Hard=1.25)
+            import scene_destruction
+            soft_b = by_hardness["soft"]
+            med_b = by_hardness["medium"]
+            hard_b = by_hardness["hard"]
+            def front_face(b):
+                x, _, z = b["pos"]
+                return (x, 3.5, z + b["size"][2] * 0.5 - 0.6)
+
+            # Weak shockwave (0.35): shatters Soft, spares Medium & Hard
+            self.assertGreater(scene_destruction.destroy(bridge.game, "blast", front_face(soft_b), 9.0, strength=0.35, deform_ground=False), 0)
+            self.assertEqual(scene_destruction.destroy(bridge.game, "blast", front_face(med_b), 9.0, strength=0.35, deform_ground=False), 0)
+            self.assertEqual(scene_destruction.destroy(bridge.game, "blast", front_face(hard_b), 9.0, strength=0.35, deform_ground=False), 0)
+
+            # Medium shockwave (0.90): shatters Medium, spares Hard
+            self.assertGreater(scene_destruction.destroy(bridge.game, "blast", front_face(med_b), 9.0, strength=0.90, deform_ground=False), 0)
+            self.assertEqual(scene_destruction.destroy(bridge.game, "blast", front_face(hard_b), 9.0, strength=0.90, deform_ground=False), 0)
+
+            # Heavy ultimate (1.50): shatters Hard
+            self.assertGreater(scene_destruction.destroy(bridge.game, "blast", front_face(hard_b), 9.0, strength=1.50, deform_ground=False), 0)
+            active_blocks = [
+                block
+                for chunk in bridge.game.debris_chunks
+                for block in chunk.blocks
+            ]
+            self.assertTrue(active_blocks)
+            self.assertLessEqual(
+                max(len(block.indices) for block in active_blocks),
+                scene_destruction.MAX_BOND_CELLS_PER_BLOCK,
+            )
+            self.assertAlmostEqual(
+                domain_engine.BUILTIN_DOMAINS["malevolent_shrine"].radius,
+                scene_destruction.CITY_BLOCK_CENTER_TO_CORNER_M,
+            )
         finally:
             bridge.close()
+
+    def test_auto_shutdown_triggers_on_disconnect_and_cancels_on_reconnect(self):
+        import asyncio
+
+        class _FakeServer:
+            should_exit = False
+
+        async def _run():
+            srv = _FakeServer()
+            web_bridge._active_server = srv
+            web_bridge._auto_shutdown_enabled = True
+            web_bridge._active_ws_count = 0
+            try:
+                # 1) Disconnect schedules shutdown, reconnect cancels it (F5 reload safety)
+                web_bridge._schedule_auto_shutdown(delay=0.15)
+                await asyncio.sleep(0.05)
+                web_bridge._active_ws_count = 1
+                web_bridge._cancel_scheduled_shutdown()
+                await asyncio.sleep(0.15)
+                self.assertFalse(srv.should_exit)
+
+                # 2) Final disconnect triggers should_exit=True
+                web_bridge._active_ws_count = 0
+                web_bridge._schedule_auto_shutdown(delay=0.06)
+                await asyncio.sleep(0.12)
+                self.assertTrue(srv.should_exit)
+            finally:
+                web_bridge._cancel_scheduled_shutdown()
+                web_bridge._active_server = None
+                web_bridge._auto_shutdown_enabled = False
+                web_bridge._active_ws_count = 0
+
+        asyncio.run(_run())
 
 
 if __name__ == "__main__":

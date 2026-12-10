@@ -1,0 +1,165 @@
+{
+  "scene_id": "skill_test_range",
+  "name": "技能破坏标准体 · 100×100×100m 软/中/硬向量块靶场",
+  "terrain": "flat_city",
+  "extent": 120.0,
+  "start": [
+    0.0,
+    85.0
+  ],
+  "arena_center": [
+    0.0,
+    -10.0
+  ],
+  "boss_preset": "mahoraga",
+  "atmosphere": {
+    "sky_top": [
+      8,
+      14,
+      26
+    ],
+    "sky_horizon": [
+      22,
+      32,
+      48
+    ],
+    "fog_color": [
+      15,
+      22,
+      34
+    ],
+    "fog_density": 0.003,
+    "fog_start": 140.0,
+    "weather": "none",
+    "weather_intensity": 0.0
+  },
+  "lights": [
+    {
+      "pos": [
+        -34.0,
+        24.0,
+        -24.0
+      ],
+      "color": [
+        70,
+        220,
+        255
+      ],
+      "radius": 48.0,
+      "intensity": 0.65
+    },
+    {
+      "pos": [
+        0.0,
+        28.0,
+        -28.0
+      ],
+      "color": [
+        200,
+        215,
+        240
+      ],
+      "radius": 52.0,
+      "intensity": 0.60
+    },
+    {
+      "pos": [
+        34.0,
+        24.0,
+        -24.0
+      ],
+      "color": [
+        255,
+        145,
+        75
+      ],
+      "radius": 48.0,
+      "intensity": 0.65
+    }
+  ],
+  "crosswalks": [
+    {
+      "x": 0.0,
+      "z": 12.0,
+      "width": 84.0,
+      "depth": 3.0,
+      "axis": "x"
+    },
+    {
+      "x": 0.0,
+      "z": -12.0,
+      "width": 84.0,
+      "depth": 3.0,
+      "axis": "x"
+    },
+    {
+      "x": 0.0,
+      "z": -34.0,
+      "width": 84.0,
+      "depth": 3.0,
+      "axis": "x"
+    },
+    {
+      "x": 0.0,
+      "z": -62.0,
+      "width": 84.0,
+      "depth": 3.0,
+      "axis": "x"
+    },
+    {
+      "x": -16.0,
+      "z": -24.0,
+      "width": 3.0,
+      "depth": 92.0,
+      "axis": "z"
+    },
+    {
+      "x": 16.0,
+      "z": -24.0,
+      "width": 3.0,
+      "depth": 92.0,
+      "axis": "z"
+    }
+  ],
+  "props": [
+    {
+      "kind": "vector_block_target",
+      "hardness": "soft",
+      "label": "软质标准带 · 100m 总体积 · 4.02m 块",
+      "x": -33.333,
+      "z": -10.0,
+      "width": 33.333,
+      "depth": 100.0,
+      "height": 100.0,
+      "block_size": 4.02,
+      "wall_color": "#38d6ff",
+      "glass_color": "#8cf2ff"
+    },
+    {
+      "kind": "vector_block_target",
+      "hardness": "medium",
+      "label": "中质标准带 · 100m 总体积 · 6.12m 块",
+      "x": 0.0,
+      "z": -10.0,
+      "width": 33.333,
+      "depth": 100.0,
+      "height": 100.0,
+      "block_size": 6.12,
+      "wall_color": "#f2b84b",
+      "glass_color": "#ffe08a"
+    },
+    {
+      "kind": "vector_block_target",
+      "hardness": "hard",
+      "label": "硬质标准带 · 100m 总体积 · 7.52m 块",
+      "x": 33.333,
+      "z": -10.0,
+      "width": 33.333,
+      "depth": 100.0,
+      "height": 100.0,
+      "block_size": 7.52,
+      "wall_color": "#ff4655",
+      "glass_color": "#ff9aa5"
+    }
+  ]
+}

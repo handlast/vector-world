@@ -210,12 +210,8 @@ class BossInteractionMatrixTest(unittest.TestCase):
     def test_mahoraga_four_turn_adaptation_wheel_and_immunity(self):
         maho = self._build(world_boss.add_mahoraga)
         self.assertIn("mahoraga-wheel", maho.part_glyphs)
-        hits = [
-            maho.resolve_skill_interaction("dismantle", "slash_spatial", 100.0)["effective_damage"]
-            for _ in range(5)
-        ]
-        self.assertEqual(hits, [100.0, 65.0, 35.0, 15.0, 0.0])
-        self.assertEqual(maho.adaptation_immune, {"slash"})
+        self.assertEqual([maho.resolve_skill_interaction("dismantle", "slash_spatial", 100.0)["effective_damage"] for _ in range(5)], [100.0, 75.0, 50.0, 25.0, 0.0])
+        self.assertIn("dismantle", maho.adaptation_immune)
         self.assertEqual(maho.resolve_skill_interaction("hollow_purple", "force_gravity", 240.0)["effective_damage"], 240.0)
 
     def test_abyss_seraph_world_boss_absorbs_magic_until_halo_shattered_and_loses_wings(self):

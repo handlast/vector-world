@@ -59,8 +59,6 @@ class WebPlayerMovementTest(unittest.TestCase):
                                       **{k: v for k, v in command.items() if k != "type"})
                 self.assertTrue(result["ok"])
                 self.assertTrue(result["blocked"])
-                if command["type"] == "player_dash":
-                    self.assertEqual((result["command"], result["actor"]), ("player_dash", self.gojo.identifier))
                 self.assertAlmostEqual(result["pos"][0], 35.59, places=2)
                 self.assertAlmostEqual(result["pos"][1], 24.0)
         # Even after the coarse collider is breached, intact face vectors
@@ -154,22 +152,18 @@ class WebPlayerMovementTest(unittest.TestCase):
 
     def test_melee_cannot_auto_lunge_or_hit_through_vector_wall(self):
         starting_hp = self.sukuna.hp
-        self.command("player_control", active=True)
-        sight = {"view":"first_person", "yaw":-math.pi/2, "pitch":0.}
-        eye_y = self.bridge._fps_aim(self.gojo,sight).origin[1]
         for start, opponent in ((-5.0, 5.0), (-1.2, 1.2)):
             with self.subTest(start=start):
                 self.gojo.anchor, self.sukuna.anchor = (start, -4.0), (opponent, -4.0)
-                with self.relocated_thin_vector(0, -4, y=eye_y):
-                    result = self.command("player_attack", **sight)
-                    self.assertFalse(result["ok"])
-                    self.assertEqual(result["reason"], "aim_miss" if start == -5.0 else "path_blocked")
+                with self.relocated_thin_vector(0, -4):
+                    result = self.command("player_attack")
+                    self.assertEqual(result, {"ok": False, "reason": "path_blocked"})
                     self.assertEqual(self.sukuna.hp, starting_hp)
-                    self.assertEqual(self.gojo.anchor, (start, -4.0))
+                    self.assertLess(self.gojo.anchor[0], -0.6)
                     self.assertEqual(getattr(self.gojo, "_player_combo_idx", 0), 0)
         self.gojo.anchor = (-2.0, -4.0)
         self.sukuna.anchor, self.sukuna.base_y = (2.0, -4.0), 8.0
-        self.assertEqual(self.command("player_attack", **sight)["reason"], "aim_miss")
+        self.assertEqual(self.command("player_attack")["reason"], "target_out_of_reach")
         self.assertEqual(self.gojo.anchor, (-2.0, -4.0))
         self.assertEqual(self.sukuna.hp, starting_hp)
 

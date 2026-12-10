@@ -158,10 +158,10 @@ class SphereDomainRulesTest(unittest.TestCase):
         manager.expand(game, a, VOID)
         manager.update(game, 0.006)
         game.elapsed = 0.008
-        self.assertIsNone(manager.expand(game,b,SHRINE))  # already exposed, no new field
-        self.assertAlmostEqual(b.max_hp-b.hp, VOID.sure_hit_dps*.006)
-        manager.update(game,.002)
-        self.assertAlmostEqual(b.max_hp-b.hp, VOID.sure_hit_dps*.008)
+        manager.expand(game, b, SHRINE)
+        self.assertAlmostEqual(b.max_hp - b.hp, VOID.sure_hit_dps * 0.008)
+        manager.update(game, 0.002)
+        self.assertAlmostEqual(b.max_hp - b.hp, VOID.sure_hit_dps * 0.008)
 
     def test_events_bound_and_remain_monotonic_after_manager_reset(self):
         manager = DomainManager()

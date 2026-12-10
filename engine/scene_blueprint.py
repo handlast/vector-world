@@ -46,10 +46,6 @@ class SceneBlueprint:
     props: list[dict] = field(default_factory=list)
     crosswalks: list[dict] = field(default_factory=list)
     source_dir: Path | None = None
-    floor_center_y: float = 0.0
-    road_half_width: float = 13.0
-    playable_radius: float | None = None
-    human_body_height: float | None = None
 
 
 def _rgb_tuple(val, default=(20, 26, 42)) -> tuple[int, int, int]:
@@ -92,20 +88,11 @@ def load_scene_blueprint(path) -> SceneBlueprint:
     )
     start = raw.get("start", [0.0, 26.0])
     arena = raw.get("arena_center", [0.0, -4.0])
-    extent = float(raw.get("extent", 78.0))
-    def positive_optional(key, maximum=math.inf):
-        if raw.get(key) is None:
-            return None
-        value = float(raw[key])
-        if not math.isfinite(value) or not 0 < value <= maximum:
-            raise ValueError(f"{key} must be finite, positive and within its bounds")
-        return value
-
     return SceneBlueprint(
         scene_id=str(raw.get("scene_id") or p.stem),
         name=str(raw.get("name") or p.stem),
         terrain=str(raw.get("terrain", "flat_city")),
-        extent=extent,
+        extent=float(raw.get("extent", 78.0)),
         start=(float(start[0]), float(start[1])),
         arena_center=(float(arena[0]), float(arena[1])),
         boss_preset=str(raw.get("boss_preset", "mahoraga")),
@@ -113,10 +100,6 @@ def load_scene_blueprint(path) -> SceneBlueprint:
         props=list(raw.get("props", ())),
         crosswalks=list(raw.get("crosswalks", ())),
         source_dir=p.parent,
-        floor_center_y=float(raw.get("floor_center_y", 0.0)),
-        road_half_width=float(raw.get("road_half_width", 13.0)),
-        playable_radius=positive_optional("playable_radius", extent),
-        human_body_height=positive_optional("human_body_height"),
     )
 
 
@@ -131,8 +114,7 @@ def discover_scenes(scenes_dir=DEFAULT_SCENES_DIR) -> dict[str, Path]:
 # Procedural Urban / Architectural Prefabs (Hollow Shells + Material Tags)
 # ---------------------------------------------------------------------------
 
-def _add_flat_city_ground(builder, extent: float, crosswalks: list[dict], y: float = 0.0,
-                          *, road_half_width: float = 13.0):
+def _add_flat_city_ground(builder, extent: float, crosswalks: list[dict], *, full_density=False):
     """Wet night asphalt + crisp white crosswalk stripes (100% crater/trench deformable!)."""
     step = 1.30
     n = int(extent / step)
@@ -141,7 +123,8 @@ def _add_flat_city_ground(builder, extent: float, crosswalks: list[dict], y: flo
         for iz in range(-n, n + 1):
             z = iz * step
             # Keep 0.95m ultra-dense asphalt in core battle district (<=48m), 2x stride in outer blocks
-            if (abs(x) > 42.0 or abs(z) > 42.0) and ((ix % 3) != 0 or (iz % 3) != 0):
+            if (not full_density and (abs(x) > 42.0 or abs(z) > 42.0)
+                    and ((ix % 3) != 0 or (iz % 3) != 0)):
                 continue
             in_stripe = False
             for cw in crosswalks:
@@ -154,17 +137,17 @@ def _add_flat_city_ground(builder, extent: float, crosswalks: list[dict], y: flo
                         in_stripe = True
                         break
             if in_stripe:
-                builder.add((x, y + 0.02, z), (0.0, 1.0, 0.0), "#", "#e2e9f6", "road")
+                builder.add((x, 0.02, z), (0.0, 1.0, 0.0), "#", "#e2e9f6", "road")
             else:
                 # Subtle wet asphalt sheen variation
-                on_road = abs(x) <= road_half_width or abs(z) <= road_half_width
+                on_road = (abs(x) <= 13.0) or (abs(z) <= 13.0)
                 if on_road:
                     ch = "."
                     col = "#101520" if (ix * 7 + iz * 13) % 5 else "#141b29"
-                    builder.add((x, y, z), (0.0, 1.0, 0.0), ch, col, "road")
+                    builder.add((x, 0.0, z), (0.0, 1.0, 0.0), ch, col, "road")
                 else:
                     col = "#2a3140" if (ix + iz) % 2 == 0 else "#232a38"
-                    builder.add((x, y + 0.14, z), (0.0, 1.0, 0.0), ".", "#161c28", "path")
+                    builder.add((x, 0.14, z), (0.0, 1.0, 0.0), ".", "#161c28", "path")
 
 
 def _add_skyscraper(builder, colliders, prop: dict, box_collider_cls, auto_lights: list, *, solid_roof=False):
@@ -289,6 +272,65 @@ def _add_streetlamp(builder, colliders, prop: dict, circle_collider_cls, auto_li
     colliders.append(circle_collider_cls(x, z, 0.55, "lamp"))
 
 
+
+
+
+def _add_vector_block_target(builder, colliders, prop: dict, box_collider_cls, auto_lights: list, *, solid_roof=False):
+    """Fill a standard target body with material-sized vector cells.
+
+    ``block_size`` is an ablation-calibrated edge length, not a display-only
+    spacing hint. A 100 m cube therefore contains fewer, larger cells for
+    concrete/steel than for glass.
+    """
+    cx, cz = float(prop["x"]), float(prop["z"])
+    w = max(7.0, float(prop.get("width", 14.0)))
+    d = max(7.0, float(prop.get("depth", 10.5)))
+    h = max(7.0, float(prop.get("height", 14.0)))
+    hardness = str(prop.get("hardness", "medium")).lower()
+    if hardness == "soft":
+        part_name = "glass-target"
+        collider_label = "vector_block_soft"
+        default_wall, default_accent = "#38d6ff", "#8cf2ff"
+        default_block_size = 4.02
+    elif hardness == "hard":
+        part_name = "steel-target"
+        collider_label = "vector_block_hard"
+        default_wall, default_accent = "#d97736", "#4b576b"
+        default_block_size = 7.52
+    else:
+        part_name = "concrete-target"
+        collider_label = "vector_block_medium"
+        default_wall, default_accent = "#7888a0", "#94a6bf"
+        default_block_size = 6.12
+
+    wall_col = prop.get("wall_color", default_wall)
+    accent_col = prop.get("glass_color", default_accent)
+    hw, hd = w * 0.5, d * 0.5
+    block_size = max(0.5, float(prop.get("block_size", default_block_size)))
+    nx = max(1, int(round(w / block_size)))
+    nz = max(1, int(round(d / block_size)))
+    ny = max(1, int(round(h / block_size)))
+    ch = "#" if hardness == "hard" else ("=" if hardness == "medium" else "+")
+
+    for iy in range(ny):
+        y = (iy + 0.5) * (h / ny)
+        py = (y - h * 0.5) / max(1e-6, h * 0.5)
+        col = accent_col if (iy % 2 == 1) else wall_col
+        for ix in range(nx):
+            x = cx - hw + (ix + 0.5) * (w / nx)
+            px = (x - cx) / max(1e-6, hw)
+            for iz in range(nz):
+                z = cz - hd + (iz + 0.5) * (d / nz)
+                pz = (z - cz) / max(1e-6, hd)
+                axis = max(abs(px), abs(py), abs(pz))
+                if axis == abs(px):
+                    normal = (1.0 if px >= 0.0 else -1.0, 0.0, 0.0)
+                elif axis == abs(py):
+                    normal = (0.0, 1.0 if py >= 0.0 else -1.0, 0.0)
+                else:
+                    normal = (0.0, 0.0, 1.0 if pz >= 0.0 else -1.0)
+                builder.add((x, y, z), normal, ch, col, part_name)
+    colliders.append(box_collider_cls(cx, cz, hw, hd, collider_label, height=h))
 
 
 def _add_midrise_block(builder, colliders, prop: dict, box_collider_cls, auto_lights: list, *, solid_roof=False):
@@ -437,36 +479,31 @@ def build_scene_world(blueprint: SceneBlueprint, *, boss_preset: str | None = No
     flat_ground = lambda _x, _z: 0.0
 
     # 1) Terrain
-    _add_flat_city_ground(builder, blueprint.extent, blueprint.crosswalks, blueprint.floor_center_y,
-                          road_half_width=blueprint.road_half_width)
+    _add_flat_city_ground(
+        builder,
+        blueprint.extent,
+        blueprint.crosswalks,
+        full_density=blueprint.scene_id == "skill_test_range",
+    )
 
     # 2) Props (procedural + external .obj/.glb)
     for prop_index, prop in enumerate(blueprint.props):
         start, collider_start = len(builder.glyphs), len(colliders)
         kind = str(prop.get("kind", "skyscraper")).lower()
-        if solid_roofs and prop.get("structure") == "bonded_shibuya_v1":
-            import shibuya_bonded_buildings
-            shibuya_bonded_buildings.add_building(builder, colliders, prop, world_game.BoxCollider)
-        elif kind == "skyscraper":
+        if kind == "skyscraper":
             _add_skyscraper(builder, colliders, prop, world_game.BoxCollider, auto_lights, solid_roof=solid_roofs)
         elif kind == "streetlamp":
             _add_streetlamp(builder, colliders, prop, world_game.CircleCollider, auto_lights)
         elif kind == "train_car":
             _add_train_car(builder, colliders, prop, world_game.BoxCollider)
-        elif kind == "midrise" and solid_roofs and prop.get("structure") == "bonded_arcade_v1":
-            import bonded_structure
-            bonded_structure.add_arcade(builder, colliders, prop, world_game.BoxCollider)
         elif kind == "midrise":
             _add_midrise_block(builder, colliders, prop, world_game.BoxCollider, auto_lights, solid_roof=solid_roofs)
         elif kind == "pillar":
             _add_overpass_pillar(builder, colliders, prop, world_game.BoxCollider)
-        elif kind == "viaduct" and solid_roofs:
-            import vector_viaduct
-            for marker, first, stop in vector_viaduct.add_viaduct(builder, colliders, prop, world_game.BoxCollider):
-                prop_geometry.append(PropGeometry(prop_index, marker, first, stop))
-            continue
         elif kind == "vehicle":
             _add_vehicle(builder, colliders, prop, world_game.BoxCollider)
+        elif kind == "vector_block_target":
+            _add_vector_block_target(builder, colliders, prop, world_game.BoxCollider, auto_lights, solid_roof=solid_roofs)
         elif kind == "mesh":
             _add_mesh_prop(builder, colliders, prop, world_game.BoxCollider, blueprint.source_dir)
         if len(colliders) == collider_start + 1 and len(builder.glyphs) > start:

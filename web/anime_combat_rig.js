@@ -1,10 +1,6 @@
 import * as THREE from "three";
 import { bindArenaRig } from "./rig_rules.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { AdaptationWheelMotion } from "./mahoraga_adaptation.js";
-import { DuelMotionMemory, duelRigGround } from "./duel_readability.js";
-import { bindCleaveSurface } from "./slash_contact_fx.js";
-import { makeFurnaceEmber, updateFurnaceEmber } from "./furnace_flame_fx.js";
 
 const BODY_SHAPES = {
   gojo_satoru: { torso: [0.98, 1.04, 0.94], shoulder: 0.43, thigh: 1.06, arm: 1.04, stance: 0.19, scale: [0.99, 1.05, 0.99] },
@@ -189,8 +185,6 @@ export class AnimeCombatRig {
     const shape = BODY_SHAPES[preset] ?? DEFAULT_SHAPE;
     this.shape = shape;
     this.scaleTarget = new THREE.Vector3();
-    this.duelMotion = new DuelMotionMemory();
-    this.duelDisplay = null;
     const isAgito = preset === "merged_beast_agito";
     const isMahoraga = preset === "mahoraga";
     const isGojo = preset === "gojo_satoru";
@@ -227,10 +221,6 @@ export class AnimeCombatRig {
     torsoMesh.position.y = -0.10;
     torsoMesh.scale.set(...shape.torso);
     this.chest.add(torsoMesh);
-    if (isGojo || isSukuna) {
-      this.cutSurface=bindCleaveSurface(torsoMesh.material);
-      this.cutOrient=new THREE.Quaternion(); this.cutDir=new THREE.Vector3();
-    }
 
     if (isGojo) {
       // Shinjuku combat outfit: fitted short black shirt, woven sash, loose white pants.
@@ -556,18 +546,10 @@ export class AnimeCombatRig {
           .translate(0, 0.65, 0).rotateZ(a));
       }
       wheel.add(joinedDetail(wheelParts, goldMat, "mahoraga-eight-handles-wheel", true));
-      const marker = new THREE.Mesh(new THREE.SphereGeometry(0.070, 8, 6),
-        new THREE.MeshBasicMaterial({ color: 0xffe0a3, toneMapped: false }));
-      marker.name = "mahoraga-wheel-turn-mark";
-      marker.position.set(0, 0.67, 0.074);
-      wheel.add(marker);
-      wheel.position.set(0, 1.79, -0.41);
+      wheel.position.set(0, 1.65, -0.41);
       wheel.rotation.x = 0.80;
       this.chest.add(wheel);
       this.wheel = wheel;
-      this.wheelMarker = marker;
-      this.wheelMaterial = goldMat;
-      this.wheelCue = new AdaptationWheelMotion(globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
     }
 
     // Shoulders + Arms with rounded deltoids
@@ -589,8 +571,7 @@ export class AnimeCombatRig {
     this.leftHand = new THREE.Group();
     this.leftHand.position.y = -0.58;
     this.leftElbow.add(this.leftHand);
-    this.leftHandDefault = outlined(new THREE.SphereGeometry(0.088, 10, 10), handMat);
-    this.leftHand.add(this.leftHandDefault);
+    this.leftHand.add(outlined(new THREE.SphereGeometry(0.088, 10, 10), handMat));
 
     this.rightShoulder = new THREE.Group();
     this.rightShoulder.position.set(shape.shoulder, 0.70, 0);
@@ -606,28 +587,7 @@ export class AnimeCombatRig {
     this.rightHand = new THREE.Group();
     this.rightHand.position.y = -0.58;
     this.rightElbow.add(this.rightHand);
-    this.rightHandDefault = outlined(new THREE.SphereGeometry(0.088, 10, 10), handMat);
-    this.rightHand.add(this.rightHandDefault);
-    if (isSukuna) {
-      // An edge-on open hand (four fingers together, thumb tucked),
-      // not the rounded guard fist with a different wrist angle.
-      this.cleaveKnifeHand = joinedDetail([
-        new THREE.BoxGeometry(.115, .145, .065).translate(0, -.031, 0),
-        ...[.094, .111, .108, .083].map((length, i) =>
-          new THREE.BoxGeometry(.023, length, .044).translate((i - 1.5) * .027, -.10 - length / 2, 0)),
-        new THREE.BoxGeometry(.043, .065, .036).rotateZ(-.38).translate(-.053, -.047, .018),
-      ], handMat, "cleave-open-knife-hand", true);
-      this.cleaveKnifeHand.visible = false;
-      this.rightHand.add(this.cleaveKnifeHand);
-      this.furnaceLeftPalm = joinedDetail([
-        new THREE.BoxGeometry(.138,.149,.071).translate(0,-.037,0),
-        ...[.091,.108,.104,.08].map((len,i) =>
-          new THREE.BoxGeometry(.025,len,.046).rotateZ((i-1.5)*.10).translate((i-1.5)*.035,-.103-len/2,.016)),
-        new THREE.BoxGeometry(.045,.071,.043).rotateZ(.70).translate(.077,-.051,.019),
-      ], handMat, "furnace-channeling-palm", true);
-      this.furnaceLeftPalm.visible = false;
-      this.leftHand.add(this.furnaceLeftPalm);
-    }
+    this.rightHand.add(outlined(new THREE.SphereGeometry(0.088, 10, 10), handMat));
 
     if (hasBattleClothes) {
       const cuff = celMat(isGojo ? palette.jacket : isSukuna ? 0xe9ddcc : 0xbdb5a7);
@@ -728,9 +688,6 @@ export class AnimeCombatRig {
     const rightBoot = outlined(footGeometry(), bootMat);
     rightBoot.position.set(0, -0.86, 0.09);
     this.rightKnee.add(rightBoot);
-    // Only the two small sole meshes (including their visible outline), not
-    // the whole actor, are needed for a post-pose foot contact constraint.
-    this.soles = [leftBoot.children[0], rightBoot.children[0]];
 
     if (isAgito) {
       const clawMat = celMat(0xa7a398);
@@ -755,10 +712,6 @@ export class AnimeCombatRig {
     );
     this.leftHandOrb.visible = false;
     this.leftHand.add(this.leftHandOrb);
-    this.fusedHandOrb = new THREE.Mesh(orbGeo,new THREE.MeshBasicMaterial({color:0xb16cf4}));
-    this.fusedHandOrb.visible=false;
-    this.chest.add(this.fusedHandOrb);
-    this.handMidpoint = new THREE.Vector3();
 
     this.rightHandOrb = new THREE.Mesh(
       orbGeo,
@@ -785,12 +738,42 @@ export class AnimeCombatRig {
       this.rightElbow.add(holder);
     }
 
-    // Short flame envelope gathered at the palms. The released projectile
-    // belongs exclusively to authoritative projectile telemetry.
-    this.furnaceFlame = makeFurnaceEmber(.62);
-    this.furnaceFlame.rotation.x = -.24;
-    this.furnaceFlame.position.set(0, -.10, .15);
-    this.furnaceFlame.visible = false;
+    // Sukuna Vertical Flaming Bow + Glowing Arrow (properly oriented along aim direction!)
+    this.flameBow = new THREE.Group();
+    const bowMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0xff8a3d).multiplyScalar(1.45),
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+    });
+    const bowArc = new THREE.Mesh(
+      new THREE.TorusGeometry(0.88, 0.045, 10, 28, Math.PI * 1.1),
+      bowMat,
+    );
+    bowArc.rotation.y = -Math.PI * 0.5;
+    bowArc.rotation.z = -Math.PI * 0.55;
+    bowArc.position.set(0, 0, -0.78);
+    this.flameBow.add(bowArc);
+
+    const arrowShaft = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.028, 0.028, 1.85, 8),
+      new THREE.MeshBasicMaterial({ color: 0xffe88c }),
+    );
+    arrowShaft.rotation.x = Math.PI * 0.5;
+    arrowShaft.position.set(0, 0, -0.35);
+    this.flameBow.add(arrowShaft);
+
+    const arrowHead = new THREE.Mesh(
+      new THREE.ConeGeometry(0.09, 0.28, 6),
+      new THREE.MeshBasicMaterial({ color: 0xffffff }),
+    );
+    arrowHead.rotation.x = Math.PI * 0.5;
+    arrowHead.position.set(0, 0, 0.65);
+    this.flameBow.add(arrowHead);
+
+    this.flameBow.rotation.x = Math.PI * 0.5;
+    this.flameBow.visible = false;
+    this.leftHand.add(this.flameBow);
 
     // Gojo = Limitless Blue Spatial Shockwave Ring (NEVER a sword slash!); Sukuna = crimson razor slash smear
     const smearGeo = preset === "gojo_satoru"
@@ -855,38 +838,16 @@ export class AnimeCombatRig {
     this.rigBinding = bindArenaRig(this);
     this.rigBinding.socket("cast_left").add(this.leftHandOrb);
     this.rigBinding.socket("cast_right").add(this.rightHandOrb);
-    this.rigBinding.socket("cast_left").add(this.furnaceFlame);
+    this.rigBinding.socket("grip_left").add(this.flameBow);
     const mountedSword = this.rightElbow.getObjectByName("mahoraga-extermination-sword");
     if (mountedSword?.parent === this.rightElbow) {
       this.rigBinding.socket("grip_forearm_right").add(mountedSword);
     }
     this.root.scale.set(...shape.scale).multiplyScalar(1.45);
     this.scene.add(this.root);
-    // Measure the sculpt in its rest stance once. Using the animated eyes each
-    // frame would make a player's view tilt and bounce with every flinch.
-    const eyes = (isGojo || isSukuna) && this.neck.getObjectByName("fighter-eyes");
-    if (eyes) {
-      this.root.updateWorldMatrix(true,true);
-      const box=new THREE.Box3().setFromObject(eyes,true);
-      const heel=Math.min(...this.soles.map(sole=>new THREE.Box3().setFromObject(sole,true).min.y));
-      this.standingEyeHeight=(box.min.y+box.max.y)*.5-heel;
-    }
 
     this.afterimages = [];
     this.lastAfterimageAt = 0;
-  }
-
-  paintCleave(event,roll,scale,ink,chalk) {
-    if (!this.cutSurface || !this.root.visible) return false;
-    if (this.cutSeq!==event.seq){
-      this.cutSeq=event.seq;
-      this.chest.getWorldQuaternion(this.cutOrient).invert();
-      this.cutDir.fromArray(event.direction).negate().applyQuaternion(this.cutOrient);
-      this.cutAzimuth=Math.atan2(this.cutDir.x,this.cutDir.z);
-    }
-    this.cutSurface.tip.value.set(this.cutAzimuth,roll,scale.x,scale.y);
-    this.cutSurface.alpha.value.set(ink,chalk);
-    return true;
   }
 
   _paletteFor(preset) {
@@ -974,68 +935,14 @@ export class AnimeCombatRig {
     this.afterimages.push({ mesh: ghost, mat, life: 0.20, maxLife: 0.20 });
   }
 
-  update(actorState, actionInfo, dt, adaptation = null, duel = false, slash = null) {
-    if (duel) {
-      if (this.duelActorId !== actorState.id) this.duelMotion.reset();
-      this.duelActorId = actorState.id;
-      actionInfo = this.duelMotion.motion(actorState, actionInfo, dt);
-      this.duelDisplay = {
-        action: actionInfo.action,
-        progress: actionInfo.progress ?? null,
-        skill: actionInfo.skill ?? actorState.skill_windup?.skill ?? actorState.duel_intent?.skill ?? null,
-        intent: actionInfo.intent || null,
-      };
-    } else if (this.duelActorId !== undefined) {
-      this.duelMotion.reset();
-      this.duelActorId = undefined;
-      this.duelDisplay = null;
-    }
-    const native = actorState.skill_windup;
-    const nativeRelease = actorState.skill_release;
-    const canChop = actorState.pose !== "hit" && actorState.pose !== "stun";
-    if (canChop && native?.skill === "cleave" && native.remaining > 0) {
-      // Distinct shoulder/hand leading silhouette, from this caster's own
-      // reported wind-up; no outstretched attack on announced cancel.
-      const key = `${actorState.id}:${native.id}`;
-      if (key !== this.cleaveWindupKey) {
-        this.cleaveWindupKey = key;
-        this.cleaveWindupTotal = native.duration > 0 ? native.duration : native.remaining;
-      }
-      actionInfo = {
-        action: "native_cleave_windup",
-        progress: THREE.MathUtils.clamp(1 - native.remaining / this.cleaveWindupTotal, 0, 1),
-      };
-    } else {
-      this.cleaveWindupKey = "";
-      if (canChop && nativeRelease?.skill === "cleave" && nativeRelease.remaining > 0 && nativeRelease.duration > 0) {
-        actionInfo = { action: "native_cleave_chop",
-          progress: THREE.MathUtils.clamp(1 - nativeRelease.remaining / nativeRelease.duration, 0, 1) };
-      } else if (canChop && slash?.followThrough?.skill === "cleave") {
-        // Legacy/direct diagnostic casts only tell us the confirmed contact.
-        actionInfo = { action: "native_cleave_chop", progress: .27 + slash.followThrough.progress * .73 };
-      }
-    }
-    if (canChop && slash?.followThrough?.skill==="dismantle")
-      actionInfo={action:"native_wrist_release",progress:slash.followThrough.progress};
-    if (native?.skill === "fuga_flame" && native.remaining > 0 && canChop
-        && !actionInfo?.action?.startsWith("cast_fuga_bow")) {
-      if (this.furnaceWindup?.id !== native.id) {
-        this.furnaceWindup = { id: native.id, duration: native.duration > 0 ? native.duration : native.remaining };
-      }
-      actionInfo = { action:"cast_fuga_bow", progress:THREE.MathUtils.clamp(1-native.remaining/this.furnaceWindup.duration,0,1) };
-    } else if (native?.skill !== "fuga_flame") {
-      this.furnaceWindup = null;
-    }
+  update(actorState, actionInfo, dt) {
     const targetPos = new THREE.Vector3(
       actorState.pos[0],
-      duelRigGround(actorState),
+      Math.max(0.0, actorState.pos[1] - 3.4),
       actorState.pos[2],
     );
     const followSpeed = actionInfo?.dashing ? 28.0 : 18.0;
     this.root.position.lerp(targetPos, 1 - Math.exp(-followSpeed * dt));
-    // The engine already integrates jumps and falls. Don't blend the soles
-    // through a solid roof when the authoritative support rises this tick.
-    this.root.position.y = targetPos.y;
 
     const targetScale = 1.45 * (actorState.scale ?? 1.0);
     this.scaleTarget.set(...this.shape.scale).multiplyScalar(targetScale);
@@ -1049,146 +956,14 @@ export class AnimeCombatRig {
     const now = performance.now() * 0.001;
 
     this.rigBinding.resetCorePose();
-    if (this.cleaveKnifeHand) {
-      const furnace = action === "cast_fuga_bow" || action === "cast_fuga_bow_release";
-      this.cleaveKnifeHand.visible = furnace || action === "native_wrist_release" || action === "native_cleave_windup" || action === "native_cleave_chop";
-      this.rightHandDefault.visible = !this.cleaveKnifeHand.visible;
-      this.furnaceLeftPalm.visible = furnace;
-      this.leftHandDefault.visible = !furnace;
-    }
 
     this.leftHandOrb.visible = false;
-    this.fusedHandOrb.visible = false;
     this.rightHandOrb.visible = false;
-    this.rightHandOrb.scale.setScalar(1);
-    this.furnaceFlame.visible = false;
+    this.flameBow.visible = false;
     this.smearMat.opacity = 0.0;
     this.smearArc.scale.setScalar(1.0);
 
-    if (action === "duel_stride") {
-      // Feet advance with real root travel rather than looping at a fixed
-      // world-clock speed while the fighter is planting or watching.
-      const lead = this.preset === "gojo_satoru" ? -1 : 1;
-      const stride = Math.sin(p);
-      this.hips.position.y = 1.73 + 0.045 * Math.abs(stride);
-      this.spine.rotation.set(0.21, 0.22 * lead, 0.03 * stride);
-      this.leftShoulder.rotation.set(-0.75 + 0.14 * stride, 0.24, 0.20);
-      this.rightShoulder.rotation.set(-0.73 - 0.14 * stride, -0.22, -0.19);
-      this.leftElbow.rotation.x = -1.13;
-      this.rightElbow.rotation.x = -1.21;
-      this.leftHip.rotation.x = 0.46 * stride;
-      this.rightHip.rotation.x = -0.46 * stride;
-      this.leftKnee.rotation.x = 0.19 + Math.max(0, -stride * 0.30);
-      this.rightKnee.rotation.x = 0.19 + Math.max(0, stride * 0.30);
-    } else if (action === "duel_evade") {
-      const side = actionInfo.side ?? 1;
-      const drift = 1 - THREE.MathUtils.smoothstep(p, .34, 1);
-      this.hips.position.y = 1.73 - 0.32 * drift;
-      this.hips.rotation.z = -side * 0.16 * drift;
-      this.spine.rotation.set(0.16, -side * .30 * drift, -side * .38 * drift);
-      this.neck.rotation.z = side * .16 * drift;
-      this.leftShoulder.rotation.set(-.72, 0.38, 0.27 + .30 * drift);
-      this.rightShoulder.rotation.set(-.74, -.36, -.24 - .25 * drift);
-      this.leftElbow.rotation.x = -1.42;
-      this.rightElbow.rotation.x = -1.35;
-      this.leftHip.rotation.set(-.2, 0, .25 + drift * (side < 0 ? .34 : .08));
-      this.rightHip.rotation.set(.2, 0, -.25 - drift * (side > 0 ? .34 : .08));
-      this.leftKnee.rotation.x = .35 + .34 * drift;
-      this.rightKnee.rotation.x = .36 + .38 * drift;
-    } else if (action === "duel_read") {
-      // Weight stays back and lead hand sits loose until authority says he
-      // actually committed a guard or moved. A read isn't already an evade.
-      const watch = THREE.MathUtils.smoothstep(p, 0, 1);
-      this.hips.position.y = 1.85 - .08 * watch;
-      this.spine.rotation.set(-.04, -.37 + .1 * watch, -.095);
-      this.neck.rotation.set(.045, .32, .03);
-      this.leftShoulder.rotation.set(-.48 - .31 * watch, .31, .23);
-      this.leftElbow.rotation.x = -1.02;
-      this.rightShoulder.rotation.set(-.27, -.12, -.18);
-      this.rightElbow.rotation.x = -.54;
-      this.leftHip.rotation.set(-.16, 0, .14);
-      this.rightHip.rotation.set(.30, 0, -.13);
-      this.leftKnee.rotation.x = .20;
-      this.rightKnee.rotation.x = .41;
-    } else if (action === "duel_guard") {
-      const settle = 1 - THREE.MathUtils.smoothstep(p, .51, 1) * .35;
-      this.hips.position.y = 1.84 - .36 * settle;
-      this.spine.rotation.set(.24 * settle, -.22, -.15);
-      this.neck.rotation.x = -.12;
-      this.leftShoulder.rotation.set(-1.32, .60, .19);
-      this.rightShoulder.rotation.set(-.92, -.53, -.14);
-      this.leftElbow.rotation.x = -1.57;
-      this.rightElbow.rotation.x = -1.45;
-      this.leftHip.rotation.set(-.33, 0, .14);
-      this.rightHip.rotation.set(.28, 0, -.17);
-      this.leftKnee.rotation.x = .54;
-      this.rightKnee.rotation.x = .48;
-    } else if (action==="native_wrist_release") {
-      const flick=1-THREE.MathUtils.smoothstep(p,.22,1);
-      this.spine.rotation.y=.14*flick;
-      this.rightShoulder.rotation.set(-.61-.34*flick,.28*flick,-.22);
-      this.rightElbow.rotation.set(-.94+.60*flick,.14+.32*flick,-.32*flick);
-      this.rightHand.rotation.set(.05-.34*flick,.22*flick,-.46*flick);
-    } else if (action === "native_cleave_windup" || action === "native_cleave_chop") {
-      // Load the open, edge-on palm beside the right shoulder. On
-      // authoritative release slice down and across; never hold onto a target.
-      const release = action === "native_cleave_chop";
-      const lift = release ? 1 : THREE.MathUtils.smoothstep(p, 0, .89);
-      const sweep = release ? THREE.MathUtils.smoothstep(p, 0, .62) : 0;
-      const recover = release ? THREE.MathUtils.smoothstep(p, .62, 1) : 0;
-      this.hips.position.y = 1.71 - .14 * lift - .12 * sweep + .15 * recover;
-      this.spine.rotation.set(.03 + .31 * sweep - .19 * recover, .47 * lift - 1.13 * sweep + .49 * recover, -.11 * lift + .31 * sweep - .16 * recover);
-      this.neck.rotation.y = -.38 * lift + .78 * sweep - .32 * recover;
-      this.rightShoulder.rotation.set(-.44 - 1.17 * lift + .31 * sweep + .53 * recover,
-        -.13 + .66 * lift - 1.18 * sweep + .36 * recover,
-        -.13 - .48 * lift + .76 * sweep - .27 * recover);
-      this.rightElbow.rotation.x = -.76 - .97 * lift + 1.43 * sweep - .59 * recover;
-      this.rightHand.rotation.set(.09 + .31 * lift - .60 * sweep, .19 + .69 * sweep, .23 + .71 * lift - 1.28 * sweep);
-      this.leftShoulder.rotation.set(-.55, .27, .26);
-      this.leftElbow.rotation.x = -1.25;
-      this.leftHip.rotation.set(-.14 - .39 * sweep, 0, .15);
-      this.rightHip.rotation.set(.14 + .30 * sweep, 0, -.15);
-      this.leftKnee.rotation.x = .25 + .29 * sweep;
-      this.rightKnee.rotation.x = .25 + .21 * lift - .08 * recover;
-    } else if (action === "duel_prepare" || action === "duel_recover_strike") {
-      const release = action === "duel_recover_strike";
-      const form = actionInfo.form;
-      const load = THREE.MathUtils.smoothstep(p, 0, .55);
-      const swing = release ? 1 - THREE.MathUtils.smoothstep(p, .14, 1) : 0;
-      const muscle = release ? swing : .25 + .75 * load;
-      const projection = form === "project" || form === "technique";
-      this.hips.position.y = 1.81 - muscle * (projection ? .18 : .37);
-      this.spine.rotation.set(.10 + swing * .26, (release ? .52 : -.76) * muscle, -.13 * muscle);
-      this.neck.rotation.y = (release ? -.36 : .42) * muscle;
-      this.leftShoulder.rotation.set(-.64 - .36 * muscle, .40 * muscle, .35);
-      this.leftElbow.rotation.x = -1.21 * muscle;
-      this.rightShoulder.rotation.set(
-        release ? -.50 - 1.26 * swing : -.56 - (projection ? .92 : .62) * muscle,
-        (release ? .40 : -.58) * muscle,
-        (form === "cleave" ? -.77 : -.28) * muscle,
-      );
-      this.rightElbow.rotation.x = release ? -.21 : -.55 - .98 * muscle;
-      if (!release && actionInfo.skill === "reversal_red" && actionInfo.intent === "punish") {
-        this.rightHandOrb.visible = true;
-        this.rightHandOrb.material.color.setHex(0xff526b).multiplyScalar(1.35);
-        this.rightHandOrb.scale.setScalar(.48 + .38 * load);
-      }
-      this.leftHip.rotation.set(-.34 * muscle, 0, .14);
-      this.rightHip.rotation.set(.25 * muscle, 0, -.11);
-      this.leftKnee.rotation.x = .18 + .38 * muscle;
-      this.rightKnee.rotation.x = .22 + .37 * muscle;
-    } else if (action === "duel_recovery") {
-      // Open stance means real recovery vulnerability, not a decorative stagger.
-      this.hips.position.y = 1.57 + .18 * p;
-      this.spine.rotation.set(.38 - .19 * p, .35, -.18 + .15 * p);
-      this.neck.rotation.set(-.2, -.26, .05);
-      this.leftShoulder.rotation.set(-.34, .17, .28);
-      this.rightShoulder.rotation.set(.30 - .25 * p, -.17, -.26);
-      this.leftElbow.rotation.x = -.63;
-      this.rightElbow.rotation.x = -.60;
-      this.leftKnee.rotation.x = .53 - .24 * p;
-      this.rightKnee.rotation.x = .57 - .29 * p;
-    } else if (action === "dash_in" || action === "dash") {
+    if (action === "dash_in" || action === "dash") {
       this.hips.position.y = 1.66;
       this.spine.rotation.x = 0.68;
       this.neck.rotation.x = -0.42;
@@ -1269,30 +1044,13 @@ export class AnimeCombatRig {
       this.rightHandOrb.scale.setScalar(orbS);
     } else if (action === "cast_fuga_bow" || action === "cast_fuga_bow_release") {
       const released = action.endsWith("_release");
-      const gather = THREE.MathUtils.smoothstep(p, 0, .68);
-      const cast = released ? 1 - THREE.MathUtils.smoothstep(p, .25, .92) : 0;
-      this.spine.rotation.set(.04 + .17 * cast, .40 * gather - .48 * cast, -.08 * gather);
-      this.neck.rotation.y = -.31 * gather + .36 * cast;
-      this.leftShoulder.rotation.set(-.96 - .56 * cast, -.19 + .21 * cast, .26 * gather);
-      this.leftElbow.rotation.set(-1.20 + 1.12 * cast, -.21 * gather, 0);
-      this.rightShoulder.rotation.set(-1.03 - .20 * cast, .33 * gather, -.52 + .13 * cast);
-      this.rightElbow.rotation.set(-1.56 + .98 * cast, 0, 0);
-      this.furnaceFlame.visible = !released;
-      updateFurnaceEmber(this.furnaceFlame, now, {charge:gather,opacity:.54+.46*gather});
-    } else if (action === "cast_spatial_slash" || action === "cast_spatial_slash_release") {
-      // The same anticipation and recovery for every module on this base move.
-      const released = action.endsWith("_release");
-      const load = Math.min(1, p * 3.4);
-      const swing = released ? Math.min(1, p * 3.0) : 0;
-      const weight = released ? 1 - Math.max(0, (p - 0.48) / 0.52) : load;
-      this.hips.position.y = 1.84 - 0.22 * weight;
-      this.spine.rotation.set(0.10 + 0.22 * swing * weight, (-0.67 + 1.28 * swing) * weight, -0.19 * weight);
-      this.rightShoulder.rotation.set(-0.62 + (-1.27 + 1.03 * swing) * weight, -0.56 * weight, (-0.71 + 0.52 * swing) * weight);
-      this.rightElbow.rotation.set((-1.34 + 1.16 * swing) * weight, 0, 0);
-      this.leftShoulder.rotation.set(-0.36 - 0.62 * weight, 0.38 * weight, 0.34 * weight);
-      this.leftElbow.rotation.x = -0.78 * weight;
-      this.leftHip.rotation.x = -0.32 * weight;
-      this.rightHip.rotation.x = 0.28 * weight;
+      this.spine.rotation.set(0.06, 0.85, 0);
+      this.neck.rotation.y = -0.78;
+      this.leftShoulder.rotation.set(-1.55, 0, 0.12);
+      this.leftElbow.rotation.set(-0.08, 0, 0);
+      this.rightShoulder.rotation.set(-1.42, -0.45, -0.78);
+      this.rightElbow.rotation.set(released ? -0.15 : -1.78, 0, 0);
+      this.flameBow.visible = !released;
     } else if (action === "cast_world_slash" || action === "cast_world_slash_release") {
       const released = action.endsWith("_release");
       const sweep = released ? Math.min(1.0, p * 1.6) : 0.0;
@@ -1411,11 +1169,7 @@ export class AnimeCombatRig {
       this.coatTails[i].rotation.x = 0.22 + (actionInfo?.dashing ? 0.58 : 0.0) + Math.sin(now * 7.5 + i) * 0.12;
     }
     if (this.wheel) {
-      this.wheelCue.sync(adaptation);
-      this.wheelCue.step(dt);
-      this.wheel.rotation.z = this.wheelCue.rotation;
-      this.wheelMaterial.emissiveIntensity = 0.18 + 0.55 * this.wheelCue.pulse;
-      this.wheelMarker.scale.setScalar(1 + 0.17 * this.wheelCue.pulse);
+      this.wheel.rotation.z += dt * 1.4;
     }
 
     if (this.voidStunGroup) {
@@ -1440,56 +1194,7 @@ export class AnimeCombatRig {
       }
     }
 
-    if (slash?.hit?.hold > 0 && action !== "stun") {
-      const weight = slash.hit.hold;
-      const [fromX, , fromZ] = slash.hit.direction;
-      const side = Math.sign(fromX * Math.cos(actorState.yaw) - fromZ * Math.sin(actorState.yaw)) || 1;
-      // Tiny pose-only hold: no freeze of simulation/interpolation or camera.
-      this.spine.rotation.x -= .26 * weight;
-      this.spine.rotation.z -= side * .22 * weight;
-      this.neck.rotation.x -= .13 * weight;
-      this.rightShoulder.rotation.x += .19 * weight;
-    }
     this.rigBinding.constrainPose();
-    // Prefer the caster's actual cast to a generic director action. This also
-    // suppresses an auxiliary charge reappearing while a release pose recovers.
-    const charge = slash?.handChant;
-    const ownGojo = !!charge && charge.caster_id===actorState.id && this.preset==="gojo_satoru";
-    const skill = ownGojo ? charge.skill : native?.remaining>0 ? native.skill : actionInfo?.skill;
-    const kind=({lapse_blue:"blue",reversal_red:"red",hollow_purple:"purple",unlimited_purple:"purple"})[skill]
-      ?? (/^cast_(blue|red|purple)(?:_release)?$/.exec(action)?.[1]);
-    if (this.preset==="gojo_satoru" && kind) {
-      const load=ownGojo ? THREE.MathUtils.clamp(charge.progress||0,0,1) : THREE.MathUtils.clamp(p,0,1);
-      const release=(ownGojo && charge.released) || action.endsWith("_release") || ["duel_recovery","duel_recover_strike"].includes(action);
-      const gathering=!release && (ownGojo || native?.remaining>0 || action.startsWith("cast_") || action==="duel_prepare");
-      const fuse=kind==="purple" && load>.67;
-      this.leftHandOrb.visible=gathering && kind==="purple" && !fuse;
-      this.rightHandOrb.visible=gathering && !fuse;
-      this.rightHandOrb.material.color.setHex(kind==="blue"?0x52dfff:0xff344c);
-      this.rightHandOrb.scale.setScalar(.68+load*.28);
-      this.fusedHandOrb.visible=gathering && fuse;
-      if(this.fusedHandOrb.visible) {
-        this.leftHandOrb.getWorldPosition(this.handMidpoint);
-        this.rightHandOrb.getWorldPosition(this.fusedHandOrb.position);
-        this.chest.worldToLocal(this.fusedHandOrb.position.lerp(this.handMidpoint,.5));
-      }
-    }
-    // A crouch, hit recoil, or asymmetric stride changes which boot supports
-    // the pose. Take the lowest actual transformed sole vertex; the swinging
-    // leg remains free. No per-preset lift, no change to network/cast origins.
-    let low = Infinity;
-    for (const sole of this.soles) {
-      sole.updateWorldMatrix(true, false);
-      const e = sole.matrixWorld.elements;
-      const coords = sole.geometry.attributes.position.array;
-      for (let i = 0; i < coords.length; i += 3) {
-        low = Math.min(low, e[1] * coords[i] + e[5] * coords[i+1] + e[9] * coords[i+2] + e[13]);
-      }
-    }
-    const plant = this.root.position.y - low;
-    if (plant > 0 || (action !== "launched" && action !== "jump" && action !== "airborne")) {
-      this.hips.position.y += plant / this.root.scale.y;
-    }
 
     for (let i = this.afterimages.length - 1; i >= 0; i -= 1) {
       const ghost = this.afterimages[i];

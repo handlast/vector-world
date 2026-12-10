@@ -16,8 +16,6 @@ import math
 from collections import deque
 from dataclasses import dataclass, field, replace
 
-import mahoraga_adaptation as adaptation
-from shrine_vector_field import ShrineVectorField
 import scene_destruction
 import sound_fx
 
@@ -25,42 +23,7 @@ import sound_fx
 VOID_CLASH_STUN_SECONDS = 0.0  # Compatibility audit key: no unconditional hard stun.
 _SURE_HIT_INTERVAL = 0.65
 _EPSILON = 1e-9
-def void_controlled(actor) -> bool:
-    return bool(getattr(actor, "_void_lock_sources", None))
-
-
-def furnace_radius(dom) -> float:
-    # Game tuning: a paid pressure burst reaches past the 42-unit slicing
-    # field to the next courtyard. Neither constant is a measurement in metres.
-    return float(dom.spec.radius) * (12.0/7.0)
-
-
-_FURNACE_WINDUP = 0.90
-_FURNACE_FUEL_COST = 100.0
-_FUEL_PER_PULVERIZED_VECTOR = 1.0
 GOJO_DOMAIN_RCT_PER_SECOND = 30.0
-FALLING_BLOSSOM_DURATION = 8.0
-FALLING_BLOSSOM_COOLDOWN = 12.0
-FALLING_BLOSSOM_DAMAGE_MULT = 0.28
-_RECOVERY_BASE_HP_COST = 55.0
-_RECOVERY_HP_PER_STRAIN = 35.0
-
-
-@dataclass(frozen=True)
-class DomainResourceProfile:
-    """Domain reserve is separate from the optional projectile-loadout budget."""
-
-    mode: str
-    maximum: float | None
-    domain_cost: float
-    recovery_cost: float
-    max_recovery_strain: int = 3
-
-
-_DOMAIN_RESOURCES = {
-    "gojo_satoru": DomainResourceProfile("effective_infinite", None, 210.0, 80.0),
-    "ryomen_sukuna": DomainResourceProfile("finite", 1000.0, 210.0, 80.0),
-}
 
 
 @dataclass(frozen=True)
@@ -82,7 +45,6 @@ class DomainSpec:
     inner_resistance: float = 1.0
     shell_pressure_dps: float = 0.0
     form: str = "standard"
-    sure_hit_phenomenon: str = ""
 
 
 @dataclass
@@ -97,19 +59,12 @@ class ActiveDomainInstance:
     clashing: bool = False
     dust_fuel: float = 0.0       # Accumulated pulverized building dust (for Thermobaric Fuga!)
     fuga_detonated: bool = False
-    furnace_target: str | None = None
-    furnace_release_at: float = 0.0
-    furnace_retry_at: float = 0.0
-    furnace_ground_y: float | None = None
-    terrain_field: ShrineVectorField | None = None
-    last_environment_cut: dict | None = None
     tick_accum: float = 0.0
     maintain_hp: float = 420.0
     max_maintain_hp: float = 420.0
     opened_at: float = 0.0
     applied_until: float = 0.0
     last_contact_at: dict[str, float] = field(default_factory=dict)
-    adaptation_exposure: adaptation.AdaptationExposure = field(default_factory=adaptation.AdaptationExposure)
 
 
 @dataclass
@@ -149,7 +104,6 @@ BUILTIN_DOMAINS: dict[str, DomainSpec] = {
         sure_hit_effect="info_overload",
         sure_hit_dps=48.0,
         tint_rgb=(14, 24, 62),
-        sure_hit_phenomenon="domain_void",
     ),
     "malevolent_shrine": DomainSpec(
         domain_id="malevolent_shrine",
@@ -157,14 +111,13 @@ BUILTIN_DOMAINS: dict[str, DomainSpec] = {
         domain_type="open_barrier",
         tier=4,
         refinement=98.0,
-        radius=42.0,
+        radius=scene_destruction.CITY_BLOCK_CENTER_TO_CORNER_M,
         duration=12.5,
         barrier_hp=520.0,
         shell_pressure_dps=62.0,
         sure_hit_effect="endless_slash",
         sure_hit_dps=50.0,
         tint_rgb=(58, 10, 16),
-        sure_hit_phenomenon="adaptive_cut",
     ),
     "unlimited_blade_works": DomainSpec(
         domain_id="unlimited_blade_works",
@@ -302,13 +255,9 @@ class DomainManager:
         self.event_sequence = 0
         self._shell_event_at: dict[tuple[str, str], float] = {}
         self._sim_time = 0.0
-        self._locked_targets = {}
         self._opening_credits: dict[tuple[str, str], float] = {}
 
     def reset(self):
-        for a in self._locked_targets.values():
-            a._void_lock_sources.clear()
-        self._locked_targets.clear()
         self.active.clear()
         self.clash = None
         self.events.clear()
@@ -320,14 +269,13 @@ class DomainManager:
     def _now(self, game) -> float:
         return max(self._sim_time, float(getattr(game, "elapsed", 0.0)))
 
-    def _record(self, kind, at, owner, *, target=None, point=None, reason="", coverage=None):
+    def _record(self, kind, at, owner, *, target=None, point=None, reason=""):
         self.event_sequence += 1
         self.domain_events.append({
             "seq": self.event_sequence, "kind": kind, "at": round(float(at), 6),
             "owner": owner, "target": target,
             "point": [round(float(v), 4) for v in point] if point is not None else None,
             "reason": reason,
-            **(coverage or {}),
         })
 
     def _emit(self, game, text: str):
@@ -385,159 +333,9 @@ class DomainManager:
                 if not (visual.kind == dom.spec.domain_id and getattr(visual, "owner_id", "") == dom.owner_id)
             ]
 
-    @staticmethod
-    def _resource_profile(actor) -> DomainResourceProfile | None:
-        return _DOMAIN_RESOURCES.get(getattr(actor, "preset", ""))
-
-    @staticmethod
-    def _reserve(actor, profile: DomainResourceProfile) -> float | None:
-        if profile.maximum is None:
-            return None  # use JSON null, never Infinity on the wire
-        return max(0.0, profile.maximum - float(getattr(actor, "_domain_energy_spent", 0.0)))
-
-    @staticmethod
-    def _spend(actor, profile: DomainResourceProfile | None, amount: float):
-        if profile is not None and profile.maximum is not None:
-            actor._domain_energy_spent = float(getattr(actor, "_domain_energy_spent", 0.0)) + amount
-
-    def _expand_reason(self, actor, *, rehearsal=False) -> str | None:
-        if not actor.alive:
-            return "unavailable"
-        if getattr(actor, "_void_lock_sources", None):
-            return "void_exposure"
-        if get_actor_domain_spec(actor) is None:
-            return "no_domain"
-        if actor.identifier in self.active:
-            return "active"
-        if rehearsal:
-            return None  # explicit server-side staging only
-        if float(getattr(actor, "domain_burnout", 0.0)) > 0:
-            return "ct_burnout"
-        profile = self._resource_profile(actor)
-        reserve = self._reserve(actor, profile) if profile else None
-        if reserve is not None and reserve < profile.domain_cost:
-            return "insufficient_energy"
-        return None
-
     def can_expand(self, actor) -> bool:
-        return self._expand_reason(actor) is None
-
-    def activate_falling_blossom(self, game, actor, *, duration: float = FALLING_BLOSSOM_DURATION) -> bool:
-        """Anti-domain Big Three Families secret technique (落花之情):
-        usable even during CT burnout or domain clash; wraps caster in auto-counter cursed energy."""
-        if actor is None or not actor.alive or void_controlled(actor):
-            return False
-        actor.falling_blossom_remaining = max(float(getattr(actor, "falling_blossom_remaining", 0.0)), float(duration))
-        actor._fbe_cooldown = FALLING_BLOSSOM_COOLDOWN
-        self._record(
-            "falling_blossom",
-            self._sim_time,
-            actor.identifier,
-            point=_actor_point(actor),
-        )
-        self._emit(game, f"{getattr(actor, 'name', '五条悟')} · 落花之情（自动咒力反斩领域必中！）")
-        return True
-
-    def _force_recover_reason(self, actor) -> str | None:
-        if not actor.alive:
-            return "unavailable"
-        profile = self._resource_profile(actor)
-        if profile is None or get_actor_domain_spec(actor) is None:
-            return "recovery_unavailable"
-        if getattr(actor, "_void_lock_sources", None):
-            return "void_exposure"
-        if actor.identifier in self.active:
-            return "active"
-        if float(getattr(actor, "domain_burnout", 0.0)) <= 0:
-            return "no_burnout"
-        strain = int(getattr(actor, "_domain_recovery_strain", 0))
-        if strain >= profile.max_recovery_strain:
-            return "recovery_strain_limit"
-        reserve = self._reserve(actor, profile)
-        if reserve is not None and reserve < profile.recovery_cost:
-            return "insufficient_energy"
-        if float(actor.hp) <= self._recovery_hp_cost(strain):
-            return "insufficient_hp"
-        return None
-
-    @staticmethod
-    def _recovery_hp_cost(strain: int) -> float:
-        return _RECOVERY_BASE_HP_COST + _RECOVERY_HP_PER_STRAIN * strain
-
-    def actor_status(self, actor) -> dict:
-        """Authoritative HUD projection; status queries do not allocate or spend."""
-        profile = self._resource_profile(actor)
-        burnout = max(0.0, float(getattr(actor, "domain_burnout", 0.0)))
-        strain = int(getattr(actor, "_domain_recovery_strain", 0))
-        expand_reason = self._expand_reason(actor)
-        recovery_reason = self._force_recover_reason(actor)
-        active = self.active.get(actor.identifier)
-        return {
-            "state": {"active": "active", "ct_burnout": "burnout"}.get(
-                expand_reason, "ready" if expand_reason is None else "unavailable"
-            ),
-            "can_expand": expand_reason is None,
-            "counter_reason": self.counter_reason(actor),
-            "expand_reason": expand_reason,
-            "active_remaining": max(0.0, active.remaining) if active is not None else 0.0,
-            "furnace": self._furnace_status(active),
-            "burnout_remaining": burnout,
-            "energy": None if profile is None else {
-                "mode": profile.mode,
-                "current": self._reserve(actor, profile),
-                "maximum": profile.maximum,
-                "domain_cost": profile.domain_cost,
-                "recovery_cost": profile.recovery_cost,
-            },
-            "recovery_strain": strain,
-            "max_recovery_strain": profile.max_recovery_strain if profile else 0,
-            "can_force_recover": recovery_reason is None,
-            "force_recover_reason": recovery_reason,
-            "next_recovery_hp_cost": (
-                self._recovery_hp_cost(strain) if profile and strain < profile.max_recovery_strain else None
-            ),
-        }
-
-    def force_recover(self, game, actor) -> dict:
-        """Clear a real burnout in exchange for persistent strain and current HP."""
-        reason = self._force_recover_reason(actor)
-        if reason is not None:
-            return {"ok": False, "reason": reason}
-        profile = self._resource_profile(actor)
-        strain = int(getattr(actor, "_domain_recovery_strain", 0))
-        hp_cost = self._recovery_hp_cost(strain)
-        self._spend(actor, profile, profile.recovery_cost)
-        actor.hp -= hp_cost
-        actor.domain_burnout = 0.0
-        actor._domain_recovery_strain = strain + 1
-        self._record("force_recovery", self._now(game), actor.identifier, point=_actor_point(actor),
-                     reason="technique_strain")
-        return {"ok": True, "actor": actor.identifier, "burnout_cleared": True,
-                "hp_cost": hp_cost, "recovery_strain": actor._domain_recovery_strain}
-
-    def counter_reason(self, actor):
-        """HUD reason only while an opposing domain is actually present."""
-        if not self.active or get_actor_domain_spec(actor) is None:
-            return None
-        from boss_ai import are_factions_hostile
-        if not any(d.owner_id != actor.identifier and
-                   are_factions_hostile(getattr(actor,"faction","hostile"),d.faction)
-                   for d in self.active.values()):
-            return None
-        if actor.identifier in self.active:
-            return None if self.active[actor.identifier].clashing else "out_of_range"
-        reason = self._expand_reason(actor)
-        if reason:
-            return reason
-        if not self.overlaps_hostile_field(actor):
-            return "out_of_range"
-        if getattr(actor, "_player_controlled", False):
-            return "manual"
-        if getattr(actor,"frozen",False) or getattr(actor,"time_lock_remaining",0.)>0.:
-            return "locked"
-        if getattr(actor,"stagger_remaining",0.)>0.:
-            return "staggered"
-        return None
+        return (actor.alive and float(getattr(actor, "domain_burnout", 0.0)) <= 0.0
+                and actor.identifier not in self.active and get_actor_domain_spec(actor) is not None)
 
     def overlaps_hostile_field(self, actor) -> bool:
         from boss_ai import are_factions_hostile
@@ -567,8 +365,6 @@ class DomainManager:
         actors = self._actors(game)
         for dom in self.active.values():
             dom.clashing = dom.owner_id in contested
-            if dom.clashing:
-                self._cancel_furnace(dom, at, "clash")
             if dom.clashing and dom.owner_id in actors:
                 actors[dom.owner_id].domain_clashed = True
         if not pairs:
@@ -598,22 +394,14 @@ class DomainManager:
         return min(shell, caster) if dom.spec.domain_type == "closed_barrier" else caster
 
     def expand(self, game, owner, spec: DomainSpec | None = None, *, timing_edge: float = 0.0,
-               _is_counter: bool = False, form: str = "standard",
-               rehearsal: bool = False) -> ActiveDomainInstance | None:
+               _is_counter: bool = False, form: str = "standard") -> ActiveDomainInstance | None:
         """Open at actual simulation time. Legacy timing_edge is accepted but never adjudicates."""
         spec = spec or get_actor_domain_spec(owner)
-        if spec is None or self._expand_reason(owner, rehearsal=rehearsal) is not None:
+        if spec is None or not self.can_expand(owner):
             return None
         if form != "standard":
             spec = with_barrier_form(spec, form)
-        # A valid attempted cast is paid even if a dominant rival collapses it
-        # or a first sure-hit interrupts it before registration.
-        if not rehearsal and (profile := self._resource_profile(owner)) is not None:
-            self._spend(owner, profile, profile.domain_cost)
-        # Reactive counters are evaluated at the PREVIOUS simulation boundary,
-        # before the new step integrates any exposure. Never back-date a manual
-        # late cast; those flush their real elapsed tail as before.
-        at = self._sim_time if _is_counter else self._now(game)
+        at = self._now(game)
         self._sim_time = at
         inst = ActiveDomainInstance(
             spec, owner.identifier, getattr(owner, "faction", "hostile"), _actor_point(owner),
@@ -644,26 +432,24 @@ class DomainManager:
             already_hit = math.isclose(rival.last_contact_at.get(inst.owner_id, -math.inf),
                                        rival.applied_until, abs_tol=_EPSILON, rel_tol=0.0)
             if exposure > _EPSILON and rival.spec.sure_hit_dps > 0.0:
-                already_hit |= self._apply_sure_hit(game, rival, owner, exposure, at)
+                self._apply_sure_hit(game, rival, owner, exposure, at)
                 self._opening_credits[(rival.owner_id, inst.owner_id)] = at
+                already_hit = True
             if already_hit:
                 self._record("opening_hit", at, rival.owner_id, target=inst.owner_id,
                              point=inst.center, reason="unopposed_activation")
-                if not owner.alive or getattr(owner, "_void_lock_sources", None):
+                if not owner.alive:
                     return None
         self.active[owner.identifier] = inst
         self._publish_visual_domain(game, inst)
         self._refresh_clash(game, at)
-        self._prune_void_locks()
         sound_fx.play("domain")
         if not inst.clashing:
             self._emit(game, f"领域展开 · {spec.display_name} ({spec.domain_type.upper()} Lv.{spec.tier})")
         return inst
 
     def _collapse_domain(self, game, dom, reason, at, *, winner=None, point=None):
-        self._cancel_furnace(dom, at, reason)
         self.active.pop(dom.owner_id, None)
-        self._prune_void_locks()
         self._remove_visual(game, dom)
         self._shell_event_at = {pair: t for pair, t in self._shell_event_at.items() if dom.owner_id not in pair}
         self._opening_credits = {pair: t for pair, t in self._opening_credits.items() if dom.owner_id not in pair}
@@ -676,42 +462,6 @@ class DomainManager:
             vre.record_rule("R78", f"领域结界破碎·碎片离心飞散 ({dom.spec.display_name})",
                             outcome="domain", dom=2.2, elapsed=at, cooldown=0.2)
         self._emit(game, f"{dom.spec.display_name} 领域崩解：{reason}，术式熔断")
-
-    def shrink_domain(self, game, actor) -> bool:
-        """Actively compress a closed domain into compact ('basketball') form mid-clash,
-        or expand directly in compact form to resist Malevolent Shrine's external slashes."""
-        if actor is None or not getattr(actor, "alive", False):
-            return False
-        at = float(getattr(game, "elapsed", 0.0))
-        dom = self.active.get(actor.identifier)
-        if dom is None:
-            if not self.can_expand(actor):
-                return False
-            return self.expand(game, actor, form="compact") is not None
-        if dom.spec.domain_type != "closed_barrier":
-            return False
-        if getattr(dom.spec, 'form', 'standard') == "compact":
-            return True
-        base_spec = get_actor_domain_spec(actor)
-        if base_spec is None:
-            return False
-        compact_spec = with_barrier_form(base_spec, "compact")
-        ratio = dom.barrier_hp / max(1.0, dom.max_barrier_hp)
-        dom.spec = compact_spec
-        dom.max_barrier_hp = compact_spec.barrier_hp
-        dom.barrier_hp = min(dom.max_barrier_hp, max(dom.barrier_hp, dom.max_barrier_hp * max(0.55, ratio)))
-        self._record("expand", at, dom.owner_id, point=dom.center, reason="compact_shrink")
-        feel = getattr(game, "combat_feel", None)
-        if feel is not None:
-            pt = _actor_point(actor)
-            if hasattr(feel, "spawn_text"):
-                feel.spawn_text((pt[0], pt[1] + 2.8, pt[2]), "无量空处 · 缩域 (抗斩×2.1)!", "#5cf4ff", duration=1.25)
-            if hasattr(feel, "spawn_shock_ring"):
-                feel.spawn_shock_ring(pt, max_radius=11.0, color="#5cf4ff", duration=0.48)
-            if hasattr(feel, "trigger_hitstop"):
-                feel.trigger_hitstop(0.05, kind="impact")
-        self._emit(game, f"{compact_spec.display_name} 主动缩域：结界压缩，外部抗斩×2.1")
-        return True
 
     def notify_owner_damaged(self, game, owner_id: str, damage: float):
         """Submitted health damage strains the caster, not their shell. Collapse is batched."""
@@ -732,54 +482,10 @@ class DomainManager:
         dom.barrier_hp -= amount
         return amount
 
-    def _prune_void_locks(self):
-        # Exposure is source-specific, never a generic freeze timer. Do not clear
-        # controls from another field or restore unrelated stun when one ends.
-        from boss_ai import are_factions_hostile
-        for key, actor in tuple(self._locked_targets.items()):
-            point = _actor_point(actor)
-            for source, prior in tuple(actor._void_lock_sources.items()):
-                if (self.active.get(source) is not prior or not actor.alive
-                        or not getattr(actor, "roster_visible", True) or not _contains(prior, point)
-                        or prior.maintain_hp<=_EPSILON or prior.barrier_hp<=_EPSILON
-                        or not are_factions_hostile(prior.faction,getattr(actor,"faction","hostile"))
-                        or "domain_void" in getattr(actor, "adaptation_immune", ())
-                        or any(self._competitors(prior,r) and _contains(r,point) for r in self.active.values())):
-                    del actor._void_lock_sources[source]
-            if not actor._void_lock_sources:
-                del self._locked_targets[key]
-
-    def _lock_void(self, dom, actor):
-        if not hasattr(actor, "_void_lock_sources"):
-            actor._void_lock_sources = {}
-        actor._traverse_drive = 0.
-        actor._void_lock_sources[dom.owner_id] = dom
-        self._locked_targets[actor.identifier] = actor
-        actor.ai_pending_skill = ""; actor.ai_telegraph = 0.
-        actor._committed_ai_target = None
-
     def _apply_sure_hit(self, game, dom, target, dt, at):
-        """Apply a contact already authorized by this manager's spatial checks."""
         damage = dom.spec.sure_hit_dps * dt
-        family = dom.spec.sure_hit_phenomenon
-        if dom.spec.sure_hit_effect == "endless_slash" and getattr(target, "has_cursed_energy", True) is False:
-            # A roster entity may explicitly opt out of cursed energy. It
-            # gets ordinary 解 rather than the adaptive 捌 channel, just as
-            # environmental objects use the ordinary slash path.
-            family = "slash"
-        resistance = (adaptation.hit_multiplier(target, family)
-                      if family and hasattr(target, "adaptation_immune") else 1.0)
-        if resistance <= 0.0 or not target.alive:
-            return False
-        damage *= resistance
-        if (
-            float(getattr(target, "falling_blossom_remaining", 0.0)) > 0.0
-            and dom.spec.sure_hit_effect in ("endless_slash", "sword_barrage")
-        ):
-            damage *= FALLING_BLOSSOM_DAMAGE_MULT
         before = target.hp
         if dom.spec.sure_hit_effect == "info_overload":
-            self._lock_void(dom, target)
             target.vector_mode = "domain_void"
             # Control is produced by exposure, not by skill identity or a fixed clash stun.
             target.vector_control_remaining = max(float(getattr(target, "vector_control_remaining", 0.0)), dt)
@@ -792,12 +498,9 @@ class DomainManager:
         else:
             target.hp = max(0.0, target.hp - damage)
         applied = max(0.0, before - target.hp)
-        if family and target.alive and applied > _EPSILON and hasattr(target, "register_adaptation"):
-            target.register_adaptation(family, exposure=dom.adaptation_exposure)
         if applied > _EPSILON or dom.spec.sure_hit_effect == "info_overload":
             dom.last_contact_at[target.identifier] = at
         self.notify_owner_damaged(game, target.identifier, applied)
-        return applied > _EPSILON or dom.spec.sure_hit_effect == "info_overload"
 
     def _resolve_losses(self, game, at, losses, pairs):
         if not losses:
@@ -845,7 +548,6 @@ class DomainManager:
             actor._domain_rct_active = False
             if getattr(actor, "domain_burnout", 0.0) > 0.0:
                 actor.domain_burnout = max(0.0, actor.domain_burnout - dt)
-        self._prune_void_locks()
         if not self.active:
             return
 
@@ -890,8 +592,7 @@ class DomainManager:
             for target in actors:
                 if not target.alive or target.identifier == dom.owner_id or not getattr(target, "roster_visible", True):
                     continue
-                if (dom.spec.sure_hit_effect != "endless_slash"
-                        and not boss_ai.are_factions_hostile(dom.faction, getattr(target, "faction", "hostile"))):
+                if not boss_ai.are_factions_hostile(dom.faction, getattr(target, "faction", "hostile")):
                     continue
                 point = _actor_point(target)
                 if not _contains(dom, point) or any(self._competitors(dom, rival) and _contains(rival, point) for rival in domains):
@@ -905,180 +606,54 @@ class DomainManager:
             self._apply_sure_hit(game, dom, target, exposure, at)
         self._resolve_losses(game, at, self._collect_losses(by_id, contacts), pairs)
         self._refresh_clash(game, at)
-        previously_contested = {field.owner_id for pair in pairs for field in pair}
         for dom in self.active.values():
-            if dom.spec.sure_hit_effect != "endless_slash":
+            if dom.clashing or dom.spec.sure_hit_effect != "endless_slash":
                 continue
-            # Neutralization is pointwise. A closed shell protects objects
-            # inside it, not the entire exterior of an open-barrier Shrine.
-            rivals = [r for r in domains if self._competitors(dom,r)]
-            dom.tick_accum += active_step.get(dom.owner_id, 0.0)
+            dom.tick_accum += dt
             if dom.tick_accum + _EPSILON >= _SURE_HIT_INTERVAL:
                 dom.tick_accum %= _SURE_HIT_INTERVAL
-                if not any(math.dist(dom.center,r.center)+dom.spec.radius <= r.spec.radius for r in rivals):
-                    self._shred_for_dust(game, dom, rivals, at)
-            if dom.owner_id not in previously_contested and not dom.clashing:
-                self._step_furnace(game, dom, actors, at, dt)
+                self._step_shrine(game, dom, actors, at)
         self._resolve_losses(game, at, self._collect_losses(by_id, contacts), self._choose_pairs())
         self._refresh_clash(game, at)
-        self._prune_void_locks()
-        for actor in actors:
-            fbe = float(getattr(actor, "falling_blossom_remaining", 0.0))
-            if fbe > 0.0:
-                actor.falling_blossom_remaining = max(0.0, fbe - dt)
-            fbe_cd = float(getattr(actor, "_fbe_cooldown", 0.0))
-            if fbe_cd > 0.0:
-                actor._fbe_cooldown = max(0.0, fbe_cd - dt)
         if self.active:
-            shrines = [d for d in self.active.values() if d.spec.sure_hit_effect == "endless_slash"]
             for actor in actors:
                 if actor.preset == "gojo_satoru" and actor.alive:
                     actor._domain_rct_active = True
                     actor.hp = min(actor.max_hp, actor.hp + GOJO_DOMAIN_RCT_PER_SECOND * dt)
-                    # Autonomous Gojo deploys Falling Blossom Emotion when facing Malevolent Shrine
-                    # during a pressured clash or right after his barrier collapses.
-                    if (
-                        shrines
-                        and not getattr(actor, "_player_controlled", False)
-                        and float(getattr(actor, "falling_blossom_remaining", 0.0)) <= 0.0
-                        and float(getattr(actor, "_fbe_cooldown", 0.0)) <= 0.0
-                    ):
-                        gojo_dom = self.active.get(actor.identifier)
-                        in_shrine = any(_contains(s, _actor_point(actor)) and s.owner_id != actor.identifier for s in shrines)
-                        pressured_clash = gojo_dom is not None and gojo_dom.clashing and gojo_dom.barrier_hp < gojo_dom.max_barrier_hp * 0.72
-                        if in_shrine and (gojo_dom is None or pressured_clash):
-                            self.activate_falling_blossom(game, actor)
 
+    def _step_shrine(self, game, dom, actors, at):
+        import boss_ai
 
-    @staticmethod
-    def _shred_for_dust(game, dom, rivals, at):
         if getattr(game, "rasterizer", None) is None:
             return
-        if dom.terrain_field is None:
-            dom.terrain_field = ShrineVectorField(dom.center,dom.spec.radius)
-        field = dom.terrain_field
-        field.begin([(r.center,r.spec.radius) for r in rivals])
-        hits = scene_destruction.destroy(
-            game, "shred", dom.center, dom.spec.radius, strength=1.55, domain_field=field,
-            deform_ground=False, check_collapse=(not rivals), bound_outer=True,
-        )
-        # Fuel is actual pulverized material, never changed offsets or retired
-        # old physics blocks. During a clash the furnace remains fully sealed.
-        if not rivals and not dom.fuga_detonated:
-            dom.dust_fuel = min(_FURNACE_FUEL_COST, dom.dust_fuel + field.pulverized * _FUEL_PER_PULVERIZED_VECTOR)
-        dom.last_environment_cut = {"pulse": field.turn, "at":round(at,4), "contacts":field.contacts,
-                                    "affected":int(hits), "pulverized":field.pulverized}
-
-    def is_furnace_charging(self, owner_id):
-        dom = self.active.get(owner_id)
-        return dom is not None and dom.furnace_target is not None
-
-    def _furnace_status(self, dom):
-        if dom is None or dom.spec.sure_hit_effect != "endless_slash":
-            return None
-        state = ("spent" if dom.fuga_detonated else "charging" if dom.furnace_target is not None
-                 else "ready" if dom.dust_fuel >= _FURNACE_FUEL_COST else "collecting")
-        return {"state": state, "fuel": round(dom.dust_fuel, 2), "target": dom.furnace_target,
-                "remaining": round(max(0.0, dom.furnace_release_at - self._sim_time), 3),
-                "duration": _FURNACE_WINDUP, "radius":furnace_radius(dom), "ground_y": dom.furnace_ground_y}
-
-    @staticmethod
-    def _furnace_ground(game, point):
-        support = getattr(getattr(game, "collision", None), "support_height", None)
-        if not callable(support):
-            return None
-        x, y, z = point
-        height = float(support(x, y, z))
-        return round(height, 4) if math.isfinite(height) and height <= y + .25 else None
-
-    def _cancel_furnace(self, dom, at, reason):
-        if dom.furnace_target is not None:
-            self._record("furnace_cancel", at, dom.owner_id, target=dom.furnace_target, point=dom.center, reason=reason)
-            dom.furnace_target = None
-            dom.furnace_release_at = 0.0
-            dom.furnace_retry_at = at + _SURE_HIT_INTERVAL
-
-    @staticmethod
-    def _furnace_enemy(dom, actor, *, radius=None):
-        from boss_ai import are_factions_hostile
-
-        # Shrine's indiscriminate cuts do not make a friendly summon an AI target
-        # for Furnace. Recheck current position, faction and life, not an old ID.
-        return (actor is not None and actor.identifier != dom.owner_id and actor.alive
-                and getattr(actor, "roster_visible", True)
-                and are_factions_hostile(dom.faction, getattr(actor, "faction", "hostile"))
-                and math.dist(dom.center,_actor_point(actor)) < (dom.spec.radius if radius is None else radius))
-
-    @staticmethod
-    def _opening_seconds(target):
-        # Observe actual commitment/control or the recovery penalty from a broken
-        # barrier; mere proximity, faction, elapsed time and powdered terrain are
-        # not an opening. No scripted opponent identity or health manipulation.
-        return max(float(getattr(target, key, 0.0)) for key in (
-            "ai_telegraph", "stagger_remaining", "freeze_remaining", "time_lock_remaining",
-            "_tactical_recovery_open", "domain_burnout",
-        ))
-
-    def _step_furnace(self, game, dom, actors, at, dt):
-        if dom.fuga_detonated or dom.dust_fuel < _FURNACE_FUEL_COST:
+        first_tick = dom.dust_fuel <= 0.0
+        hits = scene_destruction.destroy(game, "shred", dom.center, min(dom.spec.radius * 0.55, 14.0),
+                                         strength=1.35)
+        if first_tick:
+            scene_destruction.queue_wave(
+                game,
+                "shred",
+                dom.center,
+                scene_destruction.CITY_BLOCK_CENTER_TO_CORNER_M,
+                strength=1.35,
+                speed=30.0,
+            )
+        dom.dust_fuel += 22.0 + min(30.0, hits * 0.15)
+        if dom.fuga_detonated or dom.dust_fuel < 100.0:
             return
-        owner = self._actors(game).get(dom.owner_id)
-        if (owner is None or not owner.alive or not getattr(owner, "roster_visible", True)
-                or getattr(owner, "_player_controlled", False)
-                or any(float(getattr(owner, key, 0.0)) > 0.0 for key in
-                       ("freeze_remaining", "time_lock_remaining", "stagger_remaining", "domain_burnout", "ai_telegraph"))):
-            self._cancel_furnace(dom, at, "caster_unavailable")
-            return
-        if dom.furnace_target is not None:
-            target = self._actors(game).get(dom.furnace_target)
-            if not self._furnace_enemy(dom, target):
-                self._cancel_furnace(dom, at, "target_lost")
-            elif at + _EPSILON >= dom.furnace_release_at:
-                if self._opening_seconds(target) <= _EPSILON:
-                    self._cancel_furnace(dom, at, "opening_closed")
-                else:
-                    self._release_furnace(game, dom, actors, at)
-            return
-        if (at < dom.furnace_retry_at or dom.remaining <= _FURNACE_WINDUP
-                or float(getattr(owner, "ai_cooldown", 0.0)) > dt + _EPSILON):
-            return
-        enemies = ((self._opening_seconds(a), a.identifier) for a in actors if self._furnace_enemy(dom, a))
-        # Prefer the most exposed foe, stable ID tie-breaker. Commit to that foe
-        # throughout the tell. An escape must not retarget a bystander.
-        choice = min(((-opening, key) for opening, key in enemies if opening >= 0.30), default=None)
-        if choice is not None:
-            dom.furnace_target = choice[1]
-            dom.furnace_release_at = at + _FURNACE_WINDUP
-            dom.furnace_ground_y = self._furnace_ground(game, dom.center)
-            self._record("furnace_charge", at, dom.owner_id, target=dom.furnace_target, point=dom.center,
-                         reason="target_open", coverage={"radius": furnace_radius(dom),
-                                                         "ground_y": dom.furnace_ground_y})
-            self._emit(game, "灶·开：锁定破绽，正在引燃领域粉尘")
-
-    def _release_furnace(self, game, dom, actors, at):
         dom.fuga_detonated = True
-        dom.dust_fuel = 0.0
-        owner = self._actors(game)[dom.owner_id]
-        owner.ai_cooldown = max(float(getattr(owner, "ai_cooldown", 0.0)), _SURE_HIT_INTERVAL)
-        terrain_radius = furnace_radius(dom)
-        terrain_speed = 30.0
-        dom.furnace_ground_y = self._furnace_ground(game, dom.center)
-        x, y, z = dom.center
-        terrain_center = (x, y if dom.furnace_ground_y is None else dom.furnace_ground_y, z)
-        self._record("furnace_release", at, dom.owner_id, target=dom.furnace_target, point=dom.center,
-                     reason="dust_ignited", coverage={"radius": furnace_radius(dom),
-                                                     "terrain_radius": terrain_radius,
-                                                     "terrain_speed": terrain_speed,
-                                                     "ground_y": dom.furnace_ground_y})
-        dom.furnace_target = None
-        dom.furnace_release_at = 0.0
-        # A pressure wave detaches chunks instead of erasing the whole district.
-        # The core can overcome strong frame connections; the outer ring strips
-        # weak materials only. Material and bond checks still own actual failure.
-        scene_destruction.queue_wave(game, "blast", terrain_center, terrain_radius,
-                                     strength=4.2, edge_strength=.55, speed=terrain_speed)
+        scene_destruction.queue_wave(
+            game,
+            "erase",
+            dom.center,
+            scene_destruction.CITY_BLOCK_CENTER_TO_CORNER_M,
+            strength=2.0,
+            speed=34.0,
+        )
         for target in actors:
-            if self._furnace_enemy(dom, target, radius=terrain_radius):
+            if (target.alive and target.identifier != dom.owner_id
+                    and boss_ai.are_factions_hostile(dom.faction, getattr(target, "faction", "hostile"))
+                    and _contains(dom, _actor_point(target))):
                 burst = 360.0 if target.preset == "mahoraga" and "fire" not in target.adaptation_immune else 175.0
                 before = target.hp
                 if hasattr(target, "apply_damage"):

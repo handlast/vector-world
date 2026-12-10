@@ -5,6 +5,7 @@ ArenaBridge's VectorBuildings owns them and checks the visible samples.
 """
 from dataclasses import dataclass
 
+from vector_scale import ENV_MAX_SCALE
 from vector_structure_shapes import shape_cells
 
 CELL = 3.66
@@ -29,7 +30,7 @@ APPROACH_PREFIX = "concrete-viaduct-approach:"
 def sample_width(part):
     """A bridge tread's VEC1 cube width, using the exact published byte."""
     if part.startswith(APPROACH_PREFIX):
-        return int(part.split(":", 1)[1]) * 6 / 255
+        return int(part.split(":", 1)[1]) * ENV_MAX_SCALE / 255
     return None
 
 
@@ -39,10 +40,10 @@ def approach(x0, z0):
     for i in range(RAMP_COUNT):
         top = RAMP_START_TOP + i * RAMP_RISE
         # Keep low centres above the shader's flat asphalt interval.
-        size_byte = min(96, int((top - .46) * 2 * 255 / 6))
-        half = size_byte * 6 / 510
+        size_byte = min(96 * 6 / ENV_MAX_SCALE, int((top - .46) * 2 * 255 / ENV_MAX_SCALE))
+        half = size_byte * ENV_MAX_SCALE / 510
         treads.append((top, size_byte, half))
-    x = x0 - ((round(3.68/6*255) * 6/510) + treads[-1][2] - .15)
+    x = x0 - ((round(3.68 / ENV_MAX_SCALE * 255) * ENV_MAX_SCALE / 510) + treads[-1][2] - .15)
     for i in range(RAMP_COUNT-1, -1, -1):
         top, size_byte, half = treads[i]
         yield x, top-half, z0, size_byte
@@ -52,7 +53,7 @@ def approach(x0, z0):
 
 def deck(x0, z0):
     """Generate open-span supports, deck panels, brace silhouettes and rails."""
-    bottom = DECK_TOP - 2 * (round(3.68 / 6 * 255) * 6 / 510)
+    bottom = DECK_TOP - 2 * (round(3.68 / ENV_MAX_SCALE * 255) * ENV_MAX_SCALE / 510)
     deck_y = (bottom + DECK_TOP) * .5
     pieces = {}
     def add(pos, part, color, normal=(0., 1., 0.)):
@@ -98,7 +99,7 @@ def add_viaduct(builder, colliders, prop, collider_class):
 
     for x,y,z,size_byte in approach(x0,z0):
         start = len(builder.glyphs)
-        half_x = size_byte * 6/510
+        half_x = size_byte * ENV_MAX_SCALE / 510
         for column in range(-2,3):
             builder.add((x,y,z+column*half_x*1.65), (0.,1.,0.), "#",
                         "#757887" if column == 0 else "#5e687f", f"{APPROACH_PREFIX}{size_byte}")

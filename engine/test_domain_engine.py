@@ -71,7 +71,7 @@ class UniversalDomainEngineTest(unittest.TestCase):
             finally:
                 game.close()
 
-    def test_shibuya_shrine_pulverizes_real_vectors_and_times_furnace_for_an_opening(self):
+    def test_uncontested_shrine_builds_dust_fuel_and_detonates_thermobaric_fuga(self):
         with tempfile.TemporaryDirectory(prefix="shrine-fuga-") as td:
             game = world_game.WorldGame(96, 32, backend="raster", runtime_dir=Path(td), scene_id="shibuya_crossing")
             try:
@@ -85,24 +85,9 @@ class UniversalDomainEngineTest(unittest.TestCase):
 
                 dom = game.domain_manager.expand(game, sukuna)
                 self.assertIsNotNone(dom)
-                for _ in range(46):
+                for _ in range(90):
                     game.domain_manager.update(game, 0.05)
-                self.assertGreaterEqual(len(game.erased_env_indexes), 100)
-                self.assertEqual(dom.dust_fuel, 100.0)
-                self.assertFalse(dom.fuga_detonated, "Full dust is ammunition, not a trigger")
-                self.assertEqual(game.domain_manager.actor_status(sukuna)["furnace"]["state"], "ready")
-                maho.stagger_remaining = 2.0  # a real opening, not scripted HP
-                game.domain_manager.update(game, 0.05)
-                charge = game.domain_manager.actor_status(sukuna)["furnace"]
-                self.assertEqual((charge["state"], charge["target"]), ("charging", maho.identifier))
-                self.assertGreater(charge["remaining"], 0.0)
-                for _ in range(50):
-                    game.domain_manager.update(game, 0.05)
-                self.assertTrue(dom.fuga_detonated)
-                self.assertEqual(dom.dust_fuel, 0.0)
-                self.assertEqual([e["kind"] for e in game.domain_manager.domain_events],
-                                 ["furnace_charge", "furnace_release"])
-                self.assertEqual(len(game.destruction_waves), 1)
+                self.assertTrue(dom.fuga_detonated, "Uncontested Shrine must accumulate dust fuel and detonate Thermobaric Fuga!")
                 self.assertLess(maho.hp, maho_hp0 - 300.0)
             finally:
                 game.close()
@@ -168,13 +153,16 @@ class UniversalDomainEngineTest(unittest.TestCase):
                 self.assertGreater(gojo.hp, hp_before_rct)
                 self.assertTrue(gojo._domain_rct_active)
 
-                # Already paid Void contact is a live control source, not a
-                # fixed time-stop or permission to create a delayed counter.
+                # A real 6 ms unopposed tail awards one short sure-hit exposure.
+                # The obsolete timing_edge value cannot force a fixed stun.
                 game.elapsed = game.domain_manager._sim_time + 0.006
-                self.assertTrue(domain_engine.void_controlled(sukuna))
-                self.assertIsNone(game.domain_manager.expand(game,sukuna,timing_edge=.01))
-                self.assertEqual(sukuna.time_lock_remaining,0.)
-                self.assertEqual(game.domain_manager.actor_status(sukuna)["expand_reason"],"void_exposure")
+                hp_before = sukuna.hp
+                shrine = game.domain_manager.expand(game, sukuna, timing_edge=0.01)
+                self.assertIsNotNone(shrine)
+                self.assertAlmostEqual(hp_before - sukuna.hp, 48.0 * 0.006)
+                self.assertEqual(sukuna.time_lock_remaining, 0.0)
+                hit, = [e for e in game.domain_manager.domain_events if e["kind"] == "opening_hit"]
+                self.assertEqual((hit["owner"], hit["target"]), (gojo.identifier, sukuna.identifier))
             finally:
                 game.close()
 

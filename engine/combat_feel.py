@@ -13,9 +13,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from mahoraga_adaptation import AdaptationExposure
 import scene_destruction
-import skill_scene_interactions as scene_skills
 import skeleton_rig
 import sound_fx
 
@@ -28,7 +26,6 @@ class SlashArc:
     combo_step: int
     remaining: float
     duration: float
-    skill: str = ""
 
 
 @dataclass
@@ -75,18 +72,14 @@ class CombatProjectile:
     color: str
     glyph: str
     remaining: float
+    origin: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    target: tuple[float, float, float] = (0.0, 0.0, 0.0)
     pierce_buildings: bool = True
     pierce_budget: int = 3       # How many buildings it can bore through before detonating
     trail: list[tuple[float, float, float]] = field(default_factory=list)
     _last_pierce_pos: tuple[float, float] | None = None
     slash_lock: tuple[tuple[float, float, float], tuple[float, float, float]] | None = None
     slash_passed: bool = False
-    hit_actor_id: str = ""
-    adaptation_exposure: AdaptationExposure = field(default_factory=AdaptationExposure, repr=False)
-    cast_plan: object | None = None
-    power_scale: float = 1.0
-    loadout_cast_id: str = ""
-    loadout_resolved: bool = False
 
 
 PROJECTILE_VISUALS = {
@@ -115,7 +108,6 @@ class CombatFeelEngine:
         self.shake_phase: float = 0.0
         self.floating_texts: list[FloatingText] = []
         self.projectiles: list[CombatProjectile] = []
-        self.blue_releases = deque(maxlen=24)
         self.afterimages: list[Afterimage] = []
         self.slash_arcs: list[SlashArc] = []
         self.shock_rings: list[ShockRing] = []
@@ -123,11 +115,6 @@ class CombatFeelEngine:
         self.clash_events: list[str] = []
         self.world_slash_events = deque(maxlen=16)
         self._world_slash_seq = 0
-        self.skill_contacts = deque(maxlen=24)
-        self.loadout_impacts = deque(maxlen=24)
-        self.loadout_terminals = deque(maxlen=32)
-        self._skill_contact_seq = 0
-        self.loadout_impact_seq = 0
 
     def observe_world_slash(self, game, kind, *, owner, **data):
         self._world_slash_seq += 1
@@ -139,20 +126,6 @@ class CombatFeelEngine:
             **data,
         })
 
-    def observe_skill_contact(self, skill, kind, *, point, direction, actor_id, target_id=None, damage=0.0, variant=None):
-        if skill not in ("dismantle", "cleave"):
-            return
-        length = math.sqrt(sum(float(v) ** 2 for v in direction))
-        direction = tuple(round(float(v) / length, 4) for v in direction) if length > 1e-9 else (0.0, 0.0, 1.0)
-        self._skill_contact_seq += 1
-        self.skill_contacts.append(dict(
-            seq=self._skill_contact_seq, skill=skill, kind=kind,
-            point=tuple(round(float(v), 3) for v in point), direction=direction,
-            actor_id=actor_id, damage=round(float(damage), 4),
-            **({"target_id": target_id} if target_id is not None else {}),
-            **({"variant": variant} if variant == "point_blank" and skill == "dismantle" else {}),
-        ))
-
     def reset(self):
         self.hitstop_remaining = 0.0
         self.hitstop_kind = "impact"
@@ -160,13 +133,9 @@ class CombatFeelEngine:
         self.shake_remaining = 0.0
         self.floating_texts.clear()
         self.projectiles.clear()
-        self.blue_releases.clear()
         self.afterimages.clear()
         self.clash_events.clear()
         self.world_slash_events.clear()
-        self.skill_contacts.clear()
-        self.loadout_impacts.clear()
-        self.loadout_terminals.clear()
 
     # ------------------------------------------------------------------
     # 1. Hitstop, Screen Shake & 3D Floating Text
@@ -203,7 +172,7 @@ class CombatFeelEngine:
             )
         )
 
-    def spawn_slash_arc(self, origin, target, color: str = "#00f5ff", combo_step: int = 0, duration: float = 0.14, *, skill: str = ""):
+    def spawn_slash_arc(self, origin, target, color: str = "#00f5ff", combo_step: int = 0, duration: float = 0.14):
         if len(self.slash_arcs) >= 2:
             self.slash_arcs.pop(0)
         self.slash_arcs.append(
@@ -212,7 +181,6 @@ class CombatFeelEngine:
                 target=(float(target[0]), float(target[1]), float(target[2])),
                 color=str(color),
                 combo_step=int(combo_step) % 3,
-                skill=skill,
                 remaining=float(duration),
                 duration=float(duration),
             )
@@ -293,12 +261,14 @@ class CombatFeelEngine:
         dist = max(0.25, math.sqrt(dx * dx + dy * dy + dz * dz))
         vx, vy, vz = dx / dist * speed, dy / dist * speed, dz / dist * speed
         self._seq += 1
+        launch_origin = (float(origin[0]), float(origin[1]), float(origin[2]))
+        launch_target = (float(target_pos[0]), float(target_pos[1]), float(target_pos[2]))
         proj = CombatProjectile(
             identifier=f"proj-{self._seq}",
             owner_id=owner_id,
             faction=faction,
             skill_name=skill_name,
-            position=[float(origin[0]), float(origin[1]), float(origin[2])],
+            position=list(launch_origin),
             velocity=[vx, vy, vz],
             radius=radius,
             power=float(power),
@@ -308,6 +278,8 @@ class CombatFeelEngine:
             color=color,
             glyph=glyph,
             remaining=max(1.2, min(3.2, (dist + 28.0) / max(10.0, speed))),
+            origin=launch_origin,
+            target=launch_target,
             pierce_buildings=pierce,
             pierce_budget=budget,
         )
@@ -316,23 +288,7 @@ class CombatFeelEngine:
         if len(self.projectiles) >= 24:
             self.projectiles.pop(0)
         self.projectiles.append(proj)
-        if skill_name == "lapse_blue":
-            self.blue_releases.append((proj, tuple(origin), tuple(target_pos)))
         return proj
-
-    def spawn_cast_plan(self, actor, plan, origin, aim, *, power, dest_mode, dest_radius, strength, request_id=""):
-        """Compile-time bounded lanes share a cast exposure, not a damage multiplier."""
-        points = plan.aim_points(origin, aim)
-        exposure = AdaptationExposure()
-        cast_id = request_id or f"loadout-{self._seq + 1}"
-        for point in points:
-            shot = self.spawn_projectile(actor.identifier, actor.faction, plan.carrier_id, origin, point,
-                                         power=plan.per_projectile_power(power), dest_mode=dest_mode,
-                                         dest_radius=dest_radius, strength=strength / len(points))
-            shot.cast_plan = plan
-            shot.loadout_cast_id = cast_id
-            shot.power_scale = 1.0 / len(points)
-            shot.adaptation_exposure = exposure
 
     def step_feel_timers(self, dt: float) -> bool:
         """Advance hitstop, shake, and floating text. Returns True if combat simulation is in hitstop freeze."""
@@ -366,37 +322,6 @@ class CombatFeelEngine:
             return self.hitstop_remaining > 0.0
         return False
 
-    def _resolve_loadout_terminal(self, game, shot, event, point, *, target=None, reason=""):
-        """Exactly one terminal event per lane; effects cannot spawn further casts."""
-        plan = shot.cast_plan
-        if plan is None or not plan.terminals or shot.loadout_resolved:
-            return
-        shot.loadout_resolved = True
-        point = tuple(float(x) for x in point)
-        effect = next((effect for effect in plan.terminals if effect.event == event), None)
-        action = None
-        changed = 0
-        if effect is not None:
-            if effect.action == "impulse" and target is not None and target.alive:
-                vx, _, vz = shot.velocity
-                length = math.hypot(vx, vz)
-                if length > 1e-8:
-                    x, z = getattr(target, "knockback_vel", None) or (0.0, 0.0)
-                    force = effect.strength * shot.power_scale
-                    target.knockback_vel = [x + vx / length * force, z + vz / length * force]
-                    action = effect.action
-            elif effect.action == "surface_chip" and reason == "terrain":
-                changed = scene_destruction.destroy(game, "shred", point, 2.0,
-                                                   strength=effect.strength * shot.power_scale, deform_ground=False)
-                action = effect.action
-            elif effect.action == "signal":
-                self.spawn_shock_ring(point, max_radius=effect.strength, color="#75c9df", duration=0.33)
-                action = effect.action
-        self.loadout_terminals.append({
-            "cast_id": shot.loadout_cast_id, "shot": shot.identifier, "caster": shot.owner_id,
-            "event": event, "reason": reason, "point": point, "action": action, "changed": changed,
-        })
-
     def step_projectiles(self, game, dt: float) -> list[str]:
         """Advance all 3D projectiles: mid-air beam clashes, building piercing, and actor impacts."""
         if not self.projectiles or dt <= 0.0:
@@ -411,17 +336,9 @@ class CombatFeelEngine:
 
         # 1) Advance flight & record trail + building piercing!
         dead_ids: set[str] = set()
-        expirations: list[CombatProjectile] = []
         for proj in self.projectiles:
-            flight_dt = dt
-            scene_rule = scene_skills.rule(proj.skill_name)
-            has_terminal = proj.cast_plan and proj.cast_plan.terminals
-            if has_terminal and proj.remaining <= dt:
-                # Resolve contacts on the last real segment before expiring.
-                flight_dt = max(0.0, proj.remaining)
-                expirations.append(proj)
             proj.remaining -= dt
-            if proj.remaining <= 0.0 and not has_terminal:
+            if proj.remaining <= 0.0:
                 if proj.slash_passed:
                     self.observe_world_slash(game, "miss", owner=proj.owner_id, shot=proj.identifier,
                                              point=proj.slash_lock[1])
@@ -430,22 +347,15 @@ class CombatFeelEngine:
             proj.trail.append((proj.position[0], proj.position[1], proj.position[2]))
             if len(proj.trail) > 6:
                 proj.trail.pop(0)
-            proj.position[0] += proj.velocity[0] * flight_dt
-            proj.position[1] += proj.velocity[1] * flight_dt
-            proj.position[2] += proj.velocity[2] * flight_dt
+            proj.position[0] += proj.velocity[0] * dt
+            proj.position[1] += proj.velocity[1] * dt
+            proj.position[2] += proj.velocity[2] * dt
 
             # Web projectile flight is 3-D: a shot above a surviving roof
             # doesn't hit, and a shot through a real opening doesn't consume
             # its pierce budget on the old building footprint.
             vectors = getattr(collision, "vector_buildings", None)
-            planar = scene_rule is not None and scene_rule.contact == "plane"
-            if planar:
-                # Full travelling width can graze a wall while its centerline misses.
-                structure_hit = scene_skills.terrain_contact(
-                    game, proj.skill_name, proj.trail[-1], proj.position, proj.position,
-                    scale=proj.power_scale) > 0
-                point = proj.position
-            elif vectors is None:
+            if vectors is None:
                 structure_hit = collision is not None and collision.blocked(proj.position[0], proj.position[2])
             else:
                 x, y, z = proj.position
@@ -460,50 +370,19 @@ class CombatFeelEngine:
                         break
             if structure_hit:
                 impact = point if vectors is not None else proj.position
-                lane_cut = scene_rule is not None and scene_rule.contact in ("sweep","plane")
-                if lane_cut and not planar:
-                    scene_skills.terrain_contact(game, proj.skill_name, proj.trail[-1], proj.position,
-                                                 impact, scale=proj.power_scale)
                 lp = proj._last_pierce_pos
                 if lp is None or math.hypot(impact[0] - lp[0], impact[2] - lp[1]) >= 3.2:
                     proj._last_pierce_pos = (impact[0], impact[2])
-                    if not lane_cut:
-                        scene_skills.terrain_contact(game, proj.skill_name, proj.trail[-1],
-                                                    proj.position, impact, scale=proj.power_scale)
+                    pierce_r = max(3.6, proj.dest_radius * 0.72)
+                    scene_destruction.destroy(
+                        game, proj.dest_mode, tuple(impact), pierce_r, strength=proj.strength
+                    )
                     self.trigger_shake(0.55, 0.22, origin=proj.position, cam_pos=cam_pos)
-                    self.observe_skill_contact(proj.skill_name, "terrain_hit", point=impact,
-                                               direction=proj.velocity, actor_id=proj.owner_id)
                     events.append(f"pierce:{proj.skill_name}")
                     proj.pierce_budget -= 1
-                    stop_on_terrain = proj.cast_plan and any(
-                        effect.event == "on_block" and effect.action == "surface_chip"
-                        for effect in proj.cast_plan.terminals
-                    )
-                    stopped_by_material = (scene_rule is None or scene_rule.contact == "loose" or (
-                        scene_rule.contact == "pressure" and vectors is not None
-                        and vectors.blocked(impact[0],impact[1]-.2,impact[2],radius=.35,height=.4)))
-                    if stop_on_terrain or stopped_by_material or not proj.pierce_buildings or proj.pierce_budget <= 0:
-                        proj.position[:] = impact
-                        self._resolve_loadout_terminal(game, proj, "on_block", impact, reason="terrain")
+                    if not proj.pierce_buildings or proj.pierce_budget <= 0:
                         self.spawn_text(proj.position, "IMPACT!", proj.color, duration=0.8)
                         dead_ids.add(proj.identifier)
-
-            # Ground responds only to the part of the directed carrier which
-            # has already travelled; stopping at cover truncates this frame.
-            scene_skills.step_flight_scene(game, proj, proj.trail[-1], proj.position)
-            if proj.skill_name == "lapse_blue":
-                px, py, pz = proj.position
-                for t_act in actors:
-                    if t_act.identifier == proj.owner_id or not t_act.alive:
-                        continue
-                    if not boss_ai.are_factions_hostile(proj.faction, getattr(t_act, "faction", "hostile")):
-                        continue
-                    dx_b = px - float(t_act.anchor[0])
-                    dz_b = pz - float(t_act.anchor[1])
-                    d_b = math.hypot(dx_b, dz_b)
-                    if 0.8 < d_b <= 13.5:
-                        pull_b = min(d_b - 0.6, 15.0 * dt)
-                        boss_ai._move_actor(game, t_act, (dx_b / d_b) * pull_b, (dz_b / d_b) * pull_b, allow_wall_pass=False)
 
         # 2) Mid-air Projectile-vs-Projectile Beam Clashes!
         n_p = len(self.projectiles)
@@ -515,82 +394,8 @@ class CombatFeelEngine:
                 p2 = self.projectiles[j]
                 if p2.identifier in dead_ids:
                     continue
-                # Same-owner Lapse Blue + Reversal Red mid-air collision -> UNLIMITED HOLLOW PURPLE FUSION!!
-                if (
-                    p1.owner_id == p2.owner_id
-                    and {p1.skill_name, p2.skill_name} == {"lapse_blue", "reversal_red"}
-                ):
-                    f_dist = math.sqrt(
-                        (p1.position[0] - p2.position[0]) ** 2
-                        + (p1.position[1] - p2.position[1]) ** 2
-                        + (p1.position[2] - p2.position[2]) ** 2
-                    )
-                    rel_approach = (
-                        (p2.position[0] - p1.position[0]) * (p1.velocity[0] - p2.velocity[0])
-                        + (p2.position[1] - p1.position[1]) * (p1.velocity[1] - p2.velocity[1])
-                        + (p2.position[2] - p1.position[2]) * (p1.velocity[2] - p2.velocity[2])
-                    )
-                    if f_dist <= (p1.radius + p2.radius + 1.2) and (rel_approach > 0.0 or f_dist <= 1.2):
-                        mid = (
-                            (p1.position[0] + p2.position[0]) * 0.5,
-                            (p1.position[1] + p2.position[1]) * 0.5,
-                            (p1.position[2] + p2.position[2]) * 0.5,
-                        )
-                        dead_ids.add(p1.identifier)
-                        dead_ids.add(p2.identifier)
-                        if hasattr(game, "destruct_environment"):
-                            try:
-                                game.destruct_environment("erase", mid, 24.0, strength=2.6)
-                            except Exception:
-                                pass
-                        self.trigger_hitstop(0.11, kind="black_flash")
-                        self.trigger_shake(1.35, 0.48, origin=mid, cam_pos=cam_pos)
-                        sound_fx.play("fuga")
-                        self.spawn_shock_ring(mid, max_radius=18.5, color="#c864ff", duration=0.72)
-                        self.spawn_shock_ring(mid, max_radius=12.5, color="#ffffff", duration=0.45)
-                        self.spawn_text((mid[0], mid[1] + 2.8, mid[2]), "苍 × 赫 融合 · 虚式『茈』!!", "#e27cff", duration=1.6)
-                        # Spawn visual Unlimited Purple singularity orb if director is attached
-                        director = getattr(game, "_anime_director", None)
-                        if director is not None and hasattr(director, "limitless_orbs"):
-                            director._seq_id = int(getattr(director, "_seq_id", 0)) + 1
-                            director.limitless_orbs.append({
-                                "id": f"unlim-purple-fuse-{director._seq_id}",
-                                "kind": "unlimited_purple",
-                                "pos": [mid[0], mid[1], mid[2]],
-                                "vel": [0.0, 0.0, 0.0],
-                                "radius": 3.4,
-                                "remaining": 2.6,
-                                "duration": 2.6,
-                                "color": "#c864ff",
-                                "accent": "#ffffff",
-                            })
-                        # AoE Hollow Purple blast damage to hostile actors within 22m
-                        caster_a = by_id.get(p1.owner_id)
-                        for tgt in actors:
-                            if not tgt.alive or tgt.identifier == p1.owner_id:
-                                continue
-                            if not boss_ai.are_factions_hostile(p1.faction, getattr(tgt, "faction", "hostile")):
-                                continue
-                            tx, ty, tz = boss_ai._actor_pos(tgt)
-                            if math.dist((tx, ty, tz), mid) <= 22.0:
-                                if caster_a is not None:
-                                    boss_ai._apply_damage_to_actor(
-                                        game, caster_a, tgt, "unlimited_purple", boss_ai.resolve_profile(caster_a)
-                                    )
-                                else:
-                                    tgt.hp = max(1.0, float(tgt.hp) - 180.0)
-                                    tgt._hit_flash = 0.45
-                                    tgt._recoil_timer = 0.50
-                        msg = "苍 × 赫 空中融合 · 无限制虚式『茈』爆发!!"
-                        self.clash_events.append(msg)
-                        events.append("purple_fusion:lapse_blue:reversal_red")
-                        if hasattr(game, "_set_message"):
-                            game._set_message(msg)
-                        continue
                 if not boss_ai.are_factions_hostile(p1.faction, p2.faction):
                     continue
-                if p1.identifier in dead_ids:
-                    break
                 dist = math.sqrt(
                     (p1.position[0] - p2.position[0]) ** 2
                     + (p1.position[1] - p2.position[1]) ** 2
@@ -608,7 +413,7 @@ class CombatFeelEngine:
                         origin=_np.asarray(p1.position, dtype=_np.float32),
                         velocity=_np.asarray(p1.velocity, dtype=_np.float32),
                         magnitude=float(p1.power),
-                        attr=_np.asarray(p1.cast_plan.attributes, dtype=_np.float32) if p1.cast_plan else _vr.skill_attr_vector(p1.skill_name),
+                        attr=_vr.skill_attr_vector(p1.skill_name),
                         scale=1.0,
                         skill=p1.skill_name,
                         owner_id=p1.owner_id,
@@ -617,7 +422,7 @@ class CombatFeelEngine:
                         origin=_np.asarray(p2.position, dtype=_np.float32),
                         velocity=_np.asarray(p2.velocity, dtype=_np.float32),
                         magnitude=float(p2.power),
-                        attr=_np.asarray(p2.cast_plan.attributes, dtype=_np.float32) if p2.cast_plan else _vr.skill_attr_vector(p2.skill_name),
+                        attr=_vr.skill_attr_vector(p2.skill_name),
                         scale=1.0,
                         skill=p2.skill_name,
                         owner_id=p2.owner_id,
@@ -626,8 +431,7 @@ class CombatFeelEngine:
                     vre = getattr(game, "vector_rule_engine", None)
                     if vre is not None:
                         vre.record_clash(cres, float(getattr(game, "elapsed", 0.0)))
-                    # The vector clash is not a second, free demolition spell.
-                    scene_skills.move_loose(game, mid, radius=6., impulse=4.)
+                    scene_destruction.destroy(game, "blast", mid, max(p1.dest_radius, p2.dest_radius) * 1.15, strength=1.55)
                     self.trigger_hitstop(0.09)
                     sound_fx.play("black_flash")
                     self.trigger_shake(1.15, 0.40, origin=mid, cam_pos=cam_pos)
@@ -651,9 +455,6 @@ class CombatFeelEngine:
                         dead_ids.add(p1.identifier)
                         p2.power = cres.b_remaining_power
                         self.spawn_text(mid, f"{p2.skill_name.upper()} DOMINATES!", p2.color, duration=1.25)
-                    for stopped in (p1, p2):
-                        if stopped.identifier in dead_ids:
-                            self._resolve_loadout_terminal(game, stopped, "on_block", mid, reason="clash")
                     msg = cres.summary
                     self.clash_events.append(msg)
                     events.append(f"beam_clash:{p1.skill_name}:{p2.skill_name}")
@@ -672,64 +473,21 @@ class CombatFeelEngine:
                     continue
                 tx, ty, tz = boss_ai._actor_pos(target)
                 hit_r = proj.radius + 3.2 * float(getattr(target, "size", 1.0))
-                # Swept segment from previous frame to current frame prevents fast skills from tunneling
-                p0 = proj.trail[-1] if proj.trail else proj.position
-                p1 = proj.position
-                sx, sy, sz = p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]
-                seg_len_sq = sx * sx + sy * sy + sz * sz
-                if seg_len_sq > 1e-6:
-                    t_seg = ((tx - p0[0]) * sx + (ty - p0[1]) * sy + (tz - p0[2]) * sz) / seg_len_sq
-                    t_seg = max(0.0, min(1.0, t_seg))
-                else:
-                    t_seg = 1.0
-                cx = p0[0] + sx * t_seg
-                cy = p0[1] + sy * t_seg
-                cz = p0[2] + sz * t_seg
-                if proj.skill_name == "fuga_flame":
-                    # The flame arrow needs both horizontal contact and body
-                    # height; an overflight must not hit the same XZ column.
-                    ty = boss_ai.furnace_cast_point(target)[1]
-                    height_r = 2.0 * float(getattr(target, "size", 1.0)) + proj.radius
-                    if abs(cy - ty) > height_r:
-                        continue
-                elif abs(cy - ty) > hit_r:
-                    continue
-                if math.hypot(cx - tx, cz - tz) <= hit_r:
-                    proj.hit_actor_id = target.identifier
-                    actual = 0.0
+                if math.hypot(proj.position[0] - tx, proj.position[2] - tz) <= hit_r:
                     if attacker is not None:
                         prof = boss_ai.resolve_profile(attacker)
                         hp_before = target.hp if proj.slash_lock else None
-                        actual = boss_ai._resolve_skill_hit(
-                            game, attacker, target, proj.skill_name, prof,
-                            adaptation_exposure=proj.adaptation_exposure,
-                            impact=(proj.position, proj.velocity),
-                            cast_plan=proj.cast_plan,
-                            power_scale=(min(proj.power_scale, max(0.0, proj.power) /
-                                             max(1e-6, boss_ai.SKILL_DAMAGE_PROFILE[proj.skill_name][0]))
-                                         if proj.cast_plan else 1.0),
-                            loadout_cast_id=proj.loadout_cast_id,
-                        )
+                        boss_ai._resolve_skill_hit(game, attacker, target, proj.skill_name, prof)
                         if proj.slash_lock:
                             self.observe_world_slash(
                                 game, "hit", owner=proj.owner_id, shot=proj.identifier,
                                 target=target.identifier, point=(tx, ty, tz),
                                 damage=round(max(0.0, hp_before - target.hp), 2),
                             )
-                    if proj.cast_plan and proj.cast_plan.terminals:
-                        did_damage = actual > 0.0
-                        self._resolve_loadout_terminal(
-                            game, proj, "on_hit" if did_damage else "on_block", proj.position,
-                            target=target, reason="actor_damage" if did_damage else "actor_defense",
-                        )
                     dead_ids.add(proj.identifier)
                     events.append(f"proj_hit:{proj.skill_name}:{target.identifier}")
                     break
 
-        for proj in expirations:
-            if proj.identifier not in dead_ids:
-                self._resolve_loadout_terminal(game, proj, "on_expire", proj.position, reason="lifetime")
-                dead_ids.add(proj.identifier)
         self.projectiles = [p for p in self.projectiles if p.identifier not in dead_ids]
         for proj in self.projectiles:
             if proj.slash_lock is None or proj.slash_passed or not proj.trail:

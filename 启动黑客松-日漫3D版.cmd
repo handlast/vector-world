@@ -31,9 +31,8 @@ if "%STATUS%"=="0" goto done
 :failed
 echo.
 echo If dependencies are missing, install requirements.txt in the selected Python environment.
-echo If port 8799 is busy, close the previous arena terminal and run this file again.
+echo If port 8765 is busy, close the previous arena terminal and run this file again.
 pause
 :done
 popd
 endlocal & exit /b %STATUS%
-

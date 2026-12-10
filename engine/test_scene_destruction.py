@@ -169,5 +169,27 @@ class SceneDestructionTest(unittest.TestCase):
         self.assertFalse(game.erased_env_indexes)
 
 
+    def test_standardized_vector_block_clustering_scales_by_elevation_and_material(self):
+        game = self._game()
+        # Low-elevation props stay at 2.2m
+        low_pos = np.array([[0.0, 0.8, 0.0], [1.0, 1.2, 0.0]], dtype=np.float32)
+        self.assertAlmostEqual(
+            scene_destruction.resolve_vector_block_cell_size(game, np.array([0, 1], dtype=np.intp), low_pos),
+            scene_destruction.RIGID_BLOCK_CELL_SIZE,
+            places=2,
+        )
+        # Elevated building walls resolve into the 5.5-6.5m standardized concrete slab band
+        wall_idxs = np.asarray(
+            [i for i, g in enumerate(game.world.entity.glyphs) if g.part == "building-wall"][:16],
+            dtype=np.intp,
+        )
+        self.assertTrue(len(wall_idxs))
+        elevated_pos = np.full((len(wall_idxs), 3), 12.0, dtype=np.float32)
+        cell_sz = scene_destruction.resolve_vector_block_cell_size(game, wall_idxs, elevated_pos)
+        self.assertGreaterEqual(cell_sz, 5.5)
+        self.assertLessEqual(cell_sz, 6.5)
+        self.assertAlmostEqual(scene_destruction.BUILDING_SUPPORT_CELL_SIZE, 3.68, places=2)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -691,9 +691,8 @@ class WorldData:
 
 
 class WorldCollision:
-    def __init__(self, colliders, *, flat_ground=False, playable_radius=None):
+    def __init__(self, colliders, *, flat_ground=False):
         self.colliders = tuple(colliders)
-        self.playable_radius = float(WORLD_LIMIT if playable_radius is None else playable_radius)
         self.flat_ground = bool(flat_ground)
         self.holes = {}
         self.rubble_surfaces = []      # (min_x, max_x, min_z, max_z, top_y)
@@ -732,7 +731,6 @@ class WorldCollision:
                     self.breached_colliders.add(id(collider))
 
     def reset_destruction(self):
-        self.skill_ground_traces = None
         self.rubble_surfaces.clear()
         self.terrain_craters.clear()
         self.breached_colliders.clear()
@@ -754,9 +752,8 @@ class WorldCollision:
     def remove_hole(self, identifier):
         self.holes.pop(identifier, None)
 
-    def terrain_height(self, x, z):
-        base_h = 0.0 if self.flat_ground else ground_height(x, z)
-        height = base_h
+    def ground_height(self, x, z):
+        height = 0.0 if self.flat_ground else ground_height(x, z)
         for hole in self.holes.values():
             if hole.kind not in ("terrain", "bridge"):
                 continue
@@ -776,14 +773,6 @@ class WorldCollision:
                 else:
                     t_rim = (u - 0.78) / 0.37
                     height += rim_h * math.sin(t_rim * math.pi)
-        traces = getattr(self, "skill_ground_traces", None)
-        if traces is not None:
-            height -= traces.depth_at(x, z)
-        # Never let stacked craters dig a bottomless pit under the walkable floor
-        return max(base_h - 4.0, height)
-
-    def ground_height(self, x, z):
-        height = self.terrain_height(x, z)
         pad = 0.35
         for min_x, max_x, min_z, max_z, top_y in self.rubble_surfaces:
             if (min_x - pad) <= x <= (max_x + pad) and (min_z - pad) <= z <= (max_z + pad):
@@ -826,24 +815,11 @@ class WorldCollision:
         """Return highest walkable support surface (ground/rubble or intact rooftop) beneath current_y."""
         gh = self.ground_height(x, z)
         rh = self.rooftop_height(x, z, current_y)
-        vectors = self.vector_buildings
-        if (vectors is not None and vectors.floor_bins
-                and not any(h.kind in ("terrain", "bridge")
-                            and math.hypot(x - h.x, z - h.z) <= h.radius for h in self.holes.values())):
-            floor = vectors.floor_height(x, z)
-            if floor is not None:
-                # VEC1 is the actual deformed top, not the analytic crater
-                # function or a cluster-wide rubble rectangle.
-                gh = floor
-            rubble = vectors.rubble_height(x, current_y, z)
-            if rubble is not None:
-                gh = max(gh, rubble)
-        # 0 is the legacy sentinel for "no roof", not a plane across pits.
-        return max(gh, rh) if rh > 0.0 else gh
+        return max(gh, rh)
 
     def blocked_3d(self, x, y, z, *, include_vector_buildings=True):
         """Check terrain, obstacles and (when installed by the web arena) live building vectors."""
-        if math.hypot(x, z) > self.playable_radius:
+        if math.hypot(x, z) > WORLD_LIMIT:
             return True
         terrain_hole = self._pass_hole(x, z, "terrain")
         bridge_hole = self._pass_hole(x, z, "bridge")
@@ -893,7 +869,7 @@ class WorldCollision:
     def blocked(self, x, z):
         if self.vector_buildings is not None:
             return self.blocked_3d(x, self.ground_height(x, z), z)
-        if math.hypot(x, z) > self.playable_radius:
+        if math.hypot(x, z) > WORLD_LIMIT:
             return True
         terrain_hole = self._pass_hole(x, z, "terrain")
         bridge_hole = self._pass_hole(x, z, "bridge")
@@ -1800,13 +1776,11 @@ class PlanarSlashSystem:
         self.next_identifier += 1
         return True
 
-    def crossed_environment_indexes(self, curve, half_width):
-        """Find live authored vector centers inside the curve's 3D capsules."""
+    def emit_curve(self, curve, half_width=1.15):
+        """Cut each environment group at most once along a curved slash."""
         if self.rasterizer is None:
-            return np.empty(0, dtype=np.intp)
+            return 0
         candidate_ids = set()
-        span = max(1, int(math.ceil(float(half_width) / self.environment_cell_size + 0.5)))
-        neighbors = range(-span, span + 1)
         for start, end, length in curve.sample_segments():
             steps = max(1, int(math.ceil(length / self.environment_cell_size)))
             for step in range(steps + 1):
@@ -1816,9 +1790,9 @@ class PlanarSlashSystem:
                     for index in range(3)
                 )
                 cx, cy, cz = self._environment_cell(point)
-                for dx in neighbors:
-                    for dy in neighbors:
-                        for dz in neighbors:
+                for dx in (-1, 0, 1):
+                    for dy in (-1, 0, 1):
+                        for dz in (-1, 0, 1):
                             candidate_ids.update(
                                 self.environment_cells.get(
                                     (cx + dx, cy + dy, cz + dz),
@@ -1826,7 +1800,7 @@ class PlanarSlashSystem:
                                 )
                             )
         if not candidate_ids:
-            return np.empty(0, dtype=np.intp)
+            return 0
         base_indexes = np.asarray(sorted(candidate_ids), dtype=np.intp)
         active = self.rasterizer.active[base_indexes]
         points = (
@@ -1847,11 +1821,7 @@ class PlanarSlashSystem:
                 )
                 <= radius_squared
             )
-        return base_indexes[hit_mask & active & near_mask]
-
-    def emit_curve(self, curve, half_width=1.15):
-        """Cut each environment group at most once along a curved slash."""
-        hits = set(self.crossed_environment_indexes(curve, half_width).tolist())
+        hits = set(base_indexes[hit_mask & active & near_mask].tolist())
         groups = {}
         for index in hits:
             part = self.entity.glyphs[index].part
@@ -3051,8 +3021,7 @@ class PendingTimeSlash:
 class MonsterRoster:
     """Keep versioned roster documents and the live shared glyph scene in sync."""
 
-    def __init__(self, actors, rasterizer, entity=None, runtime_dir=None, *, controller_actor=None):
-        self.controller_actor = controller_actor
+    def __init__(self, actors, rasterizer, entity=None, runtime_dir=None):
         self.runtime_dir = Path(runtime_dir or world_runtime.default_runtime_dir())
         self.roster_path = self.runtime_dir / "world-roster.json"
         self.rasterizer = rasterizer
@@ -3292,13 +3261,6 @@ class MonsterRoster:
                     self._hide(actor)
                     visibility_changed = True
                 continue
-            # The scene's native BossController ticks its own actor. Dynamic
-            # fighters must tick here even when they share a preset with it.
-            if actor is not self.controller_actor and actor.stagger_remaining > 0.0:
-                actor.stagger_remaining = max(0.0, actor.stagger_remaining - dt)
-                if actor.stagger_remaining <= 1e-9:
-                    actor.stagger_remaining = 0.0
-                    actor.poise = actor.max_poise
             if actor.vector_control_remaining > 0.0 and actor.preset != "colossus":
                 actor.vector_control_remaining = max(
                     0.0,
@@ -3695,10 +3657,7 @@ class WorldGame:
             self.world, self.atmosphere, self.chunk_index = scene_blueprint.build_scene_world(
                 bp, solid_roofs=solid_web_roofs,
             )
-            self.collision = WorldCollision(
-                self.world.colliders, flat_ground=bp.terrain == "flat_city",
-                playable_radius=getattr(bp, "playable_radius", None),
-            )
+            self.collision = WorldCollision(self.world.colliders, flat_ground=(bp.terrain == "flat_city"))
             self.ground_height = self.collision.ground_height
         else:
             self.world = build_world()
@@ -3802,7 +3761,6 @@ class WorldGame:
             self.rasterizer,
             entity=self.world.entity,
             runtime_dir=self.runtime_dir,
-            controller_actor=self.boss_controller.actor,
         )
         self.poses = {
             entity.identifier: {
@@ -4106,29 +4064,16 @@ class WorldGame:
         )
         return curve
 
-    def _apply_slash_hits(self, curve, targets, *, power_multiplier=1.0, skill_key="spatial_slash", freeze_seconds=0.35, ignore_armor=False, split_gap=1.15, caster=None, adaptation_exposure=None):
-        if caster is not None:
-            # Actor-owned casts have neither the native camera's direction nor
-            # the native player's buffs. The immutable curve owns this input.
-            cam_fwd = _normalize(tuple(b - a for a, b in zip(curve.points[0], curve.points[-1])))
-            native_power = 1.0
-        else:
-            _eye, cam_fwd, _r, _u = self.camera.basis()
-            native_power = self.player_power_multiplier
+    def _apply_slash_hits(self, curve, targets, *, power_multiplier=1.0, skill_key="spatial_slash", freeze_seconds=0.35, ignore_armor=False, split_gap=1.15):
+        _eye, cam_fwd, _r, _u = self.camera.basis()
         spec = skill_composition.COMPONENTS.get(skill_key, skill_effects.SPATIAL_SLASH)
-        grp, eff_p = skill_composition.skill_group(skill_key), float(power_multiplier) * native_power
+        grp, eff_p = skill_composition.skill_group(skill_key), float(power_multiplier) * self.player_power_multiplier
         for hit in targets:
             actor = hit.actor
             self.cast_sequence += 1
             cast_id = f"slash-{self.cast_sequence}"
             base_hp = (6.0 if actor.preset == "thrall" else (spec.hp_damage or skill_effects.SPATIAL_SLASH.hp_damage)) * eff_p
-            inter = actor.resolve_skill_interaction(
-                skill_key, grp, base_hp, ignore_armor=ignore_armor, hit_parts=hit.parts,
-                adaptation_exposure=adaptation_exposure,
-            )
-            if inter.get("adaptation_blocked"):
-                continue  # A fully adapted slash must not still poise-break or sever glyphs.
-            hp_damage = inter["effective_damage"]
+            hp_damage = actor.resolve_skill_interaction(skill_key, grp, base_hp, ignore_armor=ignore_armor, hit_parts=hit.parts)["effective_damage"]
             if freeze_seconds > 0.0 and hp_damage > 0.0:
                 actor.freeze_remaining = max(actor.freeze_remaining, float(freeze_seconds))
             if self.rasterizer is not None and len(curve.points) >= 2 and actor.glyph_indexes and hp_damage > 0.0:
@@ -4178,7 +4123,7 @@ class WorldGame:
                 )
             if not len(hit_positions):
                 hit_positions = np.asarray(
-                    (curve.points[0] if caster is not None else self.camera.position,),
+                    (self.camera.position,),
                     dtype=np.float32,
                 )
             impact_point = tuple(
@@ -4653,7 +4598,7 @@ class WorldGame:
         self._set_message(f"TIME SCALE: {self.time_scale:.2f}x (Press T to toggle)")
         return self.time_scale
 
-    def spawn_duel_preset(self, preset: str, *, anchors=None):
+    def spawn_duel_preset(self, preset: str):
         if str(preset or "").lower() != "shinjuku":
             return
         for _aid, _act in list(self.roster.actors.items()):
@@ -4667,12 +4612,11 @@ class WorldGame:
             self.world.boss.hp = 0.0
         self.roster._sync_visibility()
         ax, az = self.world.shrine
-        gojo_anchor, sukuna_anchor = anchors or ((ax - 7.0, az), (ax + 7.0, az))
         sp_g = world_runtime.basic_spawn(
-            shinjuku_duel.GOJO_PRESET, anchor=gojo_anchor, hp=1800.0, faction="team_a"
+            shinjuku_duel.GOJO_PRESET, anchor=(ax - 7.0, az), hp=1800.0, faction="team_a"
         )
         sp_s = world_runtime.basic_spawn(
-            shinjuku_duel.SUKUNA_PRESET, anchor=sukuna_anchor, hp=1850.0, faction="team_b"
+            shinjuku_duel.SUKUNA_PRESET, anchor=(ax + 7.0, az), hp=1850.0, faction="team_b"
         )
         for sp in (sp_g, sp_s):
             actor = self.roster._create_dynamic_actor(sp)

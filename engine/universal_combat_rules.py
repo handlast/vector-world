@@ -13,7 +13,7 @@ franchise can be judged, simulated, and balanced without hardcoded lore branches
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 # ---------------------------------------------------------------------------
@@ -25,72 +25,23 @@ LAYER_FUSION_BURST = 30    # Dual-vector fusion / high-threshold finishers
 LAYER_DOMAIN_RULE = 40     # Territory rule override (sure-hit unless countered by equal/higher domain)
 LAYER_COORDINATE_CUT = 50  # Direct coordinate / space-targeted attack (bypasses distance filters)
 
-_DELIVERY_LAYERS = {
-    "approach": LAYER_APPROACH,
-    "vector_control": LAYER_VECTOR_CONTROL,
-    "fusion": LAYER_FUSION_BURST,
-    "domain_sure_hit": LAYER_DOMAIN_RULE,
-    "domain_amp": LAYER_VECTOR_CONTROL,
-    "coordinate_cut": LAYER_COORDINATE_CUT,
-}
-SPATIAL_SUBDIVISION = "spatial_subdivision"
-
 
 @dataclass(frozen=True)
 class AttackVectorSpec:
     skill: str
     layer: int
-    delivery: str
+    delivery: str          # "approach" | "vector_control" | "fusion" | "domain_sure_hit" | "coordinate_cut" | "adaptation_strike"
     pierces_distance: bool = False
     cost_exchange_eligible: bool = False
     tag: str = "physical"
-    phenomenon: str = ""
-    adapted_boundary: str = ""
-
-
-def compile_attack_spec(skill: str, data: dict, *, cast_kind: str) -> AttackVectorSpec:
-    """Compile bounded JSON metadata; a skill name is never a capability."""
-    if not isinstance(data, dict):
-        raise ValueError("combat_rule must be an object")
-    unknown = data.keys() - {"delivery", "phenomenon", "adapted_boundary", "pierces_distance"}
-    if unknown:
-        raise ValueError(f"unknown combat_rule fields: {sorted(unknown)!r}")
-    delivery = data.get("delivery", "approach")
-    if not isinstance(delivery, str) or delivery not in _DELIVERY_LAYERS:
-        raise ValueError(f"unknown combat delivery: {delivery!r}")
-    if delivery == "domain_sure_hit" and cast_kind != "domain":
-        raise ValueError("domain_sure_hit is only available to domain casts")
-    if delivery in ("coordinate_cut", "domain_amp") and cast_kind != {
-        "coordinate_cut": "slash", "domain_amp": "buff",
-    }[delivery]:
-        raise ValueError(f"cast kind {cast_kind!r} cannot supply {delivery!r}")
-    phenomenon = data.get("phenomenon", "")
-    if not isinstance(phenomenon, str) or (
-        phenomenon and (len(phenomenon) > 40
-                        or any(c not in "abcdefghijklmnopqrstuvwxyz0123456789_" for c in phenomenon))
-    ) or phenomenon == SPATIAL_SUBDIVISION:
-        raise ValueError("phenomenon must be a lowercase mechanics id, not a defense boundary")
-    adapted_boundary = data.get("adapted_boundary", "")
-    if adapted_boundary not in ("", SPATIAL_SUBDIVISION) or not isinstance(adapted_boundary, str):
-        raise ValueError(f"unknown adapted boundary: {adapted_boundary!r}")
-    if adapted_boundary and delivery not in ("approach", "vector_control"):
-        raise ValueError("only a distance-traveling strike can request an adapted boundary")
-    pierces = data.get("pierces_distance", delivery in ("coordinate_cut", "domain_amp"))
-    if type(pierces) is not bool or (pierces and delivery not in ("coordinate_cut", "domain_amp")):
-        raise ValueError("distance piercing requires coordinate_cut or domain_amp")
-    return AttackVectorSpec(skill, _DELIVERY_LAYERS[delivery], delivery,
-                            pierces_distance=pierces, phenomenon=phenomenon,
-                            adapted_boundary=adapted_boundary)
 
 
 SKILL_UNIVERSAL_SPECS: dict[str, AttackVectorSpec] = {
     # Approach / Ballistic / Kinetic
     "melee_strike":        AttackVectorSpec("melee_strike", LAYER_APPROACH, "approach", tag="physical"),
-    "black_flash":         AttackVectorSpec("black_flash", LAYER_FUSION_BURST, "approach", tag="cursed"),
-    "dismantle":           AttackVectorSpec("dismantle", LAYER_APPROACH, "approach", tag="cutting", phenomenon="slash"),
-    "cleave":              AttackVectorSpec("cleave", LAYER_VECTOR_CONTROL, "approach", tag="cutting", phenomenon="adaptive_cut"),
-    "spatial_slash":       AttackVectorSpec("spatial_slash", LAYER_APPROACH, "approach", tag="cutting",
-                                         phenomenon="slash", adapted_boundary=SPATIAL_SUBDIVISION),
+    "black_flash":         AttackVectorSpec("black_flash", LAYER_FUSION_BURST, "approach", pierces_distance=True, tag="cursed"),
+    "dismantle":           AttackVectorSpec("dismantle", LAYER_APPROACH, "approach", tag="cutting"),
+    "cleave":              AttackVectorSpec("cleave", LAYER_VECTOR_CONTROL, "approach", tag="cutting"),
     "agito_nue_lightning": AttackVectorSpec("agito_nue_lightning", LAYER_APPROACH, "approach", tag="lightning"),
     "agito_serpent_lash":  AttackVectorSpec("agito_serpent_lash", LAYER_APPROACH, "approach", tag="physical"),
     # Vector Control (Pull / Push / Disrupt)
@@ -102,22 +53,24 @@ SKILL_UNIVERSAL_SPECS: dict[str, AttackVectorSpec] = {
     "unlimited_purple":    AttackVectorSpec("unlimited_purple", LAYER_FUSION_BURST, "fusion", pierces_distance=True, tag="spatial"),
     "fuga_flame":          AttackVectorSpec("fuga_flame", LAYER_FUSION_BURST, "fusion", cost_exchange_eligible=True, tag="thermal"),
     # Domain Sure-Hit
-    "unlimited_void":      AttackVectorSpec("unlimited_void", LAYER_DOMAIN_RULE, "domain_sure_hit", tag="spatial", phenomenon="domain_void"),
-    "malevolent_shrine":   AttackVectorSpec("malevolent_shrine", LAYER_DOMAIN_RULE, "domain_sure_hit", tag="cutting", phenomenon="adaptive_cut"),
+    "unlimited_void":      AttackVectorSpec("unlimited_void", LAYER_DOMAIN_RULE, "domain_sure_hit", pierces_distance=True, tag="spatial"),
+    "malevolent_shrine":   AttackVectorSpec("malevolent_shrine", LAYER_DOMAIN_RULE, "domain_sure_hit", pierces_distance=True, tag="cutting"),
     # Coordinate / Space-Targeted Bypass
-    "world_cutting_slash": AttackVectorSpec("world_cutting_slash", LAYER_COORDINATE_CUT, "coordinate_cut", pierces_distance=True, cost_exchange_eligible=True, tag="spatial", phenomenon="world_slash"),
+    "world_cutting_slash": AttackVectorSpec("world_cutting_slash", LAYER_COORDINATE_CUT, "coordinate_cut", pierces_distance=True, cost_exchange_eligible=True, tag="spatial"),
 }
 
 
 def get_attack_spec(skill_name: str) -> AttackVectorSpec:
-    from skill_composition import SKILL_BLUEPRINTS
-
     key = str(skill_name or "").lower()
-    bp = SKILL_BLUEPRINTS.get(key)
-    if bp is not None and bp.combat_rule is not None:
-        return bp.combat_rule
-    declared = SKILL_UNIVERSAL_SPECS.get(key)
-    return declared if declared is not None else AttackVectorSpec(key, LAYER_APPROACH, "approach")
+    if key in SKILL_UNIVERSAL_SPECS:
+        return SKILL_UNIVERSAL_SPECS[key]
+    if "world" in key or "spatial" in key or "dimension" in key:
+        return AttackVectorSpec(key, LAYER_COORDINATE_CUT, "coordinate_cut", pierces_distance=True, tag="spatial")
+    if "domain" in key or "void" in key or "shrine" in key:
+        return AttackVectorSpec(key, LAYER_DOMAIN_RULE, "domain_sure_hit", pierces_distance=True, tag="spatial")
+    if "purple" in key or "fuga" in key:
+        return AttackVectorSpec(key, LAYER_FUSION_BURST, "fusion", pierces_distance=True, tag="thermal")
+    return AttackVectorSpec(key, LAYER_APPROACH, "approach", tag="physical")
 
 
 # ---------------------------------------------------------------------------
@@ -143,16 +96,15 @@ class UniversalRuleProfile:
     cost_exchange_vow: bool = False            # Binding Vow: sacrifice HP/cooldown for burst/instant bypass
     desperation_overclock: bool = False        # Maintains peak aggression & punishes openings at low HP
     can_mimic_bypass: bool = False             # Can reverse-engineer opponent's bypass mechanic
-    learnable_boundaries: tuple[str, ...] = ()
 
 
 UNIVERSAL_PROFILES: dict[str, UniversalRuleProfile] = {
     "gojo_satoru": UniversalRuleProfile(
         archetype="gojo_satoru",
         defense=DefenseBoundary(
-            kind=SPATIAL_SUBDIVISION,
-            blocked_deliveries=("approach", "vector_control", "fusion"),
-            bypass_deliveries=("coordinate_cut", "domain_amp", "fusion"),
+            kind="spatial_subdivision",
+            blocked_deliveries=("approach", "vector_control"),
+            bypass_deliveries=("coordinate_cut", "domain_sure_hit", "domain_amp", "adaptation_strike"),
             approach_damage_mult=0.22,
         ),
         zero_dodge_against_approach=True,
@@ -188,7 +140,6 @@ UNIVERSAL_PROFILES: dict[str, UniversalRuleProfile] = {
         cost_exchange_vow=False,
         desperation_overclock=True,
         can_mimic_bypass=False,
-        learnable_boundaries=(SPATIAL_SUBDIVISION,),
     ),
 }
 
@@ -212,9 +163,7 @@ class UniversalHitVerdict:
     cost_exchange_hp: float = 0.0
 
 
-def evaluate_universal_combat_hit(
-    game, attacker, target, skill_name: str, *, adaptation_exposure=None,
-) -> UniversalHitVerdict:
+def evaluate_universal_combat_hit(game, attacker, target, skill_name: str) -> UniversalHitVerdict:
     """Resolve Priority + Defense Boundary + Cost-Exchange + Mimicry across ANY two characters."""
     spec = get_attack_spec(skill_name)
     atk_prof = get_universal_profile(attacker)
@@ -229,32 +178,17 @@ def evaluate_universal_combat_hit(
     cost_hp = 0.0
 
     # --- Interface 2: Defense Boundary Check (disabled if defender is in Burnout!) ---
-    if def_prof.defense.kind == SPATIAL_SUBDIVISION and not def_burnout:
-        boundary = def_prof.defense.kind
-        # A domain declaration is not a contact. Only DomainManager's already
-        # covered, uncanceled pulses reach its separate sure-hit path.
-        delivery = "approach" if spec.delivery == "domain_sure_hit" else spec.delivery
-        learns_boundary = (
-            spec.adapted_boundary == boundary
-            and boundary in atk_prof.learnable_boundaries
-        )
-        completed = learns_boundary and boundary in getattr(attacker, "adaptation_immune", ())
-        adapted = completed and not (
-            adaptation_exposure is not None
-            and adaptation_exposure.has_seen(attacker.identifier, boundary)
-        )
-        if (delivery in def_prof.defense.bypass_deliveries and spec.pierces_distance) or adapted:
+    if def_prof.defense.kind == "spatial_subdivision" and not def_burnout:
+        is_adaptive_attacker = getattr(attacker, "preset", "") == "mahoraga"
+        delivery = "adaptation_strike" if is_adaptive_attacker else spec.delivery
+        if delivery in def_prof.defense.bypass_deliveries or spec.pierces_distance:
             bypassed = True
             rule_id = "U02-BYPASS"
-            note = f"规则穿透[{'adaptation_strike' if adapted else delivery}]绕过空间过滤防御"
+            note = f"规则穿透[{spec.delivery}]绕过空间过滤防御"
         elif delivery in def_prof.defense.blocked_deliveries:
             damage_mult *= def_prof.defense.approach_damage_mult
             rule_id = "U02-FILTER"
             note = f"空间过滤拦截[{spec.delivery}] (×{damage_mult:.2f})"
-            # Observe this actual intercepted strike after adjudicating it:
-            # the contact completing adaptation still belongs to the old state.
-            if learns_boundary and not completed and callable(getattr(attacker, "register_adaptation", None)):
-                attacker.register_adaptation(boundary, exposure=adaptation_exposure)
 
     # --- Interface 3 & 4: Cost-Exchange (Binding Vow) & Opportunity Punish Window ---
     target_in_window = (
@@ -276,11 +210,8 @@ def evaluate_universal_combat_hit(
         and atk_hp_ratio < 0.50
         and float(getattr(attacker, "_vow_cd", 0.0)) <= 0.0
     ):
-        # Binding Vow is an explicit authored capability and pays HP only
-        # through the real hit path. It does not turn a domain name into contact.
+        # Binding Vow: sacrifice 4% max HP to amplify burst by +28% and guarantee bypass
         cost_hp = float(getattr(attacker, "max_hp", 1000.0)) * 0.04
-        if rule_id == "U02-FILTER" and def_prof.defense.approach_damage_mult > 0.0:
-            damage_mult /= def_prof.defense.approach_damage_mult
         damage_mult *= 1.28
         bypassed = True
         attacker._vow_cd = 10.0

@@ -9,7 +9,6 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-import mahoraga_adaptation as adaptation
 from skill_effects import BuffModifier
 
 
@@ -134,8 +133,6 @@ class MonsterActor:
     adaptation_stacks: dict[str, int] = field(default_factory=dict)
     adaptation_immune: set[str] = field(default_factory=set)
     adaptation_wheel_angle: float = 0.0
-    adaptation_last_family: str = ""
-    adaptation_turn_count: int = 0
     domain_clashed: bool = False
     mirror_echoes: int = 0
     field_pressure: float = 0.0
@@ -197,34 +194,31 @@ class MonsterActor:
             self.last_event = "defeated"
         return applied
 
-    def register_adaptation(self, skill_key, *, kind="", exposure=None):
-        family = adaptation.phenomenon_for(skill_key, kind)
-        if self.preset != "mahoraga" or not family:
+    def register_adaptation(self, skill_key, *, max_turns=4):
+        if self.preset != "mahoraga" or not skill_key:
             return 1.0, 0, False
-        mult = adaptation.hit_multiplier(self, family)
-        turns = self.adaptation_stacks.get(family, 0)
-        if mult == 0.0:
-            self.last_event = f"immune:{family}"
-            return 0.0, adaptation.MAX_TURNS, False
-        if exposure is not None and not exposure.take(self.identifier, family):
-            return mult, turns, False
-        turns += 1
-        self.adaptation_stacks[family] = turns
+        key = str(skill_key)
+        if key in self.adaptation_immune:
+            self.last_event = f"immune:{key}"
+            return 0.0, max_turns, False
+        prev = self.adaptation_stacks.get(key, 0)
+        mult = max(0.0, 1.0 - prev / max_turns)
+        turns = min(max_turns, prev + 1)
+        self.adaptation_stacks[key] = turns
         self.adaptation_wheel_angle = (self.adaptation_wheel_angle + math.pi * 0.25) % math.tau
-        self.adaptation_turn_count += 1
-        self.adaptation_last_family = family
-        newly_immune = turns == adaptation.MAX_TURNS
+        newly_immune = turns >= max_turns
         if newly_immune:
-            self.adaptation_immune.add(family)
-            self.last_event = f"adapted:{family}"
+            self.adaptation_immune.add(key)
+            if self.alive:
+                self.hp = min(self.max_hp, self.hp + self.max_hp * 0.06)
+            self.last_event = f"adapted:{key}"
         else:
-            self.last_event = f"adapting:{family}:{turns}/{adaptation.MAX_TURNS}"
+            self.last_event = f"adapting:{key}:{turns}/{max_turns}"
         return mult, turns, newly_immune
 
     def resolve_skill_interaction(
         self, skill_id, skill_group, base_damage, *,
         force_pressure=0.0, ignore_armor=False, hit_parts=(), is_domain=False,
-        adaptation_exposure=None,
     ):
         controller = getattr(self, "combat_controller", None)
         if controller is not None:
@@ -247,12 +241,9 @@ class MonsterActor:
         if not self.alive:
             return res
 
-        if self.preset == "mahoraga" and dmg > 0.0:
-            mult, turns, newly = self.register_adaptation(
-                skill_id, kind=skill_group, exposure=adaptation_exposure,
-            )
+        if self.preset == "mahoraga":
+            mult, turns, newly = self.register_adaptation(skill_id)
             res["effective_damage"] *= mult
-            res["adaptation_blocked"] = mult == 0.0
             res["events"].append(f"mahoraga-{'adapted' if newly else 'immune' if mult == 0 else f'wheel:{turns}/4'}" + (f":{skill_id}" if newly or mult == 0 else ""))
         elif self.preset == "abyss_seraph":
             if skill_group == "magic_arcane" and self.armor_intact > 0 and not ignore_armor:
@@ -406,8 +397,6 @@ class MonsterActor:
         self.adaptation_stacks.clear()
         self.adaptation_immune.clear()
         self.adaptation_wheel_angle = 0.0
-        self.adaptation_last_family = ""
-        self.adaptation_turn_count = 0
         self.domain_clashed = False
         self.mirror_echoes = 0
         self.field_pressure = 0.0

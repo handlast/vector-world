@@ -249,7 +249,6 @@
       "glass_color": "#1d2c48"
     },
     {
-      "structure": "bonded_arcade_v1",
       "kind": "midrise",
       "x": -46.0,
       "z": 24.0,
@@ -474,7 +473,6 @@
       "z": 0.0,
       "height": 8.0,
       "color": "#ff6eb4"
-    },
-    {"kind": "viaduct", "x": 17.0, "z": 72.0}
+    }
   ]
 }
