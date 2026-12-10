@@ -33,10 +33,21 @@ function makeVoid() {
         vec3 right=normalize(cross(f,vec3(0.,1.,0.))), up=cross(right,f);
         float front=dot(dir,f);
         vec2 p=vec2(dot(dir,right), dot(dir,up));
-        float r=length(p), a=atan(p.y,p.x);
+        float flow = fract((p.y + age*.037) * 23. + floor(p.x*15.)*.618);
+        float tracks = pow(1.-abs(sin(p.x*47.)),10.);
+        float data = tracks * smoothstep(.80,.94,flow) * (1.-smoothstep(.95,1.,flow));
         vec3 col=mix(vec3(.008,.010,.024),vec3(.033,.038,.087),clamp(dir.y+.12,0.,1.));
+        vec3 field = dir * 6. + vec3(.014*age,0.,0.);
+        float cloud = sin(field.x + sin(field.z*1.9)) + .55*sin(field.y*2.3+field.z);
+        float veil = exp(-3.8*abs(dir.y + .32*dir.x - .19 + .075*cloud));
+        col += veil * (.55+.30*cloud) * vec3(.069,.040,.126);
+        col += vec3(.08,.27,.40) * data * veil * max(0.,front);
+        vec3 cell = floor(dir * 185.);
+        float seed = fract(dot(fract(cell*.1031), fract(cell.yzx*.1137) + 19.19));
+        float star = 1.-smoothstep(.08,.36,length(fract(dir*185.)-.5));
+        col += step(.93,seed)*star*vec3(.54,.76,1.);
         // Three remote contour shelves slide at different rates as the observer
-        // moves relative to the sphere. No independent random stars or strobe.
+        // moves relative to the sphere. The contours move slowly to preserve legibility.
         for(int i=0;i<3;i++){
           float n=float(i);
           float y=-.22+n*.09+.065*sin(dir.x*(2.+n)+dir.z*2.+age*(.026+n*.007));
@@ -83,13 +94,18 @@ function makeVoid() {
         vec3 v = normalize(vViewDir);
         float fresnel = pow(1.0 - max(dot(n, v), 0.0), 2.3);
         vec3 baseCol = mix(vec3(0.03, 0.06, 0.16), vec3(0.18, 0.65, 1.0), fresnel);
-        float lat = abs(sin(vLocal.y * 18.0 + age * 1.4));
-        float lon = abs(sin(atan(vLocal.z, vLocal.x) * 14.0 - age * 0.9));
-        float grid = smoothstep(0.94, 1.0, max(lat, lon)) * 0.35;
-        float crackWave = sin(vLocal.x * 24.0 + vLocal.y * 19.0 + age * 5.0) * sin(vLocal.z * 21.0 - age * 3.5);
-        float crack = smoothstep(0.76, 0.97, abs(crackWave)) * (0.28 * clashing + 0.72 * pressure);
-        vec3 col = baseCol + vec3(0.35, 0.85, 1.0) * grid + vec3(1.0, 0.32, 0.46) * crack;
-        float alpha = opened * clamp(0.18 + fresnel * 0.68 + grid * 0.25 + crack * 0.55, 0.0, 0.92);
+        vec3 q = normalize(vLocal) * 7.;
+        q += .34*sin(q.yzx*1.7 + sin(q.zxy));
+        vec3 facets = abs(fract(q)-.5);
+        float seam = min(facets.x, min(facets.y,facets.z));
+        float fracture = (1.-smoothstep(.014,.014+fwidth(seam),seam))
+                       * smoothstep(.25,.85,abs(sin(q.x*.62+q.z+q.y*.43)));
+        float stress = clashing*.12 + pressure*.88;
+        vec3 ray = refract(-v,n,.72);
+        float glint = pow(max(0., dot(ray,normalize(vec3(-.6,.30,-.78)))),16.);
+        vec3 col = baseCol*.54 + vec3(.38,.52,.64)*glint
+                 + mix(vec3(.28,.62,.92),vec3(1.,.22,.35),pressure)*fracture*stress;
+        float alpha = opened * clamp(.055 + fresnel*.57 + glint*.17 + fracture*stress*.7,0.,.88);
         gl_FragColor = vec4(col, alpha);
         #include <colorspace_fragment>
       }`
@@ -104,7 +120,7 @@ function makeVoid() {
 }
 
 // A single open sanctuary, built from architectural geometry. Batch by palette:
-// beams, stairs, eaves and lanterns need seven draws, not one draw per rafter.
+// share meshes across rafters, beams, fangs and scattered bones.
 function makeShrine(){
   const group=new THREE.Group(), body=new THREE.Group();
   group.name="domain-malevolent-shrine"; body.name="open-shrine-building";
@@ -221,17 +237,19 @@ function makeShrine(){
   // Scattered weathered ox/bull skulls resting on the ground around all four sides of the shrine
   function addGroundOxSkull(gx, gz, yaw, sc = 1.0, tilt = 0.22){
     const cosY = Math.cos(yaw), sinY = Math.sin(yaw);
-    // Shrine body rests at y = -1.5 when fully risen, so local y = 1.52 is actual ground level.
+    // The plinth and the scattered bones share the local support plane.
     const pt = (lx, ly, lz) => [
       gx + (lx * cosY + lz * sinY) * sc,
-      1.52 + ly * sc,
+      .035 + ly * sc,
       gz + (-lx * sinY + lz * cosY) * sc,
     ];
     // Cranium + elongated snout + dark eye sockets
-    shape(new THREE.BoxGeometry(0.92 * sc, 0.52 * sc, 0.85 * sc), 5, ...pt(0, 0.28, -0.05), tilt, yaw, 0);
-    shape(new THREE.BoxGeometry(0.50 * sc, 0.36 * sc, 0.92 * sc), 5, ...pt(0, 0.14, 0.65), tilt + 0.12, yaw, 0);
+    shape(new THREE.IcosahedronGeometry(sc,1).scale(.52,.31,.48), 5, ...pt(0, 0.28, -0.05), tilt, yaw, 0);
+    shape(new THREE.SphereGeometry(sc,9,6).scale(.23,.17,.52), 5, ...pt(0, 0.14, 0.65), tilt + 0.12, yaw, 0);
     for (const s of [-1, 1]) {
-      shape(new THREE.SphereGeometry(0.16 * sc, 6, 5), 7, ...pt(s * 0.36, 0.30, 0.24));
+      bone([pt(s*.29,.46,.15),pt(s*.50,.42,.23),pt(s*.48,.22,.43),pt(s*.22,.17,.55)],
+           [.10*sc,.10*sc,.065*sc,.048*sc],5);
+      shape(new THREE.SphereGeometry(sc,7,5).scale(.073,.062,.034),7,...pt(s*.105,.20,1.09),tilt,yaw,0);
       const hPts = [
         pt(s * 0.42, 0.42, -0.18),
         pt(s * 0.88, 0.56, -0.10),
@@ -302,13 +320,20 @@ function makeShrine(){
     const merged=mergeGeometries(geos,false);
     const normal=merged.getAttribute('normal'),color=new Float32Array(normal.count*3);
     for(let v=0;v<normal.count;v++){
-      const light=.52+.48*Math.max(0,normal.getX(v)*-.43+normal.getY(v)*.72+normal.getZ(v)*.53);
+      const light=.76+.24*Math.max(0,normal.getX(v)*-.43+normal.getY(v)*.72+normal.getZ(v)*.53);
       color.set([light,light*.975,light*.955],v*3);
     }
     merged.setAttribute('color',new THREE.BufferAttribute(color,3));
-    const mat=new THREE.MeshBasicMaterial({color:palette[i],vertexColors:true,side:THREE.DoubleSide});
+    // Wood, lacquer, enamel and the gums catch a moving highlight at
+    // different widths. Rough bone variation is baked once per vertex.
+    const gloss = [6,24,42,72,36,20,14,5,88][i];
+    const specular = [0x211923,0x773531,0xa55143,0x86748b,0xb59972,0xb3a48d,0x957051,0x200d19,0xdb777c][i];
+    const mat=new THREE.MeshPhongMaterial({color:palette[i],specular,shininess:gloss,
+      vertexColors:true,side:THREE.DoubleSide});
+    if(i===6){mat.emissive.setHex(0xf4974c);mat.emissiveIntensity=.5;}
     const batch=new THREE.Mesh(merged,mat);
     if(i===5)batch.name="shrine-carved-bone";
+    if(i===8)batch.name="shrine-eight-maws";
     body.add(batch);geos.forEach(g=>g.dispose());
   });
   group.add(body);group.userData.body=body;return group;
@@ -340,17 +365,19 @@ function seam(){
       uniform float uTime, uBalance;
       void main() {
         vec2 p = vUv * 2.0 - 1.0;
-        float jag = 0.08 * sin(p.y * 16.0 + uTime * 9.0) + 0.04 * sin(p.y * 37.0 - uTime * 14.0);
+        float jag = (uBalance-.5)*.24 + 0.08 * sin(p.y * 16.0 + uTime * 9.0) + 0.04 * sin(p.y * 37.0 - uTime * 14.0);
         float d = abs(p.x - jag);
         float core = exp(-d * 18.0);
         float halo = exp(-d * 4.5);
-        float vFade = smoothstep(1.0, 0.25, abs(p.y)) * smoothstep(1.0, 0.35, abs(p.x));
+        float vFade = (1.-smoothstep(.25,1.,abs(p.y))) * (1.-smoothstep(.35,1.,abs(p.x)));
+        float split = jag + .16*sin(p.y*8.+uTime*1.8)*cos(p.y*12.);
+        float filament = exp(-70.*abs(p.x-split))*smoothstep(.05,.35,abs(p.y));
         vec3 voidCol = vec3(0.28, 0.82, 1.0);
         vec3 shrineCol = vec3(1.0, 0.16, 0.26);
         vec3 sideCol = p.x < jag ? voidCol : shrineCol;
         float pulse = 0.82 + 0.18 * sin(uTime * 11.0 + p.y * 6.0);
         vec3 col = mix(sideCol * 1.15, vec3(1.0, 0.96, 1.0), core) * pulse;
-        float alpha = clamp((core * 0.95 + halo * 0.52) * vFade, 0.0, 0.95);
+        float alpha = clamp((core * 0.89 + halo * 0.22 + filament*.62) * vFade, 0.0, 0.95);
         gl_FragColor = vec4(col, alpha);
         #include <colorspace_fragment>
       }`
@@ -366,27 +393,13 @@ function seam(){
       transparent: true, opacity: 0.72 - i * 0.16,
       blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
     });
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(3.2 + i * 2.6, 0.14, 10, 48), rMat);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(3.2 + i * 2.6, 0.052, 5, 40, Math.PI*(.57+i*.18)), rMat);
     ring.position.y = 7.5;
     ring.renderOrder = 7;
     g.add(ring);
     rings.push(ring);
   }
-  for (let b = 0; b < 5; b++) {
-    const pts = [];
-    const angle = (b / 5) * Math.PI * 2;
-    for (let i = 0; i <= 14; i++) {
-      const t = i / 14;
-      const r = t * 8.5;
-      const jitter = Math.sin(i * 3.7 + b * 2.1) * 0.65 * Math.sin(t * Math.PI);
-      pts.push(new THREE.Vector3(Math.cos(angle) * r + jitter, 7.5 + Math.sin(angle) * r * 1.35 + jitter * 0.5, (b - 2) * 0.12));
-    }
-    const bolt = new THREE.Line(
-      new THREE.BufferGeometry().setFromPoints(pts),
-      new THREE.LineBasicMaterial({ color: b % 2 === 0 ? 0xa8ecff : 0xff627a, transparent: true, opacity: 0.88 })
-    );
-    g.add(bolt);
-  }
+  // Enveloping barrier stress is rendered directly on the inner barrier shell.
   g.userData.wallMat = wallMat;
   g.userData.rings = rings;
   g.userData.time = 0;
@@ -491,7 +504,10 @@ export class DomainClashVfx {
         this.clashWallGroup.userData.wallMat.uniforms.uBalance.value = THREE.MathUtils.clamp(voidItem.clash_percent / 100, 0, 1);
       }
     }
-    this.clashWallGroup.visible=clash;this.wasClashing=clash;
+    const voidObj = (Array.isArray(items) ? items : []).find(d => d?.id === VOID);
+    const separated = Boolean(voidDom && shrineDom && voidDom.position.distanceTo(shrineDom.position) > (voidObj?.radius ?? 6.5));
+    this.clashWallGroup.visible = clash && separated;
+    this.wasClashing = clash;
     const liveFbe = new Set();
     for (const actor of Array.isArray(actors) ? actors : []) {
       if (!(actor?.falling_blossom > 0) || !finite3(actor.pos)) continue;
@@ -509,12 +525,14 @@ export class DomainClashVfx {
     }
     return fresh;
   }
-  update(dt,camera,sky,environmentMaterial){
+  update(dt,camera,sky,environmentMaterial,groundAt){
     const step=Math.min(.16,Math.max(0,Number(dt)||0));
     this.cuts.update(step);
     this.furnace.update(step);
     this.furnace.bindSurface(environmentMaterial);
     let shrine=0,insideVoid=0;
+    const pool = environmentMaterial?.uniforms?.uShrinePool?.value;
+    if(pool)pool.w=0;
     if(sky)this.sky=sky;
     for(const obj of this.domains.values()){
       const u=obj.userData,body=u.body;
@@ -549,7 +567,17 @@ export class DomainClashVfx {
       }else{
         // The shrine rises slightly behind the caster: no structure encloses
         // the origin, and it does not become an invisible gameplay collider.
-        body.position.set(1.15,-1.5-(1-open)*8.5,-Math.min(7.6,u.radius*.20));
+        body.position.set(1.15,0,-Math.min(7.6,u.radius*.20));
+        if (u.supportY == null && u.yawSet) {
+          const anchor = body.getWorldPosition(new THREE.Vector3());
+          u.supportY = groundAt?.(anchor.x, anchor.z, obj.position.y) ?? obj.position.y-1.5;
+        }
+        body.position.y = (u.supportY ?? obj.position.y-1.5) - obj.position.y - (1-open)*8.5;
+        if(pool && open>.01){
+          const origin=body.getWorldPosition(u.poolOrigin ??= new THREE.Vector3());
+          pool.set(origin.x,origin.y,origin.z,open);
+          environmentMaterial.uniforms.uShrineAge.value=u.age;
+        }
         // Open-barrier sky has a penumbra at the edge, unlike the closed shell.
         shrine=Math.max(shrine,open*(1-ease(d,u.radius*.82,u.radius*1.18)));
       }
@@ -561,7 +589,7 @@ export class DomainClashVfx {
       for (const [idx, ring] of (this.clashWallGroup.userData.rings || []).entries()) {
         const pulse = 1.0 + 0.14 * Math.sin(t * 6.5 + idx * 1.9);
         ring.scale.setScalar(pulse);
-        ring.rotation.z = t * (idx % 2 === 0 ? 1.4 : -1.8);
+        ring.rotation.z = idx*2.1 + t * (idx % 2 === 0 ? 1.4 : -1.8);
       }
     }
     for (const aura of this.fbeAuras.values()) {

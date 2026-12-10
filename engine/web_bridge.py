@@ -1,4 +1,4 @@
-"""FastAPI/WebSocket bridge for the anime Three.js arena.
+﻿"""FastAPI/WebSocket bridge for the anime Three.js arena.
 
 The browser owns presentation only. World simulation, combat adjudication,
 destruction, skill composition and boss AI remain in the existing Python core.
@@ -1791,7 +1791,7 @@ class _BrowserLaunchServer(uvicorn.Server):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Serve the anime Three.js arena")
     parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--port", type=int, default=8799)
     parser.add_argument("--open-browser", action="store_true",
                         help="Open the Three.js game after this server has started.")
     parser.add_argument("--auto-shutdown-delay", type=float, default=3.0,
@@ -1817,3 +1817,4 @@ def main(argv=None):
 
 if __name__ == "__main__":
     main()
+

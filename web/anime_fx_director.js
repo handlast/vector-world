@@ -1,4 +1,4 @@
-import { createEnergyFlowMaterial, createSlashRibbonMaterial } from "/anime_shaders.js";
+import { createCursedCore, createEnergyFlowMaterial, createSlashRibbonMaterial } from "/anime_shaders.js";
 import * as THREE from "three";
 import { ImpactFx } from "/impact_fx.js";
 // Gojo's rig/FPS hand sockets are the sole source of charge geometry.
@@ -41,6 +41,7 @@ export class AnimeFxDirector {
     this.root.name = "anime-fx-director";
     this.scene.add(this.root);
     this.impacts = new ImpactFx(this.root);
+    this.debrisTransform = new THREE.Object3D();
     this.domainOwners = new Map();
     this.lastDomainSeq = 0;
     this.domainEventsPlayed = 0;
@@ -618,212 +619,231 @@ export class AnimeFxDirector {
 
 
   _syncLimitlessOrbs(orbs) {
-    const seen = new Set();
+    const live = new Set();
     for (const orb of orbs) {
-      seen.add(orb.id);
+      live.add(orb.id);
       let entry = this.orbMeshes.get(orb.id);
       if (!entry) {
-        const g = new THREE.Group();
-        const isBlue = orb.kind === "blue_persistent";
-        const isRed = orb.kind === "red_homing" || orb.kind === "red_blast";
-        const isUnlim = orb.kind === "unlimited_purple";
-        const coreCol = isBlue ? 0x38d8ff : isRed ? 0xff2448 : 0xc864ff;
+        const kind = orb.kind === "blue_persistent" ? "blue"
+          : ["red_homing","red_blast"].includes(orb.kind) ? "red" : "purple";
+        const group = new THREE.Group();
+        const core = new THREE.Mesh(new THREE.SphereGeometry(.76,28,18),createCursedCore(kind));
+        group.add(core);
 
-        const isPurple = !isBlue && !isRed;
-        const rings = [];
-        const arcs = [];
-        let pulseShell = null;
-        let blastPillar = null;
+        const auraHex = kind === "blue" ? 0x2288ff : kind === "red" ? 0xdd2222 : 0x9933dd;
+        const hotHex = kind === "blue" ? 0x7ac8ff : kind === "red" ? 0xff7058 : 0xe070ff;
+        const auraShell = new THREE.Mesh(
+          new THREE.SphereGeometry(1.25, 22, 16),
+          new THREE.ShaderMaterial({
+            transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+            uniforms: { uColor: { value: new THREE.Color(auraHex) } },
+            vertexShader: `varying vec3 vN,vE; void main(){ vec4 mv=modelViewMatrix*vec4(position,1.); vE=-mv.xyz; vN=normalize(normalMatrix*normal); gl_Position=projectionMatrix*mv; }`,
+            fragmentShader: `varying vec3 vN,vE; uniform vec3 uColor; void main(){ float m=pow(max(0.,dot(normalize(vN),normalize(vE))),3.2)*0.34; gl_FragColor=vec4(uColor*m,m); }`,
+          })
+        );
+        group.add(auraShell);
 
-        if (isPurple) {
-          // Anime-grade Hollow Purple / Unlimited Purple multi-layered singularity
-          const voidCore = new THREE.Mesh(
-            new THREE.SphereGeometry(0.62, 24, 18),
-            new THREE.MeshBasicMaterial({
-              color: 0x16022e,
-              transparent: false,
-              depthWrite: true,
-            }),
-          );
-          g.add(voidCore);
+        const arcs = new THREE.Group();
+        let spiralDisc1 = null, spiralDisc2 = null, redShards = null, redWave = null, redWave2 = null, redBlastDome = null;
+        let purpleBlastDome = null, purpleShockRing = null, bezierLines = null, particlePts = null, particleSeeds = null;
 
-          const plasmaCore = new THREE.Mesh(
-            new THREE.SphereGeometry(0.84, 24, 18),
-            new THREE.MeshBasicMaterial({
-              color: 0xf7d4ff,
-              transparent: true,
-              opacity: isUnlim ? 0.88 : 0.78,
-              blending: THREE.AdditiveBlending,
-              depthWrite: false,
-            }),
-          );
-          g.add(plasmaCore);
+        if (kind === "blue") {
+          // 1. Spiral nebula sheet (inward swirl)
+          const discMat = new THREE.ShaderMaterial({
+            transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+            uniforms: { uTime: { value: 0 }, uCol: { value: new THREE.Color(0x2288ff) }, uHot: { value: new THREE.Color(0x88d4ff) } },
+            vertexShader: `varying vec2 vP; void main(){ vP=position.xy; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
+            fragmentShader: `varying vec2 vP; uniform float uTime; uniform vec3 uCol,uHot;
+              void main(){
+                float r=length(vP), a=atan(vP.y,vP.x);
+                float sp=sin(a*4.-r*6.2+uTime*4.2)*.5+.5;
+                float rad=smoothstep(.45,.88,r)*exp(-(r-.82)*2.1);
+                float k=rad*(.22+.62*pow(sp,2.3));
+                gl_FragColor=vec4(mix(uCol,uHot,pow(sp,3.)*.6)*k,clamp(k,0.,.68));
+              }`,
+          });
+          spiralDisc1 = new THREE.Mesh(new THREE.RingGeometry(0.45, 2.25, 56, 4), discMat);
+          spiralDisc1.rotation.set(Math.PI * 0.42, 0.16, 0.0);
+          arcs.add(spiralDisc1);
 
-          pulseShell = new THREE.Mesh(
-            new THREE.SphereGeometry(1.24, 24, 18),
-            new THREE.MeshBasicMaterial({
-              color: 0xb836ff,
-              transparent: true,
-              opacity: isUnlim ? 0.42 : 0.32,
-              blending: THREE.AdditiveBlending,
-              depthWrite: false,
-              side: THREE.DoubleSide,
-            }),
-          );
-          g.add(pulseShell);
-
-          // Outer incandescent magenta corona
-          const corona = new THREE.Mesh(
-            new THREE.SphereGeometry(1.58, 20, 14),
-            new THREE.MeshBasicMaterial({
-              color: 0x7c14ff,
-              transparent: true,
-              opacity: isUnlim ? 0.22 : 0.14,
-              blending: THREE.AdditiveBlending,
-              depthWrite: false,
-            }),
-          );
-          g.add(corona);
-
-          // Fusing Blue (苍) + Red (赫) + Imaginary Violet (茈) warped gravitational rings
-          const ringSpecs = [
-            { r: 1.42, t: 0.055, col: 0x38d8ff, op: 0.85, rx: 0.55, ry: 0.35 },
-            { r: 1.56, t: 0.055, col: 0xff2854, op: 0.85, rx: -0.68, ry: 0.82 },
-            { r: 1.82, t: 0.075, col: 0xe27cff, op: 0.72, rx: Math.PI * 0.5, ry: 0.0 },
-            { r: 2.15, t: 0.042, col: 0xffffff, op: 0.58, rx: 1.15, ry: -0.45 },
-          ];
-          for (const spec of ringSpecs) {
-            const rMesh = new THREE.Mesh(
-              new THREE.TorusGeometry(spec.r, spec.t, 8, 48),
-              new THREE.MeshBasicMaterial({
-                color: spec.col,
-                transparent: true,
-                opacity: spec.op,
-                blending: THREE.AdditiveBlending,
-                depthWrite: false,
-              }),
-            );
-            rMesh.rotation.set(spec.rx, spec.ry, 0);
-            g.add(rMesh);
-            rings.push(rMesh);
+          // 2. Preallocated inward-sucking particle pool (<= 180 cap: 140 pts)
+          const PCOUNT = 140;
+          const pPos = new Float32Array(PCOUNT * 3);
+          const pCol = new Float32Array(PCOUNT * 3);
+          particleSeeds = [];
+          const cA = new THREE.Color(0x2288ff), cB = new THREE.Color(0x9ae0ff);
+          for (let i = 0; i < PCOUNT; i++) {
+            const seed = { angle: (i / PCOUNT) * Math.PI * 2 + (i % 7) * 0.4, phase: (i * 0.137) % 1, yTilt: ((i % 11) - 5) * 0.07 };
+            particleSeeds.push(seed);
+            const c = i % 3 === 0 ? cB : cA;
+            pCol[i * 3] = c.r; pCol[i * 3 + 1] = c.g; pCol[i * 3 + 2] = c.b;
           }
+          const pGeo = new THREE.BufferGeometry();
+          pGeo.setAttribute("position", new THREE.BufferAttribute(pPos, 3));
+          pGeo.setAttribute("color", new THREE.BufferAttribute(pCol, 3));
+          particlePts = new THREE.Points(pGeo, new THREE.PointsMaterial({
+            size: 0.085, vertexColors: true, transparent: true, opacity: 0.88,
+            blending: THREE.AdditiveBlending, depthWrite: false,
+          }));
+          arcs.add(particlePts);
 
-          // 10 crackling 3D imaginary-mass lightning arcs radiating around the singularity
-          const arcCount = isUnlim ? 12 : 8;
-          for (let a = 0; a < arcCount; a += 1) {
-            const theta = (a / arcCount) * Math.PI * 2;
-            const phi = ((a % 3) - 1) * 0.65;
-            const pts = [];
-            for (let s = 0; s <= 7; s += 1) {
-              const frac = s / 7;
-              const rad = 0.72 + frac * (isUnlim ? 1.75 : 1.35);
-              const jit = (s > 0 && s < 7) ? 0.24 : 0.0;
-              const ang = theta + (s * 0.22) * (a % 2 ? 1 : -1);
-              pts.push(new THREE.Vector3(
-                Math.cos(ang) * Math.cos(phi) * rad + (Math.random() - 0.5) * jit,
-                Math.sin(phi) * rad + (Math.random() - 0.5) * jit,
-                Math.sin(ang) * Math.cos(phi) * rad + (Math.random() - 0.5) * jit,
-              ));
-            }
-            const arcMesh = new THREE.Mesh(
-              new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 16, 0.032, 4, false),
-              new THREE.MeshBasicMaterial({
-                color: a % 3 === 0 ? 0xffffff : (a % 2 === 0 ? 0xe58cff : 0x5ae2ff),
-                transparent: true,
-                opacity: 0.92,
-                blending: THREE.AdditiveBlending,
-                depthWrite: false,
-              }),
-            );
-            g.add(arcMesh);
-            arcs.push(arcMesh);
+          // 3. 8 preallocated Bezier Line arcs (updated in-place, never rebuilt)
+          bezierLines = [];
+          for (let b = 0; b < 8; b++) {
+            const bPos = new Float32Array(12 * 3);
+            const bGeo = new THREE.BufferGeometry();
+            bGeo.setAttribute("position", new THREE.BufferAttribute(bPos, 3));
+            const bMat = new THREE.LineBasicMaterial({
+              color: b % 2 === 0 ? 0x2288ff : 0x8ad8ff,
+              transparent: true, opacity: 0.72, blending: THREE.AdditiveBlending, depthWrite: false,
+            });
+            const ln = new THREE.Line(bGeo, bMat);
+            arcs.add(ln);
+            bezierLines.push(ln);
           }
+        } else if (kind === "red") {
+          // Red (Reversal): Shattered outward-flying arc fragments + expanding shockwave ring + outward particles
+          redShards = [];
+          for (let s = 0; s < 6; s++) {
+            const arcAngle = (s / 6) * Math.PI * 2;
+            const shardGeo = new THREE.RingGeometry(0.92, 1.08, 12, 1, arcAngle, Math.PI * 0.22);
+            const shardMat = new THREE.MeshBasicMaterial({
+              color: s % 2 === 0 ? 0xdd2222 : 0xff6248,
+              transparent: true, opacity: 0.72, side: THREE.DoubleSide,
+              blending: THREE.AdditiveBlending, depthWrite: false,
+            });
+            const shard = new THREE.Mesh(shardGeo, shardMat);
+            shard.rotation.set(0.75 + (s % 3) * 0.25, (s % 2 ? 0.35 : -0.35), s * 0.4);
+            arcs.add(shard);
+            redShards.push(shard);
+          }
+          redWave = new THREE.Mesh(
+            new THREE.RingGeometry(1.15, 1.24, 48),
+            new THREE.MeshBasicMaterial({
+              color: 0xff4848, transparent: true, opacity: 0.55,
+              side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false,
+            })
+          );
+          redWave.rotation.x = Math.PI * 0.45;
+          arcs.add(redWave);
+          redWave2 = new THREE.Mesh(
+            new THREE.RingGeometry(1.05, 1.18, 48),
+            new THREE.MeshBasicMaterial({
+              color: 0xff9a52, transparent: true, opacity: 0.65,
+              side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+            })
+          );
+          redWave2.rotation.set(-Math.PI * 0.32, 0.42, 0.25);
+          arcs.add(redWave2);
+          redBlastDome = new THREE.Mesh(
+            new THREE.IcosahedronGeometry(1.0, 2),
+            new THREE.MeshBasicMaterial({
+              color: 0xff5a3a, transparent: true, opacity: 0.32,
+              blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+            })
+          );
+          arcs.add(redBlastDome);
 
-          if (isUnlim) {
-            // Towering vertical singularity blast column + wide shockwave halo
-            blastPillar = new THREE.Mesh(
-              new THREE.CylinderGeometry(0.42, 1.35, 9.0, 20, 1, true),
-              new THREE.MeshBasicMaterial({
-                color: 0xd46bff,
-                transparent: true,
-                opacity: 0.24,
-                blending: THREE.AdditiveBlending,
-                depthWrite: false,
-                side: THREE.DoubleSide,
-              }),
-            );
-            g.add(blastPillar);
+          const PCOUNT = 80;
+          const pPos = new Float32Array(PCOUNT * 3);
+          const pCol = new Float32Array(PCOUNT * 3);
+          particleSeeds = [];
+          const cA = new THREE.Color(0xdd2222), cB = new THREE.Color(0xff7858);
+          for (let i = 0; i < PCOUNT; i++) {
+            particleSeeds.push({ theta: i * 2.399, phi: Math.acos(1 - 2 * ((i + 0.5) / PCOUNT)), phase: (i * 0.173) % 1 });
+            const c = i % 3 === 0 ? cB : cA;
+            pCol[i * 3] = c.r; pCol[i * 3 + 1] = c.g; pCol[i * 3 + 2] = c.b;
           }
+          const pGeo = new THREE.BufferGeometry();
+          pGeo.setAttribute("position", new THREE.BufferAttribute(pPos, 3));
+          pGeo.setAttribute("color", new THREE.BufferAttribute(pCol, 3));
+          particlePts = new THREE.Points(pGeo, new THREE.PointsMaterial({
+            size: 0.08, vertexColors: true, transparent: true, opacity: 0.85,
+            blending: THREE.AdditiveBlending, depthWrite: false,
+          }));
+          arcs.add(particlePts);
         } else {
-          const core = new THREE.Mesh(
-            new THREE.SphereGeometry(isBlue ? 0.86 : 0.96, 22, 16),
+          // Purple (Hollow Purple): Dual counter-rotating spiral rings + crackling purple/white sparks + shockwave
+          const makePurpleDisc = (dir) => new THREE.ShaderMaterial({
+            transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+            uniforms: { uTime: { value: 0 }, uDir: { value: dir }, uCol: { value: new THREE.Color(0x9933dd) }, uHot: { value: new THREE.Color(0xe070ff) } },
+            vertexShader: `varying vec2 vP; void main(){ vP=position.xy; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
+            fragmentShader: `varying vec2 vP; uniform float uTime,uDir; uniform vec3 uCol,uHot;
+              void main(){
+                float r=length(vP), a=atan(vP.y,vP.x);
+                float sp=sin(a*4.*uDir-r*5.8+uTime*4.4)*.5+.5;
+                float rad=smoothstep(.52,.92,r)*exp(-(r-.88)*2.0);
+                float k=rad*(.24+.60*pow(sp,2.3));
+                gl_FragColor=vec4(mix(uCol,uHot,pow(sp,3.)*.6)*k,clamp(k,0.,.68));
+              }`,
+          });
+          spiralDisc1 = new THREE.Mesh(new THREE.RingGeometry(0.50, 2.25, 56, 4), makePurpleDisc(1.0));
+          spiralDisc1.rotation.set(Math.PI * 0.42, 0.18, 0.0);
+          spiralDisc2 = new THREE.Mesh(new THREE.RingGeometry(0.55, 2.05, 48, 2), makePurpleDisc(-1.0));
+          spiralDisc2.rotation.set(-Math.PI * 0.36, -0.28, 0.35);
+          arcs.add(spiralDisc1, spiralDisc2);
+          purpleBlastDome = new THREE.Mesh(
+            new THREE.IcosahedronGeometry(1.05, 2),
             new THREE.MeshBasicMaterial({
-              color: isBlue ? 0x061a36 : 0xffe4ea,
-              transparent: !isBlue,
-              opacity: isBlue ? 1.0 : 0.94,
-              blending: isBlue ? THREE.NormalBlending : THREE.AdditiveBlending,
-              depthWrite: isBlue,
-            }),
+              color: 0xf088ff, transparent: true, opacity: 0.28,
+              blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+            })
           );
-          g.add(core);
+          purpleShockRing = new THREE.Mesh(
+            new THREE.RingGeometry(0.95, 1.25, 64),
+            new THREE.MeshBasicMaterial({
+              color: 0xf8c6ff, transparent: true, opacity: 0.72,
+              side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+            })
+          );
+          purpleShockRing.rotation.set(Math.PI * 0.44, 0.14, 0.0);
+          arcs.add(purpleBlastDome, purpleShockRing);
 
-          const outer = new THREE.Mesh(
-            new THREE.SphereGeometry(1.18, 20, 14),
-            new THREE.MeshBasicMaterial({
-              color: coreCol,
-              transparent: true,
-              opacity: 0.22,
-              blending: THREE.AdditiveBlending,
-              depthWrite: false,
-            }),
-          );
-          g.add(outer);
-
-          const r = new THREE.Mesh(
-            new THREE.TorusGeometry(1.36, 0.032, 6, 36),
-            new THREE.MeshBasicMaterial({
-              color: coreCol,
-              transparent: true,
-              opacity: 0.56,
-              blending: THREE.AdditiveBlending,
-              depthWrite: false,
-            }),
-          );
-          r.rotation.set(0.65, 0.4, 0);
-          g.add(r);
-          rings.push(r);
+          const PCOUNT = 100;
+          const pPos = new Float32Array(PCOUNT * 3);
+          const pCol = new Float32Array(PCOUNT * 3);
+          particleSeeds = [];
+          const cA = new THREE.Color(0x9933dd), cB = new THREE.Color(0xf2e0ff);
+          for (let i = 0; i < PCOUNT; i++) {
+            particleSeeds.push({ theta: i * 2.399, phi: Math.acos(1 - 2 * ((i + 0.5) / PCOUNT)), phase: (i * 0.191) % 1 });
+            const c = i % 4 === 0 ? cB : cA;
+            pCol[i * 3] = c.r; pCol[i * 3 + 1] = c.g; pCol[i * 3 + 2] = c.b;
+          }
+          const pGeo = new THREE.BufferGeometry();
+          pGeo.setAttribute("position", new THREE.BufferAttribute(pPos, 3));
+          pGeo.setAttribute("color", new THREE.BufferAttribute(pCol, 3));
+          particlePts = new THREE.Points(pGeo, new THREE.PointsMaterial({
+            size: 0.09, vertexColors: true, transparent: true, opacity: 0.90,
+            blending: THREE.AdditiveBlending, depthWrite: false,
+          }));
+          arcs.add(particlePts);
         }
-
-        this.root.add(g);
-        entry = { group: g, rings, arcs, pulseShell, blastPillar, kind: orb.kind, phase: 0 };
-        this.orbMeshes.set(orb.id, entry);
+        group.add(arcs);
+        let debris=null;
+        if(kind==="blue"||kind==="red"||kind==="purple"){
+          const dColor = kind==="red" ? 0x994848 : (kind==="purple" ? 0x86689c : 0x786d7b);
+          const dCount = kind==="blue" ? 8 : 14;
+          debris=new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1,0),
+            new THREE.MeshLambertMaterial({color:dColor,flatShading:true}),dCount);
+          debris.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+          debris.frustumCulled=false;
+          group.add(debris);
+        }
+        this.root.add(group);
+        entry={group,core,arcs,kind,orbKind:orb.kind,spiralDisc1,spiralDisc2,redShards,redWave,redWave2,redBlastDome,purpleBlastDome,purpleShockRing,bezierLines,particlePts,particleSeeds,debris,phase:0,baseScale:1.5};
+        this.orbMeshes.set(orb.id,entry);
       }
-      entry.phase = (entry.phase || 0) + 0.16;
-      entry.group.position.set(orb.pos[0], orb.pos[1], orb.pos[2]);
-      entry.group.scale.setScalar(Math.max(0.6, orb.radius || 1.5));
-      entry.rings.forEach((ring, idx) => {
-        ring.rotation.z += (idx % 2 ? -0.14 : 0.14);
-        ring.rotation.x += 0.055 * (idx === 2 ? 0.25 : 1);
-      });
-      if (entry.pulseShell) {
-        const s = 1.0 + Math.sin(entry.phase * 2.4) * 0.09;
-        entry.pulseShell.scale.setScalar(s);
-      }
-      if (entry.blastPillar) {
-        entry.blastPillar.rotation.y += 0.09;
-      }
-      if (entry.arcs?.length) {
-        entry.arcs.forEach((arc, idx) => {
-          arc.rotation.y += (idx % 2 ? 0.18 : -0.15);
-          arc.rotation.z += 0.07;
-        });
-      }
+      entry.group.position.fromArray(orb.pos);
+      entry.baseScale = Math.max(.6, orb.radius || 1.5);
+      const pop = entry.phase < 0.16 ? 0.36 + 0.74 * Math.min(1, entry.phase / 0.16)
+        : 1.0 + 0.10 * Math.max(0, 1.0 - (entry.phase - 0.16) / 0.14);
+      entry.group.scale.setScalar(entry.baseScale * pop);
     }
-    for (const [id, entry] of this.orbMeshes) {
-      if (!seen.has(id)) {
-        disposeEffect(this.root, entry.group);
-        this.orbMeshes.delete(id);
-      }
+    for(const [id,entry] of this.orbMeshes) {
+      if(live.has(id))continue;
+      entry.debris?.dispose();
+      disposeEffect(this.root,entry.group);
+      this.orbMeshes.delete(id);
     }
   }
 
@@ -884,6 +904,152 @@ export class AnimeFxDirector {
 
   update(dt) {
     this.impacts.update(dt);
+    for (const orb of this.orbMeshes.values()) {
+      orb.phase += dt;
+      const t = orb.phase;
+      const pop = t < 0.16 ? 0.36 + 0.74 * Math.min(1, t / 0.16)
+        : 1.0 + 0.10 * Math.max(0, 1.0 - (t - 0.16) / 0.14);
+      orb.group.scale.setScalar((orb.baseScale || 1.5) * pop);
+      orb.core.material.uniforms.uTime.value = t;
+      if (orb.spiralDisc1) orb.spiralDisc1.material.uniforms.uTime.value = t;
+      if (orb.spiralDisc2) orb.spiralDisc2.material.uniforms.uTime.value = t;
+
+      if (orb.kind === "blue") {
+        orb.arcs.rotation.set(0.22, t * 1.4, 0.14);
+        // Inward-sucking particle pool (accelerates & shrinks as r -> 0)
+        if (orb.particlePts && orb.particleSeeds) {
+          const arr = orb.particlePts.geometry.attributes.position.array;
+          for (let i = 0; i < orb.particleSeeds.length; i++) {
+            const s = orb.particleSeeds[i];
+            const prog = (s.phase + t * 0.72) % 1;
+            const r = 2.35 * Math.pow(1.0 - prog, 1.35) + 0.22;
+            const ang = s.angle + prog * 4.5;
+            arr[i * 3] = Math.cos(ang) * r;
+            arr[i * 3 + 1] = s.yTilt * r;
+            arr[i * 3 + 2] = Math.sin(ang) * r;
+          }
+          orb.particlePts.geometry.attributes.position.needsUpdate = true;
+        }
+        // In-place Bezier arc control point updates + pulsing flicker
+        if (orb.bezierLines) {
+          for (let b = 0; b < orb.bezierLines.length; b++) {
+            const ln = orb.bezierLines[b];
+            const pulse = Math.sin(t * 14.0 + b * 2.1);
+            ln.material.opacity = pulse > -0.2 ? 0.35 + 0.55 * Math.max(0, pulse) : 0.08;
+            const arr = ln.geometry.attributes.position.array;
+            const baseA = b * (Math.PI / 4) + t * 0.9;
+            const p0x = Math.cos(baseA) * 2.1, p0y = Math.sin(b * 1.7 + t * 2.0) * 0.55, p0z = Math.sin(baseA) * 2.1;
+            const p1x = Math.cos(baseA + 0.9) * 1.25, p1y = Math.cos(b * 2.3 + t * 4.0) * 0.45, p1z = Math.sin(baseA + 0.9) * 1.25;
+            const p2x = Math.cos(baseA + 1.8) * 0.28, p2y = 0.0, p2z = Math.sin(baseA + 1.8) * 0.28;
+            for (let k = 0; k < 12; k++) {
+              const u = k / 11, iu = 1 - u;
+              arr[k * 3] = iu * iu * p0x + 2 * iu * u * p1x + u * u * p2x;
+              arr[k * 3 + 1] = iu * iu * p0y + 2 * iu * u * p1y + u * u * p2y;
+              arr[k * 3 + 2] = iu * iu * p0z + 2 * iu * u * p1z + u * u * p2z;
+            }
+            ln.geometry.attributes.position.needsUpdate = true;
+          }
+        }
+      } else if (orb.kind === "red") {
+        // Opposite breathing phase to Blue + outward shattered fragments & shockwave
+        const breath = 1.0 + 0.09 * Math.sin(t * 7.5);
+        orb.core.scale.setScalar(breath);
+        orb.arcs.rotation.set(0.18, -t * 1.1, 0.12);
+        if (orb.redShards) {
+          for (let s = 0; s < orb.redShards.length; s++) {
+            const prog = (t * 1.25 + s * 0.16) % 1;
+            const sh = orb.redShards[s];
+            sh.scale.setScalar(0.85 + prog * 1.35);
+            sh.material.opacity = (1.0 - prog) * 0.78;
+          }
+        }
+        if (orb.redWave) {
+          const wProg = (t * 1.4) % 1;
+          orb.redWave.scale.setScalar(0.75 + wProg * 2.15);
+          orb.redWave.material.opacity = (1.0 - wProg) * 0.72;
+        }
+        if (orb.redWave2) {
+          const wProg2 = (t * 1.4 + 0.38) % 1;
+          orb.redWave2.scale.setScalar(0.65 + wProg2 * 2.45);
+          orb.redWave2.material.opacity = (1.0 - wProg2) * 0.68;
+        }
+        if (orb.redBlastDome) {
+          const bProg = (t * 1.15) % 1;
+          const flash = bProg < 0.25 ? (bProg / 0.25) : Math.max(0, 1.0 - (bProg - 0.25) / 0.75);
+          orb.redBlastDome.scale.setScalar(0.9 + bProg * 1.75);
+          orb.redBlastDome.material.opacity = flash * 0.48;
+        }
+        if (orb.particlePts && orb.particleSeeds) {
+          const arr = orb.particlePts.geometry.attributes.position.array;
+          for (let i = 0; i < orb.particleSeeds.length; i++) {
+            const s = orb.particleSeeds[i];
+            const prog = (s.phase + t * 1.35) % 1;
+            const r = 0.55 + prog * 2.05;
+            arr[i * 3] = Math.sin(s.phi) * Math.cos(s.theta + t * 0.8) * r;
+            arr[i * 3 + 1] = Math.cos(s.phi) * r;
+            arr[i * 3 + 2] = Math.sin(s.phi) * Math.sin(s.theta + t * 0.8) * r;
+          }
+          orb.particlePts.geometry.attributes.position.needsUpdate = true;
+        }
+      } else {
+        // Purple: two-stage suck-in like Blue (0..0.72s) -> collapse & omnidirectional explosion (>0.72s)
+        const cycle = t % 1.8;
+        const isExploding = cycle > 0.72;
+        const expFrac = isExploding ? Math.min(1.0, (cycle - 0.72) / 1.08) : 0.0;
+        if (orb.spiralDisc1) orb.spiralDisc1.rotation.z = t * 2.2;
+        if (orb.spiralDisc2) orb.spiralDisc2.rotation.z = -t * 2.5;
+        if (orb.purpleBlastDome) {
+          if (isExploding) {
+            const burst = expFrac < 0.2 ? (expFrac / 0.2) : Math.max(0, 1.0 - (expFrac - 0.2) / 0.8);
+            orb.purpleBlastDome.scale.setScalar(0.85 + expFrac * 2.2);
+            orb.purpleBlastDome.material.opacity = burst * 0.55;
+          } else {
+            orb.purpleBlastDome.scale.setScalar(0.65);
+            orb.purpleBlastDome.material.opacity = 0.08;
+          }
+        }
+        if (orb.purpleShockRing) {
+          if (isExploding) {
+            orb.purpleShockRing.scale.setScalar(0.9 + expFrac * 2.9);
+            orb.purpleShockRing.material.opacity = (1.0 - expFrac) * 0.82;
+          } else {
+            orb.purpleShockRing.scale.setScalar(1.4 - (cycle / 0.72) * 0.6);
+            orb.purpleShockRing.material.opacity = 0.28;
+          }
+        }
+        if (orb.particlePts && orb.particleSeeds) {
+          const arr = orb.particlePts.geometry.attributes.position.array;
+          for (let i = 0; i < orb.particleSeeds.length; i++) {
+            const s = orb.particleSeeds[i];
+            const prog = (s.phase + t * 1.45) % 1;
+            const r = isExploding ? (0.45 + prog * 2.55) : (2.45 * Math.pow(1.0 - prog, 1.2) + 0.2);
+            arr[i * 3] = Math.sin(s.phi) * Math.cos(s.theta - t * 1.6) * r;
+            arr[i * 3 + 1] = Math.cos(s.phi) * r * 0.85;
+            arr[i * 3 + 2] = Math.sin(s.phi) * Math.sin(s.theta - t * 1.6) * r;
+          }
+          orb.particlePts.geometry.attributes.position.needsUpdate = true;
+        }
+      }
+      if (!orb.debris) continue;
+      for(let i=0;i<orb.debris.count;i++){
+        const df=(orb.phase*.62+i*.137)%1;
+        const angle=i*2.4+df*4.8;
+        let radius = 2.6 - 1.86 * df;
+        if (orb.kind === "red") {
+          radius = 0.7 + df * 2.4;
+        } else if (orb.kind === "purple") {
+          const cyc = orb.phase % 1.8;
+          radius = cyc > 0.72 ? (0.65 + df * 2.65) : (2.75 - 2.15 * df);
+        }
+        const rock=this.debrisTransform;
+        rock.position.set(Math.cos(angle)*radius,Math.sin(angle*1.7+i)*.58,Math.sin(angle)*radius);
+        rock.rotation.set(angle,df*6,angle*.43);
+        rock.scale.setScalar((.06+.05*(i%3))*Math.sin(Math.PI*df));
+        rock.updateMatrix();
+        orb.debris.setMatrixAt(i,rock.matrix);
+      }
+      orb.debris.instanceMatrix.needsUpdate=true;
+    }
     if (this.chantGroup.visible) {
       this.outerRing.rotation.z += dt * 3.2;
       this.innerRing.rotation.x += dt * 4.5;

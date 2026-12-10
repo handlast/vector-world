@@ -20,32 +20,35 @@ export const isTravelingSlash = (item) => item?.skill === "dismantle" && item.va
 // A bright, short transverse front with an uncertain dark wake, never a
 // caster-to-target span. Note the mesh width is not collision authority.
 function bladePoint(radius, u, width = 1) {
-  const r = Math.min(1.85, Math.max(.90, finite(radius, 1.5))) * width;
+  const r = Math.min(2.6, Math.max(1.1, finite(radius, 1.8))) * width;
   const bow = Math.max(0, 1 - u * u);
-  // Deep planar bow and asymmetric hooks survive almost head-on views.
-  const x = r * u;
-  const y = r * (.19 * u + .65 * bow + .07 * u * u * u);
-  return [x * .78 - y * .625, x * .625 + y * .78, .23 * bow];
+  // Long, razor-thin sweeping slash arc rather than a stubby crescent.
+  const x = r * u * 1.55;
+  const y = r * (.12 * u + .26 * bow + .04 * u * u * u);
+  return [x * .82 - y * .57, x * .57 + y * .82, .12 * bow];
 }
 
 export function dismantleShape(radius, width = 1, depth = 1) {
-  const vertices = [], indices = [];
-  for (let i = 0; i <= 18; i++) {
-    const u = i / 9 - 1;
+  const vertices = [], uvs = [], indices = [];
+  for (let i = 0; i <= 20; i++) {
+    const t = i / 20;
+    const u = i / 10 - 1;
     const [x, y, z] = bladePoint(radius, u, width);
-    const skin = Math.max(0, 1 - u * u) ** 1.3;
-    vertices.push(x, y, z, x + .19 * skin * depth, y - .27 * skin * depth, z - .17 * skin * depth);
+    const skin = Math.max(0, 1 - u * u) ** 1.6;
+    vertices.push(x, y, z, x + .12 * skin * depth, y - .18 * skin * depth, z - .14 * skin * depth);
+    uvs.push(t, 0, t, 1);
     if (i) {
       const k = i * 2;
       indices.push(k - 2, k, k - 1, k - 1, k, k + 1);
     }
   }
-  return { vertices, indices };
+  return { vertices, uvs, indices };
 }
 
-function surface({ vertices, indices }) {
+function surface({ vertices, uvs, indices }) {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
+  if (uvs) geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(indices);
   return geo;
 }
@@ -59,16 +62,76 @@ function ink(geometry, color, opacity, depthWrite = false) {
 export function makeDismantleBlade(radius, color) {
   const group = new THREE.Group();
   group.name = "dismantle-traveling-blade";
-  const edgeColor = new THREE.Color(color).lerp(new THREE.Color(0xfff4ef), .64);
-  const spine = ink(surface(dismantleShape(radius, 1, 1.15)), 0x381827, .96);
-  const edge = ink(surface(dismantleShape(radius, 1, .28)), edgeColor, 1, true);
-  const wake = ink(surface(dismantleShape(radius, .84, .84)), edgeColor, .27);
+  const auraColor = new THREE.Color(0x5a0614);
+  const edgeColor = new THREE.Color(color).lerp(new THREE.Color(0xff4262), 0.55);
+  const slashMat = new THREE.ShaderMaterial({
+    side: THREE.DoubleSide,
+    transparent: true,
+    depthWrite: false,
+    uniforms: { uEdge: { value: edgeColor }, uBody: { value: auraColor } },
+    vertexShader: `
+      varying vec2 vUv;
+      void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
+    fragmentShader: `
+      varying vec2 vUv;
+      uniform vec3 uEdge, uBody;
+      void main(){
+        float arcFade = smoothstep(0.0, 0.22, vUv.x) * (1.0 - smoothstep(0.78, 1.0, vUv.x));
+        float erosion = 0.72 + 0.28 * sin(vUv.x * 34.0 + vUv.y * 8.0);
+        float edgeMask = exp(-vUv.y * 6.5);
+        float trailFade = (1.0 - smoothstep(0.15, 1.0, vUv.y)) * erosion;
+        vec3 col = mix(uBody, uEdge, edgeMask);
+        float alpha = clamp(arcFade * (edgeMask * 0.92 + trailFade * 0.45), 0.0, 0.90);
+        gl_FragColor = vec4(col, alpha);
+      }`,
+  });
+  const spine = new THREE.Mesh(surface(dismantleShape(radius, 1.12, 1.25)), slashMat);
+  const edge = new THREE.Mesh(
+    surface(dismantleShape(radius, 1.02, 0.24)),
+    new THREE.ShaderMaterial({
+      side: THREE.DoubleSide, transparent: true, depthWrite: false,
+      blending: THREE.AdditiveBlending, toneMapped: false,
+      uniforms: { uEdge: { value: edgeColor } },
+      vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
+      fragmentShader: `varying vec2 vUv; uniform vec3 uEdge;
+        void main(){
+          float arc = smoothstep(0.0, 0.20, vUv.x) * (1.0 - smoothstep(0.80, 1.0, vUv.x));
+          float core = exp(-vUv.y * 8.0);
+          gl_FragColor = vec4(uEdge * 1.65 * core, arc * core * 0.92);
+        }`,
+    }),
+  );
+  const wakeShape = dismantleShape(radius, .84, .84);
+  for (const [index, u] of [-.69,-.40,-.22,.25,.54,.69].entries()) {
+    const [x,y,z] = bladePoint(radius,u,.84);
+    const drift = (index % 3 - 1) * .18;
+    const start = wakeShape.vertices.length / 3;
+    wakeShape.vertices.push(x,y,z, x+drift,y-.20,z-.12, x+drift*.32,y-.055,z-.10);
+    wakeShape.indices.push(start,start+1,start+2);
+  }
+  const wake = ink(surface(wakeShape), edgeColor, .32);
   wake.name = "dismantle-aftercut";
   wake.position.set(.19, -.24, -.72);
   wake.rotation.z = -.13;
+  wake.material.forceSinglePass = true;
   spine.position.z -= .03;
   edge.position.z += .015;
-  group.add(wake, spine, edge);
+  const tCount = 36;
+  const tPos = new Float32Array(tCount * 3);
+  for (let i = 0; i < tCount; i++) {
+    const u = (i / (tCount - 1)) * 2 - 1;
+    const [bx, by, bz] = bladePoint(radius, u, 1.0);
+    tPos[i * 3] = bx + 0.18 + (i % 5) * 0.08;
+    tPos[i * 3 + 1] = by - 0.15 - (i % 3) * 0.07;
+    tPos[i * 3 + 2] = bz - 0.25 - (i % 4) * 0.12;
+  }
+  const tGeo = new THREE.BufferGeometry();
+  tGeo.setAttribute("position", new THREE.BufferAttribute(tPos, 3));
+  const tailPts = new THREE.Points(tGeo, new THREE.PointsMaterial({
+    color: 0xff3333, size: 0.07, transparent: true, opacity: 0.72,
+    blending: THREE.AdditiveBlending, depthWrite: false,
+  }));
+  group.add(wake, spine, edge, tailPts);
   return group;
 }
 

@@ -76,6 +76,26 @@ export function makeFurnacePlume(radius=1) {
     group.add(ribbon(i*Math.PI/3,i*1.9,0));
     group.add(ribbon(i*Math.PI/3+.5,i*1.9+.5,1));
   }
+  const PCOUNT = 64;
+  const pPos = new Float32Array(PCOUNT * 3);
+  const pCol = new Float32Array(PCOUNT * 3);
+  const seeds = [];
+  const cHot = new THREE.Color(0xff7722), cDark = new THREE.Color(0xb81a08);
+  for (let i = 0; i < PCOUNT; i++) {
+    seeds.push({ phase: (i * 0.173) % 1, z: -3.2 + (i / PCOUNT) * 3.8, xOff: Math.sin(i * 2.4) * 0.45, swirl: i * 1.9 });
+    const c = i % 3 === 0 ? cDark : cHot;
+    pCol[i * 3] = c.r; pCol[i * 3 + 1] = c.g; pCol[i * 3 + 2] = c.b;
+  }
+  const pGeo = new THREE.BufferGeometry();
+  pGeo.setAttribute("position", new THREE.BufferAttribute(pPos, 3));
+  pGeo.setAttribute("color", new THREE.BufferAttribute(pCol, 3));
+  const flamePts = new THREE.Points(pGeo, new THREE.PointsMaterial({
+    size: 0.14, vertexColors: true, transparent: true, opacity: 0.85,
+    blending: THREE.AdditiveBlending, depthWrite: false,
+  }));
+  flamePts.userData.seeds = seeds;
+  group.add(flamePts);
+  group.userData.flamePts = flamePts;
   updateFurnacePlume(group,0);
   return group;
 }
@@ -89,6 +109,20 @@ export function updateFurnacePlume(group,timeS,{opacity=1,charge=1}={}) {
     const u=mesh.material.uniforms;
     u.t.value=timeS;
     u.opacity.value=THREE.MathUtils.clamp(opacity,0,1)*(u.core.value ? 1 : .77);
+  }
+  const fPts = group.userData.flamePts;
+  if (fPts && fPts.userData.seeds) {
+    const arr = fPts.geometry.attributes.position.array;
+    const seeds = fPts.userData.seeds;
+    for (let i = 0; i < seeds.length; i++) {
+      const s = seeds[i];
+      const prog = (s.phase + timeS * 1.8) % 1;
+      arr[i * 3] = s.xOff + Math.sin(timeS * 8.0 + s.swirl + prog * 5.0) * 0.28 * (0.4 + prog);
+      arr[i * 3 + 1] = prog * 1.65 - 0.15;
+      arr[i * 3 + 2] = s.z - prog * 0.45;
+    }
+    fPts.geometry.attributes.position.needsUpdate = true;
+    fPts.material.opacity = THREE.MathUtils.clamp(opacity, 0, 1) * 0.88;
   }
 }
 

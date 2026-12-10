@@ -24,6 +24,11 @@ import shinjuku_duel
 FUSION_DAMAGE = 320.0
 FUSION_START_RADIUS = 5.5
 FUSION_END_RADIUS = 20.0
+UNLIMITED_PURPLE_IMPLODE_RATIO = 0.35
+UNLIMITED_PURPLE_UPROOT_RADIUS = 11.5
+UNLIMITED_PURPLE_UPROOT_STRENGTH = 1.75
+UNLIMITED_PURPLE_PULL_RADIUS = 22.0
+UNLIMITED_PURPLE_PULL_SPEED = 16.0
 
 
 @dataclass(frozen=True)
@@ -1077,10 +1082,22 @@ class AnimeBattleDirector:
                     survivors.append(orb)
 
             elif kind == "unlimited_purple":
-                # Expanding omnidirectional Imaginary Mass annihilation sphere!
                 prog = 1.0 - (max(0.0, orb["remaining"]) / max(0.01, orb["duration"]))
-                orb["radius"] = FUSION_START_RADIUS + prog * (FUSION_END_RADIUS - FUSION_START_RADIUS)
-                self._apply_limitless_fusion_hits(bridge, orb, gojo)
+                if prog < UNLIMITED_PURPLE_IMPLODE_RATIO:
+                    implode_t = prog / UNLIMITED_PURPLE_IMPLODE_RATIO
+                    orb["radius"] = max(2.2, FUSION_START_RADIUS * (1.0 - UNLIMITED_PURPLE_IMPLODE_RATIO * implode_t))
+                    orb["stage"] = "implode"
+                    self._pull_into_singularity(bridge, orb, gojo, dt)
+                else:
+                    exp_t = (prog - UNLIMITED_PURPLE_IMPLODE_RATIO) / (1.0 - UNLIMITED_PURPLE_IMPLODE_RATIO)
+                    orb["radius"] = FUSION_START_RADIUS + exp_t * (FUSION_END_RADIUS - FUSION_START_RADIUS)
+                    orb["stage"] = "detonate"
+                    if not orb.get("_detonated"):
+                        orb["_detonated"] = True
+                        bridge.game.combat_feel.spawn_shock_ring(
+                            (pos[0], pos[1], pos[2]), max_radius=FUSION_END_RADIUS * 1.25, color="#d56bff", duration=0.65
+                        )
+                    self._apply_limitless_fusion_hits(bridge, orb, gojo)
                 if orb["remaining"] > 0.0:
                     survivors.append(orb)
 
@@ -1090,6 +1107,33 @@ class AnimeBattleDirector:
                 survivors.append(orb)
 
         self.limitless_orbs = [o for o in survivors if o["remaining"] > 0.0] + spawned_fusion
+
+    def _pull_into_singularity(self, bridge, orb: dict, caster, dt: float) -> None:
+        pos = orb["pos"]
+        if hasattr(bridge.game, "destruct_environment") and not orb.get("_uprooted"):
+            orb["_uprooted"] = True
+            try:
+                bridge.game.destruct_environment(
+                    "uproot", (pos[0], pos[1], pos[2]),
+                    UNLIMITED_PURPLE_UPROOT_RADIUS, strength=UNLIMITED_PURPLE_UPROOT_STRENGTH,
+                )
+            except Exception:
+                pass
+        if caster is None:
+            return
+        for actor in bridge.game.roster.actors.values():
+            if not actor.alive or actor.identifier == caster.identifier:
+                continue
+            if not boss_ai.are_factions_hostile(caster.faction, actor.faction):
+                continue
+            dx, dz = pos[0] - float(actor.anchor[0]), pos[2] - float(actor.anchor[1])
+            dist = math.hypot(dx, dz)
+            if 0.5 < dist <= UNLIMITED_PURPLE_PULL_RADIUS:
+                pull = min(dist - 0.5, UNLIMITED_PURPLE_PULL_SPEED * dt)
+                actor.anchor = (
+                    float(actor.anchor[0]) + (dx / dist) * pull,
+                    float(actor.anchor[1]) + (dz / dist) * pull,
+                )
 
     def _observe_engine_windup(self, bridge):
         """Mirror an announced AI action; do not cast, move, or award a hit."""

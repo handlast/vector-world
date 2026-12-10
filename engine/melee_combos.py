@@ -127,6 +127,39 @@ BLACK_FLASH_BASE_CHANCE = 0.16
 BLACK_FLASH_ZONE_BONUS = 0.18
 BLACK_FLASH_DAMAGE_MULT = 2.5
 BLACK_FLASH_ZONE_DURATION = 12.0
+DOMAIN_AMP_DURATION = 6.0
+
+
+def has_domain_amplification(actor, now: float) -> bool:
+    return float(getattr(actor, "_domain_amp_until", 0.0)) > float(now)
+
+
+def activate_domain_amplification(bridge, actor) -> dict:
+    """Activate Domain Amplification (领域展延). Explicitly allowed even while
+    Malevolent Shrine is active or during CT burnout, letting Sukuna neutralize
+    Gojo's Infinity on melee contact."""
+    now = float(getattr(bridge.game, "elapsed", 0.0))
+    if getattr(actor, "preset", "") != "ryomen_sukuna":
+        return {"ok": False, "reason": "unsupported_actor", "skill": "domain_amplification"}
+    actor._domain_amp_until = now + DOMAIN_AMP_DURATION
+    feel = bridge.game.combat_feel
+    pos = (float(actor.anchor[0]), float(getattr(actor, "base_y", 0.0)) + 1.8, float(actor.anchor[1]))
+    feel.spawn_shock_ring(pos, max_radius=6.8, color="#ff2a4d", duration=0.40)
+    feel.spawn_text((pos[0], pos[1] + 1.9, pos[2]), "领域展延 · 展开!", "#ff4066", duration=1.05)
+    if hasattr(bridge.game, "_set_message"):
+        bridge.game._set_message(f"{actor.identifier.upper()} [领域展延 · 破限]")
+    if hasattr(bridge, "event_feed"):
+        bridge.event_feed.append({
+            "t": round(now, 2),
+            "text": f"宿傩展开【领域展延】（持续 {DOMAIN_AMP_DURATION:.0f}s，领域开启期间亦可施展，体术可贯通无下限）",
+        })
+    return {
+        "ok": True,
+        "actor": actor.identifier,
+        "skill": "domain_amplification",
+        "domain_amplification": round(DOMAIN_AMP_DURATION, 2),
+        "pos": list(actor.anchor),
+    }
 
 
 def get_melee_kit(preset: str) -> tuple[MeleeMove, ...]:
@@ -168,7 +201,13 @@ def execute_melee_attack(bridge, actor, opponent, hit_pos, *, origin=None) -> di
 
     bf_proc = _roll_passive_black_flash(actor, move, now)
     zone_mult = 1.20 if in_black_flash_zone(actor, now) else 1.0
-    damage = round(move.damage * zone_mult * (BLACK_FLASH_DAMAGE_MULT if bf_proc else 1.0), 1)
+    amp_active = has_domain_amplification(actor, now)
+    infinity_target = (
+        getattr(opponent, "preset", "") == "gojo_satoru"
+        and float(getattr(opponent, "domain_burnout", 0.0)) <= 0.0
+    )
+    amp_mult = 1.15 if (amp_active and infinity_target) else 1.0
+    damage = round(move.damage * zone_mult * amp_mult * (BLACK_FLASH_DAMAGE_MULT if bf_proc else 1.0), 1)
 
     if bf_proc:
         actor._black_flash_zone_until = now + BLACK_FLASH_ZONE_DURATION
@@ -228,7 +267,12 @@ def execute_melee_attack(bridge, actor, opponent, hit_pos, *, origin=None) -> di
         kind="black_flash" if bf_proc else "impact",
     )
     feel.trigger_shake(0.88 if bf_proc else (0.55 if move.launch else 0.28), 0.30 if bf_proc else 0.16)
-    callout = f"黑闪 · 被动触发!! -{damage:.0f}" if bf_proc else f"{move.label} -{damage:.0f}"
+    if bf_proc:
+        callout = f"黑闪 · 被动触发!! -{damage:.0f}"
+    elif amp_active and infinity_target:
+        callout = f"展延破限 · {move.label} -{damage:.0f}"
+    else:
+        callout = f"{move.label} -{damage:.0f}"
     feel.spawn_text(
         (float(hit_pos[0]), float(hit_pos[1]) + (1.6 if bf_proc else 1.0), float(hit_pos[2])),
         callout,
@@ -284,6 +328,7 @@ def execute_melee_attack(bridge, actor, opponent, hit_pos, *, origin=None) -> di
         "combo_step": step + 1,
         "damage": damage,
         "black_flash": bf_proc,
+        "domain_amplification_pierce": bool(amp_active and infinity_target),
         "in_zone": in_black_flash_zone(actor, now),
     }
 
@@ -404,14 +449,16 @@ def execute_terrain_vault(bridge, actor, opponent=None) -> dict:
             boss_ai._move_actor(bridge.game, actor, tx - ax, tz - az, allow_wall_pass=True)
             actor.base_y = float(near_bldg.height)
             actor._jump_vy = 3.5
-            label = "苍 · 借楼拉扯!" if is_gojo else "借楼拉扯 · 制高点!"
+            actor._rooftop_run_timer = 0.65
+            label = "苍 · 借楼奔袭!" if is_gojo else "借楼奔袭 · 制高点!"
         else:
             boss_ai._move_actor(bridge.game, actor, -ux * 11.5, -uz * 11.5, allow_wall_pass=False)
             actor._jump_vy = max(float(getattr(actor, "_jump_vy", 0.0)), 7.6)
             label = "苍 · 压缩拉扯!" if is_gojo else "地形拉扯 · 脱战!"
 
     new_pos = (float(actor.anchor[0]), float(actor.base_y) + 1.8, float(actor.anchor[1]))
-    bridge.director._set_action(actor.identifier, "dash_in", 0.32, dashing=True)
+    vault_action = "rooftop_run" if float(getattr(actor, "base_y", 0.0)) > 0.8 else "dash_in"
+    bridge.director._set_action(actor.identifier, vault_action, 0.45 if vault_action == "rooftop_run" else 0.32, dashing=True)
     bridge.director._spawn_dash_trail(actor, old_pos, new_pos)
     feel.spawn_text((new_pos[0], new_pos[1] + 1.8, new_pos[2]), label, color, duration=0.95)
     if hasattr(bridge.game, "_set_message"):

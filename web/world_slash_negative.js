@@ -68,7 +68,7 @@ function seamGeometry() {
   for (let i=0;i<=X_SECTIONS;i++) {
     const t=i/X_SECTIONS, x=t*2-1;
     const aperture=Math.pow(Math.max(0,1-Math.abs(x)),.75)*(1.0+.24*x);
-    const notch=(Math.sin(t*17.+.4)*.028+Math.sin(t*32.+1.5)*.012)*aperture;
+    const notch=0.0;
     // A planar fracture in the blade plane, not a pipe pointing out of the palm.
     // Rear lip pulls away in depth so the silhouette also reads from the side.
     vertices.push(x, x*.40+notch-aperture*.13, -aperture*.16,

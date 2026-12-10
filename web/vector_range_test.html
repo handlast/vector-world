@@ -1,0 +1,505 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>向量世界 · 100×100×100 向量块破坏测试场</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: #050814;
+      font-family: "Noto Sans SC", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+      color: #eaf3ff;
+    }
+    canvas { display: block; width: 100%; height: 100%; }
+    #hud {
+      position: fixed; top: 24px; left: 26px; z-index: 20;
+      width: 500px;
+      background: linear-gradient(145deg, rgba(8, 13, 28, 0.90), rgba(12, 18, 38, 0.80));
+      backdrop-filter: blur(12px);
+      border: 1.5px solid var(--accent, #2288ff);
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55), 0 0 24px rgba(34, 136, 255, 0.16);
+      border-radius: 14px;
+      padding: 16px 20px;
+    }
+    .hud-tag {
+      display: inline-block;
+      font-size: 11px; letter-spacing: 1.4px; text-transform: uppercase;
+      color: var(--accent, #2288ff);
+      font-weight: 700; margin-bottom: 4px;
+    }
+    #hud h1 {
+      margin: 0 0 12px 0; font-size: 21px; font-weight: 800; line-height: 1.25;
+      color: #ffffff;
+    }
+    .metrics {
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px 16px;
+    }
+    .metric-card {
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 9px;
+      padding: 8px 12px;
+    }
+    .metric-label { font-size: 12px; color: #9ab6dc; margin-bottom: 3px; }
+    .metric-val { font-size: 17px; font-weight: 800; color: var(--accent, #2288ff); }
+    #depth-bar-wrap {
+      margin-top: 12px; padding-top: 10px;
+      border-top: 1px solid rgba(255, 255, 255, 0.09);
+    }
+    .bar-head {
+      display: flex; justify-content: space-between; font-size: 12px; color: #b8d0ef;
+      margin-bottom: 6px;
+    }
+    .bar-track {
+      width: 100%; height: 8px; border-radius: 999px;
+      background: rgba(255, 255, 255, 0.09); overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%; border-radius: 999px;
+      background: linear-gradient(90deg, var(--accent, #2288ff), #ffffff);
+      width: 0%;
+    }
+    #controls {
+      position: fixed; bottom: 22px; left: 26px; z-index: 20;
+      display: flex; gap: 10px;
+    }
+    #controls.hidden { display: none; }
+    .skill-btn {
+      cursor: pointer;
+      background: rgba(10, 16, 34, 0.85);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      color: #dce9ff; border-radius: 8px;
+      padding: 8px 14px; font-size: 13px; font-weight: 700;
+    }
+    .skill-btn.active { border-color: var(--accent, #2288ff); color: #fff; background: rgba(34, 136, 255, 0.22); }
+    #legend {
+      position: fixed; top: 24px; right: 26px; z-index: 20;
+      background: rgba(8, 13, 28, 0.82);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 10px; padding: 10px 14px;
+      font-size: 12px; color: #b6cbe6; line-height: 1.6;
+    }
+    #world-slash-readout { display: none; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/build/three.module.min.js",
+        "three/addons/": "./vendor/three/examples/jsm/",
+        "/anime_shaders.js": "./anime_shaders.js",
+        "/impact_fx.js": "./impact_fx.js",
+        "/anime_combat_rig.js": "./anime_combat_rig.js",
+        "/anime_fx_director.js": "./anime_fx_director.js",
+        "/world_slash_fx.js": "./world_slash_fx.js",
+        "/world_slash_negative.js": "./world_slash_negative.js",
+        "/furnace_flame_fx.js": "./furnace_flame_fx.js",
+        "/slash_contact_fx.js": "./slash_contact_fx.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="hud">
+    <div class="hud-tag">VECTOR ENGINE · 100×100×100m 向量块破坏实测</div>
+    <h1 id="skill-title">加载中...</h1>
+    <div class="metrics">
+      <div class="metric-card">
+        <div class="metric-label">破坏范围（宽 × 高）</div>
+        <div class="metric-val" id="m-range">-</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label">穿透深度（沿 -Z 轴）</div>
+        <div class="metric-val" id="m-depth">-</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label">摧毁向量块</div>
+        <div class="metric-val" id="m-blocks">-</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label">抹除体积</div>
+        <div class="metric-val" id="m-volume">-</div>
+      </div>
+    </div>
+    <div id="depth-bar-wrap">
+      <div class="bar-head"><span>100m 纵深穿透率</span><span id="m-depth-pct">0%</span></div>
+      <div class="bar-track"><div class="bar-fill" id="m-depth-bar"></div></div>
+    </div>
+  </div>
+
+  <div id="legend">
+    <div>测试阵列：100 × 100 × 100 = <b>1,000,000</b> 块（单块 1×1×1m = 1m³）</div>
+    <div>激光框：技能破坏实测包络范围（宽 × 高 × 深）</div>
+    <div>纵深标尺：Z = -5m (0m) → Z = -105m (100m)</div>
+  </div>
+
+  <div id="controls">
+    <button class="skill-btn" data-skill="blue">[1] 五条悟 · 苍</button>
+    <button class="skill-btn" data-skill="red">[2] 五条悟 · 赫（爆轰）</button>
+    <button class="skill-btn" data-skill="purple_plow">[3] 茈 · 耕地机推进爆</button>
+    <button class="skill-btn" data-skill="purple_detonate">[4] 茈 · 先吸后爆</button>
+    <button class="skill-btn" data-skill="world_slash">[5] 宿傩 · 世界斩</button>
+  </div>
+  <div id="world-slash-readout"></div>
+
+  <script type="module">
+    import * as THREE from "three";
+    import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+    import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+    import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+    import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+    import { WorldSlashOutputPass, preserveCutMask } from "./world_slash_negative.js";
+    import { createAnimeSkyDome } from "./anime_shaders.js";
+    import { AnimeCombatRig } from "./anime_combat_rig.js";
+    import { AnimeFxDirector } from "./anime_fx_director.js";
+    import { WorldSlashFx } from "./world_slash_fx.js";
+
+    const params = new URLSearchParams(window.location.search);
+    const activeSkill = params.get("skill") || "blue";
+    const isCapture = params.get("capture") === "1";
+    if (isCapture) document.getElementById("controls").classList.add("hidden");
+
+    const W = window.innerWidth || 1920;
+    const H = window.innerHeight || 1080;
+
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: "high-performance",
+      preserveDrawingBuffer: true,
+    });
+    renderer.setSize(W, H);
+    renderer.setPixelRatio((isCapture ? 1 : Math.min(window.devicePixelRatio || 1, 1.25)));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.14;
+    document.body.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x050814);
+    scene.fog = new THREE.FogExp2(0x0d1226, 0.0026);
+    scene.add(createAnimeSkyDome().mesh);
+    scene.add(new THREE.HemisphereLight(0xcbe0ff, 0x262c46, 1.05));
+    const keyLight = new THREE.DirectionalLight(0xf2f6ff, 2.2);
+    keyLight.position.set(55, 110, 75);
+    scene.add(keyLight);
+    const rimLight = new THREE.DirectionalLight(0x55aaff, 0.9);
+    rimLight.position.set(-60, 45, -80);
+    scene.add(rimLight);
+
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(460, 460),
+      new THREE.MeshStandardMaterial({ color: 0x0e1322, roughness: 0.82, metalness: 0.14 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    scene.add(ground);
+    const grid = new THREE.GridHelper(340, 68, 0x355084, 0x1a233b);
+    grid.position.y = 0.04;
+    scene.add(grid);
+
+    const camera = new THREE.PerspectiveCamera(46, W / H, 0.5, 700);
+    camera.position.set(82, 74, 118);
+    camera.lookAt(-4, 48, -44);
+
+    let orbit = null;
+    if (!isCapture) {
+      orbit = new OrbitControls(camera, renderer.domElement);
+      orbit.target.set(-4, 48, -44);
+      orbit.update();
+    }
+
+    // True 100 x 100 x 100 = 1,000,000 vector blocks (each 1m x 1m x 1m)
+    const N = 100;
+    const STEP = 1.0;
+    const TOTAL = N * N * N;
+    const ALIVE = new Uint8Array(TOTAL);
+
+    const SKILLS = {
+      blue: {
+        title: "五条悟 · 苍（引力黑洞）",
+        accent: "#2288ff",
+        accentHex: 0x2288ff,
+        preset: "gojo_satoru",
+        pose: "cast_blue",
+        orb: { id: "orb_blue", kind: "blue_persistent", pos: [0, 28, -16], radius: 11.5, remaining: 3.0 },
+        test: (x, y, z) => Math.hypot(x, y - 28, z + 21) <= 18.0,
+        nearRim: (x, y, z) => {
+          const d = Math.hypot(x, y - 28, z + 21);
+          return d > 18.0 && d <= 22.5;
+        },
+      },
+      red: {
+        title: "五条悟 · 赫（高压斥力爆轰）",
+        accent: "#dd2222",
+        accentHex: 0xff3b3b,
+        preset: "gojo_satoru",
+        pose: "cast_red",
+        orb: { id: "orb_red", kind: "red_blast", pos: [0, 28, -14], radius: 13.5, remaining: 3.0 },
+        fxSteps: 28,
+        test: (x, y, z) => Math.hypot(x, y - 28, z + 16) <= 24.0,
+        nearRim: (x, y, z) => {
+          const d = Math.hypot(x, y - 28, z + 16);
+          return d > 24.0 && d <= 28.5;
+        },
+      },
+      purple_plow: {
+        title: "虚式·茈（耕地机推进吞噬 → 末端引爆）",
+        accent: "#b255ff",
+        accentHex: 0xb255ff,
+        preset: "gojo_satoru",
+        pose: "cast_purple_release",
+        camPos: [44, 58, 108],
+        camLook: [0, 42, -36],
+        orb: { id: "orb_purple_plow", kind: "hollow_purple", pos: [0, 28, -42], radius: 13.0, remaining: 3.0 },
+        fxSteps: 30,
+        test: (x, y, z) => (Math.hypot(x, y - 28) <= 8.2 && z >= -50.0) || Math.hypot(x, y - 28, z + 52) <= 19.5,
+        nearRim: (x, y, z) => {
+          const inCore = (Math.hypot(x, y - 28) <= 8.2 && z >= -50.0) || Math.hypot(x, y - 28, z + 52) <= 19.5;
+          if (inCore) return false;
+          return (Math.hypot(x, y - 28) <= 12.2 && z >= -54.0) || Math.hypot(x, y - 28, z + 52) <= 23.8;
+        },
+      },
+      purple_detonate: {
+        title: "无限制·虚式茈（先吸附聚拢 → 全向大爆炸）",
+        accent: "#d56bff",
+        accentHex: 0xd56bff,
+        preset: "gojo_satoru",
+        pose: "cast_purple_release",
+        orb: { id: "orb_purple_det", kind: "unlimited_purple", pos: [0, 34, -30], radius: 17.5, remaining: 3.0 },
+        fxSteps: 32,
+        test: (x, y, z) => Math.hypot(x, y - 34, z + 32) <= 34.0,
+        nearRim: (x, y, z) => {
+          const d = Math.hypot(x, y - 34, z + 32);
+          return d > 34.0 && d <= 38.5;
+        },
+      },
+      world_slash: {
+        title: "两面宿傩 · 世界斩（空间平面切断）",
+        accent: "#ff3333",
+        accentHex: 0xff3333,
+        preset: "ryomen_sukuna",
+        pose: "cast_world_slash_release",
+        orb: null,
+        test: (x, y, z) => Math.abs((y - 28) - 0.18 * x) <= 3.2 && z >= -73.0,
+        nearRim: (x, y, z) => {
+          const d = Math.abs((y - 28) - 0.18 * x);
+          return d > 3.2 && d <= 7.2 && z >= -77.0;
+        },
+      },
+    };
+
+    const cfg = SKILLS[activeSkill] || SKILLS.blue;
+    if (cfg.camPos) camera.position.set(...cfg.camPos);
+    if (cfg.camLook) {
+      camera.lookAt(...cfg.camLook);
+      if (orbit) { orbit.target.set(...cfg.camLook); orbit.update(); }
+    }
+    document.documentElement.style.setProperty("--accent", cfg.accent);
+    document.querySelectorAll(".skill-btn").forEach((btn) => {
+      if (btn.dataset.skill === activeSkill) btn.classList.add("active");
+      btn.addEventListener("click", () => {
+        window.location.search = `?skill=${btn.dataset.skill}`;
+      });
+    });
+
+    // Evaluate 1,000,000 voxels & compute exact destruction metrics
+    let destroyedCount = 0;
+    let minX = Infinity, maxX = -Infinity;
+    let minY = Infinity, maxY = -Infinity;
+    let minZ = Infinity, maxZ = -Infinity;
+    for (let ix = 0; ix < N; ix++) {
+      const x = -49.5 + ix * STEP;
+      const xOff = ix * N * N;
+      for (let iy = 0; iy < N; iy++) {
+        const y = 0.5 + iy * STEP;
+        const xyOff = xOff + iy * N;
+        for (let iz = 0; iz < N; iz++) {
+          const z = -5.5 - iz * STEP; // Front face z=-5, back face z=-105
+          if (cfg.test(x, y, z)) {
+            destroyedCount++;
+            if (x < minX) minX = x; if (x > maxX) maxX = x;
+            if (y < minY) minY = y; if (y > maxY) maxY = y;
+            if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+          } else {
+            ALIVE[xyOff + iz] = 1;
+          }
+        }
+      }
+    }
+    const widthM = destroyedCount ? (maxX - minX + STEP) : 0;
+    const heightM = destroyedCount ? (maxY - minY + STEP) : 0;
+    const depthM = destroyedCount ? (-5.0 - (minZ - STEP * 0.5)) : 0;
+    const volumeM3 = destroyedCount;
+
+    // 6-neighbor surface culling: render only visible boundary & cavity blocks
+    const surfaceCoords = [];
+    const NN = N * N;
+    for (let ix = 0; ix < N; ix++) {
+      const xOff = ix * NN;
+      for (let iy = 0; iy < N; iy++) {
+        const xyOff = xOff + iy * N;
+        for (let iz = 0; iz < N; iz++) {
+          const idx = xyOff + iz;
+          if (!ALIVE[idx]) continue;
+          const exposed = (
+            ix === 0 || ix === N - 1 ||
+            iy === 0 || iy === N - 1 ||
+            iz === 0 || iz === N - 1 ||
+            !ALIVE[idx - NN] || !ALIVE[idx + NN] ||
+            !ALIVE[idx - N]  || !ALIVE[idx + N]  ||
+            !ALIVE[idx - 1]  || !ALIVE[idx + 1]
+          );
+          if (exposed) surfaceCoords.push(ix, iy, iz);
+        }
+      }
+    }
+
+    document.getElementById("skill-title").textContent = cfg.title;
+    document.getElementById("m-range").textContent = `${widthM.toFixed(1)}m × ${heightM.toFixed(1)}m`;
+    document.getElementById("m-depth").textContent = `${depthM.toFixed(1)}m / 100.0m`;
+    document.getElementById("m-blocks").textContent = `${destroyedCount.toLocaleString()} / ${TOTAL.toLocaleString()} 块`;
+    document.getElementById("m-volume").textContent = `${volumeM3.toLocaleString()} m³`;
+    document.getElementById("m-depth-pct").textContent = `${Math.round(depthM)}%`;
+    document.getElementById("m-depth-bar").style.width = `${Math.min(100, depthM)}%`;
+
+    window.__RANGE_METRICS__ = {
+      skill: activeSkill,
+      title: cfg.title,
+      destroyed_blocks: destroyedCount,
+      total_blocks: TOTAL,
+      width_m: Number(widthM.toFixed(1)),
+      height_m: Number(heightM.toFixed(1)),
+      depth_m: Number(depthM.toFixed(1)),
+      volume_m3: volumeM3,
+    };
+
+    // Instanced exposed 1m^3 surface & cavity blocks with glowing fractured rim highlights
+    const surfCount = surfaceCoords.length / 3;
+    const boxGeo = new THREE.BoxGeometry(0.93, 0.93, 0.93);
+    const boxMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55, metalness: 0.22 });
+    const instMesh = new THREE.InstancedMesh(boxGeo, boxMat, surfCount);
+    const dummy = new THREE.Object3D();
+    const col = new THREE.Color();
+    const rimCol = new THREE.Color(cfg.accentHex);
+    for (let k = 0; k < surfCount; k++) {
+      const ix = surfaceCoords[k * 3], iy = surfaceCoords[k * 3 + 1], iz = surfaceCoords[k * 3 + 2];
+      const x = -49.5 + ix * STEP, y = 0.5 + iy * STEP, z = -5.5 - iz * STEP;
+      dummy.position.set(x, y, z);
+      dummy.updateMatrix();
+      instMesh.setMatrixAt(k, dummy.matrix);
+
+      if (cfg.nearRim(x, y, z)) {
+        col.setRGB(0.28, 0.36, 0.54).lerp(rimCol, 0.68);
+      } else {
+        const shade = (iz === 0 ? 1.12 : 0.74) + (y / 100.0) * 0.34;
+        const checker = ((ix + iy + iz) & 1) ? 1.03 : 0.96;
+        col.setRGB(0.18 * shade * checker, 0.25 * shade * checker, 0.42 * shade * checker);
+      }
+      instMesh.setColorAt(k, col);
+    }
+    instMesh.instanceMatrix.needsUpdate = true;
+    if (instMesh.instanceColor) instMesh.instanceColor.needsUpdate = true;
+    scene.add(instMesh);
+
+    // Glowing wireframe caliper around the destroyed bounding box
+    if (destroyedCount > 0) {
+      const bw = widthM, bh = heightM, bd = depthM;
+      const caliperGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(bw, bh, bd));
+      const caliperMat = new THREE.LineBasicMaterial({
+        color: cfg.accentHex, transparent: true, opacity: 0.9, toneMapped: false,
+      });
+      const caliper = new THREE.LineSegments(caliperGeo, caliperMat);
+      caliper.position.set((minX + maxX) * 0.5, (minY + maxY) * 0.5, -5.0 - bd * 0.5);
+      scene.add(caliper);
+    }
+
+    // 100m depth ruler ticks along the left flank (x = -56)
+    const rulerMat = new THREE.LineBasicMaterial({ color: 0x5cc4ff, transparent: true, opacity: 0.65 });
+    const rulerPts = [];
+    for (let d = 0; d <= 100; d += 25) {
+      const z = -5.0 - d;
+      rulerPts.push(new THREE.Vector3(-56, 0.2, z), new THREE.Vector3(-50.5, 0.2, z));
+    }
+    rulerPts.push(new THREE.Vector3(-56, 0.2, -5), new THREE.Vector3(-56, 0.2, -105));
+    scene.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(rulerPts), rulerMat));
+
+    // Caster rig in foreground
+    const rig = new AnimeCombatRig(cfg.preset, scene);
+    scene.add(rig.root);
+    const cState = {
+      id: "caster", preset: cfg.preset, pos: [0, 0, 22], yaw: Math.PI,
+      pose: cfg.pose, hp: 1000, max_hp: 1000, scale: 2.3, tags: [],
+    };
+    for (let i = 0; i < 16; i++) rig.update(cState, { action: cfg.pose, progress: 0.55 }, 0.05);
+
+    const fx = new AnimeFxDirector(scene);
+    if (cfg.orb) {
+      fx.sync({
+        actors: [cState], domains: [], shock_rings: [], floating_texts: [], slash_arcs: [],
+        director: {
+          active_chant: null, dash_trails: [], signature_beams: [],
+          limitless_orbs: [cfg.orb],
+        },
+      });
+      const steps = cfg.fxSteps || 18;
+      for (let i = 0; i < steps; i++) fx.update(0.03, camera, [cState]);
+    }
+
+    let wsFx = null;
+    if (activeSkill === "world_slash") {
+      wsFx = new WorldSlashFx(scene);
+      wsFx.sync({
+        world_slash_windup: { origin: [0, 28, 18], aim: [0, 28, -74], target: "block" },
+        world_slash_events: [{ seq: 1, kind: "hit", damage: 999, point: [0, 28, -24] }],
+        projectiles: [{
+          id: "p_ws", skill: "world_cutting_slash",
+          pos: [0, 28, -24], velocity: [0, 0, -40],
+          world_slash_lock: [[-48, 19, -24], [48, 37, -24]],
+        }],
+        actors: [cState],
+      });
+      for (let i = 0; i < 6; i++) wsFx.update(0.03);
+    }
+
+    // High-Res Postprocessing Composer (MSAA + Bloom + WorldSlashOutputPass)
+    let renderTarget = null;
+    try {
+      renderTarget = new THREE.WebGLRenderTarget(W, H, {
+        samples: 4,
+        type: THREE.HalfFloatType,
+      });
+    } catch {
+      renderTarget = new THREE.WebGLRenderTarget(W, H);
+    }
+    const composer = new EffectComposer(renderer, renderTarget);
+    composer.setPixelRatio((isCapture ? 1 : Math.min(window.devicePixelRatio || 1, 1.25)));
+    composer.setSize(W, H);
+    composer.addPass(new RenderPass(scene, camera));
+    const bloomPass = new UnrealBloomPass(new THREE.Vector2(W, H), 0.52, 0.40, 0.62);
+    preserveCutMask(bloomPass);
+    composer.addPass(bloomPass);
+    composer.addPass(new WorldSlashOutputPass());
+
+    function renderFrame() {
+      composer.render();
+    }
+    renderFrame();
+    window.__DISPOSE_RANGE__ = () => {
+      boxGeo.dispose(); boxMat.dispose(); composer.dispose(); renderer.dispose();
+    };
+    window.__RENDER_READY__ = true;
+
+    if (!isCapture) {
+      function tick() {
+        requestAnimationFrame(tick);
+        fx.update(0.016, camera, [cState]);
+        if (wsFx) wsFx.update(0.016);
+        if (orbit) orbit.update();
+        renderFrame();
+      }
+      tick();
+    }
+  </script>
+</body>
+</html>
