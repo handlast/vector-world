@@ -15,16 +15,22 @@ export const isTravelingSlash = (item) => item?.skill === "dismantle" && !item.w
 
 // A bright, short transverse front with an uncertain dark wake, never a
 // caster-to-target span. Note the mesh width is not collision authority.
+function bladePoint(radius, u, width = 1) {
+  const r = Math.min(1.85, Math.max(.90, finite(radius, 1.5))) * width;
+  const bow = Math.max(0, 1 - u * u);
+  // Deep planar bow and asymmetric hooks survive almost head-on views.
+  const x = r * u;
+  const y = r * (.19 * u + .65 * bow + .07 * u * u * u);
+  return [x * .78 - y * .625, x * .625 + y * .78, .23 * bow];
+}
+
 export function dismantleShape(radius, width = 1, depth = 1) {
-  const halfWidth = Math.min(1.85, Math.max(.90, finite(radius, 1.5))) * width;
   const vertices = [], indices = [];
-  for (let i = 0; i <= 14; i++) {
-    const u = i / 7 - 1;
-    const bow = Math.sin(Math.PI * i / 14);
-    const x = halfWidth * u;
-    const y = halfWidth * (.77 * u + .20 * bow);
-    const z = .38 * bow;
-    vertices.push(x, y, z, x - .16 * bow * depth, y - .32 * bow * depth, z - .58 * bow * depth);
+  for (let i = 0; i <= 18; i++) {
+    const u = i / 9 - 1;
+    const [x, y, z] = bladePoint(radius, u, width);
+    const skin = Math.max(0, 1 - u * u) ** 1.3;
+    vertices.push(x, y, z, x + .19 * skin * depth, y - .27 * skin * depth, z - .17 * skin * depth);
     if (i) {
       const k = i * 2;
       indices.push(k - 2, k, k - 1, k - 1, k, k + 1);
@@ -49,19 +55,66 @@ function ink(geometry, color, opacity, depthWrite = false) {
 export function makeDismantleBlade(radius, color) {
   const group = new THREE.Group();
   group.name = "dismantle-traveling-blade";
-  const edgeColor = new THREE.Color(color).lerp(new THREE.Color(0xfff4ef), .73);
-  const spine = ink(surface(dismantleShape(radius, 1, 1.30)), 0x732638, .91);
-  const edge = ink(surface(dismantleShape(radius, 1, .56)), edgeColor, 1, true);
-  spine.position.z -= .037;
+  const edgeColor = new THREE.Color(color).lerp(new THREE.Color(0xfff4ef), .64);
+  const spine = ink(surface(dismantleShape(radius, 1, 1.15)), 0x381827, .96);
+  const edge = ink(surface(dismantleShape(radius, 1, .28)), edgeColor, 1, true);
+  const wake = ink(surface(dismantleShape(radius, .84, .84)), edgeColor, .27);
+  wake.name = "dismantle-aftercut";
+  wake.position.set(.19, -.24, -.72);
+  wake.rotation.z = -.13;
+  spine.position.z -= .03;
   edge.position.z += .015;
-  group.add(spine, edge);
+  group.add(wake, spine, edge);
   return group;
 }
 
-export function shortDismantleTrail(item) {
-  if (!coord(item?.pos) || !Array.isArray(item.trail)) return [];
-  return item.trail.slice(-3).filter((p) => coord(p)
-    && Math.hypot(p[0] - item.pos[0], p[1] - item.pos[1], p[2] - item.pos[2]) <= 2.7);
+export function projectileArtTraits(item) {
+  const payloads = Array.isArray(item?.loadout?.payloads) ? item.loadout.payloads : [];
+  return {
+    fire: payloads.some((p) => p?.attribute === "thermal"),
+    electric: payloads.some((p) => p?.attribute === "electric"),
+  };
+}
+
+// Tiny silhouettes riding the live projectile, not another damage volume.
+// Fire beads are backward-pointing knife flames; electricity is a thin fork
+// tree, not a second bolt along the flight axis. Both can render together.
+export function makeProjectileElementArt(radius, traits, cuttingEdge) {
+  if (!traits.fire && !traits.electric) return null;
+  const group = new THREE.Group();
+  group.name = "projectile-element-art";
+  const r = Math.min(2, Math.max(.35, finite(radius, 1)));
+  const at = (u) => cuttingEdge ? bladePoint(radius, u) : [u * r * .59, .28 * r, .19 * r];
+  if (traits.fire) {
+    const vertices = [], indices = [];
+    for (const [u, size] of [[-.67, .67], [-.33, 1], [.13, .8], [.49, .68]]) {
+      const [x, y, z] = at(u);
+      const d = r * size;
+      const i = vertices.length / 3;
+      vertices.push(x-.08*d,y-.04*d,z+.03, x+.1*d,y+.03*d,z+.03,
+        x+.15*d,y-.08*d,z-.24*d, x+.29*d,y-.24*d,z-.54*d);
+      indices.push(i,i+1,i+2,i,i+2,i+3);
+    }
+    const tongues = ink(surface({ vertices, indices }), 0xff9c32, .9);
+    tongues.name = "element-flame-tongues";
+    group.add(tongues);
+  }
+  if (traits.electric) {
+    const points = [];
+    for (const u of [-.45, .27]) {
+      const [x,y,z] = at(u);
+      const base = [x,y,z+.035], elbow = [x-.15*r,y+.17*r,z-.09*r];
+      const crook = [x+.025*r,y+.22*r,z-.145*r];
+      points.push(...base,...elbow, ...elbow,...crook,
+        ...crook,x-.115*r,y+.38*r,z-.23*r,
+        ...elbow,x-.28*r,y+.27*r,z-.16*r);
+    }
+    const geo = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
+    const forks = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0xa3eeff, transparent: true, opacity: .93, depthWrite: false }));
+    forks.name = "element-electric-forks";
+    group.add(forks);
+  }
+  return group;
 }
 
 // Only a server-confirmed contact can enter the visual pool. A geometry hit
@@ -111,8 +164,8 @@ function slashMarkGeometry(angle, span, bend, width) {
 
 const MARKS = [
   [0, 2.55, .20, .102], // 解: one clear line across the real contact point
-  [.62, 2.20, .16, .104], // 捌: crossed, unequal scores; no launch
-  [-.89, 1.48, -.05, .081],
+  [.57, 2.47, .43, .138], // 捌: crossed, unequal scores; no launch
+  [-.89, 1.48, -.29, .081],
 ];
 
 export class SlashContactFx {
@@ -192,7 +245,7 @@ export class SlashContactFx {
       const local = pulse.age / duration;
       const actual = event.kind === "actor_hit";
       const cleave = event.skill === "cleave";
-      if (cleave && event.actorId && event.targetId) {
+      if (actual && cleave && event.actorId && event.targetId) {
         this.casterContacts.set(event.actorId, { skill: event.skill, progress: local });
       }
       const size = actual ? (.58 + .42 * Math.min(1, local * 4.5)) : (.42 + local * .26);
@@ -200,7 +253,7 @@ export class SlashContactFx {
       group.quaternion.copy(camera.quaternion);
       this.scratch.set(...event.direction).applyQuaternion(this.viewInverse);
       const tilt = this.scratch.x < 0 ? -.43 : .43;
-      group.rotateOnAxis(Z_AXIS, cleave ? tilt * .33 : tilt);
+      group.rotateOnAxis(Z_AXIS, actual && cleave ? tilt * (.92 - 1.75 * Math.min(1, local * 2.4)) : tilt);
       // Voxel bodies and browser rigs use different art bounds. Keep the
       // exact world contact as event.point; a victim mark follows the visible
       // body, never the invisible height of a proxy collider. Terrain stays
@@ -215,7 +268,11 @@ export class SlashContactFx {
       const enabled = actual && cleave ? [false, true, true] : [true, false, false];
       for (const [i, { body, rim }] of marks.entries()) {
         body.visible = rim.visible = enabled[i];
-        const reveal = cleave && i === 2 ? Math.min(1, local * 4 + .82) : 1;
+        const reveal = actual && cleave ? (i === 2 ? Math.min(1, local * 4 + .12) : 1) : 1;
+        // A short action at the confirmed point, not a stationary X decal.
+        const sweep = actual && cleave ? Math.min(1, .66 + local * 2.7) : 1;
+        body.scale.set(sweep, 1, 1);
+        rim.scale.copy(body.scale);
         const alpha = Math.pow(1 - local, 1.5) * reveal;
         body.material.opacity = alpha * (actual ? .92 : .54);
         rim.material.opacity = alpha * (actual ? .90 : .38);

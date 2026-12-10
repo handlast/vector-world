@@ -7,7 +7,7 @@ import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { createAnimeSkyDome, AnimeCinemaShader } from "/anime_shaders.js";
 import { ImpactPulseTracker } from "/impact_pulse.js";
-import { isTravelingSlash, makeDismantleBlade, shortDismantleTrail, SlashContactFx } from "/slash_contact_fx.js";
+import { isTravelingSlash, makeDismantleBlade, makeProjectileElementArt, projectileArtTraits, SlashContactFx } from "/slash_contact_fx.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { VRMLoaderPlugin, VRMUtils } from "/vendor/three-vrm/three-vrm.module.min.js";
 import { VectorArenaRenderer } from "/vector_renderer.js";
@@ -1365,13 +1365,14 @@ const projectileDirection = new THREE.Vector3();
 const TRAIL_SAMPLES = 24;
 
 function removeProjectile(projectile) {
-  scene.remove(projectile.group, projectile.trail);
+  scene.remove(projectile.group);
+  if (projectile.trail) scene.remove(projectile.trail);
   projectile.group.traverse((child) => {
     child.geometry?.dispose();
     child.material?.dispose();
   });
-  projectile.trail.geometry.dispose();
-  projectile.trail.material.dispose();
+  projectile.trail?.geometry.dispose();
+  projectile.trail?.material.dispose();
 }
 
 function syncProjectiles(items) {
@@ -1393,14 +1394,16 @@ function syncProjectiles(items) {
     if (!object) {
       object = makeProjectile(item, cuttingEdge);
       projectiles.set(item.id, object);
-      scene.add(object.group, object.trail);
+      scene.add(object.group);
+      if (object.trail) scene.add(object.trail);
     }
     object.group.position.set(...item.pos);
     projectileDirection.set(...item.velocity);
     if (projectileDirection.lengthSq() > 0.01) {
       object.group.quaternion.setFromUnitVectors(projectileAxis, projectileDirection.normalize());
     }
-    const samples = cuttingEdge ? shortDismantleTrail(item) : item.trail.slice(-(TRAIL_SAMPLES - 1));
+    if (!object.trail) continue;
+    const samples = item.trail.slice(-(TRAIL_SAMPLES - 1));
     samples.push(item.pos);
     for (let i = 0; i < samples.length; i += 1) object.trailPoints.setXYZ(i, ...samples[i]);
     object.trailPoints.needsUpdate = true;
@@ -1409,9 +1412,8 @@ function syncProjectiles(items) {
 }
 
 function makeProjectile(item, cuttingEdge = false) {
-  const payloads = item.loadout?.payloads || [];
-  const thermal = payloads.some(({attribute}) => attribute === "thermal");
-  const electric = payloads.some(({attribute}) => attribute === "electric");
+  const traits = projectileArtTraits(item);
+  const { fire: thermal, electric } = traits;
   let edgeColor = item.color;
   if (thermal || electric) edgeColor = new THREE.Color(item.color).lerp(new THREE.Color(thermal ? "#ffad50" : "#76dbff"), 0.72);
   const group = cuttingEdge ? makeDismantleBlade(item.radius, edgeColor) : new THREE.Group();
@@ -1430,12 +1432,17 @@ function makeProjectile(item, cuttingEdge = false) {
     contour.position.z = -item.radius * 0.28;
     group.add(contour);
   }
+  const elementArt = makeProjectileElementArt(item.radius, traits, cuttingEdge);
+  if (elementArt) group.add(elementArt);
+  // Even the faint centerline made the cut read as a laser. The blade
+  // carries a transverse aftercut instead, with no line along its flight.
+  if (cuttingEdge) return { group, cuttingEdge };
   const trailPoints = new THREE.BufferAttribute(new Float32Array(TRAIL_SAMPLES * 3), 3);
   trailPoints.setUsage(THREE.DynamicDrawUsage);
   const trailGeometry = new THREE.BufferGeometry();
   trailGeometry.setAttribute("position", trailPoints);
   const trail = new THREE.Line(trailGeometry, new THREE.LineBasicMaterial({
-    color: item.color, transparent: true, opacity: cuttingEdge ? 0.27 : 0.68, depthWrite: false,
+    color: item.color, transparent: true, opacity: 0.68, depthWrite: false,
   }));
   trail.frustumCulled = false;
   return { group, trail, trailPoints, cuttingEdge };
@@ -3082,7 +3089,11 @@ window.__ANIME_ARENA__ = {
         ...slashContactFx.diagnostics,
         travelingBlades: Array.from(projectiles.entries())
           .filter(([, visual]) => visual.group.visible && visual.cuttingEdge)
-          .map(([id, visual]) => ({ id, pos: visual.group.position.toArray(), wakePoints: visual.trail.geometry.drawRange.count })),
+          .map(([id, visual]) => ({
+            id, pos: visual.group.position.toArray(), wakePoints: visual.trail?.geometry.drawRange.count ?? 0,
+            aftercut: visual.group.getObjectByName("dismantle-aftercut") !== undefined,
+            elements: visual.group.getObjectByName("projectile-element-art")?.children.map((part) => part.name) ?? [],
+          })),
       },
       effects: fxDirector.diagnostics,
       vectorMode,

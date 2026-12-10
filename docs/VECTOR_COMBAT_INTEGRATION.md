@@ -58,3 +58,16 @@ stop at terrain, or emit a visual echo on expiry. A block against an actor or
 spell does not chip scenery. Spread divides impulse and terrain strength.
 Terminal effects neither spawn recursive casts nor grant bypass permissions.
 The web panel displays the server's terminal receipt for the test cast.
+
+### Skill-art checks
+
+- With the same camera and cast direction, plain **解** should read as a
+  moving curved blade with a short aftercut, not a line along its flight.
+  **捌** has no flying blade; the local cross-cut and follow-through are based
+  on the confirmed actor hit. A block is not a victim recoil.
+- Compare a plain cast, thermal infusion, electric infusion, and spread.
+  Look for short tongues of flame, small forked strokes, and separate engine
+  projectile lanes respectively, not just a different hue. The effects do not
+  change collision, damage, or spread; use the gameplay receipt to verify those.
+- Check both PvE and spectator views with bloom reduced: the silhouette and
+  timing, not a full-screen flash, should carry the effect.

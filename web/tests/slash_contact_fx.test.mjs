@@ -15,7 +15,7 @@ registerHooks({
 });
 
 const { PerspectiveCamera, Scene, Vector3 } = await import("three");
-const { makeDismantleBlade, isTravelingSlash, shortDismantleTrail, SlashContactCursor, SlashContactFx } =
+const { makeDismantleBlade, dismantleShape, isTravelingSlash, makeProjectileElementArt, projectileArtTraits, SlashContactCursor, SlashContactFx } =
   await import("../slash_contact_fx.js");
 const { AnimeCombatRig } = await import("../anime_combat_rig.js");
 const contact = (data = {}) => ({
@@ -28,17 +28,39 @@ test("解 has a compact forward cut and bounded wake; 捌 and World Slash do not
   assert.equal(isTravelingSlash({ skill: "cleave" }), false);
   assert.equal(isTravelingSlash({ skill: "world_cutting_slash", world_slash_lock: [] }), false);
   const blade = makeDismantleBlade(1.5, "#ff7888");
-  assert.equal(blade.children.length, 2);
+  assert.equal(blade.children.length, 3);
+  assert.ok(blade.children.every((child) => child.isMesh));
+  assert.equal(blade.getObjectByName("dismantle-aftercut").position.z, -.72);
   for (const child of blade.children) {
     child.geometry.computeBoundingBox();
     const size = child.geometry.boundingBox.getSize(new Vector3()).toArray();
-    assert.ok(size[0] >= 2.9 && size[0] < 4);
-    assert.ok(size[1] > 2 && size[1] < 3.5);
-    assert.ok(size[2] < .8, size);
+    assert.ok(size[0] >= 1.55 && size[0] < 3.8, size);
+    assert.ok(size[1] > 1.8 && size[1] < 3.5, size);
+    assert.ok(size[2] <= .24, size);
   }
-  assert.deepEqual(shortDismantleTrail({
-    pos: [10, 5, 0], trail: [[2, 5, 0], [4, 5, 0], [6, 5, 0], [8, 5, 0], [9, 5, 0]],
-  }), [[8, 5, 0], [9, 5, 0]]);
+  const { vertices } = dismantleShape(1.5);
+  assert.deepEqual(vertices.slice(0, 3), vertices.slice(3, 6)); // sharp tip
+  assert.deepEqual(vertices.slice(-6, -3), vertices.slice(-3)); // sharp tip
+  const midpoint = vertices.slice(9 * 6, 9 * 6 + 3);
+  const chordY = (vertices[1] + vertices.at(-5)) / 2;
+  assert.ok(midpoint[1] - chordY > .65); // a bowed edge, not a diagonal strip
+
+});
+
+
+test("thermal tongues and electrical forks are different local geometry from authoritative payloads", () => {
+  assert.deepEqual(projectileArtTraits({color: "#f00",loadout:{payloads:[null, {attribute:"unsupported"}]}}), {fire:false,electric:false});
+  assert.equal(makeProjectileElementArt(1.5, projectileArtTraits({}), true), null);
+  const traits = projectileArtTraits({loadout:{payloads:[{attribute:"thermal"},{attribute:"electric"}]}});
+  for (const blade of [false,true]) {
+    const art = makeProjectileElementArt(1.5, traits, blade);
+    assert.ok(art.getObjectByName("element-flame-tongues").isMesh);
+    assert.ok(art.getObjectByName("element-electric-forks").isLineSegments);
+    art.children.forEach(({ geometry }) => {
+      geometry.computeBoundingBox();
+      assert.ok(geometry.boundingBox.getSize(new Vector3()).z < 1);
+    });
+  }
 });
 
 test("event replay, malformed and zero-damage hits cannot fabricate a contact", () => {
@@ -70,6 +92,7 @@ test("both marks are placed at actual contact; only a confirmed hit carries vict
   fx.sync([contact({ seq: 3, skill: "cleave", kind: "immune", damage: 0 })]);
   fx.advance(1/60, view);
   assert.equal(fx.diagnostics.active[0].cuts, 1);
+  assert.equal(fx.followThroughFor("s"), null);
   assert.equal(fx.impactFor("g"), null);
   fx.sync([contact({ seq: 4, kind: "terrain_hit", target_id: undefined, damage: 0 })]);
   fx.advance(1/60, view);
