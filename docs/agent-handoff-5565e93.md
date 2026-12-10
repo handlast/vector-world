@@ -7,12 +7,12 @@
 - 恢复日期：2026-12-11。
 - 历史基线：分支 `codex/vectorfix5-wip`，提交 `5565e9376da6e4db05815dd2f385abe94a195bb2`。
 - 恢复时实际状态：分支与 HEAD 均仍为 `codex/vectorfix5-wip` / `5565e93`；工作树干净；远端同名分支指向同一提交。
-- 当前里程碑：M2 仍待用户亲手验收；M3 的技术链已打通：新宿五条 `.blend/.vrm` 自动加载、只替换 `gojo_satoru`、第四段真实键盘输入进入外部 humanoid 重拳姿态，命中与挥空都有运行时证据。角色造型和拳型等待用户审美确认，不标“已验证”。
+- 当前里程碑：M4 进行中；M1/M2 已通过自动键盘验收、待用户亲手确认，M3 技术链已打通、待用户审美与手感确认。世界斩首碰已接入真实平面切割，严格双靶洞口、茈完整洞口和 M5–M6 仍待推进。
 - 当前玩家能力：`Shift` 在玩家视角发起踏空/走壁，按住且保持移动会按服务端冷却连续重试；每次重试仍重新检查实际墙面、头顶空间和支撑。玩家视角完整墙跑、固定侧视、墙洞失足与“上楼→四连击→跨街撞墙”均已保存。
 - 当前运行入口：从仓库根目录执行 `D:\Python\Python312\python.exe engine\web_bridge.py --port 8799 --no-auto-shutdown`。验收端口固定为 `8799`，`8765` 已停用。
 - 恢复时运行状态：`8799` 没有监听。历史日志里曾出现 `python -m engine.web_bridge` 导入失败；这是启动路径错误，不能当作战斗故障。重新启动时必须记录实际命令、工作目录、端口和新错误。
-- 当前阻塞：A/D 只剩用户亲手操作验收；B 只剩审美取舍与第一人称手感确认。C 已有多组正常键盘与固定侧视回放，但最终 1×/10× 对照尚未完成。
-- 下一负责人：主 Agent，单代理继续 M4 的准星、弹道和技能坐标校准；M3 美术反馈不阻塞技术验证。
+- 当前阻塞：A/D 只剩用户亲手操作验收；B 只剩审美取舍与第一人称手感确认；M4 的世界斩首碰切面已接通，但严格独立前后双靶、茈完整洞口和用户亲手施法仍未完成。C 已有多组正常键盘与固定侧视回放，但最终 1×/10× 对照尚未完成。
+- 下一负责人：主 Agent，单代理继续 M4 的双靶洞口与茈固定侧视证据，随后进入 M5；M3 美术反馈不阻塞技术验证。
 
 工单状态只允许使用：`待做`、`进行中`、`待验收`、`已验证`、`受阻`。创建文件、进程启动或 HTTP 200 均不等于行为已验证。
 
@@ -20,14 +20,14 @@
 
 - 执行方式：本轮全程由当前主会话单代理串行执行。禁止创建、恢复、唤醒或委派子代理；下文 A/B/C 与并行说明只作为历史工作范围保留。
 - 旧任务状态：`first_punch_combat`、`gojo_character_sample`、`first_punch_replay` 均在启动后被 provider 以 `invalid_request_error` 拒绝，未执行工具、未形成独立工作树或输出。短恢复调用返回 `live agent path not found`；不再重试，主代理从仓库现状接手。
-- 仓库现场：分支 `codex/vectorfix5-wip`；M1 实现 `62e3d6c`，M1 交接 `d3418de`，M2 实现 `84d5994`，M2 交接 `88e8312`，M3 技术实现 `fee73b1`，M4 坐标/径向物理第一批 `b76fca3`；远端同名分支仍停在 `183aa37`。
-- 服务现场：PID `26972`，工作目录为仓库根，命令 `D:\Python\Python312\python.exe engine\web_bridge.py --port 8799 --no-auto-shutdown`，HTTP 200；8765 不使用。当前日志为 `tmp/first-punch/arena-8799-20261211-m4-bluefield-final.*.log`；更早日志保留不覆盖。浏览器上下文关闭时服务端会记录 `ConnectionResetError WinError 10054`，对应用户页面主动断开；采集页面 `errors=[]`。
+- 仓库现场：分支 `codex/vectorfix5-wip`；M1 实现 `62e3d6c`，M1 交接 `d3418de`，M2 实现 `84d5994`，M2 交接 `88e8312`，M3 技术实现 `fee73b1`，M4 坐标/径向物理第一批 `b76fca3`，M4 世界斩平面首碰与旧墙体兼容 `93cf1d2`；远端同名分支仍停在 `183aa37`。
+- 服务现场：PID `22760`，工作目录为仓库根，命令 `D:\Python\Python312\python.exe engine\web_bridge.py --port 8799 --no-auto-shutdown`，HTTP 200；8765 不使用。当前日志为 `tmp/first-punch/arena-8799-20261211-m4-worldslash-r6.*.log`；更早日志保留不覆盖。浏览器上下文关闭时服务端会记录 `ConnectionResetError WinError 10054`，对应用户页面主动断开；采集页面 `errors=[]`。
 - 阶段 0 基线：`tmp/first-punch/baseline-183aa37-r5/`。包含玩家视角/宽侧视截图、同一 WebSocket 战局的 mixed-view WebM 和 `baseline-183aa37-r5.json`。
 - 基线输入证据：正常第一视角按四次 `J`，服务端 ack 顺序为 `combo_jab / combo_hook / combo_kick / combo_launch`。
 - 基线行为结论：第四拳能扣血并播放 `combo_launch`，但当前 `player_attack` 没有写入持续 `knockback_vel`，因此没有可归因于第四拳的跨街飞行和首次身体撞墙破口；不能标记 A。
 - 基线性能：1280×720、1×、Microsoft Edge、NVIDIA RTX 3060 Laptop、ANGLE D3D11；真实 rAF 180 帧中位 `4.2 ms`、p95 `4.3 ms`、p99 `54.2 ms`、max `83.3 ms`，环境向量实例 `19179`。这是本轮本机基线，不外推为目标硬件验收。
 - 已知验收工具问题：本版本的 `fixed` 相机模式会保留切换前的第一人称姿态；基线暂时使用 cinematic 宽侧视。实现第一拳同一事件的双机位前需补固定侧视落位。
-- A 状态：`进行中`。下一位/下一步：主代理接入 `melee_combos.execute_melee_attack()` 的玩家入口，先补朝向命中窗、第四拳持续击飞、首碰线与负例回归。
+- A 状态：`待验收`。玩家入口、第四拳持续击飞、连续首碰、破口与挥空负例均已接通；下一步只等用户在新宿正常对局中亲手按同一路线复现。
 
 ### 0.2 阶段 1：新宿第一拳（2026-12-11）
 
@@ -76,10 +76,10 @@
 - 复现入口：`python tools/capture_gojo_asset.py --url http://127.0.0.1:8799/ --out-dir tmp/first-punch/m3-replay`。脚本要求自动 VRM、单角色替换、humanoid 和拳峰前向自检同时成立。
 - 剩余问题：样板仍明显是技术原型；额鼻下颌、白发束、肩颈、高领、拳峰、脚底蒙皮和侧视剪影需要美术取舍。主动作是向下偏前的重拳，视觉不够接近正式“崩拳”；第一人称仍是独立手部 rig，自身 VRM 会隐藏，遮挡与手势需要用户实机评价。未取得用户审美确认前不改为 `已验证`。
 
-### 0.5 阶段 4：准星、弹道、苍赫与首批技能画面（2026-12-11）
+### 0.5 阶段 4：准星、弹道、苍赫与世界斩首碰（2026-12-11）
 
-- 状态：`进行中`。坐标可信度和苍赫基础物理已通过技术回归与自动浏览器输入；世界斩切面可读性、茈的完整洞口表现和用户亲手验收仍待完成。
-- 提交：`b76fca3`。该提交包含训练场真实眼位/射线/首碰遥测、投射物事件、苍持久场接入、苍赫径向回归、融合单次伤害和接触后硬直。
+- 状态：`进行中`。坐标可信度、苍赫基础物理和世界斩真实结构首碰已通过技术回归与自动浏览器输入；严格独立前后双靶、茈完整洞口表现和用户亲手验收仍待完成。
+- 提交：坐标/径向物理为 `b76fca3`；世界斩平面首碰、碎块支撑兼容与第一人称遮挡修复为 `93cf1d2`。
 - 实际入口：`http://127.0.0.1:8799/` 切到“技能破坏测试场”，正常数字键 `1` 苍、`2` 赫、`3` 茈；`G` 切到宿傩后数字键 `6` 世界斩。训练场命令链为 `player_control → skill_result → projectile/projectile_events/director.limitless_orbs`。
 - 复现路线：`D:\Python\Python312\python.exe engine\web_bridge.py --port 8799 --no-auto-shutdown`；单次页面施法用 `D:\Python\Python312\python.exe tools\capture_skill_aim.py --skill-key 1 --yaw 0 --pitch 0 --grayscale --out-dir <目录>`，四项遥测用 `scripts\profile_training_destruction.py --output <文件>`。
 - 坐标契约：`skill_result` 分开返回命令接受、技能生成、锁定对象和投射物 ID；锁定记录 `ray_origin / ray_direction / impact / first_contact / destruction_center / vector_index / vector_center`。投射物事件记录 `origin / aim / contact / destruction_center / destroyed_units / radius / color`；前端标记消费 `destruction_center`，不再用目标中心冒充命中点。
@@ -88,9 +88,12 @@
 - 苍赫物理：`blue_field.py` 已接投射物释放票据、导演 tick、弯折、借势、续咏、`blue_focus` 和状态序列化；`test_blue_field` 6/6 通过。新增 `test_skill_radial_response.py` 2/2：同场心、同半径下近心响应大于边缘、范围外为零；苍吸引、赫排斥同时作用于角色击飞和已拆离碎块。
 - 融合与受击：蓝红导演球融合时不再全图扣血；扩散球按三维半径命中一次、只扣一次。`test_limitless_fusion_balance` 5/5 通过。同名角色在咏唱或收招保持期再次施法返回 `cast_busy`；普通角色硬直现在按 tick 递减并恢复 poise。
 - 自动页面证据：`tmp/first-punch/m4-blue-gray-r2/` 与 `tmp/first-punch/m4-red-gray-r1/` 各有玩家第一视角、固定侧视、WebM 和 JSON，灰度整段回放、`errors=[]`；苍眼位/射线与锁定表面一致，事件点分别在同一墙体 `z=42.001` 与 `z=41.568`。`tmp/first-punch/m4-purple-r1/` 和 `tmp/first-punch/m4-world-slash-r2/` 记录正常按键生成实体命中。
-- 分项状态：测试通过（本轮 63/63 定向 Python）；文件生成成功；8799 服务运行成功；自动浏览器按键通过；用户亲手可玩未完成。历史 Node 定向组仍为 13/21，通过项与第一人称 rig 旧接口失败分开记录。
-- 剩余问题：世界斩玩家视角被手部大块轮廓严重遮挡，固定侧视只有通用 IMPACT 锥与地面坑，尚未清楚显示切面经过和两侧错位；茈的固定侧视也未充分表现穿过后的空洞。严格独立前后靶、正常玩家亲手施法、世界斩三维切面与完整技能美术仍需继续。
-- 下次继续：从 `b76fca3` 后可玩服务接下一项，先处理世界斩切面在训练场的真实 SweptBlade 命中与第一人称遮挡，再继续 M5 组合/咒词；不要在 M4 尚未通过视觉项时标 `已验证`。
+- 世界斩结构接触：`93cf1d2` 让 `world_cutting_slash` 的已确认结构接触复用 `SweptBlade / PlanarSlashSystem`，不再落到通用球形 `destroy`；首次实体接触写入 `world_slash_events.hit`。直接引擎 `shred_curve` 仍保留精确扫掠语义，旧墙洞、动态碎块与回滚支撑账本已兼容。
+- 世界斩页面证据：`tmp/first-punch/m4-world-slash-r6/` 有第一视角、固定侧视、WebM 和 JSON，`errors=[]`。射线表面 `z=40.21`；投射物实际首碰与破坏中心同为 `[7.982,2.6,42.5256]`，实际破坏 `6` 个向量，固定侧视可见首碰处真实墙块脱离。
+- 第一人称遮挡：世界斩手势收束到屏幕边缘，双侧手臂在动作期间缩至 `0.72`，准星不再被袖臂覆盖；仍属于技术手势，正式美术需后续同机位确认。
+- 分项状态：测试通过（合并 67/67 定向 Python，其中 `test_web_wall_passage` 3/3、世界斩专项 1/1）；文件生成成功；8799 服务运行成功；自动浏览器按键通过；用户亲手可玩未完成。历史 Node 定向组仍为 13/21，通过项与第一人称 rig 旧接口失败分开记录。
+- 剩余问题：当前“穿洞”仍是同一个 100m 标准靶前层洞口/后层实体，不是严格独立前后双靶；茈的固定侧视未充分表现穿透后的大洞口；世界斩已可见首碰块脱离，但“切面经过和两侧错开”的完整逐帧美术验收仍需补证。正常玩家亲手施法仍未完成。
+- 下次继续：从 `93cf1d2` 的可玩服务继续，先补严格独立前后双靶或等价可审计双目标，再补茈固定侧视大洞口，之后进入 M5 命中触发、三重散射、追踪与咒词；不要在 M4 尚未通过视觉项时标 `已验证`。
 
 ## 1. 材料来源与可信度
 
