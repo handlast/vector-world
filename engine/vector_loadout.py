@@ -30,11 +30,19 @@ class ElementImpact:
 
 
 @dataclass(frozen=True)
+class TerminalEffect:
+    event: str
+    action: str
+    strength: float
+
+
+@dataclass(frozen=True)
 class Modifier:
     label: str
     mana: float
     impact: ElementImpact | None = None
     yaw: tuple[float, ...] | None = None
+    terminal: TerminalEffect | None = None
 
 
 # New capabilities are declared once per modifier, never once per skill pair.
@@ -42,6 +50,10 @@ MODIFIERS = {
     "merlin_fire_infusion": Modifier("梅林·火元素附着", 8.0, ElementImpact("thermal", "fire", 0.24)),
     "electric_infusion": Modifier("雷元素附着", 8.0, ElementImpact("electric", "lightning", 0.22)),
     "multicast_split": Modifier("三重散射", 10.0, yaw=(-12.0, 0.0, 12.0)),
+    "impact_push": Modifier("命中·推离", 7.0, terminal=TerminalEffect("on_hit", "impulse", 4.0)),
+    "impact_pull": Modifier("命中·回牵", 7.0, terminal=TerminalEffect("on_hit", "impulse", -4.0)),
+    "block_chip": Modifier("撞墙·止步凿击", 7.0, terminal=TerminalEffect("on_block", "surface_chip", 0.55)),
+    "expiry_signal": Modifier("到期·回响", 3.0, terminal=TerminalEffect("on_expire", "signal", 2.8)),
 }
 
 
@@ -54,6 +66,7 @@ class CastPlan:
     projectile_yaw_degrees: tuple[float, ...]
     mana_cost: float
     cooldown: float
+    terminals: tuple[TerminalEffect, ...] = ()
 
     @property
     def carrier_share(self) -> float:
@@ -86,6 +99,8 @@ class CastPlan:
             "projectile_yaw_degrees": list(self.projectile_yaw_degrees),
             "mana_cost": self.mana_cost,
             "cooldown": self.cooldown,
+            "terminals": [{"event": effect.event, "action": effect.action, "strength": effect.strength}
+                          for effect in self.terminals],
         }
 
 
@@ -114,6 +129,9 @@ def compile_slot(component_ids) -> CastPlan:
     if len(patterns) > 1:
         raise ValueError("projectile patterns conflict")
     yaws = patterns[0] if patterns else (0.0,)
+    terminals = tuple(mod.terminal for mod in mods if mod.terminal is not None)
+    if len({effect.event for effect in terminals}) != len(terminals):
+        raise ValueError("terminal modules conflict: only one effect per event")
     attributes = [float(value) * (1.0 - share) for value in skill_attr_vector(carrier)]
     for part in payloads:
         attributes[ATTR_IDX[part.attribute]] += part.share
@@ -121,7 +139,7 @@ def compile_slot(component_ids) -> CastPlan:
     return CastPlan(
         tuple(sorted(component_ids)), carrier, tuple(value / attribute_total for value in attributes),
         payloads, yaws, round(blueprint.mana_cost + sum(mod.mana for mod in mods), 3),
-        round(blueprint.cooldown + 0.25 * len(mods), 3),
+        round(blueprint.cooldown + 0.25 * len(mods), 3), terminals,
     )
 
 
@@ -134,7 +152,8 @@ def catalog() -> dict:
             for key in sorted(PROJECTILE_CARRIERS)
         ],
         "modifiers": [
-            {"id": key, "label": MODIFIERS[key].label}
+            {"id": key, "label": MODIFIERS[key].label,
+             "terminal_event": MODIFIERS[key].terminal.event if MODIFIERS[key].terminal else None}
             for key in sorted(MODIFIERS)
         ],
     }

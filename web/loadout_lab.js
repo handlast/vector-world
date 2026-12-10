@@ -11,6 +11,7 @@ el.innerHTML = `<summary style="padding:10px 14px;cursor:pointer">向量技能�
 <fieldset style="margin:0;padding:6px;border:1px solid #385b75"><legend>修饰模块</legend><div data-mods style="display:grid"></div></fieldset>
 <div style="display:flex;gap:6px"><button type="submit">装入</button><button type="button" data-cast>测试施放</button><button type="button" data-clear>清空槽位</button></div>
 <output aria-live="polite" style="min-height:2em;white-space:normal">等待引擎</output>
+<small data-terminal aria-live="polite"></small>
 </form>`;
 const styles = document.createElement("style");
 styles.textContent = `
@@ -25,7 +26,8 @@ document.head.append(styles);
 document.body.append(el);
 const form = el.querySelector("form"), actor = form.elements.actor, slot = form.elements.slot;
 const carrier = form.elements.carrier, mods = el.querySelector("[data-mods]"), status = el.querySelector("output");
-let sourceCatalog, rosterKey = "", pending = null;
+const terminalLine = el.querySelector("[data-terminal]");
+let sourceCatalog, rosterKey = "", pending = null, lastRequest = null;
 const localNames = {gojo_satoru:"五条悟", ryomen_sukuna:"宿傩", mahoraga:"魔虚罗", merged_beast_agito:"颚吐"};
 const labelSlot = {LMB:"左键",RMB:"右键"};
 const arena = () => window.__ANIME_ARENA__;
@@ -58,6 +60,14 @@ function tick() {
     selectOptions(actor, actors.map(a=>[a.id,localNames[a.preset] || a.preset || a.id]));
   }
   const equipped = state.vector_loadouts?.[actor.value]?.[slot.value];
+  if (lastRequest) {
+    const events = (state.loadout_terminals || []).filter(e => e.cast_id === lastRequest.id && e.caster === lastRequest.actor);
+    const labels = {on_hit:"命中", on_block:"被挡", on_expire:"到期"};
+    const actions = {impulse:"施加冲量", signal:"位置回响"};
+    terminalLine.textContent = events.map(e => [
+      labels[e.event], e.action === "surface_chip" ? (e.changed ? `额外凿落 ${e.changed} 个场景块` : "无额外破坏") : actions[e.action],
+    ].filter(Boolean).join(" · ")).join(" / ");
+  }
   if (pending?.kind === "equip" && pending.actor === actor.value && pending.slot === slot.value) {
     const accepted = JSON.stringify(equipped?.components ?? []) === JSON.stringify(pending.components);
     if (accepted) {
@@ -93,7 +103,13 @@ function equip(components) {
 form.addEventListener("submit", event => {
   event.preventDefault();
   if (!carrier.value) return;
-  equip([carrier.value,...Array.from(mods.querySelectorAll("input:checked"), input=>input.value)]);
+  const selected = Array.from(mods.querySelectorAll("input:checked"), input => input.value);
+  const events = sourceCatalog.modifiers.filter(m => selected.includes(m.id) && m.terminal_event).map(m => m.terminal_event);
+  if (new Set(events).size !== events.length) {
+    status.textContent = "同一种触发只能装一个模块：命中推离和命中回牵不能同时装备。";
+    return;
+  }
+  equip([carrier.value,...selected]);
 });
 el.querySelector("[data-clear]").onclick = () => equip([]);
 el.querySelector("[data-cast]").onclick = () => {
@@ -103,6 +119,7 @@ el.querySelector("[data-cast]").onclick = () => {
   }
   const id = "lab-" + (globalThis.crypto?.randomUUID?.() || Date.now().toString(36) + Math.random().toString(36).slice(2));
   if (!arena()?.send({type:"cast_loadout",actor_id:actor.value,slot:slot.value,request_id:id})) return;
+  lastRequest = {actor:actor.value,id};
   pending = {kind:"cast",actor:actor.value,id,until:performance.now()+6500};
   status.textContent = "等待引擎命中回执…";
 };

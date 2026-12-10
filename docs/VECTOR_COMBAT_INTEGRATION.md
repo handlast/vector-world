@@ -18,7 +18,7 @@ is an original demonstration modifier, not the complete Merlin Boss.
    雷元素 and 三重散射. A miss must not produce element damage. Judge the
    module from the server receipt, not the color.
 
-The initial supported subset is five projectile carriers and three modifiers.
+The current experimental catalog covers five projectile carriers and seven modifiers.
 Loadout slots use a shared per-actor mana and cast cooldown, and reconfiguration
 doesn't reset that budget. An autonomous actor can use a matching configured
 plan when its normal policy selects that carrier. This does not replace the
@@ -33,9 +33,8 @@ scripted tactical opening or cover all special move paths.
 - Relative attributes populate the existing eight-component clash vector.
   Split shots divide power rather than duplicate it. Same-cast rays share one
   adaptation exposure; slash/fire or force/lightning remain distinct phenomena.
-- For the next version, add a server-owned trigger graph with typed on-contact,
-  on-damage and on-expire events, explicit stack policies, and worst-case
-  branching/work budgets. Do not expose the engine to arbitrary user code, use
+- For the next version, extend the bounded terminal triggers with typed ongoing effects, explicit stack
+  policies, and worst-case branching/work budgets. Do not expose the engine to arbitrary user code, use
   names to confer privileges, or claim that a multiplier is a new mechanic.
 - Visual slash and contact marks consume real runtime events. Changing geometry or material
   does not establish a hit. Cleave uses approximate body reach and vector
@@ -46,3 +45,16 @@ scripted tactical opening or cover all special move paths.
 Design references: [Epic Gameplay Effects](https://dev.epicgames.com/documentation/unreal-engine/gameplay-effects-for-the-gameplay-ability-system-in-unreal-engine),
 [Path of Exile 2 Support Gems](https://pathofexile2.com/en/early-access),
 [Noita](https://noitagame.com/), and [Warframe explicit status stacking](https://www.warframe.com/en/patch-notes/psn/36-0-0).
+
+### Terminal triggers
+
+The optional end-of-flight modules are ordinary loadout modifiers. Each lane
+ends once: actual actor damage qualifies as a hit, a terminal terrain contact,
+lost clash, or fully defended contact is a block, and only a surviving lane at
+its lifetime limit expires. The last valid movement segment can hit before
+expiry. Scene resets and capacity eviction do not count as attacks or expiry.
+For example, attach push or pull to a confirmed hit (not both), chip a wall and
+stop at terrain, or emit a visual echo on expiry. A block against an actor or
+spell does not chip scenery. Spread divides impulse and terrain strength.
+Terminal effects neither spawn recursive casts nor grant bypass permissions.
+The web panel displays the server's terminal receipt for the test cast.

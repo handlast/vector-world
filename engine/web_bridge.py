@@ -728,6 +728,7 @@ class ArenaBridge:
             "world_slash_events": list(self.game.combat_feel.world_slash_events),
             "skill_contacts": list(self.game.combat_feel.skill_contacts),
             "loadout_impacts": list(self.game.combat_feel.loadout_impacts),
+            "loadout_terminals": list(self.game.combat_feel.loadout_terminals),
             "loadout_catalog": vector_loadout.catalog(),
             "vector_loadouts": {a.identifier: a._vector_loadout.wire()
                                 for a in self.game.roster.actors.values()
