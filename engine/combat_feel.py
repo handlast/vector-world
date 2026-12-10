@@ -78,6 +78,11 @@ class CombatProjectile:
     pierce_budget: int = 3       # How many buildings it can bore through before detonating
     trail: list[tuple[float, float, float]] = field(default_factory=list)
     _last_pierce_pos: tuple[float, float] | None = None
+    first_contact: tuple[float, float, float] | None = None
+    first_contact_kind: str | None = None
+    destruction_center: tuple[float, float, float] | None = None
+    destroyed_units: int = 0
+    loadout_cast_id: str = ""
     slash_lock: tuple[tuple[float, float, float], tuple[float, float, float]] | None = None
     slash_passed: bool = False
 
@@ -115,6 +120,9 @@ class CombatFeelEngine:
         self.clash_events: list[str] = []
         self.world_slash_events = deque(maxlen=16)
         self._world_slash_seq = 0
+        self.projectile_events = deque(maxlen=32)
+        self._projectile_event_seq = 0
+        self.blue_releases = deque(maxlen=16)
 
     def observe_world_slash(self, game, kind, *, owner, **data):
         self._world_slash_seq += 1
@@ -136,6 +144,25 @@ class CombatFeelEngine:
         self.afterimages.clear()
         self.clash_events.clear()
         self.world_slash_events.clear()
+        self.projectile_events.clear()
+        self.blue_releases.clear()
+
+    def record_projectile_event(self, projectile, kind: str, point, *, destroyed_units=0) -> None:
+        self._projectile_event_seq += 1
+        self.projectile_events.append({
+            "seq": self._projectile_event_seq,
+            "projectile": projectile.identifier,
+            "skill": projectile.skill_name,
+            "owner": projectile.owner_id,
+            "kind": kind,
+            "origin": list(projectile.origin),
+            "aim": list(projectile.target),
+            "contact": list(point),
+            "destruction_center": list(point) if destroyed_units else None,
+            "destroyed_units": int(destroyed_units),
+            "radius": round(float(projectile.radius), 3),
+            "color": projectile.color,
+        })
 
     # ------------------------------------------------------------------
     # 1. Hitstop, Screen Shake & 3D Floating Text
@@ -285,6 +312,8 @@ class CombatFeelEngine:
         )
         if skill_name == "world_cutting_slash":
             proj.slash_lock = (tuple(origin), tuple(target_pos))
+        if skill_name == "lapse_blue":
+            self.blue_releases.append((proj, launch_origin, launch_target))
         if len(self.projectiles) >= 24:
             self.projectiles.pop(0)
         self.projectiles.append(proj)
@@ -339,6 +368,8 @@ class CombatFeelEngine:
         for proj in self.projectiles:
             proj.remaining -= dt
             if proj.remaining <= 0.0:
+                if proj.first_contact is None:
+                    self.record_projectile_event(proj, "miss", proj.position)
                 if proj.slash_passed:
                     self.observe_world_slash(game, "miss", owner=proj.owner_id, shot=proj.identifier,
                                              point=proj.slash_lock[1])
@@ -365,7 +396,11 @@ class CombatFeelEngine:
                 for i in range(1, steps + 1):
                     fraction = i / steps
                     point = (x0 + (x - x0) * fraction, y0 + (y - y0) * fraction, z0 + (z - z0) * fraction)
-                    if vectors.blocked(point[0], point[1] - 0.2, point[2], radius=0.35, height=0.4):
+                    if vectors.blocked(
+                        point[0], point[1] - 0.2, point[2],
+                        radius=max(0.35, float(proj.radius)),
+                        height=max(0.4, float(proj.radius)),
+                    ):
                         structure_hit = True
                         break
             if structure_hit:
@@ -374,9 +409,17 @@ class CombatFeelEngine:
                 if lp is None or math.hypot(impact[0] - lp[0], impact[2] - lp[1]) >= 3.2:
                     proj._last_pierce_pos = (impact[0], impact[2])
                     pierce_r = max(3.6, proj.dest_radius * 0.72)
-                    scene_destruction.destroy(
+                    destroyed = scene_destruction.destroy(
                         game, proj.dest_mode, tuple(impact), pierce_r, strength=proj.strength
                     )
+                    if proj.first_contact is None:
+                        proj.first_contact = tuple(float(v) for v in impact)
+                        proj.first_contact_kind = "structure"
+                        proj.destruction_center = proj.first_contact
+                        proj.destroyed_units = int(destroyed)
+                        self.record_projectile_event(
+                            proj, "structure", proj.first_contact, destroyed_units=destroyed,
+                        )
                     self.trigger_shake(0.55, 0.22, origin=proj.position, cam_pos=cam_pos)
                     events.append(f"pierce:{proj.skill_name}")
                     proj.pierce_budget -= 1
@@ -407,6 +450,11 @@ class CombatFeelEngine:
                         (p1.position[1] + p2.position[1]) * 0.5,
                         (p1.position[2] + p2.position[2]) * 0.5,
                     )
+                    for shot in (p1, p2):
+                        if shot.first_contact is None:
+                            shot.first_contact = tuple(float(v) for v in mid)
+                            shot.first_contact_kind = "projectile"
+                            self.record_projectile_event(shot, "projectile", mid)
                     import numpy as _np
                     import vector_rules_100 as _vr
                     imp1 = _vr.VectorImpulse(
@@ -474,6 +522,10 @@ class CombatFeelEngine:
                 tx, ty, tz = boss_ai._actor_pos(target)
                 hit_r = proj.radius + 3.2 * float(getattr(target, "size", 1.0))
                 if math.hypot(proj.position[0] - tx, proj.position[2] - tz) <= hit_r:
+                    if proj.first_contact is None:
+                        proj.first_contact = tuple(float(v) for v in proj.position)
+                        proj.first_contact_kind = "actor"
+                        self.record_projectile_event(proj, "actor", proj.position)
                     if attacker is not None:
                         prof = boss_ai.resolve_profile(attacker)
                         hp_before = target.hp if proj.slash_lock else None

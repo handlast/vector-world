@@ -496,6 +496,62 @@ class WebBridgeTest(unittest.TestCase):
         finally:
             bridge.close()
 
+    def test_training_cast_telemetry_separates_launch_contact_and_miss(self):
+        bridge = web_bridge.ArenaBridge(scene_id="skill_test_range")
+        try:
+            actor = bridge._duelist("ryomen_sukuna")
+            response = bridge.apply_command({
+                "type": "player_control",
+                "actor_id": actor.identifier,
+                "skill_key": "3",
+                "view": "first_person",
+                "yaw": 0.0,
+                "pitch": 0.0,
+                "forward": 1.0,
+                "strafe": 0.5,
+                "active": True,
+            })
+            result = response["skill_result"]
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["lock"]["ray_direction"], [-0.0, 0.0, -1.0])
+            self.assertEqual(result["lock"]["first_contact"], result["lock"]["impact"])
+            self.assertEqual(len(result["projectile_ids"]), 1)
+            shot_id = result["projectile_ids"][0]
+            shot = next(p for p in bridge.game.combat_feel.projectiles if p.identifier == shot_id)
+            self.assertEqual(list(shot.origin), result["lock"]["ray_origin"])
+            self.assertIsNone(shot.first_contact)
+            for _ in range(80):
+                bridge.advance(1.0 / 60.0)
+            event = next(
+                e for e in bridge.game.combat_feel.projectile_events
+                if e["projectile"] == shot_id and e["kind"] == "structure"
+            )
+            self.assertEqual(event["contact"], event["destruction_center"])
+            self.assertGreater(event["destroyed_units"], 0)
+        finally:
+            bridge.close()
+
+        bridge = web_bridge.ArenaBridge(scene_id="skill_test_range")
+        try:
+            actor = bridge._duelist("ryomen_sukuna")
+            response = bridge.apply_command({
+                "type": "player_control",
+                "actor_id": actor.identifier,
+                "skill_key": "3",
+                "view": "first_person",
+                "yaw": math.pi / 2.0,
+                "pitch": 0.0,
+                "active": True,
+            })
+            result = response["skill_result"]
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["reason"], "training_lock_miss")
+            self.assertIsNone(result["lock"])
+            self.assertEqual(result["projectile_ids"], [])
+            self.assertFalse(bridge.game.combat_feel.projectiles)
+        finally:
+            bridge.close()
+
     def test_auto_shutdown_triggers_on_disconnect_and_cancels_on_reconnect(self):
         import asyncio
 

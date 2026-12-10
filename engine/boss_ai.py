@@ -524,6 +524,8 @@ def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIP
     ux_kb, uz_kb = dx / dist, dz / dist
     blue_pull = skill_name == "lapse_blue" and getattr(attacker, "preset", "") == "gojo_satoru"
     is_mega_launch = not blue_pull and (applied >= 52.0 or skill_name in ("black_flash", "reversal_red", "hollow_purple", "unlimited_purple", "fuga_flame", "world_cutting_slash"))
+    if actual > 0.0 and skill_name == "reversal_red":
+        target.stagger_remaining = max(float(target.stagger_remaining), 0.9)
     if is_mega_launch:
         coll = getattr(game, "collision", None)
         boxes = getattr(coll, "boxes", None) or getattr(coll, "colliders", None) or []

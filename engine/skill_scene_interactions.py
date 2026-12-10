@@ -229,8 +229,9 @@ def actor_contact(game, skill, contact, *, scale=1.):
     if r.contact == "pressure":
         return move_loose(game, contact, radius=r.radius*1.5, impulse=7.*scale)
     if r.contact in ("blast", "uproot"):
+        destroyed = sd.destroy(game,r.contact,contact,r.radius,strength=r.strength*scale)
         moved = move_loose(game, contact, radius=r.radius * 1.4, impulse=(-7.5 if r.contact == "uproot" else 9.0) * scale)
-        return moved + sd.destroy(game,r.contact,contact,r.radius,strength=r.strength*scale)
+        return moved + destroyed
     # Touch/sweep did not touch an environmental object; Purple already swept
     # its travelled lane, and a stance or healing skill is not an impact blast.
     return 0

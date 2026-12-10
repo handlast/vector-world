@@ -3384,6 +3384,10 @@ class MonsterRoster:
                 if actor.freeze_remaining <= 0.0:
                     actor.vector_mode = ""
                     actor.vector_strength = 0.0
+            if actor.stagger_remaining > 0.0 and actor.preset != "colossus":
+                actor.stagger_remaining = max(0.0, actor.stagger_remaining - dt)
+                if actor.stagger_remaining <= 0.0:
+                    actor.poise = actor.max_poise
             if actor.time_lock_remaining > 0.0:
                 continue
             actor.patrol_phase += dt * actor.speed

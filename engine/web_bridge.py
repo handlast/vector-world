@@ -25,6 +25,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 import anime_director
+import blue_field
 import boss_ai
 import combat_feel
 import domain_engine
@@ -570,7 +571,7 @@ class ArenaBridge:
             tags.append("WORLD SLASH")
         if actor.ai_pending_skill:
             tags.append(actor.ai_pending_skill.upper().replace("_", " "))
-        if actor.time_lock_remaining > 0.0 or actor.freeze_remaining > 0.0:
+        if domain_engine.void_controlled(actor) or actor.time_lock_remaining > 0.0 or actor.freeze_remaining > 0.0:
             tags.append("VOID FROZEN")
         if float(getattr(actor, "domain_burnout", 0.0)) > 0.0:
             tags.append(f"术式熔断 {float(actor.domain_burnout):.1f}s")
@@ -616,6 +617,7 @@ class ArenaBridge:
                     "scale": round(float(actor.size), 3),
                     "pose": self._actor_pose(actor),
                     "tags": self._actor_tags(actor),
+                    "void_controlled": domain_engine.void_controlled(actor),
                     "player_controlled": player_controlled,
                     "skill_windup": skill_windup,
                     "domain_burnout": round(float(getattr(actor, "domain_burnout", 0.0)), 2),
@@ -676,6 +678,16 @@ class ArenaBridge:
                     "velocity": [round(float(v), 3) for v in projectile.velocity],
                     "origin": [round(float(v), 3) for v in projectile.origin],
                     "target": [round(float(v), 3) for v in projectile.target],
+                    "first_contact": (
+                        [round(float(v), 3) for v in projectile.first_contact]
+                        if projectile.first_contact is not None else None
+                    ),
+                    "first_contact_kind": projectile.first_contact_kind,
+                    "destruction_center": (
+                        [round(float(v), 3) for v in projectile.destruction_center]
+                        if projectile.destruction_center is not None else None
+                    ),
+                    "destroyed_units": int(projectile.destroyed_units),
                     "trail": [
                         [round(float(axis), 3) for axis in point]
                         for point in projectile.trail
@@ -805,6 +817,7 @@ class ArenaBridge:
             "target_lock": self._test_range_lock(self._test_player()),
             "rigid_blocks": self._serialize_rigid_blocks(),
             "projectiles": self._serialize_projectiles(),
+            "projectile_events": list(self.game.combat_feel.projectile_events),
             "world_slash_windup": self._world_slash_windup(),
             "world_slash_events": list(self.game.combat_feel.world_slash_events),
             "black_holes": [
@@ -1006,6 +1019,50 @@ class ArenaBridge:
             controlled[0] if controlled else None,
         )
 
+    def _test_range_ray_entry(self, indexes, origin, direction):
+        rasterizer = self.game.rasterizer
+        if rasterizer is None:
+            return None
+        valid_indexes = np.asarray(indexes, dtype=np.intp)
+        valid_indexes = valid_indexes[
+            (valid_indexes >= 0) & (valid_indexes < len(rasterizer.positions))
+        ]
+        if not len(valid_indexes):
+            return None
+        active = rasterizer.active[valid_indexes] & self._vector_solid[valid_indexes]
+        valid_indexes = valid_indexes[active]
+        if not len(valid_indexes):
+            return None
+        centers = rasterizer.positions[valid_indexes] + rasterizer.offsets[valid_indexes]
+        halves = np.repeat(self._vector_half_sizes[valid_indexes, None], 3, axis=1)
+        origin_vec = np.asarray(origin, dtype=np.float64)
+        direction_vec = np.asarray(direction, dtype=np.float64)
+        near = np.full(len(valid_indexes), -np.inf, dtype=np.float64)
+        far = np.full(len(valid_indexes), np.inf, dtype=np.float64)
+        axis_ok = np.ones(len(valid_indexes), dtype=bool)
+        for axis in range(3):
+            delta = centers[:, axis] - origin_vec[axis]
+            component = direction_vec[axis]
+            if abs(component) < 1e-9:
+                axis_ok &= np.abs(delta) <= halves[:, axis] + 1e-6
+                continue
+            t0 = (delta - halves[:, axis]) / component
+            t1 = (delta + halves[:, axis]) / component
+            near = np.maximum(near, np.minimum(t0, t1))
+            far = np.minimum(far, np.maximum(t0, t1))
+        distance = np.maximum(near, 0.0)
+        hits = axis_ok & (far >= distance)
+        if not np.any(hits):
+            return None
+        hit_indexes = np.flatnonzero(hits)
+        best = hit_indexes[int(np.argmin(distance[hit_indexes]))]
+        return (
+            float(distance[best]),
+            tuple(float(origin_vec[i] + direction_vec[i] * distance[best]) for i in range(3)),
+            int(valid_indexes[best]),
+            tuple(float(v) for v in centers[best]),
+        )
+
     def _test_range_lock(self, actor=None, view_yaw=None, view_pitch=None):
         if self.scene_id != "skill_test_range":
             return None
@@ -1016,6 +1073,9 @@ class ArenaBridge:
         ]
         if not targets:
             return None
+        direction = (0.0, 0.0, -1.0)
+        vector_index = None
+        vector_center = None
 
         if actor is not None:
             if view_yaw is None:
@@ -1033,35 +1093,21 @@ class ArenaBridge:
                 -math.cos(view_yaw) * cos_pitch,
             )
 
-            def entry_distance(item):
-                x, _, z = (float(v) for v in item["pos"])
-                width, height, depth = (float(v) for v in item["size"])
-                lo = (x - width * 0.5, 0.0, z - depth * 0.5)
-                hi = (x + width * 0.5, height, z + depth * 0.5)
-                near, far = 0.0, math.inf
-                for axis in range(3):
-                    if abs(direction[axis]) < 1e-9:
-                        if ray_origin[axis] < lo[axis] or ray_origin[axis] > hi[axis]:
-                            return math.inf
-                        continue
-                    a = (lo[axis] - ray_origin[axis]) / direction[axis]
-                    b = (hi[axis] - ray_origin[axis]) / direction[axis]
-                    if a > b:
-                        a, b = b, a
-                    near = max(near, a)
-                    far = min(far, b)
-                    if near > far:
-                        return math.inf
-                return near if far >= 0.0 else math.inf
-
-            target, distance = min(
-                ((item, entry_distance(item)) for item in targets),
-                key=lambda pair: pair[1],
-            )
-            if not math.isfinite(distance):
+            geometry_by_id = {
+                item["id"]: indexes
+                for item, (_, indexes) in zip(self._buildings, self._building_geometry)
+            }
+            target_hits = []
+            for item in targets:
+                hit = self._test_range_ray_entry(
+                    geometry_by_id.get(item["id"], ()), ray_origin, direction,
+                )
+                if hit is not None:
+                    target_hits.append((hit[0], item, hit[1], hit[2], hit[3]))
+            if not target_hits:
                 return None
-            impact = tuple(
-                ray_origin[axis] + direction[axis] * distance for axis in range(3)
+            distance, target, impact, vector_index, vector_center = min(
+                target_hits, key=lambda item: item[0],
             )
         else:
             ax, az = actor.anchor if actor is not None else self.game.world.shrine
@@ -1076,6 +1122,12 @@ class ArenaBridge:
         aim = (x, height * 0.45, z)
         if impact is None:
             impact = aim
+        if vector_center is None:
+            vector_center = aim
+        ray_delta = tuple(float(impact[i]) - float(ray_origin[i]) for i in range(3))
+        ray_length = math.sqrt(sum(value * value for value in ray_delta))
+        if ray_length > 1e-6:
+            direction = tuple(value / ray_length for value in ray_delta)
         return {
             "id": target["id"],
             "kind": target["kind"],
@@ -1084,6 +1136,12 @@ class ArenaBridge:
             "aim": [round(v, 3) for v in aim],
             "impact": [round(v, 3) for v in impact],
             "origin": [round(v, 3) for v in ray_origin],
+            "ray_origin": [round(v, 3) for v in ray_origin],
+            "ray_direction": [round(v, 6) for v in direction],
+            "first_contact": [round(v, 3) for v in impact],
+            "destruction_center": [round(v, 3) for v in impact],
+            "vector_index": vector_index,
+            "vector_center": [round(v, 3) for v in vector_center],
             "integrity": target["integrity"],
         }
 
@@ -1192,6 +1250,13 @@ class ArenaBridge:
             form = str(command.get("form", "standard"))
             ok = self._cast_domain_war(form=form, restage=command.get("restage") is True)
             return {"ok": ok, "form": form, **({} if ok else {"reason": "no_domain_overlap"})}
+        if kind == "blue_focus":
+            return blue_field.request(
+                self,
+                str(command.get("actor_id", "")),
+                str(command.get("field_id", "")),
+                str(command.get("mode", "")),
+            )
         if kind == "cast_skill":
             skill = str(command.get("skill", ""))
             owner_id = str(command.get("actor_id", ""))
@@ -1246,6 +1311,7 @@ class ArenaBridge:
             elif forward or strafe:
                 vx, vz = self._player_direction(actor, command, forward, strafe)
                 blocked = self._move_player(actor, vx * 9.0 / 60.0, vz * 9.0 / 60.0, slide=True)
+            skill_result = None
             if skill_key := str(command.get("skill_key", "")):
                 preset_skills = (
                     {
@@ -1268,6 +1334,7 @@ class ArenaBridge:
                 )
                 skill = preset_skills.get(skill_key) or PLAYER_CAST_SKILLS.get(skill_key)
                 if skill is not None:
+                    skill_result = {"skill": skill, "ok": False, "lock": None}
                     burnout_left = float(getattr(actor, "domain_burnout", 0.0))
                     if burnout_left > 0.0 and skill in shinjuku_duel.INNATE_CT_SKILLS:
                         self.event_feed.append({"t": round(float(self.game.elapsed), 2), "text": f"⚠ 术式熔断中（剩余 {burnout_left:.1f}s）！无法发动固有术式 — 可用体术/黑闪，或按 [R] 反转术式强行修复！"})
@@ -1279,31 +1346,51 @@ class ArenaBridge:
                     if skill == "world_cutting_slash" and self.scene_id != "skill_test_range" and not self._world_slash_ready(actor):
                         return {"ok": False, "reason": "world_slash_locked"}
                     locked_aim = None
+                    lock = None
                     if self.scene_id == "skill_test_range":
                         lock = self._test_range_lock(actor)
+                        skill_result["lock"] = lock
                         locked_aim = tuple(
                             lock["impact"]
                             if skill in combat_feel.PROJECTILE_VISUALS
                             else lock["aim"]
                         ) if lock is not None else None
                     if skill in DOMAIN_SKILLS:
-                        self._open_domain(actor, skill)
+                        skill_result["ok"] = self._open_domain(actor, skill) is not None
                     elif skill in anime_director.CHANT_LIBRARY and self.scene_id != "skill_test_range":
-                        self.director.start_chant(self, actor, skill)
+                        skill_result["ok"] = bool(self.director.start_chant(self, actor, skill))
+                        if not skill_result["ok"] and (
+                            self.director.active_chant is not None
+                            and self.director.active_chant.caster_id == actor.identifier
+                        ):
+                            skill_result["reason"] = "cast_busy"
                     elif skill == "black_flash" and self.scene_id != "skill_test_range":
                         opponent = self._opponent(actor)
                         if opponent is not None:
                             self.director._set_action(actor.identifier, "combo_kick", 0.34, dashing=True)
                             self.director._set_action(opponent.identifier, "hit_heavy", 0.45, hit_flash=0.35)
-                        self._spawn_skill(actor, skill, aim=locked_aim)
+                        skill_result["ok"] = bool(self._spawn_skill(actor, skill, aim=locked_aim))
                     else:
-                        self._spawn_skill(actor, skill, aim=locked_aim)
-            return {
+                        before_ids = {shot.identifier for shot in self.game.combat_feel.projectiles}
+                        skill_result["ok"] = bool(self._spawn_skill(actor, skill, aim=locked_aim))
+                        spawned = [
+                            shot.identifier for shot in self.game.combat_feel.projectiles
+                            if shot.identifier not in before_ids
+                        ]
+                        skill_result["projectile_ids"] = spawned
+                    if self.scene_id == "skill_test_range" and lock is None:
+                        skill_result["reason"] = "training_lock_miss"
+            response = {
                 "ok": True,
                 "actor": actor.identifier,
                 "pos": [actor.anchor[0], actor.anchor[1]],
                 "blocked": blocked,
             }
+            if skill_result is not None:
+                response["skill_result"] = skill_result
+                if skill_result.get("reason"):
+                    response["reason"] = skill_result["reason"]
+            return response
         if kind == "player_traverse":
             actor = self._actor(str(command.get("actor_id", "")))
             if actor is None or not getattr(actor, "_player_controlled", False):

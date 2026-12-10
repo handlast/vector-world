@@ -1382,6 +1382,7 @@ const projectileDirection = new THREE.Vector3();
 const projectileDelta = new THREE.Vector3();
 const projectileMid = new THREE.Vector3();
 const impactMarks = [];
+const seenProjectileEvents = new Set();
 
 function disposeSceneObject(object) {
   if (!object) return;
@@ -1418,9 +1419,27 @@ function addImpactMark(position, color) {
 }
 
 function removeProjectile(projectile, showImpact = true) {
-  if (showImpact) addImpactMark(projectile.target.toArray(), projectile.color);
+  if (showImpact && !projectile.impactHandled) {
+    addImpactMark(projectile.effectPoint.toArray(), projectile.color);
+  }
   for (const object of [projectile.group, projectile.guide, projectile.trailGlow, projectile.trailCore, projectile.targetMarker]) {
     disposeSceneObject(object);
+  }
+}
+
+function syncProjectileEvents(items) {
+  for (const event of items || []) {
+    const key = `${event.seq}:${event.projectile}`;
+    if (seenProjectileEvents.has(key)) continue;
+    seenProjectileEvents.add(key);
+    const active = projectiles.get(event.projectile);
+    if (active && Array.isArray(event.contact)) {
+      active.effectPoint.set(...(event.destruction_center ?? event.contact));
+      active.impactHandled = event.kind !== "miss";
+    }
+    if (event.kind !== "miss") {
+      addImpactMark(event.destruction_center ?? event.contact, event.color);
+    }
   }
 }
 
@@ -1445,6 +1464,7 @@ function syncProjectiles(items) {
     object.serverPosition.set(...item.pos);
     object.origin.set(...(item.origin ?? item.pos));
     object.target.set(...(item.target ?? item.pos));
+    if (Array.isArray(item.first_contact)) object.effectPoint.set(...item.first_contact);
     object.velocity.set(...item.velocity);
     object.lastSyncAt = now;
     object.group.position.lerp(object.serverPosition, object.synced ? 0.72 : 1);
@@ -1471,8 +1491,8 @@ function updateProjectileGeometry(object) {
   const current = object.group.position;
   setProjectileBeam(object.trailCore, object.origin, current, Math.max(0.20, object.radius * 0.13));
   setProjectileBeam(object.trailGlow, object.origin, current, Math.max(0.65, object.radius * 0.46));
-  setProjectileBeam(object.guide, object.origin, object.target, Math.max(0.055, object.radius * 0.025));
-  object.targetMarker.position.copy(object.target);
+  setProjectileBeam(object.guide, object.origin, object.effectPoint, Math.max(0.055, object.radius * 0.025));
+  object.targetMarker.position.copy(object.effectPoint);
   object.targetMarker.lookAt(camera.position);
   const pulse = 1 + Math.sin(performance.now() * 0.012) * 0.10;
   object.targetMarker.scale.setScalar(pulse);
@@ -1543,12 +1563,14 @@ function makeProjectile(item) {
     targetMarker,
     origin: new THREE.Vector3(...(item.origin ?? item.pos)),
     target: new THREE.Vector3(...(item.target ?? item.pos)),
+    effectPoint: new THREE.Vector3(...(item.target ?? item.pos)),
     serverPosition: new THREE.Vector3(...item.pos),
     velocity: new THREE.Vector3(...item.velocity),
     radius: Number(item.radius) || 1.5,
     color: item.color,
     lastSyncAt: performance.now(),
     synced: false,
+    impactHandled: false,
   };
 }
 
@@ -2510,6 +2532,7 @@ function applyState(payload) {
     for (const mesh of projectiles.rigidBlocks?.values() ?? []) scene.remove(mesh);
     projectiles.rigidBlocks?.clear();
     projectiles.clear();
+    seenProjectileEvents.clear();
     for (const object of blackHoles.values()) scene.remove(object.group);
     blackHoles.clear();
     fxDirector.clear();
@@ -2532,6 +2555,7 @@ function applyState(payload) {
   }
   if (payload.vector_rules) vectorRuleHud.update(payload.vector_rules);
   syncRigidBlocks(payload.rigid_blocks);
+  syncProjectileEvents(payload.projectile_events);
   syncProjectiles(payload.projectiles.filter((shot) => !shot.world_slash_lock));
   worldSlashFx.sync(payload);
   syncBlackHoles(payload.black_holes);

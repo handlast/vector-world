@@ -185,6 +185,11 @@ def get_actor_domain_spec(actor) -> DomainSpec | None:
     return BUILTIN_DOMAINS.get(mapped) if mapped else None
 
 
+def void_controlled(actor) -> bool:
+    """True only while an active Void exposure still holds this actor."""
+    return bool(getattr(actor, "_void_lock_sources", {}))
+
+
 @dataclass(frozen=True)
 class BarrierForm:
     radius_scale: float
@@ -489,6 +494,11 @@ class DomainManager:
             target.vector_mode = "domain_void"
             # Control is produced by exposure, not by skill identity or a fixed clash stun.
             target.vector_control_remaining = max(float(getattr(target, "vector_control_remaining", 0.0)), dt)
+            sources = getattr(target, "_void_lock_sources", None)
+            if not isinstance(sources, dict):
+                sources = {}
+                target._void_lock_sources = sources
+            sources[dom.owner_id] = dom
         elif dom.spec.sure_hit_effect == "ghost_suppression":
             target.speed = max(0.55, target.speed * (0.96 ** (dt / _SURE_HIT_INTERVAL)))
         if hasattr(target, "apply_damage"):
@@ -545,6 +555,7 @@ class DomainManager:
         by_id = self._actors(game)
         actors = sorted(by_id.values(), key=lambda a: a.identifier)
         for actor in actors:
+            actor._void_lock_sources = {}
             actor._domain_rct_active = False
             if getattr(actor, "domain_burnout", 0.0) > 0.0:
                 actor.domain_burnout = max(0.0, actor.domain_burnout - dt)
