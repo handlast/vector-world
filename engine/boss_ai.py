@@ -421,12 +421,37 @@ def _pick_skill(actor, target, profile: AIProfile, *, game=None) -> str:
     return top_pool[cast_n % len(top_pool)]
 
 
+def cleave_health_scale(attacker, target) -> float:
+    """One standard unit of Cleave power at most, sampled at impact."""
+    reference_hp = max(1.0, float(attacker.max_hp))
+    return min(1.0, max(0.0, float(target.hp) / reference_hp))
+
+
+CLEAVE_RELEASE_DURATION = 0.18
+
+
+def mark_cleave_release(game, actor, cast_id: str):
+    actor._cleave_release = (cast_id, float(game.elapsed) + CLEAVE_RELEASE_DURATION)
+
+
+def cleave_release_state(release, now: float):
+    if not release or release[1] <= now:
+        return None
+    cast_id, expires = release
+    return {"id": cast_id, "skill": "cleave", "remaining": expires - now,
+            "duration": CLEAVE_RELEASE_DURATION}
+
+
 def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIProfile, *, adaptation_exposure=None, impact=None, cast_plan=None, power_scale=1.0, loadout_cast_id="") -> float:
     """Apply damage, adaptation wheel progression, knockback impulse, and VFX/destruction."""
     base_dmg, dtype, dest_mode, dest_r, dest_str = SKILL_DAMAGE_PROFILE.get(
         skill_name, (40.0, "impact", "blast", 5.5, 1.1)
     )
     base_dmg *= power_scale
+    if skill_name == "cleave":
+        # Applies only to the direct contact technique, not Shrine's domain ticks.
+        # Bound its base force before normal resistance and counterplay.
+        base_dmg *= cleave_health_scale(attacker, target)
     payload_multipliers = {}
     # Apply 100-Rule Vector Engine 8x8 Attribute Matrix (R04/R05) + signature skill telemetry
     _vre = getattr(game, "vector_rule_engine", None)
@@ -1271,6 +1296,9 @@ def step_all(game, dt: float) -> list[str]:
                         events.append(f"{actor.identifier}:summon_cancelled:{skill}:{gate['state']}")
                         continue
                 contact_skill = skill == "cleave" or (profile.seek_touch and skill in ("domain_amplification", "black_flash"))
+                if skill == "cleave":
+                    cast_id = getattr(actor, "_cleave_ai_windup_id", f"{actor.identifier}:{actor.ai_cast_count}:cleave")
+                    mark_cleave_release(game, actor, cast_id)
                 if (contact_skill and not cleave_can_reach(game, actor, target)) or (
                     contextual_style and skill in (
                         "arcane_impact", "spatial_slash", "black_flash",
@@ -1453,6 +1481,8 @@ def step_all(game, dt: float) -> list[str]:
                 actor._duel_slash_target_id = target.identifier
                 actor._duel_slash_vector = tuple(b - a for a, b in zip(_actor_pos(actor), _actor_pos(target)))
             actor._committed_ai_target = (picked, target.identifier)
+            if picked == "cleave":
+                actor._cleave_ai_windup_id = f"{actor.identifier}:ai-cleave:{round(now * 1000)}"
             actor.ai_pending_skill = picked
             actor.ai_telegraph = profile.telegraph_time
 

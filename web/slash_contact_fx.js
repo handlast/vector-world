@@ -6,7 +6,10 @@ const NAMES = new Set(["dismantle", "cleave"]);
 const KIND = new Set(["actor_hit", "terrain_hit", "blocked", "immune"]);
 const MAX_CONTACTS = 7;
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
-const ON_SCREEN_TIME = { dismantle: .19, cleave: .12 };
+const ON_SCREEN_TIME = { dismantle: .19, cleave: .23 };
+const CLEAVE_ACTION_TIME = .12;
+const CLEAVE_TURN_TIME = .07;
+const CLEAVE_HEADINGS = [0, Math.PI / 2, Math.PI / 4, -Math.PI / 4];
 const coord = (a) => Array.isArray(a) && a.length === 3 && a.every(Number.isFinite);
 const finite = (v, fallback) => Number.isFinite(v) ? v : fallback;
 
@@ -144,13 +147,13 @@ export class SlashContactCursor {
   }
 }
 
-function slashMarkGeometry(angle, span, bend, width) {
+function slashMarkGeometry(angle, span, bend, width, centered = false) {
   const coords = [], indices = [];
   const cos = Math.cos(angle), sin = Math.sin(angle);
   for (let i = 0; i <= 8; i++) {
     const x = span * (i / 8 - .5);
     const bulge = Math.sin(Math.PI * i / 8);
-    const y = bulge * bend;
+    const y = (bulge - (centered ? 1 : 0)) * bend;
     const w = bulge * width;
     coords.push(x * cos - (y - w) * sin, x * sin + (y - w) * cos, 0,
       x * cos - (y + w) * sin, x * sin + (y + w) * cos, 0);
@@ -164,7 +167,7 @@ function slashMarkGeometry(angle, span, bend, width) {
 
 const MARKS = [
   [0, 2.55, .20, .102], // 解: one clear line across the real contact point
-  [.12, 1.23, .055, .047], // 捌: a short score, not a second blade
+  [0, 1.92, .10, .085, true], // 捌: one short score centered on its pivot
 ];
 
 export class SlashContactFx {
@@ -176,7 +179,7 @@ export class SlashContactFx {
     this.points = new Map();
     this.casterContacts = new Map();
     const bodies = MARKS.map((args) => slashMarkGeometry(...args));
-    const rims = MARKS.map(([angle, span, bend, width]) => slashMarkGeometry(angle, span * .97, bend, width * .41));
+    const rims = MARKS.map(([angle, span, bend, width, centered]) => slashMarkGeometry(angle, span * .97, bend, width * .43, centered));
     this.pool = Array.from({ length: MAX_CONTACTS }, () => {
       const group = new THREE.Group();
       group.name = "native-slash-contact";
@@ -195,10 +198,12 @@ export class SlashContactFx {
     });
     this.recent = null;
     this.next = 0;
+    this.nextCleaveHeading = 0;
   }
 
   reset() {
     this.cursor.reset();
+    this.nextCleaveHeading = 0;
     this.points.clear();
     this.casterContacts.clear();
     this.recent = null;
@@ -216,6 +221,14 @@ export class SlashContactFx {
       p.event = event;
       p.painted = false;
       p.age = 0;
+      // Accepted actor hits alone move the deterministic pattern forward.
+      // A blocked hit, unrelated slash, or repeated network frame does not.
+      p.cleaveBaseHeading = null;
+      if (event.kind === "actor_hit" && event.skill === "cleave") {
+        p.cleaveBaseHeading = CLEAVE_HEADINGS[this.nextCleaveHeading];
+        this.nextCleaveHeading = (this.nextCleaveHeading + 1) % CLEAVE_HEADINGS.length;
+      }
+      p.roll = 0;
       p.duration = event.kind === "actor_hit" ? ON_SCREEN_TIME[event.skill] : .105;
       this.recent = event;
     }
@@ -244,8 +257,8 @@ export class SlashContactFx {
       const local = pulse.age / duration;
       const actual = event.kind === "actor_hit";
       const cleave = event.skill === "cleave";
-      if (actual && cleave && event.actorId && event.targetId) {
-        this.casterContacts.set(event.actorId, { skill: event.skill, progress: local });
+      if (actual && cleave && event.actorId && event.targetId && pulse.age < CLEAVE_ACTION_TIME) {
+        this.casterContacts.set(event.actorId, { skill: event.skill, progress: pulse.age / CLEAVE_ACTION_TIME });
       }
       if (cleave && (event.kind === "blocked" || event.kind === "immune")) {
         group.visible = false; // A stopped hand does not leave a wound.
@@ -256,7 +269,12 @@ export class SlashContactFx {
       group.quaternion.copy(camera.quaternion);
       this.scratch.set(...event.direction).applyQuaternion(this.viewInverse);
       const tilt = this.scratch.x < 0 ? -.43 : .43;
-      group.rotateOnAxis(Z_AXIS, actual && cleave ? tilt * .68 : tilt);
+      // Roll the same cut around its center and let it settle; never spawn a
+      // second wound or drag the center along the flight/attack direction.
+      const pivot = Math.max(0, 1 - pulse.age / CLEAVE_TURN_TIME);
+      pulse.roll = pulse.cleaveBaseHeading === null
+        ? tilt : pulse.cleaveBaseHeading - Math.sign(tilt) * .25 * pivot * pivot;
+      group.rotateOnAxis(Z_AXIS, pulse.roll);
       // Voxel bodies and browser rigs use different art bounds. Keep the
       // exact world contact as event.point; a victim mark follows the visible
       // body, never the invisible height of a proxy collider. Terrain stays
@@ -268,14 +286,24 @@ export class SlashContactFx {
         continue;
       }
       group.position.set(...(coord(renderedPoint) ? renderedPoint : event.point));
+      if (actual && cleave && coord(renderedPoint)) {
+        // Expose the same score in front of the visible wrist/forearm, not
+        // by drawing through the whole scene. Moving along the view ray
+        // does not move its screen center or the authoritative hit point.
+        this.scratch.copy(camera.position).sub(group.position);
+        const distance = this.scratch.length();
+        if (distance > .75) group.position.addScaledVector(this.scratch, .34 / distance);
+      }
       const mark = actual && cleave ? 1 : 0;
       for (const [i, { body, rim }] of marks.entries()) {
         body.visible = rim.visible = i === mark;
         if (i !== mark) continue;
-        const alpha = Math.pow(1 - local, 1.5);
+        const alpha = actual && cleave
+          ? Math.pow(Math.min(1, (duration - pulse.age) / (duration - .047)), 1.45)
+          : Math.pow(1 - local, 1.5);
         body.material.opacity = alpha * (actual ? .92 : .54);
-        rim.material.opacity = alpha * (actual && cleave ? .54 : actual ? .90 : .38);
-        rim.material.color.setHex(actual && cleave ? 0xe8bca9 : actual ? 0xffecea : event.kind === "terrain_hit" ? 0xe3cdad : 0xb3d3e2);
+        rim.material.opacity = alpha * (actual && cleave ? .94 : actual ? .90 : .38);
+        rim.material.color.setHex(actual && cleave ? 0xffdbca : actual ? 0xffecea : event.kind === "terrain_hit" ? 0xe3cdad : 0xb3d3e2);
       }
       if (actual && pulse.age < .12) {
         const weight = cleave ? 1 : .68;
@@ -300,9 +328,10 @@ export class SlashContactFx {
     return {
       sequence: this.cursor.sequence,
       recent: this.recent,
-      active: this.pool.filter((p) => p.group.visible && p.event).map(({ group, event, marks, age }) => ({
+      active: this.pool.filter((p) => p.group.visible && p.event).map(({ group, event, marks, age, roll, cleaveBaseHeading }) => ({
         seq: event.seq, skill: event.skill, kind: event.kind, pos: group.position.toArray(), point: event.point,
         targetId: event.targetId, age, cuts: marks.filter(({ body }) => body.visible).length,
+        ...(cleaveBaseHeading === null ? {} : { roll, baseHeading: cleaveBaseHeading }),
       })),
     };
   }

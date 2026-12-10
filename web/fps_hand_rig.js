@@ -424,7 +424,25 @@ export class FpsHandRig {
       this.fugaBow.visible = true;
       this.fugaBow.position.set(-0.04, -0.08, -0.62);
       this.fugaArrow.position.z = 0.05 + draw * 0.14;
-    } else if (g === "sign_dismantle" || g === "sign_cleave" || g === "sign_world_slash") {
+    } else if (g === "sign_cleave") {
+      const windup = observedGesture?.stage === "windup";
+      const ease = THREE.MathUtils.smoothstep;
+      const load = windup ? ease(p, 0, .86) : 1;
+      const sweep = windup ? 0 : ease(observedGesture ? p : .18 + .82 * p, 0, .62);
+      const recover = windup ? 0 : ease(p, .62, 1);
+      // Open vertical edge rises beside the right shoulder, then moves down
+      // and across the view in one continuous committed diagonal motion.
+      rPos.set(.235 - .059 * load - .43 * sweep + .46 * recover,
+        -.16 + .23 * load - .33 * sweep + .09 * recover,
+        -.51 + .08 * load - .27 * sweep + .16 * recover);
+      rRot.set(.34 + .25 * load - .56 * sweep + .31 * recover,
+        -.28 + .74 * load - .58 * sweep - .16 * recover,
+        .16 + .91 * load - 1.65 * sweep + .65 * recover);
+      this._setFingers(this.right, {
+        thumb: [.49, -.23, 0], index: [.038, 0, 0], middle: [.038, 0, 0],
+        ring: [.045, 0, 0], pinky: [.06, 0, 0],
+      });
+    } else if (g === "sign_dismantle" || g === "sign_world_slash") {
       // Sukuna Slash / World Slash: sweeping palm slash across screen!
       const sweep = Math.sin(Math.min(1.0, p * 1.5) * Math.PI);
       rPos.set(0.24 - sweep * 0.44, -0.12 + sweep * 0.06, -0.44 - sweep * 0.14);

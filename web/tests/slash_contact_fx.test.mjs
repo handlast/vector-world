@@ -18,6 +18,7 @@ const { PerspectiveCamera, Scene, Vector3 } = await import("three");
 const { makeDismantleBlade, dismantleShape, isTravelingSlash, makeProjectileElementArt, projectileArtTraits, SlashContactCursor, SlashContactFx } =
   await import("../slash_contact_fx.js");
 const { AnimeCombatRig } = await import("../anime_combat_rig.js");
+const { FpsHandRig } = await import("../fps_hand_rig.js");
 const contact = (data = {}) => ({
   seq: 1, skill: "dismantle", kind: "actor_hit", actor_id: "s", target_id: "g",
   point: [4, 2, 8], direction: [1, 0, 0], damage: 31, ...data,
@@ -114,22 +115,39 @@ test("a victim mark can fit the visible body while keeping the wire collision an
   assert.deepEqual(fx.diagnostics.active.map(({ kind }) => kind), ["terrain_hit"]);
 });
 
-test("authoritative Cleave contact adds a palm follow-through, not an unconfirmed windup on a different actor", () => {
+test("Cleave rig loads an open hand by the shoulder, then chops across and down only upon release", () => {
   const rig = new AnimeCombatRig("ryomen_sukuna", new Scene());
   const state = { id: "s", pos: [0, 0, 0], yaw: 0, scale: 1, pose: "windup",
-    skill_windup: { id: "s:1:cleave", skill: "cleave", remaining: .45 } };
+    skill_windup: { id: "s:1:cleave", skill: "cleave", duration: .40, remaining: .40 } };
+  const rightTip = () => rig.root.worldToLocal(rig.cleaveKnifeHand.localToWorld(new Vector3(0, -.2, 0)));
   rig.update(state, null, 1/60);
   const early = rig.rightShoulder.rotation.x;
-  rig.update({ ...state, skill_windup: { ...state.skill_windup, remaining: .05 } }, null, 1/60);
+  rig.update({ ...state, skill_windup: { ...state.skill_windup, remaining: .02 } }, null, 1/60);
   const late = rig.rightShoulder.rotation.x;
-  assert.ok(late < early - .3);
-  rig.update({ ...state, skill_windup: null, pose: "idle" }, null, 1/60, null, false,
-    { followThrough: { skill: "cleave", progress: .05 } });
-  assert.ok(rig.rightShoulder.rotation.x < late - .4);
+  const loaded = rightTip();
+  assert.ok(late < early - .6);
+  assert.equal(rig.cleaveKnifeHand.visible, true);
+  assert.equal(rig.rightHandDefault.visible, false);
+
+  const idle = { ...state, skill_windup: null, pose: "idle" };
+  rig.update(idle, null, 1/60);
+  assert.equal(rig.cleaveKnifeHand.visible, false);
+  assert.equal(rig.rightHandDefault.visible, true);
+
+  const release = { ...idle, skill_release: { ...state.skill_windup, duration: .18, remaining: .07 } };
+  // The animation can depict a committed miss without manufacturing a hit.
+  rig.update(release, null, 1/60);
+  const swept = rightTip();
+  assert.ok(swept.x < loaded.x - .6 && swept.y < loaded.y - .45, { loaded, swept });
+  assert.equal(rig.cleaveKnifeHand.visible, true);
+  rig.update({ ...release, pose: "stun" }, null, 1/60);
+  assert.equal(rig.cleaveKnifeHand.visible, false);
+  rig.update(idle, null, 1/60, null, false, { followThrough: { skill: "cleave", progress: .4 } });
+  assert.equal(rig.cleaveKnifeHand.visible, true);
   rig.dispose();
 });
 
-test("Cleave is a short narrow score with a quick fade, not a flying blade or a large X", () => {
+test("Cleave is one short readable score that outlasts the hit pose, not a flying blade or a large X", () => {
   const scene = new Scene();
   const camera = new PerspectiveCamera();
   const fx = new SlashContactFx(scene);
@@ -141,12 +159,92 @@ test("Cleave is a short narrow score with a quick fade, not a flying blade or a 
   const { geometry, material } = distinctCuts[1];
   geometry.computeBoundingBox();
   const size = geometry.boundingBox.getSize(new Vector3());
-  assert.ok(size.x > 1 && size.x < 1.3 && size.y < .2);
+  assert.ok(size.x > 1.75 && size.x < 2 && size.y < .2);
+  const points = geometry.getAttribute("position");
+  assert.equal(points.getX(8), 0);
+  assert.ok(Math.abs(points.getY(8) + points.getY(9)) < 1e-6);
   const initialOpacity = material.opacity;
   fx.advance(.05, camera);
   assert.ok(material.opacity < initialOpacity);
   assert.ok(fx.impactFor("g").hold > 0);
-  fx.advance(.05, camera);
+  fx.advance(.06, camera);
+  fx.advance(.04, camera);
+  assert.equal(fx.diagnostics.active.length, 1);
+  assert.equal(fx.followThroughFor("s"), null);
+  assert.equal(fx.impactFor("g"), null);
+  fx.advance(.06, camera);
   fx.advance(.03, camera);
   assert.equal(fx.diagnostics.active.length, 0);
+});
+
+test("successive confirmed Cleaves pivot once at the same point in four distinct headings", () => {
+  const expected = [0, Math.PI / 2, Math.PI / 4, -Math.PI / 4, 0];
+  const fx = new SlashContactFx(new Scene());
+  const camera = new PerspectiveCamera();
+  for (let i = 0; i < expected.length; i++) {
+    const seq = 3 * i;
+    const actual = contact({ seq: seq + 3, skill: "cleave" });
+    fx.sync([
+      contact({ seq: seq + 1, skill: "cleave", kind: "blocked", damage: 0 }),
+      contact({ seq: seq + 2 }),
+      actual, actual,
+    ]);
+    fx.advance(0, camera);
+    const start = fx.diagnostics.active.find((v) => v.seq === actual.seq);
+    assert.equal(start.baseHeading, expected[i]);
+    assert.equal(start.cuts, 1);
+    assert.notEqual(start.roll, start.baseHeading);
+    fx.advance(.045, camera);
+    fx.advance(.045, camera);
+    const settled = fx.diagnostics.active.find((v) => v.seq === actual.seq);
+    assert.equal(settled.roll, expected[i]);
+    assert.equal(settled.cuts, 1);
+    assert.deepEqual(settled.pos, start.pos);
+    assert.deepEqual(settled.pos, actual.point);
+    for (let n = 0; n < 4; n++) fx.advance(.061, camera);
+  }
+  fx.reset();
+  fx.sync([contact({ skill: "cleave" })]);
+  fx.advance(0, camera);
+  assert.equal(fx.diagnostics.active[0].baseHeading, 0);
+});
+
+test("FPS open knife-hand rises at right then descends across the display without any skill props", () => {
+  for (const aspect of [16/9, 9/16]) {
+    const camera = new PerspectiveCamera(58, aspect, .05, 100);
+    const hands = new FpsHandRig(camera);
+    hands.setPreset("ryomen_sukuna");
+    hands.setVisible(true);
+    const middleTip = () => hands.right.fingers.middle.localToWorld(new Vector3(0, 0, -.102)).project(camera);
+    hands.update(1/60, false, { name:"sign_cleave", stage:"windup", progress:.90 });
+    assert.ok(middleTip().toArray().every((coordinate)=>Math.abs(coordinate)<1.0), [aspect, middleTip()]);
+    const chamber = hands.handMeshes.right;
+    hands.update(1/60, false, { name:"sign_cleave", stage:"release", progress:.62 });
+    const chop = hands.handMeshes.right;
+    assert.ok(chamber.visible && chop.visible, {aspect,chamber,chop});
+    assert.ok(chop.mount[0] < chamber.mount[0] && chop.mount[1] < chamber.mount[1]);
+    assert.ok(Object.entries(chop.fingerCurl).filter(([f])=>f!=="thumb").every(([,curl])=>curl<.1));
+    assert.equal(hands.sealRing.visible, false);
+    assert.equal(hands.bfSpark.visible, false);
+    hands.update(1/60, false, null);
+    assert.equal(hands.renderedGesture, "idle");
+  }
+});
+
+test("Cleave mark draws above the victim wrist along the same projected ray", () => {
+  const fx = new SlashContactFx(new Scene());
+  const camera = new PerspectiveCamera(60, 1.7, .05, 180);
+  camera.position.set(1, 2, 12);
+  camera.lookAt(0, 2, 0);
+  camera.updateMatrixWorld();
+  const anchor = new Vector3(2, 3, 1);
+  const c = contact({ skill:"cleave" });
+  fx.sync([c]);
+  fx.advance(0, camera, true, () => anchor.toArray());
+  const active = fx.diagnostics.active[0];
+  const rendered = new Vector3(...active.pos);
+  assert.deepEqual(active.point, c.point);
+  assert.ok(rendered.distanceTo(camera.position) < anchor.distanceTo(camera.position));
+  const projection = rendered.project(camera).sub(anchor.project(camera));
+  assert.ok(Math.hypot(projection.x, projection.y) < 1e-9);
 });

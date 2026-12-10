@@ -55,6 +55,7 @@ RULE_LLM_PROVIDER = None
 VEC1_MAGIC = 0x31434556
 ENV_MAX_SCALE = 6.0
 ACTOR_MAX_SCALE = 1.25
+CLEAVE_PLAYER_WINDUP = 0.40
 
 
 def set_rule_llm_provider(provider):
@@ -103,11 +104,14 @@ class ArenaBridge:
         self._vector_actor_points = 0
         self.skill_ab = None
         self._skill_ab_sequence = 0
+        self._manual_cleave = {}
+        self._manual_cleave_seq = 0
         self._start_game(scene_id)
 
     def _start_game(self, scene_id: str, *, scene_path=None):
         domain_sequence = self.game.domain_manager.event_sequence if self.game is not None else 0
         self.close()
+        self._manual_cleave.clear()
         self.skill_ab = None
         self.scene_id = scene_id
         runtime_root = ROOT / "tmp"
@@ -494,13 +498,24 @@ class ArenaBridge:
             # Per-actor observation only; the director's shared cinematic
             # chant may show the opponent when both are casting.
             skill_windup = None
-            if not player_controlled and pending_skill and windup_remaining > 0.0:
+            manual = self._manual_cleave.get(actor.identifier) if player_controlled else None
+            now = float(self.game.elapsed)
+            if manual is not None:
+                cast_id, _, due = manual
+                skill_windup = {"id": cast_id, "skill": "cleave", "remaining": max(0.0, due - now),
+                                "duration": CLEAVE_PLAYER_WINDUP}
+            elif not player_controlled and pending_skill and windup_remaining > 0.0:
                 cast_count = int(getattr(actor, "ai_cast_count", 0))
                 skill_windup = {
                     "id": f"{actor.identifier}:{cast_count}:{pending_skill}",
                     "skill": pending_skill,
                     "remaining": windup_remaining,
                 }
+                if pending_skill == "cleave":
+                    skill_windup["id"] = getattr(actor, "_cleave_ai_windup_id", skill_windup["id"])
+                    skill_windup["duration"] = boss_ai.resolve_profile(actor).telegraph_time
+            release = getattr(actor, "_cleave_release", None)
+            skill_release = boss_ai.cleave_release_state(release, now)
             actors.append(
                 {
                     "id": actor.identifier,
@@ -519,6 +534,7 @@ class ArenaBridge:
                     "tags": self._actor_tags(actor),
                     "player_controlled": player_controlled,
                     "skill_windup": skill_windup,
+                    "skill_release": skill_release,
                     "domain_burnout": round(float(getattr(actor, "domain_burnout", 0.0)), 2),
                     "tactical_state": str(getattr(actor, "_tactical_state", "neutral") or "neutral"),
                     "tactical_tag": str(getattr(actor, "_tactical_tag", "") or ""),
@@ -809,6 +825,7 @@ class ArenaBridge:
         }
         effective_dt = max(0.0, min(0.08, float(dt) * float(self.game.time_scale)))
         self.game.update(effective_dt)
+        self._advance_manual_cleave()
         self.director.step(self, effective_dt)
         self.vector_compiler.step(self, effective_dt)
         for identifier, until in tuple(self.invincible_until.items()):
@@ -933,10 +950,28 @@ class ArenaBridge:
             and shinjuku_duel.world_slash_ready(actor, self._opponent(actor))
         )
 
-    def _spawn_skill(self, actor, skill: str, *, aim=None):
+    def _advance_manual_cleave(self):
+        now = float(self.game.elapsed)
+        for owner_id, (cast_id, target_id, due) in tuple(self._manual_cleave.items()):
+            actor = self._actor(owner_id)
+            if (actor is None or not actor.alive or not getattr(actor, "_player_controlled", False)
+                    or getattr(actor, "frozen", False) or getattr(actor, "time_lock_remaining", 0) > 0
+                    or getattr(actor, "stagger_remaining", 0) > 0 or getattr(actor, "domain_burnout", 0) > 0):
+                del self._manual_cleave[owner_id]
+                continue
+            if now < due:
+                continue
+            del self._manual_cleave[owner_id]
+            boss_ai.mark_cleave_release(self.game, actor, cast_id)
+            target = self._actor(target_id)
+            if (target is not None and target.alive and target.roster_visible
+                    and boss_ai.are_factions_hostile(actor.faction, target.faction)):
+                self._spawn_skill(actor, "cleave", target=target)
+
+    def _spawn_skill(self, actor, skill: str, *, aim=None, target=None):
         if actor is None:
             return False
-        opponent = self._opponent(actor)
+        opponent = target if target is not None else self._opponent(actor)
         if opponent is None:
             return False
         if skill == "cleave" and not boss_ai.cleave_can_reach(self.game, actor, opponent):
@@ -1129,6 +1164,8 @@ class ArenaBridge:
                 )
                 skill = preset_skills.get(skill_key) or PLAYER_CAST_SKILLS.get(skill_key)
                 if skill is not None:
+                    if actor.identifier in self._manual_cleave:
+                        return {"ok": False, "reason": "cast_busy", "skill": skill}
                     burnout_left = float(getattr(actor, "domain_burnout", 0.0))
                     if burnout_left > 0.0 and skill in shinjuku_duel.INNATE_CT_SKILLS:
                         self.event_feed.append({"t": round(float(self.game.elapsed), 2), "text": f"⚠ 术式熔断中（剩余 {burnout_left:.1f}s）！无法发动固有术式 — 可用体术/黑闪，或按 [R] 反转术式强行修复！"})
@@ -1139,6 +1176,19 @@ class ArenaBridge:
                         }
                     if skill == "world_cutting_slash" and not self._world_slash_ready(actor):
                         return {"ok": False, "reason": "world_slash_locked"}
+                    if skill == "cleave":
+                        if (getattr(actor, "frozen", False) or getattr(actor, "time_lock_remaining", 0) > 0
+                                or getattr(actor, "stagger_remaining", 0) > 0
+                                or boss_ai.cleave_release_state(getattr(actor, "_cleave_release", None), float(self.game.elapsed))):
+                            return {"ok": False, "reason": "cast_busy", "skill": skill}
+                        self._manual_cleave_seq += 1
+                        cast_id = f"{actor.identifier}:manual-cleave:{self._manual_cleave_seq}"
+                        target = self._opponent(actor)
+                        self._manual_cleave[actor.identifier] = (cast_id, target.identifier if target else "",
+                            float(self.game.elapsed) + CLEAVE_PLAYER_WINDUP)
+                        return {"ok": True, "actor": actor.identifier, "skill": "cleave", "windup": True,
+                                "phase": "windup", "windup_remaining": CLEAVE_PLAYER_WINDUP,
+                                "pos": list(actor.anchor), "blocked": blocked}
                     if skill in anime_director.CHANT_LIBRARY:
                         # Player skill inputs cannot replace an in-flight chant or
                         # skip its own release recovery. Read-only AI tells have

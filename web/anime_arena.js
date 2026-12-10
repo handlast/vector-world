@@ -2398,8 +2398,12 @@ function connectWebSocket() {
       if (skillAB.acknowledge(payload)) return;
       if (payload.ok && (payload.skill === "dismantle" || payload.skill === "cleave")
           && payload.actor === playerActorId && cameraMode === "player") {
-        fpsHands.triggerGesture(payload.skill === "cleave" ? "sign_cleave" : "sign_dismantle", .30);
-        pulseCrosshair();
+        // A windup ACK admits the cast; it does not mean hand or hit
+        // release yet. The following snapshots animate the open palm.
+        if (payload.skill !== "cleave" || payload.phase !== "windup") {
+          fpsHands.triggerGesture(payload.skill === "cleave" ? "sign_cleave" : "sign_dismantle", .30);
+          pulseCrosshair();
+        }
         return;
       }
       // Movement/lease acknowledgements aren't ability confirmations.
@@ -2843,8 +2847,8 @@ function bindUi() {
       // Instant strikes have no chant to observe. Keep their brief local
       // swing cues; longer signs enter only after real cast telemetry arrives.
       if (key === "4") fpsHands.triggerGesture("sign_black_flash", 0.34);
-      // 解/捌 wait for their server-accepted cast ACK; a denied distant
-      // Cleave cannot play an outstretched hand or local contact mark.
+      // 解 waits for a cast ACK; 捌 reads its authoritative cast snapshots.
+      // A miss may have a hand release, but never a contact mark.
     }
   });
   window.addEventListener("keyup", (event) => {

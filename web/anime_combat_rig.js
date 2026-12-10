@@ -599,7 +599,20 @@ export class AnimeCombatRig {
     this.rightHand = new THREE.Group();
     this.rightHand.position.y = -0.58;
     this.rightElbow.add(this.rightHand);
-    this.rightHand.add(outlined(new THREE.SphereGeometry(0.088, 10, 10), handMat));
+    this.rightHandDefault = outlined(new THREE.SphereGeometry(0.088, 10, 10), handMat);
+    this.rightHand.add(this.rightHandDefault);
+    if (isSukuna) {
+      // An edge-on open hand (four fingers together, thumb tucked),
+      // not the rounded guard fist with a different wrist angle.
+      this.cleaveKnifeHand = joinedDetail([
+        new THREE.BoxGeometry(.115, .145, .065).translate(0, -.031, 0),
+        ...[.094, .111, .108, .083].map((length, i) =>
+          new THREE.BoxGeometry(.023, length, .044).translate((i - 1.5) * .027, -.10 - length / 2, 0)),
+        new THREE.BoxGeometry(.043, .065, .036).rotateZ(-.38).translate(-.053, -.047, .018),
+      ], handMat, "cleave-open-knife-hand", true);
+      this.cleaveKnifeHand.visible = false;
+      this.rightHand.add(this.cleaveKnifeHand);
+    }
 
     if (hasBattleClothes) {
       const cuff = celMat(isGojo ? palette.jacket : isSukuna ? 0xe9ddcc : 0xbdb5a7);
@@ -964,13 +977,15 @@ export class AnimeCombatRig {
       this.duelDisplay = null;
     }
     const native = actorState.skill_windup;
-    if (actorState.pose !== "hit" && actorState.pose !== "stun" && native?.skill === "cleave" && native.remaining > 0) {
+    const nativeRelease = actorState.skill_release;
+    const canChop = actorState.pose !== "hit" && actorState.pose !== "stun";
+    if (canChop && native?.skill === "cleave" && native.remaining > 0) {
       // Distinct shoulder/hand leading silhouette, from this caster's own
       // reported wind-up; no outstretched attack on announced cancel.
       const key = `${actorState.id}:${native.id}`;
       if (key !== this.cleaveWindupKey) {
         this.cleaveWindupKey = key;
-        this.cleaveWindupTotal = native.remaining;
+        this.cleaveWindupTotal = native.duration > 0 ? native.duration : native.remaining;
       }
       actionInfo = {
         action: "native_cleave_windup",
@@ -978,8 +993,12 @@ export class AnimeCombatRig {
       };
     } else {
       this.cleaveWindupKey = "";
-      if (actorState.pose !== "hit" && actorState.pose !== "stun" && slash?.followThrough?.skill === "cleave") {
-        actionInfo = { action: "native_cleave_touch", progress: slash.followThrough.progress };
+      if (canChop && nativeRelease?.skill === "cleave" && nativeRelease.remaining > 0 && nativeRelease.duration > 0) {
+        actionInfo = { action: "native_cleave_chop",
+          progress: THREE.MathUtils.clamp(1 - nativeRelease.remaining / nativeRelease.duration, 0, 1) };
+      } else if (canChop && slash?.followThrough?.skill === "cleave") {
+        // Legacy/direct diagnostic casts only tell us the confirmed contact.
+        actionInfo = { action: "native_cleave_chop", progress: .27 + slash.followThrough.progress * .73 };
       }
     }
     const targetPos = new THREE.Vector3(
@@ -1002,6 +1021,10 @@ export class AnimeCombatRig {
     const now = performance.now() * 0.001;
 
     this.rigBinding.resetCorePose();
+    if (this.cleaveKnifeHand) {
+      this.cleaveKnifeHand.visible = action === "native_cleave_windup" || action === "native_cleave_chop";
+      this.rightHandDefault.visible = !this.cleaveKnifeHand.visible;
+    }
 
     this.leftHandOrb.visible = false;
     this.rightHandOrb.visible = false;
@@ -1068,25 +1091,27 @@ export class AnimeCombatRig {
       this.rightHip.rotation.set(.28, 0, -.17);
       this.leftKnee.rotation.x = .54;
       this.rightKnee.rotation.x = .48;
-    } else if (action === "native_cleave_windup" || action === "native_cleave_touch") {
-      // Palm moves from hip to target-side face; the near contact mark
-      // carries the cut, not a line between fighters.
-      const touched = action === "native_cleave_touch";
-      const extend = touched ? 1 - THREE.MathUtils.smoothstep(p, .25, 1)
-        : .48 * THREE.MathUtils.smoothstep(p, .15, .88);
-      const brace = touched ? .21 + .17 * extend : .17 + .24 * p;
-      this.hips.position.y = 1.81 - brace;
-      this.spine.rotation.set(.13 + .22 * extend, -.48 + .71 * extend, -.13 * extend);
-      this.neck.rotation.y = .29 - .40 * extend;
-      this.rightShoulder.rotation.set(-.47 - 1.16 * extend, -.30 + .29 * extend, -.33 + .23 * extend);
-      this.rightElbow.rotation.x = -.31 - .72 * (1 - extend);
-      this.rightHand.rotation.x = .26 + .47 * extend;
-      this.leftShoulder.rotation.set(-.50, .31, .30);
-      this.leftElbow.rotation.x = -1.38;
-      this.leftHip.rotation.set(-.37 * extend - .14, 0, .15);
-      this.rightHip.rotation.set(.25 * extend, 0, -.17);
-      this.leftKnee.rotation.x = .31 + .20 * extend;
-      this.rightKnee.rotation.x = .23 + .19 * extend;
+    } else if (action === "native_cleave_windup" || action === "native_cleave_chop") {
+      // Load the open, edge-on palm beside the right shoulder. On
+      // authoritative release slice down and across; never hold onto a target.
+      const release = action === "native_cleave_chop";
+      const lift = release ? 1 : THREE.MathUtils.smoothstep(p, 0, .89);
+      const sweep = release ? THREE.MathUtils.smoothstep(p, 0, .62) : 0;
+      const recover = release ? THREE.MathUtils.smoothstep(p, .62, 1) : 0;
+      this.hips.position.y = 1.71 - .14 * lift - .12 * sweep + .15 * recover;
+      this.spine.rotation.set(.03 + .31 * sweep - .19 * recover, .47 * lift - 1.13 * sweep + .49 * recover, -.11 * lift + .31 * sweep - .16 * recover);
+      this.neck.rotation.y = -.38 * lift + .78 * sweep - .32 * recover;
+      this.rightShoulder.rotation.set(-.44 - 1.17 * lift + .31 * sweep + .53 * recover,
+        -.13 + .66 * lift - 1.18 * sweep + .36 * recover,
+        -.13 - .48 * lift + .76 * sweep - .27 * recover);
+      this.rightElbow.rotation.x = -.76 - .97 * lift + 1.43 * sweep - .59 * recover;
+      this.rightHand.rotation.set(.09 + .31 * lift - .60 * sweep, .19 + .69 * sweep, .23 + .71 * lift - 1.28 * sweep);
+      this.leftShoulder.rotation.set(-.55, .27, .26);
+      this.leftElbow.rotation.x = -1.25;
+      this.leftHip.rotation.set(-.14 - .39 * sweep, 0, .15);
+      this.rightHip.rotation.set(.14 + .30 * sweep, 0, -.15);
+      this.leftKnee.rotation.x = .25 + .29 * sweep;
+      this.rightKnee.rotation.x = .25 + .21 * lift - .08 * recover;
     } else if (action === "duel_prepare" || action === "duel_recover_strike") {
       const release = action === "duel_recover_strike";
       const form = actionInfo.form;

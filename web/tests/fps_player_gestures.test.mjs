@@ -28,3 +28,15 @@ test('the confirmed two-hand merge follows windup and release progress, then cle
   assert.ok(Math.abs(release.progress - 0.89) < 1e-9);
   assert.equal(playerFpsGesture(snapshot({ chant: { ...chant, released: true } }), controlled.id), null);
 });
+
+test("a controlled Cleave reads its own chamber and committed chop even on an honest miss", () => {
+  const sukuna = { ...opponent, player_controlled: true };
+  const windup = { id:"cleave:7", skill:"cleave", duration:.40, remaining:.20 };
+  const release = { ...windup, duration:.18, remaining:.09 };
+  assert.deepEqual(playerFpsGesture(snapshot({}, [{ ...sukuna, skill_windup:windup }]), sukuna.id),
+    { name:"sign_cleave", stage:"windup", progress:.5 });
+  assert.deepEqual(playerFpsGesture(snapshot({}, [{ ...sukuna, skill_release:release }]), sukuna.id),
+    { name:"sign_cleave", stage:"release", progress:.5 });
+  assert.equal(playerFpsGesture(snapshot({}, [{ ...sukuna, skill_release:release, pose:"stun" }]), sukuna.id), null);
+  assert.equal(playerFpsGesture(snapshot({}, [sukuna, { ...controlled, skill_windup:windup }]), sukuna.id), null);
+});
