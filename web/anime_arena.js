@@ -23,6 +23,7 @@ import { DomainClashVfx } from "/domain_clash_vfx.js";
 import { CinematicCameraRig } from "/cinematic_camera_rig.js";
 import { autonomousDuel } from "/duel_readability.js";
 import { tenShadowsLabels } from "/ten_shadows_status.js";
+import { bindFpsPointers, FpsControls, lookAfterDelta } from "/fps_controls.js";
 import { FpsHandRig } from "/fps_hand_rig.js";
 import { FpsWatchGestures, isFpsDuelist, isWatchableDuelist, playerFpsGesture, preferredDuelist } from "/fps_gestures.js";
 import { ArenaSceneFrames, isCompleteVectorSnapshot } from "/arena_scene_frames.js";
@@ -138,7 +139,13 @@ const cinematicRig = new CinematicCameraRig(camera, controls);
 const fpsHands = new FpsHandRig(camera);
 let fpsYaw = 0;
 let fpsPitch = -0.05;
-let fpsDashCooldownUntil = 0;
+const fpsInput = new FpsControls();
+const fpsMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+const fpsEyeTarget = new THREE.Vector3();
+const fpsViewRay = new THREE.Vector3();
+let fpsPreviousFov = 46;
+let fpsStrideAt = -Infinity;
+let fpsLastAnchor = null;
 
 // Player reticle and a small read-only watch label for the two first-person modes.
 const fpsUi = (() => {
@@ -199,9 +206,9 @@ function renderFpsSkillbar(preset, watching = false) {
   const slots = isSukuna
     ? [["1","解","dismantle"],["2","捌","cleave"],["3","灶·开","fuga_flame"],["4","黑闪","black_flash"],["5","伏魔御厨子","malevolent_shrine"],["6","世界斩","world_cutting_slash"],["R","反转","rct"],["G","换五条","swap_actor"]]
     : [["1","苍","lapse_blue"],["2","赫","reversal_red"],["3","虚式茈","hollow_purple"],["4","黑闪","black_flash"],["5","无量空处","unlimited_void"],["6","无限制茈","unlimited_purple"],["R","反转","rct"],["G","换宿傩","swap_actor"]];
+  const action = ([k, lbl, icon]) => `<button type="button" class="fps-slot" data-fps-key="${k}"${k === "5" ? " data-domain-slot" : ""} aria-label="${lbl}"><kbd>${k}</kbd>${skillPixelMarkup(icon)}${lbl}</button>`;
   fpsUi.bar.innerHTML = `<span class="fps-who">${name} · 玩家第一视角</span>` +
-    slots.map(([k, lbl, icon]) => `<span class="fps-slot"${k === "5" ? ' data-domain-slot' : ""}><kbd>${k}</kbd>${skillPixelMarkup(icon)}${lbl}</span>`).join("") +
-    `<span class="fps-slot"><kbd>LMB</kbd>${skillPixelMarkup("basic_attack")}平A</span><span class="fps-slot"><kbd>Space</kbd>${skillPixelMarkup("dash")}瞬步</span>`;
+    [...slots, ["LMB","平A","basic_attack"], ["Space","瞬步","dash"]].map(action).join("");
 }
 renderFpsSkillbar("gojo_satoru");
 for (const button of document.querySelectorAll("[data-skill-icon]")) {
@@ -1859,7 +1866,19 @@ const cameraModes = [
   ["player", "玩家控制"],
 ];
 
+function clearFpsInput() {
+  fpsInput.clear();
+  pressedKeys.clear();
+  fpsLastAnchor = null;
+  fpsStrideAt = -Infinity;
+}
+function fpsInputEnabled() {
+  return cameraMode === "player" && !skillAB.active && !skillAB.request && !sceneFramePending()
+    && ui.promptDock.hidden && skillAB.dock.hidden && !document.hidden;
+}
+
 function setPlayerFpsActor(actor) {
+  clearFpsInput();
   playerActorId = actor.id;
   fpsHands.clearGesture();
   fpsHands.setPreset(actor.preset);
@@ -1874,11 +1893,16 @@ function setCameraMode(mode) {
   if (skillAB.active || skillAB.request) return;
   const next = cameraModes.find(([key]) => key === mode);
   if (!next || mode === cameraMode) return;
+  if (mode === "player") fpsPreviousFov = camera.fov;
+  if (cameraMode === "player") {
+    camera.fov = fpsPreviousFov;
+    camera.updateProjectionMatrix();
+  }
   if (cameraMode === "player" && playerActorId) {
     send({ type: "player_control", actor_id: playerActorId, active: false });
   }
   if (cameraMode === "player" || cameraMode === "spectate" || mode === "player" || mode === "spectate") {
-    pressedKeys.clear();
+    clearFpsInput();
   }
   fpsHands.clearGesture();
   cameraMode = next[0];
@@ -1901,7 +1925,9 @@ function setCameraMode(mode) {
     lastPlayerFpsActorId = "";
     const controlled = preferredDuelist(state?.actors ?? [], playerActorId);
     if (controlled) setPlayerFpsActor(controlled);
-    showToast("玩家第一视角：点击锁定鼠标 · WASD 移动 · 空格瞬步 · 1–6 结印 · G 换人 · P 退出");
+    showToast(window.matchMedia("(pointer: coarse)").matches
+      ? "左侧滑动移动 · 右侧拖动转向、轻点平A · 点技能栏施术或瞬步"
+      : "点击锁定鼠标，再点平A · WASD 移动 · 空格瞬步 · 1–6 结印 · G 换人 · P 退出");
   } else if (isSpectator) {
     spectatorAutoFollow = true;
     spectatorActorId = "";
@@ -1917,34 +1943,48 @@ function cycleCameraMode() {
   setCameraMode(cameraModes[(index + 1) % cameraModes.length][0]);
 }
 
-function sendPlayerMovement() {
-  if (skillAB.active || skillAB.request || cameraMode !== "player" || sceneFramePending()) return;
-  if (!playerActorId) return;
-  const moving = ["w", "a", "s", "d"].some((k) => pressedKeys.has(k));
-  const now = performance.now();
-  // The server intentionally returns idle fighters to AI after 2.5 seconds.
-  // Preserve a chosen POV through long casts without moving or claiming
-  // anyone in spectator, arena comparison, or normal cinema mode.
-  if (now - lastPlayerCommand < (moving ? 45 : 950)) return;
-  lastPlayerCommand = now;
-  if (!moving) {
-    send({ type: "player_control", actor_id: playerActorId, active: true });
-    return;
-  }
-  const forward = (pressedKeys.has("w") ? 1 : 0) - (pressedKeys.has("s") ? 1 : 0);
-  const strafe = (pressedKeys.has("d") ? 1 : 0) - (pressedKeys.has("a") ? 1 : 0);
-  const nowMs = performance.now();
-  const dash = pressedKeys.has(" ") && nowMs > fpsDashCooldownUntil;
-  if (dash) fpsDashCooldownUntil = nowMs + 520;
-  send({
+function castFpsSlot(key) {
+  if (!fpsInputEnabled() || !playerActorId) return;
+  const queued = send({
     type: "player_control",
     actor_id: playerActorId,
-    forward,
-    strafe,
+    skill_key: key,
     yaw: fpsYaw,
-    dash,
     active: true,
   });
+  if (!queued) return;
+  lastPlayerCommand = performance.now();
+  const fighter = state?.actors?.find(({ id }) => id === playerActorId);
+  const nativeSlash = fighter?.preset === "ryomen_sukuna" && (key === "1" || key === "2");
+  if (!nativeSlash) pulseCrosshair();
+  // Instant strikes have no chant to observe. Keep their brief local
+  // swing cues; longer signs enter only after real cast telemetry arrives.
+  if (key === "4") fpsHands.triggerGesture("sign_black_flash", 0.34);
+  // 解 waits for a cast ACK; 捌 reads its authoritative cast snapshots.
+  // A miss may have a hand release, but never a contact mark.
+}
+
+function dashFps() {
+  if (!fpsInputEnabled() || !playerActorId) return;
+  send({type:"player_dash", actor_id:playerActorId, ...fpsInput.axes(pressedKeys), yaw:fpsYaw});
+}
+function fpsPrimaryAttack() {
+  if (!fpsInputEnabled() || !playerActorId) return;
+  if (send({type:"player_attack",actor_id:playerActorId})) {
+    if (!state?.vector_loadouts?.[playerActorId]?.LMB) fpsHands.triggerGesture("punch");
+    pulseCrosshair();
+  }
+}
+
+function sendPlayerMovement() {
+  if (!fpsInputEnabled() || !playerActorId) return;
+  const { forward, strafe } = fpsInput.axes(pressedKeys);
+  const moving = Boolean(forward || strafe);
+  const now = performance.now();
+  if (now - lastPlayerCommand < (moving ? 45 : 950)) return;
+  lastPlayerCommand = now;
+  send({type: "player_control", actor_id: playerActorId, active: true,
+        ...(moving ? {forward, strafe, yaw: fpsYaw} : {})});
 }
 
 function firstPersonEyeY(actor) {
@@ -2005,25 +2045,31 @@ function updateCamera(dt) {
     }
     if (playerActorId !== actor.id) setPlayerFpsActor(actor);
     fpsHands.setVisible(true);
-    const isMoving = ["w", "a", "s", "d"].some((k) => pressedKeys.has(k));
+    // Wider but stable view, independent of the last cinematic zoom.
+    const playerFov = camera.aspect < 1 ? 66 : 59;
+    if (camera.fov !== playerFov) { camera.fov = playerFov; camera.updateProjectionMatrix(); }
+    const axes = fpsInput.axes(pressedKeys);
+    const now = performance.now();
+    if (fpsLastAnchor && Math.hypot(actor.pos[0]-fpsLastAnchor[0],actor.pos[2]-fpsLastAnchor[1])>.015) fpsStrideAt = now;
+    fpsLastAnchor = [actor.pos[0],actor.pos[2]];
+    const isMoving = (axes.forward !== 0 || axes.strafe !== 0) && now-fpsStrideAt < 100;
     fpsHands.update(dt, isMoving, playerFpsGesture(state, actor.id) ?? undefined);
-    const lookDir = new THREE.Vector3(
+    const lookDir = fpsViewRay.set(
       -Math.sin(fpsYaw) * Math.cos(fpsPitch),
       Math.sin(fpsPitch),
       -Math.cos(fpsYaw) * Math.cos(fpsPitch),
     ).normalize();
     // Eye-level first-person view with subtle stride bob.
     const eyeY = firstPersonEyeY(actor);
-    const bobY = isMoving ? Math.sin(performance.now() * 0.013) * 0.08 : 0.0;
-    const eyePos = new THREE.Vector3(actor.pos[0], eyeY + bobY, actor.pos[2]);
+    const bobY = isMoving && !fpsMotionQuery.matches ? Math.sin(now * 0.013) * 0.035 : 0.0;
+    const eyePos = fpsEyeTarget.set(actor.pos[0], eyeY + bobY, actor.pos[2]);
     if (lastPlayerFpsActorId !== actor.id || camera.position.distanceToSquared(eyePos) > 36) {
       camera.position.copy(eyePos);
     } else {
       camera.position.lerp(eyePos, 1 - Math.exp(-26 * dt));
     }
     lastPlayerFpsActorId = actor.id;
-    const aimPoint = camera.position.clone().addScaledVector(lookDir, 24.0);
-    camera.lookAt(aimPoint);
+    camera.lookAt(lookDir.add(camera.position));
   } else {
     fpsHands.setVisible(false);
     const now = performance.now();
@@ -2336,9 +2382,8 @@ function commitSceneFrame({ snapshot, reset }, fullVectorFrame = null) {
   if (reset) {
     fpsHands.clearGesture();
     fpsHands.setVisible(false);
-    pressedKeys.clear();
+    clearFpsInput();
     lastPlayerCommand = 0;
-    fpsDashCooldownUntil = 0;
     lastPlayerFpsActorId = "";
     lastWatchActorId = "";
     spectatorActorId = snapshot.actors.find((actor) => actor.preset === oldWatchPreset && isWatchableDuelist(actor))?.id ?? "";
@@ -2447,6 +2492,10 @@ function connectWebSocket() {
         showToast(`术式恢复 · −${Math.ceil(payload.hp_cost)} HP`);
         return;
       }
+      if (payload.ok && payload.command === "player_dash" && cameraMode === "player") {
+        if (payload.blocked) showToast("瞬步被障碍截停");
+        return;
+      }
       // Movement/lease acknowledgements aren't ability confirmations.
       if (payload.ok && typeof payload.actor === "string" && Array.isArray(payload.pos)
         && typeof payload.blocked === "boolean" && !payload.message && !payload.summary) return;
@@ -2522,6 +2571,7 @@ function connectWebSocket() {
     clearTimeout(sceneFrameTimer);
     sceneFrameTimer = null;
     sceneFrames.reconnect();
+    clearFpsInput();
     skillAB.connect(false);
     ui.socketDot.classList.remove("online");
     ui.socketStatus.textContent = "重连领域规则引擎";
@@ -2550,7 +2600,11 @@ function send(command) {
 
 function setPromptDock(open) {
   if (open && (skillAB.active || skillAB.request)) return;
-  if (open) skillAB.setOpen(false);
+  if (open) {
+    clearFpsInput();
+    if (document.pointerLockElement === renderer.domElement) document.exitPointerLock?.();
+    skillAB.setOpen(false);
+  }
   ui.promptDock.hidden = !open;
   ui.promptToggle.setAttribute("aria-expanded", String(open));
   if (open) ui.promptInput.focus();
@@ -2639,7 +2693,7 @@ function applyState(payload, reset, fullVectorFrame) {
     worldSlashFx.sync(payload);
     syncBlackHoles(payload.black_holes);
     syncSlashArcs(payload.slash_arcs);
-    fxDirector.sync(payload);
+    fxDirector.sync(payload, cameraMode === "player" ? playerActorId : null);
     animeAudio.consumeCues(payload.director?.audio_cues ?? []);
     syncDomains(payload.domains, payload.domain_events, payload.actors);
   }
@@ -2795,6 +2849,8 @@ function bindUi() {
     if (skillAB.active || skillAB.request) return;
     if (event.target.closest("input, textarea, select")
       || (key === " " && event.target.closest("button, summary"))) return;
+    if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (cameraMode === "player" && (!ui.promptDock.hidden || !skillAB.dock.hidden)) return;
     if (sceneFramePending() && (
       /^[j1-6 ]$|^shift$/.test(key) || (cameraMode === "player" && /^[wasdr]$/.test(key))
     )) {
@@ -2809,6 +2865,7 @@ function bindUi() {
     }
     if (["w", "a", "s", "d", "q", "e", "arrowup", "arrowdown", "arrowleft", "arrowright"].includes(key)) {
       pressedKeys.add(key);
+      if (!event.repeat && fpsInputEnabled() && ["w","a","s","d"].includes(key)) sendPlayerMovement();
       event.preventDefault();
     } else if (key === "j") {
       event.preventDefault();
@@ -2820,9 +2877,8 @@ function bindUi() {
     } else if (key === " " || key === "shift") {
       event.preventDefault();
       if (event.repeat) return;
-      const forward = (pressedKeys.has("w") ? 1 : 0) - (pressedKeys.has("s") ? 1 : 0);
-      const strafe = (pressedKeys.has("d") ? 1 : 0) - (pressedKeys.has("a") ? 1 : 0);
-      send({ type: "player_dash", actor_id: playerActorId, forward, strafe, ...(cameraMode === "player" ? { yaw: fpsYaw } : {}) });
+      if (cameraMode === "player") dashFps();
+      else send({type:"player_dash",actor_id:playerActorId,...fpsInput.axes(pressedKeys)});
     } else if (key === "f") {
       event.preventDefault();
       setCameraMode(cameraMode === "fixed" ? "cinematic" : "fixed");
@@ -2874,23 +2930,7 @@ function bindUi() {
       if (event.repeat) return;
       if (cameraMode !== "player") setCameraMode("player");
       if (!playerActorId) return;
-      const queued = send({
-        type: "player_control",
-        actor_id: playerActorId,
-        skill_key: key,
-        yaw: fpsYaw,
-        active: true,
-      });
-      if (!queued) return;
-      lastPlayerCommand = performance.now();
-      const fighter = state?.actors?.find(({ id }) => id === playerActorId);
-      const nativeSlash = fighter?.preset === "ryomen_sukuna" && (key === "1" || key === "2");
-      if (!nativeSlash) pulseCrosshair();
-      // Instant strikes have no chant to observe. Keep their brief local
-      // swing cues; longer signs enter only after real cast telemetry arrives.
-      if (key === "4") fpsHands.triggerGesture("sign_black_flash", 0.34);
-      // 解 waits for a cast ACK; 捌 reads its authoritative cast snapshots.
-      // A miss may have a hand release, but never a contact mark.
+      castFpsSlot(key);
     }
   });
   window.addEventListener("keyup", (event) => {
@@ -2905,21 +2945,35 @@ function bindUi() {
     if (event.detail > 0) fpsUi.watchBtn.blur();
     setCameraMode(cameraMode === "spectate" ? "cinematic" : "spectate");
   });
-  window.addEventListener("mousemove", (e) => {
-    if (skillAB.active || skillAB.request || cameraMode !== "player") return;
-    const locked = document.pointerLockElement === renderer.domElement;
-    if (!locked && (e.buttons & 2) === 0) return;
-    fpsYaw -= e.movementX * 0.0024;
-    fpsPitch = Math.max(-1.05, Math.min(1.05, fpsPitch - e.movementY * 0.0022));
+  fpsUi.bar.addEventListener("click",e=>{
+    const key = e.target.closest("[data-fps-key]")?.dataset.fpsKey;
+    if (!key || !fpsInputEnabled()) return;
+    if (key==="Space") dashFps();
+    else if(key==="LMB") fpsPrimaryAttack();
+    else if(key==="R") send({type:"rct_ct_recovery",actor_id:playerActorId});
+    else if(key==="G") {
+      const next=state?.actors?.find(a=>a.id!==playerActorId && isFpsDuelist(a));
+      if(next) setPlayerFpsActor(next);
+    } else castFpsSlot(key);
+    if (e.detail) e.target.closest("button")?.blur();
   });
-  renderer.domElement.addEventListener("mousedown", (e) => {
-    if (skillAB.active || skillAB.request) return;
-    if (!sceneFramePending() && cameraMode === "player" && e.button === 0 && document.pointerLockElement === renderer.domElement) {
-      fpsHands.triggerGesture("punch");
-    pulseCrosshair();
-      if (playerActorId) send({ type: "player_attack", actor_id: playerActorId });
+  bindFpsPointers(renderer.domElement, fpsInput, {
+    enabled: fpsInputEnabled,
+    releaseKeys: clearFpsInput,
+    look(dx,dy,touch) { [fpsYaw,fpsPitch] = lookAfterDelta(fpsYaw,fpsPitch,dx,dy,touch); },
+    attack: fpsPrimaryAttack,
+    secondary() {
+      if (playerActorId && state?.vector_loadouts?.[playerActorId]?.RMB)
+        send({type:"cast_loadout",actor_id:playerActorId,slot:"RMB"});
+    },
+  });
+  // A/B may open its drawer without taking over the arena yet.
+  new MutationObserver(()=>{
+    if (!skillAB.dock.hidden) {
+      clearFpsInput();
+      if (document.pointerLockElement===renderer.domElement) document.exitPointerLock?.();
     }
-  });
+  }).observe(skillAB.dock,{attributes:true,attributeFilter:["hidden"]});
   ui.camera.addEventListener("click", cycleCameraMode);
   if (ui.vector) ui.vector.addEventListener("click", toggleVectorMode);
   if (ui.fixedCam) {
@@ -2929,34 +2983,16 @@ function bindUi() {
     });
   }
   let pointerDownPos = null;
-  renderer.domElement.addEventListener("contextmenu", (e) => {
-    if (cameraMode === "player" && state?.vector_loadouts?.[playerActorId]?.RMB) e.preventDefault();
-  });
   renderer.domElement.addEventListener("pointerdown", (e) => {
-    if (e.button === 2 && cameraMode === "player" && state?.vector_loadouts?.[playerActorId]?.RMB) {
-      e.preventDefault();
-      send({type: "cast_loadout", actor_id: playerActorId, slot: "RMB"});
-      return;
-    }
-    if (e.button === 0) pointerDownPos = [e.clientX, e.clientY];
+    if (e.button===0 && cameraMode!=="player" && cameraMode!=="spectate") pointerDownPos=[e.clientX,e.clientY];
+    else pointerDownPos=null;
   });
   renderer.domElement.addEventListener("pointerup", (e) => {
-    if (e.button !== 0 || !pointerDownPos) return;
-    const dist = Math.hypot(e.clientX - pointerDownPos[0], e.clientY - pointerDownPos[1]);
-    pointerDownPos = null;
-    if (skillAB.active || skillAB.request) return;
-    if (cameraMode === "player") {
-      if (document.pointerLockElement !== renderer.domElement) {
-        renderer.domElement.requestPointerLock?.();
-      }
-      if (!sceneFramePending() && dist < 10 && playerActorId) {
-        if (!state?.vector_loadouts?.[playerActorId]?.LMB) fpsHands.triggerGesture("punch");
-        pulseCrosshair();
-        send({ type: "player_attack", actor_id: playerActorId });
-      }
-    } else if (cameraMode !== "spectate" && dist < 6 && playerActorId) {
-      send({ type: "player_attack", actor_id: playerActorId });
-    }
+    if(e.button!==0 || !pointerDownPos) return;
+    const dist=Math.hypot(e.clientX-pointerDownPos[0],e.clientY-pointerDownPos[1]);
+    pointerDownPos=null;
+    if (!skillAB.active && !skillAB.request && cameraMode !== "player" && cameraMode !== "spectate" && dist<6 && playerActorId)
+      send({type:"player_attack",actor_id:playerActorId});
   });
   ui.slowmo.addEventListener("click", () => send({ type: "toggle_slowmo" }));
   ui.reset.addEventListener("click", () => send({ type: "reset" }));
@@ -3127,6 +3163,7 @@ window.__ANIME_ARENA__ = {
         handPose: fpsHands.renderedPose,
         handMeshes: fpsHands.handMeshes,
         cameraEye: camera.position.toArray(),
+        viewAngles: [fpsYaw,fpsPitch],
         handProps: ["blueOrb", "redOrb", "purpleOrb", "fugaFlame", "sealRing", "bfSpark"]
           .filter((prop) => fpsHands.root.visible && fpsHands[prop].visible),
       },

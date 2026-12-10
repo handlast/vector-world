@@ -42,7 +42,7 @@ import world_runtime
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB_DIR = ROOT / "web"
-ALLOWED_SCENES = frozenset({"shibuya_crossing", "shinjuku_ruins"})
+ALLOWED_SCENES = frozenset({"shibuya_crossing", "shibuya_open", "shinjuku_ruins"})
 DOMAIN_SKILLS = frozenset({"unlimited_void", "malevolent_shrine"})
 PLAYER_CAST_SKILLS = {
     "1": "lapse_blue",
@@ -194,7 +194,10 @@ class ArenaBridge:
                 {
                     "id": f"building-{index}",
                     "kind": box.label,
-                    **({"vector_only": True} if prop.get("kind") == "viaduct" else {}),
+                    **({"bonded_city": True} if prop.get("structure") == "bonded_shibuya_v1" else {}),
+                    **({"vector_only": True} if (
+                        prop.get("kind") == "viaduct" or prop.get("structure") == "bonded_shibuya_v1"
+                    ) else {}),
                     "pos": [round(box.x, 3), 0.0, round(box.z, 3)],
                     "size": [round(box.half_width * 2.0, 3), round(box.height, 3), round(box.half_depth * 2.0, 3)],
                     "base_color": str(prop.get("wall_color", "#29354b")),
@@ -234,6 +237,10 @@ class ArenaBridge:
                         width = sample_width(glyphs[i].part)
                         if width is not None:
                             scales[i] = width
+        if self.scene_id == "shibuya_open":
+            for definition, (_, indexes) in zip(self._buildings, self._building_geometry):
+                if definition.get("bonded_city"):
+                    scales[indexes] = 3.68  # uniform module width, including buried footing cells
         if self.scene_id == skill_ab.SCENE_ID:
             # Scale the low range columns to their actual compact voxel model;
             # use the same quantization in VEC1 and VectorBuildings collision.
@@ -1343,7 +1350,8 @@ class ArenaBridge:
             forward = max(-1.0, min(1.0, _finite(command.get("forward", 1.0))))
             strafe = max(-1.0, min(1.0, _finite(command.get("strafe", 0.0))))
             blocked = self._player_blink(actor, command, forward, strafe)
-            return {"ok": True, "pos": [actor.anchor[0], actor.anchor[1]], "blocked": blocked}
+            return {"ok": True, "command": "player_dash", "actor": actor.identifier,
+                    "pos": [actor.anchor[0], actor.anchor[1]], "blocked": blocked}
         raise ValueError("unknown command")
 
     def apply_prompt(self, prompt: str):

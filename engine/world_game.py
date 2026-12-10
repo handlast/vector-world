@@ -691,8 +691,9 @@ class WorldData:
 
 
 class WorldCollision:
-    def __init__(self, colliders, *, flat_ground=False):
+    def __init__(self, colliders, *, flat_ground=False, playable_radius=None):
         self.colliders = tuple(colliders)
+        self.playable_radius = float(WORLD_LIMIT if playable_radius is None else playable_radius)
         self.flat_ground = bool(flat_ground)
         self.holes = {}
         self.rubble_surfaces = []      # (min_x, max_x, min_z, max_z, top_y)
@@ -832,7 +833,7 @@ class WorldCollision:
 
     def blocked_3d(self, x, y, z, *, include_vector_buildings=True):
         """Check terrain, obstacles and (when installed by the web arena) live building vectors."""
-        if math.hypot(x, z) > WORLD_LIMIT:
+        if math.hypot(x, z) > self.playable_radius:
             return True
         terrain_hole = self._pass_hole(x, z, "terrain")
         bridge_hole = self._pass_hole(x, z, "bridge")
@@ -882,7 +883,7 @@ class WorldCollision:
     def blocked(self, x, z):
         if self.vector_buildings is not None:
             return self.blocked_3d(x, self.ground_height(x, z), z)
-        if math.hypot(x, z) > WORLD_LIMIT:
+        if math.hypot(x, z) > self.playable_radius:
             return True
         terrain_hole = self._pass_hole(x, z, "terrain")
         bridge_hole = self._pass_hole(x, z, "bridge")
@@ -3684,7 +3685,10 @@ class WorldGame:
             self.world, self.atmosphere, self.chunk_index = scene_blueprint.build_scene_world(
                 bp, solid_roofs=solid_web_roofs,
             )
-            self.collision = WorldCollision(self.world.colliders, flat_ground=(bp.terrain == "flat_city"))
+            self.collision = WorldCollision(
+                self.world.colliders, flat_ground=bp.terrain == "flat_city",
+                playable_radius=getattr(bp, "playable_radius", None),
+            )
             self.ground_height = self.collision.ground_height
         else:
             self.world = build_world()

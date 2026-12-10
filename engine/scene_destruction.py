@@ -29,6 +29,7 @@ import numpy as np
 import sound_fx
 import bonded_structure
 import bonded_debris
+import shibuya_bonded_buildings
 
 
 FLUID_PARTS = frozenset({"water", "river"})
@@ -40,6 +41,7 @@ MATERIAL_PROFILES = {
     "glass":    {"min_strength": 0.20, "radius_scale": 1.38, "block_size": 1.15},
     "neon":     {"min_strength": 0.35, "radius_scale": 1.18, "block_size": 1.40},
     "wood":     {"min_strength": 0.45, "radius_scale": 1.05, "block_size": 1.85},
+    "brick":    {"min_strength": 0.33, "radius_scale": 1.00, "block_size": 1.70},
     "concrete": {"min_strength": 0.65, "radius_scale": 1.00, "block_size": 2.20},
     "steel":    {"min_strength": 1.25, "radius_scale": 0.85, "block_size": 2.60},
 }
@@ -53,6 +55,8 @@ def classify_material(part: str) -> str:
         return "neon"
     if "steel" in low or "girder" in low or "rail" in low or "iron" in low:
         return "steel"
+    if "brick" in low:
+        return "brick"
     if "wood" in low or "tree" in low or "roof" in low or "fence" in low:
         return "wood"
     return "concrete"
@@ -172,12 +176,17 @@ def _ensure_state(game):
         game._bonded_mask = np.zeros(base_n, dtype=bool)
         props = getattr(getattr(game, "scene_blueprint", None), "props", ())
         for geo in getattr(game.world, "prop_geometry", ()):
-            if props[geo.prop_index].get("structure") != bonded_structure.PREFAB:
-                continue
-            # Non-web/ASCII retains its original procedural midrise.
+            prop = props[geo.prop_index]
+            prefab = prop.get("structure")
+            # Non-web/ASCII retains the original procedural rendering.
             if not glyphs[geo.start].part.startswith("bond-"):
                 continue
-            obj = bonded_structure.Assembly(*bonded_structure.arcade(), geo.start)
+            if prefab == bonded_structure.PREFAB:
+                obj = bonded_structure.Assembly(*bonded_structure.arcade(), geo.start)
+            elif prefab == shibuya_bonded_buildings.PREFAB:
+                obj = shibuya_bonded_buildings.DistrictBuilding(prop, geo.start, game)
+            else:
+                continue
             if geo.stop - geo.start != len(obj.all_ids):
                 raise ValueError("bonded prefab sample ownership mismatch")
             game._bonded_assemblies.append(obj)

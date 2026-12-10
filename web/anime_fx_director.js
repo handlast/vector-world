@@ -216,7 +216,7 @@ export class AnimeFxDirector {
     this.elClimaxCn = this.chantOverlay.querySelector(".climax-cn");
   }
 
-  sync(payload) {
+  sync(payload, firstPersonCasterId = null) {
     const directorState = payload.director;
     this.impacts.sync(payload);
     if (!directorState) return;
@@ -228,7 +228,10 @@ export class AnimeFxDirector {
     // For the actual opening punish, stage the charge on the rig's hand.
     // Keep the current caption/audio and every other signature effect intact.
     this._syncChantVisuals(this.activeChant, {
-      localCharge: chant?.skill === "fuga_flame" || chant?.skill === "reversal_red" && duelCast?.kind === "punish" && duelCast.skill === chant.skill,
+      // The controlled caster already has an articulated, hand-mounted tell.
+      // Opponents, released projectiles and hits remain in the world layer.
+      localCharge: Boolean(firstPersonCasterId && chant?.caster_id === firstPersonCasterId)
+        || chant?.skill === "fuga_flame" || chant?.skill === "reversal_red" && duelCast?.kind === "punish" && duelCast.skill === chant.skill,
     });
     this._syncDashTrails(directorState.dash_trails || []);
     this._syncSignatureBeams((directorState.signature_beams || []).filter((beam) => BEAM_KINDS.has(beam.kind) && !(this.authoritativeSlash && beam.kind === "world_slash")));

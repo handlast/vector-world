@@ -47,6 +47,9 @@ class SceneBlueprint:
     crosswalks: list[dict] = field(default_factory=list)
     source_dir: Path | None = None
     floor_center_y: float = 0.0
+    road_half_width: float = 13.0
+    playable_radius: float | None = None
+    human_body_height: float | None = None
 
 
 def _rgb_tuple(val, default=(20, 26, 42)) -> tuple[int, int, int]:
@@ -89,11 +92,20 @@ def load_scene_blueprint(path) -> SceneBlueprint:
     )
     start = raw.get("start", [0.0, 26.0])
     arena = raw.get("arena_center", [0.0, -4.0])
+    extent = float(raw.get("extent", 78.0))
+    def positive_optional(key, maximum=math.inf):
+        if raw.get(key) is None:
+            return None
+        value = float(raw[key])
+        if not math.isfinite(value) or not 0 < value <= maximum:
+            raise ValueError(f"{key} must be finite, positive and within its bounds")
+        return value
+
     return SceneBlueprint(
         scene_id=str(raw.get("scene_id") or p.stem),
         name=str(raw.get("name") or p.stem),
         terrain=str(raw.get("terrain", "flat_city")),
-        extent=float(raw.get("extent", 78.0)),
+        extent=extent,
         start=(float(start[0]), float(start[1])),
         arena_center=(float(arena[0]), float(arena[1])),
         boss_preset=str(raw.get("boss_preset", "mahoraga")),
@@ -102,6 +114,9 @@ def load_scene_blueprint(path) -> SceneBlueprint:
         crosswalks=list(raw.get("crosswalks", ())),
         source_dir=p.parent,
         floor_center_y=float(raw.get("floor_center_y", 0.0)),
+        road_half_width=float(raw.get("road_half_width", 13.0)),
+        playable_radius=positive_optional("playable_radius", extent),
+        human_body_height=positive_optional("human_body_height"),
     )
 
 
@@ -116,7 +131,8 @@ def discover_scenes(scenes_dir=DEFAULT_SCENES_DIR) -> dict[str, Path]:
 # Procedural Urban / Architectural Prefabs (Hollow Shells + Material Tags)
 # ---------------------------------------------------------------------------
 
-def _add_flat_city_ground(builder, extent: float, crosswalks: list[dict], y: float = 0.0):
+def _add_flat_city_ground(builder, extent: float, crosswalks: list[dict], y: float = 0.0,
+                          *, road_half_width: float = 13.0):
     """Wet night asphalt + crisp white crosswalk stripes (100% crater/trench deformable!)."""
     step = 1.30
     n = int(extent / step)
@@ -141,7 +157,7 @@ def _add_flat_city_ground(builder, extent: float, crosswalks: list[dict], y: flo
                 builder.add((x, y + 0.02, z), (0.0, 1.0, 0.0), "#", "#e2e9f6", "road")
             else:
                 # Subtle wet asphalt sheen variation
-                on_road = (abs(x) <= 13.0) or (abs(z) <= 13.0)
+                on_road = abs(x) <= road_half_width or abs(z) <= road_half_width
                 if on_road:
                     ch = "."
                     col = "#101520" if (ix * 7 + iz * 13) % 5 else "#141b29"
@@ -421,13 +437,17 @@ def build_scene_world(blueprint: SceneBlueprint, *, boss_preset: str | None = No
     flat_ground = lambda _x, _z: 0.0
 
     # 1) Terrain
-    _add_flat_city_ground(builder, blueprint.extent, blueprint.crosswalks, blueprint.floor_center_y)
+    _add_flat_city_ground(builder, blueprint.extent, blueprint.crosswalks, blueprint.floor_center_y,
+                          road_half_width=blueprint.road_half_width)
 
     # 2) Props (procedural + external .obj/.glb)
     for prop_index, prop in enumerate(blueprint.props):
         start, collider_start = len(builder.glyphs), len(colliders)
         kind = str(prop.get("kind", "skyscraper")).lower()
-        if kind == "skyscraper":
+        if solid_roofs and prop.get("structure") == "bonded_shibuya_v1":
+            import shibuya_bonded_buildings
+            shibuya_bonded_buildings.add_building(builder, colliders, prop, world_game.BoxCollider)
+        elif kind == "skyscraper":
             _add_skyscraper(builder, colliders, prop, world_game.BoxCollider, auto_lights, solid_roof=solid_roofs)
         elif kind == "streetlamp":
             _add_streetlamp(builder, colliders, prop, world_game.CircleCollider, auto_lights)

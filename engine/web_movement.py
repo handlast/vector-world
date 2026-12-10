@@ -61,6 +61,7 @@ class VectorBuildings:
         self.owner = np.full(len(half_sizes), -1, dtype=np.int16)
         self.bodies = [indexes for _, indexes in geometry]
         self.roofs = {}
+        self.walkable_storeys = set()
         # Flat-city glyph centers have zero thickness in the analytic floor,
         # but their VEC1 boxes do not. Index the authored XZ cells once;
         # craters, trenches and uproot edit Y in place. At query time read
@@ -83,11 +84,20 @@ class VectorBuildings:
                         self.floor_bins.setdefault((cx,cz), []).append(i)
             self.floor_bins = {key: np.asarray(indexes, dtype=np.intp)
                                for key, indexes in self.floor_bins.items()}
+        glyphs = game.world.entity.glyphs
         for i, (collider, indexes) in enumerate(geometry):
             self.solid[indexes] = True
             self.owner[indexes] = i
             ys = game.rasterizer.positions[indexes, 1]
-            self.roofs[id(collider)] = indexes[np.abs(ys - collider.height) < 0.15]
+            authored_storeys = [
+                j for j in indexes if (glyphs[j].part.startswith("bond-concrete-slab-")
+                                       or (glyphs[j].part == "bond-concrete-base" and ys[0] < .45))
+            ]
+            if authored_storeys and ys[0] < .45:
+                self.walkable_storeys.add(id(collider))
+                self.roofs[id(collider)] = np.asarray(authored_storeys, dtype=np.intp)
+            else:
+                self.roofs[id(collider)] = indexes[np.abs(ys - collider.height) < 0.15]
 
     def floor_height(self, x, z):
         idx = self.floor_bins.get((math.floor(x / 4), math.floor(z / 4)))
@@ -140,7 +150,8 @@ class VectorBuildings:
                      & (np.abs(centers[:, 2] - z) < radius)).any())
 
     def roof_height(self, collider, x, y, z):
-        if (y < collider.height - 2.4
+        storeys = id(collider) in self.walkable_storeys
+        if ((not storeys and y < collider.height - 2.4)
                 or abs(x - collider.x) > collider.half_width + self.half_max
                 or abs(z - collider.z) > collider.half_depth + self.half_max):
             return 0.0
@@ -155,13 +166,17 @@ class VectorBuildings:
         idx = idx[intact]
         centers = raster.positions[idx] + raster.offsets[idx]
         half = self.half_sizes[idx]
-        tops = centers[:, 1] + half
+        if storeys:
+            half_y = np.where((centers[:, 1] > -.35) & (centers[:, 1] < .45), half*.28, half)
+        else:
+            half_y = half
+        tops = centers[:, 1] + half_y
         # Viaduct stairs must step up as the movement capsule reaches their
         # leading edge; a narrower footprint collides before it can climb.
-        sole_radius = .58 if collider.label == "viaduct" else _SOLE_RADIUS
+        sole_radius = .58 if collider.label == "viaduct" or storeys else _SOLE_RADIUS
         above_support = ((np.abs(centers[:, 0] - x) <= half + sole_radius)
                          & (np.abs(centers[:, 2] - z) <= half + sole_radius)
-                         & (y + 2.4 >= tops))
+                         & (y + (_MAX_STEP if storeys else 2.4) >= tops))
         return float(tops[above_support].max(initial=0.0))
 
 
@@ -173,7 +188,11 @@ class PlayerSweep:
         self.half_max = float(half_sizes.max(initial=0.0))
         self.radius = body_radius
         self.feet = float(actor.base_y)
-        self.head = self.feet + max(3.4 * float(actor.size), 2.0 * float(actor.center_height))
+        height = max(3.4 * float(actor.size), 2.0 * float(actor.center_height))
+        calibrated = getattr(getattr(game, "scene_blueprint", None), "human_body_height", None)
+        if calibrated is not None and getattr(actor, "preset", None) in {"gojo_satoru", "ryomen_sukuna"}:
+            height = calibrated * float(actor.size)
+        self.head = self.feet + height
 
     def _vector_limit(self, start, end):
         centers, half, _ = _nearby_boxes(

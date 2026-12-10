@@ -59,6 +59,8 @@ class WebPlayerMovementTest(unittest.TestCase):
                                       **{k: v for k, v in command.items() if k != "type"})
                 self.assertTrue(result["ok"])
                 self.assertTrue(result["blocked"])
+                if command["type"] == "player_dash":
+                    self.assertEqual((result["command"], result["actor"]), ("player_dash", self.gojo.identifier))
                 self.assertAlmostEqual(result["pos"][0], 35.59, places=2)
                 self.assertAlmostEqual(result["pos"][1], 24.0)
         # Even after the coarse collider is breached, intact face vectors

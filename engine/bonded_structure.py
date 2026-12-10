@@ -13,7 +13,7 @@ MAX_MEMBERS, MAX_EDGES, MAX_SAMPLES = 48, 128, 512
 STEP = 3.60
 HALF = STEP * 0.5
 # Relative mass and interface resistance. Contact area is an authored multiplier.
-MATERIAL = {"glass": (0.35, .4), "steel": (1.20, 1.5), "concrete": (1.0, .95)}
+MATERIAL = {"glass": (0.35, .4), "steel": (1.20, 1.5), "concrete": (1.0, .95), "brick": (.62, .33)}
 COLORS = {"steel": "#aa7654", "concrete": "#8595ae", "glass": "#51b1be"}
 
 
@@ -68,10 +68,12 @@ def add_arcade(builder, colliders, prop, collider_class):
 
 
 class Assembly:
+    MAX_MEMBERS, MAX_EDGES, MAX_SAMPLES = MAX_MEMBERS, MAX_EDGES, MAX_SAMPLES
+
     def __init__(self, members, joints, first_index):
         self.members = {m.key: m for m in members}
-        if (not members or len(members) != len(self.members) or len(members) > MAX_MEMBERS
-                or len(joints) > MAX_EDGES or sum(len(m.cells) for m in members) > MAX_SAMPLES):
+        if (not members or len(members) != len(self.members) or len(members) > self.MAX_MEMBERS
+                or len(joints) > self.MAX_EDGES or sum(len(m.cells) for m in members) > self.MAX_SAMPLES):
             raise ValueError("invalid or oversized bonded prefab")
         self.ids = {}
         cursor = first_index

@@ -1,0 +1,595 @@
+{
+  "scene_id": "shibuya_open",
+  "name": "大涩谷 · 疏楼街区",
+  "terrain": "flat_city",
+  "extent": 160.0,
+  "start": [
+    0.0,
+    31.0
+  ],
+  "arena_center": [
+    0.0,
+    -4.0
+  ],
+  "boss_preset": "mahoraga",
+  "atmosphere": {
+    "sky_top": [
+      3,
+      5,
+      10
+    ],
+    "sky_horizon": [
+      8,
+      11,
+      20
+    ],
+    "fog_color": [
+      6,
+      9,
+      16
+    ],
+    "fog_density": 0.007,
+    "fog_start": 34.0,
+    "weather": "rain",
+    "weather_intensity": 0.14
+  },
+  "lights": [
+    {
+      "pos": [
+        0.0,
+        28.0,
+        -4.0
+      ],
+      "color": [
+        120,
+        145,
+        190
+      ],
+      "radius": 42.0,
+      "intensity": 0.32
+    },
+    {
+      "pos": [
+        0.0,
+        24.0,
+        26.0
+      ],
+      "color": [
+        100,
+        125,
+        165
+      ],
+      "radius": 38.0,
+      "intensity": 0.25
+    }
+  ],
+  "crosswalks": [
+    {
+      "x": 0.0,
+      "z": 25,
+      "width": 48.0,
+      "depth": 5.2,
+      "axis": "x"
+    },
+    {
+      "x": 0.0,
+      "z": -30,
+      "width": 48.0,
+      "depth": 5.2,
+      "axis": "x"
+    },
+    {
+      "x": -25,
+      "z": -2.5,
+      "width": 5.2,
+      "depth": 48.0,
+      "axis": "z"
+    },
+    {
+      "x": 25,
+      "z": -2.5,
+      "width": 5.2,
+      "depth": 48.0,
+      "axis": "z"
+    },
+    {
+      "x": 0.0,
+      "z": -74.0,
+      "width": 48.0,
+      "depth": 5.2,
+      "axis": "x"
+    },
+    {
+      "x": 0.0,
+      "z": 66.0,
+      "width": 48.0,
+      "depth": 5.2,
+      "axis": "x"
+    }
+  ],
+  "props": [
+    {
+      "kind": "skyscraper",
+      "x": -91,
+      "z": -39,
+      "width": 32.94,
+      "depth": 29.28,
+      "height": 54.9,
+      "wall_color": "#1a243a",
+      "glass_color": "#263b5e",
+      "structure": "bonded_shibuya_v1",
+      "scale_revision": 2,
+      "stories": 5
+    },
+    {
+      "kind": "skyscraper",
+      "x": 91,
+      "z": -39,
+      "width": 32.94,
+      "depth": 29.28,
+      "height": 54.9,
+      "wall_color": "#1a243a",
+      "glass_color": "#263b5e",
+      "structure": "bonded_shibuya_v1",
+      "scale_revision": 2,
+      "stories": 5
+    },
+    {
+      "kind": "skyscraper",
+      "x": -48,
+      "z": -82,
+      "width": 32.94,
+      "depth": 29.28,
+      "height": 54.9,
+      "wall_color": "#182236",
+      "glass_color": "#243759",
+      "structure": "bonded_shibuya_v1",
+      "scale_revision": 2,
+      "stories": 5
+    },
+    {
+      "kind": "skyscraper",
+      "x": 45,
+      "z": -82,
+      "width": 32.94,
+      "depth": 29.28,
+      "height": 76.86,
+      "wall_color": "#182236",
+      "glass_color": "#243759",
+      "structure": "bonded_shibuya_v1",
+      "scale_revision": 2,
+      "stories": 7
+    },
+    {
+      "kind": "skyscraper",
+      "x": -87,
+      "z": -83,
+      "width": 32.94,
+      "depth": 29.28,
+      "height": 76.86,
+      "wall_color": "#141b28",
+      "glass_color": "#101622",
+      "structure": "bonded_shibuya_v1",
+      "scale_revision": 2,
+      "stories": 7
+    },
+    {
+      "kind": "skyscraper",
+      "x": 87,
+      "z": -84,
+      "width": 32.94,
+      "depth": 29.28,
+      "height": 76.86,
+      "wall_color": "#141b28",
+      "glass_color": "#101622",
+      "structure": "bonded_shibuya_v1",
+      "scale_revision": 2,
+      "stories": 7
+    },
+    {
+      "kind": "skyscraper",
+      "x": -94,
+      "z": 34,
+      "width": 32.94,
+      "depth": 29.28,
+      "height": 54.9,
+      "wall_color": "#161f32",
+      "glass_color": "#1d2c48",
+      "structure": "bonded_shibuya_v1",
+      "scale_revision": 2,
+      "stories": 5
+    },
+    {
+      "kind": "skyscraper",
+      "x": 97,
+      "z": 41,
+      "width": 32.94,
+      "depth": 29.28,
+      "height": 65.88,
+      "wall_color": "#161f32",
+      "glass_color": "#1d2c48",
+      "structure": "bonded_shibuya_v1",
+      "scale_revision": 2,
+      "stories": 6
+    },
+    {
+      "structure": "bonded_arcade_v1",
+      "kind": "midrise",
+      "x": -46.0,
+      "z": 24.0,
+      "width": 16.0,
+      "depth": 14.0,
+      "height": 22.0,
+      "neon_color": "#5cf4ff"
+    },
+    {
+      "kind": "midrise",
+      "x": 57,
+      "z": 41,
+      "width": 29.28,
+      "depth": 25.62,
+      "height": 21.96,
+      "neon_color": "#ff5ca8",
+      "structure": "bonded_shibuya_v1",
+      "scale_revision": 2,
+      "stories": 2
+    },
+    {
+      "kind": "midrise",
+      "x": -51,
+      "z": -39,
+      "width": 29.28,
+      "depth": 25.62,
+      "height": 21.96,
+      "neon_color": "#ffd866",
+      "structure": "bonded_shibuya_v1",
+      "scale_revision": 2,
+      "stories": 2
+    },
+    {
+      "kind": "midrise",
+      "x": 51,
+      "z": -39,
+      "width": 29.28,
+      "depth": 25.62,
+      "height": 21.96,
+      "neon_color": "#5cf4ff",
+      "structure": "bonded_shibuya_v1",
+      "scale_revision": 2,
+      "stories": 2
+    },
+    {
+      "kind": "midrise",
+      "x": -92,
+      "z": 76,
+      "width": 29.28,
+      "depth": 25.62,
+      "height": 21.96,
+      "neon_color": "#ff5ca8",
+      "structure": "bonded_shibuya_v1",
+      "scale_revision": 2,
+      "stories": 2
+    },
+    {
+      "kind": "midrise",
+      "x": 92,
+      "z": 76,
+      "width": 29.28,
+      "depth": 25.62,
+      "height": 21.96,
+      "neon_color": "#5cf4ff",
+      "structure": "bonded_shibuya_v1",
+      "scale_revision": 2,
+      "stories": 2
+    },
+    {
+      "kind": "midrise",
+      "x": 7,
+      "z": -69,
+      "width": 29.28,
+      "depth": 25.62,
+      "height": 21.96,
+      "neon_color": "#ffd866",
+      "structure": "bonded_shibuya_v1",
+      "scale_revision": 2,
+      "stories": 2
+    },
+    {
+      "kind": "train_car",
+      "x": -6,
+      "z": -97,
+      "y": 0.3,
+      "length": 15.0,
+      "width": 3.6,
+      "height": 4.0,
+      "color": "#1e2736",
+      "stripe_color": "#57d157"
+    },
+    {
+      "kind": "vehicle",
+      "x": 27,
+      "z": 26,
+      "length": 5.0,
+      "width": 2.2,
+      "height": 1.9,
+      "color": "#f2b830"
+    },
+    {
+      "kind": "vehicle",
+      "x": -30,
+      "z": -25,
+      "length": 5.2,
+      "width": 2.3,
+      "height": 2.0,
+      "color": "#48a8ff"
+    },
+    {
+      "kind": "vehicle",
+      "x": 27,
+      "z": -30,
+      "length": 6.8,
+      "width": 2.5,
+      "height": 2.6,
+      "color": "#e84a5f"
+    },
+    {
+      "kind": "streetlamp",
+      "x": -30,
+      "z": 21,
+      "height": 8.0,
+      "color": "#ffe4a0"
+    },
+    {
+      "kind": "streetlamp",
+      "x": 30,
+      "z": 21,
+      "height": 8.0,
+      "color": "#ffe4a0"
+    },
+    {
+      "kind": "streetlamp",
+      "x": -30,
+      "z": -21,
+      "height": 8.0,
+      "color": "#ffe4a0"
+    },
+    {
+      "kind": "streetlamp",
+      "x": 30,
+      "z": -21,
+      "height": 8.0,
+      "color": "#ffe4a0"
+    },
+    {
+      "kind": "streetlamp",
+      "x": -30,
+      "z": -48,
+      "height": 8.0,
+      "color": "#5ce8ff"
+    },
+    {
+      "kind": "streetlamp",
+      "x": 30,
+      "z": -48,
+      "height": 8.0,
+      "color": "#5ce8ff"
+    },
+    {
+      "structure": "bonded_shibuya_v1",
+      "kind": "midrise",
+      "x": -49,
+      "z": -4,
+      "width": 29.28,
+      "depth": 25.62,
+      "height": 21.96,
+      "wall_color": "#526681",
+      "glass_color": "#8eb9c2",
+      "scale_revision": 2,
+      "stories": 2
+    },
+    {
+      "structure": "bonded_shibuya_v1",
+      "kind": "midrise",
+      "x": -91,
+      "z": 0,
+      "width": 29.28,
+      "depth": 25.62,
+      "height": 21.96,
+      "wall_color": "#4d5a70",
+      "glass_color": "#b6a592",
+      "scale_revision": 2,
+      "stories": 2
+    },
+    {
+      "structure": "bonded_shibuya_v1",
+      "kind": "midrise",
+      "x": -130,
+      "z": -4,
+      "width": 29.28,
+      "depth": 25.62,
+      "height": 21.96,
+      "wall_color": "#656177",
+      "glass_color": "#8696c0",
+      "scale_revision": 2,
+      "stories": 2
+    },
+    {
+      "structure": "bonded_shibuya_v1",
+      "kind": "midrise",
+      "x": 55,
+      "z": 1,
+      "width": 43.92,
+      "depth": 36.6,
+      "height": 32.94,
+      "wall_color": "#735851",
+      "glass_color": "#8eb9c2",
+      "scale_revision": 2,
+      "stories": 3,
+      "interior": "three_bay_hall"
+    },
+    {
+      "structure": "bonded_shibuya_v1",
+      "kind": "midrise",
+      "x": 97,
+      "z": 1,
+      "width": 29.28,
+      "depth": 25.62,
+      "height": 21.96,
+      "wall_color": "#526681",
+      "glass_color": "#b6a592",
+      "scale_revision": 2,
+      "stories": 2
+    },
+    {
+      "structure": "bonded_shibuya_v1",
+      "kind": "midrise",
+      "x": 130,
+      "z": 3,
+      "width": 29.28,
+      "depth": 25.62,
+      "height": 21.96,
+      "wall_color": "#4d5a70",
+      "glass_color": "#8696c0",
+      "scale_revision": 2,
+      "stories": 2
+    },
+    {
+      "structure": "bonded_shibuya_v1",
+      "kind": "midrise",
+      "x": -46,
+      "z": 111,
+      "width": 29.28,
+      "depth": 25.62,
+      "height": 21.96,
+      "wall_color": "#656177",
+      "glass_color": "#8eb9c2",
+      "scale_revision": 2,
+      "stories": 2
+    },
+    {
+      "structure": "bonded_shibuya_v1",
+      "kind": "midrise",
+      "x": 47,
+      "z": 111,
+      "width": 29.28,
+      "depth": 25.62,
+      "height": 21.96,
+      "wall_color": "#466177",
+      "glass_color": "#b6a592",
+      "scale_revision": 2,
+      "stories": 2
+    },
+    {
+      "structure": "bonded_shibuya_v1",
+      "kind": "midrise",
+      "x": -48,
+      "z": -119,
+      "width": 29.28,
+      "depth": 25.62,
+      "height": 21.96,
+      "wall_color": "#526681",
+      "glass_color": "#8696c0",
+      "scale_revision": 2,
+      "stories": 2
+    },
+    {
+      "structure": "bonded_shibuya_v1",
+      "kind": "midrise",
+      "x": 48,
+      "z": -119,
+      "width": 29.28,
+      "depth": 25.62,
+      "height": 21.96,
+      "wall_color": "#4d5a70",
+      "glass_color": "#8eb9c2",
+      "scale_revision": 2,
+      "stories": 2
+    },
+    {
+      "structure": "bonded_shibuya_v1",
+      "kind": "midrise",
+      "x": -11,
+      "z": -106,
+      "width": 29.28,
+      "depth": 25.62,
+      "height": 21.96,
+      "wall_color": "#656177",
+      "glass_color": "#b6a592",
+      "scale_revision": 2,
+      "stories": 2
+    },
+    {
+      "structure": "bonded_shibuya_v1",
+      "kind": "midrise",
+      "x": 10,
+      "z": -136,
+      "width": 29.28,
+      "depth": 25.62,
+      "height": 21.96,
+      "wall_color": "#466177",
+      "glass_color": "#8696c0",
+      "scale_revision": 2,
+      "stories": 2
+    },
+    {
+      "structure": "bonded_shibuya_v1",
+      "kind": "midrise",
+      "x": -127,
+      "z": -44,
+      "width": 29.28,
+      "depth": 25.62,
+      "height": 21.96,
+      "wall_color": "#526681",
+      "glass_color": "#8eb9c2",
+      "scale_revision": 2,
+      "stories": 2
+    },
+    {
+      "structure": "bonded_shibuya_v1",
+      "kind": "midrise",
+      "x": 127,
+      "z": -43,
+      "width": 29.28,
+      "depth": 25.62,
+      "height": 32.94,
+      "wall_color": "#4d5a70",
+      "glass_color": "#b6a592",
+      "scale_revision": 2,
+      "stories": 3
+    },
+    {
+      "structure": "bonded_shibuya_v1",
+      "kind": "midrise",
+      "x": -86,
+      "z": -119,
+      "width": 29.28,
+      "depth": 25.62,
+      "height": 21.96,
+      "wall_color": "#656177",
+      "glass_color": "#8696c0",
+      "scale_revision": 2,
+      "stories": 2
+    },
+    {
+      "structure": "bonded_shibuya_v1",
+      "kind": "midrise",
+      "x": 86,
+      "z": -118,
+      "width": 29.28,
+      "depth": 25.62,
+      "height": 21.96,
+      "wall_color": "#466177",
+      "glass_color": "#8eb9c2",
+      "scale_revision": 2,
+      "stories": 2
+    },
+    {
+      "kind": "viaduct",
+      "x": 17.0,
+      "z": 72.0
+    }
+  ],
+  "road_half_width": 24,
+  "playable_radius": 146,
+  "human_body_height": 5.844
+}

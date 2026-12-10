@@ -295,12 +295,18 @@ def _move_actor(game, actor, dx: float, dz: float, *, allow_wall_pass: bool = Fa
         return hit_any
     ax, az = float(actor.anchor[0]), float(actor.anchor[1])
     nx, nz = ax + float(dx), az + float(dz)
-    # Universal arena soft-leash inside WORLD_LIMIT (99m)
-    arena_c = getattr(getattr(game, "world", None), "shrine", (0.0, -4.0))
-    acx, acz = float(arena_c[0]), float(arena_c[1])
+    # Larger authored cities share the player world's radial boundary.
+    # Preserve the old shrine-centred leash for pre-existing scenes.
+    authored_limit = getattr(getattr(game, "scene_blueprint", None), "playable_radius", None)
+    if authored_limit is None:
+        arena_c = getattr(getattr(game, "world", None), "shrine", (0.0, -4.0))
+        acx, acz = float(arena_c[0]), float(arena_c[1])
+        max_r = 95.0
+    else:
+        acx, acz = 0.0, 0.0
+        max_r = max(1.0, float(authored_limit) - 4.0)
     rx, rz = nx - acx, nz - acz
     rdist = math.hypot(rx, rz)
-    max_r = 95.0
     if rdist > max_r:
         scale = max_r / rdist
         nx, nz = acx + rx * scale, acz + rz * scale

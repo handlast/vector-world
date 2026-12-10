@@ -760,3 +760,18 @@ body.cinema-clean .utility-panel { pointer-events: none; }
   .fps-slot .skill-pixel-icon { width:12px; height:12px; margin-inline:1px 2px; }
 }
 .fps-slot.skill-unavailable { opacity:.52; }
+
+/* Live player actions are usable without a keyboard; the spectator strip has no controls. */
+#fps-skillbar button.fps-slot {
+  pointer-events: auto; touch-action: manipulation; cursor: pointer;
+  color: inherit; font: inherit; border: 0; background: transparent; padding: 2px;
+}
+#fps-skillbar button.fps-slot:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+@media (pointer: coarse) {
+  body.fps-mode:not(.fps-spectate) #fps-skillbar {
+    width: min(600px, calc(100vw - 2 * var(--hud-gutter)));
+    gap: 2px 4px; padding: 3px 5px; border-radius: 10px; flex-wrap: wrap;
+  }
+  #fps-skillbar button.fps-slot { min-height: 30px; min-width: 32px; padding-inline: 3px; }
+  #fps-skillbar button.fps-slot kbd { display: none; }
+}
