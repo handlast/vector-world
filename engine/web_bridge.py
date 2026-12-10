@@ -408,11 +408,19 @@ class ArenaBridge:
         if float(getattr(actor, "_dodge_timer", 0.0)) > 0.0:
             return "dash"
         if float(getattr(actor, "_strike_timer", 0.0)) > 0.0:
-            return f"combo_{int(getattr(actor, '_combo_step', 0)) % 3}"
+            step = int(getattr(actor, "_combo_step", 0))
+            return "combo_launch" if step >= 3 else f"combo_{step % 3}"
         previous = self.previous_positions.get(actor.identifier)
         if previous is not None and _distance(previous, actor.anchor) > 0.012:
             return "run"
         return "idle"
+
+    def _show_player_whiff(self, actor) -> None:
+        kit = melee_combos.get_melee_kit(getattr(actor, "preset", ""))
+        if not kit:
+            return
+        actor._combo_step = int(getattr(actor, "_player_combo_idx", 0)) % len(kit)
+        actor._strike_timer = max(float(getattr(actor, "_strike_timer", 0.0)), 0.30)
 
     def _traverse_telemetry(self, actor) -> dict | None:
         mode = str(getattr(actor, "_traverse_mode", "") or "")
@@ -1401,6 +1409,7 @@ class ArenaBridge:
             actor._last_player_input_at = float(self.game.elapsed)
             opponent = self._opponent(actor)
             if opponent is None:
+                self._show_player_whiff(actor)
                 return {"ok": False, "reason": "no target"}
             approach_start = [
                 float(actor.anchor[0]), float(actor.base_y), float(actor.anchor[1]),
@@ -1417,6 +1426,7 @@ class ArenaBridge:
                 attack_x, attack_z = dx, dz
             attack_length = math.hypot(attack_x, attack_z)
             if attack_length < 1e-5:
+                self._show_player_whiff(actor)
                 return {"ok": False, "reason": "invalid_attack_direction"}
             attack_dir = (attack_x / attack_length, attack_z / attack_length)
             pitch = _finite(command.get("pitch", 0.0)) if command.get("yaw") is not None else 0.0
@@ -1424,6 +1434,7 @@ class ArenaBridge:
             dy_to_target = float(opponent.base_y) - eye_y
             dy = abs(float(actor.base_y) - float(opponent.base_y))
             if dy > 3.0:
+                self._show_player_whiff(actor)
                 return {"ok": False, "reason": "target_out_of_reach"}
             target_distance_3d = math.sqrt(dx * dx + dy_to_target * dy_to_target + dz * dz)
             aim_y = math.sin(pitch)
@@ -1434,6 +1445,7 @@ class ArenaBridge:
                 if target_distance_3d > 1e-5 else 1.0
             )
             if facing_cos < math.cos(math.radians(55.0)):
+                self._show_player_whiff(actor)
                 return {
                     "ok": False,
                     "reason": "miss",
@@ -1452,10 +1464,12 @@ class ArenaBridge:
                     self.director._spawn_dash_trail(actor, old_p, new_p)
                     self.director._emit_cue("shunpo", preset=actor.preset)
             if _distance(actor.anchor, opponent.anchor) > 3.5:
+                self._show_player_whiff(actor)
                 return {"ok": False, "reason": "path_blocked" if dash_blocked else "target_out_of_reach"}
             # A close opponent can still be separated by a thin wall.
             _, obstructed = self._player_sweep(actor).resolve(actor.anchor, opponent.anchor)
             if obstructed:
+                self._show_player_whiff(actor)
                 return {"ok": False, "reason": "path_blocked"}
 
             target_radius = world_game.PLAYER_RADIUS * max(1.0, float(opponent.size))

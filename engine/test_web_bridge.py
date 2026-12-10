@@ -53,6 +53,7 @@ class WebBridgeTest(unittest.TestCase):
                         "combo_0",
                         "combo_1",
                         "combo_2",
+                        "combo_launch",
                         "dash",
                         "jump",
                         "hit",
@@ -340,6 +341,7 @@ class WebBridgeTest(unittest.TestCase):
                 self.assertTrue(res["ok"])
                 actions.append(res["action"])
             self.assertEqual(actions, ["combo_jab", "combo_hook", "combo_kick", "combo_launch"])
+            self.assertEqual(bridge._actor_pose(gojo), "combo_launch")
             self.assertLess(sukuna.hp, hp0)
             pos_before = gojo.anchor
             dash = bridge.apply_command({"type": "player_dash", "actor_id": gojo.identifier, "forward": 1.0, "strafe": 0.0})

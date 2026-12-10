@@ -135,6 +135,8 @@ class FirstPunchTest(unittest.TestCase):
         self.assertEqual(tuple(self.sukuna.anchor), target)
         self.assertEqual(tuple(self.sukuna.knockback_vel), (0.0, 0.0))
         self.assertEqual(getattr(self.gojo, "_player_combo_idx", 0), 0)
+        self.assertGreater(getattr(self.gojo, "_strike_timer", 0.0), 0.0)
+        self.assertEqual(self.bridge._actor_pose(self.gojo), "combo_0")
         self.assertEqual(self.game.collision.breached_colliders, set())
 
     def test_heavy_launch_speed_is_constant_and_direction_is_yaw_not_building_bias(self):

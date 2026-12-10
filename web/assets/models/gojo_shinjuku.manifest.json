@@ -1,0 +1,37 @@
+{
+  "asset": "Shinjuku Gojo prototype",
+  "role": "gojo_satoru",
+  "blender_file": "D:\\CLAUDE工作区\\vector-word\\vector-world-playtest\\assets\\blender\\gojo_shinjuku.blend",
+  "vrm_file": "D:\\CLAUDE工作区\\vector-word\\vector-world-playtest\\web\\assets\\models\\gojo_shinjuku.vrm",
+  "humanoid_bones": [
+    "hips",
+    "spine",
+    "chest",
+    "neck",
+    "head",
+    "leftUpperArm",
+    "leftLowerArm",
+    "leftHand",
+    "rightUpperArm",
+    "rightLowerArm",
+    "rightHand",
+    "leftUpperLeg",
+    "leftLowerLeg",
+    "leftFoot",
+    "rightUpperLeg",
+    "rightLowerLeg",
+    "rightFoot"
+  ],
+  "action": "heavy_punch",
+  "contact_frame": 12,
+  "files": {
+    "gojo_shinjuku.blend": {
+      "bytes": 956182,
+      "sha256": "c934646b93dbad5c7d050ca1d8fafe6b306aea597c28fdf46887fccde35582f2"
+    },
+    "gojo_shinjuku.vrm": {
+      "bytes": 357848,
+      "sha256": "3ad7070645c6c3ae924b0c61b2ff084a2d38ba01b42bd0986c45fde3dc90c2d2"
+    }
+  }
+}

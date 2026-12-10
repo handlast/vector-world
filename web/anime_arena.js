@@ -252,6 +252,9 @@ let smoothedFps = 60;
 let dragDepth = 0;
 let externalModel = null;
 let externalVRM = null;
+let externalModelSource = "";
+let externalAnimations = [];
+const DEFAULT_GOJO_MODEL_URL = "/assets/models/gojo_shinjuku.vrm";
 let firstStateReceived = false;
 let cameraMode = "cinematic";
 let playerActorId = "";
@@ -747,10 +750,14 @@ function normalizeExternalModel(source, vrm = null) {
       "rightUpperArm",
       "leftLowerArm",
       "rightLowerArm",
+      "leftHand",
+      "rightHand",
       "leftUpperLeg",
       "rightUpperLeg",
       "leftLowerLeg",
       "rightLowerLeg",
+      "leftFoot",
+      "rightFoot",
     ]) {
       const node = vrm.humanoid.getNormalizedBoneNode(name);
       if (node) {
@@ -850,12 +857,14 @@ function applyExternalPose(model, actorState, dt) {
     bone.node.quaternion.multiply(offset);
   };
 
-  setBone("spine", breathing * 0.25, 0, 0);
-  setBone("chest", -0.035 + breathing, 0, 0);
-  setBone("leftUpperArm", 0.04, 0, -1.16);
-  setBone("rightUpperArm", 0.04, 0, 1.16);
-  setBone("leftLowerArm", -0.12, 0, -0.10);
-  setBone("rightLowerArm", -0.12, 0, 0.10);
+  if (pose !== "combo_launch") {
+    setBone("spine", breathing * 0.25, 0, 0);
+    setBone("chest", -0.035 + breathing, 0, 0);
+    setBone("leftUpperArm", 0.04, 0, -1.16);
+    setBone("rightUpperArm", 0.04, 0, 1.16);
+    setBone("leftLowerArm", -0.12, 0, -0.10);
+    setBone("rightLowerArm", -0.12, 0, 0.10);
+  }
 
   if (pose === "wall_run" || pose === "air_step") {
     const stride = Math.sin(model.time * (pose === "wall_run" ? 18.0 : 13.0));
@@ -890,6 +899,30 @@ function applyExternalPose(model, actorState, dt) {
     setBone("rightLowerLeg", 0.48);
     setBone("leftUpperArm", -0.82, 0, -0.85);
     setBone("rightUpperArm", -0.52, 0, 0.88);
+  } else if (pose === "combo_launch") {
+    const t = model.poseTime || 0;
+    const chamber = THREE.MathUtils.smoothstep(t, 0, 0.08);
+    const strike = THREE.MathUtils.smoothstep(t, 0.06, 0.18);
+    const release = 1 - THREE.MathUtils.smoothstep(t, 0.18, 0.48);
+    const extension = strike * release;
+    const cocked = chamber * (1 - strike);
+    setBone("hips", 0, -0.12 * chamber + 0.22 * extension, 0.04 * extension);
+    setBone("spine", 0.08 * chamber - 0.18 * extension, 0.16 * extension, -0.08 * extension);
+    setBone("chest", 0.10 * chamber - 0.26 * extension, -0.44 * chamber + 0.62 * extension, 0);
+    setBone(
+      "rightUpperArm",
+      0.22 * cocked + 1.94 * extension,
+      0,
+      1.16 - 1.95 * extension,
+    );
+    setBone("rightLowerArm", -0.74 * cocked, 0, 0.14 * (1 - extension));
+    setBone("rightHand", 0, 0, 0);
+    setBone("leftUpperArm", -0.28 * chamber, 0, -1.08 + 0.18 * chamber);
+    setBone("leftLowerArm", -0.18, 0, -0.20);
+    setBone("rightUpperLeg", -0.30 * chamber, 0, 0);
+    setBone("rightLowerLeg", 0.44 * chamber, 0, 0);
+    setBone("leftUpperLeg", 0.16 * extension, 0, 0);
+    setBone("leftLowerLeg", 0.20 * extension, 0, 0);
   } else if (pose.startsWith("combo")) {
     const combo = Number(pose.slice(-1));
     const swing = combo === 1 ? -1 : combo === 2 ? 1 : 0.7;
@@ -931,6 +964,7 @@ function updateActor(model, actorState, rawDt) {
   model.root.rotation.y = dampAngle(model.root.rotation.y, actorState.yaw, 16, dt);
 
   const pose = actorState.pose || "idle";
+  model.poseTime = model.pose === pose ? (model.poseTime || 0) + dt : 0;
   if (model.pose !== pose) {
     if (pose === "dash" || (pose.startsWith("combo") && !model.pose.startsWith("combo"))) {
       spawnAfterimages(model, actorState);
@@ -1008,7 +1042,7 @@ function updateActor(model, actorState, rawDt) {
 }
 
 function spawnAfterimages(model, actorState) {
-  if (afterimages.length >= 2) return;
+  if (ghosts.length >= 2) return;
   for (let index = 0; index < 1; index += 1) {
     const clone = model.visual.clone(true);
     clone.position.copy(model.root.position);
@@ -2850,6 +2884,43 @@ function bindUi() {
   });
 }
 
+function activateExternalGltf(gltf, label) {
+  externalModel = gltf.scene;
+  externalVRM = gltf.userData.vrm ?? null;
+  externalModelSource = label;
+  externalAnimations = (gltf.animations || []).map((clip) => ({
+    name: clip.name,
+    duration: clip.duration,
+    tracks: clip.tracks.length,
+  }));
+  const gojo = actors.get("gojo_satoru");
+  if (gojo) {
+    scene.remove(gojo.root);
+    actors.delete("gojo_satoru");
+  }
+  if (state?.actors) {
+    syncActors(state);
+    syncRenderModeVisibility();
+  }
+}
+
+async function loadExternalModelUrl(url, label) {
+  try {
+    const loader = new GLTFLoader();
+    loader.register((parser) => new VRMLoaderPlugin(parser));
+    const gltf = await loader.loadAsync(url);
+    activateExternalGltf(gltf, label);
+    showToast(
+      `${label} 已载入 · ${externalVRM ? "VRM 骨骼运行时" : "GLB 模型"}已替换五条悟外观`,
+    );
+    return true;
+  } catch (error) {
+    console.error(error);
+    showToast(`${label} 解析失败，五条悟暂时使用内置模型`);
+    return false;
+  }
+}
+
 async function loadExternalModel(file) {
   const extension = file.name.split(".").pop()?.toLowerCase();
   if (!["glb", "vrm"].includes(extension)) {
@@ -2858,25 +2929,14 @@ async function loadExternalModel(file) {
   }
   const url = URL.createObjectURL(file);
   try {
-    const loader = new GLTFLoader();
-    loader.register((parser) => new VRMLoaderPlugin(parser));
-    const gltf = await loader.loadAsync(url);
-    externalModel = gltf.scene;
-    externalVRM = gltf.userData.vrm ?? null;
-    const gojo = actors.get("gojo_satoru");
-    if (gojo) {
-      scene.remove(gojo.root);
-      actors.delete("gojo_satoru");
-    }
-    showToast(
-      `${file.name} 已载入 · ${externalVRM ? "VRM 骨骼运行时" : "GLB 模型"}已替换五条悟外观`,
-    );
-  } catch (error) {
-    console.error(error);
-    showToast("模型解析失败，请检查 GLB/VRM 文件");
+    await loadExternalModelUrl(url, file.name);
   } finally {
     URL.revokeObjectURL(url);
   }
+}
+
+async function loadDefaultExternalModel() {
+  await loadExternalModelUrl(DEFAULT_GOJO_MODEL_URL, "gojo_shinjuku.vrm");
 }
 
 function showFatal(error) {
@@ -2929,9 +2989,17 @@ window.__ANIME_ARENA__ = {
         vrmLoader: "@pixiv/three-vrm@3.6.1",
         externalLoaded: Boolean(externalModel),
         isVRM: Boolean(externalVRM),
+        source: externalModelSource,
+        autoAsset: externalModelSource === "gojo_shinjuku.vrm",
+        externalActorPresets: [...actors.entries()]
+          .filter(([, actor]) => actor.external)
+          .map(([preset]) => preset),
+        animations: externalAnimations,
         humanoidRig: Object.keys(
           actors.get("gojo_satoru")?.humanoidBones ?? {},
         ).length > 0,
+        pose: actors.get("gojo_satoru")?.pose ?? "missing",
+        poseTime: actors.get("gojo_satoru")?.poseTime ?? 0,
       },
       drawingBuffer: [renderer.domElement.width, renderer.domElement.height],
       pixelRatio: renderer.getPixelRatio(),
@@ -2940,6 +3008,24 @@ window.__ANIME_ARENA__ = {
   },
   rigSpec(preset) {
     return combatRigs.get(preset)?.rigBinding?.describe() ?? null;
+  },
+  boneWorldPositions(preset = "gojo_satoru") {
+    const bones = actors.get(preset)?.humanoidBones ?? {};
+    return Object.fromEntries(Object.entries(bones).map(([name, bone]) => {
+      bone.node.updateWorldMatrix(true, false);
+      return [name, bone.node.getWorldPosition(new THREE.Vector3()).toArray()];
+    }));
+  },
+  externalModelState(preset = "gojo_satoru") {
+    const model = actors.get(preset);
+    if (!model?.external) return null;
+    return {
+      preset,
+      yaw: model.root.rotation.y,
+      pose: model.pose,
+      poseTime: model.poseTime || 0,
+      source: externalModelSource,
+    };
   },
   triggerImpact,
   send,
@@ -2998,6 +3084,7 @@ try {
   bindUi();
   setCameraMode("cinematic");
   connectWebSocket();
+  void loadDefaultExternalModel();
   animate();
 } catch (error) {
   showFatal(error);
