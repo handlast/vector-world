@@ -7,12 +7,12 @@
 - 恢复日期：2026-12-11。
 - 历史基线：分支 `codex/vectorfix5-wip`，提交 `5565e9376da6e4db05815dd2f385abe94a195bb2`。
 - 恢复时实际状态：分支与 HEAD 均仍为 `codex/vectorfix5-wip` / `5565e93`；工作树干净；远端同名分支指向同一提交。
-- 当前里程碑：新宿战斗场景的“玩家普攻第四段 → 拳头接触 → 沿出拳方向跨街击飞 → 身体首次撞墙处破墙”。只有这一项通过后，才进入后续工单。
-- 当前玩家能力：正常第一视角第四拳已接入持续击飞与结构扫掠；受控回放中能沿出拳方向跨过路口，在首碰建筑体处破口并落点。仍需用户在正常 AI 对战里亲手改向复现，才能标为“已验证”。
+- 当前里程碑：M2 跑墙已由正常玩家输入接到完整场面：街面接近、连续墙面蹬踏、越过楼沿、屋顶落脚，并可继续下墙、接近对手和打出 M1 第四段跨街破墙。M2 进入用户亲手验收。
+- 当前玩家能力：`Shift` 在玩家视角发起踏空/走壁，按住且保持移动会按服务端冷却连续重试；每次重试仍重新检查实际墙面、头顶空间和支撑。玩家视角完整墙跑、固定侧视、墙洞失足与“上楼→四连击→跨街撞墙”均已保存。
 - 当前运行入口：从仓库根目录执行 `D:\Python\Python312\python.exe engine\web_bridge.py --port 8799 --no-auto-shutdown`。验收端口固定为 `8799`，`8765` 已停用。
 - 恢复时运行状态：`8799` 没有监听。历史日志里曾出现 `python -m engine.web_bridge` 导入失败；这是启动路径错误，不能当作战斗故障。重新启动时必须记录实际命令、工作目录、端口和新错误。
-- 当前阻塞：无技术调度阻塞；A 只剩用户亲手验收。B 的 Blender 资产尚未完成，C 的基线与三组受控回放已完成一部分。
-- 下一负责人：主 Agent，按单代理规则继续阶段 2。
+- 当前阻塞：A/D 只剩用户亲手操作验收；B 的 Blender `.blend/.vrm` 尚未制作，是下一关键路径。C 已有多组正常键盘与固定侧视回放，但最终 1×/10× 对照尚未完成。
+- 下一负责人：主 Agent，按单代理规则进入 M3；等待审美反馈时继续 M4 技术验证。
 
 工单状态只允许使用：`待做`、`进行中`、`待验收`、`已验证`、`受阻`。创建文件、进程启动或 HTTP 200 均不等于行为已验证。
 
@@ -20,8 +20,8 @@
 
 - 执行方式：本轮全程由当前主会话单代理串行执行。禁止创建、恢复、唤醒或委派子代理；下文 A/B/C 与并行说明只作为历史工作范围保留。
 - 旧任务状态：`first_punch_combat`、`gojo_character_sample`、`first_punch_replay` 均在启动后被 provider 以 `invalid_request_error` 拒绝，未执行工具、未形成独立工作树或输出。短恢复调用返回 `live agent path not found`；不再重试，主代理从仓库现状接手。
-- 仓库现场：分支 `codex/vectorfix5-wip`，M1 实现已提交为 `62e3d6c`；远端同名分支仍停在 `183aa37`，本文件记录该提交哈希后会形成后续文档提交。
-- 服务现场：PID `4412`，工作目录为仓库根，命令 `D:\Python\Python312\python.exe engine\web_bridge.py --port 8799 --no-auto-shutdown`，HTTP 200，继续沿用；8765 不使用。`tmp/arena-vfx-server.err.log` 的 `ModuleNotFoundError` 来自错误入口 `python -m engine.web_bridge`，不属于当前服务。
+- 仓库现场：分支 `codex/vectorfix5-wip`，M1 实现提交 `62e3d6c`，M1 交接文档提交 `d3418de`，M2 实现提交 `84d5994`；远端同名分支仍停在 `183aa37`。
+- 服务现场：PID `24152`，工作目录为仓库根，命令 `D:\Python\Python312\python.exe engine\web_bridge.py --port 8799 --no-auto-shutdown`，HTTP 200，继续沿用；8765 不使用。日志为 `tmp/first-punch/arena-8799-20261211-m2c.*.log`。浏览器上下文关闭时服务端会记录 `ConnectionResetError WinError 10054`，对应用户页面主动断开，不是战斗异常；采集页面 `errors=[]`。
 - 阶段 0 基线：`tmp/first-punch/baseline-183aa37-r5/`。包含玩家视角/宽侧视截图、同一 WebSocket 战局的 mixed-view WebM 和 `baseline-183aa37-r5.json`。
 - 基线输入证据：正常第一视角按四次 `J`，服务端 ack 顺序为 `combo_jab / combo_hook / combo_kick / combo_launch`。
 - 基线行为结论：第四拳能扣血并播放 `combo_launch`，但当前 `player_attack` 没有写入持续 `knockback_vel`，因此没有可归因于第四拳的跨街飞行和首次身体撞墙破口；不能标记 A。
@@ -46,6 +46,22 @@
 - 针对性回归：M1 实现提交 `62e3d6c` 上，`test_first_punch.py` 4/4；`test_web_bridge.py` 13/13；`test_boss_ai.py` 10/10（合计 27/27）；前端 `node --check web/anime_arena.js`、`py_compile` 与 `git diff --check` 通过。
 - 全量回归现状：`unittest discover -s engine -p "test_*.py"` 共 347 项，失败 55、错误 112；代表性问题包括 `_bonded_assemblies` 缺失、`hud_chants` 序列化缺失、`_start_game(scene_path=...)` 接口过期、`compile_attack_spec` 导入失败等。`node --test web/tests/*.test.mjs` 为 67 pass / 17 fail，集中在域美术、手部/斩击和 VEC1 上传。它们不能作为本轮修复的回归，但在后续阶段仍是未完成项。
 - 下一步：进入阶段 2，在同一新宿场景把地面加速、立面踏步、楼沿翻越和屋顶支撑接到玩家移动入口。
+
+### 0.3 阶段 2：跑墙、楼沿与 M1 串联（2026-12-11）
+
+- 状态：`待验收`。自动浏览器中的正常玩家键鼠路径已通过；仍需用户亲手用 `WASD + Shift` 完成一次上楼，并在同一局继续出拳。
+- 输入接线：玩家第一视角 `Shift` 调用 `player_traverse`，`Space` 保持瞬步；按住 Shift 且保持移动时，前端每 1.1 秒重发同一公共输入。服务端在每次重发前检查冷却、墙面采购、脚尖支撑和头顶净空。
+- 连续支撑：每个垂直 tick 重新查询当前轴向的两层活动立面；墙面被打掉后立即结束 powered ascent、清除水平 drive 并进入重力。接近屋顶时先查询真实屋面支撑，脚掌有限半径可跨过子体素接缝；只有确实存在高于街面的屋顶才执行越沿，否则判定 `support_lost`。
+- 支撑同源：`WorldCollision.support_height()` 现在优先读取活动道路/屋顶向量与已沉降碎块，脚底高度和碰撞查询使用同一批位置、激活位和脚印半径；地沟负高度也保留。
+- 正常玩家完整墙：`tmp/first-punch/m2-final-full-player-r2/`。从街面走到 `(56.35,0.481,17.164)`，八次 ack、峰值 `61.835m`，屋顶落点 `(57.911,61.835,13.782)`，`landed=roof`，页面错误为空。
+- 固定侧视完整墙：`tmp/first-punch/m2-final-full-fixed-r2/`。同一物理路径峰值 `61.835m`，屋顶落点 `(57.762,61.835,17.125)`；含 before/mid/final 截图与 WebM。
+- 打洞失足（玩家）：`tmp/first-punch/m2-final-gap-player-r4/`。跑动中通过真实 `scene_destruction` 清除 `4` 个立面向量，峰值停在 `24.989m`，最终回到街面 `y=0.541`。
+- 打洞失足（固定侧视）：`tmp/first-punch/m2-final-gap-fixed-r2/`。清除 `8` 个立面向量，`landed=support_lost`，最终回到 `y=0.481`；截图可直接看到同一立面的真实缺口。
+- M1 串联：`tmp/first-punch/m2-chain-player-final/`。同一正常键盘 WebM 连续完成上楼、下墙、接近、`J×4`。`combo_jab → combo_hook → combo_kick → combo_launch` 全部 ack；第四段方向 `[-0.805,-0.593]`，跨过路口 `(0,-20)`，首碰 `[-44.637,3.681,-44.701]`，破坏 `23` 个向量，落地 `[-46.236,-3.719,-45.878]`，距离 `59.991m`。该次自然触发了黑闪，所以第四段伤害为 `145`、速度高于无黑闪基线；最终待验收仍以用户实际局为准。
+- 性能样本：1280×720、1×、Microsoft Edge/ANGLE 下，完整墙三轮样本 p95 约 `4.3ms`，最慢样本 `4.3–8.3ms`；只作为本机原型测量，不是目标硬件验收。
+- 针对性回归：`test_player_wall_run.py` 4/4、`test_web_foot_contact.py` 3/3，并与 M1/桥接/Boss 回归合计 34/34；Python 编译、两份前端 `node --check` 通过。
+- 复现入口：`python tools/capture_wall_run.py --out-dir tmp/first-punch/m2-replay --scenario chain --view player`。`full` 为完整墙，`gap` 为跑动中打洞，`fixed` 为固定侧视；`set_replay_dummy` 和 `destroy_replay_facade` 只冻结 AI/构造可重复破坏条件，移动与四段输入走真实 `player_control/player_traverse/player_attack`。
+- 剩余问题：玩家第一视角贴墙时镜头多数画面被天空占据，功能可操作，但视觉教学不足；固定侧视能看到角色与立面，后续美术阶段再补镜头构图。用户亲手验收前不改为 `已验证`。
 
 ## 1. 材料来源与可信度
 
@@ -101,7 +117,7 @@
 | A | 新宿第四段重拳、方向击飞与首次撞墙破口 | 待验收 | 主 Agent（单代理） | 当前 HEAD；主 Agent 提供共享入口约束 | 用户亲手改向复现 |
 | B | 新宿五条悟 `.blend/.vrm` 与一记重拳动作 | 待做 | 角色美术 Agent | 当前模型选择和 VRM 骨骼入口已核对 | 主 Agent 接角色选择 |
 | C | 固定回放、tick 对齐与 1× 性能基线 | 进行中 | 主 Agent（单代理） | 8799 可启动；场景/输入固定 | 主 Agent 作为验收证据 |
-| D | 街面起跑、连续跑墙、越楼沿、屋顶落脚 | 待做 | 移动 Agent | A 的接触与破坏边界；B 的动作接口 | 主 Agent |
+| D | 街面起跑、连续跑墙、越楼沿、屋顶落脚 | 待验收 | 主 Agent（单代理） | A 的接触与破坏边界；B 的动作接口 | 用户亲手 `WASD+Shift` 复现 |
 | E | 准星、弹道、首碰与落点可信度 | 进行中 | 战斗 Agent | 同一次玩家施法可回放 | G、主 Agent |
 | F | 技能模板、属性、向量结算与触发 | 进行中 | 技能系统 Agent | E 的事件/坐标契约 | G、主 Agent |
 | G | 苍/赫及后续茈/世界斩技能美术 | 待做 | 技能美术 Agent（独立于 B） | F 的场心/方向/命中事件；E 的真实落点 | 主 Agent |
