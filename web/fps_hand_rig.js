@@ -349,7 +349,7 @@ export class FpsHandRig {
       this.redOrb.scale.setScalar(0.7 + p * 0.75);
       this.redRing.rotation.y = p * 14.0;
     } else if (g === "sign_purple" || g === "sign_unlimited_purple") {
-      // Gojo Hollow Purple: Blue in left hand + Red in right hand physically converge & merge into Purple!
+      // Gojo Hollow Purple: Blue in the right hand + Red in the left hand converge into Purple.
       const merge = Math.min(1.0, p * 1.45);
       const spread = 0.24 * (1.0 - merge) + 0.05;
       lPos.set(-spread, -0.12, -0.44);
@@ -359,10 +359,10 @@ export class FpsHandRig {
       if (merge < 0.82) {
         this.blueOrb.visible = true;
         this.redOrb.visible = true;
-        this.blueOrb.position.set(-spread, -0.08, -0.62);
-        this.redOrb.position.set( spread, -0.08, -0.62);
-        this.blueRing.rotation.z = p * 14.0;
-        this.redRing.rotation.z = -p * 14.0;
+        this.blueOrb.position.set( spread, -0.08, -0.62);
+        this.redOrb.position.set(-spread, -0.08, -0.62);
+        this.blueRing.rotation.z = -p * 14.0;
+        this.redRing.rotation.z = p * 14.0;
       } else {
         this.purpleOrb.visible = true;
         this.purpleOrb.position.set(0, -0.08, -0.64);

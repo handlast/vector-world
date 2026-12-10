@@ -9,14 +9,14 @@ import { createAnimeSkyDome, AnimeCinemaShader } from "/anime_shaders.js";
 import { ImpactPulseTracker } from "/impact_pulse.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { VRMLoaderPlugin, VRMUtils } from "/vendor/three-vrm/three-vrm.module.min.js";
-import { VectorArenaRenderer } from "/vector_renderer.js?v=20261210-vectorfix5";
+import { VectorArenaRenderer } from "/vector_renderer.js?v=20261210-vectorfix6";
 import { AnimeFxDirector } from "/anime_fx_director.js";
 import { WorldSlashFx } from "/world_slash_fx.js";
 import { AnimeAudioSynth } from "/anime_audio.js";
 import { AnimeCombatRig } from "/anime_combat_rig.js";
 import { DomainClashVfx } from "/domain_clash_vfx.js";
 import { CinematicCameraRig } from "/cinematic_camera_rig.js";
-import { FpsHandRig } from "/fps_hand_rig.js";
+import { FpsHandRig } from "/fps_hand_rig.js?v=20261210-vectorfix6";
 import { FpsWatchGestures, isFpsDuelist, isWatchableDuelist, preferredDuelist } from "/fps_gestures.js";
 
 const $ = (selector) => document.querySelector(selector);
