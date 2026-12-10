@@ -20,8 +20,8 @@
 
 - 执行方式：本轮全程由当前主会话单代理串行执行。禁止创建、恢复、唤醒或委派子代理；下文 A/B/C 与并行说明只作为历史工作范围保留。
 - 旧任务状态：`first_punch_combat`、`gojo_character_sample`、`first_punch_replay` 均在启动后被 provider 以 `invalid_request_error` 拒绝，未执行工具、未形成独立工作树或输出。短恢复调用返回 `live agent path not found`；不再重试，主代理从仓库现状接手。
-- 仓库现场：分支 `codex/vectorfix5-wip`，HEAD `183aa378bb83579806a4fe5cf1eae12d9e92906d`，远端同名分支同提交，工作树已有本检查点新增的 `tools/capture_first_punch.py`，其余业务代码尚未改动。
-- 服务现场：PID `15780`，工作目录为仓库根，命令 `D:\Python\Python312\python.exe engine\web_bridge.py --port 8799 --no-auto-shutdown`，HTTP 200，继续沿用；8765 不使用。`tmp/arena-vfx-server.err.log` 的 `ModuleNotFoundError` 来自错误入口 `python -m engine.web_bridge`，不属于当前服务。
+- 仓库现场：分支 `codex/vectorfix5-wip`，M1 实现已提交为 `62e3d6c`；远端同名分支仍停在 `183aa37`，本文件记录该提交哈希后会形成后续文档提交。
+- 服务现场：PID `4412`，工作目录为仓库根，命令 `D:\Python\Python312\python.exe engine\web_bridge.py --port 8799 --no-auto-shutdown`，HTTP 200，继续沿用；8765 不使用。`tmp/arena-vfx-server.err.log` 的 `ModuleNotFoundError` 来自错误入口 `python -m engine.web_bridge`，不属于当前服务。
 - 阶段 0 基线：`tmp/first-punch/baseline-183aa37-r5/`。包含玩家视角/宽侧视截图、同一 WebSocket 战局的 mixed-view WebM 和 `baseline-183aa37-r5.json`。
 - 基线输入证据：正常第一视角按四次 `J`，服务端 ack 顺序为 `combo_jab / combo_hook / combo_kick / combo_launch`。
 - 基线行为结论：第四拳能扣血并播放 `combo_launch`，但当前 `player_attack` 没有写入持续 `knockback_vel`，因此没有可归因于第四拳的跨街飞行和首次身体撞墙破口；不能标记 A。
@@ -32,7 +32,7 @@
 ### 0.2 阶段 1：新宿第一拳（2026-12-11）
 
 - 状态：`待验收`。物理、负例和受控浏览器回放已通过；仍需要用户在正常 AI 对战入口亲手改向复现，之后才能改为 `已验证`。
-- 当前服务：PID 以 `tmp/first-punch/arena-8799.pid` 为准；端口 `8799`，工作目录为仓库根，启动日志在 `tmp/first-punch/arena-8799-20261211-m1g.*.log`。当前入口为 `D:\Python\Python312\python.exe engine\web_bridge.py --port 8799 --no-auto-shutdown`。
+- 当前服务：PID `4412`；端口 `8799`，工作目录为仓库根，启动日志在 `tmp/first-punch/arena-8799-20261211-m1g.*.log`。当前入口为 `D:\Python\Python312\python.exe engine\web_bridge.py --port 8799 --no-auto-shutdown`。
 - 玩家入口修复：`engine/web_bridge.py` 的 `player_attack` 现在要求/消费第一视角 yaw，命中锥为 55°，12 米内允许自动接近，超过可达范围不再跨场拉人；真正接触后才调用 `melee_combos.execute_melee_attack()`。
 - 连招修复：被动黑闪只允许在重击段触发，不再由第一/二/三段提前击飞；第四段写入 `HEAVY_LAUNCH_SPEED=104.0`，沿玩家 yaw 方向进入 `_step_knockback_and_wall_slam()`。
 - 撞墙修复：高速路径用连续结构扫掠，首碰只接受高大存活建筑；路灯等小物件不会截停或伪装成破墙。接触点由身体最后自由位置加半径计算，首碰后才破坏，若无材料被移除则停下而不穿透。
@@ -43,7 +43,7 @@
   - 朝空街：`tmp/first-punch/m1-final-open/`。起点 `[-1.197,0,-8.769]`，向 `+X` 飞行 `73.27m`，跨过路口 `(18,-4)`，无墙、无首碰，落点 `[72.073,0,-8.769]`。
   - 挥空：`tmp/first-punch/m1-final-miss/`。服务端返回 `miss`；目标保持 `1850 HP`，位置 `[-1.728,0,-7.403]`，无击飞、无破口。
 - 三组均已保存玩家视角、固定侧视、WebM 和 JSON；`errors=[]`。脚本入口为 `python tools/capture_first_punch.py --scenario wall|open|miss --replay-dummy`。
-- 针对性回归：`test_first_punch.py` 4/4；`test_web_bridge.py` 13/13；`test_boss_ai.py` 10/10；前端 `node --check web/anime_arena.js` 与 `py_compile` 通过。
+- 针对性回归：M1 实现提交 `62e3d6c` 上，`test_first_punch.py` 4/4；`test_web_bridge.py` 13/13；`test_boss_ai.py` 10/10（合计 27/27）；前端 `node --check web/anime_arena.js`、`py_compile` 与 `git diff --check` 通过。
 - 全量回归现状：`unittest discover -s engine -p "test_*.py"` 共 347 项，失败 55、错误 112；代表性问题包括 `_bonded_assemblies` 缺失、`hud_chants` 序列化缺失、`_start_game(scene_path=...)` 接口过期、`compile_attack_spec` 导入失败等。`node --test web/tests/*.test.mjs` 为 67 pass / 17 fail，集中在域美术、手部/斩击和 VEC1 上传。它们不能作为本轮修复的回归，但在后续阶段仍是未完成项。
 - 下一步：进入阶段 2，在同一新宿场景把地面加速、立面踏步、楼沿翻越和屋顶支撑接到玩家移动入口。
 
