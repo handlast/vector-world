@@ -7,12 +7,12 @@
 - 恢复日期：2026-12-11。
 - 历史基线：分支 `codex/vectorfix5-wip`，提交 `5565e9376da6e4db05815dd2f385abe94a195bb2`。
 - 恢复时实际状态：分支与 HEAD 均仍为 `codex/vectorfix5-wip` / `5565e93`；工作树干净；远端同名分支指向同一提交。
-- 当前里程碑：M2 跑墙已由正常玩家输入接到完整场面：街面接近、连续墙面蹬踏、越过楼沿、屋顶落脚，并可继续下墙、接近对手和打出 M1 第四段跨街破墙。M2 进入用户亲手验收。
+- 当前里程碑：M2 仍待用户亲手验收；M3 的技术链已打通：新宿五条 `.blend/.vrm` 自动加载、只替换 `gojo_satoru`、第四段真实键盘输入进入外部 humanoid 重拳姿态，命中与挥空都有运行时证据。角色造型和拳型等待用户审美确认，不标“已验证”。
 - 当前玩家能力：`Shift` 在玩家视角发起踏空/走壁，按住且保持移动会按服务端冷却连续重试；每次重试仍重新检查实际墙面、头顶空间和支撑。玩家视角完整墙跑、固定侧视、墙洞失足与“上楼→四连击→跨街撞墙”均已保存。
 - 当前运行入口：从仓库根目录执行 `D:\Python\Python312\python.exe engine\web_bridge.py --port 8799 --no-auto-shutdown`。验收端口固定为 `8799`，`8765` 已停用。
 - 恢复时运行状态：`8799` 没有监听。历史日志里曾出现 `python -m engine.web_bridge` 导入失败；这是启动路径错误，不能当作战斗故障。重新启动时必须记录实际命令、工作目录、端口和新错误。
-- 当前阻塞：A/D 只剩用户亲手操作验收；B 的 Blender `.blend/.vrm` 尚未制作，是下一关键路径。C 已有多组正常键盘与固定侧视回放，但最终 1×/10× 对照尚未完成。
-- 下一负责人：主 Agent，按单代理规则进入 M3；等待审美反馈时继续 M4 技术验证。
+- 当前阻塞：A/D 只剩用户亲手操作验收；B 只剩审美取舍与第一人称手感确认。C 已有多组正常键盘与固定侧视回放，但最终 1×/10× 对照尚未完成。
+- 下一负责人：主 Agent，单代理继续 M4 的准星、弹道和技能坐标校准；M3 美术反馈不阻塞技术验证。
 
 工单状态只允许使用：`待做`、`进行中`、`待验收`、`已验证`、`受阻`。创建文件、进程启动或 HTTP 200 均不等于行为已验证。
 
@@ -20,8 +20,8 @@
 
 - 执行方式：本轮全程由当前主会话单代理串行执行。禁止创建、恢复、唤醒或委派子代理；下文 A/B/C 与并行说明只作为历史工作范围保留。
 - 旧任务状态：`first_punch_combat`、`gojo_character_sample`、`first_punch_replay` 均在启动后被 provider 以 `invalid_request_error` 拒绝，未执行工具、未形成独立工作树或输出。短恢复调用返回 `live agent path not found`；不再重试，主代理从仓库现状接手。
-- 仓库现场：分支 `codex/vectorfix5-wip`，M1 实现提交 `62e3d6c`，M1 交接文档提交 `d3418de`，M2 实现提交 `84d5994`；远端同名分支仍停在 `183aa37`。
-- 服务现场：PID `24152`，工作目录为仓库根，命令 `D:\Python\Python312\python.exe engine\web_bridge.py --port 8799 --no-auto-shutdown`，HTTP 200，继续沿用；8765 不使用。日志为 `tmp/first-punch/arena-8799-20261211-m2c.*.log`。浏览器上下文关闭时服务端会记录 `ConnectionResetError WinError 10054`，对应用户页面主动断开，不是战斗异常；采集页面 `errors=[]`。
+- 仓库现场：分支 `codex/vectorfix5-wip`；M1 实现 `62e3d6c`，M1 交接 `d3418de`，M2 实现 `84d5994`，M2 交接 `88e8312`，M3 技术实现 `fee73b1`；远端同名分支仍停在 `183aa37`。
+- 服务现场：PID `1696`，工作目录为仓库根，命令 `D:\Python\Python312\python.exe engine\web_bridge.py --port 8799 --no-auto-shutdown`，HTTP 200；8765 不使用。日志为 `tmp/first-punch/arena-8799-20261211-m3b-20261211-030300.*.log`。浏览器上下文关闭时服务端会记录 `ConnectionResetError WinError 10054`，对应用户页面主动断开；采集页面 `errors=[]`。
 - 阶段 0 基线：`tmp/first-punch/baseline-183aa37-r5/`。包含玩家视角/宽侧视截图、同一 WebSocket 战局的 mixed-view WebM 和 `baseline-183aa37-r5.json`。
 - 基线输入证据：正常第一视角按四次 `J`，服务端 ack 顺序为 `combo_jab / combo_hook / combo_kick / combo_launch`。
 - 基线行为结论：第四拳能扣血并播放 `combo_launch`，但当前 `player_attack` 没有写入持续 `knockback_vel`，因此没有可归因于第四拳的跨街飞行和首次身体撞墙破口；不能标记 A。
@@ -62,6 +62,19 @@
 - 针对性回归：`test_player_wall_run.py` 4/4、`test_web_foot_contact.py` 3/3，并与 M1/桥接/Boss 回归合计 34/34；Python 编译、两份前端 `node --check` 通过。
 - 复现入口：`python tools/capture_wall_run.py --out-dir tmp/first-punch/m2-replay --scenario chain --view player`。`full` 为完整墙，`gap` 为跑动中打洞，`fixed` 为固定侧视；`set_replay_dummy` 和 `destroy_replay_facade` 只冻结 AI/构造可重复破坏条件，移动与四段输入走真实 `player_control/player_traverse/player_attack`。
 - 剩余问题：玩家第一视角贴墙时镜头多数画面被天空占据，功能可操作，但视觉教学不足；固定侧视能看到角色与立面，后续美术阶段再补镜头构图。用户亲手验收前不改为 `已验证`。
+
+### 0.4 阶段 3：五条角色资产与重拳动作（2026-12-11）
+
+- 状态：`待验收`。技术链已验证，造型、拳型、第一人称遮挡仍待用户审美判断。
+- 提交：M3 实现 `fee73b1`；本条记录提交紧随其后。
+- 资产：可编辑源文件 `assets/blender/gojo_shinjuku.blend`（956182 bytes）；运行时文件 `web/assets/models/gojo_shinjuku.vrm`；清单 `web/assets/models/gojo_shinjuku.manifest.json`。使用 Blender 4.5.10 LTS 与 VRM Addon 4.10.5 可重复生成，命令为 `blender --background --python tools/create_gojo_blender_asset.py`。
+- 骨骼与动作：VRM 1.0，17 根 humanoid 骨骼，1 个 skin；内嵌 `heavy_punch` glTF 动画，0.867 秒、51 条轨道，Blender 接触帧为 12。运行时现有约束继续由 `applyExternalPose()` 的程序化骨骼阶段驱动，内嵌片段作为可编辑动作源保留。
+- 替换边界：`web/anime_arena.js` 自动请求 `/assets/models/gojo_shinjuku.vrm`，诊断只列出 `externalActorPresets: ["gojo_satoru"]`；宿傩继续使用原资产。第四段 `_actor_pose()` 已从错误的 `%3 -> combo_0` 改为显式 `combo_launch`，未命中时只播放 `combo_0` 挥空姿态，不扣血、不击飞、不破坏。
+- 实际入口：新宿正常对局，第一视角按 `J` 四段。命中组在 `tmp/first-punch/m3-final/gojo-runtime-close.json` 中记录 `combo_jab / combo_hook / combo_kick / combo_launch` 四个 ack；拳峰方向自检 `heavyPunchForwardDot=0.4593`，右手相对肩高度 `-1.2111`，页面 `errors=[]`。
+- 回放与同机位材料：`tmp/first-punch/m3-final/` 包含正面、侧面、头部三分之四、第四段正面/侧面、第一人称截图和 WebM；`tmp/first-punch/m3-gojo-wall-r2/` 记录同一外部资产下的跨街首碰破墙；`tmp/first-punch/m3-gojo-miss-final/` 记录正常按键挥空，ack 为 `{ok:false, reason:"miss"}`，宿傩 HP 保持 `1850`、击飞速度和破口均为空。
+- 分项状态：测试通过（`test_first_punch + test_web_bridge + test_boss_ai` 共 27/27）；资产文件生成成功；8799 服务运行成功；玩家亲手可玩与审美确认尚未完成。
+- 复现入口：`python tools/capture_gojo_asset.py --url http://127.0.0.1:8799/ --out-dir tmp/first-punch/m3-replay`。脚本要求自动 VRM、单角色替换、humanoid 和拳峰前向自检同时成立。
+- 剩余问题：样板仍明显是技术原型；额鼻下颌、白发束、肩颈、高领、拳峰、脚底蒙皮和侧视剪影需要美术取舍。主动作是向下偏前的重拳，视觉不够接近正式“崩拳”；第一人称仍是独立手部 rig，自身 VRM 会隐藏，遮挡与手势需要用户实机评价。未取得用户审美确认前不改为 `已验证`。
 
 ## 1. 材料来源与可信度
 
@@ -115,7 +128,7 @@
 | ID | 工单 | 状态 | 唯一负责人 | 前置依赖 | 交给谁接入 |
 |---|---|---|---|---|---|
 | A | 新宿第四段重拳、方向击飞与首次撞墙破口 | 待验收 | 主 Agent（单代理） | 当前 HEAD；主 Agent 提供共享入口约束 | 用户亲手改向复现 |
-| B | 新宿五条悟 `.blend/.vrm` 与一记重拳动作 | 待做 | 角色美术 Agent | 当前模型选择和 VRM 骨骼入口已核对 | 主 Agent 接角色选择 |
+| B | 新宿五条悟 `.blend/.vrm` 与一记重拳动作 | 待验收 | 主 Agent（单代理） | `fee73b1` 已交付资产、自动加载与运行时重拳 | 用户审美与第一人称手感确认 |
 | C | 固定回放、tick 对齐与 1× 性能基线 | 进行中 | 主 Agent（单代理） | 8799 可启动；场景/输入固定 | 主 Agent 作为验收证据 |
 | D | 街面起跑、连续跑墙、越楼沿、屋顶落脚 | 待验收 | 主 Agent（单代理） | A 的接触与破坏边界；B 的动作接口 | 用户亲手 `WASD+Shift` 复现 |
 | E | 准星、弹道、首碰与落点可信度 | 进行中 | 战斗 Agent | 同一次玩家施法可回放 | G、主 Agent |
