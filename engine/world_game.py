@@ -1392,6 +1392,8 @@ def _cut_group(part):
         return ("ground", "grass-blade")
     if part.startswith("bridge-"):
         return ("bridge-deck", "bridge-rail", "bridge-post")
+    if part in ("concrete-wall", "glass-window"):
+        return ("concrete-wall", "glass-window")
     if part.startswith("building-") or part.startswith("tower-"):
         return (
             "building-wall",
@@ -1878,29 +1880,32 @@ class PlanarSlashSystem:
         self.next_identifier += 1
         return True
 
-    def emit_curve(self, curve, half_width=1.15):
+    def emit_curve(self, curve, half_width=1.15, *, shape_hits=None):
         """Cut each environment group at most once along a curved slash."""
         if self.rasterizer is None:
             return 0
-        candidate_ids = set()
-        for start, end, length in curve.sample_segments():
-            steps = max(1, int(math.ceil(length / self.environment_cell_size)))
-            for step in range(steps + 1):
-                ratio = step / steps
-                point = tuple(
-                    start[index] + (end[index] - start[index]) * ratio
-                    for index in range(3)
-                )
-                cx, cy, cz = self._environment_cell(point)
-                for dx in (-1, 0, 1):
-                    for dy in (-1, 0, 1):
-                        for dz in (-1, 0, 1):
-                            candidate_ids.update(
-                                self.environment_cells.get(
-                                    (cx + dx, cy + dy, cz + dz),
-                                    (),
+        if shape_hits is None:
+            candidate_ids = set()
+            for start, end, length in curve.sample_segments():
+                steps = max(1, int(math.ceil(length / self.environment_cell_size)))
+                for step in range(steps + 1):
+                    ratio = step / steps
+                    point = tuple(
+                        start[index] + (end[index] - start[index]) * ratio
+                        for index in range(3)
+                    )
+                    cx, cy, cz = self._environment_cell(point)
+                    for dx in (-1, 0, 1):
+                        for dy in (-1, 0, 1):
+                            for dz in (-1, 0, 1):
+                                candidate_ids.update(
+                                    self.environment_cells.get(
+                                        (cx + dx, cy + dy, cz + dz),
+                                        (),
+                                    )
                                 )
-                            )
+        else:
+            candidate_ids = {int(index) for index in shape_hits}
         if not candidate_ids:
             return 0
         base_indexes = np.asarray(sorted(candidate_ids), dtype=np.intp)
@@ -1912,17 +1917,18 @@ class PlanarSlashSystem:
         origin = np.asarray(curve.points[0], dtype=np.float32)
         reach = curve.path_distance + 2.5
         near_mask = np.sum((points - origin) ** 2, axis=1) <= reach * reach
-        hit_mask = np.zeros(len(base_indexes), dtype=np.bool_)
+        hit_mask = np.ones(len(base_indexes), dtype=np.bool_) if shape_hits is not None else np.zeros(len(base_indexes), dtype=np.bool_)
         radius_squared = float(half_width) * float(half_width)
-        for start, end, _length in curve.sample_segments():
-            hit_mask |= (
-                MonsterRoster._segment_distances_squared(
-                    points,
-                    start,
-                    end,
+        if shape_hits is None:
+            for start, end, _length in curve.sample_segments():
+                hit_mask |= (
+                    MonsterRoster._segment_distances_squared(
+                        points,
+                        start,
+                        end,
+                    )
+                    <= radius_squared
                 )
-                <= radius_squared
-            )
         hits = set(base_indexes[hit_mask & active & near_mask].tolist())
         groups = {}
         for index in hits:
@@ -1938,6 +1944,7 @@ class PlanarSlashSystem:
             )
             if not len(eligible):
                 continue
+            eligible = np.sort(eligible)
             source = int(eligible[0])
             part = self.entity.glyphs[source].part
             group_ids = _part_ids_for_group(part)
@@ -1954,20 +1961,27 @@ class PlanarSlashSystem:
             if not part_pools:
                 continue
             pool = np.concatenate(part_pools)
-            distances = np.sum(
-                (
-                    self.rasterizer.positions[pool]
-                    + self.rasterizer.offsets[pool]
-                    - origin
-                ) ** 2,
-                axis=1,
-            )
-            local_candidates = np.flatnonzero(
-                self.rasterizer.active[pool]
-                & ~self.claimed[pool]
-                & (distances <= radius * radius)
-            )
-            candidates = pool[local_candidates]
+            if shape_hits is not None:
+                local = np.asarray(indexes, dtype=np.intp)
+                candidates = local[
+                    self.rasterizer.active[local]
+                    & ~self.claimed[local]
+                ]
+            else:
+                distances = np.sum(
+                    (
+                        self.rasterizer.positions[pool]
+                        + self.rasterizer.offsets[pool]
+                        - origin
+                    ) ** 2,
+                    axis=1,
+                )
+                local_candidates = np.flatnonzero(
+                    self.rasterizer.active[pool]
+                    & ~self.claimed[pool]
+                    & (distances <= radius * radius)
+                )
+                candidates = pool[local_candidates]
             if self._create_cut(
                 source,
                 candidates.tolist(),

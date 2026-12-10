@@ -173,7 +173,10 @@ class SweptBlade:
                  for group in assembly.groups for name in group]
         if extra:
             ids = np.unique(np.concatenate([ids,*extra]))
-        mask = game._destructible_env_mask | game._bonded_mask
+        bonded = getattr(game, "_bonded_mask", None)
+        if bonded is None:
+            bonded = np.zeros_like(game._destructible_env_mask)
+        mask = game._destructible_env_mask | bonded
         ids = ids[ids<len(mask)]
         ids = ids[mask[ids] & game.rasterizer.active[ids]]
         if not len(ids):
@@ -198,11 +201,7 @@ def terrain_contact(game, skill, start, end, contact, *, scale=1.):
             return 0
         curve = SpatialCurve((tuple(start),tuple(end)), (distance,), distance)
         if r.contact == "plane":
-            sd._ensure_state(game)
-            direct = SweptBlade(start,end,r.radius).candidates(game)
-            if not len(direct):
-                return 0
-            return len(sd.shred_curve(game,curve,r.radius,strength=r.strength*scale,shape_hits=direct))
+            return len(sd.shred_curve(game,curve,r.radius,strength=r.strength*scale))
         return len(sd.shred_curve(game, curve, r.radius, strength=r.strength*scale))
     if r.contact == "pressure":
         move_loose(game, contact, radius=r.radius*1.5, impulse=7.*scale)

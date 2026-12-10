@@ -255,6 +255,8 @@ export class FpsHandRig {
     this.fugaBow.visible = false;
     this.bfSpark.visible = false;
     this.sealRing.visible = false;
+    this.left.arm.scale.setScalar(1);
+    this.right.arm.scale.setScalar(1);
 
     if (observedGesture === undefined && this.gestureTimer > 0) {
       this.gestureTimer = Math.max(0, this.gestureTimer - dt);
@@ -384,14 +386,20 @@ export class FpsHandRig {
     } else if (g === "sign_dismantle" || g === "sign_cleave" || g === "sign_world_slash") {
       // Sukuna Slash / World Slash: sweeping palm slash across screen!
       const sweep = Math.sin(Math.min(1.0, p * 1.5) * Math.PI);
-      rPos.set(0.24 - sweep * 0.44, -0.12 + sweep * 0.06, -0.44 - sweep * 0.14);
-      rRot.set(0.08, -0.35 + sweep * 1.1, -0.55 + sweep * 1.1);
+      rPos.set(0.24 - sweep * 0.30, -0.20 + sweep * 0.04, -0.62 - sweep * 0.04);
+      rRot.set(0.10, -0.18 + sweep * 0.52, -0.28 + sweep * 0.62);
+      this._setFingers(this.right, openHand);
       if (g === "sign_world_slash") {
-        lPos.set(-0.10, -0.13, -0.40);
-        lRot.set(-1.0, 0.4, -0.2);
+        rPos.set(0.25 - sweep * 0.18, -0.30, -0.92);
+        rRot.set(0.10, -0.08 + sweep * 0.26, -0.05 + sweep * 0.30);
+        lPos.set(-0.24, -0.31, -0.88);
+        lRot.set(-0.28, 0.18, -0.10);
+        this.left.arm.scale.setScalar(0.72);
+        this.right.arm.scale.setScalar(0.72);
+        this._setFingers(this.left, openHand);
         this.sealRing.visible = true;
         this.sealRing.material.color.setHex(0xff143c);
-        this.sealRing.position.set(0, -0.08, -0.52);
+        this.sealRing.position.set(0, -0.10, -0.86);
         this.sealRing.rotation.z = p * 9.0;
       }
     } else if (g === "sign_black_flash") {

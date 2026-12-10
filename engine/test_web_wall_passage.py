@@ -47,7 +47,8 @@ class WallPassageTest(unittest.TestCase):
 
     def walk(self, z):
         self.gojo.anchor, self.gojo.base_y = (32.0, z), 0.0
-        for _ in range(28):
+        # Player control advances 9 m/s at the server's fixed 60 Hz tick.
+        for _ in range(60):
             result = self.bridge.apply_command({
                 "type": "player_control", "actor_id": self.gojo.identifier,
                 "yaw": -math.pi / 2, "forward": 1,

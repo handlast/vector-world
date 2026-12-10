@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 import scene_destruction
+import skill_scene_interactions
 import skeleton_rig
 import sound_fx
 
@@ -409,9 +410,20 @@ class CombatFeelEngine:
                 if lp is None or math.hypot(impact[0] - lp[0], impact[2] - lp[1]) >= 3.2:
                     proj._last_pierce_pos = (impact[0], impact[2])
                     pierce_r = max(3.6, proj.dest_radius * 0.72)
-                    destroyed = scene_destruction.destroy(
-                        game, proj.dest_mode, tuple(impact), pierce_r, strength=proj.strength
-                    )
+                    first_structure_contact = proj.first_contact is None
+                    if proj.skill_name == "world_cutting_slash":
+                        destroyed = skill_scene_interactions.terrain_contact(
+                            game,
+                            proj.skill_name,
+                            tuple(proj.trail[-1]),
+                            tuple(proj.position),
+                            tuple(impact),
+                            scale=min(1.0, proj.strength / 2.0),
+                        )
+                    else:
+                        destroyed = scene_destruction.destroy(
+                            game, proj.dest_mode, tuple(impact), pierce_r, strength=proj.strength
+                        )
                     if proj.first_contact is None:
                         proj.first_contact = tuple(float(v) for v in impact)
                         proj.first_contact_kind = "structure"
@@ -419,6 +431,11 @@ class CombatFeelEngine:
                         proj.destroyed_units = int(destroyed)
                         self.record_projectile_event(
                             proj, "structure", proj.first_contact, destroyed_units=destroyed,
+                        )
+                    if first_structure_contact and proj.slash_lock:
+                        self.observe_world_slash(
+                            game, "hit", owner=proj.owner_id, shot=proj.identifier,
+                            target="structure", point=tuple(impact), damage=0,
                         )
                     self.trigger_shake(0.55, 0.22, origin=proj.position, cam_pos=cam_pos)
                     events.append(f"pierce:{proj.skill_name}")
