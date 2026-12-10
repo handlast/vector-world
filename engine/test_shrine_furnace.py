@@ -168,8 +168,14 @@ class ShrineFurnaceTest(unittest.TestCase):
                 break
         self.assertEqual(list(states), ["collecting", "ready", "charging", "spent"])
         self.assertAlmostEqual(states["spent"] - states["charging"], .9, places=5)
-        self.assertEqual([e["kind"] for e in dm.domain_events if e["kind"].startswith("furnace_")],
-                         ["furnace_charge", "furnace_release"])
+        charge, release = [e for e in bridge.public_state()["domain_events"]
+                           if e["kind"].startswith("furnace_")]
+        self.assertEqual([charge["kind"], release["kind"]], ["furnace_charge", "furnace_release"])
+        self.assertEqual(charge["radius"], release["radius"])
+        self.assertEqual(release["radius"], BUILTIN_DOMAINS["malevolent_shrine"].radius)
+        self.assertEqual(release["terrain_radius"], release["radius"])
+        self.assertIsInstance(release["ground_y"], (float, int))
+        self.assertEqual(release["terrain_speed"], 30.0)
 
     def test_ignition_hits_existing_hostiles_only_once_and_spends_loaded_dust(self):
         self.arena()
@@ -192,6 +198,9 @@ class ShrineFurnaceTest(unittest.TestCase):
         self.assertAlmostEqual((before[2] - self.t.hp) - (before[1] - self.ally.hp), 175)
         self.assertEqual(self.dom.dust_fuel, 0)
         wave.assert_called_once()
+        self.assertEqual(wave.call_args.args[1], "blast")
+        self.assertEqual(wave.call_args.args[3], self.dom.spec.radius)
+        self.assertLess(wave.call_args.kwargs["edge_strength"], wave.call_args.kwargs["strength"])
 
 
 if __name__ == "__main__":

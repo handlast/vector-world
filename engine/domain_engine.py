@@ -86,6 +86,7 @@ class ActiveDomainInstance:
     furnace_target: str | None = None
     furnace_release_at: float = 0.0
     furnace_retry_at: float = 0.0
+    furnace_ground_y: float | None = None
     tick_accum: float = 0.0
     maintain_hp: float = 420.0
     max_maintain_hp: float = 420.0
@@ -299,13 +300,14 @@ class DomainManager:
     def _now(self, game) -> float:
         return max(self._sim_time, float(getattr(game, "elapsed", 0.0)))
 
-    def _record(self, kind, at, owner, *, target=None, point=None, reason=""):
+    def _record(self, kind, at, owner, *, target=None, point=None, reason="", coverage=None):
         self.event_sequence += 1
         self.domain_events.append({
             "seq": self.event_sequence, "kind": kind, "at": round(float(at), 6),
             "owner": owner, "target": target,
             "point": [round(float(v), 4) for v in point] if point is not None else None,
             "reason": reason,
+            **(coverage or {}),
         })
 
     def _emit(self, game, text: str):
@@ -806,7 +808,16 @@ class DomainManager:
                  else "ready" if dom.dust_fuel >= _FURNACE_FUEL_COST else "collecting")
         return {"state": state, "fuel": round(dom.dust_fuel, 2), "target": dom.furnace_target,
                 "remaining": round(max(0.0, dom.furnace_release_at - self._sim_time), 3),
-                "duration": _FURNACE_WINDUP}
+                "duration": _FURNACE_WINDUP, "ground_y": dom.furnace_ground_y}
+
+    @staticmethod
+    def _furnace_ground(game, point):
+        support = getattr(getattr(game, "collision", None), "support_height", None)
+        if not callable(support):
+            return None
+        x, y, z = point
+        height = float(support(x, y, z))
+        return round(height, 4) if math.isfinite(height) and height <= y + .25 else None
 
     def _cancel_furnace(self, dom, at, reason):
         if dom.furnace_target is not None:
@@ -866,8 +877,10 @@ class DomainManager:
         if choice is not None:
             dom.furnace_target = choice[1]
             dom.furnace_release_at = at + _FURNACE_WINDUP
+            dom.furnace_ground_y = self._furnace_ground(game, dom.center)
             self._record("furnace_charge", at, dom.owner_id, target=dom.furnace_target, point=dom.center,
-                         reason="target_open")
+                         reason="target_open", coverage={"radius": float(dom.spec.radius),
+                                                         "ground_y": dom.furnace_ground_y})
             self._emit(game, "灶·开：锁定破绽，正在引燃领域粉尘")
 
     def _release_furnace(self, game, dom, actors, at):
@@ -875,11 +888,23 @@ class DomainManager:
         dom.dust_fuel = 0.0
         owner = self._actors(game)[dom.owner_id]
         owner.ai_cooldown = max(float(getattr(owner, "ai_cooldown", 0.0)), _SURE_HIT_INTERVAL)
+        terrain_radius = float(dom.spec.radius)
+        terrain_speed = 30.0
+        dom.furnace_ground_y = self._furnace_ground(game, dom.center)
+        x, y, z = dom.center
+        terrain_center = (x, y if dom.furnace_ground_y is None else dom.furnace_ground_y, z)
         self._record("furnace_release", at, dom.owner_id, target=dom.furnace_target, point=dom.center,
-                     reason="dust_ignited")
+                     reason="dust_ignited", coverage={"radius": float(dom.spec.radius),
+                                                     "terrain_radius": terrain_radius,
+                                                     "terrain_speed": terrain_speed,
+                                                     "ground_y": dom.furnace_ground_y})
         dom.furnace_target = None
         dom.furnace_release_at = 0.0
-        scene_destruction.queue_wave(game, "erase", dom.center, min(dom.spec.radius * 0.65, 18.0), strength=2.0, speed=30.0)
+        # A pressure wave detaches chunks instead of erasing the whole district.
+        # The core can overcome strong frame connections; the outer ring strips
+        # weak materials only. Material and bond checks still own actual failure.
+        scene_destruction.queue_wave(game, "blast", terrain_center, terrain_radius,
+                                     strength=4.2, edge_strength=.55, speed=terrain_speed)
         for target in actors:
             if self._furnace_enemy(dom, target):
                 burst = 360.0 if target.preset == "mahoraga" and "fire" not in target.adaptation_immune else 175.0

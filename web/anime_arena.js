@@ -1724,7 +1724,7 @@ function syncDomains(items, events, actors) {
   const authoritative = Array.isArray(events);
   const wasClashing = domainClashVfx.wasClashing;
   const clashPoint = authoritative ? events.findLast((event) => event.kind === "clash_start")?.point : null;
-  const freshDomain = domainClashVfx.sync(items, { authoritative, clashPoint });
+  const freshDomain = domainClashVfx.sync(items, { authoritative, clashPoint, events, actors });
   if (authoritative) {
     fxDirector.syncDomainEvents(events, items, actors);
   } else if (domainClashVfx.wasClashing && !wasClashing) {
@@ -2797,7 +2797,7 @@ function animate() {
       slashEffects.delete(key);
     }
   }
-  domainClashVfx.update(dt, camera, animeSky?.material);
+  domainClashVfx.update(dt, camera, animeSky?.material, vectorRenderer?.envLayer?.fillMaterial);
   for (const field of blackHoles.values()) {
     field.disk.rotation.z += 0.018;
     field.group.rotation.y += 0.003;

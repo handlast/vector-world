@@ -120,6 +120,7 @@ class DestructionWave:
     strength: float
     ring_width: float = 3.8
     slash_normal: tuple[float, float, float] | None = None
+    edge_strength: float | None = None
 
 
 def _ensure_state(game):
@@ -240,6 +241,7 @@ def _query(
     max_count: int = MAX_INDICES_PER_CAST,
     mode: str = "blast",
     strength: float = 1.0,
+    bound_outer: bool = False,
 ):
     _ensure_state(game)
     # Query slightly wider to catch fragile glass curtain walls shattered by outer shockwave
@@ -262,6 +264,8 @@ def _query(
     r_scale = getattr(game, "_material_radius_scale", None)
     min_str = getattr(game, "_material_min_strength", None)
     eff_r = float(radius) * (r_scale[indexes] if r_scale is not None else 1.0)
+    if bound_outer:
+        eff_r = np.minimum(eff_r, float(radius))
     keep = distances <= eff_r
     if min_str is not None and mode not in ("erase",):
         # High-durability materials (e.g. steel girders) resist weak impacts unless strength >= min_strength
@@ -820,6 +824,7 @@ def queue_wave(
     strength: float = 1.0,
     speed: float = 22.0,
     slash_normal: tuple[float, float, float] | None = None,
+    edge_strength: float | None = None,
 ):
     """Queue a multi-frame expanding shockwave for large-scale city/arena demolition."""
     _ensure_state(game)
@@ -832,6 +837,7 @@ def queue_wave(
             speed=max(6.0, float(speed)),
             strength=float(strength),
             slash_normal=slash_normal,
+            edge_strength=None if edge_strength is None else max(0.0, float(edge_strength)),
         )
     )
 
@@ -847,6 +853,7 @@ def destroy(
     slash_normal: tuple[float, float, float] | None = None,
     deform_ground: bool = True,
     check_collapse: bool = True,
+    bound_outer: bool = False,
 ) -> int:
     """Universal engine destruction entry point (erase | blast | uproot | shred)."""
     if game.rasterizer is None:
@@ -867,7 +874,8 @@ def destroy(
             game, mode, center, radius, strength=strength, slash_normal=slash_normal
         )
 
-    hits = _query(game, center, radius, inner_radius=inner_radius, mode=mode, strength=strength)
+    hits = _query(game, center, radius, inner_radius=inner_radius, mode=mode,
+                  strength=strength, bound_outer=bound_outer)
     if not len(hits):
         return debris_hits + terrain_hits
 
@@ -967,16 +975,21 @@ def update(game, dt: float):
             prev_r = wave.current_radius
             next_r = min(wave.max_radius, prev_r + wave.speed * dt)
             wave.current_radius = next_r
+            strength = wave.strength
+            if wave.edge_strength is not None:
+                fraction = next_r / max(wave.max_radius, 1e-6)
+                strength += (wave.edge_strength - strength) * fraction
             destroy(
                 game,
                 wave.mode,
                 wave.center,
                 next_r,
-                strength=wave.strength,
+                strength=strength,
                 inner_radius=max(0.0, prev_r - 0.6),
                 slash_normal=wave.slash_normal,
                 deform_ground=(prev_r <= 0.1),
                 check_collapse=True,
+                bound_outer=wave.edge_strength is not None,
             )
             if next_r < wave.max_radius - 1e-3:
                 kept_waves.append(wave)

@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { furnaceSurfaceUniforms, FURNACE_SURFACE_GLSL } from "./shrine_furnace_blast_fx.js";
 import { CITY_OUTER_CELL_WIDTH, classifyOuterCityFloor } from "./city_floor_layout.js";
 
 const VEC1_MAGIC = 0x31434556; // "VEC1" little-endian
@@ -80,6 +81,7 @@ const FILL_VERTEX = /* glsl */ `
 `;
 
 const FILL_FRAGMENT = /* glsl */ `
+  ${FURNACE_SURFACE_GLSL}
   uniform vec3 uKeyDir;
   uniform vec3 uRimColor;
   uniform vec3 uShadowTint;
@@ -129,7 +131,7 @@ const FILL_FRAGMENT = /* glsl */ `
     float rawFog = smoothstep(uFogNear * 0.85, uFogFar * 1.15, dist);
     float steppedFog = mix(rawFog, floor(rawFog * 4.0) / 4.0, 0.45);
     vec3 fogTint = mix(vec3(0.042, 0.056, 0.105), uFogColor, 0.35);
-    vec3 finalColor = mix(lit, fogTint, steppedFog * 0.82);
+    vec3 finalColor = mix(furnaceOnSurface(lit,vWorldPos,N), fogTint, steppedFog * 0.82);
 
     gl_FragColor = vec4(finalColor, 1.0);
   }
@@ -225,6 +227,7 @@ function createInstancedLayer({
       uMaxScale: { value: maxScale },
       uFlattenGround: { value: flattenGround ? 1.0 : 0.0 },
       uKeyDir: { value: keyDir },
+      ...furnaceSurfaceUniforms(),
       uRimColor: { value: new THREE.Color(rimColor) },
       uShadowTint: { value: new THREE.Color(0x0c132a) },
       uFogColor: { value: fogColor },

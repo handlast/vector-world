@@ -1,0 +1,201 @@
+import * as THREE from 'three';
+
+// Pure presentation of the DomainManager event stream. Two draws per owner:
+// actual damage radius (dust) and actual terrain propagation radius (fire).
+const positive=n=>Number.isFinite(n)&&n>0;
+const point=p=>Array.isArray(p)&&p.length===3&&p.every(Number.isFinite);
+const clamp=(v,a=0,b=1)=>Math.min(b,Math.max(a,v));
+const noise=`
+float hash2(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float soil(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+return mix(mix(hash2(i),hash2(i+vec2(1,0)),f.x),mix(hash2(i+vec2(0,1)),hash2(i+vec2(1)),f.x),f.y);}
+`;
+function paint(geometry,uniforms,vertexShader,fragmentShader){
+  const m=new THREE.Mesh(geometry,new THREE.ShaderMaterial({uniforms,vertexShader,fragmentShader,
+    depthWrite:false,transparent:true,side:THREE.DoubleSide,toneMapped:false}));
+  m.frustumCulled=false;return m;
+}
+function ashFloor(u){
+  const geo=new THREE.PlaneGeometry(2,2);geo.rotateX(-Math.PI/2);
+  return paint(geo,u,`varying vec2 p;uniform float reach;
+    void main(){p=position.xz*reach;gl_Position=projectionMatrix*modelViewMatrix*vec4(p.x,.055,p.y,1.);}`,
+    `varying vec2 p;uniform float reach,terrainReach,front,charge,age,released,travel;
+    ${noise}
+    void main(){float r=length(p);if(r>reach)discard;
+      float n=soil(p*.31),grain=soil(p*1.8),ash=smoothstep(.19,.71,n+.1*grain);
+      float fissure=abs(sin(p.x*.68+p.y*.33+3.9*soil(p*.19)));
+      float vein=(1.-smoothstep(.035,.2,fissure))*ash;
+      float feather=1.-smoothstep(reach*.84,reach,r),alpha;
+      vec3 col;
+      if(released<.5){
+        float live=smoothstep(.04,.86,charge)*(.64+.36*sin(13.*grain+charge*6.));
+        alpha=live*(1.-smoothstep(reach*.16,reach,r))*(ash*.35+vein*.95);
+        col=mix(vec3(.34,.027,.003),vec3(1.,.49,.058),clamp(vein*1.36,0.,1.));
+      }else{
+        float d=r-front,ign=exp(-age*5.)*ash*(.27+.62*vein);
+        float edge=exp(-abs(d+(n-.5)*.7)*3.5)*(1.-smoothstep(.94,1.12,age/travel));
+        float swept=(1.-smoothstep(-.07,.8,d))*(1.-smoothstep(terrainReach-.29,terrainReach+.07,r))*(1.-smoothstep(travel,travel+1.04,age));
+        float heat=swept*(.08+.64*vein+.22*ash)*exp(-max(0.,front-r)*.17);
+        float coals=swept*pow(grain,5.);
+        col=mix(vec3(.057,.016,.008),vec3(.92,.125,.014),clamp(heat*2.+ign*1.7,0.,1.));
+        col=mix(col,vec3(1.,.66,.23),clamp(edge+coals*.64,0.,1.));
+        alpha=clamp(ign+edge*.82+swept*.18+heat+coals*.6,0.,.91);
+      }
+      alpha*=feather;if(alpha<.018)discard;gl_FragColor=vec4(col,alpha);
+      #include <colorspace_fragment>
+    }`);
+}
+function flameSkirt(u){
+  // Forty folded flame vanes, each with a bifurcated shoulder, lift out of
+  // the embers. One mesh, no textures, no additive light on the whole screen.
+  const g=new THREE.BufferGeometry(),pos=[],sector=[],idx=[],sectors=40,rows=6;
+  for(let i=0;i<sectors;i++){
+    const angle=(i+.5)*Math.PI*2/sectors,seed=(i*137+57)%97/97;
+    for(let j=0;j<=rows;j++)for(let k=0;k<3;k++){
+      pos.push(k-1,j/rows,0);sector.push(angle,seed);
+      if(j<rows&&k<2){const o=(i*(rows+1)+j)*3+k;idx.push(o,o+1,o+4,o,o+4,o+3);}
+    }
+  }
+  g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setAttribute('sector',new THREE.Float32BufferAttribute(sector,2));g.setIndex(idx);
+  return paint(g,u,`attribute vec2 sector;uniform float reach,terrainReach,front,charge,age,released,travel,heightSpan;varying vec3 brush;
+  void main(){
+    float h=position.y,s=position.x,seed=sector.y;
+    float lift=released>.5?(1.-smoothstep(.59,1.08,age/travel))*smoothstep(0.,.10,age):pow(charge,1.25);
+    float rad=released>.5?max(.09,front*(.48+.26*seed)):terrainReach*(.14+.70*seed);
+    float head=mix(3.1,9.7,seed)*(.83+.30*sin(3.*sector.x)+.19*sin(7.*sector.x));
+    // In an excavated street the dust is below intact road height.
+    // The plume fills the column between the real ignition floor and the
+    // original cast centre, instead of disappearing beneath the rim.
+    float breach=clamp(heightSpan-1.5,0.,7.)*(.72+.37*seed);
+    float height=(released>.5?min(head+breach,front*(.61+.41*seed)+breach):(.28+.85*seed))*lift;
+    float width=released>.5?(1.18+1.00*seed):(.17+.16*seed);
+    float a=sector.x+s*.079*width*(1.-pow(h,1.6))+.086*h*h*sin(7.*seed+age*3.);
+    float curl=released>.5?(front*.24*h+height*.40*sin(2.55*h)):0.;
+    vec2 xz=vec2(cos(a),sin(a))*clamp(rad+curl,0.,reach);
+    gl_Position=projectionMatrix*modelViewMatrix*vec4(xz.x,.065+h*height*(1.-.23*abs(s)),xz.y,1.);
+    brush=vec3(s,h,seed);
+  }`,`varying vec3 brush;uniform float charge,released,age,travel;
+  void main(){
+    float s=brush.x,h=brush.y,seed=brush.z;
+    float bevel=1.-smoothstep(.03,.93,abs(s+.22*sin(h*6.+seed*11.)));
+    float heat=clamp((1.-h)*.68+bevel*.43,0.,1.);
+    vec3 col=mix(vec3(.42,.026,.005),vec3(1.,.235,.010),smoothstep(.16,.64+.11*sin(9.*h+seed*14.+s*4.),heat));
+    col=mix(col,vec3(1.,.77,.30),smoothstep(.73,1.,heat));
+    float alpha=released>.5?(1.-smoothstep(.78,1.08,age/travel))*smoothstep(0.,.06,age):charge*.82;
+    alpha*=smoothstep(0.,.06,h)*(1.-smoothstep(.86,1.,h))*(.66+.33*bevel);
+    if(alpha<.035)discard;gl_FragColor=vec4(col,alpha);
+    #include <colorspace_fragment>
+  }`);
+}
+function make(owner,origin,radius){
+  const u={};for(const [k,v] of Object.entries({reach:radius,terrainReach:radius,front:0,charge:0,age:0,released:0,travel:1,heightSpan:1.5}))u[k]={value:v};
+  const group=new THREE.Group();group.name='domain-furnace:'+owner;
+  const ash=ashFloor(u),flame=flameSkirt(u);ash.name='ember-dust-and-leading-edge';flame.name='ground-fire-front';group.add(ash,flame);
+  group.position.fromArray(origin);group.position.y-=1.5; // current domain origin is caster support + 1.5
+  return {group,u,stage:'charge',age:0,speed:0,seq:0,eventAt:null,clock:null,netIdle:0};
+}
+// VEC1 already supplies the final displaced world position and face normal.
+export function furnaceSurfaceUniforms(){
+  return {uFurnaceCount:{value:0},uFurnaceAreas:{value:Array.from({length:4},()=>new THREE.Vector4())},
+    uFurnaceStages:{value:Array.from({length:4},()=>new THREE.Vector4())}};
+}
+export const FURNACE_SURFACE_GLSL = `
+uniform int uFurnaceCount; uniform vec4 uFurnaceAreas[4],uFurnaceStages[4];
+vec3 furnaceOnSurface(vec3 lit,vec3 p,vec3 n){
+  for(int i=0;i<4;i++){
+    if(i>=uFurnaceCount)break;
+    vec4 box=uFurnaceAreas[i],fx=uFurnaceStages[i];vec3 q=p-box.xyz;
+    float r=length(q.xz);
+    if(r>=box.w || abs(q.y)>=9.)continue;
+    float low=(1.-smoothstep(5.,9.,abs(q.y)))*(1.-smoothstep(.88,1.,r/box.w));
+    float fold=sin(dot(q.xz,vec2(.46,.63))+.44*q.y+1.5*sin(.73*q.z)+.75*cos(q.x*.53));
+    float fissure=1.-smoothstep(.025,.16,abs(fold));
+    float islands=smoothstep(-.4,.58,sin(q.x*.92+sin(q.z*.69))+cos(q.z*.76+q.x*.28));
+    float cinder=fissure*(.26+.74*islands);
+    float strength,hot;
+    if(fx.y<.5){
+      strength=low*fx.x*(.09*islands+.80*cinder)*(.55+.45*max(0.,n.y));
+      hot=cinder*.85;
+    }else{
+      float d=r-fx.z;
+      float behind=smoothstep(-.2,.8,-d);
+      float edge=exp(-abs(d+.23*fold)*1.33);
+      float wake=exp(-max(0.,-d)*.47)*smoothstep(-.45,.15,-d);
+      float fade=1.-smoothstep(.85,1.55,fx.w);
+      strength=low*(1.35*edge+.75*wake*(.53+.47*islands)+.67*behind*cinder+.18*behind*islands)*fade;
+      hot=clamp(1.21*edge+cinder*.55,0.,1.);
+    }
+    vec3 light=mix(vec3(.63,.050,.005),vec3(1.22,.43,.059),hot);
+    if(fx.y>.5)light=mix(light,vec3(1.55,1.02,.43),smoothstep(.87,.99,hot));
+    lit=mix(lit,light,clamp(strength,0.,.94));
+  }
+  return lit;
+}
+`;
+export class ShrineFurnaceBlastFx {
+  constructor(root){this.root=root;this.surface=null;this.views=new Map();this.lastSeq=0;this.initial=true;}
+  _drop(key){const v=this.views.get(key);if(!v)return;v.group.removeFromParent();for(const m of v.group.children){m.geometry.dispose();m.material.dispose();}this.views.delete(key);}
+  clear(){for(const k of this.views.keys())this._drop(k);if(this.surface)this.surface.uFurnaceCount.value=0;this.lastSeq=0;this.initial=true;}
+  _get(k,p,r){let v=this.views.get(k);if(!v&&this.views.size<4){v=make(k,p,r);this.root.add(v.group);this.views.set(k,v);}return v;}
+  sync(domains,events,actors){
+    if(!Array.isArray(events)||!Array.isArray(domains))return;
+    const active=new Map(domains.filter(d=>d.id==='malevolent_shrine'&&point(d.center)&&positive(d.radius)).map(d=>[d.owner,d]));
+    const states=new Map((actors||[]).map(a=>[a.id,a.domain_status?.furnace]));
+    const latest=events.reduce((n,e)=>Number.isSafeInteger(e.seq)?Math.max(n,e.seq):n,0);
+    if(this.initial){this.initial=false;this.lastSeq=latest;} // connect/reset: live charge only, no historic blast
+    const ordered=events.filter(e=>Number.isSafeInteger(e.seq)&&e.seq>this.lastSeq).sort((a,b)=>a.seq-b.seq);
+    for(const e of ordered){
+      if(e.seq<=this.lastSeq)continue;this.lastSeq=e.seq;
+      if(e.kind==='furnace_cancel'){this._drop(e.owner);continue;}
+      if(e.kind!=='furnace_release'||!point(e.point)||!positive(e.radius)||!positive(e.terrain_radius)||!positive(e.terrain_speed))continue;
+      const d=active.get(e.owner);
+      const age=d&&Number.isFinite(d.age)&&Number.isFinite(d.opened_at)&&Number.isFinite(e.at)?Math.max(0,d.age+d.opened_at-e.at):0;
+      const travel=Math.min(e.radius,e.terrain_radius)/e.terrain_speed;
+      if(age>=travel+1.05)continue;
+      const v=this._get(e.owner,e.point,e.radius);if(!v)continue;
+      v.stage='release';v.seq=e.seq;v.eventAt=e.at;v.age=age;v.speed=e.terrain_speed;v.u.travel.value=travel;
+      v.group.position.fromArray(e.point);v.group.position.y=Number.isFinite(e.ground_y)?e.ground_y:e.point[1]-1.5;
+      v.u.heightSpan.value=clamp(e.point[1]-v.group.position.y,1.5,10);
+      v.u.reach.value=e.radius;v.u.terrainReach.value=Math.min(e.radius,e.terrain_radius);
+      v.u.released.value=1;v.u.charge.value=0;v.u.age.value=age;v.u.front.value=Math.min(v.u.terrainReach.value,age*v.speed);
+    }
+    for(const [k,d] of active){
+      const s=states.get(k);
+      if(!d.clashing&&s?.state==='charging'&&s.fuel>=99.995&&positive(s.duration)&&Number.isFinite(s.remaining)){
+        const v=this._get(k,d.center,d.radius);if(v?.stage==='charge'){v.u.charge.value=clamp(1-s.remaining/s.duration);if(Number.isFinite(s.ground_y))v.group.position.y=s.ground_y;}
+      }else if(this.views.get(k)?.stage==='charge')this._drop(k);
+    }
+    for(const [k,v] of this.views){
+      const d=active.get(k);
+      if(v.stage==='charge'&&!d){this._drop(k);continue;}
+      // Step over missed frames using the SAME simulation clock as the terrain
+      // wave. Interpolate between snapshots but never race ahead in slow-mo.
+      if(v.stage==='release'){
+        v.clock=d&&Number.isFinite(d.age)&&Number.isFinite(d.opened_at)&&Number.isFinite(v.eventAt)
+          ? Math.max(0,d.opened_at+d.age-v.eventAt) : null;
+        if(v.clock!==null)v.age=Math.max(v.clock,Math.min(v.age,v.clock+.10));
+        v.netIdle=0;
+      }
+    }
+  }
+  bindSurface(material){
+    const next=material?.uniforms;
+    if(next && next.uFurnaceCount){
+      if(this.surface && this.surface!==next)this.surface.uFurnaceCount.value=0;
+      this.surface=next;
+    }
+    if(!this.surface)return;
+    const u=this.surface;let i=0;
+    for(const v of this.views.values()){
+      const p=v.group.position;u.uFurnaceAreas.value[i].set(p.x,p.y,p.z,v.u.reach.value);
+      u.uFurnaceStages.value[i++].set(v.u.charge.value,v.u.released.value,v.u.front.value,v.u.age.value/v.u.travel.value);
+    }
+    u.uFurnaceCount.value=i;
+  }
+  update(dt){for(const [k,v] of this.views)if(v.stage==='release'){
+    const step=clamp(dt,0,.20);v.netIdle+=step;v.age+=step;
+    if(v.clock!==null && v.netIdle<.40)v.age=Math.min(v.age,v.clock+.10);
+    if(v.age>v.u.travel.value+1.05){this._drop(k);continue;}
+    v.u.age.value=v.age;v.u.front.value=Math.min(v.u.terrainReach.value,v.age*v.speed);
+  }}
+}

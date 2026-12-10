@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { ShrineFurnaceBlastFx } from "./shrine_furnace_blast_fx.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
 // Visuals are consumers of DomainManager snapshots. No casts, timers dealing damage,
@@ -258,10 +259,12 @@ function seam(){
 export class DomainClashVfx {
   constructor(scene){
     this.root=new THREE.Group();this.root.name="domain-clash-vfx-root";scene.add(this.root);
+    this.furnace=new ShrineFurnaceBlastFx(this.root);
     this.domains=new Map();this.clashWallGroup=seam();this.root.add(this.clashWallGroup);
     this.wasClashing=false;this.shrineWeight=0;this.voidWeight=0;this.sky=null;
   }
-  sync(items,{clashPoint=null}={}){
+  sync(items,{clashPoint=null,events,actors}={}){
+    this.furnace.sync(items,events,actors);
     const live=new Set();let fresh=false,voidDom=null,shrineDom=null;
     for(const item of Array.isArray(items)?items:[]){
       if(![VOID,SHRINE].includes(item?.id)||!finite3(item.center)||!(Number.isFinite(item.radius)&&item.radius>0)||item.remaining<=0)continue;
@@ -282,8 +285,10 @@ export class DomainClashVfx {
     }
     this.clashWallGroup.visible=clash;this.wasClashing=clash;return fresh;
   }
-  update(dt,camera,sky){
+  update(dt,camera,sky,environmentMaterial){
     const step=Math.min(.16,Math.max(0,Number(dt)||0));
+    this.furnace.update(step);
+    this.furnace.bindSurface(environmentMaterial);
     let shrine=0,insideVoid=0;
     if(sky)this.sky=sky;
     for(const obj of this.domains.values()){
@@ -319,6 +324,7 @@ export class DomainClashVfx {
     sky.uniforms.uTime.value+=step;
   }
   clear(){
+    this.furnace.clear();
     for(const obj of this.domains.values()){this.root.remove(obj);dispose(obj);}
     this.domains.clear();this.wasClashing=false;this.clashWallGroup.visible=false;
     this.shrineWeight=this.voidWeight=0;
