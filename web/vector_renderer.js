@@ -89,6 +89,8 @@ const FILL_FRAGMENT = /* glsl */ `
   uniform float uFogNear;
   uniform float uFogFar;
   uniform float uEmissiveBoost;
+  uniform vec4 uShrinePool;
+  uniform float uShrineAge;
 
   varying vec3 vNormalWorld;
   varying vec3 vColor;
@@ -117,20 +119,50 @@ const FILL_FRAGMENT = /* glsl */ `
     // Wet-asphalt moonlight specular sheen on road tiles + crisp stepped Fresnel rim on buildings
     float rim = pow(1.0 - max(dot(N, V), 0.0), 2.4);
     float rimStep = smoothstep(0.42, 0.62, rim);
-    lit += uRimColor * rimStep * (N.y > 0.85 ? 0.12 : 0.27);
+    lit += uRimColor * rimStep * (N.y > 0.85 ? 0.055 : 0.075);
 
     // Auto-boost bright neon windows / cursed-energy voxels cleanly
     float maxC = max(vColor.r, max(vColor.g, vColor.b));
     float minC = min(vColor.r, min(vColor.g, vColor.b));
     float sat = maxC > 0.001 ? (maxC - minC) / maxC : 0.0;
     float energy = smoothstep(0.64, 0.92, maxC) * smoothstep(0.32, 0.70, sat);
-    lit = mix(lit, vColor * uEmissiveBoost, energy * 0.75);
-
-    // Quantised 4-Plateau Anime Atmospheric Depth Fog (stacks foreground / mid / distant skyline cleanly!)
+    // Project bay-sized details onto the existing voxel faces. Derivative
+    // filtering removes the thin mullions as they recede into the skyline.
+    vec2 facade = vec2(abs(N.x) > .5 ? vWorldPos.z : vWorldPos.x, vWorldPos.y);
+    vec2 bay = facade / vec2(2.25, 3.15);
+    vec2 tile = floor(bay);
+    float seed = fract(52.9829 * fract(dot(tile, vec2(.06711, .00584))));
+    vec2 uv = fract(bay);
+    vec2 aa = clamp(fwidth(bay), .002, .18);
+    vec2 pane = smoothstep(vec2(.08,.24)-aa,vec2(.08,.24)+aa,uv)
+              * (1.-smoothstep(vec2(.94,.86)-aa,vec2(.94,.86)+aa,uv));
+    float wall = (1.-abs(N.y)) * smoothstep(1.0, 3.0, vWorldPos.y);
+    float glass = pane.x * pane.y * wall;
+    float paneSplit = smoothstep(.012,.012+aa.x,abs(uv.x-.53));
+    float reflected = smoothstep(.27,.70,fract(dot(facade,vec2(.038,.062)) + V.x*.21));
+    vec3 glassColor = mix(vec3(.011,.022,.043),vec3(.046,.094,.145),reflected);
+    vec3 lamp = mix(vec3(.32,.53,.65),vec3(.90,.54,.25),step(.58,seed));
+    float occupied = smoothstep(.72,.94,seed);
+    glassColor += lamp * occupied * (.42 + .22 * step(.62,uv.y));
+    lit = mix(lit * (.74 + .16*seed*wall), glassColor, glass * paneSplit * .83);
+    lit = mix(lit, vColor * uEmissiveBoost, energy * (.12 + .74*glass*paneSplit));
+    // Small oxidized spots on the concrete and broken masonry.
+    float grain = fract(52.9829 * fract(dot(floor((facade + vWorldPos.xz*.17)*7.),vec2(.06711,.00584))));
+    lit *= 1. - .28 * smoothstep(.83,.98,grain) * (1.-glass) *
+           (1.-smoothstep(.03,.20,length(fwidth(vWorldPos))));
+    if (uShrinePool.w > .01 && N.y>.8 && abs(vWorldPos.y-uShrinePool.y)<1.4) {
+      vec2 puddle = vWorldPos.xz-uShrinePool.xz;
+      float r = length(puddle*vec2(.90,1.08));
+      float bank = 9. + .65*sin(puddle.x*.82) + .43*cos(puddle.y*1.6);
+      float wet = (1.-smoothstep(bank-.35,bank,r))*uShrinePool.w;
+      float wave = sin(r*4.3-uShrineAge*2.3 + .8*sin(puddle.x));
+      vec3 reflectedSky = mix(vec3(.032,.003,.012), vec3(.16,.026,.045),rim);
+      reflectedSky += vec3(.35,.11,.08)*smoothstep(.82,.98,wave)*(.10+.55*rim);
+      lit=mix(lit,reflectedSky,wet*.9);
+    }
     float dist = length(cameraPosition - vWorldPos);
-    float rawFog = smoothstep(uFogNear * 0.85, uFogFar * 1.15, dist);
-    float steppedFog = mix(rawFog, floor(rawFog * 4.0) / 4.0, 0.45);
-    vec3 fogTint = mix(vec3(0.042, 0.056, 0.105), uFogColor, 0.35);
+    float steppedFog = smoothstep(uFogNear * .50, uFogFar * .92, dist);
+    vec3 fogTint = mix(vec3(.053,.047,.091), uFogColor, .12);
     vec3 finalColor = mix(furnaceOnSurface(lit,vWorldPos,N), fogTint, steppedFog * 0.82);
 
     gl_FragColor = vec4(finalColor, 1.0);
@@ -217,7 +249,7 @@ function createInstancedLayer({
   geometry.setAttribute("instanceOuterFloor", outerFloorAttr);
   geometry.instanceCount = 0;
 
-  const keyDir = new THREE.Vector3(0.42, 0.84, 0.34).normalize();
+  const keyDir = new THREE.Vector3(-0.42, 0.84, -0.34).normalize();
   const fogColor = new THREE.Color(0x050711);
 
   const fillMaterial = new THREE.ShaderMaterial({
@@ -234,6 +266,8 @@ function createInstancedLayer({
       uFogNear: { value: fogNear },
       uFogFar: { value: fogFar },
       uEmissiveBoost: { value: emissiveBoost },
+      uShrinePool: { value: new THREE.Vector4(0,0,0,0) },
+      uShrineAge: { value: 0 },
     },
     side: THREE.FrontSide,
     depthWrite: true,
@@ -318,7 +352,7 @@ export class VectorArenaRenderer {
       flattenGround: true,
       rimColor: 0x3b8cff,
       inkColor: 0x050712,
-      emissiveBoost: 1.55,
+      emissiveBoost: 1.13,
       fogNear: 95.0,
       fogFar: 280.0,
     });
@@ -376,6 +410,22 @@ export class VectorArenaRenderer {
       binaryFrames: 0,
       lastBytes: 0,
     };
+  }
+
+  // Sample once when the shrine rises, including rooftops below the cast.
+  supportBelow(x, z, ceiling) {
+    const layer = this.envLayer;
+    let top = -Infinity;
+    for (let i=0; i<layer.geometry.instanceCount; i++) {
+      const half = layer.colorArray[i*4+3] / 255 * ENV_MAX_SCALE * .5;
+      const j = i*3, y = layer.posArray[j+1];
+      const flat = layer.outerFloorArray[i] || (y<.45 && y>-.35);
+      const width = layer.outerFloorArray[i] ? CITY_OUTER_CELL_WIDTH*.5 : half;
+      const surface = y + half * (flat ? .28 : 1);
+      if (half>0 && surface<=ceiling && Math.abs(layer.posArray[j]-x)<=width &&
+          Math.abs(layer.posArray[j+2]-z)<=width) top=Math.max(top,surface);
+    }
+    return Number.isFinite(top) ? top : null;
   }
 
   setMode({ envEnabled = this.envEnabled, actorsEnabled = this.actorsEnabled } = {}) {

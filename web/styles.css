@@ -60,7 +60,9 @@ button { color: inherit; }
   --fighter-accent: var(--cyan);
   width: min(100%, 348px);
   padding: 9px 12px;
-  border-top: 2px solid var(--fighter-accent);
+  border-top: 2px solid color-mix(in srgb, var(--fighter-accent) 68%, transparent);
+  background: linear-gradient(165deg, #142137df, #080b17aa);
+  border-radius: 4px 4px 12px 4px;
 }
 .sukuna { --fighter-accent: #ff7793; justify-self: end; }
 .fighter-name {
@@ -74,11 +76,28 @@ button { color: inherit; }
 .fighter-name b { flex: none; font-size: clamp(13px, 1.35vw, 19px); line-height: 1.1; }
 .fighter-name span { color: #b8c3d7; font: 700 10px/1.2 var(--mono); letter-spacing: .05em; }
 .gojo .fighter-name b { order: -1; }
-.health-shell { position: relative; height: 8px; overflow: hidden; border-radius: 3px; background: #2b3244; }
+.health-shell { position: relative; height: 7px; overflow: hidden; border-radius: 1px; background: #293249; transform: skewX(-12deg); }
 .health-fill, .health-delay { position: absolute; inset: 0; transform-origin: left center; }
 .sukuna .health-fill, .sukuna .health-delay { transform-origin: right center; }
 .health-delay { background: #ffcc83; transition: transform .55s ease .16s; }
-.health-fill { z-index: 1; background: var(--fighter-accent); transition: transform .09s linear; }
+.health-fill {
+  z-index: 1;
+  background: linear-gradient(180deg, #fff6, transparent 58%),
+    repeating-linear-gradient(105deg, transparent 0 24px, #07102255 24px 26px), var(--fighter-accent);
+  transition: transform .09s linear;
+}
+.energy-gauge {
+  appearance: none; display: block; width: 100%; height: 3px; margin-top: 4px;
+  background: #242739; transform: skewX(-12deg);
+}
+.energy-gauge[hidden] { display: none; }
+.energy-gauge::-webkit-meter-bar { background: #242739; border: 0; border-radius: 0; }
+.energy-gauge::-webkit-meter-optimum-value { background: #b8a1f5; }
+.energy-gauge::-moz-meter-bar { background: #b8a1f5; }
+.tagline.black-flash-zone {
+  padding: 2px 5px; color: #ffd6df; background: #4d1122;
+  border-inline-start: 2px solid #fb547b; border-radius: 2px;
+}
 .health-shine { position: absolute; z-index: 2; inset: 0 0 auto; height: 1px; background: #ffffff64; }
 .fighter-meta {
   display: flex;
@@ -643,33 +662,61 @@ body.fps-sukuna #fps-crosshair {
 #fps-crosshair .ret-r { top: 50%; right: 1px; width: 6px; height: 1.5px; transform: translateY(-50%); }
 
 #fps-skillbar {
+  --skill-accent: #9bd7fa;
   display: none;
   position: fixed;
   left: 50%;
   bottom: calc(var(--hud-bottom) + var(--hud-footprint));
   transform: translateX(-50%);
   z-index: 30;
-  background: rgba(8, 12, 22, 0.72);
-  backdrop-filter: blur(6px);
-  border: 1px solid rgba(92, 232, 255, 0.32);
-  border-radius: 999px;
-  padding: 5px 12px;
-  gap: 8px;
+  max-width: calc(100vw - 2 * var(--hud-gutter));
+  background: linear-gradient(180deg, #10182dde, #090c16bb);
+  border: 1px solid #a7bee137;
+  border-top-color: color-mix(in srgb, var(--skill-accent) 62%, transparent);
+  border-radius: 4px;
+  padding: 5px 7px;
+  gap: 3px 4px;
   align-items: center;
   color: #e6f4ff;
   font: 600 11px/1.2 system-ui, sans-serif;
   pointer-events: none;
   white-space: nowrap;
 }
-#fps-skillbar .fps-who { color: #ffd870; margin-right: 4px; }
-#fps-skillbar .fps-slot { display: inline-flex; align-items: center; gap: 3px; opacity: 0.92; }
+.fps-sukuna #fps-skillbar { --skill-accent: #ffa7ba; }
+#fps-skillbar .fps-who { color: #aebcd3; padding-inline: 4px; }
+#fps-skillbar .fps-slot { display: inline-flex; align-items: center; gap: 4px; }
 #fps-skillbar kbd {
-  background: rgba(92, 232, 255, 0.18);
-  border: 1px solid rgba(92, 232, 255, 0.4);
-  border-radius: 4px;
-  padding: 1px 4px;
-  font: 700 10px ui-monospace, monospace;
-  color: #7ef2ff;
+  min-width: 17px;
+  text-align: center;
+  background: #0b1122;
+  border: 1px solid #a7bee14c;
+  border-bottom-color: #a7bee185;
+  border-radius: 2px;
+  padding: 2px 3px;
+  font: 700 10px/1 var(--mono);
+  color: var(--skill-accent);
+}
+#fps-skillbar .skill-pixel-icon { color: var(--skill-accent); }
+#fps-hurt-vignette, #fps-hitmarker {
+  display: none;
+  position: fixed;
+  pointer-events: none;
+  opacity: 0;
+}
+body.fps-mode:not(.fps-spectate, .skill-ab-active) :is(#fps-hurt-vignette,#fps-hitmarker) { display: block; }
+#fps-hurt-vignette {
+  inset: 0; z-index: 9;
+  background: radial-gradient(ellipse at 50% 46%, transparent 46%, #39051765 76%, #29030ef0 100%),
+    linear-gradient(90deg, #aa183a80, transparent 11% 89%, #aa183a80);
+}
+#fps-hitmarker {
+  z-index: 31; inset: 50% auto auto 50%; width: 28px; height: 28px;
+  transform: translate(-50%, -50%) scale(var(--hit-scale, 1));
+  background: linear-gradient(45deg, transparent 43%, currentColor 44% 56%, transparent 57%) 0 0 / 8px 8px no-repeat,
+    linear-gradient(-45deg, transparent 43%, currentColor 44% 56%, transparent 57%) 100% 0 / 8px 8px no-repeat,
+    linear-gradient(45deg, transparent 43%, currentColor 44% 56%, transparent 57%) 100% 100% / 8px 8px no-repeat,
+    linear-gradient(-45deg, transparent 43%, currentColor 44% 56%, transparent 57%) 0 100% / 8px 8px no-repeat;
+  filter: drop-shadow(0 1px 1px #0a0710);
 }
 body.fps-mode:not(.fps-spectate, .skill-ab-active) #fps-crosshair { display: block; }
 body.fps-mode:not(.skill-ab-active) #fps-skillbar  { display: flex; }
@@ -678,6 +725,10 @@ body.cinema-clean .phase-panel,
 body.cinema-clean .bottom-hud,
 body.cinema-clean .message-pill { visibility: hidden; }
 body.cinema-clean .utility-panel { pointer-events: none; }
+
+@media (max-width: 1050px) {
+  #fps-skillbar { width: max-content; justify-content: center; flex-wrap: wrap; }
+}
 
 @media (max-width: 770px) {
   :root { --hud-footprint: 145px; }
@@ -764,8 +815,11 @@ body.cinema-clean .utility-panel { pointer-events: none; }
 /* Live player actions are usable without a keyboard; the spectator strip has no controls. */
 #fps-skillbar button.fps-slot {
   pointer-events: auto; touch-action: manipulation; cursor: pointer;
-  color: inherit; font: inherit; border: 0; background: transparent; padding: 2px;
+  color: inherit; font: inherit;
+  border: 1px solid #94a6c224; border-radius: 3px;
+  background: #6886bb15; padding: 3px 5px;
 }
+#fps-skillbar button.fps-slot:hover { background: #6886bb40; }
 #fps-skillbar button.fps-slot:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 @media (pointer: coarse) {
   body.fps-mode:not(.fps-spectate) #fps-skillbar {

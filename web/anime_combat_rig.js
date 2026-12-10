@@ -7,8 +7,8 @@ import { bindCleaveSurface } from "./slash_contact_fx.js";
 import { makeFurnaceEmber, updateFurnaceEmber } from "./furnace_flame_fx.js";
 
 const BODY_SHAPES = {
-  gojo_satoru: { torso: [0.98, 1.04, 0.94], shoulder: 0.43, thigh: 1.06, arm: 1.04, stance: 0.19, scale: [0.99, 1.05, 0.99] },
-  ryomen_sukuna: { torso: [1.13, 1.02, 1.11], shoulder: 0.51, thigh: 1.05, arm: 1.10, stance: 0.22, scale: [1, 1, 1] },
+  gojo_satoru: { torso: [0.94, 1.04, 0.92], shoulder: 0.43, thigh: 1.06, arm: 1.04, stance: 0.19, scale: [0.99, 1.05, 0.99] },
+  ryomen_sukuna: { torso: [1.16, 1.02, 1.10], shoulder: 0.51, thigh: 1.05, arm: 1.10, stance: 0.22, scale: [1, 1, 1] },
   mahoraga: { torso: [1.27, 0.99, 1.20], shoulder: 0.60, thigh: 1.08, arm: 1.37, stance: 0.34, scale: [1.72, 1.56, 1.72] },
   merged_beast_agito: { torso: [1.18, 0.99, 1.21], shoulder: 0.58, thigh: 1.55, arm: 1.23, stance: 0.28, scale: [1.32, 1.20, 1.30] },
 };
@@ -20,7 +20,7 @@ const DEFAULT_SHAPE = { torso: [1, 1, 1], shoulder: 0.45, thigh: 1, arm: 1, stan
 function makeRampTexture() {
   const data = new Uint8Array([
     46, 52, 74, 255,
-    158, 166, 186, 255,
+    120, 136, 166, 255,
     255, 255, 255, 255,
   ]);
   const tex = new THREE.DataTexture(data, 3, 1, THREE.RGBAFormat);
@@ -41,6 +41,44 @@ function celMat(color, emissive = 0x000000, emissiveIntensity = 0.0) {
     emissive,
     emissiveIntensity,
   });
+}
+
+// Add silhouette light to the existing cel pass. Keep material-specific
+// shader hooks (including Sukuna's contact cuts) and their cache keys.
+function bindFighterRim(root, tint) {
+  const zone = { value: 0 };
+  const color = { value: new THREE.Color(tint) };
+  const materials = new Set();
+  root.traverse(({ material }) => { if (material?.isMeshToonMaterial) materials.add(material); });
+  for (const material of materials) {
+    const previous = material.onBeforeCompile;
+    const previousKey = material.customProgramCacheKey();
+    material.customProgramCacheKey = () => previousKey + "/fighter-rim";
+    material.onBeforeCompile = function(shader, renderer) {
+      previous.call(this, shader, renderer);
+      shader.uniforms.uFighterRim = color;
+      shader.uniforms.uFlashZone = zone;
+      shader.fragmentShader = "uniform vec3 uFighterRim; uniform float uFlashZone;\n" +
+        shader.fragmentShader.replace("#include <opaque_fragment>", `float edge = 1.0 - abs(dot(normal, normalize(vViewPosition)));
+          float contour = smoothstep(.52,.86,edge);
+          vec3 edgeLight = mix(uFighterRim, vec3(.95,.013,.038), uFlashZone);
+          outgoingLight += edgeLight * contour * (.23 + uFlashZone*.62);
+          #include <opaque_fragment>`);
+    };
+  }
+  return zone;
+}
+
+function comboStroke(inner, outer, sweep, roll) {
+  const geo = new THREE.RingGeometry(inner, outer, 40, 1, -.5*sweep, sweep);
+  const pos = geo.attributes.position;
+  for (let i=0; i<=40; i++) {
+    const width = Math.pow(Math.sin(Math.PI*i/40), .7);
+    const r = inner + (outer-inner)*width;
+    const angle = (i/40-.5)*sweep;
+    pos.setXYZ(i+41,r*Math.cos(angle),r*Math.sin(angle),0);
+  }
+  return geo.rotateZ(roll);
 }
 
 function outlined(geometry, material, scale = 1.026) {
@@ -303,6 +341,11 @@ export class AnimeCombatRig {
       const headMesh = outlined(headGeo, celMat(palette.skin));
       headMesh.position.y = 0.34;
       this.neck.add(headMesh);
+      this.neck.add(joinedDetail([
+        tuft(0,.303,.226,.030,.059,.039,-.08),
+        tuft(-.21,.327,.009,.034,.061,.031,-.18),
+        tuft(.21,.327,.009,.034,.061,.031,.18),
+      ], headMesh.material, "fighter-facial-planes"));
 
       // Tapered anime chin
       const chin = outlined(new THREE.ConeGeometry(0.135, 0.15, 12), celMat(palette.skin), 1.02);
@@ -314,14 +357,17 @@ export class AnimeCombatRig {
     if (!isAgito && !isMahoraga) {
       const eyeInk = new THREE.MeshBasicMaterial({ color: 0x1b1b25 });
       const eyeWhite = celMat(0xf0ebdc);
-      const eyeIris = new THREE.MeshBasicMaterial({ color: isGojo ? 0x6ecbf3 : 0x882839 });
-      const outline = [], sclera = [], iris = [];
+      const eyeIris = new THREE.MeshBasicMaterial({ color: isGojo ? 0x30bcea : 0xbf3854 });
+      const outline = [tuft(0,.222,.210,.050,.005,.006,isSukuna ? -.10 : .03)];
+      const sclera = [], iris = [];
       for (const sign of [-1, 1]) {
         const x = sign * 0.099;
         const slant = sign * (isSukuna ? 0.18 : 0.12);
         outline.push(tuft(x, 0.375, 0.213, 0.075, 0.030, 0.036, slant));
+        outline.push(tuft(sign*.10,.414,.208,.071,.009,.014,sign*(isSukuna ? .27 : .10)));
+        outline.push(tuft(x-.004,.372,.271,.009,.011,.004,0));
         sclera.push(tuft(x, 0.371, 0.238, 0.056, 0.016, 0.018, slant));
-        iris.push(tuft(x - 0.005, 0.371, 0.255, 0.017, 0.018, 0.010, 0));
+        iris.push(tuft(x - 0.005, 0.371, 0.255, 0.024, 0.018, 0.010, 0));
       }
       this.neck.add(joinedDetail(outline, eyeInk, "fighter-eyes"));
       this.neck.add(joinedDetail(sclera, eyeWhite, "fighter-eye-whites"));
@@ -338,7 +384,7 @@ export class AnimeCombatRig {
           marks.push(stripBetween([sign * 0.157, 0.310, 0.216], [sign * 0.119, 0.267, 0.221], 0.020, 0.022));
           marks.push(stripBetween([sign * 0.176, 0.265, 0.183], [sign * 0.150, 0.236, 0.186], 0.018, 0.019));
         }
-        this.neck.add(joinedDetail(marks, new THREE.MeshBasicMaterial({ color: 0x22171e }), "sukuna-face-markings"));
+        this.neck.add(joinedDetail(marks, new THREE.MeshBasicMaterial({ color: 0x3b1222 }), "sukuna-face-markings"));
       }
     }
 
@@ -793,9 +839,12 @@ export class AnimeCombatRig {
     this.furnaceFlame.visible = false;
 
     // Gojo = Limitless Blue Spatial Shockwave Ring (NEVER a sword slash!); Sukuna = crimson razor slash smear
-    const smearGeo = preset === "gojo_satoru"
-      ? new THREE.TorusGeometry(0.95, 0.065, 8, 32)
-      : new THREE.RingGeometry(1.15, 1.78, 24, 1, -Math.PI * 0.36, Math.PI * 0.72);
+    const strokes = isGojo
+      ? [comboStroke(.94,1.04,5.35,.35), comboStroke(.86,.90,3.25,-.86)]
+      : [comboStroke(1.16,1.40,2.32,-.12), comboStroke(1.48,1.58,1.86,.12),
+         comboStroke(1.64,1.69,1.42,.28)];
+    const smearGeo = mergeGeometries(strokes);
+    strokes.forEach(geometry => geometry.dispose());
     this.smearMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color(preset === "gojo_satoru" ? 0x48e8ff : 0xff2848),
       transparent: true,
@@ -872,6 +921,7 @@ export class AnimeCombatRig {
       this.standingEyeHeight=(box.min.y+box.max.y)*.5-heel;
     }
 
+    this.zoneRim = (isGojo || isSukuna) ? bindFighterRim(this.root, isGojo ? 0x72c9ff : 0xef697c) : null;
     this.afterimages = [];
     this.lastAfterimageAt = 0;
   }
@@ -951,6 +1001,7 @@ export class AnimeCombatRig {
   }
 
   _spawnAfterimage() {
+    if (this.afterimages.length >= 3) return;
     const ghost = new THREE.Group();
     ghost.position.copy(this.root.position);
     ghost.rotation.copy(this.root.rotation);
@@ -1418,6 +1469,8 @@ export class AnimeCombatRig {
       this.wheelMarker.scale.setScalar(1 + 0.17 * this.wheelCue.pulse);
     }
 
+    this.smearArc.visible = this.smearMat.opacity > .006;
+    if (this.zoneRim) this.zoneRim.value = actorState.tags?.includes("黑闪ZONE") ? .82 + .18*Math.sin(now*6) : 0;
     if (this.voidStunGroup) {
       const isVoidFrozen = action === "stun" || actorState?.pose === "stun";
       this.voidStunGroup.visible = isVoidFrozen;

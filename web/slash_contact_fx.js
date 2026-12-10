@@ -60,12 +60,21 @@ export function makeDismantleBlade(radius, color) {
   const group = new THREE.Group();
   group.name = "dismantle-traveling-blade";
   const edgeColor = new THREE.Color(color).lerp(new THREE.Color(0xfff4ef), .64);
-  const spine = ink(surface(dismantleShape(radius, 1, 1.15)), 0x381827, .96);
+  const spine = ink(surface(dismantleShape(radius, 1, 1.15)), 0x240f21, .96);
   const edge = ink(surface(dismantleShape(radius, 1, .28)), edgeColor, 1, true);
-  const wake = ink(surface(dismantleShape(radius, .84, .84)), edgeColor, .27);
+  const wakeShape = dismantleShape(radius, .84, .84);
+  for (const [index, u] of [-.69,-.40,-.22,.25,.54,.69].entries()) {
+    const [x,y,z] = bladePoint(radius,u,.84);
+    const drift = (index % 3 - 1) * .18;
+    const start = wakeShape.vertices.length / 3;
+    wakeShape.vertices.push(x,y,z, x+drift,y-.20,z-.12, x+drift*.32,y-.055,z-.10);
+    wakeShape.indices.push(start,start+1,start+2);
+  }
+  const wake = ink(surface(wakeShape), edgeColor, .32);
   wake.name = "dismantle-aftercut";
   wake.position.set(.19, -.24, -.72);
   wake.rotation.z = -.13;
+  wake.material.forceSinglePass = true;
   spine.position.z -= .03;
   edge.position.z += .015;
   group.add(wake, spine, edge);

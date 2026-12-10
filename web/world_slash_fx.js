@@ -24,12 +24,17 @@ export class WorldSlashFx {
     this.landing.rotation.x = -Math.PI / 2;
     this.negative = new WorldSlashNegative();
     this.flight = this.negative.mesh;
-    this.burst = new THREE.Group();
-    for (const [angle, length] of [[0, 4.1], [0.9, 2.4], [-0.8, 3.0]]) {
-      const spark = mesh(new THREE.PlaneGeometry(length, 0.17), "#ff976e", 0.88, false);
-      spark.rotation.z = angle;
-      this.burst.add(spark);
+    const fragments = [];
+    for (let index = 0; index < 14; index++) {
+      const angle = index * 2.4;
+      const length = .75 + (index % 6) * .32;
+      const x = Math.cos(angle), y = Math.sin(angle), z = Math.sin(index * 5.) * .45;
+      fragments.push(x*.23,y*.23,0, x*length,y*length,z, x*.39-y*.08,y*.39+x*.08,z*.15);
     }
+    const sparks = new THREE.BufferGeometry();
+    sparks.setAttribute("position", new THREE.Float32BufferAttribute(fragments, 3));
+    this.burst = mesh(sparks, "#ffc792", .88);
+    this.burst.material.forceSinglePass = true;
     this.root.add(this.guide, this.lock, this.step, this.landing, this.flight, this.burst);
     this.readout = document.querySelector("#world-slash-readout");
     this.start = new THREE.Vector3();
@@ -128,6 +133,6 @@ export class WorldSlashFx {
     this.landing.material.opacity = this.step.material.opacity;
     this.burst.visible = this.burstAge > 0;
     this.burst.scale.setScalar(0.55 + (1 - this.burstAge / 0.28) * 1.6);
-    for (const spark of this.burst.children) spark.material.opacity = this.burstAge / 0.28;
+    this.burst.material.opacity = this.burstAge / 0.28;
   }
 }

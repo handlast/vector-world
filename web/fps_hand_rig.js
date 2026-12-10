@@ -507,7 +507,7 @@ export class FpsHandRig {
     const aspect = this.camera.aspect > 0 ? this.camera.aspect : 1;
     const tangent = Math.tan(THREE.MathUtils.degToRad(this.camera.fov * 0.5));
     const widthFit = Math.min(1, aspect / 1.26);
-    const armScale = Math.min(0.88, Math.max(0.52, aspect / 0.95));
+    const armScale = Math.min(0.88, Math.max(0.46, aspect / 1.12));
     const horizontalMargin = Math.min(0.78, 0.55 + aspect * 0.20);
     const fit = (point) => {
       const height = Math.max(0.12, -point.z) * tangent;

@@ -30,6 +30,37 @@ function ink(geometry, color) {
   }));
 }
 
+function purpleShock(geometry) {
+  return new THREE.Mesh(geometry, new THREE.ShaderMaterial({
+    uniforms: { progress: { value: 0 } },
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
+    vertexShader: `
+      varying vec2 field;
+      void main() {
+        field = uv * 2. - 1.;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+      }`,
+    fragmentShader: `
+      varying vec2 field;
+      uniform float progress;
+      void main() {
+        float r = length(field);
+        float angle = atan(field.y,field.x);
+        float fade = 1. - progress;
+        float shell = .19 + .71 * (1. - pow(fade, 3.));
+        float dust = sin(angle*7. + r*19.) * sin(angle*3. - r*32.);
+        float wave = r - shell - dust*.034;
+        float rim = exp(-abs(wave)*85.);
+        float smoke = exp(-abs(wave+.07)*10.) * (.46 + .43*dust) * (1.-smoothstep(.84,1.,r));
+        float core = (1. - smoothstep(.10,.22,r)) * (1. - smoothstep(0.,.30,progress));
+        vec3 hue = mix(vec3(.10,.64,1.),vec3(1.,.06,.32),smoothstep(-.35,.44,cos(angle*2.+r*9.)));
+        vec3 color = mix(vec3(.16,.11,.23), hue + vec3(.34,.18,.38), rim);
+        color = mix(color,vec3(.020,.004,.040),core);
+        gl_FragColor = vec4(color, clamp(rim*.98*fade+smoke*.64*fade+core*.92,0.,1.));
+      }`,
+  }));
+}
+
 export class ImpactFx {
   constructor(root) {
     const arcs = [
@@ -38,6 +69,7 @@ export class ImpactFx {
     ];
     const shards = shardFan();
     const core = new THREE.RingGeometry(0.38, 1, 4);
+    const shockPlane = new THREE.PlaneGeometry(2, 2);
     const bolt = new THREE.CylinderGeometry(0.13, 0.43, 1, 6);
     this.pulses = Array.from({ length: MAX_PULSES }, () => {
       const group = new THREE.Group();
@@ -47,9 +79,10 @@ export class ImpactFx {
         { mesh: ink(bolt, CYAN), origin: new THREE.Vector3(), delta: new THREE.Vector3() },
         { mesh: ink(bolt, ROSE), origin: new THREE.Vector3(), delta: new THREE.Vector3() },
       ];
-      group.add(...shapes, ...bolts.map(({ mesh }) => mesh));
+      const burst = purpleShock(shockPlane);
+      group.add(burst, ...shapes, ...bolts.map(({ mesh }) => mesh));
       root.add(group);
-      return { group, shapes, bolts, age: 0, duration: 0, radius: 1, lead: 0 };
+      return { group, shapes, bolts, burst, purple: false, age: 0, duration: 0, radius: 1, lead: 0 };
     });
     this.rings = new Map();
     this.lastClash = "";
@@ -85,6 +118,7 @@ export class ImpactFx {
     shapes[1].material.color.set(opposite);
     shapes[2].material.color.set(color);
     pulse.radius = THREE.MathUtils.clamp(radius, 1.6, 9.5);
+    pulse.purple = kind === "purple-impact";
     pulse.duration = duration;
     pulse.age = age;
     pulse.lead = sources ? 0.16 : 0;
@@ -119,6 +153,7 @@ export class ImpactFx {
       ? new THREE.Vector3(...duel[1].pos).sub(new THREE.Vector3(...duel[0].pos))
       : null;
 
+    const purpleHits = payload.floating_texts.filter(({text}) => /^(HOLLOW|UNLIMITED) PURPLE\b/.test(text));
     const active = new Map();
     let illustratedClash = false;
     for (const ring of rings) {
@@ -132,15 +167,17 @@ export class ImpactFx {
       const shot = shots.find(({ target, color }) => (
         color === ring.color && target.every((v, index) => Math.abs(v - ring.center[index]) < 1)
       ));
-      const axis = vectorClash ? duelAxis() : shot
+      const purple = ring.color === "#d966ff" || purpleHits.some(({pos}) =>
+        Math.hypot(pos[0] - ring.center[0], pos[1] - ring.center[1], pos[2] - ring.center[2]) < 2);
+      const axis = vectorClash || purple ? duelAxis() : shot
         ? new THREE.Vector3(...shot.target).sub(new THREE.Vector3(...shot.origin))
         : null;
       this.play(ring.center, {
         axis, duration, age,
         radius: ring.max_radius * (vectorClash ? 0.54 : 0.44),
-        color: vectorClash ? CYAN : ring.color,
+        color: vectorClash ? CYAN : purple ? "#ddb5ff" : ring.color,
         opposite: vectorClash ? ROSE : ring.color,
-        kind: vectorClash ? "vector-clash" : shot?.kind ?? "shock",
+        kind: vectorClash ? "vector-clash" : purple ? "purple-impact" : shot?.kind ?? "shock",
         sources: vectorClash && duel.length >= 2
           ? duel.map(({ pos }) => [pos[0], Math.max(ring.center[1], pos[1] - 1.2), pos[2]])
           : undefined,
@@ -163,7 +200,7 @@ export class ImpactFx {
     if (illustratedClash || !clashKey) this.lastClash = clashKey;
   }
 
-  paint({ group, shapes, bolts, age, duration, radius, lead, winner }) {
+  paint({ group, shapes, bolts, burst, purple, age, duration, radius, lead, winner }) {
     if (age >= duration) {
       group.visible = false;
       return;
@@ -185,8 +222,14 @@ export class ImpactFx {
         : breakthrough ? 0.92 * (1 - residual) : 1 - (age - lead) / 0.13;
     }
     for (const shape of shapes) shape.visible = !traveling;
+    burst.visible = purple && !traveling;
     if (traveling) return;
     const t = THREE.MathUtils.clamp((age - lead) / (duration - lead), 0, 1);
+    if (purple) {
+      burst.scale.setScalar(radius * 1.35);
+      burst.material.uniforms.progress.value = t;
+      shapes[0].visible = shapes[1].visible = shapes[3].visible = false;
+    }
     const crest = 1 - Math.pow(1 - t, 3);
     shapes[0].scale.setScalar(radius * (0.20 + crest * 0.80));
     shapes[1].scale.setScalar(radius * (0.10 + crest * 0.76));

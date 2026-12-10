@@ -3,38 +3,58 @@
 import * as THREE from "three";
 const valid = p => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite);
 const LIFE = 0.55;
-const STORM_SLICE_COUNT = 72;
+const STORM_SLICE_COUNT = 36;
 
 function createSlashStorm(radius) {
-  const group = new THREE.Group();
-  group.name = "shrine-slash-storm";
-  const slices = [];
-  const geo = new THREE.PlaneGeometry(1, 1);
-  for (let i = 0; i < STORM_SLICE_COUNT; i++) {
-    const isWhiteCore = i % 3 === 0;
-    const mat = new THREE.MeshBasicMaterial({
-      color: isWhiteCore ? 0xffeef2 : (i % 2 === 0 ? 0xff2442 : 0xd91436),
-      transparent: true,
-      opacity: 0.0,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.renderOrder = 5;
-    // Deterministic initial phase staggered across the entire 42m radius
-    const phase = (i / STORM_SLICE_COUNT) * 0.34;
-    const duration = 0.16 + (i % 5) * 0.035;
-    const seed = i * 1.6180339 + 0.37;
-    mesh.userData = { phase, duration, seed, length: 3.4 + (i % 6) * 1.15, width: isWhiteCore ? 0.14 : 0.28 };
-    group.add(mesh);
-    slices.push(mesh);
-  }
-  group.userData = { slices, radius, time: 0, voidCenter: null, voidRadius: 0, sharedGeo: geo };
-  return group;
+  const geometry = new THREE.PlaneGeometry(1, 1);
+  const opacity = new THREE.InstancedBufferAttribute(new Float32Array(STORM_SLICE_COUNT), 1);
+  opacity.setUsage(THREE.DynamicDrawUsage);
+  geometry.setAttribute("sliceOpacity", opacity);
+  const material = new THREE.ShaderMaterial({
+    transparent: true, side: THREE.DoubleSide, forceSinglePass: true,
+    depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexShader: `
+      attribute float sliceOpacity;
+      varying vec2 bladeUv;
+      varying float bladeOpacity;
+      void main() {
+        bladeUv = uv;
+        bladeOpacity = sliceOpacity;
+        gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.);
+      }`,
+    fragmentShader: `
+      varying vec2 bladeUv;
+      varying float bladeOpacity;
+      void main() {
+        float t = bladeUv.x;
+        float taper = sin(3.141593 * t);
+        float edge = abs(2. * bladeUv.y - 1. - .24 * sin(t * 9.));
+        float ink = 1. - smoothstep(.18, .82, edge / max(.04, taper));
+        float glare = 1. - smoothstep(.03, .19, edge / max(.04, taper));
+        gl_FragColor = vec4(mix(vec3(.93,.015,.08), vec3(1.,.67,.63), glare), ink * bladeOpacity);
+      }`,
+  });
+  const storm = new THREE.InstancedMesh(geometry, material, STORM_SLICE_COUNT);
+  storm.name = "shrine-slash-storm";
+  storm.renderOrder = 5;
+  storm.frustumCulled = false;
+  storm.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  const slices = Array.from({length: STORM_SLICE_COUNT}, (_, index) => ({
+    phase: (index / STORM_SLICE_COUNT) * .34,
+    duration: .16 + (index % 5) * .035,
+    seed: index * 1.6180339 + .37,
+    length: 3.1 + (index % 6) * 1.12,
+    width: index % 3 ? .18 : .12,
+    placed: false,
+    position: new THREE.Vector3(),
+    rotation: new THREE.Euler(),
+    outsideVoid: true,
+  }));
+  storm.userData = { slices, radius, opacity, voidCenter: null, voidRadius: 0 };
+  return storm;
 }
 
-function placeSlice(mesh, radius, seed, voidCenter, voidRadius) {
+function placeSlice(transform, radius, seed, voidCenter, voidRadius) {
   // Deterministic hash-like pseudo-random placement inside Shrine cylinder, outside Void dome
   const h = n => {
     const s = Math.sin(seed * 127.1 + n * 311.7) * 43758.5453;
@@ -51,13 +71,13 @@ function placeSlice(mesh, radius, seed, voidCenter, voidRadius) {
     const dx = px - voidCenter[0], dy = py - voidCenter[1], dz = pz - voidCenter[2];
     if (dx * dx + dy * dy + dz * dz > (voidRadius + 1.2) * (voidRadius + 1.2)) break;
   }
-  mesh.position.set(px, py, pz);
-  mesh.rotation.set(
+  transform.position.set(px, py, pz);
+  transform.rotation.set(
     (h(11) - 0.5) * 2.2,
     h(12) * Math.PI * 2,
     (h(13) - 0.5) * 2.8,
   );
-  mesh.scale.set(mesh.userData.length, mesh.userData.width, 1);
+  return !voidCenter || Math.hypot(px - voidCenter[0], py - voidCenter[1], pz - voidCenter[2]) > voidRadius + 1.2;
 }
 
 export class ShrineCutMarks {
@@ -65,6 +85,8 @@ export class ShrineCutMarks {
     this.root = root;
     this.owners = new Map();
     this.storms = new Map();
+    this.voidPosition = new THREE.Vector3();
+    this.sliceTransform = new THREE.Object3D();
     this.seen = new Map();
   }
   drop(key) {
@@ -79,8 +101,9 @@ export class ShrineCutMarks {
     const storm = this.storms.get(key);
     if (!storm) return;
     storm.removeFromParent();
-    storm.userData.sharedGeo?.dispose();
-    for (const m of storm.userData.slices || []) m.material.dispose();
+    storm.geometry.dispose();
+    storm.material.dispose();
+    storm.dispose();
     this.storms.delete(key);
   }
   sync(items) {
@@ -158,24 +181,34 @@ export class ShrineCutMarks {
       if (v.userData.age >= LIFE) this.drop(k);
     }
     for (const storm of this.storms.values()) {
-      const u = storm.userData;
-      u.time += step;
-      for (const m of u.slices) {
-        const mu = m.userData;
-        mu.phase += step;
-        if (mu.phase >= mu.duration || mu.seed === Math.floor(mu.seed)) {
-          if (mu.phase >= mu.duration) {
-            mu.phase %= mu.duration;
-            mu.seed += 7.131;
-          }
-          placeSlice(m, u.radius, mu.seed, u.voidCenter, u.voidRadius);
+      const {slices, radius, opacity, voidCenter, voidRadius} = storm.userData;
+      const transform = this.sliceTransform;
+      for (const [index, slice] of slices.entries()) {
+        slice.phase += step;
+        const renewed = slice.phase >= slice.duration;
+        if (renewed) {
+          slice.phase %= slice.duration;
+          slice.seed += 7.131;
         }
-        const t = mu.phase / mu.duration;
-        // Sharp razor flash-in and swift slice-out
-        const flash = t < 0.22 ? t / 0.22 : Math.pow(1 - (t - 0.22) / 0.78, 1.6);
-        m.material.opacity = Math.max(0, Math.min(0.95, flash * 0.92));
-        m.scale.x = mu.length * (0.55 + 0.75 * t);
+        if (!slice.placed || renewed) {
+          slice.outsideVoid = placeSlice(transform, radius, slice.seed, voidCenter, voidRadius);
+          slice.position.copy(transform.position);
+          slice.rotation.copy(transform.rotation);
+          slice.placed = true;
+        }
+        transform.position.copy(slice.position);
+        transform.rotation.copy(slice.rotation);
+        const entersVoid = voidCenter && transform.position.distanceTo(
+          this.voidPosition.fromArray(voidCenter)) <= voidRadius + 1.2;
+        const t = slice.phase / slice.duration;
+        const flash = t < .22 ? t / .22 : ((1 - t) / .78) ** 1.6;
+        opacity.setX(index, slice.outsideVoid && !entersVoid ? flash * .78 : 0);
+        transform.scale.set(slice.length * (.55 + .75 * t), slice.width, 1);
+        transform.updateMatrix();
+        storm.setMatrixAt(index, transform.matrix);
       }
+      opacity.needsUpdate = true;
+      storm.instanceMatrix.needsUpdate = true;
     }
   }
   clear() {

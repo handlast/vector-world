@@ -18,6 +18,8 @@
 </head>
 <body>
   <canvas id="stage" aria-label="日漫三渲二 3D 动作对战场景"></canvas>
+  <div id="fps-hurt-vignette" aria-hidden="true"></div>
+  <div id="fps-hitmarker" aria-hidden="true"></div>
   <div id="loading" class="loading">
     <div class="loading-mark">咒</div>
     <div class="loading-copy">构建领域</div>
@@ -32,6 +34,7 @@
         <div class="health-fill" id="gojo-health"></div>
         <div class="health-shine"></div>
       </div>
+      <meter class="energy-gauge" min="0" max="1" aria-label="五条悟领域咒力" hidden></meter>
       <div class="fighter-meta"><span id="gojo-hp">1800 / 1800</span><span class="tagline" id="gojo-tags">INFINITY</span></div>
       <div class="domain-buffs" id="gojo-buffs" aria-label="五条悟的领域状态" hidden></div>
     </section>
@@ -67,6 +70,7 @@
         <div class="health-fill" id="sukuna-health"></div>
         <div class="health-shine"></div>
       </div>
+      <meter class="energy-gauge" min="0" max="1" aria-label="宿傩领域咒力" hidden></meter>
       <div class="fighter-meta"><span class="tagline" id="sukuna-tags">CURSED KING</span><span id="sukuna-hp">1850 / 1850</span></div>
       <div class="domain-buffs" id="sukuna-buffs" aria-label="两面宿傩的领域状态" hidden></div>
       <div class="ten-shadows-status" id="ten-shadows-status" aria-label="十影自动召唤条件" hidden>

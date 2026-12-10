@@ -10,7 +10,7 @@ import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { WorldSlashOutputPass, preserveCutMask } from "/world_slash_negative.js";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
-import { createAnimeSkyDome, AnimeCinemaShader } from "/anime_shaders.js";
+import { createCursedCore, createAnimeSkyDome, AnimeCinemaShader } from "/anime_shaders.js";
 import { ImpactPulseTracker } from "/impact_pulse.js";
 import { makeFurnacePlume, updateFurnacePlume } from "/furnace_flame_fx.js";
 import { isTravelingSlash, makeDismantleBlade, makeProjectileElementArt, projectileArtTraits, SlashContactFx } from "/slash_contact_fx.js";
@@ -113,14 +113,15 @@ const renderer = new THREE.WebGLRenderer({
 });
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.08;
+renderer.toneMappingExposure = 0.96;
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
 renderer.setSize(window.innerWidth, window.innerHeight, false);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x03050c);
-scene.fog = new THREE.FogExp2(0x080b18, 0.0045);
+scene.fog = new THREE.FogExp2(0x34304b, 0.0072);
 const vectorRenderer = new VectorArenaRenderer(scene);
+const shrineSupport = (x,z,ceiling) => usesVectorCity() ? vectorRenderer.supportBelow(x,z,ceiling) : .02;
 const fxDirector = new AnimeFxDirector(scene);
 const worldSlashFx = new WorldSlashFx(scene);
 const domainClashVfx = new DomainClashVfx(scene);
@@ -290,47 +291,8 @@ let hitmarkerAlpha = 0;
 let hitmarkerColor = "#ffffff";
 const prevActorHpMap = new Map();
 
-function ensureCombatFeedbackOverlays() {
-  let vignette = document.getElementById("fps-hurt-vignette");
-  if (!vignette && document.body) {
-    vignette = document.createElement("div");
-    vignette.id = "fps-hurt-vignette";
-    Object.assign(vignette.style, {
-      position: "fixed",
-      inset: "0",
-      pointerEvents: "none",
-      zIndex: "45",
-      opacity: "0",
-      background: "radial-gradient(circle at center, rgba(255,20,40,0) 52%, rgba(220,16,42,0.68) 100%)",
-      transition: "opacity 60ms linear",
-    });
-    document.body.appendChild(vignette);
-  }
-  let marker = document.getElementById("fps-hitmarker");
-  if (!marker && document.body) {
-    marker = document.createElement("div");
-    marker.id = "fps-hitmarker";
-    marker.innerHTML = `<svg width="34" height="34" viewBox="0 0 34 34" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <line x1="6" y1="6" x2="13" y2="13" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>
-      <line x1="28" y1="6" x2="21" y2="13" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>
-      <line x1="6" y1="28" x2="13" y2="21" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>
-      <line x1="28" y1="28" x2="21" y2="21" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>
-    </svg>`;
-    Object.assign(marker.style, {
-      position: "fixed",
-      left: "50%",
-      top: "50%",
-      transform: "translate(-50%, -50%) scale(1)",
-      pointerEvents: "none",
-      zIndex: "46",
-      opacity: "0",
-      color: "#ffffff",
-      filter: "drop-shadow(0 0 6px rgba(255,80,80,0.9))",
-    });
-    document.body.appendChild(marker);
-  }
-  return { vignette, marker };
-}
+const hurtVignette = $("#fps-hurt-vignette");
+const hitmarker = $("#fps-hitmarker");
 
 function flashHurtVignette(intensity = 0.85) {
   hurtVignetteAlpha = Math.max(hurtVignetteAlpha, Math.min(1, intensity));
@@ -1130,7 +1092,7 @@ function updateActor(model, actorState, rawDt, adaptation = null) {
 }
 
 function spawnAfterimages(model, actorState) {
-  if (afterimages.length >= 2) return;
+  if (ghosts.length >= 2) return;
   for (let index = 0; index < 1; index += 1) {
     const clone = model.visual.clone(true);
     clone.position.copy(model.root.position);
@@ -1167,14 +1129,14 @@ function updateGhosts(dt) {
 }
 
 function setupLighting() {
-  scene.add(new THREE.HemisphereLight(0x8ebdff, 0x07040b, 1.05));
-  const moon = new THREE.DirectionalLight(0xbadaff, 3.15);
-  moon.position.set(-32, 54, 22);
+  scene.add(new THREE.HemisphereLight(0xc2d4f5, 0x624357, 0.86));
+  const moon = new THREE.DirectionalLight(0xe2e8ff, 2.05);
+  moon.position.set(-32, 54, -22);
   scene.add(moon);
-  const cyan = new THREE.PointLight(COLORS.cyan, 75, 62, 1.7);
+  const cyan = new THREE.PointLight(0x7cbcff, 54, 62, 1.7);
   cyan.position.set(-18, 8, -6);
   scene.add(cyan);
-  const red = new THREE.PointLight(COLORS.red, 92, 72, 1.8);
+  const red = new THREE.PointLight(0xff7857, 65, 72, 1.8);
   red.position.set(18, 7, 6);
   scene.add(red);
   const gold = new THREE.PointLight(COLORS.gold, 35, 44, 2);
@@ -1248,7 +1210,6 @@ function buildCity(description) {
       emissive: 0xffffff,
       emissiveMap: facade,
       emissiveIntensity: 0.72,
-      roughness: 1,
     });
     const geometry = new THREE.BoxGeometry(width, height, depth);
     const mesh = outlinedMesh(geometry, material, { scale: 1.006 });
@@ -1532,17 +1493,21 @@ function makeProjectile(item, cuttingEdge = false) {
   if (thermal || electric) edgeColor = new THREE.Color(item.color).lerp(new THREE.Color(thermal ? "#ffad50" : "#76dbff"), 0.72);
   const group = cuttingEdge ? makeDismantleBlade(item.radius, edgeColor) : new THREE.Group();
   const pale = new THREE.Color(item.color).lerp(new THREE.Color("#fff0fc"), 0.44);
+  const limitlessKind = {hollow_purple:"purple", unlimited_purple:"purple", reversal_red:"red", lapse_blue:"blue"}[item.skill];
+  let cursedCore;
   if (!cuttingEdge) {
     const core = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(item.radius * 0.60, 1),
-      new THREE.MeshBasicMaterial({ color: pale }),
+      limitlessKind ? new THREE.SphereGeometry(item.radius*.70,24,16) : new THREE.IcosahedronGeometry(item.radius * 0.60, 1),
+      limitlessKind ? createCursedCore(limitlessKind) : new THREE.MeshBasicMaterial({ color: pale }),
     );
-    core.scale.set(0.62, 0.62, 1.38);
+    if (limitlessKind) cursedCore = core.material;
+    else core.scale.set(0.62, 0.62, 1.38);
     group.add(core);
     const contour = new THREE.Mesh(
-      new THREE.TorusGeometry(item.radius * 0.47, item.radius * 0.065, 4, 18),
+      new THREE.TorusGeometry(item.radius * (limitlessKind ? .86 : .47), item.radius * .042, 5, 32, limitlessKind ? Math.PI*1.67 : Math.PI*2),
       new THREE.MeshBasicMaterial({ color: edgeColor }),
     );
+    if (limitlessKind) contour.rotation.set(.67,.32,-.28);
     contour.position.z = -item.radius * 0.28;
     group.add(contour);
   }
@@ -1559,7 +1524,7 @@ function makeProjectile(item, cuttingEdge = false) {
     color: item.color, transparent: true, opacity: 0.68, depthWrite: false,
   }));
   trail.frustumCulled = false;
-  return { group, trail, trailPoints, cuttingEdge };
+  return { group, trail, trailPoints, cuttingEdge, cursedCore };
 }
 
 function slashSignature(arc) {
@@ -1887,6 +1852,9 @@ function spawnBlackFlashLightning() {
       depthWrite: false,
     }),
   );
+  redOutline.material.side = THREE.BackSide;
+  redOutline.renderOrder = 1;
+  blackCore.renderOrder = 2;
   scene.add(redOutline);
   lightning.push({ mesh: redOutline, life: 0.22 });
 }
@@ -1907,6 +1875,8 @@ function updateLightning(dt) {
     item.life -= dt;
     item.mesh.material.opacity = Math.max(0, item.life / 0.18);
     if (item.life <= 0) {
+      item.mesh.geometry.dispose();
+      item.mesh.material.dispose();
       scene.remove(item.mesh);
       lightning.splice(index, 1);
     }
@@ -1982,6 +1952,9 @@ function setCameraMode(mode) {
   if (!next || mode === cameraMode) return;
   if (mode === "player") fpsPreviousFov = camera.fov;
   if (cameraMode === "player") {
+    hurtVignetteAlpha = 0;
+    hitmarkerAlpha = 0;
+    hurtVignette.style.opacity = hitmarker.style.opacity = "0";
     camera.fov = fpsPreviousFov;
     camera.updateProjectionMatrix();
   }
@@ -2137,18 +2110,13 @@ function updateCamera(dt) {
     }
     camera.lookAt(fpsWatchAim);
   } else if (cameraMode === "player") {
-    const { vignette, marker } = ensureCombatFeedbackOverlays();
-    if (vignette) {
-      hurtVignetteAlpha = Math.max(0, hurtVignetteAlpha - dt * 2.1);
-      vignette.style.opacity = hurtVignetteAlpha > 0.01 ? hurtVignetteAlpha.toFixed(3) : "0";
-    }
-    if (marker) {
-      hitmarkerAlpha = Math.max(0, hitmarkerAlpha - dt * 3.4);
-      marker.style.opacity = hitmarkerAlpha > 0.01 ? hitmarkerAlpha.toFixed(3) : "0";
-      marker.style.color = hitmarkerColor;
-      const sc = 1 + hitmarkerAlpha * 0.28;
-      marker.style.transform = `translate(-50%, -50%) scale(${sc.toFixed(3)})`;
-    }
+    hurtVignetteAlpha *= Math.exp(-dt * 6.5);
+    hitmarkerAlpha = Math.max(0, hitmarkerAlpha - dt * 5.6);
+    hurtVignette.style.opacity = hurtVignetteAlpha > .01 ? hurtVignetteAlpha.toFixed(3) : "0";
+    hitmarker.style.opacity = hitmarkerAlpha.toFixed(3);
+    hitmarker.style.color = hitmarkerColor;
+    const scale = fpsMotionQuery.matches ? 1 : .77 + hitmarkerAlpha * .52;
+    hitmarker.style.setProperty("--hit-scale", scale.toFixed(3));
     const actor = preferredDuelist(state.actors, playerActorId);
     if (!actor) {
       fpsHands.setVisible(false);
@@ -2417,7 +2385,13 @@ function updateDomainStrength(domains) {
 }
 
 function updateFighterUi(actor, bar, delay, text, tags, reverse = false) {
+  const meter = tags.closest(".fighter").querySelector(".energy-gauge");
+  const energy = actor?.domain_status?.energy;
+  meter.hidden = !(Number.isFinite(energy?.current) && Number.isFinite(energy?.maximum) && energy.maximum > 0);
+  if (!meter.hidden) meter.value = THREE.MathUtils.clamp(energy.current / energy.maximum, 0, 1);
+  tags.classList.toggle("black-flash-zone", Boolean(actor?.tags?.includes("黑闪ZONE")));
   if (!actor) {
+    tags.textContent = "";
     bar.style.transform = "scaleX(0)";
     delay.style.transform = "scaleX(0)";
     text.textContent = "DEFEATED";
@@ -2815,7 +2789,7 @@ function applyState(payload, reset, fullVectorFrame) {
     slashEffects.clear();
     floatingLayer.replaceChildren();
     for (const ghost of ghosts.splice(0)) scene.remove(ghost.object);
-    for (const bolt of lightning.splice(0)) scene.remove(bolt.mesh);
+    updateLightning(Infinity);
     impactPulses.reset();
     slashContactFx.reset();
     hitstopUntil = 0;
@@ -2903,6 +2877,7 @@ function animate() {
   skillABFx.update(frameStart);
   for (const [id,start] of wristReleases) if (frameStart-start>=190) wristReleases.delete(id);
   for (const shot of projectiles.values()) {
+    if (shot.cursedCore) shot.cursedCore.uniforms.uTime.value += dt;
     if (shot.furnace) updateFurnacePlume(shot.group,frameStart*.001);
     else if (shot.rubble) updateDebrisHurl(shot,frameStart*.001);
   }
@@ -2966,7 +2941,7 @@ function animate() {
       slashEffects.delete(key);
     }
   }
-  domainClashVfx.update(dt, camera, animeSky?.material, vectorRenderer?.envLayer?.fillMaterial);
+  domainClashVfx.update(dt, camera, animeSky?.material, vectorRenderer?.envLayer?.fillMaterial, shrineSupport);
   for (const field of blackHoles.values()) {
     field.disk.rotation.z += 0.018;
     field.group.rotation.y += 0.003;
