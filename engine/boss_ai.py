@@ -1124,7 +1124,7 @@ def step_all(game, dt: float) -> list[str]:
                         or getattr(defender, "stagger_remaining", 0.) > 0.
                         or not dm.can_expand(defender) or not dm.overlaps_hostile_field(defender)):
                     continue
-                inst = dm.expand(game, defender)
+                inst = dm.expand(game, defender, _is_counter=True)
                 if inst is not None:
                     defender.ai_pending_skill = ""
                     defender.ai_telegraph = 0.
@@ -1144,6 +1144,13 @@ def step_all(game, dt: float) -> list[str]:
             return events
     for actor in all_actors:
         if not actor.alive or not getattr(actor, "roster_visible", True):
+            continue
+        if getattr(actor, "_void_lock_sources", None):
+            # The shadow rescue hook above checks an adapted external spirit.
+            # Only voluntary action is locked. Existing momentum and gravity
+            # still move the body; leaving the field removes this specific lock.
+            _step_knockback_and_wall_slam(game,actor,dt)
+            _step_vertical_physics(game,actor,dt)
             continue
         if getattr(actor, "time_lock_remaining", 0.0) > 0.0:
             if getattr(actor, "_traverse_in_air", False):

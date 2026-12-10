@@ -16,6 +16,7 @@ class ShrineVectorField:
         self.turn = 0
         self.pulverized = 0
         self.contacts = []
+        self.fatigue = {}
 
     def begin(self, excluded):
         self.excluded = tuple((np.asarray(c, dtype=np.float32), float(r)**2) for c,r in excluded)
@@ -55,6 +56,16 @@ class ShrineVectorField:
         if len(ids)>maximum:
             ids = ids[np.arange(maximum)*len(ids)//maximum]
         return ids
+
+    def load_bonds(self, assembly, delivered):
+        # Exposure fatigue belongs to this active field. Only a live, directly
+        # touched member builds it; hard edges shear on repeated pulses but
+        # untouched supports and independent buildings retain their strength.
+        for name,peak in tuple(delivered.items()):
+            k=(id(assembly),name)
+            cumulative=min(8.,self.fatigue.get(k,0.)+.56*peak)
+            self.fatigue[k]=cumulative
+            delivered[name]=peak+cumulative-.56*peak
 
     def witness(self, points):
         if len(points):

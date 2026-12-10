@@ -46,7 +46,9 @@ class DomainCounterTests(unittest.TestCase):
         dm=b.game.domain_manager
         b.apply_command({"type":"player_control","actor_id":g.identifier,"active":True})
         self.assertTrue(b.apply_command({"type":"cast_skill","actor_id":g.identifier,"skill":"unlimited_void"})["ok"])
-        s.time_lock_remaining=1.;b.advance(.02)
+        # Prevent prior Void exposure in this eligibility-only case: stand
+        # outside its sure-hit sphere but within overlap of a counter-domain.
+        s.anchor=(g.anchor[0]+44.,g.anchor[1]);s.time_lock_remaining=1.;b.advance(.02)
         def reason():
             return next(a["domain_status"]["counter_reason"] for a in b.public_state()["actors"] if a["id"]==s.identifier)
         self.assertEqual(reason(),"locked");self.assertIsNone(dm.clash)

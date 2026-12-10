@@ -2,7 +2,7 @@
 import { skillPixelMarkup } from "./skill_pixel_icons.js";
 
 const REASONS = Object.freeze({
-  active: "领域正在展开",
+  active: "领域正在展开", void_exposure:"无量空处必中：无法行动",
   out_of_range: "两域范围不相交", manual: "等待玩家展开", locked:"施术者被定身", staggered:"施术者硬直",
   ct_burnout: "术式熔断",
   insufficient_energy: "领域咒力不足",

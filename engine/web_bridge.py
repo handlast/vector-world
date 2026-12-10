@@ -40,6 +40,7 @@ import web_movement
 import web_fps_aim
 import world_game
 import world_runtime
+from domain_engine import void_controlled
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -58,6 +59,11 @@ VEC1_MAGIC = 0x31434556
 ENV_MAX_SCALE = 6.0
 ACTOR_MAX_SCALE = 1.25
 CLEAVE_PLAYER_WINDUP = 0.40
+
+
+def _void_control_ack(actor, command, **extra):
+    return {"ok": False, "reason": "void_control", "command": command,
+            "actor": actor.identifier, **extra}
 
 
 def set_rule_llm_provider(provider):
@@ -392,7 +398,7 @@ class ArenaBridge:
                 return "windup"
             if actor is self.skill_ab.target and float(getattr(actor, "_recoil_timer", 0.0)) > 0.0:
                 return "hit"
-        if actor.time_lock_remaining > 0.0 or actor.freeze_remaining > 0.0:
+        if void_controlled(actor) or actor.time_lock_remaining > 0.0 or actor.freeze_remaining > 0.0:
             return "stun"
         if getattr(actor, "_tactical_state", "") == "evade_lateral" and float(getattr(actor, "_tactical_active_timer", 0.0)) > 0.0:
             return "dash"
@@ -498,8 +504,10 @@ class ArenaBridge:
             tags.append("WORLD SLASH")
         if actor.ai_pending_skill:
             tags.append(actor.ai_pending_skill.upper().replace("_", " "))
-        if actor.time_lock_remaining > 0.0 or actor.freeze_remaining > 0.0:
+        if void_controlled(actor):
             tags.append("VOID FROZEN")
+        elif actor.time_lock_remaining > 0.0 or actor.freeze_remaining > 0.0:
+            tags.append("FROZEN")
         if float(getattr(actor, "domain_burnout", 0.0)) > 0.0:
             tags.append(f"术式熔断 {float(actor.domain_burnout):.1f}s")
         t_tag = str(getattr(actor, "_tactical_tag", "") or "")
@@ -556,6 +564,7 @@ class ArenaBridge:
                     "eye_height": round(web_fps_aim.dims(actor)[0], 4),
                     "pose": self._actor_pose(actor),
                     "tags": self._actor_tags(actor),
+                    "void_controlled": void_controlled(actor),
                     "player_controlled": player_controlled,
                     "skill_windup": skill_windup,
                     "skill_release": skill_release,
@@ -912,6 +921,8 @@ class ArenaBridge:
 
     def _open_domain(self, actor, skill: str, timing_edge=0.0, *, form="standard"):
         # timing_edge remains a compatible argument for old animation producers.
+        if void_controlled(actor):
+            return None
         spec = domain_engine.get_actor_domain_spec(actor) if actor is not None else None
         if spec is None or spec.domain_id != skill:
             return None
@@ -920,7 +931,7 @@ class ArenaBridge:
     def _cast_domain_war(self, *, form="standard", restage=False):
         gojo = self._duelist(shinjuku_duel.GOJO_PRESET)
         sukuna = self._duelist(shinjuku_duel.SUKUNA_PRESET)
-        if gojo is None or sukuna is None:
+        if gojo is None or sukuna is None or void_controlled(gojo) or void_controlled(sukuna):
             return False
         manager = self.game.domain_manager
         if not (manager.can_expand(gojo) and manager.can_expand(sukuna)):
@@ -979,6 +990,7 @@ class ArenaBridge:
             sight = entry[3] if len(entry) > 3 else None
             actor = self._actor(owner_id)
             if (actor is None or not actor.alive or not getattr(actor, "_player_controlled", False)
+                    or void_controlled(actor)
                     or getattr(actor, "frozen", False) or getattr(actor, "time_lock_remaining", 0) > 0
                     or getattr(actor, "stagger_remaining", 0) > 0 or getattr(actor, "domain_burnout", 0) > 0):
                 del self._manual_cleave[owner_id]
@@ -1001,7 +1013,7 @@ class ArenaBridge:
                 self._spawn_skill(actor, "cleave", target=target)
 
     def _spawn_skill(self, actor, skill: str, *, aim=None, origin=None, target=None, point_blank=False):
-        if actor is None:
+        if actor is None or void_controlled(actor):
             return False
         opponent = target if target is not None else self._opponent(actor)
         if opponent is None and not (aim is not None and skill in combat_feel.PROJECTILE_VISUALS):
@@ -1119,6 +1131,8 @@ class ArenaBridge:
             actor = self._actor(str(command.get("actor_id", "")))
             if actor is None:
                 return {"ok": False, "reason": "actor_unavailable"}
+            if void_controlled(actor):
+                return _void_control_ack(actor, kind)
             slot = str(command.get("slot", ""))
             if slot not in ("LMB", "RMB", "1", "2", "3", "4", "5"):
                 return {"ok": False, "reason": "unknown_slot"}
@@ -1131,6 +1145,10 @@ class ArenaBridge:
             return {"ok": True, "time_scale": value}
         if kind == "domain_clash":
             form = str(command.get("form", "standard"))
+            for preset in (shinjuku_duel.GOJO_PRESET, shinjuku_duel.SUKUNA_PRESET):
+                actor = self._duelist(preset)
+                if void_controlled(actor):
+                    return _void_control_ack(actor, kind, form=form)
             ok = self._cast_domain_war(form=form, restage=command.get("restage") is True)
             return {"ok": ok, "form": form, **({} if ok else {"reason": "no_domain_overlap"})}
         if kind == "cast_skill":
@@ -1139,6 +1157,8 @@ class ArenaBridge:
             sukuna_skill = skill in ("summon_mahoraga", "summon_agito", "malevolent_shrine", "dismantle", "zero_dismantle", "cleave", "world_cutting_slash")
             preset = shinjuku_duel.SUKUNA_PRESET if sukuna_skill else shinjuku_duel.GOJO_PRESET
             actor = self._actor(owner_id) if owner_id else self._duelist(preset)
+            if void_controlled(actor):
+                return _void_control_ack(actor, kind, skill=skill)
             if skill in ("dismantle", "zero_dismantle", "cleave", "world_cutting_slash") and (
                 actor is None or actor.preset != shinjuku_duel.SUKUNA_PRESET
             ):
@@ -1170,6 +1190,12 @@ class ArenaBridge:
                     result["reason"] = "cleave_out_of_range" if skill == "cleave" else "cast_unavailable"
             return result
         if kind == "prompt_rule":
+            # Sandboxed spectator tools stay available. While a client controls
+            # a held fighter, however, a rule prompt cannot substitute for a cast.
+            actor = next((a for a in self.game.roster.actors.values()
+                          if getattr(a, "_player_controlled", False) and void_controlled(a)), None)
+            if actor is not None:
+                return _void_control_ack(actor, kind)
             return self.apply_prompt(str(command.get("prompt", "")))
         if kind == "player_control":
             actor = self._actor(str(command.get("actor_id", ""))) or self._duelist(
@@ -1189,13 +1215,16 @@ class ArenaBridge:
             forward = max(-1.0, min(1.0, _finite(command.get("forward", 0.0))))
             strafe = max(-1.0, min(1.0, _finite(command.get("strafe", 0.0))))
             dash_now = bool(command.get("dash", False))
+            skill_key = str(command.get("skill_key", ""))
+            if (forward or strafe or dash_now or skill_key) and void_controlled(actor):
+                return _void_control_ack(actor, kind, pos=list(actor.anchor), blocked=True)
             blocked = False
             if dash_now:
                 blocked = self._player_blink(actor, command, forward, strafe)
             elif forward or strafe:
                 vx, vz = self._player_direction(actor, command, forward, strafe)
                 blocked = self._move_player(actor, vx * 19.5 / 60.0, vz * 19.5 / 60.0, slide=True)
-            if skill_key := str(command.get("skill_key", "")):
+            if skill_key:
                 sight = self._fps_aim(actor, command)
                 loadout = getattr(actor, "_vector_loadout", None)
                 if loadout is not None and skill_key in ("1", "2", "3", "4", "5") and loadout.get(skill_key):
@@ -1292,6 +1321,8 @@ class ArenaBridge:
             )
             if actor is None:
                 raise ValueError("player actor unavailable")
+            if void_controlled(actor):
+                return _void_control_ack(actor, kind)
             if not getattr(actor, "_player_controlled", False):
                 return {"ok": False, "reason": "not_controlled"}
             result = self.game.domain_manager.force_recover(self.game, actor)
@@ -1307,6 +1338,8 @@ class ArenaBridge:
             )
             if actor is None:
                 raise ValueError("player actor unavailable")
+            if void_controlled(actor):
+                return _void_control_ack(actor, kind)
             sight = self._fps_aim(actor, command)
             if sight is not None and not getattr(actor, "_player_controlled", False):
                 return {"ok": False, "reason": "not_controlled", "command": kind}
@@ -1366,6 +1399,8 @@ class ArenaBridge:
         if kind == "player_traverse":
             import vertical_traversal
             actor = self._actor(str(command.get("actor_id", "")))
+            if void_controlled(actor):
+                return _void_control_ack(actor, kind)
             if actor is None or not getattr(actor, "_player_controlled", False):
                 return {"ok": False, "command": kind, "reason": "not_controlled"}
             if (self.director.active_chant and self.director.active_chant.caster_id == actor.identifier
@@ -1384,6 +1419,8 @@ class ArenaBridge:
             )
             if actor is None:
                 raise ValueError("player actor unavailable")
+            if void_controlled(actor):
+                return _void_control_ack(actor, kind, pos=list(actor.anchor), blocked=True)
             forward = max(-1.0, min(1.0, _finite(command.get("forward", 1.0))))
             strafe = max(-1.0, min(1.0, _finite(command.get("strafe", 0.0))))
             blocked = self._player_blink(actor, command, forward, strafe)

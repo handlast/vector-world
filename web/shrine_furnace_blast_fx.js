@@ -162,7 +162,8 @@ export class ShrineFurnaceBlastFx {
     for(const [k,d] of active){
       const s=states.get(k);
       if(!d.clashing&&s?.state==='charging'&&s.fuel>=99.995&&positive(s.duration)&&Number.isFinite(s.remaining)){
-        const v=this._get(k,d.center,d.radius);if(v?.stage==='charge'){v.u.charge.value=clamp(1-s.remaining/s.duration);if(Number.isFinite(s.ground_y))v.group.position.y=s.ground_y;}
+        const radius=positive(s.radius)?s.radius:d.radius;
+        const v=this._get(k,d.center,radius);if(v?.stage==='charge'){v.u.reach.value=radius;v.u.terrainReach.value=radius;v.u.charge.value=clamp(1-s.remaining/s.duration);if(Number.isFinite(s.ground_y))v.group.position.y=s.ground_y;}
       }else if(this.views.get(k)?.stage==='charge')this._drop(k);
     }
     for(const [k,v] of this.views){

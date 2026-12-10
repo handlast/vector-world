@@ -66,3 +66,25 @@ test('only fresh, actual Shrine material contacts produce short depth-tested sur
  v.sync([d(6,[[7,1,2]],3.3)]);v.sync([]);assert.equal(v.cuts.owners.size,0);
  v.clear();assert.equal(v.cuts.seen.size,0);
 });
+
+test('Void lens holds its world transform as camera orbits, solids occlude and its actual dielectric samples scene colour',async()=>{
+ const {Raycaster,Vector3}=await import('three');const [v,c,s,run]=fixture();
+ v.sync([packet('unlimited_void')]);run();
+ const obj=[...v.domains.values()][0],lens=obj.userData.lens;
+ const center=lens.getWorldPosition(new Vector3),horizon=lens.getObjectByName('void-event-horizon'),glass=lens.getObjectByName('void-world-lensing-rim');
+ assert.ok(lens.visible&&horizon.material.depthWrite&&horizon.material.depthTest);
+ assert.ok(glass.material.isMeshPhysicalMaterial&&glass.material.transmission===1&&glass.material.thickness>0);
+ const disk=lens.getObjectByName('void-accretion-volume');
+ for(const p of [new Vector3(12,3,23),new Vector3(23,6,-9)]){
+  c.position.copy(center).add(p);run();assert.deepEqual(lens.getWorldPosition(new Vector3).toArray(),center.toArray());
+  horizon.updateWorldMatrix(true,false);const ray=new Raycaster(c.position.clone(),center.clone().sub(c.position).normalize());
+  assert.ok(ray.intersectObject(horizon).length);disk.updateWorldMatrix(true,false);
+  const distances=[],vertex=new Vector3;
+  for(let i=0;i<disk.geometry.attributes.position.count;i+=9){
+   vertex.fromBufferAttribute(disk.geometry.attributes.position,i).applyMatrix4(disk.matrixWorld);
+   distances.push(vertex.distanceTo(c.position)-c.position.distanceTo(center));
+  }
+  assert.ok(Math.min(...distances)<-1 && Math.max(...distances)>1);
+ }
+ v.sync([]);assert.equal(v.size,0);
+});

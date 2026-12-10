@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { makeVoidLens } from "./unlimited_void_lens.js";
 import { ShrineCutMarks } from "./shrine_cut_marks.js";
 import { ShrineFurnaceBlastFx } from "./shrine_furnace_blast_fx.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
@@ -43,44 +44,11 @@ function makeVoid() {
           col=mix(col,vec3(.026+n*.013,.045+n*.012,.091+n*.024),shelf*.6);
           col+=vec3(.035,.066,.11)*ink(dir.y-y,.0011)*(.8-n*.16);
         }
+        // Distant strata only. The former painted circle and artificial
+        // accretion disk now exist as world geometry, not backdrop artwork.
         if(front>0.){
-          // A dark, off-centre lens. Its thin crescent is torn into an inclined
-          // current; neither the bright edge nor the corona fills the screen.
-          float rim=.195+.0016*sin(5.*a+.10*age);
-          float halo=exp(-abs(r-rim)*15.);
-          col+=vec3(.07,.115,.25)*halo;
-          float lobe=.5+.5*sin(a+.72);
-          float gap=.008+.016*lobe*lobe;
-          float edge=ink(r-rim,.0018)+(.14+.49*lobe)*ink(r-rim-gap,.0009);
-          col+=vec3(.12,.12,.30)*exp(-abs(r-rim-gap)*65.)*lobe;
-          col+=edge*mix(vec3(.18,.33,.68),vec3(.64,.84,1.),.5+.5*sin(a-.7));
-          vec2 q=mat2(.976,.218,-.218,.976)*p;
-          float curved=.16*exp(-q.x*q.x*15.);
-          float bend=.022-.12*q.x+.085*q.x*q.x-curved;
-          float luminous=exp(-abs(q.y-bend)*51.);
-          col+=vec3(.047,.064,.134)*luminous;
-          float gate=smoothstep(.12,.21,r)*(1.-smoothstep(.66,1.,abs(q.x)));
-          for(int j=0;j<5;j++){
-            float k=float(j); float stripe=(k-2.)*.0071;
-            float m=q.y-bend-stripe*(.45+2.7*abs(q.x))+(.008*k-.011)*sin(q.x*5.+k*.43);
-            float tail=.2+.8*pow(max(0.,.5+.5*sin(4.*q.x-k*.78+.18)),2.);
-            float stroke=ink(m,.0011+.00036*k);
-            col+=gate*tail*stroke*mix(vec3(.17,.20,.46),vec3(.46,.59,.74),k*.23);
-          }
-          // The far arc of the disk is bent up behind the occluding event horizon.
-          float folded=length(vec2(q.x*.96,(q.y+.004)*1.27));
-          float lip=ink(folded-.246,.0016)+.22*ink(folded-.260,.001);
-          col+=vec3(.36,.48,.69)*lip*smoothstep(.016,.12,q.y)*smoothstep(-.21,.12,-q.x);
-          float well=1.-smoothstep(rim-.012,rim-.004,r);
-          col=mix(col,vec3(.004,.006,.014),well);
-          // Sparse long striations shaped by the same lens, not a field of particles.
-          for(int j=0;j<4;j++){
-            float k=float(j);
-            float s=q.y+.29+.044*k-.29*q.x*q.x+.045*sin(q.x*4.+k*.7+.055*age);
-            float taper=.25+.75*pow(max(0.,.5+.5*cos(q.x*4.-k)),2.);
-            col+=taper*ink(s,.0012)*vec3(.070,.094,.19)*smoothstep(.22,.5,r)*(1.-smoothstep(.78,1.,r));
-          }
-          col+=pressure*vec3(.21,.045,.08)*ink(r-rim-.030,.0018)*smoothstep(-.12,.15,q.x);
+          float arc=p.y+.30-.20*p.x*p.x+.035*sin(p.x*5.+age*.025);
+          col+=vec3(.11,.15,.24)*ink(arc,.0016)*smoothstep(.3,.72,abs(p.x));
         }
         float alpha=opened*.95*smoothstep(-.48,-.06,dir.y);
         gl_FragColor=vec4(col,alpha);
@@ -90,6 +58,7 @@ function makeVoid() {
   const body = new THREE.Mesh(new THREE.SphereGeometry(1,64,40),mat);
   body.name="void-far-horizon"; body.renderOrder=1;
   const group=new THREE.Group(); group.name="domain-unlimited-void"; group.add(body);
+  const lens=makeVoidLens();group.add(lens);group.userData.lens=lens;
   group.userData.body=body;
   return group;
 }
@@ -303,14 +272,19 @@ export class DomainClashVfx {
         const dx=camera.position.x-obj.position.x,dz=camera.position.z-obj.position.z;
         if(Math.hypot(dx,dz)>.05){
           u.yawSet=true;const yaw=Math.atan2(dx,dz);
-          if(u.kind===VOID)body.material.uniforms.facing.value.set(-Math.sin(yaw+.132),.39,-Math.cos(yaw+.132)).normalize();
+          if(u.kind===VOID){
+            const f=body.material.uniforms.facing.value.set(-Math.sin(yaw+.132),.38,-Math.cos(yaw+.132)).normalize();
+            // Decide world placement once on opening. Never follows the camera.
+            u.lens.position.set(f.x*.49, .32, f.z*.49).multiplyScalar(u.radius);
+          }
           else obj.rotation.y=yaw;
         }
       }
       const d=camera?camera.position.distanceTo(obj.position):Infinity;
       const local=1-ease(d,u.radius*.86,u.radius);
       if(u.kind===VOID){
-        body.scale.setScalar(u.radius);
+        body.scale.setScalar(u.radius);u.lens.visible=open>.02;
+        u.lens.scale.setScalar(Math.max(.001, u.radius*.15*open));
         const uni=body.material.uniforms;uni.opened.value=open;uni.age.value=u.age;uni.pressure.value=u.clashing?u.pressure:0;
         insideVoid=Math.max(insideVoid,local*open);
       }else{

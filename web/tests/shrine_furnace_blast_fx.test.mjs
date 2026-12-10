@@ -46,3 +46,10 @@ test('only bound environment receives the field, and cancel, reset or replacemen
  fx.sync([d],[event('furnace_release',5)],status('spent'));fx.bindSurface(env);assert.equal(env.uniforms.uFurnaceCount.value,1);
  fx.clear();assert.equal(env.uniforms.uFurnaceCount.value,0);
 });
+
+test('wider earned Furnace visual uses live radius on charge reconnect and actual release, not normal Shrine radius',()=>{
+ const fx=fixture(),a=status('charging');a[0].domain_status.furnace.radius=72;fx.sync([d],[],a);
+ assert.equal(fx.views.get('s').u.reach.value,72);assert.equal(d.radius,42);
+ const e={...event('furnace_release',47),radius:72,terrain_radius:72};
+ fx.sync([d],[e],status('spent'));const v=fx.views.get('s');assert.equal(v.u.terrainReach.value,72);assert.equal(v.u.reach.value,72);
+});

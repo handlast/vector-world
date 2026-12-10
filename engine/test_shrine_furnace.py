@@ -4,7 +4,7 @@ from dataclasses import replace
 import unittest
 from unittest.mock import patch
 
-from domain_engine import DomainManager
+from domain_engine import DomainManager, furnace_radius
 from test_domain_geometry import actor, world, SHRINE, VOID
 
 
@@ -173,7 +173,8 @@ class ShrineFurnaceTest(unittest.TestCase):
                            if e["kind"].startswith("furnace_")]
         self.assertEqual([charge["kind"], release["kind"]], ["furnace_charge", "furnace_release"])
         self.assertEqual(charge["radius"], release["radius"])
-        self.assertEqual(release["radius"], BUILTIN_DOMAINS["malevolent_shrine"].radius)
+        self.assertEqual(release["radius"],72.)
+        self.assertEqual(BUILTIN_DOMAINS["malevolent_shrine"].radius,42.)
         self.assertEqual(release["terrain_radius"], release["radius"])
         self.assertIsInstance(release["ground_y"], (float, int))
         self.assertEqual(release["terrain_speed"], 30.0)
@@ -200,7 +201,7 @@ class ShrineFurnaceTest(unittest.TestCase):
         self.assertEqual(self.dom.dust_fuel, 0)
         wave.assert_called_once()
         self.assertEqual(wave.call_args.args[1], "blast")
-        self.assertEqual(wave.call_args.args[3], self.dom.spec.radius)
+        self.assertEqual(wave.call_args.args[3], furnace_radius(self.dom))
         self.assertLess(wave.call_args.kwargs["edge_strength"], wave.call_args.kwargs["strength"])
 
 

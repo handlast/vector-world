@@ -121,6 +121,7 @@ class DestructionWave:
     ring_width: float = 3.8
     slash_normal: tuple[float, float, float] | None = None
     edge_strength: float | None = None
+    shell_index: tuple | None = None
 
 
 def _ensure_state(game):
@@ -232,6 +233,28 @@ def _query_cells(game, center, radius, *, extra_up: float = 0.0):
     return np.unique(np.asarray(candidates, dtype=np.intp))
 
 
+def _wave_candidates(game, wave, inner, outer):
+    """One sparse static index per pressure wave, then binary-search each band."""
+    if wave.shell_index is None:
+        sub = game.slash_system
+        r = wave.max_radius
+        origin = np.asarray(wave.center)
+        low,high = sub._environment_cell(origin-r),sub._environment_cell(origin+r)
+        ids = np.fromiter((i for (x,y,z),bucket in sub.environment_cells.items()
+                           if low[0]<=x<=high[0] and low[1]<=y<=high[1] and low[2]<=z<=high[2]
+                           for i in bucket),dtype=np.intp)
+        # Unclaimed structural glyph centres are static. Owned moving rigid
+        # blocks use the live-centroid debris path, never this shell cache.
+        ids = ids[game._destructible_env_mask[ids] & ~game._bonded_mask[ids]]
+        pos = game.rasterizer.positions[ids]+game.rasterizer.offsets[ids]
+        distances = np.linalg.norm(pos-origin,axis=1)
+        order = np.argsort(distances)
+        wave.shell_index = distances[order], ids[order]
+    distances, ids = wave.shell_index
+    return ids[np.searchsorted(distances,inner,'left'):np.searchsorted(distances,outer,'right')]
+
+
+
 def _query(
     game,
     center,
@@ -243,11 +266,13 @@ def _query(
     strength: float = 1.0,
     bound_outer: bool = False,
     domain_field=None,
+    shell_candidates=None,
 ):
     _ensure_state(game)
     # Query slightly wider to catch fragile glass curtain walls shattered by outer shockwave
-    indexes = (_query_cells(game, center, float(radius) * 1.38) if domain_field is None
-               else domain_field.candidates(game))
+    indexes = (shell_candidates if shell_candidates is not None else
+               domain_field.candidates(game) if domain_field is not None else
+               _query_cells(game, center, float(radius) * 1.38))
     if not len(indexes):
         return indexes
     mask = game._destructible_env_mask
@@ -867,6 +892,7 @@ def destroy(
     check_collapse: bool = True,
     bound_outer: bool = False,
     domain_field=None,
+    shell_candidates=None,
 ) -> int:
     """Universal engine destruction entry point (erase | blast | uproot | shred)."""
     if game.rasterizer is None:
@@ -885,6 +911,7 @@ def destroy(
                 points = game.rasterizer.positions[ids] + game.rasterizer.offsets[ids]
                 if not domain_field.inside(points).any():
                     del delivered[key]
+            domain_field.load_bonds(assembly,delivered)
         if not delivered:
             continue
         detached = bonded_debris.resolve(game,assembly,delivered,mode,c_vec,slash_normal)
@@ -903,7 +930,7 @@ def destroy(
         )
 
     hits = _query(game, center, radius, inner_radius=inner_radius, mode=mode,
-                  strength=strength, bound_outer=bound_outer, domain_field=domain_field)
+                  strength=strength, bound_outer=bound_outer, domain_field=domain_field, shell_candidates=shell_candidates)
     if not len(hits):
         return debris_hits + terrain_hits
 
@@ -1039,6 +1066,8 @@ def update(game, dt: float):
                 deform_ground=(prev_r <= 0.1),
                 check_collapse=True,
                 bound_outer=wave.edge_strength is not None,
+                shell_candidates=(_wave_candidates(game,wave,max(0.,prev_r-.6),next_r)
+                                  if wave.edge_strength is not None else None),
             )
             if next_r < wave.max_radius - 1e-3:
                 kept_waves.append(wave)

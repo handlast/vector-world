@@ -3,6 +3,7 @@ import math
 from collections import deque
 
 from boss_ai import are_factions_hostile
+from domain_engine import void_controlled
 from skill_scene_interactions import clear_segment, move_loose
 
 LIFETIME = 9.0
@@ -76,6 +77,7 @@ def request(bridge, actor_id, field_id, mode, *, ai=False):
     def ack(ok, reason, message):
         return dict(command="blue_focus", actor=actor_id, field_id=field_id, ok=ok, reason=reason, message=message)
     if mode not in MODES: return ack(False, "invalid_mode", "未知的苍调控")
+    if void_controlled(actor): return ack(False, "void_control", "无量空处 · 不能续咏")
     if (_blocked(actor) or actor.preset != "gojo_satoru" or
             bool(getattr(actor, "_player_controlled", False)) == ai):
         return ack(False, "caster_unavailable", "当前不能调控苍")
@@ -152,6 +154,13 @@ def step(bridge, orb, dt):
     if dt <= 0: return True
     d = bridge.director
     orb["cooldown"] = max(0., orb["cooldown"]-dt)
+    held = void_controlled(actor)
+    if held:
+        # The existing field is physical; the caster's new or queued orders aren't.
+        if orb["focus"]:
+            _voice(d, actor, orb, orb["focus"][0], "interrupted", "苍 · 续咏中断")
+            orb["focus"] = None
+        orb["ride_left"] = 0.
     focus = orb["focus"]
     if focus:
         mode, left, ai = focus
@@ -202,7 +211,8 @@ def step(bridge, orb, dt):
     if orb["_pulse"] <= 0:
         orb["_pulse"] += .5
         move_loose(bridge.game, pos, radius=radius, impulse=-(1.+.65*level), require_los=True)
-    if not getattr(actor, "_player_controlled", False) and not orb["focus"] and not _busy(d,actor) and not orb["cooldown"]:
+    if (not held and not getattr(actor, "_player_controlled", False) and not orb["focus"]
+            and not _busy(d,actor) and not orb["cooldown"]):
         # A read of nearby physical shots, not a clairvoyant target detector.
         if any(_ride_intercept(bridge,actor,orb,shot) for shot in bridge.game.combat_feel.projectiles):
             request(bridge,actor.identifier,orb["id"],"ride",ai=True)

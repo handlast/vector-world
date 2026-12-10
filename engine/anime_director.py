@@ -10,6 +10,7 @@ Drives authentic fighting-game choreography instead of TABS-style bobbing:
 from __future__ import annotations
 import boss_ai
 import blue_field
+from domain_engine import void_controlled
 import web_fps_aim
 import scene_destruction
 
@@ -331,6 +332,7 @@ class AnimeBattleDirector:
     def _chant_status_blocked(actor, skill):
         return (
             actor is None or not actor.alive
+            or void_controlled(actor)
             or float(getattr(actor, "freeze_remaining", 0.0)) > 0.0
             or float(getattr(actor, "time_lock_remaining", 0.0)) > 0.0
             or (skill in shinjuku_duel.INNATE_CT_SKILLS
@@ -493,6 +495,8 @@ class AnimeBattleDirector:
     def _start_combo_exchange(self, bridge, attacker, defender):
         if attacker is None or defender is None or not attacker.alive or not defender.alive:
             return
+        if void_controlled(attacker):
+            return
         dx = defender.anchor[0] - attacker.anchor[0]
         dz = defender.anchor[1] - attacker.anchor[1]
         dist = math.hypot(dx, dz) or 1.0
@@ -527,6 +531,10 @@ class AnimeBattleDirector:
         attacker = bridge._actor(combo.attacker_id)
         defender = bridge._actor(combo.defender_id)
         if attacker is None or defender is None or not attacker.alive or not defender.alive:
+            self.active_combo = None
+            return
+        if void_controlled(attacker):
+            self._set_action(attacker.identifier, "idle", 0.3)
             self.active_combo = None
             return
 
@@ -1219,6 +1227,13 @@ class AnimeBattleDirector:
                 return
             if not chant.released and self._chant_status_blocked(actor, spec.skill):
                 self._interrupt_chant(chant, actor)
+                return
+            if chant.released and void_controlled(actor):
+                # The released projectile still exists; drop only the cinematic
+                # recovery so it cannot override the caster's physical height.
+                self._set_action(actor.identifier, "idle", 0.3)
+                self.active_chant = None
+                self._exchange_cooldown = 0.85
                 return
 
             chant.elapsed += dt
