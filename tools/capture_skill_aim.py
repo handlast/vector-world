@@ -21,6 +21,9 @@ def main() -> int:
     parser.add_argument("--actor-preset")
     parser.add_argument("--erase-point", action="append", nargs=3, type=float)
     parser.add_argument("--erase-radius", type=float, default=10.0)
+    parser.add_argument("--fixed-eye", nargs=3, type=float)
+    parser.add_argument("--fixed-target", nargs=3, type=float)
+    parser.add_argument("--fixed-settle-ms", type=int, default=900)
     args = parser.parse_args()
     out_dir = args.out_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -130,16 +133,17 @@ def main() -> int:
                 None,
             )
             if contact:
-                eye = [contact[0] + 34.0, max(18.0, contact[1] + 16.0), contact[2] + 34.0]
+                eye = args.fixed_eye or [contact[0] + 34.0, max(18.0, contact[1] + 16.0), contact[2] + 34.0]
+                fixed_target = args.fixed_target or contact
                 page.evaluate("() => window.__ANIME_ARENA__.setCameraMode('fixed')")
                 page.wait_for_function("() => window.__ANIME_ARENA__.diagnostics.cameraMode === 'fixed'")
                 page.evaluate(
                     "([eye,target]) => window.__ANIME_ARENA__.setFixedCameraPose(eye,target)",
-                    [eye, contact],
+                    [eye, fixed_target],
                 )
                 page.wait_for_timeout(130)
                 page.screenshot(path=str(out_dir / "skill-fixed-after.png"))
-                page.wait_for_timeout(900)
+                page.wait_for_timeout(max(0, args.fixed_settle_ms))
                 page.screenshot(path=str(out_dir / "skill-fixed-settled.png"))
             final = page.evaluate(
                 """() => { const a=window.__ANIME_ARENA__; return {
@@ -158,6 +162,8 @@ def main() -> int:
             "skill_key": args.skill_key, "yaw": args.yaw, "pitch": args.pitch,
             "grayscale": args.grayscale, "actor_preset": args.actor_preset,
             "erase_points": args.erase_point, "erase_radius": args.erase_radius,
+            "fixed_eye": args.fixed_eye, "fixed_target": args.fixed_target,
+            "fixed_settle_ms": args.fixed_settle_ms,
         },
         "errors": errors,
         "holeSetup": hole_setup,
