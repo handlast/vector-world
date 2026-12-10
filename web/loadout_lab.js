@@ -1,3 +1,4 @@
+import { skillPixelMarkup } from "/skill_pixel_icons.js";
 // The panel edits validated server plans; it never touches damage or geometry.
 const el = document.createElement("details");
 el.id = "vector-loadout-panel";
@@ -7,7 +8,7 @@ el.innerHTML = `<summary style="padding:10px 14px;cursor:pointer">向量技能�
 <div>先选角色与槽位，再选载体和修饰。玩家与 Boss 发射同一种已校验投射物。</div>
 <label>角色 <select name="actor" aria-label="装配角色"></select></label>
 <label>槽位 <select name="slot" aria-label="装配槽位"></select></label>
-<label>载体 <select name="carrier" aria-label="技能载体"></select></label>
+<label>载体 <select name="carrier" aria-label="技能载体"></select> <span data-carrier-icon></span></label>
 <fieldset style="margin:0;padding:6px;border:1px solid #385b75"><legend>修饰模块</legend><div data-mods style="display:grid"></div></fieldset>
 <div style="display:flex;gap:6px"><button type="submit">装入</button><button type="button" data-cast>测试施放</button><button type="button" data-clear>清空槽位</button></div>
 <output aria-live="polite" style="min-height:2em;white-space:normal">等待引擎</output>
@@ -26,6 +27,9 @@ document.head.append(styles);
 document.body.append(el);
 const form = el.querySelector("form"), actor = form.elements.actor, slot = form.elements.slot;
 const carrier = form.elements.carrier, mods = el.querySelector("[data-mods]"), status = el.querySelector("output");
+const carrierIcon = el.querySelector("[data-carrier-icon]");
+const updateCarrierIcon = () => { carrierIcon.innerHTML = skillPixelMarkup(carrier.value); };
+carrier.addEventListener("change", updateCarrierIcon);
 const terminalLine = el.querySelector("[data-terminal]");
 let sourceCatalog, rosterKey = "", pending = null, lastRequest = null;
 const localNames = {gojo_satoru:"五条悟", ryomen_sukuna:"宿傩", mahoraga:"魔虚罗", merged_beast_agito:"颚吐"};
@@ -44,11 +48,14 @@ function tick() {
     sourceCatalog = catalog;
     selectOptions(slot, catalog.slots.map(id => [id,labelSlot[id] || id]));
     selectOptions(carrier, catalog.carriers.map(({id,label}) => [id,label]));
+    updateCarrierIcon();
     mods.replaceChildren(...catalog.modifiers.map(({id,label}) => {
       const item = document.createElement("label");
       const input = document.createElement("input");
       input.type = "checkbox"; input.name = "modifier"; input.value = id;
-      item.append(input, " "+label);
+      item.append(input);
+      item.insertAdjacentHTML("beforeend", skillPixelMarkup(id));
+      item.append(" "+label);
       return item;
     }));
     status.textContent = "同一个投射物只能有一个载体；可加属性和散射。";

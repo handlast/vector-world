@@ -1,0 +1,57 @@
+// Render the server's eligibility, never infer it from the energy bar.
+import { skillPixelMarkup } from "./skill_pixel_icons.js";
+
+const REASONS = Object.freeze({
+  active: "领域正在展开",
+  ct_burnout: "术式熔断",
+  insufficient_energy: "领域咒力不足",
+  no_domain: "没有可展开的领域",
+  recovery_strain_limit: "损伤已达上限",
+  insufficient_hp: "血量不足以强行恢复",
+  no_burnout: "术式未熔断",
+  unavailable: "当前不能展开",
+});
+const secs = value => Number.isFinite(value) && value > 0 ? (Math.ceil(value * 10) / 10).toFixed(1) : "0.0";
+
+export function domainHudChips(status) {
+  if (!status?.energy) return [];
+  const { state, energy } = status;
+  const chips = [];
+  function add(id, label, hint = label) { chips.push({ id, label, hint }); }
+  if (energy.mode === "effective_infinite") add("nearly_infinite", "咒力 ≈∞", "领域用咒力近似无限；术式仍会熔断");
+  else if (Number.isFinite(energy.current) && Number.isFinite(energy.maximum)) {
+    add("cursed_energy", `咒力 ${Math.ceil(energy.current)}/${Math.ceil(energy.maximum)}`, `领域储备 · 展开消耗 ${Math.ceil(energy.domain_cost || 0)}`);
+  }
+  if (state === "ready") add("domain_ready", "领域就绪");
+  else if (state === "active") add("domain_active", `领域 ${secs(status.active_remaining)}s`);
+  else if (state === "burnout") add("domain_burnout", `熔断 ${secs(status.burnout_remaining)}s`);
+  else add("domain_burnout", REASONS[status.expand_reason] || REASONS.unavailable);
+  if (state === "burnout") {
+    if (status.can_force_recover && Number.isFinite(status.next_recovery_hp_cost)) {
+      add("domain_recovery", `R 修复 · −${Math.ceil(status.next_recovery_hp_cost)} HP`, "强行恢复术式会积累损伤");
+    } else if (status.force_recover_reason && REASONS[status.force_recover_reason]) {
+      add("domain_recovery", REASONS[status.force_recover_reason]);
+    }
+  }
+  if (status.recovery_strain > 0 && Number.isFinite(status.max_recovery_strain)) {
+    add("domain_strain", `损伤 ${Math.trunc(status.recovery_strain)}/${Math.trunc(status.max_recovery_strain)}`);
+  }
+  return chips;
+}
+
+export function syncDomainHud(el, status) {
+  const chips = domainHudChips(status);
+  const key = JSON.stringify(chips);
+  if (el.dataset.domainStatusKey === key) return;
+  el.dataset.domainStatusKey = key;
+  const doc = el.ownerDocument;
+  el.replaceChildren(...chips.map(({ id, label, hint }) => {
+    const chip = doc.createElement("span");
+    chip.className = "domain-buff-chip";
+    chip.title = hint;
+    chip.innerHTML = skillPixelMarkup(id);
+    chip.append(doc.createTextNode(label));
+    return chip;
+  }));
+  el.hidden = chips.length === 0;
+}

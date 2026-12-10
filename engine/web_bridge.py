@@ -536,6 +536,7 @@ class ArenaBridge:
                     "skill_windup": skill_windup,
                     "skill_release": skill_release,
                     "domain_burnout": round(float(getattr(actor, "domain_burnout", 0.0)), 2),
+                    "domain_status": self.game.domain_manager.actor_status(actor),
                     "tactical_state": str(getattr(actor, "_tactical_state", "neutral") or "neutral"),
                     "tactical_tag": str(getattr(actor, "_tactical_tag", "") or ""),
                     "power_scale": tactical_combat.actor_power_scale(actor),
@@ -882,14 +883,6 @@ class ArenaBridge:
             None,
         )
 
-    def _clear_domains(self):
-        manager = self.game.domain_manager
-        manager.reset()
-        self.game.active_domains.clear()
-        for actor in self.game.roster.actors.values():
-            actor.domain_burnout = 0.0
-            actor.domain_clashed = False
-
     def _open_domain(self, actor, skill: str, timing_edge=0.0, *, form="standard"):
         # timing_edge remains a compatible argument for old animation producers.
         spec = domain_engine.get_actor_domain_spec(actor) if actor is not None else None
@@ -901,6 +894,9 @@ class ArenaBridge:
         gojo = self._duelist(shinjuku_duel.GOJO_PRESET)
         sukuna = self._duelist(shinjuku_duel.SUKUNA_PRESET)
         if gojo is None or sukuna is None:
+            return False
+        manager = self.game.domain_manager
+        if not (manager.can_expand(gojo) and manager.can_expand(sukuna)):
             return False
         closed = domain_engine.with_barrier_form(domain_engine.get_actor_domain_spec(gojo), form)
         opened = domain_engine.get_actor_domain_spec(sukuna)
@@ -917,7 +913,6 @@ class ArenaBridge:
                 actor._jump_vy = 0.0
                 actor._rooftop_box_id = None
                 actor._rooftop_cd = max(float(getattr(actor, "_rooftop_cd", 0.0)), 2.0)
-        self._clear_domains()
         # This is a scripted round start, not an advantage: both casts share
         # the actual game elapsed time; insertion order is not a tie breaker.
         shrine = self._open_domain(sukuna, "malevolent_shrine")
@@ -1101,7 +1096,9 @@ class ArenaBridge:
                 return {"ok": self.director.start_chant(self, actor, skill), "skill": skill}
             if skill in DOMAIN_SKILLS:
                 instance = self._open_domain(actor, skill, form=str(command.get("form", "standard")))
-                return {"ok": instance is not None, "skill": skill}
+                state = self.game.domain_manager.actor_status(actor) if actor else {}
+                return {"ok": instance is not None, "skill": skill,
+                        **({} if instance else {"reason": state.get("expand_reason") or "domain_unavailable"})}
             if skill == "black_hole":
                 return {"ok": True, "skill": skill, "target": self._cast_building_black_hole()}
             if skill not in boss_ai.SKILL_DAMAGE_PROFILE:
@@ -1176,6 +1173,10 @@ class ArenaBridge:
                         }
                     if skill == "world_cutting_slash" and not self._world_slash_ready(actor):
                         return {"ok": False, "reason": "world_slash_locked"}
+                    if skill in DOMAIN_SKILLS:
+                        status = self.game.domain_manager.actor_status(actor)
+                        if not status["can_expand"]:
+                            return {"ok": False, "reason": status["expand_reason"], "skill": skill}
                     if skill == "cleave":
                         if (getattr(actor, "frozen", False) or getattr(actor, "time_lock_remaining", 0) > 0
                                 or getattr(actor, "stagger_remaining", 0) > 0
@@ -1223,14 +1224,15 @@ class ArenaBridge:
             )
             if actor is None:
                 raise ValueError("player actor unavailable")
-            burnout_left = float(getattr(actor, "domain_burnout", 0.0))
-            if burnout_left <= 0.0:
-                return {"ok": False, "reason": "no_burnout"}
-            actor.domain_burnout = 0.0
-            actor.hp = max(1.0, float(actor.hp) - 55.0)
+            if not getattr(actor, "_player_controlled", False):
+                return {"ok": False, "reason": "not_controlled"}
+            result = self.game.domain_manager.force_recover(self.game, actor)
+            if not result["ok"]:
+                return result
             self.director._emit_cue("rct_heal", preset=actor.preset)
-            self.event_feed.append({"t": round(float(self.game.elapsed), 2), "text": "反转术式·大脑烧毁修复！五条悟强行解除术式熔断（代价 -55 HP）！"})
-            return {"ok": True, "actor": actor.identifier, "burnout_cleared": True}
+            self.event_feed.append({"at": round(float(self.game.elapsed), 2), "kind": "domain",
+                                    "text": f"反转术式 · 熔断解除（−{result['hp_cost']:g} HP）"})
+            return result
         if kind == "player_attack":
             actor = self._actor(str(command.get("actor_id", ""))) or self._duelist(
                 shinjuku_duel.GOJO_PRESET
@@ -1339,8 +1341,6 @@ class ArenaBridge:
             kind = action["type"]
             if kind == "domain_clash":
                 ok = self._cast_domain_war()
-                if default_actor is not None:
-                    self.director.start_chant(self, default_actor, "unlimited_void")
                 effects.append({"type": kind, "ok": ok})
                 continue
             actor = self._duelist(shinjuku_duel.SUKUNA_PRESET) if action.get("actor") == "sukuna" else default_actor

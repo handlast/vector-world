@@ -25,6 +25,25 @@ VOID_CLASH_STUN_SECONDS = 0.0  # Compatibility audit key: no unconditional hard 
 _SURE_HIT_INTERVAL = 0.65
 _EPSILON = 1e-9
 GOJO_DOMAIN_RCT_PER_SECOND = 30.0
+_RECOVERY_BASE_HP_COST = 55.0
+_RECOVERY_HP_PER_STRAIN = 35.0
+
+
+@dataclass(frozen=True)
+class DomainResourceProfile:
+    """Domain reserve is separate from the optional projectile-loadout budget."""
+
+    mode: str
+    maximum: float | None
+    domain_cost: float
+    recovery_cost: float
+    max_recovery_strain: int = 3
+
+
+_DOMAIN_RESOURCES = {
+    "gojo_satoru": DomainResourceProfile("effective_infinite", None, 210.0, 80.0),
+    "ryomen_sukuna": DomainResourceProfile("finite", 1000.0, 210.0, 80.0),
+}
 
 
 @dataclass(frozen=True)
@@ -338,9 +357,113 @@ class DomainManager:
                 if not (visual.kind == dom.spec.domain_id and getattr(visual, "owner_id", "") == dom.owner_id)
             ]
 
+    @staticmethod
+    def _resource_profile(actor) -> DomainResourceProfile | None:
+        return _DOMAIN_RESOURCES.get(getattr(actor, "preset", ""))
+
+    @staticmethod
+    def _reserve(actor, profile: DomainResourceProfile) -> float | None:
+        if profile.maximum is None:
+            return None  # use JSON null, never Infinity on the wire
+        return max(0.0, profile.maximum - float(getattr(actor, "_domain_energy_spent", 0.0)))
+
+    @staticmethod
+    def _spend(actor, profile: DomainResourceProfile | None, amount: float):
+        if profile is not None and profile.maximum is not None:
+            actor._domain_energy_spent = float(getattr(actor, "_domain_energy_spent", 0.0)) + amount
+
+    def _expand_reason(self, actor, *, rehearsal=False) -> str | None:
+        if not actor.alive:
+            return "unavailable"
+        if get_actor_domain_spec(actor) is None:
+            return "no_domain"
+        if actor.identifier in self.active:
+            return "active"
+        if rehearsal:
+            return None  # explicit server-side staging only
+        if float(getattr(actor, "domain_burnout", 0.0)) > 0:
+            return "ct_burnout"
+        profile = self._resource_profile(actor)
+        reserve = self._reserve(actor, profile) if profile else None
+        if reserve is not None and reserve < profile.domain_cost:
+            return "insufficient_energy"
+        return None
+
     def can_expand(self, actor) -> bool:
-        return (actor.alive and float(getattr(actor, "domain_burnout", 0.0)) <= 0.0
-                and actor.identifier not in self.active and get_actor_domain_spec(actor) is not None)
+        return self._expand_reason(actor) is None
+
+    def _force_recover_reason(self, actor) -> str | None:
+        if not actor.alive:
+            return "unavailable"
+        profile = self._resource_profile(actor)
+        if profile is None or get_actor_domain_spec(actor) is None:
+            return "recovery_unavailable"
+        if actor.identifier in self.active:
+            return "active"
+        if float(getattr(actor, "domain_burnout", 0.0)) <= 0:
+            return "no_burnout"
+        strain = int(getattr(actor, "_domain_recovery_strain", 0))
+        if strain >= profile.max_recovery_strain:
+            return "recovery_strain_limit"
+        reserve = self._reserve(actor, profile)
+        if reserve is not None and reserve < profile.recovery_cost:
+            return "insufficient_energy"
+        if float(actor.hp) <= self._recovery_hp_cost(strain):
+            return "insufficient_hp"
+        return None
+
+    @staticmethod
+    def _recovery_hp_cost(strain: int) -> float:
+        return _RECOVERY_BASE_HP_COST + _RECOVERY_HP_PER_STRAIN * strain
+
+    def actor_status(self, actor) -> dict:
+        """Authoritative HUD projection; status queries do not allocate or spend."""
+        profile = self._resource_profile(actor)
+        burnout = max(0.0, float(getattr(actor, "domain_burnout", 0.0)))
+        strain = int(getattr(actor, "_domain_recovery_strain", 0))
+        expand_reason = self._expand_reason(actor)
+        recovery_reason = self._force_recover_reason(actor)
+        active = self.active.get(actor.identifier)
+        return {
+            "state": {"active": "active", "ct_burnout": "burnout"}.get(
+                expand_reason, "ready" if expand_reason is None else "unavailable"
+            ),
+            "can_expand": expand_reason is None,
+            "expand_reason": expand_reason,
+            "active_remaining": max(0.0, active.remaining) if active is not None else 0.0,
+            "burnout_remaining": burnout,
+            "energy": None if profile is None else {
+                "mode": profile.mode,
+                "current": self._reserve(actor, profile),
+                "maximum": profile.maximum,
+                "domain_cost": profile.domain_cost,
+                "recovery_cost": profile.recovery_cost,
+            },
+            "recovery_strain": strain,
+            "max_recovery_strain": profile.max_recovery_strain if profile else 0,
+            "can_force_recover": recovery_reason is None,
+            "force_recover_reason": recovery_reason,
+            "next_recovery_hp_cost": (
+                self._recovery_hp_cost(strain) if profile and strain < profile.max_recovery_strain else None
+            ),
+        }
+
+    def force_recover(self, game, actor) -> dict:
+        """Clear a real burnout in exchange for persistent strain and current HP."""
+        reason = self._force_recover_reason(actor)
+        if reason is not None:
+            return {"ok": False, "reason": reason}
+        profile = self._resource_profile(actor)
+        strain = int(getattr(actor, "_domain_recovery_strain", 0))
+        hp_cost = self._recovery_hp_cost(strain)
+        self._spend(actor, profile, profile.recovery_cost)
+        actor.hp -= hp_cost
+        actor.domain_burnout = 0.0
+        actor._domain_recovery_strain = strain + 1
+        self._record("force_recovery", self._now(game), actor.identifier, point=_actor_point(actor),
+                     reason="technique_strain")
+        return {"ok": True, "actor": actor.identifier, "burnout_cleared": True,
+                "hp_cost": hp_cost, "recovery_strain": actor._domain_recovery_strain}
 
     def overlaps_hostile_field(self, actor) -> bool:
         from boss_ai import are_factions_hostile
@@ -399,13 +522,18 @@ class DomainManager:
         return min(shell, caster) if dom.spec.domain_type == "closed_barrier" else caster
 
     def expand(self, game, owner, spec: DomainSpec | None = None, *, timing_edge: float = 0.0,
-               _is_counter: bool = False, form: str = "standard") -> ActiveDomainInstance | None:
+               _is_counter: bool = False, form: str = "standard",
+               rehearsal: bool = False) -> ActiveDomainInstance | None:
         """Open at actual simulation time. Legacy timing_edge is accepted but never adjudicates."""
         spec = spec or get_actor_domain_spec(owner)
-        if spec is None or not self.can_expand(owner):
+        if spec is None or self._expand_reason(owner, rehearsal=rehearsal) is not None:
             return None
         if form != "standard":
             spec = with_barrier_form(spec, form)
+        # A valid attempted cast is paid even if a dominant rival collapses it
+        # or a first sure-hit interrupts it before registration.
+        if not rehearsal and (profile := self._resource_profile(owner)) is not None:
+            self._spend(owner, profile, profile.domain_cost)
         at = self._now(game)
         self._sim_time = at
         inst = ActiveDomainInstance(

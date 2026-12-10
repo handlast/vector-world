@@ -33,6 +33,7 @@
         <div class="health-shine"></div>
       </div>
       <div class="fighter-meta"><span id="gojo-hp">1800 / 1800</span><span class="tagline" id="gojo-tags">INFINITY</span></div>
+      <div class="domain-buffs" id="gojo-buffs" aria-label="五条悟的领域状态" hidden></div>
     </section>
     <section class="phase-panel" aria-label="对决阶段">
       <div class="phase-heading">
@@ -67,6 +68,7 @@
         <div class="health-shine"></div>
       </div>
       <div class="fighter-meta"><span class="tagline" id="sukuna-tags">CURSED KING</span><span id="sukuna-hp">1850 / 1850</span></div>
+      <div class="domain-buffs" id="sukuna-buffs" aria-label="两面宿傩的领域状态" hidden></div>
       <div class="ten-shadows-status" id="ten-shadows-status" aria-label="十影自动召唤条件" hidden>
         <div><b>魔虚罗</b><span id="ten-shadows-mahoraga"></span></div>
         <div><b>颚吐</b><span id="ten-shadows-agito"></span></div>
@@ -121,11 +123,11 @@
       <button type="submit">注入术式</button>
     </form>
     <div class="quick-rules">
-      <button type="button" data-prompt="双技能矢量对波抵消演示" data-restage="true">⚡ 矢量对波</button>
-      <button type="button" data-prompt="重力反转，把所有大楼碎块聚成陨石砸向宿傩">☄️ 重力反转·大楼聚陨石</button>
-      <button type="button" data-prompt="召唤黑洞吞噬大楼">🌀 6秒黑洞吞噬摩天楼</button>
-      <button type="button" data-prompt="召唤龙卷风卷碎涉谷大楼">🌪️ 龙卷风卷碎大楼</button>
-      <button type="button" data-prompt="执行 50K 向量 SIMD 压测">💥 50K向量SIMD压测</button>
+      <button type="button" data-prompt="双技能矢量对波抵消演示" data-restage="true" data-skill-icon="vector_clash">矢量对波</button>
+      <button type="button" data-prompt="重力反转，把所有大楼碎块聚成陨石砸向宿傩" data-skill-icon="starfall_meteor">重力反转·大楼聚陨石</button>
+      <button type="button" data-prompt="召唤黑洞吞噬大楼" data-skill-icon="black_hole">6秒黑洞吞噬摩天楼</button>
+      <button type="button" data-prompt="召唤龙卷风卷碎涉谷大楼" data-skill-icon="tornado">龙卷风卷碎大楼</button>
+      <button type="button" data-prompt="执行 50K 向量 SIMD 压测" data-skill-icon="stress_test">50K向量SIMD压测</button>
     </div>
     <fieldset class="domain-demo" id="domain-demo" hidden>
       <legend>领域对冲</legend>

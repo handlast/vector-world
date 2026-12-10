@@ -688,6 +688,10 @@ class AnimeBattleDirector:
             if not bridge._spawn_skill(actor, spec.skill, aim=chant.target_pos):
                 return
 
+        if spec.skill in ("unlimited_void", "malevolent_shrine"):
+            if actor is None or bridge._open_domain(actor, spec.skill) is None:
+                return  # a rejected expansion has no beam, damage, or release cue
+
         if actor is not None:
             if not locked_slash:
                 chant.origin = (float(actor.anchor[0]), float(actor.base_y) + 2.4, float(actor.anchor[1]))
@@ -712,7 +716,6 @@ class AnimeBattleDirector:
         )
 
         if spec.skill in ("unlimited_void", "malevolent_shrine"):
-            bridge._open_domain(actor, spec.skill)
             if hasattr(bridge.game, "destruct_environment"):
                 try:
                     bridge.game.destruct_environment(

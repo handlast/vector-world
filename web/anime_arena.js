@@ -1,3 +1,5 @@
+import { skillPixelMarkup } from "/skill_pixel_icons.js";
+import { syncDomainHud } from "/domain_hud.js";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
@@ -51,10 +53,12 @@ const ui = {
   gojoDelay: $("#gojo-delay"),
   gojoHp: $("#gojo-hp"),
   gojoTags: $("#gojo-tags"),
+  gojoBuffs: $("#gojo-buffs"),
   sukunaHealth: $("#sukuna-health"),
   sukunaDelay: $("#sukuna-delay"),
   sukunaHp: $("#sukuna-hp"),
   sukunaTags: $("#sukuna-tags"),
+  sukunaBuffs: $("#sukuna-buffs"),
   tenShadows: $("#ten-shadows-status"),
   summonLabels: [$("#ten-shadows-mahoraga"), $("#ten-shadows-agito")],
   slowmo: $("#slowmo-btn"),
@@ -185,17 +189,20 @@ function renderFpsSkillbar(preset, watching = false) {
   if (watching) {
     fpsUi.bar.innerHTML = `<span class="fps-who">${name} · AI 第一视角</span>` +
       `<span class="fps-slot">${spectatorAutoFollow ? "自动跟随施术" : "锁定观战角色"}</span>` +
-      '<span class="fps-slot"><kbd>G</kbd>换人</span><span class="fps-slot"><kbd>O</kbd>退出</span>';
+      `<span class="fps-slot"><kbd>G</kbd>${skillPixelMarkup("swap_actor")}换人</span><span class="fps-slot"><kbd>O</kbd>退出</span>`;
     return;
   }
   const slots = isSukuna
-    ? [["1","解"],["2","捌"],["3","灶·开"],["4","黑闪"],["5","伏魔御厨子"],["6","世界斩"],["R","反转"],["G","换五条"]]
-    : [["1","苍"],["2","赫"],["3","虚式茈"],["4","黑闪"],["5","无量空处"],["6","无限制茈"],["R","反转"],["G","换宿傩"]];
+    ? [["1","解","dismantle"],["2","捌","cleave"],["3","灶·开","fuga_flame"],["4","黑闪","black_flash"],["5","伏魔御厨子","malevolent_shrine"],["6","世界斩","world_cutting_slash"],["R","反转","rct"],["G","换五条","swap_actor"]]
+    : [["1","苍","lapse_blue"],["2","赫","reversal_red"],["3","虚式茈","hollow_purple"],["4","黑闪","black_flash"],["5","无量空处","unlimited_void"],["6","无限制茈","unlimited_purple"],["R","反转","rct"],["G","换宿傩","swap_actor"]];
   fpsUi.bar.innerHTML = `<span class="fps-who">${name} · 玩家第一视角</span>` +
-    slots.map(([k, lbl]) => `<span class="fps-slot"><kbd>${k}</kbd>${lbl}</span>`).join("") +
-    `<span class="fps-slot"><kbd>LMB</kbd>平A</span><span class="fps-slot"><kbd>Space</kbd>瞬步</span>`;
+    slots.map(([k, lbl, icon]) => `<span class="fps-slot"${k === "5" ? ' data-domain-slot' : ""}><kbd>${k}</kbd>${skillPixelMarkup(icon)}${lbl}</span>`).join("") +
+    `<span class="fps-slot"><kbd>LMB</kbd>${skillPixelMarkup("basic_attack")}平A</span><span class="fps-slot"><kbd>Space</kbd>${skillPixelMarkup("dash")}瞬步</span>`;
 }
 renderFpsSkillbar("gojo_satoru");
+for (const button of document.querySelectorAll("[data-skill-icon]")) {
+  button.insertAdjacentHTML("afterbegin", skillPixelMarkup(button.dataset.skillIcon));
+}
 controls.enableDamping = true;
 controls.dampingFactor = 0.08;
 controls.enablePan = true;
@@ -2121,6 +2128,16 @@ function updateHud(nextState) {
   const sukuna = nextState.actors.find((actor) => actor.preset === "ryomen_sukuna");
   updateFighterUi(gojo, ui.gojoHealth, ui.gojoDelay, ui.gojoHp, ui.gojoTags);
   updateFighterUi(sukuna, ui.sukunaHealth, ui.sukunaDelay, ui.sukunaHp, ui.sukunaTags, true);
+  syncDomainHud(ui.gojoBuffs, gojo?.domain_status);
+  syncDomainHud(ui.sukunaBuffs, sukuna?.domain_status);
+  const domainSlot = fpsUi.bar.querySelector("[data-domain-slot]");
+  if (domainSlot) {
+    const owner = [gojo, sukuna].find(a => a?.id === playerActorId);
+    const unavailable = owner?.domain_status?.can_expand === false;
+    domainSlot.classList.toggle("skill-unavailable", unavailable);
+    domainSlot.setAttribute("aria-disabled", String(unavailable));
+    domainSlot.title = unavailable ? "暂不能展开，见领域状态栏" : "领域就绪";
+  }
   ui.tenShadows.hidden = !nextState.ten_shadows;
   if (nextState.ten_shadows) {
     const summons = tenShadowsLabels(nextState.ten_shadows);
@@ -2406,6 +2423,11 @@ function connectWebSocket() {
         }
         return;
       }
+      if (payload.ok && payload.burnout_cleared && payload.actor === playerActorId && cameraMode === "player") {
+        fpsHands.triggerGesture("sign_rct", .8);
+        showToast(`术式恢复 · −${Math.ceil(payload.hp_cost)} HP`);
+        return;
+      }
       // Movement/lease acknowledgements aren't ability confirmations.
       if (payload.ok && typeof payload.actor === "string" && Array.isArray(payload.pos)
         && typeof payload.blocked === "boolean" && !payload.message && !payload.summary) return;
@@ -2413,6 +2435,11 @@ function connectWebSocket() {
         ct_burnout: "术式熔断中，暂时不能施术",
         world_slash_locked: "世界斩尚未解锁",
         no_burnout: "当前没有需要修复的术式熔断",
+        active: "领域正在展开，不能重复施放",
+        insufficient_energy: "领域咒力不足",
+        insufficient_hp: "血量不足以强行恢复",
+        recovery_strain_limit: "损伤达到上限，只能等待熔断结束",
+        domain_unavailable: "领域没有成功展开",
         cleave_out_of_range: "捌：目标不在接触范围",
       }[payload.reason];
       if (!payload.ok && denial && cameraMode === "player") fpsHands.clearGesture();
@@ -2789,10 +2816,7 @@ function bindUi() {
       event.preventDefault();
       if (event.repeat) return;
       if (cameraMode === "player" && playerActorId) {
-        const actor = state?.actors?.find(({ id }) => id === playerActorId);
-        if (send({ type: "rct_ct_recovery", actor_id: playerActorId }) && actor?.domain_burnout > 0) {
-          fpsHands.triggerGesture("sign_rct", 0.8);
-        }
+        send({ type: "rct_ct_recovery", actor_id: playerActorId });
       } else {
         send({ type: "reset" });
       }
