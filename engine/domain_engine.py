@@ -39,6 +39,9 @@ _FURNACE_WINDUP = 0.90
 _FURNACE_FUEL_COST = 100.0
 _FUEL_PER_PULVERIZED_VECTOR = 1.0
 GOJO_DOMAIN_RCT_PER_SECOND = 30.0
+FALLING_BLOSSOM_DURATION = 8.0
+FALLING_BLOSSOM_COOLDOWN = 12.0
+FALLING_BLOSSOM_DAMAGE_MULT = 0.28
 _RECOVERY_BASE_HP_COST = 55.0
 _RECOVERY_HP_PER_STRAIN = 35.0
 
@@ -419,6 +422,22 @@ class DomainManager:
     def can_expand(self, actor) -> bool:
         return self._expand_reason(actor) is None
 
+    def activate_falling_blossom(self, game, actor, *, duration: float = FALLING_BLOSSOM_DURATION) -> bool:
+        """Anti-domain Big Three Families secret technique (落花之情):
+        usable even during CT burnout or domain clash; wraps caster in auto-counter cursed energy."""
+        if actor is None or not actor.alive or void_controlled(actor):
+            return False
+        actor.falling_blossom_remaining = max(float(getattr(actor, "falling_blossom_remaining", 0.0)), float(duration))
+        actor._fbe_cooldown = FALLING_BLOSSOM_COOLDOWN
+        self._record(
+            "falling_blossom",
+            self._sim_time,
+            actor.identifier,
+            point=_actor_point(actor),
+        )
+        self._emit(game, f"{getattr(actor, 'name', '五条悟')} · 落花之情（自动咒力反斩领域必中！）")
+        return True
+
     def _force_recover_reason(self, actor) -> str | None:
         if not actor.alive:
             return "unavailable"
@@ -658,6 +677,42 @@ class DomainManager:
                             outcome="domain", dom=2.2, elapsed=at, cooldown=0.2)
         self._emit(game, f"{dom.spec.display_name} 领域崩解：{reason}，术式熔断")
 
+    def shrink_domain(self, game, actor) -> bool:
+        """Actively compress a closed domain into compact ('basketball') form mid-clash,
+        or expand directly in compact form to resist Malevolent Shrine's external slashes."""
+        if actor is None or not getattr(actor, "alive", False):
+            return False
+        at = float(getattr(game, "elapsed", 0.0))
+        dom = self.active.get(actor.identifier)
+        if dom is None:
+            if not self.can_expand(actor):
+                return False
+            return self.expand(game, actor, form="compact") is not None
+        if dom.spec.domain_type != "closed_barrier":
+            return False
+        if getattr(dom.spec, 'form', 'standard') == "compact":
+            return True
+        base_spec = get_actor_domain_spec(actor)
+        if base_spec is None:
+            return False
+        compact_spec = with_barrier_form(base_spec, "compact")
+        ratio = dom.barrier_hp / max(1.0, dom.max_barrier_hp)
+        dom.spec = compact_spec
+        dom.max_barrier_hp = compact_spec.barrier_hp
+        dom.barrier_hp = min(dom.max_barrier_hp, max(dom.barrier_hp, dom.max_barrier_hp * max(0.55, ratio)))
+        self._record("expand", at, dom.owner_id, point=dom.center, reason="compact_shrink")
+        feel = getattr(game, "combat_feel", None)
+        if feel is not None:
+            pt = _actor_point(actor)
+            if hasattr(feel, "spawn_text"):
+                feel.spawn_text((pt[0], pt[1] + 2.8, pt[2]), "无量空处 · 缩域 (抗斩×2.1)!", "#5cf4ff", duration=1.25)
+            if hasattr(feel, "spawn_shock_ring"):
+                feel.spawn_shock_ring(pt, max_radius=11.0, color="#5cf4ff", duration=0.48)
+            if hasattr(feel, "trigger_hitstop"):
+                feel.trigger_hitstop(0.05, kind="impact")
+        self._emit(game, f"{compact_spec.display_name} 主动缩域：结界压缩，外部抗斩×2.1")
+        return True
+
     def notify_owner_damaged(self, game, owner_id: str, damage: float):
         """Submitted health damage strains the caster, not their shell. Collapse is batched."""
         dom = self.active.get(owner_id)
@@ -717,6 +772,11 @@ class DomainManager:
         if resistance <= 0.0 or not target.alive:
             return False
         damage *= resistance
+        if (
+            float(getattr(target, "falling_blossom_remaining", 0.0)) > 0.0
+            and dom.spec.sure_hit_effect in ("endless_slash", "sword_barrage")
+        ):
+            damage *= FALLING_BLOSSOM_DAMAGE_MULT
         before = target.hp
         if dom.spec.sure_hit_effect == "info_overload":
             self._lock_void(dom, target)
@@ -862,11 +922,33 @@ class DomainManager:
         self._resolve_losses(game, at, self._collect_losses(by_id, contacts), self._choose_pairs())
         self._refresh_clash(game, at)
         self._prune_void_locks()
+        for actor in actors:
+            fbe = float(getattr(actor, "falling_blossom_remaining", 0.0))
+            if fbe > 0.0:
+                actor.falling_blossom_remaining = max(0.0, fbe - dt)
+            fbe_cd = float(getattr(actor, "_fbe_cooldown", 0.0))
+            if fbe_cd > 0.0:
+                actor._fbe_cooldown = max(0.0, fbe_cd - dt)
         if self.active:
+            shrines = [d for d in self.active.values() if d.spec.sure_hit_effect == "endless_slash"]
             for actor in actors:
                 if actor.preset == "gojo_satoru" and actor.alive:
                     actor._domain_rct_active = True
                     actor.hp = min(actor.max_hp, actor.hp + GOJO_DOMAIN_RCT_PER_SECOND * dt)
+                    # Autonomous Gojo deploys Falling Blossom Emotion when facing Malevolent Shrine
+                    # during a pressured clash or right after his barrier collapses.
+                    if (
+                        shrines
+                        and not getattr(actor, "_player_controlled", False)
+                        and float(getattr(actor, "falling_blossom_remaining", 0.0)) <= 0.0
+                        and float(getattr(actor, "_fbe_cooldown", 0.0)) <= 0.0
+                    ):
+                        gojo_dom = self.active.get(actor.identifier)
+                        in_shrine = any(_contains(s, _actor_point(actor)) and s.owner_id != actor.identifier for s in shrines)
+                        pressured_clash = gojo_dom is not None and gojo_dom.clashing and gojo_dom.barrier_hp < gojo_dom.max_barrier_hp * 0.72
+                        if in_shrine and (gojo_dom is None or pressured_clash):
+                            self.activate_falling_blossom(game, actor)
+
 
     @staticmethod
     def _shred_for_dust(game, dom, rivals, at):
@@ -877,8 +959,8 @@ class DomainManager:
         field = dom.terrain_field
         field.begin([(r.center,r.spec.radius) for r in rivals])
         hits = scene_destruction.destroy(
-            game, "shred", dom.center, dom.spec.radius, strength=1.35, domain_field=field,
-            deform_ground=False, check_collapse=False, bound_outer=True,
+            game, "shred", dom.center, dom.spec.radius, strength=1.55, domain_field=field,
+            deform_ground=False, check_collapse=(not rivals), bound_outer=True,
         )
         # Fuel is actual pulverized material, never changed offsets or retired
         # old physics blocks. During a clash the furnace remains fully sealed.

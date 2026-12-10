@@ -755,7 +755,8 @@ class WorldCollision:
         self.holes.pop(identifier, None)
 
     def terrain_height(self, x, z):
-        height = 0.0 if self.flat_ground else ground_height(x, z)
+        base_h = 0.0 if self.flat_ground else ground_height(x, z)
+        height = base_h
         for hole in self.holes.values():
             if hole.kind not in ("terrain", "bridge"):
                 continue
@@ -778,7 +779,8 @@ class WorldCollision:
         traces = getattr(self, "skill_ground_traces", None)
         if traces is not None:
             height -= traces.depth_at(x, z)
-        return height
+        # Never let stacked craters dig a bottomless pit under the walkable floor
+        return max(base_h - 4.0, height)
 
     def ground_height(self, x, z):
         height = self.terrain_height(x, z)

@@ -21,6 +21,7 @@ import { AnimeFxDirector } from "/anime_fx_director.js";
 import { WorldSlashFx } from "/world_slash_fx.js";
 import { AnimeAudioSynth } from "/anime_audio.js";
 import { AnimeCombatRig } from "/anime_combat_rig.js";
+import { DualScaleArenaRig } from "/prototypes/dual_scale_arena_rig.js";
 import { DomainClashVfx } from "/domain_clash_vfx.js";
 import { CinematicCameraRig } from "/cinematic_camera_rig.js";
 import { autonomousDuel } from "/duel_readability.js";
@@ -206,8 +207,8 @@ function renderFpsSkillbar(preset, watching = false) {
     return;
   }
   const slots = isSukuna
-    ? [["1","解","dismantle"],["2","捌","cleave"],["3","灶·开","fuga_flame"],["4","黑闪","black_flash"],["5","伏魔御厨子","malevolent_shrine"],["6","世界斩","world_cutting_slash"],["R","反转","rct"],["G","换五条","swap_actor"]]
-    : [["1","苍","lapse_blue"],["2","赫","reversal_red"],["3","虚式茈","hollow_purple"],["4","黑闪","black_flash"],["5","无量空处","unlimited_void"],["6","无限制茈","unlimited_purple"],["R","反转","rct"],["G","换宿傩","swap_actor"]];
+    ? [["1","解","dismantle"],["2","捌","cleave"],["3","灶·开","fuga_flame"],["F","借楼突击","terrain_vault"],["5","伏魔御厨子","malevolent_shrine"],["6","世界斩","world_cutting_slash"],["R","反转","rct"],["G","换五条","swap_actor"]]
+    : [["1","苍","lapse_blue"],["2","赫","reversal_red"],["3","虚式茈","hollow_purple"],["F","苍移/借楼","terrain_vault"],["5","无量空处","unlimited_void"],["6","无限制茈","unlimited_purple"],["7","落花","falling_blossom_emotion"],["8","缩域","shrink_domain"],["R","反转","rct"],["G","换宿傩","swap_actor"]];
   const action = ([k, lbl, icon]) => `<button type="button" class="fps-slot" data-fps-key="${k}"${k === "5" ? " data-domain-slot" : ""} aria-label="${lbl}"><kbd>${k}</kbd>${skillPixelMarkup(icon)}${lbl}</button>`;
   fpsUi.bar.innerHTML = `<span class="fps-who">${name} · 玩家第一视角</span>` +
     [...slots, ["LMB","平A","basic_attack"], ["Space","瞬步","dash"], ["Shift","踏空／走壁","dash"]].map(action).join("");
@@ -284,6 +285,63 @@ const SCENE_FRAME_TIMEOUT = 1500;
 let lastImpactKind = "";
 let hitstopUntil = 0;
 let cameraShake = 0;
+let hurtVignetteAlpha = 0;
+let hitmarkerAlpha = 0;
+let hitmarkerColor = "#ffffff";
+const prevActorHpMap = new Map();
+
+function ensureCombatFeedbackOverlays() {
+  let vignette = document.getElementById("fps-hurt-vignette");
+  if (!vignette && document.body) {
+    vignette = document.createElement("div");
+    vignette.id = "fps-hurt-vignette";
+    Object.assign(vignette.style, {
+      position: "fixed",
+      inset: "0",
+      pointerEvents: "none",
+      zIndex: "45",
+      opacity: "0",
+      background: "radial-gradient(circle at center, rgba(255,20,40,0) 52%, rgba(220,16,42,0.68) 100%)",
+      transition: "opacity 60ms linear",
+    });
+    document.body.appendChild(vignette);
+  }
+  let marker = document.getElementById("fps-hitmarker");
+  if (!marker && document.body) {
+    marker = document.createElement("div");
+    marker.id = "fps-hitmarker";
+    marker.innerHTML = `<svg width="34" height="34" viewBox="0 0 34 34" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <line x1="6" y1="6" x2="13" y2="13" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>
+      <line x1="28" y1="6" x2="21" y2="13" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>
+      <line x1="6" y1="28" x2="13" y2="21" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>
+      <line x1="28" y1="28" x2="21" y2="21" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>
+    </svg>`;
+    Object.assign(marker.style, {
+      position: "fixed",
+      left: "50%",
+      top: "50%",
+      transform: "translate(-50%, -50%) scale(1)",
+      pointerEvents: "none",
+      zIndex: "46",
+      opacity: "0",
+      color: "#ffffff",
+      filter: "drop-shadow(0 0 6px rgba(255,80,80,0.9))",
+    });
+    document.body.appendChild(marker);
+  }
+  return { vignette, marker };
+}
+
+function flashHurtVignette(intensity = 0.85) {
+  hurtVignetteAlpha = Math.max(hurtVignetteAlpha, Math.min(1, intensity));
+  cameraShake = Math.max(cameraShake, 0.24 * Math.min(1.5, intensity + 0.35));
+}
+
+function flashHitmarker(heavy = false) {
+  hitmarkerAlpha = 1.0;
+  hitmarkerColor = heavy ? "#ffd15c" : "#ffffff";
+  cameraShake = Math.max(cameraShake, heavy ? 0.14 : 0.06);
+}
 let manualCameraUntil = 0;
 let cinematicImpactUntil = 0;
 let cinematicDomainUntil = 0;
@@ -1020,11 +1078,16 @@ function updateActor(model, actorState, rawDt, adaptation = null) {
     model.limbs.rightKnee.rotation.x = 0.72;
     model.limbs.leftArm.rotation.z -= 0.42;
     model.limbs.rightArm.rotation.z += 0.42;
-  } else if (pose === "hit") {
-    model.torso.rotation.x = 0.32;
-    model.torso.rotation.z = Math.sin(model.time * 38) * 0.07;
-    model.limbs.leftArm.rotation.z -= 0.35;
-    model.limbs.rightArm.rotation.z += 0.35;
+  } else if (pose === "hit" || pose === "hit_heavy") {
+    const heavy = pose === "hit_heavy";
+    model.torso.rotation.x = heavy ? 0.56 : 0.36;
+    model.hips.rotation.x = heavy ? 0.16 : 0.08;
+    model.torso.rotation.z = Math.sin(model.time * 44) * (heavy ? 0.14 : 0.08);
+    model.head.rotation.x = heavy ? 0.35 : 0.18;
+    model.limbs.leftArm.rotation.z -= heavy ? 0.58 : 0.38;
+    model.limbs.rightArm.rotation.z += heavy ? 0.58 : 0.38;
+    model.limbs.leftArm.rotation.x = heavy ? -0.45 : -0.22;
+    model.limbs.rightArm.rotation.x = heavy ? -0.45 : -0.22;
   } else if (pose === "stun") {
     model.torso.rotation.z = Math.sin(model.time * 12) * 0.04;
     model.head.rotation.z += Math.sin(model.time * 8.5) * 0.08;
@@ -1044,6 +1107,26 @@ function updateActor(model, actorState, rawDt, adaptation = null) {
   model.visual.rotation.x *= Math.exp(-8 * dt);
   model.hips.rotation.y *= Math.exp(-7 * dt);
   model.torso.rotation.y *= Math.exp(-6 * dt);
+
+  const flash = Math.max(0, Math.min(1, Number(actorState.hit_flash) || 0));
+  if (flash > 0.02 || model._wasHitFlashing) {
+    model.visual.traverse((child) => {
+      if (!child.isMesh || !child.material || !child.material.emissive) return;
+      const mat = child.material;
+      if (mat.userData.__origEmissiveHex === undefined) {
+        mat.userData.__origEmissiveHex = mat.emissive.getHex();
+        mat.userData.__origEmissiveInt = mat.emissiveIntensity ?? 1.0;
+      }
+      if (flash > 0.02) {
+        mat.emissive.setHex(0xff5245);
+        mat.emissiveIntensity = Math.max(mat.userData.__origEmissiveInt, 0.45 + flash * 1.65);
+      } else {
+        mat.emissive.setHex(mat.userData.__origEmissiveHex);
+        mat.emissiveIntensity = mat.userData.__origEmissiveInt;
+      }
+    });
+    model._wasHitFlashing = flash > 0.02;
+  }
 }
 
 function spawnAfterimages(model, actorState) {
@@ -1983,15 +2066,23 @@ function fpsPrimaryAttack() {
   }
 }
 
+let lastSentFpsYaw = null;
+let lastSentFpsPitch = null;
 function sendPlayerMovement() {
   if (!fpsInputEnabled() || !playerActorId) return;
   const { forward, strafe } = fpsInput.axes(pressedKeys);
   const moving = Boolean(forward || strafe);
+  const aimChanged = lastSentFpsYaw === null
+    || Math.abs(fpsYaw - lastSentFpsYaw) > 0.004
+    || Math.abs(fpsPitch - lastSentFpsPitch) > 0.004;
   const now = performance.now();
-  if (now - lastPlayerCommand < (moving ? 45 : 950)) return;
+  if (now - lastPlayerCommand < ((moving || aimChanged) ? 45 : 950)) return;
   lastPlayerCommand = now;
+  lastSentFpsYaw = fpsYaw;
+  lastSentFpsPitch = fpsPitch;
   send({type: "player_control", actor_id: playerActorId, active: true,
-        ...(moving ? {forward, strafe, yaw: fpsYaw} : {})});
+        ...fpsSight(fpsYaw, fpsPitch),
+        ...(moving ? {forward, strafe} : {})});
 }
 
 function firstPersonEyeY(actor) {
@@ -2046,6 +2137,18 @@ function updateCamera(dt) {
     }
     camera.lookAt(fpsWatchAim);
   } else if (cameraMode === "player") {
+    const { vignette, marker } = ensureCombatFeedbackOverlays();
+    if (vignette) {
+      hurtVignetteAlpha = Math.max(0, hurtVignetteAlpha - dt * 2.1);
+      vignette.style.opacity = hurtVignetteAlpha > 0.01 ? hurtVignetteAlpha.toFixed(3) : "0";
+    }
+    if (marker) {
+      hitmarkerAlpha = Math.max(0, hitmarkerAlpha - dt * 3.4);
+      marker.style.opacity = hitmarkerAlpha > 0.01 ? hitmarkerAlpha.toFixed(3) : "0";
+      marker.style.color = hitmarkerColor;
+      const sc = 1 + hitmarkerAlpha * 0.28;
+      marker.style.transform = `translate(-50%, -50%) scale(${sc.toFixed(3)})`;
+    }
     const actor = preferredDuelist(state.actors, playerActorId);
     if (!actor) {
       fpsHands.setVisible(false);
@@ -2077,6 +2180,13 @@ function updateCamera(dt) {
       camera.position.lerp(eyePos, 1 - Math.exp(-26 * dt));
     }
     lastPlayerFpsActorId = actor.id;
+    if (cameraShake > 0.005 && !fpsMotionQuery.matches) {
+      const amp = Math.min(0.32, cameraShake * 0.55);
+      camera.position.x += (Math.random() - 0.5) * amp;
+      camera.position.y += (Math.random() - 0.5) * amp * 0.85;
+      camera.position.z += (Math.random() - 0.5) * amp;
+      cameraShake = Math.max(0, cameraShake - dt * 1.45);
+    }
     camera.lookAt(lookDir.add(camera.position));
   } else {
     fpsHands.setVisible(false);
@@ -2261,6 +2371,21 @@ function updateHud(nextState) {
   } else {
     ui.winner.classList.remove("show");
   }
+  if (Array.isArray(nextState.actors)) {
+    const controlledId = playerActorId || nextState.actors.find((a) => a.player_controlled)?.id || "";
+    for (const actor of nextState.actors) {
+      const prevHp = prevActorHpMap.get(actor.id);
+      if (prevHp !== undefined && actor.hp < prevHp - 0.5) {
+        const drop = prevHp - actor.hp;
+        if (actor.id === controlledId && cameraMode === "player") {
+          flashHurtVignette(Math.min(1.0, 0.38 + drop / 95));
+        } else if (cameraMode === "player") {
+          flashHitmarker(drop >= 38);
+        }
+      }
+      prevActorHpMap.set(actor.id, actor.hp);
+    }
+  }
   const pulse = impactPulses.consume(nextState.impact_flash);
   if (pulse) triggerImpact(pulse);
 }
@@ -2421,6 +2546,15 @@ function flushSceneFrame(fullVectorFrame = null) {
   }
   return Boolean(pending);
 }
+
+function closeArenaSocketOnExit() {
+  clearTimeout(reconnectTimer);
+  if (socket && socket.readyState < 2) {
+    socket.close(1000, "page_closed");
+  }
+}
+window.addEventListener("pagehide", closeArenaSocketOnExit);
+window.addEventListener("beforeunload", closeArenaSocketOnExit);
 
 function connectWebSocket() {
   clearTimeout(reconnectTimer);
@@ -2794,7 +2928,10 @@ function animate() {
       if (model && model.root.visible) updateActor(model, actorState, dt, adaptation);
       let rig = combatRigs.get(actorState.preset);
       if (!rig) {
-        rig = new AnimeCombatRig(actorState.preset, scene);
+        rig =
+          actorState.preset === "dual_scale_pivot"
+            ? new DualScaleArenaRig(scene)
+            : new AnimeCombatRig(actorState.preset, scene);
         rig.root.visible = !useVrmForActors;
         combatRigs.set(actorState.preset, rig);
       }
@@ -2958,12 +3095,12 @@ function bindUi() {
           setPlayerFpsActor(nextActor);
         }
       }
-    } else if (["1", "2", "3", "4", "5", "6"].includes(key)) {
+    } else if (key === "b" || key === "v" || key === "f" || ["1", "2", "3", "4", "5", "6", "7", "8"].includes(key)) {
       event.preventDefault();
       if (event.repeat) return;
       if (cameraMode !== "player") setCameraMode("player");
       if (!playerActorId) return;
-      castFpsSlot(key);
+      castFpsSlot(key === "b" ? "7" : (key === "v" ? "8" : (key === "f" ? "9" : key)));
     }
   });
   window.addEventListener("keyup", (event) => {

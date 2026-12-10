@@ -28,8 +28,8 @@ class SceneRule:
 # Profiles are reusable by data-authored skills. Non-offensive policies identify
 # the existing authority; a support/defense is not permission to crater a city.
 RULES = {
-    "draw": SceneRule("loose", 8., -6.),
-    "pressure": SceneRule("pressure", 4., .72),
+    "draw": SceneRule("uproot", 7.2, 1.25),
+    "pressure": SceneRule("blast", 6.8, 1.35),
     "cut": SceneRule("sweep", 1.45, 1.45),
     "world_cut": SceneRule("plane", 2.6, 2.),
     "touch": SceneRule("touch", .9, 1.15),
@@ -51,7 +51,7 @@ SKILLS = {
     "fuga_flame":"fire", "starfall_meteor":"blast", "agito_nue_lightning":"blast",
     "black_hole":"pull", "hollow_purple":"purple", "unlimited_purple":"great_purple",
     "debris_throw":"strike", "malevolent_shrine":"shrine", "unlimited_void":"void",
-    "summon_mahoraga":"shadow", "summon_agito":"shadow", "domain_amplification":"ward",
+    "summon_mahoraga":"shadow", "summon_agito":"shadow", "domain_amplification":"ward", "falling_blossom_emotion":"ward",
     "player_dash":"route", "blue_evasion":"route", "rct_ct_recovery":"recovery",
     "agito_deer_rct":"relay",
 }
@@ -209,6 +209,10 @@ def terrain_contact(game, skill, start, end, contact, *, scale=1.):
         # Material thresholds distinguish brittle glass from an intact steel core.
         return sd.destroy(game, "blast", contact, r.radius, strength=r.strength*scale, deform_ground=False)
     if r.contact in ("blast","erase","uproot"):
+        if r.contact == "uproot":
+            move_loose(game, contact, radius=r.radius * 1.4, impulse=-7.5 * scale)
+        elif r.contact == "blast":
+            move_loose(game, contact, radius=r.radius * 1.5, impulse=9.0 * scale)
         return sd.destroy(game, r.contact, contact, r.radius, strength=r.strength*scale,
                           deform_ground=not r.flight)
     return 0
@@ -225,7 +229,8 @@ def actor_contact(game, skill, contact, *, scale=1.):
     if r.contact == "pressure":
         return move_loose(game, contact, radius=r.radius*1.5, impulse=7.*scale)
     if r.contact in ("blast", "uproot"):
-        return sd.destroy(game,r.contact,contact,r.radius,strength=r.strength*scale)
+        moved = move_loose(game, contact, radius=r.radius * 1.4, impulse=(-7.5 if r.contact == "uproot" else 9.0) * scale)
+        return moved + sd.destroy(game,r.contact,contact,r.radius,strength=r.strength*scale)
     # Touch/sweep did not touch an environmental object; Purple already swept
     # its travelled lane, and a stance or healing skill is not an impact blast.
     return 0

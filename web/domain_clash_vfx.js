@@ -57,9 +57,49 @@ function makeVoid() {
   });
   const body = new THREE.Mesh(new THREE.SphereGeometry(1,64,40),mat);
   body.name="void-far-horizon"; body.renderOrder=1;
-  const group=new THREE.Group(); group.name="domain-unlimited-void"; group.add(body);
+  const outerMat = new THREE.ShaderMaterial({
+    side: THREE.FrontSide, transparent: true, depthWrite: false, toneMapped: false,
+    uniforms: {
+      age: { value: 0 }, opened: { value: 0 }, pressure: { value: 0 }, clashing: { value: 0 },
+    },
+    vertexShader: `
+      varying vec3 vNormal;
+      varying vec3 vViewDir;
+      varying vec3 vLocal;
+      void main() {
+        vLocal = position;
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vNormal = normalize(normalMatrix * normal);
+        vViewDir = normalize(-mv.xyz);
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `
+      varying vec3 vNormal;
+      varying vec3 vViewDir;
+      varying vec3 vLocal;
+      uniform float age, opened, pressure, clashing;
+      void main() {
+        vec3 n = normalize(vNormal);
+        vec3 v = normalize(vViewDir);
+        float fresnel = pow(1.0 - max(dot(n, v), 0.0), 2.3);
+        vec3 baseCol = mix(vec3(0.03, 0.06, 0.16), vec3(0.18, 0.65, 1.0), fresnel);
+        float lat = abs(sin(vLocal.y * 18.0 + age * 1.4));
+        float lon = abs(sin(atan(vLocal.z, vLocal.x) * 14.0 - age * 0.9));
+        float grid = smoothstep(0.94, 1.0, max(lat, lon)) * 0.35;
+        float crackWave = sin(vLocal.x * 24.0 + vLocal.y * 19.0 + age * 5.0) * sin(vLocal.z * 21.0 - age * 3.5);
+        float crack = smoothstep(0.76, 0.97, abs(crackWave)) * (0.28 * clashing + 0.72 * pressure);
+        vec3 col = baseCol + vec3(0.35, 0.85, 1.0) * grid + vec3(1.0, 0.32, 0.46) * crack;
+        float alpha = opened * clamp(0.18 + fresnel * 0.68 + grid * 0.25 + crack * 0.55, 0.0, 0.92);
+        gl_FragColor = vec4(col, alpha);
+        #include <colorspace_fragment>
+      }`
+  });
+  const outerShell = new THREE.Mesh(new THREE.SphereGeometry(1.005, 48, 32), outerMat);
+  outerShell.name = "void-outer-shell"; outerShell.renderOrder = 3;
+  const group=new THREE.Group(); group.name="domain-unlimited-void"; group.add(body); group.add(outerShell);
   const lens=makeVoidLens();group.add(lens);group.userData.lens=lens;
   group.userData.body=body;
+  group.userData.outerShell=outerShell;
   return group;
 }
 
@@ -68,7 +108,7 @@ function makeVoid() {
 function makeShrine(){
   const group=new THREE.Group(), body=new THREE.Group();
   group.name="domain-malevolent-shrine"; body.name="open-shrine-building";
-  const palette=[0x292431,0x69332e,0x943f36,0x252a36,0xb38364,0xb9ad99,0xf5b78a];
+  const palette=[0x292431,0x69332e,0x943f36,0x252a36,0xb38364,0xb9ad99,0xf5b78a,0x110409,0x7d1122];
   const buckets=palette.map(()=>[]), tmp=new THREE.Object3D();
   function shape(geo,c,x,y,z,rx=0,ry=0,rz=0){
     tmp.position.set(x,y,z); tmp.rotation.set(rx,ry,rz); tmp.updateMatrix();
@@ -88,7 +128,7 @@ function makeShrine(){
     box(0,5.82,z,8.86,.37,.49,2); box(0,5.59,z,8.3,.09,.5,4);
     for(let x=-3.3;x<3.31;x+=1.1)box(x,6.12,z,.32,.46,.58,1);
   }
-  box(0,3.1,-1.3,4.5,4.05,.62,0); box(0,4.79,-.85,3.83,.33,.56,4);
+  box(0,3.1,0,3.6,3.5,2.2,7);
   for (const z of [-2.50,2.50]){
     for (const side of [-1,1]){
       box(side*3.65,2.14,z,1.18,.12,.18,4);
@@ -103,29 +143,8 @@ function makeShrine(){
     shape(new THREE.CylinderGeometry(.35,.30,.64,6),6,side*3.1,3.94,2.87);
     box(side*3.1,4.30,2.87,.74,.13,.74,3);
   }
-  // Carved ox reliquary. The hollow orbits and split nasal opening are cuts
-  // THROUGH a bevelled relief, so the brow casts a rim from oblique views too.
-  const skullY=6.65, skullZ=4.15;
-  function outline(ctor,points){
-    const path=new ctor();path.moveTo(...points[0]);
-    for(const p of points.slice(1))path.lineTo(...p);
-    path.closePath();return path;
-  }
-  const face=outline(THREE.Shape,[
-    [-.12,1.13],[-.72,1.24],[-1.15,.91],[-1.26,.46],[-1.09,.08],
-    [-.84,-.13],[-.64,-.27],[-.38,-.93],[-.32,-1.21],[-.10,-1.28],
-    [0,-1.22],[.12,-1.28],[.34,-1.20],[.41,-.91],[.63,-.28],
-    [.85,-.12],[1.09,.07],[1.26,.46],[1.16,.91],[.70,1.23],[.14,1.13]
-  ]);
-  for(const side of [-1,1]){
-    face.holes.push(outline(THREE.Path,[[.61,.43],[.94,.61],[1.04,.44],[.90,.20],[.66,.16]].map(([x,y])=>[side*x,y])));
-    face.holes.push(outline(THREE.Path,[[.07,-.55],[.25,-.39],[.25,-.71],[.11,-1.04]].map(([x,y])=>[side*x,y])));
-  }
-  shape(new THREE.ExtrudeGeometry(face,{depth:.58,bevelEnabled:true,bevelSegments:1,
-    bevelThickness:.07,bevelSize:.035,curveSegments:4}),5,0,skullY,skullZ);
+  // Helper for organic 3D bone tubes (ribs, scattered ox skull horns, jaw arches)
   function bone(points,radii,color){
-    // Low-poly, tapered 3D cross-sections; unlike flat antler decals these
-    // retain a horn- or rib-like silhouette after the camera orbits the shrine.
     const rings=[],tri=[],spine=points.map(v=>new THREE.Vector3(...v)),sides=7;
     for(let i=0;i<spine.length;i++){
       const tangent=spine[Math.min(i+1,spine.length-1)].clone().sub(spine[Math.max(0,i-1)]).normalize();
@@ -142,19 +161,103 @@ function makeShrine(){
     const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(tri,3));
     g.computeVertexNormals();buckets[color].push(g);
   }
+
+  // Manga-faithful Malevolent Shrine: NO ox skull mounted on the shrine facade!
+  // Instead, terrifying gaping fanged demonic mouths face ALL directions (N/S/E/W + corners)
+  // around the sanctuary interior, with a dark crimson tongue/throat inside.
+  function addDemonicMaw(cx, cy, cz, yaw, width, height){
+    const cosY = Math.cos(yaw), sinY = Math.sin(yaw);
+    const localToWorld = (lx, ly, lz) => [
+      cx + lx * cosY + lz * sinY,
+      cy + ly,
+      cz - lx * sinY + lz * cosY,
+    ];
+    // Pitch-black gaping throat backing
+    shape(new THREE.BoxGeometry(width * 0.92, height * 0.88, 0.45), 7, ...localToWorld(0, 0, -0.35), 0, yaw, 0);
+    // Upper & lower visceral crimson gums / lip arches
+    const archSegs = 6;
+    const upperPts = [], lowerPts = [];
+    for (let i = 0; i <= archSegs; i += 1) {
+      const u = (i / archSegs) * 2 - 1; // -1..1
+      const curve = Math.cos(u * Math.PI * 0.5);
+      upperPts.push(localToWorld(u * width * 0.5, height * (0.16 + 0.34 * curve), 0.12 + 0.16 * curve));
+      lowerPts.push(localToWorld(u * width * 0.48, -height * (0.14 + 0.32 * curve), 0.14 + 0.18 * curve));
+    }
+    bone(upperPts, [0.16, 0.22, 0.26, 0.28, 0.26, 0.22, 0.16], 8);
+    bone(lowerPts, [0.15, 0.20, 0.24, 0.26, 0.24, 0.20, 0.15], 8);
+
+    // Dense rows of sharp tapered ivory fangs (longer curved canines near corners)
+    const fangCount = Math.max(7, Math.round(width * 2.5));
+    for (let i = 0; i < fangCount; i += 1) {
+      const u = (i / (fangCount - 1)) * 2 - 1;
+      const curve = Math.cos(u * Math.PI * 0.5);
+      const isCanine = Math.abs(Math.abs(u) - 0.62) < 0.16;
+      const uLen = isCanine ? 0.98 : (0.58 + 0.18 * curve);
+      const lLen = isCanine ? 0.86 : (0.50 + 0.14 * curve);
+      const rad = isCanine ? 0.125 : 0.085;
+      const ux = u * width * 0.44;
+      const uy = height * (0.14 + 0.32 * curve) - uLen * 0.42;
+      const uz = 0.16 + 0.16 * curve;
+      shape(new THREE.ConeGeometry(rad, uLen, 5), 5, ...localToWorld(ux, uy, uz), Math.PI, yaw, u * 0.18);
+
+      const ly = -height * (0.12 + 0.30 * curve) + lLen * 0.42;
+      shape(new THREE.ConeGeometry(rad * 0.92, lLen, 5), 5, ...localToWorld(ux * 0.96, ly, uz + 0.04), 0, yaw, -u * 0.16);
+    }
+    // Sinister dark-crimson tongue protruding slightly from the maw
+    shape(new THREE.SphereGeometry(width * 0.18, 8, 6), 8, ...localToWorld(0, -height * 0.18, 0.12), 0, yaw, 0);
+  }
+
+  // 4 giant cardinal demonic maws (front +Z, back -Z, right +X, left -X)
+  addDemonicMaw(0, 3.15, 2.35, 0, 4.4, 3.25);
+  addDemonicMaw(0, 3.15, -2.35, Math.PI, 4.4, 3.25);
+  addDemonicMaw(3.45, 3.15, 0, Math.PI * 0.5, 3.6, 3.05);
+  addDemonicMaw(-3.45, 3.15, 0, -Math.PI * 0.5, 3.6, 3.05);
+  // 4 diagonal corner maws under the eaves so terrifying mouths face EVERY direction (四面八方都有嘴)
+  addDemonicMaw(2.55, 3.05, 1.85, Math.PI * 0.25, 2.2, 2.35);
+  addDemonicMaw(-2.55, 3.05, 1.85, -Math.PI * 0.25, 2.2, 2.35);
+  addDemonicMaw(2.55, 3.05, -1.85, Math.PI * 0.75, 2.2, 2.35);
+  addDemonicMaw(-2.55, 3.05, -1.85, -Math.PI * 0.75, 2.2, 2.35);
+
+  // Scattered weathered ox/bull skulls resting on the ground around all four sides of the shrine
+  function addGroundOxSkull(gx, gz, yaw, sc = 1.0, tilt = 0.22){
+    const cosY = Math.cos(yaw), sinY = Math.sin(yaw);
+    // Shrine body rests at y = -1.5 when fully risen, so local y = 1.52 is actual ground level.
+    const pt = (lx, ly, lz) => [
+      gx + (lx * cosY + lz * sinY) * sc,
+      1.52 + ly * sc,
+      gz + (-lx * sinY + lz * cosY) * sc,
+    ];
+    // Cranium + elongated snout + dark eye sockets
+    shape(new THREE.BoxGeometry(0.92 * sc, 0.52 * sc, 0.85 * sc), 5, ...pt(0, 0.28, -0.05), tilt, yaw, 0);
+    shape(new THREE.BoxGeometry(0.50 * sc, 0.36 * sc, 0.92 * sc), 5, ...pt(0, 0.14, 0.65), tilt + 0.12, yaw, 0);
+    for (const s of [-1, 1]) {
+      shape(new THREE.SphereGeometry(0.16 * sc, 6, 5), 7, ...pt(s * 0.36, 0.30, 0.24));
+      const hPts = [
+        pt(s * 0.42, 0.42, -0.18),
+        pt(s * 0.88, 0.56, -0.10),
+        pt(s * 1.24, 0.88, 0.12),
+        pt(s * 1.32, 1.26, 0.36),
+      ];
+      bone(hPts.slice(0, 3), [0.15 * sc, 0.12 * sc, 0.08 * sc], 5);
+      bone(hPts.slice(2), [0.08 * sc, 0.015 * sc], 4);
+    }
+  }
+  const scatteredSkulls = [
+    [-5.6, 4.9, 0.52, 1.25, 0.16],
+    [5.5, 4.7, -0.58, 1.18, 0.22],
+    [-6.8, 1.1, 1.38, 1.12, 0.14],
+    [6.9, -0.7, -1.55, 1.28, 0.18],
+    [-5.4, -5.0, 2.35, 1.15, 0.24],
+    [5.2, -5.4, -2.50, 1.20, 0.18],
+    [-2.1, 5.9, 0.22, 1.10, 0.20],
+    [2.5, 5.6, -0.28, 1.16, 0.16],
+  ];
+  for (const [gx, gz, yaw, sc, tilt] of scatteredSkulls) {
+    addGroundOxSkull(gx, gz, yaw, sc, tilt);
+  }
+
+  // Bowed flank ribs framing the lower sanctuary sides
   for(const side of [-1,1]){
-    const horn=[[.90,.80,.25],[1.32,.80,.28],[1.78,.92,.29],[2.16,1.19,.27],[2.46,1.57,.19],[2.61,1.95,.01],[2.63,2.24,-.14]];
-    const path=horn.map(([x,y,z])=>[side*x,skullY+y,skullZ+z]);
-    bone(path.slice(0,6),[.29,.31,.26,.205,.15,.078],5);
-    bone(path.slice(-2),[.080,.01],4);
-    // Highlight the sloped frontal ridges above the dark orbits and the long
-    // projecting snout along the centre; they read without painted eye dots.
-    bone([[side*.17,skullY+.89,skullZ+.58],[side*.53,skullY+.74,skullZ+.70],
-          [side*.93,skullY+.69,skullZ+.65]],[.115,.14,.085],5);
-    bone([[side*.36,skullY+.19,skullZ+.57],[side*.24,skullY-.12,skullZ+.78],
-          [side*.14,skullY-.43,skullZ+.79],[side*.065,skullY-.67,skullZ+.65]],[.15,.13,.09,.045],5);
-    // Each flank has its own receding rack of bowed ribs on a vertebral rail;
-    // two splayed floor bones leave the gate/steps visibly open.
     bone([[side*4.32,1.18,-2.3],[side*4.46,1.24,-.42],[side*4.70,1.12,2.0],[side*4.97,.99,3.41]],
       [.20,.25,.23,.14],5);
     for(let i=0;i<4;i++){
@@ -163,8 +266,6 @@ function makeShrine(){
          [side*5.30,h+.81,z+.02],[side*4.96,h+1.21,z-.17],[side*4.72,h+1.23,z-.32]],
          [.20,.21,.158,.12,.070,.015],5);
     }
-    bone([[side*3.25,.63,4.25],[side*3.55,.57,4.07],[side*4.19,.52,3.85],[side*4.43,.55,3.61]],
-      [.19,.12,.11,.19],5);
   }
   function roof(y,w,d,rise){
     // Four continuous sloped faces; a low curved field and turned-up corners,
@@ -221,17 +322,143 @@ function dispose(group){
 }
 function seam(){
   const g=new THREE.Group();g.visible=false;g.name="authoritative-clash-seam";
-  const p=[];
-  for(let i=0;i<=12;i++){const y=i*.46; p.push(new THREE.Vector3(.15*Math.sin(i*2.03)*Math.sin(i/12*Math.PI),y,.035*Math.sin(i*4.1)));}
-  g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(p),new THREE.LineBasicMaterial({color:0xb4a0bc,transparent:true,opacity:.62})));
+  const wallMat = new THREE.ShaderMaterial({
+    side: THREE.DoubleSide, transparent: true, depthWrite: false,
+    blending: THREE.AdditiveBlending, toneMapped: false,
+    uniforms: {
+      uTime: { value: 0 },
+      uBalance: { value: 0.5 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: `
+      varying vec2 vUv;
+      uniform float uTime, uBalance;
+      void main() {
+        vec2 p = vUv * 2.0 - 1.0;
+        float jag = 0.08 * sin(p.y * 16.0 + uTime * 9.0) + 0.04 * sin(p.y * 37.0 - uTime * 14.0);
+        float d = abs(p.x - jag);
+        float core = exp(-d * 18.0);
+        float halo = exp(-d * 4.5);
+        float vFade = smoothstep(1.0, 0.25, abs(p.y)) * smoothstep(1.0, 0.35, abs(p.x));
+        vec3 voidCol = vec3(0.28, 0.82, 1.0);
+        vec3 shrineCol = vec3(1.0, 0.16, 0.26);
+        vec3 sideCol = p.x < jag ? voidCol : shrineCol;
+        float pulse = 0.82 + 0.18 * sin(uTime * 11.0 + p.y * 6.0);
+        vec3 col = mix(sideCol * 1.15, vec3(1.0, 0.96, 1.0), core) * pulse;
+        float alpha = clamp((core * 0.95 + halo * 0.52) * vFade, 0.0, 0.95);
+        gl_FragColor = vec4(col, alpha);
+        #include <colorspace_fragment>
+      }`
+  });
+  const wall = new THREE.Mesh(new THREE.PlaneGeometry(18, 28), wallMat);
+  wall.position.y = 13.0;
+  wall.renderOrder = 6;
+  g.add(wall);
+  const rings = [];
+  for (let i = 0; i < 3; i++) {
+    const rMat = new THREE.MeshBasicMaterial({
+      color: i % 2 === 0 ? 0x62d8ff : 0xff2b4a,
+      transparent: true, opacity: 0.72 - i * 0.16,
+      blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+    });
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(3.2 + i * 2.6, 0.14, 10, 48), rMat);
+    ring.position.y = 7.5;
+    ring.renderOrder = 7;
+    g.add(ring);
+    rings.push(ring);
+  }
+  for (let b = 0; b < 5; b++) {
+    const pts = [];
+    const angle = (b / 5) * Math.PI * 2;
+    for (let i = 0; i <= 14; i++) {
+      const t = i / 14;
+      const r = t * 8.5;
+      const jitter = Math.sin(i * 3.7 + b * 2.1) * 0.65 * Math.sin(t * Math.PI);
+      pts.push(new THREE.Vector3(Math.cos(angle) * r + jitter, 7.5 + Math.sin(angle) * r * 1.35 + jitter * 0.5, (b - 2) * 0.12));
+    }
+    const bolt = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints(pts),
+      new THREE.LineBasicMaterial({ color: b % 2 === 0 ? 0xa8ecff : 0xff627a, transparent: true, opacity: 0.88 })
+    );
+    g.add(bolt);
+  }
+  g.userData.wallMat = wallMat;
+  g.userData.rings = rings;
+  g.userData.time = 0;
   return g;
 }
+
+function makeFallingBlossomAura() {
+  const g = new THREE.Group();
+  g.name = "falling-blossom-emotion-aura";
+  const shellMat = new THREE.ShaderMaterial({
+    side: THREE.FrontSide, transparent: true, depthWrite: false,
+    blending: THREE.AdditiveBlending, toneMapped: false,
+    uniforms: { uTime: { value: 0 } },
+    vertexShader: `
+      varying vec3 vN; varying vec3 vV;
+      void main() {
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vN = normalize(normalMatrix * normal);
+        vV = normalize(-mv.xyz);
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `
+      varying vec3 vN; varying vec3 vV; uniform float uTime;
+      void main() {
+        float fres = pow(1.0 - max(dot(normalize(vN), normalize(vV)), 0.0), 2.1);
+        float shimmer = 0.78 + 0.22 * sin(uTime * 18.0 + vN.y * 12.0);
+        vec3 col = mix(vec3(0.32, 0.85, 1.0), vec3(0.95, 0.99, 1.0), fres) * shimmer;
+        gl_FragColor = vec4(col, clamp(0.14 + fres * 0.78, 0.0, 0.92));
+        #include <colorspace_fragment>
+      }`
+  });
+  const shell = new THREE.Mesh(new THREE.SphereGeometry(1.65, 28, 20), shellMat);
+  shell.position.y = 1.65;
+  shell.renderOrder = 6;
+  g.add(shell);
+
+  // Orbiting icy-white counter-slash arcs & blossom sparks
+  const blades = [];
+  const bladeGeo = new THREE.PlaneGeometry(1.6, 0.14);
+  for (let i = 0; i < 14; i++) {
+    const bMat = new THREE.MeshBasicMaterial({
+      color: i % 2 === 0 ? 0xe0f7ff : 0x4de2ff,
+      transparent: true, opacity: 0.88, side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending, depthWrite: false,
+    });
+    const blade = new THREE.Mesh(bladeGeo, bMat);
+    const a = (i / 14) * Math.PI * 2;
+    const h = 0.55 + (i % 5) * 0.55;
+    blade.position.set(Math.cos(a) * 1.85, h, Math.sin(a) * 1.85);
+    blade.rotation.set(0.45 * Math.sin(i * 1.7), -a + Math.PI * 0.5, 0.65 * Math.cos(i * 2.3));
+    blade.renderOrder = 7;
+    g.add(blade);
+    blades.push(blade);
+  }
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(1.9, 0.06, 8, 40),
+    new THREE.MeshBasicMaterial({ color: 0x7ceeff, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false })
+  );
+  ring.rotation.x = Math.PI * 0.5;
+  ring.position.y = 0.18;
+  g.add(ring);
+
+  g.userData = { shellMat, blades, ring, time: 0 };
+  return g;
+}
+
 export class DomainClashVfx {
   constructor(scene){
     this.root=new THREE.Group();this.root.name="domain-clash-vfx-root";scene.add(this.root);
     this.cuts=new ShrineCutMarks(this.root);
     this.furnace=new ShrineFurnaceBlastFx(this.root);
-    this.domains=new Map();this.clashWallGroup=seam();this.root.add(this.clashWallGroup);
+    this.domains=new Map();this.fbeAuras=new Map();this.clashWallGroup=seam();this.root.add(this.clashWallGroup);
     this.wasClashing=false;this.shrineWeight=0;this.voidWeight=0;this.sky=null;
   }
   sync(items,{clashPoint=null,events,actors}={}){
@@ -254,8 +481,33 @@ export class DomainClashVfx {
     if(clash){
       if(finite3(clashPoint))this.clashWallGroup.position.fromArray(clashPoint);
       else if(!this.wasClashing)this.clashWallGroup.position.copy(voidDom.position).lerp(shrineDom.position,.5);
+      const dx = shrineDom.position.x - voidDom.position.x;
+      const dz = shrineDom.position.z - voidDom.position.z;
+      if (Math.hypot(dx, dz) > 0.05) {
+        this.clashWallGroup.rotation.y = Math.atan2(dx, dz) + Math.PI * 0.5;
+      }
+      const voidItem = (Array.isArray(items) ? items : []).find(d => d?.id === VOID);
+      if (this.clashWallGroup.userData.wallMat && Number.isFinite(voidItem?.clash_percent)) {
+        this.clashWallGroup.userData.wallMat.uniforms.uBalance.value = THREE.MathUtils.clamp(voidItem.clash_percent / 100, 0, 1);
+      }
     }
-    this.clashWallGroup.visible=clash;this.wasClashing=clash;return fresh;
+    this.clashWallGroup.visible=clash;this.wasClashing=clash;
+    const liveFbe = new Set();
+    for (const actor of Array.isArray(actors) ? actors : []) {
+      if (!(actor?.falling_blossom > 0) || !finite3(actor.pos)) continue;
+      liveFbe.add(actor.id);
+      let aura = this.fbeAuras.get(actor.id);
+      if (!aura) {
+        aura = makeFallingBlossomAura();
+        this.root.add(aura);
+        this.fbeAuras.set(actor.id, aura);
+      }
+      aura.position.set(actor.pos[0], actor.pos[1], actor.pos[2]);
+    }
+    for (const [id, aura] of this.fbeAuras) {
+      if (!liveFbe.has(id)) { this.root.remove(aura); dispose(aura); this.fbeAuras.delete(id); }
+    }
+    return fresh;
   }
   update(dt,camera,sky,environmentMaterial){
     const step=Math.min(.16,Math.max(0,Number(dt)||0));
@@ -286,6 +538,13 @@ export class DomainClashVfx {
         body.scale.setScalar(u.radius);u.lens.visible=open>.02;
         u.lens.scale.setScalar(Math.max(.001, u.radius*.15*open));
         const uni=body.material.uniforms;uni.opened.value=open;uni.age.value=u.age;uni.pressure.value=u.clashing?u.pressure:0;
+        if (u.outerShell) {
+          u.outerShell.scale.setScalar(u.radius);
+          const ou = u.outerShell.material.uniforms;
+          ou.opened.value = open; ou.age.value = u.age;
+          ou.pressure.value = u.clashing ? u.pressure : 0;
+          ou.clashing.value = u.clashing ? 1.0 : 0.0;
+        }
         insideVoid=Math.max(insideVoid,local*open);
       }else{
         // The shrine rises slightly behind the caster: no structure encloses
@@ -293,6 +552,26 @@ export class DomainClashVfx {
         body.position.set(1.15,-1.5-(1-open)*8.5,-Math.min(7.6,u.radius*.20));
         // Open-barrier sky has a penumbra at the edge, unlike the closed shell.
         shrine=Math.max(shrine,open*(1-ease(d,u.radius*.82,u.radius*1.18)));
+      }
+    }
+    if (this.clashWallGroup.visible && this.clashWallGroup.userData.wallMat) {
+      this.clashWallGroup.userData.time += step;
+      const t = this.clashWallGroup.userData.time;
+      this.clashWallGroup.userData.wallMat.uniforms.uTime.value = t;
+      for (const [idx, ring] of (this.clashWallGroup.userData.rings || []).entries()) {
+        const pulse = 1.0 + 0.14 * Math.sin(t * 6.5 + idx * 1.9);
+        ring.scale.setScalar(pulse);
+        ring.rotation.z = t * (idx % 2 === 0 ? 1.4 : -1.8);
+      }
+    }
+    for (const aura of this.fbeAuras.values()) {
+      aura.userData.time += step;
+      const t = aura.userData.time;
+      aura.userData.shellMat.uniforms.uTime.value = t;
+      aura.rotation.y = t * 5.2;
+      aura.userData.ring.scale.setScalar(1.0 + 0.08 * Math.sin(t * 14.0));
+      for (const [idx, blade] of aura.userData.blades.entries()) {
+        blade.material.opacity = 0.45 + 0.55 * Math.abs(Math.sin(t * 16.0 + idx * 1.1));
       }
     }
     if(!sky)return;
@@ -305,7 +584,10 @@ export class DomainClashVfx {
     this.cuts.clear();
     this.furnace.clear();
     for(const obj of this.domains.values()){this.root.remove(obj);dispose(obj);}
-    this.domains.clear();this.wasClashing=false;this.clashWallGroup.visible=false;
+    this.domains.clear();
+    for (const aura of this.fbeAuras.values()) { this.root.remove(aura); dispose(aura); }
+    this.fbeAuras.clear();
+    this.wasClashing=false;this.clashWallGroup.visible=false;
     this.shrineWeight=this.voidWeight=0;
     if(this.sky){this.sky.uniforms.uVoidWeight.value=0;this.sky.uniforms.uShrineWeight.value=0;}
   }

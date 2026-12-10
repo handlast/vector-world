@@ -491,6 +491,19 @@ class CombatFeelEngine:
             # Ground responds only to the part of the directed carrier which
             # has already travelled; stopping at cover truncates this frame.
             scene_skills.step_flight_scene(game, proj, proj.trail[-1], proj.position)
+            if proj.skill_name == "lapse_blue":
+                px, py, pz = proj.position
+                for t_act in actors:
+                    if t_act.identifier == proj.owner_id or not t_act.alive:
+                        continue
+                    if not boss_ai.are_factions_hostile(proj.faction, getattr(t_act, "faction", "hostile")):
+                        continue
+                    dx_b = px - float(t_act.anchor[0])
+                    dz_b = pz - float(t_act.anchor[1])
+                    d_b = math.hypot(dx_b, dz_b)
+                    if 0.8 < d_b <= 13.5:
+                        pull_b = min(d_b - 0.6, 15.0 * dt)
+                        boss_ai._move_actor(game, t_act, (dx_b / d_b) * pull_b, (dz_b / d_b) * pull_b, allow_wall_pass=False)
 
         # 2) Mid-air Projectile-vs-Projectile Beam Clashes!
         n_p = len(self.projectiles)
@@ -502,6 +515,78 @@ class CombatFeelEngine:
                 p2 = self.projectiles[j]
                 if p2.identifier in dead_ids:
                     continue
+                # Same-owner Lapse Blue + Reversal Red mid-air collision -> UNLIMITED HOLLOW PURPLE FUSION!!
+                if (
+                    p1.owner_id == p2.owner_id
+                    and {p1.skill_name, p2.skill_name} == {"lapse_blue", "reversal_red"}
+                ):
+                    f_dist = math.sqrt(
+                        (p1.position[0] - p2.position[0]) ** 2
+                        + (p1.position[1] - p2.position[1]) ** 2
+                        + (p1.position[2] - p2.position[2]) ** 2
+                    )
+                    rel_approach = (
+                        (p2.position[0] - p1.position[0]) * (p1.velocity[0] - p2.velocity[0])
+                        + (p2.position[1] - p1.position[1]) * (p1.velocity[1] - p2.velocity[1])
+                        + (p2.position[2] - p1.position[2]) * (p1.velocity[2] - p2.velocity[2])
+                    )
+                    if f_dist <= (p1.radius + p2.radius + 1.2) and (rel_approach > 0.0 or f_dist <= 1.2):
+                        mid = (
+                            (p1.position[0] + p2.position[0]) * 0.5,
+                            (p1.position[1] + p2.position[1]) * 0.5,
+                            (p1.position[2] + p2.position[2]) * 0.5,
+                        )
+                        dead_ids.add(p1.identifier)
+                        dead_ids.add(p2.identifier)
+                        if hasattr(game, "destruct_environment"):
+                            try:
+                                game.destruct_environment("erase", mid, 24.0, strength=2.6)
+                            except Exception:
+                                pass
+                        self.trigger_hitstop(0.11, kind="black_flash")
+                        self.trigger_shake(1.35, 0.48, origin=mid, cam_pos=cam_pos)
+                        sound_fx.play("fuga")
+                        self.spawn_shock_ring(mid, max_radius=18.5, color="#c864ff", duration=0.72)
+                        self.spawn_shock_ring(mid, max_radius=12.5, color="#ffffff", duration=0.45)
+                        self.spawn_text((mid[0], mid[1] + 2.8, mid[2]), "苍 × 赫 融合 · 虚式『茈』!!", "#e27cff", duration=1.6)
+                        # Spawn visual Unlimited Purple singularity orb if director is attached
+                        director = getattr(game, "_anime_director", None)
+                        if director is not None and hasattr(director, "limitless_orbs"):
+                            director._seq_id = int(getattr(director, "_seq_id", 0)) + 1
+                            director.limitless_orbs.append({
+                                "id": f"unlim-purple-fuse-{director._seq_id}",
+                                "kind": "unlimited_purple",
+                                "pos": [mid[0], mid[1], mid[2]],
+                                "vel": [0.0, 0.0, 0.0],
+                                "radius": 3.4,
+                                "remaining": 2.6,
+                                "duration": 2.6,
+                                "color": "#c864ff",
+                                "accent": "#ffffff",
+                            })
+                        # AoE Hollow Purple blast damage to hostile actors within 22m
+                        caster_a = by_id.get(p1.owner_id)
+                        for tgt in actors:
+                            if not tgt.alive or tgt.identifier == p1.owner_id:
+                                continue
+                            if not boss_ai.are_factions_hostile(p1.faction, getattr(tgt, "faction", "hostile")):
+                                continue
+                            tx, ty, tz = boss_ai._actor_pos(tgt)
+                            if math.dist((tx, ty, tz), mid) <= 22.0:
+                                if caster_a is not None:
+                                    boss_ai._apply_damage_to_actor(
+                                        game, caster_a, tgt, "unlimited_purple", boss_ai.resolve_profile(caster_a)
+                                    )
+                                else:
+                                    tgt.hp = max(1.0, float(tgt.hp) - 180.0)
+                                    tgt._hit_flash = 0.45
+                                    tgt._recoil_timer = 0.50
+                        msg = "苍 × 赫 空中融合 · 无限制虚式『茈』爆发!!"
+                        self.clash_events.append(msg)
+                        events.append("purple_fusion:lapse_blue:reversal_red")
+                        if hasattr(game, "_set_message"):
+                            game._set_message(msg)
+                        continue
                 if not boss_ai.are_factions_hostile(p1.faction, p2.faction):
                     continue
                 if p1.identifier in dead_ids:
@@ -587,16 +672,29 @@ class CombatFeelEngine:
                     continue
                 tx, ty, tz = boss_ai._actor_pos(target)
                 hit_r = proj.radius + 3.2 * float(getattr(target, "size", 1.0))
+                # Swept segment from previous frame to current frame prevents fast skills from tunneling
+                p0 = proj.trail[-1] if proj.trail else proj.position
+                p1 = proj.position
+                sx, sy, sz = p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]
+                seg_len_sq = sx * sx + sy * sy + sz * sz
+                if seg_len_sq > 1e-6:
+                    t_seg = ((tx - p0[0]) * sx + (ty - p0[1]) * sy + (tz - p0[2]) * sz) / seg_len_sq
+                    t_seg = max(0.0, min(1.0, t_seg))
+                else:
+                    t_seg = 1.0
+                cx = p0[0] + sx * t_seg
+                cy = p0[1] + sy * t_seg
+                cz = p0[2] + sz * t_seg
                 if proj.skill_name == "fuga_flame":
                     # The flame arrow needs both horizontal contact and body
                     # height; an overflight must not hit the same XZ column.
                     ty = boss_ai.furnace_cast_point(target)[1]
                     height_r = 2.0 * float(getattr(target, "size", 1.0)) + proj.radius
-                    if abs(proj.position[1] - ty) > height_r:
+                    if abs(cy - ty) > height_r:
                         continue
-                elif abs(proj.position[1] - ty) > hit_r:
+                elif abs(cy - ty) > hit_r:
                     continue
-                if math.hypot(proj.position[0] - tx, proj.position[2] - tz) <= hit_r:
+                if math.hypot(cx - tx, cz - tz) <= hit_r:
                     proj.hit_actor_id = target.identifier
                     actual = 0.0
                     if attacker is not None:

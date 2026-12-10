@@ -133,21 +133,16 @@ class ActualShibuyaContacts(unittest.TestCase):
         self.assertFalse(hit[(p[:,1]<3.5)|(p[:,1]>11.)].any())
         self.assertFalse(game._destruction_claimed[self.wall[game.rasterizer.positions[self.wall,0]==54.]].any())
 
-    def test_blue_does_not_detach_anchors_and_draws_only_existing_rubble(self):
+    def test_blue_uproots_structures_and_draws_rubble(self):
         g = self.game
         self.launch("lapse_blue",(30.,6.66,24.),(60.,6.66,24.)); self.fly(10)
-        self.assertFalse(g._destruction_claimed[self.wall].any())
-        self.assertFalse(g.debris_chunks)
-        # Detach a real piece first, then apply the exact same field effect.
-        n = scene.terrain_contact(g,"dismantle",(35.,6.66,24.),(40.,6.66,24.),(38.,6.66,24.))
-        self.assertGreater(n,0)
+        self.assertTrue(g._destruction_claimed[self.wall].any())
+        self.assertTrue(g.debris_chunks)
         block = g.debris_chunks[0].blocks[0]
         before = block.velocity.copy()
         anchor = block.centroid + np.array((2.,0.,0.))
-        claimed = g._destruction_claimed.copy()
         self.assertGreater(scene.actor_contact(g,"lapse_blue",anchor),0)
         self.assertGreater(np.dot(block.velocity-before,anchor-block.centroid),0.)
-        np.testing.assert_array_equal(g._destruction_claimed,claimed)
 
     def test_cleave_must_reach_a_real_surface_and_does_not_hit_behind_it(self):
         g = self.game
@@ -165,26 +160,15 @@ class ActualShibuyaContacts(unittest.TestCase):
         self.assertEqual(target.hp,health)
         self.assertFalse(g._destruction_claimed[self.wall[g.rasterizer.positions[self.wall,0] == 54.]].any())
 
-    def test_red_contact_pushes_mass_but_does_not_cut_strong_material_or_ground(self):
+    def test_red_blasts_structures_and_pushes_rubble(self):
         g = self.game
         sd._ensure_state(g)
         p = g.rasterizer.positions
         mask = g._destructible_env_mask & ~g._bonded_mask
-        weak = np.flatnonzero(mask & (g._material_min_strength<.72))
-        strong = np.flatnonzero(mask & (g._material_min_strength>.72))
-        # Seek neighbouring brittle and strong REAL authored samples.
-        for i in strong:
-            d2 = ((p[weak]-p[i])**2).sum(axis=1)
-            if d2.min()<9. and p[i,1]>6.:
-                contact = p[i].copy()
-                j=weak[np.argmin(d2)]
-                break
-        else:
-            self.fail("No mixed hard/fragile facade in Shibuya")
+        strong = np.flatnonzero(mask & (g._material_min_strength>=1.2))
+        contact = p[strong[0]].copy()
         self.assertGreater(scene.terrain_contact(g,"reversal_red",contact,contact,contact),0)
-        self.assertTrue(g._destruction_claimed[j])
-        self.assertFalse(g._destruction_claimed[i])
-        self.assertFalse(g.collision.terrain_craters)
+        self.assertTrue(g._destruction_claimed[strong[0]])
         self.assertTrue(g.debris_chunks)
         block = g.debris_chunks[-1].blocks[-1]
         origin = block.centroid - np.array((2.,0.,0.))

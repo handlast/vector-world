@@ -104,7 +104,7 @@ function buildArticulatedHand(side, palette) {
   fxAnchor.position.set(0, 0.02, -0.15);
   arm.add(fxAnchor);
 
-  return { arm, palm, fingers, fxAnchor };
+  return { arm, palm, fingers, fxAnchor, side };
 }
 
 const idlePose = () => ({ source: "idle", stage: "idle", progress: 0 });
@@ -266,7 +266,9 @@ export class FpsHandRig {
       const cfg = pose[fname] || [0, 0, 0];
       // Mesh fingers extend along local -Z, so positive semantic curl is
       // negative X rotation (towards the underside of the palm).
-      pivot.rotation.set(-cfg[0], cfg[1], cfg[2]);
+      // Mirror lateral spread (rotY) and roll (rotZ) across left/right hands.
+      const s = hand.side || 1;
+      pivot.rotation.set(-cfg[0], cfg[1] * s, cfg[2] * s);
       for (const [i,knuckle] of pivot.userData.knuckles.entries())
         knuckle.rotation.x = -Math.min(1.15,cfg[0] * (i ? .57 : .83));
     }
@@ -335,16 +337,16 @@ export class FpsHandRig {
       rRot.set(0.05, -0.1, 0.35 * thrust);
       this._setFingers(this.right, fist);
     } else if (g === "sign_void_seal") {
-      // GOJO CANON TAISHAKUTEN MUDRA: Right hand center-screen, middle finger crosses over index!
+      // GOJO CANON TAISHAKUTEN MUDRA: Right hand center-screen, middle finger crosses LEFT over index!
       lPos.set(-0.21, -0.16, -0.49);
       lRot.set(0.48, 0.43, -0.39);
       this._setFingers(this.left, brace);
-      rPos.set(0.02, -0.10, -0.38);
-      rRot.set(0.88, -0.15, 0.06);
+      rPos.set(0.03, -0.11, -0.38);
+      rRot.set(1.24, -0.18, -0.08);
       this._setFingers(this.right, {
-        thumb:  [0.9, -0.45, 0],
-        index:  [0.02, -0.08, 0],
-        middle: [0.08, -0.32, -0.22], // Crossed visibly over index finger!
+        thumb:  [0.85, -0.45, 0],
+        index:  [0.06, -0.04, 0],
+        middle: [-0.08, 0.34, 0.16], // Positive rotY swings right middle finger LEFT (-X) across index!
         ring:   [1.55, 0, 0],
         pinky:  [1.55, 0, 0],
       });
@@ -353,13 +355,13 @@ export class FpsHandRig {
       this.sealRing.position.set(0.02, -0.05, -0.46);
       this.sealRing.rotation.z = p * 6.0;
     } else if (g === "sign_shrine_seal") {
-      // SUKUNA CANON ENMATEN MUDRA: Both hands clasp center-screen, upright fingers!
-      lPos.set(-0.055, -0.11, -0.39);
-      rPos.set( 0.055, -0.11, -0.39);
-      lRot.set(0.90, 0.45, -0.22);
-      rRot.set(0.90, -0.45, 0.22);
+      // SUKUNA CANON ENMATEN MUDRA: Both palms face inward & clasp center-screen, middle+ring upright!
+      lPos.set(-0.058, -0.12, -0.37);
+      rPos.set( 0.058, -0.12, -0.37);
+      lRot.set(1.15, -0.25, 1.02);
+      rRot.set(1.15,  0.25, -1.02);
       const shrineFingers = {
-        thumb: [0.35, 0.2, 0], index: [0.95, 0, 0], middle: [0.02, 0, 0], ring: [0.02, 0, 0], pinky: [0.95, 0, 0],
+        thumb: [0.35, 0.25, 0], index: [0.95, 0.08, 0], middle: [0.03, 0, 0], ring: [0.03, 0, 0], pinky: [0.95, -0.08, 0],
       };
       this._setFingers(this.left, shrineFingers);
       this._setFingers(this.right, shrineFingers);
@@ -401,8 +403,8 @@ export class FpsHandRig {
       const spread = 0.24 * (1.0 - merge) + 0.05;
       lPos.set(-spread, -0.12, -0.44);
       rPos.set( spread, -0.12, -0.44);
-      lRot.set(0.56, 0.55 * merge, -0.2);
-      rRot.set(0.56, -0.55 * merge, 0.2);
+      lRot.set(0.62, -0.46 * merge, 0.44 * merge);
+      rRot.set(0.62,  0.46 * merge, -0.44 * merge);
       const mergeFingers = {
         thumb: [0.65, 0.26, 0.04], index: [0.15 + merge * 0.25, 0.10, 0],
         middle: [0.20 + merge * 0.25, 0.02, 0], ring: [0.66, -0.08, 0], pinky: [0.82, -0.11, 0],
@@ -430,10 +432,10 @@ export class FpsHandRig {
       rPos.set(.18-.069*gather, -.13+.047*gather, -.44-.12*thrust);
       lRot.set(1.12-.30*thrust,-.48,-.34);
       rRot.set(1.05-.24*thrust,.48,.34);
-      const channel = side => ({thumb:[.23,side*.60,0],index:[.32,side*.21,0],
-        middle:[.40,side*.055,0],ring:[.53,-side*.11,0],pinky:[.68,-side*.26,0]});
-      this._setFingers(this.left,channel(-1));
-      this._setFingers(this.right,channel(1));
+      const channel = {thumb:[.23,.60,0],index:[.32,.21,0],
+        middle:[.40,.055,0],ring:[.53,-.11,0],pinky:[.68,-.26,0]};
+      this._setFingers(this.left,channel);
+      this._setFingers(this.right,channel);
       this.fugaFlame.visible = !released;
       this.fugaFlame.position.set(0,-.045,-.65);
       updateFurnaceEmber(this.fugaFlame,performance.now()*.001,{charge:gather,opacity:.55+.45*gather});

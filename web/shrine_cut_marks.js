@@ -1,48 +1,186 @@
-// Actual points cut in the last 0.65 s server pulse, not a field-wide damage overlay.
+// Authoritative surface cuts + omnipresent 3D Malevolent Shrine slash storm
+// spanning the active Shrine radius (strictly outside any rival closed Void barrier).
 import * as THREE from "three";
-const valid=p=>Array.isArray(p)&&p.length===3&&p.every(Number.isFinite);
-const LIFE=.22;
-export class ShrineCutMarks{
-  constructor(root){
-    this.root=root;this.owners=new Map();this.seen=new Map();
+const valid = p => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite);
+const LIFE = 0.55;
+const STORM_SLICE_COUNT = 72;
+
+function createSlashStorm(radius) {
+  const group = new THREE.Group();
+  group.name = "shrine-slash-storm";
+  const slices = [];
+  const geo = new THREE.PlaneGeometry(1, 1);
+  for (let i = 0; i < STORM_SLICE_COUNT; i++) {
+    const isWhiteCore = i % 3 === 0;
+    const mat = new THREE.MeshBasicMaterial({
+      color: isWhiteCore ? 0xffeef2 : (i % 2 === 0 ? 0xff2442 : 0xd91436),
+      transparent: true,
+      opacity: 0.0,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.renderOrder = 5;
+    // Deterministic initial phase staggered across the entire 42m radius
+    const phase = (i / STORM_SLICE_COUNT) * 0.34;
+    const duration = 0.16 + (i % 5) * 0.035;
+    const seed = i * 1.6180339 + 0.37;
+    mesh.userData = { phase, duration, seed, length: 3.4 + (i % 6) * 1.15, width: isWhiteCore ? 0.14 : 0.28 };
+    group.add(mesh);
+    slices.push(mesh);
   }
-  drop(key){
-    const view=this.owners.get(key);if(!view)return;
-    view.removeFromParent();view.geometry.dispose();view.material.dispose();this.owners.delete(key);
+  group.userData = { slices, radius, time: 0, voidCenter: null, voidRadius: 0, sharedGeo: geo };
+  return group;
+}
+
+function placeSlice(mesh, radius, seed, voidCenter, voidRadius) {
+  // Deterministic hash-like pseudo-random placement inside Shrine cylinder, outside Void dome
+  const h = n => {
+    const s = Math.sin(seed * 127.1 + n * 311.7) * 43758.5453;
+    return s - Math.floor(s);
+  };
+  let px = 0, py = 2, pz = 0;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const ang = h(1 + attempt * 4) * Math.PI * 2;
+    const r = Math.sqrt(0.06 + 0.92 * h(2 + attempt * 4)) * radius;
+    px = Math.cos(ang) * r;
+    pz = Math.sin(ang) * r;
+    py = 0.8 + h(3 + attempt * 4) * 18.5;
+    if (!voidCenter || voidRadius <= 0) break;
+    const dx = px - voidCenter[0], dy = py - voidCenter[1], dz = pz - voidCenter[2];
+    if (dx * dx + dy * dy + dz * dz > (voidRadius + 1.2) * (voidRadius + 1.2)) break;
   }
-  sync(items){
-    const live=new Set();
-    for(const d of items??[]){
-      if(d.id!=="malevolent_shrine"||!valid(d.center)||!(d.remaining>0))continue;
-      const k=d.owner+":"+d.opened_at;live.add(k);
-      const e=d.environment_cut, first=!this.seen.has(k),last=this.seen.get(k)||0;
-      this.seen.set(k,last);
-      if(!e||!Number.isSafeInteger(e.pulse)||e.pulse<=last)continue;
-      this.seen.set(k,e.pulse);
-      // Reconnecting mid-domain must never replay a stale cut.
-      if(first||!Number.isFinite(e.at)||!Number.isFinite(d.age)||!Number.isFinite(d.opened_at)
-          ||d.opened_at+d.age-e.at>LIFE||!Array.isArray(e.contacts))continue;
-      this.drop(k); const points=[], colors=[];
-      const add=(v,c)=>{points.push(...v);colors.push(...c);};
-      for(const [i,p] of e.contacts.filter(valid).slice(0,4).entries()){
-        const a=(i*1.738+e.pulse*2.39996);
-        const x=Math.cos(a),z=Math.sin(a),y=.35+.38*(i%2);
-        const P=(l,w)=>[p[0]+l*x-w*z,p[1]+.11+l*y+w*.42,p[2]+l*z+w*x];
-        // Tapered dark incision beside a single chalk-white cutting edge.
-        // Short, local to the material, depth-tested; never caster-to-screen rays.
-        const tris=[[-1.2,0],[0,.16],[1.25,0],[-1.2,0],[1.25,0],[0,-.05]];
-        for(let j=0;j<tris.length;j++)add(P(...tris[j]),j<3?[.10,.012,.026]:[1.,.73,.64]);
+  mesh.position.set(px, py, pz);
+  mesh.rotation.set(
+    (h(11) - 0.5) * 2.2,
+    h(12) * Math.PI * 2,
+    (h(13) - 0.5) * 2.8,
+  );
+  mesh.scale.set(mesh.userData.length, mesh.userData.width, 1);
+}
+
+export class ShrineCutMarks {
+  constructor(root) {
+    this.root = root;
+    this.owners = new Map();
+    this.storms = new Map();
+    this.seen = new Map();
+  }
+  drop(key) {
+    const view = this.owners.get(key);
+    if (!view) return;
+    view.removeFromParent();
+    view.geometry.dispose();
+    view.material.dispose();
+    this.owners.delete(key);
+  }
+  dropStorm(key) {
+    const storm = this.storms.get(key);
+    if (!storm) return;
+    storm.removeFromParent();
+    storm.userData.sharedGeo?.dispose();
+    for (const m of storm.userData.slices || []) m.material.dispose();
+    this.storms.delete(key);
+  }
+  sync(items) {
+    const list = Array.isArray(items) ? items : [];
+    const voidDom = list.find(d => d?.id === "unlimited_void" && valid(d.center) && d.remaining > 0);
+    const live = new Set();
+    for (const d of list) {
+      if (d?.id !== "malevolent_shrine" || !valid(d.center) || !(d.remaining > 0)) continue;
+      const k = d.owner + ":" + d.opened_at;
+      live.add(k);
+
+      // 1. Omnipresent 3D slash storm across the active Shrine radius
+      let storm = this.storms.get(k);
+      if (!storm) {
+        storm = createSlashStorm(d.radius || 42);
+        this.root.add(storm);
+        this.storms.set(k, storm);
       }
-      if(!points.length||this.owners.size>=4)continue;
-      const g=new THREE.BufferGeometry();
-      g.setAttribute("position",new THREE.Float32BufferAttribute(points,3));
-      g.setAttribute("color",new THREE.Float32BufferAttribute(colors,3));
-      const v=new THREE.Mesh(g,new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide,
-        transparent:true,depthWrite:false,depthTest:true,polygonOffset:true,polygonOffsetFactor:-1}));
-      v.name="authoritative-shrine-surface-cuts";v.userData.age=0;this.root.add(v);this.owners.set(k,v);
+      storm.position.set(d.center[0], 0, d.center[2]);
+      storm.userData.radius = d.radius || 42;
+      if (voidDom) {
+        storm.userData.voidCenter = [
+          voidDom.center[0] - d.center[0],
+          voidDom.center[1],
+          voidDom.center[2] - d.center[2],
+        ];
+        storm.userData.voidRadius = voidDom.radius || 26;
+      } else {
+        storm.userData.voidCenter = null;
+        storm.userData.voidRadius = 0;
+      }
+
+      // 2. Authoritative surface-contact X-crosshatch cleave marks
+      const e = d.environment_cut, first = !this.seen.has(k), last = this.seen.get(k) || 0;
+      this.seen.set(k, last);
+      if (!e || !Number.isSafeInteger(e.pulse) || e.pulse <= last) continue;
+      this.seen.set(k, e.pulse);
+      if (first || !Number.isFinite(e.at) || !Number.isFinite(d.age) || !Number.isFinite(d.opened_at)
+          || d.opened_at + d.age - e.at > LIFE || !Array.isArray(e.contacts)) continue;
+      this.drop(k);
+      const points = [], colors = [];
+      const add = (v, c) => { points.push(...v); colors.push(...c); };
+      for (const [i, p] of e.contacts.filter(valid).slice(0, 4).entries()) {
+        for (const cross of [0, 1]) {
+          const a = i * 1.738 + e.pulse * 2.39996 + cross * 1.48;
+          const x = Math.cos(a), z = Math.sin(a), y = (cross ? -0.45 : 0.48) + 0.25 * (i % 2);
+          const P = (l, w) => [p[0] + l * x - w * z, p[1] + 0.15 + l * y + w * 0.42, p[2] + l * z + w * x];
+          const tris = [[-2.6, 0], [0, 0.34], [2.7, 0], [-2.6, 0], [2.7, 0], [0, -0.14]];
+          for (let j = 0; j < tris.length; j++) add(P(...tris[j]), j < 3 ? [0.95, 0.12, 0.22] : [1.0, 0.92, 0.94]);
+        }
+      }
+      if (!points.length || this.owners.size >= 4) continue;
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
+      g.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+      const v = new THREE.Mesh(g, new THREE.MeshBasicMaterial({
+        vertexColors: true, side: THREE.DoubleSide,
+        transparent: true, depthWrite: false, depthTest: true,
+        blending: THREE.AdditiveBlending,
+        polygonOffset: true, polygonOffsetFactor: -1,
+      }));
+      v.name = "authoritative-shrine-surface-cuts";
+      v.userData.age = 0;
+      this.root.add(v);
+      this.owners.set(k, v);
     }
-    for(const key of this.seen.keys())if(!live.has(key)){this.seen.delete(key);this.drop(key);}
+    for (const key of this.seen.keys()) if (!live.has(key)) { this.seen.delete(key); this.drop(key); }
+    for (const key of this.storms.keys()) if (!live.has(key)) this.dropStorm(key);
   }
-  update(dt){for(const [k,v] of this.owners){v.userData.age+=dt;v.material.opacity=Math.max(0,1-v.userData.age/LIFE);if(v.userData.age>=LIFE)this.drop(k);}}
-  clear(){for(const k of this.owners.keys())this.drop(k);this.seen.clear();}
+  update(dt) {
+    const step = Math.min(0.12, Math.max(0, Number(dt) || 0));
+    for (const [k, v] of this.owners) {
+      v.userData.age += step;
+      v.material.opacity = Math.max(0, 1 - v.userData.age / LIFE);
+      if (v.userData.age >= LIFE) this.drop(k);
+    }
+    for (const storm of this.storms.values()) {
+      const u = storm.userData;
+      u.time += step;
+      for (const m of u.slices) {
+        const mu = m.userData;
+        mu.phase += step;
+        if (mu.phase >= mu.duration || mu.seed === Math.floor(mu.seed)) {
+          if (mu.phase >= mu.duration) {
+            mu.phase %= mu.duration;
+            mu.seed += 7.131;
+          }
+          placeSlice(m, u.radius, mu.seed, u.voidCenter, u.voidRadius);
+        }
+        const t = mu.phase / mu.duration;
+        // Sharp razor flash-in and swift slice-out
+        const flash = t < 0.22 ? t / 0.22 : Math.pow(1 - (t - 0.22) / 0.78, 1.6);
+        m.material.opacity = Math.max(0, Math.min(0.95, flash * 0.92));
+        m.scale.x = mu.length * (0.55 + 0.75 * t);
+      }
+    }
+  }
+  clear() {
+    for (const k of this.owners.keys()) this.drop(k);
+    for (const k of this.storms.keys()) this.dropStorm(k);
+    this.seen.clear();
+  }
 }

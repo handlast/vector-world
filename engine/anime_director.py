@@ -729,8 +729,8 @@ class AnimeBattleDirector:
         point = sight.point(max(.01, distance))
         dx,_,dz = sight.direction
         h = max(1.e-6, math.hypot(dx,dz))
-        side = .18 * actor.size
-        offset = (-dz/h * side, -.20 * actor.size, dx/h * side)
+        side = .08 * actor.size
+        offset = (-dz/h * side, -.10 * actor.size, dx/h * side)
         shift = math.hypot(*offset)
         # If the emitting hand would clip the wall, use the eye-side of it;
         # the ensuing swept physical flight still owns impact and penetration.
@@ -967,6 +967,54 @@ class AnimeBattleDirector:
 
             if kind == "blue_persistent":
                 if blue_field.step(bridge, orb, dt):
+                    # Lapse Blue devours everything in its gravity well: actors, enemy projectiles, and surrounding rubble
+                    bx, by, bz = float(pos[0]), float(pos[1]), float(pos[2])
+                    owner_id = str(orb.get("owner_id", "") or (gojo.identifier if gojo is not None else ""))
+                    owner_actor = bridge.game.roster.actors.get(owner_id) or gojo
+                    owner_faction = getattr(owner_actor, "faction", "ally")
+                    pull_r = max(14.5, float(orb.get("radius", 2.2)) * 5.2)
+                    for target in bridge.game.roster.actors.values():
+                        if not target.alive or not target.roster_visible or target.identifier == owner_id:
+                            continue
+                        if not boss_ai.are_factions_hostile(owner_faction, target.faction):
+                            continue
+                        dx = bx - float(target.anchor[0])
+                        dz = bz - float(target.anchor[1])
+                        d_xz = math.hypot(dx, dz)
+                        if 0.6 < d_xz <= pull_r:
+                            pull_step = min(d_xz - 0.5, (14.5 * (1.0 - 0.45 * (d_xz / pull_r))) * dt)
+                            boss_ai._move_actor(
+                                bridge.game,
+                                target,
+                                (dx / d_xz) * pull_step,
+                                (dz / d_xz) * pull_step,
+                                allow_wall_pass=False,
+                            )
+                        if d_xz <= 4.4 and abs(by - (float(target.base_y) + 1.8)) <= 5.5:
+                            tick_dmg = 22.0 * dt
+                            target.hp = max(1.0, float(target.hp) - tick_dmg)
+                            target._hit_flash = max(float(getattr(target, "_hit_flash", 0.0)), 0.14)
+                    # Swallow hostile non-world-slash projectiles drawn into Blue's event horizon
+                    swallow_r = max(4.2, float(orb.get("radius", 2.2)) * 2.1)
+                    kept_projs = []
+                    for proj in bridge.game.combat_feel.projectiles:
+                        if (proj.skill_name != "world_cutting_slash"
+                                and boss_ai.are_factions_hostile(owner_faction, proj.faction)
+                                and math.dist(proj.position, (bx, by, bz)) <= swallow_r):
+                            bridge.game.combat_feel.spawn_text((bx, by + 2.2, bz), "苍 · 吞噬!", "#4de2ff", duration=0.75)
+                            bridge.game.combat_feel.spawn_shock_ring((bx, by, bz), max_radius=5.5, color="#4de2ff", duration=0.32)
+                            continue
+                        kept_projs.append(proj)
+                    bridge.game.combat_feel.projectiles = kept_projs
+                    # Periodic structural uproot so Blue visibly tears apart nearby buildings/debris
+                    orb["_devour_cd"] = float(orb.get("_devour_cd", 0.0)) - dt
+                    if orb["_devour_cd"] <= 0.0:
+                        orb["_devour_cd"] = 0.42
+                        if hasattr(bridge.game, "destruct_environment"):
+                            try:
+                                bridge.game.destruct_environment("uproot", (bx, by, bz), 8.2, strength=1.45)
+                            except Exception:
+                                pass
                     survivors.append(orb)
 
             elif kind == "red_homing":

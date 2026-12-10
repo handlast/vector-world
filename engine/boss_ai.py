@@ -120,6 +120,7 @@ PRESET_DEFAULT_ARCHETYPE = {
     "mahoraga": "brawler",
     "colossus": "brawler",
     "warden": "brawler",
+    "dual_scale_pivot": "brawler",
     "sukuna_vessel": "domain_master",
     "abyss_seraph": "domain_master",
     "merlin_archmage": "caster",
@@ -637,7 +638,10 @@ def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIP
     attacker._strike_timer = 0.28
     attacker._combo_step = int(getattr(attacker, '_combo_step', 0)) + 1
     if actual > 0.0:
-        target._recoil_timer = 0.22
+        target._recoil_timer = max(float(getattr(target, "_recoil_timer", 0.0)), 0.34)
+        target._hit_flash = max(float(getattr(target, "_hit_flash", 0.0)), 0.30)
+        target._last_hit_at = float(getattr(game, "elapsed", 0.0))
+        target._last_hit_damage = round(float(actual), 1)
         observer = CONFIRMED_HIT_OBSERVERS.get(getattr(attacker, "preset", ""))
         if observer is not None:
             observer(game, attacker, target, skill_name, actual)
@@ -741,9 +745,33 @@ def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIP
             sound_fx.play("black_flash" if skill_name == "black_flash" else ("fuga" if skill_name in ("fuga_flame", "unlimited_purple", "hollow_purple") else "slash"))
         elif actual <= 0.1 and target.preset == "mahoraga":
             feel.spawn_text(tpos, "IMMUNE (ADAPTED)", "#ffd85c", duration=1.0)
+            if hasattr(feel, "spawn_shock_ring"):
+                feel.spawn_shock_ring((tx, ty + 1.8, tz), max_radius=4.0, color="#ffd85c", duration=0.35)
+        elif actual <= 0.1 and target.preset == "gojo_satoru":
+            feel.spawn_text(tpos, "无下限 · 弹开!", "#4de2ff", duration=0.85)
+            if hasattr(feel, "spawn_shock_ring"):
+                feel.spawn_shock_ring((tx, ty + 1.8, tz), max_radius=4.2, color="#4de2ff", duration=0.36)
         elif actual > 0.0:
-            feel.trigger_shake(0.32, 0.16, origin=tpos, cam_pos=cam_pos)
-            feel.spawn_text(tpos, f"-{actual:.0f}", "#ffffff", duration=0.85)
+            if actual >= 15.0:
+                feel.trigger_hitstop(0.055 if actual >= 50.0 else 0.036, kind="impact")
+            feel.trigger_shake(0.45 if actual >= 40.0 else 0.32, 0.20, origin=tpos, cam_pos=cam_pos)
+            feel.spawn_text(tpos, f"-{actual:.0f}", "#ffe082" if actual >= 40.0 else "#ffffff", duration=0.95)
+        if actual > 0.0 and hasattr(feel, "spawn_shock_ring"):
+            feel.spawn_shock_ring((tx, ty + 1.8, tz), max_radius=max(4.5, min(14.0, dest_r * 1.15)), color=arc_col, duration=0.42)
+        dm = getattr(game, "domain_manager", None)
+        if actual > 0.0 and dm is not None and target.identifier in getattr(dm, "active", {}):
+            heavy_interrupt = actual >= 45.0 or skill_name in (
+                "black_flash", "hollow_purple", "unlimited_purple", "reversal_red", "fuga_flame", "world_cutting_slash"
+            )
+            if heavy_interrupt:
+                dm.notify_owner_damaged(game, target.identifier, actual * 0.55)
+            dom_now = dm.active.get(target.identifier)
+            if dom_now is not None and dom_now.maintain_hp <= 1e-6:
+                if feel is not None and hasattr(feel, "spawn_text"):
+                    feel.spawn_text((tx, ty + 3.0, tz), "领域打断 · 崩坏!!", "#ff4d6d", duration=1.35)
+                dm.update(game, 0.016)
+            elif dom_now is not None and heavy_interrupt and feel is not None and hasattr(feel, "spawn_text"):
+                feel.spawn_text((tx, ty + 2.6, tz), "领域动摇!", "#ffd15c", duration=0.85)
     if hasattr(game, "_set_message"):
         game._set_message(hook_msg or f"{attacker.identifier.upper()} [{skill_name}] -> {target.identifier.upper()} (-{actual:.0f})")
     return actual
@@ -912,6 +940,11 @@ def _step_vertical_physics(game, actor, dt: float):
         # descending feet only; an upward head contact is a ceiling.
         if new_y <= cur_y and new_y <= support_y <= cur_y + .025:
             new_y, vy = support_y, 0.
+        ground_floor = max(-4.5, float(coll.ground_height(ax, az)) if coll is not None else 0.0)
+        if new_y < ground_floor:
+            new_y, vy = ground_floor, 0.0
+            if traversing:
+                actor._traverse_in_air, actor._traverse_drive = False, 0.0
         actor.base_y, actor._jump_vy = new_y, vy
         if traversing and sweep:
             h = sweep.head - sweep.feet
@@ -1095,6 +1128,42 @@ def _try_building_combat_tactic(game, actor, target, dist: float, dt: float, eve
         actor._bldg_tactic_cd = 1.6
         events.append(f"{actor.identifier}:cover_strafe")
     return False
+
+
+
+
+def _separate_overlapping_actors(game, actors: list):
+    """Soft+hard cylinder separation so fighters never walk or clip through each other."""
+    alive = [a for a in actors if a.alive and getattr(a, "roster_visible", True)]
+    n = len(alive)
+    for i in range(n):
+        a = alive[i]
+        for j in range(i + 1, n):
+            b = alive[j]
+            if abs(float(getattr(a, "base_y", 0.0)) - float(getattr(b, "base_y", 0.0))) > 3.2:
+                continue
+            ax, az = float(a.anchor[0]), float(a.anchor[1])
+            bx, bz = float(b.anchor[0]), float(b.anchor[1])
+            dx, dz = bx - ax, bz - az
+            dist = math.hypot(dx, dz)
+            min_sep = max(1.15, 0.58 * (float(getattr(a, "size", 1.0)) + float(getattr(b, "size", 1.0))))
+            if dist >= min_sep:
+                continue
+            if dist < 1e-4:
+                nx, nz = 1.0, 0.0
+            else:
+                nx, nz = dx / dist, dz / dist
+            overlap = min(min_sep - dist, 1.2)
+            a_player = bool(getattr(a, "_player_controlled", False))
+            b_player = bool(getattr(b, "_player_controlled", False))
+            if a_player and not b_player:
+                _move_actor(game, b, nx * overlap, nz * overlap, allow_wall_pass=False)
+            elif b_player and not a_player:
+                _move_actor(game, a, -nx * overlap, -nz * overlap, allow_wall_pass=False)
+            else:
+                half = overlap * 0.52
+                _move_actor(game, a, -nx * half, -nz * half, allow_wall_pass=False)
+                _move_actor(game, b, nx * half, nz * half, allow_wall_pass=False)
 
 
 def step_all(game, dt: float) -> list[str]:
@@ -1541,6 +1610,7 @@ def step_all(game, dt: float) -> list[str]:
                 _move_actor(game, _b, _ux * _push, _uz * _push)
 
     combat_feel.step_actor_animations(game, dt, float(getattr(game, "elapsed", 0.0)))
+    _separate_overlapping_actors(game, all_actors)
     return events
 
 

@@ -1,0 +1,23 @@
+{
+  "preset": "dual_scale_pivot",
+  "name": "双尺枢机",
+  "max_hp": 1150.0,
+  "max_poise": 360.0,
+  "speed": 1.15,
+  "center_height": 2.4,
+  "move_axis": [1.0, 0.0],
+  "move_span": 3.0,
+  "ellipsoids": [
+    [0.0, 2.15, 0.0, 1.05, 1.35, 0.95, "core_prism", "▓", "#2b323d", 6, 16],
+    [-1.28, 2.2, 0.26, 0.85, 1.05, 0.45, "left_shield_arm", "█", "#38414e", 5, 14]
+  ],
+  "rings": [
+    [0.0, 0.36, 0.0, 1.36, 20, "base_ring", "O", "#5d6878"]
+  ],
+  "beams": [
+    [[1.14, 2.49, 0.0], [1.48, 2.49, 0.0], 4, "right_shoulder_pivot", "+", "#d49b4b"],
+    [[1.48, 2.49, 0.0], [4.05, 2.49, 0.15], 12, "right_blade_arm", "/", "#c9d4e4"]
+  ],
+  "armor_parts": ["left_shield_arm"],
+  "core_part": "core_prism"
+}

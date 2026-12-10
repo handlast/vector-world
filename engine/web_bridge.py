@@ -138,6 +138,7 @@ class ArenaBridge:
             duel_preset="shinjuku" if scene_path is None else None,
             solid_web_roofs=True,
         )
+        self.game._anime_director = self.director
         if scene_id == skill_ab.SCENE_ID:
             self.game.spawn_duel_preset("shinjuku", anchors=(skill_ab.CASTER_START, skill_ab.TARGET_START))
         self.game.domain_manager.event_sequence = domain_sequence
@@ -402,6 +403,8 @@ class ArenaBridge:
             return "stun"
         if getattr(actor, "_tactical_state", "") == "evade_lateral" and float(getattr(actor, "_tactical_active_timer", 0.0)) > 0.0:
             return "dash"
+        if float(getattr(actor, "_recoil_timer", 0.0)) > 0.0 and float(getattr(actor, "_last_hit_damage", 0.0)) >= 35.0:
+            return "hit_heavy"
         if actor.stagger_remaining > 0.0 or float(getattr(actor, "_recoil_timer", 0.0)) > 0.0:
             return "hit"
         if actor.ai_telegraph > 0.0:
@@ -449,6 +452,47 @@ class ArenaBridge:
         end = (max(-bound, min(bound, start[0] + dx)),
                max(-bound, min(bound, start[1] + dz)))
         landing, blocked = self._player_sweep(actor).resolve(start, end, slide=slide)
+        # Solid actor-vs-actor cylinder separation while walking (Shunpo blink slide=False passes through space)
+        if slide and getattr(actor, "_player_controlled", False):
+            my_sz = float(getattr(actor, "size", 1.0))
+            my_y = float(getattr(actor, "base_y", 0.0))
+            lx, lz = float(landing[0]), float(landing[1])
+            for other in self.game.roster.actors.values():
+                if other is actor or not other.alive or not getattr(other, "roster_visible", True):
+                    continue
+                if abs(float(getattr(other, "base_y", 0.0)) - my_y) > 3.0:
+                    continue
+                ox, oz = float(other.anchor[0]), float(other.anchor[1])
+                min_sep = max(0.76, 0.38 * (my_sz + float(getattr(other, "size", 1.0))))
+                start_dist = math.hypot(start[0] - ox, start[1] - oz)
+                ddx, ddz = lx - ox, lz - oz
+                dist = math.hypot(ddx, ddz)
+                if dist < min_sep and dist < start_dist - 1e-4:
+                    blocked = True
+                    if dist < 1e-4:
+                        ddx, ddz = start[0] - ox, start[1] - oz
+                        dist = math.hypot(ddx, ddz) or 1.0
+                    nx, nz = ddx / dist, ddz / dist
+                    # Project remaining movement onto tangent around the actor capsule so walking slides smoothly past
+                    rem_x, rem_z = end[0] - start[0], end[1] - start[1]
+                    tx, tz = -nz, nx
+                    t_dot = rem_x * tx + rem_z * tz
+                    if abs(t_dot) < 1e-4 and (abs(rem_x) + abs(rem_z)) > 1e-4:
+                        t_dot = 0.25 * math.hypot(rem_x, rem_z)
+                    pushed = (
+                        max(-bound, min(bound, ox + nx * min_sep + tx * t_dot * 0.45)),
+                        max(-bound, min(bound, oz + nz * min_sep + tz * t_dot * 0.45)),
+                    )
+                    landing, wall_blk = self._player_sweep(actor).resolve(start, pushed, slide=slide)
+                    if wall_blk:
+                        pushed_plain = (
+                            max(-bound, min(bound, ox + nx * min_sep)),
+                            max(-bound, min(bound, oz + nz * min_sep)),
+                        )
+                        landing, wall_blk2 = self._player_sweep(actor).resolve(start, pushed_plain, slide=slide)
+                        if wall_blk2:
+                            landing = start
+                    lx, lz = float(landing[0]), float(landing[1])
         if math.dist(start, landing) > 1e-6:
             actor.anchor = landing
             rasterizer = self.game.rasterizer
@@ -495,6 +539,8 @@ class ArenaBridge:
                 tags.append("无穷")
             if getattr(actor, "_domain_rct_active", False):
                 tags.append("RCT")
+            if float(getattr(actor, "falling_blossom_remaining", 0.0)) > 0.0:
+                tags.append("落花之情")
         if actor.preset == "mahoraga":
             stacks = max(actor.adaptation_stacks.values(), default=0)
             tags.append(f"WHEEL {stacks}/4")
@@ -513,6 +559,8 @@ class ArenaBridge:
         t_tag = str(getattr(actor, "_tactical_tag", "") or "")
         if t_tag and (float(getattr(actor, "_tactical_active_timer", 0.0)) > 0.0 or float(getattr(actor, "_tactical_recovery_open", 0.0)) > 0.0):
             tags.append(t_tag)
+        if float(getattr(actor, "_black_flash_zone_until", 0.0)) > float(self.game.elapsed):
+            tags.append("黑闪ZONE")
         if self.invincible_until.get(actor.identifier, 0.0) > self.game.elapsed:
             tags.append("INVINCIBLE")
         return tags
@@ -563,6 +611,8 @@ class ArenaBridge:
                     "scale": round(float(actor.size), 3),
                     "eye_height": round(web_fps_aim.dims(actor)[0], 4),
                     "pose": self._actor_pose(actor),
+                    "hit_flash": round(float(getattr(actor, "_hit_flash", 0.0)), 3),
+                    "last_hit_damage": round(float(getattr(actor, "_last_hit_damage", 0.0)), 1),
                     "tags": self._actor_tags(actor),
                     "void_controlled": void_controlled(actor),
                     "player_controlled": player_controlled,
@@ -573,6 +623,9 @@ class ArenaBridge:
                     "tactical_state": str(getattr(actor, "_tactical_state", "neutral") or "neutral"),
                     "tactical_tag": str(getattr(actor, "_tactical_tag", "") or ""),
                     "power_scale": tactical_combat.actor_power_scale(actor),
+                    "severed_parts": sorted(str(part) for part in getattr(actor, "severed_parts", ())),
+                    "falling_blossom": round(float(getattr(actor, "falling_blossom_remaining", 0.0)), 2),
+                    "phase": int(getattr(actor, "phase", 1)),
                     "target": opponent.identifier if opponent is not None else "",
                 }
             )
@@ -862,8 +915,23 @@ class ArenaBridge:
         }
         effective_dt = max(0.0, min(0.08, float(dt) * float(self.game.time_scale)))
         self.game.update(effective_dt)
+        for _a in self.game.roster.actors.values():
+            if getattr(_a, "_hit_flash", 0.0) > 0.0:
+                _a._hit_flash = max(0.0, float(_a._hit_flash) - effective_dt)
+            if getattr(_a, "_recoil_timer", 0.0) > 0.0:
+                _a._recoil_timer = max(0.0, float(_a._recoil_timer) - effective_dt)
         self._advance_manual_cleave()
         self.director.step(self, effective_dt)
+        coll = getattr(self.game, "collision", None)
+        for _a in self.game.roster.actors.values():
+            if not _a.alive:
+                continue
+            _floor = max(-4.5, float(coll.ground_height(*_a.anchor)) if coll is not None else 0.0)
+            if float(getattr(_a, "base_y", 0.0)) < _floor - 0.15:
+                _a.base_y = _floor
+                _a._jump_vy = 0.0
+                _a._traverse_in_air = False
+                _a._traverse_drive = 0.0
         self.vector_compiler.step(self, effective_dt)
         for identifier, until in tuple(self.invincible_until.items()):
             actor = self.game.roster.actors.get(identifier)
@@ -931,9 +999,20 @@ class ArenaBridge:
     def _cast_domain_war(self, *, form="standard", restage=False):
         gojo = self._duelist(shinjuku_duel.GOJO_PRESET)
         sukuna = self._duelist(shinjuku_duel.SUKUNA_PRESET)
-        if gojo is None or sukuna is None or void_controlled(gojo) or void_controlled(sukuna):
+        if gojo is None or sukuna is None:
+            return False
+        if not restage and (void_controlled(gojo) or void_controlled(sukuna)):
             return False
         manager = self.game.domain_manager
+        if restage and not (manager.can_expand(gojo) and manager.can_expand(sukuna)):
+            # Deliberate user-triggered clash staging clears prior domain/burnout
+            # state without resetting HP or erasing terrain destruction.
+            manager.reset()
+            for actor in (gojo, sukuna):
+                actor.domain_burnout = 0.0
+                actor._domain_energy_spent = 0.0
+                if hasattr(actor, "_void_lock_sources"):
+                    actor._void_lock_sources.clear()
         if not (manager.can_expand(gojo) and manager.can_expand(sukuna)):
             return False
         closed = domain_engine.with_barrier_form(domain_engine.get_actor_domain_spec(gojo), form)
@@ -1015,6 +1094,13 @@ class ArenaBridge:
     def _spawn_skill(self, actor, skill: str, *, aim=None, origin=None, target=None, point_blank=False):
         if actor is None or void_controlled(actor):
             return False
+        if skill == "falling_blossom_emotion":
+            return self.game.domain_manager.activate_falling_blossom(self.game, actor)
+        if skill == "shrink_domain":
+            return self.game.domain_manager.shrink_domain(self.game, actor)
+        if skill == "terrain_vault":
+            import melee_combos
+            return bool(melee_combos.execute_terrain_vault(self, actor, opponent=target).get("ok"))
         opponent = target if target is not None else self._opponent(actor)
         if opponent is None and not (aim is not None and skill in combat_feel.PROJECTILE_VISUALS):
             return False
@@ -1110,6 +1196,22 @@ class ArenaBridge:
             return self.reset(scene_id)
         if self.skill_ab is not None:
             return {"ok": False, "command": kind, "reason": "range_uses_locked_cast"}
+        if kind == "spawn_actor":
+            preset = str(command.get("preset", "")).strip()
+            faction = str(command.get("faction", "sukuna") or "sukuna").strip()
+            allowed = set(prompt_rule_compiler.ALLOWED_SPAWNS) | set(world_runtime.PRESETS)
+            if preset not in allowed:
+                return {"ok": False, "command": kind, "reason": "unsupported_preset", "preset": preset}
+            spawned = self._spawn_rule_actor(preset, faction)
+            if spawned is None:
+                return {"ok": False, "command": kind, "reason": "spawn_unavailable", "preset": preset}
+            return {
+                "ok": True,
+                "command": kind,
+                "preset": preset,
+                "actor": spawned.identifier,
+                "faction": spawned.faction,
+            }
         if kind == "blue_focus":
             from blue_field import request
             return request(self, str(command.get("actor_id", "")), str(command.get("field_id", "")),
@@ -1169,20 +1271,36 @@ class ArenaBridge:
                 ok = self._spawn_skill(actor, "dismantle", point_blank=True)
                 return {"ok": ok, "skill": "dismantle", "variant": "point_blank", "actor": actor.identifier,
                         **({} if ok else {"reason": "point_blank_out_of_range"})}
+            sight = self._fps_aim(actor, command) if actor is not None else None
             if skill == "world_cutting_slash":
                 if not self._world_slash_ready(actor):
                     return {"ok": False, "skill": skill, "reason": "world_slash_locked"}
-                return {"ok": self.director.start_chant(self, actor, skill), "skill": skill}
+                return {"ok": self.director.start_chant(self, actor, skill, sight=sight), "skill": skill}
             if skill in DOMAIN_SKILLS:
                 instance = self._open_domain(actor, skill, form=str(command.get("form", "standard")))
                 state = self.game.domain_manager.actor_status(actor) if actor else {}
                 return {"ok": instance is not None, "skill": skill,
                         **({} if instance else {"reason": state.get("expand_reason") or "domain_unavailable"})}
+            if skill == "falling_blossom_emotion":
+                ok = self.game.domain_manager.activate_falling_blossom(self.game, actor)
+                return {"ok": ok, "skill": skill, "actor": actor.identifier if actor else "", "falling_blossom": round(float(getattr(actor, "falling_blossom_remaining", 0.0)), 2) if actor else 0.0}
+            if skill == "shrink_domain":
+                ok = self.game.domain_manager.shrink_domain(self.game, actor)
+                dom = self.game.domain_manager.active.get(actor.identifier) if actor else None
+                return {"ok": ok, "skill": skill, "actor": actor.identifier if actor else "", "barrier_form": getattr(dom.spec, "form", "") if dom is not None else ""}
+            if skill == "terrain_vault":
+                import melee_combos
+                return melee_combos.execute_terrain_vault(self, actor)
             if skill == "black_hole":
                 return {"ok": True, "skill": skill, "target": self._cast_building_black_hole()}
             if skill not in boss_ai.SKILL_DAMAGE_PROFILE:
                 raise ValueError("unsupported skill")
-            ok = self._spawn_skill(actor, skill)
+            ok = self._spawn_skill(
+                actor,
+                skill,
+                origin=sight.origin if sight is not None else None,
+                aim=sight.point(100.0) if sight is not None else None,
+            )
             result = {"ok": ok, "skill": skill}
             if skill in ("cleave", "dismantle"):
                 result["actor"] = actor.identifier
@@ -1224,8 +1342,17 @@ class ArenaBridge:
             elif forward or strafe:
                 vx, vz = self._player_direction(actor, command, forward, strafe)
                 blocked = self._move_player(actor, vx * 19.5 / 60.0, vz * 19.5 / 60.0, slide=True)
+            sight = self._fps_aim(actor, command)
+            chant = self.director.active_chant
+            if (
+                sight is not None
+                and chant is not None
+                and not chant.released
+                and chant.caster_id == actor.identifier
+                and chant.fps_direction is not None
+            ):
+                chant.fps_direction = sight.direction
             if skill_key:
-                sight = self._fps_aim(actor, command)
                 loadout = getattr(actor, "_vector_loadout", None)
                 if loadout is not None and skill_key in ("1", "2", "3", "4", "5") and loadout.get(skill_key):
                     return {**self._cast_loadout_slot(actor, skill_key, sight=sight), "blocked": blocked, "pos": list(actor.anchor)}
@@ -1235,6 +1362,8 @@ class ArenaBridge:
                         "2": "cleave",
                         "3": "fuga_flame",
                         "4": "black_flash",
+                        "9": "terrain_vault",
+                        "f": "terrain_vault",
                         "5": "malevolent_shrine",
                         "6": "world_cutting_slash",
                     }
@@ -1244,8 +1373,12 @@ class ArenaBridge:
                         "2": "reversal_red",
                         "3": "hollow_purple",
                         "4": "black_flash",
+                        "9": "terrain_vault",
+                        "f": "terrain_vault",
                         "5": "unlimited_void",
                         "6": "unlimited_purple",
+                        "7": "falling_blossom_emotion",
+                        "8": "shrink_domain",
                     }
                 )
                 skill = preset_skills.get(skill_key) or PLAYER_CAST_SKILLS.get(skill_key)
@@ -1253,6 +1386,17 @@ class ArenaBridge:
                     if actor.identifier in self._manual_cleave:
                         return {"ok": False, "reason": "cast_busy", "skill": skill}
                     burnout_left = float(getattr(actor, "domain_burnout", 0.0))
+                    if skill == "falling_blossom_emotion":
+                        ok = self.game.domain_manager.activate_falling_blossom(self.game, actor)
+                        return {"ok": ok, "actor": actor.identifier, "skill": skill, "falling_blossom": round(float(getattr(actor, "falling_blossom_remaining", 0.0)), 2), "pos": list(actor.anchor), "blocked": blocked}
+                    if skill == "shrink_domain":
+                        ok = self.game.domain_manager.shrink_domain(self.game, actor)
+                        dom = self.game.domain_manager.active.get(actor.identifier)
+                        return {"ok": ok, "actor": actor.identifier, "skill": skill, "barrier_form": getattr(dom.spec, "form", "") if dom is not None else "", "pos": list(actor.anchor), "blocked": blocked}
+                    if skill == "terrain_vault":
+                        import melee_combos
+                        res = melee_combos.execute_terrain_vault(self, actor)
+                        return {**res, "blocked": blocked}
                     if burnout_left > 0.0 and skill in shinjuku_duel.INNATE_CT_SKILLS:
                         self.event_feed.append({"t": round(float(self.game.elapsed), 2), "text": f"⚠ 术式熔断中（剩余 {burnout_left:.1f}s）！无法发动固有术式 — 可用体术/黑闪，或按 [R] 反转术式强行修复！"})
                         return {
@@ -1364,35 +1508,14 @@ class ArenaBridge:
                     return {"ok": False, "reason": "path_blocked"}
                 hit_pos = boss_ai._actor_pos(opponent)
 
-            step = int(getattr(actor, "_player_combo_idx", 0)) % 4
-            actor._player_combo_idx = (step + 1) % 4
-            actions = ["combo_jab", "combo_hook", "combo_kick", "combo_launch"]
-            act_name = actions[step]
-            self.director.active_combo = None
-            self.director._set_action(actor.identifier, act_name, 0.30)
-            self.director._set_action(
-                opponent.identifier,
-                "launched" if step == 3 else "hit_flinch",
-                0.34,
-                airborne=(step == 3),
-                hit_flash=0.22,
-            )
-            dmg = [24.0, 30.0, 42.0, 48.0][step]
-            opponent.hp = max(1.0, float(opponent.hp) - dmg)
-            self.game.combat_feel.spawn_slash_arc(
-                sight.origin if sight else (float(actor.anchor[0]), float(actor.base_y) + 2.2, float(actor.anchor[1])),
+            import melee_combos
+            return melee_combos.execute_melee_attack(
+                self,
+                actor,
+                opponent,
                 hit_pos,
-                color="#5cf4ff",
-                combo_step=step,
-                duration=0.28,
+                origin=sight.origin if sight else None,
             )
-            if step >= 2:
-                self.game.combat_feel.spawn_shock_ring(hit_pos, max_radius=8.5, color="#5cf4ff", duration=0.40)
-                if hasattr(self.game, "destruct_environment"):
-                    try:
-                        self.game.destruct_environment("blast", hit_pos, 7.5, strength=2.0)
-                    except Exception:
-                        pass
             self.director._emit_cue("chant_beat", beat=step, total=4, color="#5cf4ff")
             return {"ok": True, "command": kind, "actor": actor.identifier, "target": opponent.identifier,
                     "contact": list(hit_pos), "action": act_name, "combo_step": step + 1}
@@ -1455,7 +1578,7 @@ class ArenaBridge:
         for action in compiled.program["actions"]:
             kind = action["type"]
             if kind == "domain_clash":
-                ok = self._cast_domain_war()
+                ok = self._cast_domain_war(restage=True)
                 effects.append({"type": kind, "ok": ok})
                 continue
             actor = self._duelist(shinjuku_duel.SUKUNA_PRESET) if action.get("actor") == "sukuna" else default_actor
@@ -1557,6 +1680,27 @@ class ArenaBridge:
 
 
 app = FastAPI(title="Anime Arena", docs_url=None, redoc_url=None)
+_active_server: uvicorn.Server | None = None
+_active_ws_clients = 0
+_shutdown_task: asyncio.Task | None = None
+_auto_shutdown_delay = 3.0
+
+
+def _cancel_pending_shutdown():
+    global _shutdown_task
+    if _shutdown_task is not None and not _shutdown_task.done():
+        _shutdown_task.cancel()
+    _shutdown_task = None
+
+
+async def _delayed_shutdown(delay: float):
+    try:
+        await asyncio.sleep(delay)
+        if _active_ws_clients == 0 and _active_server is not None:
+            print("All arena tabs closed; shutting down server...", flush=True)
+            _active_server.should_exit = True
+    except asyncio.CancelledError:
+        return
 
 
 @app.get("/")
@@ -1566,7 +1710,10 @@ async def index():
 
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
+    global _active_ws_clients, _shutdown_task
     await websocket.accept()
+    _active_ws_clients += 1
+    _cancel_pending_shutdown()
     vector_stream = str(websocket.query_params.get("vector", "")).lower() in (
         "1",
         "true",
@@ -1606,6 +1753,10 @@ async def websocket_endpoint(websocket: WebSocket):
         pass
     finally:
         bridge.close()
+        _active_ws_clients = max(0, _active_ws_clients - 1)
+        if _active_ws_clients == 0 and _active_server is not None and _auto_shutdown_delay > 0.0:
+            _cancel_pending_shutdown()
+            _shutdown_task = asyncio.create_task(_delayed_shutdown(_auto_shutdown_delay))
 
 
 app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
@@ -1643,7 +1794,11 @@ def main(argv=None):
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--open-browser", action="store_true",
                         help="Open the Three.js game after this server has started.")
+    parser.add_argument("--auto-shutdown-delay", type=float, default=3.0,
+                        help="Seconds to wait after the last browser tab closes before shutting down (0 disables).")
     args = parser.parse_args(argv)
+    global _active_server, _auto_shutdown_delay
+    _auto_shutdown_delay = max(0.0, float(args.auto_shutdown_delay))
     config = uvicorn.Config(
         app,
         host=args.host,
@@ -1652,7 +1807,12 @@ def main(argv=None):
         access_log=False,
     )
     server_class = _BrowserLaunchServer if args.open_browser else uvicorn.Server
-    server_class(config).run()
+    server = server_class(config)
+    _active_server = server
+    try:
+        server.run()
+    finally:
+        _active_server = None
 
 
 if __name__ == "__main__":

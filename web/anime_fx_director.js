@@ -629,38 +629,162 @@ export class AnimeFxDirector {
         const isUnlim = orb.kind === "unlimited_purple";
         const coreCol = isBlue ? 0x38d8ff : isRed ? 0xff2448 : 0xc864ff;
 
-        const core = new THREE.Mesh(
-          new THREE.SphereGeometry(isBlue ? 0.86 : 0.96, 22, 16),
-          new THREE.MeshBasicMaterial({
-            color: isBlue ? 0x061a36 : isRed ? 0xffe4ea : 0x240644,
-            transparent: !isBlue,
-            opacity: isBlue ? 1.0 : isUnlim ? 0.78 : 0.94,
-            blending: isBlue ? THREE.NormalBlending : THREE.AdditiveBlending,
-            depthWrite: isBlue,
-          }),
-        );
-        g.add(core);
-
-        const outer = new THREE.Mesh(
-          new THREE.SphereGeometry(1.18, 20, 14),
-          new THREE.MeshBasicMaterial({
-            color: coreCol,
-            transparent: true,
-            opacity: isUnlim ? 0.26 : 0.20,
-            blending: THREE.AdditiveBlending,
-            depthWrite: false,
-          }),
-        );
-        g.add(outer);
-
+        const isPurple = !isBlue && !isRed;
         const rings = [];
-        {
+        const arcs = [];
+        let pulseShell = null;
+        let blastPillar = null;
+
+        if (isPurple) {
+          // Anime-grade Hollow Purple / Unlimited Purple multi-layered singularity
+          const voidCore = new THREE.Mesh(
+            new THREE.SphereGeometry(0.62, 24, 18),
+            new THREE.MeshBasicMaterial({
+              color: 0x16022e,
+              transparent: false,
+              depthWrite: true,
+            }),
+          );
+          g.add(voidCore);
+
+          const plasmaCore = new THREE.Mesh(
+            new THREE.SphereGeometry(0.84, 24, 18),
+            new THREE.MeshBasicMaterial({
+              color: 0xf7d4ff,
+              transparent: true,
+              opacity: isUnlim ? 0.88 : 0.78,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            }),
+          );
+          g.add(plasmaCore);
+
+          pulseShell = new THREE.Mesh(
+            new THREE.SphereGeometry(1.24, 24, 18),
+            new THREE.MeshBasicMaterial({
+              color: 0xb836ff,
+              transparent: true,
+              opacity: isUnlim ? 0.42 : 0.32,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+              side: THREE.DoubleSide,
+            }),
+          );
+          g.add(pulseShell);
+
+          // Outer incandescent magenta corona
+          const corona = new THREE.Mesh(
+            new THREE.SphereGeometry(1.58, 20, 14),
+            new THREE.MeshBasicMaterial({
+              color: 0x7c14ff,
+              transparent: true,
+              opacity: isUnlim ? 0.22 : 0.14,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            }),
+          );
+          g.add(corona);
+
+          // Fusing Blue (苍) + Red (赫) + Imaginary Violet (茈) warped gravitational rings
+          const ringSpecs = [
+            { r: 1.42, t: 0.055, col: 0x38d8ff, op: 0.85, rx: 0.55, ry: 0.35 },
+            { r: 1.56, t: 0.055, col: 0xff2854, op: 0.85, rx: -0.68, ry: 0.82 },
+            { r: 1.82, t: 0.075, col: 0xe27cff, op: 0.72, rx: Math.PI * 0.5, ry: 0.0 },
+            { r: 2.15, t: 0.042, col: 0xffffff, op: 0.58, rx: 1.15, ry: -0.45 },
+          ];
+          for (const spec of ringSpecs) {
+            const rMesh = new THREE.Mesh(
+              new THREE.TorusGeometry(spec.r, spec.t, 8, 48),
+              new THREE.MeshBasicMaterial({
+                color: spec.col,
+                transparent: true,
+                opacity: spec.op,
+                blending: THREE.AdditiveBlending,
+                depthWrite: false,
+              }),
+            );
+            rMesh.rotation.set(spec.rx, spec.ry, 0);
+            g.add(rMesh);
+            rings.push(rMesh);
+          }
+
+          // 10 crackling 3D imaginary-mass lightning arcs radiating around the singularity
+          const arcCount = isUnlim ? 12 : 8;
+          for (let a = 0; a < arcCount; a += 1) {
+            const theta = (a / arcCount) * Math.PI * 2;
+            const phi = ((a % 3) - 1) * 0.65;
+            const pts = [];
+            for (let s = 0; s <= 7; s += 1) {
+              const frac = s / 7;
+              const rad = 0.72 + frac * (isUnlim ? 1.75 : 1.35);
+              const jit = (s > 0 && s < 7) ? 0.24 : 0.0;
+              const ang = theta + (s * 0.22) * (a % 2 ? 1 : -1);
+              pts.push(new THREE.Vector3(
+                Math.cos(ang) * Math.cos(phi) * rad + (Math.random() - 0.5) * jit,
+                Math.sin(phi) * rad + (Math.random() - 0.5) * jit,
+                Math.sin(ang) * Math.cos(phi) * rad + (Math.random() - 0.5) * jit,
+              ));
+            }
+            const arcMesh = new THREE.Mesh(
+              new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 16, 0.032, 4, false),
+              new THREE.MeshBasicMaterial({
+                color: a % 3 === 0 ? 0xffffff : (a % 2 === 0 ? 0xe58cff : 0x5ae2ff),
+                transparent: true,
+                opacity: 0.92,
+                blending: THREE.AdditiveBlending,
+                depthWrite: false,
+              }),
+            );
+            g.add(arcMesh);
+            arcs.push(arcMesh);
+          }
+
+          if (isUnlim) {
+            // Towering vertical singularity blast column + wide shockwave halo
+            blastPillar = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.42, 1.35, 9.0, 20, 1, true),
+              new THREE.MeshBasicMaterial({
+                color: 0xd46bff,
+                transparent: true,
+                opacity: 0.24,
+                blending: THREE.AdditiveBlending,
+                depthWrite: false,
+                side: THREE.DoubleSide,
+              }),
+            );
+            g.add(blastPillar);
+          }
+        } else {
+          const core = new THREE.Mesh(
+            new THREE.SphereGeometry(isBlue ? 0.86 : 0.96, 22, 16),
+            new THREE.MeshBasicMaterial({
+              color: isBlue ? 0x061a36 : 0xffe4ea,
+              transparent: !isBlue,
+              opacity: isBlue ? 1.0 : 0.94,
+              blending: isBlue ? THREE.NormalBlending : THREE.AdditiveBlending,
+              depthWrite: isBlue,
+            }),
+          );
+          g.add(core);
+
+          const outer = new THREE.Mesh(
+            new THREE.SphereGeometry(1.18, 20, 14),
+            new THREE.MeshBasicMaterial({
+              color: coreCol,
+              transparent: true,
+              opacity: 0.22,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            }),
+          );
+          g.add(outer);
+
           const r = new THREE.Mesh(
             new THREE.TorusGeometry(1.36, 0.032, 6, 36),
             new THREE.MeshBasicMaterial({
               color: coreCol,
               transparent: true,
-              opacity: 0.52,
+              opacity: 0.56,
               blending: THREE.AdditiveBlending,
               depthWrite: false,
             }),
@@ -671,15 +795,29 @@ export class AnimeFxDirector {
         }
 
         this.root.add(g);
-        entry = { group: g, rings, kind: orb.kind };
+        entry = { group: g, rings, arcs, pulseShell, blastPillar, kind: orb.kind, phase: 0 };
         this.orbMeshes.set(orb.id, entry);
       }
+      entry.phase = (entry.phase || 0) + 0.16;
       entry.group.position.set(orb.pos[0], orb.pos[1], orb.pos[2]);
       entry.group.scale.setScalar(Math.max(0.6, orb.radius || 1.5));
       entry.rings.forEach((ring, idx) => {
-        ring.rotation.z += 0.08 * (idx % 2 ? -1 : 1);
-        ring.rotation.x += 0.04;
+        ring.rotation.z += (idx % 2 ? -0.14 : 0.14);
+        ring.rotation.x += 0.055 * (idx === 2 ? 0.25 : 1);
       });
+      if (entry.pulseShell) {
+        const s = 1.0 + Math.sin(entry.phase * 2.4) * 0.09;
+        entry.pulseShell.scale.setScalar(s);
+      }
+      if (entry.blastPillar) {
+        entry.blastPillar.rotation.y += 0.09;
+      }
+      if (entry.arcs?.length) {
+        entry.arcs.forEach((arc, idx) => {
+          arc.rotation.y += (idx % 2 ? 0.18 : -0.15);
+          arc.rotation.z += 0.07;
+        });
+      }
     }
     for (const [id, entry] of this.orbMeshes) {
       if (!seen.has(id)) {
