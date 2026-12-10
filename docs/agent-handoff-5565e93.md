@@ -20,8 +20,8 @@
 
 - 执行方式：本轮全程由当前主会话单代理串行执行。禁止创建、恢复、唤醒或委派子代理；下文 A/B/C 与并行说明只作为历史工作范围保留。
 - 旧任务状态：`first_punch_combat`、`gojo_character_sample`、`first_punch_replay` 均在启动后被 provider 以 `invalid_request_error` 拒绝，未执行工具、未形成独立工作树或输出。短恢复调用返回 `live agent path not found`；不再重试，主代理从仓库现状接手。
-- 仓库现场：分支 `codex/vectorfix5-wip`；M1 实现 `62e3d6c`，M1 交接 `d3418de`，M2 实现 `84d5994`，M2 交接 `88e8312`，M3 技术实现 `fee73b1`；远端同名分支仍停在 `183aa37`。
-- 服务现场：PID `1696`，工作目录为仓库根，命令 `D:\Python\Python312\python.exe engine\web_bridge.py --port 8799 --no-auto-shutdown`，HTTP 200；8765 不使用。日志为 `tmp/first-punch/arena-8799-20261211-m3b-20261211-030300.*.log`。浏览器上下文关闭时服务端会记录 `ConnectionResetError WinError 10054`，对应用户页面主动断开；采集页面 `errors=[]`。
+- 仓库现场：分支 `codex/vectorfix5-wip`；M1 实现 `62e3d6c`，M1 交接 `d3418de`，M2 实现 `84d5994`，M2 交接 `88e8312`，M3 技术实现 `fee73b1`，M4 坐标/径向物理第一批 `b76fca3`；远端同名分支仍停在 `183aa37`。
+- 服务现场：PID `26972`，工作目录为仓库根，命令 `D:\Python\Python312\python.exe engine\web_bridge.py --port 8799 --no-auto-shutdown`，HTTP 200；8765 不使用。当前日志为 `tmp/first-punch/arena-8799-20261211-m4-bluefield-final.*.log`；更早日志保留不覆盖。浏览器上下文关闭时服务端会记录 `ConnectionResetError WinError 10054`，对应用户页面主动断开；采集页面 `errors=[]`。
 - 阶段 0 基线：`tmp/first-punch/baseline-183aa37-r5/`。包含玩家视角/宽侧视截图、同一 WebSocket 战局的 mixed-view WebM 和 `baseline-183aa37-r5.json`。
 - 基线输入证据：正常第一视角按四次 `J`，服务端 ack 顺序为 `combo_jab / combo_hook / combo_kick / combo_launch`。
 - 基线行为结论：第四拳能扣血并播放 `combo_launch`，但当前 `player_attack` 没有写入持续 `knockback_vel`，因此没有可归因于第四拳的跨街飞行和首次身体撞墙破口；不能标记 A。
@@ -75,6 +75,22 @@
 - 分项状态：测试通过（`test_first_punch + test_web_bridge + test_boss_ai` 共 27/27）；资产文件生成成功；8799 服务运行成功；玩家亲手可玩与审美确认尚未完成。
 - 复现入口：`python tools/capture_gojo_asset.py --url http://127.0.0.1:8799/ --out-dir tmp/first-punch/m3-replay`。脚本要求自动 VRM、单角色替换、humanoid 和拳峰前向自检同时成立。
 - 剩余问题：样板仍明显是技术原型；额鼻下颌、白发束、肩颈、高领、拳峰、脚底蒙皮和侧视剪影需要美术取舍。主动作是向下偏前的重拳，视觉不够接近正式“崩拳”；第一人称仍是独立手部 rig，自身 VRM 会隐藏，遮挡与手势需要用户实机评价。未取得用户审美确认前不改为 `已验证`。
+
+### 0.5 阶段 4：准星、弹道、苍赫与首批技能画面（2026-12-11）
+
+- 状态：`进行中`。坐标可信度和苍赫基础物理已通过技术回归与自动浏览器输入；世界斩切面可读性、茈的完整洞口表现和用户亲手验收仍待完成。
+- 提交：`b76fca3`。该提交包含训练场真实眼位/射线/首碰遥测、投射物事件、苍持久场接入、苍赫径向回归、融合单次伤害和接触后硬直。
+- 实际入口：`http://127.0.0.1:8799/` 切到“技能破坏测试场”，正常数字键 `1` 苍、`2` 赫、`3` 茈；`G` 切到宿傩后数字键 `6` 世界斩。训练场命令链为 `player_control → skill_result → projectile/projectile_events/director.limitless_orbs`。
+- 复现路线：`D:\Python\Python312\python.exe engine\web_bridge.py --port 8799 --no-auto-shutdown`；单次页面施法用 `D:\Python\Python312\python.exe tools\capture_skill_aim.py --skill-key 1 --yaw 0 --pitch 0 --grayscale --out-dir <目录>`，四项遥测用 `scripts\profile_training_destruction.py --output <文件>`。
+- 坐标契约：`skill_result` 分开返回命令接受、技能生成、锁定对象和投射物 ID；锁定记录 `ray_origin / ray_direction / impact / first_contact / destruction_center / vector_index / vector_center`。投射物事件记录 `origin / aim / contact / destruction_center / destroyed_units / radius / color`；前端标记消费 `destruction_center`，不再用目标中心冒充命中点。
+- 四组遥测：证据在 `tmp/first-punch/m4-telemetry-final/`。完整靶 `full.json` 眼位 `[7.972,2.6,84.665]`，射线表面首碰 `z=40.21`，弹体中心首碰 `z=41.7317`，破坏 82 单元；`hole-wide.json` 先移除 10 个前层单元，随后锁定 `z=27.71`，实际弹体在 `z=29.598` 命中后层并破坏 106 单元；`moving.json` 施法前位置 `[7.9718,84.6649]`、发射位置 `[8.047,84.515]`；`miss.json` 外层命令 `ok:true`、`skill_result.ok:false / training_lock_miss`、无投射物且破坏增量 0。
+- 首个坐标分歧：射线报告无半径的表面交点；投射物报告带自身半径的扫掠首次实体接触。完整靶两者相差约 `1.52m`，当前解释为表面与球心口径，尚不等于连续碰撞误差。现有“穿洞”仍是同一个 100m 深标准体内的前层洞口/后层实体，不是两个独立前后靶；不得把它写成严格双靶验收。
+- 苍赫物理：`blue_field.py` 已接投射物释放票据、导演 tick、弯折、借势、续咏、`blue_focus` 和状态序列化；`test_blue_field` 6/6 通过。新增 `test_skill_radial_response.py` 2/2：同场心、同半径下近心响应大于边缘、范围外为零；苍吸引、赫排斥同时作用于角色击飞和已拆离碎块。
+- 融合与受击：蓝红导演球融合时不再全图扣血；扩散球按三维半径命中一次、只扣一次。`test_limitless_fusion_balance` 5/5 通过。同名角色在咏唱或收招保持期再次施法返回 `cast_busy`；普通角色硬直现在按 tick 递减并恢复 poise。
+- 自动页面证据：`tmp/first-punch/m4-blue-gray-r2/` 与 `tmp/first-punch/m4-red-gray-r1/` 各有玩家第一视角、固定侧视、WebM 和 JSON，灰度整段回放、`errors=[]`；苍眼位/射线与锁定表面一致，事件点分别在同一墙体 `z=42.001` 与 `z=41.568`。`tmp/first-punch/m4-purple-r1/` 和 `tmp/first-punch/m4-world-slash-r2/` 记录正常按键生成实体命中。
+- 分项状态：测试通过（本轮 63/63 定向 Python）；文件生成成功；8799 服务运行成功；自动浏览器按键通过；用户亲手可玩未完成。历史 Node 定向组仍为 13/21，通过项与第一人称 rig 旧接口失败分开记录。
+- 剩余问题：世界斩玩家视角被手部大块轮廓严重遮挡，固定侧视只有通用 IMPACT 锥与地面坑，尚未清楚显示切面经过和两侧错位；茈的固定侧视也未充分表现穿过后的空洞。严格独立前后靶、正常玩家亲手施法、世界斩三维切面与完整技能美术仍需继续。
+- 下次继续：从 `b76fca3` 后可玩服务接下一项，先处理世界斩切面在训练场的真实 SweptBlade 命中与第一人称遮挡，再继续 M5 组合/咒词；不要在 M4 尚未通过视觉项时标 `已验证`。
 
 ## 1. 材料来源与可信度
 
@@ -204,7 +220,7 @@
 - 交付物：字段契约、四组遥测、首次分歧点、前端消费位置、针对训练场和玩家施法的回归。
 - 前置与交接：G 只消费 E 的真实事件/坐标；主 Agent 负责共享序列化。
 
-当前已有证据仅可这样陈述：源码事实显示目标 AABB 锁定、存活向量单元首碰与客户端预期 target 可能分离；历史上做过一次受控测量。它们是“进行中”的证据，不是今日修复完成。
+当前已有证据：`b76fca3` 已把真实眼位、存活向量单元首碰、弹体接触/破坏中心和前端标记接到同一事件族；四组遥测、自动页面施法和针对性测试见 §0.5。严格独立前后靶与用户亲手验收仍未完成，状态保持“进行中”。
 
 ### F｜技能模板、属性与向量计算
 
@@ -216,7 +232,7 @@
 - 交付物：技能→几何函数/属性/触发/结算入口映射、四路径覆盖表、针对性测试和可复现遥测。
 - 前置与交接：E 的接触/坐标；G 只消费 F 确认的场心、方向、范围和产物。
 
-当前已有证据：三条苍赫融合路径在组合执行器、投射物对撞与导演系统之间并不一致。状态为“进行中”，尚未统一。
+当前已有证据：`b76fca3` 已接入持久苍锚点、苍赫径向响应和导演融合单次伤害，`test_blue_field` 与 `test_limitless_fusion_balance` 通过。组合执行器、普通投射物对撞仍没有生成同一个茈产物；三入口统一、茈/世界斩后续项状态仍为“进行中”。
 
 ### G｜技能美术
 
