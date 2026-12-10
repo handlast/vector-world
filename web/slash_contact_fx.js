@@ -6,7 +6,7 @@ const NAMES = new Set(["dismantle", "cleave"]);
 const KIND = new Set(["actor_hit", "terrain_hit", "blocked", "immune"]);
 const MAX_CONTACTS = 7;
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
-const ON_SCREEN_TIME = { dismantle: .19, cleave: .23 };
+const ON_SCREEN_TIME = { dismantle: .19, cleave: .12 };
 const coord = (a) => Array.isArray(a) && a.length === 3 && a.every(Number.isFinite);
 const finite = (v, fallback) => Number.isFinite(v) ? v : fallback;
 
@@ -164,8 +164,7 @@ function slashMarkGeometry(angle, span, bend, width) {
 
 const MARKS = [
   [0, 2.55, .20, .102], // 解: one clear line across the real contact point
-  [.57, 2.47, .43, .138], // 捌: crossed, unequal scores; no launch
-  [-.89, 1.48, -.29, .081],
+  [.12, 1.23, .055, .047], // 捌: a short score, not a second blade
 ];
 
 export class SlashContactFx {
@@ -248,12 +247,16 @@ export class SlashContactFx {
       if (actual && cleave && event.actorId && event.targetId) {
         this.casterContacts.set(event.actorId, { skill: event.skill, progress: local });
       }
-      const size = actual ? (.58 + .42 * Math.min(1, local * 4.5)) : (.42 + local * .26);
+      if (cleave && (event.kind === "blocked" || event.kind === "immune")) {
+        group.visible = false; // A stopped hand does not leave a wound.
+        continue;
+      }
+      const size = actual && cleave ? 1 : actual ? (.58 + .42 * Math.min(1, local * 4.5)) : (.42 + local * .26);
       group.scale.setScalar(size);
       group.quaternion.copy(camera.quaternion);
       this.scratch.set(...event.direction).applyQuaternion(this.viewInverse);
       const tilt = this.scratch.x < 0 ? -.43 : .43;
-      group.rotateOnAxis(Z_AXIS, actual && cleave ? tilt * (.92 - 1.75 * Math.min(1, local * 2.4)) : tilt);
+      group.rotateOnAxis(Z_AXIS, actual && cleave ? tilt * .68 : tilt);
       // Voxel bodies and browser rigs use different art bounds. Keep the
       // exact world contact as event.point; a victim mark follows the visible
       // body, never the invisible height of a proxy collider. Terrain stays
@@ -265,18 +268,14 @@ export class SlashContactFx {
         continue;
       }
       group.position.set(...(coord(renderedPoint) ? renderedPoint : event.point));
-      const enabled = actual && cleave ? [false, true, true] : [true, false, false];
+      const mark = actual && cleave ? 1 : 0;
       for (const [i, { body, rim }] of marks.entries()) {
-        body.visible = rim.visible = enabled[i];
-        const reveal = actual && cleave ? (i === 2 ? Math.min(1, local * 4 + .12) : 1) : 1;
-        // A short action at the confirmed point, not a stationary X decal.
-        const sweep = actual && cleave ? Math.min(1, .66 + local * 2.7) : 1;
-        body.scale.set(sweep, 1, 1);
-        rim.scale.copy(body.scale);
-        const alpha = Math.pow(1 - local, 1.5) * reveal;
+        body.visible = rim.visible = i === mark;
+        if (i !== mark) continue;
+        const alpha = Math.pow(1 - local, 1.5);
         body.material.opacity = alpha * (actual ? .92 : .54);
-        rim.material.opacity = alpha * (actual ? .90 : .38);
-        rim.material.color.setHex(actual ? 0xffecea : event.kind === "terrain_hit" ? 0xe3cdad : 0xb3d3e2);
+        rim.material.opacity = alpha * (actual && cleave ? .54 : actual ? .90 : .38);
+        rim.material.color.setHex(actual && cleave ? 0xe8bca9 : actual ? 0xffecea : event.kind === "terrain_hit" ? 0xe3cdad : 0xb3d3e2);
       }
       if (actual && pulse.age < .12) {
         const weight = cleave ? 1 : .68;

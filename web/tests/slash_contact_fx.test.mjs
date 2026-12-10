@@ -74,14 +74,14 @@ test("event replay, malformed and zero-damage hits cannot fabricate a contact", 
   assert.equal(cursor.consume([contact()]).length, 1);
 });
 
-test("both marks are placed at actual contact; only a confirmed hit carries victim pose weight", () => {
+test("the two skills each leave one mark; only a confirmed hit carries victim pose weight", () => {
   const fx = new SlashContactFx(new Scene());
   const view = new PerspectiveCamera();
   fx.sync([contact(), contact({ seq: 2, skill: "cleave", target_id: "other", point: [1, 5, -2] })]);
   fx.advance(1, view);
   assert.deepEqual(fx.diagnostics.active.map(({ skill, cuts, pos }) => [skill, cuts, pos]), [
     ["dismantle", 1, [4, 2, 8]],
-    ["cleave", 2, [1, 5, -2]],
+    ["cleave", 1, [1, 5, -2]],
   ]);
   assert.equal(fx.impactFor("g").skill, "dismantle");
   assert.equal(fx.impactFor("other").skill, "cleave");
@@ -91,7 +91,7 @@ test("both marks are placed at actual contact; only a confirmed hit carries vict
   assert.equal(fx.diagnostics.active.length, 0);
   fx.sync([contact({ seq: 3, skill: "cleave", kind: "immune", damage: 0 })]);
   fx.advance(1/60, view);
-  assert.equal(fx.diagnostics.active[0].cuts, 1);
+  assert.equal(fx.diagnostics.active.length, 0);
   assert.equal(fx.followThroughFor("s"), null);
   assert.equal(fx.impactFor("g"), null);
   fx.sync([contact({ seq: 4, kind: "terrain_hit", target_id: undefined, damage: 0 })]);
@@ -127,4 +127,26 @@ test("authoritative Cleave contact adds a palm follow-through, not an unconfirme
     { followThrough: { skill: "cleave", progress: .05 } });
   assert.ok(rig.rightShoulder.rotation.x < late - .4);
   rig.dispose();
+});
+
+test("Cleave is a short narrow score with a quick fade, not a flying blade or a large X", () => {
+  const scene = new Scene();
+  const camera = new PerspectiveCamera();
+  const fx = new SlashContactFx(scene);
+  fx.sync([contact({ skill: "cleave" })]);
+  fx.advance(0, camera);
+  const group = scene.children.find((child) => child.visible);
+  const distinctCuts = group.children.filter((child) => child.visible);
+  assert.equal(distinctCuts.length, 2); // one short score, body and edge
+  const { geometry, material } = distinctCuts[1];
+  geometry.computeBoundingBox();
+  const size = geometry.boundingBox.getSize(new Vector3());
+  assert.ok(size.x > 1 && size.x < 1.3 && size.y < .2);
+  const initialOpacity = material.opacity;
+  fx.advance(.05, camera);
+  assert.ok(material.opacity < initialOpacity);
+  assert.ok(fx.impactFor("g").hold > 0);
+  fx.advance(.05, camera);
+  fx.advance(.03, camera);
+  assert.equal(fx.diagnostics.active.length, 0);
 });
