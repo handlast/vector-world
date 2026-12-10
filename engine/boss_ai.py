@@ -25,6 +25,7 @@ import sound_fx
 import scene_destruction
 import skill_runtime
 import universal_combat_rules
+import vertical_traversal
 
 
 CUSTOM_SKILL_PICKERS: dict = {}
@@ -860,19 +861,71 @@ def _step_vertical_physics(game, actor, dt: float):
         support_y = float(coll.ground_height(ax, az))
     else:
         support_y = 0.0
-    support_y = max(0.0, support_y)
+    # Flat-city vector roads can legitimately be slightly above zero and a
+    # destroyed street tile can become a real negative trench.
+    traversing = bool(getattr(actor, "_traverse_in_air", False))
+    if traversing and getattr(actor, "_traverse_mode", "") == "wall_run":
+        contact_sweep = vertical_traversal.sweep_for(game, actor)
+        contact = vertical_traversal.wall_ahead(game, actor, contact_sweep)
+        if contact is None:
+            if vertical_traversal.settle_ledge(game, actor, contact_sweep):
+                return
+            traversing = False
+            actor._traverse_in_air = False
+            actor._traverse_drive = 0.0
+            actor._traverse_landed = "support_lost"
+            actor._jump_vy = min(0.0, float(getattr(actor, "_jump_vy", 0.0)))
+        else:
+            support = getattr(actor, "_traverse_support", None)
+            if isinstance(support, dict):
+                support["wall"] = contact
+    if traversing and vertical_traversal.immobilized(actor):
+        actor._traverse_drive = 0.0
+        actor._jump_vy = min(0.0, float(getattr(actor, "_jump_vy", 0.0)))
     vy = float(getattr(actor, "_jump_vy", 0.0))
-    if cur_y > support_y + 0.06 or vy > 0.05:
-        vy -= 34.0 * float(getattr(game, "gravity_scale", 1.0)) * dt
+    if cur_y > support_y + 0.06 or vy > 0.05 or traversing:
+        vy -= vertical_traversal.GRAVITY * float(getattr(game, "gravity_scale", 1.0)) * dt
         new_y = cur_y + vy * dt
-        if new_y <= support_y:
-            new_y = support_y
+        sweep = vertical_traversal.sweep_for(game, actor)
+        clipped = sweep.vertical_limit(cur_y, new_y, actor.anchor) if sweep else new_y
+        touched_top = new_y < cur_y and clipped > new_y + 1e-6
+        if abs(clipped - new_y) > 1e-6:
             vy = 0.0
+        new_y = clipped
+        # A roof above the body is a ceiling until the feet actually arrive
+        # at its walking plane.
+        if new_y <= cur_y and new_y <= support_y <= cur_y + 0.025:
+            new_y, vy = support_y, 0.0
         actor.base_y = new_y
         actor._jump_vy = vy
+        mounted = False
+        if traversing and sweep:
+            height = sweep.head - sweep.feet
+            sweep.feet, sweep.head = new_y, new_y + height
+            vertical_traversal.glide(game, actor, dt, sweep)
+            mounted = vertical_traversal.settle_ledge(game, actor, sweep)
+            if mounted:
+                new_y = actor.base_y
+                vy = 0.0
+            level = float(coll.support_height(actor.anchor[0], actor.base_y + 0.04, actor.anchor[1])) if coll is not None else 0.0
+            if level <= actor.base_y + 0.08:
+                actor._support_point = [
+                    round(float(actor.anchor[0]), 3),
+                    round(float(level), 3),
+                    round(float(actor.anchor[1]), 3),
+                ]
+        landed = new_y <= cur_y and abs(new_y - support_y) < 0.065 and vy <= 0.0
+        if traversing and (touched_top or landed or mounted):
+            actor._traverse_in_air = False
+            actor._traverse_drive = 0.0
+            if not mounted:
+                actor._traverse_landed = "ceiling" if touched_top else "support"
     else:
         actor.base_y = support_y
         actor._jump_vy = 0.0
+        actor._support_point = [
+            round(float(ax), 3), round(float(support_y), 3), round(float(az), 3),
+        ]
 
 
 def _find_rooftop_vantage(game, actor, target, *, min_dist: float = 10.0, max_dist: float = 54.0):

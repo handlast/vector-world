@@ -814,8 +814,16 @@ class WorldCollision:
     def support_height(self, x, current_y, z):
         """Return highest walkable support surface (ground/rubble or intact rooftop) beneath current_y."""
         gh = self.ground_height(x, z)
+        vectors = self.vector_buildings
+        if vectors is not None:
+            vector_floor = vectors.floor_height(x, z, current_y)
+            if vector_floor is not None:
+                gh = vector_floor
+            vector_rubble = vectors.rubble_height(x, z, current_y)
+            if vector_rubble is not None:
+                gh = max(gh, vector_rubble)
         rh = self.rooftop_height(x, z, current_y)
-        return max(gh, rh)
+        return rh if rh > 0.0 and rh > gh else gh
 
     def blocked_3d(
         self, x, y, z, *, include_vector_buildings=True,

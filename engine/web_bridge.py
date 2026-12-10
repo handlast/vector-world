@@ -35,6 +35,7 @@ import tactical_combat
 import vector_rules_100
 import llm_vector_compiler
 import web_movement
+import vertical_traversal
 import melee_combos
 import world_game
 import world_runtime
@@ -398,6 +399,8 @@ class ArenaBridge:
         knockback = getattr(actor, "knockback_vel", None) or (0.0, 0.0)
         if math.hypot(float(knockback[0]), float(knockback[1])) > 1.0:
             return "launched"
+        if getattr(actor, "_traverse_in_air", False):
+            return str(getattr(actor, "_traverse_mode", "air_step") or "air_step")
         if actor.ai_telegraph > 0.0:
             return "windup"
         if float(getattr(actor, "_jump_vy", 0.0)) > 0.0:
@@ -410,6 +413,20 @@ class ArenaBridge:
         if previous is not None and _distance(previous, actor.anchor) > 0.012:
             return "run"
         return "idle"
+
+    def _traverse_telemetry(self, actor) -> dict | None:
+        mode = str(getattr(actor, "_traverse_mode", "") or "")
+        support = getattr(actor, "_traverse_support", None)
+        if not mode and support is None:
+            return None
+        return {
+            "mode": mode,
+            "active": bool(getattr(actor, "_traverse_in_air", False)),
+            "steps": int(getattr(actor, "_traverse_steps", 0)),
+            "drive": round(float(getattr(actor, "_traverse_drive", 0.0)), 3),
+            "support": support,
+            "landed": getattr(actor, "_traverse_landed", None),
+        }
 
     def _combat_telemetry(self, actor) -> dict:
         start = getattr(actor, "_knockback_start", None)
@@ -599,6 +616,7 @@ class ArenaBridge:
                     "power_scale": tactical_combat.actor_power_scale(actor),
                     "target": opponent.identifier if opponent is not None else "",
                     "combat_telemetry": self._combat_telemetry(actor),
+                    "traverse": self._traverse_telemetry(actor),
                 }
             )
             self.previous_positions[actor.identifier] = actor.anchor
@@ -1213,7 +1231,9 @@ class ArenaBridge:
             strafe = max(-1.0, min(1.0, _finite(command.get("strafe", 0.0))))
             dash_now = bool(command.get("dash", False))
             blocked = False
-            if dash_now:
+            if getattr(actor, "_traverse_in_air", False):
+                blocked = True
+            elif dash_now:
                 blocked = self._player_blink(actor, command, forward, strafe)
             elif forward or strafe:
                 vx, vz = self._player_direction(actor, command, forward, strafe)
@@ -1276,6 +1296,36 @@ class ArenaBridge:
                 "pos": [actor.anchor[0], actor.anchor[1]],
                 "blocked": blocked,
             }
+        if kind == "player_traverse":
+            actor = self._actor(str(command.get("actor_id", "")))
+            if actor is None or not getattr(actor, "_player_controlled", False):
+                return {"ok": False, "command": kind, "reason": "not_controlled"}
+            if (
+                self.director.active_chant
+                and self.director.active_chant.caster_id == actor.identifier
+            ) or float(getattr(actor, "_duel_manual_slash_until", 0.0)) > self.game.elapsed:
+                return {"ok": False, "command": kind, "reason": "committed"}
+            forward = max(-1.0, min(1.0, _finite(command.get("forward", 0.0))))
+            strafe = max(-1.0, min(1.0, _finite(command.get("strafe", 0.0))))
+            direction = self._player_direction(
+                actor, command, forward if forward or strafe else 1.0, strafe,
+            )
+            actor._last_player_input_at = float(self.game.elapsed)
+            mode, reason = vertical_traversal.launch(self.game, actor, direction)
+            if mode is None:
+                return {
+                    "ok": False,
+                    "command": kind,
+                    "actor": actor.identifier,
+                    "reason": reason,
+                }
+            return {
+                "ok": True,
+                "command": kind,
+                "actor": actor.identifier,
+                "mode": mode,
+                "traverse": self._traverse_telemetry(actor),
+            }
         if kind == "rct_ct_recovery":
             actor = self._actor(str(command.get("actor_id", ""))) or self._duelist(
                 shinjuku_duel.GOJO_PRESET
@@ -1319,6 +1369,27 @@ class ArenaBridge:
                 actor._test_dummy = False
                 actor._replay_frozen = False
             return {"ok": True, "actor": actor.identifier, "dummy": active}
+        if kind == "destroy_replay_facade":
+            if not any(getattr(a, "_replay_frozen", False) for a in self.game.roster.actors.values()):
+                return {"ok": False, "reason": "replay_only"}
+            radius = max(0.2, min(3.0, _finite(command.get("radius", 1.0))))
+            destroyed = 0
+            points = []
+            for raw in list(command.get("points", ()))[:12]:
+                if not isinstance(raw, (list, tuple)) or len(raw) != 3:
+                    continue
+                point = tuple(_finite(value) for value in raw)
+                points.append([round(value, 3) for value in point])
+                destroyed += scene_destruction.destroy(
+                    self.game, "erase", point, radius,
+                    deform_ground=False, check_collapse=False,
+                )
+            return {
+                "ok": bool(points),
+                "points": points,
+                "destroyed": int(destroyed),
+                "replay_only": True,
+            }
         if kind == "player_attack":
             if self.scene_id == "skill_test_range":
                 return {"ok": False, "reason": "training_range_no_combat"}
@@ -1351,6 +1422,9 @@ class ArenaBridge:
             pitch = _finite(command.get("pitch", 0.0)) if command.get("yaw") is not None else 0.0
             eye_y = float(actor.base_y) + 0.85
             dy_to_target = float(opponent.base_y) - eye_y
+            dy = abs(float(actor.base_y) - float(opponent.base_y))
+            if dy > 3.0:
+                return {"ok": False, "reason": "target_out_of_reach"}
             target_distance_3d = math.sqrt(dx * dx + dy_to_target * dy_to_target + dz * dz)
             aim_y = math.sin(pitch)
             horizontal_cos = math.cos(pitch)
@@ -1366,9 +1440,6 @@ class ArenaBridge:
                     "attack_dir": [round(attack_dir[0], 6), round(attack_dir[1], 6)],
                     "target": opponent.identifier,
                 }
-            dy = abs(float(actor.base_y) - float(opponent.base_y))
-            if dy > 3.0:
-                return {"ok": False, "reason": "target_out_of_reach"}
             dash_blocked = False
             # The normal attack can close horizontal distance, not teleport
             # through a wall or to an opponent on a different floor.

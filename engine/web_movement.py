@@ -14,6 +14,8 @@ import numpy as np
 
 _CLEARANCE = 0.025
 _MAX_ESCAPE = 2.75
+_MAX_STEP = 0.6
+_SOLE_RADIUS = 0.22  # finite foot contact bridges sub-voxel roof seams
 
 
 def _nearby_boxes(game, solid, half_sizes, half_max, start, end, feet, head, radius):
@@ -59,6 +61,25 @@ class VectorBuildings:
         self.owner = np.full(len(half_sizes), -1, dtype=np.int16)
         self.bodies = [indexes for _, indexes in geometry]
         self.roofs = {}
+        self.floor_bins = {}
+        self.floor_outer = np.zeros(len(half_sizes), dtype=bool)
+        scene = getattr(game, "scene_blueprint", None)
+        if getattr(scene, "terrain", "") == "flat_city":
+            outside = float(getattr(scene, "extent", 0.0)) == 160.0
+            for index, glyph in enumerate(game.world.entity.glyphs[:len(half_sizes)]):
+                if glyph.part not in ("road", "path"):
+                    continue
+                x, _, z = game.rasterizer.positions[index]
+                outer = outside and max(abs(x), abs(z)) > 42.0
+                self.floor_outer[index] = outer
+                half = 1.951 if outer else float(half_sizes[index])
+                for cx in range(math.floor((x - half) / 4), math.floor((x + half) / 4) + 1):
+                    for cz in range(math.floor((z - half) / 4), math.floor((z + half) / 4) + 1):
+                        self.floor_bins.setdefault((cx, cz), []).append(index)
+            self.floor_bins = {
+                key: np.asarray(indexes, dtype=np.intp)
+                for key, indexes in self.floor_bins.items()
+            }
         for i, (collider, indexes) in enumerate(geometry):
             self.solid[indexes] = True
             self.owner[indexes] = i
@@ -71,6 +92,48 @@ class VectorBuildings:
 
     def owns(self, collider):
         return id(collider) in self.roofs
+
+    def floor_height(self, x, z, current_y):
+        indexes = self.floor_bins.get((math.floor(x / 4), math.floor(z / 4)))
+        if indexes is None:
+            return None
+        raster = self.game.rasterizer
+        pos = raster.positions[indexes] + raster.offsets[indexes]
+        half = self.half_sizes[indexes]
+        half_xz = np.where(self.floor_outer[indexes], 1.951, half)
+        tops = pos[:, 1] + half * np.where(
+            self.floor_outer[indexes]
+            | ((pos[:, 1] > -0.35) & (pos[:, 1] < 0.45)),
+            0.28,
+            1.0,
+        )
+        contact = (
+            raster.active[indexes]
+            & (np.abs(pos[:, 0] - x) <= half_xz + _SOLE_RADIUS)
+            & (np.abs(pos[:, 2] - z) <= half_xz + _SOLE_RADIUS)
+            & (tops <= float(current_y) + _MAX_STEP)
+        )
+        return float(tops[contact].max()) if contact.any() else None
+
+    def rubble_height(self, x, z, current_y):
+        claimed = np.flatnonzero(
+            self.game.slash_system.claimed[:len(self.solid)] & self.solid
+        )
+        if not len(claimed):
+            return None
+        raster = self.game.rasterizer
+        pos = raster.positions[claimed] + raster.offsets[claimed]
+        half = self.half_sizes[claimed]
+        tops = pos[:, 1] + np.where(
+            (pos[:, 1] > -0.35) & (pos[:, 1] < 0.45), 0.28 * half, half,
+        )
+        contact = (
+            raster.active[claimed]
+            & (np.abs(pos[:, 0] - x) <= half + _SOLE_RADIUS)
+            & (np.abs(pos[:, 2] - z) <= half + _SOLE_RADIUS)
+            & (tops <= float(current_y) + _MAX_STEP)
+        )
+        return float(tops[contact].max()) if contact.any() else None
 
     def blocked(self, x, y, z, *, radius=0.55, height=1.8):
         centers, half, _ = _nearby_boxes(
@@ -98,8 +161,8 @@ class VectorBuildings:
         centers = raster.positions[idx] + raster.offsets[idx]
         half = self.half_sizes[idx]
         tops = centers[:, 1] + half
-        above_support = ((np.abs(centers[:, 0] - x) <= half)
-                         & (np.abs(centers[:, 2] - z) <= half)
+        above_support = ((np.abs(centers[:, 0] - x) <= half + _SOLE_RADIUS)
+                         & (np.abs(centers[:, 2] - z) <= half + _SOLE_RADIUS)
                          & (y + 2.4 >= tops))
         return float(tops[above_support].max(initial=0.0))
 
@@ -190,9 +253,62 @@ class PlayerSweep:
 
     def resolve(self, start, end, *, slide=False):
         landing, blocked = self._clip(start, end)
+        collision = self.game.collision
+        vectors = getattr(collision, "vector_buildings", None)
+        # A grounded walk may step onto one authored support layer. Run the
+        # complete volume at the raised feet plane so the same query cannot
+        # bypass a wall or low ceiling.
+        if blocked and slide and vectors is not None:
+            support = collision.support_height(start[0], self.feet, start[1])
+            height = collision.support_height(end[0], self.feet, end[1])
+            rise = height - self.feet
+            if abs(self.feet - support) <= 0.065 and _CLEARANCE < rise <= _MAX_STEP:
+                self.feet += rise
+                self.head += rise
+                try:
+                    raised, still_blocked = self._clip(start, end)
+                    if not still_blocked:
+                        return raised, False
+                finally:
+                    self.feet -= rise
+                    self.head -= rise
         if blocked and slide:
             # Retain ordinary wall-slide without nudging a blink sideways.
             x_only, _ = self._clip(landing, (end[0], landing[1]))
             z_only, _ = self._clip(landing, (landing[0], end[1]))
             landing = min((x_only, z_only, landing), key=lambda pos: math.dist(pos, end))
         return landing, blocked
+
+    def vertical_limit(self, start_y, end_y, xz):
+        """Clip a feet-plane rise or fall against the live vector volume.
+
+        Upward movement stops at a box underside; downward movement may land
+        on a box top. Moved debris is included through _nearby_boxes().
+        """
+        if abs(end_y - start_y) < 1e-9:
+            return end_y
+        height = self.head - self.feet
+        centers, half, half_y = _nearby_boxes(
+            self.game, self.solid, self.half_sizes, self.half_max, xz, xz,
+            min(start_y, end_y) - 0.06,
+            max(start_y, end_y) + height + 0.06,
+            self.radius,
+        )
+        x, z = xz
+        near = (
+            (np.abs(centers[:, 0] - x) < half + self.radius)
+            & (np.abs(centers[:, 2] - z) < half + self.radius)
+        )
+        if end_y > start_y:
+            underside = centers[near, 1] - half_y[near] - height
+            crossing = underside[
+                (underside >= start_y - _CLEARANCE)
+                & (underside <= end_y + _CLEARANCE)
+            ]
+            return (
+                max(start_y, float(crossing.min()) - _CLEARANCE)
+                if len(crossing) else end_y
+            )
+        top = centers[near, 1] + half_y[near]
+        crossing = top[(top <= start_y + _CLEARANCE) & (top >= end_y)]
+        return float(crossing.max()) if len(crossing) else end_y

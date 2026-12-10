@@ -1109,6 +1109,18 @@ export class AnimeCombatRig {
       this.rightShoulder.rotation.set(-1.75, 0, -0.80);
       this.leftHip.rotation.x = 0.60;
       this.rightHip.rotation.x = -0.42;
+    } else if (action === "wall_run" || action === "air_step") {
+      const wall = action === "wall_run";
+      const stride = Math.sin(now * (wall ? 19.0 : 13.0));
+      this.hips.position.y = 1.82 + Math.abs(stride) * 0.12;
+      this.spine.rotation.set(wall ? 0.38 : 0.18, 0, wall ? 0.18 : 0);
+      this.neck.rotation.x = wall ? -0.18 : 0;
+      this.leftHip.rotation.x = stride * (wall ? 1.02 : 0.58);
+      this.rightHip.rotation.x = -stride * (wall ? 1.02 : 0.58);
+      this.leftKnee.rotation.x = Math.max(0, -stride) * 0.92;
+      this.rightKnee.rotation.x = Math.max(0, stride) * 0.92;
+      this.leftShoulder.rotation.set(-stride * 0.54, 0, 0.84);
+      this.rightShoulder.rotation.set(stride * 0.54, 0, -0.84);
     } else if (action === "run") {
       const beast = Boolean(this.beastTail);
       const heavy = Boolean(this.wheel);

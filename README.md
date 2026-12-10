@@ -50,6 +50,10 @@ python3.12 -m venv .venv
   `python tools/capture_first_punch.py --scenario wall --replay-dummy`。把 `wall` 换成
   `open` 或 `miss` 可复现空街命中与挥空；`--replay-dummy` 只冻结 AI 以固定物理条件，
   玩家仍通过正常 `J` 四连击入口出拳。
+- 新宿跑墙、破坏墙面失足和“上楼→接近→四段重拳”连续回放：
+  `python tools/capture_wall_run.py --out-dir tmp/first-punch/m2 --scenario chain --view player`。
+  `--scenario full` 记录完整立面到屋顶，`gap` 在跑动中用真实向量破坏形成缺口；
+  `--view fixed` 使用同一移动命令的固定侧视回放。
 - 已有 GPU 压测工具与普通验收不同，不把云端软件渲染测量当作 Windows 实机帧率。
 
 保留代码与第三方许可；角色与美术出处说明见 [ASSET_NOTICES.md](ASSET_NOTICES.md)。

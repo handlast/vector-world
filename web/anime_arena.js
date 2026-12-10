@@ -179,7 +179,7 @@ function renderFpsSkillbar(preset, watching = false, training = false) {
     slots.map(([k, lbl]) => `<span class="fps-slot"><kbd>${k}</kbd>${lbl}</span>`).join("") +
     (training
       ? '<span class="fps-slot">技能跟随锁定目标 · 准星不参与判向</span>'
-      : `<span class="fps-slot"><kbd>LMB</kbd>平A</span><span class="fps-slot"><kbd>Space</kbd>瞬步</span>`);
+      : `<span class="fps-slot"><kbd>LMB</kbd>平A</span><span class="fps-slot"><kbd>Space</kbd>瞬步</span><span class="fps-slot"><kbd>Shift</kbd>踏空/走壁</span>`);
 }
 renderFpsSkillbar("gojo_satoru");
 controls.enableDamping = true;
@@ -264,6 +264,7 @@ const fpsWatchAim = new THREE.Vector3();
 const fpsWatchDirection = new THREE.Vector3();
 const pressedKeys = new Set();
 let lastPlayerCommand = 0;
+let lastPlayerTraverse = 0;
 let lastPlayerSkill = "";
 
 const performanceProbe = {
@@ -856,7 +857,17 @@ function applyExternalPose(model, actorState, dt) {
   setBone("leftLowerArm", -0.12, 0, -0.10);
   setBone("rightLowerArm", -0.12, 0, 0.10);
 
-  if (pose === "run") {
+  if (pose === "wall_run" || pose === "air_step") {
+    const stride = Math.sin(model.time * (pose === "wall_run" ? 18.0 : 13.0));
+    const wall = pose === "wall_run";
+    setBone("spine", wall ? -0.34 : -0.18, 0, wall ? 0.18 : 0);
+    setBone("leftUpperLeg", stride * (wall ? 1.02 : 0.58));
+    setBone("rightUpperLeg", -stride * (wall ? 1.02 : 0.58));
+    setBone("leftLowerLeg", Math.max(0, -stride) * 0.92);
+    setBone("rightLowerLeg", Math.max(0, stride) * 0.92);
+    setBone("leftUpperArm", -stride * 0.54, 0, -0.92);
+    setBone("rightUpperArm", stride * 0.54, 0, 0.92);
+  } else if (pose === "run") {
     const stride = Math.sin(model.time * 10.5) * 0.72;
     setBone("leftUpperLeg", stride);
     setBone("rightUpperLeg", -stride);
@@ -2002,7 +2013,7 @@ function setCameraMode(mode) {
     if (controlled) setPlayerFpsActor(controlled);
     showToast(currentScene === "skill_test_range"
       ? "标准体靶场：视角与技能自动锁定 · WASD 移动 · 1–6 施法 · 场内无对战"
-      : "玩家第一视角：点击锁定鼠标 · WASD 移动 · 空格瞬步 · 1–6 结印 · G 换人 · P 退出");
+      : "玩家第一视角：点击锁定鼠标 · WASD 移动 · 空格瞬步 · Shift 踏空/走壁 · 1–6 结印 · G 换人 · P 退出");
   } else if (isSpectator) {
     spectatorAutoFollow = true;
     spectatorActorId = "";
@@ -2019,10 +2030,27 @@ function cycleCameraMode() {
   setCameraMode(cameraModes[(index + 1) % cameraModes.length][0]);
 }
 
+function traverseFps() {
+  if (cameraMode !== "player" || !playerActorId) return;
+  const forward = (pressedKeys.has("w") ? 1 : 0) - (pressedKeys.has("s") ? 1 : 0);
+  const strafe = (pressedKeys.has("d") ? 1 : 0) - (pressedKeys.has("a") ? 1 : 0);
+  lastPlayerTraverse = performance.now();
+  send({
+    type: "player_traverse",
+    actor_id: playerActorId,
+    forward,
+    strafe,
+    yaw: fpsYaw,
+  });
+}
+
 function sendPlayerMovement() {
   if (cameraMode !== "player") return;
   if (!playerActorId || !(["w", "a", "s", "d"].some((k) => pressedKeys.has(k)))) return;
   const now = performance.now();
+  // Holding Shift repeats only the public player traversal input. Wall
+  // contact, ceiling clearance and cooldown are revalidated on the server.
+  if (pressedKeys.has("shift") && now - lastPlayerTraverse >= 1100) traverseFps();
   if (now - lastPlayerCommand < 15) return;
   lastPlayerCommand = now;
   let forward = (pressedKeys.has("w") ? 1 : 0) - (pressedKeys.has("s") ? 1 : 0);
@@ -2624,10 +2652,16 @@ function bindUi() {
       }
     } else if (key === " " || key === "shift") {
       event.preventDefault();
+      if (key === "shift") {
+        pressedKeys.add("shift");
+        if (cameraMode === "player" && !event.repeat) traverseFps();
+      }
       if (event.repeat) return;
       const forward = (pressedKeys.has("w") ? 1 : 0) - (pressedKeys.has("s") ? 1 : 0);
       const strafe = (pressedKeys.has("d") ? 1 : 0) - (pressedKeys.has("a") ? 1 : 0);
-      send({ type: "player_dash", actor_id: playerActorId, forward, strafe, ...(cameraMode === "player" ? { yaw: fpsYaw } : {}) });
+      if (key === " " || cameraMode !== "player") {
+        send({ type: "player_dash", actor_id: playerActorId, forward, strafe, ...(cameraMode === "player" ? { yaw: fpsYaw } : {}) });
+      }
     } else if (key === "f") {
       event.preventDefault();
       setCameraMode(cameraMode === "fixed" ? "cinematic" : "fixed");
@@ -2914,6 +2948,13 @@ window.__ANIME_ARENA__ = {
   setPlayerView(yaw, pitch = 0) {
     fpsYaw = Number.isFinite(yaw) ? yaw : fpsYaw;
     fpsPitch = Math.max(-1.05, Math.min(1.05, Number.isFinite(pitch) ? pitch : fpsPitch));
+  },
+  setFixedCameraPose(eye, target) {
+    if (!Array.isArray(eye) || !Array.isArray(target) || eye.length !== 3 || target.length !== 3) return;
+    camera.position.set(...eye);
+    controls.target.set(...target);
+    camera.lookAt(controls.target);
+    controls.update();
   },
   captureDataURL() {
     composer.render();
