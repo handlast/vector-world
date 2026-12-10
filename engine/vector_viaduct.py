@@ -68,6 +68,10 @@ def deck(x0, z0):
         for _, iy, iz in shape_cells("beam", (1, 4, 2)):
             add((center_x, bottom-.98-iy*CELL, z0+(iz-.5)*CELL),
                 "concrete-viaduct-pier", "#727f89", (1.,0.,0.))
+        for iz in (-.5, .5):
+            # The visible lower pier used to end two units above the road.
+            # This measured footing reaches both the road and the next box.
+            add((center_x, 1.12, z0+iz*CELL), "concrete-viaduct-pier", "#727f89", (1.,0.,0.))
     for offset in (0, 6):
         for ix, iy, _ in shape_cells("brace", (4, 2, 1), mirror=(offset > 0, False, False)):
             for side in (-1,1):

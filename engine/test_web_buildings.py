@@ -43,7 +43,9 @@ class WebBuildingsTest(unittest.TestCase):
 
         for _ in range(16):
             bridge.advance(0.05)
-        self.assertGreater(np.count_nonzero(np.abs(raster.offsets[upper, 1]) > 0.5), len(upper) // 2)
+        # A rolling/leaning structure moves laterally too, rather than
+        # forcing the whole piece into the ground to match a Y-only measure.
+        self.assertGreater(np.count_nonzero(np.linalg.norm(raster.offsets[upper], axis=1) > 0.5), len(upper) // 2)
         delta = bridge.vector_frame(include_actors=False)
         self.assertGreater(len(delta), 24)
         self.assertTrue(bridge.public_state()["rigid_blocks"])

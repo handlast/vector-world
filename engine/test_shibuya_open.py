@@ -178,7 +178,7 @@ class ShibuyaOpenTest(unittest.TestCase):
         self.assertEqual(sum("slab-0" in group for group in far.groups), 1)
         for _ in range(12):
             update(game, 1 / 60)
-        self.assertLess(game.rasterizer.offsets[far.ids["slab-0"], 1].mean(), -.05)
+        self.assertGreater(float(np.linalg.norm(game.rasterizer.offsets[far.ids["slab-0"]],axis=1).mean()), .10)
         delta = bridge.vector_frame(include_actors=False)
         _, flags, _, n, *_ = struct.unpack_from("<6I", delta)
         ids = np.frombuffer(delta, "<u4", n, offset=24)

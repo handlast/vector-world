@@ -754,7 +754,7 @@ class WorldCollision:
     def remove_hole(self, identifier):
         self.holes.pop(identifier, None)
 
-    def ground_height(self, x, z):
+    def terrain_height(self, x, z):
         height = 0.0 if self.flat_ground else ground_height(x, z)
         for hole in self.holes.values():
             if hole.kind not in ("terrain", "bridge"):
@@ -778,6 +778,10 @@ class WorldCollision:
         traces = getattr(self, "skill_ground_traces", None)
         if traces is not None:
             height -= traces.depth_at(x, z)
+        return height
+
+    def ground_height(self, x, z):
+        height = self.terrain_height(x, z)
         pad = 0.35
         for min_x, max_x, min_z, max_z, top_y in self.rubble_surfaces:
             if (min_x - pad) <= x <= (max_x + pad) and (min_z - pad) <= z <= (max_z + pad):

@@ -29,6 +29,7 @@ import numpy as np
 import sound_fx
 import bonded_structure
 import bonded_debris
+from debris_support import DebrisSupport, split_indices
 import shibuya_bonded_buildings
 
 
@@ -91,7 +92,7 @@ class RigidBlock:
     radius_y: float              # half-height below centroid for ground contact
     settled: bool = False
     can_shatter: bool = False    # True for large collapsing building super-blocks
-    fracture_stage: int = 0      # Increments when re-hit; >=2 or tiny fragment -> pulverizes to dust
+    fracture_stage: int = 0      # Legacy counters; structural rebonding/fragment IDs remain explicit.
     support: tuple[float, float, float, float, float] | None = None
     assembly: bonded_structure.Assembly | None = None
     member_keys: tuple[str, ...] = ()
@@ -518,7 +519,8 @@ def _trigger_structural_collapse(
     else:
         in_col = ~(np.abs(offsets) > 0.35).any(axis=1)
     cand, pos = cand[in_col], pos[in_col]
-    if len(cand) < 6:
+    cohesive = building is not None and int(building[0]) in getattr(structures, "cohesive_roots", ())
+    if not len(cand) or (len(cand) < 6 and not cohesive):
         return 0
 
     ground_fn = _ground_height_fn(game)
@@ -527,6 +529,17 @@ def _trigger_structural_collapse(
     # 3.4–3.6 m. A 2.2 m grid falsely disconnected the undamaged shell.
     cell_size = SUPPORT_CELL_SIZE if building is None else 3.68
     cells_xyz = np.floor(pos / cell_size).astype(np.int32)
+    if cohesive:
+        # Viaduct treads have individually measured widths, so bucketing
+        # their centers on the facade grid would invent/wipe connections.
+        cells_xyz = np.column_stack((np.arange(len(cand)), np.zeros((len(cand), 2), dtype=int)))
+        half = structures.half_sizes[cand]
+        hy = np.where((pos[:,1] > -.35) & (pos[:,1] < .45), half*.28, half)
+        extents = np.column_stack((half, hy, half))
+        overlap = extents[:, None, :] + extents[None, :, :] - np.abs(pos[:, None, :] - pos[None, :, :])
+        contacts = ((overlap >= -.065).all(axis=-1)
+                    & ((overlap > .018).sum(axis=-1) >= 2))
+        np.fill_diagonal(contacts, False)
     cell_members: dict[tuple[int, int, int], list[int]] = {}
     cell_min_y: dict[tuple[int, int, int], float] = {}
     cell_center_xz: dict[tuple[int, int, int], tuple[float, float]] = {}
@@ -543,6 +556,13 @@ def _trigger_structural_collapse(
     grounded: set[tuple[int, int, int]] = set()
     for key, min_y in cell_min_y.items():
         cx, cz = cell_center_xz[key]
+        if cohesive:
+            floor = structures.floor_height(cx, cz)
+            if floor is None:
+                floor = game.collision.terrain_height(cx, cz)
+            if min_y - hy[key[0]] <= floor + .10:
+                grounded.add(key)
+            continue
         gy = float(ground_fn(cx, cz))
         if min_y <= gy + GROUND_ANCHOR_TOLERANCE:
             grounded.add(key)
@@ -557,10 +577,14 @@ def _trigger_structural_collapse(
     if building is not None:
         neighbors = tuple((dx, dy, dz) for dx in (-1, 0, 1) for dy in (-1, 0, 1)
                           for dz in (-1, 0, 1) if dx or dy or dz)
+    def adjacent(key):
+        if cohesive:
+            return ((int(i), 0, 0) for i in np.flatnonzero(contacts[key[0]]))
+        x, y, z = key
+        return ((x+dx, y+dy, z+dz) for dx, dy, dz in neighbors)
+
     while queue:
-        kx, ky, kz = queue.popleft()
-        for dx, dy, dz in neighbors:
-            nb = (kx + dx, ky + dy, kz + dz)
+        for nb in adjacent(queue.popleft()):
             if nb in cell_members and nb not in supported:
                 supported.add(nb)
                 queue.append(nb)
@@ -575,9 +599,10 @@ def _trigger_structural_collapse(
     collapsed_blocks: list[RigidBlock] = []
     all_collapsed_idx: list[np.ndarray] = []
     total_count = 0
+    max_indices = MAX_COLLAPSE_INDICES if building is None else len(cand)
 
     for start_cell in unsupported:
-        if start_cell in visited or total_count >= MAX_COLLAPSE_INDICES:
+        if start_cell in visited or total_count >= max_indices:
             continue
         comp_locals: list[int] = []
         q = deque([start_cell])
@@ -585,16 +610,14 @@ def _trigger_structural_collapse(
         while q:
             cur = q.popleft()
             comp_locals.extend(cell_members[cur])
-            kx, ky, kz = cur
-            for dx, dy, dz in neighbors:
-                nb = (kx + dx, ky + dy, kz + dz)
+            for nb in adjacent(cur):
                 if nb in unsup_set and nb not in visited:
                     visited.add(nb)
                     q.append(nb)
 
         if not comp_locals:
             continue
-        loc = np.asarray(comp_locals[: max(1, MAX_COLLAPSE_INDICES - total_count)], dtype=np.intp)
+        loc = np.asarray(comp_locals[: max(1, max_indices - total_count)], dtype=np.intp)
         b_idx = cand[loc]
         b_base = game.rasterizer.positions[b_idx].astype(np.float32)
         b_cur = b_base + game.rasterizer.offsets[b_idx].astype(np.float32)
@@ -671,6 +694,9 @@ MIN_PULVERIZE_VOXELS = 14
 
 
 def _remove_block_support(game, blk: RigidBlock):
+    support = getattr(game, "_structural_support", None)
+    if support is not None and support.remove(blk):
+        game._structural_support_dirty.append(_block_bounds(blk))
     collision = getattr(game, "collision", None)
     if collision is not None and blk.support is not None:
         surfaces = getattr(collision, "rubble_surfaces", ())
@@ -704,6 +730,93 @@ def _settle_block(game, blk: RigidBlock, ground_fn):
         # Keep material ownership after this block leaves the active physics
         # budget. Authored vector IDs bound the number of settled records.
         game._settled_debris[int(blk.indices[0])] = blk
+        support = getattr(game, "_structural_support", None)
+        if support is not None:
+            support.add(blk)
+
+
+def _structural_index(game):
+    field = getattr(getattr(game, "collision", None), "vector_buildings", None)
+    if field is None:
+        return None
+    if getattr(game, "_structural_support", None) is None:
+        game._structural_support_dirty = []
+        game._structural_support = DebrisSupport(game)
+    return game._structural_support
+
+
+def _block_bounds(blk):
+    limits = blk.centroid[None, :] + blk.local_pts
+    # Two measured vector half-widths; filtering here is only broad phase.
+    return limits[:, (0, 2)].min(axis=0) - 4., limits[:, (0, 2)].max(axis=0) + 4.
+
+
+def _wake_unsupported_rubble(game, support):
+    dirty = game._structural_support_dirty
+    if not dirty:
+        return
+    game._structural_support_dirty = []
+    waking = []
+    for key, blk in tuple(game._settled_debris.items()):
+        if not support.managed(blk):
+            continue
+        lower, upper = _block_bounds(blk)
+        if not any((lower <= hi).all() and (upper >= lo).all() for lo, hi in dirty):
+            continue
+        pose = blk.centroid[None, :] + blk.local_pts
+        if support.correction(blk, pose, pose, drop=True) >= -.12:
+            continue
+        del game._settled_debris[key]
+        _remove_block_support(game, blk)
+        blk.settled = False
+        waking.append(blk)
+    if waking:
+        identities = {id(blk) for blk in waking}
+        for chunk in game.debris_chunks:
+            chunk.blocks = [blk for blk in chunk.blocks if id(blk) not in identities]
+        game.debris_chunks = [chunk for chunk in game.debris_chunks if chunk.blocks]
+        idx = np.concatenate([blk.indices for blk in waking])
+        _push(game, DebrisChunk(idx, waking, 2.0, "bonded", (0., 0., 0.)))
+
+
+def _publish_block_pose(game, blk):
+    points = blk.centroid[None, :] + blk.local_pts
+    game.rasterizer.offsets[blk.indices] = points - blk.base_positions
+
+
+def _park_structural_block(game, blk, support, ground_fn):
+    """Budget eviction retires dynamics, never deletes structural material."""
+    before = blk.centroid[None, :] + blk.local_pts
+    blk.centroid[1] += support.correction(blk, before, before, drop=True)
+    _publish_block_pose(game, blk)
+    _settle_block(game, blk, ground_fn)
+
+
+def _split_structural_block(game, blk, impulse, direction=None):
+    """Reuse the real source vector IDs; a fragment never turns into dust."""
+    points = blk.centroid[None, :] + blk.local_pts
+    groups = split_indices(points)
+    blocks = []
+    for members in groups:
+        new_points = points[members]
+        centroid = new_points.mean(axis=0)
+        away = centroid - blk.centroid
+        dl = max(.01, float(np.linalg.norm(away)))
+        # The initial separation is velocity, not teleporting geometry. A
+        # floor impact gets a small bounce; siblings start at the old pose.
+        impulse_vec = away * (min(3.5, impulse) / dl)
+        impulse_vec[1] = max(0.7, abs(float(impulse_vec[1])) *.35)
+        if direction is not None:
+            impulse_vec += direction * min(2.2, impulse)
+        relative = new_points - centroid
+        child = RigidBlock(
+            blk.indices[members], blk.base_positions[members], relative, centroid,
+            (blk.velocity * .22 + impulse_vec).astype(np.float32),
+            blk.omega.copy() * .7, float(max(.35, -relative[:, 1].min())),
+            fracture_stage=blk.fracture_stage + 1,
+        )
+        blocks.append(child)
+    return blocks
 
 
 def _sync_restored_rubble(game):
@@ -727,6 +840,9 @@ def _sync_restored_rubble(game):
             )
             _add_block_support(game, remaining, points, _ground_height_fn(game))
             game._settled_debris[int(idx[0])] = remaining
+            support = getattr(game, "_structural_support", None)
+            if support is not None:
+                support.add(remaining, positions=points)
 
 
 def _vaporize_block(game, blk: RigidBlock):
@@ -762,7 +878,9 @@ def _prune_rubble_surfaces_near(game, center: np.ndarray, radius: float):
 def _process_existing_debris_interaction(game, mode: str, center: np.ndarray, radius: float, strength: float, domain_field=None) -> int:
     """Universal debris cleanup rules for ALL skills:
     - Gravity / Singularity / Erasure (uproot with strength>=1.05, or erase): devours existing rigid debris blocks!
-    - Shredding / Repeated impacts (shred / blast): fractures debris blocks; once small or hit twice -> pulverizes to dust!
+    - Ordinary structural impacts split substantial pieces; only explicit
+      erasure/singularity removes retained building material.
+    - Non-structural legacy effects retain their short dust lifecycle.
     """
     if not game.debris_chunks and not game._settled_debris:
         return 0
@@ -778,10 +896,20 @@ def _process_existing_debris_interaction(game, mode: str, center: np.ndarray, ra
     if is_devour and vector_collision is None:
         _prune_rubble_surfaces_near(game, center, r * 0.95)
 
+    replaced = set()
+    fragments = []
+
     def removes(blk):
         if getattr(blk, "assembly", None) is not None:
             return False  # Explicit connections, not the legacy two-hit dust rule.
+        structural = vector_collision is not None and vector_collision.solid[blk.indices].all()
         dist = float(np.linalg.norm(blk.centroid - center))
+        if structural:
+            points = blk.centroid[None, :] + blk.local_pts
+            half = vector_collision.half_sizes[blk.indices]
+            half_y = np.where((points[:, 1] > -.35) & (points[:, 1] < .45), half*.28, half)
+            box_half = np.column_stack((half, half_y, half))
+            dist = float(np.linalg.norm(np.maximum(0., np.abs(points-center) - box_half), axis=1).min())
         if dist > r:
             return False
         if domain_field is not None:
@@ -793,6 +921,18 @@ def _process_existing_debris_interaction(game, mode: str, center: np.ndarray, ra
         if is_devour and (mode == "erase" or dist <= r * 0.85):
             return True
         if is_shred:
+            if structural:
+                local_impulse = float(strength) * (1. - .65 * dist / r) if r > 0. else 0.
+                if local_impulse >= 1.25:
+                    outward = blk.centroid - center
+                    outward /= max(.1, float(np.linalg.norm(outward)))
+                    children = _split_structural_block(game, blk, local_impulse, outward)
+                    if children:
+                        replaced.add(id(blk))
+                        fragments.extend(children)
+                        game._settled_debris.pop(int(blk.indices[0]), None)
+                        _remove_block_support(game, blk)
+                return False
             blk.fracture_stage += 1
             return blk.fracture_stage >= 2 or len(blk.indices) <= MIN_PULVERIZE_VOXELS
         return False
@@ -809,15 +949,19 @@ def _process_existing_debris_interaction(game, mode: str, center: np.ndarray, ra
             if blk.settled and vector_collision is not None:
                 # Settled blocks may remain in a moving chunk but are
                 # tested once, through the stationary ledger above.
-                if int(blk.indices[0]) in game._settled_debris:
+                if int(blk.indices[0]) in game._settled_debris and id(blk) not in replaced:
                     remaining_blocks.append(blk)
             elif removes(blk):
                 _vaporize_block(game, blk)
                 devoured_voxels += len(blk.indices)
             else:
-                remaining_blocks.append(blk)
+                if id(blk) not in replaced:
+                    remaining_blocks.append(blk)
         chunk.blocks = remaining_blocks
     game.debris_chunks = [ch for ch in game.debris_chunks if ch.blocks]
+    if fragments:
+        idx = np.concatenate([blk.indices for blk in fragments])
+        _push(game, DebrisChunk(idx, fragments, 2.0, "blast", tuple(map(float, center))))
     if devoured_voxels and is_shred and vector_collision is None:
         _prune_rubble_surfaces_near(game, center, r * 0.75)
     if domain_field is not None:
@@ -828,19 +972,31 @@ def _push(game, chunk: DebrisChunk):
     _ensure_state(game)
     web_buildings = getattr(getattr(game, "collision", None), "vector_buildings", None)
 
+    support = None
+    ground_fn = _ground_height_fn(game)
+
+    def park_or_remove(block):
+        nonlocal support
+        if web_buildings.solid[block.indices].all():
+            if support is None:
+                support = _structural_index(game)
+            _park_structural_block(game, block, support, ground_fn)
+        else:
+            _vaporize_block(game, block)
+
     def retire(old):
         if web_buildings is not None:
-            # Budget culling must not freeze airborne blocks in their
-            # facade slots (or leave invisible original-volume blockers).
+            # A gameplay budget can simplify an airborne block's
+            # motion, but cannot dissolve solid building vectors.
             for block in old.blocks:
                 if not block.settled:
-                    _vaporize_block(game, block)
+                    park_or_remove(block)
 
     if web_buildings is not None and len(chunk.blocks) > MAX_ACTIVE_BLOCKS:
         by_mass = sorted(chunk.blocks, key=lambda block: len(block.indices), reverse=True)
         chunk.blocks = by_mass[:MAX_ACTIVE_BLOCKS]
         for block in by_mass[MAX_ACTIVE_BLOCKS:]:
-            _vaporize_block(game, block)
+            park_or_remove(block)
     while len(game.debris_chunks) >= MAX_ACTIVE_CHUNKS:
         retire(game.debris_chunks.pop(0))
     total_blocks = sum(len(ch.blocks) for ch in game.debris_chunks)
@@ -1074,6 +1230,9 @@ def update(game, dt: float):
         game.destruction_waves = kept_waves
 
     # 2) Integrate rigid-body debris & collapsing buildings
+    support = _structural_index(game) if game.debris_chunks or game._settled_debris else None
+    if support is not None:
+        _wake_unsupported_rubble(game, support)
     if not game.debris_chunks:
         return
     ground_fn = _ground_height_fn(game)
@@ -1081,6 +1240,7 @@ def update(game, dt: float):
     ang_drag = math.exp(-0.95 * dt)
     kept_chunks = []
     secondary_chunks: list[DebrisChunk] = []
+    bonded_impacts = []
 
     for chunk in game.debris_chunks:
         chunk.remaining = max(0.0, chunk.remaining - dt)
@@ -1090,6 +1250,8 @@ def update(game, dt: float):
         for blk in chunk.blocks:
             if blk.settled:
                 continue
+            structural = support is not None and support.managed(blk)
+            previous = blk.centroid[None, :] + blk.local_pts if structural else None
             if chunk.mode == "uproot" and chunk.remaining > 0.75:
                 to_c = anchor_v - blk.centroid
                 if float(np.linalg.norm(to_c)) < 2.2:
@@ -1105,32 +1267,43 @@ def update(game, dt: float):
             blk.local_pts = _rotate_local_pts(blk.local_pts, blk.omega, dt)
             blk.omega *= ang_drag
 
-            eff_ry = (-float(blk.local_pts[:,1].min()) + bonded_structure.HALF
-                      if getattr(blk, "assembly", None) is not None else min(float(blk.radius_y), 1.35))
-            floor_y = float(ground_fn(float(blk.centroid[0]), float(blk.centroid[2]))) + eff_ry
+            if structural:
+                proposed = blk.centroid[None, :] + blk.local_pts
+                floor_y = blk.centroid[1] + support.correction(blk, previous, proposed)
+            else:
+                eff_ry = (-float(blk.local_pts[:,1].min()) + bonded_structure.HALF
+                          if getattr(blk, "assembly", None) is not None else min(float(blk.radius_y), 1.35))
+                floor_y = float(ground_fn(float(blk.centroid[0]), float(blk.centroid[2]))) + eff_ry
             if blk.centroid[1] <= floor_y:
                 impact_speed = -float(blk.velocity[1])
                 blk.centroid[1] = floor_y
+                if (structural and blk.assembly is not None
+                        and impact_speed >= SECONDARY_SHATTER_SPEED and not blk.fracture_stage):
+                    delivered = bonded_debris.impact_members(blk, support.field.half_sizes, impact_speed)
+                    if delivered:
+                        blk.fracture_stage = 1
+                        bonded_impacts.append((blk.assembly, delivered, blk.centroid.copy()))
                 # Secondary Impact Fracture: a falling upper building slams into the ground and shatters!
                 if blk.can_shatter and impact_speed >= SECONDARY_SHATTER_SPEED:
-                    new_world = blk.centroid[None, :] + blk.local_pts
-                    game.rasterizer.offsets[blk.indices] = new_world - blk.base_positions
+                    _publish_block_pose(game, blk)
                     blk.settled = True
                     blk.can_shatter = False
-                    # Sculpt a secondary ground crater under the collapsed building + shake screen!
-                    _deform_terrain(game, "blast", blk.centroid, 4.2, strength=0.85)
+                    if not structural:
+                        _deform_terrain(game, "blast", blk.centroid, 4.2, strength=0.85)
                     feel = getattr(game, "combat_feel", None)
                     if feel is not None:
                         feel.trigger_shake(0.85, 0.34, origin=blk.centroid, cam_pos=getattr(getattr(game, "camera", None), "position", None))
                     sound_fx.play("collapse")
-                    sub_blocks = _cluster_into_rigid_blocks(
-                        game,
-                        blk.indices,
-                        "collapse_shatter",
-                        blk.centroid,
-                        min(1.6, impact_speed / 10.0),
-                        cell_size=1.9,
-                    )
+                    if structural:
+                        sub_blocks = _split_structural_block(game, blk, impact_speed * .22)
+                        if not sub_blocks:
+                            _settle_block(game, blk, ground_fn)
+                            continue
+                    else:
+                        sub_blocks = _cluster_into_rigid_blocks(
+                            game, blk.indices, "collapse_shatter", blk.centroid,
+                            min(1.6, impact_speed / 10.0), cell_size=1.9,
+                        )
                     secondary_chunks.append(
                         DebrisChunk(
                             blk.indices,
@@ -1147,11 +1320,19 @@ def update(game, dt: float):
                     blk.velocity[0] *= GROUND_FRICTION
                     blk.velocity[2] *= GROUND_FRICTION
                     blk.omega *= 0.55
+                elif (structural and chunk.remaining > 1.10
+                      and (math.hypot(float(blk.velocity[0]), float(blk.velocity[2])) > .42
+                           or float(np.linalg.norm(blk.omega)) > .18)):
+                    # A falling body can slide or pivot at its real contact
+                    # while the floor arrests vertical motion. Don't erase
+                    # horizontal/rotational momentum on the first soft hit.
+                    blk.velocity[1] = 0.
+                    blk.velocity[[0, 2]] *= math.exp(-1.3 * dt)
                 else:
+                    _publish_block_pose(game, blk)
                     _settle_block(game, blk, ground_fn)
 
-            new_world = blk.centroid[None, :] + blk.local_pts
-            game.rasterizer.offsets[blk.indices] = new_world - blk.base_positions
+            _publish_block_pose(game, blk)
             if not blk.settled:
                 any_moving = True
 
@@ -1160,6 +1341,9 @@ def update(game, dt: float):
             if chunk.remaining < -3.5:
                 for blk in chunk.blocks:
                     if blk.settled:
+                        continue
+                    if support is not None and support.managed(blk):
+                        _park_structural_block(game, blk, support, ground_fn)
                         continue
                     eff_ry = min(float(blk.radius_y), 1.35)
                     blk.centroid[1] = float(ground_fn(float(blk.centroid[0]), float(blk.centroid[2]))) + eff_ry
@@ -1172,6 +1356,8 @@ def update(game, dt: float):
     game.debris_chunks = kept_chunks
     for sc in secondary_chunks:
         _push(game, sc)
+    for assembly, delivered, center in bonded_impacts:
+        bonded_debris.resolve(game, assembly, delivered, "blast", center)
 
 
 def reset(game):
@@ -1206,6 +1392,8 @@ def reset(game):
     game.displaced_env_indexes.clear()
     game.debris_chunks.clear()
     game._settled_debris.clear()
+    game._structural_support = None
+    game._structural_support_dirty = []
     game.destruction_waves.clear()
     collision = getattr(game, "collision", None)
     if collision is not None and hasattr(collision, "reset_destruction"):

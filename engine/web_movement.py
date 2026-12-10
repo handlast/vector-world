@@ -60,6 +60,8 @@ class VectorBuildings:
         self.solid = np.zeros(len(half_sizes), dtype=bool)
         self.owner = np.full(len(half_sizes), -1, dtype=np.int16)
         self.bodies = [indexes for _, indexes in geometry]
+        self.cohesive_bodies = {}
+        self.cohesive_roots = set()
         self.roofs = {}
         self.walkable_storeys = set()
         # Flat-city glyph centers have zero thickness in the analytic floor,
@@ -98,6 +100,19 @@ class VectorBuildings:
                 self.roofs[id(collider)] = np.asarray(authored_storeys, dtype=np.intp)
             else:
                 self.roofs[id(collider)] = indexes[np.abs(ys - collider.height) < 0.15]
+        spans = {}
+        for prop in game.world.prop_geometry:
+            if prop.collider.label != "viaduct":
+                continue
+            owner = int(self.owner[prop.start])
+            if owner >= 0:
+                spans.setdefault(prop.prop_index, []).append(owner)
+        for owners in spans.values():
+            # Collision still has one live roof per tread. Structure uses
+            # a single physical adjacency graph for the scene-authored bridge.
+            common = np.concatenate([self.bodies[owner] for owner in owners])
+            self.cohesive_roots.add(int(common[0]))
+            self.cohesive_bodies.update({owner: common for owner in owners})
 
     def floor_height(self, x, z):
         idx = self.floor_bins.get((math.floor(x / 4), math.floor(z / 4)))
@@ -135,7 +150,12 @@ class VectorBuildings:
 
     def affected_buildings(self, indexes):
         owners = np.unique(self.owner[indexes])
-        return [self.bodies[int(owner)] for owner in owners if owner >= 0]
+        group = {}
+        for owner in owners:
+            if owner >= 0:
+                body = self.cohesive_bodies.get(int(owner), self.bodies[int(owner)])
+                group[int(body[0])] = body
+        return list(group.values())
 
     def owns(self, collider):
         return id(collider) in self.roofs

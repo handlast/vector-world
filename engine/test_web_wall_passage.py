@@ -90,9 +90,15 @@ class WallPassageTest(unittest.TestCase):
         g.collision.add_rubble_surface(39.8, 40.0, 24.0, 24.2, 0.25)
         adjacent_support = g.collision.rubble_surfaces[-1]
         displaced = vector_records(self.bridge.vector_frame(include_actors=False))
-        self.assertEqual(scene_destruction.destroy(
-            g, "erase", (wall_x, 0.35, 24.0), 1.40, deform_ground=False,
-        ), len(cut))
+        # Pieces now land on real lower pieces instead of all resetting to
+        # a single ground height. Aim each clearing cast at the actual pile.
+        cleared = 0
+        for i in cut:
+            if self.raster.active[i]:
+                cleared += scene_destruction.destroy(
+                    g, "erase", displaced[i][0], 0.10, deform_ground=False,
+                )
+        self.assertEqual(cleared, len(cut))
         self.assertEqual(g.collision.rubble_surfaces, [adjacent_support])
         self.assertFalse(g._settled_debris)
         self.assertNotIn(id(self.collider), g.collision.breached_colliders)

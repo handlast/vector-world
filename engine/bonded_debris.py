@@ -4,6 +4,26 @@ import numpy as np
 import bonded_structure
 
 
+def impact_members(block, half_sizes, downward_speed):
+    """Deliver impact only to members at the current downward footprint.
+
+    Values are gameplay bond impulses, not SI loads. Candidate contacts
+    use the actual moved samples and the unbroken internal edges.
+    """
+    assembly = block.assembly
+    if assembly is None or len(block.member_keys) < 2:
+        return {}
+    lows = block.local_pts[:, 1] - half_sizes[block.indices]
+    front = set(map(int, block.indices[lows <= lows.min() + .36]))
+    strength = min(3.8, max(0.0, downward_speed - 5.0) * .34)
+    delivered = {key: strength for key in block.member_keys
+                 if not front.isdisjoint(map(int, assembly.ids[key]))}
+    if any(max(delivered.get(a, 0.), delivered.get(b, 0.)) > assembly.joints[a, b]
+           for a, b in assembly.live_edges):
+        return delivered
+    return {}
+
+
 def resolve(game, assembly, delivered, mode, center, normal=None):
     import scene_destruction as sd
     if not delivered or mode not in ("erase", "blast", "uproot", "shred"):
@@ -86,6 +106,16 @@ def resolve(game, assembly, delivered, mode, center, normal=None):
             spin += parent.omega
         block = sd.RigidBlock(idx,base,local,centroid,vel,spin, float(-local[:,1].min()+bonded_structure.HALF))
         block.assembly, block.member_keys = assembly, keys
+        if len(keys) >= 3 and np.ptp(points[:, 1]) >= 5.0 and parent is None:
+            # A failed off-axis joint applies toppling torque to the actual
+            # unsupported compound, even if the hit was paid by a member
+            # that did not stay in this component.
+            horizontal = np.array([center[0]-centroid[0], 0., center[2]-centroid[2]], dtype=np.float32)
+            distance = float(np.linalg.norm(horizontal))
+            if distance > .1:
+                horizontal /= distance
+                block.velocity += horizontal * 1.25
+                block.omega += np.cross([0., 1., 0.], horizontal).astype(np.float32) * .75
         blocks.append(block)
     if blocks:
         indices = np.concatenate([b.indices for b in blocks])
