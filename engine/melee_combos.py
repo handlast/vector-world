@@ -128,6 +128,7 @@ BLACK_FLASH_ZONE_BONUS = 0.18
 BLACK_FLASH_DAMAGE_MULT = 2.5
 BLACK_FLASH_ZONE_DURATION = 12.0
 DOMAIN_AMP_DURATION = 6.0
+HEAVY_LAUNCH_SPEED = 104.0
 
 
 def has_domain_amplification(actor, now: float) -> bool:
@@ -175,13 +176,17 @@ def _roll_passive_black_flash(actor, move: MeleeMove, now: float) -> bool:
     if getattr(actor, "_force_next_black_flash", False):
         actor._force_next_black_flash = False
         return True
+    if not move.launch:
+        return False
     chance = BLACK_FLASH_BASE_CHANCE + move.black_flash_bonus_chance
     if in_black_flash_zone(actor, now):
         chance += BLACK_FLASH_ZONE_BONUS
     return random.random() < min(0.65, chance)
 
 
-def execute_melee_attack(bridge, actor, opponent, hit_pos, *, origin=None) -> dict:
+def execute_melee_attack(
+    bridge, actor, opponent, hit_pos, *, origin=None, attack_dir=None,
+) -> dict:
     """Execute the next step of the actor's character-specific melee combo,
     with passive Black Flash proc and Domain Clash interruption."""
     import boss_ai
@@ -231,20 +236,30 @@ def execute_melee_attack(bridge, actor, opponent, hit_pos, *, origin=None) -> di
     opponent._last_hit_damage = damage
     opponent._last_hit_at = now
 
-    # Directional knockback away from attacker (never pushes through walls)
+    # Heavy hits enter the shared tick-driven wall-slam path.  A whiff never
+    # reaches this function, so no velocity or damage can precede contact.
     dx = float(opponent.anchor[0]) - float(actor.anchor[0])
     dz = float(opponent.anchor[1]) - float(actor.anchor[1])
     dist = math.hypot(dx, dz)
-    if dist > 1e-4 and move.launch:
+    if attack_dir is not None:
+        ax, az = float(attack_dir[0]), float(attack_dir[1])
+        attack_length = math.hypot(ax, az)
+        nx, nz = (ax / attack_length, az / attack_length) if attack_length > 1e-5 else (0.0, 0.0)
+    elif dist > 1e-4:
         nx, nz = dx / dist, dz / dist
-        kb_dist = move.knockback * (0.24 if bf_proc else 0.18)
-        boss_ai._move_actor(
-            bridge.game,
-            opponent,
-            nx * kb_dist,
-            nz * kb_dist,
-            allow_wall_pass=False,
-        )
+    else:
+        nx, nz = 0.0, 0.0
+    launch_velocity = None
+    if (move.launch or bf_proc) and (nx or nz):
+        launch_velocity = [nx * HEAVY_LAUNCH_SPEED, nz * HEAVY_LAUNCH_SPEED]
+        opponent.knockback_vel = list(launch_velocity)
+        opponent._slam_penetrations = 0
+        opponent._first_wall_impact = None
+        opponent._knockback_landing = None
+        opponent._knockback_start = [
+            float(opponent.anchor[0]), float(opponent.base_y), float(opponent.anchor[1]),
+        ]
+        opponent._knockback_origin = list(launch_velocity)
     if move.launch or bf_proc:
         opponent._jump_vy = max(float(getattr(opponent, "_jump_vy", 0.0)), 8.2 if bf_proc else 7.2)
 
@@ -327,6 +342,8 @@ def execute_melee_attack(bridge, actor, opponent, hit_pos, *, origin=None) -> di
         "label": move.label,
         "combo_step": step + 1,
         "damage": damage,
+        "attack_dir": [round(nx, 6), round(nz, 6)],
+        "knockback_velocity": launch_velocity,
         "black_flash": bf_proc,
         "domain_amplification_pierce": bool(amp_active and infinity_target),
         "in_zone": in_black_flash_zone(actor, now),

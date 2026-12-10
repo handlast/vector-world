@@ -46,6 +46,10 @@ python3.12 -m venv .venv
 - `node --test web/tests/*.test.mjs`：需要 Node.js 的前端逻辑回归。
 - `python -m pip install -r requirements-dev.txt` 后，`python -m playwright install chromium`；
   `python tools/verify_standalone_browser.py` 验证实际浏览器里加载资源、切换场景和召唤。
+- 新宿第一拳的玩家/固定侧视回放与逐 tick 遥测：
+  `python tools/capture_first_punch.py --scenario wall --replay-dummy`。把 `wall` 换成
+  `open` 或 `miss` 可复现空街命中与挥空；`--replay-dummy` 只冻结 AI 以固定物理条件，
+  玩家仍通过正常 `J` 四连击入口出拳。
 - 已有 GPU 压测工具与普通验收不同，不把云端软件渲染测量当作 Windows 实机帧率。
 
 保留代码与第三方许可；角色与美术出处说明见 [ASSET_NOTICES.md](ASSET_NOTICES.md)。

@@ -661,6 +661,13 @@ def _step_knockback_and_wall_slam(game, actor, dt: float):
     speed = math.hypot(vx, vz)
     if speed < 0.4:
         actor.knockback_vel = [0.0, 0.0]
+        start = getattr(actor, "_knockback_start", None)
+        if start is not None:
+            actor._knockback_landing = {
+                "pos": [float(actor.anchor[0]), float(actor.base_y), float(actor.anchor[1])],
+                "distance": round(math.dist((start[0], start[2]), actor.anchor), 3),
+                "elapsed": round(float(getattr(game, "elapsed", 0.0)), 3),
+            }
         return
 
     step_x, step_z = vx * dt, vz * dt
@@ -670,14 +677,59 @@ def _step_knockback_and_wall_slam(game, actor, dt: float):
     # Check if knocked-back actor slammed into a skyscraper -> PLOW STRAIGHT THROUGH & COLLAPSE IT!
     collision = getattr(game, "collision", None)
     cur_y = float(getattr(actor, "base_y", 0.0))
-    _kb_blocked = collision.blocked_3d(nx, cur_y, nz) if (collision is not None and hasattr(collision, "blocked_3d")) else (collision.blocked(nx, nz) if collision is not None else False)
+    radius = 0.55 * max(1.0, float(actor.size))
+    body_height = max(3.4 * float(actor.size), 2.0 * float(actor.center_height))
+    contact = None
+    if collision is not None and speed >= 10.0 and hasattr(collision, "first_blocked_contact"):
+        contact = collision.first_blocked_contact(
+            (ax, az), (nx, nz), cur_y,
+            radius=radius, height=body_height, structural_only=True,
+        )
+    _kb_blocked = contact is not None
     if collision is not None and speed >= 10.0 and _kb_blocked:
-        impact_pos = (nx, float(getattr(actor, "base_y", 0.0)) + 3.2, nz)
+        contact_x, contact_z = contact["contact"] if contact is not None else (nx, nz)
+        impact_pos = (contact_x, cur_y + 3.2, contact_z)
+        breached_before = set(getattr(collision, "breached_colliders", set()))
         destroyed = scene_destruction.destroy(game, "blast", impact_pos, 9.8, strength=2.35)
         pens = int(getattr(actor, "_slam_penetrations", 0))
-        if destroyed > 0 or pens < 3:
+        if hasattr(collision, "breach_colliders_near"):
+            collision.breach_colliders_near(contact_x, contact_z, 8.0)
+        breached_after = set(getattr(collision, "breached_colliders", set()))
+        opened = int(destroyed > 0 or breached_after != breached_before)
+        if opened:
             actor._slam_penetrations = pens + 1
             if pens == 0:
+                nearest_box = None
+                nearest_edge = math.inf
+                for box in getattr(collision, "colliders", ()):
+                    if not hasattr(box, "half_width"):
+                        continue
+                    edge_x = max(0.0, abs(contact_x - float(box.x)) - float(box.half_width))
+                    edge_z = max(0.0, abs(contact_z - float(box.z)) - float(box.half_depth))
+                    edge = math.hypot(edge_x, edge_z)
+                    if edge < nearest_edge:
+                        nearest_edge = edge
+                        nearest_box = box
+                actor._first_wall_impact = {
+                    "body_contact": [round(contact_x, 3), round(impact_pos[1], 3), round(contact_z, 3)],
+                    "swept_center": [round(value, 3) for value in (contact or {}).get("center", (nx, nz))],
+                    "speed": round(speed, 3),
+                    "destroyed_vectors": int(destroyed),
+                    "opened": bool(opened),
+                    "elapsed": round(float(getattr(game, "elapsed", 0.0)), 3),
+                    "building": (
+                        {
+                            "label": str(getattr(nearest_box, "label", "")),
+                            "center": [round(float(nearest_box.x), 3), round(float(nearest_box.z), 3)],
+                            "size": [
+                                round(float(nearest_box.half_width) * 2.0, 3),
+                                round(float(nearest_box.height), 3),
+                                round(float(nearest_box.half_depth) * 2.0, 3),
+                            ],
+                        }
+                        if nearest_box is not None else None
+                    ),
+                }
                 if hasattr(actor, "apply_damage"):
                     actor.apply_damage(45.0, poise_damage=55.0)
                 else:
@@ -700,16 +752,37 @@ def _step_knockback_and_wall_slam(game, actor, dt: float):
                     feel.trigger_shake(1.15, 0.38, origin=impact_pos, cam_pos=getattr(getattr(game, "camera", None), "position", None))
                     feel.spawn_text(impact_pos, "CRASH THROUGH! -45", "#ff9b54", duration=1.35)
                     sound_fx.play("collapse")
-        if hasattr(collision, "breach_colliders_near"):
-            collision.breach_colliders_near(nx, nz, 8.0)
-        actor.knockback_vel = [vx * 0.76, vz * 0.76]
-        _move_actor(game, actor, step_x * 0.92, step_z * 0.92, allow_wall_pass=True)
+            actor.knockback_vel = [vx * 0.42, vz * 0.42]
+            _move_actor(game, actor, step_x * 0.92, step_z * 0.92, allow_wall_pass=True)
+            return
+        # No material was removed: stay on the near side instead of silently
+        # passing through an intact facade.
+        actor.knockback_vel = [0.0, 0.0]
+        start = getattr(actor, "_knockback_start", None)
+        if start is not None and getattr(actor, "_knockback_landing", None) is None:
+            actor._knockback_landing = {
+                "pos": [float(ax), float(cur_y), float(az)],
+                "distance": round(math.dist((start[0], start[2]), actor.anchor), 3),
+                "elapsed": round(float(getattr(game, "elapsed", 0.0)), 3),
+                "blocked": True,
+            }
         return
 
-    _move_actor(game, actor, step_x, step_z)
+    # The structural sweep above is authoritative for a heavy launch. Small
+    # props cannot silently stop or steer the body between sampled ticks.
+    _move_actor(game, actor, step_x, step_z, allow_wall_pass=True)
     drag_rate = 1.25 if speed >= 22.0 else 3.4
     damp = math.exp(-drag_rate * dt)
+    remaining_speed = speed * damp
     actor.knockback_vel = [vx * damp, vz * damp]
+    if remaining_speed < 0.4:
+        start = getattr(actor, "_knockback_start", None)
+        if start is not None:
+            actor._knockback_landing = {
+                "pos": [float(actor.anchor[0]), float(actor.base_y), float(actor.anchor[1])],
+                "distance": round(math.dist((start[0], start[2]), actor.anchor), 3),
+                "elapsed": round(float(getattr(game, "elapsed", 0.0)), 3),
+            }
 
 
 
@@ -1054,6 +1127,11 @@ def step_all(game, dt: float) -> list[str]:
             actor._jump_vy = 0.0
         _step_knockback_and_wall_slam(game, actor, dt)
         _step_vertical_physics(game, actor, dt)
+        if getattr(actor, "_replay_frozen", False):
+            continue
+        velocity = getattr(actor, "knockback_vel", None) or (0.0, 0.0)
+        if math.hypot(float(velocity[0]), float(velocity[1])) > 1.0:
+            continue
 
         target = _select_target(game, actor, all_actors)
         if target is None:
@@ -1333,6 +1411,15 @@ def step_all(game, dt: float) -> list[str]:
     for _i in range(len(_alive_sep)):
         for _j in range(_i + 1, len(_alive_sep)):
             _a, _b = _alive_sep[_i], _alive_sep[_j]
+            _ak = getattr(_a, "knockback_vel", None) or (0.0, 0.0)
+            _bk = getattr(_b, "knockback_vel", None) or (0.0, 0.0)
+            if (
+                math.hypot(float(_ak[0]), float(_ak[1])) > 1.0
+                or math.hypot(float(_bk[0]), float(_bk[1])) > 1.0
+                or float(getattr(_a, "_recoil_timer", 0.0)) > 0.0
+                or float(getattr(_b, "_recoil_timer", 0.0)) > 0.0
+            ):
+                continue
             _dx = _b.anchor[0] - _a.anchor[0]
             _dz = _b.anchor[1] - _a.anchor[1]
             _d = math.hypot(_dx, _dz)

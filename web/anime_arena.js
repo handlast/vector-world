@@ -1898,6 +1898,58 @@ const cameraModes = [
   ["player", "玩家控制"],
 ];
 
+function setFixedSideCamera() {
+  const actors = state?.actors ?? [];
+  const player = actors.find((actor) => actor.id === playerActorId)
+    ?? actors.find((actor) => actor.preset === "gojo_satoru")
+    ?? actors[0];
+  const opponent = actors.find((actor) => actor.id === player?.target)
+    ?? actors.find((actor) => actor.preset === "ryomen_sukuna")
+    ?? actors.find((actor) => actor.id !== player?.id);
+  if (!player) return;
+  const target = opponent ?? player;
+  const dx = target.pos[0] - player.pos[0];
+  const dz = target.pos[2] - player.pos[2];
+  const length = Math.hypot(dx, dz);
+  const axis = length > 0.05 ? [dx / length, dz / length] : [0, 1];
+  const side = [-axis[1], axis[0]];
+  const midpoint = [
+    (player.pos[0] + target.pos[0]) * 0.5,
+    Math.max(player.pos[1], target.pos[1]),
+    (player.pos[2] + target.pos[2]) * 0.5,
+  ];
+  // Keep the whole first-punch lane in frame rather than inheriting the
+  // first-person eye position when the user switches camera modes.
+  const focus = [
+    midpoint[0] + axis[0] * 34.0,
+    midpoint[1] + 7.0,
+    midpoint[2] + axis[1] * 34.0,
+  ];
+  const distance = Math.max(72.0, length * 1.8);
+  // The Shinjuku skyline reaches 100m. A fixed replay camera stays above it,
+  // so the outcome cannot be hidden by whichever facade happens to sit between
+  // the two fighters and the requested side angle.
+  const eyeHeight = Math.max(118.0, focus[1] + 96.0);
+  const candidates = [1, -1].map((sign) => new THREE.Vector3(
+    focus[0] + side[0] * distance * sign,
+    eyeHeight,
+    focus[2] + side[1] * distance * sign,
+  ));
+  const insideBuilding = (point) => (state.buildings ?? []).some((building) => {
+    const [bx, , bz] = building.pos ?? [];
+    const [sw, sh, sd] = building.size ?? [];
+    return Number.isFinite(bx) && point.y < sh + 3.0
+      && Math.abs(point.x - bx) < sw * 0.5 + 3.0
+      && Math.abs(point.z - bz) < sd * 0.5 + 3.0;
+  });
+  const eye = candidates.find((point) => !insideBuilding(point))
+    ?? new THREE.Vector3(focus[0], Math.max(110.0, eyeHeight), focus[2] + 1.0);
+  camera.position.copy(eye);
+  controls.target.set(...focus);
+  camera.lookAt(controls.target);
+  controls.update();
+}
+
 function setPlayerFpsActor(actor) {
   playerActorId = actor.id;
   fpsHands.clearGesture();
@@ -1959,6 +2011,7 @@ function setCameraMode(mode) {
   }
   if (ui.fixedCam) ui.fixedCam.classList.toggle("active", cameraMode === "fixed");
   ui.camera.classList.toggle("active", cameraMode !== "cinematic");
+  if (cameraMode === "fixed") setFixedSideCamera();
 }
 
 function cycleCameraMode() {
@@ -2567,7 +2620,7 @@ function bindUi() {
         pulseCrosshair();
       }
       if (!event.repeat && playerActorId && currentScene !== "skill_test_range") {
-        send({ type: "player_attack", actor_id: playerActorId });
+        send({ type: "player_attack", actor_id: playerActorId, yaw: fpsYaw });
       }
     } else if (key === " " || key === "shift") {
       event.preventDefault();
@@ -2670,7 +2723,7 @@ function bindUi() {
         && e.button === 0 && document.pointerLockElement === renderer.domElement) {
       fpsHands.triggerGesture("punch");
     pulseCrosshair();
-      if (playerActorId) send({ type: "player_attack", actor_id: playerActorId });
+      if (playerActorId) send({ type: "player_attack", actor_id: playerActorId, yaw: fpsYaw });
     }
   });
   ui.camera.addEventListener("click", cycleCameraMode);
@@ -2697,7 +2750,7 @@ function bindUi() {
       if (dist < 10 && playerActorId) {
         fpsHands.triggerGesture("punch");
     pulseCrosshair();
-        send({ type: "player_attack", actor_id: playerActorId });
+        send({ type: "player_attack", actor_id: playerActorId, yaw: fpsYaw });
       }
     } else if (cameraMode !== "spectate" && currentScene !== "skill_test_range"
                && dist < 6 && playerActorId) {
@@ -2822,6 +2875,8 @@ window.__ANIME_ARENA__ = {
       blackHoles: blackHoles.size,
       domains: domainClashVfx.size,
       cameraMode,
+      cameraPosition: camera.position.toArray(),
+      cameraTarget: controls.target.toArray(),
       playerActorId,
       firstPerson: {
         watching: cameraMode === "spectate",
@@ -2856,6 +2911,10 @@ window.__ANIME_ARENA__ = {
   send,
   setCameraMode,
   cycleCameraMode,
+  setPlayerView(yaw, pitch = 0) {
+    fpsYaw = Number.isFinite(yaw) ? yaw : fpsYaw;
+    fpsPitch = Math.max(-1.05, Math.min(1.05, Number.isFinite(pitch) ? pitch : fpsPitch));
+  },
   captureDataURL() {
     composer.render();
     return renderer.domElement.toDataURL("image/png");

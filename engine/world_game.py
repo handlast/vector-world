@@ -817,7 +817,10 @@ class WorldCollision:
         rh = self.rooftop_height(x, z, current_y)
         return max(gh, rh)
 
-    def blocked_3d(self, x, y, z, *, include_vector_buildings=True):
+    def blocked_3d(
+        self, x, y, z, *, include_vector_buildings=True,
+        radius: float = PLAYER_RADIUS, height: float = 1.8,
+    ):
         """Check terrain, obstacles and (when installed by the web arena) live building vectors."""
         if math.hypot(x, z) > WORLD_LIMIT:
             return True
@@ -833,7 +836,9 @@ class WorldCollision:
             return True
         cy = float(y)
         vectors = self.vector_buildings
-        if include_vector_buildings and vectors is not None and vectors.blocked(x, cy, z):
+        if include_vector_buildings and vectors is not None and vectors.blocked(
+            x, cy, z, radius=radius, height=height,
+        ):
             return True
         for collider in self.colliders:
             if id(collider) in self.breached_colliders or (vectors is not None and vectors.owns(collider)):
@@ -844,8 +849,8 @@ class WorldCollision:
                     # Actor is standing on or flying above this building's rooftop
                     continue
                 if (
-                    abs(x - collider.x) <= collider.half_width + PLAYER_RADIUS
-                    and abs(z - collider.z) <= collider.half_depth + PLAYER_RADIUS
+                    abs(x - collider.x) <= collider.half_width + radius
+                    and abs(z - collider.z) <= collider.half_depth + radius
                 ):
                     if (
                         collider.label in ("house", "tower")
@@ -859,16 +864,18 @@ class WorldCollision:
             elif (
                 isinstance(collider, CircleCollider)
                 and math.hypot(x - collider.x, z - collider.z)
-                <= collider.radius + PLAYER_RADIUS
+                <= collider.radius + radius
             ):
                 if collider.label == "tree" and self._pass_hole(x, z, "tree"):
                     continue
                 return True
         return False
 
-    def blocked(self, x, z):
+    def blocked(self, x, z, *, radius: float = PLAYER_RADIUS, height: float = 1.8):
         if self.vector_buildings is not None:
-            return self.blocked_3d(x, self.ground_height(x, z), z)
+            return self.blocked_3d(
+                x, self.ground_height(x, z), z, radius=radius, height=height,
+            )
         if math.hypot(x, z) > WORLD_LIMIT:
             return True
         terrain_hole = self._pass_hole(x, z, "terrain")
@@ -886,8 +893,8 @@ class WorldCollision:
                 continue
             if isinstance(collider, BoxCollider):
                 if (
-                    abs(x - collider.x) <= collider.half_width + PLAYER_RADIUS
-                    and abs(z - collider.z) <= collider.half_depth + PLAYER_RADIUS
+                    abs(x - collider.x) <= collider.half_width + radius
+                    and abs(z - collider.z) <= collider.half_depth + radius
                 ):
                     if (
                         collider.label in ("house", "tower")
@@ -902,7 +909,7 @@ class WorldCollision:
                 isinstance(collider, CircleCollider)
                 and
                 math.hypot(x - collider.x, z - collider.z)
-                <= collider.radius + PLAYER_RADIUS
+                <= collider.radius + radius
             ):
                 if (
                     collider.label == "tree"
@@ -916,6 +923,93 @@ class WorldCollision:
                     continue
                 return True
         return False
+
+    def blocked_structural_3d(
+        self, x, y, z, *, radius: float = PLAYER_RADIUS,
+        height: float = 1.8,
+    ):
+        """Structural sweep for heavy launches.
+
+        Lamps and other small props must not intercept a body flying across a
+        city block. Buildings, aerial obstacles, terrain and the live vector
+        facade still do.
+        """
+        if math.hypot(x, z) > WORLD_LIMIT:
+            return True
+        terrain_hole = self._pass_hole(x, z, "terrain")
+        bridge_hole = self._pass_hole(x, z, "bridge")
+        if (
+            not self.flat_ground
+            and not on_bridge(x, z)
+            and land_height(x, z) < WATER_Y - 0.55
+            and not terrain_hole
+            and not bridge_hole
+        ):
+            return True
+        vectors = self.vector_buildings
+        if vectors is not None and vectors.blocked(x, float(y), z, radius=radius, height=height):
+            return True
+        for collider in self.colliders:
+            if id(collider) in self.breached_colliders:
+                continue
+            if vectors is not None and vectors.owns(collider):
+                continue
+            if isinstance(collider, BoxCollider):
+                if float(getattr(collider, "height", 0.0)) < 4.0:
+                    continue
+                if (
+                    abs(x - collider.x) <= collider.half_width + radius
+                    and abs(z - collider.z) <= collider.half_depth + radius
+                ):
+                    return True
+            elif isinstance(collider, world_boss.ArenaRingCollider):
+                if collider.contains_boundary(x, z):
+                    return True
+        return False
+
+    def first_blocked_contact(
+        self, start, end, y: float, *, radius: float = PLAYER_RADIUS,
+        height: float = 1.8, structural_only: bool = False,
+    ):
+        """Return the first body-surface contact along an XZ sweep.
+
+        The sampled path uses the same live vector cells and authored holes as
+        blocked_3d().  A short bisection then identifies the last free body
+        center; adding one radius along travel gives the wall contact point.
+        """
+        x0, z0 = float(start[0]), float(start[1])
+        x1, z1 = float(end[0]), float(end[1])
+        dx, dz = x1 - x0, z1 - z0
+        distance = math.hypot(dx, dz)
+        if distance < 1e-7:
+            return None
+        ux, uz = dx / distance, dz / distance
+        steps = max(1, math.ceil(distance / 0.35))
+        previous_t = 0.0
+        for index in range(1, steps + 1):
+            block_t = index / steps
+            bx, bz = x0 + dx * block_t, z0 + dz * block_t
+            blocked_fn = self.blocked_structural_3d if structural_only else self.blocked_3d
+            if not blocked_fn(bx, y, bz, radius=radius, height=height):
+                previous_t = block_t
+                continue
+            low, high = previous_t, block_t
+            for _ in range(12):
+                mid = (low + high) * 0.5
+                mx, mz = x0 + dx * mid, z0 + dz * mid
+                if blocked_fn(mx, y, mz, radius=radius, height=height):
+                    high = mid
+                else:
+                    low = mid
+            center_x, center_z = x0 + dx * low, z0 + dz * low
+            return {
+                "contact": (center_x + ux * radius, center_z + uz * radius),
+                "center": (center_x, center_z),
+                "blocked_center": (x0 + dx * high, z0 + dz * high),
+                "t": low,
+                "distance": distance * low,
+            }
+        return None
 
     def move(self, x, z, dx, dz):
         old_height = self.ground_height(x, z)
@@ -4573,10 +4667,13 @@ class WorldGame:
         self.roster.update(dt, self.elapsed)
         for actor in self.roster.actors.values():
             controller = getattr(actor, "combat_controller", None)
+            velocity = getattr(actor, "knockback_vel", None) or (0.0, 0.0)
             if (
                 controller is not None
                 and actor.alive
                 and actor.roster_visible
+                and not getattr(actor, "_replay_frozen", False)
+                and math.hypot(float(velocity[0]), float(velocity[1])) <= 1.0
             ):
                 controller.update(self, dt)
         command = self.roster.take_pending_command()

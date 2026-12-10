@@ -106,8 +106,9 @@ class UniversalBossAITest(unittest.TestCase):
             game = world_game.WorldGame(96, 32, backend="raster", runtime_dir=Path(td), scene_id="shibuya_crossing")
             try:
                 maho = game.world.boss
-                # Place Mahoraga right next to the left cyan skyscraper and slam him into it!
-                maho.anchor = (-14.5, -18.0)
+                # Place Mahoraga just outside the actual left skyscraper, clear
+                # of the nearby lamp that previously mocked the building hit.
+                maho.anchor = (-42.5, -18.0)
                 maho.knockback_vel = [-28.0, 0.0]
                 hp_before = maho.hp
                 for _ in range(10):

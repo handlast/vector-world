@@ -35,6 +35,7 @@ import tactical_combat
 import vector_rules_100
 import llm_vector_compiler
 import web_movement
+import melee_combos
 import world_game
 import world_runtime
 from vector_scale import ENV_MAX_SCALE
@@ -394,6 +395,9 @@ class ArenaBridge:
             return "dash"
         if actor.stagger_remaining > 0.0 or float(getattr(actor, "_recoil_timer", 0.0)) > 0.0:
             return "hit"
+        knockback = getattr(actor, "knockback_vel", None) or (0.0, 0.0)
+        if math.hypot(float(knockback[0]), float(knockback[1])) > 1.0:
+            return "launched"
         if actor.ai_telegraph > 0.0:
             return "windup"
         if float(getattr(actor, "_jump_vy", 0.0)) > 0.0:
@@ -406,6 +410,59 @@ class ArenaBridge:
         if previous is not None and _distance(previous, actor.anchor) > 0.012:
             return "run"
         return "idle"
+
+    def _combat_telemetry(self, actor) -> dict:
+        start = getattr(actor, "_knockback_start", None)
+        velocity = getattr(actor, "knockback_vel", None) or (0.0, 0.0)
+        landing = getattr(actor, "_knockback_landing", None)
+        end_xy = (
+            (landing["pos"][0], landing["pos"][2])
+            if isinstance(landing, dict) and landing.get("pos")
+            else (float(actor.anchor[0]), float(actor.anchor[1]))
+        )
+        crossings = []
+        distance = 0.0
+        if start is not None:
+            x0, z0 = float(start[0]), float(start[2])
+            x1, z1 = float(end_xy[0]), float(end_xy[1])
+            distance = math.dist((x0, z0), (x1, z1))
+            dx, dz = x1 - x0, z1 - z0
+            for crossing in getattr(self.game.scene_blueprint, "crosswalks", ()):
+                cx, cz = float(crossing.get("x", 0.0)), float(crossing.get("z", 0.0))
+                hw = float(crossing.get("width", 0.0)) * 0.5
+                hd = float(crossing.get("depth", 0.0)) * 0.5
+                low, high = 0.0, 1.0
+                hit = True
+                for origin, delta, minimum, maximum in (
+                    (x0, dx, cx - hw, cx + hw),
+                    (z0, dz, cz - hd, cz + hd),
+                ):
+                    if abs(delta) < 1e-9:
+                        if origin < minimum or origin > maximum:
+                            hit = False
+                            break
+                        continue
+                    enter, leave = (minimum - origin) / delta, (maximum - origin) / delta
+                    if enter > leave:
+                        enter, leave = leave, enter
+                    low, high = max(low, enter), min(high, leave)
+                    if low > high:
+                        hit = False
+                        break
+                if hit and high >= 0.0 and low <= 1.0:
+                    crossings.append({
+                        "center": [round(cx, 3), round(cz, 3)],
+                        "axis": str(crossing.get("axis", "")),
+                    })
+        return {
+            "knockback_speed": round(math.hypot(float(velocity[0]), float(velocity[1])), 3),
+            "start": start,
+            "current_or_landing": [round(float(end_xy[0]), 3), round(float(end_xy[1]), 3)],
+            "distance": round(distance, 3),
+            "first_wall_impact": getattr(actor, "_first_wall_impact", None),
+            "landing": landing,
+            "crossed_intersections": crossings,
+        }
 
     def _actor_yaw(self, actor, opponent) -> float:
         if opponent is None:
@@ -541,6 +598,7 @@ class ArenaBridge:
                     "tactical_tag": str(getattr(actor, "_tactical_tag", "") or ""),
                     "power_scale": tactical_combat.actor_power_scale(actor),
                     "target": opponent.identifier if opponent is not None else "",
+                    "combat_telemetry": self._combat_telemetry(actor),
                 }
             )
             self.previous_positions[actor.identifier] = actor.anchor
@@ -1232,6 +1290,35 @@ class ArenaBridge:
             self.director._emit_cue("rct_heal", preset=actor.preset)
             self.event_feed.append({"t": round(float(self.game.elapsed), 2), "text": "反转术式·大脑烧毁修复！五条悟强行解除术式熔断（代价 -55 HP）！"})
             return {"ok": True, "actor": actor.identifier, "burnout_cleared": True}
+        if kind == "set_replay_dummy":
+            actor = self._duelist(shinjuku_duel.SUKUNA_PRESET)
+            if actor is None:
+                return {"ok": False, "reason": "target_unavailable"}
+            player = self._duelist(shinjuku_duel.GOJO_PRESET)
+            active = bool(command.get("active", False))
+            if active:
+                for frozen in (player, actor):
+                    if frozen is None:
+                        continue
+                    if not hasattr(frozen, "_replay_saved_controller"):
+                        frozen._replay_saved_controller = getattr(frozen, "combat_controller", None)
+                    frozen.combat_controller = None
+                    frozen.ai_telegraph = 0.0
+                    frozen.ai_pending_skill = ""
+                    frozen._player_attack_cd = 0.0
+                    frozen._replay_frozen = True
+                actor._player_controlled = True
+                actor._test_dummy = True
+                if player is not None:
+                    player._player_controlled = True
+                    player._last_player_input_at = 1.0e9
+            else:
+                actor.combat_controller = getattr(actor, "_replay_saved_controller", None)
+                actor._replay_saved_controller = None
+                actor._player_controlled = False
+                actor._test_dummy = False
+                actor._replay_frozen = False
+            return {"ok": True, "actor": actor.identifier, "dummy": active}
         if kind == "player_attack":
             if self.scene_id == "skill_test_range":
                 return {"ok": False, "reason": "training_range_no_combat"}
@@ -1240,19 +1327,52 @@ class ArenaBridge:
             )
             if actor is None:
                 raise ValueError("player actor unavailable")
+            actor._last_player_input_at = float(self.game.elapsed)
             opponent = self._opponent(actor)
             if opponent is None:
                 return {"ok": False, "reason": "no target"}
+            approach_start = [
+                float(actor.anchor[0]), float(actor.base_y), float(actor.anchor[1]),
+            ]
+            target_before = [
+                float(opponent.anchor[0]), float(opponent.base_y), float(opponent.anchor[1]),
+            ]
             dx = opponent.anchor[0] - actor.anchor[0]
             dz = opponent.anchor[1] - actor.anchor[1]
             dist = math.hypot(dx, dz)
+            if command.get("yaw") is not None:
+                attack_x, attack_z = self._player_direction(actor, command, 1.0, 0.0)
+            else:
+                attack_x, attack_z = dx, dz
+            attack_length = math.hypot(attack_x, attack_z)
+            if attack_length < 1e-5:
+                return {"ok": False, "reason": "invalid_attack_direction"}
+            attack_dir = (attack_x / attack_length, attack_z / attack_length)
+            pitch = _finite(command.get("pitch", 0.0)) if command.get("yaw") is not None else 0.0
+            eye_y = float(actor.base_y) + 0.85
+            dy_to_target = float(opponent.base_y) - eye_y
+            target_distance_3d = math.sqrt(dx * dx + dy_to_target * dy_to_target + dz * dz)
+            aim_y = math.sin(pitch)
+            horizontal_cos = math.cos(pitch)
+            facing_cos = (
+                (dx * attack_dir[0] * horizontal_cos + dy_to_target * aim_y
+                 + dz * attack_dir[1] * horizontal_cos) / target_distance_3d
+                if target_distance_3d > 1e-5 else 1.0
+            )
+            if facing_cos < math.cos(math.radians(55.0)):
+                return {
+                    "ok": False,
+                    "reason": "miss",
+                    "attack_dir": [round(attack_dir[0], 6), round(attack_dir[1], 6)],
+                    "target": opponent.identifier,
+                }
             dy = abs(float(actor.base_y) - float(opponent.base_y))
             if dy > 3.0:
                 return {"ok": False, "reason": "target_out_of_reach"}
             dash_blocked = False
             # The normal attack can close horizontal distance, not teleport
             # through a wall or to an opponent on a different floor.
-            if dist > 3.5:
+            if 3.5 < dist <= 18.0:
                 old_p = (float(actor.anchor[0]), float(actor.base_y) + 1.8, float(actor.anchor[1]))
                 ratio = (dist - 2.4) / dist
                 dash_blocked = self._move_player(actor, dx * ratio, dz * ratio)
@@ -1267,38 +1387,34 @@ class ArenaBridge:
             if obstructed:
                 return {"ok": False, "reason": "path_blocked"}
 
-            step = int(getattr(actor, "_player_combo_idx", 0)) % 4
-            actor._player_combo_idx = (step + 1) % 4
-            actions = ["combo_jab", "combo_hook", "combo_kick", "combo_launch"]
-            act_name = actions[step]
-            self.director.active_combo = None
-            self.director._set_action(actor.identifier, act_name, 0.30, dashing=(step == 2))
-            self.director._set_action(
-                opponent.identifier,
-                "launched" if step == 3 else "hit_flinch",
-                0.34,
-                airborne=(step == 3),
-                hit_flash=0.22,
+            target_radius = world_game.PLAYER_RADIUS * max(1.0, float(opponent.size))
+            hit_pos = (
+                float(opponent.anchor[0]) - attack_dir[0] * target_radius,
+                float(opponent.base_y) + 2.2,
+                float(opponent.anchor[1]) - attack_dir[1] * target_radius,
             )
-            dmg = [24.0, 30.0, 42.0, 48.0][step]
-            opponent.hp = max(1.0, float(opponent.hp) - dmg)
-            hit_pos = (float(opponent.anchor[0]), float(opponent.base_y) + 2.2, float(opponent.anchor[1]))
-            self.game.combat_feel.spawn_slash_arc(
-                (float(actor.anchor[0]), float(actor.base_y) + 2.2, float(actor.anchor[1])),
+            result = melee_combos.execute_melee_attack(
+                self,
+                actor,
+                opponent,
                 hit_pos,
-                color="#5cf4ff",
-                combo_step=step,
-                duration=0.28,
+                attack_dir=attack_dir,
             )
-            if step >= 2:
-                self.game.combat_feel.spawn_shock_ring(hit_pos, max_radius=8.5, color="#5cf4ff", duration=0.40)
-                if hasattr(self.game, "destruct_environment"):
-                    try:
-                        self.game.destruct_environment("blast", hit_pos, 7.5, strength=2.0)
-                    except Exception:
-                        pass
-            self.director._emit_cue("chant_beat", beat=step, total=4, color="#5cf4ff")
-            return {"ok": True, "action": act_name, "combo_step": step + 1}
+            result.update({
+                "approach_start": [round(value, 3) for value in approach_start],
+                "punch_origin": [
+                    round(float(actor.anchor[0]), 3),
+                    round(float(actor.base_y), 3),
+                    round(float(actor.anchor[1]), 3),
+                ],
+                "target_before": [round(value, 3) for value in target_before],
+                "facing_cos": round(float(facing_cos), 4),
+                "dash_blocked": dash_blocked,
+            })
+            self.director._emit_cue(
+                "chant_beat", beat=int(result["combo_step"]) - 1, total=4, color="#5cf4ff",
+            )
+            return result
         if kind == "player_dash":
             actor = self._actor(str(command.get("actor_id", ""))) or self._duelist(
                 shinjuku_duel.GOJO_PRESET
