@@ -38,20 +38,24 @@ test('Camera in overlap gets both looks; only server clash attaches seam. Exit a
  v.clear();assert.equal(v.size,0);assert.equal(s.uniforms.uShrineWeight.value,0);
 });
 
-test('crowning ox skull has open eye sockets, a solid brow, paired horns and flanking ribs with a clear gate',async()=>{
+test('under-base ox skull retains a solid brow, hollow orbits and paired horns below the mouth',async()=>{
  const {Mesh,Vector3,Raycaster}=await import('three');
  const [view]=fixture();view.sync([packet('malevolent_shrine')]);
- const asset=[...view.domains.values()][0].getObjectByName('shrine-carved-bone');
+ const body=[...view.domains.values()][0].userData.shrineBody;
+ const asset=body.getObjectByName('shrine-carved-bone');
  assert.ok(asset);
+ const [x,y,z]=body.userData.oxHeadCenter;
+ assert.equal(x,0);assert.ok(y>0&&y<1.5&&z>4.4,'skull is physically under the shrine platform');
  const specimen=new Mesh(asset.geometry,asset.material),ray=new Raycaster(),front=new Vector3(0,0,-1);
- function hits(x,y){ray.set(new Vector3(x,y,10),front);return ray.intersectObject(specimen).map(h=>h.point.z);}
- assert.ok(hits(0,7.18).some(z=>z>4.65),'raised central brow');
+ function hits(px,py){ray.set(new Vector3(px,py,10),front);return ray.intersectObject(specimen).map(h=>h.point.z);}
+ assert.ok(hits(0,y+.53).some(depth=>depth>z+.60),'solid projecting central brow');
  for(const side of [-1,1]){
-  assert.equal(hits(side*.84,7.03).some(z=>z>4.0),false,'eye must be a cutout through the relief');
-  assert.ok(hits(side*2.41,8.19).some(z=>z>4.0),'solid horn projects beyond each temple');
-  assert.ok(hits(side*5.36,2.59).some(z=>z>2.0),'side rack of actual curved bone');
+  assert.equal(hits(side*.84,y+.38).some(depth=>depth>z-.10),false,'hollow eye passes through the carved bone');
+  assert.ok(hits(side*1.10,y+.38).some(depth=>depth>z),'there is actual bone outside the eye');
+  assert.ok(hits(side*2.41,y+.832).some(depth=>depth>z+.25),'tapered horn projects beyond each temple');
  }
- assert.equal(hits(0,2.).length,0,'bone ornament never occupies the open doorway');
+ const south=body.userData.mouths.find(mouth=>mouth.face==='south');
+ assert.equal(hits(0,south.center[1]).length,0,'base skull never occupies the open jaw');
 });
 
 test('only fresh, actual Shrine material contacts produce short depth-tested surface marks',()=>{

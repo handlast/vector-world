@@ -54,14 +54,20 @@ export class FpsWatchGestures {
     this.gestures.clear();
     const active = new Set();
     for (const actor of actors) {
-      if (!isWatchableDuelist(actor)) continue;
+      if (!isWatchableDuelist(actor) || INTERRUPTED.has(actor.pose)) continue;
       const signs = SIGN_TABLE[actor.preset];
+      const releasePose = timedGesture(signs, actor.skill_release, "release");
+      if (releasePose) {
+        this.gestures.set(actor.id, releasePose);
+        continue;
+      }
       const windup = actor.skill_windup;
       const sign = signs.get(windup?.skill);
       if (sign && windup.id != null && Number.isFinite(windup.remaining) && windup.remaining > 0) {
         let duration = this.windups.get(actor.id);
         if (duration?.id !== windup.id) {
-          duration = { id: windup.id, initial: windup.remaining };
+          duration = { id: windup.id, initial: Number.isFinite(windup.duration) && windup.duration > 0
+            ? windup.duration : windup.remaining };
           this.windups.set(actor.id, duration);
         }
         active.add(actor.id);
@@ -84,7 +90,7 @@ export class FpsWatchGestures {
         const name = signs.get(view.action.replace(/_release$/, ""));
         if (name) {
           const p = fraction(view.progress);
-          this.gestures.set(actor.id, { name, progress: release ? 0.78 + 0.22 * p : p, stage: release ? "release" : "windup" });
+          this.gestures.set(actor.id, { name, progress: p, stage: release ? "release" : "windup" });
           continue;
         }
       }
@@ -106,5 +112,84 @@ export class FpsWatchGestures {
     const previouslyWatched = preferredDuelist(actors, previousId, isWatchableDuelist);
     if (!autoFollow || this.forActor(previouslyWatched?.id)) return previouslyWatched;
     return actors.find((actor) => isWatchableDuelist(actor) && this.gestures.has(actor.id)) ?? previouslyWatched;
+  }
+}
+
+const INTERRUPTED = new Set(["stun", "knockdown", "hit_heavy", "dead"]);
+function timedGesture(signs, view, stage) {
+  const name = signs.get(view?.skill);
+  if (!name || !Number.isFinite(view.duration) || !Number.isFinite(view.remaining)
+    || view.duration <= 0 || view.remaining <= 0) return null;
+  return { name, stage, progress: fraction(1-view.remaining/view.duration) };
+}
+
+export function playerFpsGesture({actors = [], director} = {}, actorId) {
+  const actor = actors.find(a => a.id === actorId && a.player_controlled === true);
+  if (!actor || INTERRUPTED.has(actor.pose) || !isFpsDuelist(actor)) return null;
+  const signs = SIGN_TABLE[actor.preset];
+  for (const [view,stage] of [[actor.skill_release,"release"],[actor.skill_windup,"windup"]]) {
+    const gesture = timedGesture(signs, view, stage);
+    if (gesture) return gesture;
+  }
+  const chant=director?.chant;
+  if (chant?.caster_id===actorId && !chant.released) {
+    const name=signs.get(chant.skill) ?? signs.get(chant.cast_action);
+    if (name) return {name,stage:"windup",progress:fraction(chant.progress)};
+  }
+  const view=director?.actor_actions?.[actorId];
+  if (typeof view?.action!=="string") return null;
+  const release=view.action.endsWith("_release");
+  const action=view.action.replace(/_release$/,"");
+  const name=(release && chant?.caster_id===actorId && chant.cast_action===action)
+    ? (signs.get(chant.skill) ?? signs.get(action)) : signs.get(action);
+  if (!name) return null;
+  const p=fraction(view.progress);
+  return {name,stage:release?"release":"windup",progress:p};
+}
+
+const CONFIRMED_COMBO = ["punch_r","hook_l","brace_kick","uppercut_r"];
+const WHIFF_REASONS = new Set(["miss","path_blocked","target_out_of_reach","no target","invalid_attack_direction"]);
+const SHOT_TIME = new Map(Object.entries({
+  magic_missile:["sign_missile",.32], lapse_blue:["sign_blue",.60],
+  reversal_red:["sign_red",.60], hollow_purple:["sign_purple",.72],
+  unlimited_purple:["sign_unlimited_purple",.75], dismantle:["sign_dismantle",.32],
+  cleave:["sign_cleave",.40], fuga_flame:["sign_fuga",.68],
+  black_flash:["sign_black_flash",.42],
+  malevolent_shrine:["sign_shrine_seal",.52], unlimited_void:["sign_void_seal",.52],
+}));
+
+export class FpsMotionAcks {
+  constructor() { this.next=0; this.pending=new Map(); }
+  issue(actor,kind,now) {
+    if (!actor) return null;
+    if (this.pending.size>=16) this.pending.delete(this.pending.keys().next().value);
+    const id="fps-"+(++this.next);
+    this.pending.set(id,{actor,kind,now});
+    return id;
+  }
+  drop(id) { this.pending.delete(id); }
+  clear() { this.pending.clear(); }
+  consume(reply,actor,now) {
+    const id=reply?.motion_request_id, input=this.pending.get(id);
+    if(!input) return null;
+    this.pending.delete(id);
+    if(input.actor!==actor || now-input.now>1800 || (reply.actor && reply.actor!==actor)) return null;
+    const skill=reply.skill_result?.skill ?? reply.skill;
+    if (input.kind==="melee" && !skill) {
+      const g=CONFIRMED_COMBO[reply.combo_step-1];
+      if (reply.ok && g) return {name:g,duration:reply.combo_step===4?.36:.26,contact:true,hit:Number(reply.damage)>0};
+      if (!reply.ok && WHIFF_REASONS.has(reply.reason)) return {name:"whiff_r",duration:.22,contact:false};
+      return null;
+    }
+    if(reply.ok!==true || reply.skill_result?.ok===false) return null;
+    // A start ACK is not a launch. The real chant owns both animation phases.
+    if(reply.skill_result?.chant_started) return null;
+    if(input.kind==="rct") return {name:"sign_rct",duration:.8,contact:false};
+    if(skill==="world_cutting_slash"){
+      if(!reply.skill_result?.projectile_ids?.length) return null;
+      return {name:"sign_world_slash",duration:.68,contact:false,releaseOnly:true};
+    }
+    const mapped=SHOT_TIME.get(skill);
+    return mapped ? {name:mapped[0],duration:mapped[1],contact:false} : null;
   }
 }

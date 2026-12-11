@@ -35,7 +35,8 @@ for (const preset of presets) {
   assert.equal(spec.joints.some(j => j.id === "beastTail"), preset === "merged_beast_agito");
   assert.equal(actor.leftHandOrb.parent.name, "socket:cast_left");
   assert.equal(actor.rightHandOrb.parent.name, "socket:cast_right");
-  assert.equal(actor.flameBow.parent.name, "socket:grip_left");
+  assert.equal(Boolean(actor.furnaceEmber), preset === "ryomen_sukuna");
+  if (actor.furnaceEmber) assert.equal(actor.furnaceEmber.parent, actor.root);
   if (actor.wheel) assert.equal(actor.rigBinding.socket("adaptation_wheel").parent, actor.wheel);
   if (actor.beastTail) assert.equal(actor.rigBinding.socket("tail_base").parent, actor.beastTail);
   for (const action of ["idle", "run", "combo_0", "dash", "chant", "hit", "stun", "launched"]) {

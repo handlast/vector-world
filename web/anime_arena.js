@@ -3,7 +3,6 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
-import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { createAnimeSkyDome, AnimeCinemaShader } from "/anime_shaders.js";
 import { ImpactPulseTracker } from "/impact_pulse.js";
@@ -12,6 +11,9 @@ import { VRMLoaderPlugin, VRMUtils } from "/vendor/three-vrm/three-vrm.module.mi
 import { VectorArenaRenderer } from "/vector_renderer.js?v=20261210-vectorfix6";
 import { AnimeFxDirector } from "/anime_fx_director.js";
 import { WorldSlashFx } from "/world_slash_fx.js";
+import { WorldSlashOutputPass, preserveCutMask } from "/world_slash_negative.js";
+import { makeFurnacePlume, updateFurnacePlume } from "/furnace_flame_fx.js";
+import { projectileLook, localImpactReceipt, impactArt, impactPose } from "/skill_vfx_policy.js";
 import { makeDismantleBlade, isTravelingSlash } from "/slash_contact_fx.js";
 import { SurfaceCutFx } from "/surface_cut_fx.js";
 import { AnimeAudioSynth } from "/anime_audio.js";
@@ -19,7 +21,7 @@ import { AnimeCombatRig } from "/anime_combat_rig.js";
 import { DomainClashVfx } from "/domain_clash_vfx.js";
 import { CinematicCameraRig } from "/cinematic_camera_rig.js";
 import { FpsHandRig } from "/fps_hand_rig.js?v=20261210-vectorfix6";
-import { FpsWatchGestures, isFpsDuelist, isWatchableDuelist, preferredDuelist } from "/fps_gestures.js";
+import { FpsMotionAcks, playerFpsGesture, FpsWatchGestures, isFpsDuelist, isWatchableDuelist, preferredDuelist } from "/fps_gestures.js";
 
 const $ = (selector) => document.querySelector(selector);
 const ui = {
@@ -114,6 +116,7 @@ controls.target.set(0, 3.4, -4);
 scene.add(camera);
 const cinematicRig = new CinematicCameraRig(camera, controls);
 const fpsHands = new FpsHandRig(camera);
+const fpsMotion = new FpsMotionAcks();
 let fpsYaw = 0;
 let fpsPitch = -0.05;
 let fpsDashCooldownUntil = 0;
@@ -212,10 +215,10 @@ const bloom = new UnrealBloomPass(
   0.16,
   0.94,
 );
-composer.addPass(bloom);
+composer.addPass(preserveCutMask(bloom));
 const cinemaPass = new ShaderPass(AnimeCinemaShader);
 composer.addPass(cinemaPass);
-composer.addPass(new OutputPass());
+composer.addPass(new WorldSlashOutputPass());
 
 const animeSky = createAnimeSkyDome();
 scene.add(animeSky.mesh);
@@ -269,7 +272,6 @@ const fpsWatchAim = new THREE.Vector3();
 const fpsWatchDirection = new THREE.Vector3();
 const pressedKeys = new Set();
 let lastPlayerCommand = 0;
-let lastPlayerTraverse = 0;
 let lastPlayerSkill = "";
 
 const performanceProbe = {
@@ -1386,6 +1388,7 @@ const projectileMid = new THREE.Vector3();
 const impactMarks = [];
 const surfaceCutFx = new SurfaceCutFx(scene, vectorRenderer.envLayer);
 const seenProjectileEvents = new Set();
+const IMPACT_LIMIT = 24;
 
 function disposeSceneObject(object) {
   if (!object) return;
@@ -1396,36 +1399,34 @@ function disposeSceneObject(object) {
   });
 }
 
-function addImpactMark(position, color) {
+function addImpactMark(position, color, event) {
+  if (impactMarks.length >= IMPACT_LIMIT) disposeSceneObject(impactMarks.shift());
   const marker = new THREE.Group();
+  const art = impactArt(event.skill);
   const ring = new THREE.Mesh(
-    new THREE.RingGeometry(1.15, 1.65, 40),
+    new THREE.RingGeometry(1-art.width, 1, 24),
     new THREE.MeshBasicMaterial({
       color, transparent: true, opacity: 0.95, side: THREE.DoubleSide,
       depthWrite: false, blending: THREE.AdditiveBlending,
     }),
   );
   ring.rotation.x = -Math.PI * 0.5;
-  const flare = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.08, 1.35, 15, 12, 1, true),
-    new THREE.MeshBasicMaterial({
-      color, transparent: true, opacity: 0.42, side: THREE.DoubleSide,
-      depthWrite: false, blending: THREE.AdditiveBlending,
-    }),
-  );
-  flare.position.y = 7.5;
   marker.position.set(...position);
-  marker.add(ring, flare);
+  if (art.beat === "pierce" && Array.isArray(event.origin) && event.origin.every(Number.isFinite)) {
+    const along=new THREE.Vector3(...position).sub(new THREE.Vector3(...event.origin));
+    if (along.lengthSq() > .01) ring.quaternion.setFromUnitVectors(projectileAxis,along.normalize());
+  }
+  marker.add(ring);
+  marker.userData.art = art;
+  paintImpactMark(marker,0);
   marker.userData.born = performance.now();
   scene.add(marker);
   impactMarks.push(marker);
 }
 
-function removeProjectile(projectile, showImpact = true) {
-  if (showImpact && !projectile.impactHandled && !projectile.blade) {
-    addImpactMark(projectile.effectPoint.toArray(), projectile.color);
-  }
-  for (const object of [projectile.group, projectile.guide, projectile.trailGlow, projectile.trailCore, projectile.targetMarker]) {
+function removeProjectile(projectile) {
+  // List absence is not a hit: it also means expiry, cancellation or reset.
+  for (const object of [projectile.group, projectile.trailGlow, projectile.trailCore]) {
     disposeSceneObject(object);
   }
 }
@@ -1435,14 +1436,9 @@ function syncProjectileEvents(items) {
     const key = `${event.seq}:${event.projectile}`;
     if (seenProjectileEvents.has(key)) continue;
     seenProjectileEvents.add(key);
-    const active = projectiles.get(event.projectile);
-    if (active && Array.isArray(event.contact)) {
-      active.effectPoint.set(...(event.destruction_center ?? event.contact));
-      active.impactHandled = event.kind !== "miss";
-    }
-    if (event.kind !== "miss" && event.kind !== "surface_cut" && event.skill !== "dismantle") {
-      addImpactMark(event.destruction_center ?? event.contact, event.color);
-    }
+    if (seenProjectileEvents.size > 384) seenProjectileEvents.delete(seenProjectileEvents.values().next().value);
+    const impact = localImpactReceipt(event);
+    if (impact) addImpactMark(impact.point,impact.color,event);
   }
 }
 
@@ -1460,14 +1456,11 @@ function syncProjectiles(items) {
     if (!object) {
       object = makeProjectile(item);
       projectiles.set(item.id, object);
-      scene.add(
-        object.group, object.guide, object.trailGlow, object.trailCore, object.targetMarker,
-      );
+      scene.add(object.group);
+      if (object.look.wake) scene.add(object.trailGlow, object.trailCore);
     }
     object.serverPosition.set(...item.pos);
     object.origin.set(...(item.origin ?? item.pos));
-    object.target.set(...(item.target ?? item.pos));
-    if (Array.isArray(item.first_contact)) object.effectPoint.set(...item.first_contact);
     object.velocity.set(...item.velocity);
     object.lastSyncAt = now;
     object.group.position.lerp(object.serverPosition, object.synced ? 0.72 : 1);
@@ -1491,18 +1484,28 @@ function setProjectileBeam(beam, start, end, radius) {
 }
 
 function updateProjectileGeometry(object) {
-  if (object.blade || object.surfaceProfile === "crater") {
-    object.guide.visible = object.trailCore.visible = object.trailGlow.visible = object.targetMarker.visible = false;
+  if (!object.look.wake) return;
+  if (object.velocity.lengthSq() < .01) {
+    object.trailCore.visible = object.trailGlow.visible = false;
     return;
   }
   const current = object.group.position;
-  setProjectileBeam(object.trailCore, object.origin, current, Math.max(0.20, object.radius * 0.13));
-  setProjectileBeam(object.trailGlow, object.origin, current, Math.max(0.65, object.radius * 0.46));
-  setProjectileBeam(object.guide, object.origin, object.effectPoint, Math.max(0.055, object.radius * 0.025));
-  object.targetMarker.position.copy(object.effectPoint);
-  object.targetMarker.lookAt(camera.position);
-  const pulse = 1 + Math.sin(performance.now() * 0.012) * 0.10;
-  object.targetMarker.scale.setScalar(pulse);
+  const distance = Math.min(object.look.wake, current.distanceTo(object.origin));
+  if (distance < .08) {
+    object.trailCore.visible = object.trailGlow.visible = false;
+    return;
+  }
+  object.wakeStart.copy(current).addScaledVector(object.velocity,-distance/object.velocity.length());
+  setProjectileBeam(object.trailCore, object.wakeStart, current, Math.max(.11,object.radius*.15));
+  setProjectileBeam(object.trailGlow, object.wakeStart, current, Math.max(.24,object.radius*.35));
+}
+
+function paintImpactMark(mark, age) {
+  const art = mark.userData.art;
+  const {radial,depth,opacity} = impactPose(art.beat,age/art.duration);
+  const size = radial*art.radius;
+  mark.children[0].scale.set(size,size*depth,1);
+  mark.children[0].material.opacity = opacity;
 }
 
 function updateProjectileMotion(dt) {
@@ -1511,20 +1514,17 @@ function updateProjectileMotion(dt) {
   for (const object of projectiles.values()) {
     if (now - object.lastSyncAt < 140) object.group.position.addScaledVector(object.velocity, dt);
     updateProjectileGeometry(object);
+    if (object.furnace) updateFurnacePlume(object.furnace, now*.001);
   }
   for (let i = impactMarks.length - 1; i >= 0; i -= 1) {
     const mark = impactMarks[i];
     const age = (now - mark.userData.born) / 1000;
-    if (age > 0.85) {
+    if (age > mark.userData.art.duration) {
       impactMarks.splice(i, 1);
       disposeSceneObject(mark);
       continue;
     }
-    const fade = 1 - age / 0.85;
-    mark.scale.setScalar(1 + age * 2.8);
-    mark.traverse((child) => {
-      if (child.material) child.material.opacity = Math.max(0, (child === mark.children[0] ? 0.95 : 0.42) * fade);
-    });
+    paintImpactMark(mark,age);
   }
 }
 
@@ -1543,6 +1543,8 @@ function projectileBeam(color, opacity) {
 function makeProjectile(item) {
   const group = new THREE.Group();
   const blade = isTravelingSlash(item);
+  const look = projectileLook(item.skill, item.surface_profile);
+  let furnace = null;
   const pale = new THREE.Color(item.color).lerp(new THREE.Color("#fff0fc"), 0.44);
   const core = new THREE.Mesh(
     new THREE.IcosahedronGeometry(item.radius * 0.72, 1),
@@ -1556,38 +1558,33 @@ function makeProjectile(item) {
   );
   contour.position.z = -item.radius * 0.28;
   group.add(contour);
-  if (blade) {
+  if (blade || look.kind === "flame") {
     for (const node of [core, contour]) {
       group.remove(node); node.geometry.dispose(); node.material.dispose();
     }
-    const cut = makeDismantleBlade(item.radius, item.color);
-    cut.rotation.z = Math.PI * .10;
-    group.add(cut);
+    if (blade) {
+      const cut = makeDismantleBlade(item.radius, item.color);
+      cut.rotation.z = Math.PI * .10;
+      group.add(cut);
+    } else {
+      furnace = makeFurnacePlume(item.radius);
+      group.add(furnace);
+    }
+  } else if (look.kind === "crater") {
+    group.remove(contour); contour.geometry.dispose(); contour.material.dispose();
   }
-  const targetMarker = new THREE.Mesh(
-    new THREE.RingGeometry(1.25, 1.68, 32),
-    new THREE.MeshBasicMaterial({
-      color: item.color, transparent: true, opacity: 0.92, side: THREE.DoubleSide,
-      depthWrite: false, blending: THREE.AdditiveBlending,
-    }),
-  );
-  targetMarker.renderOrder = 3;
   return {
-    group, blade, surfaceProfile: item.surface_profile,
-    guide: projectileBeam(item.color, 0.12),
-    trailGlow: projectileBeam(item.color, 0.20),
-    trailCore: projectileBeam(new THREE.Color(item.color).lerp(new THREE.Color("#ffffff"), 0.58), 0.92),
-    targetMarker,
+    group, look, furnace,
+    trailGlow: look.wake ? projectileBeam(item.color, .14) : null,
+    trailCore: look.wake ? projectileBeam(new THREE.Color(item.color).lerp(new THREE.Color("#ffffff"), .45), .46) : null,
     origin: new THREE.Vector3(...(item.origin ?? item.pos)),
-    target: new THREE.Vector3(...(item.target ?? item.pos)),
-    effectPoint: new THREE.Vector3(...(item.target ?? item.pos)),
+    wakeStart: new THREE.Vector3(),
     serverPosition: new THREE.Vector3(...item.pos),
     velocity: new THREE.Vector3(...item.velocity),
     radius: Number(item.radius) || 1.5,
     color: item.color,
     lastSyncAt: performance.now(),
     synced: false,
-    impactHandled: false,
   };
 }
 
@@ -2036,6 +2033,7 @@ function setFixedSideCamera() {
 
 function setPlayerFpsActor(actor) {
   playerActorId = actor.id;
+  fpsMotion.clear();
   fpsHands.clearGesture();
   fpsHands.setPreset(actor.preset);
   renderFpsSkillbar(actor.preset, false, currentScene === "skill_test_range");
@@ -2063,6 +2061,7 @@ function setCameraMode(mode) {
   if (cameraMode === "player" || cameraMode === "spectate" || mode === "player" || mode === "spectate") {
     pressedKeys.clear();
   }
+  fpsMotion.clear();
   fpsHands.clearGesture();
   cameraMode = next[0];
   ui.cameraModeLabel.textContent = next[1];
@@ -2103,31 +2102,38 @@ function cycleCameraMode() {
   setCameraMode(cameraModes[(index + 1) % cameraModes.length][0]);
 }
 
+function fpsMoveAxes() {
+  return {
+    forward: Number(pressedKeys.has("w") || pressedKeys.has("arrowup"))
+      - Number(pressedKeys.has("s") || pressedKeys.has("arrowdown")),
+    strafe: Number(pressedKeys.has("d") || pressedKeys.has("arrowright"))
+      - Number(pressedKeys.has("a") || pressedKeys.has("arrowleft")),
+  };
+}
 function traverseFps() {
   if (cameraMode !== "player" || !playerActorId) return;
-  const forward = (pressedKeys.has("w") ? 1 : 0) - (pressedKeys.has("s") ? 1 : 0);
-  const strafe = (pressedKeys.has("d") ? 1 : 0) - (pressedKeys.has("a") ? 1 : 0);
-  lastPlayerTraverse = performance.now();
-  send({
-    type: "player_traverse",
-    actor_id: playerActorId,
-    forward,
-    strafe,
-    yaw: fpsYaw,
-  });
+  const {forward,strafe}=fpsMoveAxes();
+  if (forward || strafe) {
+    // Movement+Shift expresses a climb, not a repeated air-jump.
+    send({type:"player_control",actor_id:playerActorId,forward,strafe,yaw:fpsYaw,wall_hold:true,active:true});
+  } else {
+    send({type:"player_traverse",actor_id:playerActorId,forward:0,strafe:0,yaw:fpsYaw});
+  }
+}
+
+function stopHeldClimb() {
+  if (cameraMode==="player" && playerActorId) {
+    send({type:"player_control",actor_id:playerActorId,wall_hold:false,active:true});
+  }
 }
 
 function sendPlayerMovement() {
-  if (cameraMode !== "player") return;
-  if (!playerActorId || !(["w", "a", "s", "d"].some((k) => pressedKeys.has(k)))) return;
-  const now = performance.now();
-  // Holding Shift repeats only the public player traversal input. Wall
-  // contact, ceiling clearance and cooldown are revalidated on the server.
-  if (pressedKeys.has("shift") && now - lastPlayerTraverse >= 1100) traverseFps();
-  if (now - lastPlayerCommand < 15) return;
-  lastPlayerCommand = now;
-  let forward = (pressedKeys.has("w") ? 1 : 0) - (pressedKeys.has("s") ? 1 : 0);
-  let strafe = (pressedKeys.has("d") ? 1 : 0) - (pressedKeys.has("a") ? 1 : 0);
+  if (cameraMode !== "player" || !playerActorId) return;
+  let {forward,strafe}=fpsMoveAxes();
+  if (!forward && !strafe) return;
+  const now=performance.now();
+  if (now-lastPlayerCommand<15) return;
+  lastPlayerCommand=now;
   const magnitude = Math.hypot(forward, strafe) || 1;
   forward /= magnitude;
   strafe /= magnitude;
@@ -2142,6 +2148,7 @@ function sendPlayerMovement() {
     yaw: fpsYaw,
     pitch: fpsPitch,
     dash,
+    wall_hold:pressedKeys.has("shift"),
     active: true,
   });
 }
@@ -2187,7 +2194,7 @@ function updateCamera(dt) {
     if (playerActorId !== actor.id) setPlayerFpsActor(actor);
     fpsHands.setVisible(true);
     const isMoving = ["w", "a", "s", "d"].some((k) => pressedKeys.has(k));
-    fpsHands.update(dt, isMoving);
+    fpsHands.update(dt, isMoving, playerFpsGesture(state, playerActorId) ?? undefined);
     const lookDir = new THREE.Vector3(
       -Math.sin(fpsYaw) * Math.cos(fpsPitch),
       Math.sin(fpsPitch),
@@ -2454,6 +2461,15 @@ function connectWebSocket() {
       return;
     }
     if (payload.type === "ack") {
+      if (payload.command === "player_traverse") return;
+      if (payload.motion_request_id) {
+        const motion=fpsMotion.consume(payload, cameraMode==="player"?playerActorId:null, performance.now());
+        if (motion) {
+          fpsHands.triggerGesture(motion.name,motion.duration,{contact:motion.contact,releaseOnly:motion.releaseOnly});
+          if (motion.hit) pulseCrosshair();
+        }
+        return;
+      }
       showToast(payload.message || payload.summary || "术式注入成功");
       const rule = payload.rule ?? payload.program;
       if (rule) {
@@ -2496,6 +2512,18 @@ function send(command) {
   return true;
 }
 
+
+function sendFpsMotion(kind, command) {
+  const id=fpsMotion.issue(playerActorId,kind,performance.now());
+  if (!id) return false;
+  const ok=send({...command,actor_id:playerActorId,motion_request_id:id});
+  if (!ok) fpsMotion.drop(id);
+  return ok;
+}
+
+function sendFpsAttack() {
+  return sendFpsMotion("melee",{type:"player_attack",view:"first_person",yaw:fpsYaw,pitch:fpsPitch});
+}
 
 function setPromptDock(open) {
   ui.promptDock.hidden = !open;
@@ -2658,13 +2686,7 @@ function animate() {
   // Animate the Shibuya night sky and domain tint.
   if (animeSky?.material?.uniforms) {
     animeSky.material.uniforms.uTime.value += dt;
-    const domActive = Boolean(state?.domain?.active);
-    const domOwner = state?.domain?.owner_preset || "";
-    const targetMix = domActive ? 0.55 : 0.0;
-    animeSky.material.uniforms.uDomainMix.value += (targetMix - animeSky.material.uniforms.uDomainMix.value) * Math.min(1, dt * 4.0);
-    if (domActive) {
-      animeSky.material.uniforms.uDomainTint.value.setHex(domOwner === "gojo_satoru" ? 0x0b2a5c : 0x3b0812);
-    }
+    domainClashVfx.updateSky(dt, camera, animeSky.material);
   }
   composer.render();
   performanceProbe.renderedFrames += 1;
@@ -2720,12 +2742,9 @@ function bindUi() {
       event.preventDefault();
     } else if (key === "j") {
       event.preventDefault();
-      if (cameraMode === "player" && !event.repeat) {
-        fpsHands.triggerGesture("punch");
-        pulseCrosshair();
-      }
       if (!event.repeat && playerActorId && currentScene !== "skill_test_range") {
-        send({ type: "player_attack", actor_id: playerActorId, yaw: fpsYaw });
+        if (cameraMode==="player") sendFpsAttack();
+        else send({type:"player_attack",actor_id:playerActorId,yaw:fpsYaw});
       }
     } else if (key === " " || key === "shift") {
       event.preventDefault();
@@ -2750,9 +2769,7 @@ function bindUi() {
       event.preventDefault();
       if (event.repeat) return;
       if (cameraMode === "player" && playerActorId) {
-        fpsHands.triggerGesture("sign_rct", 0.8);
-        send({ type: "rct_ct_recovery", actor_id: playerActorId });
-        showToast("反转术式 · 强行修复熔断术式 (R)");
+        sendFpsMotion("rct",{type:"rct_ct_recovery"});
       } else {
         send({ type: "reset" });
       }
@@ -2792,28 +2809,17 @@ function bindUi() {
       if (event.repeat) return;
       if (cameraMode !== "player") setCameraMode("player");
       lastPlayerSkill = key;
-      const curActor = state?.actors?.find((a) => a.id === playerActorId);
-      const isSukuna = curActor?.preset === "ryomen_sukuna";
-      const gestureMap = isSukuna
-        ? { "1": ["sign_dismantle", 0.55], "2": ["sign_cleave", 0.55], "3": ["sign_fuga", 2.1], "4": ["sign_black_flash", 0.65], "5": ["sign_shrine_seal", 2.2], "6": ["sign_world_slash", 2.3] }
-        : { "1": ["sign_blue", 1.8], "2": ["sign_red", 1.8], "3": ["sign_purple", 2.6], "4": ["sign_black_flash", 0.65], "5": ["sign_void_seal", 2.2], "6": ["sign_unlimited_purple", 2.6] };
-      const [gName, gDur] = gestureMap[key] || ["punch", 0.4];
-      fpsHands.triggerGesture(gName, gDur);
-    pulseCrosshair();
-      send({
-        type: "player_control",
-        actor_id: playerActorId,
-        skill_key: key,
-        yaw: fpsYaw,
-        pitch: fpsPitch,
-        active: true,
+      sendFpsMotion("skill",{
+        type:"player_control",skill_key:key,yaw:fpsYaw,pitch:fpsPitch,active:true,
       });
     }
   });
   window.addEventListener("keyup", (event) => {
-    pressedKeys.delete(event.key.toLowerCase());
+    const key=event.key.toLowerCase();
+    pressedKeys.delete(key);
+    if (key==="shift" || (pressedKeys.has("shift") && !Object.values(fpsMoveAxes()).some(Boolean))) stopHeldClimb();
   });
-  window.addEventListener("blur", () => pressedKeys.clear());
+  window.addEventListener("blur", () => { pressedKeys.clear(); stopHeldClimb(); });
   fpsUi.btn.addEventListener("click", (event) => {
     if (event.detail > 0) fpsUi.btn.blur();
     setCameraMode(cameraMode === "player" ? "cinematic" : "player");
@@ -2828,14 +2834,6 @@ function bindUi() {
     if (!locked && (e.buttons & 2) === 0) return;
     fpsYaw -= e.movementX * 0.0024;
     fpsPitch = Math.max(-1.05, Math.min(1.05, fpsPitch - e.movementY * 0.0022));
-  });
-  renderer.domElement.addEventListener("mousedown", (e) => {
-    if (cameraMode === "player" && currentScene !== "skill_test_range"
-        && e.button === 0 && document.pointerLockElement === renderer.domElement) {
-      fpsHands.triggerGesture("punch");
-    pulseCrosshair();
-      if (playerActorId) send({ type: "player_attack", actor_id: playerActorId, yaw: fpsYaw });
-    }
   });
   ui.camera.addEventListener("click", cycleCameraMode);
   if (ui.vector) ui.vector.addEventListener("click", toggleVectorMode);
@@ -2856,13 +2854,9 @@ function bindUi() {
     if (cameraMode === "player") {
       if (document.pointerLockElement !== renderer.domElement) {
         renderer.domElement.requestPointerLock?.();
+        return;
       }
-      if (currentScene === "skill_test_range") return;
-      if (dist < 10 && playerActorId) {
-        fpsHands.triggerGesture("punch");
-    pulseCrosshair();
-        send({ type: "player_attack", actor_id: playerActorId, yaw: fpsYaw });
-      }
+      if (currentScene !== "skill_test_range" && dist < 10 && playerActorId) sendFpsAttack();
     } else if (cameraMode !== "spectate" && currentScene !== "skill_test_range"
                && dist < 6 && playerActorId) {
       send({ type: "player_attack", actor_id: playerActorId });

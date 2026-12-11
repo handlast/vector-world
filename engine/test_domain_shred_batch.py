@@ -33,6 +33,13 @@ class DomainShredBatchTest(unittest.TestCase):
         affected=self.g._destruction_claimed & ~before
         self.assertGreaterEqual(int(affected.sum()),batch.detached)
         self.assertTrue(self.b.vector_frame(include_actors=False).startswith(b"VEC1"))
+        receipt = next(d for d in self.b.public_state()["domains"] if d["owner"] == self.actor.identifier)["environment_cut"]
+        self.assertGreater(receipt["pulse"], 0)
+        self.assertGreater(len(receipt["contacts"]), 0)
+        self.assertLessEqual(len(receipt["contacts"]), 4)
+        for point in receipt["contacts"]:
+            self.assertTrue(np.any(np.linalg.norm(self.g.rasterizer.positions[affected] - point,axis=1) < .02))
+
 
     def test_exclusion_and_radius_use_real_candidate_bounds(self):
         batch=ShrineCutBatch()

@@ -2,7 +2,7 @@ import * as THREE from "three";
 
 // A projected flame, not a model of a shaft, point, grip, bow, or fletching.
 // +Z is the live projectile's heading; the long part peels backward.
-const PROFILE = [[0, .015], [.12, .11], [.26, .23], [.43, .48], [.58, .73], [.70, 1], [.82, .77], [.94, .33], [1, .008]];
+const PROFILE = [[0,.01],[.08,.09],[.16,.24],[.24,.40],[.33,.55],[.43,.72],[.53,.91],[.64,1.08],[.73,1],[.82,.83],[.89,.63],[.95,.37],[1,.008]];
 const VERT = `
   varying vec2 vUv;
   uniform float t;
@@ -10,9 +10,18 @@ const VERT = `
   void main() {
     vUv = uv;
     vec3 p=position;
-    float rear = pow(1.0 - uv.x, 1.8);
-    p.x += .115 * sin(uv.x * 14.0 + t * 27.0 + phase) * rear;
-    p.y += .10 * sin(uv.x * 11.0 + t * 19.0 + phase) * rear;
+    float u=uv.x, rear=pow(1.0-u,1.4);
+    float edge=abs(uv.y*2.0-1.0);
+    // Hot tongues crawl toward the front (+u); detached edges twist backward.
+    float spine=u*13.0-t*27.0+phase*.54;
+    float roll=u*13.0+t*20.0+phase;
+    float shed=u*24.0+t*33.0+phase*1.7;
+    float belly=sin(3.14159*u);
+    float tongue=.30*sin(spine)+.16*sin(spine*1.86+1.2);
+    p.xy *= 1.0 + belly*(.17+tongue)*(.42+.58*edge) + rear*.19*sin(shed)*edge;
+    p.x += (.36*rear+.12*belly)*sin(roll)+.10*rear*sin(shed);
+    p.y += (.30*rear+.13*belly)*cos(roll)+.13*rear*cos(shed);
+    p.z += .18*rear*sin(shed+edge*2.1);
     gl_Position=projectionMatrix * modelViewMatrix * vec4(p, 1.0);
   }
 `;
@@ -24,13 +33,22 @@ const FRAG = `
   uniform float core;
   void main() {
     float u=vUv.x, edge=abs(vUv.y-.5)*2.0;
-    float current = sin(u*18.0 + t*32.0 + phase + 2.0*vUv.y) * .15;
-    float a = (1.0-smoothstep(.44+current,1.0,edge)) * smoothstep(0.0,.20,u) * (1.0-smoothstep(.96,1.0,u));
-    vec3 red=vec3(1.0,.06,.012), orange=vec3(1.0,.37,.04);
-    vec3 pale=vec3(1.0,.90,.56);
-    vec3 col=mix(red,orange,smoothstep(0.15,.88,u));
-    col=mix(col,pale,(1.0-edge)*core*(.55+.45*u));
-    gl_FragColor=vec4(col, a*opacity*(.83+current));
+    float roll=sin(u*25.0+t*37.0+phase+vUv.y*3.0);
+    float raw=sin(u*48.0+t*62.0-phase*1.6+roll*1.25+vUv.y*5.0);
+    float front=sin(u*20.0-t*35.0+phase*.37+vUv.y*2.7);
+    float crest=smoothstep(-.20,.76,roll*.60+raw*.40);
+    float surge=smoothstep(-.50,.78,front);
+    float width=.39+.41*crest+.10*surge;
+    float tongue=1.0-smoothstep(width,1.0,edge);
+    float life=smoothstep(0.0,.23,u)*(1.0-smoothstep(.96,1.0,u));
+    float hot=exp(-edge*edge*7.3)*smoothstep(.14,.83,u)*(.62+.38*surge);
+    vec3 cherry=vec3(.95,.025,.004), ember=vec3(1.0,.19,.018);
+    vec3 gold=vec3(1.0,.62,.11), white=vec3(1.0,.97,.75);
+    vec3 col=mix(cherry,ember,.30+.66*crest);
+    col=mix(col,gold,hot*(.58+.42*crest));
+    col=mix(col,white,core*hot*(.77+.23*crest));
+    float energy=core>.5 ? (.66 + .26*hot + .08*surge) : (.43 + .52*crest);
+    gl_FragColor=vec4(col,tongue*life*energy*opacity);
   }
 `;
 
@@ -68,7 +86,7 @@ function ribbon(angle, phase, core) {
   return mesh;
 }
 
-export function makeFurnacePlume(radius=1) {
+export function makeFurnacePlume(radius=1,{embers=true}={}) {
   const group=new THREE.Group();
   group.name="furnace-flame-plume";
   group.userData.radius=Number.isFinite(radius) ? THREE.MathUtils.clamp(radius,.015,8) : 1;
@@ -76,7 +94,8 @@ export function makeFurnacePlume(radius=1) {
     group.add(ribbon(i*Math.PI/3,i*1.9,0));
     group.add(ribbon(i*Math.PI/3+.5,i*1.9+.5,1));
   }
-  const PCOUNT = 64;
+  if (!embers) { updateFurnacePlume(group,0); return group; }
+  const PCOUNT = 24;
   const pPos = new Float32Array(PCOUNT * 3);
   const pCol = new Float32Array(PCOUNT * 3);
   const seeds = [];
@@ -103,7 +122,7 @@ export function makeFurnacePlume(radius=1) {
 export function updateFurnacePlume(group,timeS,{opacity=1,charge=1}={}) {
   const r=group.userData.radius;
   const p=THREE.MathUtils.clamp(charge,0,1);
-  group.scale.set(.40*r*(.44+.56*p), .40*r*(.44+.56*p), 1.06*r*(.34+.66*p));
+  group.scale.set(.58*r*(.44+.56*p), .58*r*(.44+.56*p), 1.06*r*(.34+.66*p));
   for (const mesh of group.children) {
     if (!mesh.isMesh || !mesh.material?.uniforms?.core) continue;
     const u=mesh.material.uniforms;
@@ -118,11 +137,11 @@ export function updateFurnacePlume(group,timeS,{opacity=1,charge=1}={}) {
       const s = seeds[i];
       const prog = (s.phase + timeS * 1.8) % 1;
       arr[i * 3] = s.xOff + Math.sin(timeS * 8.0 + s.swirl + prog * 5.0) * 0.28 * (0.4 + prog);
-      arr[i * 3 + 1] = prog * 1.65 - 0.15;
-      arr[i * 3 + 2] = s.z - prog * 0.45;
+      arr[i * 3 + 1] = prog * .84 - 0.15;
+      arr[i * 3 + 2] = .55 + s.z*.25 - prog*3.6;
     }
     fPts.geometry.attributes.position.needsUpdate = true;
-    fPts.material.opacity = THREE.MathUtils.clamp(opacity, 0, 1) * 0.88;
+    fPts.material.opacity = THREE.MathUtils.clamp(opacity, 0, 1) * 0.58;
   }
 }
 
@@ -166,4 +185,25 @@ export function updateFurnaceEmber(g,timeS,{opacity=1,charge=1}={}){
     m.scale.y=.92+.13*Math.sin(timeS*12+p);
     m.material.opacity=opacity*(.82+.14*Math.sin(timeS*9+p));
   }
+}
+
+
+// Preview follows two hand anchors, then disappears on real release.
+// Flight is a separate, authoritative plume: this never launches a projectile.
+const DRAW_AXIS = new THREE.Vector3(0,0,1);
+export function makeDrawnFurnace(){
+  const g=makeFurnacePlume(1,{embers:false});
+  g.name="drawn-furnace-fire";
+  g.userData.drawDirection=new THREE.Vector3();
+  return g;
+}
+export function placeDrawnFurnace(group,pull,guide,time,draw,width){
+  const span=group.userData.drawDirection.subVectors(guide,pull);
+  const length=span.length();
+  group.visible=length>.012;
+  if (!group.visible) return;
+  updateFurnacePlume(group,time,{charge:.45+.55*draw,opacity:.72+.28*draw});
+  group.position.copy(pull).lerp(guide,.83);
+  group.quaternion.setFromUnitVectors(DRAW_AXIS,span.normalize());
+  group.scale.set(width*(.49+.51*draw),width*(.49+.51*draw),length*.226);
 }

@@ -793,6 +793,8 @@ class ArenaBridge:
                         "applied": instance.shred_batch.applied,
                         "detached": instance.shred_batch.detached,
                     } if instance.shred_batch is not None else None),
+                    **({"environment_cut": instance.shred_batch.visual_cut}
+                       if instance.shred_batch is not None and instance.shred_batch.visual_cut else {}),
                 }
             )
         return domains
@@ -950,6 +952,21 @@ class ArenaBridge:
             for actor in self.game.roster.actors.values()
         }
         effective_dt = max(0.0, min(0.08, float(dt) * float(self.game.time_scale)))
+        if effective_dt > 0.0:
+            # Renewed movement input is an intent, not a browser-frame timer.
+            # Server time alone controls chaining and every kick still checks
+            # live facade, ledge, ceiling, cooldown and caster commitment.
+            now=float(self.game.elapsed)
+            for actor in self.game.roster.actors.values():
+                due=max(getattr(actor,"_traverse_ready_at",0.),
+                        getattr(actor,"_wall_hold_next",0.))
+                if not getattr(actor,"_player_controlled",False) or now>=getattr(actor,"_wall_hold_until",-1.) or now+1e-6<due:
+                    continue
+                if ((self.director.active_chant and self.director.active_chant.caster_id==actor.identifier)
+                        or getattr(actor,"_duel_manual_slash_until",0.)>now):
+                    continue
+                actor._wall_hold_next=now+.12
+                vertical_traversal.launch(self.game,actor,actor._wall_hold_axis,wall_only=True)
         self.game.update(effective_dt)
         self.director.step(self, effective_dt)
         self.vector_compiler.step(self, effective_dt)
@@ -1437,6 +1454,11 @@ class ArenaBridge:
                 actor._test_view_pitch = max(-1.05, min(1.05, _finite(command["pitch"])))
             forward = max(-1.0, min(1.0, _finite(command.get("forward", 0.0))))
             strafe = max(-1.0, min(1.0, _finite(command.get("strafe", 0.0))))
+            if not is_active or command.get("skill_key") or command.get("wall_hold") is False:
+                actor._wall_hold_until=-1.0
+            elif command.get("wall_hold") is True and (forward or strafe):
+                actor._wall_hold_axis=self._player_direction(actor,command,forward,strafe)
+                actor._wall_hold_until=float(self.game.elapsed)+1.25
             dash_now = bool(command.get("dash", False))
             blocked = False
             if getattr(actor, "_traverse_in_air", False):
@@ -1501,6 +1523,8 @@ class ArenaBridge:
                         skill_result["ok"] = self._open_domain(actor, skill) is not None
                     elif skill in anime_director.CHANT_LIBRARY and self.scene_id != "skill_test_range":
                         skill_result["ok"] = bool(self.director.start_chant(self, actor, skill))
+                        if skill_result["ok"]:
+                            skill_result["chant_started"] = True
                         if not skill_result["ok"] and (
                             self.director.active_chant is not None
                             and self.director.active_chant.caster_id == actor.identifier
@@ -1548,19 +1572,24 @@ class ArenaBridge:
                 actor, command, forward if forward or strafe else 1.0, strafe,
             )
             actor._last_player_input_at = float(self.game.elapsed)
-            mode, reason = vertical_traversal.launch(self.game, actor, direction)
+            mode, reason = vertical_traversal.launch(
+                self.game, actor, direction, wall_only=command.get("wall_only") is True,
+            )
+            ready=max(0.,float(getattr(actor,"_traverse_ready_at",0.))-float(self.game.elapsed))
             if mode is None:
                 return {
                     "ok": False,
                     "command": kind,
                     "actor": actor.identifier,
                     "reason": reason,
+                    "cooldown_remaining": ready,
                 }
             return {
                 "ok": True,
                 "command": kind,
                 "actor": actor.identifier,
                 "mode": mode,
+                "cooldown_remaining": ready,
                 "traverse": self._traverse_telemetry(actor),
             }
         if kind == "rct_ct_recovery":
@@ -1688,7 +1717,7 @@ class ArenaBridge:
             dash_blocked = False
             # The normal attack can close horizontal distance, not teleport
             # through a wall or to an opponent on a different floor.
-            if 3.5 < dist <= 18.0:
+            if command.get("view") != "first_person" and 3.5 < dist <= 18.0:
                 old_p = (float(actor.anchor[0]), float(actor.base_y) + 1.8, float(actor.anchor[1]))
                 ratio = (dist - 2.4) / dist
                 dash_blocked = self._move_player(actor, dx * ratio, dz * ratio)
@@ -1956,6 +1985,11 @@ async def websocket_endpoint(websocket: WebSocket):
             if command is not None:
                 try:
                     response = bridge.apply_command(command)
+                    motion_id = command.get("motion_request_id") if isinstance(command, dict) else None
+                    if (isinstance(motion_id, str) and motion_id.startswith("fps-")
+                            and 5 <= len(motion_id) <= 24 and motion_id[4:].isascii()
+                            and motion_id[4:].isdigit()):
+                        response = {**response, "motion_request_id": motion_id}
                     await websocket.send_json({"type": "ack", **response})
                 except (TypeError, ValueError) as exc:
                     await websocket.send_json(

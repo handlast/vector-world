@@ -57,7 +57,20 @@ test("older snapshots can use the correct actor's chant; release does not restar
     chant: { caster_id: "s", skill: "malevolent_shrine", progress: 1, released: true },
     actor_actions: { s: { action: "cast_shrine_seal_release", progress: 0 } },
   } }));
-  assert.deepEqual(sample(watch, "s"), { name: "sign_shrine_seal", progress: 0.78, stage: "release" });
+  assert.deepEqual(sample(watch, "s"), { name: "sign_shrine_seal", progress: 0, stage: "release" });
+});
+
+test("spectator hand timing uses authoritative duration and release outside the director, never stale after a hit", () => {
+  const watch = new FpsWatchGestures();
+  const cleave = { id:"c1",skill:"cleave",duration:.4,remaining:.1 };
+  const winding = { ...sukuna, skill_windup: cleave };
+  watch.sync(snapshot(1, [winding]));
+  assert.deepEqual(sample(watch,"s"), {name:"sign_cleave",stage:"windup",progress:.75});
+  const releasing = {...winding,skill_release:{...cleave,duration:.2}};
+  watch.sync(snapshot(2,[releasing]));
+  assert.deepEqual(sample(watch,"s"), {name:"sign_cleave",stage:"release",progress:.5});
+  watch.sync(snapshot(3,[{...releasing,pose:"hit_heavy"}]));
+  assert.equal(sample(watch,"s"),null);
 });
 
 test("instantaneous domain open yields only a brief owner-bound sign", () => {

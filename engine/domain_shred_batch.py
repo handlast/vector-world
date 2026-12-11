@@ -24,6 +24,8 @@ class ShrineCutBatch:
     scheduled: int = 0
     applied: int = 0
     detached: int = 0
+    visual_pulse: int = 0
+    visual_cut: dict | None = None
     region: tuple | None = None
     indices: np.ndarray = field(default_factory=lambda: np.empty(0, dtype=np.intp))
     wear: dict[int, float] = field(default_factory=dict)
@@ -103,6 +105,15 @@ class ShrineCutBatch:
             fresh.append(idx)
             if len(fresh) >= MAX_DETACH_PER_FLUSH:
                 break
+        # Snapshot the actual surface coordinates before they become moving
+        # debris. Ship at most four sampled cuts per flush, not 1000 FX/sec.
+        selected = sorted(fresh, key=lambda i: math.dist(raster.positions[i] + raster.offsets[i], center))[:4]
+        points = {i: [round(float(v),3) for v in raster.positions[i] + raster.offsets[i]] for i in selected}
         count=destruction.detach_claimed_batch(game,fresh,center)
+        if count:
+            contacts = [point for i, point in points.items() if game._destruction_claimed[i]]
+            if contacts:
+                self.visual_pulse += 1
+                self.visual_cut = {"pulse": self.visual_pulse, "at": round(float(game.elapsed),4), "contacts": contacts}
         self.detached += count
         return count

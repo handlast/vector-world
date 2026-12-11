@@ -2,7 +2,7 @@ import { createEnergyFlowMaterial, createSlashRibbonMaterial } from "/anime_shad
 import * as THREE from "three";
 import { ImpactFx } from "/impact_fx.js";
 
-const BEAM_KINDS = new Set(["purple_beam", "fuga_flame", "red_blast", "blue_vortex", "world_slash"]);
+const BEAM_KINDS = new Set(["purple_beam", "red_blast", "blue_vortex", "world_slash"]);
 
 const DOMAIN_EFFECTS = {
   clash_start: { radius: 7.8, duration: 0.72 },
@@ -111,35 +111,6 @@ export class AnimeFxDirector {
     this.chantGroup.add(this.pillar);
 
     // --- Per-Skill Iconic 3D Casting / Charge-Up VFX (attached to chantGroup) ---
-    // A) Sukuna Fuga ("灶·开") 3D Blazing Bow + Nocked Fire Arrow that visibly draws back!
-    this.fugaCastGroup = new THREE.Group();
-    this.fugaCastGroup.visible = false;
-    const bowArcGeo = new THREE.TorusGeometry(2.1, 0.085, 8, 28, Math.PI * 0.92);
-    const bowArc = new THREE.Mesh(
-      bowArcGeo,
-      new THREE.MeshBasicMaterial({ color: 0xff7a18, transparent: true, opacity: 0.92, blending: THREE.AdditiveBlending, depthWrite: false }),
-    );
-    bowArc.rotation.z = -Math.PI * 0.46;
-    this.fugaCastGroup.add(bowArc);
-    this.fugaNockedArrow = new THREE.Group();
-    const nHeadGeo = new THREE.ConeGeometry(0.32, 1.35, 6);
-    nHeadGeo.rotateX(Math.PI * 0.5);
-    this.fugaNockedArrow.add(new THREE.Mesh(
-      nHeadGeo,
-      new THREE.MeshBasicMaterial({ color: 0xfff2b0, transparent: true, opacity: 0.98, blending: THREE.AdditiveBlending, depthWrite: false }),
-    ));
-    const nShaftGeo = new THREE.CylinderGeometry(0.08, 0.11, 3.8, 8, 1, true);
-    nShaftGeo.rotateX(Math.PI * 0.5);
-    const nShaft = new THREE.Mesh(
-      nShaftGeo,
-      new THREE.MeshBasicMaterial({ color: 0xff5514, transparent: true, opacity: 0.90, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }),
-    );
-    nShaft.position.z = -1.9;
-    this.fugaNockedArrow.add(nShaft);
-    this.fugaCastGroup.add(this.fugaNockedArrow);
-    this.fugaCastGroup.position.set(0, 2.4, 2.2);
-    this.chantGroup.add(this.fugaCastGroup);
-
     // B) Sukuna World-Cutting Slash ("解·世界斩") Spatial Target-Lock Reticle + Black Crosshair
     this.worldCastGroup = new THREE.Group();
     this.worldCastGroup.visible = false;
@@ -252,7 +223,12 @@ export class AnimeFxDirector {
       ? null : chant ?? null;
     this._syncChantVisuals(this.activeChant);
     this._syncDashTrails(directorState.dash_trails || []);
-    this._syncSignatureBeams((directorState.signature_beams || []).filter((beam) => BEAM_KINDS.has(beam.kind) && !(this.authoritativeSlash && beam.kind === "world_slash")));
+    const live = Array.isArray(payload.projectiles);
+    this._syncSignatureBeams((directorState.signature_beams || []).filter((beam) => {
+      if (!BEAM_KINDS.has(beam.kind)) return false;
+      if (this.authoritativeSlash && beam.kind === "world_slash") return false;
+      return !live || !["purple_beam", "red_blast"].includes(beam.kind);
+    }));
     this._syncLimitlessOrbs(directorState.limitless_orbs || []);
   }
 
@@ -270,7 +246,7 @@ export class AnimeFxDirector {
     this.chantOverlay.style.setProperty("--chant-accent", chant.accent);
 
     // Position 3D chanting aura & converging orbs around caster
-    this.chantGroup.visible = !chant.released;
+    this.chantGroup.visible = !chant.released && chant.skill !== "fuga_flame";
     this.chantGroup.position.set(chant.origin[0], chant.origin[1], chant.origin[2]);
     const mainColor = new THREE.Color(chant.color);
     const accentColor = new THREE.Color(chant.accent);
@@ -300,15 +276,6 @@ export class AnimeFxDirector {
       this.redOrb.material.opacity = 0.76 + p * 0.18;
       this.blueOrb.scale.setScalar(orbScale);
       this.redOrb.scale.setScalar(orbScale);
-    }
-
-    this.fugaCastGroup.visible = kind === "fuga_flame";
-    if (this.fugaCastGroup.visible) {
-      // Draw the flaming arrow back smoothly as chant progresses!
-      this.fugaNockedArrow.position.z = 1.6 - p * 1.45;
-      this.fugaNockedArrow.rotation.z = p * Math.PI * 3.0;
-      const s = 0.9 + p * 0.35;
-      this.fugaCastGroup.scale.setScalar(s);
     }
 
     this.worldCastGroup.visible = kind === "world_slash";
@@ -430,13 +397,6 @@ export class AnimeFxDirector {
           edge.position.y = side * (0.14 + slip * 0.62);
           edge.position.x = side * slip * 1.12;
         }
-      } else if (beam.kind === "fuga_flame" && group.userData.startPos && group.userData.endPos) {
-        // Blazing Fire Arrow visibly streaks from Sukuna's bow straight through the target!
-        const flyT = Math.min(1.15, prog * 1.85);
-        group.position.lerpVectors(group.userData.startPos, group.userData.endPos, flyT);
-        group.rotation.z = prog * Math.PI * 6.0;
-        const s = 0.85 + Math.min(0.45, prog * 0.9);
-        group.scale.set(s, s, 1.0);
       } else if (beam.kind === "red_blast") {
         const hold = THREE.MathUtils.smoothstep(prog, 0, 0.16);
         const punch = THREE.MathUtils.smoothstep(prog, 0.16, 0.48);
@@ -513,75 +473,6 @@ export class AnimeFxDirector {
       return group;
     }
 
-    if (beam.kind === "fuga_flame") {
-      // Sculpted Sukuna "Fuga · Open" Blazing Fire Arrow (arrowhead + golden shaft + 4 flame fletching fins)
-      const arrowLen = 28.0;
-      const headGeo = new THREE.ConeGeometry(1.15, 4.6, 6);
-      headGeo.rotateX(Math.PI * 0.5);
-      const head = new THREE.Mesh(
-        headGeo,
-        new THREE.MeshBasicMaterial({
-          color: 0xfff0b0,
-          transparent: true,
-          opacity: 0.96,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        }),
-      );
-      head.userData.baseOpacity = 0.96;
-      head.position.z = arrowLen * 0.5;
-      group.add(head);
-
-      const shaftGeo = new THREE.CylinderGeometry(0.26, 0.44, arrowLen, 10, 1, true);
-      shaftGeo.rotateX(Math.PI * 0.5);
-      const shaft = new THREE.Mesh(
-        shaftGeo,
-        createEnergyFlowMaterial({ coreColor: 0xfff2b0, edgeColor: 0xff5a12, speed: 4.5, scaleX: 2.5, scaleY: 6.0, opacity: 0.96, alphaClip: 0.18 }),
-      );
-      shaft.userData.baseOpacity = 0.90;
-      group.add(shaft);
-
-      const sheathGeo = new THREE.CylinderGeometry(0.65, 1.35, arrowLen * 0.85, 12, 1, true);
-      sheathGeo.rotateX(Math.PI * 0.5);
-      const sheath = new THREE.Mesh(
-        sheathGeo,
-        new THREE.MeshBasicMaterial({
-          color: 0xd81f18,
-          transparent: true,
-          opacity: 0.34,
-          side: THREE.DoubleSide,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        }),
-      );
-      sheath.userData.baseOpacity = 0.34;
-      group.add(sheath);
-
-      for (let i = 0; i < 4; i += 1) {
-        const fin = new THREE.Mesh(
-          new THREE.PlaneGeometry(3.8, 1.1),
-          new THREE.MeshBasicMaterial({
-            color: 0xffaa33,
-            transparent: true,
-            opacity: 0.72,
-            side: THREE.DoubleSide,
-            blending: THREE.AdditiveBlending,
-            depthWrite: false,
-          }),
-        );
-        fin.userData.baseOpacity = 0.72;
-        fin.position.z = -arrowLen * 0.42;
-        fin.rotation.y = Math.PI * 0.5;
-        fin.rotation.z = (i * Math.PI) * 0.5;
-        group.add(fin);
-      }
-
-      group.userData.startPos = start.clone();
-      group.userData.endPos = target.clone().addScaledVector(dir, 14.0);
-      group.position.copy(start);
-      group.lookAt(end);
-      return group;
-    }
 
     if (beam.kind === "red_blast") {
       // A held, dense core releases into a conical kick and fast ejecta.

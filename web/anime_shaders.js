@@ -49,6 +49,7 @@ export function createAnimeSkyDome() {
       uTime: { value: 0 },
       uDomainTint: { value: new THREE.Color(0x000000) },
       uDomainMix: { value: 0.0 },
+      uShrineAtmosphere: { value: 0.0 },
     },
     vertexShader: /* glsl */ `
       varying vec3 vDir;
@@ -64,6 +65,7 @@ export function createAnimeSkyDome() {
       uniform float uTime;
       uniform vec3 uDomainTint;
       uniform float uDomainMix;
+      uniform float uShrineAtmosphere;
       varying vec3 vDir;
       ${NOISE_GLSL}
       void main() {
@@ -113,6 +115,15 @@ export function createAnimeSkyDome() {
 
         // Smooth domain atmosphere takeover (Unlimited Void cosmic indigo / Malevolent Shrine crimson)
         col = mix(col, uDomainTint, clamp(uDomainMix, 0.0, 0.85));
+        if (uShrineAtmosphere > 0.002) {
+          float emberHorizon = exp(-abs(d.y + .015)*16.0);
+          float azimuth = atan(d.x,d.z);
+          float arch = .24*sin(azimuth*3.0 -.16*uTime);
+          float shadowCurtain = smoothstep(.017,.10,abs(h-.31-arch));
+          vec3 shrineSky = mix(vec3(.035,.001,.01),vec3(.54,.011,.006),emberHorizon*.96);
+          shrineSky *= mix(.51,1.0,shadowCurtain);
+          col=mix(col,shrineSky,uShrineAtmosphere*.94);
+        }
         gl_FragColor = vec4(col, 1.0);
       }
     `,
@@ -285,11 +296,12 @@ export const AnimeCinemaShader = {
       float dist = length(dir);
 
       // Crisp anime color contrast & gentle cinema vignette
-      vec3 col = pow(max(texture2D(tDiffuse, vUv).rgb, vec3(0.0)), vec3(1.03));
+      vec4 sceneColor = texture2D(tDiffuse, vUv);
+      vec3 col = pow(max(sceneColor.rgb, vec3(0.0)), vec3(1.03));
       float vig = 1.0 - smoothstep(0.46, 1.05, dist) * uVignette;
       col *= vig;
 
-      gl_FragColor = vec4(col, 1.0);
+      gl_FragColor = vec4(col, sceneColor.a);
     }
   `,
 };

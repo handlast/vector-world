@@ -27,6 +27,53 @@ def immobilized(actor):
                    ('stagger_remaining', 'freeze_remaining', 'time_lock_remaining')))
 
 
+def _vector_ledge(game, sweep, start, direction, *, initial=False, previous_feet=None):
+    """Find a real, still-attached ledge, including tops exposed by damage."""
+    vec = game.collision.vector_buildings
+    raster, slash = game.rasterizer, game.slash_system
+    dx, dz = direction
+    if not any(direction):
+        return None
+    x, z = start
+    cell = slash.environment_cell_size
+    end = x + dx * (sweep.radius + .85), z + dz * (sweep.radius + .85)
+    pad = vec.half_max + .25
+    lo_y = sweep.feet + (.60 if initial else -.30)
+    if not initial and previous_feet is not None:
+        # Include the ledge height crossed by this tick, even at a slower
+        # WebSocket cadence where the feet can overshoot the narrow band.
+        lo_y = min(lo_y, previous_feet - .025)
+    hi_y = sweep.feet + 2.45
+    axes = ((min(x, end[0]), max(x, end[0])), (lo_y, hi_y),
+            (min(z, end[1]), max(z, end[1])))
+    ranges = [range(math.floor((lo-pad)/cell), math.floor((hi+pad)/cell)+1)
+              for lo, hi in axes]
+    ix = np.fromiter((i for a in ranges[0] for b in ranges[1] for c in ranges[2]
+                      for i in slash.environment_cells.get((a,b,c), ())), dtype=np.intp)
+    ix = ix[vec.solid[ix] & (vec.owner[ix] >= 0) & raster.active[ix] & ~slash.claimed[ix]]
+    if not len(ix):
+        return None
+    centers = raster.positions[ix] + raster.offsets[ix]
+    half = vec.half_sizes[ix]
+    half_y = np.where((centers[:,1] > -.35) & (centers[:,1] < .45), half*.28, half)
+    tops = centers[:,1] + half_y
+    # An initial vault requires a face standing at the player's current level;
+    # never hoist onto a floating piece or a roof across empty space.
+    candidates = (tops >= lo_y) & (tops <= hi_y)
+    if initial:
+        candidates &= centers[:,1] - half_y <= sweep.feet + .55
+    for advance in (.30, .50, .70, .85):
+        distance = sweep.radius + advance
+        target = x + dx*distance, z + dz*distance
+        inside = (candidates & (abs(centers[:,0]-target[0]) <= half + .06)
+                  & (abs(centers[:,2]-target[1]) <= half + .06))
+        if inside.any():
+            top = float(tops[inside].max())
+            if top > game.collision.ground_height(*target) + .5:
+                return target, top
+    return None
+
+
 def _wall_ahead(game, actor, direction, sweep):
     """Two bands of attached facade, never the arena boundary / loose particles."""
     if not any(direction) or sweep is None:
@@ -40,10 +87,17 @@ def _wall_ahead(game, actor, direction, sweep):
     # World positions for these static cells come from the same live raster.
     slash = game.slash_system
     cell = slash.environment_cell_size
+    # Search the entire capsule width on either heading, then project each
+    # live box onto forward and tangent axes. World X/Z cannot stand in for
+    # those axes or a ninety-degree rotation changes whether a wall is usable.
+    lateral = sweep.radius + .28
     p = vec.half_max + .28
+    dx, dz = direction
+    side_x, side_z = -dz, dx
+    bx, bz = p+abs(side_x)*lateral,p+abs(side_z)*lateral
     ys = (sweep.feet + .65, sweep.feet + .65 + half_height)
-    roi = [range(math.floor((lo-p)/cell), math.floor((hi+p)/cell)+1)
-           for lo,hi in ((x,x),(ys[0],ys[1]),(z,z))]
+    roi = [range(math.floor((lo-pad)/cell), math.floor((hi+pad)/cell)+1)
+           for lo,hi,pad in ((x,x,bx),(ys[0],ys[1],p),(z,z,bz))]
     ix = np.fromiter((i for a in roi[0] for b in roi[1] for c in roi[2]
                       for i in slash.environment_cells.get((a,b,c),())), dtype=np.intp)
     ix = ix[vec.solid[ix] & game.rasterizer.active[ix] & ~slash.claimed[ix]]
@@ -51,18 +105,19 @@ def _wall_ahead(game, actor, direction, sweep):
         return None
     pos = game.rasterizer.positions[ix] + game.rasterizer.offsets[ix]
     half = vec.half_sizes[ix]
-    # The player's footprint spans neighboring facade cells laterally. The
-    # Shinjuku ground row is intentionally smaller than the upper grid, so a
-    # centerline-only test falls through a perfectly solid facade seam.
-    lateral = sweep.radius + .28
-    same = ((abs(pos[:,0]-x) <= half+.28)
-            & (abs(pos[:,2]-z) <= half+lateral))
-    if not all(np.any(same & (abs(pos[:,1]-y) <= half+.15)) for y in ys):
+    delta_x, delta_z = pos[:,0]-x, pos[:,2]-z
+    along = delta_x*dx + delta_z*dz
+    across = delta_x*side_x + delta_z*side_z
+    extent = half*(abs(dx)+abs(dz))
+    same = (abs(along) <= extent+.28) & (abs(across) <= extent+lateral)
+    bands = tuple(same & (abs(pos[:,1]-y) <= half+.15) for y in ys)
+    owners = vec.owner[ix]
+    supported = np.intersect1d(owners[bands[0]],owners[bands[1]])
+    supported = supported[supported>=0]
+    if not len(supported):
         return None
-    candidates = np.flatnonzero(same)
-    nearest = int(candidates[
-        np.argmin((pos[candidates,0]-x)**2 + (pos[candidates,2]-z)**2)
-    ])
+    candidates = np.flatnonzero(bands[0] & np.isin(owners,supported))
+    nearest = int(candidates[np.argmin(abs(along[candidates]) + abs(across[candidates])*.25)])
     center = pos[nearest]
     # The query direction points into the facade; the usable wall normal
     # points back toward the player.
@@ -75,10 +130,17 @@ def _wall_ahead(game, actor, direction, sweep):
 
 def wall_ahead(game, actor, sweep=None):
     """Return the current facade support used by an active wall run."""
-    return _wall_ahead(
-        game, actor, getattr(actor, "_traverse_axis", (0.0, 0.0)),
-        sweep or sweep_for(game, actor),
-    )
+    direction = getattr(actor, "_traverse_axis", (0.0, 0.0))
+    sweep = sweep or sweep_for(game, actor)
+    contact = _wall_ahead(game, actor, direction, sweep)
+    previous = (getattr(actor, "_traverse_support", {}) or {}).get("wall") or {}
+    if contact is None and sweep is not None and previous:
+        candidate = _vector_ledge(game, sweep, actor.anchor, direction)
+        if candidate is not None:
+            target, top = candidate
+            contact = {"point": [target[0], top, target[1]],
+                       "normal": [-direction[0], -direction[1]], "ledge": True}
+    return contact
 
 
 def launch(game, actor, direction=(0.,0.), *, wall_only=False):
@@ -105,6 +167,19 @@ def launch(game, actor, direction=(0.,0.), *, wall_only=False):
     length = math.hypot(*direction)
     unit = tuple(d/length for d in direction) if length > 1e-5 else (0.,0.)
     wall = _wall_ahead(game,actor,unit,sweep)
+    short = None
+    if not wall and sweep is not None and not getattr(actor, '_traverse_in_air', False):
+        short = _vector_ledge(game, sweep, actor.anchor, unit, initial=True)
+        if short is not None:
+            target, top = short
+            # Must meet the face now rather than jump at it from a distance.
+            near = (x + unit[0]*.18, z + unit[1]*.18)
+            clear_on_entry = sweep.vertical_limit(feet, top + .035, actor.anchor) >= top
+            if not clear_on_entry or sweep._vector_limit(actor.anchor, near) >= 1.0:
+                short = None
+            else:
+                wall = {"point":[target[0],top,target[1]],
+                        "normal":[-unit[0],-unit[1]], "ledge":True}
     if wall_only and not wall:
         return None, 'no_wall'
     traversing = bool(getattr(actor, '_traverse_in_air', False))
@@ -115,9 +190,11 @@ def launch(game, actor, direction=(0.,0.), *, wall_only=False):
         return None, 'airborne'
     if traversing and not wall:
         return None, 'airborne'
-    if sweep and sweep.vertical_limit(feet,feet+.85,actor.anchor) < feet+.80:
+    if not short and sweep and sweep.vertical_limit(feet,feet+.85,actor.anchor) < feet+.80:
         return None, 'low_ceiling'
-    actor._jump_vy = WALL_VY if wall else AIR_VY
+    actor._jump_vy = (math.sqrt(2 * GRAVITY * float(getattr(game, "gravity_scale", 1.))
+                               * (short[1] - feet + .75)) + 2.0
+                      if short else WALL_VY if wall else AIR_VY)
     actor._traverse_in_air = True
     actor._traverse_ready_at = getattr(game, 'elapsed', 0.) + 1.05
     actor._traverse_axis = unit
@@ -153,7 +230,7 @@ def glide(game, actor, dt, sweep):
             offsets[idx,2] += end[1]-start[1]
 
 
-def settle_ledge(game, actor, sweep):
+def settle_ledge(game, actor, sweep, *, previous_feet=None):
     """Carry a wall-runner just over an intact roof edge once feet clear it."""
     if sweep is None or getattr(actor, "_traverse_mode", "") != "wall_run":
         return False
@@ -169,12 +246,18 @@ def settle_ledge(game, actor, sweep):
     support = float(collision.support_height(
         target[0], float(actor.base_y) + 0.04, target[1],
     ))
+    start = (float(actor.anchor[0]), float(actor.anchor[1]))
     ground = float(collision.ground_height(target[0], target[1]))
+    is_vector_ledge = support <= ground + 0.5 or support > float(actor.base_y) + 2.45
+    if is_vector_ledge:
+        candidate = _vector_ledge(game, sweep, start, (dx, dz), previous_feet=previous_feet)
+        if candidate is None:
+            return False
+        target, support = candidate
+        if support > actor.base_y + .025:
+            return False
     # Rooftop support becomes queryable up to 2.4m before the feet reach its
     # walking plane. Use that same engine margin for the ledge carry.
-    if support <= ground + 0.5 or support > float(actor.base_y) + 2.45:
-        return False
-    start = (float(actor.anchor[0]), float(actor.anchor[1]))
     height = sweep.head - sweep.feet
     old_feet, old_head = sweep.feet, sweep.head
     # Mantle onto the roof plane before the horizontal sweep. At the last
@@ -192,7 +275,7 @@ def settle_ledge(game, actor, sweep):
     actor._jump_vy = 0.0
     actor._traverse_in_air = False
     actor._traverse_drive = 0.0
-    actor._traverse_landed = "roof"
+    actor._traverse_landed = "ledge" if is_vector_ledge else "roof"
     actor._support_point = [round(landing[0], 3), round(support, 3), round(landing[1], 3)]
     if game.rasterizer is not None and len(actor.glyph_indexes):
         idx = np.asarray(actor.glyph_indexes, dtype=np.intp)

@@ -25,7 +25,7 @@ test('the confirmed two-hand merge follows windup and release progress, then cle
   const release = playerFpsGesture(snapshot({ chant: { ...chant, released: true }, actor_actions }), controlled.id);
   assert.equal(release.name, 'sign_unlimited_purple');
   assert.equal(release.stage, 'release');
-  assert.ok(Math.abs(release.progress - 0.89) < 1e-9);
+  assert.equal(release.progress, 0.5);
   assert.equal(playerFpsGesture(snapshot({ chant: { ...chant, released: true } }), controlled.id), null);
 });
 
@@ -39,4 +39,15 @@ test("a controlled Cleave reads its own chamber and committed chop even on an ho
     { name:"sign_cleave", stage:"release", progress:.5 });
   assert.equal(playerFpsGesture(snapshot({}, [{ ...sukuna, skill_release:release, pose:"stun" }]), sukuna.id), null);
   assert.equal(playerFpsGesture(snapshot({}, [sukuna, { ...controlled, skill_windup:windup }]), sukuna.id), null);
+});
+
+test("World Slash uses the active chant and the committed release, not an interrupted pose",()=>{
+  const sukuna={...opponent,player_controlled:true};
+  const chant={caster_id:sukuna.id,skill:"world_cutting_slash",cast_action:"cast_world_slash",progress:.75};
+  const gesture=director=>playerFpsGesture(snapshot(director,[sukuna]),sukuna.id);
+  assert.deepEqual(gesture({chant}),{name:"sign_world_slash",stage:"windup",progress:.75});
+  assert.equal(gesture({actor_actions:{[sukuna.id]:{action:"idle"}}}),null);
+  assert.deepEqual(gesture({chant:{...chant,released:true},
+    actor_actions:{[sukuna.id]:{action:"cast_world_slash_release",progress:.12}}}),
+  {name:"sign_world_slash",stage:"release",progress:.12});
 });

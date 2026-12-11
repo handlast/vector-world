@@ -927,7 +927,7 @@ def _step_vertical_physics(game, actor, dt: float):
             height = sweep.head - sweep.feet
             sweep.feet, sweep.head = new_y, new_y + height
             vertical_traversal.glide(game, actor, dt, sweep)
-            mounted = vertical_traversal.settle_ledge(game, actor, sweep)
+            mounted = vertical_traversal.settle_ledge(game, actor, sweep, previous_feet=cur_y)
             if mounted:
                 new_y = actor.base_y
                 vy = 0.0

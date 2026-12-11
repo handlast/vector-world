@@ -1,10 +1,12 @@
 import * as THREE from "three";
+import { makeDrawnFurnace, placeDrawnFurnace } from "./furnace_flame_fx.js";
+import {fpsCastPose, fpsCastLocalReleaseAt} from "./fps_reworked_cast_poses.js";
 
 /**
  * 3D Cel-Shaded First-Person Hands & Authentic JJK Mudra / Hand-Sign Viewmodel.
  * Attached directly to the PerspectiveCamera so the player sees sculpted hands
  * performing Gojo's Taishakuten Mudra (Unlimited Void), Blue/Red/Purple merges,
- * Black Flash fists, and Sukuna's Enmaten Mudra (Malevolent Shrine) & Fuga Flame Bow.
+ * Black Flash fists, and Sukuna's Enmaten Mudra (Malevolent Shrine) & Fuga flame.
  */
 
 function celMat(hex, emissiveHex = 0x000000, emissiveIntensity = 0.0) {
@@ -14,6 +16,19 @@ function celMat(hex, emissiveHex = 0x000000, emissiveIntensity = 0.0) {
     emissiveIntensity,
   });
 }
+const smooth = (from, to, value) => THREE.MathUtils.smoothstep(value, from, to);
+const lerp = THREE.MathUtils.lerp;
+const STAGED_SIGNS = new Set(["sign_void_seal", "sign_shrine_seal", "sign_fuga", "sign_world_slash", "sign_black_flash"]);
+const shrineWrist = (inward) => {
+  const longitudinal = new THREE.Vector3(-inward*.49,-.60,.63).normalize();
+  const palm = new THREE.Vector3(inward,0,0)
+    .addScaledVector(longitudinal,-inward*longitudinal.x).normalize();
+  const sideways = palm.clone().cross(longitudinal);
+  return new THREE.Euler().setFromRotationMatrix(
+    new THREE.Matrix4().makeBasis(sideways,palm,longitudinal));
+};
+const SHRINE_LEFT_WRIST = shrineWrist(1);
+const SHRINE_RIGHT_WRIST = shrineWrist(-1);
 
 function buildArticulatedHand(side, palette) {
   // side: -1 = left, +1 = right
@@ -45,6 +60,9 @@ function buildArticulatedHand(side, palette) {
 
   // 5 Articulated fingers (thumb, index, middle, ring, pinky)
   const fingers = {};
+  const knuckles = {};
+  const fingertips = {};
+  const fingerBaseX = {};
   const specs = [
     ["thumb",  -side * 0.055, -0.01,  0.015, 0.020, 0.068],
     ["index",  -side * 0.032, -0.01, -0.042, 0.017, 0.092],
@@ -55,15 +73,25 @@ function buildArticulatedHand(side, palette) {
   for (const [name, fx, fy, fz, radius, len] of specs) {
     const pivot = new THREE.Group();
     pivot.position.set(fx, fy, fz);
-    const seg = new THREE.Mesh(
-      new THREE.CylinderGeometry(radius * 0.78, radius, len, 7),
-      skinMat,
-    );
-    seg.rotation.x = Math.PI * 0.5;
-    seg.position.z = -len * 0.5;
-    pivot.add(seg);
+    const proximal = len * .56;
+    const distal = len - proximal;
+    const segment = (base, end, length) => {
+      const mesh = new THREE.Mesh(new THREE.CylinderGeometry(base, end, length, 7), skinMat);
+      mesh.rotation.x = Math.PI * 0.5;
+      mesh.position.z = -length * 0.5;
+      return mesh;
+    };
+    const knuckle = new THREE.Group();
+    const tip = new THREE.Object3D();
+    knuckle.position.z = -proximal;
+    tip.position.z = -distal;
+    pivot.add(segment(radius, radius*.88, proximal), knuckle);
+    knuckle.add(segment(radius*.90, radius*.72, distal), tip);
     arm.add(pivot);
     fingers[name] = pivot;
+    fingerBaseX[name] = fx;
+    knuckles[name] = knuckle;
+    fingertips[name] = tip;
   }
 
   // Hand-mounted energy focal point (for Blue / Red / Black Flash / RCT)
@@ -71,7 +99,7 @@ function buildArticulatedHand(side, palette) {
   fxAnchor.position.set(0, 0.02, -0.15);
   arm.add(fxAnchor);
 
-  return { arm, fingers, fxAnchor };
+  return { arm, fingers, knuckles, fingertips, fxAnchor, fingerBaseX };
 }
 
 export class FpsHandRig {
@@ -165,21 +193,8 @@ export class FpsHandRig {
     this.purpleOrb.add(this.purpleRing);
     this.root.add(this.purpleOrb);
 
-    // 4. Sukuna First-Person Blazing Fuga Bow & Arrow
-    this.fugaBow = new THREE.Group();
+    this.fugaBow = makeDrawnFurnace(); // legacy diagnostics label only
     this.fugaBow.visible = false;
-    const bowArc = new THREE.Mesh(
-      new THREE.TorusGeometry(0.28, 0.016, 8, 24, Math.PI * 0.92),
-      new THREE.MeshBasicMaterial({ color: 0xff7a18, transparent: true, opacity: 0.92, blending: THREE.AdditiveBlending, depthWrite: false }),
-    );
-    bowArc.rotation.z = -Math.PI * 0.46;
-    this.fugaBow.add(bowArc);
-    this.fugaArrow = new THREE.Mesh(
-      new THREE.ConeGeometry(0.028, 0.44, 6),
-      new THREE.MeshBasicMaterial({ color: 0xfff0aa, transparent: true, opacity: 0.96, blending: THREE.AdditiveBlending, depthWrite: false }),
-    );
-    this.fugaArrow.rotation.x = -Math.PI * 0.5;
-    this.fugaBow.add(this.fugaArrow);
     this.root.add(this.fugaBow);
 
     // 5. Black Flash Knuckle Spark (pitch-black core + crimson halo)
@@ -214,7 +229,7 @@ export class FpsHandRig {
     this.root.visible = Boolean(vis);
   }
 
-  triggerGesture(name, duration = 0.85) {
+  triggerGesture(name, duration = 0.85, {contact=false,releaseOnly=false}={}) {
     if (name === "punch") {
       this.punchToggle = 1 - this.punchToggle;
       this.gesture = this.punchToggle ? "punch_r" : "punch_l";
@@ -223,7 +238,7 @@ export class FpsHandRig {
       this.gesture = name;
       this.gestureDuration = duration;
     }
-    this.gestureTimer = this.gestureDuration;
+    this.gestureTimer = this.gestureDuration * (releaseOnly ? .252 : contact ? .82 : 1);
   }
 
   clearGesture() {
@@ -232,11 +247,15 @@ export class FpsHandRig {
     this.renderedGesture = "idle";
   }
 
-  _setFingers(hand, pose) {
-    // pose: map of finger name -> [rotX (curl down +), rotY (spread), rotZ]
+  _setFingers(hand, pose, weight = 1, base = pose, mirror = 1) {
+    // [base curl, lateral spread, twist, distal curl]. Curling the distal
+    // knuckle makes a folded finger rather than rotating a straight cylinder.
     for (const [fname, pivot] of Object.entries(hand.fingers)) {
       const cfg = pose[fname] || [0, 0, 0];
-      pivot.rotation.set(cfg[0], cfg[1], cfg[2]);
+      const start = base[fname] || [0, 0, 0];
+      pivot.rotation.set(lerp(start[0],cfg[0],weight),mirror*lerp(start[1],cfg[1],weight),mirror*lerp(start[2],cfg[2],weight));
+      const distal = (v) => v[3] ?? Math.max(0,(v[0]-.3)*.65);
+      hand.knuckles[fname].rotation.x = lerp(distal(start),distal(cfg),weight);
     }
   }
 
@@ -257,16 +276,36 @@ export class FpsHandRig {
     this.sealRing.visible = false;
     this.left.arm.scale.setScalar(1);
     this.right.arm.scale.setScalar(1);
+    this.right.arm.visible = true;
 
     if (observedGesture === undefined && this.gestureTimer > 0) {
       this.gestureTimer = Math.max(0, this.gestureTimer - dt);
       if (this.gestureTimer <= 0) this.gesture = "idle";
     }
 
-    const p = observedGesture !== undefined
+    const progress = observedGesture !== undefined
       ? observedGesture?.progress ?? 0
       : this.gestureDuration > 0 ? 1.0 - this.gestureTimer / this.gestureDuration : 0;
     const g = observedGesture !== undefined ? observedGesture?.name ?? "idle" : this.gesture;
+    // The legacy digit layout is mirrored for the palm-out Furnace brace.
+    // Use a fixed layout for the entire pose: interpolating across the palm
+    // would make the fingers pass through each other during the draw.
+    const leftDigitSide = g === "sign_fuga" ? -1 : 1;
+    for (const [digit, pivot] of Object.entries(this.left.fingers)) {
+      pivot.position.x = leftDigitSide * this.left.fingerBaseX[digit];
+    }
+    const frameReleaseAt = fpsCastLocalReleaseAt(g);
+    const staged = frameReleaseAt !== null || STAGED_SIGNS.has(g);
+    const releaseAt = frameReleaseAt ?? (g==="sign_black_flash" ? .37 : .72);
+    const stage = observedGesture?.stage ?? (staged && progress >= releaseAt ? "release" : "windup");
+    const phase = observedGesture ? progress : stage === "release"
+      ? (progress-releaseAt)/(1-releaseAt) : progress/releaseAt;
+    const trackedPose=fpsCastPose(g,stage,phase);
+    // Other legacy gestures animate along one combined visual timeline.
+    const p = observedGesture?.stage === "release" ? .78 + .22*progress : progress;
+    const rise = smooth(0,.43,phase);
+    const weight = stage === "release" ? 1-smooth(.52,1,phase) : stage === "open"
+      ? smooth(0,.14,phase)*(1-smooth(.48,1,phase)) : rise;
     this.renderedGesture = g;
 
     // Default martial-arts guard position
@@ -274,6 +313,8 @@ export class FpsHandRig {
     const rPos = new THREE.Vector3( 0.26 + bobX, -0.22 - bobY, -0.44);
     const lRot = new THREE.Euler(0.18, 0.22, -0.15);
     const rRot = new THREE.Euler(0.18, -0.22, 0.15);
+    const lGuard = staged && lPos.clone(), rGuard = staged && rPos.clone();
+    const lGuardRot = staged && lRot.clone(), rGuardRot = staged && rRot.clone();
 
     const openHand = {
       thumb: [0.1, 0.35, 0], index: [0.05, 0, 0], middle: [0.05, 0, 0], ring: [0.12, 0, 0], pinky: [0.18, 0, 0],
@@ -282,158 +323,213 @@ export class FpsHandRig {
       thumb: [0.95, -0.4, 0], index: [1.55, 0, 0], middle: [1.60, 0, 0], ring: [1.60, 0, 0], pinky: [1.55, 0, 0],
     };
     this._setFingers(this.left, openHand);
-    this._setFingers(this.right, openHand);
+    this._setFingers(this.right, openHand, 1, openHand, -1);
 
-    if (g === "punch_l") {
-      const thrust = Math.sin(p * Math.PI);
-      lPos.set(-0.18 + thrust * 0.14, -0.16 + thrust * 0.08, -0.44 - thrust * 0.36);
-      lRot.set(0.05, 0.1, -0.35 * thrust);
-      this._setFingers(this.left, fist);
-    } else if (g === "punch_r") {
-      const thrust = Math.sin(p * Math.PI);
-      rPos.set(0.18 - thrust * 0.14, -0.16 + thrust * 0.08, -0.44 - thrust * 0.36);
-      rRot.set(0.05, -0.1, 0.35 * thrust);
-      this._setFingers(this.right, fist);
+    if (["punch_l","punch_r","hook_l","uppercut_r","whiff_r","brace_kick"].includes(g)) {
+      // Contact receipts start near extension; whiffs have their own light
+      // recovery and never borrow the confirmed finisher animation.
+      const thrust=p<.24 ? p/.24 : Math.pow(Math.max(0,(1-p)/.76),1.6);
+      if (g==="brace_kick") {
+        lPos.set(-.24,-.25-thrust*.11,-.46);
+        rPos.set( .24,-.25-thrust*.11,-.46);
+        this._setFingers(this.left,fist); this._setFingers(this.right,fist);
+      } else if (g==="punch_l" || g==="hook_l") {
+        const hook=g==="hook_l";
+        lPos.set(-.25+thrust*(hook ? .15 : .08),-.205+thrust*.033,-.43-thrust*(hook ? .24 : .35));
+        lRot.set(.04,.10+thrust*(hook?.50:.04),-.20*thrust);
+        this._setFingers(this.left,fist);
+      } else {
+        const heavy=g==="uppercut_r", whiff=g==="whiff_r";
+        rPos.set(.24-thrust*(heavy ? .12 : .075),-.21+thrust*(heavy ? .083 : .025),
+          -.42-thrust*(whiff ? .23 : heavy ? .43 : .34));
+        rRot.set(.06+thrust*(heavy?-0.43:.04),-.13,.14*thrust);
+        this._setFingers(this.right,fist);
+      }
     } else if (g === "sign_void_seal") {
-      // GOJO CANON TAISHAKUTEN MUDRA: mirrored lead hand faces the player,
-      // with the supporting hand held behind rather than palm-out.
-      lPos.set(-0.02, -0.10, -0.38);
-      rPos.set(0.34, -0.32, -0.42);
-      lRot.set(-1.18, 0.15, -0.06);
-      this._setFingers(this.left, {
-        thumb:  [0.9, -0.45, 0],
-        index:  [0.02, -0.08, 0],
-        middle: [0.08, -0.32, -0.22], // Crossed visibly over index finger!
-        ring:   [1.55, 0, 0],
-        pinky:  [1.55, 0, 0],
-      });
-      this.sealRing.visible = true;
+      // Right lead, left support. This is camera space, so player's right
+      // stays +X (it is not the audience's view of someone facing the camera).
+      lPos.set(-.20,-.205,-.58);
+      rPos.set(.045,-.177,-.55);
+      rRot.set(1.12,-.06,.13);
+      this._setFingers(this.right, {
+        thumb: [.72,.18,0,.68], index: [.03,.23,0,.10], middle: [.09,-.32,0,.02],
+        ring: [1.30,0,0,1.04], pinky: [1.35,0,0,1.05],
+      },weight,openHand,-1);
+      this.sealRing.visible = weight > .35;
       this.sealRing.material.color.setHex(0x62f2ff);
-      this.sealRing.position.set(-0.02, -0.05, -0.46);
+      this.sealRing.position.set(.045,-.172,-.59);
       this.sealRing.rotation.z = p * 6.0;
     } else if (g === "sign_shrine_seal") {
-      // SUKUNA CANON ENMATEN MUDRA: Both hands clasp center-screen, upright fingers!
-      lPos.set(-0.055, -0.11, -0.39);
-      rPos.set( 0.055, -0.11, -0.39);
-      lRot.set(-1.12, 0.45, -0.22);
-      rRot.set(-1.12, -0.45, 0.22);
+      // Palms face each other. Keep the two extended fingers on each
+      // hand paired with their opposite fingertips on the midline.
+      lPos.set(-.071,-.188,-.55);
+      rPos.set( .071,-.188,-.55);
+      lRot.copy(SHRINE_LEFT_WRIST);
+      rRot.copy(SHRINE_RIGHT_WRIST);
       const shrineFingers = {
-        thumb: [0.35, 0.2, 0], index: [0.95, 0, 0], middle: [0.02, 0, 0], ring: [0.02, 0, 0], pinky: [0.95, 0, 0],
+        thumb: [.73,.13,0,.78], index: [1.55,0,0,1.38], middle: [.03,-.18,0,.07],
+        ring: [.14,.18,0,.13], pinky: [1.33,0,0,1.02],
       };
-      this._setFingers(this.left, shrineFingers);
-      this._setFingers(this.right, shrineFingers);
-      this.sealRing.visible = true;
+      this._setFingers(this.left, shrineFingers,weight,openHand);
+      this._setFingers(this.right, shrineFingers,weight,openHand,-1);
+      this.sealRing.visible = weight > .35;
       this.sealRing.material.color.setHex(0xff1e44);
-      this.sealRing.position.set(0, -0.06, -0.46);
+      this.sealRing.position.set(0,-.234,-.64);
       this.sealRing.rotation.z = -p * 6.0;
-    } else if (g === "sign_blue") {
-      // Gojo Lapse Blue: index + middle point forward, dark-navy singularity spinning at fingertips!
-      rPos.set(0.08, -0.11, -0.42);
-      rRot.set(0.04, -0.12, 0.05);
-      this._setFingers(this.right, {
-        thumb: [0.9, -0.3, 0], index: [0.0, 0, 0], middle: [0.0, 0, 0], ring: [1.5, 0, 0], pinky: [1.5, 0, 0],
-      });
-      this.blueOrb.visible = true;
-      this.blueOrb.position.set(0.07, -0.07, -0.60);
-      this.blueOrb.scale.setScalar(0.85 + Math.sin(p * Math.PI) * 0.55);
-      this.blueRing.rotation.z = p * 12.0;
-      this.blueRing.rotation.x = 0.7;
-    } else if (g === "sign_red") {
-      // Gojo Reversal Red: single index finger pointing dead-center with compressed crimson core!
-      const recoil = p > 0.72 ? (p - 0.72) * 0.45 : 0;
-      rPos.set(0.04, -0.10, -0.43 + recoil);
-      rRot.set(0.02 + recoil * 0.8, -0.08, 0.02);
-      this._setFingers(this.right, {
-        thumb: [0.95, -0.3, 0], index: [0.0, 0, 0], middle: [1.55, 0, 0], ring: [1.55, 0, 0], pinky: [1.55, 0, 0],
-      });
-      this.redOrb.visible = true;
-      this.redOrb.position.set(0.03, -0.07, -0.62);
-      this.redOrb.scale.setScalar(0.7 + p * 0.75);
-      this.redRing.rotation.y = p * 14.0;
-    } else if (g === "sign_purple" || g === "sign_unlimited_purple") {
-      // Gojo Hollow Purple: Blue in the right hand + Red in the left hand converge into Purple.
-      const merge = Math.min(1.0, p * 1.45);
-      const spread = 0.24 * (1.0 - merge) + 0.05;
-      lPos.set(-spread, -0.12, -0.44);
-      rPos.set( spread, -0.12, -0.44);
-      lRot.set(0.08, 0.55 * merge, -0.2);
-      rRot.set(0.08, -0.55 * merge, 0.2);
-      if (merge < 0.82) {
-        this.blueOrb.visible = true;
-        this.redOrb.visible = true;
-        this.blueOrb.position.set( spread, -0.08, -0.62);
-        this.redOrb.position.set(-spread, -0.08, -0.62);
-        this.blueRing.rotation.z = -p * 14.0;
-        this.redRing.rotation.z = p * 14.0;
-      } else {
-        this.purpleOrb.visible = true;
-        this.purpleOrb.position.set(0, -0.08, -0.64);
-        this.purpleOrb.scale.setScalar(0.95 + (p - 0.55) * 1.1);
-        this.purpleRing.rotation.z = p * 16.0;
-      }
+    } else if (trackedPose) {
+      const apply = (hand, pos, rot, authored, sign) => {
+        if (!authored) return;
+        const w = authored.weight;
+        pos.set(lerp(pos.x,authored.position[0],w),lerp(pos.y,authored.position[1],w),lerp(pos.z,authored.position[2],w));
+        rot.set(lerp(rot.x,authored.rotation[0],w),lerp(rot.y,authored.rotation[1],w),lerp(rot.z,authored.rotation[2],w));
+        const guard=openHand;
+        if (sign===-1) {
+          const oriented=Object.fromEntries(Object.entries(guard).map(([key,[curl,spread,roll]])=>[key,[curl,-spread,-roll]]));
+          this._setFingers(hand,authored.fingers,w,oriented);
+        } else this._setFingers(hand,authored.fingers,w,guard);
+      };
+      apply(this.left,lPos,lRot,trackedPose.left,1);
+      apply(this.right,rPos,rRot,trackedPose.right,-1);
+      this.blueOrb.visible = ["blue","split"].includes(trackedPose.charge);
+      this.redOrb.visible = ["red","split"].includes(trackedPose.charge);
+      this.purpleOrb.visible = trackedPose.charge==="purple";
+      this.blueOrb.scale.setScalar(.58+.30*phase);
+      this.redOrb.scale.setScalar(.46+.34*phase);
+      this.purpleOrb.scale.setScalar(.60+.30*phase);
+      this.blueRing.rotation.z=-phase*8;
+      this.redRing.rotation.y=phase*7;
+      this.purpleRing.rotation.z=phase*12;
     } else if (g === "sign_fuga") {
-      // Sukuna Fuga Flame Bow: Left hand holds blazing bow forward, right hand draws arrow back!
-      const draw = Math.min(1.0, p * 1.4);
-      lPos.set(-0.12, -0.10, -0.52);
-      rPos.set( 0.14, -0.10, -0.34 + draw * 0.14);
-      lRot.set(0.0, 0.35, 0.0);
-      rRot.set(0.0, -0.45, 0.0);
-      this._setFingers(this.left, fist);
-      this._setFingers(this.right, fist);
-      this.fugaBow.visible = true;
-      this.fugaBow.position.set(-0.04, -0.08, -0.62);
-      this.fugaArrow.position.z = 0.05 + draw * 0.14;
-    } else if (g === "sign_dismantle") {
-      // A short finger-led snap. The heavier palm swing belongs to Cleave.
-      const reach = p < .24 ? -p / .24 * .08 : Math.sin(Math.PI * (p - .24) / .76) * .16;
-      rPos.set(.22 - reach * .45, -.23 + reach * .20, -.60 - reach);
-      rRot.set(.12, -.20 + reach * 2.1, -.29 + reach * 2.0);
-      this._setFingers(this.right, { thumb: [.25, .18, 0], index: [.08, .08, 0],
-        middle: [.13, -.08, 0], ring: [1.38, 0, 0], pinky: [1.42, 0, 0] });
-    } else if (g === "sign_cleave" || g === "sign_world_slash") {
-      // Sukuna Slash / World Slash: sweeping palm slash across screen!
-      const sweep = Math.sin(Math.min(1.0, p * 1.5) * Math.PI);
-      rPos.set(0.24 - sweep * 0.30, -0.20 + sweep * 0.04, -0.62 - sweep * 0.04);
-      rRot.set(0.10, -0.18 + sweep * 0.52, -0.28 + sweep * 0.62);
-      this._setFingers(this.right, openHand);
-      if (g === "sign_world_slash") {
-        rPos.set(0.25 - sweep * 0.18, -0.30, -0.92);
-        rRot.set(0.10, -0.08 + sweep * 0.26, -0.05 + sweep * 0.30);
-        lPos.set(-0.24, -0.31, -0.88);
-        lRot.set(-0.28, 0.18, -0.10);
-        this.left.arm.scale.setScalar(0.72);
-        this.right.arm.scale.setScalar(0.72);
-        this._setFingers(this.left, openHand);
-        this.sealRing.visible = true;
-        this.sealRing.material.color.setHex(0xff143c);
-        this.sealRing.position.set(0, -0.10, -0.86);
-        this.sealRing.rotation.z = p * 9.0;
-      }
+      // Left index and middle point up, back of the hand toward the viewer.
+      // Right index and middle hook the imagined string; the thumb stays clear.
+      // On release only the right hand snaps away. Neither holds a solid prop.
+      const draw = stage === "release" ? 1 : smooth(.19,.86,phase);
+      const snap = stage === "release" ? smooth(0,.22,phase) : 0;
+      lPos.set(-.146,-.219,-.679);
+      lRot.set(1.08,-.07,-Math.PI+.11);
+      rPos.set(.029+.344*draw+.032*snap,-.159-.018*draw+.023*snap,-.625+.421*draw+.038*snap);
+      // Full draw is beside the cheek, outside the first-person camera.
+      // Keep tracking the invisible fingertips so the flame still has a real pull anchor.
+      this.right.arm.visible = !(draw > .82 && weight > .62);
+      rRot.set(.73-.14*draw,.16-.29*draw,.41+.18*draw);
+      const brace={thumb:[.85,.15,0,.76],index:[.02,-.075,0,.02],
+        middle:[.035,.06,0,.025],ring:[1.45,0,0,1.19],pinky:[1.48,0,0,1.23]};
+      const hook={thumb:[.87,-.17,0,.65],index:[.63,.04,0,1.33],
+        middle:[.68,-.04,0,1.37],ring:[1.43,0,0,1.15],pinky:[1.47,0,0,1.20]};
+      this._setFingers(this.left,brace,weight,openHand,-1);
+      this._setFingers(this.right,hook,weight*(1-snap),openHand,-1);
+      this.fugaBow.visible=stage !== "release" && weight>.49;
+    } else if (g === "sign_missile") {
+      rPos.set(.20,-.22,-.48-.22*Math.sin(p*Math.PI));
+      rRot.set(.14,-.15,.28);
+      this._setFingers(this.right,{...openHand,ring:[1.1,0,0],pinky:[1.3,0,0]});
+    } else if (g === "sign_world_slash") {
+      // A vertical clasp, then a forward point. Keep the cue in the
+      // silhouette instead of putting another ring over the crosshair.
+      const aim = stage === "release" ? smooth(0,.10,phase) : 0;
+      lPos.set(lerp(-.041,-.21,aim),lerp(-.165,-.278,aim),lerp(-.596,-.49,aim));
+      rPos.set(lerp(.036,.033,aim),lerp(-.179,-.207,aim),lerp(-.538,-.75,aim));
+      lRot.set(lerp(.84,.24,aim),lerp(-.31,.10,aim),lerp(-.46,-.20,aim));
+      rRot.set(lerp(1.02,.58,aim),lerp(.23,.05,aim),lerp(.48,-.13,aim));
+      const outer = {thumb:[.48,.20,0,.60],index:[.80,.11,0,.71],
+        middle:[.84,0,0,.74],ring:[1.16,0,0,.98],pinky:[1.22,0,0,.95]};
+      const inner = {thumb:[.62,.14,0,.70],index:[.07,-.13,0,.10],
+        middle:[.11,.08,0,.15],ring:[1.22,0,0,1.06],pinky:[1.25,0,0,1.03]};
+      const point = {thumb:[.87,.18,0,.74],index:[0,.03,0,0],
+        middle:[.06,-.04,0,.03],ring:[1.47,0,0,1.18],pinky:[1.53,0,0,1.20]};
+      this._setFingers(this.left,outer,weight*(1-aim),openHand);
+      const opening = Object.fromEntries(Object.entries(inner).map(([digit,curl])=>[
+        digit,curl.map((value,j)=>lerp(value,point[digit][j],aim)),
+      ]));
+      this._setFingers(this.right,opening,weight,openHand,-1);
     } else if (g === "sign_black_flash") {
-      // Black Flash: Right fist cocks back then rockets dead-center with pitch-black + crimson spark!
-      const thrust = p < 0.3 ? -p * 0.4 : Math.sin(((p - 0.3) / 0.7) * Math.PI);
-      rPos.set(0.14 - thrust * 0.14, -0.14 + thrust * 0.08, -0.42 - thrust * 0.38);
-      rRot.set(0.04, -0.1, 0.25 * thrust);
-      this._setFingers(this.right, fist);
-      this.bfSpark.visible = true;
-      this.bfSpark.position.set(rPos.x, rPos.y + 0.04, rPos.z - 0.16);
-      this.bfSpark.rotation.z = p * 20.0;
-      this.bfSpark.scale.setScalar(0.8 + Math.abs(thrust) * 0.9);
+      // A small, late knuckle accent. No spark during prep or on the target.
+      const punch = stage === "release" ? smooth(0,.21,phase)*(1-smooth(.42,.74,phase)) : 0;
+      lPos.set(-.195,-.226,-.476);
+      rPos.set(.212-.16*punch,-.202+.030*punch,-.405-.37*punch);
+      rRot.set(.31+.16*punch,-.10,.23*punch);
+      this._setFingers(this.right,fist,weight,openHand,-1);
+      this.bfSpark.visible = stage === "release" && phase>.11 && phase<.52;
+      this.bfSpark.rotation.z = phase*16;
+      this.bfSpark.scale.setScalar(.48+.42*punch);
     } else if (g === "sign_rct") {
-      // RCT Brain Heal: hands rise near brow flashing cyan-white healing energy
-      lPos.set(-0.14, -0.05, -0.34);
-      rPos.set( 0.14, -0.05, -0.34);
-      lRot.set(-0.9, 0.3, 0);
-      rRot.set(-0.9, -0.3, 0);
-      this.sealRing.visible = true;
+      // Recovery comes in to the body and opens, unlike a forward attack.
+      const gather=smooth(0,.32,p)*(1-smooth(.68,1,p));
+      lPos.set(lerp(lPos.x,-.12,gather),lerp(lPos.y,-.175,gather),lerp(lPos.z,-.52,gather));
+      rPos.set(lerp(rPos.x,.12,gather),lerp(rPos.y,-.175,gather),lerp(rPos.z,-.52,gather));
+      lRot.set(lerp(.18,.60,gather),lerp(.22,.27,gather),lerp(-.15,-.28,gather));
+      rRot.set(lerp(.18,.60,gather),lerp(-.22,-.27,gather),lerp(.15,.28,gather));
+      const open={...openHand,thumb:[.12,.42,0,.13],index:[.22,0,0,.23],
+        middle:[.26,0,0,.28],ring:[.34,0,0,.29],pinky:[.44,0,0,.34]};
+      this._setFingers(this.left,open,gather,openHand);
+      this._setFingers(this.right,open,gather,openHand,-1);
+      this.sealRing.visible = gather>.10;
       this.sealRing.material.color.setHex(0x88fff0);
-      this.sealRing.position.set(0, -0.02, -0.42);
-      this.sealRing.rotation.z = p * 8.0;
+      this.sealRing.position.set(0,-.235,-.59);
+      this.sealRing.rotation.z = p*2.5;
+
     }
+
+    // Hands remain in the lower field; the reticle stays usable during a seal.
+    if (g === "sign_rct") {
+      this.sealRing.scale.setScalar(.45);
+    } else if (g === "sign_void_seal" || g === "sign_shrine_seal") {
+      this.sealRing.scale.setScalar(.40+.22*weight);
+    } else {
+      this.sealRing.scale.setScalar(1);
+    }
+    const charge=trackedPose?.charge && trackedPose.charge!=="none";
+    if (observedGesture?.stage === "release") {
+      this.blueOrb.visible=this.redOrb.visible=this.purpleOrb.visible=this.fugaBow.visible=false;
+    }
+
+    if (staged && !trackedPose) {
+      lPos.lerp(lGuard,1-weight);
+      rPos.lerp(rGuard,1-weight);
+      for (const axis of ["x","y","z"]) {
+        lRot[axis] = lerp(lGuardRot[axis],lRot[axis],weight);
+        rRot[axis] = lerp(rGuardRot[axis],rRot[axis],weight);
+      }
+    }
+
+    // Match the same lower-third pose across window widths instead of cutting
+    // both hands off in portrait. Keep the longitudinal reach unchanged.
+    const narrow = Math.min(1,this.camera.aspect/1.22);
+    lPos.x *= narrow; rPos.x *= narrow;
+    this.left.arm.scale.multiplyScalar(narrow);
+    this.right.arm.scale.multiplyScalar(narrow);
+    this.sealRing.position.x *= narrow;
+    this.sealRing.scale.multiplyScalar(narrow);
+    if (charge) for (const orb of [this.blueOrb,this.redOrb,this.purpleOrb]) orb.scale.multiplyScalar(narrow);
+    if (this.bfSpark.visible) this.bfSpark.scale.multiplyScalar(narrow);
 
     this.left.arm.position.copy(lPos);
     this.left.arm.rotation.copy(lRot);
     this.right.arm.position.copy(rPos);
     this.right.arm.rotation.copy(rRot);
+    if (this.bfSpark.visible) this.bfSpark.position.copy(this._handPoint(this.right.fingers.middle));
+
+    if(charge && (this.blueOrb.visible || this.redOrb.visible || this.purpleOrb.visible)){
+      const right=this._handPoint(this.right.fingertips.index), left=this._handPoint(this.left.fingertips.index);
+      const merged=g==="sign_purple"||g==="sign_unlimited_purple";
+      if(this.blueOrb.visible) this.blueOrb.position.copy(right);
+      if(this.redOrb.visible) this.redOrb.position.copy(merged?left:right);
+      if(this.purpleOrb.visible) this.purpleOrb.position.copy(left).lerp(right,.5);
+    }
+    if (this.fugaBow.visible) {
+      const guide=this._handPoint(this.left.fingertips.index).lerp(this._handPoint(this.left.fingertips.middle),.5);
+      const pull=this._handPoint(this.right.knuckles.index).lerp(this._handPoint(this.right.knuckles.middle),.5);
+      const draw=smooth(.19,.86,phase);
+      placeDrawnFurnace(this.fugaBow,pull,guide,performance.now()*.001,draw,.071*Math.sqrt(narrow));
+    }
+  }
+
+  _handPoint(node) {
+    const point = new THREE.Vector3();
+    for (let part = node; part !== this.root; part = part.parent) {
+      part.updateMatrix();
+      point.applyMatrix4(part.matrix);
+    }
+    return point;
   }
 }

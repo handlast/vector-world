@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { makeDrawnFurnace, placeDrawnFurnace } from "./furnace_flame_fx.js";
 import { bindArenaRig } from "./rig_rules.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
@@ -738,42 +739,14 @@ export class AnimeCombatRig {
       this.rightElbow.add(holder);
     }
 
-    // Sukuna Vertical Flaming Bow + Glowing Arrow (properly oriented along aim direction!)
-    this.flameBow = new THREE.Group();
-    const bowMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(0xff8a3d).multiplyScalar(1.45),
-      transparent: true,
-      opacity: 0.92,
-      depthWrite: false,
-    });
-    const bowArc = new THREE.Mesh(
-      new THREE.TorusGeometry(0.88, 0.045, 10, 28, Math.PI * 1.1),
-      bowMat,
-    );
-    bowArc.rotation.y = -Math.PI * 0.5;
-    bowArc.rotation.z = -Math.PI * 0.55;
-    bowArc.position.set(0, 0, -0.78);
-    this.flameBow.add(bowArc);
-
-    const arrowShaft = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.028, 0.028, 1.85, 8),
-      new THREE.MeshBasicMaterial({ color: 0xffe88c }),
-    );
-    arrowShaft.rotation.x = Math.PI * 0.5;
-    arrowShaft.position.set(0, 0, -0.35);
-    this.flameBow.add(arrowShaft);
-
-    const arrowHead = new THREE.Mesh(
-      new THREE.ConeGeometry(0.09, 0.28, 6),
-      new THREE.MeshBasicMaterial({ color: 0xffffff }),
-    );
-    arrowHead.rotation.x = Math.PI * 0.5;
-    arrowHead.position.set(0, 0, 0.65);
-    this.flameBow.add(arrowHead);
-
-    this.flameBow.rotation.x = Math.PI * 0.5;
-    this.flameBow.visible = false;
-    this.leftHand.add(this.flameBow);
+    // Keep a small upright flame between the two moving hand anchors.
+    if (preset === "ryomen_sukuna") {
+      this.furnaceEmber = makeDrawnFurnace();
+      this.furnaceEmber.visible = false;
+      this.furnacePalmA = new THREE.Vector3();
+      this.furnacePalmB = new THREE.Vector3();
+      this.root.add(this.furnaceEmber);
+    }
 
     // Gojo = Limitless Blue Spatial Shockwave Ring (NEVER a sword slash!); Sukuna = crimson razor slash smear
     const smearGeo = preset === "gojo_satoru"
@@ -838,7 +811,6 @@ export class AnimeCombatRig {
     this.rigBinding = bindArenaRig(this);
     this.rigBinding.socket("cast_left").add(this.leftHandOrb);
     this.rigBinding.socket("cast_right").add(this.rightHandOrb);
-    this.rigBinding.socket("grip_left").add(this.flameBow);
     const mountedSword = this.rightElbow.getObjectByName("mahoraga-extermination-sword");
     if (mountedSword?.parent === this.rightElbow) {
       this.rigBinding.socket("grip_forearm_right").add(mountedSword);
@@ -959,7 +931,7 @@ export class AnimeCombatRig {
 
     this.leftHandOrb.visible = false;
     this.rightHandOrb.visible = false;
-    this.flameBow.visible = false;
+    if (this.furnaceEmber) this.furnaceEmber.visible = false;
     this.smearMat.opacity = 0.0;
     this.smearArc.scale.setScalar(1.0);
 
@@ -1044,13 +1016,20 @@ export class AnimeCombatRig {
       this.rightHandOrb.scale.setScalar(orbS);
     } else if (action === "cast_fuga_bow" || action === "cast_fuga_bow_release") {
       const released = action.endsWith("_release");
-      this.spine.rotation.set(0.06, 0.85, 0);
-      this.neck.rotation.y = -0.78;
-      this.leftShoulder.rotation.set(-1.55, 0, 0.12);
-      this.leftElbow.rotation.set(-0.08, 0, 0);
-      this.rightShoulder.rotation.set(-1.42, -0.45, -0.78);
-      this.rightElbow.rotation.set(released ? -0.15 : -1.78, 0, 0);
-      this.flameBow.visible = !released;
+      const draw = released ? 1 : THREE.MathUtils.smoothstep(p,.16,.86);
+      const snap = released ? 1-THREE.MathUtils.smoothstep(p,.27,.92) : 0;
+      this.spine.rotation.set(.035,.24*draw+.15*snap,-.04*draw);
+      this.neck.rotation.y = -.24*draw;
+      this.leftShoulder.rotation.set(-1.68,.12,.18);
+      this.leftElbow.rotation.set(-.18,-.08,0);
+      this.rightShoulder.rotation.set(-1.43+.42*draw+.21*snap,-.29-.53*draw,-.25-.20*draw);
+      this.rightElbow.rotation.set(-.42-1.12*draw+.28*snap,0,0);
+      if (this.furnaceEmber && !released) {
+        this.leftHand.getWorldPosition(this.furnacePalmA);
+        this.rightHand.getWorldPosition(this.furnacePalmB);
+        placeDrawnFurnace(this.furnaceEmber,this.root.worldToLocal(this.furnacePalmB),
+          this.root.worldToLocal(this.furnacePalmA),now,draw,.10);
+      }
     } else if (action === "cast_world_slash" || action === "cast_world_slash_release") {
       const released = action.endsWith("_release");
       const sweep = released ? Math.min(1.0, p * 1.6) : 0.0;
@@ -1058,11 +1037,6 @@ export class AnimeCombatRig {
       this.rightShoulder.rotation.set(-2.30 + sweep * 2.05, -0.38 + sweep * 1.15, -0.72 + sweep * 1.15);
       this.rightElbow.rotation.set(-0.22, 0, 0);
       this.leftShoulder.rotation.set(-1.05, 0.48, 0.32);
-      if (released) {
-        this.smearArc.rotation.set(0.35, 0, -0.6 + sweep * 1.5);
-        this.smearArc.scale.setScalar(1.50);
-        this.smearMat.opacity = (1 - p) * 0.28;
-      }
     } else if (action === "cast_void_seal" || action === "cast_shrine_seal" || action.endsWith("_seal_release")) {
       this.spine.rotation.x = -0.10;
       this.leftShoulder.rotation.set(-1.12, 0.56, 0.16);
