@@ -60,7 +60,23 @@ class ChargedSlashTest(unittest.TestCase):
         self.caster._player_controlled = False
         self.assertEqual(self.slash("start")["reason"], "not_player_controlled")
         self.assertFalse(self.feel.projectiles)
-        self.assertEqual(self.slash("start", "cleave")["reason"],"invalid_slash_charge")
+
+    def test_cleave_is_close_only_and_records_one_confirmed_hit(self):
+        old_hp = self.target.hp
+        self.assertEqual(self.launch(.75,"cleave")["outcome"], "miss")
+        self.assertEqual(self.target.hp, old_hp)
+        self.assertEqual(len(self.feel.skill_contacts), 0)
+        self.target.anchor = (0, -3.0)
+        self.arena.game.elapsed += .4
+        game = self.arena.game
+        with patch.object(game.collision,"blocked_3d",return_value=False), patch("surface_cut.trace",return_value=None):
+            reply = self.launch(.75,"cleave")
+        self.assertEqual(reply["outcome"], "actor_hit")
+        hit, = self.feel.skill_contacts
+        self.assertEqual(hit["target_id"], self.target.identifier)
+        self.assertAlmostEqual(hit["charge"],.5909,places=4)
+        self.assertLess(self.target.hp, old_hp)
+        self.assertFalse(self.feel.projectiles)
 
     def test_dismantle_release_aim_and_first_solid_win(self):
         game = self.arena.game
@@ -79,10 +95,11 @@ class ChargedSlashTest(unittest.TestCase):
     def test_flight_resolves_and_higher_charge_changes_damage(self):
         game = self.arena.game
         old_hp = self.target.hp
+        self.target.base_y -= .5  # both shots meet the torso above the waist seam
         for seconds in (0.,1.2):
             self.target.hp = old_hp
             self.arena.game.elapsed += .4
-            with patch.object(game.collision,"blocked_3d",return_value=False), patch("surface_cut.trace",return_value=None):
+            with patch.object(game.collision,"blocked_3d",return_value=False), patch("surface_cut.trace",return_value=None), patch("surface_cut.first_face",return_value=None):
                 self.assertTrue(self.launch(seconds)["ok"])
                 self.assertEqual(self.target.hp, old_hp)
                 for _ in range(30):
@@ -96,6 +113,27 @@ class ChargedSlashTest(unittest.TestCase):
         tap, full = hits
         self.assertEqual((tap["kind"],full["kind"]),("actor_hit","actor_hit"))
         self.assertAlmostEqual(full["damage"] / tap["damage"],1.85,delta=.01)
+        for hit in (tap, full):
+            self.assertEqual(hit["body_part"], "Torso")
+            self.assertEqual(hit["body_normal"], [0, 0, 1])
+            self.assertEqual(hit["body_uv"][2], 1.0)
+
+    def test_dismantle_legacy_envelope_graze_damages_without_a_skin_mark(self):
+        game = self.arena.game
+        # Aim beside the head, within the old proxy but outside real mesh
+        # even with the existing tap lane's .65 arena-unit blade margin.
+        self.target.anchor = (1.42, -12.)
+        self.target.base_y = self.caster.base_y - 2.0
+        before = self.target.hp
+        with patch.object(game.collision, "blocked_3d", return_value=False), patch("surface_cut.trace", return_value=None), patch("surface_cut.first_face", return_value=None):
+            self.assertTrue(self.launch(0.)["ok"])
+            for _ in range(30):
+                self.feel.step_projectiles(game,1/60)
+        receipt, = self.feel.skill_contacts
+        self.assertEqual(receipt["kind"], "actor_hit")
+        self.assertEqual(receipt["target_id"], self.target.identifier)
+        self.assertNotIn("body_part", receipt)
+        self.assertLess(self.target.hp, before)
 
     def test_real_vector_wall_is_beyond_tap_and_receives_net_from_bounded_lanes(self):
         arena = web_bridge.ArenaBridge("skill_test_range")
@@ -147,6 +185,25 @@ class ChargedSlashTest(unittest.TestCase):
             self.feel.step_projectiles(game,1/60)
         self.assertLess(self.target.hp,baseline)
         self.assertEqual(len([r for r in self.feel.skill_contacts if r["kind"]=="actor_hit"]),1)
+
+    def test_full_cleave_needs_ground_and_records_real_radial_floor(self):
+        collision=self.arena.game.collision
+        x,z=self.caster.anchor
+        floor=collision.support_height(x, self.caster.base_y,z)
+        self.caster.base_y=floor+5.
+        self.assertEqual(self.launch(1.2,"cleave")["reason"],"no_ground_contact")
+        self.assertFalse(self.feel.skill_contacts)
+        self.arena.game.elapsed+=.4
+        self.caster.base_y=floor
+        self.assertEqual(self.launch(1.2,"cleave")["outcome"],"spiderweb")
+        web,=self.feel.skill_contacts
+        self.assertEqual(web["kind"],"spiderweb")
+        self.assertEqual(web["radius"],12.)
+        self.assertGreaterEqual(len(web["segments"]),8)
+        self.assertTrue(all(a[1]>=0 and b[1]>=0 for a,b in web["segments"]))
+        self.assertTrue(self.feel.surface_cuts)
+        self.assertTrue(all(record[1]==[0.,1.,0.] for record in self.feel.surface_cuts))
+
 
 if __name__ == "__main__":
     unittest.main()

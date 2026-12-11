@@ -22,6 +22,21 @@ import surface_cut
 import slash_charge
 
 
+SPIDERWEB_BURST_DELAY = .30
+
+
+@dataclass(frozen=True)
+class SpiderwebFracture:
+    at: float
+    web_seq: int
+    actor_id: str
+    point: tuple
+    direction: tuple
+    radius: float
+    segments: tuple
+    charge: float
+
+
 @dataclass
 class SlashArc:
     origin: tuple[float, float, float]
@@ -141,6 +156,7 @@ class CombatFeelEngine:
         self.projectile_events = deque(maxlen=32)
         self._projectile_event_seq = 0
         self.skill_contacts = deque(maxlen=24)
+        self._spiderweb_fractures = deque()
         self._skill_contact_seq = 0
         self.blue_releases = deque(maxlen=16)
         self.loadout_impacts = deque(maxlen=24)
@@ -157,8 +173,8 @@ class CombatFeelEngine:
             **data,
         })
 
-    def observe_skill_contact(self, skill, kind, *, point, direction, actor_id, target_id=None, damage=0.0, charge=0.0, **shape):
-        if skill != "dismantle":
+    def observe_skill_contact(self, skill, kind, *, point, direction, actor_id, target_id=None, damage=0.0, variant=None, charge=0.0, **shape):
+        if skill not in ("dismantle", "cleave"):
             return
         length = math.sqrt(sum(float(v) ** 2 for v in direction))
         direction = tuple(round(float(v) / length, 4) for v in direction) if length > 1e-9 else (0.0, 0.0, 1.0)
@@ -168,6 +184,7 @@ class CombatFeelEngine:
             point=tuple(round(float(v), 3) for v in point), direction=direction,
             actor_id=actor_id, damage=round(float(damage), 4), charge=round(float(charge), 4),
             **({"target_id": target_id} if target_id is not None else {}),
+            **({"variant": variant} if skill == "cleave" and variant == "spiderweb" else {}),
             **shape,
         ))
 
@@ -183,6 +200,7 @@ class CombatFeelEngine:
         self.world_slash_events.clear()
         self.projectile_events.clear()
         self.skill_contacts.clear()
+        self._spiderweb_fractures.clear()
         self.surface_cuts.clear()
         self.blue_releases.clear()
         self.loadout_impacts.clear()
@@ -452,6 +470,51 @@ class CombatFeelEngine:
             "changed": changed,
         })
 
+    def resolve_spiderweb(self, game, attacker, point, heading, radius, segments, charge):
+        vectors = getattr(game.collision, "vector_buildings", None)
+        for cuts in surface_cut.spiderweb_floor(vectors, segments, point, radius):
+            self._projectile_event_seq += 1
+            self.surface_cuts.append((self._projectile_event_seq, [0.,1.,0.], cuts, "spiderweb"))
+        wire_segments = tuple(tuple(tuple(round(float(v), 4) for v in p) for p in pair)
+                              for pair in segments)
+        now = float(game.elapsed)
+        deadline = now + SPIDERWEB_BURST_DELAY
+        self.observe_skill_contact(
+            "cleave", "spiderweb", point=point, direction=heading, actor_id=attacker.identifier,
+            charge=charge, variant="spiderweb", radius=round(radius, 4), normal=[0., 1., 0.],
+            segments=wire_segments, burst_delay=SPIDERWEB_BURST_DELAY,
+            burst_at=round(deadline, 4),
+        )
+        self._spiderweb_fractures.append(SpiderwebFracture(
+            deadline, self._skill_contact_seq, attacker.identifier, tuple(point), tuple(heading),
+            radius, wire_segments, charge,
+        ))
+
+    def step_spiderweb_fractures(self, game):
+        """Resolve on authoritative simulation time, even with no projectiles."""
+        now = float(game.elapsed)
+        while self._spiderweb_fractures and self._spiderweb_fractures[0].at <= now + 1e-8:
+            job = self._spiderweb_fractures.popleft()
+            roof, terrain = scene_destruction.fracture_floor_lines(
+                game, job.point, job.segments, job.radius,
+            )
+            if terrain:
+                # Existing shallow cut mouths stay at their pre-burst height.
+                # Stop hiding the real displaced pavement under those meshes.
+                moved = set(terrain)
+                for k, (mark_id, normal, pieces, profile) in enumerate(self.surface_cuts):
+                    if profile == "spiderweb":
+                        self.surface_cuts[k] = (mark_id, normal,
+                            [(i, poly) for i, poly in pieces if i not in moved], profile)
+            self.observe_skill_contact(
+                "cleave", "spiderweb_burst", point=job.point, direction=job.direction,
+                actor_id=job.actor_id, charge=job.charge, variant="spiderweb",
+                web_seq=job.web_seq, radius=round(job.radius, 4), normal=[0., 1., 0.],
+                segments=job.segments, at=round(now, 4), scheduled_at=round(job.at, 4),
+                affected_count=len(roof) + len(terrain), fractured_cells=len(roof),
+                deformed_cells=len(terrain), affected_cells=[*roof, *terrain],
+            )
+
     def _observe_slash_net(self, shot, point, offset):
         if shot is None or shot.slash_density <= 1 or shot.slash_contact_reported:
             return
@@ -463,16 +526,39 @@ class CombatFeelEngine:
             width=round(shot.slash_width, 4), height=round(shot.slash_height, 4), density=shot.slash_density,
         )
 
+    @staticmethod
+    def _dismantle_body_attachment(game, attacker, victim, start, end, shot, width):
+        import boss_ai
+        import cleave_body_marks
+
+        # The old hurtbox can award HP loss before the lane reaches the mesh.
+        # Search the finite untraveled part of that same lane for cosmetic
+        # contact only; this does not advance the projectile or add an impact.
+        limit = slash_charge.along(end, shot.velocity, max(0., shot.remaining))
+        return cleave_body_marks.dismantle_attachment(
+            game, attacker, victim, start, limit, width, boss_ai.are_factions_hostile,
+        )
+
     def resolve_charged_slash(self, game, attacker, skill, start, end, charge, *, shot=None, offset=(0.,0.,0.)):
         """Adjudicate the first actual contact, sharing it with the visual receipt."""
         import boss_ai
 
-        width = .31 + .29 * charge if shot.slash_density > 1 else .65 + .95 * charge
-        target = slash_charge.first_body(
-            start, end, game.roster.actors.values(), width=width,
-            allowed=lambda other: other.identifier != attacker.identifier and boss_ai.are_factions_hostile(
-                attacker.faction, getattr(other, "faction", "hostile")),
-        )
+        body_attachment = None
+        if skill == "cleave":
+            import cleave_body_marks
+            width = .12 + .58 * charge
+            exact = cleave_body_marks.first_ordinary_body(
+                game, attacker, start, end, width, boss_ai.are_factions_hostile,
+            )
+            target = exact[:3] if exact else None
+            body_attachment = exact[3] if exact else None
+        else:
+            width = .31 + .29 * charge if shot.slash_density > 1 else .65 + .95 * charge
+            target = slash_charge.first_body(
+                start, end, game.roster.actors.values(), width=width,
+                allowed=lambda other: other.identifier != attacker.identifier and boss_ai.are_factions_hostile(
+                    attacker.faction, getattr(other, "faction", "hostile")),
+            )
         collision = game.collision
         vectors = getattr(collision, "vector_buildings", None)
         heading = tuple(b-a for a, b in zip(start, end))
@@ -506,9 +592,12 @@ class CombatFeelEngine:
                 return "body_stop", None  # one body physically stops a lane, no extra hit
             shot.slash_victims.add(victim.identifier)
             self.record_projectile_event(shot, "actor", point)
+            if skill == "dismantle":
+                body_attachment = self._dismantle_body_attachment(game, attacker, victim, start, end, shot, width)
+        scale = 1. + .65 * charge if skill == "cleave" else shot.power_scale
         damage = boss_ai._resolve_skill_hit(
             game, attacker, victim, skill, boss_ai.resolve_profile(attacker),
-            impact=(point, heading), power_scale=shot.power_scale, slash_charge=charge,
+            impact=(point, heading), power_scale=scale, slash_charge=charge, body_attachment=body_attachment,
         )
         if damage > 0.:
             self._observe_slash_net(shot, point, offset)
@@ -763,12 +852,18 @@ class CombatFeelEngine:
                     if attacker is not None:
                         prof = boss_ai.resolve_profile(attacker)
                         hp_before = target.hp if proj.slash_lock else None
+                        cut_receipt = {}
+                        if proj.skill_name == "dismantle" and proj.trail:
+                            cut_receipt["body_attachment"] = self._dismantle_body_attachment(
+                                game, attacker, target, proj.trail[-1], proj.position, proj, .65,
+                            )
                         actual = float(boss_ai._resolve_skill_hit(
                             game, attacker, target, proj.skill_name, prof,
                             impact=(proj.position, proj.velocity),
                             cast_plan=proj.cast_plan,
                             power_scale=proj.power_scale,
                             loadout_cast_id=proj.loadout_cast_id,
+                            **cut_receipt,
                         ))
                         if proj.cast_plan and proj.cast_plan.terminals:
                             did_damage = actual > 0.0

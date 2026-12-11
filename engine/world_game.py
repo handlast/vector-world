@@ -4603,6 +4603,8 @@ class WorldGame:
     def update(self, dt, forward=0.0, strafe=0.0, sprint=False, jump=False):
         dt = _clamp(float(dt), 0.0, 0.08)
         self.elapsed += dt
+        if getattr(self, "combat_feel", None) is not None:
+            self.combat_feel.step_spiderweb_fractures(self)
         if self.elapsed - self.last_loadout_check >= 0.5:
             self.last_loadout_check = self.elapsed
             self._refresh_loadout()

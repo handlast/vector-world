@@ -1121,6 +1121,132 @@ def detach_claimed_batch(game, indices, center) -> int:
     return int(len(hits))
 
 
+def fracture_floor_lines(game, point, segments, reach):
+    """Apply a narrow, top-layer-only floor fracture along a confirmed web.
+
+    A roof opening detaches existing non-perimeter slabs. Solid earth/paving
+    is never removed: its touched cells step down into shallow trenches.
+    """
+    import surface_cut
+    from web_movement import _SOLE_RADIUS
+
+    vectors = getattr(getattr(game, "collision", None), "vector_buildings", None)
+    if vectors is None or game.rasterizer is None:
+        return (), ()
+    # Discover the same top faces as the impact-time imprint, from *live*
+    # vectors: another cut or a collapse could have changed them during delay.
+    faces = surface_cut.spiderweb_floor(
+        vectors, segments, point, reach, max_marks=len(segments), half_width=.32,
+    )
+    candidates = sorted({i for piece in faces for i, _ in piece})
+    if not candidates:
+        return (), ()
+    raster, glyphs = game.rasterizer, game.world.entity.glyphs
+    line_starts = np.asarray([a for a, _ in segments], dtype=np.float32)[:, (0, 2)]
+    line_ends = np.asarray([b for _, b in segments], dtype=np.float32)[:, (0, 2)]
+    line_delta = line_ends - line_starts
+    line_length = np.maximum(1e-6, np.sum(line_delta * line_delta, axis=1))
+    offsets = raster.offsets
+    roof_candidates = {}
+    ground_candidates = []
+    for i in candidates:
+        glyph = glyphs[i]
+        if glyph.normal[1] < .8 or game._destruction_claimed[i]:
+            continue
+        center = raster.positions[i] + offsets[i]
+        d = center[[0, 2]] - line_starts
+        t = np.clip(np.sum(d * line_delta, axis=1) / line_length, 0., 1.)
+        distance = float(np.linalg.norm(d - t[:, None] * line_delta, axis=1).min())
+        half = float(vectors.half_sizes[i])
+        if game._terrain_env_mask[i] and int(vectors.owner[i]) == -1:
+            if distance <= min(1.58, 1.19 * half) and abs(float(center[1]) - float(point[1])) < 1.35:
+                ground_candidates.append((distance, i))
+        elif (int(vectors.owner[i]) >= 0 and glyph.part == "concrete-roof"
+              and game._destructible_env_mask[i]):
+            if distance <= max(.45, .51 * half):
+                roof_candidates.setdefault(int(vectors.owner[i]), []).append((distance, i))
+
+    # Only interior roof slabs are eligible: preserve the perimeter support
+    # ring and leave most still-active slabs attached. Repeated casts therefore
+    # do not chew through facades, columns, or the full surviving roof.
+    roof_hits = []
+    for owner, choices in roof_candidates.items():
+        body = vectors.bodies[owner]
+        pos = raster.positions[body][:, (0, 2)]
+        low, high = pos.min(axis=0), pos.max(axis=0)
+        interior = (pos > low + .5) & (pos < high - .5)
+        intact = [
+            int(i) for i in body[interior.all(axis=1)]
+            if (glyphs[int(i)].part == "concrete-roof" and raster.active[int(i)]
+                and not game._destruction_claimed[int(i)])
+        ]
+        allowed = set(intact)
+        quota = min(4, len(intact) // 4, max(0, len(intact) - 4))
+        if quota <= 0:
+            continue
+        # The palm contact stays an anchor; leave safe footing at the centre
+        # and open gaps farther along the struck spokes/rings.
+        ranked = sorted(
+            (d, i) for d, i in choices
+            if i in allowed and math.hypot(float(raster.positions[i, 0]) - point[0],
+                                          float(raster.positions[i, 2]) - point[2]) > 2.2
+        )
+        roof_hits.extend(i for _, i in ranked[:quota])
+
+    # Roads are tiled with overlap broad enough to bridge a hairline. A
+    # fractured seam must lower all tiles offering support at its sampled
+    # points, including neighboring tile lips, or collision stays flat.
+    ground_quota = 72
+    ground_impacts = {}
+    for a, b in segments:
+        for t in (.28, .52, .76):
+            x, y, z = (p + (q - p) * t for p, q in zip(a, b))
+            bins = vectors.floor_bins.get((math.floor(x / 4), math.floor(z / 4)))
+            if bins is None:
+                continue
+            cover = set()
+            for raw in bins:
+                i = int(raw)
+                if (not game._terrain_env_mask[i] or not raster.active[i]
+                        or game.slash_system.claimed[i] or game._destruction_claimed[i]):
+                    continue
+                cx, cy, cz = raster.positions[i] + offsets[i]
+                half = float(vectors.half_sizes[i])
+                outer = vectors.floor_outer[i]
+                pad = _SOLE_RADIUS + (1.951 if outer else half)
+                top = float(cy) + half * (.28 if outer or -.35 < cy < .45 else 1.)
+                if abs(float(cx) - x) <= pad and abs(float(cz) - z) <= pad and abs(top - y) <= .38:
+                    cover.add(i)
+            if len(ground_impacts) + len(cover - ground_impacts.keys()) <= ground_quota:
+                for i in cover:
+                    ground_impacts.setdefault(i, .44)
+    for distance, i in sorted(ground_candidates):
+        if i not in ground_impacts and len(ground_impacts) == ground_quota:
+            continue
+        ground_impacts[i] = min(ground_impacts.get(i, distance), distance)
+
+    terrain_hits = []
+    for i, distance in sorted(ground_impacts.items()):
+        # Preserve the grounded profile (including the renderer's near-zero
+        # thin-road rule) while creating a real step, not a void/crater.
+        base_y = float(raster.positions[i, 1])
+        old = float(offsets[i, 1])
+        depth = .18 + .10 * (1. - min(1., distance / 1.58))
+        new = min(old, max(-.33 - base_y, -depth))
+        if new < old - 1e-4:
+            offsets[i, 1] = new
+            game.displaced_env_indexes.add(i)
+            terrain_hits.append(i)
+
+    # The common rigid-body/support solver owns all real openings + debris.
+    # Not a radius blast; it receives only selected authoring cells.
+    roof_hits = tuple(roof_hits[:12])
+    if roof_hits:
+        detach_claimed_batch(game, roof_hits, point)
+        roof_hits = tuple(i for i in roof_hits if game._destruction_claimed[i])
+    return roof_hits, tuple(terrain_hits)
+
+
 def destroy(
     game,
     mode: str,

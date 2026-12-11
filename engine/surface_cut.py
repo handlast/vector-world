@@ -23,6 +23,7 @@ PROFILES = {
     "blade": SurfaceProfile(18., .27, (
         (-3., 0.), (-2.2, -.17), (-.65, -.25), (.65, -.30), (2.4, -.13),
         (3., 0.), (1.85, .17), (.15, .30), (-1.55, .21))),
+    "spiderweb": SurfaceProfile(0., .13, ()),
     "crater": SurfaceProfile(0., .52, tuple(
         (1.45 * math.cos(k * math.tau / 16), 1.45 * math.sin(k * math.tau / 16))
         for k in range(16)
@@ -78,6 +79,19 @@ def _clip(poly, axis, edge, sign):
     return out
 
 
+def first_face(vectors, start, end):
+    """Nearest exact voxel face without constructing the decorative cut."""
+    a,b=np.asarray(start,dtype=float),np.asarray(end,dtype=float)
+    d=b-a
+    hit=None
+    for _,lo,hi in _cells(vectors,a,b):
+        entry=_entry(a,d,lo,hi)
+        if entry is not None and (hit is None or entry[0] < hit[0]):
+            t,axis=entry
+            hit=(t,axis,-1.0 if d[axis]>0. else 1.0)
+    return hit
+
+
 def trace(vectors, start, end, profile="blade", *, scale=1.):
     """Return (actual contact, outward normal, same-face clipped cut polygons)."""
     spec = PROFILES[profile]
@@ -121,6 +135,60 @@ def trace(vectors, start, end, profile="blade", *, scale=1.):
         marks.append((idx, [(q + n * .016).tolist() for q in poly]))
     marks.sort(key=lambda item: (item[0] != first, item[0]))
     return p.tolist(), n.tolist(), marks[:MAX_CELLS]
+
+
+def spiderweb_floor(vectors, segments, center, reach, *, max_marks=16, half_width=.095):
+    """Build real shallow top-face openings for confirmed web strokes."""
+    if vectors is None:
+        return []
+    import scene_destruction as sd
+    game = vectors.game
+    raster = game.rasterizer
+    sd._ensure_state(game)
+    ids = sd._query_cells(game, center, reach + vectors.half_max)
+    ids = ids[ids < len(vectors.solid)]
+    ids = ids[(vectors.solid[ids] | game._terrain_env_mask[ids])
+              & raster.active[ids] & ~game.slash_system.claimed[ids]]
+    if not len(ids):
+        return []
+    xyz = raster.positions[ids] + raster.offsets[ids]
+    hs = vectors.half_sizes[ids]
+    flat = vectors.floor_outer[ids] | ((xyz[:,1] > -.35) & (xyz[:,1] < .45))
+    tops = xyz[:,1] + hs * np.where(flat,.28,1.)
+    hxs = np.where(vectors.floor_outer[ids],1.951,hs)
+    output = []
+    slots = {}
+    for start, end in segments:
+        a,b=np.array(start),np.array(end)
+        delta=b-a
+        length=math.hypot(delta[0],delta[2])
+        if length < .15:
+            continue
+        side=np.array([-delta[2],0.,delta[0]]) * (half_width/length)
+        stem=[a,a+.10*delta+side,b-.10*delta+side,b,b-.10*delta-side,a+.10*delta-side]
+        pad = half_width + .005
+        cids=np.flatnonzero((np.abs(tops - (a[1]+b[1])*.5) <= .25)
+            & (xyz[:,0]+hxs >= min(a[0],b[0])-pad) & (xyz[:,0]-hxs <= max(a[0],b[0])+pad)
+            & (xyz[:,2]+hxs >= min(a[2],b[2])-pad) & (xyz[:,2]-hxs <= max(a[2],b[2])+pad))
+        polys=[]
+        for j in cids:
+            index=int(ids[j])
+            if slots.get(index,0) >= 2:
+                continue
+            poly=[p.copy() for p in stem]
+            for axis in (0,2):
+                poly=_clip(poly,axis,xyz[j,axis]-hxs[j],1)
+                poly=_clip(poly,axis,xyz[j,axis]+hxs[j],-1)
+            if len(poly)>=3:
+                slots[index]=slots.get(index,0)+1
+                polys.append((index,[[float(p[0]),float(tops[j]+.016),float(p[2])] for p in poly]))
+            if len(polys)>=MAX_CELLS:
+                break
+        if polys:
+            output.append(polys)
+        if len(output)>=max_marks:
+            break
+    return output
 
 
 def visible_marks(records, game):

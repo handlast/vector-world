@@ -16,6 +16,9 @@ export function projectileLook(skill,surfaceProfile) {
     ?? (surfaceProfile==="crater" ? CRATER : DEFAULT_LOOK);
 }
 
+// Keep the wire carrier for engine hit tests, never give it a live draw object.
+export const visibleArenaProjectile = (shot) => !shot.world_slash_lock && shot.skill !== "dismantle";
+
 const CONTACT = new Set(["actor","structure","projectile"]);
 export function localImpactReceipt(event) {
   if (!event || !CONTACT.has(event.kind)

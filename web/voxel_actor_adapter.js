@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { makeVoxelActor } from "./voxel_models/index.js";
 import { placeDrawnFurnace } from "./furnace_flame_fx.js";
+import { bindVoxelCleaveSurface } from "./voxel_cleave_surface.js";
 
 // The vector engine uses legacy units, calibrated to a 1.8 m adult.
 export const ARENA_UNITS_PER_METRE = 5.844 / 1.8;
@@ -35,6 +36,16 @@ export function createVoxelActorAdapter(preset, rig, scene) {
   const skin = new Map();
   model.traverse((node) => { if (node.isBone) skin.set(node.name, node); });
   if (!skin.size) throw new Error(`Voxel actor has no skeleton: ${preset}`);
+  const cutsByPart=new Map();
+  const cleaveSkin={
+    clear(){for(const overlay of cutsByPart.values())overlay?.clear();},
+    paint(event,...args){
+      const part=event.bodyPart;
+      if(!skin.has(part))return false;
+      if(!cutsByPart.has(part))cutsByPart.set(part,bindVoxelCleaveSurface(model,skin.get(part),part));
+      return cutsByPart.get(part)?.paint(event,...args)??false;
+    },
+  };
   rig.rigBinding.resetCorePose();
   const mirror = (skin.get("UpperArm_L")?.position.x ?? -1) *
     rig.leftShoulder.position.x < 0;
@@ -83,8 +94,9 @@ export function createVoxelActorAdapter(preset, rig, scene) {
   let age = 0;
   let wheelAngle = 0;
   return {
-    root, model, skin,
+    root, model, skin, cleaveSkin,
     update(actor, actionInfo, dt, hideOwnFpsBody) {
+      cleaveSkin?.clear();
       root.visible = !hideOwnFpsBody;
       root.position.x = rig.root.position.x;
       // WS pos[1] = actor.base_y, i.e. the authoritative foot/hover plane.

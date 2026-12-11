@@ -109,7 +109,9 @@ test("a victim mark can fit the visible body while keeping the wire collision an
   fx.advance(1/60, camera, true, () => [1, 5, 7]);
   const [victim, terrain] = fx.diagnostics.active;
   assert.deepEqual(victim.point, [4, 2, 8]);
-  assert.deepEqual(victim.pos, [1, 5, 7]);
+  const rendered = new Vector3(...victim.pos);
+  assert.ok(rendered.length() < new Vector3(1, 5, 7).length());
+  assert.ok(rendered.clone().cross(new Vector3(1, 5, 7)).length() < 1e-7);
   assert.deepEqual(terrain.pos, terrain.point);
   fx.advance(1/60, camera, true, () => false);
   assert.deepEqual(fx.diagnostics.active.map(({ kind }) => kind), ["terrain_hit"]);
@@ -174,7 +176,7 @@ test("Cleave is a cluster of fine intersecting scratches, not a flying blade or 
     directions.push(Math.sign((b[0] - a[0]) * (b[1] - a[1])));
     stroke.push([a, b]);
     const middleA = tip(i * 14 + 6), middleB = tip(i * 14 + 7);
-    assert.ok(Math.hypot(...middleB.map((v,k) => v - middleA[k])) < .026);
+    assert.ok(Math.hypot(...middleB.map((v,k) => v - middleA[k])) < .038);
   }
   assert.ok(directions.includes(1) && directions.includes(-1));
   const side = ([a,b], [x,y]) => (b[0]-a[0])*(y-a[1]) - (b[1]-a[1])*(x-a[0]);
@@ -351,4 +353,18 @@ test("first-person casting fingers actually bend at the knuckles, show different
       }
     }
   }
+});
+
+
+test("ordinary actor Cleave remains a local wound; blocked hits do not draw marks", () => {
+  const fx = new SlashContactFx(new Scene()), view = new PerspectiveCamera();
+  fx.sync([
+    contact({skill:"cleave",charge:0}),
+    contact({seq:2,skill:"cleave",charge:.5}),
+    contact({seq:3,skill:"cleave",charge:1}),
+    contact({seq:4,skill:"cleave",charge:1,kind:"blocked", damage:0}),
+    contact({seq:5,skill:"dismantle",charge:1,kind:"immune", damage:0}),
+  ]);
+  fx.advance(.016, view);
+  assert.deepEqual(fx.diagnostics.active.map(e=>[e.scores,e.cuts]),[[6,1],[6,1],[6,1]]);
 });

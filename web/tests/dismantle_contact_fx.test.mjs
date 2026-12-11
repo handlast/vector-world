@@ -59,11 +59,18 @@ test("receipts consume once and expire from the bounded visual pool",()=>{
   assert.equal(scene.children.length,1);
 });
 
-test("production handoff hides only ordinary Dismantle in flight, and keeps Key 2 on the existing cast",()=>{
+test("production hides ordinary Dismantle in flight and supports both charge keys", async ()=>{
   const arena=readFileSync(new URL("../anime_arena.js",import.meta.url),"utf8");
-  assert.match(arena,/!shot\.world_slash_lock && shot\.skill !== "dismantle"/);
-  assert.match(arena,/dismantleContactFx\.sync\(payload\.skill_contacts\)/);
-  assert.match(arena,/key === "1" && canChargeSlash\(\)/);
-  assert.doesNotMatch(arena,/key === "2" && canChargeSlash\(\)/);
+  const {visibleArenaProjectile} = await import("../skill_vfx_policy.js");
+  assert.equal(visibleArenaProjectile({skill:"dismantle"}),false);
+  assert.equal(visibleArenaProjectile({skill:"world_cutting_slash",world_slash_lock:true}),false);
+  for (const skill of ["fuga_flame","amplification_blue","reversal_red"]) {
+    assert.equal(visibleArenaProjectile({skill}),true);
+  }
+  assert.match(arena,/projectiles\.filter\(visibleArenaProjectile\)/);
+  assert.match(arena,/slashContactFx\.sync\(payload\.skill_contacts\)/);
+  assert.match(arena,/slashSpreadFx\.sync\(payload\.skill_contacts\)/);
+  assert.match(arena,/canChargeSlash\(\) && \(key === "1" \|\| key === "2"\)/);
+  assert.match(arena,/startSlashHold\(key === "1" \? "dismantle" : "cleave"/);
   assert.match(arena,/type:"player_control",skill_key:key/);
 });

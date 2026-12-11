@@ -13,8 +13,9 @@ import { AnimeFxDirector } from "/anime_fx_director.js";
 import { WorldSlashFx } from "/world_slash_fx.js";
 import { WorldSlashOutputPass, preserveCutMask } from "/world_slash_negative.js";
 import { makeFurnacePlume, updateFurnacePlume } from "/furnace_flame_fx.js";
-import { projectileLook, localImpactReceipt, impactArt, impactPose } from "/skill_vfx_policy.js";
-import { DismantleContactFx } from "/dismantle_contact_fx.js";
+import { projectileLook, localImpactReceipt, impactArt, impactPose, visibleArenaProjectile } from "/skill_vfx_policy.js";
+import { SlashContactFx } from "/slash_contact_fx.js";
+import { SlashSpreadFx } from "/slash_spread_fx.js";
 import { SurfaceCutFx } from "/surface_cut_fx.js";
 import { AnimeAudioSynth } from "/anime_audio.js";
 import { AnimeCombatRig } from "/anime_combat_rig.js";
@@ -160,9 +161,8 @@ const fpsUi = (() => {
 let slashHold = null;
 const canChargeSlash = () => cameraMode === "player" &&
   state?.actors?.some(a => a.id === playerActorId && a.preset === "ryomen_sukuna" && a.hp > 0);
-function startSlashHold(token) {
+function startSlashHold(skill, token) {
   if (slashHold || !canChargeSlash()) return false;
-  const skill = "dismantle";
   if (!send({type:"slash_charge", phase:"start", actor_id:playerActorId, skill,
     yaw:fpsYaw, pitch:fpsPitch, view:"first_person"})) return false;
   slashHold = { actor_id:playerActorId, skill, token };
@@ -202,13 +202,13 @@ function renderFpsSkillbar(preset, watching = false, training = false) {
     return;
   }
   const slots = isSukuna
-    ? [["1","解·按住"],["2","捌"],["3","灶·开"],["4","黑闪"],["5","伏魔御厨子"],["6","世界斩"],["R","反转"],["G","换五条"]]
+    ? [["1","解·按住"],["2","捌·按住"],["3","灶·开"],["4","黑闪"],["5","伏魔御厨子"],["6","世界斩"],["R","反转"],["G","换五条"]]
     : [["1","苍"],["2","赫"],["3","虚式茈"],["4","黑闪"],["5","无量空处"],["6","无限制茈"],["R","反转"],["G","换宿傩"]];
   fpsUi.bar.innerHTML = `<span class="fps-who">${name} · ${training ? "标准体自动索敌" : "玩家第一视角"}</span>` +
     slots.map(([k, lbl]) => `<span class="fps-slot"><kbd>${k}</kbd>${lbl}</span>`).join("") +
     (training
-      ? `<span class="fps-slot">${isSukuna ? "解随准星 · 其余技能自动锁定" : "技能跟随锁定目标 · 准星不参与判向"}</span>`
-      : `<span class="fps-slot"><kbd>LMB</kbd>${isSukuna ? "解" : "平A"}</span><span class="fps-slot"><kbd>Space</kbd>瞬步</span><span class="fps-slot"><kbd>Shift</kbd>踏空/走壁</span>`);
+      ? `<span class="fps-slot">${isSukuna ? "解/捌随准星 · 其余技能自动锁定" : "技能跟随锁定目标 · 准星不参与判向"}</span>`
+      : `${isSukuna ? '<span class="fps-slot"><kbd>LMB</kbd>解</span><span class="fps-slot"><kbd>RMB</kbd>捌</span>' : '<span class="fps-slot"><kbd>LMB</kbd>平A</span>'}<span class="fps-slot"><kbd>Space</kbd>瞬步</span><span class="fps-slot"><kbd>Shift</kbd>踏空/走壁</span>`);
 }
 renderFpsSkillbar("gojo_satoru");
 controls.enableDamping = true;
@@ -973,7 +973,9 @@ const projectileDelta = new THREE.Vector3();
 const projectileMid = new THREE.Vector3();
 const impactMarks = [];
 const surfaceCutFx = new SurfaceCutFx(scene, vectorRenderer.envLayer);
-const dismantleContactFx = new DismantleContactFx(scene);
+const slashContactFx = new SlashContactFx(scene);
+const slashSpreadFx = new SlashSpreadFx(scene);
+const contactChest = new THREE.Vector3(), contactNear = new THREE.Vector3(), contactHead = new THREE.Vector3();
 const seenProjectileEvents = new Set();
 const IMPACT_LIMIT = 24;
 
@@ -2036,7 +2038,8 @@ function connectWebSocket() {
       return;
     }
     if (payload.type === "ack") {
-      if (payload.command === "slash_charge") {
+      if (payload.command === "slash_charge" ||
+          (["start","release","cancel"].includes(payload.phase) && ["dismantle","cleave"].includes(payload.skill))) {
         if (!payload.ok && payload.phase === "start") {
           slashHold = null;
           fpsUi.cross.classList.remove("charging-slash");
@@ -2166,7 +2169,8 @@ function applyState(payload) {
     blackHoles.clear();
     fxDirector.clear();
     worldSlashFx.reset();
-    dismantleContactFx.reset();
+    slashContactFx.reset();
+    slashSpreadFx.reset();
     domainClashVfx.clear();
     for (const effect of slashEffects.values()) scene.remove(effect.group);
     slashEffects.clear();
@@ -2187,10 +2191,11 @@ function applyState(payload) {
   syncRigidBlocks(payload.rigid_blocks);
   syncProjectileEvents(payload.projectile_events);
   surfaceCutFx.sync(vectorMode ? payload.surface_cuts : []);
-  syncProjectiles(payload.projectiles.filter((shot) => !shot.world_slash_lock && shot.skill !== "dismantle"));
-  dismantleContactFx.sync(payload.skill_contacts);
+  syncProjectiles(payload.projectiles.filter(visibleArenaProjectile));
   worldSlashFx.sync(payload);
   syncBlackHoles(payload.black_holes);
+  slashContactFx.sync(payload.skill_contacts);
+  slashSpreadFx.sync(payload.skill_contacts);
   syncSlashArcs(payload.slash_arcs);
   fxDirector.sync(payload);
   animeAudio.consumeCues(payload.director?.audio_cues ?? []);
@@ -2219,9 +2224,9 @@ function animate() {
   const frameStart = performance.now();
   const dt = Math.min(0.05, clock.getDelta());
   const charge = slashHold && state?.actors?.find(a => a.id === slashHold.actor_id)?.slash_charge;
+  const progress = charge?.skill === slashHold?.skill ? (charge?.progress ?? 0) : 0;
   fpsUi.cross.classList.toggle("charging-slash", Boolean(charge));
-  if (charge) fpsUi.cross.style.setProperty("--slash-charge", String(charge.progress ?? 0));
-  dismantleContactFx.advance(dt);
+  if (charge) fpsUi.cross.style.setProperty("--slash-charge", String(progress));
   updateCamera(dt); // Select the POV before deciding which world model to hide.
   if (state?.actors) {
     const alivePresets = new Set(state.actors.map((a) => a.preset));
@@ -2256,6 +2261,26 @@ function animate() {
     }
   }
   sendPlayerMovement();
+  const ownBodyId = cameraMode === "player" ? playerActorId : cameraMode === "spectate" ? spectatorActorId : "";
+  slashContactFx.advance(dt, camera, true, (id, event) => {
+    if (id === ownBodyId) return false;
+    const actor = state?.actors?.find((a) => a.id === id);
+    const skin = combatRigs.get(actor?.preset)?.voxelActor?.skin;
+    const torso = skin?.get("Torso"), head = skin?.get("Head");
+    if (!torso || !head) return null;
+    torso.getWorldPosition(contactChest);
+    const chestSpan = head.getWorldPosition(contactHead).distanceTo(contactChest);
+    contactChest.lerp(contactHead, .48);
+    // Position the short score on the visible chest side rather than at the
+    // shoulder hinge inside the skin. This affects only artwork, not the receipt.
+    contactNear.copy(camera.position).sub(contactChest).normalize();
+    return contactChest.addScaledVector(contactNear, THREE.MathUtils.clamp(chestSpan * .27, .29, 1.2)).toArray();
+  }, (event, roll, age, ink, flash) => {
+    const actor = state?.actors?.find((a) => a.id === event.targetId);
+    const voxel = combatRigs.get(actor?.preset)?.voxelActor;
+    return voxel?.root.visible && voxel.cleaveSkin?.paint(event, roll, age, ink, flash, camera);
+  });
+  slashSpreadFx.advance(dt);
   updateGhosts(dt);
   updateLightning(dt);
   fxDirector.update(dt);
@@ -2401,8 +2426,8 @@ function bindUi() {
       event.preventDefault();
       if (event.repeat) return;
       if (cameraMode !== "player") setCameraMode("player");
-      if (key === "1" && canChargeSlash()) {
-        startSlashHold("key:1");
+      if (canChargeSlash() && (key === "1" || key === "2")) {
+        startSlashHold(key === "1" ? "dismantle" : "cleave", "key:"+key);
         return;
       }
       lastPlayerSkill = key;
@@ -2413,13 +2438,16 @@ function bindUi() {
   });
   window.addEventListener("keyup", (event) => {
     const key=event.key.toLowerCase();
-    if (key === "1") finishSlashHold("release", "key:1");
+    if (key === "1" || key === "2") finishSlashHold("release", "key:"+key);
     pressedKeys.delete(key);
     if (key==="shift" || (pressedKeys.has("shift") && !Object.values(fpsMoveAxes()).some(Boolean))) stopHeldClimb();
   });
   window.addEventListener("blur", () => { pressedKeys.clear(); stopHeldClimb(); finishSlashHold("cancel"); });
   document.addEventListener("pointerlockchange", () => {
     if (document.pointerLockElement !== renderer.domElement) finishSlashHold("cancel");
+  });
+  renderer.domElement.addEventListener("contextmenu", (e) => {
+    if (cameraMode === "player" && document.pointerLockElement === renderer.domElement) e.preventDefault();
   });
   fpsUi.btn.addEventListener("click", (event) => {
     if (event.detail > 0) fpsUi.btn.blur();
@@ -2446,14 +2474,15 @@ function bindUi() {
   }
   let pointerDownPos = null;
   renderer.domElement.addEventListener("pointerdown", (e) => {
-    if (e.button === 0 && canChargeSlash() && document.pointerLockElement === renderer.domElement) {
-      startSlashHold("mouse:0");
+    if ((e.button === 0 || e.button === 2) && canChargeSlash()
+        && document.pointerLockElement === renderer.domElement) {
+      startSlashHold(e.button === 0 ? "dismantle" : "cleave", "mouse:"+e.button);
       pointerDownPos = null;
       e.preventDefault();
     } else if (e.button === 0) pointerDownPos = [e.clientX, e.clientY];
   });
-  window.addEventListener("pointerup", e => {
-    if (e.button === 0) finishSlashHold("release", "mouse:0");
+  window.addEventListener("pointerup", (e) => {
+    finishSlashHold("release", "mouse:"+e.button);
   });
   window.addEventListener("pointercancel", () => finishSlashHold("cancel"));
 
@@ -2609,7 +2638,8 @@ window.__ANIME_ARENA__ = {
       actors: [...actors.keys()],
       buildings: state?.buildings?.length ?? 0,
       visibleBuildingProxies: [...buildings.values(), ...glbArenaShells.values()].filter((obj) => obj.visible).length,
-      slashSpread: dismantleContactFx.diagnostics,
+      nativeSlash: slashContactFx.diagnostics,
+      slashSpread: slashSpreadFx.diagnostics,
       projectiles: projectiles.size,
       blackHoles: blackHoles.size,
       domains: domainClashVfx.size,

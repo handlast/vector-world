@@ -1430,22 +1430,41 @@ class ArenaBridge:
         opponent = self._opponent(actor)
         if opponent is not None:
             shinjuku_duel.record_completed_duel_skill(actor, opponent, skill)
-        reach = 38. + 26. * charge
-        shot = feel.spawn_projectile(
-            actor_id, actor.faction, skill, origin, slash_charge.along(origin,heading,reach),
-            power=base*(1.+.85*charge), dest_mode=mode, dest_radius=radius*(1.+.55*charge), strength=strength,
+        if skill == "dismantle":
+            reach = 38. + 26. * charge
+            shot = feel.spawn_projectile(
+                actor_id, actor.faction, skill, origin, slash_charge.along(origin,heading,reach),
+                power=base*(1.+.85*charge), dest_mode=mode, dest_radius=radius*(1.+.55*charge), strength=strength,
+            )
+            shot.slash_charge = charge
+            lanes, shot.slash_width, shot.slash_height = slash_charge.net_lanes(heading, charge)
+            shot.slash_lanes = [offset for offset in lanes if not any(offset) or slash_charge.first_solid(
+                self.game.collision, origin, tuple(v+o for v,o in zip(origin,offset)),
+            ) is None]
+            shot.slash_density = len(shot.slash_lanes)
+            shot.radius = 1.5 + .9 * charge
+            shot.power_scale = 1. + .85 * charge
+            shot.remaining = reach / math.sqrt(sum(v*v for v in shot.velocity))
+            return {**reply, "outcome": "launched", "projectile_ids": [shot.identifier],
+                    "density": shot.slash_density}
+        if charge + 1e-8 >= slash_charge.SPIDERWEB_MIN:
+            point = slash_charge.spiderweb_contact(self.game.collision, actor, origin, heading)
+            if point is None:
+                return {**reply, "outcome": "miss", "reason": "no_ground_contact"}
+            reach = 9.0 + 3.0 * charge
+            segments = slash_charge.spiderweb_segments(self.game.collision, point, heading, reach)
+            if not segments:
+                return {**reply, "outcome": "miss", "reason": "no_supported_web"}
+            feel.resolve_spiderweb(self.game, actor, point, heading, reach, segments, charge)
+            import cleave_body_marks
+            cleave_body_marks.emit_spiderweb_marks(
+                self.game, actor, segments, feel.skill_contacts[-1]["seq"], charge, boss_ai.are_factions_hostile,
+            )
+            return {**reply, "outcome": "spiderweb", "radius": reach}
+        outcome, target = feel.resolve_charged_slash(
+            self.game, actor, skill, origin, slash_charge.along(origin, heading, 3.5 + 1.3*charge), charge,
         )
-        shot.slash_charge = charge
-        lanes, shot.slash_width, shot.slash_height = slash_charge.net_lanes(heading, charge)
-        shot.slash_lanes = [offset for offset in lanes if not any(offset) or slash_charge.first_solid(
-            self.game.collision, origin, tuple(v+o for v,o in zip(origin,offset)),
-        ) is None]
-        shot.slash_density = len(shot.slash_lanes)
-        shot.radius = 1.5 + .9 * charge
-        shot.power_scale = 1. + .85 * charge
-        shot.remaining = reach / math.sqrt(sum(v*v for v in shot.velocity))
-        return {**reply, "outcome": "launched", "projectile_ids": [shot.identifier],
-                "density": shot.slash_density}
+        return {**reply, "outcome": outcome, "target": target}
 
     def apply_command(self, command: dict):
         if not isinstance(command, dict):

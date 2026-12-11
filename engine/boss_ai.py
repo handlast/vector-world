@@ -373,8 +373,31 @@ def _pick_skill(actor, target, profile: AIProfile, *, game=None) -> str:
     return top_pool[cast_n % len(top_pool)]
 
 
-def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIProfile, *, cast_plan=None, power_scale=1.0, loadout_cast_id="", impact=None, slash_charge=None, **_) -> float:
+def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIProfile, *, cast_plan=None, power_scale=1.0, loadout_cast_id="", impact=None, slash_charge=None, body_attachment=False, **_) -> float:
     """Apply damage, adaptation wheel progression, knockback impulse, and VFX/destruction."""
+    if skill_name == "cleave" and body_attachment is False:
+        # Legacy AI/lock-on casts still need a real short contact for their
+        # cosmetic wound. Do this before damage can kill/move the recipient.
+        import cleave_body_marks
+        start, aim = slash_release_point(attacker), cleave_body_marks.chest_target(target)
+        distance = math.dist(start, aim)
+        limit = min(1., 3.5 / max(.001, distance))
+        end = tuple(a+(b-a)*limit for a,b in zip(start, aim))
+        body_attachment = cleave_body_marks.ordinary_attachment(
+            game, attacker, target, start, end, .12, are_factions_hostile,
+        )
+    elif (skill_name == "dismantle" and body_attachment is False and impact is None
+          and getattr(game, "roster", None) is not None):
+        # The close AI path has no projectile object. Use its authored release
+        # line, never an artificial impact-to-target ray after adjudication.
+        import cleave_body_marks
+        start, aim = slash_release_point(attacker), slash_release_point(target)
+        distance = math.dist(start, aim)
+        limit = min(1., 16. / max(.001, distance))  # farther AI casts launch a projectile
+        end = tuple(a + (b - a) * limit for a, b in zip(start, aim))
+        body_attachment = cleave_body_marks.dismantle_attachment(
+            game, attacker, target, start, end, .65, are_factions_hostile,
+        )
     base_dmg, dtype, dest_mode, dest_r, dest_str = SKILL_DAMAGE_PROFILE.get(
         skill_name, (40.0, "impact", "blast", 5.5, 1.1)
     )
@@ -663,17 +686,19 @@ def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIP
     if feel is not None:
         cam_pos = getattr(getattr(game, "camera", None), "position", None)
         tpos = (tx, ty + 2.8, tz)
-        # Spawn crisp 3D anime melee slash arc & impact cross spark so every hit reads clearly!
         # Typed, damage-confirmed cuts replace the legacy decorative laser cards.
-        native_cut = skill_name == "dismantle"
+        native_cut = skill_name in ("dismantle", "cleave")
         if native_cut and actual > 0 and hasattr(feel, "observe_skill_contact"):
             origin, center = _actor_pos(attacker), _actor_pos(target)
             point, direction = impact if impact is not None else (
                 center, tuple(b - a for a, b in zip(origin, center)),
             )
+            shape = {}
+            if body_attachment:
+                _, point, shape = body_attachment
             feel.observe_skill_contact(skill_name, "actor_hit", point=point, direction=direction,
                                        actor_id=attacker.identifier, target_id=target.identifier, damage=actual,
-                                       charge=slash_charge or 0.0)
+                                       charge=slash_charge or 0.0, **shape)
         if not native_cut and hasattr(feel, "spawn_slash_arc"):
             arc_col = "#00f5ff" if getattr(attacker, "faction", "") == "team_a" else "#ff2a6d"
             if skill_name in ("black_flash", "world_cutting_slash"):
