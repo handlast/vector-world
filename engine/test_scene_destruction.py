@@ -169,5 +169,39 @@ class SceneDestructionTest(unittest.TestCase):
         self.assertFalse(game.erased_env_indexes)
 
 
+    def test_rooftop_blast_keeps_lower_tower_anchored_and_grades_fragment_size(self):
+        import web_bridge
+
+        bridge = web_bridge.ArenaBridge(scene_id="shibuya_crossing")
+        try:
+            game = bridge.game
+            box, ids = bridge._building_geometry[0]
+            roof_center = np.array([box.x, box.height, box.z], dtype=np.float32)
+
+            hits = scene_destruction.destroy(game, "blast", roof_center, 28.0, strength=2.6)
+            self.assertGreater(hits, 40)
+            # High-altitude rooftop explosion must NOT dig a phantom crater at y=0
+            self.assertFalse(game.collision.terrain_craters)
+            self.assertAlmostEqual(game.collision.ground_height(box.x, box.z), 0.0, places=3)
+
+            # Lower and middle tower stories must remain intact and anchored
+            pts = game.rasterizer.positions[ids]
+            claimed = game._destruction_claimed[ids]
+            lower_mid = pts[:, 1] < box.height * 0.60
+            self.assertGreater(int(lower_mid.sum()), 100)
+            self.assertEqual(int((lower_mid & claimed).sum()), 0)
+
+            # Epicenter shards must be finer on average than outer rim chunks
+            blocks = [b for ch in game.debris_chunks for b in ch.blocks]
+            self.assertTrue(blocks)
+            dists = [float(np.linalg.norm(b.centroid - roof_center)) for b in blocks]
+            cutoff = float(np.median(dists))
+            near = [len(b.indices) for b, d in zip(blocks, dists) if d <= cutoff]
+            far = [len(b.indices) for b, d in zip(blocks, dists) if d > cutoff]
+            self.assertTrue(near and far)
+            self.assertLess(float(np.mean(near)), float(np.mean(far)))
+        finally:
+            bridge.close()
+
 if __name__ == "__main__":
     unittest.main()

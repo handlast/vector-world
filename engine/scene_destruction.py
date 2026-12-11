@@ -39,7 +39,7 @@ PROTECTED_PARTS = FLUID_PARTS | TERRAIN_PARTS
 
 # Universal material durability & fracture profiles (classified from glyph.part prefixes/tokens)
 MATERIAL_PROFILES = {
-    "glass":    {"min_strength": 0.20, "radius_scale": 1.38, "block_size": 1.15},
+    "glass":    {"min_strength": 0.20, "radius_scale": 1.16, "block_size": 1.15},
     "neon":     {"min_strength": 0.35, "radius_scale": 1.18, "block_size": 1.40},
     "wood":     {"min_strength": 0.45, "radius_scale": 1.05, "block_size": 1.85},
     "brick":    {"min_strength": 0.33, "radius_scale": 1.00, "block_size": 1.70},
@@ -77,6 +77,8 @@ GROUND_RESTITUTION = 0.28
 GROUND_FRICTION = 0.62
 SECONDARY_SHATTER_SPEED = 7.5
 SECONDARY_SHATTER_MIN_VOXELS = 85
+ENABLE_ALTITUDE_TERRAIN_GATE = True
+ENABLE_GRADED_FRACTURE = True
 
 
 @dataclass
@@ -328,7 +330,24 @@ def _deform_terrain(
         return 0
     r = max(1.5, float(radius))
     c = np.asarray(center, dtype=np.float32)
-    cand = _query_cells(game, center, r * 1.15)
+    ground_fn = _ground_height_fn(game)
+    base_gy = float(ground_fn(float(c[0]), float(c[2])))
+    # 3D altitude gate: an explosion high on a rooftop must NOT dig a phantom crater at y=0
+    # underneath the building's foundation (which would falsely un-anchor the intact lower tower).
+    if ENABLE_ALTITUDE_TERRAIN_GATE:
+        vert_reach = r * 1.15
+        vert_gap = max(0.0, float(c[1]) - base_gy)
+        if vert_gap >= vert_reach:
+            return 0
+        vert_scale = max(0.0, 1.0 - (vert_gap / vert_reach) ** 2)
+        if vert_scale <= 0.05:
+            return 0
+        eff_r = r * math.sqrt(vert_scale)
+    else:
+        vert_scale = 1.0
+        eff_r = r
+
+    cand = _query_cells(game, (float(c[0]), base_gy, float(c[2])), eff_r * 1.15)
     limit = min(len(terrain_mask), len(game.rasterizer.positions))
     cand = cand[cand < limit]
     t_idx = cand[terrain_mask[cand] & game.rasterizer.active[cand]] if len(cand) else np.empty(0, dtype=np.intp)
@@ -340,7 +359,7 @@ def _deform_terrain(
         dx = pos_all[:, 0] - c[0]
         dz = pos_all[:, 2] - c[2]
         dist_xz = np.sqrt(dx * dx + dz * dz)
-        t_idx = all_t[dist_xz <= r * 1.15]
+        t_idx = all_t[dist_xz <= eff_r * 1.15]
         if not len(t_idx):
             return 0
 
@@ -352,12 +371,13 @@ def _deform_terrain(
     dx = pos[:, 0] - c[0]
     dz = pos[:, 2] - c[2]
     dist_xz = np.sqrt(dx * dx + dz * dz)
-    u = dist_xz / r
+    u = dist_xz / max(1.0, eff_r)
 
     dy = np.zeros(len(t_idx), dtype=np.float32)
+    eff_strength = float(strength) * vert_scale
     if mode in ("blast", "erase"):
-        depth = min(3.4, 1.35 * strength * (1.25 if mode == "erase" else 1.0))
-        rim_h = min(1.3, 0.45 * strength)
+        depth = min(3.4, 1.35 * eff_strength * (1.25 if mode == "erase" else 1.0))
+        rim_h = min(1.3, 0.45 * eff_strength)
         inside = u < 0.78
         rim = (u >= 0.78) & (u <= 1.15)
         if np.any(inside):
@@ -395,9 +415,9 @@ def _deform_terrain(
     game.displaced_env_indexes.update(int(i) for i in hit_t)
     collision = getattr(game, "collision", None)
     if collision is not None and mode in ("blast", "erase") and hasattr(collision, "add_terrain_crater"):
-        depth = min(3.4, 1.35 * strength * (1.25 if mode == "erase" else 1.0))
-        rim_h = min(1.3, 0.45 * strength)
-        collision.add_terrain_crater(float(c[0]), float(c[2]), r, depth, rim_h)
+        depth = min(3.4, 1.35 * eff_strength * (1.25 if mode == "erase" else 1.0))
+        rim_h = min(1.3, 0.45 * eff_strength)
+        collision.add_terrain_crater(float(c[0]), float(c[2]), eff_r, depth, rim_h)
     return int(len(hit_t))
 
 
@@ -417,11 +437,33 @@ def _cluster_into_rigid_blocks(
     base_pos = game.rasterizer.positions[indices].astype(np.float32)
     cur_pos = base_pos + game.rasterizer.offsets[indices].astype(np.float32)
 
-    cell_coords = np.floor(cur_pos / cell_size).astype(np.int32)
-    buckets: dict[tuple[int, int, int], list[int]] = {}
-    for local_i in range(len(indices)):
-        key = (int(cell_coords[local_i, 0]), int(cell_coords[local_i, 1]), int(cell_coords[local_i, 2]))
-        buckets.setdefault(key, []).append(local_i)
+    dists_all = np.linalg.norm(cur_pos - center[None, :], axis=1)
+    max_dist = float(dists_all.max()) if len(dists_all) else 1.0
+    buckets: dict[tuple[int, int, int, int], list[int]] = {}
+    if ENABLE_GRADED_FRACTURE and mode == "blast" and max_dist > cell_size * 1.5 and len(indices) >= 12:
+        # Epicenter-graded fragmentation: finest shards near the blast core,
+        # cohesive medium slabs in the transition band, and larger chunks at the outer rim.
+        core_r = max_dist * 0.46
+        mid_r = max_dist * 0.76
+        fine_cell = cell_size
+        mid_cell = max(cell_size * 2.4, 5.4)
+        outer_cell = max(cell_size * 3.7, 8.2)
+        for local_i in range(len(indices)):
+            d = float(dists_all[local_i])
+            if d <= core_r:
+                zone, cs = 0, fine_cell
+            elif d <= mid_r:
+                zone, cs = 1, mid_cell
+            else:
+                zone, cs = 2, outer_cell
+            px, py, pz = float(cur_pos[local_i, 0]), float(cur_pos[local_i, 1]), float(cur_pos[local_i, 2])
+            key = (zone, math.floor(px / cs), math.floor(py / cs), math.floor(pz / cs))
+            buckets.setdefault(key, []).append(local_i)
+    else:
+        cell_coords = np.floor(cur_pos / cell_size).astype(np.int32)
+        for local_i in range(len(indices)):
+            key = (0, int(cell_coords[local_i, 0]), int(cell_coords[local_i, 1]), int(cell_coords[local_i, 2]))
+            buckets.setdefault(key, []).append(local_i)
 
     s_norm = np.asarray(slash_normal or (0.6, 0.7, 0.38), dtype=np.float32)
     s_norm /= max(1e-5, float(np.linalg.norm(s_norm)))
@@ -447,9 +489,17 @@ def _cluster_into_rigid_blocks(
         )
 
         if mode == "blast":
-            vel = r_hat * (12.5 * strength) + jitter * 3.5
-            vel[1] += 7.5 * strength
-            omega = np.cross(np.array([0.0, 1.0, 0.0], np.float32), r_hat) * (4.2 * strength) + jitter * 2.8
+            if ENABLE_GRADED_FRACTURE:
+                falloff = max(0.35, 1.0 - 0.58 * (dist / max(1.0, max_dist)))
+                mass_scale = 1.0 / (max(1, len(b_indices)) ** 0.28)
+                eff_s = strength * falloff * mass_scale
+                vel = r_hat * (13.5 * eff_s) + jitter * (3.5 * falloff)
+                vel[1] += 7.8 * eff_s
+                omega = np.cross(np.array([0.0, 1.0, 0.0], np.float32), r_hat) * (4.4 * eff_s) + jitter * (2.8 * falloff)
+            else:
+                vel = r_hat * (12.5 * strength) + jitter * 3.5
+                vel[1] += 7.5 * strength
+                omega = np.cross(np.array([0.0, 1.0, 0.0], np.float32), r_hat) * (4.2 * strength) + jitter * 2.8
         elif mode == "uproot":
             tangent = np.array([-r_hat[2], 0.0, r_hat[0]], dtype=np.float32)
             vel = (-r_hat * 3.2 + tangent * 9.0) * strength
