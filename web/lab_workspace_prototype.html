@@ -76,14 +76,14 @@
           <div class="studio-only studio-block-only studio-block">
             <div class="tree-label">Asset pipeline</div>
             <div class="pipeline">
-              <div class="pipeline-step"><i data-lucide="upload-cloud" class="icon"></i><div><b>Import source</b><br><small>gojo_shinjuku.blend</small></div><span>DONE</span></div>
+              <div class="pipeline-step"><i data-lucide="upload-cloud" class="icon"></i><div><b>Import source</b><br><small>gojo-seven-flat.js</small></div><span>DONE</span></div>
               <div class="pipeline-step"><i data-lucide="person-standing" class="icon"></i><div><b>Humanoid rig</b><br><small>52 bones · VRM 1.0</small></div><span>DONE</span></div>
               <div class="pipeline-step"><i data-lucide="clapperboard" class="icon"></i><div><b>Combat clips</b><br><small>5 actions · 24 fps</small></div><span>VERIFY</span></div>
               <div class="pipeline-step"><i data-lucide="badge-check" class="icon"></i><div><b>Runtime handoff</b><br><small>Game-ready asset</small></div><span>READY</span></div>
             </div>
             <div class="tree-label">Character slots</div>
             <div class="tree">
-              <button class="tree-node active" type="button" data-node="Gojo model"><i data-lucide="user-round" class="node-icon icon"></i><span>Gojo Shinjuku</span><em>ACTIVE</em></button>
+              <button class="tree-node active" type="button" data-node="Gojo model"><i data-lucide="user-round" class="node-icon icon"></i><span>Gojo Voxel</span><em>ACTIVE</em></button>
               <button class="tree-node" type="button" data-node="Sukuna model"><i data-lucide="user-round" class="node-icon icon"></i><span>Sukuna</span><em>STOCK</em></button>
               <button class="tree-node muted" type="button" data-node="Mahoraga model"><i data-lucide="lock-keyhole" class="node-icon icon"></i><span>Mahoraga</span><em>LOCKED</em></button>
             </div>
@@ -109,7 +109,7 @@
         <div class="canvas-body">
           <div class="scene-stage" id="scene-stage">
             <img class="stage-image command-image" src="/prototype-assets/shinjuku-impact.png" alt="Shinjuku combat destruction preview">
-            <img class="stage-image studio-image" src="/prototype-assets/gojo-front.png" alt="Gojo Shinjuku runtime model preview">
+            <img class="stage-image studio-image" src="/prototype-assets/gojo-front.png" alt="Gojo Voxel runtime model preview">
             <div class="stage-shade"></div>
             <div class="scene-label"><small data-scene-kicker>Shinjuku · Block 04</small><strong data-scene-name>Combo 4 / Building slam</strong></div>
             <div class="camera-chip"><i data-lucide="camera" class="icon"></i><span data-camera-label>FIXED SIDE · 35 MM</span></div>
@@ -168,7 +168,7 @@
           <div class="studio-only studio-block-only studio-panel">
             <div class="section-label">Model</div>
             <div class="studio-data">
-              <div class="studio-data-row"><span>Source</span><b>gojo_shinjuku.blend</b></div><div class="studio-data-row"><span>Runtime</span><b>gojo_shinjuku.vrm</b></div><div class="studio-data-row"><span>Bones</span><b>52</b></div><div class="studio-data-row"><span>Clips</span><b>5</b></div><div class="studio-data-row"><span>Unit scale</span><b>1.00 m</b></div>
+              <div class="studio-data-row"><span>Source</span><b>gojo-seven-flat.js</b></div><div class="studio-data-row"><span>Runtime</span><b>voxel_models/index.js</b></div><div class="studio-data-row"><span>Bones</span><b>18</b></div><div class="studio-data-row"><span>Motion</span><b>Live rig</b></div><div class="studio-data-row"><span>Unit scale</span><b>1.00 m</b></div>
             </div>
             <div class="section-label">Presentation</div>
             <div class="slider-row"><div class="slider-label"><span>Outline</span><b id="outline-value">1.4</b></div><input id="outline-slider" type="range" min="0" max="3" value="1.4" step=".1"></div>
@@ -176,7 +176,7 @@
             <div class="toggle-row"><span>Contact calibration</span><button class="switch" type="button" role="switch" aria-checked="true" aria-label="Contact calibration"></button></div>
           </div>
           <div class="section-label">Linked asset</div>
-          <div class="linked-asset"><img src="/prototype-assets/gojo-front.png" alt="Gojo model thumbnail"><div><b>Gojo Shinjuku</b><small>VRM · 6.8k tris</small></div><i data-lucide="link-2" class="icon"></i></div>
+          <div class="linked-asset"><img src="/prototype-assets/gojo-front.png" alt="Gojo model thumbnail"><div><b>Gojo Voxel</b><small>VRM · 6.8k tris</small></div><i data-lucide="link-2" class="icon"></i></div>
         </div>
         <div class="inspector-actions"><button class="button" type="button" data-validate-node><i data-lucide="shield-check" class="icon"></i>Validate node</button><button class="button primary" type="button" data-export><i data-lucide="package-check" class="icon"></i>Compile</button></div>
       </aside>
@@ -197,9 +197,9 @@
           <div class="asset-preview"><img src="/prototype-assets/shinjuku-impact.png" alt="Wall breach scene preview"><span class="asset-type">VFX</span><button class="asset-fav" type="button" aria-label="Favorite Wall Breach" data-favorite><i data-lucide="star" class="icon"></i></button></div>
           <div class="asset-info"><div class="asset-info-top"><b>Wall Breach</b><small>6 cells</small></div><div class="asset-tags"><span>3D</span><span>DESTRUCTION</span></div></div>
         </article>
-        <article class="asset-card" tabindex="0" data-asset-name="Gojo Shinjuku" data-asset-type="Model" data-asset-path="characters / gojo_shinjuku">
-          <div class="asset-preview"><img src="/prototype-assets/gojo-front.png" alt="Gojo Shinjuku model preview"><span class="asset-type">Model</span><button class="asset-fav" type="button" aria-label="Favorite Gojo Shinjuku" data-favorite><i data-lucide="star" class="icon"></i></button></div>
-          <div class="asset-info"><div class="asset-info-top"><b>Gojo Shinjuku</b><small>VRM</small></div><div class="asset-tags"><span>52 BONES</span><span>5 CLIPS</span></div></div>
+        <article class="asset-card" tabindex="0" data-asset-name="Gojo Voxel" data-asset-type="Model" data-asset-path="web / voxel_models / gojo-seven-flat.js">
+          <div class="asset-preview"><img src="/prototype-assets/gojo-front.png" alt="Gojo Voxel model preview"><span class="asset-type">Model</span><button class="asset-fav" type="button" aria-label="Favorite Gojo Voxel" data-favorite><i data-lucide="star" class="icon"></i></button></div>
+          <div class="asset-info"><div class="asset-info-top"><b>Gojo Voxel</b><small>VRM</small></div><div class="asset-tags"><span>52 BONES</span><span>5 CLIPS</span></div></div>
         </article>
         <article class="asset-card" tabindex="0" data-asset-name="Impact Ring" data-asset-type="VFX" data-asset-path="effects / impact_ring">
           <div class="asset-preview"><img class="impact-crop" src="/prototype-assets/gojo-punch.png" alt="Impact ring effect preview"><span class="asset-type">VFX</span><button class="asset-fav" type="button" aria-label="Favorite Impact Ring" data-favorite><i data-lucide="star" class="icon"></i></button></div>

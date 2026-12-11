@@ -18,6 +18,7 @@ import { makeDismantleBlade, isTravelingSlash } from "/slash_contact_fx.js";
 import { SurfaceCutFx } from "/surface_cut_fx.js";
 import { AnimeAudioSynth } from "/anime_audio.js";
 import { AnimeCombatRig } from "/anime_combat_rig.js";
+import { createVoxelActorAdapter } from "./voxel_actor_adapter.js";
 import { DomainClashVfx } from "/domain_clash_vfx.js";
 import { CinematicCameraRig } from "/cinematic_camera_rig.js";
 import { FpsHandRig } from "/fps_hand_rig.js?v=20261210-vectorfix6";
@@ -259,7 +260,6 @@ let externalModel = null;
 let externalVRM = null;
 let externalModelSource = "";
 let externalAnimations = [];
-const DEFAULT_GOJO_MODEL_URL = "/assets/models/gojo_shinjuku.vrm";
 let firstStateReceived = false;
 let cameraMode = "cinematic";
 let playerActorId = "";
@@ -327,360 +327,6 @@ function outlinedMesh(geometry, material, { outline = true, scale = 1.035 } = {}
     mesh.add(shell);
   }
   return mesh;
-}
-
-function taper(parent, color, top, bottom, height, y, sides = 7, outline = true) {
-  const mesh = outlinedMesh(
-    new THREE.CylinderGeometry(top, bottom, height, sides, 1),
-    toon(color),
-    { outline },
-  );
-  mesh.position.y = y;
-  parent.add(mesh);
-  return mesh;
-}
-
-function limb(parent, color, length, radius, x, y) {
-  const pivot = new THREE.Group();
-  pivot.position.set(x, y, 0);
-  parent.add(pivot);
-  const mesh = outlinedMesh(
-    new THREE.CapsuleGeometry(radius, Math.max(0.08, length - radius * 2), 4, 8),
-    toon(color),
-  );
-  mesh.position.y = -length * 0.5;
-  pivot.add(mesh);
-  return pivot;
-}
-
-function addHairSpikes(head, color, count, length, spread) {
-  const material = toon(color, { emissive: color, emissiveIntensity: 0.07 });
-  for (let index = 0; index < count; index += 1) {
-    const angle = (index / count) * Math.PI * 2 + (index % 2) * 0.17;
-    const spike = outlinedMesh(
-      new THREE.ConeGeometry(0.12 + (index % 3) * 0.018, length * (0.72 + (index % 4) * 0.1), 5),
-      material,
-      { outline: true, scale: 1.08 },
-    );
-    spike.position.set(Math.cos(angle) * spread, 0.38 + (index % 3) * 0.08, Math.sin(angle) * spread);
-    spike.rotation.z = -Math.cos(angle) * 0.44;
-    spike.rotation.x = Math.sin(angle) * 0.44;
-    head.add(spike);
-  }
-  const crown = outlinedMesh(
-    new THREE.ConeGeometry(0.25, 0.76, 6),
-    material,
-    { scale: 1.08 },
-  );
-  crown.position.set(0.04, 0.63, 0);
-  crown.rotation.z = -0.16;
-  head.add(crown);
-}
-
-function addFace(head, eyeColor, tattoo = false) {
-  const eyeMaterial = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(eyeColor).multiplyScalar(2.7),
-  });
-  for (const side of [-1, 1]) {
-    const eye = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.045, 0.018), eyeMaterial);
-    eye.position.set(side * 0.17, 0.05, -0.34);
-    head.add(eye);
-  }
-  if (tattoo) {
-    const points = [];
-    for (const side of [-1, 1]) {
-      points.push(
-        new THREE.Vector3(side * 0.08, 0.18, -0.345),
-        new THREE.Vector3(side * 0.30, 0.00, -0.335),
-        new THREE.Vector3(side * 0.13, -0.14, -0.34),
-      );
-    }
-    const line = new THREE.LineSegments(
-      new THREE.BufferGeometry().setFromPoints(points),
-      new THREE.LineBasicMaterial({ color: 0x260009 }),
-    );
-    head.add(line);
-  }
-}
-
-function baseRig(preset, palette) {
-  const root = new THREE.Group();
-  root.name = preset;
-  const visual = new THREE.Group();
-  root.add(visual);
-  const hips = new THREE.Group();
-  hips.position.y = 2.58;
-  visual.add(hips);
-  const torso = new THREE.Group();
-  hips.add(torso);
-  taper(torso, palette.body, 0.52, 0.38, 1.55, 0.77, 7);
-  const neck = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.14, 0.17, 0.32, 7),
-    toon(palette.skin),
-  );
-  neck.position.y = 1.64;
-  torso.add(neck);
-  const head = new THREE.Group();
-  head.position.y = 2.08;
-  torso.add(head);
-  const headMesh = outlinedMesh(
-    new THREE.SphereGeometry(0.36, 12, 8),
-    toon(palette.skin),
-  );
-  headMesh.scale.set(0.92, 1.06, 0.9);
-  head.add(headMesh);
-
-  const leftLeg = limb(hips, palette.legs, 1.28, 0.17, -0.29, -0.02);
-  const rightLeg = limb(hips, palette.legs, 1.28, 0.17, 0.29, -0.02);
-  const leftKnee = limb(leftLeg, palette.legs, 1.22, 0.145, 0, -1.28);
-  const rightKnee = limb(rightLeg, palette.legs, 1.22, 0.145, 0, -1.28);
-  for (const [leg, x] of [[leftKnee, -0.02], [rightKnee, 0.02]]) {
-    const foot = outlinedMesh(
-      new THREE.BoxGeometry(0.38, 0.20, 0.72),
-      toon(palette.boots),
-    );
-    foot.position.set(x, -1.18, -0.19);
-    leg.add(foot);
-  }
-
-  const leftArm = limb(torso, palette.sleeves, 1.25, 0.14, -0.62, 1.24);
-  const rightArm = limb(torso, palette.sleeves, 1.25, 0.14, 0.62, 1.24);
-  leftArm.rotation.z = -0.11;
-  rightArm.rotation.z = 0.11;
-  const leftElbow = limb(leftArm, palette.sleeves, 1.12, 0.115, 0, -1.25);
-  const rightElbow = limb(rightArm, palette.sleeves, 1.12, 0.115, 0, -1.25);
-  const hands = [];
-  for (const arm of [leftElbow, rightElbow]) {
-    const hand = outlinedMesh(
-      new THREE.SphereGeometry(0.17, 8, 6),
-      toon(palette.skin),
-    );
-    hand.position.y = -1.08;
-    arm.add(hand);
-    hands.push(hand);
-  }
-
-  const belt = outlinedMesh(
-    new THREE.CylinderGeometry(0.55, 0.55, 0.16, 8),
-    toon(palette.accent, { emissive: palette.accent, emissiveIntensity: 0.12 }),
-  );
-  belt.position.y = -0.09;
-  hips.add(belt);
-
-  return {
-    root,
-    visual,
-    hips,
-    torso,
-    head,
-    headMesh,
-    limbs: { leftArm, rightArm, leftElbow, rightElbow, leftLeg, rightLeg, leftKnee, rightKnee },
-    hands,
-    baseHeight: 5.4,
-    pose: "idle",
-    time: 0,
-  };
-}
-
-function coatTails(parent, color, sideCount = 4) {
-  const material = toon(color, { side: THREE.DoubleSide });
-  for (let index = 0; index < sideCount; index += 1) {
-    const angle = (index / sideCount) * Math.PI * 2;
-    const panel = outlinedMesh(
-      new THREE.ConeGeometry(0.25, 1.6, 4, 1, true, angle, 0.7),
-      material,
-      { scale: 1.025 },
-    );
-    panel.position.set(Math.cos(angle) * 0.25, -0.75, Math.sin(angle) * 0.2);
-    panel.rotation.y = angle;
-    parent.add(panel);
-  }
-}
-
-function makeGojo() {
-  const rig = baseRig("gojo_satoru", {
-    body: 0x1d2231,
-    legs: 0x11141c,
-    boots: 0x07090e,
-    sleeves: 0x252b3b,
-    skin: 0xf1d4c2,
-    accent: 0x7deeff,
-  });
-  addHairSpikes(rig.head, 0xf5f5f2, 11, 0.75, 0.31);
-  const blindfold = outlinedMesh(
-    new THREE.BoxGeometry(0.74, 0.16, 0.10),
-    toon(0x05060a),
-  );
-  blindfold.position.set(0, 0.06, -0.38);
-  rig.head.add(blindfold);
-  coatTails(rig.hips, 0x10131c, 5);
-  const collar = outlinedMesh(
-    new THREE.TorusGeometry(0.3, 0.055, 5, 12, Math.PI),
-    toon(0x263042),
-  );
-  collar.rotation.x = Math.PI * 0.5;
-  collar.position.y = 1.54;
-  rig.torso.add(collar);
-  return rig;
-}
-
-function makeSukuna() {
-  const rig = baseRig("ryomen_sukuna", {
-    body: 0x251020,
-    legs: 0x110a13,
-    boots: 0x09070c,
-    sleeves: 0xc21640,
-    skin: 0xe9c9b6,
-    accent: 0xff315f,
-  });
-  addHairSpikes(rig.head, 0xee8fa1, 12, 0.78, 0.33);
-  addFace(rig.head, 0xff315f, true);
-  taper(rig.torso, 0x8f0a2a, 0.45, 0.66, 1.05, 0.25, 5);
-  coatTails(rig.hips, 0x7f0a25, 6);
-  const obi = outlinedMesh(
-    new THREE.TorusGeometry(0.49, 0.08, 4, 12),
-    toon(0x12090f),
-  );
-  obi.rotation.x = Math.PI * 0.5;
-  obi.position.y = -0.08;
-  rig.hips.add(obi);
-  return rig;
-}
-
-function makeMahoraga() {
-  const root = new THREE.Group();
-  const visual = new THREE.Group();
-  root.add(visual);
-  const hips = new THREE.Group();
-  hips.position.y = 2.65;
-  visual.add(hips);
-  const torso = new THREE.Group();
-  hips.add(torso);
-  taper(torso, 0xe5e1d8, 0.58, 0.38, 1.55, 0.78, 5);
-  const head = new THREE.Group();
-  head.position.y = 2.02;
-  torso.add(head);
-  const skull = outlinedMesh(new THREE.OctahedronGeometry(0.5, 0), toon(0xeeeae0));
-  skull.scale.set(0.88, 1.15, 0.82);
-  head.add(skull);
-  addFace(head, 0xffd45c);
-  const wheel = new THREE.Group();
-  wheel.position.set(0, 0.62, 0.34);
-  head.add(wheel);
-  const rim = new THREE.Mesh(
-    new THREE.TorusGeometry(0.88, 0.055, 6, 32),
-    new THREE.MeshBasicMaterial({ color: new THREE.Color(COLORS.gold).multiplyScalar(2.5) }),
-  );
-  wheel.add(rim);
-  for (let index = 0; index < 8; index += 1) {
-    const spoke = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.025, 0.035, 0.76, 5),
-      new THREE.MeshBasicMaterial({ color: COLORS.gold }),
-    );
-    spoke.rotation.z = (index / 8) * Math.PI * 2;
-    spoke.position.set(Math.cos((index / 8) * Math.PI) * 0.4, Math.sin((index / 8) * Math.PI) * 0.4, 0);
-    wheel.add(spoke);
-  }
-
-  const leftArm = limb(torso, 0xd8d3ca, 1.48, 0.18, -0.72, 1.25);
-  const rightArm = limb(torso, 0xd8d3ca, 1.48, 0.18, 0.72, 1.25);
-  const leftElbow = limb(leftArm, 0xc9c4bc, 1.30, 0.15, 0, -1.48);
-  const rightElbow = limb(rightArm, 0xc9c4bc, 1.30, 0.15, 0, -1.48);
-  const leftLeg = limb(hips, 0xcec9c1, 1.34, 0.20, -0.35, -0.05);
-  const rightLeg = limb(hips, 0xcec9c1, 1.34, 0.20, 0.35, -0.05);
-  const leftKnee = limb(leftLeg, 0xbab5ad, 1.18, 0.16, 0, -1.34);
-  const rightKnee = limb(rightLeg, 0xbab5ad, 1.18, 0.16, 0, -1.34);
-  const sword = outlinedMesh(
-    new THREE.BoxGeometry(0.18, 4.4, 0.08),
-    toon(0x9ea6ae, { emissive: 0xcceeff, emissiveIntensity: 0.13 }),
-  );
-  sword.position.set(0.05, -1.65, 0.15);
-  sword.rotation.z = 0.10;
-  rightElbow.add(sword);
-  return {
-    root, visual, hips, torso, head, headMesh: skull, wheel,
-    limbs: { leftArm, rightArm, leftElbow, rightElbow, leftLeg, rightLeg, leftKnee, rightKnee },
-    hands: [],
-    baseHeight: 5.6,
-    pose: "idle",
-    time: 0,
-  };
-}
-
-function triangleGeometry(a, b, c) {
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.Float32BufferAttribute([
-    ...a, ...b, ...c,
-  ], 3));
-  geometry.computeVertexNormals();
-  return geometry;
-}
-
-function makeAgito() {
-  const rig = baseRig("merged_beast_agito", {
-    body: 0x071a25,
-    legs: 0x0a1b25,
-    boots: 0x061119,
-    sleeves: 0x0c3444,
-    skin: 0x9ad7e1,
-    accent: 0x5cf4ff,
-  });
-  addFace(rig.head, 0xcaffff);
-  const wingMaterial = toon(0x2c9db5, {
-    side: THREE.DoubleSide,
-    emissive: 0x0b6178,
-    emissiveIntensity: 0.55,
-  });
-  for (const side of [-1, 1]) {
-    const wing = outlinedMesh(
-      triangleGeometry(
-        [0, 0, 0],
-        [side * 3.15, 1.25, 0.4],
-        [side * 1.65, -1.75, -0.15],
-      ),
-      wingMaterial,
-      { scale: 1.018 },
-    );
-    wing.position.set(side * 0.28, 1.12, 0.16);
-    rig.torso.add(wing);
-  }
-  const tailCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, -0.2, 0.3),
-    new THREE.Vector3(0.55, -0.25, 1.3),
-    new THREE.Vector3(-0.8, -0.15, 2.4),
-    new THREE.Vector3(1.3, -0.08, 3.4),
-  ]);
-  const tail = outlinedMesh(
-    new THREE.TubeGeometry(tailCurve, 20, 0.14, 6, false),
-    toon(0x2f7886),
-  );
-  rig.hips.add(tail);
-  const antlers = new THREE.Group();
-  for (const side of [-1, 1]) {
-    const antler = outlinedMesh(
-      new THREE.ConeGeometry(0.06, 1.25, 4),
-      toon(0xffd45c, { emissive: 0xffb52e, emissiveIntensity: 0.3 }),
-    );
-    antler.position.set(side * 0.27, 0.70, 0.05);
-    antler.rotation.z = side * 0.26;
-    antlers.add(antler);
-  }
-  rig.head.add(antlers);
-  return rig;
-}
-
-function makeUnknown(preset) {
-  const rig = baseRig(preset, {
-    body: 0x273348,
-    legs: 0x151c2a,
-    boots: 0x0c1019,
-    sleeves: 0x36465f,
-    skin: 0xd9c3b2,
-    accent: 0xb78cff,
-  });
-  addHairSpikes(rig.head, 0x7d87a4, 8, 0.48, 0.3);
-  addFace(rig.head, 0xb78cff);
-  return rig;
 }
 
 function normalizeExternalModel(source, vrm = null) {
@@ -797,11 +443,7 @@ function createActorModel(preset) {
     };
     return rig;
   }
-  if (preset === "gojo_satoru") return makeGojo();
-  if (preset === "ryomen_sukuna") return makeSukuna();
-  if (preset === "mahoraga") return makeMahoraga();
-  if (preset === "merged_beast_agito") return makeAgito();
-  return makeUnknown(preset);
+  return null;
 }
 
 function syncActors(nextState) {
@@ -816,6 +458,7 @@ function syncActors(nextState) {
     let model = actors.get(actorState.preset);
     if (!model) {
       model = createActorModel(actorState.preset);
+      if (!model) continue;
       model.root.position.set(...actorState.pos);
       model.root.rotation.y = actorState.yaw;
       scene.add(model.root);
@@ -828,20 +471,6 @@ function dampAngle(current, target, lambda, dt) {
   let delta = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
   if (delta < -Math.PI) delta += Math.PI * 2;
   return current + delta * (1 - Math.exp(-lambda * dt));
-}
-
-function resetPoseTargets(rig) {
-  if (!rig.limbs || !rig.torso) return;
-  rig.torso.rotation.set(0, 0, 0);
-  rig.hips.rotation.set(0, 0, 0);
-  rig.limbs.leftArm.rotation.set(0, 0, -0.11);
-  rig.limbs.rightArm.rotation.set(0, 0, 0.11);
-  rig.limbs.leftElbow.rotation.set(0, 0, 0);
-  rig.limbs.rightElbow.rotation.set(0, 0, 0);
-  rig.limbs.leftLeg.rotation.set(0, 0, 0);
-  rig.limbs.rightLeg.rotation.set(0, 0, 0);
-  rig.limbs.leftKnee.rotation.set(0, 0, 0);
-  rig.limbs.rightKnee.rotation.set(0, 0, 0);
 }
 
 function applyExternalPose(model, actorState, dt) {
@@ -975,74 +604,8 @@ function updateActor(model, actorState, rawDt) {
     }
     model.pose = pose;
   }
-  if (model.external) {
-    applyExternalPose(model, actorState, dt);
-    if (model.vrm?.update) model.vrm.update(dt);
-    return;
-  }
-  if (!model.limbs?.leftArm || !model.torso) return;
-  resetPoseTargets(model);
-  const breathe = Math.sin(model.time * 2.1) * 0.025;
-  model.torso.position.y = breathe;
-  model.head.rotation.z = Math.sin(model.time * 1.4) * 0.018;
-
-  if (pose === "run") {
-    const stride = Math.sin(model.time * 10.5) * 0.72;
-    model.limbs.leftLeg.rotation.x = stride;
-    model.limbs.rightLeg.rotation.x = -stride;
-    model.limbs.leftKnee.rotation.x = Math.max(0, -stride) * 0.55;
-    model.limbs.rightKnee.rotation.x = Math.max(0, stride) * 0.55;
-    model.limbs.leftArm.rotation.x = -stride * 0.64;
-    model.limbs.rightArm.rotation.x = stride * 0.64;
-  } else if (pose === "windup") {
-    model.torso.rotation.x = -0.61;
-    model.hips.rotation.x = 0.12;
-    model.limbs.leftArm.rotation.x = 0.64;
-    model.limbs.rightArm.rotation.x = 0.64;
-    model.limbs.leftElbow.rotation.x = -0.54;
-    model.limbs.rightElbow.rotation.x = -0.54;
-  } else if (pose === "dash") {
-    model.visual.rotation.x = -0.52;
-    model.limbs.leftLeg.rotation.x = 0.72;
-    model.limbs.rightLeg.rotation.x = -0.55;
-    model.limbs.leftArm.rotation.x = -0.85;
-    model.limbs.rightArm.rotation.x = -0.55;
-  } else if (pose.startsWith("combo")) {
-    const combo = Number(pose.slice(-1));
-    const swing = combo === 1 ? -1 : combo === 2 ? 1 : 0.7;
-    model.hips.rotation.y = -swing * 0.28;
-    model.torso.rotation.y = -swing * 0.38;
-    model.limbs.rightArm.rotation.x = swing * 1.15;
-    model.limbs.rightElbow.rotation.x = -0.68;
-    model.limbs.leftArm.rotation.x = -swing * 0.46;
-  } else if (pose === "jump") {
-    model.hips.position.y = 2.58 + Math.sin(model.time * 10) * 0.05;
-    model.limbs.leftLeg.rotation.x = -0.42;
-    model.limbs.rightLeg.rotation.x = -0.25;
-    model.limbs.leftKnee.rotation.x = 0.85;
-    model.limbs.rightKnee.rotation.x = 0.72;
-    model.limbs.leftArm.rotation.z -= 0.42;
-    model.limbs.rightArm.rotation.z += 0.42;
-  } else if (pose === "hit") {
-    model.torso.rotation.x = 0.32;
-    model.torso.rotation.z = Math.sin(model.time * 38) * 0.07;
-    model.limbs.leftArm.rotation.z -= 0.35;
-    model.limbs.rightArm.rotation.z += 0.35;
-  } else if (pose === "stun") {
-    model.torso.rotation.z = Math.sin(model.time * 12) * 0.04;
-    model.head.rotation.z += Math.sin(model.time * 8.5) * 0.08;
-    model.limbs.leftArm.rotation.z -= 0.25;
-    model.limbs.rightArm.rotation.z += 0.25;
-  } else {
-    model.limbs.leftArm.rotation.x = Math.sin(model.time * 1.8) * 0.035;
-    model.limbs.rightArm.rotation.x = -Math.sin(model.time * 1.8) * 0.035;
-  }
-  if (model.wheel) {
-    model.wheel.rotation.z += dt * (1.4 + (actorState.tags.some((tag) => tag.startsWith("WHEEL")) ? 1.3 : 0));
-  }
-  model.visual.rotation.x *= Math.exp(-8 * dt);
-  model.hips.rotation.y *= Math.exp(-7 * dt);
-  model.torso.rotation.y *= Math.exp(-6 * dt);
+  applyExternalPose(model, actorState, dt);
+  if (model.vrm?.update) model.vrm.update(dt);
 }
 
 function spawnAfterimages(model, actorState) {
@@ -2396,7 +1959,6 @@ function syncRenderModeVisibility() {
     groundLandscape.decor.visible = !vectorCityActive;
     groundLandscape.backing.position.y = vectorCityActive ? -4.8 : -0.58;
   }
-  const useVrmForActors = Boolean(externalModel);
   // Real 24,711-voxel destructible city ALWAYS active in vectorMode;
   // 18-joint articulated AnimeCombatRig drives martial-arts 平A, dashes & skill casting poses!
   vectorRenderer.setMode({
@@ -2413,12 +1975,6 @@ function syncRenderModeVisibility() {
     for (const mesh of projectiles.rigidBlocks.values()) {
       mesh.visible = !vectorMode;
     }
-  }
-  for (const [preset, rig] of combatRigs) {
-    rig.root.visible = !useVrmForActors;
-  }
-  for (const [preset, model] of actors) {
-    model.root.visible = useVrmForActors;
   }
 }
 
@@ -2638,6 +2194,7 @@ function animate() {
     const alivePresets = new Set(state.actors.map((a) => a.preset));
     for (const [preset, rig] of combatRigs) {
       if (!alivePresets.has(preset)) {
+        rig.voxelActor?.dispose();
         rig.dispose();
         combatRigs.delete(preset);
       }
@@ -2649,17 +2206,20 @@ function animate() {
       let rig = combatRigs.get(actorState.preset);
       if (!rig) {
         rig = new AnimeCombatRig(actorState.preset, scene);
-        rig.root.visible = !Boolean(externalModel);
+        rig.root.position.set(actorState.pos[0], Math.max(0, actorState.pos[1] - 3.4), actorState.pos[2]);
+        rig.root.rotation.y = actorState.yaw;
+        rig.voxelActor = createVoxelActorAdapter(actorState.preset, rig, scene);
         combatRigs.set(actorState.preset, rig);
       }
       const fpsActorId = cameraMode === "player" ? playerActorId : cameraMode === "spectate" ? spectatorActorId : "";
       const hideOwnFpsBody = actorState.id === fpsActorId;
-      rig.root.visible = !Boolean(externalModel) && !hideOwnFpsBody;
-      rig.update(actorState, actionsMap[actorState.id], dt);
       const extActor = actors.get(actorState.preset);
-      if (extActor?.root) {
-        extActor.root.visible = Boolean(externalModel) && !hideOwnFpsBody;
-      }
+      const showExternal = Boolean(extActor?.external);
+      rig.root.visible = !showExternal && !hideOwnFpsBody;
+      const currentAction = actionsMap[actorState.id];
+      rig.update(actorState, currentAction, dt);
+      rig.voxelActor?.update(actorState, currentAction, dt, hideOwnFpsBody || showExternal);
+      if (extActor?.root) extActor.root.visible = showExternal && !hideOwnFpsBody;
     }
   }
   sendPlayerMovement();
@@ -2972,10 +2532,6 @@ async function loadExternalModel(file) {
   }
 }
 
-async function loadDefaultExternalModel() {
-  await loadExternalModelUrl(DEFAULT_GOJO_MODEL_URL, "gojo_shinjuku.vrm");
-}
-
 function showFatal(error) {
   console.error(error);
   ui.fatal.hidden = false;
@@ -3028,7 +2584,6 @@ window.__ANIME_ARENA__ = {
         externalLoaded: Boolean(externalModel),
         isVRM: Boolean(externalVRM),
         source: externalModelSource,
-        autoAsset: externalModelSource === "gojo_shinjuku.vrm",
         externalActorPresets: [...actors.entries()]
           .filter(([, actor]) => actor.external)
           .map(([preset]) => preset),
@@ -3044,10 +2599,26 @@ window.__ANIME_ARENA__ = {
       webgl: !!renderer.getContext(),
     };
   },
+  voxelActorState(preset) {
+    const rig = combatRigs.get(preset);
+    const voxel = rig?.voxelActor;
+    return voxel ? {
+      visible: voxel.root.visible,
+      worldPosition: voxel.root.position.toArray(),
+      scale: voxel.root.scale.x,
+      profile: voxel.model.userData.characterProfile,
+      bones: [...voxel.skin.keys()],
+    } : null;
+  },
   rigSpec(preset) {
     return combatRigs.get(preset)?.rigBinding?.describe() ?? null;
   },
   boneWorldPositions(preset = "gojo_satoru") {
+    const voxel = combatRigs.get(preset)?.voxelActor;
+    if (voxel && !actors.has(preset)) {
+      return Object.fromEntries([...voxel.skin].map(([name, bone]) =>
+        [name, bone.getWorldPosition(new THREE.Vector3()).toArray()]));
+    }
     const bones = actors.get(preset)?.humanoidBones ?? {};
     return Object.fromEntries(Object.entries(bones).map(([name, bone]) => {
       bone.node.updateWorldMatrix(true, false);
@@ -3122,7 +2693,6 @@ try {
   bindUi();
   setCameraMode("cinematic");
   connectWebSocket();
-  void loadDefaultExternalModel();
   animate();
 } catch (error) {
   showFatal(error);

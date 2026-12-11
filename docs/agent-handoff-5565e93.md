@@ -1,5 +1,7 @@
 # 向量世界中断恢复交接
 
+> 历史交接。此文记录旧五条悟 VRM 原型时期；测试分支已改用体素骨骼，旧源文件和自动加载不再属于当前入口。
+
 > 本文件是跨会话、跨 Agent 的仓库级交接入口。开始工作前，先核对 `git rev-parse HEAD`、`git status --short --branch`、`git ls-remote --heads origin codex/vectorfix5-wip`，再读本文件。代码和 Git 的当前事实优先于本文中的历史快照；发现差异时，先更新本文，再继续。
 
 ## 0. 一页状态

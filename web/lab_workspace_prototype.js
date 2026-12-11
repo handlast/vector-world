@@ -29,8 +29,8 @@
       node: "Fourth punch",
     },
     studio: {
-      name: "gojo_shinjuku",
-      path: "characters / gojo_shinjuku.vrm",
+      name: "gojo_voxel",
+      path: "web / voxel_models / gojo-seven-flat.js",
       state: "ASSET READY · 60 FPS",
       scene: "Gojo Shinjuku / Runtime rig",
       kicker: "Character studio · Slot 01",
