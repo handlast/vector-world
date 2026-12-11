@@ -715,10 +715,10 @@ class AnimeBattleDirector:
                 )
 
     @staticmethod
-    def _release_sight(actor, chant):
+    def _release_sight(bridge, actor, chant):
         # Intent locks angles at the button press, not the actor or a world
         # coordinate. The real eye follows any subsequent legal player motion.
-        eye = (actor.anchor[0], float(actor.base_y)+web_fps_aim.dims(actor)[0], actor.anchor[1])
+        eye = (actor.anchor[0], float(actor.base_y)+bridge._body_dims(actor)[0], actor.anchor[1])
         return web_fps_aim.Sight(eye, chant.fps_direction)
 
     @staticmethod
@@ -750,7 +750,7 @@ class AnimeBattleDirector:
         is_domain = spec.skill in ("unlimited_void", "malevolent_shrine")
         is_summon = spec.skill == "summon_mahoraga"
         is_flame_projectile = spec.skill == "fuga_flame"
-        fps = self._release_sight(actor, chant) if chant.fps_direction is not None else None
+        fps = self._release_sight(bridge, actor, chant) if chant.fps_direction is not None else None
         sight_range = None
         domain = None
         if fps is not None and not (is_domain or is_summon):
@@ -1289,7 +1289,7 @@ class AnimeBattleDirector:
                 chant.origin = (float(actor.anchor[0]), float(actor.base_y) + 2.4, float(actor.anchor[1]))
             if chant.fps_direction is not None:
                 if not chant.released:
-                    sight = self._release_sight(actor,chant)
+                    sight = self._release_sight(bridge, actor, chant)
                     chant.origin = sight.origin
                     chant.target_pos = sight.origin if spec.skill in ("unlimited_void","malevolent_shrine") else sight.point(100.)
             elif chant.aim_delta is not None:

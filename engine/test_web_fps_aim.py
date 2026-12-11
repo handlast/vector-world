@@ -5,7 +5,6 @@ from types import SimpleNamespace
 
 import numpy as np
 import web_bridge
-import web_fps_aim as aim
 
 class FpsAimTest(unittest.TestCase):
     @classmethod
@@ -48,7 +47,7 @@ class FpsAimTest(unittest.TestCase):
         other=SimpleNamespace(**{k:getattr(self.s,k) for k in
                               ("name","alive","roster_visible","faction","size","preset","base_y") if hasattr(self.s,k)})
         other.identifier="other";other.anchor=(-.6,-4.)
-        ray=aim.from_input(self.g,dict(view='first_person',yaw=-math.pi/2,pitch=-.17))
+        ray=self.b._fps_aim(self.g,dict(view='first_person',yaw=-math.pi/2,pitch=-.17))
         with patch.dict(self.b.game.roster.actors,{"other":other}):
             self.assertIs(self.b._fps_trace(self.g,ray,3.5)[1],other)
 
@@ -58,7 +57,7 @@ class FpsAimTest(unittest.TestCase):
         i=int(np.flatnonzero(b._vector_solid & (raster.positions[:n,0]>30))[0])
         offset,half,claimed,active=raster.offsets[i].copy(),b._vector_half_sizes[i],mask[i],raster.active[i]
         try:
-            sight=aim.from_input(self.g,dict(view='first_person',yaw=-math.pi/2,pitch=-.17))
+            sight=self.b._fps_aim(self.g,dict(view='first_person',yaw=-math.pi/2,pitch=-.17))
             raster.offsets[i]=np.array(sight.point(.77))-raster.positions[i]
             b._vector_half_sizes[i]=.018;mask[i]=True;raster.active[i]=True
             hp=self.s.hp;self.assertEqual(self.fire()["reason"],"path_blocked");self.assertEqual(self.s.hp,hp)
@@ -76,7 +75,7 @@ class FpsAimTest(unittest.TestCase):
         self.assertEqual(len(shots),3)
         center=shots[1];v=np.array(center.velocity);v/=np.linalg.norm(v)
         np.testing.assert_allclose(v,[0,math.sin(.3),-math.cos(.3)],atol=1e-6)
-        self.assertEqual(tuple(center.position),(-2.,aim.dims(self.g)[0],-4.))
+        self.assertEqual(tuple(center.position),(-2.,self.b._body_dims(self.g)[0],-4.))
         self.assertEqual(self.g.anchor,(-2.,-4.))
 
     def test_melee_off_crosshair_cannot_hit_with_black_flash_or_cleave(self):

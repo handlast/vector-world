@@ -45,7 +45,7 @@ from domain_engine import void_controlled
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB_DIR = ROOT / "web"
-ALLOWED_SCENES = frozenset({"shibuya_crossing", "shibuya_open", "shinjuku_ruins"})
+ALLOWED_SCENES = frozenset({"shibuya_crossing", "shibuya_open", "shinjuku_ruins", "shibuya_metropolis"})
 DOMAIN_SKILLS = frozenset({"unlimited_void", "malevolent_shrine"})
 PLAYER_CAST_SKILLS = {
     "1": "lapse_blue",
@@ -82,6 +82,20 @@ def _finite(value, default=0.0):
 
 def _distance(a, b) -> float:
     return math.hypot(float(a[0]) - float(b[0]), float(a[1]) - float(b[1]))
+
+
+_MAT_RULES = (
+    (2, ("neon", "sign", "lamp-accent")), (5, ("lit-window",)), (1, ("glass", "window")),
+    (6, ("train", "vehicle", "car", "bus")), (7, ("tree", "trunk", "wood", "foliage")),
+    (3, ("steel", "girder", "rail", "iron", "lamp-pole")),
+)
+
+
+def _classify_render_material(part: str) -> int:
+    low = str(part or "").lower()
+    if low in ("road", "path", "ground", "arena-floor"):
+        return 4
+    return next((mid for mid, keys in _MAT_RULES if any(k in low for k in keys)), 0)
 
 
 class ArenaBridge:
@@ -223,6 +237,7 @@ class ArenaBridge:
             self._vector_solid = np.zeros(0, dtype=bool)
             self._vector_half_sizes = np.zeros(0, dtype=np.float32)
             self._vector_base_scale = np.zeros(0, dtype=np.uint8)
+            self._vector_material = np.zeros(0, dtype=np.uint8)
             self._last_sent_env_pos = np.zeros((0, 3), dtype=np.float32)
             self._last_sent_env_active = np.zeros(0, dtype=bool)
             self._vector_needs_full_env = True
@@ -267,6 +282,11 @@ class ArenaBridge:
             (glyph.part not in scene_destruction.PROTECTED_PARTS
              for glyph in self.game.world.entity.glyphs[:env_n]),
             dtype=np.bool_, count=env_n,
+        )
+        self._vector_material = np.fromiter(
+            (_classify_render_material(glyph.part)
+             for glyph in self.game.world.entity.glyphs[:env_n]),
+            dtype=np.uint8, count=env_n,
         )
         for actor in self.game.roster.base_actors.values():
             i = np.asarray(actor.glyph_indexes, dtype=np.intp)
@@ -381,7 +401,8 @@ class ArenaBridge:
                 actor_payload = actor_pos.tobytes() + actor_rgba.tobytes()
 
         self._vector_actor_points = actor_count
-        flags = (1 if full_env else 0) | (2 if include_actors else 0)
+        has_materials = bool(self.scene_id == "shibuya_metropolis" and full_env and len(self._vector_material) == env_n)
+        flags = (1 if full_env else 0) | (2 if include_actors else 0) | (4 if has_materials else 0)
         header = struct.pack(
             "<6I",
             VEC1_MAGIC,
@@ -391,7 +412,8 @@ class ArenaBridge:
             actor_count,
             env_destroyed,
         )
-        return header + env_payload + actor_payload
+        material_payload = self._vector_material.tobytes() if has_materials else b""
+        return header + env_payload + actor_payload + material_payload
 
     def _actor_pose(self, actor) -> str:
         if self.skill_ab is not None:
@@ -429,7 +451,18 @@ class ArenaBridge:
         dz = opponent.anchor[1] - actor.anchor[1]
         return math.atan2(dx, dz)
 
-    _fps_aim = staticmethod(web_fps_aim.from_input)
+    def _metric_height(self):
+        blueprint = self.game.scene_blueprint
+        return blueprint.human_body_height if blueprint.unit_system == "metre" else None
+
+    def _metric_scene(self):
+        return self._metric_height() is not None
+
+    def _body_dims(self, actor):
+        return web_fps_aim.dims(actor, metric_height=self._metric_height())
+
+    def _fps_aim(self, actor, command):
+        return web_fps_aim.from_input(actor, command, metric_height=self._metric_height())
     _fps_trace = web_fps_aim.trace
 
     def _player_direction(self, actor, command, forward, strafe):
@@ -441,9 +474,12 @@ class ArenaBridge:
         return sign * sin * forward + cos * strafe, sign * cos * forward - sin * strafe
 
     def _player_sweep(self, actor):
+        _, height, radius = self._body_dims(actor)
+        metric = self._metric_scene()
         return web_movement.PlayerSweep(
             self.game, actor, self._vector_solid, self._vector_half_sizes,
-            world_game.PLAYER_RADIUS * max(1.0, float(actor.size)),
+            radius if metric else world_game.PLAYER_RADIUS * max(1.0, float(actor.size)),
+            body_height=height if metric else None,
         )
 
     def _move_player(self, actor, dx, dz, *, slide=False):
@@ -460,10 +496,18 @@ class ArenaBridge:
             for other in self.game.roster.actors.values():
                 if other is actor or not other.alive or not getattr(other, "roster_visible", True):
                     continue
-                if abs(float(getattr(other, "base_y", 0.0)) - my_y) > 3.0:
-                    continue
+                other_y = float(getattr(other, "base_y", 0.0))
+                if self._metric_scene():
+                    _, my_height, my_radius = self._body_dims(actor)
+                    _, other_height, other_radius = self._body_dims(other)
+                    if my_y + my_height <= other_y or other_y + other_height <= my_y:
+                        continue
+                    min_sep = my_radius + other_radius
+                else:
+                    if abs(other_y - my_y) > 3.0:
+                        continue
+                    min_sep = max(0.76, 0.38 * (my_sz + float(getattr(other, "size", 1.0))))
                 ox, oz = float(other.anchor[0]), float(other.anchor[1])
-                min_sep = max(0.76, 0.38 * (my_sz + float(getattr(other, "size", 1.0))))
                 start_dist = math.hypot(start[0] - ox, start[1] - oz)
                 ddx, ddz = lx - ox, lz - oz
                 dist = math.hypot(ddx, ddz)
@@ -609,7 +653,9 @@ class ArenaBridge:
                     ],
                     "yaw": round(self._actor_yaw(actor, opponent), 4),
                     "scale": round(float(actor.size), 3),
-                    "eye_height": round(web_fps_aim.dims(actor)[0], 4),
+                    "eye_height": round(self._body_dims(actor)[0], 4),
+                    **({"body_height": round(self._body_dims(actor)[1],4),
+                        "body_radius": round(self._body_dims(actor)[2],4)} if self._metric_scene() else {}),
                     "pose": self._actor_pose(actor),
                     "hit_flash": round(float(getattr(actor, "_hit_flash", 0.0)), 3),
                     "last_hit_damage": round(float(getattr(actor, "_last_hit_damage", 0.0)), 1),
@@ -818,6 +864,7 @@ class ArenaBridge:
             "server_time": round(time.time(), 3),
             "tick": self.tick,
             "scene_id": self.scene_id,
+            "unit_system": "metre" if self._metric_scene() else "legacy",
             "battle_phase": phase,
             "battle_phase_label": label,
             "time_scale": round(float(self.game.time_scale), 3),
@@ -1080,7 +1127,7 @@ class ArenaBridge:
             boss_ai.mark_cleave_release(self.game, actor, cast_id)
             if sight is not None:
                 # The hand moves with the actor; never track a victim after windup.
-                eye = (actor.anchor[0], actor.base_y + web_fps_aim.dims(actor)[0], actor.anchor[1])
+                eye = (actor.anchor[0], actor.base_y + self._body_dims(actor)[0], actor.anchor[1])
                 sight = web_fps_aim.Sight(eye, sight.direction)
                 distance, target, wall = self._fps_trace(actor, sight, 3.5)
                 if wall:

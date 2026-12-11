@@ -660,6 +660,7 @@ function makeMahoraga() {
     limbs: { leftArm, rightArm, leftElbow, rightElbow, leftLeg, rightLeg, leftKnee, rightKnee },
     hands: [],
     baseHeight: 5.6,
+    metricVisualScale: true,
     pose: "idle",
     time: 0,
   };
@@ -979,8 +980,13 @@ function applyExternalPose(model, actorState, dt) {
 function updateActor(model, actorState, rawDt, adaptation = null) {
   const dt = performance.now() < hitstopUntil ? 0 : Math.min(rawDt, 0.05);
   model.time += dt;
-  const actorScale = THREE.MathUtils.clamp(Number(actorState.scale) || 1, 0.35, 3);
-  model.root.scale.lerp(new THREE.Vector3(actorScale, actorScale, actorScale), 1 - Math.exp(-9 * dt));
+  const actorScale = Number.isFinite(actorState.body_height)&&actorState.body_height>0 ?
+    actorState.body_height/Math.max(.01,model.baseHeight) :
+    THREE.MathUtils.clamp(Number(actorState.scale) || 1, 0.35, 3);
+  const metricVisual = model.metricVisualScale && Number.isFinite(actorState.body_height) && actorState.body_height > 0;
+  const scaleNode = metricVisual ? model.visual : model.root;
+  if (model.metricVisualScale) (metricVisual ? model.root : model.visual).scale.setScalar(1);
+  scaleNode.scale.lerp(new THREE.Vector3(actorScale, actorScale, actorScale), 1 - Math.exp(-9 * dt));
   const target = new THREE.Vector3(...actorState.pos);
   model.root.position.lerp(target, 1 - Math.exp(-14 * dt));
   model.root.rotation.y = dampAngle(model.root.rotation.y, actorState.yaw, 16, dt);
@@ -2767,6 +2773,8 @@ function applyState(payload, reset, fullVectorFrame) {
   if (reset) {
     chantHud.reset();
     currentScene = payload.scene_id;
+    camera.far = currentScene === "shibuya_metropolis" ? 900 : 420;
+    camera.updateProjectionMatrix();
     if (!skillAB.active) ui.scene.value = currentScene;
     clearBuildingProxies();
     for (const [preset, model] of actors) {

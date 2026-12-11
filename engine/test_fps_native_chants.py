@@ -4,7 +4,6 @@ import unittest
 
 import web_bridge
 import shinjuku_duel
-import web_fps_aim
 
 
 class NativeSightTest(unittest.TestCase):
@@ -50,7 +49,7 @@ class NativeSightTest(unittest.TestCase):
         self.assertLess(shot.velocity[2]/speed,-.4)
         self.assertLess(abs(shot.velocity[0]/speed),.04)
         self.assertEqual(tuple(shot.position),c.origin)
-        eye=web_fps_aim.dims(self.g)[0]+1.9
+        eye=self.b._body_dims(self.g)[0]+1.9
         self.assertLess(shot.position[1],eye)  # real small hand/eye parallax
         self.assertGreater(shot.position[1],eye-.4)
         self.assertGreater(self.d.signature_beams[-1].target[1],c.origin[1])
@@ -64,7 +63,7 @@ class NativeSightTest(unittest.TestCase):
         self.s.anchor=(28.,-40.)
         c=self.press("1",yaw=1.1,pitch=.52);self.release(c)
         orb=next(o for o in self.d.limitless_orbs if o["kind"]=="blue_persistent")
-        self.assertGreater(orb["pos"][1],web_fps_aim.dims(self.g)[0]+2.)
+        self.assertGreater(orb["pos"][1],self.b._body_dims(self.g)[0]+2.)
         self.assertLess(orb["pos"][0],self.g.anchor[0]-3.)
         self.assertGreater(c.origin[1],0.)
         self.recover()

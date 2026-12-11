@@ -201,7 +201,7 @@ class VectorBuildings:
 
 
 class PlayerSweep:
-    def __init__(self, game, actor, solid, half_sizes, body_radius):
+    def __init__(self, game, actor, solid, half_sizes, body_radius, *, body_height=None):
         self.game = game
         self.solid = solid
         self.half_sizes = half_sizes
@@ -212,7 +212,7 @@ class PlayerSweep:
         calibrated = getattr(getattr(game, "scene_blueprint", None), "human_body_height", None)
         if calibrated is not None and getattr(actor, "preset", None) in {"gojo_satoru", "ryomen_sukuna"}:
             height = calibrated * float(actor.size)
-        self.head = self.feet + height
+        self.head = self.feet + (height if body_height is None else float(body_height))
 
     def _vector_limit(self, start, end):
         centers, half, _ = _nearby_boxes(

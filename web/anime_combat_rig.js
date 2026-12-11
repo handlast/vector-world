@@ -913,11 +913,15 @@ export class AnimeCombatRig {
     this.scene.add(this.root);
     // Measure the sculpt in its rest stance once. Using the animated eyes each
     // frame would make a player's view tilt and bounce with every flinch.
+    this.root.updateWorldMatrix(true,true);
+    const heel=Math.min(...this.soles.map(sole=>new THREE.Box3().setFromObject(sole,true).min.y));
+    // Mahoraga’s floating wheel and head wings do not define its body collider.
+    const bodyHead = isMahoraga ? this.neck.getObjectByName("mahoraga-eyeless-skull") : this.neck;
+    const headTop=new THREE.Box3().setFromObject(bodyHead ?? this.neck,true).max.y;
+    this.standingBodyHeight=Math.max(.01,headTop-heel);
     const eyes = (isGojo || isSukuna) && this.neck.getObjectByName("fighter-eyes");
     if (eyes) {
-      this.root.updateWorldMatrix(true,true);
       const box=new THREE.Box3().setFromObject(eyes,true);
-      const heel=Math.min(...this.soles.map(sole=>new THREE.Box3().setFromObject(sole,true).min.y));
       this.standingEyeHeight=(box.min.y+box.max.y)*.5-heel;
     }
 
@@ -1088,7 +1092,9 @@ export class AnimeCombatRig {
     // through a solid roof when the authoritative support rises this tick.
     this.root.position.y = targetPos.y;
 
-    const targetScale = 1.45 * (actorState.scale ?? 1.0);
+    const bodyScale=Number.isFinite(actorState.body_height)&&actorState.body_height>0 ?
+      actorState.body_height/this.standingBodyHeight : (actorState.scale ?? 1.0);
+    const targetScale = 1.45 * bodyScale;
     this.scaleTarget.set(...this.shape.scale).multiplyScalar(targetScale);
     this.root.scale.lerp(this.scaleTarget, 1 - Math.exp(-10 * dt));
 

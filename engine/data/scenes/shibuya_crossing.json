@@ -1,8 +1,10 @@
 {
   "scene_id": "shibuya_crossing",
+  "unit_system": "metre",
   "name": "巨型大涩谷 · 摩天楼群深夜战场 (320m x 320m)",
   "terrain": "flat_city",
   "extent": 160.0,
+  "human_body_height": 1.90,
   "start": [
     0.0,
     31.0

@@ -52,6 +52,7 @@ const FILL_VERTEX = /* glsl */ `
   attribute vec3 instancePos;
   attribute vec4 instanceColorScale;
   attribute float instanceOuterFloor;
+  attribute float instanceMaterial;
 
   uniform float uMaxScale;
   uniform float uFlattenGround;
@@ -60,6 +61,7 @@ const FILL_VERTEX = /* glsl */ `
   varying vec3 vColor;
   varying vec3 vWorldPos;
   varying float vVisible;
+  varying float vMat;
 
   ${CITY_GROUND_SHAPE}
 
@@ -76,6 +78,7 @@ const FILL_VERTEX = /* glsl */ `
     vWorldPos = worldPos;
     vNormalWorld = normalize(normal);
     vColor = instanceColorScale.rgb;
+    vMat = instanceMaterial;
     gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
   }
 `;
@@ -89,6 +92,8 @@ const FILL_FRAGMENT = /* glsl */ `
   uniform float uFogNear;
   uniform float uFogFar;
   uniform float uEmissiveBoost;
+  uniform float uTime;
+  uniform float uMacroMaterials;
   uniform vec4 uShrinePool;
   uniform float uShrineAge;
 
@@ -96,60 +101,64 @@ const FILL_FRAGMENT = /* glsl */ `
   varying vec3 vColor;
   varying vec3 vWorldPos;
   varying float vVisible;
+  varying float vMat;
 
   void main() {
     if (vVisible < 0.5) discard;
 
     vec3 N = normalize(vNormalWorld);
     vec3 V = normalize(cameraPosition - vWorldPos);
+    vec3 H = normalize(uKeyDir + V);
     float ndotl = dot(N, uKeyDir);
+    float ndoth = max(dot(N, H), 0.0);
+    int matId = int(floor(vMat + 0.5));
 
-    // MAPPA / BMX_Racer Chromatic Cel-Shading: hue-shifted nocturnal violet shadows (never muddy gray!)
+    // Chromatic Nocturnal Cel-Shading base
     vec3 surface = mix(vColor * vColor, vColor, 0.38);
     vec3 shadowCol = mix(surface * vec3(0.31, 0.39, 0.60), vec3(0.025, 0.028, 0.065), 0.35);
     vec3 midCol = surface * vec3(0.65, 0.74, 0.92);
     vec3 highCol = surface * vec3(0.82, 0.91, 1.04);
     vec3 lit = ndotl > 0.46 ? highCol : (ndotl > 0.02 ? midCol : shadowCol);
 
-    // Height-based Shibuya Neon Street Bounce Light (magenta-cyan urban glow on lower floors & road)
-    float streetGlow = exp(-max(0.0, vWorldPos.y) * 0.055);
-    vec3 bounceCol = mix(vec3(0.17, 0.08, 0.25), vec3(0.055, 0.18, 0.26), smoothstep(-14.0, 14.0, vWorldPos.x));
-    lit += bounceCol * streetGlow * 0.24;
+    // Height-based Shibuya Neon Street Bounce Light
+    float streetGlow = exp(-max(0.0, vWorldPos.y) * 0.048);
+    vec3 bounceCol = mix(vec3(0.18, 0.08, 0.27), vec3(0.055, 0.19, 0.28), smoothstep(-16.0, 16.0, vWorldPos.x));
+    lit += bounceCol * streetGlow * (matId == 7 ? 0.10 : 0.24);
 
-    // Wet-asphalt moonlight specular sheen on road tiles + crisp stepped Fresnel rim on buildings
     float rim = pow(1.0 - max(dot(N, V), 0.0), 2.4);
     float rimStep = smoothstep(0.42, 0.62, rim);
-    lit += uRimColor * rimStep * (N.y > 0.85 ? 0.055 : 0.075);
-
-    // Auto-boost bright neon windows / cursed-energy voxels cleanly
-    float maxC = max(vColor.r, max(vColor.g, vColor.b));
-    float minC = min(vColor.r, min(vColor.g, vColor.b));
-    float sat = maxC > 0.001 ? (maxC - minC) / maxC : 0.0;
-    float energy = smoothstep(0.64, 0.92, maxC) * smoothstep(0.32, 0.70, sat);
-    // Project bay-sized details onto the existing voxel faces. Derivative
-    // filtering removes the thin mullions as they recede into the skyline.
     vec2 facade = vec2(abs(N.x) > .5 ? vWorldPos.z : vWorldPos.x, vWorldPos.y);
-    vec2 bay = facade / vec2(2.25, 3.15);
-    vec2 tile = floor(bay);
-    float seed = fract(52.9829 * fract(dot(tile, vec2(.06711, .00584))));
-    vec2 uv = fract(bay);
-    vec2 aa = clamp(fwidth(bay), .002, .18);
-    vec2 pane = smoothstep(vec2(.08,.24)-aa,vec2(.08,.24)+aa,uv)
-              * (1.-smoothstep(vec2(.94,.86)-aa,vec2(.94,.86)+aa,uv));
-    float wall = (1.-abs(N.y)) * smoothstep(1.0, 3.0, vWorldPos.y);
-    float glass = pane.x * pane.y * wall;
-    float paneSplit = smoothstep(.012,.012+aa.x,abs(uv.x-.53));
-    float reflected = smoothstep(.27,.70,fract(dot(facade,vec2(.038,.062)) + V.x*.21));
-    vec3 glassColor = mix(vec3(.011,.022,.043),vec3(.046,.094,.145),reflected);
-    vec3 lamp = mix(vec3(.32,.53,.65),vec3(.90,.54,.25),step(.58,seed));
-    float occupied = smoothstep(.72,.94,seed);
-    glassColor += lamp * occupied * (.42 + .22 * step(.62,uv.y));
-    lit = mix(lit * (.74 + .16*seed*wall), glassColor, glass * paneSplit * .83);
-    lit = mix(lit, vColor * uEmissiveBoost, energy * (.12 + .74*glass*paneSplit));
-    // Small oxidized spots on the concrete and broken masonry.
     float grain = fract(52.9829 * fract(dot(floor((facade + vWorldPos.xz*.17)*7.),vec2(.06711,.00584))));
-    lit *= 1. - .28 * smoothstep(.83,.98,grain) * (1.-glass) *
-           (1.-smoothstep(.03,.20,length(fwidth(vWorldPos))));
+    float nearDetail = 1. - smoothstep(.03, .22, length(fwidth(vWorldPos)));
+
+    float spec = smoothstep(0.86, 0.95, ndoth), wear = smoothstep(.82, .98, grain) * nearDetail;
+    if (matId == 1) {
+      vec2 bay = facade / vec2(2.25, 3.15), uv = fract(bay), aa = clamp(fwidth(bay), .002, .18);
+      float seed = fract(52.9829 * fract(dot(floor(bay), vec2(.06711, .00584))));
+      vec2 pane = smoothstep(vec2(.08,.20)-aa, vec2(.08,.20)+aa, uv) * (1.-smoothstep(vec2(.94,.88)-aa, vec2(.94,.88)+aa, uv));
+      float mask = pane.x * pane.y * (1.-abs(N.y)) * smoothstep(.012, .012+aa.x, abs(uv.x-.53));
+      vec3 gCol = mix(vec3(.018,.034,.068), vec3(.075,.145,.235), smoothstep(.24,.72,fract(dot(facade,vec2(.038,.062))+V.x*.22)))
+                + uRimColor * rimStep * .22 + mix(vec3(.32,.58,.74), vec3(.95,.62,.28), step(.55,seed)) * smoothstep(.68,.92,seed) * (.45+.22*step(.60,uv.y));
+      lit = mix(lit * (.78 + .14*seed*(1.-abs(N.y))), gCol, mask * .86) + vec3(.45,.72,1.) * smoothstep(.94,.99,ndoth) * .28;
+    } else if (matId == 2) {
+      lit = vColor * max(1.18, uEmissiveBoost * 1.08) * (.86 + .14*sin(vWorldPos.y*10.5 - uTime*3.2)) * (.90 + .10*sin(facade.x*8.)*sin(facade.y*8.)) * (.94 + .06*sin(uTime*2.1 + vWorldPos.x*.15));
+    } else if (matId == 3) {
+      lit = (lit * vec3(.86,.92,1.04) + vec3(.32,.42,.58) * spec * .55 + uRimColor * rimStep * .16) * (1. - .12 * wear);
+    } else if (matId == 4) {
+      float pud = smoothstep(.35, .78, sin(vWorldPos.x*.22)*cos(vWorldPos.z*.19)*.5 + .5);
+      vec3 nRef = mix(vec3(.30,.09,.24), vec3(.07,.26,.36), smoothstep(-24., 24., vWorldPos.x));
+      lit = (lit + nRef * rim * (.18 + .34*pud) * step(.80, N.y) + uRimColor * spec * (.18 + .28*pud)) * (1. - .16 * wear);
+    } else if (matId == 5) {
+      vec2 uv = fract(facade / vec2(2.6, 3.2));
+      float fr = smoothstep(.05,.10,uv.x)*(1.-smoothstep(.90,.95,uv.x))*smoothstep(.08,.14,uv.y)*(1.-smoothstep(.88,.94,uv.y));
+      lit = mix(lit * .65, vColor * max(1.05, uEmissiveBoost * .88), .35 + .65 * fr);
+    } else if (matId == 6) {
+      lit += vec3(.65,.78,.95) * smoothstep(.88,.96,ndoth) * .52 + uRimColor * rimStep * .18;
+    } else if (matId == 7) {
+      lit *= .82 + .30 * fract(52.9829 * fract(dot(floor(vWorldPos*2.5), vec3(.06711,.00584,.0913))));
+    } else {
+      lit = (lit + uRimColor * rimStep * .075) * (1. - .26 * wear);
+    }
     if (uShrinePool.w > .01 && N.y>.8 && abs(vWorldPos.y-uShrinePool.y)<1.4) {
       vec2 puddle = vWorldPos.xz-uShrinePool.xz;
       float r = length(puddle*vec2(.90,1.08));
@@ -237,16 +246,19 @@ function createInstancedLayer({
   const posArray = new Float32Array(capacity * 3);
   const colorArray = new Uint8Array(capacity * 4);
   const outerFloorArray = new Uint8Array(capacity);
+  const materialArray = new Uint8Array(capacity);
 
   const posAttr = new THREE.InstancedBufferAttribute(posArray, 3);
   posAttr.setUsage(THREE.DynamicDrawUsage);
   const colorAttr = new THREE.InstancedBufferAttribute(colorArray, 4, true);
   colorAttr.setUsage(THREE.DynamicDrawUsage);
   const outerFloorAttr = new THREE.InstancedBufferAttribute(outerFloorArray, 1);
+  const materialAttr = new THREE.InstancedBufferAttribute(materialArray, 1);
 
   geometry.setAttribute("instancePos", posAttr);
   geometry.setAttribute("instanceColorScale", colorAttr);
   geometry.setAttribute("instanceOuterFloor", outerFloorAttr);
+  geometry.setAttribute("instanceMaterial", materialAttr);
   geometry.instanceCount = 0;
 
   const keyDir = new THREE.Vector3(-0.42, 0.84, -0.34).normalize();
@@ -266,6 +278,8 @@ function createInstancedLayer({
       uFogNear: { value: fogNear },
       uFogFar: { value: fogFar },
       uEmissiveBoost: { value: emissiveBoost },
+      uTime: { value: 0 },
+      uMacroMaterials: { value: 0 },
       uShrinePool: { value: new THREE.Vector4(0,0,0,0) },
       uShrineAge: { value: 0 },
     },
@@ -314,6 +328,8 @@ function createInstancedLayer({
     colorAttr,
     outerFloorArray,
     outerFloorAttr,
+    materialArray,
+    materialAttr,
     capacity,
     resize(nextCapacity) {
       const target = Math.max(nextCapacity, 1024);
@@ -328,6 +344,9 @@ function createInstancedLayer({
       this.outerFloorArray = new Uint8Array(target);
       this.outerFloorAttr = new THREE.InstancedBufferAttribute(this.outerFloorArray, 1);
       this.geometry.setAttribute("instanceOuterFloor", this.outerFloorAttr);
+      this.materialArray = new Uint8Array(target);
+      this.materialAttr = new THREE.InstancedBufferAttribute(this.materialArray, 1);
+      this.geometry.setAttribute("instanceMaterial", this.materialAttr);
       this.capacity = target;
     },
     dispose() {
@@ -439,6 +458,7 @@ export class VectorArenaRenderer {
 
   clear() {
     this.hasReceivedFrame = false;
+    this.envLayer.fillMaterial.uniforms.uMacroMaterials.value = 0;
     this.envLayer.geometry.instanceCount = 0;
     this.cityLayer.geometry.instanceCount = 0;
     this.cityCount = 0;
@@ -463,6 +483,7 @@ export class VectorArenaRenderer {
     const flags = header[1];
     const fullEnv = (flags & 1) !== 0;
     const hasActors = (flags & 2) !== 0;
+    const hasMaterials = (flags & 4) !== 0;
     const envTotal = header[2];
     const envDeltaCount = header[3];
     const actorCount = header[4];
@@ -559,6 +580,16 @@ export class VectorArenaRenderer {
       }
       this.actorLayer.geometry.instanceCount = actorCount;
       this.stats.actorPoints = actorCount;
+    }
+
+    // 3. Optional per-voxel material IDs (1 byte/voxel on full_env frames; 0 bytes on deltas)
+    if (fullEnv) this.envLayer.fillMaterial.uniforms.uMacroMaterials.value = Number(hasMaterials);
+    if (fullEnv && hasMaterials) {
+      if(offset + envTotal > buffer.byteLength) return false;
+      const srcMat = new Uint8Array(buffer, offset, envTotal);
+      offset += envTotal;
+      this.envLayer.materialArray.set(srcMat, 0);
+      this.envLayer.materialAttr.needsUpdate = true;
     }
 
     this.hasReceivedFrame = true;
@@ -800,6 +831,9 @@ export class VectorArenaRenderer {
   }
 
   syncCombatDestruction(payload, dt) {
+    if (Number.isFinite(dt) && this.envLayer?.fillMaterial?.uniforms?.uTime) {
+      this.envLayer.fillMaterial.uniforms.uTime.value += dt;
+    }
     if (!payload) return;
     if (Array.isArray(payload.buildings) && payload.buildings.length > 0 && this.cityCount === 0) {
       this.buildVectorCity(payload.buildings);

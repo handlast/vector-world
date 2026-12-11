@@ -14,8 +14,18 @@ from web_movement import _nearby_boxes
 RIG = {"gojo_satoru": (5.120, 5.84, .91), "ryomen_sukuna": (4.876, 5.55, .98),
        "mahoraga": (8., 10.1, 1.95), "merged_beast_agito": (5.9, 7.08, 1.48)}
 
-def dims(actor):
-    return tuple(float(actor.size)*n for n in RIG.get(actor.preset,(4.8,5.5,1.)))
+# Metric profiles are calibrated against a 1.90 m adult. Other scenes retain legacy profiles.
+METRIC_RIG = {"gojo_satoru": (1.74, 1.90, .34), "ryomen_sukuna": (1.74, 1.90, .36),
+              "mahoraga": (2.72, 3.25, .72), "merged_beast_agito": (2.05, 2.38, .54)}
+
+def dims(actor, *, metric_height=None):
+    if metric_height is None:
+        profile = RIG.get(actor.preset, (4.8, 5.5, 1.))
+        factor = float(actor.size)
+    else:
+        profile = METRIC_RIG.get(actor.preset, (1.74, 1.90, .35))
+        factor = float(actor.size) * metric_height / 1.90
+    return tuple(factor * n for n in profile)
 
 @dataclass(frozen=True)
 class Sight:
@@ -25,7 +35,7 @@ class Sight:
     def point(self, distance):
         return tuple(a+b*distance for a,b in zip(self.origin,self.direction))
 
-def from_input(actor, command):
+def from_input(actor, command, *, metric_height=None):
     if command.get("view") != "first_person":
         return None
     # Reject malformed FPS requests rather than falling back to a lock-on.
@@ -34,12 +44,12 @@ def from_input(actor, command):
         raise ValueError("invalid first-person aim")
     yaw, pitch = angles
     pitch = max(-1.25, min(1.25, pitch))
-    return Sight((float(actor.anchor[0]),float(actor.base_y)+dims(actor)[0],float(actor.anchor[1])),
+    return Sight((float(actor.anchor[0]),float(actor.base_y)+dims(actor, metric_height=metric_height)[0],float(actor.anchor[1])),
                  (-math.sin(yaw)*math.cos(pitch),math.sin(pitch),-math.cos(yaw)*math.cos(pitch)))
 
-def _body(sight, actor, reach):
+def _body(sight, actor, reach, *, metric_height=None):
     """Closed upright cylinder: first entry along the ray, including the caps."""
-    _, height, radius = dims(actor)
+    _, height, radius = dims(actor, metric_height=metric_height)
     x,y,z = sight.origin; dx,dy,dz = sight.direction
     x -= actor.anchor[0]; z -= actor.anchor[1]; y -= actor.base_y
     a = dx*dx+dz*dz; b=x*dx+z*dz; c=x*x+z*z-radius*radius
@@ -96,7 +106,7 @@ def trace(bridge, owner, sight, reach):
     for other in bridge.game.roster.actors.values():
         if other is owner or not other.alive or not other.roster_visible or not boss_ai.are_factions_hostile(owner.faction,other.faction):
             continue
-        hit=_body(sight,other,distance)
+        hit=_body(sight,other,distance,metric_height=bridge._metric_height())
         if hit is not None and (target is None or hit<distance):
             target,distance=other,hit
     wall=_solid(bridge,sight,distance)
