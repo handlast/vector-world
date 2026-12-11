@@ -19,6 +19,7 @@ from skill_composition import SKILL_BLUEPRINTS
 import skeleton_rig
 import sound_fx
 import surface_cut
+import slash_charge
 
 
 @dataclass
@@ -93,6 +94,14 @@ class CombatProjectile:
     slash_passed: bool = False
     surface_profile: str | None = None
 
+    slash_charge: float | None = None
+    slash_lanes: list[tuple[float, float, float]] = field(default_factory=list)
+    slash_density: int = 1
+    slash_width: float = 0.
+    slash_height: float = 0.
+    slash_victims: set[str] = field(default_factory=set)
+    slash_contact_reported: bool = False
+
 
 PROJECTILE_VISUALS = {
     "hollow_purple":       ("#d68cff", "@", 2.4, 58.0, True,  5),
@@ -131,6 +140,8 @@ class CombatFeelEngine:
         self.surface_cuts = deque(maxlen=surface_cut.MAX_MARKS)
         self.projectile_events = deque(maxlen=32)
         self._projectile_event_seq = 0
+        self.skill_contacts = deque(maxlen=24)
+        self._skill_contact_seq = 0
         self.blue_releases = deque(maxlen=16)
         self.loadout_impacts = deque(maxlen=24)
         self.loadout_terminals = deque(maxlen=32)
@@ -146,6 +157,20 @@ class CombatFeelEngine:
             **data,
         })
 
+    def observe_skill_contact(self, skill, kind, *, point, direction, actor_id, target_id=None, damage=0.0, charge=0.0, **shape):
+        if skill != "dismantle":
+            return
+        length = math.sqrt(sum(float(v) ** 2 for v in direction))
+        direction = tuple(round(float(v) / length, 4) for v in direction) if length > 1e-9 else (0.0, 0.0, 1.0)
+        self._skill_contact_seq += 1
+        self.skill_contacts.append(dict(
+            seq=self._skill_contact_seq, skill=skill, kind=kind,
+            point=tuple(round(float(v), 3) for v in point), direction=direction,
+            actor_id=actor_id, damage=round(float(damage), 4), charge=round(float(charge), 4),
+            **({"target_id": target_id} if target_id is not None else {}),
+            **shape,
+        ))
+
     def reset(self):
         self.hitstop_remaining = 0.0
         self.hitstop_kind = "impact"
@@ -157,6 +182,7 @@ class CombatFeelEngine:
         self.clash_events.clear()
         self.world_slash_events.clear()
         self.projectile_events.clear()
+        self.skill_contacts.clear()
         self.surface_cuts.clear()
         self.blue_releases.clear()
         self.loadout_impacts.clear()
@@ -426,6 +452,68 @@ class CombatFeelEngine:
             "changed": changed,
         })
 
+    def _observe_slash_net(self, shot, point, offset):
+        if shot is None or shot.slash_density <= 1 or shot.slash_contact_reported:
+            return
+        shot.slash_contact_reported = True
+        center = tuple(p-o for p,o in zip(point,offset))
+        self.observe_skill_contact(
+            "dismantle", "net_contact", point=center, direction=shot.velocity,
+            actor_id=shot.owner_id, charge=shot.slash_charge,
+            width=round(shot.slash_width, 4), height=round(shot.slash_height, 4), density=shot.slash_density,
+        )
+
+    def resolve_charged_slash(self, game, attacker, skill, start, end, charge, *, shot=None, offset=(0.,0.,0.)):
+        """Adjudicate the first actual contact, sharing it with the visual receipt."""
+        import boss_ai
+
+        width = .31 + .29 * charge if shot.slash_density > 1 else .65 + .95 * charge
+        target = slash_charge.first_body(
+            start, end, game.roster.actors.values(), width=width,
+            allowed=lambda other: other.identifier != attacker.identifier and boss_ai.are_factions_hostile(
+                attacker.faction, getattr(other, "faction", "hostile")),
+        )
+        collision = game.collision
+        vectors = getattr(collision, "vector_buildings", None)
+        heading = tuple(b-a for a, b in zip(start, end))
+        limit = target[2] if target is not None else end
+        cut = surface_cut.trace(vectors, start, limit, "blade", scale=1. + .55 * charge) if vectors is not None else None
+        block_point = slash_charge.first_solid(collision, start, limit)
+        surface = cut[0] if cut and (block_point is None or math.dist(start, cut[0]) < math.dist(start, block_point) + .25) else block_point
+        if surface is not None:
+            self._observe_slash_net(shot, surface, offset)
+            if shot is not None:
+                shot.first_contact, shot.first_contact_kind = tuple(surface), "surface_cut"
+                self.record_projectile_event(shot, "surface_cut", surface)
+            if cut and surface is cut[0] and cut[2]:
+                if shot is None:
+                    self._projectile_event_seq += 1
+                self.surface_cuts.append((self._projectile_event_seq, cut[1], cut[2], "blade"))
+            elif shot is None or shot.slash_density <= 1:
+                self.observe_skill_contact(skill, "terrain_hit", point=surface, direction=heading,
+                                           actor_id=attacker.identifier, charge=charge)
+            return "terrain_hit", None
+        if target is None:
+            return "miss", None
+        _, victim, point = target
+        # A widened blade can reach the edge of a body, not around an
+        # occluding wall between the swept contact and that body.
+        x, z = victim.anchor
+        if slash_charge.first_solid(collision, point, (float(x), point[1], float(z))) is not None:
+            return "terrain_hit", None
+        if shot is not None:
+            if victim.identifier in shot.slash_victims:
+                return "body_stop", None  # one body physically stops a lane, no extra hit
+            shot.slash_victims.add(victim.identifier)
+            self.record_projectile_event(shot, "actor", point)
+        damage = boss_ai._resolve_skill_hit(
+            game, attacker, victim, skill, boss_ai.resolve_profile(attacker),
+            impact=(point, heading), power_scale=shot.power_scale, slash_charge=charge,
+        )
+        if damage > 0.:
+            self._observe_slash_net(shot, point, offset)
+        return ("actor_hit" if damage > 0. else "blocked"), victim.identifier
+
     def step_projectiles(self, game, dt: float) -> list[str]:
         """Advance all 3D projectiles: mid-air beam clashes, building piercing, and actor impacts."""
         if not self.projectiles or dt <= 0.0:
@@ -444,6 +532,30 @@ class CombatFeelEngine:
         for proj in self.projectiles:
             flight_dt = dt
             has_terminal = bool(proj.cast_plan and proj.cast_plan.terminals)
+            if proj.slash_charge is not None:
+                flight_dt = min(dt, max(0., proj.remaining))
+                proj.remaining -= dt
+                previous = tuple(proj.position)
+                proj.position = [a + v * flight_dt for a,v in zip(previous, proj.velocity)]
+                attacker = by_id.get(proj.owner_id)
+                survivors = []
+                if attacker is not None:
+                    for offset in proj.slash_lanes:
+                        start = tuple(v+o for v,o in zip(previous,offset))
+                        end = tuple(v+o for v,o in zip(proj.position,offset))
+                        result, target = self.resolve_charged_slash(
+                            game, attacker, proj.skill_name, start, end, proj.slash_charge, shot=proj, offset=offset,
+                        )
+                        if result == "miss":
+                            survivors.append(offset)
+                        elif result != "body_stop":
+                            events.append(f"proj_{result}:{proj.skill_name}:{target or 'terrain'}")
+                proj.slash_lanes = survivors
+                if not survivors or proj.remaining <= 0.:
+                    if proj.remaining <= 0.0 and not proj.slash_victims and proj.first_contact is None:
+                        self.record_projectile_event(proj, "miss", proj.position)
+                    dead_ids.add(proj.identifier)
+                continue
             if has_terminal and proj.remaining <= dt:
                 flight_dt = max(0.0, proj.remaining)
                 expirations.append(proj)
@@ -553,11 +665,11 @@ class CombatFeelEngine:
         n_p = len(self.projectiles)
         for i in range(n_p):
             p1 = self.projectiles[i]
-            if p1.identifier in dead_ids:
+            if p1.identifier in dead_ids or p1.slash_charge is not None:
                 continue
             for j in range(i + 1, n_p):
                 p2 = self.projectiles[j]
-                if p2.identifier in dead_ids:
+                if p2.identifier in dead_ids or p2.slash_charge is not None:
                     continue
                 if not boss_ai.are_factions_hostile(p1.faction, p2.faction):
                     continue
@@ -633,7 +745,7 @@ class CombatFeelEngine:
 
         # 3) Actor Direct Hit Detection
         for proj in self.projectiles:
-            if proj.identifier in dead_ids:
+            if proj.identifier in dead_ids or proj.slash_charge is not None:
                 continue
             attacker = by_id.get(proj.owner_id)
             for target in actors:

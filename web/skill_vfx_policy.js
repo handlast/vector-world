@@ -2,7 +2,7 @@
 // never from a screen color or because the projectile vanished.
 const DEFAULT_LOOK = Object.freeze({kind:"orb",wake:0});
 const LOOKS = Object.freeze({
-  dismantle: Object.freeze({kind:"blade",wake:0}),
+  dismantle: Object.freeze({kind:"contact-only",wake:0}),
   world_cutting_slash: Object.freeze({kind:"local-negative",wake:0}),
   fuga_flame: Object.freeze({kind:"flame",wake:0}),
   hollow_purple: Object.freeze({kind:"orb",wake:6.5}),

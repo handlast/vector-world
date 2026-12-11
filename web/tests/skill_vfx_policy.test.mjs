@@ -5,7 +5,7 @@ import {projectileLook,localImpactReceipt,impactArt,impactPose} from "../skill_v
 
 test("projectiles have distinct silhouettes, with a bounded wake only for Purple",()=>{
   assert.deepEqual(projectileLook("fuga_flame"),{kind:"flame",wake:0});
-  assert.deepEqual(projectileLook("dismantle"),{kind:"blade",wake:0});
+  assert.deepEqual(projectileLook("dismantle"),{kind:"contact-only",wake:0});
   assert.deepEqual(projectileLook("world_cutting_slash"),{kind:"local-negative",wake:0});
   assert.deepEqual(projectileLook("lapse_blue"),{kind:"orb",wake:0});
   assert.deepEqual(projectileLook("reversal_red"),{kind:"orb",wake:0});

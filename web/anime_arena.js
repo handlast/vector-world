@@ -14,7 +14,7 @@ import { WorldSlashFx } from "/world_slash_fx.js";
 import { WorldSlashOutputPass, preserveCutMask } from "/world_slash_negative.js";
 import { makeFurnacePlume, updateFurnacePlume } from "/furnace_flame_fx.js";
 import { projectileLook, localImpactReceipt, impactArt, impactPose } from "/skill_vfx_policy.js";
-import { makeDismantleBlade, isTravelingSlash } from "/slash_contact_fx.js";
+import { DismantleContactFx } from "/dismantle_contact_fx.js";
 import { SurfaceCutFx } from "/surface_cut_fx.js";
 import { AnimeAudioSynth } from "/anime_audio.js";
 import { AnimeCombatRig } from "/anime_combat_rig.js";
@@ -129,7 +129,7 @@ const fpsUi = (() => {
   cross.innerHTML =
     '<i class="ret-tick ret-t"></i><i class="ret-tick ret-b"></i>' +
     '<i class="ret-tick ret-l"></i><i class="ret-tick ret-r"></i>' +
-    '<span class="ret-dot"></span>';
+    '<span class="ret-dot"></span><span class="ret-charge" aria-hidden="true"><b></b></span>';
   document.body.appendChild(cross);
 
   const bar = document.createElement("div");
@@ -156,6 +156,29 @@ const fpsUi = (() => {
   return { cross, bar, btn, watchBtn };
 })();
 
+// One live hold at a time; the server measures the duration and owns damage.
+let slashHold = null;
+const canChargeSlash = () => cameraMode === "player" &&
+  state?.actors?.some(a => a.id === playerActorId && a.preset === "ryomen_sukuna" && a.hp > 0);
+function startSlashHold(token) {
+  if (slashHold || !canChargeSlash()) return false;
+  const skill = "dismantle";
+  if (!send({type:"slash_charge", phase:"start", actor_id:playerActorId, skill,
+    yaw:fpsYaw, pitch:fpsPitch, view:"first_person"})) return false;
+  slashHold = { actor_id:playerActorId, skill, token };
+  return true;
+}
+function finishSlashHold(phase, token = null) {
+  if (!slashHold || (token !== null && token !== slashHold.token)) return false;
+  const {actor_id, skill} = slashHold;
+  slashHold = null;
+  fpsUi.cross.classList.remove("charging-slash");
+  if (socket?.readyState === WebSocket.OPEN) {
+    send({type:"slash_charge", phase, actor_id, skill, yaw:fpsYaw, pitch:fpsPitch, view:"first_person"});
+  }
+  return true;
+}
+
 let crosshairPulseTimer = null;
 function pulseCrosshair() {
   if (!fpsUi.cross) return;
@@ -179,13 +202,13 @@ function renderFpsSkillbar(preset, watching = false, training = false) {
     return;
   }
   const slots = isSukuna
-    ? [["1","解"],["2","捌"],["3","灶·开"],["4","黑闪"],["5","伏魔御厨子"],["6","世界斩"],["R","反转"],["G","换五条"]]
+    ? [["1","解·按住"],["2","捌"],["3","灶·开"],["4","黑闪"],["5","伏魔御厨子"],["6","世界斩"],["R","反转"],["G","换五条"]]
     : [["1","苍"],["2","赫"],["3","虚式茈"],["4","黑闪"],["5","无量空处"],["6","无限制茈"],["R","反转"],["G","换宿傩"]];
   fpsUi.bar.innerHTML = `<span class="fps-who">${name} · ${training ? "标准体自动索敌" : "玩家第一视角"}</span>` +
     slots.map(([k, lbl]) => `<span class="fps-slot"><kbd>${k}</kbd>${lbl}</span>`).join("") +
     (training
-      ? '<span class="fps-slot">技能跟随锁定目标 · 准星不参与判向</span>'
-      : `<span class="fps-slot"><kbd>LMB</kbd>平A</span><span class="fps-slot"><kbd>Space</kbd>瞬步</span><span class="fps-slot"><kbd>Shift</kbd>踏空/走壁</span>`);
+      ? `<span class="fps-slot">${isSukuna ? "解随准星 · 其余技能自动锁定" : "技能跟随锁定目标 · 准星不参与判向"}</span>`
+      : `<span class="fps-slot"><kbd>LMB</kbd>${isSukuna ? "解" : "平A"}</span><span class="fps-slot"><kbd>Space</kbd>瞬步</span><span class="fps-slot"><kbd>Shift</kbd>踏空/走壁</span>`);
 }
 renderFpsSkillbar("gojo_satoru");
 controls.enableDamping = true;
@@ -950,6 +973,7 @@ const projectileDelta = new THREE.Vector3();
 const projectileMid = new THREE.Vector3();
 const impactMarks = [];
 const surfaceCutFx = new SurfaceCutFx(scene, vectorRenderer.envLayer);
+const dismantleContactFx = new DismantleContactFx(scene);
 const seenProjectileEvents = new Set();
 const IMPACT_LIMIT = 24;
 
@@ -1105,7 +1129,6 @@ function projectileBeam(color, opacity) {
 
 function makeProjectile(item) {
   const group = new THREE.Group();
-  const blade = isTravelingSlash(item);
   const look = projectileLook(item.skill, item.surface_profile);
   let furnace = null;
   const pale = new THREE.Color(item.color).lerp(new THREE.Color("#fff0fc"), 0.44);
@@ -1121,18 +1144,12 @@ function makeProjectile(item) {
   );
   contour.position.z = -item.radius * 0.28;
   group.add(contour);
-  if (blade || look.kind === "flame") {
+  if (look.kind === "flame") {
     for (const node of [core, contour]) {
       group.remove(node); node.geometry.dispose(); node.material.dispose();
     }
-    if (blade) {
-      const cut = makeDismantleBlade(item.radius, item.color);
-      cut.rotation.z = Math.PI * .10;
-      group.add(cut);
-    } else {
-      furnace = makeFurnacePlume(item.radius);
-      group.add(furnace);
-    }
+    furnace = makeFurnacePlume(item.radius);
+    group.add(furnace);
   } else if (look.kind === "crater") {
     group.remove(contour); contour.geometry.dispose(); contour.material.dispose();
   }
@@ -1595,6 +1612,7 @@ function setFixedSideCamera() {
 }
 
 function setPlayerFpsActor(actor) {
+  finishSlashHold("cancel");
   playerActorId = actor.id;
   fpsMotion.clear();
   fpsHands.clearGesture();
@@ -1618,6 +1636,7 @@ function setPlayerFpsActor(actor) {
 function setCameraMode(mode) {
   const next = cameraModes.find(([key]) => key === mode);
   if (!next || mode === cameraMode) return;
+  finishSlashHold("cancel");
   if (cameraMode === "player" && playerActorId) {
     send({ type: "player_control", actor_id: playerActorId, active: false });
   }
@@ -2017,6 +2036,13 @@ function connectWebSocket() {
       return;
     }
     if (payload.type === "ack") {
+      if (payload.command === "slash_charge") {
+        if (!payload.ok && payload.phase === "start") {
+          slashHold = null;
+          fpsUi.cross.classList.remove("charging-slash");
+        }
+        return;
+      }
       if (payload.command === "player_traverse") return;
       if (payload.motion_request_id) {
         const motion=fpsMotion.consume(payload, cameraMode==="player"?playerActorId:null, performance.now());
@@ -2052,6 +2078,7 @@ function connectWebSocket() {
     applyState(payload);
   });
   socket.addEventListener("close", () => {
+    finishSlashHold("cancel");
     ui.socketDot.classList.remove("online");
     ui.socketStatus.textContent = "重连领域规则引擎";
     reconnectTimer = setTimeout(connectWebSocket, 1600);
@@ -2139,6 +2166,7 @@ function applyState(payload) {
     blackHoles.clear();
     fxDirector.clear();
     worldSlashFx.reset();
+    dismantleContactFx.reset();
     domainClashVfx.clear();
     for (const effect of slashEffects.values()) scene.remove(effect.group);
     slashEffects.clear();
@@ -2159,7 +2187,8 @@ function applyState(payload) {
   syncRigidBlocks(payload.rigid_blocks);
   syncProjectileEvents(payload.projectile_events);
   surfaceCutFx.sync(vectorMode ? payload.surface_cuts : []);
-  syncProjectiles(payload.projectiles.filter((shot) => !shot.world_slash_lock));
+  syncProjectiles(payload.projectiles.filter((shot) => !shot.world_slash_lock && shot.skill !== "dismantle"));
+  dismantleContactFx.sync(payload.skill_contacts);
   worldSlashFx.sync(payload);
   syncBlackHoles(payload.black_holes);
   syncSlashArcs(payload.slash_arcs);
@@ -2189,6 +2218,10 @@ function animate() {
   requestAnimationFrame(animate);
   const frameStart = performance.now();
   const dt = Math.min(0.05, clock.getDelta());
+  const charge = slashHold && state?.actors?.find(a => a.id === slashHold.actor_id)?.slash_charge;
+  fpsUi.cross.classList.toggle("charging-slash", Boolean(charge));
+  if (charge) fpsUi.cross.style.setProperty("--slash-charge", String(charge.progress ?? 0));
+  dismantleContactFx.advance(dt);
   updateCamera(dt); // Select the POV before deciding which world model to hide.
   if (state?.actors) {
     const alivePresets = new Set(state.actors.map((a) => a.preset));
@@ -2368,6 +2401,10 @@ function bindUi() {
       event.preventDefault();
       if (event.repeat) return;
       if (cameraMode !== "player") setCameraMode("player");
+      if (key === "1" && canChargeSlash()) {
+        startSlashHold("key:1");
+        return;
+      }
       lastPlayerSkill = key;
       sendFpsMotion("skill",{
         type:"player_control",skill_key:key,yaw:fpsYaw,pitch:fpsPitch,active:true,
@@ -2376,10 +2413,14 @@ function bindUi() {
   });
   window.addEventListener("keyup", (event) => {
     const key=event.key.toLowerCase();
+    if (key === "1") finishSlashHold("release", "key:1");
     pressedKeys.delete(key);
     if (key==="shift" || (pressedKeys.has("shift") && !Object.values(fpsMoveAxes()).some(Boolean))) stopHeldClimb();
   });
-  window.addEventListener("blur", () => { pressedKeys.clear(); stopHeldClimb(); });
+  window.addEventListener("blur", () => { pressedKeys.clear(); stopHeldClimb(); finishSlashHold("cancel"); });
+  document.addEventListener("pointerlockchange", () => {
+    if (document.pointerLockElement !== renderer.domElement) finishSlashHold("cancel");
+  });
   fpsUi.btn.addEventListener("click", (event) => {
     if (event.detail > 0) fpsUi.btn.blur();
     setCameraMode(cameraMode === "player" ? "cinematic" : "player");
@@ -2405,8 +2446,17 @@ function bindUi() {
   }
   let pointerDownPos = null;
   renderer.domElement.addEventListener("pointerdown", (e) => {
-    if (e.button === 0) pointerDownPos = [e.clientX, e.clientY];
+    if (e.button === 0 && canChargeSlash() && document.pointerLockElement === renderer.domElement) {
+      startSlashHold("mouse:0");
+      pointerDownPos = null;
+      e.preventDefault();
+    } else if (e.button === 0) pointerDownPos = [e.clientX, e.clientY];
   });
+  window.addEventListener("pointerup", e => {
+    if (e.button === 0) finishSlashHold("release", "mouse:0");
+  });
+  window.addEventListener("pointercancel", () => finishSlashHold("cancel"));
+
   renderer.domElement.addEventListener("pointerup", (e) => {
     if (e.button !== 0 || !pointerDownPos) return;
     const dist = Math.hypot(e.clientX - pointerDownPos[0], e.clientY - pointerDownPos[1]);
@@ -2423,8 +2473,9 @@ function bindUi() {
     }
   });
   ui.slowmo.addEventListener("click", () => send({ type: "toggle_slowmo" }));
-  ui.reset.addEventListener("click", () => send({ type: "reset" }));
+  ui.reset.addEventListener("click", () => { finishSlashHold("cancel"); send({ type: "reset" }); });
   ui.scene.addEventListener("change", () => {
+    finishSlashHold("cancel");
     send({ type: "switch_scene", scene_id: ui.scene.value });
     ui.scene.blur();
   });
@@ -2558,6 +2609,7 @@ window.__ANIME_ARENA__ = {
       actors: [...actors.keys()],
       buildings: state?.buildings?.length ?? 0,
       visibleBuildingProxies: [...buildings.values(), ...glbArenaShells.values()].filter((obj) => obj.visible).length,
+      slashSpread: dismantleContactFx.diagnostics,
       projectiles: projectiles.size,
       blackHoles: blackHoles.size,
       domains: domainClashVfx.size,

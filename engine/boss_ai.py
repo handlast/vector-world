@@ -178,6 +178,21 @@ def _actor_pos(actor) -> tuple[float, float, float]:
     return (float(ax), by, float(az))
 
 
+# Voxel humanoid stature in the arena's shared units (5.844 / 1.8 per metre).
+# Legacy center_height belongs to the old collision/model and is above these heads.
+_VOXEL_DUELIST_STATURE = {"ryomen_sukuna": 1.87, "gojo_satoru": 1.90}
+
+
+def slash_release_point(actor):
+    """Hand/chest plane at the actor's authoritative support height."""
+    height = _VOXEL_DUELIST_STATURE.get(getattr(actor, "preset", ""))
+    if height is None:
+        return _actor_pos(actor)
+    x, z = actor.anchor
+    y = float(actor.base_y) + height * (5.844 / 1.8) * float(actor.size) * 0.61
+    return (float(x), y, float(z))
+
+
 def _nearest_intact_structure(game, x: float, z: float, max_dist: float = 28.0):
     """Return (center_dist, collider, edge_dist) for the closest intact skyscraper/midrise/pillar."""
     coll = getattr(game, "collision", None)
@@ -358,7 +373,7 @@ def _pick_skill(actor, target, profile: AIProfile, *, game=None) -> str:
     return top_pool[cast_n % len(top_pool)]
 
 
-def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIProfile, *, cast_plan=None, power_scale=1.0, loadout_cast_id="", **_) -> float:
+def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIProfile, *, cast_plan=None, power_scale=1.0, loadout_cast_id="", impact=None, slash_charge=None, **_) -> float:
     """Apply damage, adaptation wheel progression, knockback impulse, and VFX/destruction."""
     base_dmg, dtype, dest_mode, dest_r, dest_str = SKILL_DAMAGE_PROFILE.get(
         skill_name, (40.0, "impact", "blast", 5.5, 1.1)
@@ -584,9 +599,10 @@ def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIP
         target.knockback_vel = [ux_kb * kb, uz_kb * kb]
 
     # Trigger real universal environment destruction at impact point!
-    scene_destruction.destroy(game, dest_mode, (tx, max(1.0, ty * 0.5), tz), dest_r, strength=dest_str)
+    if slash_charge is None:
+        scene_destruction.destroy(game, dest_mode, (tx, max(1.0, ty * 0.5), tz), dest_r, strength=dest_str)
     # Super-long skill ray-carving: Dismantle / World Slash / Purple / Red / Fuga slice straight through background skyscrapers!
-    if skill_name in ("dismantle", "world_cutting_slash", "hollow_purple", "unlimited_purple", "reversal_red", "fuga_flame"):
+    if slash_charge is None and skill_name in ("dismantle", "world_cutting_slash", "hollow_purple", "unlimited_purple", "reversal_red", "fuga_flame"):
         ray_mode = "shred" if skill_name in ("dismantle", "world_cutting_slash") else "erase"
         ray_r = 9.5 if skill_name in ("world_cutting_slash", "unlimited_purple", "hollow_purple") else 6.8
         ray_hit_total = 0
@@ -606,7 +622,7 @@ def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIP
                     cooldown=0.8,
                 )
     # Environmental Debris Throw (R26): hurl massive concrete skyscraper rubble at opponent!
-    if int(getattr(attacker, "ai_cast_count", 0)) % 3 == 2 and getattr(game, "combat_feel", None) is not None:
+    if slash_charge is None and int(getattr(attacker, "ai_cast_count", 0)) % 3 == 2 and getattr(game, "combat_feel", None) is not None:
         _feel_env = game.combat_feel
         if hasattr(_feel_env, "spawn_projectile"):
             _feel_env.spawn_projectile(
@@ -648,7 +664,17 @@ def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIP
         cam_pos = getattr(getattr(game, "camera", None), "position", None)
         tpos = (tx, ty + 2.8, tz)
         # Spawn crisp 3D anime melee slash arc & impact cross spark so every hit reads clearly!
-        if hasattr(game, "combat_feel") and hasattr(game.combat_feel, "spawn_slash_arc"):
+        # Typed, damage-confirmed cuts replace the legacy decorative laser cards.
+        native_cut = skill_name == "dismantle"
+        if native_cut and actual > 0 and hasattr(feel, "observe_skill_contact"):
+            origin, center = _actor_pos(attacker), _actor_pos(target)
+            point, direction = impact if impact is not None else (
+                center, tuple(b - a for a, b in zip(origin, center)),
+            )
+            feel.observe_skill_contact(skill_name, "actor_hit", point=point, direction=direction,
+                                       actor_id=attacker.identifier, target_id=target.identifier, damage=actual,
+                                       charge=slash_charge or 0.0)
+        if not native_cut and hasattr(feel, "spawn_slash_arc"):
             arc_col = "#00f5ff" if getattr(attacker, "faction", "") == "team_a" else "#ff2a6d"
             if skill_name in ("black_flash", "world_cutting_slash"):
                 arc_col = "#ffffff"
@@ -1357,6 +1383,8 @@ def step_all(game, dt: float) -> list[str]:
                     )
                     origin = _actor_pos(actor)
                     aim = _actor_pos(target)
+                    if skill == "dismantle":
+                        origin, aim = slash_release_point(actor), slash_release_point(target)
                     if locked_world_slash:
                         # Aim was captured before the tell. No reacquisition after Blue moves.
                         aim = tuple(x + d for x, d in zip(origin, actor._duel_slash_vector))

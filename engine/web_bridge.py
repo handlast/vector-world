@@ -33,6 +33,7 @@ import prompt_rule_compiler
 import scene_destruction
 import shinjuku_duel
 import skill_ab
+import slash_charge
 import tactical_combat
 import vector_loadout
 import vector_rules_100
@@ -107,11 +108,15 @@ class ArenaBridge:
         self._vector_actor_points = 0
         self.skill_ab = None
         self._skill_ab_sequence = 0
+        self._slash_holds = {}
+        self._slash_ready_at = {}
         self._start_game(scene_id)
 
     def _start_game(self, scene_id: str, *, scene_path=None):
         domain_sequence = self.game.domain_manager.event_sequence if self.game is not None else 0
         self.close()
+        self._slash_holds.clear()
+        self._slash_ready_at.clear()
         self.skill_ab = None
         self.scene_id = scene_id
         runtime_root = ROOT / "tmp"
@@ -657,6 +662,7 @@ class ArenaBridge:
                     "void_controlled": domain_engine.void_controlled(actor),
                     "player_controlled": player_controlled,
                     "skill_windup": skill_windup,
+                    "slash_charge": self._slash_hold_state(actor),
                     "domain_burnout": round(float(getattr(actor, "domain_burnout", 0.0)), 2),
                     "tactical_state": str(getattr(actor, "_tactical_state", "neutral") or "neutral"),
                     "tactical_tag": str(getattr(actor, "_tactical_tag", "") or ""),
@@ -887,6 +893,7 @@ class ArenaBridge:
                 }
                 for field in self.game.black_holes
             ],
+            "skill_contacts": list(self.game.combat_feel.skill_contacts),
             "slash_arcs": [
                 {
                     "origin": [round(float(v), 3) for v in arc.origin],
@@ -968,6 +975,10 @@ class ArenaBridge:
                 actor._wall_hold_next=now+.12
                 vertical_traversal.launch(self.game,actor,actor._wall_hold_axis,wall_only=True)
         self.game.update(effective_dt)
+        for actor_id, (_, start) in tuple(self._slash_holds.items()):
+            actor = self._actor(actor_id)
+            if self._slash_unavailable(actor) or self.game.elapsed - start > slash_charge.EXPIRES_SECONDS:
+                self._slash_holds.pop(actor_id, None)
         self.director.step(self, effective_dt)
         self.vector_compiler.step(self, effective_dt)
         if self.scene_id == "skill_test_range":
@@ -1268,6 +1279,10 @@ class ArenaBridge:
                 if training_range and training_lock is not None
                 else boss_ai._actor_pos(actor)
             )
+            if skill == "dismantle" and not training_range:
+                origin = boss_ai.slash_release_point(actor)
+                if aim is None:
+                    target_pt = boss_ai.slash_release_point(opponent)
             dest_radius = (
                 scene_destruction.CITY_BLOCK_CENTER_TO_CORNER_M
                 if training_range and skill == "fuga_flame" else radius
@@ -1333,6 +1348,8 @@ class ArenaBridge:
                 origin, aim = tuple(lock["ray_origin"]), tuple(lock["impact"])
         else:
             aim = boss_ai._actor_pos(opponent)
+            if plan.carrier_id == "dismantle":
+                origin, aim = boss_ai.slash_release_point(actor), boss_ai.slash_release_point(opponent)
         self.game.combat_feel.spawn_cast_plan(
             actor, plan, origin, aim,
             power=damage, dest_mode=mode, dest_radius=radius, strength=strength,
@@ -1340,10 +1357,102 @@ class ArenaBridge:
         )
         return {"ok": True, "actor": actor.identifier, "skill": plan.carrier_id, "slot": slot}
 
+    def _slash_unavailable(self, actor):
+        if actor is None or not actor.alive or actor.preset != shinjuku_duel.SUKUNA_PRESET:
+            return "wrong_caster"
+        if not getattr(actor, "_player_controlled", False):
+            return "not_player_controlled"
+        if float(getattr(actor, "domain_burnout", 0.0)) > 0.0:
+            return "ct_burnout"
+        if (domain_engine.void_controlled(actor) or actor.time_lock_remaining > 0.0
+                or actor.freeze_remaining > 0.0 or actor.stagger_remaining > 0.0):
+            return "interrupted"
+        chant = self.director.active_chant
+        if chant is not None and chant.caster_id == actor.identifier:
+            return "cast_busy"
+        return None
+
+    def _slash_hold_state(self, actor):
+        hold = self._slash_holds.get(actor.identifier)
+        if hold is None:
+            return None
+        skill, started = hold
+        return {"skill": skill, "progress": round(slash_charge.fraction(self.game.elapsed-started), 4),
+                "max_seconds": slash_charge.MAX_SECONDS}
+
+    def _handle_slash_charge(self, command):
+        skill, phase = command.get("skill", ""), command.get("phase", "")
+        result = {"ok": False, "command": "slash_charge", "skill": skill, "phase": phase}
+        if not isinstance(skill, str) or skill not in slash_charge.SKILLS or phase not in ("start","release","cancel"):
+            return {**result, "reason": "invalid_slash_charge"}
+        actor_id = str(command.get("actor_id", ""))
+        actor = self.game.roster.actors.get(actor_id)
+        hold = self._slash_holds.get(actor_id)
+        if phase == "cancel":
+            if hold is not None and hold[0] == skill:
+                self._slash_holds.pop(actor_id, None)
+            return {**result, "ok": True}
+        blocked = self._slash_unavailable(actor)
+        if blocked:
+            self._slash_holds.pop(actor_id, None)
+            return {**result, "reason": blocked}
+        now = float(self.game.elapsed)
+        actor._last_player_input_at = now
+        if phase == "start":
+            if hold is not None:
+                return {**result, "reason": "cast_busy"}
+            if now < self._slash_ready_at.get(actor_id, -1.):
+                return {**result, "reason": "cooldown"}
+            self._slash_holds[actor_id] = (skill, now)
+            return {**result, "ok": True, "max_seconds": slash_charge.MAX_SECONDS}
+        if hold is None or hold[0] != skill:
+            return {**result, "reason": "not_charging"}
+        self._slash_holds.pop(actor_id)
+        elapsed = now - hold[1]
+        if elapsed > slash_charge.EXPIRES_SECONDS:
+            return {**result, "reason": "charge_expired"}
+        charge = slash_charge.fraction(elapsed)
+        self._slash_ready_at[actor_id] = now + slash_charge.COOLDOWN
+        origin = boss_ai.slash_release_point(actor)
+        if command.get("yaw") is not None:
+            heading = slash_charge.direction(_finite(command["yaw"]), _finite(command.get("pitch")))
+        else:
+            opponent = self._opponent(actor)
+            if opponent is None:
+                return {**result, "reason": "no_target", "charge": charge}
+            aim = boss_ai.slash_release_point(opponent)
+            d = math.dist(origin, aim)
+            heading = tuple((b-a)/d for a,b in zip(origin, aim)) if d > .001 else (0.,0.,-1.)
+        feel = self.game.combat_feel
+        base, _, mode, radius, strength = boss_ai.SKILL_DAMAGE_PROFILE[skill]
+        reply = {**result, "ok": True, "charge": round(charge,4),
+                 "direction": [round(v, 4) for v in heading]}
+        opponent = self._opponent(actor)
+        if opponent is not None:
+            shinjuku_duel.record_completed_duel_skill(actor, opponent, skill)
+        reach = 38. + 26. * charge
+        shot = feel.spawn_projectile(
+            actor_id, actor.faction, skill, origin, slash_charge.along(origin,heading,reach),
+            power=base*(1.+.85*charge), dest_mode=mode, dest_radius=radius*(1.+.55*charge), strength=strength,
+        )
+        shot.slash_charge = charge
+        lanes, shot.slash_width, shot.slash_height = slash_charge.net_lanes(heading, charge)
+        shot.slash_lanes = [offset for offset in lanes if not any(offset) or slash_charge.first_solid(
+            self.game.collision, origin, tuple(v+o for v,o in zip(origin,offset)),
+        ) is None]
+        shot.slash_density = len(shot.slash_lanes)
+        shot.radius = 1.5 + .9 * charge
+        shot.power_scale = 1. + .85 * charge
+        shot.remaining = reach / math.sqrt(sum(v*v for v in shot.velocity))
+        return {**reply, "outcome": "launched", "projectile_ids": [shot.identifier],
+                "density": shot.slash_density}
+
     def apply_command(self, command: dict):
         if not isinstance(command, dict):
             raise ValueError("command must be an object")
         kind = str(command.get("type") or command.get("command") or "").strip()
+        if kind == "slash_charge":
+            return self._handle_slash_charge(command)
         if kind == "skill_ab_setup":
             return self._setup_skill_ab(command.get("variant"))
         if kind == "skill_ab_cast":
@@ -1445,7 +1554,10 @@ class ArenaBridge:
                 for other_a in self.game.roster.actors.values():
                     if other_a is not actor and not getattr(other_a, "_test_dummy", False):
                         other_a._player_controlled = False
+                        self._slash_holds.pop(other_a.identifier, None)
             actor._player_controlled = is_active
+            if not is_active:
+                self._slash_holds.pop(actor.identifier, None)
             if actor._player_controlled:
                 actor._last_player_input_at = float(self.game.elapsed)
             if command.get("yaw") is not None:
@@ -1470,6 +1582,8 @@ class ArenaBridge:
                 blocked = self._move_player(actor, vx * 9.0 / 60.0, vz * 9.0 / 60.0, slide=True)
             skill_result = None
             if skill_key := str(command.get("skill_key", "")):
+                if actor.identifier in self._slash_holds:
+                    return {"ok": False, "reason": "cast_busy"}
                 loadout = getattr(actor, "_vector_loadout", None)
                 if loadout is not None and skill_key in vector_loadout.SLOTS and loadout.get(skill_key):
                     return {
@@ -1666,6 +1780,8 @@ class ArenaBridge:
             if actor is None:
                 raise ValueError("player actor unavailable")
             actor._last_player_input_at = float(self.game.elapsed)
+            if actor.identifier in self._slash_holds:
+                return {"ok": False, "reason": "cast_busy"}
             loadout = getattr(actor, "_vector_loadout", None)
             if loadout is not None and loadout.get("LMB"):
                 return self._cast_loadout_slot(actor, "LMB")

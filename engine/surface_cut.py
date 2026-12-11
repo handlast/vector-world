@@ -78,7 +78,7 @@ def _clip(poly, axis, edge, sign):
     return out
 
 
-def trace(vectors, start, end, profile="blade"):
+def trace(vectors, start, end, profile="blade", *, scale=1.):
     """Return (actual contact, outward normal, same-face clipped cut polygons)."""
     spec = PROFILES[profile]
     a, b = np.asarray(start, dtype=float), np.asarray(end, dtype=float)
@@ -103,7 +103,7 @@ def trace(vectors, start, end, profile="blade"):
     across = np.cross(n, along)
     p = a + t * d
     marks = []
-    reach = max(math.hypot(x,y) for x,y in spec.outline)
+    reach = scale * max(math.hypot(x,y) for x,y in spec.outline)
     for idx, lo, hi in _cells(vectors, p, p, reach + .04):
         face = lo[axis] if n[axis] < 0 else hi[axis]
         if vectors.owner[first] != vectors.owner[idx] or abs(face - p[axis]) > .035:
@@ -111,7 +111,7 @@ def trace(vectors, start, end, profile="blade"):
         # Face-clipped taper: the cut is a narrow plane, not a radius around impact.
         c = p.copy()
         c[axis] = face
-        poly = [c + s * along + w * across for s, w in spec.outline]
+        poly = [c + scale * (s * along + w * across) for s, w in spec.outline]
         for k in range(3):
             if k != axis:
                 poly = _clip(poly, k, lo[k], 1)
