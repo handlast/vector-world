@@ -31,6 +31,7 @@ RULES = {
     "draw": SceneRule("uproot", 7.2, 1.25),
     "pressure": SceneRule("blast", 6.8, 1.35),
     "cut": SceneRule("sweep", 1.45, 1.45),
+    "crater_mouth": SceneRule("surface_crater", 1.45, .8, depth=.52),
     "world_cut": SceneRule("plane", 2.6, 2.),
     "touch": SceneRule("touch", .9, 1.15),
     "strike": SceneRule("loose", 2.6, 2.),
@@ -47,7 +48,7 @@ RULES = {
 SKILLS = {
     "lapse_blue":"draw", "reversal_red":"pressure", "dismantle":"cut", "zero_dismantle":"touch",
     "spatial_slash":"touch", "cleave":"touch", "world_cutting_slash":"world_cut",
-    "black_flash":"strike", "arcane_impact":"strike", "agito_serpent_lash":"touch",
+    "black_flash":"strike", "arcane_impact":"strike", "magic_missile":"crater_mouth", "agito_serpent_lash":"touch",
     "fuga_flame":"fire", "starfall_meteor":"blast", "agito_nue_lightning":"blast",
     "black_hole":"pull", "hollow_purple":"purple", "unlimited_purple":"great_purple",
     "debris_throw":"strike", "malevolent_shrine":"shrine", "unlimited_void":"void",

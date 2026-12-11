@@ -12,6 +12,8 @@ import { VRMLoaderPlugin, VRMUtils } from "/vendor/three-vrm/three-vrm.module.mi
 import { VectorArenaRenderer } from "/vector_renderer.js?v=20261210-vectorfix6";
 import { AnimeFxDirector } from "/anime_fx_director.js";
 import { WorldSlashFx } from "/world_slash_fx.js";
+import { makeDismantleBlade, isTravelingSlash } from "/slash_contact_fx.js";
+import { SurfaceCutFx } from "/surface_cut_fx.js";
 import { AnimeAudioSynth } from "/anime_audio.js";
 import { AnimeCombatRig } from "/anime_combat_rig.js";
 import { DomainClashVfx } from "/domain_clash_vfx.js";
@@ -1382,6 +1384,7 @@ const projectileDirection = new THREE.Vector3();
 const projectileDelta = new THREE.Vector3();
 const projectileMid = new THREE.Vector3();
 const impactMarks = [];
+const surfaceCutFx = new SurfaceCutFx(scene, vectorRenderer.envLayer);
 const seenProjectileEvents = new Set();
 
 function disposeSceneObject(object) {
@@ -1419,7 +1422,7 @@ function addImpactMark(position, color) {
 }
 
 function removeProjectile(projectile, showImpact = true) {
-  if (showImpact && !projectile.impactHandled) {
+  if (showImpact && !projectile.impactHandled && !projectile.blade) {
     addImpactMark(projectile.effectPoint.toArray(), projectile.color);
   }
   for (const object of [projectile.group, projectile.guide, projectile.trailGlow, projectile.trailCore, projectile.targetMarker]) {
@@ -1437,7 +1440,7 @@ function syncProjectileEvents(items) {
       active.effectPoint.set(...(event.destruction_center ?? event.contact));
       active.impactHandled = event.kind !== "miss";
     }
-    if (event.kind !== "miss") {
+    if (event.kind !== "miss" && event.kind !== "surface_cut" && event.skill !== "dismantle") {
       addImpactMark(event.destruction_center ?? event.contact, event.color);
     }
   }
@@ -1488,6 +1491,10 @@ function setProjectileBeam(beam, start, end, radius) {
 }
 
 function updateProjectileGeometry(object) {
+  if (object.blade || object.surfaceProfile === "crater") {
+    object.guide.visible = object.trailCore.visible = object.trailGlow.visible = object.targetMarker.visible = false;
+    return;
+  }
   const current = object.group.position;
   setProjectileBeam(object.trailCore, object.origin, current, Math.max(0.20, object.radius * 0.13));
   setProjectileBeam(object.trailGlow, object.origin, current, Math.max(0.65, object.radius * 0.46));
@@ -1500,6 +1507,7 @@ function updateProjectileGeometry(object) {
 
 function updateProjectileMotion(dt) {
   const now = performance.now();
+  surfaceCutFx.update(now);
   for (const object of projectiles.values()) {
     if (now - object.lastSyncAt < 140) object.group.position.addScaledVector(object.velocity, dt);
     updateProjectileGeometry(object);
@@ -1534,6 +1542,7 @@ function projectileBeam(color, opacity) {
 
 function makeProjectile(item) {
   const group = new THREE.Group();
+  const blade = isTravelingSlash(item);
   const pale = new THREE.Color(item.color).lerp(new THREE.Color("#fff0fc"), 0.44);
   const core = new THREE.Mesh(
     new THREE.IcosahedronGeometry(item.radius * 0.72, 1),
@@ -1547,6 +1556,14 @@ function makeProjectile(item) {
   );
   contour.position.z = -item.radius * 0.28;
   group.add(contour);
+  if (blade) {
+    for (const node of [core, contour]) {
+      group.remove(node); node.geometry.dispose(); node.material.dispose();
+    }
+    const cut = makeDismantleBlade(item.radius, item.color);
+    cut.rotation.z = Math.PI * .10;
+    group.add(cut);
+  }
   const targetMarker = new THREE.Mesh(
     new THREE.RingGeometry(1.25, 1.68, 32),
     new THREE.MeshBasicMaterial({
@@ -1556,7 +1573,7 @@ function makeProjectile(item) {
   );
   targetMarker.renderOrder = 3;
   return {
-    group,
+    group, blade, surfaceProfile: item.surface_profile,
     guide: projectileBeam(item.color, 0.12),
     trailGlow: projectileBeam(item.color, 0.20),
     trailCore: projectileBeam(new THREE.Color(item.color).lerp(new THREE.Color("#ffffff"), 0.58), 0.92),
@@ -2533,6 +2550,7 @@ function applyState(payload) {
     projectiles.rigidBlocks?.clear();
     projectiles.clear();
     seenProjectileEvents.clear();
+    surfaceCutFx.clear();
     for (const object of blackHoles.values()) scene.remove(object.group);
     blackHoles.clear();
     fxDirector.clear();
@@ -2556,6 +2574,7 @@ function applyState(payload) {
   if (payload.vector_rules) vectorRuleHud.update(payload.vector_rules);
   syncRigidBlocks(payload.rigid_blocks);
   syncProjectileEvents(payload.projectile_events);
+  surfaceCutFx.sync(vectorMode ? payload.surface_cuts : []);
   syncProjectiles(payload.projectiles.filter((shot) => !shot.world_slash_lock));
   worldSlashFx.sync(payload);
   syncBlackHoles(payload.black_holes);
@@ -3007,6 +3026,7 @@ window.__ANIME_ARENA__ = {
       },
       lastImpactKind,
       effects: fxDirector.diagnostics,
+      surfaceCutCount: surfaceCutFx.marks.size,
       vectorMode,
       vectorEngine: vectorRenderer.getStats(),
       modelIO: {

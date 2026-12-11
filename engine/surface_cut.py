@@ -1,0 +1,133 @@
+"""Cell-backed shallow cuts; no new body, support, or collision volume."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import math
+
+import numpy as np
+
+
+LENGTH = 6.0
+WIDTH = 0.6
+MAX_CELLS = 24
+MAX_MARKS = 48
+
+@dataclass(frozen=True)
+class SurfaceProfile:
+    angle: float
+    depth: float
+    outline: tuple[tuple[float, float], ...]
+
+
+PROFILES = {
+    "blade": SurfaceProfile(18., .27, (
+        (-3., 0.), (-2.2, -.17), (-.65, -.25), (.65, -.30), (2.4, -.13),
+        (3., 0.), (1.85, .17), (.15, .30), (-1.55, .21))),
+    "crater": SurfaceProfile(0., .52, tuple(
+        (1.45 * math.cos(k * math.tau / 16), 1.45 * math.sin(k * math.tau / 16))
+        for k in range(16)
+    )),
+}
+
+
+def _cells(vectors, a, b, reach=0.0):
+    game = vectors.game
+    slash = game.slash_system
+    raster = game.rasterizer
+    pad = vectors.half_max + reach
+    size = slash.environment_cell_size
+    axes = [range(math.floor((min(x, y) - pad) / size),
+                  math.floor((max(x, y) + pad) / size) + 1)
+            for x, y in zip(a, b)]
+    indexes = sorted({i for x in axes[0] for y in axes[1] for z in axes[2]
+                      for i in slash.environment_cells.get((x, y, z), ())
+                      if i < len(vectors.solid) and vectors.solid[i]
+                      and raster.active[i] and not slash.claimed[i]})
+    for i in indexes:
+        c = raster.positions[i] + raster.offsets[i]
+        h = float(vectors.half_sizes[i])
+        hy = h * .28 if -.35 < c[1] < .45 else h
+        half = np.array([h, hy, h])
+        yield i, c - half, c + half
+
+
+def _entry(a, d, lo, hi):
+    near, far, axis = -math.inf, 1.0, -1
+    for k in range(3):
+        if abs(d[k]) < 1e-9:
+            if not lo[k] <= a[k] <= hi[k]:
+                return None
+            continue
+        x, y = sorted(((lo[k] - a[k]) / d[k], (hi[k] - a[k]) / d[k]))
+        if x > near:
+            near, axis = x, k
+        far = min(far, y)
+        if near > far:
+            return None
+    return (near, axis) if axis >= 0 and 0 <= near <= far else None
+
+
+def _clip(poly, axis, edge, sign):
+    out = []
+    for p, q in zip(poly, poly[1:] + poly[:1]):
+        dp, dq = sign * (p[axis] - edge), sign * (q[axis] - edge)
+        if dp >= -1e-8:
+            out.append(p)
+        if (dp >= 0) != (dq >= 0):
+            out.append(p + (q - p) * (dp / (dp - dq)))
+    return out
+
+
+def trace(vectors, start, end, profile="blade"):
+    """Return (actual contact, outward normal, same-face clipped cut polygons)."""
+    spec = PROFILES[profile]
+    a, b = np.asarray(start, dtype=float), np.asarray(end, dtype=float)
+    d = b - a
+    hit = None
+    for i, lo, hi in _cells(vectors, a, b):
+        entry = _entry(a, d, lo, hi)
+        if entry is not None and (hit is None or entry[0] < hit[0]):
+            hit = (*entry, i)
+    if hit is None:
+        return None
+    t, axis, first = hit
+    n = np.zeros(3)
+    n[axis] = -1.0 if d[axis] > 0 else 1.0
+    # Keep the same diagonal read on different wall orientations.
+    u = np.cross([0., 1., 0.], n)
+    if not u.any():
+        u = np.array([1., 0., 0.])
+    v = np.cross(n, u)
+    theta = math.radians(spec.angle)
+    along = u * math.cos(theta) + v * math.sin(theta)
+    across = np.cross(n, along)
+    p = a + t * d
+    marks = []
+    reach = max(math.hypot(x,y) for x,y in spec.outline)
+    for idx, lo, hi in _cells(vectors, p, p, reach + .04):
+        face = lo[axis] if n[axis] < 0 else hi[axis]
+        if vectors.owner[first] != vectors.owner[idx] or abs(face - p[axis]) > .035:
+            continue
+        # Face-clipped taper: the cut is a narrow plane, not a radius around impact.
+        c = p.copy()
+        c[axis] = face
+        poly = [c + s * along + w * across for s, w in spec.outline]
+        for k in range(3):
+            if k != axis:
+                poly = _clip(poly, k, lo[k], 1)
+                poly = _clip(poly, k, hi[k], -1)
+        if len(poly) < 3:
+            continue
+        marks.append((idx, [(q + n * .016).tolist() for q in poly]))
+    marks.sort(key=lambda item: (item[0] != first, item[0]))
+    return p.tolist(), n.tolist(), marks[:MAX_CELLS]
+
+
+def visible_marks(records, game):
+    raster, claimed = game.rasterizer, game.slash_system.claimed
+    return [{"id": mark_id, "normal": normal, "profile": profile,
+             "depth": PROFILES[profile].depth,
+             "polygons": {str(i): poly for i, poly in pieces
+                          if raster.active[i] and not claimed[i]}}
+            for mark_id, normal, pieces, profile in records
+            if any(raster.active[i] and not claimed[i] for i, _ in pieces)]

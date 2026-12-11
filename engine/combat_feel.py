@@ -15,8 +15,10 @@ import numpy as np
 
 import scene_destruction
 import skill_scene_interactions
+from skill_composition import SKILL_BLUEPRINTS
 import skeleton_rig
 import sound_fx
+import surface_cut
 
 
 @dataclass
@@ -89,6 +91,7 @@ class CombatProjectile:
     loadout_resolved: bool = False
     slash_lock: tuple[tuple[float, float, float], tuple[float, float, float]] | None = None
     slash_passed: bool = False
+    surface_profile: str | None = None
 
 
 PROJECTILE_VISUALS = {
@@ -99,6 +102,7 @@ PROJECTILE_VISUALS = {
     "dismantle":           ("#ff7888", "/", 1.5, 76.0, True,  2),
     "world_cutting_slash": ("#ffffff", "=", 2.6, 86.0, True,  6),
     "fuga_flame":          ("#ff9b38", "*", 2.4, 56.0, False, 1),
+    "magic_missile":      ("#83cae9", "*", .83, 57.0, False, 1),
     "starfall_meteor":     ("#ffaa44", "@", 2.5, 50.0, False, 1),
     "agito_nue_lightning": ("#72eeff", "Z", 1.7, 72.0, True,  2),
     "black_hole":          ("#9b6bff", "@", 2.3, 40.0, True,  3),
@@ -124,6 +128,7 @@ class CombatFeelEngine:
         self.clash_events: list[str] = []
         self.world_slash_events = deque(maxlen=16)
         self._world_slash_seq = 0
+        self.surface_cuts = deque(maxlen=surface_cut.MAX_MARKS)
         self.projectile_events = deque(maxlen=32)
         self._projectile_event_seq = 0
         self.blue_releases = deque(maxlen=16)
@@ -152,6 +157,7 @@ class CombatFeelEngine:
         self.clash_events.clear()
         self.world_slash_events.clear()
         self.projectile_events.clear()
+        self.surface_cuts.clear()
         self.blue_releases.clear()
         self.loadout_impacts.clear()
         self.loadout_terminals.clear()
@@ -287,10 +293,15 @@ class CombatFeelEngine:
         dest_mode: str,
         dest_radius: float,
         strength: float,
+        surface_profile: str | None = None,
     ) -> CombatProjectile:
         color, glyph, radius, speed, pierce, budget = PROJECTILE_VISUALS.get(
             skill_name, ("#ffdd77", "*", 1.6, 58.0, True, 2)
         )
+        if surface_profile is None:
+            surface_profile = getattr(SKILL_BLUEPRINTS.get(skill_name), "surface_profile", None)
+        if surface_profile is not None and surface_profile not in surface_cut.PROFILES:
+            raise ValueError("invalid surface profile")
         dx = float(target_pos[0]) - float(origin[0])
         dy = float(target_pos[1]) - float(origin[1])
         dz = float(target_pos[2]) - float(origin[2])
@@ -318,6 +329,7 @@ class CombatFeelEngine:
             target=launch_target,
             pierce_buildings=pierce,
             pierce_budget=budget,
+            surface_profile=surface_profile,
         )
         if skill_name == "world_cutting_slash":
             proj.slash_lock = (tuple(origin), tuple(target_pos))
@@ -369,6 +381,7 @@ class CombatFeelEngine:
                 actor.identifier, actor.faction, plan.carrier_id, origin, point,
                 power=plan.per_projectile_power(power), dest_mode=dest_mode,
                 dest_radius=dest_radius, strength=strength / len(points),
+                surface_profile=plan.surface_profile,
             )
             shot.cast_plan = plan
             shot.loadout_cast_id = cast_id
@@ -454,6 +467,24 @@ class CombatFeelEngine:
             # doesn't hit, and a shot through a real opening doesn't consume
             # its pierce budget on the old building footprint.
             vectors = getattr(collision, "vector_buildings", None)
+            has_structural_terminal = bool(proj.cast_plan and any(
+                effect.event == "on_block" and effect.action == "surface_chip"
+                for effect in proj.cast_plan.terminals
+            ))
+            if vectors is not None and proj.surface_profile and not has_structural_terminal:
+                cut = surface_cut.trace(vectors, proj.trail[-1], proj.position, proj.surface_profile)
+                if cut is not None:
+                    contact, normal, polygons = cut
+                    proj.first_contact = tuple(contact)
+                    proj.first_contact_kind = "surface_cut"
+                    self.record_projectile_event(proj, "surface_cut", contact)
+                    if polygons:
+                        self.surface_cuts.append((self._projectile_event_seq, normal, polygons, proj.surface_profile))
+                    self._resolve_loadout_terminal(game, proj, "on_block", contact, reason="terrain")
+                    self.trigger_shake(.15, .09, origin=contact, cam_pos=cam_pos)
+                    dead_ids.add(proj.identifier)
+                # Exact first-face collision is authoritative for this lightweight cut.
+                continue
             if vectors is None:
                 structure_hit = collision is not None and collision.blocked(proj.position[0], proj.position[2])
             else:

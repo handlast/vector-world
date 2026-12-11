@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import skill_effects
+from surface_cut import PROFILES as SURFACE_PROFILES
 
 
 MAX_SLOT_COMPONENTS = 5
@@ -45,6 +46,7 @@ class SkillBlueprint:
     split_gap: float = 1.15
     mana_cost: float = 18.0
     cooldown: float = 1.0
+    surface_profile: str | None = None
 
 
 SKILL_TYPE_GROUPS = {gid: {"label": lbl, "skills": ()} for gid, lbl in _GROUP_LABELS.items()}
@@ -69,6 +71,8 @@ def validate_skill_blueprint(bp: SkillBlueprint) -> SkillBlueprint:
         raise ValueError(f"unknown cast_kind: {bp.cast_kind!r}")
     if bp.vector_strength <= 0.0 or bp.radius < 0.0 or bp.duration <= 0.0:
         raise ValueError("vector_strength and duration must be positive, radius non-negative")
+    if bp.surface_profile is not None and bp.surface_profile not in SURFACE_PROFILES:
+        raise ValueError("unknown surface impact profile")
     return bp
 
 
@@ -100,7 +104,7 @@ def register_skill(bp: SkillBlueprint, *, spec: skill_effects.SkillSpec | None =
 _BUILTIN_SKILLS = (
     ("spatial_slash", "slash_spatial", "空间斩击", "slash", 2, "//", "#ffc45d", skill_effects.SPATIAL_SLASH, "slash", 4.5, 0.45, {}),
     ("cleave", "slash_spatial", "捌", "cleave", 2, "X/", "#ff6b6b", skill_effects.CLEAVE, "slash", 4.5, 0.45, {"ignore_armor": True}),
-    ("dismantle", "slash_spatial", "解", "dismantle", 2, "##", "#ff9e7d", skill_effects.DISMANTLE, "slash", 4.5, 0.45, {}),
+    ("dismantle", "slash_spatial", "解", "dismantle", 2, "##", "#ff9e7d", skill_effects.DISMANTLE, "slash", 4.5, 0.45, {"surface_profile": "blade"}),
     ("world_cutting_slash", "slash_spatial", "世界斩", "world_cut", 2, "W/", "#ffffff", skill_effects.WORLD_CUTTING_SLASH, "slash", 5.5, 0.6, {"ignore_armor": True, "freeze_seconds": 0.55, "split_gap": 1.85}),
     ("black_hole", "force_gravity", "黑洞", "attract", 3, "@@", "#b58cff", skill_effects.BLACK_HOLE, "black_hole", 13.0, 2.4, {}),
     ("lapse_blue", "force_gravity", "术式顺转·苍", "blue_vortex", 3, "(B)", "#4db8ff", skill_effects.LAPSE_BLUE, "field", 13.0, 2.2, {}),
@@ -109,6 +113,7 @@ _BUILTIN_SKILLS = (
     ("gravity_crush", "force_gravity", "重力碾压", "gravity_crush", 3, "vv", "#a87cff", skill_effects.GRAVITY_CRUSH, "field", 12.5, 1.5, {}),
     ("vortex_lift", "force_gravity", "风暴龙卷", "vortex_lift", 3, "~~", "#7ef2c9", skill_effects.VORTEX_LIFT, "field", 12.0, 2.4, {}),
     ("arcane_impact", "magic_arcane", "奥术冲击", "arcane_impact", 3, "<>", "#5ce1e6", skill_effects.ARCANE_IMPACT, "field", 13.5, 0.85, {}),
+    ("magic_missile", "magic_arcane", "魔法飞弹", "magic_missile", 2, ".*", "#83cae9", skill_effects.ARCANE_IMPACT, "field", 4.0, 0.65, {"surface_profile": "crater"}),
     ("fuga_flame", "magic_arcane", "灶·开", "flame_arrow", 3, "^^", "#ff8c2b", skill_effects.FUGA_FLAME, "field", 14.0, 1.6, {}),
     ("frost_nova", "magic_arcane", "极寒新星", "frost_nova", 4, "**", "#9be8ff", skill_effects.FROST_NOVA, "field", 13.0, 2.2, {}),
     ("lightning_chain", "magic_arcane", "雷霆连锁", "lightning_chain", 3, "Z>", "#fff066", skill_effects.LIGHTNING_CHAIN, "field", 15.0, 0.8, {}),

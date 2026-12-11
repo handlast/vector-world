@@ -83,6 +83,8 @@ MAX_CELL_SCAN_SPAN = 4
 RIGID_BLOCK_CELL_SIZE = 2.2
 SUPPORT_CELL_SIZE = 2.2
 GROUND_ANCHOR_TOLERANCE = 1.35
+STANDARD_TARGET_CONTACT_TOLERANCE = 0.02
+STANDARD_TARGET_CONTACT_EPSILON = 1e-4
 GRAVITY = 22.0
 GROUND_RESTITUTION = 0.28
 GROUND_FRICTION = 0.62
@@ -736,12 +738,28 @@ def _trigger_structural_collapse(
             cell_min_y[key] = py
             cell_center_xz[key] = (float(pos[i, 0]), float(pos[i, 2]))
 
+    # Training targets store cell centers, not contact surfaces. Use the
+    # original body's vertical pitch: a missing bottom layer must not turn
+    # the lowest surviving sample into a new anchor.
+    target_half_y = 0.0
+    if target_parts and building is not None:
+        base_y = np.unique(np.round(game.rasterizer.positions[building, 1], 4))
+        if len(base_y) > 1:
+            target_half_y = 0.5 * float(np.diff(base_y).min())
+        elif len(base_y) == 1:
+            # Blueprint target cells are authored from y=0.
+            target_half_y = max(0.0, float(base_y[0]))
+
     # Identify grounded load-bearing anchor cells (touching ground or boundary of scan column)
+    anchor_tolerance = (
+        STANDARD_TARGET_CONTACT_TOLERANCE + STANDARD_TARGET_CONTACT_EPSILON
+        if target_parts and building is not None else GROUND_ANCHOR_TOLERANCE
+    )
     grounded: set[tuple[int, int, int]] = set()
     for key, min_y in cell_min_y.items():
         cx, cz = cell_center_xz[key]
         gy = float(ground_fn(cx, cz))
-        if min_y <= gy + GROUND_ANCHOR_TOLERANCE:
+        if min_y - target_half_y <= gy + anchor_tolerance:
             grounded.add(key)
         elif building is None and math.hypot(cx - float(damage_center[0]), cz - float(damage_center[2])) >= scan_r * 0.88:
             # Connected to intact structure outside our local scan cylinder
@@ -835,15 +853,24 @@ def _trigger_structural_collapse(
 
 def _rotate_local_pts(local_pts: np.ndarray, omega: np.ndarray, dt: float) -> np.ndarray:
     """Rodrigues 3D incremental rotation of a rigid block's member voxels."""
-    speed = float(np.linalg.norm(omega))
+    # A singleton at its own centroid has no member offset to rotate.
+    if len(local_pts) == 1 and not local_pts[0].any():
+        return local_pts
+    x, y, z = (float(v) for v in omega)
+    speed = math.sqrt(x*x + y*y + z*z)
     angle = speed * dt
     if angle < 1e-4:
         return local_pts
-    axis = omega / speed
+    x, y, z = x/speed, y/speed, z/speed
     c, s = math.cos(angle), math.sin(angle)
-    ax, ay, az = float(axis[0]), float(axis[1]), float(axis[2])
-    k = np.array([[0.0, -az, ay], [az, 0.0, -ax], [-ay, ax, 0.0]], dtype=np.float32)
-    rot = np.eye(3, dtype=np.float32) + s * k + (1.0 - c) * (k @ k)
+    t = 1.0 - c
+    # Closed-form Rodrigues: an identical rigid rotation without allocating
+    # an identity/skew matrix or multiplying K by K for every flying fragment.
+    rot = np.asarray((
+        (c+x*x*t, x*y*t-z*s, x*z*t+y*s),
+        (y*x*t+z*s, c+y*y*t, y*z*t-x*s),
+        (z*x*t-y*s, z*y*t+x*s, c+z*z*t),
+    ), dtype=np.float32)
     return local_pts @ rot.T
 
 
@@ -1058,6 +1085,40 @@ def queue_wave(
             slash_normal=slash_normal,
         )
     )
+
+
+def detach_claimed_batch(game, indices, center) -> int:
+    """Detach exact authoritative hits; leave the floor and unselected cells alone."""
+    if not indices or game.rasterizer is None:
+        return 0
+    _ensure_state(game)
+    hits = np.unique(np.asarray(indices, dtype=np.intp))
+    limit = min(len(game._destructible_env_mask), len(game.rasterizer.positions))
+    hits = hits[(hits >= 0) & (hits < limit)]
+    hits = hits[game._destructible_env_mask[hits] & game.rasterizer.active[hits]
+                & ~game._destruction_claimed[hits]]
+    if not len(hits):
+        return 0
+    game._destruction_claimed[hits] = True
+    slash = getattr(game,"slash_system",None)
+    if slash is not None and getattr(slash,"claimed",None) is not None:
+        slash.claimed[hits[hits < len(slash.claimed)]] = True
+    point = np.asarray(center,dtype=np.float32)
+    blocks = _cluster_into_rigid_blocks(game,hits,"shred",point,1.05)
+    _push(game,DebrisChunk(hits,blocks,2.6,"shred",tuple(map(float,center))))
+    buildings = getattr(getattr(game,"collision",None),"vector_buildings",None)
+    if buildings is None:
+        _trigger_structural_collapse(game,point,4.5,1.05,structure_hits=hits)
+    else:
+        # This high-rate skill may hit a building again before the solver wakes.
+        # One queued check reads every newly removed support; don't run one
+        # collapse search now and the same building again after the physics tick.
+        pending = {id(job[0]) for job in game.pending_collapse_tasks}
+        for body in buildings.affected_buildings(hits):
+            if id(body) not in pending:
+                game.pending_collapse_tasks.append((body, point, 4.5, 1.05))
+                pending.add(id(body))
+    return int(len(hits))
 
 
 def destroy(

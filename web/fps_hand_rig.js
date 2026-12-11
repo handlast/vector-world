@@ -383,7 +383,14 @@ export class FpsHandRig {
       this.fugaBow.visible = true;
       this.fugaBow.position.set(-0.04, -0.08, -0.62);
       this.fugaArrow.position.z = 0.05 + draw * 0.14;
-    } else if (g === "sign_dismantle" || g === "sign_cleave" || g === "sign_world_slash") {
+    } else if (g === "sign_dismantle") {
+      // A short finger-led snap. The heavier palm swing belongs to Cleave.
+      const reach = p < .24 ? -p / .24 * .08 : Math.sin(Math.PI * (p - .24) / .76) * .16;
+      rPos.set(.22 - reach * .45, -.23 + reach * .20, -.60 - reach);
+      rRot.set(.12, -.20 + reach * 2.1, -.29 + reach * 2.0);
+      this._setFingers(this.right, { thumb: [.25, .18, 0], index: [.08, .08, 0],
+        middle: [.13, -.08, 0], ring: [1.38, 0, 0], pinky: [1.42, 0, 0] });
+    } else if (g === "sign_cleave" || g === "sign_world_slash") {
       // Sukuna Slash / World Slash: sweeping palm slash across screen!
       const sweep = Math.sin(Math.min(1.0, p * 1.5) * Math.PI);
       rPos.set(0.24 - sweep * 0.30, -0.20 + sweep * 0.04, -0.62 - sweep * 0.04);

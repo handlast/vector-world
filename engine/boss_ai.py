@@ -123,6 +123,7 @@ PRESET_DEFAULT_ARCHETYPE = {
 }
 
 SKILL_DAMAGE_PROFILE = {
+    "magic_missile":     (28.0, "impact", "blast", 3.0, .80),
     "arcane_impact":     (42.0, "impact", "blast", 5.2, 1.15),
     "spatial_slash":     (48.0, "slash",  "shred", 5.5, 1.15),
     "reversal_red":      (58.0, "force",  "blast", 6.8, 1.35),

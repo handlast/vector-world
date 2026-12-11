@@ -17,6 +17,7 @@ from collections import deque
 from dataclasses import dataclass, field, replace
 
 import scene_destruction
+from domain_shred_batch import ShrineCutBatch
 import sound_fx
 
 
@@ -60,6 +61,7 @@ class ActiveDomainInstance:
     dust_fuel: float = 0.0       # Accumulated pulverized building dust (for Thermobaric Fuga!)
     fuga_detonated: bool = False
     tick_accum: float = 0.0
+    shred_batch: ShrineCutBatch | None = None
     maintain_hp: float = 420.0
     max_maintain_hp: float = 420.0
     opened_at: float = 0.0
@@ -603,7 +605,8 @@ class DomainManager:
             for target in actors:
                 if not target.alive or target.identifier == dom.owner_id or not getattr(target, "roster_visible", True):
                     continue
-                if not boss_ai.are_factions_hostile(dom.faction, getattr(target, "faction", "hostile")):
+                if (dom.spec.sure_hit_effect != "endless_slash" and not boss_ai.are_factions_hostile(
+                        dom.faction,getattr(target,"faction","hostile"))):
                     continue
                 point = _actor_point(target)
                 if not _contains(dom, point) or any(self._competitors(dom, rival) and _contains(rival, point) for rival in domains):
@@ -618,9 +621,23 @@ class DomainManager:
         self._resolve_losses(game, at, self._collect_losses(by_id, contacts), pairs)
         self._refresh_clash(game, at)
         for dom in self.active.values():
-            if dom.clashing or dom.spec.sure_hit_effect != "endless_slash":
+            if dom.spec.sure_hit_effect != "endless_slash":
                 continue
-            dom.tick_accum += dt
+            elapsed = active_step.get(dom.owner_id, 0.0)
+            if elapsed <= _EPSILON:
+                continue
+            # Match actor coverage: erase nothing in the overlap, but keep
+            # attacking street geometry outside an intersecting counter-domain.
+            exclusions = tuple((rival.center, rival.spec.radius) for rival in domains
+                               if self._competitors(dom,rival))
+            if dom.shred_batch is None:
+                dom.shred_batch = ShrineCutBatch()
+            hits = dom.shred_batch.step(game,dom.center,dom.spec.radius,elapsed,exclusions)
+            if hasattr(game,"rasterizer") and game.rasterizer is not None:
+                dom.dust_fuel += hits*1.7
+            if dom.clashing:
+                continue
+            dom.tick_accum += elapsed
             if dom.tick_accum + _EPSILON >= _SURE_HIT_INTERVAL:
                 dom.tick_accum %= _SURE_HIT_INTERVAL
                 self._step_shrine(game, dom, actors, at)
@@ -637,19 +654,6 @@ class DomainManager:
 
         if getattr(game, "rasterizer", None) is None:
             return
-        first_tick = dom.dust_fuel <= 0.0
-        hits = scene_destruction.destroy(game, "shred", dom.center, min(dom.spec.radius * 0.55, 14.0),
-                                         strength=1.35)
-        if first_tick:
-            scene_destruction.queue_wave(
-                game,
-                "shred",
-                dom.center,
-                scene_destruction.CITY_BLOCK_CENTER_TO_CORNER_M,
-                strength=1.35,
-                speed=30.0,
-            )
-        dom.dust_fuel += 22.0 + min(30.0, hits * 0.15)
         if dom.fuga_detonated or dom.dust_fuel < 100.0:
             return
         dom.fuga_detonated = True

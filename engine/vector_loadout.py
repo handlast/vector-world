@@ -18,7 +18,7 @@ SLOTS = ("LMB", "RMB", "1", "2", "3", "4", "5")
 MANA_MAX = 100.0
 MANA_PER_SECOND = 12.0
 PROJECTILE_CARRIERS = frozenset({
-    "dismantle", "lapse_blue", "reversal_red", "fuga_flame", "starfall_meteor",
+    "dismantle", "lapse_blue", "reversal_red", "fuga_flame", "starfall_meteor", "magic_missile",
 })
 
 
@@ -67,6 +67,7 @@ class CastPlan:
     mana_cost: float
     cooldown: float
     terminals: tuple[TerminalEffect, ...] = ()
+    surface_profile: str | None = None
 
     @property
     def carrier_share(self) -> float:
@@ -91,6 +92,7 @@ class CastPlan:
         return {
             "components": list(self.components),
             "carrier_id": self.carrier_id,
+            "surface_profile": self.surface_profile,
             "attributes": list(self.attributes),
             "payloads": [
                 {"attribute": part.attribute, "phenomenon": part.phenomenon, "share": part.share}
@@ -139,7 +141,7 @@ def compile_slot(component_ids) -> CastPlan:
     return CastPlan(
         tuple(sorted(component_ids)), carrier, tuple(value / attribute_total for value in attributes),
         payloads, yaws, round(blueprint.mana_cost + sum(mod.mana for mod in mods), 3),
-        round(blueprint.cooldown + 0.25 * len(mods), 3), terminals,
+        round(blueprint.cooldown + 0.25 * len(mods), 3), terminals, blueprint.surface_profile,
     )
 
 

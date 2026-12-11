@@ -4,6 +4,7 @@ import { CITY_OUTER_CELL_WIDTH, classifyOuterCityFloor } from "./city_floor_layo
 const VEC1_MAGIC = 0x31434556; // "VEC1" little-endian
 const ENV_MAX_SCALE = 9.0;
 const ACTOR_MAX_SCALE = 1.25;
+export const CUT_ROWS = 128;
 
 // Widen only the stable terrain topology identified on the full VEC1 upload.
 // A live voxel still uses its own Y offset; detached structure isn't tagged.
@@ -22,6 +23,7 @@ const FILL_VERTEX = /* glsl */ `
   attribute vec3 instancePos;
   attribute vec4 instanceColorScale;
   attribute float instanceOuterFloor;
+  attribute vec2 instanceWallCutSlots;
 
   uniform float uMaxScale;
   uniform float uFlattenGround;
@@ -35,7 +37,7 @@ const FILL_VERTEX = /* glsl */ `
 
   void main() {
     float scale = instanceColorScale.a * uMaxScale;
-    if (scale <= 0.001) {
+    if (scale <= 0.001 || instanceWallCutSlots.x > 0.5) {
       vVisible = 0.0;
       gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
       return;
@@ -50,7 +52,7 @@ const FILL_VERTEX = /* glsl */ `
   }
 `;
 
-const FILL_FRAGMENT = /* glsl */ `
+export const FILL_FRAGMENT = /* glsl */ `
   uniform vec3 uKeyDir;
   uniform vec3 uRimColor;
   uniform vec3 uShadowTint;
@@ -110,6 +112,7 @@ const OUTLINE_VERTEX = /* glsl */ `
   attribute vec3 instancePos;
   attribute vec4 instanceColorScale;
   attribute float instanceOuterFloor;
+  attribute vec2 instanceWallCutSlots;
 
   uniform float uMaxScale;
   uniform float uOutlineExpand;
@@ -125,7 +128,7 @@ const OUTLINE_VERTEX = /* glsl */ `
 
   void main() {
     float scale = instanceColorScale.a * uMaxScale;
-    if (scale <= 0.001) {
+    if (scale <= 0.001 || instanceWallCutSlots.x > 0.5) {
       vVisible = 0.0;
       gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
       return;
@@ -180,10 +183,14 @@ function createInstancedLayer({
   const colorAttr = new THREE.InstancedBufferAttribute(colorArray, 4, true);
   colorAttr.setUsage(THREE.DynamicDrawUsage);
   const outerFloorAttr = new THREE.InstancedBufferAttribute(outerFloorArray, 1);
+  const wallCutSlots = new Uint8Array(capacity * 2);
+  const wallCutAttr = new THREE.InstancedBufferAttribute(wallCutSlots, 2);
+  wallCutAttr.setUsage(THREE.DynamicDrawUsage);
 
   geometry.setAttribute("instancePos", posAttr);
   geometry.setAttribute("instanceColorScale", colorAttr);
   geometry.setAttribute("instanceOuterFloor", outerFloorAttr);
+  geometry.setAttribute("instanceWallCutSlots", wallCutAttr);
   geometry.instanceCount = 0;
 
   const keyDir = new THREE.Vector3(0.42, 0.84, 0.34).normalize();
@@ -247,7 +254,7 @@ function createInstancedLayer({
     posAttr,
     colorAttr,
     outerFloorArray,
-    outerFloorAttr,
+    outerFloorAttr, wallCutSlots, wallCutAttr, maxScale,
     capacity,
     resize(nextCapacity) {
       const target = Math.max(nextCapacity, 1024);
@@ -262,6 +269,10 @@ function createInstancedLayer({
       this.outerFloorArray = new Uint8Array(target);
       this.outerFloorAttr = new THREE.InstancedBufferAttribute(this.outerFloorArray, 1);
       this.geometry.setAttribute("instanceOuterFloor", this.outerFloorAttr);
+      this.wallCutSlots = new Uint8Array(target * 2);
+      this.wallCutAttr = new THREE.InstancedBufferAttribute(this.wallCutSlots, 2);
+      this.wallCutAttr.setUsage(THREE.DynamicDrawUsage);
+      this.geometry.setAttribute("instanceWallCutSlots", this.wallCutAttr);
       // Three.js caches the initial attribute capacity as the draw ceiling.
       this.geometry._maxInstanceCount = undefined;
       this.capacity = target;

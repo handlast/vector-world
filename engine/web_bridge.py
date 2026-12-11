@@ -730,6 +730,7 @@ class ArenaBridge:
                         for point in projectile.trail
                     ],
                     "skill": projectile.skill_name,
+                    "surface_profile": projectile.surface_profile,
                     "color": projectile.color,
                     "radius": round(float(projectile.radius), 3),
                     "loadout": projectile.cast_plan.wire() if projectile.cast_plan else None,
@@ -787,6 +788,11 @@ class ArenaBridge:
                     "form": instance.spec.form,
                     "side": side,
                     "dust_fuel": round(float(instance.dust_fuel), 1),
+                    "terrain_slashes": ({
+                        "scheduled": instance.shred_batch.scheduled,
+                        "applied": instance.shred_batch.applied,
+                        "detached": instance.shred_batch.detached,
+                    } if instance.shred_batch is not None else None),
                 }
             )
         return domains
@@ -859,6 +865,7 @@ class ArenaBridge:
             "rigid_blocks": self._serialize_rigid_blocks(),
             "projectiles": self._serialize_projectiles(),
             "projectile_events": list(self.game.combat_feel.projectile_events),
+            "surface_cuts": combat_feel.surface_cut.visible_marks(self.game.combat_feel.surface_cuts, self.game),
             "loadout_impacts": list(self.game.combat_feel.loadout_impacts),
             "loadout_terminals": list(self.game.combat_feel.loadout_terminals),
             "loadout_catalog": vector_loadout.catalog(),
@@ -1290,15 +1297,27 @@ class ArenaBridge:
         if plan is None:
             return {"ok": False, "reason": "empty_slot"}
         opponent = self._opponent(actor)
-        if not actor.alive or opponent is None:
+        training = self.scene_id == "skill_test_range"
+        if not actor.alive or (opponent is None and not training):
             return {"ok": False, "reason": "no_target"}
         if float(getattr(actor, "domain_burnout", 0.0)) > 0.0:
             return {"ok": False, "reason": "ct_burnout"}
         damage, _, mode, radius, strength = boss_ai.SKILL_DAMAGE_PROFILE[plan.carrier_id]
         if not loadout.reserve(plan, float(self.game.elapsed)):
             return {"ok": False, "reason": "loadout_resource_or_cooldown"}
+        origin = boss_ai._actor_pos(actor)
+        if training:
+            yaw, pitch = getattr(actor, "_test_view_yaw", 0.0), getattr(actor, "_test_view_pitch", 0.0)
+            lock = self._test_range_lock(actor, yaw, pitch)
+            if lock is None:
+                direction = (-math.sin(yaw)*math.cos(pitch), math.sin(pitch), -math.cos(yaw)*math.cos(pitch))
+                aim = tuple(x + d*100.0 for x,d in zip(origin,direction))
+            else:
+                origin, aim = tuple(lock["ray_origin"]), tuple(lock["impact"])
+        else:
+            aim = boss_ai._actor_pos(opponent)
         self.game.combat_feel.spawn_cast_plan(
-            actor, plan, boss_ai._actor_pos(actor), boss_ai._actor_pos(opponent),
+            actor, plan, origin, aim,
             power=damage, dest_mode=mode, dest_radius=radius, strength=strength,
             request_id=request_id,
         )
