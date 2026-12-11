@@ -4184,10 +4184,16 @@ class WorldGame:
         )
         return curve
 
-    def _apply_slash_hits(self, curve, targets, *, power_multiplier=1.0, skill_key="spatial_slash", freeze_seconds=0.35, ignore_armor=False, split_gap=1.15):
-        _eye, cam_fwd, _r, _u = self.camera.basis()
+    def _apply_slash_hits(self, curve, targets, *, power_multiplier=1.0, skill_key="spatial_slash", freeze_seconds=0.35, ignore_armor=False, split_gap=1.15, caster=None):
+        if caster is not None and len(curve.points) >= 2:
+            cam_fwd = np.asarray(curve.points[-1], dtype=np.float32) - np.asarray(curve.points[0], dtype=np.float32)
+            cam_fwd /= max(1e-6, float(np.linalg.norm(cam_fwd)))
+            native_power = 1.0
+        else:
+            _eye, cam_fwd, _r, _u = self.camera.basis()
+            native_power = self.player_power_multiplier
         spec = skill_composition.COMPONENTS.get(skill_key, skill_effects.SPATIAL_SLASH)
-        grp, eff_p = skill_composition.skill_group(skill_key), float(power_multiplier) * self.player_power_multiplier
+        grp, eff_p = skill_composition.skill_group(skill_key), float(power_multiplier) * native_power
         for hit in targets:
             actor = hit.actor
             self.cast_sequence += 1

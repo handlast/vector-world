@@ -71,7 +71,6 @@ class SkillAB:
         # Keep the same world/actors/physics, but don't run autonomous combat
         # or the duel story director while taking a controlled comparison.
         game.elapsed += dt
-        game.roster.update(dt, game.elapsed)
         for actor in (self.caster, self.target):
             for timer in ("_strike_timer", "_recoil_timer"):
                 setattr(actor, timer, max(0.0, float(getattr(actor, timer, 0.0)) - dt))

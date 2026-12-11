@@ -32,7 +32,9 @@ import domain_engine
 import prompt_rule_compiler
 import scene_destruction
 import shinjuku_duel
+import skill_ab
 import tactical_combat
+import vector_loadout
 import vector_rules_100
 import llm_vector_compiler
 import web_movement
@@ -103,11 +105,14 @@ class ArenaBridge:
         self._vector_needs_full_env = True
         self._vector_env_destroyed = 0
         self._vector_actor_points = 0
+        self.skill_ab = None
+        self._skill_ab_sequence = 0
         self._start_game(scene_id)
 
-    def _start_game(self, scene_id: str):
+    def _start_game(self, scene_id: str, *, scene_path=None):
         domain_sequence = self.game.domain_manager.event_sequence if self.game is not None else 0
         self.close()
+        self.skill_ab = None
         self.scene_id = scene_id
         runtime_root = ROOT / "tmp"
         runtime_root.mkdir(exist_ok=True)
@@ -121,9 +126,24 @@ class ArenaBridge:
             backend="raster",
             runtime_dir=Path(self._runtime.name),
             scene_id=scene_id,
-            duel_preset="shinjuku",
+            scene_path=scene_path,
+            duel_preset="shinjuku" if scene_path is None else None,
             solid_web_roofs=True,
         )
+        if scene_id == skill_ab.SCENE_ID:
+            self.game.spawn_duel_preset("shinjuku")
+            for preset, start in (
+                (shinjuku_duel.GOJO_PRESET, skill_ab.CASTER_START),
+                (shinjuku_duel.SUKUNA_PRESET, skill_ab.TARGET_START),
+            ):
+                actor = self._duelist(preset)
+                if actor is not None:
+                    boss_ai._move_actor(
+                        self.game, actor,
+                        start[0] - actor.anchor[0], start[1] - actor.anchor[1],
+                        allow_wall_pass=True,
+                    )
+                    actor.base_y = self.game.collision.ground_height(*actor.anchor)
         self.game.domain_manager.event_sequence = domain_sequence
         self.game.battle_phase = 1
         self.game.battle_phase_label = "PHASE 1: OPENING CLASH"
@@ -182,8 +202,21 @@ class ArenaBridge:
             self._runtime = None
 
     def reset(self, scene_id: str | None = None):
+        if self.skill_ab is not None and scene_id in (None, skill_ab.SCENE_ID):
+            return self._setup_skill_ab(self.skill_ab.variant)
         self._start_game(scene_id or self.scene_id)
         return {"ok": True, "scene_id": self.scene_id}
+
+    def _setup_skill_ab(self, variant):
+        command = "skill_ab_setup"
+        if not isinstance(variant, str) or variant not in skill_ab.VARIANTS:
+            return {"ok": False, "command": command, "reason": "invalid_variant"}
+        previous = self.skill_ab.return_scene_id if self.skill_ab is not None else self.scene_id
+        self._start_game(skill_ab.SCENE_ID, scene_path=skill_ab.SCENE_PATH)
+        self.skill_ab = skill_ab.SkillAB(self, variant, previous)
+        self.game.battle_phase_label = "SKILL RANGE"
+        self.game._set_message("VECTOR WORLD · SKILL RANGE", 3.0)
+        return {"ok": True, "command": command, "scene_id": self.scene_id, "variant": variant}
 
     def _prepare_buildings(self):
         self._buildings = []
@@ -248,6 +281,9 @@ class ArenaBridge:
         scales[y <= 0.5] = 2.45
         # Solid cel-shaded architectural vector cubes for monumental skyscrapers (y > 1.8m)
         scales[y > 1.8] = 3.68
+        if self.scene_id == skill_ab.SCENE_ID:
+            for _, indexes in self._building_geometry:
+                scales[np.asarray(indexes, dtype=np.intp)] = 1.41
         # Standard-body cells must fill their authored lattice pitch. A shared
         # 3.68m render size made concrete/steel targets look sparse even though
         # the ablation reports larger rigid-cell sizes for those materials.
@@ -696,6 +732,9 @@ class ArenaBridge:
                     "skill": projectile.skill_name,
                     "color": projectile.color,
                     "radius": round(float(projectile.radius), 3),
+                    "loadout": projectile.cast_plan.wire() if projectile.cast_plan else None,
+                    "loadout_cast_id": projectile.loadout_cast_id,
+                    "power_scale": round(float(projectile.power_scale), 6),
                     **({"world_slash_lock": projectile.slash_lock} if projectile.slash_lock else {}),
                 }
             )
@@ -814,11 +853,20 @@ class ArenaBridge:
             "message": str(self.game.message),
             "winner": self._winner(),
             "actors": self._serialize_actors(),
+            "skill_ab": self.skill_ab.serialize(self) if self.skill_ab is not None else None,
             "buildings": buildings,
             "target_lock": self._test_range_lock(self._test_player()),
             "rigid_blocks": self._serialize_rigid_blocks(),
             "projectiles": self._serialize_projectiles(),
             "projectile_events": list(self.game.combat_feel.projectile_events),
+            "loadout_impacts": list(self.game.combat_feel.loadout_impacts),
+            "loadout_terminals": list(self.game.combat_feel.loadout_terminals),
+            "loadout_catalog": vector_loadout.catalog(),
+            "vector_loadouts": {
+                actor.identifier: actor._vector_loadout.wire()
+                for actor in self.game.roster.actors.values()
+                if getattr(actor, "_vector_loadout", None) is not None
+            },
             "world_slash_windup": self._world_slash_windup(),
             "world_slash_events": list(self.game.combat_feel.world_slash_events),
             "black_holes": [
@@ -887,6 +935,9 @@ class ArenaBridge:
         }
 
     def advance(self, dt: float):
+        if self.skill_ab is not None:
+            self.skill_ab.step(self, max(0.0, min(0.08, float(dt))))
+            return
         before = {
             actor.identifier: (actor.hp, actor.dead)
             for actor in self.game.roster.actors.values()
@@ -1233,10 +1284,44 @@ class ArenaBridge:
         shinjuku_duel.record_completed_duel_skill(actor, opponent, skill)
         return True
 
+    def _cast_loadout_slot(self, actor, slot, *, request_id=""):
+        loadout = getattr(actor, "_vector_loadout", None)
+        plan = loadout.get(slot) if loadout is not None else None
+        if plan is None:
+            return {"ok": False, "reason": "empty_slot"}
+        opponent = self._opponent(actor)
+        if not actor.alive or opponent is None:
+            return {"ok": False, "reason": "no_target"}
+        if float(getattr(actor, "domain_burnout", 0.0)) > 0.0:
+            return {"ok": False, "reason": "ct_burnout"}
+        damage, _, mode, radius, strength = boss_ai.SKILL_DAMAGE_PROFILE[plan.carrier_id]
+        if not loadout.reserve(plan, float(self.game.elapsed)):
+            return {"ok": False, "reason": "loadout_resource_or_cooldown"}
+        self.game.combat_feel.spawn_cast_plan(
+            actor, plan, boss_ai._actor_pos(actor), boss_ai._actor_pos(opponent),
+            power=damage, dest_mode=mode, dest_radius=radius, strength=strength,
+            request_id=request_id,
+        )
+        return {"ok": True, "actor": actor.identifier, "skill": plan.carrier_id, "slot": slot}
+
     def apply_command(self, command: dict):
         if not isinstance(command, dict):
             raise ValueError("command must be an object")
         kind = str(command.get("type") or command.get("command") or "").strip()
+        if kind == "skill_ab_setup":
+            return self._setup_skill_ab(command.get("variant"))
+        if kind == "skill_ab_cast":
+            if self.skill_ab is None:
+                return {"ok": False, "command": kind, "reason": "range_inactive"}
+            cast_id = f"ab-{self._skill_ab_sequence + 1}"
+            if not self.skill_ab.begin(cast_id):
+                return {"ok": False, "command": kind, "reason": "trial_not_ready"}
+            self._skill_ab_sequence += 1
+            return {"ok": True, "command": kind, "cast_id": cast_id}
+        if kind == "skill_ab_exit":
+            if self.skill_ab is None:
+                return {"ok": False, "command": kind, "reason": "range_inactive"}
+            return {**self.reset(self.skill_ab.return_scene_id), "command": kind}
         if kind == "toggle_slowmo":
             value = self.game.toggle_slow_motion()
             return {"ok": True, "time_scale": value}
@@ -1244,9 +1329,39 @@ class ArenaBridge:
             return self.reset()
         if kind == "switch_scene":
             scene_id = str(command.get("scene_id", ""))
-            if scene_id not in ALLOWED_SCENES:
+            if scene_id not in ALLOWED_SCENES and not (
+                self.skill_ab is not None and scene_id == skill_ab.SCENE_ID
+            ):
                 raise ValueError("unsupported scene_id")
             return self.reset(scene_id)
+        if self.skill_ab is not None:
+            return {"ok": False, "command": kind, "reason": "range_uses_locked_cast"}
+        if kind == "set_loadout":
+            actor = self._actor(str(command.get("actor_id", "")))
+            if actor is None:
+                return {"ok": False, "reason": "actor_unavailable"}
+            slot = str(command.get("slot", ""))
+            loadout = getattr(actor, "_vector_loadout", None) or vector_loadout.Loadout()
+            try:
+                loadout.set_slot(slot, command.get("components"))
+            except (TypeError, ValueError) as exc:
+                return {"ok": False, "reason": str(exc)}
+            actor._vector_loadout = loadout
+            return {"ok": True, "command": kind, "slot": slot, "actor": actor.identifier}
+        if kind == "cast_loadout":
+            actor = self._actor(str(command.get("actor_id", "")))
+            if actor is None:
+                return {"ok": False, "reason": "actor_unavailable"}
+            slot = str(command.get("slot", ""))
+            if slot not in vector_loadout.SLOTS:
+                return {"ok": False, "reason": "unknown_slot"}
+            request_id = str(command.get("request_id", ""))
+            if len(request_id) > 48 or (request_id and not request_id.replace("-", "").isalnum()):
+                return {"ok": False, "reason": "invalid_request_id"}
+            return {
+                **self._cast_loadout_slot(actor, slot, request_id=request_id),
+                "command": kind,
+            }
         if kind == "domain_clash":
             form = str(command.get("form", "standard"))
             ok = self._cast_domain_war(form=form, restage=command.get("restage") is True)
@@ -1314,6 +1429,13 @@ class ArenaBridge:
                 blocked = self._move_player(actor, vx * 9.0 / 60.0, vz * 9.0 / 60.0, slide=True)
             skill_result = None
             if skill_key := str(command.get("skill_key", "")):
+                loadout = getattr(actor, "_vector_loadout", None)
+                if loadout is not None and skill_key in vector_loadout.SLOTS and loadout.get(skill_key):
+                    return {
+                        **self._cast_loadout_slot(actor, skill_key),
+                        "blocked": blocked,
+                        "pos": list(actor.anchor),
+                    }
                 preset_skills = (
                     {
                         "1": "dismantle",
@@ -1496,6 +1618,9 @@ class ArenaBridge:
             if actor is None:
                 raise ValueError("player actor unavailable")
             actor._last_player_input_at = float(self.game.elapsed)
+            loadout = getattr(actor, "_vector_loadout", None)
+            if loadout is not None and loadout.get("LMB"):
+                return self._cast_loadout_slot(actor, "LMB")
             opponent = self._opponent(actor)
             if opponent is None:
                 self._show_player_whiff(actor)

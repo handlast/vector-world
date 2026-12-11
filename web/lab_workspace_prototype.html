@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080909">
+  <title>VectorWorld · Technique Lab</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23ed2b3c'/%3E%3Cpath d='M8 8h16v16H8z' fill='none' stroke='white' stroke-width='2'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/lab_workspace_prototype.css">
+</head>
+<body data-variant="command">
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand" aria-label="VectorWorld home">
+        <span class="brand-mark"><i data-lucide="box" class="icon"></i></span>
+        <span class="brand-word">Vector<span>World</span></span>
+        <span class="brand-build">BETA 0.9</span>
+      </div>
+      <nav class="primary-nav" aria-label="Primary navigation">
+        <button class="nav-item" type="button" data-nav="Projects"><i data-lucide="folder-kanban" class="icon"></i>Projects</button>
+        <button class="nav-item active" type="button" data-nav="Lab"><i data-lucide="flask-conical" class="icon"></i>Lab</button>
+        <button class="nav-item" type="button" data-nav="Docs"><i data-lucide="book-open" class="icon"></i>Docs</button>
+        <button class="nav-item" type="button" data-nav="Community"><i data-lucide="users" class="icon"></i>Community</button>
+      </nav>
+      <div class="top-actions">
+        <div class="variant-switch" aria-label="Design variant">
+          <button class="variant-button active" type="button" data-variant-button="command" aria-pressed="true"><i data-lucide="layout-dashboard" class="icon"></i>A <small>Command</small></button>
+          <button class="variant-button" type="button" data-variant-button="studio" aria-pressed="false"><i data-lucide="boxes" class="icon"></i>B <small>Studio</small></button>
+        </div>
+        <button class="icon-button" type="button" aria-label="Search" data-toast="Global search · Ctrl+K"><i data-lucide="search" class="icon"></i></button>
+        <button class="icon-button" type="button" aria-label="Notifications" data-toast="No new build alerts"><i data-lucide="bell" class="icon"></i></button>
+        <span class="account" title="Signed in as Agent">AG</span>
+      </div>
+    </header>
+
+    <section class="page-head">
+      <div>
+        <div class="crumbs"><button class="crumb-back" type="button" aria-label="Back" data-toast="Project overview"><i data-lucide="chevron-left" class="icon"></i></button><span>PROJECTS</span><span>/</span><strong>SHINJUKU FIRST PUNCH</strong><span>/</span><span>TECHNIQUE WORKBENCH</span></div>
+        <div class="title-row"><h1>Technique Lab</h1><span class="lab-state">Live draft</span></div>
+        <p>Build, test, and export reusable combat components against the Shinjuku destruction scene.</p>
+      </div>
+      <div class="head-actions">
+        <button class="button ghost" type="button" data-toast="Validation started · 14 checks queued"><i data-lucide="scan-line" class="icon"></i>Validate</button>
+        <button class="button" type="button" data-toast="Playtest input armed · press P in the arena"><i data-lucide="play" class="icon"></i>Playtest</button>
+        <button class="button primary" type="button" data-export><i data-lucide="upload" class="icon"></i>Export build</button>
+      </div>
+    </section>
+
+    <main class="workbench">
+      <aside class="panel schema-sidebar" aria-label="Technique composition">
+        <div class="sidebar-tabs" role="tablist" aria-label="Composition views">
+          <button class="sidebar-tab active" type="button" role="tab" aria-selected="true" data-side-tab="Composition">Composition</button>
+          <button class="sidebar-tab" type="button" role="tab" aria-selected="false" data-side-tab="Assets">Assets</button>
+        </div>
+        <div class="panel-heading"><span data-side-title>Technique tree</span><small>4 nodes</small></div>
+        <div class="tree-scroll">
+          <div class="command-only command-block">
+            <div class="tree-label">Entry</div>
+            <div class="tree">
+              <button class="tree-node active" type="button" data-node="Fourth punch"><i data-lucide="mouse-pointer-click" class="node-icon icon"></i><span>Player · Attack 4</span><em>INPUT</em></button>
+              <button class="tree-node" type="button" data-node="Hit window"><i data-lucide="timer" class="node-icon icon"></i><span>Contact window</span><em>0.14s</em></button>
+            </div>
+            <div class="tree-label">Core</div>
+            <div class="tree">
+              <button class="tree-node" type="button" data-node="Launch vector"><i data-lucide="move-up-right" class="node-icon icon"></i><span>Launch vector</span><em>YAW</em></button>
+              <button class="tree-node" type="button" data-node="Wall sweep"><i data-lucide="scan" class="node-icon icon"></i><span>Continuous sweep</span><em>3D</em></button>
+              <button class="tree-node" type="button" data-node="Impact solver"><i data-lucide="burst" class="node-icon icon"></i><span>First contact</span><em>BREAK</em></button>
+            </div>
+            <div class="tree-label">Modifiers</div>
+            <div class="tree">
+              <button class="tree-node modifier" type="button" data-node="Camera shake"><i data-lucide="vibrate" class="node-icon icon"></i><span>Camera shake</span><em>0.3</em></button>
+              <button class="tree-node modifier danger" type="button" data-node="Building debris"><i data-lucide="brick-wall" class="node-icon icon"></i><span>Debris budget</span><em>ON</em></button>
+            </div>
+            <button class="add-node" type="button" data-toast="Component palette opened"><i data-lucide="plus" class="icon"></i>Add component</button>
+          </div>
+          <div class="studio-only studio-block-only studio-block">
+            <div class="tree-label">Asset pipeline</div>
+            <div class="pipeline">
+              <div class="pipeline-step"><i data-lucide="upload-cloud" class="icon"></i><div><b>Import source</b><br><small>gojo_shinjuku.blend</small></div><span>DONE</span></div>
+              <div class="pipeline-step"><i data-lucide="person-standing" class="icon"></i><div><b>Humanoid rig</b><br><small>52 bones · VRM 1.0</small></div><span>DONE</span></div>
+              <div class="pipeline-step"><i data-lucide="clapperboard" class="icon"></i><div><b>Combat clips</b><br><small>5 actions · 24 fps</small></div><span>VERIFY</span></div>
+              <div class="pipeline-step"><i data-lucide="badge-check" class="icon"></i><div><b>Runtime handoff</b><br><small>Game-ready asset</small></div><span>READY</span></div>
+            </div>
+            <div class="tree-label">Character slots</div>
+            <div class="tree">
+              <button class="tree-node active" type="button" data-node="Gojo model"><i data-lucide="user-round" class="node-icon icon"></i><span>Gojo Shinjuku</span><em>ACTIVE</em></button>
+              <button class="tree-node" type="button" data-node="Sukuna model"><i data-lucide="user-round" class="node-icon icon"></i><span>Sukuna</span><em>STOCK</em></button>
+              <button class="tree-node muted" type="button" data-node="Mahoraga model"><i data-lucide="lock-keyhole" class="node-icon icon"></i><span>Mahoraga</span><em>LOCKED</em></button>
+            </div>
+            <button class="add-node" type="button" data-toast="Import dialog ready"><i data-lucide="upload" class="icon"></i>Import model</button>
+          </div>
+        </div>
+        <div class="side-status">
+          <div class="side-status-row"><span>Scene sync</span><b class="command-only">3.9 ms</b><b class="studio-only">READY</b></div>
+          <div class="side-status-row"><span>Budget</span><b class="command-only">18 / 40 rigids</b><b class="studio-only">6.8k tris</b></div>
+          <div class="side-status-row"><span>Revision</span><b>r218</b></div>
+        </div>
+      </aside>
+
+      <section class="canvas-column" aria-label="Preview canvas">
+        <div class="canvas-toolbar">
+          <div class="canvas-tabs" role="tablist" aria-label="Canvas modes">
+            <button class="canvas-tab active" type="button" role="tab" aria-selected="true" data-canvas-tab="Scene">Scene</button>
+            <button class="canvas-tab" type="button" role="tab" aria-selected="false" data-canvas-tab="Logic">Logic</button>
+            <button class="canvas-tab" type="button" role="tab" aria-selected="false" data-canvas-tab="Preview">Preview</button>
+          </div>
+          <div class="canvas-meta"><span class="command-only">BRANCH · feature/first-punch</span><strong data-canvas-state>IDLE · 60 FPS</strong></div>
+        </div>
+        <div class="canvas-body">
+          <div class="scene-stage" id="scene-stage">
+            <img class="stage-image command-image" src="/prototype-assets/shinjuku-impact.png" alt="Shinjuku combat destruction preview">
+            <img class="stage-image studio-image" src="/prototype-assets/gojo-front.png" alt="Gojo Shinjuku runtime model preview">
+            <div class="stage-shade"></div>
+            <div class="scene-label"><small data-scene-kicker>Shinjuku · Block 04</small><strong data-scene-name>Combo 4 / Building slam</strong></div>
+            <div class="camera-chip"><i data-lucide="camera" class="icon"></i><span data-camera-label>FIXED SIDE · 35 MM</span></div>
+            <div class="command-only annotation launch">LAUNCH · [0.09, 1.2, 0.33]</div>
+            <div class="command-only annotation contact">FIRST CONTACT · 11.6 M</div>
+            <div class="command-only annotation velocity">42 M/S</div>
+            <div class="command-only telemetry">
+              <div class="telemetry-head"><span>Scene readout</span><span>LIVE</span></div>
+              <div class="telemetry-row"><span>Velocity</span><i style="--w:76%"></i><b>42.0</b></div>
+              <div class="telemetry-row"><span>Momentum</span><i style="--w:62%"></i><b>0.62</b></div>
+              <div class="telemetry-row"><span>Mass</span><i style="--w:47%"></i><b>82 kg</b></div>
+              <div class="telemetry-row"><span>Contact</span><i style="--w:89%"></i><b>91%</b></div>
+            </div>
+            <div class="command-only impact-card"><small>Destruction event</small><strong>BUILDING-03</strong><span>6 voxels removed · 0 errors</span></div>
+            <div class="studio-only viewport-tools" aria-label="Asset tools">
+              <button class="tool-square active" type="button" aria-label="Rotate" data-studio-tool="Rotate"><i data-lucide="rotate-3d" class="icon"></i></button>
+              <button class="tool-square" type="button" aria-label="Move" data-studio-tool="Move"><i data-lucide="move-3d" class="icon"></i></button>
+              <button class="tool-square" type="button" aria-label="Scale" data-studio-tool="Scale"><i data-lucide="scale-3d" class="icon"></i></button>
+              <button class="tool-square" type="button" aria-label="Frame selected" data-studio-tool="Frame"><i data-lucide="focus" class="icon"></i></button>
+            </div>
+            <div class="studio-only asset-readout"><div><span>ASSET PREVIEW</span><span>REALTIME</span></div><strong>GOJO_SHINJUKU.VRM <b>READY</b></strong><small>6.8k tris · 52 bones · 5 clips</small></div>
+          </div>
+          <div class="timeline" aria-label="Timeline">
+            <div class="timeline-controls">
+              <button class="transport" type="button" aria-label="Previous frame" data-toast="Previous keyframe"><i data-lucide="skip-back" class="icon"></i></button>
+              <button class="transport main" id="play-button" type="button" aria-label="Play preview" aria-pressed="false"><i data-lucide="play" class="icon"></i></button>
+              <div class="timeline-track" id="timeline-track"><div class="timeline-fill" id="timeline-fill"></div><span class="timeline-mark" style="left:13%"><span>WIND</span></span><span class="timeline-mark" style="left:44%"><span>HIT</span></span><span class="timeline-mark" style="left:71%"><span>WALL</span></span></div>
+              <div class="timeline-meta"><b id="time-readout">00:00.36</b><span>/ 01:00</span></div>
+            </div>
+            <div class="event-row"><span class="event">input.player_attack_4</span><span class="event-sep">/</span><span class="event hit">contact.confirmed</span><span class="event-sep">/</span><span class="event wall">wall.first_hit</span><span class="event-sep">/</span><span class="event">export.ready</span></div>
+          </div>
+        </div>
+      </section>
+
+      <aside class="panel inspector" aria-label="Inspector">
+        <div class="inspector-tabs" role="tablist" aria-label="Inspector tabs">
+          <button class="inspector-tab active" type="button" role="tab" aria-selected="true" data-inspector-tab="General">General</button>
+          <button class="inspector-tab" type="button" role="tab" aria-selected="false" data-inspector-tab="Bindings">Bindings</button>
+          <button class="inspector-tab" type="button" role="tab" aria-selected="false" data-inspector-tab="Export">Export</button>
+        </div>
+        <div class="inspector-scroll">
+          <div class="property-title"><div><h2 id="inspector-name">combo_launch</h2><p id="inspector-path">player_attack / branch_04</p></div><button class="more-button" type="button" aria-label="More options" data-toast="Node menu"><i data-lucide="more-horizontal" class="icon"></i></button></div>
+          <div class="badge-row"><span class="badge red">player</span><span class="badge">melee</span><span class="badge lime">runtime</span></div>
+          <div class="command-only command-panel">
+            <div class="section-label">Trigger</div>
+            <div class="field"><span>On input</span><div class="input-shell"><i data-lucide="mouse" class="icon"></i>LMB · combo 4</div></div>
+            <div class="field"><span>Window</span><div class="input-shell"><i data-lucide="timer" class="icon"></i>0.14 s</div></div>
+            <div class="section-label">Launch</div>
+            <div class="slider-row"><div class="slider-label"><span>Impulse</span><b id="impulse-value">42.0</b></div><input id="impulse-slider" type="range" min="10" max="70" value="42"></div>
+            <div class="slider-row"><div class="slider-label"><span>Lift</span><b id="lift-value">18.5</b></div><input id="lift-slider" type="range" min="0" max="40" value="18.5" step=".5"></div>
+            <div class="section-label">Rules</div>
+            <div class="toggle-row"><span>Continuous sweep</span><button class="switch" type="button" role="switch" aria-checked="true" aria-label="Continuous sweep"></button></div>
+            <div class="toggle-row"><span>Wall first contact</span><button class="switch" type="button" role="switch" aria-checked="true" aria-label="Wall first contact"></button></div>
+            <div class="toggle-row"><span>Lock opponent</span><button class="switch" type="button" role="switch" aria-checked="false" aria-label="Lock opponent"></button></div>
+          </div>
+          <div class="studio-only studio-block-only studio-panel">
+            <div class="section-label">Model</div>
+            <div class="studio-data">
+              <div class="studio-data-row"><span>Source</span><b>gojo_shinjuku.blend</b></div><div class="studio-data-row"><span>Runtime</span><b>gojo_shinjuku.vrm</b></div><div class="studio-data-row"><span>Bones</span><b>52</b></div><div class="studio-data-row"><span>Clips</span><b>5</b></div><div class="studio-data-row"><span>Unit scale</span><b>1.00 m</b></div>
+            </div>
+            <div class="section-label">Presentation</div>
+            <div class="slider-row"><div class="slider-label"><span>Outline</span><b id="outline-value">1.4</b></div><input id="outline-slider" type="range" min="0" max="3" value="1.4" step=".1"></div>
+            <div class="toggle-row"><span>First-person hands</span><button class="switch" type="button" role="switch" aria-checked="true" aria-label="First-person hands"></button></div>
+            <div class="toggle-row"><span>Contact calibration</span><button class="switch" type="button" role="switch" aria-checked="true" aria-label="Contact calibration"></button></div>
+          </div>
+          <div class="section-label">Linked asset</div>
+          <div class="linked-asset"><img src="/prototype-assets/gojo-front.png" alt="Gojo model thumbnail"><div><b>Gojo Shinjuku</b><small>VRM · 6.8k tris</small></div><i data-lucide="link-2" class="icon"></i></div>
+        </div>
+        <div class="inspector-actions"><button class="button" type="button" data-validate-node><i data-lucide="shield-check" class="icon"></i>Validate node</button><button class="button primary" type="button" data-export><i data-lucide="package-check" class="icon"></i>Compile</button></div>
+      </aside>
+    </main>
+
+    <section class="library" aria-labelledby="library-title">
+      <div class="library-head">
+        <div class="library-title"><h2 id="library-title">Component Library</h2><p>REUSABLE MODELS, MODULES, AND DESTRUCTION EVENTS</p></div>
+        <label class="search"><i data-lucide="search" class="icon"></i><input id="library-search" type="search" placeholder="Filter assets, skills, characters…"><kbd>/</kbd></label>
+        <div class="library-filter" role="group" aria-label="Library filters"><button class="active" type="button" data-filter="All">All</button><button type="button" data-filter="Model">Models</button><button type="button" data-filter="Skill">Skills</button><button type="button" data-filter="VFX">VFX</button></div>
+      </div>
+      <div class="library-grid" id="library-grid">
+        <article class="asset-card active" tabindex="0" data-asset-name="Fourth Punch" data-asset-type="Skill" data-asset-path="player_attack / branch_04">
+          <div class="asset-preview"><img src="/prototype-assets/gojo-punch.png" alt="Fourth punch combat preview"><span class="asset-type">Skill</span><button class="asset-fav" type="button" aria-label="Favorite Fourth Punch" data-favorite><i data-lucide="star" class="icon"></i></button></div>
+          <div class="asset-info"><div class="asset-info-top"><b>Fourth Punch</b><small>1.2 s</small></div><div class="asset-tags"><span>PLAYER</span><span>LAUNCH</span><span>RUNTIME</span></div></div>
+        </article>
+        <article class="asset-card" tabindex="0" data-asset-name="Wall Breach" data-asset-type="VFX" data-asset-path="destruction / first_contact">
+          <div class="asset-preview"><img src="/prototype-assets/shinjuku-impact.png" alt="Wall breach scene preview"><span class="asset-type">VFX</span><button class="asset-fav" type="button" aria-label="Favorite Wall Breach" data-favorite><i data-lucide="star" class="icon"></i></button></div>
+          <div class="asset-info"><div class="asset-info-top"><b>Wall Breach</b><small>6 cells</small></div><div class="asset-tags"><span>3D</span><span>DESTRUCTION</span></div></div>
+        </article>
+        <article class="asset-card" tabindex="0" data-asset-name="Gojo Shinjuku" data-asset-type="Model" data-asset-path="characters / gojo_shinjuku">
+          <div class="asset-preview"><img src="/prototype-assets/gojo-front.png" alt="Gojo Shinjuku model preview"><span class="asset-type">Model</span><button class="asset-fav" type="button" aria-label="Favorite Gojo Shinjuku" data-favorite><i data-lucide="star" class="icon"></i></button></div>
+          <div class="asset-info"><div class="asset-info-top"><b>Gojo Shinjuku</b><small>VRM</small></div><div class="asset-tags"><span>52 BONES</span><span>5 CLIPS</span></div></div>
+        </article>
+        <article class="asset-card" tabindex="0" data-asset-name="Impact Ring" data-asset-type="VFX" data-asset-path="effects / impact_ring">
+          <div class="asset-preview"><img class="impact-crop" src="/prototype-assets/gojo-punch.png" alt="Impact ring effect preview"><span class="asset-type">VFX</span><button class="asset-fav" type="button" aria-label="Favorite Impact Ring" data-favorite><i data-lucide="star" class="icon"></i></button></div>
+          <div class="asset-info"><div class="asset-info-top"><b>Impact Ring</b><small>0.33 s</small></div><div class="asset-tags"><span>SHOCKWAVE</span><span>CAMERA</span></div></div>
+        </article>
+      </div>
+      <div class="empty-state" id="empty-state" hidden>No assets match this filter.</div>
+    </section>
+
+    <footer class="statusbar">
+      <div class="statusbar-left"><span class="status-item good"><i data-lucide="circle-check" class="icon"></i>Engine connected</span><span class="status-item"><i data-lucide="server" class="icon"></i>127.0.0.1:8799</span><span class="status-item"><i data-lucide="git-branch" class="icon"></i>e2d601e</span></div>
+      <div class="statusbar-right"><span class="status-item"><i data-lucide="gauge" class="icon"></i><span id="fps-readout">60 FPS</span></span><span class="status-item command-only"><i data-lucide="box" class="icon"></i>18 rigids</span><span class="status-item"><i data-lucide="command" class="icon"></i>ALT 1 / 2 switch</span></div>
+    </footer>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div class="announcer" id="announcer" aria-live="polite"></div>
+  <script src="/vendor/lucide/lucide.min.js"></script>
+  <script src="/lab_workspace_prototype.js"></script>
+</body>
+</html>

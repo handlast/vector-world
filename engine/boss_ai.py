@@ -357,11 +357,12 @@ def _pick_skill(actor, target, profile: AIProfile, *, game=None) -> str:
     return top_pool[cast_n % len(top_pool)]
 
 
-def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIProfile) -> float:
+def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIProfile, *, cast_plan=None, power_scale=1.0, loadout_cast_id="", **_) -> float:
     """Apply damage, adaptation wheel progression, knockback impulse, and VFX/destruction."""
     base_dmg, dtype, dest_mode, dest_r, dest_str = SKILL_DAMAGE_PROFILE.get(
         skill_name, (40.0, "impact", "blast", 5.5, 1.1)
     )
+    base_dmg *= max(0.0, float(power_scale))
     # Apply 100-Rule Vector Engine 8x8 Attribute Matrix (R04/R05) + signature skill telemetry
     _vre = getattr(game, "vector_rule_engine", None)
     if _vre is not None and hasattr(_vre, "resolve_hit_multiplier"):
@@ -502,6 +503,26 @@ def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIP
             sound_fx.play("wheel_klang")
             if not hook_msg:
                 hook_msg = f"KLANG! 魔虚罗转动法轮适应 [{dtype}] 并瞬间再生 +{regen:.0f} HP！"
+
+    if cast_plan is not None and hasattr(getattr(game, "combat_feel", None), "loadout_impacts"):
+        feel = game.combat_feel
+        feel.loadout_impact_seq += 1
+        feel.loadout_impacts.append({
+            "seq": feel.loadout_impact_seq,
+            "cast_id": loadout_cast_id,
+            "carrier": skill_name,
+            "caster": attacker.identifier,
+            "target": target.identifier,
+            "damage": round(actual, 3),
+            "payloads": [
+                {
+                    "attribute": payload.attribute,
+                    "phenomenon": payload.phenomenon,
+                    "damage": round(actual * payload.share, 3),
+                }
+                for payload in cast_plan.payloads
+            ],
+        })
 
     register_aggro(target, attacker.identifier, actual + 25.0)
     attacker._strike_timer = 0.28
@@ -1325,7 +1346,11 @@ def step_all(game, dt: float) -> list[str]:
                         actor.ai_pending_skill = ""
                         actor.ai_cooldown = 0.35
                         continue
-                if feel is not None and skill in combat_feel.PROJECTILE_VISUALS and (dist >= 16.0 or locked_world_slash):
+                loadout = getattr(actor, "_vector_loadout", None)
+                plan = loadout.find_carrier(skill) if loadout is not None else None
+                if feel is not None and skill in combat_feel.PROJECTILE_VISUALS and (
+                    plan is not None or dist >= 16.0 or locked_world_slash
+                ):
                     base_dmg, _dt, dest_mode, dest_r, dest_str = SKILL_DAMAGE_PROFILE.get(
                         skill, (48.0, "impact", "blast", 5.5, 1.15)
                     )
@@ -1334,17 +1359,30 @@ def step_all(game, dt: float) -> list[str]:
                     if locked_world_slash:
                         # Aim was captured before the tell. No reacquisition after Blue moves.
                         aim = tuple(x + d for x, d in zip(origin, actor._duel_slash_vector))
-                    feel.spawn_projectile(
-                        actor.identifier,
-                        getattr(actor, "faction", "hostile"),
-                        skill,
-                        origin,
-                        aim,
-                        power=base_dmg,
-                        dest_mode=dest_mode,
-                        dest_radius=dest_r,
-                        strength=dest_str,
-                    )
+                    if plan is not None:
+                        if float(getattr(actor, "domain_burnout", 0.0)) > 0.0 or not loadout.reserve(
+                            plan, float(getattr(game, "elapsed", 0.0)),
+                        ):
+                            actor.ai_pending_skill = ""
+                            actor.ai_cooldown = 0.35
+                            events.append(f"{actor.identifier}:loadout_unavailable:{skill}")
+                            continue
+                        feel.spawn_cast_plan(
+                            actor, plan, origin, aim, power=base_dmg,
+                            dest_mode=dest_mode, dest_radius=dest_r, strength=dest_str,
+                        )
+                    else:
+                        feel.spawn_projectile(
+                            actor.identifier,
+                            getattr(actor, "faction", "hostile"),
+                            skill,
+                            origin,
+                            aim,
+                            power=base_dmg,
+                            dest_mode=dest_mode,
+                            dest_radius=dest_r,
+                            strength=dest_str,
+                        )
                     actor.ai_cast_count = int(getattr(actor, "ai_cast_count", 0)) + 1
                     actor.ai_cooldown = profile.attack_cooldown
                     actor.ai_pending_skill = ""

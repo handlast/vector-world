@@ -515,6 +515,16 @@ def update_fields_and_domains(game, dt):
         game.restore_waves = kept_w
 
 
+def plan_composite_slash_lanes(composite, make_curve, pointer_distance, gesture, camera_snapshot):
+    """Share lane planning between native casts and deterministic web fixtures."""
+    yaws = (-0.28, 0.0, 0.28) if "wand_multicast" in composite.actions else (0.0,)
+    samples = tuple(gesture or [(0.0, 0.0)])
+    return tuple(
+        make_curve(pointer_distance, [(float(y) + yaw, float(p)) for y, p in samples], camera_snapshot)
+        for yaw in yaws
+    )
+
+
 def execute_composite(game, composite, pointer_distance, gesture, camera_snapshot):
     acts = set(composite.actions)
     bps = [skill_composition.SKILL_BLUEPRINTS[c] for c in composite.components if c in skill_composition.SKILL_BLUEPRINTS]
@@ -533,12 +543,12 @@ def execute_composite(game, composite, pointer_distance, gesture, camera_snapsho
         if bp.cast_kind == "domain":
             cast_domain_expansion(game, bp.skill_id, radius=bp.radius * r_mult, power_multiplier=p_mult)
     trig_center = None
-    yaws = (-0.28, 0.0, 0.28) if "wand_multicast" in acts else (0.0,)
     for bp in bps:
         if bp.cast_kind != "slash":
             continue
-        for yo in yaws:
-            curve = game._make_slash_curve(pointer_distance, [(float(y) + yo, float(p)) for y, p in (gesture or [(0.0, 0.0)])], camera_snapshot)
+        for curve in plan_composite_slash_lanes(
+            composite, game._make_slash_curve, pointer_distance, gesture, camera_snapshot,
+        ):
             game.slash_system.fire_curve(curve)
             hits = tuple(game.roster.hit_curve(curve))
             trig_center = trig_center or (hits[0].actor.center() if hits else (curve.points[-1] if curve.points else None))

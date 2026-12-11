@@ -34,14 +34,15 @@ class AttackVectorSpec:
     pierces_distance: bool = False
     cost_exchange_eligible: bool = False
     tag: str = "physical"
+    phenomenon: str = ""
 
 
 SKILL_UNIVERSAL_SPECS: dict[str, AttackVectorSpec] = {
     # Approach / Ballistic / Kinetic
     "melee_strike":        AttackVectorSpec("melee_strike", LAYER_APPROACH, "approach", tag="physical"),
     "black_flash":         AttackVectorSpec("black_flash", LAYER_FUSION_BURST, "approach", pierces_distance=True, tag="cursed"),
-    "dismantle":           AttackVectorSpec("dismantle", LAYER_APPROACH, "approach", tag="cutting"),
-    "cleave":              AttackVectorSpec("cleave", LAYER_VECTOR_CONTROL, "approach", tag="cutting"),
+    "dismantle":           AttackVectorSpec("dismantle", LAYER_APPROACH, "approach", tag="cutting", phenomenon="slash"),
+    "cleave":              AttackVectorSpec("cleave", LAYER_VECTOR_CONTROL, "approach", tag="cutting", phenomenon="adaptive_cut"),
     "agito_nue_lightning": AttackVectorSpec("agito_nue_lightning", LAYER_APPROACH, "approach", tag="lightning"),
     "agito_serpent_lash":  AttackVectorSpec("agito_serpent_lash", LAYER_APPROACH, "approach", tag="physical"),
     # Vector Control (Pull / Push / Disrupt)
