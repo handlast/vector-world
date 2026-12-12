@@ -1,6 +1,7 @@
 import { PurpleContactAccent, purpleLightRange } from "./purple_energy_fx.js";
 import { firstPersonFov, orbitInputEnabled } from "/camera_mode_policy.js";
 import { bindGojoVoxelActor } from "./gojo_voxel_adapter.js";
+import { bindVoxelRosterActor } from "./voxel_roster_adapter.js";
 import { BASIC_ATTACK_CYCLES } from "/basic_attack_motion.js";
 import { skillPixelMarkup } from "/skill_pixel_icons.js";
 import { syncDomainHud } from "/domain_hud.js";
@@ -250,7 +251,7 @@ function renderFpsSkillbar(preset, watching = false) {
     : [["1","苍","lapse_blue"],["2","赫","reversal_red"],["3","虚式茈","hollow_purple"],["F","苍移/借楼","terrain_vault"],["5","无量空处","unlimited_void"],["6","无限制茈","unlimited_purple"],["7","落花","falling_blossom_emotion"],["8","缩域","shrink_domain"],["R","反转","rct"],["G","换宿傩","swap_actor"]];
   const action = ([k, lbl, icon]) => `<button type="button" class="fps-slot" data-fps-key="${k}"${k === "5" ? " data-domain-slot" : ""} aria-label="${lbl}"><kbd>${k}</kbd>${skillPixelMarkup(icon)}${lbl}</button>`;
   fpsUi.bar.innerHTML = `<span class="fps-who">${name} · 玩家第一视角</span>` +
-    [...slots, ["LMB","平A","basic_attack"], ["Space","瞬步","dash"], ["Shift","踏空／走壁","dash"]].map(action).join("");
+    [...slots, ["LMB","平A","basic_attack"], ["Space","瞬步","dash"], ["Shift","冲刺／爬墙／空闪","dash"]].map(action).join("");
 }
 renderFpsSkillbar("gojo_satoru");
 for (const button of document.querySelectorAll("[data-skill-icon]")) {
@@ -313,7 +314,7 @@ let mahoragaAdaptation = null;
 let reconnectTimer = null;
 let messageTimer = null;
 let toastTimer = null;
-let currentScene = "shibuya_crossing";
+let currentScene = route.get("scene") || "tokyo_10km";
 let currentPhase = 1;
 let lastMessage = "";
 const impactPulses = new ImpactPulseTracker();
@@ -2090,6 +2091,49 @@ function traverseFps() {
   if (!fpsInputEnabled() || !playerActorId) return;
   send({type:"player_traverse", actor_id:playerActorId, ...fpsInput.axes(pressedKeys), yaw:fpsYaw});
 }
+function sendPlayerShift(phase) {
+  if (!fpsInputEnabled() || !playerActorId) return;
+  send({type:"player_shift", actor_id:playerActorId, phase, ...fpsInput.axes(pressedKeys), yaw:fpsYaw});
+}
+const imbuedPunchBursts = [];
+function spawnImbuedPunchBurst(contact, skill) {
+  if (!Array.isArray(contact) || contact.length !== 3) return;
+  const isRed = skill === "reversal_red";
+  const color = isRed ? 0xff3b4e : 0x32c8ff;
+  const group = new THREE.Group();
+  group.position.set(contact[0], contact[1], contact[2]);
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(0.18, 0.42, 28),
+    new THREE.MeshBasicMaterial({color, transparent:true, opacity:0.92, side:THREE.DoubleSide, depthWrite:false, blending:THREE.AdditiveBlending, toneMapped:false}),
+  );
+  ring.rotation.x = -Math.PI / 2;
+  const core = new THREE.Mesh(
+    new THREE.SphereGeometry(isRed ? 0.50 : 0.42, 16, 12),
+    new THREE.MeshBasicMaterial({color, transparent:true, opacity:0.65, wireframe:!isRed, depthWrite:false, blending:THREE.AdditiveBlending, toneMapped:false}),
+  );
+  group.add(ring, core);
+  scene.add(group);
+  imbuedPunchBursts.push({group, ring, core, isRed, age:0, duration:isRed ? 0.36 : 0.44});
+}
+function updateImbuedPunchBursts(dt) {
+  for (let i = imbuedPunchBursts.length - 1; i >= 0; i--) {
+    const b = imbuedPunchBursts[i];
+    b.age += dt;
+    const p = Math.min(1, b.age / b.duration);
+    if (p >= 1) {
+      b.group.removeFromParent();
+      b.ring.geometry.dispose(); b.ring.material.dispose();
+      b.core.geometry.dispose(); b.core.material.dispose();
+      imbuedPunchBursts.splice(i, 1);
+      continue;
+    }
+    const s = b.isRed ? (0.4 + p * 2.2) : (2.6 - p * 2.1);
+    b.ring.scale.setScalar(Math.max(0.15, s));
+    b.core.scale.setScalar(b.isRed ? (0.5 + p * 1.4) : (1.5 - p * 1.1));
+    b.ring.material.opacity = (1 - p) * 0.9;
+    b.core.material.opacity = (1 - p) * 0.65;
+  }
+}
 function fpsPrimaryAttack() {
   if (!fpsInputEnabled() || !playerActorId) return;
   if (send({type:"player_attack",actor_id:playerActorId,...fpsSight(fpsYaw,fpsPitch)})) {
@@ -2106,18 +2150,20 @@ let lastSentFpsPitch = null;
 function sendPlayerMovement() {
   if (!fpsInputEnabled() || !playerActorId) return;
   const { forward, strafe } = fpsInput.axes(pressedKeys);
+  const shiftHeld = pressedKeys.has("shift");
   const moving = Boolean(forward || strafe);
   const aimChanged = lastSentFpsYaw === null
     || Math.abs(fpsYaw - lastSentFpsYaw) > 0.004
     || Math.abs(fpsPitch - lastSentFpsPitch) > 0.004;
   const now = performance.now();
-  if (now - lastPlayerCommand < ((moving || aimChanged) ? 45 : 950)) return;
+  if (now - lastPlayerCommand < ((moving || aimChanged || shiftHeld) ? 45 : 950)) return;
   lastPlayerCommand = now;
   lastSentFpsYaw = fpsYaw;
   lastSentFpsPitch = fpsPitch;
   send({type: "player_control", actor_id: playerActorId, active: true,
         ...fpsSight(fpsYaw, fpsPitch),
-        ...(moving ? {forward, strafe} : {})});
+        ...(moving ? {forward, strafe} : {}),
+        ...(shiftHeld ? {shift_held: true} : {})});
 }
 
 function firstPersonEyeY(actor) {
@@ -2605,7 +2651,7 @@ function connectWebSocket() {
   ui.socketDot.classList.remove("online");
   ui.socketStatus.textContent = "连接领域规则引擎";
   const protocol = location.protocol === "https:" ? "wss" : "ws";
-  const connection = new WebSocket(`${protocol}://${location.host}/ws?vector=1`);
+  const connection = new WebSocket(`${protocol}://${location.host}/ws?vector=1&scene=${encodeURIComponent(currentScene)}`);
   socket = connection;
   if (previous && previous.readyState < 2) previous.close();
   clearTimeout(sceneFrameTimer);
@@ -2697,6 +2743,25 @@ function connectWebSocket() {
         fpsHands.triggerGesture("sign_rct", .8);
         showToast(`术式恢复 · −${Math.ceil(payload.hp_cost)} HP`);
         return;
+      }
+      if (payload.command === "player_shift" && cameraMode === "player") {
+        if (payload.ok && payload.mode === "climb") showToast("墙面疾走 (Shift)");
+        else if (payload.ok && payload.mode === "air_dash") showToast("空中瞬步");
+        return;
+      }
+      if (payload.command === "player_attack" && cameraMode === "player") {
+        const imbuedSkill = payload.imbued?.skill || payload.imbued_consumed;
+        if (imbuedSkill === "lapse_blue" || imbuedSkill === "reversal_red") {
+          const isRed = imbuedSkill === "reversal_red";
+          triggerImpact(isRed ? "red_punch" : "blue_punch");
+          pulseCrosshair();
+          fpsHands.triggerGesture(isRed ? "sign_red" : "sign_blue", isRed ? 0.30 : 0.28);
+          if (payload.ok && Array.isArray(payload.contact)) spawnImbuedPunchBurst(payload.contact, imbuedSkill);
+          showToast(isRed
+            ? (payload.ok ? "赫拳命中 · 赤色冲击波" : "赫拳挥空 · 附魔已消耗")
+            : (payload.ok ? "苍拳命中 · 术式牵引" : "苍拳挥空 · 附魔已消耗"));
+          return;
+        }
       }
       if (payload.ok && payload.command === "player_dash" && cameraMode === "player") {
         if (payload.blocked) showToast("瞬步被障碍截停");
@@ -3063,6 +3128,7 @@ function animate() {
     for (const [preset, rig] of combatRigs) {
       if (!alivePresets.has(preset)) {
         rig.gojoVoxel?.dispose();
+        rig.rosterVoxel?.dispose();
         rig.dispose();
         combatRigs.delete(preset);
       }
@@ -3080,6 +3146,7 @@ function animate() {
             ? new DualScaleArenaRig(scene)
             : new AnimeCombatRig(actorState.preset, scene);
         if(actorState.preset==="gojo_satoru")rig.gojoVoxel=bindGojoVoxelActor(rig,scene);
+        else rig.rosterVoxel=bindVoxelRosterActor(actorState.preset,rig,scene);
         rig.root.visible = !useVrmForActors;
         combatRigs.set(actorState.preset, rig);
       }
@@ -3094,6 +3161,7 @@ function animate() {
           ?? (wristReleases.has(actorState.id) ? {skill:"dismantle",progress:(frameStart-wristReleases.get(actorState.id))/190} : null),
       });
       rig.gojoVoxel?.update(actorState,useVrmForActors || hideOwnFpsBody);
+      rig.rosterVoxel?.update(actorState,useVrmForActors || hideOwnFpsBody,frameStart*0.001);
       const extActor = actors.get(actorState.preset);
       if (extActor?.root) {
         extActor.root.visible = useVrmForActors && !hideOwnFpsBody;
@@ -3106,6 +3174,7 @@ function animate() {
   fxDirector.update(dt);
   updatePurpleSceneLight(dt);
   worldSlashFx.update(dt);
+  updateImbuedPunchBursts(dt);
 
   for (const [key, effect] of slashEffects) {
     effect.group.children.forEach((child) => {
@@ -3197,7 +3266,10 @@ function bindUi() {
       event.preventDefault();
       if (event.repeat) return;
       if (cameraMode === "player") {
-        if (key === "shift") traverseFps(); else dashFps();
+        if (key === "shift") {
+          pressedKeys.add("shift");
+          sendPlayerShift("down");
+        } else dashFps();
       } else if (key === "shift") pressedKeys.add(key);
       else send({type:"player_dash",actor_id:playerActorId,...fpsInput.axes(pressedKeys)});
     } else if (key === "f") {
@@ -3262,9 +3334,15 @@ function bindUi() {
   window.addEventListener("keyup", (event) => {
     const k = event.key.toLowerCase();
     if (k === "1" || k === "2") finishSlashHold("release", "key:" + k);
+    const hadShift = k === "shift" && pressedKeys.has("shift");
     pressedKeys.delete(k);
+    if (hadShift && cameraMode === "player") sendPlayerShift("up");
   });
-  window.addEventListener("blur", () => { pressedKeys.clear(); finishSlashHold("cancel"); });
+  window.addEventListener("blur", () => {
+    if (pressedKeys.has("shift") && cameraMode === "player") sendPlayerShift("up");
+    pressedKeys.clear();
+    finishSlashHold("cancel");
+  });
   fpsUi.btn.addEventListener("click", (event) => {
     if (event.detail > 0) fpsUi.btn.blur();
     setCameraMode(cameraMode === "player" ? "cinematic" : "player");
@@ -3277,7 +3355,7 @@ function bindUi() {
     const key = e.target.closest("[data-fps-key]")?.dataset.fpsKey;
     if (!key || !fpsInputEnabled()) return;
     if (key==="Space") dashFps();
-    else if (key==="Shift") traverseFps();
+    else if (key==="Shift") { sendPlayerShift("down"); sendPlayerShift("up"); }
     else if(key==="LMB") fpsPrimaryAttack();
     else if(key==="R") send({type:"rct_ct_recovery",actor_id:playerActorId});
     else if(key==="G") {

@@ -87,12 +87,58 @@ function flameSkirt(u){
     #include <colorspace_fragment>
   }`);
 }
+function vaporPillar(u){
+  const geo=new THREE.CylinderGeometry(1,1,1,32,1,true);
+  geo.translate(0,.5,0);
+  return paint(geo,u,`varying vec2 vUv;uniform float vaporRadius,age,released,travel;
+  void main(){
+    vUv=uv;
+    float r=max(.001,vaporRadius);
+    float rise=released>.5?smoothstep(0.,.18,age)*(1.-smoothstep(.78,1.18,age/max(.2,travel))):0.;
+    float h=mix(14.,115.,rise);
+    float flare=1.+.16*uv.y*uv.y+.06*sin(uv.y*12.-age*14.);
+    vec3 p=vec3(position.x*r*flare,position.y*h,position.z*r*flare);
+    gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
+  }`,`varying vec2 vUv;uniform float vaporRadius,age,released,travel;
+  ${noise}
+  void main(){
+    if(released<.5||vaporRadius<.5)discard;
+    float fade=smoothstep(0.,.10,age)*(1.-smoothstep(.72,1.15,age/max(.2,travel)));
+    float n=soil(vec2(vUv.x*10.,vUv.y*6.-age*3.2));
+    float band=smoothstep(.04,.22,vUv.y)*(1.-smoothstep(.74,1.,vUv.y));
+    vec3 col=mix(vec3(1.,.26,.02),vec3(1.,.92,.62),clamp(.45+.55*n*(1.-.45*vUv.y),0.,1.));
+    float alpha=fade*band*(.42+.46*n);
+    if(alpha<.02)discard;gl_FragColor=vec4(col,clamp(alpha,0.,.88));
+    #include <colorspace_fragment>
+  }`);
+}
+function shockwaveRing(u){
+  const geo=new THREE.RingGeometry(.84,1.,64,1);
+  geo.rotateX(-Math.PI/2);
+  return paint(geo,u,`varying vec2 vPos;uniform float shockFront,shockAlpha;
+  void main(){
+    vPos=position.xz;
+    float r=max(.001,shockFront);
+    gl_Position=projectionMatrix*modelViewMatrix*vec4(position.x*r,.32+1.2*shockAlpha,position.z*r,1.);
+  }`,`varying vec2 vPos;uniform float shockAlpha,shockDist;
+  void main(){
+    if(shockDist<.5||shockAlpha<.015)discard;
+    float rr=length(vPos);
+    float rim=smoothstep(.84,.96,rr)*(1.-smoothstep(.97,1.0,rr));
+    vec3 col=mix(vec3(1.,.42,.08),vec3(1.,.86,.48),smoothstep(.90,.98,rr));
+    float alpha=rim*shockAlpha*.82;
+    if(alpha<.015)discard;gl_FragColor=vec4(col,alpha);
+    #include <colorspace_fragment>
+  }`);
+}
 function make(owner,origin,radius){
-  const u={};for(const [k,v] of Object.entries({reach:radius,terrainReach:radius,front:0,charge:0,age:0,released:0,travel:1,heightSpan:1.5}))u[k]={value:v};
+  const u={};for(const [k,v] of Object.entries({reach:radius,terrainReach:radius,front:0,charge:0,age:0,released:0,travel:1,heightSpan:1.5,vaporRadius:0,shockDist:0,shockFront:radius,shockAlpha:0}))u[k]={value:v};
   const group=new THREE.Group();group.name='domain-furnace:'+owner;
-  const ash=ashFloor(u),flame=flameSkirt(u);ash.name='ember-dust-and-leading-edge';flame.name='ground-fire-front';group.add(ash,flame);
+  const ash=ashFloor(u),flame=flameSkirt(u),pillar=vaporPillar(u),shock=shockwaveRing(u);
+  ash.name='ember-dust-and-leading-edge';flame.name='ground-fire-front';pillar.name='vaporize-pillar';shock.name='outer-shockwave-ring';
+  group.add(ash,flame,pillar,shock);
   group.position.fromArray(origin);group.position.y-=1.5; // current domain origin is caster support + 1.5
-  return {group,u,stage:'charge',age:0,speed:0,seq:0,eventAt:null,clock:null,netIdle:0};
+  return {group,u,stage:'charge',age:0,speed:0,shockSpeed:0,innerTravel:1,totalTravel:1,seq:0,eventAt:null,clock:null,netIdle:0};
 }
 // VEC1 already supplies the final displaced world position and face normal.
 export function furnaceSurfaceUniforms(){
@@ -151,13 +197,21 @@ export class ShrineFurnaceBlastFx {
       const d=active.get(e.owner);
       const age=d&&Number.isFinite(d.age)&&Number.isFinite(d.opened_at)&&Number.isFinite(e.at)?Math.max(0,d.age+d.opened_at-e.at):0;
       const travel=Math.min(e.radius,e.terrain_radius)/e.terrain_speed;
-      if(age>=travel+1.05)continue;
+      const shockDist=positive(e.shockwave_distance)?e.shockwave_distance:0;
+      const shockSpeed=positive(e.shockwave_speed)?e.shockwave_speed:0;
+      const shockTravel=(shockDist>0&&shockSpeed>0)?(shockDist/shockSpeed):0;
+      const totalTravel=travel+shockTravel;
+      if(age>=totalTravel+1.05)continue;
       const v=this._get(e.owner,e.point,e.radius);if(!v)continue;
-      v.stage='release';v.seq=e.seq;v.eventAt=e.at;v.age=age;v.speed=e.terrain_speed;v.u.travel.value=travel;
+      v.stage='release';v.seq=e.seq;v.eventAt=e.at;v.age=age;v.speed=e.terrain_speed;v.shockSpeed=shockSpeed;
+      v.innerTravel=travel;v.totalTravel=totalTravel;v.u.travel.value=travel;
       v.group.position.fromArray(e.point);v.group.position.y=Number.isFinite(e.ground_y)?e.ground_y:e.point[1]-1.5;
       v.u.heightSpan.value=clamp(e.point[1]-v.group.position.y,1.5,10);
       v.u.reach.value=e.radius;v.u.terrainReach.value=Math.min(e.radius,e.terrain_radius);
+      v.u.vaporRadius.value=(e.terrain_shape==='cylinder'&&positive(e.vaporize_size))?(e.vaporize_size*.5):0;
+      v.u.shockDist.value=shockDist;
       v.u.released.value=1;v.u.charge.value=0;v.u.age.value=age;v.u.front.value=Math.min(v.u.terrainReach.value,age*v.speed);
+      this._syncShockwave(v);
     }
     for(const [k,d] of active){
       const s=states.get(k);
@@ -193,10 +247,19 @@ export class ShrineFurnaceBlastFx {
     }
     u.uFurnaceCount.value=i;
   }
+  _syncShockwave(v){
+    if(v.u.shockDist.value<=0||v.shockSpeed<=0){v.u.shockAlpha.value=0;return;}
+    const shockAge=v.age-v.innerTravel*.85;
+    if(shockAge<=0){v.u.shockFront.value=v.u.terrainReach.value;v.u.shockAlpha.value=0;return;}
+    const p=clamp((shockAge*v.shockSpeed)/v.u.shockDist.value,0,1);
+    v.u.shockFront.value=v.u.terrainReach.value+p*v.u.shockDist.value;
+    v.u.shockAlpha.value=Math.sin(p*Math.PI)*(1.-.35*p);
+  }
   update(dt){for(const [k,v] of this.views)if(v.stage==='release'){
     const step=clamp(dt,0,.20);v.netIdle+=step;v.age+=step;
     if(v.clock!==null && v.netIdle<.40)v.age=Math.min(v.age,v.clock+.10);
-    if(v.age>v.u.travel.value+1.05){this._drop(k);continue;}
+    if(v.age>(v.totalTravel||v.u.travel.value)+1.05){this._drop(k);continue;}
     v.u.age.value=v.age;v.u.front.value=Math.min(v.u.terrainReach.value,v.age*v.speed);
+    this._syncShockwave(v);
   }}
 }

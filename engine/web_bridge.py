@@ -2248,6 +2248,9 @@ async def _delayed_shutdown(delay: float):
         if _active_ws_clients == 0 and _active_server is not None:
             print("All arena tabs closed; shutting down server...", flush=True)
             _active_server.should_exit = True
+            await asyncio.sleep(2.5)
+            if _active_ws_clients == 0 and _active_server is not None:
+                _active_server.force_exit = True
     except asyncio.CancelledError:
         return
 
@@ -2268,7 +2271,9 @@ async def websocket_endpoint(websocket: WebSocket):
         "true",
         "yes",
     )
-    bridge = ArenaBridge()
+    requested_scene = str(websocket.query_params.get("scene", "")).strip()
+    initial_scene = requested_scene if requested_scene in ALLOWED_SCENES else "shibuya_crossing"
+    bridge = ArenaBridge(initial_scene)
     seen_cut_pulses: set[tuple[str, float, int]] = set()
     try:
         previous = time.perf_counter()
@@ -2301,8 +2306,12 @@ async def websocket_endpoint(websocket: WebSocket):
             else:
                 await websocket.send_json(bridge.public_state(seen_cut_pulses=seen_cut_pulses))
             await asyncio.sleep(max(0.0, 1.0 / 60.0 - (time.perf_counter() - current)))
-    except WebSocketDisconnect:
+    except (WebSocketDisconnect, ConnectionResetError, BrokenPipeError):
         pass
+    except RuntimeError as exc:
+        msg = str(exc).lower()
+        if "close" not in msg and "disconnect" not in msg:
+            raise
     finally:
         bridge.close()
         _active_ws_clients = max(0, _active_ws_clients - 1)
@@ -2357,6 +2366,7 @@ def main(argv=None):
         port=args.port,
         log_level="info",
         access_log=False,
+        timeout_graceful_shutdown=2,
     )
     server_class = _BrowserLaunchServer if args.open_browser else uvicorn.Server
     server = server_class(config)
