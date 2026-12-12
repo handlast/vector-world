@@ -196,3 +196,24 @@ test("Shibuya LUT keeps reserved slots at concrete defaults and samples discrete
   for (let i = 128; i < 256; i++) assert.deepEqual(slot(i), [214,10,0,23]);
   lut.dispose();
 });
+
+test("1024 finishes preserve the 10+2+4 layout and reject mixed delta layouts", async () => {
+  const {buildMaterial1024LutData} = await import("../shibuya_materials_lut.js");
+  const data = buildMaterial1024LutData();
+  assert.equal(data.length, 4096);
+  assert.equal(new Set(new Uint32Array(data.buffer)).size, 1024);
+  const arena = new VectorArenaRenderer(new Scene());
+  const codes = Array.from({length:1024}, (_,i)=> i | ((i&3)<<10) | ((i&15)<<12));
+  const packet = withMat16(full(1024), codes, true);
+  new Uint32Array(packet)[1] |= 32;
+  assert.ok(arena.applyBinaryFrame(packet, "shibuya_crossing"));
+  const layer = arena.envLayer;
+  assert.equal(layer.fillMaterial.uniforms.uMat16Mode.value, 2);
+  assert.equal(layer.fillMaterial.uniforms.uMatLut1024.value.image.width, 1024);
+  assert.deepEqual([...layer.materialArray.slice(0,1024)], codes);
+  const patch = withMat16(delta(1024,0,[0,1,2]), [65535], true);
+  assert.equal(arena.applyBinaryFrame(patch), false);
+  new Uint32Array(patch, 0, 6)[1] |= 32;
+  assert.ok(arena.applyBinaryFrame(patch));
+  assert.equal(layer.materialArray[0], 65535);
+});

@@ -1,5 +1,6 @@
 import { PurpleContactAccent, purpleLightRange } from "./purple_energy_fx.js";
 import { firstPersonFov, orbitInputEnabled } from "/camera_mode_policy.js";
+import { bodyShards, releaseBodyLinks, syncLinkedHands, updateBodyLinks } from "./body_links.js";
 import { bindGojoVoxelActor } from "./gojo_voxel_adapter.js";
 import { bindVoxelRosterActor } from "./voxel_roster_adapter.js";
 import { BASIC_ATTACK_CYCLES } from "/basic_attack_motion.js";
@@ -142,7 +143,17 @@ const fxDirector = new AnimeFxDirector(scene);
 const worldSlashFx = new WorldSlashFx(scene);
 const domainClashVfx = new DomainClashVfx(scene);
 const animeAudio = new AnimeAudioSynth();
-const combatRigs = new Map();
+const combatRigs = new Map(); // Actor IDs remain unique when multiple bosses share a preset.
+const fragments = bodyShards(scene);
+function rigForPreset(preset) {
+  for (const rig of combatRigs.values()) if (rig.preset === preset) return rig;
+}
+function retireRig(rig) {
+  releaseBodyLinks(rig);
+  rig.gojoVoxel?.dispose();
+  rig.rosterVoxel?.dispose();
+  rig.dispose();
+}
 let vectorMode = true;
 const skillAB = new SkillComparisonControls($, send, () => setPromptDock(false));
 const skillABFx = new SkillComparisonFx(scene);
@@ -314,7 +325,7 @@ let mahoragaAdaptation = null;
 let reconnectTimer = null;
 let messageTimer = null;
 let toastTimer = null;
-let currentScene = route.get("scene") || "tokyo_10km";
+let currentScene = route.get("scene") === "shinjuku_ruins" ? "shinjuku_ruins" : "tokyo_10km";
 let currentPhase = 1;
 let lastMessage = "";
 const impactPulses = new ImpactPulseTracker();
@@ -2168,7 +2179,7 @@ function sendPlayerMovement() {
 
 function firstPersonEyeY(actor) {
   if (Number.isFinite(actor.eye_height)) return actor.pos[1]+actor.eye_height;
-  const rest=combatRigs.get(actor.preset)?.standingEyeHeight;
+  const rest=combatRigs.get(actor.id)?.standingEyeHeight;
   return Number.isFinite(rest) ? actor.pos[1]+rest*(actor.scale??1) : Math.max(2.6,actor.pos[1]+.85);
 }
 
@@ -2219,6 +2230,7 @@ function updateCamera(dt) {
     renderFpsSkillbar(actor.preset, true);
     fpsHands.setVisible(true);
     fpsHands.update(dt, ["run", "dash"].includes(actor.pose), watchedHands.forActor(actor.id));
+    syncLinkedHands(fpsHands, actor);
     const eyeY = firstPersonEyeY(actor);
     fpsWatchAim.set(actor.pos[0], eyeY, actor.pos[2]);
     // Cut directly on a different actor; never drag the camera across the map.
@@ -2254,6 +2266,7 @@ function updateCamera(dt) {
     fpsLastAnchor = [actor.pos[0],actor.pos[2]];
     const isMoving = (axes.forward !== 0 || axes.strafe !== 0) && now-fpsStrideAt < 100;
     fpsHands.update(dt, isMoving, playerFpsGesture(state, actor.id) ?? undefined);
+    syncLinkedHands(fpsHands, actor);
     const lookDir = fpsViewRay.set(
       -Math.sin(fpsYaw) * Math.cos(fpsPitch),
       Math.sin(fpsPitch),
@@ -2651,7 +2664,7 @@ function connectWebSocket() {
   ui.socketDot.classList.remove("online");
   ui.socketStatus.textContent = "连接领域规则引擎";
   const protocol = location.protocol === "https:" ? "wss" : "ws";
-  const connection = new WebSocket(`${protocol}://${location.host}/ws?vector=1&scene=${encodeURIComponent(currentScene)}`);
+  const connection = new WebSocket(`${protocol}://${location.host}/ws?vector=1&materials=1024&scene=${encodeURIComponent(currentScene)}`);
   socket = connection;
   if (previous && previous.readyState < 2) previous.close();
   clearTimeout(sceneFrameTimer);
@@ -2919,7 +2932,7 @@ function applyState(payload, reset, fullVectorFrame) {
   if (reset) {
     chantHud.reset();
     currentScene = payload.scene_id;
-    camera.far = currentScene === "tokyo_10km" ? 7500 : (["shibuya_metropolis", "shibuya_tokyo", "tokyo_10km"].includes(currentScene) ? 900 : 420);
+    camera.far = currentScene === "tokyo_10km" ? 7500 : 420;
     controls.maxDistance = currentScene === "tokyo_10km" ? 4200 : 220;
     camera.updateProjectionMatrix();
     if (!skillAB.active) ui.scene.value = currentScene;
@@ -2928,7 +2941,9 @@ function applyState(payload, reset, fullVectorFrame) {
       scene.remove(model.root);
       actors.delete(preset);
     }
-    for (const rig of combatRigs.values()) rig.wheelCue?.reset();
+    fragments.clear();
+    for (const rig of combatRigs.values()) retireRig(rig);
+    combatRigs.clear();
     domainClashVfx.clear();
     purpleContact.reset();
     for (const object of projectiles.values()) removeProjectile(object);
@@ -3013,7 +3028,7 @@ const slashMarkFacing = new THREE.Vector3();
 const chantPoint = new THREE.Vector3();
 function projectChantSpeaker(preset,id) {
   if ((cameraMode==="player" && id===playerActorId)||(cameraMode==="spectate" && id===spectatorActorId)) return {local:true};
-  const rig=combatRigs.get(preset);
+  const rig=combatRigs.get(id) ?? rigForPreset(preset);
   if (!rig?.root.visible) return null;
   rig.chest.getWorldPosition(chantPoint).project(camera);
   const {x,y,z}=chantPoint;
@@ -3022,7 +3037,7 @@ function projectChantSpeaker(preset,id) {
 
 function slashDisplayAnchor(id) {
   const victim = state?.actors.find((actor) => actor.id === id);
-  const rig = victim && combatRigs.get(victim.preset);
+  const rig = victim && combatRigs.get(victim.id);
   if ((cameraMode === "player" && id === playerActorId)
       || (cameraMode === "spectate" && id === spectatorActorId)) return false;
   if (!rig?.root.visible) return null;
@@ -3054,7 +3069,7 @@ function updatePurpleSceneLight(dt) {
       if(v.flow?.kind==="red")red??=v;
       if(v.flow?.kind==="blue")blue=v; // prefer persistent field over placement carrier
     }
-    const rig=combatRigs.get("gojo_satoru");
+    const rig=rigForPreset("gojo_satoru");
     if(accent>.12){
       point=purpleContact.mesh.position; range=purpleLightRange(3);gain=accent*1.4;
     }else if(shot||fusion){
@@ -3116,7 +3131,7 @@ function animate() {
   }
   slashContactFx.advance(dt, camera, !skillAB.active, slashDisplayAnchor, (e, r, age, ink, flash) => {
     const victim = state?.actors.find((a) => a.id === e.targetId);
-    const rig=victim && combatRigs.get(victim.preset);
+    const rig=victim && combatRigs.get(victim.id);
     return rig?.gojoVoxel ? rig.gojoVoxel.paintCleave(e,r,age,ink,flash,camera) : rig?.paintCleave(e,r,age,ink,flash,camera);
   });
   dismantleContactFx.advance(dt);
@@ -3124,14 +3139,20 @@ function animate() {
   surfaceCutFx.update(frameStart);
   if (state?.actors) {
     const useVrmForActors = Boolean(externalModel) && !skillAB.active;
-    const alivePresets = new Set(state.actors.map((a) => a.preset));
-    for (const [preset, rig] of combatRigs) {
-      if (!alivePresets.has(preset)) {
-        rig.gojoVoxel?.dispose();
-        rig.rosterVoxel?.dispose();
-        rig.dispose();
-        combatRigs.delete(preset);
+    fragments.update(dt);
+    const live = new Map(state.actors.map(a => [a.id, a.preset]));
+    for (const [id, rig] of combatRigs) {
+      if (live.get(id) === rig.preset) continue;
+      const remnant = state.body_remnants?.find(a => a.id === id);
+      if (remnant && rig.lastActor && !live.has(id)) {
+        rig.remnantTime = (rig.remnantTime || 0) + dt;
+        if (rig.remnantTime < 1.35) {
+          updateBodyLinks(rig, {...rig.lastActor,...remnant}, dt, fragments);
+          continue;
+        }
       }
+      retireRig(rig);
+      combatRigs.delete(id);
     }
     const actionsMap = state.director?.actor_actions || {};
     const duelPose = !skillAB.active && autonomousDuel(state) !== null;
@@ -3139,7 +3160,7 @@ function animate() {
       const model = actors.get(actorState.preset);
       const adaptation = mahoragaAdaptation?.actorId === actorState.id ? mahoragaAdaptation : null;
       if (model && model.root.visible) updateActor(model, actorState, dt, adaptation);
-      let rig = combatRigs.get(actorState.preset);
+      let rig = combatRigs.get(actorState.id);
       if (!rig) {
         rig =
           actorState.preset === "dual_scale_pivot"
@@ -3148,11 +3169,14 @@ function animate() {
         if(actorState.preset==="gojo_satoru")rig.gojoVoxel=bindGojoVoxelActor(rig,scene);
         else rig.rosterVoxel=bindVoxelRosterActor(actorState.preset,rig,scene);
         rig.root.visible = !useVrmForActors;
-        combatRigs.set(actorState.preset, rig);
+        combatRigs.set(actorState.id, rig);
       }
       const fpsActorId = skillAB.active ? "" : cameraMode === "player" ? playerActorId : cameraMode === "spectate" ? spectatorActorId : "";
       const hideOwnFpsBody = actorState.id === fpsActorId;
-      rig.root.visible = !useVrmForActors && !hideOwnFpsBody;
+      const useExternal = useVrmForActors && !actorState.body_breaks?.length;
+      rig.lastActor = actorState;
+      rig.remnantTime = 0;
+      rig.root.visible = !useExternal && !hideOwnFpsBody;
       const motion = skillAB.active ? skillABFx.actionFor(actorState.id) : actionsMap[actorState.id];
       rig.update(actorState, motion, dt, adaptation, duelPose, {
         handChant: !skillAB.active ? state.director?.chant : null,
@@ -3160,11 +3184,12 @@ function animate() {
         followThrough: slashContactFx.followThroughFor(actorState.id)
           ?? (wristReleases.has(actorState.id) ? {skill:"dismantle",progress:(frameStart-wristReleases.get(actorState.id))/190} : null),
       });
-      rig.gojoVoxel?.update(actorState,useVrmForActors || hideOwnFpsBody);
-      rig.rosterVoxel?.update(actorState,useVrmForActors || hideOwnFpsBody,frameStart*0.001);
+      rig.gojoVoxel?.update(actorState,useExternal || hideOwnFpsBody);
+      rig.rosterVoxel?.update(actorState,useExternal || hideOwnFpsBody,frameStart*0.001);
+      updateBodyLinks(rig, actorState, dt, hideOwnFpsBody ? null : fragments);
       const extActor = actors.get(actorState.preset);
       if (extActor?.root) {
-        extActor.root.visible = useVrmForActors && !hideOwnFpsBody;
+        extActor.root.visible = useExternal && !hideOwnFpsBody;
       }
     }
   }
@@ -3506,7 +3531,7 @@ window.__ANIME_ARENA__ = {
     return state;
   },
   get diagnostics() {
-    const defaultBoss = combatRigs.get("mahoraga");
+    const defaultBoss = rigForPreset("mahoraga");
     const fallbackBoss = actors.get("mahoraga");
     const mahoraga = defaultBoss?.root.visible ? defaultBoss
       : fallbackBoss?.root.visible ? fallbackBoss : null;
@@ -3522,10 +3547,10 @@ window.__ANIME_ARENA__ = {
       renderedFrames: performanceProbe.renderedFrames,
       lastFrameMs: performanceProbe.lastFrameMs,
       actors: [...actors.keys()],
-      gojoVoxel: combatRigs.get("gojo_satoru")?.gojoVoxel ? {
-        visible: combatRigs.get("gojo_satoru").gojoVoxel.root.visible,
-        heads: combatRigs.get("gojo_satoru").gojoVoxel.model.userData.characterProfile.heads,
-        bones: combatRigs.get("gojo_satoru").gojoVoxel.bones.size,
+      gojoVoxel: rigForPreset("gojo_satoru")?.gojoVoxel ? {
+        visible: rigForPreset("gojo_satoru").gojoVoxel.root.visible,
+        heads: rigForPreset("gojo_satoru").gojoVoxel.model.userData.characterProfile.heads,
+        bones: rigForPreset("gojo_satoru").gojoVoxel.bones.size,
       } : null,
       buildings: state?.buildings?.length ?? 0,
       visibleBuildingProxies: [...buildings.values(), ...glbArenaShells.values()].filter((obj) => obj.visible).length,
@@ -3592,7 +3617,7 @@ window.__ANIME_ARENA__ = {
           .filter((prop) => fpsHands.root.visible && fpsHands[prop].visible),
       },
       lastImpactKind,
-      basicMotions: Object.fromEntries([...combatRigs].map(([id, rig]) => [id, rig.basicMotion ?? null])),
+      basicMotions: Object.fromEntries([...combatRigs].map(([id, rig]) => [rig.preset, rig.basicMotion ?? null])),
       furnaceFlights: Array.from(projectiles.entries()).filter(([,p])=>p.furnace)
         .map(([id,p])=>({id,pos:p.group.position.toArray(),name:p.group.name,trail:Boolean(p.trail)})),
       nativeSlash: {
@@ -3629,7 +3654,7 @@ window.__ANIME_ARENA__ = {
     };
   },
   rigSpec(preset) {
-    return combatRigs.get(preset)?.rigBinding?.describe() ?? null;
+    return rigForPreset(preset)?.rigBinding?.describe() ?? null;
   },
   triggerImpact,
   send,

@@ -1,11 +1,11 @@
 import * as THREE from "three";
 import { TOKYO_FINISH_GLSL } from "./tokyo_material_finishes.js";
-import { buildMaterial256LutTexture } from "./shibuya_materials_lut.js";
+import { buildMaterial1024LutTexture } from "./shibuya_materials_lut.js";
 import { SHRINE_POOL_GLSL } from "./shrine_pool_surface.js";
 import { furnaceSurfaceUniforms, FURNACE_SURFACE_GLSL } from "./shrine_furnace_blast_fx.js";
 import { CITY_OUTER_CELL_WIDTH, classifyMacroCityFloor, classifyOuterCityFloor } from "./city_floor_layout.js";
 
-import { vectorFrameHeader, VEC1_FLAG_MAT16 } from "./arena_scene_frames.js";
+import { vectorFrameHeader, VEC1_FLAG_MAT16, VEC1_FLAG_MAT1024 } from "./arena_scene_frames.js";
 
 const ENV_MAX_SCALE = 6.0;
 const ACTOR_MAX_SCALE = 1.25;
@@ -99,7 +99,7 @@ const FILL_FRAGMENT = /* glsl */ `
   uniform float uTime;
   uniform float uMacroMaterials;
   uniform float uMat16Mode;
-  uniform sampler2D uMatLut256;
+  uniform sampler2D uMatLut1024;
   ${SHRINE_POOL_GLSL}
   uniform vec2 uDomainLight;
   uniform vec4 uPurpleLight;
@@ -169,9 +169,11 @@ const FILL_FRAGMENT = /* glsl */ `
       vec4(0.90,0.00,0.00,2.60), vec4(0.86,0.00,0.00,2.80), vec4(0.84,0.00,0.00,3.00), vec4(0.94,0.00,0.00,2.20),
       vec4(0.92,0.00,0.00,3.40), vec4(0.90,0.00,0.00,3.20), vec4(0.88,0.00,0.00,2.90), vec4(0.95,0.00,0.00,4.00)
     );
-    int slot = uMat16Mode > 0.5 ? (matId & 255) : (matId & 63);
-    int crackLvl = uMat16Mode > 0.5 ? ((matId >> 8) & 3) : ((matId >> 6) & 3);
-    int surfState = uMat16Mode > 0.5 ? ((matId >> 10) & 63) : 0;
+    bool district = uMat16Mode > 1.5;
+    int materialCode = district ? (matId & 1023) : (matId & 255);
+    int slot = district ? (materialCode & 127) : (uMat16Mode > .5 ? materialCode : (matId & 63));
+    int crackLvl = (matId >> (district ? 10 : (uMat16Mode > .5 ? 8 : 6))) & 3;
+    int surfState = district ? (matId >> 12) : (uMat16Mode > .5 ? ((matId >> 10) & 63) : 0);
     ${TOKYO_FINISH_GLSL}
     // Extended slots reuse the 64 procedural finishes, never their PBR values.
     // Rows follow the registry families from screens through landmarks.
@@ -189,8 +191,8 @@ const FILL_FRAGMENT = /* glsl */ `
     int fam = mIdx == 15 ? 4 : (mIdx >> 3);
     vec4 mp = MAT_PBR[mIdx];
     if (uMat16Mode > 0.5) {
-      vec4 lut = texture2D(uMatLut256, vec2((float(slot) + 0.5) / 256.0, 0.5));
-      mp = vec4(lut.r, lut.g, lut.b * 2.0, lut.a * 4.5);
+      vec4 lut = texture2D(uMatLut1024, vec2((float(materialCode) + 0.5) / 1024.0, 0.5));
+      if (district || slot < 128) mp = vec4(lut.r, lut.g, lut.b * 2.0, lut.a * 4.5);
     }
     float rough = mp.x, metal = mp.y, emis = mp.z, dScale = mp.w;
     if ((surfState & 1) != 0) { rough = max(rough, 0.94); emis = max(emis, 0.12); }
@@ -360,6 +362,38 @@ const FILL_FRAGMENT = /* glsl */ `
     if (fam != 2) lit += vColor * emis * uEmissiveBoost;
     if ((surfState & 8) != 0) lit += vec3(.12, .05, .26) * uEmissiveBoost;
     lit *= finishTint[mIdx];
+    if (district && N.y > .8 && (slot == 104 || slot == 82)) {
+      // Broad diagonal pedestrian crossing between the four existing zebra walks.
+      vec2 street = vWorldPos.xz + vec2(0., 2.);
+      vec2 diagonal = vec2(street.x + street.y, street.x - street.y) * .70710678;
+      float aa = clamp(fwidth(diagonal.x), .01, .45);
+      float paint = 1. - smoothstep(.29-aa*.5, .29+aa*.5, abs(fract(diagonal.x*.59)-.5));
+      float band = 1. - smoothstep(2.9, 3.1, abs(diagonal.y));
+      band *= 1. - smoothstep(16., 16.3, abs(diagonal.x));
+      lit = mix(lit, vec3(.59,.67,.73) * (.87+.13*grain), paint*band);
+      vec3 spill = mix(vec3(.02,.19,.32),vec3(.36,.03,.11),smoothstep(-12.,12.,street.x));
+      lit += spill * (.18+.42*fres) * smoothstep(.25,.83,sin(street.y*1.6 + grain*.3));
+    }
+    if (district && (materialCode == 832 || materialCode == 833) && abs(N.x) > .9) {
+      // Facade-mounted LED panels remain part of the destructible wall.
+      vec2 uv = vec2(-(vWorldPos.z + 16.) * sign(N.x), vWorldPos.y - 24.);
+      float scan = .94 + .06 * cos(uv.y * 21.) * nearDetail;
+      if (materialCode == 832) {
+        vec2 q = uv - vec2(0.,1.);
+        float halo = 1. - smoothstep(.55,.85,abs(length(q)-5.));
+        float tail = (1.-smoothstep(.5,.8,abs(q.y+q.x))) * step(2.,q.x)*step(q.x,6.);
+        vec3 sky = mix(vec3(.025,.095,.30),vec3(.02,.61,.74),.5+.5*sin(uv.y*.31+uv.x*.21+uTime*.65));
+        lit = scan * mix(sky,vec3(1.45,1.55,1.62),max(halo,tail));
+      } else {
+        vec2 p = uv * .55;
+        float one = max(abs(p.x+3.)-.22,abs(p.y)-1.85);
+        float zero = abs(length(p*vec2(1.,.58))-1.)-.21;
+        float nine = min(abs(length(p-vec2(2.9,.84))-.91)-.21,
+                         max(abs(p.x-3.42-p.y*.34)-.22,abs(p.y+.65)-1.25));
+        float ink = 1.-smoothstep(-.04,.07,min(one,min(zero,nine)));
+        lit = scan * mix(vec3(.24,.012,.065),vec3(1.65,.29,.51),ink);
+      }
+    }
     if (crackLvl > 0) {
       // Procedural 2-bit Voronoi/spiderweb structural cracks (0 extra texture fetches)
       bool isGlassMat = (fam == 1 && mIdx < 13);
@@ -720,7 +754,7 @@ function createInstancedLayer({
       uTime: { value: 0 },
       uMacroMaterials: { value: 0 },
       uMat16Mode: { value: 0 },
-      uMatLut256: { value: buildMaterial256LutTexture() },
+      uMatLut1024: { value: buildMaterial1024LutTexture() },
       uShrinePool: { value: new THREE.Vector4(0,0,0,0) },
       uShrineAge: { value: 0 },
       uShrineAxis: { value: new THREE.Vector2(1,0) },
@@ -798,7 +832,7 @@ function createInstancedLayer({
     },
     dispose() {
       this.geometry.dispose();
-      this.fillMaterial.uniforms.uMatLut256.value?.dispose();
+      this.fillMaterial.uniforms.uMatLut1024.value?.dispose();
       this.fillMaterial.dispose();
       this.outlineMaterial.dispose();
     },
@@ -969,6 +1003,7 @@ export class VectorArenaRenderer {
     const hasMaterials = (flags & 4) !== 0;
     const hasDeltaMaterials = (flags & 8) !== 0;
     const hasMat16 = (flags & VEC1_FLAG_MAT16) !== 0;
+    const materialMode = (flags & VEC1_FLAG_MAT1024) ? 2 : Number(hasMat16);
     const envTotal = header[2];
     const envDeltaCount = header[3];
     const actorCount = header[4];
@@ -979,7 +1014,7 @@ export class VectorArenaRenderer {
     if (!fullEnv && (!this.hasReceivedFrame || envTotal !== this.stats.envTotal)) return false;
     const uniforms = layer.fillMaterial.uniforms;
     if (hasDeltaMaterials && (!uniforms.uMacroMaterials.value ||
-        hasMat16 !== Boolean(uniforms.uMat16Mode.value))) return false;
+        materialMode !== uniforms.uMat16Mode.value)) return false;
     let offset = 24;
 
     // 1. Environment layer (full upload on scene load/reset, sparse delta thereafter)
@@ -1099,7 +1134,7 @@ export class VectorArenaRenderer {
         material.needsUpdate = true;
       }
       material.uniforms.uMacroMaterials.value = Number(hasMaterials);
-      material.uniforms.uMat16Mode.value = hasMaterials && hasMat16 ? 1.0 : 0.0;
+      material.uniforms.uMat16Mode.value = hasMaterials ? materialMode : 0;
       if (hasMaterials) {
         layer.materialArray.set(
           hasMat16

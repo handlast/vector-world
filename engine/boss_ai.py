@@ -14,6 +14,7 @@ Includes:
 from __future__ import annotations
 
 import math
+import body_links
 from dataclasses import dataclass
 
 import numpy as np
@@ -643,6 +644,11 @@ def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIP
     if overwhelming_kill and target.hp > 0.0:
         target.hp = 0.0
         target.dead = True
+
+    if actual > 0 and skill_name in body_links.CUTS:
+        parts = (body_attachment[2]["body_part"],) if body_attachment and "body_part" in body_attachment[2] else ()
+        point = body_attachment[1] if body_attachment else (impact[0] if impact else None)
+        body_links.record_hit(game, target, skill_name, actual, parts=parts, point=point, attacker=attacker)
 
     # An unfamiliar finisher lands at full strength. No per-hit or
     # immunity healing can undo it; only a survived hit can teach the wheel.

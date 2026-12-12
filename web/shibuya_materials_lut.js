@@ -1,17 +1,5 @@
 import * as THREE from "three";
 
-/**
- * 256-Material Data-Driven PBR LUT (slots 0..127 populated for Shibuya 128-material
- * expansion; slots 128..255 reserved with safe concrete defaults for seamless
- * future expansion to 256 materials without touching the wire protocol or shader).
- *
- * Each texel in the 256x1 RGBA UnsignedByte DataTexture encodes:
- *   R = roughness    (0..1  -> 0..255)
- *   G = metallic     (0..1  -> 0..255)
- *   B = emissive/2.0 (0..2  -> 0..255)
- *   A = detailScale/4.5 (0..4.5 -> 0..255)
- */
-
 // 0..63: Exact original 64 Tokyo PBR material slots (zero visual regression)
 const BASE_64_PBR = [
   // 0..7 Concrete & Structural
@@ -68,10 +56,34 @@ const SHIBUYA_64_127_PBR = [
   [0.10, 0.24, 0.82, 1.60], [0.42, 0.14, 0.74, 2.20], [0.14, 0.12, 1.88, 1.90], [0.84, 0.04, 0.00, 0.40],
 ];
 
-export const SHIBUYA_MATERIAL_COUNT = 128;
-export const MATERIAL_LUT_CAPACITY = 256;
+// Eight finishes per authored surface. Order matches shibuya_surfaces.FINISHES.
+export const SHIBUYA_MATERIAL_COUNT = 1024;
+export const MATERIAL_LUT_CAPACITY = SHIBUYA_MATERIAL_COUNT;
+const finishes = [
+  // roughness, metallic, emission, texture frequency
+  [1,1,1,1], [.48,1.06,1.08,.94], [.30,1.12,1,1.16], [1.08,1.1,.95,1.62],
+  [1.21,.74,.78,1.10], [.79,.88,.94,.82], [.62,1.04,1.18,1.09], [1.04,.58,.67,.65],
+];
+
+export function buildMaterial1024LutData() {
+  const bases = BASE_64_PBR.concat(SHIBUYA_64_127_PBR);
+  const data = new Uint8Array(MATERIAL_LUT_CAPACITY * 4);
+  for (let i = 0; i < MATERIAL_LUT_CAPACITY; i++) {
+    const base = bases[i & 127], finish = finishes[i >> 7];
+    for (let c = 0; c < 4; c++) {
+      const range = c === 2 ? 2 : c === 3 ? 4.5 : 1;
+      data[4*i+c] = Math.min(255, Math.round(255 * base[c] * finish[c] / range));
+    }
+  }
+  return data;
+}
+
+export function buildMaterial1024LutTexture() {
+  return makeTexture(buildMaterial1024LutData());
+}
 
 export function buildMaterial256LutData() {
+  const MATERIAL_LUT_CAPACITY = 256;
   const data = new Uint8Array(MATERIAL_LUT_CAPACITY * 4);
   const all = BASE_64_PBR.concat(SHIBUYA_64_127_PBR);
   for (let i = 0; i < MATERIAL_LUT_CAPACITY; i++) {
@@ -86,9 +98,12 @@ export function buildMaterial256LutData() {
 }
 
 export function buildMaterial256LutTexture() {
+  return makeTexture(buildMaterial256LutData());
+}
+
+function makeTexture(data) {
   if (typeof THREE.DataTexture !== "function") return null;
-  const data = buildMaterial256LutData();
-  const tex = new THREE.DataTexture(data, MATERIAL_LUT_CAPACITY, 1, THREE.RGBAFormat);
+  const tex = new THREE.DataTexture(data, data.length / 4, 1, THREE.RGBAFormat);
   tex.minFilter = THREE.NearestFilter;
   tex.magFilter = THREE.NearestFilter;
   tex.wrapS = THREE.ClampToEdgeWrapping;

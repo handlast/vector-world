@@ -13,6 +13,7 @@ A scene- and franchise-agnostic rule system unifying diverse supernatural domain
 from __future__ import annotations
 
 import math
+import body_links
 from collections import deque
 from dataclasses import dataclass, field, replace
 
@@ -846,6 +847,8 @@ class DomainManager:
         else:
             target.hp = max(0.0, target.hp - damage)
         applied = max(0.0, before - target.hp)
+        if dom.spec.sure_hit_effect == "endless_slash":
+            body_links.record_hit(game, target, "malevolent_shrine", applied)
         if family and target.alive and applied > _EPSILON and hasattr(target, "register_adaptation"):
             target.register_adaptation(family, exposure=dom.adaptation_exposure)
         if applied > _EPSILON or dom.spec.sure_hit_effect == "info_overload":

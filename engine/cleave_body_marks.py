@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import math
+import body_links
 from pathlib import Path
 
 import slash_charge
@@ -78,7 +79,10 @@ def part_contact(start, end, target, actors, hostile, *, width=0.0, parts=None, 
     padding=(grow,grow*.4,grow)
     best=None
     severed=getattr(target,"severed_parts",())
+    gone = body_links.broken(target)
     for part,bounds in profile.items():
+        if body_links.zone_for_part(part) in gone:
+            continue
         if (parts is not None and not parts(part)) or part in severed:
             continue
         lo,hi=bounds[:3],bounds[3:]

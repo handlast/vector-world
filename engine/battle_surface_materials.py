@@ -1,6 +1,6 @@
-"""Dynamic battle-damage material transitions for Shibuya 128/256-material VEC1.
+"""Dynamic battle-damage material transitions for Shibuya VEC1.
 
-Transitions live voxel material IDs and 6-bit surface state flags when skills hit:
+Transitions live voxel material IDs and surface state flags when skills hit:
 - Malevolent Shrine (`shred`):
     * glass -> 114 (shattered_tempered_glass) + STATE_SLASH_CUT
     * steel/metal -> 113 (exposed_bent_rebar) + STATE_SLASH_CUT
@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import numpy as np
 
+import shibuya_surfaces as surfaces
 from shibuya_materials_128 import (
     MAT16_STATE_SHIFT,
     STATE_CURSED_RESIDUE,
@@ -53,7 +54,10 @@ def _targets(game, indices):
 def _apply(game, idx, slots, state):
     mat = game._vector_material
     old = mat[idx]
-    updated = (old & 0xFF00) | slots | (state << MAT16_STATE_SHIFT)
+    if getattr(game, "_extended_surfaces", False):
+        updated = (old & 0xFF80) | slots | (state << surfaces.STATE_SHIFT)
+    else:
+        updated = (old & 0xFF00) | slots | (state << MAT16_STATE_SHIFT)
     changed = updated != old
     ids = idx[changed]
     mat[ids] = updated[changed]
@@ -66,7 +70,7 @@ def apply_shrine_slash_surface(game, indices) -> int:
     if not len(idx):
         return 0
     # Repeat cuts must still recognize the underlying glass or metal.
-    slots = _CUT_SLOTS[game._orig_vector_material[idx] & 255]
+    slots = _CUT_SLOTS[game._orig_vector_material[idx] & (127 if getattr(game, "_extended_surfaces", False) else 255)]
     return _apply(game, idx, slots, STATE_SLASH_CUT)
 
 
@@ -101,7 +105,7 @@ def apply_collapse_fracture_surface(game, indices) -> int:
     mat, idx = _targets(game, indices)
     if not len(idx):
         return 0
-    slots = mat[idx] & 255
+    slots = mat[idx] & (127 if getattr(game, "_extended_surfaces", False) else 255)
     concrete = idx[(slots <= 7) | (slots == 91)]
     return _apply(game, concrete, MAT_CONCRETE_FRACTURE, 0)
 
@@ -114,7 +118,8 @@ def restore_battle_surfaces(game) -> int:
         return 0
     saved = getattr(game, "_scorched_colors", None)
     if saved is not None:
-        burned = np.flatnonzero(mat & (STATE_SCORCHED << MAT16_STATE_SHIFT))
+        shift = surfaces.STATE_SHIFT if getattr(game, "_extended_surfaces", False) else MAT16_STATE_SHIFT
+        burned = np.flatnonzero(mat & (STATE_SCORCHED << shift))
         game.rasterizer.colors[burned] = saved[burned]
         game._battle_mat_dirty.update(burned.tolist())
         game._scorched_colors = None

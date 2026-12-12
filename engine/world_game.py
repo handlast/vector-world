@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import body_links
 import random
 import statistics
 import sys
@@ -3469,7 +3470,9 @@ class MonsterRoster:
                 self.rasterizer.offsets[indexes] += (
                     center[None, :] - world_positions
                 ) * actor.vector_strength
-            if actor.severed and actor.upper_glyphs:
+            if actor.detached_glyphs:
+                body_links.pose_fragments(actor, self.rasterizer, elapsed)
+            if actor.severed and actor.upper_glyphs and "waist" not in actor.body_breaks:
                 self.sever_elapsed[actor.identifier] = (
                     self.sever_elapsed.get(actor.identifier, 0.0) + dt
                 )
@@ -4240,7 +4243,9 @@ class WorldGame:
                     (("curve", curve.points),),
                 ),
             )
+            before_hp = actor.hp
             self.effect_engine.apply(commands, {actor.identifier: actor})
+            body_links.record_hit(self, actor, skill_key, before_hp - actor.hp, parts=hit.parts, attacker=caster)
             if self.rasterizer is None:
                 hit_positions = np.asarray([
                     self.world.entity.glyphs[int(index)].position
@@ -4282,7 +4287,7 @@ class WorldGame:
                 else:
                     cut_strength = 0.42
                 self.boss_controller.flash = 0.22
-            if cut_parts and self.rasterizer is not None:
+            if cut_parts and hp_damage > 0 and self.rasterizer is not None:
                 self.roster.cut_hit(
                     ActorSlashHit(
                         actor,

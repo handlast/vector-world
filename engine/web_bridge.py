@@ -11,6 +11,7 @@ import asyncio
 import argparse
 from functools import lru_cache
 import math
+import body_links
 import os
 import struct
 import tempfile
@@ -32,6 +33,7 @@ import combat_feel
 import domain_engine
 import prompt_rule_compiler
 import scene_blueprint
+import shibuya_surfaces as surfaces
 import scene_destruction
 import debris_batch
 import vec1_batch
@@ -260,7 +262,9 @@ def _actor_scale_bytes(actor, valid_bounds, active_mask):
                    dtype=np.uint32)
 
 
-def _material_payload(material, crack):
+def _material_payload(material, crack, extended=False):
+    if extended:
+        return surfaces.pack_surfaces(material, crack)
     if material.dtype == np.uint16:
         return pack_material16_array(material, crack, material >> MAT16_STATE_SHIFT).astype("<u2", copy=False).tobytes()
     return (material if crack is None else material | (crack << 4)).tobytes()
@@ -269,7 +273,8 @@ def _material_payload(material, crack):
 class ArenaBridge:
     """Own one authoritative duel simulation and serialize its render state."""
 
-    def __init__(self, scene_id: str = "shibuya_crossing"):
+    def __init__(self, scene_id: str = "shibuya_crossing", *, materials1024=False):
+        self.materials1024 = materials1024
         if scene_id not in ALLOWED_SCENES:
             raise ValueError(f"unsupported scene: {scene_id}")
         self.scene_id = scene_id
@@ -303,6 +308,9 @@ class ArenaBridge:
         self._start_game(scene_id)
 
     def _start_game(self, scene_id: str, *, scene_path=None):
+        # Older bookmarks on the current web client open the unified Shibuya map.
+        if self.materials1024 and scene_id.startswith("shibuya_"):
+            scene_id = "tokyo_10km"
         domain_sequence = self.game.domain_manager.event_sequence if self.game is not None else 0
         self.close()
         self._manual_cleave.clear()
@@ -492,17 +500,25 @@ class ArenaBridge:
         )
         tokyo = self.scene_id == scene_blueprint.TOKYO_SCENE_ID
         classify = _classify_tokyo_material if tokyo else _classify_render_material
+        self.extended = self.materials1024 and self.scene_id == "tokyo_10km"
+        self.game._extended_surfaces = self.extended
         mega = self.scene_id == "tokyo_10km"
         self._last_sent_env_crack = np.zeros(env_n, dtype=np.uint8) if tokyo or mega else None
-        self._vector_material = np.fromiter(
-            ((classify_shibuya_128_material(
-                glyph.part, glyph.color,
-                (int(glyph.position[0] // 24) * 7 + int(glyph.position[2] // 24) * 13) & 7,
-                fallback_64=_classify_tokyo10_material,
-            ) if mega else classify(glyph.part))
-             for glyph in self.game.world.entity.glyphs[:env_n]),
-            dtype=np.uint16 if mega else np.uint8, count=env_n,
-        )
+        if self.extended:
+            self._vector_material = surfaces.district_materials(
+                self.game.world.entity.glyphs[:env_n], self.game.world.prop_geometry,
+                self.game.scene_blueprint.props, _classify_tokyo10_material,
+            )
+        else:
+            self._vector_material = np.fromiter(
+                ((classify_shibuya_128_material(
+                    glyph.part, glyph.color,
+                    (int(glyph.position[0] // 24) * 7 + int(glyph.position[2] // 24) * 13) & 7,
+                    fallback_64=_classify_tokyo10_material,
+                ) if mega else classify(glyph.part))
+                 for glyph in self.game.world.entity.glyphs[:env_n]),
+                dtype=np.uint16 if mega else np.uint8, count=env_n,
+            )
         self.game._vector_material = self._vector_material
         self.game._orig_vector_material = self._vector_material.copy() if mega else None
         self.game._battle_mat_dirty = set()
@@ -526,7 +542,7 @@ class ArenaBridge:
 
         env_n = self._vector_env_count
         wide_materials = self._vector_material.dtype == np.uint16
-        crack_shift = MAT16_CRACK_SHIFT if wide_materials else 4
+        crack_shift = surfaces.CRACK_SHIFT if self.extended else (MAT16_CRACK_SHIFT if wide_materials else 4)
         full_env = bool(force_full or self._vector_needs_full_env)
         env_active = rasterizer.active[:env_n]
         env_colors = rasterizer.colors[:env_n]
@@ -599,7 +615,7 @@ class ArenaBridge:
                 changed_idx = np.flatnonzero(changed).astype(np.uint32)
                 if diff_crack is not None and np.any(diff_crack[changed_idx]):
                     self._last_sent_env_crack[changed_idx] = crack[changed_idx]
-                    delta_material = _material_payload(self._vector_material[changed_idx], crack[changed_idx])
+                    delta_material = _material_payload(self._vector_material[changed_idx], crack[changed_idx], self.extended)
                 changed_pos = env_pos[changed_idx]
                 env_delta_count = int(len(changed_idx))
                 if env_delta_count > 0:
@@ -674,7 +690,7 @@ class ArenaBridge:
                 actor_payload = actor_pos.tobytes() + actor_rgba.tobytes()
 
         self._vector_actor_points = actor_count
-        has_materials = full_env and self.scene_id in ("shibuya_metropolis", scene_blueprint.TOKYO_SCENE_ID, "tokyo_10km")
+        has_materials = full_env and (wide_materials or self.scene_id in ("shibuya_metropolis", scene_blueprint.TOKYO_SCENE_ID))
         has_mat16 = (has_materials or bool(delta_material)) and wide_materials
         flags = (
             (1 if full_env else 0)
@@ -682,6 +698,7 @@ class ArenaBridge:
             | (4 if has_materials else 0)
             | (8 if delta_material else 0)
             | (VEC1_FLAG_MAT16 if has_mat16 else 0)
+            | (surfaces.FLAG_MAT1024 if self.extended and has_mat16 else 0)
         )
         header = struct.pack(
             "<6I",
@@ -694,7 +711,7 @@ class ArenaBridge:
         )
         material_payload = delta_material
         if has_materials:
-            material_payload = _material_payload(self._vector_material, crack)
+            material_payload = _material_payload(self._vector_material, crack, self.extended)
         if dirty:
             dirty.clear()
         return header + env_payload + actor_payload + material_payload
@@ -789,7 +806,7 @@ class ArenaBridge:
                     _, other_height, other_radius = self._body_dims(other)
                     if my_y + my_height <= other_y or other_y + other_height <= my_y:
                         continue
-                    min_sep = my_radius + other_radius
+                    min_sep = max(0.75, my_radius + other_radius)
                 else:
                     if abs(other_y - my_y) > 3.0:
                         continue
@@ -969,6 +986,7 @@ class ArenaBridge:
                     "tactical_state": str(getattr(actor, "_tactical_state", "neutral") or "neutral"),
                     "tactical_tag": str(getattr(actor, "_tactical_tag", "") or ""),
                     "power_scale": tactical_combat.actor_power_scale(actor),
+                    "body_breaks": sorted(body_links.broken(actor)),
                     "severed_parts": sorted(str(part) for part in getattr(actor, "severed_parts", ())),
                     "falling_blossom": round(float(getattr(actor, "falling_blossom_remaining", 0.0)), 2),
                     "phase": int(getattr(actor, "phase", 1)),
@@ -1234,6 +1252,11 @@ class ArenaBridge:
             "message": str(self.game.message),
             "winner": self._winner(),
             "actors": self._serialize_actors(),
+            "body_remnants": [
+                {"id": a.identifier, "preset": a.preset, "body_breaks": sorted(body_links.broken(a))}
+                for a in self.game.roster.actors.values() if not a.alive and getattr(a, "body_breaks", None)
+                and self.game.elapsed - max(b["at"] for b in a.body_breaks.values()) <= 1.5
+            ],
             "skill_ab": self.skill_ab.serialize(self) if self.skill_ab is not None else None,
             "ten_shadows": shinjuku_duel.ten_shadows_status(sukuna, phase, self.game) if sukuna else None,
             "buildings": self._serialize_buildings(),
@@ -2334,7 +2357,10 @@ async def websocket_endpoint(websocket: WebSocket):
     )
     requested_scene = str(websocket.query_params.get("scene", "")).strip()
     initial_scene = requested_scene if requested_scene in ALLOWED_SCENES else "shibuya_crossing"
-    bridge = ArenaBridge(initial_scene)
+    if websocket.query_params.get("materials") == "1024":
+        bridge = ArenaBridge(initial_scene, materials1024=True)
+    else:
+        bridge = ArenaBridge(initial_scene)
     seen_cut_pulses: set[tuple[str, float, int]] = set()
     try:
         previous = time.perf_counter()

@@ -125,6 +125,9 @@ class MonsterActor:
     upper_glyphs: tuple[int, ...] = ()
     lower_glyphs: tuple[int, ...] = ()
     severed_parts: set[str] = field(default_factory=set)
+    body_breaks: dict = field(default_factory=dict, init=False)
+    link_damage: dict = field(default_factory=dict, init=False)
+    detached_glyphs: dict = field(default_factory=dict, init=False, repr=False)
     cut_offsets: dict[int, tuple[float, float, float]] = field(
         default_factory=dict,
         repr=False,
@@ -402,6 +405,9 @@ class MonsterActor:
         self.stagger_remaining = 0.0
         self.last_event = ""
         self.severed_parts.clear()
+        self.body_breaks.clear()
+        self.link_damage.clear()
+        self.detached_glyphs.clear()
         self.cut_offsets.clear()
         self.adaptation_stacks.clear()
         self.adaptation_immune.clear()
