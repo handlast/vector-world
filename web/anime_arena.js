@@ -2041,9 +2041,6 @@ function castFpsSlot(key) {
   const fighter = state?.actors?.find(({ id }) => id === playerActorId);
   const nativeSlash = fighter?.preset === "ryomen_sukuna" && (key === "1" || key === "2");
   if (!nativeSlash) pulseCrosshair();
-  // Instant strikes have no chant to observe. Keep their brief local
-  // swing cues; longer signs enter only after real cast telemetry arrives.
-  if (key === "4") fpsHands.triggerGesture("sign_black_flash", 0.34);
   // 解 waits for a cast ACK; 捌 reads its authoritative cast snapshots.
   // A miss may have a hand release, but never a contact mark.
 }

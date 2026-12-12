@@ -117,10 +117,10 @@ class RuntimeTests(unittest.TestCase):
         self.assertFalse(bridge.apply_command({"type": "cast_skill", "skill": "summon_mahoraga",
                                                "actor_id": s.identifier})["ok"])
         sx, sz = s.anchor
-        boss_ai._move_actor(game, gojo, sx + 6.5 - gojo.anchor[0], sz - gojo.anchor[1])
-        self.assertTrue(boss_ai.cleave_can_reach(game, gojo, s))
-        self.assertTrue(bridge.apply_command({"type": "cast_skill", "skill": "black_flash",
-                                              "actor_id": gojo.identifier})["ok"])
+        gojo.anchor, gojo.base_y = (sx + 2.2, sz), s.base_y
+        gojo._force_next_black_flash = True
+        contact = bridge.apply_command({"type": "player_attack", "actor_id": gojo.identifier})
+        self.assertTrue(contact.get("black_flash"), contact)
         self.assertTrue(bridge.apply_command({"type": "cast_skill", "skill": "summon_mahoraga",
                                               "actor_id": s.identifier})["ok"])
         status = lambda: bridge.public_state()["ten_shadows"]["registry"]

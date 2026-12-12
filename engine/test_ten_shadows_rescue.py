@@ -81,10 +81,12 @@ class TenShadowsRescueTests(unittest.TestCase):
         ts.observe_hit(self.g, self.gojo, self.s, "black_flash", 0.)
         self.assertIsNone(ts.release_shadow(self.g, self.s, "mahoraga", self.gojo))
         x, z = self.s.anchor
-        boss_ai._move_actor(self.g, self.gojo, x + 6.5 - self.gojo.anchor[0], z - self.gojo.anchor[1])
-        self.assertTrue(boss_ai.cleave_can_reach(self.g, self.gojo, self.s))
-        self.assertTrue(self.b.apply_command({"type": "cast_skill", "actor_id": self.gojo.identifier,
-                                             "skill": "black_flash"})["ok"])
+        self.gojo.anchor, self.gojo.base_y = (x + 2.2, z), self.s.base_y
+        # Stage an unguarded opening; successful counters cannot proc Black Flash.
+        self.s._tactical_active_timer = 0.0
+        self.gojo._force_next_black_flash = True
+        contact = self.b.apply_command({"type": "player_attack", "actor_id": self.gojo.identifier})
+        self.assertTrue(contact.get("black_flash"), contact)
         hp = maho.hp
         redeploy = ts.release_shadow(self.g, self.s, "mahoraga", self.gojo)
         self.assertIs(redeploy, maho)

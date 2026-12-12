@@ -75,12 +75,19 @@ test("instantaneous domain open yields only a brief owner-bound sign", () => {
 
 test("scene or reset tick restarts progress and wrong-preset skills remain idle", () => {
   const watch = new FpsWatchGestures();
-  watch.sync(snapshot(10, [cast(gojo, "black_flash", 0.9), cast(sukuna, "unlimited_void", 1)]));
-  watch.sync(snapshot(11, [cast(gojo, "black_flash", 0.1), cast(sukuna, "unlimited_void", 0.2)]));
+  watch.sync(snapshot(10, [cast(gojo, "lapse_blue", 0.9), cast(sukuna, "unlimited_void", 1)]));
+  watch.sync(snapshot(11, [cast(gojo, "lapse_blue", 0.1), cast(sukuna, "unlimited_void", 0.2)]));
   assert.equal(sample(watch, "s"), null);
   assert.ok(sample(watch, "g").progress > 0.8);
-  watch.sync(snapshot(3, [cast(gojo, "black_flash", 0.1)]));
+  watch.sync(snapshot(3, [cast(gojo, "lapse_blue", 0.1)]));
   assert.equal(sample(watch, "g").progress, 0);
-  watch.sync(snapshot(4, [cast(gojo, "black_flash", 0.05)], { scene_id: "new" }));
+  watch.sync(snapshot(4, [cast(gojo, "lapse_blue", 0.05)], { scene_id: "new" }));
   assert.equal(sample(watch, "g").progress, 0);
+});
+
+test("legacy Black Flash windup never supplies an active hand sign", () => {
+  const watch = new FpsWatchGestures();
+  watch.sync(snapshot(1, [cast(gojo, "black_flash", 0.1), cast(sukuna, "black_flash", 0.1)]));
+  assert.equal(sample(watch, "g"), null);
+  assert.equal(sample(watch, "s"), null);
 });

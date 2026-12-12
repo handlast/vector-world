@@ -157,13 +157,22 @@ def _roll_passive_black_flash(actor, move: MeleeMove, now: float) -> bool:
     return random.random() < min(0.65, chance)
 
 
-def execute_melee_attack(bridge, actor, opponent, hit_pos, *, origin=None) -> dict:
+def resolve_melee_contact(game, actor, opponent, hit_pos, *, origin=None, director=None, invulnerable=False, lethal=False) -> dict:
     """Execute the next step of the actor's character-specific melee combo,
     with passive Black Flash proc and Domain Clash interruption."""
     import boss_ai
 
+    hp_floor = 0.0 if lethal else 1.0
+    damage_room = max(0.0, float(opponent.hp) - hp_floor)
+    if not opponent.alive or invulnerable or damage_room <= 0.0:
+        return {"ok": False, "reason": "no_damage_contact", "black_flash": False}
+    guard = getattr(opponent, "_active_counter", None)
+    guard_active = guard is not None and float(getattr(opponent, "_tactical_active_timer", 0.0)) > 0.0
+    if guard_active and float(guard.damage_mult) <= 0.0:
+        return {"ok": False, "reason": "guarded", "black_flash": False}
+
     kit = get_melee_kit(getattr(actor, "preset", ""))
-    now = float(getattr(bridge.game, "elapsed", 0.0))
+    now = float(getattr(game, "elapsed", 0.0))
     last_at = float(getattr(actor, "_player_combo_at", -10.0))
     if now - last_at > COMBO_RESET_WINDOW:
         step = 0
@@ -175,9 +184,11 @@ def execute_melee_attack(bridge, actor, opponent, hit_pos, *, origin=None) -> di
     actor._strike_timer = 0.30
     actor._combo_step = step
 
-    bf_proc = _roll_passive_black_flash(actor, move, now)
+    # A successful guard consumes the contact without opening a Black Flash roll.
+    bf_proc = not guard_active and _roll_passive_black_flash(actor, move, now)
     zone_mult = 1.20 if in_black_flash_zone(actor, now) else 1.0
-    damage = round(move.damage * zone_mult * (BLACK_FLASH_DAMAGE_MULT if bf_proc else 1.0), 1)
+    damage = min(damage_room, round(move.damage * zone_mult * (BLACK_FLASH_DAMAGE_MULT if bf_proc else 1.0)
+                                    * (guard.damage_mult if guard_active else 1.0), 1))
 
     if bf_proc:
         actor._black_flash_zone_until = now + BLACK_FLASH_ZONE_DURATION
@@ -191,17 +202,28 @@ def execute_melee_attack(bridge, actor, opponent, hit_pos, *, origin=None) -> di
         visual_step = 0 if now - last_at > COMBO_RESET_WINDOW else int(getattr(actor, "_basic_motion_idx", 0)) % len(visuals)
         motion = visuals[visual_step]
         actor._basic_motion_idx = (visual_step + 1) % len(visuals)
-    bridge.director.active_combo = None
-    bridge.director._set_action(actor.identifier, move.action, 0.30, motion=motion)
-    bridge.director._set_action(
-        opponent.identifier,
-        "launched" if (move.launch or bf_proc) else "hit_flinch",
-        0.44 if bf_proc else (0.38 if move.launch else 0.32),
-        airborne=(move.launch or bf_proc),
-        hit_flash=0.45 if bf_proc else (0.32 if move.launch else 0.24),
-    )
+    if director is not None:
+        director.active_combo = None
+        director._set_action(actor.identifier, move.action, 0.30, motion=motion)
+        director._set_action(
+            opponent.identifier,
+            "launched" if (move.launch or bf_proc) else "hit_flinch",
+            0.44 if bf_proc else (0.38 if move.launch else 0.32),
+            airborne=(move.launch or bf_proc),
+            hit_flash=0.45 if bf_proc else (0.32 if move.launch else 0.24),
+        )
 
-    opponent.hp = max(1.0, float(opponent.hp) - damage)
+    opponent.hp = max(hp_floor, float(opponent.hp) - damage)
+    if lethal and opponent.hp <= 0.0:
+        opponent.dead = True
+    if bf_proc and damage > 0.0:
+        observer = boss_ai.CONFIRMED_HIT_OBSERVERS.get(getattr(actor, "preset", ""))
+        if observer is not None:
+            observer(game, actor, opponent, "black_flash", damage)
+    if guard_active:
+        opponent._active_counter = None
+        actor._tactical_recovery_open = max(float(getattr(actor, "_tactical_recovery_open", 0.0)), guard.punish_window)
+        actor.hp = max(1.0, float(actor.hp) - guard.counter_damage)
     opponent._hit_flash = max(float(getattr(opponent, "_hit_flash", 0.0)), 0.45 if bf_proc else (0.34 if move.launch else 0.24))
     opponent._recoil_timer = max(float(getattr(opponent, "_recoil_timer", 0.0)), 0.48 if bf_proc else (0.40 if move.launch else 0.28))
     opponent._last_hit_damage = damage
@@ -215,7 +237,7 @@ def execute_melee_attack(bridge, actor, opponent, hit_pos, *, origin=None) -> di
         nx, nz = dx / dist, dz / dist
         kb_dist = move.knockback * (0.24 if bf_proc else 0.18)
         boss_ai._move_actor(
-            bridge.game,
+            game,
             opponent,
             nx * kb_dist,
             nz * kb_dist,
@@ -224,7 +246,7 @@ def execute_melee_attack(bridge, actor, opponent, hit_pos, *, origin=None) -> di
     if move.launch or bf_proc:
         opponent._jump_vy = max(float(getattr(opponent, "_jump_vy", 0.0)), 8.2 if bf_proc else 7.2)
 
-    feel = bridge.game.combat_feel
+    feel = game.combat_feel
     start_pos = origin if origin is not None else (
         float(actor.anchor[0]),
         float(actor.base_y) + 2.2,
@@ -254,17 +276,17 @@ def execute_melee_attack(bridge, actor, opponent, hit_pos, *, origin=None) -> di
     if ring_r > 0.0:
         feel.spawn_shock_ring(hit_pos, max_radius=ring_r, color=arc_color, duration=0.52 if bf_proc else 0.42)
     blast_r = max(move.blast_radius, 9.2 if bf_proc else 0.0)
-    if blast_r > 0.0 and hasattr(bridge.game, "destruct_environment"):
+    if blast_r > 0.0 and hasattr(game, "destruct_environment"):
         try:
-            bridge.game.destruct_environment("blast", hit_pos, blast_r, strength=2.6 if bf_proc else 2.2)
+            game.destruct_environment("blast", hit_pos, blast_r, strength=2.6 if bf_proc else 2.2)
         except Exception:
             pass
 
     # Domain clash interruption: melee pressure (especially passive Black Flash) strains & shatters domains
-    dm = getattr(bridge.game, "domain_manager", None)
+    dm = getattr(game, "domain_manager", None)
     if dm is not None and opponent.identifier in getattr(dm, "active", {}):
         interrupt_mult = 2.1 if bf_proc else (1.8 if move.launch else 1.35)
-        dm.notify_owner_damaged(bridge.game, opponent.identifier, damage * interrupt_mult)
+        dm.notify_owner_damaged(game, opponent.identifier, damage * interrupt_mult)
         dom = dm.active.get(opponent.identifier)
         if dom is not None and dom.maintain_hp <= 1e-6:
             feel.spawn_text(
@@ -274,8 +296,8 @@ def execute_melee_attack(bridge, actor, opponent, hit_pos, *, origin=None) -> di
                 duration=1.3,
             )
             feel.spawn_shock_ring(hit_pos, max_radius=14.0, color="#ff4d6d", duration=0.55)
-            feel.trigger_hitstop(0.085, kind="black_flash")
-            dm.update(bridge.game, 0.016)
+            feel.trigger_hitstop(0.085, kind="black_flash" if bf_proc else "impact")
+            dm.update(game, 0.016)
         elif dom is not None and (move.launch or bf_proc):
             feel.spawn_text(
                 (float(hit_pos[0]), float(hit_pos[1]) + 2.1, float(hit_pos[2])),
@@ -284,9 +306,9 @@ def execute_melee_attack(bridge, actor, opponent, hit_pos, *, origin=None) -> di
                 duration=0.9,
             )
 
-    if hasattr(bridge.game, "_set_message"):
+    if hasattr(game, "_set_message"):
         tag = f"黑闪·{move.label}" if bf_proc else move.label
-        bridge.game._set_message(f"{actor.identifier.upper()} [{tag}] -> {opponent.identifier.upper()} (-{damage:.0f})")
+        game._set_message(f"{actor.identifier.upper()} [{tag}] -> {opponent.identifier.upper()} (-{damage:.0f})")
     return {
         "ok": True,
         "command": "player_attack",
@@ -302,6 +324,22 @@ def execute_melee_attack(bridge, actor, opponent, hit_pos, *, origin=None) -> di
         "black_flash": bf_proc,
         "in_zone": in_black_flash_zone(actor, now),
     }
+
+
+
+def execute_melee_attack(bridge, actor, opponent, hit_pos, *, origin=None) -> dict:
+    until = bridge.invincible_until.get(opponent.identifier, 0.0)
+    return resolve_melee_contact(bridge.game, actor, opponent, hit_pos, origin=origin, director=bridge.director,
+                                 invulnerable=float(bridge.game.elapsed) < until)
+
+
+def ai_melee_can_reach(game, actor, opponent):
+    if not (actor.alive and opponent.alive) or math.dist(actor.anchor, opponent.anchor) > 3.5:
+        return False
+    import boss_ai
+    import skill_scene_interactions
+    return skill_scene_interactions.clear_segment(game, boss_ai._actor_pos(actor), boss_ai._actor_pos(opponent), reach=3.5)
+
 
 
 def _find_nearby_building(game, ax: float, az: float, max_dist: float = 18.0):

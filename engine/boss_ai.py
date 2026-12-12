@@ -464,6 +464,9 @@ def cleave_release_state(release, now: float):
 
 def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIProfile, *, adaptation_exposure=None, impact=None, cast_plan=None, power_scale=1.0, loadout_cast_id="", contact_variant=None) -> float:
     """Apply damage, adaptation wheel progression, knockback impulse, and VFX/destruction."""
+    if skill_name == "black_flash":
+        # A damage tag emitted by a confirmed melee exchange, not a cast.
+        return 0.0
     base_dmg, dtype, dest_mode, dest_r, dest_str = SKILL_DAMAGE_PROFILE.get(
         skill_name, (40.0, "impact", "blast", 5.5, 1.1)
     )
@@ -1395,6 +1398,26 @@ def step_all(game, dt: float) -> list[str]:
                         actor.ai_cooldown = profile.attack_cooldown
                         events.append(f"{actor.identifier}:{skill}:{shadow.identifier}")
                     continue  # spawning allies is not a damaging hit against the foe
+                if skill == "melee_strike":
+                    from melee_combos import ai_melee_can_reach, resolve_melee_contact
+                    actor.ai_pending_skill = ""
+                    if not ai_melee_can_reach(game, actor, target):
+                        actor.ai_cooldown = .35
+                        events.append(f"{actor.identifier}:melee_out_of_reach:{skill}")
+                        continue
+                    immunity = getattr(game, "_invincible_until", {})
+                    result = resolve_melee_contact(
+                        game, actor, target, _actor_pos(target), origin=_actor_pos(actor),
+                        director=getattr(game, "_anime_director", None), lethal=True,
+                        invulnerable=float(getattr(game, "elapsed", 0.0)) < immunity.get(target.identifier, 0.0),
+                    )
+                    if not result["ok"]:
+                        actor.ai_cooldown = .35
+                        continue
+                    actor.ai_cast_count += 1
+                    actor.ai_cooldown = profile.attack_cooldown
+                    events.append(f"{actor.identifier}:melee_strike:{target.identifier}:{result['damage']}")
+                    continue
                 contact_skill = skill == "cleave" or (profile.seek_touch and skill in ("domain_amplification", "black_flash"))
                 if skill == "cleave":
                     cast_id = getattr(actor, "_cleave_ai_windup_id", f"{actor.identifier}:{actor.ai_cast_count}:cleave")

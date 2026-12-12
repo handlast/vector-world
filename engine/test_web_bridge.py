@@ -112,8 +112,14 @@ class WebBridgeTest(unittest.TestCase):
             manager = bridge.game.domain_manager
             shrine = manager.active[sukuna.identifier]
             hp_before, sustain_before = sukuna.hp, shrine.maintain_hp
-            self.assertTrue(bridge.apply_command({"type": "cast_skill", "actor_id": gojo.identifier,
-                                                  "skill": "black_flash"})["ok"])
+            gx, gz = gojo.anchor
+            sukuna.anchor = (gx + 2.2, gz)
+            sukuna.base_y = gojo.base_y
+            # Stage an unguarded opening; successful counters cannot proc Black Flash.
+            sukuna._tactical_active_timer = 0.0
+            gojo._force_next_black_flash = True  # test-only deterministic proc
+            contact = bridge.apply_command({"type": "player_attack", "actor_id": gojo.identifier})
+            self.assertTrue(contact.get("black_flash"), contact)
             self.assertLess(sukuna.hp, hp_before)
             self.assertLess(shrine.maintain_hp, sustain_before)
             self.assertEqual(shrine.barrier_hp, shrine.max_barrier_hp)

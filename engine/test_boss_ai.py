@@ -182,10 +182,12 @@ class UniversalBossAITest(unittest.TestCase):
 
                 game.duel_preset, game.battle_phase = "shinjuku", 2
                 # Genuine nearby Black Flash contact, not a scripted HP threshold.
-                boss_ai._move_actor(game, gojo, 8., 0.)
-                self.assertTrue(boss_ai.cleave_can_reach(game, gojo, sukuna))
-                self.assertGreater(boss_ai._apply_damage_to_actor(
-                    game, gojo, sukuna, "black_flash", boss_ai.resolve_profile(gojo)), 0)
+                from melee_combos import ai_melee_can_reach, resolve_melee_contact
+                gojo.anchor, gojo.base_y = (sukuna.anchor[0] - 2.2, sukuna.anchor[1]), sukuna.base_y
+                self.assertTrue(ai_melee_can_reach(game, gojo, sukuna))
+                gojo._force_next_black_flash = True
+                contact = resolve_melee_contact(game, gojo, sukuna, boss_ai._actor_pos(sukuna))
+                self.assertTrue(contact.get("black_flash"), contact)
                 maho = shinjuku_duel.release_shadow(game, sukuna, "mahoraga", gojo)
                 agito = shinjuku_duel.release_shadow(game, sukuna, "agito", gojo)
                 self.assertIsNotNone(maho)
@@ -197,7 +199,7 @@ class UniversalBossAITest(unittest.TestCase):
                 shinjuku_duel._shinjuku_on_cast(game, agito, gojo, "agito_deer_rct", 18.)
                 self.assertGreater(agito.hp, damaged)
                 damage, _ = shinjuku_duel._shinjuku_on_cast(game, gojo, agito, "lapse_blue", 34.)
-                self.assertAlmostEqual(damage, 34. * 3.2 * 1.25)  # Black Flash boosted the next technique
+                self.assertAlmostEqual(damage, 34. * 3.2)  # Preserve the named maximum Blue bonus only.
             finally:
                 game.close()
 

@@ -56,7 +56,6 @@ PLAYER_CAST_SKILLS = {
     "1": "lapse_blue",
     "2": "reversal_red",
     "3": "unlimited_purple",
-    "4": "black_flash",
     "5": "unlimited_void",
 }
 RULE_LLM_PROVIDER = None
@@ -270,6 +269,7 @@ class ArenaBridge:
             solid_web_roofs=True,
         )
         self.game._anime_director = self.director
+        self.game._invincible_until = self.invincible_until
         if scene_id == skill_ab.SCENE_ID:
             self.game.spawn_duel_preset("shinjuku", anchors=(skill_ab.CASTER_START, skill_ab.TARGET_START))
         self.game.domain_manager.event_sequence = domain_sequence
@@ -1363,6 +1363,8 @@ class ArenaBridge:
                 self._spawn_skill(actor, "cleave", target=target)
 
     def _spawn_skill(self, actor, skill: str, *, aim=None, origin=None, target=None, point_blank=False):
+        if skill in ("black_flash", "melee_strike"):
+            return False
         if actor is None or void_controlled(actor):
             return False
         if skill == "falling_blossom_emotion":
@@ -1526,6 +1528,8 @@ class ArenaBridge:
             return {"ok": ok, "form": form, **({} if ok else {"reason": "no_domain_overlap"})}
         if kind == "cast_skill":
             skill = str(command.get("skill", ""))
+            if skill in ("black_flash", "melee_strike"):
+                return {"ok": False, "skill": skill, "reason": "contact_only"}
             owner_id = str(command.get("actor_id", ""))
             sukuna_skill = skill in ("summon_mahoraga", "summon_agito", "malevolent_shrine", "dismantle", "zero_dismantle", "cleave", "world_cutting_slash")
             preset = shinjuku_duel.SUKUNA_PRESET if sukuna_skill else shinjuku_duel.GOJO_PRESET
@@ -1632,7 +1636,6 @@ class ArenaBridge:
                         "1": "dismantle",
                         "2": "cleave",
                         "3": "fuga_flame",
-                        "4": "black_flash",
                         "9": "terrain_vault",
                         "f": "terrain_vault",
                         "5": "malevolent_shrine",
@@ -1643,7 +1646,6 @@ class ArenaBridge:
                         "1": "lapse_blue",
                         "2": "reversal_red",
                         "3": "hollow_purple",
-                        "4": "black_flash",
                         "9": "terrain_vault",
                         "f": "terrain_vault",
                         "5": "unlimited_void",
@@ -1653,6 +1655,8 @@ class ArenaBridge:
                     }
                 )
                 skill = preset_skills.get(skill_key) or PLAYER_CAST_SKILLS.get(skill_key)
+                if skill_key == "4" and skill is None:
+                    return {"ok": False, "reason": "passive_only", "skill": "black_flash"}
                 if skill is not None:
                     if actor.identifier in self._manual_cleave:
                         return {"ok": False, "reason": "cast_busy", "skill": skill}
@@ -1669,7 +1673,7 @@ class ArenaBridge:
                         res = melee_combos.execute_terrain_vault(self, actor)
                         return {**res, "blocked": blocked}
                     if burnout_left > 0.0 and skill in shinjuku_duel.INNATE_CT_SKILLS:
-                        self.event_feed.append({"t": round(float(self.game.elapsed), 2), "text": f"⚠ 术式熔断中（剩余 {burnout_left:.1f}s）！无法发动固有术式 — 可用体术/黑闪，或按 [R] 反转术式强行修复！"})
+                        self.event_feed.append({"t": round(float(self.game.elapsed), 2), "text": f"⚠ 术式熔断中（剩余 {burnout_left:.1f}s）！无法发动固有术式 — 可用体术（黑闪随命中触发），或按 [R] 反转术式强行修复！"})
                         return {
                             "ok": False,
                             "reason": "ct_burnout",
@@ -1702,14 +1706,6 @@ class ArenaBridge:
                             return {"ok": False, "reason": "cast_busy", "skill": skill}
                         if not self.director.start_chant(self, actor, skill, sight=sight):
                             return {"ok": False, "reason": "cast_unavailable", "skill": skill}
-                    elif skill == "black_flash":
-                        opponent = self._fps_trace(actor, sight, 3.5)[1] if sight else self._opponent(actor)
-                        if sight and opponent is None:
-                            return {"ok": False, "reason": "aim_miss", "skill": skill}
-                        if opponent is not None:
-                            self.director._set_action(actor.identifier, "combo_kick", 0.34)
-                            self.director._set_action(opponent.identifier, "hit_heavy", 0.45, hit_flash=0.35)
-                        self._spawn_skill(actor, skill, target=opponent)
                     else:
                         target = ((self._fps_trace(actor, sight, 3.5)[1] if sight else self._opponent(actor))
                                   if skill == "dismantle" else None)
