@@ -37,6 +37,7 @@ import debris_batch
 import vec1_batch
 from shibuya_materials_128 import (
     MAT16_CRACK_SHIFT,
+    MAT16_STATE_SHIFT,
     VEC1_FLAG_MAT16,
     classify_shibuya_128_material,
     pack_material16_array,
@@ -237,7 +238,7 @@ def _bridge_locked(fn):
 
 def _material_payload(material, crack):
     if material.dtype == np.uint16:
-        return pack_material16_array(material, crack).astype("<u2", copy=False).tobytes()
+        return pack_material16_array(material, crack, material >> MAT16_STATE_SHIFT).astype("<u2", copy=False).tobytes()
     return (material if crack is None else material | (crack << 4)).tobytes()
 
 
@@ -478,6 +479,10 @@ class ArenaBridge:
              for glyph in self.game.world.entity.glyphs[:env_n]),
             dtype=np.uint16 if mega else np.uint8, count=env_n,
         )
+        self.game._vector_material = self._vector_material
+        self.game._orig_vector_material = self._vector_material.copy() if mega else None
+        self.game._battle_mat_dirty = set()
+        self.game._scorched_colors = None
         for actor in self.game.roster.base_actors.values():
             i = np.asarray(actor.glyph_indexes, dtype=np.intp)
             self._vector_solid[i[i < env_n]] = False
@@ -501,11 +506,17 @@ class ArenaBridge:
         full_env = bool(force_full or self._vector_needs_full_env)
         env_active = rasterizer.active[:env_n]
         env_colors = rasterizer.colors[:env_n]
-        full_env = bool(force_full or self._vector_needs_full_env)
+        dirty = getattr(self.game, "_battle_mat_dirty", None)
         crack = None
         if self._last_sent_env_crack is not None:
             damage = getattr(self.game, "_destruction_damage", None)
             crack = damage[:env_n] if damage is not None else self._last_sent_env_crack
+        if dirty and not full_env and crack is not None:
+            # Invalidate the cached material entries for both delta encoders.
+            # 255 is outside the two-bit crack range. Never touch live damage.
+            if crack is self._last_sent_env_crack:
+                crack = crack.copy()
+            self._last_sent_env_crack[np.fromiter(dirty, dtype=np.intp)] = 255
         delta_material = b""
         if full_env:
             env_pos = (rasterizer.positions[:env_n] + rasterizer.offsets[:env_n]).astype(np.float32, copy=False)
@@ -660,6 +671,8 @@ class ArenaBridge:
         material_payload = delta_material
         if has_materials:
             material_payload = _material_payload(self._vector_material, crack)
+        if dirty:
+            dirty.clear()
         return header + env_payload + actor_payload + material_payload
 
     def _actor_pose(self, actor) -> str:

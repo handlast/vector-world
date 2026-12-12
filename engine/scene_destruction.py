@@ -29,6 +29,7 @@ from scipy import ndimage
 from scipy.spatial import cKDTree
 
 import sound_fx
+import battle_surface_materials as _battle_mats
 import bonded_structure
 import bonded_debris
 import collapse_batch
@@ -1831,6 +1832,8 @@ def drain_park_queue(game, *, budget_ms: float = PARK_FRAME_BUDGET_MS) -> int:
 
 def _push(game, chunk: DebrisChunk):
     _ensure_state(game)
+    if chunk.mode == "collapse":
+        _battle_mats.apply_collapse_fracture_surface(game, chunk.indices)
     web_buildings = getattr(getattr(game, "collision", None), "vector_buildings", None)
 
     support = None
@@ -2157,6 +2160,7 @@ def destroy(
             game.erased_env_indexes.update(int(i) for i in erased)
         rim = hits[~inner]
         if len(rim):
+            _battle_mats.apply_purple_afterglow_surface(game, rim)
             blocks = _cluster_into_rigid_blocks(game, rim, "blast", c, strength, slash_normal)
             _push(game, DebrisChunk(rim, blocks, 2.2, "blast", anchor))
         if check_collapse:
@@ -2183,6 +2187,10 @@ def destroy(
                     game.erased_env_indexes.update(valid_v.tolist())
                 blast_hits = hits[~vap_mask]
         if len(blast_hits):
+            if mode == "blast" and (vap_half > 0.0 or float(strength) >= 1.35):
+                _battle_mats.apply_fuga_scorch_surface(game, blast_hits, c, radius)
+            elif mode == "shred":
+                _battle_mats.apply_shrine_slash_surface(game, blast_hits)
             blocks = _cluster_into_rigid_blocks(game, blast_hits, mode, c, strength, slash_normal)
             _push(game, DebrisChunk(blast_hits, blocks, duration, mode, anchor))
     else:
@@ -2193,6 +2201,8 @@ def destroy(
         blocks, overflow_groups = _cluster_into_rigid_blocks(
             game, hits, mode, c, strength, slash_normal, max_blocks=room,
         )
+        if mode == "shred":
+            _battle_mats.apply_shrine_slash_surface(game, hits)
         domain_field.witness(points)
         for block in blocks:
             domain_field.record_cut(game, block.indices, material_classifier=classify_material)
@@ -2511,6 +2521,7 @@ def reset(game):
     game._destruction_claimed[:] = False
     if getattr(game, "_destruction_damage", None) is not None:
         game._destruction_damage.fill(0)
+    _battle_mats.restore_battle_surfaces(game)
     game.erased_env_indexes.clear()
     game.displaced_env_indexes.clear()
     game.debris_chunks.clear()

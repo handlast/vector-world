@@ -1,9 +1,11 @@
 import struct
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
 
+import battle_surface_materials as bsm
 import scene_destruction
 import vec1_batch
 
@@ -79,6 +81,79 @@ class Shibuya128MaterialsTests(unittest.TestCase):
                 self.assertEqual(bridge.vector_frame(include_actors=False), delta)
             full = bridge.vector_frame(force_full=True, include_actors=False)
             self.assertEqual(full[24 + env_n*16 + 2*idx:24 + env_n*16 + 2*idx + 2], delta[-2:])
+        finally:
+            bridge.close()
+
+    def test_repeated_cuts_preserve_base_type_cracks_and_other_flags(self):
+        original = np.array([pack_material16(8, 2, STATE_WET), 24, 91, 5], dtype=np.uint16)
+        game = SimpleNamespace(_vector_material=original.copy())
+        self.assertEqual(bsm.apply_collapse_fracture_surface(game, [0, 1, 2, 3]), 2)
+        self.assertEqual(bsm.apply_shrine_slash_surface(game, [-1, 0, 0, 1, 2, 4]), 3)
+        self.assertEqual(bsm.apply_shrine_slash_surface(game, [0, 1, 2]), 0)
+        np.testing.assert_array_equal(game._vector_material & 255, [114, 113, 118, 112])
+        self.assertEqual(game._vector_material[0], pack_material16(114, 2, STATE_WET | STATE_SLASH_CUT))
+        self.assertEqual(bsm.restore_battle_surfaces(game), 4)
+        np.testing.assert_array_equal(game._vector_material, original)
+        game = SimpleNamespace(_vector_material=np.array([8], dtype=np.uint8))
+        self.assertEqual(bsm.apply_shrine_slash_surface(game, [0]), 0)
+        self.assertEqual(game._vector_material[0], 8)
+
+    def test_battle_damage_mutates_materials_and_restores_cleanly(self):
+        bridge = ArenaBridge("tokyo_10km")
+        try:
+            # Verify initial frame populates broad 64..127 Shibuya palette
+            mats0 = bridge._vector_material.copy()
+            unique0 = len(set((mats0 & 0xFF).tolist()))
+            self.assertGreaterEqual(unique0, 60)
+
+            # Prime baseline full frame
+            bridge.vector_frame(force_full=True, include_actors=False)
+
+            # 1) Shrine slash -> 118 / 114 / 113 + delta material packet
+            orig_colors = bridge.game.rasterizer.colors.copy()
+            changed_shrine = bsm.apply_shrine_slash_surface(bridge.game, np.arange(0, 60, dtype=np.intp))
+            self.assertGreater(changed_shrine, 0)
+            delta_pkt = bridge.vector_frame(force_full=False, include_actors=False)
+            magic, flags, env_n, delta_n, actor_n, _ = struct.unpack_from("<6I", delta_pkt, 0)
+            self.assertEqual(magic, VEC1_MAGIC)
+            self.assertEqual(flags & 8, 8)
+            self.assertEqual(flags & VEC1_FLAG_MAT16, VEC1_FLAG_MAT16)
+            self.assertEqual(delta_n, changed_shrine)
+            codes = np.frombuffer(delta_pkt, "<u2", delta_n, 24 + delta_n*20)
+            self.assertTrue(np.all(codes >> 10 == STATE_SLASH_CUT))
+            self.assertEqual(bsm.apply_shrine_slash_surface(bridge.game, np.arange(60)), 0)
+
+            # 2) Fuga scorch -> 115 / 116 + darkened charcoal color
+            bsm.apply_fuga_scorch_surface(
+                bridge.game, np.arange(60, 120, dtype=np.intp), bridge.game.rasterizer.positions[60], 20.0
+            )
+            fuga_slots = set((bridge._vector_material[60:120] & 0xFF).tolist())
+            self.assertTrue(fuga_slots.issubset({115, 116}))
+
+            colors = bridge.game.rasterizer.colors[60:120].copy()
+            self.assertFalse(np.array_equal(colors, orig_colors[60:120]))
+            self.assertEqual(bsm.apply_fuga_scorch_surface(
+                bridge.game, np.arange(60, 120), bridge.game.rasterizer.positions[60], 20.0), 0)
+            np.testing.assert_array_equal(colors, bridge.game.rasterizer.colors[60:120])
+
+            # 3) Hollow Purple rim -> 126
+            bsm.apply_purple_afterglow_surface(bridge.game, np.arange(120, 140, dtype=np.intp))
+            self.assertTrue(np.all((bridge._vector_material[120:140] & 0xFF) == 126))
+
+            # 4) Full restore -> 100% original materials & colors
+            full = bridge.vector_frame(force_full=True, include_actors=False)
+            np.testing.assert_array_equal(np.frombuffer(full, "<u2", env_n, 24 + env_n*16)[:140],
+                                          bridge._vector_material[:140])
+            self.assertEqual(bridge.vector_frame(include_actors=False), b"")
+            scene_destruction.reset(bridge.game)
+            with patch.object(vec1_batch, "READY", False):
+                restored = bridge.vector_frame(include_actors=False)
+            self.assertEqual(struct.unpack_from("<6I", restored)[3], 140)
+            np.testing.assert_array_equal(np.frombuffer(restored, "<u2", 140, 24 + 140*20), mats0[:140])
+            rgba = np.frombuffer(restored, "<u4", 140, 24 + 140*16)
+            np.testing.assert_array_equal(rgba & 0xffffff, orig_colors[:140])
+            self.assertTrue(np.array_equal(bridge._vector_material, mats0))
+            self.assertTrue(np.array_equal(bridge.game.rasterizer.colors, orig_colors))
         finally:
             bridge.close()
 

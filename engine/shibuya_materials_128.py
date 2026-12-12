@@ -275,6 +275,40 @@ def classify_shibuya_128_material(
         # Mix subtle rain-mirror asphalt patches into Shibuya streets
         return 104
 
+    # Auto-enrich generic Tokyo/Shibuya urban building parts into 64..127 slots
+    if ("sign" in low and "signal" not in low) or "neon" in low:
+        return 64 + (v & 3)
+    if "glass" in low or "window" in low:
+        if v == 1:
+            return 90  # frosted_laminated_glass
+        if v == 3:
+            return 106  # raindrop_curtain_glass
+        if v == 5:
+            return 97  # boutique_display_case
+        if v == 7:
+            return 96  # office_warm_ceiling
+        if fallback_64 is not None:
+            return int(fallback_64(part, color, variant)) & 0x3F
+    if "aluminum" in low or "titanium" in low or "cocoon" in low:
+        return 88 if (v & 1) == 0 else 89
+    if "steel" in low or "girder" in low:
+        return 93 if v == 6 else (92 if v == 2 else 24)
+    if "roof" in low:
+        return 95 if v == 7 else (94 if (v & 1) == 1 else 5)
+    if "subway" in low:
+        return 73 if (v & 1) == 0 else 76
+    if "sidewalk" in low or "paver" in low or "plaza" in low:
+        return 72 if v == 7 else (107 if v == 5 else 35)
+    if "storefront" in low or "shop" in low or "kiosk" in low:
+        return 81 if (v & 1) == 0 else 99
+    if "lamp-pole" in low or "gantry" in low:
+        return 83 if (v & 1) == 0 else 26
+    if "facade" in low or "wall" in low or "tower" in low or "building" in low:
+        if v == 5:
+            return 91  # architectural_fairfaced_concrete
+        if v == 6:
+            return 111  # neon_bounce_wet_wall
+
     if fallback_64 is not None:
         return int(fallback_64(part, color, variant)) & 0x3F
     return 0

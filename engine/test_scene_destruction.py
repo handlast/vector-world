@@ -225,7 +225,7 @@ class SceneDestructionTest(unittest.TestCase):
             pkt = bridge.vector_frame(include_actors=False)
             _, flags, _, delta_n, _, _ = struct.unpack_from("<6I", pkt, 0)
             self.assertTrue(flags & 8)
-            self.assertEqual(len(pkt), 24 + delta_n * 20 + delta_n)
+            self.assertEqual(len(pkt), 24 + delta_n * 20 + delta_n * (2 if (flags & 16) else 1))
         finally:
             bridge.close()
 
