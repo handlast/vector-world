@@ -123,3 +123,28 @@ test("bad material tails and out-of-scene indices cannot partially replace a boa
   assert.deepEqual([...layer.posArray.slice(0,6)], [0,1,2,3,4,5]);
   assert.deepEqual([...layer.materialArray.slice(0,3)], [2,5,8]);
 });
+
+test("all 64 Tokyo finishes share one layer and survive all four crack levels", async () => {
+  const { TOKYO_FINISHES } = await import("../tokyo_material_finishes.js");
+  assert.equal(TOKYO_FINISHES.length, 64);
+  assert.equal(new Set(TOKYO_FINISHES.map(([name]) => name)).size, 64);
+  assert.equal(new Set(TOKYO_FINISHES.map(row => row.slice(1).join(','))).size, 64);
+  assert.equal(TOKYO_FINISHES[15][0], "wet-road");
+  assert.equal(TOKYO_FINISHES[59][0], "trunk-bark");
+  const arena = new VectorArenaRenderer(new Scene());
+  const bytes = Array.from({length:256}, (_, i) => i);
+  const { fillMaterial, group } = arena.envLayer;
+  const count = group.children.length;
+  assert.ok(arena.applyBinaryFrame(withMaterials(full(256), bytes), "tokyo_10km"));
+  assert.equal(fillMaterial.defines.TOKYO_10KM_SURFACES, 1);
+  assert.deepEqual([...arena.envLayer.materialArray.slice(0, 256)], bytes);
+  for (const id of [0, 15, 59, 63]) {
+    assert.ok(arena.applyBinaryFrame(withMaterials(delta(256, id, [0,1,2]), [id | 192])));
+    assert.equal(arena.envLayer.materialArray[id], id | 192);
+  }
+  assert.equal(arena.envLayer.fillMaterial, fillMaterial);
+  assert.equal(group.children.length, count);
+  assert.ok(arena.applyBinaryFrame(full(2), "shinjuku_ruins"));
+  assert.equal(fillMaterial.defines.TOKYO_10KM_SURFACES, undefined);
+  assert.deepEqual([...arena.envLayer.materialArray.slice(0,2)], [0,0]);
+});
