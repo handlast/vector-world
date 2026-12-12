@@ -705,12 +705,48 @@ class WorldCollision:
     def set_streamed_colliders(self, extra):
         self.colliders = self._base_colliders + tuple(extra)
 
+    def _rubble_grid_add(self, box):
+        grid = getattr(self, "_rubble_grid", None)
+        if grid is None:
+            return
+        pad = 0.35
+        inv = 1.0 / 16.0
+        for gx in range(math.floor((box[0] - pad) * inv), math.floor((box[1] + pad) * inv) + 1):
+            for gz in range(math.floor((box[2] - pad) * inv), math.floor((box[3] + pad) * inv) + 1):
+                key = (gx, gz)
+                lst = grid.get(key)
+                if lst is None:
+                    grid[key] = [box]
+                else:
+                    lst.append(box)
+
+    def _rubble_grid_remove(self, box):
+        grid = getattr(self, "_rubble_grid", None)
+        if grid is None:
+            return
+        pad = 0.35
+        inv = 1.0 / 16.0
+        for gx in range(math.floor((box[0] - pad) * inv), math.floor((box[1] + pad) * inv) + 1):
+            for gz in range(math.floor((box[2] - pad) * inv), math.floor((box[3] + pad) * inv) + 1):
+                key = (gx, gz)
+                lst = grid.get(key)
+                if lst:
+                    try:
+                        lst.remove(box)
+                    except ValueError:
+                        pass
+                    if not lst:
+                        del grid[key]
+
     def add_rubble_surface(self, min_x, max_x, min_z, max_z, top_y):
         if len(self.rubble_surfaces) >= 160:
-            self.rubble_surfaces.pop(0)
-        self.rubble_surfaces.append(
-            (float(min_x), float(max_x), float(min_z), float(max_z), float(top_y))
-        )
+            old = self.rubble_surfaces.pop(0)
+            self._rubble_grid_remove(old)
+        box = (float(min_x), float(max_x), float(min_z), float(max_z), float(top_y))
+        self.rubble_surfaces.append(box)
+        if getattr(self, "_rubble_grid", None) is not None:
+            self._rubble_grid_add(box)
+            self._rubble_grid_meta = (id(self.rubble_surfaces), len(self.rubble_surfaces))
 
     def add_terrain_crater(self, cx, cz, radius, depth, rim_h):
         if len(self.terrain_craters) >= 48:
@@ -788,8 +824,20 @@ class WorldCollision:
 
     def ground_height(self, x, z):
         height = self.terrain_height(x, z)
+        surfaces = self.rubble_surfaces
+        if not surfaces:
+            return height
+        meta = (id(surfaces), len(surfaces))
+        if getattr(self, "_rubble_grid", None) is None or getattr(self, "_rubble_grid_meta", None) != meta:
+            self._rubble_grid = {}
+            for box in surfaces:
+                self._rubble_grid_add(box)
+            self._rubble_grid_meta = meta
+        candidates = self._rubble_grid.get((math.floor(x * 0.0625), math.floor(z * 0.0625)))
+        if not candidates:
+            return height
         pad = 0.35
-        for min_x, max_x, min_z, max_z, top_y in self.rubble_surfaces:
+        for min_x, max_x, min_z, max_z, top_y in candidates:
             if (min_x - pad) <= x <= (max_x + pad) and (min_z - pad) <= z <= (max_z + pad):
                 if top_y > height:
                     height = top_y

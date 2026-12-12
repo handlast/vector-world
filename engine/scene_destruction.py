@@ -31,6 +31,7 @@ from scipy.spatial import cKDTree
 import sound_fx
 import bonded_structure
 import bonded_debris
+import collapse_batch
 import debris_batch
 from debris_support import DebrisSupport, split_indices
 import shibuya_bonded_buildings
@@ -628,8 +629,8 @@ _NEIGHBORS_26 = tuple(
 )
 
 COLLAPSE_QUEUE_SYNC_THRESHOLD = 4
-COLLAPSE_PULSE_BUDGET_MS = 3.0
-COLLAPSE_FRAME_BUDGET_MS = 6.0
+COLLAPSE_PULSE_BUDGET_MS = 0.0
+COLLAPSE_FRAME_BUDGET_MS = 4.5
 
 
 class _BuildingSupportGraph:
@@ -645,6 +646,7 @@ class _BuildingSupportGraph:
         "cell_first_idx",
         "cell_total_counts",
         "neighbors",
+        "_csr_adj",
         "cell_min_y",
         "cell_xz",
         "cell_gy",
@@ -702,6 +704,7 @@ class _BuildingSupportGraph:
         self.grid_shape = shape if math.prod(shape) <= min(16 * k, 262144) else None
         self.grid_indices = np.ravel_multi_index(xyz.T, shape) if self.grid_shape else None
         self.neighbors = None
+        self._csr_adj = None
         self.crater_state = None
         self.cell_gy: tuple[float, ...] = ()
         self.cell_base_grounded: tuple[int, ...] = ()
@@ -715,31 +718,51 @@ class _BuildingSupportGraph:
             return
         self.crater_state = craters
         self.last_live_state = None
-        gh_cache: dict[tuple[float, float], float] = {}
+        rubble_n = len(getattr(collision, "rubble_surfaces", ())) if collision is not None else 0
         cell_gy = [0.0] * self.num_cells
         grounded = []
         tol = GROUND_ANCHOR_TOLERANCE
-        # Compute building footprint base terrain height once; rubble_surfaces
-        # never rises more than +2.8m above terrain, so upper floors cannot be grounded.
-        terrain_fn = getattr(collision, "terrain_height", None) if collision is not None else None
-        if callable(terrain_fn) and self.num_cells > 0:
-            x0, z0 = self.cell_xz[0]
-            upper_skip_y = float(terrain_fn(x0, z0)) + 4.5 + tol
+        traces = getattr(collision, "skill_ground_traces", None) if collision is not None else None
+        has_traces = traces is not None and bool(getattr(traces, "traces", None) or getattr(traces, "items", None))
+        flat_zero = (
+            collision is not None
+            and getattr(collision, "flat_ground", False)
+            and not getattr(collision, "holes", None)
+            and not craters
+            and rubble_n == 0
+            and not has_traces
+        )
+        if flat_zero:
+            for cid, min_y in enumerate(self.cell_min_y):
+                if min_y <= tol:
+                    grounded.append(cid)
         else:
-            upper_skip_y = float("inf")
-        for cid in range(self.num_cells):
-            min_y = self.cell_min_y[cid]
-            if min_y > upper_skip_y:
-                continue
-            cx, cz = self.cell_xz[cid]
-            col_key = (round(cx, 1), round(cz, 1))
-            gy = gh_cache.get(col_key)
-            if gy is None:
-                gy = float(ground_fn(cx, cz))
-                gh_cache[col_key] = gy
-            cell_gy[cid] = gy
-            if min_y <= gy + tol:
-                grounded.append(cid)
+            shared_key = (craters, rubble_n)
+            if getattr(game, "_shared_gh_key", None) != shared_key:
+                game._shared_gh_key = shared_key
+                game._shared_gh_cache = {}
+            gh_cache = game._shared_gh_cache
+            # Compute building footprint base terrain height once; rubble_surfaces
+            # never rises more than +2.8m above terrain, so upper floors cannot be grounded.
+            terrain_fn = getattr(collision, "terrain_height", None) if collision is not None else None
+            if callable(terrain_fn) and self.num_cells > 0:
+                x0, z0 = self.cell_xz[0]
+                upper_skip_y = float(terrain_fn(x0, z0)) + 4.5 + tol
+            else:
+                upper_skip_y = float("inf")
+            for cid in range(self.num_cells):
+                min_y = self.cell_min_y[cid]
+                if min_y > upper_skip_y:
+                    continue
+                cx, cz = self.cell_xz[cid]
+                col_key = (round(cx, 1), round(cz, 1))
+                gy = gh_cache.get(col_key)
+                if gy is None:
+                    gy = float(ground_fn(cx, cz))
+                    gh_cache[col_key] = gy
+                cell_gy[cid] = gy
+                if min_y <= gy + tol:
+                    grounded.append(cid)
         self.cell_gy = tuple(cell_gy)
         self.cell_base_grounded = tuple(grounded)
 
@@ -1004,52 +1027,61 @@ def _collapse_cached_building(game, building: np.ndarray, damage_center: np.ndar
     if state_key == graph.last_live_state:
         return 0
 
-    supported = graph.connected(live_cells_bool, live_grounded)
-    unsupported = np.flatnonzero(live_cells_bool & ~supported).tolist()
-    if not unsupported:
-        graph.last_live_state = state_key
-        return 0
-    if len(unsupported) > 1:
-        first_idx = graph.cell_first_idx
-        unsupported.sort(key=lambda cid: int(first_idx[cid]))
-
-    # Retain the original BFS member order for impact splits and centroids.
-    nbs_table = graph.neighbors or graph.adjacency(unsupported)
-    unsup_flag = bytearray(k)
-    for cid in unsupported:
-        unsup_flag[cid] = 1
-    visited = bytearray(k)
+    fast_solve = collapse_batch.solve_building_collapse(graph, live, live_cells_bool, live_grounded)
     collapsed_blocks: list[RigidBlock] = []
-    all_collapsed_idx: list[np.ndarray] = []
     raster_pos = game.rasterizer.positions
     raster_off = game.rasterizer.offsets
+    if fast_solve is not None:
+        supported, merged_idx, starts, stops = fast_solve
+        if len(merged_idx) == 0:
+            graph.last_live_state = state_key
+            return 0
+        sizes = (stops - starts).astype(np.intp, copy=False)
+        all_collapsed_idx = [merged_idx[int(s):int(e)] for s, e in zip(starts.tolist(), stops.tolist())]
+    else:
+        supported = graph.connected(live_cells_bool, live_grounded)
+        unsupported = np.flatnonzero(live_cells_bool & ~supported).tolist()
+        if not unsupported:
+            graph.last_live_state = state_key
+            return 0
+        if len(unsupported) > 1:
+            first_idx = graph.cell_first_idx
+            unsupported.sort(key=lambda cid: int(first_idx[cid]))
 
-    for start_cid in unsupported:
-        if visited[start_cid]:
-            continue
-        component = []
-        cq = deque([start_cid])
-        visited[start_cid] = 1
-        while cq:
-            cur = cq.popleft()
-            begin, end = cell_starts[cur], cell_stops[cur]
-            if end == begin + 1:
-                component.append(int(b_ids[voxel_order[begin]]))
-            else:
-                loc = voxel_order[begin:end]
-                component.extend(b_ids[loc[live[loc]]].tolist())
-            for nb in nbs_table[cur]:
-                if unsup_flag[nb] and not visited[nb]:
-                    visited[nb] = 1
-                    cq.append(nb)
-        all_collapsed_idx.append(np.asarray(component, dtype=np.intp))
+        # Retain the original BFS member order for impact splits and centroids.
+        nbs_table = graph.neighbors or graph.adjacency(unsupported)
+        unsup_flag = bytearray(k)
+        for cid in unsupported:
+            unsup_flag[cid] = 1
+        visited = bytearray(k)
+        all_collapsed_idx = []
 
-    # Gather once for all fragments. Preserve BFS order and float32 addition
-    # order, since both affect subsequent contact and fracture decisions.
-    merged_idx = np.concatenate(all_collapsed_idx)
-    sizes = np.fromiter(map(len, all_collapsed_idx), dtype=np.intp)
-    stops = np.cumsum(sizes)
-    starts = stops - sizes
+        for start_cid in unsupported:
+            if visited[start_cid]:
+                continue
+            component = []
+            cq = deque([start_cid])
+            visited[start_cid] = 1
+            while cq:
+                cur = cq.popleft()
+                begin, end = cell_starts[cur], cell_stops[cur]
+                if end == begin + 1:
+                    component.append(int(b_ids[voxel_order[begin]]))
+                else:
+                    loc = voxel_order[begin:end]
+                    component.extend(b_ids[loc[live[loc]]].tolist())
+                for nb in nbs_table[cur]:
+                    if unsup_flag[nb] and not visited[nb]:
+                        visited[nb] = 1
+                        cq.append(nb)
+            all_collapsed_idx.append(np.asarray(component, dtype=np.intp))
+
+        # Gather once for all fragments. Preserve BFS order and float32 addition
+        # order, since both affect subsequent contact and fracture decisions.
+        merged_idx = np.concatenate(all_collapsed_idx)
+        sizes = np.fromiter(map(len, all_collapsed_idx), dtype=np.intp)
+        stops = np.cumsum(sizes)
+        starts = stops - sizes
     group = np.repeat(np.arange(len(sizes)), sizes)
     base = np.asarray(raster_pos[merged_idx], dtype=np.float32)
     current = base + np.asarray(raster_off[merged_idx], dtype=np.float32)
@@ -1183,6 +1215,8 @@ def _trigger_structural_collapse(
                     body, dc_copy, float(damage_radius), float(strength),
                     cur_step, cur_elapsed, cur_gen, cur_struct_id,
                 )
+        if COLLAPSE_PULSE_BUDGET_MS <= 0.0:
+            return 0
         return drain_collapse_queue(game, budget_ms=COLLAPSE_PULSE_BUDGET_MS)
 
     scan_r = max(4.5, float(damage_radius) * 1.45)

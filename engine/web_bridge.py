@@ -34,6 +34,7 @@ import prompt_rule_compiler
 import scene_blueprint
 import scene_destruction
 import debris_batch
+import vec1_batch
 import scene_blueprint
 import skill_scene_interactions as scene_skills
 import shinjuku_duel
@@ -484,44 +485,77 @@ class ArenaBridge:
             self._vector_env_destroyed = int((~env_active | (offset_sq > 0.04)).sum())
             env_payload = env_pos.astype("<f4", copy=False).tobytes() + env_rgba.astype("<u4", copy=False).tobytes()
         else:
-            env_pos = (rasterizer.positions[:env_n] + rasterizer.offsets[:env_n]).astype(np.float32, copy=False)
-            diff_pos = np.abs(env_pos - self._last_sent_env_pos).max(axis=1) > 0.02
-            diff_active = env_active != self._last_sent_env_active
-            changed = diff_pos | diff_active
-            diff_crack = crack != self._last_sent_env_crack if crack is not None else None
-            if diff_crack is not None:
-                changed |= diff_crack
-            changed_idx = np.flatnonzero(changed).astype(np.uint32)
-            if diff_crack is not None and np.any(diff_crack[changed_idx]):
-                self._last_sent_env_crack[changed_idx] = crack[changed_idx]
-                delta_material = (self._vector_material[changed_idx] | (crack[changed_idx] << crack_shift)).tobytes()
-            changed_pos = env_pos[changed_idx]
-            env_delta_count = int(len(changed_idx))
-            if env_delta_count > 0:
-                self._last_sent_env_pos[changed_idx] = changed_pos
-                self._last_sent_env_active[changed_idx] = env_active[changed_idx]
-                c_active = env_active[changed_idx]
-                c_scale = np.where(c_active, self._vector_base_scale[changed_idx], 0).astype(np.uint32)
-                c_rgba = (env_colors[changed_idx].astype(np.uint32) & 0x00FFFFFF) | (c_scale << 24)
-                offset_sq = np.einsum("ij,ij->i", rasterizer.offsets[:env_n], rasterizer.offsets[:env_n])
-                self._vector_env_destroyed = int((~env_active | (offset_sq > 0.04)).sum())
-                vre = getattr(self.game, "vector_rule_engine", None)
-                if vre is not None and hasattr(vre, "record_rule") and int(diff_pos.sum()) >= 12:
-                    vre.record_rule(
-                        "R25",
-                        f"重力支撑坍塌 · {env_delta_count} 建筑向量实时位移",
-                        outcome="collapse",
-                        dom=min(9.9, env_delta_count / 100.0),
-                        elapsed=float(getattr(self.game, "elapsed", 0.0)),
-                        cooldown=1.2,
-                    )
-                env_payload = (
-                    changed_idx.astype("<u4", copy=False).tobytes()
-                    + changed_pos.astype("<f4", copy=False).tobytes()
-                    + c_rgba.astype("<u4", copy=False).tobytes()
-                )
+            buffers = getattr(self, "_vec1_delta_buffers", None)
+            if buffers is None:
+                buffers = {}
+                self._vec1_delta_buffers = buffers
+            fast = vec1_batch.pack_env_delta(
+                rasterizer.positions[:env_n],
+                rasterizer.offsets[:env_n],
+                env_active,
+                env_colors,
+                self._vector_base_scale,
+                self._last_sent_env_pos,
+                self._last_sent_env_active,
+                crack,
+                self._last_sent_env_crack,
+                self._vector_material,
+                crack_shift,
+                buffers,
+            )
+            if fast is not None:
+                env_delta_count, destroyed_cnt, diff_pos_cnt, env_payload, delta_material = fast
+                if env_delta_count > 0:
+                    self._vector_env_destroyed = destroyed_cnt
+                    vre = getattr(self.game, "vector_rule_engine", None)
+                    if vre is not None and hasattr(vre, "record_rule") and diff_pos_cnt >= 12:
+                        vre.record_rule(
+                            "R25",
+                            f"重力支撑坍塌 · {env_delta_count} 建筑向量实时位移",
+                            outcome="collapse",
+                            dom=min(9.9, env_delta_count / 100.0),
+                            elapsed=float(getattr(self.game, "elapsed", 0.0)),
+                            cooldown=1.2,
+                        )
             else:
-                env_payload = b""
+                env_pos = (rasterizer.positions[:env_n] + rasterizer.offsets[:env_n]).astype(np.float32, copy=False)
+                diff_pos = np.abs(env_pos - self._last_sent_env_pos).max(axis=1) > 0.02
+                diff_active = env_active != self._last_sent_env_active
+                changed = diff_pos | diff_active
+                diff_crack = crack != self._last_sent_env_crack if crack is not None else None
+                if diff_crack is not None:
+                    changed |= diff_crack
+                changed_idx = np.flatnonzero(changed).astype(np.uint32)
+                if diff_crack is not None and np.any(diff_crack[changed_idx]):
+                    self._last_sent_env_crack[changed_idx] = crack[changed_idx]
+                    delta_material = (self._vector_material[changed_idx] | (crack[changed_idx] << crack_shift)).tobytes()
+                changed_pos = env_pos[changed_idx]
+                env_delta_count = int(len(changed_idx))
+                if env_delta_count > 0:
+                    self._last_sent_env_pos[changed_idx] = changed_pos
+                    self._last_sent_env_active[changed_idx] = env_active[changed_idx]
+                    c_active = env_active[changed_idx]
+                    c_scale = np.where(c_active, self._vector_base_scale[changed_idx], 0).astype(np.uint32)
+                    c_rgba = (env_colors[changed_idx].astype(np.uint32) & 0x00FFFFFF) | (c_scale << 24)
+                    offset_sq = np.einsum("ij,ij->i", rasterizer.offsets[:env_n], rasterizer.offsets[:env_n])
+                    self._vector_env_destroyed = int((~env_active | (offset_sq > 0.04)).sum())
+                    vre = getattr(self.game, "vector_rule_engine", None)
+                    if vre is not None and hasattr(vre, "record_rule") and int(diff_pos.sum()) >= 12:
+                        vre.record_rule(
+                            "R25",
+                            f"重力支撑坍塌 · {env_delta_count} 建筑向量实时位移",
+                            outcome="collapse",
+                            dom=min(9.9, env_delta_count / 100.0),
+                            elapsed=float(getattr(self.game, "elapsed", 0.0)),
+                            cooldown=1.2,
+                        )
+                    env_payload = (
+                        changed_idx.astype("<u4", copy=False).tobytes()
+                        + changed_pos.astype("<f4", copy=False).tobytes()
+                        + c_rgba.astype("<u4", copy=False).tobytes()
+                    )
+                else:
+                    env_payload = b""
 
         env_destroyed = self._vector_env_destroyed
 

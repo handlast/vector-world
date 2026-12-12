@@ -166,6 +166,11 @@ def warmup():
         READY = True
     except Exception:
         logging.getLogger(__name__).warning("Using Python debris solver", exc_info=True)
+    for _mod_name in ("collapse_batch", "support_batch", "vec1_batch"):
+        try:
+            __import__(_mod_name).warmup()
+        except Exception:
+            logging.getLogger(__name__).warning("Fallback for %s", _mod_name, exc_info=True)
     return READY
 
 

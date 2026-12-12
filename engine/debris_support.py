@@ -11,6 +11,8 @@ from bisect import bisect_right
 
 import numpy as np
 
+import support_batch
+
 _CELL = 8.0
 _SKIN = 0.06
 
@@ -22,6 +24,7 @@ class DebrisSupport:
         self.batch_contacts = None
         self.buckets = {}
         self._sorted_tops = {}
+        self._cell_arrays = {}
         self._cell_max_y = {}
         self.members = {}
         self._floor_cache = {}
@@ -47,18 +50,20 @@ class DebrisSupport:
         min_lb = float(local_bottoms.min())
         low_idx = range(len(local_bottoms)) if len(local_bottoms) <= 4 else lowest_contact_points(lp, local_bottoms, min_lb)
         low_pts = tuple((float(lp[i, 0]), float(lp[i, 2]), float(local_bottoms[i])) for i in low_idx)
+        lx = np.ascontiguousarray(lp[:, 0], dtype=np.float32)
+        lz = np.ascontiguousarray(lp[:, 2], dtype=np.float32)
         if len(half) <= 4:
             # Small blocks use per-point bucket probes and need no aggregate bounds.
-            geom = (int(block.indices[0]), half, lp[:, 0], lp[:, 2], local_bottoms,
+            geom = (int(block.indices[0]), half, lx, lz, local_bottoms,
                     min_lb, low_pts, None, None, None, None)
             block._support_static_geom = geom
             return geom
-        lx0 = float((lp[:, 0] - half).min())
-        lx1 = float((lp[:, 0] + half).max())
-        lz0 = float((lp[:, 2] - half).min())
-        lz1 = float((lp[:, 2] + half).max())
+        lx0 = float((lx - half).min())
+        lx1 = float((lx + half).max())
+        lz0 = float((lz - half).min())
+        lz1 = float((lz + half).max())
         owner = int(block.indices[0])
-        geom = (owner, half, lp[:, 0], lp[:, 2], local_bottoms, min_lb, low_pts, lx0, lx1, lz0, lz1)
+        geom = (owner, half, lx, lz, local_bottoms, min_lb, low_pts, lx0, lx1, lz0, lz1)
         block._support_static_geom = geom
         return geom
 
@@ -72,27 +77,85 @@ class DebrisSupport:
             return
         self.remove(block)
         raster = self.game.rasterizer
+        indices = block.indices
+        if not len(indices):
+            return
+        active_mask = raster.active[indices]
+        if not active_mask.any():
+            return
         if positions is None:
-            positions = raster.positions[block.indices] + raster.offsets[block.indices]
+            if not active_mask.all():
+                indices = indices[active_mask]
+            positions = raster.positions[indices] + raster.offsets[indices]
+        elif not active_mask.all():
+            indices = indices[active_mask]
+            positions = positions[active_mask]
         owner = int(block.indices[0])
+        halfs = self.field.half_sizes[indices]
+        ys = positions[:, 1]
+        tops = (ys + np.where((ys > -0.35) & (ys < 0.45), halfs * 0.28, halfs)).astype(np.float32)
+        max_top = float(tops.max())
+        if max_top > self._max_bucket_y:
+            self._max_bucket_y = max_top
         locators = []
         cell_max = self._cell_max_y
-        for i, (x, y, z) in zip(block.indices, positions):
-            if not raster.active[i]:
-                continue
-            h = float(self.field.half_sizes[i])
-            top = float(y) + (h * .28 if -.35 < y < .45 else h)
-            if top > self._max_bucket_y:
-                self._max_bucket_y = top
-            row = (owner, float(x), float(z), h, float(np.float32(top)))
-            for cell in self._cells(x - h, x + h, z - h, z + h):
-                self._sorted_tops.pop(cell, None)
-                if self.batch_contacts is not None:
-                    self.batch_contacts.invalidate(cell)
-                self.buckets.setdefault(cell, {})[int(i)] = row
-                if top > cell_max.get(cell, -1e9):
-                    cell_max[cell] = top
-                locators.append((cell, int(i)))
+        buckets = self.buckets
+        sorted_tops = self._sorted_tops
+        cell_arrays = self._cell_arrays
+        batch_contacts = self.batch_contacts
+        inv_cell = 1.0 / _CELL
+        floor_fn = math.floor
+        idx_list = indices.tolist()
+        xs_list = positions[:, 0].tolist()
+        zs_list = positions[:, 2].tolist()
+        hs_list = halfs.tolist()
+        ts_list = tops.tolist()
+        for ii, x, z, h, top in zip(idx_list, xs_list, zs_list, hs_list, ts_list):
+            row = (owner, x, z, h, top)
+            gx0 = floor_fn((x - h) * inv_cell)
+            gx1 = floor_fn((x + h) * inv_cell)
+            gz0 = floor_fn((z - h) * inv_cell)
+            gz1 = floor_fn((z + h) * inv_cell)
+            for gx in range(gx0, gx1 + 1):
+                for gz in range(gz0, gz1 + 1):
+                    cell = (gx, gz)
+                    sorted_tops.pop(cell, None)
+                    if batch_contacts is not None:
+                        batch_contacts.invalidate(cell)
+                    b = buckets.get(cell)
+                    if b is None:
+                        buckets[cell] = {ii: row}
+                        cell_max[cell] = top
+                        arr = np.empty((16, 5), dtype=np.float32)
+                        arr[0, 0] = owner
+                        arr[0, 1] = x
+                        arr[0, 2] = z
+                        arr[0, 3] = h
+                        arr[0, 4] = top
+                        cell_arrays[cell] = [arr, 1]
+                    else:
+                        existed = ii in b
+                        b[ii] = row
+                        if top > cell_max.get(cell, -1e9):
+                            cell_max[cell] = top
+                        if existed:
+                            cell_arrays.pop(cell, None)
+                        else:
+                            ca = cell_arrays.get(cell)
+                            if ca is not None:
+                                arr, cnt = ca
+                                if cnt >= len(arr):
+                                    new_arr = np.empty((len(arr) * 2, 5), dtype=np.float32)
+                                    new_arr[:cnt] = arr
+                                    arr = new_arr
+                                    ca[0] = arr
+                                arr[cnt, 0] = owner
+                                arr[cnt, 1] = x
+                                arr[cnt, 2] = z
+                                arr[cnt, 3] = h
+                                arr[cnt, 4] = top
+                                ca[1] = cnt + 1
+                    locators.append((cell, ii))
         self.members[owner] = locators
 
     def remove(self, block):
@@ -101,6 +164,7 @@ class DebrisSupport:
         dirty = set()
         for key, index in locators:
             self._sorted_tops.pop(key, None)
+            self._cell_arrays.pop(key, None)
             if self.batch_contacts is not None:
                 self.batch_contacts.invalidate(key)
             values = self.buckets[key]
@@ -124,30 +188,47 @@ class DebrisSupport:
             ceiling = float(np.float32(before + _SKIN))
             best = -math.inf if drop else math.nextafter(bottom, -math.inf)
             lower = best
-            for cell in self._cells(x - half, x + half, z - half, z + half):
-                top = self._cell_max_y.get(cell)
-                if top is None or top < best:
-                    continue
-                bucket = self.buckets[cell]
-                if drop or len(bucket) < 8:
-                    for other, ox, oz, h, y in bucket.values():
-                        if other != owner and best <= y <= ceiling:
-                            radius = half + h
-                            if abs(x - ox) < radius and abs(z - oz) < radius:
+            gx0 = math.floor((x - half) / _CELL)
+            gx1 = math.floor((x + half) / _CELL)
+            gz0 = math.floor((z - half) / _CELL)
+            gz1 = math.floor((z + half) / _CELL)
+            for gx in range(gx0, gx1 + 1):
+                for gz in range(gz0, gz1 + 1):
+                    cell = (gx, gz)
+                    top = self._cell_max_y.get(cell)
+                    if top is None or top < best:
+                        continue
+                    if support_batch.READY and (drop or len(self.buckets[cell]) >= 8):
+                        ca = self._cell_arrays.get(cell)
+                        if ca is None:
+                            bucket = self.buckets[cell]
+                            arr = np.asarray(tuple(bucket.values()), dtype=np.float32)
+                            ca = [arr, len(arr)]
+                            self._cell_arrays[cell] = ca
+                        res = support_batch.small_contact_cell(x, z, half, ceiling, best, owner, ca[0][:ca[1]])
+                        if res is not None:
+                            best = res
+                        continue
+                    bucket = self.buckets[cell]
+                    if drop or len(bucket) < 8:
+                        for other, ox, oz, h, y in bucket.values():
+                            if other != owner and best <= y <= ceiling:
+                                radius = half + h
+                                if abs(x - ox) < radius and abs(z - oz) < radius:
+                                    best = y
+                    else:
+                        # A tall pile may share one XZ cell. Search only the swept Y band.
+                        rows = self._sorted_tops.get(cell)
+                        if rows is None:
+                            rows = sorted((r[4], *r[:4]) for r in bucket.values())
+                            self._sorted_tops[cell] = rows
+                        i = bisect_right(rows, (ceiling, math.inf)) - 1
+                        while i >= 0 and rows[i][0] >= best:
+                            y, other, ox, oz, h = rows[i]
+                            if other != owner and abs(x - ox) < half + h and abs(z - oz) < half + h:
                                 best = y
-                else:
-                    # A tall pile may share one XZ cell. Search only the swept Y band.
-                    rows = self._sorted_tops.get(cell)
-                    if rows is None:
-                        rows = sorted((r[4], *r[:4]) for r in bucket.values())
-                        self._sorted_tops[cell] = rows
-                    i = bisect_right(rows, (ceiling, math.inf)) - 1
-                    while i >= 0 and rows[i][0] >= best:
-                        y, other, ox, oz, h = rows[i]
-                        if other != owner and abs(x - ox) < half + h and abs(z - oz) < half + h:
-                            best = y
-                            break
-                        i -= 1
+                                break
+                            i -= 1
             if best > lower:
                 correction = max(correction, float(np.float32(best - bottom)))
         return correction
@@ -206,6 +287,30 @@ class DebrisSupport:
             iz0, iz1 = math.floor((cz + lz0) / _CELL), math.floor((cz + lz1) / _CELL)
             cell_max = self._cell_max_y
             buckets = self.buckets
+            if support_batch.READY:
+                cell_arrays = self._cell_arrays
+                for gx in range(ix0, ix1 + 1):
+                    for gz in range(iz0, iz1 + 1):
+                        cell = (gx, gz)
+                        cmax = cell_max.get(cell)
+                        if cmax is None or (not drop and cmax < min_bottom):
+                            continue
+                        ca = cell_arrays.get(cell)
+                        if ca is None:
+                            bucket = buckets.get(cell)
+                            if not bucket:
+                                continue
+                            arr = np.asarray(tuple(bucket.values()), dtype=np.float32)
+                            ca = [arr, len(arr)]
+                            cell_arrays[cell] = ca
+                        arr, cnt = ca
+                        res = support_batch.static_contact(
+                            lx, lz, local_bottoms, half, cx, cy, prev_y, cz,
+                            arr[:cnt], owner, _SKIN, drop, correction,
+                        )
+                        if res is not None and res > correction:
+                            correction = res
+                return correction
             rows = None
             for gx in range(ix0, ix1 + 1):
                 for gz in range(iz0, iz1 + 1):
