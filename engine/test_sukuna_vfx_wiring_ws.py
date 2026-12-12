@@ -45,6 +45,8 @@ def _send_and_ack(ws, payload, *, max_reads=40):
             continue
         data = json.loads(text)
         if data.get("type") == "ack":
+            if not data.get("ok"):
+                raise AssertionError(f"WS command rejected: {data}")
             return data
         if data.get("type") == "error":
             raise AssertionError(f"WS command error: {data}")
@@ -55,10 +57,14 @@ class SukunaVfxWiringWsTests(unittest.TestCase):
     def test_1_dismantle_miss_wall_and_actor_hit_ws(self):
         """解/蓄力解：打空无血痕、打墙仅墙面切痕、命中角色带部位/表面坐标/法线。"""
         bridge_holder = {}
-        orig_cls = web_bridge.ArenaBridge
+        class FixedStepBridge(web_bridge.ArenaBridge):
+            def advance(self, dt):
+                # Keep the segment endpoints reproducible. The collision probe
+                # has a radius, while the cut geometry uses a center ray.
+                return super().advance(1.0 / 60.0)
 
         def make_bridge(*args, **kwargs):
-            b = orig_cls("shinjuku_ruins")
+            b = FixedStepBridge("shinjuku_ruins")
             b.game.time_scale = 1.0
             for a in b.game.roster.actors.values():
                 a.ai_cooldown = 900.0
@@ -72,21 +78,21 @@ class SukunaVfxWiringWsTests(unittest.TestCase):
             with client.websocket_connect("/ws?vector=1") as ws:
                 _recv_ws_state(ws)
                 b = bridge_holder["b"]
-                sukuna = b._duelist("ryomen_sukuna")
-                gojo = b._duelist("gojo_satoru")
-                gojo.anchor = (80.0, 80.0)
-                gojo.base_y = 0.0
+                with b._state_lock:
+                    sukuna = b._duelist("ryomen_sukuna")
+                    gojo = b._duelist("gojo_satoru")
+                    gojo.anchor = (80.0, 80.0)
+                    gojo.base_y = 0.0
 
-                # 1a. 打空 (aim straight up into open sky)
-                sukuna.anchor = (0.0, 0.0)
-                sukuna.base_y = 0.0
+                    # 1a. 打空 (aim straight up into open sky)
+                    sukuna.anchor = (0.0, 0.0)
+                    sukuna.base_y = 0.0
                 cmd = {
                     "type": "slash_charge", "actor_id": sukuna.identifier,
                     "skill": "dismantle", "view": "first_person", "yaw": 0.0, "pitch": 1.2,
                 }
-                ws.send_json(dict(cmd, phase="start"))
-                _recv_ws_state(ws)
-                ws.send_json(dict(cmd, phase="release"))
+                _send_and_ack(ws, dict(cmd, phase="start"))
+                _send_and_ack(ws, dict(cmd, phase="release"))
                 miss_ev = None
                 for _ in range(45):
                     snap, _ = _recv_ws_state(ws)
@@ -98,46 +104,53 @@ class SukunaVfxWiringWsTests(unittest.TestCase):
                 self.assertEqual([e for e in snap["skill_contacts"] if e["kind"] == "actor_hit"], [])
                 self.assertEqual(snap["surface_cuts"], [])
 
-                b.game.elapsed += 5.0
-                # 1b. 打墙 (aim at Shinjuku building wall at (-68, 18))
-                roof, _ = next((c, ids) for c, ids in b._building_geometry if (c.x, c.z) == (-68.0, 18.0))
-                sukuna.anchor = (roof.x + roof.half_width + 8.0, roof.z)
-                sukuna.base_y = 0.0
+                with b._state_lock:
+                    b.game.elapsed += 5.0
+                    # 1b. 打墙 (aim at Shinjuku building wall at (-68, 18))
+                    roof, _ = next((c, ids) for c, ids in b._building_geometry if (c.x, c.z) == (-68.0, 18.0))
+                    sukuna.anchor = (roof.x + roof.half_width + 8.0, roof.z)
+                    sukuna.base_y = 0.0
                 wall_cmd = {
                     "type": "slash_charge", "actor_id": sukuna.identifier,
                     "skill": "dismantle", "view": "first_person", "yaw": math.pi / 2, "pitch": 0.0,
                 }
-                ws.send_json(dict(wall_cmd, phase="start"))
-                _recv_ws_state(ws)
-                b.game.elapsed += 0.65  # charged dismantle
-                ws.send_json(dict(wall_cmd, phase="release"))
+                _send_and_ack(ws, dict(wall_cmd, phase="start"))
+                with b._state_lock:
+                    b.game.elapsed += 0.65  # charged dismantle
+                release = _send_and_ack(ws, dict(wall_cmd, phase="release"))
                 wall_pe = None
                 wall_cut = None
                 for _ in range(45):
                     snap, _ = _recv_ws_state(ws)
-                    pes = [e for e in snap["projectile_events"] if e["skill"] == "dismantle" and e["kind"] == "surface_cut"]
-                    if pes:
-                        wall_pe = pes[-1]
-                        wall_cut = snap["surface_cuts"][-1] if snap["surface_cuts"] else None
+                    # Different lanes can hit solid cover before a drawable face.
+                    marks = {mark["id"]: mark for mark in snap["surface_cuts"]}
+                    for event in snap["projectile_events"]:
+                        if (event["id"] in release["projectile_ids"] and event["skill"] == "dismantle"
+                                and event["kind"] == "surface_cut"):
+                            wall_pe = event
+                            wall_cut = marks.get(event["seq"])
+                            if wall_cut:
+                                break
+                    if wall_cut:
                         break
                 self.assertIsNotNone(wall_pe, "Expected dismantle wall surface_cut receipt")
                 self.assertIsNotNone(wall_cut, "Expected wall surface_cut geometry")
                 self.assertEqual([e for e in snap["skill_contacts"] if e["kind"] == "actor_hit"], [])
 
-                b.game.elapsed += 5.0
-                # 1c. 命中角色 (clear line of sight to Gojo)
-                sukuna.anchor = (0.0, 0.0)
-                sukuna.base_y = 0.0
-                gojo.anchor = (0.0, -12.0)
-                gojo.base_y = 0.0
-                gojo.infinity_active = False
+                with b._state_lock:
+                    b.game.elapsed += 5.0
+                    # 1c. 命中角色 (clear line of sight to Gojo)
+                    sukuna.anchor = (0.0, 0.0)
+                    sukuna.base_y = 0.0
+                    gojo.anchor = (0.0, -12.0)
+                    gojo.base_y = 0.0
+                    gojo.infinity_active = False
                 actor_cmd = {
                     "type": "slash_charge", "actor_id": sukuna.identifier,
                     "skill": "dismantle", "view": "first_person", "yaw": 0.0, "pitch": 0.0,
                 }
-                ws.send_json(dict(actor_cmd, phase="start"))
-                _recv_ws_state(ws)
-                ws.send_json(dict(actor_cmd, phase="release"))
+                _send_and_ack(ws, dict(actor_cmd, phase="start"))
+                _send_and_ack(ws, dict(actor_cmd, phase="release"))
                 actor_contact = None
                 actor_pe = None
                 for _ in range(45):
@@ -175,13 +188,14 @@ class SukunaVfxWiringWsTests(unittest.TestCase):
             with client.websocket_connect("/ws?vector=1") as ws:
                 _recv_ws_state(ws)
                 b = bridge_holder["b"]
-                sukuna = b._duelist("ryomen_sukuna")
-                gojo = b._duelist("gojo_satoru")
-                gojo.anchor = (62.0, 56.0)
+                with b._state_lock:
+                    sukuna = b._duelist("ryomen_sukuna")
+                    gojo = b._duelist("gojo_satoru")
+                    gojo.anchor = (62.0, 56.0)
 
-                roof, _ = next((c, ids) for c, ids in b._building_geometry if (c.x, c.z) == (-68.0, 18.0))
-                sukuna.anchor = (roof.x - 1.8, roof.z)
-                sukuna.base_y = b.game.collision.support_height(roof.x - 1.8, roof.height + 4.0, roof.z)
+                    roof, _ = next((c, ids) for c, ids in b._building_geometry if (c.x, c.z) == (-68.0, 18.0))
+                    sukuna.anchor = (roof.x - 1.8, roof.z)
+                    sukuna.base_y = b.game.collision.support_height(roof.x - 1.8, roof.height + 4.0, roof.z)
 
                 cmd = {
                     "type": "slash_charge", "actor_id": sukuna.identifier,
@@ -202,7 +216,8 @@ class SukunaVfxWiringWsTests(unittest.TestCase):
                 self.assertTrue(web.get("cast_id"))
                 self.assertEqual(web["burst_delay"], 0.3)
                 self.assertGreater(web["point"][1], roof.height)
-                self.assertFalse(b.game.debris_chunks)
+                with b._state_lock:
+                    self.assertFalse(b.game.debris_chunks)
 
                 # Advance >= 0.30s through WS stream until Beat 2 arrives
                 burst = None
@@ -221,7 +236,8 @@ class SukunaVfxWiringWsTests(unittest.TestCase):
                 self.assertGreater(burst["fractured_cells"], 0)
                 self.assertEqual(burst["detached_count"], burst["fractured_cells"])
                 self.assertTrue(burst["debris_burst"])
-                self.assertTrue(b.game.debris_chunks)
+                with b._state_lock:
+                    self.assertTrue(b.game.debris_chunks)
 
                 # Contrast on flat ground: shallow trench only, zero detached blocks -> debris_burst=False, no debris_chunks
                 with b._state_lock:
@@ -249,7 +265,8 @@ class SukunaVfxWiringWsTests(unittest.TestCase):
                 self.assertEqual(g_burst["detached_count"], 0)
                 self.assertFalse(g_burst["debris_burst"])
                 self.assertGreater(g_burst["deformed_cells"], 0)
-                self.assertFalse(b.game.debris_chunks)
+                with b._state_lock:
+                    self.assertFalse(b.game.debris_chunks)
 
     def test_3_world_slash_cover_and_shrine_clash_reconnect_ws(self):
         """空间斩真实掩体切痕 + 伏魔御厨子相抵区排除/每脉冲每连接发一次/切图与重连不重播。"""
@@ -330,7 +347,7 @@ class SukunaVfxWiringWsTests(unittest.TestCase):
                 self.assertLessEqual(pulse_seg_sends.get(1, 0), 1)
 
                 # 3c. 切图不重播旧斩击
-                ws.send_json({"type": "switch_scene", "scene_id": "tokyo_10km"})
+                _send_and_ack(ws, {"type": "switch_scene", "scene_id": "tokyo_10km"})
                 post_switch = None
                 for _ in range(25):
                     snap, _ = _recv_ws_state(ws)
@@ -362,16 +379,16 @@ class SukunaVfxWiringWsTests(unittest.TestCase):
                 _recv_ws_state(ws)
                 b = bridge_holder["b"]
                 g = b.game
-                sd._ensure_state(g)
-                sukuna = b._duelist("ryomen_sukuna")
-                gojo = b._duelist("gojo_satoru")
-                for a in (sukuna, gojo):
-                    a.ai_cooldown = 900.0
-                    a._player_controlled = True
-                    a._last_player_input_at = 10000.0
-
-                # 4a. 普通灶·开（无御厨子联动）：仅 projectile_events.fuga_impact，零 domain_events.furnace_*
                 with b._state_lock:
+                    sd._ensure_state(g)
+                    sukuna = b._duelist("ryomen_sukuna")
+                    gojo = b._duelist("gojo_satoru")
+                    for a in (sukuna, gojo):
+                        a.ai_cooldown = 900.0
+                        a._player_controlled = True
+                        a._last_player_input_at = 10000.0
+
+                    # 4a. 普通灶·开（无御厨子联动）：仅 projectile_events.fuga_impact，零 domain_events.furnace_*
                     sukuna.anchor, sukuna.base_y = (0.0, -4.0), 0.0
                     gojo.anchor, gojo.base_y = (18.0, -4.0), 0.0
                     gojo.infinity_active = False
@@ -394,12 +411,6 @@ class SukunaVfxWiringWsTests(unittest.TestCase):
                 self.assertEqual([e for e in snap["domain_events"] if e["kind"].startswith("furnace_")], [])
 
                 # 4b. 御厨子联动灶·开 + 199m / 250m / 301m 三点验证
-                sukuna._player_controlled = False
-                sukuna.ai_cooldown = 0.0
-                gojo.anchor, gojo.base_y = (15.0, -4.0), 0.0
-                gojo.hp = gojo.max_hp = 1000.0
-                gojo.ai_telegraph = 5.0
-
                 # Add 3 stationary hostile probes at 199m, 250m, 301m from (0, -4)
                 import copy
                 def make_probe(ident, x):
@@ -415,23 +426,30 @@ class SukunaVfxWiringWsTests(unittest.TestCase):
                     pr.knockback_vel = [0.0, 0.0]
                     return pr
 
-                p199 = make_probe("probe_199m", 199.0)
-                p250 = make_probe("probe_250m", 250.0)
-                p301 = make_probe("probe_301m", 301.0)
                 with b._state_lock:
+                    sukuna._player_controlled = False
+                    sukuna.ai_cooldown = 0.0
+                    gojo.anchor, gojo.base_y = (15.0, -4.0), 0.0
+                    gojo.hp = gojo.max_hp = 1000.0
+                    gojo.ai_telegraph = 5.0
+
+                    p199 = make_probe("probe_199m", 199.0)
+                    p250 = make_probe("probe_250m", 250.0)
+                    p301 = make_probe("probe_301m", 301.0)
                     for p in (p199, p250, p301):
                         g.roster.actors[p.identifier] = p
 
-                ws.send_json({"type": "cast_skill", "skill": "malevolent_shrine"})
+                _send_and_ack(ws, {"type": "cast_skill", "skill": "malevolent_shrine"})
                 for _ in range(10):
                     snap, _ = _recv_ws_state(ws)
                     if any(d["id"] == "malevolent_shrine" for d in snap["domains"]):
                         break
-                dom = g.domain_manager.active[sukuna.identifier]
-                dom.dust_fuel = 100.0
-                sukuna._player_controlled = False
-                sukuna.ai_cooldown = 0.0
-                gojo.ai_telegraph = 5.0
+                with b._state_lock:
+                    dom = g.domain_manager.active[sukuna.identifier]
+                    dom.dust_fuel = 100.0
+                    sukuna._player_controlled = False
+                    sukuna.ai_cooldown = 0.0
+                    gojo.ai_telegraph = 5.0
 
                 # Wait for furnace_charge and furnace_release via /ws?vector=1
                 charge_ev = None
