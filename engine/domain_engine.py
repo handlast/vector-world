@@ -29,10 +29,57 @@ def void_controlled(actor) -> bool:
     return bool(getattr(actor, "_void_lock_sources", None))
 
 
+_SCENE_FURNACE_MIN_RADIUS = 150.0
+_SCENE_FURNACE_TERRAIN_SPEED = 55.0
+_SCENE_FURNACE_SHOCKWAVE_DISTANCE = 100.0
+_SCENE_FURNACE_SHOCKWAVE_SPEED = 80.0
+_SCENE_FURNACE_VAPORIZE_SIZE = 25.0
+
+
+def _is_scene_scale_furnace(dom) -> bool:
+    return float(dom.spec.radius) >= _SCENE_FURNACE_MIN_RADIUS
+
+
 def furnace_radius(dom) -> float:
+    if _is_scene_scale_furnace(dom):
+        return float(dom.spec.radius)
     # Game tuning: a paid pressure burst reaches past the 42-unit slicing
     # field to the next courtyard. Neither constant is a measurement in metres.
     return float(dom.spec.radius) * (12.0/7.0)
+
+
+def furnace_distance_falloff(distance: float, core_radius: float, shockwave_distance: float, base_damage: float) -> tuple[float, float, float]:
+    """Monotonic distance-falloff (damage, poise_damage, knockback_speed): closer = higher."""
+    d = max(0.0, float(distance))
+    core_r = max(1e-6, float(core_radius))
+    sw_d = max(0.0, float(shockwave_distance))
+    max_r = core_r + sw_d
+    if d > max_r + 1e-6:
+        return 0.0, 0.0, 0.0
+    if d <= core_r:
+        t = d / core_r
+        dmg = base_damage * (1.0 - 0.50 * t)
+        poise = 200.0 - 80.0 * t
+        kb = 22.0 - 10.0 * t
+        return dmg, poise, kb
+    s = (d - core_r) / max(1e-6, sw_d)
+    dmg = base_damage * (0.45 - 0.30 * s)
+    poise = 110.0 - 70.0 * s
+    kb = 12.0 - 8.0 * s
+    return dmg, poise, kb
+
+
+@dataclass
+class _FurnaceWave:
+    owner_id: str
+    faction: str
+    center: tuple[float, float, float]
+    core_radius: float
+    terrain_speed: float
+    shockwave_distance: float
+    shockwave_speed: float
+    current_radius: float = 0.0
+    hit_actors: set[str] = field(default_factory=set)
 
 
 _FURNACE_WINDUP = 0.90
@@ -309,6 +356,7 @@ class DomainManager:
         self._sim_time = 0.0
         self._locked_targets = {}
         self._opening_credits: dict[tuple[str, str], float] = {}
+        self._furnace_waves: list[_FurnaceWave] = []
 
     def reset(self):
         for a in self._locked_targets.values():
@@ -320,6 +368,7 @@ class DomainManager:
         self.domain_events.clear()
         self._shell_event_at.clear()
         self._opening_credits.clear()
+        self._furnace_waves.clear()
         self._sim_time = 0.0
 
     def _now(self, game) -> float:
@@ -851,6 +900,8 @@ class DomainManager:
             if getattr(actor, "domain_burnout", 0.0) > 0.0:
                 actor.domain_burnout = max(0.0, actor.domain_burnout - dt)
         self._prune_void_locks()
+        if self._furnace_waves:
+            self._step_furnace_waves(game, actors, dt)
         if not self.active:
             return
 
@@ -1082,39 +1133,122 @@ class DomainManager:
         dom.dust_fuel = 0.0
         owner = self._actors(game)[dom.owner_id]
         owner.ai_cooldown = max(float(getattr(owner, "ai_cooldown", 0.0)), _SURE_HIT_INTERVAL)
+        scene_scale = _is_scene_scale_furnace(dom)
         terrain_radius = furnace_radius(dom)
-        terrain_speed = 30.0
+        terrain_speed = _SCENE_FURNACE_TERRAIN_SPEED if scene_scale else 30.0
         dom.furnace_ground_y = self._furnace_ground(game, dom.center)
         x, y, z = dom.center
         terrain_center = (x, y if dom.furnace_ground_y is None else dom.furnace_ground_y, z)
+        coverage = {
+            "cast_id": cast_id,
+            "fuel_used": fuel_used,
+            "radius": terrain_radius,
+            "terrain_radius": terrain_radius,
+            "terrain_speed": terrain_speed,
+            "ground_y": dom.furnace_ground_y,
+        }
+        if scene_scale:
+            coverage["terrain_shape"] = "cylinder"
+            coverage["shockwave_distance"] = _SCENE_FURNACE_SHOCKWAVE_DISTANCE
+            coverage["shockwave_speed"] = _SCENE_FURNACE_SHOCKWAVE_SPEED
+            coverage["vaporize_size"] = _SCENE_FURNACE_VAPORIZE_SIZE
         self._record("furnace_release", at, dom.owner_id, target=dom.furnace_target, point=dom.center,
-                     reason="dust_ignited", coverage={"cast_id": cast_id,
-                                                     "fuel_used": fuel_used,
-                                                     "radius": furnace_radius(dom),
-                                                     "terrain_radius": terrain_radius,
-                                                     "terrain_speed": terrain_speed,
-                                                     "ground_y": dom.furnace_ground_y})
+                     reason="dust_ignited", coverage=coverage)
         dom.furnace_target = None
         dom.furnace_cast_id = None
         dom.furnace_release_at = 0.0
         # A pressure wave detaches chunks instead of erasing the whole district.
         # The core can overcome strong frame connections; the outer ring strips
         # weak materials only. Material and bond checks still own actual failure.
-        scene_destruction.queue_wave(game, "blast", terrain_center, terrain_radius,
-                                     strength=4.2, edge_strength=.55, speed=terrain_speed)
-        for target in actors:
-            if self._furnace_enemy(dom, target, radius=terrain_radius):
-                burst = 360.0 if target.preset == "mahoraga" and "fire" not in target.adaptation_immune else 175.0
-                before = target.hp
-                if hasattr(target, "apply_damage"):
-                    target.apply_damage(burst, poise_damage=200.0)
-                elif hasattr(target, "apply_hp_damage"):
-                    target.apply_hp_damage(burst)
-                else:
-                    target.hp = max(0.0, target.hp - burst)
-                self.notify_owner_damaged(game, target.identifier, max(0.0, before - target.hp))
+        if scene_scale:
+            scene_destruction.queue_wave(game, "blast", terrain_center, terrain_radius,
+                                         strength=4.2, edge_strength=.55, speed=terrain_speed,
+                                         shape="cylinder",
+                                         vaporize_half_extent=_SCENE_FURNACE_VAPORIZE_SIZE * 0.5)
+            self._furnace_waves.append(_FurnaceWave(
+                owner_id=dom.owner_id,
+                faction=dom.faction,
+                center=dom.center,
+                core_radius=terrain_radius,
+                terrain_speed=terrain_speed,
+                shockwave_distance=_SCENE_FURNACE_SHOCKWAVE_DISTANCE,
+                shockwave_speed=_SCENE_FURNACE_SHOCKWAVE_SPEED,
+            ))
+        else:
+            scene_destruction.queue_wave(game, "blast", terrain_center, terrain_radius,
+                                         strength=4.2, edge_strength=.55, speed=terrain_speed)
+            for target in actors:
+                if self._furnace_enemy(dom, target, radius=terrain_radius):
+                    burst = 360.0 if target.preset == "mahoraga" and "fire" not in target.adaptation_immune else 175.0
+                    before = target.hp
+                    if hasattr(target, "apply_damage"):
+                        target.apply_damage(burst, poise_damage=200.0)
+                    elif hasattr(target, "apply_hp_damage"):
+                        target.apply_hp_damage(burst)
+                    else:
+                        target.hp = max(0.0, target.hp - burst)
+                    self.notify_owner_damaged(game, target.identifier, max(0.0, before - target.hp))
         sound_fx.play("fuga")
         self._emit(game, f"灶·开 (THERMOBARIC FUGA)！{dom.spec.display_name} 引爆建筑粉尘！")
+
+    def _step_furnace_waves(self, game, actors, dt: float):
+        from boss_ai import are_factions_hostile
+
+        kept = []
+        for wave in self._furnace_waves:
+            max_r = wave.core_radius + wave.shockwave_distance
+            rem_dt = float(dt)
+            cur = wave.current_radius
+            if cur < wave.core_radius and rem_dt > 0.0:
+                to_edge = (wave.core_radius - cur) / max(1e-6, wave.terrain_speed)
+                if rem_dt <= to_edge:
+                    cur += wave.terrain_speed * rem_dt
+                    rem_dt = 0.0
+                else:
+                    cur = wave.core_radius
+                    rem_dt -= to_edge
+            if cur >= wave.core_radius - 1e-6 and rem_dt > 0.0 and cur < max_r:
+                cur = min(max_r, cur + wave.shockwave_speed * rem_dt)
+            wave.current_radius = cur
+
+            cx, _, cz = wave.center
+            for target in actors:
+                tid = target.identifier
+                if tid == wave.owner_id or tid in wave.hit_actors or not target.alive:
+                    continue
+                if not getattr(target, "roster_visible", True):
+                    continue
+                if not are_factions_hostile(wave.faction, getattr(target, "faction", "hostile")):
+                    continue
+                tx, _, tz = _actor_point(target)
+                dist = math.hypot(tx - cx, tz - cz)
+                if dist > cur + 1e-6 or dist > max_r + 1e-6:
+                    continue
+                wave.hit_actors.add(tid)
+                base = 360.0 if getattr(target, "preset", "") == "mahoraga" and "fire" not in getattr(target, "adaptation_immune", ()) else 175.0
+                dmg, poise, kb = furnace_distance_falloff(dist, wave.core_radius, wave.shockwave_distance, base)
+                if dmg <= 0.0:
+                    continue
+                before = target.hp
+                if hasattr(target, "apply_damage"):
+                    target.apply_damage(dmg, poise_damage=poise)
+                elif hasattr(target, "apply_hp_damage"):
+                    target.apply_hp_damage(dmg)
+                else:
+                    target.hp = max(0.0, target.hp - dmg)
+                self.notify_owner_damaged(game, tid, max(0.0, before - target.hp))
+                if kb > 0.0:
+                    dx, dz = tx - cx, tz - cz
+                    horiz = math.hypot(dx, dz)
+                    ux, uz = (dx / horiz, dz / horiz) if horiz > 1e-4 else (1.0, 0.0)
+                    prev_kv = getattr(target, "knockback_vel", None)
+                    if prev_kv is not None and len(prev_kv) == 2:
+                        target.knockback_vel = [float(prev_kv[0]) + ux * kb, float(prev_kv[1]) + uz * kb]
+                    else:
+                        target.knockback_vel = [ux * kb, uz * kb]
+            if cur < max_r - 1e-4:
+                kept.append(wave)
+        self._furnace_waves = kept
 
     def hud_status(self) -> str:
         """Concise status string for WorldGame HUD."""
