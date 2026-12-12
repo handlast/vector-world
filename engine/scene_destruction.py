@@ -148,6 +148,12 @@ def _ensure_state(game):
             game._destruction_claimed, (0, n_pos - len(game._destruction_claimed))
         )
 
+    blueprint = getattr(game, "scene_blueprint", None)
+    if getattr(blueprint, "scene_id", None) == "shibuya_tokyo":
+        n_env = len(game.world.entity.glyphs)
+        if getattr(game, "_destruction_damage", None) is None:
+            game._destruction_damage = np.zeros(n_env, dtype=np.uint8)
+
     if getattr(game, "_destructible_env_mask", None) is None or getattr(game, "_terrain_env_mask", None) is None:
         glyphs = game.world.entity.glyphs
         base_n = len(glyphs)
@@ -297,12 +303,24 @@ def _query(
     if bound_outer:
         eff_r = np.minimum(eff_r, float(radius))
     keep = distances <= eff_r if domain_field is None else domain_field.inside(positions)
-    if min_str is not None and mode not in ("erase",):
-        # High-durability materials (e.g. steel girders) resist weak impacts unless strength >= min_strength
-        eff_str = float(strength) * (1.25 if mode == "shred" else 1.0)
-        keep &= eff_str >= min_str[indexes]
+    damage = getattr(game, "_destruction_damage", None)
+    eff_str = float(strength) * (1.25 if mode == "shred" else 1.0)
+    required = min_str[indexes] if min_str is not None else None
+    if required is not None and damage is not None:
+        required = required * np.maximum(0.45, 1.0 - 0.18 * damage[indexes])
+    if required is not None and mode != "erase":
+        keep &= eff_str >= required
+    outside_inner = distances >= float(inner_radius)
     if inner_radius > 0.0:
-        keep &= distances >= float(inner_radius)
+        keep &= outside_inner
+    if damage is not None and domain_field is None and mode in ("blast", "shred", "uproot", "erase") and required is not None:
+        survivors = ~keep & outside_inner
+        sub = survivors & (distances <= eff_r) & (eff_str >= required * 0.42)
+        rim = survivors & (distances > eff_r) & (distances <= eff_r * 1.24) & (eff_str >= required * 0.55)
+        cracked = sub | rim
+        if np.any(cracked):
+            ids = indexes[cracked]
+            damage[ids] = np.minimum(3, damage[ids] + np.where(sub[cracked], 2, 1)).astype(np.uint8)
     indexes = indexes[keep]
     if domain_field is not None:
         return domain_field.spread(indexes, max_count)
@@ -1438,6 +1456,8 @@ def reset(game):
     for assembly in getattr(game, "_bonded_assemblies", ()):
         assembly.reset()
     game._destruction_claimed[:] = False
+    if getattr(game, "_destruction_damage", None) is not None:
+        game._destruction_damage.fill(0)
     game.erased_env_indexes.clear()
     game.displaced_env_indexes.clear()
     game.debris_chunks.clear()

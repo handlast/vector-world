@@ -53,6 +53,9 @@ class SceneBlueprint:
     unit_system: str = "legacy"
 
 
+TOKYO_SCENE_ID = "shibuya_tokyo"
+
+
 def _rgb_tuple(val, default=(20, 26, 42)) -> tuple[int, int, int]:
     if isinstance(val, (list, tuple)) and len(val) >= 3:
         return (int(val[0]), int(val[1]), int(val[2]))
@@ -719,6 +722,280 @@ def _add_mesh_prop(builder, colliders, prop: dict, box_collider_cls, source_dir:
         colliders.append(box_collider_cls((min(xs) + max(xs)) * 0.5, (min(zs) + max(zs)) * 0.5, hw, hd, "mesh-prop"))
 
 
+# The 12-material prototype is a selectable scene, not a replacement for Shibuya.
+def _add_tokyo_flat_city_ground(builder, extent: float, crosswalks: list[dict], y: float = 0.0,
+                          *, road_half_width: float = 13.0):
+    """Wet night asphalt + crisp white crosswalk stripes (100% crater/trench deformable!)."""
+    step = 1.30
+    n = int(extent / step)
+    for ix in range(-n, n + 1):
+        x = ix * step
+        for iz in range(-n, n + 1):
+            z = iz * step
+            # Keep 0.95m ultra-dense asphalt in core battle district (<=48m), 2x stride in outer blocks
+            if (abs(x) > 42.0 or abs(z) > 42.0) and ((ix % 3) != 0 or (iz % 3) != 0):
+                continue
+            in_stripe = False
+            for cw in crosswalks:
+                cx, cz = float(cw["x"]), float(cw["z"])
+                w, d = float(cw.get("width", 14.0)), float(cw.get("depth", 5.0))
+                if abs(x - cx) <= w * 0.5 and abs(z - cz) <= d * 0.5:
+                    axis = cw.get("axis", "x")
+                    stripe_coord = (x - cx) if axis == "x" else (z - cz)
+                    if int(math.floor(stripe_coord / 1.4)) % 2 == 0:
+                        in_stripe = True
+                        break
+            if in_stripe:
+                builder.add((x, y + 0.02, z), (0.0, 1.0, 0.0), "#", "#e2e9f6", "road")
+            else:
+                # Subtle wet asphalt sheen variation
+                on_road = abs(x) <= road_half_width or abs(z) <= road_half_width
+                if on_road:
+                    col = "#181c24" if (ix * 7 + iz * 13) % 5 else "#1e232d"
+                    builder.add((x, y, z), (0.0, 1.0, 0.0), ".", col, "road")
+                else:
+                    is_curb = abs(abs(x) - road_half_width) <= 2.2 or abs(abs(z) - road_half_width) <= 2.2
+                    col = "#646a76" if is_curb else ("#505560" if (ix + iz) % 2 == 0 else "#464b56")
+                    builder.add((x, y + 0.18, z), (0.0, 1.0, 0.0), ".", col, "path")
+
+
+def _add_tokyo_rooftop_crown(builder, cx: float, cz: float, hw: float, hd: float, h: float, seed: int, accent: str):
+    pw, pd = min(hw * 0.42, 6.8), min(hd * 0.42, 6.8)
+    for dy in (3.4, 6.6):
+        for sx in (-pw, 0.0, pw):
+            for sz in (-pd, 0.0, pd):
+                if dy > 6.0 or abs(sx) > 0.1 or abs(sz) > 0.1:
+                    builder.add((cx + sx, h + dy, cz + sz), (0.0, 1.0, 0.0), "#", "#474d58", "concrete-roof")
+    # Galvanized steel HVAC chiller units
+    for hx in (-pw * 0.7, pw * 0.7):
+        builder.add((cx + hx, h + 2.4, cz - pd * 0.7), (0.0, 1.0, 0.0), "#", "#6e7785", "steel-hvac")
+    if seed % 2 == 0:
+        top_i = int((12.0 + (seed % 3) * 3.6) // 3.6)
+        for sy in range(1, top_i + 1):
+            is_top = sy == top_i
+            builder.add((cx, h + sy * 3.6, cz), (0.0, 0.0, 1.0), "@" if is_top else "|",
+                        "#ff3b4a" if is_top else "#727c8c", "neon-beacon" if is_top else "steel-pillar")
+
+
+def _add_tokyo_cylinder_tower(builder, colliders, prop: dict, box_collider_cls, auto_lights: list, *, solid_roof=False):
+    cx, cz = float(prop["x"]), float(prop["z"])
+    r = min(max(20.0, min(42.0, float(prop.get("width", 28.0)))), max(20.0, min(42.0, float(prop.get("depth", 28.0))))) * 0.5
+    h = max(48.0, min(160.0, float(prop.get("height", 96.0))))
+    wall_col, glass_col = prop.get("wall_color", "#1d2740"), prop.get("glass_color", "#274c7a")
+    lit_pal = prop.get("lit_colors", ["#e8c488", "#d9b070", "#f4e1be", "#c2d6e8"])
+    accent = (prop.get("neon") or {}).get("color", "#ff4da6")
+    seed = int(prop.get("seed", int(abs(cx * 31 + cz * 17))))
+    ny, ring_n = max(12, int(round(h / 3.6))), max(14, int(round(math.tau * r / 3.6)))
+    for iy in range(ny + 1):
+        y = iy * (h / ny)
+        for k in range(ring_n):
+            ang = (k / ring_n) * math.tau
+            nx_v, nz_v = math.cos(ang), math.sin(ang)
+            pos, nrm = (cx + nx_v * r, y, cz + nz_v * r), (nx_v, 0.0, nz_v)
+            if iy >= ny - 1:
+                builder.add(pos, nrm, "=", accent if k % 2 == 0 else "#ffe49a", "neon-sign-wall")
+            elif iy in (1, 2):
+                builder.add(pos, nrm, "#", lit_pal[(seed + k + iy) % len(lit_pal)], "lit-window")
+            elif iy in (3, ny // 2, ny - 2):
+                builder.add(pos, nrm, "-", wall_col, "concrete-wall")
+            elif k % 4 == 0:
+                builder.add(pos, nrm, "|", "#131b2e", "steel-pillar")
+            else:
+                lit = ((seed * 41 + iy * 19 + k * 23) % 10) < 4
+                builder.add(pos, nrm, "#" if lit else "+", lit_pal[(seed + iy + k) % len(lit_pal)] if lit else glass_col,
+                            "lit-window" if lit else "glass-wall")
+    if solid_roof:
+        lim = int(r // 3.6)
+        for gx in range(-lim, lim + 1):
+            for gz in range(-lim, lim + 1):
+                if math.hypot(gx * 3.6, gz * 3.6) <= r - 1.5:
+                    builder.add((cx + gx * 3.6, h, cz + gz * 3.6), (0.0, 1.0, 0.0), "=", "#1b2436", "concrete-roof")
+    _add_tokyo_rooftop_crown(builder, cx, cz, r * 0.7, r * 0.7, h, seed, accent)
+    auto_lights.append(chunk_culling.PointLight((cx, h * 0.35, cz), _rgb_tuple(accent, (255, 92, 168)), radius=32.0, intensity=0.85))
+    colliders.append(box_collider_cls(cx, cz, r, r, "skyscraper", height=h))
+
+
+def _add_tokyo_skyscraper(builder, colliders, prop: dict, box_collider_cls, auto_lights: list, *, solid_roof=False):
+    style = str(prop.get("style", "tower")).lower()
+    if style == "cylinder_109":
+        return _add_tokyo_cylinder_tower(builder, colliders, prop, box_collider_cls, auto_lights, solid_roof=solid_roof)
+    cx, cz = float(prop["x"]), float(prop["z"])
+    w = max(18.0, min(52.0, float(prop.get("width", 26.0))))
+    d = max(16.0, min(46.0, float(prop.get("depth", 24.0))))
+    h = max(48.0, min(168.0, float(prop.get("height", 88.0))))
+    wall_col, glass_col = prop.get("wall_color", "#4c525e"), prop.get("glass_color", "#202e42")
+    clad_part = "ceramic-tile" if style == "ceramic_tower" else ("brick-wall" if style == "brick_zakkyo" else "concrete-wall")
+    lit_pal = prop.get("lit_colors", ["#e8c488", "#d9b070", "#f4e1be", "#c2d6e8"])
+    pod_pal = prop.get("podium_colors", ["#ebb96e", "#f5d7a0", "#d89c56", "#e4cfa8"])
+    seed = int(prop.get("seed", int(abs(cx * 31 + cz * 17))))
+    hw, hd, ny = w * 0.5, d * 0.5, max(13, int(round(h / 3.6)))
+    podium_rows = 4 if style == "stepped_tower" else 0
+    screen_face = (prop.get("neon") or {}).get("face", "+z") if style == "qfront_screen" else ""
+
+    def _emit(x, y, z, nrm, is_c, is_slab, row_i, col_i, ftag):
+        if style == "qfront_screen" and ftag == screen_face and 4 <= row_i <= 11 and not is_c:
+            builder.add((x, y, z), nrm, "=", ("#f05a4f", "#f2b857", "#e8eef5", "#48b8e0")[(seed + row_i * 3 + col_i * 5) % 4], "neon-sign-wall")
+        elif is_c:
+            builder.add((x, y, z), nrm, "|", "#3b4250", "steel-pillar")
+        elif row_i in (1, 2):
+            shop = (seed + col_i) % 3 != 0
+            builder.add((x, y, z), nrm, "#" if shop else "+", pod_pal[(seed + col_i + row_i) % len(pod_pal)] if shop else glass_col,
+                        "lit-window" if shop else "glass-wall")
+        elif is_slab:
+            builder.add((x, y, z), nrm, "-", wall_col, clad_part)
+        else:
+            lit = ((seed * 131 + row_i * 73 + col_i * 37) % 100) < 24 and row_i >= 3
+            builder.add((x, y, z), nrm, "#" if lit else "+", lit_pal[(seed + row_i + col_i) % len(lit_pal)] if lit else glass_col,
+                        "lit-window" if lit else "glass-wall")
+
+    for iy in range(ny + 1):
+        y = iy * (h / ny)
+        shrink = 0.70 if (podium_rows and iy > podium_rows) else 1.0
+        cw, cd = w * shrink, d * shrink
+        chw, chd = cw * 0.5, cd * 0.5
+        nx, nz = max(4, int(round(cw / 3.6))), max(4, int(round(cd / 3.6)))
+        slab = iy in (0, ny, podium_rows) or iy % 3 == 0
+        for ix in range(nx + 1):
+            x = cx - chw + ix * (cw / nx)
+            is_c = ix in (0, nx)
+            _emit(x, y, cz + chd, (0.0, 0.0, 1.0), is_c, slab, iy, ix, "+z")
+            _emit(x, y, cz - chd, (0.0, 0.0, -1.0), is_c, slab, iy, ix + 5, "-z")
+        for iz in range(1, nz):
+            z = cz - chd + iz * (cd / nz)
+            _emit(cx + chw, y, z, (1.0, 0.0, 0.0), False, slab, iy, iz + 9, "+x")
+            _emit(cx - chw, y, z, (-1.0, 0.0, 0.0), False, slab, iy, iz + 13, "-x")
+        if podium_rows and iy == podium_rows:
+            for ix in range(1, nx):
+                x = cx - chw + ix * (cw / nx)
+                for dz in (chd, -chd):
+                    builder.add((x, y, cz + dz), (0.0, 1.0, 0.0), "=", "#667080", "steel-girder")
+
+    top_s = 0.70 if podium_rows else 1.0
+    tw, td = w * top_s, d * top_s
+    thw, thd = tw * 0.5, td * 0.5
+    tnx, tnz = max(4, int(round(tw / 3.6))), max(4, int(round(td / 3.6)))
+    for ix in range(1, tnx):
+        x = cx - thw + ix * (tw / tnx)
+        for dz in (thd, -thd):
+            builder.add((x, h, cz + dz), (0.0, 1.0, 0.0), "=", "#1b2436", "concrete-roof")
+
+    neon = prop.get("neon")
+    accent = "#5ce8ff"
+    if isinstance(neon, dict):
+        accent = neon.get("color", "#00f0ff")
+        ny0, nw, face = float(neon.get("y", h * 0.42)), float(neon.get("width", tw * 0.75)), neon.get("face", "+z")
+        fhw, fhd = (thw, thd) if (podium_rows and ny0 > podium_rows * 3.6) else (hw, hd)
+        nx_s = max(4, int(nw / 2.8))
+        for iy in range(2):
+            for ix in range(nx_s):
+                pos, nrm = _face_pt(cx, cz, fhw, fhd, face, -nw * 0.5 + ix * (nw / max(1, nx_s - 1)), ny0 + iy * 2.6)
+                builder.add(pos, nrm, "=" if iy == 0 else "-", accent, "neon-sign-wall")
+        auto_lights.append(chunk_culling.PointLight(
+            (cx, ny0 + float(neon.get("height", 3.6)) * 0.5, cz + (fhd + 1.5 if face == "+z" else -fhd - 1.5)),
+            _rgb_tuple(accent, (80, 230, 255)), radius=28.0, intensity=0.85,
+        ))
+        v_col = prop.get("vertical_neon_color", lit_pal[(seed + 2) % len(lit_pal)])
+        v_t = (thw - 1.8) if face in ("+z", "+x") else (-thw + 1.8)
+        for vy in range(4, int(min(h - 7.2, max(24.0, h * 0.58)) // 3.6) + 1):
+            pos, nrm = _face_pt(cx, cz, thw, thd, face, v_t, vy * 3.6, pad=0.65)
+            builder.add(pos, nrm, "|", v_col, "neon-sign-wall")
+
+    if solid_roof:
+        for ix in range(1, tnx):
+            for iz in range(1, tnz):
+                builder.add((cx - thw + ix * tw / tnx, h, cz - thd + iz * td / tnz), (0.0, 1.0, 0.0), "=", "#1b2436", "concrete-roof")
+    _add_tokyo_rooftop_crown(builder, cx, cz, thw, thd, h, seed, accent)
+    colliders.append(box_collider_cls(cx, cz, hw, hd, "skyscraper", height=h))
+
+
+def _add_tokyo_midrise_block(builder, colliders, prop: dict, box_collider_cls, auto_lights: list, *, solid_roof=False):
+    """Compact 12m-28m Shibuya commercial block with glowing storefront/neon accents & solid BoxCollider."""
+    cx, cz = float(prop["x"]), float(prop["z"])
+    w = max(12.0, min(42.0, float(prop.get("width", 20.0))))
+    d = max(12.0, min(36.0, float(prop.get("depth", 18.0))))
+    h = max(12.0, min(44.0, float(prop.get("height", 24.0))))
+    style = str(prop.get("style", "ceramic")).lower()
+    wall_col = prop.get("wall_color", "#6e6960" if style == "ceramic" else ("#604138" if style == "brick_zakkyo" else "#505662"))
+    win_col = prop.get("glass_color", "#223044")
+    neon_col = prop.get("neon_color", "#e89c4a")
+    lit_palette = prop.get("lit_colors", ["#ebb96e", "#f5d7a0", "#d89c56", "#c2d6e8"])
+    clad_part = "brick-wall" if style == "brick_zakkyo" else ("timber-louver" if style == "miyashita_park" else "ceramic-tile")
+    seed = int(prop.get("seed", int(abs(cx * 19 + cz * 29))))
+    hw, hd = w * 0.5, d * 0.5
+    step_xy, step_y = 3.4, 3.4
+    nx = max(4, int(round(w / step_xy)))
+    nz = max(4, int(round(d / step_xy)))
+    ny = max(4, int(round(h / step_y)))
+    for iy in range(ny + 1):
+        y = iy * (h / max(1, ny))
+        is_slab = (iy == 0 or iy == ny or iy % 2 == 0)
+        for ix in range(nx + 1):
+            x = cx - hw + ix * (w / nx)
+            is_neon = (iy == 2 and style != "miyashita_park" and 1 <= ix <= nx - 1 and (ix % 2 == 1))
+            is_shop = (iy == 1 and 1 <= ix <= nx - 1)
+            if is_neon:
+                col, ch, part = neon_col, "=", "neon-sign-wall"
+            elif is_shop:
+                col = lit_palette[(seed + ix) % len(lit_palette)]
+                ch, part = "#", "lit-window"
+            elif is_slab:
+                col, ch, part = wall_col, "#", clad_part
+            else:
+                lit = ((seed + iy * 17 + ix * 31) % 10) < 3
+                col = lit_palette[(seed + iy + ix) % len(lit_palette)] if lit else win_col
+                ch, part = ("#", "lit-window") if lit else ("+", "glass-window")
+            builder.add((x, y, cz + hd), (0.0, 0.0, 1.0), ch, col, part)
+            builder.add((x, y, cz - hd), (0.0, 0.0, -1.0), ch, col, part)
+        for iz in range(1, nz):
+            z = cz - hd + iz * (d / nz)
+            col = wall_col if is_slab else win_col
+            ch = "#" if is_slab else "+"
+            part = "concrete-wall" if is_slab else "glass-window"
+            builder.add((cx + hw, y, z), (1.0, 0.0, 0.0), ch, col, part)
+            builder.add((cx - hw, y, z), (-1.0, 0.0, 0.0), ch, col, part)
+    if solid_roof:
+        for ix in range(1, nx):
+            for iz in range(1, nz):
+                builder.add((cx - hw + ix * w / nx, h, cz - hd + iz * d / nz),
+                            (0.0, 1.0, 0.0), "=", "#1b2436", "concrete-roof")
+    if style == "miyashita_park":
+        for gx in range(1, nx):
+            for gz in range(1, nz):
+                px, pz = cx - hw + gx * (w / nx), cz - hd + gz * (d / nz)
+                builder.add((px, h + 0.4, pz), (0.0, 1.0, 0.0), "*", "#2c5a3e", "park-grass")
+                if (gx + gz) % 3 == 0:
+                    builder.add((px, h + 2.4, pz), (0.0, 1.0, 0.0), "*", "#255036", "wood-tree")
+    colliders.append(box_collider_cls(cx, cz, hw, hd, "midrise", height=h))
+
+
+def _add_tokyo_traffic_gantry(builder, colliders, prop: dict, circle_collider_cls, auto_lights: list):
+    cx, cz, span = float(prop["x"]), float(prop["z"]), float(prop.get("span", 11.0))
+    axis, h = str(prop.get("axis", "x")).lower(), float(prop.get("height", 6.2))
+    for iy in range(int(h // 1.1) + 1):
+        builder.add((cx, iy * 1.1, cz), (0.0, 0.0, 1.0), "|", "#606a78", "steel-gantry")
+    step = 1.8 if span >= 0 else -1.8
+    for i in range(1, max(2, int(abs(span) // 1.8)) + 1):
+        px, pz = (cx + i * step, cz) if axis == "x" else (cx, cz + i * step)
+        builder.add((px, h, pz), (0.0, 1.0, 0.0), "-", "#6c7686", "steel-gantry")
+    sx, sz = (cx + span * 0.55, cz) if axis == "x" else (cx, cz + span * 0.55)
+    for k, col in enumerate(("#ff3b4a", "#f5b841", "#35d67a")):
+        dx, dz = (k * 0.7, 0.0) if axis == "x" else (0.0, k * 0.7)
+        builder.add((sx + dx, h - 0.5, sz + dz), (0.0, 0.0, 1.0), "@", col, "neon-signal")
+    colliders.append(circle_collider_cls(cx, cz, 0.45, "gantry"))
+
+
+def _add_tokyo_street_kiosk(builder, colliders, prop: dict, box_collider_cls, auto_lights: list):
+    cx, cz = float(prop["x"]), float(prop["z"])
+    hw, hd, h = float(prop.get("width", 5.4)) * 0.5, float(prop.get("depth", 3.2)) * 0.5, float(prop.get("height", 3.2))
+    sign_col = prop.get("color", "#f2c16b")
+    for sx in (-hw, 0.0, hw):
+        builder.add((cx + sx, 1.4, cz + hd), (0.0, 0.0, 1.0), "#", sign_col, "storefront-kiosk")
+        builder.add((cx + sx, 1.4, cz - hd), (0.0, 0.0, -1.0), "#", "#6e5038", "timber-louver")
+        builder.add((cx + sx, h, cz), (0.0, 1.0, 0.0), "=", "#586272", "steel-girder")
+    auto_lights.append(chunk_culling.PointLight((cx, 2.2, cz + hd + 1.0), _rgb_tuple(sign_col, (242, 193, 107)), radius=12.0, intensity=0.55))
+    colliders.append(box_collider_cls(cx, cz, hw, hd, "kiosk", height=h))
+
+
 def build_scene_world(blueprint: SceneBlueprint, *, boss_preset: str | None = None, solid_roofs=False):
     """Compile a SceneBlueprint into a full WorldData + AtmosphereSettings + SpatialChunkIndex."""
     import world_game
@@ -730,13 +1007,15 @@ def build_scene_world(blueprint: SceneBlueprint, *, boss_preset: str | None = No
     flat_ground = lambda _x, _z: 0.0
 
     # 1) Terrain
-    _add_flat_city_ground(builder, blueprint.extent, blueprint.crosswalks, blueprint.floor_center_y,
+    tokyo = blueprint.scene_id == TOKYO_SCENE_ID
+    ground_builder = _add_tokyo_flat_city_ground if tokyo else _add_flat_city_ground
+    ground_builder(builder, blueprint.extent, blueprint.crosswalks, blueprint.floor_center_y,
                           road_half_width=blueprint.road_half_width)
 
     # Opt-in experimental skyline; legacy maps retain their authored builders.
     macro = blueprint.scene_id == "shibuya_metropolis"
-    tower_builder = _add_macro_skyscraper if macro else _add_skyscraper
-    midrise_builder = _add_macro_midrise_block if macro else _add_midrise_block
+    tower_builder = _add_tokyo_skyscraper if tokyo else (_add_macro_skyscraper if macro else _add_skyscraper)
+    midrise_builder = _add_tokyo_midrise_block if tokyo else (_add_macro_midrise_block if macro else _add_midrise_block)
 
     # 2) Props (procedural + external .obj/.glb)
     for prop_index, prop in enumerate(blueprint.props):
@@ -773,6 +1052,10 @@ def build_scene_world(blueprint: SceneBlueprint, *, boss_preset: str | None = No
             _add_subway_entrance(builder, colliders, prop, world_game.BoxCollider, auto_lights)
         elif kind == "street_tree":
             _add_street_tree(builder, colliders, prop, world_game.CircleCollider)
+        elif tokyo and kind == "traffic_gantry":
+            _add_tokyo_traffic_gantry(builder, colliders, prop, world_game.CircleCollider, auto_lights)
+        elif tokyo and kind == "street_kiosk":
+            _add_tokyo_street_kiosk(builder, colliders, prop, world_game.BoxCollider, auto_lights)
         elif kind == "mesh":
             _add_mesh_prop(builder, colliders, prop, world_game.BoxCollider, blueprint.source_dir)
         if len(colliders) == collider_start + 1 and len(builder.glyphs) > start:

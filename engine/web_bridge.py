@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import argparse
+from functools import lru_cache
 import math
 import struct
 import tempfile
@@ -29,6 +30,7 @@ import combat_feel
 import domain_engine
 import prompt_rule_compiler
 import scene_destruction
+import scene_blueprint
 import skill_scene_interactions as scene_skills
 import shinjuku_duel
 import skill_ab
@@ -45,7 +47,7 @@ from domain_engine import void_controlled
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB_DIR = ROOT / "web"
-ALLOWED_SCENES = frozenset({"shibuya_crossing", "shibuya_open", "shinjuku_ruins", "shibuya_metropolis"})
+ALLOWED_SCENES = frozenset({"shibuya_crossing", "shibuya_open", "shinjuku_ruins", "shibuya_metropolis", scene_blueprint.TOKYO_SCENE_ID})
 DOMAIN_SKILLS = frozenset({"unlimited_void", "malevolent_shrine"})
 PLAYER_CAST_SKILLS = {
     "1": "lapse_blue",
@@ -96,6 +98,32 @@ def _classify_render_material(part: str) -> int:
     if low in ("road", "path", "ground", "arena-floor"):
         return 4
     return next((mid for mid, keys in _MAT_RULES if any(k in low for k in keys)), 0)
+
+
+# 12-material urban PBR sweet spot (0..11, 1 byte/voxel on full_env only):
+# 0=concrete 1=glass 2=neon/led 3=steel/hvac 4=wet_asphalt 5=storefront
+# 6=vehicle 7=foliage 8=ceramic_tile 9=brick 10=granite_sidewalk 11=timber
+_TOKYO_MAT_RULES = (
+    (10, ("sidewalk", "paver", "curb", "plaza")),
+    (4,  ("road", "asphalt", "crosswalk", "arena-floor")),
+    (2,  ("neon", "sign", "signal", "lamp-accent", "beacon")),
+    (5,  ("lit-window", "storefront", "kiosk", "shop")),
+    (1,  ("glass", "window")),
+    (6,  ("train", "vehicle", "car", "bus")),
+    (11, ("timber", "louver", "cedar", "plank")),
+    (7,  ("tree", "trunk", "foliage", "park-grass", "wood")),
+    (8,  ("ceramic", "tile", "porcelain")),
+    (9,  ("brick", "terracotta", "masonry")),
+    (3,  ("steel", "girder", "rail", "iron", "hvac", "gantry", "lamp-pole")),
+)
+
+
+@lru_cache(maxsize=256)
+def _classify_tokyo_material(part: str) -> int:
+    low = str(part or "").lower()
+    if low in ("path", "ground"):
+        return 10 if low == "path" else 4
+    return next((mid for mid, keys in _TOKYO_MAT_RULES if any(k in low for k in keys)), 0)
 
 
 class ArenaBridge:
@@ -238,6 +266,7 @@ class ArenaBridge:
             self._vector_half_sizes = np.zeros(0, dtype=np.float32)
             self._vector_base_scale = np.zeros(0, dtype=np.uint8)
             self._vector_material = np.zeros(0, dtype=np.uint8)
+            self._last_sent_env_crack = None
             self._last_sent_env_pos = np.zeros((0, 3), dtype=np.float32)
             self._last_sent_env_active = np.zeros(0, dtype=bool)
             self._vector_needs_full_env = True
@@ -283,8 +312,11 @@ class ArenaBridge:
              for glyph in self.game.world.entity.glyphs[:env_n]),
             dtype=np.bool_, count=env_n,
         )
+        tokyo = self.scene_id == scene_blueprint.TOKYO_SCENE_ID
+        classify = _classify_tokyo_material if tokyo else _classify_render_material
+        self._last_sent_env_crack = np.zeros(env_n, dtype=np.uint8) if tokyo else None
         self._vector_material = np.fromiter(
-            (_classify_render_material(glyph.part)
+            (classify(glyph.part)
              for glyph in self.game.world.entity.glyphs[:env_n]),
             dtype=np.uint8, count=env_n,
         )
@@ -312,10 +344,17 @@ class ArenaBridge:
         env_colors = rasterizer.colors[:env_n]
 
         full_env = bool(force_full or self._vector_needs_full_env)
+        crack = None
+        if self._last_sent_env_crack is not None:
+            damage = getattr(self.game, "_destruction_damage", None)
+            crack = damage[:env_n] if damage is not None else self._last_sent_env_crack
+        delta_material = b""
         if full_env:
             self._vector_needs_full_env = False
             self._last_sent_env_pos = env_pos.copy()
             self._last_sent_env_active = env_active.copy()
+            if crack is not None:
+                self._last_sent_env_crack = crack.copy()
             env_delta_count = env_n
             env_scale_byte = np.where(env_active, self._vector_base_scale, 0).astype(np.uint32)
             env_rgba = (env_colors.astype(np.uint32) & 0x00FFFFFF) | (env_scale_byte << 24)
@@ -327,7 +366,14 @@ class ArenaBridge:
         else:
             diff_pos = np.abs(env_pos - self._last_sent_env_pos).max(axis=1) > 0.02
             diff_active = env_active != self._last_sent_env_active
-            changed_idx = np.flatnonzero(diff_pos | diff_active).astype(np.uint32)
+            changed = diff_pos | diff_active
+            diff_crack = crack != self._last_sent_env_crack if crack is not None else None
+            if diff_crack is not None:
+                changed |= diff_crack
+            changed_idx = np.flatnonzero(changed).astype(np.uint32)
+            if diff_crack is not None and np.any(diff_crack[changed_idx]):
+                self._last_sent_env_crack[changed_idx] = crack[changed_idx]
+                delta_material = (self._vector_material[changed_idx] | (crack[changed_idx] << 4)).tobytes()
             env_delta_count = int(len(changed_idx))
             if env_delta_count > 0:
                 self._last_sent_env_pos[changed_idx] = env_pos[changed_idx]
@@ -401,8 +447,8 @@ class ArenaBridge:
                 actor_payload = actor_pos.tobytes() + actor_rgba.tobytes()
 
         self._vector_actor_points = actor_count
-        has_materials = bool(self.scene_id == "shibuya_metropolis" and full_env and len(self._vector_material) == env_n)
-        flags = (1 if full_env else 0) | (2 if include_actors else 0) | (4 if has_materials else 0)
+        has_materials = full_env and self.scene_id in ("shibuya_metropolis", scene_blueprint.TOKYO_SCENE_ID)
+        flags = (1 if full_env else 0) | (2 if include_actors else 0) | (4 if has_materials else 0) | (8 if delta_material else 0)
         header = struct.pack(
             "<6I",
             VEC1_MAGIC,
@@ -412,7 +458,10 @@ class ArenaBridge:
             actor_count,
             env_destroyed,
         )
-        material_payload = self._vector_material.tobytes() if has_materials else b""
+        material_payload = delta_material
+        if has_materials:
+            material_payload = (self._vector_material if crack is None else
+                                self._vector_material | (crack << 4)).tobytes()
         return header + env_payload + actor_payload + material_payload
 
     def _actor_pose(self, actor) -> str:

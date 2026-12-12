@@ -67,3 +67,59 @@ test("a VEC1 scene restart always uploads the entire new board, even with old an
   assert.deepEqual(posAttr.updateRanges, [{ start: 6, count: 3 }]);
   assert.deepEqual(colorAttr.updateRanges, [{ start: 8, count: 4 }]);
 });
+
+function withMaterials(frame, bytes, withActor = false) {
+  const actorBytes = withActor ? 16 : 0;
+  const packet = new ArrayBuffer(frame.byteLength + actorBytes + bytes.length);
+  new Uint8Array(packet).set(new Uint8Array(frame));
+  const header = new Uint32Array(packet, 0, 6);
+  header[1] |= (header[1] & 1) ? 4 : 8;
+  if (withActor) {
+    header[1] |= 2;
+    header[4] = 1;
+    new Float32Array(packet, frame.byteLength, 3).set([50, 51, 52]);
+  }
+  new Uint8Array(packet, frame.byteLength + actorBytes).set(bytes);
+  return packet;
+}
+
+test("Tokyo material + crack bytes follow this delta's indices, even after actors", () => {
+  const arena = new VectorArenaRenderer(new Scene());
+  const layer = arena.envLayer;
+  assert.ok(arena.applyBinaryFrame(withMaterials(full(4), [1, 2, 3, 11], true), "shibuya_tokyo"));
+  assert.equal(layer.fillMaterial.defines.TOKYO_SURFACES, 1);
+  finishGpuCopy(layer.materialAttr);
+  assert.ok(arena.applyBinaryFrame(withMaterials(delta(4, 3, [1,2,3]), [0x2b], true)));
+  assert.ok(arena.applyBinaryFrame(withMaterials(delta(4, 1, [4,5,6]), [0x12])));
+  assert.ok(arena.applyBinaryFrame(delta(4, 3, [7,8,9])));
+  assert.deepEqual([...layer.materialArray.slice(0,4)], [1,0x12,3,0x2b]);
+  assert.deepEqual(layer.materialAttr.updateRanges, [{start:1, count:3}]);
+  assert.deepEqual([...arena.actorLayer.posArray.slice(0,3)], [50,51,52]);
+  assert.ok(arena.applyBinaryFrame(withMaterials(full(4), [4,5,6,7]), "shibuya_metropolis"));
+  assert.equal(layer.fillMaterial.defines.TOKYO_SURFACES, undefined);
+  assert.deepEqual([...layer.materialArray.slice(0,4)], [4,5,6,7]);
+  arena.clear();
+  assert.ok(arena.applyBinaryFrame(full(4), "shibuya_crossing"));
+  assert.deepEqual([...layer.materialArray.slice(0,4)], [0,0,0,0]);
+  assert.equal(layer.fillMaterial.uniforms.uMacroMaterials.value, 0);
+});
+
+test("bad material tails and out-of-scene indices cannot partially replace a board", () => {
+  const arena = new VectorArenaRenderer(new Scene());
+  const layer = arena.envLayer;
+  assert.ok(arena.applyBinaryFrame(withMaterials(full(3), [2, 5, 8]), "shibuya_tokyo"));
+  const before = layer.posAttr.version;
+  const changed = withMaterials(delta(3, 1, [99,99,99]), [0x35], true);
+  for (const packet of [
+    withMaterials(full(2, 99), [0,1], true).slice(0,-1),
+    changed.slice(0,-1), changed.slice(0,-3),
+    withMaterials(delta(3, 3, [99,99,99]), [1]),
+    withMaterials(delta(5, 2, [99,99,99]), [1]),
+  ]) assert.equal(arena.applyBinaryFrame(packet, "shibuya_crossing"), false);
+  assert.equal(layer.posAttr.version, before);
+  assert.equal(arena.stats.binaryFrames, 1);
+  assert.equal(layer.geometry.instanceCount, 3);
+  assert.equal(layer.fillMaterial.defines.TOKYO_SURFACES, 1);
+  assert.deepEqual([...layer.posArray.slice(0,6)], [0,1,2,3,4,5]);
+  assert.deepEqual([...layer.materialArray.slice(0,3)], [2,5,8]);
+});

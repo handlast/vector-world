@@ -2,7 +2,8 @@ import * as THREE from "three";
 import { furnaceSurfaceUniforms, FURNACE_SURFACE_GLSL } from "./shrine_furnace_blast_fx.js";
 import { CITY_OUTER_CELL_WIDTH, classifyOuterCityFloor } from "./city_floor_layout.js";
 
-const VEC1_MAGIC = 0x31434556; // "VEC1" little-endian
+import { vectorFrameHeader } from "./arena_scene_frames.js";
+
 const ENV_MAX_SCALE = 6.0;
 const ACTOR_MAX_SCALE = 1.25;
 const fullUploadsPending = new WeakSet();
@@ -113,6 +114,140 @@ const FILL_FRAGMENT = /* glsl */ `
     float ndoth = max(dot(N, H), 0.0);
     int matId = int(floor(vMat + 0.5));
 
+    #ifdef TOKYO_SURFACES
+    // 12-Material Data-Driven PBR LUT: vec4(roughness, metallic, emissive, patternFamily)
+    const vec4 MAT_PBR[12] = vec4[12](
+      vec4(0.86, 0.04, 0.00, 0.0), // 0: Architectural Concrete
+      vec4(0.14, 0.18, 0.00, 1.0), // 1: Curtain Wall Glass
+      vec4(0.25, 0.00, 1.25, 3.0), // 2: Neon / LED Signage
+      vec4(0.32, 0.85, 0.00, 0.0), // 3: Brushed Steel / HVAC / Gantry
+      vec4(0.34, 0.06, 0.00, 2.0), // 4: Dark Rain-Slick Asphalt
+      vec4(0.30, 0.05, 0.92, 3.0), // 5: Warm 3000K Commercial Storefront
+      vec4(0.16, 0.65, 0.00, 0.0), // 6: Automotive / Train Clearcoat
+      vec4(0.92, 0.00, 0.00, 0.0), // 7: Urban Foliage / Bark
+      vec4(0.46, 0.08, 0.00, 0.0), // 8: Japanese Ceramic Facade Tile
+      vec4(0.82, 0.03, 0.00, 0.0), // 9: Terracotta / Dark Brick Masonry
+      vec4(0.72, 0.05, 0.00, 2.0), // 10: Granite Sidewalk Pavers
+      vec4(0.66, 0.04, 0.00, 0.0)  // 11: Warm Cedar Timber Louvers
+    );
+    int mIdx = clamp(matId & 15, 0, 11);
+    int crackLvl = (matId >> 4) & 3;
+    vec4 mp = MAT_PBR[mIdx];
+    float rough = mp.x, metal = mp.y;
+
+    // Grounded Tokyo nocturnal lighting (neutral charcoal shadows, warm 3000K street bounce)
+    vec3 albedo = mix(vColor * vColor, vColor, 0.45);
+    vec3 skyAmb = mix(vec3(0.06, 0.075, 0.115), vec3(0.13, 0.155, 0.21), max(0.0, N.y) * 0.5 + 0.5);
+    float diff = smoothstep(-0.12, 0.85, ndotl);
+    vec3 lit = albedo * (skyAmb + vec3(0.76, 0.80, 0.88) * diff * 0.82);
+
+    // 3000K warm streetlamp + subtle Shibuya signage bounce near street level
+    float streetGlow = exp(-max(0.0, vWorldPos.y) * 0.058);
+    vec3 bounceCol = mix(vec3(0.24, 0.17, 0.10), vec3(0.14, 0.19, 0.24), smoothstep(-28.0, 28.0, vWorldPos.x));
+    lit += albedo * bounceCol * streetGlow * (mIdx == 7 ? 0.18 : 0.42);
+
+    // Unified GGX-like specular + Fresnel from PBR LUT (zero per-material branching)
+    float rim = pow(1.0 - max(dot(N, V), 0.0), 3.2);
+    float shininess = mix(96.0, 6.0, rough * rough);
+    float spec = pow(ndoth, shininess) * mix(0.65, 0.08, rough);
+    vec3 specTint = mix(vec3(0.85, 0.90, 1.0), albedo * 1.4, metal);
+    lit += specTint * spec + mix(uRimColor, vec3(0.45, 0.56, 0.72), 0.55) * rim * mix(0.32, 0.04, rough);
+
+    vec2 facade = vec2(abs(N.x) > .5 ? vWorldPos.z : vWorldPos.x, vWorldPos.y);
+    float nearDetail = 1. - smoothstep(.03, .22, length(fwidth(vWorldPos)));
+    float grain = fract(52.9829 * fract(dot(floor((facade + vWorldPos.xz*.17)*7.), vec2(.06711,.00584))));
+
+    // Only 4 procedural pattern families for all 12 materials
+    if (mp.w < 0.5) {
+      // Family 0: Architectural Cladding (concrete seams, ceramic 2x4 tile, brick bond, cedar louvers, foliage)
+      if (mIdx == 8) {
+        vec2 tu = fract(facade * vec2(1.4, 2.8));
+        float seam = step(0.06, tu.x) * step(0.10, tu.y);
+        lit *= mix(0.78, 1.04, seam) * (1. - .08 * smoothstep(.8, .98, grain) * nearDetail);
+      } else if (mIdx == 9) {
+        float row = floor(facade.y * 3.6);
+        vec2 bu = fract(vec2(facade.x * 1.8 + mod(row, 2.0) * 0.5, facade.y * 3.6));
+        float mortar = step(0.07, bu.x) * step(0.12, bu.y);
+        lit *= mix(0.64, 0.94 + 0.14 * fract(sin(row * 17.3 + floor(facade.x * 1.8) * 31.7) * 43758.5), mortar);
+      } else if (mIdx == 11) {
+        float slat = 0.82 + 0.24 * step(0.24, fract(facade.x * 3.2));
+        lit *= slat;
+      } else if (mIdx == 7) {
+        float leaf = fract(52.9829 * fract(dot(floor(vWorldPos * 2.6), vec3(.06711,.00584,.0913))));
+        lit *= 0.76 + 0.34 * leaf;
+      } else {
+        vec2 form = fract(facade * 0.35);
+        float panel = mix(0.86, 1.0, step(0.03, form.x) * step(0.03, form.y));
+        lit *= panel * (1. - (mIdx == 3 ? 0.10 : 0.20) * smoothstep(.80, .98, grain) * nearDetail);
+      }
+    } else if (mp.w < 1.5) {
+      // Family 1: Curtain Wall Glass (realistic warm 3000K / cool 5000K office bays + sky Fresnel)
+      vec2 bay = facade / vec2(2.4, 3.3), uv = fract(bay), aa = clamp(fwidth(bay), .002, .18);
+      float seed = fract(52.9829 * fract(dot(floor(bay), vec2(.06711, .00584))));
+      vec2 pane = smoothstep(vec2(.07,.16)-aa, vec2(.07,.16)+aa, uv) * (1.-smoothstep(vec2(.93,.88)-aa, vec2(.93,.88)+aa, uv));
+      float mask = pane.x * pane.y * (1.-abs(N.y)) * smoothstep(.014, .014+aa.x, abs(uv.x-.50));
+      vec3 gCol = mix(vec3(.025,.038,.062), vec3(.085,.125,.185), smoothstep(.20,.78,fract(dot(facade,vec2(.032,.055))+V.x*.24)))
+                + vec3(.14,.20,.30) * rim * 1.4;
+      vec3 officeLamp = mix(vec3(.78,.86,.96), vec3(.98,.76,.44), step(.38, seed));
+      float occ = smoothstep(.62, .90, seed) * (.42 + .35 * step(.58, uv.y));
+      lit = mix(lit * .75, gCol + officeLamp * occ * .62, mask * .90) + vec3(.55,.72,.92) * spec * .65;
+    } else if (mp.w < 2.5) {
+      // Family 2: Ground Surfaces (Wet Charcoal Asphalt w/ puddles vs Granite Sidewalk Pavers)
+      if (mIdx == 10) {
+        vec2 pu = fract(vWorldPos.xz * 1.15);
+        float joint = step(0.04, pu.x) * step(0.04, pu.y);
+        lit *= mix(0.76, 1.02, joint) * (1. - .12 * smoothstep(.80, .98, grain) * nearDetail);
+      } else {
+        float pud = smoothstep(.42, .80, sin(vWorldPos.x*.18)*cos(vWorldPos.z*.16)*.5 + .5);
+        vec3 roadRef = mix(vec3(.30,.21,.12), vec3(.12,.22,.32), smoothstep(-26., 26., vWorldPos.x));
+        lit += roadRef * rim * (.24 + .52 * pud) * step(.80, N.y) + vec3(.75,.82,.92) * spec * (.35 + .55 * pud);
+        lit *= 1. - .18 * smoothstep(.80, .98, grain) * nearDetail;
+      }
+    } else {
+      // Family 3: Emissive Surfaces (2: LED/Neon Signage vs 5: Warm 3000K Commercial Storefronts)
+      if (mIdx == 2) {
+        // Group adjacent panels by facade depth, not by their voxel colour.
+        // Continuous, antialiased, metre-scaled strokes on dark backing.
+        float depth = dot(vWorldPos, N);
+        float side = step(0.5, fract(depth * .273));
+        vec3 ink = mix(vec3(.12,.61,.86), vec3(1.,.41,.16), side);
+        vec2 uv = facade + vec2(depth*.43, depth*.19);
+        float phase = uv.y - 1.6 * sin(uv.x*.31) - .26 * sin(uv.x*.93);
+        float aa = max(.01, .55 * fwidth(phase));
+        float edge = abs(fract(phase / 3.35 + .5) - .5) * 3.35;
+        float line = 1. - smoothstep(.074-aa, .074+aa, edge);
+        float parallel = 1. - smoothstep(.032-aa, .032+aa, abs(edge-.32));
+        float light = (line + .55*parallel + .13*exp(-edge*3.)) * (1.-abs(N.y));
+        lit = vec3(.012,.018,.030) + ink * light * mp.z * uEmissiveBoost;
+      } else {
+        vec2 uv = fract(facade / vec2(2.8, 3.2));
+        float fr = smoothstep(.05,.10,uv.x)*(1.-smoothstep(.90,.95,uv.x))*smoothstep(.08,.14,uv.y)*(1.-smoothstep(.88,.94,uv.y));
+        lit = mix(lit * .55, vColor * max(0.95, uEmissiveBoost * 0.78), .25 + .75 * fr);
+      }
+    }
+    if (crackLvl > 0) {
+      // Procedural 2-bit Voronoi/spiderweb structural cracks (0 extra texture fetches)
+      vec2 cp = (abs(N.y) > .5 ? vWorldPos.xz : facade) * (mIdx == 1 ? 1.85 : 1.15);
+      vec2 ci = floor(cp), cf = fract(cp);
+      float d1 = 8.0, d2 = 8.0;
+      for (int ox = -1; ox <= 1; ox++) {
+        for (int oy = -1; oy <= 1; oy++) {
+          vec2 g = vec2(float(ox), float(oy));
+          vec2 rnd = fract(sin(vec2(dot(ci + g, vec2(127.1, 311.7)), dot(ci + g, vec2(269.5, 183.3)))) * 43758.5453);
+          float d = length(g + rnd - cf);
+          if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) { d2 = d; }
+        }
+      }
+      float w = 0.045 + float(crackLvl) * 0.032;
+      float line = 1.0 - smoothstep(0.0, w, d2 - d1);
+      if (mIdx == 1) {
+        lit = mix(lit, vec3(0.84, 0.91, 0.98), line * (0.45 + 0.18 * float(crackLvl)));
+      } else {
+        lit = mix(lit, lit * 0.12, line * (0.55 + 0.15 * float(crackLvl)));
+        if (crackLvl == 3) lit += vec3(0.55, 0.16, 0.04) * smoothstep(w * 0.4, w * 1.4, d2 - d1) * (1.0 - smoothstep(w * 1.4, w * 2.5, d2 - d1)) * 0.55;
+      }
+    }
+    #else
     // Chromatic Nocturnal Cel-Shading base
     vec3 surface = mix(vColor * vColor, vColor, 0.38);
     vec3 shadowCol = mix(surface * vec3(0.31, 0.39, 0.60), vec3(0.025, 0.028, 0.065), 0.35);
@@ -159,6 +294,7 @@ const FILL_FRAGMENT = /* glsl */ `
     } else {
       lit = (lit + uRimColor * rimStep * .075) * (1. - .26 * wear);
     }
+    #endif
     if (uShrinePool.w > .01 && N.y>.8 && abs(vWorldPos.y-uShrinePool.y)<1.4) {
       vec2 puddle = vWorldPos.xz-uShrinePool.xz;
       float r = length(puddle*vec2(.90,1.08));
@@ -471,24 +607,23 @@ export class VectorArenaRenderer {
     this.stats.outerGroundPoints = 0;
   }
 
-  applyBinaryFrame(buffer) {
-    if (!(buffer instanceof ArrayBuffer) || buffer.byteLength < 24) {
-      return false;
-    }
-    const header = new Uint32Array(buffer, 0, 6);
-    if (header[0] !== VEC1_MAGIC) {
-      return false;
-    }
-
+  applyBinaryFrame(buffer, sceneId) {
+    const header = vectorFrameHeader(buffer);
+    if (!header) return false;
     const flags = header[1];
     const fullEnv = (flags & 1) !== 0;
     const hasActors = (flags & 2) !== 0;
     const hasMaterials = (flags & 4) !== 0;
+    const hasDeltaMaterials = (flags & 8) !== 0;
     const envTotal = header[2];
     const envDeltaCount = header[3];
     const actorCount = header[4];
     const envDestroyed = header[5];
 
+    const layer = this.envLayer;
+    // Validate before resizing buffers, writing coordinates or flipping scenes.
+    if (!fullEnv && (!this.hasReceivedFrame || envTotal !== this.stats.envTotal)) return false;
+    if (hasDeltaMaterials && !layer.fillMaterial.uniforms.uMacroMaterials.value) return false;
     let offset = 24;
 
     // 1. Environment layer (full upload on scene load/reset, sparse delta thereafter)
@@ -530,12 +665,17 @@ export class VectorArenaRenderer {
 
       const dstPos = this.envLayer.posArray;
       const dstColor = this.envLayer.colorArray;
-      const limit = this.envLayer.capacity;
+      // Material bytes follow all actor bytes. Use only this packet's indices.
+      const deltaMat = hasDeltaMaterials
+        ? new Uint8Array(buffer, buffer.byteLength - envDeltaCount, envDeltaCount)
+        : null;
+      for (const index of deltaIdx) if (index >= envTotal) return false;
+      const limit = envTotal;
       let minIdx = limit;
       let maxIdx = -1;
       for (let i = 0; i < envDeltaCount; i += 1) {
         const idx = deltaIdx[i];
-        if (idx >= limit) continue;
+        if (deltaMat) layer.materialArray[idx] = deltaMat[i];
         if (idx < minIdx) minIdx = idx;
         if (idx > maxIdx) maxIdx = idx;
         const p3 = idx * 3;
@@ -554,6 +694,7 @@ export class VectorArenaRenderer {
         const span = maxIdx - minIdx + 1;
         queueVectorUpload(this.envLayer.posAttr, minIdx * 3, span * 3);
         queueVectorUpload(this.envLayer.colorAttr, minIdx * 4, span * 4);
+        if (deltaMat) queueVectorUpload(layer.materialAttr, minIdx, span);
       }
     }
 
@@ -582,14 +723,19 @@ export class VectorArenaRenderer {
       this.stats.actorPoints = actorCount;
     }
 
-    // 3. Optional per-voxel material IDs (1 byte/voxel on full_env frames; 0 bytes on deltas)
-    if (fullEnv) this.envLayer.fillMaterial.uniforms.uMacroMaterials.value = Number(hasMaterials);
-    if (fullEnv && hasMaterials) {
-      if(offset + envTotal > buffer.byteLength) return false;
-      const srcMat = new Uint8Array(buffer, offset, envTotal);
-      offset += envTotal;
-      this.envLayer.materialArray.set(srcMat, 0);
-      this.envLayer.materialAttr.needsUpdate = true;
+    // 3. The full frame owns the palette. Never inherit bytes from another map.
+    if (fullEnv) {
+      const material = layer.fillMaterial;
+      const tokyo = hasMaterials && sceneId === "shibuya_tokyo";
+      if (tokyo !== Boolean(material.defines.TOKYO_SURFACES)) {
+        if (tokyo) material.defines.TOKYO_SURFACES = 1;
+        else delete material.defines.TOKYO_SURFACES;
+        material.needsUpdate = true;
+      }
+      material.uniforms.uMacroMaterials.value = Number(hasMaterials);
+      if (hasMaterials) layer.materialArray.set(new Uint8Array(buffer, offset, envTotal));
+      else layer.materialArray.fill(0, 0, envTotal);
+      queueVectorUpload(layer.materialAttr);
     }
 
     this.hasReceivedFrame = true;

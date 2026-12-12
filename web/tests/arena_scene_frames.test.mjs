@@ -60,3 +60,12 @@ test("full snapshots require intact magic/header/environment and actor bytes if 
   new DataView(malformed).setUint32(0, 20, true);
   assert.equal(isCompleteVectorSnapshot(malformed), false);
 });
+
+test("a declared material tail must be complete before committing a new scene", () => {
+  assert.ok(isCompleteVectorSnapshot(vector({ flags: 5, total: 58 })));
+  assert.ok(isCompleteVectorSnapshot(vector({ flags: 7, actors: 1, total: 74 })));
+  assert.equal(isCompleteVectorSnapshot(vector({ flags: 5, total: 57 })), false);
+  assert.equal(isCompleteVectorSnapshot(vector({ flags: 7, actors: 1, total: 73 })), false);
+  assert.equal(isCompleteVectorSnapshot(vector({ flags: 9, total: 58 })), false);
+  assert.equal(isCompleteVectorSnapshot(vector({ flags: 13, total: 58 })), false);
+});

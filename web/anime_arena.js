@@ -2576,7 +2576,7 @@ function connectWebSocket() {
           return;
         }
       }
-      if (vectorRenderer.applyBinaryFrame(event.data)) syncRenderModeVisibility();
+      if (vectorRenderer.applyBinaryFrame(event.data, currentScene)) syncRenderModeVisibility();
       return;
     }
     let payload;
@@ -2773,7 +2773,7 @@ function applyState(payload, reset, fullVectorFrame) {
   if (reset) {
     chantHud.reset();
     currentScene = payload.scene_id;
-    camera.far = currentScene === "shibuya_metropolis" ? 900 : 420;
+    camera.far = ["shibuya_metropolis", "shibuya_tokyo"].includes(currentScene) ? 900 : 420;
     camera.updateProjectionMatrix();
     if (!skillAB.active) ui.scene.value = currentScene;
     clearBuildingProxies();
@@ -2810,7 +2810,7 @@ function applyState(payload, reset, fullVectorFrame) {
     currentPhase = 0;
     vectorRenderer.clear();
   }
-  if (fullVectorFrame) vectorRenderer.applyBinaryFrame(fullVectorFrame);
+  if (fullVectorFrame) vectorRenderer.applyBinaryFrame(fullVectorFrame, currentScene);
   chantHud.update(payload.director?.hud_chants, payload.actors);
   syncBlueFocus(payload);
   mahoragaAdaptation = skillAB.active ? null

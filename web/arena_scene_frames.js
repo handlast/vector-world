@@ -34,13 +34,21 @@ export class ArenaSceneFrames {
   }
 }
 
+// The scene gate and renderer must agree on the complete wire layout. Without
+// this check a truncated material tail could erase a perfectly good scene.
+export function vectorFrameHeader(buffer) {
+  if (!(buffer instanceof ArrayBuffer) || buffer.byteLength < 24) return null;
+  const header = new Uint32Array(buffer, 0, 6);
+  const [magic, flags, count, entries, actors] = header;
+  if (magic !== 0x31434556 || (flags & ~15) || (!(flags & 2) && actors)) return null;
+  const full = Boolean(flags & 1);
+  if (full ? (!count || entries !== count || (flags & 8))
+           : (entries > count || (flags & 4) || (!entries && (flags & 8)))) return null;
+  const stride = (full ? 16 : 20) + ((flags & 12) ? 1 : 0);
+  return buffer.byteLength === 24 + entries * stride + actors * 16 ? header : null;
+}
+
 export function isCompleteVectorSnapshot(buffer) {
-  if (!(buffer instanceof ArrayBuffer) || buffer.byteLength < 24) return false;
-  const header = new DataView(buffer);
-  const flags = header.getUint32(4, true);
-  const count = header.getUint32(8, true);
-  const actorCount = (flags & 2) !== 0 ? header.getUint32(16, true) : 0;
-  return header.getUint32(0, true) === 0x31434556 && (flags & 1) !== 0
-    && count > 0 && header.getUint32(12, true) === count
-    && buffer.byteLength >= 24 + (count + actorCount) * 16;
+  const header = vectorFrameHeader(buffer);
+  return Boolean(header && (header[1] & 1));
 }
