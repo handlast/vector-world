@@ -1185,8 +1185,7 @@ class AnimeBattleDirector:
             self._hud_ai[actor_id] = (spec, count, cast_id, preset, total, max(last, step))
 
     def _step_gojo_limitless_and_rct(self, bridge, dt: float):
-        """Canon Gojo survivability: Full-Output RCT under Shrine, 3v1 Infinity mitigation,
-        and auto-releasing manual control lock after 2.5s idle so Gojo never stands idle."""
+        """Run general recovery and idle handoff; Shrine contact belongs to DomainManager."""
         gojo = bridge._duelist(shinjuku_duel.GOJO_PRESET)
         if gojo is None or not gojo.alive:
             return
@@ -1195,24 +1194,14 @@ class AnimeBattleDirector:
         if getattr(gojo, "_player_controlled", False) and (now - last_input) > 2.5:
             gojo._player_controlled = False
 
-        # Detect active hostile domain (Malevolent Shrine) & hostile count (3v1 Ten Shadows)
-        shrine_active = any(
-            inst.spec.domain_id == "malevolent_shrine"
-            for inst in bridge.game.domain_manager.active.values()
-        )
         hostiles = [
             a for a in bridge.game.roster.actors.values()
             if a.alive and a.roster_visible and a.faction != gojo.faction
         ]
         hp_ratio = float(gojo.hp) / max(1.0, float(gojo.max_hp))
 
-        # V21 Balanced Reverse Cursed Technique (防止五条悟满血碾压，双雄拉锯)
+        # Non-domain recovery is intentionally independent of Shrine exposure.
         rct_rate = 0.0
-        if shrine_active:
-            rct_rate += 16.0
-            gojo._domain_rct_active = True
-        else:
-            gojo._domain_rct_active = False
         if len(hostiles) >= 2:
             rct_rate += 7.0 * (len(hostiles) - 1)
         if hp_ratio < 0.45:

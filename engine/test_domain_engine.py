@@ -165,8 +165,9 @@ class UniversalDomainEngineTest(unittest.TestCase):
                 gojo.hp = gojo.max_hp * 0.6
                 hp_before_rct = gojo.hp
                 game.domain_manager.update(game, 0.1)
-                self.assertGreater(gojo.hp, hp_before_rct)
-                self.assertTrue(gojo._domain_rct_active)
+                # One's own Void is not a source of passive recovery.
+                self.assertEqual(gojo.hp, hp_before_rct)
+                self.assertFalse(gojo._domain_rct_active)
 
                 # Already paid Void contact is a live control source, not a
                 # fixed time-stop or permission to create a delayed counter.
