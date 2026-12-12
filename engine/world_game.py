@@ -845,7 +845,7 @@ class WorldCollision:
         # 0 is the legacy sentinel for "no roof", not a plane across pits.
         return max(gh, rh) if rh > 0.0 else gh
 
-    def blocked_3d(self, x, y, z, *, include_vector_buildings=True):
+    def blocked_3d(self, x, y, z, *, include_vector_buildings=True, radius=None, height=None):
         """Check terrain, obstacles and (when installed by the web arena) live building vectors."""
         if math.hypot(x, z) > self.playable_radius:
             return True
@@ -861,7 +861,15 @@ class WorldCollision:
             return True
         cy = float(y)
         vectors = self.vector_buildings
-        if include_vector_buildings and vectors is not None and vectors.blocked(x, cy, z):
+        if include_vector_buildings and vectors is not None:
+            vb_kw = {}
+            if radius is not None:
+                vb_kw["radius"] = radius
+            if height is not None:
+                vb_kw["height"] = height
+            if vectors.blocked(x, cy, z, **vb_kw):
+                return True
+        if False:
             return True
         for collider in self.colliders:
             if id(collider) in self.breached_colliders or (vectors is not None and vectors.owns(collider)):
@@ -4540,6 +4548,8 @@ class WorldGame:
     def update(self, dt, forward=0.0, strafe=0.0, sprint=False, jump=False):
         dt = _clamp(float(dt), 0.0, 0.08)
         self.elapsed += dt
+        if getattr(self, "combat_feel", None) is not None:
+            self.combat_feel.step_spiderweb_fractures(self)
         if self.elapsed - self.last_loadout_check >= 0.5:
             self.last_loadout_check = self.elapsed
             self._refresh_loadout()

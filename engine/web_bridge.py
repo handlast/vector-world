@@ -37,6 +37,7 @@ import scene_blueprint
 import skill_scene_interactions as scene_skills
 import shinjuku_duel
 import skill_ab
+import slash_charge
 import vector_loadout
 import tactical_combat
 import vector_rules_100
@@ -245,12 +246,16 @@ class ArenaBridge:
         self._skill_ab_sequence = 0
         self._manual_cleave = {}
         self._manual_cleave_seq = 0
+        self._slash_holds = {}
+        self._slash_ready_at = {}
         self._start_game(scene_id)
 
     def _start_game(self, scene_id: str, *, scene_path=None):
         domain_sequence = self.game.domain_manager.event_sequence if self.game is not None else 0
         self.close()
         self._manual_cleave.clear()
+        self._slash_holds.clear()
+        self._slash_ready_at.clear()
         self.skill_ab = None
         self.scene_id = scene_id
         runtime_root = ROOT / "tmp"
@@ -368,6 +373,7 @@ class ArenaBridge:
             )
 
     def _prepare_vector_stream(self):
+        self.game._metric_height = self._metric_height()
         rasterizer = self.game.rasterizer
         if rasterizer is None:
             self._vector_env_count = 0
@@ -830,6 +836,7 @@ class ArenaBridge:
                     "void_controlled": void_controlled(actor),
                     "player_controlled": player_controlled,
                     "skill_windup": skill_windup,
+                    "slash_charge": self._slash_hold_state(actor),
                     "skill_release": skill_release,
                     "domain_burnout": round(float(getattr(actor, "domain_burnout", 0.0)), 2),
                     "domain_status": self.game.domain_manager.actor_status(actor),
@@ -1103,6 +1110,8 @@ class ArenaBridge:
             "world_slash_windup": self._world_slash_windup(),
             "world_slash_events": list(self.game.combat_feel.world_slash_events),
             "skill_contacts": list(self.game.combat_feel.skill_contacts),
+            "projectile_events": list(self.game.combat_feel.projectile_events),
+            "surface_cuts": combat_feel.surface_cut.visible_marks(self.game.combat_feel.surface_cuts, self.game),
             "loadout_impacts": list(self.game.combat_feel.loadout_impacts),
             "loadout_terminals": list(self.game.combat_feel.loadout_terminals),
             "loadout_catalog": vector_loadout.catalog(),
@@ -1192,6 +1201,10 @@ class ArenaBridge:
             if getattr(_a, "_recoil_timer", 0.0) > 0.0:
                 _a._recoil_timer = max(0.0, float(_a._recoil_timer) - effective_dt)
         self._advance_manual_cleave()
+        for actor_id, (_, start) in tuple(self._slash_holds.items()):
+            actor = self._actor(actor_id)
+            if self._slash_unavailable(actor) or self.game.elapsed - start > slash_charge.EXPIRES_SECONDS:
+                self._slash_holds.pop(actor_id, None)
         self.director.step(self, effective_dt)
         coll = getattr(self.game, "collision", None)
         for _a in self.game.roster.actors.values():
@@ -1394,7 +1407,13 @@ class ArenaBridge:
         )
         base_damage, _damage_type, mode, radius, strength = profile
         if skill in combat_feel.PROJECTILE_VISUALS:
-            shot_point = boss_ai.furnace_cast_point if skill == "fuga_flame" else boss_ai._actor_pos
+            if skill == "fuga_flame":
+                shot_point = boss_ai.furnace_cast_point
+            elif skill == "dismantle":
+                mh = self._metric_height()
+                shot_point = lambda a, _mh=mh: boss_ai.slash_release_point(a, metric_height=_mh)
+            else:
+                shot_point = boss_ai._actor_pos
             self.game.combat_feel.spawn_projectile(
                 actor.identifier,
                 actor.faction,
@@ -1438,10 +1457,123 @@ class ArenaBridge:
                                              request_id=request_id)
         return {"ok": True, "actor": actor.identifier, "skill": plan.carrier_id, "slot": slot}
 
+    def _slash_unavailable(self, actor):
+        if actor is None or not actor.alive or actor.preset != shinjuku_duel.SUKUNA_PRESET:
+            return "wrong_caster"
+        if not getattr(actor, "_player_controlled", False):
+            return "not_player_controlled"
+        if float(getattr(actor, "domain_burnout", 0.0)) > 0.0:
+            return "ct_burnout"
+        if (void_controlled(actor) or actor.time_lock_remaining > 0.0
+                or actor.freeze_remaining > 0.0 or actor.stagger_remaining > 0.0):
+            return "interrupted"
+        chant = self.director.active_chant
+        if chant is not None and chant.caster_id == actor.identifier:
+            return "cast_busy"
+        return None
+
+    def _slash_hold_state(self, actor):
+        hold = self._slash_holds.get(actor.identifier)
+        if hold is None:
+            return None
+        skill, started = hold
+        return {"skill": skill, "progress": round(slash_charge.fraction(self.game.elapsed - started), 4),
+                "max_seconds": slash_charge.MAX_SECONDS}
+
+    def _handle_slash_charge(self, command):
+        skill, phase = command.get("skill", ""), command.get("phase", "")
+        result = {"ok": False, "command": "slash_charge", "skill": skill, "phase": phase}
+        if not isinstance(skill, str) or skill not in slash_charge.SKILLS or phase not in ("start", "release", "cancel"):
+            return {**result, "reason": "invalid_slash_charge"}
+        actor_id = str(command.get("actor_id", ""))
+        actor = self.game.roster.actors.get(actor_id)
+        hold = self._slash_holds.get(actor_id)
+        if phase == "cancel":
+            if hold is not None and hold[0] == skill:
+                self._slash_holds.pop(actor_id, None)
+            return {**result, "ok": True}
+        blocked = self._slash_unavailable(actor)
+        if blocked:
+            self._slash_holds.pop(actor_id, None)
+            return {**result, "reason": blocked}
+        now = float(self.game.elapsed)
+        actor._last_player_input_at = now
+        if phase == "start":
+            if hold is not None or actor_id in self._manual_cleave:
+                return {**result, "reason": "cast_busy"}
+            if now < self._slash_ready_at.get(actor_id, -1.):
+                return {**result, "reason": "cooldown"}
+            self._slash_holds[actor_id] = (skill, now)
+            return {**result, "ok": True, "max_seconds": slash_charge.MAX_SECONDS}
+        if hold is None or hold[0] != skill:
+            return {**result, "reason": "not_charging"}
+        self._slash_holds.pop(actor_id)
+        elapsed = now - hold[1]
+        if elapsed > slash_charge.EXPIRES_SECONDS:
+            return {**result, "reason": "charge_expired"}
+        charge = slash_charge.fraction(elapsed)
+        self._slash_ready_at[actor_id] = now + slash_charge.COOLDOWN
+        mh = self._metric_height()
+        origin = boss_ai.slash_release_point(actor, metric_height=mh)
+        if command.get("yaw") is not None:
+            heading = slash_charge.direction(_finite(command["yaw"]), _finite(command.get("pitch")))
+        else:
+            opponent = self._opponent(actor)
+            if opponent is None:
+                return {**result, "reason": "no_target", "charge": charge}
+            aim = boss_ai.slash_release_point(opponent, metric_height=mh)
+            d = math.dist(origin, aim)
+            heading = tuple((b - a) / d for a, b in zip(origin, aim)) if d > .001 else (0., 0., -1.)
+        feel = self.game.combat_feel
+        base, _, mode, radius, strength = boss_ai.SKILL_DAMAGE_PROFILE[skill]
+        reply = {**result, "ok": True, "charge": round(charge, 4),
+                 "direction": [round(v, 4) for v in heading]}
+        opponent = self._opponent(actor)
+        if opponent is not None:
+            shinjuku_duel.record_completed_duel_skill(actor, opponent, skill)
+        if skill == "dismantle":
+            reach = 38. + 26. * charge
+            shot = feel.spawn_projectile(
+                actor_id, actor.faction, skill, origin, slash_charge.along(origin, heading, reach),
+                power=base * (1. + .85 * charge), dest_mode=mode, dest_radius=radius * (1. + .55 * charge), strength=strength,
+            )
+            shot.slash_charge = charge
+            lanes, shot.slash_width, shot.slash_height = slash_charge.net_lanes(heading, charge)
+            shot.slash_lanes = [offset for offset in lanes if not any(offset) or slash_charge.first_solid(
+                self.game.collision, origin, tuple(v + o for v, o in zip(origin, offset)),
+            ) is None]
+            shot.slash_density = len(shot.slash_lanes)
+            shot.radius = 1.5 + .9 * charge
+            shot.power_scale = 1. + .85 * charge
+            shot.remaining = reach / math.sqrt(sum(v * v for v in shot.velocity))
+            return {**reply, "outcome": "launched", "projectile_ids": [shot.identifier],
+                    "density": shot.slash_density}
+        if charge + 1e-8 >= slash_charge.SPIDERWEB_MIN:
+            point = slash_charge.spiderweb_contact(self.game.collision, actor, origin, heading)
+            if point is None:
+                return {**reply, "outcome": "miss", "reason": "no_ground_contact"}
+            reach = 9.0 + 3.0 * charge
+            segments = slash_charge.spiderweb_segments(self.game.collision, point, heading, reach)
+            if not segments:
+                return {**reply, "outcome": "miss", "reason": "no_supported_web"}
+            feel.resolve_spiderweb(self.game, actor, point, heading, reach, segments, charge)
+            import cleave_body_marks
+            cleave_body_marks.emit_spiderweb_marks(
+                self.game, actor, segments, feel.skill_contacts[-1]["seq"], charge, boss_ai.are_factions_hostile,
+            )
+            return {**reply, "outcome": "spiderweb", "radius": reach}
+        cleave_reach = (3.5 + 1.3 * charge) if mh is not None else (8.4 + 2.6 * charge)
+        outcome, target = feel.resolve_charged_slash(
+            self.game, actor, skill, origin, slash_charge.along(origin, heading, cleave_reach), charge,
+        )
+        return {**reply, "outcome": outcome, "target": target}
+
     def apply_command(self, command: dict):
         if not isinstance(command, dict):
             raise ValueError("command must be an object")
         kind = str(command.get("type") or command.get("command") or "").strip()
+        if kind == "slash_charge":
+            return self._handle_slash_charge(command)
         if kind == "skill_ab_setup":
             return self._setup_skill_ab(command.get("variant"))
         if kind == "skill_ab_cast":
@@ -1598,6 +1730,7 @@ class ArenaBridge:
                 for other_a in self.game.roster.actors.values():
                     if other_a is not actor:
                         other_a._player_controlled = False
+                        self._slash_holds.pop(other_a.identifier, None)
             actor._player_controlled = is_active
             if actor._player_controlled:
                 actor._last_player_input_at = float(self.game.elapsed)

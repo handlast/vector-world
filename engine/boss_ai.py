@@ -194,6 +194,24 @@ def furnace_cast_point(actor) -> tuple[float, float, float]:
     return float(ax), y, float(az)
 
 
+_VOXEL_DUELIST_STATURE = {"ryomen_sukuna": 1.87, "gojo_satoru": 1.90}
+
+
+def slash_release_point(actor, *, metric_height=None):
+    """Hand/chest plane at the actor's authoritative support height."""
+    if metric_height is not None:
+        import web_fps_aim
+        _, top_y, _ = web_fps_aim.dims(actor, metric_height=metric_height)
+        x, z = actor.anchor
+        return (float(x), float(actor.base_y) + top_y * 0.61, float(z))
+    height = _VOXEL_DUELIST_STATURE.get(getattr(actor, "preset", ""))
+    if height is None:
+        return _actor_pos(actor)
+    x, z = actor.anchor
+    y = float(actor.base_y) + height * (5.844 / 1.8) * float(actor.size) * 0.61
+    return (float(x), y, float(z))
+
+
 def _touch_radius(attacker, target):
     return 3.2 * (float(getattr(attacker, "size", 1.0)) + float(getattr(target, "size", 1.0))) + 2.0
 
@@ -462,8 +480,31 @@ def cleave_release_state(release, now: float):
             "duration": CLEAVE_RELEASE_DURATION}
 
 
-def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIProfile, *, adaptation_exposure=None, impact=None, cast_plan=None, power_scale=1.0, loadout_cast_id="", contact_variant=None) -> float:
+def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIProfile, *, adaptation_exposure=None, impact=None, cast_plan=None, power_scale=1.0, loadout_cast_id="", contact_variant=None, slash_charge=None, body_attachment=False) -> float:
     """Apply damage, adaptation wheel progression, knockback impulse, and VFX/destruction."""
+    metric_height = getattr(game, "_metric_height", None)
+    if skill_name == "cleave" and body_attachment is False:
+        import cleave_body_marks
+        start = slash_release_point(attacker, metric_height=metric_height)
+        aim = cleave_body_marks.chest_target(target, metric_height=metric_height)
+        distance = math.dist(start, aim)
+        reach = 3.5 if metric_height is not None else _touch_radius(attacker, target)
+        limit = min(1., reach / max(.001, distance))
+        end = tuple(a + (b - a) * limit for a, b in zip(start, aim))
+        body_attachment = cleave_body_marks.ordinary_attachment(
+            game, attacker, target, start, end, .12, are_factions_hostile,
+        )
+    elif (skill_name == "dismantle" and body_attachment is False and impact is None
+          and getattr(game, "roster", None) is not None):
+        import cleave_body_marks
+        start = slash_release_point(attacker, metric_height=metric_height)
+        aim = slash_release_point(target, metric_height=metric_height)
+        distance = math.dist(start, aim)
+        limit = min(1., 16. / max(.001, distance))
+        end = tuple(a + (b - a) * limit for a, b in zip(start, aim))
+        body_attachment = cleave_body_marks.dismantle_attachment(
+            game, attacker, target, start, end, .65, are_factions_hostile,
+        )
     base_dmg, dtype, dest_mode, dest_r, dest_str = SKILL_DAMAGE_PROFILE.get(
         skill_name, (40.0, "impact", "blast", 5.5, 1.1)
     )
@@ -697,7 +738,8 @@ def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIP
     # hits on distant buildings, nor a source of fictional free rubble.
     if actual > 0:
         point = tuple(impact[0]) if impact is not None else (tx, ty, tz)
-        scene_skills.actor_contact(game, skill_name, point, scale=power_scale)
+        if slash_charge is None:
+            scene_skills.actor_contact(game, skill_name, point, scale=power_scale)
         if skill_name == "reversal_red" and target.alive:
             target.stagger_remaining = max(getattr(target, "stagger_remaining", 0.), .9)
 
@@ -721,18 +763,23 @@ def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIP
                 center, tuple(b - a for a, b in zip(origin, center)),
             )
             kind = "actor_hit" if actual > 0.0 else ("immune" if resistance <= 0.0 else "blocked")
+            shape = {}
+            if kind == "actor_hit" and body_attachment:
+                _, point, shape = body_attachment
             feel.observe_skill_contact(skill_name, kind, point=point, direction=direction,
                                        actor_id=attacker.identifier, target_id=target.identifier, damage=actual,
-                                       **({"variant": contact_variant} if contact_variant else {}))
+                                       charge=slash_charge or 0.0,
+                                       **({"variant": contact_variant} if contact_variant else {}),
+                                       **shape)
         cam_pos = getattr(getattr(game, "camera", None), "position", None)
         tpos = (tx, ty + 2.8, tz)
         # Spawn crisp 3D anime melee slash arc & impact cross spark so every hit reads clearly!
-        if hasattr(game, "combat_feel") and hasattr(game.combat_feel, "spawn_slash_arc"):
-            arc_col = "#00f5ff" if getattr(attacker, "faction", "") == "team_a" else "#ff2a6d"
-            if skill_name in ("black_flash", "world_cutting_slash"):
-                arc_col = "#ffffff"
-            elif "fuga" in skill_name:
-                arc_col = "#ffae42"
+        arc_col = "#00f5ff" if getattr(attacker, "faction", "") == "team_a" else "#ff2a6d"
+        if skill_name in ("black_flash", "world_cutting_slash"):
+            arc_col = "#ffffff"
+        elif "fuga" in skill_name:
+            arc_col = "#ffae42"
+        if skill_name not in ("dismantle", "cleave") and hasattr(game, "combat_feel") and hasattr(game.combat_feel, "spawn_slash_arc"):
             game.combat_feel.spawn_slash_arc(_actor_pos(attacker), _actor_pos(target), color=arc_col, combo_step=int(getattr(attacker, "_combo_step", 0)), skill=skill_name)
         if skill_name in ("black_flash", "unlimited_purple", "world_cutting_slash", "fuga_flame") or actual >= 70.0:
             feel.trigger_hitstop(

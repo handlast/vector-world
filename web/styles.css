@@ -850,3 +850,26 @@ body.cinema-clean .utility-panel { pointer-events: none; }
   body.camera-cinematic:not(.skill-ab-active) .utility-button,
   body.camera-cinematic:not(.skill-ab-active) #scene-select { min-height: 30px; }
 }
+
+/* Quiet charge meter below the reticle, visible only for an accepted hold. */
+#fps-crosshair .ret-charge {
+  display: none;
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 9px);
+  transform: translateX(-50%);
+  width: 36px;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: #110a0cb0;
+}
+#fps-crosshair.charging-slash .ret-charge { display: block; }
+#fps-crosshair .ret-charge b {
+  display: block;
+  height: 100%;
+  width: 100%;
+  transform-origin: left center;
+  transform: scaleX(var(--slash-charge, 0));
+  background: #d8ad91;
+}

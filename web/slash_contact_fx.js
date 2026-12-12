@@ -3,7 +3,7 @@
 import * as THREE from "three";
 
 const NAMES = new Set(["dismantle", "cleave"]);
-const KIND = new Set(["actor_hit", "terrain_hit", "blocked", "immune"]);
+const KIND = new Set(["actor_hit", "terrain_hit", "blocked", "immune", "spiderweb_actor_contact"]);
 const MAX_CONTACTS = 7;
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
 const ON_SCREEN_TIME = { dismantle: .19, cleave: .17 };
@@ -43,9 +43,10 @@ export function dismantleShape(radius, width = 1, depth = 1) {
   return { vertices, indices };
 }
 
-function surface({ vertices, indices }) {
+function surface({ vertices, uvs, indices }) {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
+  if (uvs) geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(indices);
   return geo;
 }
@@ -144,6 +145,12 @@ export class SlashContactCursor {
     for (const e of ordered) {
       if (e.seq <= this.sequence || !isNativeSlash(e.skill) || !KIND.has(e.kind) || !coord(e.point)) continue;
       if (e.kind === "actor_hit" && (!Number.isFinite(e.damage) || e.damage <= 0 || !e.target_id)) continue;
+      const bodyUV=coord(e.body_uv)&&e.body_uv.every(u=>u>=0&&u<=1)?e.body_uv.slice():null;
+      const credibleNormal=coord(e.body_normal)&&e.body_normal.filter(x=>Math.abs(x)===1).length===1&&
+        e.body_normal.every(x=>x===0||Math.abs(x)===1);
+      const bodyPart=bodyUV&&credibleNormal&&typeof e.body_part==="string"?e.body_part:null;
+      if(e.kind==="spiderweb_actor_contact" && (e.skill!=="cleave"||!bodyPart||
+          typeof e.target_id!=="string"||!e.target_id||!Number.isSafeInteger(e.web_seq)))continue;
       this.sequence = e.seq;
       accepted.push({
         seq: e.seq, skill: e.skill, kind: e.kind, point: e.point.slice(),
@@ -152,19 +159,22 @@ export class SlashContactCursor {
         targetId: typeof e.target_id === "string" ? e.target_id : "",
         actorId: typeof e.actor_id === "string" ? e.actor_id : "",
         damage: finite(e.damage, 0),
+        charge: THREE.MathUtils.clamp(finite(e.charge,0),0,1),
+        ...(bodyPart?{bodyPart,bodyUV,bodyNormal:e.body_normal.slice()}:{}),
       });
     }
     return accepted;
   }
 }
 
-function slashMarkGeometry(angle, span, bend, width, centered = false) {
-  const coords = [], indices = [];
+function slashMarkGeometry(angle, span, width) {
+  const coords = [], indices = [], cutProgress = [];
   const cos = Math.cos(angle), sin = Math.sin(angle);
   for (let i = 0; i <= 8; i++) {
     const x = span * (i / 8 - .5);
+    cutProgress.push(i/8,i/8);
     const bulge = Math.sin(Math.PI * i / 8);
-    const y = (bulge - (centered ? 1 : 0)) * bend;
+    const y = 0;
     const w = bulge * width;
     coords.push(x * cos - (y - w) * sin, x * sin + (y - w) * cos, 0,
       x * cos - (y + w) * sin, x * sin + (y + w) * cos, 0);
@@ -173,76 +183,60 @@ function slashMarkGeometry(angle, span, bend, width, centered = false) {
       indices.push(k - 2, k, k - 1, k - 1, k, k + 1);
     }
   }
-  return surface({ vertices: coords, indices });
+  const g=surface({ vertices: coords, indices });
+  return g.setAttribute("cutProgress",new THREE.Float32BufferAttribute(cutProgress,1));
 }
 
 const CL_SCORES = [
-  [-.83, -.24,  .55, .28, .030],
-  [-.68, -.38,  .68, .09, .023],
-  [-.40, -.25,  .78, .49, .024],
+  [-.83, -.24,  .55, .28, .044],
+  [-.68, -.38,  .68, .09, .034],
+  [-.40, -.25,  .78, .49, .036],
   [-.49,  .28,  .19, -.20, .022],
   [-.02,  .39,  .53, -.24, .025],
   [-.61,  .12, -.19, -.26, .017],
 ];
 
-// Victim-local skin overlay: map the cuts to the actual curved cel mesh so
-// they cannot float in front of a hand or protrude beyond a shoulder.
-export function bindCleaveSurface(mat) {
-  const u = { tip:{value:new THREE.Vector4()}, alpha:{value:new THREE.Vector2()} };
-  const strokes = CL_SCORES.map(s => "scar(p,vec2("+s.slice(0,2).join(",")+"),vec2("+s.slice(2,4).join(",")+"),"+s[4]+",m);").join("\n");
-  mat.onBeforeCompile = shader=>{
-    shader.uniforms.uCleavePose=u.tip; shader.uniforms.uCleaveInk=u.alpha;
-    shader.vertexShader="varying vec3 vCutSkin;\n"+shader.vertexShader.replace("#include <begin_vertex>","#include <begin_vertex>\n vCutSkin=position;");
-    shader.fragmentShader=`varying vec3 vCutSkin;
-uniform vec4 uCleavePose;
-uniform vec2 uCleaveInk;
-void scar(vec2 p,vec2 a,vec2 b,float w,inout vec2 m){
- vec2 d=b-a; float u=clamp(dot(p-a,d)/dot(d,d),0.,1.);
- vec2 n=normalize(vec2(-d.y,d.x)); vec2 delta=p-mix(a,b,u);
- float t=sin(u*3.14159); float noise=sin(u*28.+a.x)*.0035*t;
- float sd=dot(delta,n)-noise;
- float dist=length(delta-n*noise), aa=clamp(fwidth(sd),.004,.04);
- m.x=max(m.x,1.-smoothstep(-aa,aa,dist-w*t));
- m.y=max(m.y,1.-smoothstep(-aa,aa,length(delta-n*(noise+w*.30*t))-w*.52*t));
-}
-`+shader.fragmentShader.replace("#include <opaque_fragment>",`#include <opaque_fragment>
-if (uCleaveInk.x>0.001) {
- float ang=atan(vCutSkin.x/1.06,vCutSkin.z/.68)-uCleavePose.x;
- float arc=atan(sin(ang),cos(ang));
- vec2 v=vec2(arc*.78,(vCutSkin.y-.54)*2.05);
- float r=uCleavePose.y;
- vec2 p=vec2(cos(r)*v.x+sin(r)*v.y,-sin(r)*v.x+cos(r)*v.y)/max(uCleavePose.zw,vec2(.01));
- vec2 m=vec2(0.);
- ${strokes}
- gl_FragColor.rgb=mix(gl_FragColor.rgb,vec3(.010,.006,.012),m.x*uCleaveInk.x);
- gl_FragColor.rgb=mix(gl_FragColor.rgb,vec3(1.,.91,.80),m.y*uCleaveInk.y);
-}`);
-  };
-  mat.customProgramCacheKey=()=>"cleave-surface-v1";
-  return u;
-}
-
 // One ink-card, six fine tapered strokes, two material layers. The smaller
 // cross-grain marks pinch the denser parallel grain near the actual impact;
 // no pair forms a large, perfectly symmetrical X. Shared by all pooled hits.
 function cleaveInkGeometry(edge = false) {
-  const vertices = [], indices = [];
+  const vertices = [], indices = [], cutProgress = [];
   for (const [x0, y0, x1, y1, w] of CL_SCORES) {
     const dx = x1 - x0, dy = y1 - y0, length = Math.hypot(dx, dy);
     const nx = -dy / length, ny = dx / length;
     for (let i = 0; i <= 6; i++) {
       const u = i / 6;
+      const alternate = (cutProgress.length / 14 | 0) % 2;
+      cutProgress.push(alternate ? 1-u : u,alternate ? 1-u : u);
       const taper = Math.sin(Math.PI * u);
-      const dryEdge = [0, -.008, .016, -.01, .012, -.006, 0][i];
-      const shift = dryEdge + (edge ? w * .28 * taper : 0);
+      const shift = edge ? w * .28 : 0;
       const x = x0 + dx * u + nx * shift, y = y0 + dy * u + ny * shift;
-      const width = w * taper * (edge ? .42 : 1);
+      const width = w * taper * (edge ? .29 : 1);
       const k = vertices.length / 3;
       vertices.push(x - nx * width, y - ny * width, 0, x + nx * width, y + ny * width, 0);
       if (i) indices.push(k - 2, k, k - 1, k - 1, k, k + 1);
     }
   }
-  return surface({ vertices, indices });
+  const g=surface({ vertices, indices });
+  return g.setAttribute("cutProgress",new THREE.Float32BufferAttribute(cutProgress,1));
+}
+
+function markSweep(material,lip,groundedInk){
+  const u={age:{value:0},reverse:{value:0},lip:{value:lip?1:0},trail:{value:groundedInk ? .15 : 0}};
+  material.customProgramCacheKey=()=>"slash-contact-sweep";
+  material.onBeforeCompile=s=>{
+    s.uniforms.uKnifeAge=u.age;s.uniforms.uKnifeReverse=u.reverse;s.uniforms.uKnifeLip=u.lip;s.uniforms.uKnifeTrail=u.trail;
+    s.vertexShader="attribute float cutProgress; varying float vKnife;\n"+s.vertexShader.replace("#include <begin_vertex>","#include <begin_vertex>\n vKnife=cutProgress;");
+    s.fragmentShader="varying float vKnife; uniform float uKnifeAge,uKnifeReverse,uKnifeLip,uKnifeTrail;\n"+s.fragmentShader.replace("#include <opaque_fragment>",`
+      float knifePos=mix(vKnife,1.-vKnife,uKnifeReverse);
+      float knifeHead=uKnifeAge/.052;
+      float knifeTrace=smoothstep(-.038,.065,knifeHead-knifePos);
+      float glint=exp(-abs(knifeHead-knifePos)*22.)*(1.-smoothstep(1.,1.18,knifeHead));
+      diffuseColor.a*=mix(knifeTrace,uKnifeTrail*knifeTrace+(1.-uKnifeTrail)*glint,uKnifeLip);
+      #include <opaque_fragment>
+    `);
+  };
+  return u;
 }
 
 export class SlashContactFx {
@@ -253,8 +247,8 @@ export class SlashContactFx {
     this.viewInverse = new THREE.Quaternion();
     this.points = new Map();
     this.casterContacts = new Map();
-    const bodies = [slashMarkGeometry(0, 2.55, .20, .102), cleaveInkGeometry(), slashMarkGeometry(0, 1.48, .016, .042, true)];
-    const rims = [slashMarkGeometry(0, 2.55 * .97, .20, .102 * .43), cleaveInkGeometry(true), slashMarkGeometry(0, 1.48, .016, .012, true)];
+    const bodies = [slashMarkGeometry(0, 2.16, .051), cleaveInkGeometry(), slashMarkGeometry(0, 1.48, .042)];
+    const rims = [slashMarkGeometry(0, 2.11, .014), cleaveInkGeometry(true), slashMarkGeometry(0, 1.48, .012)];
     this.pool = Array.from({ length: MAX_CONTACTS }, () => {
       const group = new THREE.Group();
       group.name = "native-slash-contact";
@@ -268,7 +262,7 @@ export class SlashContactFx {
         body.renderOrder = 23;
         rim.renderOrder = 24;
         group.add(body, rim);
-        return { body, rim };
+        return { body, rim, sweeps:[markSweep(body.material,false,i===1),markSweep(rim.material,true,i===1)] };
       });
       scene.add(group);
       return { group, marks, event: null, age: 0, duration: 0, painted: false };
@@ -306,7 +300,8 @@ export class SlashContactFx {
         this.nextCleaveHeading = (this.nextCleaveHeading + 1) % CLEAVE_HEADINGS.length;
       }
       p.roll = 0;
-      p.duration = event.kind === "actor_hit" ? (event.variant ? .14 : ON_SCREEN_TIME[event.skill]) : .105;
+      p.duration = event.bodyPart&&(event.kind==="actor_hit"||event.kind==="spiderweb_actor_contact") ? .93 :
+        (event.kind === "actor_hit" ? (event.variant ? .14 : ON_SCREEN_TIME[event.skill]) : .105);
       this.recent = event;
     }
   }
@@ -341,12 +336,27 @@ export class SlashContactFx {
       const touch = event.variant === "point_blank";
       if (actual && touch && event.actorId && pulse.age < .11)
         this.casterContacts.set(event.actorId,{skill:"dismantle",variant:"point_blank",progress:pulse.age/.11});
-      if ((cleave || touch) && (event.kind === "blocked" || event.kind === "immune")) {
+      if (event.kind === "blocked" || event.kind === "immune") {
         group.visible = false; // A stopped hand does not leave a wound.
         continue;
       }
+      if(event.bodyPart && (actual||event.kind==="spiderweb_actor_contact")){
+        // A bound part owns both the knife sign and blood; no free-space
+        // fallback is allowed for these confirmed volume hits.
+        pulse.roll=cleave?(pulse.cleaveBaseHeading??.11):[-.44,.37,.07,1.05][event.seq%4];
+        const ink=.99*(1-THREE.MathUtils.smoothstep(pulse.age,.38,.93));
+        pulse.onSkin=Boolean(surface?.(event,pulse.roll,pulse.age,ink,.97));
+        group.visible=false;
+        if(actual && pulse.age<.118){
+          const hold=cleave?1.3*(1-THREE.MathUtils.smoothstep(pulse.age,.028,.118)) :
+            .68*(pulse.age<.052?1:1-(pulse.age-.052)/.068);
+          this.points.set(event.targetId,{hold,direction:event.direction,skill:event.skill});
+        }
+        continue;
+      }
       const size = actual && cleave ? 1 : actual ? (.58 + .42 * Math.min(1, local * 4.5)) : (.42 + local * .26);
-      group.scale.setScalar(size);
+      // Area tier should read in the contact silhouette, not a laser width.
+      group.scale.setScalar(size * (1 + event.charge * (cleave ? .23 : .32)));
       group.quaternion.copy(camera.quaternion);
       this.scratch.set(...event.direction).applyQuaternion(this.viewInverse);
       const tilt = this.scratch.x < 0 ? -.43 : .43;
@@ -360,7 +370,7 @@ export class SlashContactFx {
       // exact world contact as event.point; a victim mark follows the visible
       // body, never the invisible height of a proxy collider. Terrain stays
       // at its original, authoritative world coordinate.
-      const renderedPoint = event.targetId && displayAnchor ? displayAnchor(event.targetId) : null;
+      const renderedPoint = event.targetId && displayAnchor ? displayAnchor(event.targetId, event) : null;
       if (renderedPoint === false) {
         // Never draw your own victim chest mark across the FPS camera.
         group.visible = false;
@@ -380,19 +390,20 @@ export class SlashContactFx {
       const snap = THREE.MathUtils.smoothstep(pulse.age, 0, .029);
       const relax = THREE.MathUtils.smoothstep(pulse.age, .029, .13);
       const bite = Math.max(0, 1 - pulse.age / CLEAVE_BITE_TIME);
-      for (const [i, { body, rim }] of marks.entries()) {
+      for (const [i, { body, rim, sweeps }] of marks.entries()) {
         body.visible = rim.visible = i === mark;
         if (i !== mark) continue;
+        for(const sweep of sweeps){sweep.age.value=pulse.age+.006; sweep.reverse.value=event.seq%2;}
         if (cleanCleave) {
           // All scratches snap together, then the chalk goes gray and the
           // ink dies down. There are never multiple punctuations or hits.
-          body.scale.set(.71 + .37 * snap - .24 * relax, .91 + .17 * snap - .30 * relax, 1);
+          body.scale.set(.67 + .39 * snap - .23 * relax, .84 + .20 * snap - .29 * relax, 1);
           rim.scale.copy(body.scale);
           const tail = Math.pow(1 - local, 1.18);
           body.material.opacity = .97 * tail;
-          rim.material.opacity = .42 * tail + .52 * bite;
-          rim.material.color.setHex(bite > .35 ? 0xf8eee0 : 0xd1b9b7);
-          if (surface && surface(event,pulse.roll,body.scale,body.material.opacity,rim.material.opacity)){
+          rim.material.opacity = .10 * tail + .64 * bite;
+          rim.material.color.setHex(bite > .35 ? 0xc9b29a : 0x82716a);
+          if (mark === 1 && surface && surface(event,pulse.roll,pulse.age,body.material.opacity,Math.max(.7,bite))){
             pulse.onSkin=true;
             body.visible=rim.visible=false;
           }
@@ -408,8 +419,8 @@ export class SlashContactFx {
         } else {
           const alpha = Math.pow(1 - local, 1.5);
           body.material.opacity = alpha * (actual ? .92 : .54);
-          rim.material.opacity = alpha * (actual ? .90 : .38);
-          rim.material.color.setHex(actual ? 0xffecea : event.kind === "terrain_hit" ? 0xe3cdad : 0xb3d3e2);
+          rim.material.opacity = alpha ** 2 * (actual ? .64 : .31);
+          rim.material.color.setHex(actual ? 0xbba89a : event.kind === "terrain_hit" ? 0xe3cdad : 0xb3d3e2);
         }
       }
       if (actual && pulse.age < .12) {
@@ -439,15 +450,17 @@ export class SlashContactFx {
     return {
       sequence: this.cursor.sequence,
       recent: this.recent,
-      active: this.pool.filter((p) => p.group.visible && p.event).map(({ group, event, marks, age, roll, onSkin, cleaveBaseHeading }) => ({
-        seq: event.seq, skill: event.skill, kind: event.kind, pos: group.position.toArray(), point: event.point,
-        targetId: event.targetId, variant:event.variant, age, cuts:onSkin ? 1 : marks.filter(({ body }) => body.visible).length, onSkin:Boolean(onSkin),
+      active: this.pool.filter((p) => (p.group.visible || p.onSkin) && p.event).map(({ group, event, marks, age, roll, onSkin, cleaveBaseHeading }) => ({
+        seq: event.seq, skill: event.skill, kind: event.kind, charge:event.charge, pos: group.position.toArray(), point: event.point,
+        targetId: event.targetId, bodyPart:event.bodyPart, variant:event.variant, age, cuts:onSkin ? 1 : marks.filter(({ body }) => body.visible).length, onSkin:Boolean(onSkin),
         ...(cleaveBaseHeading === null ? {} : {
           roll, baseHeading: cleaveBaseHeading,
-          bite: age < CLEAVE_BITE_TIME, scores: CL_SCORES.length, edgeOpacity: marks[1].rim.material.opacity,
+          bite: age < CLEAVE_BITE_TIME, scores: CL_SCORES.length + (event.bodyPart==="Torso"||event.bodyPart==="Hips"?3:0), edgeOpacity: marks[1].rim.material.opacity,
           edgeSpan: marks[1].rim.scale.x * (CL_SCORES[2][2] - CL_SCORES[0][0]),
         }),
       })),
     };
   }
 }
+
+export function bindCleaveSurface() { return null; }

@@ -4,7 +4,7 @@ import { bindBasicAttack, sampleBasicAttack } from "./basic_attack_motion.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { AdaptationWheelMotion } from "./mahoraga_adaptation.js";
 import { DuelMotionMemory, duelRigGround } from "./duel_readability.js";
-import { bindCleaveSurface } from "./slash_contact_fx.js";
+import { bindRigCleaveParts } from "./rig_cleave_surface.js";
 import { makeFurnaceEmber, updateFurnaceEmber } from "./furnace_flame_fx.js";
 
 const BODY_SHAPES = {
@@ -266,10 +266,9 @@ export class AnimeCombatRig {
     torsoMesh.position.y = -0.10;
     torsoMesh.scale.set(...shape.torso);
     this.chest.add(torsoMesh);
-    if (isGojo || isSukuna) {
-      this.cutSurface=bindCleaveSurface(torsoMesh.material);
-      this.cutOrient=new THREE.Quaternion(); this.cutDir=new THREE.Vector3();
-    }
+    this.cutSurface = null;
+    this.cutOrient = new THREE.Quaternion();
+    this.cutDir = new THREE.Vector3();
 
     if (isGojo) {
       // Shinjuku combat outfit: fitted short black shirt, woven sash, loose white pants.
@@ -927,21 +926,18 @@ export class AnimeCombatRig {
     }
 
     this.zoneRim = (isGojo || isSukuna) ? bindFighterRim(this.root, isGojo ? 0x72c9ff : 0xef697c) : null;
+    this.cleaveParts = bindRigCleaveParts(this);
     this.afterimages = [];
     this.lastAfterimageAt = 0;
   }
 
-  paintCleave(event,roll,scale,ink,chalk) {
-    if (!this.cutSurface || !this.root.visible) return false;
-    if (this.cutSeq!==event.seq){
-      this.cutSeq=event.seq;
-      this.chest.getWorldQuaternion(this.cutOrient).invert();
-      this.cutDir.fromArray(event.direction).negate().applyQuaternion(this.cutOrient);
-      this.cutAzimuth=Math.atan2(this.cutDir.x,this.cutDir.z);
-    }
-    this.cutSurface.tip.value.set(this.cutAzimuth,roll,scale.x,scale.y);
-    this.cutSurface.alpha.value.set(ink,chalk);
-    return true;
+  clearCleaveMarks() {
+    this.cleaveParts?.clear();
+  }
+
+  paintCleave(event, roll, age, ink, flash, camera) {
+    if (!this.cleaveParts || !this.root.visible) return false;
+    return this.cleaveParts.paint(event, roll, age, ink, flash, camera);
   }
 
   _paletteFor(preset) {
