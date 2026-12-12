@@ -148,3 +148,51 @@ test("all 64 Tokyo finishes share one layer and survive all four crack levels", 
   assert.equal(fillMaterial.defines.TOKYO_10KM_SURFACES, undefined);
   assert.deepEqual([...arena.envLayer.materialArray.slice(0,2)], [0,0]);
 });
+
+function withMat16(frame, codes, withActor = false) {
+  const packet = withMaterials(frame, new Uint8Array(new Uint16Array(codes).buffer), withActor);
+  new Uint32Array(packet, 0, 6)[1] |= 16;
+  return packet;
+}
+
+test("VEC1 checks MAT16 tails before scene commit and preserves ID, cracks and state after actors", async () => {
+  const { isCompleteVectorSnapshot } = await import("../arena_scene_frames.js");
+  const arena = new VectorArenaRenderer(new Scene());
+  const layer = arena.envLayer;
+  const codes = [0, 64, 127 | (3 << 8), 0xffff];
+  const packet = withMat16(full(4), codes, true);
+  assert.ok(isCompleteVectorSnapshot(packet));
+  assert.equal(isCompleteVectorSnapshot(packet.slice(0, -1)), false);
+  const orphan = full(4);
+  new Uint32Array(orphan)[1] |= 16;
+  assert.equal(isCompleteVectorSnapshot(orphan), false);
+  assert.ok(arena.applyBinaryFrame(packet, "tokyo_10km"));
+  assert.equal(layer.fillMaterial.uniforms.uMat16Mode.value, 1);
+  assert.deepEqual([...layer.materialArray.slice(0,4)], codes);
+  const update = withMat16(delta(4, 1, [4,5,6]), [0xbc68], true);
+  const before = layer.posAttr.version;
+  assert.equal(arena.applyBinaryFrame(update.slice(0,-1)), false);
+  assert.equal(arena.applyBinaryFrame(withMaterials(delta(4, 1, [7,8,9]), [0xff])), false);
+  assert.equal(layer.posAttr.version, before);
+  assert.ok(arena.applyBinaryFrame(update));
+  assert.ok(arena.applyBinaryFrame(delta(4, 1, [5,6,7])));
+  assert.equal(layer.materialArray[1], 0xbc68);
+  assert.ok(arena.applyBinaryFrame(withMaterials(full(4), [1,2,3,4]), "shibuya_tokyo"));
+  assert.equal(layer.fillMaterial.uniforms.uMat16Mode.value, 0);
+  assert.equal(arena.applyBinaryFrame(update), false);
+  assert.equal(layer.materialArray[1], 2);
+});
+
+test("Shibuya LUT keeps reserved slots at concrete defaults and samples discrete texels", async () => {
+  const { buildMaterial256LutTexture } = await import("../shibuya_materials_lut.js");
+  const { NearestFilter } = await import("three");
+  const lut = buildMaterial256LutTexture();
+  assert.equal(lut.image.data.length, 256 * 4);
+  assert.equal(lut.magFilter, NearestFilter);
+  assert.equal(lut.minFilter, NearestFilter);
+  const slot = id => [...lut.image.data.slice(id * 4, id * 4 + 4)];
+  assert.ok(slot(64)[2] > 200);
+  assert.ok(slot(104)[0] < 25);
+  for (let i = 128; i < 256; i++) assert.deepEqual(slot(i), [214,10,0,23]);
+  lut.dispose();
+});

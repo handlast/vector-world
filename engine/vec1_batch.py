@@ -42,7 +42,7 @@ def _scan_env_delta_py(
     destroyed = 0
     diff_pos_count = 0
     any_crack_diff = 0
-    c_shift = np.uint8(crack_shift)
+    c_shift = np.uint16(crack_shift)
     for i in range(n):
         ox = offsets[i, 0]
         oy = offsets[i, 1]
@@ -89,7 +89,7 @@ def _scan_env_delta_py(
                     any_crack_diff = 1
                 c_val = crack[i]
                 last_crack[i] = c_val
-                out_mat[k] = np.uint8(material[i] | (c_val << c_shift))
+                out_mat[k] = np.uint16(material[i]) | (np.uint16(c_val & 3) << c_shift)
             k += 1
     return k, destroyed, diff_pos_count, any_crack_diff
 
@@ -115,6 +115,14 @@ def warmup():
             z_f32, z_b, z_u8, z_u8, z_u8,
             4, False,
             z_u32, z_f32, z_u32, z_u8,
+        )
+        # Compile the wider Tokyo signature before the first live delta.
+        z_u16 = np.zeros(0, dtype=np.uint16)
+        _scan_kernel(
+            z_f32, z_f32, z_b, z_u32, z_u8,
+            z_f32, z_b, z_u8, z_u8, z_u16,
+            8, True,
+            z_u32, z_f32, z_u32, z_u16,
         )
         READY = True
     except Exception:
@@ -149,12 +157,14 @@ def pack_env_delta(
     ):
         return None
 
+    has_crack = crack is not None and last_crack is not None
+    mat_dtype = np.dtype("<u2") if (has_crack and material.dtype == np.uint16) else np.dtype(np.uint8)
     out_idx = buffers.get("idx")
     if out_idx is None or len(out_idx) < n:
         out_idx = np.empty(n, dtype="<u4")
         out_pos = np.empty((n, 3), dtype="<f4")
         out_rgba = np.empty(n, dtype="<u4")
-        out_mat = np.empty(n, dtype=np.uint8)
+        out_mat = np.empty(n, dtype=mat_dtype)
         buffers["idx"] = out_idx
         buffers["pos"] = out_pos
         buffers["rgba"] = out_rgba
@@ -163,8 +173,10 @@ def pack_env_delta(
         out_pos = buffers["pos"]
         out_rgba = buffers["rgba"]
         out_mat = buffers["mat"]
+        if out_mat.dtype != mat_dtype:
+            out_mat = np.empty(len(out_idx), dtype=mat_dtype)
+            buffers["mat"] = out_mat
 
-    has_crack = crack is not None and last_crack is not None
     if has_crack:
         c_arr = crack if crack.dtype == np.uint8 else crack.astype(np.uint8, copy=False)
         lc_arr = last_crack

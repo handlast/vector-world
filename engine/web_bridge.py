@@ -35,6 +35,12 @@ import scene_blueprint
 import scene_destruction
 import debris_batch
 import vec1_batch
+from shibuya_materials_128 import (
+    MAT16_CRACK_SHIFT,
+    VEC1_FLAG_MAT16,
+    classify_shibuya_128_material,
+    pack_material16_array,
+)
 from shrine_vector_field import prepare_shrine_index
 import scene_blueprint
 import skill_scene_interactions as scene_skills
@@ -227,6 +233,12 @@ def _bridge_locked(fn):
     _wrapped.__name__ = fn.__name__
     _wrapped.__doc__ = fn.__doc__
     return _wrapped
+
+
+def _material_payload(material, crack):
+    if material.dtype == np.uint16:
+        return pack_material16_array(material, crack).astype("<u2", copy=False).tobytes()
+    return (material if crack is None else material | (crack << 4)).tobytes()
 
 
 class ArenaBridge:
@@ -458,9 +470,13 @@ class ArenaBridge:
         mega = self.scene_id == "tokyo_10km"
         self._last_sent_env_crack = np.zeros(env_n, dtype=np.uint8) if tokyo or mega else None
         self._vector_material = np.fromiter(
-            ((_classify_tokyo10_material(glyph.part, glyph.color, (int(glyph.position[0] // 24) * 7 + int(glyph.position[2] // 24) * 13) & 7) if mega else classify(glyph.part))
+            ((classify_shibuya_128_material(
+                glyph.part, glyph.color,
+                (int(glyph.position[0] // 24) * 7 + int(glyph.position[2] // 24) * 13) & 7,
+                fallback_64=_classify_tokyo10_material,
+            ) if mega else classify(glyph.part))
              for glyph in self.game.world.entity.glyphs[:env_n]),
-            dtype=np.uint8, count=env_n,
+            dtype=np.uint16 if mega else np.uint8, count=env_n,
         )
         for actor in self.game.roster.base_actors.values():
             i = np.asarray(actor.glyph_indexes, dtype=np.intp)
@@ -480,7 +496,8 @@ class ArenaBridge:
             return struct.pack("<6I", VEC1_MAGIC, 0, 0, 0, 0, 0)
 
         env_n = self._vector_env_count
-        crack_shift = 6 if self.scene_id == "tokyo_10km" else 4
+        wide_materials = self._vector_material.dtype == np.uint16
+        crack_shift = MAT16_CRACK_SHIFT if wide_materials else 4
         full_env = bool(force_full or self._vector_needs_full_env)
         env_active = rasterizer.active[:env_n]
         env_colors = rasterizer.colors[:env_n]
@@ -547,7 +564,7 @@ class ArenaBridge:
                 changed_idx = np.flatnonzero(changed).astype(np.uint32)
                 if diff_crack is not None and np.any(diff_crack[changed_idx]):
                     self._last_sent_env_crack[changed_idx] = crack[changed_idx]
-                    delta_material = (self._vector_material[changed_idx] | (crack[changed_idx] << crack_shift)).tobytes()
+                    delta_material = _material_payload(self._vector_material[changed_idx], crack[changed_idx])
                 changed_pos = env_pos[changed_idx]
                 env_delta_count = int(len(changed_idx))
                 if env_delta_count > 0:
@@ -623,7 +640,14 @@ class ArenaBridge:
 
         self._vector_actor_points = actor_count
         has_materials = full_env and self.scene_id in ("shibuya_metropolis", scene_blueprint.TOKYO_SCENE_ID, "tokyo_10km")
-        flags = (1 if full_env else 0) | (2 if include_actors else 0) | (4 if has_materials else 0) | (8 if delta_material else 0)
+        has_mat16 = (has_materials or bool(delta_material)) and wide_materials
+        flags = (
+            (1 if full_env else 0)
+            | (2 if include_actors else 0)
+            | (4 if has_materials else 0)
+            | (8 if delta_material else 0)
+            | (VEC1_FLAG_MAT16 if has_mat16 else 0)
+        )
         header = struct.pack(
             "<6I",
             VEC1_MAGIC,
@@ -635,8 +659,7 @@ class ArenaBridge:
         )
         material_payload = delta_material
         if has_materials:
-            material_payload = (self._vector_material if crack is None else
-                                self._vector_material | (crack << crack_shift)).tobytes()
+            material_payload = _material_payload(self._vector_material, crack)
         return header + env_payload + actor_payload + material_payload
 
     def _actor_pose(self, actor) -> str:

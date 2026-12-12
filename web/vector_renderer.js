@@ -1,10 +1,11 @@
 import * as THREE from "three";
 import { TOKYO_FINISH_GLSL } from "./tokyo_material_finishes.js";
+import { buildMaterial256LutTexture } from "./shibuya_materials_lut.js";
 import { SHRINE_POOL_GLSL } from "./shrine_pool_surface.js";
 import { furnaceSurfaceUniforms, FURNACE_SURFACE_GLSL } from "./shrine_furnace_blast_fx.js";
 import { CITY_OUTER_CELL_WIDTH, classifyMacroCityFloor, classifyOuterCityFloor } from "./city_floor_layout.js";
 
-import { vectorFrameHeader } from "./arena_scene_frames.js";
+import { vectorFrameHeader, VEC1_FLAG_MAT16 } from "./arena_scene_frames.js";
 
 const ENV_MAX_SCALE = 6.0;
 const ACTOR_MAX_SCALE = 1.25;
@@ -97,6 +98,8 @@ const FILL_FRAGMENT = /* glsl */ `
   uniform float uEmissiveBoost;
   uniform float uTime;
   uniform float uMacroMaterials;
+  uniform float uMat16Mode;
+  uniform sampler2D uMatLut256;
   ${SHRINE_POOL_GLSL}
   uniform vec2 uDomainLight;
   uniform vec4 uPurpleLight;
@@ -166,13 +169,33 @@ const FILL_FRAGMENT = /* glsl */ `
       vec4(0.90,0.00,0.00,2.60), vec4(0.86,0.00,0.00,2.80), vec4(0.84,0.00,0.00,3.00), vec4(0.94,0.00,0.00,2.20),
       vec4(0.92,0.00,0.00,3.40), vec4(0.90,0.00,0.00,3.20), vec4(0.88,0.00,0.00,2.90), vec4(0.95,0.00,0.00,4.00)
     );
-    int mIdx = matId & 63;
-    int crackLvl = (matId >> 6) & 3;
+    int slot = uMat16Mode > 0.5 ? (matId & 255) : (matId & 63);
+    int crackLvl = uMat16Mode > 0.5 ? ((matId >> 8) & 3) : ((matId >> 6) & 3);
+    int surfState = uMat16Mode > 0.5 ? ((matId >> 10) & 63) : 0;
     ${TOKYO_FINISH_GLSL}
-    // Slot 15 is a rain-soaked road, not a flowing river.
+    // Extended slots reuse the 64 procedural finishes, never their PBR values.
+    // Rows follow the registry families from screens through landmarks.
+    const int finishForSlot[64] = int[64](
+      16, 19, 17, 23, 19, 16, 18, 17,
+      40, 46, 24, 12,  6, 25, 20, 41,
+      23, 23, 34, 29, 27, 24, 26, 11,
+      27, 28, 11,  0, 25, 27,  5,  3,
+      23, 23, 23, 23,  2, 35, 25,  6,
+      15, 34,  8, 35, 37, 32, 29, 40,
+       7, 24,  8,  7, 18,  7, 27, 48,
+      28, 52, 37, 30,  9,  1, 19,  0
+    );
+    int mIdx = slot < 64 ? slot : (slot < 128 ? finishForSlot[slot & 63] : 0);
     int fam = mIdx == 15 ? 4 : (mIdx >> 3);
     vec4 mp = MAT_PBR[mIdx];
+    if (uMat16Mode > 0.5) {
+      vec4 lut = texture2D(uMatLut256, vec2((float(slot) + 0.5) / 256.0, 0.5));
+      mp = vec4(lut.r, lut.g, lut.b * 2.0, lut.a * 4.5);
+    }
     float rough = mp.x, metal = mp.y, emis = mp.z, dScale = mp.w;
+    if ((surfState & 1) != 0) { rough = max(rough, 0.94); emis = max(emis, 0.12); }
+    if ((surfState & 2) != 0) { rough = min(rough, 0.14); }
+    if ((surfState & 4) != 0) { rough = min(rough, 0.10); metal = max(metal, 0.35); }
 
     // Grounded linear albedo + subtle contact AO near street level (prevents floating boxes)
     vec3 albedo = mix(vColor * vColor, vColor, 0.38);
@@ -334,6 +357,8 @@ const FILL_FRAGMENT = /* glsl */ `
       float recess = (1.-smoothstep(.013,.026,length(tie))) * nearDetail;
       lit *= (1.-.42*recess) * mix(0.76, 1.0, seam) * streak * (1.0 - 0.16 * smoothstep(0.80, 0.98, grain) * nearDetail);
     }
+    if (fam != 2) lit += vColor * emis * uEmissiveBoost;
+    if ((surfState & 8) != 0) lit += vec3(.12, .05, .26) * uEmissiveBoost;
     lit *= finishTint[mIdx];
     if (crackLvl > 0) {
       // Procedural 2-bit Voronoi/spiderweb structural cracks (0 extra texture fetches)
@@ -659,7 +684,7 @@ function createInstancedLayer({
   const posArray = new Float32Array(capacity * 3);
   const colorArray = new Uint8Array(capacity * 4);
   const outerFloorArray = new Uint8Array(capacity);
-  const materialArray = new Uint8Array(capacity);
+  const materialArray = new Uint16Array(capacity);
 
   const posAttr = new THREE.InstancedBufferAttribute(posArray, 3);
   posAttr.setUsage(THREE.DynamicDrawUsage);
@@ -694,6 +719,8 @@ function createInstancedLayer({
       uEmissiveBoost: { value: emissiveBoost },
       uTime: { value: 0 },
       uMacroMaterials: { value: 0 },
+      uMat16Mode: { value: 0 },
+      uMatLut256: { value: buildMaterial256LutTexture() },
       uShrinePool: { value: new THREE.Vector4(0,0,0,0) },
       uShrineAge: { value: 0 },
       uShrineAxis: { value: new THREE.Vector2(1,0) },
@@ -763,7 +790,7 @@ function createInstancedLayer({
       this.outerFloorArray = new Uint8Array(target);
       this.outerFloorAttr = new THREE.InstancedBufferAttribute(this.outerFloorArray, 1);
       this.geometry.setAttribute("instanceOuterFloor", this.outerFloorAttr);
-      this.materialArray = new Uint8Array(target);
+      this.materialArray = new Uint16Array(target);
       this.materialAttr = new THREE.InstancedBufferAttribute(this.materialArray, 1);
       this.materialAttr.setUsage(THREE.DynamicDrawUsage);
       this.geometry.setAttribute("instanceMaterial", this.materialAttr);
@@ -771,6 +798,7 @@ function createInstancedLayer({
     },
     dispose() {
       this.geometry.dispose();
+      this.fillMaterial.uniforms.uMatLut256.value?.dispose();
       this.fillMaterial.dispose();
       this.outlineMaterial.dispose();
     },
@@ -940,6 +968,7 @@ export class VectorArenaRenderer {
     const hasActors = (flags & 2) !== 0;
     const hasMaterials = (flags & 4) !== 0;
     const hasDeltaMaterials = (flags & 8) !== 0;
+    const hasMat16 = (flags & VEC1_FLAG_MAT16) !== 0;
     const envTotal = header[2];
     const envDeltaCount = header[3];
     const actorCount = header[4];
@@ -948,7 +977,9 @@ export class VectorArenaRenderer {
     const layer = this.envLayer;
     // Validate before resizing buffers, writing coordinates or flipping scenes.
     if (!fullEnv && (!this.hasReceivedFrame || envTotal !== this.stats.envTotal)) return false;
-    if (hasDeltaMaterials && !layer.fillMaterial.uniforms.uMacroMaterials.value) return false;
+    const uniforms = layer.fillMaterial.uniforms;
+    if (hasDeltaMaterials && (!uniforms.uMacroMaterials.value ||
+        hasMat16 !== Boolean(uniforms.uMat16Mode.value))) return false;
     let offset = 24;
 
     // 1. Environment layer (full upload on scene load/reset, sparse delta thereafter)
@@ -994,7 +1025,9 @@ export class VectorArenaRenderer {
       const dstColor = this.envLayer.colorArray;
       // Material bytes follow all actor bytes. Use only this packet's indices.
       const deltaMat = hasDeltaMaterials
-        ? new Uint8Array(buffer, buffer.byteLength - envDeltaCount, envDeltaCount)
+        ? (hasMat16
+          ? new Uint16Array(buffer, buffer.byteLength - envDeltaCount * 2, envDeltaCount)
+          : new Uint8Array(buffer, buffer.byteLength - envDeltaCount, envDeltaCount))
         : null;
       for (const index of deltaIdx) if (index >= envTotal) return false;
       const limit = envTotal;
@@ -1053,21 +1086,29 @@ export class VectorArenaRenderer {
     // 3. The full frame owns the palette. Never inherit bytes from another map.
     if (fullEnv) {
       const material = layer.fillMaterial;
-      const mega = hasMaterials && sceneId === "tokyo_10km";
+      const mega = hasMaterials && (hasMat16 || sceneId === "tokyo_10km");
       if (mega !== Boolean(material.defines.TOKYO_10KM_SURFACES)) {
         if (mega) material.defines.TOKYO_10KM_SURFACES = 1;
         else delete material.defines.TOKYO_10KM_SURFACES;
         material.needsUpdate = true;
       }
-      const tokyo = hasMaterials && sceneId === "shibuya_tokyo";
+      const tokyo = hasMaterials && !mega && sceneId === "shibuya_tokyo";
       if (tokyo !== Boolean(material.defines.TOKYO_SURFACES)) {
         if (tokyo) material.defines.TOKYO_SURFACES = 1;
         else delete material.defines.TOKYO_SURFACES;
         material.needsUpdate = true;
       }
       material.uniforms.uMacroMaterials.value = Number(hasMaterials);
-      if (hasMaterials) layer.materialArray.set(new Uint8Array(buffer, offset, envTotal));
-      else layer.materialArray.fill(0, 0, envTotal);
+      material.uniforms.uMat16Mode.value = hasMaterials && hasMat16 ? 1.0 : 0.0;
+      if (hasMaterials) {
+        layer.materialArray.set(
+          hasMat16
+            ? new Uint16Array(buffer, offset, envTotal)
+            : new Uint8Array(buffer, offset, envTotal)
+        );
+      } else {
+        layer.materialArray.fill(0, 0, envTotal);
+      }
       queueVectorUpload(layer.materialAttr);
     }
 
