@@ -2151,9 +2151,14 @@ class ArenaBridge:
             )
             if actor is None:
                 raise ValueError("player actor unavailable")
+            phase = str(command.get("phase", "")).strip().lower()
+            if phase == "cancel":
+                # Losing focus must never be treated as a short tap dash.
+                actor._shift_down_at = None
+                actor._shift_mode = "normal"
+                return {"ok": True, "command": kind, "actor": actor.identifier, "triggered": "none"}
             if void_controlled(actor):
                 return _void_control_ack(actor, kind, pos=list(actor.anchor), blocked=True)
-            phase = str(command.get("phase", "")).strip().lower()
             forward = max(-1.0, min(1.0, _finite(command.get("forward", 0.0))))
             strafe = max(-1.0, min(1.0, _finite(command.get("strafe", 0.0))))
             actor._last_player_input_at = float(self.game.elapsed)

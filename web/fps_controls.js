@@ -2,7 +2,20 @@
 // no client-side blink, movement extrapolation or collision proxy.
 export class FpsControls {
   constructor() { this.clear(); }
-  clear() { this.contacts = new Map(); this.forward = 0; this.strafe = 0; }
+  clear() {
+    this.contacts = new Map();
+    this.forward = 0;
+    this.strafe = 0;
+    this.nextStep = 0;
+  }
+  // The server applies one fixed displacement per command. Carry fractional
+  // frame time across steps, without replaying a backlog after a stall.
+  stepDue(now) {
+    if (now < this.nextStep) return false;
+    const interval = 45;
+    this.nextStep = (now - this.nextStep >= interval ? now : this.nextStep) + interval;
+    return true;
+  }
   axes(keys) {
     const f = Number(keys.has("w")) - Number(keys.has("s")) + this.forward;
     const s = Number(keys.has("d")) - Number(keys.has("a")) + this.strafe;
@@ -18,6 +31,7 @@ export class FpsControls {
     const c = this.contacts.get(id);
     if (!c) return null;
     const dx = x - c.x, dy = y - c.y, len = Math.hypot(dx, dy);
+    const wasDragging = c.dragged;
     if (len > 6) c.dragged = true; // out and back is still a drag
     const mx=x-c.lastX, my=y-c.lastY;
     c.lastX=x; c.lastY=y;
@@ -26,7 +40,9 @@ export class FpsControls {
       this.strafe = len ? speed*dx/len : 0;
       this.forward = len ? -speed*dy/len : 0;
     }
-    return c.dragged && (c.role === "look" || c.role === "mouseAim") ? [mx, my] : null;
+    if (!c.dragged || (c.role !== "look" && c.role !== "mouseAim")) return null;
+    // Restore motion accumulated while distinguishing a tap from a drag.
+    return wasDragging ? [mx, my] : [dx, dy];
   }
   end(id) {
     const c = this.contacts.get(id);
@@ -97,7 +113,8 @@ export function bindFpsPointers(canvas, input, { enabled, look, attack, secondar
   });
   canvas.addEventListener("pointerup",e=>{
     if(!enabled()){input.end(e.pointerId);return;}
-    input.motion(e.pointerId,e.clientX,e.clientY);
+    const delta=input.motion(e.pointerId,e.clientX,e.clientY);
+    if(delta && (delta[0] || delta[1]))look(...delta,e.pointerType==="touch");
     const role=input.end(e.pointerId);
     if(role==="look")attack();
     else if(role==="mouseAim")secondary();

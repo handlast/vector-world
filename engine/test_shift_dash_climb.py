@@ -20,6 +20,17 @@ class ShiftDashClimbTests(unittest.TestCase):
             a._last_player_input_at = 10000.0
         self.other.anchor = (70.0, 70.0)
 
+    def test_focus_loss_cancels_shift_without_a_dash(self):
+        start = self.actor.anchor
+        cmd = {"type": "player_shift", "actor_id": self.actor.identifier}
+        self.bridge.apply_command({**cmd, "phase": "down"})
+        self.game.elapsed += .08
+        self.assertTrue(self.bridge.apply_command({**cmd, "phase": "cancel"})["ok"])
+        self.assertEqual(self.actor._shift_mode, "normal")
+        self.assertIsNone(self.actor._shift_down_at)
+        self.assertEqual(self.bridge.apply_command({**cmd, "phase": "up"})["triggered"], "none")
+        self.assertEqual(self.actor.anchor, start)
+
     def test_keydown_does_not_dash_and_short_tap_dashes_on_release(self):
         self.actor.anchor = (0.0, 0.0)
         self.actor.base_y = self.game.collision.support_height(0.0, 0.0, 0.0)

@@ -1985,6 +1985,11 @@ const cameraModes = [
 ];
 
 function clearFpsInput() {
+  if (cameraMode === "player" && playerActorId && pressedKeys.has("shift")
+      && socket?.readyState === WebSocket.OPEN && !sceneFramePending()) {
+    send({type:"player_shift", actor_id:playerActorId, phase:"cancel"});
+  }
+  finishSlashHold("cancel");
   fpsInput.clear();
   pressedKeys.clear();
   fpsLastAnchor = null;
@@ -2171,7 +2176,9 @@ function sendPlayerMovement() {
     || Math.abs(fpsYaw - lastSentFpsYaw) > 0.004
     || Math.abs(fpsPitch - lastSentFpsPitch) > 0.004;
   const now = performance.now();
-  if (now - lastPlayerCommand < ((moving || aimChanged || shiftHeld) ? 45 : 950)) return;
+  if (moving || shiftHeld) {
+    if (!fpsInput.stepDue(now)) return;
+  } else if (now - lastPlayerCommand < (aimChanged ? 45 : 950)) return;
   lastPlayerCommand = now;
   lastSentFpsYaw = fpsYaw;
   lastSentFpsPitch = fpsPitch;
@@ -3372,11 +3379,6 @@ function bindUi() {
     const hadShift = k === "shift" && pressedKeys.has("shift");
     pressedKeys.delete(k);
     if (hadShift && cameraMode === "player") sendPlayerShift("up");
-  });
-  window.addEventListener("blur", () => {
-    if (pressedKeys.has("shift") && cameraMode === "player") sendPlayerShift("up");
-    pressedKeys.clear();
-    finishSlashHold("cancel");
   });
   fpsUi.btn.addEventListener("click", (event) => {
     if (event.detail > 0) fpsUi.btn.blur();

@@ -37,3 +37,30 @@ test('FPS aim sends angles only, with signed Y pitch and matching visual limits'
  assert.deepEqual(fpsSight(-Math.PI/2,.4),{view:"first_person",yaw:-Math.PI/2,pitch:.4});
  assert.equal(fpsSight(0,2).pitch,1.25);assert.equal(fpsSight(0,-2).pitch,-1.25);
 });
+
+test("movement cadence stays consistent across frame rates and drops stale steps",()=>{
+  for(const hz of [30,60,90,120,144]){
+    const ctl=new FpsControls();
+    let steps=0;
+    for(let i=0;i<hz*9;i++) if(ctl.stepDue(i*1000/hz)) steps++;
+    assert.equal(steps,200);
+    assert.ok(ctl.stepDue(30000));
+    assert.ok(!ctl.stepDue(30001));
+  }
+});
+
+test("touch look retains slow initial drag and last displacement without firing",()=>{
+  const win=new Hub(), doc=new Hub(), canvas=new Hub();
+  doc.defaultView=win;canvas.ownerDocument=doc;
+  canvas.setPointerCapture=()=>{};
+  canvas.getBoundingClientRect=()=>({left:0,width:300});
+  const deltas=[];
+  bindFpsPointers(canvas,new FpsControls(),{
+    enabled:()=>true, look:(x,y)=>deltas.push([x,y]),attack:()=>assert.fail(),releaseKeys(){}
+  });
+  const point=x=>({pointerId:5,pointerType:"touch",clientX:x,clientY:50});
+  canvas.emit("pointerdown",point(200));
+  for(let x=201;x<=207;x++) canvas.emit("pointermove",point(x));
+  canvas.emit("pointerup",point(210));
+  assert.deepEqual(deltas,[[7,0],[3,0]]);
+});
