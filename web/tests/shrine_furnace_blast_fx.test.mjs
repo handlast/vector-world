@@ -10,7 +10,9 @@ const fixture=()=>{const fx=new ShrineFurnaceBlastFx(new Scene());fx.sync([],[],
 test('only a live, paid, server-confirmed charge paints dust, not a full fuel meter or a flying arrow',()=>{
  const fx=fixture();fx.sync([d],[event('furnace_charge',10)],status('ready'));assert.equal(fx.views.size,0);
  fx.sync([d],[event('furnace_charge',10)],status('charging'));const v=fx.views.get('s');
- assert.equal(v.stage,'charge');assert.equal(v.group.children.length,2);assert.equal(v.u.charge.value,.5);
+ assert.equal(v.stage,'charge');assert.deepEqual(v.group.children.map(layer=>layer.name),
+   ['ember-dust-and-leading-edge','ground-fire-front','vaporize-pillar','outer-shockwave-ring']);
+ assert.equal(v.u.charge.value,.5);
  assert.deepEqual(v.group.position.toArray(),[8,0,-2]);assert.equal(v.u.released.value,0);
  fx.sync([{...d,clashing:true}],[event('furnace_cancel',11)],status('ready'));assert.equal(fx.views.size,0);
  fx.sync([d],[event('furnace_charge',10),event('furnace_cancel',11)],status('ready'));assert.equal(fx.views.size,0);

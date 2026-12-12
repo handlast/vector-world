@@ -133,3 +133,21 @@ export function updateFurnaceEmber(g,timeS,{opacity=1,charge=1}={}){
     m.material.opacity=opacity*(.82+.14*Math.sin(timeS*9+p));
   }
 }
+
+const DRAW_AXIS = new THREE.Vector3(0,0,1);
+export function makeDrawnFurnace(){
+  const g=makeFurnacePlume(1);
+  g.name="drawn-furnace-fire";
+  g.userData.drawDirection=new THREE.Vector3();
+  return g;
+}
+export function placeDrawnFurnace(group,pull,guide,time,draw,width){
+  const span=group.userData.drawDirection.subVectors(guide,pull);
+  const length=span.length();
+  group.visible=length>.012;
+  if (!group.visible) return;
+  updateFurnacePlume(group,time,{charge:.45+.55*draw,opacity:.72+.28*draw});
+  group.position.copy(pull).lerp(guide,.83);
+  group.quaternion.setFromUnitVectors(DRAW_AXIS,span.normalize());
+  group.scale.set(width*(.49+.51*draw),width*(.49+.51*draw),length*.226);
+}

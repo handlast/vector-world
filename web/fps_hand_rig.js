@@ -1,8 +1,9 @@
 import * as THREE from "three";
 import { makePurpleEnergy, setPurpleEnergy, purpleChargeCompression } from "./purple_energy_fx.js";
+import { fpsCastPose, fpsCastLocalReleaseAt } from "./fps_reworked_cast_poses.js";
 import { gojoCastBeat } from "./gojo_cast_motion.js";
 import { sampleBasicAttack } from "./basic_attack_motion.js";
-import { makeFurnaceEmber, updateFurnaceEmber } from "./furnace_flame_fx.js";
+import { makeDrawnFurnace, placeDrawnFurnace } from "./furnace_flame_fx.js";
 
 /**
  * 3D Cel-Shaded First-Person Hands & Authentic JJK Mudra / Hand-Sign Viewmodel.
@@ -110,6 +111,23 @@ function buildArticulatedHand(side, palette) {
   return { arm, palm, fingers, fxAnchor, side };
 }
 
+function jointBend([curl, , , distal], thumb, index) {
+  // Share the authored distal bend across the two smaller phalanges.
+  if (distal == null) return Math.min(1.15, curl * (index ? .57 : .83));
+  return thumb ? distal : distal * (index ? .4 : .6);
+}
+
+const shrineWrist = (inward) => {
+  const longitudinal = new THREE.Vector3(-inward*.49,-.60,.63).normalize();
+  const palm = new THREE.Vector3(-inward,0,0)
+    .addScaledVector(longitudinal,inward*longitudinal.x).normalize();
+  const sideways = palm.clone().cross(longitudinal);
+  return new THREE.Euler().setFromRotationMatrix(
+    new THREE.Matrix4().makeBasis(sideways,palm,longitudinal));
+};
+const SHRINE_LEFT_WRIST = shrineWrist(1);
+const SHRINE_RIGHT_WRIST = shrineWrist(-1);
+
 const idlePose = () => ({ source: "idle", stage: "idle", progress: 0 });
 
 export class FpsHandRig {
@@ -200,11 +218,10 @@ export class FpsHandRig {
     this.purpleOrb.add(this.purpleEnergy);
     this.root.add(this.purpleOrb);
 
-    // 4. Two hands channel a flame; there is no held implement.
-    this.fugaFlame = makeFurnaceEmber(.066);
-    this.fugaFlame.rotation.set(0,.1,-.16);
-    this.fugaFlame.visible = false;
-    this.root.add(this.fugaFlame);
+    this.fugaBow = makeDrawnFurnace();
+    this.fugaBow.visible = false;
+    this.fugaFlame = this.fugaBow; // Existing viewmodel diagnostics.
+    this.root.add(this.fugaBow);
 
     // 5. Black Flash Knuckle Spark (pitch-black core + crimson halo)
     this.bfSpark = new THREE.Group();
@@ -257,17 +274,21 @@ export class FpsHandRig {
     this.renderedPose = idlePose();
   }
 
-  _setFingers(hand, pose) {
-    // pose: map of finger name -> [rotX (curl down +), rotY (spread), rotZ]
-    for (const [fname, pivot] of Object.entries(hand.fingers)) {
-      const cfg = pose[fname] || [0, 0, 0];
-      // Mesh fingers extend along local -Z, so positive semantic curl is
-      // negative X rotation (towards the underside of the palm).
-      // Mirror lateral spread (rotY) and roll (rotZ) across left/right hands.
-      const s = hand.side || 1;
-      pivot.rotation.set(-cfg[0], cfg[1] * s, cfg[2] * s);
-      for (const [i,knuckle] of pivot.userData.knuckles.entries())
-        knuckle.rotation.x = -Math.min(1.15,cfg[0] * (i ? .57 : .83));
+  _setFingers(hand, pose, weight = 1, base = pose, mirror = hand.side) {
+    const { lerp } = THREE.MathUtils;
+    for (const [name, pivot] of Object.entries(hand.fingers)) {
+      const from = base[name] ?? [0, 0, 0], to = pose[name] ?? from;
+      // Legacy poses use hand-relative spread. The new cast tracks already
+      // specify left/right spread separately. Both curl toward local -Y.
+      pivot.rotation.set(
+        -lerp(from[0], to[0], weight),
+        lerp(from[1] * hand.side, to[1] * mirror, weight),
+        lerp(from[2] * hand.side, to[2] * mirror, weight),
+      );
+      for (const [i, joint] of pivot.userData.knuckles.entries()) {
+        const thumb = name === "thumb";
+        joint.rotation.x = -lerp(jointBend(from, thumb, i), jointBend(to, thumb, i), weight);
+      }
     }
   }
 
@@ -283,9 +304,10 @@ export class FpsHandRig {
     this.blueOrb.visible = false;
     this.redOrb.visible = false;
     this.purpleOrb.visible = false;
-    this.fugaFlame.visible = false;
+    this.fugaBow.visible = false;
     this.bfSpark.visible = false;
     this.sealRing.visible = false;
+    this.sealRing.material.opacity = .85;
 
     if (observedGesture !== undefined) {
       this.gesture = "idle";
@@ -323,6 +345,32 @@ export class FpsHandRig {
     this._setFingers(this.left, openHand);
     this._setFingers(this.right, openHand);
 
+    const { lerp, smoothstep: smooth } = THREE.MathUtils;
+    const releaseAt = fpsCastLocalReleaseAt(g) ?? .72;
+    const stage = observedGesture?.stage ?? (p < releaseAt ? "windup" : "release");
+    const released = stage === "release";
+    // Director releases occupy the last 22% of the chant. Native Cleave
+    // already supplies a normalized phase, as do independent local cues.
+    let phase = p;
+    if (!observedGesture) {
+      phase = released ? (p - releaseAt) / (1 - releaseAt) : p / releaseAt;
+    } else if (released && g !== "sign_cleave") {
+      phase = THREE.MathUtils.clamp((p - .78) / .22, 0, 1);
+    }
+    const fusion = g === "sign_purple" || g === "sign_unlimited_purple";
+    // The director starts Purple's forward drive immediately on confirmation.
+    // Advance just the initial push, then rejoin the authored recovery.
+    const pushEnd = g === "sign_unlimited_purple" ? .45 : .35;
+    const trackPhase = fusion && released && observedGesture && phase < pushEnd
+      ? pushEnd * smooth(phase, 0, .055) : phase;
+    const tracked = fpsCastPose(g, stage, trackPhase);
+    const staged = g === "sign_shrine_seal" || g === "sign_fuga" || g === "sign_world_slash";
+    const guards = staged && [
+      [lPos, lRot, lPos.clone(), lRot.clone()],
+      [rPos, rRot, rPos.clone(), rRot.clone()],
+    ];
+    const weight = released || stage === "open" ? 1 - smooth(phase, .48, 1) : smooth(phase, 0, .43);
+    const draw = released ? 1 : smooth(phase, .19, .86);
     const basic = g.startsWith("basic:") ? sampleBasicAttack(g.slice(6), p) : null;
     if (basic) {
       const left = basic.side === "left", sign = left ? -1 : 1, w = basic.reach;
@@ -384,140 +432,102 @@ export class FpsHandRig {
       });
 
     } else if (g === "sign_shrine_seal") {
-      // SUKUNA CANON ENMATEN MUDRA: Both palms face inward & clasp center-screen, middle+ring upright!
-      lPos.set(-0.058, -0.12, -0.37);
-      rPos.set( 0.058, -0.12, -0.37);
-      lRot.set(1.15, -0.25, 1.02);
-      rRot.set(1.15,  0.25, -1.02);
+      // Palms face each other. Keep the two extended fingers on each
+      // hand paired with their opposite fingertips on the midline.
+      lPos.set(-.071,-.188,-.55);
+      rPos.set( .071,-.188,-.55);
+      lRot.copy(SHRINE_LEFT_WRIST);
+      rRot.copy(SHRINE_RIGHT_WRIST);
       const shrineFingers = {
-        thumb: [0.35, 0.25, 0], index: [0.95, 0.08, 0], middle: [0.03, 0, 0], ring: [0.03, 0, 0], pinky: [0.95, -0.08, 0],
+        thumb: [.73,.13,0,.78], index: [1.55,0,0,1.38], middle: [.03,-.18,0,.07],
+        ring: [.14,.18,0,.13], pinky: [1.33,0,0,1.02],
       };
-      this._setFingers(this.left, shrineFingers);
-      this._setFingers(this.right, shrineFingers);
-      this.sealRing.visible = true;
+      this._setFingers(this.left, shrineFingers, weight, openHand);
+      this._setFingers(this.right, shrineFingers, weight, openHand);
+      this.sealRing.visible = weight > .35;
       this.sealRing.material.color.setHex(0xff1e44);
-      this.sealRing.position.set(0, -0.06, -0.46);
-      this.sealRing.rotation.z = -p * 6.0;
-    } else if (g === "sign_blue") {
-      // Gojo Lapse Blue: index + middle point forward, dark-navy singularity spinning at fingertips!
-      lPos.set(-0.19, -0.141, -0.49);
-      lRot.set(0.54, 0.38, -0.27);
-      this._setFingers(this.left, brace);
-      const phase=observedGesture?.stage;
-      const {pull}=gojoCastBeat("blue",phase,phase==="release" ? (p-.78)/.22 : p);
-      rPos.set(.23-.15*pull,-.18+.075*pull,-.60+.18*pull);
-      rRot.set(.39+.20*pull,-.34+.26*pull,.06+.22*pull);
-      this._setFingers(this.right, {
-        thumb: [0.9, -0.3, 0], index: [0.0, 0, 0], middle: [0.0, 0, 0], ring: [1.5, 0, 0], pinky: [1.5, 0, 0],
-      });
-      this.blueOrb.visible = observedGesture?.stage !== "release";
-      this.blueOrb.scale.setScalar(0.85 + Math.sin(p * Math.PI) * 0.55);
-      this.blueRing.rotation.z = p * 12.0;
-      this.blueRing.rotation.x = 0.7;
-    } else if (g === "sign_red") {
-      // Gojo Reversal Red: single index finger pointing dead-center with compressed crimson core!
-      const phase=observedGesture?.stage;
-      const {shape,gather,kick}=gojoCastBeat("red",phase,phase==="release" ? (p-.78)/.22 : p);
-      const recoil=.12*kick;
-      lPos.set(-0.19 - recoil * 0.26, -0.139, -0.49);
-      lRot.set(0.55 - recoil, 0.44, -0.37);
-      this._setFingers(this.left, brace);
-      rPos.set(.17-.13*shape,-.17+.083*shape,-.48-.08*gather+recoil);
-      rRot.set(.56-.20*shape+2.1*recoil,-.22,.04+.1*shape);
-      this._setFingers(this.right, {
-        thumb: [0.95, -0.3, 0], index: [0.0, 0, 0], middle: [1.55, 0, 0], ring: [1.55, 0, 0], pinky: [1.55, 0, 0],
-      });
-      this.redOrb.visible = observedGesture?.stage !== "release";
-      const lock=THREE.MathUtils.smoothstep(p,.54,.99);
-      this.redOrb.scale.setScalar(.84+.49*gather-.77*lock);
-      this.redRing.rotation.y = p * 11.0;
-      this.redRing.material.opacity=.90-.59*lock;
-    } else if (g === "sign_purple" || g === "sign_unlimited_purple") {
-      // Gojo Hollow Purple: Blue in left hand + Red in right hand physically converge & merge into Purple!
-      const phase=observedGesture?.stage;
-      const {merge,drive,shape}=gojoCastBeat("purple",phase,phase==="release" ? (p-.78)/.22 : p);
-      const spread = 0.24 * (1.0 - merge) + 0.05;
-      lPos.set(-spread-(1-shape)*.07, -.17+.05*shape+.04*drive, -.44-.18*drive);
-      rPos.set( spread+(1-shape)*.07, -.16+.05*shape+.05*drive, -.45-.21*drive);
-      lRot.set(0.62, -0.46 * merge, 0.44 * merge);
-      rRot.set(0.62,  0.46 * merge, -0.44 * merge);
-      const mergeFingers = {
-        thumb: [0.65, 0.26, 0.04], index: [0.15 + merge * 0.25, 0.10, 0],
-        middle: [0.20 + merge * 0.25, 0.02, 0], ring: [0.66, -0.08, 0], pinky: [0.82, -0.11, 0],
+      this.sealRing.position.set(0,-.234,-.64);
+      this.sealRing.rotation.z = -6 * (released ? 1 + phase : phase);
+      this.sealRing.material.opacity = .85 * smooth(weight, .35, .9);
+    } else if (tracked) {
+      const apply = (hand, pos, rot, target) => {
+        if (!target) return;
+        const { position, rotation, fingers, weight: w } = target;
+        pos.set(lerp(pos.x, position[0], w), lerp(pos.y, position[1], w), lerp(pos.z, position[2], w));
+        rot.set(lerp(rot.x, rotation[0], w), lerp(rot.y, rotation[1], w), lerp(rot.z, rotation[2], w));
+        this._setFingers(hand, fingers, w, openHand, 1);
       };
-      this._setFingers(this.left, mergeFingers);
-      this._setFingers(this.right, mergeFingers);
-      if (merge < 0.82 && observedGesture?.stage !== "release") {
-        this.blueOrb.visible = true;
-        this.redOrb.visible = true;
-        this.blueOrb.scale.setScalar(.94);
-        this.redOrb.scale.setScalar(.94);
-        this.redRing.material.opacity=.9;
-        this.blueRing.rotation.z = p * 14.0;
-        this.redRing.rotation.z = -p * 14.0;
-      } else {
-        this.purpleOrb.visible = observedGesture?.stage !== "release";
-        // The posed fingertips determine the fusion point after viewport fit.
-        const compression=purpleChargeCompression(p);
+      apply(this.left, lPos, lRot, tracked.left);
+      apply(this.right, rPos, rRot, tracked.right);
+
+      // Layer the director's anticipation over the authored local tracks.
+      if (g === "sign_blue" && observedGesture && !released) {
+        // Reach out first so the pull continues through the release.
+        rPos.z -= .28 * smooth(phase, 0, .18) * (1 - smooth(phase, .18, .87));
+      } else if (g === "sign_red" && observedGesture && released) {
+        const recoil = smooth(phase, 0, .065) * (1 - smooth(phase, .065, .26));
+        rPos.z += .135 * recoil;
+        rPos.y += .055 * recoil;
+      } else if (g === "sign_cleave") {
+        this.right.fingers.thumb.rotation.x -= .42 * tracked.right.weight;
+      }
+
+      this.blueOrb.visible = tracked.charge === "blue" || tracked.charge === "split";
+      this.redOrb.visible = tracked.charge === "red" || tracked.charge === "split";
+      this.purpleOrb.visible = tracked.charge === "purple";
+      const grow = smooth(phase, .11, .32);
+      this.blueOrb.scale.setScalar((.58 + .30 * phase) * grow);
+      this.redOrb.scale.setScalar((.46 + .34 * phase) * grow);
+      this.blueRing.rotation.z = -phase * 8;
+      this.redRing.rotation.y = phase * 7;
+      if (this.purpleOrb.visible) {
+        const compression = purpleChargeCompression(phase);
         this.purpleOrb.scale.setScalar(compression.scale);
-        setPurpleEnergy(this.purpleEnergy,performance.now()*.001,compression.force);
+        setPurpleEnergy(this.purpleEnergy, performance.now() * .001, compression.force);
       }
     } else if (g === "sign_fuga") {
-      const released = observedGesture?.stage === "release";
-      const gather = THREE.MathUtils.smoothstep(p, 0, .72);
-      const thrust = released ? 1 - THREE.MathUtils.smoothstep(p,.22,.98) : 0;
-      lPos.set(-.18+.063*gather, -.12+.05*gather, -.47-.16*thrust);
-      rPos.set(.18-.069*gather, -.13+.047*gather, -.44-.12*thrust);
-      lRot.set(1.12-.30*thrust,-.48,-.34);
-      rRot.set(1.05-.24*thrust,.48,.34);
-      const channel = {thumb:[.23,.60,0],index:[.32,.21,0],
-        middle:[.40,.055,0],ring:[.53,-.11,0],pinky:[.68,-.26,0]};
-      this._setFingers(this.left,channel);
-      this._setFingers(this.right,channel);
-      this.fugaFlame.visible = !released;
-      this.fugaFlame.position.set(0,-.045,-.65);
-      updateFurnaceEmber(this.fugaFlame,performance.now()*.001,{charge:gather,opacity:.55+.45*gather});
-    } else if (g === "sign_cleave") {
-      const windup = observedGesture?.stage === "windup";
-      const ease = THREE.MathUtils.smoothstep;
-      const load = windup ? ease(p, 0, .86) : 1;
-      const sweep = windup ? 0 : ease(observedGesture ? p : .18 + .82 * p, 0, .62);
-      const recover = windup ? 0 : ease(p, .62, 1);
-      // Open vertical edge rises beside the right shoulder, then moves down
-      // and across the view in one continuous committed diagonal motion.
-      rPos.set(.235 - .059 * load - .43 * sweep + .46 * recover,
-        -.16 + .23 * load - .33 * sweep + .09 * recover,
-        -.51 + .08 * load - .27 * sweep + .16 * recover);
-      rRot.set(.34 + .25 * load - .56 * sweep + .31 * recover,
-        -.28 + .74 * load - .58 * sweep - .16 * recover,
-        .16 + .91 * load - 1.65 * sweep + .65 * recover);
-      this._setFingers(this.right, {
-        thumb: [1.02, -.29, -.16], index: [.032, .075, 0], middle: [.035, .018, 0],
-        ring: [.045, -.036, 0], pinky: [.06, -.085, 0],
-      });
-    } else if (g === "sign_dismantle" || g === "sign_zero_dismantle") {
+      // Keep the pulling hand inside the lower right edge at full draw.
+      const snap = released ? smooth(phase, 0, .22) : 0;
+      lPos.set(-.146, -.19, -.679);
+      lRot.set(1.08, -.07, .11);
+      rPos.set(.029 + .17 * draw + .026 * snap, -.135 + .024 * snap, -.625 + .17 * draw);
+      rRot.set(.73 - .14 * draw, .16 - .29 * draw, .41 + .18 * draw);
+      const guide = {thumb:[.85,.15,0,.76],index:[.02,.06,0,.02],
+        middle:[.035,-.06,0,.025],ring:[1.45,0,0,1.19],pinky:[1.48,0,0,1.23]};
+      const hook = {thumb:[.87,-.17,0,.65],index:[.63,.06,0,1.33],
+        middle:[.68,-.04,0,1.37],ring:[1.43,0,0,1.15],pinky:[1.47,0,0,1.20]};
+      this._setFingers(this.left, guide, weight, openHand);
+      this._setFingers(this.right, hook, weight * (1 - snap), openHand);
+      this.fugaBow.visible = !released && weight > .49;
+    } else if (g === "sign_zero_dismantle") {
       // A two-finger wrist cut from below the shoulder. The variant at touch
       // stops at the fingertips: no shoulder-wide sword swing or midair beam.
-      const touch=g==="sign_zero_dismantle", wind=observedGesture?.stage==="windup";
+      const wind=observedGesture?.stage==="windup";
       const kick=wind ? -.17*p : Math.sin(Math.min(1,p/.76)*Math.PI);
-      rPos.set(.153-(touch?.053:.111)*kick,-.135+.038*kick,-.49-(touch?.074:.12)*kick);
-      rRot.set(.61+.13*kick,-.55+.73*kick,.78-(touch?.49:1.02)*kick);
+      rPos.set(.153-.053*kick,-.135+.038*kick,-.49-.074*kick);
+      rRot.set(.61+.13*kick,-.55+.73*kick,.78-.49*kick);
       this._setFingers(this.right,{thumb:[.82,-.20,0],index:[.07,.14,0],middle:[.10,-.03,0],
         ring:[1.15,-.04,0],pinky:[1.38,-.07,0]});
       this._setFingers(this.left,brace);
     } else if (g === "sign_world_slash") {
-      // Sukuna Slash / World Slash: sweeping palm slash across screen!
-      const sweep = Math.sin(Math.min(1.0, p * 1.5) * Math.PI);
-      rPos.set(0.24 - sweep * 0.44, -0.12 + sweep * 0.06, -0.44 - sweep * 0.14);
-      rRot.set(0.08, -0.35 + sweep * 1.1, -0.55 + sweep * 1.1);
-      if (g === "sign_world_slash") {
-        lPos.set(-0.10, -0.13, -0.40);
-        lRot.set(-1.0, 0.4, -0.2);
-        this.sealRing.visible = true;
-        this.sealRing.material.color.setHex(0xff143c);
-        this.sealRing.position.set(0, -0.08, -0.52);
-        this.sealRing.rotation.z = p * 9.0;
-      }
+      // A vertical clasp, then a forward point. Keep the cue in the
+      // silhouette instead of putting another ring over the crosshair.
+      const aim = stage === "release" ? smooth(phase,0,.23) : 0;
+      lPos.set(lerp(-.041,-.21,aim),lerp(-.165,-.278,aim),lerp(-.596,-.49,aim));
+      rPos.set(lerp(.036,.033,aim),lerp(-.179,-.207,aim),lerp(-.538,-.75,aim));
+      lRot.set(lerp(.84,.24,aim),lerp(-.31,.10,aim),lerp(-.46,-.20,aim));
+      rRot.set(lerp(1.02,.58,aim),lerp(.23,.05,aim),lerp(.48,-.13,aim));
+      const outer = {thumb:[.48,.20,0,.60],index:[.80,.11,0,.71],
+        middle:[.84,0,0,.74],ring:[1.16,0,0,.98],pinky:[1.22,0,0,.95]};
+      const inner = {thumb:[.62,.14,0,.70],index:[.07,-.13,0,.10],
+        middle:[.11,.08,0,.15],ring:[1.22,0,0,1.06],pinky:[1.25,0,0,1.03]};
+      const point = {thumb:[.87,.18,0,.74],index:[0,.03,0,0],
+        middle:[.06,-.04,0,.03],ring:[1.47,0,0,1.18],pinky:[1.53,0,0,1.20]};
+      this._setFingers(this.left,outer,weight*(1-aim),openHand);
+      const opening = Object.fromEntries(Object.entries(inner).map(([digit,curl])=>[
+        digit,curl.map((value,j)=>lerp(value,point[digit][j],aim)),
+      ]));
+      this._setFingers(this.right,opening,weight,openHand);
     } else if (g === "sign_black_flash") {
       // Black Flash: Right fist cocks back then rockets dead-center with pitch-black + crimson spark!
       const thrust = p < 0.3 ? -p * 0.4 : Math.sin(((p - 0.3) / 0.7) * Math.PI);
@@ -540,6 +550,16 @@ export class FpsHandRig {
       this.sealRing.rotation.z = p * 8.0;
     }
 
+    if (staged) {
+      // The seal rolls the wrists by almost a quarter turn. Interpolate on
+      // the shortest rotation arc and return to the current breathing pose.
+      for (const [pos, rot, rest, rotation] of guards) {
+        pos.lerp(rest, 1 - weight);
+        const guard = new THREE.Quaternion().setFromEuler(rotation);
+        rot.setFromQuaternion(guard.slerp(new THREE.Quaternion().setFromEuler(rot), weight));
+      }
+    }
+
     // Fit the viewmodel in camera space rather than asking players to widen
     // their FOV. Portrait keeps both palms visible and the same seal timings.
     const aspect = this.camera.aspect > 0 ? this.camera.aspect : 1;
@@ -555,7 +575,13 @@ export class FpsHandRig {
     };
     fit(lPos);
     fit(rPos);
-    for (const prop of [this.blueOrb, this.redOrb, this.purpleOrb, this.fugaFlame, this.bfSpark, this.sealRing]) {
+    if (g === "sign_shrine_seal") {
+      // Fit the gap to the scaled finger lengths, even on a narrow screen.
+      const gap = .071 * widthFit - .095 * armScale;
+      lPos.x += gap * weight;
+      rPos.x -= gap * weight;
+    }
+    for (const prop of [this.blueOrb, this.redOrb, this.purpleOrb, this.bfSpark, this.sealRing]) {
       if (prop.visible) fit(prop.position);
     }
     this.left.arm.scale.setScalar(armScale);
@@ -571,9 +597,21 @@ export class FpsHandRig {
       hand.fingers.index.userData.tip.localToWorld(out);
       return this.root.worldToLocal(out);
     };
+    if (this.fugaBow.visible) {
+      // Both ends follow the posed fingers after viewport fitting.
+      const midpoint = (hand, joint) => {
+        const { index, middle } = hand.fingers;
+        const a = joint(index.userData).getWorldPosition(new THREE.Vector3());
+        const b = joint(middle.userData).getWorldPosition(new THREE.Vector3());
+        return this.root.worldToLocal(a.lerp(b, .5));
+      };
+      const guide = midpoint(this.left, digit => digit.tip);
+      const pull = midpoint(this.right, digit => digit.knuckles[0]);
+      placeDrawnFurnace(this.fugaBow, pull, guide, performance.now() * .001, draw,
+        .071 * Math.sqrt(widthFit) * smooth(weight, .49, 1));
+    }
     if(this.blueOrb.visible || this.redOrb.visible || this.purpleOrb.visible) {
       atTip(this.right,this.castTip);
-      const fusion=g==="sign_purple" || g==="sign_unlimited_purple";
       if(fusion)atTip(this.left,this.otherCastTip);
       if(this.blueOrb.visible)this.blueOrb.position.copy(fusion?this.otherCastTip:this.castTip);
       if(this.redOrb.visible)this.redOrb.position.copy(this.castTip);
