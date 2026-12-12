@@ -97,6 +97,7 @@ const FILL_FRAGMENT = /* glsl */ `
   uniform float uMacroMaterials;
   uniform vec4 uShrinePool;
   uniform float uShrineAge;
+  uniform vec2 uDomainLight;
 
   varying vec3 vNormalWorld;
   varying vec3 vColor;
@@ -547,6 +548,11 @@ const FILL_FRAGMENT = /* glsl */ `
     vec3 finalColor = mix(furnaceOnSurface(lit,vWorldPos,N), fogTint, steppedFog * 0.82);
 
 #endif
+    float value = dot(finalColor,vec3(.2126,.7152,.0722));
+    vec3 voidGrade = mix(finalColor*.39, vec3(.23,.30,.48)*value,.66);
+    vec3 shrineGrade = finalColor * vec3(.86,.44,.47) + value*vec3(.13,.009,.018);
+    finalColor = mix(finalColor,shrineGrade,uDomainLight.x*.74);
+    finalColor = mix(finalColor,voidGrade,uDomainLight.y*.90);
     gl_FragColor = vec4(finalColor, 1.0);
   }
 `;
@@ -662,6 +668,7 @@ function createInstancedLayer({
       uMacroMaterials: { value: 0 },
       uShrinePool: { value: new THREE.Vector4(0,0,0,0) },
       uShrineAge: { value: 0 },
+      uDomainLight: { value: new THREE.Vector2() },
     },
     side: THREE.FrontSide,
     depthWrite: true,
@@ -826,6 +833,36 @@ export class VectorArenaRenderer {
           Math.abs(layer.posArray[j+2]-z)<=width) top=Math.max(top,surface);
     }
     return Number.isFinite(top) ? top : null;
+  }
+
+  // Pick a rear staging point once, using the same visible vector blocks as
+  // supportBelow. Bookkeeping is entirely visual; damage stays at cast centre.
+  shrineFooting(origin, yaw, reach) {
+    const [x,y,z]=origin, sin=Math.sin(yaw), cos=Math.cos(yaw);
+    const candidates=[[0,-reach],[-7,-reach],[7,-reach],[0,-reach-7],[-6,-reach-7],[6,-reach-7]];
+    const world=candidates.map(([u,v])=>[x+u*cos+v*sin,z-u*sin+v*cos]);
+    const layer=this.envLayer, cells=layer.geometry.instanceCount, floors=Array(6).fill(-Infinity), blockers=new Uint8Array(6);
+    for(let i=0;i<cells;i++){
+      const j=i*3,h=layer.colorArray[i*4+3]/255*ENV_MAX_SCALE*.5;
+      if(!(h>0))continue;
+      const [px,py,pz]=[layer.posArray[j],layer.posArray[j+1],layer.posArray[j+2]];
+      const flat=layer.outerFloorArray[i]||(py<.45&&py>-.35);
+      const width=layer.outerFloorArray[i]?CITY_OUTER_CELL_WIDTH*.5:h;
+      const top=py+h*(flat?.28:1);
+      if(top<y-12||py-h>y+8)continue;
+      const dx=px-x,dz=pz-z;
+      const uu=dx*cos-dz*sin,vv=dx*sin+dz*cos, ext=h*(Math.abs(sin)+Math.abs(cos));
+      for(let k=0;k<6;k++){
+        const [u,v]=candidates[k], [wx,wz]=world[k];
+        if(top<=y+.14&&Math.abs(px-wx)<=width&&Math.abs(pz-wz)<=width)floors[k]=Math.max(floors[k],top);
+        if(!flat&&top>y+.20&&py-h<y+7.8&&Math.abs(uu-u)<6.6+ext&&Math.abs(vv-v)<5.1+ext){
+          blockers[k]=1;
+        }
+      }
+    }
+    for(let k=0;k<6;k++)if(!blockers[k]&&Number.isFinite(floors[k]))
+      return {x:candidates[k][0],z:candidates[k][1],y:floors[k]};
+    return null;
   }
 
   setMode({ envEnabled = this.envEnabled, actorsEnabled = this.actorsEnabled } = {}) {

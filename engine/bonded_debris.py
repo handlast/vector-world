@@ -99,23 +99,23 @@ def resolve(game, assembly, delivered, mode, center, normal=None):
         direction /= max(1.e-6, float(np.linalg.norm(direction)))
         vel = direction * min(20., 13.*impulse/max(1.,mass**.5))
         vel[1] += min(5.,1.8*impulse)
-        spin = np.cross([0.,1.,0.], direction).astype(np.float32)*min(1.6,impulse)
+        spin = (np.zeros(3, dtype=np.float32) if len(idx) >= 2
+                else np.cross([0.,1.,0.], direction).astype(np.float32)*min(1.6,impulse))
         parent = next((b for old,b in moving.items() if keys[0] in old), None)
         if parent is not None:
             vel += parent.velocity + np.cross(parent.omega, centroid-parent.centroid)
-            spin += parent.omega
+            if len(idx) < 2:
+                spin += parent.omega
         block = sd.RigidBlock(idx,base,local,centroid,vel,spin, float(-local[:,1].min()+bonded_structure.HALF))
         block.assembly, block.member_keys = assembly, keys
         if len(keys) >= 3 and np.ptp(points[:, 1]) >= 5.0 and parent is None:
-            # A failed off-axis joint applies toppling torque to the actual
-            # unsupported compound, even if the hit was paid by a member
-            # that did not stay in this component.
+            # A failed off-axis joint applies toppling drift toward the damaged side
+            # while keeping multi-voxel VEC1 building geometry intact.
             horizontal = np.array([center[0]-centroid[0], 0., center[2]-centroid[2]], dtype=np.float32)
             distance = float(np.linalg.norm(horizontal))
             if distance > .1:
                 horizontal /= distance
                 block.velocity += horizontal * 1.25
-                block.omega += np.cross([0., 1., 0.], horizontal).astype(np.float32) * .75
         blocks.append(block)
     if blocks:
         indices = np.concatenate([b.indices for b in blocks])

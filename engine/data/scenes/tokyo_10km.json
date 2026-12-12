@@ -1,6 +1,7 @@
 {
   "scene_id": "tokyo_10km",
-  "name": "大涉谷·新宿 10km 都市",
+  "name": "宏伟涩谷 · 新宿 10 km 都市",
+  "shrine_radius_metres": 200.0,
   "terrain": "flat_city",
   "extent": 500.0,
   "start": [

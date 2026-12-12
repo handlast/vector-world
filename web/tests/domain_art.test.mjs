@@ -14,12 +14,21 @@ const fixture=()=>{
   const v=new DomainClashVfx(new Scene),c=new PerspectiveCamera(),s=createAnimeSkyDome().material;c.position.set(2,3,16);
   return [v,c,s,(n=100)=>{for(let i=0;i<n;i++)v.update(.04,c,s);}];
 };
-test('Shrine is one open building, seven batches, with no dome, moon, expanding floor or slash overlay',()=>{
- const [v,c,s,run]=fixture();
- v.sync([packet('malevolent_shrine')]);v.update(.04,c,s);
- assert.ok(s.uniforms.uShrineWeight.value<.05);run();
- assert.ok(s.uniforms.uShrineWeight.value>.99); assert.equal(s.uniforms.uVoidWeight.value,0);
- const dom=[...v.domains.values()][0];assert.equal(dom.children.length,1);assert.equal(dom.children[0].children.length,7);
+test('Shrine condenses out of red mist in place, behind the caster',()=>{
+ const [v,c,s,run]=fixture(), actor={id:"boss",yaw:Math.PI/2,pos:[2,1,3]};
+ const packet1=packet("malevolent_shrine","boss",{opened_at:2});
+ v.sync([packet1],{actors:[actor]});v.update(.04,c,s);
+ const obj=[...v.domains.values()][0], body=obj.userData.body, fog=obj.userData.fog;
+ assert.ok(fog.visible&&!body.visible&&s.uniforms.uShrineWeight.value<.05);
+ assert.deepEqual(body.position.toArray(),[0,-1.5,-5.2]);
+ const expectedY=body.position.y;
+ run(8);assert.ok(body.visible&&fog.visible&&body.userData.condense.value>0&&body.userData.condense.value<1);
+ v.sync([{...packet1,center:[20,1,80]}],{actors:[{...actor,yaw:0}]});run();
+ assert.deepEqual(obj.position.toArray(),[2,1,3]);
+ assert.equal(body.position.y,expectedY);assert.equal(obj.rotation.y,Math.PI/2);
+ assert.equal(body.userData.condense.value,1);assert.equal(fog.visible,false);
+ assert.ok(body.getObjectByName("shrine-four-maws"));assert.ok(body.getObjectByName("shrine-carved-bone"));
+ assert.ok(s.uniforms.uShrineWeight.value>.99);assert.equal(s.uniforms.uVoidWeight.value,0);
  c.position.set(200,3,16);run();assert.ok(s.uniforms.uShrineWeight.value<.001);
 });
 test('Void hugs authoritative centre and radius; actual depth is tested; unknown domains never create fake shrines',()=>{
@@ -38,35 +47,41 @@ test('Camera in overlap gets both looks; only server clash attaches seam. Exit a
  v.clear();assert.equal(v.size,0);assert.equal(s.uniforms.uShrineWeight.value,0);
 });
 
-test('crowning ox skull has open eye sockets, a solid brow, paired horns and flanking ribs with a clear gate',async()=>{
- const {Mesh,Vector3,Raycaster}=await import('three');
- const [view]=fixture();view.sync([packet('malevolent_shrine')]);
- const asset=[...view.domains.values()][0].getObjectByName('shrine-carved-bone');
- assert.ok(asset);
- const specimen=new Mesh(asset.geometry,asset.material),ray=new Raycaster(),front=new Vector3(0,0,-1);
- function hits(x,y){ray.set(new Vector3(x,y,10),front);return ray.intersectObject(specimen).map(h=>h.point.z);}
- assert.ok(hits(0,7.18).some(z=>z>4.65),'raised central brow');
- for(const side of [-1,1]){
-  assert.equal(hits(side*.84,7.03).some(z=>z>4.0),false,'eye must be a cutout through the relief');
-  assert.ok(hits(side*2.41,8.19).some(z=>z>4.0),'solid horn projects beyond each temple');
-  assert.ok(hits(side*5.36,2.59).some(z=>z>2.0),'side rack of actual curved bone');
- }
- assert.equal(hits(0,2.).length,0,'bone ornament never occupies the open doorway');
-});
-
-test('only fresh, actual Shrine material contacts produce short depth-tested surface marks',()=>{
- const [v,c,s]=fixture(),d=(pulse,contacts,age)=>packet('malevolent_shrine','s',{age,opened_at:3,
-    environment_cut:{pulse,at:3+age,contacts}});
- v.sync([d(4,[[8,1,2]],2)]);assert.equal(v.cuts.owners.size,0,'no replay after reconnect');
- v.sync([d(5,[[8,1,2],[NaN,4,1]],2.65)]);assert.equal(v.cuts.owners.size,1);
- const mesh=[...v.cuts.owners.values()][0];assert.ok(mesh.material.depthTest);assert.equal(mesh.geometry.getAttribute('position').count,6);
+test('first live typed pulse makes a straight, depth-tested strip and only real dust',()=>{
+ const [v,c,s]=fixture(),d=(pulse,extras={},age=.65)=>packet("malevolent_shrine","s",{age,opened_at:3,
+    environment_cut:{pulse,at:3+age,contacts:[[8,1,2]],...extras}});
+ const line={a:[7,1,2],b:[10,2,2],normal:[0,0,1]};
+ v.sync([d(1,{segments:[line],dust_samples:[[9,1,2]]})],{authoritative:true});
+ assert.equal(v.cuts.owners.size,1);assert.equal(v.cuts.dusts.size,1);
+ const mesh=[...v.cuts.owners.values()][0];assert.ok(mesh.material.depthTest);
+ const a=mesh.geometry.getAttribute("position");
+ assert.equal(a.count,6);
+ assert.ok(Math.abs((a.getX(0)+a.getX(5))/2-line.a[0])<1e-6);
+ assert.ok(Math.abs((a.getY(1)+a.getY(2))/2-line.b[1])<1e-6);
+ // Identical repeat with the typed fields omitted cannot reset or replay the pulse.
+ v.sync([d(1)],{authoritative:true});assert.equal([...v.cuts.owners.values()][0],mesh);
  for(let i=0;i<4;i++)v.update(.07,c,s);
  assert.equal(v.cuts.owners.size,0);
- v.sync([d(5,[[8,1,2]],2.65)]);assert.equal(v.cuts.owners.size,0,'no duplicate');
- v.sync([d(6,[[7,1,2]],3.3)]);v.sync([]);assert.equal(v.cuts.owners.size,0);
- v.clear();assert.equal(v.cuts.seen.size,0);
+ v.sync([d(1,{segments:[line]})],{authoritative:true});assert.equal(v.cuts.owners.size,0);
+ v.sync([d(2,{segments:[],dust_samples:[]},1.30)],{authoritative:true});
+ assert.equal(v.cuts.owners.size,0);assert.equal(v.cuts.dusts.size,0);
+ v.sync([]);assert.equal(v.cuts.storms.size,0);assert.equal(v.cuts.seen.size,0);
 });
-
+test('clashing cuts exclude the full Void volume and opening instances reset',()=>{
+ const [v,c,s,run]=fixture();
+ const shrine=packet("malevolent_shrine","s",{opened_at:1,clashing:true});
+ v.sync([shrine,packet("unlimited_void","g",{clashing:true,center:[3,4,5]})]);
+ run(9);const fx=[...v.cuts.storms.values()][0];
+ assert.equal(fx.material.uniforms.voidRadius.value,26);
+ assert.deepEqual(fx.material.uniforms.voidCenter.value.toArray(),[1,3,2]);
+ assert.match(fx.material.fragmentShader,/distance\(local,voidCenter\)/);
+ assert.equal(fx.count,160);
+ const tier=fx.geometry.getAttribute("bladeTier");
+ assert.deepEqual([0,1,2,3].map(n=>Array.from(tier.array).filter(v=>v===n).length),[40,40,40,40]);
+ assert.match(fx.material.vertexShader,/if\(phase>=1\.\)/);
+ assert.equal(fx.geometry.getAttribute("bladeFlip"),undefined);
+ v.sync([{...shrine,opened_at:4}]);assert.equal(v.cuts.storms.size,1);assert.ok(!fx.parent);
+});
 test('Void lens holds its world transform as camera orbits, solids occlude and its actual dielectric samples scene colour',async()=>{
  const {Raycaster,Vector3}=await import('three');const [v,c,s,run]=fixture();
  v.sync([packet('unlimited_void')]);run();
@@ -87,4 +102,107 @@ test('Void lens holds its world transform as camera orbits, solids occlude and i
   assert.ok(Math.min(...distances)<-1 && Math.max(...distances)>1);
  }
  v.sync([]);assert.equal(v.size,0);
+});
+
+test('rear Shrine staging selects a side pocket when the central slot is occupied',async()=>{
+ const {VectorArenaRenderer}=await import('../vector_renderer.js');
+ const view={envLayer:{
+   geometry:{instanceCount:3},
+   posArray:new Float32Array([0,0,-7,-7,0,-7,0,4,-7]),
+   colorArray:new Uint8Array([0,0,0,180,0,0,0,180,0,0,0,20]),
+   outerFloorArray:new Uint8Array(3),
+ }};
+ const spot=VectorArenaRenderer.prototype.shrineFooting.call(view,[0,1,0],0,7);
+ assert.equal(spot.x,-7);assert.equal(spot.z,-7); assert.ok(spot.y>0&&spot.y<1);
+});
+
+
+test('each depth band mixes short, medium and scarce long cuts deterministically',async()=>{
+ const {shrineBladeLength,SHRINE_SWEEP_LAYERS}=await import("../shrine_cut_marks.js");
+ let start=0;
+ for (const count of Object.values(SHRINE_SWEEP_LAYERS)) {
+   const values=Array.from({length:count},(_,i)=>shrineBladeLength(start+i,3));
+   const buckets=[values.filter(v=>v<.5),values.filter(v=>v>=.5&&v<1.1),values.filter(v=>v>=1.1)];
+   assert.ok(buckets.every(v=>v.length>0)); assert.ok(buckets[2].length<buckets[0].length);
+   assert.ok(Math.max(...values)/Math.min(...values)>4);
+   assert.deepEqual(values,Array.from({length:count},(_,i)=>shrineBladeLength(start+i,3)));
+   assert.notDeepEqual(values,Array.from({length:count},(_,i)=>shrineBladeLength(start+i,4)));
+   start+=count;
+ }
+});
+
+
+test("an orbit cannot move the world-fixed bank; straight axes align with one direction of flow",async()=>{
+ const {Matrix4,Vector3}=await import("three");
+ const [v,c,s]=fixture();
+ v.sync([packet("malevolent_shrine","s",{opened_at:1})]);
+ for(let i=0;i<14;i++)v.update(.04,c,s);
+ const fx=[...v.cuts.storms.values()][0], m=new Matrix4();
+ const original=Array.from(fx.instanceMatrix.array);
+ let rising=0,falling=0,oblique=0;
+ for(let j=0;j<16;j++){
+   const a=j*Math.PI/8;c.position.set(2+16*Math.cos(a),6,3+16*Math.sin(a));c.lookAt(2,1,3);
+   // Force a rebirth from the same time; old camera-facing spawning would fail.
+   fx.userData.buckets.fill(-1);v.update(0,c,s);
+   assert.deepEqual(Array.from(fx.instanceMatrix.array),original);
+ }
+ for(let i=0;i<fx.count;i++){
+   fx.getMatrixAt(i,m);
+   const p=new Vector3().setFromMatrixPosition(m);
+   const along=new Vector3().setFromMatrixColumn(m,0).normalize();
+   const expected=new Vector3(-p.z,0,p.x).normalize();
+   assert.ok(along.dot(expected)>.50);
+   rising+=along.y>.28;falling+=along.y<-.28;
+   oblique+=Math.abs(new Vector3(p.x,0,p.z).normalize().dot(along))>.4;
+ }
+ assert.ok(rising>12&&falling>12&&oblique>30);
+ const powers=fx.geometry.getAttribute("bladePower").array;
+ assert.ok(Math.min(...powers)<.48&&Math.max(...powers)>.91);
+ assert.match(fx.material.fragmentShader,/vec3\(1\.,\.978,\.947\)/);
+ assert.match(fx.material.fragmentShader,/fwidth\(uvBlade\.y\)/);
+ v.sync([]);assert.equal(v.cuts.storms.size,0);
+});
+
+
+test('moving blade heads cross the cut instead of blinking a full segment',async()=>{
+ const {shrineSweepTravel,shrineReverseBlade}=await import("../shrine_cut_marks.js");
+ const [v,c,s]=fixture();
+ v.sync([packet("malevolent_shrine","s",{opened_at:1,age:1})]);
+ v.update(.02,c,s);
+ const fx=[...v.cuts.storms.values()][0];
+ const heads=fx.geometry.getAttribute("bladeHead"),phases=fx.geometry.getAttribute("bladePhase");
+ assert.ok(shrineSweepTravel(0)<0&&shrineSweepTravel(1)>1.2);
+ assert.ok(shrineSweepTravel(.25)<shrineSweepTravel(.55)&&shrineSweepTravel(.55)<shrineSweepTravel(.8));
+ const tail=fx.material.fragmentShader;
+ assert.match(tail,/float leading=smoothstep\(-\.004,\.018,lag\)/);
+ assert.match(tail,/float sweep=leading\*smoothstep\(\.011,\.076,lag\)/);
+ for(let i=0;i<fx.count;i++){
+   assert.ok(Math.abs(heads.getX(i)-shrineSweepTravel(phases.getX(i)))<1e-6);
+   assert.equal(fx.geometry.getAttribute("bladeReverse").getX(i),Number(shrineReverseBlade(i)));
+ }
+ assert.equal(shrineReverseBlade(6),true);assert.equal(shrineReverseBlade(7),false);
+});
+
+
+test("world-space storm repeatedly fills all eight directions at street, roof and sky heights",async()=>{
+ const {Matrix4,Vector3}=await import("three");
+ const [v,c,s]=fixture();
+ v.sync([packet("malevolent_shrine","s",{radius:42,opened_at:3,age:.7})]);
+ const view=[...v.cuts.storms.values()][0], m=new Matrix4(),p=new Vector3();
+ let top=0,inner=1,outer=0;
+ for(let tick=0;tick<12;tick++){
+   v.update(.047,c,s);
+   const buckets=[new Set(),new Set(),new Set(),new Set()];
+   for(let i=0;i<view.count;i++){
+     view.getMatrixAt(i,m);p.setFromMatrixPosition(m);
+     const band=Math.floor(i/40);
+     assert.ok(p.length()<42&&p.y>0);
+     top=Math.max(top,p.y/42);
+     const planar=Math.hypot(p.x,p.z)/42;inner=Math.min(inner,planar);outer=Math.max(outer,planar);
+     const phase=view.userData.phase.getX(i);
+     if(phase>.02&&phase<.91)buckets[band].add(Math.floor((Math.atan2(p.z,p.x)+Math.PI)*4/Math.PI)%8);
+   }
+   assert.ok(buckets.every(octants=>octants.size>=7));
+ }
+ assert.ok(top>.78&&inner<.2&&outer>.82);
 });

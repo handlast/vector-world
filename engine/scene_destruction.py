@@ -479,7 +479,15 @@ def _cluster_into_rigid_blocks(
 
     dists_all = np.linalg.norm(cur_pos - center[None, :], axis=1)
     max_dist = float(dists_all.max()) if len(dists_all) else 1.0
-    buckets: dict[tuple[int, int, int, int], list[int]] = {}
+    structures = getattr(getattr(game, "collision", None), "vector_buildings", None)
+    owner_lookup = getattr(structures, "owner", None)
+    if owner_lookup is not None:
+        n_own = len(owner_lookup)
+        owners_list = [int(owner_lookup[int(g)]) if int(g) < n_own else -1 for g in indices]
+    else:
+        owners_list = None
+
+    buckets: dict[tuple[int, int, int, int, int], list[int]] = {}
     if ENABLE_GRADED_FRACTURE and mode == "blast" and max_dist > cell_size * 1.5 and len(indices) >= 12:
         # Epicenter-graded fragmentation: finest shards near the blast core,
         # cohesive medium slabs in the transition band, and larger chunks at the outer rim.
@@ -488,22 +496,26 @@ def _cluster_into_rigid_blocks(
         fine_cell = cell_size
         mid_cell = max(cell_size * 2.4, 5.4)
         outer_cell = max(cell_size * 3.7, 8.2)
-        for local_i in range(len(indices)):
-            d = float(dists_all[local_i])
+        pos_list = cur_pos.tolist()
+        dist_list = dists_all.tolist()
+        for local_i, (d, (px, py, pz)) in enumerate(zip(dist_list, pos_list)):
             if d <= core_r:
                 zone, cs = 0, fine_cell
             elif d <= mid_r:
                 zone, cs = 1, mid_cell
             else:
                 zone, cs = 2, outer_cell
-            px, py, pz = float(cur_pos[local_i, 0]), float(cur_pos[local_i, 1]), float(cur_pos[local_i, 2])
-            key = (zone, math.floor(px / cs), math.floor(py / cs), math.floor(pz / cs))
+            own = owners_list[local_i] if owners_list is not None else -1
+            key = (own, zone, math.floor(px / cs), math.floor(py / cs), math.floor(pz / cs))
             buckets.setdefault(key, []).append(local_i)
     else:
-        cell_coords = np.floor(cur_pos / cell_size).astype(np.int32)
-        for local_i in range(len(indices)):
-            key = (0, int(cell_coords[local_i, 0]), int(cell_coords[local_i, 1]), int(cell_coords[local_i, 2]))
-            buckets.setdefault(key, []).append(local_i)
+        cell_list = np.floor(cur_pos / cell_size).astype(np.int32).tolist()
+        if owners_list is not None:
+            for local_i, (own, (cx, cy, cz)) in enumerate(zip(owners_list, cell_list)):
+                buckets.setdefault((own, 0, cx, cy, cz), []).append(local_i)
+        else:
+            for local_i, (cx, cy, cz) in enumerate(cell_list):
+                buckets.setdefault((-1, 0, cx, cy, cz), []).append(local_i)
 
     s_norm = np.asarray(slash_normal or (0.6, 0.7, 0.38), dtype=np.float32)
     s_norm /= max(1e-5, float(np.linalg.norm(s_norm)))
@@ -535,11 +547,11 @@ def _cluster_into_rigid_blocks(
                 eff_s = strength * falloff * mass_scale
                 vel = r_hat * (13.5 * eff_s) + jitter * (3.5 * falloff)
                 vel[1] += 7.8 * eff_s
-                omega = np.cross(np.array([0.0, 1.0, 0.0], np.float32), r_hat) * (4.4 * eff_s) + jitter * (2.8 * falloff)
+                omega = np.zeros(3, dtype=np.float32) if len(b_indices) >= 2 else (np.cross(np.array([0.0, 1.0, 0.0], np.float32), r_hat) * (4.4 * eff_s) + jitter * (2.8 * falloff))
             else:
                 vel = r_hat * (12.5 * strength) + jitter * 3.5
                 vel[1] += 7.5 * strength
-                omega = np.cross(np.array([0.0, 1.0, 0.0], np.float32), r_hat) * (4.2 * strength) + jitter * 2.8
+                omega = np.zeros(3, dtype=np.float32) if len(b_indices) >= 2 else (np.cross(np.array([0.0, 1.0, 0.0], np.float32), r_hat) * (4.2 * strength) + jitter * 2.8)
         elif mode == "uproot":
             tangent = np.array([-r_hat[2], 0.0, r_hat[0]], dtype=np.float32)
             vel = (-r_hat * 3.2 + tangent * 9.0) * strength
@@ -547,14 +559,16 @@ def _cluster_into_rigid_blocks(
             omega = (tangent * 2.5 + np.array([0.8, 3.2, -0.6], np.float32)) * strength
         elif mode == "shred":
             side = 1.0 if float(delta @ s_norm) >= 0.0 else -1.0
-            vel = side * s_norm * (6.2 * strength) + jitter * 2.0
-            vel[1] += 1.4 * strength
-            omega = s_norm * (side * 3.6 * strength) + jitter * 2.2
+            vel = side * s_norm * (3.6 * strength) + jitter * 0.35
+            vel[1] += 0.6 * strength
+            # Keep multi-voxel building slabs upright so axis-aligned VEC1 boxes
+            # preserve the original building facade silhouette while cleaving/dropping.
+            omega = np.zeros(3, dtype=np.float32) if len(b_indices) >= 2 else (s_norm * (side * 2.4 * strength) + jitter * 1.2)
         elif mode == "collapse_shatter":
             # Secondary shatter when a falling building slams into the ground
-            vel = r_hat * (7.5 * strength) + jitter * 4.5
-            vel[1] = abs(float(vel[1])) * 0.45 + 3.2 * strength
-            omega = jitter * 5.2
+            vel = r_hat * (5.2 * strength) + jitter * 1.4
+            vel[1] = abs(float(vel[1])) * 0.35 + 2.0 * strength
+            omega = np.zeros(3, dtype=np.float32) if len(b_indices) >= 2 else (jitter * 3.2)
         else:
             vel = r_hat * (9.5 * strength)
             vel[1] += 4.8 * strength
@@ -723,10 +737,14 @@ def _trigger_structural_collapse(
             tip_dir = horiz_dir / h_len
         else:
             tip_dir = np.array([1.0, 0.0, 0.0], dtype=np.float32)
-        # Rotation axis perpendicular to tip direction & world UP -> tilts top toward damage!
-        tip_axis = np.cross(np.array([0.0, 1.0, 0.0], np.float32), tip_dir)
-        omega = tip_axis * (0.68 + 0.28 * min(2.0, strength))
-        vel = tip_dir * (1.8 * min(2.0, strength)) + np.array([0.0, -0.8, 0.0], np.float32)
+        # Keep multi-voxel collapsing building super-blocks upright in VEC1 so
+        # axis-aligned voxels retain the original building geometry while dropping.
+        if len(b_idx) >= 2:
+            omega = np.zeros(3, dtype=np.float32)
+        else:
+            tip_axis = np.cross(np.array([0.0, 1.0, 0.0], np.float32), tip_dir)
+            omega = tip_axis * (0.68 + 0.28 * min(2.0, strength))
+        vel = tip_dir * (1.8 * min(2.0, strength)) + np.array([0.0, -1.0, 0.0], np.float32)
 
         collapsed_blocks.append(
             RigidBlock(
@@ -818,6 +836,7 @@ def _settle_block(game, blk: RigidBlock, ground_fn):
     blk.settled = True
     blk.velocity[:] = 0.0
     blk.omega[:] = 0.0
+    blk._xz_bounds = _block_bounds(blk)
     _add_block_support(game, blk, blk.centroid[None, :] + blk.local_pts, ground_fn)
     collision = getattr(game, "collision", None)
     if len(blk.indices) and getattr(collision, "vector_buildings", None) is not None:
@@ -840,9 +859,14 @@ def _structural_index(game):
 
 
 def _block_bounds(blk):
-    limits = blk.centroid[None, :] + blk.local_pts
-    # Two measured vector half-widths; filtering here is only broad phase.
-    return limits[:, (0, 2)].min(axis=0) - 4., limits[:, (0, 2)].max(axis=0) + 4.
+    cx, cz = float(blk.centroid[0]), float(blk.centroid[2])
+    lp = blk.local_pts
+    return (
+        cx + float(lp[:, 0].min()) - 4.0,
+        cz + float(lp[:, 2].min()) - 4.0,
+        cx + float(lp[:, 0].max()) + 4.0,
+        cz + float(lp[:, 2].max()) + 4.0,
+    )
 
 
 def _wake_unsupported_rubble(game, support):
@@ -854,13 +878,23 @@ def _wake_unsupported_rubble(game, support):
     for key, blk in tuple(game._settled_debris.items()):
         if not support.managed(blk):
             continue
-        lower, upper = _block_bounds(blk)
-        if not any((lower <= hi).all() and (upper >= lo).all() for lo, hi in dirty):
+        bounds = getattr(blk, "_xz_bounds", None)
+        if bounds is None:
+            bounds = _block_bounds(blk)
+            blk._xz_bounds = bounds
+        bx0, bz0, bx1, bz1 = bounds
+        overlaps = False
+        for dx0, dz0, dx1, dz1 in dirty:
+            if bx0 <= dx1 and bx1 >= dx0 and bz0 <= dz1 and bz1 >= dz0:
+                overlaps = True
+                break
+        if not overlaps:
             continue
         pose = blk.centroid[None, :] + blk.local_pts
         if support.correction(blk, pose, pose, drop=True) >= -.12:
             continue
         del game._settled_debris[key]
+        blk._xz_bounds = None
         _remove_block_support(game, blk)
         blk.settled = False
         waking.append(blk)
@@ -1022,6 +1056,8 @@ def _process_existing_debris_interaction(game, mode: str, center: np.ndarray, ra
                     outward /= max(.1, float(np.linalg.norm(outward)))
                     children = _split_structural_block(game, blk, local_impulse, outward)
                     if children:
+                        if domain_field is not None:
+                            domain_field.record_cut(game, blk.indices, material_classifier=classify_material)
                         replaced.add(id(blk))
                         fragments.extend(children)
                         game._settled_debris.pop(int(blk.indices[0]), None)
@@ -1034,6 +1070,9 @@ def _process_existing_debris_interaction(game, mode: str, center: np.ndarray, ra
     settled = tuple(game._settled_debris.values())
     for blk in settled:
         if removes(blk):
+            if domain_field is not None:
+                domain_field.record_cut(game, blk.indices, material_classifier=classify_material)
+                domain_field.record_dust(game, blk.indices)
             _vaporize_block(game, blk)
             devoured_voxels += len(blk.indices)
 
@@ -1046,6 +1085,9 @@ def _process_existing_debris_interaction(game, mode: str, center: np.ndarray, ra
                 if int(blk.indices[0]) in game._settled_debris and id(blk) not in replaced:
                     remaining_blocks.append(blk)
             elif removes(blk):
+                if domain_field is not None:
+                    domain_field.record_cut(game, blk.indices, material_classifier=classify_material)
+                    domain_field.record_dust(game, blk.indices)
                 _vaporize_block(game, blk)
                 devoured_voxels += len(blk.indices)
             else:
@@ -1302,12 +1344,17 @@ def destroy(
             continue
         detached = bonded_debris.resolve(game,assembly,delivered,mode,c_vec,slash_normal)
         debris_hits += len(detached)
-        if domain_field is not None and len(detached) and len(domain_field.contacts)<4:
+        if domain_field is not None and len(detached):
             # Record actual impulses, not a scheduled pulse or merely a nearby
             # anchored member. Pieces dropping only by lost support are not hits.
-            direct = np.intersect1d(detached,np.concatenate([assembly.ids[k] for k in delivered]))
-            points = game.rasterizer.positions[direct] + game.rasterizer.offsets[direct]
-            domain_field.witness(points[domain_field.inside(points)])
+            for k in delivered:
+                member_direct = np.intersect1d(detached, assembly.ids[k])
+                if len(member_direct):
+                    domain_field.record_cut(game, member_direct, material_classifier=classify_material)
+            if len(domain_field.contacts)<4:
+                direct = np.intersect1d(detached,np.concatenate([assembly.ids[k] for k in delivered]))
+                points = game.rasterizer.positions[direct] + game.rasterizer.offsets[direct]
+                domain_field.witness(points[domain_field.inside(points)])
 
     terrain_hits = 0
     if deform_ground and inner_radius <= 0.1:
@@ -1360,11 +1407,14 @@ def destroy(
         _push(game, DebrisChunk(hits, blocks, duration, mode, anchor))
     else:
         domain_field.witness(points)
+        for block in blocks:
+            domain_field.record_cut(game, block.indices, material_classifier=classify_material)
         # Only the vectors just cut may turn to dust on budget overflow.
         # Never evict an unrelated existing chunk (possibly across a barrier).
         slots = MAX_ACTIVE_BLOCKS - sum(len(c.blocks) for c in game.debris_chunks)
         room = max(0,slots) if len(game.debris_chunks)<MAX_ACTIVE_CHUNKS else 0
         for block in blocks[room:]:
+            domain_field.record_dust(game, block.indices)
             _vaporize_block(game, block)
             domain_field.pulverized += len(block.indices)
         if blocks[:room]:
@@ -1483,7 +1533,10 @@ def update(game, dt: float):
             if blk.settled:
                 continue
             structural = support is not None and support.managed(blk)
-            previous = blk.centroid[None, :] + blk.local_pts if structural else None
+            ox, oy, oz = float(blk.omega[0]), float(blk.omega[1]), float(blk.omega[2])
+            rotating = (ox * ox + oy * oy + oz * oz) > 1e-8
+            prev_y = float(blk.centroid[1])
+            previous = (blk.centroid[None, :] + blk.local_pts) if (structural and rotating) else None
             if chunk.mode == "uproot" and chunk.remaining > 0.75:
                 to_c = anchor_v - blk.centroid
                 if float(np.linalg.norm(to_c)) < 2.2:
@@ -1496,12 +1549,17 @@ def update(game, dt: float):
 
             blk.centroid = blk.centroid + blk.velocity * dt
             blk.velocity *= drag
-            blk.local_pts = _rotate_local_pts(blk.local_pts, blk.omega, dt)
-            blk.omega *= ang_drag
+            if rotating:
+                blk.local_pts = _rotate_local_pts(blk.local_pts, blk.omega, dt)
+                blk.omega *= ang_drag
+                blk._support_static_geom = None
 
             if structural:
-                proposed = blk.centroid[None, :] + blk.local_pts
-                floor_y = blk.centroid[1] + support.correction(blk, previous, proposed)
+                if rotating:
+                    proposed = blk.centroid[None, :] + blk.local_pts
+                    floor_y = blk.centroid[1] + support.correction(blk, previous, proposed)
+                else:
+                    floor_y = blk.centroid[1] + support.correction_static(blk, prev_y, blk.centroid)
             else:
                 eff_ry = (-float(blk.local_pts[:,1].min()) + bonded_structure.HALF
                           if getattr(blk, "assembly", None) is not None else min(float(blk.radius_y), 1.35))

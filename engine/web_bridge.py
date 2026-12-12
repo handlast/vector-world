@@ -812,6 +812,7 @@ class ArenaBridge:
                     skill_windup["duration"] = boss_ai.resolve_profile(actor).telegraph_time
             release = getattr(actor, "_cleave_release", None)
             skill_release = boss_ai.cleave_release_state(release, now)
+            sources = sorted(getattr(actor, "_void_lock_sources", ()))
             actors.append(
                 {
                     "id": actor.identifier,
@@ -833,13 +834,17 @@ class ArenaBridge:
                     "hit_flash": round(float(getattr(actor, "_hit_flash", 0.0)), 3),
                     "last_hit_damage": round(float(getattr(actor, "_last_hit_damage", 0.0)), 1),
                     "tags": self._actor_tags(actor),
-                    "void_controlled": void_controlled(actor),
+                    "void_controlled": bool(sources),
+                    "void_control": {
+                        "active": bool(sources),
+                        "sources": sources,
+                    },
                     "player_controlled": player_controlled,
                     "skill_windup": skill_windup,
                     "slash_charge": self._slash_hold_state(actor),
                     "skill_release": skill_release,
                     "domain_burnout": round(float(getattr(actor, "domain_burnout", 0.0)), 2),
-                    "domain_status": self.game.domain_manager.actor_status(actor),
+                    "domain_status": self.game.domain_manager.actor_status(actor, self.game),
                     "tactical_state": str(getattr(actor, "_tactical_state", "neutral") or "neutral"),
                     "tactical_tag": str(getattr(actor, "_tactical_tag", "") or ""),
                     "power_scale": tactical_combat.actor_power_scale(actor),
@@ -994,7 +999,7 @@ class ArenaBridge:
         return {"owner": actor.identifier, "target": actor._duel_slash_target_id,
                 "origin": origin, "aim": tuple(a + d for a, d in zip(origin, aim_delta))}
 
-    def _serialize_domains(self):
+    def _serialize_domains(self, seen_cut_pulses=None):
         manager = self.game.domain_manager
         percent = 50
         if manager.clash is not None:
@@ -1008,6 +1013,16 @@ class ArenaBridge:
                 elif manager.clash.domain_b_owner == instance.owner_id:
                     side = "B"
             clash_percent = percent if side != "B" else 100 - percent
+            env_cut = None
+            if instance.last_environment_cut:
+                env_cut = dict(instance.last_environment_cut)
+                if seen_cut_pulses is not None:
+                    pulse_key = (instance.owner_id, instance.opened_at, int(env_cut.get("pulse", 0)))
+                    if pulse_key in seen_cut_pulses:
+                        env_cut.pop("segments", None)
+                        env_cut.pop("dust_samples", None)
+                    elif env_cut.get("segments") or env_cut.get("dust_samples"):
+                        seen_cut_pulses.add(pulse_key)
             domains.append(
                 {
                     "id": instance.spec.domain_id,
@@ -1019,7 +1034,7 @@ class ArenaBridge:
                     "opened_at": instance.opened_at,
                     "age": round(max(0.0, self.game.elapsed - instance.opened_at), 3),
                     "clash_percent": clash_percent if side else 100,
-                    **({"environment_cut":instance.last_environment_cut} if instance.last_environment_cut else {}),
+                    **({"environment_cut": env_cut} if env_cut else {}),
                     "barrier_hp": round(float(instance.barrier_hp), 3),
                     "max_barrier_hp": round(float(instance.max_barrier_hp), 3),
                     "maintain_hp": round(float(instance.maintain_hp), 3),
@@ -1063,7 +1078,7 @@ class ArenaBridge:
             return "GOJO SATORU"
         return ""
 
-    def public_state(self):
+    def public_state(self, *, seen_cut_pulses=None):
         self._sync_macro_streamer()
         if self.game is None:
             raise RuntimeError("bridge is closed")
@@ -1139,7 +1154,7 @@ class ArenaBridge:
                 for arc in self.game.combat_feel.slash_arcs
                 if arc.skill not in ("dismantle", "cleave")
             ],
-            "domains": self._serialize_domains(),
+            "domains": self._serialize_domains(seen_cut_pulses=seen_cut_pulses),
             "domain_events": list(manager.domain_events),
             "shock_rings": [
                 {
@@ -1275,7 +1290,7 @@ class ArenaBridge:
         # timing_edge remains a compatible argument for old animation producers.
         if void_controlled(actor):
             return None
-        spec = domain_engine.get_actor_domain_spec(actor) if actor is not None else None
+        spec = domain_engine.get_actor_domain_spec(actor, self.game) if actor is not None else None
         if spec is None or spec.domain_id != skill:
             return None
         return self.game.domain_manager.expand(self.game, actor, spec, form=form)
@@ -1300,7 +1315,7 @@ class ArenaBridge:
         if not (manager.can_expand(gojo) and manager.can_expand(sukuna)):
             return False
         closed = domain_engine.with_barrier_form(domain_engine.get_actor_domain_spec(gojo), form)
-        opened = domain_engine.get_actor_domain_spec(sukuna)
+        opened = domain_engine.get_actor_domain_spec(sukuna, self.game)
         if math.dist(domain_engine._actor_point(gojo), domain_engine._actor_point(sukuna)) >= closed.radius + opened.radius:
             if not restage:
                 return False
@@ -1681,7 +1696,7 @@ class ArenaBridge:
                 return {"ok": self.director.start_chant(self, actor, skill, sight=sight), "skill": skill}
             if skill in DOMAIN_SKILLS:
                 instance = self._open_domain(actor, skill, form=str(command.get("form", "standard")))
-                state = self.game.domain_manager.actor_status(actor) if actor else {}
+                state = self.game.domain_manager.actor_status(actor, self.game) if actor else {}
                 return {"ok": instance is not None, "skill": skill,
                         **({} if instance else {"reason": state.get("expand_reason") or "domain_unavailable"})}
             if skill == "falling_blossom_emotion":
@@ -1811,7 +1826,7 @@ class ArenaBridge:
                     if skill == "world_cutting_slash" and not self._world_slash_ready(actor):
                         return {"ok": False, "reason": "world_slash_locked"}
                     if skill in DOMAIN_SKILLS:
-                        status = self.game.domain_manager.actor_status(actor)
+                        status = self.game.domain_manager.actor_status(actor, self.game)
                         if not status["can_expand"]:
                             return {"ok": False, "reason": status["expand_reason"], "skill": skill}
                     if skill == "cleave":
@@ -2124,6 +2139,7 @@ async def websocket_endpoint(websocket: WebSocket):
         "yes",
     )
     bridge = ArenaBridge()
+    seen_cut_pulses: set[tuple[str, float, int]] = set()
     try:
         previous = time.perf_counter()
         while True:
@@ -2136,6 +2152,8 @@ async def websocket_endpoint(websocket: WebSocket):
             if command is not None:
                 try:
                     response = bridge.apply_command(command)
+                    if response.get("ok") and command.get("type") in ("switch_scene", "reset"):
+                        seen_cut_pulses.clear()
                     await websocket.send_json({"type": "ack", **response})
                 except (TypeError, ValueError) as exc:
                     await websocket.send_json(
@@ -2147,11 +2165,11 @@ async def websocket_endpoint(websocket: WebSocket):
             bridge.advance(frame_dt)
             if vector_stream:
                 vec_bytes = bridge.vector_frame(include_actors=False)
-                await websocket.send_json(bridge.public_state())
+                await websocket.send_json(bridge.public_state(seen_cut_pulses=seen_cut_pulses))
                 if vec_bytes:
                     await websocket.send_bytes(vec_bytes)
             else:
-                await websocket.send_json(bridge.public_state())
+                await websocket.send_json(bridge.public_state(seen_cut_pulses=seen_cut_pulses))
             await asyncio.sleep(max(0.0, 1.0 / 60.0 - (time.perf_counter() - current)))
     except WebSocketDisconnect:
         pass

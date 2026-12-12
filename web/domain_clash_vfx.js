@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { makeVoidLens } from "./unlimited_void_lens.js";
+import { attachShrineFormation, makeShrineFog, advanceShrineFormation } from "./shrine_formation.js";
 import { ShrineCutMarks } from "./shrine_cut_marks.js";
 import { ShrineFurnaceBlastFx } from "./shrine_furnace_blast_fx.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
@@ -36,7 +37,7 @@ function makeVoid() {
         float flow = fract((p.y + age*.037) * 23. + floor(p.x*15.)*.618);
         float tracks = pow(1.-abs(sin(p.x*47.)),10.);
         float data = tracks * smoothstep(.80,.94,flow) * (1.-smoothstep(.95,1.,flow));
-        vec3 col=mix(vec3(.008,.010,.024),vec3(.033,.038,.087),clamp(dir.y+.12,0.,1.));
+        vec3 col=mix(vec3(.003,.004,.013),vec3(.019,.025,.059),clamp(dir.y+.12,0.,1.));
         vec3 field = dir * 6. + vec3(.014*age,0.,0.);
         float cloud = sin(field.x + sin(field.z*1.9)) + .55*sin(field.y*2.3+field.z);
         float veil = exp(-3.8*abs(dir.y + .32*dir.x - .19 + .075*cloud));
@@ -61,7 +62,7 @@ function makeVoid() {
           float arc=p.y+.30-.20*p.x*p.x+.035*sin(p.x*5.+age*.025);
           col+=vec3(.11,.15,.24)*ink(arc,.0016)*smoothstep(.3,.72,abs(p.x));
         }
-        float alpha=opened*.95*smoothstep(-.48,-.06,dir.y);
+        float alpha=opened*mix(.36,.96,smoothstep(-.56,-.14,dir.y));
         gl_FragColor=vec4(col,alpha);
         #include <colorspace_fragment>
       }`
@@ -71,7 +72,7 @@ function makeVoid() {
   const outerMat = new THREE.ShaderMaterial({
     side: THREE.FrontSide, transparent: true, depthWrite: false, toneMapped: false,
     uniforms: {
-      age: { value: 0 }, opened: { value: 0 }, pressure: { value: 0 }, clashing: { value: 0 },
+      age: { value: 0 }, opened: { value: 0 }, pressure: { value: 0 }, clashing: { value: 0 }, interior: { value: 0 },
     },
     vertexShader: `
       varying vec3 vNormal;
@@ -88,12 +89,12 @@ function makeVoid() {
       varying vec3 vNormal;
       varying vec3 vViewDir;
       varying vec3 vLocal;
-      uniform float age, opened, pressure, clashing;
+      uniform float age, opened, pressure, clashing, interior;
       void main() {
         vec3 n = normalize(vNormal);
         vec3 v = normalize(vViewDir);
         float fresnel = pow(1.0 - max(dot(n, v), 0.0), 2.3);
-        vec3 baseCol = mix(vec3(0.03, 0.06, 0.16), vec3(0.18, 0.65, 1.0), fresnel);
+        vec3 baseCol = mix(vec3(.15,.16,.19), vec3(.49,.53,.59), fresnel);
         vec3 q = normalize(vLocal) * 7.;
         q += .34*sin(q.yzx*1.7 + sin(q.zxy));
         vec3 facets = abs(fract(q)-.5);
@@ -105,7 +106,8 @@ function makeVoid() {
         float glint = pow(max(0., dot(ray,normalize(vec3(-.6,.30,-.78)))),16.);
         vec3 col = baseCol*.54 + vec3(.38,.52,.64)*glint
                  + mix(vec3(.28,.62,.92),vec3(1.,.22,.35),pressure)*fracture*stress;
-        float alpha = opened * clamp(.055 + fresnel*.57 + glint*.17 + fracture*stress*.7,0.,.88);
+        float thickness = .11 + .26*pow(fresnel,.48) + .33*fresnel;
+        float alpha = opened * (1.-interior) * clamp(thickness + glint*.13 + fracture*stress*.6,0.,.86);
         gl_FragColor = vec4(col, alpha);
         #include <colorspace_fragment>
       }`
@@ -228,11 +230,6 @@ function makeShrine(){
   addDemonicMaw(0, 3.15, -2.35, Math.PI, 4.4, 3.25);
   addDemonicMaw(3.45, 3.15, 0, Math.PI * 0.5, 3.6, 3.05);
   addDemonicMaw(-3.45, 3.15, 0, -Math.PI * 0.5, 3.6, 3.05);
-  // 4 diagonal corner maws under the eaves so terrifying mouths face EVERY direction (四面八方都有嘴)
-  addDemonicMaw(2.55, 3.05, 1.85, Math.PI * 0.25, 2.2, 2.35);
-  addDemonicMaw(-2.55, 3.05, 1.85, -Math.PI * 0.25, 2.2, 2.35);
-  addDemonicMaw(2.55, 3.05, -1.85, Math.PI * 0.75, 2.2, 2.35);
-  addDemonicMaw(-2.55, 3.05, -1.85, -Math.PI * 0.75, 2.2, 2.35);
 
   // Scattered weathered ox/bull skulls resting on the ground around all four sides of the shrine
   function addGroundOxSkull(gx, gz, yaw, sc = 1.0, tilt = 0.22){
@@ -333,17 +330,22 @@ function makeShrine(){
     if(i===6){mat.emissive.setHex(0xf4974c);mat.emissiveIntensity=.5;}
     const batch=new THREE.Mesh(merged,mat);
     if(i===5)batch.name="shrine-carved-bone";
-    if(i===8)batch.name="shrine-eight-maws";
+    if(i===8)batch.name="shrine-four-maws";
     body.add(batch);geos.forEach(g=>g.dispose());
   });
-  group.add(body);group.userData.body=body;return group;
+  const fog=makeShrineFog(); attachShrineFormation(body);
+  body.visible=false;
+  group.add(body,fog);group.userData.body=body;group.userData.fog=fog;return group;
 }
 
 function dispose(group){
+  const geos=new Set(),mats=new Set();
   group.traverse(o=>{
-    o.geometry?.dispose();
-    if(o.material){const list=Array.isArray(o.material)?o.material:[o.material];list.forEach(m=>m.dispose());}
+    if(o.geometry)geos.add(o.geometry);
+    if(o.material)for(const m of Array.isArray(o.material)?o.material:[o.material])mats.add(m);
   });
+  for(const g of geos)g.dispose();
+  for(const m of mats)m.dispose();
 }
 function seam(){
   const g=new THREE.Group();g.visible=false;g.name="authoritative-clash-seam";
@@ -488,19 +490,28 @@ export class DomainClashVfx {
     this.domains=new Map();this.fbeAuras=new Map();this.clashWallGroup=seam();this.root.add(this.clashWallGroup);
     this.wasClashing=false;this.shrineWeight=0;this.voidWeight=0;this.sky=null;
   }
-  sync(items,{clashPoint=null,events,actors}={}){
-    this.cuts.sync(items);
+  sync(items,{authoritative=false,clashPoint=null,events,actors}={}){
+    this.cuts.sync(items,{authoritative});
     this.furnace.sync(items,events,actors);
     const live=new Set();let fresh=false,voidDom=null,shrineDom=null;
     for(const item of Array.isArray(items)?items:[]){
       if(![VOID,SHRINE].includes(item?.id)||!finite3(item.center)||!(Number.isFinite(item.radius)&&item.radius>0)||item.remaining<=0)continue;
-      const key=item.owner+':'+item.id;live.add(key);
+      const key=item.owner+':'+item.id+':'+(item.opened_at??0);live.add(key);
       let obj=this.domains.get(key);
-      if(!obj){obj=item.id===VOID?makeVoid():makeShrine();obj.userData.age=0;obj.userData.yawSet=false;obj.userData.kind=item.id;this.root.add(obj);this.domains.set(key,obj);fresh=true;}
+      if(!obj){
+        obj=item.id===VOID?makeVoid():makeShrine();
+        const caster=actors?.find(a=>a.id===item.owner);
+        obj.userData.age=Math.max(0,item.age??0);obj.userData.yawSet=false;obj.userData.kind=item.id;
+        if(item.id===SHRINE&&Number.isFinite(caster?.yaw)){
+          obj.rotation.y=caster.yaw;obj.userData.yawSet=true;
+        }
+        this.root.add(obj);this.domains.set(key,obj);fresh=true;
+      }
+      if(Number.isFinite(item.age)&&item.age>obj.userData.age+.11) obj.userData.age=item.age;
       obj.userData.radius=item.radius;
       obj.userData.clashing=item.clashing===true;
       obj.userData.pressure=item.max_barrier_hp>0?1-THREE.MathUtils.clamp(item.barrier_hp/item.max_barrier_hp,0,1):0;
-      obj.position.fromArray(item.center);
+      if(item.id===VOID||!obj.userData.anchorSet){obj.position.fromArray(item.center);obj.userData.anchorSet=true;}
       if(item.id===VOID)voidDom=obj;else shrineDom=obj;
     }
     for(const [key,obj] of this.domains)if(!live.has(key)){this.root.remove(obj);dispose(obj);this.domains.delete(key);}
@@ -536,7 +547,7 @@ export class DomainClashVfx {
     }
     return fresh;
   }
-  update(dt,camera,sky,environmentMaterial,groundAt){
+  update(dt,camera,sky,environmentMaterial,groundAt,footingAt){
     const step=Math.min(.16,Math.max(0,Number(dt)||0));
     this.cuts.update(step);
     this.furnace.update(step);
@@ -544,11 +555,12 @@ export class DomainClashVfx {
     let shrine=0,insideVoid=0;
     const pool = environmentMaterial?.uniforms?.uShrinePool?.value;
     if(pool)pool.w=0;
+    if(environmentMaterial)this.environmentMaterial=environmentMaterial;
     if(sky)this.sky=sky;
     for(const obj of this.domains.values()){
       const u=obj.userData,body=u.body;
       u.age+=step;
-      const open=ease(u.age,0,.82);
+      const open=ease(u.age,0,u.kind===VOID?.66:.62);
       if(camera && !u.yawSet){
         const dx=camera.position.x-obj.position.x,dz=camera.position.z-obj.position.z;
         if(Math.hypot(dx,dz)>.05){
@@ -573,17 +585,25 @@ export class DomainClashVfx {
           ou.opened.value = open; ou.age.value = u.age;
           ou.pressure.value = u.clashing ? u.pressure : 0;
           ou.clashing.value = u.clashing ? 1.0 : 0.0;
+          ou.interior.value = 1-ease(d,u.radius*.97,u.radius*1.015);
         }
         insideVoid=Math.max(insideVoid,local*open);
       }else{
-        // The shrine rises slightly behind the caster: no structure encloses
-        // the origin, and it does not become an invisible gameplay collider.
-        body.position.set(1.15,0,-Math.min(7.6,u.radius*.20));
-        if (u.supportY == null && u.yawSet) {
-          const anchor = body.getWorldPosition(new THREE.Vector3());
-          u.supportY = groundAt?.(anchor.x, anchor.z, obj.position.y) ?? obj.position.y-1.5;
+        // Fixed at cast orientation on the support plane, never follows the fighter.
+        const reach=Math.min(7.6,u.radius*.20);
+        if(u.supportY==null&&u.yawSet){
+          const footing=footingAt?.(obj.position.toArray(),obj.rotation.y,reach);
+          if(footing){
+            u.offsetX=footing.x;u.offsetZ=footing.z;u.supportY=footing.y;
+          }else{
+            body.position.set(0,0,-reach);
+            const anchor=body.getWorldPosition(new THREE.Vector3());
+            u.supportY=groundAt?.(anchor.x,anchor.z,obj.position.y)??obj.position.y-1.5;
+          }
         }
-        body.position.y = (u.supportY ?? obj.position.y-1.5) - obj.position.y - (1-open)*8.5;
+        body.position.set(u.offsetX??0,(u.supportY??obj.position.y-1.5)-obj.position.y,u.offsetZ??-reach);
+        u.fog.position.copy(body.position);
+        advanceShrineFormation(body,u.fog,u.age);
         if(pool && open>.01){
           const origin=body.getWorldPosition(u.poolOrigin ??= new THREE.Vector3());
           pool.set(origin.x,origin.y,origin.z,open);
@@ -613,9 +633,10 @@ export class DomainClashVfx {
         blade.material.opacity = 0.45 + 0.55 * Math.abs(Math.sin(t * 16.0 + idx * 1.1));
       }
     }
-    if(!sky)return;
     const factor=1-Math.exp(-step*5);
     this.shrineWeight+=(shrine-this.shrineWeight)*factor;this.voidWeight+=(insideVoid-this.voidWeight)*factor;
+    this.environmentMaterial?.uniforms?.uDomainLight?.value.set(this.shrineWeight,this.voidWeight);
+    if(!sky)return;
     sky.uniforms.uShrineWeight.value=this.shrineWeight;sky.uniforms.uVoidWeight.value=this.voidWeight;
     sky.uniforms.uTime.value+=step;
   }
@@ -628,6 +649,7 @@ export class DomainClashVfx {
     this.fbeAuras.clear();
     this.wasClashing=false;this.clashWallGroup.visible=false;
     this.shrineWeight=this.voidWeight=0;
+    this.environmentMaterial?.uniforms?.uDomainLight?.value.set(0,0);
     if(this.sky){this.sky.uniforms.uVoidWeight.value=0;this.sky.uniforms.uShrineWeight.value=0;}
   }
   get size(){return this.domains.size;}

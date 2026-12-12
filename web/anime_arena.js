@@ -129,6 +129,8 @@ scene.fog = new THREE.FogExp2(0x34304b, 0.0072);
 const vectorRenderer = new VectorArenaRenderer(scene);
 const macroCityRenderer = new MacroCityRenderer(scene);
 const shrineSupport = (x,z,ceiling) => usesVectorCity() ? vectorRenderer.supportBelow(x,z,ceiling) : .02;
+const shrineFooting = (origin,yaw,reach) => usesVectorCity()
+  ? vectorRenderer.shrineFooting(origin,yaw,reach) : null;
 const fxDirector = new AnimeFxDirector(scene);
 const worldSlashFx = new WorldSlashFx(scene);
 const domainClashVfx = new DomainClashVfx(scene);
@@ -3050,7 +3052,7 @@ function animate() {
       slashEffects.delete(key);
     }
   }
-  domainClashVfx.update(dt, camera, animeSky?.material, vectorRenderer?.envLayer?.fillMaterial, shrineSupport);
+  domainClashVfx.update(dt, camera, animeSky?.material, vectorRenderer?.envLayer?.fillMaterial, shrineSupport, shrineFooting);
   for (const field of blackHoles.values()) {
     field.disk.rotation.z += 0.018;
     field.group.rotation.y += 0.003;
@@ -3383,6 +3385,17 @@ window.__ANIME_ARENA__ = {
       projectiles: projectiles.size,
       blackHoles: blackHoles.size,
       domains: domainClashVfx.size,
+      domainVisuals: {
+        shrine: [...domainClashVfx.domains.values()].filter(o=>o.userData.kind==="malevolent_shrine")
+          .map(o=>({age:o.userData.age, anchor:o.position.toArray(), fog:o.userData.fog.visible,
+            reveal:o.userData.body.userData.condense.value})),
+        void: [...domainClashVfx.domains.values()].filter(o=>o.userData.kind==="unlimited_void")
+          .map(o=>({lens:o.userData.lens.visible, shell:o.userData.outerShell.material.uniforms.opened.value})),
+        surfaceCutBatches: domainClashVfx.cuts.owners.size,
+        realDustBatches: domainClashVfx.cuts.dusts.size,
+        lockedActors: (state?.actors??[]).filter(a=>a.void_control?.active??a.void_controlled)
+          .map(a=>a.preset),
+      },
       mahoragaAdaptation: mahoragaAdaptation ? { ...mahoragaAdaptation, wheel } : null,
       cameraMode: skillAB.active ? "fixed" : cameraMode,
       viewCamera: { position: camera.position.toArray(), rotation: camera.quaternion.toArray(), fov: camera.fov },

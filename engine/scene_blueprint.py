@@ -52,6 +52,7 @@ class SceneBlueprint:
     human_body_height: float | None = None
     unit_system: str = "legacy"
     procedural_city: dict = field(default_factory=dict)
+    shrine_radius_metres: float | None = None
 
 
 TOKYO_SCENE_ID = "shibuya_tokyo"
@@ -111,6 +112,10 @@ def load_scene_blueprint(path) -> SceneBlueprint:
     if unit_system not in ("legacy", "metre") or (unit_system == "metre" and body_height is None):
         raise ValueError("metric scenes must declare human_body_height")
 
+    shrine_radius_metres = positive_optional("shrine_radius_metres", extent)
+    if shrine_radius_metres is not None and unit_system != "metre":
+        raise ValueError("shrine_radius_metres requires a metric scene")
+
     return SceneBlueprint(
         scene_id=str(raw.get("scene_id") or p.stem),
         name=str(raw.get("name") or p.stem),
@@ -129,6 +134,7 @@ def load_scene_blueprint(path) -> SceneBlueprint:
         human_body_height=body_height,
         unit_system=unit_system,
         procedural_city=dict(raw.get("procedural_city") or {}),
+        shrine_radius_metres=shrine_radius_metres,
     )
 
 

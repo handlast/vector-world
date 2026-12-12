@@ -1238,7 +1238,7 @@ def step_all(game, dt: float) -> list[str]:
                         or getattr(defender, "_player_controlled", False) or getattr(defender, "frozen", False)
                         or getattr(defender, "time_lock_remaining", 0.) > 0.
                         or getattr(defender, "stagger_remaining", 0.) > 0.
-                        or not dm.can_expand(defender) or not dm.overlaps_hostile_field(defender)):
+                        or not dm.can_expand(defender) or not dm.overlaps_hostile_field(defender, game)):
                     continue
                 inst = dm.expand(game, defender, _is_counter=True)
                 if inst is not None:
@@ -1318,7 +1318,7 @@ def step_all(game, dt: float) -> list[str]:
                                or int(getattr(game, "battle_phase", 2)) >= 2)
             can_open = (opening_allowed and domain_engine.get_actor_domain_spec(target) is not None
                         and int(getattr(actor, "ai_cast_count", 0)) <= 4 and dist_to_target <= 32.0)
-            if dm.overlaps_hostile_field(actor) or can_open:
+            if dm.overlaps_hostile_field(actor, game) or can_open:
                 inst = dm.expand(game, actor)
                 if inst is not None:
                     actor.ai_telegraph = 0.0
@@ -1458,7 +1458,7 @@ def step_all(game, dt: float) -> list[str]:
                     actor.ai_cooldown = 0.35
                     events.append(f"{actor.identifier}:melee_out_of_reach:{skill}")
                     continue
-                spec = domain_engine.get_actor_domain_spec(actor)
+                spec = domain_engine.get_actor_domain_spec(actor, game)
                 if dm is not None and spec is not None and skill == spec.domain_id:
                     inst = dm.expand(game, actor, spec)
                     actor.ai_cooldown = profile.attack_cooldown

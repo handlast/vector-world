@@ -1098,6 +1098,14 @@ export class AnimeCombatRig {
     let dyaw = ((actorState.yaw - this.root.rotation.y + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
     this.root.rotation.y += dyaw * (1 - Math.exp(-16 * dt));
 
+    const voidLocked = actorState.void_control?.active ?? actorState.void_controlled ?? false;
+    // Preserve the last visible articulated pose only on confirmed sure-hit
+    // exposure; support/root transform continues to follow the server.
+    if (voidLocked && this.voidPoseReady) {
+      this.smearMat.opacity = 0;
+      return;
+    }
+    this.voidPoseReady = true;
     const action = actionInfo?.action || actorState.pose || "idle";
     const p = actionInfo?.progress ?? 0.0;
     const basic = actorState.pose === "stun" ? null : sampleBasicAttack(actionInfo?.motion, p);

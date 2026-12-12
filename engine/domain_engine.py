@@ -17,7 +17,7 @@ from collections import deque
 from dataclasses import dataclass, field, replace
 
 import mahoraga_adaptation as adaptation
-from shrine_vector_field import ShrineVectorField
+from shrine_vector_field import ShrineVectorField, cut_visual_sample, dust_visual_sample
 import scene_destruction
 import sound_fx
 
@@ -98,6 +98,8 @@ class ActiveDomainInstance:
     dust_fuel: float = 0.0       # Accumulated pulverized building dust (for Thermobaric Fuga!)
     fuga_detonated: bool = False
     furnace_target: str | None = None
+    furnace_cast_id: str | None = None
+    furnace_cast_seq: int = 0
     furnace_release_at: float = 0.0
     furnace_retry_at: float = 0.0
     furnace_ground_y: float | None = None
@@ -224,12 +226,15 @@ def register_domain(spec: DomainSpec, *, preset: str | None = None):
         PRESET_DOMAIN_MAP[preset] = spec.domain_id
 
 
-def get_actor_domain_spec(actor) -> DomainSpec | None:
+def get_actor_domain_spec(actor, game=None) -> DomainSpec | None:
     custom_id = getattr(actor, "domain_id", "")
-    if custom_id and custom_id in BUILTIN_DOMAINS:
-        return BUILTIN_DOMAINS[custom_id]
     mapped = PRESET_DOMAIN_MAP.get(getattr(actor, "preset", ""))
-    return BUILTIN_DOMAINS.get(mapped) if mapped else None
+    spec = BUILTIN_DOMAINS.get(custom_id) or BUILTIN_DOMAINS.get(mapped)
+    scene = getattr(game, "scene_blueprint", None)
+    radius = getattr(scene, "shrine_radius_metres", None)
+    if spec and spec.domain_id == "malevolent_shrine" and radius is not None:
+        return replace(spec, radius=radius)
+    return spec
 
 
 @dataclass(frozen=True)
@@ -464,7 +469,7 @@ class DomainManager:
     def _recovery_hp_cost(strain: int) -> float:
         return _RECOVERY_BASE_HP_COST + _RECOVERY_HP_PER_STRAIN * strain
 
-    def actor_status(self, actor) -> dict:
+    def actor_status(self, actor, game=None) -> dict:
         """Authoritative HUD projection; status queries do not allocate or spend."""
         profile = self._resource_profile(actor)
         burnout = max(0.0, float(getattr(actor, "domain_burnout", 0.0)))
@@ -477,7 +482,7 @@ class DomainManager:
                 expand_reason, "ready" if expand_reason is None else "unavailable"
             ),
             "can_expand": expand_reason is None,
-            "counter_reason": self.counter_reason(actor),
+            "counter_reason": self.counter_reason(actor, game),
             "expand_reason": expand_reason,
             "active_remaining": max(0.0, active.remaining) if active is not None else 0.0,
             "furnace": self._furnace_status(active),
@@ -515,7 +520,7 @@ class DomainManager:
         return {"ok": True, "actor": actor.identifier, "burnout_cleared": True,
                 "hp_cost": hp_cost, "recovery_strain": actor._domain_recovery_strain}
 
-    def counter_reason(self, actor):
+    def counter_reason(self, actor, game=None):
         """HUD reason only while an opposing domain is actually present."""
         if not self.active or get_actor_domain_spec(actor) is None:
             return None
@@ -529,7 +534,7 @@ class DomainManager:
         reason = self._expand_reason(actor)
         if reason:
             return reason
-        if not self.overlaps_hostile_field(actor):
+        if not self.overlaps_hostile_field(actor, game):
             return "out_of_range"
         if getattr(actor, "_player_controlled", False):
             return "manual"
@@ -539,10 +544,10 @@ class DomainManager:
             return "staggered"
         return None
 
-    def overlaps_hostile_field(self, actor) -> bool:
+    def overlaps_hostile_field(self, actor, game=None) -> bool:
         from boss_ai import are_factions_hostile
 
-        spec = get_actor_domain_spec(actor)
+        spec = get_actor_domain_spec(actor, game)
         if spec is None:
             return False
         origin = _actor_point(actor)
@@ -601,7 +606,7 @@ class DomainManager:
                _is_counter: bool = False, form: str = "standard",
                rehearsal: bool = False) -> ActiveDomainInstance | None:
         """Open at actual simulation time. Legacy timing_edge is accepted but never adjudicates."""
-        spec = spec or get_actor_domain_spec(owner)
+        spec = spec or get_actor_domain_spec(owner, game)
         if spec is None or self._expand_reason(owner, rehearsal=rehearsal) is not None:
             return None
         if form != "standard":
@@ -914,7 +919,7 @@ class DomainManager:
             rivals = [r for r in domains if self._competitors(dom,r)]
             dom.tick_accum += active_step.get(dom.owner_id, 0.0)
             if dom.tick_accum + _EPSILON >= _SURE_HIT_INTERVAL:
-                dom.tick_accum %= _SURE_HIT_INTERVAL
+                dom.tick_accum = max(0.0, (dom.tick_accum + _EPSILON) % _SURE_HIT_INTERVAL - _EPSILON)
                 if not any(math.dist(dom.center,r.center)+dom.spec.radius <= r.spec.radius for r in rivals):
                     self._shred_for_dust(game, dom, rivals, at)
             if dom.owner_id not in previously_contested and not dom.clashing:
@@ -966,8 +971,15 @@ class DomainManager:
         # old physics blocks. During a clash the furnace remains fully sealed.
         if not rivals and not dom.fuga_detonated:
             dom.dust_fuel = min(_FURNACE_FUEL_COST, dom.dust_fuel + field.pulverized * _FUEL_PER_PULVERIZED_VECTOR)
-        dom.last_environment_cut = {"pulse": field.turn, "at":round(at,4), "contacts":field.contacts,
-                                    "affected":int(hits), "pulverized":field.pulverized}
+        dom.last_environment_cut = {
+            "pulse": field.turn,
+            "at": round(at, 4),
+            "contacts": field.contacts,
+            "segments": cut_visual_sample(field.accepted_cuts, excluded=field.excluded),
+            "dust_samples": dust_visual_sample(field.dust_points, excluded=field.excluded),
+            "affected": int(hits),
+            "pulverized": field.pulverized,
+        }
 
     def is_furnace_charging(self, owner_id):
         dom = self.active.get(owner_id)
@@ -979,6 +991,7 @@ class DomainManager:
         state = ("spent" if dom.fuga_detonated else "charging" if dom.furnace_target is not None
                  else "ready" if dom.dust_fuel >= _FURNACE_FUEL_COST else "collecting")
         return {"state": state, "fuel": round(dom.dust_fuel, 2), "target": dom.furnace_target,
+                "cast_id": dom.furnace_cast_id,
                 "remaining": round(max(0.0, dom.furnace_release_at - self._sim_time), 3),
                 "duration": _FURNACE_WINDUP, "radius":furnace_radius(dom), "ground_y": dom.furnace_ground_y}
 
@@ -993,8 +1006,12 @@ class DomainManager:
 
     def _cancel_furnace(self, dom, at, reason):
         if dom.furnace_target is not None:
-            self._record("furnace_cancel", at, dom.owner_id, target=dom.furnace_target, point=dom.center, reason=reason)
+            self._record(
+                "furnace_cancel", at, dom.owner_id, target=dom.furnace_target, point=dom.center, reason=reason,
+                coverage=({"cast_id": dom.furnace_cast_id} if dom.furnace_cast_id else None),
+            )
             dom.furnace_target = None
+            dom.furnace_cast_id = None
             dom.furnace_release_at = 0.0
             dom.furnace_retry_at = at + _SURE_HIT_INTERVAL
 
@@ -1047,15 +1064,20 @@ class DomainManager:
         # throughout the tell. An escape must not retarget a bystander.
         choice = min(((-opening, key) for opening, key in enemies if opening >= 0.30), default=None)
         if choice is not None:
+            dom.furnace_cast_seq += 1
+            dom.furnace_cast_id = f"{dom.owner_id}:{round(dom.opened_at, 4)}:furnace:{dom.furnace_cast_seq}"
             dom.furnace_target = choice[1]
             dom.furnace_release_at = at + _FURNACE_WINDUP
             dom.furnace_ground_y = self._furnace_ground(game, dom.center)
             self._record("furnace_charge", at, dom.owner_id, target=dom.furnace_target, point=dom.center,
-                         reason="target_open", coverage={"radius": furnace_radius(dom),
+                         reason="target_open", coverage={"cast_id": dom.furnace_cast_id,
+                                                         "radius": furnace_radius(dom),
                                                          "ground_y": dom.furnace_ground_y})
             self._emit(game, "灶·开：锁定破绽，正在引燃领域粉尘")
 
     def _release_furnace(self, game, dom, actors, at):
+        cast_id = dom.furnace_cast_id or f"{dom.owner_id}:{round(dom.opened_at, 4)}:furnace:{max(1, dom.furnace_cast_seq)}"
+        fuel_used = round(float(dom.dust_fuel), 2)
         dom.fuga_detonated = True
         dom.dust_fuel = 0.0
         owner = self._actors(game)[dom.owner_id]
@@ -1066,11 +1088,14 @@ class DomainManager:
         x, y, z = dom.center
         terrain_center = (x, y if dom.furnace_ground_y is None else dom.furnace_ground_y, z)
         self._record("furnace_release", at, dom.owner_id, target=dom.furnace_target, point=dom.center,
-                     reason="dust_ignited", coverage={"radius": furnace_radius(dom),
+                     reason="dust_ignited", coverage={"cast_id": cast_id,
+                                                     "fuel_used": fuel_used,
+                                                     "radius": furnace_radius(dom),
                                                      "terrain_radius": terrain_radius,
                                                      "terrain_speed": terrain_speed,
                                                      "ground_y": dom.furnace_ground_y})
         dom.furnace_target = None
+        dom.furnace_cast_id = None
         dom.furnace_release_at = 0.0
         # A pressure wave detaches chunks instead of erasing the whole district.
         # The core can overcome strong frame connections; the outer ring strips
