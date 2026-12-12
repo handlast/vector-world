@@ -114,7 +114,7 @@ def dust_visual_sample(dust_points, *, excluded=(), limit: int = MAX_DUST_SAMPLE
 
 
 def prepare_shrine_index(game):
-    """Preserve authored bucket order, including the order used by spread()."""
+    """Index static candidates by their authored environment cells."""
     slash = game.slash_system
     raw = np.fromiter((i for bucket in slash.environment_cells.values() for i in bucket),
                       dtype=np.intp)
@@ -127,11 +127,11 @@ def prepare_shrine_index(game):
 
 
 class ShrineVectorField:
-    # This budget is per 0.65 simulation seconds, NOT per frame. A rotated
-    # starting sector and an interleaved sample avoid starving far-side props.
+    # Alternate sectors each pulse to bound the candidate scan.
     def __init__(self, center, radius):
         self.center = np.asarray(center, dtype=np.float32)
         self.radius = float(radius)
+        self.wide_area = self.radius > 42.0  # Preserve the standard 42 m field.
         self.excluded = ()
         self.indices = None
         self.sectors = None
@@ -178,15 +178,27 @@ class ShrineVectorField:
                                    (y >= cmin[1]) & (y <= cmax[1]) &
                                    (z >= cmin[2]) & (z <= cmax[2])]
             pos = game.rasterizer.positions[self.indices]-self.center
-            self.sectors = (np.floor(np.arctan2(pos[:,2],pos[:,0])*(4/np.pi)).astype(np.int8) % 8)
+            x, _, z = pos.T
+            self.sectors = np.floor(np.arctan2(z, x) * (4 / np.pi)).astype(np.int8) % 8
+            if self.wide_area:
+                # Rank once per field. Clear successive foundation layers
+                # from the center out before spending cuts on loose props.
+                height = game.rasterizer.positions[self.indices, 1]
+                layer = np.floor(np.maximum(height, 0.0) / 3.68)
+                structures = getattr(getattr(game, "collision", None), "vector_buildings", None)
+                if structures is not None:
+                    layer[structures.owner[self.indices] < 0] += self.radius
+                order = np.argsort(layer * (self.radius * 0.35)**2 + x * x + z * z, kind="stable")
+                self.indices = self.indices[order]
+                self.sectors = self.sectors[order]
             odd = (self.sectors & 1) != 0
             self._halves = self.indices[~odd], self.indices[odd]
         return self._halves[self.turn % 2]
 
     def spread(self, ids, maximum):
-        if len(ids)>maximum:
-            ids = ids[np.arange(maximum)*len(ids)//maximum]
-        return ids
+        if not self.wide_area and len(ids) > maximum:
+            return ids[np.arange(maximum) * len(ids) // maximum]
+        return ids[:maximum]
 
     def load_bonds(self, assembly, delivered):
         # Exposure fatigue belongs to this active field. Only a live, directly
@@ -238,6 +250,8 @@ class ShrineVectorField:
 
     def record_cut(self, game, ids, *, material_classifier=None):
         """Record a real straight cut segment from accepted vector-block indices inside this field."""
+        if self.wide_area and len(self.accepted_cuts) >= MAX_CUT_SEGMENTS_PER_PULSE:
+            return
         if ids is None or len(ids) < 2:
             return
         idx = np.asarray(ids, dtype=np.intp)

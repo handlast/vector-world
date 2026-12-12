@@ -1718,6 +1718,10 @@ def _process_existing_debris_interaction(game, mode: str, center: np.ndarray, ra
             structural = vector_collision is not None and bool(vector_collision.solid[blk.indices].all())
             blk._support_managed = structural
         if structural:
+            # Large Shrine pulses can drop entire towers. Bound repeat
+            # splits of fallen slabs so they cannot crowd out fresh cuts.
+            if domain_field is not None and domain_field.wide_area and len(replaced) >= 4:
+                return False
             if is_shred and (len(blk.indices) < 4 or max_split_dist < 0.0):
                 return False
             # Conservatively enclose every voxel box, even on long collapsed slabs.

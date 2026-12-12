@@ -1663,7 +1663,7 @@ def build_macro_metropolis_manifest(blueprint: SceneBlueprint) -> dict | None:
 class MacroDistrictStreamer:
     """Streams 10km x 10km Greater Shibuya + Shinjuku buildings in 512m x 512m district chunks.
 
-    - Permanent skyline: tall towers (h >= 95m) kept for 10km horizon visibility (~1,200 towers).
+    - Permanent skyline: keep mid-rises and towers visible across the full 10 km map.
     - Visual chunks: 5x5 active district chunks around player streamed incrementally (add/remove).
     - Physics colliders: 3x3 local chunks dynamically mounted into WorldCollision as player moves.
     """
@@ -1676,7 +1676,7 @@ class MacroDistrictStreamer:
         self.skyline: list[list[float]] = []
         self.chunks: dict[tuple[int, int], list[list[float]]] = {}
         for b in manifest.get("buildings", ()):
-            if b[4] >= 95.0:
+            if b[4] >= 30.0:
                 self.skyline.append(b)
             else:
                 key = (math.floor(b[0] / self.chunk_size), math.floor(b[1] / self.chunk_size))

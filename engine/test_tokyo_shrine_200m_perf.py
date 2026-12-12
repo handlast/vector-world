@@ -91,14 +91,17 @@ class TokyoShrine200mPerfTest(unittest.TestCase):
         queued_res = _run_shrine_sequence("tokyo_10km", sync_threshold=sd.COLLAPSE_QUEUE_SYNC_THRESHOLD)
         self.addCleanup(queued_res["bridge"].close)
 
-        # Synchronous cached-graph parity matches exact 200m baseline (44 / 12 / 6,395)
-        self.assertEqual(sync_res["damaged"], 44)
-        self.assertEqual(sync_res["half_damaged"], 12)
-        self.assertEqual(sync_res["moved_or_gone"], 6395)
+        # Foundation cuts detach a deterministic set of voxels. The wall-clock
+        # parking budget affects how many have moved by the last sampled frame.
+        self.assertEqual(sync_res["damaged"], 37)
+        self.assertEqual(sync_res["half_damaged"], 33)
+        self.assertEqual(np.count_nonzero(sync_res["claimed"]), 22116)
+        for result in (sync_res, queued_res):
+            self.assertGreaterEqual(result["moved_or_gone"], 0.95 * 22116)
 
         # Queued mode matches building counts, claimed ownership, and erased vectors exactly
-        self.assertEqual(queued_res["damaged"], 44)
-        self.assertEqual(queued_res["half_damaged"], 12)
+        self.assertEqual(queued_res["damaged"], 37)
+        self.assertEqual(queued_res["half_damaged"], 33)
         self.assertEqual(int(np.sum(queued_res["claimed"] != sync_res["claimed"])), 0)
         self.assertEqual(int(np.sum(queued_res["gone"] != sync_res["gone"])), 0)
         self.assertEqual(queued_res["queue_remaining"], 0)

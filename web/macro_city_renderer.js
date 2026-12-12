@@ -197,13 +197,13 @@ export class MacroCityRenderer {
     const gg = new THREE.Group();
     const basePlane = new THREE.Mesh(
       new THREE.PlaneGeometry(this.extent * 2.2, this.extent * 2.2),
-      new THREE.MeshBasicMaterial({ color: 0x090d16 }),
+      new THREE.MeshBasicMaterial({ color: 0x101725, fog: false }),
     );
     basePlane.rotation.x = -Math.PI * 0.5;
     basePlane.position.y = -0.85;
     gg.add(basePlane);
 
-    const parkMat = new THREE.MeshBasicMaterial({ color: 0x163225 });
+    const parkMat = new THREE.MeshBasicMaterial({ color: 0x193e30, fog: false });
     for (const pk of manifest.parks || []) {
       const m = new THREE.Mesh(new THREE.PlaneGeometry(pk.w, pk.d), parkMat);
       m.rotation.x = -Math.PI * 0.5;
@@ -211,9 +211,9 @@ export class MacroCityRenderer {
       gg.add(m);
     }
 
-    const roadMat = new THREE.MeshBasicMaterial({ color: 0x1a2230 });
-    const railMat = new THREE.MeshBasicMaterial({ color: 0x2f5a46 });
-    const expMat = new THREE.MeshBasicMaterial({ color: 0x2c3648 });
+    const roadMat = new THREE.MeshBasicMaterial({ color: 0x354357, fog: false });
+    const railMat = new THREE.MeshBasicMaterial({ color: 0x50816a, fog: false });
+    const expMat = new THREE.MeshBasicMaterial({ color: 0x50617b, fog: false });
     for (const cor of manifest.corridors || []) {
       const mat = cor.kind === "rail" ? railMat : cor.kind === "expressway" ? expMat : roadMat;
       const m = new THREE.Mesh(new THREE.PlaneGeometry(cor.w, cor.d), mat);
@@ -224,7 +224,7 @@ export class MacroCityRenderer {
     this.groundGroup = gg;
     this.root.add(gg);
 
-    // 2) Permanent 10km Skyline Mesh (tall towers >= 95m)
+    // 2) Permanent 10km Skyline Mesh
     const skylineList = Array.isArray(manifest.skyline) ? manifest.skyline : (manifest.buildings || []);
     this.skylineMesh = this._buildInstancedMesh(skylineList, "macro-shinjuku-skyline-10km");
     if (this.skylineMesh) this.root.add(this.skylineMesh);

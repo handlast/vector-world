@@ -417,7 +417,7 @@ class ArenaBridge:
         y = base_pos[:, 1]
         is_shinjuku = self.scene_id == "shinjuku_ruins"
         scales = np.full(env_n, 2.15 if is_shinjuku else 2.05, dtype=np.float32)
-        scales[y <= 0.5] = 2.45
+        scales[y <= 0.5] = 3.98 if self.scene_id == "tokyo_10km" else 2.45
         # Solid cel-shaded architectural vector cubes (core 3.68m, outer 1km LOD 5.85m)
         max_xz = np.maximum(np.abs(base_pos[:, 0]), np.abs(base_pos[:, 2]))
         scales[y > 1.8] = 3.68
