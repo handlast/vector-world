@@ -14,6 +14,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { createScreenCavityAoPass, mountVoxelVisualBench } from "/voxel_visual_bench.js";
 import { WorldSlashOutputPass, preserveCutMask } from "/world_slash_negative.js";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { flightKind, makeLimitlessFlow, advanceLimitless, makePurpleWake, updatePurpleWake } from "/limitless_flow_fx.js";
@@ -290,6 +291,8 @@ const composer = new EffectComposer(
 composer.setPixelRatio(renderer.getPixelRatio());
 composer.setSize(window.innerWidth, window.innerHeight);
 composer.addPass(new RenderPass(scene, camera));
+const cavityAoPass = createScreenCavityAoPass();
+composer.addPass(cavityAoPass);
 const bloom = new UnrealBloomPass(
   new THREE.Vector2(window.innerWidth, window.innerHeight),
   0.15,
@@ -297,6 +300,7 @@ const bloom = new UnrealBloomPass(
   0.94,
 );
 composer.addPass(preserveCutMask(bloom));
+const visualBench = mountVoxelVisualBench({ bloom, cavityAoPass, vectorRenderer });
 const cinemaPass = new ShaderPass(AnimeCinemaShader);
 composer.addPass(cinemaPass);
 composer.addPass(new WorldSlashOutputPass());
@@ -2595,7 +2599,7 @@ function commitSceneFrame({ snapshot, reset }, fullVectorFrame = null) {
   skillAB.sync(snapshot, reset);
   // Keep OutputPass for the vector shader's linear color, but drop the
   // whole-screen effects in this controlled comparison only.
-  bloom.enabled = !skillAB.active;
+  bloom.enabled = !skillAB.active && visualBench.getActivePreset().bloomEnabled;
   cinemaPass.enabled = !skillAB.active;
   if (!wasComparison && skillAB.active) {
     skillAB.savedView = {
@@ -3098,10 +3102,14 @@ function updatePurpleSceneLight(dt) {
   purpleLight.intensity=range*gain*3;
   vectorRenderer.setPurpleLight(point,range,gain,tint[0]);
 }
+let lastVisualBenchFrameAt = performance.now();
 function renderArenaFrame() {
   // Keep the signed-alpha output pass for the entire visible negative slit,
   // including its tail after the projectile leaves the simulation snapshot.
-  if (currentScene !== "tokyo_10km" || route.has("bloom") || worldSlashFx.negative.mesh.visible) {
+  const defaultComposer = currentScene !== "tokyo_10km" || route.has("bloom") || worldSlashFx.negative.mesh.visible;
+  const useComposer = worldSlashFx.negative.mesh.visible || visualBench.shouldUseComposer(defaultComposer);
+  bloom.enabled = !skillAB.active && visualBench.getActivePreset().bloomEnabled;
+  if (useComposer) {
     composer.render();
   } else {
     renderer.render(scene, camera);
@@ -3219,6 +3227,8 @@ function animate() {
   chantHud.place(projectChantSpeaker,innerWidth,innerHeight);
   macroCityRenderer.update(clock.elapsedTime);
   renderArenaFrame();
+  visualBench.tick(frameStart - lastVisualBenchFrameAt);
+  lastVisualBenchFrameAt = frameStart;
   performanceProbe.renderedFrames += 1;
   performanceProbe.frameCount += 1;
   performanceProbe.lastFrameMs = performance.now() - frameStart;
@@ -3660,6 +3670,7 @@ window.__ANIME_ARENA__ = {
   send,
   setCameraMode,
   cycleCameraMode,
+  visualBench,
   captureDataURL() {
     renderArenaFrame();
     return renderer.domElement.toDataURL("image/png");

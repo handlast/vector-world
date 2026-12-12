@@ -66,6 +66,7 @@ const FILL_VERTEX = /* glsl */ `
   varying vec3 vWorldPos;
   varying float vVisible;
   varying float vMat;
+  varying vec3 vLocalPos;
 
   ${CITY_GROUND_SHAPE}
 
@@ -83,6 +84,7 @@ const FILL_VERTEX = /* glsl */ `
     vNormalWorld = normalize(normal);
     vColor = instanceColorScale.rgb;
     vMat = instanceMaterial;
+    vLocalPos = position;
     gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
   }
 `;
@@ -105,12 +107,14 @@ const FILL_FRAGMENT = /* glsl */ `
   uniform vec4 uPurpleLight;
   uniform float uPurpleGain;
   uniform vec3 uLimitlessTint;
+  uniform float uVoxelBevelAo;
 
   varying vec3 vNormalWorld;
   varying vec3 vColor;
   varying vec3 vWorldPos;
   varying float vVisible;
   varying float vMat;
+  varying vec3 vLocalPos;
 
   vec3 evalTokyoIBL(vec3 R, float rough) {
     // Fast analytical nocturnal Tokyo sky + warm 3000K city-horizon glow + wet street bounce
@@ -640,6 +644,21 @@ const FILL_FRAGMENT = /* glsl */ `
       finalColor*=mix(vec3(1.),vec3(1.,.66,.69),saturatedRed*clamp(x,0.,.83));
       finalColor=1.-(1.-clamp(finalColor,0.,1.))*(1.-wash*clamp(x,0.,.93));
     }
+    if (uVoxelBevelAo > 0.001) {
+      float camDist = length(cameraPosition - vWorldPos);
+      float aoFade = (1.0 - smoothstep(9.0, 54.0, camDist)) * uVoxelBevelAo;
+      if (aoFade > 0.002) {
+        vec2 fuv = abs(N.x) > 0.5 ? vLocalPos.zy : (abs(N.y) > 0.5 ? vLocalPos.xz : vLocalPos.xy);
+        vec2 af = abs(fuv);
+        float edgeDist = 0.5 - max(af.x, af.y);
+        float seam = smoothstep(0.0, 0.13, edgeDist);
+        float corner = smoothstep(0.32, 0.5, min(af.x, af.y));
+        float seamAo = mix(1.0, (0.76 + 0.24 * seam) * (1.0 - 0.14 * corner), clamp(aoFade, 0.0, 1.4));
+        float bevelBand = smoothstep(0.015, 0.055, edgeDist) * (1.0 - smoothstep(0.055, 0.125, edgeDist));
+        float litEdge = max(0.0, dot(N, normalize(uKeyDir))) * 0.11 + 0.025;
+        finalColor = finalColor * seamAo + vec3(litEdge * bevelBand * clamp(aoFade, 0.0, 1.25));
+      }
+    }
     gl_FragColor = vec4(finalColor, 1.0);
   }
 `;
@@ -762,6 +781,7 @@ function createInstancedLayer({
       uPurpleLight: { value: new THREE.Vector4() },
       uPurpleGain: { value: 0 },
       uLimitlessTint: { value: new THREE.Vector3(.61,.10,.91) },
+      uVoxelBevelAo: { value: 1.0 },
     },
     side: THREE.FrontSide,
     depthWrite: true,
@@ -1503,6 +1523,13 @@ export class VectorArenaRenderer {
 
     if (moved) {
       this.cityLayer.posAttr.needsUpdate = true;
+    }
+  }
+
+  setVoxelBevelAo(strength = 1.0) {
+    const v = Math.max(0, Math.min(2.0, Number(strength) || 0));
+    for (const layer of [this.envLayer, this.cityLayer, this.actorLayer]) {
+      layer.fillMaterial.uniforms.uVoxelBevelAo.value = v;
     }
   }
 
