@@ -24,11 +24,21 @@ const TWO_FINGERS = Object.freeze({
 const ONE_FINGER = Object.freeze({
   ...TWO_FINGERS,middle:[1.51,0,0,.94],
 });
-const FLICK = Object.freeze({
-  ...TWO_FINGERS,thumb:[.29,-.15,0,.22],index:[.06,.10,0,.02],middle:[.11,-.12,0,.02],ring:[1.34,0,0,.84],
+// Thumb and middle pads meet on the three-phalange rig.
+const PINCH = Object.freeze({
+  thumb:[1.01,-.32,.02,.69], index:[.57,.17,0,.97], middle:[1.41,.18,-.08,1.70],
+  ring:[1.36,-.08,0,1.22], pinky:[1.48,-.14,0,1.18],
 });
-const KNIFE_HAND = Object.freeze({
-  thumb:[.65,-.02,0,.52],index:[.02,0,0,0],middle:[.02,0,0,0],ring:[.03,0,0,0],pinky:[.06,0,0,0],
+const FLICK = Object.freeze({
+  ...PINCH, thumb:[.28,.30,0,.18], middle:[.01,-.04,0,.02],
+});
+const TRACE = Object.freeze({
+  thumb:[.33,.74,0,.32], index:[.02,.10,0,.02], middle:[1.29,.02,0,1.31],
+  ring:[1.42,-.04,0,1.28], pinky:[1.54,-.10,0,1.22],
+});
+const CONTACT = Object.freeze({
+  thumb:[.08,1.41,0,.23], index:[.02,.33,0,.02], middle:[.02,.04,0,.02],
+  ring:[.03,-.19,0,.04], pinky:[.05,-.62,0,.06],
 });
 const CUP_RIGHT = Object.freeze({
   thumb:[.57,-.23,0,.34],index:[.20,.09,0,.31],middle:[.26,.01,0,.35],ring:[.32,-.04,0,.41],pinky:[.39,-.08,0,.45],
@@ -53,20 +63,22 @@ export function fpsCastLocalReleaseAt(name) {
   return Object.hasOwn(RELEASE_AT,name) ? RELEASE_AT[name] : null;
 }
 
-export function fpsCastPose(name, stage, progress) {
+export function fpsCastPose(name, stage, progress, director = false) {
   if (!Object.hasOwn(RELEASE_AT,name) || !["windup","release"].includes(stage)) return null;
   const p=clamp(progress), firing=stage==="release";
   const loaded=(end=.44)=>smooth(p,0,end);
   const recover=(start=.50)=>1-smooth(p,start,1);
-  let left, right, charge="none";
+  let left, right, charge="none", merge=0;
 
   if (name==="sign_blue") {
     // Two leading fingers present outward, then draw in towards the caster.
     const reach=firing?1:smooth(p,.10,.87);
     const draw=firing?smooth(p,0,.42):0;
+    const hook=firing?smooth(p,.04,.48):0;
     const weight=firing?recover(.45):loaded(.36);
     right=hand([.155-.046*reach+.065*draw,-.182-.021*draw,-.53-.12*reach+.17*draw],
-      [.58+.19*draw,-.10-.17*draw,.12+.22*draw],TWO_FINGERS,weight);
+      [.58+.19*draw,-.10-.17*draw,.12+.22*draw],
+      blendFingers(TWO_FINGERS,{...TWO_FINGERS,index:[.26,.1,0,.48],middle:[.32,-.04,0,.53]},hook),weight);
     left=hand([-.213,-.218,-.51],[.22,.19,-.30],CUP_LEFT,weight*.60);
     if (!firing && p>.12) charge="blue";
   } else if (name==="sign_red") {
@@ -76,36 +88,49 @@ export function fpsCastPose(name, stage, progress) {
     const releaseKick=firing?smooth(p,.27,.53)*.065:0;
     const weight=firing?recover(.38):loaded(.30);
     right=hand([.112-.049*step,-.183+.022*step-.016*(releaseKick/.065),-.526-.232*step+releaseKick],
-      [.65-.12*step+.09*(releaseKick/.065),-.13+.09*step,.23-.12*step],ONE_FINGER,weight);
+      [.65-.12*step+.09*(releaseKick/.065),-.13+.09*step,.23-.12*step],
+      blendFingers(ONE_FINGER,{...ONE_FINGER,thumb:[.25,.42,0,.16]},step),weight);
     left=hand([-.218,-.221,-.50],[.24,.26,-.36],CUP_LEFT,weight*.69);
     if (!firing && p>.11) charge="red";
   } else if (name==="sign_purple" || name==="sign_unlimited_purple") {
-    // Bring two channels together first; one fused charge appears only once
-    // the gap is small. Heavy Purple holds slightly longer, then opens wider.
+    // Gather both channels, hold the pinch, then release the thumb just
+    // before the middle finger springs forward. The off hand clears the shot.
     const heavy=name==="sign_unlimited_purple";
-    const converge=firing?1:smooth(p,heavy ? .19 : .12,heavy ? .86 : .78);
+    const converge=firing?1:smooth(p,heavy ? .19 : .12,heavy ? .78 : .72);
+    const pinch=firing?1:smooth(p,.36,.77);
     const push=firing?smooth(p,0,heavy ? .45 : .35):0;
+    const flick=firing?smooth(p,.025,heavy ? .20 : .15):0;
     const weight=firing?recover(heavy ? .64 : .49):loaded(.30);
-    const gap=.190-.127*converge+(heavy ? .095 : .069)*push;
-    const baseY=-.195+.018*push, baseZ=-.56-.046*converge-(heavy ? .190 : .139)*push;
-    left=hand([-gap,baseY,baseZ],[.26+.17*push,-.19-.44*converge+.38*push,-.24-.12*converge+.18*push],
+    const gap=.19-.12*converge+(heavy ? .11 : .081)*push;
+    // Director releases start the forward drive immediately. Keep the
+    // finger timing independent so the flick stays visible for several frames.
+    const drive=director && firing ? smooth(p,0,.055) : push;
+    const depth=-.56+.115*converge-(heavy ? .20 : .145)*drive;
+    left=hand([-gap,-.19+.035*converge-.05*push,depth-.12*converge],
+      [.39+.32*converge,-.31-.24*converge,-.24-.25*converge],
       blendFingers(CUP_LEFT,PALM_LEFT,push),weight);
-    right=hand([gap,baseY,baseZ],[.26+.17*push,.19+.44*converge-.38*push,.24+.12*converge-.18*push],
-      blendFingers(CUP_RIGHT,PALM_RIGHT,push),weight);
-    if (!firing && p>.13) charge=converge>.76?"purple":"split";
+    const fingers=firing
+      ? {...blendFingers(PINCH,FLICK,flick),
+        thumb:PINCH.thumb.map((v,i)=>v+(FLICK.thumb[i]-v)*smooth(p,0,.09))}
+      : blendFingers(CUP_RIGHT,PINCH,pinch);
+    right=hand([gap,-.19+.15*converge-.037*push,depth],
+      [.45+.09*pinch+.13*flick,.19+.12*pinch,-.18-1.18*pinch+.62*flick],
+      fingers,weight);
+    merge=smooth(p,.38,heavy ? .74 : .70);
+    if (!firing && p>.13) charge=merge===1?"purple":"split";
   } else if (name==="sign_dismantle") {
-    // A quick finger flick, not a shoulder-led chopping motion like Cleave.
-    const cock=firing?1:smooth(p,.05,.80);
-    const snap=firing?smooth(p,0,.25):0;
-    right=hand([.196+.022*cock-.128*snap,-.189+.022*cock-.011*snap,-.56+.036*cock-.184*snap],
-      [.65+.11*cock-.17*snap,-.23-.06*cock+.30*snap,.37+.05*cock-.35*snap],FLICK,
-      firing?recover(.29):loaded(.33));
+    // Trace a diagonal seam with the index while the other digits stay folded.
+    const trace=firing?smooth(p,0,.36):0;
+    right=hand([-.055+.227*trace,-.18+.144*trace,-.55-.087*trace],
+      [1.21-.16*trace,.20-.12*trace,-.21+.29*trace],TRACE,
+      firing?recover(.44):loaded(.55));
   } else {
-    // Right-side vertical palm chambers, travels lower and across the chest,
-    // then returns to guard. Positive pitch keeps the sleeve below the digits.
-    const cut=firing?smooth(p,0,.54):0;
-    right=hand([.205-.285*cut,-.159-.123*cut,-.57-.19*cut],
-      [.72-.54*cut,-.21+.34*cut,.45-.92*cut],KNIFE_HAND,firing?recover(.52):loaded(.43));
+    // Turn the back of the hand toward the camera, fan the fingers and
+    // stop the palm flat against the contact plane before withdrawing.
+    const press=firing?smooth(p,0,.46):0;
+    right=hand([.111-.172*press,-.035-.045*press,-.47-.12*press],
+      [1.14+.43*press,-.61-1.40*press,.13*(1-press)],
+      blendFingers(PALM_RIGHT,CONTACT,.35+.65*press),firing?recover(.65):loaded(.56));
   }
-  return {left,right,charge};
+  return {left,right,charge,merge};
 }

@@ -4,22 +4,10 @@ import { fpsCastPose, fpsCastLocalReleaseAt } from "./fps_reworked_cast_poses.js
 import { gojoCastBeat } from "./gojo_cast_motion.js";
 import { sampleBasicAttack } from "./basic_attack_motion.js";
 import { makeDrawnFurnace, placeDrawnFurnace } from "./furnace_flame_fx.js";
+import { makeKit } from "./voxel_models/voxel-kit.js";
 
-/**
- * 3D Cel-Shaded First-Person Hands & Authentic JJK Mudra / Hand-Sign Viewmodel.
- * Attached directly to the PerspectiveCamera so the player sees sculpted hands
- * performing Gojo's Taishakuten Mudra (Unlimited Void), Blue/Red/Purple merges,
- * Black Flash fists, and Sukuna's Enmaten Mudra (Malevolent Shrine) & Furnace flame.
- */
-
-function celMat(hex, emissiveHex = 0x000000, emissiveIntensity = 0.0) {
-  return new THREE.MeshToonMaterial({
-    color: hex,
-    emissive: emissiveHex,
-    emissiveIntensity,
-  });
-}
-
+// The close-up rig uses a finer grid than the full-body figures so each
+// joint can move independently. One surface mesh per rigid part.
 function buildArticulatedHand(side, palette) {
   // side: -1 = left, +1 = right
   const arm = new THREE.Group();
@@ -33,41 +21,53 @@ function buildArticulatedHand(side, palette) {
   const forearmLength = forearm.length();
   forearm.normalize();
   const forearmRotation = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), forearm);
-  const sleeve = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.059, 0.042, forearmLength, 10),
-    celMat(palette.sleeve),
-  );
-  sleeve.quaternion.copy(forearmRotation);
-  sleeve.position.copy(wrist).lerp(elbow, 0.5);
-  arm.add(sleeve);
-
-  // Open cuff rim plus a small accent; no opaque gold disk over the palm.
-  const cuff = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.046, 0.046, 0.024, 10, 1, true),
-    celMat(palette.sleeve),
-  );
+  const { part } = makeKit(palette, .01);
+  const forearmPivot = new THREE.Group();
+  forearmPivot.position.copy(wrist);
+  arm.add(forearmPivot);
+  const cuff = part(forearmPivot, "wrist", [0,0,0], box => {
+    box(-4,4,0,8,-4,4, palette.mark ? "skin" : "cloth");
+    if (palette.mark) {
+      for (const y of [2,5]) box(-4,4,y,y+1,-4,4,"mark");
+    } else {
+      box(-4,4,0,2,-4,4,"shade");
+      box(-3,0,3,4,3,4,"fold");
+      box(-1,2,4,5,3,4,"fold");
+    }
+  });
   cuff.quaternion.copy(forearmRotation);
-  cuff.position.copy(wrist).addScaledVector(forearm, 0.013);
-  arm.add(cuff);
-  const cuffButton = new THREE.Mesh(new THREE.SphereGeometry(0.010, 7, 5), celMat(palette.cuff));
-  cuffButton.position.copy(cuff.position).add(new THREE.Vector3(side * 0.023, 0.032, 0));
-  arm.add(cuffButton);
+  const sleeve = part(cuff, "forearm", [0,8,0], box => {
+    box(-4,4,0,6,-4,4, palette.mark ? "skin" : "cloth");
+    box(-5,5,6,24,-5,5, palette.mark ? "skin" : "shade");
+    box(-4,-3,6,12,4,5, palette.mark ? "mark" : "fold");
+    box(-3,-2,12,18,4,5, palette.mark ? "mark" : "fold");
+  });
 
-  // Palm
-  const skinMat = celMat(palette.skin);
-  // A palm tapers from a narrow wrist into broad knuckles; an extruded
-  // six-sided silhouette leaves room for a distinct thumb web.
-  const outline = new THREE.Shape();
-  [[-.035,.054],[-.047,.015],[-.049,-.036],[-.035,-.050],[.033,-.052],[.047,-.039],[.044,.013],[.031,.054]]
-    .forEach(([x,z],i) => i ? outline.lineTo(x*side,-z) : outline.moveTo(x*side,-z));
-  outline.closePath();
-  const palmGeo = new THREE.ExtrudeGeometry(outline, {depth:.024, bevelEnabled:true,
-    bevelThickness:.004, bevelSize:.004, bevelSegments:1, steps:1, curveSegments:1});
-  palmGeo.rotateX(-Math.PI/2).translate(0,-.012,0);
-  const palm = new THREE.Mesh(palmGeo, skinMat);
-  palm.name = "palm";
-  palm.position.set(0, -0.015, 0.01);
-  arm.add(palm);
+  // Keep the elbow below frame as the wrist turns. Only the section
+  // behind the wrist bands stretches, so their spacing stays fixed.
+  const direction = new THREE.Vector3();
+  const turn = new THREE.Quaternion();
+  function poseForearm(weight, across = 0) {
+    forearmPivot.quaternion.identity();
+    if (weight > 0) {
+      direction.set(side * .31 - .76 * across, -.68, .32).normalize()
+        .applyQuaternion(turn.copy(arm.quaternion).invert());
+      forearmPivot.quaternion.slerp(turn.setFromUnitVectors(forearm, direction), weight);
+    }
+    const length = THREE.MathUtils.lerp(forearmLength, .68 / arm.scale.y, weight);
+    sleeve.scale.y = (length - .08) / .24;
+  }
+
+  const palm = part(arm, "palm", [0,0,0], box => {
+    box(-4,4,-2,1,-5,5,"skin");
+    box(-5,5,-2,1,-5,2,"skin");
+    box(-5,5,-2,-1,-5,-4,"skinS");
+    box(-4,4,1,2,-4,2,"skin");
+    box(-3,3,1,2,-4,-3,"skinH");
+    box(-1,1,1,2,-2,0,palette.mark ? "mark" : "skinH");
+    box(side > 0 ? -6 : 4,side > 0 ? -4 : 6,-1,1,-1,2,"skinH");
+  });
+  palm.position.set(0, -.01, .005);
 
   // 5 Articulated fingers (thumb, index, middle, ring, pinky)
   const fingers = {};
@@ -81,17 +81,17 @@ function buildArticulatedHand(side, palette) {
   for (const [name, fx, fy, fz, radius, len] of specs) {
     const pivot = new THREE.Group();
     pivot.position.set(fx, fy, fz);
-    // Three tapered phalanges rather than a single cylinder hinged like a
-    // lever. Curl distributes over two additional knuckles; straight poses
-    // keep visible finger gaps and all five fingertips stay independent.
     const joints=[], parts=name==="thumb" ? [.54,.46] : [.43,.32,.25];
     let joint=pivot;
     for (let i=0;i<parts.length;i++) {
-      const l=len*parts[i], width=radius*.68*(1-.12*i);
-      const seg=new THREE.Mesh(new THREE.CylinderGeometry(width*.82,width,l+.001,7),skinMat);
-      seg.rotation.x=-Math.PI*.5;
-      seg.position.z=-l*.5;
-      joint.add(seg);
+      const l = len * parts[i], width = radius * 1.25 * (1 - .10 * i);
+      const seg = part(joint, name + "-" + i, [0,0,0], box => {
+        box(-1,1,-1,1,-3,0,"skin");
+        box(-1,1,-1,0,-1,0,"skinS");
+        if (i === parts.length - 1) box(-1,1,0,1,-3,-1,"skinH");
+      });
+      seg.scale.set(width / .02, width / .02, (l + .002) / .03);
+      seg.position.z = .001;
       const next=new THREE.Group(); next.position.z=-l;
       joint.add(next);
       if (i<parts.length-1) joints.push(next);
@@ -108,7 +108,7 @@ function buildArticulatedHand(side, palette) {
   fxAnchor.position.set(0, 0.02, -0.15);
   arm.add(fxAnchor);
 
-  return { arm, palm, fingers, fxAnchor, side };
+  return { arm, palm, fingers, fxAnchor, side, poseForearm };
 }
 
 function jointBend([curl, , , distal], thumb, index) {
@@ -161,9 +161,9 @@ export class FpsHandRig {
 
   _paletteFor(preset) {
     if (preset === "ryomen_sukuna") {
-      return { sleeve: 0x26121b, cuff: 0x0b070c, skin: 0xc89786, accent: 0xff284d };
+      return { skin: 0xe6a28a, skinH: 0xf2b99c, skinS: 0xb76262, mark: 0x331e2c };
     }
-    return { sleeve: 0x151e34, cuff: 0xd9b86c, skin: 0xd8aa96, accent: 0x4ee8ff };
+    return { skin: 0xe8b49d, skinH: 0xf6c6b1, skinS: 0xb98278, cloth: 0x323a53, shade: 0x24283d, fold: 0x404b67 };
   }
 
   _buildForPreset(preset) {
@@ -358,12 +358,7 @@ export class FpsHandRig {
       phase = THREE.MathUtils.clamp((p - .78) / .22, 0, 1);
     }
     const fusion = g === "sign_purple" || g === "sign_unlimited_purple";
-    // The director starts Purple's forward drive immediately on confirmation.
-    // Advance just the initial push, then rejoin the authored recovery.
-    const pushEnd = g === "sign_unlimited_purple" ? .45 : .35;
-    const trackPhase = fusion && released && observedGesture && phase < pushEnd
-      ? pushEnd * smooth(phase, 0, .055) : phase;
-    const tracked = fpsCastPose(g, stage, trackPhase);
+    const tracked = fpsCastPose(g, stage, phase, Boolean(observedGesture));
     const staged = g === "sign_shrine_seal" || g === "sign_fuga" || g === "sign_world_slash";
     const guards = staged && [
       [lPos, lRot, lPos.clone(), lRot.clone()],
@@ -434,8 +429,11 @@ export class FpsHandRig {
     } else if (g === "sign_shrine_seal") {
       // Palms face each other. Keep the two extended fingers on each
       // hand paired with their opposite fingertips on the midline.
-      lPos.set(-.071,-.188,-.55);
-      rPos.set( .071,-.188,-.55);
+      const lock = released || stage === "open" ? 1 : smooth(phase, .38, .72);
+      lPos.set(-.071,-.188 + .034 * lock,-.55);
+      rPos.set( .071,-.188 + .034 * lock,-.55);
+      lPos.x -= .035 * (1 - lock);
+      rPos.x += .035 * (1 - lock);
       lRot.copy(SHRINE_LEFT_WRIST);
       rRot.copy(SHRINE_RIGHT_WRIST);
       const shrineFingers = {
@@ -460,6 +458,12 @@ export class FpsHandRig {
       apply(this.left, lPos, lRot, tracked.left);
       apply(this.right, rPos, rRot, tracked.right);
 
+      // Clear the crossing forearm without changing the off-hand guard.
+      if (g === "sign_cleave" || g === "sign_dismantle") {
+        lPos.y -= .095 * tracked.right.weight;
+        lPos.x -= .04 * tracked.right.weight;
+      }
+
       // Layer the director's anticipation over the authored local tracks.
       if (g === "sign_blue" && observedGesture && !released) {
         // Reach out first so the pull continues through the release.
@@ -468,8 +472,6 @@ export class FpsHandRig {
         const recoil = smooth(phase, 0, .065) * (1 - smooth(phase, .065, .26));
         rPos.z += .135 * recoil;
         rPos.y += .055 * recoil;
-      } else if (g === "sign_cleave") {
-        this.right.fingers.thumb.rotation.x -= .42 * tracked.right.weight;
       }
 
       this.blueOrb.visible = tracked.charge === "blue" || tracked.charge === "split";
@@ -487,11 +489,12 @@ export class FpsHandRig {
       }
     } else if (g === "sign_fuga") {
       // Keep the pulling hand inside the lower right edge at full draw.
-      const snap = released ? smooth(phase, 0, .22) : 0;
+      const snap = released ? smooth(phase, 0, .18) : 0;
+      const recoil = snap * (1 - smooth(phase, .18, .52));
       lPos.set(-.146, -.19, -.679);
       lRot.set(1.08, -.07, .11);
-      rPos.set(.029 + .17 * draw + .026 * snap, -.135 + .024 * snap, -.625 + .17 * draw);
-      rRot.set(.73 - .14 * draw, .16 - .29 * draw, .41 + .18 * draw);
+      rPos.set(.029 + .17 * draw + .026 * snap, -.135 + .024 * snap + .024 * recoil, -.625 + .17 * draw - .034 * recoil);
+      rRot.set(.73 - .14 * draw, .16 - .29 * draw, .41 + .18 * draw + .24 * recoil);
       const guide = {thumb:[.85,.15,0,.76],index:[.02,.06,0,.02],
         middle:[.035,-.06,0,.025],ring:[1.45,0,0,1.19],pinky:[1.48,0,0,1.23]};
       const hook = {thumb:[.87,-.17,0,.65],index:[.63,.06,0,1.33],
@@ -513,10 +516,11 @@ export class FpsHandRig {
       // A vertical clasp, then a forward point. Keep the cue in the
       // silhouette instead of putting another ring over the crosshair.
       const aim = stage === "release" ? smooth(phase,0,.23) : 0;
+      const slice = released ? smooth(phase,.23,.49) : 0;
       lPos.set(lerp(-.041,-.21,aim),lerp(-.165,-.278,aim),lerp(-.596,-.49,aim));
-      rPos.set(lerp(.036,.033,aim),lerp(-.179,-.207,aim),lerp(-.538,-.75,aim));
+      rPos.set(lerp(.036,.095,aim)-.19*slice,lerp(-.179,-.115,aim)-.09*slice,lerp(-.538,-.75,aim));
       lRot.set(lerp(.84,.24,aim),lerp(-.31,.10,aim),lerp(-.46,-.20,aim));
-      rRot.set(lerp(1.02,.58,aim),lerp(.23,.05,aim),lerp(.48,-.13,aim));
+      rRot.set(lerp(1.02,.58,aim),lerp(.23,.05,aim),lerp(.48,-.13,aim)-.39*slice);
       const outer = {thumb:[.48,.20,0,.60],index:[.80,.11,0,.71],
         middle:[.84,0,0,.74],ring:[1.16,0,0,.98],pinky:[1.22,0,0,.95]};
       const inner = {thumb:[.62,.14,0,.70],index:[.07,-.13,0,.10],
@@ -566,7 +570,10 @@ export class FpsHandRig {
     const tangent = Math.tan(THREE.MathUtils.degToRad(this.camera.fov * 0.5));
     const widthFit = Math.min(1, aspect / 1.26);
     const armScale = Math.min(0.88, Math.max(0.46, aspect / 1.12));
-    const horizontalMargin = Math.min(0.78, 0.55 + aspect * 0.20);
+    // Leave room for the outer digits during the fan and string release.
+    const extraSpace = g === "sign_cleave" ? smooth(tracked?.right.weight ?? 0, 0, .25)
+      : g === "sign_fuga" ? weight : 0;
+    const horizontalMargin = Math.min(.78, .55 + aspect * .20) - .21 * (1 - widthFit) * extraSpace;
     const fit = (point) => {
       const height = Math.max(0.12, -point.z) * tangent;
       const width = height * aspect;
@@ -577,7 +584,7 @@ export class FpsHandRig {
     fit(rPos);
     if (g === "sign_shrine_seal") {
       // Fit the gap to the scaled finger lengths, even on a narrow screen.
-      const gap = .071 * widthFit - .095 * armScale;
+      const gap = .071 * widthFit - .094 * armScale;
       lPos.x += gap * weight;
       rPos.x -= gap * weight;
     }
@@ -590,6 +597,9 @@ export class FpsHandRig {
     this.left.arm.rotation.copy(lRot);
     this.right.arm.position.copy(rPos);
     this.right.arm.rotation.copy(rRot);
+    this.left.poseForearm(staged ? weight : tracked?.left?.weight ?? 0);
+    this.right.poseForearm(staged ? weight : tracked?.right?.weight ?? 0,
+      g === "sign_cleave" && released ? smooth(phase, 0, .46) : 0);
     // Posed fingertip -> viewmodel-local. Do this *after* viewport fit and
     // joint rotation so a portrait viewport or a moving camera cannot detach it.
     const atTip=(hand,out)=>{
@@ -611,11 +621,18 @@ export class FpsHandRig {
         .071 * Math.sqrt(widthFit) * smooth(weight, .49, 1));
     }
     if(this.blueOrb.visible || this.redOrb.visible || this.purpleOrb.visible) {
-      atTip(this.right,this.castTip);
-      if(fusion)atTip(this.left,this.otherCastTip);
-      if(this.blueOrb.visible)this.blueOrb.position.copy(fusion?this.otherCastTip:this.castTip);
-      if(this.redOrb.visible)this.redOrb.position.copy(this.castTip);
-      if(this.purpleOrb.visible)this.purpleOrb.position.copy(this.castTip).lerp(this.otherCastTip,.5);
+      if (this.blueOrb.visible) atTip(fusion ? this.left : this.right, this.blueOrb.position);
+      if (this.redOrb.visible) atTip(this.right, this.redOrb.position);
+      if (fusion) {
+        // Pull the two channels onto the actual finger pads before fusion.
+        const { thumb, middle } = this.right.fingers;
+        thumb.userData.tip.getWorldPosition(this.castTip);
+        middle.userData.tip.getWorldPosition(this.otherCastTip);
+        const focus = this.purpleOrb.position.copy(this.castTip).lerp(this.otherCastTip, .5);
+        this.root.worldToLocal(focus);
+        this.redOrb.position.lerp(focus, tracked.merge);
+        this.blueOrb.position.lerp(focus, tracked.merge);
+      }
       this.blueOrb.scale.multiplyScalar(this.blueOrb.visible ? .56 : 1);
       this.redOrb.scale.multiplyScalar(this.redOrb.visible ? .56 : 1);
     }

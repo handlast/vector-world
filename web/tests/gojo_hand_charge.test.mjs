@@ -7,7 +7,7 @@ const {Scene,PerspectiveCamera,Vector3} = await import('three');
 const {FpsHandRig}=await import('../fps_hand_rig.js');
 const {AnimeCombatRig}=await import('../anime_combat_rig.js');
 const {hasHandCharge}=await import('../anime_fx_director.js');
-test('on desktop and portrait, the first-person charge rides the animated index finger and vanishes on release',()=>{
+test('on desktop and portrait, the first-person charge follows the posed fingertips and vanishes on release',()=>{
  for(const aspect of [920/570,420/790]){
   const cam=new PerspectiveCamera(65,aspect,.01,200),hands=new FpsHandRig(cam);
   cam.position.set(-3,7,8);cam.rotation.set(.1,.6,.3);hands.setVisible(true);
@@ -15,8 +15,13 @@ test('on desktop and portrait, the first-person charge rides the animated index 
   for(const [gesture,prop] of [['sign_blue','blueOrb'],['sign_red','redOrb'],['sign_purple','purpleOrb']]){
     hands.update(.1,false,{name:gesture,stage:'windup',progress:.80});
     assert.equal(hands[prop].visible,true);
-    const expected=point(hands.right);
-    if(gesture==='sign_purple')expected.lerp(point(hands.left),.5);
+    let expected=point(hands.right);
+    if(gesture==='sign_purple'){
+      const tip=name=>hands.right.fingers[name].userData.tip.getWorldPosition(new Vector3());
+      const thumb=tip('thumb'), middle=tip('middle');
+      assert.ok(thumb.distanceTo(middle)<.018*hands.right.arm.scale.x);
+      expected=hands.root.worldToLocal(thumb.lerp(middle,.5));
+    }
     assert.ok(hands[prop].position.distanceTo(expected)<1e-7);
     hands.update(.1,false,{name:gesture,stage:'release',progress:.9});
     assert.equal(hands[prop].visible,false);

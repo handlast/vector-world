@@ -228,7 +228,7 @@ test("successive confirmed Cleaves pivot once at the same point in four distinct
   assert.equal(fx.diagnostics.active[0].baseHeading, 0);
 });
 
-test("FPS open knife-hand rises at right then descends across the display without any skill props", () => {
+test("FPS Cleave spreads all five fingers and presses forward without any skill props", () => {
   for (const aspect of [16/9, 9/16]) {
     const camera = new PerspectiveCamera(58, aspect, .05, 100);
     const hands = new FpsHandRig(camera);
@@ -241,6 +241,7 @@ test("FPS open knife-hand rises at right then descends across the display withou
     hands.update(1/60, false, { name:"sign_cleave", stage:"release", progress:.62 });
     const chop = hands.handMeshes.right;
     assert.ok(chamber.visible && chop.visible, {aspect,chamber,chop});
+    assert.ok(chop.mount[2] < chamber.mount[2] - .1);
     assert.ok(chop.mount[0] < chamber.mount[0] && chop.mount[1] < chamber.mount[1]);
     assert.ok(Object.entries(chop.fingerCurl).filter(([f])=>f!=="thumb").every(([,curl])=>curl<.1));
     assert.equal(hands.sealRing.visible, false);
@@ -333,8 +334,9 @@ test("first-person casting fingers actually bend at the knuckles, show different
         assert.ok(pivot.userData.knuckles.length===(finger==="thumb"?1:2));
       }
       const r=hands.handMeshes.right.fingerCurl;
-      if(name==="sign_cleave") assert.ok(r.thumb>1 && r.index<.1 && r.middle<.1 && r.ring<.1 && r.pinky<.1);
-      if(name.includes("dismantle")) assert.ok(r.index<.12 && r.middle<.12 && r.ring>1 && r.pinky>1);
+      if(name==="sign_cleave") assert.ok(r.thumb<.3 && r.index<.1 && r.middle<.1 && r.ring<.1 && r.pinky<.1);
+      if(name==="sign_dismantle") assert.ok(r.index<.1 && r.middle>1 && r.ring>1 && r.pinky>1);
+      if(name==="sign_zero_dismantle") assert.ok(r.index<.12 && r.middle<.12 && r.ring>1 && r.pinky>1);
       if(name==="sign_fuga") for(const f of ["index","pinky"])
         assert.equal(hands.left.fingers[f].rotation.y,-hands.right.fingers[f].rotation.y);
     }
