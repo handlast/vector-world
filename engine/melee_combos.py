@@ -132,10 +132,26 @@ BASIC_ATTACK_MOTIONS = {
 }
 
 COMBO_RESET_WINDOW = 1.85
-BLACK_FLASH_BASE_CHANCE = 0.16
-BLACK_FLASH_ZONE_BONUS = 0.18
 BLACK_FLASH_DAMAGE_MULT = 2.5
 BLACK_FLASH_ZONE_DURATION = 12.0
+BLACK_FLASH_ZONE_FADE_SECONDS = 6.0
+BLACK_FLASH_MOVE_BONUS_CAP = 0.06
+
+
+@dataclass(frozen=True)
+class BlackFlashProfile:
+    opener: float
+    zone_bonus: float
+    chain_bonus: float
+    chance_cap: float
+
+
+_STANDARD_BLACK_FLASH = BlackFlashProfile(.12, .22, .025, .53)
+_BLACK_FLASH_PROFILES = {
+    "ryomen_sukuna": BlackFlashProfile(.14, .30, .040, .72),
+    # Data only: used if the Yuji preset is added to the roster.
+    "yuji_itadori": BlackFlashProfile(.15, .34, .045, .77),
+}
 
 
 def get_melee_kit(preset: str) -> tuple[MeleeMove, ...]:
@@ -146,15 +162,27 @@ def in_black_flash_zone(actor, now: float) -> bool:
     return float(getattr(actor, "_black_flash_zone_until", 0.0)) > float(now)
 
 
+def black_flash_chance(actor, move: MeleeMove, now: float) -> float:
+    """Per eligible impact, not a chance to activate an independent skill."""
+    profile = _BLACK_FLASH_PROFILES.get(getattr(actor, "preset", ""), _STANDARD_BLACK_FLASH)
+    move_bonus = min(BLACK_FLASH_MOVE_BONUS_CAP, max(0., move.black_flash_bonus_chance * .35))
+    opener = profile.opener + move_bonus
+    remaining = float(getattr(actor, "_black_flash_zone_until", 0.0)) - now
+    if remaining <= 0.0:
+        return opener
+    consecutive = max(0, int(getattr(actor, "_black_flash_streak", 0)))
+    boosted = min(profile.chance_cap, opener + profile.zone_bonus
+                  + max(0, consecutive - 1) * profile.chain_bonus)
+    # Keep the first half of Zone strong, then fade without a discontinuity.
+    return opener + (boosted - opener) * min(1., remaining / BLACK_FLASH_ZONE_FADE_SECONDS)
+
+
 def _roll_passive_black_flash(actor, move: MeleeMove, now: float) -> bool:
     """Black Flash is a passive spatial-cursed-energy distortion on melee hits."""
     if getattr(actor, "_force_next_black_flash", False):
         actor._force_next_black_flash = False
         return True
-    chance = BLACK_FLASH_BASE_CHANCE + move.black_flash_bonus_chance
-    if in_black_flash_zone(actor, now):
-        chance += BLACK_FLASH_ZONE_BONUS
-    return random.random() < min(0.65, chance)
+    return random.random() < black_flash_chance(actor, move, now)
 
 
 def resolve_melee_contact(game, actor, opponent, hit_pos, *, origin=None, director=None, invulnerable=False, lethal=False) -> dict:
@@ -186,15 +214,21 @@ def resolve_melee_contact(game, actor, opponent, hit_pos, *, origin=None, direct
 
     # A successful guard consumes the contact without opening a Black Flash roll.
     bf_proc = not guard_active and _roll_passive_black_flash(actor, move, now)
-    zone_mult = 1.20 if in_black_flash_zone(actor, now) else 1.0
+    in_zone_before = in_black_flash_zone(actor, now)
+    zone_mult = 1.20 if in_zone_before else 1.0
     damage = min(damage_room, round(move.damage * zone_mult * (BLACK_FLASH_DAMAGE_MULT if bf_proc else 1.0)
                                     * (guard.damage_mult if guard_active else 1.0), 1))
 
     if bf_proc:
+        previous_streak = int(getattr(actor, "_black_flash_streak", 0)) if in_zone_before else 0
+        actor._black_flash_streak = previous_streak + 1
         actor._black_flash_zone_until = now + BLACK_FLASH_ZONE_DURATION
         actor._black_flash_count = int(getattr(actor, "_black_flash_count", 0)) + 1
         if float(getattr(actor, "domain_burnout", 0.0)) > 0.0:
             actor.domain_burnout = max(0.0, float(actor.domain_burnout) - 2.5)
+    elif not guard_active:
+        # A landed, eligible non-Black-Flash breaks the chain, not the flow state.
+        actor._black_flash_streak = 0
 
     visuals = BASIC_ATTACK_MOTIONS.get(getattr(actor, "preset", ""), ())
     motion = ""
@@ -322,6 +356,7 @@ def resolve_melee_contact(game, actor, opponent, hit_pos, *, origin=None, direct
         "combo_step": step + 1,
         "damage": damage,
         "black_flash": bf_proc,
+        "black_flash_streak": int(getattr(actor, "_black_flash_streak", 0)) if in_black_flash_zone(actor, now) else 0,
         "in_zone": in_black_flash_zone(actor, now),
     }
 
