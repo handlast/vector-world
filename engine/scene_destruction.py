@@ -130,6 +130,8 @@ class DestructionWave:
     slash_normal: tuple[float, float, float] | None = None
     edge_strength: float | None = None
     shell_index: tuple | None = None
+    shape: str = "sphere"
+    vaporize_half_extent: float = 0.0
 
 
 def _ensure_state(game):
@@ -143,6 +145,7 @@ def _ensure_state(game):
         ("_settled_debris", dict),
         ("_cracked_env_indexes", set),
         ("_crack_revision", lambda: 0),
+        ("_pending_park_queue", deque),
     ):
         if not hasattr(game, attr):
             setattr(game, attr, factory())
@@ -271,16 +274,24 @@ def _wave_candidates(game, wave, inner, outer):
     if wave.shell_index is None:
         sub = game.slash_system
         r = wave.max_radius
-        origin = np.asarray(wave.center)
+        origin = np.asarray(wave.center, dtype=np.float32)
         low,high = sub._environment_cell(origin-r),sub._environment_cell(origin+r)
-        ids = np.fromiter((i for (x,y,z),bucket in sub.environment_cells.items()
-                           if low[0]<=x<=high[0] and low[1]<=y<=high[1] and low[2]<=z<=high[2]
-                           for i in bucket),dtype=np.intp)
+        if getattr(wave, "shape", "sphere") == "cylinder":
+            ids = np.fromiter((i for (x,y,z),bucket in sub.environment_cells.items()
+                               if low[0]<=x<=high[0] and low[2]<=z<=high[2]
+                               for i in bucket),dtype=np.intp)
+        else:
+            ids = np.fromiter((i for (x,y,z),bucket in sub.environment_cells.items()
+                               if low[0]<=x<=high[0] and low[1]<=y<=high[1] and low[2]<=z<=high[2]
+                               for i in bucket),dtype=np.intp)
         # Unclaimed structural glyph centres are static. Owned moving rigid
         # blocks use the live-centroid debris path, never this shell cache.
         ids = ids[game._destructible_env_mask[ids] & ~game._bonded_mask[ids]]
         pos = game.rasterizer.positions[ids]+game.rasterizer.offsets[ids]
-        distances = np.linalg.norm(pos-origin,axis=1)
+        if getattr(wave, "shape", "sphere") == "cylinder":
+            distances = np.hypot(pos[:, 0] - origin[0], pos[:, 2] - origin[2])
+        else:
+            distances = np.linalg.norm(pos-origin,axis=1)
         order = np.argsort(distances)
         wave.shell_index = distances[order], ids[order]
     distances, ids = wave.shell_index
@@ -300,6 +311,7 @@ def _query(
     bound_outer: bool = False,
     domain_field=None,
     shell_candidates=None,
+    shape: str = "sphere",
 ):
     _ensure_state(game)
     # Query slightly wider to catch fragile glass curtain walls shattered by outer shockwave
@@ -322,7 +334,11 @@ def _query(
     positions = game.rasterizer.positions[indexes] + game.rasterizer.offsets[indexes]
     min_str = getattr(game, "_material_min_strength", None)
     if domain_field is None or inner_radius > 0.0:
-        distances = np.linalg.norm(positions - np.asarray(center, dtype=np.float32), axis=1)
+        c_arr = np.asarray(center, dtype=np.float32)
+        if shape == "cylinder":
+            distances = np.hypot(positions[:, 0] - c_arr[0], positions[:, 2] - c_arr[2])
+        else:
+            distances = np.linalg.norm(positions - c_arr, axis=1)
     if domain_field is None:
         r_scale = getattr(game, "_material_radius_scale", None)
         eff_r = float(radius) * (r_scale[indexes] if r_scale is not None else 1.0)
@@ -584,11 +600,11 @@ def _cluster_into_rigid_blocks(
                 eff_s = strength * falloff * mass_scale
                 vel = r_hat * (13.5 * eff_s) + jitter * (3.5 * falloff)
                 vel[1] += 7.8 * eff_s
-                omega = np.zeros(3, dtype=np.float32) if len(b_indices) >= 2 else (np.cross(np.array([0.0, 1.0, 0.0], np.float32), r_hat) * (4.4 * eff_s) + jitter * (2.8 * falloff))
+                omega = np.zeros(3, dtype=np.float32) if len(b_indices) >= 2 else (np.array((r_hat[2], 0.0, -r_hat[0]), dtype=np.float32) * (4.4 * eff_s) + jitter * (2.8 * falloff))
             else:
                 vel = r_hat * (12.5 * strength) + jitter * 3.5
                 vel[1] += 7.5 * strength
-                omega = np.zeros(3, dtype=np.float32) if len(b_indices) >= 2 else (np.cross(np.array([0.0, 1.0, 0.0], np.float32), r_hat) * (4.2 * strength) + jitter * 2.8)
+                omega = np.zeros(3, dtype=np.float32) if len(b_indices) >= 2 else (np.array((r_hat[2], 0.0, -r_hat[0]), dtype=np.float32) * (4.2 * strength) + jitter * 2.8)
         elif mode == "uproot":
             tangent = np.array([-r_hat[2], 0.0, r_hat[0]], dtype=np.float32)
             vel = (-r_hat * 3.2 + tangent * 9.0) * strength
@@ -640,7 +656,9 @@ _NEIGHBORS_26 = tuple(
 
 COLLAPSE_QUEUE_SYNC_THRESHOLD = 4
 COLLAPSE_PULSE_BUDGET_MS = 0.0
-COLLAPSE_FRAME_BUDGET_MS = 4.5
+COLLAPSE_FRAME_BUDGET_MS = 3.5
+PARK_FRAME_BUDGET_MS = 2.0
+PARK_IDLE_BUDGET_MS = 3.5
 
 
 class _BuildingSupportGraph:
@@ -1509,6 +1527,10 @@ def _wake_unsupported_rubble(game, support):
     if not dirty:
         return
     game._structural_support_dirty = []
+    ux0 = min(d[0] for d in dirty)
+    uz0 = min(d[1] for d in dirty)
+    ux1 = max(d[2] for d in dirty)
+    uz1 = max(d[3] for d in dirty)
     waking = []
     for key, blk in tuple(game._settled_debris.items()):
         if not support.managed(blk):
@@ -1518,6 +1540,8 @@ def _wake_unsupported_rubble(game, support):
             bounds = _block_bounds(blk)
             blk._xz_bounds = bounds
         bx0, bz0, bx1, bz1 = bounds
+        if bx0 > ux1 or bx1 < ux0 or bz0 > uz1 or bz1 < uz0:
+            continue
         overlaps = False
         for dx0, dz0, dx1, dz1 in dirty:
             if bx0 <= dx1 and bx1 >= dx0 and bz0 <= dz1 and bz1 >= dz0:
@@ -1649,14 +1673,15 @@ def _prune_rubble_surfaces_near(game, center: np.ndarray, radius: float):
         collision.invalidate_rubble_grid()
 
 
-def _process_existing_debris_interaction(game, mode: str, center: np.ndarray, radius: float, strength: float, domain_field=None) -> int:
+def _process_existing_debris_interaction(game, mode: str, center: np.ndarray, radius: float, strength: float, domain_field=None, inner_radius: float = 0.0) -> int:
     """Universal debris cleanup rules for ALL skills:
     - Gravity / Singularity / Erasure (uproot with strength>=1.05, or erase): devours existing rigid debris blocks!
     - Ordinary structural impacts split substantial pieces; only explicit
       erasure/singularity removes retained building material.
     - Non-structural legacy effects retain their short dust lifecycle.
     """
-    if not game.debris_chunks and not game._settled_debris:
+    pending_park = getattr(game, "_pending_park_queue", None)
+    if not game.debris_chunks and not game._settled_debris and not pending_park:
         return 0
     _sync_restored_rubble(game)
     devoured_voxels = 0
@@ -1665,6 +1690,8 @@ def _process_existing_debris_interaction(game, mode: str, center: np.ndarray, ra
     is_shred = mode in ("shred", "blast")
     if not (is_devour or is_shred):
         return 0
+    if is_devour and pending_park:
+        drain_park_queue(game, budget_ms=1e6)
 
     vector_collision = getattr(getattr(game, "collision", None), "vector_buildings", None)
     if is_devour and vector_collision is None:
@@ -1675,6 +1702,7 @@ def _process_existing_debris_interaction(game, mode: str, center: np.ndarray, ra
 
     max_split_dist = (r * (1.0 - 1.25 / float(strength)) / 0.65) if (is_shred and not is_devour and r > 0.0 and float(strength) >= 1.25) else -1.0
     cx0, cy0, cz0 = float(center[0]), float(center[1]), float(center[2])
+    inner_r = float(inner_radius)
 
     def removes(blk):
         if getattr(blk, "assembly", None) is not None:
@@ -1701,12 +1729,14 @@ def _process_existing_debris_interaction(game, mode: str, center: np.ndarray, ra
                 blk._bound_r = bound_r
             if dist - bound_r > (min(r, max_split_dist) if is_shred else r) + 1e-4:
                 return False
+            if inner_r > 0.0 and dist + bound_r < inner_r - 1e-4:
+                return False
             points = blk.centroid[None, :] + blk.local_pts
             half = vector_collision.half_sizes[blk.indices]
             half_y = np.where((points[:, 1] > -.35) & (points[:, 1] < .45), half*.28, half)
             box_half = np.column_stack((half, half_y, half))
             dist = float(np.linalg.norm(np.maximum(0., np.abs(points-center) - box_half), axis=1).min())
-        if dist > r:
+        if dist > r or (inner_r > 0.0 and not structural and dist < inner_r):
             return False
         if domain_field is not None:
             points = game.rasterizer.positions[blk.indices] + game.rasterizer.offsets[blk.indices]
@@ -1772,19 +1802,52 @@ def _process_existing_debris_interaction(game, mode: str, center: np.ndarray, ra
         domain_field.pulverized += devoured_voxels
     return devoured_voxels
 
+def drain_park_queue(game, *, budget_ms: float = PARK_FRAME_BUDGET_MS) -> int:
+    """Settle evicted structural blocks within a per-frame time budget."""
+    queue = getattr(game, "_pending_park_queue", None)
+    if not queue or game.rasterizer is None:
+        return 0
+    support = _structural_index(game)
+    if support is None:
+        queue.clear()
+        return 0
+    ground_fn = _ground_height_fn(game)
+    deadline = _time.perf_counter() + (budget_ms * 0.001)
+    parked = 0
+    while queue:
+        blk = queue.popleft()
+        if blk.settled:
+            continue
+        _park_structural_block(game, blk, support, ground_fn)
+        parked += 1
+        if parked >= 1 and _time.perf_counter() >= deadline:
+            break
+    return parked
+
+
 def _push(game, chunk: DebrisChunk):
     _ensure_state(game)
     web_buildings = getattr(getattr(game, "collision", None), "vector_buildings", None)
 
     support = None
-    ground_fn = _ground_height_fn(game)
+    park_queue = getattr(game, "_pending_park_queue", None)
+    if park_queue is None:
+        park_queue = deque()
+        game._pending_park_queue = park_queue
+
+    ground_fn = None
 
     def park_or_remove(block):
-        nonlocal support
+        nonlocal support, ground_fn
         if support is None:
             support = _structural_index(game)
         if support.managed(block):
-            _park_structural_block(game, block, support, ground_fn)
+            if getattr(block, "assembly", None) is not None:
+                if ground_fn is None:
+                    ground_fn = _ground_height_fn(game)
+                _park_structural_block(game, block, support, ground_fn)
+            else:
+                park_queue.append(block)
         else:
             _vaporize_block(game, block)
 
@@ -1822,6 +1885,8 @@ def queue_wave(
     speed: float = 22.0,
     slash_normal: tuple[float, float, float] | None = None,
     edge_strength: float | None = None,
+    shape: str = "sphere",
+    vaporize_half_extent: float = 0.0,
 ):
     """Queue a multi-frame expanding shockwave for large-scale city/arena demolition."""
     _ensure_state(game)
@@ -1835,6 +1900,8 @@ def queue_wave(
             strength=float(strength),
             slash_normal=slash_normal,
             edge_strength=None if edge_strength is None else max(0.0, float(edge_strength)),
+            shape=str(shape or "sphere"),
+            vaporize_half_extent=max(0.0, float(vaporize_half_extent)),
         )
     )
 
@@ -1989,6 +2056,8 @@ def destroy(
     bound_outer: bool = False,
     domain_field=None,
     shell_candidates=None,
+    shape: str = "sphere",
+    vaporize_half_extent: float = 0.0,
 ) -> int:
     """Universal engine destruction entry point (erase | blast | uproot | shred)."""
     if game.rasterizer is None:
@@ -1997,7 +2066,35 @@ def destroy(
 
     c_vec = np.asarray(center, dtype=np.float32)
     # Universal debris devouring (gravity/erase) & pulverization (repeated slash/blast)
-    debris_hits = _process_existing_debris_interaction(game, mode, c_vec, radius, strength, domain_field)
+    debris_hits = _process_existing_debris_interaction(game, mode, c_vec, radius, strength, domain_field, inner_radius=inner_radius)
+    vap_half = float(vaporize_half_extent)
+    if vap_half > 0.0 and inner_radius <= vap_half * 1.42 and domain_field is None:
+        cx_v, cz_v = float(c_vec[0]), float(c_vec[2])
+        for blk in tuple(game._settled_debris.values()):
+            if abs(float(blk.centroid[0]) - cx_v) <= vap_half and abs(float(blk.centroid[2]) - cz_v) <= vap_half:
+                _vaporize_block(game, blk)
+                debris_hits += len(blk.indices)
+        for ch in game.debris_chunks:
+            kept_b = []
+            for blk in ch.blocks:
+                if abs(float(blk.centroid[0]) - cx_v) <= vap_half and abs(float(blk.centroid[2]) - cz_v) <= vap_half:
+                    _vaporize_block(game, blk)
+                    debris_hits += len(blk.indices)
+                else:
+                    kept_b.append(blk)
+            ch.blocks = kept_b
+        game.debris_chunks = [ch for ch in game.debris_chunks if ch.blocks]
+        pq = getattr(game, "_pending_park_queue", None)
+        if pq:
+            kept_p = deque()
+            while pq:
+                blk = pq.popleft()
+                if abs(float(blk.centroid[0]) - cx_v) <= vap_half and abs(float(blk.centroid[2]) - cz_v) <= vap_half:
+                    _vaporize_block(game, blk)
+                    debris_hits += len(blk.indices)
+                else:
+                    kept_p.append(blk)
+            game._pending_park_queue = kept_p
 
     for assembly in getattr(game, "_bonded_assemblies", ()):
         delivered = assembly.sphere(game,c_vec,float(radius),float(inner_radius),float(strength))
@@ -2031,7 +2128,8 @@ def destroy(
         )
 
     hits = _query(game, center, radius, inner_radius=inner_radius, mode=mode,
-                  strength=strength, bound_outer=bound_outer, domain_field=domain_field, shell_candidates=shell_candidates)
+                  strength=strength, bound_outer=bound_outer, domain_field=domain_field,
+                  shell_candidates=shell_candidates, shape=shape)
     if not len(hits):
         return debris_hits + terrain_hits
 
@@ -2070,8 +2168,19 @@ def destroy(
 
     duration = {"blast": 2.6, "uproot": 2.8, "shred": 2.2}[mode]
     if domain_field is None:
-        blocks = _cluster_into_rigid_blocks(game, hits, mode, c, strength, slash_normal)
-        _push(game, DebrisChunk(hits, blocks, duration, mode, anchor))
+        blast_hits = hits
+        if vap_half > 0.0 and mode == "blast":
+            vap_mask = (np.abs(points[:, 0] - c[0]) <= vap_half) & (np.abs(points[:, 2] - c[2]) <= vap_half)
+            if vap_mask.any():
+                vaporized = hits[vap_mask]
+                valid_v = vaporized[vaporized < len(game.rasterizer.active)]
+                if len(valid_v):
+                    game.rasterizer.active[valid_v] = False
+                    game.erased_env_indexes.update(valid_v.tolist())
+                blast_hits = hits[~vap_mask]
+        if len(blast_hits):
+            blocks = _cluster_into_rigid_blocks(game, blast_hits, mode, c, strength, slash_normal)
+            _push(game, DebrisChunk(blast_hits, blocks, duration, mode, anchor))
     else:
         # Only the vectors just cut may turn to dust on budget overflow.
         # Never evict an unrelated existing chunk (possibly across a barrier).
@@ -2163,15 +2272,22 @@ def update(game, dt: float):
             and not game.destruction_waves
             and not game.debris_chunks
             and not game._settled_debris
-            and not getattr(game, "_pending_collapse_queue", None)):
+            and not getattr(game, "_pending_collapse_queue", None)
+            and not getattr(game, "_pending_park_queue", None)):
         return
     _ensure_state(game)
     _sync_restored_rubble(game)
     game._collapse_step_counter = int(getattr(game, "_collapse_step_counter", 0)) + 1
-    if getattr(game, "_defer_new_collapse", False):
+    deferred_pulse = bool(getattr(game, "_defer_new_collapse", False))
+    ran_collapse = False
+    if deferred_pulse:
         game._defer_new_collapse = False
     elif getattr(game, "_pending_collapse_queue", None):
         drain_collapse_queue(game, budget_ms=COLLAPSE_FRAME_BUDGET_MS)
+        ran_collapse = True
+    if not deferred_pulse and getattr(game, "_pending_park_queue", None):
+        park_budget = PARK_FRAME_BUDGET_MS if (ran_collapse or game.destruction_waves) else PARK_IDLE_BUDGET_MS
+        drain_park_queue(game, budget_ms=park_budget)
 
     # 1) Advance multi-frame expanding shockwaves (Shibuya-safe bounded ring slices)
     if game.destruction_waves:
@@ -2197,6 +2313,8 @@ def update(game, dt: float):
                 bound_outer=wave.edge_strength is not None,
                 shell_candidates=(_wave_candidates(game,wave,max(0.,prev_r-.6),next_r)
                                   if wave.edge_strength is not None else None),
+                shape=getattr(wave, "shape", "sphere"),
+                vaporize_half_extent=getattr(wave, "vaporize_half_extent", 0.0),
             )
             if next_r < wave.max_radius - 1e-3:
                 kept_waves.append(wave)
@@ -2389,6 +2507,8 @@ def reset(game):
     game._cohesive_support_graphs = {}
     if getattr(game, "_pending_collapse_queue", None) is not None:
         game._pending_collapse_queue.clear()
+    if getattr(game, "_pending_park_queue", None) is not None:
+        game._pending_park_queue.clear()
     game._collapse_generation = int(getattr(game, "_collapse_generation", 0)) + 1
     game._collapse_step_counter = 0
     game._defer_new_collapse = False

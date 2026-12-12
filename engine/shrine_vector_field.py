@@ -19,7 +19,7 @@ class AcceptedCut:
 
 
 def _finite3(vec) -> bool:
-    return vec is not None and len(vec) == 3 and all(math.isfinite(float(v)) for v in vec)
+    return vec is not None and len(vec) == 3 and math.isfinite(vec[0]) and math.isfinite(vec[1]) and math.isfinite(vec[2])
 
 
 def segment_intersects_sphere(a, b, center, radius_sq: float) -> bool:

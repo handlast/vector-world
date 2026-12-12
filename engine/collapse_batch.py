@@ -196,8 +196,8 @@ def warmup():
     _attempted = True
     try:
         _bsearch_fn = njit(inline="always")(_bsearch_key)
-        _build_csr_kernel = njit(cache=True)(_build_csr_py)
-        _solve_csr_kernel = njit(cache=True)(_solve_csr_py)
+        _build_csr_kernel = njit(cache=True, nogil=True)(_build_csr_py)
+        _solve_csr_kernel = njit(cache=True, nogil=True)(_solve_csr_py)
         z_i64 = np.empty(0, dtype=np.int64)
         z_i32 = np.empty(0, dtype=np.int32)
         z_b = np.empty(0, dtype=np.bool_)

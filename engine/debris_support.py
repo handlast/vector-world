@@ -91,13 +91,6 @@ class DebrisSupport:
             indices = indices[active_mask]
             positions = positions[active_mask]
         owner = int(block.indices[0])
-        halfs = self.field.half_sizes[indices]
-        ys = positions[:, 1]
-        tops = (ys + np.where((ys > -0.35) & (ys < 0.45), halfs * 0.28, halfs)).astype(np.float32)
-        max_top = float(tops.max())
-        if max_top > self._max_bucket_y:
-            self._max_bucket_y = max_top
-        locators = []
         cell_max = self._cell_max_y
         buckets = self.buckets
         sorted_tops = self._sorted_tops
@@ -105,6 +98,70 @@ class DebrisSupport:
         batch_contacts = self.batch_contacts
         inv_cell = 1.0 / _CELL
         floor_fn = math.floor
+        if len(indices) == 1:
+            ii = int(indices[0])
+            x = float(positions[0, 0])
+            y = float(positions[0, 1])
+            z = float(positions[0, 2])
+            h = float(self.field.half_sizes[ii])
+            top = y + (h * 0.28 if -0.35 < y < 0.45 else h)
+            if top > self._max_bucket_y:
+                self._max_bucket_y = top
+            row = (owner, x, z, h, top)
+            gx0 = floor_fn((x - h) * inv_cell)
+            gx1 = floor_fn((x + h) * inv_cell)
+            gz0 = floor_fn((z - h) * inv_cell)
+            gz1 = floor_fn((z + h) * inv_cell)
+            locators = []
+            for gx in range(gx0, gx1 + 1):
+                for gz in range(gz0, gz1 + 1):
+                    cell = (gx, gz)
+                    sorted_tops.pop(cell, None)
+                    if batch_contacts is not None:
+                        batch_contacts.invalidate(cell)
+                    b = buckets.get(cell)
+                    if b is None:
+                        buckets[cell] = {ii: row}
+                        cell_max[cell] = top
+                        arr = np.empty((16, 5), dtype=np.float32)
+                        arr[0, 0] = owner
+                        arr[0, 1] = x
+                        arr[0, 2] = z
+                        arr[0, 3] = h
+                        arr[0, 4] = top
+                        cell_arrays[cell] = [arr, 1]
+                    else:
+                        existed = ii in b
+                        b[ii] = row
+                        if top > cell_max.get(cell, -1e9):
+                            cell_max[cell] = top
+                        if existed:
+                            cell_arrays.pop(cell, None)
+                        else:
+                            ca = cell_arrays.get(cell)
+                            if ca is not None:
+                                arr, cnt = ca
+                                if cnt >= len(arr):
+                                    new_arr = np.empty((len(arr) * 2, 5), dtype=np.float32)
+                                    new_arr[:cnt] = arr
+                                    arr = new_arr
+                                    ca[0] = arr
+                                arr[cnt, 0] = owner
+                                arr[cnt, 1] = x
+                                arr[cnt, 2] = z
+                                arr[cnt, 3] = h
+                                arr[cnt, 4] = top
+                                ca[1] = cnt + 1
+                    locators.append((cell, ii))
+            self.members[owner] = locators
+            return
+        halfs = self.field.half_sizes[indices]
+        ys = positions[:, 1]
+        tops = (ys + np.where((ys > -0.35) & (ys < 0.45), halfs * 0.28, halfs)).astype(np.float32)
+        max_top = float(tops.max())
+        if max_top > self._max_bucket_y:
+            self._max_bucket_y = max_top
+        locators = []
         idx_list = indices.tolist()
         xs_list = positions[:, 0].tolist()
         zs_list = positions[:, 2].tolist()
