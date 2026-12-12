@@ -236,6 +236,30 @@ def _bridge_locked(fn):
     return _wrapped
 
 
+def _actor_scale_bytes(actor, valid_bounds, active_mask):
+    """Keep per-glyph scale metadata aligned with the filtered actor positions."""
+    for field in ("glyph_scale_bytes", "glyph_voxel_sizes"):
+        raw = getattr(actor, field, None)
+        if raw is None:
+            continue
+        try:
+            values = np.frombuffer(raw, np.uint8) if isinstance(raw, (bytes, bytearray)) else np.asarray(raw)
+        except (TypeError, ValueError):
+            continue
+        if values.shape != valid_bounds.shape or values.dtype.kind not in "iuf":
+            continue
+        selected = values[valid_bounds][active_mask]
+        if not np.isfinite(selected).all():
+            continue
+        if field == "glyph_voxel_sizes":
+            selected = np.rint(np.clip(selected, 0, ACTOR_MAX_SCALE) / ACTOR_MAX_SCALE * 255)
+        return np.clip(selected, 1, 255).astype(np.uint32)
+
+    actor_size = max(0.5, min(2.6, float(getattr(actor, "size", 1.0))))
+    return np.full(np.count_nonzero(active_mask), round(0.27 * actor_size / ACTOR_MAX_SCALE * 255),
+                   dtype=np.uint32)
+
+
 def _material_payload(material, crack):
     if material.dtype == np.uint16:
         return pack_material16_array(material, crack, material >> MAT16_STATE_SHIFT).astype("<u2", copy=False).tobytes()
@@ -624,17 +648,17 @@ class ArenaBridge:
                 if raw_idx is None or len(raw_idx) == 0:
                     continue
                 idx = np.asarray(raw_idx, dtype=np.int64)
-                idx = idx[(idx >= 0) & (idx < total_pts)]
+                valid_bounds = (idx >= 0) & (idx < total_pts)
+                idx = idx[valid_bounds]
                 if len(idx) == 0:
                     continue
-                idx = idx[rasterizer.active[idx]]
+                active_mask = rasterizer.active[idx]
+                idx = idx[active_mask]
                 if len(idx) == 0:
                     continue
                 actor_idx_chunks.append(idx)
-                actor_size = max(0.5, min(2.6, float(getattr(actor, "size", 1.0))))
-                voxel_size = 0.27 * actor_size
-                scale_u8 = int(max(1, min(255, round((voxel_size / ACTOR_MAX_SCALE) * 255.0))))
-                actor_scale_chunks.append(np.full(len(idx), scale_u8, dtype=np.uint32))
+
+                actor_scale_chunks.append(_actor_scale_bytes(actor, valid_bounds, active_mask))
 
             if actor_idx_chunks:
                 all_idx = np.concatenate(actor_idx_chunks)
