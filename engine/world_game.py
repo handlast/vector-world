@@ -692,7 +692,8 @@ class WorldData:
 
 class WorldCollision:
     def __init__(self, colliders, *, flat_ground=False, playable_radius=None):
-        self.colliders = tuple(colliders)
+        self._base_colliders = tuple(colliders)
+        self.colliders = self._base_colliders
         self.playable_radius = float(WORLD_LIMIT if playable_radius is None else playable_radius)
         self.flat_ground = bool(flat_ground)
         self.holes = {}
@@ -700,6 +701,9 @@ class WorldCollision:
         self.terrain_craters = []      # (cx, cz, radius, depth, rim_h)
         self.breached_colliders = set()
         self.vector_buildings = None
+
+    def set_streamed_colliders(self, extra):
+        self.colliders = self._base_colliders + tuple(extra)
 
     def add_rubble_surface(self, min_x, max_x, min_z, max_z, top_y):
         if len(self.rubble_surfaces) >= 160:
@@ -3695,9 +3699,13 @@ class WorldGame:
             self.world, self.atmosphere, self.chunk_index = scene_blueprint.build_scene_world(
                 bp, solid_roofs=solid_web_roofs,
             )
+            _pr = getattr(bp, "playable_radius", None)
+            if _pr is None and getattr(bp, "procedural_city", None):
+                _m_ext = float(bp.procedural_city.get("macro_extent", bp.extent))
+                _pr = max(WORLD_LIMIT, _m_ext - (150.0 if _m_ext > bp.extent else 15.0))
             self.collision = WorldCollision(
                 self.world.colliders, flat_ground=bp.terrain == "flat_city",
-                playable_radius=getattr(bp, "playable_radius", None),
+                playable_radius=_pr,
             )
             self.ground_height = self.collision.ground_height
         else:

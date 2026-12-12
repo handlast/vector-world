@@ -133,5 +133,75 @@ class SceneBlueprintAndCreationTest(unittest.TestCase):
                 game.close()
 
 
+
+    def test_1km_procedural_noise_city_roads_and_expressways(self):
+        bp = scene_blueprint.load_scene_blueprint(
+            scene_blueprint.DEFAULT_SCENES_DIR / "tokyo_10km.json"
+        )
+        self.assertEqual(bp.extent, 500.0)
+        self.assertTrue(bp.procedural_city)
+        world, _, _ = scene_blueprint.build_scene_world(bp, solid_roofs=False)
+        glyphs = world.entity.glyphs
+        pos = np.asarray([g.position for g in glyphs], dtype=np.float32)
+
+        # 1) Full 1km x 1km span ([-500, +500] along X and Z)
+        self.assertLess(float(pos[:, 0].min()), -480.0)
+        self.assertGreater(float(pos[:, 0].max()), 480.0)
+        self.assertLess(float(pos[:, 2].min()), -480.0)
+        self.assertGreater(float(pos[:, 2].max()), 480.0)
+
+        # 2) Procedural noise outer-ring buildings have diverse heights & materials
+        outer_cols = [
+            c for c in world.colliders
+            if getattr(c, "label", "") in ("skyscraper", "midrise")
+            and max(abs(c.x), abs(c.z)) > 140.0
+        ]
+        self.assertGreaterEqual(len(outer_cols), 40)
+        heights = [round(float(getattr(c, "height", 0.0)), 1) for c in outer_cols]
+        self.assertGreaterEqual(len(set(heights)), 12)
+        self.assertGreater(max(heights) - min(heights), 60.0)
+
+        # 3) Procedural outer arterial roads exist at ±140m / ±280m
+        outer_roads = [
+            g for g in glyphs
+            if g.part == "road" and max(abs(g.position[0]), abs(g.position[2])) > 200.0
+        ]
+        self.assertGreater(len(outer_roads), 100)
+
+        # 4) Procedural elevated expressways + piers + steel rails
+        viaduct_decks = [g for g in glyphs if g.part == "road-viaduct"]
+        viaduct_rails = [g for g in glyphs if g.part == "steel-viaduct-rail"]
+        viaduct_piers = [c for c in world.colliders if getattr(c, "label", "") == "viaduct-pier"]
+        self.assertGreater(len(viaduct_decks), 400)
+        self.assertGreater(len(viaduct_rails), 200)
+        self.assertGreaterEqual(len(viaduct_piers), 30)
+
+        # 5) 4-zone noise urban partitioning: commercial_neon, office_ceramic, residential_brick, river_park
+        zones = {}
+        for p in bp.props:
+            z = p.get("zone")
+            if z:
+                zones.setdefault(z, []).append(float(p["height"]))
+        self.assertTrue({"commercial_neon", "office_ceramic", "residential_brick"}.issubset(zones.keys()))
+        self.assertGreater(sum(zones["commercial_neon"]) / len(zones["commercial_neon"]),
+                           sum(zones["residential_brick"]) / len(zones["residential_brick"]) + 30.0)
+        self.assertGreater(sum(1 for g in glyphs if g.part == "river-water"), 80)
+        self.assertGreater(sum(1 for g in glyphs if g.part == "park-ground"), 200)
+
+
+
+    def test_10km_shinjuku_macro_metropolis_manifest_and_landmarks(self):
+        bp = scene_blueprint.load_scene_blueprint(
+            scene_blueprint.DEFAULT_SCENES_DIR / "tokyo_10km.json"
+        )
+        mc = scene_blueprint.build_macro_metropolis_manifest(bp)
+        self.assertIsNotNone(mc)
+        self.assertEqual(mc["extent"], 5000.0)
+        self.assertGreater(len(mc["buildings"]), 5000)
+        lm_ids = {lm["id"] for lm in mc["landmarks"]}
+        self.assertTrue({"tokyo_metro_gov", "tokyu_kabukicho", "mode_gakuen_cocoon", "shinjuku_gyoen", "yoyogi_park"}.issubset(lm_ids))
+        self.assertEqual(max(b[4] for b in mc["buildings"]), 243.0)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { furnaceSurfaceUniforms, FURNACE_SURFACE_GLSL } from "./shrine_furnace_blast_fx.js";
-import { CITY_OUTER_CELL_WIDTH, classifyOuterCityFloor } from "./city_floor_layout.js";
+import { CITY_OUTER_CELL_WIDTH, classifyMacroCityFloor, classifyOuterCityFloor } from "./city_floor_layout.js";
 
 import { vectorFrameHeader } from "./arena_scene_frames.js";
 
@@ -43,7 +43,7 @@ const CITY_GROUND_SHAPE = /* glsl */ `
     vec3 size = vec3(scale);
     if (uFlattenGround > 0.5) {
       if (outerGround > 0.5 || (p.y < 0.45 && p.y > -0.35)) size.y = scale * 0.28;
-      if (outerGround > 0.5) size.xz = vec2(${CITY_OUTER_CELL_WIDTH.toFixed(3)});
+      if (outerGround > 0.5) size.xz = vec2(mix(${CITY_OUTER_CELL_WIDTH.toFixed(3)}, 11.90, step(1.5, outerGround)));
     }
     return size;
   }
@@ -104,10 +104,227 @@ const FILL_FRAGMENT = /* glsl */ `
   varying float vVisible;
   varying float vMat;
 
+  vec3 evalTokyoIBL(vec3 R, float rough) {
+    // Fast analytical nocturnal Tokyo sky + warm 3000K city-horizon glow + wet street bounce
+    float up = clamp(R.y, -1.0, 1.0);
+    vec3 zenith = vec3(0.035, 0.055, 0.115);
+    vec3 horizon = mix(vec3(0.28, 0.18, 0.12), vec3(0.11, 0.19, 0.30), smoothstep(-0.6, 0.6, R.x));
+    vec3 ground = vec3(0.03, 0.035, 0.055);
+    float hBand = exp(-abs(up) * mix(7.5, 2.2, rough));
+    vec3 sky = up >= 0.0 ? mix(horizon * 0.55, zenith, pow(up, 0.65)) : mix(horizon * 0.38, ground, pow(-up, 0.55));
+    return sky + horizon * hBand * mix(0.85, 0.25, rough);
+  }
+
+  vec3 acesFilm(vec3 x) {
+    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+  }
+
   void main() {
     if (vVisible < 0.5) discard;
 
     vec3 N = normalize(vNormalWorld);
+#ifdef TOKYO_10KM_SURFACES
+    vec3 toCam = cameraPosition - vWorldPos;
+    float dist = length(toCam);
+    vec3 V = toCam / max(dist, 1e-4);
+    vec3 H = normalize(uKeyDir + V);
+    float ndotl = dot(N, uKeyDir);
+    float ndotv = max(dot(N, V), 0.001);
+    float ndoth = max(dot(N, H), 0.0);
+    int matId = int(floor(vMat + 0.5));
+
+    // 64-Material Data-Driven PBR LUT (6-bit ID 0..63 + 2-bit crack in bits 6..7):
+    // vec4(roughness, metallic, emissive, detailScale) — O(1) constant lookup for 300Hz!
+    const vec4 MAT_PBR[64] = vec4[64](
+      // 0..7 Concrete & Structural
+      vec4(0.84,0.04,0.00,0.35), vec4(0.90,0.02,0.00,0.42), vec4(0.76,0.06,0.00,0.65), vec4(0.82,0.05,0.00,0.28),
+      vec4(0.86,0.04,0.00,0.32), vec4(0.92,0.02,0.00,0.25), vec4(0.84,0.05,0.00,0.48), vec4(0.94,0.02,0.00,0.55),
+      // 8..15 Curtain Glass & Nocturnal Water
+      vec4(0.10,0.16,0.00,1.00), vec4(0.07,0.28,0.00,1.15), vec4(0.14,0.12,0.00,0.92), vec4(0.28,0.08,0.00,0.80),
+      vec4(0.16,0.16,0.00,0.85), vec4(0.06,0.18,0.00,1.00), vec4(0.09,0.15,0.00,1.30), vec4(0.05,0.22,0.00,0.75),
+      // 16..23 Neon / LED / Emissive Storefront
+      vec4(0.20,0.00,1.35,1.00), vec4(0.22,0.00,1.32,1.10), vec4(0.24,0.00,1.25,0.95), vec4(0.18,0.00,1.38,1.05),
+      vec4(0.16,0.00,1.45,0.90), vec4(0.20,0.00,1.28,0.85), vec4(0.14,0.00,1.55,1.00), vec4(0.28,0.04,0.96,1.00),
+      // 24..31 Metals, Aluminum & Transit
+      vec4(0.28,0.86,0.00,0.60), vec4(0.38,0.78,0.00,0.85), vec4(0.32,0.84,0.00,0.70), vec4(0.18,0.94,0.00,0.85),
+      vec4(0.14,0.96,0.00,1.10), vec4(0.24,0.88,0.00,0.75), vec4(0.12,0.72,0.00,0.50), vec4(0.10,0.68,0.00,0.45),
+      // 32..39 Asphalt, Stone & Ground
+      vec4(0.30,0.05,0.00,0.18), vec4(0.34,0.04,0.00,0.22), vec4(0.66,0.02,0.00,0.12), vec4(0.68,0.05,0.00,1.15),
+      vec4(0.70,0.04,0.00,0.90), vec4(0.74,0.04,0.00,0.80), vec4(0.62,0.06,0.00,1.05), vec4(0.78,0.03,0.00,1.45),
+      // 40..47 Ceramic & Porcelain Facade Tile
+      vec4(0.38,0.08,0.00,1.40), vec4(0.34,0.10,0.00,1.60), vec4(0.30,0.12,0.00,1.30), vec4(0.46,0.06,0.00,1.50),
+      vec4(0.52,0.04,0.00,1.25), vec4(0.36,0.10,0.00,1.45), vec4(0.28,0.14,0.00,2.10), vec4(0.42,0.08,0.00,1.80),
+      // 48..55 Brick, Masonry & Timber
+      vec4(0.80,0.03,0.00,1.80), vec4(0.76,0.04,0.00,1.95), vec4(0.82,0.02,0.00,1.65), vec4(0.86,0.02,0.00,1.75),
+      vec4(0.62,0.04,0.00,3.20), vec4(0.74,0.03,0.00,2.80), vec4(0.66,0.03,0.00,2.40), vec4(0.58,0.05,0.00,3.00),
+      // 56..63 Nature, Foliage & Park Turf
+      vec4(0.90,0.00,0.00,2.60), vec4(0.86,0.00,0.00,2.80), vec4(0.84,0.00,0.00,3.00), vec4(0.94,0.00,0.00,2.20),
+      vec4(0.92,0.00,0.00,3.40), vec4(0.90,0.00,0.00,3.20), vec4(0.88,0.00,0.00,2.90), vec4(0.95,0.00,0.00,4.00)
+    );
+    int mIdx = matId & 63;
+    int crackLvl = (matId >> 6) & 3;
+    int fam = mIdx >> 3;
+    vec4 mp = MAT_PBR[mIdx];
+    float rough = mp.x, metal = mp.y, emis = mp.z, dScale = mp.w;
+
+    // Grounded linear albedo + subtle contact AO near street level (prevents floating boxes)
+    vec3 albedo = mix(vColor * vColor, vColor, 0.38);
+    float groundAO = (abs(N.y) < 0.5) ? mix(0.66, 1.0, smoothstep(0.0, 3.2, vWorldPos.y)) : 1.0;
+    vec3 skyAmb = mix(vec3(0.055, 0.072, 0.115), vec3(0.14, 0.17, 0.23), max(0.0, N.y) * 0.5 + 0.5);
+    float diff = smoothstep(-0.14, 0.88, ndotl);
+    vec3 lit = albedo * (1.0 - metal * 0.72) * (skyAmb + vec3(0.82, 0.85, 0.92) * diff * 0.85) * groundAO;
+
+    // 3000K warm streetlamp + Shibuya neon street-level bounce
+    float streetGlow = exp(-max(0.0, vWorldPos.y) * 0.052);
+    vec3 bounceCol = mix(vec3(0.28, 0.19, 0.11), vec3(0.14, 0.21, 0.28), smoothstep(-32.0, 32.0, vWorldPos.x));
+    lit += albedo * bounceCol * streetGlow * (fam == 7 ? 0.20 : 0.46) * groundAO;
+
+    // Cook-Torrance GGX Microfacet Specular + Schlick Fresnel + Analytical Tokyo IBL
+    float a2 = max(0.004, rough * rough * rough * rough);
+    float denom = ndoth * ndoth * (a2 - 1.0) + 1.0;
+    float ggxD = a2 / (3.14159 * denom * denom + 1e-4);
+    float fres = pow(1.0 - ndotv, 4.0);
+    vec3 F0 = mix(vec3(0.04), albedo, metal);
+    vec3 F = F0 + (1.0 - F0) * fres;
+    vec3 R = reflect(-V, N);
+    vec3 ibl = evalTokyoIBL(R, rough);
+    lit += F * ibl * mix(1.05, 0.14, rough) * groundAO;
+    lit += F * min(ggxD * 0.18, 2.4) * max(0.0, ndotl + 0.15) * vec3(0.92, 0.95, 1.0);
+
+    vec2 facade = vec2(abs(N.x) > .5 ? vWorldPos.z : vWorldPos.x, vWorldPos.y);
+    float nearDetail = 1. - smoothstep(.03, .22, length(fwidth(vWorldPos)));
+    float grain = fract(52.9829 * fract(dot(floor((facade + vWorldPos.xz*.17)*7.), vec2(.06711,.00584))));
+
+    if (fam == 2) {
+      // 16..23 Sleek Tokyo Dark-Base Architectural Glass with Crisp Fine Light Lines (no scanlines, no chunky pixel blocks)
+      vec2 trimBay = facade / vec2(2.4, 3.2);
+      vec2 tuv = fract(trimBay);
+      vec2 taa = clamp(fwidth(trimBay), 0.002, 0.14);
+      float hLine = (1.0 - smoothstep(0.035, 0.035 + taa.y, abs(tuv.y - 0.14)))
+                  + (1.0 - smoothstep(0.025, 0.025 + taa.y, abs(tuv.y - 0.88))) * 0.55;
+      float vLine = (1.0 - smoothstep(0.022, 0.022 + taa.x, abs(tuv.x - 0.50))) * 0.45;
+      float lineMask = clamp(hLine + vLine, 0.0, 1.0);
+      vec3 darkBase = vec3(0.016, 0.022, 0.038) + ibl * (0.28 + 0.45 * fres);
+      vec3 accent = vColor * max(1.05, uEmissiveBoost * 0.78);
+      if (mIdx < 23) {
+        // Slim architectural neon edge line on deep obsidian glass backing
+        lit = mix(darkBase + vColor * 0.10, accent, 0.14 + 0.86 * lineMask);
+      } else {
+        // Warm recessed storefront trim with subtle interior depth
+        vec2 pane = smoothstep(vec2(0.08, 0.16) - taa, vec2(0.08, 0.16) + taa, tuv)
+                  * (1.0 - smoothstep(vec2(0.92, 0.86) - taa, vec2(0.92, 0.86) + taa, tuv));
+        float warmGrad = 0.58 + 0.32 * smoothstep(0.18, 0.84, tuv.y);
+        lit = mix(darkBase, vColor * max(0.86, uEmissiveBoost * 0.62) * warmGrad, 0.18 + 0.58 * pane.x * pane.y + 0.24 * lineMask);
+      }
+    } else if (dist >= 180.0) {
+      // 300Hz Far-Distance LOD: keep Tokyo IBL sheen, skip fine micro-grid ALU
+      lit += ibl * F * (fam == 1 ? 0.55 : 0.18);
+    } else if (fam == 1) {
+      if (mIdx >= 13) {
+        // 13..15 Animated Nocturnal River/Canal Water: dual-octave wave normal perturbation -> Tokyo IBL
+        float wx = cos(vWorldPos.x * 0.95 * dScale + uTime * 1.85) * 0.14 + cos((vWorldPos.x + vWorldPos.z) * 1.65 - uTime * 2.2) * 0.08;
+        float wz = sin(vWorldPos.z * 0.80 * dScale - uTime * 1.45) * 0.14;
+        vec3 Nw = normalize(vec3(wx, 1.0, wz));
+        vec3 Rw = reflect(-V, Nw);
+        float fW = pow(1.0 - max(dot(Nw, V), 0.0), 3.6);
+        vec3 waterRef = evalTokyoIBL(Rw, 0.07);
+        float sparkle = pow(max(dot(Nw, H), 0.0), 96.0) * 1.4;
+        lit = mix(vec3(0.018, 0.042, 0.072), waterRef * 1.35, 0.32 + 0.65 * fW) + vec3(0.82, 0.90, 1.0) * sparkle;
+      } else {
+        // 8..12 Curtain Wall Glass Bays: recessed mullions + parallax interior ceiling/blinds + Tokyo IBL
+        vec2 bay = facade / vec2(2.4 * dScale, 3.3), uv = fract(bay), aa = clamp(fwidth(bay), .002, .18);
+        float seed = fract(52.9829 * fract(dot(floor(bay), vec2(.06711, .00584))));
+        vec2 pane = smoothstep(vec2(.06,.14)-aa, vec2(.06,.14)+aa, uv) * (1.-smoothstep(vec2(.94,.89)-aa, vec2(.94,.89)+aa, uv));
+        float mask = pane.x * pane.y * (1.-abs(N.y)) * smoothstep(.014, .014+aa.x, abs(uv.x-.50));
+        vec3 gRef = evalTokyoIBL(R, 0.08) * (0.75 + 0.85 * fres);
+        float blind = 0.68 + 0.32 * step(0.35 + seed * 0.4, uv.y);
+        vec3 officeLamp = mix(vec3(.78,.88,1.0), vec3(1.0,.78,.44), step(.38, seed)) * blind;
+        float occ = smoothstep(.58, .88, seed) * (0.48 + 0.42 * step(0.55, uv.y));
+        lit = mix(lit * 0.55, vec3(0.02, 0.032, 0.055) + gRef + officeLamp * occ * 0.72, mask * 0.92);
+      }
+    } else if (fam == 4) {
+      // 32..39 Rain-Slick Asphalt w/ Mirror Puddles, Granite Pavers & Ashlar Cut Stone
+      if (mIdx <= 34) {
+        float p1 = sin(vWorldPos.x * dScale) * cos(vWorldPos.z * dScale);
+        float p2 = sin((vWorldPos.x * 0.7 + vWorldPos.z * 1.1) * dScale * 2.1);
+        float pud = smoothstep(0.18, 0.72, (p1 * 0.65 + p2 * 0.35) * 0.5 + 0.5);
+        vec3 pudRef = evalTokyoIBL(R, mix(0.36, 0.05, pud));
+        lit = mix(lit * (1.0 - 0.16 * smoothstep(0.78, 0.98, grain) * nearDetail), pudRef * 1.15, pud * (0.24 + 0.52 * fres) * step(0.80, N.y));
+      } else if (mIdx == 36 || mIdx == 37) {
+        float srow = floor(facade.y * 1.6);
+        vec2 su = fract(vec2(facade.x * dScale + mod(srow, 2.0) * 0.5, facade.y * 1.6));
+        float bevel = smoothstep(0.04, 0.10, su.x) * smoothstep(0.06, 0.14, su.y);
+        float tone = 0.88 + 0.16 * fract(sin(srow * 13.7 + floor(facade.x * dScale) * 29.3) * 43758.5);
+        lit *= mix(0.60, tone, bevel);
+      } else {
+        vec2 pu = fract(vWorldPos.xz * dScale);
+        float joint = smoothstep(0.03, 0.07, pu.x) * smoothstep(0.03, 0.07, pu.y);
+        lit *= mix(0.70, 1.04, joint) * (1.0 - 0.12 * smoothstep(0.80, 0.98, grain) * nearDetail);
+      }
+    } else if (fam == 5) {
+      // 40..47 Glazed Japanese Ceramic & Porcelain Facade Tile
+      vec2 tu = fract(facade * vec2(dScale, dScale * 2.0));
+      float seam = smoothstep(0.05, 0.09, tu.x) * smoothstep(0.08, 0.14, tu.y);
+      float tileVar = 0.93 + 0.12 * fract(sin(dot(floor(facade * vec2(dScale, dScale * 2.0)), vec2(12.9, 78.2))) * 43758.5);
+      lit = lit * mix(0.70, tileVar, seam) + ibl * 0.14 * seam * fres;
+    } else if (fam == 6) {
+      // 48..51 Recessed Mortar Brick vs 52..55 Warm Cedar Timber Louvers
+      if (mIdx >= 52) {
+        float sl = fract(facade.x * dScale);
+        float louver = smoothstep(0.18, 0.28, sl) * (1.0 - smoothstep(0.86, 0.96, sl));
+        float woodGrain = 0.92 + 0.12 * sin(facade.y * 9.0 + floor(facade.x * dScale) * 5.7);
+        lit *= mix(0.52, woodGrain * 1.08, louver);
+      } else {
+        float row = floor(facade.y * dScale * 2.0);
+        vec2 bu = fract(vec2(facade.x * dScale + mod(row, 2.0) * 0.5, facade.y * dScale * 2.0));
+        float mortar = smoothstep(0.06, 0.11, bu.x) * smoothstep(0.10, 0.17, bu.y);
+        float bTone = 0.88 + 0.20 * fract(sin(row * 17.3 + floor(facade.x * dScale) * 31.7) * 43758.5);
+        lit *= mix(0.54, bTone, mortar);
+      }
+    } else if (fam == 3) {
+      // 24..31 Anodized Aluminum / Titanium / Brushed Steel & Clearcoat Transit
+      vec2 au = fract(facade * vec2(dScale, dScale * 0.55));
+      float seam = smoothstep(0.025, 0.05, au.x) * smoothstep(0.025, 0.05, au.y);
+      float brush = 0.93 + 0.10 * sin(facade.x * 26.0 * dScale);
+      lit = lit * mix(0.68, 1.08, seam) * brush + ibl * F * 0.42 * seam;
+    } else if (fam == 7) {
+      // 56..59 Backlit Foliage vs 60..63 Soft Park Turf
+      float micro = fract(52.9829 * fract(dot(floor(vWorldPos * dScale), vec3(.06711,.00584,.0913))));
+      float patchVar = 0.86 + 0.18 * sin(vWorldPos.x * 0.14) * cos(vWorldPos.z * 0.14);
+      vec3 sss = (mIdx < 60) ? vec3(0.06, 0.12, 0.04) * fres * 0.55 : vec3(0.0);
+      lit = lit * (0.76 + 0.30 * micro) * patchVar + sss;
+    } else {
+      // 0..7 Architectural Concrete: formwork joints + P-cone tie holes + rainwater weathering
+      vec2 form = fract(facade * dScale);
+      float seam = smoothstep(0.02, 0.05, form.x) * smoothstep(0.02, 0.05, form.y);
+      float streak = 1.0 - 0.12 * smoothstep(0.65, 1.0, sin(facade.x * 3.7) * 0.5 + 0.5) * exp(-max(0.0, vWorldPos.y) * 0.03);
+      lit *= mix(0.76, 1.0, seam) * streak * (1.0 - 0.16 * smoothstep(0.80, 0.98, grain) * nearDetail);
+    }
+    if (crackLvl > 0) {
+      // Procedural 2-bit Voronoi/spiderweb structural cracks (0 extra texture fetches)
+      bool isGlassMat = (fam == 1 && mIdx < 13);
+      vec2 cp = facade * (isGlassMat ? 1.85 : 1.15);
+      vec2 ci = floor(cp), cf = fract(cp);
+      float d1 = 8.0, d2 = 8.0;
+      for (int ox = -1; ox <= 1; ox++) {
+        for (int oy = -1; oy <= 1; oy++) {
+          vec2 g = vec2(float(ox), float(oy));
+          vec2 rnd = fract(sin(vec2(dot(ci + g, vec2(127.1, 311.7)), dot(ci + g, vec2(269.5, 183.3)))) * 43758.5453);
+          float d = length(g + rnd - cf);
+          if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) { d2 = d; }
+        }
+      }
+      float w = 0.045 + float(crackLvl) * 0.032;
+      float line = 1.0 - smoothstep(0.0, w, d2 - d1);
+      if (isGlassMat) {
+        lit = mix(lit, vec3(0.86, 0.93, 1.0), line * (0.48 + 0.18 * float(crackLvl)));
+      } else {
+        lit = mix(lit, lit * 0.10, line * (0.58 + 0.14 * float(crackLvl)));
+        if (crackLvl == 3) lit += vec3(0.65, 0.18, 0.04) * smoothstep(w * 0.4, w * 1.4, d2 - d1) * (1.0 - smoothstep(w * 1.4, w * 2.5, d2 - d1)) * 0.62;
+      }
+    }
+
+#else
     vec3 V = normalize(cameraPosition - vWorldPos);
     vec3 H = normalize(uKeyDir + V);
     float ndotl = dot(N, uKeyDir);
@@ -295,6 +512,25 @@ const FILL_FRAGMENT = /* glsl */ `
       lit = (lit + uRimColor * rimStep * .075) * (1. - .26 * wear);
     }
     #endif
+
+#endif
+#ifdef TOKYO_10KM_SURFACES
+    if (uShrinePool.w > .01 && N.y>.8 && abs(vWorldPos.y-uShrinePool.y)<1.4) {
+      vec2 puddle = vWorldPos.xz-uShrinePool.xz;
+      float r = length(puddle*vec2(.90,1.08));
+      float bank = 9. + .65*sin(puddle.x*.82) + .43*cos(puddle.y*1.6);
+      float wet = (1.-smoothstep(bank-.35,bank,r))*uShrinePool.w;
+      float wave = sin(r*4.3-uShrineAge*2.3 + .8*sin(puddle.x));
+      vec3 reflectedSky = mix(vec3(.032,.003,.012), vec3(.16,.026,.045), fres);
+      reflectedSky += vec3(.35,.11,.08)*smoothstep(.82,.98,wave)*(.10+.55*fres);
+      lit=mix(lit,reflectedSky,wet*.9);
+    }
+    float steppedFog = smoothstep(uFogNear * .50, uFogFar * .92, dist);
+    vec3 fogTint = mix(vec3(.048,.052,.092), uFogColor, .18);
+    vec3 surfaced = furnaceOnSurface(lit, vWorldPos, N);
+    vec3 finalColor = mix(acesFilm(surfaced * 1.12), fogTint, steppedFog * 0.84);
+
+#else
     if (uShrinePool.w > .01 && N.y>.8 && abs(vWorldPos.y-uShrinePool.y)<1.4) {
       vec2 puddle = vWorldPos.xz-uShrinePool.xz;
       float r = length(puddle*vec2(.90,1.08));
@@ -310,6 +546,7 @@ const FILL_FRAGMENT = /* glsl */ `
     vec3 fogTint = mix(vec3(.053,.047,.091), uFogColor, .12);
     vec3 finalColor = mix(furnaceOnSurface(lit,vWorldPos,N), fogTint, steppedFog * 0.82);
 
+#endif
     gl_FragColor = vec4(finalColor, 1.0);
   }
 `;
@@ -338,11 +575,17 @@ const OUTLINE_VERTEX = /* glsl */ `
       gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
       return;
     }
+    float approxDist = length(cameraPosition - instancePos);
+    if (approxDist > 110.0) {
+      vVisible = 0.0;
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      return;
+    }
     vVisible = 1.0;
     vec3 localScale = glyphExtents(instancePos, instanceOuterFloor, scale);
     vec3 expanded = position * localScale + normal * (scale * uOutlineExpand);
     vec3 worldPos = instancePos + expanded;
-    float dist = length(cameraPosition - worldPos);
+    float dist = approxDist;
     vFogFactor = smoothstep(uFogNear, uFogFar, dist);
     gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
   }
@@ -390,6 +633,7 @@ function createInstancedLayer({
   colorAttr.setUsage(THREE.DynamicDrawUsage);
   const outerFloorAttr = new THREE.InstancedBufferAttribute(outerFloorArray, 1);
   const materialAttr = new THREE.InstancedBufferAttribute(materialArray, 1);
+  materialAttr.setUsage(THREE.DynamicDrawUsage);
 
   geometry.setAttribute("instancePos", posAttr);
   geometry.setAttribute("instanceColorScale", colorAttr);
@@ -482,6 +726,7 @@ function createInstancedLayer({
       this.geometry.setAttribute("instanceOuterFloor", this.outerFloorAttr);
       this.materialArray = new Uint8Array(target);
       this.materialAttr = new THREE.InstancedBufferAttribute(this.materialArray, 1);
+      this.materialAttr.setUsage(THREE.DynamicDrawUsage);
       this.geometry.setAttribute("instanceMaterial", this.materialAttr);
       this.capacity = target;
     },
@@ -501,15 +746,15 @@ export class VectorArenaRenderer {
     this.scene.add(this.root);
 
     this.envLayer = createInstancedLayer({
-      capacity: 30000,
+      capacity: 100000,
       maxScale: ENV_MAX_SCALE,
       outlineExpand: 0.036,
       flattenGround: true,
       rimColor: 0x3b8cff,
       inkColor: 0x050712,
       emissiveBoost: 1.13,
-      fogNear: 95.0,
-      fogFar: 280.0,
+      fogNear: 180.0,
+      fogFar: 620.0,
     });
 
     this.actorLayer = createInstancedLayer({
@@ -520,8 +765,8 @@ export class VectorArenaRenderer {
       rimColor: 0x62f6ff,
       inkColor: 0x04050c,
       emissiveBoost: 1.75,
-      fogNear: 120.0,
-      fogFar: 320.0,
+      fogNear: 200.0,
+      fogFar: 650.0,
     });
 
     this.cityLayer = createInstancedLayer({
@@ -532,8 +777,8 @@ export class VectorArenaRenderer {
       rimColor: 0x4ca8ff,
       inkColor: 0x050712,
       emissiveBoost: 1.48,
-      fogNear: 105.0,
-      fogFar: 300.0,
+      fogNear: 190.0,
+      fogFar: 620.0,
     });
 
     this.root.add(this.envLayer.group);
@@ -642,7 +887,8 @@ export class VectorArenaRenderer {
 
       this.envLayer.posArray.set(srcPos, 0);
       this.envLayer.colorArray.set(srcColor, 0);
-      this.stats.outerGroundPoints = classifyOuterCityFloor(srcPos, this.envLayer.outerFloorArray, envTotal);
+      const classifyFloor = sceneId === "tokyo_10km" ? classifyMacroCityFloor : classifyOuterCityFloor;
+      this.stats.outerGroundPoints = classifyFloor(srcPos, this.envLayer.outerFloorArray, envTotal);
       this.envLayer.outerFloorAttr.needsUpdate = true;
       // Render 100% of the live backend VEC1 vector world (ground, craters, monumental
       // skyscrapers, and Python scene_destruction.py structural collapse & falling rubble)!
@@ -657,6 +903,7 @@ export class VectorArenaRenderer {
       if (offset + idxBytes + posBytes + colorBytes > buffer.byteLength) return false;
 
       const deltaIdx = new Uint32Array(buffer, offset, envDeltaCount);
+      this._lastDeltaIndices = deltaIdx;
       offset += idxBytes;
       const deltaPos = new Float32Array(buffer, offset, envDeltaCount * 3);
       offset += posBytes;
@@ -726,6 +973,12 @@ export class VectorArenaRenderer {
     // 3. The full frame owns the palette. Never inherit bytes from another map.
     if (fullEnv) {
       const material = layer.fillMaterial;
+      const mega = hasMaterials && sceneId === "tokyo_10km";
+      if (mega !== Boolean(material.defines.TOKYO_10KM_SURFACES)) {
+        if (mega) material.defines.TOKYO_10KM_SURFACES = 1;
+        else delete material.defines.TOKYO_10KM_SURFACES;
+        material.needsUpdate = true;
+      }
       const tokyo = hasMaterials && sceneId === "shibuya_tokyo";
       if (tokyo !== Boolean(material.defines.TOKYO_SURFACES)) {
         if (tokyo) material.defines.TOKYO_SURFACES = 1;

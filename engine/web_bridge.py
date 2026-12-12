@@ -5,11 +5,13 @@ destruction, skill composition and boss AI remain in the existing Python core.
 """
 
 from __future__ import annotations
+from functools import lru_cache
 
 import asyncio
 import argparse
 from functools import lru_cache
 import math
+import os
 import struct
 import tempfile
 import threading
@@ -29,6 +31,7 @@ import boss_ai
 import combat_feel
 import domain_engine
 import prompt_rule_compiler
+import scene_blueprint
 import scene_destruction
 import scene_blueprint
 import skill_scene_interactions as scene_skills
@@ -47,7 +50,7 @@ from domain_engine import void_controlled
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB_DIR = ROOT / "web"
-ALLOWED_SCENES = frozenset({"shibuya_crossing", "shibuya_open", "shinjuku_ruins", "shibuya_metropolis", scene_blueprint.TOKYO_SCENE_ID})
+ALLOWED_SCENES = frozenset({"shibuya_crossing", "shibuya_open", "shinjuku_ruins", "shibuya_metropolis", scene_blueprint.TOKYO_SCENE_ID, "tokyo_10km"})
 DOMAIN_SKILLS = frozenset({"unlimited_void", "malevolent_shrine"})
 PLAYER_CAST_SKILLS = {
     "1": "lapse_blue",
@@ -124,6 +127,92 @@ def _classify_tokyo_material(part: str) -> int:
     if low in ("path", "ground"):
         return 10 if low == "path" else 4
     return next((mid for mid, keys in _TOKYO_MAT_RULES if any(k in low for k in keys)), 0)
+# 64-material Tokyo urban PBR palette (0..63 in low 6 bits + 2-bit crack in high bits 6..7 = 1 byte/voxel):
+# 0..7   Concrete & Structural     | 8..15  Glass & Water           | 16..23 Neon / LED / Storefront
+# 24..31 Metals & Transit          | 32..39 Asphalt, Stone & Ground | 40..47 Ceramic & Facade Tile
+# 48..55 Brick, Masonry & Timber   | 56..63 Nature, Parks & Special
+@lru_cache(maxsize=2048)
+def _classify_tokyo10_material(part: str, color: str = "", variant: int = 0) -> int:
+    low = str(part or "").lower()
+    col = str(color or "").lower()
+    v = variant & 3
+    # 56..63 Nature & Parks
+    if "park-ground" in low or "lawn" in low or "turf" in low:
+        return 60 + (variant & 1)
+    if "park-grass" in low:
+        return 61 + (variant & 2) // 2
+    if "trunk" in low:
+        return 59
+    if "tree" in low or "foliage" in low:
+        return 57 if col.startswith(("#d4", "#e", "#f")) else (58 if "ff" in col else 56)
+    # 8..15 Water & Glass
+    if "river-water" in low or "water" in low or "canal" in low:
+        return 13 + (variant & 1)
+    if "glass" in low or "window" in low:
+        if "lit-window" in low:
+            return 23
+        if "roof" in low or "skylight" in low:
+            return 11 if "subway" not in low else 12
+        return 8 + (variant % 3)
+    # 16..23 Neon / LED / Emissive Storefront
+    if "storefront" in low or "kiosk" in low or "shop" in low:
+        return 23
+    if "beacon" in low:
+        return 22
+    if "lamp-accent" in low:
+        return 21
+    if "signal" in low:
+        return 20
+    if "neon" in low or "sign" in low:
+        if col.startswith(("#e8", "#f0", "#ff")):
+            return 17 if ("4" in col[3:5] or "3" in col[3:5]) else 18
+        if col.startswith(("#4", "#5", "#0", "#7")):
+            return 19
+        return 16
+    # 32..39 Asphalt, Stone & Ground
+    if "embankment" in low:
+        return 37
+    if "stone" in low or "ashlar" in low or "granite-wall" in low or "shrine" in low:
+        return 36
+    if low == "path" or "sidewalk" in low or "paver" in low or "curb" in low or "plaza" in low:
+        return 38 if col.startswith("#64") else (39 if (variant & 3) == 3 else 35)
+    if "road-viaduct" in low:
+        return 33
+    if low in ("road", "ground") or "asphalt" in low or "crosswalk" in low or "arena-floor" in low:
+        return 34 if col.startswith(("#e2", "#cf", "#d", "#f")) else (32 if (variant & 7) else 15)
+    # 24..31 Metals & Transit
+    if "train" in low:
+        return 30
+    if "vehicle" in low or "car" in low or "bus" in low:
+        return 31
+    if "viaduct-rail" in low:
+        return 29
+    if "aluminum" in low or "titanium" in low or "cocoon" in low:
+        return 27 + (variant & 1)
+    if "hvac" in low:
+        return 25
+    if "gantry" in low or "lamp-pole" in low:
+        return 26
+    if "steel" in low or "girder" in low or "rail" in low or "iron" in low:
+        return 24
+    # 40..47 Ceramic & Facade Tile
+    if "ceramic" in low or "tile" in low or "porcelain" in low:
+        return 40 + (variant & 7)
+    # 48..55 Brick, Masonry & Timber
+    if "timber" in low or "louver" in low or "cedar" in low or "plank" in low or "wood" in low:
+        return 52 + v
+    if "brick" in low or "terracotta" in low or "masonry" in low:
+        return 48 + v
+    # 0..7 Concrete & Structural
+    if "viaduct-deck" in low:
+        return 3
+    if "viaduct-pier" in low or "pillar" in low:
+        return 4
+    if "roof" in low:
+        return 5
+    if "subway" in low:
+        return 6
+    return (variant & 3) if v < 3 else 7
 
 
 class ArenaBridge:
@@ -196,6 +285,25 @@ class ArenaBridge:
         self._prepare_buildings()
         self.game.vector_rule_engine = vector_rules_100.VectorRuleEngine100()
         self._prepare_vector_stream()
+        _raw_macro = scene_blueprint.build_macro_metropolis_manifest(self.game.scene_blueprint) if getattr(self.game, 'scene_blueprint', None) else None
+        self._macro_streamer = scene_blueprint.MacroDistrictStreamer(_raw_macro) if _raw_macro else None
+        self._macro_city_sent = False
+        self._macro_city_clear_pending = self._macro_streamer is None
+        self._pending_macro_chunks = None
+        if self._macro_streamer is not None:
+            sx, sz = self.game.world.start
+            _extra_pts = [
+                (float(a.anchor[0]), float(a.anchor[1]))
+                for a in self.game.roster.actors.values()
+                if a.alive and getattr(a, "roster_visible", True)
+            ]
+            self._macro_initial_payload, _init_cols = self._macro_streamer.initial_payload(
+                sx, sz, world_game.BoxCollider, extra_points=_extra_pts
+            )
+            self.game.collision.set_streamed_colliders(_init_cols)
+        else:
+            self._macro_initial_payload = None
+            self.game.collision.set_streamed_colliders(())
         if self.game.rasterizer is not None:
             self.game.collision.vector_buildings = web_movement.VectorBuildings(
                 self.game, self._building_geometry, self._vector_half_sizes,
@@ -238,8 +346,9 @@ class ArenaBridge:
             return
         for geometry in self.game.world.prop_geometry:
             index, box = geometry.prop_index, geometry.collider
-            prop = self.game.scene_blueprint.props[index]
-            if box.label not in ("skyscraper", "midrise", "pillar", "viaduct"):
+            props = self.game.scene_blueprint.props
+            prop = props[index] if index < len(props) else {"vector_only": True}
+            if box.label not in ("skyscraper", "midrise", "pillar", "viaduct", "viaduct-pier"):
                 continue
             self._building_geometry.append((box, np.arange(geometry.start, geometry.stop, dtype=np.intp)))
             self._buildings.append(
@@ -248,7 +357,7 @@ class ArenaBridge:
                     "kind": box.label,
                     **({"bonded_city": True} if prop.get("structure") == "bonded_shibuya_v1" else {}),
                     **({"vector_only": True} if (
-                        prop.get("kind") == "viaduct" or prop.get("structure") == "bonded_shibuya_v1"
+                        prop.get("vector_only") or prop.get("kind") == "viaduct" or prop.get("structure") == "bonded_shibuya_v1"
                     ) else {}),
                     "pos": [round(box.x, 3), 0.0, round(box.z, 3)],
                     "size": [round(box.half_width * 2.0, 3), round(box.height, 3), round(box.half_depth * 2.0, 3)],
@@ -270,6 +379,8 @@ class ArenaBridge:
             self._last_sent_env_pos = np.zeros((0, 3), dtype=np.float32)
             self._last_sent_env_active = np.zeros(0, dtype=bool)
             self._vector_needs_full_env = True
+            self._last_env_sig = (0, 0, 0, False)
+            self._last_sent_env_crack = np.zeros(0, dtype=np.uint8)
             self._vector_env_destroyed = 0
             self._vector_actor_points = 0
             return
@@ -280,8 +391,11 @@ class ArenaBridge:
         is_shinjuku = self.scene_id == "shinjuku_ruins"
         scales = np.full(env_n, 2.15 if is_shinjuku else 2.05, dtype=np.float32)
         scales[y <= 0.5] = 2.45
-        # Solid cel-shaded architectural vector cubes for monumental skyscrapers (y > 1.8m)
+        # Solid cel-shaded architectural vector cubes (core 3.68m, outer 1km LOD 5.85m)
+        max_xz = np.maximum(np.abs(base_pos[:, 0]), np.abs(base_pos[:, 2]))
         scales[y > 1.8] = 3.68
+        if self.scene_id == "tokyo_10km":
+            scales[(y > 1.8) & (max_xz > 160.0)] = 5.85
         if any(prop.get("kind") == "viaduct" for prop in self.game.scene_blueprint.props):
             from vector_viaduct import sample_width
             glyphs = self.game.world.entity.glyphs
@@ -314,9 +428,10 @@ class ArenaBridge:
         )
         tokyo = self.scene_id == scene_blueprint.TOKYO_SCENE_ID
         classify = _classify_tokyo_material if tokyo else _classify_render_material
-        self._last_sent_env_crack = np.zeros(env_n, dtype=np.uint8) if tokyo else None
+        mega = self.scene_id == "tokyo_10km"
+        self._last_sent_env_crack = np.zeros(env_n, dtype=np.uint8) if tokyo or mega else None
         self._vector_material = np.fromiter(
-            (classify(glyph.part)
+            ((_classify_tokyo10_material(glyph.part, glyph.color, (int(glyph.position[0] // 24) * 7 + int(glyph.position[2] // 24) * 13) & 7) if mega else classify(glyph.part))
              for glyph in self.game.world.entity.glyphs[:env_n]),
             dtype=np.uint8, count=env_n,
         )
@@ -337,12 +452,10 @@ class ArenaBridge:
             return struct.pack("<6I", VEC1_MAGIC, 0, 0, 0, 0, 0)
 
         env_n = self._vector_env_count
-        env_pos = (rasterizer.positions[:env_n] + rasterizer.offsets[:env_n]).astype(
-            np.float32, copy=False
-        )
+        crack_shift = 6 if self.scene_id == "tokyo_10km" else 4
+        full_env = bool(force_full or self._vector_needs_full_env)
         env_active = rasterizer.active[:env_n]
         env_colors = rasterizer.colors[:env_n]
-
         full_env = bool(force_full or self._vector_needs_full_env)
         crack = None
         if self._last_sent_env_crack is not None:
@@ -350,6 +463,7 @@ class ArenaBridge:
             crack = damage[:env_n] if damage is not None else self._last_sent_env_crack
         delta_material = b""
         if full_env:
+            env_pos = (rasterizer.positions[:env_n] + rasterizer.offsets[:env_n]).astype(np.float32, copy=False)
             self._vector_needs_full_env = False
             self._last_sent_env_pos = env_pos.copy()
             self._last_sent_env_active = env_active.copy()
@@ -360,10 +474,9 @@ class ArenaBridge:
             env_rgba = (env_colors.astype(np.uint32) & 0x00FFFFFF) | (env_scale_byte << 24)
             offset_sq = np.einsum("ij,ij->i", rasterizer.offsets[:env_n], rasterizer.offsets[:env_n])
             self._vector_env_destroyed = int((~env_active | (offset_sq > 0.04)).sum())
-            env_payload = env_pos.astype("<f4", copy=False).tobytes() + env_rgba.astype(
-                "<u4", copy=False
-            ).tobytes()
+            env_payload = env_pos.astype("<f4", copy=False).tobytes() + env_rgba.astype("<u4", copy=False).tobytes()
         else:
+            env_pos = (rasterizer.positions[:env_n] + rasterizer.offsets[:env_n]).astype(np.float32, copy=False)
             diff_pos = np.abs(env_pos - self._last_sent_env_pos).max(axis=1) > 0.02
             diff_active = env_active != self._last_sent_env_active
             changed = diff_pos | diff_active
@@ -373,10 +486,11 @@ class ArenaBridge:
             changed_idx = np.flatnonzero(changed).astype(np.uint32)
             if diff_crack is not None and np.any(diff_crack[changed_idx]):
                 self._last_sent_env_crack[changed_idx] = crack[changed_idx]
-                delta_material = (self._vector_material[changed_idx] | (crack[changed_idx] << 4)).tobytes()
+                delta_material = (self._vector_material[changed_idx] | (crack[changed_idx] << crack_shift)).tobytes()
+            changed_pos = env_pos[changed_idx]
             env_delta_count = int(len(changed_idx))
             if env_delta_count > 0:
-                self._last_sent_env_pos[changed_idx] = env_pos[changed_idx]
+                self._last_sent_env_pos[changed_idx] = changed_pos
                 self._last_sent_env_active[changed_idx] = env_active[changed_idx]
                 c_active = env_active[changed_idx]
                 c_scale = np.where(c_active, self._vector_base_scale[changed_idx], 0).astype(np.uint32)
@@ -384,7 +498,7 @@ class ArenaBridge:
                 offset_sq = np.einsum("ij,ij->i", rasterizer.offsets[:env_n], rasterizer.offsets[:env_n])
                 self._vector_env_destroyed = int((~env_active | (offset_sq > 0.04)).sum())
                 vre = getattr(self.game, "vector_rule_engine", None)
-                if vre is not None and hasattr(vre, "record_rule") and env_delta_count >= 12:
+                if vre is not None and hasattr(vre, "record_rule") and int(diff_pos.sum()) >= 12:
                     vre.record_rule(
                         "R25",
                         f"重力支撑坍塌 · {env_delta_count} 建筑向量实时位移",
@@ -395,7 +509,7 @@ class ArenaBridge:
                     )
                 env_payload = (
                     changed_idx.astype("<u4", copy=False).tobytes()
-                    + env_pos[changed_idx].astype("<f4", copy=False).tobytes()
+                    + changed_pos.astype("<f4", copy=False).tobytes()
                     + c_rgba.astype("<u4", copy=False).tobytes()
                 )
             else:
@@ -447,7 +561,7 @@ class ArenaBridge:
                 actor_payload = actor_pos.tobytes() + actor_rgba.tobytes()
 
         self._vector_actor_points = actor_count
-        has_materials = full_env and self.scene_id in ("shibuya_metropolis", scene_blueprint.TOKYO_SCENE_ID)
+        has_materials = full_env and self.scene_id in ("shibuya_metropolis", scene_blueprint.TOKYO_SCENE_ID, "tokyo_10km")
         flags = (1 if full_env else 0) | (2 if include_actors else 0) | (4 if has_materials else 0) | (8 if delta_material else 0)
         header = struct.pack(
             "<6I",
@@ -461,7 +575,7 @@ class ArenaBridge:
         material_payload = delta_material
         if has_materials:
             material_payload = (self._vector_material if crack is None else
-                                self._vector_material | (crack << 4)).tobytes()
+                                self._vector_material | (crack << crack_shift)).tobytes()
         return header + env_payload + actor_payload + material_payload
 
     def _actor_pose(self, actor) -> str:
@@ -533,7 +647,10 @@ class ArenaBridge:
 
     def _move_player(self, actor, dx, dz, *, slide=False):
         start = tuple(map(float, actor.anchor))
-        bound = float(getattr(self.game.scene_blueprint, "extent", 110.0))
+        bound = max(
+            float(getattr(self.game.scene_blueprint, "extent", 110.0)),
+            float(getattr(self.game.collision, "playable_radius", 110.0)),
+        )
         end = (max(-bound, min(bound, start[0] + dx)),
                max(-bound, min(bound, start[1] + dz)))
         landing, blocked = self._player_sweep(actor).resolve(start, end, slide=slide)
@@ -594,6 +711,7 @@ class ArenaBridge:
                 idx = idx[idx < len(rasterizer.offsets)]
                 rasterizer.offsets[idx, 0] += landing[0] - start[0]
                 rasterizer.offsets[idx, 2] += landing[1] - start[1]
+            self._sync_macro_streamer()
         return blocked
 
     def _player_blink(self, actor, command, forward, strafe):
@@ -756,6 +874,55 @@ class ArenaBridge:
             attached &= ~self.game._destruction_claimed[indexes]
         return float(attached.mean())
 
+    def _sync_macro_streamer(self):
+        if self._macro_streamer is None:
+            return
+        focus = next((a for a in self.game.roster.actors.values() if getattr(a, "_player_controlled", False)), None)
+        if focus is None:
+            focus = next(
+                (a for a in self.game.roster.actors.values()
+                 if getattr(a, "character_id", None) == "gojo_satoru" or str(a.identifier).startswith("gojo_satoru")),
+                None,
+            ) or next(iter(self.game.roster.actors.values()), None)
+        if focus is None:
+            return
+        extra_pts = [
+            (float(a.anchor[0]), float(a.anchor[1]))
+            for a in self.game.roster.actors.values()
+            if a is not focus and a.alive and getattr(a, "roster_visible", True)
+        ]
+        delta, cols = self._macro_streamer.update_focus(
+            float(focus.anchor[0]), float(focus.anchor[1]), world_game.BoxCollider, extra_points=extra_pts
+        )
+        if cols is not None:
+            self.game.collision.set_streamed_colliders(cols)
+        if delta is not None and self._macro_city_sent:
+            if self._pending_macro_chunks is None:
+                self._pending_macro_chunks = delta
+            else:
+                self._pending_macro_chunks["focus_chunk"] = delta["focus_chunk"]
+                for k in delta["remove"]:
+                    self._pending_macro_chunks["add"].pop(k, None)
+                    if k not in self._pending_macro_chunks["remove"]:
+                        self._pending_macro_chunks["remove"].append(k)
+                for k, v in delta["add"].items():
+                    if k in self._pending_macro_chunks["remove"]:
+                        self._pending_macro_chunks["remove"].remove(k)
+                    self._pending_macro_chunks["add"][k] = v
+
+    def _consume_macro_city(self):
+        self._macro_city_sent = True
+        return self._macro_initial_payload
+
+    def _consume_macro_clear(self):
+        self._macro_city_clear_pending = False
+        return None
+
+    def _consume_macro_chunks(self):
+        out = self._pending_macro_chunks
+        self._pending_macro_chunks = None
+        return out
+
     def _serialize_buildings(self):
         return [
             {**definition, "integrity": round(self._building_integrity(indexes), 3)}
@@ -890,6 +1057,7 @@ class ArenaBridge:
         return ""
 
     def public_state(self):
+        self._sync_macro_streamer()
         if self.game is None:
             raise RuntimeError("bridge is closed")
         self.tick += 1
@@ -924,6 +1092,12 @@ class ArenaBridge:
             "skill_ab": self.skill_ab.serialize(self) if self.skill_ab is not None else None,
             "ten_shadows": shinjuku_duel.ten_shadows_status(sukuna, phase, self.game) if sukuna else None,
             "buildings": self._serialize_buildings(),
+            **(
+                {"macro_city": self._consume_macro_city()}
+                if (self._macro_initial_payload and not self._macro_city_sent)
+                else ({"macro_city": self._consume_macro_clear()} if self._macro_city_clear_pending else {})
+            ),
+            **({"macro_chunks": self._consume_macro_chunks()} if self._pending_macro_chunks is not None else {}),
             "rigid_blocks": self._serialize_rigid_blocks(),
             "projectiles": self._serialize_projectiles(),
             "world_slash_windup": self._world_slash_windup(),
@@ -1010,6 +1184,7 @@ class ArenaBridge:
             for actor in self.game.roster.actors.values()
         }
         effective_dt = max(0.0, min(0.08, float(dt) * float(self.game.time_scale)))
+        self._sync_macro_streamer()
         self.game.update(effective_dt)
         for _a in self.game.roster.actors.values():
             if getattr(_a, "_hit_flash", 0.0) > 0.0:

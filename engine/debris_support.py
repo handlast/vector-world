@@ -20,6 +20,8 @@ class DebrisSupport:
         self.field = game.collision.vector_buildings
         self.buckets = {}
         self.members = {}
+        self._floor_cache = {}
+        self._max_bucket_y = -1e9
         for block in game._settled_debris.values():
             self.add(block)
 
@@ -44,7 +46,9 @@ class DebrisSupport:
             if not raster.active[i]:
                 continue
             h = float(self.field.half_sizes[i])
-            row = (owner, x, z, h, y + (h * .28 if -.35 < y < .45 else h))
+            top = y + (h * .28 if -.35 < y < .45 else h)
+            if top > self._max_bucket_y: self._max_bucket_y = top
+            row = (owner, x, z, h, top)
             for cell in self._cells(x - h, x + h, z - h, z + h):
                 self.buckets.setdefault(cell, {})[int(i)] = row
                 locators.append((cell, int(i)))
@@ -72,17 +76,24 @@ class DebrisSupport:
         highest_before = previous[:, 1] - half
         # A collapsed structure can also land on a locally deformed floor;
         # sample its lowest contact band, not an old rubble bounding rectangle.
-        low = lowest_contact_points(current, bottoms)
+        low = range(len(bottoms)) if len(bottoms) <= 4 else lowest_contact_points(current, bottoms)
         collision = self.game.collision
+        fcache = self._floor_cache
         correction = -math.inf
         for i in low:
             x, z = float(current[i, 0]), float(current[i, 2])
-            floor = self.field.floor_height(x, z)
+            ck = (int(x), int(z))
+            floor = fcache.get(ck)
             if floor is None:
-                floor = collision.terrain_height(x, z)
-            correction = max(correction, floor - float(bottoms[i]))
+                floor = self.field.floor_height(x, z)
+                if floor is None:
+                    floor = collision.terrain_height(x, z)
+                fcache[ck] = floor
+            d = floor - float(bottoms[i])
+            if d > correction:
+                correction = d
 
-        if self.buckets:
+        if self.buckets and (drop or float(bottoms.min()) <= self._max_bucket_y + _SKIN + 0.5):
             rows = {}
             for cell in self._cells(float((current[:, 0] - half).min()),
                                     float((current[:, 0] + half).max()),

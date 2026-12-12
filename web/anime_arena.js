@@ -19,6 +19,7 @@ import { isTravelingSlash, makeDismantleBlade, makeProjectileElementArt, project
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { VRMLoaderPlugin, VRMUtils } from "/vendor/three-vrm/three-vrm.module.min.js";
 import { VectorArenaRenderer } from "/vector_renderer.js";
+import { MacroCityRenderer } from "/macro_city_renderer.js";
 import { AnimeFxDirector } from "/anime_fx_director.js";
 import { WorldSlashFx } from "/world_slash_fx.js";
 import { AnimeAudioSynth } from "/anime_audio.js";
@@ -123,6 +124,7 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x03050c);
 scene.fog = new THREE.FogExp2(0x34304b, 0.0072);
 const vectorRenderer = new VectorArenaRenderer(scene);
+const macroCityRenderer = new MacroCityRenderer(scene);
 const shrineSupport = (x,z,ceiling) => usesVectorCity() ? vectorRenderer.supportBelow(x,z,ceiling) : .02;
 const fxDirector = new AnimeFxDirector(scene);
 const worldSlashFx = new WorldSlashFx(scene);
@@ -843,7 +845,7 @@ function createActorModel(preset) {
       head: root,
       limbs: {},
       hands: [],
-      baseHeight: 5.5,
+      baseHeight: 5.4,
       pose: "idle",
       time: 0,
       external: true,
@@ -1346,8 +1348,12 @@ function buildGround() {
   horizonApron.name = "far-city-ground-apron";
   const decor = new THREE.Group();
   decor.name = "simple-mode-road-markings";
-  groundLandscape = { backing: ground, decor };
-  scene.add(ground, horizonApron, decor);
+  const macroBacking = new THREE.Mesh(new THREE.PlaneGeometry(10000, 10000), groundMaterial);
+  macroBacking.rotation.x = -Math.PI * .5;
+  macroBacking.position.y = -4.8;
+  macroBacking.visible = false;
+  groundLandscape = { backing: ground, horizonApron, macroBacking, decor };
+  scene.add(ground, horizonApron, macroBacking, decor);
 
   const roadMaterial = toon(0x090d16);
   for (const [x, z, w, d] of [[0, 0, 24, 330], [0, 0, 330, 24]]) {
@@ -2440,7 +2446,11 @@ function syncRenderModeVisibility() {
   if (groundLandscape) {
     // VEC1 already contains real roads and crosswalks. The simple-mode roads
     // and shallow base otherwise cover the bottom of an authentic crater.
-    groundLandscape.decor.visible = !vectorCityActive;
+    const isMacro = currentScene === "tokyo_10km";
+    groundLandscape.macroBacking.visible = isMacro;
+    groundLandscape.backing.visible = !isMacro;
+    groundLandscape.horizonApron.visible = !isMacro;
+    groundLandscape.decor.visible = !isMacro && !vectorCityActive;
     groundLandscape.backing.position.y = vectorCityActive ? -4.8 : -0.58;
     groundLandscape.shrine.visible = !skillAB.active && !state?.domains?.some(d => d.id === "malevolent_shrine" || d.id === "unlimited_void");
   }
@@ -2789,10 +2799,17 @@ const vectorRuleHud = (() => {
 })();
 
 function applyState(payload, reset, fullVectorFrame) {
+  const sceneChanged = Boolean(payload?.scene_id && payload.scene_id !== currentScene);
+  if (reset || sceneChanged || (payload && Object.prototype.hasOwnProperty.call(payload, "macro_city") && payload.macro_city === null)) {
+    macroCityRenderer.clear();
+  }
+  if (payload?.macro_city) macroCityRenderer.loadManifest(payload.macro_city);
+  if (payload?.macro_chunks) macroCityRenderer.applyChunkDelta(payload.macro_chunks);
   if (reset) {
     chantHud.reset();
     currentScene = payload.scene_id;
-    camera.far = ["shibuya_metropolis", "shibuya_tokyo"].includes(currentScene) ? 900 : 420;
+    camera.far = currentScene === "tokyo_10km" ? 7500 : (["shibuya_metropolis", "shibuya_tokyo", "tokyo_10km"].includes(currentScene) ? 900 : 420);
+    controls.maxDistance = currentScene === "tokyo_10km" ? 4200 : 220;
     camera.updateProjectionMatrix();
     if (!skillAB.active) ui.scene.value = currentScene;
     clearBuildingProxies();
@@ -2897,6 +2914,16 @@ function slashDisplayAnchor(id) {
   return slashMarkPoint.addScaledVector(slashMarkFacing, depth).toArray();
 }
 
+function renderArenaFrame() {
+  // Keep the signed-alpha output pass for the entire visible negative slit,
+  // including its tail after the projectile leaves the simulation snapshot.
+  if (currentScene !== "tokyo_10km" || route.has("bloom") || worldSlashFx.negative.mesh.visible) {
+    composer.render();
+  } else {
+    renderer.render(scene, camera);
+  }
+}
+
 function animate() {
   requestAnimationFrame(animate);
   const frameStart = performance.now();
@@ -2976,7 +3003,8 @@ function animate() {
   }
 
   chantHud.place(projectChantSpeaker,innerWidth,innerHeight);
-  composer.render();
+  macroCityRenderer.update(clock.elapsedTime);
+  renderArenaFrame();
   performanceProbe.renderedFrames += 1;
   performanceProbe.frameCount += 1;
   performanceProbe.lastFrameMs = performance.now() - frameStart;
@@ -3360,6 +3388,10 @@ window.__ANIME_ARENA__ = {
       effects: fxDirector.diagnostics,
       vectorMode,
       vectorEngine: vectorRenderer.getStats(),
+      macroCity: {
+        skyline: macroCityRenderer.skylineMesh?.geometry.instanceCount ?? 0,
+        chunks: macroCityRenderer.chunkMeshes.size,
+      },
       modelIO: {
         vrmLoader: "@pixiv/three-vrm@3.6.1",
         externalLoaded: Boolean(externalModel),
@@ -3381,7 +3413,7 @@ window.__ANIME_ARENA__ = {
   setCameraMode,
   cycleCameraMode,
   captureDataURL() {
-    composer.render();
+    renderArenaFrame();
     return renderer.domElement.toDataURL("image/png");
   },
   benchmarkRender(frames = 240) {

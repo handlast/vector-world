@@ -411,5 +411,107 @@ class WebBridgeTest(unittest.TestCase):
             bridge.close()
 
 
+    def test_cross_district_movement_past_500m_and_chunk_streaming(self):
+        bridge = web_bridge.ArenaBridge("tokyo_10km")
+        try:
+            state0 = bridge.public_state()
+            macro = state0["macro_city"]
+            self.assertIn("skyline", macro)
+            self.assertIn("chunks", macro)
+            self.assertNotIn("buildings", macro)
+            skyline_n = len(macro["skyline"])
+            init_chunk_n = sum(len(v) for v in macro["chunks"].values())
+            total_n = macro["total_buildings"]
+            self.assertGreater(skyline_n, 0)
+            self.assertGreater(init_chunk_n, 0)
+            self.assertLess(skyline_n + init_chunk_n, total_n)
+
+            # Move player across the old +/-500m boundary via _move_player
+            actor = bridge._duelist("gojo_satoru")
+            actor.anchor = (0.0, -496.0)
+            for _ in range(12):
+                bridge._move_player(actor, 0.0, -1.5, slide=True)
+            self.assertLess(actor.anchor[1], -505.0, "Actor must cross -500m without clamping")
+
+            # Cross into Shinjuku district (z = -3480m) and verify chunk delta + dynamic colliders
+            actor.anchor = (-40.0, -3480.0)
+            state1 = bridge.public_state()
+            delta = state1.get("macro_chunks")
+            self.assertIsNotNone(delta, "Crossing 512m chunks must emit macro_chunks delta")
+            self.assertTrue(delta["add"], "New district chunks must be added")
+            self.assertTrue(delta["remove"], "Out-of-range district chunks must be unloaded")
+            macro_cols = [c for c in bridge.game.collision.colliders if c.label == "macro-building"]
+            self.assertGreater(len(macro_cols), 0, "Local 3x3 macro-building colliders must mount")
+            self.assertTrue(
+                any(abs(c.z - (-3480.0)) < 800.0 for c in macro_cols),
+                "Mounted macro colliders must be near the player's Shinjuku district",
+            )
+
+            # Staying in the same chunk must not re-emit macro_chunks
+            state2 = bridge.public_state()
+            self.assertNotIn("macro_chunks", state2)
+        finally:
+            bridge.close()
+
+
+    def test_multi_actor_district_collisions_and_scene_switch_clear(self):
+        bridge = web_bridge.ArenaBridge("tokyo_10km")
+        try:
+            state0 = bridge.public_state()
+            self.assertIsNotNone(state0.get("macro_city"))
+            gojo = bridge._duelist("gojo_satoru")
+            sukuna = bridge._duelist("ryomen_sukuna")
+            gojo._player_controlled = True
+            # Place Gojo in Shibuya (0, 0) and Sukuna in Shinjuku (-40, -3480)
+            gojo.anchor = (0.0, 0.0)
+            sukuna.anchor = (-40.0, -3480.0)
+            bridge.public_state()
+            macro_cols = [c for c in bridge.game.collision.colliders if c.label == "macro-building"]
+            has_shibuya = any(abs(c.z) < 800.0 for c in macro_cols)
+            has_shinjuku = any(abs(c.z - (-3480.0)) < 800.0 for c in macro_cols)
+            self.assertTrue(has_shibuya, "Gojo's Shibuya district must have local colliders")
+            self.assertTrue(has_shinjuku, "Non-controlled Sukuna's Shinjuku district must also have local colliders")
+
+            # Switch to shinjuku_ruins -> must emit macro_city=None and clear all macro colliders
+            sw = bridge.apply_command({"type": "switch_scene", "scene_id": "shinjuku_ruins"})
+            self.assertTrue(sw["ok"])
+            st_after = bridge.public_state()
+            self.assertIn("macro_city", st_after)
+            self.assertIsNone(st_after["macro_city"])
+            self.assertFalse(any(c.label == "macro-building" for c in bridge.game.collision.colliders))
+        finally:
+            bridge.close()
+
+    def test_crack_escalation_level_2_to_3_emits_vec1_delta(self):
+        import struct, scene_destruction
+        bridge = web_bridge.ArenaBridge("tokyo_10km")
+        try:
+            scene_destruction._ensure_state(bridge.game)
+            # Consume initial full frame
+            _ = bridge.vector_frame(force_full=True)
+            dmg = bridge.game._destruction_damage
+            self.assertIsNotNone(dmg)
+            idx = 10
+            # Escalate same block: 0 -> 2, then 2 -> 3
+            dmg[idx] = 2
+            bridge.game._cracked_env_indexes.add(idx)
+            bridge.game._crack_revision = int(getattr(bridge.game, "_crack_revision", 0)) + 1
+            f1 = bridge.vector_frame(force_full=False)
+            _, flags1, _, updated1 = struct.unpack_from("<IIII", f1, 0)
+            self.assertTrue(bool(flags1 & 8), f"Expected flags&8 on crack 0->2, got flags={flags1}")
+            self.assertGreaterEqual(updated1, 1)
+
+            # Now escalate the SAME block from 2 -> 3 (len(_cracked_env_indexes) does NOT change!)
+            dmg[idx] = 3
+            bridge.game._cracked_env_indexes.add(idx)
+            bridge.game._crack_revision = int(getattr(bridge.game, "_crack_revision", 0)) + 1
+            f2 = bridge.vector_frame(force_full=False)
+            _, flags2, _, updated2 = struct.unpack_from("<IIII", f2, 0)
+            self.assertTrue(bool(flags2 & 8), f"Expected flags&8 on crack 2->3, got flags={flags2}")
+            self.assertGreaterEqual(updated2, 1)
+        finally:
+            bridge.close()
+
+
 if __name__ == "__main__":
     unittest.main()

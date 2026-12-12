@@ -34,7 +34,7 @@ import shibuya_bonded_buildings
 
 
 FLUID_PARTS = frozenset({"water", "river"})
-TERRAIN_PARTS = frozenset({"ground", "road", "path", "arena-floor"})
+TERRAIN_PARTS = frozenset({"ground", "road", "path", "arena-floor", "park-ground", "river-water", "stone-embankment"})
 PROTECTED_PARTS = FLUID_PARTS | TERRAIN_PARTS
 
 # Universal material durability & fracture profiles (classified from glyph.part prefixes/tokens)
@@ -43,6 +43,7 @@ MATERIAL_PROFILES = {
     "neon":     {"min_strength": 0.35, "radius_scale": 1.18, "block_size": 1.40},
     "wood":     {"min_strength": 0.45, "radius_scale": 1.05, "block_size": 1.85},
     "brick":    {"min_strength": 0.33, "radius_scale": 1.00, "block_size": 1.70},
+    "ceramic":  {"min_strength": 0.36, "radius_scale": 1.00, "block_size": 1.65},
     "concrete": {"min_strength": 0.65, "radius_scale": 1.00, "block_size": 2.20},
     "steel":    {"min_strength": 1.25, "radius_scale": 0.85, "block_size": 2.60},
 }
@@ -128,12 +129,16 @@ class DestructionWave:
 
 
 def _ensure_state(game):
+    if getattr(game, "_destruction_ready", False) and game.rasterizer is not None and len(game._destruction_claimed) >= len(game.rasterizer.positions):
+        return
     for attr, factory in (
         ("debris_chunks", list),
         ("destruction_waves", list),
         ("erased_env_indexes", set),
         ("displaced_env_indexes", set),
         ("_settled_debris", dict),
+        ("_cracked_env_indexes", set),
+        ("_crack_revision", lambda: 0),
     ):
         if not hasattr(game, attr):
             setattr(game, attr, factory())
@@ -146,6 +151,12 @@ def _ensure_state(game):
     elif len(game._destruction_claimed) < n_pos:
         game._destruction_claimed = np.pad(
             game._destruction_claimed, (0, n_pos - len(game._destruction_claimed))
+        )
+    if getattr(game, "_destruction_damage", None) is None:
+        game._destruction_damage = np.zeros(n_pos, dtype=np.uint8)
+    elif len(game._destruction_damage) < n_pos:
+        game._destruction_damage = np.pad(
+            game._destruction_damage, (0, n_pos - len(game._destruction_damage))
         )
 
     blueprint = getattr(game, "scene_blueprint", None)
@@ -180,6 +191,7 @@ def _ensure_state(game):
                 mat_min_strength[index] = prof["min_strength"]
                 mat_radius_scale[index] = prof["radius_scale"]
         game._destructible_env_mask = struct_mask
+        game._destruction_ready = True
         game._terrain_env_mask = terrain_mask
         game._material_min_strength = mat_min_strength
         game._material_radius_scale = mat_radius_scale
@@ -303,24 +315,34 @@ def _query(
     if bound_outer:
         eff_r = np.minimum(eff_r, float(radius))
     keep = distances <= eff_r if domain_field is None else domain_field.inside(positions)
-    damage = getattr(game, "_destruction_damage", None)
+    dmg_arr = getattr(game, "_destruction_damage", None)
     eff_str = float(strength) * (1.25 if mode == "shred" else 1.0)
-    required = min_str[indexes] if min_str is not None else None
-    if required is not None and damage is not None:
-        required = required * np.maximum(0.45, 1.0 - 0.18 * damage[indexes])
-    if required is not None and mode != "erase":
-        keep &= eff_str >= required
-    outside_inner = distances >= float(inner_radius)
+    req_str = min_str[indexes] if min_str is not None else None
+    if req_str is not None and dmg_arr is not None:
+        req_str = req_str * np.maximum(0.45, 1.0 - 0.18 * dmg_arr[indexes].astype(np.float32))
+    if req_str is not None and mode not in ("erase",):
+        keep &= eff_str >= req_str
     if inner_radius > 0.0:
-        keep &= outside_inner
-    if damage is not None and domain_field is None and mode in ("blast", "shred", "uproot", "erase") and required is not None:
-        survivors = ~keep & outside_inner
-        sub = survivors & (distances <= eff_r) & (eff_str >= required * 0.42)
-        rim = survivors & (distances > eff_r) & (distances <= eff_r * 1.24) & (eff_str >= required * 0.55)
-        cracked = sub | rim
-        if np.any(cracked):
-            ids = indexes[cracked]
-            damage[ids] = np.minimum(3, damage[ids] + np.where(sub[cracked], 2, 1)).astype(np.uint8)
+        keep &= distances >= float(inner_radius)
+    # 2-bit crack damage (0..3): sub-threshold direct hits & outer shockwave fringe crack surviving blocks
+    if dmg_arr is not None and domain_field is None and mode in ("blast", "shred", "uproot", "erase"):
+        surv = ~keep
+        if inner_radius > 0.0:
+            surv &= distances >= float(inner_radius)
+        sub_hit = surv & (distances <= eff_r) & ((eff_str >= req_str * 0.42) if req_str is not None else True)
+        rim_hit = surv & (distances > eff_r) & (distances <= eff_r * 1.24) & ((eff_str >= req_str * 0.55) if req_str is not None else True)
+        if np.any(sub_hit) or np.any(rim_hit):
+            crk_mask = sub_hit | rim_hit
+            crk_idx = indexes[crk_mask]
+            add_lvl = np.where(sub_hit[crk_mask], 2, 1).astype(np.uint8)
+            prev_lvl = dmg_arr[crk_idx]
+            next_lvl = np.minimum(3, prev_lvl + add_lvl).astype(np.uint8)
+            changed = next_lvl > prev_lvl
+            if np.any(changed):
+                upd_idx = crk_idx[changed]
+                dmg_arr[upd_idx] = next_lvl[changed]
+                game._cracked_env_indexes.update(int(i) for i in upd_idx)
+                game._crack_revision = int(getattr(game, "_crack_revision", 0)) + 1
     indexes = indexes[keep]
     if domain_field is not None:
         return domain_field.spread(indexes, max_count)
@@ -744,17 +766,21 @@ def _trigger_structural_collapse(
 
 
 def _rotate_local_pts(local_pts: np.ndarray, omega: np.ndarray, dt: float) -> np.ndarray:
-    """Rodrigues 3D incremental rotation of a rigid block's member voxels."""
-    speed = float(np.linalg.norm(omega))
+    ox, oy, oz = float(omega[0]), float(omega[1]), float(omega[2])
+    speed = math.sqrt(ox * ox + oy * oy + oz * oz)
     angle = speed * dt
     if angle < 1e-4:
         return local_pts
-    axis = omega / speed
+    inv = 1.0 / speed
+    ax, ay, az = ox * inv, oy * inv, oz * inv
     c, s = math.cos(angle), math.sin(angle)
-    ax, ay, az = float(axis[0]), float(axis[1]), float(axis[2])
-    k = np.array([[0.0, -az, ay], [az, 0.0, -ax], [-ay, ax, 0.0]], dtype=np.float32)
-    rot = np.eye(3, dtype=np.float32) + s * k + (1.0 - c) * (k @ k)
-    return local_pts @ rot.T
+    t = 1.0 - c
+    rot_t = np.array((
+        (t * ax * ax + c,      t * ax * ay + s * az, t * ax * az - s * ay),
+        (t * ax * ay - s * az, t * ay * ay + c,      t * ay * az + s * ax),
+        (t * ax * az + s * ay, t * ay * az - s * ax, t * az * az + c),
+    ), dtype=np.float32)
+    return local_pts @ rot_t
 
 
 
@@ -1264,6 +1290,8 @@ def shred_curve(game, curve, half_width: float, *, strength: float = 1.0, shape_
 def update(game, dt: float):
     """Advance active shockwaves, rigid-block 3D physics, ground bounce & secondary impact shatter."""
     if game.rasterizer is None:
+        return
+    if getattr(game, "_destruction_ready", False) and not game.destruction_waves and not game.debris_chunks and not game._settled_debris:
         return
     _ensure_state(game)
     _sync_restored_rubble(game)

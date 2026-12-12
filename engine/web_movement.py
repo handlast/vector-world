@@ -70,17 +70,21 @@ class VectorBuildings:
         # active flags and current offsets, never a cached top height.
         self.floor_bins = {}
         self.floor_outer = np.zeros(len(half_sizes), dtype=bool)
+        self.floor_far = np.zeros(len(half_sizes), dtype=bool)
         scene = getattr(game, "scene_blueprint", None)
         if getattr(scene, "terrain", "") == "flat_city":
             pos = game.rasterizer.positions
-            is_outer_grid = float(scene.extent) == 160.0
+            is_macro = scene.scene_id == "tokyo_10km"
+            is_outer_grid = float(scene.extent) == 160.0 or is_macro
             for i, glyph in enumerate(game.world.entity.glyphs[:len(half_sizes)]):
-                if glyph.part not in ("road", "path"):
+                if glyph.part not in ("road", "path", "park-ground", "river-water", "stone-embankment"):
                     continue
                 x, _, z = pos[i]
-                self.floor_outer[i] = is_outer_grid and max(abs(x), abs(z)) > 42.0
+                max_xz = max(abs(x), abs(z))
+                self.floor_outer[i] = is_outer_grid and max_xz > 42.0
+                self.floor_far[i] = is_macro and max_xz > 160.0
                 # Include every static bucket the rendered tile touches.
-                half = 1.951 if self.floor_outer[i] else float(half_sizes[i])
+                half = 5.95 if self.floor_far[i] else (1.951 if self.floor_outer[i] else float(half_sizes[i]))
                 for cx in range(math.floor((x-half)/4), math.floor((x+half)/4)+1):
                     for cz in range(math.floor((z-half)/4), math.floor((z+half)/4)+1):
                         self.floor_bins.setdefault((cx,cz), []).append(i)
@@ -122,7 +126,8 @@ class VectorBuildings:
         pos = raster.positions[idx] + raster.offsets[idx]
         half = self.half_sizes[idx]
         outer = self.floor_outer[idx]
-        half_xz = np.where(outer, 1.951, half)
+        far = self.floor_far[idx]
+        half_xz = np.where(far, 5.95, np.where(outer, 1.951, half))
         inside = ((np.abs(pos[:,0] - x) <= half_xz) & (np.abs(pos[:,2] - z) <= half_xz)
                   & raster.active[idx])
         if not inside.any():

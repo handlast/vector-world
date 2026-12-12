@@ -203,5 +203,31 @@ class SceneDestructionTest(unittest.TestCase):
         finally:
             bridge.close()
 
+
+    def test_subthreshold_and_rim_hits_crack_blocks_and_stream_delta(self):
+        import struct
+        import web_bridge
+
+        bridge = web_bridge.ArenaBridge(scene_id="tokyo_10km")
+        try:
+            game = bridge.game
+            bridge.vector_frame(force_full=True)
+            box, ids = bridge._building_geometry[0]
+            wall_pt = np.array([box.x, box.height * 0.5, box.z + box.half_depth], dtype=np.float32)
+
+            # Sub-threshold impact (0.35 < concrete 0.55) cracks wall without detaching concrete
+            scene_destruction.destroy(game, "blast", wall_pt, 12.0, strength=0.35, deform_ground=False)
+            cracked = int((game._destruction_damage[ids] > 0).sum())
+            self.assertGreater(cracked, 5)
+            self.assertTrue(game._cracked_env_indexes)
+
+            # Delta frame packs 2-bit crack level into flags & 8 trailing bytes
+            pkt = bridge.vector_frame(include_actors=False)
+            _, flags, _, delta_n, _, _ = struct.unpack_from("<6I", pkt, 0)
+            self.assertTrue(flags & 8)
+            self.assertEqual(len(pkt), 24 + delta_n * 20 + delta_n)
+        finally:
+            bridge.close()
+
 if __name__ == "__main__":
     unittest.main()
