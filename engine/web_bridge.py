@@ -219,6 +219,16 @@ def _classify_tokyo10_material(part: str, color: str = "", variant: int = 0) -> 
     return (variant & 3) if v < 3 else 7
 
 
+def _bridge_locked(fn):
+    """Serialize concurrent access to an ArenaBridge and its Numba/NumPy state."""
+    def _wrapped(self, *args, **kwargs):
+        with self._state_lock:
+            return fn(self, *args, **kwargs)
+    _wrapped.__name__ = fn.__name__
+    _wrapped.__doc__ = fn.__doc__
+    return _wrapped
+
+
 class ArenaBridge:
     """Own one authoritative duel simulation and serialize its render state."""
 
@@ -226,6 +236,7 @@ class ArenaBridge:
         if scene_id not in ALLOWED_SCENES:
             raise ValueError(f"unsupported scene: {scene_id}")
         self.scene_id = scene_id
+        self._state_lock = threading.RLock()
         self._runtime = None
         self.game = None
         self.tick = 0
@@ -325,6 +336,7 @@ class ArenaBridge:
         self.director.reset()
         self.vector_compiler.reset()
 
+    @_bridge_locked
     def close(self):
         if self.game is not None:
             try:
@@ -335,6 +347,7 @@ class ArenaBridge:
             self._runtime.cleanup()
             self._runtime = None
 
+    @_bridge_locked
     def reset(self, scene_id: str | None = None):
         if self.skill_ab is not None and scene_id in (None, skill_ab.SCENE_ID):
             return self._setup_skill_ab(self.skill_ab.variant)
@@ -460,6 +473,7 @@ class ArenaBridge:
         self._vector_env_destroyed = 0
         self._vector_actor_points = 0
 
+    @_bridge_locked
     def vector_frame(self, force_full: bool = False, include_actors: bool = True) -> bytes:
         rasterizer = self.game.rasterizer if self.game is not None else None
         if rasterizer is None or self._vector_env_count <= 0:
@@ -1125,6 +1139,7 @@ class ArenaBridge:
             return "GOJO SATORU"
         return ""
 
+    @_bridge_locked
     def public_state(self, *, seen_cut_pulses=None):
         self._sync_macro_streamer()
         if self.game is None:
@@ -1246,6 +1261,7 @@ class ArenaBridge:
             },
         }
 
+    @_bridge_locked
     def advance(self, dt: float):
         if self.skill_ab is not None:
             self.skill_ab.step(self, max(0.0, min(0.08, float(dt))))
@@ -1633,6 +1649,7 @@ class ArenaBridge:
         )
         return {**reply, "outcome": outcome, "target": target}
 
+    @_bridge_locked
     def apply_command(self, command: dict):
         if not isinstance(command, dict):
             raise ValueError("command must be an object")

@@ -33,6 +33,24 @@ def _recv_ws_state(ws, *, max_reads=20):
     raise AssertionError("No JSON state frame received from /ws?vector=1")
 
 
+def _send_and_ack(ws, payload, *, max_reads=40):
+    """Send a WS command and drain messages until its ack arrives."""
+    ws.send_json(payload)
+    for _ in range(max_reads):
+        msg = ws.receive()
+        if msg.get("bytes") is not None:
+            continue
+        text = msg.get("text")
+        if not text:
+            continue
+        data = json.loads(text)
+        if data.get("type") == "ack":
+            return data
+        if data.get("type") == "error":
+            raise AssertionError(f"WS command error: {data}")
+    raise AssertionError(f"No ack received for WS payload: {payload}")
+
+
 class SukunaVfxWiringWsTests(unittest.TestCase):
     def test_1_dismantle_miss_wall_and_actor_hit_ws(self):
         """解/蓄力解：打空无血痕、打墙仅墙面切痕、命中角色带部位/表面坐标/法线。"""
@@ -169,10 +187,10 @@ class SukunaVfxWiringWsTests(unittest.TestCase):
                     "type": "slash_charge", "actor_id": sukuna.identifier,
                     "skill": "cleave", "view": "first_person", "yaw": -math.pi / 2, "pitch": -0.94,
                 }
-                ws.send_json(dict(cmd, phase="start"))
-                _recv_ws_state(ws)
-                b.game.elapsed += 1.2
-                ws.send_json(dict(cmd, phase="release"))
+                _send_and_ack(ws, dict(cmd, phase="start"))
+                with b._state_lock:
+                    b.game.elapsed += 1.2
+                _send_and_ack(ws, dict(cmd, phase="release"))
 
                 # Beat 1 (< 0.30s): spiderweb imprint only, no burst yet
                 snap1, _ = _recv_ws_state(ws)
@@ -189,7 +207,7 @@ class SukunaVfxWiringWsTests(unittest.TestCase):
                 # Advance >= 0.30s through WS stream until Beat 2 arrives
                 burst = None
                 vec_total = 0
-                for _ in range(45):
+                for _ in range(120):
                     snap, vp = _recv_ws_state(ws)
                     vec_total += vp
                     bs = [e for e in snap["skill_contacts"] if e["kind"] == "spiderweb_burst"]
@@ -206,20 +224,21 @@ class SukunaVfxWiringWsTests(unittest.TestCase):
                 self.assertTrue(b.game.debris_chunks)
 
                 # Contrast on flat ground: shallow trench only, zero detached blocks -> debris_burst=False, no debris_chunks
-                b.game.debris_chunks.clear()
-                b.game.elapsed += 5.0
-                sukuna.anchor = (0.0, 0.0)
-                sukuna.base_y = 0.0
+                with b._state_lock:
+                    b.game.debris_chunks.clear()
+                    b.game.elapsed += 5.0
+                    sukuna.anchor = (0.0, 0.0)
+                    sukuna.base_y = 0.0
                 g_cmd = {
                     "type": "slash_charge", "actor_id": sukuna.identifier,
                     "skill": "cleave", "view": "first_person", "yaw": -math.pi / 2, "pitch": 0.0,
                 }
-                ws.send_json(dict(g_cmd, phase="start"))
-                _recv_ws_state(ws)
-                b.game.elapsed += 1.2
-                ws.send_json(dict(g_cmd, phase="release"))
+                _send_and_ack(ws, dict(g_cmd, phase="start"))
+                with b._state_lock:
+                    b.game.elapsed += 1.2
+                _send_and_ack(ws, dict(g_cmd, phase="release"))
                 g_burst = None
-                for _ in range(45):
+                for _ in range(120):
                     snap, _ = _recv_ws_state(ws)
                     bs = [e for e in snap["skill_contacts"] if e["kind"] == "spiderweb_burst"]
                     if len(bs) >= 2:
@@ -259,14 +278,15 @@ class SukunaVfxWiringWsTests(unittest.TestCase):
                 roof, _ = next((c, ids) for c, ids in b._building_geometry if (c.x, c.z) == (-68.0, 18.0))
                 origin = (roof.x + roof.half_width + 10.0, 4.0, roof.z)
                 aim = (roof.x - roof.half_width - 10.0, 4.0, roof.z)
-                shot = b.game.combat_feel.spawn_projectile(
-                    sukuna.identifier, sukuna.faction, "world_cutting_slash",
-                    origin, aim, power=145.0, dest_mode="erase", dest_radius=12.0, strength=1.85,
-                )
-                b.game.combat_feel.observe_world_slash(
-                    b.game, "cast", owner=sukuna.identifier, shot=shot.identifier,
-                    origin=origin, aim=aim,
-                )
+                with b._state_lock:
+                    shot = b.game.combat_feel.spawn_projectile(
+                        sukuna.identifier, sukuna.faction, "world_cutting_slash",
+                        origin, aim, power=145.0, dest_mode="erase", dest_radius=12.0, strength=1.85,
+                    )
+                    b.game.combat_feel.observe_world_slash(
+                        b.game, "cast", owner=sukuna.identifier, shot=shot.identifier,
+                        origin=origin, aim=aim,
+                    )
                 ws_cover = None
                 for _ in range(30):
                     snap, _ = _recv_ws_state(ws)
@@ -279,10 +299,11 @@ class SukunaVfxWiringWsTests(unittest.TestCase):
                 self.assertTrue(any(e["kind"] == "cast" for e in snap["world_slash_events"]))
 
                 # 3b. 伏魔御厨子 + 无量空处相抵：相抵区不出采样，预算<=12/<=8，同脉冲每连接只发一次
-                sukuna.anchor, sukuna.base_y = (-4.0, 0.0), 0.0
-                gojo.anchor, gojo.base_y = (14.0, 0.0), 0.0
-                b.game.domain_manager.expand(b.game, sukuna, de.BUILTIN_DOMAINS["malevolent_shrine"])
-                void_dom = b.game.domain_manager.expand(b.game, gojo, de.BUILTIN_DOMAINS["unlimited_void"])
+                with b._state_lock:
+                    sukuna.anchor, sukuna.base_y = (-4.0, 0.0), 0.0
+                    gojo.anchor, gojo.base_y = (14.0, 0.0), 0.0
+                    b.game.domain_manager.expand(b.game, sukuna, de.BUILTIN_DOMAINS["malevolent_shrine"])
+                    void_dom = b.game.domain_manager.expand(b.game, gojo, de.BUILTIN_DOMAINS["unlimited_void"])
                 pulse_frames = {}
                 pulse_seg_sends = {}
                 for _ in range(60):
@@ -350,15 +371,16 @@ class SukunaVfxWiringWsTests(unittest.TestCase):
                     a._last_player_input_at = 10000.0
 
                 # 4a. 普通灶·开（无御厨子联动）：仅 projectile_events.fuga_impact，零 domain_events.furnace_*
-                sukuna.anchor, sukuna.base_y = (0.0, -4.0), 0.0
-                gojo.anchor, gojo.base_y = (18.0, -4.0), 0.0
-                gojo.infinity_active = False
-                gojo.hp = gojo.max_hp = 1000.0
-                g.combat_feel.spawn_projectile(
-                    sukuna.identifier, sukuna.faction, "fuga_flame",
-                    (0.0, 2.0, -4.0), (18.0, 2.0, -4.0),
-                    power=82.0, dest_mode="blast", dest_radius=8.2, strength=1.55,
-                )
+                with b._state_lock:
+                    sukuna.anchor, sukuna.base_y = (0.0, -4.0), 0.0
+                    gojo.anchor, gojo.base_y = (18.0, -4.0), 0.0
+                    gojo.infinity_active = False
+                    gojo.hp = gojo.max_hp = 1000.0
+                    g.combat_feel.spawn_projectile(
+                        sukuna.identifier, sukuna.faction, "fuga_flame",
+                        (0.0, 2.0, -4.0), (18.0, 2.0, -4.0),
+                        power=82.0, dest_mode="blast", dest_radius=8.2, strength=1.55,
+                    )
                 fuga_ev = None
                 for _ in range(35):
                     snap, _ = _recv_ws_state(ws)
@@ -396,8 +418,9 @@ class SukunaVfxWiringWsTests(unittest.TestCase):
                 p199 = make_probe("probe_199m", 199.0)
                 p250 = make_probe("probe_250m", 250.0)
                 p301 = make_probe("probe_301m", 301.0)
-                for p in (p199, p250, p301):
-                    g.roster.actors[p.identifier] = p
+                with b._state_lock:
+                    for p in (p199, p250, p301):
+                        g.roster.actors[p.identifier] = p
 
                 ws.send_json({"type": "cast_skill", "skill": "malevolent_shrine"})
                 for _ in range(10):
@@ -436,46 +459,49 @@ class SukunaVfxWiringWsTests(unittest.TestCase):
                 self.assertEqual(release_ev["shockwave_speed"], 80.0)
                 self.assertGreater(release_ev["fuel_used"], 0.0)
 
-                # Immediately at release, 250m & 301m actors are untouched
-                self.assertEqual(p250.hp, 1000.0)
-                self.assertEqual(p301.hp, 1000.0)
+                # Hold bridge state lock so the background WS loop cannot race with
+                # deterministic Numba/NumPy ticks during 3-point shockwave verification.
+                with b._state_lock:
+                    # Immediately at release, 250m & 301m actors are untouched
+                    self.assertEqual(p250.hp, 1000.0)
+                    self.assertEqual(p301.hp, 1000.0)
 
-                # Step simulation via deterministic ticks to 3.8s (before 250m arrival at 4.261s)
-                for _ in range(38):
-                    g.elapsed += 0.1
-                    g.domain_manager.update(g, 0.1)
-                    sd.update(g, 0.1)
-                self.assertLess(p199.hp, 1000.0, "199m actor must be hit by core wave")
-                self.assertEqual(p250.hp, 1000.0, "250m actor must wait for shockwave arrival")
-                self.assertEqual(p301.hp, 1000.0)
+                    # Step simulation via deterministic ticks to 3.8s (before 250m arrival at 4.261s)
+                    for _ in range(38):
+                        g.elapsed += 0.1
+                        g.domain_manager.update(g, 0.1)
+                        sd.update(g, 0.1)
+                    self.assertLess(p199.hp, 1000.0, "199m actor must be hit by core wave")
+                    self.assertEqual(p250.hp, 1000.0, "250m actor must wait for shockwave arrival")
+                    self.assertEqual(p301.hp, 1000.0)
 
-                # Advance to 4.5s (past 250m arrival) then to 6.0s (past 300m end)
-                for _ in range(7):
-                    g.elapsed += 0.1
-                    g.domain_manager.update(g, 0.1)
-                    sd.update(g, 0.1)
-                hp250_after = p250.hp
-                self.assertLess(hp250_after, 1000.0, "250m actor must take shockwave damage")
-                for _ in range(15):
-                    g.elapsed += 0.1
-                    g.domain_manager.update(g, 0.1)
-                    sd.update(g, 0.1)
-                self.assertEqual(p250.hp, hp250_after, "250m actor must take damage only once")
-                self.assertEqual(p301.hp, 1000.0, "301m actor must remain untouched")
+                    # Advance to 4.5s (past 250m arrival) then to 6.0s (past 300m end)
+                    for _ in range(7):
+                        g.elapsed += 0.1
+                        g.domain_manager.update(g, 0.1)
+                        sd.update(g, 0.1)
+                    hp250_after = p250.hp
+                    self.assertLess(hp250_after, 1000.0, "250m actor must take shockwave damage")
+                    for _ in range(15):
+                        g.elapsed += 0.1
+                        g.domain_manager.update(g, 0.1)
+                        sd.update(g, 0.1)
+                    self.assertEqual(p250.hp, hp250_after, "250m actor must take damage only once")
+                    self.assertEqual(p301.hp, 1000.0, "301m actor must remain untouched")
 
-                # Building destruction check separated from actor damage
-                n = b._vector_env_count
-                pos = g.rasterizer.positions[:n]
-                cx, _, cz = dom.center
-                horiz = np.hypot(pos[:, 0] - cx, pos[:, 2] - cz)
-                claimed = g._destruction_claimed[:n]
-                destr = g._destructible_env_mask[:n]
-                near_199 = (horiz >= 185.0) & (horiz <= 200.0) & destr
-                band_250 = (horiz >= 235.0) & (horiz <= 265.0) & destr
-                band_301 = (horiz >= 300.5) & (horiz <= 330.0) & destr
-                self.assertGreater(int((claimed & near_199).sum()), 0, "199m building band must be hit")
-                self.assertEqual(int((claimed & band_250).sum()), 0, "250m outer band must NOT be demolished")
-                self.assertEqual(int((claimed & band_301).sum()), 0, "301m outside band must NOT be demolished")
+                    # Building destruction check separated from actor damage
+                    n = b._vector_env_count
+                    pos = g.rasterizer.positions[:n]
+                    cx, _, cz = dom.center
+                    horiz = np.hypot(pos[:, 0] - cx, pos[:, 2] - cz)
+                    claimed = g._destruction_claimed[:n]
+                    destr = g._destructible_env_mask[:n]
+                    near_199 = (horiz >= 185.0) & (horiz <= 200.0) & destr
+                    band_250 = (horiz >= 235.0) & (horiz <= 265.0) & destr
+                    band_301 = (horiz >= 300.5) & (horiz <= 330.0) & destr
+                    self.assertGreater(int((claimed & near_199).sum()), 0, "199m building band must be hit")
+                    self.assertEqual(int((claimed & band_250).sum()), 0, "250m outer band must NOT be demolished")
+                    self.assertEqual(int((claimed & band_301).sum()), 0, "301m outside band must NOT be demolished")
 
 
 if __name__ == "__main__":
