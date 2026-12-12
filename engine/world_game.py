@@ -698,6 +698,8 @@ class WorldCollision:
         self.flat_ground = bool(flat_ground)
         self.holes = {}
         self.rubble_surfaces = []      # (min_x, max_x, min_z, max_z, top_y)
+        self._rubble_grid = None
+        self._rubble_revision = 0
         self.terrain_craters = []      # (cx, cz, radius, depth, rim_h)
         self.breached_colliders = set()
         self.vector_buildings = None
@@ -738,7 +740,16 @@ class WorldCollision:
                     if not lst:
                         del grid[key]
 
+    def invalidate_rubble_grid(self):
+        self._rubble_grid = None
+        self._rubble_revision += 1
+
     def add_rubble_surface(self, min_x, max_x, min_z, max_z, top_y):
+        # Do not bless a stale grid after an out-of-band clear or replacement.
+        if self._rubble_grid is not None and self._rubble_grid_meta != (
+                id(self.rubble_surfaces), len(self.rubble_surfaces)):
+            self.invalidate_rubble_grid()
+        self._rubble_revision += 1
         if len(self.rubble_surfaces) >= 160:
             old = self.rubble_surfaces.pop(0)
             self._rubble_grid_remove(old)
@@ -774,6 +785,7 @@ class WorldCollision:
     def reset_destruction(self):
         self.skill_ground_traces = None
         self.rubble_surfaces.clear()
+        self.invalidate_rubble_grid()
         self.terrain_craters.clear()
         self.breached_colliders.clear()
 

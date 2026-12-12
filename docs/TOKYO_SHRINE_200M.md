@@ -30,3 +30,14 @@ python -m unittest test_debris_batch test_shrine_fast_paths test_tokyo_shrine_20
 先检查输出中的 `numba` 确认内核是否启用。`warmup_ms` 单列预热成本。每次运行共计 100 个物理步，五个脉冲各计入紧随其后的第一步。`worst_step_ms` 是最慢一步的耗时，`over_budget` 统计达到或超过 1000/60 毫秒的步数。这些时间不包含完整游戏循环、VEC1 编码、网络和浏览器绘制。
 
 默认坍塌队列按实际耗时分帧。固定步数后越过位移阈值的向量数量会随任务调度变化。可加 `--sync` 关闭分帧以检查一致性，并比较 `claimed` 和 `gone` 两项哈希值。
+
+## V4.1 脉冲帧与 VEC1 增量
+
+在 `engine/` 下运行 `python benchmark_shrine_200m.py --runs 3 --vec1`。脚本先发送一个不计时的全量包，再在 100 个物理步之后各调用一次 `vector_frame(include_actors=False)`。不传 `--vec1` 时仍只测模拟。
+
+- `service_ms` 为 5 次领域更新、100 次物理更新及 100 次环境增量编码的累计耗时。它不包括浏览器、网络、角色包和其他游戏逻辑。
+- `pulse_steps` 逐次列出含脉冲的五步耗时。`over_service` 统计整个序列达到或超过 1000/60 毫秒的步数，`over_pulse` 统计其中的脉冲步。
+- `load_ms` 单列 ArenaBridge 初始化时间，含东京场景的静态材质和空间索引准备。`warmup_ms` 记录前置的 Numba 预热时间。
+- 新建的领域坍塌队列会跳过紧接脉冲的第一个物理步。已有积压按原预算继续处理。比较时同时查看 `delay_steps`，它记录实际发生脱落的任务从入队到处理的最大步数。
+
+按实际时间调度时，两个独立场景在同一步可能处理不同的楼栋。为隔离编码差异，VEC1 对照测试用同一份场景快照、同一份上一帧缓存分别运行两条编码路径，并比较字节和缓存结果。

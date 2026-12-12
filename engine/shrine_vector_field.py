@@ -105,12 +105,25 @@ def dust_visual_sample(dust_points, *, excluded=(), limit: int = MAX_DUST_SAMPLE
             continue
         if excluded and not _point_clear_of_excluded(pt, excluded):
             continue
-        valid.append([round(float(v), 4) for v in pt])
+        valid.append(pt)
     if not valid or limit <= 0:
         return []
     if len(valid) > limit:
-        return [valid[i * len(valid) // limit] for i in range(limit)]
-    return valid
+        valid = [valid[i * len(valid) // limit] for i in range(limit)]
+    return [[round(float(v), 4) for v in pt] for pt in valid]
+
+
+def prepare_shrine_index(game):
+    """Preserve authored bucket order, including the order used by spread()."""
+    slash = game.slash_system
+    raw = np.fromiter((i for bucket in slash.environment_cells.values() for i in bucket),
+                      dtype=np.intp)
+    raw = raw[raw < len(game._destructible_env_mask)]
+    ids = raw[game._destructible_env_mask[raw] & ~game._bonded_mask[raw]]
+    # Match SlashSystem._environment_cell, which divides in double precision.
+    xyz = game.rasterizer.positions[ids].astype(np.float64)
+    cells = np.floor(xyz / slash.environment_cell_size).astype(np.int32).T.copy()
+    slash._shrine_index = ids, cells
 
 
 class ShrineVectorField:
@@ -150,20 +163,25 @@ class ShrineVectorField:
             # Compile this stationary field once from occupied static buckets.
             # Do not inherit small per-impact scan limits or miss the 42m rim.
             slash = game.slash_system
-            ids = []
             cmin = slash._environment_cell(self.center-self.radius)
             cmax = slash._environment_cell(self.center+self.radius)
-            for (x,y,z), bucket in slash.environment_cells.items():
-                if cmin[0]<=x<=cmax[0] and cmin[1]<=y<=cmax[1] and cmin[2]<=z<=cmax[2]:
-                    ids.extend(bucket)
-            raw = np.asarray(ids,dtype=np.intp)
-            raw = raw[raw < len(game._destructible_env_mask)]
-            self.indices = raw[game._destructible_env_mask[raw] & ~game._bonded_mask[raw]]
+            index = getattr(slash, "_shrine_index", None)
+            if index is None:
+                raw = np.fromiter((i for (x, y, z), bucket in slash.environment_cells.items()
+                                   if cmin[0] <= x <= cmax[0] and cmin[1] <= y <= cmax[1]
+                                   and cmin[2] <= z <= cmax[2] for i in bucket), dtype=np.intp)
+                raw = raw[raw < len(game._destructible_env_mask)]
+                self.indices = raw[game._destructible_env_mask[raw] & ~game._bonded_mask[raw]]
+            else:
+                ids, (x, y, z) = index
+                self.indices = ids[(x >= cmin[0]) & (x <= cmax[0]) &
+                                   (y >= cmin[1]) & (y <= cmax[1]) &
+                                   (z >= cmin[2]) & (z <= cmax[2])]
             pos = game.rasterizer.positions[self.indices]-self.center
             self.sectors = (np.floor(np.arctan2(pos[:,2],pos[:,0])*(4/np.pi)).astype(np.int8) % 8)
-        # Four quadrants per pulse, alternating narrow slices. Shape membership
-        # is tested against current transforms after this cached broad phase.
-        return self.indices[(self.sectors % 2)==(self.turn % 2)]
+            odd = (self.sectors & 1) != 0
+            self._halves = self.indices[~odd], self.indices[odd]
+        return self._halves[self.turn % 2]
 
     def spread(self, ids, maximum):
         if len(ids)>maximum:

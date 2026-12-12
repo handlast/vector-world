@@ -35,6 +35,7 @@ import scene_blueprint
 import scene_destruction
 import debris_batch
 import vec1_batch
+from shrine_vector_field import prepare_shrine_index
 import scene_blueprint
 import skill_scene_interactions as scene_skills
 import shinjuku_duel
@@ -317,6 +318,10 @@ class ArenaBridge:
                 self.game, self._building_geometry, self._vector_half_sizes,
             )
             self.game.collision.vector_buildings.movement_solid = self._vector_solid
+            if self.scene_id == "tokyo_10km":
+                # Pay static material classification once during scene load.
+                scene_destruction._ensure_state(self.game)
+                prepare_shrine_index(self.game)
         self.director.reset()
         self.vector_compiler.reset()
 

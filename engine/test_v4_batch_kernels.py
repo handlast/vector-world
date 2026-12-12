@@ -18,28 +18,66 @@ class V4BatchKernelsTest(unittest.TestCase):
         debris_batch.warmup()
 
     def test_vec1_delta_numba_matches_numpy_fallback_byte_for_byte(self):
-        b_numba = ArenaBridge("tokyo_10km")
-        b_py = ArenaBridge("tokyo_10km")
-        self.addCleanup(b_numba.close)
-        self.addCleanup(b_py.close)
-
-        for br in (b_numba, b_py):
-            s = br._duelist("ryomen_sukuna")
-            s.anchor, s.base_y = (0.0, -4.0), 0.0
-            self.assertTrue(br.apply_command({"type": "cast_skill", "skill": "malevolent_shrine"})["ok"])
-            br.vector_frame(force_full=True, include_actors=False)
-
+        bridge = ArenaBridge("tokyo_10km")
+        self.addCleanup(bridge.close)
+        actor = bridge._duelist("ryomen_sukuna")
+        actor.anchor, actor.base_y = (0.0, -4.0), 0.0
+        self.assertTrue(bridge.apply_command({"type": "cast_skill", "skill": "malevolent_shrine"})["ok"])
+        bridge.vector_frame(force_full=True, include_actors=False)
+        # Compare the same physical snapshot and previous packet. Independent
+        # simulations can process different buildings under wall-clock budgets.
+        fields = ("_last_sent_env_pos", "_last_sent_env_active", "_last_sent_env_crack")
         for _ in range(2):
-            for br in (b_numba, b_py):
-                br.game.elapsed += 0.65
-                br.game.domain_manager.update(br.game, 0.65)
+            bridge.game.elapsed += 0.65
+            bridge.game.domain_manager.update(bridge.game, 0.65)
             for _ in range(10):
-                for br in (b_numba, b_py):
-                    sd.update(br.game, 1.0 / 60.0)
-                raw_numba = b_numba.vector_frame(include_actors=False)
+                sd.update(bridge.game, 1.0 / 60.0)
+                previous = {k: getattr(bridge, k).copy() for k in fields}
+                destroyed = bridge._vector_env_destroyed
+                raw_numba = bridge.vector_frame(include_actors=False)
+                current = {k: getattr(bridge, k) for k in fields}
+                for k in fields:
+                    setattr(bridge, k, previous[k])
+                bridge._vector_env_destroyed = destroyed
                 with patch.object(vec1_batch, "READY", False):
-                    raw_py = b_py.vector_frame(include_actors=False)
+                    raw_py = bridge.vector_frame(include_actors=False)
                 self.assertEqual(raw_numba, raw_py)
+                for k in fields:
+                    np.testing.assert_array_equal(current[k], getattr(bridge, k))
+
+    def test_index_preserves_bucket_order_and_pulse_parity(self):
+        from shrine_vector_field import ShrineVectorField
+        bridge = ArenaBridge("tokyo_10km")
+        self.addCleanup(bridge.close)
+        game = bridge.game
+        for center, radius in [((0, 1.5, -4), 200), ((-41.5, 0, 12), 42)]:
+            fast, ref = (ShrineVectorField(center, radius) for _ in range(2))
+            for _ in range(2):
+                fast.begin([])
+                ref.begin([])
+                got = fast.candidates(game)
+                with patch.object(game.slash_system, "_shrine_index", None):
+                    np.testing.assert_array_equal(got, ref.candidates(game))
+
+    def test_removed_rubble_cannot_reappear_after_next_add(self):
+        from types import SimpleNamespace
+        from world_game import WorldCollision
+
+        for action in ("reset", "remove", "prune"):
+            with self.subTest(action=action):
+                col = WorldCollision([], flat_ground=True)
+                game = SimpleNamespace(collision=col)
+                col.add_rubble_surface(0, 2, 0, 2, 5)
+                self.assertEqual(col.ground_height(1, 1), 5)
+                if action == "reset":
+                    col.reset_destruction()
+                elif action == "remove":
+                    sd._remove_block_support(game, SimpleNamespace(support=col.rubble_surfaces[0]))
+                else:
+                    sd._prune_rubble_surfaces_near(game, (1, 0, 1), 10)
+                col.add_rubble_surface(22, 24, 22, 24, 1)
+                self.assertEqual(col.ground_height(1, 1), 0)
+                self.assertEqual(col.ground_height(23, 23), 1)
 
     def test_collapse_batch_csr_matches_scipy_python_fallback_bit_for_bit(self):
         b_numba = ArenaBridge("tokyo_10km")

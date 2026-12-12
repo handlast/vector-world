@@ -543,23 +543,33 @@ def _cluster_into_rigid_blocks(
     blocks: list[RigidBlock] = []
     overflow_groups: list[np.ndarray] = []
     for b_idx, local_list in enumerate(buckets.values()):
-        loc = np.asarray(local_list, dtype=np.intp)
+        if len(local_list) == 1:
+            first = local_list[0]
+            loc = slice(first, first + 1)
+        else:
+            loc = np.asarray(local_list, dtype=np.intp)
         b_indices = indices[loc]
         if max_blocks is not None and b_idx >= max_blocks:
             overflow_groups.append(b_indices)
             continue
         b_base = base_pos[loc]
         b_cur = cur_pos[loc]
-        centroid = b_cur.mean(axis=0).astype(np.float32)
-        local_pts = (b_cur - centroid[None, :]).astype(np.float32)
-        radius_y = float(max(0.35, -float(local_pts[:, 1].min()))) if len(local_pts) else 0.4
+        if len(local_list) == 1:
+            centroid = b_cur[0].copy()
+            local_pts = np.zeros((1, 3), dtype=np.float32)
+            radius_y = 0.35
+        else:
+            centroid = b_cur.mean(axis=0)
+            local_pts = b_cur - centroid
+            radius_y = max(0.35, -float(local_pts[:, 1].min()))
 
         dx = float(centroid[0] - center[0])
         dy = float(centroid[1] - center[1])
         dz = float(centroid[2] - center[2])
-        dist = max(0.35, math.sqrt(dx * dx + dy * dy + dz * dz))
-        inv_d = 1.0 / dist
-        r_hat = np.array((dx * inv_d, dy * inv_d, dz * inv_d), dtype=np.float32)
+        if mode != "shred":
+            dist = max(0.35, math.sqrt(dx * dx + dy * dy + dz * dz))
+            inv_d = 1.0 / dist
+            r_hat = np.array((dx * inv_d, dy * inv_d, dz * inv_d), dtype=np.float32)
         h1 = math.sin(b_idx * 12.9898 + float(centroid[0]) * 78.233) * 43758.5453
         h2 = math.sin(b_idx * 39.3468 + float(centroid[2]) * 11.135) * 24634.6345
         jitter = np.array(
@@ -737,7 +747,7 @@ class _BuildingSupportGraph:
                 if min_y <= tol:
                     grounded.append(cid)
         else:
-            shared_key = (craters, rubble_n)
+            shared_key = (craters, rubble_n, getattr(collision, "_rubble_revision", 0))
             if getattr(game, "_shared_gh_key", None) != shared_key:
                 game._shared_gh_key = shared_key
                 game._shared_gh_cache = {}
@@ -1430,6 +1440,8 @@ def _remove_block_support(game, blk: RigidBlock):
         for i, surface in enumerate(surfaces):
             if surface is blk.support:
                 del surfaces[i]
+                if hasattr(collision, "invalidate_rubble_grid"):
+                    collision.invalidate_rubble_grid()
                 break
     blk.support = None
 
@@ -1633,6 +1645,8 @@ def _prune_rubble_surfaces_near(game, center: np.ndarray, radius: float):
         if math.hypot(mx - cx, mz - cz) > r:
             kept.append(box)
     collision.rubble_surfaces = kept
+    if hasattr(collision, "invalidate_rubble_grid"):
+        collision.invalidate_rubble_grid()
 
 
 def _process_existing_debris_interaction(game, mode: str, center: np.ndarray, radius: float, strength: float, domain_field=None) -> int:
@@ -2086,9 +2100,13 @@ def destroy(
             ids = np.concatenate([b.indices for b in blocks])
             _push(game, DebrisChunk(ids, blocks, duration, mode, anchor))
 
-    # Universal structural gravity check: topple any unsupported upper floors/roofs!
+    # A new field pulse already did the direct cuts and fragmentation. Start
+    # its queued work one step later. Never postpone an existing backlog.
     if check_collapse:
+        fresh = domain_field is not None and not getattr(game, "_pending_collapse_queue", None)
         _trigger_structural_collapse(game, c, radius, strength=strength, structure_hits=hits)
+        if fresh and getattr(game, "_pending_collapse_queue", None):
+            game._defer_new_collapse = True
     return debris_hits + int(len(hits))
 
 
@@ -2150,7 +2168,9 @@ def update(game, dt: float):
     _ensure_state(game)
     _sync_restored_rubble(game)
     game._collapse_step_counter = int(getattr(game, "_collapse_step_counter", 0)) + 1
-    if getattr(game, "_pending_collapse_queue", None):
+    if getattr(game, "_defer_new_collapse", False):
+        game._defer_new_collapse = False
+    elif getattr(game, "_pending_collapse_queue", None):
         drain_collapse_queue(game, budget_ms=COLLAPSE_FRAME_BUDGET_MS)
 
     # 1) Advance multi-frame expanding shockwaves (Shibuya-safe bounded ring slices)
@@ -2364,11 +2384,14 @@ def reset(game):
     game.debris_chunks.clear()
     game._settled_debris.clear()
     game._building_support_graphs = {}
+    game._shared_gh_key = None
+    game._shared_gh_cache = {}
     game._cohesive_support_graphs = {}
     if getattr(game, "_pending_collapse_queue", None) is not None:
         game._pending_collapse_queue.clear()
     game._collapse_generation = int(getattr(game, "_collapse_generation", 0)) + 1
     game._collapse_step_counter = 0
+    game._defer_new_collapse = False
     game._max_collapse_delay_frames = 0
     game._max_collapse_delay_s = 0.0
     game._structural_support = None
