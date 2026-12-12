@@ -122,6 +122,15 @@ MELEE_KITS: dict[str, tuple[MeleeMove, ...]] = {
     "ryomen_sukuna": SUKUNA_MELEE_KIT,
 }
 
+# Presentation has its own cycle (Gojo has five poses over an unchanged
+# four-hit damage kit). Do not turn a visual footwork clip into a dash.
+BASIC_ATTACK_MOTIONS = {
+    "gojo_satoru": ("wingchun_right_punch", "wingchun_left_punch", "uppercut_launch",
+                    "aerial_downward_kick", "wingchun_sun_punch"),
+    "ryomen_sukuna": ("slash_claw_right", "slash_elbow_left", "shrine_slash_kick",
+                      "shrine_cleave_finisher"),
+}
+
 COMBO_RESET_WINDOW = 1.85
 BLACK_FLASH_BASE_CHANCE = 0.16
 BLACK_FLASH_ZONE_BONUS = 0.18
@@ -176,8 +185,14 @@ def execute_melee_attack(bridge, actor, opponent, hit_pos, *, origin=None) -> di
         if float(getattr(actor, "domain_burnout", 0.0)) > 0.0:
             actor.domain_burnout = max(0.0, float(actor.domain_burnout) - 2.5)
 
+    visuals = BASIC_ATTACK_MOTIONS.get(getattr(actor, "preset", ""), ())
+    motion = ""
+    if visuals:
+        visual_step = 0 if now - last_at > COMBO_RESET_WINDOW else int(getattr(actor, "_basic_motion_idx", 0)) % len(visuals)
+        motion = visuals[visual_step]
+        actor._basic_motion_idx = (visual_step + 1) % len(visuals)
     bridge.director.active_combo = None
-    bridge.director._set_action(actor.identifier, move.action, 0.30)
+    bridge.director._set_action(actor.identifier, move.action, 0.30, motion=motion)
     bridge.director._set_action(
         opponent.identifier,
         "launched" if (move.launch or bf_proc) else "hit_flinch",
@@ -278,6 +293,7 @@ def execute_melee_attack(bridge, actor, opponent, hit_pos, *, origin=None) -> di
         "actor": actor.identifier,
         "target": opponent.identifier,
         "action": move.action,
+        **({"motion": motion} if motion else {}),
         "contact": [round(float(c), 3) for c in hit_pos],
         "move": move.name,
         "label": move.label,

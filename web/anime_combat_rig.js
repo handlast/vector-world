@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { bindArenaRig } from "./rig_rules.js";
+import { bindBasicAttack, sampleBasicAttack } from "./basic_attack_motion.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { AdaptationWheelMotion } from "./mahoraga_adaptation.js";
 import { DuelMotionMemory, duelRigGround } from "./duel_readability.js";
@@ -1033,7 +1034,7 @@ export class AnimeCombatRig {
     if (duel) {
       if (this.duelActorId !== actorState.id) this.duelMotion.reset();
       this.duelActorId = actorState.id;
-      actionInfo = this.duelMotion.motion(actorState, actionInfo, dt);
+      if (!actionInfo?.motion) actionInfo = this.duelMotion.motion(actorState, actionInfo, dt);
       this.duelDisplay = {
         action: actionInfo.action,
         progress: actionInfo.progress ?? null,
@@ -1103,6 +1104,8 @@ export class AnimeCombatRig {
 
     const action = actionInfo?.action || actorState.pose || "idle";
     const p = actionInfo?.progress ?? 0.0;
+    const basic = actorState.pose === "stun" ? null : sampleBasicAttack(actionInfo?.motion, p);
+    this.basicMotion = basic ? actionInfo.motion : null;
     const now = performance.now() * 0.001;
 
     this.rigBinding.resetCorePose();
@@ -1260,6 +1263,9 @@ export class AnimeCombatRig {
         this.lastAfterimageAt = performance.now();
         this._spawnAfterimage();
       }
+    } else if (basic) {
+      bindBasicAttack(this, basic);
+      // Only the authoritative contact path spawns a strike effect.
     } else if (action === "combo_jab" || action === "combo_0") {
       const punch = Math.sin(p * Math.PI);
       this.hips.position.y = 1.78;

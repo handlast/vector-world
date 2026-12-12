@@ -1,3 +1,5 @@
+import { basicAttackGesture } from "./basic_attack_motion.js";
+
 // A spectator's hands are a read-only projection of cast telemetry, not a
 // second action timer or a simulated key press.
 const SIGN_TABLE = {
@@ -50,6 +52,10 @@ function directorGesture(actor, director) {
   }
   const view = director?.actor_actions?.[actor.id];
   if (typeof view?.action !== "string") return null;
+  if (actor.pose !== "stun") {
+    const basic = basicAttackGesture(view);
+    if (basic) return basic;
+  }
   const release = view.action.endsWith("_release");
   const action = view.action.replace(/_release$/, "");
   const name = release && chantSign && (chant.cast_action == null || chant.cast_action === action)

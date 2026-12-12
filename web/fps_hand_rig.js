@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { sampleBasicAttack } from "./basic_attack_motion.js";
 import { makeFurnaceEmber, updateFurnaceEmber } from "./furnace_flame_fx.js";
 
 /**
@@ -326,7 +327,39 @@ export class FpsHandRig {
     this._setFingers(this.left, openHand);
     this._setFingers(this.right, openHand);
 
-    if (g === "punch_l") {
+    const basic = g.startsWith("basic:") ? sampleBasicAttack(g.slice(6), p) : null;
+    if (basic) {
+      const left = basic.side === "left", sign = left ? -1 : 1, w = basic.reach;
+      const pos = left ? lPos : rPos, rot = left ? lRot : rRot;
+      const guardPos = left ? rPos : lPos, guardRot = left ? rRot : lRot;
+      const grip = left ? this.left : this.right;
+      const guard = left ? this.right : this.left;
+      this._setFingers(grip, fist);
+      this._setFingers(guard, brace);
+      if (basic.style === "uppercut") {
+        pos.set(sign*(.23-.05*w), -.24+.40*w, -.48-.23*w);
+        rot.set(-.9*w, -.18*sign, .37*sign*w);
+      } else if (basic.style === "claw" || basic.style === "cleave") {
+        const vertical = basic.style === "cleave";
+        pos.set(sign*(.28-.37*w), -.14+(vertical ? .13*(1-w) : .11*w), -.49-.24*w);
+        rot.set((vertical ? -1.05 : -.37)*(1-w), -.33*sign, sign*(.30+.61*w));
+        this._setFingers(grip, vertical ? openHand : brace);
+      } else if (basic.style === "elbow") {
+        pos.set(sign*(.24-.10*w), -.18+.12*w, -.49-.12*w);
+        rot.set(-.43-.65*w, .31*sign, .78*sign*w);
+      } else if (basic.style === "stomp" || basic.style === "roundkick") {
+        // These are leg strikes in the full-body rig, so the hands brace.
+        pos.set(sign*(.24+.12*w), -.17-.09*w, -.52+.09*w);
+        guardPos.set(-sign*(.20+.09*w), -.12-.06*w, -.51+.05*w);
+        rot.set(.28+.44*w, -.10*sign, .26*sign*w);
+        guardRot.set(.33, .14*sign, -.32*sign*w);
+      } else {
+        const sun = basic.style === "sun";
+        pos.set(sign*(.22-.15*w), -.16+.08*w, -.51-(sun ? .37 : .29)*w);
+        rot.set(.15-.09*w, -.12*sign, sign*(sun ? .05 : .37)*w);
+        guardPos.set(-sign*.216, -.18, -.50);
+      }
+    } else if (g === "punch_l") {
       const thrust = Math.sin(p * Math.PI);
       lPos.set(-0.18 + thrust * 0.14, -0.16 + thrust * 0.08, -0.44 - thrust * 0.36);
       lRot.set(0.05, 0.1, -0.35 * thrust);

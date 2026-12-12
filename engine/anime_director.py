@@ -195,6 +195,7 @@ CHANT_LIBRARY: dict[str, ChantSpec] = {
 @dataclass
 class ActorActionState:
     action: str = "idle"
+    motion: str = ""
     elapsed: float = 0.0
     duration: float = 0.4
     dashing: bool = False
@@ -365,9 +366,11 @@ class AnimeBattleDirector:
         dashing: bool = False,
         airborne: bool = False,
         hit_flash: float = 0.0,
+        motion: str = "",
     ):
         st = self._state_for(actor_id)
         st.action = action
+        st.motion = motion
         st.elapsed = 0.0
         st.duration = max(0.08, float(duration))
         st.dashing = dashing
@@ -1380,6 +1383,7 @@ class AnimeBattleDirector:
             "actor_actions": {
                 actor_id: {
                     "action": st.action,
+                    **({"motion": st.motion} if st.motion and st.elapsed < st.duration else {}),
                     "progress": round(min(1.0, st.elapsed / max(0.05, st.duration)), 3),
                     "dashing": st.dashing,
                     "airborne": st.airborne,

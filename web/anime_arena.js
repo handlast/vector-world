@@ -1,4 +1,5 @@
 import { firstPersonFov, orbitInputEnabled } from "/camera_mode_policy.js";
+import { BASIC_ATTACK_CYCLES } from "/basic_attack_motion.js";
 import { skillPixelMarkup } from "/skill_pixel_icons.js";
 import { syncDomainHud } from "/domain_hud.js";
 import { mountBlueFocus } from "/blue_focus_controls.js";
@@ -2052,7 +2053,11 @@ function traverseFps() {
 function fpsPrimaryAttack() {
   if (!fpsInputEnabled() || !playerActorId) return;
   if (send({type:"player_attack",actor_id:playerActorId,...fpsSight(fpsYaw,fpsPitch)})) {
-    if (!state?.vector_loadouts?.[playerActorId]?.LMB) fpsHands.triggerGesture("punch");
+    if (!state?.vector_loadouts?.[playerActorId]?.LMB) {
+      const actor = state?.actors?.find(a => a.id === playerActorId);
+      const motion = BASIC_ATTACK_CYCLES[actor?.preset]?.[0];
+      fpsHands.triggerGesture(motion ? `basic:${motion}` : "punch", .30);
+    }
   }
 }
 
@@ -3339,6 +3344,7 @@ window.__ANIME_ARENA__ = {
           .filter((prop) => fpsHands.root.visible && fpsHands[prop].visible),
       },
       lastImpactKind,
+      basicMotions: Object.fromEntries([...combatRigs].map(([id, rig]) => [id, rig.basicMotion ?? null])),
       furnaceFlights: Array.from(projectiles.entries()).filter(([,p])=>p.furnace)
         .map(([id,p])=>({id,pos:p.group.position.toArray(),name:p.group.name,trail:Boolean(p.trail)})),
       nativeSlash: {
