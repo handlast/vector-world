@@ -1,3 +1,4 @@
+import { firstPersonFov, orbitInputEnabled } from "/camera_mode_policy.js";
 import { skillPixelMarkup } from "/skill_pixel_icons.js";
 import { syncDomainHud } from "/domain_hud.js";
 import { mountBlueFocus } from "/blue_focus_controls.js";
@@ -24,7 +25,7 @@ import { AnimeCombatRig } from "/anime_combat_rig.js";
 import { DualScaleArenaRig } from "/prototypes/dual_scale_arena_rig.js";
 import { DomainClashVfx } from "/domain_clash_vfx.js";
 import { CinematicCameraRig } from "/cinematic_camera_rig.js";
-import { autonomousDuel } from "/duel_readability.js";
+import { autonomousDuel, cinematicSubjects } from "/duel_readability.js";
 import { tenShadowsLabels } from "/ten_shadows_status.js";
 import { bindFpsPointers, FpsControls, fpsSight, lookAfterDelta } from "/fps_controls.js";
 import { FpsHandRig } from "/fps_hand_rig.js";
@@ -145,9 +146,8 @@ let fpsYaw = 0;
 let fpsPitch = -0.05;
 const fpsInput = new FpsControls();
 const fpsMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
-const fpsEyeTarget = new THREE.Vector3();
 const fpsViewRay = new THREE.Vector3();
-let fpsPreviousFov = 46;
+let nonFpsFov = 46;
 let fpsStrideAt = -Infinity;
 let fpsLastAnchor = null;
 
@@ -313,9 +313,9 @@ let externalModel = null;
 let externalVRM = null;
 let firstStateReceived = false;
 let cameraMode = "cinematic";
+document.body.classList.add("camera-cinematic");
 let playerActorId = "";
 const syncBlueFocus = mountBlueFocus(fpsUi.bar, () => fpsInputEnabled() ? playerActorId : null, send);
-let lastPlayerFpsActorId = "";
 let spectatorActorId = "";
 let lastWatchActorId = "";
 let spectatorAutoFollow = true;
@@ -1956,13 +1956,23 @@ function setCameraMode(mode) {
   if (skillAB.active || skillAB.request) return;
   const next = cameraModes.find(([key]) => key === mode);
   if (!next || mode === cameraMode) return;
-  if (mode === "player") fpsPreviousFov = camera.fov;
+  const previousFps = cameraMode === "player" || cameraMode === "spectate";
+  const nextFps = mode === "player" || mode === "spectate";
+  if (!previousFps && nextFps) nonFpsFov = camera.fov;
+  if (previousFps && !nextFps) {
+    if (mode !== "fixed") {
+      camera.fov = nonFpsFov;
+      camera.updateProjectionMatrix();
+    }
+    // Start orbit from the view just left, not an old camera's target.
+    const look = camera.getWorldDirection(new THREE.Vector3());
+    controls.target.copy(camera.position).addScaledVector(look, 12);
+  }
+  cameraShake = 0;
   if (cameraMode === "player") {
     hurtVignetteAlpha = 0;
     hitmarkerAlpha = 0;
     hurtVignette.style.opacity = hitmarker.style.opacity = "0";
-    camera.fov = fpsPreviousFov;
-    camera.updateProjectionMatrix();
   }
   if (cameraMode === "player" && playerActorId) {
     send({ type: "player_control", actor_id: playerActorId, active: false });
@@ -1972,11 +1982,13 @@ function setCameraMode(mode) {
   }
   fpsHands.clearGesture();
   cameraMode = next[0];
+  document.body.classList.toggle("camera-cinematic", cameraMode === "cinematic");
+  if (cameraMode === "cinematic") cinematicRig.resetPresentation(state);
   ui.cameraModeLabel.textContent = next[1];
   const isPlayer = cameraMode === "player";
   const isSpectator = cameraMode === "spectate";
   const isFps = isPlayer || isSpectator;
-  controls.enabled = !isFps;
+  controls.enabled = orbitInputEnabled(cameraMode);
   document.body.classList.toggle("fps-mode", isFps);
   document.body.classList.toggle("fps-spectate", isSpectator);
   fpsHands.setVisible(false); // Don't render stale props before the first poses update.
@@ -1988,7 +2000,6 @@ function setCameraMode(mode) {
     document.exitPointerLock?.();
   }
   if (isPlayer) {
-    lastPlayerFpsActorId = "";
     const controlled = preferredDuelist(state?.actors ?? [], playerActorId);
     if (controlled) setPlayerFpsActor(controlled);
     showToast(window.matchMedia("(pointer: coarse)").matches
@@ -2070,6 +2081,14 @@ function firstPersonEyeY(actor) {
   return Number.isFinite(rest) ? actor.pos[1]+rest*(actor.scale??1) : Math.max(2.6,actor.pos[1]+.85);
 }
 
+function syncFirstPersonLens() {
+  const fov = firstPersonFov(camera.aspect);
+  if (camera.fov !== fov) {
+    camera.fov = fov;
+    camera.updateProjectionMatrix();
+  }
+}
+
 function updateCamera(dt) {
   if (skillAB.active) {
     fpsHands.setVisible(false);
@@ -2084,12 +2103,19 @@ function updateCamera(dt) {
     }
     return;
   }
+  if (cameraMode === "fixed") {
+    fpsHands.setVisible(false);
+    cameraShake = 0;
+    return;
+  }
   if (!state?.actors?.length) {
     fpsHands.setVisible(false);
-    controls.update();
+    if (controls.enabled) controls.update();
     return;
   }
   if (cameraMode === "spectate") {
+    syncFirstPersonLens();
+    cameraShake = 0;
     const actor = watchedHands.choose(state.actors, spectatorActorId, spectatorAutoFollow);
     if (!actor) {
       fpsHands.setVisible(false);
@@ -2130,9 +2156,7 @@ function updateCamera(dt) {
     }
     if (playerActorId !== actor.id) setPlayerFpsActor(actor);
     fpsHands.setVisible(true);
-    // Wider but stable view, independent of the last cinematic zoom.
-    const playerFov = camera.aspect < 1 ? 66 : 59;
-    if (camera.fov !== playerFov) { camera.fov = playerFov; camera.updateProjectionMatrix(); }
+    syncFirstPersonLens();
     const axes = fpsInput.axes(pressedKeys);
     const now = performance.now();
     if (fpsLastAnchor && Math.hypot(actor.pos[0]-fpsLastAnchor[0],actor.pos[2]-fpsLastAnchor[1])>.015) fpsStrideAt = now;
@@ -2144,33 +2168,20 @@ function updateCamera(dt) {
       Math.sin(fpsPitch),
       -Math.cos(fpsYaw) * Math.cos(fpsPitch),
     ).normalize();
-    // Eye-level first-person view with subtle stride bob.
-    const eyeY = firstPersonEyeY(actor);
-    const bobY = isMoving && !fpsMotionQuery.matches ? Math.sin(now * 0.013) * 0.035 : 0.0;
-    const eyePos = fpsEyeTarget.set(actor.pos[0], eyeY + bobY, actor.pos[2]);
-    if (lastPlayerFpsActorId !== actor.id || camera.position.distanceToSquared(eyePos) > 36) {
-      camera.position.copy(eyePos);
-    } else {
-      camera.position.lerp(eyePos, 1 - Math.exp(-26 * dt));
-    }
-    lastPlayerFpsActorId = actor.id;
-    if (cameraShake > 0.005 && !fpsMotionQuery.matches) {
-      const amp = Math.min(0.32, cameraShake * 0.55);
-      camera.position.x += (Math.random() - 0.5) * amp;
-      camera.position.y += (Math.random() - 0.5) * amp * 0.85;
-      camera.position.z += (Math.random() - 0.5) * amp;
-      cameraShake = Math.max(0, cameraShake - dt * 1.45);
-    }
+    // The visible sight ray must originate at the same eye as server aiming.
+    // Keep recoil/bob on the hands and impact HUD, not the camera transform.
+    camera.position.set(actor.pos[0], firstPersonEyeY(actor), actor.pos[2]);
+    cameraShake = 0;
     camera.lookAt(lookDir.add(camera.position));
   } else {
     fpsHands.setVisible(false);
     const now = performance.now();
     const domainWide = cameraMode === "cinematic" && now < cinematicDomainUntil;
     const impactClose = cameraMode === "cinematic" && now < cinematicImpactUntil;
-    if (cameraShake > 0.05) {
+    if (cameraMode === "cinematic" && cameraShake > 0.05) {
       cinematicRig.addTrauma(Math.min(0.45, cameraShake * 0.32));
-      cameraShake = 0;
     }
+    cameraShake = 0;
     // Full WASD + QE + Shift Free-Camera Flight Control whenever not in Player Control mode!
     const moveFwd = (pressedKeys.has("w") || pressedKeys.has("arrowup") ? 1 : 0)
       - (pressedKeys.has("s") || pressedKeys.has("arrowdown") ? 1 : 0);
@@ -2213,7 +2224,7 @@ function updateCamera(dt) {
       return;
     }
     const activeChant = state?.director?.chant;
-    if (cameraMode === "cinematic" && !autonomousDuel(state) && activeChant && !activeChant.released && !state?.world_slash_windup) {
+    if (cameraMode === "cinematic" && !cinematicSubjects(state) && activeChant && !activeChant.released && !state?.world_slash_windup) {
       const casterPos = new THREE.Vector3(...activeChant.origin);
       const targetPos = new THREE.Vector3(...activeChant.target);
       const lookDir = targetPos.clone().sub(casterPos);
@@ -2230,6 +2241,10 @@ function updateCamera(dt) {
       camera.position.lerp(heroCam, 1 - Math.exp(-6.5 * dt));
       controls.target.lerp(casterPos, 1 - Math.exp(-8.5 * dt));
       camera.lookAt(controls.target);
+      controls.update();
+      return;
+    }
+    if (cameraMode !== "cinematic") {
       controls.update();
       return;
     }
@@ -2490,14 +2505,13 @@ function commitSceneFrame({ snapshot, reset }, fullVectorFrame = null) {
       camera.updateProjectionMatrix();
     }
     skillAB.savedView = null;
-    controls.enabled = cameraMode !== "player" && cameraMode !== "spectate";
+    controls.enabled = orbitInputEnabled(cameraMode);
   }
   if (reset) {
     fpsHands.clearGesture();
     fpsHands.setVisible(false);
     clearFpsInput();
     lastPlayerCommand = 0;
-    lastPlayerFpsActorId = "";
     lastWatchActorId = "";
     spectatorActorId = snapshot.actors.find((actor) => actor.preset === oldWatchPreset && isWatchableDuelist(actor))?.id ?? "";
     const selected = snapshot.actors.find((actor) => actor.preset === oldPlayerPreset)
@@ -2806,6 +2820,7 @@ function applyState(payload, reset, fullVectorFrame) {
     ui.speedLines.classList.remove("fire");
     cinematicImpactUntil = 0;
     cinematicDomainUntil = 0;
+    cinematicRig.resetPresentation(payload);
     manualCameraUntil = 0;
     currentPhase = 0;
     vectorRenderer.clear();
@@ -3034,6 +3049,7 @@ function bindUi() {
       else send({type:"player_dash",actor_id:playerActorId,...fpsInput.axes(pressedKeys)});
     } else if (key === "f") {
       event.preventDefault();
+      if (event.repeat) return;
       setCameraMode(cameraMode === "fixed" ? "cinematic" : "fixed");
       showToast(cameraMode === "fixed" ? "已锁定固定视角 (F)" : "已切回电影运镜 (F)");
     } else if (key === "t") {
@@ -3276,7 +3292,8 @@ window.__ANIME_ARENA__ = {
       domains: domainClashVfx.size,
       mahoragaAdaptation: mahoragaAdaptation ? { ...mahoragaAdaptation, wheel } : null,
       cameraMode: skillAB.active ? "fixed" : cameraMode,
-      duelReadability: !skillAB.active && cameraMode === "cinematic" && autonomousDuel(state) && cinematicRig.duelShot.lastFrame ? {
+      viewCamera: { position: camera.position.toArray(), rotation: camera.quaternion.toArray(), fov: camera.fov },
+      duelReadability: !skillAB.active && cameraMode === "cinematic" && cinematicSubjects(state) && cinematicRig.duelShot.lastFrame ? {
         shot: "shared_two_shot",
         cameraEye: camera.position.toArray(),
         target: controls.target.toArray(),

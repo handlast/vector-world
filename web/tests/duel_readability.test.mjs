@@ -114,3 +114,124 @@ test("probe and sidestep are individually observed; expired windup cannot create
   actor.skill_windup = { id: "other", skill: "hollow_purple", remaining: 2 };
   assert.equal(memory.motion(actor, null, .016).action, "cast_purple");
 });
+
+function metreDuel() {
+  const body = { body_height: 1.9, body_radius: .34 };
+  return round({ ...body, pos: [-7, .343, -9.6] }, { ...body, pos: [7, .343, -4] });
+}
+
+function metricRig(aspect = 16 / 9) {
+  const camera = new PerspectiveCamera(46, aspect, .1, 420);
+  camera.position.set(0, 7, 15);
+  const rig = new CinematicCameraRig(camera, { target: new Vector3() });
+  rig.hud = { top: .40, bottom: .78 };
+  return rig;
+}
+
+test("metric camera projects both bodies between the mobile HUD rails; no legacy head offsets", () => {
+  const rig = metricRig();
+  const state = metreDuel();
+  rig.update(1 / 60, state);
+  rig.camera.updateMatrixWorld();
+  for (const {pos: [x, y, z], body_height: height} of state.actors) {
+    const foot = new Vector3(x, y, z).project(rig.camera);
+    const head = new Vector3(x, y + height, z).project(rig.camera);
+    assert.ok((1 - foot.y) / 2 < rig.hud.bottom && (1 - head.y) / 2 > rig.hud.top);
+    assert.ok(Math.abs(foot.x) < .9 && Math.abs(head.x) < .9);
+    assert.ok((head.y - foot.y) / 2 > .14);
+  }
+});
+
+test("summon, wire reorder, active domain and fade share one damped axis", () => {
+  const rig = metricRig();
+  const state = metreDuel();
+  rig.update(1 / 60, state);
+  const first = rig.duelShot.lastFrame;
+  const eye = rig.camera.position.clone();
+  state.actors.reverse();
+  state.actors.unshift({ id: "summoned", preset: "ally", body_height: 3.8, pos: [0, .3, -6] });
+  state.actors[1].target = "summoned";
+  rig.update(1 / 60, state);
+  const next = rig.duelShot.lastFrame;
+  assert.equal(next.fresh, false);
+  assert.deepEqual(next.subjectIds, ["g", "s", "summoned"]);
+  assert.ok(rig.camera.position.distanceTo(eye) < .65);
+  assert.ok(Math.abs(next.bearing - first.bearing) < .03);
+  for (let i = 0; i < 120; i++) rig.update(1 / 60, state);
+  const beforeDomain = rig.duelShot.distance;
+  state.domains = [{ radius: 200, remaining: 3 }];
+  rig.update(1 / 60, state);
+  assert.ok(rig.duelShot.distance < beforeDomain * 1.05);
+  for (let i = 0; i < 60; i++) rig.update(1 / 60, state);
+  assert.ok(rig.duelShot.distance > beforeDomain * 1.15 && rig.duelShot.distance < beforeDomain * 1.25);
+  state.domains = [];
+  for (let i = 0; i < 180; i++) rig.update(1 / 60, state);
+  assert.ok(Math.abs(rig.duelShot.distance - beforeDomain) < .05);
+});
+
+test("far subjects cannot force a city-wide shot or repeatedly toggle at the threshold", () => {
+  const rig = metricRig();
+  const state = metreDuel();
+  state.actors[1].pos = [600, .343, -9.6];
+  rig.update(1 / 60, state);
+  assert.deepEqual(rig.duelShot.lastFrame.subjectIds, ["g"]);
+  assert.ok(rig.duelShot.distance < 10);
+  state.actors[1].pos[0] = 14;
+  rig.update(1 / 60, state);
+  assert.deepEqual(rig.duelShot.lastFrame.subjectIds, ["g"]);
+  state.actors[1].pos[0] = 5;
+  rig.update(1 / 60, state);
+  assert.deepEqual(rig.duelShot.lastFrame.subjectIds, ["g", "s"]);
+});
+
+test("reduced motion suppresses impact and domain accents; reset skips stale combat cues", () => {
+  const rig = metricRig();
+  rig.reducedMotion = { matches: true };
+  const state = metreDuel();
+  rig.update(1 / 60, state);
+  const first = rig.duelShot.distance;
+  rig.update(1 / 60, state, { impactClose: true });
+  rig.update(1 / 60, state, { domainWide: true });
+  assert.equal(rig.duelShot.distance, first);
+  state.tactical_log = [{t: 22, kind: "counter", text: "past"}];
+  state.vector_rules = { recent: [{t: 22, rule: "R01", outcome: "cancelled"}] };
+  rig.triggerShot("smash_cut", { trauma: .5, dutch: .1 });
+  rig.resetPresentation(state);
+  rig.update(1 / 60, { ...state, actors: [state.actors[0]] });
+  assert.equal(rig.shotRemaining, 0);
+  assert.equal(rig.trauma, 0);
+  assert.equal(rig.dutchRoll, 0);
+});
+
+test("general director returns from a portrait player lens even if its target equals the base lens", () => {
+  const rig = metricRig();
+  const state = metreDuel();
+  state.actors.pop();
+  rig.camera.fov = 66;
+  rig.resetPresentation(state);
+  rig.update(1 / 60, state);
+  assert.ok(rig.camera.fov < 66 && rig.camera.fov > rig.baseFov);
+  for (let i = 0; i < 90; i++) rig.update(1 / 60, state);
+  assert.ok(Math.abs(rig.camera.fov - rig.baseFov) < .25);
+});
+
+test("rapid lateral and vertical displacement is caught within the currently rendered HUD interval", () => {
+  const rig = metricRig();
+  const state = metreDuel();
+  rig.update(1 / 60, state);
+  const axis = rig.duelShot.bearing;
+  for (const actor of state.actors) {
+    actor.pos[0] -= 12;
+    actor.pos[1] += 3;
+  }
+  rig.update(1 / 60, state);
+  rig.camera.updateMatrixWorld();
+  assert.ok(Math.abs(rig.duelShot.bearing - axis) < .02);
+  for (const actor of state.actors) {
+    for (const h of [0, actor.body_height]) {
+      const p = new Vector3(...actor.pos).add(new Vector3(0, h, 0)).project(rig.camera);
+      assert.ok(Math.abs(p.x) < 1);
+      assert.ok((1 - p.y) / 2 >= rig.hud.top && (1 - p.y) / 2 <= rig.hud.bottom);
+    }
+  }
+});

@@ -829,3 +829,24 @@ body.cinema-clean .utility-panel { pointer-events: none; }
   #fps-skillbar button.fps-slot { min-height: 30px; min-width: 32px; padding-inline: 3px; }
   #fps-skillbar button.fps-slot kbd { display: none; }
 }
+
+/* A compact landscape's second HUD rows used to meet in the fight area.
+   Restore one row at either edge for the cinematic shot only. */
+@media (min-width: 580px) and (max-width: 770px) and (max-height: 485px) and (orientation: landscape) {
+  body.camera-cinematic:not(.skill-ab-active) .top-hud {
+    grid-template-columns: minmax(0, 1fr) minmax(126px, .68fr) minmax(0, 1fr);
+  }
+  body.camera-cinematic:not(.skill-ab-active) .phase-panel {
+    grid-column: 2;
+    grid-row: 1;
+    width: 100%;
+  }
+  body.camera-cinematic:not(.skill-ab-active) .utility-panel {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+  }
+  body.camera-cinematic:not(.skill-ab-active) .utility-button kbd { display: none; }
+  body.camera-cinematic:not(.skill-ab-active) .utility-button,
+  body.camera-cinematic:not(.skill-ab-active) #scene-select { min-height: 30px; }
+}

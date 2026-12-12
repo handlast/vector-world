@@ -174,6 +174,20 @@ function sightBlocked(from, to, buildings) {
 export const DUEL_FOV_WIDE = 52;
 export const DUEL_FOV_PORTRAIT = 63;
 
+// Animation keeps its strict two-person predicate. A summon, a retarget or a
+// wire-order change must not switch the camera to a different director.
+export function cinematicSubjects(state) {
+  const actors = state?.actors;
+  if (state?.winner || state?.skill_ab || !actors || actors.length < 2 ||
+      actors.some(a => a.player_controlled || !validPos(a.pos))) return null;
+  if (!actors.every(a => Number.isFinite(a.body_height) && a.body_height > 0)) return autonomousDuel(state);
+  const ordered = actors.slice().sort((a, b) => {
+    const rank = actor => actor.preset === GOJO ? 0 : actor.preset === SUKUNA ? 1 : 2;
+    return rank(a) - rank(b) || String(a.id).localeCompare(String(b.id));
+  });
+  return ordered;
+}
+
 // Choose and retain an unobtrusive side of the fight. A fighter can cross past
 // the other without reversing screen direction on the next simulation packet.
 export class DuelShotPlanner {
@@ -187,28 +201,67 @@ export class DuelShotPlanner {
     this.distance = 0;
     this.lastClearSide = 0;
     this.lastFrame = null;
+    this.widen = 0;
+    this.anchorId = null;
+    this.single = false;
   }
 
-  plan(pair, buildings, { dt, aspect, eye, sceneId }) {
+  plan(pair, buildings, { dt, aspect, eye, sceneId, safe = { top: .1, bottom: .9 },
+      domain = false, impact = false, reducedMotion = false }) {
     const [a, b] = pair;
     const round = `${sceneId}:${a.id}:${b.id}`;
     const fresh = round !== this.round;
     if (fresh) this.reset();
     this.round = round;
+    const metric = a.body_height > 0 && b.body_height > 0;
     const floorA = duelRigGround(a), floorB = duelRigGround(b);
     const stature = Math.max(a.scale || 1, b.scale || 1);
     const dx = b.pos[0] - a.pos[0], dz = b.pos[2] - a.pos[2];
     const sep = Math.hypot(dx, dz);
     const focus = [(a.pos[0] + b.pos[0]) * .5, (floorA + floorB) * .5 + 2.15 * stature, (a.pos[2] + b.pos[2]) * .5];
+    let subjects = [a, b];
+    if (metric) {
+      // Beyond readable range stay with one exchange. Hysteresis avoids
+      // oscillation at the threshold, as does keeping the same lead actor.
+      const unit = Math.max(a.body_height, b.body_height);
+      const reach = unit * clamp(aspect * 6.8, 4.5, 14);
+      this.single = Math.hypot(sep, floorB - floorA) > reach * (this.single ? .8 : 1);
+      if (!this.single) this.anchorId = null;
+      const lead = [a, b].find(actor => actor.id === this.anchorId) ||
+        [a, b].find(actor => actor.skill_windup) || a;
+      if (this.single) {
+        this.anchorId = lead.id;
+        subjects = [lead];
+      }
+      for (const actor of pair.slice(2)) {
+        if (subjects.every(other => Math.hypot(...actor.pos.map((v, i) => v - other.pos[i])) <= reach)) {
+          subjects.push(actor);
+        }
+      }
+      for (let i = 0; i < 3; i++) {
+        const low = Math.min(...subjects.map(actor => actor.pos[i]));
+        const high = Math.max(...subjects.map(actor => actor.pos[i] + (i === 1 ? actor.body_height : 0)));
+        focus[i] = (low + high) / 2;
+      }
+      if (subjects.length === 1) {
+        const ahead = (lead === a ? 1 : -1) * unit * .55 / Math.max(sep, unit);
+        focus[0] += dx * ahead;
+        focus[2] += dz * ahead;
+      }
+      // Preserve the lens and axis. Emphasize events by dollying only,
+      // never by trying to fit a domain's entire simulation radius.
+      const target = reducedMotion ? 0 : domain ? .22 : impact ? -.07 : 0;
+      this.widen = mix(this.widen, target, 1 - Math.exp(-6 * dt));
+    }
     const initial = this.bearing ?? Math.atan2(eye[0] - focus[0], eye[2] - focus[2]);
     let sideAngle = initial;
-    if (sep >= 3.4) {
+    if (sep >= (metric ? 1.5 : 3.4)) {
       const normal = Math.atan2(-dz, dx);
       // Track whichever side is currently visible, not whichever fighter
       // happens to be first in the wire packet this frame.
       const alternate = normal + Math.PI;
       const side = Math.abs(wrap(normal - initial)) <= Math.abs(wrap(alternate - initial)) ? normal : alternate;
-      sideAngle = side + 0.13;
+      sideAngle = side + (metric ? .055 : .13);
     }
     const targetBearing = fresh ? sideAngle : initial + clamp(wrap(sideAngle - initial), -0.95 * dt, 0.95 * dt);
     const fov = aspect < .85 ? DUEL_FOV_PORTRAIT : DUEL_FOV_WIDE;
@@ -219,19 +272,41 @@ export class DuelShotPlanner {
       const near = Math.abs(dx * sin + dz * cos) * 0.5;
       const fitWidth = (side * .5 + 2.6 * stature) / (tanHalf * Math.max(.33, aspect) * .82);
       const fitHeight = (Math.abs(floorA - floorB) * .5 + 3.3 * stature) / (tanHalf * .72);
-      const distance = Math.max(12.6 + 0.22 * sep, Math.max(fitWidth, fitHeight) + near);
+      let distance = Math.max(12.6 + 0.22 * sep, Math.max(fitWidth, fitHeight) + near);
+      if (metric) {
+        const band = Math.max(.17, safe.bottom - safe.top);
+        distance = 0;
+        for (const actor of subjects) {
+          const [x, y, z] = actor.pos.map((v, i) => v - focus[i]);
+          const depth = x * sin + z * cos;
+          const radius = Math.max(actor.body_radius || 0, .26 * actor.body_height);
+          const width = (Math.abs(x * cos - z * sin) + radius) / (tanHalf * Math.max(.3, aspect) * .82);
+          const height = (Math.max(-y, y + actor.body_height) + .15 * Math.abs(depth)) / (tanHalf * band * .84);
+          distance = Math.max(distance, 3.05 * actor.body_height, Math.max(width, height) + depth);
+        }
+        distance *= 1 + this.widen;
+      }
       const easedDistance = this.distance && !fresh ? Math.max(distance, mix(this.distance, distance, 1 - Math.exp(-2.5 * dt))) : distance;
-      const height = Math.min(14, 3.1 + 0.13 * easedDistance) + lift;
+      const height = (metric ? easedDistance * .15 : Math.min(14, 3.1 + 0.13 * easedDistance)) + lift;
+      const target = focus.slice();
+      if (metric) {
+        // Project the subject midpoint to the visible band's centre, not
+        // the canvas centre (the toolbar may occupy several rows).
+        const pitch = Math.atan2(height, easedDistance);
+        const offset = Math.atan((1 - safe.top - safe.bottom) * tanHalf);
+        target[1] += height - easedDistance * Math.tan(pitch + offset);
+      }
       const position = [focus[0] + sin * easedDistance, focus[1] + height, focus[2] + cos * easedDistance];
       let blocked = 0;
       if (buildings?.length) {
-        for (const [actor, ground] of [[a, floorA], [b, floorB]]) {
-          for (const height of [1.05, 3.7]) {
+        for (const actor of subjects) {
+          const ground = duelRigGround(actor);
+          for (const height of metric ? [.28 * actor.body_height, .85 * actor.body_height] : [1.05, 3.7]) {
             if (sightBlocked(position, [actor.pos[0], ground + height, actor.pos[2]], buildings)) blocked++;
           }
         }
       }
-      return { position, focus, fov, bearing, distance: easedDistance, blocked };
+      return { position, focus: target, fov, bearing, distance: easedDistance, blocked };
     };
     let frame = frameAt(targetBearing);
     const firstBlocked = frame.blocked;
@@ -252,7 +327,7 @@ export class DuelShotPlanner {
     }
     this.bearing = frame.bearing;
     this.distance = frame.distance;
-    this.lastFrame = { ...frame, fresh };
+    this.lastFrame = { ...frame, fresh, subjectIds: subjects.map(actor => actor.id) };
     return this.lastFrame;
   }
 }
