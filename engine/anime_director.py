@@ -9,12 +9,21 @@ Drives authentic fighting-game choreography instead of TABS-style bobbing:
 
 from __future__ import annotations
 import boss_ai
+import blue_field
+from domain_engine import void_controlled
+import web_fps_aim
 import scene_destruction
 
 import math
+from collections import deque
 from dataclasses import dataclass
 
 import shinjuku_duel
+
+
+FUSION_DAMAGE = 320.0
+FUSION_START_RADIUS = 5.5
+FUSION_END_RADIUS = 20.0
 
 
 @dataclass(frozen=True)
@@ -186,6 +195,7 @@ CHANT_LIBRARY: dict[str, ChantSpec] = {
 @dataclass
 class ActorActionState:
     action: str = "idle"
+    motion: str = ""
     elapsed: float = 0.0
     duration: float = 0.4
     dashing: bool = False
@@ -211,6 +221,7 @@ class ActiveChant:
     target_pos: tuple[float, float, float] = (0.0, 3.0, 0.0)
     base_y_saved: float = 0.0
     aim_delta: tuple[float, float, float] | None = None
+    fps_direction: tuple[float, float, float] | None = None
 
 
 @dataclass
@@ -283,6 +294,11 @@ class AnimeBattleDirector:
         self._observed_chant: dict | None = None
         self._observed_key: tuple | None = None
         self._observed_total = 0.0
+        self._hud_clock = 0.0
+        self._hud_seq = 0
+        self._hud_cast_seq = 0
+        self._hud_events: deque = deque(maxlen=24)
+        self._hud_ai: dict = {}
 
     def reset(self):
         self.active_chant = None
@@ -296,6 +312,43 @@ class AnimeBattleDirector:
         self._observed_chant = None
         self._observed_key = None
         self._observed_total = 0.0
+        self._hud_clock = 0.0
+        self._hud_events.clear()
+        self._hud_ai.clear()
+
+    def _hud_event(self, actor_id, preset, cast_id, spec, step, phase, text):
+        self._hud_seq += 1
+        expires = self._hud_clock + (1.45 if phase == "line" else 1.9)
+        self._hud_events.append((expires, {
+            "id": self._hud_seq, "actor_id": actor_id, "caster_preset": preset,
+            "cast_id": cast_id, "skill": spec.skill, "step": step,
+            "phase": phase, "text": text,
+        }))
+
+    def _hud_manual(self, chant, step, phase, text):
+        self._hud_event(chant.caster_id, chant.caster_preset, f"manual:{chant.chant_id}",
+                        chant.spec, step, phase, text)
+
+    @staticmethod
+    def _chant_status_blocked(actor, skill):
+        return (
+            actor is None or not actor.alive
+            or void_controlled(actor)
+            or float(getattr(actor, "freeze_remaining", 0.0)) > 0.0
+            or float(getattr(actor, "time_lock_remaining", 0.0)) > 0.0
+            or (skill in shinjuku_duel.INNATE_CT_SKILLS
+                and float(getattr(actor, "domain_burnout", 0.0)) > 0.0)
+        )
+
+    def _interrupt_chant(self, chant, actor):
+        self._hud_manual(chant, len(chant.spec.beats) - 1, "interrupted", "咏唱中断")
+        if actor is not None:
+            if chant.spec.skill == "world_cutting_slash":
+                actor._duel_manual_slash_until = 0.0
+            if actor.alive:
+                self._set_action(actor.identifier, "idle", 0.3)
+        self.active_chant = None
+        self._exchange_cooldown = 0.85
 
     def _state_for(self, actor_id: str) -> ActorActionState:
         st = self.actor_actions.get(actor_id)
@@ -313,9 +366,11 @@ class AnimeBattleDirector:
         dashing: bool = False,
         airborne: bool = False,
         hit_flash: float = 0.0,
+        motion: str = "",
     ):
         st = self._state_for(actor_id)
         st.action = action
+        st.motion = motion
         st.elapsed = 0.0
         st.duration = max(0.08, float(duration))
         st.dashing = dashing
@@ -348,12 +403,16 @@ class AnimeBattleDirector:
     def _ground_y(self, actor) -> float:
         return 0.0 if actor is None else float(getattr(actor, "_ground_y", 0.0))
 
-    def start_chant(self, bridge, actor, skill: str, target=None) -> bool:
+    def start_chant(self, bridge, actor, skill: str, target=None, *, sight=None) -> bool:
         spec = CHANT_LIBRARY.get(skill)
-        if spec is None or actor is None or not actor.alive:
+        if spec is None or self._chant_status_blocked(actor, skill):
             return False
         if target is None:
             target = bridge._opponent(actor)
+        if skill == "summon_mahoraga":
+            status = shinjuku_duel.ten_shadows_status(actor, int(getattr(bridge.game, "battle_phase", 2)), bridge.game)
+            if not status or not status["mahoraga"]["ready"] or status["emergency"] or target is None:
+                return False
         if skill == "world_cutting_slash" and (
             target is None or not target.alive or not shinjuku_duel.world_slash_ready(actor, target)
         ):
@@ -361,7 +420,7 @@ class AnimeBattleDirector:
         self.active_combo = None
 
         # Rapid backstep dash to clean chanting distance (18m) if too close
-        if target is not None and skill != "world_cutting_slash":
+        if sight is None and target is not None and skill != "world_cutting_slash":
             dx = actor.anchor[0] - target.anchor[0]
             dz = actor.anchor[1] - target.anchor[1]
             dist = math.hypot(dx, dz) or 1.0
@@ -381,11 +440,17 @@ class AnimeBattleDirector:
             else (origin[0], origin[1], origin[2] - 26.0)
         )
 
+        if sight is not None:
+            origin, tpos = sight.origin, sight.point(100.)
+            if skill in ("unlimited_void", "malevolent_shrine"):
+                tpos = origin  # a barrier is centered on its caster, never on a sighted opponent
         self._seq_id += 1
         total_time = spec.beat_interval * len(spec.beats)
         aim_delta = None
         if skill == "world_cutting_slash":
             aim_delta = tuple(b - a for a, b in zip(boss_ai._actor_pos(actor), boss_ai._actor_pos(target)))
+            if sight is not None:
+                aim_delta = tuple(100.*v for v in sight.direction)
             actor._duel_slash_target_id = target.identifier
             actor._duel_slash_vector = aim_delta
             actor._duel_manual_slash_until = float(getattr(bridge.game, "elapsed", 0.0)) + total_time
@@ -395,7 +460,7 @@ class AnimeBattleDirector:
             caster_id=actor.identifier,
             caster_preset=actor.preset,
             caster_name=self._actor_name(actor.preset),
-            target_id=target.identifier if target is not None else "",
+            target_id=(target.identifier if target is not None and (sight is None or skill in ("world_cutting_slash", "summon_mahoraga")) else ""),
             elapsed=0.0,
             beat_index=0,
             released=False,
@@ -404,12 +469,15 @@ class AnimeBattleDirector:
             target_pos=tpos,
             base_y_saved=float(actor.base_y),
             aim_delta=aim_delta,
+            fps_direction=sight.direction if sight is not None else None,
         )
-        self._set_action(actor.identifier, spec.cast_action, total_time + 0.8, airborne=True)
-        if target is not None:
+        self._set_action(actor.identifier, spec.cast_action, total_time + 0.8, airborne=sight is None)
+        if sight is None and target is not None:
             self._set_action(target.identifier, "guard", total_time)
         bridge.game._set_message(f"{self._actor_name(actor.preset)}：{spec.beats[0]}", 1.8)
         self._emit_cue("chant_beat", beat=0, total=len(spec.beats), color=spec.color, skill=skill)
+        if len(spec.beats) > 1:
+            self._hud_manual(self.active_chant, 0, "line", spec.beats[0])
         return True
 
     def _spawn_dash_trail(self, actor, origin, target):
@@ -429,6 +497,8 @@ class AnimeBattleDirector:
 
     def _start_combo_exchange(self, bridge, attacker, defender):
         if attacker is None or defender is None or not attacker.alive or not defender.alive:
+            return
+        if void_controlled(attacker):
             return
         dx = defender.anchor[0] - attacker.anchor[0]
         dz = defender.anchor[1] - attacker.anchor[1]
@@ -464,6 +534,10 @@ class AnimeBattleDirector:
         attacker = bridge._actor(combo.attacker_id)
         defender = bridge._actor(combo.defender_id)
         if attacker is None or defender is None or not attacker.alive or not defender.alive:
+            self.active_combo = None
+            return
+        if void_controlled(attacker):
+            self._set_action(attacker.identifier, "idle", 0.3)
             self.active_combo = None
             return
 
@@ -643,71 +717,118 @@ class AnimeBattleDirector:
                     airborne=(next_act == "air_slam"),
                 )
 
-    def _carve_destruction_ray(self, bridge, origin, target_pos, spec: ChantSpec):
-        game = bridge.game
-        if not hasattr(game, "destruct_environment"):
-            return
-        ox, oy, oz = origin
-        tx, ty, tz = target_pos
-        dx, dy, dz = tx - ox, ty - oy, tz - oz
-        length = math.sqrt(dx * dx + dy * dy + dz * dz) or 1.0
-        ux, uy, uz = dx / length, dy / length, dz / length
-        mode = "shred" if spec.vfx_kind in ("world_slash", "shrine_domain") else "blast"
-        for step_dist in (10.0, 24.0, 40.0, 56.0):
-            px = ox + ux * step_dist
-            py = max(2.0, oy + uy * step_dist)
-            pz = oz + uz * step_dist
-            try:
-                game.destruct_environment(
-                    mode, (px, py, pz), spec.destroy_radius,
-                    strength=spec.destroy_strength,
-                )
-            except Exception:
-                pass
+    @staticmethod
+    def _release_sight(bridge, actor, chant):
+        # Intent locks angles at the button press, not the actor or a world
+        # coordinate. The real eye follows any subsequent legal player motion.
+        eye = (actor.anchor[0], float(actor.base_y)+bridge._body_dims(actor)[0], actor.anchor[1])
+        return web_fps_aim.Sight(eye, chant.fps_direction)
+
+    @staticmethod
+    def _aim_from_hand(bridge, actor, sight):
+        # Geometric parallax: converge the hand's physical shot on the nearest
+        # surface on the eye ray, or a distant point if the crosshair sees sky.
+        distance, _, _ = bridge._fps_trace(actor, sight, 100.)
+        point = sight.point(max(.01, distance))
+        dx,_,dz = sight.direction
+        h = max(1.e-6, math.hypot(dx,dz))
+        side = .08 * actor.size
+        offset = (-dz/h * side, -.10 * actor.size, dx/h * side)
+        shift = math.hypot(*offset)
+        # If the emitting hand would clip the wall, use the eye-side of it;
+        # the ensuing swept physical flight still owns impact and penetration.
+        hand_ray = web_fps_aim.Sight(sight.origin,tuple(c/shift for c in offset))
+        room, _, _ = bridge._fps_trace(actor, hand_ray, shift)
+        origin = hand_ray.point(min(shift,max(0.,room-.02)))
+        return origin, point, distance
 
     def _release_chant(self, bridge, chant: ActiveChant):
-        chant.released = True
         actor = bridge._actor(chant.caster_id)
-        target = bridge._actor(chant.target_id) or (bridge._opponent(actor) if actor else None)
         spec = chant.spec
+        if self._chant_status_blocked(actor, spec.skill):
+            self._interrupt_chant(chant, actor)
+            return
+        target = bridge._actor(chant.target_id) or bridge._opponent(actor)
         locked_slash = spec.skill == "world_cutting_slash"
+        is_domain = spec.skill in ("unlimited_void", "malevolent_shrine")
+        is_summon = spec.skill == "summon_mahoraga"
+        is_flame_projectile = spec.skill == "fuga_flame"
+        fps = self._release_sight(bridge, actor, chant) if chant.fps_direction is not None else None
+        sight_range = None
+        domain = None
+        if fps is not None and not (is_domain or is_summon):
+            chant.origin, chant.target_pos, sight_range = self._aim_from_hand(bridge,actor,fps)
         if locked_slash:
-            if actor is None or not actor.alive:
-                return
             actor._duel_manual_slash_until = 0.0
             if (chant.aim_delta is None or target is None or not target.alive
                     or target.identifier != chant.target_id or not shinjuku_duel.world_slash_ready(actor, target)):
+                self._interrupt_chant(chant, actor)
                 return
-            chant.origin = boss_ai._actor_pos(actor)
-            chant.target_pos = tuple(a + d for a, d in zip(chant.origin, chant.aim_delta))
-            if not bridge._spawn_skill(actor, spec.skill, aim=chant.target_pos):
-                return
+            if fps is None:
+                chant.origin = boss_ai._actor_pos(actor)
+                chant.target_pos = tuple(a + d for a, d in zip(chant.origin, chant.aim_delta))
+                released = bridge._spawn_skill(actor, spec.skill, aim=chant.target_pos)
+            else:
+                released = bridge._spawn_skill(actor, spec.skill, aim=chant.target_pos, origin=chant.origin)
+        elif is_domain:
+            domain = bridge._open_domain(actor, spec.skill)
+            released = domain is not None
+        elif is_summon:
+            released = shinjuku_duel.release_shadow(bridge.game, actor, "mahoraga", target) is not None
+        elif fps is not None:
+            released = bridge._spawn_skill(actor, spec.skill, aim=chant.target_pos, origin=chant.origin)
+        else:
+            released = bridge._spawn_skill(actor, spec.skill)
+        if not released:
+            self._interrupt_chant(chant, actor)
+            return  # a rejected cast has no beam, damage, or release cue
+        chant.released = True
+        self._hud_manual(chant, len(spec.beats) - 1, "release", spec.title_cn)
 
         if actor is not None:
-            if not locked_slash:
+            if not locked_slash and fps is None:
                 chant.origin = (float(actor.anchor[0]), float(actor.base_y) + 2.4, float(actor.anchor[1]))
-            self._set_action(actor.identifier, f"{spec.cast_action}_release", 1.35, airborne=True)
-        if target is not None and not locked_slash:
+            self._set_action(actor.identifier, f"{spec.cast_action}_release", 1.35, airborne=fps is None)
+        if is_summon:
+            self._emit_cue("wheel_clank", color=spec.color)
+            bridge.game._set_message(f"{chant.caster_name} · {spec.title_cn}", 2.8)
+            return  # an ally entered; the enemy was never hit
+        if is_flame_projectile:
+            # The projectile already exists. Its actual swept collision, not
+            # this release cue, owns victim reactions and scenery destruction.
+            self._emit_cue("technique_release", vfx=spec.vfx_kind, color=spec.color)
+            bridge.game._set_message(f"{chant.caster_name} · {spec.title_cn}!", 2.8)
+            return
+        if is_domain and fps is not None:
+            chant.origin = chant.target_pos = tuple(getattr(domain, "center", boss_ai._actor_pos(actor)))
+        elif target is not None and not locked_slash and fps is None:
             chant.target_pos = (float(target.anchor[0]), float(target.base_y) + 2.4, float(target.anchor[1]))
-            self._set_action(target.identifier, "hit_heavy", 0.75, hit_flash=0.35)
+            # A cast announcement is not a confirmed injury. The physical hit
+            # drives recoil or stagger after travel, not from this target lock.
 
         self._seq_id += 1
+        cue_end = chant.target_pos
+        if spec.skill in ("hollow_purple", "unlimited_purple") or (fps is not None and not (is_domain or locked_slash)):
+            # The travelling mass is rendered from its live projectile. Keep
+            # only the short muzzle signature, not a second map-spanning beam.
+            delta = tuple(y-x for x,y in zip(chant.origin, chant.target_pos))
+            f = min(1., 2. / max(.001, math.dist(chant.origin, chant.target_pos)))
+            cue_end = tuple(x+f*d for x,d in zip(chant.origin, delta))
         self.signature_beams.append(
             SignatureBeam(
                 beam_id=self._seq_id,
                 kind=spec.vfx_kind,
                 origin=chant.origin,
-                target=chant.target_pos,
+                target=cue_end,
                 color=spec.color,
                 accent=spec.accent,
                 radius=4.2 if spec.vfx_kind == "purple_beam" else 3.0,
-                remaining=2.10 if spec.vfx_kind in ("purple_beam", "world_slash") else 1.75,
-                duration=2.10 if spec.vfx_kind in ("purple_beam", "world_slash") else 1.75,
+                remaining=.18 if spec.vfx_kind == "purple_beam" else (2.10 if spec.vfx_kind == "world_slash" else 1.75),
+                duration=.18 if spec.vfx_kind == "purple_beam" else (2.10 if spec.vfx_kind == "world_slash" else 1.75),
             )
         )
 
-        if spec.skill in ("unlimited_void", "malevolent_shrine"):
-            bridge._open_domain(actor, spec.skill)
+        if is_domain:
             if hasattr(bridge.game, "destruct_environment"):
                 try:
                     bridge.game.destruct_environment(
@@ -717,51 +838,14 @@ class AnimeBattleDirector:
                 except Exception:
                     pass
             self._emit_cue("domain_release", skill=spec.skill, color=spec.color)
-        elif spec.skill == "summon_mahoraga":
-            bridge._spawn_rule_actor("mahoraga", "sukuna")
-            self._emit_cue("wheel_clank", color=spec.color)
         else:
-            if actor is not None and not locked_slash:
-                bridge._spawn_skill(actor, spec.skill)
-                if actor.preset == shinjuku_duel.GOJO_PRESET and spec.skill in (
-                    "lapse_blue", "reversal_red", "unlimited_purple", "hollow_purple"
-                ):
-                    self._spawn_limitless_orb(bridge, actor, target, spec.skill)
-                    # Canon Limitless spatial physics: Blue sucks enemies in, Red blasts them violently back!
-                    if target is not None and target.alive:
-                        dx = float(target.anchor[0]) - float(actor.anchor[0])
-                        dz = float(target.anchor[1]) - float(actor.anchor[1])
-                        dist = max(0.5, math.hypot(dx, dz))
-                        ux, uz = dx / dist, dz / dist
-                        if spec.skill == "lapse_blue":
-                            # Pull Sukuna hard toward Gojo's Blue singularity
-                            pull = min(dist - 2.2, 9.5)
-                            if pull > 0:
-                                boss_ai.resolve_actor_motion(bridge.game, target, float(target.anchor[0]) - ux * pull, float(target.anchor[1]) - uz * pull, allow_wall_pass=False)
-                        elif spec.skill == "reversal_red":
-                            # Violent repulsion blast sending Sukuna flying backward!
-                            boss_ai.resolve_actor_motion(bridge.game, target, float(target.anchor[0]) + ux * 12.5, float(target.anchor[1]) + uz * 12.5, allow_wall_pass=True)
-                            target.stagger_remaining = max(float(target.stagger_remaining), 0.9)
-
-                    aoe_dmg = 160.0 if "purple" in spec.skill else 95.0
-                    for other in bridge.game.roster.actors.values():
-                        if other.alive and other.faction != actor.faction and other.preset in ("agito", "mahoraga"):
-                            other.hp = max(0.0, float(other.hp) - aoe_dmg)
-                            if other.hp <= 0.0:
-                                other.dead = True
-            if spec.destroy_ray:
-                self._carve_destruction_ray(bridge, chant.origin, chant.target_pos, spec)
-            elif hasattr(bridge.game, "destruct_environment"):
-                try:
-                    bridge.game.destruct_environment(
-                        "blast", chant.target_pos, spec.destroy_radius,
-                        strength=spec.destroy_strength,
-                    )
-                except Exception:
-                    pass
+            if actor.preset == shinjuku_duel.GOJO_PRESET and spec.skill in ("lapse_blue", "reversal_red"):
+                self._spawn_limitless_orb(bridge, actor, target, spec.skill, sight=fps, reach=sight_range)
+            # The physical carrier owns impact and scene contacts. Do not
+            # carve a target lock, slam a distant victim or damage benched summons.
             self._emit_cue("technique_release", vfx=spec.vfx_kind, color=spec.color)
 
-        if not locked_slash:
+        if is_domain:
             bridge.game.combat_feel.spawn_shock_ring(
                 chant.target_pos,
                 max_radius=spec.destroy_radius * 1.3,
@@ -770,7 +854,7 @@ class AnimeBattleDirector:
             )
         bridge.game._set_message(f"{chant.caster_name} · {spec.title_cn}!", 2.8)
 
-    def _spawn_limitless_orb(self, bridge, actor, target, skill: str):
+    def _spawn_limitless_orb(self, bridge, actor, target, skill: str, *, sight=None, reach=None):
         """Canon Ch. 234-235 Limitless orbs: persistent Blue, Red homing into Blue -> Unlimited Purple fusion, & traveling Hollow Purple!"""
         ax, az = float(actor.anchor[0]), float(actor.anchor[1])
         tx, tz = (float(target.anchor[0]), float(target.anchor[1])) if target is not None else (ax + 12.0, az)
@@ -780,22 +864,39 @@ class AnimeBattleDirector:
         self._seq_id += 1
 
         if skill == "lapse_blue":
-            # Persistent hovering Blue Singularity (stays 9s in the sky, pulls enemies & awaits Red fusion!)
-            self.limitless_orbs.append({
-                "id": f"blue-{self._seq_id}",
-                "kind": "blue_persistent",
-                "pos": [ax + ux * min(dist * 0.65, 9.0), 6.2, az + uz * min(dist * 0.65, 9.0)],
-                "vel": [ux * 1.4, 0.0, uz * 1.4],
-                "radius": 2.4,
-                "remaining": 9.0,
-                "duration": 9.0,
-                "color": "#38d8ff",
-                "accent": "#ffffff",
-            })
+            # This path follows a confirmed manual release (or an isolated
+            # rehearsal). Consume its native shot ticket so the simulation
+            # observer cannot create a second copy on the following step.
+            feel = bridge.game.combat_feel
+            for receipt in reversed(tuple(feel.blue_releases)):
+                if receipt[0].owner_id == actor.identifier and not receipt[0].loadout_cast_id:
+                    feel.blue_releases.remove(receipt)
+                    break
+            ground = float(actor.base_y)
+            if self.active_chant and self.active_chant.caster_id == actor.identifier:
+                ground = float(self.active_chant.base_y_saved)
+            if sight is None:
+                blue_field.create(self, bridge, actor, (tx, ground + 3.4, tz), origin=(ax, ground + 3.4, az))
+            else:
+                placement = sight.point(min(9., max(0., reach-.30)))
+                blue_field.create(self, bridge, actor, placement, origin=sight.origin, placement=placement)
             bridge.game._set_message("五条悟 · 术式顺转「苍」滞空展开! (发射「赫」可融合无限制虚式茈)", 3.0)
         elif skill == "reversal_red":
             # Check if a persistent Blue orb is hovering in the sky -> HOME STRAIGHT INTO IT FOR UNLIMITED PURPLE FUSION!
-            hovering_blue = next((o for o in self.limitless_orbs if o["kind"] == "blue_persistent"), None)
+            hovering_blue = next((o for o in self.limitless_orbs if o["kind"] == "blue_persistent"
+                                   and o.get("owner") == actor.identifier and o["remaining"] > 0), None)
+            if sight is not None:
+                # FPS Red only fuses if its actual flight crosses the live Blue.
+                # Aiming elsewhere leaves a normal Red. Never draw a second
+                # traveling orb or auto-home toward an offscreen anchor.
+                if hovering_blue is not None:
+                    proj = next((p for p in reversed(bridge.game.combat_feel.projectiles)
+                                 if p.owner_id == actor.identifier and p.skill_name == "reversal_red"),None)
+                    if proj is not None:
+                        self.limitless_orbs.append(dict(id=f"red-link-{self._seq_id}", kind="red_homing",
+                            target_orb_id=hovering_blue["id"], _carrier_id=proj.identifier,
+                            pos=list(proj.position),vel=list(proj.velocity), remaining=proj.remaining))
+                return
             if hovering_blue is not None:
                 bx, by, bz = hovering_blue["pos"]
                 rdx, rdy, rdz = bx - ax, by - 4.2, bz - az
@@ -825,22 +926,34 @@ class AnimeBattleDirector:
                     "color": "#ff2448",
                     "accent": "#ffd166",
                 })
-        elif skill in ("hollow_purple", "unlimited_purple"):
-            # Persistent massive traveling Hollow Purple sphere carving through Shibuya!
-            self.limitless_orbs.append({
-                "id": f"purple-{self._seq_id}",
-                "kind": "purple_traveling",
-                "pos": [ax + ux * 3.5, 5.2, az + uz * 3.5],
-                "vel": [ux * 22.0, 0.0, uz * 22.0],
-                "radius": 4.4,
-                "remaining": 3.6,
-                "duration": 3.6,
-                "color": "#b75cff",
-                "accent": "#ffffff",
-            })
+    def _apply_limitless_fusion_hits(self, bridge, orb, caster):
+        if caster is None:
+            return
+        x, y, z = orb["pos"]
+        radius_sq = orb["radius"] ** 2
+        hit_ids = orb.setdefault("_hit_actor_ids", set())
+        for actor in bridge.game.roster.actors.values():
+            if (not actor.alive or not actor.roster_visible or actor.identifier == caster.identifier
+                    or actor.identifier in hit_ids
+                    or not boss_ai.are_factions_hostile(caster.faction, actor.faction)):
+                continue
+            ax, ay, az = boss_ai._actor_pos(actor)
+            foot_y = float(actor.base_y)
+            # Test the standing body's vertical span, not just its ground
+            # point or a high Boss's pivot. Adjacent floors remain distinct.
+            top_y = max(foot_y, 2.0 * ay - foot_y)
+            dy = y - min(top_y, max(foot_y, y))
+            if (x - ax) ** 2 + dy ** 2 + (z - az) ** 2 > radius_sq:
+                continue
+            hit_ids.add(actor.identifier)
+            # Retain the original damage and nonlethal rule, but only once per
+            # hostile inside this exact expanding orb. Terrain carving is separate.
+            hp = float(actor.hp)
+            actor.hp = max(min(1.0, hp), hp - FUSION_DAMAGE)
+            self._set_action(actor.identifier, "hit_heavy", 1.1, hit_flash=0.45)
 
     def _step_limitless_orbs(self, bridge, dt: float):
-        if not self.limitless_orbs:
+        if dt <= 0 or not self.limitless_orbs:
             return
         gojo = bridge._duelist(shinjuku_duel.GOJO_PRESET)
         survivors = []
@@ -848,42 +961,64 @@ class AnimeBattleDirector:
 
         for orb in self.limitless_orbs:
             orb["remaining"] -= dt
-            if orb["remaining"] <= 0.0:
+            kind = orb["kind"]
+            if orb["remaining"] <= 0.0 and kind != "unlimited_purple":
                 continue
 
-            kind = orb["kind"]
             pos = orb["pos"]
             vel = orb["vel"]
 
             if kind == "blue_persistent":
-                # Gentle hover + pull hostiles inward!
-                pos[0] += vel[0] * dt
-                pos[2] += vel[2] * dt
-                vel[0] *= max(0.0, 1.0 - 0.6 * dt)
-                vel[2] *= max(0.0, 1.0 - 0.6 * dt)
-                if gojo is not None:
-                    for other in bridge.game.roster.actors.values():
-                        if not other.alive or not other.roster_visible:
+                if blue_field.step(bridge, orb, dt):
+                    # Lapse Blue devours everything in its gravity well: actors, enemy projectiles, and surrounding rubble
+                    bx, by, bz = float(pos[0]), float(pos[1]), float(pos[2])
+                    owner_id = str(orb.get("owner_id", "") or (gojo.identifier if gojo is not None else ""))
+                    owner_actor = bridge.game.roster.actors.get(owner_id) or gojo
+                    owner_faction = getattr(owner_actor, "faction", "ally")
+                    pull_r = max(14.5, float(orb.get("radius", 2.2)) * 5.2)
+                    for target in bridge.game.roster.actors.values():
+                        if not target.alive or not target.roster_visible or target.identifier == owner_id:
                             continue
-                        if not other.faction != gojo.faction:
+                        if not boss_ai.are_factions_hostile(owner_faction, target.faction):
                             continue
-                        dx = pos[0] - float(other.anchor[0])
-                        dz = pos[2] - float(other.anchor[1])
-                        d = max(0.5, math.hypot(dx, dz))
-                        if d < 20.0:
-                            pull = min(d - 1.5, 6.5 * dt)
-                            if pull > 0:
-                                boss_ai.resolve_actor_motion(bridge.game, other, float(other.anchor[0]) + (dx / d) * pull, float(other.anchor[1]) + (dz / d) * pull, allow_wall_pass=False)
-                            other.hp = max(1.0, float(other.hp) - 18.0 * dt)
-                # Real Python Vector Physics: Blue continuously uproots nearby building & street vectors!
-                orb["_vfx_cd"] = float(orb.get("_vfx_cd", 0.0)) - dt
-                if orb["_vfx_cd"] <= 0.0:
-                    orb["_vfx_cd"] = 0.55
-                    scene_destruction.destroy(
-                        bridge.game, "uproot", (pos[0], pos[1], pos[2]),
-                        radius=9.5, strength=1.15, check_collapse=True,
-                    )
-                survivors.append(orb)
+                        dx = bx - float(target.anchor[0])
+                        dz = bz - float(target.anchor[1])
+                        d_xz = math.hypot(dx, dz)
+                        if 0.6 < d_xz <= pull_r:
+                            pull_step = min(d_xz - 0.5, (14.5 * (1.0 - 0.45 * (d_xz / pull_r))) * dt)
+                            boss_ai._move_actor(
+                                bridge.game,
+                                target,
+                                (dx / d_xz) * pull_step,
+                                (dz / d_xz) * pull_step,
+                                allow_wall_pass=False,
+                            )
+                        if d_xz <= 4.4 and abs(by - (float(target.base_y) + 1.8)) <= 5.5:
+                            tick_dmg = 22.0 * dt
+                            target.hp = max(1.0, float(target.hp) - tick_dmg)
+                            target._hit_flash = max(float(getattr(target, "_hit_flash", 0.0)), 0.14)
+                    # Swallow hostile non-world-slash projectiles drawn into Blue's event horizon
+                    swallow_r = max(4.2, float(orb.get("radius", 2.2)) * 2.1)
+                    kept_projs = []
+                    for proj in bridge.game.combat_feel.projectiles:
+                        if (proj.skill_name != "world_cutting_slash"
+                                and boss_ai.are_factions_hostile(owner_faction, proj.faction)
+                                and math.dist(proj.position, (bx, by, bz)) <= swallow_r):
+                            bridge.game.combat_feel.spawn_text((bx, by + 2.2, bz), "苍 · 吞噬!", "#4de2ff", duration=0.75)
+                            bridge.game.combat_feel.spawn_shock_ring((bx, by, bz), max_radius=5.5, color="#4de2ff", duration=0.32)
+                            continue
+                        kept_projs.append(proj)
+                    bridge.game.combat_feel.projectiles = kept_projs
+                    # Periodic structural uproot so Blue visibly tears apart nearby buildings/debris
+                    orb["_devour_cd"] = float(orb.get("_devour_cd", 0.0)) - dt
+                    if orb["_devour_cd"] <= 0.0:
+                        orb["_devour_cd"] = 0.42
+                        if hasattr(bridge.game, "destruct_environment"):
+                            try:
+                                bridge.game.destruct_environment("uproot", (bx, by, bz), 8.2, strength=1.45)
+                            except Exception:
+                                pass
+                    survivors.append(orb)
 
             elif kind == "red_homing":
                 # Home toward the hovering Blue orb; on contact -> UNLIMITED HOLLOW PURPLE FUSION!
@@ -893,6 +1028,22 @@ class AnimeBattleDirector:
                     dy = blue["pos"][1] - pos[1]
                     dz = blue["pos"][2] - pos[2]
                     d = math.sqrt(dx * dx + dy * dy + dz * dz)
+                    if "_carrier_id" in orb:
+                        shots = bridge.game.combat_feel.projectiles
+                        shot = next((p for p in shots if p.identifier == orb["_carrier_id"]), None)
+                        if shot is None: continue  # stopped by a wall, ward, or another shot
+                        delta = tuple(b-a for a,b in zip(pos,shot.position))
+                        ll = sum(v*v for v in delta)
+                        fraction = max(0.,min(1.,sum(v*n for v,n in zip(delta,(dx,dy,dz)))/ll)) if ll else 0.
+                        closest = tuple(a+v*fraction for a,v in zip(pos,delta))
+                        if math.dist(blue["pos"],closest) >= 2.35 or ll < 1.e-9:
+                            pos[:] = shot.position
+                            survivors.append(orb)
+                            continue
+                        from skill_scene_interactions import clear_segment
+                        if not clear_segment(bridge.game,closest,blue["pos"],reach=2.35): continue
+                        shots.remove(shot)
+                        d = 0.
                     if d < 3.2:
                         # FUSION! Consume both orbs and detonate Unlimited Hollow Purple!
                         blue["remaining"] = 0.0
@@ -902,62 +1053,39 @@ class AnimeBattleDirector:
                             bridge.game, "erase", (blue["pos"][0], blue["pos"][1], blue["pos"][2]),
                             radius=24.0, strength=2.6, check_collapse=True,
                         )
-                        spawned_fusion.append({
+                        fusion = {
                             "id": f"unlim-purple-{self._seq_id}",
                             "kind": "unlimited_purple",
                             "pos": [blue["pos"][0], blue["pos"][1], blue["pos"][2]],
                             "vel": [0.0, 0.0, 0.0],
-                            "radius": 5.5,
+                            "radius": FUSION_START_RADIUS,
                             "remaining": 2.8,
                             "duration": 2.8,
                             "color": "#c864ff",
                             "accent": "#ffffff",
-                        })
+                        }
+                        self._apply_limitless_fusion_hits(bridge, fusion, gojo)
+                        spawned_fusion.append(fusion)
                         bridge.game._set_message("九纲·偏光·乌与声明·表里之间 — 无限制虚式「茈」引爆!!", 3.8)
                         self._emit_cue("technique_release", vfx="purple_beam", color="#c864ff")
-                        if gojo is not None:
-                            for other in bridge.game.roster.actors.values():
-                                if other.alive and other.faction != gojo.faction:
-                                    other.hp = max(1.0, float(other.hp) - 320.0)
-                                    self._set_action(other.identifier, "hit_heavy", 1.1, hit_flash=0.45)
                         continue
                     spd = 36.0
                     pos[0] += (dx / d) * spd * dt
                     pos[1] += (dy / d) * spd * dt
                     pos[2] += (dz / d) * spd * dt
                     survivors.append(orb)
-                else:
+                elif "_carrier_id" not in orb:
                     pos[0] += vel[0] * dt
                     pos[2] += vel[2] * dt
                     survivors.append(orb)
 
-            elif kind == "purple_traveling":
-                pos[0] += vel[0] * dt
-                pos[2] += vel[2] * dt
-                # Real Python Vector Physics: Traveling Hollow Purple tunnels through backend vector skyscrapers!
-                orb["_vfx_cd"] = float(orb.get("_vfx_cd", 0.0)) - dt
-                if orb["_vfx_cd"] <= 0.0:
-                    orb["_vfx_cd"] = 0.14
-                    scene_destruction.destroy(
-                        bridge.game, "erase", (pos[0], pos[1], pos[2]),
-                        radius=max(6.8, float(orb.get("radius", 4.4)) * 1.55),
-                        strength=2.2, check_collapse=True,
-                    )
-                if gojo is not None:
-                    for other in bridge.game.roster.actors.values():
-                        if not other.alive or not other.faction != gojo.faction:
-                            continue
-                        d = math.hypot(pos[0] - float(other.anchor[0]), pos[2] - float(other.anchor[1]))
-                        if d < orb["radius"] + 2.5:
-                            other.hp = max(1.0, float(other.hp) - 140.0 * dt)
-                            self._set_action(other.identifier, "hit_heavy", 0.45, hit_flash=0.25)
-                survivors.append(orb)
-
             elif kind == "unlimited_purple":
                 # Expanding omnidirectional Imaginary Mass annihilation sphere!
-                prog = 1.0 - (orb["remaining"] / max(0.01, orb["duration"]))
-                orb["radius"] = 5.5 + prog * 14.5
-                survivors.append(orb)
+                prog = 1.0 - (max(0.0, orb["remaining"]) / max(0.01, orb["duration"]))
+                orb["radius"] = FUSION_START_RADIUS + prog * (FUSION_END_RADIUS - FUSION_START_RADIUS)
+                self._apply_limitless_fusion_hits(bridge, orb, gojo)
+                if orb["remaining"] > 0.0:
+                    survivors.append(orb)
 
             else:
                 pos[0] += vel[0] * dt
@@ -1018,6 +1146,44 @@ class AnimeBattleDirector:
             "target": target_pos,
         }
 
+    def _observe_hud_windups(self, bridge):
+        """Track each distinct engine tell; only a matching dispatch is a release."""
+        actors = {a.identifier: a for a in bridge.game.roster.actors.values()}
+        announced = {}
+        for actor_id, actor in actors.items():
+            if (not actor.alive or not actor.roster_visible or getattr(actor, "_player_controlled", False)
+                    or (self.active_chant and self.active_chant.caster_id == actor_id)):
+                continue
+            skill = str(getattr(actor, "ai_pending_skill", ""))
+            spec = CHANT_LIBRARY.get(skill)
+            remaining = float(getattr(actor, "ai_telegraph", 0.0))
+            if spec is not None and remaining > 0.0:
+                announced[actor_id] = (spec, int(getattr(actor, "ai_cast_count", 0)), remaining)
+
+        for actor_id, old in list(self._hud_ai.items()):
+            spec, count, cast_id, preset, _, _ = old
+            new = announced.get(actor_id)
+            if new is not None and new[:2] == (spec, count):
+                continue
+            actor = actors.get(actor_id)
+            committed = getattr(actor, "_chant_hud_release", None) == (spec.skill, count + 1)
+            self._hud_event(actor_id, preset, cast_id, spec, len(spec.beats) - 1,
+                            "release" if committed else "interrupted",
+                            spec.title_cn if committed else "咏唱中断")
+            del self._hud_ai[actor_id]
+
+        for actor_id, (spec, count, remaining) in announced.items():
+            old = self._hud_ai.get(actor_id)
+            if old is None:
+                self._hud_cast_seq += 1
+                old = (spec, count, f"ai:{self._hud_cast_seq}", actors[actor_id].preset, remaining, -1)
+            _, _, cast_id, preset, total, last = old
+            progress = max(0.0, 1.0 - remaining / total)
+            step = min(len(spec.beats) - 2, int(progress * max(1, len(spec.beats) - 1)))
+            for next_step in range(last + 1, step + 1):
+                self._hud_event(actor_id, preset, cast_id, spec, next_step, "line", spec.beats[next_step])
+            self._hud_ai[actor_id] = (spec, count, cast_id, preset, total, max(last, step))
+
     def _step_gojo_limitless_and_rct(self, bridge, dt: float):
         """Canon Gojo survivability: Full-Output RCT under Shrine, 3v1 Infinity mitigation,
         and auto-releasing manual control lock after 2.5s idle so Gojo never stands idle."""
@@ -1068,13 +1234,17 @@ class AnimeBattleDirector:
                 sukuna.hp = min(float(sukuna.max_hp), float(sukuna.hp) + s_rct * dt)
 
     def step(self, bridge, dt: float):
+        self._hud_clock += max(0.0, dt)
         for _ma in bridge.game.roster.actors.values():
             if getattr(_ma, "preset", "") == "mahoraga":
                 _ma.base_y = 0.0
                 _ma._jump_vy = 0.0
         self._step_gojo_limitless_and_rct(bridge, dt)
+        if dt > 0:
+            blue_field.observe_casts(bridge)
         self._step_limitless_orbs(bridge, dt)
         self._observe_engine_windup(bridge)
+        self._observe_hud_windups(bridge)
         # Advance per-actor action timers
         for st in self.actor_actions.values():
             st.elapsed += dt
@@ -1101,12 +1271,31 @@ class AnimeBattleDirector:
             actor = bridge._actor(chant.caster_id)
             target = bridge._actor(chant.target_id)
             if actor is None or not actor.alive:
+                if not chant.released:
+                    self._interrupt_chant(chant, actor)
+                else:
+                    self.active_chant = None
+                return
+            if not chant.released and self._chant_status_blocked(actor, spec.skill):
+                self._interrupt_chant(chant, actor)
+                return
+            if chant.released and void_controlled(actor):
+                # The released projectile still exists; drop only the cinematic
+                # recovery so it cannot override the caster's physical height.
+                self._set_action(actor.identifier, "idle", 0.3)
                 self.active_chant = None
+                self._exchange_cooldown = 0.85
                 return
 
             chant.elapsed += dt
-            chant.origin = (float(actor.anchor[0]), float(actor.base_y) + 2.4, float(actor.anchor[1]))
-            if chant.aim_delta is not None:
+            if chant.fps_direction is None:
+                chant.origin = (float(actor.anchor[0]), float(actor.base_y) + 2.4, float(actor.anchor[1]))
+            if chant.fps_direction is not None:
+                if not chant.released:
+                    sight = self._release_sight(bridge, actor, chant)
+                    chant.origin = sight.origin
+                    chant.target_pos = sight.origin if spec.skill in ("unlimited_void","malevolent_shrine") else sight.point(100.)
+            elif chant.aim_delta is not None:
                 chant.origin = boss_ai._actor_pos(actor)
                 chant.target_pos = tuple(a + d for a, d in zip(chant.origin, chant.aim_delta))
             elif target is not None and target.alive:
@@ -1115,7 +1304,9 @@ class AnimeBattleDirector:
             if not chant.released:
                 total_chant_time = spec.beat_interval * len(spec.beats)
                 progress = min(1.0, chant.elapsed / max(0.2, total_chant_time))
-                if getattr(actor, "preset", "") == "mahoraga":
+                if chant.fps_direction is not None:
+                    pass  # voluntary movement and support physics own elevation
+                elif getattr(actor, "preset", "") == "mahoraga":
                     actor.base_y = 0.0
                 else:
                     target_y = chant.base_y_saved + spec.levitate_height * math.sin(progress * math.pi * 0.5)
@@ -1123,8 +1314,11 @@ class AnimeBattleDirector:
 
                 next_beat = min(len(spec.beats) - 1, int(chant.elapsed / spec.beat_interval))
                 if next_beat > chant.beat_index:
+                    for line_index in range(chant.beat_index + 1, min(next_beat + 1, len(spec.beats) - 1)):
+                        self._hud_manual(chant, line_index, "line", spec.beats[line_index])
                     chant.beat_index = next_beat
-                    bridge.game._set_message(f"{chant.caster_name}：{spec.beats[next_beat]}", 1.6)
+                    if next_beat < len(spec.beats) - 1:
+                        bridge.game._set_message(f"{chant.caster_name}：{spec.beats[next_beat]}", 1.6)
                     self._emit_cue(
                         "chant_beat",
                         beat=next_beat,
@@ -1137,9 +1331,11 @@ class AnimeBattleDirector:
                     self._release_chant(bridge, chant)
             else:
                 chant.release_hold -= dt
-                actor.base_y += (chant.base_y_saved - actor.base_y) * min(1.0, dt * 5.0)
+                if chant.fps_direction is None:
+                    actor.base_y += (chant.base_y_saved - actor.base_y) * min(1.0, dt * 5.0)
                 if chant.release_hold <= 0.0:
-                    actor.base_y = chant.base_y_saved
+                    if chant.fps_direction is None:
+                        actor.base_y = chant.base_y_saved
                     self._set_action(actor.identifier, "idle", 0.3)
                     self.active_chant = None
                     self._exchange_cooldown = 0.85
@@ -1182,9 +1378,12 @@ class AnimeBattleDirector:
             }
         return {
             "chant": chant_data,
+            "hud_chants": [{**event, "remaining": round(expiry - self._hud_clock, 3)}
+                           for expiry, event in self._hud_events if expiry > self._hud_clock],
             "actor_actions": {
                 actor_id: {
                     "action": st.action,
+                    **({"motion": st.motion} if st.motion and st.elapsed < st.duration else {}),
                     "progress": round(min(1.0, st.elapsed / max(0.05, st.duration)), 3),
                     "dashing": st.dashing,
                     "airborne": st.airborne,
@@ -1213,8 +1412,9 @@ class AnimeBattleDirector:
                     "duration": round(float(o["duration"]), 2),
                     "color": o["color"],
                     "accent": o["accent"],
+                    **(blue_field.field_packet(o) if o["kind"] == "blue_persistent" else {}),
                 }
-                for o in self.limitless_orbs
+                for o in self.limitless_orbs if "_carrier_id" not in o
             ],
             "signature_beams": [
                 {

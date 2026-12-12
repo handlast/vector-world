@@ -24,7 +24,7 @@ class WebPlayerMovementTest(unittest.TestCase):
         return self.bridge.apply_command({"type": kind, "actor_id": self.gojo.identifier, **data})
 
     @contextmanager
-    def relocated_thin_vector(self, x, z, y=2.0, ordinal=0):
+    def relocated_thin_vector(self, x, z, y=1.0, ordinal=0):
         # Use a real environment vector, displaced outside its baked cell.
         # This covers detached chunks/rubble with no coarse BoxCollider.
         game = self.bridge.game
@@ -59,7 +59,9 @@ class WebPlayerMovementTest(unittest.TestCase):
                                       **{k: v for k, v in command.items() if k != "type"})
                 self.assertTrue(result["ok"])
                 self.assertTrue(result["blocked"])
-                self.assertAlmostEqual(result["pos"][0], 35.59, places=2)
+                if command["type"] == "player_dash":
+                    self.assertEqual((result["command"], result["actor"]), ("player_dash", self.gojo.identifier))
+                self.assertAlmostEqual(result["pos"][0], 35.80, places=2)
                 self.assertAlmostEqual(result["pos"][1], 24.0)
         # Even after the coarse collider is breached, intact face vectors
         # still block. A breach isn't a license to land inside the facade.
@@ -71,7 +73,7 @@ class WebPlayerMovementTest(unittest.TestCase):
             self.gojo.anchor = start
             result = self.command("player_dash", forward=1, yaw=-math.pi / 2)
             self.assertTrue(result["blocked"])
-            self.assertAlmostEqual(result["pos"][0], 35.59, places=2)
+            self.assertAlmostEqual(result["pos"][0], 35.80, places=2)
         finally:
             collision.breached_colliders.clear()
             collision.breached_colliders.update(old_breaches)
@@ -103,7 +105,7 @@ class WebPlayerMovementTest(unittest.TestCase):
         with self.relocated_thin_vector(0, -4) as idx:
             result = self.command("player_dash", yaw=-math.pi / 2)
             self.assertTrue(result["blocked"])
-            self.assertAlmostEqual(result["pos"][0], -0.625, places=3)
+            self.assertAlmostEqual(result["pos"][0], -0.415, places=3)
             # This same exact path is clear when the vector is destroyed.
             self.bridge.game.rasterizer.active[idx] = False
             self.gojo.anchor = (-5.0, -4.0)
@@ -114,28 +116,28 @@ class WebPlayerMovementTest(unittest.TestCase):
     def test_walk_slides_and_blink_can_move_away_from_an_existing_overlap(self):
         direction = {"forward": 1, "yaw": -math.pi / 2}
         with self.relocated_thin_vector(0, -4):
-            self.gojo.anchor = (-0.63, -4.0)
+            self.gojo.anchor = (-0.42, -4.0)
             result = self.command("player_control", strafe=1, **direction)
             self.assertTrue(result["blocked"])
-            self.assertLess(result["pos"][0], -0.60)
+            self.assertLess(result["pos"][0], -0.38)
             self.assertGreater(result["pos"][1], -3.70)
             # Starting partly inside from debris landing on a stationary
             # actor must not let them blink straight through to the far side.
-            self.gojo.anchor = (-0.42, -4.0)
+            self.gojo.anchor = (-0.30, -4.0)
             result = self.command("player_dash", **direction)
             self.assertTrue(result["blocked"])
-            self.assertAlmostEqual(result["pos"][0], -0.42)
+            self.assertAlmostEqual(result["pos"][0], -0.30)
             with self.relocated_thin_vector(-3, -4, ordinal=1):
                 result = self.command("player_dash", forward=1, yaw=math.pi / 2)
                 self.assertTrue(result["blocked"])
-                self.assertAlmostEqual(result["pos"][0], -2.375, places=3)
+                self.assertAlmostEqual(result["pos"][0], -2.585, places=3)
 
     def test_shallow_union_overlap_and_vertical_clearance(self):
         direction = {"forward": 1, "yaw": -math.pi / 2}
         # Two cubes on a seam disagree on their respective nearest
         # sides, but the union has one short exit to the west.
-        with self.relocated_thin_vector(0, -4.5):
-            with self.relocated_thin_vector(0, -3.5, ordinal=1):
+        with self.relocated_thin_vector(0, -4.3):
+            with self.relocated_thin_vector(0, -3.7, ordinal=1):
                 self.gojo.anchor = (-0.29, -4.0)
                 self.assertTrue(self.command("player_dash", **direction)["blocked"])
                 result = self.command("player_dash", forward=1, yaw=math.pi / 2)
@@ -148,22 +150,34 @@ class WebPlayerMovementTest(unittest.TestCase):
             self.assertFalse(self.command("player_dash", **direction)["blocked"])
             self.gojo.anchor, self.gojo.base_y = (-5.0, -4.0), 19.0
             self.assertTrue(self.command("player_dash", **direction)["blocked"])
-            self.assertAlmostEqual(self.gojo.anchor[0], -0.625, places=3)
+            self.assertAlmostEqual(self.gojo.anchor[0], -0.415, places=3)
+
+    def test_metric_body_clears_210cm_but_not_180cm_lintel(self):
+        for clearance, blocked in ((2.10, False), (1.80, True)):
+            with self.subTest(clearance=clearance):
+                with self.relocated_thin_vector(0, -4, y=clearance + 0.05):
+                    self.gojo.anchor, self.gojo.base_y = (-5.0, -4.0), 0.0
+                    result = self.command("player_dash", forward=1, yaw=-math.pi / 2)
+                    self.assertEqual(result["blocked"], blocked)
 
     def test_melee_cannot_auto_lunge_or_hit_through_vector_wall(self):
         starting_hp = self.sukuna.hp
+        self.command("player_control", active=True)
+        sight = {"view":"first_person", "yaw":-math.pi/2, "pitch":0.}
+        eye_y = self.bridge._fps_aim(self.gojo,sight).origin[1]
         for start, opponent in ((-5.0, 5.0), (-1.2, 1.2)):
             with self.subTest(start=start):
                 self.gojo.anchor, self.sukuna.anchor = (start, -4.0), (opponent, -4.0)
-                with self.relocated_thin_vector(0, -4):
-                    result = self.command("player_attack")
-                    self.assertEqual(result, {"ok": False, "reason": "path_blocked"})
+                with self.relocated_thin_vector(0, -4, y=eye_y):
+                    result = self.command("player_attack", **sight)
+                    self.assertFalse(result["ok"])
+                    self.assertEqual(result["reason"], "aim_miss" if start == -5.0 else "path_blocked")
                     self.assertEqual(self.sukuna.hp, starting_hp)
-                    self.assertLess(self.gojo.anchor[0], -0.6)
+                    self.assertEqual(self.gojo.anchor, (start, -4.0))
                     self.assertEqual(getattr(self.gojo, "_player_combo_idx", 0), 0)
         self.gojo.anchor = (-2.0, -4.0)
         self.sukuna.anchor, self.sukuna.base_y = (2.0, -4.0), 8.0
-        self.assertEqual(self.command("player_attack")["reason"], "target_out_of_reach")
+        self.assertEqual(self.command("player_attack", **sight)["reason"], "aim_miss")
         self.assertEqual(self.gojo.anchor, (-2.0, -4.0))
         self.assertEqual(self.sukuna.hp, starting_hp)
 

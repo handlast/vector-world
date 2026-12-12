@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import skill_effects
+from universal_combat_rules import AttackVectorSpec
 
 
 MAX_SLOT_COMPONENTS = 5
@@ -45,6 +46,7 @@ class SkillBlueprint:
     split_gap: float = 1.15
     mana_cost: float = 18.0
     cooldown: float = 1.0
+    combat_rule: AttackVectorSpec | None = None
 
 
 SKILL_TYPE_GROUPS = {gid: {"label": lbl, "skills": ()} for gid, lbl in _GROUP_LABELS.items()}
@@ -69,6 +71,11 @@ def validate_skill_blueprint(bp: SkillBlueprint) -> SkillBlueprint:
         raise ValueError(f"unknown cast_kind: {bp.cast_kind!r}")
     if bp.vector_strength <= 0.0 or bp.radius < 0.0 or bp.duration <= 0.0:
         raise ValueError("vector_strength and duration must be positive, radius non-negative")
+    if bp.combat_rule is not None:
+        if not isinstance(bp.combat_rule, AttackVectorSpec) or bp.combat_rule.skill != bp.skill_id:
+            raise ValueError("combat_rule must be compiled for this skill id")
+        if bp.combat_rule.delivery == "domain_sure_hit" and bp.cast_kind != "domain":
+            raise ValueError("domain_sure_hit is only available to domain casts")
     return bp
 
 

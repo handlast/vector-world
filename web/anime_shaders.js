@@ -47,8 +47,8 @@ export function createAnimeSkyDome() {
     fog: false,
     uniforms: {
       uTime: { value: 0 },
-      uDomainTint: { value: new THREE.Color(0x000000) },
-      uDomainMix: { value: 0.0 },
+      uVoidWeight: {value:0},
+      uShrineWeight: {value:0},
     },
     vertexShader: /* glsl */ `
       varying vec3 vDir;
@@ -62,8 +62,8 @@ export function createAnimeSkyDome() {
     `,
     fragmentShader: /* glsl */ `
       uniform float uTime;
-      uniform vec3 uDomainTint;
-      uniform float uDomainMix;
+      uniform float uVoidWeight;
+      uniform float uShrineWeight;
       varying vec3 vDir;
       ${NOISE_GLSL}
       void main() {
@@ -71,10 +71,10 @@ export function createAnimeSkyDome() {
         float h = clamp(d.y, 0.0, 1.0);
 
         // Night Shibuya Anime Palette: rich midnight indigo zenith -> violet-blue mid -> crimson-amber city horizon glow
-        vec3 zenith = vec3(0.035, 0.048, 0.125);
-        vec3 midSky = vec3(0.085, 0.105, 0.235);
-        vec3 horizon = vec3(0.24, 0.13, 0.29);
-        vec3 cityGlow = vec3(0.42, 0.16, 0.28);
+        vec3 zenith = vec3(0.007, 0.013, 0.044);
+        vec3 midSky = vec3(0.025, 0.042, 0.095);
+        vec3 horizon = vec3(0.068, 0.057, 0.105);
+        vec3 cityGlow = vec3(0.17, 0.055, 0.069);
 
         // Quantised anime sky bands blended smoothly for hand-painted feel
         float band = mix(h, floor(h * 7.0) / 7.0, 0.35);
@@ -88,8 +88,8 @@ export function createAnimeSkyDome() {
           float n = fbm(cloudUv);
           float cloudMask = smoothstep(0.50, 0.56, n) * smoothstep(0.03, 0.18, d.y) * (1.0 - smoothstep(0.55, 0.92, d.y));
           float cloudRim = smoothstep(0.58, 0.66, n) * cloudMask;
-          vec3 cloudDark = vec3(0.11, 0.12, 0.26);
-          vec3 cloudLit = vec3(0.32, 0.36, 0.58);
+          vec3 cloudDark = vec3(0.037, 0.048, 0.099);
+          vec3 cloudLit = vec3(0.12, 0.153, 0.24);
           col = mix(col, mix(cloudDark, cloudLit, cloudRim), cloudMask * 0.58);
         }
 
@@ -107,12 +107,19 @@ export function createAnimeSkyDome() {
           float st = hash21(starGrid);
           if (st > 0.992) {
             float tw = 0.6 + 0.4 * sin(uTime * 2.5 + st * 400.0);
-            col += vec3(0.85, 0.92, 1.0) * tw * smoothstep(0.22, 0.55, d.y) * 0.75;
+            vec2 star = fract(d.xz / (d.y + 0.1) * 95.0) - .5;
+            col += (1.-smoothstep(.04,.18,length(star))) * vec3(0.85, 0.92, 1.0) * tw * smoothstep(0.22, 0.55, d.y) * 0.75;
           }
         }
 
         // Smooth domain atmosphere takeover (Unlimited Void cosmic indigo / Malevolent Shrine crimson)
-        col = mix(col, uDomainTint, clamp(uDomainMix, 0.0, 0.85));
+        // Iron-oxide horizon, lacquer-red cloud banks and a dark upper sky.
+        // Do not tint the actual actors/street or put a wall around an open field.
+        vec3 shrineSky=mix(vec3(.34,.045,.046),vec3(.108,.009,.022),smoothstep(.0,.77,h));
+        float relief=dot(col,vec3(.24,.58,.18));
+        shrineSky+=vec3(.205,.029,.036)*(relief-.15);
+        col=mix(col,shrineSky,clamp(uShrineWeight,0.,1.));
+        col=mix(col,vec3(.012,.018,.042),clamp(uVoidWeight*.8,0.,1.));
         gl_FragColor = vec4(col, 1.0);
       }
     `,
@@ -285,11 +292,55 @@ export const AnimeCinemaShader = {
       float dist = length(dir);
 
       // Crisp anime color contrast & gentle cinema vignette
-      vec3 col = pow(max(texture2D(tDiffuse, vUv).rgb, vec3(0.0)), vec3(1.03));
+      vec4 sampleColor = texture2D(tDiffuse, vUv);
+      vec3 col = pow(max(sampleColor.rgb, vec3(0.0)), vec3(1.03));
       float vig = 1.0 - smoothstep(0.46, 1.05, dist) * uVignette;
       col *= vig;
 
-      gl_FragColor = vec4(col, 1.0);
+      gl_FragColor = vec4(col, sampleColor.a); // signed local World Slash mask, or ordinary alpha
     }
   `,
 };
+// Camera-relative lensing and two winding caustics on the surface itself.
+// All three techniques use one program and keep the opaque centre in depth.
+export function createCursedCore(kind) {
+  const blue = kind === "blue", red = kind === "red";
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: {value:0},
+      uBody: {value:new THREE.Color(red ? 0x790b22 : blue ? 0x050e24 : 0x230c3d)},
+      uCold: {value:new THREE.Color(red ? 0xff3449 : 0x4bbdff)},
+      uHot: {value:new THREE.Color(blue ? 0xabedff : red ? 0xffbf94 : 0xff518a)},
+    },
+    vertexShader: `
+      varying vec3 localDir;
+      varying vec3 eye;
+      varying vec3 norm;
+      void main() {
+        localDir=position;
+        vec4 mv=modelViewMatrix*vec4(position,1.);
+        norm=normalMatrix*normal;
+        eye=-mv.xyz;
+        gl_Position=projectionMatrix*mv;
+      }`,
+    fragmentShader: `
+      varying vec3 localDir, eye, norm;
+      uniform vec3 uBody,uCold,uHot;
+      uniform float uTime;
+      void main(){
+        vec3 d=normalize(localDir), n=normalize(norm), v=normalize(eye);
+        vec3 ray=refract(-v,n,.67);
+        float rim=1.-max(0.,dot(n,v));
+        float twist=atan(d.z,d.x)+d.y*3.6+uTime*1.7;
+        float fold=sin(2.*twist+.70*sin(d.y*11.-uTime));
+        float band=abs(d.y+.27*fold+.16*ray.y);
+        float width=max(.009,fwidth(band));
+        float thread=1.-smoothstep(.024,.024+width,band);
+        float dust=exp(-8.*band);
+        vec3 hue=mix(uCold,uHot,smoothstep(-.5,.55,cos(twist)));
+        vec3 col=uBody*(.55+.45*d.y)+hue*(.35*dust+thread+rim*rim*.68);
+        col+=vec3(.92,.85,1.)*smoothstep(.84,.96,rim);
+        gl_FragColor=vec4(col,1.);
+      }`,
+  });
+}

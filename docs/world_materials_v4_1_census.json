@@ -1,0 +1,1721 @@
+{
+  "baseline": "40ed58824bc4cfcaf93beb3de3234e7a16fb9570",
+  "env_vectors": 91116,
+  "used_slots": 58,
+  "actor_slots": 5560,
+  "active_environment": 85556,
+  "physical": {
+    "steel": 10491,
+    "concrete": 20419,
+    "glass": 25392,
+    "wood": 4616,
+    "neon": 5377,
+    "brick": 2092
+  },
+  "full_packet": {
+    "flags": 5,
+    "bytes": 1548996,
+    "material_bytes": 91116
+  },
+  "rows": [
+    {
+      "id": 0,
+      "count": 1932,
+      "active": 1932,
+      "actor_slots": 2601,
+      "terrain": 0,
+      "near": 670,
+      "solid": 1932,
+      "owned": 1932,
+      "destructible": 1932,
+      "bonded": 6,
+      "parts": {
+        "concrete-wall": 1834,
+        "concrete-viaduct-approach:96": 72,
+        "concrete-deck": 20,
+        "bond-concrete-Lfoot": 2,
+        "bond-concrete-beam1": 2,
+        "bond-concrete-beam2": 2
+      },
+      "profiles": {
+        "concrete": 1932
+      },
+      "physical_triplets": {
+        "0.65/1/2.2": 1932
+      },
+      "pbr": [
+        0.84,
+        0.04,
+        0.0,
+        0.35
+      ]
+    },
+    {
+      "id": 1,
+      "count": 2276,
+      "active": 2276,
+      "actor_slots": 41,
+      "terrain": 0,
+      "near": 997,
+      "solid": 2276,
+      "owned": 2276,
+      "destructible": 2276,
+      "bonded": 0,
+      "parts": {
+        "concrete-wall": 2186,
+        "concrete-viaduct-approach:96": 61,
+        "concrete-deck": 25,
+        "concrete-viaduct-approach:68": 2,
+        "concrete-viaduct-approach:35": 2
+      },
+      "profiles": {
+        "concrete": 2276
+      },
+      "physical_triplets": {
+        "0.65/1/2.2": 2276
+      },
+      "pbr": [
+        0.9,
+        0.02,
+        0.0,
+        0.42
+      ]
+    },
+    {
+      "id": 2,
+      "count": 2512,
+      "active": 2512,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 1097,
+      "solid": 2512,
+      "owned": 2512,
+      "destructible": 2512,
+      "bonded": 4,
+      "parts": {
+        "concrete-wall": 2435,
+        "concrete-viaduct-approach:96": 42,
+        "concrete-deck": 25,
+        "bond-concrete-beam0": 3,
+        "concrete-viaduct-approach:68": 3,
+        "concrete-viaduct-approach:35": 3,
+        "bond-concrete-Rfoot": 1
+      },
+      "profiles": {
+        "concrete": 2512
+      },
+      "physical_triplets": {
+        "0.65/1/2.2": 2512
+      },
+      "pbr": [
+        0.76,
+        0.06,
+        0.0,
+        0.65
+      ]
+    },
+    {
+      "id": 3,
+      "count": 1116,
+      "active": 1116,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 160,
+      "solid": 1116,
+      "owned": 36,
+      "destructible": 1116,
+      "bonded": 0,
+      "parts": {
+        "concrete-viaduct-deck": 1116
+      },
+      "profiles": {
+        "concrete": 1116
+      },
+      "physical_triplets": {
+        "0.65/1/2.2": 1116
+      },
+      "pbr": [
+        0.82,
+        0.05,
+        0.0,
+        0.28
+      ]
+    },
+    {
+      "id": 4,
+      "count": 1081,
+      "active": 1081,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 368,
+      "solid": 1081,
+      "owned": 1081,
+      "destructible": 1081,
+      "bonded": 0,
+      "parts": {
+        "concrete-viaduct-pier": 825,
+        "concrete-pillar": 256
+      },
+      "profiles": {
+        "concrete": 1081
+      },
+      "physical_triplets": {
+        "0.65/1/2.2": 1081
+      },
+      "pbr": [
+        0.86,
+        0.04,
+        0.0,
+        0.32
+      ]
+    },
+    {
+      "id": 5,
+      "count": 4351,
+      "active": 4351,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 1551,
+      "solid": 4351,
+      "owned": 4255,
+      "destructible": 4351,
+      "bonded": 0,
+      "parts": {
+        "concrete-roof": 4351
+      },
+      "profiles": {
+        "wood": 4351
+      },
+      "physical_triplets": {
+        "0.45/1.05/1.85": 4351
+      },
+      "pbr": [
+        0.92,
+        0.02,
+        0.0,
+        0.25
+      ]
+    },
+    {
+      "id": 6,
+      "count": 0,
+      "active": 0,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 0,
+      "solid": 0,
+      "owned": 0,
+      "destructible": 0,
+      "bonded": 0,
+      "parts": {},
+      "profiles": {},
+      "physical_triplets": {},
+      "pbr": [
+        0.84,
+        0.05,
+        0.0,
+        0.48
+      ]
+    },
+    {
+      "id": 7,
+      "count": 2046,
+      "active": 2046,
+      "actor_slots": 2918,
+      "terrain": 0,
+      "near": 615,
+      "solid": 2046,
+      "owned": 2046,
+      "destructible": 2046,
+      "bonded": 11,
+      "parts": {
+        "concrete-wall": 1950,
+        "concrete-viaduct-approach:96": 55,
+        "concrete-deck": 30,
+        "bond-concrete-beam1": 3,
+        "bond-concrete-beam2": 3,
+        "bond-concrete-Rfoot": 2,
+        "bond-concrete-beam0": 2,
+        "bond-concrete-Lfoot": 1
+      },
+      "profiles": {
+        "concrete": 2046
+      },
+      "physical_triplets": {
+        "0.65/1/2.2": 2046
+      },
+      "pbr": [
+        0.94,
+        0.02,
+        0.0,
+        0.55
+      ]
+    },
+    {
+      "id": 8,
+      "count": 6164,
+      "active": 6164,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 2848,
+      "solid": 6164,
+      "owned": 6124,
+      "destructible": 6164,
+      "bonded": 5,
+      "parts": {
+        "glass-wall": 5247,
+        "glass-window": 892,
+        "glass-window-accent": 20,
+        "bond-glass-narrow": 5
+      },
+      "profiles": {
+        "glass": 6164
+      },
+      "physical_triplets": {
+        "0.2/1.16/1.15": 6164
+      },
+      "pbr": [
+        0.1,
+        0.16,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "id": 9,
+      "count": 6287,
+      "active": 6287,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 2777,
+      "solid": 6287,
+      "owned": 6203,
+      "destructible": 6287,
+      "bonded": 10,
+      "parts": {
+        "glass-wall": 5262,
+        "glass-window": 979,
+        "glass-window-accent": 36,
+        "bond-glass-wide": 10
+      },
+      "profiles": {
+        "glass": 6287
+      },
+      "physical_triplets": {
+        "0.2/1.16/1.15": 6287
+      },
+      "pbr": [
+        0.07,
+        0.28,
+        0.0,
+        1.15
+      ]
+    },
+    {
+      "id": 10,
+      "count": 4777,
+      "active": 4777,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 2294,
+      "solid": 4777,
+      "owned": 4665,
+      "destructible": 4777,
+      "bonded": 0,
+      "parts": {
+        "glass-wall": 4106,
+        "glass-window": 615,
+        "glass-window-accent": 56
+      },
+      "profiles": {
+        "glass": 4777
+      },
+      "physical_triplets": {
+        "0.2/1.16/1.15": 4777
+      },
+      "pbr": [
+        0.14,
+        0.12,
+        0.0,
+        0.92
+      ]
+    },
+    {
+      "id": 11,
+      "count": 36,
+      "active": 36,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 36,
+      "solid": 36,
+      "owned": 0,
+      "destructible": 36,
+      "bonded": 0,
+      "parts": {
+        "glass-roof": 36
+      },
+      "profiles": {
+        "glass": 36
+      },
+      "physical_triplets": {
+        "0.2/1.16/1.15": 36
+      },
+      "pbr": [
+        0.28,
+        0.08,
+        0.0,
+        0.8
+      ]
+    },
+    {
+      "id": 12,
+      "count": 0,
+      "active": 0,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 0,
+      "solid": 0,
+      "owned": 0,
+      "destructible": 0,
+      "bonded": 0,
+      "parts": {},
+      "profiles": {},
+      "physical_triplets": {},
+      "pbr": [
+        0.16,
+        0.16,
+        0.0,
+        0.85
+      ]
+    },
+    {
+      "id": 13,
+      "count": 107,
+      "active": 107,
+      "actor_slots": 0,
+      "terrain": 107,
+      "near": 0,
+      "solid": 0,
+      "owned": 0,
+      "destructible": 0,
+      "bonded": 0,
+      "parts": {
+        "river-water": 107
+      },
+      "profiles": {},
+      "physical_triplets": {},
+      "pbr": [
+        0.06,
+        0.18,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "id": 14,
+      "count": 106,
+      "active": 106,
+      "actor_slots": 0,
+      "terrain": 106,
+      "near": 0,
+      "solid": 0,
+      "owned": 0,
+      "destructible": 0,
+      "bonded": 0,
+      "parts": {
+        "river-water": 106
+      },
+      "profiles": {},
+      "physical_triplets": {},
+      "pbr": [
+        0.09,
+        0.15,
+        0.0,
+        1.3
+      ]
+    },
+    {
+      "id": 15,
+      "count": 654,
+      "active": 654,
+      "actor_slots": 0,
+      "terrain": 654,
+      "near": 547,
+      "solid": 0,
+      "owned": 0,
+      "destructible": 0,
+      "bonded": 0,
+      "parts": {
+        "road": 654
+      },
+      "profiles": {},
+      "physical_triplets": {},
+      "pbr": [
+        0.05,
+        0.22,
+        0.0,
+        0.75
+      ]
+    },
+    {
+      "id": 16,
+      "count": 1073,
+      "active": 1073,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 386,
+      "solid": 1073,
+      "owned": 1039,
+      "destructible": 1073,
+      "bonded": 0,
+      "parts": {
+        "neon-sign-wall": 1073
+      },
+      "profiles": {
+        "neon": 1073
+      },
+      "physical_triplets": {
+        "0.35/1.18/1.4": 1073
+      },
+      "pbr": [
+        0.2,
+        0.0,
+        1.35,
+        1.0
+      ]
+    },
+    {
+      "id": 17,
+      "count": 595,
+      "active": 595,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 158,
+      "solid": 595,
+      "owned": 588,
+      "destructible": 595,
+      "bonded": 0,
+      "parts": {
+        "neon-sign-wall": 595
+      },
+      "profiles": {
+        "neon": 595
+      },
+      "physical_triplets": {
+        "0.35/1.18/1.4": 595
+      },
+      "pbr": [
+        0.22,
+        0.0,
+        1.32,
+        1.1
+      ]
+    },
+    {
+      "id": 18,
+      "count": 2144,
+      "active": 2144,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 406,
+      "solid": 2144,
+      "owned": 2101,
+      "destructible": 2144,
+      "bonded": 0,
+      "parts": {
+        "neon-sign-wall": 2144
+      },
+      "profiles": {
+        "neon": 2144
+      },
+      "physical_triplets": {
+        "0.35/1.18/1.4": 2144
+      },
+      "pbr": [
+        0.24,
+        0.0,
+        1.25,
+        0.95
+      ]
+    },
+    {
+      "id": 19,
+      "count": 1137,
+      "active": 1137,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 168,
+      "solid": 1137,
+      "owned": 1137,
+      "destructible": 1137,
+      "bonded": 0,
+      "parts": {
+        "neon-sign-wall": 1137
+      },
+      "profiles": {
+        "neon": 1137
+      },
+      "physical_triplets": {
+        "0.35/1.18/1.4": 1137
+      },
+      "pbr": [
+        0.18,
+        0.0,
+        1.38,
+        1.05
+      ]
+    },
+    {
+      "id": 20,
+      "count": 12,
+      "active": 12,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 12,
+      "solid": 12,
+      "owned": 0,
+      "destructible": 12,
+      "bonded": 0,
+      "parts": {
+        "neon-signal": 12
+      },
+      "profiles": {
+        "neon": 12
+      },
+      "physical_triplets": {
+        "0.35/1.18/1.4": 12
+      },
+      "pbr": [
+        0.16,
+        0.0,
+        1.45,
+        0.9
+      ]
+    },
+    {
+      "id": 21,
+      "count": 272,
+      "active": 272,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 63,
+      "solid": 272,
+      "owned": 62,
+      "destructible": 272,
+      "bonded": 0,
+      "parts": {
+        "neon-lamp-accent": 272
+      },
+      "profiles": {
+        "neon": 272
+      },
+      "physical_triplets": {
+        "0.35/1.18/1.4": 272
+      },
+      "pbr": [
+        0.2,
+        0.0,
+        1.28,
+        0.85
+      ]
+    },
+    {
+      "id": 22,
+      "count": 0,
+      "active": 0,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 0,
+      "solid": 0,
+      "owned": 0,
+      "destructible": 0,
+      "bonded": 0,
+      "parts": {},
+      "profiles": {},
+      "physical_triplets": {},
+      "pbr": [
+        0.14,
+        0.0,
+        1.55,
+        1.0
+      ]
+    },
+    {
+      "id": 23,
+      "count": 8140,
+      "active": 8140,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 3334,
+      "solid": 8140,
+      "owned": 8128,
+      "destructible": 8140,
+      "bonded": 0,
+      "parts": {
+        "lit-window": 8128,
+        "storefront-kiosk": 12
+      },
+      "profiles": {
+        "glass": 8128,
+        "concrete": 12
+      },
+      "physical_triplets": {
+        "0.2/1.16/1.15": 8128,
+        "0.65/1/2.2": 12
+      },
+      "pbr": [
+        0.28,
+        0.04,
+        0.96,
+        1.0
+      ]
+    },
+    {
+      "id": 24,
+      "count": 8741,
+      "active": 8741,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 2795,
+      "solid": 8741,
+      "owned": 8557,
+      "destructible": 8741,
+      "bonded": 24,
+      "parts": {
+        "steel-pillar": 8329,
+        "steel-girder": 368,
+        "steel-viaduct-brace": 20,
+        "bond-steel-Lpost": 12,
+        "bond-steel-Rpost": 12
+      },
+      "profiles": {
+        "steel": 8741
+      },
+      "physical_triplets": {
+        "1.25/0.85/2.6": 8741
+      },
+      "pbr": [
+        0.28,
+        0.86,
+        0.0,
+        0.6
+      ]
+    },
+    {
+      "id": 25,
+      "count": 0,
+      "active": 0,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 0,
+      "solid": 0,
+      "owned": 0,
+      "destructible": 0,
+      "bonded": 0,
+      "parts": {},
+      "profiles": {},
+      "physical_triplets": {},
+      "pbr": [
+        0.38,
+        0.78,
+        0.0,
+        0.85
+      ]
+    },
+    {
+      "id": 26,
+      "count": 188,
+      "active": 188,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 188,
+      "solid": 188,
+      "owned": 0,
+      "destructible": 188,
+      "bonded": 0,
+      "parts": {
+        "steel-lamp-pole": 144,
+        "steel-gantry": 44
+      },
+      "profiles": {
+        "neon": 144,
+        "steel": 44
+      },
+      "physical_triplets": {
+        "0.35/1.18/1.4": 144,
+        "1.25/0.85/2.6": 44
+      },
+      "pbr": [
+        0.32,
+        0.84,
+        0.0,
+        0.7
+      ]
+    },
+    {
+      "id": 27,
+      "count": 1768,
+      "active": 1768,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 1068,
+      "solid": 1768,
+      "owned": 1768,
+      "destructible": 1768,
+      "bonded": 0,
+      "parts": {
+        "aluminum-clad": 1768
+      },
+      "profiles": {
+        "concrete": 1768
+      },
+      "physical_triplets": {
+        "0.65/1/2.2": 1768
+      },
+      "pbr": [
+        0.18,
+        0.94,
+        0.0,
+        0.85
+      ]
+    },
+    {
+      "id": 28,
+      "count": 2020,
+      "active": 2020,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 1270,
+      "solid": 2020,
+      "owned": 2020,
+      "destructible": 2020,
+      "bonded": 0,
+      "parts": {
+        "aluminum-clad": 2020
+      },
+      "profiles": {
+        "concrete": 2020
+      },
+      "physical_triplets": {
+        "0.65/1/2.2": 2020
+      },
+      "pbr": [
+        0.14,
+        0.96,
+        0.0,
+        1.1
+      ]
+    },
+    {
+      "id": 29,
+      "count": 1110,
+      "active": 1110,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 148,
+      "solid": 1110,
+      "owned": 24,
+      "destructible": 1110,
+      "bonded": 0,
+      "parts": {
+        "steel-viaduct-rail": 1110
+      },
+      "profiles": {
+        "steel": 1110
+      },
+      "physical_triplets": {
+        "1.25/0.85/2.6": 1110
+      },
+      "pbr": [
+        0.24,
+        0.88,
+        0.0,
+        0.75
+      ]
+    },
+    {
+      "id": 30,
+      "count": 476,
+      "active": 476,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 476,
+      "solid": 476,
+      "owned": 0,
+      "destructible": 476,
+      "bonded": 0,
+      "parts": {
+        "steel-train": 476
+      },
+      "profiles": {
+        "steel": 476
+      },
+      "physical_triplets": {
+        "1.25/0.85/2.6": 476
+      },
+      "pbr": [
+        0.12,
+        0.72,
+        0.0,
+        0.5
+      ]
+    },
+    {
+      "id": 31,
+      "count": 120,
+      "active": 120,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 120,
+      "solid": 120,
+      "owned": 0,
+      "destructible": 120,
+      "bonded": 0,
+      "parts": {
+        "steel-vehicle": 120
+      },
+      "profiles": {
+        "steel": 120
+      },
+      "physical_triplets": {
+        "1.25/0.85/2.6": 120
+      },
+      "pbr": [
+        0.1,
+        0.68,
+        0.0,
+        0.45
+      ]
+    },
+    {
+      "id": 32,
+      "count": 4553,
+      "active": 4553,
+      "actor_slots": 0,
+      "terrain": 4553,
+      "near": 3835,
+      "solid": 0,
+      "owned": 0,
+      "destructible": 0,
+      "bonded": 0,
+      "parts": {
+        "road": 4553
+      },
+      "profiles": {},
+      "physical_triplets": {},
+      "pbr": [
+        0.3,
+        0.05,
+        0.0,
+        0.18
+      ]
+    },
+    {
+      "id": 33,
+      "count": 1620,
+      "active": 1620,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 186,
+      "solid": 1620,
+      "owned": 0,
+      "destructible": 1620,
+      "bonded": 0,
+      "parts": {
+        "road-viaduct": 1620
+      },
+      "profiles": {
+        "concrete": 1620
+      },
+      "physical_triplets": {
+        "0.65/1/2.2": 1620
+      },
+      "pbr": [
+        0.34,
+        0.04,
+        0.0,
+        0.22
+      ]
+    },
+    {
+      "id": 34,
+      "count": 555,
+      "active": 555,
+      "actor_slots": 0,
+      "terrain": 555,
+      "near": 195,
+      "solid": 0,
+      "owned": 0,
+      "destructible": 0,
+      "bonded": 0,
+      "parts": {
+        "road": 555
+      },
+      "profiles": {},
+      "physical_triplets": {},
+      "pbr": [
+        0.66,
+        0.02,
+        0.0,
+        0.12
+      ]
+    },
+    {
+      "id": 35,
+      "count": 7350,
+      "active": 7350,
+      "actor_slots": 0,
+      "terrain": 7350,
+      "near": 4349,
+      "solid": 0,
+      "owned": 0,
+      "destructible": 0,
+      "bonded": 0,
+      "parts": {
+        "path": 7350
+      },
+      "profiles": {},
+      "physical_triplets": {},
+      "pbr": [
+        0.68,
+        0.05,
+        0.0,
+        1.15
+      ]
+    },
+    {
+      "id": 36,
+      "count": 804,
+      "active": 804,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 72,
+      "solid": 804,
+      "owned": 804,
+      "destructible": 804,
+      "bonded": 0,
+      "parts": {
+        "stone-masonry": 804
+      },
+      "profiles": {
+        "concrete": 804
+      },
+      "physical_triplets": {
+        "0.65/1/2.2": 804
+      },
+      "pbr": [
+        0.7,
+        0.04,
+        0.0,
+        0.9
+      ]
+    },
+    {
+      "id": 37,
+      "count": 31,
+      "active": 31,
+      "actor_slots": 0,
+      "terrain": 31,
+      "near": 0,
+      "solid": 0,
+      "owned": 0,
+      "destructible": 0,
+      "bonded": 0,
+      "parts": {
+        "stone-embankment": 31
+      },
+      "profiles": {},
+      "physical_triplets": {},
+      "pbr": [
+        0.74,
+        0.04,
+        0.0,
+        0.8
+      ]
+    },
+    {
+      "id": 38,
+      "count": 962,
+      "active": 962,
+      "actor_slots": 0,
+      "terrain": 962,
+      "near": 290,
+      "solid": 0,
+      "owned": 0,
+      "destructible": 0,
+      "bonded": 0,
+      "parts": {
+        "path": 962
+      },
+      "profiles": {},
+      "physical_triplets": {},
+      "pbr": [
+        0.62,
+        0.06,
+        0.0,
+        1.05
+      ]
+    },
+    {
+      "id": 39,
+      "count": 2447,
+      "active": 2447,
+      "actor_slots": 0,
+      "terrain": 2447,
+      "near": 1457,
+      "solid": 0,
+      "owned": 0,
+      "destructible": 0,
+      "bonded": 0,
+      "parts": {
+        "path": 2447
+      },
+      "profiles": {},
+      "physical_triplets": {},
+      "pbr": [
+        0.78,
+        0.03,
+        0.0,
+        1.45
+      ]
+    },
+    {
+      "id": 40,
+      "count": 341,
+      "active": 341,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 119,
+      "solid": 341,
+      "owned": 341,
+      "destructible": 341,
+      "bonded": 0,
+      "parts": {
+        "ceramic-tile": 341
+      },
+      "profiles": {
+        "concrete": 341
+      },
+      "physical_triplets": {
+        "0.65/1/2.2": 341
+      },
+      "pbr": [
+        0.38,
+        0.08,
+        0.0,
+        1.4
+      ]
+    },
+    {
+      "id": 41,
+      "count": 436,
+      "active": 436,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 221,
+      "solid": 436,
+      "owned": 436,
+      "destructible": 436,
+      "bonded": 0,
+      "parts": {
+        "ceramic-tile": 436
+      },
+      "profiles": {
+        "concrete": 436
+      },
+      "physical_triplets": {
+        "0.65/1/2.2": 436
+      },
+      "pbr": [
+        0.34,
+        0.1,
+        0.0,
+        1.6
+      ]
+    },
+    {
+      "id": 42,
+      "count": 386,
+      "active": 386,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 139,
+      "solid": 386,
+      "owned": 386,
+      "destructible": 386,
+      "bonded": 0,
+      "parts": {
+        "ceramic-tile": 386
+      },
+      "profiles": {
+        "concrete": 386
+      },
+      "physical_triplets": {
+        "0.65/1/2.2": 386
+      },
+      "pbr": [
+        0.3,
+        0.12,
+        0.0,
+        1.3
+      ]
+    },
+    {
+      "id": 43,
+      "count": 251,
+      "active": 251,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 83,
+      "solid": 251,
+      "owned": 251,
+      "destructible": 251,
+      "bonded": 0,
+      "parts": {
+        "ceramic-tile": 251
+      },
+      "profiles": {
+        "concrete": 251
+      },
+      "physical_triplets": {
+        "0.65/1/2.2": 251
+      },
+      "pbr": [
+        0.46,
+        0.06,
+        0.0,
+        1.5
+      ]
+    },
+    {
+      "id": 44,
+      "count": 299,
+      "active": 299,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 116,
+      "solid": 299,
+      "owned": 299,
+      "destructible": 299,
+      "bonded": 0,
+      "parts": {
+        "ceramic-tile": 299
+      },
+      "profiles": {
+        "concrete": 299
+      },
+      "physical_triplets": {
+        "0.65/1/2.2": 299
+      },
+      "pbr": [
+        0.52,
+        0.04,
+        0.0,
+        1.25
+      ]
+    },
+    {
+      "id": 45,
+      "count": 298,
+      "active": 298,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 87,
+      "solid": 298,
+      "owned": 298,
+      "destructible": 298,
+      "bonded": 0,
+      "parts": {
+        "ceramic-tile": 298
+      },
+      "profiles": {
+        "concrete": 298
+      },
+      "physical_triplets": {
+        "0.65/1/2.2": 298
+      },
+      "pbr": [
+        0.36,
+        0.1,
+        0.0,
+        1.45
+      ]
+    },
+    {
+      "id": 46,
+      "count": 433,
+      "active": 433,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 209,
+      "solid": 433,
+      "owned": 433,
+      "destructible": 433,
+      "bonded": 0,
+      "parts": {
+        "ceramic-tile": 433
+      },
+      "profiles": {
+        "concrete": 433
+      },
+      "physical_triplets": {
+        "0.65/1/2.2": 433
+      },
+      "pbr": [
+        0.28,
+        0.14,
+        0.0,
+        2.1
+      ]
+    },
+    {
+      "id": 47,
+      "count": 404,
+      "active": 404,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 192,
+      "solid": 404,
+      "owned": 404,
+      "destructible": 404,
+      "bonded": 0,
+      "parts": {
+        "ceramic-tile": 404
+      },
+      "profiles": {
+        "concrete": 404
+      },
+      "physical_triplets": {
+        "0.65/1/2.2": 404
+      },
+      "pbr": [
+        0.42,
+        0.08,
+        0.0,
+        1.8
+      ]
+    },
+    {
+      "id": 48,
+      "count": 485,
+      "active": 485,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 56,
+      "solid": 485,
+      "owned": 485,
+      "destructible": 485,
+      "bonded": 0,
+      "parts": {
+        "brick-wall": 485
+      },
+      "profiles": {
+        "brick": 485
+      },
+      "physical_triplets": {
+        "0.33/1/1.7": 485
+      },
+      "pbr": [
+        0.8,
+        0.03,
+        0.0,
+        1.8
+      ]
+    },
+    {
+      "id": 49,
+      "count": 568,
+      "active": 568,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 98,
+      "solid": 568,
+      "owned": 568,
+      "destructible": 568,
+      "bonded": 0,
+      "parts": {
+        "brick-wall": 568
+      },
+      "profiles": {
+        "brick": 568
+      },
+      "physical_triplets": {
+        "0.33/1/1.7": 568
+      },
+      "pbr": [
+        0.76,
+        0.04,
+        0.0,
+        1.95
+      ]
+    },
+    {
+      "id": 50,
+      "count": 476,
+      "active": 476,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 87,
+      "solid": 476,
+      "owned": 476,
+      "destructible": 476,
+      "bonded": 0,
+      "parts": {
+        "brick-wall": 476
+      },
+      "profiles": {
+        "brick": 476
+      },
+      "physical_triplets": {
+        "0.33/1/1.7": 476
+      },
+      "pbr": [
+        0.82,
+        0.02,
+        0.0,
+        1.65
+      ]
+    },
+    {
+      "id": 51,
+      "count": 563,
+      "active": 563,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 45,
+      "solid": 563,
+      "owned": 563,
+      "destructible": 563,
+      "bonded": 0,
+      "parts": {
+        "brick-wall": 563
+      },
+      "profiles": {
+        "brick": 563
+      },
+      "physical_triplets": {
+        "0.33/1/1.7": 563
+      },
+      "pbr": [
+        0.86,
+        0.02,
+        0.0,
+        1.75
+      ]
+    },
+    {
+      "id": 52,
+      "count": 118,
+      "active": 118,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 82,
+      "solid": 118,
+      "owned": 114,
+      "destructible": 118,
+      "bonded": 0,
+      "parts": {
+        "timber-louver": 118
+      },
+      "profiles": {
+        "concrete": 118
+      },
+      "physical_triplets": {
+        "0.65/1/2.2": 118
+      },
+      "pbr": [
+        0.62,
+        0.04,
+        0.0,
+        3.2
+      ]
+    },
+    {
+      "id": 53,
+      "count": 63,
+      "active": 63,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 39,
+      "solid": 63,
+      "owned": 60,
+      "destructible": 63,
+      "bonded": 0,
+      "parts": {
+        "timber-louver": 63
+      },
+      "profiles": {
+        "concrete": 63
+      },
+      "physical_triplets": {
+        "0.65/1/2.2": 63
+      },
+      "pbr": [
+        0.74,
+        0.03,
+        0.0,
+        2.8
+      ]
+    },
+    {
+      "id": 54,
+      "count": 38,
+      "active": 38,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 2,
+      "solid": 38,
+      "owned": 36,
+      "destructible": 38,
+      "bonded": 0,
+      "parts": {
+        "timber-louver": 38
+      },
+      "profiles": {
+        "concrete": 38
+      },
+      "physical_triplets": {
+        "0.65/1/2.2": 38
+      },
+      "pbr": [
+        0.66,
+        0.03,
+        0.0,
+        2.4
+      ]
+    },
+    {
+      "id": 55,
+      "count": 81,
+      "active": 81,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 45,
+      "solid": 81,
+      "owned": 78,
+      "destructible": 81,
+      "bonded": 0,
+      "parts": {
+        "timber-louver": 81
+      },
+      "profiles": {
+        "concrete": 81
+      },
+      "physical_triplets": {
+        "0.65/1/2.2": 81
+      },
+      "pbr": [
+        0.58,
+        0.05,
+        0.0,
+        3.0
+      ]
+    },
+    {
+      "id": 56,
+      "count": 151,
+      "active": 151,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 95,
+      "solid": 151,
+      "owned": 30,
+      "destructible": 151,
+      "bonded": 0,
+      "parts": {
+        "wood-tree": 151
+      },
+      "profiles": {
+        "wood": 151
+      },
+      "physical_triplets": {
+        "0.45/1.05/1.85": 151
+      },
+      "pbr": [
+        0.9,
+        0.0,
+        0.0,
+        2.6
+      ]
+    },
+    {
+      "id": 57,
+      "count": 59,
+      "active": 59,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 45,
+      "solid": 59,
+      "owned": 0,
+      "destructible": 59,
+      "bonded": 0,
+      "parts": {
+        "wood-tree": 59
+      },
+      "profiles": {
+        "wood": 59
+      },
+      "physical_triplets": {
+        "0.45/1.05/1.85": 59
+      },
+      "pbr": [
+        0.86,
+        0.0,
+        0.0,
+        2.8
+      ]
+    },
+    {
+      "id": 58,
+      "count": 0,
+      "active": 0,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 0,
+      "solid": 0,
+      "owned": 0,
+      "destructible": 0,
+      "bonded": 0,
+      "parts": {},
+      "profiles": {},
+      "physical_triplets": {},
+      "pbr": [
+        0.84,
+        0.0,
+        0.0,
+        3.0
+      ]
+    },
+    {
+      "id": 59,
+      "count": 55,
+      "active": 55,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 25,
+      "solid": 55,
+      "owned": 0,
+      "destructible": 55,
+      "bonded": 0,
+      "parts": {
+        "wood-trunk": 55
+      },
+      "profiles": {
+        "wood": 55
+      },
+      "physical_triplets": {
+        "0.45/1.05/1.85": 55
+      },
+      "pbr": [
+        0.94,
+        0.0,
+        0.0,
+        2.2
+      ]
+    },
+    {
+      "id": 60,
+      "count": 202,
+      "active": 202,
+      "actor_slots": 0,
+      "terrain": 202,
+      "near": 0,
+      "solid": 0,
+      "owned": 0,
+      "destructible": 0,
+      "bonded": 0,
+      "parts": {
+        "park-ground": 202
+      },
+      "profiles": {},
+      "physical_triplets": {},
+      "pbr": [
+        0.92,
+        0.0,
+        0.0,
+        3.4
+      ]
+    },
+    {
+      "id": 61,
+      "count": 255,
+      "active": 255,
+      "actor_slots": 0,
+      "terrain": 202,
+      "near": 47,
+      "solid": 53,
+      "owned": 53,
+      "destructible": 53,
+      "bonded": 0,
+      "parts": {
+        "park-ground": 202,
+        "park-grass": 53
+      },
+      "profiles": {
+        "concrete": 53
+      },
+      "physical_triplets": {
+        "0.65/1/2.2": 53
+      },
+      "pbr": [
+        0.9,
+        0.0,
+        0.0,
+        3.2
+      ]
+    },
+    {
+      "id": 62,
+      "count": 31,
+      "active": 31,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 13,
+      "solid": 31,
+      "owned": 31,
+      "destructible": 31,
+      "bonded": 0,
+      "parts": {
+        "park-grass": 31
+      },
+      "profiles": {
+        "concrete": 31
+      },
+      "physical_triplets": {
+        "0.65/1/2.2": 31
+      },
+      "pbr": [
+        0.88,
+        0.0,
+        0.0,
+        2.9
+      ]
+    },
+    {
+      "id": 63,
+      "count": 0,
+      "active": 0,
+      "actor_slots": 0,
+      "terrain": 0,
+      "near": 0,
+      "solid": 0,
+      "owned": 0,
+      "destructible": 0,
+      "bonded": 0,
+      "parts": {},
+      "profiles": {},
+      "physical_triplets": {},
+      "pbr": [
+        0.95,
+        0.0,
+        0.0,
+        4.0
+      ]
+    }
+  ],
+  "macro": {
+    "skyline": 212,
+    "initial_chunks": 21,
+    "initial_proxy_buildings": 522
+  }
+}

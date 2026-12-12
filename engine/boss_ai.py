@@ -20,11 +20,14 @@ import numpy as np
 
 import combat_feel
 import domain_engine
+import mahoraga_adaptation as adaptation
 import tactical_combat
 import sound_fx
 import scene_destruction
+import skill_scene_interactions as scene_skills
 import skill_runtime
 import universal_combat_rules
+import vertical_traversal
 
 
 CUSTOM_SKILL_PICKERS: dict = {}
@@ -50,6 +53,9 @@ class AIProfile:
     ranged_skills: tuple[str, ...] = ()
     has_gap_closer: bool = False
     dash_cooldown: float = 2.6
+    # A spacing preference, not immunity or permission to move through cover.
+    burnout_spacing: float = 0.0
+    seek_touch: bool = False
 
 
 ARCHETYPE_PROFILES = {
@@ -114,6 +120,7 @@ PRESET_DEFAULT_ARCHETYPE = {
     "mahoraga": "brawler",
     "colossus": "brawler",
     "warden": "brawler",
+    "dual_scale_pivot": "brawler",
     "sukuna_vessel": "domain_master",
     "abyss_seraph": "domain_master",
     "merlin_archmage": "caster",
@@ -176,6 +183,95 @@ def _actor_pos(actor) -> tuple[float, float, float]:
     return (float(ax), by, float(az))
 
 
+def furnace_cast_point(actor) -> tuple[float, float, float]:
+    """Match the humanoid chest band in legacy scene units for the flame arrow.
+
+    Old sprite hit heights are higher than the Three.js bodies; retain those
+    values for other techniques while this projectile uses an explicit band.
+    """
+    ax, az = actor.anchor
+    y = float(getattr(actor, "base_y", 0.0)) + 3.4 * float(getattr(actor, "size", 1.0))
+    return float(ax), y, float(az)
+
+
+_VOXEL_DUELIST_STATURE = {"ryomen_sukuna": 1.87, "gojo_satoru": 1.90}
+
+
+def slash_release_point(actor, *, metric_height=None):
+    """Hand/chest plane at the actor's authoritative support height."""
+    if metric_height is not None:
+        import web_fps_aim
+        _, top_y, _ = web_fps_aim.dims(actor, metric_height=metric_height)
+        x, z = actor.anchor
+        return (float(x), float(actor.base_y) + top_y * 0.61, float(z))
+    height = _VOXEL_DUELIST_STATURE.get(getattr(actor, "preset", ""))
+    if height is None:
+        return _actor_pos(actor)
+    x, z = actor.anchor
+    y = float(actor.base_y) + height * (5.844 / 1.8) * float(actor.size) * 0.61
+    return (float(x), y, float(z))
+
+
+def _touch_radius(attacker, target):
+    return 3.2 * (float(getattr(attacker, "size", 1.0)) + float(getattr(target, "size", 1.0))) + 2.0
+
+
+def cleave_can_reach(game, attacker, target) -> bool:
+    """Contact-range approximation shared by the AI and web cast paths."""
+    start, end = _actor_pos(attacker), _actor_pos(target)
+    reach = _touch_radius(attacker, target)
+    distance = math.dist(start, end)
+    if distance > reach:
+        return False
+    collision = getattr(game, "collision", None)
+    vectors = getattr(collision, "vector_buildings", None)
+    if vectors is not None:
+        steps = max(2, math.ceil(distance / 0.75))
+        for i in range(1, steps):
+            point = tuple(a + (b - a) * i / steps for a, b in zip(start, end))
+            if vectors.blocked(point[0], point[1] - 0.2, point[2], radius=0.3, height=0.4):
+                return False
+    return True
+
+
+def _space_while_recovering(game, actor, target, profile, dt: float) -> bool:
+    """Use ordinary ground movement to regain a safe band when a ranged kit is offline.
+
+    Prefer a direct retreat; if a wall or the arena rim closes that route,
+    try a lateral exit. Score from actual positions, never spend a dodge,
+    and allow ordinary close-range defense if every exit is sealed.
+    """
+    if profile.burnout_spacing <= 0 or float(getattr(actor, "domain_burnout", 0)) <= 0:
+        return False
+    ax, az = actor.anchor
+    tx, tz = target.anchor
+    dist = math.hypot(ax - tx, az - tz)
+    if dist >= profile.burnout_spacing:
+        return True  # already safe: hold rather than close the gap again
+    if dist < 1e-5:
+        return False
+    dx, dz = (ax - tx) / dist, (az - tz) / dist
+    stride = min(profile.move_speed * float(getattr(actor, "speed", 1.0)) * dt,
+                 profile.burnout_spacing - dist)
+    collision = getattr(game, "collision", None)
+    center = getattr(getattr(game, "world", None), "shrine", (0.0, -4.0))
+    foot_y = float(getattr(actor, "base_y", 0.0))
+    for cos, sin in ((1, 0), (.6, .8), (.6, -.8), (0, 1), (0, -1)):
+        mx, mz = stride * (cos * dx - sin * dz), stride * (cos * dz + sin * dx)
+        nx, nz = ax + mx, az + mz
+        if math.hypot(nx - center[0], nz - center[1]) > 95:
+            continue
+        if collision is not None and (
+            collision.blocked_3d(nx, foot_y, nz) if hasattr(collision, "blocked_3d")
+            else collision.blocked(nx, nz)
+        ):
+            continue
+        _move_actor(game, actor, mx, mz)
+        if math.dist((ax, az), actor.anchor) > 1e-5:
+            return True
+    return False
+
+
 def _nearest_intact_structure(game, x: float, z: float, max_dist: float = 28.0):
     """Return (center_dist, collider, edge_dist) for the closest intact skyscraper/midrise/pillar."""
     coll = getattr(game, "collision", None)
@@ -220,12 +316,18 @@ def _move_actor(game, actor, dx: float, dz: float, *, allow_wall_pass: bool = Fa
         return hit_any
     ax, az = float(actor.anchor[0]), float(actor.anchor[1])
     nx, nz = ax + float(dx), az + float(dz)
-    # Universal arena soft-leash inside WORLD_LIMIT (99m)
-    arena_c = getattr(getattr(game, "world", None), "shrine", (0.0, -4.0))
-    acx, acz = float(arena_c[0]), float(arena_c[1])
+    # Larger authored cities share the player world's radial boundary.
+    # Preserve the old shrine-centred leash for pre-existing scenes.
+    authored_limit = getattr(getattr(game, "scene_blueprint", None), "playable_radius", None)
+    if authored_limit is None:
+        arena_c = getattr(getattr(game, "world", None), "shrine", (0.0, -4.0))
+        acx, acz = float(arena_c[0]), float(arena_c[1])
+        max_r = 95.0
+    else:
+        acx, acz = 0.0, 0.0
+        max_r = max(1.0, float(authored_limit) - 4.0)
     rx, rz = nx - acx, nz - acz
     rdist = math.hypot(rx, rz)
-    max_r = 95.0
     if rdist > max_r:
         scale = max_r / rdist
         nx, nz = acx + rx * scale, acz + rz * scale
@@ -344,7 +446,8 @@ def _pick_skill(actor, target, profile: AIProfile, *, game=None) -> str:
     for sk in profile.skills:
         dmg, dtype, *_ = SKILL_DAMAGE_PROFILE.get(sk, (40.0, "impact", "blast", 5.0, 1.0))
         # Avoid spamming damage types the opponent has already adapted to!
-        penalty = 0.08 if dtype in immune else 1.0
+        family = adaptation.phenomenon_for(sk, dtype) if getattr(target, "preset", "") == "mahoraga" else dtype
+        penalty = 0.08 if family in immune else 1.0
         # Prefer domain/ultimate when below 70% HP
         hp_ratio = actor.hp / max(1.0, actor.max_hp)
         ult_bonus = 1.65 if (sk in ("malevolent_shrine", "hollow_purple", "fuga_flame", "starfall_meteor") and hp_ratio < 0.72) else 1.0
@@ -356,11 +459,71 @@ def _pick_skill(actor, target, profile: AIProfile, *, game=None) -> str:
     return top_pool[cast_n % len(top_pool)]
 
 
-def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIProfile) -> float:
+def cleave_health_scale(attacker, target) -> float:
+    """One standard unit of Cleave power at most, sampled at impact."""
+    reference_hp = max(1.0, float(attacker.max_hp))
+    return min(1.0, max(0.0, float(target.hp) / reference_hp))
+
+
+CLEAVE_RELEASE_DURATION = 0.18
+
+
+def mark_cleave_release(game, actor, cast_id: str):
+    actor._cleave_release = (cast_id, float(game.elapsed) + CLEAVE_RELEASE_DURATION)
+
+
+def cleave_release_state(release, now: float):
+    if not release or release[1] <= now:
+        return None
+    cast_id, expires = release
+    return {"id": cast_id, "skill": "cleave", "remaining": expires - now,
+            "duration": CLEAVE_RELEASE_DURATION}
+
+
+def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIProfile, *, adaptation_exposure=None, impact=None, cast_plan=None, power_scale=1.0, loadout_cast_id="", contact_variant=None, slash_charge=None, body_attachment=False) -> float:
     """Apply damage, adaptation wheel progression, knockback impulse, and VFX/destruction."""
+    metric_height = getattr(game, "_metric_height", None)
+    if skill_name == "cleave" and body_attachment is False:
+        import cleave_body_marks
+        start = slash_release_point(attacker, metric_height=metric_height)
+        aim = cleave_body_marks.chest_target(target, metric_height=metric_height)
+        distance = math.dist(start, aim)
+        reach = 3.5 if metric_height is not None else _touch_radius(attacker, target)
+        limit = min(1., reach / max(.001, distance))
+        end = tuple(a + (b - a) * limit for a, b in zip(start, aim))
+        body_attachment = cleave_body_marks.ordinary_attachment(
+            game, attacker, target, start, end, .12, are_factions_hostile,
+        )
+    elif (skill_name == "dismantle" and body_attachment is False and impact is None
+          and getattr(game, "roster", None) is not None):
+        import cleave_body_marks
+        start = slash_release_point(attacker, metric_height=metric_height)
+        aim = slash_release_point(target, metric_height=metric_height)
+        distance = math.dist(start, aim)
+        limit = min(1., 16. / max(.001, distance))
+        end = tuple(a + (b - a) * limit for a, b in zip(start, aim))
+        body_attachment = cleave_body_marks.dismantle_attachment(
+            game, attacker, target, start, end, .65, are_factions_hostile,
+        )
     base_dmg, dtype, dest_mode, dest_r, dest_str = SKILL_DAMAGE_PROFILE.get(
         skill_name, (40.0, "impact", "blast", 5.5, 1.1)
     )
+    # Healing is an action by the caster, not a damaging hit on its enemy.
+    # Duelists share a cast hook; invoking both ends would heal twice.
+    scene_rule = scene_skills.rule(skill_name)
+    if scene_rule and scene_rule.contact == "healing_los":
+        hook = CUSTOM_CAST_HOOKS.get(getattr(attacker, "preset", ""))
+        if hook:
+            _, note = hook(game,attacker,target,skill_name,0.)
+            if note and hasattr(game,"_set_message"):
+                game._set_message(note)
+        return 0.
+    base_dmg *= power_scale
+    if skill_name == "cleave":
+        # Applies only to the direct contact technique, not Shrine's domain ticks.
+        # Bound its base force before normal resistance and counterplay.
+        base_dmg *= cleave_health_scale(attacker, target)
+    payload_multipliers = {}
     # Apply 100-Rule Vector Engine 8x8 Attribute Matrix (R04/R05) + signature skill telemetry
     _vre = getattr(game, "vector_rule_engine", None)
     if _vre is not None and hasattr(_vre, "resolve_hit_multiplier"):
@@ -384,6 +547,11 @@ def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIP
             defender_name=getattr(target, "preset", "")[:8],
             elapsed=float(getattr(game, "elapsed", 0.0)),
         )
+        if cast_plan:
+            for component in cast_plan.payloads:
+                payload_multipliers[component.phenomenon] = _vre.resolve_hit_multiplier(
+                    component.attribute, _d_attr, elapsed=float(getattr(game, "elapsed", 0.0)),
+                ) / max(1e-6, _mult)
         base_dmg = base_dmg * _mult
         if "purple" in skill_name:
             _vre.record_rule("R72", "虚式茈·双矢量湮灭掘进", outcome="fusion", dom=2.5, elapsed=float(getattr(game, "elapsed", 0.0)))
@@ -401,39 +569,23 @@ def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIP
             if msg_part:
                 hook_msg = msg_part
     # Universal 5-Interface Cross-System Rule Evaluation (Priority, Defense Boundary, Cost-Exchange, Window, Mimicry)
-    u_verdict = universal_combat_rules.evaluate_universal_combat_hit(game, attacker, target, skill_name)
+    u_verdict = universal_combat_rules.evaluate_universal_combat_hit(
+        game, attacker, target, skill_name, adaptation_exposure=adaptation_exposure,
+    )
     base_dmg *= float(u_verdict.damage_mult)
     if u_verdict.cost_exchange_hp > 0.0 and getattr(attacker, "alive", True):
         attacker.hp = max(1.0, float(attacker.hp) - float(u_verdict.cost_exchange_hp))
     if u_verdict.note and not hook_msg:
         hook_msg = u_verdict.note
-    # Canonical Mahoraga Wheel: progressive resistance (0% -> 35% -> 65% -> 85% -> 100% immune),
-    # AND every wheel spin triggers instant regeneration of missing HP unless obliterated by a huge unadapted burst!
-    wheel_healed = 0.0
-    if target.preset == "mahoraga":
-        if dtype in target.adaptation_immune:
-            applied = 0.0
-            # Even adapted hits keep the wheel humming & top off minor scratches
-            wheel_healed = min(target.max_hp - target.hp, target.max_hp * 0.12)
-            target.hp += wheel_healed
-        else:
-            prior_stacks = target.adaptation_stacks.get(dtype, 0)
-            resist_curve = (1.0, 0.65, 0.35, 0.15)
-            applied = base_dmg * resist_curve[min(3, prior_stacks)]
-            # Only unadapted obliteration finishers (unlimited_purple / fuga_flame / world_cutting_slash) bypass emergency wheel regen
-            is_obliteration = skill_name in ("unlimited_purple", "fuga_flame", "world_cutting_slash") and prior_stacks == 0
-            if not is_obliteration:
-                stacks = prior_stacks + 1
-                target.adaptation_stacks[dtype] = stacks
-                target.adaptation_wheel_angle = getattr(target, "adaptation_wheel_angle", 0.0) + math.pi * 0.25
-                if stacks >= 4:
-                    target.adaptation_immune.add(dtype)
-                    # Pass offensive adaptation blueprint to allied Sukuna!
-                    for ally in game.roster.actors.values():
-                        if getattr(ally, "preset", "") == "ryomen_sukuna" and not are_factions_hostile(target.faction, ally.faction):
-                            ally._world_slash_unlocked = True
-    else:
-        applied = base_dmg
+    family = adaptation.phenomenon_for(skill_name, dtype) if target.preset == "mahoraga" else ""
+    resistance = adaptation.hit_multiplier(target, family) if family else 1.0
+    portions = [(family, (cast_plan.carrier_share if cast_plan else 1.0) * resistance)]
+    for component in cast_plan.payloads if cast_plan else ():
+        payload_resistance = adaptation.hit_multiplier(target, component.phenomenon) if family else 1.0
+        portions.append((component.phenomenon, component.share * payload_resistance *
+                         payload_multipliers.get(component.phenomenon, 1.0)))
+    effective_share = sum(weight for _, weight in portions)
+    applied = base_dmg * effective_share
 
     # Universal Tactical Combat Arbitration:
     # 1) Overwhelming Power-Scale Check -> bypass counterplay & instant-kill!
@@ -492,21 +644,45 @@ def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIP
         target.hp = 0.0
         target.dead = True
 
-    # Canonical Mahoraga Wheel-Turn Regeneration: if not vaporized, spinning the wheel regenerates 45% missing HP!
-    if target.preset == "mahoraga" and target.alive and actual > 0.0:
-        is_oblit = skill_name in ("unlimited_purple", "fuga_flame", "world_cutting_slash") and target.adaptation_stacks.get(dtype, 0) <= 1
-        if not is_oblit:
-            regen = min(target.max_hp - target.hp, (target.max_hp - target.hp) * 0.48 + 75.0)
-            target.hp = min(target.max_hp, target.hp + regen)
+    # An unfamiliar finisher lands at full strength. No per-hit or
+    # immunity healing can undo it; only a survived hit can teach the wheel.
+    if family and target.alive and actual > 0.0:
+        previous_turn = target.adaptation_turn_count
+        newly_immune = False
+        for i, (phenomenon, weight) in enumerate(portions):
+            if weight <= 0.0:
+                continue
+            _, _, immune_now = target.register_adaptation(
+                skill_name if i == 0 else phenomenon, kind=dtype if i == 0 else phenomenon,
+                exposure=adaptation_exposure,
+            )
+            newly_immune = newly_immune or (i == 0 and immune_now)
+        if target.adaptation_turn_count > previous_turn:
             sound_fx.play("wheel_klang")
-            if not hook_msg:
-                hook_msg = f"KLANG! 魔虚罗转动法轮适应 [{dtype}] 并瞬间再生 +{regen:.0f} HP！"
+        if newly_immune and family in target.adaptation_immune:
+            for ally in game.roster.actors.values():
+                if getattr(ally, "preset", "") == "ryomen_sukuna" and not are_factions_hostile(target.faction, ally.faction):
+                    ally._world_slash_unlocked = True
+
+    if cast_plan and hasattr(getattr(game, "combat_feel", None), "loadout_impacts"):
+        game.combat_feel.loadout_impact_seq += 1
+        game.combat_feel.loadout_impacts.append({
+            "seq": game.combat_feel.loadout_impact_seq, "cast_id": loadout_cast_id,
+            "carrier": skill_name, "caster": attacker.identifier, "target": target.identifier,
+            "damage": round(actual, 3),
+            "payloads": [{"attribute": entry.attribute, "phenomenon": entry.phenomenon,
+                          "damage": round(actual * weight / effective_share, 3) if effective_share > 0 else 0.0}
+                         for entry, (_, weight) in zip(cast_plan.payloads, portions[1:])],
+        })
 
     register_aggro(target, attacker.identifier, actual + 25.0)
     attacker._strike_timer = 0.28
     attacker._combo_step = int(getattr(attacker, '_combo_step', 0)) + 1
     if actual > 0.0:
-        target._recoil_timer = 0.22
+        target._recoil_timer = max(float(getattr(target, "_recoil_timer", 0.0)), 0.34)
+        target._hit_flash = max(float(getattr(target, "_hit_flash", 0.0)), 0.30)
+        target._last_hit_at = float(getattr(game, "elapsed", 0.0))
+        target._last_hit_damage = round(float(actual), 1)
         observer = CONFIRMED_HIT_OBSERVERS.get(getattr(attacker, "preset", ""))
         if observer is not None:
             observer(game, attacker, target, skill_name, actual)
@@ -522,7 +698,7 @@ def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIP
     dist = max(0.25, math.hypot(dx, dz))
     ux_kb, uz_kb = dx / dist, dz / dist
     blue_pull = skill_name == "lapse_blue" and getattr(attacker, "preset", "") == "gojo_satoru"
-    is_mega_launch = not blue_pull and (applied >= 52.0 or skill_name in ("black_flash", "reversal_red", "hollow_purple", "unlimited_purple", "fuga_flame", "world_cutting_slash"))
+    is_mega_launch = resistance > 0.0 and not blue_pull and (applied >= 52.0 or skill_name in ("black_flash", "reversal_red", "hollow_purple", "unlimited_purple", "fuga_flame", "world_cutting_slash"))
     if is_mega_launch:
         coll = getattr(game, "collision", None)
         boxes = getattr(coll, "boxes", None) or getattr(coll, "colliders", None) or []
@@ -555,56 +731,17 @@ def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIP
         kb = profile.knockback_power * 1.15
     if blue_pull:
         kb = -min(kb, 3.8 * dist)
-    if not blue_pull or actual > 0.0:
+    if resistance > 0.0 and (not blue_pull or actual > 0.0):
         target.knockback_vel = [ux_kb * kb, uz_kb * kb]
 
-    # Trigger real universal environment destruction at impact point!
-    scene_destruction.destroy(game, dest_mode, (tx, max(1.0, ty * 0.5), tz), dest_r, strength=dest_str)
-    # Super-long skill ray-carving: Dismantle / World Slash / Purple / Red / Fuga slice straight through background skyscrapers!
-    if skill_name in ("dismantle", "world_cutting_slash", "hollow_purple", "unlimited_purple", "reversal_red", "fuga_flame"):
-        ray_mode = "shred" if skill_name in ("dismantle", "world_cutting_slash") else "erase"
-        ray_r = 9.5 if skill_name in ("world_cutting_slash", "unlimited_purple", "hollow_purple") else 6.8
-        ray_hit_total = 0
-        for step_d in (18.0, 34.0, 50.0, 68.0, 84.0):
-            rx = ax + ux_kb * step_d
-            rz = az + uz_kb * step_d
-            ray_hit_total += scene_destruction.destroy(game, ray_mode, (rx, 14.0, rz), ray_r, strength=2.2)
-        if ray_hit_total >= 12:
-            _vre2 = getattr(game, "vector_rule_engine", None)
-            if _vre2 is not None and hasattr(_vre2, "record_rule"):
-                _vre2.record_rule(
-                    "R24",
-                    f"超长技能贯通大楼 · {skill_name} 斩碎 {ray_hit_total} 建筑向量",
-                    outcome="collapse",
-                    dom=2.2,
-                    elapsed=float(getattr(game, "elapsed", 0.0)),
-                    cooldown=0.8,
-                )
-    # Environmental Debris Throw (R26): hurl massive concrete skyscraper rubble at opponent!
-    if int(getattr(attacker, "ai_cast_count", 0)) % 3 == 2 and getattr(game, "combat_feel", None) is not None:
-        _feel_env = game.combat_feel
-        if hasattr(_feel_env, "spawn_projectile"):
-            _feel_env.spawn_projectile(
-                owner_id=attacker.identifier,
-                faction=getattr(attacker, "faction", "hostile"),
-                skill_name="debris_throw",
-                origin=(ax + ux_kb * 2.5, 4.2, az + uz_kb * 2.5),
-                target_pos=(tx, 2.5, tz),
-                power=34.0,
-                dest_mode="crater",
-                dest_radius=6.5,
-                strength=1.55,
-            )
-            _vre3 = getattr(game, "vector_rule_engine", None)
-            if _vre3 is not None and hasattr(_vre3, "record_rule"):
-                _vre3.record_rule(
-                    "R26",
-                    f"场景建筑投掷 · {attacker.preset[:8]} 掀飞摩天楼残骸砸击",
-                    outcome="collapse",
-                    dom=1.6,
-                    elapsed=float(getattr(game, "elapsed", 0.0)),
-                    cooldown=1.5,
-                )
+    # The actual carrier owns its path. A hit on an actor is not five extra
+    # hits on distant buildings, nor a source of fictional free rubble.
+    if actual > 0:
+        point = tuple(impact[0]) if impact is not None else (tx, ty, tz)
+        if slash_charge is None:
+            scene_skills.actor_contact(game, skill_name, point, scale=power_scale)
+        if skill_name == "reversal_red" and target.alive:
+            target.stagger_remaining = max(getattr(target, "stagger_remaining", 0.), .9)
 
     # Trigger visible 3D VFX field so spectator sees the actual clash!
     if hasattr(skill_runtime, "VectorFieldEffect") and hasattr(game, "vector_fields"):
@@ -620,16 +757,30 @@ def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIP
         )
     feel = getattr(game, "combat_feel", None)
     if feel is not None:
+        if skill_name in ("dismantle", "cleave") and hasattr(feel, "observe_skill_contact"):
+            origin, center = _actor_pos(attacker), _actor_pos(target)
+            point, direction = impact if impact is not None else (
+                center, tuple(b - a for a, b in zip(origin, center)),
+            )
+            kind = "actor_hit" if actual > 0.0 else ("immune" if resistance <= 0.0 else "blocked")
+            shape = {}
+            if kind == "actor_hit" and body_attachment:
+                _, point, shape = body_attachment
+            feel.observe_skill_contact(skill_name, kind, point=point, direction=direction,
+                                       actor_id=attacker.identifier, target_id=target.identifier, damage=actual,
+                                       charge=slash_charge or 0.0,
+                                       **({"variant": contact_variant} if contact_variant else {}),
+                                       **shape)
         cam_pos = getattr(getattr(game, "camera", None), "position", None)
         tpos = (tx, ty + 2.8, tz)
         # Spawn crisp 3D anime melee slash arc & impact cross spark so every hit reads clearly!
-        if hasattr(game, "combat_feel") and hasattr(game.combat_feel, "spawn_slash_arc"):
-            arc_col = "#00f5ff" if getattr(attacker, "faction", "") == "team_a" else "#ff2a6d"
-            if skill_name in ("black_flash", "world_cutting_slash"):
-                arc_col = "#ffffff"
-            elif "fuga" in skill_name:
-                arc_col = "#ffae42"
-            game.combat_feel.spawn_slash_arc(_actor_pos(attacker), _actor_pos(target), color=arc_col, combo_step=int(getattr(attacker, "_combo_step", 0)))
+        arc_col = "#00f5ff" if getattr(attacker, "faction", "") == "team_a" else "#ff2a6d"
+        if skill_name in ("black_flash", "world_cutting_slash"):
+            arc_col = "#ffffff"
+        elif "fuga" in skill_name:
+            arc_col = "#ffae42"
+        if skill_name not in ("dismantle", "cleave") and hasattr(game, "combat_feel") and hasattr(game.combat_feel, "spawn_slash_arc"):
+            game.combat_feel.spawn_slash_arc(_actor_pos(attacker), _actor_pos(target), color=arc_col, combo_step=int(getattr(attacker, "_combo_step", 0)), skill=skill_name)
         if skill_name in ("black_flash", "unlimited_purple", "world_cutting_slash", "fuga_flame") or actual >= 70.0:
             feel.trigger_hitstop(
                 0.085 if actual >= 100.0 else 0.055,
@@ -641,9 +792,33 @@ def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIP
             sound_fx.play("black_flash" if skill_name == "black_flash" else ("fuga" if skill_name in ("fuga_flame", "unlimited_purple", "hollow_purple") else "slash"))
         elif actual <= 0.1 and target.preset == "mahoraga":
             feel.spawn_text(tpos, "IMMUNE (ADAPTED)", "#ffd85c", duration=1.0)
+            if hasattr(feel, "spawn_shock_ring"):
+                feel.spawn_shock_ring((tx, ty + 1.8, tz), max_radius=4.0, color="#ffd85c", duration=0.35)
+        elif actual <= 0.1 and target.preset == "gojo_satoru":
+            feel.spawn_text(tpos, "无下限 · 弹开!", "#4de2ff", duration=0.85)
+            if hasattr(feel, "spawn_shock_ring"):
+                feel.spawn_shock_ring((tx, ty + 1.8, tz), max_radius=4.2, color="#4de2ff", duration=0.36)
         elif actual > 0.0:
-            feel.trigger_shake(0.32, 0.16, origin=tpos, cam_pos=cam_pos)
-            feel.spawn_text(tpos, f"-{actual:.0f}", "#ffffff", duration=0.85)
+            if actual >= 15.0:
+                feel.trigger_hitstop(0.055 if actual >= 50.0 else 0.036, kind="impact")
+            feel.trigger_shake(0.45 if actual >= 40.0 else 0.32, 0.20, origin=tpos, cam_pos=cam_pos)
+            feel.spawn_text(tpos, f"-{actual:.0f}", "#ffe082" if actual >= 40.0 else "#ffffff", duration=0.95)
+        if actual > 0.0 and hasattr(feel, "spawn_shock_ring"):
+            feel.spawn_shock_ring((tx, ty + 1.8, tz), max_radius=max(4.5, min(14.0, dest_r * 1.15)), color=arc_col, duration=0.42)
+        dm = getattr(game, "domain_manager", None)
+        if actual > 0.0 and dm is not None and target.identifier in getattr(dm, "active", {}):
+            heavy_interrupt = actual >= 45.0 or skill_name in (
+                "black_flash", "hollow_purple", "unlimited_purple", "reversal_red", "fuga_flame", "world_cutting_slash"
+            )
+            if heavy_interrupt:
+                dm.notify_owner_damaged(game, target.identifier, actual * 0.55)
+            dom_now = dm.active.get(target.identifier)
+            if dom_now is not None and dom_now.maintain_hp <= 1e-6:
+                if feel is not None and hasattr(feel, "spawn_text"):
+                    feel.spawn_text((tx, ty + 3.0, tz), "领域打断 · 崩坏!!", "#ff4d6d", duration=1.35)
+                dm.update(game, 0.016)
+            elif dom_now is not None and heavy_interrupt and feel is not None and hasattr(feel, "spawn_text"):
+                feel.spawn_text((tx, ty + 2.6, tz), "领域动摇!", "#ffd15c", duration=0.85)
     if hasattr(game, "_set_message"):
         game._set_message(hook_msg or f"{attacker.identifier.upper()} [{skill_name}] -> {target.identifier.upper()} (-{actual:.0f})")
     return actual
@@ -717,7 +892,9 @@ def _try_evade_incoming_projectiles(game, actor, dt: float, events: list[str]) -
     """Universal active combat evasion: detects incoming hostile projectiles and triggers
     either a high-speed Side-Step Flash Dodge (with afterimages) or an Aerial Jump Evade!"""
     actor._dodge_cd = max(0.0, float(getattr(actor, "_dodge_cd", 0.0)) - dt)
-    if actor._dodge_cd > 0.0 or not getattr(actor, "aggro_table", None):
+    if (actor._dodge_cd > 0.0 or vertical_traversal.immobilized(actor)
+            or getattr(actor, "ai_telegraph", 0.) > 0.
+            or getattr(actor, "_traverse_in_air", False)):
         return False
     feel = getattr(game, "combat_feel", None)
     if feel is None or not feel.projectiles:
@@ -731,7 +908,7 @@ def _try_evade_incoming_projectiles(game, actor, dt: float, events: list[str]) -
             continue
         rx, rz = ax - proj.position[0], az - proj.position[2]
         dist = math.hypot(rx, rz)
-        if dist > 22.0 or dist < 1.5:
+        if dist > 48.0 or dist < 1.5:
             continue
         vx, vz = float(proj.velocity[0]), float(proj.velocity[2])
         vlen = max(1e-4, math.hypot(vx, vz))
@@ -742,13 +919,14 @@ def _try_evade_incoming_projectiles(game, actor, dt: float, events: list[str]) -
         if universal_combat_rules.should_skip_dodge_for_pressure(actor, proj.skill_name):
             continue
 
+        threat, clears = vertical_traversal.projectile_threat(game, actor, proj, dt)
+        if not threat:
+            continue
         # Trigger active evasion!
         actor._dodge_cd = 1.85
         ai_col = "#75e8ff" if my_faction == "team_a" else "#ff6878"
-        if getattr(actor, "preset", "") != "mahoraga" and (int(getattr(actor, "ai_cast_count", 0)) + hash(proj.identifier)) % 3 == 0:
-            # Aerial Jump Evade!
-            actor._jump_vy = 18.5
-            actor._dodge_timer = 0.32
+        mode = vertical_traversal.launch(game, actor)[0] if clears else None
+        if mode:
             feel.spawn_afterimage((ax, float(getattr(actor, "base_y", 0.0)), az), height=12.0, color=ai_col)
             feel.spawn_text((ax, ay + 4.0, az), "JUMP EVADE!", ai_col, duration=0.95)
             sound_fx.play("slash")
@@ -776,30 +954,65 @@ def _step_vertical_physics(game, actor, dt: float):
     coll = getattr(game, "collision", None)
     ax, az = float(actor.anchor[0]), float(actor.anchor[1])
     cur_y = float(getattr(actor, "base_y", 0.0))
-    if getattr(actor, "preset", "") == "mahoraga":
-        support_y = float(coll.ground_height(ax, az)) if coll is not None else 0.0
-        actor.base_y = max(0.0, support_y)
-        actor._jump_vy = 0.0
-        return
     if coll is not None and hasattr(coll, "support_height"):
         support_y = float(coll.support_height(ax, cur_y, az))
     elif coll is not None:
         support_y = float(coll.ground_height(ax, az))
     else:
         support_y = 0.0
-    support_y = max(0.0, support_y)
+    if getattr(actor, "preset", "") == "mahoraga":
+        # This fighter is ground-bound; don't jump him onto an overhanging
+        # roof or teleport him to sea level underneath a real terrace.
+        if getattr(coll, "vector_buildings", None) is None:
+            actor.base_y = max(0.0, float(coll.ground_height(ax, az))) if coll else 0.0
+            actor._jump_vy = 0.0
+            return
+        actor._jump_vy = min(0.0, float(getattr(actor, "_jump_vy", 0.0)))
+    if getattr(actor, "_shift_mode", "normal") == "climb" and not vertical_traversal.immobilized(actor):
+        actor._jump_vy = 0.0
+        return
+    traversing = getattr(actor, "_traverse_in_air", False)
+    if traversing and vertical_traversal.immobilized(actor):
+        actor._traverse_drive = 0.
+        actor._jump_vy = min(0., float(getattr(actor, "_jump_vy", 0.)))
+    # Signed foot height: a legitimate vector trench can be below world Y=0.
     vy = float(getattr(actor, "_jump_vy", 0.0))
-    if cur_y > support_y + 0.06 or vy > 0.05:
-        vy -= 34.0 * float(getattr(game, "gravity_scale", 1.0)) * dt
+    if cur_y > support_y + 0.06 or vy > 0.05 or traversing:
+        vy -= vertical_traversal.GRAVITY * float(getattr(game, "gravity_scale", 1.0)) * dt
         new_y = cur_y + vy * dt
-        if new_y <= support_y:
-            new_y = support_y
-            vy = 0.0
-        actor.base_y = new_y
-        actor._jump_vy = vy
+        sweep = vertical_traversal.sweep_for(game, actor)
+        clipped = sweep.vertical_limit(cur_y, new_y, actor.anchor) if sweep else new_y
+        touched_top = new_y < cur_y and clipped > new_y + 1e-6
+        if abs(clipped - new_y) > 1e-6:
+            vy = 0.
+        new_y = clipped
+        # A nearby roof is not a valid landing from *under* it. Check
+        # descending feet only; an upward head contact is a ceiling.
+        landed = False
+        if new_y <= cur_y and new_y <= support_y <= cur_y + .025:
+            new_y, vy = support_y, 0.
+            landed = True
+        ground_floor = max(-4.5, float(coll.ground_height(ax, az)) if coll is not None else 0.0)
+        if new_y < ground_floor:
+            new_y, vy = ground_floor, 0.0
+            landed = True
+            if traversing:
+                actor._traverse_in_air, actor._traverse_drive = False, 0.0
+        actor.base_y, actor._jump_vy = new_y, vy
+        if traversing and sweep:
+            h = sweep.head - sweep.feet
+            sweep.feet, sweep.head = new_y, new_y+h
+            vertical_traversal.glide(game,actor,dt,sweep)
+        if touched_top or (new_y <= cur_y and abs(new_y-support_y) < .065 and vy <= 0.):
+            landed = True
+            if traversing:
+                actor._traverse_in_air, actor._traverse_drive = False, 0.
+        if landed:
+            vertical_traversal.refresh_air_dash_if_grounded(actor)
     else:
         actor.base_y = support_y
         actor._jump_vy = 0.0
+        vertical_traversal.refresh_air_dash_if_grounded(actor)
 
 
 def _find_rooftop_vantage(game, actor, target, *, min_dist: float = 10.0, max_dist: float = 54.0):
@@ -851,47 +1064,22 @@ def _find_rooftop_vantage(game, actor, target, *, min_dist: float = 10.0, max_di
     return best
 
 
-def _teleport_to_rooftop(game, actor, box, rx: float, ry: float, rz: float, events: list[str], tag: str):
-    """Shunpo / high-leap an actor cleanly onto an intact building rooftop with afterimage trail."""
-    ax, az = float(actor.anchor[0]), float(actor.anchor[1])
-    ay = float(getattr(actor, "base_y", 0.0))
-    feel = getattr(game, "combat_feel", None)
-    if feel is not None:
-        ai_col = "#56e6ff" if getattr(actor, "preset", "") == "gojo_satoru" else "#ff4c6e"
-        for frac in (0.15, 0.45, 0.75):
-            feel.spawn_afterimage(
-                (ax + (rx - ax) * frac, ay + (ry - ay) * frac + math.sin(frac * math.pi) * 4.0, az + (rz - az) * frac),
-                height=11.0,
-                color=ai_col,
-            )
-        feel.spawn_text((rx, ry + 5.0, rz), tag, ai_col, duration=1.15)
-    dx, dz = rx - ax, rz - az
-    actor.anchor = (float(rx), float(rz))
-    actor.base_y = float(ry)
-    actor._jump_vy = 0.0
-    actor._rooftop_box_id = id(box)
-    if game.rasterizer is not None and actor.glyph_indexes:
-        idx = np.asarray(actor.glyph_indexes, dtype=np.intp)
-        idx = idx[idx < len(game.rasterizer.offsets)]
-        if len(idx):
-            game.rasterizer.offsets[idx, 0] += float(dx)
-            game.rasterizer.offsets[idx, 2] += float(dz)
-    vre = getattr(game, "vector_rule_engine", None)
-    if vre is not None and hasattr(vre, "record_rule"):
-        vre.record_rule(
-            "R49",
-            f"{actor.preset} 瞬步登顶 ({ry:.0f}m 高地放风筝)",
-            outcome="tactical",
-            dom=1.6,
-            elapsed=float(getattr(game, "elapsed", 0.0)),
-            cooldown=2.0,
-        )
-    events.append(f"{actor.identifier}:rooftop_shunpo:{ry:.1f}")
+def _start_roof_approach(game, actor, rx, ry, rz, events):
+    """A vantage is an intention, not permission to jump to its coordinates."""
+    dx, dz = rx - actor.anchor[0], rz - actor.anchor[1]
+    if math.hypot(dx, dz) > 13.:
+        return False
+    mode, _ = vertical_traversal.launch(game,actor,(dx,dz),
+                                        wall_only=ry > actor.base_y + 4.)
+    if not mode:
+        return False
+    events.append(f"{actor.identifier}:roof_approach:{mode}")
+    return True
 
 
 def _try_rooftop_kiting_tactic(game, actor, target, dist: float, dt: float, events: list[str]) -> bool:
     """Smart 3D Rooftop High-Ground Kiting AI:
-    - Ranged fighters (Gojo/Sukuna) Shunpo onto intact building roofs to kite & snipe from elevation.
+    - Nearby high ground is a goal; launch only through a legal terrain-supported route.
     - If chased on a roof, leap roof-to-roof to another intact building.
     - If opponent is camping on a roof, leap up to pursue or reposition to adjacent high ground.
     """
@@ -910,7 +1098,8 @@ def _try_rooftop_kiting_tactic(game, actor, target, dist: float, dt: float, even
         vantage = _find_rooftop_vantage(game, actor, target, min_dist=12.0, max_dist=52.0)
         if vantage is not None:
             box, rx, ry, rz = vantage
-            _teleport_to_rooftop(game, actor, box, rx, ry, rz, events, "高地瞬步 · ROOFTOP KITE")
+            if not _start_roof_approach(game,actor,rx,ry,rz,events):
+                return False
             actor._rooftop_cd = 6.2
             return True
 
@@ -919,7 +1108,8 @@ def _try_rooftop_kiting_tactic(game, actor, target, dist: float, dt: float, even
         vantage = _find_rooftop_vantage(game, actor, target, min_dist=15.0, max_dist=58.0)
         if vantage is not None:
             box, rx, ry, rz = vantage
-            _teleport_to_rooftop(game, actor, box, rx, ry, rz, events, "屋顶换位 · ROOF HOP")
+            if not _start_roof_approach(game,actor,rx,ry,rz,events):
+                return False
             actor._rooftop_cd = 5.5
             return True
 
@@ -928,7 +1118,8 @@ def _try_rooftop_kiting_tactic(game, actor, target, dist: float, dt: float, even
         vantage = _find_rooftop_vantage(game, actor, target, min_dist=4.0, max_dist=54.0)
         if vantage is not None:
             box, rx, ry, rz = vantage
-            _teleport_to_rooftop(game, actor, box, rx, ry, rz, events, "高空追击 · ROOF PURSUIT")
+            if not _start_roof_approach(game,actor,rx,ry,rz,events):
+                return False
             actor._rooftop_cd = 5.0
             return True
 
@@ -997,6 +1188,42 @@ def _try_building_combat_tactic(game, actor, target, dist: float, dt: float, eve
     return False
 
 
+
+
+def _separate_overlapping_actors(game, actors: list):
+    """Soft+hard cylinder separation so fighters never walk or clip through each other."""
+    alive = [a for a in actors if a.alive and getattr(a, "roster_visible", True)]
+    n = len(alive)
+    for i in range(n):
+        a = alive[i]
+        for j in range(i + 1, n):
+            b = alive[j]
+            if abs(float(getattr(a, "base_y", 0.0)) - float(getattr(b, "base_y", 0.0))) > 3.2:
+                continue
+            ax, az = float(a.anchor[0]), float(a.anchor[1])
+            bx, bz = float(b.anchor[0]), float(b.anchor[1])
+            dx, dz = bx - ax, bz - az
+            dist = math.hypot(dx, dz)
+            min_sep = max(1.15, 0.58 * (float(getattr(a, "size", 1.0)) + float(getattr(b, "size", 1.0))))
+            if dist >= min_sep:
+                continue
+            if dist < 1e-4:
+                nx, nz = 1.0, 0.0
+            else:
+                nx, nz = dx / dist, dz / dist
+            overlap = min(min_sep - dist, 1.2)
+            a_player = bool(getattr(a, "_player_controlled", False))
+            b_player = bool(getattr(b, "_player_controlled", False))
+            if a_player and not b_player:
+                _move_actor(game, b, nx * overlap, nz * overlap, allow_wall_pass=False)
+            elif b_player and not a_player:
+                _move_actor(game, a, -nx * overlap, -nz * overlap, allow_wall_pass=False)
+            else:
+                half = overlap * 0.52
+                _move_actor(game, a, -nx * half, -nz * half, allow_wall_pass=False)
+                _move_actor(game, b, nx * half, nz * half, allow_wall_pass=False)
+
+
 def step_all(game, dt: float) -> list[str]:
     """Advance universal Boss-vs-Boss / Monster AI for all active actors in the world."""
     if dt <= 0.0 or not hasattr(game, "roster"):
@@ -1006,56 +1233,89 @@ def step_all(game, dt: float) -> list[str]:
         # Still process knockback even for a single actor
         for actor in all_actors:
             if actor.alive:
-                if getattr(actor, "preset", "") == "mahoraga":
-                    actor.base_y = 0.0
-                    actor._jump_vy = 0.0
                 _step_knockback_and_wall_slam(game, actor, dt)
-        # Canonical time-based Mahoraga wheel rotation: once a phenomenon is experienced, adaptation progresses over time
-        if actor.preset == "mahoraga" and actor.adaptation_stacks:
-            actor._wheel_timer = float(getattr(actor, "_wheel_timer", 0.0)) + dt
-            if actor._wheel_timer >= 4.5:
-                actor._wheel_timer = 0.0
-                for dkey, st in list(actor.adaptation_stacks.items()):
-                    if dkey not in actor.adaptation_immune and st < 4:
-                        actor.adaptation_stacks[dkey] = st + 1
-                        actor.adaptation_wheel_angle = getattr(actor, "adaptation_wheel_angle", 0.0) + math.pi * 0.25
-                        regen = min(actor.max_hp - actor.hp, (actor.max_hp - actor.hp) * 0.45 + 60.0)
-                        actor.hp = min(actor.max_hp, actor.hp + regen)
-                        if st + 1 >= 4:
-                            actor.adaptation_immune.add(dkey)
-                            for ally in all_actors:
-                                if getattr(ally, "preset", "") == "ryomen_sukuna" and not are_factions_hostile(actor.faction, ally.faction):
-                                    ally._world_slash_unlocked = True
-                        break
+                _step_vertical_physics(game, actor, dt)
         return []
 
     dm = getattr(game, "domain_manager", None)
+    # Respond to an actual hostile field before this tick's sure-hit, target
+    # selection or a stale committed target can consume the AI's whole turn.
+    # This is never a free domain: normal reserve, burnout and 3-D overlap apply.
+    counters = {}
     if dm is not None:
+        if dm.active:
+            for defender in all_actors:
+                if (not defender.alive or not getattr(defender, "roster_visible", True)
+                        or getattr(defender, "_player_controlled", False) or getattr(defender, "frozen", False)
+                        or getattr(defender, "time_lock_remaining", 0.) > 0.
+                        or getattr(defender, "stagger_remaining", 0.) > 0.
+                        or not dm.can_expand(defender) or not dm.overlaps_hostile_field(defender, game)):
+                    continue
+                inst = dm.expand(game, defender, _is_counter=True)
+                if inst is not None:
+                    defender.ai_pending_skill = ""
+                    defender.ai_telegraph = 0.
+                    defender._committed_ai_target = None
+                    defender.ai_cooldown = max(defender.ai_cooldown, .9)
+                    counters[defender.identifier] = inst.spec.domain_id
         dm.update(game, dt)
     feel = getattr(game, "combat_feel", None)
     proj_events = feel.step_projectiles(game, dt) if feel is not None else []
 
-    events: list[str] = list(proj_events)
+    events: list[str] = list(proj_events) + [f"{k}:domain_expand:{v}" for k,v in counters.items()]
+    special = set()
+    if getattr(game, "duel_preset", None) == "shinjuku":
+        from shinjuku_duel import step_opening_read, step_ten_shadows
+        special = step_ten_shadows(game, dt, events)
+        if step_opening_read(game, all_actors, feel, dt):
+            return events
     for actor in all_actors:
         if not actor.alive or not getattr(actor, "roster_visible", True):
             continue
+        if getattr(actor, "_void_lock_sources", None):
+            # The shadow rescue hook above checks an adapted external spirit.
+            # Only voluntary action is locked. Existing momentum and gravity
+            # still move the body; leaving the field removes this specific lock.
+            _step_knockback_and_wall_slam(game,actor,dt)
+            _step_vertical_physics(game,actor,dt)
+            continue
         if getattr(actor, "time_lock_remaining", 0.0) > 0.0:
+            if getattr(actor, "_traverse_in_air", False):
+                _step_vertical_physics(game, actor, dt)
             actor.time_lock_remaining = max(0.0, float(actor.time_lock_remaining) - dt)
             continue
         if getattr(actor, "frozen", False):
+            if getattr(actor, "_traverse_in_air", False):
+                _step_vertical_physics(game, actor, dt)
             continue
         if getattr(actor, "_player_controlled", False):
             _step_knockback_and_wall_slam(game, actor, dt)
             _step_vertical_physics(game, actor, dt)
             continue
 
-        if getattr(actor, "preset", "") == "mahoraga":
-            actor.base_y = 0.0
-            actor._jump_vy = 0.0
         _step_knockback_and_wall_slam(game, actor, dt)
         _step_vertical_physics(game, actor, dt)
 
-        target = _select_target(game, actor, all_actors)
+        if actor.identifier in special or actor.identifier in counters:
+            continue
+
+        # A windup belongs to the opponent it advertised. Aggro may change
+        # mid-tell (especially when a summon enters); choose anew *after*
+        # recovery, never redirect a committed attack onto an uninvolved actor.
+        intent = getattr(actor, "_committed_ai_target", None)
+        if intent and actor.ai_telegraph > 0.0 and actor.ai_pending_skill == intent[0]:
+            target = game.roster.actors.get(intent[1])
+            if (target is None or not target.alive or not getattr(target, "roster_visible", True)
+                    or not are_factions_hostile(actor.faction, target.faction)):
+                actor.ai_target_id = actor.ai_pending_skill = ""
+                actor._committed_ai_target = None
+                actor.ai_telegraph = 0.0
+                actor.ai_cooldown = max(actor.ai_cooldown, .35)
+                events.append(f"{actor.identifier}:commit_lost:{intent[0]}")
+                continue
+        else:
+            actor._committed_ai_target = None
+            target = _select_target(game, actor, all_actors)
         if target is None:
             actor.ai_target_id = ""
             continue
@@ -1063,13 +1323,13 @@ def step_all(game, dt: float) -> list[str]:
         actor.ai_target_id = target.identifier
         # Domain defense takes priority over optional movement. The named web
         # duel preserves its Phase 1 wind-up before a proactive opening cast.
-        if dm is not None and dm.can_expand(actor):
+        if dm is not None and dm.can_expand(actor) and getattr(actor, "stagger_remaining", 0.) <= 0.:
             dist_to_target = math.dist(actor.anchor, target.anchor)
             opening_allowed = (not getattr(game, "duel_preset", None)
                                or int(getattr(game, "battle_phase", 2)) >= 2)
             can_open = (opening_allowed and domain_engine.get_actor_domain_spec(target) is not None
                         and int(getattr(actor, "ai_cast_count", 0)) <= 4 and dist_to_target <= 32.0)
-            if dm.overlaps_hostile_field(actor) or can_open:
+            if dm.overlaps_hostile_field(actor, game) or can_open:
                 inst = dm.expand(game, actor)
                 if inst is not None:
                     actor.ai_telegraph = 0.0
@@ -1093,6 +1353,11 @@ def step_all(game, dt: float) -> list[str]:
 
         # Universal Tactical Timers (counter cooldown, recovery-open, punish buff)
         tactical_combat.step_tactical_timers(actor, dt)
+
+        # Environmental Furnace has its own telegraph clock in DomainManager;
+        # physics and tactical timers above continue, but no second AI cast.
+        if dm is not None and dm.is_furnace_charging(actor.identifier):
+            continue
 
         # Telegraph -> Execute state machine
         tele = float(getattr(actor, "ai_telegraph", 0.0))
@@ -1164,21 +1429,54 @@ def step_all(game, dt: float) -> list[str]:
                 skill = getattr(actor, "ai_pending_skill", "") or _pick_skill(actor, target, profile, game=game)
                 if not skill:
                     continue
-                if contextual_style and skill in (
-                    "arcane_impact", "spatial_slash", "cleave", "black_flash",
-                    "domain_amplification", "agito_serpent_lash",
-                ) and math.dist(_actor_pos(actor), _actor_pos(target)) > 14.0:
+                if contextual_style and float(getattr(actor, "domain_burnout", 0)) > 0:
+                    from shinjuku_duel import INNATE_CT_SKILLS
+                    if skill in INNATE_CT_SKILLS:
+                        actor.ai_pending_skill = ""
+                        actor.ai_cooldown = max(actor.ai_cooldown, .35)
+                        events.append(f"{actor.identifier}:cast_cancelled:{skill}:burnout")
+                        continue
+                if actor.preset == "ryomen_sukuna" and skill in ("summon_mahoraga", "summon_agito"):
+                    # Recovery, burnout or another summon can invalidate a
+                    # legal start before the cast dispatches its spawn hook.
+                    from shinjuku_duel import release_shadow, ten_shadows_status
+                    kind = skill.removeprefix("summon_")
+                    shadow = release_shadow(game, actor, kind, target)
+                    actor.ai_pending_skill = ""
+                    if shadow is None:
+                        gate = ten_shadows_status(actor, int(getattr(game, "battle_phase", 2)), game)[kind]
+                        actor.ai_cooldown = .35
+                        events.append(f"{actor.identifier}:summon_cancelled:{skill}:{gate['state']}")
+                    else:
+                        actor.ai_cast_count += 1
+                        actor._chant_hud_release = (skill, actor.ai_cast_count)
+                        actor.ai_cooldown = profile.attack_cooldown
+                        events.append(f"{actor.identifier}:{skill}:{shadow.identifier}")
+                    continue  # spawning allies is not a damaging hit against the foe
+                contact_skill = skill == "cleave" or (profile.seek_touch and skill in ("domain_amplification", "black_flash"))
+                if skill == "cleave":
+                    cast_id = getattr(actor, "_cleave_ai_windup_id", f"{actor.identifier}:{actor.ai_cast_count}:cleave")
+                    mark_cleave_release(game, actor, cast_id)
+                if (contact_skill and not cleave_can_reach(game, actor, target)) or (
+                    contextual_style and skill in (
+                        "arcane_impact", "spatial_slash", "black_flash",
+                        "domain_amplification", "agito_serpent_lash",
+                    ) and math.dist(_actor_pos(actor), _actor_pos(target)) > 14.0
+                ):
+                    if skill == "cleave" and not cleave_can_reach(game, actor, target):
+                        scene_skills.try_touch_surface(game, actor, target)
                     actor.ai_pending_skill = ""
                     actor.ai_cooldown = 0.35
                     events.append(f"{actor.identifier}:melee_out_of_reach:{skill}")
                     continue
-                spec = domain_engine.get_actor_domain_spec(actor)
+                spec = domain_engine.get_actor_domain_spec(actor, game)
                 if dm is not None and spec is not None and skill == spec.domain_id:
                     inst = dm.expand(game, actor, spec)
                     actor.ai_cooldown = profile.attack_cooldown
                     actor.ai_pending_skill = ""
                     if inst is not None:
                         actor.ai_cast_count = int(getattr(actor, "ai_cast_count", 0)) + 1
+                        actor._chant_hud_release = (skill, actor.ai_cast_count)
                         events.append(f"{actor.identifier}:domain_expand:{skill}")
                     continue
                 locked_world_slash = (
@@ -1191,26 +1489,31 @@ def step_all(game, dt: float) -> list[str]:
                         actor.ai_pending_skill = ""
                         actor.ai_cooldown = 0.35
                         continue
-                if feel is not None and skill in combat_feel.PROJECTILE_VISUALS and (dist >= 16.0 or locked_world_slash):
+                loadout = getattr(actor, "_vector_loadout", None)
+                plan = loadout.find_carrier(skill) if loadout is not None else None
+                if feel is not None and skill in combat_feel.PROJECTILE_VISUALS and (plan or dist >= 16.0 or locked_world_slash or skill in ("dismantle", "fuga_flame")):
                     base_dmg, _dt, dest_mode, dest_r, dest_str = SKILL_DAMAGE_PROFILE.get(
                         skill, (48.0, "impact", "blast", 5.5, 1.15)
                     )
-                    origin = _actor_pos(actor)
-                    aim = _actor_pos(target)
+                    shot_point = furnace_cast_point if skill == "fuga_flame" else _actor_pos
+                    origin = shot_point(actor)
+                    aim = shot_point(target)
                     if locked_world_slash:
                         # Aim was captured before the tell. No reacquisition after Blue moves.
                         aim = tuple(x + d for x, d in zip(origin, actor._duel_slash_vector))
-                    feel.spawn_projectile(
-                        actor.identifier,
-                        getattr(actor, "faction", "hostile"),
-                        skill,
-                        origin,
-                        aim,
-                        power=base_dmg,
-                        dest_mode=dest_mode,
-                        dest_radius=dest_r,
-                        strength=dest_str,
-                    )
+                    if plan:
+                        if float(getattr(actor, "domain_burnout", 0.0)) > 0.0 or not loadout.reserve(plan, float(getattr(game, "elapsed", 0.0))):
+                            actor.ai_pending_skill = ""
+                            actor.ai_cooldown = 0.35
+                            events.append(f"{actor.identifier}:loadout_unavailable:{skill}")
+                            continue
+                        feel.spawn_cast_plan(actor, plan, origin, aim, power=base_dmg, dest_mode=dest_mode,
+                                             dest_radius=dest_r, strength=dest_str)
+                    else:
+                        feel.spawn_projectile(
+                            actor.identifier, getattr(actor, "faction", "hostile"), skill, origin, aim,
+                            power=base_dmg, dest_mode=dest_mode, dest_radius=dest_r, strength=dest_str,
+                        )
                     actor.ai_cast_count = int(getattr(actor, "ai_cast_count", 0)) + 1
                     actor.ai_cooldown = profile.attack_cooldown
                     actor.ai_pending_skill = ""
@@ -1224,7 +1527,15 @@ def step_all(game, dt: float) -> list[str]:
                 if actor.preset == "ryomen_sukuna" and target.preset == "gojo_satoru":
                     from shinjuku_duel import record_completed_duel_skill
                     record_completed_duel_skill(actor, target, skill)
+                actor._chant_hud_release = (skill, actor.ai_cast_count)
             continue
+
+        if _space_while_recovering(game, actor, target, profile, dt):
+            if not getattr(actor, "_resetting_spacing", False):
+                tactical_combat.record_tactical_event(game, f"{actor.identifier} 拉开距离等待术式恢复", kind="reset_spacing")
+            actor._resetting_spacing = True
+            continue
+        actor._resetting_spacing = False
 
         # 1) Opening Long-Range Ambush Snipe (e.g. Gojo 200% Hollow Purple from beyond enemy vision!)
         if (
@@ -1235,6 +1546,7 @@ def step_all(game, dt: float) -> list[str]:
             and 24.0 <= dist <= profile.snipe_range
         ):
             actor._opening_snipe_used = True
+            actor._committed_ai_target = (profile.snipe_skill, target.identifier)
             actor.ai_pending_skill = profile.snipe_skill
             actor.ai_telegraph = max(0.30, profile.telegraph_time * 0.85)
             events.append(f"{actor.identifier}:ambush_snipe:{profile.snipe_skill}")
@@ -1258,9 +1570,16 @@ def step_all(game, dt: float) -> list[str]:
             # Pure melee gap-closer dash: burst lunge across the arena to punish kiting!
             dash_step = min(dist - profile.preferred_range * 0.6, 10.5)
             blocked_wall = _move_actor(game, actor, ux * dash_step, uz * dash_step)
-            if getattr(actor, "preset", "") != "mahoraga": actor._jump_vy = max(float(getattr(actor, "_jump_vy", 0.0)), 8.5)
+            # This step is horizontal; airborne maneuvers require legal purchase.
             actor._dash_cd = profile.dash_cooldown
             events.append(f"{actor.identifier}:gap_close_dash:{target.identifier}")
+        elif profile.seek_touch and dist <= profile.preferred_range + 1.5 and (
+            abs(_actor_pos(actor)[1] - _actor_pos(target)[1]) < _touch_radius(actor, target)
+            and math.dist(_actor_pos(actor), _actor_pos(target)) > _touch_radius(actor, target) - .15
+        ):
+            # Close the last gap rather than circling just outside reach.
+            # Expensive occlusion is checked on intent and release, not each step.
+            blocked_wall = _move_actor(game, actor, ux * speed * dt, uz * speed * dt)
         elif dist > profile.preferred_range + 1.5:
             blocked_wall = _move_actor(game, actor, ux * speed * dt, uz * speed * dt)
         else:
@@ -1268,13 +1587,13 @@ def step_all(game, dt: float) -> list[str]:
 
         if blocked_wall:
             # Parkour Wall-Kick Vault (R49): kick off the building facade and flank around!
-            if getattr(actor, "preset", "") != "mahoraga" and float(getattr(actor, "base_y", 0.0)) <= 4.0:
-                actor._jump_vy = max(float(getattr(actor, "_jump_vy", 0.0)), 13.5)
+            wall_mode, _ = vertical_traversal.launch(game, actor, (ux,uz), wall_only=True)
             _move_actor(game, actor, -uz * sign * 2.4, ux * sign * 2.4)
             _vre_pk = getattr(game, "vector_rule_engine", None)
-            if _vre_pk is not None and hasattr(_vre_pk, "record_rule"):
+            if wall_mode and _vre_pk is not None and hasattr(_vre_pk, "record_rule"):
                 _vre_pk.record_rule("R49", f"{actor.preset.upper()} 墙面蹬踏跃迁绕侧", outcome="wall_kick", dom=1.2, elapsed=float(getattr(game, "elapsed", 0.0)), cooldown=1.8)
-            events.append(f"{actor.identifier}:wall_kick")
+            if wall_mode:
+                events.append(f"{actor.identifier}:wall_kick")
 
         # 2.5) Update 4-Stage Battle Phase Director (universal across any boss duel)
         _combatants = [a for a in all_actors if a.alive and getattr(a, "roster_visible", True) and getattr(a, "max_hp", 0.0) >= 400.0]
@@ -1324,14 +1643,24 @@ def step_all(game, dt: float) -> list[str]:
             if actor.preset == "ryomen_sukuna" and target.preset == "gojo_satoru" and picked == "world_cutting_slash":
                 actor._duel_slash_target_id = target.identifier
                 actor._duel_slash_vector = tuple(b - a for a, b in zip(_actor_pos(actor), _actor_pos(target)))
+            actor._committed_ai_target = (picked, target.identifier)
+            if picked == "cleave":
+                actor._cleave_ai_windup_id = f"{actor.identifier}:ai-cleave:{round(now * 1000)}"
             actor.ai_pending_skill = picked
             actor.ai_telegraph = profile.telegraph_time
 
     # Universal hard actor-to-actor separation so fighters NEVER melt into one overlapping blob!
     _alive_sep = [a for a in all_actors if a.alive and getattr(a, "roster_visible", True) and getattr(a, "max_hp", 0.0) >= 300.0]
+    _blue_pull_pairs = {
+        frozenset((p.attacker_id, p.target_id))
+        for p in getattr(game, "_blue_punch_pulls", ())
+        if float(getattr(p, "remaining", 0.0)) > 0.0
+    }
     for _i in range(len(_alive_sep)):
         for _j in range(_i + 1, len(_alive_sep)):
             _a, _b = _alive_sep[_i], _alive_sep[_j]
+            if _blue_pull_pairs and frozenset((_a.identifier, _b.identifier)) in _blue_pull_pairs:
+                continue
             _dx = _b.anchor[0] - _a.anchor[0]
             _dz = _b.anchor[1] - _a.anchor[1]
             _d = math.hypot(_dx, _dz)
@@ -1346,6 +1675,7 @@ def step_all(game, dt: float) -> list[str]:
                 _move_actor(game, _b, _ux * _push, _uz * _push)
 
     combat_feel.step_actor_animations(game, dt, float(getattr(game, "elapsed", 0.0)))
+    _separate_overlapping_actors(game, all_actors)
     return events
 
 

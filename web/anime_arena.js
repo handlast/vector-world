@@ -1,23 +1,49 @@
+import { PurpleContactAccent, purpleLightRange } from "./purple_energy_fx.js";
+import { firstPersonFov, orbitInputEnabled } from "/camera_mode_policy.js";
+import { bindGojoVoxelActor } from "./gojo_voxel_adapter.js";
+import { bindVoxelRosterActor } from "./voxel_roster_adapter.js";
+import { BASIC_ATTACK_CYCLES } from "/basic_attack_motion.js";
+import { skillPixelMarkup } from "/skill_pixel_icons.js";
+import { syncDomainHud } from "/domain_hud.js";
+import { mountBlueFocus } from "/blue_focus_controls.js";
+import { makeDebrisHurl, updateDebrisHurl } from "/debris_hurl_fx.js";
+import { createChantHud } from "/chant_hud.js";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
-import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+import { WorldSlashOutputPass, preserveCutMask } from "/world_slash_negative.js";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
+import { flightKind, makeLimitlessFlow, advanceLimitless, makePurpleWake, updatePurpleWake } from "/limitless_flow_fx.js";
 import { createAnimeSkyDome, AnimeCinemaShader } from "/anime_shaders.js";
 import { ImpactPulseTracker } from "/impact_pulse.js";
+import { makeFurnacePlume, updateFurnacePlume } from "/furnace_flame_fx.js";
+import { isTravelingSlash, makeDismantleBlade, makeProjectileElementArt, projectileArtTraits, SlashContactFx } from "/slash_contact_fx.js";
+import { DismantleContactFx } from "/dismantle_contact_fx.js";
+import { SlashSpreadFx } from "/slash_spread_fx.js";
+import { SurfaceCutFx } from "/surface_cut_fx.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { VRMLoaderPlugin, VRMUtils } from "/vendor/three-vrm/three-vrm.module.min.js";
 import { VectorArenaRenderer } from "/vector_renderer.js";
+import { MacroCityRenderer } from "/macro_city_renderer.js";
 import { AnimeFxDirector } from "/anime_fx_director.js";
 import { WorldSlashFx } from "/world_slash_fx.js";
 import { AnimeAudioSynth } from "/anime_audio.js";
 import { AnimeCombatRig } from "/anime_combat_rig.js";
+import { DualScaleArenaRig } from "/prototypes/dual_scale_arena_rig.js";
 import { DomainClashVfx } from "/domain_clash_vfx.js";
 import { CinematicCameraRig } from "/cinematic_camera_rig.js";
+import { autonomousDuel, cinematicSubjects } from "/duel_readability.js";
+import { tenShadowsLabels } from "/ten_shadows_status.js";
+import { bindFpsPointers, FpsControls, fpsSight, lookAfterDelta } from "/fps_controls.js";
 import { FpsHandRig } from "/fps_hand_rig.js";
-import { FpsWatchGestures, isFpsDuelist, isWatchableDuelist, preferredDuelist } from "/fps_gestures.js";
+import { FpsWatchGestures, isFpsDuelist, isWatchableDuelist, playerFpsGesture, preferredDuelist } from "/fps_gestures.js";
+import { ArenaSceneFrames, isCompleteVectorSnapshot } from "/arena_scene_frames.js";
+import { comparisonView } from "/skill_ab_view.js";
+import { SkillComparisonControls } from "/skill_ab_controls.js";
+import { SkillComparisonFx } from "/skill_ab_fx.js";
+import { AdaptationWheelMotion, MAHORAGA_STAGE_MAX, readMahoragaAdaptation } from "/mahoraga_adaptation.js";
 
 const $ = (selector) => document.querySelector(selector);
 const ui = {
@@ -43,10 +69,14 @@ const ui = {
   gojoDelay: $("#gojo-delay"),
   gojoHp: $("#gojo-hp"),
   gojoTags: $("#gojo-tags"),
+  gojoBuffs: $("#gojo-buffs"),
   sukunaHealth: $("#sukuna-health"),
   sukunaDelay: $("#sukuna-delay"),
   sukunaHp: $("#sukuna-hp"),
   sukunaTags: $("#sukuna-tags"),
+  sukunaBuffs: $("#sukuna-buffs"),
+  tenShadows: $("#ten-shadows-status"),
+  summonLabels: [$("#ten-shadows-mahoraga"), $("#ten-shadows-agito")],
   slowmo: $("#slowmo-btn"),
   camera: $("#camera-btn"),
   cameraModeLabel: $("#camera-mode-label"),
@@ -69,6 +99,8 @@ const ui = {
   dropVeil: $("#drop-veil"),
 };
 
+const chantHud = createChantHud();
+
 const COLORS = {
   cyan: 0x5cf4ff,
   cyanHot: 0xd9feff,
@@ -79,7 +111,9 @@ const COLORS = {
   white: 0xffffff,
 };
 
-const captureMode = new URLSearchParams(location.search).has("capture");
+const route = new URLSearchParams(location.search);
+const captureMode = route.has("capture");
+const opensAsPlayer = route.get("play") === "1";
 const renderer = new THREE.WebGLRenderer({
   canvas: $("#stage"),
   antialias: true,
@@ -89,22 +123,36 @@ const renderer = new THREE.WebGLRenderer({
 });
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.08;
+renderer.toneMappingExposure = 0.96;
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
 renderer.setSize(window.innerWidth, window.innerHeight, false);
 
 const scene = new THREE.Scene();
+const purpleContact = new PurpleContactAccent(scene);
+const purpleLight = new THREE.PointLight(0xef71ff,0,0,2);
+scene.add(purpleLight);
 scene.background = new THREE.Color(0x03050c);
-scene.fog = new THREE.FogExp2(0x080b18, 0.0045);
+scene.fog = new THREE.FogExp2(0x34304b, 0.0072);
 const vectorRenderer = new VectorArenaRenderer(scene);
+const macroCityRenderer = new MacroCityRenderer(scene);
+const shrineSupport = (x,z,ceiling) => usesVectorCity() ? vectorRenderer.supportBelow(x,z,ceiling) : .02;
+const shrineFooting = (origin,yaw,reach) => usesVectorCity()
+  ? vectorRenderer.shrineFooting(origin,yaw,reach) : null;
 const fxDirector = new AnimeFxDirector(scene);
 const worldSlashFx = new WorldSlashFx(scene);
 const domainClashVfx = new DomainClashVfx(scene);
 const animeAudio = new AnimeAudioSynth();
 const combatRigs = new Map();
 let vectorMode = true;
+const skillAB = new SkillComparisonControls($, send, () => setPromptDock(false));
+const skillABFx = new SkillComparisonFx(scene);
+const slashContactFx = new SlashContactFx(scene);
+const dismantleContactFx = new DismantleContactFx(scene);
+const slashSpreadFx = new SlashSpreadFx(scene);
+const surfaceCutFx = new SurfaceCutFx(scene, vectorRenderer.envLayer);
 
 const camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.1, 420);
+const COMPARISON_FOV = 46;
 camera.position.set(0.5, 7.0, 15);
 
 const controls = new OrbitControls(camera, renderer.domElement);
@@ -114,7 +162,12 @@ const cinematicRig = new CinematicCameraRig(camera, controls);
 const fpsHands = new FpsHandRig(camera);
 let fpsYaw = 0;
 let fpsPitch = -0.05;
-let fpsDashCooldownUntil = 0;
+const fpsInput = new FpsControls();
+const fpsMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+const fpsViewRay = new THREE.Vector3();
+let nonFpsFov = 46;
+let fpsStrideAt = -Infinity;
+let fpsLastAnchor = null;
 
 // Player reticle and a small read-only watch label for the two first-person modes.
 const fpsUi = (() => {
@@ -123,7 +176,7 @@ const fpsUi = (() => {
   cross.innerHTML =
     '<i class="ret-tick ret-t"></i><i class="ret-tick ret-b"></i>' +
     '<i class="ret-tick ret-l"></i><i class="ret-tick ret-r"></i>' +
-    '<span class="ret-dot"></span>';
+    '<span class="ret-dot"></span><span class="ret-charge" aria-hidden="true"><b></b></span>';
   document.body.appendChild(cross);
 
   const bar = document.createElement("div");
@@ -134,9 +187,9 @@ const fpsUi = (() => {
   btn.id = "fps-toggle-btn";
   btn.className = "utility-button";
   btn.type = "button";
-  btn.title = "P：进入/退出玩家第一视角，可操控角色";
+  btn.title = "P：操控主角并进入第一人称，再按一次回到观战";
   btn.setAttribute("aria-pressed", "false");
-  btn.innerHTML = "<kbd>P</kbd><span>玩家视角</span>";
+  btn.innerHTML = "<kbd>P</kbd><span>操控主角</span>";
   const utilPanel = document.querySelector(".utility-panel");
   const watchBtn = document.createElement("button");
   watchBtn.id = "fps-watch-btn";
@@ -149,6 +202,27 @@ const fpsUi = (() => {
 
   return { cross, bar, btn, watchBtn };
 })();
+
+let slashHold = null;
+const canChargeSlash = () => cameraMode === "player" &&
+  state?.actors?.some((a) => a.id === playerActorId && a.preset === "ryomen_sukuna" && a.hp > 0);
+function startSlashHold(skill, token) {
+  if (slashHold || !canChargeSlash()) return false;
+  if (!send({ type: "slash_charge", phase: "start", actor_id: playerActorId, skill,
+    yaw: fpsYaw, pitch: fpsPitch, view: "first_person" })) return false;
+  slashHold = { actor_id: playerActorId, skill, token };
+  return true;
+}
+function finishSlashHold(phase, token = null) {
+  if (!slashHold || (token !== null && token !== slashHold.token)) return false;
+  const { actor_id, skill } = slashHold;
+  slashHold = null;
+  fpsUi.cross.classList.remove("charging-slash");
+  if (socket?.readyState === WebSocket.OPEN) {
+    send({ type: "slash_charge", phase, actor_id, skill, yaw: fpsYaw, pitch: fpsPitch, view: "first_person" });
+  }
+  return true;
+}
 
 let crosshairPulseTimer = null;
 function pulseCrosshair() {
@@ -169,17 +243,20 @@ function renderFpsSkillbar(preset, watching = false) {
   if (watching) {
     fpsUi.bar.innerHTML = `<span class="fps-who">${name} · AI 第一视角</span>` +
       `<span class="fps-slot">${spectatorAutoFollow ? "自动跟随施术" : "锁定观战角色"}</span>` +
-      '<span class="fps-slot"><kbd>G</kbd>换人</span><span class="fps-slot"><kbd>O</kbd>退出</span>';
+      `<span class="fps-slot"><kbd>G</kbd>${skillPixelMarkup("swap_actor")}换人</span><span class="fps-slot"><kbd>O</kbd>退出</span>`;
     return;
   }
   const slots = isSukuna
-    ? [["1","解"],["2","捌"],["3","灶·开"],["4","黑闪"],["5","伏魔御厨子"],["6","世界斩"],["R","反转"],["G","换五条"]]
-    : [["1","苍"],["2","赫"],["3","虚式茈"],["4","黑闪"],["5","无量空处"],["6","无限制茈"],["R","反转"],["G","换宿傩"]];
+    ? [["1","解·按住","dismantle"],["2","捌·按住","cleave"],["3","灶·开","fuga_flame"],["F","借楼突击","terrain_vault"],["5","伏魔御厨子","malevolent_shrine"],["6","世界斩","world_cutting_slash"],["R","反转","rct"],["G","换五条","swap_actor"]]
+    : [["1","苍","lapse_blue"],["2","赫","reversal_red"],["3","虚式茈","hollow_purple"],["F","苍移/借楼","terrain_vault"],["5","无量空处","unlimited_void"],["6","无限制茈","unlimited_purple"],["7","落花","falling_blossom_emotion"],["8","缩域","shrink_domain"],["R","反转","rct"],["G","换宿傩","swap_actor"]];
+  const action = ([k, lbl, icon]) => `<button type="button" class="fps-slot" data-fps-key="${k}"${k === "5" ? " data-domain-slot" : ""} aria-label="${lbl}"><kbd>${k}</kbd>${skillPixelMarkup(icon)}${lbl}</button>`;
   fpsUi.bar.innerHTML = `<span class="fps-who">${name} · 玩家第一视角</span>` +
-    slots.map(([k, lbl]) => `<span class="fps-slot"><kbd>${k}</kbd>${lbl}</span>`).join("") +
-    `<span class="fps-slot"><kbd>LMB</kbd>平A</span><span class="fps-slot"><kbd>Space</kbd>瞬步</span>`;
+    [...slots, ["LMB","平A","basic_attack"], ["Space","瞬步","dash"], ["Shift","冲刺／爬墙／空闪","dash"]].map(action).join("");
 }
 renderFpsSkillbar("gojo_satoru");
+for (const button of document.querySelectorAll("[data-skill-icon]")) {
+  button.insertAdjacentHTML("afterbegin", skillPixelMarkup(button.dataset.skillIcon));
+}
 controls.enableDamping = true;
 controls.dampingFactor = 0.08;
 controls.enablePan = true;
@@ -208,10 +285,10 @@ const bloom = new UnrealBloomPass(
   0.16,
   0.94,
 );
-composer.addPass(bloom);
+composer.addPass(preserveCutMask(bloom));
 const cinemaPass = new ShaderPass(AnimeCinemaShader);
 composer.addPass(cinemaPass);
-composer.addPass(new OutputPass());
+composer.addPass(new WorldSlashOutputPass());
 
 const animeSky = createAnimeSkyDome();
 scene.add(animeSky.mesh);
@@ -221,6 +298,7 @@ const clock = new THREE.Clock();
 const actors = new Map();
 const buildings = new Map();
 const projectiles = new Map();
+const wristReleases = new Map(); // cosmetic phase keyed by an authoritative projectile spawn
 const blackHoles = new Map();
 const domains = new Map();
 const slashEffects = new Map();
@@ -232,17 +310,39 @@ document.body.append(floatingLayer);
 
 let socket = null;
 let state = null;
+let mahoragaAdaptation = null;
 let reconnectTimer = null;
 let messageTimer = null;
 let toastTimer = null;
-let currentScene = "shibuya_crossing";
+let currentScene = route.get("scene") || "tokyo_10km";
 let currentPhase = 1;
 let lastMessage = "";
 const impactPulses = new ImpactPulseTracker();
-let lastStateTick = 0;
+const sceneFrames = new ArenaSceneFrames();
+let sceneFrameTimer = null;
+let manualSceneFrameRequest = false;
+const SCENE_FRAME_TIMEOUT = 1500;
 let lastImpactKind = "";
 let hitstopUntil = 0;
 let cameraShake = 0;
+let hurtVignetteAlpha = 0;
+let hitmarkerAlpha = 0;
+let hitmarkerColor = "#ffffff";
+const prevActorHpMap = new Map();
+
+const hurtVignette = $("#fps-hurt-vignette");
+const hitmarker = $("#fps-hitmarker");
+
+function flashHurtVignette(intensity = 0.85) {
+  hurtVignetteAlpha = Math.max(hurtVignetteAlpha, Math.min(1, intensity));
+  cameraShake = Math.max(cameraShake, 0.24 * Math.min(1.5, intensity + 0.35));
+}
+
+function flashHitmarker(heavy = false) {
+  hitmarkerAlpha = 1.0;
+  hitmarkerColor = heavy ? "#ffd15c" : "#ffffff";
+  cameraShake = Math.max(cameraShake, heavy ? 0.14 : 0.06);
+}
 let manualCameraUntil = 0;
 let cinematicImpactUntil = 0;
 let cinematicDomainUntil = 0;
@@ -252,8 +352,9 @@ let externalModel = null;
 let externalVRM = null;
 let firstStateReceived = false;
 let cameraMode = "cinematic";
+document.body.classList.add("camera-cinematic");
 let playerActorId = "";
-let lastPlayerFpsActorId = "";
+const syncBlueFocus = mountBlueFocus(fpsUi.bar, () => fpsInputEnabled() ? playerActorId : null, send);
 let spectatorActorId = "";
 let lastWatchActorId = "";
 let spectatorAutoFollow = true;
@@ -262,7 +363,6 @@ const fpsWatchAim = new THREE.Vector3();
 const fpsWatchDirection = new THREE.Vector3();
 const pressedKeys = new Set();
 let lastPlayerCommand = 0;
-let lastPlayerSkill = "";
 
 const performanceProbe = {
   frameCount: 0,
@@ -559,7 +659,7 @@ function makeMahoraga() {
   head.add(wheel);
   const rim = new THREE.Mesh(
     new THREE.TorusGeometry(0.88, 0.055, 6, 32),
-    new THREE.MeshBasicMaterial({ color: new THREE.Color(COLORS.gold).multiplyScalar(2.5) }),
+    new THREE.MeshBasicMaterial({ color: 0xd5aa64 }),
   );
   wheel.add(rim);
   for (let index = 0; index < 8; index += 1) {
@@ -571,6 +671,11 @@ function makeMahoraga() {
     spoke.position.set(Math.cos((index / 8) * Math.PI) * 0.4, Math.sin((index / 8) * Math.PI) * 0.4, 0);
     wheel.add(spoke);
   }
+  const wheelMarker = new THREE.Mesh(new THREE.SphereGeometry(0.091, 8, 6),
+    new THREE.MeshBasicMaterial({ color: 0xffe0a3, toneMapped: false }));
+  wheelMarker.name = "mahoraga-wheel-turn-mark";
+  wheelMarker.position.set(0, 0.88, 0.066);
+  wheel.add(wheelMarker);
 
   const leftArm = limb(torso, 0xd8d3ca, 1.48, 0.18, -0.72, 1.25);
   const rightArm = limb(torso, 0xd8d3ca, 1.48, 0.18, 0.72, 1.25);
@@ -589,9 +694,12 @@ function makeMahoraga() {
   rightElbow.add(sword);
   return {
     root, visual, hips, torso, head, headMesh: skull, wheel,
+    wheelMarker, wheelRim: rim,
+    wheelCue: new AdaptationWheelMotion(globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches),
     limbs: { leftArm, rightArm, leftElbow, rightElbow, leftLeg, rightLeg, leftKnee, rightKnee },
     hands: [],
     baseHeight: 5.6,
+    metricVisualScale: true,
     pose: "idle",
     time: 0,
   };
@@ -762,7 +870,7 @@ function normalizeExternalModel(source, vrm = null) {
 }
 
 function createActorModel(preset) {
-  if (preset === "gojo_satoru" && externalModel) {
+  if (preset === "gojo_satoru" && externalModel && !skillAB.active) {
     const normalized = normalizeExternalModel(externalModel, externalVRM);
     const root = normalized.wrapper;
     const rig = {
@@ -773,7 +881,7 @@ function createActorModel(preset) {
       head: root,
       limbs: {},
       hands: [],
-      baseHeight: 5.5,
+      baseHeight: 5.4,
       pose: "idle",
       time: 0,
       external: true,
@@ -908,11 +1016,16 @@ function applyExternalPose(model, actorState, dt) {
   model.model.rotation.x *= Math.exp(-8 * dt);
 }
 
-function updateActor(model, actorState, rawDt) {
+function updateActor(model, actorState, rawDt, adaptation = null) {
   const dt = performance.now() < hitstopUntil ? 0 : Math.min(rawDt, 0.05);
   model.time += dt;
-  const actorScale = THREE.MathUtils.clamp(Number(actorState.scale) || 1, 0.35, 3);
-  model.root.scale.lerp(new THREE.Vector3(actorScale, actorScale, actorScale), 1 - Math.exp(-9 * dt));
+  const actorScale = Number.isFinite(actorState.body_height)&&actorState.body_height>0 ?
+    actorState.body_height/Math.max(.01,model.baseHeight) :
+    THREE.MathUtils.clamp(Number(actorState.scale) || 1, 0.35, 3);
+  const metricVisual = model.metricVisualScale && Number.isFinite(actorState.body_height) && actorState.body_height > 0;
+  const scaleNode = metricVisual ? model.visual : model.root;
+  if (model.metricVisualScale) (metricVisual ? model.root : model.visual).scale.setScalar(1);
+  scaleNode.scale.lerp(new THREE.Vector3(actorScale, actorScale, actorScale), 1 - Math.exp(-9 * dt));
   const target = new THREE.Vector3(...actorState.pos);
   model.root.position.lerp(target, 1 - Math.exp(-14 * dt));
   model.root.rotation.y = dampAngle(model.root.rotation.y, actorState.yaw, 16, dt);
@@ -972,11 +1085,16 @@ function updateActor(model, actorState, rawDt) {
     model.limbs.rightKnee.rotation.x = 0.72;
     model.limbs.leftArm.rotation.z -= 0.42;
     model.limbs.rightArm.rotation.z += 0.42;
-  } else if (pose === "hit") {
-    model.torso.rotation.x = 0.32;
-    model.torso.rotation.z = Math.sin(model.time * 38) * 0.07;
-    model.limbs.leftArm.rotation.z -= 0.35;
-    model.limbs.rightArm.rotation.z += 0.35;
+  } else if (pose === "hit" || pose === "hit_heavy") {
+    const heavy = pose === "hit_heavy";
+    model.torso.rotation.x = heavy ? 0.56 : 0.36;
+    model.hips.rotation.x = heavy ? 0.16 : 0.08;
+    model.torso.rotation.z = Math.sin(model.time * 44) * (heavy ? 0.14 : 0.08);
+    model.head.rotation.x = heavy ? 0.35 : 0.18;
+    model.limbs.leftArm.rotation.z -= heavy ? 0.58 : 0.38;
+    model.limbs.rightArm.rotation.z += heavy ? 0.58 : 0.38;
+    model.limbs.leftArm.rotation.x = heavy ? -0.45 : -0.22;
+    model.limbs.rightArm.rotation.x = heavy ? -0.45 : -0.22;
   } else if (pose === "stun") {
     model.torso.rotation.z = Math.sin(model.time * 12) * 0.04;
     model.head.rotation.z += Math.sin(model.time * 8.5) * 0.08;
@@ -987,15 +1105,39 @@ function updateActor(model, actorState, rawDt) {
     model.limbs.rightArm.rotation.x = -Math.sin(model.time * 1.8) * 0.035;
   }
   if (model.wheel) {
-    model.wheel.rotation.z += dt * (1.4 + (actorState.tags.some((tag) => tag.startsWith("WHEEL")) ? 1.3 : 0));
+    model.wheelCue.sync(adaptation);
+    model.wheelCue.step(dt);
+    model.wheel.rotation.z = model.wheelCue.rotation;
+    model.wheelRim.material.color.setHex(0xd5aa64).multiplyScalar(1 + 0.38 * model.wheelCue.pulse);
+    model.wheelMarker.scale.setScalar(1 + 0.17 * model.wheelCue.pulse);
   }
   model.visual.rotation.x *= Math.exp(-8 * dt);
   model.hips.rotation.y *= Math.exp(-7 * dt);
   model.torso.rotation.y *= Math.exp(-6 * dt);
+
+  const flash = Math.max(0, Math.min(1, Number(actorState.hit_flash) || 0));
+  if (flash > 0.02 || model._wasHitFlashing) {
+    model.visual.traverse((child) => {
+      if (!child.isMesh || !child.material || !child.material.emissive) return;
+      const mat = child.material;
+      if (mat.userData.__origEmissiveHex === undefined) {
+        mat.userData.__origEmissiveHex = mat.emissive.getHex();
+        mat.userData.__origEmissiveInt = mat.emissiveIntensity ?? 1.0;
+      }
+      if (flash > 0.02) {
+        mat.emissive.setHex(0xff5245);
+        mat.emissiveIntensity = Math.max(mat.userData.__origEmissiveInt, 0.45 + flash * 1.65);
+      } else {
+        mat.emissive.setHex(mat.userData.__origEmissiveHex);
+        mat.emissiveIntensity = mat.userData.__origEmissiveInt;
+      }
+    });
+    model._wasHitFlashing = flash > 0.02;
+  }
 }
 
 function spawnAfterimages(model, actorState) {
-  if (afterimages.length >= 2) return;
+  if (ghosts.length >= 2) return;
   for (let index = 0; index < 1; index += 1) {
     const clone = model.visual.clone(true);
     clone.position.copy(model.root.position);
@@ -1032,14 +1174,14 @@ function updateGhosts(dt) {
 }
 
 function setupLighting() {
-  scene.add(new THREE.HemisphereLight(0x8ebdff, 0x07040b, 1.05));
-  const moon = new THREE.DirectionalLight(0xbadaff, 3.15);
-  moon.position.set(-32, 54, 22);
+  scene.add(new THREE.HemisphereLight(0xc2d4f5, 0x624357, 0.86));
+  const moon = new THREE.DirectionalLight(0xe2e8ff, 2.05);
+  moon.position.set(-32, 54, -22);
   scene.add(moon);
-  const cyan = new THREE.PointLight(COLORS.cyan, 75, 62, 1.7);
+  const cyan = new THREE.PointLight(0x7cbcff, 54, 62, 1.7);
   cyan.position.set(-18, 8, -6);
   scene.add(cyan);
-  const red = new THREE.PointLight(COLORS.red, 92, 72, 1.8);
+  const red = new THREE.PointLight(0xff7857, 65, 72, 1.8);
   red.position.set(18, 7, 6);
   scene.add(red);
   const gold = new THREE.PointLight(COLORS.gold, 35, 44, 2);
@@ -1113,7 +1255,6 @@ function buildCity(description) {
       emissive: 0xffffff,
       emissiveMap: facade,
       emissiveIntensity: 0.72,
-      roughness: 1,
     });
     const geometry = new THREE.BoxGeometry(width, height, depth);
     const mesh = outlinedMesh(geometry, material, { scale: 1.006 });
@@ -1200,7 +1341,7 @@ function syncGlbArenaShells(description) {
   }
 }
 function updateBuildings(description) {
-  if (vectorMode) return;
+  if (usesVectorCity()) return;
   initShibuyaTowerGlb();
   syncGlbArenaShells(description);
   if (buildings.size === 0) buildCity(description);
@@ -1243,8 +1384,12 @@ function buildGround() {
   horizonApron.name = "far-city-ground-apron";
   const decor = new THREE.Group();
   decor.name = "simple-mode-road-markings";
-  groundLandscape = { backing: ground, decor };
-  scene.add(ground, horizonApron, decor);
+  const macroBacking = new THREE.Mesh(new THREE.PlaneGeometry(10000, 10000), groundMaterial);
+  macroBacking.rotation.x = -Math.PI * .5;
+  macroBacking.position.y = -4.8;
+  macroBacking.visible = false;
+  groundLandscape = { backing: ground, horizonApron, macroBacking, decor };
+  scene.add(ground, horizonApron, macroBacking, decor);
 
   const roadMaterial = toon(0x090d16);
   for (const [x, z, w, d] of [[0, 0, 24, 330], [0, 0, 330, 24]]) {
@@ -1287,11 +1432,12 @@ function buildGround() {
   beam.position.y = 5.72;
   shrine.add(beam);
   shrine.position.set(0, 0, -27);
+  groundLandscape.shrine = shrine;
   scene.add(shrine);
 }
 
 function syncRigidBlocks(blocks) {
-  if (vectorMode) {
+  if (usesVectorCity()) {
     if (projectiles.rigidBlocks) {
       for (const object of projectiles.rigidBlocks.values()) {
         scene.remove(object);
@@ -1334,13 +1480,14 @@ const projectileDirection = new THREE.Vector3();
 const TRAIL_SAMPLES = 24;
 
 function removeProjectile(projectile) {
-  scene.remove(projectile.group, projectile.trail);
+  scene.remove(projectile.group);
+  if (projectile.trail) scene.remove(projectile.trail);
   projectile.group.traverse((child) => {
     child.geometry?.dispose();
     child.material?.dispose();
   });
-  projectile.trail.geometry.dispose();
-  projectile.trail.material.dispose();
+  projectile.trail?.geometry.dispose();
+  projectile.trail?.material.dispose();
 }
 
 function syncProjectiles(items) {
@@ -1352,17 +1499,28 @@ function syncProjectiles(items) {
     }
   }
   for (const item of items) {
+    const cuttingEdge = isTravelingSlash(item);
     let object = projectiles.get(item.id);
+    if (object && (object.cuttingEdge !== cuttingEdge || object.skill !== item.skill)) {
+      removeProjectile(object);
+      projectiles.delete(item.id);
+      object = null;
+    }
     if (!object) {
-      object = makeProjectile(item);
+      object = makeProjectile(item, cuttingEdge);
       projectiles.set(item.id, object);
-      scene.add(object.group, object.trail);
+      object.skill=item.skill;
+      if (cuttingEdge && typeof item.owner_id==="string") wristReleases.set(item.owner_id,performance.now());
+      scene.add(object.group);
+      if (object.trail) scene.add(object.trail);
     }
     object.group.position.set(...item.pos);
     projectileDirection.set(...item.velocity);
     if (projectileDirection.lengthSq() > 0.01) {
       object.group.quaternion.setFromUnitVectors(projectileAxis, projectileDirection.normalize());
     }
+    if (object.flow?.kind==="purple" || object.flow?.kind==="red") { updatePurpleWake(object.trail,item); continue; }
+    if (!object.trail) continue;
     const samples = item.trail.slice(-(TRAIL_SAMPLES - 1));
     samples.push(item.pos);
     for (let i = 0; i < samples.length; i += 1) object.trailPoints.setXYZ(i, ...samples[i]);
@@ -1371,21 +1529,39 @@ function syncProjectiles(items) {
   }
 }
 
-function makeProjectile(item) {
-  const group = new THREE.Group();
+function makeProjectile(item, cuttingEdge = false) {
+  if (item.skill === "debris_hurl") return makeDebrisHurl(item);
+  if (item.skill === "fuga_flame") {
+    const group=makeFurnacePlume(item.radius);
+    const art=makeProjectileElementArt(item.radius,{...projectileArtTraits(item),fire:false},false);
+    if (art) group.add(art);
+    return { group, cuttingEdge:false, furnace:true };
+  }
+  const traits = projectileArtTraits(item);
+  const { fire: thermal, electric } = traits;
+  let edgeColor = item.color;
+  if (thermal || electric) edgeColor = new THREE.Color(item.color).lerp(new THREE.Color(thermal ? "#ffad50" : "#76dbff"), 0.72);
+  const group = cuttingEdge ? makeDismantleBlade(item.radius, edgeColor) : new THREE.Group();
   const pale = new THREE.Color(item.color).lerp(new THREE.Color("#fff0fc"), 0.44);
-  const core = new THREE.Mesh(
-    new THREE.IcosahedronGeometry(item.radius * 0.60, 1),
-    new THREE.MeshBasicMaterial({ color: pale }),
-  );
-  core.scale.set(0.62, 0.62, 1.38);
-  group.add(core);
-  const contour = new THREE.Mesh(
-    new THREE.TorusGeometry(item.radius * 0.47, item.radius * 0.065, 4, 18),
-    new THREE.MeshBasicMaterial({ color: item.color }),
-  );
-  contour.position.z = -item.radius * 0.28;
-  group.add(contour);
+  const kind=flightKind(item.skill);
+  if(kind && !cuttingEdge){
+    const flow=makeLimitlessFlow(kind);group.add(flow.root);flow.root.scale.setScalar(item.radius);
+    const art=makeProjectileElementArt(item.radius,traits,false);if(art)group.add(art);
+    return {group,flow,cuttingEdge:false,trail:kind==="purple"||kind==="red"?makePurpleWake(kind):null};
+  }
+  if (!cuttingEdge) {
+    const core=new THREE.Mesh(new THREE.IcosahedronGeometry(item.radius*.60,1),new THREE.MeshBasicMaterial({color:pale}));
+    core.scale.set(.62,.62,1.38);group.add(core);
+    const contour=new THREE.Mesh(new THREE.TorusGeometry(item.radius*.47,item.radius*.042,5,32),
+      new THREE.MeshBasicMaterial({color:edgeColor}));
+    contour.position.z=-item.radius*.28;
+    group.add(contour);
+  }
+  const elementArt = makeProjectileElementArt(item.radius, traits, cuttingEdge);
+  if (elementArt) group.add(elementArt);
+  // Even the faint centerline made the cut read as a laser. The blade
+  // carries a transverse aftercut instead, with no line along its flight.
+  if (cuttingEdge) return { group, cuttingEdge };
   const trailPoints = new THREE.BufferAttribute(new Float32Array(TRAIL_SAMPLES * 3), 3);
   trailPoints.setUsage(THREE.DynamicDrawUsage);
   const trailGeometry = new THREE.BufferGeometry();
@@ -1394,7 +1570,7 @@ function makeProjectile(item) {
     color: item.color, transparent: true, opacity: 0.68, depthWrite: false,
   }));
   trail.frustumCulled = false;
-  return { group, trail, trailPoints };
+  return { group, trail, trailPoints, cuttingEdge };
 }
 
 function slashSignature(arc) {
@@ -1460,7 +1636,7 @@ function makeSlashEffect(item) {
     return { group, created: performance.now(), kind: "limitless" };
   }
 
-  // Refined Sukuna Dismantle (long-range parallel triple arcs) vs Cleave (close-range spiderweb cross-grid)
+  // Legacy style for other, unclassified slash arcs; not 解 or 捌.
   const distSq = start.distanceToSquared(end);
   const isDismantle = distSq > 64.0;
   const bladeMat = new THREE.MeshBasicMaterial({
@@ -1646,7 +1822,7 @@ function syncDomains(items, events, actors) {
   const authoritative = Array.isArray(events);
   const wasClashing = domainClashVfx.wasClashing;
   const clashPoint = authoritative ? events.findLast((event) => event.kind === "clash_start")?.point : null;
-  const freshDomain = domainClashVfx.sync(items, { authoritative, clashPoint });
+  const freshDomain = domainClashVfx.sync(items, { authoritative, clashPoint, events, actors });
   if (authoritative) {
     fxDirector.syncDomainEvents(events, items, actors);
   } else if (domainClashVfx.wasClashing && !wasClashing) {
@@ -1722,6 +1898,9 @@ function spawnBlackFlashLightning() {
       depthWrite: false,
     }),
   );
+  redOutline.material.side = THREE.BackSide;
+  redOutline.renderOrder = 1;
+  blackCore.renderOrder = 2;
   scene.add(redOutline);
   lightning.push({ mesh: redOutline, life: 0.22 });
 }
@@ -1742,6 +1921,8 @@ function updateLightning(dt) {
     item.life -= dt;
     item.mesh.material.opacity = Math.max(0, item.life / 0.18);
     if (item.life <= 0) {
+      item.mesh.geometry.dispose();
+      item.mesh.material.dispose();
       scene.remove(item.mesh);
       lightning.splice(index, 1);
     }
@@ -1788,7 +1969,20 @@ const cameraModes = [
   ["player", "玩家控制"],
 ];
 
+function clearFpsInput() {
+  fpsInput.clear();
+  pressedKeys.clear();
+  fpsLastAnchor = null;
+  fpsStrideAt = -Infinity;
+}
+function fpsInputEnabled() {
+  return cameraMode === "player" && !skillAB.active && !skillAB.request && !sceneFramePending()
+    && ui.promptDock.hidden && skillAB.dock.hidden && !document.hidden;
+}
+
 function setPlayerFpsActor(actor) {
+  finishSlashHold("cancel");
+  clearFpsInput();
   playerActorId = actor.id;
   fpsHands.clearGesture();
   fpsHands.setPreset(actor.preset);
@@ -1796,25 +1990,47 @@ function setPlayerFpsActor(actor) {
   // Bridge yaw points down model +Z, while the manual camera looks along -Z.
   fpsYaw = (actor.yaw ?? 0) + Math.PI;
   fpsPitch = -0.04;
-  send({ type: "player_control", actor_id: actor.id, active: true });
+  if (send({ type: "player_control", actor_id: actor.id, active: true })) lastPlayerCommand = performance.now();
 }
 
 function setCameraMode(mode) {
+  if (skillAB.active || skillAB.request) return;
   const next = cameraModes.find(([key]) => key === mode);
   if (!next || mode === cameraMode) return;
+  finishSlashHold("cancel");
+  const previousFps = cameraMode === "player" || cameraMode === "spectate";
+  const nextFps = mode === "player" || mode === "spectate";
+  if (!previousFps && nextFps) nonFpsFov = camera.fov;
+  if (previousFps && !nextFps) {
+    if (mode !== "fixed") {
+      camera.fov = nonFpsFov;
+      camera.updateProjectionMatrix();
+    }
+    // Start orbit from the view just left, not an old camera's target.
+    const look = camera.getWorldDirection(new THREE.Vector3());
+    controls.target.copy(camera.position).addScaledVector(look, 12);
+  }
+  cameraShake = 0;
+  if (cameraMode === "player") {
+    hurtVignetteAlpha = 0;
+    hitmarkerAlpha = 0;
+    hurtVignette.style.opacity = hitmarker.style.opacity = "0";
+  }
   if (cameraMode === "player" && playerActorId) {
     send({ type: "player_control", actor_id: playerActorId, active: false });
   }
   if (cameraMode === "player" || cameraMode === "spectate" || mode === "player" || mode === "spectate") {
-    pressedKeys.clear();
+    clearFpsInput();
   }
   fpsHands.clearGesture();
   cameraMode = next[0];
+  document.body.classList.toggle("camera-cinematic", cameraMode === "cinematic");
+  if (cameraMode === "cinematic") cinematicRig.resetPresentation(state);
   ui.cameraModeLabel.textContent = next[1];
   const isPlayer = cameraMode === "player";
   const isSpectator = cameraMode === "spectate";
   const isFps = isPlayer || isSpectator;
-  controls.enabled = !isFps;
+  controls.enabled = orbitInputEnabled(cameraMode);
   document.body.classList.toggle("fps-mode", isFps);
   document.body.classList.toggle("fps-spectate", isSpectator);
   fpsHands.setVisible(false); // Don't render stale props before the first poses update.
@@ -1826,10 +2042,11 @@ function setCameraMode(mode) {
     document.exitPointerLock?.();
   }
   if (isPlayer) {
-    lastPlayerFpsActorId = "";
     const controlled = preferredDuelist(state?.actors ?? [], playerActorId);
     if (controlled) setPlayerFpsActor(controlled);
-    showToast("玩家第一视角：点击锁定鼠标 · WASD 移动 · 空格瞬步 · 1–6 结印 · G 换人 · P 退出");
+    showToast(window.matchMedia("(pointer: coarse)").matches
+      ? "左侧滑动移动 · 右侧拖动转向、轻点平A · 点技能栏施术或瞬步"
+      : "点击锁定鼠标，再点平A · WASD 移动 · 空格瞬步 · Shift 踏空／走壁 · 1–6 结印 · G 换人 · P 退出");
   } else if (isSpectator) {
     spectatorAutoFollow = true;
     spectatorActorId = "";
@@ -1845,35 +2062,151 @@ function cycleCameraMode() {
   setCameraMode(cameraModes[(index + 1) % cameraModes.length][0]);
 }
 
-function sendPlayerMovement() {
-  if (cameraMode !== "player") return;
-  if (!playerActorId || !(["w", "a", "s", "d"].some((k) => pressedKeys.has(k)))) return;
-  const now = performance.now();
-  if (now - lastPlayerCommand < 45) return;
-  lastPlayerCommand = now;
-  const forward = (pressedKeys.has("w") ? 1 : 0) - (pressedKeys.has("s") ? 1 : 0);
-  const strafe = (pressedKeys.has("d") ? 1 : 0) - (pressedKeys.has("a") ? 1 : 0);
-  const nowMs = performance.now();
-  const dash = pressedKeys.has(" ") && nowMs > fpsDashCooldownUntil;
-  if (dash) fpsDashCooldownUntil = nowMs + 520;
-  send({
+function castFpsSlot(key) {
+  if (!fpsInputEnabled() || !playerActorId) return;
+  const queued = send({
     type: "player_control",
     actor_id: playerActorId,
-    forward,
-    strafe,
-    yaw: fpsYaw,
-    dash,
+    skill_key: key,
+    ...fpsSight(fpsYaw,fpsPitch),
     active: true,
   });
+  if (!queued) return;
+  lastPlayerCommand = performance.now();
+  const fighter = state?.actors?.find(({ id }) => id === playerActorId);
+  const nativeSlash = fighter?.preset === "ryomen_sukuna" && (key === "1" || key === "2");
+  if (!nativeSlash) pulseCrosshair();
+  // Instant strikes have no chant to observe. Keep their brief local
+  // swing cues; longer signs enter only after real cast telemetry arrives.
+  if (key === "4") fpsHands.triggerGesture("sign_black_flash", 0.34);
+  // 解 waits for a cast ACK; 捌 reads its authoritative cast snapshots.
+  // A miss may have a hand release, but never a contact mark.
+}
+
+function dashFps() {
+  if (!fpsInputEnabled() || !playerActorId) return;
+  send({type:"player_dash", actor_id:playerActorId, ...fpsInput.axes(pressedKeys), yaw:fpsYaw});
+}
+function traverseFps() {
+  if (!fpsInputEnabled() || !playerActorId) return;
+  send({type:"player_traverse", actor_id:playerActorId, ...fpsInput.axes(pressedKeys), yaw:fpsYaw});
+}
+function sendPlayerShift(phase) {
+  if (!fpsInputEnabled() || !playerActorId) return;
+  send({type:"player_shift", actor_id:playerActorId, phase, ...fpsInput.axes(pressedKeys), yaw:fpsYaw});
+}
+const imbuedPunchBursts = [];
+function spawnImbuedPunchBurst(contact, skill) {
+  if (!Array.isArray(contact) || contact.length !== 3) return;
+  const isRed = skill === "reversal_red";
+  const color = isRed ? 0xff3b4e : 0x32c8ff;
+  const group = new THREE.Group();
+  group.position.set(contact[0], contact[1], contact[2]);
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(0.18, 0.42, 28),
+    new THREE.MeshBasicMaterial({color, transparent:true, opacity:0.92, side:THREE.DoubleSide, depthWrite:false, blending:THREE.AdditiveBlending, toneMapped:false}),
+  );
+  ring.rotation.x = -Math.PI / 2;
+  const core = new THREE.Mesh(
+    new THREE.SphereGeometry(isRed ? 0.50 : 0.42, 16, 12),
+    new THREE.MeshBasicMaterial({color, transparent:true, opacity:0.65, wireframe:!isRed, depthWrite:false, blending:THREE.AdditiveBlending, toneMapped:false}),
+  );
+  group.add(ring, core);
+  scene.add(group);
+  imbuedPunchBursts.push({group, ring, core, isRed, age:0, duration:isRed ? 0.36 : 0.44});
+}
+function updateImbuedPunchBursts(dt) {
+  for (let i = imbuedPunchBursts.length - 1; i >= 0; i--) {
+    const b = imbuedPunchBursts[i];
+    b.age += dt;
+    const p = Math.min(1, b.age / b.duration);
+    if (p >= 1) {
+      b.group.removeFromParent();
+      b.ring.geometry.dispose(); b.ring.material.dispose();
+      b.core.geometry.dispose(); b.core.material.dispose();
+      imbuedPunchBursts.splice(i, 1);
+      continue;
+    }
+    const s = b.isRed ? (0.4 + p * 2.2) : (2.6 - p * 2.1);
+    b.ring.scale.setScalar(Math.max(0.15, s));
+    b.core.scale.setScalar(b.isRed ? (0.5 + p * 1.4) : (1.5 - p * 1.1));
+    b.ring.material.opacity = (1 - p) * 0.9;
+    b.core.material.opacity = (1 - p) * 0.65;
+  }
+}
+function fpsPrimaryAttack() {
+  if (!fpsInputEnabled() || !playerActorId) return;
+  if (send({type:"player_attack",actor_id:playerActorId,...fpsSight(fpsYaw,fpsPitch)})) {
+    if (!state?.vector_loadouts?.[playerActorId]?.LMB) {
+      const actor = state?.actors?.find(a => a.id === playerActorId);
+      const motion = BASIC_ATTACK_CYCLES[actor?.preset]?.[0];
+      fpsHands.triggerGesture(motion ? `basic:${motion}` : "punch", .30);
+    }
+  }
+}
+
+let lastSentFpsYaw = null;
+let lastSentFpsPitch = null;
+function sendPlayerMovement() {
+  if (!fpsInputEnabled() || !playerActorId) return;
+  const { forward, strafe } = fpsInput.axes(pressedKeys);
+  const shiftHeld = pressedKeys.has("shift");
+  const moving = Boolean(forward || strafe);
+  const aimChanged = lastSentFpsYaw === null
+    || Math.abs(fpsYaw - lastSentFpsYaw) > 0.004
+    || Math.abs(fpsPitch - lastSentFpsPitch) > 0.004;
+  const now = performance.now();
+  if (now - lastPlayerCommand < ((moving || aimChanged || shiftHeld) ? 45 : 950)) return;
+  lastPlayerCommand = now;
+  lastSentFpsYaw = fpsYaw;
+  lastSentFpsPitch = fpsPitch;
+  send({type: "player_control", actor_id: playerActorId, active: true,
+        ...fpsSight(fpsYaw, fpsPitch),
+        ...(moving ? {forward, strafe} : {}),
+        ...(shiftHeld ? {shift_held: true} : {})});
+}
+
+function firstPersonEyeY(actor) {
+  if (Number.isFinite(actor.eye_height)) return actor.pos[1]+actor.eye_height;
+  const rest=combatRigs.get(actor.preset)?.standingEyeHeight;
+  return Number.isFinite(rest) ? actor.pos[1]+rest*(actor.scale??1) : Math.max(2.6,actor.pos[1]+.85);
+}
+
+function syncFirstPersonLens() {
+  const fov = firstPersonFov(camera.aspect);
+  if (camera.fov !== fov) {
+    camera.fov = fov;
+    camera.updateProjectionMatrix();
+  }
 }
 
 function updateCamera(dt) {
+  if (skillAB.active) {
+    fpsHands.setVisible(false);
+    if (camera.fov !== COMPARISON_FOV) {
+      camera.fov = COMPARISON_FOV;
+      camera.updateProjectionMatrix();
+    }
+    const locked = comparisonView(skillAB.demo.view, camera.aspect);
+    if (locked) {
+      camera.position.set(...locked.eye);
+      camera.lookAt(...locked.target);
+    }
+    return;
+  }
+  if (cameraMode === "fixed") {
+    fpsHands.setVisible(false);
+    cameraShake = 0;
+    return;
+  }
   if (!state?.actors?.length) {
     fpsHands.setVisible(false);
-    controls.update();
+    if (controls.enabled) controls.update();
     return;
   }
   if (cameraMode === "spectate") {
+    syncFirstPersonLens();
+    cameraShake = 0;
     const actor = watchedHands.choose(state.actors, spectatorActorId, spectatorAutoFollow);
     if (!actor) {
       fpsHands.setVisible(false);
@@ -1886,20 +2219,27 @@ function updateCamera(dt) {
     renderFpsSkillbar(actor.preset, true);
     fpsHands.setVisible(true);
     fpsHands.update(dt, ["run", "dash"].includes(actor.pose), watchedHands.forActor(actor.id));
-    const eyeY = Math.max(2.6, actor.pos[1] + 0.85);
+    const eyeY = firstPersonEyeY(actor);
     fpsWatchAim.set(actor.pos[0], eyeY, actor.pos[2]);
     // Cut directly on a different actor; never drag the camera across the map.
     if (switched || camera.position.distanceToSquared(fpsWatchAim) > 36) camera.position.copy(fpsWatchAim);
     else camera.position.lerp(fpsWatchAim, 1 - Math.exp(-26 * dt));
     const opponent = state.actors.find((target) => target.id === actor.target);
     if (opponent && Math.hypot(opponent.pos[0] - actor.pos[0], opponent.pos[2] - actor.pos[2]) > 0.05) {
-      fpsWatchAim.set(opponent.pos[0], Math.max(2.2, opponent.pos[1] + 0.35), opponent.pos[2]);
+      fpsWatchAim.set(opponent.pos[0], opponent.pos[1]+.78*(firstPersonEyeY(opponent)-opponent.pos[1]), opponent.pos[2]);
     } else {
       const yaw = actor.yaw ?? 0;
       fpsWatchAim.copy(camera.position).add(fpsWatchDirection.set(Math.sin(yaw), -0.04, Math.cos(yaw)));
     }
     camera.lookAt(fpsWatchAim);
   } else if (cameraMode === "player") {
+    hurtVignetteAlpha *= Math.exp(-dt * 6.5);
+    hitmarkerAlpha = Math.max(0, hitmarkerAlpha - dt * 5.6);
+    hurtVignette.style.opacity = hurtVignetteAlpha > .01 ? hurtVignetteAlpha.toFixed(3) : "0";
+    hitmarker.style.opacity = hitmarkerAlpha.toFixed(3);
+    hitmarker.style.color = hitmarkerColor;
+    const scale = fpsMotionQuery.matches ? 1 : .77 + hitmarkerAlpha * .52;
+    hitmarker.style.setProperty("--hit-scale", scale.toFixed(3));
     const actor = preferredDuelist(state.actors, playerActorId);
     if (!actor) {
       fpsHands.setVisible(false);
@@ -1907,34 +2247,32 @@ function updateCamera(dt) {
     }
     if (playerActorId !== actor.id) setPlayerFpsActor(actor);
     fpsHands.setVisible(true);
-    const isMoving = ["w", "a", "s", "d"].some((k) => pressedKeys.has(k));
-    fpsHands.update(dt, isMoving);
-    const lookDir = new THREE.Vector3(
+    syncFirstPersonLens();
+    const axes = fpsInput.axes(pressedKeys);
+    const now = performance.now();
+    if (fpsLastAnchor && Math.hypot(actor.pos[0]-fpsLastAnchor[0],actor.pos[2]-fpsLastAnchor[1])>.015) fpsStrideAt = now;
+    fpsLastAnchor = [actor.pos[0],actor.pos[2]];
+    const isMoving = (axes.forward !== 0 || axes.strafe !== 0) && now-fpsStrideAt < 100;
+    fpsHands.update(dt, isMoving, playerFpsGesture(state, actor.id) ?? undefined);
+    const lookDir = fpsViewRay.set(
       -Math.sin(fpsYaw) * Math.cos(fpsPitch),
       Math.sin(fpsPitch),
       -Math.cos(fpsYaw) * Math.cos(fpsPitch),
     ).normalize();
-    // Eye-level first-person view with subtle stride bob.
-    const eyeY = Math.max(2.6, actor.pos[1] + 0.85);
-    const bobY = isMoving ? Math.sin(performance.now() * 0.013) * 0.08 : 0.0;
-    const eyePos = new THREE.Vector3(actor.pos[0], eyeY + bobY, actor.pos[2]);
-    if (lastPlayerFpsActorId !== actor.id || camera.position.distanceToSquared(eyePos) > 36) {
-      camera.position.copy(eyePos);
-    } else {
-      camera.position.lerp(eyePos, 1 - Math.exp(-26 * dt));
-    }
-    lastPlayerFpsActorId = actor.id;
-    const aimPoint = camera.position.clone().addScaledVector(lookDir, 24.0);
-    camera.lookAt(aimPoint);
+    // The visible sight ray must originate at the same eye as server aiming.
+    // Keep recoil/bob on the hands and impact HUD, not the camera transform.
+    camera.position.set(actor.pos[0], firstPersonEyeY(actor), actor.pos[2]);
+    cameraShake = 0;
+    camera.lookAt(lookDir.add(camera.position));
   } else {
     fpsHands.setVisible(false);
     const now = performance.now();
     const domainWide = cameraMode === "cinematic" && now < cinematicDomainUntil;
     const impactClose = cameraMode === "cinematic" && now < cinematicImpactUntil;
-    if (cameraShake > 0.05) {
+    if (cameraMode === "cinematic" && cameraShake > 0.05) {
       cinematicRig.addTrauma(Math.min(0.45, cameraShake * 0.32));
-      cameraShake = 0;
     }
+    cameraShake = 0;
     // Full WASD + QE + Shift Free-Camera Flight Control whenever not in Player Control mode!
     const moveFwd = (pressedKeys.has("w") || pressedKeys.has("arrowup") ? 1 : 0)
       - (pressedKeys.has("s") || pressedKeys.has("arrowdown") ? 1 : 0);
@@ -1977,7 +2315,7 @@ function updateCamera(dt) {
       return;
     }
     const activeChant = state?.director?.chant;
-    if (cameraMode === "cinematic" && activeChant && !activeChant.released && !state?.world_slash_windup) {
+    if (cameraMode === "cinematic" && !cinematicSubjects(state) && activeChant && !activeChant.released && !state?.world_slash_windup) {
       const casterPos = new THREE.Vector3(...activeChant.origin);
       const targetPos = new THREE.Vector3(...activeChant.target);
       const lookDir = targetPos.clone().sub(casterPos);
@@ -1997,6 +2335,10 @@ function updateCamera(dt) {
       controls.update();
       return;
     }
+    if (cameraMode !== "cinematic") {
+      controls.update();
+      return;
+    }
     const handled = cinematicRig.update(dt, state, {
       cameraMode,
       now,
@@ -2009,11 +2351,62 @@ function updateCamera(dt) {
   }
 }
 
+const adaptationReadout = (() => {
+  const root = $("#mahoraga-adaptation");
+  const label = $("#mahoraga-adapt-status");
+  const segments = [...$("#mahoraga-adapt-track").children];
+  const previous = $("#mahoraga-adapt-previous");
+  let signature = "";
+  return (summary) => {
+    root.hidden = !summary;
+    if (!summary) {
+      signature = "";
+      return;
+    }
+    const focus = summary.focus;
+    const others = summary.families.filter((family) => family.id !== focus?.id);
+    const name = focus?.label;
+    const current = focus
+      ? `${name} · ${focus.immune ? "已免疫" : `适应 ${focus.stacks}/${MAHORAGA_STAGE_MAX}`}`
+      : "等待受击";
+    const inactive = others.length ? others.map(({ label, immune, stacks }) => (
+      `${label} ${immune ? "免疫" : `${stacks}/${MAHORAGA_STAGE_MAX}`}`
+    )).join(" · ") : "";
+    const text = `${current}|${inactive}|${focus?.stacks ?? 0}|${focus?.id ?? ""}`;
+    if (text === signature) return;
+    signature = text;
+    root.dataset.family = focus?.id ?? "";
+    root.dataset.immune = String(Boolean(focus?.immune));
+    root.style.setProperty("--adapt-accent", focus?.color ?? "#ffd395");
+    label.textContent = current;
+    previous.textContent = inactive;
+    previous.hidden = !inactive;
+    segments.forEach((segment, index) => segment.classList.toggle("active", index < (focus?.stacks ?? 0)));
+  };
+})();
+
 function updateHud(nextState) {
   const gojo = nextState.actors.find((actor) => actor.preset === "gojo_satoru");
   const sukuna = nextState.actors.find((actor) => actor.preset === "ryomen_sukuna");
   updateFighterUi(gojo, ui.gojoHealth, ui.gojoDelay, ui.gojoHp, ui.gojoTags);
   updateFighterUi(sukuna, ui.sukunaHealth, ui.sukunaDelay, ui.sukunaHp, ui.sukunaTags, true);
+  syncDomainHud(ui.gojoBuffs, gojo?.domain_status);
+  syncDomainHud(ui.sukunaBuffs, sukuna?.domain_status);
+  const domainSlot = fpsUi.bar.querySelector("[data-domain-slot]");
+  if (domainSlot) {
+    const owner = [gojo, sukuna].find(a => a?.id === playerActorId);
+    const unavailable = owner?.domain_status?.can_expand === false;
+    domainSlot.classList.toggle("skill-unavailable", unavailable);
+    domainSlot.setAttribute("aria-disabled", String(unavailable));
+    domainSlot.title = unavailable ? "暂不能展开，见领域状态栏" : "领域就绪";
+  }
+  ui.tenShadows.hidden = !nextState.ten_shadows;
+  if (nextState.ten_shadows) {
+    const summons = tenShadowsLabels(nextState.ten_shadows);
+    ui.summonLabels.forEach((label, index) => {
+      if (label.textContent !== summons[index]) label.textContent = summons[index];
+    });
+  }
   currentPhase = nextState.battle_phase;
   ui.phaseValue.textContent = String(currentPhase);
   ui.phaseLabel.textContent = nextState.battle_phase_label.replace(/^PHASE \d+:?\s*/i, "");
@@ -2058,6 +2451,21 @@ function updateHud(nextState) {
   } else {
     ui.winner.classList.remove("show");
   }
+  if (Array.isArray(nextState.actors)) {
+    const controlledId = playerActorId || nextState.actors.find((a) => a.player_controlled)?.id || "";
+    for (const actor of nextState.actors) {
+      const prevHp = prevActorHpMap.get(actor.id);
+      if (prevHp !== undefined && actor.hp < prevHp - 0.5) {
+        const drop = prevHp - actor.hp;
+        if (actor.id === controlledId && cameraMode === "player") {
+          flashHurtVignette(Math.min(1.0, 0.38 + drop / 95));
+        } else if (cameraMode === "player") {
+          flashHitmarker(drop >= 38);
+        }
+      }
+      prevActorHpMap.set(actor.id, actor.hp);
+    }
+  }
   const pulse = impactPulses.consume(nextState.impact_flash);
   if (pulse) triggerImpact(pulse);
 }
@@ -2089,7 +2497,13 @@ function updateDomainStrength(domains) {
 }
 
 function updateFighterUi(actor, bar, delay, text, tags, reverse = false) {
+  const meter = tags.closest(".fighter").querySelector(".energy-gauge");
+  const energy = actor?.domain_status?.energy;
+  meter.hidden = !(Number.isFinite(energy?.current) && Number.isFinite(energy?.maximum) && energy.maximum > 0);
+  if (!meter.hidden) meter.value = THREE.MathUtils.clamp(energy.current / energy.maximum, 0, 1);
+  tags.classList.toggle("black-flash-zone", Boolean(actor?.tags?.includes("黑闪ZONE")));
   if (!actor) {
+    tags.textContent = "";
     bar.style.transform = "scaleX(0)";
     delay.style.transform = "scaleX(0)";
     text.textContent = "DEFEATED";
@@ -2102,15 +2516,25 @@ function updateFighterUi(actor, bar, delay, text, tags, reverse = false) {
   tags.textContent = actor.tags.join(" · ") || (reverse ? "CURSED KING" : "INFINITY");
 }
 
+function usesVectorCity() {
+  return vectorMode || skillAB.active;
+}
+
 function syncRenderModeVisibility() {
-  const vectorCityActive = vectorMode && vectorRenderer.hasReceivedFrame;
+  const inVectorMode = usesVectorCity();
+  const vectorCityActive = inVectorMode && vectorRenderer.hasReceivedFrame;
   if (groundLandscape) {
     // VEC1 already contains real roads and crosswalks. The simple-mode roads
     // and shallow base otherwise cover the bottom of an authentic crater.
-    groundLandscape.decor.visible = !vectorCityActive;
+    const isMacro = currentScene === "tokyo_10km";
+    groundLandscape.macroBacking.visible = isMacro;
+    groundLandscape.backing.visible = !isMacro;
+    groundLandscape.horizonApron.visible = !isMacro;
+    groundLandscape.decor.visible = !isMacro && !vectorCityActive;
     groundLandscape.backing.position.y = vectorCityActive ? -4.8 : -0.58;
+    groundLandscape.shrine.visible = !skillAB.active && !state?.domains?.some(d => d.id === "malevolent_shrine" || d.id === "unlimited_void");
   }
-  const useVrmForActors = Boolean(externalModel);
+  const useVrmForActors = Boolean(externalModel) && !skillAB.active;
   // Real 24,711-voxel destructible city ALWAYS active in vectorMode;
   // 18-joint articulated AnimeCombatRig drives martial-arts 平A, dashes & skill casting poses!
   vectorRenderer.setMode({
@@ -2118,14 +2542,14 @@ function syncRenderModeVisibility() {
     actorsEnabled: false,
   });
   for (const shell of glbArenaShells.values()) {
-    shell.visible = !vectorMode && shell.userData.intact;
+    shell.visible = !inVectorMode && shell.userData.intact;
   }
   for (const [id, root] of buildings) {
-    root.visible = !vectorMode && !glbArenaShells.get(id)?.visible;
+    root.visible = !inVectorMode && !glbArenaShells.get(id)?.visible;
   }
   if (projectiles.rigidBlocks) {
     for (const mesh of projectiles.rigidBlocks.values()) {
-      mesh.visible = !vectorMode;
+      mesh.visible = !inVectorMode;
     }
   }
   for (const [preset, rig] of combatRigs) {
@@ -2137,33 +2561,131 @@ function syncRenderModeVisibility() {
 }
 
 function toggleVectorMode() {
+  if (skillAB.active || skillAB.request) return;
   vectorMode = !vectorMode;
   if (ui.vector) ui.vector.classList.toggle("active", vectorMode);
   if (ui.vectorModeLabel) {
     ui.vectorModeLabel.textContent = vectorMode ? "向量引擎" : "简模对照";
   }
+  if (!vectorMode) flushSceneFrame();
   if (state?.buildings) updateBuildings(state.buildings);
   syncRenderModeVisibility();
   showToast(vectorMode ? "向量战场：楼体直接使用引擎向量" : "简模对照：代理楼体不显示真实破口");
 }
 
+function commitSceneFrame({ snapshot, reset }, fullVectorFrame = null) {
+  const oldPlayerPreset = state?.actors?.find((actor) => actor.id === playerActorId)?.preset;
+  const oldWatchPreset = state?.actors?.find((actor) => actor.id === spectatorActorId)?.preset;
+  state = snapshot;
+  const wasComparison = skillAB.active;
+  const oldView = wasComparison ? skillAB.savedView : null;
+  skillAB.sync(snapshot, reset);
+  // Keep OutputPass for the vector shader's linear color, but drop the
+  // whole-screen effects in this controlled comparison only.
+  bloom.enabled = !skillAB.active;
+  cinemaPass.enabled = !skillAB.active;
+  if (!wasComparison && skillAB.active) {
+    skillAB.savedView = {
+      position: camera.position.clone(), target: controls.target.clone(),
+      rotation: camera.quaternion.clone(), fov: camera.fov,
+    };
+    controls.enabled = false;
+    if (document.pointerLockElement === renderer.domElement) document.exitPointerLock?.();
+  } else if (wasComparison && !skillAB.active) {
+    if (oldView) {
+      camera.position.copy(oldView.position);
+      controls.target.copy(oldView.target);
+      camera.quaternion.copy(oldView.rotation);
+      camera.fov = oldView.fov;
+      camera.updateProjectionMatrix();
+    }
+    skillAB.savedView = null;
+    controls.enabled = orbitInputEnabled(cameraMode);
+  }
+  if (reset) {
+    fpsHands.clearGesture();
+    fpsHands.setVisible(false);
+    clearFpsInput();
+    lastPlayerCommand = 0;
+    lastWatchActorId = "";
+    spectatorActorId = snapshot.actors.find((actor) => actor.preset === oldWatchPreset && isWatchableDuelist(actor))?.id ?? "";
+    const selected = snapshot.actors.find((actor) => actor.preset === oldPlayerPreset)
+      ?? preferredDuelist(snapshot.actors, playerActorId);
+    playerActorId = selected?.id ?? "";
+    watchedHands.reset();
+    if (!skillAB.active && cameraMode === "player" && selected) setPlayerFpsActor(selected);
+  } else if (!playerActorId && cameraMode !== "player") {
+    playerActorId = preferredDuelist(snapshot.actors, "")?.id ?? "";
+  }
+  watchedHands.sync(snapshot);
+  applyState(snapshot, reset, fullVectorFrame);
+}
+
+function sceneFramePending() {
+  return manualSceneFrameRequest || sceneFrames.newArena || sceneFrames.pending !== null;
+}
+
+function flushSceneFrame(fullVectorFrame = null) {
+  clearTimeout(sceneFrameTimer);
+  sceneFrameTimer = null;
+  const pending = sceneFrames.take();
+  if (pending) {
+    commitSceneFrame(pending, fullVectorFrame);
+    ui.socketStatus.textContent = "规则引擎在线";
+  }
+  return Boolean(pending);
+}
+
+function closeArenaSocketOnExit() {
+  clearTimeout(reconnectTimer);
+  if (socket && socket.readyState < 2) {
+    socket.close(1000, "page_closed");
+  }
+}
+window.addEventListener("pagehide", closeArenaSocketOnExit);
+window.addEventListener("beforeunload", closeArenaSocketOnExit);
+
 function connectWebSocket() {
   clearTimeout(reconnectTimer);
-  if (socket && socket.readyState < 2) socket.close();
+  const previous = socket;
   ui.socketDot.classList.remove("online");
   ui.socketStatus.textContent = "连接领域规则引擎";
   const protocol = location.protocol === "https:" ? "wss" : "ws";
-  socket = new WebSocket(`${protocol}://${location.host}/ws?vector=1`);
-  socket.binaryType = "arraybuffer";
-  socket.addEventListener("open", () => {
+  const connection = new WebSocket(`${protocol}://${location.host}/ws?vector=1&scene=${encodeURIComponent(currentScene)}`);
+  socket = connection;
+  if (previous && previous.readyState < 2) previous.close();
+  clearTimeout(sceneFrameTimer);
+  sceneFrameTimer = null;
+  sceneFrames.reconnect();
+  manualSceneFrameRequest = false;
+  let earlyFullFrame = null;
+  let retriedFullFrame = false;
+  let fullFrameTimedOut = false;
+  connection.binaryType = "arraybuffer";
+  connection.addEventListener("open", () => {
+    if (socket !== connection) return;
     ui.socketDot.classList.add("online");
     ui.socketStatus.textContent = "规则引擎在线";
+    skillAB.connect(true);
   });
-  socket.addEventListener("message", (event) => {
+  connection.addEventListener("message", (event) => {
+    if (socket !== connection) return;
     if (event.data instanceof ArrayBuffer) {
-      if (vectorRenderer.applyBinaryFrame(event.data)) {
-        syncRenderModeVisibility();
+      if (sceneFrames.newArena || sceneFrames.pending || !vectorRenderer.hasReceivedFrame) {
+        // A zero/delta or malformed packet cannot stand in for the new board.
+        if (!isCompleteVectorSnapshot(event.data)) return;
+        if (sceneFrames.pending) {
+          flushSceneFrame(event.data);
+          retriedFullFrame = false;
+          fullFrameTimedOut = false;
+          return;
+        }
+        if (sceneFrames.newArena) {
+          earlyFullFrame = event.data; // Also accept older replay tools' binary-first order.
+          return;
+        }
       }
+      if (vectorRenderer.applyBinaryFrame(event.data, currentScene)) syncRenderModeVisibility();
       return;
     }
     let payload;
@@ -2173,7 +2695,94 @@ function connectWebSocket() {
       return;
     }
     if (payload.type === "ack") {
-      showToast(payload.message || payload.summary || "术式注入成功");
+      // Reset and switch acknowledge the new round even when its tick happens
+      // to equal the previous tick (e.g. an immediate restart on page load).
+      if (payload.ok && typeof payload.scene_id === "string") {
+        sceneFrames.expectRestart();
+        if (manualSceneFrameRequest) {
+          manualSceneFrameRequest = false;
+          retriedFullFrame = false;
+          fullFrameTimedOut = false;
+        }
+        if (!fullFrameTimedOut) ui.socketStatus.textContent = "等待完整向量场景";
+      }
+      if (skillAB.acknowledge(payload)) return;
+      if (payload.command === "slash_charge" ||
+          (["start", "release", "cancel"].includes(payload.phase) && ["dismantle", "cleave"].includes(payload.skill))) {
+        if (!payload.ok && payload.phase === "start") {
+          slashHold = null;
+          fpsUi.cross.classList.remove("charging-slash");
+        }
+        if (payload.ok && payload.phase === "release" && cameraMode === "player") {
+          fpsHands.triggerGesture(payload.skill === "cleave" ? "sign_cleave" : "sign_dismantle", 0.24);
+          pulseCrosshair();
+        }
+        return;
+      }
+      if (payload.command === "player_attack" && cameraMode === "player") {
+        if (payload.ok && payload.target && payload.actor === playerActorId) pulseCrosshair();
+        return; // A hand swinging is not evidence of contact.
+      }
+      if (payload.command === "player_traverse" && cameraMode === "player") {
+        if (payload.ok) showToast(payload.mode === "wall_run" ? "走壁" : "踏空");
+        else showToast("当前无法踏空或走壁");
+        return;
+      }
+      if (payload.ok && (payload.skill === "dismantle" || payload.skill === "cleave")
+          && payload.actor === playerActorId && cameraMode === "player") {
+        // A windup ACK admits the cast; it does not mean hand or hit
+        // release yet. The following snapshots animate the open palm.
+        if (payload.skill !== "cleave" || payload.phase !== "windup") {
+          const touch=payload.variant==="point_blank" && payload.skill==="dismantle";
+          fpsHands.triggerGesture(touch ? "sign_zero_dismantle" : payload.skill === "cleave" ? "sign_cleave" : "sign_dismantle", touch ? .16 : .24);
+          pulseCrosshair();
+        }
+        return;
+      }
+      if (payload.ok && payload.burnout_cleared && payload.actor === playerActorId && cameraMode === "player") {
+        fpsHands.triggerGesture("sign_rct", .8);
+        showToast(`术式恢复 · −${Math.ceil(payload.hp_cost)} HP`);
+        return;
+      }
+      if (payload.command === "player_shift" && cameraMode === "player") {
+        if (payload.ok && payload.mode === "climb") showToast("墙面疾走 (Shift)");
+        else if (payload.ok && payload.mode === "air_dash") showToast("空中瞬步");
+        return;
+      }
+      if (payload.command === "player_attack" && cameraMode === "player") {
+        const imbuedSkill = payload.imbued?.skill || payload.imbued_consumed;
+        if (imbuedSkill === "lapse_blue" || imbuedSkill === "reversal_red") {
+          const isRed = imbuedSkill === "reversal_red";
+          triggerImpact(isRed ? "red_punch" : "blue_punch");
+          pulseCrosshair();
+          fpsHands.triggerGesture(isRed ? "sign_red" : "sign_blue", isRed ? 0.30 : 0.28);
+          if (payload.ok && Array.isArray(payload.contact)) spawnImbuedPunchBurst(payload.contact, imbuedSkill);
+          showToast(isRed
+            ? (payload.ok ? "赫拳命中 · 赤色冲击波" : "赫拳挥空 · 附魔已消耗")
+            : (payload.ok ? "苍拳命中 · 术式牵引" : "苍拳挥空 · 附魔已消耗"));
+          return;
+        }
+      }
+      if (payload.ok && payload.command === "player_dash" && cameraMode === "player") {
+        if (payload.blocked) showToast("瞬步被障碍截停");
+        return;
+      }
+      // Movement/lease acknowledgements aren't ability confirmations.
+      if (payload.ok && typeof payload.actor === "string" && Array.isArray(payload.pos)
+        && typeof payload.blocked === "boolean" && !payload.message && !payload.summary) return;
+      const denial = {
+        ct_burnout: "术式熔断中，暂时不能施术",
+        world_slash_locked: "世界斩尚未解锁",
+        no_burnout: "当前没有需要修复的术式熔断",
+        active: "领域正在展开，不能重复施放",
+        insufficient_energy: "领域咒力不足",
+        insufficient_hp: "血量不足以强行恢复",
+        recovery_strain_limit: "损伤达到上限，只能等待熔断结束",
+        domain_unavailable: "领域没有成功展开",
+        cleave_out_of_range: "捌：目标不在接触范围",
+      }[payload.reason];
+      if (!payload.ok && denial && cameraMode === "player") fpsHands.clearGesture();
+      showToast(payload.message || payload.summary || (payload.ok ? "术式注入成功" : denial || (payload.reason === "cast_busy" ? "上一招尚未收势" : "这次操作未生效")));
       const rule = payload.rule ?? payload.program;
       if (rule) {
         ui.ruleProvider.textContent = String(payload.provider ?? "LOCAL").toUpperCase();
@@ -2188,22 +2797,58 @@ function connectWebSocket() {
       return;
     }
     if (payload.type === "error") {
+      manualSceneFrameRequest = false;
+      if (skillAB.acknowledge({ ...payload, ok: false })) return;
       showToast(`规则拒绝：${payload.message}`);
       return;
     }
-    state = payload;
-    watchedHands.sync(payload);
-    if (!playerActorId && cameraMode !== "player") {
-      playerActorId = preferredDuelist(payload.actors, "")?.id ?? "";
+    const next = sceneFrames.stage(payload, state, vectorMode || Boolean(payload.skill_ab));
+    if (next) {
+      clearTimeout(sceneFrameTimer);
+      sceneFrameTimer = null;
+      commitSceneFrame(next, earlyFullFrame);
+      earlyFullFrame = null;
+      retriedFullFrame = false;
+      fullFrameTimedOut = false;
+      if (next.reset) ui.socketStatus.textContent = "规则引擎在线";
+    } else if (earlyFullFrame) {
+      flushSceneFrame(earlyFullFrame);
+      earlyFullFrame = null;
+      retriedFullFrame = false;
+      fullFrameTimedOut = false;
+    } else if (sceneFrameTimer === null && !fullFrameTimedOut) {
+      sceneFrameTimer = setTimeout(() => {
+        sceneFrameTimer = null;
+        const waiting = sceneFrames.pending?.snapshot;
+        if (socket !== connection || !waiting || connection.readyState !== WebSocket.OPEN) return;
+        if (!retriedFullFrame) {
+          retriedFullFrame = true;
+          ui.socketStatus.textContent = "完整向量未到，正在重试";
+          const retry = waiting.skill_ab
+            ? { type: "skill_ab_setup", variant: waiting.skill_ab.variant }
+            : { type: "switch_scene", scene_id: waiting.scene_id };
+          connection.send(JSON.stringify(retry));
+        } else {
+          fullFrameTimedOut = true;
+          ui.socketStatus.textContent = "完整向量未到，请重置重试";
+          if (!state) ui.loading.querySelector(".loading-copy").textContent = "等待完整向量帧，请刷新重连";
+          showToast("未收到完整向量帧，已保留原场景");
+        }
+      }, SCENE_FRAME_TIMEOUT);
     }
-    applyState(payload);
   });
-  socket.addEventListener("close", () => {
+  connection.addEventListener("close", () => {
+    if (socket !== connection) return;
+    clearTimeout(sceneFrameTimer);
+    sceneFrameTimer = null;
+    sceneFrames.reconnect();
+    clearFpsInput();
+    skillAB.connect(false);
     ui.socketDot.classList.remove("online");
     ui.socketStatus.textContent = "重连领域规则引擎";
     reconnectTimer = setTimeout(connectWebSocket, 1600);
   });
-  socket.addEventListener("error", () => socket.close());
+  connection.addEventListener("error", () => connection.close());
 }
 
 function send(command) {
@@ -2211,12 +2856,26 @@ function send(command) {
     showToast("规则引擎尚未连接");
     return false;
   }
+  const comparisonCommand = ["skill_ab_setup", "skill_ab_cast", "skill_ab_exit"].includes(command.type);
+  if (!comparisonCommand && (skillAB.active || skillAB.request)) return false;
+  if (comparisonCommand && sceneFramePending()) return false;
+  if (sceneFramePending() && [
+    "player_control", "player_attack", "player_dash", "player_traverse", "cast_skill", "rct_ct_recovery", "domain_clash", "prompt_rule",
+    "set_loadout", "cast_loadout", "blue_focus", "slash_charge",
+  ].includes(command.type)) return false;
+  if (command.type === "reset" || command.type === "switch_scene") manualSceneFrameRequest = true;
   socket.send(JSON.stringify(command));
   return true;
 }
 
 
 function setPromptDock(open) {
+  if (open && (skillAB.active || skillAB.request)) return;
+  if (open) {
+    clearFpsInput();
+    if (document.pointerLockElement === renderer.domElement) document.exitPointerLock?.();
+    skillAB.setOpen(false);
+  }
   ui.promptDock.hidden = !open;
   ui.promptToggle.setAttribute("aria-expanded", String(open));
   if (open) ui.promptInput.focus();
@@ -2250,22 +2909,33 @@ const vectorRuleHud = (() => {
   };
 })();
 
-function applyState(payload) {
-  const reset = payload.tick < lastStateTick;
-  lastStateTick = payload.tick;
-  if (reset || payload.scene_id !== currentScene) {
+function applyState(payload, reset, fullVectorFrame) {
+  const sceneChanged = Boolean(payload?.scene_id && payload.scene_id !== currentScene);
+  if (reset || sceneChanged || (payload && Object.prototype.hasOwnProperty.call(payload, "macro_city") && payload.macro_city === null)) {
+    macroCityRenderer.clear();
+  }
+  if (payload?.macro_city) macroCityRenderer.loadManifest(payload.macro_city);
+  if (payload?.macro_chunks) macroCityRenderer.applyChunkDelta(payload.macro_chunks);
+  if (reset) {
+    chantHud.reset();
     currentScene = payload.scene_id;
-    ui.scene.value = currentScene;
+    camera.far = currentScene === "tokyo_10km" ? 7500 : (["shibuya_metropolis", "shibuya_tokyo", "tokyo_10km"].includes(currentScene) ? 900 : 420);
+    controls.maxDistance = currentScene === "tokyo_10km" ? 4200 : 220;
+    camera.updateProjectionMatrix();
+    if (!skillAB.active) ui.scene.value = currentScene;
     clearBuildingProxies();
     for (const [preset, model] of actors) {
       scene.remove(model.root);
       actors.delete(preset);
     }
+    for (const rig of combatRigs.values()) rig.wheelCue?.reset();
     domainClashVfx.clear();
+    purpleContact.reset();
     for (const object of projectiles.values()) removeProjectile(object);
     for (const mesh of projectiles.rigidBlocks?.values() ?? []) scene.remove(mesh);
     projectiles.rigidBlocks?.clear();
     projectiles.clear();
+    wristReleases.clear();
     for (const object of blackHoles.values()) scene.remove(object.group);
     blackHoles.clear();
     fxDirector.clear();
@@ -2274,30 +2944,57 @@ function applyState(payload) {
     for (const effect of slashEffects.values()) scene.remove(effect.group);
     slashEffects.clear();
     floatingLayer.replaceChildren();
+    for (const ghost of ghosts.splice(0)) scene.remove(ghost.object);
+    updateLightning(Infinity);
     impactPulses.reset();
+    slashContactFx.reset();
+    dismantleContactFx.reset();
+    slashSpreadFx.reset();
+    surfaceCutFx.clear();
+    hitstopUntil = 0;
+    cameraShake = 0;
+    lastImpactKind = "";
+    ui.speedLines.classList.remove("fire");
     cinematicImpactUntil = 0;
     cinematicDomainUntil = 0;
+    cinematicRig.resetPresentation(payload);
     manualCameraUntil = 0;
     currentPhase = 0;
     vectorRenderer.clear();
   }
+  if (fullVectorFrame) vectorRenderer.applyBinaryFrame(fullVectorFrame, currentScene);
+  chantHud.update(payload.director?.hud_chants, payload.actors);
+  syncBlueFocus(payload);
+  mahoragaAdaptation = skillAB.active ? null
+    : readMahoragaAdaptation(payload.actors.find(({ preset }) => preset === "mahoraga"));
+  adaptationReadout(mahoragaAdaptation);
   updateBuildings(payload.buildings);
   syncActors(payload);
+  skillABFx.sync(payload.skill_ab, payload.actors, reset);
   if (payload.vector_rules) vectorRuleHud.update(payload.vector_rules);
   syncRigidBlocks(payload.rigid_blocks);
-  syncProjectiles(payload.projectiles.filter((shot) => !shot.world_slash_lock));
-  worldSlashFx.sync(payload);
-  syncBlackHoles(payload.black_holes);
-  syncSlashArcs(payload.slash_arcs);
-  fxDirector.sync(payload);
-  animeAudio.consumeCues(payload.director?.audio_cues ?? []);
-  syncDomains(payload.domains, payload.domain_events, payload.actors);
+  if (!skillAB.active) {
+    syncProjectiles(payload.projectiles.filter((shot) => !shot.world_slash_lock && shot.skill !== "dismantle"));
+    purpleContact.sync(payload.projectile_events);
+    slashContactFx.sync(payload.skill_contacts);
+    dismantleContactFx.sync(payload.skill_contacts);
+    slashSpreadFx.sync(payload.skill_contacts);
+    surfaceCutFx.sync(vectorMode ? payload.surface_cuts : []);
+    worldSlashFx.sync(payload);
+    syncBlackHoles(payload.black_holes);
+    syncSlashArcs(payload.slash_arcs);
+    fxDirector.sync(payload, cameraMode === "player" ? playerActorId : null);
+    animeAudio.consumeCues(payload.director?.audio_cues ?? []);
+    syncDomains(payload.domains, payload.domain_events, payload.actors);
+  }
   syncRenderModeVisibility();
   const floatingTexts = Array.isArray(payload.world_slash_events)
     ? payload.floating_texts.filter(({ text }) => !/WORLD_CUTTING_SLASH/.test(text))
     : payload.floating_texts;
-  updateFloatingTexts(floatingTexts);
-  updateHud(payload);
+  if (!skillAB.active) {
+    updateFloatingTexts(floatingTexts);
+    updateHud(payload);
+  }
   if (!firstStateReceived) {
     firstStateReceived = true;
     ui.loading.classList.add("done");
@@ -2311,36 +3008,163 @@ function showToast(message) {
   toastTimer = setTimeout(() => ui.toast.classList.remove("show"), 2400);
 }
 
+const slashMarkPoint = new THREE.Vector3();
+const slashMarkFacing = new THREE.Vector3();
+const chantPoint = new THREE.Vector3();
+function projectChantSpeaker(preset,id) {
+  if ((cameraMode==="player" && id===playerActorId)||(cameraMode==="spectate" && id===spectatorActorId)) return {local:true};
+  const rig=combatRigs.get(preset);
+  if (!rig?.root.visible) return null;
+  rig.chest.getWorldPosition(chantPoint).project(camera);
+  const {x,y,z}=chantPoint;
+  return {x:(x+1)/2,y:(1-y)/2,visible:z>=-1 && z<=1 && Math.abs(x)<=1 && Math.abs(y)<=1};
+}
+
+function slashDisplayAnchor(id) {
+  const victim = state?.actors.find((actor) => actor.id === id);
+  const rig = victim && combatRigs.get(victim.preset);
+  if ((cameraMode === "player" && id === playerActorId)
+      || (cameraMode === "spectate" && id === spectatorActorId)) return false;
+  if (!rig?.root.visible) return null;
+  rig.chest.getWorldPosition(slashMarkPoint);
+  slashMarkPoint.y += .15 * rig.root.scale.y;
+  slashMarkFacing.copy(camera.position).sub(slashMarkPoint).normalize();
+  const depth = Math.max(.49, .43 * rig.root.scale.z);
+  return slashMarkPoint.addScaledVector(slashMarkFacing, depth).toArray();
+}
+
+const purpleSource=new THREE.Vector3();
+const limitlessTint={
+  purple:[new THREE.Vector3(.61,.10,.91),0xef71ff],
+  red:[new THREE.Vector3(1.,.025,.06),0xff142f],
+  blue:[new THREE.Vector3(.025,.19,.99),0x4388ff],
+};
+function updatePurpleSceneLight(dt) {
+  let point=null,range=0,gain=0,tint=limitlessTint.purple;
+  const accent=purpleContact.update(dt);
+  if(!skillAB.active){
+    let shot=null, fusion=null, red=null, blue=null;
+    for(const v of projectiles.values()){
+      if(v.flow?.kind==="purple"){shot=v;break;}
+      if(v.flow?.kind==="red")red??=v;
+      if(v.flow?.kind==="blue")blue??=v;
+    }
+    if(!shot)for(const v of fxDirector.orbMeshes.values()){
+      if(v.flow?.kind==="fusion"){fusion=v;break;}
+      if(v.flow?.kind==="red")red??=v;
+      if(v.flow?.kind==="blue")blue=v; // prefer persistent field over placement carrier
+    }
+    const rig=combatRigs.get("gojo_satoru");
+    if(accent>.12){
+      point=purpleContact.mesh.position; range=purpleLightRange(3);gain=accent*1.4;
+    }else if(shot||fusion){
+      const entry=shot??fusion;
+      point=entry.group.position;
+      range=purpleLightRange(entry.flow.root.scale.x);
+      gain=.73+.15*Math.sin(entry.flow.elapsed*9);
+    }else if(rig?.fusedHandOrb?.visible && rig.root.visible){
+      point=rig.fusedHandOrb.getWorldPosition(purpleSource);range=purpleLightRange(1);gain=.59;
+    }else if(red||blue){
+      const entry=red??blue;
+      point=entry.group.position;
+      if(red){
+        tint=limitlessTint.red;
+        range=THREE.MathUtils.clamp(entry.flow.root.scale.x*8,7,23);
+        gain=.7+.09*Math.sin(entry.flow.elapsed*18.);
+      }else{
+        tint=limitlessTint.blue;
+        range=THREE.MathUtils.clamp(entry.flow.root.scale.x*entry.flow.reach*6,7,23);
+        gain=.47+.08*Math.sin(entry.flow.elapsed*8.);
+      }
+    }
+  }
+  if(point){purpleLight.position.copy(point);purpleLight.color.setHex(tint[1]);}
+  purpleLight.distance=range;
+  purpleLight.intensity=range*gain*3;
+  vectorRenderer.setPurpleLight(point,range,gain,tint[0]);
+}
+function renderArenaFrame() {
+  // Keep the signed-alpha output pass for the entire visible negative slit,
+  // including its tail after the projectile leaves the simulation snapshot.
+  if (currentScene !== "tokyo_10km" || route.has("bloom") || worldSlashFx.negative.mesh.visible) {
+    composer.render();
+  } else {
+    renderer.render(scene, camera);
+  }
+}
+
 function animate() {
   requestAnimationFrame(animate);
   const frameStart = performance.now();
   const dt = Math.min(0.05, clock.getDelta());
   updateCamera(dt); // Select the POV before deciding which world model to hide.
+  skillABFx.update(frameStart);
+  for (const [id,start] of wristReleases) if (frameStart-start>=190) wristReleases.delete(id);
+  for (const shot of projectiles.values()) {
+    if (shot.flow) advanceLimitless(shot.flow,dt);
+    if(shot.flow?.kind==="purple" || shot.flow?.kind==="red")shot.trail.material.uniforms.t.value=frameStart%100000;
+    if (shot.furnace) updateFurnacePlume(shot.group,frameStart*.001);
+    else if (shot.rubble) updateDebrisHurl(shot,frameStart*.001);
+  }
+  const charge = slashHold && state?.actors?.find((a) => a.id === slashHold.actor_id)?.slash_charge;
+  const progress = charge?.skill === slashHold?.skill ? (charge?.progress ?? 0) : 0;
+  fpsUi.cross.classList.toggle("charging-slash", Boolean(charge));
+  if (charge) fpsUi.cross.style.setProperty("--slash-charge", String(progress));
+  for (const rig of combatRigs.values()) {
+    if(rig.gojoVoxel)rig.gojoVoxel.clearCleave();
+    else rig.clearCleaveMarks?.();
+  }
+  slashContactFx.advance(dt, camera, !skillAB.active, slashDisplayAnchor, (e, r, age, ink, flash) => {
+    const victim = state?.actors.find((a) => a.id === e.targetId);
+    const rig=victim && combatRigs.get(victim.preset);
+    return rig?.gojoVoxel ? rig.gojoVoxel.paintCleave(e,r,age,ink,flash,camera) : rig?.paintCleave(e,r,age,ink,flash,camera);
+  });
+  dismantleContactFx.advance(dt);
+  slashSpreadFx.advance(dt);
+  surfaceCutFx.update(frameStart);
   if (state?.actors) {
+    const useVrmForActors = Boolean(externalModel) && !skillAB.active;
     const alivePresets = new Set(state.actors.map((a) => a.preset));
     for (const [preset, rig] of combatRigs) {
       if (!alivePresets.has(preset)) {
+        rig.gojoVoxel?.dispose();
+        rig.rosterVoxel?.dispose();
         rig.dispose();
         combatRigs.delete(preset);
       }
     }
     const actionsMap = state.director?.actor_actions || {};
+    const duelPose = !skillAB.active && autonomousDuel(state) !== null;
     for (const actorState of state.actors) {
       const model = actors.get(actorState.preset);
-      if (model && model.root.visible) updateActor(model, actorState, dt);
+      const adaptation = mahoragaAdaptation?.actorId === actorState.id ? mahoragaAdaptation : null;
+      if (model && model.root.visible) updateActor(model, actorState, dt, adaptation);
       let rig = combatRigs.get(actorState.preset);
       if (!rig) {
-        rig = new AnimeCombatRig(actorState.preset, scene);
-        rig.root.visible = !Boolean(externalModel);
+        rig =
+          actorState.preset === "dual_scale_pivot"
+            ? new DualScaleArenaRig(scene)
+            : new AnimeCombatRig(actorState.preset, scene);
+        if(actorState.preset==="gojo_satoru")rig.gojoVoxel=bindGojoVoxelActor(rig,scene);
+        else rig.rosterVoxel=bindVoxelRosterActor(actorState.preset,rig,scene);
+        rig.root.visible = !useVrmForActors;
         combatRigs.set(actorState.preset, rig);
       }
-      const fpsActorId = cameraMode === "player" ? playerActorId : cameraMode === "spectate" ? spectatorActorId : "";
+      const fpsActorId = skillAB.active ? "" : cameraMode === "player" ? playerActorId : cameraMode === "spectate" ? spectatorActorId : "";
       const hideOwnFpsBody = actorState.id === fpsActorId;
-      rig.root.visible = !Boolean(externalModel) && !hideOwnFpsBody;
-      rig.update(actorState, actionsMap[actorState.id], dt);
+      rig.root.visible = !useVrmForActors && !hideOwnFpsBody;
+      const motion = skillAB.active ? skillABFx.actionFor(actorState.id) : actionsMap[actorState.id];
+      rig.update(actorState, motion, dt, adaptation, duelPose, {
+        handChant: !skillAB.active ? state.director?.chant : null,
+        hit: slashContactFx.impactFor(actorState.id),
+        followThrough: slashContactFx.followThroughFor(actorState.id)
+          ?? (wristReleases.has(actorState.id) ? {skill:"dismantle",progress:(frameStart-wristReleases.get(actorState.id))/190} : null),
+      });
+      rig.gojoVoxel?.update(actorState,useVrmForActors || hideOwnFpsBody);
+      rig.rosterVoxel?.update(actorState,useVrmForActors || hideOwnFpsBody,frameStart*0.001);
       const extActor = actors.get(actorState.preset);
       if (extActor?.root) {
-        extActor.root.visible = Boolean(externalModel) && !hideOwnFpsBody;
+        extActor.root.visible = useVrmForActors && !hideOwnFpsBody;
       }
     }
   }
@@ -2348,7 +3172,9 @@ function animate() {
   updateGhosts(dt);
   updateLightning(dt);
   fxDirector.update(dt);
+  updatePurpleSceneLight(dt);
   worldSlashFx.update(dt);
+  updateImbuedPunchBursts(dt);
 
   for (const [key, effect] of slashEffects) {
     effect.group.children.forEach((child) => {
@@ -2359,24 +3185,15 @@ function animate() {
       slashEffects.delete(key);
     }
   }
-  domainClashVfx.update(dt);
+  domainClashVfx.update(dt, camera, animeSky?.material, vectorRenderer?.envLayer?.fillMaterial, shrineSupport, shrineFooting);
   for (const field of blackHoles.values()) {
     field.disk.rotation.z += 0.018;
     field.group.rotation.y += 0.003;
   }
 
-  // Animate the Shibuya night sky and domain tint.
-  if (animeSky?.material?.uniforms) {
-    animeSky.material.uniforms.uTime.value += dt;
-    const domActive = Boolean(state?.domain?.active);
-    const domOwner = state?.domain?.owner_preset || "";
-    const targetMix = domActive ? 0.55 : 0.0;
-    animeSky.material.uniforms.uDomainMix.value += (targetMix - animeSky.material.uniforms.uDomainMix.value) * Math.min(1, dt * 4.0);
-    if (domActive) {
-      animeSky.material.uniforms.uDomainTint.value.setHex(domOwner === "gojo_satoru" ? 0x0b2a5c : 0x3b0812);
-    }
-  }
-  composer.render();
+  chantHud.place(projectChantSpeaker,innerWidth,innerHeight);
+  macroCityRenderer.update(clock.elapsedTime);
+  renderArenaFrame();
   performanceProbe.renderedFrames += 1;
   performanceProbe.frameCount += 1;
   performanceProbe.lastFrameMs = performance.now() - frameStart;
@@ -2391,6 +3208,7 @@ function animate() {
 }
 
 function bindUi() {
+  skillAB.bind();
   window.addEventListener("resize", () => {
     camera.aspect = innerWidth / innerHeight;
     camera.updateProjectionMatrix();
@@ -2399,6 +3217,7 @@ function bindUi() {
   });
   ui.promptToggle.addEventListener("click", () => setPromptDock(ui.promptDock.hidden));
   window.addEventListener("keydown", (event) => {
+    if (skillAB.active || skillAB.request) return;
     if (event.key === "Escape" && !ui.promptDock.hidden) {
       setPromptDock(false);
       ui.promptToggle.focus();
@@ -2417,8 +3236,17 @@ function bindUi() {
   });
   window.addEventListener("keydown", (event) => {
     const key = event.key.toLowerCase();
+    if (skillAB.active || skillAB.request) return;
     if (event.target.closest("input, textarea, select")
       || (key === " " && event.target.closest("button, summary"))) return;
+    if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (cameraMode === "player" && (!ui.promptDock.hidden || !skillAB.dock.hidden)) return;
+    if (sceneFramePending() && (
+      /^[j1-6 ]$|^shift$/.test(key) || (cameraMode === "player" && /^[wasdr]$/.test(key))
+    )) {
+      event.preventDefault();
+      return;
+    }
     // Watching is read-only, including keys that would otherwise take control
     // implicitly (skills 1–6), move, dash or punch.
     if (cameraMode === "spectate" && /^[wasdqejr1-6 ]$|^shift$|^arrow/.test(key)) {
@@ -2427,22 +3255,26 @@ function bindUi() {
     }
     if (["w", "a", "s", "d", "q", "e", "arrowup", "arrowdown", "arrowleft", "arrowright"].includes(key)) {
       pressedKeys.add(key);
+      if (!event.repeat && fpsInputEnabled() && ["w","a","s","d"].includes(key)) sendPlayerMovement();
       event.preventDefault();
     } else if (key === "j") {
       event.preventDefault();
-      if (cameraMode === "player" && !event.repeat) {
-        fpsHands.triggerGesture("punch");
-        pulseCrosshair();
-      }
-      if (!event.repeat && playerActorId) send({ type: "player_attack", actor_id: playerActorId });
+      if (event.repeat) return;
+      if (cameraMode === "player") fpsPrimaryAttack();
+      else if (playerActorId) send({ type:"player_attack", actor_id:playerActorId });
     } else if (key === " " || key === "shift") {
       event.preventDefault();
       if (event.repeat) return;
-      const forward = (pressedKeys.has("w") ? 1 : 0) - (pressedKeys.has("s") ? 1 : 0);
-      const strafe = (pressedKeys.has("d") ? 1 : 0) - (pressedKeys.has("a") ? 1 : 0);
-      send({ type: "player_dash", actor_id: playerActorId, forward, strafe, ...(cameraMode === "player" ? { yaw: fpsYaw } : {}) });
+      if (cameraMode === "player") {
+        if (key === "shift") {
+          pressedKeys.add("shift");
+          sendPlayerShift("down");
+        } else dashFps();
+      } else if (key === "shift") pressedKeys.add(key);
+      else send({type:"player_dash",actor_id:playerActorId,...fpsInput.axes(pressedKeys)});
     } else if (key === "f") {
       event.preventDefault();
+      if (event.repeat) return;
       setCameraMode(cameraMode === "fixed" ? "cinematic" : "fixed");
       showToast(cameraMode === "fixed" ? "已锁定固定视角 (F)" : "已切回电影运镜 (F)");
     } else if (key === "t") {
@@ -2452,9 +3284,7 @@ function bindUi() {
       event.preventDefault();
       if (event.repeat) return;
       if (cameraMode === "player" && playerActorId) {
-        fpsHands.triggerGesture("sign_rct", 0.8);
         send({ type: "rct_ct_recovery", actor_id: playerActorId });
-        showToast("反转术式 · 强行修复熔断术式 (R)");
       } else {
         send({ type: "reset" });
       }
@@ -2489,31 +3319,30 @@ function bindUi() {
           setPlayerFpsActor(nextActor);
         }
       }
-    } else if (["1", "2", "3", "4", "5", "6"].includes(key)) {
+    } else if (key === "b" || key === "v" || key === "f" || ["1", "2", "3", "4", "5", "6", "7", "8"].includes(key)) {
       event.preventDefault();
+      if (event.repeat) return;
       if (cameraMode !== "player") setCameraMode("player");
-      lastPlayerSkill = key;
-      const curActor = state?.actors?.find((a) => a.id === playerActorId);
-      const isSukuna = curActor?.preset === "ryomen_sukuna";
-      const gestureMap = isSukuna
-        ? { "1": ["sign_dismantle", 0.55], "2": ["sign_cleave", 0.55], "3": ["sign_fuga", 2.1], "4": ["sign_black_flash", 0.65], "5": ["sign_shrine_seal", 2.2], "6": ["sign_world_slash", 2.3] }
-        : { "1": ["sign_blue", 1.8], "2": ["sign_red", 1.8], "3": ["sign_purple", 2.6], "4": ["sign_black_flash", 0.65], "5": ["sign_void_seal", 2.2], "6": ["sign_unlimited_purple", 2.6] };
-      const [gName, gDur] = gestureMap[key] || ["punch", 0.4];
-      fpsHands.triggerGesture(gName, gDur);
-    pulseCrosshair();
-      send({
-        type: "player_control",
-        actor_id: playerActorId,
-        skill_key: key,
-        yaw: fpsYaw,
-        active: true,
-      });
+      if (!playerActorId) return;
+      if (canChargeSlash() && (key === "1" || key === "2")) {
+        startSlashHold(key === "1" ? "dismantle" : "cleave", "key:" + key);
+        return;
+      }
+      castFpsSlot(key === "b" ? "7" : (key === "v" ? "8" : (key === "f" ? "9" : key)));
     }
   });
   window.addEventListener("keyup", (event) => {
-    pressedKeys.delete(event.key.toLowerCase());
+    const k = event.key.toLowerCase();
+    if (k === "1" || k === "2") finishSlashHold("release", "key:" + k);
+    const hadShift = k === "shift" && pressedKeys.has("shift");
+    pressedKeys.delete(k);
+    if (hadShift && cameraMode === "player") sendPlayerShift("up");
   });
-  window.addEventListener("blur", () => pressedKeys.clear());
+  window.addEventListener("blur", () => {
+    if (pressedKeys.has("shift") && cameraMode === "player") sendPlayerShift("up");
+    pressedKeys.clear();
+    finishSlashHold("cancel");
+  });
   fpsUi.btn.addEventListener("click", (event) => {
     if (event.detail > 0) fpsUi.btn.blur();
     setCameraMode(cameraMode === "player" ? "cinematic" : "player");
@@ -2522,20 +3351,36 @@ function bindUi() {
     if (event.detail > 0) fpsUi.watchBtn.blur();
     setCameraMode(cameraMode === "spectate" ? "cinematic" : "spectate");
   });
-  window.addEventListener("mousemove", (e) => {
-    if (cameraMode !== "player") return;
-    const locked = document.pointerLockElement === renderer.domElement;
-    if (!locked && (e.buttons & 2) === 0) return;
-    fpsYaw -= e.movementX * 0.0024;
-    fpsPitch = Math.max(-1.05, Math.min(1.05, fpsPitch - e.movementY * 0.0022));
+  fpsUi.bar.addEventListener("click",e=>{
+    const key = e.target.closest("[data-fps-key]")?.dataset.fpsKey;
+    if (!key || !fpsInputEnabled()) return;
+    if (key==="Space") dashFps();
+    else if (key==="Shift") { sendPlayerShift("down"); sendPlayerShift("up"); }
+    else if(key==="LMB") fpsPrimaryAttack();
+    else if(key==="R") send({type:"rct_ct_recovery",actor_id:playerActorId});
+    else if(key==="G") {
+      const next=state?.actors?.find(a=>a.id!==playerActorId && isFpsDuelist(a));
+      if(next) setPlayerFpsActor(next);
+    } else castFpsSlot(key);
+    if (e.detail) e.target.closest("button")?.blur();
   });
-  renderer.domElement.addEventListener("mousedown", (e) => {
-    if (cameraMode === "player" && e.button === 0 && document.pointerLockElement === renderer.domElement) {
-      fpsHands.triggerGesture("punch");
-    pulseCrosshair();
-      if (playerActorId) send({ type: "player_attack", actor_id: playerActorId });
+  bindFpsPointers(renderer.domElement, fpsInput, {
+    enabled: fpsInputEnabled,
+    releaseKeys: clearFpsInput,
+    look(dx,dy,touch) { [fpsYaw,fpsPitch] = lookAfterDelta(fpsYaw,fpsPitch,dx,dy,touch); },
+    attack: fpsPrimaryAttack,
+    secondary() {
+      if (playerActorId && state?.vector_loadouts?.[playerActorId]?.RMB)
+        send({type:"cast_loadout",actor_id:playerActorId,slot:"RMB",...fpsSight(fpsYaw,fpsPitch)});
+    },
+  });
+  // A/B may open its drawer without taking over the arena yet.
+  new MutationObserver(()=>{
+    if (!skillAB.dock.hidden) {
+      clearFpsInput();
+      if (document.pointerLockElement===renderer.domElement) document.exitPointerLock?.();
     }
-  });
+  }).observe(skillAB.dock,{attributes:true,attributeFilter:["hidden"]});
   ui.camera.addEventListener("click", cycleCameraMode);
   if (ui.vector) ui.vector.addEventListener("click", toggleVectorMode);
   if (ui.fixedCam) {
@@ -2546,24 +3391,15 @@ function bindUi() {
   }
   let pointerDownPos = null;
   renderer.domElement.addEventListener("pointerdown", (e) => {
-    if (e.button === 0) pointerDownPos = [e.clientX, e.clientY];
+    if (e.button===0 && cameraMode!=="player" && cameraMode!=="spectate") pointerDownPos=[e.clientX,e.clientY];
+    else pointerDownPos=null;
   });
   renderer.domElement.addEventListener("pointerup", (e) => {
-    if (e.button !== 0 || !pointerDownPos) return;
-    const dist = Math.hypot(e.clientX - pointerDownPos[0], e.clientY - pointerDownPos[1]);
-    pointerDownPos = null;
-    if (cameraMode === "player") {
-      if (document.pointerLockElement !== renderer.domElement) {
-        renderer.domElement.requestPointerLock?.();
-      }
-      if (dist < 10 && playerActorId) {
-        fpsHands.triggerGesture("punch");
-    pulseCrosshair();
-        send({ type: "player_attack", actor_id: playerActorId });
-      }
-    } else if (cameraMode !== "spectate" && dist < 6 && playerActorId) {
-      send({ type: "player_attack", actor_id: playerActorId });
-    }
+    if(e.button!==0 || !pointerDownPos) return;
+    const dist=Math.hypot(e.clientX-pointerDownPos[0],e.clientY-pointerDownPos[1]);
+    pointerDownPos=null;
+    if (!skillAB.active && !skillAB.request && cameraMode !== "player" && cameraMode !== "spectate" && dist<6 && playerActorId)
+      send({type:"player_attack",actor_id:playerActorId});
   });
   ui.slowmo.addEventListener("click", () => send({ type: "toggle_slowmo" }));
   ui.reset.addEventListener("click", () => send({ type: "reset" }));
@@ -2606,6 +3442,7 @@ function bindUi() {
 
   window.addEventListener("dragenter", (event) => {
     event.preventDefault();
+    if (skillAB.active || skillAB.request) return;
     dragDepth += 1;
     ui.dropVeil.classList.add("active");
   });
@@ -2619,6 +3456,7 @@ function bindUi() {
     event.preventDefault();
     dragDepth = 0;
     ui.dropVeil.classList.remove("active");
+    if (skillAB.active || skillAB.request) return;
     const file = event.dataTransfer?.files?.[0];
     if (file) await loadExternalModel(file);
   });
@@ -2668,6 +3506,13 @@ window.__ANIME_ARENA__ = {
     return state;
   },
   get diagnostics() {
+    const defaultBoss = combatRigs.get("mahoraga");
+    const fallbackBoss = actors.get("mahoraga");
+    const mahoraga = defaultBoss?.root.visible ? defaultBoss
+      : fallbackBoss?.root.visible ? fallbackBoss : null;
+    const wheel = mahoraga?.wheelCue ? {
+      ...mahoraga.wheelCue.diagnostics, rotation: mahoraga.wheel.rotation.z,
+    } : null;
     return {
       ready: firstStateReceived,
       scene: currentScene,
@@ -2677,26 +3522,99 @@ window.__ANIME_ARENA__ = {
       renderedFrames: performanceProbe.renderedFrames,
       lastFrameMs: performanceProbe.lastFrameMs,
       actors: [...actors.keys()],
+      gojoVoxel: combatRigs.get("gojo_satoru")?.gojoVoxel ? {
+        visible: combatRigs.get("gojo_satoru").gojoVoxel.root.visible,
+        heads: combatRigs.get("gojo_satoru").gojoVoxel.model.userData.characterProfile.heads,
+        bones: combatRigs.get("gojo_satoru").gojoVoxel.bones.size,
+      } : null,
       buildings: state?.buildings?.length ?? 0,
       visibleBuildingProxies: [...buildings.values(), ...glbArenaShells.values()].filter((obj) => obj.visible).length,
       projectiles: projectiles.size,
       blackHoles: blackHoles.size,
       domains: domainClashVfx.size,
-      cameraMode,
+      domainVisuals: {
+        shrine: [...domainClashVfx.domains.values()].filter(o=>o.userData.kind==="malevolent_shrine")
+          .map(o=>({age:o.userData.age, anchor:o.position.toArray(), fog:o.userData.fog.visible,
+            reveal:o.userData.body.userData.condense.value})),
+        void: [...domainClashVfx.domains.values()].filter(o=>o.userData.kind==="unlimited_void")
+          .map(o=>({lens:o.userData.lens.visible, shell:o.userData.outerShell.material.uniforms.opened.value})),
+        surfaceCutBatches: domainClashVfx.cuts.owners.size,
+        realDustBatches: domainClashVfx.cuts.dusts.size,
+        lockedActors: (state?.actors??[]).filter(a=>a.void_control?.active??a.void_controlled)
+          .map(a=>a.preset),
+      },
+      mahoragaAdaptation: mahoragaAdaptation ? { ...mahoragaAdaptation, wheel } : null,
+      cameraMode: skillAB.active ? "fixed" : cameraMode,
+      viewCamera: { position: camera.position.toArray(), rotation: camera.quaternion.toArray(), fov: camera.fov },
+      duelReadability: !skillAB.active && cameraMode === "cinematic" && cinematicSubjects(state) && cinematicRig.duelShot.lastFrame ? {
+        shot: "shared_two_shot",
+        cameraEye: camera.position.toArray(),
+        target: controls.target.toArray(),
+        fov: camera.fov,
+        obstructionSamples: cinematicRig.duelShot.lastFrame.blocked,
+        rigs: [...combatRigs.values()].filter(({ root, duelDisplay }) => root.visible && duelDisplay).map((rig) => {
+          const screen = (obj) => {
+            const out = obj.getWorldPosition(new THREE.Vector3()).project(camera);
+            return out.toArray();
+          };
+          return {
+            preset: rig.preset, ...rig.duelDisplay, head: screen(rig.neck), base: screen(rig.root),
+            chest: rig.spine.rotation.toArray().slice(0, 3),
+            shoulders: [rig.leftShoulder.rotation.x, rig.rightShoulder.rotation.x],
+          };
+        }),
+      } : null,
+      skillAB: {
+        active: skillAB.active,
+        variant: skillAB.demo?.variant ?? null,
+        phase: skillAB.demo?.phase ?? null,
+        laneCount: skillAB.demo?.lanes?.length ?? 0,
+        visibleLaneCount: skillABFx.visibleLaneCount,
+        bladeAgeMs: skillABFx.bladeAgeMs,
+        bladeFronts: skillABFx.bladeFronts,
+        cameraMode: skillAB.active ? "fixed" : cameraMode,
+        cameraEye: skillAB.active ? camera.position.toArray() : null,
+        cameraFov: skillAB.active ? camera.fov : null,
+        result: skillAB.demo?.result ?? null,
+      },
       playerActorId,
       firstPerson: {
-        watching: cameraMode === "spectate",
-        actorId: cameraMode === "spectate" ? spectatorActorId : cameraMode === "player" ? playerActorId : "",
+        watching: !skillAB.active && cameraMode === "spectate",
+        actorId: skillAB.active ? "" : cameraMode === "spectate" ? spectatorActorId : cameraMode === "player" ? playerActorId : "",
         preset: fpsHands.preset,
         handsVisible: fpsHands.root.visible,
         handGesture: fpsHands.renderedGesture,
-        handProps: ["blueOrb", "redOrb", "purpleOrb", "fugaBow", "sealRing", "bfSpark"]
+        handPose: fpsHands.renderedPose,
+        handMeshes: fpsHands.handMeshes,
+        cameraEye: camera.position.toArray(),
+        viewAngles: [fpsYaw,fpsPitch],
+        handProps: ["blueOrb", "redOrb", "purpleOrb", "fugaFlame", "sealRing", "bfSpark"]
           .filter((prop) => fpsHands.root.visible && fpsHands[prop].visible),
       },
       lastImpactKind,
+      basicMotions: Object.fromEntries([...combatRigs].map(([id, rig]) => [id, rig.basicMotion ?? null])),
+      furnaceFlights: Array.from(projectiles.entries()).filter(([,p])=>p.furnace)
+        .map(([id,p])=>({id,pos:p.group.position.toArray(),name:p.group.name,trail:Boolean(p.trail)})),
+      nativeSlash: {
+        ...slashContactFx.diagnostics,
+        travelingBlades: Array.from(projectiles.entries())
+          .filter(([, visual]) => visual.group.visible && visual.cuttingEdge)
+          .map(([id, visual]) => ({
+            id, pos: visual.group.position.toArray(), wakePoints: visual.trail?.geometry.drawRange.count ?? 0,
+            aftercut: visual.group.getObjectByName("dismantle-aftercut") !== undefined,
+            elements: visual.group.getObjectByName("projectile-element-art")?.children.map((part) => part.name) ?? [],
+          })),
+      },
+      slashSpread: slashSpreadFx.diagnostics,
+      dismantleContact: dismantleContactFx.diagnostics,
+      surfaceCuts: surfaceCutFx.marks.size,
       effects: fxDirector.diagnostics,
       vectorMode,
       vectorEngine: vectorRenderer.getStats(),
+      macroCity: {
+        skyline: macroCityRenderer.skylineMesh?.geometry.instanceCount ?? 0,
+        chunks: macroCityRenderer.chunkMeshes.size,
+      },
       modelIO: {
         vrmLoader: "@pixiv/three-vrm@3.6.1",
         externalLoaded: Boolean(externalModel),
@@ -2718,7 +3636,7 @@ window.__ANIME_ARENA__ = {
   setCameraMode,
   cycleCameraMode,
   captureDataURL() {
-    composer.render();
+    renderArenaFrame();
     return renderer.domElement.toDataURL("image/png");
   },
   benchmarkRender(frames = 240) {
@@ -2757,7 +3675,7 @@ try {
   setupLighting();
   buildGround();
   bindUi();
-  setCameraMode("cinematic");
+  setCameraMode(opensAsPlayer ? "player" : "cinematic");
   connectWebSocket();
   animate();
 } catch (error) {

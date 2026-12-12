@@ -1,0 +1,113 @@
+import * as THREE from "three";
+import { createAdult } from "./previews/character-voxel/adults/adults.mjs";
+import { createSummon } from "./previews/character-voxel/summons/summons.mjs";
+import { createQuadruped } from "./previews/ten-shadows/quadrupeds.mjs";
+import { createFlier } from "./previews/ten-shadows/fliers.mjs";
+import { createCreature } from "./previews/ten-shadows/creatures.mjs";
+
+const ROSTER_BUILDERS = {
+  ryomen_sukuna: { make: createAdult, kind: "sukuna", fallbackHeight: 5.95, castAction: "cast", attackAction: "cast" },
+  mahoraga: { make: createSummon, kind: "mahoraga", fallbackHeight: 8.6, castAction: "attack", attackAction: "attack" },
+  merged_beast_agito: { make: createSummon, kind: "merged_beast_agito", fallbackHeight: 8.1, castAction: "attack", attackAction: "attack" },
+  agito: { make: createSummon, kind: "merged_beast_agito", fallbackHeight: 8.1, castAction: "attack", attackAction: "attack" },
+  divine_dog_white: { make: createQuadruped, kind: "divine_dog_white", fallbackHeight: 2.2, castAction: "attack", attackAction: "attack" },
+  divine_dog_black: { make: createQuadruped, kind: "divine_dog_black", fallbackHeight: 2.2, castAction: "attack", attackAction: "attack" },
+  divine_dog: { make: createQuadruped, kind: "divine_dog_black", fallbackHeight: 2.2, castAction: "attack", attackAction: "attack" },
+  round_deer: { make: createQuadruped, kind: "round_deer", fallbackHeight: 4.8, castAction: "attack", attackAction: "attack" },
+  piercing_ox: { make: createQuadruped, kind: "piercing_ox", fallbackHeight: 3.4, castAction: "attack", attackAction: "attack" },
+  nue: { make: createFlier, kind: "nue", fallbackHeight: 4.2, castAction: "attack", attackAction: "attack" },
+  great_serpent: { make: createFlier, kind: "great_serpent", fallbackHeight: 5.5, castAction: "attack", attackAction: "attack" },
+  toad: { make: createCreature, kind: "toad", fallbackHeight: 2.6, castAction: "attack", attackAction: "attack" },
+  max_elephant: { make: createCreature, kind: "max_elephant", fallbackHeight: 6.4, castAction: "attack", attackAction: "attack" },
+  rabbit_escape: { make: createCreature, kind: "rabbit_escape", fallbackHeight: 1.4, castAction: "run", attackAction: "run" },
+};
+
+function resolveAction(actor, spec) {
+  const pose = String(actor?.pose || "idle").toLowerCase();
+  if (pose.includes("chant") || pose.includes("cast") || pose.includes("domain") || pose.includes("fuga")) {
+    return spec.castAction;
+  }
+  if (pose.includes("attack") || pose.includes("combo") || pose.includes("slash") || pose.includes("strike")) {
+    return spec.attackAction;
+  }
+  if (pose === "run" || pose === "dash" || pose === "sprint" || pose === "climb") {
+    return "run";
+  }
+  return "idle";
+}
+
+export function hasVoxelRosterModel(preset) {
+  return Object.prototype.hasOwnProperty.call(ROSTER_BUILDERS, preset);
+}
+
+// Binds approved voxel character & Ten Shadows models onto an existing AnimeCombatRig
+// while preserving the rig's combat VFX nodes (smearArc, stun/burnout, hand orbs).
+export function bindVoxelRosterActor(preset, rig, scene) {
+  const spec = ROSTER_BUILDERS[preset];
+  if (!spec) return null;
+  const built = spec.make(THREE, spec.kind);
+  if (!built?.root) return null;
+
+  const model = built.root;
+  model.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(model);
+  const baseHeight = Math.max(0.1, box.max.y - box.min.y);
+  const minY = Number.isFinite(box.min.y) ? box.min.y : 0;
+  model.position.y -= minY;
+
+  const root = new THREE.Group();
+  root.name = `voxel-roster-${preset}`;
+  root.add(model);
+  scene.add(root);
+
+  const effects = new Set([
+    rig.smearArc,
+    rig.voidStunGroup,
+    rig.burnoutGroup,
+    rig.fusedHandOrb,
+    rig.leftHandOrb,
+    rig.rightHandOrb,
+  ].filter(Boolean));
+  rig.root.traverse((node) => {
+    if (!node.isMesh && !node.isLine && !node.isPoints) return;
+    for (let n = node; n; n = n.parent) {
+      if (effects.has(n)) return;
+    }
+    node.visible = false;
+  });
+  rig._spawnAfterimage = () => {};
+
+  return {
+    preset,
+    kind: spec.kind,
+    root,
+    model,
+    update(actor, hidden, timeS) {
+      root.visible = !hidden;
+      root.position.set(rig.root.position.x, actor.pos[1], rig.root.position.z);
+      root.rotation.y = rig.root.rotation.y;
+      const targetHeight = Number.isFinite(actor.body_height) && actor.body_height > 0
+        ? actor.body_height
+        : spec.fallbackHeight * (actor.scale ?? 1);
+      root.scale.setScalar(targetHeight / baseHeight);
+      if (typeof built.update === "function") {
+        built.update(timeS, resolveAction(actor, spec));
+      }
+    },
+    dispose() {
+      root.removeFromParent();
+      const geo = new Set();
+      const mats = new Set();
+      const skels = new Set();
+      model.traverse((n) => {
+        if (n.geometry) geo.add(n.geometry);
+        if (Array.isArray(n.material)) n.material.forEach((m) => m && mats.add(m));
+        else if (n.material) mats.add(n.material);
+        if (n.skeleton) skels.add(n.skeleton);
+      });
+      for (const item of [...geo, ...mats, ...skels]) {
+        if (typeof item.dispose === "function") item.dispose();
+      }
+    },
+  };
+}

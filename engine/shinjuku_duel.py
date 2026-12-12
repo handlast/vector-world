@@ -3,8 +3,7 @@
   Reversal Red, Black Flash (+95 HP RCT & +25% next-cast zone), Unlimited Void (authoritative domain timing),
   Unlimited Hollow Purple (165 dmg AoE erasure).
 - Ryomen Sukuna (两面宿傩): 1850 HP, Domain Amplification (pierces Infinity), Dismantle, Cleave,
-  Malevolent Shrine (Domain Clash), Ten Shadows: Summon Mahoraga (<42% HP) & Summon Merged Beast
-  Agito (<36% HP) for 3v1, Fuga Flame, World-Cutting Slash (built up through Dismantle/Cleave in this duel).
+  Malevolent Shrine (Domain Clash), prepared Mahoraga rescue & tactical Agito support, Fuga Flame, World-Cutting Slash (built up through Dismantle/Cleave in this duel).
 - Merged Beast Agito (嵌合兽·颚吐): 720 HP, Smooth-SDF Nue wings + Great Serpent tail + Round Deer
   antlers, Round Deer RCT healing (+55 self / +45 ally), Nue Lightning, Serpent Lash.
 """
@@ -13,12 +12,17 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
+from dataclasses import dataclass
 
 import numpy as np
 
 import boss_ai
 import mesh_sculptor
 import scene_destruction
+import skill_scene_interactions as scene_skills
+from ten_shadows import observe_hit as observe_shadow_hit, release_shadow, step_ten_shadows, ten_shadows_status
+import tactical_combat
+import universal_combat_rules
 import world_boss
 import world_runtime
 
@@ -300,6 +304,7 @@ def add_merged_beast_agito(
 GOJO_AI_PROFILE = boss_ai.AIProfile(
     archetype="gojo_satoru",
     preferred_range=18.0,
+    burnout_spacing=24.0,
     move_speed=16.8,
     attack_cooldown=3.10,
     telegraph_time=0.82,
@@ -320,6 +325,7 @@ GOJO_AI_PROFILE = boss_ai.AIProfile(
 SUKUNA_AI_PROFILE = boss_ai.AIProfile(
     archetype="ryomen_sukuna",
     preferred_range=9.5,
+    seek_touch=True,
     move_speed=16.0,
     attack_cooldown=2.65,
     telegraph_time=0.78,
@@ -458,6 +464,7 @@ def blue_evade_destination(gojo_pos, slash_origin, slash_delta, blocked):
 
 def _record_shinjuku_hit(game, attacker, target, skill: str, damage: float):
     """Remember confirmed contact only; a launched projectile that never hits is not a setup."""
+    observe_shadow_hit(game, attacker, target, skill, damage)
     if attacker.preset != GOJO_PRESET or damage <= 0.0:
         return
     now = float(getattr(game, "elapsed", 0.0))
@@ -470,7 +477,188 @@ def _record_shinjuku_hit(game, attacker, target, skill: str, damage: float):
             attacker._duel_purple_opening = (target_id, now + 5.0)
 
 
-def _duel_style_skill(actor, target, *, now: float, phase: int = 2, wounded_ally: bool = False) -> str | None:
+@dataclass
+class OpeningRead:
+    """A single authored exchange; its reward depends on actual motion and contact."""
+
+    gojo: object
+    sukuna: object
+    origin: tuple
+    aim: tuple
+    unit: tuple
+    exchange_id: str
+    stage: str = "probe"
+    sidestep_blocked: bool = False
+    evaded: bool = False
+    projectile: object = None
+    deadline: float = 0.0
+
+    def intent(self, actor, kind, skill, **extra):
+        actor._duel_intent = {"id": self.exchange_id, "kind": kind, "skill": skill, **extra}
+
+    def event(self, game, kind, actor, target, skill, text, **extra):
+        tactical_combat.record_tactical_event(game, text, kind=kind)
+        game._tactical_log[-1].update(
+            exchange_id=self.exchange_id, actor_id=actor.identifier,
+            target_id=target.identifier, skill=skill, **extra,
+        )
+
+    def finish(self):
+        pending = self.sukuna if self.stage == "probe" else self.gojo if self.stage == "punish" else None
+        skill = "dismantle" if pending is self.sukuna else "reversal_red"
+        if pending is not None and pending.ai_pending_skill == skill:
+            pending.ai_pending_skill = ""
+            pending.ai_telegraph = 0.0
+        for actor in (self.gojo, self.sukuna):
+            actor._duel_intent = None
+        self.projectile = None
+        self.stage = "done"
+
+
+def step_opening_read(game, actors, feel, dt) -> bool:
+    """Drive the named 1v1 neutral test; resolve every shot in CombatFeel."""
+    if getattr(game, "duel_preset", None) != "shinjuku" or feel is None:
+        return False
+    active = [actor for actor in actors if actor.alive and actor.roster_visible]
+    by_preset = {actor.preset: actor for actor in active}
+    g, s = by_preset.get(GOJO_PRESET), by_preset.get(SUKUNA_PRESET)
+    read = getattr(game, "_opening_read", None)
+    if read is not None and read.stage == "done":
+        return False
+    eligible = (
+        len(active) == 2 and g is not None and s is not None
+        and boss_ai.are_factions_hostile(g.faction, s.faction)
+        and not getattr(getattr(game, "domain_manager", None), "active", ())
+        and all(not (
+            getattr(actor, "_player_controlled", False) or actor.frozen
+            or actor.time_lock_remaining > 0.0 or float(getattr(actor, "domain_burnout", 0.0)) > 0.0
+        ) for actor in (g, s))
+    )
+    if not eligible or (read is not None and (g is not read.gojo or s is not read.sukuna)):
+        if read is not None:
+            read.finish()
+        return False
+    if read is None:
+        reach = math.dist(g.anchor, s.anchor)
+        if int(getattr(game, "battle_phase", 1)) != 1 or not 10.0 <= reach <= 26.0:
+            return False
+        if any(actor.ai_pending_skill or actor.ai_cooldown > 0.0 for actor in (g, s)):
+            return False
+        origin, aim = boss_ai._actor_pos(s), boss_ai._actor_pos(g)
+        unit = ((aim[0] - origin[0]) / reach, (aim[2] - origin[2]) / reach)
+        read = game._opening_read = OpeningRead(g, s, origin, aim, unit, f"opening:{s.identifier}:{g.identifier}")
+        g.ai_target_id, s.ai_target_id = s.identifier, g.identifier
+        s.ai_pending_skill = "dismantle"
+        s.ai_telegraph = SUKUNA_AI_PROFILE.telegraph_time
+        read.intent(s, "probe", "dismantle", origin=origin, aim=aim, progress=0.0, released=False)
+        read.intent(g, "read", "dismantle")
+        read.event(game, "duel_probe", s, g, "dismantle", "宿傩 · 解锁定试探线", origin=origin, aim=aim)
+        return True
+
+    # Keep normal knockback/gravity and timers running while these two
+    # fighters make a deliberate read instead of selecting unrelated moves.
+    now = float(game.elapsed)
+    for actor in (g, s):
+        boss_ai._step_knockback_and_wall_slam(game, actor, dt)
+        boss_ai._step_vertical_physics(game, actor, dt)
+        tactical_combat.step_tactical_timers(actor, dt)
+        actor.ai_cooldown = max(0.0, actor.ai_cooldown - dt)
+
+    ux, uz = read.unit
+    def lane_clearance():
+        return abs((g.anchor[0] - read.aim[0]) * -uz + (g.anchor[1] - read.aim[2]) * ux)
+
+    def fire(actor, target, skill, origin, aim, profile):
+        base, _, mode, radius, strength = boss_ai.SKILL_DAMAGE_PROFILE[skill]
+        shot = feel.spawn_projectile(
+            actor.identifier, actor.faction, skill, origin, aim,
+            power=base, dest_mode=mode, dest_radius=radius, strength=strength,
+        )
+        actor.ai_telegraph = 0.0
+        actor.ai_pending_skill = ""
+        actor.ai_cast_count += 1
+        actor.ai_cooldown = profile.attack_cooldown
+        record_completed_duel_skill(actor, target, skill)
+        return shot
+
+    if read.stage == "probe":
+        s.ai_telegraph = max(0.0, s.ai_telegraph - dt)
+        read.intent(s, "probe", "dismantle", origin=read.origin, aim=read.aim,
+                    progress=1.0 - s.ai_telegraph / SUKUNA_AI_PROFILE.telegraph_time, released=False)
+        if s.ai_telegraph <= 0.52 and not read.sidestep_blocked and not read.evaded:
+            required = 1.5 + 3.2 * g.size + 0.55  # projectile radius + actual actor hit radius + margin
+            step = max(0.0, min(required + 0.35 - lane_clearance(), 29.0 * dt))
+            before = g.anchor
+            read.sidestep_blocked = boss_ai._move_actor(game, g, -uz * step, ux * step)
+            if math.dist(before, g.anchor) > 0.05:
+                g._dodge_timer = 0.12
+            if lane_clearance() >= required:
+                read.evaded = True
+                read.intent(g, "evade", "dismantle", direction=(-uz, ux))
+                read.event(game, "duel_evade", g, s, "dismantle", "五条悟 · 读线侧移",
+                           clearance=round(lane_clearance(), 2), direction=(-uz, ux))
+        if s.ai_telegraph <= 0.0:
+            read.projectile = fire(s, g, "dismantle", read.origin, read.aim, SUKUNA_AI_PROFILE)
+            read.stage = "flight"
+            read.intent(s, "commit", "dismantle", origin=read.origin, aim=read.aim, released=True, progress=1.0)
+        return True
+
+    if read.stage == "flight":
+        p = read.projectile
+        if not any(item is p for item in feel.projectiles):
+            # Contact, obstruction, or expiry is not proof of a miss.
+            read.finish()
+            return True
+        front = (p.position[0] - read.aim[0]) * ux + (p.position[2] - read.aim[2]) * uz
+        hit_radius = p.radius + 3.2 * g.size
+        if front < hit_radius:
+            return True
+        if not read.evaded or lane_clearance() <= hit_radius or math.dist(g.anchor, s.anchor) > 28.0:
+            read.finish()
+            return True
+        read.stage = "punish"
+        read.deadline = now + 1.45
+        s._tactical_recovery_open = max(getattr(s, "_tactical_recovery_open", 0.0), 1.45)
+        g.ai_pending_skill = "reversal_red"
+        g.ai_telegraph = GOJO_AI_PROFILE.telegraph_time
+        read.intent(s, "recovery", "dismantle", progress=0.0)
+        read.intent(g, "punish", "reversal_red", progress=0.0, released=False)
+        read.event(game, "duel_opening", g, s, "dismantle", "解掠过锁定线 · 破绽成立",
+                   projectile_id=p.identifier, clearance=round(lane_clearance(), 2), remaining=1.45)
+        return True
+
+    if read.stage == "punish":
+        if now >= read.deadline or g.ai_pending_skill != "reversal_red":
+            read.finish()
+            return True
+        g.ai_telegraph = max(0.0, g.ai_telegraph - dt)
+        read.intent(s, "recovery", "dismantle", progress=max(0.0, 1.0 - (read.deadline - now) / 1.45))
+        read.intent(g, "punish", "reversal_red",
+                    progress=1.0 - g.ai_telegraph / GOJO_AI_PROFILE.telegraph_time, released=False)
+        if g.ai_telegraph <= 0.0:
+            origin, aim = boss_ai._actor_pos(g), boss_ai._actor_pos(s)
+            read.projectile = fire(g, s, "reversal_red", origin, aim, GOJO_AI_PROFILE)
+            read.stage = "red_flight"
+            read.intent(g, "punish", "reversal_red", origin=origin, aim=aim, released=True, progress=1.0)
+            read.event(game, "duel_punish", g, s, "reversal_red", "五条悟 · 破绽反打「赫」",
+                       projectile_id=read.projectile.identifier, origin=origin, aim=aim)
+        return True
+
+    if read.stage == "red_flight":
+        if read.projectile.hit_actor_id == s.identifier:
+            read.event(game, "duel_punish_hit", g, s, "reversal_red", "「赫」命中",
+                       projectile_id=read.projectile.identifier)
+            read.stage = "landed"
+        if now >= read.deadline:
+            read.finish()
+        return True
+
+    if now >= read.deadline:
+        read.finish()
+    return True
+
+
+def _duel_style_skill(actor, target, *, now: float, phase: int = 2, wounded_ally: bool = False, game=None) -> str | None:
     """Choose a named fighter's next action from shared, authoritative battle state.
 
     Empty string means keep moving/wait for a legal opening rather than falling
@@ -518,15 +706,15 @@ def _duel_style_skill(actor, target, *, now: float, phase: int = 2, wounded_ally
 
     if actor.preset == SUKUNA_PRESET:
         if burnout:
-            if not melee:
+            if not melee or not boss_ai.cleave_can_reach(game, actor, target):
                 return ""
             if hp_ratio < 0.85 and (vulnerable or punish):
                 return "black_flash"
             return "domain_amplification"
-        mahoraga_summoned = bool(getattr(actor, "_mahoraga_summoned", False))
-        if phase >= 2 and hp_ratio < 0.42 and not mahoraga_summoned:
+        summons = ten_shadows_status(actor, phase, game)
+        if summons["mahoraga"]["ready"]:
             return "summon_mahoraga"
-        if phase >= 2 and hp_ratio < 0.36 and mahoraga_summoned and not getattr(actor, "_agito_summoned", False):
+        if summons["agito"]["ready"]:
             return "summon_agito"
         if (
             phase >= 2 and world_slash_ready(actor, target)
@@ -535,13 +723,24 @@ def _duel_style_skill(actor, target, *, now: float, phase: int = 2, wounded_ally
         ):
             return "world_cutting_slash"
         if melee:
-            if punish and hp_ratio < 0.82 and "impact" not in immune:
+            in_touch = boss_ai.cleave_can_reach(game, actor, target)
+            if in_touch and punish and hp_ratio < 0.82 and "impact" not in immune:
                 return "black_flash"
-            if getattr(target, "preset", "") == GOJO_PRESET and "pierce" not in immune:
+            # A filter that will still be down when the windup completes
+            # is not worth paying the amplification cooldown to bypass.
+            boundary = universal_combat_rules.get_universal_profile(target).defense
+            filter_on_release = (
+                boundary.kind == universal_combat_rules.SPATIAL_SUBDIVISION
+                and float(getattr(target, "domain_burnout", 0)) <= SUKUNA_AI_PROFILE.telegraph_time
+            )
+            if in_touch and filter_on_release and "pierce" not in immune:
                 if not vulnerable and _skill_ready(actor, "domain_amplification", now, 7.0):
                     return "domain_amplification"
-            if "slash" not in immune:
+            if in_touch and "adaptive_cut" not in immune:
                 return "cleave"
+            if not in_touch:
+                # A real projectile, not melee damage through a wall or a gap.
+                return "dismantle" if "slash" not in immune else ""
             return "black_flash" if "impact" not in immune else ""
         if phase >= 2 and "slash" in immune and "fire" not in immune and _skill_ready(actor, "fuga_flame", now, 9.0):
             return "fuga_flame"
@@ -581,11 +780,11 @@ def _shinjuku_pick_skill(actor, target, profile: boss_ai.AIProfile, *, game=None
         wounded_ally = any(
             other is not actor and other.alive and getattr(other, "roster_visible", True)
             and not boss_ai.are_factions_hostile(actor.faction, other.faction)
-            and math.dist(boss_ai._actor_pos(actor), boss_ai._actor_pos(other)) <= 32.0
+            and scene_skills.clear_segment(game,boss_ai._actor_pos(actor),boss_ai._actor_pos(other),reach=32.)
             and other.hp / max(1.0, float(other.max_hp)) < 0.68
             for other in game.roster.actors.values()
         )
-    chosen = _duel_style_skill(actor, target, now=now, phase=int(getattr(game, "battle_phase", 2)), wounded_ally=wounded_ally)
+    chosen = _duel_style_skill(actor, target, now=now, phase=int(getattr(game, "battle_phase", 2)), wounded_ally=wounded_ally, game=game)
     if chosen:
         history[chosen] = now
         actor._duel_last_intent = history  # bounded by the finite set of named skills
@@ -595,17 +794,6 @@ def _shinjuku_pick_skill(actor, target, profile: boss_ai.AIProfile, *, game=None
 def _shinjuku_on_cast(game, attacker, target, skill_name: str, base_dmg: float) -> tuple[float, str]:
     """Balanced canonical Shinjuku 3v1 combat rules."""
     msg = ""
-
-    # -1) Canonical Sukuna 'Bearing the Burden of Adaptation': before Mahoraga is summoned,
-    #     hits absorbed by Sukuna (when not using Domain Amplification) pre-spin Mahoraga's wheel!
-    if target.preset == SUKUNA_PRESET and not getattr(target, "_mahoraga_summoned", False):
-        if getattr(target, "ai_pending_skill", "") != "domain_amplification":
-            _, dtype, *_ = boss_ai.SKILL_DAMAGE_PROFILE.get(skill_name, (40.0, "impact", "blast", 5.0, 1.0))
-            burden = getattr(target, "_burden_stacks", None)
-            if burden is None:
-                burden = {}
-                target._burden_stacks = burden
-            burden[dtype] = min(3, burden.get(dtype, 0) + 1)
 
     # 0) Black Flash Zone Buff: +25% damage on Gojo's next technique!
     if getattr(attacker, "_black_flash_zone", False):
@@ -633,12 +821,14 @@ def _shinjuku_on_cast(game, attacker, target, skill_name: str, base_dmg: float) 
         who = "GOJO" if attacker.preset == GOJO_PRESET else "SUKUNA"
         msg = f"BLACK FLASH! {who} 120% ZONE +{heal:.0f} HP!"
 
-    # 5) Gojo's Unlimited Hollow Purple -> massive spherical erasure + hits ALL hostile shikigami
+    # 5) A directed empowered Purple may splash nearby hostile shikigami at impact.
     if attacker.preset == GOJO_PRESET and skill_name == "unlimited_purple":
         tx, ty, tz = boss_ai._actor_pos(target)
-        scene_destruction.queue_wave(game, "erase", (tx, ty, tz), 15.0, strength=1.90, speed=26.0)
+        # Terrain follows the real directed carrier, not a second blast.
         for other in list(game.roster.actors.values()):
-            if other is not attacker and other is not target and other.alive:
+            if (other is not attacker and other is not target and other.alive
+                    and getattr(other, "roster_visible", True)
+                    and math.dist((tx, ty, tz), boss_ai._actor_pos(other)) <= 8.0):
                 if boss_ai.are_factions_hostile(attacker.faction, other.faction):
                     aoe_dmg = 240.0 if other.preset == AGITO_PRESET else 125.0
                     if hasattr(other, "apply_damage"):
@@ -649,43 +839,7 @@ def _shinjuku_on_cast(game, attacker, target, skill_name: str, base_dmg: float) 
                             other.dead = True
         msg = "UNLIMITED HOLLOW PURPLE! 无限制虚式「茈」引爆新宿！"
 
-    # 6) Sukuna's Ten Shadows -> Summon Mahoraga (<42% HP) inheriting Sukuna's pre-spun adaptation burden!
-    if attacker.preset == SUKUNA_PRESET and skill_name == "summon_mahoraga" and not getattr(attacker, "_mahoraga_summoned", False):
-        attacker._mahoraga_summoned = True
-        ax, az = attacker.anchor
-        sp = world_runtime.basic_spawn(
-            "mahoraga",
-            anchor=(ax + 6.0, az + 4.0),
-            hp=1150.0,
-            faction=attacker.faction,
-            identifier=f"mahoraga-shadow-{attacker.identifier[:8]}",
-        )
-        maho = game.roster._create_dynamic_actor(sp)
-        if maho is not None:
-            game.roster._apply_spawn_stats(maho, sp)
-            inherited = getattr(attacker, "_burden_stacks", {}) or {}
-            for dkey, st in inherited.items():
-                maho.adaptation_stacks[dkey] = max(maho.adaptation_stacks.get(dkey, 0), int(st))
-                maho.adaptation_wheel_angle += math.pi * 0.25 * int(st)
-            game.roster.actors[maho.identifier] = maho
-            msg = "TEN SHADOWS! 宿傩继承法轮适应进度，召唤「八握剑异戒神将·魔虚罗」入场！"
-
-    # 7) Sukuna's Ten Shadows -> Summon Merged Beast Agito (<36% HP) for 3v1!
-    if attacker.preset == SUKUNA_PRESET and skill_name == "summon_agito" and not getattr(attacker, "_agito_summoned", False):
-        attacker._agito_summoned = True
-        ax, az = attacker.anchor
-        sp = world_runtime.basic_spawn(
-            AGITO_PRESET,
-            anchor=(ax - 6.0, az + 4.5),
-            hp=720.0,
-            faction=attacker.faction,
-            identifier=f"agito-shadow-{attacker.identifier[:8]}",
-        )
-        agito = game.roster._create_dynamic_actor(sp)
-        if agito is not None:
-            game.roster._apply_spawn_stats(agito, sp)
-            game.roster.actors[agito.identifier] = agito
-            msg = "TEN SHADOWS! 宿傩融合四影召唤「嵌合兽·颚吐」组成 3v1！"
+    # Ten Shadows releases via the AI or domain reflex, not a damaging cast hook.
 
     # 8) Agito's Round Deer RCT: regenerates self (+55 HP) & heals wounded Sukuna/Mahoraga (+45 HP)!
     if attacker.preset == AGITO_PRESET and skill_name == "agito_deer_rct":
@@ -693,7 +847,9 @@ def _shinjuku_on_cast(game, attacker, target, skill_name: str, base_dmg: float) 
         attacker.hp += self_heal
         allies = [
             a for a in game.roster.actors.values()
-            if a is not attacker and a.alive and not boss_ai.are_factions_hostile(attacker.faction, a.faction)
+            if a is not attacker and a.alive and getattr(a, "roster_visible", True)
+            and not boss_ai.are_factions_hostile(attacker.faction, a.faction)
+            and scene_skills.clear_segment(game, boss_ai._actor_pos(attacker), boss_ai._actor_pos(a), reach=32.)
         ]
         if allies:
             wounded = min(allies, key=lambda a: a.hp / max(1.0, a.max_hp))
@@ -705,8 +861,7 @@ def _shinjuku_on_cast(game, attacker, target, skill_name: str, base_dmg: float) 
 
     # 9) Sukuna's World-Cutting Slash
     if attacker.preset == SUKUNA_PRESET and skill_name == "world_cutting_slash":
-        tx, ty, tz = boss_ai._actor_pos(target)
-        scene_destruction.queue_wave(game, "erase", (tx, ty, tz), 13.5, strength=1.85, speed=28.0)
+        # The traversed cutting plane is the only source of structural cuts.
         msg = "WORLD-CUTTING SLASH! 宿傩拓展术式对象「世界斩」斩断空间！"
 
     return base_dmg, msg

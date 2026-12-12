@@ -43,7 +43,9 @@ class WebBuildingsTest(unittest.TestCase):
 
         for _ in range(16):
             bridge.advance(0.05)
-        self.assertGreater(np.count_nonzero(np.abs(raster.offsets[upper, 1]) > 0.5), len(upper) // 2)
+        # A rolling/leaning structure moves laterally too, rather than
+        # forcing the whole piece into the ground to match a Y-only measure.
+        self.assertGreater(np.count_nonzero(np.linalg.norm(raster.offsets[upper], axis=1) > 0.5), len(upper) // 2)
         delta = bridge.vector_frame(include_actors=False)
         self.assertGreater(len(delta), 24)
         self.assertTrue(bridge.public_state()["rigid_blocks"])
@@ -103,11 +105,21 @@ class WebBuildingsTest(unittest.TestCase):
             if bridge.director.signature_beams:
                 break
         self.assertTrue(bridge.director.signature_beams)
+        self.assertFalse(game._destruction_claimed[idx].any(), "muzzle cue preceded wall contact")
+        # Step the launched carrier, not another actor or city-wide damage cheat.
+        for _ in range(35):
+            bridge.advance(.04)
+            if not any(p.skill_name == "hollow_purple" for p in game.combat_feel.projectiles):
+                break
         state = bridge.public_state()
         self.assertTrue(state["rigid_blocks"])
         after = next(item for item in state["buildings"] if item["id"] == target["id"])
-        self.assertLess(after["integrity"], 0.95)
-        self.assertGreater(np.count_nonzero(game._destruction_claimed[idx]), 10)
+        self.assertLess(after["integrity"], 1.0)
+        damaged = idx[game._destruction_claimed[idx]]
+        self.assertGreater(len(damaged), 0)
+        # Normal Purple is a local cross-section, not a guaranteed whole floor.
+        self.assertTrue((game.rasterizer.positions[damaged,1] < collider.height*.7).all())
+        self.assertFalse(game._destruction_claimed[idx[game.rasterizer.positions[idx,1] >= collider.height*.8]].any())
         displaced = np.asarray(sorted(game.displaced_env_indexes), dtype=np.intp)
         still_at_origin = (game.rasterizer.active[displaced]
                            & ~(np.abs(game.rasterizer.offsets[displaced]) > 1e-6).any(axis=1))

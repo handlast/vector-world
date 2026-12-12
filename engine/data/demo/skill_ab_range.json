@@ -1,0 +1,14 @@
+{
+  "scene_id": "skill_ab_range",
+  "name": "Vector World: Skill Range",
+  "terrain": "flat_city",
+  "extent": 32.0,
+  "floor_center_y": -1.224,
+  "start": [0.0, 8.0],
+  "arena_center": [0.0, -4.0],
+  "boss_preset": "colossus",
+  "props": [
+    {"kind": "pillar", "x": -5.41, "z": -10.8, "width": 1.1, "depth": 1.1, "height": 4.2, "deck_w": 1.45, "deck_d": 1.45},
+    {"kind": "pillar", "x":  5.41, "z": -10.8, "width": 1.1, "depth": 1.1, "height": 4.2, "deck_w": 1.45, "deck_d": 1.45}
+  ]
+}

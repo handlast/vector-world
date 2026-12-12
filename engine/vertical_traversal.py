@@ -1,0 +1,340 @@
+"""Shared kinetic traversal. No input supplies a height, a destination or immunity."""
+import math
+
+import numpy as np
+
+from web_movement import PlayerSweep
+
+GRAVITY = 34.
+AIR_VY = 24.
+WALL_VY = 42.
+
+
+def sweep_for(game, actor):
+    vec = getattr(getattr(game, 'collision', None), 'vector_buildings', None)
+    if vec is None:
+        return None
+    if not hasattr(vec, 'solid') or not hasattr(vec, 'half_sizes'):
+        return None
+    from world_game import PLAYER_RADIUS
+    return PlayerSweep(game, actor, getattr(vec, 'movement_solid', vec.solid),
+                       vec.half_sizes, PLAYER_RADIUS * max(1., float(actor.size)))
+
+
+def immobilized(actor):
+    return (not actor.alive or getattr(actor, 'frozen', False)
+            or any(getattr(actor, k, 0.) > 0. for k in
+                   ('stagger_remaining', 'freeze_remaining', 'time_lock_remaining')))
+
+
+def _wall_ahead(game, actor, direction, sweep):
+    """Two bands of attached facade, never the arena boundary / loose particles."""
+    if not any(direction) or sweep is None:
+        return False
+    vec = game.collision.vector_buildings
+    half_height = min(1.9, (sweep.head - sweep.feet) * .34)
+    x = actor.anchor[0] + direction[0] * (sweep.radius + 1.0)
+    z = actor.anchor[1] + direction[1] * (sweep.radius + 1.0)
+    # Only attached building pixels are useful purchase for a wall-run.
+    # Keep transient debris/claimed positions from becoming climbable walls.
+    # World positions for these static cells come from the same live raster.
+    slash = game.slash_system
+    cell = slash.environment_cell_size
+    p = vec.half_max + .28
+    ys = (sweep.feet + .65, sweep.feet + .65 + half_height)
+    roi = [range(math.floor((lo-p)/cell), math.floor((hi+p)/cell)+1)
+           for lo,hi in ((x,x),(ys[0],ys[1]),(z,z))]
+    ix = np.fromiter((i for a in roi[0] for b in roi[1] for c in roi[2]
+                      for i in slash.environment_cells.get((a,b,c),())), dtype=np.intp)
+    ix = ix[vec.solid[ix] & game.rasterizer.active[ix] & ~slash.claimed[ix]]
+    if not len(ix):
+        return False
+    pos = game.rasterizer.positions[ix] + game.rasterizer.offsets[ix]
+    half = vec.half_sizes[ix]
+    same = (abs(pos[:,0]-x) <= half+.28) & (abs(pos[:,2]-z) <= half+.28)
+    return all(np.any(same & (abs(pos[:,1]-y) <= half+.15)) for y in ys)
+
+
+def launch(game, actor, direction=(0.,0.), *, wall_only=False):
+    if immobilized(actor):
+        return None, 'immobilized'
+    if getattr(actor,'preset','') == 'mahoraga':
+        return None, 'ground_bound'
+    dm = getattr(game, "domain_manager", None)
+    ai_committed = (not getattr(actor, "_player_controlled", False)
+                    and (getattr(actor, "ai_telegraph", 0.) > 0. or getattr(actor, "ai_pending_skill", "")))
+    if ai_committed or (dm is not None and dm.is_furnace_charging(actor.identifier)):
+        return None, 'committed'
+    if getattr(game, 'elapsed', 0.) < getattr(actor,'_traverse_ready_at',-1.):
+        return None, 'cooldown'
+    coll = getattr(game, 'collision', None)
+    if coll is None:
+        return None, 'no_support'
+    x,z = actor.anchor
+    feet = actor.base_y
+    floor = coll.support_height(x,feet,z)
+    sweep = sweep_for(game, actor)
+    on_ledge = (sweep is not None and feet - .065 <= sweep.vertical_limit(feet, feet-.12, actor.anchor) <= feet+.025)
+    if ((abs(feet-floor) > .10 and not on_ledge) or abs(getattr(actor,'_jump_vy',0.)) > .10
+            or getattr(actor,'_traverse_in_air',False)):
+        return None, 'airborne'
+    length = math.hypot(*direction)
+    unit = tuple(d/length for d in direction) if length > 1e-5 else (0.,0.)
+    wall = _wall_ahead(game,actor,unit,sweep)
+    if wall_only and not wall:
+        return None, 'no_wall'
+    if sweep and sweep.vertical_limit(feet,feet+.85,actor.anchor) < feet+.80:
+        return None, 'low_ceiling'
+    actor._jump_vy = WALL_VY if wall else AIR_VY
+    actor._traverse_in_air = True
+    actor._traverse_ready_at = getattr(game, 'elapsed', 0.) + 1.05
+    actor._traverse_axis = unit
+    actor._traverse_drive = .82 if wall else .32
+    actor._traverse_mode = 'wall_run' if wall else 'air_step'
+    return actor._traverse_mode, None
+
+
+def glide(game, actor, dt, sweep):
+    remaining = getattr(actor,'_traverse_drive',0.)
+    if remaining <= 0. or sweep is None:
+        return
+    actor._traverse_drive = max(0.,remaining-dt)
+    dx,dz = actor._traverse_axis
+    dist = min(remaining,dt) * (8. if actor._traverse_mode == 'wall_run' else 11.)
+    start = actor.anchor
+    dest = (start[0]+dx*dist,start[1]+dz*dist)
+    end, _ = sweep.resolve(start, dest, slide=actor._traverse_mode == "wall_run")
+    if start != end:
+        actor.anchor = end
+        idx = np.asarray(actor.glyph_indexes,dtype=np.intp)
+        if len(idx):
+            offsets = game.rasterizer.offsets
+            idx = idx[idx<len(offsets)]
+            offsets[idx,0] += end[0]-start[0]
+            offsets[idx,2] += end[1]-start[1]
+
+
+def projectile_threat(game, actor, shot, dt):
+    """Intersect the future XZ disk AND body height; predict physical rise.
+
+    Returns (threat, jump_clears). Never grant a blanket flag to hit resolution.
+    """
+    vx,vy,vz = shot.velocity
+    speed2 = vx*vx+vz*vz
+    if speed2 < .01:
+        return False, False
+    dx, dz = actor.anchor[0]-shot.position[0], actor.anchor[1]-shot.position[2]
+    near = (dx*vx+dz*vz)/speed2
+    body_r = shot.radius + 3.2*actor.size
+    gap2 = body_r**2 - ((dx-vx*near)**2+(dz-vz*near)**2)
+    if near <= 0 or gap2 < 0:
+        return False, False
+    band = math.sqrt(gap2/speed2)
+    entry, exit_ = max(0.,near-band), min(shot.remaining,near+band)
+    if entry > .68 or exit_ < entry:
+        return False, False
+    is_arrow = shot.skill_name == 'fuga_flame'
+    h = (3.4*actor.size if is_arrow else actor.center_height) + actor.base_y
+    r = shot.radius + (2.*actor.size if is_arrow else 3.2*actor.size)
+    y0,y1 = shot.position[1]+vy*entry, shot.position[1]+vy*exit_
+    if max(y0,y1) < h-r or min(y0,y1) > h+r:
+        return False, False
+    if entry <= .075 or max(y0,y1)>h+.15 or getattr(actor,'preset','')=='mahoraga':
+        return True, False
+    gravity = GRAVITY * float(getattr(game,'gravity_scale',1.))
+    # The shot advances before the AI actor. Reserve one tick's lead plus the
+    # semi-implicit integration margin; check both ends of the contact window.
+    def lift(t):
+        t = max(0.,t-dt)
+        return max(0., AIR_VY*t - .5*gravity*t*(t+dt))
+    rise = min(lift(entry),lift(exit_))
+    sweep = sweep_for(game,actor)
+    if sweep is not None:
+        rise = sweep.vertical_limit(actor.base_y,actor.base_y+rise,actor.anchor)-actor.base_y
+    return True, h+rise-r > max(y0,y1)+.12
+
+
+# ------------------------------------------------------------------
+# Shift locomotion: <180ms tap -> dash on release; >=180ms hold -> sprint / wall climb
+# ------------------------------------------------------------------
+SHIFT_HOLD_THRESHOLD = 0.180
+SPRINT_SPEED_MULT = 1.55
+CLIMB_SPEED = 14.0
+TAP_DASH_DISTANCE = 11.5
+AIR_DASH_DISTANCE = 12.5
+
+
+def is_grounded(game, actor) -> bool:
+    coll = getattr(game, "collision", None)
+    if coll is None:
+        return True
+    x, z = float(actor.anchor[0]), float(actor.anchor[1])
+    feet = float(getattr(actor, "base_y", 0.0))
+    floor = float(coll.support_height(x, feet, z))
+    sweep = sweep_for(game, actor)
+    on_ledge = (
+        sweep is not None
+        and feet - 0.065 <= sweep.vertical_limit(feet, feet - 0.12, actor.anchor) <= feet + 0.025
+    )
+    vy = float(getattr(actor, "_jump_vy", 0.0))
+    return (abs(feet - floor) <= 0.10 or on_ledge) and abs(vy) <= 0.10 and not getattr(actor, "_traverse_in_air", False)
+
+
+def refresh_air_dash_if_grounded(actor) -> None:
+    if getattr(actor, "_shift_mode", "normal") != "climb":
+        actor._air_dash_used = False
+
+
+def shift_status(actor) -> dict:
+    mode = str(getattr(actor, "_shift_mode", "normal") or "normal")
+    public_mode = mode if mode in ("sprint", "climb") else "normal"
+    return {
+        "locomotion_mode": public_mode,
+        "air_dash_available": not bool(getattr(actor, "_air_dash_used", False)),
+    }
+
+
+def shift_down(game, actor) -> dict:
+    if immobilized(actor):
+        return {"ok": False, "action": "shift_down", "reason": "immobilized", **shift_status(actor)}
+    now = float(getattr(game, "elapsed", 0.0))
+    if getattr(actor, "_shift_down_at", None) is None:
+        actor._shift_down_at = now
+        actor._shift_mode = "pending"
+    return {"ok": True, "action": "shift_down", "mode": actor._shift_mode, **shift_status(actor)}
+
+
+def shift_hold(game, actor, direction=(0.0, 0.0), dt: float = 1.0 / 60.0) -> dict:
+    if immobilized(actor):
+        actor._shift_down_at = None
+        actor._shift_mode = "normal"
+        return {"ok": False, "action": "shift_hold", "reason": "immobilized", **shift_status(actor)}
+    now = float(getattr(game, "elapsed", 0.0))
+    down_at = getattr(actor, "_shift_down_at", None)
+    if down_at is None:
+        actor._shift_down_at = now
+        actor._shift_mode = "pending"
+        return {"ok": True, "action": "shift_hold", "mode": "pending", **shift_status(actor)}
+    held = now - float(down_at)
+    if held + 1e-9 < SHIFT_HOLD_THRESHOLD:
+        actor._shift_mode = "pending"
+        return {"ok": True, "action": "shift_hold", "mode": "pending", "held": round(held, 4), **shift_status(actor)}
+
+    length = math.hypot(*direction)
+    unit = (direction[0] / length, direction[1] / length) if length > 1e-5 else (0.0, 0.0)
+    sweep = sweep_for(game, actor)
+    can_climb = (
+        getattr(actor, "preset", "") != "mahoraga"
+        and any(unit)
+        and _wall_ahead(game, actor, unit, sweep)
+    )
+    if can_climb:
+        actor._shift_mode = "climb"
+        actor._jump_vy = 0.0
+        actor._traverse_in_air = False
+        actor._traverse_drive = 0.0
+        cur_y = float(getattr(actor, "base_y", 0.0))
+        target_y = cur_y + CLIMB_SPEED * max(0.0, float(dt))
+        if sweep is not None:
+            target_y = sweep.vertical_limit(cur_y, target_y, actor.anchor)
+        actor.base_y = float(target_y)
+        return {"ok": True, "action": "shift_hold", "mode": "climb", "held": round(held, 4), **shift_status(actor)}
+
+    if is_grounded(game, actor):
+        actor._shift_mode = "sprint"
+        return {"ok": True, "action": "shift_hold", "mode": "sprint", "held": round(held, 4), **shift_status(actor)}
+
+    # Airborne hold without a climbable wall: mark as held so release will not fire a dash.
+    actor._shift_mode = "air_hold"
+    return {"ok": True, "action": "shift_hold", "mode": "air_hold", "held": round(held, 4), **shift_status(actor)}
+
+
+def shift_up(bridge, actor, command: dict, forward: float, strafe: float) -> dict:
+    game = bridge.game
+    now = float(getattr(game, "elapsed", 0.0))
+    down_at = getattr(actor, "_shift_down_at", None)
+    prev_mode = str(getattr(actor, "_shift_mode", "normal") or "normal")
+    actor._shift_down_at = None
+    actor._shift_mode = "normal"
+
+    if down_at is None:
+        return {"ok": True, "action": "shift_up", "triggered": "none", **shift_status(actor)}
+
+    held = now - float(down_at)
+    # Hold (>= 180ms) or already entered sprint/climb/air_hold: exit cleanly without dashing
+    if held + 1e-9 >= SHIFT_HOLD_THRESHOLD or prev_mode in ("sprint", "climb", "air_hold"):
+        return {
+            "ok": True,
+            "action": "shift_up",
+            "triggered": "release_hold",
+            "previous_mode": prev_mode,
+            "held": round(held, 4),
+            **shift_status(actor),
+        }
+
+    if immobilized(actor):
+        return {"ok": False, "action": "shift_up", "reason": "immobilized", **shift_status(actor)}
+
+    # Short tap (< 180ms): trigger big dash on release
+    if is_grounded(game, actor):
+        blocked = bridge._player_blink(actor, command, forward, strafe)
+        return {
+            "ok": True,
+            "action": "shift_up",
+            "triggered": "ground_dash",
+            "held": round(held, 4),
+            "pos": [actor.anchor[0], actor.anchor[1]],
+            "base_y": round(float(actor.base_y), 4),
+            "blocked": blocked,
+            **shift_status(actor),
+        }
+
+    # Airborne tap dash: once per airtime, towards crosshair 3D direction
+    if getattr(actor, "_air_dash_used", False):
+        return {
+            "ok": False,
+            "action": "shift_up",
+            "triggered": "none",
+            "reason": "air_dash_spent",
+            "held": round(held, 4),
+            **shift_status(actor),
+        }
+
+    actor._air_dash_used = True
+    sight = bridge._fps_aim(actor, command)
+    if sight is not None:
+        dx, dy, dz = sight.direction
+    else:
+        mag = math.hypot(forward, strafe)
+        f_use, s_use = (forward / mag, strafe / mag) if mag > 0.01 else (1.0, 0.0)
+        dx, dz = bridge._player_direction(actor, command, f_use, s_use)
+        dy = 0.0
+    old_pos = (float(actor.anchor[0]), float(actor.base_y) + 1.8, float(actor.anchor[1]))
+    blocked = bridge._move_player(actor, dx * AIR_DASH_DISTANCE, dz * AIR_DASH_DISTANCE, slide=True)
+    cur_y = float(getattr(actor, "base_y", 0.0))
+    target_y = cur_y + dy * AIR_DASH_DISTANCE
+    sweep = sweep_for(game, actor)
+    if sweep is not None:
+        target_y = sweep.vertical_limit(cur_y, target_y, actor.anchor)
+    coll = getattr(game, "collision", None)
+    if coll is not None:
+        floor_y = float(coll.support_height(actor.anchor[0], target_y, actor.anchor[1]))
+        target_y = max(floor_y, target_y)
+    actor.base_y = float(target_y)
+    actor._jump_vy = 0.0
+    new_pos = (float(actor.anchor[0]), float(actor.base_y) + 1.8, float(actor.anchor[1]))
+    if math.dist(old_pos, new_pos) > 0.05:
+        bridge.director._set_action(actor.identifier, "dash_in", 0.28, dashing=True)
+        bridge.director._spawn_dash_trail(actor, old_pos, new_pos)
+        bridge.director._emit_cue("shunpo", preset=actor.preset)
+    return {
+        "ok": True,
+        "action": "shift_up",
+        "triggered": "air_dash",
+        "held": round(held, 4),
+        "direction": [round(float(dx), 4), round(float(dy), 4), round(float(dz), 4)],
+        "pos": [actor.anchor[0], actor.anchor[1]],
+        "base_y": round(float(actor.base_y), 4),
+        "blocked": blocked,
+        **shift_status(actor),
+    }

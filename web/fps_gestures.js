@@ -1,3 +1,5 @@
+import { basicAttackGesture } from "./basic_attack_motion.js";
+
 // A spectator's hands are a read-only projection of cast telemetry, not a
 // second action timer or a simulated key press.
 const SIGN_TABLE = {
@@ -40,10 +42,57 @@ export function preferredDuelist(actors, previousId, filter = isFpsDuelist) {
     ?? null;
 }
 
+function directorGesture(actor, director) {
+  const signs = SIGN_TABLE[actor.preset];
+  const chant = director?.chant;
+  const ownsChant = chant?.caster_id === actor.id;
+  const chantSign = ownsChant ? signs.get(chant.skill) ?? signs.get(chant.cast_action) : null;
+  if (chantSign && !chant.released) {
+    return { name: chantSign, progress: fraction(chant.progress), stage: "windup" };
+  }
+  const view = director?.actor_actions?.[actor.id];
+  if (typeof view?.action !== "string") return null;
+  if (actor.pose !== "stun") {
+    const basic = basicAttackGesture(view);
+    if (basic) return basic;
+  }
+  const release = view.action.endsWith("_release");
+  const action = view.action.replace(/_release$/, "");
+  const name = release && chantSign && (chant.cast_action == null || chant.cast_action === action)
+    ? chantSign : signs.get(action);
+  if (!name) return null;
+  const p = fraction(view.progress);
+  return { name, progress: release ? 0.78 + 0.22 * p : p, stage: release ? "release" : "windup" };
+}
+
+function cleaveGesture(actor) {
+  if (actor.preset !== "ryomen_sukuna" || actor.pose === "stun" || actor.pose === "hit") return null;
+  for (const [stage, cast] of [["windup", actor.skill_windup], ["release", actor.skill_release]]) {
+    if (cast?.id != null && cast.skill === "cleave" && Number.isFinite(cast.remaining)
+        && Number.isFinite(cast.duration) && cast.remaining > 0 && cast.duration > 0) {
+      return { name: "sign_cleave", stage, progress: fraction(1 - cast.remaining / cast.duration) };
+    }
+  }
+  return null;
+}
+
+// Controlled attacks come from their own authoritative snapshots. A local key
+// press is not proof of a start, release or contact.
+export function playerFpsGesture(snapshot, actorId) {
+  const actor = snapshot?.actors?.find((candidate) => candidate.id === actorId);
+  if (!isFpsDuelist(actor) || actor.player_controlled !== true) return null;
+  return cleaveGesture(actor) ?? directorGesture(actor, snapshot.director);
+}
+
 export class FpsWatchGestures {
   constructor() {
     this.windups = new Map();
     this.gestures = new Map();
+    this.reset();
+  }
+  reset() {
+    this.windups.clear();
+    this.gestures.clear();
     this.scene = null;
     this.tick = 0;
   }
@@ -55,9 +104,14 @@ export class FpsWatchGestures {
     const active = new Set();
     for (const actor of actors) {
       if (!isWatchableDuelist(actor)) continue;
+      const cleave = cleaveGesture(actor);
+      if (cleave) {
+        this.gestures.set(actor.id, cleave);
+        continue;
+      }
       const signs = SIGN_TABLE[actor.preset];
       const windup = actor.skill_windup;
-      const sign = signs.get(windup?.skill);
+      const sign = windup?.skill === "cleave" && ["hit", "stun"].includes(actor.pose) ? null : signs.get(windup?.skill);
       if (sign && windup.id != null && Number.isFinite(windup.remaining) && windup.remaining > 0) {
         let duration = this.windups.get(actor.id);
         if (duration?.id !== windup.id) {
@@ -70,23 +124,10 @@ export class FpsWatchGestures {
         });
         continue;
       }
-      const chant = director?.chant;
-      if (chant?.caster_id === actor.id && !chant.released) {
-        const name = signs.get(chant.skill) ?? signs.get(chant.cast_action);
-        if (name) {
-          this.gestures.set(actor.id, { name, progress: fraction(chant.progress), stage: "windup" });
-          continue;
-        }
-      }
-      const view = director?.actor_actions?.[actor.id];
-      if (typeof view?.action === "string") {
-        const release = view.action.endsWith("_release");
-        const name = signs.get(view.action.replace(/_release$/, ""));
-        if (name) {
-          const p = fraction(view.progress);
-          this.gestures.set(actor.id, { name, progress: release ? 0.78 + 0.22 * p : p, stage: release ? "release" : "windup" });
-          continue;
-        }
+      const gesture = directorGesture(actor, director);
+      if (gesture) {
+        this.gestures.set(actor.id, gesture);
+        continue;
       }
       const opened = domains.find((domain) =>
         domain.owner === actor.id && Number.isFinite(domain.age) && domain.age >= 0

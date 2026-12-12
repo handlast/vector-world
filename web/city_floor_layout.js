@@ -34,3 +34,33 @@ export function classifyOuterCityFloor(positions, marks, count = marks.length) {
   }
   return outerCount;
 }
+
+// Verify the authored 1 km terrain prefix. The occasional river guardrail
+// immediately follows its lattice cell but must not widen with the pavement.
+export function classifyMacroCityFloor(positions, marks, count = marks.length) {
+  marks.fill(0);
+  const limit = Math.min(Math.floor(positions.length / 3), marks.length, count);
+  const n = Math.floor(500 / CELL_STEP);
+  let index = 0;
+  let widened = 0;
+  for (let x = -n; x <= n; ++x) {
+    for (let z = -n; z <= n; ++z) {
+      const edge = Math.max(Math.abs(x), Math.abs(z)) * CELL_STEP;
+      const stride = edge > 160 ? 9 : edge > 42 ? 3 : 1;
+      if (x % stride || z % stride) continue;
+      const sameXZ = i => i < limit && Math.abs(positions[3 * i] - x * CELL_STEP) < TOLERANCE
+        && Math.abs(positions[3 * i + 2] - z * CELL_STEP) < TOLERANCE;
+      if (!sameXZ(index)) {
+        marks.fill(0, 0, index);
+        return 0;
+      }
+      if (stride > 1) {
+        marks[index] = stride === 9 ? 2 : 1;
+        ++widened;
+      }
+      ++index;
+      if (sameXZ(index)) ++index;
+    }
+  }
+  return widened;
+}

@@ -58,17 +58,38 @@ class SceneBlueprintAndCreationTest(unittest.TestCase):
                 scene_id="shibuya_crossing",
             )
             try:
-                # Weak shockwave (strength=0.35) should shatter fragile glass but spare steel pillars
-                glass_idx = next(i for i, g in enumerate(game.world.entity.glyphs) if "glass" in g.part)
-                gx, gy, gz = (float(v) for v in game.rasterizer.positions[glass_idx])
-                hits_weak = scene_destruction.destroy(game, "blast", (gx, gy, gz), 6.0, strength=0.35)
-                self.assertGreater(hits_weak, 0)
-                claimed_parts = {
-                    game.world.entity.glyphs[i].part
-                    for i in np.flatnonzero(game._destruction_claimed)
-                }
-                self.assertTrue(any("glass" in p for p in claimed_parts))
-                self.assertFalse(any("steel" in p for p in claimed_parts))
+                # Test direct material damage, not structural support
+                # fallout: an unsupported steel column can fall intact.
+                glyphs = game.world.entity.glyphs
+                glass = next(i for i, glyph in enumerate(glyphs) if "glass" in glyph.part)
+                positions = game.rasterizer.positions
+                center = tuple(map(float, positions[glass]))
+                radius = 6.0
+                within_steel_blast = np.linalg.norm(positions[:len(glyphs)] - center, axis=1) <= 5.0
+                nearby_steel = [
+                    i for i in np.flatnonzero(within_steel_blast)
+                    if scene_destruction.classify_material(glyphs[i].part) == "steel"
+                ]
+                self.assertTrue(nearby_steel, "the fixture must expose steel to both shocks")
+
+                count = scene_destruction.destroy(
+                    game, "blast", center, radius, strength=0.35,
+                    check_collapse=False, deform_ground=False,
+                )
+                self.assertGreater(count, 0)
+                self.assertTrue(game._destruction_claimed[glass])
+                self.assertFalse(game._destruction_claimed[nearby_steel].any())
+
+                # The same geometry responds differently to a sufficiently
+                # strong direct impact; steel wasn't merely out of range.
+                game.reset()
+                count = scene_destruction.destroy(
+                    game, "blast", center, radius, strength=1.35,
+                    check_collapse=False, deform_ground=False,
+                )
+                self.assertGreater(count, 0)
+                self.assertTrue(game._destruction_claimed[glass])
+                self.assertTrue(game._destruction_claimed[nearby_steel].all())
             finally:
                 game.close()
 
@@ -110,6 +131,76 @@ class SceneBlueprintAndCreationTest(unittest.TestCase):
                 self.assertIn("mesh-prop", labels)
             finally:
                 game.close()
+
+
+
+    def test_1km_procedural_noise_city_roads_and_expressways(self):
+        bp = scene_blueprint.load_scene_blueprint(
+            scene_blueprint.DEFAULT_SCENES_DIR / "tokyo_10km.json"
+        )
+        self.assertEqual(bp.extent, 500.0)
+        self.assertTrue(bp.procedural_city)
+        world, _, _ = scene_blueprint.build_scene_world(bp, solid_roofs=False)
+        glyphs = world.entity.glyphs
+        pos = np.asarray([g.position for g in glyphs], dtype=np.float32)
+
+        # 1) Full 1km x 1km span ([-500, +500] along X and Z)
+        self.assertLess(float(pos[:, 0].min()), -480.0)
+        self.assertGreater(float(pos[:, 0].max()), 480.0)
+        self.assertLess(float(pos[:, 2].min()), -480.0)
+        self.assertGreater(float(pos[:, 2].max()), 480.0)
+
+        # 2) Procedural noise outer-ring buildings have diverse heights & materials
+        outer_cols = [
+            c for c in world.colliders
+            if getattr(c, "label", "") in ("skyscraper", "midrise")
+            and max(abs(c.x), abs(c.z)) > 140.0
+        ]
+        self.assertGreaterEqual(len(outer_cols), 40)
+        heights = [round(float(getattr(c, "height", 0.0)), 1) for c in outer_cols]
+        self.assertGreaterEqual(len(set(heights)), 12)
+        self.assertGreater(max(heights) - min(heights), 60.0)
+
+        # 3) Procedural outer arterial roads exist at ±140m / ±280m
+        outer_roads = [
+            g for g in glyphs
+            if g.part == "road" and max(abs(g.position[0]), abs(g.position[2])) > 200.0
+        ]
+        self.assertGreater(len(outer_roads), 100)
+
+        # 4) Procedural elevated expressways + piers + steel rails
+        viaduct_decks = [g for g in glyphs if g.part == "road-viaduct"]
+        viaduct_rails = [g for g in glyphs if g.part == "steel-viaduct-rail"]
+        viaduct_piers = [c for c in world.colliders if getattr(c, "label", "") == "viaduct-pier"]
+        self.assertGreater(len(viaduct_decks), 400)
+        self.assertGreater(len(viaduct_rails), 200)
+        self.assertGreaterEqual(len(viaduct_piers), 30)
+
+        # 5) 4-zone noise urban partitioning: commercial_neon, office_ceramic, residential_brick, river_park
+        zones = {}
+        for p in bp.props:
+            z = p.get("zone")
+            if z:
+                zones.setdefault(z, []).append(float(p["height"]))
+        self.assertTrue({"commercial_neon", "office_ceramic", "residential_brick"}.issubset(zones.keys()))
+        self.assertGreater(sum(zones["commercial_neon"]) / len(zones["commercial_neon"]),
+                           sum(zones["residential_brick"]) / len(zones["residential_brick"]) + 30.0)
+        self.assertGreater(sum(1 for g in glyphs if g.part == "river-water"), 80)
+        self.assertGreater(sum(1 for g in glyphs if g.part == "park-ground"), 200)
+
+
+
+    def test_10km_shinjuku_macro_metropolis_manifest_and_landmarks(self):
+        bp = scene_blueprint.load_scene_blueprint(
+            scene_blueprint.DEFAULT_SCENES_DIR / "tokyo_10km.json"
+        )
+        mc = scene_blueprint.build_macro_metropolis_manifest(bp)
+        self.assertIsNotNone(mc)
+        self.assertEqual(mc["extent"], 5000.0)
+        self.assertGreater(len(mc["buildings"]), 5000)
+        lm_ids = {lm["id"] for lm in mc["landmarks"]}
+        self.assertTrue({"tokyo_metro_gov", "tokyu_kabukicho", "mode_gakuen_cocoon", "shinjuku_gyoen", "yoyogi_park"}.issubset(lm_ids))
+        self.assertEqual(max(b[4] for b in mc["buildings"]), 243.0)
 
 
 if __name__ == "__main__":

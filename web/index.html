@@ -18,6 +18,8 @@
 </head>
 <body>
   <canvas id="stage" aria-label="日漫三渲二 3D 动作对战场景"></canvas>
+  <div id="fps-hurt-vignette" aria-hidden="true"></div>
+  <div id="fps-hitmarker" aria-hidden="true"></div>
   <div id="loading" class="loading">
     <div class="loading-mark">咒</div>
     <div class="loading-copy">构建领域</div>
@@ -32,7 +34,9 @@
         <div class="health-fill" id="gojo-health"></div>
         <div class="health-shine"></div>
       </div>
+      <meter class="energy-gauge" min="0" max="1" aria-label="五条悟领域咒力" hidden></meter>
       <div class="fighter-meta"><span id="gojo-hp">1800 / 1800</span><span class="tagline" id="gojo-tags">INFINITY</span></div>
+      <div class="domain-buffs" id="gojo-buffs" aria-label="五条悟的领域状态" hidden></div>
     </section>
     <section class="phase-panel" aria-label="对决阶段">
       <div class="phase-heading">
@@ -53,6 +57,11 @@
         <meter id="shrine-barrier" min="0" max="1" aria-label="伏魔御厨子结界强度"></meter>
         <meter id="shrine-maintain" min="0" max="1" aria-label="伏魔御厨子维持力"></meter>
       </div>
+      <div id="mahoraga-adaptation" class="adapt-hud" role="status" aria-label="魔虚罗法轮适应" hidden>
+        <div class="adapt-heading"><b>魔虚罗 · 法轮</b><span id="mahoraga-adapt-status"></span></div>
+        <div class="adapt-track" id="mahoraga-adapt-track" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+        <small id="mahoraga-adapt-previous" hidden></small>
+      </div>
     </section>
     <section class="fighter sukuna">
       <div class="fighter-name"><b>两面宿傩</b><span>RYOMEN SUKUNA</span></div>
@@ -61,7 +70,13 @@
         <div class="health-fill" id="sukuna-health"></div>
         <div class="health-shine"></div>
       </div>
+      <meter class="energy-gauge" min="0" max="1" aria-label="宿傩领域咒力" hidden></meter>
       <div class="fighter-meta"><span class="tagline" id="sukuna-tags">CURSED KING</span><span id="sukuna-hp">1850 / 1850</span></div>
+      <div class="domain-buffs" id="sukuna-buffs" aria-label="两面宿傩的领域状态" hidden></div>
+      <div class="ten-shadows-status" id="ten-shadows-status" aria-label="十影自动召唤条件" hidden>
+        <div><b>魔虚罗</b><span id="ten-shadows-mahoraga"></span></div>
+        <div><b>颚吐</b><span id="ten-shadows-agito"></span></div>
+      </div>
     </section>
   </header>
 
@@ -84,10 +99,17 @@
       </button>
       <select id="scene-select" aria-label="切换场景">
         <option value="shibuya_crossing">涩谷事变</option>
+        <option value="shibuya_metropolis">大涩谷 · 都市群预览</option>
+        <option value="shibuya_tokyo">东京街区 · 12 材质</option>
+        <option value="shibuya_open">大涩谷 · 疏楼街区</option>
         <option value="shinjuku_ruins">新宿决战废墟</option>
+        <option value="tokyo_10km" selected>宏伟涩谷 · 新宿 10 km 都市</option>
       </select>
       <button id="prompt-toggle-btn" class="utility-button" type="button" aria-expanded="false" aria-controls="prompt-dock">
         <span>术式指令</span>
+      </button>
+      <button id="ab-toggle" class="utility-button" type="button" aria-expanded="false" aria-controls="skill-ab-dock">
+        <span>技能 A/B</span>
       </button>
     </nav>
 
@@ -109,11 +131,11 @@
       <button type="submit">注入术式</button>
     </form>
     <div class="quick-rules">
-      <button type="button" data-prompt="双技能矢量对波抵消演示" data-restage="true">⚡ 矢量对波</button>
-      <button type="button" data-prompt="重力反转，把所有大楼碎块聚成陨石砸向宿傩">☄️ 重力反转·大楼聚陨石</button>
-      <button type="button" data-prompt="召唤黑洞吞噬大楼">🌀 6秒黑洞吞噬摩天楼</button>
-      <button type="button" data-prompt="召唤龙卷风卷碎涉谷大楼">🌪️ 龙卷风卷碎大楼</button>
-      <button type="button" data-prompt="执行 50K 向量 SIMD 压测">💥 50K向量SIMD压测</button>
+      <button type="button" data-prompt="双技能矢量对波抵消演示" data-restage="true" data-skill-icon="vector_clash">矢量对波</button>
+      <button type="button" data-prompt="重力反转，把所有大楼碎块聚成陨石砸向宿傩" data-skill-icon="starfall_meteor">重力反转·大楼聚陨石</button>
+      <button type="button" data-prompt="召唤黑洞吞噬大楼" data-skill-icon="black_hole">6秒黑洞吞噬摩天楼</button>
+      <button type="button" data-prompt="召唤龙卷风卷碎涉谷大楼" data-skill-icon="tornado">龙卷风卷碎大楼</button>
+      <button type="button" data-prompt="执行 50K 向量 SIMD 压测" data-skill-icon="stress_test">50K向量SIMD压测</button>
     </div>
     <fieldset class="domain-demo" id="domain-demo" hidden>
       <legend>领域对冲</legend>
@@ -132,6 +154,27 @@
     </details>
   </section>
 
+  <section class="skill-ab-dock" id="skill-ab-dock" aria-labelledby="ab-title" hidden>
+    <div class="ab-header">
+      <div><small>COMBAT LAB / 01</small><h2 id="ab-title">空间斩 · 受控对照</h2></div>
+      <button id="ab-exit" type="button" class="ab-quiet" title="返回并重新开始原战场的对局">关闭</button>
+    </div>
+    <p class="ab-hint">固定机位、站位与施放方向。只改变分裂模块。</p>
+    <div class="ab-variants" role="group" aria-label="选择对照技能模块">
+      <button id="ab-setup-basic" type="button" aria-pressed="false"><b>A</b><span>基础</span></button>
+      <button id="ab-setup-spread" type="button" aria-pressed="false"><b>B</b><span>加装分裂</span></button>
+    </div>
+    <div class="ab-bottom">
+      <div>
+        <span class="ab-loadout" id="ab-loadout">尚未装配</span>
+        <p id="ab-status" role="status">连接向量引擎…</p>
+      </div>
+      <button id="ab-cast" type="button" disabled>施放</button>
+    </div>
+    <progress id="ab-progress" max="1" value="0" aria-label="施放进度" hidden></progress>
+  </section>
+  <div id="ab-readout" class="ab-readout" hidden></div>
+
   <div class="message-pill" id="message-pill">ANIME ARENA ONLINE</div>
   <div class="winner-banner" id="winner-banner"><small>FINAL VERDICT</small><strong></strong></div>
   <div class="speed-lines" id="speed-lines"></div>
@@ -141,5 +184,6 @@
   <div class="fatal" id="fatal" hidden></div>
 
   <script type="module" src="/anime_arena.js"></script>
+  <script type="module" src="/loadout_lab.js"></script>
 </body>
 </html>

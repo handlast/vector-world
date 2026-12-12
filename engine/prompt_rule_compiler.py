@@ -33,6 +33,9 @@ ALLOWED_SKILLS = frozenset(
         "black_flash",
         "unlimited_purple",
         "unlimited_void",
+        "falling_blossom_emotion",
+        "shrink_domain",
+        "terrain_vault",
         "malevolent_shrine",
         "world_cutting_slash",
         "dismantle",
@@ -40,7 +43,7 @@ ALLOWED_SKILLS = frozenset(
         "fuga_flame",
     }
 )
-ALLOWED_SPAWNS = frozenset({"mahoraga", "merged_beast_agito"})
+ALLOWED_SPAWNS = frozenset({"mahoraga", "merged_beast_agito", "dual_scale_pivot"})
 _ACTION_FIELDS = {
     "set_gravity": frozenset({"actor", "scale"}),
     "set_time_scale": frozenset({"scale"}),
@@ -313,9 +316,26 @@ def compile_prompt(
                 "faction": "sukuna",
             }
         )
+    if any(word in text for word in ("召唤双尺枢机", "双尺枢机")) or any(
+        word in lower for word in ("summon dual scale", "dual_scale_pivot")
+    ):
+        actions.append(
+            {
+                "type": "spawn_actor",
+                "preset": "dual_scale_pivot",
+                "faction": "sukuna",
+            }
+        )
 
     if "对波" in text or "domain clash" in lower:
         actions.append({"type": "domain_clash"})
+    if any(tok in lower for tok in ("落花之情", "落花", "falling blossom", "fbe")):
+        actions.append({"type": "cast_skill", "actor": "gojo", "skill": "falling_blossom_emotion"})
+    if any(tok in lower for tok in ("缩小领域", "缩域", "篮球领域", "紧凑结界", "compact domain", "shrink domain")):
+        actions.append({"type": "cast_skill", "actor": "gojo", "skill": "shrink_domain"})
+    if any(tok in lower for tok in ("借楼突击", "地形突击", "借楼拉扯", "地形拉扯", "苍位移", "苍瞬移", "terrain vault")):
+        who = "sukuna" if ("宿傩" in lower or "sukuna" in lower) else "gojo"
+        actions.append({"type": "cast_skill", "actor": who, "skill": "terrain_vault"})
     skill = _skill_from_text(text)
     if skill:
         actions.append({"type": "cast_skill", "actor": actor, "skill": skill})
