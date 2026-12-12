@@ -206,3 +206,22 @@ test("world-space storm repeatedly fills all eight directions at street, roof an
  }
  assert.ok(top>.78&&inner<.2&&outer>.82);
 });
+
+test("shrine film uses the visual footing, not the damage centre or camera, and clears immediately", async () => {
+  const { VectorArenaRenderer } = await import("../vector_renderer.js");
+  const { fillMaterial } = new VectorArenaRenderer(new Scene()).envLayer;
+  const [v,c,s]=fixture();
+  const d=packet("malevolent_shrine","boss",{radius:200});
+  v.sync([d],{actors:[{id:"boss",yaw:Math.PI/2,pos:d.center}]});
+  const tick=()=>v.update(.04,c,s,fillMaterial,null,()=>({x:0,y:7,z:-7}));
+  for(let n=0;n<20;n++)tick();
+  const {uShrinePool:pool,uShrineAxis:axis}=fillMaterial.uniforms;
+  assert.ok(Math.abs(pool.value.x+5)<1e-6 && Math.abs(pool.value.z-3)<1e-6);
+  assert.equal(pool.value.y,7);assert.equal(pool.value.w,1);
+  assert.ok(Math.abs(axis.value.x)<1e-6 && Math.abs(axis.value.y-1)<1e-6);
+  const anchored=pool.value.clone();
+  c.position.set(12,6,4);tick();
+  assert.ok(pool.value.equals(anchored));
+  v.clear();
+  assert.deepEqual(pool.value.toArray(),[0,0,0,0]);
+});

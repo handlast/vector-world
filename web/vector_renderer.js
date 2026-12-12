@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import { TOKYO_FINISH_GLSL } from "./tokyo_material_finishes.js";
+import { SHRINE_POOL_GLSL } from "./shrine_pool_surface.js";
 import { furnaceSurfaceUniforms, FURNACE_SURFACE_GLSL } from "./shrine_furnace_blast_fx.js";
 import { CITY_OUTER_CELL_WIDTH, classifyMacroCityFloor, classifyOuterCityFloor } from "./city_floor_layout.js";
 
@@ -95,8 +97,7 @@ const FILL_FRAGMENT = /* glsl */ `
   uniform float uEmissiveBoost;
   uniform float uTime;
   uniform float uMacroMaterials;
-  uniform vec4 uShrinePool;
-  uniform float uShrineAge;
+  ${SHRINE_POOL_GLSL}
   uniform vec2 uDomainLight;
 
   varying vec3 vNormalWorld;
@@ -135,14 +136,14 @@ const FILL_FRAGMENT = /* glsl */ `
     int matId = int(floor(vMat + 0.5));
 
     // 64-Material Data-Driven PBR LUT (6-bit ID 0..63 + 2-bit crack in bits 6..7):
-    // vec4(roughness, metallic, emissive, detailScale) — O(1) constant lookup for 300Hz!
+    // vec4(roughness, metallic, emissive, detailScale) — keep wire slots stable.
     const vec4 MAT_PBR[64] = vec4[64](
       // 0..7 Concrete & Structural
       vec4(0.84,0.04,0.00,0.35), vec4(0.90,0.02,0.00,0.42), vec4(0.76,0.06,0.00,0.65), vec4(0.82,0.05,0.00,0.28),
       vec4(0.86,0.04,0.00,0.32), vec4(0.92,0.02,0.00,0.25), vec4(0.84,0.05,0.00,0.48), vec4(0.94,0.02,0.00,0.55),
-      // 8..15 Curtain Glass & Nocturnal Water
+      // 8..12 Curtain Glass, 13..14 Water, 15 Rain-soaked Asphalt
       vec4(0.10,0.16,0.00,1.00), vec4(0.07,0.28,0.00,1.15), vec4(0.14,0.12,0.00,0.92), vec4(0.28,0.08,0.00,0.80),
-      vec4(0.16,0.16,0.00,0.85), vec4(0.06,0.18,0.00,1.00), vec4(0.09,0.15,0.00,1.30), vec4(0.05,0.22,0.00,0.75),
+      vec4(0.16,0.16,0.00,0.85), vec4(0.06,0.18,0.00,1.00), vec4(0.09,0.15,0.00,1.30), vec4(0.20,0.05,0.00,0.23),
       // 16..23 Neon / LED / Emissive Storefront
       vec4(0.20,0.00,1.35,1.00), vec4(0.22,0.00,1.32,1.10), vec4(0.24,0.00,1.25,0.95), vec4(0.18,0.00,1.38,1.05),
       vec4(0.16,0.00,1.45,0.90), vec4(0.20,0.00,1.28,0.85), vec4(0.14,0.00,1.55,1.00), vec4(0.28,0.04,0.96,1.00),
@@ -164,7 +165,9 @@ const FILL_FRAGMENT = /* glsl */ `
     );
     int mIdx = matId & 63;
     int crackLvl = (matId >> 6) & 3;
-    int fam = mIdx >> 3;
+    ${TOKYO_FINISH_GLSL}
+    // Slot 15 is a rain-soaked road, not a flowing river.
+    int fam = mIdx == 15 ? 4 : (mIdx >> 3);
     vec4 mp = MAT_PBR[mIdx];
     float rough = mp.x, metal = mp.y, emis = mp.z, dScale = mp.w;
 
@@ -192,13 +195,15 @@ const FILL_FRAGMENT = /* glsl */ `
     lit += F * ibl * mix(1.05, 0.14, rough) * groundAO;
     lit += F * min(ggxD * 0.18, 2.4) * max(0.0, ndotl + 0.15) * vec3(0.92, 0.95, 1.0);
 
-    vec2 facade = vec2(abs(N.x) > .5 ? vWorldPos.z : vWorldPos.x, vWorldPos.y);
+    // Use both in-plane axes on roofs/roads too: otherwise cracks become stripes.
+    vec2 facade = abs(N.y) > .5 ? vWorldPos.xz :
+      vec2(abs(N.x) > .5 ? vWorldPos.z : vWorldPos.x, vWorldPos.y);
     float nearDetail = 1. - smoothstep(.03, .22, length(fwidth(vWorldPos)));
     float grain = fract(52.9829 * fract(dot(floor((facade + vWorldPos.xz*.17)*7.), vec2(.06711,.00584))));
 
     if (fam == 2) {
       // 16..23 Sleek Tokyo Dark-Base Architectural Glass with Crisp Fine Light Lines (no scanlines, no chunky pixel blocks)
-      vec2 trimBay = facade / vec2(2.4, 3.2);
+      vec2 trimBay = facade / vec2(2.4 * dScale, 3.2);
       vec2 tuv = fract(trimBay);
       vec2 taa = clamp(fwidth(trimBay), 0.002, 0.14);
       float hLine = (1.0 - smoothstep(0.035, 0.035 + taa.y, abs(tuv.y - 0.14)))
@@ -206,23 +211,26 @@ const FILL_FRAGMENT = /* glsl */ `
       float vLine = (1.0 - smoothstep(0.022, 0.022 + taa.x, abs(tuv.x - 0.50))) * 0.45;
       float lineMask = clamp(hLine + vLine, 0.0, 1.0);
       vec3 darkBase = vec3(0.016, 0.022, 0.038) + ibl * (0.28 + 0.45 * fres);
-      vec3 accent = vColor * max(1.05, uEmissiveBoost * 0.78);
+      vec3 accent = vColor * emis * uEmissiveBoost;
       if (mIdx < 23) {
         // Slim architectural neon edge line on deep obsidian glass backing
-        lit = mix(darkBase + vColor * 0.10, accent, 0.14 + 0.86 * lineMask);
+        // Glowing rail with a single hairline edge, not a bright checkerboard.
+        float strip = mIdx == 19 || mIdx == 16 ? vLine * 2.22 : hLine;
+        float lamp = mIdx >= 20 ? .76 : .095;
+        lit = mix(darkBase + vColor * .07, accent, mix(lamp,1.,clamp(strip,0.,1.)));
       } else {
         // Warm recessed storefront trim with subtle interior depth
         vec2 pane = smoothstep(vec2(0.08, 0.16) - taa, vec2(0.08, 0.16) + taa, tuv)
                   * (1.0 - smoothstep(vec2(0.92, 0.86) - taa, vec2(0.92, 0.86) + taa, tuv));
         float warmGrad = 0.58 + 0.32 * smoothstep(0.18, 0.84, tuv.y);
-        lit = mix(darkBase, vColor * max(0.86, uEmissiveBoost * 0.62) * warmGrad, 0.18 + 0.58 * pane.x * pane.y + 0.24 * lineMask);
+        lit = mix(darkBase, accent * warmGrad, 0.18 + 0.58 * pane.x * pane.y + 0.24 * lineMask);
       }
     } else if (dist >= 180.0) {
-      // 300Hz Far-Distance LOD: keep Tokyo IBL sheen, skip fine micro-grid ALU
+      // Far-distance LOD: keep Tokyo IBL sheen, skip fine micro-grid ALU
       lit += ibl * F * (fam == 1 ? 0.55 : 0.18);
     } else if (fam == 1) {
       if (mIdx >= 13) {
-        // 13..15 Animated Nocturnal River/Canal Water: dual-octave wave normal perturbation -> Tokyo IBL
+        // 13..14 Animated Nocturnal River/Canal Water: dual-octave wave normal perturbation -> Tokyo IBL
         float wx = cos(vWorldPos.x * 0.95 * dScale + uTime * 1.85) * 0.14 + cos((vWorldPos.x + vWorldPos.z) * 1.65 - uTime * 2.2) * 0.08;
         float wz = sin(vWorldPos.z * 0.80 * dScale - uTime * 1.45) * 0.14;
         vec3 Nw = normalize(vec3(wx, 1.0, wz));
@@ -239,6 +247,11 @@ const FILL_FRAGMENT = /* glsl */ `
         float mask = pane.x * pane.y * (1.-abs(N.y)) * smoothstep(.014, .014+aa.x, abs(uv.x-.50));
         vec3 gRef = evalTokyoIBL(R, 0.08) * (0.75 + 0.85 * fres);
         float blind = 0.68 + 0.32 * step(0.35 + seed * 0.4, uv.y);
+        // Reflected sky ribbons shift with the eye. Frosted roof lights retain
+        // broad highlights instead of projecting a row of offices on the roof.
+        float ribbon = smoothstep(.56,.63,fract(R.x*.67+R.z*.42+R.y*.28+.18));
+        gRef += vec3(.069,.098,.14)*ribbon*(1.-rough);
+        if (mIdx >= 11) lit += gRef * (.38 + .5*pane.x*pane.y);
         vec3 officeLamp = mix(vec3(.78,.88,1.0), vec3(1.0,.78,.44), step(.38, seed)) * blind;
         float occ = smoothstep(.58, .88, seed) * (0.48 + 0.42 * step(0.55, uv.y));
         lit = mix(lit * 0.55, vec3(0.02, 0.032, 0.055) + gRef + officeLamp * occ * 0.72, mask * 0.92);
@@ -250,7 +263,13 @@ const FILL_FRAGMENT = /* glsl */ `
         float p2 = sin((vWorldPos.x * 0.7 + vWorldPos.z * 1.1) * dScale * 2.1);
         float pud = smoothstep(0.18, 0.72, (p1 * 0.65 + p2 * 0.35) * 0.5 + 0.5);
         vec3 pudRef = evalTokyoIBL(R, mix(0.36, 0.05, pud));
-        lit = mix(lit * (1.0 - 0.16 * smoothstep(0.78, 0.98, grain) * nearDetail), pudRef * 1.15, pud * (0.24 + 0.52 * fres) * step(0.80, N.y));
+        float wet = mIdx == 34 ? .06 : (mIdx == 15 ? .95 : .56);
+        // Rain picks up warm window light in broken strokes. Painted lanes
+        // retain their original albedo and the asphalt never flows like water.
+        float streak = smoothstep(.68,.85,fract(R.x*3.5+R.z*2.2+.055*grain));
+        vec3 reflected = pudRef + vec3(.37,.19,.09)*streak*(.16+.84*fres);
+        lit = mix(lit * (1.0 - .16 * smoothstep(.78,.98,grain) * nearDetail),
+                  reflected, wet*pud*(.46+.52*fres)*step(.80,N.y));
       } else if (mIdx == 36 || mIdx == 37) {
         float srow = floor(facade.y * 1.6);
         vec2 su = fract(vec2(facade.x * dScale + mod(srow, 2.0) * 0.5, facade.y * 1.6));
@@ -264,10 +283,12 @@ const FILL_FRAGMENT = /* glsl */ `
       }
     } else if (fam == 5) {
       // 40..47 Glazed Japanese Ceramic & Porcelain Facade Tile
-      vec2 tu = fract(facade * vec2(dScale, dScale * 2.0));
+      vec2 tile = facade * dScale * ((mIdx & 1) == 1 ? vec2(2.,1.) : vec2(1.,2.));
+      vec2 tu = fract(tile);
       float seam = smoothstep(0.05, 0.09, tu.x) * smoothstep(0.08, 0.14, tu.y);
-      float tileVar = 0.93 + 0.12 * fract(sin(dot(floor(facade * vec2(dScale, dScale * 2.0)), vec2(12.9, 78.2))) * 43758.5);
-      lit = lit * mix(0.70, tileVar, seam) + ibl * 0.14 * seam * fres;
+      float tileVar = 0.93 + 0.12 * fract(sin(dot(floor(tile), vec2(12.9, 78.2))) * 43758.5);
+      float glaze = smoothstep(.79,.89,tu.y) * (1.-smoothstep(.90,.98,tu.y));
+      lit = lit * mix(.70,tileVar,seam) + ibl * (.14*fres+.45*glaze*nearDetail) * seam;
     } else if (fam == 6) {
       // 48..51 Recessed Mortar Brick vs 52..55 Warm Cedar Timber Louvers
       if (mIdx >= 52) {
@@ -287,20 +308,30 @@ const FILL_FRAGMENT = /* glsl */ `
       vec2 au = fract(facade * vec2(dScale, dScale * 0.55));
       float seam = smoothstep(0.025, 0.05, au.x) * smoothstep(0.025, 0.05, au.y);
       float brush = 0.93 + 0.10 * sin(facade.x * 26.0 * dScale);
-      lit = lit * mix(0.68, 1.08, seam) * brush + ibl * F * 0.42 * seam;
+      float band = smoothstep(.57,.63,abs(R.y)) * (1.-smoothstep(.68,.75,abs(R.y)));
+      float polish = mIdx >= 30 ? 1. : (1.-rough) * .50;
+      lit = lit * mix(.68,1.08,seam) * mix(1.,brush,nearDetail) +
+            ibl * F * .42 * seam + vec3(.17,.19,.23)*polish*band;
+    } else if (mIdx == 59) {
+      // Trunk: matte fissures, no luminous canopy rim.
+      float ridge = sin(facade.x*29.+sin(facade.y*2.4)*1.2);
+      lit *= 1.-.39*smoothstep(.55,.88,ridge)*nearDetail;
     } else if (fam == 7) {
-      // 56..59 Backlit Foliage vs 60..63 Soft Park Turf
+      // 56..58 Backlit Foliage vs 60..63 Soft Park Turf
       float micro = fract(52.9829 * fract(dot(floor(vWorldPos * dScale), vec3(.06711,.00584,.0913))));
       float patchVar = 0.86 + 0.18 * sin(vWorldPos.x * 0.14) * cos(vWorldPos.z * 0.14);
       vec3 sss = (mIdx < 60) ? vec3(0.06, 0.12, 0.04) * fres * 0.55 : vec3(0.0);
-      lit = lit * (0.76 + 0.30 * micro) * patchVar + sss;
+      lit = lit * mix(.93,.76+.30*micro,nearDetail) * patchVar + sss;
     } else {
       // 0..7 Architectural Concrete: formwork joints + P-cone tie holes + rainwater weathering
       vec2 form = fract(facade * dScale);
       float seam = smoothstep(0.02, 0.05, form.x) * smoothstep(0.02, 0.05, form.y);
       float streak = 1.0 - 0.12 * smoothstep(0.65, 1.0, sin(facade.x * 3.7) * 0.5 + 0.5) * exp(-max(0.0, vWorldPos.y) * 0.03);
-      lit *= mix(0.76, 1.0, seam) * streak * (1.0 - 0.16 * smoothstep(0.80, 0.98, grain) * nearDetail);
+      vec2 tie = abs(abs(form-.5)-.32);
+      float recess = (1.-smoothstep(.013,.026,length(tie))) * nearDetail;
+      lit *= (1.-.42*recess) * mix(0.76, 1.0, seam) * streak * (1.0 - 0.16 * smoothstep(0.80, 0.98, grain) * nearDetail);
     }
+    lit *= finishTint[mIdx];
     if (crackLvl > 0) {
       // Procedural 2-bit Voronoi/spiderweb structural cracks (0 extra texture fetches)
       bool isGlassMat = (fam == 1 && mIdx < 13);
@@ -515,33 +546,14 @@ const FILL_FRAGMENT = /* glsl */ `
     #endif
 
 #endif
+    lit = shrineFilm(lit, vWorldPos, N, V);
 #ifdef TOKYO_10KM_SURFACES
-    if (uShrinePool.w > .01 && N.y>.8 && abs(vWorldPos.y-uShrinePool.y)<1.4) {
-      vec2 puddle = vWorldPos.xz-uShrinePool.xz;
-      float r = length(puddle*vec2(.90,1.08));
-      float bank = 9. + .65*sin(puddle.x*.82) + .43*cos(puddle.y*1.6);
-      float wet = (1.-smoothstep(bank-.35,bank,r))*uShrinePool.w;
-      float wave = sin(r*4.3-uShrineAge*2.3 + .8*sin(puddle.x));
-      vec3 reflectedSky = mix(vec3(.032,.003,.012), vec3(.16,.026,.045), fres);
-      reflectedSky += vec3(.35,.11,.08)*smoothstep(.82,.98,wave)*(.10+.55*fres);
-      lit=mix(lit,reflectedSky,wet*.9);
-    }
     float steppedFog = smoothstep(uFogNear * .50, uFogFar * .92, dist);
     vec3 fogTint = mix(vec3(.048,.052,.092), uFogColor, .18);
     vec3 surfaced = furnaceOnSurface(lit, vWorldPos, N);
     vec3 finalColor = mix(acesFilm(surfaced * 1.12), fogTint, steppedFog * 0.84);
 
 #else
-    if (uShrinePool.w > .01 && N.y>.8 && abs(vWorldPos.y-uShrinePool.y)<1.4) {
-      vec2 puddle = vWorldPos.xz-uShrinePool.xz;
-      float r = length(puddle*vec2(.90,1.08));
-      float bank = 9. + .65*sin(puddle.x*.82) + .43*cos(puddle.y*1.6);
-      float wet = (1.-smoothstep(bank-.35,bank,r))*uShrinePool.w;
-      float wave = sin(r*4.3-uShrineAge*2.3 + .8*sin(puddle.x));
-      vec3 reflectedSky = mix(vec3(.032,.003,.012), vec3(.16,.026,.045),rim);
-      reflectedSky += vec3(.35,.11,.08)*smoothstep(.82,.98,wave)*(.10+.55*rim);
-      lit=mix(lit,reflectedSky,wet*.9);
-    }
     float dist = length(cameraPosition - vWorldPos);
     float steppedFog = smoothstep(uFogNear * .50, uFogFar * .92, dist);
     vec3 fogTint = mix(vec3(.053,.047,.091), uFogColor, .12);
@@ -668,6 +680,7 @@ function createInstancedLayer({
       uMacroMaterials: { value: 0 },
       uShrinePool: { value: new THREE.Vector4(0,0,0,0) },
       uShrineAge: { value: 0 },
+      uShrineAxis: { value: new THREE.Vector2(1,0) },
       uDomainLight: { value: new THREE.Vector2() },
     },
     side: THREE.FrontSide,

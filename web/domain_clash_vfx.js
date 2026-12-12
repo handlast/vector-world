@@ -608,6 +608,7 @@ export class DomainClashVfx {
           const origin=body.getWorldPosition(u.poolOrigin ??= new THREE.Vector3());
           pool.set(origin.x,origin.y,origin.z,open);
           environmentMaterial.uniforms.uShrineAge.value=u.age;
+          environmentMaterial.uniforms.uShrineAxis?.value.set(Math.cos(obj.rotation.y), Math.sin(obj.rotation.y));
         }
         // Open-barrier sky has a penumbra at the edge, unlike the closed shell.
         shrine=Math.max(shrine,open*(1-ease(d,u.radius*.82,u.radius*1.18)));
@@ -650,6 +651,7 @@ export class DomainClashVfx {
     this.wasClashing=false;this.clashWallGroup.visible=false;
     this.shrineWeight=this.voidWeight=0;
     this.environmentMaterial?.uniforms?.uDomainLight?.value.set(0,0);
+    this.environmentMaterial?.uniforms?.uShrinePool?.value.set(0,0,0,0);
     if(this.sky){this.sky.uniforms.uVoidWeight.value=0;this.sky.uniforms.uShrineWeight.value=0;}
   }
   get size(){return this.domains.size;}
