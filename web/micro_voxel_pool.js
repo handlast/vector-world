@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { MIN_VOXEL_TIER, MAX_VOXEL_TIER, pickSteppedSize } from "./voxel_scale_tiers.js";
 
 const DEFAULT_CAPACITY = 3200;
 const GRAVITY = 26.0;
@@ -15,7 +16,7 @@ function _hasInstancedSupport() {
 }
 
 /**
- * Zero-GC dynamic micro-voxel shatter pool (0.22m–0.52m sub-voxel fragments).
+ * Pooled micro-voxel fragments. Default bursts sample T1 through T4.
  *
  * Replaces abrupt "pop-out" voxel erasure during Malevolent Shrine cuts and
  * structural crush impacts with real-colored sub-voxel fragments that burst,
@@ -62,7 +63,7 @@ export class MicroVoxelPool {
    * Emit a burst of micro-voxel fragments at `(x, y, z)` inheriting the real
    * erased voxel RGB hex color.
    */
-  emitBurst(x, y, z, hexColor = 0x8e95a3, origin = null, count = 8) {
+  emitBurst(x, y, z, hexColor = 0x8e95a3, origin = null, count = 8, minTier = 1, maxTier = 4) {
     if (!this.supported || !this.mesh) return 0;
     if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return 0;
 
@@ -118,11 +119,12 @@ export class MicroVoxelPool {
       this.ang[i3 + 1] = (r2 - 0.5) * 14.0;
       this.ang[i3 + 2] = (r3 - 0.5) * 14.0;
 
-      // Irregular micro-voxel shard proportions (0.20m–0.54m)
-      const base = 0.22 + r3 * 0.26;
-      this.baseScale[i3] = base * (0.7 + r1 * 0.85);
-      this.baseScale[i3 + 1] = base * (0.55 + r2 * 0.9);
-      this.baseScale[i3 + 2] = base * (0.7 + (1.0 - r1) * 0.85);
+      // Standardized 2x geometric scale tier (T0 0.02m actor-pixel -> T7 2.56m mega block)
+      const base = pickSteppedSize(r3, minTier, maxTier);
+      const cubic = minTier === maxTier || base <= 0.08;
+      this.baseScale[i3] = cubic ? base : base * (0.78 + r1 * 0.44);
+      this.baseScale[i3 + 1] = cubic ? base : base * (0.68 + r2 * 0.54);
+      this.baseScale[i3 + 2] = cubic ? base : base * (0.78 + (1.0 - r1) * 0.44);
 
       this.age[i] = 0.0;
       this.life[i] = 0.85 + r2 * 1.05;
@@ -137,6 +139,16 @@ export class MicroVoxelPool {
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
 
     return spawned;
+  }
+
+  /**
+   * Emit bursts quantized to explicit scale tiers (`0=0.02m` actor pixel .. `7=2.56m` mega block).
+   */
+  emitTieredBurst(x, y, z, hexColor = 0x8e95a3, opts = {}) {
+    const minT = Number.isFinite(opts.minTier) ? opts.minTier : MIN_VOXEL_TIER;
+    const maxT = Number.isFinite(opts.maxTier) ? opts.maxTier : MAX_VOXEL_TIER;
+    const count = Number.isFinite(opts.count) ? opts.count : 8;
+    return this.emitBurst(x, y, z, hexColor, opts.origin ?? null, count, minT, maxT);
   }
 
   /**
@@ -188,23 +200,6 @@ export class MicroVoxelPool {
       let py = (this.pos[i3 + 1] += this.vel[i3 + 1] * step);
       let pz = (this.pos[i3 + 2] += this.vel[i3 + 2] * step);
 
-      if (py < GROUND_Y) {
-        py = GROUND_Y;
-        this.pos[i3 + 1] = py;
-        if (this.vel[i3 + 1] < -1.2) {
-          this.vel[i3 + 1] = -this.vel[i3 + 1] * 0.28;
-          this.vel[i3] *= 0.68;
-          this.vel[i3 + 2] *= 0.68;
-          this.ang[i3] *= 0.65;
-          this.ang[i3 + 1] *= 0.65;
-          this.ang[i3 + 2] *= 0.65;
-        } else {
-          this.vel[i3 + 1] = 0;
-          this.vel[i3] *= 0.78;
-          this.vel[i3 + 2] *= 0.78;
-        }
-      }
-
       this.rot[i3] += this.ang[i3] * step;
       this.rot[i3 + 1] += this.ang[i3 + 1] * step;
       this.rot[i3 + 2] += this.ang[i3 + 2] * step;
@@ -222,6 +217,27 @@ export class MicroVoxelPool {
         this.baseScale[i3 + 2] * eased
       );
       dummy.updateMatrix();
+      // The rotated box projects all three local axes onto world Y.
+      const m = dummy.matrix.elements;
+      const floor = GROUND_Y + 0.5 * (Math.abs(m[1]) + Math.abs(m[5]) + Math.abs(m[9]));
+      if (py < floor) {
+        py = floor;
+        m[13] = floor;
+        this.pos[i3 + 1] = py;
+        if (this.vel[i3 + 1] < -1.2) {
+          this.vel[i3 + 1] = -this.vel[i3 + 1] * 0.28;
+          this.vel[i3] *= 0.68;
+          this.vel[i3 + 2] *= 0.68;
+          this.ang[i3] *= 0.65;
+          this.ang[i3 + 1] *= 0.65;
+          this.ang[i3 + 2] *= 0.65;
+        } else {
+          this.vel[i3 + 1] = 0;
+          this.vel[i3] *= 0.78;
+          this.vel[i3 + 2] *= 0.78;
+        }
+      }
+
       this.mesh.setMatrixAt(i, dummy.matrix);
     }
 
