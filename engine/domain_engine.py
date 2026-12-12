@@ -17,7 +17,7 @@ from collections import deque
 from dataclasses import dataclass, field, replace
 
 import mahoraga_adaptation as adaptation
-from shrine_vector_field import ShrineVectorField, cut_visual_sample, dust_visual_sample
+from shrine_vector_field import ShrineVectorField, cut_visual_sample, dust_visual_sample, shatter_visual_sample
 import scene_destruction
 import sound_fx
 
@@ -1028,6 +1028,7 @@ class DomainManager:
             "contacts": field.contacts,
             "segments": cut_visual_sample(field.accepted_cuts, excluded=field.excluded),
             "dust_samples": dust_visual_sample(field.dust_points, excluded=field.excluded),
+            "shatter_samples": shatter_visual_sample(field.shatter_points, excluded=field.excluded),
             "affected": int(hits),
             "pulverized": field.pulverized,
         }

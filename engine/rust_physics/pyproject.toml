@@ -1,0 +1,13 @@
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "vector-rust-physics"
+version = "0.1.0"
+requires-python = ">=3.10"
+description = "Native Rust Rapier3D structural physics kernel for Vector World"
+
+[tool.maturin]
+module-name = "vector_rust_physics"
+features = ["pyo3/extension-module"]

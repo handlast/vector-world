@@ -8,6 +8,7 @@ import numpy as np
 
 MAX_CUT_SEGMENTS_PER_PULSE = 12
 MAX_DUST_SAMPLES_PER_PULSE = 8
+MAX_SHATTER_SAMPLES_PER_PULSE = 48
 
 
 @dataclass(frozen=True)
@@ -113,6 +114,26 @@ def dust_visual_sample(dust_points, *, excluded=(), limit: int = MAX_DUST_SAMPLE
     return [[round(float(v), 4) for v in pt] for pt in valid]
 
 
+def shatter_visual_sample(shatter_points, *, excluded=(), limit: int = MAX_SHATTER_SAMPLES_PER_PULSE) -> list[list]:
+    """Sample up to `limit` real erased/pulverized voxel `[x, y, z, rgb_hex]` entries for micro-voxel bursts."""
+    valid = []
+    for entry in shatter_points:
+        if entry is None or len(entry) < 3:
+            continue
+        pt = (entry[0], entry[1], entry[2])
+        if not _finite3(pt):
+            continue
+        if excluded and not _point_clear_of_excluded(pt, excluded):
+            continue
+        color = int(entry[3]) & 0xFFFFFF if len(entry) >= 4 else 0x8E95A3
+        valid.append((pt[0], pt[1], pt[2], color))
+    if not valid or limit <= 0:
+        return []
+    if len(valid) > limit:
+        valid = [valid[i * len(valid) // limit] for i in range(limit)]
+    return [[round(float(x), 3), round(float(y), 3), round(float(z), 3), int(c)] for x, y, z, c in valid]
+
+
 def prepare_shrine_index(game):
     """Index static candidates by their authored environment cells."""
     slash = game.slash_system
@@ -140,6 +161,7 @@ class ShrineVectorField:
         self.contacts = []
         self.accepted_cuts: list[AcceptedCut] = []
         self.dust_points: list[tuple[float, float, float]] = []
+        self.shatter_points = []
         self.fatigue = {}
 
     def begin(self, excluded):
@@ -149,6 +171,7 @@ class ShrineVectorField:
         self.contacts = []
         self.accepted_cuts = []
         self.dust_points = []
+        self.shatter_points = []
 
     def inside(self, pts):
         d = pts-self.center
@@ -227,7 +250,19 @@ class ShrineVectorField:
         first = np.cumsum(counts) - counts
         picks = np.column_stack((first, first + counts // 2))
         mask = np.column_stack((counts > 0, counts > 1))
-        self.dust_points.extend(map(tuple, points[inside][picks[mask]].tolist()))
+        chosen = np.flatnonzero(inside)[picks[mask]]
+        self._record_samples(raster, points[chosen], np.asarray(ids)[chosen])
+
+    def _record_samples(self, raster, points, ids):
+        colors = getattr(raster, "colors", None)
+        for point, vid in zip(points.tolist(), ids.tolist()):
+            self.dust_points.append(tuple(point))
+            color = 0x8E95A3
+            if colors is not None and 0 <= vid < len(colors):
+                # Raster stores red in the low byte. Three.js setHex expects RRGGBB.
+                packed = int(colors[vid])
+                color = ((packed & 255) << 16) | (packed & 0xFF00) | ((packed >> 16) & 255)
+            self.shatter_points.append((*point, color))
 
     def record_dust(self, game, ids):
         """Record real world coordinates of actually pulverized vector blocks."""
@@ -241,12 +276,9 @@ class ShrineVectorField:
         mask = self.inside(pts)
         if not mask.any():
             return
-        valid_pts = pts[mask]
-        # Keep up to 2 representative real pulverized voxel coordinates per vaporized block
-        # so dust_visual_sample can evenly sample across all pulverized blocks in this pulse.
-        step = max(1, len(valid_pts) // 2)
-        for p in valid_pts[::step][:2]:
-            self.dust_points.append((float(p[0]), float(p[1]), float(p[2])))
+        valid = np.flatnonzero(mask)
+        chosen = valid[::max(1, len(valid) // 2)][:2]
+        self._record_samples(raster, pts[chosen], idx[chosen])
 
     def record_cut(self, game, ids, *, material_classifier=None):
         """Record a real straight cut segment from accepted vector-block indices inside this field."""

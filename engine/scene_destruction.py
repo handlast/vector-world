@@ -2272,6 +2272,14 @@ def update(game, dt: float):
     """Advance active shockwaves, rigid-block 3D physics, ground bounce & secondary impact shatter."""
     if game.rasterizer is None:
         return
+    rust_bridge = getattr(game, "rust_physics", None)
+    if rust_bridge is not None and getattr(rust_bridge, "enabled", False):
+        # Python-owned debris must never be integrated twice.
+        for chunk in getattr(game, "debris_chunks", ()):
+            for block in chunk.blocks:
+                if getattr(block, "_rust_body_id", None) is not None:
+                    rust_bridge.remove_rigid_block(block)
+        rust_bridge.step(dt, game.rasterizer)
     if (getattr(game, "_destruction_ready", False)
             and not game.destruction_waves
             and not game.debris_chunks
@@ -2473,6 +2481,8 @@ def update(game, dt: float):
 
 def reset(game):
     """Restore all erased, displaced, collapsed, rigid-rubble, and terrain-deformed voxels."""
+    if getattr(game, "rust_physics", None) is not None:
+        game.rust_physics.reset()
     if game.rasterizer is None:
         return
     _ensure_state(game)

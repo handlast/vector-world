@@ -1105,7 +1105,8 @@ class ArenaBridge:
                     if pulse_key in seen_cut_pulses:
                         env_cut.pop("segments", None)
                         env_cut.pop("dust_samples", None)
-                    elif env_cut.get("segments") or env_cut.get("dust_samples"):
+                        env_cut.pop("shatter_samples", None)
+                    elif env_cut.get("segments") or env_cut.get("dust_samples") or env_cut.get("shatter_samples"):
                         seen_cut_pulses.add(pulse_key)
             domains.append(
                 {

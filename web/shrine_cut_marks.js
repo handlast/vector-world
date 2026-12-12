@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { MicroVoxelPool } from "./micro_voxel_pool.js";
 
 const valid = p => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite);
 const LIFE = .26, DUST_LIFE = .72, DURATION = .10;
@@ -322,6 +323,7 @@ export class ShrineCutMarks {
   constructor(root){
     this.root=root;this.owners=new Map();this.storms=new Map();this.dusts=new Map();
     this.seen=new Map();this.scratch=new THREE.Object3D();
+    this.microPool=null;
   }
   sync(items,scope={}){
     const list=Array.isArray(items)?items:[], live=new Set();
@@ -348,13 +350,21 @@ export class ShrineCutMarks {
         const dust=Array.isArray(cut.dust_samples)?dustMesh(cut.dust_samples,d.radius):null;
         if(s){this.root.add(s);this.owners.set(key,s);}
         if(dust){this.root.add(dust);this.dusts.set(key,dust);}
+        const colored=Array.isArray(cut.shatter_samples)&&cut.shatter_samples.length;
+        const bursts=colored?cut.shatter_samples:cut.dust_samples;
+        if(Array.isArray(bursts)&&bursts.length){
+          const pool=this.microPool??=new MicroVoxelPool();
+          if(pool.emitSamples(bursts,d.center,colored?7:10)&&!pool.mesh.parent)this.root.add(pool.mesh);
+        }
       }
     }
+    if(!live.size)this.microPool?.clear();
     for(const map of [this.storms,this.owners,this.dusts])for(const k of map.keys())if(!live.has(k))remove(map,k);
     for(const k of this.seen.keys())if(!live.has(k))this.seen.delete(k);
   }
   update(dt){
     const step=Math.min(.12,Math.max(0,Number(dt)||0));
+    if(this.microPool)this.microPool.update(step);
     for(const [map,life] of [[this.owners,LIFE],[this.dusts,DUST_LIFE]]){
       for(const [k,v] of map){
         const age=v.userData.age+=step;
@@ -386,5 +396,5 @@ export class ShrineCutMarks {
       dt.phase.needsUpdate=true;dt.heads.needsUpdate=true;if(changed)v.instanceMatrix.needsUpdate=true;
     }
   }
-  clear(){for(const m of [this.storms,this.owners,this.dusts])for(const k of m.keys())remove(m,k);this.seen.clear();}
+  clear(){for(const m of [this.storms,this.owners,this.dusts])for(const k of m.keys())remove(m,k);this.seen.clear();if(this.microPool)this.microPool.clear();}
 }

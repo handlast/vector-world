@@ -58,3 +58,27 @@ test('shrinking a live storm releases the large bank and clears clash clipping',
   assert.equal(v.count,160);assert.equal(v.material.uniforms.voidRadius.value,0);
   assert.ok(disposed&&!old.parent);assert.equal(root.children.length,1);
 });
+
+test('shatter bursts deduplicate, compact live instances and clear on reset',()=>{
+  const root=new Scene(), fx=new ShrineCutMarks(root);
+  const d={...shrine,environment_cut:{pulse:1,at:2.55,shatter_samples:[[2,3,4,0xff0000]]}};
+  fx.sync([d],{authoritative:true});
+  fx.sync([d],{authoritative:true});
+  fx.update(.01);
+  const pool=fx.microPool;
+  assert.equal(pool.mesh.count,7);
+  pool.life[0]=0;
+  pool.emitBurst(0,2,3,0x0000ff,null,1);
+  fx.update(.01);
+  assert.equal(pool.mesh.count,7);
+  assert.ok(pool.mesh.instanceColor.array[2]>0);
+  fx.clear();
+  assert.equal(root.children.length,0);
+  assert.equal(pool.mesh.count,0);
+  fx.sync([d],{authoritative:true});
+  fx.update(.01);
+  assert.equal(pool.mesh.count,7);
+  for(let i=0;i<30;i++)fx.update(.08);
+  assert.equal(pool.mesh.count,0);
+  assert.equal(pool.mesh.parent,null);
+});
