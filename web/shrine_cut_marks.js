@@ -9,6 +9,28 @@ export const SHRINE_SWEEP_LAYERS=Object.freeze({
 const ELEVATION=[[.015,.115],[.155,.31],[.33,.53],[.55,.83]];
 const PERIODS=[.33,.31,.36,.40], BLADES=ELEVATION.length*CELLS_PER_LEVEL;
 const SWEEP_TIME=.142;
+// Only the outer two banks need paired hatch marks. Smaller street banks use
+// single strokes to avoid a clump of bright dots when viewed from rooftops.
+// Independent clocks are cached once, not re-hashed per blade per frame.
+function stormBanks(r){
+  const radii=r>120 ? [r,r*.63,27,r*.39,44,13] : r>65 ? [r,r*.63,27] : [r];
+  const banks=[];
+  radii.forEach((radius,row)=>{
+    const copies=r>65 && row<2 ? 2 : 1;
+    for(let echo=0;echo<copies;echo++){
+      const clocks=[];
+      for(let i=0;i<BLADES;i++){
+        const base=i+row*2*BLADES, period=PERIODS[Math.floor(i/CELLS_PER_LEVEL)];
+        const offset=(i%CUTS_PER_CELL+hash(base*61)*.19)*period/CUTS_PER_CELL+row*.037;
+        const delay=echo*(.014+.022*hash((base+echo*BLADES)*9));
+        const life=SWEEP_TIME*(.88+hash(base*82)*.31);
+        clocks.push({offset,period,delay,life});
+      }
+      banks.push({radius,row,echo,clocks});
+    }
+  });
+  return banks;
+}
 const ROTATION_RATE=2.45; // radians per visual second; common to wind and blades
 const hash = n => { const u = Math.sin(n * 127.1 + 311.7) * 43758.5453; return u - Math.floor(u); };
 
@@ -64,7 +86,17 @@ function bladeMaterial(storm = false) {
           phase=bladePhase; tier=bladeTier; power=bladePower; tip=bladeHead;
           uvBlade.x=mix(uv.x,1.-uv.x,bladeReverse);
           if(phase>=1.){gl_Position=vec4(2.,2.,2.,1.);return;}
-          p=instanceMatrix*p;
+          // Only rotate the narrow cross-section to keep an edge-on cut
+          // legible. Endpoints, travel, occlusion depth and clip masks are 3D.
+          vec3 axis=instanceMatrix[0].xyz;
+          vec3 origin=instanceMatrix[3].xyz;
+          vec3 spine=origin+axis*position.x;
+          vec3 eye=cameraPosition-modelMatrix[3].xyz-origin;
+          vec3 side=cross(axis,eye);
+          float cameraDepth=max(0.,-(modelViewMatrix*vec4(origin,1.)).z);
+          float span=max(length(instanceMatrix[1].xyz),cameraDepth*.013/projectionMatrix[1][1]);
+          vec3 across=dot(side,side)>1e-9?normalize(side):normalize(instanceMatrix[1].xyz);
+          p=vec4(spine+across*(position.y*span),1.);
         #endif
         local=p.xyz; gl_Position=projectionMatrix*modelViewMatrix*p;
       }`,
@@ -95,8 +127,18 @@ function bladeMaterial(storm = false) {
           // Perspective still changes the projection, but a blade crossing
           // within inches of the lens cannot turn into a glowing tube.
           float centerPixels=y/max(2.*fwidth(uvBlade.y),.0001);
-          white*=1.-smoothstep(.75,1.7,centerPixels);
-          red*=(1.-smoothstep(2.4,5.8,centerPixels))*(1.-smoothstep(.88,1.,phase));
+          // Coverage in pixels avoids a distant blade alternating between
+          // invisible and a dotted line. The point is whiter than its wake.
+          // Foreshortened, sub-pixel tips fade to a red hairline rather than
+          // sparkling like particles at the centre of a distant city shot.
+          float tipPixels=whiteSpan/max(fwidth(uvBlade.x),.00001);
+          float clarity=smoothstep(1.2,10.,tipPixels);
+          float nib=(.16+.84*knifeWidth)*(.55+.45*taper)*mix(.49,.94,power);
+          float edge=1.-smoothstep(max(.0,nib-.43),nib+.45,centerPixels);
+          white=edge*point*mix(.56,1.,power)*mix(1.,.84,tier/3.)*clarity;
+          float feather=1.-smoothstep(.0,mix(1.2,2.65,power),centerPixels);
+          red=feather*sweep*mix(.31,.77,power)*veil*(1.-smoothstep(.88,1.,phase))
+              *mix(.22,1.,clarity)*(.50+.50*taper);
           float ink=0.;
         #else
           float ink=smoothstep(.06,.17,lag)*(1.-smoothstep(1.6,3.4,phase))*
@@ -107,7 +149,7 @@ function bladeMaterial(storm = false) {
         if(alpha<.009)discard;
         // Distinct pigments: a red feather around a neutral, almost white knife edge.
         vec3 glow=mix(vec3(.24,.008,.027),vec3(.91,.065,.091),power);
-        vec3 color=mix(glow,vec3(1.,.978,.947),clamp(white/(red*.61+white+.003),0.,1.));
+        vec3 color=mix(glow,vec3(1.,.978,.947),clamp(white/(red*.21+white+.003),0.,1.));
         if(ink>max(red,white))color=mix(vec3(.071,.009,.016),color,clamp((red+white)/ink,0.,1.));
         gl_FragColor=vec4(color,alpha);
         #include <colorspace_fragment>
@@ -116,22 +158,23 @@ function bladeMaterial(storm = false) {
 }
 
 function makeStorm(radius, center) {
+  const banks=stormBanks(radius), count=BLADES*banks.length;
   const g=new THREE.PlaneGeometry(1,1);
-  const phase=new THREE.InstancedBufferAttribute(new Float32Array(BLADES).fill(1),1).setUsage(THREE.DynamicDrawUsage);
-  const tiers=Float32Array.from({length:BLADES},(_,i)=>Math.floor(i/CELLS_PER_LEVEL));
+  const phase=new THREE.InstancedBufferAttribute(new Float32Array(count).fill(1),1).setUsage(THREE.DynamicDrawUsage);
+  const tiers=Float32Array.from({length:count},(_,i)=>Math.floor((i%BLADES)/CELLS_PER_LEVEL));
   g.setAttribute("bladePhase",phase);
-  const heads=new THREE.InstancedBufferAttribute(new Float32Array(BLADES).fill(-.035),1)
+  const heads=new THREE.InstancedBufferAttribute(new Float32Array(count).fill(-.035),1)
     .setUsage(THREE.DynamicDrawUsage);
   g.setAttribute("bladeHead",heads);
   g.setAttribute("bladeReverse",new THREE.InstancedBufferAttribute(
-    Float32Array.from({length:BLADES},(_,i)=>Number(shrineReverseBlade(i))),1));
+    Float32Array.from({length:count},(_,i)=>Number(shrineReverseBlade(i))),1));
   g.setAttribute("bladeTier",new THREE.InstancedBufferAttribute(tiers,1));
-  g.setAttribute("bladePower",new THREE.InstancedBufferAttribute(Float32Array.from({length:BLADES},(_,i)=>shrineBladePower(i)),1));
-  const view=new THREE.InstancedMesh(g,bladeMaterial(true),BLADES);
+  g.setAttribute("bladePower",new THREE.InstancedBufferAttribute(Float32Array.from({length:count},(_,i)=>shrineBladePower(i)),1));
+  const view=new THREE.InstancedMesh(g,bladeMaterial(true),count);
   view.name="shrine-slash-storm";view.renderOrder=5;view.frustumCulled=false;
   view.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   view.position.fromArray(center);view.material.uniforms.radius.value=radius;
-  view.userData={phase,heads,age:0,radius,buckets:new Int32Array(BLADES).fill(-1)};
+  view.userData={phase,heads,age:0,radius,banks,buckets:new Int32Array(count).fill(-1)};
   view.add(makeUndercurrent(view));
   return view;
 }
@@ -140,22 +183,24 @@ const axes=new THREE.Matrix4();
 
 // A blade is a straight tangent frozen on birth. Consecutive births, not a
 // curved blade or a camera-facing translation, carry the visible flow around.
-function placeBlade(t,r,i,cycle,birth){
+function placeBlade(t,r,index,cycle,birth,row,echo){
+  const i=index%BLADES+2*BLADES*row;
+  const offset=hash(index*37.31+cycle*5.14)-.5;
   const seed=i*81.19+cycle*13.3+4, length=shrineBladeLength(i,cycle);
-  const tier=Math.floor(i/CELLS_PER_LEVEL), k=i%CELLS_PER_LEVEL;
+  const tier=Math.floor((i%BLADES)/CELLS_PER_LEVEL), k=i%CELLS_PER_LEVEL;
   const sector=Math.floor(k/CUTS_PER_CELL), slot=k%CUTS_PER_CELL;
   const y0=ELEVATION[tier][0], y1=ELEVATION[tier][1];
-  const height=y0+(y1-y0)*((slot+hash(seed+3))/CUTS_PER_CELL);
+  const height=y0+(y1-y0)*((slot+hash(seed+3))/CUTS_PER_CELL)+echo*(.011+.018*offset);
   // Cover the whole horizontal disk at each height, not a ring. Moving
   // radius quintiles between births mixes cuts around the caster and outer city.
   const radialBin=(slot+2*cycle+sector+tier)%CUTS_PER_CELL;
   const rad=(radialBin+.27+.46*hash(seed+1))/CUTS_PER_CELL;
-  const spread=r*Math.sqrt(1-height*height)*(.085+.90*rad);
+  const spread=r*Math.sqrt(1-height*height)*(.085+.90*rad+echo*.055*offset);
   const angle=(sector+.5)*Math.PI*2/SECTORS + (hash(seed+2)-.5)*.10
-    +ROTATION_RATE*birth+tier*.18;
+    +ROTATION_RATE*birth+tier*.18+row*1.73+echo*.064*offset;
   const c=Math.cos(angle), dz=Math.sin(angle);
   t.position.set(c*spread,height*r,dz*spread);
-  const [cross,pitch]=shrineBladeHatch(i,cycle), cutAngle=angle+cross;
+  const [cross,pitch]=shrineBladeHatch(i,cycle), cutAngle=angle+cross+echo*.18*offset;
   tangent.set(-Math.sin(cutAngle),pitch+(hash(seed+9)-.5)*.23,Math.cos(cutAngle)).normalize();
   upright.set(0,1,0).addScaledVector(tangent,-tangent.y).normalize();
   binormal.crossVectors(tangent,upright).normalize();
@@ -164,8 +209,8 @@ function placeBlade(t,r,i,cycle,birth){
   upright.applyAxisAngle(tangent,(hash(seed+6)-.5)*.62);
   binormal.crossVectors(tangent,upright);
   t.quaternion.setFromRotationMatrix(axes.makeBasis(tangent,upright,binormal));
-  const power=shrineBladePower(i);
-  t.scale.set(length*r*([.42,.44,.50,.55][tier]+.16*hash(seed+4)),
+  const power=shrineBladePower(index);
+  t.scale.set((echo ? .62+.50*offset : 1)*length*r*([.42,.44,.50,.55][tier]+.16*hash(seed+4)),
     r*([.006,.005,.0048,.0046][tier]+.0020*hash(seed+5))*(.80+.64*power),1);
 }
 
@@ -284,6 +329,7 @@ export class ShrineCutMarks {
       if(d?.id!=="malevolent_shrine"||!valid(d.center)||!(d.radius>0)||!(d.remaining>0))continue;
       const key=d.owner+":"+d.opened_at;live.add(key);
       let storm=this.storms.get(key);
+      if(storm&&storm.userData.radius!==d.radius){remove(this.storms,key);storm=null;}
       if(!storm){storm=makeStorm(d.radius,d.center);this.root.add(storm);this.storms.set(key,storm);}
       storm.position.fromArray(d.center);storm.userData.radius=d.radius;
       if(Number.isFinite(d.age)&&d.age>storm.userData.age+.11)storm.userData.age=d.age;
@@ -322,21 +368,22 @@ export class ShrineCutMarks {
       const active=dt.age>.22;u.enabled.value=active?1:0;
       v.visible=active;
       if(!active)continue;
-      for(let i=0;i<BLADES;i++){
-        const tier=Math.floor(i/CELLS_PER_LEVEL);
-        const slot=i%CUTS_PER_CELL;
-        const period=PERIODS[tier];
-        // Each compass sector at each height has its own interleaved blades;
-        // no half of the domain waits for the other half to finish.
-        const offset=(slot+hash(i*61)*.19)*period/CUTS_PER_CELL;
-        const t=dt.age+offset,c=Math.floor(t/period);
-        const life=SWEEP_TIME*(.88+hash(i*82)*.31);
-        const phase=Math.min(1,(t-c*period)/life);
-        dt.phase.setX(i,phase);dt.heads.setX(i,shrineSweepTravel(phase));
-        if(c===dt.buckets[i])continue;
-        dt.buckets[i]=c;placeBlade(this.scratch,r,i,c,c*period-offset);this.scratch.updateMatrix();v.setMatrixAt(i,this.scratch.matrix);
+      let changed=false;
+      let i=0;
+      for(const {radius,row,echo,clocks} of dt.banks){
+        for(let j=0;j<BLADES;j++,i++){
+          const {period,offset,delay,life}=clocks[j];
+          const t=dt.age+offset-delay,c=Math.floor(t/period);
+          const phase=Math.min(1,(t-c*period)/life);
+          dt.phase.setX(i,phase);dt.heads.setX(i,shrineSweepTravel(phase));
+          if(c===dt.buckets[i])continue;
+          changed=true;dt.buckets[i]=c;
+          placeBlade(this.scratch,radius,i,c,c*period-offset,row,echo);
+          this.scratch.updateMatrix();
+          v.setMatrixAt(i,this.scratch.matrix);
+        }
       }
-      dt.phase.needsUpdate=true;dt.heads.needsUpdate=true;v.instanceMatrix.needsUpdate=true;
+      dt.phase.needsUpdate=true;dt.heads.needsUpdate=true;if(changed)v.instanceMatrix.needsUpdate=true;
     }
   }
   clear(){for(const m of [this.storms,this.owners,this.dusts])for(const k of m.keys())remove(m,k);this.seen.clear();}
