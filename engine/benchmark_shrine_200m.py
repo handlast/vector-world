@@ -6,6 +6,7 @@ import time
 
 import numpy as np
 
+import debris_batch
 import scene_destruction as sd
 from web_bridge import ArenaBridge
 
@@ -35,7 +36,13 @@ def run():
             raise RuntimeError("Pending work after the benchmark")
         gone = initial & ~raster.active[:n]
         moved = initial & (np.linalg.norm(raster.offsets[:n], axis=1) > .025)
+        combined = np.array(frames)
+        combined[::20] += pulses
         return dict(
+            numba=debris_batch.READY,
+            over_budget=int((combined >= 1000 / 60).sum()),
+            worst_step_ms=float(combined.max()),
+            physics_median_ms=float(np.median(frames)),
             pulses_ms=sum(pulses), physics_ms=sum(frames),
             total_ms=sum(pulses) + sum(frames), physics_p95_ms=float(np.percentile(frames, 95)),
             physics_max_ms=max(frames), peak_combined_ms=max(a + b for a, b in zip(pulses, frames[::20])),
@@ -57,6 +64,9 @@ if __name__ == "__main__":
         parser.error("--runs must be positive")
     if args.sync:
         sd.COLLAPSE_QUEUE_SYNC_THRESHOLD = float("inf")
+    start = time.perf_counter()
+    ready = debris_batch.warmup()
+    print(json.dumps({"numba": ready, "warmup_ms": (time.perf_counter() - start) * 1000}))
     rows = []
     for _ in range(args.runs):
         rows.append(run())

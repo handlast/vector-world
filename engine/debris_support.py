@@ -19,6 +19,7 @@ class DebrisSupport:
     def __init__(self, game):
         self.game = game
         self.field = game.collision.vector_buildings
+        self.batch_contacts = None
         self.buckets = {}
         self._sorted_tops = {}
         self._cell_max_y = {}
@@ -86,6 +87,8 @@ class DebrisSupport:
             row = (owner, float(x), float(z), h, float(np.float32(top)))
             for cell in self._cells(x - h, x + h, z - h, z + h):
                 self._sorted_tops.pop(cell, None)
+                if self.batch_contacts is not None:
+                    self.batch_contacts.invalidate(cell)
                 self.buckets.setdefault(cell, {})[int(i)] = row
                 if top > cell_max.get(cell, -1e9):
                     cell_max[cell] = top
@@ -98,6 +101,8 @@ class DebrisSupport:
         dirty = set()
         for key, index in locators:
             self._sorted_tops.pop(key, None)
+            if self.batch_contacts is not None:
+                self.batch_contacts.invalidate(key)
             values = self.buckets[key]
             del values[index]
             if not values:

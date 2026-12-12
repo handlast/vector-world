@@ -33,6 +33,7 @@ import domain_engine
 import prompt_rule_compiler
 import scene_blueprint
 import scene_destruction
+import debris_batch
 import scene_blueprint
 import skill_scene_interactions as scene_skills
 import shinjuku_duel
@@ -248,6 +249,7 @@ class ArenaBridge:
         self._manual_cleave_seq = 0
         self._slash_holds = {}
         self._slash_ready_at = {}
+        debris_batch.warmup()
         self._start_game(scene_id)
 
     def _start_game(self, scene_id: str, *, scene_path=None):

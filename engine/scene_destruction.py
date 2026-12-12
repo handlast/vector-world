@@ -31,6 +31,7 @@ from scipy.spatial import cKDTree
 import sound_fx
 import bonded_structure
 import bonded_debris
+import debris_batch
 from debris_support import DebrisSupport, split_indices
 import shibuya_bonded_buildings
 
@@ -2159,13 +2160,19 @@ def update(game, dt: float):
     kept_chunks = []
     secondary_chunks: list[DebrisChunk] = []
     bonded_impacts = []
+    batch_params = None
+    if debris_batch.READY and isinstance(support, DebrisSupport):
+        batch_params = tuple(map(np.float32, (
+            dt, GRAVITY * float(getattr(game, "gravity_scale", 1.0)) * dt,
+            drag, ang_drag, GROUND_RESTITUTION, GROUND_FRICTION, math.exp(-1.3 * dt),
+        )))
 
     for chunk in game.debris_chunks:
         chunk.remaining = max(0.0, chunk.remaining - dt)
         anchor_v = np.asarray(chunk.anchor, dtype=np.float32)
-        any_moving = False
-
-        for blk in chunk.blocks:
+        blocks = (debris_batch.advance(chunk, support, game.rasterizer.offsets, batch_params)
+                  if batch_params is not None else chunk.blocks)
+        for blk in blocks:
             if blk.settled:
                 continue
             structural = support is not None and support.managed(blk)
@@ -2263,11 +2270,9 @@ def update(game, dt: float):
                     _settle_block(game, blk, ground_fn)
 
             _publish_block_pose(game, blk)
-            if not blk.settled:
-                any_moving = True
 
         # Never abandon falling vector blocks in mid-air: keep simulating until settled or hard-settle at -3.5s
-        if any_moving:
+        if any(not blk.settled for blk in chunk.blocks):
             if chunk.remaining < -3.5:
                 for blk in chunk.blocks:
                     if blk.settled:
