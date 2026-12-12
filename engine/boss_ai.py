@@ -968,6 +968,9 @@ def _step_vertical_physics(game, actor, dt: float):
             actor._jump_vy = 0.0
             return
         actor._jump_vy = min(0.0, float(getattr(actor, "_jump_vy", 0.0)))
+    if getattr(actor, "_shift_mode", "normal") == "climb" and not vertical_traversal.immobilized(actor):
+        actor._jump_vy = 0.0
+        return
     traversing = getattr(actor, "_traverse_in_air", False)
     if traversing and vertical_traversal.immobilized(actor):
         actor._traverse_drive = 0.
@@ -985,11 +988,14 @@ def _step_vertical_physics(game, actor, dt: float):
         new_y = clipped
         # A nearby roof is not a valid landing from *under* it. Check
         # descending feet only; an upward head contact is a ceiling.
+        landed = False
         if new_y <= cur_y and new_y <= support_y <= cur_y + .025:
             new_y, vy = support_y, 0.
+            landed = True
         ground_floor = max(-4.5, float(coll.ground_height(ax, az)) if coll is not None else 0.0)
         if new_y < ground_floor:
             new_y, vy = ground_floor, 0.0
+            landed = True
             if traversing:
                 actor._traverse_in_air, actor._traverse_drive = False, 0.0
         actor.base_y, actor._jump_vy = new_y, vy
@@ -997,11 +1003,16 @@ def _step_vertical_physics(game, actor, dt: float):
             h = sweep.head - sweep.feet
             sweep.feet, sweep.head = new_y, new_y+h
             vertical_traversal.glide(game,actor,dt,sweep)
-        if traversing and (touched_top or (new_y <= cur_y and abs(new_y-support_y) < .065 and vy <= 0.)):
-            actor._traverse_in_air, actor._traverse_drive = False, 0.
+        if touched_top or (new_y <= cur_y and abs(new_y-support_y) < .065 and vy <= 0.):
+            landed = True
+            if traversing:
+                actor._traverse_in_air, actor._traverse_drive = False, 0.
+        if landed:
+            vertical_traversal.refresh_air_dash_if_grounded(actor)
     else:
         actor.base_y = support_y
         actor._jump_vy = 0.0
+        vertical_traversal.refresh_air_dash_if_grounded(actor)
 
 
 def _find_rooftop_vantage(game, actor, target, *, min_dist: float = 10.0, max_dist: float = 54.0):
@@ -1640,9 +1651,16 @@ def step_all(game, dt: float) -> list[str]:
 
     # Universal hard actor-to-actor separation so fighters NEVER melt into one overlapping blob!
     _alive_sep = [a for a in all_actors if a.alive and getattr(a, "roster_visible", True) and getattr(a, "max_hp", 0.0) >= 300.0]
+    _blue_pull_pairs = {
+        frozenset((p.attacker_id, p.target_id))
+        for p in getattr(game, "_blue_punch_pulls", ())
+        if float(getattr(p, "remaining", 0.0)) > 0.0
+    }
     for _i in range(len(_alive_sep)):
         for _j in range(_i + 1, len(_alive_sep)):
             _a, _b = _alive_sep[_i], _alive_sep[_j]
+            if _blue_pull_pairs and frozenset((_a.identifier, _b.identifier)) in _blue_pull_pairs:
+                continue
             _dx = _b.anchor[0] - _a.anchor[0]
             _dz = _b.anchor[1] - _a.anchor[1]
             _d = math.hypot(_dx, _dz)

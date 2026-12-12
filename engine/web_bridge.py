@@ -883,6 +883,12 @@ class ArenaBridge:
                     "player_controlled": player_controlled,
                     "skill_windup": skill_windup,
                     "slash_charge": self._slash_hold_state(actor),
+                    "locomotion_mode": (
+                        getattr(actor, "_shift_mode", "normal")
+                        if getattr(actor, "_shift_mode", "normal") in ("sprint", "climb")
+                        else "normal"
+                    ),
+                    "air_dash_available": not bool(getattr(actor, "_air_dash_used", False)),
                     "skill_release": skill_release,
                     "domain_burnout": round(float(getattr(actor, "domain_burnout", 0.0)), 2),
                     "domain_status": self.game.domain_manager.actor_status(actor, self.game),
@@ -1262,6 +1268,9 @@ class ArenaBridge:
             if self._slash_unavailable(actor) or self.game.elapsed - start > slash_charge.EXPIRES_SECONDS:
                 self._slash_holds.pop(actor_id, None)
         self.director.step(self, effective_dt)
+        if getattr(self.game, "_blue_punch_pulls", None):
+            import melee_combos
+            melee_combos.step_blue_punch_pulls(self.game, effective_dt)
         coll = getattr(self.game, "collision", None)
         for _a in self.game.roster.actors.values():
             if not _a.alive:
@@ -1797,11 +1806,20 @@ class ArenaBridge:
             if (forward or strafe or dash_now or skill_key) and void_controlled(actor):
                 return _void_control_ack(actor, kind, pos=list(actor.anchor), blocked=True)
             blocked = False
+            import vertical_traversal
+            shift_held = bool(command.get("shift_held", False))
+            if shift_held:
+                mv_dir = self._player_direction(actor, command, forward, strafe) if (forward or strafe) else (0.0, 0.0)
+                vertical_traversal.shift_hold(self.game, actor, mv_dir, dt=1.0 / 60.0)
             if dash_now:
                 blocked = self._player_blink(actor, command, forward, strafe)
             elif forward or strafe:
                 vx, vz = self._player_direction(actor, command, forward, strafe)
-                blocked = self._move_player(actor, vx * 19.5 / 60.0, vz * 19.5 / 60.0, slide=True)
+                if getattr(actor, "_shift_mode", "normal") == "climb":
+                    blocked = False
+                else:
+                    speed_mult = vertical_traversal.SPRINT_SPEED_MULT if getattr(actor, "_shift_mode", "normal") == "sprint" else 1.0
+                    blocked = self._move_player(actor, vx * 19.5 * speed_mult / 60.0, vz * 19.5 * speed_mult / 60.0, slide=True)
             sight = self._fps_aim(actor, command)
             chant = self.director.active_chant
             if (
@@ -1952,20 +1970,47 @@ class ArenaBridge:
             loadout = getattr(actor, "_vector_loadout", None)
             if loadout is not None and loadout.get("LMB"):
                 return {**self._cast_loadout_slot(actor, "LMB", sight=sight), "command": kind}
+            # 蓄力中按平A：把正在蓄力的苍/赫转为一次性附魔普攻并立即取消原术式发射；挥空也消耗本次附魔
+            imbued_skill = None
+            chant = self.director.active_chant
+            if (
+                chant is not None
+                and not chant.released
+                and chant.caster_id == actor.identifier
+                and chant.spec.skill in ("lapse_blue", "reversal_red")
+            ):
+                imbued_skill = chant.spec.skill
+                self.director.active_chant = None
+                actor.ai_telegraph = 0.0
+                actor.ai_pending_skill = ""
+
             if sight is not None:
                 dist, opponent, wall = self._fps_trace(actor, sight, 3.5)
                 if opponent is None:
-                    return {"ok": False, "reason": "path_blocked" if wall else "aim_miss",
-                            "command": kind, "actor": actor.identifier}
+                    return {
+                        "ok": False,
+                        "reason": "path_blocked" if wall else "aim_miss",
+                        "command": kind,
+                        "actor": actor.identifier,
+                        **({"imbued_consumed": imbued_skill} if imbued_skill else {}),
+                    }
                 hit_pos = sight.point(dist)
             else:
                 # Legacy non-FPS camera control: preserve target-facing combos,
                 # but NEVER move the attacker as a side effect of a punch.
                 opponent = self._opponent(actor)
                 if opponent is None or abs(actor.base_y-opponent.base_y)>3.0 or _distance(actor.anchor, opponent.anchor)>3.5:
-                    return {"ok": False, "reason": "target_out_of_reach"}
+                    return {
+                        "ok": False,
+                        "reason": "target_out_of_reach",
+                        **({"imbued_consumed": imbued_skill} if imbued_skill else {}),
+                    }
                 if self._player_sweep(actor).resolve(actor.anchor,opponent.anchor)[1]:
-                    return {"ok": False, "reason": "path_blocked"}
+                    return {
+                        "ok": False,
+                        "reason": "path_blocked",
+                        **({"imbued_consumed": imbued_skill} if imbued_skill else {}),
+                    }
                 hit_pos = boss_ai._actor_pos(opponent)
 
             import melee_combos
@@ -1975,6 +2020,8 @@ class ArenaBridge:
                 opponent,
                 hit_pos,
                 origin=sight.origin if sight else None,
+                imbued_skill=imbued_skill,
+                punch_direction=sight.direction if sight else None,
             )
             self.director._emit_cue("chant_beat", beat=step, total=4, color="#5cf4ff")
             return {"ok": True, "command": kind, "actor": actor.identifier, "target": opponent.identifier,
@@ -1996,6 +2043,31 @@ class ArenaBridge:
             mode, reason = vertical_traversal.launch(self.game, actor, direction)
             return {"ok": True, "command": kind, "actor": actor.identifier, "mode": mode} if mode else {
                 "ok": False, "command": kind, "actor": actor.identifier, "reason": reason}
+        if kind == "player_shift":
+            import vertical_traversal
+            actor = self._actor(str(command.get("actor_id", ""))) or self._duelist(
+                shinjuku_duel.GOJO_PRESET
+            )
+            if actor is None:
+                raise ValueError("player actor unavailable")
+            if void_controlled(actor):
+                return _void_control_ack(actor, kind, pos=list(actor.anchor), blocked=True)
+            phase = str(command.get("phase", "")).strip().lower()
+            forward = max(-1.0, min(1.0, _finite(command.get("forward", 0.0))))
+            strafe = max(-1.0, min(1.0, _finite(command.get("strafe", 0.0))))
+            actor._last_player_input_at = float(self.game.elapsed)
+            if phase == "down":
+                res = vertical_traversal.shift_down(self.game, actor)
+                return {"command": kind, "actor": actor.identifier, **res}
+            if phase == "hold":
+                dt_hold = max(1.0 / 240.0, min(0.08, _finite(command.get("dt", 1.0 / 60.0))))
+                mv_dir = self._player_direction(actor, command, forward, strafe) if (forward or strafe) else (0.0, 0.0)
+                res = vertical_traversal.shift_hold(self.game, actor, mv_dir, dt=dt_hold)
+                return {"command": kind, "actor": actor.identifier, **res}
+            if phase == "up":
+                res = vertical_traversal.shift_up(self, actor, command, forward, strafe)
+                return {"command": kind, "actor": actor.identifier, **res}
+            return {"ok": False, "command": kind, "reason": "invalid_shift_phase"}
         if kind == "player_dash":
             actor = self._actor(str(command.get("actor_id", ""))) or self._duelist(
                 shinjuku_duel.GOJO_PRESET

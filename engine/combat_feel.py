@@ -30,6 +30,7 @@ SPIDERWEB_BURST_DELAY = .30
 class SpiderwebFracture:
     at: float
     web_seq: int
+    cast_id: str
     actor_id: str
     point: tuple
     direction: tuple
@@ -170,16 +171,19 @@ class CombatFeelEngine:
             **data,
         })
 
-    def record_projectile_event(self, proj, kind: str, point):
+    def record_projectile_event(self, proj, kind: str, point, **extra):
         self._projectile_event_seq += 1
-        self.projectile_events.append({
+        entry = {
             "seq": self._projectile_event_seq,
             "id": proj.identifier,
             "owner_id": proj.owner_id,
             "skill": proj.skill_name,
             "kind": kind,
             "point": [round(float(v), 3) for v in point],
-        })
+        }
+        if extra:
+            entry.update(extra)
+        self.projectile_events.append(entry)
 
     def observe_skill_contact(self, skill, kind, *, point, direction, actor_id, target_id=None, damage=0.0, variant=None, charge=0.0, **shape):
         if skill not in ("dismantle", "cleave"):
@@ -453,15 +457,16 @@ class CombatFeelEngine:
                               for pair in segments)
         now = float(game.elapsed)
         deadline = now + SPIDERWEB_BURST_DELAY
+        cast_id = f"{attacker.identifier}:{round(now, 4)}:spiderweb:{self._skill_contact_seq + 1}"
         self.observe_skill_contact(
             "cleave", "spiderweb", point=point, direction=heading, actor_id=attacker.identifier,
-            charge=charge, variant="spiderweb", radius=round(radius, 4), normal=[0., 1., 0.],
-            segments=wire_segments, burst_delay=SPIDERWEB_BURST_DELAY,
+            charge=charge, variant="spiderweb", cast_id=cast_id, radius=round(radius, 4),
+            normal=[0., 1., 0.], segments=wire_segments, burst_delay=SPIDERWEB_BURST_DELAY,
             burst_at=round(deadline, 4),
         )
         self._spiderweb_fractures.append(SpiderwebFracture(
-            deadline, self._skill_contact_seq, attacker.identifier, tuple(point), tuple(heading),
-            radius, wire_segments, charge,
+            deadline, self._skill_contact_seq, cast_id, attacker.identifier, tuple(point),
+            tuple(heading), radius, wire_segments, charge,
         ))
 
     def step_spiderweb_fractures(self, game):
@@ -481,10 +486,12 @@ class CombatFeelEngine:
             self.observe_skill_contact(
                 "cleave", "spiderweb_burst", point=job.point, direction=job.direction,
                 actor_id=job.actor_id, charge=job.charge, variant="spiderweb",
-                web_seq=job.web_seq, radius=round(job.radius, 4), normal=[0., 1., 0.],
-                segments=job.segments, at=round(now, 4), scheduled_at=round(job.at, 4),
-                affected_count=len(roof) + len(terrain), fractured_cells=len(roof),
-                deformed_cells=len(terrain), affected_cells=[*roof, *terrain],
+                cast_id=job.cast_id, web_seq=job.web_seq, radius=round(job.radius, 4),
+                normal=[0., 1., 0.], segments=job.segments, at=round(now, 4),
+                scheduled_at=round(job.at, 4), affected_count=len(roof) + len(terrain),
+                fractured_cells=len(roof), deformed_cells=len(terrain),
+                detached_count=len(roof), debris_burst=bool(roof),
+                affected_cells=[*roof, *terrain],
             )
 
     def _observe_slash_net(self, shot, point, offset):
@@ -672,6 +679,14 @@ class CombatFeelEngine:
                     self.trigger_shake(0.55, 0.22, origin=proj.position, cam_pos=cam_pos)
                     self.observe_skill_contact(proj.skill_name, "terrain_hit", point=impact,
                                                direction=proj.velocity, actor_id=proj.owner_id)
+                    if proj.skill_name == "world_cutting_slash":
+                        self.record_projectile_event(proj, "surface_cut", impact)
+                    elif proj.skill_name == "fuga_flame":
+                        self.record_projectile_event(
+                            proj, "fuga_impact", impact,
+                            radius=round(float(proj.dest_radius), 3),
+                            target_kind="terrain",
+                        )
                     events.append(f"pierce:{proj.skill_name}")
                     proj.pierce_budget -= 1
                     stop_on_terrain = proj.cast_plan and any(
@@ -691,6 +706,9 @@ class CombatFeelEngine:
             # has already travelled; stopping at cover truncates this frame.
             scene_skills.step_flight_scene(game, proj, proj.trail[-1], proj.position)
             if proj.skill_name == "lapse_blue":
+                from blue_field import RADII as BLUE_RADII
+                tier = max(1, min(3, int(getattr(proj, "blue_level", 1))))
+                pull_radius = float(BLUE_RADII[tier])
                 px, py, pz = proj.position
                 for t_act in actors:
                     if t_act.identifier == proj.owner_id or not t_act.alive:
@@ -700,7 +718,10 @@ class CombatFeelEngine:
                     dx_b = px - float(t_act.anchor[0])
                     dz_b = pz - float(t_act.anchor[1])
                     d_b = math.hypot(dx_b, dz_b)
-                    if 0.8 < d_b <= 13.5:
+                    if 0.8 < d_b <= pull_radius:
+                        torso = (float(t_act.anchor[0]), float(t_act.base_y) + 3.4, float(t_act.anchor[1]))
+                        if not scene_skills.clear_segment(game, (px, py, pz), torso, reach=pull_radius):
+                            continue
                         pull_b = min(d_b - 0.6, 15.0 * dt)
                         boss_ai._move_actor(game, t_act, (dx_b / d_b) * pull_b, (dz_b / d_b) * pull_b, allow_wall_pass=False)
 
@@ -920,6 +941,13 @@ class CombatFeelEngine:
                                 game, "hit", owner=proj.owner_id, shot=proj.identifier,
                                 target=target.identifier, point=(tx, ty, tz),
                                 damage=round(max(0.0, hp_before - target.hp), 2),
+                            )
+                        if proj.skill_name == "fuga_flame" and actual > 0.0:
+                            self.record_projectile_event(
+                                proj, "fuga_impact", (cx, cy, cz),
+                                radius=round(float(proj.dest_radius), 3),
+                                target_kind="actor",
+                                target_id=target.identifier,
                             )
                     if proj.cast_plan and proj.cast_plan.terminals:
                         did_damage = actual > 0.0

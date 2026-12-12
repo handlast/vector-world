@@ -137,6 +137,72 @@ BLACK_FLASH_ZONE_BONUS = 0.18
 BLACK_FLASH_DAMAGE_MULT = 2.5
 BLACK_FLASH_ZONE_DURATION = 12.0
 
+# Tunable parameters for Gojo Blue / Red imbued melee punches (术式衍生附魔普攻)
+IMBUED_MELEE_SKILLS = ("lapse_blue", "reversal_red")
+BLUE_PUNCH_PULL_DURATION = 0.45
+BLUE_PUNCH_PULL_SPEED = 18.0
+BLUE_PUNCH_HOLD_DISTANCE = 1.6
+BLUE_PUNCH_DEBRIS_RADIUS = 8.0
+BLUE_PUNCH_DEBRIS_IMPULSE = -7.5
+
+RED_PUNCH_SHOCKWAVE_RADIUS = 0.50  # 1.0m diameter / 0.50m radius shockwave
+RED_PUNCH_KNOCKBACK = 14.0
+RED_PUNCH_EXPLOSION_DAMAGE = 18.0
+RED_PUNCH_DEBRIS_RADIUS = 7.5
+RED_PUNCH_DEBRIS_IMPULSE = 9.5
+
+
+@dataclass
+class BluePunchPull:
+    attacker_id: str
+    target_id: str
+    dir_x: float
+    dir_z: float
+    remaining: float
+    hold_distance: float = BLUE_PUNCH_HOLD_DISTANCE
+    pull_speed: float = BLUE_PUNCH_PULL_SPEED
+
+
+def step_blue_punch_pulls(game, dt: float) -> int:
+    """Step active Blue-punch suction tethers using real LOS & wall collision."""
+    pulls = getattr(game, "_blue_punch_pulls", None)
+    if not pulls or dt <= 0.0:
+        return 0
+    import boss_ai
+    import skill_scene_interactions as scene_skills
+
+    roster = getattr(getattr(game, "roster", None), "actors", {})
+    kept = []
+    moved_count = 0
+    for pull in pulls:
+        pull.remaining -= dt
+        if pull.remaining <= 0.0:
+            continue
+        attacker = roster.get(pull.attacker_id)
+        target = roster.get(pull.target_id)
+        if attacker is None or target is None or not attacker.alive or not target.alive:
+            continue
+        a_pos = boss_ai._actor_pos(attacker)
+        t_pos = boss_ai._actor_pos(target)
+        # Never pull through walls: require real clear segment between attacker & target
+        if not scene_skills.clear_segment(game, a_pos, t_pos, reach=max(12.0, math.dist(a_pos, t_pos) + 0.5)):
+            continue
+        goal_x = float(attacker.anchor[0]) + pull.dir_x * pull.hold_distance
+        goal_z = float(attacker.anchor[1]) + pull.dir_z * pull.hold_distance
+        dx = goal_x - float(target.anchor[0])
+        dz = goal_z - float(target.anchor[1])
+        dist = math.hypot(dx, dz)
+        if dist > 0.08:
+            step_d = min(dist, pull.pull_speed * dt)
+            boss_ai._move_actor(
+                game, target, (dx / dist) * step_d, (dz / dist) * step_d,
+                allow_wall_pass=False,
+            )
+            moved_count += 1
+        kept.append(pull)
+    game._blue_punch_pulls = kept
+    return moved_count
+
 
 def get_melee_kit(preset: str) -> tuple[MeleeMove, ...]:
     return MELEE_KITS.get(str(preset or ""), DEFAULT_MELEE_KIT)
@@ -157,7 +223,7 @@ def _roll_passive_black_flash(actor, move: MeleeMove, now: float) -> bool:
     return random.random() < min(0.65, chance)
 
 
-def execute_melee_attack(bridge, actor, opponent, hit_pos, *, origin=None) -> dict:
+def execute_melee_attack(bridge, actor, opponent, hit_pos, *, origin=None, imbued_skill: str | None = None, punch_direction=None) -> dict:
     """Execute the next step of the actor's character-specific melee combo,
     with passive Black Flash proc and Domain Clash interruption."""
     import boss_ai
@@ -284,6 +350,96 @@ def execute_melee_attack(bridge, actor, opponent, hit_pos, *, origin=None) -> di
                 duration=0.9,
             )
 
+    imbued_info = None
+    if imbued_skill in IMBUED_MELEE_SKILLS:
+        import skill_scene_interactions as scene_skills
+        # Resolve punch force direction (horizontal XZ unit vector)
+        if punch_direction is not None and math.hypot(punch_direction[0], punch_direction[2]) > 1e-5:
+            plen = math.hypot(punch_direction[0], punch_direction[2])
+            p_dx, p_dz = float(punch_direction[0]) / plen, float(punch_direction[2]) / plen
+        elif dist > 1e-4:
+            p_dx, p_dz = dx / dist, dz / dist
+        else:
+            p_dx, p_dz = 0.0, -1.0
+
+        if imbued_skill == "lapse_blue":
+            # 苍拳：短时吸力牵引对手至拳前（走真实碰撞/不隔墙），并卷吸附近已脱落轻碎块
+            if not hasattr(bridge.game, "_blue_punch_pulls"):
+                bridge.game._blue_punch_pulls = []
+            bridge.game._blue_punch_pulls.append(
+                BluePunchPull(
+                    attacker_id=actor.identifier,
+                    target_id=opponent.identifier,
+                    dir_x=p_dx,
+                    dir_z=p_dz,
+                    remaining=BLUE_PUNCH_PULL_DURATION,
+                    hold_distance=BLUE_PUNCH_HOLD_DISTANCE,
+                    pull_speed=BLUE_PUNCH_PULL_SPEED,
+                )
+            )
+            debris_pulled = scene_skills.move_loose(
+                bridge.game,
+                hit_pos,
+                radius=BLUE_PUNCH_DEBRIS_RADIUS,
+                impulse=BLUE_PUNCH_DEBRIS_IMPULSE,
+                require_los=True,
+            )
+            feel.spawn_shock_ring(hit_pos, max_radius=4.5, color="#28b8ff", duration=0.35)
+            imbued_info = {
+                "skill": "lapse_blue",
+                "pull_duration": BLUE_PUNCH_PULL_DURATION,
+                "debris_moved": int(debris_pulled),
+            }
+        elif imbued_skill == "reversal_red":
+            # 赫拳：以真实接触点为中心，强击退 + 少量爆炸伤害 + 直径1m/半径0.5m冲击波 + 外推碎块
+            # 同一目标仅结算一次爆炸伤害，黑闪仅随原拳判定一次（此处不再重掷）
+            boss_ai._move_actor(
+                bridge.game,
+                opponent,
+                p_dx * (RED_PUNCH_KNOCKBACK * 0.25),
+                p_dz * (RED_PUNCH_KNOCKBACK * 0.25),
+                allow_wall_pass=False,
+            )
+            kb_x, kb_z = getattr(opponent, "knockback_vel", None) or (0.0, 0.0)
+            opponent.knockback_vel = [float(kb_x) + p_dx * RED_PUNCH_KNOCKBACK, float(kb_z) + p_dz * RED_PUNCH_KNOCKBACK]
+
+            explosion_targets = []
+            settled_ids = set()
+            hx, hy, hz = float(hit_pos[0]), float(hit_pos[1]), float(hit_pos[2])
+            for candidate in bridge.game.roster.actors.values():
+                if candidate.identifier == actor.identifier or not candidate.alive:
+                    continue
+                if not boss_ai.are_factions_hostile(actor.faction, getattr(candidate, "faction", "hostile")):
+                    continue
+                if candidate.identifier in settled_ids:
+                    continue
+                cx, cy, cz = boss_ai._actor_pos(candidate)
+                # Primary contact target is at contact point; others must be within 0.50m radius of hit_pos
+                is_primary = candidate.identifier == opponent.identifier
+                in_wave = math.hypot(cx - hx, cz - hz) <= RED_PUNCH_SHOCKWAVE_RADIUS + 1e-9
+                if not (is_primary or in_wave):
+                    continue
+                settled_ids.add(candidate.identifier)
+                candidate.hp = max(1.0, float(candidate.hp) - RED_PUNCH_EXPLOSION_DAMAGE)
+                explosion_targets.append(candidate.identifier)
+
+            debris_pushed = scene_skills.move_loose(
+                bridge.game,
+                hit_pos,
+                radius=RED_PUNCH_DEBRIS_RADIUS,
+                impulse=RED_PUNCH_DEBRIS_IMPULSE,
+                require_los=True,
+            )
+            feel.spawn_shock_ring(hit_pos, max_radius=RED_PUNCH_SHOCKWAVE_RADIUS, color="#ff4455", duration=0.35)
+            imbued_info = {
+                "skill": "reversal_red",
+                "shockwave_radius": RED_PUNCH_SHOCKWAVE_RADIUS,
+                "explosion_damage": RED_PUNCH_EXPLOSION_DAMAGE,
+                "knockback": RED_PUNCH_KNOCKBACK,
+                "explosion_targets": explosion_targets,
+                "debris_moved": int(debris_pushed),
+            }
+
     if hasattr(bridge.game, "_set_message"):
         tag = f"黑闪·{move.label}" if bf_proc else move.label
         bridge.game._set_message(f"{actor.identifier.upper()} [{tag}] -> {opponent.identifier.upper()} (-{damage:.0f})")
@@ -301,6 +457,7 @@ def execute_melee_attack(bridge, actor, opponent, hit_pos, *, origin=None) -> di
         "damage": damage,
         "black_flash": bf_proc,
         "in_zone": in_black_flash_zone(actor, now),
+        **({"imbued": imbued_info} if imbued_info is not None else {}),
     }
 
 

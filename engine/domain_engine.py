@@ -1036,15 +1036,38 @@ class DomainManager:
         dom = self.active.get(owner_id)
         return dom is not None and dom.furnace_target is not None
 
+    @staticmethod
+    def _furnace_geometry(dom):
+        scene_scale = _is_scene_scale_furnace(dom)
+        terrain_radius = furnace_radius(dom)
+        terrain_speed = _SCENE_FURNACE_TERRAIN_SPEED if scene_scale else 30.0
+        geom = {
+            "radius": terrain_radius,
+            "terrain_radius": terrain_radius,
+            "terrain_speed": terrain_speed,
+            "ground_y": dom.furnace_ground_y,
+        }
+        if scene_scale:
+            geom["terrain_shape"] = "cylinder"
+            geom["shockwave_distance"] = _SCENE_FURNACE_SHOCKWAVE_DISTANCE
+            geom["shockwave_speed"] = _SCENE_FURNACE_SHOCKWAVE_SPEED
+            geom["vaporize_size"] = _SCENE_FURNACE_VAPORIZE_SIZE
+        return geom
+
     def _furnace_status(self, dom):
         if dom is None or dom.spec.sure_hit_effect != "endless_slash":
             return None
         state = ("spent" if dom.fuga_detonated else "charging" if dom.furnace_target is not None
                  else "ready" if dom.dust_fuel >= _FURNACE_FUEL_COST else "collecting")
-        return {"state": state, "fuel": round(dom.dust_fuel, 2), "target": dom.furnace_target,
-                "cast_id": dom.furnace_cast_id,
-                "remaining": round(max(0.0, dom.furnace_release_at - self._sim_time), 3),
-                "duration": _FURNACE_WINDUP, "radius":furnace_radius(dom), "ground_y": dom.furnace_ground_y}
+        return {
+            "state": state,
+            "fuel": round(dom.dust_fuel, 2),
+            "target": dom.furnace_target,
+            "cast_id": dom.furnace_cast_id,
+            "remaining": round(max(0.0, dom.furnace_release_at - self._sim_time), 3),
+            "duration": _FURNACE_WINDUP,
+            **self._furnace_geometry(dom),
+        }
 
     @staticmethod
     def _furnace_ground(game, point):
@@ -1057,9 +1080,12 @@ class DomainManager:
 
     def _cancel_furnace(self, dom, at, reason):
         if dom.furnace_target is not None:
+            coverage = self._furnace_geometry(dom)
+            if dom.furnace_cast_id:
+                coverage["cast_id"] = dom.furnace_cast_id
             self._record(
                 "furnace_cancel", at, dom.owner_id, target=dom.furnace_target, point=dom.center, reason=reason,
-                coverage=({"cast_id": dom.furnace_cast_id} if dom.furnace_cast_id else None),
+                coverage=coverage,
             )
             dom.furnace_target = None
             dom.furnace_cast_id = None
@@ -1122,8 +1148,7 @@ class DomainManager:
             dom.furnace_ground_y = self._furnace_ground(game, dom.center)
             self._record("furnace_charge", at, dom.owner_id, target=dom.furnace_target, point=dom.center,
                          reason="target_open", coverage={"cast_id": dom.furnace_cast_id,
-                                                         "radius": furnace_radius(dom),
-                                                         "ground_y": dom.furnace_ground_y})
+                                                         **self._furnace_geometry(dom)})
             self._emit(game, "灶·开：锁定破绽，正在引燃领域粉尘")
 
     def _release_furnace(self, game, dom, actors, at):
@@ -1142,16 +1167,8 @@ class DomainManager:
         coverage = {
             "cast_id": cast_id,
             "fuel_used": fuel_used,
-            "radius": terrain_radius,
-            "terrain_radius": terrain_radius,
-            "terrain_speed": terrain_speed,
-            "ground_y": dom.furnace_ground_y,
+            **self._furnace_geometry(dom),
         }
-        if scene_scale:
-            coverage["terrain_shape"] = "cylinder"
-            coverage["shockwave_distance"] = _SCENE_FURNACE_SHOCKWAVE_DISTANCE
-            coverage["shockwave_speed"] = _SCENE_FURNACE_SHOCKWAVE_SPEED
-            coverage["vaporize_size"] = _SCENE_FURNACE_VAPORIZE_SIZE
         self._record("furnace_release", at, dom.owner_id, target=dom.furnace_target, point=dom.center,
                      reason="dust_ignited", coverage=coverage)
         dom.furnace_target = None

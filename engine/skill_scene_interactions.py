@@ -71,7 +71,7 @@ def move_loose(game, center, *, radius, impulse, require_los=False):
     if not chunks and not ledger:
         return 0
     center = np.asarray(center, dtype=float)
-    radius = min(16., max(0., radius)); impulse = max(-12., min(12., impulse))
+    radius = min(18., max(0., radius)); impulse = max(-12., min(12., impulse))
     by_id = {id(b):(b,ch) for ch in chunks for b in ch.blocks}
     # Settled city rubble can be large. Incrementally visit a bounded sample;
     # refresh iterator after mutation. Active bodies are bounded by the solver.
