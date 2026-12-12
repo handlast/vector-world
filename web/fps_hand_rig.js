@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import { makePurpleEnergy, setPurpleEnergy, purpleChargeCompression } from "./purple_energy_fx.js";
+import { gojoCastBeat } from "./gojo_cast_motion.js";
 import { sampleBasicAttack } from "./basic_attack_motion.js";
 import { makeFurnaceEmber, updateFurnaceEmber } from "./furnace_flame_fx.js";
 
@@ -193,15 +195,9 @@ export class FpsHandRig {
     // 3. Purple Fusion Core
     this.purpleOrb = new THREE.Group();
     this.purpleOrb.visible = false;
-    this.purpleOrb.add(new THREE.Mesh(
-      new THREE.SphereGeometry(0.075, 18, 14),
-      new THREE.MeshBasicMaterial({ color: 0x22043c }),
-    ));
-    this.purpleRing = new THREE.Mesh(
-      new THREE.TorusGeometry(0.115, 0.011, 6, 30),
-      new THREE.MeshBasicMaterial({ color: 0xc864ff, transparent: true, opacity: 0.92, blending: THREE.AdditiveBlending, depthWrite: false }),
-    );
-    this.purpleOrb.add(this.purpleRing);
+    this.purpleEnergy = makePurpleEnergy();
+    this.purpleEnergy.scale.setScalar(.135);
+    this.purpleOrb.add(this.purpleEnergy);
     this.root.add(this.purpleOrb);
 
     // 4. Two hands channel a flame; there is no held implement.
@@ -370,11 +366,14 @@ export class FpsHandRig {
       rRot.set(0.05, -0.1, 0.35 * thrust);
       this._setFingers(this.right, fist);
     } else if (g === "sign_void_seal") {
+      const phase = observedGesture?.stage;
+      const ending=phase==="release" || phase==="open";
+      const {shape} = gojoCastBeat("void",ending ? "release" : phase,phase==="release" ? (p-.78)/.22 : p);
       // GOJO CANON TAISHAKUTEN MUDRA: Right hand center-screen, middle finger crosses LEFT over index!
-      lPos.set(-0.21, -0.16, -0.49);
+      lPos.set(-.21,-.23+.035*shape,-.49);
       lRot.set(0.48, 0.43, -0.39);
       this._setFingers(this.left, brace);
-      rPos.set(0.03, -0.11, -0.38);
+      rPos.set(.145-.115*shape,-.235+.125*shape,-.49+.11*shape);
       rRot.set(1.24, -0.18, -0.08);
       this._setFingers(this.right, {
         thumb:  [0.85, -0.45, 0],
@@ -383,10 +382,7 @@ export class FpsHandRig {
         ring:   [1.55, 0, 0],
         pinky:  [1.55, 0, 0],
       });
-      this.sealRing.visible = true;
-      this.sealRing.material.color.setHex(0x62f2ff);
-      this.sealRing.position.set(0.02, -0.05, -0.46);
-      this.sealRing.rotation.z = p * 6.0;
+
     } else if (g === "sign_shrine_seal") {
       // SUKUNA CANON ENMATEN MUDRA: Both palms face inward & clasp center-screen, middle+ring upright!
       lPos.set(-0.058, -0.12, -0.37);
@@ -407,8 +403,10 @@ export class FpsHandRig {
       lPos.set(-0.19, -0.141, -0.49);
       lRot.set(0.54, 0.38, -0.27);
       this._setFingers(this.left, brace);
-      rPos.set(0.08, -0.11, -0.42);
-      rRot.set(0.44, -0.20, 0.13);
+      const phase=observedGesture?.stage;
+      const {pull}=gojoCastBeat("blue",phase,phase==="release" ? (p-.78)/.22 : p);
+      rPos.set(.23-.15*pull,-.18+.075*pull,-.60+.18*pull);
+      rRot.set(.39+.20*pull,-.34+.26*pull,.06+.22*pull);
       this._setFingers(this.right, {
         thumb: [0.9, -0.3, 0], index: [0.0, 0, 0], middle: [0.0, 0, 0], ring: [1.5, 0, 0], pinky: [1.5, 0, 0],
       });
@@ -418,24 +416,29 @@ export class FpsHandRig {
       this.blueRing.rotation.x = 0.7;
     } else if (g === "sign_red") {
       // Gojo Reversal Red: single index finger pointing dead-center with compressed crimson core!
-      const recoil = observedGesture?.stage === "release" ? Math.max(0, 0.11 - (p - 0.78) * 0.43) : 0;
+      const phase=observedGesture?.stage;
+      const {shape,gather,kick}=gojoCastBeat("red",phase,phase==="release" ? (p-.78)/.22 : p);
+      const recoil=.12*kick;
       lPos.set(-0.19 - recoil * 0.26, -0.139, -0.49);
       lRot.set(0.55 - recoil, 0.44, -0.37);
       this._setFingers(this.left, brace);
-      rPos.set(0.04, -0.10, -0.43 + recoil);
-      rRot.set(0.54 + recoil * 0.45, -0.23, 0.18);
+      rPos.set(.17-.13*shape,-.17+.083*shape,-.48-.08*gather+recoil);
+      rRot.set(.56-.20*shape+2.1*recoil,-.22,.04+.1*shape);
       this._setFingers(this.right, {
         thumb: [0.95, -0.3, 0], index: [0.0, 0, 0], middle: [1.55, 0, 0], ring: [1.55, 0, 0], pinky: [1.55, 0, 0],
       });
       this.redOrb.visible = observedGesture?.stage !== "release";
-      this.redOrb.scale.setScalar(0.7 + p * 0.75);
-      this.redRing.rotation.y = p * 14.0;
+      const lock=THREE.MathUtils.smoothstep(p,.54,.99);
+      this.redOrb.scale.setScalar(.84+.49*gather-.77*lock);
+      this.redRing.rotation.y = p * 11.0;
+      this.redRing.material.opacity=.90-.59*lock;
     } else if (g === "sign_purple" || g === "sign_unlimited_purple") {
       // Gojo Hollow Purple: Blue in left hand + Red in right hand physically converge & merge into Purple!
-      const merge = Math.min(1.0, p * 1.45);
+      const phase=observedGesture?.stage;
+      const {merge,drive,shape}=gojoCastBeat("purple",phase,phase==="release" ? (p-.78)/.22 : p);
       const spread = 0.24 * (1.0 - merge) + 0.05;
-      lPos.set(-spread, -0.12, -0.44);
-      rPos.set( spread, -0.12, -0.44);
+      lPos.set(-spread-(1-shape)*.07, -.17+.05*shape+.04*drive, -.44-.18*drive);
+      rPos.set( spread+(1-shape)*.07, -.16+.05*shape+.05*drive, -.45-.21*drive);
       lRot.set(0.62, -0.46 * merge, 0.44 * merge);
       rRot.set(0.62,  0.46 * merge, -0.44 * merge);
       const mergeFingers = {
@@ -449,13 +452,15 @@ export class FpsHandRig {
         this.redOrb.visible = true;
         this.blueOrb.scale.setScalar(.94);
         this.redOrb.scale.setScalar(.94);
+        this.redRing.material.opacity=.9;
         this.blueRing.rotation.z = p * 14.0;
         this.redRing.rotation.z = -p * 14.0;
       } else {
         this.purpleOrb.visible = observedGesture?.stage !== "release";
         // The posed fingertips determine the fusion point after viewport fit.
-        this.purpleOrb.scale.setScalar(0.78 + (p - 0.55) * 0.48);
-        this.purpleRing.rotation.z = p * 16.0;
+        const compression=purpleChargeCompression(p);
+        this.purpleOrb.scale.setScalar(compression.scale);
+        setPurpleEnergy(this.purpleEnergy,performance.now()*.001,compression.force);
       }
     } else if (g === "sign_fuga") {
       const released = observedGesture?.stage === "release";

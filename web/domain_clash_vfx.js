@@ -34,19 +34,24 @@ function makeVoid() {
         vec3 right=normalize(cross(f,vec3(0.,1.,0.))), up=cross(right,f);
         float front=dot(dir,f);
         vec2 p=vec2(dot(dir,right), dot(dir,up));
-        float flow = fract((p.y + age*.037) * 23. + floor(p.x*15.)*.618);
-        float tracks = pow(1.-abs(sin(p.x*47.)),10.);
-        float data = tracks * smoothstep(.80,.94,flow) * (1.-smoothstep(.95,1.,flow));
-        vec3 col=mix(vec3(.003,.004,.013),vec3(.019,.025,.059),clamp(dir.y+.12,0.,1.));
+        vec3 col=mix(vec3(.0004,.0008,.004),vec3(.002,.006,.020),clamp(dir.y+.12,0.,1.));
         vec3 field = dir * 6. + vec3(.014*age,0.,0.);
         float cloud = sin(field.x + sin(field.z*1.9)) + .55*sin(field.y*2.3+field.z);
         float veil = exp(-3.8*abs(dir.y + .32*dir.x - .19 + .075*cloud));
-        col += veil * (.55+.30*cloud) * vec3(.069,.040,.126);
-        col += vec3(.08,.27,.40) * data * veil * max(0.,front);
-        vec3 cell = floor(dir * 185.);
-        float seed = fract(dot(fract(cell*.1031), fract(cell.yzx*.1137) + 19.19));
-        float star = 1.-smoothstep(.08,.36,length(fract(dir*185.)-.5));
-        col += step(.93,seed)*star*vec3(.54,.76,1.);
+        col += veil * (.55+.30*cloud) * vec3(.022,.012,.058);
+        // Bent luminous strata behind the core. This shell is fixed in the
+        // world; the much nearer opaque lens has independent parallax.
+        float band=dir.y+.27*dir.x-.53+.095*cloud;
+        float streaks=.51+.29*sin(180.*band+2.*field.z)+.2*cos(420.*band-3.*age);
+        col+=vec3(.012,.065,.152)*exp(-13.*abs(band))*(.28+streaks);
+        col+=vec3(.032,.016,.14)*exp(-19.*abs(band-.23))*.35;
+        // Offset points independently to avoid latitude/longitude ladders.
+        vec3 fieldPos=dir*154., cell=floor(fieldPos);
+        vec3 seed=fract(cell*vec3(.1031,.1173,.0973));
+        seed+=dot(seed,seed.yzx+33.33);
+        seed=fract((seed.xxy+seed.yzz)*seed.zyx);
+        float star=1.-smoothstep(.04,.30,length(fract(fieldPos)-.3-.4*seed));
+        col+=step(.897,fract(seed.x*16.31))*star*vec3(.54,.76,1.);
         // Three remote contour shelves slide at different rates as the observer
         // moves relative to the sphere. The contours move slowly to preserve legibility.
         for(int i=0;i<3;i++){
@@ -93,7 +98,15 @@ function makeVoid() {
       void main() {
         vec3 n = normalize(vNormal);
         vec3 v = normalize(vViewDir);
-        float fresnel = pow(1.0 - max(dot(n, v), 0.0), 2.3);
+        float ndv=clamp(dot(n,v),0.,1.);
+        float fresnel=pow(1.-ndv,2.3);
+        // Distance travelled through a hollow dielectric. The inner
+        // tangency reads as a second edge, leaving the centre transparent.
+        float impact=sqrt(max(0.,1.-ndv*ndv));
+        float shellPath=ndv-sqrt(max(0.,.915*.915-impact*impact));
+        float seamAA=max(.001,fwidth(impact));
+        float inner=1.-smoothstep(.001,.004+seamAA,abs(impact-.915));
+        float outer=1.-smoothstep(.002,.008+seamAA,1.-impact);
         vec3 baseCol = mix(vec3(.15,.16,.19), vec3(.49,.53,.59), fresnel);
         vec3 q = normalize(vLocal) * 7.;
         q += .34*sin(q.yzx*1.7 + sin(q.zxy));
@@ -106,13 +119,15 @@ function makeVoid() {
         float glint = pow(max(0., dot(ray,normalize(vec3(-.6,.30,-.78)))),16.);
         vec3 col = baseCol*.54 + vec3(.38,.52,.64)*glint
                  + mix(vec3(.28,.62,.92),vec3(1.,.22,.35),pressure)*fracture*stress;
-        float thickness = .11 + .26*pow(fresnel,.48) + .33*fresnel;
+        float density=clamp(shellPath*2.6,0.,1.);
+        col+=vec3(.23,.26,.30)*density+vec3(.28,.43,.62)*inner+.37*outer;
+        float thickness=.096+.43*density*density+.20*inner+.58*outer+.21*fresnel;
         float alpha = opened * (1.-interior) * clamp(thickness + glint*.13 + fracture*stress*.6,0.,.86);
         gl_FragColor = vec4(col, alpha);
         #include <colorspace_fragment>
       }`
   });
-  const outerShell = new THREE.Mesh(new THREE.SphereGeometry(1.005, 48, 32), outerMat);
+  const outerShell = new THREE.Mesh(new THREE.SphereGeometry(1, 80, 56), outerMat);
   outerShell.name = "void-outer-shell"; outerShell.renderOrder = 3;
   const group=new THREE.Group(); group.name="domain-unlimited-void"; group.add(body); group.add(outerShell);
   const lens=makeVoidLens();group.add(lens);group.userData.lens=lens;
@@ -290,6 +305,13 @@ export class DomainClashVfx {
         if(item.id===SHRINE&&Number.isFinite(caster?.yaw)){
           obj.rotation.y=caster.yaw;obj.userData.yawSet=true;
         }
+        if(item.id===VOID&&Number.isFinite(caster?.yaw)){
+          // +Z is actor forward at yaw zero. Lock to the opening, never
+          // reorient the core when either camera or caster turns afterwards.
+          const a=caster.yaw+.132;
+          obj.userData.body.material.uniforms.facing.value.set(Math.sin(a),.38,Math.cos(a)).normalize();
+          obj.userData.yawSet=true;
+        }
         this.root.add(obj);this.domains.set(key,obj);fresh=true;
       }
       if(Number.isFinite(item.age)&&item.age>obj.userData.age+.11) obj.userData.age=item.age;
@@ -348,21 +370,27 @@ export class DomainClashVfx {
       const open=ease(u.age,0,u.kind===VOID?.66:.62);
       if(camera && !u.yawSet){
         const dx=camera.position.x-obj.position.x,dz=camera.position.z-obj.position.z;
-        if(Math.hypot(dx,dz)>.05){
-          u.yawSet=true;const yaw=Math.atan2(dx,dz);
-          if(u.kind===VOID){
-            const f=body.material.uniforms.facing.value.set(-Math.sin(yaw+.132),.38,-Math.cos(yaw+.132)).normalize();
-            // Decide world placement once on opening. Never follows the camera.
-            u.lens.position.set(f.x*.49, .32, f.z*.49).multiplyScalar(u.radius);
-          }
-          else obj.rotation.y=yaw;
+        if(u.kind===VOID){
+          // Replay/legacy packets can omit the actor. Even a camera exactly
+          // on the centre must get an off-axis lens on its first frame.
+          const f=body.material.uniforms.facing.value;
+          if(Math.hypot(dx,dz)>.05)f.set(-dx,0,-dz);
+          else camera.getWorldDirection?.(f);
+          const a=Math.atan2(f.x,f.z)+.132;
+          f.set(Math.sin(a),.38,Math.cos(a)).normalize();
+          u.yawSet=true;
+        }else if(Math.hypot(dx,dz)>.05){
+          u.yawSet=true;obj.rotation.y=Math.atan2(dx,dz);
         }
       }
       const d=camera?camera.position.distanceTo(obj.position):Infinity;
       const local=1-ease(d,u.radius*.86,u.radius);
       if(u.kind===VOID){
         body.scale.setScalar(u.radius);u.lens.visible=open>.02;
-        u.lens.scale.setScalar(Math.max(.001, u.radius*.15*open));
+        const f=body.material.uniforms.facing.value;
+        u.lens.position.set(f.x*.50,.32,f.z*.50).multiplyScalar(u.radius);
+        u.lens.scale.setScalar(Math.max(.001,u.radius*.173*open));
+        u.lens.userData.time.value=u.age;
         const uni=body.material.uniforms;uni.opened.value=open;uni.age.value=u.age;uni.pressure.value=u.clashing?u.pressure:0;
         if (u.outerShell) {
           u.outerShell.scale.setScalar(u.radius);

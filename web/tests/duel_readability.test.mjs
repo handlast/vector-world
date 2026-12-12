@@ -235,3 +235,17 @@ test("rapid lateral and vertical displacement is caught within the currently ren
     }
   }
 });
+
+test("Red becomes a distinct Gojo pose in a duel only after authoritative commit", () => {
+  const [gojo] = round().actors, memory = new DuelMotionMemory();
+  gojo.duel_intent = { id:"red", kind:"commit", skill:"reversal_red", released:false };
+  gojo.skill_windup = {id:"red", skill:"reversal_red", remaining:.10};
+  assert.equal(memory.motion(gojo, null, .016).action, "cast_red");
+  gojo.skill_windup = null;
+  assert.equal(memory.motion(gojo, null, .016).action, "idle");
+  Object.assign(gojo.duel_intent, {released:true,progress:1});
+  assert.equal(memory.motion(gojo, null, .016).action, "cast_red_release");
+  assert.equal(memory.motion(gojo, null, .016).progress > 0, true);
+  gojo.pose = "stun";
+  assert.equal(memory.motion(gojo, null, .016).action, "stun");
+});

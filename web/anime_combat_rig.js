@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import { makePurpleEnergy, setPurpleEnergy, purpleChargeCompression } from "./purple_energy_fx.js";
+import { gojoCastBeat, gojoCastKind } from "./gojo_cast_motion.js";
 import { bindArenaRig } from "./rig_rules.js";
 import { bindBasicAttack, sampleBasicAttack } from "./basic_attack_motion.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
@@ -801,7 +803,7 @@ export class AnimeCombatRig {
     );
     this.leftHandOrb.visible = false;
     this.leftHand.add(this.leftHandOrb);
-    this.fusedHandOrb = new THREE.Mesh(orbGeo,new THREE.MeshBasicMaterial({color:0xb16cf4}));
+    this.fusedHandOrb = makePurpleEnergy();
     this.fusedHandOrb.visible=false;
     this.chest.add(this.fusedHandOrb);
     this.handMidpoint = new THREE.Vector3();
@@ -1108,6 +1110,8 @@ export class AnimeCombatRig {
     this.voidPoseReady = true;
     const action = actionInfo?.action || actorState.pose || "idle";
     const p = actionInfo?.progress ?? 0.0;
+    const gojoAction = this.preset==="gojo_satoru" && actorState.pose!=="hit" && actorState.pose!=="stun"
+      ? /^cast_(blue|red|purple|void_seal)(?:_release)?$/.exec(action) : null;
     const basic = actorState.pose === "stun" ? null : sampleBasicAttack(actionInfo?.motion, p);
     this.basicMotion = basic ? actionInfo.motion : null;
     const now = performance.now() * 0.001;
@@ -1321,6 +1325,31 @@ export class AnimeCombatRig {
       this.rightShoulder.rotation.set(-1.55, 0, -0.65);
       this.smearArc.rotation.set(0, Math.PI * 0.5, -0.35);
       this.smearMat.opacity = 0.24;
+    } else if (gojoAction) {
+      const kind = gojoAction[1]==="void_seal" ? "void" : gojoAction[1];
+      const {shape:q, pull, kick, drive, merge}=gojoCastBeat(kind,action.endsWith("_release") ? "release" : "windup",p);
+      if(kind==="void"){
+        this.spine.rotation.set(-.07*q,-.18*q,0);
+        this.neck.rotation.y=.13*q;
+        this.rightShoulder.rotation.set(-.25-.76*q,-.22*q,-.16-.12*q);
+        this.rightElbow.rotation.x=-.4-1.37*q;
+        this.leftShoulder.rotation.set(.16,0,.22);
+      } else if(kind==="blue"){
+        this.spine.rotation.set(.07,-.04-.47*pull,.06*pull);
+        this.rightShoulder.rotation.set(-1.45+.55*pull,.27*pull,-.42+.22*pull);
+        this.rightElbow.rotation.x=-.19-1.05*pull;
+        this.leftShoulder.rotation.set(.14+.25*pull,0,.23);
+      } else if(kind==="red"){
+        this.spine.rotation.set(.06-.29*kick,-.34*q-.19*kick,-.08*kick);
+        this.rightShoulder.rotation.set(-.22-1.33*q+.22*kick,-.07*q,-.22);
+        this.rightElbow.rotation.x=-.57+.46*q-.34*kick;
+        this.leftShoulder.rotation.set(.2+.34*kick,0,.30);
+      } else {
+        this.spine.rotation.set(.06+.20*drive,.04*drive,0);
+        this.leftShoulder.rotation.set(-.22-1.14*q-.32*drive,-.49+.78*merge*q,.23+.26*q*(1-merge));
+        this.rightShoulder.rotation.set(-.22-1.14*q-.43*drive,.49-.78*merge*q,-.23-.26*q*(1-merge));
+        this.leftElbow.rotation.x=this.rightElbow.rotation.x=-.38-.53*q+.78*drive;
+      }
     } else if (action === "cast_purple" || action === "cast_purple_release") {
       const released = action.endsWith("_release");
       const closeIn = released ? 1.0 : Math.min(1.0, p * 1.15);
@@ -1525,7 +1554,7 @@ export class AnimeCombatRig {
     const charge = slash?.handChant;
     const ownGojo = !!charge && charge.caster_id===actorState.id && this.preset==="gojo_satoru";
     const skill = ownGojo ? charge.skill : native?.remaining>0 ? native.skill : actionInfo?.skill;
-    const kind=({lapse_blue:"blue",reversal_red:"red",hollow_purple:"purple",unlimited_purple:"purple"})[skill]
+    const kind=(skill!=="unlimited_void" ? gojoCastKind(skill) : null)
       ?? (/^cast_(blue|red|purple)(?:_release)?$/.exec(action)?.[1]);
     if (this.preset==="gojo_satoru" && kind) {
       const load=ownGojo ? THREE.MathUtils.clamp(charge.progress||0,0,1) : THREE.MathUtils.clamp(p,0,1);
@@ -1538,6 +1567,9 @@ export class AnimeCombatRig {
       this.rightHandOrb.scale.setScalar(.68+load*.28);
       this.fusedHandOrb.visible=gathering && fuse;
       if(this.fusedHandOrb.visible) {
+        const compression=purpleChargeCompression(load);
+        this.fusedHandOrb.scale.setScalar(.49*compression.scale);
+        setPurpleEnergy(this.fusedHandOrb,now,compression.force);
         this.leftHandOrb.getWorldPosition(this.handMidpoint);
         this.rightHandOrb.getWorldPosition(this.fusedHandOrb.position);
         this.chest.worldToLocal(this.fusedHandOrb.position.lerp(this.handMidpoint,.5));

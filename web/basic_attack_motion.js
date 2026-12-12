@@ -23,9 +23,17 @@ const straight = (side, sun = false) => {
   const l = side === "left", sign = l ? -1 : 1, other = l ? "right" : "left";
   return {
     side, style: sun ? "sun" : "straight", peakAt: sun ? .32 : .30,
-    wind: { [side+"Shoulder"]: [-.40, -sign*.22, -sign*.15], [side+"Elbow"]: [-1.65, 0, 0] },
+    wind: {
+      hips:[0,sign*(sun?.23:.09),0], spine:[sun?.20:.09,sign*(sun?.24:.11),0],
+      [side+"Shoulder"]: [sun?-.30:-.40,-sign*(sun?.35:.22),-sign*.15],
+      [side+"Elbow"]: [sun?-1.91:-1.65,0,0],
+    },
     peak: {
-      hips: [0, -sign*.18, 0], spine: [.16, -sign*.24, 0], chest: [0, -sign*.10, 0],
+      hips: [0,-sign*(sun?.30:.18),0],
+      spine: [sun?.29:.16,-sign*(sun?.32:.24),-sign*(sun?.08:.02)],
+      chest: [0,-sign*(sun?.17:.10),0],
+      [side+"Hip"]:[sun?.15:.08,0,-sign*.055],
+      [other+"Hip"]:[sun?-.22:-.12,0,sign*.055],
       [side+"Shoulder"]: [-1.43, sign*.27, -sign*.07], [side+"Elbow"]: [-.13, 0, 0],
       [side+"Hand"]: [0, 0, sign*(sun ? .12 : .46)],
       [other+"Shoulder"]: [-.75, sign*.24, sign*.20], [other+"Elbow"]: [-1.55, 0, 0],
