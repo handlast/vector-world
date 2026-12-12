@@ -7,6 +7,7 @@ moving-body impulses, side forces, or arbitrary oriented boxes.
 """
 
 import math
+from bisect import bisect_right
 
 import numpy as np
 
@@ -19,6 +20,7 @@ class DebrisSupport:
         self.game = game
         self.field = game.collision.vector_buildings
         self.buckets = {}
+        self._sorted_tops = {}
         self._cell_max_y = {}
         self.members = {}
         self._floor_cache = {}
@@ -44,6 +46,12 @@ class DebrisSupport:
         min_lb = float(local_bottoms.min())
         low_idx = range(len(local_bottoms)) if len(local_bottoms) <= 4 else lowest_contact_points(lp, local_bottoms, min_lb)
         low_pts = tuple((float(lp[i, 0]), float(lp[i, 2]), float(local_bottoms[i])) for i in low_idx)
+        if len(half) <= 4:
+            # Small blocks use per-point bucket probes and need no aggregate bounds.
+            geom = (int(block.indices[0]), half, lp[:, 0], lp[:, 2], local_bottoms,
+                    min_lb, low_pts, None, None, None, None)
+            block._support_static_geom = geom
+            return geom
         lx0 = float((lp[:, 0] - half).min())
         lx1 = float((lp[:, 0] + half).max())
         lz0 = float((lp[:, 2] - half).min())
@@ -75,8 +83,9 @@ class DebrisSupport:
             top = float(y) + (h * .28 if -.35 < y < .45 else h)
             if top > self._max_bucket_y:
                 self._max_bucket_y = top
-            row = (owner, float(x), float(z), h, top)
+            row = (owner, float(x), float(z), h, float(np.float32(top)))
             for cell in self._cells(x - h, x + h, z - h, z + h):
+                self._sorted_tops.pop(cell, None)
                 self.buckets.setdefault(cell, {})[int(i)] = row
                 if top > cell_max.get(cell, -1e9):
                     cell_max[cell] = top
@@ -88,6 +97,7 @@ class DebrisSupport:
         locators = self.members.pop(owner, ())
         dirty = set()
         for key, index in locators:
+            self._sorted_tops.pop(key, None)
             values = self.buckets[key]
             del values[index]
             if not values:
@@ -100,6 +110,62 @@ class DebrisSupport:
             if bucket:
                 self._cell_max_y[key] = max(r[4] for r in bucket.values())
         return bool(locators)
+
+    def _small_contact(self, owner, points, drop, correction):
+        """Query only the cells under each box, without building a contact matrix."""
+        for x, z, bottom, before, half in points:
+            if not drop and (bottom > self._max_bucket_y or bottom > before + _SKIN + 1e-4):
+                continue
+            ceiling = float(np.float32(before + _SKIN))
+            best = -math.inf if drop else math.nextafter(bottom, -math.inf)
+            lower = best
+            for cell in self._cells(x - half, x + half, z - half, z + half):
+                top = self._cell_max_y.get(cell)
+                if top is None or top < best:
+                    continue
+                bucket = self.buckets[cell]
+                if drop or len(bucket) < 8:
+                    for other, ox, oz, h, y in bucket.values():
+                        if other != owner and best <= y <= ceiling:
+                            radius = half + h
+                            if abs(x - ox) < radius and abs(z - oz) < radius:
+                                best = y
+                else:
+                    # A tall pile may share one XZ cell. Search only the swept Y band.
+                    rows = self._sorted_tops.get(cell)
+                    if rows is None:
+                        rows = sorted((r[4], *r[:4]) for r in bucket.values())
+                        self._sorted_tops[cell] = rows
+                    i = bisect_right(rows, (ceiling, math.inf)) - 1
+                    while i >= 0 and rows[i][0] >= best:
+                        y, other, ox, oz, h = rows[i]
+                        if other != owner and abs(x - ox) < half + h and abs(z - oz) < half + h:
+                            best = y
+                            break
+                        i -= 1
+            if best > lower:
+                correction = max(correction, float(np.float32(best - bottom)))
+        return correction
+
+    def correction_single(self, block, prev_y, *, drop=False):
+        """A point at its own pivot has the same pose at every rotation."""
+        owner = int(block.indices[0])
+        h = self.field.half_sizes[owner]
+        x, y, z = block.centroid
+        bottom = float(y - h)
+        x, z = float(x), float(z)
+        key = (int(x), int(z))
+        floor = self._floor_cache.get(key)
+        if floor is None:
+            floor = self.field.floor_height(x, z)
+            if floor is None:
+                floor = self.game.collision.terrain_height(x, z)
+            self._floor_cache[key] = floor
+        correction = floor - bottom
+        if self.buckets and (drop or bottom <= self._max_bucket_y):
+            point = (x, z, bottom, float(np.float32(prev_y) - h), float(h))
+            return self._small_contact(owner, (point,), drop, correction)
+        return correction
 
     def correction_static(self, block, prev_y: float, centroid, *, drop=False):
         """Fast path for non-rotating blocks (local_pts unchanged across frames)."""
@@ -126,6 +192,11 @@ class DebrisSupport:
                 correction = d
 
         if self.buckets and (drop or min_bottom <= self._max_bucket_y + _SKIN + 0.5):
+            if len(half) <= 4:
+                points = ((float(lx[i] + cx), float(lz[i] + cz),
+                           float(local_bottoms[i] + cy), float(local_bottoms[i] + prev_y),
+                           float(half[i])) for i in range(len(half)))
+                return self._small_contact(owner, points, drop, correction)
             ix0, ix1 = math.floor((cx + lx0) / _CELL), math.floor((cx + lx1) / _CELL)
             iz0, iz1 = math.floor((cz + lz0) / _CELL), math.floor((cz + lz1) / _CELL)
             cell_max = self._cell_max_y

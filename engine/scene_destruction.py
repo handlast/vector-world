@@ -25,6 +25,8 @@ from collections import deque
 from dataclasses import dataclass
 
 import numpy as np
+from scipy import ndimage
+from scipy.spatial import cKDTree
 
 import sound_fx
 import bonded_structure
@@ -168,28 +170,36 @@ def _ensure_state(game):
     if getattr(game, "_destructible_env_mask", None) is None or getattr(game, "_terrain_env_mask", None) is None:
         glyphs = game.world.entity.glyphs
         base_n = len(glyphs)
-        struct_mask = np.ones(base_n, dtype=np.bool_)
-        terrain_mask = np.zeros(base_n, dtype=np.bool_)
-        for index, glyph in enumerate(glyphs):
-            part = glyph.part
+        # Classify unique parts once and gather all four columns in bulk.
+        parts = [glyph.part for glyph in glyphs]
+        lookup = {part: i for i, part in enumerate(dict.fromkeys(parts))}
+        codes = np.fromiter(map(lookup.__getitem__, parts), dtype=np.intp, count=base_n)
+        kind = np.zeros(len(lookup), dtype=np.uint8)
+        strength = np.full(len(lookup), 0.65, dtype=np.float32)
+        scale = np.ones(len(lookup), dtype=np.float32)
+        for part, i in lookup.items():
             if part in FLUID_PARTS:
-                struct_mask[index] = False
-            elif part in TERRAIN_PARTS:
-                struct_mask[index] = False
-                terrain_mask[index] = True
+                continue
+            if part in TERRAIN_PARTS:
+                kind[i] = 1
+            else:
+                kind[i] = 2
+                profile = MATERIAL_PROFILES[classify_material(part)]
+                strength[i] = profile["min_strength"]
+                scale[i] = profile["radius_scale"]
+        kinds = kind[codes]
+        struct_mask = kinds == 2
+        terrain_mask = kinds == 1
+        mat_min_strength = strength[codes]
+        mat_radius_scale = scale[codes]
         for actor in game.roster.base_actors.values():
             indexes = np.asarray(actor.glyph_indexes, dtype=np.intp)
             indexes = indexes[indexes < base_n]
             if len(indexes):
                 struct_mask[indexes] = False
                 terrain_mask[indexes] = False
-        mat_min_strength = np.full(base_n, 0.65, dtype=np.float32)
-        mat_radius_scale = np.ones(base_n, dtype=np.float32)
-        for index, glyph in enumerate(glyphs):
-            if struct_mask[index]:
-                prof = MATERIAL_PROFILES[classify_material(glyph.part)]
-                mat_min_strength[index] = prof["min_strength"]
-                mat_radius_scale[index] = prof["radius_scale"]
+                mat_min_strength[indexes] = 0.65
+                mat_radius_scale[indexes] = 1.0
         game._destructible_env_mask = struct_mask
         game._destruction_ready = True
         game._terrain_env_mask = terrain_mask
@@ -308,13 +318,17 @@ def _query(
     if not len(indexes):
         return indexes
     positions = game.rasterizer.positions[indexes] + game.rasterizer.offsets[indexes]
-    distances = np.linalg.norm(positions - np.asarray(center, dtype=np.float32), axis=1)
-    r_scale = getattr(game, "_material_radius_scale", None)
     min_str = getattr(game, "_material_min_strength", None)
-    eff_r = float(radius) * (r_scale[indexes] if r_scale is not None else 1.0)
-    if bound_outer:
-        eff_r = np.minimum(eff_r, float(radius))
-    keep = distances <= eff_r if domain_field is None else domain_field.inside(positions)
+    if domain_field is None or inner_radius > 0.0:
+        distances = np.linalg.norm(positions - np.asarray(center, dtype=np.float32), axis=1)
+    if domain_field is None:
+        r_scale = getattr(game, "_material_radius_scale", None)
+        eff_r = float(radius) * (r_scale[indexes] if r_scale is not None else 1.0)
+        if bound_outer:
+            eff_r = np.minimum(eff_r, float(radius))
+        keep = distances <= eff_r
+    else:
+        keep = domain_field.inside(positions)
     dmg_arr = getattr(game, "_destruction_damage", None)
     eff_str = float(strength) * (1.25 if mode == "shred" else 1.0)
     req_str = min_str[indexes] if min_str is not None else None
@@ -470,10 +484,11 @@ def _cluster_into_rigid_blocks(
     slash_normal: tuple[float, float, float] | None = None,
     *,
     cell_size: float = RIGID_BLOCK_CELL_SIZE,
-) -> list[RigidBlock]:
+    max_blocks: int | None = None,
+):
     """Partition scattered structure voxels into cohesive 3D rigid blocks with realistic kinematics."""
     if not len(indices):
-        return []
+        return ([], []) if max_blocks is not None else []
     base_pos = game.rasterizer.positions[indices].astype(np.float32)
     cur_pos = base_pos + game.rasterizer.offsets[indices].astype(np.float32)
 
@@ -483,7 +498,10 @@ def _cluster_into_rigid_blocks(
     owner_lookup = getattr(structures, "owner", None)
     if owner_lookup is not None:
         n_own = len(owner_lookup)
-        owners_list = [int(owner_lookup[int(g)]) if int(g) < n_own else -1 for g in indices]
+        if isinstance(owner_lookup, np.ndarray) and indices.max() < n_own:
+            owners_list = owner_lookup[indices].tolist()
+        else:
+            owners_list = [int(owner_lookup[int(g)]) if int(g) < n_own else -1 for g in indices]
     else:
         owners_list = None
 
@@ -521,18 +539,25 @@ def _cluster_into_rigid_blocks(
     s_norm /= max(1e-5, float(np.linalg.norm(s_norm)))
 
     blocks: list[RigidBlock] = []
+    overflow_groups: list[np.ndarray] = []
     for b_idx, local_list in enumerate(buckets.values()):
         loc = np.asarray(local_list, dtype=np.intp)
         b_indices = indices[loc]
+        if max_blocks is not None and b_idx >= max_blocks:
+            overflow_groups.append(b_indices)
+            continue
         b_base = base_pos[loc]
         b_cur = cur_pos[loc]
         centroid = b_cur.mean(axis=0).astype(np.float32)
         local_pts = (b_cur - centroid[None, :]).astype(np.float32)
         radius_y = float(max(0.35, -float(local_pts[:, 1].min()))) if len(local_pts) else 0.4
 
-        delta = centroid - center
-        dist = max(0.35, float(np.linalg.norm(delta)))
-        r_hat = delta / dist
+        dx = float(centroid[0] - center[0])
+        dy = float(centroid[1] - center[1])
+        dz = float(centroid[2] - center[2])
+        dist = max(0.35, math.sqrt(dx * dx + dy * dy + dz * dz))
+        inv_d = 1.0 / dist
+        r_hat = np.array((dx * inv_d, dy * inv_d, dz * inv_d), dtype=np.float32)
         h1 = math.sin(b_idx * 12.9898 + float(centroid[0]) * 78.233) * 43758.5453
         h2 = math.sin(b_idx * 39.3468 + float(centroid[2]) * 11.135) * 24634.6345
         jitter = np.array(
@@ -558,7 +583,7 @@ def _cluster_into_rigid_blocks(
             vel[1] += 6.2 * strength
             omega = (tangent * 2.5 + np.array([0.8, 3.2, -0.6], np.float32)) * strength
         elif mode == "shred":
-            side = 1.0 if float(delta @ s_norm) >= 0.0 else -1.0
+            side = 1.0 if (dx * float(s_norm[0]) + dy * float(s_norm[1]) + dz * float(s_norm[2])) >= 0.0 else -1.0
             vel = side * s_norm * (3.6 * strength) + jitter * 0.35
             vel[1] += 0.6 * strength
             # Keep multi-voxel building slabs upright so axis-aligned VEC1 boxes
@@ -585,7 +610,527 @@ def _cluster_into_rigid_blocks(
                 radius_y=radius_y,
             )
         )
+    if max_blocks is not None:
+        return blocks, overflow_groups
     return blocks
+
+
+
+import time as _time
+
+_NEIGHBORS_26 = tuple(
+    (dx, dy, dz)
+    for dx in (-1, 0, 1)
+    for dy in (-1, 0, 1)
+    for dz in (-1, 0, 1)
+    if dx or dy or dz
+)
+
+COLLAPSE_QUEUE_SYNC_THRESHOLD = 4
+COLLAPSE_PULSE_BUDGET_MS = 3.0
+COLLAPSE_FRAME_BUDGET_MS = 6.0
+
+
+class _BuildingSupportGraph:
+    """Cached 3.68m cell-connectivity graph for one static non-cohesive vector building."""
+
+    __slots__ = (
+        "ids",
+        "voxel_y",
+        "cell_of_voxel",
+        "voxel_order",
+        "cell_starts",
+        "cell_stops",
+        "cell_first_idx",
+        "cell_total_counts",
+        "neighbors",
+        "cell_min_y",
+        "cell_xz",
+        "cell_gy",
+        "cell_base_grounded",
+        "num_cells",
+        "grid_shape", "grid_indices", "keys",
+        "crater_state",
+        "last_live_state",
+    )
+
+    _CONNECTIVITY = np.ones((3, 3, 3), dtype=bool)
+    _PACKED_OFFSETS_26 = np.asarray(
+        [(dx << 34) + (dy << 17) + dz for dx, dy, dz in _NEIGHBORS_26],
+        dtype=np.int64,
+    )
+
+    def __init__(self, game, b_ids: np.ndarray, ground_fn):
+        self.ids = b_ids
+        pos = game.rasterizer.positions[b_ids]
+        voxel_y = pos[:, 1].astype(np.float32, copy=True)
+        self.voxel_y = voxel_y
+        cells_xyz = np.floor(pos / 3.68).astype(np.int64)
+        keys = ((cells_xyz[:, 0] + 32768) << 34) | ((cells_xyz[:, 1] + 32768) << 17) | (cells_xyz[:, 2] + 32768)
+        uniq_keys, first_idx, cell_of_voxel, counts = np.unique(
+            keys, return_index=True, return_inverse=True, return_counts=True
+        )
+        k = int(len(uniq_keys))
+        self.num_cells = k
+        self.cell_of_voxel = cell_of_voxel.astype(np.int32, copy=False)
+        self.cell_total_counts = counts.astype(np.int32, copy=False)
+        self.cell_first_idx = first_idx
+
+        if not k:
+            raise ValueError("empty building graph")
+        self.voxel_order = np.argsort(self.cell_of_voxel, kind="stable")
+        stops = np.cumsum(counts)
+        starts = np.empty(k, dtype=np.intp)
+        starts[0] = 0
+        if k > 1:
+            starts[1:] = stops[:-1]
+        self.cell_starts = starts
+        self.cell_stops = stops
+
+        lex = np.lexsort((voxel_y, self.cell_of_voxel))
+        min_idx = lex[starts]
+        self.cell_min_y = tuple(voxel_y[min_idx].tolist())
+        self.cell_xz = tuple(zip(pos[min_idx, 0].tolist(), pos[min_idx, 2].tolist()))
+
+        # A compact facade grid can be labelled directly in compiled code.
+        # Sparse or long structures must never allocate their whole bounding box.
+        self.keys = uniq_keys
+        xyz = cells_xyz[first_idx]
+        xyz -= xyz.min(axis=0)
+        shape = tuple(map(int, xyz.max(axis=0) + 1))
+        self.grid_shape = shape if math.prod(shape) <= min(16 * k, 262144) else None
+        self.grid_indices = np.ravel_multi_index(xyz.T, shape) if self.grid_shape else None
+        self.neighbors = None
+        self.crater_state = None
+        self.cell_gy: tuple[float, ...] = ()
+        self.cell_base_grounded: tuple[int, ...] = ()
+        self.last_live_state: tuple[bytes, bytes] | None = None
+        self.refresh_grounded(game, ground_fn)
+
+    def refresh_grounded(self, game, ground_fn):
+        collision = getattr(game, "collision", None)
+        craters = tuple(getattr(collision, "terrain_craters", ()))
+        if craters == self.crater_state:
+            return
+        self.crater_state = craters
+        self.last_live_state = None
+        gh_cache: dict[tuple[float, float], float] = {}
+        cell_gy = [0.0] * self.num_cells
+        grounded = []
+        tol = GROUND_ANCHOR_TOLERANCE
+        # Compute building footprint base terrain height once; rubble_surfaces
+        # never rises more than +2.8m above terrain, so upper floors cannot be grounded.
+        terrain_fn = getattr(collision, "terrain_height", None) if collision is not None else None
+        if callable(terrain_fn) and self.num_cells > 0:
+            x0, z0 = self.cell_xz[0]
+            upper_skip_y = float(terrain_fn(x0, z0)) + 4.5 + tol
+        else:
+            upper_skip_y = float("inf")
+        for cid in range(self.num_cells):
+            min_y = self.cell_min_y[cid]
+            if min_y > upper_skip_y:
+                continue
+            cx, cz = self.cell_xz[cid]
+            col_key = (round(cx, 1), round(cz, 1))
+            gy = gh_cache.get(col_key)
+            if gy is None:
+                gy = float(ground_fn(cx, cz))
+                gh_cache[col_key] = gy
+            cell_gy[cid] = gy
+            if min_y <= gy + tol:
+                grounded.append(cid)
+        self.cell_gy = tuple(cell_gy)
+        self.cell_base_grounded = tuple(grounded)
+
+    def adjacency(self, cells):
+        keys = self.keys
+        target = keys[cells, None] + self._PACKED_OFFSETS_26
+        idx = np.searchsorted(keys, target)
+        valid = (idx < len(keys)) & (keys[np.minimum(idx, len(keys) - 1)] == target)
+        rows = [[] for _ in cells]
+        row, col = np.nonzero(valid)
+        for i, j in zip(row.tolist(), idx[row, col].tolist()):
+            rows[i].append(j)
+        return dict(zip(cells, rows))
+
+    def connected(self, live, anchors):
+        if self.grid_shape:
+            grid = np.zeros(self.grid_shape, dtype=bool)
+            grid.flat[self.grid_indices] = live
+            labels, count = ndimage.label(grid, self._CONNECTIVITY)
+            components = labels.ravel()[self.grid_indices]
+            grounded = np.zeros(count + 1, dtype=bool)
+            grounded[components[anchors]] = True
+            return grounded[components]
+        if self.neighbors is None:
+            self.neighbors = self.adjacency(range(self.num_cells))
+        supported = np.zeros(self.num_cells, dtype=bool)
+        supported[anchors] = True
+        queue = deque(anchors)
+        while queue:
+            for nb in self.neighbors[queue.popleft()]:
+                if live[nb] and not supported[nb]:
+                    supported[nb] = True
+                    queue.append(nb)
+        return supported
+
+
+class _CohesiveSupportGraph:
+    """Cached contact-overlap graph for one cohesive structure (e.g. viaduct)."""
+
+    __slots__ = ("ids", "neighbors", "grounded", "num_nodes", "last_live_key")
+
+    def __init__(self, game, structures, b_ids: np.ndarray):
+        self.ids = b_ids
+        pos = game.rasterizer.positions[b_ids]
+        half = structures.half_sizes[b_ids]
+        hy = np.where((pos[:, 1] > -0.35) & (pos[:, 1] < 0.45), half * 0.28, half)
+        extents = np.column_stack((half, hy, half))
+        # Query unordered candidate pairs once. The largest possible box
+        # overlap in any axis bounds the Chebyshev distance of a contact.
+        n = len(b_ids)
+        self.num_nodes = n
+        radius = 2.0 * float(half.max()) + 0.0651
+        pairs = cKDTree(pos).query_pairs(radius, p=np.inf, output_type="ndarray")
+        i, j = pairs.T
+        overlap = extents[i] + extents[j] - np.abs(pos[i] - pos[j])
+        contacts = (overlap >= -0.065).all(axis=1) & ((overlap > 0.018).sum(axis=1) >= 2)
+        rows = [[] for _ in range(n)]
+        for i, j in pairs[contacts].tolist():
+            rows[i].append(j)
+            rows[j].append(i)
+        self.neighbors = tuple(tuple(sorted(row)) for row in rows)
+        grounded = []
+        for i in range(n):
+            cx, py, cz = float(pos[i, 0]), float(pos[i, 1]), float(pos[i, 2])
+            floor = structures.floor_height(cx, cz)
+            if floor is None:
+                floor = game.collision.terrain_height(cx, cz)
+            if py - float(hy[i]) <= float(floor) + 0.10:
+                grounded.append(i)
+        self.grounded = tuple(grounded)
+        self.last_live_key: bytes | None = None
+
+
+def _collapse_cached_cohesive(game, structures, building: np.ndarray, damage_center: np.ndarray, strength: float) -> int:
+    cache = getattr(game, "_cohesive_support_graphs", None)
+    if cache is None:
+        cache = {}
+        game._cohesive_support_graphs = cache
+    bkey = int(building[0])
+    graph = cache.get(bkey)
+    if graph is None:
+        mask = game._destructible_env_mask
+        limit = min(len(mask), len(game.rasterizer.positions))
+        b_ids = building[building < limit]
+        b_ids = b_ids[mask[b_ids] & ~game._bonded_mask[b_ids]]
+        if not len(b_ids):
+            return 0
+        graph = _CohesiveSupportGraph(game, structures, b_ids)
+        cache[bkey] = graph
+
+    b_ids = graph.ids
+    offsets = game.rasterizer.offsets[b_ids]
+    live = (
+        game.rasterizer.active[b_ids]
+        & ~game._destruction_claimed[b_ids]
+        & ~(np.abs(offsets) > 0.35).any(axis=1)
+    )
+    if not live.any():
+        return 0
+    live_key = live.tobytes()
+    if live_key == graph.last_live_key:
+        return 0
+
+    n = graph.num_nodes
+    supported = bytearray(n)
+    q = deque()
+    for g in graph.grounded:
+        if live_key[g]:
+            supported[g] = 1
+            q.append(g)
+    nbs_table = graph.neighbors
+    while q:
+        for nb in nbs_table[q.popleft()]:
+            if live_key[nb] and not supported[nb]:
+                supported[nb] = 1
+                q.append(nb)
+
+    unsupported = [i for i in range(n) if live_key[i] and not supported[i]]
+    if not unsupported:
+        graph.last_live_key = live_key
+        return 0
+
+    unsup_flag = bytearray(n)
+    for i in unsupported:
+        unsup_flag[i] = 1
+    visited = bytearray(n)
+    collapsed_blocks: list[RigidBlock] = []
+    all_collapsed_idx: list[np.ndarray] = []
+    raster_pos = game.rasterizer.positions
+    raster_off = game.rasterizer.offsets
+
+    for start_i in unsupported:
+        if visited[start_i]:
+            continue
+        comp = []
+        cq = deque([start_i])
+        visited[start_i] = 1
+        while cq:
+            cur = cq.popleft()
+            comp.append(cur)
+            for nb in nbs_table[cur]:
+                if unsup_flag[nb] and not visited[nb]:
+                    visited[nb] = 1
+                    cq.append(nb)
+        if not comp:
+            continue
+        b_idx = b_ids[np.asarray(comp, dtype=np.intp)]
+        b_base = raster_pos[b_idx].astype(np.float32)
+        b_cur = b_base + raster_off[b_idx].astype(np.float32)
+        centroid = b_cur.mean(axis=0).astype(np.float32)
+        local_pts = (b_cur - centroid[None, :]).astype(np.float32)
+        radius_y = float(max(0.45, -float(local_pts[:, 1].min())))
+        to_x = float(damage_center[0] - centroid[0])
+        to_z = float(damage_center[2] - centroid[2])
+        h_len = math.hypot(to_x, to_z)
+        tip_x, tip_z = (to_x / h_len, to_z / h_len) if h_len > 1e-3 else (1.0, 0.0)
+        if len(b_idx) >= 2:
+            omega = np.zeros(3, dtype=np.float32)
+        else:
+            s_val = 0.68 + 0.28 * min(2.0, strength)
+            omega = np.array([tip_z * s_val, 0.0, -tip_x * s_val], dtype=np.float32)
+        s_vel = 1.8 * min(2.0, strength)
+        vel = np.array([tip_x * s_vel, -1.0, tip_z * s_vel], dtype=np.float32)
+        collapsed_blocks.append(
+            RigidBlock(
+                indices=b_idx,
+                base_positions=b_base,
+                local_pts=local_pts,
+                centroid=centroid,
+                velocity=vel,
+                omega=omega,
+                radius_y=radius_y,
+                can_shatter=(len(b_idx) >= SECONDARY_SHATTER_MIN_VOXELS),
+            )
+        )
+        all_collapsed_idx.append(b_idx)
+
+    if not collapsed_blocks:
+        graph.last_live_key = live_key
+        return 0
+    merged_idx = all_collapsed_idx[0] if len(all_collapsed_idx) == 1 else np.concatenate(all_collapsed_idx)
+    game._destruction_claimed[merged_idx] = True
+    if getattr(game, "slash_system", None) is not None and getattr(game.slash_system, "claimed", None) is not None:
+        valid_c = merged_idx[merged_idx < len(game.slash_system.claimed)]
+        game.slash_system.claimed[valid_c] = True
+    graph.last_live_key = bytes(supported)
+    _push(
+        game,
+        DebrisChunk(
+            indices=merged_idx,
+            blocks=collapsed_blocks,
+            remaining=4.2,
+            mode="collapse",
+            anchor=tuple(map(float, damage_center)),
+        ),
+    )
+    return int(len(merged_idx))
+
+
+def _collapse_cached_building(game, building: np.ndarray, damage_center: np.ndarray, strength: float) -> int:
+    """Fast cached-graph structural collapse for a single non-cohesive vector building."""
+    cache = getattr(game, "_building_support_graphs", None)
+    if cache is None:
+        cache = {}
+        game._building_support_graphs = cache
+
+    ground_fn = _ground_height_fn(game)
+    bkey = int(building[0])
+    graph = cache.get(bkey)
+    if graph is None:
+        mask = game._destructible_env_mask
+        limit = min(len(mask), len(game.rasterizer.positions))
+        b_ids = building[building < limit]
+        b_ids = b_ids[mask[b_ids] & ~game._bonded_mask[b_ids]]
+        if len(b_ids) < 6:
+            return 0
+        graph = _BuildingSupportGraph(game, b_ids, ground_fn)
+        cache[bkey] = graph
+    else:
+        graph.refresh_grounded(game, ground_fn)
+
+    b_ids = graph.ids
+    offsets = game.rasterizer.offsets[b_ids]
+    live = (
+        game.rasterizer.active[b_ids]
+        & ~game._destruction_claimed[b_ids]
+        & ~(np.abs(offsets) > 0.35).any(axis=1)
+    )
+    live_count = int(live.sum())
+    if live_count < 6:
+        return 0
+
+    k = graph.num_cells
+    live_cell_counts = np.bincount(graph.cell_of_voxel[live], minlength=k)
+    live_cells_bool = live_cell_counts > 0
+
+    # Exact grounded check: if a ground-band cell lost some voxels, verify at
+    # least one remaining live voxel in that cell still sits within ground tolerance.
+    tol = GROUND_ANCHOR_TOLERANCE
+    total_counts = graph.cell_total_counts
+    voxel_order = graph.voxel_order
+    cell_starts = graph.cell_starts
+    cell_stops = graph.cell_stops
+    cell_gy = graph.cell_gy
+    voxel_y = graph.voxel_y
+    live_grounded = []
+    for g in graph.cell_base_grounded:
+        cnt = int(live_cell_counts[g])
+        if cnt == 0:
+            continue
+        if cnt == int(total_counts[g]):
+            live_grounded.append(g)
+        else:
+            v_loc = voxel_order[cell_starts[g]:cell_stops[g]]
+            v_live = v_loc[live[v_loc]]
+            if float(voxel_y[v_live].min()) <= cell_gy[g] + tol:
+                live_grounded.append(g)
+
+    live_key = live_cells_bool.tobytes()
+    grounded_key = bytes(live_grounded) if k <= 255 else np.asarray(live_grounded, dtype=np.int32).tobytes()
+    state_key = (live_key, grounded_key)
+    if state_key == graph.last_live_state:
+        return 0
+
+    supported = graph.connected(live_cells_bool, live_grounded)
+    unsupported = np.flatnonzero(live_cells_bool & ~supported).tolist()
+    if not unsupported:
+        graph.last_live_state = state_key
+        return 0
+    if len(unsupported) > 1:
+        first_idx = graph.cell_first_idx
+        unsupported.sort(key=lambda cid: int(first_idx[cid]))
+
+    # Retain the original BFS member order for impact splits and centroids.
+    nbs_table = graph.neighbors or graph.adjacency(unsupported)
+    unsup_flag = bytearray(k)
+    for cid in unsupported:
+        unsup_flag[cid] = 1
+    visited = bytearray(k)
+    collapsed_blocks: list[RigidBlock] = []
+    all_collapsed_idx: list[np.ndarray] = []
+    raster_pos = game.rasterizer.positions
+    raster_off = game.rasterizer.offsets
+
+    for start_cid in unsupported:
+        if visited[start_cid]:
+            continue
+        component = []
+        cq = deque([start_cid])
+        visited[start_cid] = 1
+        while cq:
+            cur = cq.popleft()
+            begin, end = cell_starts[cur], cell_stops[cur]
+            if end == begin + 1:
+                component.append(int(b_ids[voxel_order[begin]]))
+            else:
+                loc = voxel_order[begin:end]
+                component.extend(b_ids[loc[live[loc]]].tolist())
+            for nb in nbs_table[cur]:
+                if unsup_flag[nb] and not visited[nb]:
+                    visited[nb] = 1
+                    cq.append(nb)
+        all_collapsed_idx.append(np.asarray(component, dtype=np.intp))
+
+    # Gather once for all fragments. Preserve BFS order and float32 addition
+    # order, since both affect subsequent contact and fracture decisions.
+    merged_idx = np.concatenate(all_collapsed_idx)
+    sizes = np.fromiter(map(len, all_collapsed_idx), dtype=np.intp)
+    stops = np.cumsum(sizes)
+    starts = stops - sizes
+    group = np.repeat(np.arange(len(sizes)), sizes)
+    base = np.asarray(raster_pos[merged_idx], dtype=np.float32)
+    current = base + np.asarray(raster_off[merged_idx], dtype=np.float32)
+    centers = np.zeros((len(sizes), 3), dtype=np.float32)
+    np.add.at(centers, group, current)
+    centers /= sizes[:, None]
+    local = current - centers[group]
+    radii = np.maximum(0.45, -np.minimum.reduceat(local[:, 1], starts))
+    tips = (damage_center - centers)[:, [0, 2]].astype(np.float64)
+    lengths = np.hypot(tips[:, 0], tips[:, 1])
+    tips[lengths <= 1e-3] = (1., 0.)
+    tips /= np.where(lengths > 1e-3, lengths, 1.)[:, None]
+    velocities = np.full_like(centers, -1.)
+    velocities[:, [0, 2]] = tips * (1.8 * min(2.0, strength))
+    spin = np.zeros_like(centers)
+    single = sizes == 1
+    angular_speed = 0.68 + 0.28 * min(2.0, strength)
+    spin[single, 0] = tips[single, 1] * angular_speed
+    spin[single, 2] = -tips[single, 0] * angular_speed
+    for i, ids in enumerate(all_collapsed_idx):
+        sl = slice(starts[i], stops[i])
+        collapsed_blocks.append(RigidBlock(
+            ids, base[sl], local[sl], centers[i], velocities[i], spin[i], float(radii[i]),
+            can_shatter=len(ids) >= SECONDARY_SHATTER_MIN_VOXELS,
+        ))
+
+    game._destruction_claimed[merged_idx] = True
+    if getattr(game, "slash_system", None) is not None and getattr(game.slash_system, "claimed", None) is not None:
+        valid_c = merged_idx[merged_idx < len(game.slash_system.claimed)]
+        game.slash_system.claimed[valid_c] = True
+
+    graph.last_live_state = (bytes(supported), grounded_key)
+
+    _push(
+        game,
+        DebrisChunk(
+            indices=merged_idx,
+            blocks=collapsed_blocks,
+            remaining=4.2,
+            mode="collapse",
+            anchor=tuple(map(float, damage_center)),
+        ),
+    )
+    return int(len(merged_idx))
+
+
+def drain_collapse_queue(game, *, budget_ms: float = COLLAPSE_FRAME_BUDGET_MS) -> int:
+    """Process queued structural collapse tasks deterministically within a time budget."""
+    queue = getattr(game, "_pending_collapse_queue", None)
+    if not queue or game.rasterizer is None:
+        return 0
+    structures = getattr(getattr(game, "collision", None), "vector_buildings", None)
+    cohesive_roots = getattr(structures, "cohesive_roots", ()) if structures is not None else ()
+    cur_step = int(getattr(game, "_collapse_step_counter", 0))
+    cur_elapsed = float(getattr(game, "elapsed", 0.0))
+    cur_gen = int(getattr(game, "_collapse_generation", 0))
+    cur_struct_id = id(structures) if structures is not None else 0
+    deadline = _time.perf_counter() + (budget_ms * 0.001)
+    detached_total = 0
+    processed = 0
+    while queue:
+        bkey, task = next(iter(queue.items()))
+        del queue[bkey]
+        body, damage_center, damage_radius, strength, enq_step, enq_elapsed, enq_gen, enq_struct_id = task
+        if enq_gen != cur_gen or enq_struct_id != cur_struct_id:
+            continue
+        if len(body) and int(body[0]) in cohesive_roots and structures is not None:
+            detached = _collapse_cached_cohesive(game, structures, body, damage_center, strength)
+        else:
+            detached = _collapse_cached_building(game, body, damage_center, strength)
+        if detached > 0:
+            delay_frames = max(0, cur_step - enq_step)
+            delay_s = max(0.0, cur_elapsed - enq_elapsed)
+            if delay_frames > int(getattr(game, "_max_collapse_delay_frames", 0)):
+                game._max_collapse_delay_frames = delay_frames
+            if delay_s > float(getattr(game, "_max_collapse_delay_s", 0.0)):
+                game._max_collapse_delay_s = delay_s
+            detached_total += detached
+        processed += 1
+        if processed >= 1 and _time.perf_counter() >= deadline:
+            break
+    return detached_total
 
 
 def _trigger_structural_collapse(
@@ -600,9 +1145,44 @@ def _trigger_structural_collapse(
     if structures is not None and building is None and structure_hits is not None:
         # Use explicit compiled ownership, not a cylinder shared with nearby
         # towers. A scar on a low facade can affect the actual top 80 m up.
-        return sum(_trigger_structural_collapse(
-            game, damage_center, damage_radius, strength, building=body,
-        ) for body in structures.affected_buildings(structure_hits))
+        affected = list(structures.affected_buildings(structure_hits))
+        if not affected:
+            return 0
+        cohesive_roots = getattr(structures, "cohesive_roots", ())
+        if len(affected) <= COLLAPSE_QUEUE_SYNC_THRESHOLD and not getattr(game, "_pending_collapse_queue", None):
+            total = 0
+            for body in affected:
+                if len(body) and int(body[0]) in cohesive_roots:
+                    total += _collapse_cached_cohesive(game, structures, body, damage_center, strength)
+                else:
+                    total += _collapse_cached_building(game, body, damage_center, strength)
+            return total
+        queue = getattr(game, "_pending_collapse_queue", None)
+        if queue is None:
+            queue = {}
+            game._pending_collapse_queue = queue
+        cur_step = int(getattr(game, "_collapse_step_counter", 0))
+        cur_elapsed = float(getattr(game, "elapsed", 0.0))
+        cur_gen = int(getattr(game, "_collapse_generation", 0))
+        cur_struct_id = id(structures)
+        dc_copy = np.asarray(damage_center, dtype=np.float32).copy()
+        for body in affected:
+            if not len(body):
+                continue
+            bkey = int(body[0])
+            existing = queue.get(bkey)
+            if existing is not None and existing[6] == cur_gen and existing[7] == cur_struct_id:
+                # Merge duplicate building task while preserving earliest enqueue timestamp.
+                queue[bkey] = (
+                    body, dc_copy, float(damage_radius), max(existing[3], float(strength)),
+                    existing[4], existing[5], cur_gen, cur_struct_id,
+                )
+            else:
+                queue[bkey] = (
+                    body, dc_copy, float(damage_radius), float(strength),
+                    cur_step, cur_elapsed, cur_gen, cur_struct_id,
+                )
+        return drain_collapse_queue(game, budget_ms=COLLAPSE_PULSE_BUDGET_MS)
 
     scan_r = max(4.5, float(damage_radius) * 1.45)
     cand = (_query_cells(game, damage_center, scan_r, extra_up=26.0)
@@ -823,10 +1403,14 @@ def _add_block_support(game, blk: RigidBlock, points, ground_fn):
     collision = getattr(game, "collision", None)
     if collision is None or not hasattr(collision, "add_rubble_surface") or not len(points):
         return
-    min_x, min_z = float(points[:, 0].min()), float(points[:, 2].min())
-    max_x, max_z = float(points[:, 0].max()), float(points[:, 2].max())
+    if len(points) == 1:
+        min_x, top_y, min_z = map(float, points[0])
+        max_x, max_z = min_x, min_z
+    else:
+        min_x, _, min_z = points.min(axis=0).tolist()
+        max_x, top_y, max_z = points.max(axis=0).tolist()
     base_g = float(ground_fn(float(blk.centroid[0]), float(blk.centroid[2])))
-    top_y = min(float(points[:, 1].max()), base_g + 2.8)
+    top_y = min(top_y, base_g + 2.8)
     collision.add_rubble_surface(min_x, max_x, min_z, max_z, top_y)
     surfaces = getattr(collision, "rubble_surfaces", ())
     blk.support = surfaces[-1] if surfaces else None
@@ -837,7 +1421,8 @@ def _settle_block(game, blk: RigidBlock, ground_fn):
     blk.velocity[:] = 0.0
     blk.omega[:] = 0.0
     blk._xz_bounds = _block_bounds(blk)
-    _add_block_support(game, blk, blk.centroid[None, :] + blk.local_pts, ground_fn)
+    points = blk.centroid[None, :] + blk.local_pts
+    _add_block_support(game, blk, points, ground_fn)
     collision = getattr(game, "collision", None)
     if len(blk.indices) and getattr(collision, "vector_buildings", None) is not None:
         # Keep material ownership after this block leaves the active physics
@@ -845,7 +1430,7 @@ def _settle_block(game, blk: RigidBlock, ground_fn):
         game._settled_debris[int(blk.indices[0])] = blk
         support = getattr(game, "_structural_support", None)
         if support is not None:
-            support.add(blk)
+            support.add(blk, points)
 
 
 def _structural_index(game):
@@ -861,6 +1446,9 @@ def _structural_index(game):
 def _block_bounds(blk):
     cx, cz = float(blk.centroid[0]), float(blk.centroid[2])
     lp = blk.local_pts
+    if len(lp) == 1:
+        x, z = cx + float(lp[0, 0]), cz + float(lp[0, 2])
+        return x - 4., z - 4., x + 4., z + 4.
     return (
         cx + float(lp[:, 0].min()) - 4.0,
         cz + float(lp[:, 2].min()) - 4.0,
@@ -908,14 +1496,23 @@ def _wake_unsupported_rubble(game, support):
 
 
 def _publish_block_pose(game, blk):
-    points = blk.centroid[None, :] + blk.local_pts
-    game.rasterizer.offsets[blk.indices] = points - blk.base_positions
+    if len(blk.indices) == 1:
+        game.rasterizer.offsets[blk.indices[0]] = blk.centroid + blk.local_pts[0] - blk.base_positions[0]
+    else:
+        points = blk.centroid[None, :] + blk.local_pts
+        game.rasterizer.offsets[blk.indices] = points - blk.base_positions
 
 
 def _park_structural_block(game, blk, support, ground_fn):
     """Budget eviction retires dynamics, never deletes structural material."""
-    before = blk.centroid[None, :] + blk.local_pts
-    blk.centroid[1] += support.correction(blk, before, before, drop=True)
+    ox, oy, oz = float(blk.omega[0]), float(blk.omega[1]), float(blk.omega[2])
+    if len(blk.indices) == 1 and not blk.local_pts.any() and hasattr(support, "correction_single"):
+        blk.centroid[1] += support.correction_single(blk, float(blk.centroid[1]), drop=True)
+    elif (ox * ox + oy * oy + oz * oz) <= 1e-8 and hasattr(support, "correction_static"):
+        blk.centroid[1] += support.correction_static(blk, float(blk.centroid[1]), blk.centroid, drop=True)
+    else:
+        before = blk.centroid[None, :] + blk.local_pts
+        blk.centroid[1] += support.correction(blk, before, before, drop=True)
     _publish_block_pose(game, blk)
     _settle_block(game, blk, ground_fn)
 
@@ -1027,12 +1624,34 @@ def _process_existing_debris_interaction(game, mode: str, center: np.ndarray, ra
     replaced = set()
     fragments = []
 
+    max_split_dist = (r * (1.0 - 1.25 / float(strength)) / 0.65) if (is_shred and not is_devour and r > 0.0 and float(strength) >= 1.25) else -1.0
+    cx0, cy0, cz0 = float(center[0]), float(center[1]), float(center[2])
+
     def removes(blk):
         if getattr(blk, "assembly", None) is not None:
             return False  # Explicit connections, not the legacy two-hit dust rule.
-        structural = vector_collision is not None and vector_collision.solid[blk.indices].all()
-        dist = float(np.linalg.norm(blk.centroid - center))
+        dx_c = float(blk.centroid[0]) - cx0
+        dy_c = float(blk.centroid[1]) - cy0
+        dz_c = float(blk.centroid[2]) - cz0
+        dist = math.sqrt(dx_c * dx_c + dy_c * dy_c + dz_c * dz_c)
+        cached_m = getattr(blk, "_support_managed", None)
+        if cached_m is not None:
+            structural = cached_m
+        else:
+            structural = vector_collision is not None and bool(vector_collision.solid[blk.indices].all())
+            blk._support_managed = structural
         if structural:
+            if is_shred and (len(blk.indices) < 4 or max_split_dist < 0.0):
+                return False
+            # Conservatively enclose every voxel box, even on long collapsed slabs.
+            bound_r = getattr(blk, "_bound_r", None)
+            if bound_r is None:
+                lp = blk.local_pts
+                bound_r = math.sqrt(float(np.max(np.einsum("ij,ij->i", lp, lp))))
+                bound_r += math.sqrt(3.) * float(vector_collision.half_sizes[blk.indices].max())
+                blk._bound_r = bound_r
+            if dist - bound_r > (min(r, max_split_dist) if is_shred else r) + 1e-4:
+                return False
             points = blk.centroid[None, :] + blk.local_pts
             half = vector_collision.half_sizes[blk.indices]
             half_y = np.where((points[:, 1] > -.35) & (points[:, 1] < .45), half*.28, half)
@@ -1113,9 +1732,9 @@ def _push(game, chunk: DebrisChunk):
 
     def park_or_remove(block):
         nonlocal support
-        if web_buildings.solid[block.indices].all():
-            if support is None:
-                support = _structural_index(game)
+        if support is None:
+            support = _structural_index(game)
+        if support.managed(block):
             _park_structural_block(game, block, support, ground_fn)
         else:
             _vaporize_block(game, block)
@@ -1377,11 +1996,10 @@ def destroy(
 
     c = np.asarray(center, dtype=np.float32)
     points = game.rasterizer.positions[hits] + game.rasterizer.offsets[hits]
-    dist = np.linalg.norm(points - c[None, :], axis=1)
     anchor = tuple(map(float, center))
 
     if mode == "erase":
-        inner = dist <= float(radius) * 0.72
+        inner = np.linalg.norm(points - c[None, :], axis=1) <= float(radius) * 0.72
         erased = hits[inner]
         if len(erased):
             game.rasterizer.active[erased] = False
@@ -1402,25 +2020,36 @@ def destroy(
         return terrain_hits
 
     duration = {"blast": 2.6, "uproot": 2.8, "shred": 2.2}[mode]
-    blocks = _cluster_into_rigid_blocks(game, hits, mode, c, strength, slash_normal)
     if domain_field is None:
+        blocks = _cluster_into_rigid_blocks(game, hits, mode, c, strength, slash_normal)
         _push(game, DebrisChunk(hits, blocks, duration, mode, anchor))
     else:
+        # Only the vectors just cut may turn to dust on budget overflow.
+        # Never evict an unrelated existing chunk (possibly across a barrier).
+        slots = MAX_ACTIVE_BLOCKS - sum(len(ch.blocks) for ch in game.debris_chunks)
+        room = max(0, slots) if len(game.debris_chunks) < MAX_ACTIVE_CHUNKS else 0
+        blocks, overflow_groups = _cluster_into_rigid_blocks(
+            game, hits, mode, c, strength, slash_normal, max_blocks=room,
+        )
         domain_field.witness(points)
         for block in blocks:
             domain_field.record_cut(game, block.indices, material_classifier=classify_material)
-        # Only the vectors just cut may turn to dust on budget overflow.
-        # Never evict an unrelated existing chunk (possibly across a barrier).
-        slots = MAX_ACTIVE_BLOCKS - sum(len(c.blocks) for c in game.debris_chunks)
-        room = max(0,slots) if len(game.debris_chunks)<MAX_ACTIVE_CHUNKS else 0
-        for block in blocks[room:]:
-            domain_field.record_dust(game, block.indices)
-            _vaporize_block(game, block)
-            domain_field.pulverized += len(block.indices)
-        if blocks[:room]:
-            kept = blocks[:room]
-            ids = np.concatenate([b.indices for b in kept])
-            _push(game, DebrisChunk(ids, kept, duration, mode, anchor))
+        if overflow_groups:
+            active_arr = game.rasterizer.active
+            n_active = len(active_arr)
+            erased_set = game.erased_env_indexes
+            ids = np.concatenate(overflow_groups)
+            for group in overflow_groups:
+                if len(group) >= 2:
+                    domain_field.record_cut(game, group, material_classifier=classify_material)
+            domain_field.record_dust_groups(game, ids, overflow_groups)
+            valid = ids[ids < n_active]
+            active_arr[valid] = False
+            erased_set.update(valid.tolist())
+            domain_field.pulverized += len(ids)
+        if blocks:
+            ids = np.concatenate([b.indices for b in blocks])
+            _push(game, DebrisChunk(ids, blocks, duration, mode, anchor))
 
     # Universal structural gravity check: topple any unsupported upper floors/roofs!
     if check_collapse:
@@ -1477,10 +2106,17 @@ def update(game, dt: float):
     """Advance active shockwaves, rigid-block 3D physics, ground bounce & secondary impact shatter."""
     if game.rasterizer is None:
         return
-    if getattr(game, "_destruction_ready", False) and not game.destruction_waves and not game.debris_chunks and not game._settled_debris:
+    if (getattr(game, "_destruction_ready", False)
+            and not game.destruction_waves
+            and not game.debris_chunks
+            and not game._settled_debris
+            and not getattr(game, "_pending_collapse_queue", None)):
         return
     _ensure_state(game)
     _sync_restored_rubble(game)
+    game._collapse_step_counter = int(getattr(game, "_collapse_step_counter", 0)) + 1
+    if getattr(game, "_pending_collapse_queue", None):
+        drain_collapse_queue(game, budget_ms=COLLAPSE_FRAME_BUDGET_MS)
 
     # 1) Advance multi-frame expanding shockwaves (Shibuya-safe bounded ring slices)
     if game.destruction_waves:
@@ -1536,7 +2172,8 @@ def update(game, dt: float):
             ox, oy, oz = float(blk.omega[0]), float(blk.omega[1]), float(blk.omega[2])
             rotating = (ox * ox + oy * oy + oz * oz) > 1e-8
             prev_y = float(blk.centroid[1])
-            previous = (blk.centroid[None, :] + blk.local_pts) if (structural and rotating) else None
+            single = structural and rotating and len(blk.indices) == 1 and not blk.local_pts.any()
+            previous = blk.centroid[None, :] + blk.local_pts if structural and rotating and not single else None
             if chunk.mode == "uproot" and chunk.remaining > 0.75:
                 to_c = anchor_v - blk.centroid
                 if float(np.linalg.norm(to_c)) < 2.2:
@@ -1550,12 +2187,15 @@ def update(game, dt: float):
             blk.centroid = blk.centroid + blk.velocity * dt
             blk.velocity *= drag
             if rotating:
-                blk.local_pts = _rotate_local_pts(blk.local_pts, blk.omega, dt)
+                if not single:
+                    blk.local_pts = _rotate_local_pts(blk.local_pts, blk.omega, dt)
                 blk.omega *= ang_drag
                 blk._support_static_geom = None
 
             if structural:
-                if rotating:
+                if single:
+                    floor_y = blk.centroid[1] + support.correction_single(blk, prev_y)
+                elif rotating:
                     proposed = blk.centroid[None, :] + blk.local_pts
                     floor_y = blk.centroid[1] + support.correction(blk, previous, proposed)
                 else:
@@ -1684,6 +2324,14 @@ def reset(game):
     game.displaced_env_indexes.clear()
     game.debris_chunks.clear()
     game._settled_debris.clear()
+    game._building_support_graphs = {}
+    game._cohesive_support_graphs = {}
+    if getattr(game, "_pending_collapse_queue", None) is not None:
+        game._pending_collapse_queue.clear()
+    game._collapse_generation = int(getattr(game, "_collapse_generation", 0)) + 1
+    game._collapse_step_counter = 0
+    game._max_collapse_delay_frames = 0
+    game._max_collapse_delay_s = 0.0
     game._structural_support = None
     game._structural_support_dirty = []
     game.destruction_waves.clear()

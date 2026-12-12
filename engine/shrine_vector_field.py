@@ -186,6 +186,19 @@ class ShrineVectorField:
             if slots:
                 self.contacts.extend(points[i].tolist() for i in np.arange(slots)*len(points)//slots)
 
+    def record_dust_groups(self, game, ids, groups):
+        """Match record_dust per group, with one gather and sphere test."""
+        raster = game.rasterizer
+        points = raster.positions[ids] + raster.offsets[ids]
+        inside = self.inside(points)
+        starts = np.cumsum(np.fromiter(map(len, groups), dtype=np.intp))
+        counts = np.add.reduceat(inside, np.r_[0, starts[:-1]])
+        counts = counts[counts > 0]
+        first = np.cumsum(counts) - counts
+        picks = np.column_stack((first, first + counts // 2))
+        mask = np.column_stack((counts > 0, counts > 1))
+        self.dust_points.extend(map(tuple, points[inside][picks[mask]].tolist()))
+
     def record_dust(self, game, ids):
         """Record real world coordinates of actually pulverized vector blocks."""
         if ids is None or len(ids) == 0:

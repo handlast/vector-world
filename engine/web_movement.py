@@ -123,6 +123,24 @@ class VectorBuildings:
         if idx is None:
             return None
         raster = self.game.rasterizer
+        # Typical street bins have only a few tiles. Read live transforms
+        # directly instead of allocating a dozen arrays per contact.
+        if len(idx) <= 8:
+            best = None
+            for i in idx:
+                if not raster.active[i]:
+                    continue
+                outer = self.floor_outer[i]
+                half = self.half_sizes[i]
+                width = 5.95 if self.floor_far[i] else (1.951 if outer else float(half))
+                px, py, pz = raster.positions[i] + raster.offsets[i]
+                if abs(px - x) > width or abs(pz - z) > width:
+                    continue
+                flat = outer or -0.35 < py < 0.45
+                top = float(py) + float(half) * (0.28 if flat else 1.0)
+                if best is None or top > best:
+                    best = top
+            return best
         pos = raster.positions[idx] + raster.offsets[idx]
         half = self.half_sizes[idx]
         outer = self.floor_outer[idx]
