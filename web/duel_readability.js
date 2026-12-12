@@ -32,6 +32,8 @@ const MELEE = {
 
 const KNOWN_CASTS = {
   hollow_purple: "cast_purple",
+  unlimited_purple: "cast_purple",
+  reversal_red: "cast_red",
   fuga_fire_arrow: "cast_fuga_bow",
   world_cutting_slash: "cast_world_slash",
   unlimited_void: "cast_void_seal",
@@ -132,6 +134,9 @@ export class DuelMotionMemory {
     // A finish must be a positive commit from the server. A pending windup
     // merely disappearing might be interrupted, out of reach, or canceled.
     if ((kind === "commit" || kind === "punish") && supplied?.released === true) {
+      const cast = actor.preset===GOJO && ["lapse_blue","reversal_red","hollow_purple","unlimited_purple","unlimited_void"].includes(supplied.skill)
+        ? KNOWN_CASTS[supplied.skill] : null;
+      if (cast) return { action: cast+"_release", skill:supplied.skill, progress:localProgress, intent:kind };
       return { action: "duel_recover_strike", form: MELEE[supplied.skill] ?? "technique", progress: localProgress, intent: kind };
     }
     if (isDirectorMove) return actionInfo;

@@ -99,6 +99,9 @@ const FILL_FRAGMENT = /* glsl */ `
   uniform float uMacroMaterials;
   ${SHRINE_POOL_GLSL}
   uniform vec2 uDomainLight;
+  uniform vec4 uPurpleLight;
+  uniform float uPurpleGain;
+  uniform vec3 uLimitlessTint;
 
   varying vec3 vNormalWorld;
   varying vec3 vColor;
@@ -565,6 +568,19 @@ const FILL_FRAGMENT = /* glsl */ `
     vec3 shrineGrade = finalColor * vec3(.86,.44,.47) + value*vec3(.13,.009,.018);
     finalColor = mix(finalColor,shrineGrade,uDomainLight.x*.74);
     finalColor = mix(finalColor,voidGrade,uDomainLight.y*.90);
+    if (uPurpleGain > .002) {
+      vec3 d = uPurpleLight.xyz-vWorldPos;
+      float d2=dot(d,d);
+      float dx = d2/max(.01,uPurpleLight.w*uPurpleLight.w);
+      float falloff = max(0.,1.-dx);
+      float facing=.30+.70*max(0.,dot(N,d*inversesqrt(max(.001,d2))));
+      float x=uPurpleGain*falloff*falloff*facing/(1.+3.*dx);
+      // Warm white nearest the source, saturated purple across the spill.
+      vec3 wash=mix(uLimitlessTint,mix(uLimitlessTint,vec3(1.),.57),falloff*falloff);
+      float saturatedRed=step(.97,uLimitlessTint.r)*(1.-step(.10,uLimitlessTint.g));
+      finalColor*=mix(vec3(1.),vec3(1.,.66,.69),saturatedRed*clamp(x,0.,.83));
+      finalColor=1.-(1.-clamp(finalColor,0.,1.))*(1.-wash*clamp(x,0.,.93));
+    }
     gl_FragColor = vec4(finalColor, 1.0);
   }
 `;
@@ -682,6 +698,9 @@ function createInstancedLayer({
       uShrineAge: { value: 0 },
       uShrineAxis: { value: new THREE.Vector2(1,0) },
       uDomainLight: { value: new THREE.Vector2() },
+      uPurpleLight: { value: new THREE.Vector4() },
+      uPurpleGain: { value: 0 },
+      uLimitlessTint: { value: new THREE.Vector3(.61,.10,.91) },
     },
     side: THREE.FrontSide,
     depthWrite: true,
@@ -759,6 +778,17 @@ function createInstancedLayer({
 }
 
 export class VectorArenaRenderer {
+  setPurpleLight(point, range=0, gain=0, tint=null) {
+    for (const layer of [this.envLayer,this.cityLayer,this.actorLayer]){
+      const u=layer.fillMaterial.uniforms;
+      u.uPurpleGain.value=gain;
+      if(point){
+        u.uPurpleLight.value.set(point.x,point.y,point.z,range);
+        if(tint)u.uLimitlessTint.value.copy(tint);
+      }
+    }
+  }
+
   constructor(scene) {
     this.scene = scene;
     this.root = new THREE.Group();

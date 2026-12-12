@@ -1,11 +1,12 @@
-import { createCursedCore, createEnergyFlowMaterial, createSlashRibbonMaterial } from "/anime_shaders.js";
+import {fieldKind, makeLimitlessFlow, syncLimitlessField, advanceLimitless} from "/limitless_flow_fx.js";
+import { createEnergyFlowMaterial, createSlashRibbonMaterial } from "/anime_shaders.js";
 import * as THREE from "three";
 import { ImpactFx } from "/impact_fx.js";
 // Gojo's rig/FPS hand sockets are the sole source of charge geometry.
 export const hasHandCharge = (chant) => chant?.caster_preset === "gojo_satoru"
   && ["lapse_blue","reversal_red","hollow_purple","unlimited_purple"].includes(chant.skill);
 
-const BEAM_KINDS = new Set(["purple_beam", "red_blast", "blue_vortex", "world_slash"]);
+const BEAM_KINDS = new Set(["world_slash"]); // Limitless already has real traveling shots and fields.
 
 const DOMAIN_EFFECTS = {
   clash_start: { radius: 7.8, duration: 0.72 },
@@ -13,6 +14,7 @@ const DOMAIN_EFFECTS = {
   opening_hit: { radius: 3.1, duration: 0.52 },
   collapse: { radius: 8.6, duration: 0.76 },
 };
+const FORWARD_AXIS=new THREE.Vector3(0,0,1);
 const VOID_COLOR = "#61e7ff";
 const SHRINE_COLOR = "#ff718f";
 
@@ -41,7 +43,7 @@ export class AnimeFxDirector {
     this.root.name = "anime-fx-director";
     this.scene.add(this.root);
     this.impacts = new ImpactFx(this.root);
-    this.debrisTransform = new THREE.Object3D();
+    this.limitlessDirection = new THREE.Vector3();
     this.domainOwners = new Map();
     this.lastDomainSeq = 0;
     this.domainEventsPlayed = 0;
@@ -621,55 +623,26 @@ export class AnimeFxDirector {
   _syncLimitlessOrbs(orbs) {
     const live = new Set();
     for (const orb of orbs) {
+      const kind=fieldKind(orb.kind);
+      if (!kind || !isPoint(orb.pos) || !(orb.remaining>0)) continue;
       live.add(orb.id);
-      let entry = this.orbMeshes.get(orb.id);
-      if (!entry) {
-        const kind = orb.kind === "blue_persistent" ? "blue"
-          : ["red_homing","red_blast"].includes(orb.kind) ? "red" : "purple";
-        const group = new THREE.Group();
-        const core = new THREE.Mesh(new THREE.SphereGeometry(.84,28,18),createCursedCore(kind));
-        group.add(core);
-        const vertices = [], colors = [];
-        const pen = new THREE.Color();
-        const count = orb.kind === "unlimited_purple" ? 12 : 8;
-        for (let i=0; i<count; i++) {
-          pen.setHex(kind==="blue" ? 0x6fcaff : kind==="red" ? 0xff6771 :
-            [0x75ddff,0xff75a3,0xd6a6ff][i%3]);
-          let last;
-          for (let j=0; j<=13; j++) {
-            const t=j/13, angle=i*2.40+t*(kind==="red" ? .9 : 2.8);
-            const jitter=Math.sin(j*8.2+i*7.)*Math.sin(Math.PI*t);
-            const r=.78+t*(kind==="red" ? .58 : 1.48)+jitter*.12;
-            const point=[Math.cos(angle)*r, (.26*Math.sin(angle*2.+i)+jitter*.11)*r,Math.sin(angle)*r];
-            if(last){vertices.push(...last,...point);colors.push(pen.r,pen.g,pen.b,pen.r,pen.g,pen.b);}
-            last=point;
-          }
-        }
-        const geo=new THREE.BufferGeometry();
-        geo.setAttribute("position",new THREE.Float32BufferAttribute(vertices,3));
-        geo.setAttribute("color",new THREE.Float32BufferAttribute(colors,3));
-        const arcs=new THREE.LineSegments(geo,new THREE.LineBasicMaterial({
-          vertexColors:true,transparent:true,opacity:.87,depthWrite:false,blending:THREE.AdditiveBlending,
-        }));
-        group.add(arcs);
-        let debris=null;
-        if(kind==="blue"){
-          debris=new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1,0),
-            new THREE.MeshLambertMaterial({color:0x786d7b,flatShading:true}),8);
-          debris.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-          debris.frustumCulled=false;
-          group.add(debris);
-        }
-        this.root.add(group);
-        entry={group,core,arcs,debris,phase:0};
-        this.orbMeshes.set(orb.id,entry);
+      let entry=this.orbMeshes.get(orb.id);
+      if(!entry){
+        const flow=makeLimitlessFlow(kind,true);
+        entry={group:flow.root,flow,last:null};this.orbMeshes.set(orb.id,entry);this.root.add(entry.group);
       }
-      entry.group.position.fromArray(orb.pos);
-      entry.group.scale.setScalar(Math.max(.6,orb.radius || 1.5));
+      // Director red packets do not include velocity. Orient only from two
+      // actual successive positions, never toward an assumed victim.
+      if(kind==="red" && entry.last){
+        const axis=this.limitlessDirection.fromArray(orb.pos).sub(entry.last);
+        if(axis.lengthSq()>.0001)entry.group.quaternion.setFromUnitVectors(FORWARD_AXIS,axis.normalize());
+      }
+      if(!entry.last)entry.last=new THREE.Vector3();
+      entry.last.fromArray(orb.pos);entry.group.position.copy(entry.last);syncLimitlessField(entry.flow,orb);
     }
     for(const [id,entry] of this.orbMeshes) {
       if(live.has(id))continue;
-      entry.debris?.dispose();
+
       disposeEffect(this.root,entry.group);
       this.orbMeshes.delete(id);
     }
@@ -732,23 +705,7 @@ export class AnimeFxDirector {
 
   update(dt) {
     this.impacts.update(dt);
-    for (const orb of this.orbMeshes.values()) {
-      orb.phase += dt;
-      orb.core.material.uniforms.uTime.value = orb.phase;
-      orb.arcs.rotation.set(.38,orb.phase*1.7,.24);
-      if (!orb.debris) continue;
-      for(let i=0;i<orb.debris.count;i++){
-        const t=(orb.phase*.56+i*.137)%1;
-        const angle=i*2.4+t*4.8, radius=2.6-1.86*t;
-        const rock=this.debrisTransform;
-        rock.position.set(Math.cos(angle)*radius,Math.sin(angle*1.7+i)*.56,Math.sin(angle)*radius);
-        rock.rotation.set(angle,t*6,angle*.43);
-        rock.scale.setScalar((.06+.05*(i%3))*Math.sin(Math.PI*t));
-        rock.updateMatrix();
-        orb.debris.setMatrixAt(i,rock.matrix);
-      }
-      orb.debris.instanceMatrix.needsUpdate=true;
-    }
+    for (const orb of this.orbMeshes.values()) advanceLimitless(orb.flow,dt);
     if (this.chantGroup.visible) {
       this.outerRing.rotation.z += dt * 3.2;
       this.innerRing.rotation.x += dt * 4.5;

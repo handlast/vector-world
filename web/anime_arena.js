@@ -1,4 +1,6 @@
+import { PurpleContactAccent, purpleLightRange } from "./purple_energy_fx.js";
 import { firstPersonFov, orbitInputEnabled } from "/camera_mode_policy.js";
+import { bindGojoVoxelActor } from "./gojo_voxel_adapter.js";
 import { BASIC_ATTACK_CYCLES } from "/basic_attack_motion.js";
 import { skillPixelMarkup } from "/skill_pixel_icons.js";
 import { syncDomainHud } from "/domain_hud.js";
@@ -12,7 +14,8 @@ import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { WorldSlashOutputPass, preserveCutMask } from "/world_slash_negative.js";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
-import { createCursedCore, createAnimeSkyDome, AnimeCinemaShader } from "/anime_shaders.js";
+import { flightKind, makeLimitlessFlow, advanceLimitless, makePurpleWake, updatePurpleWake } from "/limitless_flow_fx.js";
+import { createAnimeSkyDome, AnimeCinemaShader } from "/anime_shaders.js";
 import { ImpactPulseTracker } from "/impact_pulse.js";
 import { makeFurnacePlume, updateFurnacePlume } from "/furnace_flame_fx.js";
 import { isTravelingSlash, makeDismantleBlade, makeProjectileElementArt, projectileArtTraits, SlashContactFx } from "/slash_contact_fx.js";
@@ -124,6 +127,9 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
 renderer.setSize(window.innerWidth, window.innerHeight, false);
 
 const scene = new THREE.Scene();
+const purpleContact = new PurpleContactAccent(scene);
+const purpleLight = new THREE.PointLight(0xef71ff,0,0,2);
+scene.add(purpleLight);
 scene.background = new THREE.Color(0x03050c);
 scene.fog = new THREE.FogExp2(0x34304b, 0.0072);
 const vectorRenderer = new VectorArenaRenderer(scene);
@@ -1512,6 +1518,7 @@ function syncProjectiles(items) {
     if (projectileDirection.lengthSq() > 0.01) {
       object.group.quaternion.setFromUnitVectors(projectileAxis, projectileDirection.normalize());
     }
+    if (object.flow?.kind==="purple" || object.flow?.kind==="red") { updatePurpleWake(object.trail,item); continue; }
     if (!object.trail) continue;
     const samples = item.trail.slice(-(TRAIL_SAMPLES - 1));
     samples.push(item.pos);
@@ -1535,22 +1542,18 @@ function makeProjectile(item, cuttingEdge = false) {
   if (thermal || electric) edgeColor = new THREE.Color(item.color).lerp(new THREE.Color(thermal ? "#ffad50" : "#76dbff"), 0.72);
   const group = cuttingEdge ? makeDismantleBlade(item.radius, edgeColor) : new THREE.Group();
   const pale = new THREE.Color(item.color).lerp(new THREE.Color("#fff0fc"), 0.44);
-  const limitlessKind = {hollow_purple:"purple", unlimited_purple:"purple", reversal_red:"red", lapse_blue:"blue"}[item.skill];
-  let cursedCore;
+  const kind=flightKind(item.skill);
+  if(kind && !cuttingEdge){
+    const flow=makeLimitlessFlow(kind);group.add(flow.root);flow.root.scale.setScalar(item.radius);
+    const art=makeProjectileElementArt(item.radius,traits,false);if(art)group.add(art);
+    return {group,flow,cuttingEdge:false,trail:kind==="purple"||kind==="red"?makePurpleWake(kind):null};
+  }
   if (!cuttingEdge) {
-    const core = new THREE.Mesh(
-      limitlessKind ? new THREE.SphereGeometry(item.radius*.70,24,16) : new THREE.IcosahedronGeometry(item.radius * 0.60, 1),
-      limitlessKind ? createCursedCore(limitlessKind) : new THREE.MeshBasicMaterial({ color: pale }),
-    );
-    if (limitlessKind) cursedCore = core.material;
-    else core.scale.set(0.62, 0.62, 1.38);
-    group.add(core);
-    const contour = new THREE.Mesh(
-      new THREE.TorusGeometry(item.radius * (limitlessKind ? .86 : .47), item.radius * .042, 5, 32, limitlessKind ? Math.PI*1.67 : Math.PI*2),
-      new THREE.MeshBasicMaterial({ color: edgeColor }),
-    );
-    if (limitlessKind) contour.rotation.set(.67,.32,-.28);
-    contour.position.z = -item.radius * 0.28;
+    const core=new THREE.Mesh(new THREE.IcosahedronGeometry(item.radius*.60,1),new THREE.MeshBasicMaterial({color:pale}));
+    core.scale.set(.62,.62,1.38);group.add(core);
+    const contour=new THREE.Mesh(new THREE.TorusGeometry(item.radius*.47,item.radius*.042,5,32),
+      new THREE.MeshBasicMaterial({color:edgeColor}));
+    contour.position.z=-item.radius*.28;
     group.add(contour);
   }
   const elementArt = makeProjectileElementArt(item.radius, traits, cuttingEdge);
@@ -1566,7 +1569,7 @@ function makeProjectile(item, cuttingEdge = false) {
     color: item.color, transparent: true, opacity: 0.68, depthWrite: false,
   }));
   trail.frustumCulled = false;
-  return { group, trail, trailPoints, cuttingEdge, cursedCore };
+  return { group, trail, trailPoints, cuttingEdge };
 }
 
 function slashSignature(arc) {
@@ -2862,6 +2865,7 @@ function applyState(payload, reset, fullVectorFrame) {
     }
     for (const rig of combatRigs.values()) rig.wheelCue?.reset();
     domainClashVfx.clear();
+    purpleContact.reset();
     for (const object of projectiles.values()) removeProjectile(object);
     for (const mesh of projectiles.rigidBlocks?.values() ?? []) scene.remove(mesh);
     projectiles.rigidBlocks?.clear();
@@ -2906,6 +2910,7 @@ function applyState(payload, reset, fullVectorFrame) {
   syncRigidBlocks(payload.rigid_blocks);
   if (!skillAB.active) {
     syncProjectiles(payload.projectiles.filter((shot) => !shot.world_slash_lock && shot.skill !== "dismantle"));
+    purpleContact.sync(payload.projectile_events);
     slashContactFx.sync(payload.skill_contacts);
     dismantleContactFx.sync(payload.skill_contacts);
     slashSpreadFx.sync(payload.skill_contacts);
@@ -2963,6 +2968,56 @@ function slashDisplayAnchor(id) {
   return slashMarkPoint.addScaledVector(slashMarkFacing, depth).toArray();
 }
 
+const purpleSource=new THREE.Vector3();
+const limitlessTint={
+  purple:[new THREE.Vector3(.61,.10,.91),0xef71ff],
+  red:[new THREE.Vector3(1.,.025,.06),0xff142f],
+  blue:[new THREE.Vector3(.025,.19,.99),0x4388ff],
+};
+function updatePurpleSceneLight(dt) {
+  let point=null,range=0,gain=0,tint=limitlessTint.purple;
+  const accent=purpleContact.update(dt);
+  if(!skillAB.active){
+    let shot=null, fusion=null, red=null, blue=null;
+    for(const v of projectiles.values()){
+      if(v.flow?.kind==="purple"){shot=v;break;}
+      if(v.flow?.kind==="red")red??=v;
+      if(v.flow?.kind==="blue")blue??=v;
+    }
+    if(!shot)for(const v of fxDirector.orbMeshes.values()){
+      if(v.flow?.kind==="fusion"){fusion=v;break;}
+      if(v.flow?.kind==="red")red??=v;
+      if(v.flow?.kind==="blue")blue=v; // prefer persistent field over placement carrier
+    }
+    const rig=combatRigs.get("gojo_satoru");
+    if(accent>.12){
+      point=purpleContact.mesh.position; range=purpleLightRange(3);gain=accent*1.4;
+    }else if(shot||fusion){
+      const entry=shot??fusion;
+      point=entry.group.position;
+      range=purpleLightRange(entry.flow.root.scale.x);
+      gain=.73+.15*Math.sin(entry.flow.elapsed*9);
+    }else if(rig?.fusedHandOrb?.visible && rig.root.visible){
+      point=rig.fusedHandOrb.getWorldPosition(purpleSource);range=purpleLightRange(1);gain=.59;
+    }else if(red||blue){
+      const entry=red??blue;
+      point=entry.group.position;
+      if(red){
+        tint=limitlessTint.red;
+        range=THREE.MathUtils.clamp(entry.flow.root.scale.x*8,7,23);
+        gain=.7+.09*Math.sin(entry.flow.elapsed*18.);
+      }else{
+        tint=limitlessTint.blue;
+        range=THREE.MathUtils.clamp(entry.flow.root.scale.x*entry.flow.reach*6,7,23);
+        gain=.47+.08*Math.sin(entry.flow.elapsed*8.);
+      }
+    }
+  }
+  if(point){purpleLight.position.copy(point);purpleLight.color.setHex(tint[1]);}
+  purpleLight.distance=range;
+  purpleLight.intensity=range*gain*3;
+  vectorRenderer.setPurpleLight(point,range,gain,tint[0]);
+}
 function renderArenaFrame() {
   // Keep the signed-alpha output pass for the entire visible negative slit,
   // including its tail after the projectile leaves the simulation snapshot.
@@ -2981,7 +3036,8 @@ function animate() {
   skillABFx.update(frameStart);
   for (const [id,start] of wristReleases) if (frameStart-start>=190) wristReleases.delete(id);
   for (const shot of projectiles.values()) {
-    if (shot.cursedCore) shot.cursedCore.uniforms.uTime.value += dt;
+    if (shot.flow) advanceLimitless(shot.flow,dt);
+    if(shot.flow?.kind==="purple" || shot.flow?.kind==="red")shot.trail.material.uniforms.t.value=frameStart%100000;
     if (shot.furnace) updateFurnacePlume(shot.group,frameStart*.001);
     else if (shot.rubble) updateDebrisHurl(shot,frameStart*.001);
   }
@@ -2989,10 +3045,14 @@ function animate() {
   const progress = charge?.skill === slashHold?.skill ? (charge?.progress ?? 0) : 0;
   fpsUi.cross.classList.toggle("charging-slash", Boolean(charge));
   if (charge) fpsUi.cross.style.setProperty("--slash-charge", String(progress));
-  for (const rig of combatRigs.values()) rig.clearCleaveMarks?.();
+  for (const rig of combatRigs.values()) {
+    if(rig.gojoVoxel)rig.gojoVoxel.clearCleave();
+    else rig.clearCleaveMarks?.();
+  }
   slashContactFx.advance(dt, camera, !skillAB.active, slashDisplayAnchor, (e, r, age, ink, flash) => {
     const victim = state?.actors.find((a) => a.id === e.targetId);
-    return victim && combatRigs.get(victim.preset)?.paintCleave(e, r, age, ink, flash, camera);
+    const rig=victim && combatRigs.get(victim.preset);
+    return rig?.gojoVoxel ? rig.gojoVoxel.paintCleave(e,r,age,ink,flash,camera) : rig?.paintCleave(e,r,age,ink,flash,camera);
   });
   dismantleContactFx.advance(dt);
   slashSpreadFx.advance(dt);
@@ -3002,6 +3062,7 @@ function animate() {
     const alivePresets = new Set(state.actors.map((a) => a.preset));
     for (const [preset, rig] of combatRigs) {
       if (!alivePresets.has(preset)) {
+        rig.gojoVoxel?.dispose();
         rig.dispose();
         combatRigs.delete(preset);
       }
@@ -3018,6 +3079,7 @@ function animate() {
           actorState.preset === "dual_scale_pivot"
             ? new DualScaleArenaRig(scene)
             : new AnimeCombatRig(actorState.preset, scene);
+        if(actorState.preset==="gojo_satoru")rig.gojoVoxel=bindGojoVoxelActor(rig,scene);
         rig.root.visible = !useVrmForActors;
         combatRigs.set(actorState.preset, rig);
       }
@@ -3031,6 +3093,7 @@ function animate() {
         followThrough: slashContactFx.followThroughFor(actorState.id)
           ?? (wristReleases.has(actorState.id) ? {skill:"dismantle",progress:(frameStart-wristReleases.get(actorState.id))/190} : null),
       });
+      rig.gojoVoxel?.update(actorState,useVrmForActors || hideOwnFpsBody);
       const extActor = actors.get(actorState.preset);
       if (extActor?.root) {
         extActor.root.visible = useVrmForActors && !hideOwnFpsBody;
@@ -3041,6 +3104,7 @@ function animate() {
   updateGhosts(dt);
   updateLightning(dt);
   fxDirector.update(dt);
+  updatePurpleSceneLight(dt);
   worldSlashFx.update(dt);
 
   for (const [key, effect] of slashEffects) {
@@ -3380,6 +3444,11 @@ window.__ANIME_ARENA__ = {
       renderedFrames: performanceProbe.renderedFrames,
       lastFrameMs: performanceProbe.lastFrameMs,
       actors: [...actors.keys()],
+      gojoVoxel: combatRigs.get("gojo_satoru")?.gojoVoxel ? {
+        visible: combatRigs.get("gojo_satoru").gojoVoxel.root.visible,
+        heads: combatRigs.get("gojo_satoru").gojoVoxel.model.userData.characterProfile.heads,
+        bones: combatRigs.get("gojo_satoru").gojoVoxel.bones.size,
+      } : null,
       buildings: state?.buildings?.length ?? 0,
       visibleBuildingProxies: [...buildings.values(), ...glbArenaShells.values()].filter((obj) => obj.visible).length,
       projectiles: projectiles.size,

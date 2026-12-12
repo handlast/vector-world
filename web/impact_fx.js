@@ -6,6 +6,14 @@ const CYAN = "#61e7ff";
 const ROSE = "#ff718f";
 const MAX_PULSES = 6;
 
+// The neutral uproot shock is emitted by the shared destruction path. Recolor
+// only exact same-centre active Blue uproots, not other golden impacts.
+export function isBlueUprootRing(ring, orbs) {
+  return ring.color==="#ffd278" && Math.abs(ring.duration-.55)<.001 && (orbs??[]).some(o=>
+    o.kind==="blue_persistent" && o.remaining>0 && Array.isArray(o.pos) &&
+    Math.hypot(o.pos[0]-ring.center[0],o.pos[1]-ring.center[1],o.pos[2]-ring.center[2])<.12);
+}
+
 function shardFan() {
   const vertices = [];
   for (let i = 0; i < 12; i += 1) {
@@ -169,14 +177,15 @@ export class ImpactFx {
       ));
       const purple = ring.color === "#d966ff" || purpleHits.some(({pos}) =>
         Math.hypot(pos[0] - ring.center[0], pos[1] - ring.center[1], pos[2] - ring.center[2]) < 2);
+      const blue=isBlueUprootRing(ring,director?.limitless_orbs);
       const axis = vectorClash || purple ? duelAxis() : shot
         ? new THREE.Vector3(...shot.target).sub(new THREE.Vector3(...shot.origin))
         : null;
       this.play(ring.center, {
         axis, duration, age,
-        radius: ring.max_radius * (vectorClash ? 0.54 : 0.44),
-        color: vectorClash ? CYAN : purple ? "#ddb5ff" : ring.color,
-        opposite: vectorClash ? ROSE : ring.color,
+        radius: ring.max_radius * (vectorClash ? .54 : blue ? .33 : .44),
+        color: vectorClash ? CYAN : purple ? "#ddb5ff" : blue ? "#3575f6" : ring.color,
+        opposite: vectorClash ? ROSE : blue ? "#89c6ff" : ring.color,
         kind: vectorClash ? "vector-clash" : purple ? "purple-impact" : shot?.kind ?? "shock",
         sources: vectorClash && duel.length >= 2
           ? duel.map(({ pos }) => [pos[0], Math.max(ring.center[1], pos[1] - 1.2), pos[2]])
