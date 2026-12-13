@@ -64,6 +64,8 @@ python3.12 -m venv .venv
 
 ## 文件与验证
 
+按任务找入口、查看命名约定和旧路径迁移表：[仓库路径导航](docs/REPOSITORY_PATHS_AND_NAMING.md)。
+
 - `engine/web_bridge.py`：唯一游戏服务入口。其余 `engine/` 是共用引擎运行依赖。
 - `engine/data/scenes/`：涩谷和新宿蓝图；`web/`：前端、程序化美术与本地资源。
 - `python -m unittest discover -s engine -p "test_*.py"`：引擎与网页命令回归。
@@ -74,4 +76,4 @@ python3.12 -m venv .venv
 - 已有 GPU 压测工具与普通验收不同，不把云端软件渲染测量当作 Windows 实机帧率。
 
 保留代码与第三方许可；角色与美术出处说明见 [ASSET_NOTICES.md](ASSET_NOTICES.md)。
-迁移范围和兼容说明见 [docs/EXTRACTION.md](docs/EXTRACTION.md)。
+迁移范围和兼容说明见 [docs/STANDALONE_GAME_MIGRATION_SCOPE.md](docs/STANDALONE_GAME_MIGRATION_SCOPE.md)。

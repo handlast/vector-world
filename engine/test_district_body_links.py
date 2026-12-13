@@ -10,7 +10,7 @@ import body_links
 import boss_ai
 import scene_destruction
 import shibuya_surfaces
-import vec1_batch
+import vec1_environment_delta
 from web_bridge import ArenaBridge
 from world_boss import MonsterActor
 
@@ -34,7 +34,7 @@ class DistrictTests(unittest.TestCase):
         self.assertEqual(struct.unpack_from("<6I", delta)[1:5], (56, n, 1, 0))
         self.assertEqual(delta[44:], b"\xff\xff")
         bridge.game._battle_mat_dirty.add(0)
-        with patch.object(vec1_batch, "READY", False):
+        with patch.object(vec1_environment_delta, "READY", False):
             self.assertEqual(bridge.vector_frame(include_actors=False), delta)
         full = bridge.vector_frame(force_full=True, include_actors=False)
         self.assertEqual(full[24+n*16:26+n*16], delta[44:])

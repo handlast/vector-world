@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { makePurpleEnergy, setPurpleEnergy, purpleChargeCompression } from "./purple_energy_fx.js";
-import { fpsCastPose, fpsCastLocalReleaseAt } from "./fps_reworked_cast_poses.js";
+import { fpsCastPose, fpsCastLocalReleaseAt } from "./arena/fps_cast_hand_tracks.js";
 import { gojoCastBeat } from "./gojo_cast_motion.js";
 import { sampleBasicAttack } from "./basic_attack_motion.js";
 import { makeDrawnFurnace, placeDrawnFurnace } from "./furnace_flame_fx.js";

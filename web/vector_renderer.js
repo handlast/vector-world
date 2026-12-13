@@ -5,7 +5,7 @@ import { SHRINE_POOL_GLSL } from "./shrine_pool_surface.js";
 import { furnaceSurfaceUniforms, FURNACE_SURFACE_GLSL } from "./shrine_furnace_blast_fx.js";
 import { CITY_OUTER_CELL_WIDTH, classifyMacroCityFloor, classifyOuterCityFloor } from "./city_floor_layout.js";
 
-import { vectorFrameHeader, VEC1_FLAG_MAT16, VEC1_FLAG_MAT1024 } from "./arena_scene_frames.js";
+import { vectorFrameHeader, VEC1_FLAG_MAT16, VEC1_FLAG_MAT1024 } from "./arena/vec1_scene_snapshot_gate.js";
 
 const ENV_MAX_SCALE = 6.0;
 const ACTOR_MAX_SCALE = 1.25;

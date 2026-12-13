@@ -156,7 +156,7 @@ function withMat16(frame, codes, withActor = false) {
 }
 
 test("VEC1 checks MAT16 tails before scene commit and preserves ID, cracks and state after actors", async () => {
-  const { isCompleteVectorSnapshot } = await import("../arena_scene_frames.js");
+  const { isCompleteVectorSnapshot } = await import("../arena/vec1_scene_snapshot_gate.js");
   const arena = new VectorArenaRenderer(new Scene());
   const layer = arena.envLayer;
   const codes = [0, 64, 127 | (3 << 8), 0xffff];

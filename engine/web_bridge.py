@@ -36,7 +36,7 @@ import scene_blueprint
 import shibuya_surfaces as surfaces
 import scene_destruction
 import debris_batch
-import vec1_batch
+import vec1_environment_delta
 from shibuya_materials_128 import (
     MAT16_CRACK_SHIFT,
     MAT16_STATE_SHIFT,
@@ -576,7 +576,7 @@ class ArenaBridge:
             if buffers is None:
                 buffers = {}
                 self._vec1_delta_buffers = buffers
-            fast = vec1_batch.pack_env_delta(
+            fast = vec1_environment_delta.pack_env_delta(
                 rasterizer.positions[:env_n],
                 rasterizer.offsets[:env_n],
                 env_active,

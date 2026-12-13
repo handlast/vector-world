@@ -28,7 +28,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 import glyph_vectors  # noqa: E402
-import blueprint_loader  # noqa: E402
+import skill_boss_blueprint_loader  # noqa: E402
 import skill_composition  # noqa: E402
 import skill_runtime  # noqa: E402
 import skill_effects  # noqa: E402
@@ -43,7 +43,7 @@ import domain_engine  # noqa: E402
 import chunk_culling  # noqa: E402
 import mesh_sculptor  # noqa: E402
 import scene_blueprint  # noqa: E402
-from compact_grid import CompactGrid  # noqa: E402
+from glyph_color_depth_grid import CompactGrid  # noqa: E402
 
 merlin_boss.register_merlin()
 shinjuku_duel.register_shinjuku_bosses()
@@ -3787,8 +3787,8 @@ class WorldGame:
         self.save_path = self.runtime_dir / "world-save.json"
         self.loadout_path = self.runtime_dir / "skill-loadout.json"
         self.runtime_path = self.runtime_dir / "world-runtime.json"
-        blueprint_loader.load_skill_blueprints_dir(HERE / "data" / "skills")
-        blueprint_loader.load_boss_blueprints_dir(HERE / "data" / "bosses")
+        skill_boss_blueprint_loader.load_skill_blueprints_dir(HERE / "data" / "skills")
+        skill_boss_blueprint_loader.load_boss_blueprints_dir(HERE / "data" / "bosses")
         mesh_sculptor.discover_mesh_bosses(HERE / "data" / "bosses")
         self.save = world_runtime.load_save(self.save_path)
         self.loadout = world_runtime.load_loadout(self.loadout_path)

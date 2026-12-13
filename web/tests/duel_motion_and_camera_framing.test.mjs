@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { registerHooks } from "node:module";
-import { autonomousDuel, DuelMotionMemory, DuelShotPlanner } from "../duel_readability.js";
+import { autonomousDuel, DuelMotionMemory, DuelShotPlanner } from "../arena/duel_motion_and_camera_framing.js";
 
 registerHooks({
   resolve(specifier, context, next) {

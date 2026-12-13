@@ -1,7 +1,7 @@
 import { registerHooks } from "node:module";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fpsCastLocalReleaseAt, fpsCastPose } from "../fps_reworked_cast_poses.js";
+import { fpsCastLocalReleaseAt, fpsCastPose } from "../arena/fps_cast_hand_tracks.js";
 
 const names = ["sign_blue","sign_red","sign_purple","sign_unlimited_purple","sign_dismantle","sign_cleave"];
 const wind = (name,p=1) => fpsCastPose(name,"windup",p);

@@ -4,11 +4,11 @@ from unittest.mock import patch
 
 import numpy as np
 
-import collapse_batch
+import building_collapse_connectivity
 import debris_batch
 import scene_destruction as sd
-import support_batch
-import vec1_batch
+import debris_support_contacts
+import vec1_environment_delta
 from web_bridge import ArenaBridge
 
 
@@ -39,7 +39,7 @@ class V4BatchKernelsTest(unittest.TestCase):
                 for k in fields:
                     setattr(bridge, k, previous[k])
                 bridge._vector_env_destroyed = destroyed
-                with patch.object(vec1_batch, "READY", False):
+                with patch.object(vec1_environment_delta, "READY", False):
                     raw_py = bridge.vector_frame(include_actors=False)
                 self.assertEqual(raw_numba, raw_py)
                 for k in fields:
@@ -96,7 +96,7 @@ class V4BatchKernelsTest(unittest.TestCase):
             for _ in range(20):
                 sd.update(b_numba.game, 1.0 / 60.0)
 
-        with patch.object(collapse_batch, "READY", False):
+        with patch.object(building_collapse_connectivity, "READY", False):
             for _ in range(3):
                 b_py.game.elapsed += 0.65
                 b_py.game.domain_manager.update(b_py.game, 0.65)
@@ -108,7 +108,7 @@ class V4BatchKernelsTest(unittest.TestCase):
         self.assertTrue(np.array_equal(b_numba.game.rasterizer.active[:n], b_py.game.rasterizer.active[:n]))
 
     def test_support_batch_contacts_match_python_fallback(self):
-        if not support_batch.READY:
+        if not debris_support_contacts.READY:
             self.skipTest("Numba not enabled")
         rng = np.random.default_rng(42)
         entries = np.column_stack(
@@ -128,7 +128,7 @@ class V4BatchKernelsTest(unittest.TestCase):
         owner = 2
 
         for drop in (False, True):
-            got = support_batch.static_contact(lx, lz, lb, half, cx, cy, prev_y, cz, entries, owner, 0.06, drop, -1e9)
+            got = debris_support_contacts.static_contact(lx, lz, lb, half, cx, cy, prev_y, cz, entries, owner, 0.06, drop, -1e9)
             # Reference calculation
             ref = -1e9
             for i in range(len(half)):
@@ -147,7 +147,7 @@ class V4BatchKernelsTest(unittest.TestCase):
                             ref = max(ref, float(np.float32(top - bot)))
             self.assertAlmostEqual(got, ref, places=5)
 
-        got_s = support_batch.small_contact_cell(0.1, -0.2, 0.8, 10.0, -1e9, owner, entries)
+        got_s = debris_support_contacts.small_contact_cell(0.1, -0.2, 0.8, 10.0, -1e9, owner, entries)
         ref_s = -1e9
         for row in entries:
             if int(row[0]) != owner and ref_s <= float(row[4]) <= 10.0:

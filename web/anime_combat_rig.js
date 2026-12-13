@@ -5,7 +5,7 @@ import { bindArenaRig } from "./rig_rules.js";
 import { bindBasicAttack, sampleBasicAttack } from "./basic_attack_motion.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { AdaptationWheelMotion } from "./mahoraga_adaptation.js";
-import { DuelMotionMemory, duelRigGround } from "./duel_readability.js";
+import { DuelMotionMemory, duelRigGround } from "./arena/duel_motion_and_camera_framing.js";
 import { bindRigCleaveParts } from "./rig_cleave_surface.js";
 import { makeFurnaceEmber, updateFurnaceEmber } from "./furnace_flame_fx.js";
 
