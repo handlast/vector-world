@@ -6,6 +6,7 @@ import {facadeProfileFor} from "./facades/facade_profiles.js";
 import {facadeShaderMaterial} from "./facades/facade_shader_material.js";
 import {QFRONT_QS_EYE_SPEC, QFRONT_SOURCE_KEY, attachEmptyFrontageArcU, attachQfrontScrambleArcU} from "./facades/qfront_scramble_arc.js";
 import {MAGNET_FORUM_VISION_SPEC, MAGNET_SOURCE_KEY, attachMagnetCornerSwU} from "./facades/magnet_corner_sw.js";
+import {isExcludedStreetCommercialPart, resolveStreetCommercialInstance} from "./facades/street_commercial_instances.js";
 import {buildMaterial1024LutData} from "../../shibuya_materials_lut.js";
 
 const load = async (path)=>{
@@ -87,13 +88,15 @@ marks.computeVertexNormals();
 scene.add(new THREE.Mesh(marks,paint));
 const blockGroup=new THREE.Group();scene.add(blockGroup);
 const decorated=[];
-for (const {rings,height,exact,source_key} of layout.buildings) {
+layout.buildings.forEach((building, partIndex) => {
+ const {rings,height,exact,source_key} = building;
  const geo=new THREE.ExtrudeGeometry(toShape(rings),{depth:height,bevelEnabled:false});
  geo.rotateX(-Math.PI/2);
  const base=[roof,exact?sourceWall:wall];
  const mesh=new THREE.Mesh(geo,base);
  blockGroup.add(mesh);
- const profile=facadeProfileFor(source_key);
+ const instanceProfile = resolveStreetCommercialInstance(building, partIndex);
+ const profile = instanceProfile || (isExcludedStreetCommercialPart(building, partIndex) ? null : facadeProfileFor(source_key));
  if(profile){
    attachFacadeCornerNormals(geo,rings);
    const frontageScreen=source_key===QFRONT_SOURCE_KEY ? QFRONT_QS_EYE_SPEC
@@ -101,24 +104,28 @@ for (const {rings,height,exact,source_key} of layout.buildings) {
    if(source_key===QFRONT_SOURCE_KEY) attachQfrontScrambleArcU(geo);
    else if(source_key===MAGNET_SOURCE_KEY) attachMagnetCornerSwU(geo);
    else attachEmptyFrontageArcU(geo);
-   const styledRoof=material(profile.roof,profile.color);
+   const styledRoof=material(profile.roof,profile.roofProfile?.capColor ?? profile.color);
    const styled=facadeShaderMaterial(profile,unpacked,height,frontageScreen);
-   decorated.push({source_key,mesh,base,styled:[styledRoof,styled]});
+   decorated.push({source_key,partIndex,mesh,base,styled:[styledRoof,styled]});
  }
-}
+});
 const camera=new THREE.OrthographicCamera(-60,60,44,-44,.1,460);
 const walkCamera = new THREE.PerspectiveCamera(53,1,.15,300);
-let view="oblique", showFacades=true;
+const urlParams=new URLSearchParams(location.search);
+const parseVec3=raw=>raw?raw.split(",").map(Number):null;
+const customCam=parseVec3(urlParams.get("cam")), customLook=parseVec3(urlParams.get("look"));
+const customV=Number(urlParams.get("v"));
+let view=urlParams.get("view")||"oblique", showFacades=true;
 function draw(next=view){
  view=next;
  const aspect=innerWidth/innerHeight;
- const v=Math.max(43,65/aspect);
+ const v=(Number.isFinite(customV)&&customV>0)?customV:Math.max(43,65/aspect);
  camera.top=v; camera.bottom=-v; camera.left=-v*aspect;camera.right=v*aspect;
- camera.position.set(...(view==="plan" ? [0,143,0] : [57,92,69]));
+ camera.position.set(...(customCam&&view==="oblique"?customCam:(view==="plan" ? [0,143,0] : [57,92,69])));
  camera.up.set(...(view==="plan" ? [0,0,-1] : [0,1,0]));
- camera.lookAt(0,0,0);
- walkCamera.aspect=aspect;walkCamera.position.set(14,10.8,21);
- walkCamera.lookAt(0,12,-22);
+ camera.lookAt(...(customLook&&view==="oblique"?customLook:[0,0,0]));
+ walkCamera.aspect=aspect;walkCamera.position.set(...(customCam&&view==="street"?customCam:[14,10.8,21]));
+ walkCamera.lookAt(...(customLook&&view==="street"?customLook:[0,12,-22]));
  if(view==="road"){
    walkCamera.position.set(13.4,1.66,16.8);
    walkCamera.lookAt(-1.7,-2.2,5.4);
