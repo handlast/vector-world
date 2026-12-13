@@ -1,0 +1,1402 @@
+{
+  "schema_version": "1.0",
+  "survey_area": "shibuya-scramble",
+  "baseline_commit": "f55e2df",
+  "base_layout": "web/previews/shibuya-scramble/scramble_source_layout.json",
+  "projection": {
+    "anchor_lon_lat": [
+      139.70055,
+      35.6595
+    ],
+    "bounds_xz": [
+      -76,
+      -72,
+      79,
+      76
+    ],
+    "units": "meters",
+    "axes": "+X East, -Z North"
+  },
+  "crosswalk_endpoints_coverage": [
+    {
+      "crosswalk": "斜穿主线",
+      "end1_id": "CURB-CW0-NW",
+      "end2_id": "CURB-CW0-SE"
+    },
+    {
+      "crosswalk": "北侧",
+      "end1_id": "CURB-CW1-W",
+      "end2_id": "CURB-CW1-E"
+    },
+    {
+      "crosswalk": "东侧",
+      "end1_id": "CURB-CW2-N",
+      "end2_id": "CURB-CW2-S"
+    },
+    {
+      "crosswalk": "南侧",
+      "end1_id": "CURB-CW3-W",
+      "end2_id": "CURB-CW3-E"
+    },
+    {
+      "crosswalk": "西侧",
+      "end1_id": "CURB-CW4-N",
+      "end2_id": "CURB-CW4-S"
+    }
+  ],
+  "segments": [
+    {
+      "id": "CURB-CW0-NW",
+      "label": "C01",
+      "corner": "NW-QFRONT (walkway[0])",
+      "crosswalk_ref": "斜穿主线",
+      "crosswalk_endpoint": "CW0_NW",
+      "type": "curb_ramp",
+      "type_zh": "过街坡道",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -12.42,
+            -10.39
+          ],
+          [
+            -3.91,
+            -13.0
+          ]
+        ]
+      },
+      "width_m": 8.89,
+      "height_m": null,
+      "height_note": "航拍与开放数据可确认坡道与盲道位置，无实测高差，填 null",
+      "tactile_paving": true,
+      "blocks_crosswalk": false,
+      "material_refs": [
+        {
+          "slot": 38,
+          "name": "dark_curb",
+          "role": "路缘坡口石"
+        },
+        {
+          "slot": 35,
+          "name": "sidewalk_paver",
+          "role": "坡道石板"
+        },
+        {
+          "slot": 72,
+          "name": "tactile_yellow_tile",
+          "role": "过街盲道砖"
+        }
+      ],
+      "source": [
+        {
+          "name": "MLIT Project PLATEAU (Shibuya 2025) + GSI Japan z18 seamless photo (via scramble_source_layout.json)",
+          "url": "https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/",
+          "secondary_url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "date": "2025年度 (PLATEAU) / 拍摄日期未标明 (GSI全国最新写真)",
+          "license": "CC BY 4.0 / MLIT PLATEAU Site Policy & GSI Japan Terms of Use"
+        },
+        {
+          "name": "OpenStreetMap node/2223657334",
+          "url": "https://www.openstreetmap.org/node/2223657334",
+          "date": "2026-10-15",
+          "license": "ODbL 1.0 (© OpenStreetMap contributors)",
+          "note": "barrier=kerb, kerb=lowered, tactile_paving=yes"
+        }
+      ],
+      "confidence": "已核实"
+    },
+    {
+      "id": "CURB-NW-APEX",
+      "label": "C02",
+      "corner": "NW-QFRONT (walkway[0])",
+      "crosswalk_ref": null,
+      "crosswalk_endpoint": null,
+      "type": "normal_curb",
+      "type_zh": "正常路坎",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -3.91,
+            -13.0
+          ],
+          [
+            -1.41,
+            -14.62
+          ]
+        ]
+      },
+      "height_m": null,
+      "height_note": "底图与航拍可见转角缘石，无实测高度，填 null",
+      "tactile_paving": null,
+      "blocks_crosswalk": false,
+      "material_refs": [
+        {
+          "slot": 38,
+          "name": "dark_curb",
+          "role": "转角路缘石"
+        },
+        {
+          "slot": 35,
+          "name": "sidewalk_paver",
+          "role": "人行道石板"
+        }
+      ],
+      "source": [
+        {
+          "name": "MLIT Project PLATEAU (Shibuya 2025) + GSI Japan z18 seamless photo (via scramble_source_layout.json)",
+          "url": "https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/",
+          "secondary_url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "date": "2025年度 (PLATEAU) / 拍摄日期未标明 (GSI全国最新写真)",
+          "license": "CC BY 4.0 / MLIT PLATEAU Site Policy & GSI Japan Terms of Use"
+        }
+      ],
+      "confidence": "近似"
+    },
+    {
+      "id": "CURB-CW1-W",
+      "label": "C03",
+      "corner": "NW-QFRONT (walkway[0])",
+      "crosswalk_ref": "北侧",
+      "crosswalk_endpoint": "CW1_W",
+      "type": "curb_ramp",
+      "type_zh": "过街坡道",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -1.41,
+            -14.62
+          ],
+          [
+            0.82,
+            -23.9
+          ]
+        ]
+      },
+      "width_m": 9.51,
+      "height_m": null,
+      "height_note": "底图斑马线西落点，无单点OSM kerb记录及实测高差，填 null",
+      "tactile_paving": null,
+      "blocks_crosswalk": false,
+      "material_refs": [
+        {
+          "slot": 38,
+          "name": "dark_curb",
+          "role": "路缘坡口石"
+        },
+        {
+          "slot": 35,
+          "name": "sidewalk_paver",
+          "role": "坡道石板"
+        },
+        {
+          "slot": 72,
+          "name": "tactile_yellow_tile",
+          "role": "过街盲道砖(待现场复核)"
+        }
+      ],
+      "source": [
+        {
+          "name": "MLIT Project PLATEAU (Shibuya 2025) + GSI Japan z18 seamless photo (via scramble_source_layout.json)",
+          "url": "https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/",
+          "secondary_url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "date": "2025年度 (PLATEAU) / 拍摄日期未标明 (GSI全国最新写真)",
+          "license": "CC BY 4.0 / MLIT PLATEAU Site Policy & GSI Japan Terms of Use"
+        },
+        {
+          "name": "OpenStreetMap node/2021391989",
+          "url": "https://www.openstreetmap.org/node/2021391989",
+          "date": "2026-06-27",
+          "license": "ODbL 1.0 (© OpenStreetMap contributors)",
+          "note": "北侧横道节点，标注tactile_paving=no，需现场复核坡道盲道"
+        }
+      ],
+      "confidence": "近似"
+    },
+    {
+      "id": "CURB-NW-NORTH",
+      "label": "C04",
+      "corner": "NW-QFRONT (walkway[0])",
+      "crosswalk_ref": null,
+      "crosswalk_endpoint": null,
+      "type": "normal_curb",
+      "type_zh": "正常路坎",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            0.82,
+            -23.9
+          ],
+          [
+            0.96,
+            -32.11
+          ]
+        ]
+      },
+      "height_m": null,
+      "height_note": "公园通西侧路缘，无实测高度，填 null",
+      "tactile_paving": null,
+      "blocks_crosswalk": false,
+      "material_refs": [
+        {
+          "slot": 38,
+          "name": "dark_curb",
+          "role": "路缘石"
+        },
+        {
+          "slot": 35,
+          "name": "sidewalk_paver",
+          "role": "人行道石板"
+        }
+      ],
+      "source": [
+        {
+          "name": "MLIT Project PLATEAU (Shibuya 2025) + GSI Japan z18 seamless photo (via scramble_source_layout.json)",
+          "url": "https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/",
+          "secondary_url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "date": "2025年度 (PLATEAU) / 拍摄日期未标明 (GSI全国最新写真)",
+          "license": "CC BY 4.0 / MLIT PLATEAU Site Policy & GSI Japan Terms of Use"
+        }
+      ],
+      "confidence": "近似"
+    },
+    {
+      "id": "CURB-NW-CENTERGAI-E",
+      "label": "C05",
+      "corner": "NW-QFRONT (walkway[0])",
+      "crosswalk_ref": null,
+      "crosswalk_endpoint": null,
+      "type": "flush_entry",
+      "type_zh": "齐平入口",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -16.53,
+            -18.08
+          ],
+          [
+            -12.42,
+            -10.39
+          ]
+        ]
+      },
+      "height_m": null,
+      "height_note": "通往涩谷中心街东口过渡段，高差未实测，填 null",
+      "tactile_paving": true,
+      "blocks_crosswalk": false,
+      "material_refs": [
+        {
+          "slot": 35,
+          "name": "sidewalk_paver",
+          "role": "齐平铺装石板"
+        },
+        {
+          "slot": 72,
+          "name": "tactile_yellow_tile",
+          "role": "口部盲道"
+        }
+      ],
+      "source": [
+        {
+          "name": "MLIT Project PLATEAU (Shibuya 2025) + GSI Japan z18 seamless photo (via scramble_source_layout.json)",
+          "url": "https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/",
+          "secondary_url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "date": "2025年度 (PLATEAU) / 拍摄日期未标明 (GSI全国最新写真)",
+          "license": "CC BY 4.0 / MLIT PLATEAU Site Policy & GSI Japan Terms of Use"
+        },
+        {
+          "name": "OpenStreetMap node/5244745709",
+          "url": "https://www.openstreetmap.org/node/5244745709",
+          "date": "2026-06-27",
+          "license": "ODbL 1.0 (© OpenStreetMap contributors)",
+          "note": "中心街口 crossing_ref=pedestrian_scramble, tactile_paving=yes"
+        }
+      ],
+      "confidence": "近似"
+    },
+    {
+      "id": "CURB-CW4-N",
+      "label": "C06",
+      "corner": "NW-WEST (walkway[1])",
+      "crosswalk_ref": "西侧",
+      "crosswalk_endpoint": "CW4_N",
+      "type": "curb_ramp",
+      "type_zh": "过街坡道",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -32.07,
+            -11.9
+          ],
+          [
+            -25.47,
+            -11.74
+          ]
+        ]
+      },
+      "width_m": 6.56,
+      "height_m": null,
+      "height_note": "西侧横道北落点，紧邻东侧阻车柱段终点(-24.88,-11.75)，无实测高差，填 null",
+      "tactile_paving": true,
+      "blocks_crosswalk": false,
+      "material_refs": [
+        {
+          "slot": 38,
+          "name": "dark_curb",
+          "role": "路缘坡口石"
+        },
+        {
+          "slot": 35,
+          "name": "sidewalk_paver",
+          "role": "坡道石板"
+        },
+        {
+          "slot": 72,
+          "name": "tactile_yellow_tile",
+          "role": "过街盲道砖"
+        }
+      ],
+      "source": [
+        {
+          "name": "MLIT Project PLATEAU (Shibuya 2025) + GSI Japan z18 seamless photo (via scramble_source_layout.json)",
+          "url": "https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/",
+          "secondary_url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "date": "2025年度 (PLATEAU) / 拍摄日期未标明 (GSI全国最新写真)",
+          "license": "CC BY 4.0 / MLIT PLATEAU Site Policy & GSI Japan Terms of Use"
+        },
+        {
+          "name": "OpenStreetMap node/1499530624",
+          "url": "https://www.openstreetmap.org/node/1499530624",
+          "date": "2026-06-27",
+          "license": "ODbL 1.0 (© OpenStreetMap contributors)",
+          "note": "西侧横道节点 tactile_paving=yes"
+        }
+      ],
+      "confidence": "近似"
+    },
+    {
+      "id": "CURB-NW-W-EAST",
+      "label": "C07",
+      "corner": "NW-WEST (walkway[1])",
+      "crosswalk_ref": null,
+      "crosswalk_endpoint": null,
+      "type": "normal_curb",
+      "type_zh": "正常路坎",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -25.47,
+            -11.74
+          ],
+          [
+            -23.33,
+            -19.53
+          ]
+        ]
+      },
+      "height_m": null,
+      "height_note": "沿中心街西口缘石，OSM 标注有阻车柱列，无实测高度，填 null",
+      "tactile_paving": null,
+      "blocks_crosswalk": false,
+      "material_refs": [
+        {
+          "slot": 38,
+          "name": "dark_curb",
+          "role": "路缘石"
+        },
+        {
+          "slot": 35,
+          "name": "sidewalk_paver",
+          "role": "人行道石板"
+        }
+      ],
+      "source": [
+        {
+          "name": "MLIT Project PLATEAU (Shibuya 2025) + GSI Japan z18 seamless photo (via scramble_source_layout.json)",
+          "url": "https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/",
+          "secondary_url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "date": "2025年度 (PLATEAU) / 拍摄日期未标明 (GSI全国最新写真)",
+          "license": "CC BY 4.0 / MLIT PLATEAU Site Policy & GSI Japan Terms of Use"
+        },
+        {
+          "name": "OpenStreetMap way/1335178886",
+          "url": "https://www.openstreetmap.org/way/1335178886",
+          "date": "2024-11-18",
+          "license": "ODbL 1.0 (© OpenStreetMap contributors)",
+          "note": "barrier=bollard 紧贴此路缘"
+        }
+      ],
+      "confidence": "已核实"
+    },
+    {
+      "id": "CURB-NW-W-WEST",
+      "label": "C08",
+      "corner": "NW-WEST (walkway[1])",
+      "crosswalk_ref": null,
+      "crosswalk_endpoint": null,
+      "type": "normal_curb",
+      "type_zh": "正常路坎",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -40.33,
+            -13.25
+          ],
+          [
+            -32.07,
+            -11.9
+          ]
+        ]
+      },
+      "height_m": null,
+      "height_note": "文化村通北侧路缘，无实测高度，填 null",
+      "tactile_paving": null,
+      "blocks_crosswalk": false,
+      "material_refs": [
+        {
+          "slot": 38,
+          "name": "dark_curb",
+          "role": "路缘石"
+        },
+        {
+          "slot": 35,
+          "name": "sidewalk_paver",
+          "role": "人行道石板"
+        }
+      ],
+      "source": [
+        {
+          "name": "MLIT Project PLATEAU (Shibuya 2025) + GSI Japan z18 seamless photo (via scramble_source_layout.json)",
+          "url": "https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/",
+          "secondary_url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "date": "2025年度 (PLATEAU) / 拍摄日期未标明 (GSI全国最新写真)",
+          "license": "CC BY 4.0 / MLIT PLATEAU Site Policy & GSI Japan Terms of Use"
+        }
+      ],
+      "confidence": "近似"
+    },
+    {
+      "id": "CURB-NE-NORTH",
+      "label": "C09",
+      "corner": "NE (walkway[2])",
+      "crosswalk_ref": null,
+      "crosswalk_endpoint": null,
+      "type": "normal_curb",
+      "type_zh": "正常路坎",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            21.84,
+            -30.66
+          ],
+          [
+            15.12,
+            -21.5
+          ]
+        ]
+      },
+      "height_m": null,
+      "height_note": "公园通东侧路缘，无实测高度，填 null",
+      "tactile_paving": null,
+      "blocks_crosswalk": false,
+      "material_refs": [
+        {
+          "slot": 38,
+          "name": "dark_curb",
+          "role": "路缘石"
+        },
+        {
+          "slot": 35,
+          "name": "sidewalk_paver",
+          "role": "人行道石板"
+        }
+      ],
+      "source": [
+        {
+          "name": "MLIT Project PLATEAU (Shibuya 2025) + GSI Japan z18 seamless photo (via scramble_source_layout.json)",
+          "url": "https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/",
+          "secondary_url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "date": "2025年度 (PLATEAU) / 拍摄日期未标明 (GSI全国最新写真)",
+          "license": "CC BY 4.0 / MLIT PLATEAU Site Policy & GSI Japan Terms of Use"
+        }
+      ],
+      "confidence": "近似"
+    },
+    {
+      "id": "CURB-CW1-E",
+      "label": "C10",
+      "corner": "NE (walkway[2])",
+      "crosswalk_ref": "北侧",
+      "crosswalk_endpoint": "CW1_E",
+      "type": "curb_ramp",
+      "type_zh": "过街坡道",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            15.12,
+            -21.5
+          ],
+          [
+            13.63,
+            -11.69
+          ]
+        ]
+      },
+      "width_m": 9.88,
+      "height_m": null,
+      "height_note": "北侧横道东落点，无实测高差，填 null",
+      "tactile_paving": null,
+      "blocks_crosswalk": false,
+      "material_refs": [
+        {
+          "slot": 38,
+          "name": "dark_curb",
+          "role": "路缘坡口石"
+        },
+        {
+          "slot": 35,
+          "name": "sidewalk_paver",
+          "role": "坡道石板"
+        },
+        {
+          "slot": 72,
+          "name": "tactile_yellow_tile",
+          "role": "过街盲道砖(待现场复核)"
+        }
+      ],
+      "source": [
+        {
+          "name": "MLIT Project PLATEAU (Shibuya 2025) + GSI Japan z18 seamless photo (via scramble_source_layout.json)",
+          "url": "https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/",
+          "secondary_url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "date": "2025年度 (PLATEAU) / 拍摄日期未标明 (GSI全国最新写真)",
+          "license": "CC BY 4.0 / MLIT PLATEAU Site Policy & GSI Japan Terms of Use"
+        },
+        {
+          "name": "OpenStreetMap node/2021391989",
+          "url": "https://www.openstreetmap.org/node/2021391989",
+          "date": "2026-06-27",
+          "license": "ODbL 1.0 (© OpenStreetMap contributors)",
+          "note": "北侧横道节点，tactile_paving=no，需现场复核"
+        }
+      ],
+      "confidence": "近似"
+    },
+    {
+      "id": "CURB-NE-APEX",
+      "label": "C11",
+      "corner": "NE (walkway[2])",
+      "crosswalk_ref": null,
+      "crosswalk_endpoint": null,
+      "type": "normal_curb",
+      "type_zh": "正常路坎",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            13.63,
+            -11.69
+          ],
+          [
+            15.61,
+            -5.46
+          ]
+        ]
+      },
+      "height_m": null,
+      "height_note": "东北角转弯路缘，无实测高度，填 null",
+      "tactile_paving": null,
+      "blocks_crosswalk": false,
+      "material_refs": [
+        {
+          "slot": 38,
+          "name": "dark_curb",
+          "role": "转角路缘石"
+        },
+        {
+          "slot": 35,
+          "name": "sidewalk_paver",
+          "role": "人行道石板"
+        }
+      ],
+      "source": [
+        {
+          "name": "MLIT Project PLATEAU (Shibuya 2025) + GSI Japan z18 seamless photo (via scramble_source_layout.json)",
+          "url": "https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/",
+          "secondary_url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "date": "2025年度 (PLATEAU) / 拍摄日期未标明 (GSI全国最新写真)",
+          "license": "CC BY 4.0 / MLIT PLATEAU Site Policy & GSI Japan Terms of Use"
+        }
+      ],
+      "confidence": "近似"
+    },
+    {
+      "id": "CURB-CW2-N",
+      "label": "C12",
+      "corner": "NE (walkway[2])",
+      "crosswalk_ref": "东侧",
+      "crosswalk_endpoint": "CW2_N",
+      "type": "curb_ramp",
+      "type_zh": "过街坡道",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            15.61,
+            -5.46
+          ],
+          [
+            23.51,
+            -3.28
+          ]
+        ]
+      },
+      "width_m": 8.16,
+      "height_m": null,
+      "height_note": "OSM 实测标注为 lowered kerb + tactile_paving=yes，无高差数值，填 null",
+      "tactile_paving": true,
+      "blocks_crosswalk": false,
+      "material_refs": [
+        {
+          "slot": 38,
+          "name": "dark_curb",
+          "role": "路缘坡口石"
+        },
+        {
+          "slot": 35,
+          "name": "sidewalk_paver",
+          "role": "坡道石板"
+        },
+        {
+          "slot": 72,
+          "name": "tactile_yellow_tile",
+          "role": "过街盲道砖"
+        }
+      ],
+      "source": [
+        {
+          "name": "MLIT Project PLATEAU (Shibuya 2025) + GSI Japan z18 seamless photo (via scramble_source_layout.json)",
+          "url": "https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/",
+          "secondary_url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "date": "2025年度 (PLATEAU) / 拍摄日期未标明 (GSI全国最新写真)",
+          "license": "CC BY 4.0 / MLIT PLATEAU Site Policy & GSI Japan Terms of Use"
+        },
+        {
+          "name": "OpenStreetMap node/3608568726",
+          "url": "https://www.openstreetmap.org/node/3608568726",
+          "date": "2026-10-15",
+          "license": "ODbL 1.0 (© OpenStreetMap contributors)",
+          "note": "barrier=kerb, kerb=lowered, tactile_paving=yes"
+        }
+      ],
+      "confidence": "已核实"
+    },
+    {
+      "id": "CURB-NE-EAST",
+      "label": "C13",
+      "corner": "NE (walkway[2])",
+      "crosswalk_ref": null,
+      "crosswalk_endpoint": null,
+      "type": "normal_curb",
+      "type_zh": "正常路坎",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            23.51,
+            -3.28
+          ],
+          [
+            31.07,
+            -5.51
+          ],
+          [
+            44.19,
+            -7.44
+          ]
+        ]
+      },
+      "height_m": null,
+      "height_note": "宫益坂下方向北侧路缘，无实测高度，填 null",
+      "tactile_paving": null,
+      "blocks_crosswalk": false,
+      "material_refs": [
+        {
+          "slot": 38,
+          "name": "dark_curb",
+          "role": "路缘石"
+        },
+        {
+          "slot": 35,
+          "name": "sidewalk_paver",
+          "role": "人行道石板"
+        }
+      ],
+      "source": [
+        {
+          "name": "MLIT Project PLATEAU (Shibuya 2025) + GSI Japan z18 seamless photo (via scramble_source_layout.json)",
+          "url": "https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/",
+          "secondary_url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "date": "2025年度 (PLATEAU) / 拍摄日期未标明 (GSI全国最新写真)",
+          "license": "CC BY 4.0 / MLIT PLATEAU Site Policy & GSI Japan Terms of Use"
+        }
+      ],
+      "confidence": "近似"
+    },
+    {
+      "id": "CURB-SW-WEST",
+      "label": "C14",
+      "corner": "SW (walkway[3])",
+      "crosswalk_ref": null,
+      "crosswalk_endpoint": null,
+      "type": "normal_curb",
+      "type_zh": "正常路坎",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -38.39,
+            8.03
+          ],
+          [
+            -34.11,
+            6.14
+          ]
+        ]
+      },
+      "height_m": null,
+      "height_note": "文化村通南侧路缘，无实测高度，填 null",
+      "tactile_paving": null,
+      "blocks_crosswalk": false,
+      "material_refs": [
+        {
+          "slot": 38,
+          "name": "dark_curb",
+          "role": "路缘石"
+        },
+        {
+          "slot": 35,
+          "name": "sidewalk_paver",
+          "role": "人行道石板"
+        }
+      ],
+      "source": [
+        {
+          "name": "MLIT Project PLATEAU (Shibuya 2025) + GSI Japan z18 seamless photo (via scramble_source_layout.json)",
+          "url": "https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/",
+          "secondary_url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "date": "2025年度 (PLATEAU) / 拍摄日期未标明 (GSI全国最新写真)",
+          "license": "CC BY 4.0 / MLIT PLATEAU Site Policy & GSI Japan Terms of Use"
+        }
+      ],
+      "confidence": "近似"
+    },
+    {
+      "id": "CURB-CW4-S",
+      "label": "C15",
+      "corner": "SW (walkway[3])",
+      "crosswalk_ref": "西侧",
+      "crosswalk_endpoint": "CW4_S",
+      "type": "curb_ramp",
+      "type_zh": "过街坡道",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -34.11,
+            6.14
+          ],
+          [
+            -27.87,
+            6.13
+          ]
+        ]
+      },
+      "width_m": 6.21,
+      "height_m": null,
+      "height_note": "OSM 标注 lowered kerb + tactile_paving=yes，无实测高差，填 null",
+      "tactile_paving": true,
+      "blocks_crosswalk": false,
+      "material_refs": [
+        {
+          "slot": 38,
+          "name": "dark_curb",
+          "role": "路缘坡口石"
+        },
+        {
+          "slot": 35,
+          "name": "sidewalk_paver",
+          "role": "坡道石板"
+        },
+        {
+          "slot": 72,
+          "name": "tactile_yellow_tile",
+          "role": "过街盲道砖"
+        }
+      ],
+      "source": [
+        {
+          "name": "MLIT Project PLATEAU (Shibuya 2025) + GSI Japan z18 seamless photo (via scramble_source_layout.json)",
+          "url": "https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/",
+          "secondary_url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "date": "2025年度 (PLATEAU) / 拍摄日期未标明 (GSI全国最新写真)",
+          "license": "CC BY 4.0 / MLIT PLATEAU Site Policy & GSI Japan Terms of Use"
+        },
+        {
+          "name": "OpenStreetMap node/3608568714",
+          "url": "https://www.openstreetmap.org/node/3608568714",
+          "date": "2026-01-09",
+          "license": "ODbL 1.0 (© OpenStreetMap contributors)",
+          "note": "barrier=kerb, kerb=lowered, tactile_paving=yes"
+        }
+      ],
+      "confidence": "已核实"
+    },
+    {
+      "id": "CURB-SW-APEX",
+      "label": "C16",
+      "corner": "SW (walkway[3])",
+      "crosswalk_ref": null,
+      "crosswalk_endpoint": null,
+      "type": "normal_curb",
+      "type_zh": "正常路坎",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -27.87,
+            6.13
+          ],
+          [
+            -24.3,
+            10.45
+          ],
+          [
+            -20.17,
+            13.12
+          ]
+        ]
+      },
+      "height_m": null,
+      "height_note": "西南角转弯路缘，无实测高度，填 null",
+      "tactile_paving": null,
+      "blocks_crosswalk": false,
+      "material_refs": [
+        {
+          "slot": 38,
+          "name": "dark_curb",
+          "role": "转角路缘石"
+        },
+        {
+          "slot": 35,
+          "name": "sidewalk_paver",
+          "role": "人行道石板"
+        }
+      ],
+      "source": [
+        {
+          "name": "MLIT Project PLATEAU (Shibuya 2025) + GSI Japan z18 seamless photo (via scramble_source_layout.json)",
+          "url": "https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/",
+          "secondary_url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "date": "2025年度 (PLATEAU) / 拍摄日期未标明 (GSI全国最新写真)",
+          "license": "CC BY 4.0 / MLIT PLATEAU Site Policy & GSI Japan Terms of Use"
+        }
+      ],
+      "confidence": "近似"
+    },
+    {
+      "id": "CURB-CW3-W",
+      "label": "C17",
+      "corner": "SW (walkway[3])",
+      "crosswalk_ref": "南侧",
+      "crosswalk_endpoint": "CW3_W",
+      "type": "flush_entry",
+      "type_zh": "齐平入口",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -20.17,
+            13.12
+          ],
+          [
+            -18.29,
+            19.83
+          ]
+        ]
+      },
+      "width_m": 6.92,
+      "height_m": null,
+      "height_note": "OSM 标注 kerb=flush + tactile_paving=yes，高差近似0但无实测值，填 null",
+      "tactile_paving": true,
+      "blocks_crosswalk": false,
+      "material_refs": [
+        {
+          "slot": 35,
+          "name": "sidewalk_paver",
+          "role": "齐平石板"
+        },
+        {
+          "slot": 72,
+          "name": "tactile_yellow_tile",
+          "role": "过街盲道砖"
+        }
+      ],
+      "source": [
+        {
+          "name": "MLIT Project PLATEAU (Shibuya 2025) + GSI Japan z18 seamless photo (via scramble_source_layout.json)",
+          "url": "https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/",
+          "secondary_url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "date": "2025年度 (PLATEAU) / 拍摄日期未标明 (GSI全国最新写真)",
+          "license": "CC BY 4.0 / MLIT PLATEAU Site Policy & GSI Japan Terms of Use"
+        },
+        {
+          "name": "OpenStreetMap node/3608568703",
+          "url": "https://www.openstreetmap.org/node/3608568703",
+          "date": "2025-09-01",
+          "license": "ODbL 1.0 (© OpenStreetMap contributors)",
+          "note": "barrier=kerb, kerb=flush, tactile_paving=yes"
+        },
+        {
+          "name": "OpenStreetMap node/1499530621",
+          "url": "https://www.openstreetmap.org/node/1499530621",
+          "date": "2026-06-27",
+          "license": "ODbL 1.0 (© OpenStreetMap contributors)",
+          "note": "南侧横道西端 crossing, tactile_paving=yes"
+        }
+      ],
+      "confidence": "已核实"
+    },
+    {
+      "id": "CURB-SW-SOUTH",
+      "label": "C18",
+      "corner": "SW (walkway[3])",
+      "crosswalk_ref": null,
+      "crosswalk_endpoint": null,
+      "type": "normal_curb",
+      "type_zh": "正常路坎",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -18.29,
+            19.83
+          ],
+          [
+            -21.39,
+            32.69
+          ]
+        ]
+      },
+      "height_m": null,
+      "height_note": "道玄坂方向西侧路缘，无实测高度，填 null",
+      "tactile_paving": null,
+      "blocks_crosswalk": false,
+      "material_refs": [
+        {
+          "slot": 38,
+          "name": "dark_curb",
+          "role": "路缘石"
+        },
+        {
+          "slot": 35,
+          "name": "sidewalk_paver",
+          "role": "人行道石板"
+        }
+      ],
+      "source": [
+        {
+          "name": "MLIT Project PLATEAU (Shibuya 2025) + GSI Japan z18 seamless photo (via scramble_source_layout.json)",
+          "url": "https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/",
+          "secondary_url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "date": "2025年度 (PLATEAU) / 拍摄日期未标明 (GSI全国最新写真)",
+          "license": "CC BY 4.0 / MLIT PLATEAU Site Policy & GSI Japan Terms of Use"
+        }
+      ],
+      "confidence": "近似"
+    },
+    {
+      "id": "CURB-SE-SOUTH",
+      "label": "C19",
+      "corner": "SE-HACHIKO (walkway[4])",
+      "crosswalk_ref": null,
+      "crosswalk_endpoint": null,
+      "type": "normal_curb",
+      "type_zh": "正常路坎",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -1.47,
+            30.76
+          ],
+          [
+            -4.64,
+            21.17
+          ]
+        ]
+      },
+      "height_m": null,
+      "height_note": "八公广场西侧路缘，南延段接金属栏杆，无实测高度，填 null",
+      "tactile_paving": null,
+      "blocks_crosswalk": false,
+      "material_refs": [
+        {
+          "slot": 38,
+          "name": "dark_curb",
+          "role": "路缘石"
+        },
+        {
+          "slot": 39,
+          "name": "plaza_stone",
+          "role": "广场石板"
+        }
+      ],
+      "source": [
+        {
+          "name": "MLIT Project PLATEAU (Shibuya 2025) + GSI Japan z18 seamless photo (via scramble_source_layout.json)",
+          "url": "https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/",
+          "secondary_url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "date": "2025年度 (PLATEAU) / 拍摄日期未标明 (GSI全国最新写真)",
+          "license": "CC BY 4.0 / MLIT PLATEAU Site Policy & GSI Japan Terms of Use"
+        }
+      ],
+      "confidence": "近似"
+    },
+    {
+      "id": "CURB-CW3-E",
+      "label": "C20",
+      "corner": "SE-HACHIKO (walkway[4])",
+      "crosswalk_ref": "南侧",
+      "crosswalk_endpoint": "CW3_E",
+      "type": "curb_ramp",
+      "type_zh": "过街坡道",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -4.64,
+            21.17
+          ],
+          [
+            -0.26,
+            16.24
+          ]
+        ]
+      },
+      "width_m": 6.56,
+      "height_m": null,
+      "height_note": "南侧横道东落点，OSM 确认横道有盲道，无实测高差，填 null",
+      "tactile_paving": true,
+      "blocks_crosswalk": false,
+      "material_refs": [
+        {
+          "slot": 38,
+          "name": "dark_curb",
+          "role": "路缘坡口石"
+        },
+        {
+          "slot": 39,
+          "name": "plaza_stone",
+          "role": "八公广场石板"
+        },
+        {
+          "slot": 72,
+          "name": "tactile_yellow_tile",
+          "role": "过街盲道砖"
+        }
+      ],
+      "source": [
+        {
+          "name": "MLIT Project PLATEAU (Shibuya 2025) + GSI Japan z18 seamless photo (via scramble_source_layout.json)",
+          "url": "https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/",
+          "secondary_url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "date": "2025年度 (PLATEAU) / 拍摄日期未标明 (GSI全国最新写真)",
+          "license": "CC BY 4.0 / MLIT PLATEAU Site Policy & GSI Japan Terms of Use"
+        },
+        {
+          "name": "OpenStreetMap node/1499530620",
+          "url": "https://www.openstreetmap.org/node/1499530620",
+          "date": "2026-06-27",
+          "license": "ODbL 1.0 (© OpenStreetMap contributors)",
+          "note": "南侧横道东端 crossing, tactile_paving=yes"
+        }
+      ],
+      "confidence": "近似"
+    },
+    {
+      "id": "CURB-SE-APEX",
+      "label": "C21",
+      "corner": "SE-HACHIKO (walkway[4])",
+      "crosswalk_ref": null,
+      "crosswalk_endpoint": null,
+      "type": "normal_curb",
+      "type_zh": "正常路坎",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -0.26,
+            16.24
+          ],
+          [
+            5.15,
+            14.21
+          ]
+        ]
+      },
+      "height_m": null,
+      "height_note": "南侧横道与斜穿主线之间转角缘石，无实测高度，填 null",
+      "tactile_paving": null,
+      "blocks_crosswalk": false,
+      "material_refs": [
+        {
+          "slot": 38,
+          "name": "dark_curb",
+          "role": "转角路缘石"
+        },
+        {
+          "slot": 39,
+          "name": "plaza_stone",
+          "role": "八公广场石板"
+        }
+      ],
+      "source": [
+        {
+          "name": "MLIT Project PLATEAU (Shibuya 2025) + GSI Japan z18 seamless photo (via scramble_source_layout.json)",
+          "url": "https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/",
+          "secondary_url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "date": "2025年度 (PLATEAU) / 拍摄日期未标明 (GSI全国最新写真)",
+          "license": "CC BY 4.0 / MLIT PLATEAU Site Policy & GSI Japan Terms of Use"
+        }
+      ],
+      "confidence": "近似"
+    },
+    {
+      "id": "CURB-CW0-SE",
+      "label": "C22",
+      "corner": "SE-HACHIKO (walkway[4])",
+      "crosswalk_ref": "斜穿主线",
+      "crosswalk_endpoint": "CW0_SE",
+      "type": "curb_ramp",
+      "type_zh": "过街坡道",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            5.15,
+            14.21
+          ],
+          [
+            13.24,
+            10.94
+          ]
+        ]
+      },
+      "width_m": 8.7,
+      "height_m": null,
+      "height_note": "斜穿主线东南（八公广场）落点，无实测高差，填 null",
+      "tactile_paving": true,
+      "blocks_crosswalk": false,
+      "material_refs": [
+        {
+          "slot": 38,
+          "name": "dark_curb",
+          "role": "路缘坡口石"
+        },
+        {
+          "slot": 39,
+          "name": "plaza_stone",
+          "role": "八公广场石板"
+        },
+        {
+          "slot": 72,
+          "name": "tactile_yellow_tile",
+          "role": "过街盲道砖"
+        }
+      ],
+      "source": [
+        {
+          "name": "MLIT Project PLATEAU (Shibuya 2025) + GSI Japan z18 seamless photo (via scramble_source_layout.json)",
+          "url": "https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/",
+          "secondary_url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "date": "2025年度 (PLATEAU) / 拍摄日期未标明 (GSI全国最新写真)",
+          "license": "CC BY 4.0 / MLIT PLATEAU Site Policy & GSI Japan Terms of Use"
+        },
+        {
+          "name": "OpenStreetMap node/291758776",
+          "url": "https://www.openstreetmap.org/node/291758776",
+          "date": "2026-10-15",
+          "license": "ODbL 1.0 (© OpenStreetMap contributors)",
+          "note": "渋谷駅前スクランブル交差点 tactile_paving=yes"
+        }
+      ],
+      "confidence": "近似"
+    },
+    {
+      "id": "CURB-SE-GAP-FLUSH",
+      "label": "C23",
+      "corner": "SE-HACHIKO (walkway[4])",
+      "crosswalk_ref": null,
+      "crosswalk_endpoint": null,
+      "type": "flush_entry",
+      "type_zh": "齐平过渡",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            13.24,
+            10.94
+          ],
+          [
+            14.66,
+            11.32
+          ]
+        ]
+      },
+      "height_m": null,
+      "height_note": "斜穿主线与东侧横道之间的短距宽口衔接段，不设高坎阻挡行人，高差未实测，填 null",
+      "tactile_paving": null,
+      "blocks_crosswalk": false,
+      "material_refs": [
+        {
+          "slot": 39,
+          "name": "plaza_stone",
+          "role": "广场齐平石板"
+        }
+      ],
+      "source": [
+        {
+          "name": "MLIT Project PLATEAU (Shibuya 2025) + GSI Japan z18 seamless photo (via scramble_source_layout.json)",
+          "url": "https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/",
+          "secondary_url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "date": "2025年度 (PLATEAU) / 拍摄日期未标明 (GSI全国最新写真)",
+          "license": "CC BY 4.0 / MLIT PLATEAU Site Policy & GSI Japan Terms of Use"
+        }
+      ],
+      "confidence": "近似"
+    },
+    {
+      "id": "CURB-CW2-S",
+      "label": "C24",
+      "corner": "SE-HACHIKO (walkway[4])",
+      "crosswalk_ref": "东侧",
+      "crosswalk_endpoint": "CW2_S",
+      "type": "curb_ramp",
+      "type_zh": "过街坡道",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            14.66,
+            11.32
+          ],
+          [
+            20.92,
+            11.21
+          ]
+        ]
+      },
+      "width_m": 6.21,
+      "height_m": null,
+      "height_note": "东侧横道南（八公广场）落点，无实测高差，填 null",
+      "tactile_paving": null,
+      "blocks_crosswalk": false,
+      "material_refs": [
+        {
+          "slot": 38,
+          "name": "dark_curb",
+          "role": "路缘坡口石"
+        },
+        {
+          "slot": 39,
+          "name": "plaza_stone",
+          "role": "八公广场石板"
+        },
+        {
+          "slot": 72,
+          "name": "tactile_yellow_tile",
+          "role": "过街盲道砖(待现场复核)"
+        }
+      ],
+      "source": [
+        {
+          "name": "MLIT Project PLATEAU (Shibuya 2025) + GSI Japan z18 seamless photo (via scramble_source_layout.json)",
+          "url": "https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/",
+          "secondary_url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "date": "2025年度 (PLATEAU) / 拍摄日期未标明 (GSI全国最新写真)",
+          "license": "CC BY 4.0 / MLIT PLATEAU Site Policy & GSI Japan Terms of Use"
+        },
+        {
+          "name": "OpenStreetMap node/1676749591",
+          "url": "https://www.openstreetmap.org/node/1676749591",
+          "date": "2026-06-27",
+          "license": "ODbL 1.0 (© OpenStreetMap contributors)",
+          "note": "东侧横道节点，tactile_paving=no，需现场复核"
+        }
+      ],
+      "confidence": "近似"
+    },
+    {
+      "id": "CURB-SE-EAST",
+      "label": "C25",
+      "corner": "SE-HACHIKO (walkway[4])",
+      "crosswalk_ref": null,
+      "crosswalk_endpoint": null,
+      "type": "normal_curb",
+      "type_zh": "正常路坎",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            20.92,
+            11.21
+          ],
+          [
+            28.16,
+            9.48
+          ],
+          [
+            43.22,
+            12.38
+          ]
+        ]
+      },
+      "height_m": null,
+      "height_note": "八公广场北缘路坎，无实测高度，填 null",
+      "tactile_paving": null,
+      "blocks_crosswalk": false,
+      "material_refs": [
+        {
+          "slot": 38,
+          "name": "dark_curb",
+          "role": "路缘石"
+        },
+        {
+          "slot": 39,
+          "name": "plaza_stone",
+          "role": "八公广场石板"
+        }
+      ],
+      "source": [
+        {
+          "name": "MLIT Project PLATEAU (Shibuya 2025) + GSI Japan z18 seamless photo (via scramble_source_layout.json)",
+          "url": "https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/",
+          "secondary_url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "date": "2025年度 (PLATEAU) / 拍摄日期未标明 (GSI全国最新写真)",
+          "license": "CC BY 4.0 / MLIT PLATEAU Site Policy & GSI Japan Terms of Use"
+        }
+      ],
+      "confidence": "近似"
+    }
+  ]
+}

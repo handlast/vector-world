@@ -1,13 +1,17 @@
 import * as THREE from "three";
+import {createStreetCurbPreviewMesh} from "./surfaces/street_curb_preview_mesh.js";
 import {roadSurfaceReliefMaterial} from "./surfaces/road_surface_relief_material.js";
 import {attachFacadeCornerNormals} from "./facades/facade_corner_normals.js";
 import {facadeProfileFor} from "./facades/facade_profiles.js";
 import {facadeShaderMaterial} from "./facades/facade_shader_material.js";
 import {buildMaterial1024LutData} from "../../shibuya_materials_lut.js";
 
-const response = await fetch("./scramble_source_layout.json");
-if (!response.ok) throw new Error("涩谷路口布局读取失败");
-const layout = await response.json();
+const load = async (path)=>{
+  const response = await fetch(path);
+  if (!response.ok) throw new Error("涩谷路口预览数据读取失败："+path);
+  return response.json();
+};
+const [layout,curbGeometry]=await Promise.all([load("./scramble_source_layout.json"),load("./street_curb_preview_geometry.json")]);
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xa3b5c4);
 const renderer = new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});
@@ -38,12 +42,16 @@ function toShape([outer,...holes]){
 function surface(rings,y,mat){
  const geo=new THREE.ShapeGeometry(toShape(rings));
  geo.rotateX(-Math.PI/2);
- const mesh=new THREE.Mesh(geo,mat);mesh.position.y=y;scene.add(mesh);
+ const mesh=new THREE.Mesh(geo,mat);mesh.position.y=y;scene.add(mesh);return mesh;
 }
 const [x0,z0,x1,z1] = layout.bounds;
 surface([[[x0,z0],[x1,z0],[x1,z1],[x0,z1]]],-.08,pave);
 for(const rings of layout.roads)surface(rings,0.,asphalt);
-for(const rings of layout.walkways)surface(rings,.009,pave);
+const curbMat=material(38,0x6d6a61);
+const curbPreview=createStreetCurbPreviewMesh(curbGeometry,pave,curbMat);
+scene.add(curbPreview);
+const oldWalkway=layout.walkways.map(rings=>surface(rings,.009,pave));
+oldWalkway.forEach(mesh=>{mesh.visible=false;});
 const markGeometry=[];
 for(const mark of layout.marks) {
  const [a,b,c,d] = mark.points;
@@ -121,10 +129,18 @@ function draw(next=view){
  renderer.setSize(innerWidth,innerHeight,false);
  renderer.render(scene,view==="street"||view==="road"?walkCamera:camera);
  document.body.dataset.ready=view;
+ document.body.dataset.crosswalkRampEndpoints=String(curbGeometry.crosswalk_endpoints.length);
  document.body.dataset.pilotFacades=String(new Set(decorated.map(f=>f.source_key)).size);
 }
 for(const b of document.querySelectorAll("[data-view]")) b.addEventListener("click",()=>draw(b.dataset.view));
 document.querySelector("#facade-switch").addEventListener("click",()=>{showFacades=!showFacades;draw();});
+document.querySelector("#street-curb-switch").addEventListener("click",event=>{
+ curbPreview.visible=!curbPreview.visible;
+ oldWalkway.forEach(mesh=>{mesh.visible=!curbPreview.visible;});
+ event.currentTarget.setAttribute("aria-pressed",String(curbPreview.visible));
+ event.currentTarget.textContent=curbPreview.visible?"实体路缘：开":"实体路缘：关";
+ draw();
+});
 document.querySelector("#road-relief-switch").addEventListener("click",event=>{
  roadBump.value=1-roadBump.value;
  event.currentTarget.setAttribute("aria-pressed",String(Boolean(roadBump.value)));

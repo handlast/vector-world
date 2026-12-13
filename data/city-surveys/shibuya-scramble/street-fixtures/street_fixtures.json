@@ -1,0 +1,1164 @@
+{
+  "schema_version": "1.0",
+  "survey_area": "shibuya-scramble",
+  "baseline_commit": "f55e2df",
+  "base_layout": "web/previews/shibuya-scramble/scramble_source_layout.json",
+  "projection": {
+    "anchor_lon_lat": [
+      139.70055,
+      35.6595
+    ],
+    "bounds_xz": [
+      -76,
+      -72,
+      79,
+      76
+    ],
+    "units": "meters",
+    "axes": "+X East, -Z North"
+  },
+  "fixtures": [
+    {
+      "id": "SIG-S-01",
+      "label": "S1",
+      "type": "traffic_signal_pole",
+      "type_zh": "信号灯(道路控制点)",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -21.82,
+          20.34
+        ]
+      },
+      "height_m": null,
+      "note": "OSM 信号节点位于南侧进口道附近，精确人行道立杆基座需实地核对",
+      "material_refs": [
+        {
+          "slot": 26,
+          "name": "lamp_gantry",
+          "role": "信号灯钢杆/悬臂"
+        },
+        {
+          "slot": 20,
+          "name": "traffic_signal",
+          "role": "信号灯灯头"
+        }
+      ],
+      "source": [
+        {
+          "name": "OpenStreetMap node/6219685050",
+          "url": "https://www.openstreetmap.org/node/6219685050",
+          "date": "2025-06-01",
+          "license": "ODbL 1.0 (© OpenStreetMap contributors)",
+          "note": "highway=traffic_signals, direction=forward"
+        }
+      ],
+      "confidence": "近似"
+    },
+    {
+      "id": "SIG-W-02",
+      "label": "S2",
+      "type": "traffic_signal_pole",
+      "type_zh": "信号灯(道路控制点)",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -35.8,
+          -3.93
+        ]
+      },
+      "height_m": null,
+      "note": "OSM 信号节点位于西侧进口道，精确人行道立杆基座需实地核对",
+      "material_refs": [
+        {
+          "slot": 26,
+          "name": "lamp_gantry",
+          "role": "信号灯钢杆/悬臂"
+        },
+        {
+          "slot": 20,
+          "name": "traffic_signal",
+          "role": "信号灯灯头"
+        }
+      ],
+      "source": [
+        {
+          "name": "OpenStreetMap node/6219685051",
+          "url": "https://www.openstreetmap.org/node/6219685051",
+          "date": "2025-06-01",
+          "license": "ODbL 1.0 (© OpenStreetMap contributors)",
+          "note": "highway=traffic_signals, 8-22时右转禁行"
+        }
+      ],
+      "confidence": "近似"
+    },
+    {
+      "id": "SIG-N-03",
+      "label": "S3",
+      "type": "traffic_signal_pole",
+      "type_zh": "信号灯(道路控制点)",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          9.46,
+          -25.63
+        ]
+      },
+      "height_m": null,
+      "note": "OSM 信号节点位于北侧公园通进口道，精确人行道立杆基座需实地核对",
+      "material_refs": [
+        {
+          "slot": 26,
+          "name": "lamp_gantry",
+          "role": "信号灯钢杆/悬臂"
+        },
+        {
+          "slot": 20,
+          "name": "traffic_signal",
+          "role": "信号灯灯头"
+        }
+      ],
+      "source": [
+        {
+          "name": "OpenStreetMap node/6219685052",
+          "url": "https://www.openstreetmap.org/node/6219685052",
+          "date": "2025-06-01",
+          "license": "ODbL 1.0 (© OpenStreetMap contributors)",
+          "note": "highway=traffic_signals, direction=forward"
+        }
+      ],
+      "confidence": "近似"
+    },
+    {
+      "id": "SIG-E-04",
+      "label": "S4",
+      "type": "traffic_signal_pole",
+      "type_zh": "信号灯(道路控制点)",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          23.42,
+          3.99
+        ]
+      },
+      "height_m": null,
+      "note": "OSM 信号节点位于东侧宫益坂下方向进口道，精确人行道立杆基座需实地核对",
+      "material_refs": [
+        {
+          "slot": 26,
+          "name": "lamp_gantry",
+          "role": "信号灯钢杆/悬臂"
+        },
+        {
+          "slot": 20,
+          "name": "traffic_signal",
+          "role": "信号灯灯头"
+        }
+      ],
+      "source": [
+        {
+          "name": "OpenStreetMap node/6219685053",
+          "url": "https://www.openstreetmap.org/node/6219685053",
+          "date": "2025-06-01",
+          "license": "ODbL 1.0 (© OpenStreetMap contributors)",
+          "note": "highway=traffic_signals, direction=backward"
+        }
+      ],
+      "confidence": "近似"
+    },
+    {
+      "id": "GRD-NW-BOLLARD-01",
+      "label": "G1",
+      "type": "guardrail_segment",
+      "subtype": "bollard_line",
+      "type_zh": "阻车柱/人行护栏段",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -22.83,
+            -15.08
+          ],
+          [
+            -22.66,
+            -14.04
+          ],
+          [
+            -23.19,
+            -12.88
+          ],
+          [
+            -24.29,
+            -11.82
+          ],
+          [
+            -24.88,
+            -11.75
+          ]
+        ]
+      },
+      "height_m": null,
+      "blocks_crosswalk": false,
+      "note": "沿中心街西口人行道转角布设，止于西侧横道北落点东侧，不挡横道",
+      "material_refs": [
+        {
+          "slot": 83,
+          "name": "white_guardrail",
+          "role": "护栏/阻车柱"
+        },
+        {
+          "slot": 24,
+          "name": "structural_steel",
+          "role": "钢制立柱"
+        }
+      ],
+      "source": [
+        {
+          "name": "OpenStreetMap way/1335178886",
+          "url": "https://www.openstreetmap.org/way/1335178886",
+          "date": "2024-11-18",
+          "license": "ODbL 1.0 (© OpenStreetMap contributors)",
+          "note": "barrier=bollard"
+        }
+      ],
+      "confidence": "已核实"
+    },
+    {
+      "id": "GRD-S-RAILING-02",
+      "label": "G2",
+      "type": "guardrail_segment",
+      "subtype": "metal_railing",
+      "type_zh": "金属人行护栏段",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            2.55,
+            29.39
+          ],
+          [
+            1.79,
+            32.0
+          ],
+          [
+            -7.18,
+            61.27
+          ]
+        ]
+      },
+      "height_m": null,
+      "blocks_crosswalk": false,
+      "note": "八公广场西南沿南侧机动车道金属护栏，距南侧横道东落点逾8m，不挡横道",
+      "material_refs": [
+        {
+          "slot": 83,
+          "name": "white_guardrail",
+          "role": "人行金属护栏"
+        },
+        {
+          "slot": 24,
+          "name": "structural_steel",
+          "role": "钢制护栏构件"
+        }
+      ],
+      "source": [
+        {
+          "name": "OpenStreetMap way/1335178887",
+          "url": "https://www.openstreetmap.org/way/1335178887",
+          "date": "2024-11-18",
+          "license": "ODbL 1.0 (© OpenStreetMap contributors)",
+          "note": "barrier=fence, fence_type=railing, material=metal"
+        }
+      ],
+      "confidence": "已核实"
+    },
+    {
+      "id": "TREE-01",
+      "label": "T1",
+      "type": "tree_trunk",
+      "type_zh": "行道树/广场树树干",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          25.41,
+          16.03
+        ]
+      },
+      "height_m": null,
+      "note": "八公广场北缘植栽(2020年数据，施工改造后需复核)",
+      "material_refs": [
+        {
+          "slot": 59,
+          "name": "tree_trunk",
+          "role": "树干"
+        },
+        {
+          "slot": 56,
+          "name": "foliage_deep",
+          "role": "树冠叶片"
+        }
+      ],
+      "source": [
+        {
+          "name": "OpenStreetMap node/8007279073",
+          "url": "https://www.openstreetmap.org/node/8007279073",
+          "date": "2020-10-14",
+          "license": "ODbL 1.0 (© OpenStreetMap contributors)",
+          "note": "natural=tree"
+        }
+      ],
+      "confidence": "近似"
+    },
+    {
+      "id": "TREE-02",
+      "label": "T2",
+      "type": "tree_trunk",
+      "type_zh": "行道树/广场树树干",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          37.38,
+          17.7
+        ]
+      },
+      "height_m": null,
+      "note": "八公广场东北侧植栽(2020年数据，施工改造后需复核)",
+      "material_refs": [
+        {
+          "slot": 59,
+          "name": "tree_trunk",
+          "role": "树干"
+        },
+        {
+          "slot": 56,
+          "name": "foliage_deep",
+          "role": "树冠叶片"
+        }
+      ],
+      "source": [
+        {
+          "name": "OpenStreetMap node/8007279074",
+          "url": "https://www.openstreetmap.org/node/8007279074",
+          "date": "2020-10-14",
+          "license": "ODbL 1.0 (© OpenStreetMap contributors)",
+          "note": "natural=tree"
+        }
+      ],
+      "confidence": "近似"
+    },
+    {
+      "id": "TREE-03",
+      "label": "T3",
+      "type": "tree_trunk",
+      "type_zh": "行道树/广场树树干",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          18.69,
+          -26.31
+        ]
+      },
+      "height_m": null,
+      "note": "公园通东侧行道树(2021年数据)",
+      "material_refs": [
+        {
+          "slot": 59,
+          "name": "tree_trunk",
+          "role": "树干"
+        },
+        {
+          "slot": 56,
+          "name": "foliage_deep",
+          "role": "树冠叶片"
+        }
+      ],
+      "source": [
+        {
+          "name": "OpenStreetMap node/8363183945",
+          "url": "https://www.openstreetmap.org/node/8363183945",
+          "date": "2021-01-26",
+          "license": "ODbL 1.0 (© OpenStreetMap contributors)",
+          "note": "natural=tree"
+        }
+      ],
+      "confidence": "近似"
+    },
+    {
+      "id": "TREE-04",
+      "label": "T4",
+      "type": "tree_trunk",
+      "type_zh": "行道树/广场树树干",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          20.26,
+          -32.83
+        ]
+      },
+      "height_m": null,
+      "note": "公园通东侧行道树(2021年数据)",
+      "material_refs": [
+        {
+          "slot": 59,
+          "name": "tree_trunk",
+          "role": "树干"
+        },
+        {
+          "slot": 56,
+          "name": "foliage_deep",
+          "role": "树冠叶片"
+        }
+      ],
+      "source": [
+        {
+          "name": "OpenStreetMap node/8363183944",
+          "url": "https://www.openstreetmap.org/node/8363183944",
+          "date": "2021-01-26",
+          "license": "ODbL 1.0 (© OpenStreetMap contributors)",
+          "note": "natural=tree"
+        }
+      ],
+      "confidence": "近似"
+    },
+    {
+      "id": "TREE-05",
+      "label": "T5",
+      "type": "tree_trunk",
+      "type_zh": "行道树/广场树树干",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          21.97,
+          -40.69
+        ]
+      },
+      "height_m": null,
+      "note": "公园通东侧行道树(2021年数据)",
+      "material_refs": [
+        {
+          "slot": 59,
+          "name": "tree_trunk",
+          "role": "树干"
+        },
+        {
+          "slot": 56,
+          "name": "foliage_deep",
+          "role": "树冠叶片"
+        }
+      ],
+      "source": [
+        {
+          "name": "OpenStreetMap node/8363183943",
+          "url": "https://www.openstreetmap.org/node/8363183943",
+          "date": "2021-01-26",
+          "license": "ODbL 1.0 (© OpenStreetMap contributors)",
+          "note": "natural=tree"
+        }
+      ],
+      "confidence": "近似"
+    },
+    {
+      "id": "TREE-06",
+      "label": "T6",
+      "type": "tree_trunk",
+      "type_zh": "行道树/广场树树干",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          24.03,
+          -51.94
+        ]
+      },
+      "height_m": null,
+      "note": "公园通东侧行道树(2021年数据)",
+      "material_refs": [
+        {
+          "slot": 59,
+          "name": "tree_trunk",
+          "role": "树干"
+        },
+        {
+          "slot": 56,
+          "name": "foliage_deep",
+          "role": "树冠叶片"
+        }
+      ],
+      "source": [
+        {
+          "name": "OpenStreetMap node/8363183940",
+          "url": "https://www.openstreetmap.org/node/8363183940",
+          "date": "2021-01-26",
+          "license": "ODbL 1.0 (© OpenStreetMap contributors)",
+          "note": "natural=tree"
+        }
+      ],
+      "confidence": "近似"
+    },
+    {
+      "id": "TREE-07",
+      "label": "T7",
+      "type": "tree_trunk",
+      "type_zh": "行道树/广场树树干",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          26.46,
+          -61.97
+        ]
+      },
+      "height_m": null,
+      "note": "公园通东侧行道树(2021年数据)",
+      "material_refs": [
+        {
+          "slot": 59,
+          "name": "tree_trunk",
+          "role": "树干"
+        },
+        {
+          "slot": 56,
+          "name": "foliage_deep",
+          "role": "树冠叶片"
+        }
+      ],
+      "source": [
+        {
+          "name": "OpenStreetMap node/8363183941",
+          "url": "https://www.openstreetmap.org/node/8363183941",
+          "date": "2021-01-26",
+          "license": "ODbL 1.0 (© OpenStreetMap contributors)",
+          "note": "natural=tree"
+        }
+      ],
+      "confidence": "近似"
+    },
+    {
+      "id": "TREE-08",
+      "label": "T8",
+      "type": "tree_trunk",
+      "type_zh": "行道树/广场树树干",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          6.18,
+          -42.51
+        ]
+      },
+      "height_m": null,
+      "note": "公园通西侧行道树(2021年数据)",
+      "material_refs": [
+        {
+          "slot": 59,
+          "name": "tree_trunk",
+          "role": "树干"
+        },
+        {
+          "slot": 56,
+          "name": "foliage_deep",
+          "role": "树冠叶片"
+        }
+      ],
+      "source": [
+        {
+          "name": "OpenStreetMap node/8363183939",
+          "url": "https://www.openstreetmap.org/node/8363183939",
+          "date": "2021-01-26",
+          "license": "ODbL 1.0 (© OpenStreetMap contributors)",
+          "note": "natural=tree"
+        }
+      ],
+      "confidence": "近似"
+    },
+    {
+      "id": "TREE-09",
+      "label": "T9",
+      "type": "tree_trunk",
+      "type_zh": "行道树/广场树树干",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          8.85,
+          -56.9
+        ]
+      },
+      "height_m": null,
+      "note": "公园通西侧行道树(2021年数据)",
+      "material_refs": [
+        {
+          "slot": 59,
+          "name": "tree_trunk",
+          "role": "树干"
+        },
+        {
+          "slot": 56,
+          "name": "foliage_deep",
+          "role": "树冠叶片"
+        }
+      ],
+      "source": [
+        {
+          "name": "OpenStreetMap node/8363183938",
+          "url": "https://www.openstreetmap.org/node/8363183938",
+          "date": "2021-01-26",
+          "license": "ODbL 1.0 (© OpenStreetMap contributors)",
+          "note": "natural=tree"
+        }
+      ],
+      "confidence": "近似"
+    },
+    {
+      "id": "TREE-10",
+      "label": "T10",
+      "type": "tree_trunk",
+      "type_zh": "行道树/广场树树干",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          10.3,
+          -63.05
+        ]
+      },
+      "height_m": null,
+      "note": "公园通西侧行道树(2021年数据)",
+      "material_refs": [
+        {
+          "slot": 59,
+          "name": "tree_trunk",
+          "role": "树干"
+        },
+        {
+          "slot": 56,
+          "name": "foliage_deep",
+          "role": "树冠叶片"
+        }
+      ],
+      "source": [
+        {
+          "name": "OpenStreetMap node/8363183937",
+          "url": "https://www.openstreetmap.org/node/8363183937",
+          "date": "2021-01-26",
+          "license": "ODbL 1.0 (© OpenStreetMap contributors)",
+          "note": "natural=tree"
+        }
+      ],
+      "confidence": "近似"
+    },
+    {
+      "id": "TREE-11",
+      "label": "T11",
+      "type": "tree_trunk",
+      "type_zh": "行道树/广场树树干",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          12.5,
+          -71.15
+        ]
+      },
+      "height_m": null,
+      "note": "公园通西侧行道树(2021年数据)",
+      "material_refs": [
+        {
+          "slot": 59,
+          "name": "tree_trunk",
+          "role": "树干"
+        },
+        {
+          "slot": 56,
+          "name": "foliage_deep",
+          "role": "树冠叶片"
+        }
+      ],
+      "source": [
+        {
+          "name": "OpenStreetMap node/8363183936",
+          "url": "https://www.openstreetmap.org/node/8363183936",
+          "date": "2021-01-26",
+          "license": "ODbL 1.0 (© OpenStreetMap contributors)",
+          "note": "natural=tree"
+        }
+      ],
+      "confidence": "近似"
+    },
+    {
+      "id": "ENT-SUB-A6B",
+      "label": "E1",
+      "type": "storefront_entrance",
+      "subtype": "subway_entrance",
+      "type_zh": "临街地铁出入口 (A6b)",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -3.93,
+          -21.66
+        ]
+      },
+      "height_m": null,
+      "note": "涩谷站 A6b 出口（QFRONT 东侧临街，wheelchair=yes）",
+      "material_refs": [
+        {
+          "slot": 12,
+          "name": "subway_glass",
+          "role": "出入口玻璃幕墙"
+        },
+        {
+          "slot": 24,
+          "name": "structural_steel",
+          "role": "门框钢构"
+        },
+        {
+          "slot": 72,
+          "name": "tactile_yellow_tile",
+          "role": "口部盲道"
+        }
+      ],
+      "source": [
+        {
+          "name": "OpenStreetMap node/1681663861",
+          "url": "https://www.openstreetmap.org/node/1681663861",
+          "date": "2026-04-30",
+          "license": "ODbL 1.0 (© OpenStreetMap contributors)",
+          "note": "railway=subway_entrance, ref=A6b, source=survey"
+        }
+      ],
+      "confidence": "已核实"
+    },
+    {
+      "id": "ENT-SUB-A6A",
+      "label": "E2",
+      "type": "storefront_entrance",
+      "subtype": "subway_entrance",
+      "type_zh": "临街地铁出入口 (A6a)",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -36.77,
+          -17.11
+        ]
+      },
+      "height_m": null,
+      "note": "涩谷站 A6a 出口（西北西角，wheelchair=yes）",
+      "material_refs": [
+        {
+          "slot": 12,
+          "name": "subway_glass",
+          "role": "出入口玻璃幕墙"
+        },
+        {
+          "slot": 24,
+          "name": "structural_steel",
+          "role": "门框钢构"
+        }
+      ],
+      "source": [
+        {
+          "name": "OpenStreetMap node/1681663860",
+          "url": "https://www.openstreetmap.org/node/1681663860",
+          "date": "2026-04-30",
+          "license": "ODbL 1.0 (© OpenStreetMap contributors)",
+          "note": "railway=subway_entrance, ref=A6a, source=survey"
+        }
+      ],
+      "confidence": "已核实"
+    },
+    {
+      "id": "ENT-SUB-A7A",
+      "label": "E3",
+      "type": "storefront_entrance",
+      "subtype": "subway_entrance",
+      "type_zh": "临街地铁出入口 (A7a)",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          20.98,
+          -10.46
+        ]
+      },
+      "height_m": null,
+      "note": "涩谷站 A7a 出口（东北角临街）",
+      "material_refs": [
+        {
+          "slot": 12,
+          "name": "subway_glass",
+          "role": "出入口玻璃"
+        },
+        {
+          "slot": 24,
+          "name": "structural_steel",
+          "role": "门框钢构"
+        }
+      ],
+      "source": [
+        {
+          "name": "OpenStreetMap node/1558819056",
+          "url": "https://www.openstreetmap.org/node/1558819056",
+          "date": "2024-11-18",
+          "license": "ODbL 1.0 (© OpenStreetMap contributors)",
+          "note": "railway=subway_entrance, ref=A7a, source=survey"
+        }
+      ],
+      "confidence": "已核实"
+    },
+    {
+      "id": "ENT-SUB-A7B",
+      "label": "E4",
+      "type": "storefront_entrance",
+      "subtype": "subway_entrance",
+      "type_zh": "临街地铁出入口 (A7b)",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          36.14,
+          -3.67
+        ]
+      },
+      "height_m": null,
+      "note": "涩谷站 A7b 出口（东北东延段）",
+      "material_refs": [
+        {
+          "slot": 12,
+          "name": "subway_glass",
+          "role": "出入口玻璃"
+        },
+        {
+          "slot": 24,
+          "name": "structural_steel",
+          "role": "门框钢构"
+        }
+      ],
+      "source": [
+        {
+          "name": "OpenStreetMap node/1558819055",
+          "url": "https://www.openstreetmap.org/node/1558819055",
+          "date": "2025-07-03",
+          "license": "ODbL 1.0 (© OpenStreetMap contributors)",
+          "note": "railway=subway_entrance, ref=A7b, source=survey"
+        }
+      ],
+      "confidence": "已核实"
+    },
+    {
+      "id": "ENT-SUB-A5A",
+      "label": "E5",
+      "type": "storefront_entrance",
+      "subtype": "subway_entrance",
+      "type_zh": "临街地铁出入口 (A5a)",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -36.46,
+          22.0
+        ]
+      },
+      "height_m": null,
+      "note": "涩谷站 A5a 出口（西南角）",
+      "material_refs": [
+        {
+          "slot": 12,
+          "name": "subway_glass",
+          "role": "出入口玻璃"
+        },
+        {
+          "slot": 24,
+          "name": "structural_steel",
+          "role": "门框钢构"
+        }
+      ],
+      "source": [
+        {
+          "name": "OpenStreetMap node/1681663859",
+          "url": "https://www.openstreetmap.org/node/1681663859",
+          "date": "2025-07-03",
+          "license": "ODbL 1.0 (© OpenStreetMap contributors)",
+          "note": "railway=subway_entrance, ref=A5a"
+        }
+      ],
+      "confidence": "已核实"
+    },
+    {
+      "id": "ENT-SUB-A5B",
+      "label": "E6",
+      "type": "storefront_entrance",
+      "subtype": "subway_entrance",
+      "type_zh": "临街地铁出入口 (A5b)",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -39.23,
+          42.58
+        ]
+      },
+      "height_m": null,
+      "note": "涩谷站 A5b 出口（西南南延段）",
+      "material_refs": [
+        {
+          "slot": 12,
+          "name": "subway_glass",
+          "role": "出入口玻璃"
+        },
+        {
+          "slot": 24,
+          "name": "structural_steel",
+          "role": "门框钢构"
+        }
+      ],
+      "source": [
+        {
+          "name": "OpenStreetMap node/861115229",
+          "url": "https://www.openstreetmap.org/node/861115229",
+          "date": "2025-07-03",
+          "license": "ODbL 1.0 (© OpenStreetMap contributors)",
+          "note": "railway=subway_entrance, ref=A5b, source=survey"
+        }
+      ],
+      "confidence": "已核实"
+    },
+    {
+      "id": "ENT-SUB-A4",
+      "label": "E7",
+      "type": "storefront_entrance",
+      "subtype": "subway_entrance",
+      "type_zh": "临街地铁出入口 (A4)",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -56.01,
+          4.25
+        ]
+      },
+      "height_m": null,
+      "note": "涩谷站 A4 出口（西侧文化村通方向）",
+      "material_refs": [
+        {
+          "slot": 12,
+          "name": "subway_glass",
+          "role": "出入口玻璃"
+        },
+        {
+          "slot": 24,
+          "name": "structural_steel",
+          "role": "门框钢构"
+        }
+      ],
+      "source": [
+        {
+          "name": "OpenStreetMap node/6222823087",
+          "url": "https://www.openstreetmap.org/node/6222823087",
+          "date": "2025-07-03",
+          "license": "ODbL 1.0 (© OpenStreetMap contributors)",
+          "note": "railway=subway_entrance, ref=A4, source=survey"
+        }
+      ],
+      "confidence": "已核实"
+    },
+    {
+      "id": "ENT-STA-HACHIKO",
+      "label": "E8",
+      "type": "storefront_entrance",
+      "subtype": "train_station_entrance",
+      "type_zh": "JR 涩谷站八公口入口",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          42.87,
+          30.62
+        ]
+      },
+      "height_m": null,
+      "note": "JR 涩谷站ハチ公口主出入口（wheelchair=yes）",
+      "material_refs": [
+        {
+          "slot": 12,
+          "name": "subway_glass",
+          "role": "站口玻璃"
+        },
+        {
+          "slot": 24,
+          "name": "structural_steel",
+          "role": "站口钢构雨棚"
+        },
+        {
+          "slot": 23,
+          "name": "lit_storefront",
+          "role": "站口照明门头"
+        }
+      ],
+      "source": [
+        {
+          "name": "OpenStreetMap node/6223298623",
+          "url": "https://www.openstreetmap.org/node/6223298623",
+          "date": "2025-07-03",
+          "license": "ODbL 1.0 (© OpenStreetMap contributors)",
+          "note": "entrance=yes, railway=train_station_entrance, name=ハチ公口"
+        }
+      ],
+      "confidence": "已核实"
+    },
+    {
+      "id": "ENT-SHOP-QFRONT",
+      "label": "E9",
+      "type": "storefront_entrance",
+      "subtype": "retail_poi",
+      "type_zh": "QFRONT 首层临街店面入口(近似)",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -12.62,
+          -32.38
+        ]
+      },
+      "height_m": null,
+      "note": "OSM 标注为首层店面 POI（スターバックス, level=0），门洞精确净宽待实地核对",
+      "material_refs": [
+        {
+          "slot": 9,
+          "name": "curtain_glass_b",
+          "role": "临街橱窗玻璃"
+        },
+        {
+          "slot": 23,
+          "name": "lit_storefront",
+          "role": "店面内透照明"
+        },
+        {
+          "slot": 24,
+          "name": "structural_steel",
+          "role": "门框金属"
+        }
+      ],
+      "source": [
+        {
+          "name": "OpenStreetMap node/2637854588",
+          "url": "https://www.openstreetmap.org/node/2637854588",
+          "date": "2025-07-09",
+          "license": "ODbL 1.0 (© OpenStreetMap contributors)",
+          "note": "amenity=cafe, name=スターバックス, level=0"
+        }
+      ],
+      "confidence": "近似"
+    },
+    {
+      "id": "ENT-SHOP-NE-01",
+      "label": "E10",
+      "type": "storefront_entrance",
+      "subtype": "retail_poi",
+      "type_zh": "东北街角首层临街店面(近似)",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          28.17,
+          -35.63
+        ]
+      },
+      "height_m": null,
+      "note": "OSM 标注为首层临街商业 POI（Pop Mart, level=0），门洞精确线段待核对",
+      "material_refs": [
+        {
+          "slot": 8,
+          "name": "curtain_glass_a",
+          "role": "临街橱窗玻璃"
+        },
+        {
+          "slot": 23,
+          "name": "lit_storefront",
+          "role": "店面内透照明"
+        }
+      ],
+      "source": [
+        {
+          "name": "OpenStreetMap node/14004094877",
+          "url": "https://www.openstreetmap.org/node/14004094877",
+          "date": "2026-07-11",
+          "license": "ODbL 1.0 (© OpenStreetMap contributors)",
+          "note": "shop=collector, name=Pop Mart, level=0"
+        }
+      ],
+      "confidence": "近似"
+    }
+  ],
+  "needs_verification": [
+    {
+      "id": "PENDING-SIG-POLES-4CORNERS",
+      "type": "traffic_signal_pole",
+      "area": "四角人行道信号灯杆与行人信号立柱精确基座",
+      "reason": "OSM 仅标注车道进口控制点(SIG-S-01..SIG-E-04)，未标注人行道上具体立杆坐标；航拍存在树冠/建筑阴影遮挡，且未作现场测绘。",
+      "confidence": "待确认",
+      "geometry": null,
+      "source": {
+        "name": "OpenStreetMap API v0.6 & GSI Japan Seamless Aerial z18",
+        "url": "https://www.openstreetmap.org/node/6219685050",
+        "license": "ODbL 1.0 / GSI Terms of Use",
+        "date": "2025-06-01 / 未知"
+      }
+    },
+    {
+      "id": "PENDING-GRD-NE-SW-SE",
+      "type": "guardrail_segment",
+      "area": "东北角、西南角及八公广场北缘白色行人护栏精确起止点",
+      "reason": "OSM 仅核实中心街西口阻车柱(GRD-NW-BOLLARD-01)与南侧金属护栏(GRD-S-RAILING-02)；其余三处转角护栏在公开矢量数据中缺失且航拍受人群/树荫遮挡，严禁臆测补齐。",
+      "confidence": "待确认",
+      "geometry": null,
+      "source": {
+        "name": "OpenStreetMap API v0.6 & GSI Japan Seamless Aerial z18",
+        "url": "https://www.openstreetmap.org/way/1335178886",
+        "license": "ODbL 1.0 / GSI Terms of Use",
+        "date": "2024-11-18 / 未知"
+      }
+    },
+    {
+      "id": "PENDING-CURB-HEIGHTS",
+      "type": "curb_height",
+      "area": "全部 25 段路坎/坡道/齐平口的实测高度差",
+      "reason": "公开航拍与 OSM 仅能区分坡道/齐平/路坎类型，无毫米级高程实测，已全部按规范置 height_m=null。",
+      "confidence": "待确认",
+      "geometry": null,
+      "source": {
+        "name": "MLIT Project PLATEAU (Shibuya 2025) & GSI Japan Seamless Aerial z18",
+        "url": "https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/",
+        "license": "CC BY 4.0 / GSI Terms of Use",
+        "date": "2025 / 未知"
+      }
+    },
+    {
+      "id": "PENDING-TACTILE-CW1-CW2",
+      "type": "tactile_paving",
+      "area": "北侧横道(CW1_W/CW1_E)与东侧横道南端(CW2_S)盲道与坡道冲突",
+      "reason": "OSM node/2021391989 与 node/1676749591 标注 tactile_paving=no，与东侧北端(node/3608568726 tactile_paving=yes)存在年份/标注不一致，需现场或最新官方无障碍图复核。",
+      "confidence": "待确认",
+      "geometry": null,
+      "source": {
+        "name": "OpenStreetMap API v0.6 (node/1676749591, node/2021391989)",
+        "url": "https://www.openstreetmap.org/node/1676749591",
+        "license": "ODbL 1.0",
+        "date": "2026-06-27"
+      }
+    },
+    {
+      "id": "PENDING-TREES-HACHIKO-2026",
+      "type": "tree_trunk",
+      "area": "八公广场内部及四角树池现状(TREE-01..TREE-11 复核)",
+      "reason": "OSM 树干节点时间为 2020–2021 年，涩谷站前广场近年持续施工改造，部分树池可能已迁移或移除。",
+      "confidence": "待确认",
+      "geometry": null,
+      "source": {
+        "name": "OpenStreetMap API v0.6 (node/8007279073, node/8007279074, node/8363183936..8363183945)",
+        "url": "https://www.openstreetmap.org/node/8007279073",
+        "license": "ODbL 1.0",
+        "date": "2020-10-14 / 2021-01-26"
+      }
+    },
+    {
+      "id": "PENDING-STOREFRONT-DOOR-SEGMENTS",
+      "type": "storefront_entrance",
+      "area": "四角立面试点建筑(shibuya2025:-16.89:-43.19 / 34.20:-37.54 / -57.64:33.12 / 59.46:48.04)首层精确门洞宽度与门槛",
+      "reason": "公开数据仅提供商业 POI 点位或地铁出口点位，缺少临街玻璃门洞精确起止线段。",
+      "confidence": "待确认",
+      "geometry": null,
+      "source": {
+        "name": "OpenStreetMap API v0.6 & MLIT Project PLATEAU (Shibuya 2025)",
+        "url": "https://www.openstreetmap.org/node/2637854588",
+        "license": "ODbL 1.0 / CC BY 4.0",
+        "date": "2025-07-09 / 2026-07-11"
+      }
+    }
+  ]
+}
