@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import {roadSurfaceReliefMaterial} from "./surfaces/road_surface_relief_material.js";
 import {attachFacadeCornerNormals} from "./facades/facade_corner_normals.js";
 import {facadeProfileFor} from "./facades/facade_profiles.js";
 import {facadeShaderMaterial} from "./facades/facade_shader_material.js";
@@ -23,7 +24,10 @@ const unpacked = buildMaterial1024LutData();
 const material = (id,color) => new THREE.MeshStandardMaterial({
   color, roughness:unpacked[id*4]/255, metalness:unpacked[id*4+1]/255, side:THREE.DoubleSide,
 });
-const pave=material(35,0x99958a), asphalt=material(32,0x3c444b), paint=material(34,0xe5e4d8);
+const roadBump={value:1};
+const pave=roadSurfaceReliefMaterial(unpacked,"granite",0x99958a,roadBump);
+const asphalt=roadSurfaceReliefMaterial(unpacked,"asphalt",0x3c444b,roadBump);
+const paint=roadSurfaceReliefMaterial(unpacked,"paint",0xe5e4d8,roadBump);
 const wall=material(2,0x7a8c99), roof=material(5,0x99a6ad), sourceWall=material(2,0x8f989f);
 function toShape([outer,...holes]){
  const points=ring=>ring.map(([x,z])=>new THREE.Vector2(x,-z));
@@ -99,7 +103,12 @@ function draw(next=view){
  camera.up.set(...(view==="plan" ? [0,0,-1] : [0,1,0]));
  camera.lookAt(0,0,0);
  walkCamera.aspect=aspect;walkCamera.position.set(14,10.8,21);
- walkCamera.lookAt(0,12,-22);walkCamera.updateProjectionMatrix();
+ walkCamera.lookAt(0,12,-22);
+ if(view==="road"){
+   walkCamera.position.set(13.4,1.66,16.8);
+   walkCamera.lookAt(-1.7,-2.2,5.4);
+ }
+ walkCamera.updateProjectionMatrix();
  blockGroup.visible=view!=="plan";
  for(const entry of decorated) entry.mesh.material=showFacades?entry.styled:entry.base;
  const toggle=document.querySelector("#facade-switch");
@@ -110,11 +119,17 @@ function draw(next=view){
  for(const b of document.querySelectorAll("[data-view]"))b.setAttribute("aria-pressed",String(b.dataset.view===view));
  camera.updateProjectionMatrix();
  renderer.setSize(innerWidth,innerHeight,false);
- renderer.render(scene,view==="street"?walkCamera:camera);
+ renderer.render(scene,view==="street"||view==="road"?walkCamera:camera);
  document.body.dataset.ready=view;
  document.body.dataset.pilotFacades=String(new Set(decorated.map(f=>f.source_key)).size);
 }
 for(const b of document.querySelectorAll("[data-view]")) b.addEventListener("click",()=>draw(b.dataset.view));
 document.querySelector("#facade-switch").addEventListener("click",()=>{showFacades=!showFacades;draw();});
+document.querySelector("#road-relief-switch").addEventListener("click",event=>{
+ roadBump.value=1-roadBump.value;
+ event.currentTarget.setAttribute("aria-pressed",String(Boolean(roadBump.value)));
+ event.currentTarget.textContent=roadBump.value?"路面凹凸：开":"路面凹凸：关";
+ draw();
+});
 window.addEventListener("resize",()=>draw());
 draw();
