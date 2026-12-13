@@ -28,6 +28,13 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 import glyph_vectors  # noqa: E402
+try:
+    from engine.smart_cloth_physics import apply_actor_cloth_physics as _apply_actor_cloth_physics
+except ImportError:
+    try:
+        from smart_cloth_physics import apply_actor_cloth_physics as _apply_actor_cloth_physics
+    except ImportError:
+        _apply_actor_cloth_physics = None
 import blueprint_loader  # noqa: E402
 import skill_composition  # noqa: E402
 import skill_runtime  # noqa: E402
@@ -3472,6 +3479,8 @@ class MonsterRoster:
                 ) * actor.vector_strength
             if actor.detached_glyphs:
                 body_links.pose_fragments(actor, self.rasterizer, elapsed)
+            if _apply_actor_cloth_physics is not None and getattr(actor, "cloth_solver", None) is not None:
+                _apply_actor_cloth_physics(actor, self.rasterizer, dt)
             if actor.severed and actor.upper_glyphs and "waist" not in actor.body_breaks:
                 self.sever_elapsed[actor.identifier] = (
                     self.sever_elapsed.get(actor.identifier, 0.0) + dt

@@ -19,6 +19,11 @@ import numpy as np
 from PIL import Image
 
 if __package__:
+    from .smart_cloth_physics import (ClothVoxelSolver, SmartClothResult, bake_soft_material_shading, detect_cloth_voxels_smart)
+else:
+    from smart_cloth_physics import (ClothVoxelSolver, SmartClothResult, bake_soft_material_shading, detect_cloth_voxels_smart)
+
+if __package__:
     from .voxel_scale_tiers import ACTOR_MAX_SCALE, nearest_tier
 else:
     from voxel_scale_tiers import ACTOR_MAX_SCALE, nearest_tier
@@ -121,6 +126,39 @@ def classify_voxel_materials_128(
     return mat_ids.astype(np.uint16, copy=False)
 
 
+DEFAULT_CLOTH_KEYWORDS: Tuple[str, ...] = (
+    "cloth", "cape", "cloak", "coat", "haori", "kimono", "robe", "skirt",
+    "sleeve", "scarf", "ribbon", "tie", "tail", "fabric", "mantle",
+    "sash", "blindfold", "drape", "tassel", "banner", "flag",
+)
+
+
+def _is_cloth_name(text: str, keywords: Tuple[str, ...] = DEFAULT_CLOTH_KEYWORDS) -> bool:
+    low = str(text or "").lower()
+    return any(kw in low for kw in keywords)
+
+
+
+DEFAULT_HAIR_KEYWORDS: Tuple[str, ...] = (
+    "hair", "bangs", "ponytail", "twintail", "braid", "ahoge", "fringe", "locks",
+)
+
+DEFAULT_FACE_KEYWORDS: Tuple[str, ...] = (
+    "face", "eye", "iris", "brow", "lash", "mouth", "lip", "tooth", "teeth", "tongue", "cheek",
+)
+
+
+def _is_hair_name(text: str, keywords: Tuple[str, ...] = DEFAULT_HAIR_KEYWORDS) -> bool:
+    low = str(text or "").lower()
+    return any(kw in low for kw in keywords)
+
+
+def _is_face_name(text: str, keywords: Tuple[str, ...] = DEFAULT_FACE_KEYWORDS) -> bool:
+    low = str(text or "").lower()
+    return any(kw in low for kw in keywords)
+
+
+
 @dataclass
 class VoxelModel:
     """Multi-scale voxel representation ready for Vector World."""
@@ -134,6 +172,92 @@ class VoxelModel:
     base_pitch: float           # finest voxel pitch in meters
     source_triangles: int = 0
     raw_voxel_count: int = 0
+    cloth_weights: Optional[np.ndarray] = None  # (N,) float32 in [0, 1] (0=rigid, 1=loose hem)
+    hair_mask: Optional[np.ndarray] = None      # (N,) bool — intelligently detected hair
+    hair_weights: Optional[np.ndarray] = None   # (N,) float32 in [0, 1] (0=root, 1=tip)
+    face_mask: Optional[np.ndarray] = None      # (N,) bool — detected face (0.5cm super-sampled)
+    soft_class: Optional[np.ndarray] = None     # (N,) uint8 (0=rigid, 1=cloth, 2=hair, 3=face)
+    part_ids: Optional[np.ndarray] = None       # (N,) int32 — primitive/material part index
+    metallic: Optional[np.ndarray] = None       # (N,) float32 — PBR metallic factor
+    part_summary: Optional[Dict[int, str]] = None  # {part_id: "rigid"|"cloth"|"hair"}
+
+    def __post_init__(self) -> None:
+        n = len(self.positions)
+        if self.cloth_weights is None:
+            self.cloth_weights = np.zeros(n, dtype=np.float32)
+        if self.hair_mask is None:
+            self.hair_mask = np.zeros(n, dtype=bool)
+        if self.hair_weights is None:
+            self.hair_weights = np.zeros(n, dtype=np.float32)
+        if self.face_mask is None:
+            self.face_mask = np.zeros(n, dtype=bool)
+        if self.soft_class is None:
+            sc = np.zeros(n, dtype=np.uint8)
+            sc[self.cloth_weights > 0.0] = 1
+            sc[self.hair_mask] = 2
+            sc[self.face_mask] = 3
+            self.soft_class = sc
+        if self.part_ids is None:
+            self.part_ids = np.zeros(n, dtype=np.int32)
+        if self.metallic is None:
+            self.metallic = np.zeros(n, dtype=np.float32)
+        if self.part_summary is None:
+            self.part_summary = {}
+
+    def detect_smart_cloth_and_hair(
+        self,
+        detect_hair: bool = True,
+        part_overrides: Optional[Dict[int, int]] = None,
+        bake_shading: bool = False,
+    ) -> "VoxelModel":
+        """Run 3-tier cloth & hair segmentation (Rig -> Part -> Color+Solidified Geometry)."""
+        hint = (self.cloth_weights > 0.0) if np.any(self.cloth_weights > 0.0) else None
+        h_hint = self.hair_mask if np.any(self.hair_mask) else None
+        f_hint = self.face_mask if np.any(self.face_mask) else None
+        res = detect_cloth_voxels_smart(
+            self.positions,
+            base_pitch=self.base_pitch,
+            hint_mask=hint,
+            hair_hint_mask=h_hint,
+            face_hint_mask=f_hint,
+            colors=self.colors,
+            part_ids=self.part_ids,
+            metallic=self.metallic,
+            part_overrides=part_overrides,
+            detect_hair=detect_hair,
+        )
+        self.cloth_weights = res.drape_weights
+        self.hair_mask = res.hair_mask
+        self.face_mask = res.face_mask
+        self.hair_weights = res.hair_weights
+        self.soft_class = res.soft_class
+        self.part_summary = res.part_summary
+        if bake_shading:
+            self.colors = bake_soft_material_shading(
+                self.positions, self.colors, self.soft_class, self.cloth_weights, self.hair_weights
+            )
+        return self
+
+    def build_cloth_solver(self, **kwargs) -> ClothVoxelSolver:
+        """Build a live PBD ClothVoxelSolver directly from this VoxelModel."""
+        pos = np.asarray(self.positions, dtype=np.float32)
+        ijk_raw = np.floor((pos - pos.min(axis=0)) / max(1e-5, float(self.base_pitch)) + 0.25).astype(np.int32)
+        ijk = ijk_raw - ijk_raw.min(axis=0)
+        cloth_m = self.soft_class == 1
+        hair_m = self.soft_class == 2
+        anchor_m = (cloth_m & (self.cloth_weights <= 0.05)) | (hair_m & (self.hair_weights <= 0.05))
+        res = SmartClothResult(
+            cloth_mask=cloth_m,
+            anchor_mask=anchor_m,
+            drape_weights=self.cloth_weights,
+            grid_ijk=ijk,
+            sheet_count=int(np.any(cloth_m)),
+            hair_mask=hair_m,
+            hair_weights=self.hair_weights,
+            soft_class=self.soft_class,
+            part_summary=dict(self.part_summary or {}),
+        )
+        return ClothVoxelSolver(pos, res, base_pitch=self.base_pitch, **kwargs)
 
     def tier_counts(self) -> Dict[int, int]:
         uniq, counts = np.unique(self.tiers, return_counts=True)
@@ -156,6 +280,7 @@ class VoxelModel:
 
     def to_actor_payload(self, actor_max_scale: float = ACTOR_MAX_SCALE) -> Dict[str, np.ndarray]:
         """Map scale_bytes to actor.glyph_scale_bytes in the same order as glyph_indexes."""
+        cw = np.clip(self.cloth_weights, 0.0, 1.0).astype(np.float32, copy=False)
         return {
             "positions": self.positions.astype(np.float32, copy=False),
             "sizes": self.sizes.astype(np.float32, copy=False),
@@ -163,6 +288,13 @@ class VoxelModel:
             "scale_bytes": self.encode_actor_scale_bytes(actor_max_scale=actor_max_scale),
             "material_ids": self.material_ids_128(),
             "tiers": self.tiers.astype(np.uint8, copy=False),
+            "cloth_mask": cw > 0.0,
+            "cloth_weights": cw,
+            "cloth_u8": np.rint(cw * 255.0).astype(np.uint8),
+            "hair_mask": self.hair_mask.astype(bool, copy=False),
+            "hair_weights": np.clip(self.hair_weights, 0.0, 1.0).astype(np.float32, copy=False),
+            "face_mask": self.face_mask.astype(bool, copy=False),
+            "soft_class": self.soft_class.astype(np.uint8, copy=False),
         }
 
 
@@ -372,6 +504,11 @@ class _MeshPrimitive:
     base_texture: Optional[np.ndarray]      # (H, W, 3) float32
     emissive_factor: np.ndarray    # (3,) float32
     emissive_texture: Optional[np.ndarray]  # (H, W, 3) float32
+    is_cloth: bool = False
+    is_hair: bool = False
+    is_face: bool = False
+    metallic_factor: float = 0.0
+    part_id: int = 0
 
 
 def _parse_glb_primitives(path: Path) -> List[_MeshPrimitive]:
@@ -420,14 +557,70 @@ def _parse_glb_primitives(path: Path) -> List[_MeshPrimitive]:
     materials = gltf_json.get("materials", [])
     meshes = gltf_json.get("meshes", [])
 
-    def visit(node_idx: int, parent_mat: np.ndarray) -> None:
+    exts = gltf_json.get("extensions", {})
+    # Build parent lookup to separate Head-descendant SpringBones (hair) from Torso/Limb (cloth)
+    parent_of: Dict[int, int] = {}
+    for ni, nd in enumerate(nodes):
+        for ch in nd.get("children", []):
+            parent_of[int(ch)] = ni
+
+    head_nodes: set[int] = set()
+    for hb in exts.get("VRM", {}).get("humanoid", {}).get("humanBones", []):
+        if str(hb.get("bone", "")).lower() == "head" and isinstance(hb.get("node"), int):
+            head_nodes.add(hb["node"])
+    vrm1_head = exts.get("VRMC_vrm", {}).get("humanoid", {}).get("humanBones", {}).get("head", {})
+    if isinstance(vrm1_head, dict) and isinstance(vrm1_head.get("node"), int):
+        head_nodes.add(vrm1_head["node"])
+    for ni, nd in enumerate(nodes):
+        if "head" in str(nd.get("name", "")).lower():
+            head_nodes.add(ni)
+
+    def _is_under_head(n_idx: int) -> bool:
+        cur = n_idx
+        seen = set()
+        while cur is not None and cur not in seen:
+            if cur in head_nodes:
+                return True
+            seen.add(cur)
+            cur = parent_of.get(cur)
+        return False
+
+    spring_cloth_nodes: set[int] = set()
+    spring_hair_nodes: set[int] = set()
+    for bg in exts.get("VRM", {}).get("secondaryAnimation", {}).get("boneGroups", []):
+        bg_is_hair = _is_hair_name(bg.get("comment", ""))
+        for b in bg.get("bones", []):
+            if isinstance(b, int):
+                (spring_hair_nodes if bg_is_hair or _is_under_head(b) else spring_cloth_nodes).add(b)
+    for sp in exts.get("VRMC_springBone", {}).get("springs", []):
+        sp_is_hair = _is_hair_name(sp.get("name", ""))
+        for j in sp.get("joints", []):
+            if isinstance(j, dict) and isinstance(j.get("node"), int):
+                jn = j["node"]
+                (spring_hair_nodes if sp_is_hair or _is_under_head(jn) else spring_cloth_nodes).add(jn)
+
+    next_part_id = 0
+
+    def visit(
+        node_idx: int,
+        parent_mat: np.ndarray,
+        inherited_cloth: bool = False,
+        inherited_hair: bool = False,
+    ) -> None:
+        nonlocal next_part_id
         if node_idx in visited or not 0 <= node_idx < len(nodes):
             raise ValueError("Invalid or repeated GLB scene node")
         visited.add(node_idx)
         node = nodes[node_idx]
+        nname = node.get("name", "")
+        node_is_hair = inherited_hair or (node_idx in spring_hair_nodes) or _is_hair_name(nname)
+        node_is_cloth = (inherited_cloth or (node_idx in spring_cloth_nodes) or _is_cloth_name(nname)) and (not node_is_hair)
         world_mat = parent_mat @ _node_local_matrix(node)
         if "mesh" in node:
             mesh = meshes[node["mesh"]]
+            mname = mesh.get("name", "")
+            mesh_is_hair = node_is_hair or _is_hair_name(mname)
+            mesh_is_cloth = (node_is_cloth or _is_cloth_name(mname)) and (not mesh_is_hair)
             for prim in mesh.get("primitives", []):
                 if prim.get("mode", 4) != 4:
                     continue
@@ -460,9 +653,14 @@ def _parse_glb_primitives(path: Path) -> List[_MeshPrimitive]:
                 emissive_factor = np.array([0.0, 0.0, 0.0], dtype=np.float32)
                 emissive_tex = None
 
+                mat_is_cloth = mat_is_hair = False
+                metallic_val = 0.0
                 if "material" in prim:
                     mat = materials[prim["material"]]
+                    mat_is_hair = _is_hair_name(mat.get("name", ""))
+                    mat_is_cloth = _is_cloth_name(mat.get("name", "")) and not mat_is_hair
                     pbr = mat.get("pbrMetallicRoughness", {})
+                    metallic_val = float(pbr.get("metallicFactor", .85 if "metallicRoughnessTexture" in pbr else 0.0))
                     if "baseColorFactor" in pbr:
                         base_factor = np.array(pbr["baseColorFactor"][:3], dtype=np.float32)
                     if "baseColorTexture" in pbr:
@@ -472,6 +670,13 @@ def _parse_glb_primitives(path: Path) -> List[_MeshPrimitive]:
                     if "emissiveTexture" in mat:
                         emissive_tex = get_tex(mat["emissiveTexture"]["index"])
 
+                # Morph targets (blendshapes / facial expressions) are an ultra-reliable
+                # name-agnostic signal that a primitive is the character's Face!
+                has_morph_targets = bool(prim.get("targets"))
+                mat_name_str = materials[prim["material"]].get("name", "") if "material" in prim else ""
+                prim_is_face = has_morph_targets or _is_face_name(nname) or _is_face_name(mname) or _is_face_name(mat_name_str)
+                prim_is_hair = (mesh_is_hair or mat_is_hair) and (not prim_is_face)
+                prim_is_cloth = (mesh_is_cloth or mat_is_cloth) and (not prim_is_hair) and (not prim_is_face)
                 primitives.append(_MeshPrimitive(
                     tri_pos=tri_pos,
                     tri_uv=tri_uv,
@@ -479,10 +684,16 @@ def _parse_glb_primitives(path: Path) -> List[_MeshPrimitive]:
                     base_texture=base_tex,
                     emissive_factor=emissive_factor,
                     emissive_texture=emissive_tex,
+                    is_cloth=prim_is_cloth,
+                    is_hair=prim_is_hair,
+                    is_face=prim_is_face,
+                    metallic_factor=metallic_val,
+                    part_id=next_part_id,
                 ))
+                next_part_id += 1
 
         for child in node.get("children", []):
-            visit(child, world_mat)
+            visit(child, world_mat, node_is_cloth, node_is_hair)
 
     identity = np.eye(4, dtype=np.float64)
     for rn in root_nodes:
@@ -544,6 +755,10 @@ def _voxelize_primitives(
     merge_min_children: int = 6,
     max_merge_levels: int = 2,
     *,
+    auto_detect_soft: bool = False,
+    part_overrides: Optional[Dict[int, int]] = None,
+    bake_soft_shading: bool = False,
+    face_pitch: Optional[float] = None,
     max_samples: int = 2_000_000,
 ) -> VoxelModel:
     """Voxelize textured 3D triangles onto a regular grid and merge dense uniform 2x2x2 blocks."""
@@ -571,6 +786,11 @@ def _voxelize_primitives(
     sample_coords_list: List[np.ndarray] = []
     sample_colors_list: List[np.ndarray] = []
     sample_emissive_list: List[np.ndarray] = []
+    sample_cloth_list: List[np.ndarray] = []
+    sample_hair_list: List[np.ndarray] = []
+    sample_face_list: List[np.ndarray] = []
+    sample_metal_list: List[np.ndarray] = []
+    sample_part_list: List[np.ndarray] = []
     total_tris = 0
     remaining_samples = int(max_samples)
 
@@ -583,7 +803,8 @@ def _voxelize_primitives(
         e2 = tri_pos[:, 2] - tri_pos[:, 0]
         areas = 0.5 * np.linalg.norm(np.cross(e1, e2), axis=1)
 
-        counts = np.clip(np.ceil(areas * samples_per_voxel_area), 1, 65536).astype(np.int32)
+        density = max(samples_per_voxel_area, 6.0) if (prim.is_cloth or prim.is_hair) else samples_per_voxel_area
+        counts = np.clip(np.ceil(areas * density), 1, 65536).astype(np.int32)
         remaining_samples -= int(counts.sum()) + 3 * n_tris
         if remaining_samples < 0:
             raise ValueError("Mesh exceeds sample budget. Increase base_pitch or simplify the mesh.")
@@ -632,9 +853,22 @@ def _voxelize_primitives(
         sample_colors_list.append(cols)
         sample_emissive_list.append(emis)
 
+        sample_cloth_list.append(np.full(len(pts), 1.0 if prim.is_cloth else 0.0, dtype=np.float32))
+        sample_hair_list.append(np.full(len(pts), 1.0 if prim.is_hair else 0.0, dtype=np.float32))
+        sample_face_list.append(np.full(len(pts), 1.0 if prim.is_face else 0.0, dtype=np.float32))
+        sample_metal_list.append(np.full(len(pts), float(prim.metallic_factor), dtype=np.float32))
+        sample_part_list.append(np.full(len(pts), int(prim.part_id), dtype=np.int32))
+
     keys = np.concatenate(sample_coords_list)
     all_cols = np.concatenate(sample_colors_list)
     all_emis = np.concatenate(sample_emissive_list)
+
+    all_cloth = np.concatenate(sample_cloth_list, axis=0)
+
+    all_hair = np.concatenate(sample_hair_list, axis=0)
+    all_face = np.concatenate(sample_face_list, axis=0)
+    all_metal = np.concatenate(sample_metal_list, axis=0)
+    all_part = np.concatenate(sample_part_list, axis=0)
 
     uniq_keys, inv, counts = np.unique(keys, return_inverse=True, return_counts=True)
     n_vox = len(uniq_keys)
@@ -644,21 +878,218 @@ def _voxelize_primitives(
     for c in range(3):
         avg_cols[:, c] = np.bincount(inv, weights=all_cols[:, c], minlength=n_vox) / counts
         avg_emis[:, c] = np.bincount(inv, weights=all_emis[:, c], minlength=n_vox) / counts
+    cloth_frac = np.bincount(inv, weights=all_cloth, minlength=n_vox) / counts
+    hair_frac = np.bincount(inv, weights=all_hair, minlength=n_vox) / counts
+    face_frac = np.bincount(inv, weights=all_face, minlength=n_vox) / counts
+    avg_metal = (np.bincount(inv, weights=all_metal, minlength=n_vox) / counts).astype(np.float32)
+    vox_parts = np.zeros(n_vox, dtype=np.int32)
+    vox_parts[inv] = all_part
+
+    is_face_vox = face_frac >= 0.45
+    is_hair_vox = (hair_frac >= 0.45) & (~is_face_vox)
+    is_cloth_vox = (cloth_frac >= 0.45) & (~is_hair_vox) & (~is_face_vox)
 
     gx = (uniq_keys % dims[0]).astype(np.int32)
     gy = ((uniq_keys // dims[0]) % dims[1]).astype(np.int32)
     gz = (uniq_keys // (dims[0] * dims[1])).astype(np.int32)
     grid_coords = np.stack([gx, gy, gz], axis=1)
 
+    # Pre-merge uniform-grid 3-tier cloth & hair detection (keeps soft voxels intact at T0!)
+    smart_drape: Optional[np.ndarray] = None
+    smart_hair_w: Optional[np.ndarray] = None
+    part_summary: Dict[int, str] = {}
+    if auto_detect_soft:
+        pre_pos = (grid_coords.astype(np.float32) + 0.5) * base_pitch
+        sres = detect_cloth_voxels_smart(
+            pre_pos,
+            base_pitch=base_pitch,
+            hint_mask=is_cloth_vox if np.any(is_cloth_vox) else None,
+            hair_hint_mask=is_hair_vox if np.any(is_hair_vox) else None,
+            face_hint_mask=is_face_vox if np.any(is_face_vox) else None,
+            colors=np.clip(avg_cols, 0.0, 1.0),
+            part_ids=vox_parts,
+            metallic=avg_metal,
+            part_overrides=part_overrides,
+            detect_hair=True,
+        )
+        is_cloth_vox = sres.cloth_mask
+        is_hair_vox = sres.hair_mask
+        is_face_vox = sres.face_mask
+        smart_drape = sres.drape_weights
+        smart_hair_w = sres.hair_weights
+        part_summary = sres.part_summary
+
+    def _compute_drape_weights(pos_arr: np.ndarray, cloth_bool: np.ndarray) -> np.ndarray:
+        w = np.zeros(len(pos_arr), dtype=np.float32)
+        if np.any(cloth_bool):
+            cy = pos_arr[cloth_bool, 1]
+            y_top = float(cy.max())
+            y_bot = float(cy.min())
+            span = max(1e-4, y_top - y_bot)
+            # Top shoulder/collar anchor -> ~0.04 (still tagged cloth), bottom hem -> 1.0
+            norm = np.clip((y_top - cy) / span, 0.0, 1.0)
+            w[cloth_bool] = 0.04 + 0.96 * np.power(norm, 1.35)
+        return w
+
+
     raw_voxel_count = n_vox
-    active_coords = grid_coords
-    active_cols = np.clip(avg_cols, 0.0, 1.0)
-    active_emis = np.clip(avg_emis, 0.0, 1.0)
-    final_pos, final_size, final_col, final_emi, final_tier = [], [], [], [], []
+    final_pos, final_size, final_col, final_emi, final_tier, final_cloth = [], [], [], [], [], []
+    final_hair: List[np.ndarray] = []
+    final_drape: List[np.ndarray] = []
+    final_hair_w: List[np.ndarray] = []
+    final_part: List[np.ndarray] = []
+    final_metal: List[np.ndarray] = []
+
+    # Optional targeted 0.5cm Face Super-Sampling: re-voxelize ONLY face triangles at `face_pitch`
+    # so eyes/expression are razor-sharp while body/cloth/hair stay compact at 2cm..8cm!
+    use_face_super = (
+        face_pitch is not None
+        and float(face_pitch) > 0.0
+        and float(face_pitch) < base_pitch * 0.95
+        and np.isclose(base_pitch / float(face_pitch), round(base_pitch / float(face_pitch)))
+        and np.any(is_face_vox)
+    )
+    final_face: List[np.ndarray] = []
+    if use_face_super:
+        fp = float(face_pitch)
+        face_tier = nearest_tier(fp)
+        face_world_pos = ((grid_coords[is_face_vox]).astype(np.float32) + 0.5) * base_pitch
+        f_bmin = face_world_pos.min(axis=0) - base_pitch * 0.6
+        f_bmax = face_world_pos.max(axis=0) + base_pitch * 0.6
+        face_part_set = {int(pid) for pid, lbl in part_summary.items() if lbl == "face"}
+        f_coords_l, f_cols_l, f_emis_l, f_part_l, f_met_l = [], [], [], [], []
+        f_area = fp * fp
+        for prim in primitives:
+            tri_pos = (prim.tri_pos - bmin) * scale
+            if face_part_set:
+                if prim.part_id not in face_part_set and not prim.is_face:
+                    continue
+                tri_mask = np.ones(len(tri_pos), dtype=bool)
+            else:
+                t_min = tri_pos.min(axis=1)
+                t_max = tri_pos.max(axis=1)
+                tri_mask = np.all((t_max >= f_bmin[None, :]) & (t_min <= f_bmax[None, :]), axis=1)
+            if not np.any(tri_mask):
+                continue
+            tp_f = tri_pos[tri_mask]
+            e1 = tp_f[:, 1] - tp_f[:, 0]
+            e2 = tp_f[:, 2] - tp_f[:, 0]
+            areas = 0.5 * np.linalg.norm(np.cross(e1, e2), axis=1)
+            cnts = np.minimum(2500, np.maximum(1, np.ceil(areas / f_area * 3.0).astype(np.int32)))
+            remaining_samples -= int(cnts.sum()) + 3 * len(tp_f)
+            if remaining_samples < 0:
+                raise ValueError("Mesh exceeds sample budget during face refinement.")
+            t_idx = np.repeat(np.arange(len(tp_f), dtype=np.int32), cnts)
+            mf = len(t_idx)
+            r1 = np.sqrt(rng.random(mf, dtype=np.float32))
+            r2 = rng.random(mf, dtype=np.float32)
+            w0, w1, w2 = (1.0 - r1)[:, None], (r1 * (1.0 - r2))[:, None], (r1 * r2)[:, None]
+            fpts = np.concatenate([w0 * tp_f[t_idx, 0] + w1 * tp_f[t_idx, 1] + w2 * tp_f[t_idx, 2], tp_f.reshape(-1, 3)], axis=0)
+            in_box = np.all((fpts >= f_bmin[None, :]) & (fpts <= f_bmax[None, :]), axis=1)
+            if not np.any(in_box):
+                continue
+            if prim.tri_uv is not None:
+                uv_t = prim.tri_uv[tri_mask]
+                fuv = np.concatenate([w0 * uv_t[t_idx, 0] + w1 * uv_t[t_idx, 1] + w2 * uv_t[t_idx, 2], uv_t.reshape(-1, 2)], axis=0)[in_box]
+                fcols = _sample_texture(prim.base_texture, fuv) * prim.base_color_factor[None, :] if prim.base_texture is not None else np.broadcast_to(prim.base_color_factor[None, :], (int(in_box.sum()), 3)).copy()
+                femis = _sample_texture(prim.emissive_texture, fuv) * prim.emissive_factor[None, :] if prim.emissive_texture is not None else (np.broadcast_to(prim.emissive_factor[None, :], (int(in_box.sum()), 3)).copy() if np.any(prim.emissive_factor > 0.0) else np.zeros((int(in_box.sum()), 3), dtype=np.float32))
+            else:
+                nf_in = int(in_box.sum())
+                fcols = np.broadcast_to(prim.base_color_factor[None, :], (nf_in, 3)).copy()
+                femis = np.broadcast_to(prim.emissive_factor[None, :], (nf_in, 3)).copy() if np.any(prim.emissive_factor > 0.0) else np.zeros((nf_in, 3), dtype=np.float32)
+            factor = round(base_pitch / fp)
+            fine_coords = np.clip(np.floor(fpts[in_box] / fp), 0, dims * factor - 1).astype(np.int64)
+            parent = fine_coords // factor
+            keys = parent[:, 0] + dims[0] * (parent[:, 1] + dims[1] * parent[:, 2])
+            face_keep = np.isin(keys, uniq_keys[is_face_vox])
+            if not face_keep.any():
+                continue
+            f_coords_l.append(fine_coords[face_keep])
+            fcols, femis = fcols[face_keep], femis[face_keep]
+            f_cols_l.append(fcols)
+            f_emis_l.append(femis)
+            f_part_l.append(np.full(len(fcols), int(prim.part_id), dtype=np.int32))
+            f_met_l.append(np.full(len(fcols), float(prim.metallic_factor), dtype=np.float32))
+        if f_coords_l:
+            fa_ijk = np.concatenate(f_coords_l, axis=0)
+            fa_cols = np.concatenate(f_cols_l, axis=0)
+            fa_emis = np.concatenate(f_emis_l, axis=0)
+            fa_part = np.concatenate(f_part_l, axis=0)
+            fa_met = np.concatenate(f_met_l, axis=0)
+            fmin = fa_ijk.min(axis=0)
+            frel = fa_ijk - fmin
+            fdims = frel.max(axis=0) + 1
+            fkeys = frel[:, 0].astype(np.int64) + frel[:, 1].astype(np.int64) * int(fdims[0]) + frel[:, 2].astype(np.int64) * (int(fdims[0]) * int(fdims[1]))
+            fu_keys, finv, fcnt = np.unique(fkeys, return_inverse=True, return_counts=True)
+            nf = len(fu_keys)
+            fc_avg = np.zeros((nf, 3), dtype=np.float32)
+            fe_avg = np.zeros((nf, 3), dtype=np.float32)
+            for c in range(3):
+                fc_avg[:, c] = np.bincount(finv, weights=fa_cols[:, c], minlength=nf) / fcnt
+                fe_avg[:, c] = np.bincount(finv, weights=fa_emis[:, c], minlength=nf) / fcnt
+            fm_avg = (np.bincount(finv, weights=fa_met, minlength=nf) / fcnt).astype(np.float32)
+            fp_arr = np.zeros(nf, dtype=np.int32)
+            fp_arr[finv] = fa_part
+            fgx = (fu_keys % fdims[0]).astype(np.int32) + fmin[0]
+            fgy = ((fu_keys // fdims[0]) % fdims[1]).astype(np.int32) + fmin[1]
+            fgz = (fu_keys // (fdims[0] * fdims[1])).astype(np.int32) + fmin[2]
+            f_pos = (np.stack([fgx, fgy, fgz], axis=1).astype(np.float32) + 0.5) * fp
+            final_pos.append(f_pos)
+            final_size.append(np.full(nf, fp, dtype=np.float32))
+            final_col.append(np.clip(fc_avg, 0.0, 1.0))
+            final_emi.append(np.clip(fe_avg, 0.0, 1.0))
+            final_tier.append(np.full(nf, face_tier, dtype=np.uint8))
+            final_cloth.append(np.zeros(nf, dtype=bool))
+            final_hair.append(np.zeros(nf, dtype=bool))
+            final_face.append(np.ones(nf, dtype=bool))
+            final_drape.append(np.zeros(nf, dtype=np.float32))
+            final_hair_w.append(np.zeros(nf, dtype=np.float32))
+            final_part.append(fp_arr)
+            final_metal.append(fm_avg)
+
+    # Emit cloth & hair voxels directly at finest base_pitch (2cm) so PBD springs stay 100% intact
+    soft_vox = is_cloth_vox | is_hair_vox
+    if np.any(soft_vox):
+        s_coords = grid_coords[soft_vox]
+        s_pos = (s_coords.astype(np.float32) + 0.5) * base_pitch
+        final_pos.append(s_pos)
+        final_size.append(np.full(len(s_pos), base_pitch, dtype=np.float32))
+        final_col.append(np.clip(avg_cols[soft_vox], 0.0, 1.0))
+        final_emi.append(np.clip(avg_emis[soft_vox], 0.0, 1.0))
+        final_tier.append(np.full(len(s_pos), nearest_tier(base_pitch), dtype=np.uint8))
+        final_cloth.append(is_cloth_vox[soft_vox])
+        final_hair.append(is_hair_vox[soft_vox])
+        final_face.append(np.zeros(len(s_pos), dtype=bool))
+        if smart_drape is not None:
+            final_drape.append(smart_drape[soft_vox])
+        else:
+            final_drape.append(_compute_drape_weights(s_pos, is_cloth_vox[soft_vox]))
+        if smart_hair_w is not None:
+            final_hair_w.append(smart_hair_w[soft_vox])
+        else:
+            final_hair_w.append(np.where(is_hair_vox[soft_vox], 0.5, 0.0).astype(np.float32))
+        final_part.append(vox_parts[soft_vox])
+        final_metal.append(avg_metal[soft_vox])
+    # Remove coarse face cells only if a fine replacement was generated there.
+    replaced = np.zeros(n_vox, dtype=bool)
+    if final_face:
+        fine_parents = np.floor(final_pos[0] / base_pitch).astype(np.int64)
+        pk = fine_parents[:, 0] + dims[0] * (fine_parents[:, 1] + dims[1] * fine_parents[:, 2])
+        replaced = is_face_vox & np.isin(uniq_keys, pk)
+    rigid_mask = ~(soft_vox | replaced)
+    active_parts = vox_parts[rigid_mask]
+    active_metals = avg_metal[rigid_mask]
+    active_face = is_face_vox[rigid_mask]
+    active_coords = grid_coords[rigid_mask]
+    active_cols = np.clip(avg_cols[rigid_mask], 0.0, 1.0)
+    active_emis = np.clip(avg_emis[rigid_mask], 0.0, 1.0)
     min_kids = max(4, min(8, int(merge_min_children)))
     levels = max_merge_levels if adaptive_merge else 0
+    required_children = 8 if soft_vox.any() or is_face_vox.any() else min_kids
 
     for level in range(levels + 1):
+        if len(active_coords) == 0:
+            break
         pitch = base_pitch * 2**level
         keep = np.ones(len(active_coords), dtype=bool)
         if level < levels:
@@ -667,7 +1098,7 @@ def _voxelize_primitives(
             keys = parents[:, 0] + nx * (parents[:, 1] + ny * parents[:, 2])
             order = np.argsort(keys)
             _, starts, counts = np.unique(keys[order], return_index=True, return_counts=True)
-            merge = counts >= min_kids
+            merge = (counts >= required_children) & ~np.logical_or.reduceat(active_face[order], starts)
             for values, tol in ((active_cols, merge_color_tol), (active_emis, merge_color_tol * .7)):
                 ordered = values[order]
                 span = np.maximum.reduceat(ordered, starts) - np.minimum.reduceat(ordered, starts)
@@ -681,9 +1112,20 @@ def _voxelize_primitives(
             final_col.append(active_cols[keep])
             final_emi.append(active_emis[keep])
             final_tier.append(np.full(len(pos), nearest_tier(pitch), dtype=np.uint8))
+            final_cloth.append(np.zeros(len(pos), dtype=bool))
+            nk = len(pos)
+            final_hair.append(np.zeros(nk, dtype=bool))
+            final_face.append(active_face[keep])
+            final_drape.append(np.zeros(nk, dtype=np.float32))
+            final_hair_w.append(np.zeros(nk, dtype=np.float32))
+            final_part.append(active_parts[keep])
+            final_metal.append(active_metals[keep])
         if keep.all():
             break
 
+        active_parts = active_parts[order[starts[merge]]]
+        active_metals = np.add.reduceat(active_metals[order], starts)[merge] / counts[merge]
+        active_face = np.zeros(int(merge.sum()), dtype=bool)
         active_coords = parents[order[starts[merge]]]
         divisor = counts[merge, None].astype(np.float32)
         active_cols = np.add.reduceat(active_cols[order], starts)[merge] / divisor
@@ -694,10 +1136,24 @@ def _voxelize_primitives(
     colors = np.concatenate(final_col)
     emissive = np.concatenate(final_emi)
     tiers = np.concatenate(final_tier)
+    cloth_bool = np.concatenate(final_cloth)
     half = sizes[:, None] * .5
     lower = (positions - half).min(axis=0)
     upper = (positions + half).max(axis=0)
     positions -= [(lower[0] + upper[0]) * .5, lower[1], (lower[2] + upper[2]) * .5]
+
+    hair_bool = np.concatenate(final_hair, axis=0).astype(bool)
+    face_bool = np.concatenate(final_face, axis=0).astype(bool)
+    drape_w = np.concatenate(final_drape, axis=0).astype(np.float32)
+    hair_w = np.concatenate(final_hair_w, axis=0).astype(np.float32)
+    parts_out = np.concatenate(final_part, axis=0).astype(np.int32)
+    metals_out = np.concatenate(final_metal, axis=0).astype(np.float32)
+    sc_out = np.zeros(len(positions), dtype=np.uint8)
+    sc_out[cloth_bool] = 1
+    sc_out[hair_bool] = 2
+    sc_out[face_bool] = 3
+    if bake_soft_shading:
+        colors = bake_soft_material_shading(positions, colors, sc_out, drape_w, hair_w)
 
     return VoxelModel(
         name=name,
@@ -709,6 +1165,14 @@ def _voxelize_primitives(
         base_pitch=base_pitch,
         source_triangles=total_tris,
         raw_voxel_count=raw_voxel_count,
+        cloth_weights=drape_w,
+        hair_mask=hair_bool,
+        hair_weights=hair_w,
+        face_mask=face_bool,
+        soft_class=sc_out,
+        part_ids=parts_out,
+        metallic=metals_out,
+        part_summary=part_summary,
     )
 
 
@@ -721,6 +1185,10 @@ def voxelize_asset(
     merge_min_children: int = 6,
     max_merge_levels: int = 2,
     *,
+    auto_detect_soft: bool = False,
+    part_overrides: Optional[Dict[int, int]] = None,
+    bake_soft_shading: bool = False,
+    face_pitch: Optional[float] = None,
     max_samples: int = 2_000_000,
 ) -> VoxelModel:
     """Load one VOX model or sample static GLB/OBJ triangle surfaces.
@@ -732,7 +1200,7 @@ def voxelize_asset(
     ext = path.suffix.lower()
     if ext == ".vox":
         return load_vox(path, target_height=target_height)
-    if ext == ".glb":
+    if ext in (".glb", ".vrm"):
         prims = _parse_glb_primitives(path)
     elif ext == ".obj":
         prims = _parse_obj_primitives(path)
@@ -742,5 +1210,9 @@ def voxelize_asset(
         path.stem, prims, target_height=target_height, base_pitch=base_pitch,
         adaptive_merge=adaptive_merge, merge_color_tol=merge_color_tol,
         merge_min_children=merge_min_children, max_merge_levels=max_merge_levels,
+        auto_detect_soft=auto_detect_soft,
+        part_overrides=part_overrides,
+        bake_soft_shading=bake_soft_shading,
+        face_pitch=face_pitch,
         max_samples=max_samples,
     )
