@@ -39,6 +39,7 @@ import { CinematicCameraRig } from "/cinematic_camera_rig.js";
 import { autonomousDuel, cinematicSubjects } from "/duel_readability.js";
 import { tenShadowsLabels } from "/ten_shadows_status.js";
 import { bindFpsPointers, FpsControls, fpsSight, lookAfterDelta } from "/fps_controls.js";
+import { selectFpsLockTarget, trackFpsLockTarget } from "/arena/fps_target_lock.js";
 import { ApexOwFeelRig } from "/fps_feel_rig.js";
 import { FpsHandRig } from "/fps_hand_rig.js";
 import { FpsWatchGestures, isFpsDuelist, isWatchableDuelist, playerFpsGesture, preferredDuelist } from "/fps_gestures.js";
@@ -175,6 +176,7 @@ const cinematicRig = new CinematicCameraRig(camera, controls);
 const fpsHands = new FpsHandRig(camera);
 let fpsYaw = 0;
 let fpsPitch = -0.05;
+let fpsLockTargetId = null;
 const fpsInput = new FpsControls();
 const fpsMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
 const fpsFeel = new ApexOwFeelRig({ audio: animeAudio, reducedMotionQuery: fpsMotionQuery });
@@ -265,7 +267,7 @@ function renderFpsSkillbar(preset, watching = false) {
     : [["1","苍","lapse_blue"],["2","赫","reversal_red"],["3","虚式茈","hollow_purple"],["F","苍移/借楼","terrain_vault"],["5","无量空处","unlimited_void"],["6","无限制茈","unlimited_purple"],["7","落花","falling_blossom_emotion"],["8","缩域","shrink_domain"],["R","反转","rct"],["G","换宿傩","swap_actor"]];
   const action = ([k, lbl, icon]) => `<button type="button" class="fps-slot" data-fps-key="${k}"${k === "5" ? " data-domain-slot" : ""} aria-label="${lbl}"><kbd>${k}</kbd>${skillPixelMarkup(icon)}${lbl}</button>`;
   fpsUi.bar.innerHTML = `<span class="fps-who">${name} · 玩家第一视角</span>` +
-    [...slots, ["LMB","平A","basic_attack"], ["Space","瞬步","dash"], ["Shift","冲刺／爬墙／空闪","dash"]].map(action).join("");
+    [...slots, ["LMB","平A","basic_attack"], ["Tab","锁定目标","swap_actor"], ["Space","瞬步","dash"], ["Shift","冲刺／爬墙／空闪","dash"]].map(action).join("");
 }
 renderFpsSkillbar("gojo_satoru");
 for (const button of document.querySelectorAll("[data-skill-icon]")) {
@@ -1988,7 +1990,30 @@ const cameraModes = [
   ["player", "玩家控制"],
 ];
 
+function setFpsLockTarget(id) {
+  fpsLockTargetId = id;
+  fpsUi.cross.classList.toggle("target-locked", id !== null);
+}
+
+function toggleFpsLockTarget() {
+  if (!fpsInputEnabled() || !playerActorId) return;
+  if (fpsLockTargetId !== null) {
+    setFpsLockTarget(null);
+    showToast("目标已解锁");
+    return;
+  }
+  const actors = state?.actors ?? [];
+  const player = actors.find(({ id }) => id === playerActorId);
+  const target = selectFpsLockTarget(player, actors, fpsYaw, fpsPitch);
+  if (!target) {
+    showToast("准星附近没有可锁定的对手");
+    return;
+  }
+  setFpsLockTarget(target.id);
+}
+
 function clearFpsInput() {
+  setFpsLockTarget(null);
   fpsFeel.reset();
   if (cameraMode === "player" && playerActorId && pressedKeys.has("shift")
       && socket?.readyState === WebSocket.OPEN && !sceneFramePending()) {
@@ -2071,7 +2096,7 @@ function setCameraMode(mode) {
     if (controlled) setPlayerFpsActor(controlled);
     showToast(window.matchMedia("(pointer: coarse)").matches
       ? "左侧滑动移动 · 右侧拖动转向、轻点平A · 点技能栏施术或瞬步"
-      : "点击锁定鼠标，再点平A · WASD 移动 · 空格瞬步 · Shift 踏空／走壁 · 1–6 结印 · G 换人 · P 退出");
+      : "点击锁定鼠标，再点平A · Tab 锁定／解锁 · WASD 移动 · 空格瞬步 · Shift 踏空／走壁 · 1–6 结印 · G 换人 · P 退出");
   } else if (isSpectator) {
     spectatorAutoFollow = true;
     spectatorActorId = "";
@@ -2288,6 +2313,14 @@ function updateCamera(dt) {
       return;
     }
     if (playerActorId !== actor.id) setPlayerFpsActor(actor);
+    if (fpsLockTargetId !== null && fpsInputEnabled()) {
+      const target = state.actors.find(({ id }) => id === fpsLockTargetId);
+      const aim = trackFpsLockTarget(actor, target, fpsYaw, fpsPitch, dt);
+      if (aim) {
+        fpsYaw = aim.yaw;
+        fpsPitch = aim.pitch;
+      } else setFpsLockTarget(null);
+    }
     fpsHands.setVisible(true);
     const axes = fpsInput.axes(pressedKeys);
     const now = performance.now();
@@ -3325,6 +3358,12 @@ function bindUi() {
     if (event.target.closest("input, textarea, select")
       || (key === " " && event.target.closest("button, summary"))) return;
     if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (key === "tab" && !event.shiftKey && !event.target.closest("[contenteditable]")
+        && fpsInputEnabled() && playerActorId) {
+      event.preventDefault();
+      if (!event.repeat) toggleFpsLockTarget();
+      return;
+    }
     if (cameraMode === "player" && (!ui.promptDock.hidden || !skillAB.dock.hidden)) return;
     if (sceneFramePending() && (
       /^[j1-6 ]$|^shift$/.test(key) || (cameraMode === "player" && /^[wasdr]$/.test(key))
@@ -3436,6 +3475,7 @@ function bindUi() {
     if (!key || !fpsInputEnabled()) return;
     if (key==="Space") dashFps();
     else if (key==="Shift") { sendPlayerShift("down"); sendPlayerShift("up"); }
+    else if (key==="Tab") toggleFpsLockTarget();
     else if(key==="LMB") fpsPrimaryAttack();
     else if(key==="R") send({type:"rct_ct_recovery",actor_id:playerActorId});
     else if(key==="G") {
@@ -3448,6 +3488,7 @@ function bindUi() {
     enabled: fpsInputEnabled,
     releaseKeys: clearFpsInput,
     look(dx,dy,touch) {
+      if (fpsLockTargetId !== null) return;
       [fpsYaw,fpsPitch] = lookAfterDelta(fpsYaw,fpsPitch,dx,dy,touch);
       fpsFeel.onLookDelta(dx, dy);
     },

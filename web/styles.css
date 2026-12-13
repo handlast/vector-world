@@ -635,6 +635,11 @@ body.fps-sukuna #fps-crosshair {
   --reticle: #ff4769;
   --reticle-glow: rgba(255, 71, 105, 0.62);
 }
+#fps-crosshair.target-locked {
+  outline: 2px solid #fff0a6;
+  outline-offset: 5px;
+  border-radius: 4px;
+}
 #fps-crosshair.pulse {
   transform: translate(-50%, -50%) scale(1.32);
 }
