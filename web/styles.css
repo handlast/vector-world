@@ -626,7 +626,7 @@ body.domain-hud-active .message-pill { top: calc(var(--hud-top) + 141px); }
   top: 50%;
   width: 24px;
   height: 24px;
-  transform: translate(-50%, -50%);
+  transform: translate(-50%, -50%) scale(var(--feel-spread, 1));
   pointer-events: none;
   z-index: 30;
   transition: transform 90ms ease-out;

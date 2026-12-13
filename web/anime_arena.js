@@ -39,6 +39,7 @@ import { CinematicCameraRig } from "/cinematic_camera_rig.js";
 import { autonomousDuel, cinematicSubjects } from "/duel_readability.js";
 import { tenShadowsLabels } from "/ten_shadows_status.js";
 import { bindFpsPointers, FpsControls, fpsSight, lookAfterDelta } from "/fps_controls.js";
+import { ApexOwFeelRig } from "/fps_feel_rig.js";
 import { FpsHandRig } from "/fps_hand_rig.js";
 import { FpsWatchGestures, isFpsDuelist, isWatchableDuelist, playerFpsGesture, preferredDuelist } from "/fps_gestures.js";
 import { ArenaSceneFrames, isCompleteVectorSnapshot } from "/arena_scene_frames.js";
@@ -176,6 +177,7 @@ let fpsYaw = 0;
 let fpsPitch = -0.05;
 const fpsInput = new FpsControls();
 const fpsMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+const fpsFeel = new ApexOwFeelRig({ audio: animeAudio, reducedMotionQuery: fpsMotionQuery });
 const fpsViewRay = new THREE.Vector3();
 let nonFpsFov = 46;
 let fpsStrideAt = -Infinity;
@@ -344,6 +346,7 @@ let hurtVignetteAlpha = 0;
 let hitmarkerAlpha = 0;
 let hitmarkerColor = "#ffffff";
 const prevActorHpMap = new Map();
+const lastHitSeq = new Map();
 
 const hurtVignette = $("#fps-hurt-vignette");
 const hitmarker = $("#fps-hitmarker");
@@ -353,10 +356,11 @@ function flashHurtVignette(intensity = 0.85) {
   cameraShake = Math.max(cameraShake, 0.24 * Math.min(1.5, intensity + 0.35));
 }
 
-function flashHitmarker(heavy = false) {
+function flashHitmarker(heavy = false, tier = null) {
   hitmarkerAlpha = 1.0;
-  hitmarkerColor = heavy ? "#ffd15c" : "#ffffff";
+  hitmarkerColor = tier === "kill" ? "#ff4d6a" : (heavy ? "#ffd15c" : "#ffffff");
   cameraShake = Math.max(cameraShake, heavy ? 0.14 : 0.06);
+  fpsFeel.onHitConfirm(tier ?? (heavy ? "heavy" : "light"));
 }
 let manualCameraUntil = 0;
 let cinematicImpactUntil = 0;
@@ -1985,6 +1989,7 @@ const cameraModes = [
 ];
 
 function clearFpsInput() {
+  fpsFeel.reset();
   if (cameraMode === "player" && playerActorId && pressedKeys.has("shift")
       && socket?.readyState === WebSocket.OPEN && !sceneFramePending()) {
     send({type:"player_shift", actor_id:playerActorId, phase:"cancel"});
@@ -2105,11 +2110,13 @@ function castFpsSlot(key) {
 
 function dashFps() {
   if (!fpsInputEnabled() || !playerActorId) return;
-  send({type:"player_dash", actor_id:playerActorId, ...fpsInput.axes(pressedKeys), yaw:fpsYaw});
+  const axes = fpsInput.axes(pressedKeys);
+  sendFpsAction({type:"player_dash", actor_id:playerActorId, ...axes, yaw:fpsYaw});
 }
 function traverseFps() {
   if (!fpsInputEnabled() || !playerActorId) return;
-  send({type:"player_traverse", actor_id:playerActorId, ...fpsInput.axes(pressedKeys), yaw:fpsYaw});
+  const axes = fpsInput.axes(pressedKeys);
+  sendFpsAction({type:"player_traverse", actor_id:playerActorId, ...axes, yaw:fpsYaw});
 }
 function sendPlayerShift(phase) {
   if (!fpsInputEnabled() || !playerActorId) return;
@@ -2156,8 +2163,20 @@ function updateImbuedPunchBursts(dt) {
 }
 function fpsPrimaryAttack() {
   if (!fpsInputEnabled() || !playerActorId) return;
-  if (send({type:"player_attack",actor_id:playerActorId,...fpsSight(fpsYaw,fpsPitch)})) {
+  sendFpsAction({type:"player_attack",actor_id:playerActorId,...fpsSight(fpsYaw,fpsPitch)});
+}
+
+// Keep at most one pending input per action while the socket is congested.
+// Never replay an already transmitted command or a server rejection.
+function sendFpsAction(command) {
+  if (fpsFeel.enabled && socket?.readyState === WebSocket.OPEN && socket.bufferedAmount > 4096) {
+    fpsFeel.buffer.push(command.type, command);
+    return;
+  }
+  fpsFeel.buffer.consume(command.type);
+  if (send(command) && command.type === "player_attack") {
     if (!state?.vector_loadouts?.[playerActorId]?.LMB) {
+      fpsFeel.onPrimaryAttack();
       const actor = state?.actors?.find(a => a.id === playerActorId);
       const motion = BASIC_ATTACK_CYCLES[actor?.preset]?.[0];
       fpsHands.triggerGesture(motion ? `basic:${motion}` : "punch", .30);
@@ -2270,13 +2289,15 @@ function updateCamera(dt) {
     }
     if (playerActorId !== actor.id) setPlayerFpsActor(actor);
     fpsHands.setVisible(true);
-    syncFirstPersonLens();
     const axes = fpsInput.axes(pressedKeys);
     const now = performance.now();
     if (fpsLastAnchor && Math.hypot(actor.pos[0]-fpsLastAnchor[0],actor.pos[2]-fpsLastAnchor[1])>.015) fpsStrideAt = now;
     fpsLastAnchor = [actor.pos[0],actor.pos[2]];
     const isMoving = (axes.forward !== 0 || axes.strafe !== 0) && now-fpsStrideAt < 100;
-    fpsHands.update(dt, isMoving, playerFpsGesture(state, actor.id) ?? undefined);
+    const gesture = playerFpsGesture(state, actor.id);
+    fpsFeel.onSprintChange(isMoving && actor.locomotion_mode === "sprint");
+    fpsFeel.onChargeChange(Boolean(actor.slash_charge || gesture?.stage === "windup"));
+    fpsHands.update(dt, isMoving, gesture ?? undefined);
     syncLinkedHands(fpsHands, actor);
     const lookDir = fpsViewRay.set(
       -Math.sin(fpsYaw) * Math.cos(fpsPitch),
@@ -2288,6 +2309,15 @@ function updateCamera(dt) {
     camera.position.set(actor.pos[0], firstPersonEyeY(actor), actor.pos[2]);
     cameraShake = 0;
     camera.lookAt(lookDir.add(camera.position));
+    fpsFeel.update({
+      dt,
+      camera,
+      baseFov: firstPersonFov(camera.aspect),
+      actor,
+      axes: isMoving ? axes : null,
+      fpsHands,
+      crosshairEl: fpsUi.cross,
+    });
   } else {
     fpsHands.setVisible(false);
     const now = performance.now();
@@ -2483,10 +2513,14 @@ function updateHud(nextState) {
         const drop = prevHp - actor.hp;
         if (actor.id === controlledId && cameraMode === "player") {
           flashHurtVignette(Math.min(1.0, 0.38 + drop / 95));
-        } else if (cameraMode === "player") {
-          flashHitmarker(drop >= 38);
         }
       }
+      const hit = actor.fps_hit;
+      if (actor.id === controlledId && cameraMode === "player" && actor.player_controlled &&
+          hit && hit.seq > (lastHitSeq.get(actor.id) ?? hit.seq)) {
+        flashHitmarker(hit.tier !== "light", hit.tier);
+      }
+      lastHitSeq.set(actor.id, hit?.seq ?? 0);
       prevActorHpMap.set(actor.id, actor.hp);
     }
   }
@@ -2731,21 +2765,20 @@ function connectWebSocket() {
         if (!fullFrameTimedOut) ui.socketStatus.textContent = "等待完整向量场景";
       }
       if (skillAB.acknowledge(payload)) return;
+      if (cameraMode === "player" && !skillAB.active && !sceneFramePending()) {
+        fpsFeel.acknowledge(payload, playerActorId, fpsInput.axes(pressedKeys).strafe);
+      }
       if (payload.command === "slash_charge" ||
           (["start", "release", "cancel"].includes(payload.phase) && ["dismantle", "cleave"].includes(payload.skill))) {
         if (!payload.ok && payload.phase === "start") {
           slashHold = null;
           fpsUi.cross.classList.remove("charging-slash");
         }
-        if (payload.ok && payload.phase === "release" && cameraMode === "player") {
+        if (payload.ok && payload.phase === "release" && payload.actor === playerActorId && cameraMode === "player") {
           fpsHands.triggerGesture(payload.skill === "cleave" ? "sign_cleave" : "sign_dismantle", 0.24);
           pulseCrosshair();
         }
         return;
-      }
-      if (payload.command === "player_attack" && cameraMode === "player") {
-        if (payload.ok && payload.target && payload.actor === playerActorId) pulseCrosshair();
-        return; // A hand swinging is not evidence of contact.
       }
       if (payload.command === "player_traverse" && cameraMode === "player") {
         if (payload.ok) showToast(payload.mode === "wall_run" ? "走壁" : "踏空");
@@ -2770,22 +2803,23 @@ function connectWebSocket() {
       }
       if (payload.command === "player_shift" && cameraMode === "player") {
         if (payload.ok && payload.mode === "climb") showToast("墙面疾走 (Shift)");
-        else if (payload.ok && payload.mode === "air_dash") showToast("空中瞬步");
+        else if (payload.ok && payload.triggered === "air_dash") showToast("空中瞬步");
         return;
       }
       if (payload.command === "player_attack" && cameraMode === "player") {
+        if (payload.actor !== playerActorId) return;
+        if (payload.ok && payload.target) pulseCrosshair();
         const imbuedSkill = payload.imbued?.skill || payload.imbued_consumed;
         if (imbuedSkill === "lapse_blue" || imbuedSkill === "reversal_red") {
           const isRed = imbuedSkill === "reversal_red";
-          triggerImpact(isRed ? "red_punch" : "blue_punch");
-          pulseCrosshair();
+          if (payload.ok) triggerImpact(isRed ? "red_punch" : "blue_punch");
           fpsHands.triggerGesture(isRed ? "sign_red" : "sign_blue", isRed ? 0.30 : 0.28);
           if (payload.ok && Array.isArray(payload.contact)) spawnImbuedPunchBurst(payload.contact, imbuedSkill);
           showToast(isRed
             ? (payload.ok ? "赫拳命中 · 赤色冲击波" : "赫拳挥空 · 附魔已消耗")
             : (payload.ok ? "苍拳命中 · 术式牵引" : "苍拳挥空 · 附魔已消耗"));
-          return;
         }
+        return;
       }
       if (payload.ok && payload.command === "player_dash" && cameraMode === "player") {
         if (payload.blocked) showToast("瞬步被障碍截停");
@@ -2972,6 +3006,8 @@ function applyState(payload, reset, fullVectorFrame) {
     floatingLayer.replaceChildren();
     for (const ghost of ghosts.splice(0)) scene.remove(ghost.object);
     updateLightning(Infinity);
+    prevActorHpMap.clear();
+    lastHitSeq.clear();
     impactPulses.reset();
     slashContactFx.reset();
     dismantleContactFx.reset();
@@ -3208,6 +3244,13 @@ function animate() {
       }
     }
   }
+  if (fpsFeel.buffer.queue.size && fpsInputEnabled() && socket?.readyState === WebSocket.OPEN
+      && socket.bufferedAmount <= 4096) {
+    for (const key of [...fpsFeel.buffer.queue.keys()]) {
+      const command = fpsFeel.buffer.consume(key)?.payload;
+      if (command?.actor_id === playerActorId) sendFpsAction(command);
+    }
+  }
   sendPlayerMovement();
   updateGhosts(dt);
   updateLightning(dt);
@@ -3404,7 +3447,10 @@ function bindUi() {
   bindFpsPointers(renderer.domElement, fpsInput, {
     enabled: fpsInputEnabled,
     releaseKeys: clearFpsInput,
-    look(dx,dy,touch) { [fpsYaw,fpsPitch] = lookAfterDelta(fpsYaw,fpsPitch,dx,dy,touch); },
+    look(dx,dy,touch) {
+      [fpsYaw,fpsPitch] = lookAfterDelta(fpsYaw,fpsPitch,dx,dy,touch);
+      fpsFeel.onLookDelta(dx, dy);
+    },
     attack: fpsPrimaryAttack,
     secondary() {
       if (playerActorId && state?.vector_loadouts?.[playerActorId]?.RMB)
@@ -3673,6 +3719,7 @@ window.__ANIME_ARENA__ = {
   setCameraMode,
   cycleCameraMode,
   visualBench,
+  fpsFeel,
   captureDataURL() {
     renderArenaFrame();
     return renderer.domElement.toDataURL("image/png");

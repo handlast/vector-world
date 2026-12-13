@@ -42,6 +42,12 @@ export class AnimeAudioSynth {
 
       lpf.connect(comp).connect(gain).connect(this.ctx.destination);
       this.master = lpf;
+      // Crisp high-presence bus for Overwatch/Apex hitmarkers, swings & movement SFX
+      // (bypasses the 2400Hz chant lowpass while staying protected by the compressor).
+      const sfxGain = this.ctx.createGain();
+      sfxGain.gain.value = 0.85;
+      sfxGain.connect(comp);
+      this.sfxBus = sfxGain;
     } catch {
       this.ctx = null;
       this.master = null;
@@ -209,5 +215,154 @@ export class AnimeAudioSynth {
       osc.start(now);
       osc.stop(now + 0.50);
     }
+  }
+
+  _sfxReady(kind, minIntervalMs = 35) {
+    if (this.muted || !this.ctx || !this.sfxBus || this.ctx.state !== "running") return false;
+    const nowMs = performance.now();
+    const prev = this.lastPlayedByKind.get(kind) ?? -Infinity;
+    if (nowMs - prev < minIntervalMs) return false;
+    this.lastPlayedByKind.set(kind, nowMs);
+    return true;
+  }
+
+  _makeNoiseBuffer(durationSec = 0.14) {
+    const ctx = this.ctx;
+    this.noiseBuffers ??= new Map();
+    if (this.noiseBuffers.has(durationSec)) return this.noiseBuffers.get(durationSec);
+    const len = Math.max(64, Math.floor(ctx.sampleRate * durationSec));
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < len; i += 1) ch[i] = Math.random() * 2 - 1;
+    this.noiseBuffers.set(durationSec, buf);
+    return buf;
+  }
+
+  /**
+   * Overwatch-style tiered hit confirmation SFX ("light" | "heavy" | "crit" | "kill").
+   * Pitch gently rises across combo hits for crisp tactile escalation.
+   */
+  playFpsHit(tier = "light", combo = 1) {
+    if (!this._sfxReady(`fps_hit_${tier}`, 28)) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const pitchBoost = 1 + Math.min(6, Math.max(0, combo - 1)) * 0.032;
+
+    // 1. Crisp OW transient tick (high-passed short snap)
+    const tick = ctx.createOscillator();
+    const tickGain = ctx.createGain();
+    tick.type = "triangle";
+    const baseFreq = (tier === "crit" || tier === "kill" ? 3100 : tier === "heavy" ? 2450 : 3650) * pitchBoost;
+    tick.frequency.setValueAtTime(baseFreq, now);
+    tick.frequency.exponentialRampToValueAtTime(baseFreq * 0.52, now + 0.038);
+    tickGain.gain.setValueAtTime(0.001, now);
+    tickGain.gain.linearRampToValueAtTime(tier === "light" ? 0.20 : 0.28, now + 0.003);
+    tickGain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+    tick.connect(tickGain).connect(this.sfxBus);
+    tick.start(now);
+    tick.stop(now + 0.05);
+
+    // 2. Heavy / Crit metallic "dink" + sub punch
+    if (tier === "heavy" || tier === "crit" || tier === "kill") {
+      const bell = ctx.createOscillator();
+      const bellGain = ctx.createGain();
+      bell.type = "sine";
+      const bellFreq = (tier === "kill" ? 1760 : tier === "crit" ? 2093 : 1396) * pitchBoost;
+      bell.frequency.setValueAtTime(bellFreq, now + 0.006);
+      bellGain.gain.setValueAtTime(0.001, now + 0.006);
+      bellGain.gain.linearRampToValueAtTime(0.24, now + 0.012);
+      bellGain.gain.exponentialRampToValueAtTime(0.001, now + (tier === "kill" ? 0.24 : 0.13));
+      bell.connect(bellGain).connect(this.sfxBus);
+      bell.start(now + 0.006);
+      bell.stop(now + 0.26);
+
+      const sub = ctx.createOscillator();
+      const subGain = ctx.createGain();
+      sub.type = "sine";
+      sub.frequency.setValueAtTime(tier === "kill" ? 135 : 115, now);
+      sub.frequency.exponentialRampToValueAtTime(42, now + 0.11);
+      subGain.gain.setValueAtTime(0.28, now);
+      subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+      sub.connect(subGain).connect(this.sfxBus);
+      sub.start(now);
+      sub.stop(now + 0.13);
+    }
+  }
+
+  /** Apex-style tight air-cut whoosh on dash / blink / air-strafe. */
+  playFpsDash() {
+    if (!this._sfxReady("fps_dash", 70)) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this._makeNoiseBuffer(0.16);
+    const bp = ctx.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.frequency.setValueAtTime(520, now);
+    bp.frequency.exponentialRampToValueAtTime(2400, now + 0.09);
+    bp.frequency.exponentialRampToValueAtTime(750, now + 0.15);
+    bp.Q.value = 1.6;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.22, now + 0.018);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    src.connect(bp).connect(gain).connect(this.sfxBus);
+    src.start(now);
+  }
+
+  /** Snappy primary attack air-cut swoosh. */
+  playFpsSwing() {
+    if (!this._sfxReady("fps_swing", 65)) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this._makeNoiseBuffer(0.09);
+    const bp = ctx.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.frequency.setValueAtTime(1600, now);
+    bp.frequency.exponentialRampToValueAtTime(480, now + 0.08);
+    bp.Q.value = 1.2;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.15, now + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
+    src.connect(bp).connect(gain).connect(this.sfxBus);
+    src.start(now);
+  }
+
+  /** Grounded Apex landing thud scaled by fall speed. */
+  playFpsLand(strength = 1.0) {
+    if (!this._sfxReady("fps_land", 110)) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const s = Math.max(0.35, Math.min(1.5, Number(strength) || 1));
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(92, now);
+    osc.frequency.exponentialRampToValueAtTime(34, now + 0.09);
+    gain.gain.setValueAtTime(0.20 * s, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+    osc.connect(gain).connect(this.sfxBus);
+    osc.start(now);
+    osc.stop(now + 0.10);
+  }
+
+  /** Overwatch-style crisp ability activation transient. */
+  playFpsCast(heavy = false) {
+    if (!this._sfxReady("fps_cast", 80)) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(heavy ? 620 : 880, now);
+    osc.frequency.exponentialRampToValueAtTime(heavy ? 1240 : 1480, now + 0.075);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(heavy ? 0.18 : 0.13, now + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.10);
+    osc.connect(gain).connect(this.sfxBus);
+    osc.start(now);
+    osc.stop(now + 0.11);
   }
 }

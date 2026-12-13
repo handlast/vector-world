@@ -645,6 +645,7 @@ def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIP
         target.hp = 0.0
         target.dead = True
 
+    combat_feel.confirm_player_hit(attacker, target, actual, critical=skill_name == "black_flash")
     if actual > 0 and skill_name in body_links.CUTS:
         parts = (body_attachment[2]["body_part"],) if body_attachment and "body_part" in body_attachment[2] else ()
         point = body_attachment[1] if body_attachment else (impact[0] if impact else None)

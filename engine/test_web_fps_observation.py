@@ -13,6 +13,22 @@ class WebFpsObservationTest(unittest.TestCase):
     def actors(self):
         return {actor["id"]: actor for actor in self.bridge.public_state()["actors"]}
 
+    def test_feedback_is_scoped_to_the_attacker_and_survives_target_removal(self):
+        import combat_feel
+        attacker, victim = self.gojo, self.sukuna
+        attacker._player_controlled = True
+        attacker._jump_vy = -7.5
+        combat_feel.confirm_player_hit(attacker, victim, 0)
+        self.assertIsNone(self.actors()[attacker.identifier]["fps_hit"])
+        combat_feel.confirm_player_hit(attacker, victim, 42)
+        snapshot = self.actors()
+        self.assertEqual(snapshot[attacker.identifier]["fps_hit"], {"seq": 1, "tier": "heavy"})
+        self.assertEqual(snapshot[attacker.identifier]["vertical_speed"], -7.5)
+        self.assertIsNone(snapshot[victim.identifier]["fps_hit"])
+        victim.dead = True
+        combat_feel.confirm_player_hit(attacker, victim, 5)
+        self.assertEqual(self.actors()[attacker.identifier]["fps_hit"], {"seq": 2, "tier": "kill"})
+
     def test_windup_is_per_actor_not_taken_from_the_shared_chant(self):
         self.gojo.ai_pending_skill = "lapse_blue"
         self.gojo.ai_telegraph = 0.4

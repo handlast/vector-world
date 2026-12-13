@@ -26,6 +26,15 @@ import surface_cut
 SPIDERWEB_BURST_DELAY = .30
 
 
+def confirm_player_hit(attacker, target, damage, *, critical=False):
+    """One sequenced feedback cue per player, independent of victim visibility."""
+    if not getattr(attacker, "_player_controlled", False) or attacker is target or damage <= 0:
+        return
+    seq = getattr(attacker, "_fps_hit", {}).get("seq", 0) + 1
+    tier = "kill" if not target.alive else "crit" if critical else "heavy" if damage >= 38 else "light"
+    attacker._fps_hit = {"seq": seq, "tier": tier}
+
+
 @dataclass(frozen=True)
 class SpiderwebFracture:
     at: float

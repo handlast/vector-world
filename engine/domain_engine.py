@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 import body_links
+import combat_feel
 from collections import deque
 from dataclasses import dataclass, field, replace
 
@@ -847,6 +848,7 @@ class DomainManager:
         else:
             target.hp = max(0.0, target.hp - damage)
         applied = max(0.0, before - target.hp)
+        combat_feel.confirm_player_hit(self._actors(game).get(dom.owner_id), target, applied)
         if dom.spec.sure_hit_effect == "endless_slash":
             body_links.record_hit(game, target, "malevolent_shrine", applied)
         if family and target.alive and applied > _EPSILON and hasattr(target, "register_adaptation"):
@@ -1208,7 +1210,9 @@ class DomainManager:
                         target.apply_hp_damage(burst)
                     else:
                         target.hp = max(0.0, target.hp - burst)
-                    self.notify_owner_damaged(game, target.identifier, max(0.0, before - target.hp))
+                    applied = max(0.0, before - target.hp)
+                    combat_feel.confirm_player_hit(owner, target, applied)
+                    self.notify_owner_damaged(game, target.identifier, applied)
         sound_fx.play("fuga")
         self._emit(game, f"灶·开 (THERMOBARIC FUGA)！{dom.spec.display_name} 引爆建筑粉尘！")
 
@@ -1257,7 +1261,9 @@ class DomainManager:
                     target.apply_hp_damage(dmg)
                 else:
                     target.hp = max(0.0, target.hp - dmg)
-                self.notify_owner_damaged(game, tid, max(0.0, before - target.hp))
+                applied = max(0.0, before - target.hp)
+                combat_feel.confirm_player_hit(self._actors(game).get(wave.owner_id), target, applied)
+                self.notify_owner_damaged(game, tid, applied)
                 if kb > 0.0:
                     dx, dz = tx - cx, tz - cz
                     horiz = math.hypot(dx, dz)

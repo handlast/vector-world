@@ -964,6 +964,8 @@ class ArenaBridge:
                         "body_radius": round(self._body_dims(actor)[2],4)} if self._metric_scene() else {}),
                     "pose": self._actor_pose(actor),
                     "hit_flash": round(float(getattr(actor, "_hit_flash", 0.0)), 3),
+                    "fps_hit": getattr(actor, "_fps_hit", None),
+                    "vertical_speed": round(float(getattr(actor, "_jump_vy", 0.0)), 3),
                     "last_hit_damage": round(float(getattr(actor, "_last_hit_damage", 0.0)), 1),
                     "tags": self._actor_tags(actor),
                     "void_controlled": bool(sources),
@@ -1739,7 +1741,7 @@ class ArenaBridge:
             raise ValueError("command must be an object")
         kind = str(command.get("type") or command.get("command") or "").strip()
         if kind == "slash_charge":
-            return self._handle_slash_charge(command)
+            return {**self._handle_slash_charge(command), "actor": command.get("actor_id")}
         if kind == "skill_ab_setup":
             return self._setup_skill_ab(command.get("variant"))
         if kind == "skill_ab_cast":
@@ -1931,6 +1933,7 @@ class ArenaBridge:
                 and chant.fps_direction is not None
             ):
                 chant.fps_direction = sight.direction
+            skill = None
             if skill_key:
                 loadout = getattr(actor, "_vector_loadout", None)
                 if loadout is not None and skill_key in ("1", "2", "3", "4", "5") and loadout.get(skill_key):
@@ -2036,6 +2039,7 @@ class ArenaBridge:
                 "ok": True,
                 "actor": actor.identifier,
                 "pos": [actor.anchor[0], actor.anchor[1]],
+                **({"skill": skill} if skill is not None else {}),
                 "blocked": blocked,
             }
         if kind == "rct_ct_recovery":
@@ -2115,7 +2119,8 @@ class ArenaBridge:
                 hit_pos = boss_ai._actor_pos(opponent)
 
             import melee_combos
-            return melee_combos.execute_melee_attack(
+            before = opponent.hp
+            result = melee_combos.execute_melee_attack(
                 self,
                 actor,
                 opponent,
@@ -2124,9 +2129,8 @@ class ArenaBridge:
                 imbued_skill=imbued_skill,
                 punch_direction=sight.direction if sight else None,
             )
-            self.director._emit_cue("chant_beat", beat=step, total=4, color="#5cf4ff")
-            return {"ok": True, "command": kind, "actor": actor.identifier, "target": opponent.identifier,
-                    "contact": list(hit_pos), "action": act_name, "combo_step": step + 1}
+            combat_feel.confirm_player_hit(actor, opponent, before - opponent.hp, critical=result.get("black_flash"))
+            return result
         if kind == "player_traverse":
             import vertical_traversal
             actor = self._actor(str(command.get("actor_id", "")))
