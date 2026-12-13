@@ -427,7 +427,11 @@ class SukunaVfxWiringWsTests(unittest.TestCase):
                     return pr
 
                 with b._state_lock:
-                    sukuna._player_controlled = False
+                    # Keep the caster stationary until the server binds the field
+                    # center. An AI step before the WS command moves the origin.
+                    sukuna._player_controlled = True
+                    sukuna.anchor = (0.0, -4.0)
+                    sukuna.knockback_vel = [0.0, 0.0]
                     sukuna.ai_cooldown = 0.0
                     gojo.anchor, gojo.base_y = (15.0, -4.0), 0.0
                     gojo.hp = gojo.max_hp = 1000.0
@@ -446,6 +450,8 @@ class SukunaVfxWiringWsTests(unittest.TestCase):
                         break
                 with b._state_lock:
                     dom = g.domain_manager.active[sukuna.identifier]
+                    for probe, expected in ((p199, 199.), (p250, 250.), (p301, 301.)):
+                        self.assertAlmostEqual(math.dist(probe.anchor, dom.center[::2]), expected)
                     dom.dust_fuel = 100.0
                     sukuna._player_controlled = False
                     sukuna.ai_cooldown = 0.0
