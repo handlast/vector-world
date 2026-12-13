@@ -1,0 +1,118 @@
+import * as THREE from "three";
+import {facadeProfileFor} from "./facades/facade_profiles.js";
+import {facadeShaderMaterial} from "./facades/facade_shader_material.js";
+import {buildMaterial1024LutData} from "../../shibuya_materials_lut.js";
+
+const response = await fetch("./scramble_source_layout.json");
+if (!response.ok) throw new Error("涩谷路口布局读取失败");
+const layout = await response.json();
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xa3b5c4);
+const renderer = new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = .92;
+renderer.setPixelRatio(Math.min(1.5, devicePixelRatio));
+document.body.prepend(renderer.domElement);
+
+const sun = new THREE.DirectionalLight(0xffedcf,2.1);
+sun.position.set(-52,80,30);
+scene.add(sun,new THREE.HemisphereLight(0xddeeff,0x9f9783,1.6));
+const unpacked = buildMaterial1024LutData();
+const material = (id,color) => new THREE.MeshStandardMaterial({
+  color, roughness:unpacked[id*4]/255, metalness:unpacked[id*4+1]/255, side:THREE.DoubleSide,
+});
+const pave=material(35,0x99958a), asphalt=material(32,0x3c444b), paint=material(34,0xe5e4d8);
+const wall=material(2,0x7a8c99), roof=material(5,0x99a6ad), sourceWall=material(2,0x8f989f);
+function toShape([outer,...holes]){
+ const points=ring=>ring.map(([x,z])=>new THREE.Vector2(x,-z));
+ const shape=new THREE.Shape(points(outer));
+ shape.holes=holes.map(ring=>new THREE.Path(points(ring)));
+ return shape;
+}
+function surface(rings,y,mat){
+ const geo=new THREE.ShapeGeometry(toShape(rings));
+ geo.rotateX(-Math.PI/2);
+ const mesh=new THREE.Mesh(geo,mat);mesh.position.y=y;scene.add(mesh);
+}
+const [x0,z0,x1,z1] = layout.bounds;
+surface([[[x0,z0],[x1,z0],[x1,z1],[x0,z1]]],-.08,pave);
+for(const rings of layout.roads)surface(rings,0.,asphalt);
+for(const rings of layout.walkways)surface(rings,.009,pave);
+const markGeometry=[];
+for(const mark of layout.marks) {
+ const [a,b,c,d] = mark.points;
+ const along=new THREE.Vector2(c[0]+d[0]-a[0]-b[0],c[1]+d[1]-a[1]-b[1]).normalize();
+ const station=([x,z])=>x*along.x+z*along.y;
+ const quad=[a,b,d,c];
+ function clip(ring, edge, side) {
+   const result=[];
+   for(let i=0;i<ring.length;i++){
+     const p=ring[i],q=ring[(i+1)%ring.length];
+     const u=side*(station(p)-edge),v=side*(station(q)-edge);
+     if(u>=0)result.push(p);
+     if((u>=0)!==(v>=0)){
+       const t=u/(u-v);result.push(p.map((value,j)=>value+(q[j]-value)*t));
+     }
+   }
+   return result;
+ }
+ const lo=Math.min(...quad.map(station)),hi=Math.max(...quad.map(station));
+ const pitch=.79;
+ for(let u=lo+.18;u<hi;u+=pitch){
+   const strip=clip(clip(quad,u,1),u+pitch*.54,-1);
+   for(let j=1;j+1<strip.length;j++){
+     for(const [x,z] of [strip[0],strip[j],strip[j+1]])markGeometry.push(x,.018,z);
+   }
+ }
+}
+const marks=new THREE.BufferGeometry();
+marks.setAttribute("position",new THREE.Float32BufferAttribute(markGeometry,3));
+marks.computeVertexNormals();
+scene.add(new THREE.Mesh(marks,paint));
+const blockGroup=new THREE.Group();scene.add(blockGroup);
+const decorated=[];
+for (const {rings,height,exact,source_key} of layout.buildings) {
+ const geo=new THREE.ExtrudeGeometry(toShape(rings),{depth:height,bevelEnabled:false});
+ geo.rotateX(-Math.PI/2);
+ const base=[roof,exact?sourceWall:wall];
+ const mesh=new THREE.Mesh(geo,base);
+ blockGroup.add(mesh);
+ const profile=facadeProfileFor(source_key);
+ if(profile){
+   const styledRoof=material(profile.roof,profile.color);
+   const styled=facadeShaderMaterial(profile,unpacked);
+   decorated.push({source_key,mesh,base,styled:[styledRoof,styled]});
+ }
+}
+const camera=new THREE.OrthographicCamera(-60,60,44,-44,.1,460);
+const walkCamera = new THREE.PerspectiveCamera(53,1,.15,300);
+let view="oblique", showFacades=true;
+function draw(next=view){
+ view=next;
+ const aspect=innerWidth/innerHeight;
+ const v=Math.max(43,65/aspect);
+ camera.top=v; camera.bottom=-v; camera.left=-v*aspect;camera.right=v*aspect;
+ camera.position.set(...(view==="plan" ? [0,143,0] : [57,92,69]));
+ camera.up.set(...(view==="plan" ? [0,0,-1] : [0,1,0]));
+ camera.lookAt(0,0,0);
+ walkCamera.aspect=aspect;walkCamera.position.set(14,10.8,21);
+ walkCamera.lookAt(0,12,-22);walkCamera.updateProjectionMatrix();
+ blockGroup.visible=view!=="plan";
+ for(const entry of decorated) entry.mesh.material=showFacades?entry.styled:entry.base;
+ const toggle=document.querySelector("#facade-switch");
+ toggle.setAttribute("aria-pressed",String(showFacades));
+ toggle.textContent=showFacades?"立面：开":"立面：关";
+ toggle.disabled=view==="plan";
+ document.querySelector(".north").hidden=view!=="plan";
+ for(const b of document.querySelectorAll("[data-view]"))b.setAttribute("aria-pressed",String(b.dataset.view===view));
+ camera.updateProjectionMatrix();
+ renderer.setSize(innerWidth,innerHeight,false);
+ renderer.render(scene,view==="street"?walkCamera:camera);
+ document.body.dataset.ready=view;
+ document.body.dataset.pilotFacades=String(new Set(decorated.map(f=>f.source_key)).size);
+}
+for(const b of document.querySelectorAll("[data-view]")) b.addEventListener("click",()=>draw(b.dataset.view));
+document.querySelector("#facade-switch").addEventListener("click",()=>{showFacades=!showFacades;draw();});
+window.addEventListener("resize",()=>draw());
+draw();

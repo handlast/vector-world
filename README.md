@@ -75,3 +75,7 @@ python3.12 -m venv .venv
 
 保留代码与第三方许可；角色与美术出处说明见 [ASSET_NOTICES.md](ASSET_NOTICES.md)。
 迁移范围和兼容说明见 [docs/EXTRACTION.md](docs/EXTRACTION.md)。
+
+### 涩谷四角立面样板
+
+实景底图、四种楼体立面模板和白模对照的入口见 [涩谷四角立面样板](docs/SHIBUYA_FACADE_PILOT.md)。这是独立美术预览，不是实战地图。
