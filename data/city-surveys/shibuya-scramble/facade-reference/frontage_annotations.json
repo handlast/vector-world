@@ -436,17 +436,35 @@
                 0.86
               ],
               "height_range_m": [
-                14.0,
-                18.8
+                17.5,
+                22.3
               ],
-              "notes": "メディアレーダー 2026-09-15 明确记载屏幕高 4.8m × 幅 8.64m（41.47㎡），面向全向十字路口与八公广场；占 12.14m 斜切面宽度的 71.2%。底标高区间为近似值。",
+              "notes": "メディアレーダー 2026-09-15 与 SHIBUYA109 SQUARE 媒体页明确记载 109フォーラムビジョン 净尺寸为高 4.8m × 幅 8.64m（41.47㎡），占 12.14m 斜切面宽度的 71.2%。经公开街景复核（shibuya109square.com 媒体正立面图与 thegate12.com/spot/389 路口实景）：主屏明确位于西南斜切面（MAGNET-W1-CORNER-SW，不位于西侧圆柱广告面或南侧商户面），横向居中于斜切面银灰外框内（u≈0.14..0.86），竖向位于 1F 临街商铺、2F 星乃珈琲店窗带与 3F 玻璃幕墙之上、顶部 MAGNET 标识之下，约对应 5F–6F（推算底高 17.5m、顶高 22.3m）。因无现场测绘标高与精确横向定位，横向位置与安装高度均标为近似。",
               "source": {
                 "name": "メディアレーダー (渋谷OOH比較: Q'S EYE / 109フォーラムビジョン)",
                 "url": "https://media-radar.jp/contents/meditsubu/columns4-shibuya-ooh/",
                 "license": "Public Media Spec Reference"
               },
               "source_date": "2026-09-15",
-              "confidence": "已核实"
+              "confidence": "近似",
+              "position_confidence": {
+                "horizontal": "近似",
+                "elevation": "近似"
+              },
+              "reference_photo_sources": [
+                {
+                  "name": "SHIBUYA109 SQUARE - 109フォーラムビジョン 正立面媒体示意（仅留出处，未入库）",
+                  "url": "https://shibuya109square.com/service/109%E3%83%95%E3%82%A9%E3%83%BC%E3%83%A9%E3%83%A0%E3%83%93%E3%82%B8%E3%83%A7%E3%83%B3/",
+                  "license": "Public Media Reference (citation only)",
+                  "date": "2023-09"
+                },
+                {
+                  "name": "THE GATE - MAGNET by SHIBUYA109 路口斜角外立面实景（仅留出处，未入库）",
+                  "url": "https://thegate12.com/spot/389",
+                  "license": "Public Reference (citation only)",
+                  "date": "2021-02"
+                }
+              ]
             },
             {
               "id": "MG-W1-CNP-01",

@@ -166,9 +166,9 @@
 <text x="1119.5" y="499.6" font-size="9.2" font-weight="700" text-anchor="middle" fill="#0f172a">MG-W1-GLZ-01</text>
 </g>
 <g data-id="MG-W1-SGN-01">
-<rect x="962.9" y="369.2" width="313.2" height="43.4" fill="rgba(239,68,68,0.18)" stroke="#dc2626" stroke-width="1.6"/>
-<rect x="1075.3" y="382.9" width="88.4" height="15" rx="3" fill="#ffffff" fill-opacity="0.90" stroke="#15803d" stroke-width="1"/>
-<text x="1119.5" y="393.9" font-size="9.2" font-weight="700" text-anchor="middle" fill="#0f172a">MG-W1-SGN-01</text>
+<rect x="962.9" y="337.6" width="313.2" height="43.4" fill="rgba(239,68,68,0.18)" stroke="#dc2626" stroke-width="1.6"/>
+<rect x="1075.3" y="351.3" width="88.4" height="15" rx="3" fill="#ffffff" fill-opacity="0.90" stroke="#b45309" stroke-width="1"/>
+<text x="1119.5" y="362.3" font-size="9.2" font-weight="700" text-anchor="middle" fill="#0f172a">MG-W1-SGN-01</text>
 </g>
 <g data-id="MG-W1-ROF-01">
 <rect x="902.0" y="230.1" width="435.0" height="24.4" fill="rgba(139,92,246,0.12)" stroke="#7c3aed" stroke-width="1.6"/>

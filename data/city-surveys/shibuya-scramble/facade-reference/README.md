@@ -21,9 +21,9 @@
 
 ## 核对分级清单
 
-共标注 **38** 条立面记录（`已核实` **17**、`近似` **12**、`无法核实` **9**），每条均可在 `frontage_contact_sheet.svg` 中按 `data-id` 一一查回。
+共标注 **38** 条立面记录（`已核实` **16**、`近似` **13**、`无法核实` **9**），每条均可在 `frontage_contact_sheet.svg` 中按 `data-id` 一一查回。
 
-### 1. 已核实（17 条）
+### 1. 已核实（16 条）
 
 | ID | 建筑 / 墙面 | 部件类型 | 说明 | u 范围 | 高度区间(m) | 资料时间 | 来源 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -31,7 +31,6 @@
 | `QF-W1-ROF-01` | QFRONT（キューフロント） / `QFRONT-W1-SCRAMBLE-ARC` | `roof_profile` | 屋顶女儿墙与媒体钢构顶冠轮廓（41.69m本体 / 45.9m含屏顶） | `0.00–1.00` | 41.7–45.9 | 2025 | [链接](https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/) |
 | `QF-W2-ENT-01` | QFRONT（キューフロント） / `QFRONT-W2-KOENDORI-E` | `ground_entrance` | 地铁 A6c 出入口（紧贴东侧墙基，距墙 0.28m） | `0.68–0.82` | 0.0–3.5 | 2025-07-03 | [链接](https://www.openstreetmap.org/node/12336505527) |
 | `QF-W2-ROF-01` | QFRONT（キューフロント） / `QFRONT-W2-KOENDORI-E` | `roof_profile` | 东侧平屋顶女儿墙檐口线 | `0.00–1.00` | 41.7–45.9 | 2025 | [链接](https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/) |
-| `MG-W1-SGN-01` | MAGNET by SHIBUYA109（旧 109MEN'S） / `MAGNET-W1-CORNER-SW` | `signage_band` | 109フォーラムビジョン 大型横向 LED 屏（幅8.64m × 高4.80m） | `0.14–0.86` | 14.0–18.8 | 2026-09-15 | [链接](https://media-radar.jp/contents/meditsubu/columns4-shibuya-ooh/) |
 | `MG-W1-ROF-01` | MAGNET by SHIBUYA109（旧 109MEN'S） / `MAGNET-W1-CORNER-SW` | `roof_profile` | 屋顶展望台「Crossing View & Rooftop Lounge MAG8」护栏轮廓 | `0.00–1.00` | 31.5–34.2 | 2024-12-13 | [链接](https://www.openstreetmap.org/node/12417634001) |
 | `MG-W2-ROF-01` | MAGNET by SHIBUYA109（旧 109MEN'S） / `MAGNET-W2-SOUTH` | `roof_profile` | 南侧屋顶女儿墙与 MAG8 展望区边缘 | `0.00–1.00` | 31.5–34.2 | 2025 | [链接](https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/) |
 | `EK-W1-ENT-01` | 渋谷駅前ビル（主楼 Part idx=9） / `EKIMAE-W1-CORNER-NE` | `ground_entrance` | 1F「L'Occitane SHIBUYA TOKYO」旗舰店沿街入口 | `0.15–0.85` | 0.0–4.0 | 2024-04-18 | [链接](https://prtimes.jp/main/html/rd/p/000000467.000011965.html) |
@@ -45,10 +44,11 @@
 | `JR-W2-ENT-01` | JR 渋谷駅 ハチ公口駅舎 / `JRHACHIKO-W2-NORTH` | `ground_entrance` | 右端（西角）毗邻渋谷駅前交番（OSM node/1420789223，u=0.944） | `0.82–1.00` | 0.0–3.5 | 2025-07-03 | [链接](https://www.openstreetmap.org/node/1420789223) |
 | `JR-W2-ROF-01` | JR 渋谷駅 ハチ公口駅舎 / `JRHACHIKO-W2-NORTH` | `roof_profile` | 北端墙平顶檐口线（11.6m） | `0.00–1.00` | 10.5–11.6 | 2025 | [链接](https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/) |
 
-### 2. 近似（12 条）
+### 2. 近似（13 条）
 
 | ID | 建筑 / 墙面 | 部件类型 | 说明 | u 范围 | 高度区间(m) | 资料时间 | 来源 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| `MG-W1-SGN-01` | MAGNET by SHIBUYA109（旧 109MEN'S） / `MAGNET-W1-CORNER-SW` | `signage_band` | 109フォーラムビジョン 大型横向 LED 屏（尺寸已核实幅8.64m×高4.80m；横向u与5F–6F安装高度均标近似） | `0.14–0.86` | 17.5–22.3 | 2026-09-15 / 街景复核 | [规格](https://media-radar.jp/contents/meditsubu/columns4-shibuya-ooh/) / [街景](https://thegate12.com/spot/389) |
 | `QF-W1-SGN-01` | QFRONT（キューフロント） / `QFRONT-W1-SCRAMBLE-ARC` | `signage_band` | Q'S EYE 大型壁面 LED 屏（公开规格约13.0×7.3m；样板取13.1×7.4m；横向u与安装高度均标近似，居3F窗带之上4F–5F） | `0.40–0.76` | 14.2–21.6 | 2020-10-26 / 2011-09街景复核 | [规格](https://www.shibukei.com/headline/15422/) / [街景](https://commons.wikimedia.org/wiki/File:QFront-Shibuya-01.jpg) |
 | `QF-W1-ENT-01` | QFRONT（キューフロント） / `QFRONT-W1-SCRAMBLE-ARC` | `ground_entrance` | 首层 SHIBUYA TSUTAYA / Starbucks 沿街主入口区 | `0.30–0.80` | 0.0–4.5 | 2025-07-09 | [链接](https://www.openstreetmap.org/node/2637854588) |
 | `QF-W1-GLZ-01` | QFRONT（キューフロント） / `QFRONT-W1-SCRAMBLE-ARC` | `glazing_solid_boundary` | 1F–2F 通透玻璃幕墙与上部实体媒体背墙分界 | `0.05–0.95` | 0.0–12.0 | 2026-07-19 | [链接](https://www.openstreetmap.org/way/136691386) |

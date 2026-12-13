@@ -5,6 +5,7 @@ import {attachFacadeCornerNormals} from "./facades/facade_corner_normals.js";
 import {facadeProfileFor} from "./facades/facade_profiles.js";
 import {facadeShaderMaterial} from "./facades/facade_shader_material.js";
 import {QFRONT_QS_EYE_SPEC, QFRONT_SOURCE_KEY, attachEmptyFrontageArcU, attachQfrontScrambleArcU} from "./facades/qfront_scramble_arc.js";
+import {MAGNET_FORUM_VISION_SPEC, MAGNET_SOURCE_KEY, attachMagnetCornerSwU} from "./facades/magnet_corner_sw.js";
 import {buildMaterial1024LutData} from "../../shibuya_materials_lut.js";
 
 const load = async (path)=>{
@@ -95,8 +96,10 @@ for (const {rings,height,exact,source_key} of layout.buildings) {
  const profile=facadeProfileFor(source_key);
  if(profile){
    attachFacadeCornerNormals(geo,rings);
-   const frontageScreen=source_key===QFRONT_SOURCE_KEY ? QFRONT_QS_EYE_SPEC : null;
-   if(frontageScreen) attachQfrontScrambleArcU(geo);
+   const frontageScreen=source_key===QFRONT_SOURCE_KEY ? QFRONT_QS_EYE_SPEC
+     : source_key===MAGNET_SOURCE_KEY ? MAGNET_FORUM_VISION_SPEC : null;
+   if(source_key===QFRONT_SOURCE_KEY) attachQfrontScrambleArcU(geo);
+   else if(source_key===MAGNET_SOURCE_KEY) attachMagnetCornerSwU(geo);
    else attachEmptyFrontageArcU(geo);
    const styledRoof=material(profile.roof,profile.color);
    const styled=facadeShaderMaterial(profile,unpacked,height,frontageScreen);
