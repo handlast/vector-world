@@ -15,14 +15,16 @@
 | 数据来源、许可、坐标、再生成 | [SHIBUYA_SCRAMBLE_SURVEY.md](SHIBUYA_SCRAMBLE_SURVEY.md)、[build_scramble_layout.py](../scripts/tokyo_survey/build_scramble_layout.py) |
 | 来源底图（脚本生成，勿手改） | [scramble_source_layout.json](../web/previews/shibuya-scramble/scramble_source_layout.json) |
 | 四处样板的 ID → 模板、楼层节奏与材质 ID | [facade_profiles.js](../web/previews/shibuya-scramble/facades/facade_profiles.js) |
+| 转角光照数据（不改楼壳顶点） | [facade_corner_normals.js](../web/previews/shibuya-scramble/facades/facade_corner_normals.js) |
 | 窗格、檐口、首层店面、材质粗糙度 | [facade_shader_material.js](../web/previews/shibuya-scramble/facades/facade_shader_material.js) |
 | 渲染启停、相机、地面和建筑外壳 | [shibuya_scramble_preview.js](../web/previews/shibuya-scramble/shibuya_scramble_preview.js) |
-| 数据与规则单测 | [shibuya_facade_profiles.test.mjs](../web/tests/shibuya_facade_profiles.test.mjs) |
+| 数据与规则单测 | [shibuya_facade_profiles.test.mjs](../web/tests/shibuya_facade_profiles.test.mjs)、[转角几何回归](../web/tests/shibuya_facade_corner_normals.test.mjs) |
 
 分清三层后再扩展：**来源数据**存使用权和尺寸，不存美术推断；**地区模板**组织素材而不是给整区贴同一张脸；**实战激活**决定窗能否打碎或穿过，仍要另接和验收。新文件或目录用「位置＋对象＋职责」命名，避免 `new-final-v3` 一类不能说明意图的名字。
 
 ## 已做和下一步
 
 - 四种人工映射：媒体商业楼、玻璃楼、街边商业楼、站区长立面。沿用现有 1024 材质表的 PBR 槽位；窗格、首层、檐口是程序化表现，不是测绘图。白模开关不改轮廓、位置、几何或高度。
+- 转角光照在每个立面边缘的局部范围过渡，窗口坐标仍使用真实墙面朝向。不要用全楼平滑顶点来掩盖街角，也不要为了视觉倒角更改碰撞外壳。
 - 当前来源键用发行期与投影中心度量值，不依赖数组序号；有跨边界裁出的多个代理部件，共用一个键。后续接全量数据优先用原始 GML ID，更换发行版要做 ID 迁移，不能用此坐标键假定永久身份。
 - 先给实地数据有明确身份的建筑手工绑定；没有的用幅宽、进深、高度和临街面选候选模板，稳定哈希只在候选里面做美术变化。完成临街入口、首层排布、路沿和设施的同机位验收后，再推进正式场景碰撞及局部可破坏模板。不得把此对照整页当可玩地图。

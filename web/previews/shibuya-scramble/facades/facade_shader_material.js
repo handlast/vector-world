@@ -2,7 +2,7 @@ import * as THREE from "three";
 
 // Continuous metre coordinates: the look lives on the original extrusion.
 // In gameplay, sample this same kind of coordinates on the activation mesh.
-export function facadeShaderMaterial(profile, materialTable) {
+export function facadeShaderMaterial(profile, materialTable, height) {
   const roughness = id => materialTable[id*4]/255;
   const metalness = id => materialTable[id*4+1]/255;
   const material = new THREE.MeshStandardMaterial({
@@ -10,16 +10,18 @@ export function facadeShaderMaterial(profile, materialTable) {
   });
   material.onBeforeCompile=shader=>{
     Object.assign(shader.uniforms,{
+      uFacHeight:{value:height},
       uFacPattern:{value:new THREE.Vector4(profile.style,profile.bay,profile.pitch,profile.base)},
       uFacAccent:{value:new THREE.Color(profile.accent)},
       uFacPBR:{value:new THREE.Vector4(roughness(profile.glass),metalness(profile.glass),roughness(profile.trim),metalness(profile.trim))},
     });
     shader.vertexShader=shader.vertexShader
-      .replace("#include <common>", "#include <common>\nvarying vec3 vFacadePosition; varying vec3 vFacadeNormal;")
-      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvFacadePosition = (modelMatrix * vec4(position,1.)).xyz; vFacadeNormal = mat3(modelMatrix) * normal;");
+      .replace("#include <common>", "#include <common>\nvarying vec3 vFacadePosition; varying vec3 vFacadeNormal;\nvarying vec2 vEdgeRange; varying vec4 vCornerTurns; attribute vec2 facadeEdgeRange; attribute vec4 facadeCornerTurns;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvFacadePosition = (modelMatrix * vec4(position,1.)).xyz; vFacadeNormal = mat3(modelMatrix) * normal; vEdgeRange = facadeEdgeRange; vCornerTurns = facadeCornerTurns;");
     shader.fragmentShader=shader.fragmentShader.replace("#include <common>", `#include <common>
       varying vec3 vFacadePosition; varying vec3 vFacadeNormal;
-      uniform vec4 uFacPattern; uniform vec3 uFacAccent; uniform vec4 uFacPBR;
+      varying vec2 vEdgeRange; varying vec4 vCornerTurns;
+      uniform float uFacHeight; uniform vec4 uFacPattern; uniform vec3 uFacAccent; uniform vec4 uFacPBR;
       float facSeed(vec2 p) { return fract(dot(fract(p*vec2(.067,.139)),vec2(14.59,46.1))); }
     `).replace("#include <color_fragment>", `#include <color_fragment>
       vec3 nF = normalize(vFacadeNormal);
@@ -56,17 +58,42 @@ export function facadeShaderMaterial(profile, materialTable) {
                  *(1.-smoothstep(.46-anti.y,.46+anti.y,advertEdge.y));
       vec3 screenColor=mix(vec3(.018,.032,.043),uFacAccent*(.45+.95*graphic),panel);
       float windowMask=mix(pane*(1.-entry),groundPane,entry)* (1.-screen);
-      float trimMask=max(cornice,(1.-pane)*office*.62);
-      vec3 painted=mix(base,glass,windowMask);
+      float roofLip=1.-smoothstep(.12,.29,abs(y-(uFacHeight-.34)));
+      float sill=1.-smoothstep(.014,.047+aa.y,abs(uv.y-.15));
+      float recess=windowMask*(1.-smoothstep(.04,.32,edge.y));
+      float trimMask=max(max(cornice,(1.-pane)*office*.35),roofLip*.78);
+      vec3 painted=mix(base,glass*(1.-.19*recess),windowMask);
+      painted=mix(painted,base*1.12,sill*(1.-entry)*(1.-office*.65)*.43);
       painted=mix(painted,screenColor,screen*.93);
       painted=mix(painted,uFacAccent*.66,trimMask*(.42+street*.33));
       diffuseColor.rgb=painted;
+    `).replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
+      if(vEdgeRange.y>.005){
+        float width=min(.56,vEdgeRange.y*.38);
+        float w0=1.-smoothstep(.0,width,vEdgeRange.x);
+        float w1=1.-smoothstep(.0,width,vEdgeRange.y-vEdgeRange.x);
+        vec3 smoothN=normalize(nF*(1.-w0-w1)+vec3(vCornerTurns.x,0.,vCornerTurns.y)*w0
+            +vec3(vCornerTurns.z,0.,vCornerTurns.w)*w1);
+        float roofSoft=.24*smoothstep(uFacHeight-.52,uFacHeight-.025,y);
+        vec3 facadeT = normalize(vec3(nF.z,0.,-nF.x));
+        // Small directional returns at the window reveals. Stop at distance
+        // before the sub-pixel jambs would flicker or compete with corners.
+        float lodReturn=1.-smoothstep(.032,.16,max(aa.x,aa.y));
+        float jamb=(1.-smoothstep(.015,.063,abs(edge.x-frame.x)))
+            *smoothstep(frame.y-.01,frame.y+.085,edge.y)*sign(.5-uv.x);
+        float head=(1.-smoothstep(.012,.047,abs(edge.y-frame.y)))
+            *smoothstep(frame.x-.01,frame.x+.075,edge.x)*sign(.5-uv.y);
+        float clear=(1.-screen)*(1.-entry)*lodReturn*(1.-max(w0,w1));
+        vec3 detailedN=normalize(smoothN+clear*(.48*jamb*facadeT+vec3(0.,.44*head,0.)));
+        vec3 roofN=normalize(mix(detailedN,vec3(0.,1.,0.),roofSoft));
+        normal = normalize(mat3(viewMatrix) * roofN);
+      }
     `).replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
       roughnessFactor=mix(mix(roughnessFactor,uFacPBR.x,windowMask),uFacPBR.z,trimMask);
     `).replace("#include <metalnessmap_fragment>", `#include <metalnessmap_fragment>
       metalnessFactor=mix(mix(metalnessFactor,uFacPBR.y,windowMask),uFacPBR.w,trimMask);
     `);
   };
-  material.customProgramCacheKey=()=>"shibuya-facade-pilot-v1";
+  material.customProgramCacheKey=()=>"shibuya-facade-corner-light-v2";
   return material;
 }

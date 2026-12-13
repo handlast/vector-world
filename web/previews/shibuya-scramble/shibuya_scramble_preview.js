@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import {attachFacadeCornerNormals} from "./facades/facade_corner_normals.js";
 import {facadeProfileFor} from "./facades/facade_profiles.js";
 import {facadeShaderMaterial} from "./facades/facade_shader_material.js";
 import {buildMaterial1024LutData} from "../../shibuya_materials_lut.js";
@@ -80,8 +81,9 @@ for (const {rings,height,exact,source_key} of layout.buildings) {
  blockGroup.add(mesh);
  const profile=facadeProfileFor(source_key);
  if(profile){
+   attachFacadeCornerNormals(geo,rings);
    const styledRoof=material(profile.roof,profile.color);
-   const styled=facadeShaderMaterial(profile,unpacked);
+   const styled=facadeShaderMaterial(profile,unpacked,height);
    decorated.push({source_key,mesh,base,styled:[styledRoof,styled]});
  }
 }
