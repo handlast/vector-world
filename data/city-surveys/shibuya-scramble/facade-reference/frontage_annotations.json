@@ -1,0 +1,1133 @@
+{
+  "schema_version": "1.0.0",
+  "survey_name": "Shibuya Scramble Four-Corner Street-Facing Facade Reference",
+  "baseline": {
+    "repository": "handlast/vector-world",
+    "branch": "dot/shibuya-facade-pilot",
+    "commit": "f55e2df",
+    "layout_file": "web/previews/shibuya-scramble/scramble_source_layout.json",
+    "profiles_file": "web/previews/shibuya-scramble/facades/facade_profiles.js"
+  },
+  "coordinate_convention": {
+    "horizontal_u": "Normalized u in [0, 1] measured left-to-right when standing in the street/intersection looking directly at the facade.",
+    "height_range_m": "Estimated elevation interval [z_min, z_max] in meters above sidewalk grade when supported by public specs; null whenever height cannot be verified.",
+    "confidence_levels": [
+      "已核实",
+      "近似",
+      "无法核实"
+    ],
+    "part_types": [
+      "ground_entrance",
+      "glazing_solid_boundary",
+      "signage_band",
+      "canopy_or_eave",
+      "repeating_window_grid",
+      "roof_profile"
+    ]
+  },
+  "buildings": [
+    {
+      "source_key": "shibuya2025:-16.89:-43.19",
+      "pilot_template": "media-retail",
+      "verified_identity": {
+        "name_ja": "QFRONT（キューフロント）",
+        "name_en": "QFRONT",
+        "address": "東京都渋谷区宇田川町21-6",
+        "building_use": "商业综合体（SHIBUYA TSUTAYA / Starbucks 等）",
+        "verified_floors": "地上8階・地下3階（OSM 标地下2階，以 Wikipedia/竣工资料地上8階为准；不采用模板层数）",
+        "plateau_height_m": 45.9,
+        "architectural_height_m": 41.69,
+        "plateau_exact": false,
+        "identity_confidence": "已核实",
+        "identity_sources": [
+          {
+            "name": "OpenStreetMap way/136691386 (Q-FRONT)",
+            "url": "https://www.openstreetmap.org/way/136691386",
+            "license": "ODbL 1.0"
+          },
+          {
+            "name": "Wikipedia ja:QFRONT",
+            "url": "https://ja.wikipedia.org/wiki/QFRONT",
+            "license": "CC BY-SA 4.0"
+          },
+          {
+            "name": "MLIT Project PLATEAU (Shibuya 2025 LOD1 via scramble_source_layout.json)",
+            "url": "https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/",
+            "license": "CC BY 4.0 / MLIT Site Policy"
+          }
+        ]
+      },
+      "walls": [
+        {
+          "wall_id": "QFRONT-W1-SCRAMBLE-ARC",
+          "description": "面向涩谷全向十字路口的南/西南三段折线弧面主立面（edge[3]+edge[4]+edge[5]合并，总弧长 36.03m；子段分界 u=0.377、0.696）",
+          "facing_street": "渋谷スクランブル交差点（全向十字路口中心）",
+          "facing_direction": "SSW（中心法向方位角约 197°，三段依次为 SW 225.1° / SSW 197.2° / S 172.0°）",
+          "world_span_xz": [
+            [
+              -34.82,
+              -41.75
+            ],
+            [
+              -25.24,
+              -32.13
+            ],
+            [
+              -14.26,
+              -28.74
+            ],
+            [
+              -3.41,
+              -30.27
+            ]
+          ],
+          "wall_length_m": 36.03,
+          "wall_height_m": 45.9,
+          "annotations": [
+            {
+              "id": "QF-W1-ENT-01",
+              "part_type": "ground_entrance",
+              "label": "首层 SHIBUYA TSUTAYA / Starbucks 沿街主入口区",
+              "u_range": [
+                0.3,
+                0.8
+              ],
+              "height_range_m": [
+                0.0,
+                4.5
+              ],
+              "notes": "OSM node/5296991943 (TSUTAYA, u=0.335) 与 node/2637854588 (Starbucks 1F, u=0.755) 落于中右段；精确门扇净宽与开启方式未实测，标为近似区间。",
+              "source": {
+                "name": "OpenStreetMap node/2637854588 & node/5296991943",
+                "url": "https://www.openstreetmap.org/node/2637854588",
+                "license": "ODbL 1.0"
+              },
+              "source_date": "2025-07-09",
+              "confidence": "近似"
+            },
+            {
+              "id": "QF-W1-GLZ-01",
+              "part_type": "glazing_solid_boundary",
+              "label": "1F–2F 通透玻璃幕墙与上部实体媒体背墙分界",
+              "u_range": [
+                0.05,
+                0.95
+              ],
+              "height_range_m": [
+                0.0,
+                12.0
+              ],
+              "notes": "OSM 标注建筑主材为 glass，低区（1F–2F Starbucks 观景窗与零售层）为连续大面积玻璃幕墙，向上过渡为 Q'S EYE 屏幕及实墙/构架区；精确玻璃分格竖挺间距未实测。",
+              "source": {
+                "name": "OpenStreetMap way/136691386 (Q-FRONT)",
+                "url": "https://www.openstreetmap.org/way/136691386",
+                "license": "ODbL 1.0"
+              },
+              "source_date": "2026-07-19",
+              "confidence": "近似"
+            },
+            {
+              "id": "QF-W1-SGN-01",
+              "part_type": "signage_band",
+              "label": "Q'S EYE 大型壁面 LED 屏（幅13.0m × 高7.3m）",
+              "u_range": [
+                0.4,
+                0.76
+              ],
+              "height_range_m": [
+                14.2,
+                21.6
+              ],
+              "notes": "媒体净尺寸已由公开规格核实为 12,960×7,289mm（约13.0×7.3m）；渲染样板取近似值13.1×7.4m（占36.03m折线约36.4%）；经公开街景复核（Wikimedia Commons File:QFront-Shibuya-01.jpg, CC BY-SA 3.0, 2011-09；辅证 gotokyo.org/en/spot/366/index.html, 2024-04）：主屏位于1F入口、2F Starbucks玻璃带与3F SHARE LOUNGE窗带之上（约4F–5F，推算底高14.2m、顶高21.6m），横向居于弧形幕墙中段（u≈0.40..0.76，右侧留出TSUTAYA折角白肋实墙与V形柱入口）。因无实测安装标高与摄影测量坐标，横向位置与安装高度均标为近似。",
+              "source": {
+                "name": "シブヤ経済新聞 (QFRONT 渋谷コークビジョン & Q'S EYE 尺寸报道)",
+                "url": "https://www.shibukei.com/headline/15422/",
+                "license": "Public News Reference (metadata only)"
+              },
+              "source_date": "2020-10-26",
+              "confidence": "近似",
+              "position_confidence": {
+                "horizontal": "近似",
+                "elevation": "近似"
+              },
+              "reference_photo_sources": [
+                {
+                  "name": "Wikimedia Commons File:QFront-Shibuya-01.jpg (Author: Rs1421, no image committed)",
+                  "url": "https://commons.wikimedia.org/wiki/File:QFront-Shibuya-01.jpg",
+                  "license": "CC BY-SA 3.0",
+                  "date": "2011-09"
+                },
+                {
+                  "name": "GO TOKYO - QFRONT / SHIBUYA TSUTAYA 2024 exterior reference (no image committed)",
+                  "url": "https://www.gotokyo.org/en/spot/366/index.html",
+                  "license": "Public Reference (citation only)",
+                  "date": "2024-04"
+                }
+              ]
+            },
+            {
+              "id": "QF-W1-SGN-02",
+              "part_type": "signage_band",
+              "label": "屋顶上部「渋谷コークビジョン / ICONICビジョン」（幅18.0m × 高9.75m）",
+              "u_range": [
+                0.25,
+                0.75
+              ],
+              "height_range_m": [
+                36.0,
+                45.9
+              ],
+              "notes": "シブヤ経済新聞 2020-10-26 明确记载该透光 LED 屏位于 Q'S EYE 上方、建筑最上部地上约40m处，幅18m×高9.75m（占总弧长50%）。",
+              "source": {
+                "name": "シブヤ経済新聞 (QFRONT 渋谷コークビジョン & Q'S EYE 尺寸报道)",
+                "url": "https://www.shibukei.com/headline/15422/",
+                "license": "Public News Reference (metadata only)"
+              },
+              "source_date": "2020-10-26",
+              "confidence": "已核实"
+            },
+            {
+              "id": "QF-W1-CNP-01",
+              "part_type": "canopy_or_eave",
+              "label": "首层沿街入口雨棚/挑檐",
+              "u_range": [
+                0.2,
+                0.85
+              ],
+              "height_range_m": null,
+              "notes": "公开文字与OSM矢量未记录挑出深度与底标高，仅保留待现场/高清正立面核实项。",
+              "source": {
+                "name": "OpenStreetMap way/136691386 (Q-FRONT)",
+                "url": "https://www.openstreetmap.org/way/136691386",
+                "license": "ODbL 1.0"
+              },
+              "source_date": "2026-07-19",
+              "confidence": "无法核实"
+            },
+            {
+              "id": "QF-W1-WIN-01",
+              "part_type": "repeating_window_grid",
+              "label": "3F–7F 侧翼及背衬玻璃幕墙分格",
+              "u_range": [
+                0.0,
+                0.32
+              ],
+              "height_range_m": [
+                12.0,
+                35.0
+              ],
+              "notes": "主立面中部被两块巨型 LED 屏覆盖，两侧（左翼 u=0.00..0.32 及右翼 u=0.68..1.00）保留竖向幕墙玻璃节奏，但无公开幕墙模数尺寸。",
+              "source": {
+                "name": "Wikipedia ja:QFRONT",
+                "url": "https://ja.wikipedia.org/wiki/QFRONT",
+                "license": "CC BY-SA 4.0"
+              },
+              "source_date": "未知",
+              "confidence": "近似"
+            },
+            {
+              "id": "QF-W1-ROF-01",
+              "part_type": "roof_profile",
+              "label": "屋顶女儿墙与媒体钢构顶冠轮廓（41.69m本体 / 45.9m含屏顶）",
+              "u_range": [
+                0.0,
+                1.0
+              ],
+              "height_range_m": [
+                41.7,
+                45.9
+              ],
+              "notes": "Wikipedia 载建筑本体高 41.69m，PLATEAU/OSM 总高 45.9m，顶部约 4.2m 高差对应屋顶媒体框架与女儿墙轮廓。",
+              "source": {
+                "name": "MLIT Project PLATEAU (Shibuya 2025 LOD1 via scramble_source_layout.json)",
+                "url": "https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/",
+                "license": "CC BY 4.0 / MLIT Site Policy"
+              },
+              "source_date": "2025",
+              "confidence": "已核实"
+            }
+          ]
+        },
+        {
+          "wall_id": "QFRONT-W2-KOENDORI-E",
+          "description": "面向公园通/西武A馆侧的东侧立面（edge[7]，长 20.08m）",
+          "facing_street": "公園通り入口（西武渋谷店A館对面）",
+          "facing_direction": "ESE（法向方位角 103.6°）",
+          "world_span_xz": [
+            [
+              -3.31,
+              -30.58
+            ],
+            [
+              1.4,
+              -50.1
+            ]
+          ],
+          "wall_length_m": 20.08,
+          "wall_height_m": 45.9,
+          "annotations": [
+            {
+              "id": "QF-W2-ENT-01",
+              "part_type": "ground_entrance",
+              "label": "地铁 A6c 出入口（紧贴东侧墙基，距墙 0.28m）",
+              "u_range": [
+                0.68,
+                0.82
+              ],
+              "height_range_m": [
+                0.0,
+                3.5
+              ],
+              "notes": "OSM node/12336505527 投影 u=0.744，距外墙仅 0.28m；精确门洞宽与顶棚高度未实测。",
+              "source": {
+                "name": "OpenStreetMap node/12336505527 (Subway Entrance A6c)",
+                "url": "https://www.openstreetmap.org/node/12336505527",
+                "license": "ODbL 1.0"
+              },
+              "source_date": "2025-07-03",
+              "confidence": "已核实"
+            },
+            {
+              "id": "QF-W2-GLZ-01",
+              "part_type": "glazing_solid_boundary",
+              "label": "东侧玻璃幕墙与实墙分界",
+              "u_range": [
+                0.0,
+                1.0
+              ],
+              "height_range_m": null,
+              "notes": "公开矢量仅记录整楼玻璃材质，东侧次立面各层玻璃与核心筒实体墙的精确分界无法从公开文字/矢量核实。",
+              "source": {
+                "name": "OpenStreetMap way/136691386 (Q-FRONT)",
+                "url": "https://www.openstreetmap.org/way/136691386",
+                "license": "ODbL 1.0"
+              },
+              "source_date": "2026-07-19",
+              "confidence": "无法核实"
+            },
+            {
+              "id": "QF-W2-ROF-01",
+              "part_type": "roof_profile",
+              "label": "东侧平屋顶女儿墙檐口线",
+              "u_range": [
+                0.0,
+                1.0
+              ],
+              "height_range_m": [
+                41.7,
+                45.9
+              ],
+              "notes": "与 PLATEAU 45.9m 顶高及 Wikipedia 41.69m 本体高一致。",
+              "source": {
+                "name": "MLIT Project PLATEAU (Shibuya 2025 LOD1 via scramble_source_layout.json)",
+                "url": "https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/",
+                "license": "CC BY 4.0 / MLIT Site Policy"
+              },
+              "source_date": "2025",
+              "confidence": "已核实"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "source_key": "shibuya2025:34.20:-37.54",
+      "pilot_template": "glass-office",
+      "verified_identity": {
+        "name_ja": "MAGNET by SHIBUYA109（旧 109MEN'S）",
+        "name_en": "MAGNET by SHIBUYA109",
+        "address": "東京都渋谷区神南1-23-10",
+        "building_use": "商业设施（1F–7F 零售/餐饮/娱乐 + 屋顶展望台 MAG8）",
+        "verified_floors": "地上7階（OSM building:levels=7，PR TIMES 2018-01-22 确认 1F–7F + 屋上スペース；不采用模板层数）",
+        "plateau_height_m": 34.2,
+        "architectural_height_m": null,
+        "plateau_exact": false,
+        "identity_confidence": "已核实",
+        "identity_sources": [
+          {
+            "name": "OpenStreetMap way/116806281 (MAGNET SHIBUYA)",
+            "url": "https://www.openstreetmap.org/way/116806281",
+            "license": "ODbL 1.0"
+          },
+          {
+            "name": "東急電鉄・SHIBUYA109エンタテイメント PR TIMES (MAGNET by SHIBUYA109)",
+            "url": "https://prtimes.jp/main/html/rd/p/000000249.000010686.html",
+            "license": "Public Press Release Reference"
+          },
+          {
+            "name": "メディアレーダー (渋谷OOH比較: Q'S EYE / 109フォーラムビジョン)",
+            "url": "https://media-radar.jp/contents/meditsubu/columns4-shibuya-ooh/",
+            "license": "Public Media Spec Reference"
+          },
+          {
+            "name": "MLIT Project PLATEAU (Shibuya 2025 LOD1 via scramble_source_layout.json)",
+            "url": "https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/",
+            "license": "CC BY 4.0 / MLIT Site Policy"
+          }
+        ]
+      },
+      "walls": [
+        {
+          "wall_id": "MAGNET-W1-CORNER-SW",
+          "description": "面向涩谷全向十字路口的西南转角斜切主立面（edge[2]，长 12.14m）",
+          "facing_street": "渋谷スクランブル交差点・ハチ公前広場",
+          "facing_direction": "SW（法向方位角 225.6°）",
+          "world_span_xz": [
+            [
+              20.73,
+              -19.91
+            ],
+            [
+              29.22,
+              -11.23
+            ]
+          ],
+          "wall_length_m": 12.14,
+          "wall_height_m": 34.2,
+          "annotations": [
+            {
+              "id": "MG-W1-ENT-01",
+              "part_type": "ground_entrance",
+              "label": "首层主入口与活动区 MAG's GATE（左端紧邻天津甘栗 u=0.036）",
+              "u_range": [
+                0.15,
+                0.85
+              ],
+              "height_range_m": [
+                0.0,
+                5.0
+              ],
+              "notes": "VENUE LINK 确认首层设挑高入口活动空间 MAG's GATE，OSM node/3342827652（天津甘栗）位于左端 u=0.036；门洞净宽与内退深度未实测。",
+              "source": {
+                "name": "VENUE LINK (MAGNET by SHIBUYA109 エントランス MAG's GATE)",
+                "url": "https://venue-link.com/s/208/1297/",
+                "license": "Public Facility Reference"
+              },
+              "source_date": "未知",
+              "confidence": "近似"
+            },
+            {
+              "id": "MG-W1-GLZ-01",
+              "part_type": "glazing_solid_boundary",
+              "label": "首层通透店面与上部金属板/幕墙立面分界",
+              "u_range": [
+                0.0,
+                1.0
+              ],
+              "height_range_m": [
+                4.5,
+                6.0
+              ],
+              "notes": "OSM 标注外墙主材为 metal（#929AA9）；首层商业入口通透度高，2F以上转为金属饰面与广告/窗带组合，精确分界标高为近似值。",
+              "source": {
+                "name": "OpenStreetMap way/116806281 (MAGNET SHIBUYA)",
+                "url": "https://www.openstreetmap.org/way/116806281",
+                "license": "ODbL 1.0"
+              },
+              "source_date": "2026-07-19",
+              "confidence": "近似"
+            },
+            {
+              "id": "MG-W1-SGN-01",
+              "part_type": "signage_band",
+              "label": "109フォーラムビジョン 大型横向 LED 屏（幅8.64m × 高4.80m）",
+              "u_range": [
+                0.14,
+                0.86
+              ],
+              "height_range_m": [
+                14.0,
+                18.8
+              ],
+              "notes": "メディアレーダー 2026-09-15 明确记载屏幕高 4.8m × 幅 8.64m（41.47㎡），面向全向十字路口与八公广场；占 12.14m 斜切面宽度的 71.2%。底标高区间为近似值。",
+              "source": {
+                "name": "メディアレーダー (渋谷OOH比較: Q'S EYE / 109フォーラムビジョン)",
+                "url": "https://media-radar.jp/contents/meditsubu/columns4-shibuya-ooh/",
+                "license": "Public Media Spec Reference"
+              },
+              "source_date": "2026-09-15",
+              "confidence": "已核实"
+            },
+            {
+              "id": "MG-W1-CNP-01",
+              "part_type": "canopy_or_eave",
+              "label": "首层入口上方雨棚/檐口",
+              "u_range": [
+                0.1,
+                0.9
+              ],
+              "height_range_m": null,
+              "notes": "公开矢量与文字资料未提供雨棚精确出挑与标高，留空待实地复核。",
+              "source": {
+                "name": "OpenStreetMap way/116806281 (MAGNET SHIBUYA)",
+                "url": "https://www.openstreetmap.org/way/116806281",
+                "license": "ODbL 1.0"
+              },
+              "source_date": "2026-07-19",
+              "confidence": "无法核实"
+            },
+            {
+              "id": "MG-W1-WIN-01",
+              "part_type": "repeating_window_grid",
+              "label": "2F–7F 金属外墙开窗节奏",
+              "u_range": [
+                0.0,
+                1.0
+              ],
+              "height_range_m": null,
+              "notes": "转角面大部分被大型 LED 屏与品牌标识覆盖，开窗分格尺寸无公开测绘值。",
+              "source": {
+                "name": "OpenStreetMap way/116806281 (MAGNET SHIBUYA)",
+                "url": "https://www.openstreetmap.org/way/116806281",
+                "license": "ODbL 1.0"
+              },
+              "source_date": "2026-07-19",
+              "confidence": "无法核实"
+            },
+            {
+              "id": "MG-W1-ROF-01",
+              "part_type": "roof_profile",
+              "label": "屋顶展望台「Crossing View & Rooftop Lounge MAG8」护栏轮廓",
+              "u_range": [
+                0.0,
+                1.0
+              ],
+              "height_range_m": [
+                31.5,
+                34.2
+              ],
+              "notes": "OSM node/12417634001 (2024-12-13) 位于 u=0.454，朝向 180;225;270（南/西南/西）；PR TIMES 2018-01-22 确认屋顶开放约 550㎡ 空间，顶高取 PLATEAU 34.2m。",
+              "source": {
+                "name": "OpenStreetMap node/12417634001 (Crossing View MAG8)",
+                "url": "https://www.openstreetmap.org/node/12417634001",
+                "license": "ODbL 1.0"
+              },
+              "source_date": "2024-12-13",
+              "confidence": "已核实"
+            }
+          ]
+        },
+        {
+          "wall_id": "MAGNET-W2-SOUTH",
+          "description": "面向涩谷站东侧斑马线与明治通方向的南立面（edge[3]，长 14.18m）",
+          "facing_street": "渋谷駅前東側横断歩道・明治通り側",
+          "facing_direction": "S（法向方位角 186.3°）",
+          "world_span_xz": [
+            [
+              29.22,
+              -11.23
+            ],
+            [
+              43.32,
+              -9.68
+            ]
+          ],
+          "wall_length_m": 14.18,
+          "wall_height_m": 34.2,
+          "annotations": [
+            {
+              "id": "MG-W2-ENT-01",
+              "part_type": "ground_entrance",
+              "label": "首层临街商铺面（銀座コージーコーナー u=0.242 / アコム u=0.877）",
+              "u_range": [
+                0.1,
+                0.95
+              ],
+              "height_range_m": [
+                0.0,
+                4.2
+              ],
+              "notes": "OSM node/1558819043（距墙 0.49m，u=0.242）与 node/1657287410（距墙 1.74m，u=0.877）核实沿街商铺分布，具体门洞划分标为近似。",
+              "source": {
+                "name": "OpenStreetMap node/1558819043 & node/1657287410",
+                "url": "https://www.openstreetmap.org/node/1657287410",
+                "license": "ODbL 1.0"
+              },
+              "source_date": "2026-06-25",
+              "confidence": "近似"
+            },
+            {
+              "id": "MG-W2-SGN-01",
+              "part_type": "signage_band",
+              "label": "南侧商铺门头及高层外墙招牌带",
+              "u_range": [
+                0.05,
+                0.95
+              ],
+              "height_range_m": null,
+              "notes": "已知存在多租户临街标识，但无公开精确尺寸与排布图纸。",
+              "source": {
+                "name": "OpenStreetMap way/116806281 (MAGNET SHIBUYA)",
+                "url": "https://www.openstreetmap.org/way/116806281",
+                "license": "ODbL 1.0"
+              },
+              "source_date": "2026-07-19",
+              "confidence": "无法核实"
+            },
+            {
+              "id": "MG-W2-ROF-01",
+              "part_type": "roof_profile",
+              "label": "南侧屋顶女儿墙与 MAG8 展望区边缘",
+              "u_range": [
+                0.0,
+                1.0
+              ],
+              "height_range_m": [
+                31.5,
+                34.2
+              ],
+              "notes": "与 PLATEAU 顶高 34.2m 及 MAG8 南向视野标注一致。",
+              "source": {
+                "name": "MLIT Project PLATEAU (Shibuya 2025 LOD1 via scramble_source_layout.json)",
+                "url": "https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/",
+                "license": "CC BY 4.0 / MLIT Site Policy"
+              },
+              "source_date": "2025",
+              "confidence": "已核实"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "source_key": "shibuya2025:-57.64:33.12",
+      "pilot_template": "street-commercial",
+      "verified_identity": {
+        "name_ja": "渋谷駅前ビル（主楼 Part idx=9）",
+        "name_en": "Shibuya Ekimae Building",
+        "address": "東京都渋谷区道玄坂2-3-1",
+        "building_use": "商业/办公综合楼（1F–3F L'Occitane 旗舰店与咖啡馆、1F Sundrug/au、5F 献血室等）",
+        "verified_floors": "地上9階・地下1階（1961年3月竣工，RC造；OSM building:levels=9 与租赁物件规格一致；注：同键副块 Part idx=10 为邻近 3 层 14.5m 建筑 OSM way/155807221，不混入主楼）",
+        "plateau_height_m": 35.1,
+        "architectural_height_m": null,
+        "plateau_exact": false,
+        "identity_confidence": "已核实",
+        "identity_sources": [
+          {
+            "name": "OpenStreetMap way/60739635 (渋谷駅前ビル)",
+            "url": "https://www.openstreetmap.org/way/60739635",
+            "license": "ODbL 1.0"
+          },
+          {
+            "name": "賃貸事務所ドットコム (渋谷駅前ビル 建物仕様)",
+            "url": "https://www.chintai-jimusho.com/building/46177/",
+            "license": "Public Property Spec Reference"
+          },
+          {
+            "name": "ロクシタンジャポン PR TIMES (L'Occitane SHIBUYA TOKYO 2024翻新)",
+            "url": "https://prtimes.jp/main/html/rd/p/000000467.000011965.html",
+            "license": "Public Press Release Reference"
+          },
+          {
+            "name": "MLIT Project PLATEAU (Shibuya 2025 LOD1 via scramble_source_layout.json)",
+            "url": "https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/",
+            "license": "CC BY 4.0 / MLIT Site Policy"
+          }
+        ]
+      },
+      "walls": [
+        {
+          "wall_id": "EKIMAE-W1-CORNER-NE",
+          "description": "面向涩谷全向十字路口的东北转角斜切主立面（edge[11]，长 11.68m）",
+          "facing_street": "渋谷スクランブル交差点（道玄坂口转角）",
+          "facing_direction": "NE（法向方位角 52.4°）",
+          "world_span_xz": [
+            [
+              -43.12,
+              20.68
+            ],
+            [
+              -50.24,
+              11.42
+            ]
+          ],
+          "wall_length_m": 11.68,
+          "wall_height_m": 35.1,
+          "annotations": [
+            {
+              "id": "EK-W1-ENT-01",
+              "part_type": "ground_entrance",
+              "label": "1F「L'Occitane SHIBUYA TOKYO」旗舰店沿街入口",
+              "u_range": [
+                0.15,
+                0.85
+              ],
+              "height_range_m": [
+                0.0,
+                4.0
+              ],
+              "notes": "PR TIMES 2024-04-18 确认 1F 为旗舰店入口与香水吧，OSM node/4226149090 投影 u=0.334（距墙 1.45m）；门洞精确宽留待实测。",
+              "source": {
+                "name": "ロクシタンジャポン PR TIMES (L'Occitane SHIBUYA TOKYO 2024翻新)",
+                "url": "https://prtimes.jp/main/html/rd/p/000000467.000011965.html",
+                "license": "Public Press Release Reference"
+              },
+              "source_date": "2024-04-18",
+              "confidence": "已核实"
+            },
+            {
+              "id": "EK-W1-GLZ-01",
+              "part_type": "glazing_solid_boundary",
+              "label": "1F–3F L'Occitane 玻璃/植物装饰裙房与 4F 以上 RC 实墙分界",
+              "u_range": [
+                0.0,
+                1.0
+              ],
+              "height_range_m": [
+                10.5,
+                12.5
+              ],
+              "notes": "2024年4月27日翻新后 1F 店铺与 2F–3F 咖啡馆以大面积玻璃与薰衣草/绿植立面包裹，3F 顶部向 4F–9F 传统 RC 办公立面过渡。",
+              "source": {
+                "name": "ロクシタンジャポン PR TIMES (L'Occitane SHIBUYA TOKYO 2024翻新)",
+                "url": "https://prtimes.jp/main/html/rd/p/000000467.000011965.html",
+                "license": "Public Press Release Reference"
+              },
+              "source_date": "2024-04-18",
+              "confidence": "近似"
+            },
+            {
+              "id": "EK-W1-WIN-01",
+              "part_type": "repeating_window_grid",
+              "label": "4F–9F 1961年 RC 办公楼重复水平窗带（6层）",
+              "u_range": [
+                0.05,
+                0.95
+              ],
+              "height_range_m": [
+                12.0,
+                33.5
+              ],
+              "notes": "由地上9层总高约35.1m（扣裙房1F–3F）推算 4F–9F 共6层标准层；单窗宽与窗台高度无公开施工图，标为近似区间。",
+              "source": {
+                "name": "賃貸事務所ドットコム (渋谷駅前ビル 建物仕様)",
+                "url": "https://www.chintai-jimusho.com/building/46177/",
+                "license": "Public Property Spec Reference"
+              },
+              "source_date": "未知",
+              "confidence": "近似"
+            },
+            {
+              "id": "EK-W1-CNP-01",
+              "part_type": "canopy_or_eave",
+              "label": "首层转角雨棚/挑檐",
+              "u_range": [
+                0.0,
+                1.0
+              ],
+              "height_range_m": null,
+              "notes": "公开文本与OSM未记录出挑尺寸，留空待核实。",
+              "source": {
+                "name": "OpenStreetMap way/60739635 (渋谷駅前ビル)",
+                "url": "https://www.openstreetmap.org/way/60739635",
+                "license": "ODbL 1.0"
+              },
+              "source_date": "2026-07-19",
+              "confidence": "无法核实"
+            },
+            {
+              "id": "EK-W1-SGN-01",
+              "part_type": "signage_band",
+              "label": "屋顶大型 LED「渋谷駅前ビジョン」（幅20m × 高16m，跨东北转角屋顶）",
+              "u_range": [
+                0.0,
+                1.0
+              ],
+              "height_range_m": [
+                35.1,
+                51.1
+              ],
+              "notes": "看板経営 2018-12-24 明确记载东急 OOH 屋顶大屏高 16m × 幅 20m（约350㎡），2019年1月1日启用；宽20m大于本斜切面11.68m，向两侧屋顶延伸（PLATEAU 35.1m 仅计建筑主体顶高，不含屋顶巨屏）。",
+              "source": {
+                "name": "看板経営 (渋谷駅前ビジョン H16×W20m 报道)",
+                "url": "https://kanbankeiei.com/2018/12/24/181221/",
+                "license": "Public News Reference"
+              },
+              "source_date": "2018-12-24",
+              "confidence": "已核实"
+            },
+            {
+              "id": "EK-W1-ROF-01",
+              "part_type": "roof_profile",
+              "label": "9F 主体屋顶女儿墙线（35.1m）及上方屋顶广告钢架",
+              "u_range": [
+                0.0,
+                1.0
+              ],
+              "height_range_m": [
+                33.5,
+                35.1
+              ],
+              "notes": "主体顶高据 PLATEAU/OSM 为 35.1m，上方承托「渋谷駅前ビジョン」钢结构。",
+              "source": {
+                "name": "MLIT Project PLATEAU (Shibuya 2025 LOD1 via scramble_source_layout.json)",
+                "url": "https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/",
+                "license": "CC BY 4.0 / MLIT Site Policy"
+              },
+              "source_date": "2025",
+              "confidence": "已核实"
+            }
+          ]
+        },
+        {
+          "wall_id": "EKIMAE-W2-EAST",
+          "description": "面向八公前广场与南侧斑马线的东立面（edge[10]，长 24.81m）",
+          "facing_street": "ハチ公前広場・渋谷駅前南側横断歩道",
+          "facing_direction": "E（法向方位角 100.7°）",
+          "world_span_xz": [
+            [
+              -47.73,
+              45.06
+            ],
+            [
+              -43.12,
+              20.68
+            ]
+          ],
+          "wall_length_m": 24.81,
+          "wall_height_m": 35.1,
+          "annotations": [
+            {
+              "id": "EK-W2-ENT-01",
+              "part_type": "ground_entrance",
+              "label": "首层沿街商铺入口带（左端 auショップ u=0.000 至右端 L'Occitane 转角 u=1.000）",
+              "u_range": [
+                0.0,
+                0.95
+              ],
+              "height_range_m": [
+                0.0,
+                4.0
+              ],
+              "notes": "OSM 确认东侧及南端分布 auショップ (node/1424672608)、三菱UFJ銀行 ATM、サンドラッグ 与北端 L'Occitane；各铺面精确分界线标为近似。",
+              "source": {
+                "name": "OpenStreetMap node/1424672608 & node/10113431088",
+                "url": "https://www.openstreetmap.org/node/1424672608",
+                "license": "ODbL 1.0"
+              },
+              "source_date": "2025-05-21",
+              "confidence": "近似"
+            },
+            {
+              "id": "EK-W2-WIN-01",
+              "part_type": "repeating_window_grid",
+              "label": "2F–9F RC 建筑规则窗格立面（含 5F 献血室等）",
+              "u_range": [
+                0.02,
+                0.98
+              ],
+              "height_range_m": [
+                4.5,
+                33.5
+              ],
+              "notes": "1961年竣工 9 层 RC 建筑，OSM node/3687912470 确认 5F 设ハチ公前献血ルーム；单跨开间模数未公开实测。",
+              "source": {
+                "name": "賃貸事務所ドットコム (渋谷駅前ビル 建物仕様)",
+                "url": "https://www.chintai-jimusho.com/building/46177/",
+                "license": "Public Property Spec Reference"
+              },
+              "source_date": "未知",
+              "confidence": "近似"
+            },
+            {
+              "id": "EK-W2-SGN-01",
+              "part_type": "signage_band",
+              "label": "东侧沿街门头与租户垂挂招牌",
+              "u_range": [
+                0.0,
+                1.0
+              ],
+              "height_range_m": null,
+              "notes": "公开矢量无精确招牌位置与尺寸，留空待核实。",
+              "source": {
+                "name": "OpenStreetMap way/60739635 (渋谷駅前ビル)",
+                "url": "https://www.openstreetmap.org/way/60739635",
+                "license": "ODbL 1.0"
+              },
+              "source_date": "2026-07-19",
+              "confidence": "无法核实"
+            },
+            {
+              "id": "EK-W2-ROF-01",
+              "part_type": "roof_profile",
+              "label": "东侧平屋顶女儿墙线（35.1m）",
+              "u_range": [
+                0.0,
+                1.0
+              ],
+              "height_range_m": [
+                33.5,
+                35.1
+              ],
+              "notes": "与 PLATEAU/OSM 35.1m 高度一致。",
+              "source": {
+                "name": "MLIT Project PLATEAU (Shibuya 2025 LOD1 via scramble_source_layout.json)",
+                "url": "https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/",
+                "license": "CC BY 4.0 / MLIT Site Policy"
+              },
+              "source_date": "2025",
+              "confidence": "已核实"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "source_key": "shibuya2025:59.46:48.04",
+      "pilot_template": "station-concourse",
+      "verified_identity": {
+        "name_ja": "JR 渋谷駅 ハチ公口駅舎",
+        "name_en": "JR Shibuya Station Hachiko Exit Building",
+        "address": "東京都渋谷区道玄坂2-1-1",
+        "building_use": "铁路站房（JR 东日本涩谷站八公口站厅及出入口）",
+        "verified_floors": "地上3階（OSM building:levels=3；PLATEAU 实测高 11.6m 且 exact=True；注：2025年1月26日起ハチ公改札移设并展开外壁撤去/仮囲い施工）",
+        "plateau_height_m": 11.6,
+        "architectural_height_m": 11.6,
+        "plateau_exact": true,
+        "identity_confidence": "已核实",
+        "identity_sources": [
+          {
+            "name": "OpenStreetMap way/904652357 (JR渋谷駅)",
+            "url": "https://www.openstreetmap.org/way/904652357",
+            "license": "ODbL 1.0"
+          },
+          {
+            "name": "シブヤ経済新聞 (JR渋谷駅ハチ公口 ハチ公ファミリー撤去・改札移設报道)",
+            "url": "https://www.shibukei.com/headline/18930/",
+            "license": "Public News Reference"
+          },
+          {
+            "name": "MLIT Project PLATEAU (Shibuya 2025 LOD1 via scramble_source_layout.json)",
+            "url": "https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/",
+            "license": "CC BY 4.0 / MLIT Site Policy"
+          }
+        ]
+      },
+      "walls": [
+        {
+          "wall_id": "JRHACHIKO-W1-WEST",
+          "description": "面向八公前广场与全向十字路口的西侧长立面（edge[9]，长 44.22m；左端为北/交番侧，右端为南侧站口）",
+          "facing_street": "ハチ公前広場・渋谷スクランブル交差点",
+          "facing_direction": "W（法向方位角 264.2°）",
+          "world_span_xz": [
+            [
+              43.29,
+              20.16
+            ],
+            [
+              47.79,
+              64.15
+            ]
+          ],
+          "wall_length_m": 44.22,
+          "wall_height_m": 11.6,
+          "annotations": [
+            {
+              "id": "JR-W1-ENT-01",
+              "part_type": "ground_entrance",
+              "label": "北侧ハチ公口主出入口（OSM node/6223298623，u=0.234）",
+              "u_range": [
+                0.16,
+                0.32
+              ],
+              "height_range_m": [
+                0.0,
+                4.0
+              ],
+              "notes": "OSM node/6223298623（距墙 1.49m，u=0.234）明确标注 JR 站口，左端 u=0.006 紧邻渋谷駅前交番（node/1420789223）；具体门洞净宽随2025年改札移设调整，标为近似范围。",
+              "source": {
+                "name": "OpenStreetMap node/6223298623 (ハチ公口)",
+                "url": "https://www.openstreetmap.org/node/6223298623",
+                "license": "ODbL 1.0"
+              },
+              "source_date": "2025-07-03",
+              "confidence": "已核实"
+            },
+            {
+              "id": "JR-W1-ENT-02",
+              "part_type": "ground_entrance",
+              "label": "南侧ハチ公口出入口（OSM node/8415239586，u=0.829）",
+              "u_range": [
+                0.76,
+                0.9
+              ],
+              "height_range_m": [
+                0.0,
+                4.0
+              ],
+              "notes": "OSM node/8415239586（距墙 1.26m，u=0.829）对应南侧ハチ公改札入口（node/8401582596）。",
+              "source": {
+                "name": "OpenStreetMap node/8415239586 (ハチ公口)",
+                "url": "https://www.openstreetmap.org/node/8415239586",
+                "license": "ODbL 1.0"
+              },
+              "source_date": "2025-09-19",
+              "confidence": "已核实"
+            },
+            {
+              "id": "JR-W1-GLZ-01",
+              "part_type": "glazing_solid_boundary",
+              "label": "原外壁陶板壁画「ハチ公ファミリー」实体墙区（2025年1月起撤去并设仮囲い）",
+              "u_range": [
+                0.35,
+                0.65
+              ],
+              "height_range_m": [
+                1.0,
+                5.0
+              ],
+              "notes": "时间冲突已核实：OSM node/7966131105（u=0.499，朝向260°）仍保留原壁画点位；但シブヤ経済新聞 2025-01-28 明确报道该纵约4m×横约11.2–15m陶板壁画于2025年1月开始搭设施工围挡（仮囲い）并随外壁一并撤去。2025年及之后立面须以施工围挡/改造状态处理，不可照搬旧貌。",
+              "source": {
+                "name": "シブヤ経済新聞 (JR渋谷駅ハチ公口 ハチ公ファミリー撤去・改札移設报道)",
+                "url": "https://www.shibukei.com/headline/18930/",
+                "license": "Public News Reference"
+              },
+              "source_date": "2025-01-28",
+              "confidence": "已核实"
+            },
+            {
+              "id": "JR-W1-CNP-01",
+              "part_type": "canopy_or_eave",
+              "label": "站前连续出入口挑檐/雨棚带",
+              "u_range": [
+                0.1,
+                0.92
+              ],
+              "height_range_m": [
+                3.5,
+                4.8
+              ],
+              "notes": "站房首层出入口上方存在连续雨棚，但受2025年ハチ公口改良工事影响，现况出挑尺寸与分段长度无法仅凭公开文字核实。",
+              "source": {
+                "name": "シブヤ経済新聞 (JR渋谷駅ハチ公口 ハチ公ファミリー撤去・改札移設报道)",
+                "url": "https://www.shibukei.com/headline/18930/",
+                "license": "Public News Reference"
+              },
+              "source_date": "2025-01-28",
+              "confidence": "近似"
+            },
+            {
+              "id": "JR-W1-SGN-01",
+              "part_type": "signage_band",
+              "label": "「渋谷駅 / ハチ公口」站名标识与上方广告位",
+              "u_range": [
+                0.15,
+                0.9
+              ],
+              "height_range_m": null,
+              "notes": "因2025年1月起外壁撤去与临时围挡施工，广告板与站名标识处于动态更替状态，精确坐标与高度标为无法核实。",
+              "source": {
+                "name": "シブヤ経済新聞 (JR渋谷駅ハチ公口 ハチ公ファミリー撤去・改札移設报道)",
+                "url": "https://www.shibukei.com/headline/18930/",
+                "license": "Public News Reference"
+              },
+              "source_date": "2025-01-28",
+              "confidence": "无法核实"
+            },
+            {
+              "id": "JR-W1-WIN-01",
+              "part_type": "repeating_window_grid",
+              "label": "2F–3F 站房上部开窗/百叶立面",
+              "u_range": [
+                0.0,
+                1.0
+              ],
+              "height_range_m": null,
+              "notes": "受再开发施工围挡及公开立面图纸缺失限制，上部窗格分格无法核实。",
+              "source": {
+                "name": "OpenStreetMap way/904652357 (JR渋谷駅)",
+                "url": "https://www.openstreetmap.org/way/904652357",
+                "license": "ODbL 1.0"
+              },
+              "source_date": "2026-08-08",
+              "confidence": "无法核实"
+            },
+            {
+              "id": "JR-W1-ROF-01",
+              "part_type": "roof_profile",
+              "label": "低层长站房水平屋顶轮廓（实测高 11.6m，exact=True）",
+              "u_range": [
+                0.0,
+                1.0
+              ],
+              "height_range_m": [
+                10.5,
+                11.6
+              ],
+              "notes": "PLATEAU LOD1 exact=True 实测高 11.6m，是四栋样板楼中唯一标为 exact 的低层长水平轮廓。",
+              "source": {
+                "name": "MLIT Project PLATEAU (Shibuya 2025 LOD1 via scramble_source_layout.json)",
+                "url": "https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/",
+                "license": "CC BY 4.0 / MLIT Site Policy"
+              },
+              "source_date": "2025",
+              "confidence": "已核实"
+            }
+          ]
+        },
+        {
+          "wall_id": "JRHACHIKO-W2-NORTH",
+          "description": "面向东侧斑马线与明治通下穿道方向的北端墙（edge[8]，长 12.42m）",
+          "facing_street": "渋谷駅前東側横断歩道・ガード下方面",
+          "facing_direction": "N（法向方位角 0.4°）",
+          "world_span_xz": [
+            [
+              55.71,
+              20.24
+            ],
+            [
+              43.29,
+              20.16
+            ]
+          ],
+          "wall_length_m": 12.42,
+          "wall_height_m": 11.6,
+          "annotations": [
+            {
+              "id": "JR-W2-ENT-01",
+              "part_type": "ground_entrance",
+              "label": "右端（西角）毗邻渋谷駅前交番（OSM node/1420789223，u=0.944）",
+              "u_range": [
+                0.82,
+                1.0
+              ],
+              "height_range_m": [
+                0.0,
+                3.5
+              ],
+              "notes": "OSM node/1420789223 距北端墙仅 0.21m（u=0.944），确认交番位于该转角；其余北墙开口在施工期间无法核实。",
+              "source": {
+                "name": "OpenStreetMap node/1420789223 (渋谷駅前交番)",
+                "url": "https://www.openstreetmap.org/node/1420789223",
+                "license": "ODbL 1.0"
+              },
+              "source_date": "2025-07-03",
+              "confidence": "已核实"
+            },
+            {
+              "id": "JR-W2-ROF-01",
+              "part_type": "roof_profile",
+              "label": "北端墙平顶檐口线（11.6m）",
+              "u_range": [
+                0.0,
+                1.0
+              ],
+              "height_range_m": [
+                10.5,
+                11.6
+              ],
+              "notes": "与 PLATEAU 实测高 11.6m 一致。",
+              "source": {
+                "name": "MLIT Project PLATEAU (Shibuya 2025 LOD1 via scramble_source_layout.json)",
+                "url": "https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/",
+                "license": "CC BY 4.0 / MLIT Site Policy"
+              },
+              "source_date": "2025",
+              "confidence": "已核实"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
