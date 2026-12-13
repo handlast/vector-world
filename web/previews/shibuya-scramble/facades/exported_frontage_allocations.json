@@ -1,0 +1,267 @@
+{
+  "schema_version": "1.1",
+  "data_version": "shibuya2025-layout-v1",
+  "corridor_name": "涩谷站前西侧—中心街入口连续街面（道玄坂口 渋谷駅前ビル → 渋谷西村・大盛堂 → 中心街口 → QFRONT）",
+  "exported_part_count": 5,
+  "templates_used": [
+    "low-rise-retail",
+    "street-commercial"
+  ],
+  "allocations": {
+    "shibuya2025-layout-v1:16e20327b344": {
+      "label": "P07",
+      "source_group_id": "shibuya2025:-40.67:-56.28",
+      "template": "low-rise-retail",
+      "status": "active_low_rise_retail_pilot",
+      "instance_id": "centergai-west-lowrise-part17",
+      "params": {
+        "shopHeight": 3.55,
+        "shopBay": 2.55,
+        "shopGlassRatio": 0.8,
+        "shopGlassHeightRatio": 0.8,
+        "fasciaHeight": 0.54,
+        "fasciaColor": 2239542,
+        "upperFloorHeight": 2.72,
+        "upperBay": 2.3,
+        "upperWindowWidthRatio": 0.7,
+        "upperWindowHeightRatio": 0.58,
+        "wall": 2,
+        "trim": 27,
+        "glass": 23,
+        "roof": 5,
+        "podiumWall": 24,
+        "podiumGlass": 99,
+        "color": 12765389,
+        "accent": 5727342,
+        "podiumColor": 3094078,
+        "podiumGlassTint": 6057333,
+        "entryAnchor": null,
+        "signageBand": {
+          "yRange": [
+            3.15,
+            3.72
+          ],
+          "color": 14262587,
+          "materialId": 67,
+          "frontNormalXZ": [
+            -0.71,
+            0.71
+          ],
+          "normalThreshold": 0.25
+        },
+        "roofProfile": {
+          "parapetHeight": 0.7,
+          "capColor": 7897736
+        }
+      }
+    },
+    "shibuya2025-layout-v1:373b9ca9e165": {
+      "label": "P04",
+      "source_group_id": "shibuya2025:-55.62:-38.55",
+      "template": "street-commercial",
+      "status": "active_validation",
+      "instance_id": "nishimura-taiseido-part16",
+      "params": {
+        "podiumHeight": 7.6,
+        "podiumPitch": 3.8,
+        "podiumBay": 4.5,
+        "podiumGlassRatio": 0.76,
+        "podiumGlassHeightRatio": 0.74,
+        "podiumWall": 24,
+        "podiumGlass": 23,
+        "podiumColor": 5656136,
+        "podiumGlassTint": 4938850,
+        "dividerHeight": 0.58,
+        "dividerColor": 3814448,
+        "trim": 27,
+        "upperPitch": 4.02,
+        "upperBay": 3.35,
+        "windowWidthRatio": 0.72,
+        "windowHeightRatio": 0.58,
+        "wall": 42,
+        "glass": 9,
+        "roof": 5,
+        "color": 12957860,
+        "accent": 9405042,
+        "entryAnchor": {
+          "worldPos": [
+            -44.5,
+            -24.5
+          ],
+          "widthM": 8.4,
+          "heightM": 3.7,
+          "color": 15127731,
+          "materialId": 23,
+          "frontNormalXZ": [
+            0.55,
+            0.83
+          ],
+          "normalThreshold": 0.25
+        },
+        "signageBand": {
+          "yRange": [
+            3.5,
+            4.18
+          ],
+          "color": 11684412,
+          "materialId": 67,
+          "frontNormalXZ": [
+            0.58,
+            0.81
+          ],
+          "normalThreshold": 0.15
+        },
+        "roofProfile": {
+          "parapetHeight": 0.85,
+          "capColor": 10063486
+        }
+      }
+    },
+    "shibuya2025-layout-v1:993d9eae99f2": {
+      "label": "P06",
+      "source_group_id": "shibuya2025:-35.71:-52.40",
+      "template": "low-rise-retail",
+      "status": "active_low_rise_retail_pilot",
+      "instance_id": "centergai-east-lowrise-part18",
+      "params": {
+        "shopHeight": 4.35,
+        "shopBay": 3.15,
+        "shopGlassRatio": 0.86,
+        "shopGlassHeightRatio": 0.84,
+        "fasciaHeight": 0.62,
+        "fasciaColor": 7022626,
+        "upperFloorHeight": 3.45,
+        "upperBay": 3,
+        "upperWindowWidthRatio": 0.82,
+        "upperWindowHeightRatio": 0.7,
+        "wall": 42,
+        "trim": 24,
+        "glass": 23,
+        "roof": 5,
+        "podiumWall": 27,
+        "podiumGlass": 99,
+        "color": 13351070,
+        "accent": 6176840,
+        "podiumColor": 3878182,
+        "podiumGlassTint": 8873796,
+        "entryAnchor": null,
+        "signageBand": {
+          "yRange": [
+            3.85,
+            4.52
+          ],
+          "color": 12073517,
+          "materialId": 67,
+          "frontNormalXZ": [
+            -0.55,
+            0.83
+          ],
+          "normalThreshold": 0.25
+        },
+        "roofProfile": {
+          "parapetHeight": 0.65,
+          "capColor": 8613726
+        }
+      }
+    },
+    "shibuya2025-layout-v1:bfd350f9cfad": {
+      "label": "P08",
+      "source_group_id": "shibuya2025:-48.72:-64.19",
+      "template": "street-commercial",
+      "status": "active_corridor_pilot",
+      "instance_id": "quattro-centergai-part22",
+      "params": {
+        "podiumHeight": 7.2,
+        "podiumPitch": 3.6,
+        "podiumBay": 3.8,
+        "podiumGlassRatio": 0.78,
+        "podiumGlassHeightRatio": 0.75,
+        "podiumWall": 2,
+        "podiumGlass": 23,
+        "podiumColor": 6778742,
+        "podiumGlassTint": 5202027,
+        "dividerHeight": 0.52,
+        "dividerColor": 4147022,
+        "trim": 27,
+        "upperPitch": 3.25,
+        "upperBay": 2.75,
+        "windowWidthRatio": 0.68,
+        "windowHeightRatio": 0.56,
+        "wall": 0,
+        "glass": 8,
+        "roof": 5,
+        "color": 11976388,
+        "accent": 8095118,
+        "entryAnchor": null,
+        "signageBand": null,
+        "roofProfile": {
+          "parapetHeight": 0.75,
+          "capColor": 9147548
+        }
+      }
+    },
+    "shibuya2025-layout-v1:f34fbe3d3adf": {
+      "label": "P01",
+      "source_group_id": "shibuya2025:-57.64:33.12",
+      "template": "street-commercial",
+      "status": "active_pilot",
+      "instance_id": "ekimae-main-part9",
+      "params": {
+        "podiumHeight": 11.5,
+        "podiumPitch": 3.83,
+        "podiumBay": 3.55,
+        "podiumGlassRatio": 0.8,
+        "podiumGlassHeightRatio": 0.76,
+        "podiumWall": 42,
+        "podiumGlass": 99,
+        "podiumColor": 14204290,
+        "podiumGlassTint": 7296818,
+        "dividerHeight": 0.7,
+        "dividerColor": 5196098,
+        "trim": 24,
+        "upperPitch": 3.85,
+        "upperBay": 2.55,
+        "windowWidthRatio": 0.64,
+        "windowHeightRatio": 0.54,
+        "wall": 2,
+        "glass": 8,
+        "roof": 5,
+        "color": 11449528,
+        "accent": 7765378,
+        "entryAnchor": {
+          "worldPos": [
+            -46.68,
+            16.05
+          ],
+          "widthM": 6.4,
+          "heightM": 3.9,
+          "color": 15912308,
+          "materialId": 23,
+          "frontNormalXZ": [
+            0.79,
+            -0.61
+          ],
+          "normalThreshold": 0.55
+        },
+        "signageBand": {
+          "yRange": [
+            3.65,
+            4.35
+          ],
+          "color": 14460987,
+          "materialId": 67,
+          "frontNormalXZ": [
+            0.78,
+            -0.62
+          ],
+          "normalThreshold": 0.2
+        },
+        "roofProfile": {
+          "parapetHeight": 1.25,
+          "capColor": 8160137
+        }
+      }
+    }
+  },
+  "skipped_conflicts": []
+}

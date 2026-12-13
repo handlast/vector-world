@@ -53,38 +53,39 @@ test("All scene building parts produce unique, winding- and rotation-invariant p
   );
 });
 
-test("Main parts idx=9 and idx=16 hit street-commercial, idx=10 and idx=15 stay gray, and only P08 is first-batch candidate", () => {
+test("Corridor manifest maps P01/P04/P08 to street-commercial, P06/P07 to low-rise-retail, and leaves slivers/uncertain parts gray", () => {
   const allocated = allocateFrontageParts(layout.buildings, manifest);
 
   const id9 = computePartFingerprint(layout.buildings[9], manifest.data_version);
   const id10 = computePartFingerprint(layout.buildings[10], manifest.data_version);
+  const id13 = computePartFingerprint(layout.buildings[13], manifest.data_version);
   const id15 = computePartFingerprint(layout.buildings[15], manifest.data_version);
   const id16 = computePartFingerprint(layout.buildings[16], manifest.data_version);
   const id17 = computePartFingerprint(layout.buildings[17], manifest.data_version);
   const id18 = computePartFingerprint(layout.buildings[18], manifest.data_version);
+  const id19 = computePartFingerprint(layout.buildings[19], manifest.data_version);
   const id22 = computePartFingerprint(layout.buildings[22], manifest.data_version);
 
   assert.equal(allocated.get(id9).recommended_template, "street-commercial");
   assert.equal(allocated.get(id9).conflict, null);
-  assert.equal(allocated.get(id10).recommended_template, null);
-  assert.equal(allocated.get(id10).status, "excluded_gray_sliver");
-
   assert.equal(allocated.get(id16).recommended_template, "street-commercial");
   assert.equal(allocated.get(id16).conflict, null);
-  assert.equal(allocated.get(id15).recommended_template, null);
-  assert.equal(allocated.get(id15).status, "excluded_gray_sliver");
-
-  // Only P08 (idx=22) is first-batch candidate for street-commercial; P06/P07 await low-rise retail template
-  const firstBatch = manifest.parts.filter((p) => p.status === "proposed_first_batch");
-  assert.deepEqual(firstBatch.map((p) => p.label), ["P08"]);
   assert.equal(allocated.get(id22).recommended_template, "street-commercial");
+  assert.equal(allocated.get(id22).conflict, null);
 
   assert.equal(allocated.get(id18).label, "P06");
-  assert.equal(allocated.get(id18).recommended_template, null);
-  assert.equal(allocated.get(id18).status, "deferred_low_rise_retail_template");
+  assert.equal(allocated.get(id18).recommended_template, "low-rise-retail");
   assert.equal(allocated.get(id17).label, "P07");
-  assert.equal(allocated.get(id17).recommended_template, null);
-  assert.equal(allocated.get(id17).status, "deferred_low_rise_retail_template");
+  assert.equal(allocated.get(id17).recommended_template, "low-rise-retail");
+
+  // Adjacent slivers and boundary-truncated / uncertain parts stay gray
+  for (const grayId of [id10, id15, id13, id19]) {
+    assert.equal(allocated.get(grayId).recommended_template, null);
+  }
+  assert.equal(allocated.get(id10).status, "excluded_gray_sliver");
+  assert.equal(allocated.get(id15).status, "excluded_gray_sliver");
+  assert.equal(allocated.get(id13).status, "excluded_gray_uncertain");
+  assert.equal(allocated.get(id19).status, "excluded_gray_uncertain");
 });
 
 test("Shuffling or reversing input building order leaves every part_id allocation unchanged", () => {
@@ -103,7 +104,6 @@ test("Shuffling or reversing input building order leaves every part_id allocatio
 
 test("Conflict negative case 1: duplicate part_id in input is flagged conflict and left gray regardless of input order", () => {
   const id9 = computePartFingerprint(layout.buildings[9], manifest.data_version);
-  // Duplicate idx=9 (once with original key, once with another key or same key)
   const withDup = [
     ...layout.buildings,
     {...layout.buildings[9], source_key: "shibuya2025:-57.64:33.12"},
@@ -116,7 +116,6 @@ test("Conflict negative case 1: duplicate part_id in input is flagged conflict a
   assert.equal(rec.needs_building_override, false);
   assert.equal(rec.occurrence_count, 2);
 
-  // Order invariance holds even when duplicate part_id is present
   const baseline = serializeMap(res);
   for (const variant of [[...withDup].reverse(), deterministicShuffle(withDup, 777), deterministicShuffle(withDup, 31415)]) {
     assert.deepEqual(serializeMap(allocateFrontageParts(variant, manifest)), baseline);
@@ -137,7 +136,6 @@ test("Conflict negative case 2: fingerprint hit with mismatched source_key is fl
   assert.equal(rec.expected_source_group_id, "shibuya2025:-55.62:-38.55");
   assert.equal(rec.source_group_id, "shibuya2025:0.00:0.00");
 
-  // Order invariance holds even when source_key mismatch is present
   const baseline = serializeMap(res);
   for (const variant of [[...mismatched].reverse(), deterministicShuffle(mismatched, 1234), deterministicShuffle(mismatched, 5678)]) {
     assert.deepEqual(serializeMap(allocateFrontageParts(variant, manifest)), baseline);

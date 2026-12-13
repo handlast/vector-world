@@ -1,6 +1,6 @@
 {
-  "schema_version": "1.1",
-  "baseline_commit": "2312dd1",
+  "schema_version": "1.2",
+  "baseline_commit": "869812f",
   "corridor_name": "涩谷站前西侧—中心街入口连续街面（道玄坂口 渋谷駅前ビル → 渋谷西村・大盛堂 → 中心街口 → QFRONT）",
   "data_version": "shibuya2025-layout-v1",
   "layout_file": "web/previews/shibuya-scramble/scramble_source_layout.json",
@@ -12,12 +12,12 @@
   "counts": {
     "inventoried_source_groups": 8,
     "inventoried_parts_total": 10,
-    "applied_source_groups": 4,
-    "applied_parts_total": 4,
-    "applied_parts_active": 3,
-    "applied_parts_proposed_first_batch": 1,
-    "gray_or_deferred_parts_total": 6,
-    "deferred_low_rise_retail_parts": 2,
+    "applied_source_groups": 6,
+    "applied_parts_total": 6,
+    "applied_parts_active": 6,
+    "applied_parts_proposed_first_batch": 0,
+    "gray_or_deferred_parts_total": 4,
+    "deferred_low_rise_retail_parts": 0,
     "gray_excluded_slivers": 2,
     "gray_excluded_uncertain": 2,
     "scene_total_source_groups": 21,
@@ -33,7 +33,7 @@
       "recommended_template": "street-commercial",
       "status": "active_pilot",
       "needs_building_override": true,
-      "override_notes": "东北转角 L'Occitane 1F 入口锚点、1F–2F 金色招牌带、9F 屋顶女儿墙；已落地于 street_commercial_instances.js",
+      "override_notes": "东北转角 L'Occitane 1F 入口锚点、1F–2F 金色招牌带、9F 屋顶女儿墙；数据化配置于 template_instances.json",
       "basis": "已核实 9F RC（OSM way/60739635，顶高 35.1m），1F–3F 沿街商铺（L'Occitane / auショップ）＋4F–9F 办公窗带，与 facade-reference 调研一致。",
       "sources": [
         "https://www.openstreetmap.org/way/60739635",
@@ -84,7 +84,7 @@
       "recommended_template": "street-commercial",
       "status": "active_validation",
       "needs_building_override": true,
-      "override_notes": "东南转角入口锚点、暗红招牌带、2F 深框裙房（7.6m）与宽幅办公窗带参数；已落地于 street_commercial_instances.js",
+      "override_notes": "东南转角入口锚点、暗红招牌带、2F 深框裙房（7.6m）与宽幅办公窗带参数；数据化配置于 template_instances.json",
       "basis": "已核实 6F（OSM way/136690966，顶高 24.1m），1F 渋谷西村フルーツ/大盛堂書店、2F フルーツパーラー、4F 诊所与 5F 事务所，典型商铺裙房＋办公窗带。",
       "sources": [
         "https://www.openstreetmap.org/way/136690966",
@@ -117,17 +117,16 @@
       "part_id": "shibuya2025-layout-v1:993d9eae99f2",
       "building_name": "中心街口东侧低层商铺楼（壱角家 / 山下本気うどん）",
       "height_m": 9.2,
-      "recommended_template": null,
-      "status": "deferred_low_rise_retail_template",
+      "recommended_template": "low-rise-retail",
+      "status": "active_low_rise_retail_pilot",
       "needs_building_override": false,
-      "override_notes": "暂留灰，待低层商铺模板就绪后再分配，不强套「商铺裙房＋办公窗带」模板。",
-      "basis": "仅 2 层（9.2m，OSM way/1233446448, levels=2, material=glass），无上部办公窗带塔身，结构不适合强套 street-commercial，改为待低层商铺模板。",
+      "override_notes": "套用低层沿街商铺模板（low-rise-retail），按 2F 高玻璃比店面＋暖红招牌带参数配置，无需专属着色器。",
+      "basis": "已核实 2 层玻璃立面餐饮商铺（9.2m，OSM way/1233446448, levels=2, material=glass），与 low-rise-retail 模板匹配。",
       "sources": [
         "https://www.openstreetmap.org/way/1233446448",
         "https://www.openstreetmap.org/node/12137056794"
       ],
-      "snapshot_index_note": "idx=18 (informational only; matching strictly uses part_id + source_group_id verification)",
-      "deferred_target_template": "low-rise-retail"
+      "snapshot_index_note": "idx=18 (informational only; matching strictly uses part_id + source_group_id verification)"
     },
     {
       "label": "P07",
@@ -135,17 +134,16 @@
       "part_id": "shibuya2025-layout-v1:16e20327b344",
       "building_name": "中心街口西侧低层商铺楼（超俺流塩ラーメン）",
       "height_m": 10.1,
-      "recommended_template": null,
-      "status": "deferred_low_rise_retail_template",
+      "recommended_template": "low-rise-retail",
+      "status": "active_low_rise_retail_pilot",
       "needs_building_override": false,
-      "override_notes": "暂留灰，待低层商铺模板就绪后再分配，不强套「商铺裙房＋办公窗带」模板。",
-      "basis": "仅 3 层（10.1m，OSM way/1233446447, levels=3, material=concrete）窄面宽低层商业楼，无明显办公塔身，改为待低层商铺模板。",
+      "override_notes": "与 P06 共用低层沿街商铺模板（low-rise-retail），仅改 3F 紧凑层高、混凝土材质槽与暖金招牌带参数，验证低层模板跨栋复用。",
+      "basis": "已核实 3 层混凝土窄面宽商业楼（10.1m，OSM way/1233446447, levels=3, material=concrete），与 low-rise-retail 模板匹配。",
       "sources": [
         "https://www.openstreetmap.org/way/1233446447",
         "https://www.openstreetmap.org/node/12137036487"
       ],
-      "snapshot_index_note": "idx=17 (informational only; matching strictly uses part_id + source_group_id verification)",
-      "deferred_target_template": "low-rise-retail"
+      "snapshot_index_note": "idx=17 (informational only; matching strictly uses part_id + source_group_id verification)"
     },
     {
       "label": "P08",
@@ -154,9 +152,9 @@
       "building_name": "渋谷平和クワトロビル（中心街中段商办楼）",
       "height_m": 24.2,
       "recommended_template": "street-commercial",
-      "status": "proposed_first_batch",
+      "status": "active_corridor_pilot",
       "needs_building_override": false,
-      "override_notes": "本模板（street-commercial）唯一首批新候选；标准 7 层商办体量（24.2m），直接按模板实例参数配置即可。",
+      "override_notes": "验证既有 street-commercial 商办模板；标准 7 层商办体量（24.2m），纯参数化配置，无单栋特例代码。",
       "basis": "OSM way/136691389（name=渋谷平和クワトロビル, building=office, levels=7）紧邻中心街商业带，低层商业＋上部办公格局与 street-commercial 模板高度匹配。",
       "sources": [
         "https://www.openstreetmap.org/way/136691389"
