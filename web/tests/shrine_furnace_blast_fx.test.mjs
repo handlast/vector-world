@@ -55,3 +55,24 @@ test('wider earned Furnace visual uses live radius on charge reconnect and actua
  const e={...event('furnace_release',47),radius:72,terrain_radius:72};
  fx.sync([d],[e],status('spent'));const v=fx.views.get('s');assert.equal(v.u.terrainReach.value,72);assert.equal(v.u.reach.value,72);
 });
+
+test('the visible outer rim uses the same two-stage arrival times as damage',()=>{
+ const fx=fixture(),e={...event('furnace_release',48),radius:200,terrain_radius:200,
+   terrain_speed:55,shockwave_distance:100,shockwave_speed:80};
+ const inner=200/55,at250=inner+50/80,at299=inner+99/80,end=inner+100/80;
+ const sample=(age)=>{
+   fx.sync([{...d,radius:200,opened_at:e.at,age}],[e],status('spent'));
+   fx.update(0);
+   return fx.views.get('s').u;
+ };
+ let u=sample(inner-.25);
+ assert.ok(u.front.value<200);
+ assert.equal(u.shockAlpha.value,0);
+ assert.equal(u.shockFront.value,200);
+ u=sample(at250-.02);assert.ok(u.shockFront.value<250);
+ u=sample(at250);assert.ok(Math.abs(u.shockFront.value-250)<1e-8);
+ u=sample(at299);assert.ok(Math.abs(u.shockFront.value-299)<1e-8);
+ assert.ok(u.shockAlpha.value>=.48);
+ u=sample(end+.2);assert.equal(u.shockFront.value,300);assert.ok(u.shockAlpha.value>0);
+ u=sample(end+.5);assert.equal(u.shockAlpha.value,0);
+});
