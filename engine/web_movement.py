@@ -357,9 +357,7 @@ class PlayerSweep:
             # Only the reachable contact layer, not everything down a long
             # dash. Crowded heaps are solid rather than unbounded push work.
             ids = box_ids[hits & (lower <= first + _CLEARANCE / distance)]
-            claimed = getattr(self.game, "_destruction_claimed", None)
-            if len(ids) <= 8 and claimed is not None and claimed[ids].all():
-                contacts.extend(ids.tolist())
+            contacts.extend(ids[:9].tolist())  # eight pushes max; ninth signals a heap
         return max(0.0, first - _CLEARANCE / distance)
 
     def _clip(self, start, end, *, allow_push=False):
@@ -389,7 +387,8 @@ class PlayerSweep:
                     limit = max(0.0, prev - _CLEARANCE / distance)
                     break
                 prev = t
-        if contacts:
+        claimed = getattr(self.game, "_destruction_claimed", None)
+        if contacts and len(contacts) <= 8 and claimed is not None and claimed[contacts].all():
             import scene_destruction
             if scene_destruction.push_contact_debris(self.game, contacts, start, (dx, dz)):
                 # The new pose must actually clear the capsule. Don't grant

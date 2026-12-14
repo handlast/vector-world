@@ -755,6 +755,7 @@ def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIP
     if blue_pull:
         kb = -min(kb, 3.8 * dist)
     if resistance > 0.0 and (not blue_pull or actual > 0.0):
+        target._melee_wall_radius = 0.
         target.knockback_vel = [ux_kb * kb, uz_kb * kb]
 
     # The actual carrier owns its path. A hit on an actor is not five extra
@@ -866,6 +867,8 @@ def _step_knockback_and_wall_slam(game, actor, dt: float):
     vx, vz = float(kv[0]), float(kv[1])
     speed = math.hypot(vx, vz)
     if speed < 0.4:
+        if getattr(actor, "_melee_wall_radius", 0.):
+            actor._melee_wall_radius = 0.
         actor.knockback_vel = [0.0, 0.0]
         return
 
@@ -876,16 +879,41 @@ def _step_knockback_and_wall_slam(game, actor, dt: float):
     # Check if knocked-back actor slammed into a skyscraper -> PLOW STRAIGHT THROUGH & COLLAPSE IT!
     collision = getattr(game, "collision", None)
     cur_y = float(getattr(actor, "base_y", 0.0))
+    melee_radius = getattr(actor, "_melee_wall_radius", 0.)
+    if melee_radius and getattr(actor, "_slam_penetrations", 0):
+        # Give newly detached material time to move clear. Re-sweep each
+        # tick, never damage again or grant immunity to a surviving wall.
+        blocked = _move_actor(game, actor, step_x, step_z)
+        damp = math.exp(-(3.4 if blocked or speed < 22. else 1.25) * dt)
+        actor.knockback_vel = [vx * damp, vz * damp]
+        return
     sweep = vertical_traversal.sweep_for(game, actor) if speed >= 10 else None
     if sweep is not None:
-        (ix, iz), _kb_blocked = sweep.resolve((ax, az), (nx, nz))
+        (ix, iz), _kb_blocked = sweep.resolve((ax, az), (nx, nz), allow_push=False)
     else:
         ix, iz = nx, nz
         _kb_blocked = (collision.blocked_3d(nx, cur_y, nz) if hasattr(collision, "blocked_3d")
                        else collision is not None and collision.blocked(nx, nz))
     if collision is not None and speed >= 10.0 and _kb_blocked:
         impact_pos = (ix, cur_y + 3.2, iz)
-        destroyed = scene_destruction.destroy(game, "blast", impact_pos, 9.8, strength=2.35)
+        if melee_radius and sweep is not None:
+            contacts = []
+            limit = sweep._vector_limit((ax, az), (nx, nz), contacts=contacts)
+            # A world boundary, already fallen rubble or a different solid
+            # in front of the building cannot trigger a remote wall slam.
+            if (math.dist((ax, az), (ix, iz)) + 1e-4 < limit * speed * dt or
+                    not any(collision.vector_buildings.owner[i] >= 0
+                            and not game.slash_system.claimed[i] for i in contacts)):
+                _move_actor(game, actor, step_x, step_z)
+                actor.knockback_vel = [0., 0.]
+                actor._melee_wall_radius = 0.
+                return
+            impact_pos = (ix + sweep.radius * vx / speed, (sweep.feet + sweep.head) * .5,
+                          iz + sweep.radius * vz / speed)
+            destroyed = scene_destruction.destroy(game, "blast", impact_pos, melee_radius,
+                                                  strength=2.35, deform_ground=False)
+        else:
+            destroyed = scene_destruction.destroy(game, "blast", impact_pos, 9.8, strength=2.35)
         pens = int(getattr(actor, "_slam_penetrations", 0))
         if (sweep is None and pens < 3) or destroyed > 0:
             actor._slam_penetrations = pens + 1
@@ -917,7 +945,8 @@ def _step_knockback_and_wall_slam(game, actor, dt: float):
         # Only an actually clear swept corridor permits passage after impact.
         # Destroying a neighbouring cell is not a licence to cross this one.
         blocked = _move_actor(game, actor, step_x * .92, step_z * .92, allow_wall_pass=sweep is None)
-        actor.knockback_vel = [0., 0.] if blocked else [vx * .76, vz * .76]
+        follow = melee_radius and destroyed > 0
+        actor.knockback_vel = [0., 0.] if blocked and not follow else [vx * .76, vz * .76]
         return
 
     _move_actor(game, actor, step_x, step_z)

@@ -333,7 +333,18 @@ def resolve_melee_contact(game, actor, opponent, hit_pos, *, origin=None, direct
     dx = float(opponent.anchor[0]) - float(actor.anchor[0])
     dz = float(opponent.anchor[1]) - float(actor.anchor[1])
     dist = math.hypot(dx, dz)
-    if dist > 1e-4 and move.launch:
+    # On metric vector maps the fourth hit launches a body, not an
+    # instantaneous blast at the fist. No homing to a nearby building.
+    launch_body = (dist > 1e-4 and move.launch and not guard_active and not imbued_skill
+                   and opponent.alive and damage > 0.
+                   and getattr(getattr(game, "scene_blueprint", None), "unit_system", "") == "metre"
+                   and getattr(getattr(game, "collision", None), "vector_buildings", None) is not None)
+    if launch_body:
+        speed = move.knockback * 3.2  # same conversion as heavy skill launches
+        opponent.knockback_vel = [dx / dist * speed, dz / dist * speed]
+        opponent._slam_penetrations = 0
+        opponent._melee_wall_radius = max(move.blast_radius, 9.2 if bf_proc else 0.)
+    elif dist > 1e-4 and move.launch:
         nx, nz = dx / dist, dz / dist
         kb_dist = move.knockback * (0.24 if bf_proc else 0.18)
         boss_ai._move_actor(
@@ -376,7 +387,7 @@ def resolve_melee_contact(game, actor, opponent, hit_pos, *, origin=None, direct
     if ring_r > 0.0:
         feel.spawn_shock_ring(hit_pos, max_radius=ring_r, color=arc_color, duration=0.52 if bf_proc else 0.42)
     blast_r = max(move.blast_radius, 9.2 if bf_proc else 0.0)
-    if blast_r > 0.0 and hasattr(game, "destruct_environment"):
+    if not launch_body and blast_r > 0.0 and hasattr(game, "destruct_environment"):
         try:
             game.destruct_environment("blast", hit_pos, blast_r, strength=2.6 if bf_proc else 2.2)
         except Exception:
