@@ -316,9 +316,9 @@ function renderFpsSkillbar(preset, watching = false) {
   const slots = isSukuna
     ? [["1","解·按住","dismantle"],["2","捌·按住","cleave"],["3","灶·开","fuga_flame"],["F","借楼突击","terrain_vault"],["5","伏魔御厨子","malevolent_shrine"],["6","世界斩","world_cutting_slash"],["R","反转","rct"],["G","换五条","swap_actor"]]
     : [["1","苍 · 点按引爆／按住操控","lapse_blue"],["2","赫","reversal_red"],["3","虚式茈","hollow_purple"],["F","苍移/借楼","terrain_vault"],["5","无量空处","unlimited_void"],["6","无限制茈","unlimited_purple"],["7","落花","falling_blossom_emotion"],["8","缩域","shrink_domain"],["R","反转","rct"],["G","换宿傩","swap_actor"]];
-  const action = ([k, lbl, icon]) => `<button type="button" class="fps-slot" data-fps-key="${k}"${k === "5" ? " data-domain-slot" : ""} aria-label="${lbl}"><kbd>${k}</kbd>${skillPixelMarkup(icon)}${lbl}${!isSukuna && (k==="1" || k==="2") ? "<small data-technique-state></small>" : ""}</button>`;
+  const action = ([k, lbl, icon]) => `<button type="button" class="fps-slot" data-fps-key="${k}"${k === "5" ? " data-domain-slot" : ""} aria-label="${lbl}"><kbd>${k}</kbd>${skillPixelMarkup(icon)}${lbl}${!isSukuna && (k==="1" || k==="2") ? "<small data-technique-state></small>" : ""}${k==="Shift" ? "<small data-dash-cooldown></small>" : ""}</button>`;
   fpsUi.bar.innerHTML = `<span class="fps-who">${name} · 玩家第一视角</span>` +
-    [...slots, ["LMB","平A","basic_attack"], ["Tab","锁定目标","swap_actor"], ["Space","瞬步","dash"], ["Shift","冲刺／爬墙／空闪","dash"]].map(action).join("");
+    [...slots, ["LMB","平A","basic_attack"], ["Tab","锁定目标","swap_actor"], ["Shift","点按冲刺 · 按住疾跑／爬墙","dash"]].map(action).join("");
 }
 renderFpsSkillbar("gojo_satoru");
 for (const button of document.querySelectorAll("[data-skill-icon]")) {
@@ -2171,7 +2171,7 @@ function setCameraMode(mode) {
     if (controlled) setPlayerFpsActor(controlled);
     showToast(window.matchMedia("(pointer: coarse)").matches
       ? "左侧滑动移动 · 右侧拖动转向、轻点平A · 点技能栏施术或瞬步"
-      : "鼠标转向（未锁定时拖动） · 左键平A · Tab 锁定／解锁 · WASD 移动 · 空格瞬步 · 轻按 Shift 冲刺／按住 Shift + W 贴墙上楼 · 1–6 结印 · G 换人 · P 退出");
+      : "鼠标转向（未锁定时拖动） · 左键平A · Tab 锁定／解锁 · WASD 移动 · Shift 轻按冲刺／按住疾跑，迎墙攀附 · 1–6 结印 · G 换人 · P 退出");
   } else if (isSpectator) {
     spectatorAutoFollow = true;
     spectatorActorId = "";
@@ -2205,11 +2205,6 @@ function castFpsSlot(key) {
   // A miss may have a hand release, but never a contact mark.
 }
 
-function dashFps() {
-  if (!fpsInputEnabled() || !playerActorId) return;
-  const axes = fpsInput.axes(pressedKeys);
-  sendFpsAction({type:"player_dash", actor_id:playerActorId, ...axes, yaw:fpsYaw});
-}
 function traverseFps() {
   if (!fpsInputEnabled() || !playerActorId) return;
   const axes = fpsInput.axes(pressedKeys);
@@ -2840,6 +2835,12 @@ function commitSceneFrame({ snapshot, reset }, fullVectorFrame = null) {
       if (label && label.textContent !== content) label.textContent = content;
     }
   }
+  if (cameraMode === "player") {
+    const label = fpsUi.bar.querySelector("[data-dash-cooldown]");
+    const seconds = snapshot.actors.find(a=>a.id===playerActorId)?.dash_cooldown ?? 0;
+    const content = seconds > 0 ? ` · ${(Math.ceil(seconds*10)/10).toFixed(1)}s` : "";
+    if (label && label.textContent !== content) label.textContent = content;
+  }
   watchedHands.sync(snapshot);
   applyState(snapshot, reset, fullVectorFrame);
 }
@@ -2969,6 +2970,9 @@ function connectWebSocket() {
       if (payload.command === "player_shift" && cameraMode === "player") {
         if (payload.ok && payload.mode === "climb") showToast("墙面疾走 (Shift)");
         else if (payload.ok && payload.triggered === "air_dash") showToast("空中瞬步");
+        else if (payload.reason === "dash_cooldown") showToast(`冲刺冷却 · ${(Math.ceil(payload.dash_cooldown*10)/10).toFixed(1)}s`);
+        else if (payload.reason === "dash_blocked") showToast("冲刺被障碍截停");
+        else if (payload.reason === "air_dash_spent") showToast("落地后恢复空中冲刺");
         return;
       }
       if (payload.command === "player_attack" && cameraMode !== "player") {
@@ -3589,17 +3593,17 @@ function bindUi() {
       if (event.repeat) return;
       if (cameraMode === "player") fpsPrimaryAttack();
       else thirdPersonPrimaryAttack();
-    } else if (key === " " || key === "shift") {
+    } else if (key === "shift") {
       event.preventDefault();
       if (event.repeat) return;
+      pressedKeys.add("shift");
       if (cameraMode === "player") {
-        if (key === "shift") {
-          pressedKeys.add("shift");
-          sendPlayerShift("down");
-          sendPlayerMovement(true, true);
-        } else dashFps();
-      } else if (key === "shift") pressedKeys.add(key);
-      else send({type:"player_dash",actor_id:playerActorId,...fpsInput.axes(pressedKeys)});
+        sendPlayerShift("down");
+        sendPlayerMovement(true, true);
+      }
+    } else if (key === " " && cameraMode === "player") {
+      // Free for a future jump binding; never dispatch a second dash path.
+      event.preventDefault();
     } else if (key === "f") {
       event.preventDefault();
       if (event.repeat) return;
@@ -3666,8 +3670,7 @@ function bindUi() {
     if (k === "1" || k === "2") finishSlashHold("release", "key:" + k);
     const hadShift = k === "shift" && pressedKeys.has("shift");
     pressedKeys.delete(k);
-    // Only keyboard release opts into airborne reticle aim. The bridge still
-    // uses horizontal axes on ground; the touch shortcut keeps its yaw-only tap.
+    // Airborne taps use reticle direction; grounded taps use movement axes.
     if (hadShift && cameraMode === "player") sendPlayerShift("up", fpsSight(fpsYaw, fpsPitch));
     if (hadShift || ["w","a","s","d"].includes(k)) sendPlayerMovement(true, true);
   });
@@ -3686,7 +3689,7 @@ function bindUi() {
     if (e.pointerId !== shiftPointer) return;
     shiftPointer = null;
     pressedKeys.delete("shift");
-    sendPlayerShift(e.type === "pointerup" ? "up" : "cancel");
+    sendPlayerShift(e.type === "pointerup" ? "up" : "cancel", fpsSight(fpsYaw, fpsPitch));
     sendPlayerMovement(true, true);
   };
   for (const type of ["pointerup", "pointercancel", "lostpointercapture"])
@@ -3714,8 +3717,7 @@ function bindUi() {
       // Pointer clicks completed the gesture already; keyboard activation taps.
       if (!e.detail && beginBlue("button:1")) endBlue("release","button:1");
     }
-    else if (key==="Space") dashFps();
-    else if (key==="Shift") { if (!e.detail) { sendPlayerShift("down"); sendPlayerShift("up"); } }
+    else if (key==="Shift") { if (!e.detail) { sendPlayerShift("down"); sendPlayerShift("up", fpsSight(fpsYaw, fpsPitch)); } }
     else if (key==="Tab") toggleFpsLockTarget();
     else if(key==="LMB") fpsPrimaryAttack();
     else if(key==="R") send({type:"rct_ct_recovery",actor_id:playerActorId});

@@ -55,6 +55,7 @@ import llm_vector_compiler
 from manual_blue_control import CAST_SECONDS, ManualBlueControl
 import shibuya_scramble_battle as scramble
 import web_movement
+from vertical_traversal import shift_dash_remaining
 import web_fps_aim
 import world_game
 import world_runtime
@@ -1004,6 +1005,7 @@ class ArenaBridge:
                         else "normal"
                     ),
                     "air_dash_available": not bool(getattr(actor, "_air_dash_used", False)),
+                    "dash_cooldown": round(shift_dash_remaining(self.game, actor), 3),
                     "skill_release": skill_release,
                     "domain_burnout": round(float(getattr(actor, "domain_burnout", 0.0)), 2),
                     "domain_status": self.game.domain_manager.actor_status(actor, self.game),

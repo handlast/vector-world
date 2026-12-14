@@ -192,6 +192,8 @@ SPRINT_SPEED_MULT = 1.55
 CLIMB_SPEED = 14.0
 TAP_DASH_DISTANCE = 11.5
 AIR_DASH_DISTANCE = 12.5
+SHIFT_DASH_COOLDOWN = 2.0
+DASH_MIN_TRAVEL = .05
 
 
 def is_grounded(game, actor) -> bool:
@@ -227,6 +229,10 @@ def shift_status(actor) -> dict:
 def _shift_clock(game):
     # The standalone simulator does not have the bridge's real-time clock.
     return max(float(getattr(game, "elapsed", 0.)), float(getattr(game, "_input_elapsed", 0.)))
+
+
+def shift_dash_remaining(game, actor) -> float:
+    return max(0., float(getattr(actor, "_shift_dash_ready_at", 0.)) - _shift_clock(game))
 
 
 def shift_down(game, actor) -> dict:
@@ -352,32 +358,32 @@ def shift_up(bridge, actor, command: dict, forward: float, strafe: float) -> dic
     if immobilized(actor):
         return {"ok": False, "action": "shift_up", "reason": "immobilized", **shift_status(actor)}
 
-    # Short tap (< 180ms): trigger big dash on release
-    if is_grounded(game, actor):
+    # Short tap: ground and air share one timer. A held Shift never checks it.
+    grounded = is_grounded(game, actor)
+    ack = {"action": "shift_up", "held": round(held, 4)}
+    if not grounded and getattr(actor, "_air_dash_used", False):
+        return {**ack, "ok": False, "triggered": "none", "reason": "air_dash_spent",
+                **shift_status(actor)}
+    remaining = shift_dash_remaining(game, actor)
+    if remaining > 1e-6:
+        return {**ack, "ok": False, "triggered": "none", "reason": "dash_cooldown",
+                "dash_cooldown": round(remaining, 3), **shift_status(actor)}
+
+    if grounded:
+        start = tuple(actor.anchor)
         blocked = bridge._player_blink(actor, command, forward, strafe)
+        moved = math.dist(start, actor.anchor) > DASH_MIN_TRAVEL
+        if moved:
+            actor._shift_dash_ready_at = now + SHIFT_DASH_COOLDOWN
         return {
-            "ok": True,
-            "action": "shift_up",
-            "triggered": "ground_dash",
-            "held": round(held, 4),
-            "pos": [actor.anchor[0], actor.anchor[1]],
-            "base_y": round(float(actor.base_y), 4),
-            "blocked": blocked,
+            **ack, "ok": moved, "triggered": "ground_dash" if moved else "none",
+            **({} if moved else {"reason": "dash_blocked"}),
+            "pos": list(actor.anchor), "base_y": round(float(actor.base_y), 4),
+            "blocked": blocked, "dash_cooldown": SHIFT_DASH_COOLDOWN if moved else 0.,
             **shift_status(actor),
         }
 
-    # Airborne tap dash: once per airtime, towards crosshair 3D direction
-    if getattr(actor, "_air_dash_used", False):
-        return {
-            "ok": False,
-            "action": "shift_up",
-            "triggered": "none",
-            "reason": "air_dash_spent",
-            "held": round(held, 4),
-            **shift_status(actor),
-        }
-
-    actor._air_dash_used = True
+    # Airborne tap dash: once per airtime, towards crosshair 3D direction.
     sight = bridge._fps_aim(actor, command)
     if sight is not None:
         dx, dy, dz = sight.direction
@@ -397,18 +403,20 @@ def shift_up(bridge, actor, command: dict, forward: float, strafe: float) -> dic
     if coll is not None:
         floor_y = float(coll.support_height(actor.anchor[0], target_y, actor.anchor[1]))
         target_y = max(floor_y, target_y)
-    actor.base_y = float(target_y)
-    actor._jump_vy = 0.0
-    new_pos = (float(actor.anchor[0]), float(actor.base_y) + 1.8, float(actor.anchor[1]))
-    if math.dist(old_pos, new_pos) > 0.05:
+    new_pos = (float(actor.anchor[0]), float(target_y) + 1.8, float(actor.anchor[1]))
+    moved = math.dist(old_pos, new_pos) > DASH_MIN_TRAVEL
+    if moved:
+        actor.base_y = float(target_y)
+        actor._jump_vy = 0.0
+        actor._air_dash_used = True
+        actor._shift_dash_ready_at = now + SHIFT_DASH_COOLDOWN
         bridge.director._set_action(actor.identifier, "dash_in", 0.28, dashing=True)
         bridge.director._spawn_dash_trail(actor, old_pos, new_pos)
         bridge.director._emit_cue("shunpo", preset=actor.preset)
     return {
-        "ok": True,
-        "action": "shift_up",
-        "triggered": "air_dash",
-        "held": round(held, 4),
+        **ack, "ok": moved, "triggered": "air_dash" if moved else "none",
+        **({} if moved else {"reason": "dash_blocked"}),
+        "dash_cooldown": SHIFT_DASH_COOLDOWN if moved else 0.,
         "direction": [round(float(dx), 4), round(float(dy), 4), round(float(dz), 4)],
         "pos": [actor.anchor[0], actor.anchor[1]],
         "base_y": round(float(actor.base_y), 4),

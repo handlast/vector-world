@@ -1,6 +1,7 @@
 """Tests for Shift locomotion: <180ms tap dash vs >=180ms hold sprint/wall-climb."""
 import math
 import unittest
+from unittest.mock import patch
 
 import vertical_traversal as vt
 import web_bridge
@@ -162,6 +163,60 @@ class ShiftDashClimbTests(unittest.TestCase):
         self.assertEqual(up["previous_mode"], "climb")
         self.assertEqual(self.actor.anchor, pos_before_release)
         self.assertFalse(up["air_dash_available"])
+
+
+    def test_immediate_ground_retry_blocked_but_long_hold_still_sprints(self):
+        self.actor.anchor = (0., 0.)
+        self.actor.base_y = self.game.collision.support_height(0., 0., 0.)
+        cmd = {"type": "player_shift", "actor_id": self.actor.identifier, "forward": 1., "yaw": 0.}
+        def press(phase): return self.bridge.apply_command({**cmd, "phase": phase})
+        def tap():
+            press("down")
+            self.game.elapsed += .10
+            return press("up")
+        first = tap()
+        self.assertEqual(first["triggered"], "ground_dash")
+        self.assertEqual(first["dash_cooldown"], 2.0)
+        stop = self.actor.anchor
+        self.assertEqual(tap()["reason"], "dash_cooldown")
+        self.assertEqual(self.actor.anchor, stop)
+        press("down")
+        self.game.elapsed += .20
+        self.assertEqual(press("hold")["mode"], "sprint")
+        self.assertEqual(press("up")["triggered"], "release_hold")
+        self.game.elapsed += vt.SHIFT_DASH_COOLDOWN
+        cmd["forward"] = -1.
+        self.assertEqual(tap()["triggered"], "ground_dash")
+
+    def test_ground_dash_locks_air_dash_timer_without_consuming_air_charge(self):
+        self.actor.anchor = (0., 0.)
+        self.actor.base_y = self.game.collision.support_height(0., 0., 0.)
+        cmd = {"type": "player_shift", "actor_id": self.actor.identifier, "view": "first_person", "yaw": 0., "pitch": .5}
+        def tap():
+            self.bridge.apply_command({**cmd, "phase": "down"})
+            self.game.elapsed += .10
+            return self.bridge.apply_command({**cmd, "phase": "up"})
+        self.assertEqual(tap()["triggered"], "ground_dash")
+        self.actor.base_y = 14.
+        self.actor._jump_vy = 2.
+        denied = tap()
+        self.assertEqual(denied["reason"], "dash_cooldown")
+        self.assertTrue(denied["air_dash_available"])
+        self.game.elapsed += vt.SHIFT_DASH_COOLDOWN
+        self.assertEqual(tap()["triggered"], "air_dash")
+        self.game.elapsed += vt.SHIFT_DASH_COOLDOWN
+        self.assertEqual(tap()["reason"], "air_dash_spent")
+
+    def test_flush_wall_does_not_start_cooldown_or_queue_later_dash(self):
+        self.actor.anchor = (0., 0.)
+        self.actor.base_y = self.game.collision.support_height(0., 0., 0.)
+        cmd = {"type": "player_shift", "actor_id": self.actor.identifier, "forward": 1., "yaw": 0.}
+        self.bridge.apply_command({**cmd, "phase": "down"})
+        with patch.object(self.bridge, "_player_blink", return_value=True):
+            miss = self.bridge.apply_command({**cmd, "phase": "up"})
+            self.assertEqual(miss["reason"], "dash_blocked")
+        self.assertEqual(vt.shift_dash_remaining(self.game, self.actor), 0.)
+        self.assertEqual(self.bridge.apply_command({**cmd, "phase": "up"})["triggered"], "none")
 
 
 if __name__ == "__main__":

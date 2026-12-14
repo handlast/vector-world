@@ -894,5 +894,5 @@ body.cinema-clean .utility-panel { pointer-events: none; }
 
 /* Third-person punch stays in the existing utility bar, never in spectator/FPS. */
 .fps-mode #third-person-attack-btn { display: none; }
-[data-technique-state] { color: #b8e7ff; white-space: nowrap; }
-[data-technique-state]:empty { display: none; }
+[data-technique-state], [data-dash-cooldown] { color: #b8e7ff; white-space: nowrap; }
+[data-technique-state]:empty, [data-dash-cooldown]:empty { display: none; }
