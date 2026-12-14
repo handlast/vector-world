@@ -47,11 +47,13 @@ def from_input(actor, command, *, metric_height=None):
     return Sight((float(actor.anchor[0]),float(actor.base_y)+dims(actor, metric_height=metric_height)[0],float(actor.anchor[1])),
                  (-math.sin(yaw)*math.cos(pitch),math.sin(pitch),-math.cos(yaw)*math.cos(pitch)))
 
-def _body(sight, actor, reach, *, metric_height=None):
+def _body(sight, actor, reach, *, metric_height=None, padding=0.):
     """Closed upright cylinder: first entry along the ray, including the caps."""
     _, height, radius = dims(actor, metric_height=metric_height)
+    radius += padding
+    height += 2. * padding
     x,y,z = sight.origin; dx,dy,dz = sight.direction
-    x -= actor.anchor[0]; z -= actor.anchor[1]; y -= actor.base_y
+    x -= actor.anchor[0]; z -= actor.anchor[1]; y -= actor.base_y - padding
     a = dx*dx+dz*dz; b=x*dx+z*dz; c=x*x+z*z-radius*radius
     near, far = 0., reach
     if a > 1.e-10:
@@ -65,6 +67,35 @@ def _body(sight, actor, reach, *, metric_height=None):
         near=max(near,min(t0,t1));far=min(far,max(t0,t1))
     elif not (0<=y<=height): return None
     return near if near<=far else None
+
+def first_projectile_body(game, shot, actors):
+    """First exposed FPS body on this tick's path. No victim ID or aim correction."""
+    import surface_cut
+    import slash_charge
+
+    start, end = shot.trail[-1], shot.position
+    ray = Sight(start, tuple(b-a for a,b in zip(start,end)))  # parameter in [0,1]
+    best = None
+    for actor in actors:
+        if (actor.identifier == shot.owner_id or not actor.alive or not actor.roster_visible
+                or not boss_ai.are_factions_hostile(shot.faction, actor.faction)):
+            continue
+        t = _body(ray, actor, 1., metric_height=shot.fps_metric_height, padding=shot.radius)
+        if t is None or (best and (t, actor.identifier) >= best[:2]):
+            continue
+        # The outer edge can touch the padded cylinder while the centreline
+        # is still in front of cover. Require an open path to the actual body.
+        hit = ray.point(t)
+        _, height, _ = dims(actor, metric_height=shot.fps_metric_height)
+        y = max(actor.base_y+.05, min(hit[1], actor.base_y+height-.05))
+        body = (actor.anchor[0], y, actor.anchor[1])
+        vectors = getattr(game.collision, "vector_buildings", None)
+        if ((vectors is not None and surface_cut.first_face(vectors, hit, body) is not None)
+                or slash_charge.first_solid(game.collision, hit, body) is not None):
+            continue
+        best = (t, actor.identifier, actor, hit)
+    return best[2:] if best else None
+
 
 def _solid(bridge,sight,reach):
     # Query live vector centers (including migrated debris) along short spans.

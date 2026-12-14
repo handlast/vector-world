@@ -20,6 +20,7 @@ import skeleton_rig
 import sound_fx
 import scene_destruction
 import slash_charge
+import web_fps_aim
 import surface_cut
 
 
@@ -124,6 +125,8 @@ class CombatProjectile:
     slash_height: float = 0.0
     slash_victims: set[str] = field(default_factory=set)
     slash_contact_reported: bool = False
+    # Server-owned launch profile; do not infer this later from who has control.
+    fps_metric_height: float | None = None
 
 
 PROJECTILE_VISUALS = {
@@ -343,6 +346,7 @@ class CombatFeelEngine:
         dest_mode: str,
         dest_radius: float,
         strength: float,
+        fps_metric_height=None,
     ) -> CombatProjectile:
         color, glyph, radius, speed, pierce, budget = PROJECTILE_VISUALS.get(
             skill_name, ("#ffdd77", "*", 1.6, 58.0, True, 2)
@@ -370,6 +374,7 @@ class CombatFeelEngine:
             remaining=max(1.2, min(3.2, (dist + 28.0) / max(10.0, speed))),
             pierce_buildings=pierce,
             pierce_budget=budget,
+            fps_metric_height=fps_metric_height,
         )
         if skill_name == "world_cutting_slash":
             proj.slash_lock = (tuple(origin), tuple(target_pos))
@@ -380,7 +385,7 @@ class CombatFeelEngine:
             self.blue_releases.append((proj, tuple(origin), tuple(target_pos)))
         return proj
 
-    def spawn_cast_plan(self, actor, plan, origin, aim, *, power, dest_mode, dest_radius, strength, request_id=""):
+    def spawn_cast_plan(self, actor, plan, origin, aim, *, power, dest_mode, dest_radius, strength, request_id="", fps_metric_height=None):
         """Compile-time bounded lanes share a cast exposure, not a damage multiplier."""
         points = plan.aim_points(origin, aim)
         exposure = AdaptationExposure()
@@ -388,7 +393,8 @@ class CombatFeelEngine:
         for point in points:
             shot = self.spawn_projectile(actor.identifier, actor.faction, plan.carrier_id, origin, point,
                                          power=plan.per_projectile_power(power), dest_mode=dest_mode,
-                                         dest_radius=dest_radius, strength=strength / len(points))
+                                         dest_radius=dest_radius, strength=strength / len(points),
+                                         fps_metric_height=fps_metric_height)
             shot.cast_plan = plan
             shot.loadout_cast_id = cast_id
             shot.power_scale = 1.0 / len(points)
@@ -607,10 +613,10 @@ class CombatFeelEngine:
         # 1) Advance flight & record trail + building piercing!
         dead_ids: set[str] = set()
         expirations: list[CombatProjectile] = []
+        fps_contacts = {}
         for proj in self.projectiles:
             flight_dt = dt
             scene_rule = scene_skills.rule(proj.skill_name)
-            has_terminal = proj.cast_plan and proj.cast_plan.terminals
             if proj.slash_charge is not None:
                 flight_dt = min(dt, max(0., proj.remaining))
                 proj.remaining -= dt
@@ -635,23 +641,28 @@ class CombatFeelEngine:
                         self.record_projectile_event(proj, "miss", proj.position)
                     dead_ids.add(proj.identifier)
                 continue
-            if has_terminal and proj.remaining <= dt:
-                # Resolve contacts on the last real segment before expiring.
+            if proj.remaining <= dt:
+                # Native techniques and loadout carriers both own the live
+                # fraction of their last tick. Stop at its end, not at its start.
                 flight_dt = max(0.0, proj.remaining)
                 expirations.append(proj)
             proj.remaining -= dt
-            if proj.remaining <= 0.0 and not has_terminal:
-                if proj.slash_passed:
-                    self.observe_world_slash(game, "miss", owner=proj.owner_id, shot=proj.identifier,
-                                             point=proj.slash_lock[1])
-                dead_ids.add(proj.identifier)
-                continue
             proj.trail.append((proj.position[0], proj.position[1], proj.position[2]))
             if len(proj.trail) > 6:
                 proj.trail.pop(0)
             proj.position[0] += proj.velocity[0] * flight_dt
             proj.position[1] += proj.velocity[1] * flight_dt
             proj.position[2] += proj.velocity[2] * flight_dt
+
+            if proj.fps_metric_height is not None:
+                # Only travel as far as the first exposed body. A wall before
+                # that point still resolves first, a wall behind it cannot eat
+                # the shot. Clashes/defences still precede any damage.
+                contact = web_fps_aim.first_projectile_body(game, proj, actors)
+                if contact is not None:
+                    victim, point = contact
+                    proj.position[:] = point
+                    fps_contacts[proj.identifier] = victim
 
             # Web projectile flight is 3-D: a shot above a surviving roof
             # doesn't hit, and a shot through a real opening doesn't consume
@@ -905,83 +916,94 @@ class CombatFeelEngine:
             if proj.identifier in dead_ids or proj.slash_charge is not None:
                 continue
             attacker = by_id.get(proj.owner_id)
-            for target in actors:
+            metric_fps = proj.fps_metric_height is not None
+            if metric_fps and proj.identifier not in fps_contacts:
+                continue
+            for target in ((fps_contacts[proj.identifier],) if metric_fps else actors):
                 if target.identifier == proj.owner_id or not target.alive:
                     continue
                 if not boss_ai.are_factions_hostile(proj.faction, getattr(target, "faction", "hostile")):
                     continue
-                tx, ty, tz = boss_ai._actor_pos(target)
-                hit_r = proj.radius + 3.2 * float(getattr(target, "size", 1.0))
-                # Swept segment from previous frame to current frame prevents fast skills from tunneling
-                p0 = proj.trail[-1] if proj.trail else proj.position
-                p1 = proj.position
-                sx, sy, sz = p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]
-                seg_len_sq = sx * sx + sy * sy + sz * sz
-                if seg_len_sq > 1e-6:
-                    t_seg = ((tx - p0[0]) * sx + (ty - p0[1]) * sy + (tz - p0[2]) * sz) / seg_len_sq
-                    t_seg = max(0.0, min(1.0, t_seg))
+                if metric_fps:
+                    tx, ty, tz = cx, cy, cz = proj.position
                 else:
-                    t_seg = 1.0
-                cx = p0[0] + sx * t_seg
-                cy = p0[1] + sy * t_seg
-                cz = p0[2] + sz * t_seg
-                if proj.skill_name == "fuga_flame":
-                    # The flame arrow needs both horizontal contact and body
-                    # height; an overflight must not hit the same XZ column.
-                    ty = boss_ai.furnace_cast_point(target)[1]
-                    height_r = 2.0 * float(getattr(target, "size", 1.0)) + proj.radius
-                    if abs(cy - ty) > height_r:
+                    tx, ty, tz = boss_ai._actor_pos(target)
+                    hit_r = proj.radius + 3.2 * float(getattr(target, "size", 1.0))
+                    # Swept segment from previous frame to current frame prevents fast skills from tunneling
+                    p0 = proj.trail[-1] if proj.trail else proj.position
+                    p1 = proj.position
+                    sx, sy, sz = p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]
+                    seg_len_sq = sx * sx + sy * sy + sz * sz
+                    if seg_len_sq > 1e-6:
+                        t_seg = ((tx - p0[0]) * sx + (ty - p0[1]) * sy + (tz - p0[2]) * sz) / seg_len_sq
+                        t_seg = max(0.0, min(1.0, t_seg))
+                    else:
+                        t_seg = 1.0
+                    cx = p0[0] + sx * t_seg
+                    cy = p0[1] + sy * t_seg
+                    cz = p0[2] + sz * t_seg
+                    if proj.skill_name == "fuga_flame":
+                        # The flame arrow needs both horizontal contact and body
+                        # height; an overflight must not hit the same XZ column.
+                        ty = boss_ai.furnace_cast_point(target)[1]
+                        height_r = 2.0 * float(getattr(target, "size", 1.0)) + proj.radius
+                        if abs(cy - ty) > height_r:
+                            continue
+                    elif abs(cy - ty) > hit_r:
                         continue
-                elif abs(cy - ty) > hit_r:
-                    continue
-                if math.hypot(cx - tx, cz - tz) <= hit_r:
-                    proj.hit_actor_id = target.identifier
-                    actual = 0.0
-                    if attacker is not None:
-                        prof = boss_ai.resolve_profile(attacker)
-                        hp_before = target.hp if proj.slash_lock else None
-                        cut_receipt = {}
-                        if proj.skill_name == "dismantle" and proj.trail:
-                            cut_receipt["body_attachment"] = self._dismantle_body_attachment(
-                                game, attacker, target, proj.trail[-1], proj.position, proj, .65,
-                            )
-                        actual = boss_ai._resolve_skill_hit(
-                            game, attacker, target, proj.skill_name, prof,
-                            adaptation_exposure=proj.adaptation_exposure,
-                            impact=(proj.position, proj.velocity),
-                            cast_plan=proj.cast_plan,
-                            power_scale=(min(proj.power_scale, max(0.0, proj.power) /
-                                             max(1e-6, boss_ai.SKILL_DAMAGE_PROFILE[proj.skill_name][0]))
-                                         if proj.cast_plan else 1.0),
-                            loadout_cast_id=proj.loadout_cast_id,
-                            **cut_receipt,
+                    if math.hypot(cx - tx, cz - tz) > hit_r:
+                        continue
+                proj.hit_actor_id = target.identifier
+                actual = 0.0
+                if attacker is not None:
+                    prof = boss_ai.resolve_profile(attacker)
+                    hp_before = target.hp if proj.slash_lock else None
+                    cut_receipt = {}
+                    if proj.skill_name == "dismantle" and proj.trail:
+                        cut_receipt["body_attachment"] = self._dismantle_body_attachment(
+                            game, attacker, target, proj.trail[-1], proj.position, proj, .65,
                         )
-                        if proj.slash_lock:
-                            self.observe_world_slash(
-                                game, "hit", owner=proj.owner_id, shot=proj.identifier,
-                                target=target.identifier, point=(tx, ty, tz),
-                                damage=round(max(0.0, hp_before - target.hp), 2),
-                            )
-                        if proj.skill_name == "fuga_flame" and actual > 0.0:
-                            self.record_projectile_event(
-                                proj, "fuga_impact", (cx, cy, cz),
-                                radius=round(float(proj.dest_radius), 3),
-                                target_kind="actor",
-                                target_id=target.identifier,
-                            )
-                    if proj.cast_plan and proj.cast_plan.terminals:
-                        did_damage = actual > 0.0
-                        self._resolve_loadout_terminal(
-                            game, proj, "on_hit" if did_damage else "on_block", proj.position,
-                            target=target, reason="actor_damage" if did_damage else "actor_defense",
+                    actual = boss_ai._resolve_skill_hit(
+                        game, attacker, target, proj.skill_name, prof,
+                        adaptation_exposure=proj.adaptation_exposure,
+                        impact=(proj.position, proj.velocity),
+                        cast_plan=proj.cast_plan,
+                        power_scale=(min(proj.power_scale, max(0.0, proj.power) /
+                                         max(1e-6, boss_ai.SKILL_DAMAGE_PROFILE[proj.skill_name][0]))
+                                     if proj.cast_plan else 1.0),
+                        loadout_cast_id=proj.loadout_cast_id,
+                        **cut_receipt,
+                    )
+                    if proj.slash_lock:
+                        self.observe_world_slash(
+                            game, "hit", owner=proj.owner_id, shot=proj.identifier,
+                            target=target.identifier, point=(tx, ty, tz),
+                            damage=round(max(0.0, hp_before - target.hp), 2),
                         )
-                    dead_ids.add(proj.identifier)
-                    events.append(f"proj_hit:{proj.skill_name}:{target.identifier}")
-                    break
+                    if proj.skill_name == "fuga_flame" and actual > 0.0:
+                        self.record_projectile_event(
+                            proj, "fuga_impact", (cx, cy, cz),
+                            radius=round(float(proj.dest_radius), 3),
+                            target_kind="actor",
+                            target_id=target.identifier,
+                        )
+                if proj.cast_plan and proj.cast_plan.terminals:
+                    did_damage = actual > 0.0
+                    self._resolve_loadout_terminal(
+                        game, proj, "on_hit" if did_damage else "on_block", proj.position,
+                        target=target, reason="actor_damage" if did_damage else "actor_defense",
+                    )
+                dead_ids.add(proj.identifier)
+                result = "proj_blocked" if metric_fps and actual <= 0. else "proj_hit"
+                events.append(f"{result}:{proj.skill_name}:{target.identifier}")
+                break
 
         for proj in expirations:
             if proj.identifier not in dead_ids:
                 self._resolve_loadout_terminal(game, proj, "on_expire", proj.position, reason="lifetime")
+                if proj.slash_passed:
+                    self.observe_world_slash(game, "miss", owner=proj.owner_id, shot=proj.identifier,
+                                             point=proj.slash_lock[1])
                 dead_ids.add(proj.identifier)
         self.projectiles = [p for p in self.projectiles if p.identifier not in dead_ids]
         for proj in self.projectiles:

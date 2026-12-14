@@ -1607,6 +1607,7 @@ class ArenaBridge:
                 skill,
                 origin if origin is not None else shot_point(actor),
                 aim if aim is not None else shot_point(opponent),
+                fps_metric_height=self._metric_height() if origin is not None else None,
                 power=base_damage,
                 dest_mode=mode,
                 dest_radius=radius,
@@ -1645,7 +1646,8 @@ class ArenaBridge:
         origin, point = (sight.origin, sight.point(100.)) if sight else (shot_point(actor), shot_point(opponent))
         self.game.combat_feel.spawn_cast_plan(actor, plan, origin, point,
                                              power=damage, dest_mode=mode, dest_radius=radius, strength=strength,
-                                             request_id=request_id)
+                                             request_id=request_id,
+                                             fps_metric_height=self._metric_height() if sight else None)
         shinjuku_duel.record_completed_duel_skill(actor, opponent, plan.carrier_id)
         return {"ok": True, "actor": actor.identifier, "skill": plan.carrier_id, "slot": slot}
 

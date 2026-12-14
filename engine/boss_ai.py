@@ -795,7 +795,12 @@ def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIP
                                        **({"variant": contact_variant} if contact_variant else {}),
                                        **shape)
         cam_pos = getattr(getattr(game, "camera", None), "position", None)
-        tpos = (tx, ty + 2.8, tz)
+        if metric_height is not None and impact is not None:
+            from web_fps_aim import dims
+            _, body_height, _ = dims(target, metric_height=metric_height)
+            tpos = (tx, float(target.base_y) + body_height + .45, tz)
+        else:
+            tpos = (tx, ty + 2.8, tz)
         # Spawn crisp 3D anime melee slash arc & impact cross spark so every hit reads clearly!
         arc_col = "#00f5ff" if getattr(attacker, "faction", "") == "team_a" else "#ff2a6d"
         if skill_name in ("black_flash", "world_cutting_slash"):
