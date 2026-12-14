@@ -73,7 +73,7 @@ class ManualBlueControlTest(unittest.TestCase):
         self.time(.26)
         orb=self.anchor()
         self.assertAlmostEqual(orb["pos"][0]-self.g.anchor[0],3.65)
-        self.time(1.0)
+        self.time(blue.WATCHDOG+.01)
         self.assertFalse(self.command("release")["ok"])
         self.assertIs(self.anchor(),orb)
 

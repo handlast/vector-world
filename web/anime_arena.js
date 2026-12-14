@@ -228,24 +228,27 @@ function sendBlue(phase, hold) {
 }
 function beginBlue(source) {
   if (blueHold || !canControlBlue()) return false;
-  const hold = {actor:playerActorId, token:++blueHoldToken, source, distance:9, last:performance.now()};
+  const hold = {actor:playerActorId, token:++blueHoldToken, source, distance:9, timer:null};
   if (!sendBlue("start", hold)) return false;
   blueHold = hold;
+  // A heavy WebGL frame must not own the server control lease.
+  hold.timer = setInterval(() => {
+    if (!canControlBlue()) { endBlue("cancel"); return; }
+    if (socket?.bufferedAmount <= 4096) sendBlue("aim", hold);
+  }, 85);
   return true;
 }
 function endBlue(phase, source = null) {
   if (!blueHold || (source !== null && blueHold.source !== source)) return;
   const hold = blueHold;
   blueHold = null;
+  clearInterval(hold.timer);
   sendBlue(phase, hold);
   fpsUi.cross.removeAttribute("data-blue-control");
 }
-function updateBlueInput(now) {
+function updateBlueInput() {
   if (!blueHold) return;
   if (!canControlBlue()) { endBlue("cancel"); return; }
-  if (now-blueHold.last >= 85 && socket?.bufferedAmount <= 4096) {
-    if (sendBlue("aim", blueHold)) blueHold.last = now;
-  }
   const mode = state?.actors?.find(a => a.id === blueHold.actor)?.blue_control?.stage;
   if (mode === "steer" || mode === "sustain") {
     fpsUi.cross.dataset.blueControl = `苍 · ${mode === "sustain" ? "续咏" : "操控"} · ${blueHold.distance.toFixed(0)}`;
@@ -3296,7 +3299,7 @@ function animate() {
       if (command?.actor_id === playerActorId) sendFpsAction(command);
     }
   }
-  updateBlueInput(frameStart);
+  updateBlueInput();
   sendPlayerMovement();
   updateGhosts(dt);
   updateLightning(dt);
