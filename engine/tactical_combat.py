@@ -43,7 +43,7 @@ SKILL_TACTICAL_META: dict[str, tuple[float, str]] = {
     "lapse_blue": (1.35, "spatial_pull"),
     "cleave": (1.45, "slash_barrage"),
     "dismantle": (1.30, "slash_barrage"),
-    "black_flash": (1.55, "melee_strike"),
+    "melee_strike": (1.00, "melee_strike"),
     "domain_amplification": (1.10, "melee_strike"),
     "agito_nue_lightning": (1.20, "spatial_blast"),
     "agito_serpent_lash": (1.15, "melee_strike"),

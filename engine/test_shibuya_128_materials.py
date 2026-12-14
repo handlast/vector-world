@@ -7,7 +7,7 @@ import numpy as np
 
 import battle_surface_materials as bsm
 import scene_destruction
-import vec1_batch
+import vec1_environment_delta
 
 from shibuya_materials_128 import (
     MATERIAL_FAMILIES_128,
@@ -77,7 +77,7 @@ class Shibuya128MaterialsTests(unittest.TestCase):
             self.assertEqual(struct.unpack_from("<I", delta, 24)[0], idx)
             self.assertEqual(struct.unpack_from("<H", delta, 44)[0], int(mats[idx]) | (3 << 8))
             bridge._last_sent_env_crack[idx] = 0
-            with patch.object(vec1_batch, "READY", False):
+            with patch.object(vec1_environment_delta, "READY", False):
                 self.assertEqual(bridge.vector_frame(include_actors=False), delta)
             full = bridge.vector_frame(force_full=True, include_actors=False)
             self.assertEqual(full[24 + env_n*16 + 2*idx:24 + env_n*16 + 2*idx + 2], delta[-2:])
@@ -146,7 +146,7 @@ class Shibuya128MaterialsTests(unittest.TestCase):
                                           bridge._vector_material[:140])
             self.assertEqual(bridge.vector_frame(include_actors=False), b"")
             scene_destruction.reset(bridge.game)
-            with patch.object(vec1_batch, "READY", False):
+            with patch.object(vec1_environment_delta, "READY", False):
                 restored = bridge.vector_frame(include_actors=False)
             self.assertEqual(struct.unpack_from("<6I", restored)[3], 140)
             np.testing.assert_array_equal(np.frombuffer(restored, "<u2", 140, 24 + 140*20), mats0[:140])

@@ -299,10 +299,10 @@ class PlayerSweep:
             prev = 0.0
             for step in range(1, steps + 1):
                 t = limit * step / steps
-                if collision.blocked_3d(start[0] + dx * t, self.feet, start[1] + dz * t, include_vector_buildings=False):
+                if collision.blocked_3d(start[0] + dx * t, self.feet, start[1] + dz * t, include_vector_buildings=False, swept_move=True):
                     for _ in range(8):
                         mid = (prev + t) * 0.5
-                        if collision.blocked_3d(start[0] + dx * mid, self.feet, start[1] + dz * mid, include_vector_buildings=False):
+                        if collision.blocked_3d(start[0] + dx * mid, self.feet, start[1] + dz * mid, include_vector_buildings=False, swept_move=True):
                             t = mid
                         else:
                             prev = mid

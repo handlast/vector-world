@@ -1,11 +1,13 @@
+import { CONNECTED_SURFACES_GLSL } from "./tokyo_connected_surfaces.js";
 import * as THREE from "three";
 import { TOKYO_FINISH_GLSL } from "./tokyo_material_finishes.js";
 import { buildMaterial1024LutTexture } from "./shibuya_materials_lut.js";
+import { MATERIAL_ATLAS_GLSL } from "./material_atlas.js";
 import { SHRINE_POOL_GLSL } from "./shrine_pool_surface.js";
 import { furnaceSurfaceUniforms, FURNACE_SURFACE_GLSL } from "./shrine_furnace_blast_fx.js";
 import { CITY_OUTER_CELL_WIDTH, classifyMacroCityFloor, classifyOuterCityFloor } from "./city_floor_layout.js";
 
-import { vectorFrameHeader, VEC1_FLAG_MAT16, VEC1_FLAG_MAT1024 } from "./arena_scene_frames.js";
+import { vectorFrameHeader, VEC1_FLAG_MAT16, VEC1_FLAG_MAT1024 } from "./arena/vec1_scene_snapshot_gate.js";
 
 const ENV_MAX_SCALE = 6.0;
 const ACTOR_MAX_SCALE = 1.25;
@@ -101,7 +103,9 @@ const FILL_FRAGMENT = /* glsl */ `
   uniform float uTime;
   uniform float uMacroMaterials;
   uniform float uMat16Mode;
-  uniform sampler2D uMatLut1024;
+  uniform sampler2D uMaterialAtlas;
+  uniform vec2 uMaterialAtlasSize;
+  ${MATERIAL_ATLAS_GLSL}
   ${SHRINE_POOL_GLSL}
   uniform vec2 uDomainLight;
   uniform vec4 uPurpleLight;
@@ -115,6 +119,10 @@ const FILL_FRAGMENT = /* glsl */ `
   varying float vVisible;
   varying float vMat;
   varying vec3 vLocalPos;
+
+#ifdef TOKYO_10KM_SURFACES
+  ${CONNECTED_SURFACES_GLSL}
+#endif
 
   vec3 evalTokyoIBL(vec3 R, float rough) {
     // Fast analytical nocturnal Tokyo sky + warm 3000K city-horizon glow + wet street bounce
@@ -195,7 +203,7 @@ const FILL_FRAGMENT = /* glsl */ `
     int fam = mIdx == 15 ? 4 : (mIdx >> 3);
     vec4 mp = MAT_PBR[mIdx];
     if (uMat16Mode > 0.5) {
-      vec4 lut = texture2D(uMatLut1024, vec2((float(materialCode) + 0.5) / 1024.0, 0.5));
+      vec4 lut = texture2D(uMaterialAtlas, materialAtlasUv(float(materialCode), uMaterialAtlasSize));
       if (district || slot < 128) mp = vec4(lut.r, lut.g, lut.b * 2.0, lut.a * 4.5);
     }
     float rough = mp.x, metal = mp.y, emis = mp.z, dScale = mp.w;
@@ -231,6 +239,12 @@ const FILL_FRAGMENT = /* glsl */ `
     vec2 facade = abs(N.y) > .5 ? vWorldPos.xz :
       vec2(abs(N.x) > .5 ? vWorldPos.z : vWorldPos.x, vWorldPos.y);
     float nearDetail = 1. - smoothstep(.03, .22, length(fwidth(vWorldPos)));
+    // Take derivatives before divergent material/LOD branches. Large motifs
+    // outlive the 12.5 cm chips; both vanish before the far shader takes over.
+    vec2 footprint = fwidth(facade);
+    float pixelSpan = max(footprint.x, footprint.y);
+    float blockFade = (1.-smoothstep(.12,.34,pixelSpan)) * (1.-smoothstep(92.,158.,dist));
+    float chipFade = blockFade * (1.-smoothstep(.045,.135,pixelSpan));
     float grain = fract(52.9829 * fract(dot(floor((facade + vWorldPos.xz*.17)*7.), vec2(.06711,.00584))));
 
     if (fam == 2) {
@@ -302,6 +316,9 @@ const FILL_FRAGMENT = /* glsl */ `
         vec3 reflected = pudRef + vec3(.37,.19,.09)*streak*(.16+.84*fres);
         lit = mix(lit * (1.0 - .16 * smoothstep(.78,.98,grain) * nearDetail),
                   reflected, wet*pud*(.46+.52*fres)*step(.80,N.y));
+        if (mIdx != 34 && N.y > .8) {
+          lit = connectedRoad(lit,facade,blockFade,chipFade,wet,pud,fres);
+        }
       } else if (mIdx == 36 || mIdx == 37) {
         float srow = floor(facade.y * 1.6);
         vec2 su = fract(vec2(facade.x * dScale + mod(srow, 2.0) * 0.5, facade.y * 1.6));
@@ -309,9 +326,7 @@ const FILL_FRAGMENT = /* glsl */ `
         float tone = 0.88 + 0.16 * fract(sin(srow * 13.7 + floor(facade.x * dScale) * 29.3) * 43758.5);
         lit *= mix(0.60, tone, bevel);
       } else {
-        vec2 pu = fract(vWorldPos.xz * dScale);
-        float joint = smoothstep(0.03, 0.07, pu.x) * smoothstep(0.03, 0.07, pu.y);
-        lit *= mix(0.70, 1.04, joint) * (1.0 - 0.12 * smoothstep(0.80, 0.98, grain) * nearDetail);
+        lit = connectedStone(lit,facade,footprint,blockFade,chipFade);
       }
     } else if (fam == 5) {
       // 40..47 Glazed Japanese Ceramic & Porcelain Facade Tile
@@ -356,12 +371,8 @@ const FILL_FRAGMENT = /* glsl */ `
       lit = lit * mix(.93,.76+.30*micro,nearDetail) * patchVar + sss;
     } else {
       // 0..7 Architectural Concrete: formwork joints + P-cone tie holes + rainwater weathering
-      vec2 form = fract(facade * dScale);
-      float seam = smoothstep(0.02, 0.05, form.x) * smoothstep(0.02, 0.05, form.y);
       float streak = 1.0 - 0.12 * smoothstep(0.65, 1.0, sin(facade.x * 3.7) * 0.5 + 0.5) * exp(-max(0.0, vWorldPos.y) * 0.03);
-      vec2 tie = abs(abs(form-.5)-.32);
-      float recess = (1.-smoothstep(.013,.026,length(tie))) * nearDetail;
-      lit *= (1.-.42*recess) * mix(0.76, 1.0, seam) * streak * (1.0 - 0.16 * smoothstep(0.80, 0.98, grain) * nearDetail);
+      lit = connectedConcrete(lit,facade,footprint,blockFade,chipFade) * streak;
     }
     if (fam != 2) lit += vColor * emis * uEmissiveBoost;
     if ((surfState & 8) != 0) lit += vec3(.12, .05, .26) * uEmissiveBoost;
@@ -647,6 +658,10 @@ const FILL_FRAGMENT = /* glsl */ `
     if (uVoxelBevelAo > 0.001) {
       float camDist = length(cameraPosition - vWorldPos);
       float aoFade = (1.0 - smoothstep(9.0, 54.0, camDist)) * uVoxelBevelAo;
+#ifdef TOKYO_10KM_SURFACES
+      // Keep silhouettes, but don't stamp a second tile pattern over the bond.
+      if (fam == 0 || fam == 4) aoFade *= .27;
+#endif
       if (aoFade > 0.002) {
         vec2 fuv = abs(N.x) > 0.5 ? vLocalPos.zy : (abs(N.y) > 0.5 ? vLocalPos.xz : vLocalPos.xy);
         vec2 af = abs(fuv);
@@ -756,6 +771,7 @@ function createInstancedLayer({
   const keyDir = new THREE.Vector3(-0.42, 0.84, -0.34).normalize();
   const fogColor = new THREE.Color(0x050711);
 
+  const materialAtlas = buildMaterial1024LutTexture();
   const fillMaterial = new THREE.ShaderMaterial({
     vertexShader: FILL_VERTEX,
     fragmentShader: FILL_FRAGMENT,
@@ -773,7 +789,8 @@ function createInstancedLayer({
       uTime: { value: 0 },
       uMacroMaterials: { value: 0 },
       uMat16Mode: { value: 0 },
-      uMatLut1024: { value: buildMaterial1024LutTexture() },
+      uMaterialAtlas: { value: materialAtlas },
+      uMaterialAtlasSize: { value: new THREE.Vector2(materialAtlas.image.width, materialAtlas.image.height) },
       uShrinePool: { value: new THREE.Vector4(0,0,0,0) },
       uShrineAge: { value: 0 },
       uShrineAxis: { value: new THREE.Vector2(1,0) },
@@ -852,7 +869,7 @@ function createInstancedLayer({
     },
     dispose() {
       this.geometry.dispose();
-      this.fillMaterial.uniforms.uMatLut1024.value?.dispose();
+      this.fillMaterial.uniforms.uMaterialAtlas.value?.dispose();
       this.fillMaterial.dispose();
       this.outlineMaterial.dispose();
     },

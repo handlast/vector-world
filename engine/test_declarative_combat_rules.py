@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-import blueprint_loader
+import skill_boss_blueprint_loader
 import domain_engine
 import mahoraga_adaptation as adaptation
 import skill_composition
@@ -96,7 +96,7 @@ class DeclarativeCombatRulesTest(unittest.TestCase):
                 source.write_text(json.dumps(payload(
                     "quartz_shear", combat_rule={"delivery": "approach", "phenomenon": "adaptive_cut"},
                 )), encoding="utf-8")
-                self.assertEqual(blueprint_loader.load_skill_blueprints_dir(directory), ["quartz_shear"])
+                self.assertEqual(skill_boss_blueprint_loader.load_skill_blueprints_dir(directory), ["quartz_shear"])
                 combined = skill_composition.compose_skills(("quartz_shear", "dismantle", "multicast_split"))
                 self.assertEqual(set(combined.components), {"quartz_shear", "dismantle", "multicast_split"})
                 self.assertEqual(adaptation.phenomenon_for("quartz_shear", "slash_spatial"), "adaptive_cut")
@@ -105,7 +105,7 @@ class DeclarativeCombatRulesTest(unittest.TestCase):
                 source.write_text(json.dumps(payload(
                     "quartz_coordinate", combat_rule={"delivery": "coordinate_cut", "phenomenon": "world_slash"},
                 )), encoding="utf-8")
-                self.assertEqual(blueprint_loader.load_skill_blueprints_dir(directory), ["quartz_coordinate"])
+                self.assertEqual(skill_boss_blueprint_loader.load_skill_blueprints_dir(directory), ["quartz_coordinate"])
                 self.assertTrue(self.hit(self.sukuna, "quartz_coordinate").bypassed_defense)
 
         for entry in ({"delivery": "domain_sure_hit"}, {"pierces_distance": True},

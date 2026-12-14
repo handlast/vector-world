@@ -32,7 +32,7 @@ import sound_fx
 import battle_surface_materials as _battle_mats
 import bonded_structure
 import bonded_debris
-import collapse_batch
+import building_collapse_connectivity
 import debris_batch
 from debris_support import DebrisSupport, split_indices
 import shibuya_bonded_buildings
@@ -1056,7 +1056,7 @@ def _collapse_cached_building(game, building: np.ndarray, damage_center: np.ndar
     if state_key == graph.last_live_state:
         return 0
 
-    fast_solve = collapse_batch.solve_building_collapse(graph, live, live_cells_bool, live_grounded)
+    fast_solve = building_collapse_connectivity.solve_building_collapse(graph, live, live_cells_bool, live_grounded)
     collapsed_blocks: list[RigidBlock] = []
     raster_pos = game.rasterizer.positions
     raster_off = game.rasterizer.offsets

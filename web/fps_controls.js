@@ -3,6 +3,7 @@
 export class FpsControls {
   constructor() { this.clear(); }
   clear() {
+    this.stopWalkClock();
     this.contacts = new Map();
     this.forward = 0;
     this.strafe = 0;
@@ -15,6 +16,23 @@ export class FpsControls {
     const interval = 45;
     this.nextStep = (now - this.nextStep >= interval ? now : this.nextStep) + interval;
     return true;
+  }
+  // Fill gaps between renders with one wake-up, never a queue of movement
+  // packets. The wake-up must sample current input (including yaw) again.
+  walkDue(now, wake) {
+    const due = this.stepDue(now);
+    if (due) this.stopWalkClock(); // a frame/key event beat the timer
+    if (this.walkTimer == null) {
+      this.walkTimer = setTimeout(() => {
+        this.walkTimer = null;
+        wake();
+      }, Math.ceil(this.nextStep - now));
+    }
+    return due;
+  }
+  stopWalkClock() {
+    if (this.walkTimer != null) clearTimeout(this.walkTimer);
+    this.walkTimer = null;
   }
   axes(keys) {
     const f = Number(keys.has("w")) - Number(keys.has("s")) + this.forward;

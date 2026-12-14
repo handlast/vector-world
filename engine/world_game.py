@@ -28,7 +28,14 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 import glyph_vectors  # noqa: E402
-import blueprint_loader  # noqa: E402
+try:
+    from engine.smart_cloth_physics import apply_actor_cloth_physics as _apply_actor_cloth_physics
+except ImportError:
+    try:
+        from smart_cloth_physics import apply_actor_cloth_physics as _apply_actor_cloth_physics
+    except ImportError:
+        _apply_actor_cloth_physics = None
+import skill_boss_blueprint_loader  # noqa: E402
 import skill_composition  # noqa: E402
 import skill_runtime  # noqa: E402
 import skill_effects  # noqa: E402
@@ -43,7 +50,7 @@ import domain_engine  # noqa: E402
 import chunk_culling  # noqa: E402
 import mesh_sculptor  # noqa: E402
 import scene_blueprint  # noqa: E402
-from compact_grid import CompactGrid  # noqa: E402
+from glyph_color_depth_grid import CompactGrid  # noqa: E402
 
 merlin_boss.register_merlin()
 shinjuku_duel.register_shinjuku_bosses()
@@ -689,6 +696,51 @@ class WorldData:
     start: tuple[float, float]
     stats: dict
     prop_geometry: tuple = ()
+    # (first, stop, pitch in metres) for authored grids without solid proxies.
+    cell_pitch_ranges: tuple[tuple[int, int, float], ...] = ()
+
+
+class _DistrictBroadPhase:
+    """XZ bins for immutable proxy bounds, not live vectors or destructible state.
+
+    The city already has a compact manifest. Store only (owner, row) references
+    in every touched bin, including overhanging facades and the player margin.
+    Distant boxes are materialized only for actual swept movement samples.
+    """
+    CELL = 128.0
+
+    def __init__(self, base, district):
+        self.district = district
+        self.base = {}
+        self.other = []
+        self.rows = {}
+        for box in base:
+            if isinstance(box, BoxCollider):
+                self._add(self.base, box.x, box.z, box.half_width, box.half_depth, box)
+            elif isinstance(box, CircleCollider):
+                self._add(self.base, box.x, box.z, box.radius, box.radius, box)
+            else:
+                self.other.append(box)  # e.g. arena rings keep their exact checks
+        for owner, rows in district.all_by_chunk.items():
+            for i, row in enumerate(rows):
+                self._add(self.rows, row[0], row[1], row[2]*0.5, row[3]*0.5, (owner, i))
+
+    def _add(self, bins, x, z, hw, hd, value):
+        # Slightly over-cover exact floating point boundary contacts.
+        hw += PLAYER_RADIUS + 1e-6
+        hd += PLAYER_RADIUS + 1e-6
+        for i in range(math.floor((x-hw)/self.CELL), math.floor((x+hw)/self.CELL)+1):
+            for j in range(math.floor((z-hd)/self.CELL), math.floor((z+hd)/self.CELL)+1):
+                bins.setdefault((i, j), []).append(value)
+
+    def at(self, x, z, swept_move):
+        key = math.floor(x/self.CELL), math.floor(z/self.CELL)
+        yield from self.other
+        yield from self.base.get(key, ())
+        for owner, i in self.rows.get(key, ()):
+            group = self.district.collision_group(owner, swept_move=swept_move)
+            if group is not None:
+                yield group[i]
 
 
 class WorldCollision:
@@ -704,9 +756,18 @@ class WorldCollision:
         self.terrain_craters = []      # (cx, cz, radius, depth, rim_h)
         self.breached_colliders = set()
         self.vector_buildings = None
+        self._district_index = None
 
-    def set_streamed_colliders(self, extra):
+    def set_streamed_colliders(self, extra, *, district=None):
         self.colliders = self._base_colliders + tuple(extra)
+        if self.breached_colliders:
+            # IDs are valid only for still-mounted objects. Preserve static and
+            # overlapping groups, but never leak a breach via a recycled id().
+            self.breached_colliders.intersection_update(map(id, self.colliders))
+        if district is None:
+            self._district_index = None
+        elif self._district_index is None or self._district_index.district is not district:
+            self._district_index = _DistrictBroadPhase(self._base_colliders, district)
 
     def _rubble_grid_add(self, box):
         grid = getattr(self, "_rubble_grid", None)
@@ -906,7 +967,8 @@ class WorldCollision:
         # 0 is the legacy sentinel for "no roof", not a plane across pits.
         return max(gh, rh) if rh > 0.0 else gh
 
-    def blocked_3d(self, x, y, z, *, include_vector_buildings=True, radius=None, height=None):
+    def blocked_3d(self, x, y, z, *, include_vector_buildings=True, radius=None, height=None,
+                   swept_move=False):
         """Check terrain, obstacles and (when installed by the web arena) live building vectors."""
         if math.hypot(x, z) > self.playable_radius:
             return True
@@ -930,9 +992,9 @@ class WorldCollision:
                 vb_kw["height"] = height
             if vectors.blocked(x, cy, z, **vb_kw):
                 return True
-        if False:
-            return True
-        for collider in self.colliders:
+        candidates = (self.colliders if self._district_index is None
+                      else self._district_index.at(x, z, swept_move))
+        for collider in candidates:
             if id(collider) in self.breached_colliders or (vectors is not None and vectors.owns(collider)):
                 continue
             if isinstance(collider, BoxCollider):
@@ -3472,6 +3534,11 @@ class MonsterRoster:
                 ) * actor.vector_strength
             if actor.detached_glyphs:
                 body_links.pose_fragments(actor, self.rasterizer, elapsed)
+            if _apply_actor_cloth_physics is not None and (
+                getattr(actor, "cloth_solver", None) is not None
+                or getattr(actor, "rig_animator", None) is not None
+            ):
+                _apply_actor_cloth_physics(actor, self.rasterizer, dt)
             if actor.severed and actor.upper_glyphs and "waist" not in actor.body_breaks:
                 self.sever_elapsed[actor.identifier] = (
                     self.sever_elapsed.get(actor.identifier, 0.0) + dt
@@ -3787,8 +3854,8 @@ class WorldGame:
         self.save_path = self.runtime_dir / "world-save.json"
         self.loadout_path = self.runtime_dir / "skill-loadout.json"
         self.runtime_path = self.runtime_dir / "world-runtime.json"
-        blueprint_loader.load_skill_blueprints_dir(HERE / "data" / "skills")
-        blueprint_loader.load_boss_blueprints_dir(HERE / "data" / "bosses")
+        skill_boss_blueprint_loader.load_skill_blueprints_dir(HERE / "data" / "skills")
+        skill_boss_blueprint_loader.load_boss_blueprints_dir(HERE / "data" / "bosses")
         mesh_sculptor.discover_mesh_bosses(HERE / "data" / "bosses")
         self.save = world_runtime.load_save(self.save_path)
         self.loadout = world_runtime.load_loadout(self.loadout_path)

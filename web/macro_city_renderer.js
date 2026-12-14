@@ -147,13 +147,15 @@ export class MacroCityRenderer {
     const count = list.length;
     if (count === 0) return null;
     const geom = new THREE.InstancedBufferGeometry();
-    geom.index = this.baseBox.index;
-    geom.attributes.position = this.baseBox.attributes.position;
-    geom.attributes.normal = this.baseBox.attributes.normal;
+    geom.index = this.baseBox.index.clone();
+    geom.attributes.position = this.baseBox.attributes.position.clone();
+    geom.attributes.normal = this.baseBox.attributes.normal.clone();
 
     const aPos = new Float32Array(count * 3);
     const aSize = new Float32Array(count * 3);
     const aMeta = new Float32Array(count * 3);
+    const bounds = new THREE.Box3();
+    const corner = new THREE.Vector3();
     for (let i = 0; i < count; i += 1) {
       const b = list[i]; // [x, z, w, d, h, zoneId, seed]
       aPos[i * 3] = b[0];
@@ -165,15 +167,22 @@ export class MacroCityRenderer {
       aMeta[i * 3] = b[5];
       aMeta[i * 3 + 1] = b[6];
       aMeta[i * 3 + 2] = b[4] >= 140.0 ? 1.0 : 0.0;
+      // Shader uses world-space instance coordinates, so unit-cube bounds
+      // would mis-cull. Bound the actual shader output, including rounding.
+      const j = i * 3;
+      const x = aPos[j], y = aPos[j + 1], z = aPos[j + 2];
+      const w = aSize[j], h = aSize[j + 1], d = aSize[j + 2];
+      bounds.expandByPoint(corner.set(x-w/2, y, z-d/2));
+      bounds.expandByPoint(corner.set(x+w/2, y+h, z+d/2));
     }
     geom.setAttribute("aPos", new THREE.InstancedBufferAttribute(aPos, 3));
     geom.setAttribute("aSize", new THREE.InstancedBufferAttribute(aSize, 3));
     geom.setAttribute("aMeta", new THREE.InstancedBufferAttribute(aMeta, 3));
     geom.instanceCount = count;
-    geom.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 120, 0), this.extent * 1.6);
+    geom.boundingBox = bounds.expandByScalar(.01);
+    geom.boundingSphere = bounds.getBoundingSphere(new THREE.Sphere());
 
     const mesh = new THREE.Mesh(geom, this.material);
-    mesh.frustumCulled = false;
     mesh.name = name;
     return mesh;
   }
@@ -188,8 +197,8 @@ export class MacroCityRenderer {
     if (!manifest) return;
     const key = `${manifest.extent || 5000}:${manifest.seed || 0}:${manifest.total_buildings || 0}`;
     if (key === this._builtKey) return;
-    this._builtKey = key;
     this.clear();
+    this._builtKey = key;
     this.extent = Number(manifest.extent || 5000);
     this.landmarks = Array.isArray(manifest.landmarks) ? manifest.landmarks : [];
 
@@ -203,7 +212,7 @@ export class MacroCityRenderer {
     basePlane.position.y = -0.85;
     gg.add(basePlane);
 
-    const parkMat = new THREE.MeshBasicMaterial({ color: 0x193e30, fog: false });
+    const parkMat = manifest.parks?.length ? new THREE.MeshBasicMaterial({ color: 0x193e30, fog: false }) : null;
     for (const pk of manifest.parks || []) {
       const m = new THREE.Mesh(new THREE.PlaneGeometry(pk.w, pk.d), parkMat);
       m.rotation.x = -Math.PI * 0.5;
@@ -211,11 +220,14 @@ export class MacroCityRenderer {
       gg.add(m);
     }
 
-    const roadMat = new THREE.MeshBasicMaterial({ color: 0x354357, fog: false });
-    const railMat = new THREE.MeshBasicMaterial({ color: 0x50816a, fog: false });
-    const expMat = new THREE.MeshBasicMaterial({ color: 0x50617b, fog: false });
+    const corridorMaterials = new Map();
+    const corridorColors = { rail: 0x50816a, expressway: 0x50617b, road: 0x354357 };
     for (const cor of manifest.corridors || []) {
-      const mat = cor.kind === "rail" ? railMat : cor.kind === "expressway" ? expMat : roadMat;
+      const kind = cor.kind === "rail" || cor.kind === "expressway" ? cor.kind : "road";
+      if (!corridorMaterials.has(kind)) {
+        corridorMaterials.set(kind, new THREE.MeshBasicMaterial({ color: corridorColors[kind], fog: false }));
+      }
+      const mat = corridorMaterials.get(kind);
       const m = new THREE.Mesh(new THREE.PlaneGeometry(cor.w, cor.d), mat);
       m.rotation.x = -Math.PI * 0.5;
       m.position.set(cor.x, cor.y ?? -0.45, cor.z);
@@ -280,9 +292,17 @@ export class MacroCityRenderer {
     }
     this.chunkMeshes.clear();
     if (this.groundGroup) {
+      const materials = new Set();
+      this.groundGroup.traverse(m => {
+        m.geometry?.dispose();
+        if (m.material) materials.add(m.material);
+      });
+      for (const material of materials) material.dispose();
       this.root.remove(this.groundGroup);
       this.groundGroup = null;
     }
     this.buildingCount = 0;
+    this.landmarks = [];
+    this._builtKey = "";
   }
 }

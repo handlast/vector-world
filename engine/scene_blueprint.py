@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import math
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -858,7 +859,24 @@ def _add_vehicle(builder, colliders, prop: dict, box_collider_cls):
                 builder.add((x, height, z), (0.0, 1.0, 0.0), "#", "#9ec8ff", "glass-window")
     colliders.append(box_collider_cls(cx, cz, hl, hw, "vehicle"))
 
-def _add_train_car(builder, colliders, prop: dict, box_collider_cls):
+# The 10 km map uses metre-scale street props, not 3.68 m facade cells.
+# Both pitches survive VEC1's 6/255 m quantization exactly (codes 34 and 17).
+TRAIN_PITCH = 0.8
+GANTRY_PITCH = 0.4
+SIGNAL_WIDTH = 0.6
+GATE_PANEL_PITCH = 2.0  # VEC1 code 85
+GATE_POST_PITCH = 54 * 6.0 / 255  # 7 rows reach the lintel on the 9.8 m Tokyo gates
+
+
+def _train_axis(origin, span, legacy_step, metric):
+    if metric:
+        count = max(2, round(span / TRAIN_PITCH))
+        return [origin + (i - (count - 1) * .5) * TRAIN_PITCH for i in range(count)]
+    steps = int(span / legacy_step)
+    return [origin - span * .5 + i * (span / max(1, steps)) for i in range(steps + 1)]
+
+
+def _add_train_car(builder, colliders, prop: dict, box_collider_cls, *, metric=False):
     cx, cz = float(prop["x"]), float(prop["z"])
     y0 = float(prop.get("y", 0.4))
     length = float(prop.get("length", 14.0))
@@ -867,20 +885,22 @@ def _add_train_car(builder, colliders, prop: dict, box_collider_cls):
     body_col = prop.get("color", "#b8c8d8")
     stripe_col = prop.get("stripe_color", "#70e040")  # Yamanote line green!
     hl, hw = length * 0.5, width * 0.5
-    for ix in range(int(length / 0.9) + 1):
-        x = cx - hl + ix * (length / max(1, int(length / 0.9)))
-        for iy in range(int(height / 0.85) + 1):
-            y = y0 + iy * (height / max(1, int(height / 0.85)))
+    xs = _train_axis(cx, length, .9, metric)
+    ys = _train_axis(y0 + height * .5, height, .85, metric)
+    zs = _train_axis(cz, width, .9, metric)
+    for ix, x in enumerate(xs):
+        for iy, y in enumerate(ys):
             is_win = (1 <= iy <= 2) and (ix % 3 != 0)
             is_stripe = (iy == 1) and (ix % 3 == 0)
             part = "glass-window-accent" if is_win else "steel-train"
             col = "#ffe6a0" if is_win else (stripe_col if is_stripe else body_col)
             ch = "#" if is_win else ("=" if is_stripe else "@")
-            builder.add((x, y, cz + hw), (0.0, 0.0, 1.0), ch, col, part)
-            builder.add((x, y, cz - hw), (0.0, 0.0, -1.0), ch, col, part)
-        for iz in range(int(width / 0.9) + 1):
-            z = cz - hw + iz * (width / max(1, int(width / 0.9)))
-            builder.add((x, y0 + height, z), (0.0, 1.0, 0.0), "=", "#7e8a9c", "steel-train")
+            builder.add((x, y, zs[-1]), (0.0, 0.0, 1.0), ch, col, part)
+            builder.add((x, y, zs[0]), (0.0, 0.0, -1.0), ch, col, part)
+        # The side columns already own both roof edges. Never stamp another
+        # coplanar, differently coloured roof sample on top of those cells.
+        for z in (zs[1:-1] if metric else zs):
+            builder.add((x, ys[-1], z), (0.0, 1.0, 0.0), "=", "#7e8a9c", "steel-train")
     colliders.append(box_collider_cls(cx, cz, hl, hw, "train"))
 
 
@@ -903,20 +923,35 @@ def _add_skybridge(builder, colliders, prop: dict, box_collider_cls, auto_lights
     auto_lights.append(chunk_culling.PointLight((cx, y0 + 1.5, cz), _rgb_tuple(neon_col, (92, 232, 255)), radius=22.0, intensity=0.55))
 
 
-def _add_arcade_gate(builder, colliders, prop: dict, box_collider_cls, auto_lights: list):
+def _add_arcade_gate(builder, colliders, prop: dict, box_collider_cls, auto_lights: list, *, metric=False):
     cx, cz = float(prop["x"]), float(prop["z"])
     span, h = float(prop.get("width", 16.0)), float(prop.get("height", 9.6))
     color, accent, hw = prop.get("color", "#ff4da6"), prop.get("accent_color", "#ffd870"), span * 0.5
+    first = len(builder.glyphs)
+    if metric:
+        # Flush against the underside of the lower panel, never inside it.
+        underside = h - GATE_PANEL_PITCH * .5
+        rows = math.ceil(underside / GATE_POST_PITCH)
+        post_y = [underside - (rows - i - .5) * GATE_POST_PITCH for i in range(rows)]
+        cols = max(1, round(span / GATE_PANEL_PITCH))
+        dx = dy = GATE_PANEL_PITCH
+    else:
+        post_y = [iy * 1.6 for iy in range(int(h // 1.6) + 1)]
+        cols = max(6, int(round(span / 2.0)))
+        dx, dy = span / cols, 1.8
     for sx in (-hw, hw):
-        for iy in range(int(h // 1.6) + 1):
-            builder.add((cx + sx, iy * 1.6, cz), (0.0, 0.0, 1.0), "|", "#2c364d", "steel-pillar")
-    cols = max(6, int(round(span / 2.0)))
+        for y in post_y:
+            builder.add((cx + sx, y, cz), (0.0, 0.0, 1.0), "|", "#2c364d", "steel-pillar")
+    panels = len(builder.glyphs)
     for i in range(cols + 1):
-        tx = cx - hw + i * (span / cols)
+        tx = cx + (i - cols * .5) * dx if metric else cx - hw + i * dx
         c1, c2 = (color, accent) if i % 2 == 0 else (accent, color)
         builder.add((tx, h, cz), (0.0, 0.0, 1.0), "=", c1, "neon-sign-wall")
-        builder.add((tx, h + 1.8, cz), (0.0, 0.0, 1.0), "#", c2, "neon-sign-wall")
+        builder.add((tx, h + dy, cz), (0.0, 0.0, 1.0), "#", c2, "neon-sign-wall")
     auto_lights.append(chunk_culling.PointLight((cx, h, cz), _rgb_tuple(color, (255, 77, 166)), radius=24.0, intensity=0.80))
+    if metric:
+        return ((first, panels, GATE_POST_PITCH), (panels, len(builder.glyphs), GATE_PANEL_PITCH))
+    return ()
 
 
 def _add_subway_entrance(builder, colliders, prop: dict, box_collider_cls, auto_lights: list):
@@ -947,13 +982,21 @@ def _add_street_tree(builder, colliders, prop: dict, circle_collider_cls):
     colliders.append(circle_collider_cls(cx, cz, 0.65, "tree"))
 
 
-def _add_traffic_gantry(builder, colliders, prop: dict, circle_collider_cls, auto_lights: list):
+def _add_traffic_gantry(builder, colliders, prop: dict, circle_collider_cls, auto_lights: list, *, metric=False):
     cx, cz, span = float(prop["x"]), float(prop["z"]), float(prop.get("span", 11.0))
     axis, h = str(prop.get("axis", "x")).lower(), float(prop.get("height", 6.2))
-    for iy in range(int(h // 1.1) + 1):
-        builder.add((cx, iy * 1.1, cz), (0.0, 0.0, 1.0), "|", "#606a78", "steel-gantry")
-    step = 1.8 if span >= 0 else -1.8
-    for i in range(1, max(2, int(abs(span) // 1.8)) + 1):
+    if metric:
+        # Start at the elbow so the pole and horizontal arm meet exactly.
+        pole = (h - i * GANTRY_PITCH for i in range(round(h / GANTRY_PITCH)))
+        step = math.copysign(GANTRY_PITCH, span)
+        count = max(1, round(abs(span) / GANTRY_PITCH))
+    else:
+        pole = (iy * 1.1 for iy in range(int(h // 1.1) + 1))
+        step = 1.8 if span >= 0 else -1.8
+        count = max(2, int(abs(span) // 1.8))
+    for y in pole:
+        builder.add((cx, y, cz), (0.0, 0.0, 1.0), "|", "#606a78", "steel-gantry")
+    for i in range(1, count + 1):
         px, pz = (cx + i * step, cz) if axis == "x" else (cx, cz + i * step)
         builder.add((px, h, pz), (0.0, 1.0, 0.0), "-", "#6c7686", "steel-gantry")
     sx, sz = (cx + span * 0.55, cz) if axis == "x" else (cx, cz + span * 0.55)
@@ -1518,8 +1561,8 @@ def _add_procedural_noise_city(builder, colliders, prop_geometry,
 def build_macro_metropolis_manifest(blueprint: SceneBlueprint) -> dict | None:
     """Build deterministic 10km x 10km (100 km^2) Greater Shibuya + Whole Shinjuku Ward GPU manifest.
 
-    Sent once per scene load (~220KB compact flat arrays) and rendered in 1 single InstancedMesh
-    draw call (<0.25ms GPU) for 244+ FPS. Real Tokyo relative layout: Shibuya at (0,0),
+    The manifest is indexed into a permanent skyline and streamed local chunks.
+    Approximate Tokyo layout: Shibuya at (0,0),
     Yoyogi Park at (-550,-1600), Shinjuku Station & Nishi-Shinjuku 243m Twin Towers at z=-3400m.
     """
     cfg = blueprint.procedural_city
@@ -1664,30 +1707,42 @@ class MacroDistrictStreamer:
     """Streams 10km x 10km Greater Shibuya + Shinjuku buildings in 512m x 512m district chunks.
 
     - Permanent skyline: keep mid-rises and towers visible across the full 10 km map.
-    - Visual chunks: 5x5 active district chunks around player streamed incrementally (add/remove).
+    - Visual chunks: 5x5 window around player plus a bounded unload margin.
     - Physics colliders: 3x3 local chunks dynamically mounted into WorldCollision as player moves.
     """
 
-    def __init__(self, manifest: dict, *, chunk_size: float = 512.0, view_radius: int = 2, col_radius: int = 1):
+    def __init__(self, manifest: dict, *, chunk_size: float = 512.0, view_radius: int = 2, col_radius: int = 1, unload_margin: float = 48.0):
         self.manifest = manifest
         self.chunk_size = float(chunk_size)
         self.view_radius = int(view_radius)
         self.col_radius = int(col_radius)
+        self.unload_margin = min(max(0.0, float(unload_margin)), self.chunk_size * 0.25)
         self.skyline: list[list[float]] = []
         self.chunks: dict[tuple[int, int], list[list[float]]] = {}
-        for b in manifest.get("buildings", ()):
-            if b[4] >= 30.0:
+        survey_skyline = manifest.get("survey_skyline_count")
+        for number, b in enumerate(manifest.get("buildings", ())):
+            if (number < survey_skyline if survey_skyline is not None else b[4] >= 30.0):
                 self.skyline.append(b)
             else:
                 key = (math.floor(b[0] / self.chunk_size), math.floor(b[1] / self.chunk_size))
                 self.chunks.setdefault(key, []).append(b)
         self.all_by_chunk: dict[tuple[int, int], list[list[float]]] = {}
-        for b in manifest.get("buildings", ()):
-            key = (math.floor(b[0] / self.chunk_size), math.floor(b[1] / self.chunk_size))
-            self.all_by_chunk.setdefault(key, []).append(b)
-        self.loaded_keys: set[tuple[int, int]] = set()
+        if "survey" not in manifest:
+            for b in manifest.get("buildings", ()):
+                self.all_by_chunk.setdefault(self._point_chunk(b[0], b[1]), []).append(b)
+        self.loaded_keys: frozenset[tuple[int, int]] = frozenset()
         self.focus_chunk: tuple[int, int] | None = None
         self.col_chunks: frozenset[tuple[int, int]] = frozenset()
+        self._nominal_keys = set()
+        self._focus_position = None
+        self._actor_chunks = frozenset()
+        self._last_points = None
+        self._active_colliders = {}
+        # One diagonal seam's outgoing strip (five groups for 3x3).
+        # These immutable boxes are NOT mounted in WorldCollision.
+        self._warm_limit = 4 * self.col_radius + 1
+        self._warm_colliders = OrderedDict()
+        self._published_visual = None
 
     def _key_str(self, key: tuple[int, int]) -> str:
         return f"{key[0]},{key[1]}"
@@ -1695,28 +1750,64 @@ class MacroDistrictStreamer:
     def _window(self, cx: int, cz: int, r: int) -> set[tuple[int, int]]:
         return {(cx + dx, cz + dz) for dx in range(-r, r + 1) for dz in range(-r, r + 1)}
 
-    def _collision_chunks_for_points(self, points: list[tuple[float, float]]) -> frozenset[tuple[int, int]]:
-        keys: set[tuple[int, int]] = set()
-        for px, pz in points:
-            cx, cz = math.floor(px / self.chunk_size), math.floor(pz / self.chunk_size)
-            for k in self._window(cx, cz, self.col_radius):
-                if k in self.all_by_chunk:
-                    keys.add(k)
-        return frozenset(keys)
+    def _point_chunk(self, x, z):
+        return math.floor(x / self.chunk_size), math.floor(z / self.chunk_size)
 
-    def _local_colliders_for_chunks(self, chunk_keys: frozenset[tuple[int, int]], box_collider_cls) -> list:
-        cols = []
-        for k in sorted(chunk_keys):
-            for b in self.all_by_chunk.get(k, ()):
-                cols.append(box_collider_cls(b[0], b[1], b[2] * 0.5, b[3] * 0.5, "macro-building", height=b[4]))
-        return cols
+    def _build_group(self, key):
+        return tuple(
+            self._box_collider_cls(b[0], b[1], b[2]*0.5, b[3]*0.5, "macro-building", height=b[4])
+            for b in self.all_by_chunk[key]
+        )
 
-    def initial_payload(self, x: float, z: float, box_collider_cls, extra_points=()) -> tuple[dict, list]:
-        cx, cz = math.floor(x / self.chunk_size), math.floor(z / self.chunk_size)
-        self.focus_chunk = (cx, cz)
-        self.loaded_keys = {k for k in self._window(cx, cz, self.view_radius) if k in self.chunks}
-        self.col_chunks = self._collision_chunks_for_points([(x, z), *extra_points])
-        payload = {
+    def _remember_group(self, key, group):
+        self._warm_colliders[key] = group
+        if len(self._warm_colliders) > self._warm_limit:
+            self._warm_colliders.popitem(last=False)
+
+    def collision_group(self, key, *, swept_move):
+        """Probing a distant movement sample never shifts another actor's window."""
+        group = self._active_colliders.get(key)
+        if group is None and swept_move:
+            group = self._warm_colliders.get(key)
+            if group is None:
+                group = self._build_group(key)
+                self._remember_group(key, group)
+        return group
+
+    def _collision_update(self, points, box_collider_cls):
+        if "survey" in self.manifest:
+            return None  # Geographic AABBs are visual only.
+        self._box_collider_cls = box_collider_cls
+        actor_chunks = frozenset(self._point_chunk(x, z) for x, z in points)
+        if actor_chunks == self._actor_chunks:
+            return None
+        self._actor_chunks = actor_chunks
+        desired = frozenset(
+            k for cx, cz in actor_chunks for k in self._window(cx, cz, self.col_radius)
+            if k in self.all_by_chunk
+        )
+        if desired == self.col_chunks:
+            return None
+        active = {}
+        for k in sorted(desired):
+            active[k] = self._active_colliders.get(k)
+            if active[k] is None:
+                active[k] = self._warm_colliders.pop(k, None) or self._build_group(k)
+        for k in self.col_chunks - desired:
+            self._remember_group(k, self._active_colliders[k])
+        self._active_colliders = active
+        self.col_chunks = desired
+        return [c for group in active.values() for c in group]
+
+    def _visual_delta(self, previous_keys):
+        return {
+            "focus_chunk": list(self.focus_chunk),
+            "add": {self._key_str(k): self.chunks[k] for k in sorted(self.loaded_keys - previous_keys)},
+            "remove": [self._key_str(k) for k in sorted(previous_keys - self.loaded_keys)],
+        }
+
+    def _visual_snapshot(self):
+        return {
             "extent": self.manifest["extent"],
             "seed": self.manifest["seed"],
             "chunk_size": self.chunk_size,
@@ -1724,32 +1815,67 @@ class MacroDistrictStreamer:
             "parks": self.manifest["parks"],
             "corridors": self.manifest["corridors"],
             "skyline": self.skyline,
-            "chunks": {self._key_str(k): self.chunks[k] for k in self.loaded_keys},
-            "focus_chunk": [cx, cz],
+            "chunks": {self._key_str(k): self.chunks[k] for k in sorted(self.loaded_keys)},
+            "focus_chunk": list(self.focus_chunk),
             "total_buildings": len(self.manifest["buildings"]),
+            **({"survey": self.manifest["survey"]} if "survey" in self.manifest else {}),
         }
-        return payload, self._local_colliders_for_chunks(self.col_chunks, box_collider_cls)
 
-    def update_focus(self, x: float, z: float, box_collider_cls, extra_points=()) -> tuple[dict | None, list | None]:
-        cx, cz = math.floor(x / self.chunk_size), math.floor(z / self.chunk_size)
-        delta = None
-        if (cx, cz) != self.focus_chunk:
-            self.focus_chunk = (cx, cz)
-            desired = {k for k in self._window(cx, cz, self.view_radius) if k in self.chunks}
-            added = desired - self.loaded_keys
-            removed = self.loaded_keys - desired
-            self.loaded_keys = desired
-            delta = {
-                "focus_chunk": [cx, cz],
-                "add": {self._key_str(k): self.chunks[k] for k in added},
-                "remove": [self._key_str(k) for k in removed],
-            }
-        desired_col = self._collision_chunks_for_points([(x, z), *extra_points])
-        cols = None
-        if desired_col != self.col_chunks:
-            self.col_chunks = desired_col
-            cols = self._local_colliders_for_chunks(desired_col, box_collider_cls)
-        return delta, cols
+    def consume_visual(self):
+        """Serialize what the client needs now, not every intermediate focus move."""
+        current = self.focus_chunk, self.loaded_keys
+        previous = self._published_visual
+        if current == previous:
+            return {}
+        if previous is None:
+            payload = {"macro_city": self._visual_snapshot()}
+        else:
+            payload = {"macro_chunks": self._visual_delta(previous[1])}
+        self._published_visual = current
+        return payload
+
+    def initial_payload(self, x: float, z: float, box_collider_cls, extra_points=()) -> tuple[dict, list]:
+        cx, cz = self.focus_chunk = self._point_chunk(x, z)
+        self._nominal_keys = frozenset(self._window(cx, cz, self.view_radius).intersection(self.chunks))
+        self.loaded_keys = self._nominal_keys
+        self._focus_position = (x, z)
+        self.col_chunks = self._actor_chunks = frozenset()
+        self._active_colliders = {}
+        self._warm_colliders.clear()
+        self._published_visual = None
+        self._last_points = ((x, z), *extra_points)
+        cols = self._collision_update(self._last_points, box_collider_cls)
+        return self._visual_snapshot(), cols or []
+
+    def update_focus(self, x: float, z: float, box_collider_cls, extra_points=(), *, emit_delta=True):
+        points = ((x, z), *extra_points)
+        if points == self._last_points:
+            return None, None
+        self._last_points = points
+        cx, cz = self._point_chunk(x, z)
+        previous_focus = self.focus_chunk
+        previous_keys = self.loaded_keys
+        self.focus_chunk = (cx, cz)
+        if self.focus_chunk != previous_focus:
+            self._nominal_keys = frozenset(self._window(cx, cz, self.view_radius).intersection(self.chunks))
+        if (x, z) != self._focus_position:
+            self._focus_position = (x, z)
+            if self.unload_margin and previous_keys - self._nominal_keys:
+                # Load the nominal window immediately. Hold only neighboring
+                # strips already in memory while near their departure edge.
+                size = self.chunk_size
+                limit = self.view_radius * size + self.unload_margin
+                self.loaded_keys = self._nominal_keys | {
+                    (kx, kz) for kx, kz in previous_keys - self._nominal_keys
+                    if max(kx * size - x, x - (kx + 1) * size,
+                           kz * size - z, z - (kz + 1) * size) <= limit
+                }
+            else:
+                self.loaded_keys = self._nominal_keys
+        cols = self._collision_update(points, box_collider_cls)
+        changed = self.focus_chunk != previous_focus or self.loaded_keys != previous_keys
+        return (self._visual_delta(previous_keys) if emit_delta and changed else None), cols
+
 
 def build_scene_world(blueprint: SceneBlueprint, *, boss_preset: str | None = None, solid_roofs=False):
     """Compile a SceneBlueprint into a full WorldData + AtmosphereSettings + SpatialChunkIndex."""
@@ -1758,6 +1884,7 @@ def build_scene_world(blueprint: SceneBlueprint, *, boss_preset: str | None = No
     builder = world_game._GeometryBuilder()
     colliders = []
     prop_geometry = []
+    cell_pitch_ranges = []
     auto_lights: list[chunk_culling.PointLight] = list(blueprint.atmosphere.point_lights)
     flat_ground = lambda _x, _z: 0.0
 
@@ -1776,6 +1903,7 @@ def build_scene_world(blueprint: SceneBlueprint, *, boss_preset: str | None = No
         )
 
     # Opt-in experimental skyline; legacy maps retain their authored builders.
+    metric_props = blueprint.scene_id == "tokyo_10km"
     macro = blueprint.scene_id == "shibuya_metropolis"
     tower_builder = _add_tokyo_skyscraper if tokyo else (_add_macro_skyscraper if macro else (_add_skyscraper if pcfg else _add_legacy_skyscraper))
     midrise_builder = _add_tokyo_midrise_block if tokyo else (_add_macro_midrise_block if macro else _add_midrise_block)
@@ -1792,7 +1920,7 @@ def build_scene_world(blueprint: SceneBlueprint, *, boss_preset: str | None = No
         elif kind == "streetlamp":
             _add_streetlamp(builder, colliders, prop, world_game.CircleCollider, auto_lights)
         elif kind == "train_car":
-            _add_train_car(builder, colliders, prop, world_game.BoxCollider)
+            _add_train_car(builder, colliders, prop, world_game.BoxCollider, metric=metric_props)
         elif kind == "midrise" and solid_roofs and prop.get("structure") == "bonded_arcade_v1":
             import bonded_structure
             bonded_structure.add_arcade(builder, colliders, prop, world_game.BoxCollider)
@@ -1810,7 +1938,9 @@ def build_scene_world(blueprint: SceneBlueprint, *, boss_preset: str | None = No
         elif kind == "skybridge":
             _add_skybridge(builder, colliders, prop, world_game.BoxCollider, auto_lights)
         elif kind == "arcade_gate":
-            _add_arcade_gate(builder, colliders, prop, world_game.BoxCollider, auto_lights)
+            cell_pitch_ranges.extend(_add_arcade_gate(
+                builder, colliders, prop, world_game.BoxCollider, auto_lights, metric=metric_props,
+            ))
         elif kind == "subway_entrance":
             _add_subway_entrance(builder, colliders, prop, world_game.BoxCollider, auto_lights)
         elif kind == "street_tree":
@@ -1820,7 +1950,7 @@ def build_scene_world(blueprint: SceneBlueprint, *, boss_preset: str | None = No
         elif tokyo and kind == "street_kiosk":
             _add_tokyo_street_kiosk(builder, colliders, prop, world_game.BoxCollider, auto_lights)
         elif kind == "traffic_gantry":
-            _add_traffic_gantry(builder, colliders, prop, world_game.CircleCollider, auto_lights)
+            _add_traffic_gantry(builder, colliders, prop, world_game.CircleCollider, auto_lights, metric=metric_props)
         elif kind == "street_kiosk":
             _add_street_kiosk(builder, colliders, prop, world_game.BoxCollider, auto_lights)
         elif kind == "mesh":
@@ -1893,6 +2023,7 @@ def build_scene_world(blueprint: SceneBlueprint, *, boss_preset: str | None = No
         start=blueprint.start,
         stats={"scene_id": blueprint.scene_id, "glyphs": len(builder.glyphs), "colliders": len(colliders)},
         prop_geometry=tuple(prop_geometry),
+        cell_pitch_ranges=tuple(cell_pitch_ranges),
     )
     atmo = chunk_culling.AtmosphereSettings(
         sky_top=blueprint.atmosphere.sky_top,

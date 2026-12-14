@@ -156,7 +156,7 @@ function withMat16(frame, codes, withActor = false) {
 }
 
 test("VEC1 checks MAT16 tails before scene commit and preserves ID, cracks and state after actors", async () => {
-  const { isCompleteVectorSnapshot } = await import("../arena_scene_frames.js");
+  const { isCompleteVectorSnapshot } = await import("../arena/vec1_scene_snapshot_gate.js");
   const arena = new VectorArenaRenderer(new Scene());
   const layer = arena.envLayer;
   const codes = [0, 64, 127 | (3 << 8), 0xffff];
@@ -209,7 +209,10 @@ test("1024 finishes preserve the 10+2+4 layout and reject mixed delta layouts", 
   assert.ok(arena.applyBinaryFrame(packet, "shibuya_crossing"));
   const layer = arena.envLayer;
   assert.equal(layer.fillMaterial.uniforms.uMat16Mode.value, 2);
-  assert.equal(layer.fillMaterial.uniforms.uMatLut1024.value.image.width, 1024);
+  const atlas = layer.fillMaterial.uniforms.uMaterialAtlas.value;
+  assert.deepEqual([atlas.image.width, atlas.image.height], [256, 4]);
+  assert.deepEqual(layer.fillMaterial.uniforms.uMaterialAtlasSize.value.toArray(), [256, 4]);
+  assert.deepEqual(atlas.image.data, data);
   assert.deepEqual([...layer.materialArray.slice(0,1024)], codes);
   const patch = withMat16(delta(1024,0,[0,1,2]), [65535], true);
   assert.equal(arena.applyBinaryFrame(patch), false);

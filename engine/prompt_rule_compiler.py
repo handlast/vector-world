@@ -30,7 +30,6 @@ ALLOWED_SKILLS = frozenset(
     {
         "lapse_blue",
         "reversal_red",
-        "black_flash",
         "unlimited_purple",
         "unlimited_void",
         "falling_blossom_emotion",
@@ -102,7 +101,6 @@ def _skill_from_text(text: str) -> str:
     aliases = (
         (("无限制茈", "虚式", "紫色", "hollow purple", "unlimited purple"), "unlimited_purple"),
         (("世界斩", "空间斩", "world slash", "world cutting"), "world_cutting_slash"),
-        (("黑闪", "black flash"), "black_flash"),
         (("无量", "空处", "unlimited void"), "unlimited_void"),
         (("伏魔", "御厨子", "malevolent shrine"), "malevolent_shrine"),
         (("灶", "fuga"), "fuga_flame"),

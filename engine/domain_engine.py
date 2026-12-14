@@ -87,7 +87,7 @@ class _FurnaceWave:
 _FURNACE_WINDUP = 0.90
 _FURNACE_FUEL_COST = 100.0
 _FUEL_PER_PULVERIZED_VECTOR = 1.0
-GOJO_DOMAIN_RCT_PER_SECOND = 30.0
+GOJO_SHRINE_RCT_PER_SECOND = 16.0
 FALLING_BLOSSOM_DURATION = 8.0
 FALLING_BLOSSOM_COOLDOWN = 12.0
 FALLING_BLOSSOM_DAMAGE_MULT = 0.28
@@ -851,6 +851,15 @@ class DomainManager:
         combat_feel.confirm_player_hit(self._actors(game).get(dom.owner_id), target, applied)
         if dom.spec.sure_hit_effect == "endless_slash":
             body_links.record_hit(game, target, "malevolent_shrine", applied)
+        if (applied > _EPSILON and target.alive and target.hp > 0.0
+                and target.preset == "gojo_satoru" and dom.spec.domain_id == "malevolent_shrine"):
+            from boss_ai import are_factions_hostile
+            if are_factions_hostile(dom.faction, target.faction):
+                # Shrine RCT offsets only this actual injury. It never restores old HP
+                # when Falling Blossom leaves less damage than the RCT rate.
+                recovered = min(applied, GOJO_SHRINE_RCT_PER_SECOND * dt)
+                target.hp = min(target.max_hp, target.hp + recovered)
+                target._domain_rct_active = recovered > _EPSILON
         if family and target.alive and applied > _EPSILON and hasattr(target, "register_adaptation"):
             target.register_adaptation(family, exposure=dom.adaptation_exposure)
         if applied > _EPSILON or dom.spec.sure_hit_effect == "info_overload":
@@ -994,8 +1003,6 @@ class DomainManager:
             shrines = [d for d in self.active.values() if d.spec.sure_hit_effect == "endless_slash"]
             for actor in actors:
                 if actor.preset == "gojo_satoru" and actor.alive:
-                    actor._domain_rct_active = True
-                    actor.hp = min(actor.max_hp, actor.hp + GOJO_DOMAIN_RCT_PER_SECOND * dt)
                     # Autonomous Gojo deploys Falling Blossom Emotion when facing Malevolent Shrine
                     # during a pressured clash or right after his barrier collapses.
                     if (

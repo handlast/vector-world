@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ImpactPulseTracker } from "../impact_pulse.js";
+import { ImpactPulseTracker } from "../arena/hit_pulse_deduplication.js";
 
 test("each confirmed hit plays once regardless of changing captions", () => {
   const track = new ImpactPulseTracker();

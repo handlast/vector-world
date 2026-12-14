@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ArenaSceneFrames, isCompleteVectorSnapshot } from "../arena_scene_frames.js";
+import { ArenaSceneFrames, isCompleteVectorSnapshot } from "../arena/vec1_scene_snapshot_gate.js";
 
 const state = (scene_id, tick) => ({ scene_id, tick });
 function vector({ flags = 1, coords = 2, entries = coords, actors = 0, total = 24 + (coords + actors) * 16 } = {}) {

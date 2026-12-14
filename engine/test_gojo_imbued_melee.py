@@ -2,6 +2,7 @@
 import copy
 import math
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -107,15 +108,11 @@ class GojoImbuedMeleeTests(unittest.TestCase):
 
         # Disable random Black Flash for deterministic damage verification
         self.gojo._force_next_black_flash = False
-        old_chance = mc.BLACK_FLASH_BASE_CHANCE
-        mc.BLACK_FLASH_BASE_CHANCE = 0.0
-        try:
+        with patch.object(mc, "black_flash_chance", return_value=0.0):
             res = self.bridge.apply_command({
                 "type": "player_attack", "actor_id": self.gojo.identifier,
                 "view": "first_person", "yaw": 0.0, "pitch": 0.0,
             })
-        finally:
-            mc.BLACK_FLASH_BASE_CHANCE = old_chance
 
         self.assertTrue(res["ok"], res)
         self.assertEqual(res["imbued"]["skill"], "reversal_red")

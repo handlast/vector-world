@@ -36,13 +36,11 @@ import scene_blueprint
 import shibuya_surfaces as surfaces
 import scene_destruction
 import debris_batch
-import vec1_batch
+import vec1_environment_delta
 from shibuya_materials_128 import (
     MAT16_CRACK_SHIFT,
-    MAT16_STATE_SHIFT,
     VEC1_FLAG_MAT16,
     classify_shibuya_128_material,
-    pack_material16_array,
 )
 from shrine_vector_field import prepare_shrine_index
 import scene_blueprint
@@ -69,7 +67,6 @@ PLAYER_CAST_SKILLS = {
     "1": "lapse_blue",
     "2": "reversal_red",
     "3": "unlimited_purple",
-    "4": "black_flash",
     "5": "unlimited_void",
 }
 RULE_LLM_PROVIDER = None
@@ -262,14 +259,6 @@ def _actor_scale_bytes(actor, valid_bounds, active_mask):
                    dtype=np.uint32)
 
 
-def _material_payload(material, crack, extended=False):
-    if extended:
-        return surfaces.pack_surfaces(material, crack)
-    if material.dtype == np.uint16:
-        return pack_material16_array(material, crack, material >> MAT16_STATE_SHIFT).astype("<u2", copy=False).tobytes()
-    return (material if crack is None else material | (crack << 4)).tobytes()
-
-
 class ArenaBridge:
     """Own one authoritative duel simulation and serialize its render state."""
 
@@ -304,6 +293,8 @@ class ArenaBridge:
         self._manual_cleave_seq = 0
         self._slash_holds = {}
         self._slash_ready_at = {}
+        from manual_blue_control import ManualBlueControl
+        self._manual_blue = ManualBlueControl()
         debris_batch.warmup()
         self._start_game(scene_id)
 
@@ -316,6 +307,7 @@ class ArenaBridge:
         self._manual_cleave.clear()
         self._slash_holds.clear()
         self._slash_ready_at.clear()
+        self._manual_blue.clear()
         self.skill_ab = None
         self.scene_id = scene_id
         runtime_root = ROOT / "tmp"
@@ -335,6 +327,7 @@ class ArenaBridge:
             solid_web_roofs=True,
         )
         self.game._anime_director = self.director
+        self.game._invincible_until = self.invincible_until
         if scene_id == skill_ab.SCENE_ID:
             self.game.spawn_duel_preset("shinjuku", anchors=(skill_ab.CASTER_START, skill_ab.TARGET_START))
         self.game.domain_manager.event_sequence = domain_sequence
@@ -351,10 +344,13 @@ class ArenaBridge:
         self.game.vector_rule_engine = vector_rules_100.VectorRuleEngine100()
         self._prepare_vector_stream()
         _raw_macro = scene_blueprint.build_macro_metropolis_manifest(self.game.scene_blueprint) if getattr(self.game, 'scene_blueprint', None) else None
+        survey_path = os.environ.get("VECTOR_TOKYO_SURVEY")
+        if scene_id == "tokyo_10km" and survey_path:
+            from tokyo_survey import load_compiled_survey
+            _raw_macro = load_compiled_survey(survey_path,
+                                              inner_cut=float(self.game.scene_blueprint.extent) + 26)
         self._macro_streamer = scene_blueprint.MacroDistrictStreamer(_raw_macro) if _raw_macro else None
-        self._macro_city_sent = False
         self._macro_city_clear_pending = self._macro_streamer is None
-        self._pending_macro_chunks = None
         if self._macro_streamer is not None:
             sx, sz = self.game.world.start
             _extra_pts = [
@@ -362,12 +358,11 @@ class ArenaBridge:
                 for a in self.game.roster.actors.values()
                 if a.alive and getattr(a, "roster_visible", True)
             ]
-            self._macro_initial_payload, _init_cols = self._macro_streamer.initial_payload(
+            _, _init_cols = self._macro_streamer.initial_payload(
                 sx, sz, world_game.BoxCollider, extra_points=_extra_pts
             )
-            self.game.collision.set_streamed_colliders(_init_cols)
+            self.game.collision.set_streamed_colliders(_init_cols, district=self._macro_streamer)
         else:
-            self._macro_initial_payload = None
             self.game.collision.set_streamed_colliders(())
         if self.game.rasterizer is not None:
             self.game.collision.vector_buildings = web_movement.VectorBuildings(
@@ -439,6 +434,7 @@ class ArenaBridge:
             )
 
     def _prepare_vector_stream(self):
+        self._vec1_delta_buffers = {}  # Scratch belongs to this stream, not the previous scene.
         self.game._metric_height = self._metric_height()
         rasterizer = self.game.rasterizer
         if rasterizer is None:
@@ -468,6 +464,20 @@ class ArenaBridge:
         scales[y > 1.8] = 3.68
         if self.scene_id == "tokyo_10km":
             scales[(y > 1.8) & (max_xz > 160.0)] = 5.85
+            # Dense, metric prop grids use their authored pitch at every height.
+            # Scope by ownership, not material: a train window is not a tower.
+            glyphs = self.game.world.entity.glyphs
+            # A decorative arcade gate intentionally has no collider; its
+            # authored ranges still carry exact widths into full/delta frames.
+            for first, stop, pitch in self.game.world.cell_pitch_ranges:
+                scales[first:stop] = pitch
+            for geo in self.game.world.prop_geometry:
+                if geo.collider.label == "train":
+                    scales[geo.start:geo.stop] = scene_blueprint.TRAIN_PITCH
+                elif geo.collider.label == "gantry":
+                    for i in range(geo.start, geo.stop):
+                        scales[i] = (scene_blueprint.SIGNAL_WIDTH if glyphs[i].part == "neon-signal"
+                                     else scene_blueprint.GANTRY_PITCH)
         if any(prop.get("kind") == "viaduct" for prop in self.game.scene_blueprint.props):
             from vector_viaduct import sample_width
             glyphs = self.game.world.entity.glyphs
@@ -570,13 +580,16 @@ class ArenaBridge:
             env_rgba = (env_colors.astype(np.uint32) & 0x00FFFFFF) | (env_scale_byte << 24)
             offset_sq = np.einsum("ij,ij->i", rasterizer.offsets[:env_n], rasterizer.offsets[:env_n])
             self._vector_env_destroyed = int((~env_active | (offset_sq > 0.04)).sum())
-            env_payload = env_pos.astype("<f4", copy=False).tobytes() + env_rgba.astype("<u4", copy=False).tobytes()
+            env_parts = (
+                np.ascontiguousarray(env_pos, dtype="<f4"),
+                np.ascontiguousarray(env_rgba, dtype="<u4"),
+            )
         else:
             buffers = getattr(self, "_vec1_delta_buffers", None)
             if buffers is None:
                 buffers = {}
                 self._vec1_delta_buffers = buffers
-            fast = vec1_batch.pack_env_delta(
+            env_delta_count, destroyed_cnt, diff_pos_cnt, env_parts, delta_material = vec1_environment_delta.env_delta_parts(
                 rasterizer.positions[:env_n],
                 rasterizer.offsets[:env_n],
                 env_active,
@@ -588,61 +601,20 @@ class ArenaBridge:
                 self._last_sent_env_crack,
                 self._vector_material,
                 crack_shift,
-                buffers,
+                self._vec1_delta_buffers,
             )
-            if fast is not None:
-                env_delta_count, destroyed_cnt, diff_pos_cnt, env_payload, delta_material = fast
-                if env_delta_count > 0:
-                    self._vector_env_destroyed = destroyed_cnt
-                    vre = getattr(self.game, "vector_rule_engine", None)
-                    if vre is not None and hasattr(vre, "record_rule") and diff_pos_cnt >= 12:
-                        vre.record_rule(
-                            "R25",
-                            f"重力支撑坍塌 · {env_delta_count} 建筑向量实时位移",
-                            outcome="collapse",
-                            dom=min(9.9, env_delta_count / 100.0),
-                            elapsed=float(getattr(self.game, "elapsed", 0.0)),
-                            cooldown=1.2,
-                        )
-            else:
-                env_pos = (rasterizer.positions[:env_n] + rasterizer.offsets[:env_n]).astype(np.float32, copy=False)
-                diff_pos = np.abs(env_pos - self._last_sent_env_pos).max(axis=1) > 0.02
-                diff_active = env_active != self._last_sent_env_active
-                changed = diff_pos | diff_active
-                diff_crack = crack != self._last_sent_env_crack if crack is not None else None
-                if diff_crack is not None:
-                    changed |= diff_crack
-                changed_idx = np.flatnonzero(changed).astype(np.uint32)
-                if diff_crack is not None and np.any(diff_crack[changed_idx]):
-                    self._last_sent_env_crack[changed_idx] = crack[changed_idx]
-                    delta_material = _material_payload(self._vector_material[changed_idx], crack[changed_idx], self.extended)
-                changed_pos = env_pos[changed_idx]
-                env_delta_count = int(len(changed_idx))
-                if env_delta_count > 0:
-                    self._last_sent_env_pos[changed_idx] = changed_pos
-                    self._last_sent_env_active[changed_idx] = env_active[changed_idx]
-                    c_active = env_active[changed_idx]
-                    c_scale = np.where(c_active, self._vector_base_scale[changed_idx], 0).astype(np.uint32)
-                    c_rgba = (env_colors[changed_idx].astype(np.uint32) & 0x00FFFFFF) | (c_scale << 24)
-                    offset_sq = np.einsum("ij,ij->i", rasterizer.offsets[:env_n], rasterizer.offsets[:env_n])
-                    self._vector_env_destroyed = int((~env_active | (offset_sq > 0.04)).sum())
-                    vre = getattr(self.game, "vector_rule_engine", None)
-                    if vre is not None and hasattr(vre, "record_rule") and int(diff_pos.sum()) >= 12:
-                        vre.record_rule(
-                            "R25",
-                            f"重力支撑坍塌 · {env_delta_count} 建筑向量实时位移",
-                            outcome="collapse",
-                            dom=min(9.9, env_delta_count / 100.0),
-                            elapsed=float(getattr(self.game, "elapsed", 0.0)),
-                            cooldown=1.2,
-                        )
-                    env_payload = (
-                        changed_idx.astype("<u4", copy=False).tobytes()
-                        + changed_pos.astype("<f4", copy=False).tobytes()
-                        + c_rgba.astype("<u4", copy=False).tobytes()
+            if env_delta_count > 0:
+                self._vector_env_destroyed = destroyed_cnt
+                vre = getattr(self.game, "vector_rule_engine", None)
+                if vre is not None and hasattr(vre, "record_rule") and diff_pos_cnt >= 12:
+                    vre.record_rule(
+                        "R25",
+                        f"重力支撑坍塌 · {env_delta_count} 建筑向量实时位移",
+                        outcome="collapse",
+                        dom=min(9.9, env_delta_count / 100.0),
+                        elapsed=float(getattr(self.game, "elapsed", 0.0)),
+                        cooldown=1.2,
                     )
-                else:
-                    env_payload = b""
 
         env_destroyed = self._vector_env_destroyed
 
@@ -652,7 +624,7 @@ class ArenaBridge:
 
         # Gather active visible actor vector points only when requested
         actor_count = 0
-        actor_payload = b""
+        actor_parts = ()
         if include_actors:
             actor_idx_chunks = []
             actor_scale_chunks = []
@@ -687,7 +659,7 @@ class ArenaBridge:
                     | (all_scales << 24)
                 ).astype("<u4", copy=False)
                 actor_count = int(len(all_idx))
-                actor_payload = actor_pos.tobytes() + actor_rgba.tobytes()
+                actor_parts = (actor_pos, actor_rgba)
 
         self._vector_actor_points = actor_count
         has_materials = full_env and (wide_materials or self.scene_id in ("shibuya_metropolis", scene_blueprint.TOKYO_SCENE_ID))
@@ -711,10 +683,12 @@ class ArenaBridge:
         )
         material_payload = delta_material
         if has_materials:
-            material_payload = _material_payload(self._vector_material, crack, self.extended)
+            material_payload = vec1_environment_delta.material_payload(self._vector_material, crack, crack_shift)
         if dirty:
             dirty.clear()
-        return header + env_payload + actor_payload + material_payload
+        # Consume the contiguous columns while holding the bridge lock. Only
+        # the finished immutable bytes leave this stream, never borrowed views.
+        return b"".join((header, *env_parts, *actor_parts, material_payload))
 
     def _actor_pose(self, actor) -> str:
         if self.skill_ab is not None:
@@ -976,6 +950,7 @@ class ArenaBridge:
                     "player_controlled": player_controlled,
                     "skill_windup": skill_windup,
                     "slash_charge": self._slash_hold_state(actor),
+                    "blue_control": self._manual_blue.state(self, actor.identifier),
                     "locomotion_mode": (
                         getattr(actor, "_shift_mode", "normal")
                         if getattr(actor, "_shift_mode", "normal") in ("sprint", "climb")
@@ -1044,37 +1019,20 @@ class ArenaBridge:
             for a in self.game.roster.actors.values()
             if a is not focus and a.alive and getattr(a, "roster_visible", True)
         ]
-        delta, cols = self._macro_streamer.update_focus(
-            float(focus.anchor[0]), float(focus.anchor[1]), world_game.BoxCollider, extra_points=extra_pts
+        _, cols = self._macro_streamer.update_focus(
+            float(focus.anchor[0]), float(focus.anchor[1]), world_game.BoxCollider,
+            extra_points=extra_pts, emit_delta=False,
         )
         if cols is not None:
-            self.game.collision.set_streamed_colliders(cols)
-        if delta is not None and self._macro_city_sent:
-            if self._pending_macro_chunks is None:
-                self._pending_macro_chunks = delta
-            else:
-                self._pending_macro_chunks["focus_chunk"] = delta["focus_chunk"]
-                for k in delta["remove"]:
-                    self._pending_macro_chunks["add"].pop(k, None)
-                    if k not in self._pending_macro_chunks["remove"]:
-                        self._pending_macro_chunks["remove"].append(k)
-                for k, v in delta["add"].items():
-                    if k in self._pending_macro_chunks["remove"]:
-                        self._pending_macro_chunks["remove"].remove(k)
-                    self._pending_macro_chunks["add"][k] = v
+            self.game.collision.set_streamed_colliders(cols, district=self._macro_streamer)
 
-    def _consume_macro_city(self):
-        self._macro_city_sent = True
-        return self._macro_initial_payload
-
-    def _consume_macro_clear(self):
-        self._macro_city_clear_pending = False
-        return None
-
-    def _consume_macro_chunks(self):
-        out = self._pending_macro_chunks
-        self._pending_macro_chunks = None
-        return out
+    def _consume_macro_update(self):
+        if self._macro_streamer is not None:
+            return self._macro_streamer.consume_visual()
+        if self._macro_city_clear_pending:
+            self._macro_city_clear_pending = False
+            return {"macro_city": None}
+        return {}
 
     def _serialize_buildings(self):
         return [
@@ -1262,12 +1220,7 @@ class ArenaBridge:
             "skill_ab": self.skill_ab.serialize(self) if self.skill_ab is not None else None,
             "ten_shadows": shinjuku_duel.ten_shadows_status(sukuna, phase, self.game) if sukuna else None,
             "buildings": self._serialize_buildings(),
-            **(
-                {"macro_city": self._consume_macro_city()}
-                if (self._macro_initial_payload and not self._macro_city_sent)
-                else ({"macro_city": self._consume_macro_clear()} if self._macro_city_clear_pending else {})
-            ),
-            **({"macro_chunks": self._consume_macro_chunks()} if self._pending_macro_chunks is not None else {}),
+            **self._consume_macro_update(),
             "rigid_blocks": self._serialize_rigid_blocks(),
             "projectiles": self._serialize_projectiles(),
             "world_slash_windup": self._world_slash_windup(),
@@ -1369,6 +1322,7 @@ class ArenaBridge:
             actor = self._actor(actor_id)
             if self._slash_unavailable(actor) or self.game.elapsed - start > slash_charge.EXPIRES_SECONDS:
                 self._slash_holds.pop(actor_id, None)
+        self._manual_blue.advance(self, effective_dt)
         self.director.step(self, effective_dt)
         if getattr(self.game, "_blue_punch_pulls", None):
             import melee_combos
@@ -1543,6 +1497,8 @@ class ArenaBridge:
                 self._spawn_skill(actor, "cleave", target=target)
 
     def _spawn_skill(self, actor, skill: str, *, aim=None, origin=None, target=None, point_blank=False):
+        if skill in ("black_flash", "melee_strike"):
+            return False
         if actor is None or void_controlled(actor):
             return False
         if skill == "falling_blossom_emotion":
@@ -1783,6 +1739,8 @@ class ArenaBridge:
                 "actor": spawned.identifier,
                 "faction": spawned.faction,
             }
+        if kind == "blue_control":
+            return self._manual_blue.handle(self, command)
         if kind == "blue_focus":
             from blue_field import request
             return request(self, str(command.get("actor_id", "")), str(command.get("field_id", "")),
@@ -1826,6 +1784,8 @@ class ArenaBridge:
             return {"ok": ok, "form": form, **({} if ok else {"reason": "no_domain_overlap"})}
         if kind == "cast_skill":
             skill = str(command.get("skill", ""))
+            if skill in ("black_flash", "melee_strike"):
+                return {"ok": False, "skill": skill, "reason": "contact_only"}
             owner_id = str(command.get("actor_id", ""))
             sukuna_skill = skill in ("summon_mahoraga", "summon_agito", "malevolent_shrine", "dismantle", "zero_dismantle", "cleave", "world_cutting_slash")
             preset = shinjuku_duel.SUKUNA_PRESET if sukuna_skill else shinjuku_duel.GOJO_PRESET
@@ -1899,7 +1859,10 @@ class ArenaBridge:
                     if other_a is not actor:
                         other_a._player_controlled = False
                         self._slash_holds.pop(other_a.identifier, None)
+                        self._manual_blue.holds.pop(other_a.identifier, None)
             actor._player_controlled = is_active
+            if not is_active:
+                self._manual_blue.holds.pop(actor.identifier, None)
             if actor._player_controlled:
                 actor._last_player_input_at = float(self.game.elapsed)
             forward = max(-1.0, min(1.0, _finite(command.get("forward", 0.0))))
@@ -1943,7 +1906,6 @@ class ArenaBridge:
                         "1": "dismantle",
                         "2": "cleave",
                         "3": "fuga_flame",
-                        "4": "black_flash",
                         "9": "terrain_vault",
                         "f": "terrain_vault",
                         "5": "malevolent_shrine",
@@ -1954,7 +1916,6 @@ class ArenaBridge:
                         "1": "lapse_blue",
                         "2": "reversal_red",
                         "3": "hollow_purple",
-                        "4": "black_flash",
                         "9": "terrain_vault",
                         "f": "terrain_vault",
                         "5": "unlimited_void",
@@ -1964,6 +1925,8 @@ class ArenaBridge:
                     }
                 )
                 skill = preset_skills.get(skill_key) or PLAYER_CAST_SKILLS.get(skill_key)
+                if skill_key == "4" and skill is None:
+                    return {"ok": False, "reason": "passive_only", "skill": "black_flash"}
                 if skill is not None:
                     if actor.identifier in self._manual_cleave:
                         return {"ok": False, "reason": "cast_busy", "skill": skill}
@@ -1980,7 +1943,7 @@ class ArenaBridge:
                         res = melee_combos.execute_terrain_vault(self, actor)
                         return {**res, "blocked": blocked}
                     if burnout_left > 0.0 and skill in shinjuku_duel.INNATE_CT_SKILLS:
-                        self.event_feed.append({"t": round(float(self.game.elapsed), 2), "text": f"⚠ 术式熔断中（剩余 {burnout_left:.1f}s）！无法发动固有术式 — 可用体术/黑闪，或按 [R] 反转术式强行修复！"})
+                        self.event_feed.append({"t": round(float(self.game.elapsed), 2), "text": f"⚠ 术式熔断中（剩余 {burnout_left:.1f}s）！无法发动固有术式 — 可用体术（黑闪随命中触发），或按 [R] 反转术式强行修复！"})
                         return {
                             "ok": False,
                             "reason": "ct_burnout",
@@ -2013,14 +1976,6 @@ class ArenaBridge:
                             return {"ok": False, "reason": "cast_busy", "skill": skill}
                         if not self.director.start_chant(self, actor, skill, sight=sight):
                             return {"ok": False, "reason": "cast_unavailable", "skill": skill}
-                    elif skill == "black_flash":
-                        opponent = self._fps_trace(actor, sight, 3.5)[1] if sight else self._opponent(actor)
-                        if sight and opponent is None:
-                            return {"ok": False, "reason": "aim_miss", "skill": skill}
-                        if opponent is not None:
-                            self.director._set_action(actor.identifier, "combo_kick", 0.34)
-                            self.director._set_action(opponent.identifier, "hit_heavy", 0.45, hit_flash=0.35)
-                        self._spawn_skill(actor, skill, target=opponent)
                     else:
                         target = ((self._fps_trace(actor, sight, 3.5)[1] if sight else self._opponent(actor))
                                   if skill == "dismantle" else None)
@@ -2088,6 +2043,8 @@ class ArenaBridge:
                 self.director.active_chant = None
                 actor.ai_telegraph = 0.0
                 actor.ai_pending_skill = ""
+            elif sight is not None and self._manual_blue.consume_for_punch(self, actor):
+                imbued_skill = "lapse_blue"
 
             if sight is not None:
                 dist, opponent, wall = self._fps_trace(actor, sight, 3.5)

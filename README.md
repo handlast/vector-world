@@ -6,10 +6,15 @@
 
 ## 试玩
 
-`dot/playable` 包含新平 A 骨骼、镜头，以及场景菜单里的 **大涉谷·新宿 10km 都市**。
-这张图的核心街区为可破坏向量几何；外围楼群按街区分块加载，使用简化楼体碰撞。
-原版关卡仍可选。试玩版不要求开启 300 Hz。
+整合试玩分支：`dot/integrated-playtest`。从 `main` 的战斗、角色、材质和
+10 km 都市出发，整合苍的手动操控、Tab 锁定、灶·开表现同步、被动黑闪和决斗 AI，
+以及纯体素绑骨、布料、城市分块、道路材质和涩谷街景样板。详见
+[试玩内容与边界](docs/INTEGRATED_PLAYTEST_SCOPE.md)。
 
+```powershell
+git clone --single-branch --branch dot/integrated-playtest https://github.com/handlast/vector-world.git vector-world-playtest
+cd vector-world-playtest
+```
 
 **Windows，建议 64 位 Python 3.12。** 在游戏目录打开 PowerShell，一次性安装依赖：
 
@@ -44,7 +49,8 @@ python3.12 -m venv .venv
   双手模型会随实际施法结印；切到观战或配招对照不会接管玩家。手机可用左右触控区移动、转向，点技能栏施术。
 - **F8** 开关玩家第一视角的动态视野、手部惯性、准星扩张和动作音效。**M** 切换静音。
   开启系统的减少动态效果设置后，仍会保留音效。
-- 五条悟施放「苍」后，场上的引力锚可续咏调控。点短条上的缓引、凝引、借势，或按 `[`、`]`、`\`。
+- **Tab** 锁定／解除目标。五条悟的 **1** 点按引爆「苍」，按住可用视角与滚轮操控，续按吟唱维持，松开留在场上。
+  场上引力锚仍可用短条上的缓引、凝引、借势调控，或按 `[`、`]`、`\`。
   借势仍受墙体碰撞约束，弹道也只有经过实际力场时才可能被拉偏。
 - **C**：切换镜头；**F**：固定镜头；**T**：子弹时间；涩谷入口统一进入「宏伟涩谷 · 新宿 10 km 都市」。
 - 可拖入自己有权使用的 **VRM / GLB** 模型；也可在底部输入规则，如「召唤魔虚罗」。
@@ -64,6 +70,8 @@ python3.12 -m venv .venv
 
 ## 文件与验证
 
+按任务找入口、查看命名约定和旧路径迁移表：[仓库路径导航](docs/REPOSITORY_PATHS_AND_NAMING.md)。
+
 - `engine/web_bridge.py`：唯一游戏服务入口。其余 `engine/` 是共用引擎运行依赖。
 - `engine/data/scenes/`：涩谷和新宿蓝图；`web/`：前端、程序化美术与本地资源。
 - `python -m unittest discover -s engine -p "test_*.py"`：引擎与网页命令回归。
@@ -74,8 +82,8 @@ python3.12 -m venv .venv
 - 已有 GPU 压测工具与普通验收不同，不把云端软件渲染测量当作 Windows 实机帧率。
 
 保留代码与第三方许可；角色与美术出处说明见 [ASSET_NOTICES.md](ASSET_NOTICES.md)。
-迁移范围和兼容说明见 [docs/EXTRACTION.md](docs/EXTRACTION.md)。
+迁移范围和兼容说明见 [docs/STANDALONE_GAME_MIGRATION_SCOPE.md](docs/STANDALONE_GAME_MIGRATION_SCOPE.md)。
 
 ### 涩谷四角立面样板
 
-实景底图、四种楼体立面模板和白模对照的入口见 [涩谷四角立面样板](docs/SHIBUYA_FACADE_PILOT.md)。这是独立美术预览，不是实战地图。
+启动游戏服务后，打开 [涩谷街景漫游](http://127.0.0.1:8765/previews/shibuya-scramble/)、[角色模型](http://127.0.0.1:8765/previews/character-voxel/) 或 [十影模型](http://127.0.0.1:8765/previews/ten-shadows/)。街景漫游是同一下载包内的独立美术预览，不是整张战斗地图。

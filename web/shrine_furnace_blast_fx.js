@@ -249,11 +249,16 @@ export class ShrineFurnaceBlastFx {
   }
   _syncShockwave(v){
     if(v.u.shockDist.value<=0||v.shockSpeed<=0){v.u.shockAlpha.value=0;return;}
-    const shockAge=v.age-v.innerTravel*.85;
+    // The gameplay wave has two successive phases: the outer ring starts
+    // when the core finishes, not while the fire front is still inside it.
+    const shockAge=v.age-v.innerTravel;
     if(shockAge<=0){v.u.shockFront.value=v.u.terrainReach.value;v.u.shockAlpha.value=0;return;}
     const p=clamp((shockAge*v.shockSpeed)/v.u.shockDist.value,0,1);
     v.u.shockFront.value=v.u.terrainReach.value+p*v.u.shockDist.value;
-    v.u.shockAlpha.value=Math.sin(p*Math.PI)*(1.-.35*p);
+    // Keep the damaging rim readable through the last metre; fade only
+    // after the wave reaches its authoritative maximum distance.
+    const tail=Math.max(0,shockAge-v.u.shockDist.value/v.shockSpeed);
+    v.u.shockAlpha.value=(.48+.38*Math.sin(p*Math.PI))*clamp(1-tail/.4);
   }
   update(dt){for(const [k,v] of this.views)if(v.stage==='release'){
     const step=clamp(dt,0,.20);v.netIdle+=step;v.age+=step;

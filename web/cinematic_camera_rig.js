@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { cinematicSubjects, DuelShotPlanner, duelRigGround } from "./duel_readability.js";
+import { cinematicSubjects, DuelShotPlanner, duelRigGround } from "./arena/duel_motion_and_camera_framing.js";
 
 // HUD geometry changes on orientation, control wrap and status-row changes.
 // Never force layout on every animation frame.
