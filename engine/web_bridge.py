@@ -304,6 +304,8 @@ class ArenaBridge:
         self._manual_cleave_seq = 0
         self._slash_holds = {}
         self._slash_ready_at = {}
+        from manual_blue_control import ManualBlueControl
+        self._manual_blue = ManualBlueControl()
         debris_batch.warmup()
         self._start_game(scene_id)
 
@@ -316,6 +318,7 @@ class ArenaBridge:
         self._manual_cleave.clear()
         self._slash_holds.clear()
         self._slash_ready_at.clear()
+        self._manual_blue.clear()
         self.skill_ab = None
         self.scene_id = scene_id
         runtime_root = ROOT / "tmp"
@@ -976,6 +979,7 @@ class ArenaBridge:
                     "player_controlled": player_controlled,
                     "skill_windup": skill_windup,
                     "slash_charge": self._slash_hold_state(actor),
+                    "blue_control": self._manual_blue.state(self, actor.identifier),
                     "locomotion_mode": (
                         getattr(actor, "_shift_mode", "normal")
                         if getattr(actor, "_shift_mode", "normal") in ("sprint", "climb")
@@ -1369,6 +1373,7 @@ class ArenaBridge:
             actor = self._actor(actor_id)
             if self._slash_unavailable(actor) or self.game.elapsed - start > slash_charge.EXPIRES_SECONDS:
                 self._slash_holds.pop(actor_id, None)
+        self._manual_blue.advance(self, effective_dt)
         self.director.step(self, effective_dt)
         if getattr(self.game, "_blue_punch_pulls", None):
             import melee_combos
@@ -1783,6 +1788,8 @@ class ArenaBridge:
                 "actor": spawned.identifier,
                 "faction": spawned.faction,
             }
+        if kind == "blue_control":
+            return self._manual_blue.handle(self, command)
         if kind == "blue_focus":
             from blue_field import request
             return request(self, str(command.get("actor_id", "")), str(command.get("field_id", "")),
@@ -1899,7 +1906,10 @@ class ArenaBridge:
                     if other_a is not actor:
                         other_a._player_controlled = False
                         self._slash_holds.pop(other_a.identifier, None)
+                        self._manual_blue.holds.pop(other_a.identifier, None)
             actor._player_controlled = is_active
+            if not is_active:
+                self._manual_blue.holds.pop(actor.identifier, None)
             if actor._player_controlled:
                 actor._last_player_input_at = float(self.game.elapsed)
             forward = max(-1.0, min(1.0, _finite(command.get("forward", 0.0))))
@@ -2088,6 +2098,8 @@ class ArenaBridge:
                 self.director.active_chant = None
                 actor.ai_telegraph = 0.0
                 actor.ai_pending_skill = ""
+            elif sight is not None and self._manual_blue.consume_for_punch(self, actor):
+                imbued_skill = "lapse_blue"
 
             if sight is not None:
                 dist, opponent, wall = self._fps_trace(actor, sight, 3.5)

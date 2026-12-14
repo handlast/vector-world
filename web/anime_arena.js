@@ -217,6 +217,41 @@ const fpsUi = (() => {
   return { cross, bar, btn, watchBtn };
 })();
 
+let blueHold = null;
+let blueHoldToken = 0;
+const canControlBlue = () => fpsInputEnabled()
+  && !state?.vector_loadouts?.[playerActorId]?.["1"]
+  && state?.actors?.some(a => a.id === playerActorId && a.preset === "gojo_satoru" && a.hp > 0);
+function sendBlue(phase, hold) {
+  return send({type:"blue_control", phase, actor_id:hold.actor, token:hold.token,
+    distance:hold.distance, ...fpsSight(fpsYaw, fpsPitch)});
+}
+function beginBlue(source) {
+  if (blueHold || !canControlBlue()) return false;
+  const hold = {actor:playerActorId, token:++blueHoldToken, source, distance:9, last:performance.now()};
+  if (!sendBlue("start", hold)) return false;
+  blueHold = hold;
+  return true;
+}
+function endBlue(phase, source = null) {
+  if (!blueHold || (source !== null && blueHold.source !== source)) return;
+  const hold = blueHold;
+  blueHold = null;
+  sendBlue(phase, hold);
+  fpsUi.cross.removeAttribute("data-blue-control");
+}
+function updateBlueInput(now) {
+  if (!blueHold) return;
+  if (!canControlBlue()) { endBlue("cancel"); return; }
+  if (now-blueHold.last >= 85 && socket?.bufferedAmount <= 4096) {
+    if (sendBlue("aim", blueHold)) blueHold.last = now;
+  }
+  const mode = state?.actors?.find(a => a.id === blueHold.actor)?.blue_control?.stage;
+  if (mode === "steer" || mode === "sustain") {
+    fpsUi.cross.dataset.blueControl = `苍 · ${mode === "sustain" ? "续咏" : "操控"} · ${blueHold.distance.toFixed(0)}`;
+  }
+}
+
 let slashHold = null;
 const canChargeSlash = () => cameraMode === "player" &&
   state?.actors?.some((a) => a.id === playerActorId && a.preset === "ryomen_sukuna" && a.hp > 0);
@@ -262,7 +297,7 @@ function renderFpsSkillbar(preset, watching = false) {
   }
   const slots = isSukuna
     ? [["1","解·按住","dismantle"],["2","捌·按住","cleave"],["3","灶·开","fuga_flame"],["F","借楼突击","terrain_vault"],["5","伏魔御厨子","malevolent_shrine"],["6","世界斩","world_cutting_slash"],["R","反转","rct"],["G","换五条","swap_actor"]]
-    : [["1","苍","lapse_blue"],["2","赫","reversal_red"],["3","虚式茈","hollow_purple"],["F","苍移/借楼","terrain_vault"],["5","无量空处","unlimited_void"],["6","无限制茈","unlimited_purple"],["7","落花","falling_blossom_emotion"],["8","缩域","shrink_domain"],["R","反转","rct"],["G","换宿傩","swap_actor"]];
+    : [["1","苍 · 点按引爆／按住操控","lapse_blue"],["2","赫","reversal_red"],["3","虚式茈","hollow_purple"],["F","苍移/借楼","terrain_vault"],["5","无量空处","unlimited_void"],["6","无限制茈","unlimited_purple"],["7","落花","falling_blossom_emotion"],["8","缩域","shrink_domain"],["R","反转","rct"],["G","换宿傩","swap_actor"]];
   const action = ([k, lbl, icon]) => `<button type="button" class="fps-slot" data-fps-key="${k}"${k === "5" ? " data-domain-slot" : ""} aria-label="${lbl}"><kbd>${k}</kbd>${skillPixelMarkup(icon)}${lbl}</button>`;
   fpsUi.bar.innerHTML = `<span class="fps-who">${name} · 玩家第一视角</span>` +
     [...slots, ["LMB","平A","basic_attack"], ["Space","瞬步","dash"], ["Shift","冲刺／爬墙／空闪","dash"]].map(action).join("");
@@ -1989,6 +2024,7 @@ const cameraModes = [
 ];
 
 function clearFpsInput() {
+  endBlue("cancel");
   fpsFeel.reset();
   if (cameraMode === "player" && playerActorId && pressedKeys.has("shift")
       && socket?.readyState === WebSocket.OPEN && !sceneFramePending()) {
@@ -2821,6 +2857,15 @@ function connectWebSocket() {
         }
         return;
       }
+      if (payload.command === "blue_control") {
+        if (!payload.ok && blueHold && payload.token === blueHold.token) {
+          endBlue("cancel");
+          showToast("苍的操控已结束");
+        } else if (payload.outcome === "detonated") {
+          fpsHands.triggerGesture("sign_blue", .30);
+        }
+        return;
+      }
       if (payload.ok && payload.command === "player_dash" && cameraMode === "player") {
         if (payload.blocked) showToast("瞬步被障碍截停");
         return;
@@ -2919,7 +2964,7 @@ function send(command) {
   if (comparisonCommand && sceneFramePending()) return false;
   if (sceneFramePending() && [
     "player_control", "player_attack", "player_dash", "player_traverse", "cast_skill", "rct_ct_recovery", "domain_clash", "prompt_rule",
-    "set_loadout", "cast_loadout", "blue_focus", "slash_charge",
+    "set_loadout", "cast_loadout", "blue_focus", "blue_control", "slash_charge",
   ].includes(command.type)) return false;
   if (command.type === "reset" || command.type === "switch_scene") manualSceneFrameRequest = true;
   socket.send(JSON.stringify(command));
@@ -3251,6 +3296,7 @@ function animate() {
       if (command?.actor_id === playerActorId) sendFpsAction(command);
     }
   }
+  updateBlueInput(frameStart);
   sendPlayerMovement();
   updateGhosts(dt);
   updateLightning(dt);
@@ -3409,6 +3455,7 @@ function bindUi() {
       if (event.repeat) return;
       if (cameraMode !== "player") setCameraMode("player");
       if (!playerActorId) return;
+      if (key === "1" && canControlBlue()) { beginBlue("key:1"); return; }
       if (canChargeSlash() && (key === "1" || key === "2")) {
         startSlashHold(key === "1" ? "dismantle" : "cleave", "key:" + key);
         return;
@@ -3418,6 +3465,7 @@ function bindUi() {
   });
   window.addEventListener("keyup", (event) => {
     const k = event.key.toLowerCase();
+    if (k === "1") endBlue("release", "key:1");
     if (k === "1" || k === "2") finishSlashHold("release", "key:" + k);
     const hadShift = k === "shift" && pressedKeys.has("shift");
     pressedKeys.delete(k);
@@ -3431,10 +3479,27 @@ function bindUi() {
     if (event.detail > 0) fpsUi.watchBtn.blur();
     setCameraMode(cameraMode === "spectate" ? "cinematic" : "spectate");
   });
+  renderer.domElement.addEventListener("wheel",event=>{
+    if (!blueHold || !canControlBlue()) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    blueHold.distance = Math.max(3, Math.min(34, blueHold.distance + Math.sign(event.deltaY)*2));
+  },{capture:true,passive:false});
+  fpsUi.bar.addEventListener("pointerdown",e=>{
+    if (e.button !== 0 || e.target.closest("[data-fps-key]")?.dataset.fpsKey !== "1" || !canControlBlue()) return;
+    if (beginBlue(e.pointerId)) e.target.closest("button")?.setPointerCapture(e.pointerId);
+  });
+  fpsUi.bar.addEventListener("pointerup",e=>endBlue("release",e.pointerId));
+  fpsUi.bar.addEventListener("pointercancel",e=>endBlue("cancel",e.pointerId));
+  fpsUi.bar.addEventListener("lostpointercapture",e=>endBlue("cancel",e.pointerId));
   fpsUi.bar.addEventListener("click",e=>{
     const key = e.target.closest("[data-fps-key]")?.dataset.fpsKey;
     if (!key || !fpsInputEnabled()) return;
-    if (key==="Space") dashFps();
+    if (key==="1" && canControlBlue()) {
+      // Pointer clicks completed the gesture already; keyboard activation taps.
+      if (!e.detail && beginBlue("button:1")) endBlue("release","button:1");
+    }
+    else if (key==="Space") dashFps();
     else if (key==="Shift") { sendPlayerShift("down"); sendPlayerShift("up"); }
     else if(key==="LMB") fpsPrimaryAttack();
     else if(key==="R") send({type:"rct_ct_recovery",actor_id:playerActorId});
