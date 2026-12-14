@@ -1,5 +1,6 @@
 import { ScrambleBattleLod, SCRAMBLE } from "./arena/shibuya_scramble_battle_lod.js";
 import { PurpleContactAccent, purpleLightRange } from "./purple_energy_fx.js";
+import { RedResolutionFx } from "./red_resolution_fx.js";
 import { firstPersonFov, orbitInputEnabled } from "/camera_mode_policy.js";
 import { bodyShards, releaseBodyLinks, syncLinkedHands, updateBodyLinks } from "./body_links.js";
 import { bindGojoVoxelActor } from "./gojo_voxel_adapter.js";
@@ -41,6 +42,7 @@ import { autonomousDuel, cinematicSubjects } from "/arena/duel_motion_and_camera
 import { tenShadowsLabels } from "/ten_shadows_status.js";
 import { bindFpsPointers, FpsControls, fpsSight, lookAfterDelta } from "/fps_controls.js";
 import { selectFpsLockTarget, trackFpsLockTarget } from "/arena/fps_target_lock.js";
+import { FpsWalkEye } from "/arena/fps_walk_eye.js";
 import { ApexOwFeelRig } from "/fps_feel_rig.js";
 import { FpsHandRig } from "/fps_hand_rig.js";
 import { FpsWatchGestures, isFpsDuelist, isWatchableDuelist, playerFpsGesture, preferredDuelist } from "/fps_gestures.js";
@@ -134,6 +136,7 @@ renderer.setSize(window.innerWidth, window.innerHeight, false);
 
 const scene = new THREE.Scene();
 const purpleContact = new PurpleContactAccent(scene);
+const redResolution = new RedResolutionFx(scene);
 const purpleLight = new THREE.PointLight(0xef71ff,0,0,2);
 scene.add(purpleLight);
 scene.background = new THREE.Color(0x03050c);
@@ -187,6 +190,7 @@ let fpsLockTargetId = null;
 const fpsInput = new FpsControls();
 const fpsMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
 const fpsFeel = new ApexOwFeelRig({ audio: animeAudio, reducedMotionQuery: fpsMotionQuery });
+const fpsWalkEye = new FpsWalkEye();
 const fpsViewRay = new THREE.Vector3();
 let nonFpsFov = 46;
 let fpsStrideAt = -Infinity;
@@ -2067,6 +2071,7 @@ function stopLiveWalk() {
   walkOwner = "";
 }
 function clearFpsInput() {
+  fpsWalkEye.clear();
   stopLiveWalk();
   lastClimb = false;
   shiftPointer = null;
@@ -2413,7 +2418,7 @@ function updateCamera(dt) {
       Math.sin(fpsPitch),
       -Math.cos(fpsYaw) * Math.cos(fpsPitch),
     ).normalize();
-    // The visible sight ray must originate at the same eye as server aiming.
+    // Compute aim and the full lens at the server eye before walk presentation.
     // Keep recoil/bob on the hands and impact HUD, not the camera transform.
     camera.position.set(actor.pos[0], firstPersonEyeY(actor), actor.pos[2]);
     cameraShake = 0;
@@ -2427,6 +2432,9 @@ function updateCamera(dt) {
       fpsHands,
       crosshairEl: fpsUi.cross,
     });
+    if (isMoving && fpsLockTargetId === null && !gesture && !slashHold && !blueHold
+        && fpsInputEnabled() && dt < .05) fpsWalkEye.present(camera, actor, now);
+    else fpsWalkEye.clear();
   } else {
     fpsHands.setVisible(false);
     const now = performance.now();
@@ -2800,6 +2808,8 @@ function commitSceneFrame({ snapshot, reset }, fullVectorFrame = null) {
   } else if (!playerActorId && cameraMode !== "player") {
     playerActorId = preferredDuelist(snapshot.actors, "")?.id ?? "";
   }
+  if (cameraMode === "player" && !skillAB.active) fpsWalkEye.push(snapshot, playerActorId, performance.now());
+  else fpsWalkEye.clear();
   watchedHands.sync(snapshot);
   applyState(snapshot, reset, fullVectorFrame);
 }
@@ -3057,6 +3067,9 @@ function send(command) {
     "set_loadout", "cast_loadout", "blue_focus", "blue_control", "slash_charge",
   ].includes(command.type)) return false;
   if (command.type === "reset" || command.type === "switch_scene") manualSceneFrameRequest = true;
+  if (command.skill_key != null || ["player_attack", "cast_skill", "cast_loadout",
+      "blue_control", "slash_charge", "player_dash", "player_traverse"].includes(command.type))
+    fpsWalkEye.interrupt();
   socket.send(JSON.stringify(command));
   return true;
 }
@@ -3111,6 +3124,7 @@ function applyState(payload, reset, fullVectorFrame) {
   if (payload?.macro_chunks) macroCityRenderer.applyChunkDelta(payload.macro_chunks);
   if (reset) {
     chantHud.reset();
+    animeAudio.orbFoley.reset(payload.projectile_events);
     currentScene = payload.scene_id;
     camera.far = currentScene === "tokyo_10km" ? 7500 : 420;
     controls.maxDistance = currentScene === "tokyo_10km" ? 4200 : 220;
@@ -3126,6 +3140,7 @@ function applyState(payload, reset, fullVectorFrame) {
     combatRigs.clear();
     domainClashVfx.clear();
     purpleContact.reset();
+    redResolution.reset(payload.projectile_events);
     for (const object of projectiles.values()) removeProjectile(object);
     for (const mesh of projectiles.rigidBlocks?.values() ?? []) scene.remove(mesh);
     projectiles.rigidBlocks?.clear();
@@ -3179,6 +3194,7 @@ function applyState(payload, reset, fullVectorFrame) {
   if (!skillAB.active) {
     syncProjectiles(payload.projectiles.filter((shot) => !shot.world_slash_lock && shot.skill !== "dismantle"));
     purpleContact.sync(payload.projectile_events);
+    redResolution.sync(payload.projectile_events);
     slashContactFx.sync(payload.skill_contacts);
     dismantleContactFx.sync(payload.skill_contacts);
     slashSpreadFx.sync(payload.skill_contacts);
@@ -3188,6 +3204,7 @@ function applyState(payload, reset, fullVectorFrame) {
     syncSlashArcs(payload.slash_arcs);
     fxDirector.sync(payload, cameraMode === "player" ? playerActorId : null);
     animeAudio.consumeCues(payload.director?.audio_cues ?? []);
+    animeAudio.orbFoley.sync(payload);
     syncDomains(payload.domains, payload.domain_events, payload.actors);
   }
   syncRenderModeVisibility();
@@ -3245,6 +3262,7 @@ const limitlessTint={
 function updatePurpleSceneLight(dt) {
   let point=null,range=0,gain=0,tint=limitlessTint.purple;
   const accent=purpleContact.update(dt);
+  const redPulse=redResolution.update(dt);
   if(!skillAB.active){
     let shot=null, fusion=null, red=null, blue=null;
     for(const v of projectiles.values()){
@@ -3267,6 +3285,11 @@ function updatePurpleSceneLight(dt) {
       gain=.73+.15*Math.sin(entry.flow.elapsed*9);
     }else if(rig?.fusedHandOrb?.visible && rig.root.visible){
       point=rig.fusedHandOrb.getWorldPosition(purpleSource);range=purpleLightRange(1);gain=.59;
+    }else if(redPulse){
+      point=redPulse.mesh.position;
+      tint=limitlessTint.red;
+      range=redPulse.mode.radius*2.5;
+      gain=1.25*(1-redPulse.uniforms.age.value)**2;
     }else if(red||blue){
       const entry=red??blue;
       point=entry.group.position;
@@ -3899,6 +3922,7 @@ window.__ANIME_ARENA__ = {
       dismantleContact: dismantleContactFx.diagnostics,
       surfaceCuts: surfaceCutFx.marks.size,
       effects: fxDirector.diagnostics,
+      redResolution: redResolution.diagnostics,
       vectorMode,
       vectorEngine: vectorRenderer.getStats(),
       survey: survey.diagnostics,

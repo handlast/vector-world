@@ -1,3 +1,5 @@
+import { OrbFoley } from "./orb_foley.js";
+
 /**
  * Refined Web Audio synthesizer for Japanese anime combat & chanting SFX.
  * Routed through a soft low-pass filter + dynamics compressor with per-type cooldowns
@@ -11,6 +13,7 @@ export class AnimeAudioSynth {
     this.muted = false;
     this.lastCueId = 0;
     this.lastPlayedByKind = new Map();
+    this.orbFoley = new OrbFoley(this);
     const unlock = () => this.unlock();
     window.addEventListener("pointerdown", unlock, { passive: true });
     window.addEventListener("keydown", unlock, { passive: true });
@@ -48,6 +51,7 @@ export class AnimeAudioSynth {
       sfxGain.gain.value = 0.85;
       sfxGain.connect(comp);
       this.sfxBus = sfxGain;
+      this.orbFoley.unlock(this.ctx);
     } catch {
       this.ctx = null;
       this.master = null;
@@ -56,6 +60,7 @@ export class AnimeAudioSynth {
 
   toggleMute() {
     this.muted = !this.muted;
+    if (this.muted) this.orbFoley.stop();
     return this.muted;
   }
 
@@ -70,6 +75,7 @@ export class AnimeAudioSynth {
 
   playCue(cue) {
     if (this.muted || !this.ctx || !this.master || this.ctx.state !== "running") return;
+    if (this.orbFoley.cue(cue)) return;
     const nowMs = performance.now();
     const lastMs = this.lastPlayedByKind.get(cue.kind) ?? 0;
     if (nowMs - lastMs < 130) return;

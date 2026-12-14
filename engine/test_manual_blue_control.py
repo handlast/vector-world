@@ -56,6 +56,7 @@ class ManualBlueControlTest(unittest.TestCase):
         self.assertTrue(self.command("start")["ok"])
         self.time(.26)
         point=tuple(self.anchor()["pos"])
+        field_id = self.anchor()["id"]
         self.command("release")
         self.assertTrue(self.command("start",token=2)["ok"])
         self.time(.08)
@@ -64,8 +65,49 @@ class ManualBlueControlTest(unittest.TestCase):
             self.assertEqual(out["outcome"],"detonated")
             self.assertEqual(tuple(out["point"]),point)
             self.assertFalse(self.command("release",token=2)["ok"])
-            fx.assert_called_once()
+            fx.assert_not_called()  # distinct burst replaces the generic ring
         self.assertIsNone(self.anchor())
+        self.b.director.step(self.b, .04)
+        packet = self.b.public_state()["director"]
+        self.assertFalse(packet["limitless_orbs"])
+        event, = packet["blue_resolutions"]
+        self.assertEqual(event["kind"], "detonated")
+        self.assertEqual(event["field_id"], field_id)
+        self.assertEqual(tuple(event["point"]), point)
+        self.assertEqual(event["radius"], blue.BURST_RADIUS)
+        self.assertEqual(self.b.public_state()["director"]["blue_resolutions"], [event])
+        self.b.director.step(self.b, .8)
+        self.assertFalse(self.b.public_state()["director"]["blue_resolutions"])
+
+    def test_only_natural_expiry_emits_a_quiet_collapse(self):
+        self.command("start")
+        self.time(.32)
+        self.assertEqual(self.command("release")["outcome"], "placed")
+        field = self.anchor()
+        field["remaining"] = .05
+        self.b.director.step(self.b, .03)
+        self.assertFalse(self.b.public_state()["director"]["blue_resolutions"])
+        self.b.director.step(self.b, .03)
+        event, = self.b.public_state()["director"]["blue_resolutions"]
+        self.assertEqual((event["field_id"], event["kind"], event["radius"]),
+                         (field["id"], "expired", 0.))
+        self.assertEqual(event["field_radius"], field["radius"])
+        self.assertEqual(event["point"], field["pos"])
+        self.b.director.reset()
+        self.assertFalse(self.b.public_state()["director"]["blue_resolutions"])
+
+    def test_homing_red_fusion_does_not_create_a_blue_burst_or_expiry(self):
+        self.command("start")
+        self.time(.32)
+        self.command("release")
+        field = self.anchor()
+        self.b.director.limitless_orbs.append(dict(
+            id="red-test", kind="red_homing", target_orb_id=field["id"],
+            remaining=1., pos=field["pos"][:], vel=[0., 0., 0.]))
+        self.b.director.step(self.b, .02)
+        packet = self.b.public_state()["director"]
+        self.assertEqual([o["kind"] for o in packet["limitless_orbs"]], ["unlimited_purple"])
+        self.assertFalse(packet["blue_resolutions"])
 
     def test_new_anchor_clamps_to_first_wall_and_lost_release_does_not_detonate(self):
         self.solid.return_value=4.
@@ -86,6 +128,8 @@ class ManualBlueControlTest(unittest.TestCase):
         self.assertEqual(attack["imbued_consumed"],"lapse_blue")
         self.assertIsNone(self.anchor())
         self.assertFalse(self.command("release")["ok"])
+        self.b.director.step(self.b, .04)
+        self.assertFalse(self.b.public_state()["director"]["blue_resolutions"])
 
     def test_without_an_anchor_a_tap_bursts_at_reachable_aim_without_leaving_one(self):
         self.solid.return_value=5.
@@ -95,3 +139,6 @@ class ManualBlueControlTest(unittest.TestCase):
         self.assertEqual(out["outcome"],"detonated")
         self.assertAlmostEqual(out["point"][0]-self.g.anchor[0],4.65)
         self.assertIsNone(self.anchor())
+        event, = self.b.public_state()["director"]["blue_resolutions"]
+        self.assertEqual((event["field_id"], event["kind"], event["point"]),
+                         (None, "detonated", out["point"]))

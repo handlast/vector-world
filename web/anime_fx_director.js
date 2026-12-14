@@ -2,6 +2,7 @@ import {fieldKind, makeLimitlessFlow, syncLimitlessField, advanceLimitless} from
 import { createEnergyFlowMaterial, createSlashRibbonMaterial } from "/anime_shaders.js";
 import * as THREE from "three";
 import { ImpactFx } from "/impact_fx.js";
+import { BlueResolutionFx } from "./blue_resolution_fx.js";
 // Gojo's rig/FPS hand sockets are the sole source of charge geometry.
 export const hasHandCharge = (chant) => chant?.caster_preset === "gojo_satoru"
   && ["lapse_blue","reversal_red","hollow_purple","unlimited_purple"].includes(chant.skill);
@@ -43,6 +44,7 @@ export class AnimeFxDirector {
     this.root.name = "anime-fx-director";
     this.scene.add(this.root);
     this.impacts = new ImpactFx(this.root);
+    this.blueResolution = new BlueResolutionFx(this.root);
     this.limitlessDirection = new THREE.Vector3();
     this.domainOwners = new Map();
     this.lastDomainSeq = 0;
@@ -240,6 +242,8 @@ export class AnimeFxDirector {
     });
     this._syncDashTrails(directorState.dash_trails || []);
     this._syncSignatureBeams((directorState.signature_beams || []).filter((beam) => BEAM_KINDS.has(beam.kind) && !(this.authoritativeSlash && beam.kind === "world_slash")));
+    // Give a finishing field ownership of its existing mesh before orphan cleanup.
+    this.blueResolution.sync(directorState.blue_resolutions, this.orbMeshes);
     this._syncLimitlessOrbs(directorState.limitless_orbs || []);
   }
 
@@ -689,6 +693,7 @@ export class AnimeFxDirector {
     this._syncDashTrails([]);
     this._syncSignatureBeams([]);
     this._syncLimitlessOrbs([]);
+    this.blueResolution.clear();
   }
 
   get diagnostics() {
@@ -699,12 +704,14 @@ export class AnimeFxDirector {
       impactKind: this.impacts.lastKind,
       impactPhase: this.impacts.phase,
       activeBeams: this.beamMeshes.size,
+      blueResolution: this.blueResolution.diagnostics,
       charging: this.chantGroup.visible,
     };
   }
 
   update(dt) {
     this.impacts.update(dt);
+    this.blueResolution.update(dt);
     for (const orb of this.orbMeshes.values()) advanceLimitless(orb.flow,dt);
     if (this.chantGroup.visible) {
       this.outerRing.rotation.z += dt * 3.2;

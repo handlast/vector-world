@@ -182,7 +182,7 @@ export class ApexOwFeelRig {
       if (!payload.blocked) this.onDash(strafe);
     } else if (payload.skill && (payload.command !== "slash_charge" || payload.phase === "release")) {
       this.onSkillCast(["hollow_purple", "unlimited_purple", "world_cutting_slash",
-        "malevolent_shrine", "unlimited_void", "fuga_flame", "black_flash"].includes(payload.skill));
+        "malevolent_shrine", "unlimited_void", "fuga_flame", "black_flash"].includes(payload.skill), payload.skill);
     }
   }
 
@@ -194,13 +194,14 @@ export class ApexOwFeelRig {
     this.charging = Boolean(active);
   }
 
-  onSkillCast(heavy = false) {
+  onSkillCast(heavy = false, skill = null) {
     if (!this.enabled) return;
     this.fovSpring.impulse(heavy ? 72.0 : 42.0);
     this.kickZ.impulse(heavy ? 0.95 : 0.60);
     this.kickPitch.impulse(heavy ? 1.10 : 0.65);
     this.spreadSpring.impulse(heavy ? 9.0 : 5.5);
-    this.audio?.playFpsCast?.(heavy);
+    // Orb releases have their own sampled sound, not a second ACK beep.
+    if (skill !== "lapse_blue" && skill !== "reversal_red") this.audio?.playFpsCast?.(heavy);
   }
 
   /**

@@ -192,5 +192,5 @@ class ManualBlueControl:
                          impact=(torso, tuple(b-a for a,b in zip(center,torso))), power_scale=1.-.55*gap/radius)
             if dealt > 0:
                 hits.append(target.identifier)
-        game.combat_feel.spawn_shock_ring(center, max_radius=radius, color="#4de8ff", duration=.42)
+        bridge.director.record_blue_resolution("detonated", center, orb, radius=radius)
         return {**ack, "ok": True, "outcome": "detonated", "point": list(center), "hits": hits}

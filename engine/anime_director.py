@@ -287,6 +287,8 @@ class AnimeBattleDirector:
         self.dash_trails: list[DashTrail] = []
         self.signature_beams: list[SignatureBeam] = []
         self.limitless_orbs: list[dict] = []
+        self._blue_resolution_seq = 0
+        self._blue_resolutions: deque = deque(maxlen=8)
         self.audio_cues: list[dict] = []
         self._seq_id = 0
         self._cue_id = 0
@@ -307,6 +309,7 @@ class AnimeBattleDirector:
         self.dash_trails.clear()
         self.signature_beams.clear()
         self.limitless_orbs.clear()
+        self._blue_resolutions.clear()
         self.audio_cues.clear()
         self._exchange_cooldown = 0.45
         self._observed_chant = None
@@ -954,6 +957,16 @@ class AnimeBattleDirector:
             actor.hp = max(min(1.0, hp), hp - FUSION_DAMAGE)
             self._set_action(actor.identifier, "hit_heavy", 1.1, hit_flash=0.45)
 
+    def record_blue_resolution(self, kind, point, field, *, radius=0.):
+        """A short-lived receipt survives dropped snapshots, never drives gameplay."""
+        self._blue_resolution_seq += 1
+        self._blue_resolutions.append((self._hud_clock + .8, {
+            "seq": self._blue_resolution_seq, "kind": kind,
+            "point": list(map(float, point)), "radius": float(radius),
+            "field_id": field["id"] if field else None,
+            "field_radius": float(field["radius"]) if field else 0.,
+        }))
+
     def _step_limitless_orbs(self, bridge, dt: float):
         if dt <= 0 or not self.limitless_orbs:
             return
@@ -962,6 +975,10 @@ class AnimeBattleDirector:
         spawned_fusion = []
 
         for orb in self.limitless_orbs:
+            # Already zero means consumed (fusion, punch, or manual burst).
+            # Only a live timer crossing zero owns a natural collapse.
+            if orb["kind"] == "blue_persistent" and 0. < orb["remaining"] <= dt:
+                self.record_blue_resolution("expired", orb["pos"], orb)
             orb["remaining"] -= dt
             kind = orb["kind"]
             if orb["remaining"] <= 0.0 and kind != "unlimited_purple":
@@ -1393,6 +1410,8 @@ class AnimeBattleDirector:
                 }
                 for t in self.dash_trails
             ],
+            "blue_resolutions": [event for expiry, event in self._blue_resolutions
+                                 if expiry > self._hud_clock],
             "limitless_orbs": [
                 {
                     "id": o["id"],

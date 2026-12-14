@@ -39,6 +39,7 @@ class ProjectileFinalContactTest(unittest.TestCase):
         after = self.target.hp
         self.feel.step_projectiles(self.game, .05)
         self.assertEqual(self.target.hp, after)
+        self.assertEqual([e["kind"] for e in self.feel.projectile_events], ["red_impact"])
 
     def test_metric_damage_label_follows_visible_target_height(self):
         self.game._metric_height = 1.9

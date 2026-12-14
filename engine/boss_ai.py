@@ -807,7 +807,10 @@ def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIP
             arc_col = "#ffffff"
         elif "fuga" in skill_name:
             arc_col = "#ffae42"
-        if skill_name not in ("dismantle", "cleave") and hasattr(game, "combat_feel") and hasattr(game.combat_feel, "spawn_slash_arc"):
+        # The Red projectile owns its pressure flash at the swept contact.
+        # The generic team-coloured ring and slash would appear metres above it.
+        red_shot_hit = skill_name == "reversal_red" and impact is not None and actual > 0.0
+        if not red_shot_hit and skill_name not in ("dismantle", "cleave") and hasattr(feel, "spawn_slash_arc"):
             game.combat_feel.spawn_slash_arc(_actor_pos(attacker), _actor_pos(target), color=arc_col, combo_step=int(getattr(attacker, "_combo_step", 0)), skill=skill_name)
         if skill_name in ("black_flash", "unlimited_purple", "world_cutting_slash", "fuga_flame") or actual >= 70.0:
             feel.trigger_hitstop(
@@ -831,7 +834,7 @@ def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIP
                 feel.trigger_hitstop(0.055 if actual >= 50.0 else 0.036, kind="impact")
             feel.trigger_shake(0.45 if actual >= 40.0 else 0.32, 0.20, origin=tpos, cam_pos=cam_pos)
             feel.spawn_text(tpos, f"-{actual:.0f}", "#ffe082" if actual >= 40.0 else "#ffffff", duration=0.95)
-        if actual > 0.0 and hasattr(feel, "spawn_shock_ring"):
+        if actual > 0.0 and not red_shot_hit and hasattr(feel, "spawn_shock_ring"):
             feel.spawn_shock_ring((tx, ty + 1.8, tz), max_radius=max(4.5, min(14.0, dest_r * 1.15)), color=arc_col, duration=0.42)
         dm = getattr(game, "domain_manager", None)
         if actual > 0.0 and dm is not None and target.identifier in getattr(dm, "active", {}):

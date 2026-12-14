@@ -727,7 +727,12 @@ class CombatFeelEngine:
                     stopped_by_material = (scene_rule is None or scene_rule.contact == "loose" or (
                         scene_rule.contact == "pressure" and vectors is not None
                         and not game.slash_system.claimed[face_id]))
-                    if stop_on_terrain or stopped_by_material or not proj.pierce_buildings or proj.pierce_budget <= 0:
+                    stopped = stop_on_terrain or stopped_by_material or not proj.pierce_buildings or proj.pierce_budget <= 0
+                    if proj.skill_name == "reversal_red":
+                        # A breached wall vents pressure, but the carrier can still hit a body.
+                        self.record_projectile_event(proj, "red_impact" if stopped else "red_pierce",
+                                                     impact, target_kind="terrain")
+                    if stopped:
                         proj.position[:] = impact
                         self._resolve_loadout_terminal(game, proj, "on_block", impact, reason="terrain")
                         self.spawn_text(proj.position, "IMPACT!", proj.color, duration=0.8)
@@ -980,6 +985,9 @@ class CombatFeelEngine:
                             target=target.identifier, point=(tx, ty, tz),
                             damage=round(max(0.0, hp_before - target.hp), 2),
                         )
+                    if proj.skill_name == "reversal_red" and actual > 0.0:
+                        self.record_projectile_event(proj, "red_impact", (cx, cy, cz),
+                                                     target_kind="actor", target_id=target.identifier)
                     if proj.skill_name == "fuga_flame" and actual > 0.0:
                         self.record_projectile_event(
                             proj, "fuga_impact", (cx, cy, cz),
@@ -1001,6 +1009,9 @@ class CombatFeelEngine:
         for proj in expirations:
             if proj.identifier not in dead_ids:
                 self._resolve_loadout_terminal(game, proj, "on_expire", proj.position, reason="lifetime")
+                # Only a genuine timeout: last-segment hits, clashes and fusions already own their end.
+                if proj.skill_name == "reversal_red":
+                    self.record_projectile_event(proj, "red_expire", proj.position, target_kind="lifetime")
                 if proj.slash_passed:
                     self.observe_world_slash(game, "miss", owner=proj.owner_id, shot=proj.identifier,
                                              point=proj.slash_lock[1])
