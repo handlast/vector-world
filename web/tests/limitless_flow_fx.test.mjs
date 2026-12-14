@@ -154,3 +154,49 @@ test("Purple burst expands to authoritative radius and ignores replayed receipts
   assert.ok(art.mesh.scale.x>=expanded);
   assert.equal(art.update(1),0);
 });
+
+test("Purple contact follows simulated terrain time, not browser time or duplicate receipts", async () => {
+  const {Scene}=await import("three");
+  const {PurpleContactAccent}=await import("../purple_energy_fx.js");
+  const fx=new PurpleContactAccent(new Scene());
+  const e={seq:11,kind:"purple_burst",skill:"hollow_purple",point:[1,2,3],radius:12,speed:32,at:3};
+  fx.sync([e],3.10);
+  assert.ok(fx.update(.4)>0);
+  assert.ok(Math.abs(fx.age-.10)<1e-9);
+  const size=fx.mesh.scale.x;
+  fx.sync([e,e],3.10);
+  fx.update(.8);
+  assert.equal(fx.mesh.scale.x,size);
+  // A missed packet jumps directly to the current front; the hot centre
+  // clears before the terrain wave has finished.
+  fx.sync([],3.37);
+  fx.update(.01);
+  assert.equal(fx.mesh.material.uniforms.visibility.value,0);
+  assert.ok(fx.shell.material.uniforms.gain.value>0);
+  fx.sync([e],3.42);
+  assert.ok(fx.update(.01)>0);
+  assert.equal(fx.shell.material.uniforms.live.value,0);
+  fx.sync([e],3.61);
+  assert.equal(fx.update(.01),0);
+  fx.reset([e]);
+  fx.sync([e],3.1);
+  assert.equal(fx.update(.03),0);
+});
+
+test("Purple shows an immediate contact, but never replays a skipped terrain sweep", async () => {
+  const {Scene}=await import("three");
+  const {PurpleContactAccent}=await import("../purple_energy_fx.js");
+  const fx=new PurpleContactAccent(new Scene());
+  const e={seq:20,kind:"purple_burst",skill:"hollow_purple",point:[1,2,3],radius:12,speed:32,at:3};
+  fx.sync([e],3);
+  assert.ok(fx.update(.01)>0);
+  assert.equal(fx.shell.material.uniforms.gain.value,0);
+  fx.sync([{...e,seq:21,at:5}],5);
+  fx.sync([],5.7); // no renders while the real wave passed
+  assert.ok(fx.update(.05)<.12);
+  assert.ok(fx.mesh.visible);
+  assert.equal(fx.shell.material.uniforms.live.value,0);
+  assert.equal(fx.update(.01),0);
+  fx.sync([{...e,seq:22,at:5}],5.7); // stale on receipt
+  assert.equal(fx.update(.01),0);
+});

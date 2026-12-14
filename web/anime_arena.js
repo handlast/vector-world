@@ -1900,11 +1900,11 @@ function makeDomain(item) {
   return group;
 }
 
-function syncDomains(items, events, actors) {
+function syncDomains(items, events, actors, domainTime) {
   const authoritative = Array.isArray(events);
   const wasClashing = domainClashVfx.wasClashing;
   const clashPoint = authoritative ? events.findLast((event) => event.kind === "clash_start")?.point : null;
-  const freshDomain = domainClashVfx.sync(items, { authoritative, clashPoint, events, actors });
+  const freshDomain = domainClashVfx.sync(items, { authoritative, clashPoint, events, actors, domainTime });
   if (authoritative) {
     fxDirector.syncDomainEvents(events, items, actors);
   } else if (domainClashVfx.wasClashing && !wasClashing) {
@@ -3239,7 +3239,7 @@ function applyState(payload, reset, fullVectorFrame) {
   syncRigidBlocks(payload.rigid_blocks);
   if (!skillAB.active) {
     syncProjectiles(payload.projectiles.filter((shot) => !shot.world_slash_lock && shot.skill !== "dismantle"));
-    purpleContact.sync(payload.projectile_events);
+    purpleContact.sync(payload.projectile_events, payload.world_time);
     redResolution.sync(payload.projectile_events);
     slashContactFx.sync(payload.skill_contacts);
     dismantleContactFx.sync(payload.skill_contacts);
@@ -3251,7 +3251,7 @@ function applyState(payload, reset, fullVectorFrame) {
     fxDirector.sync(payload, cameraMode === "player" ? playerActorId : null);
     animeAudio.consumeCues(payload.director?.audio_cues ?? []);
     animeAudio.orbFoley.sync(payload);
-    syncDomains(payload.domains, payload.domain_events, payload.actors);
+    syncDomains(payload.domains, payload.domain_events, payload.actors, payload.domain_time);
   }
   syncRenderModeVisibility();
   const floatingTexts = Array.isArray(payload.world_slash_events)
@@ -3907,7 +3907,14 @@ window.__ANIME_ARENA__ = {
       projectiles: projectiles.size,
       blackHoles: blackHoles.size,
       domains: domainClashVfx.size,
+      purpleBurst: purpleContact.burst && purpleContact.mesh.visible ? {
+        seq:purpleContact.last, age:purpleContact.age, radius:purpleContact.burst.radius,
+        terrainFront:Math.min(purpleContact.burst.radius, purpleContact.age*purpleContact.burst.speed),
+      } : null,
       domainVisuals: {
+        furnace: [...domainClashVfx.furnace.views.values()].map(({seq,stage,age,u})=>({
+          seq,stage,age,fireFront:u.front.value,ringFront:u.shockFront.value,ringAlpha:u.shockAlpha.value,
+        })),
         shrine: [...domainClashVfx.domains.values()].filter(o=>o.userData.kind==="malevolent_shrine")
           .map(o=>({age:o.userData.age, anchor:o.position.toArray(), fog:o.userData.fog.visible,
             reveal:o.userData.body.userData.condense.value})),
@@ -4011,6 +4018,13 @@ window.__ANIME_ARENA__ = {
   triggerImpact,
   send,
   setCameraMode,
+  setCameraView(position, target) {
+    setCameraMode("fixed");
+    camera.position.set(position[0], position[1], position[2]);
+    controls.target.set(target[0], target[1], target[2]);
+    camera.lookAt(controls.target);
+    camera.updateProjectionMatrix();
+  },
   cycleCameraMode,
   visualBench,
   fpsFeel,

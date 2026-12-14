@@ -115,7 +115,7 @@ export function purpleLightRange(radius) {
 // contact, and the dark inter-band gaps keep architecture/debris readable.
 function makeImpactShell() {
   const m=new T.ShaderMaterial({
-    uniforms:{age:{value:0},gain:{value:0}},transparent:true,depthWrite:false,depthTest:true,
+    uniforms:{age:{value:0},gain:{value:0},live:{value:1}},transparent:true,depthWrite:false,depthTest:true,
     toneMapped:false,side:T.DoubleSide,
     vertexShader:`
       varying vec2 st;void main(){
@@ -123,15 +123,18 @@ function makeImpactShell() {
         gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
       }`,
     fragmentShader:`
-      uniform float age,gain;varying vec2 st;
+      uniform float age,gain,live;varying vec2 st;
       void main(){
         float a=atan(st.y,st.x+.0001);
         float r=length(st);
         float n=.065*sin(a*6.+age*13.)+.045*cos(a*11.-age*19.)+.021*sin(a*19.+age*21.);
-        float wave=r-(.52+n+.08*age);
-        float hot=exp(-pow(wave*24.,2.));
-        float fold=exp(-pow((wave+.09+.024*sin(a*8.))*11.,2.));
-        float haze=exp(-pow((wave+.12)*5.,2.))*.43;
+        // Mark the true terrain reach with the bright ridge; keep the
+        // turbulent bands behind it rather than signalling a larger hole.
+        float wave=r-(.52+.08*age);
+        float hot=live*exp(-pow(abs(wave)*38.,2.));
+        wave-=n*.42;
+        float fold=exp(-pow(abs(wave+.09+.024*sin(a*8.))*11.,2.));
+        float haze=exp(-pow(abs(wave+.12)*5.,2.))*.43;
         float chips=sin(a*15.+r*27.-age*9.)+.37*sin(a*23.-r*42.);
         float gate=.60+.40*smoothstep(-.64,.45,chips);
         vec3 deep=mix(vec3(.17,.024,.48),vec3(.75,.03,.61),.52+.42*sin(a*4.+age*15.));
@@ -175,9 +178,10 @@ export class PurpleContactAccent {
     this.mesh.visible=false;
     this.age=1;
     this.burst=null;
+    this.authoritative=false;
     this.last=(contacts??[]).reduce((seq,c)=>Number.isFinite(c?.seq)?Math.max(seq,c.seq):seq,-1);
   }
-  sync(contacts) {
+  sync(contacts,worldTime) {
     for(const c of contacts??[]){
       if(c?.skill!=="hollow_purple" && c?.skill!=="unlimited_purple")continue;
       if(!["purple_burst","purple_terrain_impact","purple_actor_impact"].includes(c.kind) || !Number.isFinite(c.seq) || c.seq<=this.last)continue;
@@ -187,20 +191,32 @@ export class PurpleContactAccent {
       this.last=c.seq;
       // Contacts may merge visually; a confirmed terminal supersedes the local accents.
       if(!terminal && this.age<.15)continue;
-      this.burst=terminal?{radius:c.radius,speed:c.speed}:null;
+      this.burst=terminal?{radius:c.radius,speed:c.speed,at:c.at,
+        pending:Number.isFinite(worldTime)&&Number.isFinite(c.at)&&worldTime-c.at<c.radius/c.speed}:null;
       this.mesh.position.set(...c.point);
       this.age=0;
     }
+    // The receipt and the destruction wave share the world simulation clock.
+    // Repeated packets, hit-stop, slow motion and dropped renders must not
+    // restart the contact or grow a shell ahead of the actual opening.
+    this.authoritative=Number.isFinite(this.burst?.at) && Number.isFinite(worldTime);
+    if(this.authoritative)this.age=Math.max(0,worldTime-this.burst.at);
   }
   update(dt) {
-    this.age+=dt;
+    if(!this.authoritative)this.age+=dt;
     if(this.burst){
       const {radius,speed}=this.burst;
       const travel=radius/speed;
-      const impulse=T.MathUtils.smoothstep(this.age,0.,.075);
-      const fade=1-T.MathUtils.smoothstep(this.age,travel*.62,travel+.34);
+      // The exact impact packet is already a hit: show a small core now,
+      // even when there is no intervening render before the next snapshot.
+      const impulse=.26+.74*T.MathUtils.smoothstep(this.age,0.,.075);
+      const fade=1-T.MathUtils.smoothstep(this.age,travel*.85,travel+.22);
       const front=Math.min(radius,this.age*speed);
-      const gain=impulse*fade;
+      // If rendering missed the *entire* live interval, show one dim
+      // residual only. No damaging ridge, relighting, or late replay.
+      const missed=this.burst.pending && fade<=.001 && this.age<travel+.8;
+      this.burst.pending=false;
+      const gain=missed ? .09 : impulse*fade;
       this.mesh.visible=gain>.001;
       if(!this.mesh.visible)return 0;
       // The roll of its purple outer edge grows on the same speed/radius as terrain.
@@ -209,8 +225,9 @@ export class PurpleContactAccent {
       this.mesh.scale.setScalar(scale);
       setPurpleEnergy(this.mesh,this.age*2.8,1.-phase*.62);
       this.mesh.material.uniforms.visibility.value=fade*(1-T.MathUtils.smoothstep(this.age,.10,.36))*.62;
+      this.shell.material.uniforms.live.value=this.age<=travel?1:0;
       this.shell.material.uniforms.age.value=phase;
-      this.shell.material.uniforms.gain.value=gain*.88;
+      this.shell.material.uniforms.gain.value=missed ? .35 : gain*.88*Math.min(1,front/.46);
       const plume=fade*(1-T.MathUtils.smoothstep(this.age,.14,.45))*.56;
       this.plume.position.y=.26+.36*phase;
       setPurpleEnergy(this.plume,this.age*4.,plume);
@@ -225,6 +242,7 @@ export class PurpleContactAccent {
     const gain=1-T.MathUtils.smoothstep(p,.13,1);
     setPurpleEnergy(this.mesh,p*1.7,gain);
     this.mesh.material.uniforms.visibility.value=gain*(1-T.MathUtils.smoothstep(p,.13,.72));
+    this.shell.material.uniforms.live.value=1;
     this.shell.material.uniforms.age.value=p;
     this.shell.material.uniforms.gain.value=gain;
     const bodyGain=gain*(1-T.MathUtils.smoothstep(p,.28,.79));

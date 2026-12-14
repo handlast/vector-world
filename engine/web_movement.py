@@ -36,10 +36,12 @@ def swept_box_intervals(centers, half, start, delta):
     return lower, upper
 
 
-def _nearby_boxes(game, solid, half_sizes, half_max, start, end, feet, head, radius):
+def _nearby_boxes(game, solid, half_sizes, half_max, start, end, feet, head, radius, *, return_ids=False):
     raster = game.rasterizer
     slash = game.slash_system
     if raster is None or not len(solid):
+        if return_ids:
+            return np.empty((0, 3)), np.empty(0), np.empty(0), np.empty(0, dtype=np.intp)
         return np.empty((0, 3)), np.empty(0), np.empty(0)
     # Authored centers use the existing scene hash. Claimed vectors can
     # travel outside their original bucket; check their *current* positions.
@@ -57,7 +59,9 @@ def _nearby_boxes(game, solid, half_sizes, half_max, start, end, feet, head, rad
     )
     claimed = np.flatnonzero(slash.claimed[:len(solid)])
     if len(claimed):
-        indexes = np.concatenate((indexes, claimed))
+        # Ownership changes before motion. Until an active piece moves, its
+        # old position still blocks. Never double-count it in the static hash.
+        indexes = np.concatenate((indexes[~slash.claimed[indexes]], claimed))
     indexes = indexes[solid[indexes] & raster.active[indexes]]
     centers = raster.positions[indexes] + raster.offsets[indexes]
     half = half_sizes[indexes]
@@ -65,6 +69,8 @@ def _nearby_boxes(game, solid, half_sizes, half_max, start, end, feet, head, rad
     half_y = np.where((centers[:, 1] > -0.35) & (centers[:, 1] < 0.45), half * 0.28, half)
     hits_height = ((centers[:, 1] + half_y > feet + _CLEARANCE)
                    & (centers[:, 1] - half_y < head))
+    if return_ids:
+        return centers[hits_height], half[hits_height], half_y[hits_height], indexes[hits_height]
     return centers[hits_height], half[hits_height], half_y[hits_height]
 
 
@@ -81,6 +87,7 @@ class VectorBuildings:
         self.cohesive_bodies = {}
         self.cohesive_roots = set()
         self.roofs = {}
+        self.struct_roof_bins = {}
         self.walkable_storeys = set()
         # Flat-city glyph centers have zero thickness in the analytic floor,
         # but their VEC1 boxes do not. Index the authored XZ cells once;
@@ -117,9 +124,29 @@ class VectorBuildings:
                 j for j in indexes if (glyphs[j].part.startswith("bond-concrete-slab-")
                                        or (glyphs[j].part == "bond-concrete-base" and ys[0] < .45))
             ]
+            struct_storeys = [
+                j for j in indexes
+                if glyphs[j].part == "struct-slab"
+                or (glyphs[j].part in ("struct-bearing", "struct-decor")
+                    and abs(float(game.rasterizer.positions[j, 1]) - collider.height) < 0.15)
+            ]
             if authored_storeys and ys[0] < .45:
                 self.walkable_storeys.add(id(collider))
                 self.roofs[id(collider)] = np.asarray(authored_storeys, dtype=np.intp)
+            elif struct_storeys:
+                key = id(collider)
+                self.walkable_storeys.add(key)
+                self.roofs[key] = np.asarray(struct_storeys, dtype=np.intp)
+                buckets = {}
+                for j in struct_storeys:
+                    x, _, z = map(float, game.rasterizer.positions[j])
+                    reach = float(self.half_sizes[j]) + .58 + .35 + .001
+                    for bx in range(math.floor((x - reach) / 4), math.floor((x + reach) / 4) + 1):
+                        for bz in range(math.floor((z - reach) / 4), math.floor((z + reach) / 4) + 1):
+                            buckets.setdefault((bx, bz), []).append(j)
+                self.struct_roof_bins[key] = {
+                    cell: np.asarray(ids, dtype=np.intp) for cell, ids in buckets.items()
+                }
             else:
                 self.roofs[id(collider)] = indexes[np.abs(ys - collider.height) < 0.15]
         # The surveyed shells share a 1.2 m authored lattice. Use actual
@@ -257,8 +284,10 @@ class VectorBuildings:
                 or abs(x - collider.x) > collider.half_width + self.half_max
                 or abs(z - collider.z) > collider.half_depth + self.half_max):
             return 0.0
-        idx = self.roofs[id(collider)]
-        if not len(idx):
+        key = id(collider)
+        bins = self.struct_roof_bins.get(key)
+        idx = self.roofs[key] if bins is None else bins.get((math.floor(x / 4), math.floor(z / 4)))
+        if idx is None or not len(idx):
             return 0.0
         raster = self.game.rasterizer
         offsets = raster.offsets[idx]
@@ -278,7 +307,7 @@ class VectorBuildings:
         sole_radius = .58 if collider.label == "viaduct" or storeys else _SOLE_RADIUS
         above_support = ((np.abs(centers[:, 0] - x) <= half + sole_radius)
                          & (np.abs(centers[:, 2] - z) <= half + sole_radius)
-                         & (y + (_MAX_STEP if storeys else 2.4) >= tops))
+                         & (y + (np.where(np.abs(centers[:, 1] - collider.height) < 0.15, 2.4, _MAX_STEP) if storeys else 2.4) >= tops))
         return float(tops[above_support].max(initial=0.0))
 
 
@@ -296,12 +325,12 @@ class PlayerSweep:
             height = calibrated * float(actor.size)
         self.head = self.feet + (height if body_height is None else float(body_height))
 
-    def _vector_limit(self, start, end):
-        centers, half, _ = _nearby_boxes(
+    def _vector_limit(self, start, end, *, contacts=None):
+        centers, half, _, box_ids = _nearby_boxes(
             self.game, self.solid, self.half_sizes, self.half_max,
-            start, end, self.feet, self.head, self.radius,
+            start, end, self.feet, self.head, self.radius, return_ids=True,
         )
-        half += self.radius
+        half = half + self.radius
         if not len(centers):
             return 1.0
         delta = (end[0] - start[0], end[1] - start[1])
@@ -310,11 +339,6 @@ class PlayerSweep:
         distance = math.hypot(*delta)
         initial = hits & (lower < 0.0)
         if initial.any():
-            # Nearby cubes can overlap one another along a seam. Escape
-            # toward the nearest side of their union (not toward each
-            # cube's individual closest side), without ignoring any *new*
-            # obstacle. A blink must clear the old overlap locally, not
-            # tunnel a long distance just because it started inside.
             x = centers[initial, 0] - start[0]
             z = centers[initial, 2] - start[1]
             h = half[initial]
@@ -328,15 +352,23 @@ class PlayerSweep:
                 hits &= ~initial
         if not hits.any():
             return 1.0
-        first = float(lower[hits].min())
+        first = max(0.0, float(lower[hits].min()))
+        if contacts is not None:
+            # Only the reachable contact layer, not everything down a long
+            # dash. Crowded heaps are solid rather than unbounded push work.
+            ids = box_ids[hits & (lower <= first + _CLEARANCE / distance)]
+            claimed = getattr(self.game, "_destruction_claimed", None)
+            if len(ids) <= 8 and claimed is not None and claimed[ids].all():
+                contacts.extend(ids.tolist())
         return max(0.0, first - _CLEARANCE / distance)
 
-    def _clip(self, start, end):
+    def _clip(self, start, end, *, allow_push=False):
         dx, dz = end[0] - start[0], end[1] - start[1]
         distance = math.hypot(dx, dz)
         if distance < 1e-7:
             return start, False
-        limit = self._vector_limit(start, end)
+        contacts = [] if allow_push else None
+        limit = self._vector_limit(start, end, contacts=contacts)
         collision = self.game.collision
         if collision is not None and limit > 0.0:
             # Keep authored collision semantics (water, arena, intact boxes
@@ -353,13 +385,20 @@ class PlayerSweep:
                             t = mid
                         else:
                             prev = mid
+                    contacts = None  # terrain was closer than the debris
                     limit = max(0.0, prev - _CLEARANCE / distance)
                     break
                 prev = t
+        if contacts:
+            import scene_destruction
+            if scene_destruction.push_contact_debris(self.game, contacts, start, (dx, dz)):
+                # The new pose must actually clear the capsule. Don't grant
+                # passthrough or apply another push on a slide/step retry.
+                return self._clip(start, end)
         return (start[0] + dx * limit, start[1] + dz * limit), limit < 1.0
 
-    def resolve(self, start, end, *, slide=False):
-        landing, blocked = self._clip(start, end)
+    def resolve(self, start, end, *, slide=False, allow_push=True):
+        landing, blocked = self._clip(start, end, allow_push=allow_push)
         collision = self.game.collision
         vectors = getattr(collision, "vector_buildings", None)
         # Only a grounded walk may step onto a low support. Keep the exact

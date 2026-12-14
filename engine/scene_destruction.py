@@ -36,6 +36,7 @@ import building_collapse_connectivity
 import debris_batch
 from debris_support import DebrisSupport, split_indices
 import shibuya_bonded_buildings
+import structural_support_rules
 
 
 FLUID_PARTS = frozenset({"water", "river"})
@@ -104,6 +105,13 @@ class RigidBlock:
     support: tuple[float, float, float, float, float] | None = None
     assembly: bonded_structure.Assembly | None = None
     member_keys: tuple[str, ...] = ()
+    mass: float = 0.0
+    collapse_mode: str = ""
+    collapse_phase: str = ""
+    hinge_pivot: np.ndarray | None = None
+    hinge_axis: np.ndarray | None = None
+    tilt_angle: float = 0.0
+    snap_angle: float = 0.28
 
 
 @dataclass
@@ -658,6 +666,7 @@ def _cluster_into_rigid_blocks(
                 velocity=vel.astype(np.float32),
                 omega=omega.astype(np.float32),
                 radius_y=radius_y,
+                mass=structural_support_rules.estimate_block_mass(game, b_indices),
             )
         )
     if max_blocks is not None:
@@ -886,6 +895,10 @@ class _CohesiveSupportGraph:
 
 
 def _collapse_cached_cohesive(game, structures, building: np.ndarray, damage_center: np.ndarray, strength: float) -> int:
+    if structural_support_rules.building_uses_structural_rules(game, building):
+        return structural_support_rules.solve_cohesive_structural_collapse(
+            game, structures, building, damage_center, strength
+        )
     cache = getattr(game, "_cohesive_support_graphs", None)
     if cache is None:
         cache = {}
@@ -2222,6 +2235,15 @@ def destroy(
             game, candidates[(dist >= inner_radius) & (dist <= radius)],
         )
     if not len(hits):
+        game._last_destruction_accounting = {
+            "mode": mode,
+            "direct_destroyed_count": 0,
+            "direct_destroyed_ids": (),
+            "secondary_collapsed_count": 0,
+            "secondary_collapsed_ids": (),
+            "secondary_mode": "none",
+            "overlap_count": 0,
+        }
         return debris_hits + terrain_hits
 
     game._destruction_claimed[hits] = True
@@ -2330,11 +2352,30 @@ def destroy(
 
     # A new field pulse already did the direct cuts and fragmentation. Start
     # its queued work one step later. Never postpone an existing backlog.
+    game._last_structural_collapse = None
+    secondary_collapsed = 0
+    secondary_mode = "none"
+    secondary_ids = ()
     if check_collapse:
         fresh = domain_field is not None and not getattr(game, "_pending_collapse_queue", None)
-        _trigger_structural_collapse(game, c, radius, strength=strength, structure_hits=hits)
+        secondary_collapsed = int(_trigger_structural_collapse(game, c, radius, strength=strength, structure_hits=hits) or 0)
         if fresh and getattr(game, "_pending_collapse_queue", None):
             game._defer_new_collapse = True
+        last_sc = getattr(game, "_last_structural_collapse", None)
+        if isinstance(last_sc, dict):
+            secondary_mode = str(last_sc.get("collapse_mode", "none"))
+            secondary_ids = tuple(last_sc.get("collapsed_ids", ()))
+    direct_ids = tuple(map(int, hits))
+    overlap = len(set(direct_ids).intersection(secondary_ids)) if secondary_ids else 0
+    game._last_destruction_accounting = {
+        "mode": mode,
+        "direct_destroyed_count": int(len(direct_ids)),
+        "direct_destroyed_ids": direct_ids,
+        "secondary_collapsed_count": int(secondary_collapsed),
+        "secondary_collapsed_ids": secondary_ids,
+        "secondary_mode": secondary_mode,
+        "overlap_count": int(overlap),
+    }
     return debris_hits + int(len(hits))
 
 
@@ -2383,6 +2424,114 @@ def shred_curve(game, curve, half_width: float, *, strength: float = 1.0, shape_
     return tuple(bonded_ids) + tuple(int(index) for index in hits)
 
 
+def find_debris_block(game, voxel_index: int) -> RigidBlock | None:
+    """Locate the live or settled RigidBlock owning a given voxel index."""
+    idx = int(voxel_index)
+    settled = getattr(game, "_settled_debris", None)
+    if settled:
+        blk = settled.get(idx)
+        if blk is not None:
+            return blk
+        support = getattr(game, "_structural_support", None)
+        if support is not None:
+            blk = support.settled_owner(idx)
+            if blk is not None:
+                return blk
+        elif len(settled) <= MAX_ACTIVE_BLOCKS:
+            # Small unindexed fixtures / partially loaded worlds only.
+            for cand in settled.values():
+                if idx in cand.indices:
+                    return cand
+    for chunk in getattr(game, "debris_chunks", ()):
+        for cand in chunk.blocks:
+            if idx in cand.indices:
+                return cand
+    return None
+
+
+def push_contact_debris(game, contacts, start, delta):
+    """One local shove per reached layer; mixed heavy/light contacts stay solid."""
+    blocks = {}
+    for index in contacts:
+        block = find_debris_block(game, index)
+        if block is None:
+            return False
+        if block.mass <= 0.0:
+            block.mass = structural_support_rules.estimate_block_mass(game, block.indices)
+        if block.mass > structural_support_rules.LIGHT_DEBRIS_MAX_MASS:
+            return False
+        blocks[int(block.indices[0])] = block
+    # A step may wake light fragments but must never evict distant chunks.
+    active = {id(b) for chunk in game.debris_chunks for b in chunk.blocks}
+    wake = sum(b.settled and id(b) not in active for b in blocks.values())
+    if (len(game.debris_chunks) + wake > MAX_ACTIVE_CHUNKS
+            or len(active) + wake > MAX_ACTIVE_BLOCKS):
+        return False
+    dx, dz = delta
+    speed = max(6.5, min(14.0, math.hypot(dx, dz) * 16.0))
+    for block in blocks.values():
+        # Deflect toward its own side of the player's route so small pieces
+        # don't slide along in front like a plough. Keep the displacement cap.
+        x, _, z = block.centroid
+        side = 1.4 if (z - start[1]) * dx >= (x - start[0]) * dz else -1.4
+        push_light_debris(game, block, (dx - dz * side, dz + dx * side), push_speed=speed)
+    return bool(blocks)
+
+
+def push_light_debris(
+    game,
+    blk: RigidBlock,
+    push_dir: tuple[float, float],
+    *,
+    push_speed: float = 6.5,
+    dt: float = 0.06,
+) -> bool:
+    """Physically shove a light debris block along push_dir without disabling collision.
+
+    Returns True only if the block is light (mass <= LIGHT_DEBRIS_MAX_MASS) and was moved.
+    Heavy structural blocks (columns, slabs, large trunks) return False and stay solid.
+    """
+    mass = float(getattr(blk, "mass", 0.0))
+    if mass <= 0.0:
+        mass = structural_support_rules.estimate_block_mass(game, blk.indices)
+        blk.mass = mass
+    if mass > structural_support_rules.LIGHT_DEBRIS_MAX_MASS:
+        return False
+    dx, dz = float(push_dir[0]), float(push_dir[1])
+    norm = math.hypot(dx, dz)
+    if norm < 1e-6:
+        return False
+    ux, uz = dx / norm, dz / norm
+    if blk.settled:
+        settled = getattr(game, "_settled_debris", None)
+        if settled is not None:
+            settled.pop(int(blk.indices[0]), None)
+        _remove_block_support(game, blk)
+        blk.settled = False
+        already_active = any(blk is b for ch in game.debris_chunks for b in ch.blocks)
+        if not already_active:
+            _push(
+                game,
+                DebrisChunk(
+                    indices=blk.indices,
+                    blocks=[blk],
+                    remaining=2.0,
+                    mode="pushed",
+                    anchor=tuple(map(float, blk.centroid)),
+                ),
+            )
+    eff_speed = float(push_speed) / max(0.65, math.sqrt(max(0.25, mass)))
+    blk.velocity[0] = ux * eff_speed
+    blk.velocity[2] = uz * eff_speed
+    blk.velocity[1] = max(float(blk.velocity[1]), 0.85)
+    step_d = min(0.85, eff_speed * max(0.04, float(dt)))
+    blk.centroid[0] += ux * step_d
+    blk.centroid[2] += uz * step_d
+    blk._support_static_geom = None
+    _publish_block_pose(game, blk)
+    return True
+
+
 def update(game, dt: float):
     """Advance active shockwaves, rigid-block 3D physics, ground bounce & secondary impact shatter."""
     if game.rasterizer is None:
@@ -2400,6 +2549,7 @@ def update(game, dt: float):
             and not game.debris_chunks
             and not game._settled_debris
             and not getattr(game, "_pending_collapse_queue", None)
+            and not getattr(game, "_pending_structural_segments", None)
             and not getattr(game, "_pending_park_queue", None)):
         return
     _ensure_state(game)
@@ -2411,6 +2561,9 @@ def update(game, dt: float):
         game._defer_new_collapse = False
     elif getattr(game, "_pending_collapse_queue", None):
         drain_collapse_queue(game, budget_ms=COLLAPSE_FRAME_BUDGET_MS)
+        ran_collapse = True
+    elif getattr(game, "_pending_structural_segments", None):
+        structural_support_rules.drain_pending_structural_segments(game)
         ran_collapse = True
     if not deferred_pulse and getattr(game, "_pending_park_queue", None):
         park_budget = PARK_FRAME_BUDGET_MS if (ran_collapse or game.destruction_waves) else PARK_IDLE_BUDGET_MS
@@ -2476,6 +2629,26 @@ def update(game, dt: float):
                   if batch_params is not None else chunk.blocks)
         for blk in blocks:
             if blk.settled:
+                continue
+            if getattr(blk, "hinge_pivot", None) is not None and getattr(blk, "hinge_axis", None) is not None:
+                axis = blk.hinge_axis
+                pivot = blk.hinge_pivot
+                rel = blk.centroid - pivot
+                lever = max(1.0, float(np.linalg.norm(rel)))
+                alpha = max(1.8, GRAVITY * (0.42 + 0.95 * math.sin(max(0.05, float(blk.tilt_angle)))) / max(2.2, lever * 0.45))
+                w_cur = float(np.dot(blk.omega, axis)) + alpha * dt
+                w_vec = (axis * w_cur).astype(np.float32)
+                rel_rot = _rotate_local_pts(rel[None, :], w_vec, dt)[0]
+                blk.local_pts = _rotate_local_pts(blk.local_pts, w_vec, dt)
+                blk.centroid = (pivot + rel_rot).astype(np.float32)
+                blk.omega = w_vec
+                blk.velocity = np.cross(w_vec, rel_rot).astype(np.float32)
+                blk.tilt_angle = float(blk.tilt_angle) + abs(w_cur * dt)
+                blk._support_static_geom = None
+                if blk.tilt_angle >= float(blk.snap_angle):
+                    blk.hinge_pivot = None
+                    blk.collapse_phase = "toppling"
+                _publish_block_pose(game, blk)
                 continue
             structural = support is not None and support.managed(blk)
             ox, oy, oz = float(blk.omega[0]), float(blk.omega[1]), float(blk.omega[2])
@@ -2638,6 +2811,10 @@ def reset(game):
     game._shared_gh_key = None
     game._shared_gh_cache = {}
     game._cohesive_support_graphs = {}
+    structural_support_rules.reset_structural_graphs(game)
+    game._pending_structural_segments = None
+    game._last_structural_collapse = None
+    game._last_destruction_accounting = None
     if getattr(game, "_pending_collapse_queue", None) is not None:
         game._pending_collapse_queue.clear()
     if getattr(game, "_pending_park_queue", None) is not None:

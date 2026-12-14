@@ -84,7 +84,7 @@ class ScrambleBattleTest(unittest.TestCase):
         point = (-12.6, .6, -29.4)
         self.assertTrue(c.blocked_3d(*point))
         self.assertFalse(c.blocked_3d(-12.6, 0, -25))
-        self.assertAlmostEqual(c.rooftop_height(-12.6, -29.4, 46), 45.9, places=4)
+        self.assertAlmostEqual(c.rooftop_height(34.3, -37.3, 35), 34.2, places=4)
         b.vector_frame(force_full=True, include_actors=False)
         data = b.public_state()['survey_battle']
         q = next(p for p in data['parts'] if p['part_id'].endswith(':557eda346632'))
@@ -110,7 +110,7 @@ class ScrambleBattleTest(unittest.TestCase):
         c = g.collision
         description = b.public_state()["survey_battle"]
         q = next(part for part in description["parts"]
-                 if part["part_id"].endswith(":557eda346632"))
+                 if part["part_id"].endswith(":7f2b5a232aed"))
         ids = np.arange(q["start"], q["stop"], dtype=np.intp)
         p = g.rasterizer.positions
         yy = p[ids, 1]
@@ -123,22 +123,22 @@ class ScrambleBattleTest(unittest.TestCase):
         # Keep a surviving, face-connected wall strip for the first hit.
         # It must be valid support regardless of how much cladding was removed.
         post, rest = seam[0:1], seam[1:]
-        curve = skill_effects.SpatialCurve(((-50., y, -35.), (25., y, -35.)), (75.,), 75.)
+        curve = skill_effects.SpatialCurve(((10., y, -37.), (55., y, -37.)), (75.,), 75.)
 
         def cut(cells):
             hit = scene_destruction.shred_curve(g, curve, .65, strength=2., shape_hits=cells)
             self.assertEqual(set(hit), set(cells.tolist()))
 
-        self.assertAlmostEqual(c.rooftop_height(-12.6, -29.4, 46), 45.9, places=4)
+        self.assertAlmostEqual(c.rooftop_height(34.3, -37.3, 35), 34.2, places=4)
         cut(rest)
         self.assertFalse(g._destruction_claimed[above].any())
-        self.assertAlmostEqual(c.rooftop_height(-12.6, -29.4, 46), 45.9, places=4)
+        self.assertAlmostEqual(c.rooftop_height(34.3, -37.3, 35), 34.2, places=4)
         cut(post)
         self.assertTrue(g._destruction_claimed[above].all())
         self.assertFalse(g._destruction_claimed[below].any())
         others = next(part for part in description["parts"] if part["part_id"] != q["part_id"])
         self.assertFalse(g._destruction_claimed[others["start"]:others["stop"]].any())
-        self.assertEqual(c.rooftop_height(-12.6, -29.4, 46), 0.)
+        self.assertEqual(c.rooftop_height(34.3, -37.3, 35), 0.)
         self.assertTrue(any(chunk.mode == "collapse" for chunk in g.debris_chunks))
         before_y = g.rasterizer.offsets[above, 1].copy()
         for _ in range(20):

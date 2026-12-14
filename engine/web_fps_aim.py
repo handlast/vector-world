@@ -122,10 +122,16 @@ def _solid(bridge,sight,reach):
             if valid.any(): stop=float(near[valid].min())
         # Non-vector colliders and the analytic terrain remain authority too.
         if collision is not None:
+            # Settled macro bodies also publish a *rectangle* for legacy
+            # ground support. In vector streets that rectangle can span open
+            # air below a tilted section. Its actual boxes were tested above.
+            vectors = getattr(collision, "vector_buildings", None)
+            terrain = (collision.terrain_height if getattr(vectors, "floor_bins", None)
+                       else collision.ground_height)
             limit=stop if stop is not None else hi
             for t in np.linspace(lo,limit,max(2,math.ceil((limit-lo)/.45)+1)):
                 x,y,z=sight.point(float(t))
-                if (y < collision.ground_height(x,z)
+                if (y < terrain(x,z)
                     or collision.blocked_3d(x,y,z,include_vector_buildings=False)):
                     return float(t)
         if stop is not None: return stop

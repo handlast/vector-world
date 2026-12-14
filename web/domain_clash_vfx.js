@@ -290,9 +290,9 @@ export class DomainClashVfx {
     this.domains=new Map();this.fbeAuras=new Map();this.clashWallGroup=seam();this.root.add(this.clashWallGroup);
     this.wasClashing=false;this.shrineWeight=0;this.voidWeight=0;this.sky=null;
   }
-  sync(items,{authoritative=false,clashPoint=null,events,actors}={}){
+  sync(items,{authoritative=false,clashPoint=null,events,actors,domainTime}={}){
     this.cuts.sync(items,{authoritative});
-    this.furnace.sync(items,events,actors);
+    this.furnace.sync(items,events,actors,domainTime);
     const live=new Set();let fresh=false,voidDom=null,shrineDom=null;
     for(const item of Array.isArray(items)?items:[]){
       if(![VOID,SHRINE].includes(item?.id)||!finite3(item.center)||!(Number.isFinite(item.radius)&&item.radius>0)||item.remaining<=0)continue;

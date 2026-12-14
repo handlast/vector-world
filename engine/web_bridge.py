@@ -35,6 +35,7 @@ import prompt_rule_compiler
 import scene_blueprint
 import shibuya_surfaces as surfaces
 import scene_destruction
+import structural_support_rules
 import debris_batch
 import vec1_environment_delta
 from shibuya_materials_128 import (
@@ -374,6 +375,8 @@ class ArenaBridge:
             if self.scene_id in ("tokyo_10km", scramble.SCENE):
                 # Pay static material classification once during scene load.
                 scene_destruction._ensure_state(self.game)
+                if self.scene_id == scramble.SCENE:
+                    structural_support_rules.prepare_structural_graphs(self.game)
                 prepare_shrine_index(self.game)
         self.director.reset()
         self.vector_compiler.reset()
@@ -815,13 +818,13 @@ class ArenaBridge:
                         max(-bound, min(bound, ox + nx * min_sep + tx * t_dot * 0.45)),
                         max(-bound, min(bound, oz + nz * min_sep + tz * t_dot * 0.45)),
                     )
-                    landing, wall_blk = self._player_sweep(actor).resolve(start, pushed, slide=slide)
+                    landing, wall_blk = self._player_sweep(actor).resolve(start, pushed, slide=slide, allow_push=False)
                     if wall_blk:
                         pushed_plain = (
                             max(-bound, min(bound, ox + nx * min_sep)),
                             max(-bound, min(bound, oz + nz * min_sep)),
                         )
-                        landing, wall_blk2 = self._player_sweep(actor).resolve(start, pushed_plain, slide=slide)
+                        landing, wall_blk2 = self._player_sweep(actor).resolve(start, pushed_plain, slide=slide, allow_push=False)
                         if wall_blk2:
                             landing = start
                     lx, lz = float(landing[0]), float(landing[1])
@@ -1260,6 +1263,10 @@ class ArenaBridge:
         )
         return {
             "server_time": round(time.time(), 3),
+            # These advance with simulation, not wall time. A paid Furnace
+            # wave outlives its domain; the domain clock remains valid then.
+            "world_time": round(float(self.game.elapsed), 6),
+            "domain_time": round(float(manager._sim_time), 6),
             "tick": self.tick,
             "scene_id": self.scene_id,
             "unit_system": "metre" if self._metric_scene() else "legacy",

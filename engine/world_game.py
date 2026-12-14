@@ -46,6 +46,7 @@ import merlin_boss  # noqa: E402
 import shinjuku_duel  # noqa: E402
 import boss_ai  # noqa: E402
 import combat_feel  # noqa: E402
+import sound_fx  # noqa: E402
 import domain_engine  # noqa: E402
 import chunk_culling  # noqa: E402
 import mesh_sculptor  # noqa: E402
@@ -3827,6 +3828,9 @@ class WorldGame:
     ):
         if columns < 32 or rows < 18:
             raise ValueError("游戏窗口至少需要 32 x 18 字符格")
+        # Both the web bridge and desktop use this load boundary, before
+        # any combat ticks. The sound bank is shared across scene changes.
+        sound_fx.DEFAULT_SOUND_BANK.preload()
         self.columns = columns
         self.rows = rows
         self.cell_aspect = float(cell_aspect)

@@ -76,3 +76,33 @@ test('the visible outer rim uses the same two-stage arrival times as damage',()=
  u=sample(end+.2);assert.equal(u.shockFront.value,300);assert.ok(u.shockAlpha.value>0);
  u=sample(end+.5);assert.equal(u.shockAlpha.value,0);
 });
+
+test('damage edge holds the last authoritative sample through slow motion, dropouts and Shrine loss',()=>{
+ const fx=fixture(),e={...event('furnace_release',49),radius:200,terrain_radius:200,
+   terrain_speed:55,shockwave_distance:100,shockwave_speed:80};
+ const inner=200/55,arrival=inner+50/80;
+ fx.sync([d],[e],status('spent'),e.at+.5);
+ const v=fx.views.get('s');
+ assert.equal(v.u.front.value,27.5);
+ for(let i=0;i<10;i++)fx.update(.1);
+ assert.equal(v.u.front.value,27.5);
+ fx.sync([],[],[],e.at+inner-.01);
+ assert.ok(v.u.front.value<200);
+ assert.equal(v.u.shockAlpha.value,0);
+ fx.sync([],[e,e],[],e.at+arrival-.01);
+ fx.update(.05);
+ assert.ok(Math.abs(v.u.shockFront.value-249.2)<1e-8);
+ assert.equal(v.u.front.value,200);
+ fx.sync([],[],[],e.at+arrival);
+ assert.ok(Math.abs(v.u.shockFront.value-250)<1e-8);
+ assert.equal(fx.views.size,1);
+ assert.equal(v.u.shockLive.value,1);
+ fx.sync([],[],[],e.at+inner+1.25+.04);
+ assert.equal(v.u.shockLive.value,0);
+ assert.ok(v.u.shockAlpha.value>0);
+ fx.sync([],[],[],e.at+inner+1.25+.5);
+ assert.equal(v.u.shockAlpha.value,0);
+ fx.sync([],[e],[],e.at+inner+1.25+1.1);
+ assert.equal(fx.views.size,0);
+ assert.equal(fx.root.children.length,0);
+});

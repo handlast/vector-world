@@ -212,6 +212,7 @@ class CombatFeelEngine:
             scene_destruction.queue_wave(game, "erase", point, radius, strength=2.6,
                                          edge_strength=1.9, speed=speed)
         self._record_projectile_receipt(burst_id, owner_id, skill, "purple_burst", point,
+                                        at=round(float(getattr(game, "elapsed", 0.0)), 6),
                                         radius=radius, speed=speed, target_kind=reason)
 
     def _finish_native_purple(self, game, proj, point, reason):

@@ -32,6 +32,14 @@ class DebrisSupport:
         for block in game._settled_debris.values():
             self.add(block)
 
+    def settled_owner(self, index):
+        """Look up a contact's sleeping body without scanning the whole city."""
+        r = self.game.rasterizer
+        x, _, z = r.positions[index] + r.offsets[index]
+        cell = (math.floor(float(x) / _CELL), math.floor(float(z) / _CELL))
+        row = self.buckets.get(cell, {}).get(index)
+        return self.game._settled_debris.get(row[0]) if row is not None else None
+
     def managed(self, block):
         cached = getattr(block, "_support_managed", None)
         if cached is not None:

@@ -32,14 +32,20 @@ function ashFloor(u){
         alpha=live*(1.-smoothstep(reach*.16,reach,r))*(ash*.35+vein*.95);
         col=mix(vec3(.34,.027,.003),vec3(1.,.49,.058),clamp(vein*1.36,0.,1.));
       }else{
-        float d=r-front,ign=exp(-age*5.)*ash*(.27+.62*vein);
-        float edge=exp(-abs(d+(n-.5)*.7)*3.5)*(1.-smoothstep(.94,1.12,age/travel));
-        float swept=(1.-smoothstep(-.07,.8,d))*(1.-smoothstep(terrainReach-.29,terrainReach+.07,r))*(1.-smoothstep(travel,travel+1.04,age));
+        float d=r-front;
+        if(d>0.||d< -12.)discard;
+        // A brief local wake clears the lane while distant cells are still
+        // being hit. The actual soot belongs to the persistent scene layer.
+        float wake=1.-smoothstep(2.,12.,-d);
+        float ign=exp(-age*5.)*ash*(.27+.62*vein);
+        float edge=exp(-abs(d)*2.)*step(age,travel);
+        feather=1.;
+        float swept=(1.-smoothstep(-.07,.8,d))*(1.-smoothstep(terrainReach-.29,terrainReach+.07,r))*(1.-smoothstep(travel,travel+.22,age));
         float heat=swept*(.08+.64*vein+.22*ash)*exp(-max(0.,front-r)*.17);
         float coals=swept*pow(grain,5.);
         col=mix(vec3(.057,.016,.008),vec3(.92,.125,.014),clamp(heat*2.+ign*1.7,0.,1.));
         col=mix(col,vec3(1.,.66,.23),clamp(edge+coals*.64,0.,1.));
-        alpha=clamp(ign+edge*.82+swept*.18+heat+coals*.6,0.,.91);
+        alpha=clamp(ign+edge*.91+wake*(swept*.18+heat+coals*.6),0.,.91);
       }
       alpha*=feather;if(alpha<.018)discard;gl_FragColor=vec4(col,alpha);
       #include <colorspace_fragment>
@@ -113,18 +119,21 @@ function vaporPillar(u){
   }`);
 }
 function shockwaveRing(u){
-  const geo=new THREE.RingGeometry(.84,1.,64,1);
+  const geo=new THREE.RingGeometry(.84,1.,192,1);
   geo.rotateX(-Math.PI/2);
-  return paint(geo,u,`varying vec2 vPos;uniform float shockFront,shockAlpha;
+  return paint(geo,u,`varying vec2 vPos;uniform float shockFront,heightSpan;
   void main(){
     vPos=position.xz;
-    float r=max(.001,shockFront);
-    gl_Position=projectionMatrix*modelViewMatrix*vec4(position.x*r,.32+1.2*shockAlpha,position.z*r,1.);
-  }`,`varying vec2 vPos;uniform float shockAlpha,shockDist;
+    // A fixed-width ribbon, not 16% of a 300m radius. Its bright edge
+    // must coincide with first coverage even at the far side of the ring.
+    float r=max(.001,shockFront-3.*(1.-length(vPos))/.16);
+    vec2 at=normalize(vPos)*r;
+    gl_Position=projectionMatrix*modelViewMatrix*vec4(at.x,clamp(heightSpan-.68,.82,6.),at.y,1.);
+  }`,`varying vec2 vPos;uniform float shockAlpha,shockDist,shockLive;
   void main(){
     if(shockDist<.5||shockAlpha<.015)discard;
     float rr=length(vPos);
-    float rim=smoothstep(.84,.96,rr)*(1.-smoothstep(.97,1.0,rr));
+    float rim=.28*smoothstep(.84,.98,rr)+.72*smoothstep(.96,.999,rr)*shockLive;
     vec3 col=mix(vec3(1.,.42,.08),vec3(1.,.86,.48),smoothstep(.90,.98,rr));
     float alpha=rim*shockAlpha*.82;
     if(alpha<.015)discard;gl_FragColor=vec4(col,alpha);
@@ -132,7 +141,7 @@ function shockwaveRing(u){
   }`);
 }
 function make(owner,origin,radius){
-  const u={};for(const [k,v] of Object.entries({reach:radius,terrainReach:radius,front:0,charge:0,age:0,released:0,travel:1,heightSpan:1.5,vaporRadius:0,shockDist:0,shockFront:radius,shockAlpha:0}))u[k]={value:v};
+  const u={};for(const [k,v] of Object.entries({reach:radius,terrainReach:radius,front:0,charge:0,age:0,released:0,travel:1,heightSpan:1.5,vaporRadius:0,shockDist:0,shockFront:radius,shockAlpha:0,shockLive:0}))u[k]={value:v};
   const group=new THREE.Group();group.name='domain-furnace:'+owner;
   const ash=ashFloor(u),flame=flameSkirt(u),pillar=vaporPillar(u),shock=shockwaveRing(u);
   ash.name='ember-dust-and-leading-edge';flame.name='ground-fire-front';pillar.name='vaporize-pillar';shock.name='outer-shockwave-ring';
@@ -164,10 +173,11 @@ vec3 furnaceOnSurface(vec3 lit,vec3 p,vec3 n){
       hot=cinder*.85;
     }else{
       float d=r-fx.z;
-      float behind=smoothstep(-.2,.8,-d);
+      if(d>0.||d< -12.)continue;
+      float behind=smoothstep(-.2,.8,-d)*(1.-smoothstep(2.,12.,-d));
       float edge=exp(-abs(d+.23*fold)*1.33);
       float wake=exp(-max(0.,-d)*.47)*smoothstep(-.45,.15,-d);
-      float fade=1.-smoothstep(.85,1.55,fx.w);
+      float fade=1.-smoothstep(0.,.22,fx.w);
       strength=low*(1.35*edge+.75*wake*(.53+.47*islands)+.67*behind*cinder+.18*behind*islands)*fade;
       hot=clamp(1.21*edge+cinder*.55,0.,1.);
     }
@@ -183,7 +193,7 @@ export class ShrineFurnaceBlastFx {
   _drop(key){const v=this.views.get(key);if(!v)return;v.group.removeFromParent();for(const m of v.group.children){m.geometry.dispose();m.material.dispose();}this.views.delete(key);}
   clear(){for(const k of this.views.keys())this._drop(k);if(this.surface)this.surface.uFurnaceCount.value=0;this.lastSeq=0;this.initial=true;}
   _get(k,p,r){let v=this.views.get(k);if(!v&&this.views.size<4){v=make(k,p,r);this.root.add(v.group);this.views.set(k,v);}return v;}
-  sync(domains,events,actors){
+  sync(domains,events,actors,domainTime){
     if(!Array.isArray(events)||!Array.isArray(domains))return;
     const active=new Map(domains.filter(d=>d.id==='malevolent_shrine'&&point(d.center)&&positive(d.radius)).map(d=>[d.owner,d]));
     const states=new Map((actors||[]).map(a=>[a.id,a.domain_status?.furnace]));
@@ -195,7 +205,8 @@ export class ShrineFurnaceBlastFx {
       if(e.kind==='furnace_cancel'){this._drop(e.owner);continue;}
       if(e.kind!=='furnace_release'||!point(e.point)||!positive(e.radius)||!positive(e.terrain_radius)||!positive(e.terrain_speed))continue;
       const d=active.get(e.owner);
-      const age=d&&Number.isFinite(d.age)&&Number.isFinite(d.opened_at)&&Number.isFinite(e.at)?Math.max(0,d.age+d.opened_at-e.at):0;
+      const age=Number.isFinite(domainTime)&&Number.isFinite(e.at)?Math.max(0,domainTime-e.at):
+        d&&Number.isFinite(d.age)&&Number.isFinite(d.opened_at)&&Number.isFinite(e.at)?Math.max(0,d.age+d.opened_at-e.at):0;
       const travel=Math.min(e.radius,e.terrain_radius)/e.terrain_speed;
       const shockDist=positive(e.shockwave_distance)?e.shockwave_distance:0;
       const shockSpeed=positive(e.shockwave_speed)?e.shockwave_speed:0;
@@ -223,13 +234,20 @@ export class ShrineFurnaceBlastFx {
     for(const [k,v] of this.views){
       const d=active.get(k);
       if(v.stage==='charge'&&!d){this._drop(k);continue;}
-      // Step over missed frames using the SAME simulation clock as the terrain
-      // wave. Interpolate between snapshots but never race ahead in slow-mo.
+      // The damaging edge is a simulation output. Never project wall time
+      // ahead of its packet, even if the Shrine has already collapsed.
       if(v.stage==='release'){
-        v.clock=d&&Number.isFinite(d.age)&&Number.isFinite(d.opened_at)&&Number.isFinite(v.eventAt)
-          ? Math.max(0,d.opened_at+d.age-v.eventAt) : null;
-        if(v.clock!==null)v.age=Math.max(v.clock,Math.min(v.age,v.clock+.10));
-        v.netIdle=0;
+        v.authoritative=Number.isFinite(domainTime)&&Number.isFinite(v.eventAt);
+        if(v.authoritative){
+          v.age=Math.max(0,domainTime-v.eventAt);
+          this._present(k,v);
+        }else{
+          // Backwards compatibility with recordings without domain_time.
+          v.clock=d&&Number.isFinite(d.age)&&Number.isFinite(d.opened_at)&&Number.isFinite(v.eventAt)
+            ? Math.max(0,d.opened_at+d.age-v.eventAt) : null;
+          if(v.clock!==null)v.age=Math.max(v.clock,Math.min(v.age,v.clock+.10));
+          v.netIdle=0;
+        }
       }
     }
   }
@@ -242,12 +260,14 @@ export class ShrineFurnaceBlastFx {
     if(!this.surface)return;
     const u=this.surface;let i=0;
     for(const v of this.views.values()){
+      if(v.stage==='release'&&v.age>v.innerTravel+.22)continue;
       const p=v.group.position;u.uFurnaceAreas.value[i].set(p.x,p.y,p.z,v.u.reach.value);
-      u.uFurnaceStages.value[i++].set(v.u.charge.value,v.u.released.value,v.u.front.value,v.u.age.value/v.u.travel.value);
+      u.uFurnaceStages.value[i++].set(v.u.charge.value,v.u.released.value,v.u.front.value,v.u.age.value-v.u.travel.value);
     }
     u.uFurnaceCount.value=i;
   }
   _syncShockwave(v){
+    v.u.shockLive.value=0;
     if(v.u.shockDist.value<=0||v.shockSpeed<=0){v.u.shockAlpha.value=0;return;}
     // The gameplay wave has two successive phases: the outer ring starts
     // when the core finishes, not while the fire front is still inside it.
@@ -258,13 +278,17 @@ export class ShrineFurnaceBlastFx {
     // Keep the damaging rim readable through the last metre; fade only
     // after the wave reaches its authoritative maximum distance.
     const tail=Math.max(0,shockAge-v.u.shockDist.value/v.shockSpeed);
+    v.u.shockLive.value=tail<=1e-6?1:0;
     v.u.shockAlpha.value=(.48+.38*Math.sin(p*Math.PI))*clamp(1-tail/.4);
   }
-  update(dt){for(const [k,v] of this.views)if(v.stage==='release'){
-    const step=clamp(dt,0,.20);v.netIdle+=step;v.age+=step;
-    if(v.clock!==null && v.netIdle<.40)v.age=Math.min(v.age,v.clock+.10);
-    if(v.age>(v.totalTravel||v.u.travel.value)+1.05){this._drop(k);continue;}
+  _present(k,v){
+    if(v.age>v.totalTravel+1.05){this._drop(k);return;}
     v.u.age.value=v.age;v.u.front.value=Math.min(v.u.terrainReach.value,v.age*v.speed);
     this._syncShockwave(v);
+  }
+  update(dt){for(const [k,v] of this.views)if(v.stage==='release'&&!v.authoritative){
+    const step=clamp(dt,0,.20);v.netIdle+=step;v.age+=step;
+    if(v.clock!==null && v.netIdle<.40)v.age=Math.min(v.age,v.clock+.10);
+    this._present(k,v);
   }}
 }
