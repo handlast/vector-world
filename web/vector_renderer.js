@@ -1510,7 +1510,7 @@ export class VectorArenaRenderer {
           force: orb.kind === "unlimited_purple" ? 38.0 : 28.0,
           tint: [198, 102, 255],
         });
-      } else if (orb.kind === "blue_persistent") {
+      } else if (orb.kind === "blue_persistent" && orb.output_mode !== "standby") {
         // Blue singularity gently pulls skyscraper blocks inward!
         this.carveSphere(orb.pos, 8.5, { mode: "blast", force: -14.0, tint: [72, 224, 255] });
       }

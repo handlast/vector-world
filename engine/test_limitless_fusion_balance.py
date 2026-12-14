@@ -6,6 +6,7 @@ engine = Path(__file__).resolve().parent
 if str(engine) not in sys.path:
     sys.path.insert(0, str(engine))
 
+import blue_field
 import combat_feel
 import web_bridge
 
@@ -21,14 +22,23 @@ class LimitlessFusionBalanceTest(unittest.TestCase):
         self.enemy.anchor = (48.0, -40.0)
 
     def _fuse(self):
-        # Real orb creation, homing and contact; don't stamp a fake fusion
-        # event or directly call its damage helper.
-        self.director._spawn_limitless_orb(self.bridge, self.gojo, self.enemy, "lapse_blue")
-        self.director._spawn_limitless_orb(self.bridge, self.gojo, self.enemy, "reversal_red")
+        # Put the physical Blue on the hand-to-chest lane, then fire Red
+        # through the same target-directed command used outside FPS.
+        ack = self.bridge.apply_command({"type": "player_control", "actor_id": self.gojo.identifier,
+                                         "skill_key": "2", "active": True})
+        self.assertTrue(ack["ok"], ack)
+        origin_y = self.gojo.base_y + .80 * self.bridge._body_dims(self.gojo)[1]
+        self.director._seq_id += 1
+        blue_field.create(self.director, self.bridge, self.gojo, (9., origin_y, -40.),
+                          placement=(9., origin_y, -40.))
+        self.director._release_chant(self.bridge, self.director.active_chant)
+        feel = self.bridge.game.combat_feel
         for _ in range(100):
+            feel.step_projectiles(self.bridge.game, 0.02)
             self.director._step_limitless_orbs(self.bridge, 0.02)
             for orb in self.director.limitless_orbs:
                 if orb["kind"] == "unlimited_purple":
+                    self.assertFalse(any(p.skill_name == "reversal_red" for p in feel.projectiles))
                     return orb
         self.fail("Red did not reach Blue and create a real fusion")
 

@@ -519,6 +519,17 @@ def resolve_melee_contact(game, actor, opponent, hit_pos, *, origin=None, direct
 
 
 
+def play_melee_whiff(game, director, actor):
+    """Show the next basic swing without changing combo, hit, or movement state."""
+    kit = get_melee_kit(actor.preset)
+    now = float(game.elapsed)
+    fresh = now - float(getattr(actor, "_player_combo_at", -10.0)) > COMBO_RESET_WINDOW
+    step = 0 if fresh else int(getattr(actor, "_player_combo_idx", 0)) % len(kit)
+    visuals = BASIC_ATTACK_MOTIONS.get(actor.preset, ())
+    motion = visuals[(0 if fresh else int(getattr(actor, "_basic_motion_idx", 0))) % len(visuals)] if visuals else ""
+    director._set_action(actor.identifier, kit[step].action, .30, motion=motion)
+
+
 def execute_melee_attack(bridge, actor, opponent, hit_pos, *, origin=None, imbued_skill=None, punch_direction=None) -> dict:
     until = bridge.invincible_until.get(opponent.identifier, 0.0)
     return resolve_melee_contact(bridge.game, actor, opponent, hit_pos, origin=origin, director=bridge.director,

@@ -43,7 +43,9 @@ def create(director, bridge, owner, aim, *, origin=None, placement=None):
 
 def field_packet(orb):
     focus = orb.get("focus")
-    return dict(owner=orb.get("owner"), level=orb["level"], influence_radius=RADII[orb["level"]],
+    mode = orb.get("output_mode", "active")
+    return dict(owner=orb.get("owner"), level=orb["level"], output_mode=mode, managed_output=bool(orb.get("manual_output")),
+                influence_radius=0. if mode == "standby" else RADII[orb["level"]],
                 cooldown=round(orb["cooldown"], 3), bent_count=orb["bent_count"],
                 focus_mode=focus[0] if focus else None,
                 chant_remaining=round(focus[1], 3) if focus else 0.,
@@ -152,6 +154,11 @@ def step(bridge, orb, dt):
             _voice(bridge.director, actor, orb, orb["focus"][0], "interrupted", "苍 · 续咏中断")
         return False
     if dt <= 0: return True
+    if orb.get("output_mode") == "standby":
+        # A dim anchor is still available for Red fusion, but does no physics work.
+        orb["focus"] = None
+        orb["ride_left"] = 0.
+        return True
     d = bridge.director
     orb["cooldown"] = max(0., orb["cooldown"]-dt)
     held = void_controlled(actor)

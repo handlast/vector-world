@@ -316,7 +316,7 @@ function renderFpsSkillbar(preset, watching = false) {
   const slots = isSukuna
     ? [["1","解·按住","dismantle"],["2","捌·按住","cleave"],["3","灶·开","fuga_flame"],["F","借楼突击","terrain_vault"],["5","伏魔御厨子","malevolent_shrine"],["6","世界斩","world_cutting_slash"],["R","反转","rct"],["G","换五条","swap_actor"]]
     : [["1","苍 · 点按引爆／按住操控","lapse_blue"],["2","赫","reversal_red"],["3","虚式茈","hollow_purple"],["F","苍移/借楼","terrain_vault"],["5","无量空处","unlimited_void"],["6","无限制茈","unlimited_purple"],["7","落花","falling_blossom_emotion"],["8","缩域","shrink_domain"],["R","反转","rct"],["G","换宿傩","swap_actor"]];
-  const action = ([k, lbl, icon]) => `<button type="button" class="fps-slot" data-fps-key="${k}"${k === "5" ? " data-domain-slot" : ""} aria-label="${lbl}"><kbd>${k}</kbd>${skillPixelMarkup(icon)}${lbl}</button>`;
+  const action = ([k, lbl, icon]) => `<button type="button" class="fps-slot" data-fps-key="${k}"${k === "5" ? " data-domain-slot" : ""} aria-label="${lbl}"><kbd>${k}</kbd>${skillPixelMarkup(icon)}${lbl}${!isSukuna && (k==="1" || k==="2") ? "<small data-technique-state></small>" : ""}</button>`;
   fpsUi.bar.innerHTML = `<span class="fps-who">${name} · 玩家第一视角</span>` +
     [...slots, ["LMB","平A","basic_attack"], ["Tab","锁定目标","swap_actor"], ["Space","瞬步","dash"], ["Shift","冲刺／爬墙／空闪","dash"]].map(action).join("");
 }
@@ -2258,6 +2258,13 @@ function updateImbuedPunchBursts(dt) {
     b.core.material.opacity = (1 - p) * 0.65;
   }
 }
+function thirdPersonPrimaryAttack() {
+  if (cameraMode === "player" || cameraMode === "spectate" || skillAB.active || skillAB.request
+      || sceneFramePending() || !ui.promptDock.hidden || !skillAB.dock.hidden || document.hidden) return;
+  const actor = preferredDuelist(state?.actors ?? [], playerActorId);
+  if (actor) send({type:"player_attack", actor_id:actor.id});
+}
+
 function fpsPrimaryAttack() {
   if (!fpsInputEnabled() || !playerActorId) return;
   sendFpsAction({type:"player_attack",actor_id:playerActorId,...fpsSight(fpsYaw,fpsPitch)});
@@ -2822,6 +2829,17 @@ function commitSceneFrame({ snapshot, reset }, fullVectorFrame = null) {
   }
   if (cameraMode === "player" && !skillAB.active) fpsWalkEye.push(snapshot, playerActorId, performance.now());
   else fpsWalkEye.clear();
+  const status = cameraMode === "player" && snapshot.actors.find(a=>a.id===playerActorId)?.gojo_technique;
+  if (status) {
+    for (const [key, skill] of [["1","lapse_blue"],["2","reversal_red"]]) {
+      const label = fpsUi.bar.querySelector(`[data-fps-key="${key}"] [data-technique-state]`);
+      const live = key === "1" && status.field_mode;
+      const cd = Math.ceil(status.cooldowns[skill] ?? 0);
+      const content = live ? ` · ${live === "standby" ? "留场" : "吸引"} ${Math.ceil(status.output_reserve)}%`
+        : cd > 0 ? ` · ${cd}s` : "";
+      if (label && label.textContent !== content) label.textContent = content;
+    }
+  }
   watchedHands.sync(snapshot);
   applyState(snapshot, reset, fullVectorFrame);
 }
@@ -2953,6 +2971,11 @@ function connectWebSocket() {
         else if (payload.ok && payload.triggered === "air_dash") showToast("空中瞬步");
         return;
       }
+      if (payload.command === "player_attack" && cameraMode !== "player") {
+        if (payload.reason === "target_out_of_reach") showToast("平A · 距离不够");
+        else if (payload.reason === "path_blocked") showToast("平A · 被掩体挡住");
+        return;
+      }
       if (payload.command === "player_attack" && cameraMode === "player") {
         if (payload.actor !== playerActorId) return;
         if (payload.ok && payload.target) pulseCrosshair();
@@ -2971,7 +2994,8 @@ function connectWebSocket() {
       if (payload.command === "blue_control") {
         if (!payload.ok && blueHold && payload.token === blueHold.token) {
           endBlue("cancel");
-          showToast("苍的操控已结束");
+          showToast(payload.reason === "technique_cooldown" ? `苍冷却 · ${payload.cooldown_remaining.toFixed(1)}s`
+            : payload.reason === "blue_output_depleted" ? "苍 · 咒力输出尚未恢复" : "苍的操控已结束");
         } else if (payload.outcome === "detonated") {
           fpsHands.triggerGesture("sign_blue", .30);
         }
@@ -2984,6 +3008,11 @@ function connectWebSocket() {
       // Movement/lease acknowledgements aren't ability confirmations.
       if (payload.ok && typeof payload.actor === "string" && Array.isArray(payload.pos)
         && typeof payload.blocked === "boolean" && !payload.message && !payload.summary) return;
+      if (payload.reason === "technique_cooldown") {
+        fpsHands.clearGesture();
+        showToast(`${payload.skill === "reversal_red" ? "赫" : "苍"}冷却 · ${payload.cooldown_remaining.toFixed(1)}s`);
+        return;
+      }
       const denial = {
         ct_burnout: "术式熔断中，暂时不能施术",
         world_slash_locked: "世界斩未就绪 · 五宿对决需先完成 3 次解、2 次捌",
@@ -2993,6 +3022,7 @@ function connectWebSocket() {
         insufficient_hp: "血量不足以强行恢复",
         recovery_strain_limit: "损伤达到上限，只能等待熔断结束",
         domain_unavailable: "领域没有成功展开",
+        blue_already_in_field: "苍已留场 · 按住恢复吸力，点按引爆",
         cleave_out_of_range: "捌：目标不在接触范围",
         actor_defeated: "角色已退场，无法操作",
       }[payload.reason];
@@ -3558,7 +3588,7 @@ function bindUi() {
       event.preventDefault();
       if (event.repeat) return;
       if (cameraMode === "player") fpsPrimaryAttack();
-      else if (playerActorId) send({ type:"player_attack", actor_id:playerActorId });
+      else thirdPersonPrimaryAttack();
     } else if (key === " " || key === "shift") {
       event.preventDefault();
       if (event.repeat) return;
@@ -3725,17 +3755,22 @@ function bindUi() {
       showToast(cameraMode === "fixed" ? "已锁定固定视角 (F)" : "已切回电影运镜 (F)");
     });
   }
+  document.getElementById("third-person-attack-btn").addEventListener("click", thirdPersonPrimaryAttack);
   let pointerDownPos = null;
   renderer.domElement.addEventListener("pointerdown", (e) => {
-    if (e.button===0 && cameraMode!=="player" && cameraMode!=="spectate") pointerDownPos=[e.clientX,e.clientY];
+    if (e.button===0 && cameraMode!=="player" && cameraMode!=="spectate") pointerDownPos=[e.clientX,e.clientY,e.pointerId];
     else pointerDownPos=null;
   });
+  renderer.domElement.addEventListener("pointermove", (e) => {
+    if (pointerDownPos?.[2] === e.pointerId &&
+        Math.hypot(e.clientX-pointerDownPos[0], e.clientY-pointerDownPos[1]) >= 6) pointerDownPos=null;
+  });
+  renderer.domElement.addEventListener("pointercancel", () => { pointerDownPos=null; });
   renderer.domElement.addEventListener("pointerup", (e) => {
-    if(e.button!==0 || !pointerDownPos) return;
+    if(e.button!==0 || pointerDownPos?.[2] !== e.pointerId) return;
     const dist=Math.hypot(e.clientX-pointerDownPos[0],e.clientY-pointerDownPos[1]);
     pointerDownPos=null;
-    if (!skillAB.active && !skillAB.request && cameraMode !== "player" && cameraMode !== "spectate" && dist<6 && playerActorId)
-      send({type:"player_attack",actor_id:playerActorId});
+    if (dist < 6) thirdPersonPrimaryAttack();
   });
   ui.slowmo.addEventListener("click", () => send({ type: "toggle_slowmo" }));
   ui.reset.addEventListener("click", () => send({ type: "reset" }));

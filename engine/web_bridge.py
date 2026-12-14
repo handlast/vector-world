@@ -52,6 +52,7 @@ import vector_loadout
 import tactical_combat
 import vector_rules_100
 import llm_vector_compiler
+from manual_blue_control import CAST_SECONDS, ManualBlueControl
 import shibuya_scramble_battle as scramble
 import web_movement
 import web_fps_aim
@@ -294,7 +295,6 @@ class ArenaBridge:
         self._manual_cleave_seq = 0
         self._slash_holds = {}
         self._slash_ready_at = {}
-        from manual_blue_control import ManualBlueControl
         self._manual_blue = ManualBlueControl()
         debris_batch.warmup()
         self._start_game(scene_id)
@@ -996,6 +996,8 @@ class ArenaBridge:
                     "skill_windup": skill_windup,
                     "slash_charge": self._slash_hold_state(actor),
                     "blue_control": self._manual_blue.state(self, actor.identifier),
+                    **({"gojo_technique": self._manual_blue.technique_state(self, actor.identifier)}
+                       if actor.preset == shinjuku_duel.GOJO_PRESET else {}),
                     "locomotion_mode": (
                         getattr(actor, "_shift_mode", "normal")
                         if getattr(actor, "_shift_mode", "normal") in ("sprint", "climb")
@@ -1560,6 +1562,19 @@ class ArenaBridge:
                     and boss_ai.are_factions_hostile(actor.faction, target.faction)):
                 self._spawn_skill(actor, "cleave", target=target)
 
+    def _gojo_technique_denial(self, actor, skill):
+        if actor is None or actor.preset != shinjuku_duel.GOJO_PRESET or skill not in CAST_SECONDS:
+            return None
+        ack = {"ok": False, "actor": actor.identifier, "skill": skill}
+        if skill == "lapse_blue" and (
+            actor.identifier in self._manual_blue.holds or self._manual_blue._anchor(self, actor.identifier)
+        ):
+            return {**ack, "reason": "blue_already_in_field"}
+        left = self._manual_blue.cooldown(self, actor.identifier, skill)
+        if left:
+            return {**ack, "reason": "technique_cooldown", "cooldown_remaining": round(left, 2)}
+        return None
+
     def _spawn_skill(self, actor, skill: str, *, aim=None, origin=None, target=None, point_blank=False):
         if skill in ("black_flash", "melee_strike"):
             return False
@@ -1918,12 +1933,17 @@ class ArenaBridge:
                 return {"ok": True, "skill": skill, "target": self._cast_building_black_hole()}
             if skill not in boss_ai.SKILL_DAMAGE_PROFILE:
                 raise ValueError("unsupported skill")
+            denial = self._gojo_technique_denial(actor, skill)
+            if denial:
+                return denial
             ok = self._spawn_skill(
                 actor,
                 skill,
                 origin=sight.origin if sight is not None else None,
                 aim=sight.point(100.0) if sight is not None else None,
             )
+            if ok and actor.preset == shinjuku_duel.GOJO_PRESET:
+                self._manual_blue.commit_cast(self, actor.identifier, skill)
             result = {"ok": ok, "skill": skill}
             if skill in ("cleave", "dismantle"):
                 result["actor"] = actor.identifier
@@ -2074,12 +2094,15 @@ class ArenaBridge:
                         return {"ok": True, "actor": actor.identifier, "skill": "cleave", "windup": True,
                                 "phase": "windup", "windup_remaining": CLEAVE_PLAYER_WINDUP,
                                 "pos": list(actor.anchor), "blocked": blocked}
-                    if skill in anime_director.CHANT_LIBRARY:
-                        # Player skill inputs cannot replace an in-flight chant or
-                        # skip its own release recovery. Read-only AI tells have
-                        # separate state and do not block manual casting.
-                        if self.director.active_chant is not None:
-                            return {"ok": False, "reason": "cast_busy", "skill": skill}
+                    is_chant = skill in anime_director.CHANT_LIBRARY
+                    # Preserve the in-flight chant and its release recovery before
+                    # checking whether a fresh cast is on cooldown.
+                    if is_chant and self.director.active_chant is not None:
+                        return {"ok": False, "reason": "cast_busy", "skill": skill}
+                    denial = self._gojo_technique_denial(actor, skill)
+                    if denial:
+                        return denial
+                    if is_chant:
                         if skill == "fuga_flame" and actor.preset == shinjuku_duel.SUKUNA_PRESET:
                             if actor.identifier in self._slash_holds:
                                 return {"ok": False, "reason": "cast_busy", "skill": skill}
@@ -2089,6 +2112,8 @@ class ArenaBridge:
                                         "pos": list(actor.anchor), "blocked": blocked}
                         if not self.director.start_chant(self, actor, skill, sight=sight):
                             return {"ok": False, "reason": "cast_unavailable", "skill": skill}
+                        if actor.preset == shinjuku_duel.GOJO_PRESET:
+                            self._manual_blue.commit_cast(self, actor.identifier, skill)
                     else:
                         target = ((self._fps_trace(actor, sight, 3.5)[1] if sight else self._opponent(actor))
                                   if skill == "dismantle" else None)
@@ -2173,22 +2198,28 @@ class ArenaBridge:
                     }
                 hit_pos = sight.point(dist)
             else:
+                import melee_combos
+                def miss(reason):
+                    melee_combos.play_melee_whiff(self.game, self.director, actor)
+                    return {"ok": False, "reason": reason, "command": kind,
+                            "actor": actor.identifier,
+                            **({"imbued_consumed": imbued_skill} if imbued_skill else {})}
                 # Legacy non-FPS camera control: preserve target-facing combos,
                 # but NEVER move the attacker as a side effect of a punch.
                 opponent = self._opponent(actor)
                 if opponent is None or abs(actor.base_y-opponent.base_y)>3.0 or _distance(actor.anchor, opponent.anchor)>3.5:
-                    return {
-                        "ok": False,
-                        "reason": "target_out_of_reach",
-                        **({"imbued_consumed": imbued_skill} if imbued_skill else {}),
-                    }
-                if self._player_sweep(actor).resolve(actor.anchor,opponent.anchor)[1]:
-                    return {
-                        "ok": False,
-                        "reason": "path_blocked",
-                        **({"imbued_consumed": imbued_skill} if imbued_skill else {}),
-                    }
-                hit_pos = boss_ai._actor_pos(opponent)
+                    return miss("target_out_of_reach")
+                # Use the actual arm-height segment, not the movement sweep:
+                # nearby sidewalk edges must not eat a punch. A solid wall still does.
+                origin = (actor.anchor[0], actor.base_y + self._body_dims(actor)[0], actor.anchor[1])
+                point = (opponent.anchor[0], opponent.base_y + self._body_dims(opponent)[1] * .62, opponent.anchor[1])
+                gap = math.dist(origin, point)
+                if gap > 1e-5:
+                    ray = web_fps_aim.Sight(origin, tuple((b-a)/gap for a,b in zip(origin,point)))
+                    wall = web_fps_aim._solid(self, ray, gap)
+                    if wall is not None and wall < gap - .01:
+                        return miss("path_blocked")
+                hit_pos = point
 
             import melee_combos
             before = opponent.hp
@@ -2201,6 +2232,8 @@ class ArenaBridge:
                 imbued_skill=imbued_skill,
                 punch_direction=sight.direction if sight else None,
             )
+            if not result.get("ok") and sight is None:
+                melee_combos.play_melee_whiff(self.game, self.director, actor)
             combat_feel.confirm_player_hit(actor, opponent, before - opponent.hp, critical=result.get("black_flash"))
             return result
         if kind == "player_traverse":

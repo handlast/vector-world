@@ -142,3 +142,59 @@ class ManualBlueControlTest(unittest.TestCase):
         event, = self.b.public_state()["director"]["blue_resolutions"]
         self.assertEqual((event["field_id"], event["kind"], event["point"]),
                          (None, "detonated", out["point"]))
+
+    def test_standby_keeps_identity_and_spends_less_without_attraction(self):
+        self.command("start")
+        self.time(.30)
+        orb = self.anchor()
+        self.command("release")
+        before = self.b._manual_blue.reserve[self.g.identifier]
+        self.time(.50, dt=.50)
+        self.assertAlmostEqual(before - self.b._manual_blue.reserve[self.g.identifier], .50)
+        self.assertEqual(orb["output_mode"], "standby")
+        with patch.object(self.b.game, "destruct_environment") as destroy, patch("blue_field.move_loose") as pull:
+            self.b.director._step_limitless_orbs(self.b, .05)
+            destroy.assert_not_called()
+            pull.assert_not_called()
+        self.assertTrue(self.command("start", token=2)["ok"])  # still on placement CD
+        self.time(.31)
+        self.assertEqual(orb["output_mode"], "standby")
+        self.time(.71, dt=.10)
+        self.assertEqual(orb["output_mode"], "active")
+        self.assertIs(self.anchor(), orb)
+        self.s.anchor = (orb["pos"][0] + 4., orb["pos"][2])
+        with patch("blue_field.clear_segment", return_value=True), patch.object(self.b, "_move_player") as move:
+            self.b.director._step_limitless_orbs(self.b, .05)
+            self.assertLess(move.call_args.args[1], 0.)
+        before = self.b._manual_blue.reserve[self.g.identifier]
+        self.time(.20, dt=.20)
+        self.assertAlmostEqual(before - self.b._manual_blue.reserve[self.g.identifier], 2.)
+        self.command("release", token=2)
+        self.assertEqual(orb["output_mode"], "standby")
+        self.b._manual_blue.reserve[self.g.identifier] = .01
+        self.time(.10, dt=.10)
+        self.b.director._step_limitless_orbs(self.b, .10)
+        self.assertIsNone(self.anchor())
+        self.assertEqual(self.b.public_state()["director"]["blue_resolutions"][-1]["kind"], "expired")
+
+    def test_independent_cast_cooldowns_and_no_direct_command_bypass(self):
+        self.command("start")
+        self.time(.10)
+        self.assertEqual(self.command("release")["outcome"], "detonated")
+        self.assertEqual(self.command("start", token=2)["reason"], "technique_cooldown")
+        def cast(slot):
+            return self.b.apply_command(dict(type="player_control", actor_id=self.g.identifier,
+                                            active=True, view="first_person", yaw=-math.pi/2, pitch=0,
+                                            skill_key=slot))
+        self.assertTrue(cast("2")["ok"])
+        direct = self.b.apply_command(dict(type="cast_skill", actor_id=self.g.identifier, skill="reversal_red"))
+        self.assertEqual(direct["reason"], "technique_cooldown")
+        self.assertEqual(cast("1")["reason"], "cast_busy")
+        self.b.director.active_chant = None  # finished/interrupt does not reset CD
+        self.assertEqual(cast("1")["reason"], "technique_cooldown")
+        self.b.game.elapsed += blue.CAST_SECONDS["lapse_blue"]
+        self.assertEqual(cast("2")["reason"], "technique_cooldown")
+        self.assertTrue(self.command("start", token=3)["ok"])
+        self.command("cancel", token=3)
+        self.b.game.elapsed += blue.CAST_SECONDS["reversal_red"] - blue.CAST_SECONDS["lapse_blue"]
+        self.assertTrue(cast("2")["ok"])

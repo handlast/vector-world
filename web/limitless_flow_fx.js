@@ -81,13 +81,14 @@ export function syncLimitlessField(flow,packet) {
   // A cosmetic current inside the reported influence; never depict it as an
   // extra damage boundary. Radius of expanding fusion is the server radius.
   const r=Math.max(.01,Number(packet.radius)||.01);
-  flow.root.scale.setScalar(r);
+  const standby=flow.kind==="blue" && packet.output_mode==="standby";
+  flow.root.scale.setScalar(r*(standby?.53:1));
   if(flow.kind==="blue"){
     const influence=Number(packet.influence_radius);
     flow.reach=Number.isFinite(influence)&&influence>0 ? clamp(influence/(r*3.3),.65,2.3):1;
-    flow.rate=1+.22*(clamp(Number(packet.level)||1,1,3)-1);
+    flow.rate=standby?.25:1+.22*(clamp(Number(packet.level)||1,1,3)-1);
   }
-  if(Number.isFinite(packet.duration)&&Number.isFinite(packet.remaining))
+  if(!packet.managed_output && Number.isFinite(packet.duration)&&Number.isFinite(packet.remaining))
     flow.elapsed=Math.max(0,packet.duration-packet.remaining);
 }
 export function advanceLimitless(flow,dt) {
