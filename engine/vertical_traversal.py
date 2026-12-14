@@ -3,7 +3,7 @@ import math
 
 import numpy as np
 
-from web_movement import PlayerSweep
+from web_movement import PlayerSweep, swept_box_intervals
 
 GRAVITY = 34.
 AIR_VY = 24.
@@ -38,26 +38,51 @@ def _wall_ahead(game, actor, direction, sweep):
         return False
     vec = game.collision.vector_buildings
     half_height = min(1.9, (sweep.head - sweep.feet) * .34)
-    x = actor.anchor[0] + direction[0] * (sweep.radius + 1.0)
-    z = actor.anchor[1] + direction[1] * (sweep.radius + 1.0)
-    # Only attached building pixels are useful purchase for a wall-run.
-    # Keep transient debris/claimed positions from becoming climbable walls.
-    # World positions for these static cells come from the same live raster.
+    ys = (sweep.feet + .65, sweep.feet + .65 + half_height)
+    # Same footprint and slab test as horizontal movement. A single sample
+    # a metre behind the contact misses chamfers and exposed breach edges.
+    x, z = actor.anchor
+    dx, dz = delta = (direction[0] * 1.25, direction[1] * 1.25)
     slash = game.slash_system
     cell = slash.environment_cell_size
-    p = vec.half_max + .28
-    ys = (sweep.feet + .65, sweep.feet + .65 + half_height)
-    roi = [range(math.floor((lo-p)/cell), math.floor((hi+p)/cell)+1)
-           for lo,hi in ((x,x),(ys[0],ys[1]),(z,z))]
+    p = vec.half_max + sweep.radius + .15
+    roi = [range(math.floor((min(a,b)-p)/cell), math.floor((max(a,b)+p)/cell)+1)
+           for a,b in ((x,x+dx),ys,(z,z+dz))]
     ix = np.fromiter((i for a in roi[0] for b in roi[1] for c in roi[2]
                       for i in slash.environment_cells.get((a,b,c),())), dtype=np.intp)
-    ix = ix[vec.solid[ix] & game.rasterizer.active[ix] & ~slash.claimed[ix]]
-    if not len(ix):
-        return False
-    pos = game.rasterizer.positions[ix] + game.rasterizer.offsets[ix]
-    half = vec.half_sizes[ix]
-    same = (abs(pos[:,0]-x) <= half+.28) & (abs(pos[:,2]-z) <= half+.28)
-    return all(np.any(same & (abs(pos[:,1]-y) <= half+.15)) for y in ys)
+    raster = game.rasterizer
+    live = vec.solid[ix] & raster.active[ix] & ~slash.claimed[ix]
+    claimed = getattr(game, "_destruction_claimed", None)
+    if claimed is not None:
+        live &= ~claimed[ix]
+    ix = ix[live]
+    if len(ix):
+        pos = raster.positions[ix] + raster.offsets[ix]
+        half = vec.half_sizes[ix]
+        near, far = swept_box_intervals(pos, half + sweep.radius, actor.anchor, delta)
+        # Legacy oversized wall cells sometimes already overlap the body.
+        # Only accept those if a forward probe still points into the wall.
+        reach = sweep.radius + 1.
+        inside = ((abs(pos[:,0] - (x+direction[0]*reach)) <= half+.28)
+                  & (abs(pos[:,2] - (z+direction[1]*reach)) <= half+.28))
+        hits = (near <= 1.) & (far > 0.) & (near < far) & ((near >= -1e-5) | inside)
+        if hits.any():
+            y = pos[:,1]
+            # Require both bands at the same contact depth. Use authored
+            # vertical pitch as before: grounded cities flatten the first
+            # row visually, leaving a sub-body gap under the next row.
+            low = hits & (abs(y-ys[0]) <= half+.15)
+            high = hits & (abs(y-ys[1]) <= half+.15)
+            if low.any() and high.any():
+                entry = max(0., near[low].min(), near[high].min())
+                contact = (near <= entry) & (entry < far)
+                if (contact & low).any() and (contact & high).any():
+                    return True
+    # The 10 km scene also has physical, streamed buildings with no voxel
+    # owner. Their mounted collider is the authority, not the skyline mesh.
+    from world_game import PLAYER_RADIUS
+    top = game.collision.mounted_macro_top(x+dx, z+dz, margin=PLAYER_RADIUS)
+    return top is not None and ys[1] <= top
 
 
 def launch(game, actor, direction=(0.,0.), *, wall_only=False):
@@ -199,11 +224,17 @@ def shift_status(actor) -> dict:
     }
 
 
+def _shift_clock(game):
+    # The standalone simulator does not have the bridge's real-time clock.
+    return max(float(getattr(game, "elapsed", 0.)), float(getattr(game, "_input_elapsed", 0.)))
+
+
 def shift_down(game, actor) -> dict:
     if immobilized(actor):
         return {"ok": False, "action": "shift_down", "reason": "immobilized", **shift_status(actor)}
-    now = float(getattr(game, "elapsed", 0.0))
-    if getattr(actor, "_shift_down_at", None) is None:
+    now = _shift_clock(game)
+    if getattr(actor, "_shift_down_at", None) is None or getattr(actor, "_shift_mode", "") == "normal":
+        actor._shift_tap_armed = True
         actor._shift_down_at = now
         actor._shift_mode = "pending"
     return {"ok": True, "action": "shift_down", "mode": actor._shift_mode, **shift_status(actor)}
@@ -221,7 +252,8 @@ def _crest_height(game, actor, unit, sweep):
         return None
     # Don't mistake an opening high on the facade for a landing: check
     # the live tread and the entire swept corridor at the proposed height.
-    if abs(sweep.vertical_limit(top + .03, top - .15, point) - top) > .04:
+    if (abs(sweep.vertical_limit(top + .03, top - .15, point) - top) > .04
+            and game.collision.mounted_macro_top(*point) != top):
         return None
     rise = max(0., top - actor.base_y)
     sweep.feet += rise
@@ -240,9 +272,12 @@ def shift_hold(game, actor, direction=(0.0, 0.0), dt: float = 1.0 / 60.0) -> dic
         actor._shift_down_at = None
         actor._shift_mode = "normal"
         return {"ok": False, "action": "shift_hold", "reason": "immobilized", **shift_status(actor)}
-    now = float(getattr(game, "elapsed", 0.0))
+    now = _shift_clock(game)
     down_at = getattr(actor, "_shift_down_at", None)
     if down_at is None:
+        # A held packet after an interruption may resume sprinting but is
+        # never a new tap. Only an explicit key-down can arm a dash.
+        actor._shift_tap_armed = False
         actor._shift_down_at = now
         actor._shift_mode = "pending"
         return {"ok": True, "action": "shift_hold", "mode": "pending", **shift_status(actor)}
@@ -292,7 +327,7 @@ def shift_hold(game, actor, direction=(0.0, 0.0), dt: float = 1.0 / 60.0) -> dic
 
 def shift_up(bridge, actor, command: dict, forward: float, strafe: float) -> dict:
     game = bridge.game
-    now = float(getattr(game, "elapsed", 0.0))
+    now = _shift_clock(game)
     down_at = getattr(actor, "_shift_down_at", None)
     prev_mode = str(getattr(actor, "_shift_mode", "normal") or "normal")
     actor._shift_down_at = None
@@ -303,7 +338,8 @@ def shift_up(bridge, actor, command: dict, forward: float, strafe: float) -> dic
 
     held = now - float(down_at)
     # Hold (>= 180ms) or already entered sprint/climb/air_hold: exit cleanly without dashing
-    if held + 1e-9 >= SHIFT_HOLD_THRESHOLD or prev_mode in ("sprint", "climb", "air_hold"):
+    if (held + 1e-9 >= SHIFT_HOLD_THRESHOLD or prev_mode in ("sprint", "climb", "air_hold")
+            or not getattr(actor, "_shift_tap_armed", False)):
         return {
             "ok": True,
             "action": "shift_up",

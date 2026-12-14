@@ -924,6 +924,18 @@ class WorldCollision:
             for hole in self.holes.values()
         )
 
+    def mounted_macro_top(self, x, z, *, margin=0.0):
+        """Only physical, resident district buildings. Never visual survey proxies."""
+        if self._district_index is None:
+            return None
+        for box in self._district_index.at(x, z, swept_move=False):
+            if (isinstance(box, BoxCollider) and box.label == "macro-building"
+                    and id(box) not in self.breached_colliders and box.height >= 4.
+                    and abs(x - box.x) <= box.half_width + margin
+                    and abs(z - box.z) <= box.half_depth + margin):
+                return box.height
+        return None
+
     def rooftop_height(self, x, z, current_y=0.0):
         """Return rooftop elevation if (x, z) lies on an intact building roof reachable from current_y."""
         best_h = 0.0

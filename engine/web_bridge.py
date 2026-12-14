@@ -849,8 +849,15 @@ class ArenaBridge:
         import vertical_traversal as traversal
         actor, direction, shift, remaining = self._walk_intent
         if (not getattr(actor, "_player_controlled", False) or traversal.immobilized(actor)
-                or void_controlled(actor) or real_dt > remaining or real_dt > .08):
+                or void_controlled(actor)):
             self._stop_walk(actor, cancel_shift=True)
+            return
+        if real_dt > remaining or real_dt > .08:
+            # Expire motion, not the physical key. Disable climbing immediately
+            # (gravity must resume) and never repay missed steps. A fresh held
+            # packet can resume the same gesture without a new 180 ms delay.
+            self._stop_walk(actor)
+            actor._shift_mode = "normal"
             return
         self._walk_intent = actor, direction, shift, remaining - real_dt
         if shift:
@@ -1358,7 +1365,11 @@ class ArenaBridge:
         }
         effective_dt = max(0.0, min(0.08, float(dt) * float(self.game.time_scale)))
         self._sync_macro_streamer()
-        self._advance_walk(effective_dt, max(0., float(dt)))
+        real_dt = max(0., float(dt))
+        self._advance_walk(effective_dt, real_dt)
+        # Input duration is real time, even through slow motion or capped sim
+        # ticks. Only simulation time can produce movement.
+        self.game._input_elapsed = getattr(self.game, "_input_elapsed", 0.) + real_dt
         self.game.update(effective_dt)
         for _a in self.game.roster.actors.values():
             if getattr(_a, "_hit_flash", 0.0) > 0.0:
@@ -1959,6 +1970,9 @@ class ArenaBridge:
             # Opt in explicitly: replay/legacy commands still move exactly once.
             live_walk = command.get("continuous_walk") is True and is_active and not dash_now
             if live_walk:
+                if not shift_held and getattr(actor, "_shift_down_at", None) is not None:
+                    # A current unmodified walk also clears a missed key-up.
+                    self._stop_walk(actor, cancel_shift=True)
                 mv = self._player_direction(actor, command, forward, strafe)
                 norm = max(1., math.hypot(*mv))
                 self._walk_intent = actor, (mv[0] / norm, mv[1] / norm), shift_held, .100
@@ -2213,11 +2227,9 @@ class ArenaBridge:
                 raise ValueError("player actor unavailable")
             phase = str(command.get("phase", "")).strip().lower()
             if phase in ("up", "cancel"):
-                self._stop_walk(actor)
+                # Never leave a suspended hold armed when control is lost.
+                self._stop_walk(actor, cancel_shift=phase == "cancel" or void_controlled(actor))
             if phase == "cancel":
-                # Losing focus must never be treated as a short tap dash.
-                actor._shift_down_at = None
-                actor._shift_mode = "normal"
                 return {"ok": True, "command": kind, "actor": actor.identifier, "triggered": "none"}
             if void_controlled(actor):
                 return _void_control_ack(actor, kind, pos=list(actor.anchor), blocked=True)

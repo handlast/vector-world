@@ -18,6 +18,24 @@ _MAX_STEP = 0.6
 _SOLE_RADIUS = 0.22  # finite footprint bridges sub-voxel rooftop seams, not a missing tile
 
 
+def swept_box_intervals(centers, half, start, delta):
+    """Entry/exit fractions for a horizontal sweep against expanded boxes."""
+    lower, upper = -np.inf, np.inf
+    # Minkowski expand each box by the radius of the player's footprint,
+    # then solve exact segment-vs-box slab intervals in the XZ plane.
+    for coord, origin, d in ((centers[:, 0], start[0], delta[0]),
+                             (centers[:, 2], start[1], delta[1])):
+        near, far = coord - half - origin, coord + half - origin
+        if abs(d) < 1e-9:
+            inside = (near < 0.0) & (far > 0.0)
+            lower = np.maximum(lower, np.where(inside, -np.inf, np.inf))
+        else:
+            u0, u1 = near / d, far / d
+            lower = np.maximum(lower, np.minimum(u0, u1))
+            upper = np.minimum(upper, np.maximum(u0, u1))
+    return lower, upper
+
+
 def _nearby_boxes(game, solid, half_sizes, half_max, start, end, feet, head, radius):
     raster = game.rasterizer
     slash = game.slash_system
@@ -246,19 +264,7 @@ class PlayerSweep:
         if not len(centers):
             return 1.0
         delta = (end[0] - start[0], end[1] - start[1])
-        lower, upper = -np.inf, np.inf
-        # Minkowski expand each box by the radius of the player's footprint,
-        # then solve exact segment-vs-box slab intervals in the XZ plane.
-        for coord, origin, d in ((centers[:, 0], start[0], delta[0]),
-                                 (centers[:, 2], start[1], delta[1])):
-            near, far = coord - half - origin, coord + half - origin
-            if abs(d) < 1e-9:
-                inside = (near < 0.0) & (far > 0.0)
-                lower = np.maximum(lower, np.where(inside, -np.inf, np.inf))
-            else:
-                u0, u1 = near / d, far / d
-                lower = np.maximum(lower, np.minimum(u0, u1))
-                upper = np.minimum(upper, np.maximum(u0, u1))
+        lower, upper = swept_box_intervals(centers, half, start, delta)
         hits = (upper > 0.0) & (lower < 1.0) & (lower < upper)
         distance = math.hypot(*delta)
         initial = hits & (lower < 0.0)
