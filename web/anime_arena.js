@@ -39,6 +39,7 @@ import { AnimeAudioSynth } from "/anime_audio.js";
 import { AnimeCombatRig } from "/anime_combat_rig.js";
 import { DualScaleArenaRig } from "/prototypes/dual_scale_arena_rig.js";
 import { DomainClashVfx } from "/domain_clash_vfx.js";
+import { ScrambleDirectorSight } from "/arena/scramble_director_sight.js";
 import { CinematicCameraRig } from "/cinematic_camera_rig.js";
 import { autonomousDuel, cinematicSubjects } from "/arena/duel_motion_and_camera_framing.js";
 import { tenShadowsLabels } from "/ten_shadows_status.js";
@@ -147,9 +148,13 @@ scene.fog = new THREE.FogExp2(0x34304b, 0.0072);
 const vectorRenderer = new VectorArenaRenderer(scene);
 const macroCityRenderer = new MacroCityRenderer(scene);
 const survey = new ScrambleBattleLod(vectorRenderer.envLayer);
+let directorSight = null;
 function applyArenaVectors(buffer) {
   if (!vectorRenderer.applyBinaryFrame(buffer, currentScene)) return false;
-  if (currentScene === SCRAMBLE) survey.sync(buffer);
+  if (currentScene === SCRAMBLE) {
+    survey.sync(buffer);
+    directorSight?.sync(vectorRenderer.envLayer, survey.manifest, buffer);
+  }
   return true;
 }
 const shrineSupport = (x,z,ceiling) => usesVectorCity() ? vectorRenderer.supportBelow(x,z,ceiling) : .02;
@@ -2151,6 +2156,7 @@ function setCameraMode(mode) {
   }
   fpsHands.clearGesture();
   cameraMode = next[0];
+  directorSight = null;
   document.body.classList.toggle("camera-cinematic", cameraMode === "cinematic");
   if (cameraMode === "cinematic") cinematicRig.resetPresentation(state);
   ui.cameraModeLabel.textContent = next[1];
@@ -2329,6 +2335,7 @@ function syncFirstPersonLens() {
 
 function updateCamera(dt) {
   if (skillAB.active) {
+    directorSight = null;
     fpsHands.setVisible(false);
     if (camera.fov !== COMPARISON_FOV) {
       camera.fov = COMPARISON_FOV;
@@ -2502,7 +2509,9 @@ function updateCamera(dt) {
       return;
     }
     const activeChant = state?.director?.chant;
-    if (cameraMode === "cinematic" && !cinematicSubjects(state) && activeChant && !activeChant.released && !state?.world_slash_windup) {
+    const subjects = cameraMode === "cinematic" ? cinematicSubjects(state) : null;
+    if (!subjects) directorSight = null;
+    if (cameraMode === "cinematic" && !subjects && activeChant && !activeChant.released && !state?.world_slash_windup) {
       const casterPos = new THREE.Vector3(...activeChant.origin);
       const targetPos = new THREE.Vector3(...activeChant.target);
       const lookDir = targetPos.clone().sub(casterPos);
@@ -2526,7 +2535,16 @@ function updateCamera(dt) {
       controls.update();
       return;
     }
+    // Build on entry only; player, AI first-person, free and fixed views
+    // never maintain a visibility index. Reentry sees the latest live slots.
+    if (currentScene === SCRAMBLE && survey.manifest?.parts?.length && vectorRenderer.hasReceivedFrame && subjects) {
+      if (!directorSight) {
+        directorSight = new ScrambleDirectorSight();
+        directorSight.sync(vectorRenderer.envLayer, survey.manifest);
+      }
+    } else directorSight = null;
     const handled = cinematicRig.update(dt, state, {
+      streetSight: directorSight,
       cameraMode,
       now,
       domainWide,
@@ -3229,6 +3247,7 @@ function applyState(payload, reset, fullVectorFrame) {
     manualCameraUntil = 0;
     currentPhase = 0;
     vectorRenderer.clear();
+    directorSight = null;
     survey.reset(currentScene === SCRAMBLE ? payload.survey_battle : null);
     if (currentScene === SCRAMBLE && !vectorMode) {
       vectorMode = true;
@@ -3940,7 +3959,9 @@ window.__ANIME_ARENA__ = {
       cameraMode: skillAB.active ? "fixed" : cameraMode,
       viewCamera: { position: camera.position.toArray(), rotation: camera.quaternion.toArray(), fov: camera.fov },
       duelReadability: !skillAB.active && cameraMode === "cinematic" && cinematicSubjects(state) && cinematicRig.duelShot.lastFrame ? {
-        shot: "shared_two_shot",
+        shot: cinematicRig.duelShot.lastFrame.subjectIds.length > 1 ? "shared_two_shot" : "lead_follow",
+        subjectIds: [...cinematicRig.duelShot.lastFrame.subjectIds],
+        routeBeat: cinematicRig.duelShot.lastFrame.routeBeat,
         cameraEye: camera.position.toArray(),
         target: controls.target.toArray(),
         fov: camera.fov,

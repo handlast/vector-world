@@ -1122,6 +1122,12 @@ class ArenaBridge:
                         "color": "#ff7c63" if chunk.mode in ("blast", "shred") else "#b99cff",
                     }
                 )
+                # Expose only visible hinge motion. Debris indexes are
+                # reused, so the observer deduplicates by world pivot.
+                if (self.scene_id == scramble.SCENE and
+                        getattr(block, "collapse_phase", "") == "tilting" and
+                        block.hinge_pivot is not None):
+                    blocks[-1]["tilt_pivot"] = [round(float(v), 3) for v in block.hinge_pivot]
         return blocks[:256]
 
     def _serialize_projectiles(self):

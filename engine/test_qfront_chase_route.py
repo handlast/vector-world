@@ -109,8 +109,14 @@ class QfrontChaseRoute(unittest.TestCase):
         curve = skill_effects.SpatialCurve(((-40., y, -45.), (10., y, -45.)), (50.,), 50.)
         debris.shred_curve(game, curve, 1., strength=2., shape_hits=notch)
         self.assertEqual(game._last_structural_collapse["collapse_mode"], "tilt_topple")
+        pivot = game._last_structural_collapse["tilt_info"]["pivot"]
+        self.assertEqual(
+            {tuple(b["tilt_pivot"]) for b in bridge._serialize_rigid_blocks() if "tilt_pivot" in b},
+            {tuple(round(float(v), 3) for v in pivot)},
+        )
         for _ in range(140):
             debris.update(game, 1 / 60.)
+        self.assertFalse(any("tilt_pivot" in b for b in bridge._serialize_rigid_blocks()))
 
         landing, blocked = sweep.resolve(self.player.anchor, (-11., -42.))
         self.assertTrue(blocked)
