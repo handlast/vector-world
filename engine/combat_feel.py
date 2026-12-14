@@ -143,6 +143,10 @@ PROJECTILE_VISUALS = {
 }
 
 
+# Native round-ending imaginary-mass radius; independent of shot body radius.
+PURPLE_TERMINAL_RADIUS = {"hollow_purple": 12., "unlimited_purple": 13.}
+
+
 class CombatFeelEngine:
     """Universal hitstop, screen shake, 3D floating combat callouts, and physical projectiles."""
 
@@ -184,18 +188,37 @@ class CombatFeelEngine:
         })
 
     def record_projectile_event(self, proj, kind: str, point, **extra):
+        self._record_projectile_receipt(proj.identifier, proj.owner_id, proj.skill_name, kind, point, **extra)
+
+    def _record_projectile_receipt(self, shot_id, owner_id, skill, kind, point, **extra):
         self._projectile_event_seq += 1
         entry = {
             "seq": self._projectile_event_seq,
-            "id": proj.identifier,
-            "owner_id": proj.owner_id,
-            "skill": proj.skill_name,
+            "id": shot_id,
+            "owner_id": owner_id,
+            "skill": skill,
             "kind": kind,
             "point": [round(float(v), 3) for v in point],
         }
         if extra:
             entry.update(extra)
         self.projectile_events.append(entry)
+
+    def resolve_purple_burst(self, game, point, *, burst_id, owner_id, skill, radius, reason):
+        """Start both the bounded ruin wave and its one visual receipt."""
+        import scene_destruction
+        speed = 32.0
+        if getattr(game, "rasterizer", None) is not None:
+            scene_destruction.queue_wave(game, "erase", point, radius, strength=2.6,
+                                         edge_strength=1.9, speed=speed)
+        self._record_projectile_receipt(burst_id, owner_id, skill, "purple_burst", point,
+                                        radius=radius, speed=speed, target_kind=reason)
+
+    def _finish_native_purple(self, game, proj, point, reason):
+        radius = PURPLE_TERMINAL_RADIUS.get(proj.skill_name)
+        if radius is not None and proj.cast_plan is None:
+            self.resolve_purple_burst(game, point, burst_id=proj.identifier, owner_id=proj.owner_id,
+                                      skill=proj.skill_name, radius=radius, reason=reason)
 
     def observe_skill_contact(self, skill, kind, *, point, direction, actor_id, target_id=None, damage=0.0, variant=None, charge=0.0, **shape):
         if skill not in ("dismantle", "cleave"):
@@ -735,6 +758,7 @@ class CombatFeelEngine:
                     if stopped:
                         proj.position[:] = impact
                         self._resolve_loadout_terminal(game, proj, "on_block", impact, reason="terrain")
+                        self._finish_native_purple(game, proj, impact, "terrain")
                         self.spawn_text(proj.position, "IMPACT!", proj.color, duration=0.8)
                         dead_ids.add(proj.identifier)
 
@@ -985,6 +1009,8 @@ class CombatFeelEngine:
                             target=target.identifier, point=(tx, ty, tz),
                             damage=round(max(0.0, hp_before - target.hp), 2),
                         )
+                    if actual > 0.0:
+                        self._finish_native_purple(game, proj, (cx, cy, cz), "actor")
                     if proj.skill_name == "reversal_red" and actual > 0.0:
                         self.record_projectile_event(proj, "red_impact", (cx, cy, cz),
                                                      target_kind="actor", target_id=target.identifier)
@@ -1009,6 +1035,7 @@ class CombatFeelEngine:
         for proj in expirations:
             if proj.identifier not in dead_ids:
                 self._resolve_loadout_terminal(game, proj, "on_expire", proj.position, reason="lifetime")
+                self._finish_native_purple(game, proj, proj.position, "lifetime")
                 # Only a genuine timeout: last-segment hits, clashes and fusions already own their end.
                 if proj.skill_name == "reversal_red":
                     self.record_projectile_event(proj, "red_expire", proj.position, target_kind="lifetime")

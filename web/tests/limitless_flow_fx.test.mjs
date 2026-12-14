@@ -134,3 +134,23 @@ test("Blue streams taper inward and Red's animated pressure arcs remain behind i
   advanceLimitless(blue,.063);advanceLimitless(red,.063);
   assert.ok(b.material.uniforms.time.value>.06 && g.material.uniforms.time.value>.06);
 });
+
+test("Purple burst expands to authoritative radius and ignores replayed receipts on reset", async () => {
+  const {Scene}=await import("three");
+  const {PurpleContactAccent}=await import("../purple_energy_fx.js");
+  const art=new PurpleContactAccent(new Scene());
+  const receipt={seq:9,kind:"purple_burst",skill:"unlimited_purple",point:[1,2,3],radius:24,speed:32};
+  art.reset([receipt]);
+  art.sync([receipt]);
+  assert.equal(art.update(.1),0);
+  art.sync([{...receipt,seq:10}]);
+  assert.ok(art.update(.08)>.6);
+  const first=art.mesh.scale.x;
+  art.update(.22);
+  assert.ok(art.mesh.scale.x>first*2.5);
+  const expanded=art.mesh.scale.x;
+  art.sync([{...receipt,seq:10}]);
+  art.update(.2);
+  assert.ok(art.mesh.scale.x>=expanded);
+  assert.equal(art.update(1),0);
+});

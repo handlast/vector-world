@@ -20,3 +20,14 @@ test("a ready fighter can still be unable to counter if the two fields do not in
  const label=domainHudChips({state:"ready",energy:{mode:"effective_infinite"},counter_reason:"out_of_range"}).at(-1).label;
  assert.equal(label,"未对拼：两域范围不相交");
 });
+
+test("distinguishes ordinary flame, ready paid Furnace, and contested windup", () => {
+  const base = {state:"active", energy:{mode:"finite",current:30,maximum:100}};
+  const show = furnace => domainHudChips({...base, furnace}).at(-1);
+  const low = show({state:"collecting",fuel:28.9});
+  assert.equal(low.label, "粉尘 28/100");
+  assert.match(low.hint,/普通火焰/);
+  assert.equal(show({state:"ready",fuel:100}).label, "3 灶·开就绪");
+  assert.equal(show({state:"ready",fuel:100,clashing:true}).label, "灶·开 · 对拼中");
+  assert.equal(show({state:"charging",remaining:.45}).label, "灶·开引燃 0.5s");
+});

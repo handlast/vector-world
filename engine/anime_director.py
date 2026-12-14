@@ -12,7 +12,6 @@ import boss_ai
 import blue_field
 from domain_engine import void_controlled
 import web_fps_aim
-import scene_destruction
 
 import math
 from collections import deque
@@ -24,6 +23,7 @@ import shinjuku_duel
 FUSION_DAMAGE = 320.0
 FUSION_START_RADIUS = 5.5
 FUSION_END_RADIUS = 20.0
+FUSION_TERRAIN_RADIUS = 24.0
 
 
 @dataclass(frozen=True)
@@ -1047,13 +1047,14 @@ class AnimeBattleDirector:
                         # FUSION! Consume both orbs and detonate Unlimited Hollow Purple!
                         blue["remaining"] = 0.0
                         self._seq_id += 1
-                        # Real Python Vector Physics: Unlimited Hollow Purple obliterates skyscrapers & triggers structural collapse!
-                        scene_destruction.destroy(
-                            bridge.game, "erase", (blue["pos"][0], blue["pos"][1], blue["pos"][2]),
-                            radius=24.0, strength=2.6, check_collapse=True,
+                        # The expanding front owns building claims, not an instant all-radius operation.
+                        burst_id = f"unlim-purple-{self._seq_id}"
+                        bridge.game.combat_feel.resolve_purple_burst(
+                            bridge.game, blue["pos"], burst_id=burst_id, owner_id=blue["owner"],
+                            skill="unlimited_purple", radius=FUSION_TERRAIN_RADIUS, reason="fusion",
                         )
                         fusion = {
-                            "id": f"unlim-purple-{self._seq_id}",
+                            "id": burst_id,
                             "kind": "unlimited_purple",
                             "pos": [blue["pos"][0], blue["pos"][1], blue["pos"][2]],
                             "vel": [0.0, 0.0, 0.0],

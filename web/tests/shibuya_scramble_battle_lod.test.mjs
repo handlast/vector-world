@@ -56,3 +56,28 @@ test("only the affected owner and floor tile reveal VEC1 until restoration; sour
   assert.deepEqual(lod.diagnostics.exposed,[]);
   assert.equal(lod.texture.image.data[2],0);
 });
+
+test("cold furnace soot darkens intact street paint without pretending terrain shifted", () => {
+  const layer = {posArray:new Float32Array(count*3), materialArray:new Uint16Array(count),
+    colorArray:new Uint8Array(count*4).fill(51)};
+  for(let i=0; i<floor;i++)layer.posArray[3*i+1]=-.28;
+  const lod = new ScrambleBattleLod(layer);
+  lod.reset(manifest);
+  lod.original = {pos:layer.posArray.slice(),mat:layer.materialArray.slice(),color:new Uint32Array(layer.colorArray.buffer).slice()};
+  lod.buildings = layout.buildings.map(()=>({visible:true}));
+  lod.index = indexScrambleOwners(layout,manifest,count);
+  layer.surveyCovered = new Uint8Array(count);
+  lod.texture = {image:{data:new Uint8Array(floor)}};
+  lod.sootTexture = {image:{data:new Uint8Array(floor)}};
+  layer.materialArray[3] = (1 << 12) | (4 << 7) | 115;
+  layer.colorArray[12] = 11;
+  lod.refresh(null);
+  assert.equal(lod.sootTexture.image.data[3],255);
+  assert.equal(lod.texture.image.data[3],0);
+  assert.equal(layer.surveyCovered[3],1);
+  layer.posArray[3*3+1] -= .4;
+  lod.refresh([3]);
+  assert.equal(lod.sootTexture.image.data[3],0);
+  assert.equal(lod.texture.image.data[3],255);
+  assert.equal(layer.surveyCovered[3],0);
+});

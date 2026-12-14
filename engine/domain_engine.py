@@ -1075,6 +1075,7 @@ class DomainManager:
         return {
             "state": state,
             "fuel": round(dom.dust_fuel, 2),
+            "clashing": bool(dom.clashing),
             "target": dom.furnace_target,
             "cast_id": dom.furnace_cast_id,
             "remaining": round(max(0.0, dom.furnace_release_at - self._sim_time), 3),

@@ -145,8 +145,8 @@ function makeImpactShell() {
   return shell;
 }
 
-// One slot per arena. A visual-only accent emitted by observed contacts,
-// never by the aim ray or the end of a projectile's cosmetic lifetime.
+// One slot per arena. The server emits one burst only when the real
+// flying carrier ends or its two component skills physically fuse.
 export class PurpleContactAccent {
   constructor(scene) {
     this.mesh=makePurpleEnergy(false);
@@ -169,26 +169,54 @@ export class PurpleContactAccent {
     scene.add(this.mesh);
     this.last=-1;
     this.age=1;
+    this.burst=null;
   }
-  reset() {
+  reset(contacts=[]) {
     this.mesh.visible=false;
     this.age=1;
-    this.last=-1;
+    this.burst=null;
+    this.last=(contacts??[]).reduce((seq,c)=>Number.isFinite(c?.seq)?Math.max(seq,c.seq):seq,-1);
   }
   sync(contacts) {
     for(const c of contacts??[]){
       if(c?.skill!=="hollow_purple" && c?.skill!=="unlimited_purple")continue;
-      if(!["purple_terrain_impact","purple_actor_impact"].includes(c.kind) || !Number.isFinite(c.seq) || c.seq<=this.last)continue;
+      if(!["purple_burst","purple_terrain_impact","purple_actor_impact"].includes(c.kind) || !Number.isFinite(c.seq) || c.seq<=this.last)continue;
       if(!Array.isArray(c.point)||c.point.length!==3||!c.point.every(Number.isFinite))continue;
+      const terminal=c.kind==="purple_burst";
+      if(terminal && (!Number.isFinite(c.radius)||!Number.isFinite(c.speed)||c.radius<=0||c.speed<=0))continue;
       this.last=c.seq;
-      // Merge consecutive contacts under continuous terrain traversal.
-      if(this.age<.15)continue;
+      // Contacts may merge visually; a confirmed terminal supersedes the local accents.
+      if(!terminal && this.age<.15)continue;
+      this.burst=terminal?{radius:c.radius,speed:c.speed}:null;
       this.mesh.position.set(...c.point);
       this.age=0;
     }
   }
   update(dt) {
     this.age+=dt;
+    if(this.burst){
+      const {radius,speed}=this.burst;
+      const travel=radius/speed;
+      const impulse=T.MathUtils.smoothstep(this.age,0.,.075);
+      const fade=1-T.MathUtils.smoothstep(this.age,travel*.62,travel+.34);
+      const front=Math.min(radius,this.age*speed);
+      const gain=impulse*fade;
+      this.mesh.visible=gain>.001;
+      if(!this.mesh.visible)return 0;
+      // The roll of its purple outer edge grows on the same speed/radius as terrain.
+      const phase=Math.min(1,this.age/Math.max(.08,travel));
+      const scale=Math.max(.34,front/(2.25*(.52+.08*phase)));
+      this.mesh.scale.setScalar(scale);
+      setPurpleEnergy(this.mesh,this.age*2.8,1.-phase*.62);
+      this.mesh.material.uniforms.visibility.value=fade*(1-T.MathUtils.smoothstep(this.age,.10,.36))*.62;
+      this.shell.material.uniforms.age.value=phase;
+      this.shell.material.uniforms.gain.value=gain*.88;
+      const plume=fade*(1-T.MathUtils.smoothstep(this.age,.14,.45))*.56;
+      this.plume.position.y=.26+.36*phase;
+      setPurpleEnergy(this.plume,this.age*4.,plume);
+      this.plume.material.uniforms.visibility.value=plume;
+      return gain;
+    }
     const p=T.MathUtils.clamp(this.age/.53,0,1);
     this.mesh.visible=p<1;
     if(!this.mesh.visible)return 0;

@@ -33,7 +33,7 @@ export function indexScrambleOwners(layout, manifest, count) {
 
 // One texel per ground cell clips road, white paint and curb together when
 // terrain deforms; neighbouring intact crosswalk stripes keep their shape.
-function clipGround(group, buildings, texture, bounds, radius) {
+function clipGround(group, buildings, texture, soot, bounds, radius) {
   const materials = new Set();
   for (const child of group.children) {
     if (child !== buildings) child.traverse(obj => { if (obj.isMesh) materials.add(obj.material); });
@@ -41,17 +41,24 @@ function clipGround(group, buildings, texture, bounds, radius) {
   for (const mat of materials) {
     const original = mat.onBeforeCompile.bind(mat);
     const key = mat.customProgramCacheKey();
-    mat.customProgramCacheKey = () => key + ":battle-street-mask-v1";
+    mat.customProgramCacheKey = () => key + ":battle-street-mask-v2";
     mat.onBeforeCompile = (shader, renderer) => {
       original(shader, renderer);
       shader.uniforms.streetDamage = {value: texture};
+      shader.uniforms.streetSoot = {value: soot};
       shader.uniforms.streetGrid = {value: bounds};
       shader.uniforms.arenaLimit = {value: radius};
       shader.vertexShader = "varying vec2 battleStreet;\n" + shader.vertexShader.replace(
         "#include <begin_vertex>", "#include <begin_vertex>\nbattleStreet=(modelMatrix*vec4(position,1.)).xz;");
-      shader.fragmentShader = "varying vec2 battleStreet; uniform float arenaLimit; uniform vec4 streetGrid; uniform sampler2D streetDamage;\n" +
+      shader.fragmentShader = "varying vec2 battleStreet; uniform float arenaLimit; uniform vec4 streetGrid; uniform sampler2D streetDamage; uniform sampler2D streetSoot;\n" +
         shader.fragmentShader.replace("#include <color_fragment>", "#include <color_fragment>\n" +
-          `if(texture2D(streetDamage,(battleStreet-streetGrid.xy)/streetGrid.zw).r>.5)discard;
+          `vec2 battleUv=(battleStreet-streetGrid.xy)/streetGrid.zw;
+          if(texture2D(streetDamage,battleUv).r>.5)discard;
+          // Soot darkens authored asphalt, ramps and markings together, but
+          // does not replace an unmoved street with coarse terrain voxels.
+          float ash=texture2D(streetSoot,battleUv).r;
+          float dust=.32+.11*fract(sin(dot(floor(battleStreet*5.),vec2(12.9898,78.233)))*43758.5453);
+          diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*dust+vec3(.025,.018,.014),ash);
           float rim=abs(length(battleStreet)-arenaLimit);
           diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.85,.52,.12),1.-smoothstep(.04,.12,rim));`);
     };
@@ -74,9 +81,10 @@ export class ScrambleBattleLod {
       });
       for (const mat of mats) mat.dispose();
       this.texture.dispose();
+      this.sootTexture.dispose();
     }
     this.layer.surveyCovered = null;
-    this.group = this.texture = this.index = this.original = this.buildings = null;
+    this.group = this.texture = this.index = this.original = this.buildings = this.sootTexture = null;
     this.manifest = manifest;
     this.diagnostics = manifest ? { ready: false } : null;
   }
@@ -111,14 +119,17 @@ export class ScrambleBattleLod {
     const {cols, rows} = index;
     const texture = new THREE.DataTexture(new Uint8Array(cols*rows), cols, rows, THREE.RedFormat);
     texture.needsUpdate = true;
+    const soot = new THREE.DataTexture(new Uint8Array(cols*rows), cols, rows, THREE.RedFormat);
+    soot.needsUpdate = true;
     const group = new THREE.Group();
     group.name = "scramble-intact-surfaces";
     const {blockGroup, decorated} = buildScrambleSurfaces(group, layout, curb, fronts);
     for (const {mesh, styled} of decorated) mesh.material = styled;
     const [x,z] = layout.bounds;
-    clipGround(group, blockGroup, texture, new THREE.Vector4(x,z,cols*manifest.tile,rows*manifest.tile),manifest.playable_radius);
+    clipGround(group, blockGroup, texture, soot, new THREE.Vector4(x,z,cols*manifest.tile,rows*manifest.tile),manifest.playable_radius);
     this.group = group;
     this.texture = texture;
+    this.sootTexture = soot;
     this.index = index;
     this.buildings = blockGroup.children;
     this.layer.surveyCovered = new Uint8Array(count);
@@ -133,6 +144,7 @@ export class ScrambleBattleLod {
     const layer = this.layer, covered = layer.surveyCovered;
     const original = this.original, {owner} = this.index;
     const damaged = this.texture.image.data;
+    const soot = this.sootTexture?.image.data;
     const color = new Uint32Array(layer.colorArray.buffer);
     const changed = i => {
       const k = 3*i;
@@ -144,7 +156,15 @@ export class ScrambleBattleLod {
     let updateTexture = false;
     const check = i => {
       if (i < damaged.length) {
-        const show = !changed(i) && Math.abs(layer.posArray[3*i+1]-this.manifest.floor_y) < .001;
+        const k = 3*i;
+        // Slot 115 is Fuga carbon in both extended VEC1 layouts. Keep
+        // authored ground only if it is still at the same XYZ and active.
+        const charred = (layer.materialArray[i] & 127) === 115;
+        const heatOnly = charred && !!layer.colorArray[4*i+3] &&
+          original.pos[k] === layer.posArray[k] && original.pos[k+1] === layer.posArray[k+1]
+          && original.pos[k+2] === layer.posArray[k+2];
+        const show = (!changed(i) || heatOnly) && Math.abs(layer.posArray[k+1]-this.manifest.floor_y) < .001;
+        if (soot) soot[i] = show && charred ? 255 : 0;
         covered[i] = Number(show);
         damaged[i] = show ? 0 : 255;
         updateTexture = true;
@@ -152,7 +172,10 @@ export class ScrambleBattleLod {
     };
     if (delta) for (const i of delta) check(i);
     else for (let i=0; i<owner.length; ++i) check(i);
-    if (updateTexture) this.texture.needsUpdate = true;
+    if (updateTexture) {
+      this.texture.needsUpdate = true;
+      if (this.sootTexture) this.sootTexture.needsUpdate = true;
+    }
     for (const {start,stop} of this.manifest.parts) {
       const index = owner[start];
       if (!dirty.has(index)) continue;

@@ -96,6 +96,30 @@ def apply_fuga_scorch_surface(game, indices, center, radius: float) -> int:
     return _apply(game, idx, slots, STATE_SCORCHED)
 
 
+def apply_furnace_ruin_surface(game, indices) -> int:
+    """Cold carbon after a paid core front; temporary embers are shader-only."""
+    mat, idx = _targets(game, indices)
+    raster = getattr(game, "rasterizer", None)
+    if not len(idx) or raster is None:
+        return 0
+    layout = _layout(game)
+    already_soot = ((mat[idx] & layout.base_mask) == MAT_FUGA_CHARRED) & (
+        (mat[idx] & (STATE_SCORCHED << layout.state_shift)) != 0
+    )
+    idx = idx[~already_soot]
+    if not len(idx):
+        return 0
+    if getattr(raster, "colors", None) is not None:
+        if getattr(game, "_scorched_colors", None) is None:
+            game._scorched_colors = raster.colors[:len(mat)].copy()
+        col = game._scorched_colors[idx]
+        red = col & 255
+        green = (col >> 8) & 255
+        blue = (col >> 16) & 255
+        raster.colors[idx] = ((red * 92) >> 8) | (((green * 86) >> 8) << 8) | (((blue * 87) >> 8) << 16)
+    return _apply(game, idx, MAT_FUGA_CHARRED, STATE_SCORCHED)
+
+
 def apply_purple_afterglow_surface(game, rim_indices) -> int:
     _, idx = _targets(game, rim_indices)
     return _apply(game, idx, MAT_PURPLE_AFTERGLOW, STATE_CURSED_RESIDUE) if len(idx) else 0

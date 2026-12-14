@@ -39,6 +39,11 @@ class LimitlessFusionBalanceTest(unittest.TestCase):
             for orb in self.director.limitless_orbs:
                 if orb["kind"] == "unlimited_purple":
                     self.assertFalse(any(p.skill_name == "reversal_red" for p in feel.projectiles))
+                    burst, = [e for e in feel.projectile_events if e["kind"] == "purple_burst"]
+                    self.assertEqual((burst["id"], burst["target_kind"], burst["radius"]),
+                                     (orb["id"], "fusion", 24.))
+                    wave, = self.bridge.game.destruction_waves
+                    self.assertEqual((wave.mode, wave.max_radius), ("erase", 24.))
                     return orb
         self.fail("Red did not reach Blue and create a real fusion")
 

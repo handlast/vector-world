@@ -288,7 +288,13 @@ def _wave_candidates(game, wave, inner, outer):
                                for i in bucket),dtype=np.intp)
         # Unclaimed structural glyph centres are static. Owned moving rigid
         # blocks use the live-centroid debris path, never this shell cache.
-        ids = ids[game._destructible_env_mask[ids] & ~game._bonded_mask[ids]]
+        eligible = game._destructible_env_mask[ids] & ~game._bonded_mask[ids]
+        if (getattr(wave, "mode", None) == "blast" and getattr(wave, "shape", "sphere") == "cylinder"
+                and getattr(wave, "vaporize_half_extent", 0.) > 0.):
+            # The paid thermal core can leave surface damage on structural
+            # remnants and streets, but the destruction query still owns hits.
+            eligible |= (game._destructible_env_mask[ids] | game._terrain_env_mask[ids])
+        ids = ids[eligible]
         pos = game.rasterizer.positions[ids]+game.rasterizer.offsets[ids]
         if getattr(wave, "shape", "sphere") == "cylinder":
             distances = np.hypot(pos[:, 0] - origin[0], pos[:, 2] - origin[2])
@@ -2203,6 +2209,18 @@ def destroy(
     hits = _query(game, center, radius, inner_radius=inner_radius, mode=mode,
                   strength=strength, bound_outer=bound_outer, domain_field=domain_field,
                   shell_candidates=shell_candidates, shape=shape, wave_reach=wave_reach)
+    furnace_front = mode == "blast" and shape == "cylinder" and vap_half > 0.0 and wave_reach is not None
+    if furnace_front and shell_candidates is not None and len(shell_candidates):
+        # A real paid core leaves soot after the flame shader has faded. Do
+        # this on the current shell only; don't turn the outer actor-only
+        # shockwave into a demolition or scorch wave. Static candidates may
+        # contain already loose rubble: recheck its current position.
+        candidates = shell_candidates[game.rasterizer.active[shell_candidates]]
+        p = game.rasterizer.positions[candidates] + game.rasterizer.offsets[candidates]
+        dist = np.hypot(p[:, 0] - c_vec[0], p[:, 2] - c_vec[2])
+        _battle_mats.apply_furnace_ruin_surface(
+            game, candidates[(dist >= inner_radius) & (dist <= radius)],
+        )
     if not len(hits):
         return debris_hits + terrain_hits
 
@@ -2219,7 +2237,8 @@ def destroy(
     anchor = tuple(map(float, center))
 
     if mode == "erase":
-        inner = np.linalg.norm(points - c[None, :], axis=1) <= float(radius) * 0.72
+        core_reach = float(radius if wave_reach is None else wave_reach)
+        inner = np.linalg.norm(points - c[None, :], axis=1) <= core_reach * 0.72
         erased = hits[inner]
         if len(erased):
             game.rasterizer.active[erased] = False
@@ -2253,7 +2272,9 @@ def destroy(
                     game.erased_env_indexes.update(valid_v.tolist())
                 blast_hits = hits[~vap_mask]
         if len(blast_hits):
-            if mode == "blast" and (vap_half > 0.0 or float(strength) >= 1.35):
+            if furnace_front:
+                _battle_mats.apply_furnace_ruin_surface(game, blast_hits)
+            elif mode == "blast" and (vap_half > 0.0 or float(strength) >= 1.35):
                 _battle_mats.apply_fuga_scorch_surface(game, blast_hits, c, radius)
             elif mode == "shred":
                 _battle_mats.apply_shrine_slash_surface(game, blast_hits)
@@ -2417,7 +2438,8 @@ def update(game, dt: float):
                 deform_ground=(prev_r <= 0.1),
                 check_collapse=True,
                 bound_outer=wave.edge_strength is not None,
-                wave_reach=wave.max_radius if wave.edge_strength is not None and wave.shape == "cylinder" else None,
+                wave_reach=(wave.max_radius if wave.edge_strength is not None
+                            and (wave.shape == "cylinder" or wave.mode == "erase") else None),
                 wave_token=wave.token,
                 shell_candidates=(_wave_candidates(game,wave,max(0.,prev_r-.6),next_r)
                                   if wave.edge_strength is not None else None),

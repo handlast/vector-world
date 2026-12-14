@@ -35,6 +35,18 @@ export function domainHudChips(status) {
       add("domain_recovery", REASONS[status.force_recover_reason]);
     }
   }
+  const furnace = status.furnace;
+  if (furnace?.clashing && furnace.state !== "spent") {
+    add("fuga_flame", "灶·开 · 对拼中", "领域对拼期间不能引燃粉尘");
+  } else if (furnace?.state === "charging") {
+    add("fuga_flame", `灶·开引燃 ${secs(furnace.remaining)}s`);
+  } else if (furnace?.state === "ready") {
+    add("fuga_flame", "3 灶·开就绪", "粉尘已满，按 3 引燃整个核心范围");
+  } else if (furnace?.state === "collecting" && Number.isFinite(furnace.fuel)) {
+    add("fuga_flame", `粉尘 ${Math.floor(furnace.fuel)}/100`, "粉尘未满时按 3 只会射出普通火焰");
+  } else if (furnace?.state === "spent") {
+    add("fuga_flame", "灶·开已用");
+  }
   if (status.recovery_strain > 0 && Number.isFinite(status.max_recovery_strain)) {
     add("domain_strain", `损伤 ${Math.trunc(status.recovery_strain)}/${Math.trunc(status.max_recovery_strain)}`);
   }

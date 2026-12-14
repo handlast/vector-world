@@ -314,7 +314,7 @@ function renderFpsSkillbar(preset, watching = false) {
     return;
   }
   const slots = isSukuna
-    ? [["1","解·按住","dismantle"],["2","捌·按住","cleave"],["3","灶·开","fuga_flame"],["F","借楼突击","terrain_vault"],["5","伏魔御厨子","malevolent_shrine"],["6","世界斩","world_cutting_slash"],["R","反转","rct"],["G","换五条","swap_actor"]]
+    ? [["1","解·按住","dismantle"],["2","捌·按住","cleave"],["3","灶／灶·开","fuga_flame"],["F","借楼突击","terrain_vault"],["5","伏魔御厨子","malevolent_shrine"],["6","世界斩","world_cutting_slash"],["R","反转","rct"],["G","换五条","swap_actor"]]
     : [["1","苍 · 点按引爆／按住操控","lapse_blue"],["2","赫","reversal_red"],["3","虚式茈","hollow_purple"],["F","苍移/借楼","terrain_vault"],["5","无量空处","unlimited_void"],["6","无限制茈","unlimited_purple"],["7","落花","falling_blossom_emotion"],["8","缩域","shrink_domain"],["R","反转","rct"],["G","换宿傩","swap_actor"]];
   const action = ([k, lbl, icon]) => `<button type="button" class="fps-slot" data-fps-key="${k}"${k === "5" ? " data-domain-slot" : ""} aria-label="${lbl}"><kbd>${k}</kbd>${skillPixelMarkup(icon)}${lbl}${!isSukuna && (k==="1" || k==="2") ? "<small data-technique-state></small>" : ""}${k==="Shift" ? "<small data-dash-cooldown></small>" : ""}</button>`;
   fpsUi.bar.innerHTML = `<span class="fps-who">${name} · 玩家第一视角</span>` +
@@ -3185,7 +3185,7 @@ function applyState(payload, reset, fullVectorFrame) {
     for (const rig of combatRigs.values()) retireRig(rig);
     combatRigs.clear();
     domainClashVfx.clear();
-    purpleContact.reset();
+    purpleContact.reset(payload.projectile_events);
     redResolution.reset(payload.projectile_events);
     for (const object of projectiles.values()) removeProjectile(object);
     for (const mesh of projectiles.rigidBlocks?.values() ?? []) scene.remove(mesh);
@@ -3323,7 +3323,9 @@ function updatePurpleSceneLight(dt) {
     }
     const rig=rigForPreset("gojo_satoru");
     if(accent>.12){
-      point=purpleContact.mesh.position; range=purpleLightRange(3);gain=accent*1.4;
+      point=purpleContact.mesh.position;
+      range=purpleLightRange(purpleContact.burst ? purpleContact.burst.radius*.145 : 3);
+      gain=accent*(purpleContact.burst ? 1.06 : 1.4);
     }else if(shot||fusion){
       const entry=shot??fusion;
       point=entry.group.position;
