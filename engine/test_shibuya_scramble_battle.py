@@ -19,6 +19,25 @@ class ScrambleBattleTest(unittest.TestCase):
         cls.addClassCleanup(cls.bridge.close)
         cls.layout = json.loads((survey.SURVEY / 'scramble_source_layout.json').read_text(encoding='utf-8'))
 
+    def test_batched_structural_footings_match_live_floor_queries(self):
+        self.bridge.reset()
+        g = self.bridge.game
+        structures = g.collision.vector_buildings
+        raster = g.rasterizer
+        pts = np.unique(raster.positions[:, (0, 2)], axis=0)[::7]
+        perturbed = pts[::5] + np.asarray([0.35, -0.21], dtype=pts.dtype)
+        columns = np.concatenate([pts, perturbed, [[900, 900]]])
+        def check():
+            expect = [structures.floor_height(*map(float, point)) for point in columns]
+            expect = [np.nan if h is None else h for h in expect]
+            np.testing.assert_array_equal(structures.floor_heights_for_columns(columns), expect)
+        check()
+        tiles = np.unique(np.concatenate(list(structures.floor_bins.values())))
+        raster.active[tiles[::8]] = False
+        raster.offsets[tiles[::7], 1] += 0.19
+        check()
+        self.bridge.reset()
+
     def test_identity_and_vanilla_1024_route(self):
         b = self.bridge
         self.assertEqual(b.scene_id, survey.SCENE)

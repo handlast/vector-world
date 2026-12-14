@@ -178,6 +178,42 @@ class VectorBuildings:
         tops = y + half * np.where(flat, 0.28, 1.0)
         return float(tops[inside].max())
 
+    def floor_heights_for_columns(self, columns):
+        """Sample fixed XZ columns against live tiles, gathering each bin once."""
+        heights = np.full(len(columns), np.nan, dtype=np.float64)
+        groups = {}
+        for i, (x, z) in enumerate(columns):
+            groups.setdefault((math.floor(float(x) / 4), math.floor(float(z) / 4)), []).append(i)
+        raster = self.game.rasterizer
+        for key, rows in groups.items():
+            idx = self.floor_bins.get(key)
+            if idx is None:
+                continue
+            if len(idx) <= 8 or len(rows) == 1:
+                for row in rows:
+                    h = self.floor_height(*map(float, columns[row]))
+                    if h is not None:
+                        heights[row] = h
+                continue
+            idx = idx[raster.active[idx]]
+            if not len(idx):
+                continue
+            pos = raster.positions[idx] + raster.offsets[idx]
+            half = self.half_sizes[idx]
+            outer = self.floor_outer[idx]
+            width = np.where(self.floor_far[idx], 5.95, np.where(outer, 1.951, half))
+            y = pos[:, 1]
+            tops = y + half * np.where(outer | ((y > -0.35) & (y < 0.45)), 0.28, 1.0)
+            # Bound scratch size for dense imported scenes as well as the pilot.
+            for start in range(0, len(rows), 128):
+                block = rows[start:start + 128]
+                xz = columns[block].astype(pos.dtype, copy=False)
+                inside = ((np.abs(xz[:, 0, None] - pos[:, 0]) <= width)
+                          & (np.abs(xz[:, 1, None] - pos[:, 2]) <= width))
+                values = np.where(inside, tops, -np.inf).max(axis=1)
+                heights[block] = np.where(np.isfinite(values), values, np.nan)
+        return heights
+
     def rubble_height(self, x, cy, z):
         # Settled fragments keep claimed ownership; a cleared/re-hit piece
         # must not keep supporting an actor at its old bounding rectangle.

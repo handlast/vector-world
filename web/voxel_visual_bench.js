@@ -306,6 +306,7 @@ export function mountVoxelVisualBench({ bloom, cavityAoPass, vectorRenderer }) {
       return activePreset.useComposer;
     },
     startAutoBenchmark,
+    isBenchmarkRunning: () => benchRunning,
     getLastResults: () => benchResults.slice(),
     tick(frameDeltaMs) {
       if (document.hidden || !Number.isFinite(frameDeltaMs) || frameDeltaMs <= 0 || frameDeltaMs > 2000) return;

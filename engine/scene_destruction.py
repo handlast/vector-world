@@ -868,15 +868,14 @@ class _CohesiveSupportGraph:
             rows[i].append(j)
             rows[j].append(i)
         self.neighbors = tuple(tuple(sorted(row)) for row in rows)
-        grounded = []
-        for i in range(n):
-            cx, py, cz = float(pos[i, 0]), float(pos[i, 1]), float(pos[i, 2])
-            floor = structures.floor_height(cx, cz)
-            if floor is None:
-                floor = game.collision.terrain_height(cx, cz)
-            if py - float(hy[i]) <= float(floor) + 0.10:
-                grounded.append(i)
-        self.grounded = tuple(grounded)
+        # One live, batched floor sample per vertical column. Only the
+        # authored topology is cached by the caller, never a tile buffer.
+        columns, column_index = np.unique(pos[:, (0, 2)], axis=0, return_inverse=True)
+        floors = structures.floor_heights_for_columns(columns)
+        for row in np.flatnonzero(np.isnan(floors)):
+            floors[row] = game.collision.terrain_height(*map(float, columns[row]))
+        bottoms = pos[:, 1].astype(np.float64) - hy.astype(np.float64)
+        self.grounded = tuple(np.flatnonzero(bottoms <= floors[column_index] + 0.10).tolist())
         self.last_live_key: bytes | None = None
 
 

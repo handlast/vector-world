@@ -1,3 +1,4 @@
+import { createFpsRenderBudget } from "./arena/fps_render_budget.js";
 import { ScrambleBattleLod, SCRAMBLE } from "./arena/shibuya_scramble_battle_lod.js";
 import { PurpleContactAccent, purpleLightRange } from "./purple_energy_fx.js";
 import { RedResolutionFx } from "./red_resolution_fx.js";
@@ -131,7 +132,8 @@ const renderer = new THREE.WebGLRenderer({
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.96;
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+const nativeArenaRatio = Math.min(window.devicePixelRatio || 1, 1.25);
+renderer.setPixelRatio(nativeArenaRatio);
 renderer.setSize(window.innerWidth, window.innerHeight, false);
 
 const scene = new THREE.Scene();
@@ -354,6 +356,16 @@ const bloom = new UnrealBloomPass(
 );
 composer.addPass(preserveCutMask(bloom));
 const visualBench = mountVoxelVisualBench({ bloom, cavityAoPass, vectorRenderer });
+const fpsRenderBudget = createFpsRenderBudget({
+  baseRatio: nativeArenaRatio,
+  mode: captureMode ? "fixed" : route.get("fpsRender") ?? "auto",
+  onRatio(ratio) {
+    renderer.setPixelRatio(ratio);
+    // Sync offscreen targets only on compositor use. The ordinary city
+    // camera draws directly and should not allocate unused large targets.
+  },
+});
+
 const cinemaPass = new ShaderPass(AnimeCinemaShader);
 composer.addPass(cinemaPass);
 composer.addPass(new WorldSlashOutputPass());
@@ -3310,6 +3322,7 @@ function updatePurpleSceneLight(dt) {
   vectorRenderer.setPurpleLight(point,range,gain,tint[0]);
 }
 let lastVisualBenchFrameAt = performance.now();
+let lastComposerRatio = nativeArenaRatio;
 function renderArenaFrame() {
   vectorRenderer.prepareView(camera);
   // Keep the signed-alpha output pass for the entire visible negative slit,
@@ -3318,6 +3331,11 @@ function renderArenaFrame() {
   const useComposer = worldSlashFx.negative.mesh.visible || visualBench.shouldUseComposer(defaultComposer);
   bloom.enabled = !skillAB.active && visualBench.getActivePreset().bloomEnabled;
   if (useComposer) {
+    const ratio = renderer.getPixelRatio();
+    if (ratio !== lastComposerRatio) {
+      composer.setPixelRatio(ratio);
+      lastComposerRatio = ratio;
+    }
     composer.render();
   } else {
     renderer.render(scene, camera);
@@ -3442,8 +3460,12 @@ function animate() {
 
   chantHud.place(projectChantSpeaker,innerWidth,innerHeight);
   macroCityRenderer.update(clock.elapsedTime);
+  const interval = frameStart - lastVisualBenchFrameAt;
+  fpsRenderBudget.sample(frameStart, interval, !document.hidden && firstStateReceived &&
+    !skillAB.active && !sceneFramePending() && !visualBench.isBenchmarkRunning() &&
+    (cameraMode === "player" || cameraMode === "spectate"));
   renderArenaFrame();
-  visualBench.tick(frameStart - lastVisualBenchFrameAt);
+  visualBench.tick(interval);
   lastVisualBenchFrameAt = frameStart;
   performanceProbe.renderedFrames += 1;
   performanceProbe.frameCount += 1;
@@ -3831,7 +3853,8 @@ window.__ANIME_ARENA__ = {
       scene: currentScene,
       phase: currentPhase,
       fps: smoothedFps,
-      qualityDowngrades: 0,
+      qualityDowngrades: fpsRenderBudget.state.tier,
+      fpsRenderBudget: fpsRenderBudget.state,
       renderedFrames: performanceProbe.renderedFrames,
       lastFrameMs: performanceProbe.lastFrameMs,
       actors: [...actors.keys()],
