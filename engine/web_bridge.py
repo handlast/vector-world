@@ -35,6 +35,7 @@ import prompt_rule_compiler
 import scene_blueprint
 import shibuya_surfaces as surfaces
 import scene_destruction
+import vector_surface_relief
 import structural_support_rules
 import debris_batch
 import vec1_environment_delta
@@ -1292,6 +1293,7 @@ class ArenaBridge:
             "world_slash_events": list(self.game.combat_feel.world_slash_events),
             "skill_contacts": list(self.game.combat_feel.skill_contacts),
             "projectile_events": list(self.game.combat_feel.projectile_events),
+            "surface_relief": vector_surface_relief.snapshot(self.game),
             "surface_cuts": combat_feel.surface_cut.visible_marks(self.game.combat_feel.surface_cuts, self.game),
             "loadout_impacts": list(self.game.combat_feel.loadout_impacts),
             "loadout_terminals": list(self.game.combat_feel.loadout_terminals),
@@ -2485,6 +2487,7 @@ async def websocket_endpoint(websocket: WebSocket):
     else:
         bridge = ArenaBridge(initial_scene)
     seen_cut_pulses: set[tuple[str, float, int]] = set()
+    surfaces_delta = vector_surface_relief.SurfaceStream() if websocket.query_params.get("surfaceDelta") == "1" else None
     try:
         previous = time.perf_counter()
         while True:
@@ -2497,7 +2500,9 @@ async def websocket_endpoint(websocket: WebSocket):
             if command is not None:
                 try:
                     response = bridge.apply_command(command)
-                    if response.get("ok") and command.get("type") in ("switch_scene", "reset"):
+                    if response.get("ok") and command.get("type") in ("switch_scene", "reset", "skill_ab_setup"):
+                        if surfaces_delta is not None:
+                            surfaces_delta.previous.clear()
                         seen_cut_pulses.clear()
                     await websocket.send_json({"type": "ack", **response})
                 except (TypeError, ValueError) as exc:
@@ -2508,13 +2513,11 @@ async def websocket_endpoint(websocket: WebSocket):
             frame_dt = max(1.0 / 240.0, current - previous)
             previous = current
             bridge.advance(frame_dt)
-            if vector_stream:
-                vec_bytes = bridge.vector_frame(include_actors=False)
-                await websocket.send_json(bridge.public_state(seen_cut_pulses=seen_cut_pulses))
-                if vec_bytes:
-                    await websocket.send_bytes(vec_bytes)
-            else:
-                await websocket.send_json(bridge.public_state(seen_cut_pulses=seen_cut_pulses))
+            vec_bytes = bridge.vector_frame(include_actors=False) if vector_stream else None
+            state = bridge.public_state(seen_cut_pulses=seen_cut_pulses)
+            await websocket.send_json(surfaces_delta.encode(state) if surfaces_delta is not None else state)
+            if vec_bytes:
+                await websocket.send_bytes(vec_bytes)
             await asyncio.sleep(max(0.0, 1.0 / 60.0 - (time.perf_counter() - current)))
     except (WebSocketDisconnect, ConnectionResetError, BrokenPipeError):
         pass

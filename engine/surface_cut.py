@@ -23,6 +23,7 @@ PROFILES = {
     "blade": SurfaceProfile(18., .27, (
         (-3., 0.), (-2.2, -.17), (-.65, -.25), (.65, -.30), (2.4, -.13),
         (3., 0.), (1.85, .17), (.15, .30), (-1.55, .21))),
+    "section": SurfaceProfile(0., .02, ()),
     "spiderweb": SurfaceProfile(0., .13, ()),
     "crater": SurfaceProfile(0., .52, tuple(
         (1.45 * math.cos(k * math.tau / 16), 1.45 * math.sin(k * math.tau / 16))
@@ -40,16 +41,22 @@ def _cells(vectors, a, b, reach=0.0):
     axes = [range(math.floor((min(x, y) - pad) / size),
                   math.floor((max(x, y) + pad) / size) + 1)
             for x, y in zip(a, b)]
-    indexes = sorted({i for x in axes[0] for y in axes[1] for z in axes[2]
-                      for i in slash.environment_cells.get((x, y, z), ())
-                      if i < len(vectors.solid) and vectors.solid[i]
-                      and raster.active[i] and not slash.claimed[i]})
-    for i in indexes:
-        c = raster.positions[i] + raster.offsets[i]
-        h = float(vectors.half_sizes[i])
-        hy = h * .28 if -.35 < c[1] < .45 else h
-        half = np.array([h, hy, h])
-        yield i, c - half, c + half
+    buckets = slash.environment_cells
+    ids = np.fromiter((i for x in axes[0] for y in axes[1] for z in axes[2]
+                       for i in buckets.get((x, y, z), ())), dtype=np.intp)
+    ids = ids[ids < len(vectors.solid)]
+    ids = np.unique(ids[vectors.solid[ids] & raster.active[ids] & ~slash.claimed[ids]])
+    if not ids.size:
+        return
+    c = raster.positions[ids] + raster.offsets[ids]
+    h = vectors.half_sizes[ids]
+    half = np.column_stack((h, np.where((c[:,1] > -.35) & (c[:,1] < .45), h*.28, h), h))
+    # Coarse buckets can contain hundreds of unrelated cells. Cull them in
+    # bulk before the exact slab intersection and clipped-face operations.
+    lo, hi = c - half, c + half
+    near = ((hi >= np.minimum(a,b)-reach) & (lo <= np.maximum(a,b)+reach)).all(axis=1)
+    for row in np.flatnonzero(near):
+        yield int(ids[row]), lo[row], hi[row]
 
 
 def _entry(a, d, lo, hi):
@@ -205,11 +212,98 @@ def spiderweb_floor(vectors, segments, center, reach, *, max_marks=16, half_widt
     return output
 
 
+def record(records, seq, normal, pieces, profile):
+    # Identical repeated casts reignite one contact; they never stack decals
+    # or impose a cooldown. Millimetre precision beats the 2 cm pitch.
+    if not pieces:
+        return
+    saved = [(i, [[round(v,3) for v in point] for point in poly]) for i, poly in pieces]
+    entry = (seq, normal, saved, profile)
+    if records and records[-1][1:] == entry[1:]:
+        records.pop()
+    records.append(entry)
+
+
 def visible_marks(records, game):
     raster, claimed = game.rasterizer, game.slash_system.claimed
-    return [{"id": mark_id, "normal": normal, "profile": profile,
-             "depth": PROFILES[profile].depth,
-             "polygons": {str(i): poly for i, poly in pieces
-                          if raster.active[i] and not claimed[i]}}
-            for mark_id, normal, pieces, profile in records
-            if any(raster.active[i] and not claimed[i] for i, _ in pieces)]
+    limit = min(len(raster.active),len(claimed))
+    result = []
+    remaining = 48
+    for mark_id, normal, pieces, profile in reversed(records):
+        if not remaining:
+            break
+        live = {str(i): poly for i, poly in pieces if 0 <= i < limit and raster.active[i] and not claimed[i]}
+        if live:
+            if len(live) > remaining:
+                live = dict(list(live.items())[:remaining])
+            remaining -= len(live)
+            result.append({"id": mark_id, "normal": normal, "profile": profile,
+                           "depth": PROFILES[profile].depth, "polygons": live})
+    return result[::-1]
+
+
+def section_edges(vectors, removed, normal):
+    """Paint only the front lip and return of a severed, face-connected bay.
+
+    Consult only the prewarmed graph of this body. Neighbours separated by
+    empty space, other owners and loose chunks cannot receive a section.
+    """
+    if not removed:
+        return
+    game = vectors.game
+    owner = int(vectors.owner[removed[0]])
+    if owner < 0 or getattr(game, "_structural_graph_owner", None) is not vectors:
+        return
+    graphs = game._structural_support_graphs
+    graph = graphs.get(int(vectors.bodies[owner][0]))
+    if graph is None:
+        return
+    raster = game.rasterizer
+    claimed = game.slash_system.claimed
+    face = next(i for i, v in enumerate(normal) if v)
+    sign = normal[face]
+    groups = {}
+    count = 0
+    for i in removed[:MAX_CELLS]:
+        k = int(graph.ids.searchsorted(i))
+        if k >= len(graph.ids) or graph.ids[k] != i:
+            continue
+        a = raster.positions[i]
+        for m in graph.neighbors[k]:
+            j = int(graph.ids[m])
+            if not raster.active[j] or claimed[j] or vectors.owner[j] != owner:
+                continue
+            b = raster.positions[j]
+            side = int(np.argmax(np.abs(a-b)))
+            if side == face:
+                continue
+            h, g = float(vectors.half_sizes[i]), float(vectors.half_sizes[j])
+            if abs(abs(float(a[side]-b[side]))-h-g) > .065:
+                continue
+            axis = 3-face-side
+            lo = max(float(a[axis])-h, float(b[axis])-g)
+            hi = min(float(a[axis])+h, float(b[axis])+g)
+            outer = float(b[face])+sign*g
+            if hi-lo < .02 or abs(float(a[face])+sign*h-outer) > .065:
+                continue
+            d = 1. if a[side] > b[side] else -1.
+            # Two strips meet at the same sharp 90-degree shoulder. Never
+            # create a quad across the opening or extend into the next cell.
+            for f, s, direction, width in ((face, side, sign, .11), (side, face, d, .32)):
+                n = [0., 0., 0.]
+                n[f] = direction
+                poly = []
+                for length, inset in ((lo,0.), (hi,0.), (hi,width), (lo,width)):
+                    p = b.tolist()
+                    p[f] += direction*(g+.006)
+                    p[s] += (sign if s == face else d)*(g-min(inset,g))
+                    p[axis] = length
+                    poly.append(p)
+                groups.setdefault(tuple(n), {})[j] = poly
+            count += 1
+            if count >= MAX_CELLS//2:
+                break
+        if count >= MAX_CELLS//2:
+            break
+    for n, pieces in groups.items():
+        yield list(n), list(pieces.items())

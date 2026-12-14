@@ -29,6 +29,7 @@ from scipy import ndimage
 from scipy.spatial import cKDTree
 
 import sound_fx
+import vector_surface_relief as relief
 import battle_surface_materials as _battle_mats
 import bonded_structure
 import bonded_debris
@@ -328,6 +329,7 @@ def _query(
     domain_field=None,
     shell_candidates=None,
     shape: str = "sphere",
+    slash_normal=None,
     wave_reach=None,
 ):
     _ensure_state(game)
@@ -405,6 +407,9 @@ def _query(
                 dmg_arr[upd_idx] = next_lvl[changed]
                 game._cracked_env_indexes.update(int(i) for i in upd_idx)
                 game._crack_revision = int(getattr(game, "_crack_revision", 0)) + 1
+            if wave_reach is None and not inner_radius:
+                relief.mark(game, mode, center, radius, crk_idx, ground=False,
+                            strength=strength, normal=slash_normal)
     indexes = indexes[keep]
     if domain_field is not None:
         return domain_field.spread(indexes, max_count)
@@ -515,6 +520,8 @@ def _deform_terrain(
     new_y = np.clip(game.rasterizer.offsets[hit_t, 1] + dy[changed], -4.2, 2.4)
     game.rasterizer.offsets[hit_t, 1] = new_y
     game.displaced_env_indexes.update(int(i) for i in hit_t)
+    relief.mark(game, mode, c, eff_r, hit_t, ground=True,
+                normal=slash_normal, strength=eff_strength)
     collision = getattr(game, "collision", None)
     if collision is not None and mode in ("blast", "erase") and hasattr(collision, "add_terrain_crater"):
         depth = min(3.4, 1.35 * eff_strength * (1.25 if mode == "erase" else 1.0))
@@ -2221,7 +2228,7 @@ def destroy(
 
     hits = _query(game, center, radius, inner_radius=inner_radius, mode=mode,
                   strength=strength, bound_outer=bound_outer, domain_field=domain_field,
-                  shell_candidates=shell_candidates, shape=shape, wave_reach=wave_reach)
+                  shell_candidates=shell_candidates, shape=shape, slash_normal=slash_normal, wave_reach=wave_reach)
     furnace_front = mode == "blast" and shape == "cylinder" and vap_half > 0.0 and wave_reach is not None
     if furnace_front and shell_candidates is not None and len(shell_candidates):
         # A real paid core leaves soot after the flame shader has faded. Do
@@ -2799,6 +2806,10 @@ def reset(game):
             game.rasterizer.offsets[erased] = 0.0
     for assembly in getattr(game, "_bonded_assemblies", ()):
         assembly.reset()
+    game._vector_surface_relief = None
+    marks = getattr(getattr(game, "combat_feel", None), "surface_cuts", None)
+    if marks is not None:
+        marks.clear()
     game._destruction_claimed[:] = False
     if getattr(game, "_destruction_damage", None) is not None:
         game._destruction_damage.fill(0)

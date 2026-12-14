@@ -28,6 +28,7 @@ import { isTravelingSlash, makeDismantleBlade, makeProjectileElementArt, project
 import { DismantleContactFx } from "/dismantle_contact_fx.js";
 import { SlashSpreadFx } from "/slash_spread_fx.js";
 import { SurfaceCutFx } from "/surface_cut_fx.js";
+import { VectorSurfaceRelief } from "/vector_surface_relief.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { VRMLoaderPlugin, VRMUtils } from "/vendor/three-vrm/three-vrm.module.min.js";
 import { VectorArenaRenderer } from "/vector_renderer.js";
@@ -175,7 +176,8 @@ const skillABFx = new SkillComparisonFx(scene);
 const slashContactFx = new SlashContactFx(scene);
 const dismantleContactFx = new DismantleContactFx(scene);
 const slashSpreadFx = new SlashSpreadFx(scene);
-const surfaceCutFx = new SurfaceCutFx(scene, vectorRenderer.envLayer);
+const surfaceCutFx = new SurfaceCutFx(scene, vectorRenderer.envLayer, survey);
+const surfaceRelief = new VectorSurfaceRelief(vectorRenderer.envLayer);
 
 const camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.1, 420);
 const COMPARISON_FOV = 46;
@@ -2875,7 +2877,8 @@ function connectWebSocket() {
   ui.socketDot.classList.remove("online");
   ui.socketStatus.textContent = "连接领域规则引擎";
   const protocol = location.protocol === "https:" ? "wss" : "ws";
-  const connection = new WebSocket(`${protocol}://${location.host}/ws?vector=1&materials=1024&scene=${encodeURIComponent(currentScene)}`);
+  let lastCuts = [], lastRelief = [];
+  const connection = new WebSocket(`${protocol}://${location.host}/ws?vector=1&materials=1024&surfaceDelta=1&scene=${encodeURIComponent(currentScene)}`);
   socket = connection;
   if (previous && previous.readyState < 2) previous.close();
   clearTimeout(sceneFrameTimer);
@@ -3051,6 +3054,12 @@ function connectWebSocket() {
       showToast(`规则拒绝：${payload.message}`);
       return;
     }
+    // Frame staging may replace pending JSON while waiting for binary VEC1.
+    // Rehydrate the negotiated per-connection snapshots before staging.
+    lastCuts = payload.surface_cuts ?? lastCuts;
+    lastRelief = payload.surface_relief ?? lastRelief;
+    payload.surface_cuts = lastCuts;
+    payload.surface_relief = lastRelief;
     const next = sceneFrames.stage(payload, state, vectorMode || payload.scene_id === SCRAMBLE || Boolean(payload.skill_ab));
     if (next) {
       clearTimeout(sceneFrameTimer);
@@ -3209,6 +3218,7 @@ function applyState(payload, reset, fullVectorFrame) {
     dismantleContactFx.reset();
     slashSpreadFx.reset();
     surfaceCutFx.clear();
+    surfaceRelief.clear();
     hitstopUntil = 0;
     cameraShake = 0;
     lastImpactKind = "";
@@ -3245,6 +3255,7 @@ function applyState(payload, reset, fullVectorFrame) {
     dismantleContactFx.sync(payload.skill_contacts);
     slashSpreadFx.sync(payload.skill_contacts);
     surfaceCutFx.sync(vectorMode ? payload.surface_cuts : []);
+    surfaceRelief.sync(vectorMode ? payload.surface_relief : []);
     worldSlashFx.sync(payload);
     syncBlackHoles(payload.black_holes);
     syncSlashArcs(payload.slash_arcs);
@@ -3990,6 +4001,7 @@ window.__ANIME_ARENA__ = {
       slashSpread: slashSpreadFx.diagnostics,
       dismantleContact: dismantleContactFx.diagnostics,
       surfaceCuts: surfaceCutFx.marks.size,
+      surfaceRelief: surfaceRelief.mesh.geometry.instanceCount,
       effects: fxDirector.diagnostics,
       redResolution: redResolution.diagnostics,
       vectorMode,

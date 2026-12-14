@@ -184,7 +184,7 @@ class SweptBlade:
         return ids[self.overlaps(points,np.column_stack((half,hy,half)))]
 
 
-def cut_surface(game, skill, start, end, polygons, charge):
+def cut_surface(game, skill, start, end, polygons, charge, *, normal=None):
     """The blade already clipped its footprint to the first struck face.
     Use those exact structural IDs, not a sphere or a second centreline ray.
     """
@@ -194,8 +194,13 @@ def cut_surface(game, skill, start, end, polygons, charge):
     r = rule(skill)
     ids = np.fromiter((i for i, _ in polygons), dtype=np.intp)
     curve = SpatialCurve((tuple(start), tuple(end)), (reach,), reach)
-    return sd.shred_curve(game, curve, r.radius, strength=r.strength * (1. + .55 * charge),
-                          shape_hits=ids)
+    # Keep the exact clipped line even on a grazing contact. Only its
+    # incident component works against each material's existing threshold.
+    delivered = r.strength * (1. + .55 * charge)
+    if normal is not None:
+        incidence = abs(sum((b-a)*n for a,b,n in zip(start,end,normal))) / reach
+        delivered *= min(1., incidence)
+    return sd.shred_curve(game, curve, r.radius, strength=delivered, shape_hits=ids)
 
 
 def terrain_contact(game, skill, start, end, contact, *, scale=1.):

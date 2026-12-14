@@ -594,8 +594,10 @@ class CombatFeelEngine:
                 if metric_height is not None:
                     # Metric cities have cuttable stairs and load-bearing walls.
                     # The legacy arenas keep their authored shallow slash marks.
-                    scene_skills.cut_surface(game, skill, start, limit, cut[2], charge)
-                self.surface_cuts.append((self._projectile_event_seq, cut[1], cut[2], "blade"))
+                    removed = scene_skills.cut_surface(game, skill, start, limit, cut[2], charge, normal=cut[1])
+                    for normal, edges in surface_cut.section_edges(vectors, removed, cut[1]):
+                        surface_cut.record(self.surface_cuts, self._projectile_event_seq, normal, edges, "section")
+                surface_cut.record(self.surface_cuts, self._projectile_event_seq, cut[1], cut[2], "blade")
             elif shot is None or shot.slash_density <= 1:
                 self.observe_skill_contact(skill, "terrain_hit", point=surface, direction=heading,
                                            actor_id=attacker.identifier, charge=charge)
