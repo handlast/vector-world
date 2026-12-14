@@ -29,7 +29,7 @@ class SceneRule:
 # the existing authority; a support/defense is not permission to crater a city.
 RULES = {
     "draw": SceneRule("uproot", 7.2, 1.25),
-    "pressure": SceneRule("blast", 6.8, 1.35),
+    "pressure": SceneRule("pressure", 6.8, 1.35),
     "cut": SceneRule("sweep", 1.45, 1.45),
     "world_cut": SceneRule("plane", 2.6, 2.),
     "touch": SceneRule("touch", .9, 1.15),
@@ -184,6 +184,20 @@ class SweptBlade:
         return ids[self.overlaps(points,np.column_stack((half,hy,half)))]
 
 
+def cut_surface(game, skill, start, end, polygons, charge):
+    """The blade already clipped its footprint to the first struck face.
+    Use those exact structural IDs, not a sphere or a second centreline ray.
+    """
+    reach = math.dist(start, end)
+    if not polygons or not reach:
+        return ()
+    r = rule(skill)
+    ids = np.fromiter((i for i, _ in polygons), dtype=np.intp)
+    curve = SpatialCurve((tuple(start), tuple(end)), (reach,), reach)
+    return sd.shred_curve(game, curve, r.radius, strength=r.strength * (1. + .55 * charge),
+                          shape_hits=ids)
+
+
 def terrain_contact(game, skill, start, end, contact, *, scale=1.):
     """Only called for a confirmed solid contact; coordinates are actual flight geometry."""
     r = rule(skill)
@@ -207,7 +221,8 @@ def terrain_contact(game, skill, start, end, contact, *, scale=1.):
     if r.contact == "pressure":
         move_loose(game, contact, radius=r.radius*1.5, impulse=7.*scale)
         # Material thresholds distinguish brittle glass from an intact steel core.
-        return sd.destroy(game, "blast", contact, r.radius, strength=r.strength*scale, deform_ground=False)
+        return sd.destroy(game, "blast", contact, r.radius, strength=r.strength*scale,
+                          deform_ground=False, shape="box_contact", bound_outer=True)
     if r.contact in ("blast","erase","uproot"):
         if r.contact == "uproot":
             move_loose(game, contact, radius=r.radius * 1.4, impulse=-7.5 * scale)

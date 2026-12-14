@@ -9,7 +9,7 @@ export class FpsControls {
     this.strafe = 0;
     this.nextStep = 0;
   }
-  // The server applies one fixed displacement per command. Carry fractional
+  // Keep refreshing live intent at the old 45 ms cadence. Carry fractional
   // frame time across steps, without replaying a backlog after a stall.
   stepDue(now) {
     if (now < this.nextStep) return false;
@@ -83,7 +83,7 @@ export function lookAfterDelta(yaw,pitch,dx,dy,touch=false) {
 // Lock is requested by a deliberate play gesture or canvas click. An
 // acquisition click never attacks. Unlocked dragging can always aim; a drag
 // must not discharge a primary or secondary skill.
-export function bindFpsPointers(canvas, input, { enabled, look, attack, secondary, releaseKeys }) {
+export function bindFpsPointers(canvas, input, { enabled, look, attack, secondary, releaseKeys, releaseWalk }) {
   const doc=canvas.ownerDocument, win=doc.defaultView;
   let fallback=false, wasLocked=false;
   const clear=()=>{ input.clear(); releaseKeys(); };
@@ -136,11 +136,17 @@ export function bindFpsPointers(canvas, input, { enabled, look, attack, secondar
     if(!enabled()){input.end(e.pointerId);return;}
     const delta=input.motion(e.pointerId,e.clientX,e.clientY);
     if(delta && (delta[0] || delta[1]))look(...delta,e.pointerType==="touch");
+    const walked=input.contacts.get(e.pointerId)?.role==="walk";
     const role=input.end(e.pointerId);
+    if(walked)releaseWalk?.();
     if(role==="look")attack();
     else if(role==="mouseAim")secondary();
     else if(role==="mouseClick") { if(fallback)attack();else capture(); }
   });
-  for(const type of ["pointercancel","lostpointercapture"])canvas.addEventListener(type,e=>input.end(e.pointerId));
+  for(const type of ["pointercancel","lostpointercapture"])canvas.addEventListener(type,e=>{
+    const walked=input.contacts.get(e.pointerId)?.role==="walk";
+    input.end(e.pointerId);
+    if(walked)releaseWalk?.();
+  });
   return { capture };
 }

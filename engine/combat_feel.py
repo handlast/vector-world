@@ -561,6 +561,10 @@ class CombatFeelEngine:
             if cut and surface is cut[0] and cut[2]:
                 if shot is None:
                     self._projectile_event_seq += 1
+                if metric_height is not None:
+                    # Metric cities have cuttable stairs and load-bearing walls.
+                    # The legacy arenas keep their authored shallow slash marks.
+                    scene_skills.cut_surface(game, skill, start, limit, cut[2], charge)
                 self.surface_cuts.append((self._projectile_event_seq, cut[1], cut[2], "blade"))
             elif shot is None or shot.slash_density <= 1:
                 self.observe_skill_contact(skill, "terrain_hit", point=surface, direction=heading,
@@ -662,6 +666,13 @@ class CombatFeelEngine:
                 point = proj.position
             elif vectors is None:
                 structure_hit = collision is not None and collision.blocked(proj.position[0], proj.position[2])
+            elif scene_rule is not None and scene_rule.contact == "pressure":
+                # Consume one pierce for a real wall, not one per frame for
+                # the same detached rubble still moving away from the breach.
+                face = surface_cut.pressure_face(vectors, proj.trail[-1], proj.position)
+                structure_hit = face is not None
+                if structure_hit:
+                    point, face_id = face
             else:
                 x, y, z = proj.position
                 x0, y0, z0 = proj.trail[-1]
@@ -704,7 +715,7 @@ class CombatFeelEngine:
                     )
                     stopped_by_material = (scene_rule is None or scene_rule.contact == "loose" or (
                         scene_rule.contact == "pressure" and vectors is not None
-                        and vectors.blocked(impact[0],impact[1]-.2,impact[2],radius=.35,height=.4)))
+                        and not game.slash_system.claimed[face_id]))
                     if stop_on_terrain or stopped_by_material or not proj.pierce_buildings or proj.pierce_budget <= 0:
                         proj.position[:] = impact
                         self._resolve_loadout_terminal(game, proj, "on_block", impact, reason="terrain")

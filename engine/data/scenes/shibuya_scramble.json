@@ -1,0 +1,13 @@
+{
+  "scene_id": "shibuya_scramble",
+  "name": "涩谷站前 · 调查街区 155 × 148 m",
+  "unit_system": "metre",
+  "human_body_height": 1.9,
+  "terrain": "flat_city",
+  "extent": 200,
+  "shrine_radius_metres": 200,
+  "playable_radius": 71,
+  "start": [0, 12],
+  "arena_center": [0, 0],
+  "boss_preset": "mahoraga"
+}

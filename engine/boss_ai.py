@@ -306,7 +306,8 @@ def _move_actor(game, actor, dx: float, dz: float, *, allow_wall_pass: bool = Fa
     dist = math.hypot(dx, dz)
     if dist < 1e-5:
         return False
-    if not allow_wall_pass and dist > 1.5:
+    sweep = vertical_traversal.sweep_for(game, actor) if not allow_wall_pass else None
+    if sweep is None and not allow_wall_pass and dist > 1.5:
         steps = int(math.ceil(dist / 1.5))
         sx, sz = float(dx) / steps, float(dz) / steps
         hit_any = False
@@ -337,7 +338,11 @@ def _move_actor(game, actor, dx: float, dz: float, *, allow_wall_pass: bool = Fa
     coll = getattr(game, "collision", None)
     cur_y = float(getattr(actor, "base_y", 0.0))
     _blk = (lambda x_, z_: coll.blocked_3d(x_, cur_y, z_)) if (coll is not None and hasattr(coll, "blocked_3d")) else (lambda x_, z_: coll.blocked(x_, z_))
-    if not allow_wall_pass and coll is not None and _blk(nx, nz):
+    if sweep is not None:
+        # The AI / knockback body must obey the same swept, live geometry
+        # as the controlled body, including protrusions and thin rubble.
+        (nx, nz), hit_wall = sweep.resolve((ax, az), (nx, nz), slide=True)
+    elif not allow_wall_pass and coll is not None and _blk(nx, nz):
         hit_wall = True
         if not _blk(nx, az):
             nz = az
@@ -388,7 +393,15 @@ def resolve_actor_motion(game, actor, target_x: float, target_z: float, *, allow
     ax, az = float(actor.anchor[0]), float(actor.anchor[1])
     if allow_wall_pass:
         coll = getattr(game, "collision", None)
-        if coll is not None and coll.blocked(target_x, target_z):
+        sweep = vertical_traversal.sweep_for(game, actor)
+        if sweep is not None:
+            # Director-driven throws are impacts, not teleports. A facade
+            # can survive the blast or still contain its active fragments.
+            (ix, iz), blocked = sweep.resolve((ax, az), (target_x, target_z))
+            if blocked:
+                scene_destruction.destroy(game, "blast", (ix, sweep.feet + 3.2, iz), 8.5, strength=2.1)
+            allow_wall_pass = False
+        elif coll is not None and coll.blocked(target_x, target_z):
             impact_pos = (float(target_x), float(getattr(actor, "base_y", 0.0)) + 3.2, float(target_z))
             scene_destruction.destroy(game, "blast", impact_pos, 8.5, strength=2.1)
             coll.breach_colliders_near(target_x, target_z, 8.0)
@@ -855,12 +868,18 @@ def _step_knockback_and_wall_slam(game, actor, dt: float):
     # Check if knocked-back actor slammed into a skyscraper -> PLOW STRAIGHT THROUGH & COLLAPSE IT!
     collision = getattr(game, "collision", None)
     cur_y = float(getattr(actor, "base_y", 0.0))
-    _kb_blocked = collision.blocked_3d(nx, cur_y, nz) if (collision is not None and hasattr(collision, "blocked_3d")) else (collision.blocked(nx, nz) if collision is not None else False)
+    sweep = vertical_traversal.sweep_for(game, actor) if speed >= 10 else None
+    if sweep is not None:
+        (ix, iz), _kb_blocked = sweep.resolve((ax, az), (nx, nz))
+    else:
+        ix, iz = nx, nz
+        _kb_blocked = (collision.blocked_3d(nx, cur_y, nz) if hasattr(collision, "blocked_3d")
+                       else collision is not None and collision.blocked(nx, nz))
     if collision is not None and speed >= 10.0 and _kb_blocked:
-        impact_pos = (nx, float(getattr(actor, "base_y", 0.0)) + 3.2, nz)
+        impact_pos = (ix, cur_y + 3.2, iz)
         destroyed = scene_destruction.destroy(game, "blast", impact_pos, 9.8, strength=2.35)
         pens = int(getattr(actor, "_slam_penetrations", 0))
-        if destroyed > 0 or pens < 3:
+        if (sweep is None and pens < 3) or destroyed > 0:
             actor._slam_penetrations = pens + 1
             if pens == 0:
                 if hasattr(actor, "apply_damage"):
@@ -885,10 +904,12 @@ def _step_knockback_and_wall_slam(game, actor, dt: float):
                     feel.trigger_shake(1.15, 0.38, origin=impact_pos, cam_pos=getattr(getattr(game, "camera", None), "position", None))
                     feel.spawn_text(impact_pos, "CRASH THROUGH! -45", "#ff9b54", duration=1.35)
                     sound_fx.play("collapse")
-        if hasattr(collision, "breach_colliders_near"):
+        if sweep is None and hasattr(collision, "breach_colliders_near"):
             collision.breach_colliders_near(nx, nz, 8.0)
-        actor.knockback_vel = [vx * 0.76, vz * 0.76]
-        _move_actor(game, actor, step_x * 0.92, step_z * 0.92, allow_wall_pass=True)
+        # Only an actually clear swept corridor permits passage after impact.
+        # Destroying a neighbouring cell is not a licence to cross this one.
+        blocked = _move_actor(game, actor, step_x * .92, step_z * .92, allow_wall_pass=sweep is None)
+        actor.knockback_vel = [0., 0.] if blocked else [vx * .76, vz * .76]
         return
 
     _move_actor(game, actor, step_x, step_z)
@@ -1002,7 +1023,9 @@ def _step_vertical_physics(game, actor, dt: float):
         if new_y <= cur_y and new_y <= support_y <= cur_y + .025:
             new_y, vy = support_y, 0.
             landed = True
-        ground_floor = max(-4.5, float(coll.ground_height(ax, az)) if coll is not None else 0.0)
+        # A real VEC1 trench can sit below the flat analytic safety plane.
+        ground = float(coll.ground_height(ax, az)) if coll is not None else 0.
+        ground_floor = max(-4.5, min(ground, support_y))
         if new_y < ground_floor:
             new_y, vy = ground_floor, 0.0
             landed = True

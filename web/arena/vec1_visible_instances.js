@@ -91,9 +91,10 @@ export function createVisibleInstances(source) {
       // Outer ground may be 11.90m wide irrespective of the encoded scale.
       const maxScale = source.fillMaterial.uniforms.uMaxScale.value;
       const extent = maxScale * (Math.sqrt(3) / 2 + source.outlineMaterial.uniforms.uOutlineExpand.value) / 255;
+      const covered = source.surveyCovered;
       next: for (let i = 0; i < total; i++) {
         const scale = color[i * 4 + 3];
-        if (!scale) continue;
+        if (!scale || covered?.[i]) continue;
         const k = i * 3;
         const x = pos[k], y = pos[k + 1], z = pos[k + 2];
         const floor = outerFloorArray[i];

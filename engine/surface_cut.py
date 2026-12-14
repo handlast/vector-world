@@ -79,6 +79,20 @@ def _clip(poly, axis, edge, sign):
     return out
 
 
+def pressure_face(vectors, start, end):
+    """Swept contact of the original 0.35 × 0.20 probe with attached boxes."""
+    a, d = np.asarray(start, dtype=float), np.subtract(end, start)
+    half = np.array([.35, .20, .35])
+    best = None
+    for i, lo, hi in _cells(vectors, start, end, .35):
+        hit = _entry(a, d, lo - half, hi + half)
+        if hit is not None and (best is None or hit[0] < best[0]):
+            best = hit[0], i
+        elif (a >= lo - half).all() and (a <= hi + half).all():
+            return tuple(a), i
+    return (tuple(a + d * best[0]), best[1]) if best else None
+
+
 def first_face(vectors, start, end):
     """Nearest exact voxel face without constructing the decorative cut."""
     a,b=np.asarray(start,dtype=float),np.asarray(end,dtype=float)

@@ -1047,7 +1047,7 @@ class DomainManager:
 
     def is_furnace_charging(self, owner_id):
         dom = self.active.get(owner_id)
-        return dom is not None and dom.furnace_target is not None
+        return dom is not None and dom.furnace_cast_id is not None
 
     @staticmethod
     def _furnace_geometry(dom):
@@ -1070,7 +1070,7 @@ class DomainManager:
     def _furnace_status(self, dom):
         if dom is None or dom.spec.sure_hit_effect != "endless_slash":
             return None
-        state = ("spent" if dom.fuga_detonated else "charging" if dom.furnace_target is not None
+        state = ("spent" if dom.fuga_detonated else "charging" if dom.furnace_cast_id is not None
                  else "ready" if dom.dust_fuel >= _FURNACE_FUEL_COST else "collecting")
         return {
             "state": state,
@@ -1092,7 +1092,7 @@ class DomainManager:
         return round(height, 4) if math.isfinite(height) and height <= y + .25 else None
 
     def _cancel_furnace(self, dom, at, reason):
-        if dom.furnace_target is not None:
+        if dom.furnace_cast_id is not None:
             coverage = self._furnace_geometry(dom)
             if dom.furnace_cast_id:
                 coverage["cast_id"] = dom.furnace_cast_id
@@ -1126,15 +1126,60 @@ class DomainManager:
             "_tactical_recovery_open", "domain_burnout",
         ))
 
+    @staticmethod
+    def _furnace_caster_available(owner):
+        return (owner is not None and owner.alive and getattr(owner, "roster_visible", True)
+                and not void_controlled(owner)
+                and not any(float(getattr(owner, key, 0.0)) > 0.0 for key in
+                            ("freeze_remaining", "time_lock_remaining", "stagger_remaining",
+                             "domain_burnout", "ai_telegraph")))
+
+    def _begin_furnace(self, game, dom, at, target=None):
+        # A manual cast commits to the fixed domain center, not a fighter.
+        # The cast ID (not a made-up target ID) identifies both windups.
+        dom.furnace_cast_seq += 1
+        dom.furnace_cast_id = f"{dom.owner_id}:{round(dom.opened_at, 4)}:furnace:{dom.furnace_cast_seq}"
+        dom.furnace_target = target
+        dom.furnace_release_at = at + _FURNACE_WINDUP
+        dom.furnace_ground_y = self._furnace_ground(game, dom.center)
+        self._record("furnace_charge", at, dom.owner_id, target=target, point=dom.center,
+                     reason="manual_ignition" if target is None else "target_open",
+                     coverage={"cast_id": dom.furnace_cast_id, **self._furnace_geometry(dom)})
+        self._emit(game, "灶·开：正在引燃领域粉尘" if target is None else "灶·开：锁定破绽，正在引燃领域粉尘")
+
+    def request_player_furnace(self, game, owner):
+        """Return None to use the ordinary flame; never spawn it on a busy/denied cast."""
+        dom = self.active.get(owner.identifier)
+        if (dom is None or dom.spec.domain_id != "malevolent_shrine" or dom.fuga_detonated
+                or dom.clashing or dom.dust_fuel < _FURNACE_FUEL_COST):
+            return None
+        at = self._now(game)
+        if (dom.furnace_cast_id is not None or at < dom.furnace_retry_at):
+            return {"ok": False, "reason": "cast_busy"}
+        if (self._actors(game).get(dom.owner_id) is not owner or owner.preset != "ryomen_sukuna"
+                or not getattr(owner, "_player_controlled", False) or not self._furnace_caster_available(owner)):
+            return {"ok": False, "reason": "caster_unavailable"}
+        if (dom.remaining <= _FURNACE_WINDUP or dom.maintain_hp <= _EPSILON
+                or not _contains(dom, _actor_point(owner))):
+            return None
+        self._begin_furnace(game, dom, at)
+        return {"ok": True, "variant": "shrine_furnace", "cast_id": dom.furnace_cast_id,
+                "windup": True, "phase": "windup", "windup_remaining": _FURNACE_WINDUP}
+
     def _step_furnace(self, game, dom, actors, at, dt):
         if dom.fuga_detonated or dom.dust_fuel < _FURNACE_FUEL_COST:
+            self._cancel_furnace(dom, at, "fuel_unavailable")
             return
         owner = self._actors(game).get(dom.owner_id)
-        if (owner is None or not owner.alive or not getattr(owner, "roster_visible", True)
-                or getattr(owner, "_player_controlled", False)
-                or any(float(getattr(owner, key, 0.0)) > 0.0 for key in
-                       ("freeze_remaining", "time_lock_remaining", "stagger_remaining", "domain_burnout", "ai_telegraph"))):
+        manual = dom.furnace_cast_id is not None and dom.furnace_target is None
+        if (not self._furnace_caster_available(owner)
+                or bool(getattr(owner, "_player_controlled", False)) != manual
+                or (manual and not _contains(dom, _actor_point(owner)))):
             self._cancel_furnace(dom, at, "caster_unavailable")
+            return
+        if manual:
+            if at + _EPSILON >= dom.furnace_release_at:
+                self._release_furnace(game, dom, actors, at)
             return
         if dom.furnace_target is not None:
             target = self._actors(game).get(dom.furnace_target)
@@ -1154,15 +1199,7 @@ class DomainManager:
         # throughout the tell. An escape must not retarget a bystander.
         choice = min(((-opening, key) for opening, key in enemies if opening >= 0.30), default=None)
         if choice is not None:
-            dom.furnace_cast_seq += 1
-            dom.furnace_cast_id = f"{dom.owner_id}:{round(dom.opened_at, 4)}:furnace:{dom.furnace_cast_seq}"
-            dom.furnace_target = choice[1]
-            dom.furnace_release_at = at + _FURNACE_WINDUP
-            dom.furnace_ground_y = self._furnace_ground(game, dom.center)
-            self._record("furnace_charge", at, dom.owner_id, target=dom.furnace_target, point=dom.center,
-                         reason="target_open", coverage={"cast_id": dom.furnace_cast_id,
-                                                         **self._furnace_geometry(dom)})
-            self._emit(game, "灶·开：锁定破绽，正在引燃领域粉尘")
+            self._begin_furnace(game, dom, at, choice[1])
 
     def _release_furnace(self, game, dom, actors, at):
         cast_id = dom.furnace_cast_id or f"{dom.owner_id}:{round(dom.opened_at, 4)}:furnace:{max(1, dom.furnace_cast_seq)}"

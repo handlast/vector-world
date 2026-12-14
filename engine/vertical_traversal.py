@@ -17,8 +17,13 @@ def sweep_for(game, actor):
     if not hasattr(vec, 'solid') or not hasattr(vec, 'half_sizes'):
         return None
     from world_game import PLAYER_RADIUS
+    height, radius = None, PLAYER_RADIUS * max(1., float(actor.size))
+    scene = getattr(game, 'scene_blueprint', None)
+    if getattr(scene, 'unit_system', None) == 'metre' and scene.human_body_height:
+        from web_fps_aim import dims
+        _, height, radius = dims(actor, metric_height=scene.human_body_height)
     return PlayerSweep(game, actor, getattr(vec, 'movement_solid', vec.solid),
-                       vec.half_sizes, PLAYER_RADIUS * max(1., float(actor.size)))
+                       vec.half_sizes, radius, body_height=height)
 
 
 def immobilized(actor):
@@ -204,6 +209,32 @@ def shift_down(game, actor) -> dict:
     return {"ok": True, "action": "shift_down", "mode": actor._shift_mode, **shift_status(actor)}
 
 
+def _crest_height(game, actor, unit, sweep):
+    """Only finish an existing climb onto a live roof within hand reach."""
+    if getattr(actor, "_shift_mode", "") != "climb" or not any(unit) or sweep is None:
+        return None
+    x, z = actor.anchor
+    reach = sweep.radius + 1.5
+    point = x + unit[0] * reach, z + unit[1] * reach
+    top = game.collision.rooftop_height(*point, actor.base_y)
+    if not top or not -.025 <= top - actor.base_y <= 1.9:
+        return None
+    # Don't mistake an opening high on the facade for a landing: check
+    # the live tread and the entire swept corridor at the proposed height.
+    if abs(sweep.vertical_limit(top + .03, top - .15, point) - top) > .04:
+        return None
+    rise = max(0., top - actor.base_y)
+    sweep.feet += rise
+    sweep.head += rise
+    try:
+        if not sweep.resolve(actor.anchor, point)[1]:
+            return top
+    finally:
+        sweep.feet -= rise
+        sweep.head -= rise
+    return None
+
+
 def shift_hold(game, actor, direction=(0.0, 0.0), dt: float = 1.0 / 60.0) -> dict:
     if immobilized(actor):
         actor._shift_down_at = None
@@ -228,16 +259,26 @@ def shift_hold(game, actor, direction=(0.0, 0.0), dt: float = 1.0 / 60.0) -> dic
         and any(unit)
         and _wall_ahead(game, actor, unit, sweep)
     )
-    if can_climb:
+    crest = None if can_climb else _crest_height(game, actor, unit, sweep)
+    if can_climb or crest is not None:
         actor._shift_mode = "climb"
         actor._jump_vy = 0.0
         actor._traverse_in_air = False
         actor._traverse_drive = 0.0
         cur_y = float(getattr(actor, "base_y", 0.0))
         target_y = cur_y + CLIMB_SPEED * max(0.0, float(dt))
-        if sweep is not None:
-            target_y = sweep.vertical_limit(cur_y, target_y, actor.anchor)
+        if crest is not None:
+            target_y = min(target_y, crest)
+        target_y = sweep.vertical_limit(cur_y, target_y, actor.anchor)
         actor.base_y = float(target_y)
+        if crest is not None and abs(target_y - crest) < 1e-5:
+            # Advance horizontally one bounded step at a time; suppress
+            # gravity only until the sole really reaches the edge.
+            x, z = actor.anchor
+            if abs(game.collision.support_height(x, target_y, z) - crest) < .05:
+                actor._shift_mode = "sprint"
+            return {"ok": True, "action": "shift_hold", "mode": "crest", **shift_status(actor)}
+
         return {"ok": True, "action": "shift_hold", "mode": "climb", "held": round(held, 4), **shift_status(actor)}
 
     if is_grounded(game, actor):

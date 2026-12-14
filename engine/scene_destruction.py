@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import math
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 from scipy import ndimage
@@ -133,6 +133,7 @@ class DestructionWave:
     shell_index: tuple | None = None
     shape: str = "sphere"
     vaporize_half_extent: float = 0.0
+    token: object = field(default_factory=object, compare=False, repr=False)
 
 
 def _ensure_state(game):
@@ -313,6 +314,7 @@ def _query(
     domain_field=None,
     shell_candidates=None,
     shape: str = "sphere",
+    wave_reach=None,
 ):
     _ensure_state(game)
     # Query slightly wider to catch fragile glass curtain walls shattered by outer shockwave
@@ -339,10 +341,23 @@ def _query(
         if shape == "cylinder":
             distances = np.hypot(positions[:, 0] - c_arr[0], positions[:, 2] - c_arr[2])
         else:
-            distances = np.linalg.norm(positions - c_arr, axis=1)
+            delta = np.abs(positions - c_arr)
+            if shape == "box_contact":
+                vectors = getattr(game.collision, "vector_buildings", None)
+                if vectors is not None:
+                    # Pressure reaches the near face of a solid, not just its
+                    # centre. Match VEC1's flattened road-height boxes.
+                    h = vectors.half_sizes[indexes] * vectors.solid[indexes]
+                    hy = np.where((positions[:, 1] > -.35) & (positions[:, 1] < .45), h*.28, h)
+                    delta = np.maximum(0., delta - np.column_stack((h, hy, h)))
+            distances = np.linalg.norm(delta, axis=1)
     if domain_field is None:
         r_scale = getattr(game, "_material_radius_scale", None)
-        eff_r = float(radius) * (r_scale[indexes] if r_scale is not None else 1.0)
+        # A travelling front samples each distance once. Scaling the
+        # *current* radius instead of the total reach would leave steel
+        # permanently behind the annulus, even right next to the caster.
+        reach = radius if wave_reach is None else wave_reach
+        eff_r = float(reach) * (r_scale[indexes] if r_scale is not None else 1.0)
         if bound_outer:
             eff_r = np.minimum(eff_r, float(radius))
         keep = distances <= eff_r
@@ -379,7 +394,7 @@ def _query(
     indexes = indexes[keep]
     if domain_field is not None:
         return domain_field.spread(indexes, max_count)
-    if len(indexes) > max_count:
+    if len(indexes) > max_count and wave_reach is None:
         order = np.argsort(distances[keep])[:max_count]
         indexes = indexes[order]
     return indexes
@@ -525,7 +540,7 @@ def _cluster_into_rigid_blocks(
         owners_list = None
 
     buckets: dict[tuple[int, int, int, int, int], list[int]] = {}
-    if ENABLE_GRADED_FRACTURE and mode == "blast" and max_dist > cell_size * 1.5 and len(indices) >= 12:
+    if ENABLE_GRADED_FRACTURE and mode == "blast" and cell_size == RIGID_BLOCK_CELL_SIZE and max_dist > cell_size * 1.5 and len(indices) >= 12:
         # Epicenter-graded fragmentation: finest shards near the blast core,
         # cohesive medium slabs in the transition band, and larger chunks at the outer rim.
         core_r = max_dist * 0.46
@@ -1577,6 +1592,14 @@ def _publish_block_pose(game, blk):
 
 def _park_structural_block(game, blk, support, ground_fn):
     """Budget eviction retires dynamics, never deletes structural material."""
+    if getattr(blk, "_pressure_panel", False):
+        # Preserve a bounded part of the existing outward impulse in the
+        # cheap landing approximation. A purely vertical snap re-stacks
+        # every panel on its original footprint, recreating an intact wall.
+        vx, vz = float(blk.velocity[0]), float(blk.velocity[2])
+        drift = min(.9, 26. / max(.01, math.hypot(vx, vz)))
+        blk.centroid[0] += vx * drift
+        blk.centroid[2] += vz * drift
     ox, oy, oz = float(blk.omega[0]), float(blk.omega[1]), float(blk.omega[2])
     if len(blk.indices) == 1 and not blk.local_pts.any() and hasattr(support, "correction_single"):
         blk.centroid[1] += support.correction_single(blk, float(blk.centroid[1]), drop=True)
@@ -1674,7 +1697,7 @@ def _prune_rubble_surfaces_near(game, center: np.ndarray, radius: float):
         collision.invalidate_rubble_grid()
 
 
-def _process_existing_debris_interaction(game, mode: str, center: np.ndarray, radius: float, strength: float, domain_field=None, inner_radius: float = 0.0) -> int:
+def _process_existing_debris_interaction(game, mode: str, center: np.ndarray, radius: float, strength: float, domain_field=None, inner_radius: float = 0.0, *, wave_token=None) -> int:
     """Universal debris cleanup rules for ALL skills:
     - Gravity / Singularity / Erasure (uproot with strength>=1.05, or erase): devours existing rigid debris blocks!
     - Ordinary structural impacts split substantial pieces; only explicit
@@ -1705,7 +1728,49 @@ def _process_existing_debris_interaction(game, mode: str, center: np.ndarray, ra
     cx0, cy0, cz0 = float(center[0]), float(center[1]), float(center[2])
     inner_r = float(inner_radius)
 
+    # In a district-scale cutting field, already detached city slabs are
+    # still real targets on the next pulse. Ordinary explosions, parking
+    # pressure and the legacy 42-unit arena never grant this ability.
+    recut = set()
+    if domain_field is not None and domain_field.wide_area and mode == "shred":
+        candidates = list(game._settled_debris.values())
+        candidates.extend(b for ch in game.debris_chunks for b in ch.blocks if not b.settled)
+        candidates.extend(pending_park or ())
+        # Group by original body before spending the budget. Collapse jobs
+        # may fracture one body into different numbers of shards; scoring
+        # each shard independently would make erasure depend on queue timing.
+        by_body = {}
+        for b in candidates:
+            if b.assembly is not None or vector_collision is None:
+                continue
+            owner = int(vector_collision.owner[b.indices[0]])
+            if owner >= 0:
+                by_body.setdefault(owner, []).append(b)
+        remaining = 4 * MAX_INDICES_PER_CAST
+        for owner in sorted(by_body):
+            group = by_body[owner]
+            size = sum(len(b.indices) for b in group)
+            if size > remaining:
+                continue
+            points = np.concatenate([b.local_pts + b.centroid for b in group])
+            if domain_field.inside(points).all():
+                recut.update(id(b) for b in group)
+                remaining -= size
+
+    if recut and pending_park:
+        for blk in pending_park:
+            if id(blk) in recut:
+                domain_field.record_cut(game, blk.indices, material_classifier=classify_material)
+                domain_field.record_dust(game, blk.indices)
+                _vaporize_block(game, blk)
+                devoured_voxels += len(blk.indices)
+        game._pending_park_queue = deque(b for b in pending_park if id(b) not in recut)
+
     def removes(blk):
+        if wave_token is not None and getattr(blk, "_pressure_panel", None) is wave_token:
+            return False  # Never split the same wave's newly displaced panels again.
+        if id(blk) in recut:
+            return True
         if getattr(blk, "assembly", None) is not None:
             return False  # Explicit connections, not the legacy two-hit dust rule.
         dx_c = float(blk.centroid[0]) - cx0
@@ -1721,7 +1786,7 @@ def _process_existing_debris_interaction(game, mode: str, center: np.ndarray, ra
         if structural:
             # Large Shrine pulses can drop entire towers. Bound repeat
             # splits of fallen slabs so they cannot crowd out fresh cuts.
-            if domain_field is not None and domain_field.wide_area and len(replaced) >= 4:
+            if domain_field is not None and domain_field.wide_area:
                 return False
             if is_shred and (len(blk.indices) < 4 or max_split_dist < 0.0):
                 return False
@@ -2065,6 +2130,8 @@ def destroy(
     shell_candidates=None,
     shape: str = "sphere",
     vaporize_half_extent: float = 0.0,
+    wave_reach=None,
+    wave_token=None,
 ) -> int:
     """Universal engine destruction entry point (erase | blast | uproot | shred)."""
     if game.rasterizer is None:
@@ -2073,7 +2140,7 @@ def destroy(
 
     c_vec = np.asarray(center, dtype=np.float32)
     # Universal debris devouring (gravity/erase) & pulverization (repeated slash/blast)
-    debris_hits = _process_existing_debris_interaction(game, mode, c_vec, radius, strength, domain_field, inner_radius=inner_radius)
+    debris_hits = _process_existing_debris_interaction(game, mode, c_vec, radius, strength, domain_field, inner_radius=inner_radius, wave_token=wave_token)
     vap_half = float(vaporize_half_extent)
     if vap_half > 0.0 and inner_radius <= vap_half * 1.42 and domain_field is None:
         cx_v, cz_v = float(c_vec[0]), float(c_vec[2])
@@ -2136,7 +2203,7 @@ def destroy(
 
     hits = _query(game, center, radius, inner_radius=inner_radius, mode=mode,
                   strength=strength, bound_outer=bound_outer, domain_field=domain_field,
-                  shell_candidates=shell_candidates, shape=shape)
+                  shell_candidates=shell_candidates, shape=shape, wave_reach=wave_reach)
     if not len(hits):
         return debris_hits + terrain_hits
 
@@ -2191,7 +2258,25 @@ def destroy(
                 _battle_mats.apply_fuga_scorch_surface(game, blast_hits, c, radius)
             elif mode == "shred":
                 _battle_mats.apply_shrine_slash_surface(game, blast_hits)
-            blocks = _cluster_into_rigid_blocks(game, blast_hits, mode, c, strength, slash_normal)
+            # The cylinder can cross several hundred storeys per step.
+            # Group each thin shell into local panels per owner, not one
+            # moving rigid body for every window in a high-rise.
+            wave_panels = wave_reach is not None and shape == "cylinder"
+            blocks = _cluster_into_rigid_blocks(
+                game, blast_hits, mode, c, strength, slash_normal,
+                cell_size=11.0 if wave_panels else RIGID_BLOCK_CELL_SIZE,
+            )
+            if wave_panels:
+                for block in blocks:
+                    block._pressure_panel = wave_token
+                    # A cylindrical pressure front moves the high floors
+                    # outward as well, not almost vertically up the facade.
+                    dx, dz = block.centroid[0] - c[0], block.centroid[2] - c[2]
+                    dist = max(.1, math.hypot(dx, dz))
+                    angle = int(block.indices[0]) * 2.399963
+                    impulse = min(25., strength * 7.) / len(block.indices)**.2
+                    block.velocity[0] = impulse * (dx / dist + .75 * math.cos(angle))
+                    block.velocity[2] = impulse * (dz / dist + .75 * math.sin(angle))
             _push(game, DebrisChunk(blast_hits, blocks, duration, mode, anchor))
     else:
         # Only the vectors just cut may turn to dust on budget overflow.
@@ -2333,6 +2418,8 @@ def update(game, dt: float):
                 deform_ground=(prev_r <= 0.1),
                 check_collapse=True,
                 bound_outer=wave.edge_strength is not None,
+                wave_reach=wave.max_radius if wave.edge_strength is not None and wave.shape == "cylinder" else None,
+                wave_token=wave.token,
                 shell_candidates=(_wave_candidates(game,wave,max(0.,prev_r-.6),next_r)
                                   if wave.edge_strength is not None else None),
                 shape=getattr(wave, "shape", "sphere"),

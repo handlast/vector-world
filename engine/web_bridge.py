@@ -52,6 +52,7 @@ import vector_loadout
 import tactical_combat
 import vector_rules_100
 import llm_vector_compiler
+import shibuya_scramble_battle as scramble
 import web_movement
 import web_fps_aim
 import world_game
@@ -61,7 +62,7 @@ from domain_engine import void_controlled
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB_DIR = ROOT / "web"
-ALLOWED_SCENES = frozenset({"shibuya_crossing", "shibuya_open", "shinjuku_ruins", "shibuya_metropolis", scene_blueprint.TOKYO_SCENE_ID, "tokyo_10km"})
+ALLOWED_SCENES = frozenset({scramble.SCENE, "shibuya_crossing", "shibuya_open", "shinjuku_ruins", "shibuya_metropolis", scene_blueprint.TOKYO_SCENE_ID, "tokyo_10km"})
 DOMAIN_SKILLS = frozenset({"unlimited_void", "malevolent_shrine"})
 PLAYER_CAST_SKILLS = {
     "1": "lapse_blue",
@@ -300,7 +301,7 @@ class ArenaBridge:
 
     def _start_game(self, scene_id: str, *, scene_path=None):
         # Older bookmarks on the current web client open the unified Shibuya map.
-        if self.materials1024 and scene_id.startswith("shibuya_"):
+        if self.materials1024 and scene_id.startswith("shibuya_") and scene_id != scramble.SCENE:
             scene_id = "tokyo_10km"
         domain_sequence = self.game.domain_manager.event_sequence if self.game is not None else 0
         self.close()
@@ -369,7 +370,7 @@ class ArenaBridge:
                 self.game, self._building_geometry, self._vector_half_sizes,
             )
             self.game.collision.vector_buildings.movement_solid = self._vector_solid
-            if self.scene_id == "tokyo_10km":
+            if self.scene_id in ("tokyo_10km", scramble.SCENE):
                 # Pay static material classification once during scene load.
                 scene_destruction._ensure_state(self.game)
                 prepare_shrine_index(self.game)
@@ -378,6 +379,7 @@ class ArenaBridge:
 
     @_bridge_locked
     def close(self):
+        self._walk_intent = None
         if self.game is not None:
             try:
                 self.game.close()
@@ -487,6 +489,9 @@ class ArenaBridge:
                         width = sample_width(glyphs[i].part)
                         if width is not None:
                             scales[i] = width
+        if self.scene_id == scramble.SCENE:
+            for start, stop, pitch in self.game.world.cell_pitch_ranges:
+                scales[start:stop] = pitch
         if self.scene_id == "shibuya_open":
             for definition, (_, indexes) in zip(self._buildings, self._building_geometry):
                 if definition.get("bonded_city"):
@@ -510,11 +515,13 @@ class ArenaBridge:
         )
         tokyo = self.scene_id == scene_blueprint.TOKYO_SCENE_ID
         classify = _classify_tokyo_material if tokyo else _classify_render_material
-        self.extended = self.materials1024 and self.scene_id == "tokyo_10km"
+        self.extended = self.materials1024 and self.scene_id in ("tokyo_10km", scramble.SCENE)
         self.game._extended_surfaces = self.extended
-        mega = self.scene_id == "tokyo_10km"
+        mega = self.scene_id in ("tokyo_10km", scramble.SCENE)
         self._last_sent_env_crack = np.zeros(env_n, dtype=np.uint8) if tokyo or mega else None
-        if self.extended:
+        if self.scene_id == scramble.SCENE:
+            self._vector_material = scramble.materials(self.game.world, self.game.scene_blueprint.props)[:env_n]
+        elif self.extended:
             self._vector_material = surfaces.district_materials(
                 self.game.world.entity.glyphs[:env_n], self.game.world.prop_geometry,
                 self.game.scene_blueprint.props, _classify_tokyo10_material,
@@ -541,6 +548,7 @@ class ArenaBridge:
         ).astype(np.float32, copy=True)
         self._last_sent_env_active = rasterizer.active[:env_n].copy()
         self._vector_needs_full_env = True
+        self._survey_ownership_pending = self.scene_id == scramble.SCENE
         self._vector_env_destroyed = 0
         self._vector_actor_points = 0
 
@@ -571,6 +579,7 @@ class ArenaBridge:
         if full_env:
             env_pos = (rasterizer.positions[:env_n] + rasterizer.offsets[:env_n]).astype(np.float32, copy=False)
             self._vector_needs_full_env = False
+            self._survey_ownership_pending = self.scene_id == scramble.SCENE
             self._last_sent_env_pos = env_pos.copy()
             self._last_sent_env_active = env_active.copy()
             if crack is not None:
@@ -826,7 +835,36 @@ class ArenaBridge:
             self._sync_macro_streamer()
         return blocked
 
+    def _stop_walk(self, actor, *, cancel_shift=False):
+        if self._walk_intent is not None and self._walk_intent[0] is actor:
+            self._walk_intent = None
+        if cancel_shift:
+            actor._shift_down_at = None
+            actor._shift_mode = "normal"
+
+    def _advance_walk(self, dt, real_dt):
+        """Live clients refresh intent every 45 ms. Never bank stale movement."""
+        if self._walk_intent is None:
+            return
+        import vertical_traversal as traversal
+        actor, direction, shift, remaining = self._walk_intent
+        if (not getattr(actor, "_player_controlled", False) or traversal.immobilized(actor)
+                or void_controlled(actor) or real_dt > remaining or real_dt > .08):
+            self._stop_walk(actor, cancel_shift=True)
+            return
+        self._walk_intent = actor, direction, shift, remaining - real_dt
+        if shift:
+            status = traversal.shift_hold(self.game, actor, direction, dt=dt)
+            if not status["ok"] or status.get("mode") == "climb":
+                return
+        speed = .325 / .045  # same distance per second as the discrete web client
+        if getattr(actor, "_shift_mode", "normal") == "sprint":
+            speed *= traversal.SPRINT_SPEED_MULT
+        if any(direction):
+            self._move_player(actor, *(v * speed * dt for v in direction), slide=True)
+
     def _player_blink(self, actor, command, forward, strafe):
+        self._stop_walk(actor)
         mag = math.hypot(forward, strafe)
         if mag < 0.01:
             forward, strafe, mag = 1.0, 0.0, 1.0
@@ -1029,6 +1067,13 @@ class ArenaBridge:
             self.game.collision.set_streamed_colliders(cols, district=self._macro_streamer)
 
     def _consume_macro_update(self):
+        # Send the shell spans in the JSON paired with every full VEC1,
+        # including forced snapshots, scene resets and socket reconnects.
+        if self.scene_id == scramble.SCENE and self._survey_ownership_pending:
+            self._survey_ownership_pending = False
+            self._macro_city_clear_pending = False
+            return {"macro_city": None, "survey_battle": scramble.ownership(
+                self.game.world, self.game.scene_blueprint)}
         if self._macro_streamer is not None:
             return self._macro_streamer.consume_visual()
         if self._macro_city_clear_pending:
@@ -1313,6 +1358,7 @@ class ArenaBridge:
         }
         effective_dt = max(0.0, min(0.08, float(dt) * float(self.game.time_scale)))
         self._sync_macro_streamer()
+        self._advance_walk(effective_dt, max(0., float(dt)))
         self.game.update(effective_dt)
         for _a in self.game.roster.actors.values():
             if getattr(_a, "_hit_flash", 0.0) > 0.0:
@@ -1335,6 +1381,11 @@ class ArenaBridge:
                 continue
             _floor = max(-4.5, float(coll.ground_height(*_a.anchor)) if coll is not None else 0.0)
             if float(getattr(_a, "base_y", 0.0)) < _floor - 0.15:
+                if coll is not None and getattr(coll, "vector_buildings", None) is not None:
+                    x, z = _a.anchor
+                    _floor = max(-4.5, min(_floor, coll.support_height(x, _a.base_y, z)))
+                    if _a.base_y >= _floor - .15:
+                        continue
                 _a.base_y = _floor
                 _a._jump_vy = 0.0
                 _a._traverse_in_air = False
@@ -1501,7 +1552,7 @@ class ArenaBridge:
     def _spawn_skill(self, actor, skill: str, *, aim=None, origin=None, target=None, point_blank=False):
         if skill in ("black_flash", "melee_strike"):
             return False
-        if actor is None or void_controlled(actor):
+        if actor is None or void_controlled(actor) or self.game.domain_manager.is_furnace_charging(actor.identifier):
             return False
         if skill == "falling_blossom_emotion":
             return self.game.domain_manager.activate_falling_blossom(self.game, actor)
@@ -1563,6 +1614,8 @@ class ArenaBridge:
         return True
 
     def _cast_loadout_slot(self, actor, slot, *, request_id="", sight=None):
+        if self.game.domain_manager.is_furnace_charging(actor.identifier):
+            return {"ok": False, "reason": "cast_busy"}
         loadout = getattr(actor, "_vector_loadout", None)
         plan = loadout.get(slot) if loadout is not None else None
         if not plan:
@@ -1590,6 +1643,8 @@ class ArenaBridge:
             return "wrong_caster"
         if not getattr(actor, "_player_controlled", False):
             return "not_player_controlled"
+        if self.game.domain_manager.is_furnace_charging(actor.identifier):
+            return "cast_busy"
         if float(getattr(actor, "domain_burnout", 0.0)) > 0.0:
             return "ct_burnout"
         if (void_controlled(actor) or actor.time_lock_remaining > 0.0
@@ -1715,6 +1770,11 @@ class ArenaBridge:
                     return {**ack, "ok": True}  # release only, ignore bundled actions
                 if not (kind == "player_shift" and command.get("phase") == "cancel"):
                     return {**ack, "ok": False, "reason": "actor_defeated"}
+        if kind == "walk_stop":
+            actor = self._actor(str(command.get("actor_id", "")))
+            if actor is not None:
+                self._stop_walk(actor, cancel_shift=True)
+            return {"command": kind, "ok": True}
         if kind == "slash_charge":
             return {**self._handle_slash_charge(command), "actor": command.get("actor_id")}
         if kind == "skill_ab_setup":
@@ -1876,11 +1936,14 @@ class ArenaBridge:
                 # Ensure ONLY the selected fighter is player-controlled so the other remains Boss AI!
                 for other_a in self.game.roster.actors.values():
                     if other_a is not actor:
+                        if getattr(other_a, "_player_controlled", False):
+                            self._stop_walk(other_a, cancel_shift=True)
                         other_a._player_controlled = False
                         self._slash_holds.pop(other_a.identifier, None)
                         self._manual_blue.holds.pop(other_a.identifier, None)
             actor._player_controlled = is_active
             if not is_active:
+                self._stop_walk(actor, cancel_shift=True)
                 self._manual_blue.holds.pop(actor.identifier, None)
             if actor._player_controlled:
                 actor._last_player_input_at = float(self.game.elapsed)
@@ -1893,12 +1956,18 @@ class ArenaBridge:
             blocked = False
             import vertical_traversal
             shift_held = bool(command.get("shift_held", False))
-            if shift_held:
+            # Opt in explicitly: replay/legacy commands still move exactly once.
+            live_walk = command.get("continuous_walk") is True and is_active and not dash_now
+            if live_walk:
+                mv = self._player_direction(actor, command, forward, strafe)
+                norm = max(1., math.hypot(*mv))
+                self._walk_intent = actor, (mv[0] / norm, mv[1] / norm), shift_held, .100
+            elif shift_held:
                 mv_dir = self._player_direction(actor, command, forward, strafe) if (forward or strafe) else (0.0, 0.0)
                 vertical_traversal.shift_hold(self.game, actor, mv_dir, dt=1.0 / 60.0)
             if dash_now:
                 blocked = self._player_blink(actor, command, forward, strafe)
-            elif forward or strafe:
+            elif (forward or strafe) and not live_walk:
                 vx, vz = self._player_direction(actor, command, forward, strafe)
                 if getattr(actor, "_shift_mode", "normal") == "climb":
                     blocked = False
@@ -1917,6 +1986,8 @@ class ArenaBridge:
                 chant.fps_direction = sight.direction
             skill = None
             if skill_key:
+                if not is_active or self.game.domain_manager.is_furnace_charging(actor.identifier):
+                    return {"ok": False, "reason": "cast_busy", "actor": actor.identifier}
                 loadout = getattr(actor, "_vector_loadout", None)
                 if loadout is not None and skill_key in ("1", "2", "3", "4", "5") and loadout.get(skill_key):
                     return {**self._cast_loadout_slot(actor, skill_key, sight=sight), "blocked": blocked, "pos": list(actor.anchor)}
@@ -1993,6 +2064,13 @@ class ArenaBridge:
                         # separate state and do not block manual casting.
                         if self.director.active_chant is not None:
                             return {"ok": False, "reason": "cast_busy", "skill": skill}
+                        if skill == "fuga_flame" and actor.preset == shinjuku_duel.SUKUNA_PRESET:
+                            if actor.identifier in self._slash_holds:
+                                return {"ok": False, "reason": "cast_busy", "skill": skill}
+                            ignition = self.game.domain_manager.request_player_furnace(self.game, actor)
+                            if ignition is not None:
+                                return {**ignition, "actor": actor.identifier, "skill": skill,
+                                        "pos": list(actor.anchor), "blocked": blocked}
                         if not self.director.start_chant(self, actor, skill, sight=sight):
                             return {"ok": False, "reason": "cast_unavailable", "skill": skill}
                     else:
@@ -2041,6 +2119,8 @@ class ArenaBridge:
                 raise ValueError("player actor unavailable")
             if void_controlled(actor):
                 return _void_control_ack(actor, kind)
+            if self.game.domain_manager.is_furnace_charging(actor.identifier):
+                return {"ok": False, "reason": "cast_busy", "actor": actor.identifier}
             sight = self._fps_aim(actor, command)
             if sight is not None and not getattr(actor, "_player_controlled", False):
                 return {"ok": False, "reason": "not_controlled", "command": kind}
@@ -2132,6 +2212,8 @@ class ArenaBridge:
             if actor is None:
                 raise ValueError("player actor unavailable")
             phase = str(command.get("phase", "")).strip().lower()
+            if phase in ("up", "cancel"):
+                self._stop_walk(actor)
             if phase == "cancel":
                 # Losing focus must never be treated as a short tap dash.
                 actor._shift_down_at = None
@@ -2367,7 +2449,7 @@ async def websocket_endpoint(websocket: WebSocket):
                         {"type": "error", "message": str(exc)}
                     )
             current = time.perf_counter()
-            frame_dt = max(1.0 / 240.0, min(0.08, current - previous))
+            frame_dt = max(1.0 / 240.0, current - previous)
             previous = current
             bridge.advance(frame_dt)
             if vector_stream:

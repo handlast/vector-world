@@ -1,3 +1,4 @@
+import { ScrambleBattleLod, SCRAMBLE } from "./arena/shibuya_scramble_battle_lod.js";
 import { PurpleContactAccent, purpleLightRange } from "./purple_energy_fx.js";
 import { firstPersonFov, orbitInputEnabled } from "/camera_mode_policy.js";
 import { bodyShards, releaseBodyLinks, syncLinkedHands, updateBodyLinks } from "./body_links.js";
@@ -139,6 +140,12 @@ scene.background = new THREE.Color(0x03050c);
 scene.fog = new THREE.FogExp2(0x34304b, 0.0072);
 const vectorRenderer = new VectorArenaRenderer(scene);
 const macroCityRenderer = new MacroCityRenderer(scene);
+const survey = new ScrambleBattleLod(vectorRenderer.envLayer);
+function applyArenaVectors(buffer) {
+  if (!vectorRenderer.applyBinaryFrame(buffer, currentScene)) return false;
+  if (currentScene === SCRAMBLE) survey.sync(buffer);
+  return true;
+}
 const shrineSupport = (x,z,ceiling) => usesVectorCity() ? vectorRenderer.supportBelow(x,z,ceiling) : .02;
 const shrineFooting = (origin,yaw,reach) => usesVectorCity()
   ? vectorRenderer.shrineFooting(origin,yaw,reach) : null;
@@ -371,7 +378,7 @@ let mahoragaAdaptation = null;
 let reconnectTimer = null;
 let messageTimer = null;
 let toastTimer = null;
-let currentScene = route.get("scene") === "shinjuku_ruins" ? "shinjuku_ruins" : "tokyo_10km";
+let currentScene = [SCRAMBLE, "shinjuku_ruins"].includes(route.get("scene")) ? route.get("scene") : "tokyo_10km";
 let currentPhase = 1;
 let lastMessage = "";
 const impactPulses = new ImpactPulseTracker();
@@ -2050,7 +2057,19 @@ function toggleFpsLockTarget() {
   setFpsLockTarget(target.id);
 }
 
+let walkOwner = "";
+let shiftPointer = null;
+let lastClimb = false;
+function stopLiveWalk() {
+  fpsInput.stopWalkClock();
+  if (walkOwner && socket?.readyState === WebSocket.OPEN)
+    send({type:"walk_stop", actor_id:walkOwner});
+  walkOwner = "";
+}
 function clearFpsInput() {
+  stopLiveWalk();
+  lastClimb = false;
+  shiftPointer = null;
   setFpsLockTarget(null);
   endBlue("cancel");
   fpsFeel.reset();
@@ -2135,7 +2154,7 @@ function setCameraMode(mode) {
     if (controlled) setPlayerFpsActor(controlled);
     showToast(window.matchMedia("(pointer: coarse)").matches
       ? "左侧滑动移动 · 右侧拖动转向、轻点平A · 点技能栏施术或瞬步"
-      : "鼠标转向（未锁定时拖动） · 左键平A · Tab 锁定／解锁 · WASD 移动 · 空格瞬步 · Shift 踏空／走壁 · 1–6 结印 · G 换人 · P 退出");
+      : "鼠标转向（未锁定时拖动） · 左键平A · Tab 锁定／解锁 · WASD 移动 · 空格瞬步 · 轻按 Shift 冲刺／按住 Shift + W 贴墙上楼 · 1–6 结印 · G 换人 · P 退出");
   } else if (isSpectator) {
     spectatorAutoFollow = true;
     spectatorActorId = "";
@@ -2248,35 +2267,29 @@ function sendFpsAction(command) {
 let lastSentFpsYaw = null;
 let lastSentFpsPitch = null;
 const wakeWalk = () => sendPlayerMovement(true);
-function sendPlayerMovement(walkOnly = false) {
+function sendPlayerMovement(walkOnly = false, immediate = false) {
   if (!fpsInputEnabled() || !playerActorId) return;
   const { forward, strafe } = fpsInput.axes(pressedKeys);
   const shiftHeld = pressedKeys.has("shift");
-  const moving = Boolean(forward || strafe);
-  // Ordinary walking can run between frames. Never turn its scheduled wake
-  // into an idle aim packet or an extra sprint / climb step.
-  if (walkOnly && (!moving || shiftHeld)) return;
-  const aimChanged = lastSentFpsYaw === null
-    || Math.abs(fpsYaw - lastSentFpsYaw) > 0.004
-    || Math.abs(fpsPitch - lastSentFpsPitch) > 0.004;
+  const live = Boolean(forward || strafe || shiftHeld);
   const now = performance.now();
-  if (moving && !shiftHeld) {
-    if (!fpsInput.walkDue(now, wakeWalk)) return;
-    // A delayed walk command would move us after release. Drop, don't buffer.
+  if (live) {
+    if (!fpsInput.walkDue(now, wakeWalk) && !immediate) return;
+    // Timer and frames sample the same axes. No buffering or distance replay.
     if (socket?.readyState !== WebSocket.OPEN || socket.bufferedAmount > 4096) return;
   } else {
-    fpsInput.stopWalkClock();
-    if (shiftHeld) {
-      if (!fpsInput.stepDue(now)) return;
-    } else if (now - lastPlayerCommand < (aimChanged ? 45 : 950)) return;
+    stopLiveWalk();
+    const aimChanged = lastSentFpsYaw === null
+      || Math.abs(fpsYaw - lastSentFpsYaw) > .004 || Math.abs(fpsPitch - lastSentFpsPitch) > .004;
+    if (walkOnly || now - lastPlayerCommand < (aimChanged ? 45 : 950)) return;
   }
   lastPlayerCommand = now;
   lastSentFpsYaw = fpsYaw;
   lastSentFpsPitch = fpsPitch;
-  send({type: "player_control", actor_id: playerActorId, active: true,
-        ...fpsSight(fpsYaw, fpsPitch),
-        ...(moving ? {forward, strafe} : {}),
-        ...(shiftHeld ? {shift_held: true} : {})});
+  if (send({type:"player_control", actor_id:playerActorId, active:true,
+      ...fpsSight(fpsYaw, fpsPitch),
+      ...(live ? {continuous_walk:true, forward, strafe, shift_held:shiftHeld} : {})}) && live)
+    walkOwner = playerActorId;
 }
 
 function firstPersonEyeY(actor) {
@@ -2340,8 +2353,11 @@ function updateCamera(dt) {
     syncLinkedHands(fpsHands, actor);
     const eyeY = firstPersonEyeY(actor);
     fpsWatchAim.set(actor.pos[0], eyeY, actor.pos[2]);
-    // Cut directly on a different actor; never drag the camera across the map.
-    if (switched || camera.position.distanceToSquared(fpsWatchAim) > 36) camera.position.copy(fpsWatchAim);
+    // Only smooth inside the current actor's clearance. A crash, dash or
+    // transfer must not draw a chord through the wall between snapshots.
+    const clearance = Math.min(.14, (actor.body_radius ?? .34) * .45);
+    if (switched || camera.position.distanceToSquared(fpsWatchAim) > clearance ** 2)
+      camera.position.copy(fpsWatchAim);
     else camera.position.lerp(fpsWatchAim, 1 - Math.exp(-26 * dt));
     const opponent = state.actors.find((target) => target.id === actor.target);
     if (opponent && Math.hypot(opponent.pos[0] - actor.pos[0], opponent.pos[2] - actor.pos[2]) > 0.05) {
@@ -2385,6 +2401,9 @@ function updateCamera(dt) {
     fpsLastAnchor = [actor.pos[0],actor.pos[2]];
     const isMoving = (axes.forward !== 0 || axes.strafe !== 0) && now-fpsStrideAt < 100;
     const gesture = playerFpsGesture(state, actor.id);
+    const climbing = actor.locomotion_mode === "climb";
+    if (climbing && !lastClimb) showToast("墙面疾走 · 保持方向和 Shift 登顶");
+    lastClimb = climbing;
     fpsFeel.onSprintChange(isMoving && actor.locomotion_mode === "sprint");
     fpsFeel.onChargeChange(Boolean(actor.slash_charge || gesture?.stage === "windup"));
     fpsHands.update(dt, isMoving, gesture ?? undefined);
@@ -2689,13 +2708,13 @@ function syncRenderModeVisibility() {
   if (groundLandscape) {
     // VEC1 already contains real roads and crosswalks. The simple-mode roads
     // and shallow base otherwise cover the bottom of an authentic crater.
-    const isMacro = currentScene === "tokyo_10km";
-    groundLandscape.macroBacking.visible = isMacro;
-    groundLandscape.backing.visible = !isMacro;
-    groundLandscape.horizonApron.visible = !isMacro;
-    groundLandscape.decor.visible = !isMacro && !vectorCityActive;
+    const useContinuousBacking = currentScene === "tokyo_10km" || currentScene === SCRAMBLE;
+    groundLandscape.macroBacking.visible = useContinuousBacking;
+    groundLandscape.backing.visible = !useContinuousBacking;
+    groundLandscape.horizonApron.visible = !useContinuousBacking;
+    groundLandscape.decor.visible = !useContinuousBacking && !vectorCityActive;
     groundLandscape.backing.position.y = vectorCityActive ? -4.8 : -0.58;
-    groundLandscape.shrine.visible = !skillAB.active && !state?.domains?.some(d => d.id === "malevolent_shrine" || d.id === "unlimited_void");
+    groundLandscape.shrine.visible = currentScene !== SCRAMBLE && !skillAB.active && !state?.domains?.some(d => d.id === "malevolent_shrine" || d.id === "unlimited_void");
   }
   const useVrmForActors = Boolean(externalModel) && !skillAB.active;
   // Real 24,711-voxel destructible city ALWAYS active in vectorMode;
@@ -2725,6 +2744,7 @@ function syncRenderModeVisibility() {
 
 function toggleVectorMode() {
   if (skillAB.active || skillAB.request) return;
+  if (currentScene === SCRAMBLE) return showToast("调查街区使用实时向量，不显示简模代理");
   vectorMode = !vectorMode;
   if (ui.vector) ui.vector.classList.toggle("active", vectorMode);
   if (ui.vectorModeLabel) {
@@ -2848,7 +2868,7 @@ function connectWebSocket() {
           return;
         }
       }
-      if (vectorRenderer.applyBinaryFrame(event.data, currentScene)) syncRenderModeVisibility();
+      if (applyArenaVectors(event.data)) syncRenderModeVisibility();
       return;
     }
     let payload;
@@ -2975,7 +2995,7 @@ function connectWebSocket() {
       showToast(`规则拒绝：${payload.message}`);
       return;
     }
-    const next = sceneFrames.stage(payload, state, vectorMode || Boolean(payload.skill_ab));
+    const next = sceneFrames.stage(payload, state, vectorMode || payload.scene_id === SCRAMBLE || Boolean(payload.skill_ab));
     if (next) {
       clearTimeout(sceneFrameTimer);
       sceneFrameTimer = null;
@@ -3138,8 +3158,14 @@ function applyState(payload, reset, fullVectorFrame) {
     manualCameraUntil = 0;
     currentPhase = 0;
     vectorRenderer.clear();
+    survey.reset(currentScene === SCRAMBLE ? payload.survey_battle : null);
+    if (currentScene === SCRAMBLE && !vectorMode) {
+      vectorMode = true;
+      ui.vector?.classList.add("active");
+      if (ui.vectorModeLabel) ui.vectorModeLabel.textContent = "向量引擎";
+    }
   }
-  if (fullVectorFrame) vectorRenderer.applyBinaryFrame(fullVectorFrame, currentScene);
+  if (fullVectorFrame) applyArenaVectors(fullVectorFrame);
   chantHud.update(payload.director?.hud_chants, payload.actors);
   syncBlueFocus(payload);
   mahoragaAdaptation = skillAB.active ? null
@@ -3265,7 +3291,7 @@ function renderArenaFrame() {
   vectorRenderer.prepareView(camera);
   // Keep the signed-alpha output pass for the entire visible negative slit,
   // including its tail after the projectile leaves the simulation snapshot.
-  const defaultComposer = currentScene !== "tokyo_10km" || route.has("bloom") || worldSlashFx.negative.mesh.visible;
+  const defaultComposer = (currentScene !== "tokyo_10km" && currentScene !== SCRAMBLE) || route.has("bloom") || worldSlashFx.negative.mesh.visible;
   const useComposer = worldSlashFx.negative.mesh.visible || visualBench.shouldUseComposer(defaultComposer);
   bloom.enabled = !skillAB.active && visualBench.getActivePreset().bloomEnabled;
   if (useComposer) {
@@ -3495,6 +3521,7 @@ function bindUi() {
         if (key === "shift") {
           pressedKeys.add("shift");
           sendPlayerShift("down");
+          sendPlayerMovement(true, true);
         } else dashFps();
       } else if (key === "shift") pressedKeys.add(key);
       else send({type:"player_dash",actor_id:playerActorId,...fpsInput.axes(pressedKeys)});
@@ -3567,6 +3594,7 @@ function bindUi() {
     // Only keyboard release opts into airborne reticle aim. The bridge still
     // uses horizontal axes on ground; the touch shortcut keeps its yaw-only tap.
     if (hadShift && cameraMode === "player") sendPlayerShift("up", fpsSight(fpsYaw, fpsPitch));
+    if (hadShift || ["w","a","s","d"].includes(k)) sendPlayerMovement(true, true);
   });
   fpsUi.btn.addEventListener("click", togglePlayerFromGesture);
   fpsUi.watchBtn.addEventListener("click", (event) => {
@@ -3579,7 +3607,25 @@ function bindUi() {
     event.stopImmediatePropagation();
     blueHold.distance = Math.max(3, Math.min(34, blueHold.distance + Math.sign(event.deltaY)*2));
   },{capture:true,passive:false});
+  const endShiftPointer = e => {
+    if (e.pointerId !== shiftPointer) return;
+    shiftPointer = null;
+    pressedKeys.delete("shift");
+    sendPlayerShift(e.type === "pointerup" ? "up" : "cancel");
+    sendPlayerMovement(true, true);
+  };
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture"])
+    fpsUi.bar.addEventListener(type, endShiftPointer);
   fpsUi.bar.addEventListener("pointerdown",e=>{
+    if (e.button === 0 && e.target.closest("[data-fps-key]")?.dataset.fpsKey === "Shift"
+        && fpsInputEnabled() && !pressedKeys.has("shift")) {
+      shiftPointer = e.pointerId;
+      e.target.closest("button")?.setPointerCapture(e.pointerId);
+      pressedKeys.add("shift");
+      sendPlayerShift("down");
+      sendPlayerMovement(true, true);
+      return;
+    }
     if (e.button !== 0 || e.target.closest("[data-fps-key]")?.dataset.fpsKey !== "1" || !canControlBlue()) return;
     if (beginBlue(e.pointerId)) e.target.closest("button")?.setPointerCapture(e.pointerId);
   });
@@ -3594,7 +3640,7 @@ function bindUi() {
       if (!e.detail && beginBlue("button:1")) endBlue("release","button:1");
     }
     else if (key==="Space") dashFps();
-    else if (key==="Shift") { sendPlayerShift("down"); sendPlayerShift("up"); }
+    else if (key==="Shift") { if (!e.detail) { sendPlayerShift("down"); sendPlayerShift("up"); } }
     else if (key==="Tab") toggleFpsLockTarget();
     else if(key==="LMB") fpsPrimaryAttack();
     else if(key==="R") send({type:"rct_ct_recovery",actor_id:playerActorId});
@@ -3607,6 +3653,7 @@ function bindUi() {
   const fpsPointers = bindFpsPointers(renderer.domElement, fpsInput, {
     enabled: fpsInputEnabled,
     releaseKeys: clearFpsInput,
+    releaseWalk: () => sendPlayerMovement(true, true),
     look(dx,dy,touch) {
       if (fpsLockTargetId !== null) return;
       [fpsYaw,fpsPitch] = lookAfterDelta(fpsYaw,fpsPitch,dx,dy,touch);
@@ -3854,6 +3901,7 @@ window.__ANIME_ARENA__ = {
       effects: fxDirector.diagnostics,
       vectorMode,
       vectorEngine: vectorRenderer.getStats(),
+      survey: survey.diagnostics,
       macroCity: {
         skyline: macroCityRenderer.skylineMesh?.geometry.instanceCount ?? 0,
         chunks: macroCityRenderer.chunkMeshes.size,

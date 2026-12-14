@@ -711,6 +711,15 @@ const OUTLINE_VERTEX = /* glsl */ `
     }
     vVisible = 1.0;
     vec3 localScale = glyphExtents(instancePos, instanceOuterFloor, scale);
+    // An inverted ink shell seen from inside fills the screen black. A
+    // moving fragment can contain the eye even with swept body movement.
+    // Cull only that outline, not the fill or any authoritative world slot.
+    if (all(lessThanEqual(abs(cameraPosition - instancePos),
+                          localScale * 0.5 + vec3(scale * uOutlineExpand)))) {
+      vVisible = 0.0;
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      return;
+    }
     vec3 expanded = position * localScale + normal * (scale * uOutlineExpand);
     vec3 worldPos = instancePos + expanded;
     float dist = approxDist;

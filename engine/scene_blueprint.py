@@ -1890,7 +1890,10 @@ def build_scene_world(blueprint: SceneBlueprint, *, boss_preset: str | None = No
 
     tokyo = blueprint.scene_id == TOKYO_SCENE_ID
     pcfg = blueprint.procedural_city
-    if tokyo:
+    if blueprint.scene_id == "shibuya_scramble":
+        import shibuya_scramble_battle as scramble
+        cell_pitch_ranges.append(scramble.compile_ground(builder, blueprint))
+    elif tokyo:
         _add_tokyo_flat_city_ground(builder, blueprint.extent, blueprint.crosswalks, blueprint.floor_center_y, road_half_width=blueprint.road_half_width)
     else:
         _add_flat_city_ground(
@@ -1912,7 +1915,10 @@ def build_scene_world(blueprint: SceneBlueprint, *, boss_preset: str | None = No
     for prop_index, prop in enumerate(blueprint.props):
         start, collider_start = len(builder.glyphs), len(colliders)
         kind = str(prop.get("kind", "skyscraper")).lower()
-        if solid_roofs and prop.get("structure") == "bonded_shibuya_v1":
+        if kind == "survey_shell" and blueprint.scene_id == "shibuya_scramble":
+            scramble.add_shell(builder, colliders, prop, world_game.BoxCollider)
+            cell_pitch_ranges.append((start, len(builder.glyphs), scramble.CELL))
+        elif solid_roofs and prop.get("structure") == "bonded_shibuya_v1":
             import shibuya_bonded_buildings
             shibuya_bonded_buildings.add_building(builder, colliders, prop, world_game.BoxCollider)
         elif kind == "skyscraper":
