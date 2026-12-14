@@ -36,6 +36,10 @@ def record_hit(game, actor, skill, damage, *, parts=(), point=None, attacker=Non
     """Called only after mitigation. Never apply HP damage a second time."""
     if skill not in CUTS or not math.isfinite(damage) or damage <= 0 or not hasattr(actor, "body_breaks"):
         return
+    # The bridge restores protected HP at the end of its tick. Permanent
+    # breaks must not survive a hit that is about to be rolled back.
+    if getattr(game, "_invincible_until", {}).get(actor.identifier, 0.) > game.elapsed:
+        return
     gone = broken(actor)
     if skill == "world_cutting_slash":
         zones = [WAIST]
@@ -60,11 +64,17 @@ def record_hit(game, actor, skill, damage, *, parts=(), point=None, attacker=Non
     for zone in dict.fromkeys(zones):
         if not zone or zone in gone:
             continue
-        threshold = min(135., max(45., actor.max_hp * .14)) if zone == WAIST else min(68., max(24., actor.max_hp * .055))
-        pressure = actor.link_damage.get(zone, 0.) + damage
-        actor.link_damage[zone] = pressure
-        if pressure < threshold and skill != "world_cutting_slash" and actor.alive:
-            continue
+        # A waist break detaches the entire torso permanently. HP settlement,
+        # not accumulated slash pressure or the skill name, decides defeat.
+        # A survivor still receives the ordinary hit, recoil and recovery.
+        if zone == WAIST:
+            if actor.alive:
+                continue
+        else:
+            pressure = actor.link_damage.get(zone, 0.) + damage
+            actor.link_damage[zone] = pressure
+            if pressure < min(68., max(24., actor.max_hp * .055)) and actor.alive:
+                continue
         actor.body_breaks[zone] = {"at": float(game.elapsed), "skill": skill}
         actor.severed_parts.add(zone)
         if zone == WAIST:

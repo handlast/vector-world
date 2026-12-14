@@ -58,7 +58,7 @@ export class FpsControls {
       this.strafe = len ? speed*dx/len : 0;
       this.forward = len ? -speed*dy/len : 0;
     }
-    if (!c.dragged || (c.role !== "look" && c.role !== "mouseAim")) return null;
+    if (!c.dragged || !["look","mouseAim","mouseClick"].includes(c.role)) return null;
     // Restore motion accumulated while distinguishing a tap from a drag.
     return wasDragging ? [mx, my] : [dx, dy];
   }
@@ -80,14 +80,15 @@ export function lookAfterDelta(yaw,pitch,dx,dy,touch=false) {
   return [yaw-dx*sx, Math.min(1.25,Math.max(-1.25,pitch-dy*sy))];
 }
 
-// Lock is obtained on click, not pointerdown. Its acquisition click must not
-// also attack. When lock is unsupported/denied the next click can attack and
-// a secondary drag can still look without discharging an equipped RMB skill.
+// Lock is requested by a deliberate play gesture or canvas click. An
+// acquisition click never attacks. Unlocked dragging can always aim; a drag
+// must not discharge a primary or secondary skill.
 export function bindFpsPointers(canvas, input, { enabled, look, attack, secondary, releaseKeys }) {
   const doc=canvas.ownerDocument, win=doc.defaultView;
   let fallback=false, wasLocked=false;
   const clear=()=>{ input.clear(); releaseKeys(); };
-  const lock=()=>{
+  const capture=()=>{
+    if (!enabled() || doc.pointerLockElement===canvas || fallback) return;
     if (!canvas.requestPointerLock) { fallback=true; return; }
     try { canvas.requestPointerLock()?.catch?.(()=>{fallback=true;}); }
     catch { fallback=true; }
@@ -95,6 +96,7 @@ export function bindFpsPointers(canvas, input, { enabled, look, attack, secondar
   doc.addEventListener("pointerlockerror",()=>{ fallback=true; });
   doc.addEventListener("pointerlockchange",()=>{
     const locked=doc.pointerLockElement===canvas;
+    if (locked && !enabled()) { doc.exitPointerLock?.(); return; }
     if(wasLocked&&!locked) {clear(); fallback=false;}
     if(locked) fallback=false;
     wasLocked=locked;
@@ -120,6 +122,7 @@ export function bindFpsPointers(canvas, input, { enabled, look, attack, secondar
     } else if(doc.pointerLockElement===canvas){
       if(e.button===0)attack(); else if(e.button===2)secondary();
     } else if(e.button===2||e.button===0){
+      canvas.focus?.({preventScroll:true});
       input.start(e.pointerId,e.button===2?"mouseAim":"mouseClick",e.clientX,e.clientY);
       canvas.setPointerCapture(e.pointerId);
     }
@@ -136,7 +139,8 @@ export function bindFpsPointers(canvas, input, { enabled, look, attack, secondar
     const role=input.end(e.pointerId);
     if(role==="look")attack();
     else if(role==="mouseAim")secondary();
-    else if(role==="mouseClick") { if(fallback)attack();else lock(); }
+    else if(role==="mouseClick") { if(fallback)attack();else capture(); }
   });
   for(const type of ["pointercancel","lostpointercapture"])canvas.addEventListener(type,e=>input.end(e.pointerId));
+  return { capture };
 }

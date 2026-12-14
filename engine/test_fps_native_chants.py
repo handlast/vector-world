@@ -112,16 +112,29 @@ class NativeSightTest(unittest.TestCase):
         for skill in ("dismantle","cleave","dismantle","cleave","dismantle"):
             shinjuku_duel.record_completed_duel_skill(self.s,self.g,skill)
         c=self.press("6",actor=self.s,yaw=.35,pitch=.62)
+        self.assertTrue(shinjuku_duel.world_slash_ready(self.s,self.g))
         self.g.anchor=(24.,-40.)  # acquired Gojo now moved opposite the intended lane
         self.release(c)
         shot=self.b.game.combat_feel.projectiles[-1]
         self.assertEqual(shot.skill_name,"world_cutting_slash")
+        self.assertEqual(self.s._duel_slash_progress, (self.g.identifier, 0, 0))
+        self.assertEqual(self.b.apply_command(command)["reason"], "world_slash_locked")
         self.assertEqual(shot.slash_lock,(c.origin,c.target_pos))
         self.assertLess(shot.velocity[0],0.)
         self.assertGreater(shot.velocity[1],0.)
         self.assertLess(shot.velocity[2],0.)
         self.assertLess(c.target_pos[0],self.s.anchor[0])
         self.assertNotEqual(c.target_pos[0],self.g.anchor[0])
+
+    def test_world_slash_interruption_does_not_spend_progress(self):
+        for skill in ("dismantle","cleave","dismantle","cleave","dismantle"):
+            shinjuku_duel.record_completed_duel_skill(self.s,self.g,skill)
+        c=self.press("6",actor=self.s)
+        self.s.stagger_remaining=1.0
+        self.d._release_chant(self.b,c)
+        self.assertFalse(c.released)
+        self.assertTrue(shinjuku_duel.world_slash_ready(self.s,self.g))
+        self.assertFalse(any(p.skill_name == "world_cutting_slash" for p in self.b.game.combat_feel.projectiles))
 
     def test_furnace_flies_along_player_pitch_without_unearned_hit_feedback(self):
         c=self.press("3",actor=self.s,yaw=-1.2,pitch=.45)

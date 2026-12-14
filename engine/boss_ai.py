@@ -1513,9 +1513,10 @@ def step_all(game, dt: float) -> list[str]:
                     actor.preset == "ryomen_sukuna" and target.preset == "gojo_satoru"
                     and skill == "world_cutting_slash"
                 )
-                if locked_world_slash:
+                if actor.preset == "ryomen_sukuna" and skill == "world_cutting_slash":
                     from shinjuku_duel import world_slash_ready
-                    if feel is None or not world_slash_ready(actor, target) or getattr(actor, "_duel_slash_target_id", "") != target.identifier:
+                    if (feel is None or not world_slash_ready(actor, target)
+                            or (locked_world_slash and getattr(actor, "_duel_slash_target_id", "") != target.identifier)):
                         actor.ai_pending_skill = ""
                         actor.ai_cooldown = 0.35
                         continue

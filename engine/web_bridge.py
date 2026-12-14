@@ -979,6 +979,8 @@ class ArenaBridge:
                     for key in ("id", "kind", "skill", "progress", "origin", "aim", "direction", "released")
                     if key in duel_intent
                 }
+            if actor.preset == shinjuku_duel.SUKUNA_PRESET:
+                actors[-1]["world_slash"] = shinjuku_duel.world_slash_progress(actor, opponent)
             if actor.preset == "mahoraga":
                 # Each actor owns its real wheel state. Flinch/animation or an
                 # opponent's announced move is not evidence of adaptation.
@@ -1570,6 +1572,8 @@ class ArenaBridge:
             return {"ok": False, "reason": "no_target"}
         if float(getattr(actor, "domain_burnout", 0.0)) > 0.0:
             return {"ok": False, "reason": "ct_burnout"}
+        if plan.carrier_id == "world_cutting_slash" and not self._world_slash_ready(actor):
+            return {"ok": False, "skill": plan.carrier_id, "reason": "world_slash_locked"}
         damage, _, mode, radius, strength = boss_ai.SKILL_DAMAGE_PROFILE[plan.carrier_id]
         if not loadout.reserve(plan, float(self.game.elapsed)):
             return {"ok": False, "reason": "loadout_resource_or_cooldown"}
@@ -1578,6 +1582,7 @@ class ArenaBridge:
         self.game.combat_feel.spawn_cast_plan(actor, plan, origin, point,
                                              power=damage, dest_mode=mode, dest_radius=radius, strength=strength,
                                              request_id=request_id)
+        shinjuku_duel.record_completed_duel_skill(actor, opponent, plan.carrier_id)
         return {"ok": True, "actor": actor.identifier, "skill": plan.carrier_id, "slot": slot}
 
     def _slash_unavailable(self, actor):
@@ -1696,6 +1701,20 @@ class ArenaBridge:
         if not isinstance(command, dict):
             raise ValueError("command must be an object")
         kind = str(command.get("type") or command.get("command") or "").strip()
+        # Defeated actors stay in the roster for fragments and the result.
+        # Late input from their old camera must not move or cast as them.
+        if kind in ("player_control", "player_attack", "player_dash", "player_shift",
+                    "player_traverse", "cast_skill", "cast_loadout", "rct_ct_recovery"):
+            owner = self._actor(str(command.get("actor_id", "")))
+            if owner is not None and not owner.alive:
+                ack = {"command": kind, "actor": owner.identifier}
+                if kind == "player_control" and command.get("active") is False:
+                    owner._player_controlled = False
+                    self._manual_blue.holds.pop(owner.identifier, None)
+                    self._slash_holds.pop(owner.identifier, None)
+                    return {**ack, "ok": True}  # release only, ignore bundled actions
+                if not (kind == "player_shift" and command.get("phase") == "cancel"):
+                    return {**ack, "ok": False, "reason": "actor_defeated"}
         if kind == "slash_charge":
             return {**self._handle_slash_charge(command), "actor": command.get("actor_id")}
         if kind == "skill_ab_setup":

@@ -422,9 +422,28 @@ def world_slash_ready(actor, target) -> bool:
     return target_id == target.identifier and dismantles >= min_dismantles and cleaves >= min_cleaves
 
 
+def world_slash_progress(actor, target) -> dict:
+    """Expose the same bound-to-opponent charge accounting used by the cast."""
+    ready = world_slash_ready(actor, target) and bool(getattr(target, "alive", False))
+    if getattr(target, "preset", "") != GOJO_PRESET:
+        return {"ready": ready, "mode": "adaptation"}
+    tid, dismantles, cleaves = getattr(actor, "_duel_slash_progress", ("", 0, 0))
+    need_dismantle, need_cleave = WORLD_SLASH_REQUIREMENTS
+    return {
+        "ready": ready, "mode": "duel",
+        "dismantle": dismantles if tid == target.identifier else 0,
+        "cleave": cleaves if tid == target.identifier else 0,
+        "dismantle_required": need_dismantle, "cleave_required": need_cleave,
+    }
+
+
 def record_completed_duel_skill(actor, target, skill: str):
-    """Count a legal resolved action/launch once, even if it misses or is blocked."""
+    """Charge on each completed slash; spend only once the world slash launches."""
     if actor.preset != SUKUNA_PRESET or getattr(target, "preset", "") != GOJO_PRESET:
+        return
+    if skill == "world_cutting_slash":
+        if world_slash_ready(actor, target):
+            actor._duel_slash_progress = (target.identifier, 0, 0)
         return
     if skill not in ("dismantle", "cleave"):
         return

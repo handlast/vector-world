@@ -2135,7 +2135,7 @@ function setCameraMode(mode) {
     if (controlled) setPlayerFpsActor(controlled);
     showToast(window.matchMedia("(pointer: coarse)").matches
       ? "左侧滑动移动 · 右侧拖动转向、轻点平A · 点技能栏施术或瞬步"
-      : "点击锁定鼠标，再点平A · Tab 锁定／解锁 · WASD 移动 · 空格瞬步 · Shift 踏空／走壁 · 1–6 结印 · G 换人 · P 退出");
+      : "鼠标转向（未锁定时拖动） · 左键平A · Tab 锁定／解锁 · WASD 移动 · 空格瞬步 · Shift 踏空／走壁 · 1–6 结印 · G 换人 · P 退出");
   } else if (isSpectator) {
     spectatorAutoFollow = true;
     spectatorActorId = "";
@@ -2313,6 +2313,11 @@ function updateCamera(dt) {
     return;
   }
   if (!state?.actors?.length) {
+    if (state && cameraMode === "player" && playerActorId && !sceneFramePending()) {
+      setCameraMode("cinematic");
+      playerActorId = "";
+      showToast("角色已退场 · 按 R 重开");
+    }
     fpsHands.setVisible(false);
     if (controls.enabled) controls.update();
     return;
@@ -2356,6 +2361,11 @@ function updateCamera(dt) {
     hitmarker.style.setProperty("--hit-scale", scale.toFixed(3));
     const actor = preferredDuelist(state.actors, playerActorId);
     if (!actor) {
+      if (playerActorId && !sceneFramePending()) {
+        setCameraMode("cinematic");
+        playerActorId = "";
+        showToast("角色已退场 · 按 R 重开");
+      }
       fpsHands.setVisible(false);
       return;
     }
@@ -2519,6 +2529,10 @@ const adaptationReadout = (() => {
   };
 })();
 
+function setHudText(element, text) {
+  if (element.textContent !== text) element.textContent = text;
+}
+
 function updateHud(nextState) {
   const gojo = nextState.actors.find((actor) => actor.preset === "gojo_satoru");
   const sukuna = nextState.actors.find((actor) => actor.preset === "ryomen_sukuna");
@@ -2534,6 +2548,17 @@ function updateHud(nextState) {
     domainSlot.setAttribute("aria-disabled", String(unavailable));
     domainSlot.title = unavailable ? "暂不能展开，见领域状态栏" : "领域就绪";
   }
+  if (sukuna?.id === playerActorId && sukuna.world_slash) {
+    const slot = fpsUi.bar.querySelector('[data-fps-key="6"]');
+    const p = sukuna.world_slash;
+    if (slot) {
+      const hint = p.ready ? "世界斩就绪" : p.mode === "duel"
+        ? `世界斩 · 解 ${p.dismantle}/${p.dismantle_required} · 捌 ${p.cleave}/${p.cleave_required}`
+        : "世界斩 · 尚未解锁";
+      slot.classList.toggle("skill-unavailable", !p.ready);
+      if (slot.title !== hint) slot.title = hint;
+    }
+  }
   ui.tenShadows.hidden = !nextState.ten_shadows;
   if (nextState.ten_shadows) {
     const summons = tenShadowsLabels(nextState.ten_shadows);
@@ -2542,8 +2567,8 @@ function updateHud(nextState) {
     });
   }
   currentPhase = nextState.battle_phase;
-  ui.phaseValue.textContent = String(currentPhase);
-  ui.phaseLabel.textContent = nextState.battle_phase_label.replace(/^PHASE \d+:?\s*/i, "");
+  setHudText(ui.phaseValue, String(currentPhase));
+  setHudText(ui.phaseLabel, nextState.battle_phase_label.replace(/^PHASE \d+:?\s*/i, ""));
   ui.phaseRail.forEach((item, index) => item.classList.toggle("active", index < currentPhase));
   const domains = nextState.domains;
   const explicitClash = domains.some(({ clashing }) => typeof clashing === "boolean");
@@ -2552,15 +2577,15 @@ function updateHud(nextState) {
     const second = nextState.domains.find((domain) => domain.side === "B") ?? nextState.domains[1];
     ui.domainMeter.hidden = false;
     ui.domainMeter.style.setProperty("--clash", `${first.clash_percent}%`);
-    ui.domainA.textContent = first.id === "unlimited_void" ? "VOID" : "SHRINE";
-    ui.domainB.textContent = second.id === "malevolent_shrine" ? "SHRINE" : "VOID";
+    setHudText(ui.domainA, first.id === "unlimited_void" ? "VOID" : "SHRINE");
+    setHudText(ui.domainB, second.id === "malevolent_shrine" ? "SHRINE" : "VOID");
   } else {
     ui.domainMeter.hidden = true;
   }
   ui.domainDemo.hidden = !Array.isArray(nextState.domain_events);
   updateDomainStrength(domains);
   ui.slowmo.classList.toggle("active", nextState.time_scale < 0.99);
-  ui.time.textContent = `${Number(nextState.time_scale).toFixed(2)}×`;
+  setHudText(ui.time, `${Number(nextState.time_scale).toFixed(2)}×`);
   document.body.classList.toggle("slowmo", nextState.time_scale < 0.99);
   if (nextState.message !== lastMessage) {
     lastMessage = nextState.message;
@@ -2580,7 +2605,7 @@ function updateHud(nextState) {
     messageTimer = setTimeout(() => ui.message.classList.remove("visible"), 3200);
   }
   if (nextState.winner) {
-    ui.winner.querySelector("strong").textContent = nextState.winner;
+    setHudText(ui.winner.querySelector("strong"), nextState.winner);
     ui.winner.classList.add("show");
   } else {
     ui.winner.classList.remove("show");
@@ -2615,7 +2640,7 @@ function updateDomainStrength(domains) {
   for (const [id, { name, label, barrier, maintain }] of Object.entries(ui.domainBars)) {
     const domain = domains.find((item) => item.id === id);
     const form = DOMAIN_FORM_LABELS[domain?.form];
-    label.textContent = form ? `${name}·${form}` : name;
+    setHudText(label, form ? `${name}·${form}` : name);
     for (const [meter, value, max] of [
       [barrier, domain?.barrier_hp, domain?.max_barrier_hp],
       [maintain, domain?.maintain_hp, domain?.max_maintain_hp],
@@ -2641,17 +2666,17 @@ function updateFighterUi(actor, bar, delay, text, tags, reverse = false) {
   if (!meter.hidden) meter.value = THREE.MathUtils.clamp(energy.current / energy.maximum, 0, 1);
   tags.classList.toggle("black-flash-zone", Boolean(actor?.tags?.includes("黑闪ZONE")));
   if (!actor) {
-    tags.textContent = "";
+    setHudText(tags, "");
     bar.style.transform = "scaleX(0)";
     delay.style.transform = "scaleX(0)";
-    text.textContent = "DEFEATED";
+    setHudText(text, "DEFEATED");
     return;
   }
   const ratio = Math.max(0, Math.min(1, actor.hp / Math.max(1, actor.max_hp)));
   bar.style.transform = `scaleX(${ratio})`;
   delay.style.transform = `scaleX(${ratio})`;
-  text.textContent = `${Math.ceil(actor.hp)} / ${Math.ceil(actor.max_hp)}`;
-  tags.textContent = actor.tags.join(" · ") || (reverse ? "CURSED KING" : "INFINITY");
+  setHudText(text, `${Math.ceil(actor.hp)} / ${Math.ceil(actor.max_hp)}`);
+  setHudText(tags, actor.tags.join(" · ") || (reverse ? "CURSED KING" : "INFINITY"));
 }
 
 function usesVectorCity() {
@@ -2919,7 +2944,7 @@ function connectWebSocket() {
         && typeof payload.blocked === "boolean" && !payload.message && !payload.summary) return;
       const denial = {
         ct_burnout: "术式熔断中，暂时不能施术",
-        world_slash_locked: "世界斩尚未解锁",
+        world_slash_locked: "世界斩未就绪 · 五宿对决需先完成 3 次解、2 次捌",
         no_burnout: "当前没有需要修复的术式熔断",
         active: "领域正在展开，不能重复施放",
         insufficient_energy: "领域咒力不足",
@@ -2927,6 +2952,7 @@ function connectWebSocket() {
         recovery_strain_limit: "损伤达到上限，只能等待熔断结束",
         domain_unavailable: "领域没有成功展开",
         cleave_out_of_range: "捌：目标不在接触范围",
+        actor_defeated: "角色已退场，无法操作",
       }[payload.reason];
       if (!payload.ok && denial && cameraMode === "player") fpsHands.clearGesture();
       showToast(payload.message || payload.summary || (payload.ok ? "术式注入成功" : denial || (payload.reason === "cast_busy" ? "上一招尚未收势" : "这次操作未生效")));
@@ -3236,6 +3262,7 @@ function updatePurpleSceneLight(dt) {
 }
 let lastVisualBenchFrameAt = performance.now();
 function renderArenaFrame() {
+  vectorRenderer.prepareView(camera);
   // Keep the signed-alpha output pass for the entire visible negative slit,
   // including its tail after the projectile leaves the simulation snapshot.
   const defaultComposer = currentScene !== "tokyo_10km" || route.has("bloom") || worldSlashFx.negative.mesh.visible;
@@ -3384,6 +3411,24 @@ function animate() {
 
 function bindUi() {
   skillAB.bind();
+  // A slow renderer must not hand an otherwise idle, focused player back to AI.
+  // This renews possession only: no movement is simulated or queued here.
+  window.setInterval(() => {
+    if (!fpsInputEnabled() || socket?.readyState !== WebSocket.OPEN || socket.bufferedAmount > 4096) return;
+    const actor = state?.actors?.find(a => a.id === playerActorId && isFpsDuelist(a));
+    const now = performance.now();
+    if (!actor || now - lastPlayerCommand < (actor.player_controlled ? 800 : 300)) return;
+    if (send({ type:"player_control", actor_id:actor.id, active:true })) lastPlayerCommand = now;
+  }, 250);
+  const focusArena = () => renderer.domElement.focus({ preventScroll: true });
+  const togglePlayerFromGesture = () => {
+    const wasPlayer = cameraMode === "player";
+    setCameraMode(wasPlayer ? "cinematic" : "player");
+    if (!wasPlayer && cameraMode === "player") {
+      focusArena();
+      if (!matchMedia("(pointer: coarse)").matches) fpsPointers.capture();
+    }
+  };
   window.addEventListener("resize", () => {
     camera.aspect = innerWidth / innerHeight;
     camera.updateProjectionMatrix();
@@ -3481,7 +3526,7 @@ function bindUi() {
       showToast(muted ? "音效已静音 (M)" : "日漫吟唱音效已开启 (M)");
     } else if (key === "p") {
       event.preventDefault();
-      if (!event.repeat) setCameraMode(cameraMode === "player" ? "cinematic" : "player");
+      if (!event.repeat) togglePlayerFromGesture();
     } else if (key === "o") {
       event.preventDefault();
       if (!event.repeat) setCameraMode(cameraMode === "spectate" ? "cinematic" : "spectate");
@@ -3523,10 +3568,7 @@ function bindUi() {
     // uses horizontal axes on ground; the touch shortcut keeps its yaw-only tap.
     if (hadShift && cameraMode === "player") sendPlayerShift("up", fpsSight(fpsYaw, fpsPitch));
   });
-  fpsUi.btn.addEventListener("click", (event) => {
-    if (event.detail > 0) fpsUi.btn.blur();
-    setCameraMode(cameraMode === "player" ? "cinematic" : "player");
-  });
+  fpsUi.btn.addEventListener("click", togglePlayerFromGesture);
   fpsUi.watchBtn.addEventListener("click", (event) => {
     if (event.detail > 0) fpsUi.watchBtn.blur();
     setCameraMode(cameraMode === "spectate" ? "cinematic" : "spectate");
@@ -3562,7 +3604,7 @@ function bindUi() {
     } else castFpsSlot(key);
     if (e.detail) e.target.closest("button")?.blur();
   });
-  bindFpsPointers(renderer.domElement, fpsInput, {
+  const fpsPointers = bindFpsPointers(renderer.domElement, fpsInput, {
     enabled: fpsInputEnabled,
     releaseKeys: clearFpsInput,
     look(dx,dy,touch) {
@@ -3605,10 +3647,9 @@ function bindUi() {
   });
   ui.slowmo.addEventListener("click", () => send({ type: "toggle_slowmo" }));
   ui.reset.addEventListener("click", () => send({ type: "reset" }));
-  ui.scene.addEventListener("change", () => send({
-    type: "switch_scene",
-    scene_id: ui.scene.value,
-  }));
+  ui.scene.addEventListener("change", () => {
+    if (send({ type: "switch_scene", scene_id: ui.scene.value })) focusArena();
+  });
   ui.prompt.addEventListener("submit", (event) => {
     event.preventDefault();
     const prompt = ui.promptInput.value.trim();

@@ -1,3 +1,4 @@
+import { createVisibleInstances, OUTLINE_RANGE } from "./arena/vec1_visible_instances.js";
 import { CONNECTED_SURFACES_GLSL } from "./tokyo_connected_surfaces.js";
 import * as THREE from "three";
 import { TOKYO_FINISH_GLSL } from "./tokyo_material_finishes.js";
@@ -703,7 +704,7 @@ const OUTLINE_VERTEX = /* glsl */ `
       return;
     }
     float approxDist = length(cameraPosition - instancePos);
-    if (approxDist > 110.0) {
+    if (approxDist > ${OUTLINE_RANGE.toFixed(1)}) {
       vVisible = 0.0;
       gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
       return;
@@ -836,6 +837,8 @@ function createInstancedLayer({
 
   return {
     group,
+    fillMesh,
+    outlineMesh,
     geometry,
     fillMaterial,
     outlineMaterial,
@@ -868,6 +871,7 @@ function createInstancedLayer({
       this.capacity = target;
     },
     dispose() {
+      this.visibleInstances?.dispose();
       this.geometry.dispose();
       this.fillMaterial.uniforms.uMaterialAtlas.value?.dispose();
       this.fillMaterial.dispose();
@@ -961,6 +965,20 @@ export class VectorArenaRenderer {
     };
   }
 
+  // Called immediately before rendering, after the last camera adjustment.
+  // Queries, delta packet indices and destruction still see the entire world.
+  prepareView(camera) {
+    const layer = this.envLayer;
+    if (!layer.group.visible || !this.hasReceivedFrame) return;
+    if (layer.visibleInstances?.sourcePositions !== layer.posArray) {
+      layer.visibleInstances?.dispose();
+      layer.visibleInstances = createVisibleInstances(layer);
+      layer.fillMesh.geometry = layer.visibleInstances.fill;
+      layer.outlineMesh.geometry = layer.visibleInstances.outline;
+    }
+    layer.visibleInstances.update(camera);
+  }
+
   // Sample once when the shrine rises, including rooftops below the cast.
   supportBelow(x, z, ceiling) {
     const layer = this.envLayer;
@@ -1020,6 +1038,8 @@ export class VectorArenaRenderer {
     this.hasReceivedFrame = false;
     this.envLayer.fillMaterial.uniforms.uMacroMaterials.value = 0;
     this.envLayer.geometry.instanceCount = 0;
+    this.envLayer.fillMesh.geometry.instanceCount = 0;
+    this.envLayer.outlineMesh.geometry.instanceCount = 0;
     this.cityLayer.geometry.instanceCount = 0;
     this.cityCount = 0;
     this.citySignature = "";

@@ -64,3 +64,27 @@ test("touch look retains slow initial drag and last displacement without firing"
   canvas.emit("pointerup",point(210));
   assert.deepEqual(deltas,[[7,0],[3,0]]);
 });
+
+test("explicit play capture is gated; denied pointer lock still allows left drag without a punch",()=>{
+  const win=new Hub(), doc=new Hub(), canvas=new Hub();
+  doc.defaultView=win; canvas.ownerDocument=doc;
+  canvas.focus=()=>{}; canvas.setPointerCapture=()=>{};
+  let active=false, requests=0, attacks=0;
+  const deltas=[];
+  canvas.requestPointerLock=()=>{requests++; throw new Error("unsupported");};
+  const pointers=bindFpsPointers(canvas,new FpsControls(),{
+    enabled:()=>active,look:(x,y)=>deltas.push([x,y]),attack:()=>attacks++,releaseKeys(){}
+  });
+  pointers.capture(); assert.equal(requests,0);
+  active=true;
+  pointers.capture(); assert.equal(requests,1);
+  const point=x=>({pointerId:1,pointerType:"mouse",button:0,clientX:x,clientY:40});
+  canvas.emit("pointerdown",point(50));
+  canvas.emit("pointermove",point(75));
+  canvas.emit("pointerup",point(80));
+  assert.deepEqual(deltas,[[25,0],[5,0]]);
+  assert.equal(attacks,0);
+  canvas.emit("pointerdown",point(50));
+  canvas.emit("pointerup",point(50));
+  assert.equal(attacks,1);
+});

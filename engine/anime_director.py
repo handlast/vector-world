@@ -336,6 +336,8 @@ class AnimeBattleDirector:
             or void_controlled(actor)
             or float(getattr(actor, "freeze_remaining", 0.0)) > 0.0
             or float(getattr(actor, "time_lock_remaining", 0.0)) > 0.0
+            or (skill == "world_cutting_slash"
+                and float(getattr(actor, "stagger_remaining", 0.0)) > 0.0)
             or (skill in shinjuku_duel.INNATE_CT_SKILLS
                 and float(getattr(actor, "domain_burnout", 0.0)) > 0.0)
         )
