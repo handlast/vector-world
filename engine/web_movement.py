@@ -59,6 +59,16 @@ def _nearby_boxes(game, solid, half_sizes, half_max, start, end, feet, head, rad
     if len(claimed):
         indexes = np.concatenate((indexes, claimed))
     indexes = indexes[solid[indexes] & raster.active[indexes]]
+    if len(indexes) and getattr(game, "_destruction_claimed", None) is not None:
+        is_c = game._destruction_claimed[indexes]
+        if is_c.any():
+            offs_c = raster.offsets[indexes[is_c]]
+            # Keep settled/falling debris (offset moved), drop pending-spawn unmoved claimed walls
+            still_at_origin = (np.abs(offs_c) < 0.05).all(axis=1)
+            if still_at_origin.any():
+                keep = np.ones(len(indexes), dtype=bool)
+                keep[np.flatnonzero(is_c)[still_at_origin]] = False
+                indexes = indexes[keep]
     centers = raster.positions[indexes] + raster.offsets[indexes]
     half = half_sizes[indexes]
     # Same near-ground vertical flattening as the vector box shader.
@@ -81,6 +91,7 @@ class VectorBuildings:
         self.cohesive_bodies = {}
         self.cohesive_roots = set()
         self.roofs = {}
+        self.struct_roof_bins = {}
         self.walkable_storeys = set()
         # Flat-city glyph centers have zero thickness in the analytic floor,
         # but their VEC1 boxes do not. Index the authored XZ cells once;
@@ -117,9 +128,32 @@ class VectorBuildings:
                 j for j in indexes if (glyphs[j].part.startswith("bond-concrete-slab-")
                                        or (glyphs[j].part == "bond-concrete-base" and ys[0] < .45))
             ]
+            struct_storeys = [
+                j for j in indexes
+                if glyphs[j].part == "struct-slab"
+                or (glyphs[j].part in ("struct-bearing", "struct-decor")
+                    and abs(float(game.rasterizer.positions[j, 1]) - collider.height) < 0.15)
+            ]
             if authored_storeys and ys[0] < .45:
                 self.walkable_storeys.add(id(collider))
                 self.roofs[id(collider)] = np.asarray(authored_storeys, dtype=np.intp)
+            elif struct_storeys:
+                key = id(collider)
+                self.walkable_storeys.add(key)
+                self.roofs[key] = np.asarray(struct_storeys, dtype=np.intp)
+                # Intact support cells can move at most 0.35 m on each axis.
+                # Bin the entire reachable horizontal footprint. Liveness and
+                # height are still read from the authoritative raster on demand.
+                buckets = {}
+                for j in struct_storeys:
+                    x, _, z = map(float, game.rasterizer.positions[j])
+                    reach = float(self.half_sizes[j]) + .58 + .35 + .001
+                    for bx in range(math.floor((x - reach) / 4), math.floor((x + reach) / 4) + 1):
+                        for bz in range(math.floor((z - reach) / 4), math.floor((z + reach) / 4) + 1):
+                            buckets.setdefault((bx, bz), []).append(j)
+                self.struct_roof_bins[key] = {
+                    cell: np.asarray(ids, dtype=np.intp) for cell, ids in buckets.items()
+                }
             else:
                 self.roofs[id(collider)] = indexes[np.abs(ys - collider.height) < 0.15]
         # The surveyed shells share a 1.2 m authored lattice. Use actual
@@ -257,8 +291,10 @@ class VectorBuildings:
                 or abs(x - collider.x) > collider.half_width + self.half_max
                 or abs(z - collider.z) > collider.half_depth + self.half_max):
             return 0.0
-        idx = self.roofs[id(collider)]
-        if not len(idx):
+        key = id(collider)
+        bins = self.struct_roof_bins.get(key)
+        idx = self.roofs[key] if bins is None else bins.get((math.floor(x / 4), math.floor(z / 4)))
+        if idx is None or not len(idx):
             return 0.0
         raster = self.game.rasterizer
         offsets = raster.offsets[idx]
@@ -278,7 +314,7 @@ class VectorBuildings:
         sole_radius = .58 if collider.label == "viaduct" or storeys else _SOLE_RADIUS
         above_support = ((np.abs(centers[:, 0] - x) <= half + sole_radius)
                          & (np.abs(centers[:, 2] - z) <= half + sole_radius)
-                         & (y + (_MAX_STEP if storeys else 2.4) >= tops))
+                         & (y + (np.where(np.abs(centers[:, 1] - collider.height) < 0.15, 2.4, _MAX_STEP) if storeys else 2.4) >= tops))
         return float(tops[above_support].max(initial=0.0))
 
 

@@ -10,6 +10,8 @@ from pathlib import Path
 
 import numpy as np
 
+import structural_support_rules
+
 SCENE = "shibuya_scramble"
 SURVEY = Path(__file__).resolve().parents[1] / "web" / "previews" / "shibuya-scramble"
 VERSION = "shibuya2025-layout-v1"
@@ -87,6 +89,12 @@ def compile_ground(builder, blueprint):
 
 def add_shell(builder, colliders, prop, box):
     """One common city lattice; walls from a 4-neighbour boundary + full roof."""
+    profile = structural_support_rules.get_building_profile(SCENE, prop["part_id"])
+    if profile is not None:
+        structural_support_rules.compile_structured_shell(
+            builder, colliders, prop, box, profile, cell=CELL, contains_fn=_contains
+        )
+        return
     xs, zs = np.asarray(prop["rings"][0]).T
     def axis(v):
         return (np.arange(math.floor(min(v)/CELL), math.ceil(max(v)/CELL))+.5)*CELL
@@ -130,7 +138,12 @@ def materials(world, props):
         profile = props[geo.prop_index]["finish"]
         slots = {"concrete": profile.get("wall", 2), "glass": profile.get("glass", 9),
                  "podium-concrete": profile.get("podiumWall", 24), "podium-glass": profile.get("podiumGlass", 9),
-                 "concrete-cap": profile.get("roof", 5)}
+                 "concrete-cap": profile.get("roof", 5),
+                 "struct-bearing": profile.get("podiumWall", 24),
+                 "struct-slab": profile.get("roof", 5),
+                 "struct-wall": profile.get("wall", 2),
+                 "struct-glass": profile.get("glass", 9),
+                 "struct-decor": profile.get("podiumWall", 24)}
         values[geo.start:geo.stop] = [slots[g.part] for g in glyphs[geo.start:geo.stop]]
     return values
 

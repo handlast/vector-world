@@ -36,6 +36,7 @@ import building_collapse_connectivity
 import debris_batch
 from debris_support import DebrisSupport, split_indices
 import shibuya_bonded_buildings
+import structural_support_rules
 
 
 FLUID_PARTS = frozenset({"water", "river"})
@@ -880,6 +881,10 @@ class _CohesiveSupportGraph:
 
 
 def _collapse_cached_cohesive(game, structures, building: np.ndarray, damage_center: np.ndarray, strength: float) -> int:
+    if structural_support_rules.building_uses_structural_rules(game, building):
+        return structural_support_rules.solve_cohesive_structural_collapse(
+            game, structures, building, damage_center, strength
+        )
     cache = getattr(game, "_cohesive_support_graphs", None)
     if cache is None:
         cache = {}
@@ -2379,6 +2384,7 @@ def update(game, dt: float):
             and not game.debris_chunks
             and not game._settled_debris
             and not getattr(game, "_pending_collapse_queue", None)
+            and not getattr(game, "_pending_structural_segments", None)
             and not getattr(game, "_pending_park_queue", None)):
         return
     _ensure_state(game)
@@ -2390,6 +2396,9 @@ def update(game, dt: float):
         game._defer_new_collapse = False
     elif getattr(game, "_pending_collapse_queue", None):
         drain_collapse_queue(game, budget_ms=COLLAPSE_FRAME_BUDGET_MS)
+        ran_collapse = True
+    elif getattr(game, "_pending_structural_segments", None):
+        structural_support_rules.drain_pending_structural_segments(game)
         ran_collapse = True
     if not deferred_pulse and getattr(game, "_pending_park_queue", None):
         park_budget = PARK_FRAME_BUDGET_MS if (ran_collapse or game.destruction_waves) else PARK_IDLE_BUDGET_MS
@@ -2616,6 +2625,8 @@ def reset(game):
     game._shared_gh_key = None
     game._shared_gh_cache = {}
     game._cohesive_support_graphs = {}
+    game._structural_support_graphs = {}
+    game._pending_structural_segments = None
     if getattr(game, "_pending_collapse_queue", None) is not None:
         game._pending_collapse_queue.clear()
     if getattr(game, "_pending_park_queue", None) is not None:
