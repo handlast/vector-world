@@ -122,6 +122,11 @@ class VectorBuildings:
                 self.roofs[id(collider)] = np.asarray(authored_storeys, dtype=np.intp)
             else:
                 self.roofs[id(collider)] = indexes[np.abs(ys - collider.height) < 0.15]
+        # The surveyed shells share a 1.2 m authored lattice. Use actual
+        # face contacts within each owned shell: a legacy 3.68 m proximity
+        # cell can bridge a missing entire storey of these smaller voxels.
+        if getattr(scene, "scene_id", None) == "shibuya_scramble":
+            self.cohesive_roots.update(int(ids[0]) for ids in self.bodies if len(ids))
         spans = {}
         for prop in game.world.prop_geometry:
             if prop.collider.label != "viaduct":

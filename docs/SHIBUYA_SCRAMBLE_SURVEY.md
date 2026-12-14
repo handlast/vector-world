@@ -12,6 +12,12 @@
 - `web/arena/shibuya_scramble_battle_lod.js` 用随完整 VEC1 帧发送的 JSON 所有权表进行核对。初始画面用调查曲面代替相应格位的绘制，不删除底层格位。楼体受损时仅该部件切回可见体素；纹理和色调会有变化，未实现局部保留屏幕。路面受损时逐格裁掉标线和路缘。重置、恢复后可回到原立面。资源或身份校验失败则保留原始战斗向量，不套错楼体。
 - 验证：`python -m unittest discover -s engine -p "test_shibuya_scramble_battle.py"` 与 `node --test web/tests/shibuya*.test.mjs`。运行时 `window.__ANIME_ARENA__.diagnostics.survey` 给出立面数量、横道/坡口数与已回退到体素的部件 ID；其他地图为 null。
 
+## 楼体断开后什么时候落下
+
+站前 23 个调查部件用同一批战斗向量块判定支撑。每个部件分别求解：以贴地的块为起点，只沿共享接触面的现存块走；角碰角、隔着空缝、脱落碎块都不算连接。只开一面缺口而其余承重路径还在，楼顶保留；切断整圈后，失去支撑的上部成为坠落的刚体碎块，原高度的静态屋顶支撑同时撤销。该规则不把相邻部件粘成一栋，也不把同批加载的远处楼一起算倒。
+
+这不是钢筋混凝土应力仿真：只要仍有连续接地路径，就不因承载量不足自动倾倒。调查楼目前是外墙和屋顶的空壳，没有假装测到的梁、柱、楼板或地基。旧 10 km 程序城仍走原有粗粒度/预制结构路径；全涩谷外部图未合入。
+
 ## 复现、来源和署名
 
 - 建筑和道路：[国土交通省 Project PLATEAU](https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/)（涩谷，2025 年度，建筑 LOD1 / 道路数据，按[许可与署名](https://www.mlit.go.jp/plateau/site-policy/)加工）。
