@@ -89,3 +89,20 @@ test("skill input forces an exact eye on the next paint even if packets arrived 
   assert.equal(frame(eye,d,61).x,.42);
   assert.equal(frame(eye,d,64).x,.42);
 });
+
+test("parkour interpolates only swept XZ, never sight, jump height or vertical discontinuities", () => {
+  for (const mode of ["jump", "wall_run", "wall_jump", "slide"]) {
+    const eye = new FpsWalkEye();
+    const props = {locomotion_mode:mode, pose:mode==="slide"?"run":"jump", vertical_speed:4};
+    const a = packet(0, 0, props);
+    const b = packet(17, .30, {...props, pos:[.30,.08,0], eye_height:1.70});
+    eye.push(a,"p",0);
+    eye.push(b,"p",17);
+    const early = frame(eye,b,20).x;
+    const late = frame(eye,b,29).x;
+    assert.ok(early >= .14-1e-8 && late > early && late <= .30);
+    const discontinuity = packet(34, .60, {...props, pos:[.60,2,0]});
+    eye.push(discontinuity,"p",34);
+    assert.equal(frame(eye,discontinuity,35).x, .60);
+  }
+});

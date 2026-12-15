@@ -1,4 +1,4 @@
-// Play back only a short, confirmed section of the swept ground path. The
+// Play back only a short, confirmed section of the swept horizontal path. The
 // server publishes ~60 Hz while the display may request 144 or 240 Hz.
 // Neither extrapolation nor a camera spring is safe at a wall or a ledge.
 const DELAY_MS = 20;
@@ -29,8 +29,10 @@ export class FpsWalkEye {
   push(snapshot, playerId, now) {
     const actor = snapshot.actors.find(a => a.id === playerId);
     const time = Math.round(snapshot.server_time * 1000);
-    if (!actor?.player_controlled || actor.pose !== "run" || actor.vertical_speed
-        || !["normal", "sprint"].includes(actor.locomotion_mode)
+    const parkour = ["jump", "wall_run", "wall_jump", "slide"].includes(actor?.locomotion_mode);
+    const eligible = parkour ? ["run", "jump", "idle"].includes(actor.pose)
+      : actor?.pose === "run" && !actor.vertical_speed && ["normal", "sprint"].includes(actor.locomotion_mode);
+    if (!actor?.player_controlled || !eligible
         || actor.slash_charge || actor.skill_windup || actor.skill_release || actor.blue_control
         || snapshot.director?.actor_actions?.[playerId]?.dashing
         || !Number.isFinite(time)) return this.clear();
@@ -40,15 +42,17 @@ export class FpsWalkEye {
     if (last) {
       const dt = time - last.time;
       if (last.id !== playerId || last.scene !== snapshot.scene_id || snapshot.tick <= last.tick
-          || y !== last.y || actor.eye_height !== last.eyeHeight
+          || parkour !== last.parkour
+          || (parkour ? Math.abs(y-last.y) + Math.abs(actor.eye_height-last.eyeHeight) > .32
+                      : y !== last.y || actor.eye_height !== last.eyeHeight)
           || dt <= 0 || dt > GAP_MS || now - last.arrival > GAP_MS
-          || Math.hypot(x-last.x, z-last.z) > Math.min(.48, .016 * dt + .04)) this.clear();
+          || Math.hypot(x-last.x, z-last.z) > Math.min(.48, (parkour ? .020 : .016) * dt + .04)) this.clear();
     }
     // Estimate the server-to-local clock offset from earliest delivery.
     // Let it drift slowly; do not replay jitter in packet arrival times.
     this.offset = this.samples.length ? Math.min(this.offset + .1, now - time) : now - time;
     this.samples.push({ id:playerId, scene:snapshot.scene_id, tick:snapshot.tick,
-      x, y, z, eyeHeight:actor.eye_height, time, arrival:now });
+      x, y, z, parkour, eyeHeight:actor.eye_height, time, arrival:now });
     if (this.samples.length > 4) this.samples.shift();
   }
 

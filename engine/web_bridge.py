@@ -60,6 +60,7 @@ import actor_body_contact
 import shibuya_ward_battle as shibuya_ward
 import web_movement
 from vertical_traversal import shift_dash_remaining
+import fps_street_parkour as parkour
 import web_fps_aim
 import world_game
 import world_runtime
@@ -824,6 +825,7 @@ class ArenaBridge:
         if self._walk_intent is not None and self._walk_intent[0] is actor:
             self._walk_intent = None
         if cancel_shift:
+            actor._parkour = None
             actor._shift_down_at = None
             actor._shift_mode = "normal"
 
@@ -842,9 +844,12 @@ class ArenaBridge:
             # (gravity must resume) and never repay missed steps. A fresh held
             # packet can resume the same gesture without a new 180 ms delay.
             self._stop_walk(actor)
+            actor._parkour = None
             actor._shift_mode = "normal"
             return
         self._walk_intent = actor, direction, shift, remaining - real_dt
+        if parkour.advance(self, actor, direction, shift, dt):
+            return
         if shift:
             status = traversal.shift_hold(self.game, actor, direction, dt=dt)
             if not status["ok"] or status.get("mode") == "climb":
@@ -984,6 +989,7 @@ class ArenaBridge:
                     **({"gojo_technique": self._manual_blue.technique_state(self, actor.identifier)}
                        if actor.preset == shinjuku_duel.GOJO_PRESET else {}),
                     "locomotion_mode": (
+                        actor._parkour.mode if player_controlled and getattr(actor, "_parkour", None) else
                         getattr(actor, "_shift_mode", "normal")
                         if getattr(actor, "_shift_mode", "normal") in ("sprint", "climb")
                         else "normal"
@@ -2400,7 +2406,11 @@ class ArenaBridge:
             s = max(-1., min(1., _finite(command.get("strafe", 0.))))
             direction = self._player_direction(actor, command, f if f or s else 1., s)
             actor._last_player_input_at = float(self.game.elapsed)
-            mode, reason = vertical_traversal.launch(self.game, actor, direction)
+            if "action" in command:
+                mode, reason = parkour.request(self, actor, command["action"],
+                                               self._player_direction(actor, command, f, s))
+            else:
+                mode, reason = vertical_traversal.launch(self.game, actor, direction)
             return {"ok": True, "command": kind, "actor": actor.identifier, "mode": mode} if mode else {
                 "ok": False, "command": kind, "actor": actor.identifier, "reason": reason}
         if kind == "player_shift":

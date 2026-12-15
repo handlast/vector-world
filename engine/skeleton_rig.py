@@ -149,7 +149,12 @@ def step_articulated_rig(game, dt: float, elapsed: float):
         # Vertical jump arc physics (real gravity jump / aerial evade!)
         jy = float(getattr(actor, "_jump_y", 0.0))
         jvy = float(getattr(actor, "_jump_vy", 0.0))
-        if jy > 0.0 or jvy > 0.0:
+        # Parkour already integrates velocity and sweeps both head and feet in
+        # boss_ai. Do not charge a second gravity term in the pose renderer.
+        parkour_air = getattr(actor, "_parkour_airborne", False)
+        if parkour_air:
+            actor._jump_y = jy = 0.
+        elif jy > 0.0 or jvy > 0.0:
             jvy -= 26.0 * dt
             jy += jvy * dt
             if jy <= 0.0:
@@ -251,6 +256,8 @@ def step_articulated_rig(game, dt: float, elapsed: float):
         # Stand cleanly on top of collapsed rubble piles or terrain craters!
         collision = getattr(game, "collision", None)
         floor_y = float(collision.ground_height(ax, az)) if (collision is not None and hasattr(collision, "ground_height")) else float(getattr(actor, "base_y", 0.0))
+        if parkour_air:
+            floor_y = float(actor.base_y)
         cur_root = np.array([ax, floor_y + jy + body_bob_y, az], dtype=np.float32)
         rot_root = _rot_y(yaw) @ _rot_z(body_roll_z) @ _rot_x(torso_lean_x)
 

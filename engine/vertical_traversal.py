@@ -32,7 +32,7 @@ def immobilized(actor):
                    ('stagger_remaining', 'freeze_remaining', 'time_lock_remaining')))
 
 
-def _wall_ahead(game, actor, direction, sweep):
+def _wall_ahead(game, actor, direction, sweep, *, probe=1.25):
     """Two bands of attached facade, never the arena boundary / loose particles."""
     if not any(direction) or sweep is None:
         return False
@@ -42,7 +42,7 @@ def _wall_ahead(game, actor, direction, sweep):
     # Same footprint and slab test as horizontal movement. A single sample
     # a metre behind the contact misses chamfers and exposed breach edges.
     x, z = actor.anchor
-    dx, dz = delta = (direction[0] * 1.25, direction[1] * 1.25)
+    dx, dz = delta = (direction[0] * probe, direction[1] * probe)
     slash = game.slash_system
     cell = slash.environment_cell_size
     p = vec.half_max + sweep.radius + .15
@@ -216,6 +216,15 @@ def is_grounded(game, actor) -> bool:
 def refresh_air_dash_if_grounded(actor) -> None:
     if getattr(actor, "_shift_mode", "normal") != "climb":
         actor._air_dash_used = False
+        if getattr(actor, "_parkour_airborne", False):
+            actor._parkour_airborne = False
+        motion = getattr(actor, "_parkour", None)
+        if motion is not None and motion.mode != "slide":
+            actor._parkour = None
+        if getattr(actor, "_wall_time", 0.):
+            actor._wall_time = 0.
+            actor._wall_kicks = 0
+            actor._parkour_last_wall = None
 
 
 def shift_status(actor) -> dict:
@@ -411,6 +420,7 @@ def shift_up(bridge, actor, command: dict, forward: float, strafe: float) -> dic
         actor.base_y = float(target_y)
         actor._jump_vy = 0.0
         actor._air_dash_used = True
+        actor._parkour = None
         actor._shift_dash_ready_at = now + SHIFT_DASH_COOLDOWN
         bridge.director._set_action(actor.identifier, "dash_in", 0.28, dashing=True)
         bridge.director._spawn_dash_trail(actor, old_pos, new_pos)

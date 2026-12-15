@@ -327,6 +327,9 @@ function pulseCrosshair() {
   crosshairPulseTimer = setTimeout(() => fpsUi.cross.classList.remove("pulse"), 110);
 }
 
+const parkourHints = { slide:"滑行 · 空格起跳", jump:"靠墙按住 Shift 沿墙跑",
+  wall_run:"沿墙跑 · 空格蹬离", wall_jump:"蹬离 · 空中调整方向", climb:"迎墙攀附" };
+let parkourHint = null;
 let fpsBarKey = "";
 function renderFpsSkillbar(preset, watching = false) {
   const key = `${preset}:${watching}:${watching && spectatorAutoFollow}`;
@@ -345,8 +348,9 @@ function renderFpsSkillbar(preset, watching = false) {
     ? [["1","解·按住","dismantle"],["2","捌·按住","cleave"],["3","灶／灶·开","fuga_flame"],["F","借楼突击","terrain_vault"],["5","伏魔御厨子","malevolent_shrine"],["6","世界斩","world_cutting_slash"],["R","反转","rct"],["G","换五条","swap_actor"]]
     : [["1","苍 · 点按引爆／按住操控","lapse_blue"],["2","赫","reversal_red"],["3","虚式茈","hollow_purple"],["F","苍移/借楼","terrain_vault"],["5","无量空处","unlimited_void"],["6","无限制茈","unlimited_purple"],["7","落花","falling_blossom_emotion"],["8","缩域","shrink_domain"],["R","反转","rct"],["G","换宿傩","swap_actor"]];
   const action = ([k, lbl, icon]) => `<button type="button" class="fps-slot" data-fps-key="${k}"${k === "5" ? " data-domain-slot" : ""} aria-label="${lbl}"><kbd>${k}</kbd>${skillPixelMarkup(icon)}${lbl}${!isSukuna && (k==="1" || k==="2") ? "<small data-technique-state></small>" : ""}${k==="Shift" ? "<small data-dash-cooldown></small>" : ""}</button>`;
-  fpsUi.bar.innerHTML = `<span class="fps-who">${name} · 玩家第一视角</span>` +
+  fpsUi.bar.innerHTML = `<span class="fps-who">${name} · 玩家第一视角 <span data-parkour>空格 跳 · Z 滑行</span></span>` +
     [...slots, ["LMB","平A","basic_attack"], ["Tab","锁定目标","swap_actor"], ["Shift","点按冲刺 · 按住疾跑／爬墙","dash"]].map(action).join("");
+  parkourHint = fpsUi.bar.querySelector("[data-parkour]");
 }
 renderFpsSkillbar("gojo_satoru");
 for (const button of document.querySelectorAll("[data-skill-icon]")) {
@@ -2224,7 +2228,7 @@ function setCameraMode(mode) {
     if (controlled) setPlayerFpsActor(controlled);
     showToast(window.matchMedia("(pointer: coarse)").matches
       ? "左侧滑动移动 · 右侧拖动转向、轻点平A · 点技能栏施术或瞬步"
-      : "鼠标转向（未锁定时拖动） · 左键平A · Tab 锁定／解锁 · WASD 移动 · Shift 轻按冲刺／按住疾跑，迎墙攀附 · 1–6 结印 · G 换人 · P 退出");
+      : "WASD 移动 · Shift 点按冲刺／按住疾跑，迎墙攀附 · Z 滑行 · 空格跳，沿墙疾跑起跳后再按蹬离 · Tab 锁定 · G 换人 · P 退出");
   } else if (isSpectator) {
     spectatorAutoFollow = true;
     spectatorActorId = "";
@@ -2258,10 +2262,10 @@ function castFpsSlot(key) {
   // A miss may have a hand release, but never a contact mark.
 }
 
-function traverseFps() {
+function traverseFps(action) {
   if (!fpsInputEnabled() || !playerActorId) return;
   const axes = fpsInput.axes(pressedKeys);
-  sendFpsAction({type:"player_traverse", actor_id:playerActorId, ...axes, yaw:fpsYaw});
+  sendFpsAction({type:"player_traverse", action, actor_id:playerActorId, ...axes, yaw:fpsYaw});
 }
 function sendPlayerShift(phase, sight = {yaw:fpsYaw}) {
   if (!fpsInputEnabled() || !playerActorId) return;
@@ -2477,7 +2481,9 @@ function updateCamera(dt) {
     const climbing = actor.locomotion_mode === "climb";
     if (climbing && !lastClimb) showToast("墙面疾走 · 保持方向和 Shift 登顶");
     lastClimb = climbing;
-    fpsFeel.onSprintChange(isMoving && actor.locomotion_mode === "sprint");
+    const label = parkourHints[actor.locomotion_mode] ?? "空格 跳 · Z 滑行";
+    if (parkourHint && parkourHint.textContent !== label) parkourHint.textContent = label;
+    fpsFeel.onSprintChange(isMoving && ["sprint", "wall_run", "slide"].includes(actor.locomotion_mode));
     fpsFeel.onChargeChange(Boolean(actor.slash_charge || gesture?.stage === "windup"));
     fpsHands.update(dt, isMoving, gesture ?? undefined);
     syncLinkedHands(fpsHands, actor);
@@ -3017,8 +3023,8 @@ function connectWebSocket() {
         return;
       }
       if (payload.command === "player_traverse" && cameraMode === "player") {
-        if (payload.ok) showToast(payload.mode === "wall_run" ? "走壁" : "踏空");
-        else showToast("当前无法踏空或走壁");
+        if (payload.reason === "need_sprint") showToast("按住 Shift 疾跑后再按 Z 滑行");
+        if (payload.reason === "low_ceiling") showToast("上方空间不足");
         return;
       }
       if (payload.ok && (payload.skill === "dismantle" || payload.skill === "cleave")
@@ -3696,9 +3702,9 @@ function bindUi() {
         sendPlayerShift("down");
         sendPlayerMovement(true, true);
       }
-    } else if (key === " " && cameraMode === "player") {
-      // Free for a future jump binding; never dispatch a second dash path.
+    } else if ((key === " " || key === "z") && fpsInputEnabled()) {
       event.preventDefault();
+      if (!event.repeat) traverseFps(key === " " ? "jump" : "slide");
     } else if (key === "f") {
       event.preventDefault();
       if (event.repeat) return;

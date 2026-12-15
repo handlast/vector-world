@@ -25,7 +25,13 @@ def dims(actor, *, metric_height=None):
     else:
         profile = METRIC_RIG.get(actor.preset, (1.74, 1.90, .35))
         factor = float(actor.size) * metric_height / 1.90
-    return tuple(factor * n for n in profile)
+    eye, height, radius = (factor * n for n in profile)
+    motion = getattr(actor, "_parkour", None)
+    if motion is not None and getattr(actor, "_player_controlled", False):
+        # Lower sight and the firing origin together. Sliding grants no
+        # smaller collision volume, invulnerability or low-ceiling exploit.
+        eye *= 1. - .29 * motion.crouch
+    return eye, height, radius
 
 @dataclass(frozen=True)
 class Sight:
