@@ -104,11 +104,12 @@ class DomainResourceProfile:
     domain_cost: float
     recovery_cost: float
     max_recovery_strain: int = 3
+    regen_per_second: float = 0.0
 
 
 _DOMAIN_RESOURCES = {
     "gojo_satoru": DomainResourceProfile("effective_infinite", None, 210.0, 80.0),
-    "ryomen_sukuna": DomainResourceProfile("finite", 1000.0, 210.0, 80.0),
+    "ryomen_sukuna": DomainResourceProfile("finite", 1000.0, 210.0, 80.0, regen_per_second=12.0),
 }
 
 
@@ -456,6 +457,12 @@ class DomainManager:
         if profile is not None and profile.maximum is not None:
             actor._domain_energy_spent = float(getattr(actor, "_domain_energy_spent", 0.0)) + amount
 
+    def _regen_rate(self, actor, profile):
+        if (not profile or profile.maximum is None or not actor.alive
+                or actor.identifier in self.active or getattr(actor, "_domain_energy_spent", 0.) <= 0.):
+            return 0.
+        return profile.regen_per_second
+
     def _expand_reason(self, actor, *, rehearsal=False) -> str | None:
         if not actor.alive:
             return "unavailable"
@@ -544,6 +551,7 @@ class DomainManager:
                 "maximum": profile.maximum,
                 "domain_cost": profile.domain_cost,
                 "recovery_cost": profile.recovery_cost,
+                "regen_per_second": self._regen_rate(actor, profile) if not burnout else 0.,
             },
             "recovery_strain": strain,
             "max_recovery_strain": profile.max_recovery_strain if profile else 0,
@@ -911,8 +919,16 @@ class DomainManager:
         actors = sorted(by_id.values(), key=lambda a: a.identifier)
         for actor in actors:
             actor._domain_rct_active = False
-            if getattr(actor, "domain_burnout", 0.0) > 0.0:
-                actor.domain_burnout = max(0.0, actor.domain_burnout - dt)
+            burnout = max(0., getattr(actor, "domain_burnout", 0.))
+            if burnout:
+                actor.domain_burnout = max(0., burnout - dt)
+            # One simulation clock for players and AI. Don't refund an active
+            # field, its burnout or any forced recovery's HP/strain cost.
+            if dt > burnout and getattr(actor, "_domain_energy_spent", 0.) > 0.:
+                rate = self._regen_rate(actor, self._resource_profile(actor))
+                if rate:
+                    debt = actor._domain_energy_spent - (dt - burnout) * rate
+                    actor._domain_energy_spent = 0. if debt <= _EPSILON else debt
         self._prune_void_locks()
         if self._furnace_waves:
             self._step_furnace_waves(game, actors, dt)

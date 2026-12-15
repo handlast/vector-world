@@ -24,8 +24,11 @@ const fragmentShader = /* glsl */ `
   float hash(float x) { return fract(sin(x*43.735)*256.57); }
   void main() {
     bool ground = fx.y > .5;
-    if (ground && n.y < .5) discard;
-    vec2 p = abs(n.y)>.5 ? delta.xz : abs(n.x)>.5 ? delta.zy : delta.xy;
+    // Carry the fracture continuously over exposed steps in the bowl.
+    // Hidden faces stay depth-tested; never paint the underside.
+    bool flank = ground && abs(n.y)<.5;
+    if (ground && (n.y<-.5 || (flank && (fx.x==1. || fx.x==3.)))) discard;
+    vec2 p = (ground || abs(n.y)>.5) ? delta.xz : abs(n.x)>.5 ? delta.zy : delta.xy;
     float t = length(p);
     float r = ground ? t : length(delta);
     if (r > 1.62) discard;
@@ -60,6 +63,16 @@ const fragmentShader = /* glsl */ `
       lip = (1.-smoothstep(.16,.8,r))*.47;
       bowl = (1.-smoothstep(.0,.22,abs(r-.87)))*.56;
     }
+    if (ground && (fx.x==0. || fx.x==2.)) {
+      // A pressure bowl shows crushed radial facets. The erased core
+      // instead reads as a clean hollow with a narrow fractured shoulder.
+      float bevel = smoothstep(.32,.80,r)*(1.-smoothstep(.80,1.,r));
+      float key = dot(normalize(p+vec2(.001)),vec2(-.8,.6));
+      lip += bevel*max(0.,key)*(.27+.21*stone);
+      bowl += bevel*max(0.,-key)*.32;
+      if (fx.x==2.) chip *= smoothstep(.32,.74,r);
+      if (flank) { bowl=max(bowl,.54); lip*=.35; }
+    }
     float fade = 1.-smoothstep(ground?.91:1.12,ground?1.17:1.58,r);
     float shadow = max(bowl,chip*.98);
     vec3 color = mix(vec3(.014,.012,.023),vec3(.79,.73,.62),lip*(1.-chip));
@@ -92,7 +105,10 @@ export class VectorSurfaceRelief {
   sync(rows) {
     if (!rows?.length) return this.clear();
     const layer=this.layer;
-    const signature=layer.posAttr.version+":"+JSON.stringify(rows);
+    // A scale-only deletion need not move the instance. Do not leave
+    // floating relief after a color/scale delta or a full scene reset.
+    const signature=layer.posAttr.version+":"+(layer.colorAttr?.version ?? 0)+":"+
+      layer.geometry.instanceCount+":"+JSON.stringify(rows);
     if (this.signature === signature) return;
     this.signature=signature;
     const [cell,extent,origin,style]=this.attrs;

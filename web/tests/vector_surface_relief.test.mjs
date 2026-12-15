@@ -14,7 +14,7 @@ const { VectorSurfaceRelief } = await import("../vector_surface_relief.js");
 function layer(count=300) {
   return {
     group:new THREE.Group(), geometry:{instanceCount:count},
-    posArray:new Float32Array(count*3), posAttr:{version:0},
+    posArray:new Float32Array(count*3), posAttr:{version:0}, colorAttr:{version:0},
     colorArray:new Uint8Array(count*4).fill(170),
     outerFloorArray:new Uint8Array(count), surveyCovered:new Uint8Array(count),
     fillMaterial:{uniforms:{uMaxScale:{value:6},uFlattenGround:{value:1}}},
@@ -82,4 +82,21 @@ test("scoring wraps across the real convex corner, sparks only once, and vanishe
   fx.sync([{...cut,id:2}],810);
   assert.equal(fx.mesh.visible,false);
   assert.equal(fx.sparks.visible,false);
+});
+
+
+test("a scale-only voxel removal retires a crater patch without waiting for displacement",()=>{
+  const world=layer();
+  const fx=new VectorSurfaceRelief(world);
+  const cuts=[["spall",[0,0,0],6,true,1,0,[0,1]]];
+  fx.sync(cuts);
+  assert.equal(fx.mesh.geometry.instanceCount,2);
+  world.colorArray[3]=0;
+  world.colorAttr.version++;
+  fx.sync(cuts);
+  assert.equal(fx.mesh.geometry.instanceCount,1);
+  world.colorArray[7]=0;
+  world.colorAttr.version++;
+  fx.sync(cuts);
+  assert.equal(fx.mesh.visible,false);
 });

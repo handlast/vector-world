@@ -31,3 +31,11 @@ test("distinguishes ordinary flame, ready paid Furnace, and contested windup", (
   assert.equal(show({state:"ready",fuel:100,clashing:true}).label, "灶·开 · 对拼中");
   assert.equal(show({state:"charging",remaining:.45}).label, "灶·开引燃 0.5s");
 });
+
+test("a finite wallet never rounds an unavailable cast up to its price", () => {
+  const energy = {mode:"finite",current:209.8,maximum:1000,domain_cost:210,regen_per_second:12};
+  assert.equal(domainHudChips({state:"unavailable",energy})[0].label, "咒力 209/1000 ↑12/s");
+  const paused = domainHudChips({state:"burnout",energy:{...energy,regen_per_second:0}})[0];
+  assert.doesNotMatch(paused.label,/↑/);
+  assert.match(paused.hint,/熔断/);
+});

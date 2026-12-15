@@ -23,7 +23,7 @@ function frame(eye, snap, now, aspect = 16/9) {
 }
 
 test("confirmed walk and sprint remain continuous at high display rates, never ahead of the server", () => {
-  for (const speed of [.00722, .0112]) for (const hz of [60, 144, 240]) {
+  for (const speed of [.00722, .0112, .0085, .013175]) for (const hz of [60, 144, 240]) {
     const eye = new FpsWalkEye();
     let next = 0, snap, previousX = 0, held = 0, rawHeld = 0;
     for (let i = 0; i < hz; ++i) {

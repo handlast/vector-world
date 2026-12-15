@@ -21,7 +21,11 @@ export function domainHudChips(status) {
   function add(id, label, hint = label) { chips.push({ id, label, hint }); }
   if (energy.mode === "effective_infinite") add("nearly_infinite", "咒力 ≈∞", "领域用咒力近似无限；术式仍会熔断");
   else if (Number.isFinite(energy.current) && Number.isFinite(energy.maximum)) {
-    add("cursed_energy", `咒力 ${Math.ceil(energy.current)}/${Math.ceil(energy.maximum)}`, `领域储备 · 展开消耗 ${Math.ceil(energy.domain_cost || 0)}`);
+    const rate = energy.regen_per_second;
+    const change = rate > 0 ? ` ↑${rate}/s` : "";
+    const paused = rate === 0 && energy.current < energy.maximum && ["active", "burnout"].includes(state);
+    add("cursed_energy", `咒力 ${Math.floor(energy.current)}/${Math.ceil(energy.maximum)}${change}`,
+      `领域储备 · 展开消耗 ${Math.ceil(energy.domain_cost || 0)}${paused ? " · 领域与熔断结束后回复" : ""}`);
   }
   if (state === "ready") add("domain_ready", "领域就绪");
   else if (state === "active") add("domain_active", `领域 ${secs(status.active_remaining)}s`);

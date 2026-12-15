@@ -22,11 +22,15 @@ from __future__ import annotations
 
 import math
 from collections import deque
+from copy import copy
 from dataclasses import dataclass, field
+from typing import Callable
 
 import numpy as np
 from scipy import ndimage
 from scipy.spatial import cKDTree
+from scipy.sparse import csr_matrix
+from scipy.sparse.csgraph import connected_components
 
 import sound_fx
 import vector_surface_relief as relief
@@ -143,6 +147,7 @@ class DestructionWave:
     shape: str = "sphere"
     vaporize_half_extent: float = 0.0
     token: object = field(default_factory=object, compare=False, repr=False)
+    on_front: Callable[[object, DestructionWave, float], None] | None = field(default=None, compare=False, repr=False)
 
 
 def _ensure_state(game):
@@ -868,7 +873,8 @@ class _BuildingSupportGraph:
 class _CohesiveSupportGraph:
     """Cached contact-overlap graph for one cohesive structure (e.g. viaduct)."""
 
-    __slots__ = ("ids", "neighbors", "grounded", "num_nodes", "last_live_key")
+    __slots__ = ("ids", "neighbors", "grounded", "num_nodes", "last_live_key",
+                 "_adjacency", "_ground_columns", "_ground_column_index", "_base_bottoms")
 
     def __init__(self, game, structures, b_ids: np.ndarray):
         self.ids = b_ids
@@ -885,20 +891,70 @@ class _CohesiveSupportGraph:
         i, j = pairs.T
         overlap = extents[i] + extents[j] - np.abs(pos[i] - pos[j])
         contacts = (overlap >= -0.065).all(axis=1) & ((overlap > 0.018).sum(axis=1) >= 2)
-        rows = [[] for _ in range(n)]
-        for i, j in pairs[contacts].tolist():
-            rows[i].append(j)
-            rows[j].append(i)
-        self.neighbors = tuple(tuple(sorted(row)) for row in rows)
-        # One live, batched floor sample per vertical column. Only the
-        # authored topology is cached by the caller, never a tile buffer.
-        columns, column_index = np.unique(pos[:, (0, 2)], axis=0, return_inverse=True)
+        a, b = pairs[contacts].T
+        src, dst = np.concatenate((a, b)), np.concatenate((b, a))
+        adjacency = csr_matrix((np.ones(len(src), dtype=bool), (src, dst)), shape=(n, n))
+        adjacency.sort_indices()
+        self._adjacency = adjacency
+        # Keep the former ascending neighbour order for deterministic rubble
+        # component enumeration (including centroid rounding and block IDs).
+        self.neighbors = tuple(map(tuple, adjacency.tolil().rows))
+        self._ground_columns, self._ground_column_index = np.unique(
+            pos[:, (0, 2)], axis=0, return_inverse=True
+        )
+        self._base_bottoms = pos[:, 1].astype(np.float64) - hy.astype(np.float64)
+        self.grounded = None
+        self.last_live_key: bytes | None = None
+
+    def sample_ground(self, game, structures):
+        # Ground remains live on first contact, even when the authored
+        # topology was warmed before play. Existing craters still count.
+        columns = self._ground_columns
         floors = structures.floor_heights_for_columns(columns)
         for row in np.flatnonzero(np.isnan(floors)):
             floors[row] = game.collision.terrain_height(*map(float, columns[row]))
-        bottoms = pos[:, 1].astype(np.float64) - hy.astype(np.float64)
-        self.grounded = tuple(np.flatnonzero(bottoms <= floors[column_index] + 0.10).tolist())
-        self.last_live_key: bytes | None = None
+        self.grounded = np.flatnonzero(self._base_bottoms <= floors[self._ground_column_index] + 0.10)
+
+    def unsupported(self, live):
+        survivors = np.flatnonzero(live)
+        anchors = self.grounded[live[self.grounded]]
+        if not len(anchors):
+            return survivors.tolist()
+        # Drop dead endpoints before labelling so an absent voxel cannot
+        # transmit support. Components are only used for reachability; the
+        # caller retains its exact existing rubble grouping order.
+        count, labels = connected_components(
+            self._adjacency[survivors][:, survivors], directed=False
+        )
+        attached = np.zeros(count, dtype=bool)
+        attached[labels[np.searchsorted(survivors, anchors)]] = True
+        return survivors[~attached[labels]].tolist()
+
+
+def _make_cohesive_graph(game, structures, building):
+    mask = game._destructible_env_mask
+    limit = min(len(mask), len(game.rasterizer.positions))
+    ids = building[building < limit]
+    ids = ids[mask[ids] & ~game._bonded_mask[ids]]
+    return _CohesiveSupportGraph(game, structures, ids) if len(ids) else None
+
+
+def prepare_cohesive_topology(game):
+    """Warm bounded immutable topology during small battle scene loading."""
+    structures = game.collision.vector_buildings
+    game._cohesive_template_owner = structures
+    templates = game._cohesive_topology_templates = {}
+    game._cohesive_support_graphs = {}
+    # Do not eagerly decompose an imported city or a huge custom asset.
+    remaining = 32_000
+    for building in structures.bodies:
+        if (not 0 < len(building) <= remaining or int(building[0]) not in structures.cohesive_roots
+                or structural_support_rules.building_uses_structural_rules(game, building)):
+            continue
+        graph = _make_cohesive_graph(game, structures, building)
+        if graph is not None:
+            templates[int(building[0])] = graph
+            remaining -= len(building)
 
 
 def _collapse_cached_cohesive(game, structures, building: np.ndarray, damage_center: np.ndarray, strength: float) -> int:
@@ -913,13 +969,12 @@ def _collapse_cached_cohesive(game, structures, building: np.ndarray, damage_cen
     bkey = int(building[0])
     graph = cache.get(bkey)
     if graph is None:
-        mask = game._destructible_env_mask
-        limit = min(len(mask), len(game.rasterizer.positions))
-        b_ids = building[building < limit]
-        b_ids = b_ids[mask[b_ids] & ~game._bonded_mask[b_ids]]
-        if not len(b_ids):
+        template = (game._cohesive_topology_templates.get(bkey)
+                    if getattr(game, "_cohesive_template_owner", None) is structures else None)
+        graph = copy(template) if template is not None else _make_cohesive_graph(game, structures, building)
+        if graph is None:
             return 0
-        graph = _CohesiveSupportGraph(game, structures, b_ids)
+        graph.sample_ground(game, structures)
         cache[bkey] = graph
 
     b_ids = graph.ids
@@ -936,20 +991,8 @@ def _collapse_cached_cohesive(game, structures, building: np.ndarray, damage_cen
         return 0
 
     n = graph.num_nodes
-    supported = bytearray(n)
-    q = deque()
-    for g in graph.grounded:
-        if live_key[g]:
-            supported[g] = 1
-            q.append(g)
     nbs_table = graph.neighbors
-    while q:
-        for nb in nbs_table[q.popleft()]:
-            if live_key[nb] and not supported[nb]:
-                supported[nb] = 1
-                q.append(nb)
-
-    unsupported = [i for i in range(n) if live_key[i] and not supported[i]]
+    unsupported = graph.unsupported(live)
     if not unsupported:
         graph.last_live_key = live_key
         return 0
@@ -1017,7 +1060,8 @@ def _collapse_cached_cohesive(game, structures, building: np.ndarray, damage_cen
     if getattr(game, "slash_system", None) is not None and getattr(game.slash_system, "claimed", None) is not None:
         valid_c = merged_idx[merged_idx < len(game.slash_system.claimed)]
         game.slash_system.claimed[valid_c] = True
-    graph.last_live_key = bytes(supported)
+    live[unsupported] = False
+    graph.last_live_key = live.tobytes()
     _push(
         game,
         DebrisChunk(
@@ -1984,6 +2028,7 @@ def queue_wave(
     edge_strength: float | None = None,
     shape: str = "sphere",
     vaporize_half_extent: float = 0.0,
+    on_front=None,
 ):
     """Queue a multi-frame expanding shockwave for large-scale city/arena demolition."""
     _ensure_state(game)
@@ -1998,6 +2043,7 @@ def queue_wave(
             slash_normal=slash_normal,
             edge_strength=None if edge_strength is None else max(0.0, float(edge_strength)),
             shape=str(shape or "sphere"),
+            on_front=on_front,
             vaporize_half_extent=max(0.0, float(vaporize_half_extent)),
         )
     )
@@ -2587,6 +2633,14 @@ def update(game, dt: float):
             if wave.edge_strength is not None:
                 fraction = next_r / max(wave.max_radius, 1e-6)
                 strength += (wave.edge_strength - strength) * fraction
+            # A timed erasure must not use the tiny first tick's radius
+            # (or skip the street entirely at 60 Hz). Apply one bounded bowl
+            # only once the front has reached even the rim, never ahead of it.
+            erase_bloom = wave.mode == "erase" and wave.edge_strength is not None
+            if erase_bloom:
+                bowl = min(10., wave.max_radius * .50)
+                if prev_r < bowl * 1.15 <= next_r:
+                    _deform_terrain(game, wave.mode, wave.center, bowl, strength=wave.strength)
             destroy(
                 game,
                 wave.mode,
@@ -2595,7 +2649,7 @@ def update(game, dt: float):
                 strength=strength,
                 inner_radius=max(0.0, prev_r - 0.6),
                 slash_normal=wave.slash_normal,
-                deform_ground=(prev_r <= 0.1),
+                deform_ground=(not erase_bloom and prev_r <= 0.1),
                 check_collapse=True,
                 bound_outer=wave.edge_strength is not None,
                 wave_reach=(wave.max_radius if wave.edge_strength is not None
@@ -2606,6 +2660,8 @@ def update(game, dt: float):
                 shape=getattr(wave, "shape", "sphere"),
                 vaporize_half_extent=getattr(wave, "vaporize_half_extent", 0.0),
             )
+            if wave.on_front is not None:
+                wave.on_front(game, wave, prev_r)
             if next_r < wave.max_radius - 1e-3:
                 kept_waves.append(wave)
         game.destruction_waves = kept_waves

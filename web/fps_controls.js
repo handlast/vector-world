@@ -83,7 +83,7 @@ export function lookAfterDelta(yaw,pitch,dx,dy,touch=false) {
 // Lock is requested by a deliberate play gesture or canvas click. An
 // acquisition click never attacks. Unlocked dragging can always aim; a drag
 // must not discharge a primary or secondary skill.
-export function bindFpsPointers(canvas, input, { enabled, look, attack, secondary, releaseKeys, releaseWalk }) {
+export function bindFpsPointers(canvas, input, { enabled, look, attack, secondary, releaseKeys, releaseWalk, hoverAim }) {
   const doc=canvas.ownerDocument, win=doc.defaultView;
   let fallback=false, wasLocked=false;
   const clear=()=>{ input.clear(); releaseKeys(); };
@@ -109,7 +109,12 @@ export function bindFpsPointers(canvas, input, { enabled, look, attack, secondar
   // Mouse pointer lock intentionally uses mousemove (relative deltas are not
   // reliably available on pointermove in all browsers).
   win.addEventListener("mousemove",e=>{
-    if(enabled()&&doc.pointerLockElement===canvas) look(e.movementX,e.movementY,false);
+    // A held steering key can aim immediately after play=1, before the first
+    // capture click. Drags already deliver pointermove; never consume twice.
+    if (enabled() && (doc.pointerLockElement===canvas ||
+        (!doc.pointerLockElement && !e.buttons && hoverAim?.()))) {
+      look(e.movementX,e.movementY,false);
+    }
   });
   canvas.addEventListener("contextmenu",e=>{if(enabled())e.preventDefault();});
   canvas.addEventListener("pointerdown",e=>{

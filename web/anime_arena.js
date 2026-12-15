@@ -1,4 +1,6 @@
+import { FpsViewmodelPass } from "./arena/fps_viewmodel_pass.js";
 import { createFpsRenderBudget } from "./arena/fps_render_budget.js";
+import { ShibuyaWardBattleLod, SHIBUYA_WARD } from "./arena/shibuya_ward_battle_lod.js";
 import { ScrambleBattleLod, SCRAMBLE } from "./arena/shibuya_scramble_battle_lod.js";
 import { PurpleContactAccent, purpleLightRange } from "./purple_energy_fx.js";
 import { RedResolutionFx } from "./red_resolution_fx.js";
@@ -9,7 +11,7 @@ import { bindVoxelRosterActor } from "./voxel_roster_adapter.js";
 import { BASIC_ATTACK_CYCLES } from "/basic_attack_motion.js";
 import { skillPixelMarkup } from "/skill_pixel_icons.js";
 import { syncDomainHud } from "/domain_hud.js";
-import { mountBlueFocus } from "/blue_focus_controls.js";
+import { mountBlueFocus, mountBlueLocator, ownedBlue } from "/blue_focus_controls.js";
 import { makeDebrisHurl, updateDebrisHurl } from "/debris_hurl_fx.js";
 import { createChantHud } from "/chant_hud.js";
 import * as THREE from "three";
@@ -33,6 +35,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { VRMLoaderPlugin, VRMUtils } from "/vendor/three-vrm/three-vrm.module.min.js";
 import { VectorArenaRenderer } from "/vector_renderer.js";
 import { MacroCityRenderer } from "/macro_city_renderer.js";
+import { ShibuyaWardRenderer } from "/shibuya_ward_renderer.js";
 import { AnimeFxDirector } from "/anime_fx_director.js";
 import { WorldSlashFx } from "/world_slash_fx.js";
 import { AnimeAudioSynth } from "/anime_audio.js";
@@ -147,10 +150,13 @@ scene.background = new THREE.Color(0x03050c);
 scene.fog = new THREE.FogExp2(0x34304b, 0.0072);
 const vectorRenderer = new VectorArenaRenderer(scene);
 const macroCityRenderer = new MacroCityRenderer(scene);
+const shibuyaWardRenderer = new ShibuyaWardRenderer(scene);
+const shibuyaWardLod = new ShibuyaWardBattleLod(vectorRenderer.envLayer, shibuyaWardRenderer);
 const survey = new ScrambleBattleLod(vectorRenderer.envLayer);
 let directorSight = null;
 function applyArenaVectors(buffer) {
   if (!vectorRenderer.applyBinaryFrame(buffer, currentScene)) return false;
+  if (currentScene === SHIBUYA_WARD) shibuyaWardLod.sync(buffer);
   if (currentScene === SCRAMBLE) {
     survey.sync(buffer);
     directorSight?.sync(vectorRenderer.envLayer, survey.manifest, buffer);
@@ -193,6 +199,7 @@ controls.target.set(0, 3.4, -4);
 scene.add(camera);
 const cinematicRig = new CinematicCameraRig(camera, controls);
 const fpsHands = new FpsHandRig(camera);
+const fpsViewmodelPass = new FpsViewmodelPass(camera, fpsHands.root);
 let fpsYaw = 0;
 let fpsPitch = -0.05;
 let fpsLockTargetId = null;
@@ -239,6 +246,7 @@ const fpsUi = (() => {
   return { cross, bar, btn, watchBtn };
 })();
 
+const locateBlue = mountBlueLocator(new THREE.Vector3());
 let blueHold = null;
 let blueHoldToken = 0;
 const canControlBlue = () => fpsInputEnabled()
@@ -250,14 +258,18 @@ function sendBlue(phase, hold) {
 }
 function beginBlue(source) {
   if (blueHold || !canControlBlue()) return false;
-  const hold = {actor:playerActorId, token:++blueHoldToken, source, distance:9, timer:null};
+  const field = ownedBlue(state,playerActorId);
+  const distance = field?.pos ? THREE.MathUtils.clamp(Math.hypot(
+    field.pos[0]-camera.position.x, field.pos[1]-camera.position.y, field.pos[2]-camera.position.z
+  ),3,34) : 9;
+  const hold = {actor:playerActorId, token:++blueHoldToken, source, distance, timer:null};
   if (!sendBlue("start", hold)) return false;
   blueHold = hold;
   // A heavy WebGL frame must not own the server control lease.
   hold.timer = setInterval(() => {
     if (!canControlBlue()) { endBlue("cancel"); return; }
     if (socket?.bufferedAmount <= 4096) sendBlue("aim", hold);
-  }, 85);
+  }, 40);
   return true;
 }
 function endBlue(phase, source = null) {
@@ -269,12 +281,14 @@ function endBlue(phase, source = null) {
   fpsUi.cross.removeAttribute("data-blue-control");
 }
 function updateBlueInput() {
+  const field = fpsInputEnabled() ? ownedBlue(state,playerActorId) : null;
+  locateBlue(field,camera);
   if (!blueHold) return;
   if (!canControlBlue()) { endBlue("cancel"); return; }
   const mode = state?.actors?.find(a => a.id === blueHold.actor)?.blue_control?.stage;
-  if (mode === "steer" || mode === "sustain") {
-    fpsUi.cross.dataset.blueControl = `苍 · ${mode === "sustain" ? "续咏" : "操控"} · ${blueHold.distance.toFixed(0)}`;
-  }
+  const stage = mode === "sustain" ? "续咏" : mode === "steer" ? "操控" : "凝聚";
+  const label = `${stage} · 滚轮调距 ${blueHold.distance.toFixed(1)}m`;
+  if (fpsUi.cross.dataset.blueControl !== label) fpsUi.cross.dataset.blueControl = label;
 }
 
 let slashHold = null;
@@ -391,6 +405,27 @@ const domains = new Map();
 const slashEffects = new Map();
 const ghosts = [];
 const lightning = [];
+const boundaryHint = document.createElement("div");
+boundaryHint.id = "battlefield-boundary";
+boundaryHint.hidden = true;
+boundaryHint.style.cssText = "position:fixed;bottom:18%;left:50%;transform:translateX(-50%);pointer-events:none;z-index:12;background:#131820dc;color:#ffce80;border-left:3px solid #ffba44;padding:6px 12px;font-size:13px;white-space:nowrap";
+document.body.append(boundaryHint);
+
+function updateBattlefieldBoundary(payload) {
+  const player = cameraMode === "player" && payload.actors.find(a => a.id === playerActorId);
+  let message = "";
+  if (player && currentScene === SCRAMBLE && survey.manifest) {
+    const [x, , z] = player.pos;
+    const left = survey.manifest.playable_radius - Math.hypot(x, z);
+    if (left < 10) message = "站前样板边界 · 继续探索请选择「涩谷全区」";
+  } else if (player && currentScene === SHIBUYA_WARD) {
+    const [x, , z] = player.pos;
+    if (shibuyaWardLod.nearBoundary(x, z)) message = "涩谷区界 · 请返回区内";
+  }
+  boundaryHint.hidden = !message;
+  if (message && message !== boundaryHint.textContent) boundaryHint.textContent = message;
+}
+
 const floatingLayer = document.createElement("div");
 floatingLayer.id = "floating-layer";
 document.body.append(floatingLayer);
@@ -401,7 +436,8 @@ let mahoragaAdaptation = null;
 let reconnectTimer = null;
 let messageTimer = null;
 let toastTimer = null;
-let currentScene = [SCRAMBLE, "shinjuku_ruins"].includes(route.get("scene")) ? route.get("scene") : "tokyo_10km";
+let currentScene = [SCRAMBLE, SHIBUYA_WARD, "shinjuku_ruins"].includes(route.get("scene")) ? route.get("scene") : "tokyo_10km";
+let requestedSurveyScene = "";
 let currentPhase = 1;
 let lastMessage = "";
 const impactPulses = new ImpactPulseTracker();
@@ -1106,7 +1142,7 @@ function applyExternalPose(model, actorState, dt) {
 }
 
 function updateActor(model, actorState, rawDt, adaptation = null) {
-  const dt = performance.now() < hitstopUntil ? 0 : Math.min(rawDt, 0.05);
+  const dt = cameraMode !== "player" && performance.now() < hitstopUntil ? 0 : Math.min(rawDt, 0.05);
   model.time += dt;
   const actorScale = Number.isFinite(actorState.body_height)&&actorState.body_height>0 ?
     actorState.body_height/Math.max(.01,model.baseHeight) :
@@ -2161,6 +2197,9 @@ function setCameraMode(mode) {
   if (cameraMode === "cinematic") cinematicRig.resetPresentation(state);
   ui.cameraModeLabel.textContent = next[1];
   const isPlayer = cameraMode === "player";
+  chantHud.setPlayerMode(isPlayer);
+  ui.slowmo.title = isPlayer ? "点击开启训练慢放，再次点击或按 T 恢复" : "T：0.25x 子弹时间";
+  ui.slowmo.querySelector("kbd").hidden = isPlayer;
   const isSpectator = cameraMode === "spectate";
   const isFps = isPlayer || isSpectator;
   controls.enabled = orbitInputEnabled(cameraMode);
@@ -2414,7 +2453,7 @@ function updateCamera(dt) {
       return;
     }
     if (playerActorId !== actor.id) setPlayerFpsActor(actor);
-    if (fpsLockTargetId !== null && fpsInputEnabled()) {
+    if (fpsLockTargetId !== null && !blueHold && fpsInputEnabled()) {
       const target = state.actors.find(({ id }) => id === fpsLockTargetId);
       const aim = trackFpsLockTarget(actor, target, fpsYaw, fpsPitch, dt);
       if (aim) {
@@ -2455,7 +2494,9 @@ function updateCamera(dt) {
       fpsHands,
       crosshairEl: fpsUi.cross,
     });
-    if (isMoving && fpsLockTargetId === null && !gesture && !slashHold && !blueHold
+    // Tab changes orientation only; keep presenting the same swept walk path
+    // between network ticks. Casts and traversal still interrupt this at once.
+    if (isMoving && !gesture && !slashHold && !blueHold
         && fpsInputEnabled() && dt < .05) fpsWalkEye.present(camera, actor, now);
     else fpsWalkEye.clear();
   } else {
@@ -2750,13 +2791,13 @@ function syncRenderModeVisibility() {
   if (groundLandscape) {
     // VEC1 already contains real roads and crosswalks. The simple-mode roads
     // and shallow base otherwise cover the bottom of an authentic crater.
-    const useContinuousBacking = currentScene === "tokyo_10km" || currentScene === SCRAMBLE;
+    const useContinuousBacking = currentScene === "tokyo_10km" || currentScene === SCRAMBLE || currentScene === SHIBUYA_WARD;
     groundLandscape.macroBacking.visible = useContinuousBacking;
     groundLandscape.backing.visible = !useContinuousBacking;
     groundLandscape.horizonApron.visible = !useContinuousBacking;
     groundLandscape.decor.visible = !useContinuousBacking && !vectorCityActive;
     groundLandscape.backing.position.y = vectorCityActive ? -4.8 : -0.58;
-    groundLandscape.shrine.visible = currentScene !== SCRAMBLE && !skillAB.active && !state?.domains?.some(d => d.id === "malevolent_shrine" || d.id === "unlimited_void");
+    groundLandscape.shrine.visible = currentScene !== SCRAMBLE && currentScene !== SHIBUYA_WARD && !skillAB.active && !state?.domains?.some(d => d.id === "malevolent_shrine" || d.id === "unlimited_void");
   }
   const useVrmForActors = Boolean(externalModel) && !skillAB.active;
   // Real 24,711-voxel destructible city ALWAYS active in vectorMode;
@@ -2776,17 +2817,17 @@ function syncRenderModeVisibility() {
       mesh.visible = !inVectorMode;
     }
   }
-  for (const [preset, rig] of combatRigs) {
-    rig.root.visible = !useVrmForActors;
+  for (const rig of combatRigs.values()) {
+    rig.root.visible = !(useVrmForActors && rig.preset === "gojo_satoru");
   }
   for (const [preset, model] of actors) {
-    model.root.visible = useVrmForActors;
+    model.root.visible = useVrmForActors && preset === "gojo_satoru";
   }
 }
 
 function toggleVectorMode() {
   if (skillAB.active || skillAB.request) return;
-  if (currentScene === SCRAMBLE) return showToast("调查街区使用实时向量，不显示简模代理");
+  if (currentScene === SCRAMBLE || currentScene === SHIBUYA_WARD) return showToast("调查街区使用实时向量，不显示简模代理");
   vectorMode = !vectorMode;
   if (ui.vector) ui.vector.classList.toggle("active", vectorMode);
   if (ui.vectorModeLabel) {
@@ -2851,7 +2892,8 @@ function commitSceneFrame({ snapshot, reset }, fullVectorFrame = null) {
       const live = key === "1" && status.field_mode;
       const cd = Math.ceil(status.cooldowns[skill] ?? 0);
       const content = live ? ` · ${live === "standby" ? "留场" : "吸引"} ${Math.ceil(status.output_reserve)}%`
-        : cd > 0 ? ` · ${cd}s` : "";
+        : (cd > 0 ? ` · ${cd}s` : "") + (key === "1" && status.output_reserve < 100
+          ? ` · 回充 ${Math.floor(status.output_reserve)}%` : "");
       if (label && label.textContent !== content) label.textContent = content;
     }
   }
@@ -2896,7 +2938,7 @@ function connectWebSocket() {
   ui.socketStatus.textContent = "连接领域规则引擎";
   const protocol = location.protocol === "https:" ? "wss" : "ws";
   let lastCuts = [], lastRelief = [];
-  const connection = new WebSocket(`${protocol}://${location.host}/ws?vector=1&materials=1024&surfaceDelta=1&scene=${encodeURIComponent(currentScene)}`);
+  const connection = new WebSocket(`${protocol}://${location.host}/ws?vector=1&materials=1024&surfaceDelta=1&scene=${encodeURIComponent(requestedSurveyScene || currentScene)}`);
   socket = connection;
   if (previous && previous.readyState < 2) previous.close();
   clearTimeout(sceneFrameTimer);
@@ -3078,7 +3120,7 @@ function connectWebSocket() {
     lastRelief = payload.surface_relief ?? lastRelief;
     payload.surface_cuts = lastCuts;
     payload.surface_relief = lastRelief;
-    const next = sceneFrames.stage(payload, state, vectorMode || payload.scene_id === SCRAMBLE || Boolean(payload.skill_ab));
+    const next = sceneFrames.stage(payload, state, vectorMode || payload.scene_id === SCRAMBLE || payload.scene_id === SHIBUYA_WARD || Boolean(payload.skill_ab));
     if (next) {
       clearTimeout(sceneFrameTimer);
       sceneFrameTimer = null;
@@ -3199,8 +3241,9 @@ function applyState(payload, reset, fullVectorFrame) {
     chantHud.reset();
     animeAudio.orbFoley.reset(payload.projectile_events);
     currentScene = payload.scene_id;
-    camera.far = currentScene === "tokyo_10km" ? 7500 : 420;
-    controls.maxDistance = currentScene === "tokyo_10km" ? 4200 : 220;
+    if (currentScene === requestedSurveyScene) requestedSurveyScene = "";
+    camera.far = (currentScene === "tokyo_10km" || currentScene === SHIBUYA_WARD) ? 7500 : 420;
+    controls.maxDistance = (currentScene === "tokyo_10km" || currentScene === SHIBUYA_WARD) ? 4200 : 220;
     camera.updateProjectionMatrix();
     if (!skillAB.active) ui.scene.value = currentScene;
     clearBuildingProxies();
@@ -3249,13 +3292,17 @@ function applyState(payload, reset, fullVectorFrame) {
     vectorRenderer.clear();
     directorSight = null;
     survey.reset(currentScene === SCRAMBLE ? payload.survey_battle : null);
-    if (currentScene === SCRAMBLE && !vectorMode) {
+    if (currentScene !== SHIBUYA_WARD) shibuyaWardLod.reset(null);
+    if ((currentScene === SCRAMBLE || currentScene === SHIBUYA_WARD) && !vectorMode) {
       vectorMode = true;
       ui.vector?.classList.add("active");
       if (ui.vectorModeLabel) ui.vectorModeLabel.textContent = "向量引擎";
     }
   }
+  if (payload.shibuya_ward) shibuyaWardLod.reset(payload.shibuya_ward);
+  if (payload.shibuya_ward_delta) shibuyaWardLod.applyDelta(payload.shibuya_ward_delta);
   if (fullVectorFrame) applyArenaVectors(fullVectorFrame);
+  updateBattlefieldBoundary(payload);
   chantHud.update(payload.director?.hud_chants, payload.actors);
   syncBlueFocus(payload);
   mahoragaAdaptation = skillAB.active ? null
@@ -3390,10 +3437,11 @@ function updatePurpleSceneLight(dt) {
 let lastVisualBenchFrameAt = performance.now();
 let lastComposerRatio = nativeArenaRatio;
 function renderArenaFrame() {
+  fpsViewmodelPass.select(cameraMode === "player" && !skillAB.active);
   vectorRenderer.prepareView(camera);
   // Keep the signed-alpha output pass for the entire visible negative slit,
   // including its tail after the projectile leaves the simulation snapshot.
-  const defaultComposer = (currentScene !== "tokyo_10km" && currentScene !== SCRAMBLE) || route.has("bloom") || worldSlashFx.negative.mesh.visible;
+  const defaultComposer = (currentScene !== "tokyo_10km" && currentScene !== SCRAMBLE && currentScene !== SHIBUYA_WARD) || route.has("bloom") || worldSlashFx.negative.mesh.visible;
   const useComposer = worldSlashFx.negative.mesh.visible || visualBench.shouldUseComposer(defaultComposer);
   bloom.enabled = !skillAB.active && visualBench.getActivePreset().bloomEnabled;
   if (useComposer) {
@@ -3406,6 +3454,7 @@ function renderArenaFrame() {
   } else {
     renderer.render(scene, camera);
   }
+  fpsViewmodelPass.render(renderer);
 }
 
 function animate() {
@@ -3468,12 +3517,17 @@ function animate() {
             : new AnimeCombatRig(actorState.preset, scene);
         if(actorState.preset==="gojo_satoru")rig.gojoVoxel=bindGojoVoxelActor(rig,scene);
         else rig.rosterVoxel=bindVoxelRosterActor(actorState.preset,rig,scene);
-        rig.root.visible = !useVrmForActors;
+        // Summons can appear far from the origin mid-fight. Start at the
+        // actual contact point instead of flying there from (0,0,0).
+        if (rig.rosterVoxel?.kind === "mahoraga" || rig.rosterVoxel?.kind === "merged_beast_agito") {
+          rig.root.position.fromArray(actorState.pos);
+          rig.root.rotation.y = actorState.yaw;
+        }
         combatRigs.set(actorState.id, rig);
       }
       const fpsActorId = skillAB.active ? "" : cameraMode === "player" ? playerActorId : cameraMode === "spectate" ? spectatorActorId : "";
       const hideOwnFpsBody = actorState.id === fpsActorId;
-      const useExternal = useVrmForActors && !actorState.body_breaks?.length;
+      const useExternal = useVrmForActors && actorState.preset === "gojo_satoru" && !actorState.body_breaks?.length;
       rig.lastActor = actorState;
       rig.remnantTime = 0;
       rig.root.visible = !useExternal && !hideOwnFpsBody;
@@ -3485,7 +3539,7 @@ function animate() {
           ?? (wristReleases.has(actorState.id) ? {skill:"dismantle",progress:(frameStart-wristReleases.get(actorState.id))/190} : null),
       });
       rig.gojoVoxel?.update(actorState,useExternal || hideOwnFpsBody);
-      rig.rosterVoxel?.update(actorState,useExternal || hideOwnFpsBody,frameStart*0.001);
+      rig.rosterVoxel?.update(actorState,useExternal || hideOwnFpsBody,frameStart*0.001,dt);
       updateBodyLinks(rig, actorState, dt, hideOwnFpsBody ? null : fragments);
       const extActor = actors.get(actorState.preset);
       if (extActor?.root) {
@@ -3526,6 +3580,7 @@ function animate() {
 
   chantHud.place(projectChantSpeaker,innerWidth,innerHeight);
   macroCityRenderer.update(clock.elapsedTime);
+  shibuyaWardRenderer.update(clock.elapsedTime);
   const interval = frameStart - lastVisualBenchFrameAt;
   fpsRenderBudget.sample(frameStart, interval, !document.hidden && firstStateReceived &&
     !skillAB.active && !sceneFramePending() && !visualBench.isBenchmarkRunning() &&
@@ -3592,7 +3647,8 @@ function bindUi() {
     }
   });
   window.addEventListener("keydown", (event) => {
-    const key = event.key.toLowerCase();
+    // Shift changes "1" to "!" in a sprint; pair both edges by physical key.
+    const key = event.code === "Digit1" ? "1" : event.key.toLowerCase();
     if (skillAB.active || skillAB.request) return;
     if (event.target.closest("input, textarea, select")
       || (key === " " && event.target.closest("button, summary"))) return;
@@ -3643,7 +3699,10 @@ function bindUi() {
       showToast(cameraMode === "fixed" ? "已锁定固定视角 (F)" : "已切回电影运镜 (F)");
     } else if (key === "t") {
       event.preventDefault();
-      send({ type: "toggle_slowmo" });
+      // Keep the explicit training button. A stray T next to R during play
+      // may restore normal speed, never leave a fight stuck at 0.25x.
+      if (event.repeat || (cameraMode === "player" && !(state?.time_scale < .99))) return;
+      send({ type: "toggle_slowmo", restore_only: cameraMode === "player" });
     } else if (key === "r") {
       event.preventDefault();
       if (event.repeat) return;
@@ -3697,7 +3756,7 @@ function bindUi() {
     }
   });
   window.addEventListener("keyup", (event) => {
-    const k = event.key.toLowerCase();
+    const k = event.code === "Digit1" ? "1" : event.key.toLowerCase();
     if (k === "1") endBlue("release", "key:1");
     if (k === "1" || k === "2") finishSlashHold("release", "key:" + k);
     const hadShift = k === "shift" && pressedKeys.has("shift");
@@ -3711,8 +3770,8 @@ function bindUi() {
     if (event.detail > 0) fpsUi.watchBtn.blur();
     setCameraMode(cameraMode === "spectate" ? "cinematic" : "spectate");
   });
-  renderer.domElement.addEventListener("wheel",event=>{
-    if (!blueHold || !canControlBlue()) return;
+  window.addEventListener("wheel",event=>{
+    if (!blueHold || !canControlBlue() || event.ctrlKey || event.metaKey || !event.deltaY) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     blueHold.distance = Math.max(3, Math.min(34, blueHold.distance + Math.sign(event.deltaY)*2));
@@ -3761,10 +3820,11 @@ function bindUi() {
   });
   const fpsPointers = bindFpsPointers(renderer.domElement, fpsInput, {
     enabled: fpsInputEnabled,
+    hoverAim: () => blueHold?.source === "key:1",
     releaseKeys: clearFpsInput,
     releaseWalk: () => sendPlayerMovement(true, true),
     look(dx,dy,touch) {
-      if (fpsLockTargetId !== null) return;
+      if (fpsLockTargetId !== null && !blueHold) return;
       [fpsYaw,fpsPitch] = lookAfterDelta(fpsYaw,fpsPitch,dx,dy,touch);
       fpsFeel.onLookDelta(dx, dy);
     },
@@ -3809,6 +3869,16 @@ function bindUi() {
   ui.slowmo.addEventListener("click", () => send({ type: "toggle_slowmo" }));
   ui.reset.addEventListener("click", () => send({ type: "reset" }));
   ui.scene.addEventListener("change", () => {
+    requestedSurveyScene = "";
+    if (!skillAB.active && [SCRAMBLE, SHIBUYA_WARD].includes(ui.scene.value)) {
+      // Keep the requested scene across a reconnect while the map is
+      // loading. Never silently return to the last confirmed scene.
+      requestedSurveyScene = ui.scene.value;
+      if (!socket || socket.readyState !== WebSocket.OPEN) {
+        connectWebSocket();
+        return;
+      }
+    }
     if (send({ type: "switch_scene", scene_id: ui.scene.value })) focusArena();
   });
   ui.prompt.addEventListener("submit", (event) => {
@@ -4028,6 +4098,7 @@ window.__ANIME_ARENA__ = {
       vectorMode,
       vectorEngine: vectorRenderer.getStats(),
       survey: survey.diagnostics,
+      shibuyaWard: shibuyaWardLod.diagnostics,
       macroCity: {
         skyline: macroCityRenderer.skylineMesh?.geometry.instanceCount ?? 0,
         chunks: macroCityRenderer.chunkMeshes.size,

@@ -86,6 +86,8 @@ def request(bridge, actor_id, field_id, mode, *, ai=False):
     orb = next((o for o in d.limitless_orbs if o["kind"] == "blue_persistent"
                 and o["id"] == field_id and o.get("owner") == actor.identifier and o["remaining"] > CHANT_TIME), None)
     if orb is None: return ack(False, "anchor_unavailable", "引力锚已消散")
+    if orb.get("output_mode") == "standby":
+        return ack(False, "anchor_standby", "苍 · 按住 1 续咏后再调控")
     if orb["focus"] or orb["cooldown"] > 1e-6 or _busy(d, actor):
         return ack(False, "cast_busy", "尚未收势")
     if (mode == "stronger" and orb["level"] == 3) or (mode == "softer" and orb["level"] == 1):

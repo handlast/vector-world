@@ -56,6 +56,8 @@ import vector_rules_100
 import llm_vector_compiler
 from manual_blue_control import CAST_SECONDS, ManualBlueControl
 import shibuya_scramble_battle as scramble
+import actor_body_contact
+import shibuya_ward_battle as shibuya_ward
 import web_movement
 from vertical_traversal import shift_dash_remaining
 import web_fps_aim
@@ -66,7 +68,7 @@ from domain_engine import void_controlled
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB_DIR = ROOT / "web"
-ALLOWED_SCENES = frozenset({scramble.SCENE, "shibuya_crossing", "shibuya_open", "shinjuku_ruins", "shibuya_metropolis", scene_blueprint.TOKYO_SCENE_ID, "tokyo_10km"})
+ALLOWED_SCENES = frozenset({shibuya_ward.SCENE, scramble.SCENE, "shibuya_crossing", "shibuya_open", "shinjuku_ruins", "shibuya_metropolis", scene_blueprint.TOKYO_SCENE_ID, "tokyo_10km"})
 DOMAIN_SKILLS = frozenset({"unlimited_void", "malevolent_shrine"})
 PLAYER_CAST_SKILLS = {
     "1": "lapse_blue",
@@ -304,7 +306,7 @@ class ArenaBridge:
 
     def _start_game(self, scene_id: str, *, scene_path=None):
         # Older bookmarks on the current web client open the unified Shibuya map.
-        if self.materials1024 and scene_id.startswith("shibuya_") and scene_id != scramble.SCENE:
+        if self.materials1024 and scene_id.startswith("shibuya_") and scene_id not in (scramble.SCENE, shibuya_ward.SCENE):
             scene_id = "tokyo_10km"
         domain_sequence = self.game.domain_manager.event_sequence if self.game is not None else 0
         self.close()
@@ -353,6 +355,12 @@ class ArenaBridge:
             from tokyo_survey import load_compiled_survey
             _raw_macro = load_compiled_survey(survey_path,
                                               inner_cut=float(self.game.scene_blueprint.extent) + 26)
+        self._ward_streamer, self._ward_initial_arrays = shibuya_ward.get_runtime(self.game.world)
+        self._ward_clear_pending = self._ward_streamer is None
+        self._ward_last_focus_pos = None
+        self._ward_snapshot_tick = -1
+        if self._ward_streamer is not None:
+            self.game.collision.boundary_contains = self._ward_streamer.pack.contains_point
         self._macro_streamer = scene_blueprint.MacroDistrictStreamer(_raw_macro) if _raw_macro else None
         self._macro_city_clear_pending = self._macro_streamer is None
         if self._macro_streamer is not None:
@@ -368,7 +376,9 @@ class ArenaBridge:
             self.game.collision.set_streamed_colliders(_init_cols, district=self._macro_streamer)
         else:
             self.game.collision.set_streamed_colliders(())
-        if self.game.rasterizer is not None:
+        if self._ward_streamer is not None:
+            self._apply_ward_arrays(self._ward_initial_arrays, rebuild_world=False)
+        elif self.game.rasterizer is not None:
             self.game.collision.vector_buildings = web_movement.VectorBuildings(
                 self.game, self._building_geometry, self._vector_half_sizes,
             )
@@ -378,6 +388,7 @@ class ArenaBridge:
                 scene_destruction._ensure_state(self.game)
                 if self.scene_id == scramble.SCENE:
                     structural_support_rules.prepare_structural_graphs(self.game)
+                    scene_destruction.prepare_cohesive_topology(self.game)
                 prepare_shrine_index(self.game)
         self.director.reset()
         self.vector_compiler.reset()
@@ -387,6 +398,8 @@ class ArenaBridge:
         self._walk_intent = None
         if self.game is not None:
             try:
+                shibuya_ward.release_runtime(self.game.world)
+                self._ward_streamer = self._ward_initial_arrays = None
                 self.game.close()
             finally:
                 self.game = None
@@ -520,11 +533,17 @@ class ArenaBridge:
         )
         tokyo = self.scene_id == scene_blueprint.TOKYO_SCENE_ID
         classify = _classify_tokyo_material if tokyo else _classify_render_material
-        self.extended = self.materials1024 and self.scene_id in ("tokyo_10km", scramble.SCENE)
+        self.extended = self.materials1024 and self.scene_id in ("tokyo_10km", scramble.SCENE, shibuya_ward.SCENE)
         self.game._extended_surfaces = self.extended
-        mega = self.scene_id in ("tokyo_10km", scramble.SCENE)
+        mega = self.scene_id in ("tokyo_10km", scramble.SCENE, shibuya_ward.SCENE)
         self._last_sent_env_crack = np.zeros(env_n, dtype=np.uint8) if tokyo or mega else None
-        if self.scene_id == scramble.SCENE:
+        if self.scene_id == shibuya_ward.SCENE:
+            _, init_arrs = shibuya_ward.get_runtime(self.game.world)
+            self._vector_material = np.zeros(env_n, dtype=np.uint16)
+            if init_arrs is not None:
+                pn = min(env_n, len(init_arrs["mat"]))
+                self._vector_material[:pn] = init_arrs["mat"][:pn]
+        elif self.scene_id == scramble.SCENE:
             self._vector_material = scramble.materials(self.game.world, self.game.scene_blueprint.props)[:env_n]
         elif self.extended:
             self._vector_material = surfaces.district_materials(
@@ -585,6 +604,8 @@ class ArenaBridge:
             env_pos = (rasterizer.positions[:env_n] + rasterizer.offsets[:env_n]).astype(np.float32, copy=False)
             self._vector_needs_full_env = False
             self._survey_ownership_pending = self.scene_id == scramble.SCENE
+            if self.scene_id == shibuya_ward.SCENE and force_full:
+                self._ward_ownership_pending = True
             self._last_sent_env_pos = env_pos.copy()
             self._last_sent_env_active = env_active.copy()
             if crack is not None:
@@ -631,6 +652,9 @@ class ArenaBridge:
                     )
 
         env_destroyed = self._vector_env_destroyed
+        if getattr(self, "_ward_streamer", None) is not None:
+            unused = shibuya_ward.ENV_POOL_CAPACITY - self._ward_streamer.used_voxels
+            env_destroyed = max(0, env_destroyed - unused)
 
         # Fast-path: when hybrid 3D rigs render actors and no env vector moved, skip sending empty frames!
         if not include_actors and not full_env and env_delta_count == 0:
@@ -779,56 +803,12 @@ class ArenaBridge:
         )
         end = (max(-bound, min(bound, start[0] + dx)),
                max(-bound, min(bound, start[1] + dz)))
-        landing, blocked = self._player_sweep(actor).resolve(start, end, slide=slide)
-        # Solid actor-vs-actor cylinder separation while walking (Shunpo blink slide=False passes through space)
-        if slide and getattr(actor, "_player_controlled", False):
-            my_sz = float(getattr(actor, "size", 1.0))
-            my_y = float(getattr(actor, "base_y", 0.0))
-            lx, lz = float(landing[0]), float(landing[1])
-            for other in self.game.roster.actors.values():
-                if other is actor or not other.alive or not getattr(other, "roster_visible", True):
-                    continue
-                other_y = float(getattr(other, "base_y", 0.0))
-                if self._metric_scene():
-                    _, my_height, my_radius = self._body_dims(actor)
-                    _, other_height, other_radius = self._body_dims(other)
-                    if my_y + my_height <= other_y or other_y + other_height <= my_y:
-                        continue
-                    min_sep = max(0.75, my_radius + other_radius)
-                else:
-                    if abs(other_y - my_y) > 3.0:
-                        continue
-                    min_sep = max(0.76, 0.38 * (my_sz + float(getattr(other, "size", 1.0))))
-                ox, oz = float(other.anchor[0]), float(other.anchor[1])
-                start_dist = math.hypot(start[0] - ox, start[1] - oz)
-                ddx, ddz = lx - ox, lz - oz
-                dist = math.hypot(ddx, ddz)
-                if dist < min_sep and dist < start_dist - 1e-4:
-                    blocked = True
-                    if dist < 1e-4:
-                        ddx, ddz = start[0] - ox, start[1] - oz
-                        dist = math.hypot(ddx, ddz) or 1.0
-                    nx, nz = ddx / dist, ddz / dist
-                    # Project remaining movement onto tangent around the actor capsule so walking slides smoothly past
-                    rem_x, rem_z = end[0] - start[0], end[1] - start[1]
-                    tx, tz = -nz, nx
-                    t_dot = rem_x * tx + rem_z * tz
-                    if abs(t_dot) < 1e-4 and (abs(rem_x) + abs(rem_z)) > 1e-4:
-                        t_dot = 0.25 * math.hypot(rem_x, rem_z)
-                    pushed = (
-                        max(-bound, min(bound, ox + nx * min_sep + tx * t_dot * 0.45)),
-                        max(-bound, min(bound, oz + nz * min_sep + tz * t_dot * 0.45)),
-                    )
-                    landing, wall_blk = self._player_sweep(actor).resolve(start, pushed, slide=slide, allow_push=False)
-                    if wall_blk:
-                        pushed_plain = (
-                            max(-bound, min(bound, ox + nx * min_sep)),
-                            max(-bound, min(bound, oz + nz * min_sep)),
-                        )
-                        landing, wall_blk2 = self._player_sweep(actor).resolve(start, pushed_plain, slide=slide, allow_push=False)
-                        if wall_blk2:
-                            landing = start
-                    lx, lz = float(landing[0]), float(landing[1])
+        sweep = self._player_sweep(actor)
+        if getattr(actor, "_player_controlled", False):
+            landing, blocked = actor_body_contact.resolve_player(
+                self.game, actor, start, end, sweep, slide=slide)
+        else:
+            landing, blocked = sweep.resolve(start, end, slide=slide)
         if math.dist(start, landing) > 1e-6:
             actor.anchor = landing
             rasterizer = self.game.rasterizer
@@ -869,20 +849,20 @@ class ArenaBridge:
             status = traversal.shift_hold(self.game, actor, direction, dt=dt)
             if not status["ok"] or status.get("mode") == "climb":
                 return
-        speed = .325 / .045  # same distance per second as the discrete web client
+        speed = traversal.WALK_SPEED
         if getattr(actor, "_shift_mode", "normal") == "sprint":
             speed *= traversal.SPRINT_SPEED_MULT
         if any(direction):
             self._move_player(actor, *(v * speed * dt for v in direction), slide=True)
 
-    def _player_blink(self, actor, command, forward, strafe):
+    def _player_blink(self, actor, command, forward, strafe, *, distance=11.5):
         self._stop_walk(actor)
         mag = math.hypot(forward, strafe)
         if mag < 0.01:
             forward, strafe, mag = 1.0, 0.0, 1.0
         vx, vz = self._player_direction(actor, command, forward / mag, strafe / mag)
         old_pos = (float(actor.anchor[0]), float(actor.base_y) + 1.8, float(actor.anchor[1]))
-        blocked = self._move_player(actor, vx * 11.5, vz * 11.5)
+        blocked = self._move_player(actor, vx * distance, vz * distance)
         new_pos = (float(actor.anchor[0]), float(actor.base_y) + 1.8, float(actor.anchor[1]))
         if math.dist(old_pos, new_pos) > 0.05:
             self.director._set_action(actor.identifier, "dash_in", 0.28, dashing=True)
@@ -1057,7 +1037,130 @@ class ArenaBridge:
             attached &= ~self.game._destruction_claimed[indexes]
         return float(attached.mean())
 
+    def _apply_ward_arrays(self, arrs: dict, *, rebuild_world: bool = True):
+        game = self.game
+        raster = game.rasterizer
+        slash = game.slash_system
+        env_n = shibuya_ward.ENV_POOL_CAPACITY
+        used = arrs["used"]
+        if rebuild_world:
+            # No moving object, support graph or wave may keep indices into a
+            # recycled pool. Restore settled offsets below by stable building id.
+            waves = list(game.destruction_waves)
+            scene_destruction.reset(game)
+            for wave in waves:
+                wave.shell_index = None
+                game.destruction_waves.append(wave)
+            for dom in game.domain_manager.active.values():
+                field = getattr(dom, "terrain_field", None)
+                if field is not None:
+                    field.indices = field.sectors = None
+                    field.fatigue.clear()
+            slash.reset()
+            game._cracked_env_indexes.clear()
+            game._battle_mat_dirty.clear()
+            prop_geo, cols = [], []
+            for idx, (cx, cz, hw, hd, ch, start, stop, label) in enumerate(arrs["colliders_meta"]):
+                bc = world_game.BoxCollider(cx, cz, hw, hd, label, height=ch)
+                cols.append(bc)
+                prop_geo.append(scene_blueprint.PropGeometry(idx, bc, start, stop))
+            game.scene_blueprint.props[:] = [{"kind": "survey_shell", "vector_only": True} for _ in prop_geo]
+            object.__setattr__(game.world, "prop_geometry", tuple(prop_geo))
+            object.__setattr__(game.world, "colliders", tuple(cols))
+            game.collision._base_colliders = tuple(cols)
+            game.collision.set_streamed_colliders(())
+            self._prepare_buildings()
+        raster.positions[:env_n] = arrs["pos"]
+        raster.colors[:env_n] = arrs["col"]
+        raster.active[:env_n] = arrs["active"]
+        raster.offsets[:env_n] = arrs["offsets"]
+        self._vector_material[:env_n] = arrs["mat"]
+        game._orig_vector_material[:env_n] = arrs["mat"]
+        self._vector_base_scale[:env_n] = np.clip(
+            np.round(arrs["scl"] * (255.0 / ENV_MAX_SCALE)), 1, 255
+        ).astype(np.uint8)
+        self._vector_half_sizes[:env_n] = self._vector_base_scale[:env_n].astype(np.float32) * (ENV_MAX_SCALE / 510.0)
+        self._vector_solid[:env_n] = arrs["solid"]
+        # This very same index backs movement, aim, roof traversal, strikes
+        # and terrain destruction. Do not leave the station hash behind!
+        cells = slash.environment_cells
+        cells.clear()
+        xyz = np.floor(arrs["pos"][:used] / slash.environment_cell_size).astype(np.int32)
+        for i, key in enumerate(zip(*[a.tolist() for a in xyz.T])):
+            cells[key].append(i)
+        moved = np.any(arrs["offsets"] != 0, axis=1)
+        slash.claimed[:env_n] = moved
+        game.collision.vector_buildings = web_movement.VectorBuildings(
+            game, self._building_geometry, self._vector_half_sizes,
+        )
+        game.collision.vector_buildings.movement_solid = self._vector_solid
+        scene_destruction._ensure_state(game)
+        game._destruction_claimed[:env_n] = moved | (arrs["solid"] & ~arrs["active"])
+        game._destruction_damage[:env_n] = arrs["damage"]
+        game._destructible_env_mask[:env_n] = arrs["solid"]
+        profiles = [scene_destruction.MATERIAL_PROFILES[scene_destruction.classify_material(part)]
+                    for part in shibuya_ward.PART_ID_TO_STR]
+        for field, name in ((game._material_min_strength, "min_strength"),
+                            (game._material_radius_scale, "radius_scale")):
+            field[:env_n] = np.asarray([v[name] for v in profiles])[arrs["pids"]]
+        # We already have the exact active structural slots and cell
+        # coordinates. Avoid reconstructing them by flattening every bucket.
+        ids = np.flatnonzero(arrs["solid"][:used])
+        slash._shrine_index = ids, xyz[ids].T.copy()
+        self._vector_needs_full_env = True
+        self._ward_ownership_pending = not rebuild_world
+
+    def _sync_ward_streamer(self):
+        if self._ward_streamer is None or self.game is None:
+            return
+        focus = next((a for a in self.game.roster.actors.values() if getattr(a, "_player_controlled", False)), None)
+        if focus is None:
+            focus = next(
+                (a for a in self.game.roster.actors.values()
+                 if getattr(a, "character_id", None) == "gojo_satoru" or str(a.identifier).startswith("gojo_satoru")),
+                None,
+            ) or next(iter(self.game.roster.actors.values()), None)
+        if focus is None:
+            return
+        fx, fz = float(focus.anchor[0]), float(focus.anchor[1])
+        # Compute velocity for predictive look-ahead preloading
+        vx, vz = 0.0, 0.0
+        now_t = float(getattr(self.game, "elapsed", 0.0))
+        if self._ward_last_focus_pos is not None:
+            lx, lz, lt = self._ward_last_focus_pos
+            dt_v = max(1e-3, now_t - lt)
+            if dt_v <= 0.5:
+                vx, vz = (fx - lx) / dt_v, (fz - lz) / dt_v
+        self._ward_last_focus_pos = (fx, fz, now_t)
+        # Periodically snapshot live destruction so damaged buildings immediately notify ledger/frontend
+        if self.tick % 8 == 0 and self._ward_snapshot_tick != self.tick:
+            self._ward_snapshot_tick = self.tick
+            self._ward_streamer.snapshot_active_destruction(self.game, first_hits_only=True)
+        # Pin chunks overlapping active domains (200m) and furnace waves (300m)
+        pinned = []
+        dm = getattr(self.game, "domain_manager", None)
+        if dm is not None:
+            for dom in getattr(dm, "active", {}).values():
+                c = getattr(dom, "center", None)
+                if c is not None:
+                    pinned.append((float(c[0]), float(c[2]), float(getattr(dom, "radius", 200.0)) + 40.0))
+            for fw in getattr(dm, "_furnace_waves", ()):
+                c = getattr(fw, "center", None)
+                if c is not None:
+                    pinned.append((float(c[0]), float(c[2]), 320.0))
+        (cx, cz), desired_keys = self._ward_streamer.compute_desired_battle_keys(
+            fx, fz, vx=vx, vz=vz, pinned_points=pinned
+        )
+        self._ward_streamer.update_visual_window(cx, cz)
+        ax, az = self._ward_streamer.active_center
+        if math.hypot(fx - ax, fz - az) >= shibuya_ward.REFOCUS_METRES:
+            self._ward_streamer.snapshot_active_destruction(self.game)
+            arrs = self._ward_streamer.build_active_arrays(desired_keys, fx, fz)
+            self._apply_ward_arrays(arrs, rebuild_world=True)
+
     def _sync_macro_streamer(self):
+        if self._ward_streamer is not None:
+            self._sync_ward_streamer()
         if self._macro_streamer is None:
             return
         focus = next((a for a in self.game.roster.actors.values() if getattr(a, "_player_controlled", False)), None)
@@ -1084,16 +1187,25 @@ class ArenaBridge:
     def _consume_macro_update(self):
         # Send the shell spans in the JSON paired with every full VEC1,
         # including forced snapshots, scene resets and socket reconnects.
+        if self._ward_streamer is not None:
+            self._macro_city_clear_pending = False
+            self._ward_clear_pending = False
+            payload = self._ward_streamer.consume_payload(force_full=getattr(self, "_ward_ownership_pending", False))
+            self._ward_ownership_pending = False
+            if payload:
+                payload["macro_city"] = None
+            return payload
         if self.scene_id == scramble.SCENE and self._survey_ownership_pending:
             self._survey_ownership_pending = False
             self._macro_city_clear_pending = False
-            return {"macro_city": None, "survey_battle": scramble.ownership(
+            return {"macro_city": None, "shibuya_ward": None, "survey_battle": scramble.ownership(
                 self.game.world, self.game.scene_blueprint)}
         if self._macro_streamer is not None:
             return self._macro_streamer.consume_visual()
-        if self._macro_city_clear_pending:
+        if self._macro_city_clear_pending or getattr(self, "_ward_clear_pending", False):
             self._macro_city_clear_pending = False
-            return {"macro_city": None}
+            self._ward_clear_pending = False
+            return {"macro_city": None, "shibuya_ward": None}
         return {}
 
     def _serialize_buildings(self):
@@ -1110,14 +1222,18 @@ class ArenaBridge:
                 local = block.local_pts
                 if not len(local):
                     continue
-                extent = local.max(axis=0) - local.min(axis=0)
+                # One voxel has zero centre-to-centre extent regardless
+                # of its orientation. Avoid two NumPy reductions per chip
+                # in the hot path but keep the exact existing wire size.
+                size = ([0.2, 0.2, 0.2] if len(local) == 1 else
+                        [round(max(0.2, v), 3) for v in (local.max(axis=0) - local.min(axis=0)).tolist()])
                 blocks.append(
                     {
                         "id": f"debris-{chunk_index}-{block_index}",
-                        "pos": [round(float(v), 3) for v in block.centroid],
-                        "size": [round(max(0.2, float(v)), 3) for v in extent],
-                        "velocity": [round(float(v), 3) for v in block.velocity],
-                        "spin": [round(float(v), 3) for v in block.omega],
+                        "pos": [round(v, 3) for v in block.centroid.tolist()],
+                        "size": size,
+                        "velocity": [round(v, 3) for v in block.velocity.tolist()],
+                        "spin": [round(v, 3) for v in block.omega.tolist()],
                         "settled": bool(block.settled),
                         "color": "#ff7c63" if chunk.mode in ("blast", "shred") else "#b99cff",
                     }
@@ -1127,8 +1243,10 @@ class ArenaBridge:
                 if (self.scene_id == scramble.SCENE and
                         getattr(block, "collapse_phase", "") == "tilting" and
                         block.hinge_pivot is not None):
-                    blocks[-1]["tilt_pivot"] = [round(float(v), 3) for v in block.hinge_pivot]
-        return blocks[:256]
+                    blocks[-1]["tilt_pivot"] = [round(v, 3) for v in block.hinge_pivot.tolist()]
+                if len(blocks) == 256:
+                    return blocks
+        return blocks
 
     def _serialize_projectiles(self):
         projectiles = []
@@ -1360,7 +1478,8 @@ class ArenaBridge:
             "director": self.director.serialize(),
             "vector_stats": {
                 "env_total": self._vector_env_count,
-                "env_destroyed": self._vector_env_destroyed,
+                "env_destroyed": max(0, self._vector_env_destroyed - (
+                    shibuya_ward.ENV_POOL_CAPACITY - self._ward_streamer.used_voxels if self._ward_streamer else 0)),
                 "actor_points": self._vector_actor_points,
             },
             "audit": {
@@ -1378,6 +1497,20 @@ class ArenaBridge:
         if self.skill_ab is not None:
             self.skill_ab.step(self, max(0.0, min(0.08, float(dt))))
             return
+        # A live first-person fight should not lose simulation time to the
+        # per-tick 80 ms physics cap on a brief WebSocket hitch. Run at most
+        # one extra tick, without carrying debt or replaying stale walk input.
+        # Long stalls, deliberate slow motion and spectator playback keep the
+        # original single capped tick.
+        if (.08 < dt <= .16 and self.game.time_scale == 1.0
+                and any(getattr(a, "_player_controlled", False)
+                        for a in self.game.roster.actors.values())):
+            self._advance_walk(0., dt)  # expire the lease against the full gap
+            dt *= .5
+            self._advance_tick(dt)
+        self._advance_tick(dt)
+
+    def _advance_tick(self, dt: float):
         before = {
             actor.identifier: (actor.hp, actor.dead)
             for actor in self.game.roster.actors.values()
@@ -1896,6 +2029,9 @@ class ArenaBridge:
                 return {"ok": False, "reason": "invalid_request_id"}
             return {**self._cast_loadout_slot(actor, slot, request_id=request_id, sight=self._fps_aim(actor, command)), "command": kind}
         if kind == "toggle_slowmo":
+            if command.get("restore_only") is True:
+                self.game.time_scale = 1.0
+                return {"ok": True, "time_scale": 1.0}
             value = self.game.toggle_slow_motion()
             return {"ok": True, "time_scale": value}
         if kind == "domain_clash":
@@ -2026,7 +2162,8 @@ class ArenaBridge:
                     blocked = False
                 else:
                     speed_mult = vertical_traversal.SPRINT_SPEED_MULT if getattr(actor, "_shift_mode", "normal") == "sprint" else 1.0
-                    blocked = self._move_player(actor, vx * 19.5 * speed_mult / 60.0, vz * 19.5 * speed_mult / 60.0, slide=True)
+                    step = vertical_traversal.WALK_SPEED * .045 * speed_mult / max(1., math.hypot(vx, vz))
+                    blocked = self._move_player(actor, vx * step, vz * step, slide=True)
             sight = self._fps_aim(actor, command)
             chant = self.director.active_chant
             if (
@@ -2184,6 +2321,8 @@ class ArenaBridge:
                 return {"ok": False, "reason": "not_controlled", "command": kind}
             if getattr(actor, "_player_controlled", False) and sight is None:
                 return {"ok": False, "reason": "aim_required", "command": kind}
+            if sight is not None:
+                actor._last_player_input_at = float(self.game.elapsed)
             loadout = getattr(actor, "_vector_loadout", None)
             if loadout is not None and loadout.get("LMB"):
                 return {**self._cast_loadout_slot(actor, "LMB", sight=sight), "command": kind}
@@ -2203,24 +2342,19 @@ class ArenaBridge:
             elif sight is not None and self._manual_blue.consume_for_punch(self, actor):
                 imbued_skill = "lapse_blue"
 
+            import melee_combos
+            def miss(reason):
+                melee_combos.play_melee_whiff(self.game, self.director, actor)
+                return {"ok": False, "reason": reason, "command": kind,
+                        "actor": actor.identifier,
+                        **({"imbued_consumed": imbued_skill} if imbued_skill else {})}
+
             if sight is not None:
                 dist, opponent, wall = self._fps_trace(actor, sight, 3.5)
                 if opponent is None:
-                    return {
-                        "ok": False,
-                        "reason": "path_blocked" if wall else "aim_miss",
-                        "command": kind,
-                        "actor": actor.identifier,
-                        **({"imbued_consumed": imbued_skill} if imbued_skill else {}),
-                    }
+                    return miss("path_blocked" if wall else "aim_miss")
                 hit_pos = sight.point(dist)
             else:
-                import melee_combos
-                def miss(reason):
-                    melee_combos.play_melee_whiff(self.game, self.director, actor)
-                    return {"ok": False, "reason": reason, "command": kind,
-                            "actor": actor.identifier,
-                            **({"imbued_consumed": imbued_skill} if imbued_skill else {})}
                 # Legacy non-FPS camera control: preserve target-facing combos,
                 # but NEVER move the attacker as a side effect of a punch.
                 opponent = self._opponent(actor)
@@ -2238,7 +2372,6 @@ class ArenaBridge:
                         return miss("path_blocked")
                 hit_pos = point
 
-            import melee_combos
             before = opponent.hp
             result = melee_combos.execute_melee_attack(
                 self,
@@ -2249,8 +2382,8 @@ class ArenaBridge:
                 imbued_skill=imbued_skill,
                 punch_direction=sight.direction if sight else None,
             )
-            if not result.get("ok") and sight is None:
-                melee_combos.play_melee_whiff(self.game, self.director, actor)
+            if not result.get("ok"):
+                return {**result, **miss(result["reason"])}
             combat_feel.confirm_player_hit(actor, opponent, before - opponent.hp, critical=result.get("black_flash"))
             return result
         if kind == "player_traverse":

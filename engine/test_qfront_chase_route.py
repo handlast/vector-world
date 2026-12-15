@@ -66,8 +66,11 @@ class QfrontChaseRoute(unittest.TestCase):
         self.assertEqual(sweep._vector_limit(start, end), 1.)
         crossed = self.tap_shift()
         self.assertEqual(crossed["triggered"], "ground_dash")
-        self.assertFalse(crossed["blocked"])
-        self.assertLess(self.player.anchor[1], -39.)
+        # An open wall is not permission to pass through the target behind it.
+        self.assertTrue(crossed["blocked"])
+        self.assertAlmostEqual(self.player.anchor[1], self.target.anchor[1] + .70)
+        self.assertLess(self.player.anchor[1], -30.)
+        self.assertTrue(self.command("player_attack")["ok"])
         # The opening is not a permanent permission to pass through future rubble.
         self.tick(70)
         self.assertLess(sweep._vector_limit(start, end), .5)

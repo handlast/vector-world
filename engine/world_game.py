@@ -758,6 +758,7 @@ class WorldCollision:
         self.breached_colliders = set()
         self.vector_buildings = None
         self._district_index = None
+        self.boundary_contains = None
 
     def set_streamed_colliders(self, extra, *, district=None):
         self.colliders = self._base_colliders + tuple(extra)
@@ -983,7 +984,10 @@ class WorldCollision:
     def blocked_3d(self, x, y, z, *, include_vector_buildings=True, radius=None, height=None,
                    swept_move=False):
         """Check terrain, obstacles and (when installed by the web arena) live building vectors."""
-        if math.hypot(x, z) > self.playable_radius:
+        if self.boundary_contains is not None:
+            if not self.boundary_contains(x, z):
+                return True
+        elif math.hypot(x, z) > self.playable_radius:
             return True
         terrain_hole = self._pass_hole(x, z, "terrain")
         bridge_hole = self._pass_hole(x, z, "bridge")
@@ -1041,7 +1045,10 @@ class WorldCollision:
     def blocked(self, x, z):
         if self.vector_buildings is not None:
             return self.blocked_3d(x, self.ground_height(x, z), z)
-        if math.hypot(x, z) > self.playable_radius:
+        if self.boundary_contains is not None:
+            if not self.boundary_contains(x, z):
+                return True
+        elif math.hypot(x, z) > self.playable_radius:
             return True
         terrain_hole = self._pass_hole(x, z, "terrain")
         bridge_hole = self._pass_hole(x, z, "bridge")

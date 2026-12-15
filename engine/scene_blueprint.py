@@ -1890,7 +1890,19 @@ def build_scene_world(blueprint: SceneBlueprint, *, boss_preset: str | None = No
 
     tokyo = blueprint.scene_id == TOKYO_SCENE_ID
     pcfg = blueprint.procedural_city
-    if blueprint.scene_id == "shibuya_scramble":
+    ward_streamer = None
+    ward_initial_arrs = None
+    if blueprint.scene_id == "shibuya_ward_2025":
+        import shibuya_ward_battle as shibuya_ward
+        ward_streamer, ward_initial_arrs = shibuya_ward.compile_initial_pool(builder, blueprint)
+        ward_props = []
+        for idx, (cx, cz, hw, hd, ch, start, stop, label) in enumerate(ward_initial_arrs["colliders_meta"]):
+            bc = world_game.BoxCollider(cx, cz, hw, hd, label, height=ch)
+            colliders.append(bc)
+            prop_geometry.append(PropGeometry(idx, bc, start, stop))
+            ward_props.append({"kind": "survey_shell", "vector_only": True})
+        blueprint.props[:] = ward_props
+    elif blueprint.scene_id == "shibuya_scramble":
         import shibuya_scramble_battle as scramble
         cell_pitch_ranges.append(scramble.compile_ground(builder, blueprint))
     elif tokyo:
@@ -2041,6 +2053,9 @@ def build_scene_world(blueprint: SceneBlueprint, *, boss_preset: str | None = No
         weather_intensity=blueprint.atmosphere.weather_intensity,
         point_lights=tuple(auto_lights),
     )
+    if ward_streamer is not None:
+        import shibuya_ward_battle as shibuya_ward
+        shibuya_ward.register_runtime(world_data, ward_streamer, ward_initial_arrs)
     chunk_index = chunk_culling.SpatialChunkIndex(
         np.asarray([g.position for g in builder.glyphs], dtype=np.float32), chunk_size=32.0
     )

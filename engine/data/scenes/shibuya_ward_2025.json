@@ -1,0 +1,13 @@
+{
+  "scene_id": "shibuya_ward_2025",
+  "name": "涩谷全区 · 15.11 km²（分区加载测试）",
+  "unit_system": "metre",
+  "human_body_height": 1.9,
+  "terrain": "flat_city",
+  "extent": 4200,
+  "shrine_radius_metres": 200,
+  "playable_radius": 4200,
+  "start": [0, 12],
+  "arena_center": [0, 0],
+  "boss_preset": "mahoraga"
+}

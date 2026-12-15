@@ -1,3 +1,4 @@
+import { bindSummonCombatMotion } from "./summon_combat_motion.js";
 import * as THREE from "three";
 import { createAdult } from "./previews/character-voxel/adults/adults.mjs";
 import { createSummon } from "./previews/character-voxel/summons/summons.mjs";
@@ -50,10 +51,13 @@ export function bindVoxelRosterActor(preset, rig, scene) {
 
   const model = built.root;
   model.updateMatrixWorld(true);
-  const box = new THREE.Box3().setFromObject(model);
-  const baseHeight = Math.max(0.1, box.max.y - box.min.y);
-  const minY = Number.isFinite(box.min.y) ? box.min.y : 0;
-  model.position.y -= minY;
+  // The summon generator grounds the feet and records body height excluding
+  // the floating halo; a whole-mesh AABB both shrinks the body and skins
+  // tens of thousands of vertices on the first visible frame.
+  const motion = spec.make === createSummon ? bindSummonCombatMotion(built, rig) : null;
+  const box = motion ? null : new THREE.Box3().setFromObject(model);
+  const baseHeight = motion ? model.userData.height : Math.max(0.1, box.max.y - box.min.y);
+  if (Number.isFinite(box?.min.y)) model.position.y -= box.min.y;
 
   const root = new THREE.Group();
   root.name = `voxel-roster-${preset}`;
@@ -82,7 +86,7 @@ export function bindVoxelRosterActor(preset, rig, scene) {
     kind: spec.kind,
     root,
     model,
-    update(actor, hidden, timeS) {
+    update(actor, hidden, timeS, dt = 1/60) {
       root.visible = !hidden;
       root.position.set(rig.root.position.x, actor.pos[1], rig.root.position.z);
       root.rotation.y = rig.root.rotation.y;
@@ -90,7 +94,8 @@ export function bindVoxelRosterActor(preset, rig, scene) {
         ? actor.body_height
         : spec.fallbackHeight * (actor.scale ?? 1);
       root.scale.setScalar(targetHeight / baseHeight);
-      if (typeof built.update === "function") {
+      if (motion) motion(actor, timeS, Math.min(.1, Math.max(0,dt)));
+      else if (typeof built.update === "function") {
         built.update(timeS, resolveAction(actor, spec));
       }
     },

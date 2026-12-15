@@ -168,9 +168,9 @@ export class ApexOwFeelRig {
 
   onDash(strafe = 0) {
     if (!this.enabled) return;
-    this.fovSpring.impulse(105.0);
+    this.fovSpring.impulse(175.0);
     this.rollSpring.impulse(-strafe * 0.65);
-    this.kickZ.impulse(0.45);
+    this.kickZ.impulse(1.1);
     this.spreadSpring.impulse(5.0);
     this.audio?.playFpsDash?.();
   }
@@ -179,7 +179,10 @@ export class ApexOwFeelRig {
     if (!payload.ok || !actorId || payload.actor !== actorId) return;
     if (payload.command === "player_dash" || payload.command === "player_traverse"
         || (payload.command === "player_shift" && ["ground_dash", "air_dash"].includes(payload.triggered))) {
-      if (!payload.blocked) this.onDash(strafe);
+      // A real dash intercepted after travelling still deserves a cue;
+      // a flush obstruction or a rejected gesture never plays it.
+      if (!payload.blocked || (payload.command === "player_shift" && payload.distance >= .5))
+        this.onDash(strafe);
     } else if (payload.skill && (payload.command !== "slash_charge" || payload.phase === "release")) {
       this.onSkillCast(["hollow_purple", "unlimited_purple", "world_cutting_slash",
         "malevolent_shrine", "unlimited_void", "fuga_flame", "black_flash"].includes(payload.skill), payload.skill);

@@ -17,7 +17,8 @@ class WebPlayerMovementTest(unittest.TestCase):
         self.gojo = self.bridge._duelist("gojo_satoru")
         self.sukuna = self.bridge._duelist("ryomen_sukuna")
         self.gojo.anchor, self.gojo.base_y = (-7.0, -4.0), 0.0
-        self.sukuna.anchor, self.sukuna.base_y = (7.0, -4.0), 0.0
+        # Keep the bystander clear of x=6.5 blink landings in wall-only tests.
+        self.sukuna.anchor, self.sukuna.base_y = (8.5, -4.0), 0.0
         self.bridge.director.reset()
 
     def command(self, kind, **data):
@@ -120,7 +121,7 @@ class WebPlayerMovementTest(unittest.TestCase):
             result = self.command("player_control", strafe=1, **direction)
             self.assertTrue(result["blocked"])
             self.assertLess(result["pos"][0], -0.38)
-            self.assertGreater(result["pos"][1], -3.70)
+            self.assertAlmostEqual(result["pos"][1], -4. + 8.5 * .045 / math.sqrt(2), places=3)
             # Starting partly inside from debris landing on a stationary
             # actor must not let them blink straight through to the far side.
             self.gojo.anchor = (-0.30, -4.0)

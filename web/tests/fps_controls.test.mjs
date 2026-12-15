@@ -88,3 +88,19 @@ test("explicit play capture is gated; denied pointer lock still allows left drag
   canvas.emit("pointerup",point(50));
   assert.equal(attacks,1);
 });
+
+test("keyboard steering before pointer capture is scoped and does not double count drags",()=>{
+  const win=new Hub(), doc=new Hub(), canvas=new Hub();
+  doc.defaultView=win; canvas.ownerDocument=doc;
+  let hold=false;
+  const deltas=[];
+  bindFpsPointers(canvas,new FpsControls(),{
+    enabled:()=>true, hoverAim:()=>hold,look:(x,y)=>deltas.push([x,y]),releaseKeys(){}
+  });
+  const move=(buttons,target=canvas)=>win.emit("mousemove",{target,buttons,movementX:32,movementY:5});
+  move(0); hold=true;move(0);move(1);move(2);move(0,doc); hold=false; move(0,doc);
+  assert.deepEqual(deltas,[[32,5],[32,5]]);
+  doc.pointerLockElement=canvas;
+  move(0);
+  assert.equal(deltas.length,3);
+});

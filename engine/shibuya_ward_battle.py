@@ -1,0 +1,807 @@
+"""Full Shibuya Ward (13113) 2025 PLATEAU playable battle map & chunked voxel streamer.
+
+Architecture:
+  - Full-ward lightweight geometry (5x5 visual chunks + permanent ward skyline + real 2025 PLATEAU roads/parks/water/rail + N03 boundary)
+  - Offline pre-sliced building shells loaded from data/city-maps/shibuya-ward-2025/
+  - Per-chunk active vector blocks (3x3 candidates, nearest shells in a fixed-capacity VEC1 slot pool)
+  - Persistent sparse destruction ledger keyed by (chunk_key, bldg_id) surviving chunk unload & revisit
+  - Velocity look-ahead preloading for high-speed cross-chunk traversal
+"""
+from __future__ import annotations
+
+import gzip
+import json
+import math
+import time
+from collections import OrderedDict
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+import shibuya_scramble_battle as scramble
+
+SCENE = "shibuya_ward_2025"
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_PACK_DIR = REPO_ROOT / "data" / "city-maps" / "shibuya-ward-2025"
+
+# Fixed-capacity VEC1 environment slot pool (matches tokyo_10km's ~91k scale) so actor glyph indices never shift.
+ENV_POOL_CAPACITY = 92_000
+SCRAMBLE_FLOOR_TILE = 2.0
+FLOOR_Y = -0.28
+CHUNK_SIZE = 256.0
+ACTIVE_BATTLE_RADIUS = 1   # 3x3 candidate window; only nearest shells fit the active pool
+VISUAL_CHUNK_RADIUS = 2    # 5x5 = 1280m x 1280m lightweight architectural shells
+LOOKAHEAD_SECONDS = 0.65
+REFOCUS_METRES = 80.0  # hysteresis: do not thrash at a tile edge
+
+# Compact part ID lookup (avoids Python string list copying during chunk swaps)
+PART_ID_TO_STR = (
+    "empty",          # 0
+    "road",           # 1
+    "path",           # 2
+    "concrete",       # 3
+    "glass",          # 4
+    "podium-concrete",# 5
+    "podium-glass",   # 6
+    "concrete-cap",   # 7
+)
+
+# Style -> 1024-slot PBR material mapping (wall, glass, roof, podium_wall, color_hex)
+STYLE_MATERIALS = {
+    0: (2, 9, 5, 24, 0x7a8c99),    # scramble_core
+    1: (27, 8, 5, 24, 0x6f8799),   # landmark_tower
+    2: (21, 14, 19, 21, 0x6e5442), # shrine_temple (dark cedar + copper/slate roof)
+    3: (24, 12, 5, 24, 0x8d959c),  # station_transit (steel/concrete concourse + bright glass)
+    4: (21, 12, 5, 21, 0x6c7d6e),  # park_pavilion
+    5: (2, 9, 5, 24, 0x878d94),    # commercial_retail
+    6: (27, 8, 5, 24, 0x5c6d7e),   # office_highrise
+    7: (24, 10, 5, 24, 0x9b958b),  # residential
+}
+
+
+def _hex_to_bgr_u32(hex_color: int) -> int:
+    r = (hex_color >> 16) & 0xFF
+    g = (hex_color >> 8) & 0xFF
+    b = hex_color & 0xFF
+    return int(r | (g << 8) | (b << 16))
+
+
+def _point_in_ring(ring: list[list[float]], x: float, z: float) -> bool:
+    inside = False
+    x0, z0 = ring[-1]
+    for x1, z1 in ring:
+        if (z0 > z) != (z1 > z):
+            if x < (x1 - x0) * (z - z0) / (z1 - z0) + x0:
+                inside = not inside
+        x0, z0 = x1, z1
+    return inside
+
+
+def _points_in_ring_vec(ring: list[list[float]], xs: np.ndarray, zs: np.ndarray) -> np.ndarray:
+    inside = np.zeros_like(xs, dtype=np.bool_)
+    x0, z0 = ring[-1]
+    for x1, z1 in ring:
+        if z0 != z1:
+            inside ^= ((z0 > zs) != (z1 > zs)) & (xs < (x1 - x0) * (zs - z0) / (z1 - z0) + x0)
+        x0, z0 = x1, z1
+    return inside
+
+
+def _obb_corners(cx: float, cz: float, length: float, width: float, yaw_deg: float) -> list[list[float]]:
+    rad = math.radians(yaw_deg)
+    c, s = math.cos(rad), math.sin(rad)
+    hl, hw = length * 0.5, width * 0.5
+    ux, uz = c * hl, -s * hl
+    vx, vz = s * hw, c * hw
+    return [
+        [cx - ux - vx, cz - uz - vz],
+        [cx + ux - vx, cz + uz - vz],
+        [cx + ux + vx, cz + uz + vz],
+        [cx - ux + vx, cz - uz + vz],
+    ]
+
+
+@dataclass
+class CompiledBuildingMeta:
+    bldg_id: str
+    chunk_key: str
+    is_scramble: bool
+    source_key: str
+    cx: float
+    cz: float
+    half_w: float
+    half_d: float
+    height: float
+    pitch: float
+    style: int
+    local_start: int
+    local_stop: int
+
+
+class ChunkDestructionLedger:
+    """Sparse persistent destruction state keyed by (chunk_key, bldg_id).
+
+    Survives chunk unload & revisit so damaged buildings never heal into pristine shells.
+    """
+
+    def __init__(self):
+        self._records: dict[tuple[str, str], dict] = {}
+
+    def clear(self):
+        self._records.clear()
+
+    def record_building_state(
+        self,
+        chunk_key: str,
+        bldg_id: str,
+        total_voxels: int,
+        active_slice: np.ndarray,
+        offsets_slice: np.ndarray,
+        damage_slice: np.ndarray | None,
+    ) -> bool:
+        inactive = np.flatnonzero(~active_slice)
+        off_sq = np.einsum("ij,ij->i", offsets_slice, offsets_slice)
+        moved = np.flatnonzero(active_slice & (off_sq > 0.04))
+        dmg_idx = np.flatnonzero(damage_slice > 0) if damage_slice is not None else np.empty(0, dtype=np.intp)
+        if len(inactive) == 0 and len(moved) == 0 and len(dmg_idx) == 0:
+            return False
+        key = (chunk_key, bldg_id)
+        rec = self._records.get(key)
+        if rec is None:
+            rec = {"destroyed": set(), "offsets": {}, "damage": {}, "total": int(total_voxels)}
+            self._records[key] = rec
+        rec["destroyed"].update(int(i) for i in inactive)
+        for i in moved:
+            ii = int(i)
+            o = offsets_slice[ii]
+            rec["offsets"][ii] = (float(o[0]), float(o[1]), float(o[2]))
+        if damage_slice is not None:
+            for i in dmg_idx:
+                ii = int(i)
+                rec["damage"][ii] = max(rec["damage"].get(ii, 0), int(damage_slice[ii]))
+        return True
+
+    def get(self, chunk_key: str, bldg_id: str) -> dict | None:
+        return self._records.get((chunk_key, bldg_id))
+
+    def is_damaged(self, chunk_key: str, bldg_id: str) -> bool:
+        return (chunk_key, bldg_id) in self._records
+
+    def damaged_ratio(self, chunk_key: str, bldg_id: str) -> float:
+        rec = self._records.get((chunk_key, bldg_id))
+        if not rec or rec["total"] <= 0:
+            return 0.0
+        affected = len(rec["destroyed"] | set(rec["offsets"].keys()))
+        return min(1.0, affected / rec["total"])
+
+    def damaged_ids_in_chunk(self, chunk_key: str) -> list[str]:
+        return [bid for (ck, bid) in self._records if ck == chunk_key]
+
+    def all_damaged_summary(self) -> dict[str, float]:
+        return {bid: round(self.damaged_ratio(ck, bid), 3) for (ck, bid) in self._records}
+
+    def __len__(self) -> int:
+        return len(self._records)
+
+
+class ShibuyaWardPack:
+    """Loaded read-only 2025 Shibuya Ward map pack with cached contiguous compiled chunk shells."""
+
+    _instance_cache: dict[str, "ShibuyaWardPack"] = {}
+
+    @classmethod
+    def load(cls, pack_dir: Path | None = None) -> "ShibuyaWardPack":
+        target = (pack_dir or DEFAULT_PACK_DIR).resolve()
+        key = str(target)
+        cached = cls._instance_cache.get(key)
+        if cached is not None:
+            return cached
+        inst = cls(target)
+        cls._instance_cache[key] = inst
+        return inst
+
+    def __init__(self, pack_dir: Path):
+        self.pack_dir = pack_dir
+        m_path = pack_dir / "shibuya_ward_2025_manifest.json.gz"
+        c_path = pack_dir / "shibuya_ward_2025_chunks.json.gz"
+        if not m_path.is_file() or not c_path.is_file():
+            raise FileNotFoundError(
+                f"Missing Shibuya Ward 2025 map pack in {pack_dir}. "
+                "Run scripts/tokyo_survey/build_shibuya_ward_map_pack.py or fetch the pack."
+            )
+        self.manifest = json.loads(gzip.decompress(m_path.read_bytes()))
+        self.raw_chunks = json.loads(gzip.decompress(c_path.read_bytes()))
+        self.chunk_size = float(self.manifest.get("chunk_size", CHUNK_SIZE))
+        self.ward_ring: list[list[float]] = self.manifest["ward_boundary_ring"]
+        self.ward_bounds = tuple(float(v) for v in self.manifest["ward_bounds"])
+        self._compiled_cache = OrderedDict()
+        self._compiled_cache_limit = 1200
+        self._core_parts = None
+        self.scramble_layout = json.loads((scramble.SURVEY / "scramble_source_layout.json").read_text(encoding="utf-8"))
+        self.scramble_allocations = json.loads((scramble.SURVEY / "facades/exported_frontage_allocations.json").read_text(encoding="utf-8"))
+        self._scramble_floor_cache = None
+
+    def contains_point(self, x: float, z: float, margin: float = 0.0) -> bool:
+        """Check if (x, z) is inside Shibuya Ward N03 polygon (with small border margin for straddling landmarks)."""
+        x0, z0, x1, z1 = self.ward_bounds
+        if x < x0 - margin or x > x1 + margin or z < z0 - margin or z > z1 + margin:
+            return False
+        if _point_in_ring(self.ward_ring, x, z):
+            return True
+        if margin > 0.0:
+            # Check 4 cardinal offsets at margin so buildings straddling the ward border remain accessible
+            for dx, dz in ((margin, 0.0), (-margin, 0.0), (0.0, margin), (0.0, -margin)):
+                if _point_in_ring(self.ward_ring, x + dx, z + dz):
+                    return True
+        return False
+
+    def scramble_floor_arrays(self):
+        if self._scramble_floor_cache is not None:
+            return self._scramble_floor_cache
+        x0, z0, x1, z1 = self.scramble_layout["bounds"]
+        xs, zs = np.meshgrid(
+            np.arange(x0, x1, SCRAMBLE_FLOOR_TILE) + SCRAMBLE_FLOOR_TILE * 0.5,
+            np.arange(z0, z1, SCRAMBLE_FLOOR_TILE) + SCRAMBLE_FLOOR_TILE * 0.5,
+        )
+        road = np.zeros_like(xs, dtype=np.bool_)
+        for rings in self.scramble_layout["roads"]:
+            road |= scramble._contains(rings, xs, zs)
+        fx = xs.ravel().astype(np.float32)
+        fz = zs.ravel().astype(np.float32)
+        n = len(fx)
+        pos = np.empty((n, 3), dtype=np.float32)
+        pos[:, 0] = fx
+        pos[:, 1] = FLOOR_Y
+        pos[:, 2] = fz
+        nrm = np.zeros((n, 3), dtype=np.float32)
+        nrm[:, 1] = 1.0
+        road_flat = road.ravel()
+        c_road = _hex_to_bgr_u32(0x3c444b)
+        c_path = _hex_to_bgr_u32(0x99958a)
+        col = np.where(road_flat, c_road, c_path).astype(np.uint32)
+        mat = np.where(road_flat, 32, 35).astype(np.uint16)
+        scl = np.full(n, SCRAMBLE_FLOOR_TILE, dtype=np.float32)
+        pids = np.where(road_flat, 1, 2).astype(np.uint8)
+        self._scramble_floor_cache = (pos, nrm, col, mat, scl, pids)
+        return self._scramble_floor_cache
+
+    def _compile_scramble_shells(self):
+        out = []
+        for building in sorted(self.scramble_layout["buildings"], key=scramble.part_id):
+            pid = scramble.part_id(building)
+            src = building["source_key"]
+            rec = self.scramble_allocations["allocations"].get(pid, {})
+            finish = (rec.get("params") if rec.get("source_group_id") == src else scramble.LANDMARKS.get(src)) or {}
+            xs_ring, zs_ring = np.asarray(building["rings"][0]).T
+            cell = scramble.CELL
+            ax = (np.arange(math.floor(min(xs_ring) / cell), math.ceil(max(xs_ring) / cell)) + 0.5) * cell
+            az = (np.arange(math.floor(min(zs_ring) / cell), math.ceil(max(zs_ring) / cell)) + 0.5) * cell
+            gx, gz = np.meshgrid(ax, az)
+            filled = scramble._contains(building["rings"], gx, gz)
+            if not filled.any():
+                continue
+            pad = np.pad(filled, 1)
+            edge = filled & ~(pad[1:-1, :-2] & pad[1:-1, 2:] & pad[:-2, 1:-1] & pad[2:, 1:-1])
+            wx, wz = gx[edge].astype(np.float32), gz[edge].astype(np.float32)
+            rx, rz = gx[filled].astype(np.float32), gz[filled].astype(np.float32)
+            h = float(building["height"])
+            n_levels = max(2, math.ceil(h / cell))
+            pitch = float(finish.get("upperPitch", finish.get("upperFloorHeight", 3.8)))
+            podium_h = float(finish.get("podiumHeight", finish.get("shopHeight", 0.0)))
+            c_main = _hex_to_bgr_u32(int(finish.get("color", 0x8897a3)))
+            c_pod = _hex_to_bgr_u32(int(finish.get("podiumColor", finish.get("color", 0x8897a3))))
+            c_glass = _hex_to_bgr_u32(0x466076)
+            c_roof = _hex_to_bgr_u32(0x919da3)
+            m_wall = int(finish.get("wall", 2))
+            m_glass = int(finish.get("glass", 9))
+            m_pwall = int(finish.get("podiumWall", 24))
+            m_pglass = int(finish.get("podiumGlass", 9))
+            m_roof = int(finish.get("roof", 5))
+
+            lw = len(wx)
+            wall_n = lw * (n_levels - 1)
+            roof_n = len(rx)
+            tot = wall_n + roof_n
+            pos = np.empty((tot, 3), dtype=np.float32)
+            nrm = np.zeros((tot, 3), dtype=np.float32)
+            col = np.empty(tot, dtype=np.uint32)
+            mat = np.empty(tot, dtype=np.uint16)
+            pids = np.empty(tot, dtype=np.uint8)
+
+            w_grid_mod = (np.floor(wx / cell).astype(np.int32) + np.floor(wz / cell).astype(np.int32)) % 4 != 0
+            cursor = 0
+            for j in range(n_levels - 1):
+                y = cell * 0.5 + j * (h - cell) / (n_levels - 1)
+                podium = y < podium_h
+                win_band = bool(finish) and y > 1.0 and 0.23 < ((y / pitch) % 1.0) < 0.9
+                win_mask = w_grid_mod if win_band else np.zeros(lw, dtype=np.bool_)
+                pos[cursor:cursor + lw, 0] = wx
+                pos[cursor:cursor + lw, 1] = y
+                pos[cursor:cursor + lw, 2] = wz
+                nrm[cursor:cursor + lw, 2] = 1.0
+                col[cursor:cursor + lw] = np.where(win_mask, c_glass, c_pod if podium else c_main)
+                mat[cursor:cursor + lw] = np.where(
+                    win_mask,
+                    m_pglass if podium else m_glass,
+                    m_pwall if podium else m_wall,
+                )
+                pids[cursor:cursor + lw] = np.where(win_mask, 6 if podium else 4, 5 if podium else 3)
+                cursor += lw
+
+            pos[cursor:, 0] = rx
+            pos[cursor:, 1] = h - cell * 0.5
+            pos[cursor:, 2] = rz
+            nrm[cursor:, 1] = 1.0
+            col[cursor:] = c_roof
+            mat[cursor:] = m_roof
+            pids[cursor:] = 7
+
+            meta = CompiledBuildingMeta(
+                bldg_id=pid,
+                chunk_key="0,0",
+                is_scramble=True,
+                source_key=src,
+                cx=float((rx.max() + rx.min()) * 0.5),
+                cz=float((rz.max() + rz.min()) * 0.5),
+                half_w=float((np.ptp(rx) + cell) * 0.5),
+                half_d=float((np.ptp(rz) + cell) * 0.5),
+                height=h,
+                pitch=cell,
+                style=0,
+                local_start=0,
+                local_stop=tot,
+            )
+            out.append((meta, pos, nrm, col, mat, np.full(tot, cell, dtype=np.float32), pids))
+        return out
+
+    def _compile_ward_building(self, rec: dict, chunk_key: str):
+        cell = float(rec.get("p", 2.4))
+        h = max(cell * 1.1, float(rec["h"]))
+        ring = rec.get("r") or _obb_corners(rec["x"], rec["z"], rec["l"], rec["w"], rec["yaw"])
+        arr = np.asarray(ring, dtype=np.float64)
+        xs_r, zs_r = arr[:, 0], arr[:, 1]
+        x_lo, x_hi = math.floor(xs_r.min() / cell), math.ceil(xs_r.max() / cell)
+        z_lo, z_hi = math.floor(zs_r.min() / cell), math.ceil(zs_r.max() / cell)
+        ax = (np.arange(x_lo, x_hi) + 0.5) * cell
+        az = (np.arange(z_lo, z_hi) + 0.5) * cell
+        if len(ax) == 0 or len(az) == 0:
+            ax = np.array([float(rec["x"])])
+            az = np.array([float(rec["z"])])
+        gx, gz = np.meshgrid(ax, az)
+        filled = _points_in_ring_vec(ring, gx, gz)
+        if not filled.any():
+            rx = np.array([float(rec["x"])], dtype=np.float32)
+            rz = np.array([float(rec["z"])], dtype=np.float32)
+            wx, wz = rx, rz
+        else:
+            pad = np.pad(filled, 1)
+            edge = filled & ~(pad[1:-1, :-2] & pad[1:-1, 2:] & pad[:-2, 1:-1] & pad[2:, 1:-1])
+            wx, wz = gx[edge].astype(np.float32), gz[edge].astype(np.float32)
+            rx, rz = gx[filled].astype(np.float32), gz[filled].astype(np.float32)
+
+        n_levels = max(2, math.ceil(h / cell))
+        if len(wx) * (n_levels - 1) + len(rx) > 1050 and cell < 4.8:
+            rec2 = dict(rec, p=min(5.2, cell * 1.5))
+            return self._compile_ward_building(rec2, chunk_key)
+
+        style = int(rec.get("s", 7))
+        m_wall, m_glass, m_roof, m_pwall, c_hex = STYLE_MATERIALS.get(style, STYLE_MATERIALS[7])
+        c_wall = _hex_to_bgr_u32(c_hex)
+        c_glass = _hex_to_bgr_u32(0x3a5268 if style != 2 else 0x8b6a44)
+        c_roof = _hex_to_bgr_u32(0x526b5c if style == 2 else 0x8a959c)
+
+        lw = len(wx)
+        wall_n = lw * (n_levels - 1)
+        roof_n = len(rx)
+        tot = wall_n + roof_n
+        pos = np.empty((tot, 3), dtype=np.float32)
+        nrm = np.zeros((tot, 3), dtype=np.float32)
+        col = np.empty(tot, dtype=np.uint32)
+        mat = np.empty(tot, dtype=np.uint16)
+        pids = np.empty(tot, dtype=np.uint8)
+
+        w_mod = (np.floor(wx / cell).astype(np.int32) + np.floor(wz / cell).astype(np.int32)) % 3 != 0
+        cursor = 0
+        for j in range(n_levels - 1):
+            y = cell * 0.5 + j * (h - cell) / (n_levels - 1)
+            is_win = (y > 2.5) and (j % 2 == 1) and (style != 2)
+            win_mask = w_mod if is_win else np.zeros(lw, dtype=np.bool_)
+            pos[cursor:cursor + lw, 0] = wx
+            pos[cursor:cursor + lw, 1] = y
+            pos[cursor:cursor + lw, 2] = wz
+            nrm[cursor:cursor + lw, 2] = 1.0
+            col[cursor:cursor + lw] = np.where(win_mask, c_glass, c_wall)
+            mat[cursor:cursor + lw] = np.where(win_mask, m_glass, m_pwall if y < 4.5 else m_wall)
+            pids[cursor:cursor + lw] = np.where(win_mask, 4, 3)
+            cursor += lw
+
+        pos[cursor:, 0] = rx
+        pos[cursor:, 1] = h - cell * 0.5
+        pos[cursor:, 2] = rz
+        nrm[cursor:, 1] = 1.0
+        col[cursor:] = c_roof
+        mat[cursor:] = m_roof
+        pids[cursor:] = 7
+
+        meta = CompiledBuildingMeta(
+            bldg_id=rec["id"],
+            chunk_key=chunk_key,
+            is_scramble=False,
+            source_key=rec.get("lm") or rec["id"],
+            cx=float((rx.max() + rx.min()) * 0.5),
+            cz=float((rz.max() + rz.min()) * 0.5),
+            half_w=float((np.ptp(rx) + cell) * 0.5),
+            half_d=float((np.ptp(rz) + cell) * 0.5),
+            height=h,
+            pitch=cell,
+            style=style,
+            local_start=0,
+            local_stop=tot,
+        )
+        return (meta, pos, nrm, col, mat, np.full(tot, cell, dtype=np.float32), pids)
+
+    def nearby_buildings(self, battle_keys, x, z):
+        """Allocate whole buildings by distance to the footprint, never chunk/file order.
+
+        A per-chunk cap used to skip e.g. a small shop directly in front of the
+        camera in favour of towers hundreds of metres away in that same tile.
+        """
+        if "0,0" in battle_keys and max(abs(x), abs(z)) < 160:
+            if self._core_parts is None:
+                self._core_parts = self._compile_scramble_shells()
+            yield from self._core_parts
+        candidates = []
+        for key in battle_keys:
+            for rec in self.raw_chunks.get(key, {}).get("b", ()):
+                # conservative circumscribed circle also includes rotated corners
+                d = math.hypot(x-rec["x"], z-rec["z"]) - .5 * math.hypot(rec["l"], rec["w"])
+                if d < 325:
+                    candidates.append((d, key, rec["id"], rec))
+        candidates.sort(key=lambda c: c[:3])
+        for _, key, bid, rec in candidates:
+            item = self._compiled_cache.get(bid)
+            if item is None:
+                item = self._compile_ward_building(rec, key)
+                self._compiled_cache[bid] = item
+                if len(self._compiled_cache) > self._compiled_cache_limit:
+                    self._compiled_cache.popitem(last=False)
+            else:
+                self._compiled_cache.move_to_end(bid)
+            yield item
+
+
+class ShibuyaWardStreamer:
+    """Manages active 3x3 destructible voxel chunks + 5x5 visual chunks + destruction persistence."""
+
+    def __init__(self, pack: ShibuyaWardPack | None = None):
+        self.pack = pack or ShibuyaWardPack.load()
+        self.ledger = ChunkDestructionLedger()
+        self.chunk_size = self.pack.chunk_size
+        self.focus_chunk: tuple[int, int] | None = None
+        self.active_battle_keys: tuple[str, ...] = ()
+        self.visual_keys: frozenset[str] = frozenset()
+        self._published_visual_keys: frozenset[str] | None = None
+        self._published_damage_rev: int = -1
+        self._published_swap = -1
+        self.active_center = None
+        self._damage_rev: int = 0
+        self.active_parts: list[dict] = []
+        self.scramble_floor_count: int = 0
+        self.used_voxels: int = 0
+        self.swap_count: int = 0
+        self.last_swap_ms: float = 0.0
+        self.swap_times_ms: list[float] = []
+        # Reusable contiguous scratch buffers for zero-allocation chunk swaps
+        self._buf_pos = np.zeros((ENV_POOL_CAPACITY, 3), dtype=np.float32)
+        self._buf_nrm = np.zeros((ENV_POOL_CAPACITY, 3), dtype=np.float32)
+        self._buf_col = np.zeros(ENV_POOL_CAPACITY, dtype=np.uint32)
+        self._buf_mat = np.zeros(ENV_POOL_CAPACITY, dtype=np.uint16)
+        self._buf_scl = np.full(ENV_POOL_CAPACITY, 1.2, dtype=np.float32)
+        self._buf_active = np.zeros(ENV_POOL_CAPACITY, dtype=np.bool_)
+        self._buf_offsets = np.zeros((ENV_POOL_CAPACITY, 3), dtype=np.float32)
+        self._buf_damage = np.zeros(ENV_POOL_CAPACITY, dtype=np.uint8)
+        self._buf_solid = np.zeros(ENV_POOL_CAPACITY, dtype=np.bool_)
+        self._buf_pids = np.zeros(ENV_POOL_CAPACITY, dtype=np.uint8)
+
+    def reset(self):
+        self.ledger.clear()
+        self.focus_chunk = None
+        self.active_battle_keys = ()
+        self.visual_keys = frozenset()
+        self._published_visual_keys = None
+        self._published_damage_rev = -1
+        self._published_swap = -1
+        self.active_center = None
+        self._damage_rev = 0
+        self.active_parts = []
+        self.scramble_floor_count = 0
+        self.used_voxels = 0
+        self.swap_count = 0
+        self.last_swap_ms = 0.0
+        self.swap_times_ms.clear()
+
+    def point_chunk(self, x: float, z: float) -> tuple[int, int]:
+        return math.floor(x / self.chunk_size), math.floor(z / self.chunk_size)
+
+    def _window_keys(self, cx: int, cz: int, radius: int) -> set[str]:
+        keys = set()
+        for dx in range(-radius, radius + 1):
+            for dz in range(-radius, radius + 1):
+                k = f"{cx + dx},{cz + dz}"
+                if k in self.pack.raw_chunks or k == "0,0":
+                    keys.add(k)
+        return keys
+
+    def compute_desired_battle_keys(
+        self,
+        x: float,
+        z: float,
+        vx: float = 0.0,
+        vz: float = 0.0,
+        pinned_points: list[tuple[float, float, float]] = (),
+    ) -> tuple[tuple[int, int], tuple[str, ...]]:
+        cx, cz = self.point_chunk(x, z)
+        keys = self._window_keys(cx, cz, ACTIVE_BATTLE_RADIUS)
+        speed = math.hypot(vx, vz)
+        if speed > 8.0:
+            lx, lz = x + vx * LOOKAHEAD_SECONDS, z + vz * LOOKAHEAD_SECONDS
+            lcx, lcz = self.point_chunk(lx, lz)
+            if (lcx, lcz) != (cx, cz):
+                keys.update(self._window_keys(lcx, lcz, ACTIVE_BATTLE_RADIUS))
+        for px, pz, pr in pinned_points:
+            x0, x1 = math.floor((px - pr) / self.chunk_size), math.floor((px + pr) / self.chunk_size)
+            z0, z1 = math.floor((pz - pr) / self.chunk_size), math.floor((pz + pr) / self.chunk_size)
+            for bx in range(x0, x1 + 1):
+                for bz in range(z0, z1 + 1):
+                    k = f"{bx},{bz}"
+                    if k in self.pack.raw_chunks or k == "0,0":
+                        keys.add(k)
+        ordered = []
+        if "0,0" in keys:
+            ordered.append("0,0")
+        center_k = f"{cx},{cz}"
+        if center_k in keys and center_k not in ordered:
+            ordered.append(center_k)
+        for k in sorted(keys):
+            if k not in ordered:
+                ordered.append(k)
+        return (cx, cz), tuple(ordered)
+
+    def snapshot_active_destruction(self, game, *, first_hits_only=False) -> int:
+        rasterizer = getattr(game, "rasterizer", None)
+        if rasterizer is None or not self.active_parts:
+            return 0
+        damage = getattr(game, "_destruction_damage", None)
+        newly_recorded = 0
+        start, stop = self.scramble_floor_count, self.used_voxels
+        off = rasterizer.offsets[start:stop]
+        dirty = ~rasterizer.active[start:stop] | (np.einsum("ij,ij->i", off, off) > .04)
+        if damage is not None:
+            dirty |= damage[start:stop] > 0
+        if not dirty.any():
+            return 0
+        for part in self.active_parts:
+            if first_hits_only and part["damaged"]:
+                continue
+            s, e = part["start"], part["stop"]
+            if not dirty[s-start:e-start].any():
+                continue
+            changed = self.ledger.record_building_state(
+                part["chunk_key"],
+                part["bldg_id"],
+                e - s,
+                rasterizer.active[s:e],
+                rasterizer.offsets[s:e],
+                damage[s:e] if damage is not None else None,
+            )
+            if changed and not part["damaged"]:
+                part["damaged"] = True
+                newly_recorded += 1
+        if newly_recorded:
+            self._damage_rev += 1
+        return newly_recorded
+
+    def build_active_arrays(self, battle_keys: tuple[str, ...], x: float, z: float):
+        self.active_center = (x, z)
+        t0 = time.perf_counter()
+        pos = self._buf_pos
+        nrm = self._buf_nrm
+        col = self._buf_col
+        mat = self._buf_mat
+        scl = self._buf_scl
+        active = self._buf_active
+        offsets = self._buf_offsets
+        damage = self._buf_damage
+        solid = self._buf_solid
+        pids = self._buf_pids
+
+        active.fill(False)
+        offsets.fill(0.0)
+        damage.fill(0)
+        solid.fill(False)
+        pids.fill(0)
+
+        cursor = 0
+        # Keep the station ground in fixed slots so a road slot can never
+        # become a wall on a chunk swap. Other districts use flat ground.
+        fpos, fnrm, fcol, fmat, fscl, fpids = self.pack.scramble_floor_arrays()
+        scramble_floor_count = cursor = len(fpos)
+        pos[:cursor], nrm[:cursor], col[:cursor] = fpos, fnrm, fcol
+        mat[:cursor], scl[:cursor], pids[:cursor] = fmat, fscl, fpids
+        active[:cursor] = True
+        active_parts = []
+        colliders_meta = []
+        for b, bp, bn, bc, bm, bs, bi in self.pack.nearby_buildings(battle_keys, x, z):
+            s, e = cursor, cursor + len(bp)
+            if e > ENV_POOL_CAPACITY:
+                break
+            pos[s:e], nrm[s:e], col[s:e] = bp, bn, bc
+            mat[s:e], scl[s:e], pids[s:e] = bm, bs, bi
+            active[s:e] = solid[s:e] = True
+            rec = self.ledger.get(b.chunk_key, b.bldg_id)
+            if rec is not None:
+                inactive = np.fromiter(rec["destroyed"], dtype=np.intp)
+                active[s + inactive] = False
+                for li, off in rec["offsets"].items():
+                    if active[s + li]:
+                        offsets[s + li] = off
+                for li, dval in rec["damage"].items():
+                    damage[s + li] = dval
+            active_parts.append({
+                "bldg_id": b.bldg_id, "chunk_key": b.chunk_key,
+                "is_scramble": b.is_scramble, "source_key": b.source_key,
+                "start": s, "stop": e, "damaged": rec is not None,
+            })
+            colliders_meta.append((b.cx, b.cz, b.half_w, b.half_d, b.height - b.pitch * .5,
+                                   s, e, "midrise" if b.height < 60 else "skyscraper"))
+            cursor = e
+        pos[cursor:] = 0
+        mat[cursor:] = 0
+        scl[cursor:] = 0
+        self.active_battle_keys = battle_keys
+        self.active_parts = active_parts
+        self.scramble_floor_count = scramble_floor_count
+        self.used_voxels = cursor
+        self.swap_count += 1
+        self.last_swap_ms = (time.perf_counter() - t0) * 1000.0
+        self.swap_times_ms.append(self.last_swap_ms)
+        del self.swap_times_ms[:-128]
+        return {
+            "pos": pos,
+            "nrm": nrm,
+            "col": col,
+            "mat": mat,
+            "scl": scl,
+            "active": active,
+            "offsets": offsets,
+            "damage": damage,
+            "solid": solid,
+            "pids": pids,
+            "colliders_meta": colliders_meta,
+            "used": cursor,
+        }
+
+    def update_visual_window(self, cx: int, cz: int):
+        self.focus_chunk = (cx, cz)
+        self.visual_keys = frozenset(self._window_keys(cx, cz, VISUAL_CHUNK_RADIUS))
+
+    def consume_payload(self, *, force_full: bool = False) -> dict:
+        if self.focus_chunk is None:
+            return {}
+        swap_changed = self.swap_count != self._published_swap
+        self._published_swap = self.swap_count
+        if force_full or self._published_visual_keys is None:
+            self._published_visual_keys = self.visual_keys
+            self._published_damage_rev = self._damage_rev
+            chunks_data = {k: self.pack.raw_chunks[k] for k in sorted(self.visual_keys) if k in self.pack.raw_chunks}
+            return {
+                "shibuya_ward": {
+                    "schema": self.pack.manifest["schema"],
+                    "region": self.pack.manifest["region"],
+                    "data_version": self.pack.manifest["data_version"],
+                    "chunk_size": self.chunk_size,
+                    "ward_bounds": self.pack.manifest["ward_bounds"],
+                    "ward_area_km2": self.pack.manifest["ward_area_km2"],
+                    "ward_boundary_ring": self.pack.manifest["ward_boundary_ring"],
+                    "scramble_core_bounds": self.pack.manifest["scramble_core_bounds"],
+                    "skyline": self.pack.manifest["skyline"],
+                    "featured_landmarks": self.pack.manifest["featured_landmarks"],
+                    "overview_ground": self.pack.manifest["overview_ground"],
+                    "coverage": self.pack.manifest["coverage_and_limitations"],
+                    "focus_chunk": list(self.focus_chunk),
+                    "active_battle_chunks": list(self.active_battle_keys),
+                    "chunks": chunks_data,
+                    "damaged": self.ledger.all_damaged_summary(),
+                    "battle_ownership": self.ownership_manifest(),
+                }
+            }
+
+        prev = self._published_visual_keys
+        added = sorted(self.visual_keys - prev)
+        removed = sorted(prev - self.visual_keys)
+        dmg_changed = self._damage_rev != self._published_damage_rev
+        if not added and not removed and not dmg_changed and not swap_changed:
+            return {}
+        self._published_visual_keys = self.visual_keys
+        self._published_damage_rev = self._damage_rev
+        return {
+            "shibuya_ward_delta": {
+                "focus_chunk": list(self.focus_chunk),
+                "active_battle_chunks": list(self.active_battle_keys),
+                "add": {k: self.pack.raw_chunks[k] for k in added if k in self.pack.raw_chunks},
+                "remove": removed,
+                "damaged": self.ledger.all_damaged_summary(),
+                **({"battle_ownership": self.ownership_manifest()} if swap_changed or dmg_changed else {}),
+            }
+        }
+
+    def ownership_manifest(self) -> dict:
+        return {
+            "floor_count": self.scramble_floor_count,
+            "tile": SCRAMBLE_FLOOR_TILE,
+            "floor_y": FLOOR_Y,
+            "used_voxels": self.used_voxels,
+            "pool_capacity": ENV_POOL_CAPACITY,
+            "active_battle_chunks": list(self.active_battle_keys),
+            "parts": [
+                {
+                    "bldg_id": p["bldg_id"],
+                    "chunk_key": p["chunk_key"],
+                    "is_scramble": p["is_scramble"],
+                    "source_key": p["source_key"],
+                    "start": p["start"],
+                    "stop": p["stop"],
+                    "damaged": p["damaged"],
+                }
+                for p in self.active_parts
+            ],
+        }
+
+
+def compile_initial_pool(builder, blueprint):
+    """Allocate the fixed-capacity environment pool in WorldData during scene_blueprint.build_scene_world."""
+    pack = ShibuyaWardPack.load()
+    streamer = ShibuyaWardStreamer(pack)
+    sx, sz = float(blueprint.start[0]), float(blueprint.start[1])
+    (cx, cz), battle_keys = streamer.compute_desired_battle_keys(sx, sz)
+    streamer.update_visual_window(cx, cz)
+    arrs = streamer.build_active_arrays(battle_keys, sx, sz)
+
+    import glyph_vectors
+    pos = arrs["pos"]
+    nrm = arrs["nrm"]
+    col = arrs["col"]
+    pids = arrs["pids"]
+    glyphs = builder.glyphs
+    GV = glyph_vectors.GlyphVector
+    for i in range(ENV_POOL_CAPACITY):
+        pstr = PART_ID_TO_STR[int(pids[i])]
+        c = int(col[i])
+        r = c & 0xFF
+        g = (c >> 8) & 0xFF
+        b = (c >> 16) & 0xFF
+        glyphs.append(GV(
+            position=(float(pos[i, 0]), float(pos[i, 1]), float(pos[i, 2])),
+            normal=(float(nrm[i, 0]), float(nrm[i, 1]), float(nrm[i, 2])),
+            char="#" if pstr not in ("road", "path", "empty") else ".",
+            color=f"#{r:02x}{g:02x}{b:02x}",
+            part=pstr,
+        ))
+    blueprint.props[:] = []
+    return streamer, arrs
+
+
+_RUNTIME_REGISTRY: dict[int, tuple[ShibuyaWardStreamer, dict]] = {}
+
+
+def register_runtime(world_data, streamer: ShibuyaWardStreamer, initial_arrays: dict):
+    _RUNTIME_REGISTRY[id(world_data)] = (streamer, initial_arrays)
+
+
+def get_runtime(world_data) -> tuple[ShibuyaWardStreamer | None, dict | None]:
+    return _RUNTIME_REGISTRY.get(id(world_data), (None, None))
+
+
+def release_runtime(world_data):
+    _RUNTIME_REGISTRY.pop(id(world_data), None)

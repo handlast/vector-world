@@ -27,6 +27,7 @@ def serve(trace_file, port):
     import web_bridge
     import boss_ai
     import scene_destruction
+    import vertical_traversal
 
     boss_ai.step_all = lambda game, dt: game.combat_feel.step_projectiles(game, dt)
     destruction = scene_destruction.destroy
@@ -49,7 +50,8 @@ def serve(trace_file, port):
             super().__init__(*args, **kwargs)
             player = self._duelist("gojo_satoru")
             target = self._duelist("ryomen_sukuna")
-            player.anchor, target.anchor = (-12.6, -10.5), (-12.6, -32.)
+            # Keep the same surveyed firing point when comparing dash tunings.
+            player.anchor, target.anchor = (-12.6, -22. + vertical_traversal.TAP_DASH_DISTANCE), (-12.6, -32.)
             player.base_y = target.base_y = 0.
 
         def apply_command(self, cmd):

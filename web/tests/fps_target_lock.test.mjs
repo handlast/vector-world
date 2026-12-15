@@ -27,3 +27,17 @@ test("tracking crosses the yaw seam by the shortest arc", () => {
   const aim=trackFpsLockTarget(player,enemy("target",[.1,0,5]),Math.PI-.02,0,.025);
   assert.ok(aim.yaw>Math.PI-.02 && aim.yaw<Math.PI+.02);
 });
+
+test("a close crossing cannot snap a locked view, even after a late frame", () => {
+  for (const hz of [60,144,240]) {
+    let yaw=0, pitch=0;
+    for (let i=0; i<hz; ++i) {
+      const dt=i===0 ? .12 : 1/hz;
+      const next=trackFpsLockTarget(player,enemy("cross",[.001,0,.3]),yaw,pitch,dt);
+      assert.ok(Math.abs(next.yaw-yaw) <= 8*Math.min(dt,.05)+1e-10);
+      assert.ok(Math.abs(next.pitch-pitch) <= 8*Math.min(dt,.05)+1e-10);
+      ({yaw,pitch}=next);
+    }
+    assert.ok(Math.abs(yaw)>Math.PI-.01 && pitch<-.7);
+  }
+});

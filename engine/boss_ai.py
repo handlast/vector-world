@@ -14,6 +14,7 @@ Includes:
 from __future__ import annotations
 
 import math
+import actor_body_contact
 import body_links
 from dataclasses import dataclass
 
@@ -374,6 +375,16 @@ def _move_actor(game, actor, dx: float, dz: float, *, allow_wall_pass: bool = Fa
                 return True
         else:
             return True
+
+    # Never treat contact with a stationary player as a building hit or
+    # transfer the AI's approach velocity to that player.
+    if not allow_wall_pass and not getattr(actor, "_player_controlled", False):
+        contact, hit = actor_body_contact.first_contact(
+            game, actor, (ax, az), (nx, nz), players_only=True)
+        if hit:
+            nx, nz = contact
+            if sweep is not None and hit_wall:
+                (nx, nz), _ = sweep.resolve((ax, az), contact, allow_push=False)
 
     adx, adz = nx - ax, nz - az
     if abs(adx) < 1e-5 and abs(adz) < 1e-5:
@@ -1261,20 +1272,20 @@ def _try_building_combat_tactic(game, actor, target, dist: float, dt: float, eve
 
 
 def _separate_overlapping_actors(game, actors: list):
-    """Soft+hard cylinder separation so fighters never walk or clip through each other."""
+    """Resolve residual body overlap (spawn, landing), not combat spacing."""
     alive = [a for a in actors if a.alive and getattr(a, "roster_visible", True)]
     n = len(alive)
     for i in range(n):
         a = alive[i]
         for j in range(i + 1, n):
             b = alive[j]
-            if abs(float(getattr(a, "base_y", 0.0)) - float(getattr(b, "base_y", 0.0))) > 3.2:
+            min_sep = actor_body_contact.contact_radius(game, a, b)
+            if not min_sep:
                 continue
             ax, az = float(a.anchor[0]), float(a.anchor[1])
             bx, bz = float(b.anchor[0]), float(b.anchor[1])
             dx, dz = bx - ax, bz - az
             dist = math.hypot(dx, dz)
-            min_sep = max(1.15, 0.58 * (float(getattr(a, "size", 1.0)) + float(getattr(b, "size", 1.0))))
             if dist >= min_sep:
                 continue
             if dist < 1e-4:
@@ -1289,7 +1300,7 @@ def _separate_overlapping_actors(game, actors: list):
             elif b_player and not a_player:
                 _move_actor(game, a, -nx * overlap, -nz * overlap, allow_wall_pass=False)
             else:
-                half = overlap * 0.52
+                half = overlap * 0.5
                 _move_actor(game, a, -nx * half, -nz * half, allow_wall_pass=False)
                 _move_actor(game, b, nx * half, nz * half, allow_wall_pass=False)
 
@@ -1739,31 +1750,6 @@ def step_all(game, dt: float) -> list[str]:
                 actor._cleave_ai_windup_id = f"{actor.identifier}:ai-cleave:{round(now * 1000)}"
             actor.ai_pending_skill = picked
             actor.ai_telegraph = profile.telegraph_time
-
-    # Universal hard actor-to-actor separation so fighters NEVER melt into one overlapping blob!
-    _alive_sep = [a for a in all_actors if a.alive and getattr(a, "roster_visible", True) and getattr(a, "max_hp", 0.0) >= 300.0]
-    _blue_pull_pairs = {
-        frozenset((p.attacker_id, p.target_id))
-        for p in getattr(game, "_blue_punch_pulls", ())
-        if float(getattr(p, "remaining", 0.0)) > 0.0
-    }
-    for _i in range(len(_alive_sep)):
-        for _j in range(_i + 1, len(_alive_sep)):
-            _a, _b = _alive_sep[_i], _alive_sep[_j]
-            if _blue_pull_pairs and frozenset((_a.identifier, _b.identifier)) in _blue_pull_pairs:
-                continue
-            _dx = _b.anchor[0] - _a.anchor[0]
-            _dz = _b.anchor[1] - _a.anchor[1]
-            _d = math.hypot(_dx, _dz)
-            _min_sep = 8.0
-            if _d < _min_sep:
-                if _d < 1e-3:
-                    _ux, _uz = (1.0, 0.0) if (_i % 2 == 0) else (0.0, 1.0)
-                else:
-                    _ux, _uz = _dx / _d, _dz / _d
-                _push = (_min_sep - _d) * 0.42
-                _move_actor(game, _a, -_ux * _push, -_uz * _push)
-                _move_actor(game, _b, _ux * _push, _uz * _push)
 
     combat_feel.step_actor_animations(game, dt, float(getattr(game, "elapsed", 0.0)))
     _separate_overlapping_actors(game, all_actors)

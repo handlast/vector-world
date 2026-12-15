@@ -81,7 +81,10 @@ export class FpsWalkEye {
     const corner = camera.near * Math.hypot(1, slope, slope * camera.aspect);
     const clearance = Math.min(MAX_OFFSET, (actor.body_radius ?? .34) - corner - .01);
     if (!(clearance > 0)) return;
-    const weight = Math.min(1, clearance / distance);
+    // Ease the clearance cap over the same playback window. A constant
+    // cap would freeze the first few paints after each fast sprint packet.
+    const remaining = Math.min(1, (latest.time - this.cursor) / DELAY_MS);
+    const weight = Math.min(1, clearance * remaining / distance);
     camera.position.x += dx * weight;
     camera.position.z += dz * weight;
   }

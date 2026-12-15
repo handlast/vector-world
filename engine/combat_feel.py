@@ -18,7 +18,6 @@ import scene_destruction
 import skill_scene_interactions as scene_skills
 import skeleton_rig
 import sound_fx
-import scene_destruction
 import slash_charge
 import web_fps_aim
 import surface_cut
@@ -144,7 +143,47 @@ PROJECTILE_VISUALS = {
 
 
 # Native round-ending imaginary-mass radius; independent of shot body radius.
-PURPLE_TERMINAL_RADIUS = {"hollow_purple": 12., "unlimited_purple": 13.}
+# Keep the prepared two-field fusion (24 m / 320) the highest payout.
+PURPLE_TERMINAL_RADIUS = {"hollow_purple": 16., "unlimited_purple": 19.}
+PURPLE_DIRECT_SCALE = {"hollow_purple": 1.5, "unlimited_purple": 1.65}
+
+
+@dataclass
+class PurpleFront:
+    """One actor pass at the actual erasure front, not another direct hit."""
+    shot: CombatProjectile
+    resolved: set[str] = field(default_factory=set)
+
+    def __call__(self, game, wave, previous):
+        import boss_ai
+
+        shot = self.shot
+        actors = getattr(getattr(game, "roster", None), "actors", {})
+        attacker = actors.get(shot.owner_id)
+        if attacker is None:
+            return
+        for target in tuple(actors.values()):
+            if (not target.alive or not target.roster_visible or target.identifier in self.resolved
+                    or target.identifier in (shot.owner_id, shot.hit_actor_id)
+                    or not boss_ai.are_factions_hostile(shot.faction, target.faction)):
+                continue
+            _, height, _ = web_fps_aim.dims(target, metric_height=shot.fps_metric_height)
+            q = (float(target.anchor[0]), float(target.base_y)+height*.5, float(target.anchor[1]))
+            distance = math.dist(wave.center, q)
+            if not previous <= distance <= wave.current_radius:
+                continue
+            self.resolved.add(target.identifier)
+            vectors = getattr(getattr(game, "collision", None), "vector_buildings", None)
+            if vectors is not None and surface_cut.first_face(vectors, wave.center, q) is not None:
+                continue
+            if not scene_skills.clear_segment(game, wave.center, q, reach=wave.current_radius):
+                continue
+            # Secondary exposure fades to a quarter hit at the boundary.
+            # Preserve the normal counter, resistance and adaptation path.
+            direction = tuple(a-b for a,b in zip(q, wave.center))
+            boss_ai._resolve_skill_hit(game, attacker, target, shot.skill_name,
+                boss_ai.resolve_profile(attacker), adaptation_exposure=shot.adaptation_exposure,
+                impact=(q, direction), power_scale=.85-.60*distance/wave.max_radius)
 
 
 class CombatFeelEngine:
@@ -204,13 +243,13 @@ class CombatFeelEngine:
             entry.update(extra)
         self.projectile_events.append(entry)
 
-    def resolve_purple_burst(self, game, point, *, burst_id, owner_id, skill, radius, reason):
+    def resolve_purple_burst(self, game, point, *, burst_id, owner_id, skill, radius, reason, front=None):
         """Start both the bounded ruin wave and its one visual receipt."""
         import scene_destruction
         speed = 32.0
         if getattr(game, "rasterizer", None) is not None:
             scene_destruction.queue_wave(game, "erase", point, radius, strength=2.6,
-                                         edge_strength=1.9, speed=speed)
+                                         edge_strength=1.9, speed=speed, on_front=front)
         self._record_projectile_receipt(burst_id, owner_id, skill, "purple_burst", point,
                                         at=round(float(getattr(game, "elapsed", 0.0)), 6),
                                         radius=radius, speed=speed, target_kind=reason)
@@ -219,7 +258,8 @@ class CombatFeelEngine:
         radius = PURPLE_TERMINAL_RADIUS.get(proj.skill_name)
         if radius is not None and proj.cast_plan is None:
             self.resolve_purple_burst(game, point, burst_id=proj.identifier, owner_id=proj.owner_id,
-                                      skill=proj.skill_name, radius=radius, reason=reason)
+                                      skill=proj.skill_name, radius=radius, reason=reason,
+                                      front=PurpleFront(proj))
 
     def observe_skill_contact(self, skill, kind, *, point, direction, actor_id, target_id=None, damage=0.0, variant=None, charge=0.0, **shape):
         if skill not in ("dismantle", "cleave"):
@@ -680,6 +720,13 @@ class CombatFeelEngine:
             proj.position[1] += proj.velocity[1] * flight_dt
             proj.position[2] += proj.velocity[2] * flight_dt
 
+            street = None
+            if (proj.fps_metric_height is not None and proj.cast_plan is None
+                    and (proj.skill_name == "reversal_red" or proj.skill_name in PURPLE_TERMINAL_RADIUS)):
+                street = surface_cut.first_street_contact(collision, proj.trail[-1], proj.position)
+                if street is not None:
+                    proj.position[:] = street
+
             if proj.fps_metric_height is not None:
                 # Only travel as far as the first exposed body. A wall before
                 # that point still resolves first, a wall behind it cannot eat
@@ -721,14 +768,19 @@ class CombatFeelEngine:
                     if vectors.blocked(point[0], point[1] - 0.2, point[2], radius=0.35, height=0.4):
                         structure_hit = True
                         break
-            if structure_hit:
+            # Re-sweep pressure over the live remainder. The previous 3.2 m
+            # horizontal suppression skipped adjacent/stacked intact faces;
+            # claimed rubble is already filtered by pressure_face. Each pass
+            # spends one bounded pierce or terminates, even in a long tick.
+            pressure = vectors is not None and scene_rule is not None and scene_rule.contact == "pressure"
+            while structure_hit:
                 impact = point if vectors is not None else proj.position
                 lane_cut = scene_rule is not None and scene_rule.contact in ("sweep","plane")
                 if lane_cut and not planar:
                     scene_skills.terrain_contact(game, proj.skill_name, proj.trail[-1], proj.position,
                                                  impact, scale=proj.power_scale)
                 lp = proj._last_pierce_pos
-                if lp is None or math.hypot(impact[0] - lp[0], impact[2] - lp[1]) >= 3.2:
+                if pressure or lp is None or math.hypot(impact[0] - lp[0], impact[2] - lp[1]) >= 3.2:
                     proj._last_pierce_pos = (impact[0], impact[2])
                     if not lane_cut:
                         scene_skills.terrain_contact(game, proj.skill_name, proj.trail[-1],
@@ -764,6 +816,33 @@ class CombatFeelEngine:
                         self._finish_native_purple(game, proj, impact, "terrain")
                         self.spawn_text(proj.position, "IMPACT!", proj.color, duration=0.8)
                         dead_ids.add(proj.identifier)
+
+                if not pressure or proj.identifier in dead_ids:
+                    break
+                if proj.fps_metric_height is not None:
+                    # A breach can expose a previously shielded body in this
+                    # very step. Don't rewind to the far side of open cover.
+                    contact = web_fps_aim.first_projectile_body(game, proj, actors, start=impact)
+                    if contact is not None:
+                        victim, body = contact
+                        proj.position[:] = body
+                        fps_contacts[proj.identifier] = victim
+                face = surface_cut.pressure_face(vectors, impact, proj.position)
+                structure_hit = face is not None
+                if structure_hit:
+                    point, face_id = face
+
+            if street is not None and proj.identifier not in dead_ids and proj.identifier not in fps_contacts:
+                if proj.skill_name == "reversal_red":
+                    # A real ground stop, not a horizontal wall breach. Use the
+                    # shared deformer so both footing and relief move together.
+                    scene_destruction.destroy(game, "blast", street, scene_rule.radius,
+                                              strength=scene_rule.strength, bound_outer=True)
+                    self.record_projectile_event(proj, "red_impact", street, target_kind="terrain")
+                else:
+                    self._finish_native_purple(game, proj, street, "terrain")
+                dead_ids.add(proj.identifier)
+                events.append(f"ground_hit:{proj.skill_name}")
 
             # Ground responds only to the part of the directed carrier which
             # has already travelled; stopping at cover truncates this frame.
@@ -1002,7 +1081,7 @@ class CombatFeelEngine:
                         cast_plan=proj.cast_plan,
                         power_scale=(min(proj.power_scale, max(0.0, proj.power) /
                                          max(1e-6, boss_ai.SKILL_DAMAGE_PROFILE[proj.skill_name][0]))
-                                     if proj.cast_plan else 1.0),
+                                     if proj.cast_plan else PURPLE_DIRECT_SCALE.get(proj.skill_name, 1.0)),
                         loadout_cast_id=proj.loadout_cast_id,
                         **cut_receipt,
                     )

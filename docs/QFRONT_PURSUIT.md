@@ -14,6 +14,17 @@ python -B tools/verify_qfront_pursuit.py
 * `qfront-pursuit.mp4`：上方 A 绕墙，下方 B 破墙。右上为模拟时钟；每路数字为已走路程，到位后换成首次到位时间。中段放慢三倍，结尾定格。无音频。
 * `around/` 和 `breach/`：原始画布帧、`camera.json`。默认每 3 tick 一帧，可用 `--stride 2` 提高采样率。
 
+## 移动与贴身接触
+
+米制场景下，当前第一人称步行 8.5 m/s，疾跑 13.175 m/s。Shift 按住 180 ms 后疾跑／攀附，短按抬起时冲刺；地面与空中最远 14 m，成功后冷却 2 秒，空中每次离地只可消耗一次。旧版 player_dash 独立指令不是 Shift 测试入口。跑速调整后，A/B 起点沿原来方向后退，确保第 129 tick 仍在同一路口；帧时间测试也按该版本的冲刺距离反推起点，保持射击位不变。
+
+玩家与对手共用瞄准所用的身体半径和高度；两名标准角色的中心距约 0.70 m 即接触。迎面冲刺停在对手身前，不穿人、不把对手推走，擦边走可侧滑。J 或已锁定鼠标后的左键平 A，挥空有动作但不扣血、不推进连击。第四击命中的击退和撞墙结算单独验证。专项测试：
+
+```sh
+python -B -m unittest discover -s engine -p "test_first_person_body_contact.py"
+python -B -m unittest discover -s engine -p "test_melee_wall_slam.py"
+```
+
 ## 通过条件
 
 三个案例分别新建 shibuya_scramble 场景，固定起点、对手、种子和 60 Hz 输入。靶子不自主决策，保留真实投射物推进；不跳过吟唱、不改伤害、碰撞或冷却，不预挖墙洞。用玩家第一人称命令，经 ArenaBridge 执行，逐条检查 ACK。A/B 前 129 tick 玩家位置必须相同。到位要求水平距离 ≤ 2.6 m，而且第一人称 3 m 短射线直接命中对手，不能隔墙计数。

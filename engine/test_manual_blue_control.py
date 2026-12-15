@@ -198,3 +198,56 @@ class ManualBlueControlTest(unittest.TestCase):
         self.command("cancel", token=3)
         self.b.game.elapsed += blue.CAST_SECONDS["reversal_red"] - blue.CAST_SECONDS["lapse_blue"]
         self.assertTrue(cast("2")["ok"])
+
+
+class ChaseBlueIntegrationTest(unittest.TestCase):
+    @patch("boss_ai.step_all", return_value=[])
+    def test_live_survey_sprint_steer_recall_burst_and_reset(self, _):
+        # Isolate the rival decision only: real vectors, player movement,
+        # clock and director, with no mocked sight or field collision.
+        b = web_bridge.ArenaBridge("shibuya_scramble")
+        self.addCleanup(b.close)
+        g = b._duelist("gojo_satoru")
+        s = b._duelist("ryomen_sukuna")
+        g.anchor, s.anchor = (-12.6, -10.5), (-12.6, -32.)
+        g.base_y = s.base_y = 0.
+        sight = dict(actor_id=g.identifier, view="first_person", yaw=0., pitch=0.)
+        def drive(phase, token=1, yaw=0., distance=9.):
+            return b.apply_command({**sight, "type":"blue_control", "phase":phase, "token":token,
+                                    "distance":distance, "yaw":yaw})
+        def field():
+            return b.public_state()["director"]["limitless_orbs"][0]
+        player = dict(**sight, type="player_control", active=True)
+        b.apply_command(player)
+        self.assertTrue(drive("start")["ok"])
+        for _ in range(8):
+            b.advance(.04)
+        start = field()
+        self.assertAlmostEqual(start["pos"][2], -19.5)
+        for _ in range(15):
+            self.assertTrue(drive("aim", yaw=.4, distance=13.)["ok"])
+            b.apply_command(dict(**player, forward=1., continuous_walk=True, shift_held=True))
+            b.advance(.04)
+        after = field()
+        self.assertLess(g.anchor[1], -10.5)
+        self.assertEqual(after["id"], start["id"])
+        self.assertLess(after["pos"][0], start["pos"][0]-2.)
+        self.assertLess(after["pos"][2], start["pos"][2])
+        self.assertEqual(drive("release")["outcome"], "placed")
+        b.advance(.04)
+        self.assertEqual(field()["output_mode"], "standby")
+        self.assertEqual(field()["pos"], after["pos"])
+        focus = b.apply_command(dict(type="blue_focus", actor_id=g.identifier, field_id=start["id"], mode="stronger"))
+        self.assertEqual(focus["reason"], "anchor_standby")
+        self.assertTrue(drive("start", 2)["ok"])
+        hit = drive("release", 2)
+        self.assertEqual(hit["outcome"], "detonated")
+        self.assertEqual([round(n,2) for n in hit["point"]], after["pos"])
+        before = b._manual_blue.reserve[g.identifier]
+        b.advance(.04)
+        self.assertGreater(b._manual_blue.reserve[g.identifier], before)
+        self.assertFalse(b.public_state()["director"]["limitless_orbs"])
+        b.reset()
+        self.assertFalse(b._manual_blue.reserve)
+        self.assertFalse(b._manual_blue.holds)
+        self.assertFalse(b.public_state()["director"]["limitless_orbs"])

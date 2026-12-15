@@ -97,7 +97,12 @@ class VectorBuildings:
         self.floor_outer = np.zeros(len(half_sizes), dtype=bool)
         self.floor_far = np.zeros(len(half_sizes), dtype=bool)
         scene = getattr(game, "scene_blueprint", None)
-        if getattr(scene, "terrain", "") == "flat_city":
+        ward = getattr(scene, "scene_id", None) == "shibuya_ward_2025"
+        previous = getattr(game.collision, "vector_buildings", None) if ward else None
+        if previous is not None:
+            # The ward streamer pins the station floor to the same slots.
+            self.floor_bins = previous.floor_bins
+        elif getattr(scene, "terrain", "") == "flat_city":
             pos = game.rasterizer.positions
             is_macro = scene.scene_id == "tokyo_10km"
             is_outer_grid = float(scene.extent) == 160.0 or is_macro
@@ -120,6 +125,11 @@ class VectorBuildings:
             self.solid[indexes] = True
             self.owner[indexes] = i
             ys = game.rasterizer.positions[indexes, 1]
+            if ward:
+                # Streamed shells have only one walkable roof; avoid two
+                # full scans of the spawn-era glyph table on every swap.
+                self.roofs[id(collider)] = indexes[np.abs(ys - collider.height) < .15]
+                continue
             authored_storeys = [
                 j for j in indexes if (glyphs[j].part.startswith("bond-concrete-slab-")
                                        or (glyphs[j].part == "bond-concrete-base" and ys[0] < .45))

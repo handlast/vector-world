@@ -69,9 +69,14 @@ class SustainedBlueTest(unittest.TestCase):
         raster=game.rasterizer
         n=len(self.b._vector_solid)
         i=int(np.flatnonzero(self.b._vector_solid & (np.abs(raster.positions[:n,0])>30))[0])
-        raster.offsets[i]=np.asarray((-4.,2.,-4.))-raster.positions[i]
         raster.active[i]=game.slash_system.claimed[i]=True
         self.b._vector_half_sizes[i]=.05
+        # A 10cm box centered at 2m clears the metric actor's head by
+        # 5cm. It must not become an invisible wall; then lower it into
+        # the body sweep after the cast and verify ride stops on contact.
+        raster.offsets[i]=np.asarray((-4.,2.,-4.))-raster.positions[i]
+        self.assertFalse(self.b._player_sweep(self.g).resolve(self.g.anchor,(-3.,-4.))[1])
+        raster.offsets[i]=np.asarray((-4.,1.,-4.))-raster.positions[i]
         self.assertTrue(self.focus(orb,"ride")["ok"])
         self.tick(51)
         self.assertGreater(self.g.anchor[0],-7.)

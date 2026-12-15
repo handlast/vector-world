@@ -42,9 +42,9 @@ class LiveWalkAndRoof(unittest.TestCase):
                     self.command("player_control", continuous_walk=live, forward=1.)
                 self.bridge.advance(1/60)
                 distances.append(math.dist(self.actor.anchor, start))
-            self.assertAlmostEqual(sum(distances), 6.5, places=4)
+            self.assertAlmostEqual(sum(distances), 8.5 * .9, places=4)
             self.assertEqual(distances.count(0.), 0 if live else 34)
-            self.assertAlmostEqual(max(distances), 6.5/54 if live else .325)
+            self.assertAlmostEqual(max(distances), 8.5/60 if live else 8.5*.045)
         self.command("walk_stop")
         start = self.actor.anchor
         self.bridge.advance(1/60)

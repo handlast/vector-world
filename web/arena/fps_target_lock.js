@@ -3,6 +3,9 @@ const ACQUIRE_RANGE_METERS = 36;
 const RETAIN_RANGE_METERS = 52;
 const ACQUIRE_COSINE = Math.cos(25 * Math.PI / 180);
 const MAX_PITCH = 1.25;
+// A contact or dash can move a target to the opposite side of the eye in
+// one packet. Limit the angular velocity of auto-track, not manual aim.
+const MAX_TURN_RATE = 8;
 
 function aimTo(player, target) {
   if (!player?.pos || player.id === target?.id || !target?.pos
@@ -42,9 +45,12 @@ export function trackFpsLockTarget(player, target, yaw, pitch, dt) {
   const aim = aimTo(player, target);
   if (!aim || aim.distance > RETAIN_RANGE_METERS * aim.unit) return null;
   const delta = (aim.yaw ?? yaw) - yaw;
-  const blend = 1 - Math.exp(-15 * Math.max(0, Math.min(dt, .1)));
+  const step = Math.max(0, Math.min(dt, .05));
+  const blend = 1 - Math.exp(-15 * step);
+  const limit = MAX_TURN_RATE * step;
+  const turn = angle => Math.max(-limit, Math.min(limit, blend * angle));
   return {
-    yaw: yaw + blend * Math.atan2(Math.sin(delta), Math.cos(delta)),
-    pitch: pitch + blend * (aim.pitch - pitch),
+    yaw: yaw + turn(Math.atan2(Math.sin(delta), Math.cos(delta))),
+    pitch: pitch + turn(aim.pitch - pitch),
   };
 }

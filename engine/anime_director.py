@@ -964,9 +964,11 @@ class AnimeBattleDirector:
 
             if kind == "blue_persistent":
                 if blue_field.step(bridge, orb, dt):
-                    if orb.get("manual_output"):
-                        # Manual fields already resolve hostile pull and line of sight
-                        # in blue_field.step, and standby never runs that solver.
+                    if orb.get("manual_output") or getattr(bridge._actor(orb["owner"]), "_player_controlled", False):
+                        # Both direct steering and ordinary player casts have
+                        # already applied the field's LOS, sweep and deflection.
+                        # The extra cinematic AI pass would pull twice, destroy
+                        # cover mid-ride and delete deflected projectiles.
                         survivors.append(orb)
                         continue
                     # Lapse Blue devours everything in its gravity well: actors, enemy projectiles, and surrounding rubble

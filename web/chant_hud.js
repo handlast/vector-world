@@ -139,6 +139,7 @@ export function createChantHud(doc = document, host = doc.defaultView) {
   const state = new ChantHudState();
   const speech = createChantSpeech({engine: host?.speechSynthesis, Utterance: host?.SpeechSynthesisUtterance});
   const nodes = new Map();
+  let playerMode = false;
   if (!doc.querySelector("link[data-chant-hud-style]")) {
     const style = doc.createElement("link");
     style.rel = "stylesheet";
@@ -158,7 +159,8 @@ export function createChantHud(doc = document, host = doc.defaultView) {
     region.setAttribute("aria-atomic", "true");
     region.setAttribute("aria-label", `${name}的咏唱与术式`);
     stage.append(region);
-    nodes.set(preset, { region, id: 0 });
+    const fighter = preset === "gojo_satoru" ? "gojo" : "sukuna";
+    nodes.set(preset, { region, id: 0, heading: doc.querySelector(`.fighter.${fighter} .fighter-name`) });
   }
   const button = doc.createElement("button");
   button.id = "chant-voice-btn";
@@ -200,7 +202,19 @@ export function createChantHud(doc = document, host = doc.defaultView) {
     }
   }
   return {
+    // Move the existing live region instead of duplicating announcements or
+    // projecting an oversized balloon onto the player's target.
+    setPlayerMode(value) {
+      if (playerMode === value) return;
+      playerMode = value;
+      for (const node of nodes.values()) {
+        node.position = null;
+        node.region.removeAttribute("style");
+        (playerMode ? node.heading ?? stage : stage).append(node.region);
+      }
+    },
     place(project, width, height) {
+      if (playerMode) return;
       const both = [...nodes.values()].every(n=>n.card);
       for (const [preset,node] of nodes) {
         if (!node.card) continue;
@@ -226,6 +240,7 @@ export function createChantHud(doc = document, host = doc.defaultView) {
     },
     dispose() {
       this.reset();
+      this.setPlayerMode(false);
       doc.body.classList.remove("chant-hud-authoritative");
       stage.remove();
       button.remove();

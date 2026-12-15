@@ -86,6 +86,38 @@ def _clip(poly, axis, edge, sign):
     return out
 
 
+def first_street_contact(collision, start, end):
+    """Street tiles are not wall solids. Sweep the live road, not its old y=0."""
+    vectors = getattr(collision, "vector_buildings", None)
+    if vectors is None:
+        return None
+    # A VEC1 street is authoritative where present, including a previous
+    # crater. Water/terrain holes and gaps keep the analytic fallback.
+    def probe(t):
+        x, y, z = (a + (b-a)*t for a, b in zip(start, end))
+        floor = vectors.floor_height(x,z) if getattr(vectors,"floor_bins",None) else None
+        if floor is None:
+            floor = collision.terrain_height(x,z)
+        return (x, y, z) if y <= floor + .20 else None
+
+    steps = max(1, math.ceil(math.dist(start, end) / .35))
+    for i in range(steps+1):
+        hit = probe(i/steps)
+        if hit is None:
+            continue
+        if i:
+            lo, hi = (i-1)/steps, i/steps
+            for _ in range(8):
+                mid = .5*(lo+hi)
+                pt = probe(mid)
+                if pt is None:
+                    lo = mid
+                else:
+                    hi, hit = mid, pt
+        return hit
+    return None
+
+
 def pressure_face(vectors, start, end):
     """Swept contact of the original 0.35 × 0.20 probe with attached boxes."""
     a, d = np.asarray(start, dtype=float), np.subtract(end, start)

@@ -68,12 +68,12 @@ def _body(sight, actor, reach, *, metric_height=None, padding=0.):
     elif not (0<=y<=height): return None
     return near if near<=far else None
 
-def first_projectile_body(game, shot, actors):
+def first_projectile_body(game, shot, actors, *, start=None):
     """First exposed FPS body on this tick's path. No victim ID or aim correction."""
     import surface_cut
     import slash_charge
 
-    start, end = shot.trail[-1], shot.position
+    start, end = shot.trail[-1] if start is None else start, shot.position
     ray = Sight(start, tuple(b-a for a,b in zip(start,end)))  # parameter in [0,1]
     best = None
     for actor in actors:

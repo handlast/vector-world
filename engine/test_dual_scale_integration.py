@@ -213,7 +213,8 @@ class DualScaleIntegrationTests(unittest.TestCase):
         blocked = bridge._move_player(gojo, 1.4, 0.0, slide=True)
         self.assertTrue(blocked)
         dist_after = ((gojo.anchor[0] - sukuna.anchor[0]) ** 2 + (gojo.anchor[1] - sukuna.anchor[1]) ** 2) ** 0.5
-        self.assertGreaterEqual(dist_after, 0.75)
+        radii = bridge._body_dims(gojo)[2] + bridge._body_dims(sukuna)[2]
+        self.assertAlmostEqual(dist_after, radii)
 
         # AI overlap separation pushes overlapping non-player actors apart
         gojo.anchor = (0.0, 0.0)
@@ -221,7 +222,7 @@ class DualScaleIntegrationTests(unittest.TestCase):
         import boss_ai
         boss_ai._separate_overlapping_actors(bridge.game, [gojo, sukuna])
         dist_sep = ((gojo.anchor[0] - sukuna.anchor[0]) ** 2 + (gojo.anchor[1] - sukuna.anchor[1]) ** 2) ** 0.5
-        self.assertGreater(dist_sep, 0.8)
+        self.assertAlmostEqual(dist_sep, radii)
 
     def test_universal_hit_feedback_and_infinity_block(self):
         """Hits trigger hit_flash, recoil pose, shock rings, and Infinity block feedback."""

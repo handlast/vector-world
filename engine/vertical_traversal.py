@@ -188,10 +188,11 @@ def projectile_threat(game, actor, shot, dt):
 # Shift locomotion: <180ms tap -> dash on release; >=180ms hold -> sprint / wall climb
 # ------------------------------------------------------------------
 SHIFT_HOLD_THRESHOLD = 0.180
+WALK_SPEED = 8.5
 SPRINT_SPEED_MULT = 1.55
 CLIMB_SPEED = 14.0
-TAP_DASH_DISTANCE = 11.5
-AIR_DASH_DISTANCE = 12.5
+TAP_DASH_DISTANCE = 14.0
+AIR_DASH_DISTANCE = 14.0
 SHIFT_DASH_COOLDOWN = 2.0
 DASH_MIN_TRAVEL = .05
 
@@ -371,7 +372,7 @@ def shift_up(bridge, actor, command: dict, forward: float, strafe: float) -> dic
 
     if grounded:
         start = tuple(actor.anchor)
-        blocked = bridge._player_blink(actor, command, forward, strafe)
+        blocked = bridge._player_blink(actor, command, forward, strafe, distance=TAP_DASH_DISTANCE)
         moved = math.dist(start, actor.anchor) > DASH_MIN_TRAVEL
         if moved:
             actor._shift_dash_ready_at = now + SHIFT_DASH_COOLDOWN
@@ -379,6 +380,7 @@ def shift_up(bridge, actor, command: dict, forward: float, strafe: float) -> dic
             **ack, "ok": moved, "triggered": "ground_dash" if moved else "none",
             **({} if moved else {"reason": "dash_blocked"}),
             "pos": list(actor.anchor), "base_y": round(float(actor.base_y), 4),
+            "distance": round(math.dist(start, actor.anchor), 3),
             "blocked": blocked, "dash_cooldown": SHIFT_DASH_COOLDOWN if moved else 0.,
             **shift_status(actor),
         }
@@ -416,6 +418,7 @@ def shift_up(bridge, actor, command: dict, forward: float, strafe: float) -> dic
     return {
         **ack, "ok": moved, "triggered": "air_dash" if moved else "none",
         **({} if moved else {"reason": "dash_blocked"}),
+        "distance": round(math.dist(old_pos, new_pos), 3),
         "dash_cooldown": SHIFT_DASH_COOLDOWN if moved else 0.,
         "direction": [round(float(dx), 4), round(float(dy), 4), round(float(dz), 4)],
         "pos": [actor.anchor[0], actor.anchor[1]],

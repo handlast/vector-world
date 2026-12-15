@@ -84,7 +84,7 @@ class WebVoidControlTest(unittest.TestCase):
         for actor in (self.gojo, self.sukuna):
             self.assertFalse(self.state_of(actor)["void_controlled"])
         before = self.sukuna.anchor
-        self.assertTrue(self.command("player_control", forward=1., view="first_person", yaw=0.)["ok"])
+        self.assertTrue(self.command("player_control", forward=1., view="first_person", yaw=0., pitch=0.)["ok"])
         self.assertNotEqual(before, self.sukuna.anchor)
 
     def test_domain_contact_cancels_queued_cleave_without_release_or_damage(self):

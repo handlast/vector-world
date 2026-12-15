@@ -22,9 +22,16 @@ def mark(game, mode, center, radius, ids, *, ground, normal=None, strength=1.):
     # Keep the local failure, not a second whole-domain/scorch pass.
     if radius > 24.:
         return
-    if len(ids) > CELLS_PER_CONTACT:
-        ids = ids[np.linspace(0, len(ids) - 1, CELLS_PER_CONTACT, dtype=np.intp)]
     raster = game.rasterizer
+    if len(ids) > CELLS_PER_CONTACT:
+        # Array-order decimation painted a dotted pattern across crater
+        # floors. Retain a contiguous patch, measured in the impact plane
+        # for a street (the deepest part has already changed height).
+        delta = raster.positions[ids] + raster.offsets[ids] - np.asarray(center)
+        if ground:
+            delta[:,1] = 0.
+        distance2 = np.einsum("ij,ij->i", delta, delta)
+        ids = ids[np.argsort(distance2, kind="stable")[:CELLS_PER_CONTACT]]
     p = [round(float(v), 3) for v in center]
     angle = 0.
     if mode == "shred":
@@ -51,8 +58,8 @@ def snapshot(game):
     for spec, ids, base in reversed(records):
         if not left:
             break
-        available = ids < min(len(raster.active), len(game._destruction_claimed),
-                              len(game.slash_system.claimed))
+        available = (ids >= 0) & (ids < min(len(raster.active), len(game._destruction_claimed),
+                                           len(game.slash_system.claimed)))
         if not available.all():
             ids, base = ids[available], base[available]
         valid = (raster.active[ids] & ~game._destruction_claimed[ids] &
