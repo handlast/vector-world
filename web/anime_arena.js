@@ -154,12 +154,19 @@ const shibuyaWardRenderer = new ShibuyaWardRenderer(scene);
 const shibuyaWardLod = new ShibuyaWardBattleLod(vectorRenderer.envLayer, shibuyaWardRenderer);
 const survey = new ScrambleBattleLod(vectorRenderer.envLayer);
 let directorSight = null;
+function directorManifest() {
+  if (currentScene === SHIBUYA_WARD) return shibuyaWardLod.ownership;
+  if (currentScene === SCRAMBLE) return survey.manifest;
+  return null;
+}
 function applyArenaVectors(buffer) {
   if (!vectorRenderer.applyBinaryFrame(buffer, currentScene)) return false;
   if (currentScene === SHIBUYA_WARD) shibuyaWardLod.sync(buffer);
-  if (currentScene === SCRAMBLE) {
-    survey.sync(buffer);
-    directorSight?.sync(vectorRenderer.envLayer, survey.manifest, buffer);
+  if (currentScene === SCRAMBLE) survey.sync(buffer);
+  if (directorSight) {
+    const manifest = directorManifest();
+    if (manifest?.parts?.length) directorSight.sync(vectorRenderer.envLayer, manifest, buffer);
+    else directorSight = null;
   }
   return true;
 }
@@ -2197,7 +2204,6 @@ function setCameraMode(mode) {
   if (cameraMode === "cinematic") cinematicRig.resetPresentation(state);
   ui.cameraModeLabel.textContent = next[1];
   const isPlayer = cameraMode === "player";
-  chantHud.setPlayerMode(isPlayer);
   ui.slowmo.title = isPlayer ? "点击开启训练慢放，再次点击或按 T 恢复" : "T：0.25x 子弹时间";
   ui.slowmo.querySelector("kbd").hidden = isPlayer;
   const isSpectator = cameraMode === "spectate";
@@ -2578,10 +2584,11 @@ function updateCamera(dt) {
     }
     // Build on entry only; player, AI first-person, free and fixed views
     // never maintain a visibility index. Reentry sees the latest live slots.
-    if (currentScene === SCRAMBLE && survey.manifest?.parts?.length && vectorRenderer.hasReceivedFrame && subjects) {
+    const manifest = directorManifest();
+    if (manifest?.parts?.length && vectorRenderer.hasReceivedFrame && subjects) {
       if (!directorSight) {
         directorSight = new ScrambleDirectorSight();
-        directorSight.sync(vectorRenderer.envLayer, survey.manifest);
+        directorSight.sync(vectorRenderer.envLayer, manifest);
       }
     } else directorSight = null;
     const handled = cinematicRig.update(dt, state, {
@@ -3355,7 +3362,6 @@ const slashMarkPoint = new THREE.Vector3();
 const slashMarkFacing = new THREE.Vector3();
 const chantPoint = new THREE.Vector3();
 function projectChantSpeaker(preset,id) {
-  if ((cameraMode==="player" && id===playerActorId)||(cameraMode==="spectate" && id===spectatorActorId)) return {local:true};
   const rig=combatRigs.get(id) ?? rigForPreset(preset);
   if (!rig?.root.visible) return null;
   rig.chest.getWorldPosition(chantPoint).project(camera);
@@ -3462,6 +3468,8 @@ function animate() {
   const frameStart = performance.now();
   const dt = Math.min(0.05, clock.getDelta());
   updateCamera(dt); // Select the POV before deciding which world model to hide.
+  const fpsActorId = skillAB.active ? "" : cameraMode === "player" ? playerActorId : cameraMode === "spectate" ? spectatorActorId : "";
+  chantHud.setView(cameraMode, fpsActorId);
   skillABFx.update(frameStart);
   for (const [id,start] of wristReleases) if (frameStart-start>=190) wristReleases.delete(id);
   for (const shot of projectiles.values()) {
@@ -3525,7 +3533,6 @@ function animate() {
         }
         combatRigs.set(actorState.id, rig);
       }
-      const fpsActorId = skillAB.active ? "" : cameraMode === "player" ? playerActorId : cameraMode === "spectate" ? spectatorActorId : "";
       const hideOwnFpsBody = actorState.id === fpsActorId;
       const useExternal = useVrmForActors && actorState.preset === "gojo_satoru" && !actorState.body_breaks?.length;
       rig.lastActor = actorState;

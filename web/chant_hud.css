@@ -38,10 +38,18 @@
 .chant-voice-toggle:disabled { cursor: default; color: #bfcbd9; border-color: #495769; }
 body.cinema-clean .chant-voice-toggle { pointer-events: none; }
 
-/* During player control reuse the English name's space, not the stage.
+/* Player and AI POV: reuse the English name's space, not the stage.
  * A cast should never resize a life bar or shift the reticle. */
+.fps-mode :is(.anime-chant-overlay, .manga-chant-stage) { display:none; }
+.fps-mode .fighter-name { container-type:inline-size; }
 .fighter-name:has(.fighter-chant-card) > span { display:none; }
-.fighter-name .fighter-chant-slot { position:static; min-width:0; overflow:hidden; }
+.fighter-name .fighter-chant-slot { position:static; min-width:0; overflow:hidden; align-items:center; gap:6px; }
+.fighter-name .fighter-chant-slot.is-speaking { box-shadow:inset 0 -1px var(--fighter-accent); }
+@container (min-width: 245px) {
+  .fighter-name .fighter-chant-slot[data-pov]::before {
+    content:attr(data-pov); flex:none; color:#c2cede; font:600 11px/1.1 system-ui,sans-serif;
+  }
+}
 .fighter-name .fighter-chant-slot:empty { position:absolute; }
 .fighter-name .fighter-chant-card {
   display:block; padding:0; min-width:0; transform:none; animation:none; filter:none;

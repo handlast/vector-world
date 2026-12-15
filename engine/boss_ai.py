@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 import actor_body_contact
+from ai_street_pursuit import Pursuit
 import body_links
 from dataclasses import dataclass
 
@@ -256,12 +257,12 @@ def _space_while_recovering(game, actor, target, profile, dt: float) -> bool:
     stride = min(profile.move_speed * float(getattr(actor, "speed", 1.0)) * dt,
                  profile.burnout_spacing - dist)
     collision = getattr(game, "collision", None)
-    center = getattr(getattr(game, "world", None), "shrine", (0.0, -4.0))
+    center, limit = _movement_bounds(game)
     foot_y = float(getattr(actor, "base_y", 0.0))
     for cos, sin in ((1, 0), (.6, .8), (.6, -.8), (0, 1), (0, -1)):
         mx, mz = stride * (cos * dx - sin * dz), stride * (cos * dz + sin * dx)
         nx, nz = ax + mx, az + mz
-        if math.hypot(nx - center[0], nz - center[1]) > 95:
+        if math.hypot(nx - center[0], nz - center[1]) > limit:
             continue
         if collision is not None and (
             collision.blocked_3d(nx, foot_y, nz) if hasattr(collision, "blocked_3d")
@@ -301,6 +302,14 @@ def _nearest_intact_structure(game, x: float, z: float, max_dist: float = 28.0):
     return best
 
 
+def _movement_bounds(game):
+    """Recovery and pursuit share the map leash, including distant streets."""
+    radius = getattr(getattr(game, "scene_blueprint", None), "playable_radius", None)
+    if radius is not None:
+        return (0., 0.), max(1., float(radius) - 4.)
+    return getattr(getattr(game, "world", None), "shrine", (0., -4.)), 95.
+
+
 def _move_actor(game, actor, dx: float, dz: float, *, allow_wall_pass: bool = False) -> bool:
     """Translate an actor's anchor and rasterizer glyphs with swept sliding collision & soft leash.
     Returns True if the intended path hit an intact structure (so AI can parkour/vault)."""
@@ -319,16 +328,7 @@ def _move_actor(game, actor, dx: float, dz: float, *, allow_wall_pass: bool = Fa
         return hit_any
     ax, az = float(actor.anchor[0]), float(actor.anchor[1])
     nx, nz = ax + float(dx), az + float(dz)
-    # Larger authored cities share the player world's radial boundary.
-    # Preserve the old shrine-centred leash for pre-existing scenes.
-    authored_limit = getattr(getattr(game, "scene_blueprint", None), "playable_radius", None)
-    if authored_limit is None:
-        arena_c = getattr(getattr(game, "world", None), "shrine", (0.0, -4.0))
-        acx, acz = float(arena_c[0]), float(arena_c[1])
-        max_r = 95.0
-    else:
-        acx, acz = 0.0, 0.0
-        max_r = max(1.0, float(authored_limit) - 4.0)
+    (acx, acz), max_r = _movement_bounds(game)
     rx, rz = nx - acx, nz - acz
     rdist = math.hypot(rx, rz)
     if rdist > max_r:
@@ -1169,6 +1169,7 @@ def _try_rooftop_kiting_tactic(game, actor, target, dist: float, dt: float, even
     actor._rooftop_cd = max(0.0, float(getattr(actor, "_rooftop_cd", 0.0)) - dt)
     if actor._rooftop_cd > 0.0:
         return False
+    actor._rooftop_cd = .32  # Failed/no purchase: wait before surveying the roofs again.
     cur_y = float(getattr(actor, "base_y", 0.0))
     tgt_y = float(getattr(target, "base_y", 0.0))
     profile = resolve_profile(actor)
@@ -1213,6 +1214,7 @@ def _try_building_combat_tactic(game, actor, target, dist: float, dt: float, eve
     if actor._bldg_tactic_cd > 0.0:
         return False
     ax, az = float(actor.anchor[0]), float(actor.anchor[1])
+    actor._bldg_tactic_cd = .25  # Only survey mounted boxes at tactical cadence.
     nearest = _nearest_intact_structure(game, ax, az, max_dist=26.0)
     if nearest is None:
         return False
@@ -1370,6 +1372,7 @@ def step_all(game, dt: float) -> list[str]:
                 _step_vertical_physics(game, actor, dt)
             continue
         if getattr(actor, "_player_controlled", False):
+            actor._street_pursuit = None
             _step_knockback_and_wall_slam(game, actor, dt)
             _step_vertical_physics(game, actor, dt)
             continue
@@ -1399,6 +1402,7 @@ def step_all(game, dt: float) -> list[str]:
             target = _select_target(game, actor, all_actors)
         if target is None:
             actor.ai_target_id = ""
+            actor._street_pursuit = None
             continue
 
         actor.ai_target_id = target.identifier
@@ -1665,7 +1669,28 @@ def step_all(game, dt: float) -> list[str]:
             _try_building_combat_tactic(game, actor, target, dist, dt, events)
         blocked_wall = False
         sign = 1.0 if (hash(actor.identifier) % 2 == 0) else -1.0
-        if has_ranged and not presses_forward and dist < profile.preferred_range * 0.72:
+        # Keep navigation independent of player input and the director. Do
+        # not let a shared run speed turn the chase into a permanent draw.
+        street = (getattr(getattr(game, 'scene_blueprint', None), 'unit_system', '') == 'metre'
+                  and getattr(getattr(game, 'collision', None), 'vector_buildings', None) is not None)
+        nav = getattr(actor, '_street_pursuit', None) if street else None
+        if street and (nav is None or nav.target_id != target.identifier):
+            nav = actor._street_pursuit = Pursuit(target.identifier, side=sign)
+        steering = None
+        retreat = has_ranged and not presses_forward and dist < profile.preferred_range * .72
+        if nav is not None:
+            sign = nav.side
+            chasing = (not retreat and (dist > profile.preferred_range + 1.5
+                       or (profile.seek_touch and dist > _touch_radius(actor, target) - .15)))
+            speed *= nav.pressure(now, dist, target.anchor, chasing)
+            if nav.turns:
+                steering = nav.steer(now, actor.anchor, target.anchor, speed * dt,
+                                     vertical_traversal.sweep_for(game, actor))
+        if steering is not None:
+            blocked_wall = _move_actor(game, actor, *steering)
+        elif retreat and nav is not None and now < nav.flank_until:
+            blocked_wall = _move_actor(game, actor, -uz * sign * speed * dt, ux * sign * speed * dt)
+        elif retreat:
             # Self-preservation kiting: backpedal away from melee rush while poking from safety!
             blocked_wall = _move_actor(game, actor, -ux * speed * 0.92 * dt, -uz * speed * 0.92 * dt)
         elif (not has_ranged or presses_forward) and profile.has_gap_closer and dist > profile.preferred_range + 4.5 and actor._dash_cd <= 0.0:
@@ -1688,14 +1713,41 @@ def step_all(game, dt: float) -> list[str]:
             blocked_wall = _move_actor(game, actor, -uz * sign * speed * 0.50 * dt, ux * sign * speed * 0.50 * dt)
 
         if blocked_wall:
-            # Parkour Wall-Kick Vault (R49): kick off the building facade and flank around!
-            wall_mode, _ = vertical_traversal.launch(game, actor, (ux,uz), wall_only=True)
-            _move_actor(game, actor, -uz * sign * 2.4, ux * sign * 2.4)
-            _vre_pk = getattr(game, "vector_rule_engine", None)
-            if wall_mode and _vre_pk is not None and hasattr(_vre_pk, "record_rule"):
-                _vre_pk.record_rule("R49", f"{actor.preset.upper()} 墙面蹬踏跃迁绕侧", outcome="wall_kick", dom=1.2, elapsed=float(getattr(game, "elapsed", 0.0)), cooldown=1.8)
-            if wall_mode:
-                events.append(f"{actor.identifier}:wall_kick")
+            if nav is not None:
+                # Touching a facade is not a request to jump. Prefer walking
+                # through an opening, including a detour away from the target.
+                # Only pursue an elevated opponent vertically, not a street
+                # target hidden behind a tower.
+                if retreat:
+                    nav.flank_until = now + .38
+                nav.side *= -1.
+                dy = target.base_y - actor.base_y
+                if (not nav.turns and 3. < dy < 20. and now >= nav.next_vault
+                        and (not nav.last_vault_from or math.dist(actor.anchor, nav.last_vault_from) > 3.)
+                        and not getattr(actor, "_traverse_in_air", False)):
+                    nav.next_vault = now + 3.5
+                    wall_mode, _ = vertical_traversal.launch(game, actor, (ux, uz), wall_only=True)
+                    if wall_mode:
+                        nav.last_vault_from = actor.anchor
+                        events.append(f"{actor.identifier}:wall_kick")
+                if not getattr(actor, "_traverse_in_air", False) and now >= nav.next_plan:
+                    sweep = vertical_traversal.sweep_for(game, actor)
+                    # Navigation is advisory. The actual step still checks the
+                    # complete map boundary, terrain, bodies and live vectors.
+                    if sweep is not None and (dist >= 60. or sweep._vector_limit(actor.anchor, target.anchor) < 1.):
+                        nav.plan(now, actor.anchor, target.anchor, sweep)
+                    else:
+                        nav.next_plan = now + .25
+                        nav.turns.clear()
+            else:
+                # Parkour Wall-Kick Vault (R49): kick off the building facade and flank around!
+                wall_mode, _ = vertical_traversal.launch(game, actor, (ux,uz), wall_only=True)
+                _move_actor(game, actor, -uz * sign * 2.4, ux * sign * 2.4)
+                _vre_pk = getattr(game, "vector_rule_engine", None)
+                if wall_mode and _vre_pk is not None and hasattr(_vre_pk, "record_rule"):
+                    _vre_pk.record_rule("R49", f"{actor.preset.upper()} 墙面蹬踏跃迁绕侧", outcome="wall_kick", dom=1.2, elapsed=float(getattr(game, "elapsed", 0.0)), cooldown=1.8)
+                if wall_mode:
+                    events.append(f"{actor.identifier}:wall_kick")
 
         # 2.5) Update 4-Stage Battle Phase Director (universal across any boss duel)
         _combatants = [a for a in all_actors if a.alive and getattr(a, "roster_visible", True) and getattr(a, "max_hp", 0.0) >= 400.0]

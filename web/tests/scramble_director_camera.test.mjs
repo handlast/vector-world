@@ -97,7 +97,7 @@ test("20m street dash holds both actors; wide separation follows one; other citi
   const plan = (sep, sceneId="shibuya_scramble") => planner.plan(
     [pair[0], { ...pair[1], pos: [-4 + sep, 0, 0] }], [], {
       sceneId, dt: 1/60, aspect: 9/16, eye: [1,6,11],
-      streetSight: sceneId !== "shibuya_scramble" ? { blocked() { assert.fail("wrong scene"); } } : null,
+      streetSight: sceneId === "tokyo_10km" ? { blocked() { assert.fail("wrong scene"); } } : null,
     }).subjectIds;
   assert.equal(plan(8).length, 2);
   assert.equal(plan(28).length, 2);
@@ -105,5 +105,55 @@ test("20m street dash holds both actors; wide separation follows one; other citi
   assert.equal(lead.length, 1);
   assert.deepEqual(plan(29), lead);
   assert.equal(plan(20).length, 2);
-  for (const id of ["tokyo_10km", "shibuya_ward_2025"]) assert.equal(plan(28, id).length, 1);
+  assert.equal(plan(28, "tokyo_10km").length, 1);
+  assert.equal(plan(28, "shibuya_ward_2025").length, 2);
+});
+
+test("both Shibuya directors hold a shared shot through short separations; sustained pursuit still gets a lead", () => {
+  for (const sceneId of ["shibuya_scramble", "shibuya_ward_2025"]) {
+    for (const fps of [30, 60, 144]) {
+      const planner = new DuelShotPlanner();
+      const plan = separation => planner.plan(
+        [pair[0], { ...pair[1], pos: [-4 + separation, 0, 0] }], [], {
+          sceneId, dt: 1/fps, aspect: 16/9, eye: [0, 5, 10],
+        }).subjectIds;
+      for (let repeat = 0; repeat < 2; repeat++) {
+        assert.deepEqual(plan(14), ["a","b"]);
+        for (let i = 0; i < fps * .7; i++) assert.deepEqual(plan(45), ["a","b"]);
+      }
+      for (let i = 0; i < fps * .4; i++) plan(45);
+      assert.deepEqual(plan(45), ["a"]);
+      assert.deepEqual(plan(36), ["a"]);
+      assert.deepEqual(plan(20), ["a","b"]);
+      assert.deepEqual(plan(100), ["a"]);
+    }
+  }
+});
+
+test("ward holds its shoulder through footwork but reacts immediately to a real sight obstruction", () => {
+  const planner = new DuelShotPlanner();
+  const plan = (z, streetSight) => planner.plan(
+    [pair[0], { ...pair[1], pos: [4, 0, z] }], [], {
+      sceneId: "shibuya_ward_2025", dt: 1/60, aspect: 16/9, eye: [0, 5, 10], streetSight,
+    });
+  const start = plan(0).bearing;
+  for (let i = 0; i < 90; i++) assert.equal(plan(Math.sin(i * .1)).bearing, start);
+  const next = plan(0, { blocked: eye => eye[1] < 3 });
+  assert.ok(next.position[1] >= 3);
+  assert.equal(next.blocked, 0);
+});
+
+test("republished ward damage ownership updates only the dirty vector; pool changes rebuild", () => {
+  const { sight, layer, manifest } = geometry();
+  const visited = [];
+  const update = sight.updateSlot.bind(sight);
+  sight.updateSlot = i => { visited.push(i); update(i); };
+  layer.colorArray[7] = 0;
+  const delta = new Uint32Array([0, 0, 4, 1, 0, 0, 1]).buffer;
+  sight.sync(layer, structuredClone(manifest), delta);
+  assert.deepEqual(visited, [1]);
+  assert.ok(!sight.blocked([-2,1,-3], -2,1,3));
+  visited.length = 0;
+  sight.sync(layer, { ...manifest, parts: [{ start: 1, stop: 3 }] }, delta);
+  assert.deepEqual(visited, [1, 2]);
 });

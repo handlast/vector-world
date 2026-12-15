@@ -481,6 +481,9 @@ class AnimeBattleDirector:
             self._set_action(target.identifier, "guard", total_time)
         bridge.game._set_message(f"{self._actor_name(actor.preset)}：{spec.beats[0]}", 1.8)
         self._emit_cue("chant_beat", beat=0, total=len(spec.beats), color=spec.color, skill=skill)
+        # P takeover may replace a telegraph between two director ticks.
+        # Resolve the old card first so it can't overwrite the new first line.
+        self._finish_ai_card(actor.identifier, actor)
         if len(spec.beats) > 1:
             self._hud_manual(self.active_chant, 0, "line", spec.beats[0])
         return True
@@ -1148,6 +1151,16 @@ class AnimeBattleDirector:
             "target": target_pos,
         }
 
+    def _finish_ai_card(self, actor_id, actor):
+        old = self._hud_ai.pop(actor_id, None)
+        if old is None:
+            return
+        spec, count, cast_id, preset, _, _ = old
+        committed = getattr(actor, "_chant_hud_release", None) == (spec.skill, count + 1)
+        self._hud_event(actor_id, preset, cast_id, spec, len(spec.beats) - 1,
+                        "release" if committed else "interrupted",
+                        spec.title_cn if committed else "咏唱中断")
+
     def _observe_hud_windups(self, bridge):
         """Track each distinct engine tell; only a matching dispatch is a release."""
         actors = {a.identifier: a for a in bridge.game.roster.actors.values()}
@@ -1163,16 +1176,9 @@ class AnimeBattleDirector:
                 announced[actor_id] = (spec, int(getattr(actor, "ai_cast_count", 0)), remaining)
 
         for actor_id, old in list(self._hud_ai.items()):
-            spec, count, cast_id, preset, _, _ = old
             new = announced.get(actor_id)
-            if new is not None and new[:2] == (spec, count):
-                continue
-            actor = actors.get(actor_id)
-            committed = getattr(actor, "_chant_hud_release", None) == (spec.skill, count + 1)
-            self._hud_event(actor_id, preset, cast_id, spec, len(spec.beats) - 1,
-                            "release" if committed else "interrupted",
-                            spec.title_cn if committed else "咏唱中断")
-            del self._hud_ai[actor_id]
+            if new is None or new[:2] != old[:2]:
+                self._finish_ai_card(actor_id, actors.get(actor_id))
 
         for actor_id, (spec, count, remaining) in announced.items():
             old = self._hud_ai.get(actor_id)

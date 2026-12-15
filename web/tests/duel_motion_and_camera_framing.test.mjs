@@ -249,3 +249,27 @@ test("Red becomes a distinct Gojo pose in a duel only after authoritative commit
   gojo.pose = "stun";
   assert.equal(memory.motion(gojo, null, .016).action, "stun");
 });
+
+test("ward director makes no one-tick cut when a long-range exchange rejoins", () => {
+  const rig = metricRig();
+  const state = metreDuel();
+  state.scene_id = "shibuya_ward_2025";
+  const streetSight = { blocked() { return false; } };
+  const follow = () => rig.update(1/60, state, { streetSight });
+  state.actors[1].pos[0] = 80;
+  for (let i = 0; i < 70; i++) follow();
+  assert.equal(rig.duelShot.lastFrame.subjectIds.length, 1);
+  const eye = rig.camera.position.clone();
+  state.actors[1].pos[0] = 13;
+  for (let i = 0; i < 45; i++) {
+    follow();
+    assert.ok(rig.camera.position.distanceTo(eye) <= 110/60 + 1e-6);
+    eye.copy(rig.camera.position);
+  }
+  assert.equal(rig.duelShot.lastFrame.subjectIds.length, 2);
+  rig.camera.updateMatrixWorld();
+  for (const actor of state.actors) {
+    const head = new Vector3(...actor.pos).add(new Vector3(0, actor.body_height, 0)).project(rig.camera);
+    assert.ok(Math.abs(head.x) < 1 && Math.abs(head.y) < 1);
+  }
+});

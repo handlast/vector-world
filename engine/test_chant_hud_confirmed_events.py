@@ -111,6 +111,19 @@ class ChantHudTruthTest(unittest.TestCase):
         ])
         self.bridge._spawn_skill.assert_not_called()
 
+    def test_takeover_closes_previous_ai_tell_before_new_first_line(self):
+        g, s = self.actors["g"], self.actors["s"]
+        g.ai_pending_skill, s.ai_pending_skill = "lapse_blue", "fuga_flame"
+        g.ai_telegraph = s.ai_telegraph = 0.8
+        self.step(0.05)
+        g._player_controlled = True
+        self.assertTrue(self.director.start_chant(self.bridge, g, "reversal_red"))
+        self.step(0.05)
+        self.assertEqual([(e["skill"], e["phase"]) for e in self.events() if e["actor_id"] == "g"],
+                         [("lapse_blue", "line"), ("lapse_blue", "interrupted"), ("reversal_red", "line")])
+        self.assertEqual(self.events()[-1]["text"], "位相")
+        self.assertEqual([e["phase"] for e in self.events() if e["actor_id"] == "s"], ["line"])
+
     def test_world_slash_keeps_locked_aim_and_only_names_an_accepted_release(self):
         s, g = self.actors["s"], self.actors["g"]
         for succeeds in (True, False):

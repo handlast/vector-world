@@ -179,6 +179,7 @@ function sightBlocked(from, to, buildings) {
   return false;
 }
 
+export const isShibuyaStreet = id => id === "shibuya_scramble" || id === "shibuya_ward_2025";
 export const DUEL_FOV_WIDE = 52;
 export const DUEL_FOV_PORTRAIT = 63;
 
@@ -212,6 +213,7 @@ export class DuelShotPlanner {
     this.widen = 0;
     this.anchorId = null;
     this.single = false;
+    this.splitAge = 0;
     this.streetBeat = null;
     this.avoidHold = this.lift = 0;
   }
@@ -224,7 +226,8 @@ export class DuelShotPlanner {
     if (fresh) this.reset();
     this.round = round;
     const metric = a.body_height > 0 && b.body_height > 0;
-    const street = metric && sceneId === "shibuya_scramble";
+    const street = metric && isShibuyaStreet(sceneId);
+    const ward = street && sceneId === "shibuya_ward_2025";
     const sight = street && streetSight;
     let routeWiden = 0;
     const floorA = duelRigGround(a), floorB = duelRigGround(b);
@@ -240,7 +243,13 @@ export class DuelShotPlanner {
       // A 20m escape from close range still fits the shared street shot.
       // Across districts keep the existing single-lead hysteresis.
       const reach = unit * (street ? clamp(aspect * 12, 16, 22) : clamp(aspect * 6.8, 4.5, 14));
-      this.single = Math.hypot(sep, floorB - floorA) > reach * (this.single ? .8 : 1);
+      const separation = Math.hypot(sep, floorB - floorA);
+      // A brief excursion (a dash or knockback) should widen the current
+      // two-shot, not cut to a lead and back as the next packet arrives.
+      // A genuinely distant target still needs a readable lead right away.
+      this.splitAge = separation > reach ? this.splitAge + dt : 0;
+      this.single = this.single ? separation > reach * .8 :
+        separation > reach && (!street || fresh || this.splitAge >= .9 || separation > reach * 1.45);
       if (!this.single) this.anchorId = null;
       const lead = [a, b].find(actor => actor.id === this.anchorId) ||
         [a, b].find(actor => actor.skill_windup) || a;
@@ -281,17 +290,25 @@ export class DuelShotPlanner {
     const initial = this.bearing ?? Math.atan2(eye[0] - focus[0], eye[2] - focus[2]);
     let sideAngle = initial;
     if (sep >= (metric ? 1.5 : 3.4)) {
-      const normal = Math.atan2(-dz, dx);
+      // Choose the nearest over-shoulder axis in the open ward. Keep
+      // the tight authored station's established approach to its corners.
+      const portrait = street && aspect < .85;
+      const normal = Math.atan2(-dz, dx) + (ward && portrait ? -1.04 : 0);
       // Track whichever side is currently visible, not whichever fighter
       // happens to be first in the wire packet this frame.
       const alternate = normal + Math.PI;
       const side = Math.abs(wrap(normal - initial)) <= Math.abs(wrap(alternate - initial)) ? normal : alternate;
       // On a tall screen read the pursuit in depth, over one shoulder.
       // A side-on view would make both fighters tiny during a long dash.
-      sideAngle = side + (street && aspect < .85 ? -1.04 : metric ? .055 : .13);
+      sideAngle = side + (portrait ? (ward ? 0 : -1.04) : metric ? .055 : .13);
     }
+    // Hold the current shoulder through small aim/footwork reversals.
+    // Outside the dead band, ease into a pan; obstruction rescue below
+    // may still steer away immediately, independent of ordinary framing.
+    const delta = wrap(sideAngle - initial);
+    const turn = ward ? Math.sign(delta) * Math.max(0, Math.abs(delta) - .24) * (1 - Math.exp(-3 * dt)) : delta;
     const targetBearing = fresh ? sideAngle : this.avoidHold ? initial
-      : initial + clamp(wrap(sideAngle - initial), -0.95 * dt, 0.95 * dt);
+      : initial + clamp(turn, -.95 * dt, .95 * dt);
     const fov = aspect < .85 ? DUEL_FOV_PORTRAIT : DUEL_FOV_WIDE;
     const tanHalf = Math.tan(fov * Math.PI / 360);
     const subjectIds = subjects.map(actor => actor.id);

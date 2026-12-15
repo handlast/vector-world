@@ -1,6 +1,6 @@
 import { slideStreetEye } from "./arena/scramble_director_sight.js";
 import * as THREE from "three";
-import { cinematicSubjects, DuelShotPlanner, duelRigGround } from "./arena/duel_motion_and_camera_framing.js";
+import { cinematicSubjects, DuelShotPlanner, duelRigGround, isShibuyaStreet } from "./arena/duel_motion_and_camera_framing.js";
 
 // HUD geometry changes on orientation, control wrap and status-row changes.
 // Never force layout on every animation frame.
@@ -244,7 +244,7 @@ export class CinematicCameraRig {
         domain: domainWide || state.domains?.some(d => d.remaining > 0),
         impact: impactClose, state, streetSight,
       });
-      const street = streetSight && state.scene_id === "shibuya_scramble" && pair[0].body_height > 0 && pair[1].body_height > 0;
+      const street = streetSight && isShibuyaStreet(state.scene_id) && pair[0].body_height > 0 && pair[1].body_height > 0;
       if (street) {
         this.camera.position.toArray(this._priorEye);
         this._vMid.copy(this.controls.target);

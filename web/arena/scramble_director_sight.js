@@ -11,9 +11,13 @@ export class ScrambleDirectorSight {
   sync(layer, manifest, packet = null) {
     const count = manifest.parts.at(-1).stop;
     const header = packet && new Uint32Array(packet, 0, 6);
-    const full = !header || (header[1] & 1) || this.pos !== layer.posArray || this.manifest !== manifest;
+    // Ward ownership is re-published on damage too. Only the slot range,
+    // not manifest identity, defines the spatial index. Real pool swaps
+    // arrive as a full frame; sparse packets carry changed slot numbers.
+    const full = !header || (header[1] & 1) || this.pos !== layer.posArray ||
+      this.rgba !== layer.colorArray || this.floorCount !== manifest.floor_count || this.next?.length !== count;
     if (full) {
-      this.manifest = manifest;
+      this.floorCount = manifest.floor_count;
       this.pos = layer.posArray;
       this.rgba = layer.colorArray;
       this.head ??= new Int32Array(64 * 64 * 32);
