@@ -20,6 +20,8 @@ class MetricFpsProjectileContacts(unittest.TestCase):
     def setUp(self):
         scene_destruction.reset(self.game)
         self.feel.reset()
+        # The class shares one bridge; a fresh shot must not inherit a prior case's cooldown.
+        self.bridge._manual_blue.clear()
         self.bridge.director.active_chant = None
         for actor in (self.gojo, self.sukuna):
             actor.hp = actor.max_hp
