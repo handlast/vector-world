@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { makeBurstSplinters } from "./orb_burst_splinters.js";
 
 // One reusable, depth-tested quad per active receipt, not an emitter per spark.
 // Work in view space so the closed annulus never goes edge-on in first person.
@@ -9,7 +10,11 @@ const vertexShader = `
     vec4 center = modelViewMatrix * vec4(0.,0.,0.,1.);
     float radius = length(modelMatrix[0].xyz);
     // At melee range leave the periphery clear instead of a full-screen flash.
-    center.xy += v * min(radius, max(.1, -center.z * .54));
+    // A small convex crown brings the hot edge out of a contacted face,
+    // while depth testing still hides the far side behind intact geometry.
+    float width = min(radius, max(.1, -center.z * .54));
+    center.xy += v * width;
+    center.z += width * .085 * max(0., 1.-dot(v,v));
     gl_Position = projectionMatrix * center;
   }
 `;
@@ -78,7 +83,7 @@ const capacity = 6;
 export class RedResolutionFx {
   constructor(scene) {
     this.scene = scene;
-    this.geometry = new THREE.PlaneGeometry(2, 2);
+    this.geometry = new THREE.PlaneGeometry(2, 2, 8, 8);
     this.pool = [];
     this.reset();
   }
@@ -101,7 +106,12 @@ export class RedResolutionFx {
     mesh.name = "red-pressure-release";
     mesh.renderOrder = 5;
     this.scene.add(mesh);
-    const slot = {mesh, uniforms};
+    // Unlike the view-facing core, debris streaks occupy the volume around
+    // contact. They remain visible from beside the hit or inside the wave.
+    const shards = makeBurstSplinters("red");
+    shards.renderOrder = 6;
+    mesh.add(shards);
+    const slot = {mesh, uniforms, shards};
     this.pool.push(slot);
     return slot;
   }
@@ -121,6 +131,10 @@ export class RedResolutionFx {
       fx.mesh.visible = true;
       fx.mesh.position.fromArray(e.point);
       fx.mesh.scale.setScalar(mode.radius);
+      fx.shards.visible = e.kind !== "red_expire";
+      fx.shards.scale.setScalar(.06);
+      fx.shards.material.opacity = 1;
+      fx.shards.rotation.y = e.seq * .78;
       fx.uniforms.age.value = 0;
       fx.uniforms.phase.value = e.seq % 13 * .77;
       fx.uniforms.decay.value = e.kind === "red_expire";
@@ -133,7 +147,11 @@ export class RedResolutionFx {
       if (!fx.mesh.visible) continue;
       const t = fx.uniforms.age.value += dt / fx.mode.duration;
       if (t >= 1) { fx.mesh.visible = false; continue; }
-      if (!fx.uniforms.decay.value && (!pulse || pulse.seq < fx.seq)) pulse = fx;
+      if (fx.shards.visible) {
+        fx.shards.scale.setScalar(1 - .94*(1-t)**4);
+        fx.shards.material.opacity = 1 - t*t;
+        if (!pulse || pulse.seq < fx.seq) pulse = fx;
+      }
     }
     return pulse;
   }

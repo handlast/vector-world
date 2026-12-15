@@ -189,13 +189,18 @@ class DualScaleIntegrationTests(unittest.TestCase):
         self.assertIsNotNone(shrine)
         gojo.hp = gojo.max_hp
         bridge.game.domain_manager._apply_sure_hit(bridge.game, shrine, gojo, 1.0, bridge.game.elapsed)
-        dmg_with_fbe = gojo.max_hp - gojo.hp
+        # Separate the hit receipt from Gojo's automatic post-hit RCT.
+        # Here the reduced 14 HP hit is healed in full, not a 0% hit.
+        dmg_with_fbe = gojo.last_hit
+        self.assertAlmostEqual(dmg_with_fbe, 14.)
+        self.assertAlmostEqual(gojo.hp, gojo.max_hp)
 
         gojo.falling_blossom_remaining = 0.0
         gojo.hp = gojo.max_hp
         bridge.game.domain_manager._apply_sure_hit(bridge.game, shrine, gojo, 1.0, bridge.game.elapsed + 1.0)
-        dmg_without_fbe = gojo.max_hp - gojo.hp
-        self.assertGreater(dmg_without_fbe, 0.0)
+        dmg_without_fbe = gojo.last_hit
+        self.assertAlmostEqual(dmg_without_fbe, 50.)
+        self.assertAlmostEqual(gojo.max_hp - gojo.hp, 34.)
         self.assertAlmostEqual(dmg_with_fbe / dmg_without_fbe, 0.28, places=2)
 
 

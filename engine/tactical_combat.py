@@ -138,7 +138,8 @@ def plan_tactical_counter(defender, attacker, incoming_skill: str, dist: float) 
     """Mandatory tactical counter-response when facing a peer-tier telegraphed attack."""
     # Cannot counter if frozen/stunned by Unlimited Void or already on counter cooldown
     if (
-        float(getattr(defender, "freeze_remaining", 0.0)) > 0.0
+        getattr(defender, "_void_lock_sources", None)
+        or float(getattr(defender, "freeze_remaining", 0.0)) > 0.0
         or float(getattr(defender, "time_lock_remaining", 0.0)) > 0.0
     ):
         return CounterDecision("none", "", 1.0, 0.0, 0.0, 0.0)

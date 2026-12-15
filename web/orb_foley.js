@@ -153,6 +153,8 @@ export class OrbFoley {
       if (event.kind === "detonated") {
         this._play("air_inward", .58, 1.8);
         this._play("pressure_thud", .61, 1.18, .093);
+      } else if (event.kind === "impact" || event.kind === "pierce") {
+        this._play("pressure_thud", event.kind === "impact" ? .54 : .25, 1.29, .045);
       } else if (event.kind === "expired") {
         this._play("air_inward", .22, .83);
       }

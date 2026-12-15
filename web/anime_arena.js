@@ -1953,10 +1953,11 @@ function makeDomain(item) {
 function syncDomains(items, events, actors, domainTime) {
   const authoritative = Array.isArray(events);
   const wasClashing = domainClashVfx.wasClashing;
-  const clashPoint = authoritative ? events.findLast((event) => event.kind === "clash_start")?.point : null;
-  const freshDomain = domainClashVfx.sync(items, { authoritative, clashPoint, events, actors, domainTime });
+  const freshDomain = domainClashVfx.sync(items, { authoritative, events, actors, domainTime });
   if (authoritative) {
-    fxDirector.syncDomainEvents(events, items, actors);
+    // The dedicated model outro handles collapse at the real footing.
+    // Do not replay queued history or explode the caster on natural expiry.
+    fxDirector.syncDomainEvents(domainClashVfx.liveEvents.filter(e => e.kind !== "collapse"), items, actors);
   } else if (domainClashVfx.wasClashing && !wasClashing) {
     const seam = domainClashVfx.clashWallGroup.position;
     const voidDomain = items.find(({ id }) => id === "unlimited_void");
@@ -2677,20 +2678,23 @@ function updateHud(nextState) {
   }
   currentPhase = nextState.battle_phase;
   setHudText(ui.phaseValue, String(currentPhase));
-  setHudText(ui.phaseLabel, nextState.battle_phase_label.replace(/^PHASE \d+:?\s*/i, ""));
+  let phaseLabel = nextState.battle_phase_label.replace(/^PHASE \d+:?\s*/i, "");
   ui.phaseRail.forEach((item, index) => item.classList.toggle("active", index < currentPhase));
   const domains = nextState.domains;
   const explicitClash = domains.some(({ clashing }) => typeof clashing === "boolean");
-  if (domains.length >= 2 && (!explicitClash || domains.some(({ clashing }) => clashing))) {
-    const first = nextState.domains.find((domain) => domain.side === "A") ?? nextState.domains[0];
-    const second = nextState.domains.find((domain) => domain.side === "B") ?? nextState.domains[1];
+  if (domains.length >= 2 && (!explicitClash || domains.filter(({ clashing }) => clashing===true).length >= 2)) {
+    const pair = domains.filter(d => !explicitClash || d.clashing);
+    const first = pair.find(d => d.id==="unlimited_void") ?? pair[0];
+    const second = pair.find(d => d!==first);
     ui.domainMeter.hidden = false;
     ui.domainMeter.style.setProperty("--clash", `${first.clash_percent}%`);
-    setHudText(ui.domainA, first.id === "unlimited_void" ? "VOID" : "SHRINE");
-    setHudText(ui.domainB, second.id === "malevolent_shrine" ? "SHRINE" : "VOID");
+    setHudText(ui.domainA, first.id === "unlimited_void" ? "无量" : "A");
+    setHudText(ui.domainB, second.id === "malevolent_shrine" ? "御厨子" : "B");
+    if (explicitClash) phaseLabel = "领域对拼 · 重叠区必中抵消";
   } else {
     ui.domainMeter.hidden = true;
   }
+  setHudText(ui.phaseLabel, phaseLabel);
   ui.domainDemo.hidden = !Array.isArray(nextState.domain_events);
   updateDomainStrength(domains);
   ui.slowmo.classList.toggle("active", nextState.time_scale < 0.99);
@@ -2700,7 +2704,7 @@ function updateHud(nextState) {
     lastMessage = nextState.message;
     if (!Array.isArray(nextState.world_slash_events) && /WORLD CUTTING|空间斩|世界斩/i.test(lastMessage)) {
       triggerImpact("world");
-    } else if (/DOMAIN CLASH|BREAK|击碎|破防/i.test(lastMessage)) {
+    } else if (/BREAK|击碎|破防/i.test(lastMessage) || (!Array.isArray(nextState.domain_events) && /DOMAIN CLASH/i.test(lastMessage))) {
       triggerImpact("domain");
     }
     const confirmedClash = lastMessage.includes("矢量对波抵消演示")
@@ -3392,6 +3396,7 @@ function updatePurpleSceneLight(dt) {
   let point=null,range=0,gain=0,tint=limitlessTint.purple;
   const accent=purpleContact.update(dt);
   const redPulse=redResolution.update(dt);
+  const bluePulse=fxDirector.blueResolution.lightPulse;
   if(!skillAB.active){
     let shot=null, fusion=null, red=null, blue=null;
     for(const v of projectiles.values()){
@@ -3421,6 +3426,11 @@ function updatePurpleSceneLight(dt) {
       tint=limitlessTint.red;
       range=redPulse.mode.radius*2.5;
       gain=1.25*(1-redPulse.uniforms.age.value)**2;
+    }else if(bluePulse){
+      point=bluePulse.group.position;
+      tint=limitlessTint.blue;
+      range=bluePulse.radius*2.1;
+      gain=1.38*(1-bluePulse.front.material.uniforms.phase.value)**2;
     }else if(red||blue){
       const entry=red??blue;
       point=entry.group.position;
@@ -4019,6 +4029,10 @@ window.__ANIME_ARENA__ = {
         terrainFront:Math.min(purpleContact.burst.radius, purpleContact.age*purpleContact.burst.speed),
       } : null,
       domainVisuals: {
+        clashing:domainClashVfx.wasClashing,
+        endings:[...domainClashVfx.breaks.tails.values()].map(({seq,cause,age,broken,chips,obj})=>({
+          seq,cause,age,broken,kind:obj.userData.kind,chips:chips?.count??0,
+        })),
         furnace: [...domainClashVfx.furnace.views.values()].map(({seq,stage,age,u})=>({
           seq,stage,age,fireFront:u.front.value,ringFront:u.shockFront.value,ringAlpha:u.shockAlpha.value,
         })),

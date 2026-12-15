@@ -3,12 +3,7 @@ import buildGojo from "./voxel_models/gojo-seven-flat.js";
 import { bindVoxelParts } from "./voxel_models/rigid-skin.js";
 import { bindRigPartCleaveSurface } from "./rig_cleave_surface.js";
 
-const channels = {
-  Hips:["hips"], Torso:["spine","chest"], Head:["neck"],
-  UpperArm_L:["leftShoulder"], Forearm_L:["leftElbow"], Hand_L:["leftHand"],
-  UpperArm_R:["rightShoulder"], Forearm_R:["rightElbow"], Hand_R:["rightHand"],
-  Thigh_L:["leftHip"], Shin_L:["leftKnee"], Thigh_R:["rightHip"], Shin_R:["rightKnee"],
-};
+import {bindAdultExterior} from "./arena/adult_exterior_motion.js";
 const LEGACY_SCALE = 5.844 / 1.8;
 
 // The art is the approved 7-head asset, not a second animation driver.
@@ -20,13 +15,7 @@ export function bindGojoVoxelActor(rig, scene) {
   scene.add(root);
   const bones=new Map(), strokes=new Map();
   model.traverse(node=>{if(node.isBone)bones.set(node.name,node);});
-  rig.rigBinding.resetCorePose();
-  const mirror=bones.get("UpperArm_L").position.x*rig.leftShoulder.position.x<0;
-  const stages=Object.entries(channels).map(([name,sources])=>{
-    const bone = bones.get(name);
-    const drivers=sources.map(key=>rig[mirror ? key.replace(/^(left|right)/,k=>k==="left"?"right":"left") : key]);
-    return {bone,drivers,bind:bone.quaternion.clone(),neutral:drivers.map(d=>d.quaternion.clone().invert())};
-  });
+  const {mirror,update:applyPose}=bindAdultExterior(rig,bones);
   const effects=new Set([rig.smearArc,rig.voidStunGroup,rig.burnoutGroup,rig.fusedHandOrb,rig.leftHandOrb,rig.rightHandOrb]);
   rig.root.traverse(node=>{
     if(!node.isMesh&&!node.isLine&&!node.isPoints)return;
@@ -43,7 +32,7 @@ export function bindGojoVoxelActor(rig, scene) {
     holder.add(orb);
     return {socket,holder,orb,original};
   });
-  const q=new T.Quaternion(), delta=new T.Quaternion(), scale=new T.Vector3(), a=new T.Vector3(), b=new T.Vector3();
+  const scale=new T.Vector3(), a=new T.Vector3(), b=new T.Vector3();
   const bodyHeight=model.userData.characterProfile.height;
   return {
     root, model, bones,
@@ -53,11 +42,7 @@ export function bindGojoVoxelActor(rig, scene) {
       root.rotation.y=rig.root.rotation.y;
       root.scale.setScalar(Number.isFinite(actor.body_height)&&actor.body_height>0
         ? actor.body_height/bodyHeight : LEGACY_SCALE*(actor.scale??1));
-      for(const {bone,drivers,bind,neutral} of stages){
-        q.identity();
-        for(let i=0;i<drivers.length;i++)q.multiply(delta.copy(drivers[i].quaternion).multiply(neutral[i]));
-        bone.quaternion.multiplyQuaternions(q,bind);
-      }
+      applyPose(actor);
       for(const {socket,holder} of mounts){
         socket.getWorldScale(scale);
         holder.scale.setScalar(rig.root.scale.x/Math.max(.0001,scale.x));

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-// Pure presentation of the DomainManager event stream. Two draws per owner:
+// Pure presentation of the DomainManager event stream. Four batched layers per owner:
 // actual damage radius (dust) and actual terrain propagation radius (fire).
 const positive=n=>Number.isFinite(n)&&n>0;
 const point=p=>Array.isArray(p)&&p.length===3&&p.every(Number.isFinite);
@@ -12,7 +12,7 @@ return mix(mix(hash2(i),hash2(i+vec2(1,0)),f.x),mix(hash2(i+vec2(0,1)),hash2(i+v
 `;
 function paint(geometry,uniforms,vertexShader,fragmentShader){
   const m=new THREE.Mesh(geometry,new THREE.ShaderMaterial({uniforms,vertexShader,fragmentShader,
-    depthWrite:false,transparent:true,side:THREE.DoubleSide,toneMapped:false}));
+    depthWrite:false,transparent:true,side:THREE.DoubleSide,forceSinglePass:true,toneMapped:false}));
   m.frustumCulled=false;return m;
 }
 function ashFloor(u){
@@ -52,9 +52,9 @@ function ashFloor(u){
     }`);
 }
 function flameSkirt(u){
-  // Forty folded flame vanes, each with a bifurcated shoulder, lift out of
+  // Sixty-four folded flame vanes, each with a bifurcated shoulder, lift out of
   // the embers. One mesh, no textures, no additive light on the whole screen.
-  const g=new THREE.BufferGeometry(),pos=[],sector=[],idx=[],sectors=40,rows=6;
+  const g=new THREE.BufferGeometry(),pos=[],sector=[],idx=[],sectors=64,rows=8;
   for(let i=0;i<sectors;i++){
     const angle=(i+.5)*Math.PI*2/sectors,seed=(i*137+57)%97/97;
     for(let j=0;j<=rows;j++)for(let k=0;k<3;k++){
@@ -66,18 +66,21 @@ function flameSkirt(u){
   return paint(g,u,`attribute vec2 sector;uniform float reach,terrainReach,front,charge,age,released,travel,heightSpan;varying vec3 brush;
   void main(){
     float h=position.y,s=position.x,seed=sector.y;
-    float lift=released>.5?(1.-smoothstep(.59,1.08,age/travel))*smoothstep(0.,.10,age):pow(charge,1.25);
-    float rad=released>.5?max(.09,front*(.48+.26*seed)):terrainReach*(.14+.70*seed);
-    float head=mix(3.1,9.7,seed)*(.83+.30*sin(3.*sector.x)+.19*sin(7.*sector.x));
+    // A serrated crown of hot tips trails the *actual* contact edge. Never
+    // cover a street the simulation has not reached (including in slow-mo).
+    float lift=released>.5?(1.-smoothstep(travel,travel+.29,age))*smoothstep(0.,.09,age):pow(charge,1.25);
+    float wake=min(front*.36,2.+7.*seed);
+    float rad=released>.5?front-wake:terrainReach*(.14+.70*seed);
+    float head=mix(4.6,16.,seed)*(.9+.25*sin(3.*sector.x)+.18*sin(7.*sector.x+age*9.));
     // In an excavated street the dust is below intact road height.
     // The plume fills the column between the real ignition floor and the
     // original cast centre, instead of disappearing beneath the rim.
     float breach=clamp(heightSpan-1.5,0.,7.)*(.72+.37*seed);
     float height=(released>.5?min(head+breach,front*(.61+.41*seed)+breach):(.28+.85*seed))*lift;
-    float width=released>.5?(1.18+1.00*seed):(.17+.16*seed);
+    float width=released>.5?(.53+.37*seed):(.17+.16*seed);
     float a=sector.x+s*.079*width*(1.-pow(h,1.6))+.086*h*h*sin(7.*seed+age*3.);
-    float curl=released>.5?(front*.24*h+height*.40*sin(2.55*h)):0.;
-    vec2 xz=vec2(cos(a),sin(a))*clamp(rad+curl,0.,reach);
+    float curl=released>.5?wake*(.89*sin(2.9*h)-.16*h):0.;
+    vec2 xz=vec2(cos(a),sin(a))*clamp(rad+curl,0.,released>.5?front:reach);
     gl_Position=projectionMatrix*modelViewMatrix*vec4(xz.x,.065+h*height*(1.-.23*abs(s)),xz.y,1.);
     brush=vec3(s,h,seed);
   }`,`varying vec3 brush;uniform float charge,released,age,travel;
@@ -87,33 +90,44 @@ function flameSkirt(u){
     float heat=clamp((1.-h)*.68+bevel*.43,0.,1.);
     vec3 col=mix(vec3(.42,.026,.005),vec3(1.,.235,.010),smoothstep(.16,.64+.11*sin(9.*h+seed*14.+s*4.),heat));
     col=mix(col,vec3(1.,.77,.30),smoothstep(.73,1.,heat));
-    float alpha=released>.5?(1.-smoothstep(.78,1.08,age/travel))*smoothstep(0.,.06,age):charge*.82;
+    // Ink red outer lobes and uneven gold tongues split with height.
+    float split=sin(13.*s+seed*27.+age*7.+h*6.)*.13+.10*sin(seed*19.-h*9.);
+    float cut=1.-smoothstep(.61,.93,h+split+.35*abs(s));
+    col=mix(col,vec3(1.,.96,.61),smoothstep(.78,.98,heat+.22*split));
+    float alpha=released>.5?(1.-smoothstep(travel,travel+.29,age))*smoothstep(0.,.06,age)*cut:charge*.82;
     alpha*=smoothstep(0.,.06,h)*(1.-smoothstep(.86,1.,h))*(.66+.33*bevel);
     if(alpha<.035)discard;gl_FragColor=vec4(col,alpha);
     #include <colorspace_fragment>
   }`);
 }
 function vaporPillar(u){
-  const geo=new THREE.CylinderGeometry(1,1,1,32,1,true);
+  const geo=new THREE.CylinderGeometry(1,1,1,48,12,true);
   geo.translate(0,.5,0);
-  return paint(geo,u,`varying vec2 vUv;uniform float vaporRadius,age,released,travel;
+  return paint(geo,u,`varying vec2 vUv;uniform float vaporRadius,age,released,travel,front;
   void main(){
     vUv=uv;
-    float r=max(.001,vaporRadius);
+    float r=min(vaporRadius,front);
     float rise=released>.5?smoothstep(0.,.18,age)*(1.-smoothstep(.78,1.18,age/max(.2,travel))):0.;
-    float h=mix(14.,115.,rise);
-    float flare=1.+.16*uv.y*uv.y+.06*sin(uv.y*12.-age*14.);
-    vec3 p=vec3(position.x*r*flare,position.y*h,position.z*r*flare);
+    float h=mix(4.,115.,rise);
+    float angle=uv.x*6.2831853;
+    float crown=smoothstep(.58,1.,uv.y);
+    h*=1.+crown*(.11*sin(7.*angle+age*6.)+.09*cos(11.*angle));
+    float flare=.70+.16*sin(uv.y*9.-age*7.)+.085*sin(6.*angle+uv.y*7.);
+    float w=min(front,r*flare);
+    vec3 p=vec3(position.x*w,position.y*h,position.z*w);
     gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
-  }`,`varying vec2 vUv;uniform float vaporRadius,age,released,travel;
+  }`,`varying vec2 vUv;uniform float vaporRadius,age,released,travel,front;
   ${noise}
   void main(){
     if(released<.5||vaporRadius<.5)discard;
     float fade=smoothstep(0.,.10,age)*(1.-smoothstep(.72,1.15,age/max(.2,travel)));
     float n=soil(vec2(vUv.x*10.,vUv.y*6.-age*3.2));
-    float band=smoothstep(.04,.22,vUv.y)*(1.-smoothstep(.74,1.,vUv.y));
+    float band=smoothstep(0.,.045,vUv.y)*(1.-smoothstep(.58,1.,vUv.y));
+    float plume=soil(vec2(vUv.x*32.,vUv.y*3.-age*4.));
+    band*=smoothstep(.09,.53,plume+.22*n-.25*vUv.y);
     vec3 col=mix(vec3(1.,.26,.02),vec3(1.,.92,.62),clamp(.45+.55*n*(1.-.45*vUv.y),0.,1.));
-    float alpha=fade*band*(.42+.46*n);
+    col=mix(vec3(.47,.016,.002),col,smoothstep(.18,.67,plume));
+    float alpha=fade*band*(.32+.47*n);
     if(alpha<.02)discard;gl_FragColor=vec4(col,clamp(alpha,0.,.88));
     #include <colorspace_fragment>
   }`);
@@ -128,7 +142,7 @@ function shockwaveRing(u){
     // must coincide with first coverage even at the far side of the ring.
     float r=max(.001,shockFront-3.*(1.-length(vPos))/.16);
     vec2 at=normalize(vPos)*r;
-    gl_Position=projectionMatrix*modelViewMatrix*vec4(at.x,clamp(heightSpan-.68,.82,6.),at.y,1.);
+    gl_Position=projectionMatrix*modelViewMatrix*vec4(at.x,clamp(heightSpan-1.34,.16,6.)+1.05*smoothstep(.84,1.,length(vPos)),at.y,1.);
   }`,`varying vec2 vPos;uniform float shockAlpha,shockDist,shockLive;
   void main(){
     if(shockDist<.5||shockAlpha<.015)discard;

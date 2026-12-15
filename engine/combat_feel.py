@@ -226,6 +226,15 @@ class CombatFeelEngine:
             **data,
         })
 
+    @staticmethod
+    def _blue_contact(game, kind, point):
+        # AI and directed casts have a physical carrier AND a lingering field.
+        # Its impact is not a manual detonation. Keep the independent anchor
+        # alive for steering/fusion, and never infer a hit from its removal.
+        record = getattr(getattr(game, "_anime_director", None), "record_blue_resolution", None)
+        if record is not None:
+            record(kind, point, None, radius=scene_skills.rule("lapse_blue").radius)
+
     def record_projectile_event(self, proj, kind: str, point, **extra):
         self._record_projectile_receipt(proj.identifier, proj.owner_id, proj.skill_name, kind, point, **extra)
 
@@ -810,6 +819,8 @@ class CombatFeelEngine:
                         # A breached wall vents pressure, but the carrier can still hit a body.
                         self.record_projectile_event(proj, "red_impact" if stopped else "red_pierce",
                                                      impact, target_kind="terrain")
+                    elif proj.skill_name == "lapse_blue":
+                        self._blue_contact(game, "impact" if stopped else "pierce", impact)
                     if stopped:
                         proj.position[:] = impact
                         self._resolve_loadout_terminal(game, proj, "on_block", impact, reason="terrain")
@@ -1093,6 +1104,8 @@ class CombatFeelEngine:
                         )
                     if actual > 0.0:
                         self._finish_native_purple(game, proj, (cx, cy, cz), "actor")
+                    if proj.skill_name == "lapse_blue" and actual > 0.0:
+                        self._blue_contact(game, "impact", (cx, cy, cz))
                     if proj.skill_name == "reversal_red" and actual > 0.0:
                         self.record_projectile_event(proj, "red_impact", (cx, cy, cz),
                                                      target_kind="actor", target_id=target.identifier)

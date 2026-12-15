@@ -897,7 +897,9 @@ class ArenaBridge:
         if actor.preset == "mahoraga":
             stacks = max(actor.adaptation_stacks.values(), default=0)
             tags.append(f"WHEEL {stacks}/4")
-        if actor.domain_clashed:
+        # domain_clashed is historical (used by duel progression), not live.
+        field = self.game.domain_manager.active.get(actor.identifier)
+        if field is not None and field.clashing:
             tags.append("CLASH")
         if actor.preset == shinjuku_duel.SUKUNA_PRESET and getattr(actor, "_world_slash_unlocked", False):
             tags.append("WORLD SLASH")
@@ -999,6 +1001,9 @@ class ArenaBridge:
                     "body_breaks": sorted(body_links.broken(actor)),
                     "severed_parts": sorted(str(part) for part in getattr(actor, "severed_parts", ())),
                     "falling_blossom": round(float(getattr(actor, "falling_blossom_remaining", 0.0)), 2),
+                    **({"blossom_counter_at": round(actor._blossom_counter_at, 6)}
+                       if getattr(actor, "falling_blossom_remaining", 0.) > 0.
+                       and hasattr(actor, "_blossom_counter_at") else {}),
                     "phase": int(getattr(actor, "phase", 1)),
                     "target": opponent.identifier if opponent is not None else "",
                 }

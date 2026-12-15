@@ -79,3 +79,21 @@ test("Blue never fabricates a burst from missing fields, fusion or malformed rec
   assert.equal(orbs.size, 1);
   assert.equal(fx.diagnostics.active, 0);
 });
+
+test("carrier contact pops without detonating an anchor; pierce is smaller and never replayed", () => {
+  const scene = new Scene(), fx = new BlueResolutionFx(scene);
+  const flow = makeBlueCompression(true), orbs = new Map([["persist", {flow}]]);
+  const hits = [{...burst,field_id:"persist",kind:"pierce"}, {...burst,seq:2,kind:"impact"}];
+  fx.sync(hits,orbs);
+  fx.sync(hits,orbs);
+  assert.equal(fx.diagnostics.contacts,2);
+  assert.equal(fx.diagnostics.detonated,0);
+  assert.equal(orbs.get("persist").flow,flow);
+  assert.equal(fx.lightPulse,null);
+  fx.update(.075);
+  assert.equal(fx.lightPulse,fx.active[1]);
+  assert.ok(fx.active[0].radius < fx.active[1].radius);
+  for (let i=0; i<12; ++i) fx.update(.08);
+  assert.equal(fx.lightPulse,null);
+  assert.equal(scene.children.length,0);
+});

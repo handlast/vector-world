@@ -63,3 +63,16 @@ test("Concurrent releases reuse bounded shared geometry and disappear on round r
   fx.reset();
   assert.equal(fx.diagnostics.active, 0);
 });
+
+test("pressure fragments travel out of the contact face, never flare on a timeout", () => {
+  const scene = new Scene(), fx = new RedResolutionFx(scene);
+  fx.sync([hit]);
+  const {shards} = fx.update(.04);
+  const start = shards.scale.x;
+  assert.ok(shards.isInstancedMesh && shards.visible && shards.material.depthTest);
+  fx.update(.1);
+  assert.ok(shards.scale.x > start && shards.scale.x <= 1);
+  fx.update(.5);
+  fx.sync([{...hit,seq:10,kind:"red_expire"}]);
+  assert.equal(shards.visible,false);
+});

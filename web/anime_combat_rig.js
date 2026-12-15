@@ -1,3 +1,4 @@
+import { ExteriorStride } from "./arena/adult_exterior_motion.js";
 import * as THREE from "three";
 import { makePurpleEnergy, setPurpleEnergy, purpleChargeCompression } from "./purple_energy_fx.js";
 import { gojoCastBeat, gojoCastKind } from "./gojo_cast_motion.js";
@@ -231,6 +232,7 @@ export class AnimeCombatRig {
     this.shape = shape;
     this.scaleTarget = new THREE.Vector3();
     this.duelMotion = new DuelMotionMemory();
+    if (preset === "gojo_satoru" || preset === "ryomen_sukuna") this.stride = new ExteriorStride();
     this.duelDisplay = null;
     const isAgito = preset === "merged_beast_agito";
     const isMahoraga = preset === "mahoraga";
@@ -1538,6 +1540,7 @@ export class AnimeCombatRig {
       }
     }
 
+    this.stride?.apply(this, actorState, action, dt);
     if (slash?.hit?.hold > 0 && action !== "stun") {
       const weight = slash.hit.hold;
       const [fromX, , fromZ] = slash.hit.direction;

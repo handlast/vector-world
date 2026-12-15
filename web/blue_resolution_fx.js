@@ -1,7 +1,9 @@
 import * as THREE from "three";
 import { makeBlueCompression, updateBlueCompression } from "./blue_compression_fx.js";
 
-const PINCH = .13, SNAP = .49, FADE = .40;
+import { makeBurstSplinters } from "./orb_burst_splinters.js";
+
+const PINCH = .13, SNAP = .61, FADE = .40;
 
 // A broken cobalt wavefront, not a full-screen flash or an extra damage zone.
 // Its maximum distance is the radius of this particular authoritative burst.
@@ -40,34 +42,14 @@ function makeFront() {
         float a = max(snap*.83, max(rim*(.28+.68*tear),edge*(.38+.62*tear)));
         // If the player is inside, show faint torn filaments instead of
         // either a blank frame or a bright, opaque solid filling the view.
-        a = mix(a,.31*tear*tear,nearEye);
+        float corona = 1.-smoothstep(.015,.07,abs(v-.72+.085*roll));
+        a = max(a,.58*corona*tear);
+        a = mix(a,.24*tear*tear,nearEye);
         gl_FragColor = vec4(col,a*(1.-smoothstep(.25,1.,phase)));
       }`,
   }));
   shell.name = "blue-fractured-wavefront";
   return shell;
-}
-
-// Tapered splinters on a Fibonacci sphere, submitted in one draw.
-function makeSplinters() {
-  const count = 34;
-  const mesh = new THREE.InstancedMesh(new THREE.OctahedronGeometry(1),
-    new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, toneMapped: false }), count);
-  const axis = new THREE.Vector3(0, 0, 1), dir = new THREE.Vector3();
-  const transform = new THREE.Object3D(), tint = new THREE.Color();
-  for (let i = 0; i < count; ++i) {
-    const y = (2 * i + 1) / count - 1, r = Math.sqrt(1 - y*y), a = 2.399963*i;
-    dir.set(Math.sin(a)*r, y, Math.cos(a)*r);
-    const length = .07 + .15*Math.sin(a*1.55)**2;
-    transform.position.copy(dir).multiplyScalar(.72 + .28*Math.cos(a*4.1)**2 - length);
-    transform.quaternion.setFromUnitVectors(axis, dir);
-    transform.scale.set(.022, .011, length);
-    transform.updateMatrix();
-    mesh.setMatrixAt(i, transform.matrix);
-    mesh.setColorAt(i, tint.setHex([0x136aff, 0xeafcff, 0x48cbff][i%3]));
-  }
-  mesh.name = "blue-snap-splinters";
-  return mesh;
 }
 
 function retire(fx) {
@@ -88,7 +70,7 @@ export class BlueResolutionFx {
 
   clear() {
     this.active.forEach(retire);
-    this.active.length = this.lastSeq = this.detonated = this.expired = 0;
+    this.active.length = this.lastSeq = this.detonated = this.expired = this.contacts = 0;
     this.lastKind = null;
   }
 
@@ -99,29 +81,34 @@ export class BlueResolutionFx {
     for (const e of receipts) {
       if (!Number.isSafeInteger(e?.seq) || e.seq <= this.lastSeq ||
           !Array.isArray(e.point) || e.point.length !== 3 || !e.point.every(Number.isFinite)) continue;
-      const burst = e.kind === "detonated";
+      const contact = e.kind === "impact" || e.kind === "pierce";
+      const burst = contact || e.kind === "detonated";
       if (burst ? !(Number.isFinite(e.radius) && e.radius > 0)
                 : e.kind !== "expired" || !(Number.isFinite(e.field_radius) && e.field_radius > 0)) continue;
       this.lastSeq = e.seq;
       this.lastKind = e.kind;
-      if (burst) ++this.detonated;
+      if (contact) ++this.contacts;
+      else if (burst) ++this.detonated;
       else ++this.expired;
       if (this.active.length >= 8) retire(this.active.shift());
-      const prev = orbs.get(e.field_id)?.flow;
+      const prev = contact ? null : orbs.get(e.field_id)?.flow;
       const flow = prev?.kind === "blue" ? prev : makeBlueCompression(true);
       if (prev === flow) orbs.delete(e.field_id);
       const group = new THREE.Group();
-      group.name = burst ? "blue-detonation" : "blue-expiry";
+      group.name = contact ? "blue-carrier-" + e.kind : burst ? "blue-detonation" : "blue-expiry";
       group.position.fromArray(e.point);
       flow.root.position.set(0, 0, 0);
-      const scale = e.field_radius > 0 ? e.field_radius : e.radius * .4;
+      const radius = e.kind === "pierce" ? e.radius * .46 : e.radius;
+      const scale = e.field_radius > 0 ? e.field_radius : radius * .4;
       flow.root.scale.setScalar(scale);
       group.add(flow.root);
       const fx = { group, flow, scale, age: 0, phase: burst ? "pinch" : "collapse" };
       if (burst) {
         fx.front = makeFront();
-        fx.shards = makeSplinters();
-        fx.radius = e.radius;
+        fx.shards = makeBurstSplinters("blue");
+        fx.radius = radius;
+        fx.pinch = contact ? .055 : PINCH;
+        fx.snap = e.kind === "pierce" ? .31 : SNAP;
         fx.shards.visible = fx.front.visible = false;
         group.add(fx.front, fx.shards);
       }
@@ -134,18 +121,18 @@ export class BlueResolutionFx {
     for (let i = this.active.length - 1; i >= 0; --i) {
       const fx = this.active[i];
       fx.age += THREE.MathUtils.clamp(dt, 0, .08);
-      if (fx.age >= (fx.front ? PINCH + SNAP : FADE)) {
+      if (fx.age >= (fx.front ? fx.pinch + fx.snap : FADE)) {
         retire(fx);
         this.active.splice(i, 1);
         continue;
       }
-      if (!fx.front || fx.age < PINCH) {
-        const t = fx.age / (fx.front ? PINCH : FADE);
+      if (!fx.front || fx.age < fx.pinch) {
+        const t = fx.age / (fx.front ? fx.pinch : FADE);
         fx.flow.elapsed += Math.max(0, dt) * (1 + 2*t);
         updateBlueCompression(fx.flow);
         fx.flow.root.scale.setScalar(fx.scale * (1 - t*t));
       } else {
-        const t = (fx.age - PINCH) / SNAP;
+        const t = (fx.age - fx.pinch) / fx.snap;
         fx.phase = "burst";
         fx.flow.root.visible = false;
         fx.shards.visible = fx.front.visible = true;
@@ -157,8 +144,16 @@ export class BlueResolutionFx {
     }
   }
 
+  get lightPulse() {
+    // Reuse the arena's one dynamic light. No lights per shard or receipt.
+    for (let i = this.active.length - 1; i >= 0; --i) {
+      if (this.active[i].phase === "burst") return this.active[i];
+    }
+    return null;
+  }
+
   get diagnostics() {
-    return {active: this.active.length, detonated: this.detonated, expired: this.expired,
+    return {active: this.active.length, detonated: this.detonated, contacts: this.contacts, expired: this.expired,
       lastKind: this.lastKind, phase: this.active.at(-1)?.phase ?? null};
   }
 }

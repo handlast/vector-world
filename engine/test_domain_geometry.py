@@ -106,10 +106,37 @@ class SphereDomainRulesTest(unittest.TestCase):
                 collapse = [e for e in manager.domain_events if e["kind"] == "collapse"]
                 self.assertEqual([e["owner"] for e in collapse], ["shrine", "void"])
                 self.assertEqual({e["reason"] for e in collapse}, {"mutual"})
+                self.assertEqual({e["owner"]: e["cause"] for e in collapse},
+                                 {"shrine": "caster_broken", "void": "shell_broken"})
                 self.assertEqual({e["at"] for e in collapse}, {0.1})
                 self.assertEqual({e["target"] for e in collapse}, {None})
                 self.assertGreater(a.domain_burnout, 0)
                 self.assertGreater(b.domain_burnout, 0)
+
+    def test_mutual_expiry_is_not_a_forced_shatter(self):
+        a = actor("void", "a", 0, skill=VOID.domain_id)
+        b = actor("shrine", "b", 2, skill=SHRINE.domain_id)
+        game, manager = world(a, b), DomainManager()
+        manager.expand(game, a, replace(VOID, duration=.05))
+        manager.expand(game, b, replace(SHRINE, duration=.05))
+        manager.update(game, .05)
+        events = [e for e in manager.domain_events if e["kind"] == "collapse"]
+        self.assertEqual([(e["reason"], e["cause"]) for e in events], [("mutual", "expired")] * 2)
+
+    def test_blossom_clocks_run_across_active_and_empty_fields(self):
+        a = actor("void", "a", 0, skill=VOID.domain_id)
+        game, manager = world(a), DomainManager()
+        manager.activate_falling_blossom(game, a, duration=.25)
+        cd = a._fbe_cooldown
+        manager.update(game, .1)
+        self.assertAlmostEqual(a.falling_blossom_remaining, .15)
+        manager.expand(game, a, replace(VOID, duration=.1))
+        manager.update(game, .1)
+        self.assertFalse(manager.active)
+        self.assertAlmostEqual(a.falling_blossom_remaining, .05)
+        manager.update(game, .1)
+        self.assertEqual(a.falling_blossom_remaining, 0.)
+        self.assertAlmostEqual(a._fbe_cooldown, cd - .3)
 
     def test_caster_failure_does_not_break_other_shell_and_survivor_resumes(self):
         a = actor("void", "a", 0, skill=VOID.domain_id)

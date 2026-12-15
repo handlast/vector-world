@@ -724,7 +724,7 @@ class DomainManager:
             self._emit(game, f"领域展开 · {spec.display_name} ({spec.domain_type.upper()} Lv.{spec.tier})")
         return inst
 
-    def _collapse_domain(self, game, dom, reason, at, *, winner=None, point=None):
+    def _collapse_domain(self, game, dom, reason, at, *, winner=None, point=None, cause=None):
         self._cancel_furnace(dom, at, reason)
         self.active.pop(dom.owner_id, None)
         self._prune_void_locks()
@@ -734,7 +734,10 @@ class DomainManager:
         owner = self._actors(game).get(dom.owner_id)
         if owner is not None:
             owner.domain_burnout = max(float(getattr(owner, "domain_burnout", 0.0)), dom.spec.burnout_seconds)
-        self._record("collapse", at, dom.owner_id, target=winner, point=point or dom.center, reason=reason)
+        # Mutual is an outcome, not the reason this particular field broke.
+        # Keep the old outcome while distinguishing expiry from a forced break.
+        self._record("collapse", at, dom.owner_id, target=winner, point=point or dom.center,
+                     reason=reason, coverage={"cause": cause} if cause else None)
         vre = getattr(game, "vector_rule_engine", None)
         if vre is not None and hasattr(vre, "record_rule"):
             vre.record_rule("R78", f"领域结界破碎·碎片离心飞散 ({dom.spec.display_name})",
@@ -816,6 +819,13 @@ class DomainManager:
     def _lock_void(self, dom, actor):
         if not hasattr(actor, "_void_lock_sources"):
             actor._void_lock_sources = {}
+        # A committed parry is still a voluntary response. Otherwise its
+        # frozen timer can reduce incoming damage and riposte during exposure.
+        if not actor._void_lock_sources and getattr(actor, "_tactical_active_timer", 0.) > 0.:
+            actor._active_counter = None
+            actor._tactical_active_timer = 0.
+            actor._tactical_state = "neutral"
+            actor._tactical_tag = ""
         actor._traverse_drive = 0.
         actor._void_lock_sources[dom.owner_id] = dom
         self._locked_targets[actor.identifier] = actor
@@ -836,10 +846,11 @@ class DomainManager:
         if resistance <= 0.0 or not target.alive:
             return False
         damage *= resistance
-        if (
+        countered = (
             float(getattr(target, "falling_blossom_remaining", 0.0)) > 0.0
             and dom.spec.sure_hit_effect in ("endless_slash", "sword_barrage")
-        ):
+        )
+        if countered:
             damage *= FALLING_BLOSSOM_DAMAGE_MULT
         before = target.hp
         if dom.spec.sure_hit_effect == "info_overload":
@@ -856,6 +867,9 @@ class DomainManager:
         else:
             target.hp = max(0.0, target.hp - damage)
         applied = max(0.0, before - target.hp)
+        if countered and applied > _EPSILON:
+            # Stamp actual mitigated contacts, before any automatic healing.
+            target._blossom_counter_at = at
         combat_feel.confirm_player_hit(self._actors(game).get(dom.owner_id), target, applied)
         if dom.spec.sure_hit_effect == "endless_slash":
             body_links.record_hit(game, target, "malevolent_shrine", applied)
@@ -888,7 +902,8 @@ class DomainManager:
             dom = self.active[oid]
             simultaneous = sorted(rivals[oid] & losses.keys())
             winner = None if simultaneous else next(iter(sorted(rivals[oid])), None)
-            self._collapse_domain(game, dom, "mutual" if simultaneous else cause, at, winner=winner, point=point)
+            self._collapse_domain(game, dom, "mutual" if simultaneous else cause, at,
+                                  winner=winner, point=point, cause=cause if simultaneous else None)
 
     def _collect_losses(self, actors, shell_contacts):
         losses = {}
@@ -903,6 +918,17 @@ class DomainManager:
             elif dom.remaining <= _EPSILON:
                 losses[oid] = ("expired", None)
         return losses
+
+    @staticmethod
+    def _advance_falling_blossom(actors, dt):
+        # This buff can outlive the last field, or be cast before one opens.
+        for actor in actors:
+            fbe = float(getattr(actor, "falling_blossom_remaining", 0.0))
+            if fbe > 0.0:
+                actor.falling_blossom_remaining = max(0.0, fbe - dt)
+            fbe_cd = float(getattr(actor, "_fbe_cooldown", 0.0))
+            if fbe_cd > 0.0:
+                actor._fbe_cooldown = max(0.0, fbe_cd - dt)
 
     def update(self, game, dt: float):
         if dt <= 0.0:
@@ -933,6 +959,7 @@ class DomainManager:
         if self._furnace_waves:
             self._step_furnace_waves(game, actors, dt)
         if not self.active:
+            self._advance_falling_blossom(actors, dt)
             return
 
         pairs = self._choose_pairs()
@@ -1008,13 +1035,7 @@ class DomainManager:
         self._resolve_losses(game, at, self._collect_losses(by_id, contacts), self._choose_pairs())
         self._refresh_clash(game, at)
         self._prune_void_locks()
-        for actor in actors:
-            fbe = float(getattr(actor, "falling_blossom_remaining", 0.0))
-            if fbe > 0.0:
-                actor.falling_blossom_remaining = max(0.0, fbe - dt)
-            fbe_cd = float(getattr(actor, "_fbe_cooldown", 0.0))
-            if fbe_cd > 0.0:
-                actor._fbe_cooldown = max(0.0, fbe_cd - dt)
+        self._advance_falling_blossom(actors, dt)
         if self.active:
             shrines = [d for d in self.active.values() if d.spec.sure_hit_effect == "endless_slash"]
             for actor in actors:

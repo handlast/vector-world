@@ -180,6 +180,14 @@ def release_shadow(game, owner, kind, target, *, rescue_field=None):
                     actor.register_adaptation(family)
         else:
             p.agito_id = ident
+    # Dynamic glyph builders use legacy valley terrain. Seat a new or
+    # recalled shadow immediately, before its first public snapshot; borrow
+    # the summoner's elevation only as a ceiling for the live support query.
+    coll = getattr(game, "collision", None)
+    if getattr(coll, "vector_buildings", None) is not None:
+        x, z = actor.anchor
+        actor.base_y = float(coll.support_height(x, owner.base_y, z))
+        actor._jump_vy = 0.0
     # Only commit a receipt once the authoritative world actually produced a live
     # entity; the ledger never invents hitpoints, upgrades, or a second body.
     p.ledger.manifest(kind, actor.identifier)

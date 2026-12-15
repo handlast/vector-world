@@ -1,3 +1,4 @@
+import { bindAdultExterior } from "./arena/adult_exterior_motion.js";
 import { bindSummonCombatMotion } from "./summon_combat_motion.js";
 import * as THREE from "three";
 import { createAdult } from "./previews/character-voxel/adults/adults.mjs";
@@ -55,6 +56,7 @@ export function bindVoxelRosterActor(preset, rig, scene) {
   // the floating halo; a whole-mesh AABB both shrinks the body and skins
   // tens of thousands of vertices on the first visible frame.
   const motion = spec.make === createSummon ? bindSummonCombatMotion(built, rig) : null;
+  const adult = spec.make === createAdult ? bindAdultExterior(rig,new Map(Object.entries(built.bones))) : null;
   const box = motion ? null : new THREE.Box3().setFromObject(model);
   const baseHeight = motion ? model.userData.height : Math.max(0.1, box.max.y - box.min.y);
   if (Number.isFinite(box?.min.y)) model.position.y -= box.min.y;
@@ -94,7 +96,8 @@ export function bindVoxelRosterActor(preset, rig, scene) {
         ? actor.body_height
         : spec.fallbackHeight * (actor.scale ?? 1);
       root.scale.setScalar(targetHeight / baseHeight);
-      if (motion) motion(actor, timeS, Math.min(.1, Math.max(0,dt)));
+      if (adult) adult.update(actor);
+      else if (motion) motion(actor, timeS, Math.min(.1, Math.max(0,dt)));
       else if (typeof built.update === "function") {
         built.update(timeS, resolveAction(actor, spec));
       }

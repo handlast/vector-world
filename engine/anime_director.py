@@ -559,7 +559,8 @@ class AnimeBattleDirector:
             ox, oy, oz = combo.dash_origin
             tx, ty, tz = combo.dash_target
             boss_ai.resolve_actor_motion(bridge.game, attacker, ox + (tx - ox) * ease, oz + (tz - oz) * ease, allow_wall_pass=False)
-            attacker.base_y = oy + (ty - oy) * ease + math.sin(t * math.pi) * 1.4
+            if getattr(attacker, "preset", "") != "mahoraga":
+                attacker.base_y = oy + (ty - oy) * ease + math.sin(t * math.pi) * 1.4
         elif action_name == "combo_launch":
             # Launch defender smoothly upward into the air (Mahoraga stays strictly grounded!)
             if t >= 0.35 and getattr(defender, "preset", "") != "mahoraga":
@@ -702,11 +703,11 @@ class AnimeBattleDirector:
             combo.step_elapsed = 0.0
             combo.hit_applied = False
             if combo.step_index >= len(COMBO_SCRIPT):
-                # Cleanly finish combo & snap grounded (Mahoraga strictly 0.0)
+                # Only animated launches need a landing correction.
                 coll = getattr(bridge.game, "collision", None)
                 for _fa in (attacker, defender):
                     if getattr(_fa, "preset", "") == "mahoraga":
-                        _fa.base_y = 0.0
+                        continue  # already grounded by support physics
                     elif coll is not None and hasattr(coll, "support_height"):
                         _fa.base_y = max(0.0, float(coll.support_height(float(_fa.anchor[0]), float(_fa.base_y), float(_fa.anchor[1]))))
                     else:
@@ -1232,10 +1233,8 @@ class AnimeBattleDirector:
 
     def step(self, bridge, dt: float):
         self._hud_clock += max(0.0, dt)
-        for _ma in bridge.game.roster.actors.values():
-            if getattr(_ma, "preset", "") == "mahoraga":
-                _ma.base_y = 0.0
-                _ma._jump_vy = 0.0
+        # Ground-bound is not Y=0. Physics already tracks live pavement,
+        # roofs, trenches and falling velocity; the director observes them.
         self._step_gojo_limitless_and_rct(bridge, dt)
         if dt > 0:
             blue_field.observe_casts(bridge)
@@ -1298,14 +1297,11 @@ class AnimeBattleDirector:
             elif target is not None and target.alive:
                 chant.target_pos = (float(target.anchor[0]), float(target.base_y) + 2.4, float(target.anchor[1]))
 
+            levitate = chant.fps_direction is None and getattr(actor, "preset", "") != "mahoraga"
             if not chant.released:
                 total_chant_time = spec.beat_interval * len(spec.beats)
                 progress = min(1.0, chant.elapsed / max(0.2, total_chant_time))
-                if chant.fps_direction is not None:
-                    pass  # voluntary movement and support physics own elevation
-                elif getattr(actor, "preset", "") == "mahoraga":
-                    actor.base_y = 0.0
-                else:
+                if levitate:
                     target_y = chant.base_y_saved + spec.levitate_height * math.sin(progress * math.pi * 0.5)
                     actor.base_y += (target_y - actor.base_y) * min(1.0, dt * 8.5)
 
@@ -1328,10 +1324,10 @@ class AnimeBattleDirector:
                     self._release_chant(bridge, chant)
             else:
                 chant.release_hold -= dt
-                if chant.fps_direction is None:
+                if levitate:
                     actor.base_y += (chant.base_y_saved - actor.base_y) * min(1.0, dt * 5.0)
                 if chant.release_hold <= 0.0:
-                    if chant.fps_direction is None:
+                    if levitate:
                         actor.base_y = chant.base_y_saved
                     self._set_action(actor.identifier, "idle", 0.3)
                     self.active_chant = None
