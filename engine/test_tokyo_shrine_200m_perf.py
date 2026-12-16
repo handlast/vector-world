@@ -264,8 +264,8 @@ class TokyoShrine200mPerfTest(unittest.TestCase):
 
     def test_real_websocket_vector1_delta_and_collision_consistency(self):
         class Tokyo200mBridge(ArenaBridge):
-            def __init__(self, scene_id="tokyo_10km"):
-                super().__init__("tokyo_10km")
+            def __init__(self, scene_id="tokyo_10km", **options):
+                super().__init__("tokyo_10km", **options)
                 self._cast_done = False
 
             def advance(self, dt: float):

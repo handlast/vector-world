@@ -1754,6 +1754,26 @@ def _vaporize_block(game, blk: RigidBlock):
     blk.omega[:] = 0.0
 
 
+def _shrine_recut_settled_prefix(game, field, blk, count):
+    """Thin an oversized settled block without moving its remaining vectors."""
+    ids = blk.indices[:count]
+    field.record_cut(game, ids, material_classifier=classify_material)
+    field.record_dust(game, ids)
+    game.rasterizer.active[ids] = False
+    game.erased_env_indexes.update(ids.tolist())
+    _remove_block_support(game, blk)
+    del game._settled_debris[int(blk.indices[0])]
+    # Replace the record instead of mutating it: a chunk can still reference
+    # the old settled block. That reference is pruned by the regular pass.
+    local = blk.local_pts[count:]
+    remaining = RigidBlock(
+        blk.indices[count:], blk.base_positions[count:], local, blk.centroid.copy(),
+        blk.velocity.copy(), blk.omega.copy(), float(max(.35, -local[:, 1].min())),
+        settled=True, fracture_stage=blk.fracture_stage,
+    )
+    _settle_block(game, remaining, _ground_height_fn(game))
+
+
 def _prune_rubble_surfaces_near(game, center: np.ndarray, radius: float):
     collision = getattr(game, "collision", None)
     if collision is None or not getattr(collision, "rubble_surfaces", None):
@@ -1820,16 +1840,40 @@ def _process_existing_debris_interaction(game, mode: str, center: np.ndarray, ra
             owner = int(vector_collision.owner[b.indices[0]])
             if owner >= 0:
                 by_body.setdefault(owner, []).append(b)
-        remaining = 4 * MAX_INDICES_PER_CAST
+        budget = remaining = 4 * MAX_INDICES_PER_CAST
         for owner in sorted(by_body):
+            if not remaining:
+                break
             group = by_body[owner]
             size = sum(len(b.indices) for b in group)
-            if size > remaining:
+            if remaining < size <= budget:
+                # It can fit as a whole on another pulse.
                 continue
-            points = np.concatenate([b.local_pts + b.centroid for b in group])
-            if domain_field.inside(points).all():
-                recut.update(id(b) for b in group)
-                remaining -= size
+            if size <= remaining:
+                points = np.concatenate([b.local_pts + b.centroid for b in group])
+                if domain_field.inside(points).all():
+                    recut.update(id(b) for b in group)
+                    remaining -= size
+                continue
+
+            # An owner larger than the entire allowance would otherwise be
+            # bypassed forever. Finish the old full-block path where possible,
+            # then trim stationary geometry without promoting moving rubble.
+            # Keep the conservative boundary check, without concatenating a
+            # whole collapsed building's pose just to test its eligibility.
+            if not all(domain_field.inside(b.local_pts + b.centroid).all() for b in group):
+                continue
+            for blk in sorted(group, key=lambda b: int(b.indices[0])):
+                if not remaining:
+                    break
+                count = len(blk.indices)
+                if count <= remaining:
+                    recut.add(id(blk))
+                    remaining -= count
+                elif game._settled_debris.get(int(blk.indices[0])) is blk:
+                    _shrine_recut_settled_prefix(game, domain_field, blk, remaining)
+                    devoured_voxels += remaining
+                    remaining = 0
 
     if recut and pending_park:
         for blk in pending_park:
