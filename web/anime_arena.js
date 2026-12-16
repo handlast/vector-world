@@ -33,8 +33,6 @@ import { DismantleContactFx } from "/dismantle_contact_fx.js";
 import { SlashSpreadFx } from "/slash_spread_fx.js";
 import { SurfaceCutFx } from "/surface_cut_fx.js";
 import { VectorSurfaceRelief } from "/vector_surface_relief.js";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { VRMLoaderPlugin, VRMUtils } from "/vendor/three-vrm/three-vrm.module.min.js";
 import { VectorArenaRenderer } from "/vector_renderer.js";
 import { MacroCityRenderer } from "/macro_city_renderer.js";
 import { ShibuyaWardRenderer } from "/shibuya_ward_renderer.js";
@@ -968,7 +966,6 @@ function makeUnknown(preset) {
 
 function normalizeExternalModel(source, vrm = null) {
   const model = vrm ? source : source.clone(true);
-  if (vrm) VRMUtils.rotateVRM0(vrm);
   const bounds = new THREE.Box3().setFromObject(model);
   const size = bounds.getSize(new THREE.Vector3());
   const scale = 5.5 / Math.max(0.001, size.y);
@@ -1470,10 +1467,12 @@ let shibuyaTowerGlbTemplate = null;
 let shibuyaTowerGlbRequested = false;
 const glbArenaShells = new Map();
 
-function initShibuyaTowerGlb() {
+async function initShibuyaTowerGlb() {
   if (shibuyaTowerGlbRequested) return;
   shibuyaTowerGlbRequested = true;
   try {
+    // This proxy is only used in the explicitly selected comparison view.
+    const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js");
     const glbLoader = new GLTFLoader();
     glbLoader.load(
       "/assets/models/shibuya_tower.glb",
@@ -4097,11 +4096,18 @@ async function loadExternalModel(file) {
   }
   const url = URL.createObjectURL(file);
   try {
+    // Native arena entry doesn't require optional external model parsers.
+    const [{ GLTFLoader }, { VRMLoaderPlugin, VRMUtils }] = await Promise.all([
+      import("three/addons/loaders/GLTFLoader.js"),
+      import("/vendor/three-vrm/three-vrm.module.min.js"),
+    ]);
     const loader = new GLTFLoader();
     loader.register((parser) => new VRMLoaderPlugin(parser));
     const gltf = await loader.loadAsync(url);
+    const vrm = gltf.userData.vrm ?? null;
+    if (vrm) VRMUtils.rotateVRM0(vrm);
     externalModel = gltf.scene;
-    externalVRM = gltf.userData.vrm ?? null;
+    externalVRM = vrm;
     const gojo = actors.get("gojo_satoru");
     if (gojo) {
       scene.remove(gojo.root);
