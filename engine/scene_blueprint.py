@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import math
 from collections import OrderedDict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -1878,6 +1878,43 @@ class MacroDistrictStreamer:
         return (self._visual_delta(previous_keys) if emit_delta and changed else None), cols
 
 
+def _compile_tokyo_footings(builder, prop_geometry, cell_pitch_ranges):
+    # The VEC1 shallow ground band (-.35 < Y < .45) also thins legacy
+    # structure cells centered on Y=0. Their top was buried in the pavement,
+    # leaving a horizontal gap to the next façade course. Re-author those
+    # existing structural cells, not a non-destructible skirt or collider.
+    # These widths match ArenaBridge's core/outer Tokyo façade budgets.
+    core_wall, outer_wall, lod_edge = 3.68, 5.85, 160.
+    for geo in prop_geometry:
+        if geo.collider.label not in ("midrise", "skyscraper"):
+            continue
+        rows = range(geo.start, geo.stop)
+        glyphs = builder.glyphs
+        footing = [i for i in rows if abs(glyphs[i].position[1]) < 1.e-6]
+        if not footing:
+            continue  # Already-grounded authored structures use their own pitch.
+        next_y = min((glyphs[i].position[1] for i in rows if glyphs[i].position[1] > .5), default=None)
+        if next_y is None:
+            continue
+        # Quantization can change either face by centimetres. A small real
+        # overlap makes footing stable under the same packed width as collision.
+        runs = []
+        for i in footing:
+            x, _, z = glyphs[i].position
+            outer = max(abs(x), abs(z)) > lod_edge
+            upper_width = outer_wall if outer else core_wall
+            top = next_y - upper_width * .5 + .12
+            width = outer_wall if outer or top + .13 > 3.98 else 3.98
+            center_y = max(.48, top - width * .5)
+            glyphs[i] = replace(glyphs[i], position=(x, center_y, z))
+            if runs and runs[-1][1] == i and runs[-1][2] == width:
+                a, _, pitch = runs.pop()
+                runs.append((a, i + 1, pitch))
+            else:
+                runs.append((i, i + 1, width))
+        cell_pitch_ranges.extend(runs)
+
+
 def build_scene_world(blueprint: SceneBlueprint, *, boss_preset: str | None = None, solid_roofs=False):
     """Compile a SceneBlueprint into a full WorldData + AtmosphereSettings + SpatialChunkIndex."""
     import world_game
@@ -1987,6 +2024,9 @@ def build_scene_world(blueprint: SceneBlueprint, *, boss_preset: str | None = No
         if macro:
             for hb in macro["buildings"][:16]:
                 colliders.append(world_game.BoxCollider(hb[0], hb[1], hb[2] * 0.5, hb[3] * 0.5, "shinjuku-landmark", height=hb[4]))
+
+    if metric_props:
+        _compile_tokyo_footings(builder, prop_geometry, cell_pitch_ranges)
 
     # 3) Bake local point lights into static scene architecture glyphs before adding Boss
     if auto_lights and builder.glyphs:
