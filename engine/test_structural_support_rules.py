@@ -183,7 +183,7 @@ class StructuralSupportRulesTest(unittest.TestCase):
         from unittest.mock import patch
         b, g, _ = self._fresh_parts()
         structures = g.collision.vector_buildings
-        self.assertEqual(len(structures.struct_roof_bins), 2)
+        self.assertEqual(len(structures.struct_roof_bins), 3)
         rng = np.random.default_rng(142)
         for collider, _ in b._building_geometry:
             if id(collider) not in structures.struct_roof_bins:

@@ -62,6 +62,15 @@
   },
   "explicit_links": [],
   "profiles": {
+    "shibuya2025-layout-v1:30d0dffc9e52": {
+      "name": "Station south rectangular shell",
+      "lattice": "survey_rectangle",
+      "story_height_m": 4.8,
+      "column_spacing_m": 4.8,
+      "interior_core_columns": true,
+      "glazing_ratio": 0.74,
+      "component_material_tiers": {}
+    },
     "shibuya2025-layout-v1:557eda346632": {
       "name": "QFRONT",
       "massing_class": "tall_curtain_tower",

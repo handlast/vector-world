@@ -57,15 +57,29 @@ def _cells(vectors, a, b, reach=0.0):
     half = np.column_stack((h, np.where((c[:,1] > -.35) & (c[:,1] < .45), h*.28, h), h))
     # Coarse buckets can contain hundreds of unrelated cells. Cull them in
     # bulk before the exact slab intersection and clipped-face operations.
+    frames = getattr(game, "building_frames", None)
+    keys = frames.keys[ids] if frames is not None else None
+    oriented = keys is not None and keys.any()
+    if oriented:
+        h_world = h * frames.expand[keys]
+        half[:, 0] = half[:, 2] = h_world
     lo, hi = c - half, c + half
     near = ((hi >= np.minimum(a,b)-reach) & (lo <= np.maximum(a,b)+reach)).all(axis=1)
+    previous, basis = 0, None
     for row in np.flatnonzero(near):
-        yield int(ids[row]), lo[row], hi[row]
+        if oriented and (key := keys[row]):
+            if previous != key:
+                previous, basis = key, frames.bases[key]
+            center = basis @ c[row]
+            half[row,0] = half[row,2] = h[row]
+            yield int(ids[row]), center-half[row], center+half[row], basis
+        else:
+            yield int(ids[row]), lo[row], hi[row], None
 
 
-def _entry(a, d, lo, hi):
+def _entry(a, d, lo, hi, *, inside=False):
     near, far, axis = -math.inf, 1.0, -1
-    for k in range(3):
+    for k in range(len(d)):
         if abs(d[k]) < 1e-9:
             if not lo[k] <= a[k] <= hi[k]:
                 return None
@@ -76,6 +90,8 @@ def _entry(a, d, lo, hi):
         far = min(far, y)
         if near > far:
             return None
+    if inside and near <= 0 <= far:
+        return 0., axis
     return (near, axis) if axis >= 0 and 0 <= near <= far else None
 
 
@@ -127,12 +143,20 @@ def pressure_face(vectors, start, end):
     a, d = np.asarray(start, dtype=float), np.subtract(end, start)
     half = np.array([.35, .20, .35])
     best = None
-    for i, lo, hi in _cells(vectors, start, end, .35):
-        hit = _entry(a, d, lo - half, hi + half)
+    for i, lo, hi, basis in _cells(vectors, start, end, .35):
+        if basis is None:
+            hit = _entry(a, d, lo - half, hi + half, inside=True)
+        else:
+            # Upright box vs translated world-aligned pressure probe:
+            # project onto all five distinct separating axes.
+            ext = abs(basis) @ half
+            world = ((hi + lo) * .5 @ basis)[::2]
+            span = ((hi - lo) * .5 @ abs(basis) + half)[::2]
+            hit = _entry(np.concatenate((basis @ a, a[::2])), np.concatenate((basis @ d, d[::2])),
+                         np.concatenate((lo-ext, world-span)), np.concatenate((hi+ext, world+span)),
+                         inside=True)
         if hit is not None and (best is None or hit[0] < best[0]):
             best = hit[0], i
-        elif (a >= lo - half).all() and (a <= hi + half).all():
-            return tuple(a), i
     return (tuple(a + d * best[0]), best[1]) if best else None
 
 
@@ -141,11 +165,15 @@ def first_face(vectors, start, end):
     a,b=np.asarray(start,dtype=float),np.asarray(end,dtype=float)
     d=b-a
     hit=None
-    for _,lo,hi in _cells(vectors,a,b):
-        entry=_entry(a,d,lo,hi)
+    last, origin, ray = None, a, d
+    for _,lo,hi,basis in _cells(vectors,a,b):
+        if basis is not last:
+            last = basis
+            origin, ray = (a,d) if basis is None else (basis @ a, basis @ d)
+        entry=_entry(origin,ray,lo,hi)
         if entry is not None and (hit is None or entry[0] < hit[0]):
             t,axis=entry
-            hit=(t,axis,-1.0 if d[axis]>0. else 1.0)
+            hit=(t,axis,-1.0 if ray[axis]>0. else 1.0)
     return hit
 
 
@@ -155,13 +183,17 @@ def trace(vectors, start, end, profile="blade", *, scale=1.):
     a, b = np.asarray(start, dtype=float), np.asarray(end, dtype=float)
     d = b - a
     hit = None
-    for i, lo, hi in _cells(vectors, a, b):
-        entry = _entry(a, d, lo, hi)
+    for i, lo, hi, basis in _cells(vectors, a, b):
+        origin, ray = (a,d) if basis is None else (basis @ a, basis @ d)
+        entry = _entry(origin, ray, lo, hi)
         if entry is not None and (hit is None or entry[0] < hit[0]):
-            hit = (*entry, i)
+            hit = (*entry, i, basis)
     if hit is None:
         return None
-    t, axis, first = hit
+    t, axis, first, frame = hit
+    world_p = a + t*d
+    if frame is not None:
+        a, d = frame @ a, frame @ d
     n = np.zeros(3)
     n[axis] = -1.0 if d[axis] > 0 else 1.0
     # Keep the same diagonal read on different wall orientations.
@@ -175,7 +207,7 @@ def trace(vectors, start, end, profile="blade", *, scale=1.):
     p = a + t * d
     marks = []
     reach = scale * max(math.hypot(x,y) for x,y in spec.outline)
-    for idx, lo, hi in _cells(vectors, p, p, reach + .04):
+    for idx, lo, hi, _ in _cells(vectors, world_p, world_p, reach + .04):
         face = lo[axis] if n[axis] < 0 else hi[axis]
         if vectors.owner[first] != vectors.owner[idx] or abs(face - p[axis]) > .035:
             continue
@@ -189,9 +221,10 @@ def trace(vectors, start, end, profile="blade", *, scale=1.):
                 poly = _clip(poly, k, hi[k], -1)
         if len(poly) < 3:
             continue
-        marks.append((idx, [(q + n * .016).tolist() for q in poly]))
+        clipped = np.asarray(poly) + n * .016
+        marks.append((idx, (clipped if frame is None else clipped @ frame).tolist()))
     marks.sort(key=lambda item: (item[0] != first, item[0]))
-    return p.tolist(), n.tolist(), marks[:MAX_CELLS]
+    return world_p.tolist(), (n if frame is None else n @ frame).tolist(), marks[:MAX_CELLS]
 
 
 def spiderweb_floor(vectors, segments, center, reach, *, max_marks=16, half_width=.095):

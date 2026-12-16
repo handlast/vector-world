@@ -18,6 +18,8 @@ function drawStream(source, fill) {
     return array;
   }
   const n = source.capacity;
+  // Only scenes with authored frames allocate this byte per visible instance.
+  const frames = source.frameKeys ? attribute("instanceFrame", new Uint8Array(n), 1) : null;
   const positions = attribute("instancePos", new Float32Array(n * 3), 3);
   const colors = attribute("instanceColorScale", new Uint8Array(n * 4), 4, true);
   const floors = attribute("instanceOuterFloor", new Uint8Array(n), 1);
@@ -31,9 +33,10 @@ function drawStream(source, fill) {
     geometry,
     emit(i, x, y, z, color, floor, material) {
       const j = count++, k = j * 3;
-      if (slots[j] === i && positions[k] === x && positions[k + 1] === y && positions[k + 2] === z &&
+      if (slots[j] === i && (!frames || frames[j] === source.frameKeys[i]) && positions[k] === x && positions[k + 1] === y && positions[k + 2] === z &&
           rgba[j] === color && floors[j] === floor && (!materials || materials[j] === material)) return;
       slots[j] = i;
+      if (frames) frames[j] = source.frameKeys[i];
       positions[k] = x;
       positions[k + 1] = y;
       positions[k + 2] = z;
@@ -67,7 +70,7 @@ export function createVisibleInstances(source) {
   const {posArray: pos, colorArray: color, materialArray, outerFloorArray} = source;
   const rgba = new Uint32Array(color.buffer);
   const matrix = new THREE.Matrix4(), lastMatrix = new THREE.Matrix4();
-  let lastVersion = -1;
+  let lastVersion = -1, lastFrames = null;
   const frustum = new THREE.Frustum();
   const eye = new THREE.Vector3();
   const outlineRangeSq = (OUTLINE_RANGE + 0.01) ** 2;
@@ -75,13 +78,15 @@ export function createVisibleInstances(source) {
     fill: fill.geometry,
     outline: outline.geometry,
     sourcePositions: pos,
+    framed: !!source.frameKeys,
     update(camera) {
       camera.updateWorldMatrix(true, false);
       eye.setFromMatrixPosition(camera.matrixWorld);
       matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
       // Every full packet and every position/color/material delta queues a
       // posAttr update. Even when the camera stops, authoritative changes win.
-      if (lastVersion === source.posAttr.version && lastMatrix.equals(matrix)) return;
+      if (lastVersion === source.posAttr.version && lastFrames === source.frameKeys && lastMatrix.equals(matrix)) return;
+      lastFrames = source.frameKeys;
       lastVersion = source.posAttr.version;
       lastMatrix.copy(matrix);
       frustum.setFromProjectionMatrix(matrix, camera.coordinateSystem);

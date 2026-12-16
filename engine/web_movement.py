@@ -12,6 +12,7 @@ import math
 import numpy as np
 
 import domain_shell_contact as shell
+from building_frames import footprint, clip_upright
 
 
 _CLEARANCE = 0.025
@@ -38,6 +39,15 @@ def swept_box_intervals(centers, half, start, delta):
     return lower, upper
 
 
+def swept_cells(game, ids, centers, half, start, delta, radius):
+    frames = getattr(game, "building_frames", None)
+    if frames is None or not (keys := frames.keys[ids]).any():
+        return swept_box_intervals(centers, half + radius, start, delta)
+    lower, upper = swept_box_intervals(centers, half*frames.expand[keys] + radius, start, delta)
+    clip_upright(frames, keys, centers, half, start, delta, radius, lower, upper)
+    return lower, upper
+
+
 def _nearby_boxes(game, solid, half_sizes, half_max, start, end, feet, head, radius, *, return_ids=False):
     raster = game.rasterizer
     slash = game.slash_system
@@ -49,7 +59,8 @@ def _nearby_boxes(game, solid, half_sizes, half_max, start, end, feet, head, rad
     # travel outside their original bucket; check their *current* positions.
     # This also works for rubble after the active rigid-body chunk settles.
     cell = slash.environment_cell_size
-    pad = half_max + radius
+    frames = getattr(game, "building_frames", None)
+    pad = (max(half_max, frames.half_max) if frames is not None else half_max) + radius
     low = (min(start[0], end[0]) - pad, feet - pad, min(start[1], end[1]) - pad)
     high = (max(start[0], end[0]) + pad, head + pad, max(start[1], end[1]) + pad)
     ranges = [range(math.floor(a / cell), math.floor(b / cell) + 1) for a, b in zip(low, high)]
@@ -85,7 +96,7 @@ class VectorBuildings:
     def __init__(self, game, geometry, half_sizes):
         self.game = game
         self.half_sizes = half_sizes
-        self.half_max = float(half_sizes.max(initial=0.0))
+        self.half_max = max(float(half_sizes.max(initial=0.0)), getattr(getattr(game, "building_frames", None), "half_max", 0.))
         self.solid = np.zeros(len(half_sizes), dtype=bool)
         self.owner = np.full(len(half_sizes), -1, dtype=np.int16)
         self.bodies = [indexes for _, indexes in geometry]
@@ -93,6 +104,7 @@ class VectorBuildings:
         self.cohesive_roots = set()
         self.roofs = {}
         self.struct_roof_bins = {}
+        self.struct_bin_width = {}
         self.walkable_storeys = set()
         # Flat-city glyph centers have zero thickness in the analytic floor,
         # but their VEC1 boxes do not. Index the authored XZ cells once;
@@ -153,11 +165,17 @@ class VectorBuildings:
                 self.walkable_storeys.add(key)
                 self.roofs[key] = np.asarray(struct_storeys, dtype=np.intp)
                 buckets = {}
+                frames = getattr(game, "building_frames", None)
+                frame = frames.keys[indexes[0]] if frames is not None else 0
+                expansion = frames.expand[frame] if frame else 1.
+                # Small, yawed owners need finer bins: their projected
+                # broad-phase box is wider, but usually has fewer storeys.
+                width = self.struct_bin_width[key] = 2 if frame else 4
                 for j in struct_storeys:
                     x, _, z = map(float, game.rasterizer.positions[j])
-                    reach = float(self.half_sizes[j]) + .58 + .35 + .001
-                    for bx in range(math.floor((x - reach) / 4), math.floor((x + reach) / 4) + 1):
-                        for bz in range(math.floor((z - reach) / 4), math.floor((z + reach) / 4) + 1):
+                    reach = float(self.half_sizes[j])*expansion + .58 + .35 + .001
+                    for bx in range(math.floor((x - reach) / width), math.floor((x + reach) / width) + 1):
+                        for bz in range(math.floor((z - reach) / width), math.floor((z + reach) / width) + 1):
                             buckets.setdefault((bx, bz), []).append(j)
                 self.struct_roof_bins[key] = {
                     cell: np.asarray(ids, dtype=np.intp) for cell, ids in buckets.items()
@@ -271,8 +289,8 @@ class VectorBuildings:
             claimed, pos, half = detail.boxes(claimed, pos, half)
         y = pos[:,1]
         top = y + np.where((y > -0.35) & (y < 0.45), 0.28 * half, half)
-        within = (r.active[claimed] & (np.abs(pos[:,0]-x) <= half + _SOLE_RADIUS)
-                  & (np.abs(pos[:,2]-z) <= half + _SOLE_RADIUS) & (top <= cy + _MAX_STEP))
+        within = (r.active[claimed] & (top <= cy + _MAX_STEP)
+                  & footprint(g, claimed, pos, half, x, z, _SOLE_RADIUS, inclusive=True))
         return float(top[within].max()) if within.any() else None
 
     def affected_buildings(self, indexes):
@@ -288,13 +306,11 @@ class VectorBuildings:
         return id(collider) in self.roofs
 
     def blocked(self, x, y, z, *, radius=0.55, height=1.8):
-        centers, half, _ = _nearby_boxes(
+        centers, half, _, ids = _nearby_boxes(
             self.game, self.solid, self.half_sizes, self.half_max,
-            (x, z), (x, z), y, y + height, radius,
+            (x, z), (x, z), y, y + height, radius, return_ids=True,
         )
-        radius = half + radius
-        return bool(((np.abs(centers[:, 0] - x) < radius)
-                     & (np.abs(centers[:, 2] - z) < radius)).any())
+        return bool(footprint(self.game, ids, centers, half, x, z, radius).any())
 
     def roof_height(self, collider, x, y, z):
         storeys = id(collider) in self.walkable_storeys
@@ -304,7 +320,8 @@ class VectorBuildings:
             return 0.0
         key = id(collider)
         bins = self.struct_roof_bins.get(key)
-        idx = self.roofs[key] if bins is None else bins.get((math.floor(x / 4), math.floor(z / 4)))
+        width = self.struct_bin_width.get(key, 4)
+        idx = self.roofs[key] if bins is None else bins.get((math.floor(x / width), math.floor(z / width)))
         if idx is None or not len(idx):
             return 0.0
         raster = self.game.rasterizer
@@ -323,8 +340,7 @@ class VectorBuildings:
         # Viaduct stairs must step up as the movement capsule reaches their
         # leading edge; a narrower footprint collides before it can climb.
         sole_radius = .58 if collider.label == "viaduct" or storeys else _SOLE_RADIUS
-        above_support = ((np.abs(centers[:, 0] - x) <= half + sole_radius)
-                         & (np.abs(centers[:, 2] - z) <= half + sole_radius)
+        above_support = (footprint(self.game, idx, centers, half, x, z, sole_radius, inclusive=True)
                          & (y + (np.where(np.abs(centers[:, 1] - collider.height) < 0.15, 2.4, _MAX_STEP) if storeys else 2.4) >= tops))
         return float(tops[above_support].max(initial=0.0))
 
@@ -334,7 +350,7 @@ class PlayerSweep:
         self.game = game
         self.solid = solid
         self.half_sizes = half_sizes
-        self.half_max = float(half_sizes.max(initial=0.0))
+        self.half_max = max(float(half_sizes.max(initial=0.0)), getattr(getattr(game, "building_frames", None), "half_max", 0.))
         self.radius = body_radius
         self.feet = float(actor.base_y)
         height = max(3.4 * float(actor.size), 2.0 * float(actor.center_height))
@@ -348,18 +364,17 @@ class PlayerSweep:
             self.game, self.solid, self.half_sizes, self.half_max,
             start, end, self.feet, self.head, self.radius, return_ids=True,
         )
-        half = half + self.radius
         if not len(centers):
             return 1.0
         delta = (end[0] - start[0], end[1] - start[1])
-        lower, upper = swept_box_intervals(centers, half, start, delta)
+        lower, upper = swept_cells(self.game, box_ids, centers, half, start, delta, self.radius)
         hits = (upper > 0.0) & (lower < 1.0) & (lower < upper)
         distance = math.hypot(*delta)
         initial = hits & (lower < 0.0)
         if initial.any():
             x = centers[initial, 0] - start[0]
             z = centers[initial, 2] - start[1]
-            h = half[initial]
+            h = half[initial] + self.radius
             sides = (h - x).max(), (h + x).max(), (h - z).max(), (h + z).max()
             toward = (-delta[0], delta[0], -delta[1], delta[1])
             closest = min(sides)
@@ -459,12 +474,11 @@ class PlayerSweep:
         if abs(end_y - start_y) < 1e-9:
             return end_y
         height = self.head - self.feet
-        centers, half, half_y = _nearby_boxes(
+        centers, half, half_y, ids = _nearby_boxes(
             self.game, self.solid, self.half_sizes, self.half_max, xz, xz,
-            min(start_y, end_y) - .06, max(start_y, end_y) + height + .06, self.radius)
+            min(start_y, end_y) - .06, max(start_y, end_y) + height + .06, self.radius, return_ids=True)
         x, z = xz
-        near = ((np.abs(centers[:, 0] - x) < half + self.radius)
-                & (np.abs(centers[:, 2] - z) < half + self.radius))
+        near = footprint(self.game, ids, centers, half, x, z, self.radius)
         if end_y > start_y:
             underside = centers[near, 1] - half_y[near] - height
             crossing = underside[(underside >= start_y - _CLEARANCE) & (underside <= end_y + _CLEARANCE)]

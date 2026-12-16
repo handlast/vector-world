@@ -112,3 +112,26 @@ test("resizing releases both compact streams and does not cap VEC1 at the initia
   layer.dispose();
   assert.equal(disposed, 4);
 });
+
+test("VEC1 frame palette follows source slots, live subcells, frustum compaction and scene reset", () => {
+  const arena = new VectorArenaRenderer(new Scene());
+  const camera = new PerspectiveCamera(90, 1, 0.05, 500);
+  const layer = arena.envLayer;
+  arena.applyBinaryFrame(full([[0,0,-5], [0,0,50], [0,0,-6], [1,0,-7]]));
+  const table = {bases:[[1,0,0,0,1,0,0,0,1], [.8,0,-.6,0,1,0,.6,0,.8]],
+                 ranges:[[1,3,1]], children:[]};
+  arena.setBuildingFrames(table);
+  arena.prepareView(camera);
+  const draw = mesh => [...mesh.geometry.attributes.instanceFrame.array.slice(0, mesh.geometry.instanceCount)];
+  assert.deepEqual(draw(layer.fillMesh), [0,1,0]);
+  assert.deepEqual(draw(layer.outlineMesh), [0,1,0]);
+  arena.setBuildingFrames({...table, children:[[3,4,1]]});
+  arena.prepareView(camera);
+  assert.deepEqual(draw(layer.fillMesh), [0,1,1]);
+  assert.deepEqual(draw(layer.outlineMesh), [0,1,1]);
+  arena.clear();
+  arena.applyBinaryFrame(full([[0,0,-5]]));
+  arena.prepareView(camera);
+  assert.equal(layer.fillMesh.geometry.attributes.instanceFrame, undefined);
+  assert.equal(layer.fillMaterial.defines.BUILDING_FRAMES, undefined);
+});

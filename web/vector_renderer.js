@@ -45,6 +45,15 @@ function queueVectorUpload(attribute, start = 0, count = 0) {
 // Widen only the stable terrain topology identified on the full VEC1 upload.
 // A live voxel still uses its own Y offset; detached structure isn't tagged.
 const CITY_GROUND_SHAPE = /* glsl */ `
+  #ifdef BUILDING_FRAMES
+    attribute float instanceFrame;
+    uniform mat3 uBuildingFrame[16];
+    vec3 frameWorld(vec3 v) { return uBuildingFrame[int(instanceFrame)] * v; }
+    vec3 frameLocal(vec3 v) { return v * uBuildingFrame[int(instanceFrame)]; }
+  #else
+    vec3 frameWorld(vec3 v) { return v; }
+    vec3 frameLocal(vec3 v) { return v; }
+  #endif
   vec3 glyphExtents(vec3 p, float outerGround, float scale) {
     vec3 size = vec3(scale);
     if (uFlattenGround > 0.5) {
@@ -82,9 +91,9 @@ const FILL_VERTEX = /* glsl */ `
     }
     vVisible = 1.0;
     vec3 localScale = glyphExtents(instancePos, instanceOuterFloor, scale);
-    vec3 worldPos = instancePos + position * localScale;
+    vec3 worldPos = instancePos + frameWorld(position * localScale);
     vWorldPos = worldPos;
-    vNormalWorld = normalize(normal);
+    vNormalWorld = normalize(frameWorld(normal));
     vColor = instanceColorScale.rgb;
     vMat = instanceMaterial;
     vLocalPos = position;
@@ -714,14 +723,14 @@ const OUTLINE_VERTEX = /* glsl */ `
     // An inverted ink shell seen from inside fills the screen black. A
     // moving fragment can contain the eye even with swept body movement.
     // Cull only that outline, not the fill or any authoritative world slot.
-    if (all(lessThanEqual(abs(cameraPosition - instancePos),
+    if (all(lessThanEqual(abs(frameLocal(cameraPosition - instancePos)),
                           localScale * 0.5 + vec3(scale * uOutlineExpand)))) {
       vVisible = 0.0;
       gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
       return;
     }
     vec3 expanded = position * localScale + normal * (scale * uOutlineExpand);
-    vec3 worldPos = instancePos + expanded;
+    vec3 worldPos = instancePos + frameWorld(expanded);
     float dist = approxDist;
     vFogFactor = smoothstep(uFogNear, uFogFar, dist);
     gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
@@ -974,12 +983,37 @@ export class VectorArenaRenderer {
     };
   }
 
+  // A small palette arrives only at scene setup / new subcell ownership.
+  // The matrix columns are the server's three basis vectors in world space.
+  setBuildingFrames(table) {
+    const layer = this.envLayer;
+    const enabled = Boolean(table?.ranges?.length);
+    const toggle = enabled !== !!layer.frameKeys;
+    if (!enabled && !toggle) return;
+    const ranges = enabled ? [...table.ranges, ...table.children] : [];
+    const keys = enabled ? new Uint8Array(Math.max(layer.capacity, ...ranges.map(r => r[1]))) : null;
+    for (const [start, stop, key] of ranges) keys.fill(key, start, stop);
+    layer.frameKeys = keys;
+    const palette = new Float32Array(16 * 9);
+    if (enabled) table.bases.forEach((basis, i) => palette.set(basis, 9 * i));
+    for (const m of [layer.fillMaterial, layer.outlineMaterial]) {
+      if (enabled) {
+        m.defines.BUILDING_FRAMES = 1;
+        m.uniforms.uBuildingFrame = {value: palette};
+      } else {
+        delete m.defines.BUILDING_FRAMES;
+        delete m.uniforms.uBuildingFrame;
+      }
+      if (toggle) m.needsUpdate = true;
+    }
+  }
+
   // Called immediately before rendering, after the last camera adjustment.
   // Queries, delta packet indices and destruction still see the entire world.
   prepareView(camera) {
     const layer = this.envLayer;
     if (!layer.group.visible || !this.hasReceivedFrame) return;
-    if (layer.visibleInstances?.sourcePositions !== layer.posArray) {
+    if (layer.visibleInstances?.sourcePositions !== layer.posArray || layer.visibleInstances.framed !== !!layer.frameKeys) {
       layer.visibleInstances?.dispose();
       layer.visibleInstances = createVisibleInstances(layer);
       layer.fillMesh.geometry = layer.visibleInstances.fill;
@@ -1044,6 +1078,7 @@ export class VectorArenaRenderer {
   }
 
   clear() {
+    this.setBuildingFrames(null);
     this.hasReceivedFrame = false;
     this.envLayer.fillMaterial.uniforms.uMacroMaterials.value = 0;
     this.envLayer.geometry.instanceCount = 0;

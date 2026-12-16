@@ -1,11 +1,12 @@
 """Shared kinetic traversal. No input supplies a height, a destination or immunity."""
 import math
+from building_frames import footprint
 
 import numpy as np
 
 import domain_shell_contact as shell
 
-from web_movement import PlayerSweep, swept_box_intervals
+from web_movement import PlayerSweep, swept_cells
 
 GRAVITY = 34.
 AIR_VY = 24.
@@ -61,12 +62,15 @@ def _wall_ahead(game, actor, direction, sweep, *, anchor=None, probe=1.25):
     if len(ix):
         pos = raster.positions[ix] + raster.offsets[ix]
         half = vec.half_sizes[ix]
-        near, far = swept_box_intervals(pos, half + sweep.radius, (x, z), delta)
+        detail = getattr(game, "impact_subcells", None)
+        if detail is not None and detail.used:
+            ix, pos, half = detail.boxes(ix, pos, half)
+        near, far = swept_cells(game, ix, pos, half, (x, z), delta, sweep.radius)
         # Legacy oversized wall cells sometimes already overlap the body.
         # Only accept those if a forward probe still points into the wall.
         reach = sweep.radius + 1.
-        inside = ((abs(pos[:,0] - (x+direction[0]*reach)) <= half+.28)
-                  & (abs(pos[:,2] - (z+direction[1]*reach)) <= half+.28))
+        inside = footprint(game, ix, pos, half, x+direction[0]*reach, z+direction[1]*reach,
+                           .28, inclusive=True)
         hits = (near <= 1.) & (far > 0.) & (near < far) & ((near >= -1e-5) | inside)
         if hits.any():
             y = pos[:,1]

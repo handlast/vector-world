@@ -176,7 +176,14 @@ def compile_structured_shell(builder, colliders, prop, box, profile: dict[str, A
     def axis(v):
         return (np.arange(math.floor(min(v) / cell), math.ceil(max(v) / cell)) + 0.5) * cell
 
-    gx, gz = np.meshgrid(axis(xs_ring), axis(zs_ring))
+    world_width = cell
+    if profile.get("lattice") == "survey_rectangle":
+        from building_frames import rectangle_lattice
+        gx, gz, basis = rectangle_lattice(prop["rings"], cell)
+        prop["basis"] = basis.tolist()
+        world_width = cell * abs(basis[0]).sum()
+    else:
+        gx, gz = np.meshgrid(axis(xs_ring), axis(zs_ring))
     filled = contains_fn(prop["rings"], gx, gz)
     if not filled.any():
         raise ValueError("Part narrower than battle lattice: " + prop["part_id"])
@@ -282,8 +289,8 @@ def compile_structured_shell(builder, colliders, prop, box, profile: dict[str, A
         box(
             float((xx.max() + xx.min()) / 2.0),
             float((zz.max() + zz.min()) / 2.0),
-            float((np.ptp(xx) + cell) / 2.0),
-            float((np.ptp(zz) + cell) / 2.0),
+            float((np.ptp(xx) + world_width) / 2.0),
+            float((np.ptp(zz) + world_width) / 2.0),
             "midrise",
             height=h - cell / 2.0,
         )
@@ -336,7 +343,7 @@ def building_uses_structural_rules(game, b_ids: np.ndarray) -> bool:
 
 
 @lru_cache(maxsize=4)
-def _face_contacts(xyz: bytes, radii: bytes):
+def _face_contacts(xyz: bytes, radii: bytes, cardinal=False):
     """Share only immutable authored topology, never a world or live support state.
 
     Exact float64 coordinates and half extents (including the flattened base)
@@ -349,6 +356,10 @@ def _face_contacts(xyz: bytes, radii: bytes):
     ii, jj = pairs.T
     overlap = extents[ii] + extents[jj] - np.abs(pos[ii] - pos[jj])
     contacts = (overlap >= -0.065).all(axis=1) & ((overlap > 0.018).sum(axis=1) >= 2)
+    if cardinal:
+        # Fitting the surveyed outside faces slightly compresses the spacing.
+        # Overlapping corners of those rows must not acquire diagonal support.
+        contacts &= (np.abs(pos[ii] - pos[jj]) > extents[ii]).sum(axis=1) == 1
     a, b = pairs[contacts].T
     src, dst = np.concatenate((a, b)), np.concatenate((b, a))
     adjacency = csr_matrix((np.ones(len(src), dtype=bool), (src, dst)), shape=(len(pos), len(pos)))
@@ -434,8 +445,15 @@ class StructuralSupportGraph:
         hy = np.where((pos[:, 1] > -0.35) & (pos[:, 1] < 0.45), half * 0.28, half)
         extents = np.column_stack((half, hy, half))
 
+        # Ground queries and tipping use world positions; adjacency must
+        # use the same local frame as the authored cells and their subfaces.
+        contact_pos = pos
+        frames = getattr(game, "building_frames", None)
+        if frames is not None and (key := frames.keys[b_ids[0]]):
+            contact_pos = pos @ frames.bases[key].T
         self._adjacency, self.neighbors = _face_contacts(
-            pos.tobytes(), extents.astype(np.float64, copy=False).tobytes()
+            contact_pos.tobytes(), extents.astype(np.float64, copy=False).tobytes(),
+            cardinal=contact_pos is not pos,
         )
         self._floor_snapshot = None
         self._sample_ground(game, structures)
@@ -979,7 +997,7 @@ def _make_graph(game, structures, building):
 def prepare_structural_graphs(game):
     """Run during scene setup/reset only, not in the movement/stream loop.
 
-    The surveyed arena owns two authored structural bodies. Ordinary building
+    The surveyed arena owns three authored structural bodies. Ordinary building
     proxies and remote stream colliders never enter this cache. A new owner
     always starts with its own ground probes, masks and diagnostics.
     """

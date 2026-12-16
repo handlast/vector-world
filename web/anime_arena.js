@@ -3323,6 +3323,7 @@ function applyState(payload, reset, fullVectorFrame) {
       if (ui.vectorModeLabel) ui.vectorModeLabel.textContent = "向量引擎";
     }
   }
+  if (payload.building_frames) vectorRenderer.setBuildingFrames(payload.building_frames);
   if (payload.shibuya_ward) shibuyaWardLod.reset(payload.shibuya_ward);
   if (payload.shibuya_ward_delta) shibuyaWardLod.applyDelta(payload.shibuya_ward_delta);
   if (fullVectorFrame) applyArenaVectors(fullVectorFrame);

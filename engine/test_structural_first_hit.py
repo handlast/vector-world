@@ -20,7 +20,7 @@ class StructuralFirstHitTest(unittest.TestCase):
         def first_hit():
             game = bridge.game
             graphs = game._structural_support_graphs
-            self.assertEqual(len(graphs), 2)
+            self.assertEqual(len(graphs), 3)
             self.assertIs(game._structural_graph_owner, game.collision.vector_buildings)
             q = next(graph for graph in graphs.values() if graph.part_id.endswith(":557eda346632"))
             self.assertIsNone(q.last_live_key)

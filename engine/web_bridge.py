@@ -530,6 +530,9 @@ class ArenaBridge:
         ).astype(np.uint8)
         if self.scene_id == scramble.SCENE:
             import impact_subcells
+            from building_frames import FrameIndex
+            self.game.building_frames = FrameIndex(self.game, self._vector_base_scale * (ENV_MAX_SCALE / 510.))
+            self._sent_frame_revision = -1
             self.game.impact_subcells = impact_subcells.ImpactSubcells(self.game, self._vector_base_scale)
         # Match the quantized widths sent to VEC1. The ground remains
         # walkable support rather than an extruded wall, and actor glyphs
@@ -1238,11 +1241,19 @@ class ArenaBridge:
             if payload:
                 payload["macro_city"] = None
             return payload
-        if self.scene_id == scramble.SCENE and self._survey_ownership_pending:
-            self._survey_ownership_pending = False
-            self._macro_city_clear_pending = False
-            return {"macro_city": None, "shibuya_ward": None, "survey_battle": scramble.ownership(
-                self.game.world, self.game.scene_blueprint)}
+        if self.scene_id == scramble.SCENE:
+            detail = self.game.impact_subcells
+            payload = {}
+            if self._survey_ownership_pending:
+                self._survey_ownership_pending = False
+                self._macro_city_clear_pending = False
+                payload.update(macro_city=None, shibuya_ward=None, survey_battle=scramble.ownership(
+                    self.game.world, self.game.scene_blueprint))
+            if payload or detail.frame_revision != self._sent_frame_revision:
+                self._sent_frame_revision = detail.frame_revision
+                payload["building_frames"] = {**self.game.building_frames.manifest(),
+                                              "children": detail.frame_ranges}
+            return payload
         if self._macro_streamer is not None:
             return self._macro_streamer.consume_visual()
         if self._macro_city_clear_pending or getattr(self, "_ward_clear_pending", False):

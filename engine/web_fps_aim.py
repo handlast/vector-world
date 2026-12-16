@@ -112,12 +112,20 @@ def _solid(bridge,sight,reach):
     collision=getattr(game,"collision",None)
     for i in range(max(1,math.ceil(reach/8.))):
         lo=i*8.;hi=min(reach,lo+8.);a,b=sight.point(lo),sight.point(hi)
-        c,h,hy=_nearby_boxes(game,bridge._vector_solid,halfs,pad,
-                             (a[0],a[2]),(b[0],b[2]),min(a[1],b[1])-.026,max(a[1],b[1])+.001,0.)
+        c,h,hy,ids=_nearby_boxes(game,bridge._vector_solid,halfs,pad,
+                             (a[0],a[2]),(b[0],b[2]),min(a[1],b[1])-.026,max(a[1],b[1])+.001,0.,return_ids=True)
         stop=None
         if len(c):
-            near=np.full(len(c),lo); far=np.full(len(c),hi)
-            for j,e in enumerate((h,hy,h)):
+            frames = getattr(game, "building_frames", None)
+            if frames is not None:
+                from web_movement import swept_cells
+                near, far = swept_cells(game, ids, c, h, sight.origin[::2], sight.direction[::2], 0.)
+                near, far = np.maximum(near, lo), np.minimum(far, hi)
+                slabs = ((1,hy),)
+            else:
+                near=np.full(len(c),lo); far=np.full(len(c),hi)
+                slabs = enumerate((h,hy,h))
+            for j,e in slabs:
                 d=sight.direction[j];v=c[:,j]-sight.origin[j]
                 if abs(d)<1.e-9:
                     near[np.abs(v)>e]=np.inf

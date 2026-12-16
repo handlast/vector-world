@@ -364,7 +364,7 @@ def _query(
         if shape == "cylinder":
             distances = np.hypot(positions[:, 0] - c_arr[0], positions[:, 2] - c_arr[2])
         else:
-            delta = np.abs(positions - c_arr)
+            delta = positions - c_arr
             if shape == "box_contact":
                 vectors = getattr(game.collision, "vector_buildings", None)
                 if vectors is not None:
@@ -372,7 +372,10 @@ def _query(
                     # centre. Match VEC1's flattened road-height boxes.
                     h = vectors.half_sizes[indexes] * vectors.solid[indexes]
                     hy = np.where((positions[:, 1] > -.35) & (positions[:, 1] < .45), h*.28, h)
-                    delta = np.maximum(0., delta - np.column_stack((h, hy, h)))
+                    frames = getattr(game, "building_frames", None)
+                    if frames is not None:
+                        frames.localize(indexes, delta)
+                    delta = np.maximum(0., np.abs(delta) - np.column_stack((h, hy, h)))
             distances = np.linalg.norm(delta, axis=1)
     if domain_field is None:
         r_scale = getattr(game, "_material_radius_scale", None)
