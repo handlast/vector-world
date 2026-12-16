@@ -62,6 +62,7 @@ import actor_body_contact
 import shibuya_ward_battle as shibuya_ward
 import web_movement
 from vertical_traversal import shift_dash_remaining
+import fps_street_parkour as parkour
 import web_fps_aim
 import world_game
 import world_runtime
@@ -842,6 +843,7 @@ class ArenaBridge:
         if self._walk_intent is not None and self._walk_intent[0] is actor:
             self._walk_intent = None
         if cancel_shift:
+            actor._parkour = None
             actor._shift_down_at = None
             actor._shift_mode = "normal"
 
@@ -861,10 +863,14 @@ class ArenaBridge:
             # packet can resume the same gesture without a new 180 ms delay.
             self._stop_walk(actor)
             actor._shift_mode = "normal"
+            actor._parkour = None
             return
         self._walk_intent = actor, direction, shift, remaining - real_dt
+        sprint_only = bool(getattr(actor, "_parkour_controls", False))
+        if sprint_only and parkour.advance(self, actor, direction, shift, dt):
+            return
         if shift:
-            status = traversal.shift_hold(self.game, actor, direction, dt=dt)
+            status = traversal.shift_hold(self.game, actor, direction, dt=dt, sprint_only=sprint_only)
             if not status["ok"] or status.get("mode") == "climb":
                 return
         speed = traversal.WALK_SPEED
@@ -1004,6 +1010,7 @@ class ArenaBridge:
                     **({"gojo_technique": self._manual_blue.technique_state(self, actor.identifier)}
                        if actor.preset == shinjuku_duel.GOJO_PRESET else {}),
                     "locomotion_mode": (
+                        actor._parkour.mode if player_controlled and getattr(actor, "_parkour", None) else
                         getattr(actor, "_shift_mode", "normal")
                         if getattr(actor, "_shift_mode", "normal") in ("sprint", "climb")
                         else "normal"
@@ -1959,7 +1966,20 @@ class ArenaBridge:
         return {**reply, "outcome": outcome, "target": target}
 
     @_bridge_locked
+    def apply_live_command(self, command: dict):
+        """Current playback controls are fixed at the browser transport boundary.
+
+        Direct engine scripts may still replay historical shift/traverse packets,
+        but no browser query parameter or client command switches the live rules.
+        """
+        self._live_movement_command = True
+        try:
+            return self.apply_command(command)
+        finally:
+            self._live_movement_command = False
+
     def apply_command(self, command: dict):
+        live = bool(getattr(self, "_live_movement_command", False))
         if not isinstance(command, dict):
             raise ValueError("command must be an object")
         kind = str(command.get("type") or command.get("command") or "").strip()
@@ -2143,6 +2163,8 @@ class ArenaBridge:
                 return _void_control_ack(actor, kind)
             return self.apply_prompt(str(command.get("prompt", "")))
         if kind == "player_control":
+            if live and command.get("dash"):
+                return {"ok": False, "command": kind, "reason": "use_parkour_dash"}
             actor = self._actor(str(command.get("actor_id", ""))) or self._duelist(
                 shinjuku_duel.GOJO_PRESET
             )
@@ -2158,6 +2180,8 @@ class ArenaBridge:
                         other_a._player_controlled = False
                         self._slash_holds.pop(other_a.identifier, None)
                         self._manual_blue.holds.pop(other_a.identifier, None)
+            if live:
+                actor._parkour_controls = is_active
             actor._player_controlled = is_active
             if not is_active:
                 self._stop_walk(actor, cancel_shift=True)
@@ -2184,7 +2208,7 @@ class ArenaBridge:
                 self._walk_intent = actor, (mv[0] / norm, mv[1] / norm), shift_held, .100
             elif shift_held:
                 mv_dir = self._player_direction(actor, command, forward, strafe) if (forward or strafe) else (0.0, 0.0)
-                vertical_traversal.shift_hold(self.game, actor, mv_dir, dt=1.0 / 60.0)
+                vertical_traversal.shift_hold(self.game, actor, mv_dir, dt=1.0 / 60.0, sprint_only=live)
             if dash_now:
                 blocked = self._player_blink(actor, command, forward, strafe)
             elif (forward or strafe) and not live_walk:
@@ -2437,9 +2461,21 @@ class ArenaBridge:
                 return {"ok": False, "command": kind, "reason": "committed"}
             f = max(-1., min(1., _finite(command.get("forward", 0.))))
             s = max(-1., min(1., _finite(command.get("strafe", 0.))))
-            direction = self._player_direction(actor, command, f if f or s else 1., s)
             actor._last_player_input_at = float(self.game.elapsed)
-            mode, reason = vertical_traversal.launch(self.game, actor, direction)
+            action = command.get("action")
+            if action is not None:
+                actor._parkour_controls = True
+                if action == "dash":
+                    result = vertical_traversal.execute_player_dash(self, actor, command, f, s)
+                    if result["ok"]:
+                        actor._parkour = None
+                    return {"command": kind, "actor": actor.identifier, **result}
+                mode, reason = parkour.request(self, actor, action, self._player_direction(actor, command, f, s))
+            elif live:
+                return {"ok": False, "command": kind, "reason": "parkour_action_required"}
+            else:
+                direction = self._player_direction(actor, command, f if f or s else 1., s)
+                mode, reason = vertical_traversal.launch(self.game, actor, direction)
             return {"ok": True, "command": kind, "actor": actor.identifier, "mode": mode} if mode else {
                 "ok": False, "command": kind, "actor": actor.identifier, "reason": reason}
         if kind == "player_shift":
@@ -2462,17 +2498,22 @@ class ArenaBridge:
             actor._last_player_input_at = float(self.game.elapsed)
             if phase == "down":
                 res = vertical_traversal.shift_down(self.game, actor)
+                if res["ok"] and live:
+                    actor._parkour_controls = True
+                    actor._shift_tap_armed = False
                 return {"command": kind, "actor": actor.identifier, **res}
             if phase == "hold":
                 dt_hold = max(1.0 / 240.0, min(0.08, _finite(command.get("dt", 1.0 / 60.0))))
                 mv_dir = self._player_direction(actor, command, forward, strafe) if (forward or strafe) else (0.0, 0.0)
-                res = vertical_traversal.shift_hold(self.game, actor, mv_dir, dt=dt_hold)
+                res = vertical_traversal.shift_hold(self.game, actor, mv_dir, dt=dt_hold, sprint_only=live)
                 return {"command": kind, "actor": actor.identifier, **res}
             if phase == "up":
                 res = vertical_traversal.shift_up(self, actor, command, forward, strafe)
                 return {"command": kind, "actor": actor.identifier, **res}
             return {"ok": False, "command": kind, "reason": "invalid_shift_phase"}
         if kind == "player_dash":
+            if live:
+                return {"ok": False, "command": kind, "reason": "use_parkour_dash"}
             actor = self._actor(str(command.get("actor_id", ""))) or self._duelist(
                 shinjuku_duel.GOJO_PRESET
             )
@@ -2660,10 +2701,7 @@ async def websocket_endpoint(websocket: WebSocket):
     )
     requested_scene = str(websocket.query_params.get("scene", "")).strip()
     initial_scene = requested_scene if requested_scene in ALLOWED_SCENES else "shibuya_crossing"
-    if websocket.query_params.get("materials") == "1024":
-        bridge = ArenaBridge(initial_scene, materials1024=True)
-    else:
-        bridge = ArenaBridge(initial_scene)
+    bridge = ArenaBridge(initial_scene, materials1024=websocket.query_params.get("materials") == "1024")
     seen_cut_pulses: set[tuple[str, float, int]] = set()
     surfaces_delta = vector_surface_relief.SurfaceStream() if websocket.query_params.get("surfaceDelta") == "1" else None
     try:
@@ -2677,7 +2715,7 @@ async def websocket_endpoint(websocket: WebSocket):
                 command = None
             if command is not None:
                 try:
-                    response = bridge.apply_command(command)
+                    response = bridge.apply_live_command(command)
                     if response.get("ok") and command.get("type") in ("switch_scene", "reset", "skill_ab_setup"):
                         if surfaces_delta is not None:
                             surfaces_delta.previous.clear()

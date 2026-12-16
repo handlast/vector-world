@@ -126,6 +126,7 @@ const COLORS = {
 };
 
 const route = new URLSearchParams(location.search);
+let currentScene = [SCRAMBLE, SHIBUYA_WARD, "shinjuku_ruins"].includes(route.get("scene")) ? route.get("scene") : "tokyo_10km";
 const captureMode = route.has("capture");
 const opensAsPlayer = route.get("play") === "1";
 const renderer = new THREE.WebGLRenderer({
@@ -346,9 +347,9 @@ function renderFpsSkillbar(preset, watching = false) {
   const slots = isSukuna
     ? [["1","解·按住","dismantle"],["2","捌·按住","cleave"],["3","灶／灶·开","fuga_flame"],["9","借楼突击","terrain_vault"],["5","伏魔御厨子","malevolent_shrine"],["6","世界斩","world_cutting_slash"],["R","反转","rct"],["G","换五条","swap_actor"]]
     : [["1","苍 · 点按引爆／按住操控","lapse_blue"],["2","赫","reversal_red"],["3","虚式茈","hollow_purple"],["9","苍移/借楼","terrain_vault"],["5","无量空处","unlimited_void"],["6","无限制茈","unlimited_purple"],["7","落花","falling_blossom_emotion"],["8","缩域","shrink_domain"],["R","反转","rct"],["G","换宿傩","swap_actor"]];
-  const action = ([k, lbl, icon]) => `<button type="button" class="fps-slot" data-fps-key="${k}"${k === "5" ? " data-domain-slot" : ""} aria-label="${lbl}"><kbd>${k}</kbd>${skillPixelMarkup(icon)}${lbl}${!isSukuna && (k==="1" || k==="2") ? "<small data-technique-state></small>" : ""}${k==="Shift" ? "<small data-dash-cooldown></small>" : ""}</button>`;
+  const action = ([k, lbl, icon]) => `<button type="button" class="fps-slot" data-fps-key="${k}"${k === "5" ? " data-domain-slot" : ""} aria-label="${lbl}"><kbd>${k}</kbd>${skillPixelMarkup(icon)}${lbl}${!isSukuna && (k==="1" || k==="2") ? "<small data-technique-state></small>" : ""}${k==="Q" ? "<small data-dash-cooldown></small>" : ""}</button>`;
   fpsUi.bar.innerHTML = `<span class="fps-who">${name} · 玩家第一视角</span>` +
-    [...slots, ["LMB","平A","basic_attack"], ["Tab","锁定目标","swap_actor"], ["Shift","点按冲刺 · 按住疾跑／爬墙","dash"]].map(action).join("");
+    [...slots, ["LMB","平A","basic_attack"], ["Tab","锁定目标","swap_actor"], ["Shift","疾跑","dash"],["Q","冲刺","dash"],["Z","滑铲","dash"],["Space","跳跃／蹬墙","dash"]].map(action).join("");
 }
 renderFpsSkillbar("gojo_satoru");
 for (const button of document.querySelectorAll("[data-skill-icon]")) {
@@ -448,7 +449,6 @@ let mahoragaAdaptation = null;
 let reconnectTimer = null;
 let messageTimer = null;
 let toastTimer = null;
-let currentScene = [SCRAMBLE, SHIBUYA_WARD, "shinjuku_ruins"].includes(route.get("scene")) ? route.get("scene") : "tokyo_10km";
 let requestedSurveyScene = "";
 let currentPhase = 1;
 let lastMessage = "";
@@ -2182,7 +2182,7 @@ let unpinMode = "cinematic";
 function toggleFixedObserver() {
   setCameraMode(cameraMode === "fixed" ? unpinMode : "fixed");
   showToast(cameraMode === "fixed" ? "已固定机位 · 再按 F 解锁"
-    : cameraMode === "orbit" ? "自由环绕 · WASD 移动，Q/E 升降" : "已切回电影运镜");
+    : cameraMode === "orbit" ? "自由环绕 · WASD 移动，PageUp/PageDown 升降" : "已切回电影运镜");
 }
 
 function setCameraMode(mode) {
@@ -2242,7 +2242,7 @@ function setCameraMode(mode) {
     if (controlled) setPlayerFpsActor(controlled);
     showToast(window.matchMedia("(pointer: coarse)").matches
       ? "左侧滑动移动 · 右侧拖动转向、轻点平A · 点技能栏施术或瞬步"
-      : "鼠标转向（未锁定时拖动） · 左键平A · Tab 锁定／解锁 · WASD 移动 · Shift 轻按冲刺／按住疾跑，迎墙攀附 · 9 借楼 · R 反转 · N 重开 · G 换人 · P 退出");
+      : "Shift 疾跑 · Space 跳跃／蹬墙 · Z 滑铲 · Q 冲刺 · 左键平A · Tab 锁定 · 9 借楼 · R 反转 · N 重开");
   } else if (isSpectator) {
     spectatorAutoFollow = true;
     spectatorActorId = "";
@@ -2276,10 +2276,10 @@ function castFpsSlot(key) {
   // A miss may have a hand release, but never a contact mark.
 }
 
-function traverseFps() {
+function traverseFps(action) {
   if (!fpsInputEnabled() || !playerActorId) return;
   const axes = fpsInput.axes(pressedKeys);
-  sendFpsAction({type:"player_traverse", actor_id:playerActorId, ...axes, yaw:fpsYaw});
+  sendFpsAction({type:"player_traverse", actor_id:playerActorId, action, ...axes, ...fpsSight(fpsYaw, fpsPitch)});
 }
 function sendPlayerShift(phase, sight = {yaw:fpsYaw}) {
   if (!fpsInputEnabled() || !playerActorId) return;
@@ -2550,12 +2550,12 @@ function updateCamera(dt) {
       cinematicRig.addTrauma(Math.min(0.45, cameraShake * 0.32));
     }
     cameraShake = 0;
-    // Full WASD + QE + Shift Free-Camera Flight Control whenever not in Player Control mode!
+    // WASD + PageUp/PageDown + Shift Free-Camera Flight Control whenever not in Player Control mode!
     const moveFwd = (pressedKeys.has("w") || pressedKeys.has("arrowup") ? 1 : 0)
       - (pressedKeys.has("s") || pressedKeys.has("arrowdown") ? 1 : 0);
     const moveRight = (pressedKeys.has("d") || pressedKeys.has("arrowright") ? 1 : 0)
       - (pressedKeys.has("a") || pressedKeys.has("arrowleft") ? 1 : 0);
-    const moveUp = (pressedKeys.has("e") ? 1 : 0) - (pressedKeys.has("q") ? 1 : 0);
+    const moveUp = (pressedKeys.has("pageup") ? 1 : 0) - (pressedKeys.has("pagedown") ? 1 : 0);
     if (moveFwd !== 0 || moveRight !== 0 || moveUp !== 0) {
       if (cameraMode === "cinematic") setCameraMode("orbit");
       manualCameraUntil = performance.now() + 8000;
@@ -3051,7 +3051,7 @@ function connectWebSocket() {
         return;
       }
       if (payload.command === "player_traverse" && cameraMode === "player") {
-        if (payload.ok) showToast(payload.mode === "wall_run" ? "走壁" : "踏空");
+        if (payload.ok) showToast(({wall_run:"走壁",wall_jump:"蹬墙",slide:"滑铲",ground_dash:"冲刺",air_dash:"空中冲刺"})[payload.mode || payload.triggered] || "跳跃");
         else showToast("当前无法踏空或走壁");
         return;
       }
@@ -3737,7 +3737,15 @@ function bindUi() {
       event.preventDefault();
       return;
     }
-    if (["w", "a", "s", "d", "q", "e", "arrowup", "arrowdown", "arrowleft", "arrowright"].includes(key)) {
+    if (key === "pageup" || key === "pagedown") {
+      if (cameraMode === "orbit" || cameraMode === "cinematic") {
+        pressedKeys.add(key);
+        event.preventDefault();
+      }
+    } else if (cameraMode === "player" && ["q","z"," "].includes(key)) {
+      event.preventDefault();
+      if (!event.repeat) traverseFps({"q":"dash","z":"slide"," ":"jump"}[key]);
+    } else if (["w","a","s","d","arrowup","arrowdown","arrowleft","arrowright"].includes(key)) {
       pressedKeys.add(key);
       // A direction edge cannot wait for the next 45 ms walk refresh:
       // keyup may cancel that timer before a short tap has been sent.
@@ -3873,7 +3881,7 @@ function bindUi() {
       // Pointer clicks completed the gesture already; keyboard activation taps.
       if (!e.detail && beginBlue("button:1")) endBlue("release","button:1");
     }
-    else if (key==="Shift") { if (!e.detail) { sendPlayerShift("down"); sendPlayerShift("up", fpsSight(fpsYaw, fpsPitch)); } }
+    else if (["Q","Z","Space"].includes(key)) traverseFps({Q:"dash",Z:"slide",Space:"jump"}[key]);
     else if (key==="Tab") toggleFpsLockTarget();
     else if(key==="LMB") fpsPrimaryAttack();
     else if(key==="R") useRoundShortcut("r");

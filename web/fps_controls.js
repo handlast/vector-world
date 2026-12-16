@@ -7,7 +7,7 @@ export function arenaKey({ code, key }) {
 // All duel commands, including shortcuts that implicitly take control.
 // R and N have separate routing below: neither can transfer control.
 export function isDuelKey(key) {
-  return /^[wasdqejb1-9 ]$|^shift$|^arrow/.test(key);
+  return /^[wasdqezjb1-9 ]$|^shift$|^arrow/.test(key);
 }
 
 export function roundKeyCommand(key, mode, state, playerId) {

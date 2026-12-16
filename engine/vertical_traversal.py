@@ -34,7 +34,7 @@ def immobilized(actor):
                    ('stagger_remaining', 'freeze_remaining', 'time_lock_remaining')))
 
 
-def _wall_ahead(game, actor, direction, sweep, *, anchor=None):
+def _wall_ahead(game, actor, direction, sweep, *, anchor=None, probe=1.25):
     """Two bands of attached facade, never the arena boundary / loose particles."""
     if not any(direction) or sweep is None:
         return False
@@ -44,7 +44,7 @@ def _wall_ahead(game, actor, direction, sweep, *, anchor=None):
     # Same footprint and slab test as horizontal movement. A single sample
     # a metre behind the contact misses chamfers and exposed breach edges.
     x, z = actor.anchor if anchor is None else anchor
-    dx, dz = delta = (direction[0] * 1.25, direction[1] * 1.25)
+    dx, dz = delta = (direction[0] * probe, direction[1] * probe)
     slash = game.slash_system
     cell = slash.environment_cell_size
     p = vec.half_max + sweep.radius + .15
@@ -218,6 +218,15 @@ def is_grounded(game, actor) -> bool:
 def refresh_air_dash_if_grounded(actor) -> None:
     if getattr(actor, "_shift_mode", "normal") != "climb":
         actor._air_dash_used = False
+        if getattr(actor, "_parkour_airborne", False):
+            actor._parkour_airborne = False
+        motion = getattr(actor, "_parkour", None)
+        if motion is not None and motion.mode != "slide":
+            actor._parkour = None
+        if getattr(actor, "_wall_time", 0.) or getattr(actor, "_parkour_last_wall", None):
+            actor._wall_time = 0.
+            actor._wall_kicks = 0
+            actor._parkour_last_wall = None
 
 
 def shift_status(actor) -> dict:
@@ -311,7 +320,7 @@ def climb_step(game, actor, unit, dt):
     return None
 
 
-def shift_hold(game, actor, direction=(0.0, 0.0), dt: float = 1.0 / 60.0) -> dict:
+def shift_hold(game, actor, direction=(0.0, 0.0), dt: float = 1.0 / 60.0, *, sprint_only=False) -> dict:
     if immobilized(actor):
         actor._shift_down_at = None
         actor._shift_mode = "normal"
@@ -322,17 +331,18 @@ def shift_hold(game, actor, direction=(0.0, 0.0), dt: float = 1.0 / 60.0) -> dic
         # A held packet after an interruption may resume sprinting but is
         # never a new tap. Only an explicit key-down can arm a dash.
         actor._shift_tap_armed = False
-        actor._shift_down_at = now
-        actor._shift_mode = "pending"
-        return {"ok": True, "action": "shift_hold", "mode": "pending", **shift_status(actor)}
+        down_at = actor._shift_down_at = now
+        if not sprint_only:
+            actor._shift_mode = "pending"
+            return {"ok": True, "action": "shift_hold", "mode": "pending", **shift_status(actor)}
     held = now - float(down_at)
-    if held + 1e-9 < SHIFT_HOLD_THRESHOLD:
+    if not sprint_only and held + 1e-9 < SHIFT_HOLD_THRESHOLD:
         actor._shift_mode = "pending"
         return {"ok": True, "action": "shift_hold", "mode": "pending", "held": round(held, 4), **shift_status(actor)}
 
     length = math.hypot(*direction)
     unit = (direction[0] / length, direction[1] / length) if length > 1e-5 else (0.0, 0.0)
-    mode = climb_step(game, actor, unit, dt)
+    mode = None if sprint_only else climb_step(game, actor, unit, dt)
     if mode is not None:
         return {"ok": True, "action": "shift_hold", "mode": mode,
                 **({"held": round(held, 4)} if mode == "climb" else {}), **shift_status(actor)}
@@ -370,12 +380,19 @@ def shift_up(bridge, actor, command: dict, forward: float, strafe: float) -> dic
             **shift_status(actor),
         }
 
-    if immobilized(actor):
-        return {"ok": False, "action": "shift_up", "reason": "immobilized", **shift_status(actor)}
+    return execute_player_dash(bridge, actor, command, forward, strafe,
+                               ack={"action": "shift_up", "held": round(held, 4)})
 
-    # Short tap: ground and air share one timer. A held Shift never checks it.
+
+def execute_player_dash(bridge, actor, command, forward, strafe, *, ack=None):
+    game = bridge.game
+    now = _shift_clock(game)
+    ack = {"action": "dash"} if ack is None else ack
+    if immobilized(actor):
+        return {**ack, "ok": False, "reason": "immobilized", **shift_status(actor)}
+
+    # Ground and air share one timer for either dash binding.
     grounded = is_grounded(game, actor)
-    ack = {"action": "shift_up", "held": round(held, 4)}
     if not grounded and getattr(actor, "_air_dash_used", False):
         return {**ack, "ok": False, "triggered": "none", "reason": "air_dash_spent",
                 **shift_status(actor)}
