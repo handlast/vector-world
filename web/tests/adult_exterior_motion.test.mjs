@@ -79,7 +79,7 @@ for (const preset of ["gojo_satoru","ryomen_sukuna"]) {
 }
 
 for (const preset of ["gojo_satoru","ryomen_sukuna"]) {
-  test(preset+" sprint advances legs between 60 Hz packets, drives the knee and has a flight phase",()=>{
+  for (const speed of [.013175, .01646875]) test(preset+" sprint "+(speed*1000)+" m/s advances legs between 60 Hz packets, drives the knee and has a flight phase",()=>{
     const scene=new T.Scene(), rig=new AnimeCombatRig(preset,scene);
     const art=preset==="gojo_satoru" ? bindGojoVoxelActor(rig,scene) : bindVoxelRosterActor(preset,rig,scene);
     const actor={id:preset,preset,body_height:1.9,body_radius:.34,pos:[0,.557,0],pose:"run",yaw:0};
@@ -88,7 +88,7 @@ for (const preset of ["gojo_satoru","ryomen_sukuna"]) {
     for(let i=0;i<480;i++) {
       const ms=i*1000/240;
       if(i%4===0) {
-        actor.pos[2]=ms*.013175;
+        actor.pos[2]=ms*speed;
         rig.stride.path.push(actor,{server_time:ms/1000,tick:i},ms);
       }
       const before=rig.stride.phase;

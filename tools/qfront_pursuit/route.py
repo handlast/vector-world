@@ -20,7 +20,7 @@ PART = "shibuya2025-layout-v1:557eda346632"
 TARGET = (1., -39.)
 AIM = math.atan2(-7.5, 13.)
 # 11 walk ticks + 118 sprint ticks, arriving at the same surveyed fork.
-APPROACH = 8.5 * (11 + 118 * 1.55) / 60
+APPROACH = vertical_traversal.WALK_SPEED * (11 + 118 * vertical_traversal.SPRINT_SPEED_MULT) / 60
 START = (-6.5 + APPROACH * math.sin(AIM), -26. + APPROACH * math.cos(AIM))
 CUT = AIM - .12
 PITCH = -.04

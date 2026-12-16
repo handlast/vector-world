@@ -41,6 +41,17 @@ class LiveSprintIntent(unittest.TestCase):
     def walk(self, shift):
         self.command("player_control", continuous_walk=True, shift_held=shift, forward=1.)
 
+    def test_held_shift_accelerates_ground_displacement_after_tap_window(self):
+        self.command("player_shift", phase="down")
+        for tick in range(42):
+            if tick % 3 == 0:
+                self.walk(True)
+            before = self.actor.anchor
+            self.bridge.advance(1/60)
+            speed = math.dist(before, self.actor.anchor) * 60
+            self.assertAlmostEqual(speed, 8.5 if tick < 11 else 16.46875, places=4, msg=f"tick={tick}")
+        self.assertEqual(self.command("player_shift", phase="up")["triggered"], "release_hold")
+
     def test_sparse_refresh_sprints_on_street_and_roof_without_stale_steps(self):
         for roof in (False, True):
             with self.subTest(roof=roof):

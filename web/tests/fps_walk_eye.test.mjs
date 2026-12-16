@@ -32,7 +32,7 @@ function frame(eye, snap, now, aspect = 16/9) {
 }
 
 test("confirmed walk and sprint remain continuous at high display rates, never ahead of the server", () => {
-  for (const speed of [.00722, .0112, .0085, .013175]) for (const hz of [60, 144, 240]) {
+  for (const speed of [.00722, .0112, .0085, .013175, .01646875]) for (const hz of [60, 144, 240]) {
     const eye = new FpsWalkEye();
     let next = 0, snap, previousX = 0, held = 0, rawHeld = 0;
     for (let i = 0; i < hz; ++i) {
@@ -145,9 +145,9 @@ test("watch role changes, stairs, disruption and discontinuities remain authorit
   }
 });
 
-test("normal sprint stays paced through uneven packet arrivals without changing the shot ray", () => {
+for (const speed of [.013175, .01646875]) test(`sprint at ${Number((speed*1000).toFixed(5))} m/s stays paced through uneven packet arrivals without changing the shot ray`, () => {
   const eye=new FpsWalkEye();
-  const speed=.013175, displayMs=1000/240, delivery=[1,3,-2,0,4,-1];
+  const displayMs=1000/240, delivery=[1,3,-2,0,4,-1];
   const errors=[];
   let next=0,j=0,last,snap;
   for(let i=0;i<480;i++) {
@@ -171,5 +171,28 @@ test("normal sprint stays paced through uneven packet arrivals without changing 
     last=cam.position.x;
   }
   errors.sort((a,b)=>a-b);
-  assert.ok(errors[Math.floor(.95*errors.length)] < .045);
+  const p95 = errors[Math.floor(.95*errors.length)];
+  // Preserve the old 4.5 cm guard; require proportionally less jitter at +25% pace.
+  assert.ok(p95 < (speed > .0145 ? .049 : .045), `p95=${p95}`);
+});
+
+
+test("fast grounded sprint retains only bounded confirmed steps at 30 and 60 Hz", () => {
+  for (const hz of [30, 60]) {
+    const eye = new FpsWalkEye();
+    for (let i = 0; i <= hz; ++i) {
+      const ms = Math.round(1000*i/hz), x = ms*.01646875;
+      const snap = packet(ms,x,{locomotion_mode:"sprint"});
+      eye.push(snap,"p",ms);
+      const first = frame(eye,snap,ms).x, later = frame(eye,snap,ms+8).x;
+      if (i) assert.ok(x-.210001 <= first && first < later && later <= x);
+    }
+  }
+  for (const [observing, mode, step] of [[true,"sprint",.55],[false,"normal",.55],[false,"sprint",.7]]) {
+    const eye = new FpsWalkEye(), props = {player_controlled:!observing, locomotion_mode:mode};
+    eye.push(packet(0,0,props),"p",0,{observing});
+    const snap = packet(33,step,props);
+    eye.push(snap,"p",33,{observing});
+    assert.equal(frame(eye,snap,34).x,step);
+  }
 });

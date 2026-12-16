@@ -64,18 +64,25 @@ export class FpsWalkEye {
 
     const last = this.samples.at(-1);
     const [x, y, z] = actor.pos;
+    const sprint = !observing && actor.locomotion_mode === "sprint";
+    let fastSprint = false;
     if (last) {
       const dt = time - last.time;
+      const step = Math.hypot(x-last.x, z-last.z);
+      // A 30 Hz runner can legitimately advance 55 cm between snapshots.
+      // Only two confirmed player sprint samples qualify, never a dash.
+      fastSprint = sprint && last.sprint && step > .0145 * dt;
+      const limit = fastSprint ? Math.min(.60, .0165 * dt + .04) : Math.min(.48, .016 * dt + .04);
       if (last.id !== actorId || last.scene !== snapshot.scene_id || snapshot.tick <= last.tick
           || y !== last.y || actor.eye_height !== last.eyeHeight
           || dt <= 0 || dt > GAP_MS || now - last.arrival > GAP_MS
-          || Math.hypot(x-last.x, z-last.z) > Math.min(.48, .016 * dt + .04)) this.clear();
+          || step > limit) this.clear();
     }
     // Estimate the server-to-local clock offset from earliest delivery.
     // Let it drift slowly; do not replay jitter in packet arrival times.
     this.offset = this.samples.length ? Math.min(this.offset + .1, now - time) : now - time;
     this.samples.push({ id:actorId, scene:snapshot.scene_id, tick:snapshot.tick,
-      x, y, z, eyeHeight:actor.eye_height, time, arrival:now });
+      x, y, z, sprint, fastSprint, eyeHeight:actor.eye_height, time, arrival:now });
     if (this.samples.length > 4) this.samples.shift();
   }
 
@@ -106,7 +113,16 @@ export class FpsWalkEye {
     // wide that its unshifted near plane already exceeds the body radius.
     const clearance = directionalClearance(camera, actor.body_radius ?? .34, dx/distance, dz/distance);
     if (!(clearance > 0)) return;
-    const remaining = Math.min(1, (latest.time - this.cursor) / DELAY_MS);
+    let remaining = Math.min(1, (latest.time - this.cursor) / DELAY_MS);
+    if (latest.fastSprint && remaining > 0) {
+      // A fast step exceeds the eye's 21 cm budget. Start with all available
+      // clearance on first paint (not packet arrival), then consume it in
+      // two phases: catch up promptly and taper into the confirmed endpoint.
+      // Neither the original expiry nor the swept path changes.
+      latest.firstRemaining ??= remaining;
+      const phase = remaining / latest.firstRemaining;
+      remaining = Math.max(phase * .5, 1.5 * phase - .5);
+    }
     const weight = Math.min(1, clearance * remaining / distance);
     camera.position.x += dx * weight;
     camera.position.z += dz * weight;

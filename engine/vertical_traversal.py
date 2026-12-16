@@ -191,7 +191,7 @@ def projectile_threat(game, actor, shot, dt):
 # ------------------------------------------------------------------
 SHIFT_HOLD_THRESHOLD = 0.180
 WALK_SPEED = 8.5
-SPRINT_SPEED_MULT = 1.55
+SPRINT_SPEED_MULT = 1.9375  # 16.46875 m/s grounded; dash and climb are independent.
 CLIMB_SPEED = 14.0
 TAP_DASH_DISTANCE = 14.0
 AIR_DASH_DISTANCE = 14.0
