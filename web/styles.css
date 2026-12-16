@@ -406,14 +406,6 @@ body.domain-hud-active .message-pill { top: calc(var(--hud-top) + 141px); }
 }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
-#floating-layer { position: fixed; inset: 0; z-index: 12; overflow: hidden; pointer-events: none; }
-.floating-text {
-  position: absolute; left: 0; top: 0; padding: 3px 7px; white-space: nowrap;
-  font: italic 900 17px/1 Impact, "Arial Black", sans-serif; letter-spacing: .03em;
-  text-shadow: 2px 0 #000, -2px 0 #000, 0 2px #000, 0 -2px #000, 0 0 12px currentColor;
-  transition: opacity .1s; will-change: transform;
-}
-
 .drop-veil {
   position: fixed; inset: 18px; z-index: 90; display: grid; place-content: center; gap: 10px; text-align: center;
   border: 2px dashed rgba(92,244,255,.7); background: rgba(3,10,20,.84); backdrop-filter: blur(12px);

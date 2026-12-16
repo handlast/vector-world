@@ -419,6 +419,7 @@ def resolve_melee_contact(game, actor, opponent, hit_pos, *, origin=None, direct
         callout,
         "#ff1a3c" if bf_proc else move.color,
         duration=1.25 if bf_proc else 0.90,
+        target_id=opponent.identifier, damage=damage,
     )
     ring_r = 13.5 if bf_proc else move.shock_radius
     if ring_r > 0.0:

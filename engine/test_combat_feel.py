@@ -28,6 +28,18 @@ class CombatFeelAndProjectileTest(unittest.TestCase):
         feel.step_feel_timers(0.1)
         self.assertGreater(feel.floating_texts[0].position[1], 5.0)
 
+    def test_equal_damage_to_two_targets_has_two_ids_even_at_same_location(self):
+        feel = combat_feel.CombatFeelEngine()
+        for target in ("a", "b"):
+            feel.spawn_text((0.0, 1.0, 0.0), "-35", damage=35, target_id=target)
+        self.assertEqual([item.target_id for item in feel.floating_texts], ["a", "b"])
+        ids = [item.sequence for item in feel.floating_texts]
+        self.assertEqual(len(set(ids)), 2)
+        feel.reset()
+        feel.spawn_text((0.0, 1.0, 0.0), "IMPACT!")
+        self.assertGreater(feel.floating_texts[0].sequence, max(ids))
+        self.assertEqual(feel.floating_texts[0].damage, 0.0)
+
     def test_projectile_pierces_shibuya_skyscraper(self):
         with tempfile.TemporaryDirectory(prefix="proj-pierce-") as td:
             game = world_game.WorldGame(120, 40, backend="raster", runtime_dir=Path(td), scene_id="shibuya_crossing")

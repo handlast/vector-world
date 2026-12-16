@@ -36,6 +36,23 @@ class FpsAimTest(unittest.TestCase):
         self.assertEqual(self.b.apply_command({"type":"player_attack","actor_id":self.g.identifier})["reason"],"aim_required")
         with self.assertRaises(ValueError): self.fire(float('nan'))
 
+    def test_damage_callout_is_a_measured_hit_not_an_aim_miss_or_animated_origin(self):
+        feel = self.b.game.combat_feel
+        feel.floating_texts.clear()
+        hp = self.s.hp
+        self.assertFalse(self.fire(yaw=0.)["ok"])
+        self.assertFalse(self.b.public_state()["floating_texts"])
+        with patch("melee_combos._roll_passive_black_flash", return_value=False):
+            self.assertTrue(self.fire()["ok"])
+        cue, = self.b.public_state()["floating_texts"]
+        self.assertEqual(cue["target_id"], self.s.identifier)
+        self.assertAlmostEqual(cue["damage"], hp-self.s.hp)
+        feel.step_feel_timers(.11)
+        later, = self.b.public_state()["floating_texts"]
+        self.assertEqual((cue["id"],cue["pos"]), (later["id"],later["pos"]))
+        self.assertLess(later["remaining"], cue["remaining"])
+        self.assertNotEqual(feel.floating_texts[0].position[1], cue["pos"][1])  # ASCII still rises.
+
     def test_real_combo_hits_only_frontmost_target_never_moves_owner(self):
         hp=self.s.hp;original=self.g.anchor
         for step in range(1,5):

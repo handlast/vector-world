@@ -1496,10 +1496,14 @@ class ArenaBridge:
             "impact_flash": self._impact_flash(),
             "floating_texts": [
                 {
-                    "pos": [round(float(v), 3) for v in text.position],
+                    "id": text.sequence,
+                    "pos": [round(v, 3) for v in text.origin],
                     "text": text.text,
                     "color": text.color,
-                    "remaining": round(float(text.remaining), 3),
+                    "remaining": round(text.remaining, 3),
+                    "duration": text.duration,
+                    **({"target_id": text.target_id} if text.target_id else {}),
+                    **({"damage": round(text.damage, 1)} if text.damage > 0.0 else {}),
                 }
                 for text in self.game.combat_feel.floating_texts
             ],

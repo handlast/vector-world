@@ -85,6 +85,10 @@ class FloatingText:
     remaining: float
     duration: float
     rise_speed: float = 3.2
+    sequence: int = 0
+    origin: tuple[float, float, float] = (0., 0., 0.)
+    target_id: str = ""
+    damage: float = 0.0
 
 
 @dataclass
@@ -197,6 +201,7 @@ class CombatFeelEngine:
         self.shake_remaining: float = 0.0
         self.shake_phase: float = 0.0
         self.floating_texts: list[FloatingText] = []
+        self._floating_text_seq = 0
         self.projectiles: list[CombatProjectile] = []
         self.blue_releases = deque(maxlen=24)
         self.afterimages: list[Afterimage] = []
@@ -367,7 +372,8 @@ class CombatFeelEngine:
             )
         )
 
-    def spawn_text(self, position, text: str, color: str = "#ffe896", duration: float = 0.95, rise_speed: float = 3.6):
+    def spawn_text(self, position, text: str, color: str = "#ffe896", duration: float = 0.95,
+                   rise_speed: float = 3.6, *, target_id: str = "", damage: float = 0.0):
         label = str(text).strip()
         if not label:
             return
@@ -379,13 +385,20 @@ class CombatFeelEngine:
                 return
             label = label.replace("_", " ")[:18]
         for existing in self.floating_texts:
-            if existing.text == label and existing.remaining > 0.35:
+            if (not damage and existing.text == label and existing.target_id == target_id
+                    and existing.remaining > 0.35):
                 return
         if len(self.floating_texts) >= 4:
             self.floating_texts.pop(0)
+        self._floating_text_seq += 1
+        origin = tuple(float(position[i]) for i in range(3))
         self.floating_texts.append(
             FloatingText(
-                position=[float(position[0]), float(position[1]), float(position[2])],
+                position=list(origin),
+                origin=origin,
+                sequence=self._floating_text_seq,
+                target_id=target_id,
+                damage=max(0.0, float(damage)),
                 text=label,
                 color=str(color),
                 remaining=float(min(duration, 1.0)),

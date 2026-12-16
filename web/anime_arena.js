@@ -1,3 +1,4 @@
+import { CombatCalloutBillboards } from "./arena/combat_callout_billboards.js";
 import { FpsViewmodelPass } from "./arena/fps_viewmodel_pass.js";
 import { createFpsRenderBudget } from "./arena/fps_render_budget.js";
 import { ShibuyaWardBattleLod, SHIBUYA_WARD } from "./arena/shibuya_ward_battle_lod.js";
@@ -439,9 +440,7 @@ function updateBattlefieldBoundary(payload) {
   if (message && message !== boundaryHint.textContent) boundaryHint.textContent = message;
 }
 
-const floatingLayer = document.createElement("div");
-floatingLayer.id = "floating-layer";
-document.body.append(floatingLayer);
+const combatCallouts = new CombatCalloutBillboards(scene);
 
 let socket = null;
 let state = null;
@@ -2068,38 +2067,6 @@ function updateLightning(dt) {
   }
 }
 
-function updateFloatingTexts(items) {
-  const active = new Set(items.map((item) => `${item.text}|${Math.round(item.pos[0])}|${Math.round(item.pos[2])}`));
-  for (const child of [...floatingLayer.children]) {
-    const key = child.dataset.key;
-    if (!active.has(key) || Number(child.dataset.until) < performance.now()) {
-      child.remove();
-    }
-  }
-  const existing = new Set([...floatingLayer.children].map((node) => node.dataset.key));
-  for (const item of items) {
-    const key = `${item.text}|${Math.round(item.pos[0])}|${Math.round(item.pos[2])}`;
-    if (!existing.has(key)) {
-      const node = document.createElement("div");
-      node.className = "floating-text";
-      node.textContent = item.text;
-      node.style.color = item.color;
-      node.dataset.key = key;
-      node.dataset.until = String(performance.now() + item.remaining * 1000);
-      node.dataset.world = item.pos.join(",");
-      node.dataset.lift = /矢量对冲|VECTOR (CANCEL|FUSION|DEFLECT)/i.test(item.text) ? "3.1" : "0.8";
-      floatingLayer.append(node);
-    }
-  }
-  for (const node of floatingLayer.children) {
-    const [x, y, z] = node.dataset.world.split(",").map(Number);
-    const projected = new THREE.Vector3(x, y + Number(node.dataset.lift), z).project(camera);
-    const visible = projected.z < 1 && Math.abs(projected.x) < 1.25 && Math.abs(projected.y) < 1.25;
-    node.style.opacity = visible ? "1" : "0";
-    node.style.transform = `translate(-50%, -50%) translate(${(projected.x * 0.5 + 0.5) * innerWidth}px, ${(-projected.y * 0.5 + 0.5) * innerHeight}px)`;
-  }
-}
-
 const cameraModes = [
   ["cinematic", "电影运镜"],
   ["fixed", "固定视角"],
@@ -3326,7 +3293,7 @@ function applyState(payload, reset, fullVectorFrame) {
     domainClashVfx.clear();
     for (const effect of slashEffects.values()) scene.remove(effect.group);
     slashEffects.clear();
-    floatingLayer.replaceChildren();
+    combatCallouts.reset();
     for (const ghost of ghosts.splice(0)) scene.remove(ghost.object);
     updateLightning(Infinity);
     prevActorHpMap.clear();
@@ -3393,10 +3360,10 @@ function applyState(payload, reset, fullVectorFrame) {
   }
   syncRenderModeVisibility();
   const floatingTexts = Array.isArray(payload.world_slash_events)
-    ? payload.floating_texts.filter(({ text }) => !/WORLD_CUTTING_SLASH/.test(text))
+    ? (payload.floating_texts ?? []).filter(({ text }) => !/WORLD[_ ]CUTTING[_ ]SLASH/.test(text))
     : payload.floating_texts;
   if (!skillAB.active) {
-    updateFloatingTexts(floatingTexts);
+    combatCallouts.sync(floatingTexts, performance.now());
     updateHud(payload);
   }
   if (!firstStateReceived) {
@@ -3647,6 +3614,21 @@ function animate() {
     field.group.rotation.y += 0.003;
   }
 
+  combatCallouts.update({
+    camera, width:innerWidth, height:innerHeight, now:frameStart,
+    view:cameraMode, fpsActor:fpsActorId,
+    leadIds:cameraMode === "cinematic" ? cinematicRig.duelShot.lastFrame?.subjectIds : undefined,
+    disabled:skillAB.active || sceneFramePending(),
+    actorAt(id) {
+      const rig = combatRigs.get(id);
+      if (!rig || rig.remnantTime > 0) return null;
+      const actor = rig.lastActor;
+      if (!actor) return null;
+      const height = actor.body_height ?? actor.eye_height * 1.08;
+      const model = actors.get(actor.preset);
+      return {position:model?.root.visible ? model.root.position : rig.root.position, height};
+    },
+  });
   chantHud.place(projectChantSpeaker,innerWidth,innerHeight);
   macroCityRenderer.update(clock.elapsedTime);
   shibuyaWardRenderer.update(clock.elapsedTime);

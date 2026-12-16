@@ -866,21 +866,24 @@ def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIP
             )
             feel.trigger_shake(1.1 if actual >= 100.0 else 0.65, 0.32, origin=tpos, cam_pos=cam_pos)
             label = f"BLACK FLASH! -{actual:.0f}" if skill_name == "black_flash" else f"{skill_name.upper()} -{actual:.0f}"
-            feel.spawn_text(tpos, label, "#ff6878" if skill_name == "black_flash" else "#ffe680", duration=1.3)
+            if actual > 0.0:
+                feel.spawn_text(tpos, label, "#ff6878" if skill_name == "black_flash" else "#ffe680",
+                                duration=1.3, target_id=target.identifier, damage=actual)
             sound_fx.play("black_flash" if skill_name == "black_flash" else ("fuga" if skill_name in ("fuga_flame", "unlimited_purple", "hollow_purple") else "slash"))
         elif actual <= 0.1 and target.preset == "mahoraga":
-            feel.spawn_text(tpos, "IMMUNE (ADAPTED)", "#ffd85c", duration=1.0)
+            feel.spawn_text(tpos, "适应免疫", "#ffd85c", duration=1.0, target_id=target.identifier)
             if hasattr(feel, "spawn_shock_ring"):
                 feel.spawn_shock_ring((tx, ty + 1.8, tz), max_radius=4.0, color="#ffd85c", duration=0.35)
         elif actual <= 0.1 and target.preset == "gojo_satoru":
-            feel.spawn_text(tpos, "无下限 · 弹开!", "#4de2ff", duration=0.85)
+            feel.spawn_text(tpos, "无下限 · 弹开!", "#4de2ff", duration=0.85, target_id=target.identifier)
             if hasattr(feel, "spawn_shock_ring"):
                 feel.spawn_shock_ring((tx, ty + 1.8, tz), max_radius=4.2, color="#4de2ff", duration=0.36)
         elif actual > 0.0:
             if actual >= 15.0:
                 feel.trigger_hitstop(0.055 if actual >= 50.0 else 0.036, kind="impact")
             feel.trigger_shake(0.45 if actual >= 40.0 else 0.32, 0.20, origin=tpos, cam_pos=cam_pos)
-            feel.spawn_text(tpos, f"-{actual:.0f}", "#ffe082" if actual >= 40.0 else "#ffffff", duration=0.95)
+            feel.spawn_text(tpos, f"-{actual:.0f}", "#ffe082" if actual >= 40.0 else "#ffffff",
+                            duration=0.95, target_id=target.identifier, damage=actual)
         if actual > 0.0 and not red_shot_hit and hasattr(feel, "spawn_shock_ring"):
             feel.spawn_shock_ring((tx, ty + 1.8, tz), max_radius=max(4.5, min(14.0, dest_r * 1.15)), color=arc_col, duration=0.42)
         dm = getattr(game, "domain_manager", None)
@@ -965,6 +968,7 @@ def _step_knockback_and_wall_slam(game, actor, dt: float):
         if (sweep is None and pens < 3) or destroyed > 0:
             actor._slam_penetrations = pens + 1
             if pens == 0:
+                hp_before = actor.hp
                 if hasattr(actor, "apply_damage"):
                     actor.apply_damage(45.0, poise_damage=55.0)
                 else:
@@ -985,7 +989,9 @@ def _step_knockback_and_wall_slam(game, actor, dt: float):
                 if feel is not None:
                     feel.trigger_hitstop(0.075)
                     feel.trigger_shake(1.15, 0.38, origin=impact_pos, cam_pos=getattr(getattr(game, "camera", None), "position", None))
-                    feel.spawn_text(impact_pos, "CRASH THROUGH! -45", "#ff9b54", duration=1.35)
+                    actual = max(0.0, hp_before - actor.hp)
+                    feel.spawn_text(impact_pos, f"CRASH THROUGH! -{actual:.0f}" if actual > 0.0 else "CRASH THROUGH!",
+                                    "#ff9b54", duration=1.35, target_id=actor.identifier, damage=actual)
                     sound_fx.play("collapse")
         if sweep is None and hasattr(collision, "breach_colliders_near"):
             collision.breach_colliders_near(nx, nz, 8.0)
@@ -1043,7 +1049,7 @@ def _try_evade_incoming_projectiles(game, actor, dt: float, events: list[str]) -
         mode = vertical_traversal.launch(game, actor)[0] if clears else None
         if mode:
             feel.spawn_afterimage((ax, float(getattr(actor, "base_y", 0.0)), az), height=12.0, color=ai_col)
-            feel.spawn_text((ax, ay + 4.0, az), "JUMP EVADE!", ai_col, duration=0.95)
+            feel.spawn_text((ax, ay + 4.0, az), "JUMP EVADE!", ai_col, duration=0.95, target_id=actor.identifier)
             sound_fx.play("slash")
             events.append(f"{actor.identifier}:jump_evade:{proj.skill_name}")
         else:
@@ -1056,7 +1062,7 @@ def _try_evade_incoming_projectiles(game, actor, dt: float, events: list[str]) -
             _move_actor(game, actor, px * 10.5, pz * 10.5)
             actor._dodge_timer = 0.36
             actor._dodge_side = side
-            feel.spawn_text((ax + px * 5.0, ay + 3.5, az + pz * 5.0), "DODGE!!", ai_col, duration=0.95)
+            feel.spawn_text((ax + px * 5.0, ay + 3.5, az + pz * 5.0), "DODGE!!", ai_col, duration=0.95, target_id=actor.identifier)
             sound_fx.play("slash")
             events.append(f"{actor.identifier}:flash_dodge:{proj.skill_name}")
         return True
@@ -1286,7 +1292,7 @@ def _try_building_combat_tactic(game, actor, target, dist: float, dt: float, eve
             dest_radius=5.8,
             strength=1.35,
         )
-        feel.spawn_text((ax, float(getattr(actor, "base_y", 0.0)) + 5.2, az), "DEBRIS HURL!", "#ffb84d", duration=0.95)
+        feel.spawn_text((ax, float(getattr(actor, "base_y", 0.0)) + 5.2, az), "DEBRIS HURL!", "#ffb84d", duration=0.95, target_id=actor.identifier)
         if vre is not None and hasattr(vre, "record_rule"):
             vre.record_rule("R32", f"{actor.preset.upper()} 借建筑掩体拆墙投掷", outcome="debris_hurl", dom=1.5, elapsed=elapsed, cooldown=1.5)
         actor._bldg_tactic_cd = 4.2
