@@ -62,7 +62,7 @@ export function bindVoxelRosterActor(preset, rig, scene) {
   // the floating halo; a whole-mesh AABB both shrinks the body and skins
   // tens of thousands of vertices on the first visible frame.
   const motion = spec.make === createSummon ? bindSummonCombatMotion(built, rig) : null;
-  const adult = spec.make === createAdult || spec.kind === "yuta" || spec.kind === "runner" ? bindAdultExterior(rig,new Map(Object.entries(built.bones))) : null;
+  const adult = spec.make === createAdult || spec.kind === "yuta" || spec.kind === "runner" ? bindAdultExterior(rig,new Map(Object.entries(built.bones)),spec.kind==="sukuna" ? model : null) : null;
   const pair = spec.make === createPair ? bindPairPerformance(built) : null;
   const box = (motion || pair) ? null : new THREE.Box3().setFromObject(model);
   const baseHeight = pair ? model.userData.characterProfile.height : motion ? model.userData.height : Math.max(0.1, box.max.y - box.min.y);

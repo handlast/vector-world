@@ -1048,7 +1048,16 @@ export class AnimeCombatRig {
     }
     const native = actorState.skill_windup;
     const nativeRelease = actorState.skill_release;
-    const canChop = actorState.pose !== "hit" && actorState.pose !== "stun";
+    const canChop = !/^(?:hit|stun)/.test(actorState.pose);
+    const cue = actorState.combat_motion;
+    const gojoCue = this.preset === "gojo_satoru" && gojoCastKind(cue?.skill);
+    if (canChop && gojoCue && !slash?.skillAB && !actionInfo?.motion &&
+        [undefined,"idle","run","duel_stride","duel_read"].includes(actionInfo?.action) &&
+        ["windup","release"].includes(cue.stage)) {
+      const key = gojoCue === "void" ? "void_seal" : gojoCue;
+      actionInfo = { action:"cast_"+key+(cue.stage === "release" ? "_release" : ""),
+        progress:cue.p,skill:cue.skill };
+    }
     if (canChop && native?.skill === "cleave" && native.remaining > 0) {
       // Distinct shoulder/hand leading silhouette, from this caster's own
       // reported wind-up; no outstretched attack on announced cancel.
@@ -1471,7 +1480,7 @@ export class AnimeCombatRig {
       this.rightShoulder.rotation.set(-1.75, 0, -0.80);
       this.leftHip.rotation.x = 0.60;
       this.rightHip.rotation.x = -0.42;
-    } else if (action === "run") {
+    } else if (action === "run" && !this.stride) {
       const beast = Boolean(this.beastTail);
       const heavy = Boolean(this.wheel);
       const stride = Math.sin(now * (beast ? 19 : heavy ? 11 : 16));
@@ -1554,7 +1563,11 @@ export class AnimeCombatRig {
       }
     }
 
-    this.stride?.apply(this, actorState, action, dt);
+    this.stride?.apply(this, actorState, action, dt, {
+      progress:p,dashing:actionInfo?.dashing,airborne:actionInfo?.airborne,basic:this.basicMotion,
+      targetRange:slash?.targetRange,skillAB:slash?.skillAB,
+      directorTail:slash?.handChant?.released && slash.handChant.caster_id === actorState.id,
+    });
     if (slash?.hit?.hold > 0 && action !== "stun") {
       const weight = slash.hit.hold;
       const [fromX, , fromZ] = slash.hit.direction;

@@ -1,3 +1,5 @@
+import { exteriorGroundMode } from "./exterior_motion_authority.js";
+
 // Presentation only. At high refresh rates the previous spring let a body
 // trail its hitbox by several frames, while arms jumped once per packet.
 // Sample a short confirmed section instead. Never extrapolate past the last
@@ -16,11 +18,10 @@ export class ExteriorGroundPlayback {
   push(actor, snapshot, arrived) {
     const time = Math.round(snapshot.server_time * 1000);
     const motion = snapshot.director?.actor_actions?.[actor.id];
-    if (!Number.isFinite(time) || snapshot.skill_ab || actor.vertical_speed
-        || actor.skill_release || actor.skill_windup || actor.void_controlled
-        || actor.void_control?.active || motion?.dashing || motion?.motion || motion?.airborne
-        || actor.locomotion_mode === "climb" || /^(?:hit|stun|cast|combo|dash)/.test(motion?.action)
-        || !["idle","walk","run","sprint"].includes(actor.pose)) return this.clear();
+    if (!Number.isFinite(time) || actor.vertical_speed
+        || exteriorGroundMode(actor,motion?.action,{
+          skillAB:snapshot.skill_ab,dashing:motion?.dashing,airborne:motion?.airborne,basic:motion?.motion,
+        }) === "locked") return this.clear();
     const [x,y,z] = actor.pos;
     const last = this.samples.at(-1);
     if (last) {

@@ -3620,9 +3620,9 @@ function animate() {
   if (state?.actors) {
     const useVrmForActors = Boolean(externalModel) && !skillAB.active;
     fragments.update(dt);
-    const live = new Map(state.actors.map(a => [a.id, a.preset]));
+    const live = new Map(state.actors.map(a => [a.id, a]));
     for (const [id, rig] of combatRigs) {
-      if (live.get(id) === rig.preset) continue;
+      if (live.get(id)?.preset === rig.preset) continue;
       const remnant = state.body_remnants?.find(a => a.id === id);
       if (remnant && rig.lastActor && !live.has(id)) {
         rig.remnantTime = (rig.remnantTime || 0) + dt;
@@ -3663,8 +3663,10 @@ function animate() {
       rig.remnantTime = 0;
       rig.root.visible = !useExternal && !hideOwnFpsBody;
       const motion = skillAB.active ? skillABFx.actionFor(actorState.id) : actionsMap[actorState.id];
+      const target=live.get(actorState.target);
       rig.update(actorState, motion, dt, adaptation, duelPose, {
-        frameStart,
+        frameStart, skillAB:skillAB.active,
+        targetRange:target && Math.hypot(actorState.pos[0]-target.pos[0], actorState.pos[2]-target.pos[2]),
         handChant: !skillAB.active ? state.director?.chant : null,
         hit: slashContactFx.impactFor(actorState.id),
         followThrough: slashContactFx.followThroughFor(actorState.id)

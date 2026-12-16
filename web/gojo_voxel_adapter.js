@@ -15,7 +15,7 @@ export function bindGojoVoxelActor(rig, scene) {
   scene.add(root);
   const bones=new Map(), strokes=new Map();
   model.traverse(node=>{if(node.isBone)bones.set(node.name,node);});
-  const {mirror,update:applyPose}=bindAdultExterior(rig,bones);
+  const {mirror,update:applyPose}=bindAdultExterior(rig,bones,model);
   const effects=new Set([rig.smearArc,rig.voidStunGroup,rig.burnoutGroup,rig.fusedHandOrb,rig.leftHandOrb,rig.rightHandOrb]);
   rig.root.traverse(node=>{
     if(!node.isMesh&&!node.isLine&&!node.isPoints)return;
