@@ -67,6 +67,11 @@ def compile_ground(builder, blueprint):
     if allocations["data_version"] != VERSION:
         raise ValueError("Survey version changed; re-export the frontage allocation")
     x0, z0, x1, z1 = layout["bounds"]
+    # The station slice is rectangular, not a combat ring. Retain half a
+    # floor tile of safety at the surveyed crop; all interior streets use
+    # their existing live vector collision and support.
+    inset = TILE / 2
+    blueprint.survey_playable_bounds = (x0 + inset, z0 + inset, x1 - inset, z1 - inset)
     xs, zs = np.meshgrid(np.arange(x0, x1, TILE)+TILE/2, np.arange(z0, z1, TILE)+TILE/2)
     road = np.zeros_like(xs, dtype=bool)
     for rings in layout["roads"]:
@@ -151,6 +156,7 @@ def materials(world, props):
 def ownership(world, blueprint):
     props = blueprint.props
     return {"playable_radius": blueprint.playable_radius,
+            "playable_bounds": blueprint.survey_playable_bounds,
             "floor_count": world.prop_geometry[0].start, "tile": TILE, "floor_y": FLOOR_Y,
             "parts": [{"part_id": props[g.prop_index]["part_id"], "source_key": props[g.prop_index]["source_key"],
                        "start": g.start, "stop": g.stop} for g in world.prop_geometry]}

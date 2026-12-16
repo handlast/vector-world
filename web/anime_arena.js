@@ -425,7 +425,10 @@ function updateBattlefieldBoundary(payload) {
   let message = "";
   if (player && currentScene === SCRAMBLE && survey.manifest) {
     const [x, , z] = player.pos;
-    const left = survey.manifest.playable_radius - Math.hypot(x, z);
+    const bounds = survey.manifest.playable_bounds;
+    const left = Array.isArray(bounds) && bounds.length === 4
+      ? Math.min(x - bounds[0], z - bounds[1], bounds[2] - x, bounds[3] - z)
+      : survey.manifest.playable_radius - Math.hypot(x, z);
     if (left < 10) message = "站前样板边界 · 继续探索请选择「涩谷全区」";
   } else if (player && currentScene === SHIBUYA_WARD) {
     const [x, , z] = player.pos;

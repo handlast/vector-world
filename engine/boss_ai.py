@@ -316,7 +316,19 @@ def _nearest_intact_structure(game, x: float, z: float, max_dist: float = 28.0):
 
 def _movement_bounds(game):
     """Recovery and pursuit share the map leash, including distant streets."""
-    radius = getattr(getattr(game, "scene_blueprint", None), "playable_radius", None)
+    scene = getattr(game, "scene_blueprint", None)
+    bounds = getattr(scene, "survey_playable_bounds", None)
+    if bounds is not None:
+        # The shared sweep owns the real rectangular edges, not a second
+        # circular cutoff. This enclosing limit never intersects the map.
+        x0, z0, x1, z1 = bounds
+        return (0., 0.), math.hypot(max(abs(x0), abs(x1)), max(abs(z0), abs(z1)))
+    radius = getattr(scene, "playable_radius", None)
+    # The generated outer city derives its playable radius at world load,
+    # not in the authored centre blueprint. Use the same map as the player
+    # instead of projecting AI/knockback onto the old shrine's 95-unit ring.
+    if radius is None and (getattr(scene, "procedural_city", None) or {}).get("macro_extent"):
+        radius = getattr(getattr(game, "collision", None), "playable_radius", None)
     if radius is not None:
         return (0., 0.), max(1., float(radius) - 4.)
     return getattr(getattr(game, "world", None), "shrine", (0., -4.)), 95.
@@ -349,6 +361,11 @@ def _move_actor(game, actor, dx: float, dz: float, *, allow_wall_pass: bool = Fa
 
     hit_wall = False
     coll = getattr(game, "collision", None)
+    bounds = getattr(getattr(game, "scene_blueprint", None), "survey_playable_bounds", None)
+    if allow_wall_pass and bounds is not None:
+        # Scripted spawns can bypass walls, not leave the surveyed ground.
+        x0, z0, x1, z1 = bounds
+        nx, nz = max(x0, min(x1, nx)), max(z0, min(z1, nz))
     cur_y = float(getattr(actor, "base_y", 0.0))
     _blk = (lambda x_, z_: coll.blocked_3d(x_, cur_y, z_)) if (coll is not None and hasattr(coll, "blocked_3d")) else (lambda x_, z_: coll.blocked(x_, z_))
     if sweep is not None:

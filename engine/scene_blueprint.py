@@ -54,6 +54,7 @@ class SceneBlueprint:
     unit_system: str = "legacy"
     procedural_city: dict = field(default_factory=dict)
     shrine_radius_metres: float | None = None
+    survey_playable_bounds: tuple[float, float, float, float] | None = None
 
 
 TOKYO_SCENE_ID = "shibuya_tokyo"

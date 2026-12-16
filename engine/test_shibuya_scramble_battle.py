@@ -1,6 +1,5 @@
 """Survey → VEC1 → sweep/roof → destruction, no alternative preview physics."""
 import json
-import math
 import struct
 import unittest
 
@@ -68,10 +67,13 @@ class ScrambleBattleTest(unittest.TestCase):
     def test_paths_flat_and_bounds_have_support(self):
         c = self.bridge.game.collision
         self.assertEqual(c.playable_radius, 71)
-        for a in np.linspace(0, math.tau, 200):
-            x, z = math.cos(a), math.sin(a)
-            self.assertAlmostEqual(c.vector_buildings.floor_height(71*x, 71*z), 0, places=5)
-            self.assertTrue(c.blocked_3d(72*x, 150, 72*z))
+        x0, z0, x1, z1 = self.bridge.game.scene_blueprint.survey_playable_bounds
+        self.assertEqual((x0, z0, x1, z1), (-75., -71., 78., 75.))
+        for x, z in ((x0, z0), (x1, z0), (x0, z1), (x1, z1), (76., 0.)):
+            self.assertAlmostEqual(c.vector_buildings.floor_height(x, z), 0, places=5)
+            self.assertFalse(c.blocked_3d(x, 150, z))
+        for x, z in ((x0 - .1, 0.), (x1 + .1, 0.), (0., z0 - .1), (0., z1 + .1)):
+            self.assertTrue(c.blocked_3d(x, 150, z))
         for mark in self.layout['marks']:
             a, b, d, e = np.array(mark['points'])
             for x, z in np.linspace((a+b)*.5, (d+e)*.5, 60):

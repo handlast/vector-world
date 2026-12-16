@@ -3881,6 +3881,10 @@ class WorldGame:
                 self.world.colliders, flat_ground=bp.terrain == "flat_city",
                 playable_radius=_pr,
             )
+            survey_bounds = getattr(bp, "survey_playable_bounds", None)
+            if survey_bounds is not None:
+                x0, z0, x1, z1 = survey_bounds
+                self.collision.boundary_contains = lambda x, z: x0 <= x <= x1 and z0 <= z <= z1
             self.ground_height = self.collision.ground_height
         else:
             self.world = build_world()

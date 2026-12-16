@@ -149,7 +149,8 @@ class ShibuyaWardBattleTest(unittest.TestCase):
         self.assertIsNone(b._ward_streamer)
         self.assertEqual(ward.get_runtime(old_world), (None, None))
         self.assertEqual(b.game.collision.playable_radius, 71)
-        self.assertIsNone(b.game.collision.boundary_contains)
+        self.assertTrue(b.game.collision.boundary_contains(76., 0.))
+        self.assertFalse(b.game.collision.boundary_contains(185., -1304.))
         b.reset(ward.SCENE)
 
     def test_w_shift_climb_real_surveyed_building_roof(self):
