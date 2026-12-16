@@ -33,6 +33,7 @@ from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import connected_components
 
 import sound_fx
+import shrine_facade_rims
 import vector_surface_relief as relief
 import battle_surface_materials as _battle_mats
 import bonded_structure
@@ -2383,6 +2384,7 @@ def destroy(
         )
         if mode == "shred":
             _battle_mats.apply_shrine_slash_surface(game, hits)
+            shrine_facade_rims.record_rims(game, domain_field, hits)
         domain_field.witness(points)
         for block in blocks:
             domain_field.record_cut(game, block.indices, material_classifier=classify_material)

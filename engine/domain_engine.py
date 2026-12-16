@@ -163,6 +163,7 @@ class ActiveDomainInstance:
     applied_until: float = 0.0
     last_contact_at: dict[str, float] = field(default_factory=dict)
     adaptation_exposure: adaptation.AdaptationExposure = field(default_factory=adaptation.AdaptationExposure)
+    shell_break_point: tuple[float, float, float] | None = None
 
 
 @dataclass
@@ -737,8 +738,14 @@ class DomainManager:
             owner.domain_burnout = max(float(getattr(owner, "domain_burnout", 0.0)), dom.spec.burnout_seconds)
         # Mutual is an outcome, not the reason this particular field broke.
         # Keep the old outcome while distinguishing expiry from a forced break.
+        ending = {"cause": cause} if cause else {}
+        # A compacted barrier can open and break between two displayed frames.
+        # Its last authoritative geometry survives even if the live field did not.
+        if dom.spec.domain_type == "closed_barrier" and (cause or reason) != "expired":
+            ending.update(shell_id=dom.spec.domain_id, shell_center=[round(float(x), 4) for x in dom.center],
+                          shell_radius=dom.spec.radius, shell_opened_at=dom.opened_at)
         self._record("collapse", at, dom.owner_id, target=winner, point=point or dom.center,
-                     reason=reason, coverage={"cause": cause} if cause else None)
+                     reason=reason, coverage=ending)
         vre = getattr(game, "vector_rule_engine", None)
         if vre is not None and hasattr(vre, "record_rule"):
             vre.record_rule("R78", f"领域结界破碎·碎片离心飞散 ({dom.spec.display_name})",
@@ -798,6 +805,10 @@ class DomainManager:
         resistance = dom.spec.inner_resistance if _contains(dom, source_point) else dom.spec.outer_resistance
         amount = min(dom.barrier_hp, damage / max(resistance, _EPSILON))
         dom.barrier_hp -= amount
+        # A direct strike (including an adapted blade) happens between domain
+        # ticks. Preserve its terminal point until the batched loss is emitted.
+        if amount > 0.0 and dom.barrier_hp <= _EPSILON:
+            dom.shell_break_point = tuple(impact_point)
         return amount
 
     def _prune_void_locks(self):
@@ -916,7 +927,7 @@ class DomainManager:
             elif dom.maintain_hp <= _EPSILON:
                 losses[oid] = ("caster_broken", None)
             elif dom.spec.domain_type == "closed_barrier" and dom.barrier_hp <= _EPSILON:
-                losses[oid] = ("shell_broken", shell_contacts.get(oid))
+                losses[oid] = ("shell_broken", dom.shell_break_point or shell_contacts.get(oid))
             elif dom.remaining <= _EPSILON:
                 losses[oid] = ("expired", None)
         return losses

@@ -24,6 +24,7 @@ PROFILES = {
         (-3., 0.), (-2.2, -.17), (-.65, -.25), (.65, -.30), (2.4, -.13),
         (3., 0.), (1.85, .17), (.15, .30), (-1.55, .21))),
     "section": SurfaceProfile(0., .02, ()),
+    "shrine_rim": SurfaceProfile(0., .02, ()),
     "spiderweb": SurfaceProfile(0., .13, ()),
     "crater": SurfaceProfile(0., .52, tuple(
         (1.45 * math.cos(k * math.tau / 16), 1.45 * math.sin(k * math.tau / 16))

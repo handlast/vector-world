@@ -4220,6 +4220,7 @@ window.__ANIME_ARENA__ = {
 
 try {
   setupLighting();
+  domainClashVfx.breaks.prepare(renderer,camera,scene);
   buildGround();
   bindUi();
   setCameraMode(opensAsPlayer ? "player" : "cinematic");

@@ -6,7 +6,7 @@ registerHooks({resolve(name,ctx,next){
   if(name.startsWith("three/addons/"))return {url:new URL("../vendor/three/examples/jsm/"+name.slice(13),import.meta.url).href,shortCircuit:true};
   return next(name,ctx);
 }});
-const {Scene,PerspectiveCamera,Vector3}=await import("three");
+const {Scene,PerspectiveCamera,Vector3,DoubleSide}=await import("three");
 const {DomainClashVfx}=await import("../domain_clash_vfx.js");
 const shrine={id:"malevolent_shrine",owner:"s",center:[18,1.5,0],radius:200,opened_at:2,
   remaining:10,age:1,clashing:true,maintain_hp:120,max_maintain_hp:400,barrier_hp:0,max_barrier_hp:1};
@@ -79,4 +79,57 @@ test("no shatter from stale or unrelated collapse, snapshot removal, or restagin
   }
   v.clear();sync([shrine],[start]);step();
   sync([{...shrine,opened_at:3.1,age:0}],[end]);assert.equal(v.breaks.tails.size,0);
+});
+
+const strike={seq:7,at:3.1,kind:"collapse",owner:"v",reason:"shell_broken",
+  shell_id:closed.id,shell_center:closed.center,shell_radius:14.3,shell_opened_at:2,point:[0,1.5,-14.3]};
+test("a real terminal shell strike between renders cracks from the final surface, not the actor",()=>{
+  const {v,sync,step}=fixture();
+  let prepared=null;
+  v.breaks.prepare({compile(mesh){prepared=mesh;}},null,v.root.parent);
+  assert.ok(prepared && !prepared.parent);
+  sync([],[],1);sync([closed],[start]); // intentionally no draw between WebSocket packets
+  sync([],[start,strike]);
+  const tail=v.breaks.tails.get(closed.id);
+  assert.deepEqual(tail.obj.position.toArray(),closed.center);
+  const p=tail.panels, mat=p.material;
+  assert.equal(p,prepared);assert.equal(v.breaks.firstPanels,null);
+  assert.ok(mat.uniforms.origin.value.distanceTo(new Vector3(0,0,-1))<1e-6);
+  assert.equal(p.scale.x,14.3); // authoritative compact radius, not the old 26m sphere
+  assert.equal(p.geometry.attributes.position.count,3*320);
+  assert.ok(mat.depthTest&&!mat.depthWrite&&mat.forceSinglePass);
+  assert.equal(mat.side,DoubleSide);
+  let disposed=false;
+  p.geometry.addEventListener("dispose",()=>{disposed=true;});
+  step(4);assert.ok(mat.uniforms.progress.value>.2);
+  sync([],[strike]);assert.equal(v.breaks.tails.get(closed.id),tail);
+  step(18);assert.ok(disposed&&!tail.obj.parent);
+});
+test("dropped live snapshot recovers only an authenticated fresh closed shell, never a replay or expiry",()=>{
+  const {v,sync,step}=fixture();
+  sync([],[strike]);assert.equal(v.breaks.tails.size,0);
+  v.clear();sync([],[],1);
+  sync([],[strike]);assert.ok(v.breaks.tails.get(closed.id).panels);
+  step(21);sync([],[strike]);assert.equal(v.breaks.tails.size,0);
+  for(const e of [{...strike,at:1},{...strike,reason:"expired"},{...strike,shell_center:null},
+                  {...strike,shell_id:shrine.id},{...strike,shell_radius:-1}]){
+    v.clear();sync([],[],1);sync([],[e]);assert.equal(v.breaks.tails.size,0);
+  }
+  v.clear();sync([closed],[start]);step();
+  sync([], [{...strike,reason:"expired"}]);
+  assert.ok(!v.breaks.tails.get(closed.id).panels);
+});
+
+test("fractional opening timestamps and elevated ground-level strikes preserve contact and reject stale casts",()=>{
+  const {v,sync}=fixture();
+  const opened_at=2.19250000000000012;
+  const item={...closed,opened_at,center:[-7,4.899,-4]};
+  const hit={...strike,shell_opened_at:opened_at,shell_center:[-7,4.8991,-4],shell_radius:26,
+    point:[-7,.5567,-4+Math.sqrt(26**2-(4.8991-.5567)**2)]};
+  sync([item],[start]);sync([],[hit]);
+  const tail=v.breaks.tails.get(closed.id);
+  assert.ok(Math.abs(tail.panels.material.uniforms.origin.value.y-(.5567-4.8991)/26)<1e-6);
+  assert.equal(v.root.children.filter(c=>c.userData.kind===closed.id).length,1);
+  v.clear();sync([item],[start]);sync([],[{...hit,shell_opened_at:2}]);
+  assert.equal(v.breaks.tails.size,0);
 });

@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { fracturedShell, placeFracture } from "./domain_shell_panels.js";
 
 const SHRINE = "malevolent_shrine";
 const BREAK_CAUSES = new Set(["caster_broken", "owner_down", "shell_broken", "tier_suppression"]);
@@ -34,7 +35,7 @@ function breakChips(obj, shrine) {
   chips.frustumCulled = false;
   chips.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   chips.renderOrder = 6;
-  chips.position.copy(body.position);
+  if (shrine) chips.position.copy(body.position);
   obj.add(chips);
   const seeds = [];
   for (let i=0; i<n; i++) {
@@ -81,6 +82,12 @@ export class DomainBreakFx {
     this.dispose = dispose;
     this.tails = new Map();
   }
+  prepare(renderer,camera,scene) {
+    // Compile just the new pane program on the normal direct-to-screen path.
+    // Transfer this mesh to the first fracture so no dummy draw is needed.
+    this.firstPanels = fracturedShell();
+    renderer.compile(this.firstPanels,camera,scene);
+  }
   remove(key) {
     const tail = this.tails.get(key);
     if (!tail) return;
@@ -89,10 +96,42 @@ export class DomainBreakFx {
     this.dispose(tail.obj);
     this.tails.delete(key);
   }
+  shatterShell(root,event,last=null) {
+    const kind = "unlimited_void", cause = collapseCause(event);
+    if (!root || event.kind !== "collapse" || !BREAK_CAUSES.has(cause) ||
+        this.tails.get(kind)?.seq === event.seq) return;
+    const geometrySent = event.shell_id === kind && Number.isFinite(event.shell_radius) &&
+      event.shell_radius > 0 && Array.isArray(event.shell_center) &&
+      event.shell_center.length === 3 && event.shell_center.every(Number.isFinite);
+    if (!geometrySent && !last) return;
+    const obj = new THREE.Group();
+    obj.userData.kind = kind;
+    obj.userData.radius = geometrySent ? event.shell_radius : last.userData.radius;
+    if (geometrySent) obj.position.fromArray(event.shell_center);
+    else obj.position.copy(last.position);
+    const panels = this.firstPanels ?? fracturedShell();
+    this.firstPanels = null;
+    placeFracture(panels,obj.userData.radius,obj.position,event);
+    obj.add(panels);
+    this.remove(kind);
+    root.add(obj);
+    const tail = {obj, shrine:false, cause, broken:true, age:0, seq:event.seq, panels,
+                  ...breakChips(obj,false)};
+    this.tails.set(kind,tail);
+    this.updateTail(tail,0);
+  }
   retire(obj, event) {
     const u = obj.userData, shrine = u.kind===SHRINE;
     const cause = event && collapseCause(event);
     const broken = BREAK_CAUSES.has(cause);
+    if (!shrine && broken) {
+      // The opening and terminal snapshots may arrive before one render.
+      // Do not gate a confirmed fracture on the last rendered "opened" value.
+      this.shatterShell(obj.parent,event,obj);
+      obj.removeFromParent();
+      this.dispose(obj);
+      return;
+    }
     if ((!broken && cause!=="expired") || (shrine ? !u.body.visible : !u.body.material.uniforms.opened.value)) {
       obj.removeFromParent();
       this.dispose(obj);
@@ -109,6 +148,11 @@ export class DomainBreakFx {
   }
   updateTail(tail,t) {
     const {obj, shrine, broken, reveal} = tail, u = obj.userData;
+    if (tail.panels) {
+      tail.panels.material.uniforms.progress.value=t;
+      updateChips(tail,t);
+      return;
+    }
     const left = reveal*(1-smooth(t,0,broken ? .53 : 1));
     u.body.visible=left>.001;
     if (shrine) {
@@ -122,7 +166,6 @@ export class DomainBreakFx {
       u.outerShell.visible=u.body.visible;
       for (const surface of [u.body,u.outerShell]) {
         surface.material.uniforms.opened.value=left;
-        if (broken) surface.material.uniforms.pressure.value=1;
       }
     }
     if (broken) updateChips(tail,t);

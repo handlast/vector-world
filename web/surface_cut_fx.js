@@ -104,7 +104,28 @@ const cutMaterial = () => new THREE.ShaderMaterial({
     varying vec3 color, edge;
     void main(){
       vec3 ink=color;
-      if (edge.z > .5) {
+      if (edge.z >= 3.) {
+        // A single moving cut across the entire rim, not a flashing tile
+        // per voxel. It cools into matte carbon with a chipped stone edge.
+        float along=edge.z-3.;
+        float t=now-edge.x-.105*along;
+        if(t<0.) discard;
+        float notch=abs(fract(along*11.0+.16)-.5);
+        float chip=abs(fract(along*29.0)-.5);
+        float lip=.49+.29*notch+.13*chip;
+        float heat=1.-smoothstep(.055,.38,t);
+        float tip=1.-smoothstep(.006,.048,t);
+        float y=edge.y;
+        float aa=clamp(fwidth(y),.016,.24);
+        if(y>lip+.08+.19*heat) discard;
+        float steel=smoothstep(lip-.16-aa,lip+aa,y);
+        float core=1.-smoothstep(.02,.22+aa,y);
+        ink=mix(vec3(.009,.004,.009),color*.75+.095,steel);
+        vec3 ember=mix(vec3(.35,.002,.005),vec3(1.,.014,.005),1.-steel);
+        ember+=vec3(.52,.18,.05)*core;
+        ink=mix(ink,ember,heat);
+        ink=mix(ink,vec3(1.8,1.42,1.04),tip*(.55+.45*core));
+      } else if (edge.z > .5) {
         float heat=1.-smoothstep(.03,.31,now-edge.x);
         float dist=abs(edge.y);
         float width=max(.03,fwidth(dist));
@@ -151,7 +172,7 @@ export class SurfaceCutFx {
             id>=layer.geometry.instanceCount || !layer.colorArray[id*4+3]) continue;
         // Damage JSON arrives before its binary frame. A return cannot
         // exist on the previous intact proxy; wait for its live VEC1 face.
-        if (cut.profile==="section" && layer.surveyCovered?.[id]) continue;
+        if ((cut.profile==="section" || cut.profile==="shrine_rim") && layer.surveyCovered?.[id]) continue;
         if ((counts.get(id) ?? 0)>=2) continue;
         counts.set(id,(counts.get(id) ?? 0)+1);
         const key=[cut.id,cut.profile,...cut.normal,id].join(":");
@@ -172,7 +193,16 @@ export class SurfaceCutFx {
       const born=this.marks.get(key)?.born ?? (cut.id>this.highWater ? now : now-500);
       const stone=new THREE.Color().fromArray(layer.colorArray,4*id).multiplyScalar(1/255);
       marks.set(key,{born});
-      const blade=cut.profile==="blade", section=cut.profile==="section";
+      const blade=cut.profile==="blade", rim=cut.profile==="shrine_rim";
+      const section=cut.profile==="section" || rim;
+      if (rim && !guides.has(cut)) {
+        const axis=n.x ? "z" : "x";
+        const band=Object.values(cut.polygons).slice(0,24).filter(validPoly)
+          .flatMap(poly=>poly.map(p=>p[n.x ? 2 : 0]));
+        const lo=Math.min(...band), hi=Math.max(...band);
+        const reverse=(cut.id%2)===0;
+        guides.set(cut,{axis,origin:reverse ? hi : lo,span:(reverse ? -1 : 1)*Math.max(.01,hi-lo)});
+      }
       for (const shown of patches) {
         if (!blade && !section) {
           const g=buildGouge(shown.map(p=>p.toArray()),cut.normal,stone,cut);
@@ -200,7 +230,8 @@ export class SurfaceCutFx {
           for (const k of [0,j,j+1]) {
             positions.push(...shown[k].toArray());
             colors.push(...stone.toArray());
-            scoring.push(born*.001,across[k],section ? 2 : 1);
+            const along=rim ? (shown[k][guide.axis]-guide.origin)/guide.span : 0;
+            scoring.push(born*.001,across[k],rim ? 3+along : section ? 2 : 1);
           }
         }
         if (cut.id>this.highWater && chips.length<8) {

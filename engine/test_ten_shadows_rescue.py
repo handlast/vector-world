@@ -73,6 +73,15 @@ class TenShadowsRescueTests(unittest.TestCase):
         self.assertEqual(hits[0]["owner"], maho.identifier)
         self.assertAlmostEqual(math.dist(hits[0]["point"], field.center), field.spec.radius, places=3)
         self.assertNotIn(field.owner_id, self.dm.active)
+        collapse = next(e for e in self.b.public_state()["domain_events"]
+                        if e["kind"] == "collapse" and e["seq"] > hits[0]["seq"]
+                        and e["owner"] == field.owner_id)
+        self.assertEqual(collapse["reason"], "shell_broken")
+        self.assertEqual(collapse["point"], hits[0]["point"])
+        self.assertEqual(collapse["shell_id"], "unlimited_void")
+        self.assertEqual(collapse["shell_center"], [round(float(x), 4) for x in field.center])
+        self.assertEqual(collapse["shell_radius"], field.spec.radius)
+        self.assertEqual(collapse["shell_opened_at"], field.opened_at)
         self.assertTrue(ts._plan(self.s).reserve)
         self.assertFalse(maho.roster_visible)
         self.assertFalse(self.b.public_state()["ten_shadows"]["agito"]["ready"])

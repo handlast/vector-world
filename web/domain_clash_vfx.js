@@ -286,12 +286,21 @@ export class DomainClashVfx {
       if(item.id===VOID||!obj.userData.anchorSet){obj.position.fromArray(item.center);obj.userData.anchorSet=true;}
       if(item.id===VOID)voidDom=obj;else shrineDom=obj;
     }
+    let retiredVoid=false;
     for(const [key,obj] of this.domains)if(!live.has(key)){
       const u=obj.userData;
+      retiredVoid ||= u.kind===VOID;
       const replaced=u.kind===VOID?voidDom:shrineDom;
-      const end=!replaced && this.liveEvents.find(e=>e.kind==="collapse"&&e.owner===u.owner&&e.at+1e-6>=u.openedAt);
+      const end=!replaced && this.liveEvents.find(e=>e.kind==="collapse"&&e.owner===u.owner&&e.at+1e-6>=u.openedAt
+        && (e.shell_opened_at==null || e.shell_opened_at===u.openedAt));
       this.breaks.retire(obj,end);
       this.domains.delete(key);
+    }
+    // A live observer can receive a break after an entire short-lived field
+    // fell between snapshots. Rebuild only from the terminal server geometry.
+    if(authoritative&&!voidDom&&!retiredVoid){
+      const missed=this.liveEvents.findLast(e=>e.kind==="collapse" && e.shell_id===VOID);
+      if(missed)this.breaks.shatterShell(this.root,missed);
     }
     const clash=Boolean(voidDom?.userData.clashing && shrineDom?.userData.clashing);
     if(clash){
