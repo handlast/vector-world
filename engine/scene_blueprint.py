@@ -1930,7 +1930,12 @@ def build_scene_world(blueprint: SceneBlueprint, *, boss_preset: str | None = No
     pcfg = blueprint.procedural_city
     ward_streamer = None
     ward_initial_arrs = None
-    if blueprint.scene_id == "shibuya_ward_2025":
+    if blueprint.scene_id == "rift_7000":
+        import sweep_course
+        _add_flat_city_ground(builder,32.,[],0.)
+        sweep_course.compile_lane(builder,colliders,prop_geometry,cell_pitch_ranges,
+                                  world_game.BoxCollider,PropGeometry)
+    elif blueprint.scene_id == "shibuya_ward_2025":
         import shibuya_ward_battle as shibuya_ward
         ward_streamer, ward_initial_arrs = shibuya_ward.compile_initial_pool(builder, blueprint)
         ward_props = []

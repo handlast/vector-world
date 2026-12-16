@@ -23,6 +23,7 @@ from dataclasses import dataclass
 import numpy as np
 
 import combat_feel
+import actor_cues
 import domain_engine
 import domain_shell_contact as shell
 import mahoraga_adaptation as adaptation
@@ -529,6 +530,7 @@ CLEAVE_RELEASE_DURATION = 0.18
 
 
 def mark_cleave_release(game, actor, cast_id: str):
+    actor_cues.release(game, actor, "cleave", recovery=.31)
     actor._cleave_release = (cast_id, float(game.elapsed) + CLEAVE_RELEASE_DURATION)
 
 
@@ -1420,7 +1422,8 @@ def step_all(game, dt: float) -> list[str]:
                 _step_vertical_physics(game, actor, dt)
             actor.time_lock_remaining = max(0.0, float(actor.time_lock_remaining) - dt)
             continue
-        if getattr(actor, "frozen", False):
+        if (getattr(actor, "frozen", False) or getattr(actor, "_course_dummy", False)
+                or (actor.preset == "rift_runner" and not getattr(actor, "_player_controlled", False))):
             if getattr(actor, "_traverse_in_air", False):
                 _step_vertical_physics(game, actor, dt)
             continue
@@ -1572,6 +1575,14 @@ def step_all(game, dt: float) -> list[str]:
                 skill = getattr(actor, "ai_pending_skill", "") or _pick_skill(actor, target, profile, game=game)
                 if not skill:
                     continue
+                if actor.preset in ("yuta_okkotsu", "rika"):
+                    import yuta_combat
+                    ok = yuta_combat.ai_release(game, actor, target, skill)
+                    actor.ai_pending_skill = ""
+                    actor.ai_cooldown = profile.attack_cooldown if ok else .33
+                    actor.ai_cast_count += int(ok)
+                    events.append(f"{actor.identifier}:{skill}:{target.identifier}:{'release' if ok else 'cancel'}")
+                    continue
                 if contextual_style and float(getattr(actor, "domain_burnout", 0)) > 0:
                     from shinjuku_duel import INNATE_CT_SKILLS
                     if skill in INNATE_CT_SKILLS:
@@ -1655,6 +1666,7 @@ def step_all(game, dt: float) -> list[str]:
                         continue
                 loadout = getattr(actor, "_vector_loadout", None)
                 plan = loadout.find_carrier(skill) if loadout is not None else None
+                dmg = 0.
                 if feel is not None and skill in combat_feel.PROJECTILE_VISUALS and (plan or dist >= 16.0 or locked_world_slash or skill in ("dismantle", "fuga_flame")):
                     base_dmg, _dt, dest_mode, dest_r, dest_str = SKILL_DAMAGE_PROFILE.get(
                         skill, (48.0, "impact", "blast", 5.5, 1.15)
@@ -1691,6 +1703,11 @@ def step_all(game, dt: float) -> list[str]:
                 if actor.preset == "ryomen_sukuna" and target.preset == "gojo_satoru":
                     from shinjuku_duel import record_completed_duel_skill
                     record_completed_duel_skill(actor, target, skill)
+                if actor.preset in ("mahoraga", "merged_beast_agito"):
+                    point = slash_release_point(target, metric_height=getattr(game, "_metric_height", None))
+                    actor_cues.release(game, actor, skill, point=point, amount=dmg, recovery=.54)
+                elif skill in ("dismantle", "world_cutting_slash"):
+                    actor_cues.release(game, actor, skill, recovery=.65 if locked_world_slash else .42)
                 actor._chant_hud_release = (skill, actor.ai_cast_count)
             continue
 

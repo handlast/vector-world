@@ -26,6 +26,7 @@
     <div class="loading-track"><i></i></div>
   </div>
 
+  <div id="pair-readout" hidden></div>
   <header class="hud top-hud" id="top-hud">
     <section class="fighter gojo">
       <div class="fighter-name"><span>GOJO SATORU</span><b>五条悟</b></div>
@@ -101,7 +102,9 @@
       <button id="reset-btn" class="utility-button" type="button" title="N：重置战局">
         <kbd>N</kbd><span>重置</span>
       </button>
+      <button id="pair-toggle" class="utility-button" type="button" title="切换角色并开始新对局">乙骨 × 里香</button>
       <select id="scene-select" aria-label="切换场景">
+        <option value="rift_7000">解 · 7 km 双线试场</option>
         <option value="shinjuku_ruins">新宿决战废墟</option>
         <option value="tokyo_10km" selected>涩谷 · 新宿 10 km（程序城）</option>
         <option value="shibuya_scramble">涩谷站前 · 精细样板（半径 71 m）</option>

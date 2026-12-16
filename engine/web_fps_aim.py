@@ -11,11 +11,13 @@ import boss_ai
 from web_movement import _nearby_boxes
 
 # Eye, top, and center-mass radius, in native units at size=1.
-RIG = {"gojo_satoru": (5.120, 5.84, .91), "ryomen_sukuna": (4.876, 5.55, .98),
+RIG = {"yuta_okkotsu": (5., 5.55, .91), "rika": (6.3, 8.77, 1.78),
+       "gojo_satoru": (5.120, 5.84, .91), "ryomen_sukuna": (4.876, 5.55, .98),
        "mahoraga": (8., 10.1, 1.95), "merged_beast_agito": (5.9, 7.08, 1.48)}
 
 # Metric profiles are calibrated against a 1.90 m adult. Other scenes retain legacy profiles.
-METRIC_RIG = {"gojo_satoru": (1.74, 1.90, .34), "ryomen_sukuna": (1.74, 1.90, .36),
+METRIC_RIG = {"yuta_okkotsu": (1.64, 1.80, .34), "rika": (2.05, 2.85, .58),
+              "gojo_satoru": (1.74, 1.90, .34), "ryomen_sukuna": (1.74, 1.90, .36),
               "mahoraga": (2.72, 3.25, .72), "merged_beast_agito": (2.05, 2.38, .54)}
 
 def dims(actor, *, metric_height=None):

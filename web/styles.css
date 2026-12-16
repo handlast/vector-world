@@ -916,3 +916,14 @@ body.cinema-clean .utility-panel { pointer-events: none; }
     & #voxel-visual-bench > button { padding:4px 7px !important; font-size:11px !important; }
   }
 }
+
+#pair-toggle { color:#ffe0ab; border-color:#99654c; }
+.pair-duel .fighter.gojo { --tone: #fff5e5; border-color:#986674; }
+.pair-duel .fighter.gojo .fighter-name b { color:#ffe2bf; }
+.pair-duel #gojo-health { background:linear-gradient(90deg,#be4766,#ffcf90); }
+#pair-readout {
+  position:fixed; z-index:11; pointer-events:none; left:var(--hud-gutter,14px); top:clamp(125px,20vh,175px);
+  max-width:min(360px,39vw); padding:.4rem .68rem; color:#ffdfb0;
+  font:600 12px/1.55 system-ui,sans-serif; font-variant-numeric:tabular-nums;
+  border-left:3px solid #ff7e8d; background:linear-gradient(90deg,#24162cf2,#1f1829cf);
+}

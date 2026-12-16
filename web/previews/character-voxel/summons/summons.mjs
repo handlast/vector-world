@@ -207,7 +207,9 @@ export function createSummon(T, kind) {
       loft(head,[[s*1.53,7.54,5.91,.12],[s*3.44,8.54,6.04,.25],[s*5.55,9.34,4.88,.04]],ink,6,[0,1,0]);
       loft(head,[[s*2.45,4,4.25,.39],[s*2.22,2.45,5.32,.05]],white,6);
     }
-    const trail=[[0,1,-3.8],[-4.6,-1,-8.61],[-11.5,0,-11.27],[-17.3,5.5,-9.61],[-18.15,12,-5.63],[-16.31,16,-1.26]];
+    // Back-facing root above the pelvis. Rise behind the ribcage before
+    // bending around the outer shoulder; never route through the stance.
+    const trail=[[0,4.6,-4.1],[-4.6,8,-10.4],[-12,14,-12],[-18.6,20,-10],[-22,26,-5.8],[-20.2,30,-1.43]];
     let p=hip;
     for(let i=0;i<5;i++){
       const start=v(trail[i]),d=v(trail[i+1]).sub(start),r=1.86-.17*i;
@@ -238,6 +240,17 @@ export function createSummon(T, kind) {
     if(g && s<0)for(let j=0;j<5;j++){
       const y=-3.12-j*.87,d=4-j*.34;
       loft(fore,[[s*.54,y,-y*.37,d],[s*.37,y-1.01,-y*.37+.44,d-.05]],j%2?0x9c9585:0xd8cbaa,9);
+    }
+    if(g && s<0){
+      // Field socket belongs to the right forearm; keep it in the same skin
+      // so severance and the 4/4 wheel repair own the whole connection.
+      const edge=joint(fore,'ExorcismBlade',[-3.3,-4.5,2.65]);
+      loft(edge,[[0,1,0,2.25,1.65],[0,-1,.68,2.58,1.54],
+        [0,-3,1.1,2.1,1.15]],0xb78641,8);
+      loft(edge,[[0,-2,1,1.85,.92],[0,-5,2.6,2.58,1.31],
+        [0,-14,7.8,2.33,1.17],[0,-18,10.8,1.9,1.02],[0,-20,14.6,.2,.23]],0xfff6ca,8);
+      loft(edge,[[0,-2,1,1.11,1],[0,-5,2.5,1.49,1.44],
+        [0,-14,7.8,1.15,1.2],[0,-18.9,12.5,.18,.15]],0x92bbdd,8);
     }
     const hand=joint(fore,'Hand_'+a,[0,-len,2.77]);
     oval(hand,[0,-1.32,0],w*.74,2.45,w*.54,mid,9);
@@ -295,7 +308,8 @@ export function createSummon(T, kind) {
       bones.CranialTailTip.rotation.z=.19*step;
     } else {
       bones.Jaw.rotation.x=.045*step+.32*strike;
-      for(let i=1;i<5;i++)bones['Tail_0'+i].rotation.y=.088*Math.sin(Math.PI*t-.7*i)+.064*strike;
+      for(let i=1;i<5;i++)bones['Tail_0'+i].rotation.set(0,.088*Math.sin(Math.PI*t-.7*i)+.064*strike,0);
+      bones.TailHead.rotation.set(0,0,0);
       bones.TailJaw.rotation.x=.08*step+.42*strike;
     }
   }

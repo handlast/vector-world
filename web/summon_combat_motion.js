@@ -1,8 +1,11 @@
+import { bindSummonPerformance } from "./arena/combat_performance.js";
+
 // The approved voxel skins already have volume. Their gallery clips have no
 // walking cycle, and the gallery halo spins independently of adaptation.
 // Drive only the existing joints; never turn the mesh to face the camera.
 export function bindSummonCombatMotion({bones:b, mesh, update, root}, rig) {
   const guardian = Boolean(b.AdaptationWheel);
+  const perform = bindSummonPerformance(b, guardian);
   const h = root.userData.height, restY = b.Hips.position.y;
   const ankle = b.Hips.position.clone();
   const limbs = ["L", "R"].map(side => ({
@@ -120,6 +123,8 @@ export function bindSummonCombatMotion({bones:b, mesh, update, root}, rig) {
         - reach - .25*hit, -.15*s, s*(.13 + .07*breath + .27*hit + .19*brace));
       fore.rotation.x = (guardian ? -.32 : -.54) - .26*stride - .43*brace + .22*strike;
     }
+    perform(actor, kickSide);
+    if (guardian) poseWheel();
     b.Hips.position.y = restY - (airborne ? 0 : plant);
   };
 }

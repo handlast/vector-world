@@ -232,6 +232,8 @@ def _blade_contact(game, dm, maho, p, now, dt, events):
                 return
     if dm.apply_shell_damage(field.owner_id, source, point, ADAPTED_BLADE_POWER) <= 0:
         return
+    import actor_cues
+    actor_cues.release(game, maho, "adapted_shell_strike", point=point)
     maho._strike_timer = .28
     p.blade_due = now + .65
     events.append(f"{maho.identifier}:adapted_shell_strike:{field.owner_id}")

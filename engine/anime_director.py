@@ -1202,7 +1202,10 @@ class AnimeBattleDirector:
             return
         now = float(getattr(bridge.game, "elapsed", 0.0))
         last_input = float(getattr(gojo, "_last_player_input_at", -99.0))
-        if getattr(gojo, "_player_controlled", False) and (now - last_input) > 2.5:
+        # Live FPS owns its actor until explicit release / switch / disconnect.
+        # A missed heartbeat must stop walking, not transfer the next hit to AI.
+        if (getattr(gojo, "_player_controlled", False) and (now - last_input) > 2.5
+                and not getattr(gojo, "_parkour_controls", False)):
             gojo._player_controlled = False
 
         hostiles = [

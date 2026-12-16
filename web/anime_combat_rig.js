@@ -232,7 +232,7 @@ export class AnimeCombatRig {
     this.shape = shape;
     this.scaleTarget = new THREE.Vector3();
     this.duelMotion = new DuelMotionMemory();
-    if (preset === "gojo_satoru" || preset === "ryomen_sukuna") this.stride = new ExteriorStride();
+    if (preset === "gojo_satoru" || preset === "ryomen_sukuna" || preset === "yuta_okkotsu" || preset === "rift_runner") this.stride = new ExteriorStride();
     this.duelDisplay = null;
     const isAgito = preset === "merged_beast_agito";
     const isMahoraga = preset === "mahoraga";
@@ -1129,7 +1129,7 @@ export class AnimeCombatRig {
     const now = performance.now() * 0.001;
 
     this.rigBinding.resetCorePose();
-    if (this.cleaveKnifeHand) {
+    if (this.cleaveKnifeHand && !this.nativeVoxelHands) {
       const furnace = action === "cast_fuga_bow" || action === "cast_fuga_bow_release";
       this.cleaveKnifeHand.visible = furnace || action === "native_wrist_release" || action === "native_cleave_windup" || action === "native_cleave_chop";
       this.rightHandDefault.visible = !this.cleaveKnifeHand.visible;

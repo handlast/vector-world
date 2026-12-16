@@ -109,6 +109,7 @@ class DomainResourceProfile:
 
 
 _DOMAIN_RESOURCES = {
+    "yuta_okkotsu": DomainResourceProfile("finite", 1200., 210., 80., regen_per_second=12.),
     "gojo_satoru": DomainResourceProfile("effective_infinite", None, 210.0, 80.0),
     "ryomen_sukuna": DomainResourceProfile("finite", 1000.0, 210.0, 80.0, regen_per_second=12.0),
 }
@@ -191,6 +192,12 @@ class DomainClashState:
 
 # Built-in Universal Domain Library (JJK + Fate + 神秘复苏 + extensible for mods!)
 BUILTIN_DOMAINS: dict[str, DomainSpec] = {
+    "authentic_mutual_love": DomainSpec(
+        domain_id="authentic_mutual_love", display_name="真贋相愛", domain_type="closed_barrier",
+        tier=4, refinement=95., radius=24., duration=15., barrier_hp=480.,
+        sure_hit_effect="jacobs_ladder", sure_hit_dps=49., tint_rgb=(64, 27, 51),
+        sure_hit_phenomenon="jacobs_ladder",
+    ),
     "unlimited_void": DomainSpec(
         domain_id="unlimited_void",
         display_name="无量空处",
@@ -263,6 +270,7 @@ BUILTIN_DOMAINS: dict[str, DomainSpec] = {
 
 PRESET_DOMAIN_MAP: dict[str, str] = {
     "gojo_satoru": "unlimited_void",
+    "yuta_okkotsu": "authentic_mutual_love",
     "ryomen_sukuna": "malevolent_shrine",
     "sukuna_vessel": "malevolent_shrine",
     "merlin_archmage": "unlimited_blade_works",

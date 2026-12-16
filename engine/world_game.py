@@ -3308,6 +3308,9 @@ class MonsterRoster:
         builder = _GeometryBuilder()
         if preset == "warden":
             actor = _add_monster(builder, x, z)
+        elif preset in ("yuta_okkotsu", "rika", "rift_runner"):
+            import yuta_combat
+            actor = yuta_combat.build_proxy(builder, ground_height, x, z, preset, spawn["id"])
         elif preset == "thrall":
             actor = world_boss.add_thrall(
                 builder,
@@ -4848,7 +4851,7 @@ class WorldGame:
         return self.time_scale
 
     def spawn_duel_preset(self, preset: str, *, anchors=None):
-        if str(preset or "").lower() != "shinjuku":
+        if str(preset or "").lower() not in ("shinjuku", "yuta", "rift_runner"):
             return
         for _aid, _act in list(self.roster.actors.items()):
             if _act.preset not in (shinjuku_duel.GOJO_PRESET, shinjuku_duel.SUKUNA_PRESET):
@@ -4863,7 +4866,8 @@ class WorldGame:
         ax, az = self.world.shrine
         gojo_anchor, sukuna_anchor = anchors or ((ax - 7.0, az), (ax + 7.0, az))
         sp_g = world_runtime.basic_spawn(
-            shinjuku_duel.GOJO_PRESET, anchor=gojo_anchor, hp=1800.0, faction="team_a"
+            {"yuta":"yuta_okkotsu","rift_runner":"rift_runner"}.get(preset,shinjuku_duel.GOJO_PRESET),
+            anchor=gojo_anchor, hp=1650. if preset in ("yuta","rift_runner") else 1800., faction="team_a"
         )
         sp_s = world_runtime.basic_spawn(
             shinjuku_duel.SUKUNA_PRESET, anchor=sukuna_anchor, hp=1850.0, faction="team_b"
@@ -4873,7 +4877,11 @@ class WorldGame:
             if actor is not None:
                 self.roster._apply_spawn_stats(actor, sp)
                 self.roster.actors[actor.identifier] = actor
-        self._set_message("SHINJUKU SHOWDOWN: GOJO SATORU vs RYOMEN SUKUNA!")
+        if preset == "rift_runner":
+            self._set_message("7 km · calibration lanes")
+            return
+        self._set_message("YUTA OKKOTSU vs RYOMEN SUKUNA!" if preset == "yuta" else
+                          "SHINJUKU SHOWDOWN: GOJO SATORU vs RYOMEN SUKUNA!")
 
     def _update_boss_combat(self, dt):
         boss = self.world.boss

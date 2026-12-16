@@ -10,6 +10,7 @@ import { bodyShards, releaseBodyLinks, syncLinkedHands, updateBodyLinks } from "
 import { bindGojoVoxelActor } from "./gojo_voxel_adapter.js";
 import { bindVoxelRosterActor } from "./voxel_roster_adapter.js";
 import { BASIC_ATTACK_CYCLES } from "/basic_attack_motion.js";
+import { BondEffects } from "/arena/bond_effects.js";
 import { skillPixelMarkup } from "/skill_pixel_icons.js";
 import { syncDomainHud } from "/domain_hud.js";
 import { mountBlueFocus, mountBlueLocator, ownedBlue } from "/blue_focus_controls.js";
@@ -127,9 +128,42 @@ const COLORS = {
 };
 
 const route = new URLSearchParams(location.search);
-let currentScene = [SCRAMBLE, SHIBUYA_WARD, "shinjuku_ruins"].includes(route.get("scene")) ? route.get("scene") : "tokyo_10km";
+let currentScene = [SCRAMBLE, SHIBUYA_WARD, "shinjuku_ruins", "rift_7000"].includes(route.get("scene")) ? route.get("scene") : "tokyo_10km";
+const courseMatch = currentScene==="rift_7000";
+let obliqueLane=courseMatch && route.get("lane")==="oblique";
+const laneYaw=()=>obliqueLane ? Math.atan2(-.6,.8) : -Math.PI/2;
+const pairMatch = !courseMatch && route.get("fighter")==="yuta";
+const bladeName = {cursed_speech:"咒言",thin_ice:"薄冰破",copied_cut:"解"};
+const pairReadout = $("#pair-readout"), pairToggle = $("#pair-toggle");
+pairToggle.textContent = pairMatch ? "返回五宿" : "乙骨 × 里香";
+pairToggle.addEventListener("click",()=>{
+  const query = new URLSearchParams({scene:courseMatch?SCRAMBLE:currentScene,play:"1"});
+  if(!pairMatch) query.set("fighter","yuta");
+  location.search=query;
+});
+if(courseMatch){
+  $(".fighter.gojo .fighter-name b").textContent="远行者";
+  $(".fighter.gojo .fighter-name span").textContent="RELAY / 7 KM";
+  $(".fighter.gojo .health-shell").setAttribute("aria-label","试装角色生命值");
+  $(".fighter.gojo .energy-gauge").setAttribute("aria-label","试装角色咒力");
+  $("#gojo-buffs").setAttribute("aria-label","试装角色状态");
+  $("#gojo-tags").textContent="长距试场";
+  $("#gojo-hp").textContent="1650 / 1650";
+}
+if(pairMatch){
+  $(".fighter.gojo .fighter-name b").textContent="乙骨忧太";
+  $(".fighter.gojo .fighter-name span").textContent="YUTA OKKOTSU";
+  $(".fighter.gojo .health-shell").setAttribute("aria-label","乙骨忧太生命值");
+  $(".fighter.gojo .energy-gauge").setAttribute("aria-label","乙骨忧太咒力");
+  $("#gojo-buffs").setAttribute("aria-label","乙骨忧太的领域状态");
+  $("#gojo-tags").textContent="模仿";
+  $("#gojo-hp").textContent="1650 / 1650";
+  document.body.classList.add("pair-duel");
+  ui.domainBars.authentic_mutual_love={...ui.domainBars.unlimited_void,name:"真爱"};
+  delete ui.domainBars.unlimited_void;
+}
 const captureMode = route.has("capture");
-const opensAsPlayer = route.get("play") === "1";
+const opensAsPlayer = courseMatch ? route.get("play")!=="0" : route.get("play") === "1";
 const renderer = new THREE.WebGLRenderer({
   canvas: $("#stage"),
   antialias: true,
@@ -145,6 +179,7 @@ renderer.setPixelRatio(nativeArenaRatio);
 renderer.setSize(window.innerWidth, window.innerHeight, false);
 
 const scene = new THREE.Scene();
+const bondEffects = new BondEffects(scene);
 const purpleContact = new PurpleContactAccent(scene);
 const redResolution = new RedResolutionFx(scene);
 const purpleLight = new THREE.PointLight(0xef71ff,0,0,2);
@@ -338,17 +373,20 @@ function renderFpsSkillbar(preset, watching = false) {
   fpsBarKey = key;
   const isSukuna = preset === "ryomen_sukuna";
   document.body.classList.toggle("fps-sukuna", isSukuna);
-  const name = isSukuna ? "两面宿傩" : "五条悟";
+  const pair=preset==="yuta_okkotsu", runner=preset==="rift_runner";
+  const name = isSukuna ? "两面宿傩" : pair ? "乙骨忧太" : runner ? "远行者" : "五条悟";
   if (watching) {
     fpsUi.bar.innerHTML = `<span class="fps-who">${name} · AI 第一视角</span>` +
       `<span class="fps-slot">${spectatorAutoFollow ? "自动跟随施术" : "锁定观战角色"}</span>` +
       `<span class="fps-slot"><kbd>G</kbd>${skillPixelMarkup("swap_actor")}换人</span><span class="fps-slot"><kbd>O</kbd>退出</span>`;
     return;
   }
-  const slots = isSukuna
-    ? [["1","解·按住","dismantle"],["2","捌·按住","cleave"],["3","灶／灶·开","fuga_flame"],["9","借楼突击","terrain_vault"],["5","伏魔御厨子","malevolent_shrine"],["6","世界斩","world_cutting_slash"],["R","反转","rct"],["G","换五条","swap_actor"]]
+  const slots = runner ? [["1","解 · 7 km","dismantle"],["2","校准轴线／斜线","swap_actor"],["9","借楼","terrain_vault"]] : pair
+    ? [["1","里香","rika_link"],["2","咒言","cursed_speech"],["3","纯爱砲","pair_beam"],["4","取刀／用刀","draw_copy"],["5","真贋相愛","authentic_mutual_love"],["6","薄冰破","thin_ice"],["9","借楼","terrain_vault"],["R","反转","rct"],["G","换宿傩","swap_actor"]]
+    : isSukuna
+    ? [["1","解·按住","dismantle"],["2","捌·按住","cleave"],["3","灶／灶·开","fuga_flame"],["9","借楼突击","terrain_vault"],["5","伏魔御厨子","malevolent_shrine"],["6","世界斩","world_cutting_slash"],["R","反转","rct"],["G",pairMatch?"换乙骨":"换五条","swap_actor"]]
     : [["1","苍 · 点按引爆／按住操控","lapse_blue"],["2","赫","reversal_red"],["3","虚式茈","hollow_purple"],["9","苍移/借楼","terrain_vault"],["5","无量空处","unlimited_void"],["6","无限制茈","unlimited_purple"],["7","落花","falling_blossom_emotion"],["8","缩域","shrink_domain"],["R","反转","rct"],["G","换宿傩","swap_actor"]];
-  const action = ([k, lbl, icon]) => `<button type="button" class="fps-slot" data-fps-key="${k}"${k === "5" ? " data-domain-slot" : ""} aria-label="${lbl}"><kbd>${k}</kbd>${skillPixelMarkup(icon)}${lbl}${!isSukuna && (k==="1" || k==="2") ? "<small data-technique-state></small>" : ""}${k==="Q" ? "<small data-dash-cooldown></small>" : ""}</button>`;
+  const action = ([k, lbl, icon]) => `<button type="button" class="fps-slot" data-fps-key="${k}"${k === "5" ? " data-domain-slot" : ""} aria-label="${lbl}"><kbd>${k}</kbd>${skillPixelMarkup(icon)}${lbl}${!runner && !pair && !isSukuna && (k==="1" || k==="2") ? "<small data-technique-state></small>" : ""}${k==="Q" ? "<small data-dash-cooldown></small>" : ""}</button>`;
   fpsUi.bar.innerHTML = `<span class="fps-who">${name} · 玩家第一视角</span>` +
     [...slots, ["LMB","平A","basic_attack"], ["Tab","锁定目标","swap_actor"], ["Shift","疾跑","dash"],["Q","冲刺","dash"],["Z","滑铲","dash"],["Space","跳跃／蹬墙","dash"]].map(action).join("");
 }
@@ -2138,7 +2176,7 @@ function setPlayerFpsActor(actor) {
   fpsHands.setPreset(actor.preset);
   renderFpsSkillbar(actor.preset);
   // Bridge yaw points down model +Z, while the manual camera looks along -Z.
-  fpsYaw = (actor.yaw ?? 0) + Math.PI;
+  fpsYaw = actor.preset==="rift_runner" ? laneYaw() : (actor.yaw ?? 0) + Math.PI;
   fpsPitch = -0.04;
   if (send({ type: "player_control", actor_id: actor.id, active: true })) lastPlayerCommand = performance.now();
 }
@@ -2227,6 +2265,14 @@ function cycleCameraMode() {
 
 function castFpsSlot(key) {
   if (!fpsInputEnabled() || !playerActorId) return;
+  if(courseMatch && key==="2"){
+    obliqueLane=!obliqueLane;
+    setFpsLockTarget(null);
+    fpsYaw=laneYaw();
+    fpsPitch=-.04;
+    showToast((obliqueLane?"斜线":"轴线")+" · 已校准朝向，回起点请按 N");
+    return;
+  }
   const queued = send({
     type: "player_control",
     actor_id: playerActorId,
@@ -2334,7 +2380,7 @@ function sendFpsAction(command) {
       fpsFeel.onPrimaryAttack();
       // Immediate recoil, but don't guess a right jab before the bridge
       // identifies the actual combo limb (including a whiff or RCT).
-      if (actor?.preset === "gojo_satoru") return;
+      if (actor?.preset === "gojo_satoru" || actor?.preset === "yuta_okkotsu") return;
       const motion = kicking ? (actor.preset === "ryomen_sukuna" ? "shrine_slash_kick" : "aerial_downward_kick")
         : BASIC_ATTACK_CYCLES[actor?.preset]?.[useLeft ? 1 : 0];
       fpsHands.triggerGesture(motion ? `basic:${motion}` : "punch", .30);
@@ -2632,7 +2678,27 @@ function setHudText(element, text) {
 }
 
 function updateHud(nextState) {
-  const gojo = nextState.actors.find((actor) => actor.preset === "gojo_satoru");
+  const gojo = nextState.actors.find((actor) => actor.preset === "gojo_satoru" || actor.preset === "yuta_okkotsu" || actor.preset==="rift_runner");
+  const pair=gojo?.pair;
+  const range=nextState.course;
+  pairReadout.hidden=!(pair || range) || skillAB.active;
+  if(range){
+    const hint=range.pending ? "蓄力中" : range.done ? "完成" : range.seq ? "处理中" : "按 1 沿准星水平方向释放";
+    const progress=range.seq ? " · 已检 "+Math.round(range.bands_completed)+" m · "+range.columns+" 列 / "+range.removed+" 块 · 伤害 "+range.damage : "";
+    const cd=range.ready_in>0 ? " · "+range.ready_in.toFixed(1)+" s" : "";
+    setHudText(pairReadout,hint+progress+cd+"  /  N 重置");
+  }
+  if(pair){
+    const rika=nextState.actors.find(a=>a.preset==="rika");
+    const held=bladeName[pair.held];
+    const inField=nextState.domains.some(d=>d.id==="authentic_mutual_love");
+    const bond=rika ? "里香 · "+Math.ceil(rika.hp)+" HP · "+Math.ceil(pair.bond)+"s" :
+      pair.spent ? "里香 · 已退场" : "1 连接里香 · 解锁 2 / 3 / 6";
+    const prompt=inField ? (held ? "4 释放「"+held+"」" : pair.near!=null ? "4 拔取金色刀" : "靠近领域中的刀") : "";
+    const cooldowns=Object.entries(pair.cooldowns).filter(([id])=>id!=="rika_link").map(([id,t])=>
+      (bladeName[id] || (id==="pair_beam"?"纯爱砲":""))+" "+Math.ceil(t)+"s").filter(x=>!x.startsWith(" "));
+    setHudText(pairReadout,[bond,prompt,...cooldowns].filter(Boolean).join("   /   "));
+  }
   const sukuna = nextState.actors.find((actor) => actor.preset === "ryomen_sukuna");
   updateFighterUi(gojo, ui.gojoHealth, ui.gojoDelay, ui.gojoHp, ui.gojoTags);
   updateFighterUi(sukuna, ui.sukunaHealth, ui.sukunaDelay, ui.sukunaHp, ui.sukunaTags, true);
@@ -2672,11 +2738,11 @@ function updateHud(nextState) {
   const explicitClash = domains.some(({ clashing }) => typeof clashing === "boolean");
   if (domains.length >= 2 && (!explicitClash || domains.filter(({ clashing }) => clashing===true).length >= 2)) {
     const pair = domains.filter(d => !explicitClash || d.clashing);
-    const first = pair.find(d => d.id==="unlimited_void") ?? pair[0];
+    const first = pair.find(d => d.id==="unlimited_void" || d.id==="authentic_mutual_love") ?? pair[0];
     const second = pair.find(d => d!==first);
     ui.domainMeter.hidden = false;
     ui.domainMeter.style.setProperty("--clash", `${first.clash_percent}%`);
-    setHudText(ui.domainA, first.id === "unlimited_void" ? "无量" : "A");
+    setHudText(ui.domainA, first.id === "unlimited_void" ? "无量" : first.id==="authentic_mutual_love" ? "真爱" : "A");
     setHudText(ui.domainB, second.id === "malevolent_shrine" ? "御厨子" : "B");
     if (explicitClash) phaseLabel = "领域对拼 · 重叠区必中抵消";
   } else {
@@ -2777,7 +2843,7 @@ function updateFighterUi(actor, bar, delay, text, tags, reverse = false) {
   bar.style.transform = `scaleX(${ratio})`;
   delay.style.transform = `scaleX(${ratio})`;
   setHudText(text, `${Math.ceil(actor.hp)} / ${Math.ceil(actor.max_hp)}`);
-  setHudText(tags, actor.tags.join(" · ") || (reverse ? "CURSED KING" : "INFINITY"));
+  setHudText(tags, actor.tags.join(" · ") || (reverse ? "CURSED KING" : actor.pair?"模仿":actor.preset==="rift_runner"?"长距试场":"INFINITY"));
 }
 
 function usesVectorCity() {
@@ -2790,14 +2856,14 @@ function syncRenderModeVisibility() {
   if (groundLandscape) {
     // VEC1 already contains real roads and crosswalks. The simple-mode roads
     // and shallow base otherwise cover the bottom of an authentic crater.
-    const useContinuousBacking = currentScene === "tokyo_10km" || currentScene === SCRAMBLE || currentScene === SHIBUYA_WARD;
+    const useContinuousBacking = courseMatch || currentScene === "tokyo_10km" || currentScene === SCRAMBLE || currentScene === SHIBUYA_WARD;
     groundLandscape.macroBacking.visible = useContinuousBacking;
     groundLandscape.substrate.root.visible = useContinuousBacking && vectorCityActive;
     groundLandscape.backing.visible = !useContinuousBacking;
     groundLandscape.horizonApron.visible = !useContinuousBacking;
     groundLandscape.decor.visible = !useContinuousBacking && !vectorCityActive;
     groundLandscape.backing.position.y = vectorCityActive ? -4.8 : -0.58;
-    groundLandscape.shrine.visible = currentScene !== SCRAMBLE && currentScene !== SHIBUYA_WARD && !skillAB.active && !state?.domains?.some(d => d.id === "malevolent_shrine" || d.id === "unlimited_void");
+    groundLandscape.shrine.visible = !courseMatch && currentScene !== SCRAMBLE && currentScene !== SHIBUYA_WARD && !skillAB.active && !state?.domains?.some(d => d.id === "malevolent_shrine" || d.id === "unlimited_void");
   }
   const useVrmForActors = Boolean(externalModel) && !skillAB.active;
   // Real 24,711-voxel destructible city ALWAYS active in vectorMode;
@@ -2827,7 +2893,7 @@ function syncRenderModeVisibility() {
 
 function toggleVectorMode() {
   if (skillAB.active || skillAB.request) return;
-  if (currentScene === SCRAMBLE || currentScene === SHIBUYA_WARD) return showToast("调查街区使用实时向量，不显示简模代理");
+  if (courseMatch || currentScene === SCRAMBLE || currentScene === SHIBUYA_WARD) return showToast("调查街区使用实时向量，不显示简模代理");
   vectorMode = !vectorMode;
   if (ui.vector) ui.vector.classList.toggle("active", vectorMode);
   if (ui.vectorModeLabel) {
@@ -2942,7 +3008,7 @@ function connectWebSocket() {
   ui.socketStatus.textContent = "连接领域规则引擎";
   const protocol = location.protocol === "https:" ? "wss" : "ws";
   let lastCuts = [], lastRelief = [];
-  const connection = new WebSocket(`${protocol}://${location.host}/ws?vector=1&materials=1024&surfaceDelta=1&scene=${encodeURIComponent(requestedSurveyScene || currentScene)}`);
+  const connection = new WebSocket(`${protocol}://${location.host}/ws?vector=1&materials=1024&surfaceDelta=1&scene=${encodeURIComponent(requestedSurveyScene || currentScene)}${pairMatch?"&fighter=yuta"+(opensAsPlayer?"&pilot=1":""):courseMatch&&opensAsPlayer?"&pilot=1":""}`);
   socket = connection;
   if (previous && previous.readyState < 2) previous.close();
   clearTimeout(sceneFrameTimer);
@@ -3102,7 +3168,15 @@ function connectWebSocket() {
         showToast(`${payload.skill === "reversal_red" ? "赫" : "苍"}冷却 · ${payload.cooldown_remaining.toFixed(1)}s`);
         return;
       }
+      if(payload.ok && payload.skill==="ribbon_7000")return;
+      if(payload.ok && payload.actor?.startsWith("yuta_okkotsu-") && payload.skill){
+        if(payload.reveal)showToast("取刀 · "+bladeName[payload.reveal]);
+        return;
+      }
       const denial = {
+        need_rika:"先按 1，连接里香", bond_spent:"本局已完全显现过里香",
+        need_domain:"先按 5 展开领域", approach_blade:"靠近金色刀柄再按 4",
+        cooldown:"术式冷却中", low_energy:"咒力不足",
         ct_burnout: "术式熔断中，暂时不能施术",
         world_slash_locked: "世界斩未就绪 · 五宿对决需先完成 3 次解、2 次捌",
         no_burnout: "当前没有需要修复的术式熔断",
@@ -3475,7 +3549,7 @@ function renderArenaFrame() {
   vectorRenderer.prepareView(camera);
   // Keep the signed-alpha output pass for the entire visible negative slit,
   // including its tail after the projectile leaves the simulation snapshot.
-  const defaultComposer = (currentScene !== "tokyo_10km" && currentScene !== SCRAMBLE && currentScene !== SHIBUYA_WARD) || route.has("bloom") || worldSlashFx.negative.mesh.visible;
+  const defaultComposer = (!courseMatch && currentScene !== "tokyo_10km" && currentScene !== SCRAMBLE && currentScene !== SHIBUYA_WARD) || route.has("bloom") || worldSlashFx.negative.mesh.visible;
   const useComposer = worldSlashFx.negative.mesh.visible || visualBench.shouldUseComposer(defaultComposer);
   bloom.enabled = !skillAB.active && visualBench.getActivePreset().bloomEnabled;
   if (useComposer) {
@@ -3498,6 +3572,7 @@ function animate() {
   updateCamera(dt); // Select the POV before deciding which world model to hide.
   const fpsActorId = skillAB.active ? "" : cameraMode === "player" ? playerActorId : cameraMode === "spectate" ? spectatorActorId : "";
   chantHud.setView(cameraMode, fpsActorId);
+  bondEffects.update(state,fpsActorId);
   skillABFx.update(frameStart);
   for (const [id,start] of wristReleases) if (frameStart-start>=190) wristReleases.delete(id);
   for (const shot of projectiles.values()) {
@@ -3556,7 +3631,7 @@ function animate() {
         else rig.rosterVoxel=bindVoxelRosterActor(actorState.preset,rig,scene);
         // Summons can appear far from the origin mid-fight. Start at the
         // actual contact point instead of flying there from (0,0,0).
-        if (rig.rosterVoxel?.kind === "mahoraga" || rig.rosterVoxel?.kind === "merged_beast_agito") {
+        if (["mahoraga","merged_beast_agito","yuta","rika","runner"].includes(rig.rosterVoxel?.kind)) {
           rig.root.position.fromArray(actorState.pos);
           rig.root.rotation.y = actorState.yaw;
         }
@@ -3786,6 +3861,7 @@ function bindUi() {
     } else if (key === "g" && (cameraMode === "player" || cameraMode === "spectate")) {
       event.preventDefault();
       if (event.repeat) return;
+      if (courseMatch && cameraMode==="player")return showToast("试场靶人不可操控");
       const currentId = cameraMode === "spectate" ? spectatorActorId : playerActorId;
       const accepts = cameraMode === "spectate" ? isWatchableDuelist : isFpsDuelist;
       const nextActor = state?.actors?.find((actor) => actor.id !== currentId && accepts(actor));
@@ -3921,6 +3997,9 @@ function bindUi() {
   ui.reset.addEventListener("click", () => useRoundShortcut("n"));
   ui.scene.addEventListener("change", () => {
     requestedSurveyScene = "";
+    if(courseMatch || ui.scene.value==="rift_7000"){
+      location.search=new URLSearchParams({scene:ui.scene.value,play:"1"});return;
+    }
     if (!skillAB.active && [SCRAMBLE, SHIBUYA_WARD].includes(ui.scene.value)) {
       // Keep the requested scene across a reconnect while the map is
       // loading. Never silently return to the last confirmed scene.

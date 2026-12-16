@@ -23,6 +23,9 @@ OVERWHELMING_RATIO = 3.20
 # Base power-scale tier by preset (extensible; unknown actors auto-derive from max_hp & size)
 PRESET_POWER_SCALE: dict[str, float] = {
     "gojo_satoru": 10.0,
+    "yuta_okkotsu": 9.1,
+    "rift_runner": 9.3,
+    "rika": 8.1,
     "ryomen_sukuna": 10.0,
     "mahoraga": 8.4,
     "merged_beast_agito": 6.2,
@@ -50,6 +53,11 @@ SKILL_TACTICAL_META: dict[str, tuple[float, str]] = {
     "agito_deer_rct": (0.50, "support"),
     "summon_mahoraga": (0.80, "support"),
     "summon_agito": (0.80, "support"),
+    "rika_link": (.80, "support"),
+    "pair_beam": (1.65, "beam_ultimate"),
+    "authentic_mutual_love": (2.1, "domain_expansion"),
+    "copied_cut": (1.15, "slash_barrage"),
+    "thin_ice": (1.2, "spatial_blast"),
 }
 
 

@@ -598,6 +598,8 @@ def step_opening_read(game, actors, feel, dt) -> bool:
         actor.ai_pending_skill = ""
         actor.ai_cast_count += 1
         actor.ai_cooldown = profile.attack_cooldown
+        import actor_cues
+        actor_cues.release(game, actor, skill)
         record_completed_duel_skill(actor, target, skill)
         return shot
 
@@ -943,6 +945,10 @@ def register_shinjuku_bosses():
     setattr(world_boss, f"add_{GOJO_PRESET}", add_gojo_satoru)
     setattr(world_boss, f"add_{SUKUNA_PRESET}", add_ryomen_sukuna)
     setattr(world_boss, f"add_{AGITO_PRESET}", add_merged_beast_agito)
+    import yuta_combat
+    yuta_combat.register()
+    import sweep_course
+    sweep_course.register()
     world_runtime.register_boss_preset(GOJO_PRESET, 1800.0)
     world_runtime.register_boss_preset(SUKUNA_PRESET, 1850.0)
     world_runtime.register_boss_preset(AGITO_PRESET, 720.0)

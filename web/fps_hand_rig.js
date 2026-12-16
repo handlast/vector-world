@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { beat, drawBlade } from "./arena/combat_performance.js";
 import { makePurpleEnergy, setPurpleEnergy, purpleChargeCompression } from "./purple_energy_fx.js";
 import { fpsCastPose, fpsCastLocalReleaseAt } from "./arena/fps_cast_hand_tracks.js";
 import { gojoCastBeat } from "./gojo_cast_motion.js";
@@ -196,6 +197,12 @@ export class FpsHandRig {
   }
 
   _paletteFor(preset) {
+    if (preset === "rift_runner") {
+      return {skin:0xc88f72,skinH:0xeab692,skinS:0x895860,cloth:0x197e85,shade:0x14172b,fold:0xf7a338};
+    }
+    if (preset === "yuta_okkotsu") {
+      return {skin:0xf2c4b0,skinH:0xffd9bf,skinS:0xbc8f86,cloth:0xece6db,shade:0xaaa7bd,fold:0xc2c1c3};
+    }
     if (preset === "ryomen_sukuna") {
       return { skin: 0xe6a28a, skinH: 0xf2b99c, skinS: 0xb76262, mark: 0x331e2c };
     }
@@ -212,6 +219,12 @@ export class FpsHandRig {
     if (!set) {
       const pal = this._paletteFor(preset);
       set = { left: buildArticulatedHand(-1, pal), right: buildArticulatedHand(1, pal), boot: buildKickBoot(pal.mark) };
+      if (preset === "yuta_okkotsu") {
+        set.blade = drawBlade(set.right.arm);
+        set.blade.position.set(0,0,-.06);
+        set.blade.rotation.set(-.69,.09,-.19);
+        set.blade.scale.setScalar(.72);
+      }
       this.handSets.set(preset, set);
     }
     this.left = set.left;
@@ -449,6 +462,14 @@ export class FpsHandRig {
         rot.set(.15-.09*w, -.12*sign, sign*(sun ? .05 : .37)*w);
         guardPos.set(-sign*.216, -.18, -.50);
       }
+      if (gojoBasic && basic.style!=="stomp") {
+        const settle=Math.sin(Math.PI*smooth(p,.5,1));
+        guardPos.y+=.033*w;
+        guardRot.z-=sign*.18*w;
+        rot.z+=sign*(.13*w-.21*settle);
+        pos.z+=.043*settle;
+        pos.y-=.023*settle;
+      }
     } else if (g === "punch_l") {
       const thrust = Math.sin(p * Math.PI);
       lPos.set(-0.18 + thrust * 0.14, -0.16 + thrust * 0.08, -0.44 - thrust * 0.36);
@@ -605,6 +626,34 @@ export class FpsHandRig {
       this.sealRing.rotation.z = p * 8.0;
     }
 
+    if (this.preset==="yuta_okkotsu" && (g.startsWith("pair:") || g==="idle")) {
+      const [w,h,f]=beat(observedGesture?{stage,p}:null);
+      const side=g==="pair:return_cut"?-1:1;
+      const cut=/iaido|return_cut|crescent|copied_cut/.test(g);
+      const blade=this.handSets.get(this.preset).blade;
+      this._setFingers(this.right,fist);
+      this._setFingers(this.left,brace);
+      rPos.x+=.067*w-(cut?.26:.04)*h;
+      rPos.y+=g==="pair:crescent"?.26*w:.06*w;
+      rRot.set(.1-.16*h,-.25+.28*h,.07-.37*w);
+      blade.rotation.set(-.68+.33*w-.66*h,-.15, -.16+side*(-.56*w+1.31*h+.61*f));
+      if (!cut) {
+        lPos.set(-.21+.12*w,-.18-.06*w+.11*h,-.5-.24*h);
+        lRot.set(.51-.58*h,.13,.42*w);
+        this._setFingers(this.left,openHand,h,brace);
+        if(g==="pair:authentic_mutual_love" || g==="pair:rika_link"){
+          this.sealRing.visible=true;
+          this.sealRing.material.color.setHex(0xffc573);
+          this.sealRing.position.copy(lPos);this.sealRing.position.z-=.12;
+        }
+      }
+      if (blade.parent === this.left.arm) {
+        lPos.set(-rPos.x,rPos.y,rPos.z);
+        lRot.set(rRot.x,-rRot.y,-rRot.z);
+        blade.rotation.z*=-1;
+        this._setFingers(this.left,fist);
+      }
+    }
     if (guards) {
       // Cover both the seal and the transitions into/out of a basic strike.
       // The guard is the current breathing pose, not a fixed off-axis pose.

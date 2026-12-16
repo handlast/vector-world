@@ -98,7 +98,7 @@ class ShinjukuStyleTests(unittest.TestCase):
                 game = SimpleNamespace(roster=SimpleNamespace(actors={
                     self.gojo.identifier: self.gojo, self.sukuna.identifier: self.sukuna,
                 }))
-                with patch.object(boss_ai, "_resolve_skill_hit") as hit:
+                with patch.object(boss_ai, "_resolve_skill_hit", return_value=0.0) as hit:
                     for _ in range(12):
                         feel.step_projectiles(game, 0.035)
                     self.assertEqual(hit.call_count, int(obstructed))

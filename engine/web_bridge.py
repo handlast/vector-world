@@ -29,6 +29,9 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 import anime_director
+import actor_cues
+import yuta_combat
+import sweep_course
 import boss_ai
 import combat_feel
 import domain_engine
@@ -71,7 +74,7 @@ from domain_engine import void_controlled
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB_DIR = ROOT / "web"
-ALLOWED_SCENES = frozenset({shibuya_ward.SCENE, scramble.SCENE, "shibuya_crossing", "shibuya_open", "shinjuku_ruins", "shibuya_metropolis", scene_blueprint.TOKYO_SCENE_ID, "tokyo_10km"})
+ALLOWED_SCENES = frozenset({sweep_course.SCENE, shibuya_ward.SCENE, scramble.SCENE, "shibuya_crossing", "shibuya_open", "shinjuku_ruins", "shibuya_metropolis", scene_blueprint.TOKYO_SCENE_ID, "tokyo_10km"})
 DOMAIN_SKILLS = frozenset({"unlimited_void", "malevolent_shrine"})
 PLAYER_CAST_SKILLS = {
     "1": "lapse_blue",
@@ -272,7 +275,9 @@ def _actor_scale_bytes(actor, valid_bounds, active_mask):
 class ArenaBridge:
     """Own one authoritative duel simulation and serialize its render state."""
 
-    def __init__(self, scene_id: str = "shibuya_crossing", *, materials1024=False):
+    def __init__(self, scene_id: str = "shibuya_crossing", *, materials1024=False, fighter="gojo", pilot=False):
+        self.pilot = pilot
+        self.fighter = fighter
         self.materials1024 = materials1024
         if scene_id not in ALLOWED_SCENES:
             raise ValueError(f"unsupported scene: {scene_id}")
@@ -325,6 +330,9 @@ class ArenaBridge:
             prefix="anime-threejs-",
             dir=str(runtime_root),
         )
+        self.course = None
+        duel = sweep_course.FIGHTER if scene_id == sweep_course.SCENE else (
+            "yuta" if self.fighter == "yuta" else "shinjuku")
         self.game = world_game.WorldGame(
             120,
             40,
@@ -332,9 +340,14 @@ class ArenaBridge:
             runtime_dir=Path(self._runtime.name),
             scene_id=scene_id,
             scene_path=scene_path,
-            duel_preset="shinjuku" if scene_path is None else None,
+            duel_preset=duel if scene_path is None else None,
             solid_web_roofs=True,
         )
+        if self.pilot and self.game.duel_preset == "yuta":
+            owner = self._duelist(yuta_combat.YUTA)
+            if owner is not None:
+                owner._player_controlled = True
+                owner._last_player_input_at = 0.
         self.game._anime_director = self.director
         self.game._invincible_until = self.invincible_until
         if scene_id == skill_ab.SCENE_ID:
@@ -393,6 +406,16 @@ class ArenaBridge:
                     structural_support_rules.prepare_structural_graphs(self.game)
                     scene_destruction.prepare_cohesive_topology(self.game)
                 prepare_shrine_index(self.game)
+        if self.game.duel_preset == sweep_course.FIGHTER:
+            self.course = sweep_course.Course(self)
+            # A stationary training partner keeps the reference start repeatable.
+            target = self._duelist(shinjuku_duel.SUKUNA_PRESET)
+            target._course_dummy = True
+            for trainee in (self.course.fighter, target):
+                x,z = trainee.anchor
+                trainee.base_y = self.game.collision.support_height(x, 0., z)
+            if self.pilot:
+                self.course.fighter._player_controlled = True
         self.director.reset()
         self.vector_compiler.reset()
 
@@ -513,7 +536,7 @@ class ArenaBridge:
                         width = sample_width(glyphs[i].part)
                         if width is not None:
                             scales[i] = width
-        if self.scene_id == scramble.SCENE:
+        if self.scene_id in (scramble.SCENE,sweep_course.SCENE):
             for start, stop, pitch in self.game.world.cell_pitch_ranges:
                 scales[start:stop] = pitch
         if self.scene_id == "shibuya_open":
@@ -984,7 +1007,7 @@ class ArenaBridge:
                 }
                 if pending_skill == "cleave":
                     skill_windup["id"] = getattr(actor, "_cleave_ai_windup_id", skill_windup["id"])
-                    skill_windup["duration"] = boss_ai.resolve_profile(actor).telegraph_time
+                skill_windup["duration"] = boss_ai.resolve_profile(actor).telegraph_time
             release = getattr(actor, "_cleave_release", None)
             skill_release = boss_ai.cleave_release_state(release, now)
             sources = sorted(getattr(actor, "_void_lock_sources", ()))
@@ -1018,6 +1041,9 @@ class ArenaBridge:
                     },
                     "player_controlled": player_controlled,
                     "skill_windup": skill_windup,
+                    "combat_motion": (self.course.cue() if self.course and self.course.fighter is actor
+                                      else actor_cues.sample(actor, now, skill_windup, self.director.active_chant)),
+                    **({"pair": yuta_combat.status(self.game, actor)} if actor.preset == yuta_combat.YUTA else {}),
                     "slash_charge": self._slash_hold_state(actor),
                     "blue_control": self._manual_blue.state(self, actor.identifier),
                     **({"gojo_technique": self._manual_blue.technique_state(self, actor.identifier)}
@@ -1366,6 +1392,8 @@ class ArenaBridge:
             domains.append(
                 {
                     "id": instance.spec.domain_id,
+                    **({"contacts": [ident for ident, at in instance.last_contact_at.items()
+                                     if manager._sim_time-at < .16]} if instance.spec.domain_id == yuta_combat.DOMAIN else {}),
                     "type": instance.spec.domain_type,
                     "owner": instance.owner_id,
                     "center": [round(float(v), 3) for v in instance.center],
@@ -1404,9 +1432,9 @@ class ArenaBridge:
         duelists = {
             actor.preset: actor
             for actor in self.game.roster.actors.values()
-            if actor.preset in (shinjuku_duel.GOJO_PRESET, shinjuku_duel.SUKUNA_PRESET)
+            if actor.preset in (shinjuku_duel.GOJO_PRESET, shinjuku_duel.SUKUNA_PRESET, yuta_combat.YUTA)
         }
-        gojo = duelists.get(shinjuku_duel.GOJO_PRESET)
+        gojo = duelists.get(shinjuku_duel.GOJO_PRESET) or duelists.get(yuta_combat.YUTA)
         sukuna = duelists.get(shinjuku_duel.SUKUNA_PRESET)
         if gojo is None or sukuna is None:
             return ""
@@ -1415,7 +1443,7 @@ class ArenaBridge:
         if not gojo.alive:
             return "RYOMEN SUKUNA"
         if not sukuna.alive:
-            return "GOJO SATORU"
+            return "YUTA OKKOTSU" if gojo.preset == yuta_combat.YUTA else "GOJO SATORU"
         return ""
 
     @_bridge_locked
@@ -1466,6 +1494,7 @@ class ArenaBridge:
             "skill_ab": self.skill_ab.serialize(self) if self.skill_ab is not None else None,
             "ten_shadows": shinjuku_duel.ten_shadows_status(sukuna, phase, self.game) if sukuna else None,
             "buildings": self._serialize_buildings(),
+            **({"course": self.course.status()} if self.course else {}),
             **self._consume_macro_update(),
             "rigid_blocks": self._serialize_rigid_blocks(),
             "projectiles": self._serialize_projectiles(),
@@ -1589,6 +1618,10 @@ class ArenaBridge:
             if getattr(_a, "_recoil_timer", 0.0) > 0.0:
                 _a._recoil_timer = max(0.0, float(_a._recoil_timer) - effective_dt)
         self._advance_manual_cleave()
+        if self.course:
+            self.course.step()
+        if self.game.duel_preset == "yuta":
+            yuta_combat.advance(self)
         for actor_id, (_, start) in tuple(self._slash_holds.items()):
             actor = self._actor(actor_id)
             if self._slash_unavailable(actor) or self.game.elapsed - start > slash_charge.EXPIRES_SECONDS:
@@ -1810,6 +1843,7 @@ class ArenaBridge:
                 return False
             boss_ai._apply_damage_to_actor(self.game, actor, opponent, skill, boss_ai.resolve_profile(actor),
                                           contact_variant="point_blank")
+            actor_cues.release(self.game, actor, skill)
             shinjuku_duel.record_completed_duel_skill(actor, opponent, skill)
             return True
         if skill == "world_cutting_slash" and not self._world_slash_ready(actor):
@@ -1839,6 +1873,8 @@ class ArenaBridge:
                 dest_radius=radius,
                 strength=strength,
             )
+            if skill in ("dismantle", "world_cutting_slash"):
+                actor_cues.release(self.game, actor, skill, recovery=.65 if skill == "world_cutting_slash" else .42)
             shinjuku_duel.record_completed_duel_skill(actor, opponent, skill)
             return True
         boss_ai._apply_damage_to_actor(
@@ -1948,6 +1984,7 @@ class ArenaBridge:
             heading = tuple((b - a) / d for a, b in zip(origin, aim)) if d > .001 else (0., 0., -1.)
         feel = self.game.combat_feel
         base, _, mode, radius, strength = boss_ai.SKILL_DAMAGE_PROFILE[skill]
+        actor_cues.release(self.game, actor, skill)
         reply = {**result, "ok": True, "charge": round(charge, 4),
                  "direction": [round(v, 4) for v in heading]}
         opponent = self._opponent(actor)
@@ -2196,6 +2233,8 @@ class ArenaBridge:
             if actor is None:
                 raise ValueError("player actor unavailable")
             is_active = bool(command.get("active", True))
+            if is_active and self.course and actor is not self.course.fighter:
+                return {"ok":False, "reason":"course_partner"}
             if is_active:
                 # Ensure ONLY the selected fighter is player-controlled so the other remains Boss AI!
                 for other_a in self.game.roster.actors.values():
@@ -2212,6 +2251,8 @@ class ArenaBridge:
                 self._stop_walk(actor, cancel_shift=True)
                 self._manual_blue.holds.pop(actor.identifier, None)
             if actor._player_controlled:
+                if actor.preset == yuta_combat.YUTA:
+                    actor.ai_pending_skill, actor.ai_telegraph, actor._committed_ai_target = "", 0., None
                 actor._last_player_input_at = float(self.game.elapsed)
             forward = max(-1.0, min(1.0, _finite(command.get("forward", 0.0))))
             strafe = max(-1.0, min(1.0, _finite(command.get("strafe", 0.0))))
@@ -2261,6 +2302,12 @@ class ArenaBridge:
                 loadout = getattr(actor, "_vector_loadout", None)
                 if loadout is not None and skill_key in ("1", "2", "3", "4", "5") and loadout.get(skill_key):
                     return {**self._cast_loadout_slot(actor, skill_key, sight=sight), "blocked": blocked, "pos": list(actor.anchor)}
+                if self.course and actor is self.course.fighter and skill_key not in ("9","f"):
+                    if skill_key == "1":
+                        return self.course.cast(actor,sight)
+                    return {"ok":False,"reason":"unknown_slot","actor":actor.identifier}
+                if actor.preset == yuta_combat.YUTA and skill_key not in ("9", "f"):
+                    return yuta_combat.command(self, actor, skill_key, sight)
                 preset_skills = (
                     {
                         "1": "dismantle",
@@ -2415,6 +2462,8 @@ class ArenaBridge:
                 return {**self._cast_loadout_slot(actor, "LMB", sight=sight), "command": kind}
             if not melee_combos.can_swing(actor):
                 return {"ok": False, "command": kind, "actor": actor.identifier, "reason": "no_striking_limb"}
+            if actor.preset == yuta_combat.YUTA and not kicking:
+                return yuta_combat.command(self, actor, "LMB", sight)
             # 蓄力中按平A：把正在蓄力的苍/赫转为一次性附魔普攻并立即取消原术式发射；挥空也消耗本次附魔
             imbued_skill = None
             chant = self.director.active_chant
@@ -2726,7 +2775,9 @@ async def websocket_endpoint(websocket: WebSocket):
     )
     requested_scene = str(websocket.query_params.get("scene", "")).strip()
     initial_scene = requested_scene if requested_scene in ALLOWED_SCENES else "shibuya_crossing"
-    bridge = ArenaBridge(initial_scene, materials1024=websocket.query_params.get("materials") == "1024")
+    bridge = ArenaBridge(initial_scene, materials1024=websocket.query_params.get("materials") == "1024",
+                         **({"fighter": websocket.query_params.get("fighter"), "pilot": websocket.query_params.get("pilot") == "1"}
+                            if websocket.query_params.get("fighter") == "yuta" or initial_scene == sweep_course.SCENE else {}))
     seen_cut_pulses: set[tuple[str, float, int]] = set()
     surfaces_delta = vector_surface_relief.SurfaceStream() if websocket.query_params.get("surfaceDelta") == "1" else None
     try:
