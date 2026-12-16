@@ -133,32 +133,72 @@ class TokyoShrine200mPerfTest(unittest.TestCase):
         self.assertEqual(res["moved_or_gone"], 1775)
         self.assertEqual(res["queue_remaining"], 0)
 
-    def test_domain_clash_respects_excluded_sphere_and_no_false_collapse(self):
-        bridge = ArenaBridge("tokyo_10km")
+    def test_clash_excludes_direct_cuts_but_releases_an_unsupported_upper_body(self):
+        bridge = ArenaBridge("tokyo_10km", materials1024=True)
         self.addCleanup(bridge.close)
         game = bridge.game
         sukuna = bridge._duelist("ryomen_sukuna")
         gojo = bridge._duelist("gojo_satoru")
-        sukuna.anchor = (0.0, -4.0)
-        sukuna.base_y = 0.0
-        gojo.anchor = (0.0, 20.0)
-        gojo.base_y = 0.0
+        sukuna.anchor, gojo.anchor = (0., -4.), (0., 20.)
+        sukuna.base_y = gojo.base_y = 0.
+        manager = game.domain_manager
 
+        def building(x, z):
+            return next(ids for box, ids in bridge._building_geometry if (box.x, box.z) == (x, z))
+
+        # This real lower-volume building loses all foundations on the first
+        # exterior pulse. A separate nearby tower keeps a grounded side.
+        raster = game.rasterizer
+        ruined, supported = building(-68., 26.), building(44., -16.)
+        upper = ruined[raster.positions[ruined, 1] > 6.5]
+        neighbours = supported[raster.positions[supported, 1] >= 30.]
+        footing = supported[raster.positions[supported, 1] <= 1.35]
+        self.assertGreater(len(upper), 200)
+        self.assertGreater(len(neighbours), 500)
+        self.assertGreater(len(footing), 0)
         self.assertTrue(bridge.apply_command({"type": "cast_skill", "skill": "malevolent_shrine"})["ok"])
-        gojo_spec = de.get_actor_domain_spec(gojo, game)
-        game.domain_manager.expand(game, gojo, gojo_spec)
-        void_dom = game.domain_manager.active[gojo.identifier]
+        self.assertTrue(bridge.apply_command({"type": "cast_skill", "skill": "unlimited_void"})["ok"])
+        shrine, void = manager.active[sukuna.identifier], manager.active[gojo.identifier]
+        self.assertTrue(shrine.clashing)
+        self.assertTrue(void.clashing)
 
-        game.elapsed += 0.65
-        game.domain_manager.update(game, 0.65)
-        shrine_dom = game.domain_manager.active[sukuna.identifier]
-        cut = shrine_dom.last_environment_cut
+        game.elapsed += .65
+        manager.update(game, .65)
+        cut = shrine.last_environment_cut
         self.assertGreater(cut["affected"], 0)
         for seg in cut["segments"]:
             for key in ("a", "b"):
-                self.assertGreater(math.dist(void_dom.center, seg[key]), void_dom.spec.radius - 0.05)
-        # During a clash, check_collapse=(not rivals) so no structural collapse is queued
-        self.assertEqual(len(getattr(game, "_pending_collapse_queue", {})), 0)
+                self.assertGreater(math.dist(void.center, seg[key]), void.spec.radius - .05)
+        direct = np.asarray(game._last_destruction_accounting["direct_destroyed_ids"])
+        self.assertTrue(shrine.terrain_field.inside(raster.positions[direct]).all())
+        upper = upper[~np.isin(upper, direct)]
+        neighbours = neighbours[~np.isin(neighbours, direct)]
+        self.assertGreater(len(upper), 200)
+        self.assertGreater(len(neighbours), 500)
+        self.assertTrue(getattr(game, "_pending_collapse_queue", {}))
+
+        # No new Shrine cut can make this pass after the barrier changes.
+        # Support work comes from the first verified pulse and drains itself.
+        for _ in range(24):
+            sd.update(game, 1. / 60.)
+        self.assertEqual(shrine.last_environment_cut["pulse"], 1)
+        self.assertFalse(game._pending_collapse_queue)
+        self.assertTrue(game._destruction_claimed[upper].all())
+        self.assertTrue(((~raster.active[upper]) | (raster.offsets[upper, 1] < -.04)).all())
+        self.assertFalse(game._destruction_claimed[neighbours].any())
+        self.assertTrue(raster.active[neighbours].all())
+        self.assertTrue((~game._destruction_claimed[footing]).any())
+
+        # The actual VEC1 websocket payload shows the dropped geometry, not
+        # only a changed accounting flag or a client-side destruction effect.
+        frame = bridge.vector_frame(force_full=True, include_actors=False)
+        _, _, n, entries, _, _ = struct.unpack_from("<6I", frame)
+        self.assertEqual(n, entries)
+        xyz = np.frombuffer(frame, "<f4", n*3, 24).reshape(n, 3)
+        scale = np.frombuffer(frame, "<u4", n, 24+12*n) >> 24
+        self.assertTrue(((scale[upper] == 0) | (xyz[upper, 1] < raster.positions[upper, 1]-.04)).all())
+        self.assertTrue((scale[neighbours] > 0).all())
+        np.testing.assert_array_equal(xyz[neighbours], raster.positions[neighbours])
 
     def test_continuous_pulses_merge_duplicate_tasks_and_leave_no_ghost_collisions(self):
         bridge = ArenaBridge("tokyo_10km")

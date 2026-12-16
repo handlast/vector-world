@@ -1078,7 +1078,9 @@ class DomainManager:
         field.begin([(r.center,r.spec.radius) for r in rivals])
         hits = scene_destruction.destroy(
             game, "shred", dom.center, dom.spec.radius, strength=1.55, domain_field=field,
-            deform_ground=False, check_collapse=(not rivals), bound_outer=True,
+            # Rival shells exclude direct cuts at the field boundary. They
+            # do not carry the weight of a building whose supports were cut.
+            deform_ground=False, bound_outer=True,
         )
         # Fuel is actual pulverized material, never changed offsets or retired
         # old physics blocks. During a clash the furnace remains fully sealed.
