@@ -13,7 +13,25 @@ export function bindSummonCombatMotion({bones:b, mesh, update, root}, rig) {
 
   // Soft cool bounce on the unlit faces, with directional separation under
   // the jaw and limbs. Keep the scene lights, depth writes and original AO.
+  // The ordinary rig's wheel marker is hidden under the voxel skin. Light
+  // the actual wheel vertices and one leading spoke in the same draw call.
+  const wheelLight = {value:0};
+  if (guardian) mesh.material.customProgramCacheKey = () => "summon-wheel-v1";
   mesh.material.onBeforeCompile = shader => {
+    if (guardian) {
+      const index = mesh.skeleton.bones.indexOf(b.AdaptationWheel);
+      shader.uniforms.wheelLight = wheelLight;
+      shader.vertexShader = "varying float vWheel;\n" + shader.vertexShader.replace(
+        "#include <begin_vertex>", `
+        #include <begin_vertex>
+        vWheel = skinIndex.x == ${index}.0 ? (abs(position.x) < 0.13 && position.z > 0.55 ? 2.2 : 0.64) : 0.0;
+      `);
+      shader.fragmentShader = "varying float vWheel; uniform float wheelLight;\n" +
+        shader.fragmentShader.replace("#include <emissivemap_fragment>", `
+        #include <emissivemap_fragment>
+        totalEmissiveRadiance += vec3(1., .67, .16) * vWheel * wheelLight;
+      `);
+    }
     shader.fragmentShader = shader.fragmentShader.replace("#include <emissivemap_fragment>", `
       #include <emissivemap_fragment>
       vec3 nWorld = inverseTransformDirection(normal, viewMatrix);
@@ -21,6 +39,13 @@ export function bindSummonCombatMotion({bones:b, mesh, update, root}, rig) {
       totalEmissiveRadiance += diffuseColor.rgb * vec3(0.88,0.96,1.1) * bounce;
     `);
   };
+
+  function poseWheel() {
+    // Cancel torso lean so the wheel remains horizontal, even during a hit.
+    b.AdaptationWheel.quaternion.copy(b.Torso.quaternion).invert();
+    b.AdaptationWheel.rotateY(b.Torso.rotation.y + (rig.wheelCue?.rotation ?? 0));
+    wheelLight.value = rig.wheelCue?.pulse ?? 0;
+  }
 
   let phase = 0, stride = 0, dx = 0, dz = 1, lastX, lastZ, previous, since = 0;
   return (actor, time, dt) => {
@@ -36,7 +61,10 @@ export function bindSummonCombatMotion({bones:b, mesh, update, root}, rig) {
     }
     lastX = x;
     lastZ = z;
-    if (actor.void_control?.active ?? actor.void_controlled) return;
+    if (actor.void_control?.active ?? actor.void_controlled) {
+      if (guardian) poseWheel();
+      return;
+    }
     since = previous === pose ? since + dt : 0;
     previous = pose;
     const running = pose === "run" || pose === "dash" || pose === "sprint";
@@ -61,13 +89,15 @@ export function bindSummonCombatMotion({bones:b, mesh, update, root}, rig) {
     b.Head.rotation.x -= lean*.66 - stun*.35;
     b.Head.rotation.y = -b.Torso.rotation.y*.7;
     if (guardian) {
-      // Keep the horizontal halo over the head, without pitching into it.
-      b.AdaptationWheel.quaternion.copy(b.Torso.quaternion).invert();
-      b.AdaptationWheel.rotateY(b.Torso.rotation.y + (rig.wheelCue?.rotation ?? 0));
+      poseWheel();
     } else {
       b.Jaw.rotation.x += .33*strike + .17*brace;
       b.Tail_01.rotation.x = -.18*step;
     }
+    // A basic kick uses the same clip clock as the human proxy. A missing
+    // right leg transfers the strike to the intact left leg.
+    const kickSide = rig.basicMotion === "aerial_downward_kick"
+      ? (actor.severed_parts?.some(name => /leg[-_]right$/.test(name)) ? 1 : -1) : 0;
     let plant = Infinity;
     for (const {sign:s, thigh, shin, foot, upper, fore} of limbs) {
       const swing = s*step;
@@ -76,6 +106,10 @@ export function bindSummonCombatMotion({bones:b, mesh, update, root}, rig) {
       const thighPitch = -.5*bend - .58*swing*dz - .13*s - (airborne ? .37*s : 0);
       thigh.rotation.set(thighPitch,0,.32*swing*dx);
       shin.rotation.x = bend;
+      if (s === kickSide) {
+        thigh.rotation.copy(rig.rightHip.rotation);
+        shin.rotation.copy(rig.rightKnee.rotation);
+      }
       foot.quaternion.multiplyQuaternions(thigh.quaternion,shin.quaternion).invert();
       // Correct only the hip pivot by the lower of the two animated ankles.
       // No terrain scans / per-frame skinned geometry bounds are needed.

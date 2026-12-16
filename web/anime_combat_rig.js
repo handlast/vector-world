@@ -1088,7 +1088,8 @@ export class AnimeCombatRig {
       actorState.pos[2],
     );
     const followSpeed = actionInfo?.dashing ? 28.0 : 18.0;
-    this.root.position.lerp(targetPos, 1 - Math.exp(-followSpeed * dt));
+    if (this.stride) this.stride.path.present(this.root.position, actorState, slash?.frameStart);
+    else this.root.position.lerp(targetPos, 1 - Math.exp(-followSpeed * dt));
     // The engine already integrates jumps and falls. Don't blend the soles
     // through a solid roof when the authoritative support rises this tick.
     this.root.position.y = targetPos.y;
@@ -1101,6 +1102,15 @@ export class AnimeCombatRig {
 
     let dyaw = ((actorState.yaw - this.root.rotation.y + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
     this.root.rotation.y += dyaw * (1 - Math.exp(-16 * dt));
+
+    // An automatic wheel turn is not a voluntary action. Stun freezes the body only.
+    if (this.wheel) {
+      this.wheelCue.sync(adaptation);
+      this.wheelCue.step(dt);
+      this.wheel.rotation.z = this.wheelCue.rotation;
+      this.wheelMaterial.emissiveIntensity = 0.18 + 0.55 * this.wheelCue.pulse;
+      this.wheelMarker.scale.setScalar(1 + 0.17 * this.wheelCue.pulse);
+    }
 
     const voidLocked = actorState.void_control?.active ?? actorState.void_controlled ?? false;
     // Preserve the last visible articulated pose only on confirmed sure-hit
@@ -1508,14 +1518,6 @@ export class AnimeCombatRig {
     for (let i = 0; i < this.coatTails.length; i += 1) {
       this.coatTails[i].rotation.x = 0.22 + (actionInfo?.dashing ? 0.58 : 0.0) + Math.sin(now * 7.5 + i) * 0.12;
     }
-    if (this.wheel) {
-      this.wheelCue.sync(adaptation);
-      this.wheelCue.step(dt);
-      this.wheel.rotation.z = this.wheelCue.rotation;
-      this.wheelMaterial.emissiveIntensity = 0.18 + 0.55 * this.wheelCue.pulse;
-      this.wheelMarker.scale.setScalar(1 + 0.17 * this.wheelCue.pulse);
-    }
-
     this.smearArc.visible = this.smearMat.opacity > .006;
     if (this.zoneRim) this.zoneRim.value = actorState.tags?.includes("黑闪ZONE") ? .82 + .18*Math.sin(now*6) : 0;
     if (this.voidStunGroup) {

@@ -3,6 +3,8 @@ import math
 
 import numpy as np
 
+import domain_shell_contact as shell
+
 from web_movement import PlayerSweep, swept_box_intervals
 
 GRAVITY = 34.
@@ -312,7 +314,7 @@ def shift_hold(game, actor, direction=(0.0, 0.0), dt: float = 1.0 / 60.0) -> dic
         if crest is not None:
             target_y = min(target_y, crest)
         target_y = sweep.vertical_limit(cur_y, target_y, actor.anchor)
-        actor.base_y = float(target_y)
+        actor.base_y = target_y = shell.vertical(game, actor, float(target_y))
         if crest is not None and abs(target_y - crest) < 1e-5:
             # Advance horizontally one bounded step at a time; suppress
             # gravity only until the sole really reaches the edge.
@@ -405,6 +407,9 @@ def shift_up(bridge, actor, command: dict, forward: float, strafe: float) -> dic
     if coll is not None:
         floor_y = float(coll.support_height(actor.anchor[0], target_y, actor.anchor[1]))
         target_y = max(floor_y, target_y)
+    accessible_y = shell.vertical(game, actor, target_y)
+    blocked = blocked or accessible_y != target_y
+    target_y = accessible_y
     new_pos = (float(actor.anchor[0]), float(target_y) + 1.8, float(actor.anchor[1]))
     moved = math.dist(old_pos, new_pos) > DASH_MIN_TRAVEL
     if moved:

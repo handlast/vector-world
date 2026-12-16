@@ -11,6 +11,8 @@ import math
 
 import numpy as np
 
+import domain_shell_contact as shell
+
 
 _CLEARANCE = 0.025
 _MAX_ESCAPE = 2.75
@@ -406,7 +408,10 @@ class PlayerSweep:
                 return self._clip(start, end)
         return (start[0] + dx * limit, start[1] + dz * limit), limit < 1.0
 
-    def resolve(self, start, end, *, slide=False, allow_push=True):
+    def resolve(self, start, end, *, slide=False, allow_push=True, report_shell=True):
+        # Restrict the reachable path BEFORE any rubble push, slide, or
+        # wall-slam query. A shell is not a destructible street building.
+        end, shell_hit = shell.horizontal(self.game, start, end, self.feet, slide=slide)
         landing, blocked = self._clip(start, end, allow_push=allow_push)
         collision = self.game.collision
         vectors = getattr(collision, "vector_buildings", None)
@@ -423,16 +428,18 @@ class PlayerSweep:
                 try:
                     raised, still_blocked = self._clip(start, end)
                     if not still_blocked:
-                        return raised, False
+                        return raised, shell_hit and report_shell
                 finally:
                     self.feet -= rise
                     self.head -= rise
         if blocked and slide:
             # Retain ordinary wall-slide without nudging a blink sideways.
-            x_only, _ = self._clip(landing, (end[0], landing[1]))
-            z_only, _ = self._clip(landing, (landing[0], end[1]))
+            x_goal, _ = shell.horizontal(self.game, landing, (end[0], landing[1]), self.feet)
+            z_goal, _ = shell.horizontal(self.game, landing, (landing[0], end[1]), self.feet)
+            x_only, _ = self._clip(landing, x_goal)
+            z_only, _ = self._clip(landing, z_goal)
             landing = min((x_only, z_only, landing), key=lambda pos: math.dist(pos, end))
-        return landing, blocked
+        return landing, blocked or (shell_hit and report_shell)
 
     def vertical_limit(self, start_y, end_y, xz):
         """Sweep sole/head planes against the live boxes, including moved debris.

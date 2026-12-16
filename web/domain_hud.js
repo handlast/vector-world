@@ -39,6 +39,12 @@ export function domainHudChips(status) {
       add("domain_recovery", REASONS[status.force_recover_reason]);
     }
   }
+  const arm = status.arm_rct;
+  if (arm) {
+    const side = arm.zone === "arm_left" ? "左臂" : "右臂";
+    add("rct", side + "修复 " + secs(arm.remaining) + "s" + (arm.can_focus ? " · R 加速" : ""),
+      "反转术式逐臂修复；熔断期间 R 仍用于恢复术式");
+  }
   const furnace = status.furnace;
   if (furnace?.clashing && furnace.state !== "spent") {
     add("fuga_flame", "灶·开 · 对拼中", "领域对拼期间不能引燃粉尘");

@@ -80,9 +80,9 @@ export function lookAfterDelta(yaw,pitch,dx,dy,touch=false) {
   return [yaw-dx*sx, Math.min(1.25,Math.max(-1.25,pitch-dy*sy))];
 }
 
-// Lock is requested by a deliberate play gesture or canvas click. An
-// acquisition click never attacks. Unlocked dragging can always aim; a drag
-// must not discharge a primary or secondary skill.
+// A deliberate play gesture captures only. The first actual canvas tap
+// also swings once, even when the browser denies lock. An unlocked drag
+// only aims; locked clicks already dispatch on pointerdown.
 export function bindFpsPointers(canvas, input, { enabled, look, attack, secondary, releaseKeys, releaseWalk, hoverAim }) {
   const doc=canvas.ownerDocument, win=doc.defaultView;
   let fallback=false, wasLocked=false;
@@ -146,7 +146,7 @@ export function bindFpsPointers(canvas, input, { enabled, look, attack, secondar
     if(walked)releaseWalk?.();
     if(role==="look")attack();
     else if(role==="mouseAim")secondary();
-    else if(role==="mouseClick") { if(fallback)attack();else capture(); }
+    else if(role==="mouseClick") { attack(); capture(); }
   });
   for(const type of ["pointercancel","lostpointercapture"])canvas.addEventListener(type,e=>{
     const walked=input.contacts.get(e.pointerId)?.role==="walk";

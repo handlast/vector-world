@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import math
 import random
-from dataclasses import dataclass
+import body_links
+import domain_shell_contact as shell
+from dataclasses import dataclass, replace
 
 
 @dataclass(frozen=True)
@@ -251,11 +253,40 @@ def _roll_passive_black_flash(actor, move: MeleeMove, now: float) -> bool:
     return random.random() < black_flash_chance(actor, move, now)
 
 
+def kick_only(actor):
+    missing = body_links.broken(actor)
+    return body_links.LEFT in missing and body_links.RIGHT in missing
+
+
+def can_swing(actor):
+    # A humanoid summon can also lose its authored legs before wheel repair.
+    if not kick_only(actor):
+        return True
+    names = getattr(actor, "severed_parts", ())
+    return not all(any(part.replace("_", "-").endswith("leg-" + side) for part in names)
+                   for side in ("left", "right"))
+
+
+def _live_motion(actor, motion):
+    if kick_only(actor):
+        return "shrine_slash_kick" if actor.preset == "ryomen_sukuna" else "aerial_downward_kick"
+    cycle = BASIC_ATTACK_MOTIONS.get(actor.preset)
+    if cycle:
+        missing = body_links.broken(actor)
+        if body_links.RIGHT in missing:
+            return cycle[1]  # left punch / elbow
+        if body_links.LEFT in missing and motion == cycle[1]:
+            return cycle[0]
+    return motion
+
+
 def resolve_melee_contact(game, actor, opponent, hit_pos, *, origin=None, director=None, invulnerable=False, lethal=False, imbued_skill: str | None = None, punch_direction=None) -> dict:
     """Execute the next step of the actor's character-specific melee combo,
     with passive Black Flash proc and Domain Clash interruption."""
     import boss_ai
 
+    if not can_swing(actor):
+        return {"ok": False, "reason": "no_striking_limb", "black_flash": False}
     hp_floor = 0.0 if lethal else 1.0
     damage_room = max(0.0, float(opponent.hp) - hp_floor)
     if not opponent.alive or invulnerable or damage_room <= 0.0:
@@ -273,6 +304,11 @@ def resolve_melee_contact(game, actor, opponent, hit_pos, *, origin=None, direct
     else:
         step = int(getattr(actor, "_player_combo_idx", 0)) % len(kit)
     move = kit[step]
+    if kick_only(actor):
+        # Keep this step's budget, reach, launch and cadence. Never upgrade
+        # the first tap to a finisher or transfer a hand enchantment.
+        move = replace(move, name="unarmed_kick", label="踢击", action="combo_kick")
+        imbued_skill = None
     actor._player_combo_idx = (step + 1) % len(kit)
     actor._player_combo_at = now
     actor._strike_timer = 0.30
@@ -302,6 +338,7 @@ def resolve_melee_contact(game, actor, opponent, hit_pos, *, origin=None, direct
         visual_step = 0 if now - last_at > COMBO_RESET_WINDOW else int(getattr(actor, "_basic_motion_idx", 0)) % len(visuals)
         motion = visuals[visual_step]
         actor._basic_motion_idx = (visual_step + 1) % len(visuals)
+    motion = _live_motion(actor, motion)
     if director is not None:
         director.active_combo = None
         director._set_action(actor.identifier, move.action, 0.30, motion=motion)
@@ -538,7 +575,10 @@ def play_melee_whiff(game, director, actor):
     step = 0 if fresh else int(getattr(actor, "_player_combo_idx", 0)) % len(kit)
     visuals = BASIC_ATTACK_MOTIONS.get(actor.preset, ())
     motion = visuals[(0 if fresh else int(getattr(actor, "_basic_motion_idx", 0))) % len(visuals)] if visuals else ""
-    director._set_action(actor.identifier, kit[step].action, .30, motion=motion)
+    motion = _live_motion(actor, motion)
+    action = "combo_kick" if kick_only(actor) else kit[step].action
+    director._set_action(actor.identifier, action, .30, motion=motion)
+    return motion
 
 
 def execute_melee_attack(bridge, actor, opponent, hit_pos, *, origin=None, imbued_skill=None, punch_direction=None) -> dict:
@@ -549,7 +589,7 @@ def execute_melee_attack(bridge, actor, opponent, hit_pos, *, origin=None, imbue
 
 
 def ai_melee_can_reach(game, actor, opponent):
-    if not (actor.alive and opponent.alive) or math.dist(actor.anchor, opponent.anchor) > 3.5:
+    if not (actor.alive and opponent.alive and can_swing(actor)) or math.dist(actor.anchor, opponent.anchor) > 3.5:
         return False
     import boss_ai
     import skill_scene_interactions
@@ -671,7 +711,7 @@ def execute_terrain_vault(bridge, actor, opponent=None) -> dict:
             tx = float(near_bldg.x)
             tz = float(near_bldg.z)
             boss_ai._move_actor(bridge.game, actor, tx - ax, tz - az, allow_wall_pass=True)
-            actor.base_y = float(near_bldg.height)
+            actor.base_y = shell.vertical(bridge.game, actor, float(near_bldg.height))
             actor._jump_vy = 3.5
             label = "苍 · 借楼拉扯!" if is_gojo else "借楼拉扯 · 制高点!"
         else:

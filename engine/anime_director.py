@@ -9,7 +9,9 @@ Drives authentic fighting-game choreography instead of TABS-style bobbing:
 
 from __future__ import annotations
 import boss_ai
+import domain_shell_contact as shell
 import blue_field
+import arm_recovery
 from domain_engine import void_controlled
 import web_fps_aim
 
@@ -560,26 +562,26 @@ class AnimeBattleDirector:
             tx, ty, tz = combo.dash_target
             boss_ai.resolve_actor_motion(bridge.game, attacker, ox + (tx - ox) * ease, oz + (tz - oz) * ease, allow_wall_pass=False)
             if getattr(attacker, "preset", "") != "mahoraga":
-                attacker.base_y = oy + (ty - oy) * ease + math.sin(t * math.pi) * 1.4
+                attacker.base_y = shell.vertical(bridge.game, attacker, oy + (ty - oy) * ease + math.sin(t * math.pi) * 1.4)
         elif action_name == "combo_launch":
             # Launch defender smoothly upward into the air (Mahoraga stays strictly grounded!)
             if t >= 0.35 and getattr(defender, "preset", "") != "mahoraga":
                 lift_t = (t - 0.35) / 0.65
-                defender.base_y = 3.4 + math.sin(lift_t * math.pi * 0.5) * 9.5
+                defender.base_y = shell.vertical(bridge.game, defender, 3.4 + math.sin(lift_t * math.pi * 0.5) * 9.5)
         elif action_name == "air_slam":
             # Attacker slams defender straight into the nearest skyscraper!
             if t < 0.45:
                 up_t = t / 0.45
                 if getattr(attacker, "preset", "") != "mahoraga":
-                    attacker.base_y = 3.4 + up_t * 9.2
+                    attacker.base_y = shell.vertical(bridge.game, attacker, 3.4 + up_t * 9.2)
                 if getattr(defender, "preset", "") != "mahoraga":
-                    defender.base_y = 12.9
+                    defender.base_y = shell.vertical(bridge.game, defender, 12.9)
             else:
                 down_t = (t - 0.45) / 0.55
                 if getattr(attacker, "preset", "") != "mahoraga":
-                    attacker.base_y = 12.6 - down_t * 9.2
+                    attacker.base_y = shell.vertical(bridge.game, attacker, 12.6 - down_t * 9.2)
                 if getattr(defender, "preset", "") != "mahoraga":
-                    defender.base_y = 12.9 - down_t * 9.5
+                    defender.base_y = shell.vertical(bridge.game, defender, 12.9 - down_t * 9.5)
                 # V21: Aim slam directly toward nearest skyscraper so defender visibly crashes through buildings!
                 dx = defender.anchor[0] - attacker.anchor[0]
                 dz = defender.anchor[1] - attacker.anchor[1]
@@ -1209,6 +1211,12 @@ class AnimeBattleDirector:
         ]
         hp_ratio = float(gojo.hp) / max(1.0, float(gojo.max_hp))
 
+        # Body RCT continues even at full HP. It is separate from the costly
+        # forced recovery of a burnt-out technique.
+        restored = arm_recovery.advance(bridge.game, gojo, dt)
+        if restored:
+            self._emit_cue("rct_heal", preset=gojo.preset, restored_arm=restored)
+
         # Non-domain recovery is intentionally independent of Shrine exposure.
         rct_rate = 0.0
         if len(hostiles) >= 2:
@@ -1303,7 +1311,7 @@ class AnimeBattleDirector:
                 progress = min(1.0, chant.elapsed / max(0.2, total_chant_time))
                 if levitate:
                     target_y = chant.base_y_saved + spec.levitate_height * math.sin(progress * math.pi * 0.5)
-                    actor.base_y += (target_y - actor.base_y) * min(1.0, dt * 8.5)
+                    actor.base_y = shell.vertical(bridge.game, actor, actor.base_y + (target_y - actor.base_y) * min(1.0, dt * 8.5))
 
                 next_beat = min(len(spec.beats) - 1, int(chant.elapsed / spec.beat_interval))
                 if next_beat > chant.beat_index:
@@ -1325,10 +1333,10 @@ class AnimeBattleDirector:
             else:
                 chant.release_hold -= dt
                 if levitate:
-                    actor.base_y += (chant.base_y_saved - actor.base_y) * min(1.0, dt * 5.0)
+                    actor.base_y = shell.vertical(bridge.game, actor, actor.base_y + (chant.base_y_saved - actor.base_y) * min(1.0, dt * 5.0))
                 if chant.release_hold <= 0.0:
                     if levitate:
-                        actor.base_y = chant.base_y_saved
+                        actor.base_y = shell.vertical(bridge.game, actor, chant.base_y_saved)
                     self._set_action(actor.identifier, "idle", 0.3)
                     self.active_chant = None
                     self._exchange_cooldown = 0.85

@@ -106,7 +106,14 @@ export function sampleBasicAttack(name, progress) {
 }
 
 export function bindBasicAttack(rig, sample) {
-  for (const [joint, angles] of Object.entries(sample.rotations)) rig[joint].rotation.set(...angles);
+  // An authored skin can face +Z: its anatomical right arm lives at
+  // negative X and is driven by the proxy's left joint. Mirror this pose
+  // once, so a remaining hand swings on the same side as the viewmodel.
+  const flip = rig.gojoVoxel?.mirror ?? rig.rosterVoxel?.mirror;
+  for (const [joint, [x,y,z]] of Object.entries(sample.rotations)) {
+    const key = flip ? joint.replace(/^(left|right)/, k => k === "left" ? "right" : "left") : joint;
+    rig[key].rotation.set(x, flip ? -y : y, flip ? -z : z);
+  }
 }
 
 export function basicAttackGesture(action) {

@@ -2169,10 +2169,20 @@ function setPlayerFpsActor(actor) {
   if (send({ type: "player_control", actor_id: actor.id, active: true })) lastPlayerCommand = performance.now();
 }
 
+// F pins an observer's current shot. Unpinning a manually composed shot
+// must not hand control to the director or move the camera to the duel.
+let unpinMode = "cinematic";
+function toggleFixedObserver() {
+  setCameraMode(cameraMode === "fixed" ? unpinMode : "fixed");
+  showToast(cameraMode === "fixed" ? "已固定机位 · 再按 F 解锁"
+    : cameraMode === "orbit" ? "自由环绕 · WASD 移动，Q/E 升降" : "已切回电影运镜");
+}
+
 function setCameraMode(mode) {
   if (skillAB.active || skillAB.request) return;
   const next = cameraModes.find(([key]) => key === mode);
   if (!next || mode === cameraMode) return;
+  if (mode === "fixed") unpinMode = cameraMode === "orbit" ? "orbit" : "cinematic";
   finishSlashHold("cancel");
   const previousFps = cameraMode === "player" || cameraMode === "spectate";
   const nextFps = mode === "player" || mode === "spectate";
@@ -2246,7 +2256,7 @@ function castFpsSlot(key) {
   const queued = send({
     type: "player_control",
     actor_id: playerActorId,
-    skill_key: key,
+    skill_key: key === "F" ? "f" : key,
     ...fpsSight(fpsYaw,fpsPitch),
     active: true,
   });
@@ -2314,6 +2324,14 @@ function thirdPersonPrimaryAttack() {
   if (actor) send({type:"player_attack", actor_id:actor.id});
 }
 
+function requestRecovery() {
+  if (!fpsInputEnabled() || !playerActorId) return;
+  const status = state?.actors?.find(a => a.id === playerActorId)?.domain_status;
+  // Keep the R key for burnout if both recovery paths are available.
+  const repair = status?.arm_rct && !(status.burnout_remaining > 0);
+  send({type: repair ? "rct_arm_recovery" : "rct_ct_recovery", actor_id:playerActorId});
+}
+
 function fpsPrimaryAttack() {
   if (!fpsInputEnabled() || !playerActorId) return;
   sendFpsAction({type:"player_attack",actor_id:playerActorId,...fpsSight(fpsYaw,fpsPitch)});
@@ -2328,10 +2346,14 @@ function sendFpsAction(command) {
   }
   fpsFeel.buffer.consume(command.type);
   if (send(command) && command.type === "player_attack") {
-    if (!state?.vector_loadouts?.[playerActorId]?.LMB) {
+    const actor = state?.actors?.find(a => a.id === playerActorId);
+    const useLeft = actor?.body_breaks?.includes("arm_right");
+    const kicking = useLeft && actor.body_breaks.includes("arm_left");
+    if (kicking || !state?.vector_loadouts?.[playerActorId]?.LMB) {
+      if (actor?.void_controlled) return;
       fpsFeel.onPrimaryAttack();
-      const actor = state?.actors?.find(a => a.id === playerActorId);
-      const motion = BASIC_ATTACK_CYCLES[actor?.preset]?.[0];
+      const motion = kicking ? (actor.preset === "ryomen_sukuna" ? "shrine_slash_kick" : "aerial_downward_kick")
+        : BASIC_ATTACK_CYCLES[actor?.preset]?.[useLeft ? 1 : 0];
       fpsHands.triggerGesture(motion ? `basic:${motion}` : "punch", .30);
     }
   }
@@ -2536,23 +2558,9 @@ function updateCamera(dt) {
         .add(new THREE.Vector3(0, moveUp * flySpeed * 0.85, 0));
       camera.position.add(delta);
       controls.target.add(delta);
-      if (Array.isArray(state?.buildings)) {
-        const margin = 2.8;
-        for (const b of state.buildings) {
-          const bp = b.pos, bs = b.size;
-          if (!bp || !bs) continue;
-          const hw = bs[0] * 0.5 + margin, hd = bs[2] * 0.5 + margin, bh = bs[1] + 2.0;
-          if (camera.position.y < bh && Math.abs(camera.position.x - bp[0]) < hw && Math.abs(camera.position.z - bp[2]) < hd) {
-            const ox = hw - Math.abs(camera.position.x - bp[0]);
-            const oz = hd - Math.abs(camera.position.z - bp[2]);
-            if (ox < oz) {
-              camera.position.x = bp[0] + hw * (camera.position.x >= bp[0] ? 1 : -1);
-            } else {
-              camera.position.z = bp[2] + hd * (camera.position.z >= bp[2] ? 1 : -1);
-            }
-          }
-        }
-      }
+      // This is an inspection camera, not a player collider. Legacy
+      // building boxes have neither real openings nor current damage.
+      // Move eye and target together; director occlusion remains separate.
       controls.update();
       return;
     }
@@ -2620,7 +2628,7 @@ const adaptationReadout = (() => {
     const focus = summary.focus;
     const others = summary.families.filter((family) => family.id !== focus?.id);
     const name = focus?.label;
-    const current = focus
+    const current = summary.repairing ? "适应完成 · 肢体修复中" : focus
       ? `${name} · ${focus.immune ? "已免疫" : `适应 ${focus.stacks}/${MAHORAGA_STAGE_MAX}`}`
       : "等待受击";
     const inactive = others.length ? others.map(({ label, immune, stacks }) => (
@@ -3036,6 +3044,10 @@ function connectWebSocket() {
         }
         return;
       }
+      if (payload.command === "rct_arm_recovery" && cameraMode === "player") {
+        if (payload.actor === playerActorId) showToast(payload.ok ? "反转术式 · 加速修复手臂" : "手臂无需加速修复");
+        return;
+      }
       if (payload.ok && payload.burnout_cleared && payload.actor === playerActorId && cameraMode === "player") {
         fpsHands.triggerGesture("sign_rct", .8);
         showToast(`术式恢复 · −${Math.ceil(payload.hp_cost)} HP`);
@@ -3047,6 +3059,10 @@ function connectWebSocket() {
         else if (payload.reason === "dash_cooldown") showToast(`冲刺冷却 · ${(Math.ceil(payload.dash_cooldown*10)/10).toFixed(1)}s`);
         else if (payload.reason === "dash_blocked") showToast("冲刺被障碍截停");
         else if (payload.reason === "air_dash_spent") showToast("落地后恢复空中冲刺");
+        return;
+      }
+      if (payload.command === "player_attack" && payload.reason === "no_striking_limb") {
+        showToast("四肢修复中 · 暂时无法攻击");
         return;
       }
       if (payload.command === "player_attack" && cameraMode !== "player") {
@@ -3189,7 +3205,7 @@ function send(command) {
   if (!comparisonCommand && (skillAB.active || skillAB.request)) return false;
   if (comparisonCommand && sceneFramePending()) return false;
   if (sceneFramePending() && [
-    "player_control", "player_attack", "player_dash", "player_traverse", "cast_skill", "rct_ct_recovery", "domain_clash", "prompt_rule",
+    "player_control", "player_attack", "player_dash", "player_traverse", "cast_skill", "rct_ct_recovery", "rct_arm_recovery", "domain_clash", "prompt_rule",
     "set_loadout", "cast_loadout", "blue_focus", "blue_control", "slash_charge",
   ].includes(command.type)) return false;
   if (command.type === "reset" || command.type === "switch_scene") manualSceneFrameRequest = true;
@@ -3321,6 +3337,10 @@ function applyState(payload, reset, fullVectorFrame) {
   adaptationReadout(mahoragaAdaptation);
   updateBuildings(payload.buildings);
   syncActors(payload);
+  const arrived = performance.now();
+  for (const actor of payload.actors) {
+    combatRigs.get(actor.id)?.stride?.path.push(actor, payload, arrived);
+  }
   skillABFx.sync(payload.skill_ab, payload.actors, reset);
   if (payload.vector_rules) vectorRuleHud.update(payload.vector_rules);
   syncRigidBlocks(payload.rigid_blocks);
@@ -3525,7 +3545,8 @@ function animate() {
     const duelPose = !skillAB.active && autonomousDuel(state) !== null;
     for (const actorState of state.actors) {
       const model = actors.get(actorState.preset);
-      const adaptation = mahoragaAdaptation?.actorId === actorState.id ? mahoragaAdaptation : null;
+      const adaptation = mahoragaAdaptation?.actorId === actorState.id ? mahoragaAdaptation
+        : actorState.preset === "mahoraga" ? readMahoragaAdaptation(actorState) : null;
       if (model && model.root.visible) updateActor(model, actorState, dt, adaptation);
       let rig = combatRigs.get(actorState.id);
       if (!rig) {
@@ -3550,6 +3571,7 @@ function animate() {
       rig.root.visible = !useExternal && !hideOwnFpsBody;
       const motion = skillAB.active ? skillABFx.actionFor(actorState.id) : actionsMap[actorState.id];
       rig.update(actorState, motion, dt, adaptation, duelPose, {
+        frameStart,
         handChant: !skillAB.active ? state.director?.chant : null,
         hit: slashContactFx.impactFor(actorState.id),
         followThrough: slashContactFx.followThroughFor(actorState.id)
@@ -3712,8 +3734,8 @@ function bindUi() {
     } else if (key === "f") {
       event.preventDefault();
       if (event.repeat) return;
-      setCameraMode(cameraMode === "fixed" ? "cinematic" : "fixed");
-      showToast(cameraMode === "fixed" ? "已锁定固定视角 (F)" : "已切回电影运镜 (F)");
+      if (cameraMode === "player") castFpsSlot("f");
+      else toggleFixedObserver();
     } else if (key === "t") {
       event.preventDefault();
       // Keep the explicit training button. A stray T next to R during play
@@ -3724,7 +3746,7 @@ function bindUi() {
       event.preventDefault();
       if (event.repeat) return;
       if (cameraMode === "player" && playerActorId) {
-        send({ type: "rct_ct_recovery", actor_id: playerActorId });
+        requestRecovery();
       } else {
         send({ type: "reset" });
       }
@@ -3759,7 +3781,7 @@ function bindUi() {
           setPlayerFpsActor(nextActor);
         }
       }
-    } else if (key === "b" || key === "v" || key === "f" || ["1", "2", "3", "4", "5", "6", "7", "8"].includes(key)) {
+    } else if (key === "b" || key === "v" || ["1", "2", "3", "4", "5", "6", "7", "8"].includes(key)) {
       event.preventDefault();
       if (event.repeat) return;
       if (cameraMode !== "player") setCameraMode("player");
@@ -3769,7 +3791,7 @@ function bindUi() {
         startSlashHold(key === "1" ? "dismantle" : "cleave", "key:" + key);
         return;
       }
-      castFpsSlot(key === "b" ? "7" : (key === "v" ? "8" : (key === "f" ? "9" : key)));
+      castFpsSlot(key === "b" ? "7" : (key === "v" ? "8" : key));
     }
   });
   window.addEventListener("keyup", (event) => {
@@ -3828,7 +3850,7 @@ function bindUi() {
     else if (key==="Shift") { if (!e.detail) { sendPlayerShift("down"); sendPlayerShift("up", fpsSight(fpsYaw, fpsPitch)); } }
     else if (key==="Tab") toggleFpsLockTarget();
     else if(key==="LMB") fpsPrimaryAttack();
-    else if(key==="R") send({type:"rct_ct_recovery",actor_id:playerActorId});
+    else if(key==="R") requestRecovery();
     else if(key==="G") {
       const next=state?.actors?.find(a=>a.id!==playerActorId && isFpsDuelist(a));
       if(next) setPlayerFpsActor(next);
@@ -3860,12 +3882,7 @@ function bindUi() {
   }).observe(skillAB.dock,{attributes:true,attributeFilter:["hidden"]});
   ui.camera.addEventListener("click", cycleCameraMode);
   if (ui.vector) ui.vector.addEventListener("click", toggleVectorMode);
-  if (ui.fixedCam) {
-    ui.fixedCam.addEventListener("click", () => {
-      setCameraMode(cameraMode === "fixed" ? "cinematic" : "fixed");
-      showToast(cameraMode === "fixed" ? "已锁定固定视角 (F)" : "已切回电影运镜 (F)");
-    });
-  }
+  if (ui.fixedCam) ui.fixedCam.addEventListener("click", toggleFixedObserver);
   document.getElementById("third-person-attack-btn").addEventListener("click", thirdPersonPrimaryAttack);
   let pointerDownPos = null;
   renderer.domElement.addEventListener("pointerdown", (e) => {
@@ -4091,6 +4108,7 @@ window.__ANIME_ARENA__ = {
         handGesture: fpsHands.renderedGesture,
         handPose: fpsHands.renderedPose,
         handMeshes: fpsHands.handMeshes,
+        kickVisible: fpsHands.root.visible && fpsHands.boot.visible,
         cameraEye: camera.position.toArray(),
         viewAngles: [fpsYaw,fpsPitch],
         handProps: ["blueOrb", "redOrb", "purpleOrb", "fugaFlame", "sealRing", "bfSpark"]

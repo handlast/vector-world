@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 import body_links
+from domain_shell_contact import ACTOR_POINT_HEIGHT
 import combat_feel
 from collections import deque
 from dataclasses import dataclass, field, replace
@@ -317,7 +318,7 @@ def with_barrier_form(spec: DomainSpec, form: str) -> DomainSpec:
 
 def _actor_point(actor) -> tuple[float, float, float]:
     x, z = actor.anchor
-    return float(x), float(getattr(actor, "base_y", 0.0)) + 1.5, float(z)
+    return float(x), float(getattr(actor, "base_y", 0.0)) + ACTOR_POINT_HEIGHT, float(z)
 
 
 def _contains(domain: ActiveDomainInstance, point: tuple[float, float, float]) -> bool:
@@ -882,7 +883,8 @@ class DomainManager:
                 recovered = min(applied, GOJO_SHRINE_RCT_PER_SECOND * dt)
                 target.hp = min(target.max_hp, target.hp + recovered)
                 target._domain_rct_active = recovered > _EPSILON
-        if family and target.alive and applied > _EPSILON and hasattr(target, "register_adaptation"):
+        if (family and target.alive and applied > _EPSILON and hasattr(target, "register_adaptation")
+                and not adaptation.protected(game, target)):
             target.register_adaptation(family, exposure=dom.adaptation_exposure)
         if applied > _EPSILON or dom.spec.sure_hit_effect == "info_overload":
             dom.last_contact_at[target.identifier] = at
@@ -1284,19 +1286,33 @@ class DomainManager:
                                          strength=4.2, edge_strength=.55, speed=terrain_speed)
             for target in actors:
                 if self._furnace_enemy(dom, target, radius=terrain_radius):
-                    burst = 360.0 if target.preset == "mahoraga" and "fire" not in target.adaptation_immune else 175.0
-                    before = target.hp
-                    if hasattr(target, "apply_damage"):
-                        target.apply_damage(burst, poise_damage=200.0)
-                    elif hasattr(target, "apply_hp_damage"):
-                        target.apply_hp_damage(burst)
-                    else:
-                        target.hp = max(0.0, target.hp - burst)
-                    applied = max(0.0, before - target.hp)
-                    combat_feel.confirm_player_hit(owner, target, applied)
-                    self.notify_owner_damaged(game, target.identifier, applied)
+                    burst = 360.0 if target.preset == "mahoraga" else 175.0
+                    self._apply_furnace_hit(game, owner, target, "fire", burst, 200.)
         sound_fx.play("fuga")
         self._emit(game, f"灶·开 (THERMOBARIC FUGA)！{dom.spec.display_name} 引爆建筑粉尘！")
+
+    def _apply_furnace_hit(self, game, owner, target, family, damage, poise):
+        # Each wave already owns a hit_actors set. Its burning core and
+        # outer pressure front are distinct, mutually exclusive contacts.
+        wheel = getattr(target, "preset", "") == "mahoraga"
+        if wheel:
+            resistance = adaptation.hit_multiplier(target, family)
+            if resistance <= 0. or adaptation.protected(game, target):
+                return False
+            damage *= resistance
+        before = target.hp
+        if hasattr(target, "apply_damage"):
+            target.apply_damage(damage, poise_damage=poise)
+        elif hasattr(target, "apply_hp_damage"):
+            target.apply_hp_damage(damage)
+        else:
+            target.hp = max(0.0, target.hp - damage)
+        applied = max(0.0, before - target.hp)
+        if wheel and applied > _EPSILON and target.alive:
+            target.register_adaptation(family)
+        combat_feel.confirm_player_hit(owner, target, applied)
+        self.notify_owner_damaged(game, target.identifier, applied)
+        return True
 
     def _step_furnace_waves(self, game, actors, dt: float):
         from boss_ai import are_factions_hostile
@@ -1332,20 +1348,12 @@ class DomainManager:
                 if dist > cur + 1e-6 or dist > max_r + 1e-6:
                     continue
                 wave.hit_actors.add(tid)
-                base = 360.0 if getattr(target, "preset", "") == "mahoraga" and "fire" not in getattr(target, "adaptation_immune", ()) else 175.0
+                base = 360.0 if getattr(target, "preset", "") == "mahoraga" else 175.0
                 dmg, poise, kb = furnace_distance_falloff(dist, wave.core_radius, wave.shockwave_distance, base)
-                if dmg <= 0.0:
+                family = "fire" if dist <= wave.core_radius else "impact"
+                if dmg <= 0.0 or not self._apply_furnace_hit(
+                        game, self._actors(game).get(wave.owner_id), target, family, dmg, poise):
                     continue
-                before = target.hp
-                if hasattr(target, "apply_damage"):
-                    target.apply_damage(dmg, poise_damage=poise)
-                elif hasattr(target, "apply_hp_damage"):
-                    target.apply_hp_damage(dmg)
-                else:
-                    target.hp = max(0.0, target.hp - dmg)
-                applied = max(0.0, before - target.hp)
-                combat_feel.confirm_player_hit(self._actors(game).get(wave.owner_id), target, applied)
-                self.notify_owner_damaged(game, tid, applied)
                 if kb > 0.0:
                     dx, dz = tx - cx, tz - cz
                     horiz = math.hypot(dx, dz)

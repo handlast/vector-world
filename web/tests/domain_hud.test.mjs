@@ -39,3 +39,10 @@ test("a finite wallet never rounds an unavailable cast up to its price", () => {
   assert.doesNotMatch(paused.label,/↑/);
   assert.match(paused.hint,/熔断/);
 });
+
+test("arm regrowth is visible and advertises focus only while available", () => {
+  const chip = can_focus => domainHudChips({state:"ready", energy:{mode:"effective_infinite"},
+    arm_rct:{zone:"arm_right",remaining:1.24,can_focus}}).at(-1);
+  assert.match(chip(true).label,/右臂修复 1.3s · R 加速/);
+  assert.doesNotMatch(chip(false).label,/加速/);
+});

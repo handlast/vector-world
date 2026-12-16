@@ -32,6 +32,35 @@ def broken(actor):
     return result
 
 
+def restore_arm(actor, zone, raster=None) -> bool:
+    """Reattach one live arm and forget only its cut history. Never restore HP."""
+    if (zone not in (LEFT, RIGHT) or not actor.alive or actor.severed
+            or zone not in broken(actor) or WAIST in actor.body_breaks):
+        return False
+    fragment = actor.detached_glyphs.pop(zone, None)
+    actor.body_breaks.pop(zone, None)
+    actor.link_damage.pop(zone, None)
+    tagged = {name for name in actor.severed_parts if zone_for_part(name) == zone}
+    actor.severed_parts.difference_update(tagged)
+    for table in (actor.part_damage, actor.severed_drop):
+        for name in tuple(table):
+            if zone_for_part(name) == zone:
+                table.pop(name)
+    # Authored limbs and monolithic meshes take different detachment paths.
+    # Only the restored limb may lose its local deformation.
+    groups = [ids for name, ids in actor.part_glyphs.items() if zone_for_part(name) == zone]
+    if fragment is not None:
+        groups.append(fragment[0])
+    for ids in groups:
+        if actor.cut_offsets:
+            for index in ids:
+                actor.cut_offsets.pop(int(index), None)
+        if raster is not None and len(ids):
+            indices = np.asarray(ids, dtype=np.intp)
+            raster.offsets[indices[(indices >= 0) & (indices < len(raster.offsets))]] = 0
+    return True
+
+
 def record_hit(game, actor, skill, damage, *, parts=(), point=None, attacker=None):
     """Called only after mitigation. Never apply HP damage a second time."""
     if skill not in CUTS or not math.isfinite(damage) or damage <= 0 or not hasattr(actor, "body_breaks"):

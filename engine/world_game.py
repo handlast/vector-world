@@ -41,6 +41,7 @@ import skill_runtime  # noqa: E402
 import skill_effects  # noqa: E402
 import visual_director  # noqa: E402
 import world_boss  # noqa: E402
+import mahoraga_adaptation  # noqa: E402
 import world_runtime  # noqa: E402
 import merlin_boss  # noqa: E402
 import shinjuku_duel  # noqa: E402
@@ -3477,6 +3478,8 @@ class MonsterRoster:
                     actor.vector_strength = 0.0
             if actor.time_lock_remaining > 0.0:
                 continue
+            if actor.preset == "mahoraga" and actor.limb_repair is not None and dt > 0.:
+                mahoraga_adaptation.step_limb_repair(actor, dt, self)
             actor.patrol_phase += dt * actor.speed
             travel = (
                 math.sin(actor.patrol_phase * 0.55) * actor.move_span
@@ -4291,9 +4294,11 @@ class WorldGame:
             self.cast_sequence += 1
             cast_id = f"slash-{self.cast_sequence}"
             base_hp = (6.0 if actor.preset == "thrall" else (spec.hp_damage or skill_effects.SPATIAL_SLASH.hp_damage)) * eff_p
+            if actor.preset == "mahoraga" and mahoraga_adaptation.protected(self, actor):
+                continue
             inter = actor.resolve_skill_interaction(
                 skill_key, grp, base_hp, ignore_armor=ignore_armor, hit_parts=hit.parts,
-                adaptation_exposure=adaptation_exposure,
+                adaptation_exposure=adaptation_exposure, defer_adaptation=True,
             )
             if inter.get("adaptation_blocked"):
                 continue  # A fully adapted slash must not still poise-break or sever glyphs.
@@ -4388,6 +4393,8 @@ class WorldGame:
                     curve,
                     strength=cut_strength,
                 )
+            if actor.preset == "mahoraga" and actor.alive and before_hp > actor.hp:
+                actor.commit_wheel_contact(inter, skill_key, grp, adaptation_exposure)
             if actor.last_event == "stagger":
                 self.boss_controller.warning = None
                 self._set_message("The colossus falls to one knee.")

@@ -23,6 +23,7 @@ import numpy as np
 
 import combat_feel
 import domain_engine
+import domain_shell_contact as shell
 import mahoraga_adaptation as adaptation
 import tactical_combat
 import sound_fx
@@ -342,7 +343,7 @@ def _move_actor(game, actor, dx: float, dz: float, *, allow_wall_pass: bool = Fa
     if sweep is not None:
         # The AI / knockback body must obey the same swept, live geometry
         # as the controlled body, including protrusions and thin rubble.
-        (nx, nz), hit_wall = sweep.resolve((ax, az), (nx, nz), slide=True)
+        (nx, nz), hit_wall = sweep.resolve((ax, az), (nx, nz), slide=True, report_shell=False)
     elif not allow_wall_pass and coll is not None and _blk(nx, nz):
         hit_wall = True
         if not _blk(nx, az):
@@ -386,6 +387,10 @@ def _move_actor(game, actor, dx: float, dz: float, *, allow_wall_pass: bool = Fa
             if sweep is not None and hit_wall:
                 (nx, nz), _ = sweep.resolve((ax, az), contact, allow_push=False)
 
+    # Non-vector fallback and scripted motion still respect closed fields.
+    # Moving a hidden reserve to its first spawn is not actor travel.
+    if sweep is None and getattr(actor, "roster_visible", True):
+        (nx, nz), _ = shell.horizontal(game, (ax, az), (nx, nz), cur_y, slide=not allow_wall_pass)
     adx, adz = nx - ax, nz - az
     if abs(adx) < 1e-5 and abs(adz) < 1e-5:
         return hit_wall
@@ -408,11 +413,13 @@ def resolve_actor_motion(game, actor, target_x: float, target_z: float, *, allow
         if sweep is not None:
             # Director-driven throws are impacts, not teleports. A facade
             # can survive the blast or still contain its active fragments.
-            (ix, iz), blocked = sweep.resolve((ax, az), (target_x, target_z))
+            (ix, iz), blocked = sweep.resolve((ax, az), (target_x, target_z), report_shell=False)
             if blocked:
                 scene_destruction.destroy(game, "blast", (ix, sweep.feet + 3.2, iz), 8.5, strength=2.1)
             allow_wall_pass = False
-        elif coll is not None and coll.blocked(target_x, target_z):
+        else:
+            (target_x, target_z), _ = shell.horizontal(game, (ax, az), (target_x, target_z), actor.base_y)
+        if sweep is None and coll is not None and coll.blocked(target_x, target_z):
             impact_pos = (float(target_x), float(getattr(actor, "base_y", 0.0)) + 3.2, float(target_z))
             scene_destruction.destroy(game, "blast", impact_pos, 8.5, strength=2.1)
             coll.breach_colliders_near(target_x, target_z, 8.0)
@@ -680,7 +687,7 @@ def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIP
 
     # An unfamiliar finisher lands at full strength. No per-hit or
     # immunity healing can undo it; only a survived hit can teach the wheel.
-    if family and target.alive and actual > 0.0:
+    if family and target.alive and actual > 0.0 and not adaptation.protected(game, target):
         previous_turn = target.adaptation_turn_count
         newly_immune = False
         for i, (phenomenon, weight) in enumerate(portions):
@@ -900,8 +907,9 @@ def _step_knockback_and_wall_slam(game, actor, dt: float):
         return
     sweep = vertical_traversal.sweep_for(game, actor) if speed >= 10 else None
     if sweep is not None:
-        (ix, iz), _kb_blocked = sweep.resolve((ax, az), (nx, nz), allow_push=False)
+        (ix, iz), _kb_blocked = sweep.resolve((ax, az), (nx, nz), allow_push=False, report_shell=False)
     else:
+        (nx, nz), _ = shell.horizontal(game, (ax, az), (nx, nz), cur_y)
         ix, iz = nx, nz
         _kb_blocked = (collision.blocked_3d(nx, cur_y, nz) if hasattr(collision, "blocked_3d")
                        else collision is not None and collision.blocked(nx, nz))
@@ -1079,6 +1087,10 @@ def _step_vertical_physics(game, actor, dt: float):
             landed = True
             if traversing:
                 actor._traverse_in_air, actor._traverse_drive = False, 0.0
+        accessible_y = shell.vertical(game, actor, new_y)
+        if accessible_y != new_y:
+            # Shell contact cannot refresh an air dash or end an airborne interval.
+            new_y, vy, landed, touched_top = accessible_y, 0., False, False
         actor.base_y, actor._jump_vy = new_y, vy
         if traversing and sweep:
             h = sweep.head - sweep.feet
@@ -1091,7 +1103,7 @@ def _step_vertical_physics(game, actor, dt: float):
         if landed:
             vertical_traversal.refresh_air_dash_if_grounded(actor)
     else:
-        actor.base_y = support_y
+        actor.base_y = shell.vertical(game, actor, support_y)
         actor._jump_vy = 0.0
         vertical_traversal.refresh_air_dash_if_grounded(actor)
 

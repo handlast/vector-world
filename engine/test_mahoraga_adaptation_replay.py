@@ -202,6 +202,61 @@ class MahoragaAdaptationReplayTest(unittest.TestCase):
         self.assertEqual(self.mahoraga.adaptation_stacks, {"slash": 1})
         self.assertEqual(self.mahoraga.adaptation_turn_count, 1)
 
+    def test_no_wheel_turn_or_counter_on_lethal_fourth_native_hit(self):
+        import skill_runtime
+        from mahoraga_adaptation import AdaptationExposure
+        a = self.mahoraga
+        exposure = AdaptationExposure()
+        def strike():
+            return skill_runtime.apply_boss_damage_and_counterplay(
+                self.game, a, "dismantle", "slash_spatial", 30., adaptation_exposure=exposure)
+        self.assertEqual(strike()["events"], ["mahoraga-wheel:1/4"])
+        self.assertFalse(strike()["events"])
+        self.assertEqual(a.adaptation_turn_count, 1)
+        for _ in range(2):
+            exposure = AdaptationExposure()
+            strike()
+        exposure = AdaptationExposure()
+        a.hp = 1.
+        before = self.game.player_hp
+        self.assertFalse(strike()["events"])
+        self.assertFalse(a.alive)
+        self.assertEqual(self.game.player_hp, before)
+        self.assertEqual(a.adaptation_stacks, {"slash": 3})
+        self.assertFalse(a.adaptation_immune or exposure.seen)
+
+    def test_invulnerable_contacts_and_lethal_free_aim_do_not_teach(self):
+        a = self.mahoraga
+        self.game._invincible_until = {a.identifier: self.game.elapsed + 10.}
+        self.assertEqual(self._free_aim_slash(), 0.)
+        self.assertFalse(a.severed_parts or a.adaptation_stacks)
+        self.game._invincible_until.clear()
+        a.hp = 1.
+        self.assertGreater(self._free_aim_slash(), 0.)
+        self.assertFalse(a.alive or a.adaptation_stacks)
+
+    def test_fire_and_pressure_are_independent_one_receipt_per_expanding_wave(self):
+        from domain_engine import _FurnaceWave
+        dm = self.game.domain_manager
+        a, owner = self.mahoraga, self.attacker
+        def wave(distance):
+            before = a.hp
+            x, z = a.anchor
+            dm._furnace_waves.append(_FurnaceWave(
+                owner.identifier, owner.faction, (x-distance, 0., z), 200., 55., 100., 80.))
+            dm._step_furnace_waves(self.game, [a], .05)
+            dm._step_furnace_waves(self.game, [a], 5.)
+            return before - a.hp
+        for amount in (360., 234., 126., 54., 0.):
+            self.assertAlmostEqual(wave(0.), amount)
+        self.assertEqual(a.adaptation_stacks, {"fire": 4})
+        self.assertEqual(wave(301.), 0.)
+        self.assertAlmostEqual(wave(250.), 108.)
+        self.assertEqual(a.adaptation_stacks, {"fire": 4, "impact": 1})
+        a.hp = 1.
+        self.assertEqual(wave(250.), 1.)
+        self.assertEqual(a.adaptation_turn_count, 5)
+
 
 if __name__ == "__main__":
     unittest.main()

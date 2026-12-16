@@ -79,3 +79,82 @@ test("live actor and viewmodel apply limbs for each accepted clip", () => {
     rig.dispose();
   }
 });
+
+test("one-handed punches move the intact authored arm and restore both viewmodels after RCT", async () => {
+  const { Vector3 } = await import("three");
+  const { bindGojoVoxelActor } = await import("../gojo_voxel_adapter.js");
+  const { updateBodyLinks, syncLinkedHands } = await import("../body_links.js");
+  const scene = new Scene(), rig = new AnimeCombatRig("gojo_satoru", scene);
+  rig.gojoVoxel = bindGojoVoxelActor(rig,scene);
+  const fps = new FpsHandRig(new PerspectiveCamera(59,16/9,.1,420));
+  fps.setPreset("gojo_satoru");
+  fps.setVisible(true);
+  const actor = {id:"g", preset:"gojo_satoru", pose:"idle", pos:[0,0,0], yaw:0, scale:1, body_height:1.9};
+  for (const [live, lost] of [["left","right"], ["right","left"]]) {
+    const arm = rig.gojoVoxel.bones.get("UpperArm_"+lost[0].toUpperCase());
+    const hand = rig.gojoVoxel.bones.get("Hand_"+live[0].toUpperCase());
+    const update = progress => {
+      const action = {action:"combo_jab", motion:"wingchun_"+live+"_punch", progress};
+      rig.update(actor, action, 1/60);
+      rig.gojoVoxel.update(actor,false);
+      updateBodyLinks(rig,actor,1/60);
+      fps.update(1/60,false,basicAttackGesture(action));
+      syncLinkedHands(fps,actor);
+      return hand.getWorldPosition(new Vector3());
+    };
+    actor.body_breaks = ["arm_"+lost];
+    const start = update(0), extended = update(.36);
+    assert.ok(extended.z-start.z > .12, JSON.stringify({live,start,extended}));
+    assert.equal(arm.matrixAutoUpdate,false);
+    assert.equal(fps[lost].arm.visible,false);
+    assert.equal(fps[live].arm.visible,true);
+    actor.body_breaks = [];
+    update(.94);
+    assert.equal(arm.matrixAutoUpdate,true);
+    assert.equal(fps[lost].arm.visible,true);
+    assert.equal(rig.fragments.size,0);
+  }
+  rig.gojoVoxel.dispose();
+  rig.dispose();
+});
+
+test("armless melee raises a real foot and leaves a legible FPS kick, never a phantom fist", async () => {
+  const {Vector3} = await import("three");
+  const {bindGojoVoxelActor} = await import("../gojo_voxel_adapter.js");
+  const {bindVoxelRosterActor} = await import("../voxel_roster_adapter.js");
+  const {updateBodyLinks, syncLinkedHands} = await import("../body_links.js");
+  for (const preset of ["gojo_satoru", "ryomen_sukuna", "mahoraga"]) {
+    const scene = new Scene(), rig = new AnimeCombatRig(preset,scene);
+    const skin = preset==="gojo_satoru" ? (rig.gojoVoxel = bindGojoVoxelActor(rig,scene))
+      : (rig.rosterVoxel = bindVoxelRosterActor(preset,rig,scene));
+    const actor = {id:"a", preset, pose:"idle", pos:[0,0,0], yaw:0, scale:1, body_height:1.9,
+      body_breaks:["arm_left","arm_right"], severed_parts:[]};
+    const motion = preset==="ryomen_sukuna" ? "shrine_slash_kick" : "aerial_downward_kick";
+    const foot = skin.model.getObjectByName("Foot_R");
+    const update = progress => {
+      const action = {action:"combo_kick", motion, progress};
+      rig.update(actor, action, 1/60);
+      skin.update(actor,false,0,1/60);
+      updateBodyLinks(rig,actor,1/60);
+      return foot.getWorldPosition(new Vector3());
+    };
+    const start=update(0), lifted=update(.48);
+    assert.ok(lifted.distanceTo(start)>.1,JSON.stringify({preset,start,lifted}));
+    if (preset!=="mahoraga") {
+      const camera = new PerspectiveCamera(59,16/9,.1,420);
+      const fps = new FpsHandRig(camera);
+      fps.setPreset(preset);
+      fps.setVisible(true);
+      fps.update(1/60,false,basicAttackGesture({motion,progress:.49}));
+      syncLinkedHands(fps,actor);
+      assert.ok(fps.boot.visible && !fps.left.arm.visible && !fps.right.arm.visible);
+      camera.updateMatrixWorld(true);
+      const point = fps.boot.getWorldPosition(new Vector3()).project(camera);
+      assert.ok(Math.abs(point.x)<1 && point.y<-.1 && point.y>-1);
+      fps.update(1/60,false,null);
+      assert.ok(!fps.boot.visible);
+    }
+    skin.dispose();
+    rig.dispose();
+  }
+});

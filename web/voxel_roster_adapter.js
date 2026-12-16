@@ -86,6 +86,7 @@ export function bindVoxelRosterActor(preset, rig, scene) {
   return {
     preset,
     kind: spec.kind,
+    mirror: adult?.mirror,
     root,
     model,
     update(actor, hidden, timeS, dt = 1/60) {

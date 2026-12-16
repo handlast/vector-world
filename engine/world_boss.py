@@ -126,6 +126,8 @@ class MonsterActor:
     lower_glyphs: tuple[int, ...] = ()
     severed_parts: set[str] = field(default_factory=set)
     body_breaks: dict = field(default_factory=dict, init=False)
+    arm_rct_zone: str = field(default="", init=False)
+    arm_rct_remaining: float = field(default=0., init=False)
     link_damage: dict = field(default_factory=dict, init=False)
     detached_glyphs: dict = field(default_factory=dict, init=False, repr=False)
     cut_offsets: dict[int, tuple[float, float, float]] = field(
@@ -139,6 +141,7 @@ class MonsterActor:
     adaptation_wheel_angle: float = 0.0
     adaptation_last_family: str = ""
     adaptation_turn_count: int = 0
+    limb_repair: adaptation.LimbRepair | None = field(default=None, init=False, repr=False)
     domain_clashed: bool = False
     mirror_echoes: int = 0
     field_pressure: float = 0.0
@@ -202,7 +205,7 @@ class MonsterActor:
 
     def register_adaptation(self, skill_key, *, kind="", exposure=None):
         family = adaptation.phenomenon_for(skill_key, kind)
-        if self.preset != "mahoraga" or not family:
+        if self.preset != "mahoraga" or not family or not self.alive:
             return 1.0, 0, False
         mult = adaptation.hit_multiplier(self, family)
         turns = self.adaptation_stacks.get(family, 0)
@@ -219,15 +222,29 @@ class MonsterActor:
         newly_immune = turns == adaptation.MAX_TURNS
         if newly_immune:
             self.adaptation_immune.add(family)
+            adaptation.begin_limb_repair(self)
             self.last_event = f"adapted:{family}"
         else:
             self.last_event = f"adapting:{family}:{turns}/{adaptation.MAX_TURNS}"
         return mult, turns, newly_immune
 
+    def commit_wheel_contact(self, result, skill_id, skill_group, exposure):
+        """Only settled contacts generate wheel and counter events, once per cast."""
+        before = self.adaptation_turn_count
+        mult, turns, newly = self.register_adaptation(skill_id, kind=skill_group, exposure=exposure)
+        if newly:
+            result["events"].append(f"mahoraga-adapted:{skill_id}")
+        elif mult == 0.:
+            family = adaptation.phenomenon_for(skill_id, skill_group)
+            if exposure is None or exposure.take(self.identifier, family):
+                result["events"].append(f"mahoraga-immune:{skill_id}")
+        elif self.adaptation_turn_count > before:
+            result["events"].append(f"mahoraga-wheel:{turns}/{adaptation.MAX_TURNS}")
+
     def resolve_skill_interaction(
         self, skill_id, skill_group, base_damage, *,
         force_pressure=0.0, ignore_armor=False, hit_parts=(), is_domain=False,
-        adaptation_exposure=None,
+        adaptation_exposure=None, defer_adaptation=False,
     ):
         controller = getattr(self, "combat_controller", None)
         if controller is not None:
@@ -251,12 +268,10 @@ class MonsterActor:
             return res
 
         if self.preset == "mahoraga" and dmg > 0.0:
-            mult, turns, newly = self.register_adaptation(
-                skill_id, kind=skill_group, exposure=adaptation_exposure,
-            )
+            family = adaptation.phenomenon_for(skill_id, skill_group)
+            mult = adaptation.hit_multiplier(self, family)
             res["effective_damage"] *= mult
             res["adaptation_blocked"] = mult == 0.0
-            res["events"].append(f"mahoraga-{'adapted' if newly else 'immune' if mult == 0 else f'wheel:{turns}/4'}" + (f":{skill_id}" if newly or mult == 0 else ""))
         elif self.preset == "abyss_seraph":
             if skill_group == "magic_arcane" and self.armor_intact > 0 and not ignore_armor:
                 self.hp = min(self.max_hp, self.hp + res["effective_damage"] * 0.35)
@@ -324,12 +339,22 @@ class MonsterActor:
                     if self.part_damage[part] >= thresh:
                         self.severed_parts.add(part)
                         res["severed_parts"].append(part)
+                        previous_speed = self.speed
                         self.speed = max(0.45, self.speed * 0.92)
+                        if self.preset == "mahoraga":
+                            if self.limb_repair is None:
+                                self.limb_repair = adaptation.LimbRepair()
+                            self.limb_repair.speed_loss[part] = previous_speed - self.speed
                         res["events"].append(f"limb-severed:{part}")
                         for i, plate in enumerate(self.armor):
                             if not plate.destroyed and plate.identifier == part:
                                 self.destroy_armor({i})
                                 res["armor_broken"].append(plate.identifier)
+        # Direct callers settle a contact here. Combat runtimes with HP
+        # arbitration must wait for an actual, non-lethal damage receipt.
+        if (self.preset == "mahoraga" and dmg > 0.
+                and (not defer_adaptation or res["adaptation_blocked"])):
+            self.commit_wheel_contact(res, skill_id, skill_group, adaptation_exposure)
         res["stance"] = self.stance
         return res
 
@@ -406,6 +431,7 @@ class MonsterActor:
         self.last_event = ""
         self.severed_parts.clear()
         self.body_breaks.clear()
+        self.arm_rct_zone, self.arm_rct_remaining = "", 0.
         self.link_damage.clear()
         self.detached_glyphs.clear()
         self.cut_offsets.clear()
@@ -414,6 +440,9 @@ class MonsterActor:
         self.adaptation_wheel_angle = 0.0
         self.adaptation_last_family = ""
         self.adaptation_turn_count = 0
+        if self.limb_repair is not None:
+            self.speed += sum(self.limb_repair.speed_loss.values())
+            self.limb_repair = None
         self.domain_clashed = False
         self.mirror_echoes = 0
         self.field_pressure = 0.0

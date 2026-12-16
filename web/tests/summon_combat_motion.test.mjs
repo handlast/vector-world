@@ -95,3 +95,48 @@ for (const [preset, body_height] of [["mahoraga",3.25],["merged_beast_agito",2.3
     assert.equal(skin.root.parent,null);
   });
 }
+
+test("fourth turn lights the live halo during restraint; reattachment waits for server", async () => {
+  const {bodyJoint, updateBodyLinks} = await import("../body_links.js");
+  const scene = new T.Scene(), rig = new AnimeCombatRig("mahoraga", scene);
+  const skin = rig.rosterVoxel = bindVoxelRosterActor("mahoraga", rig, scene);
+  const actor = {id:"guardian", preset:"mahoraga", body_height:3.25, pos:[0,0,0],
+    pose:"idle", yaw:0, adaptation:{families:[{id:"domain_void", stacks:3}], last_family:"domain_void", turn_seq:3}};
+  let elapsed = 0;
+  function step() {
+    rig.update(actor, null, .05, readMahoragaAdaptation(actor));
+    skin.update(actor, false, elapsed+=.05, .05);
+    updateBodyLinks(rig, actor, .05);
+    skin.root.updateMatrixWorld(true);
+  }
+  step();
+  const arm = bodyJoint(rig, "arm_left"), torso = skin.model.getObjectByName("Torso");
+  const halo = skin.model.getObjectByName("AdaptationWheel");
+  const start = halo.quaternion.clone(), frozen = torso.quaternion.clone();
+  const mesh = skin.model.getObjectByProperty("isSkinnedMesh", true);
+  const shader = {uniforms:{}, vertexShader:T.ShaderLib.standard.vertexShader,
+    fragmentShader:T.ShaderLib.standard.fragmentShader};
+  mesh.material.onBeforeCompile(shader);
+  actor.void_controlled = true;
+  actor.body_breaks = ["arm_left"];
+  actor.adaptation.turn_seq = 4;
+  actor.adaptation.families[0] = {id:"domain_void", stacks:4, immune:true};
+  actor.adaptation.repairing = true;
+  step();
+  assert.equal(arm.matrixAutoUpdate, false);
+  assert.ok(shader.uniforms.wheelLight.value > 0);
+  assert.ok(start.angleTo(halo.quaternion) > 0);
+  for (let i=0; i<9; i++) step();
+  assert.equal(shader.uniforms.wheelLight.value, 0);
+  assert.ok(Math.abs(start.angleTo(halo.quaternion)-Math.PI/4) < 1.e-5);
+  assert.ok(torso.quaternion.equals(frozen));
+  assert.equal(arm.matrixAutoUpdate, false, "the client cannot time out a severed joint");
+  actor.body_breaks = [];
+  delete actor.adaptation.repairing;
+  step();
+  assert.equal(arm.matrixAutoUpdate, true);
+  assert.equal(rig.wheelCue.turnSeq, 4);
+  assert.equal(readMahoragaAdaptation(actor).focus.label, "无量空处");
+  skin.dispose();
+  rig.dispose();
+});

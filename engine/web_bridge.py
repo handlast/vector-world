@@ -12,6 +12,7 @@ import argparse
 from functools import lru_cache
 import math
 import body_links
+import arm_recovery
 import os
 import struct
 import tempfile
@@ -1008,6 +1009,8 @@ class ArenaBridge:
                     "target": opponent.identifier if opponent is not None else "",
                 }
             )
+            if actor.preset == shinjuku_duel.GOJO_PRESET and actors[-1]["body_breaks"]:
+                actors[-1]["domain_status"]["arm_rct"] = arm_recovery.status(actor)
             duel_intent = getattr(actor, "_duel_intent", None)
             if not player_controlled and isinstance(duel_intent, dict):
                 # Publish the server's announced or confirmed phase; the
@@ -1025,6 +1028,7 @@ class ArenaBridge:
                 actors[-1]["adaptation"] = {
                     "last_family": actor.adaptation_last_family or None,
                     "turn_seq": actor.adaptation_turn_count,
+                    **({"repairing": True} if actor.limb_repair and actor.limb_repair.pending else {}),
                     "families": [
                         {"id": family, "stacks": stacks, "immune": family in actor.adaptation_immune}
                         for family, stacks in sorted(actor.adaptation_stacks.items())
@@ -1942,7 +1946,7 @@ class ArenaBridge:
         # Defeated actors stay in the roster for fragments and the result.
         # Late input from their old camera must not move or cast as them.
         if kind in ("player_control", "player_attack", "player_dash", "player_shift",
-                    "player_traverse", "cast_skill", "cast_loadout", "rct_ct_recovery"):
+                    "player_traverse", "cast_skill", "cast_loadout", "rct_ct_recovery", "rct_arm_recovery"):
             owner = self._actor(str(command.get("actor_id", "")))
             if owner is not None and not owner.alive:
                 ack = {"command": kind, "actor": owner.identifier}
@@ -2294,7 +2298,7 @@ class ArenaBridge:
                 **({"skill": skill} if skill is not None else {}),
                 "blocked": blocked,
             }
-        if kind == "rct_ct_recovery":
+        if kind in ("rct_ct_recovery", "rct_arm_recovery"):
             actor = self._actor(str(command.get("actor_id", ""))) or self._duelist(
                 shinjuku_duel.GOJO_PRESET
             )
@@ -2304,6 +2308,8 @@ class ArenaBridge:
                 return _void_control_ack(actor, kind)
             if not getattr(actor, "_player_controlled", False):
                 return {"ok": False, "reason": "not_controlled"}
+            if kind == "rct_arm_recovery":
+                return {**arm_recovery.focus(actor), "command": kind}
             result = self.game.domain_manager.force_recover(self.game, actor)
             if not result["ok"]:
                 return result
@@ -2329,13 +2335,17 @@ class ArenaBridge:
             if sight is not None:
                 actor._last_player_input_at = float(self.game.elapsed)
             loadout = getattr(actor, "_vector_loadout", None)
-            if loadout is not None and loadout.get("LMB"):
+            import melee_combos
+            kicking = melee_combos.kick_only(actor)
+            if not kicking and loadout is not None and loadout.get("LMB"):
                 return {**self._cast_loadout_slot(actor, "LMB", sight=sight), "command": kind}
+            if not melee_combos.can_swing(actor):
+                return {"ok": False, "command": kind, "actor": actor.identifier, "reason": "no_striking_limb"}
             # 蓄力中按平A：把正在蓄力的苍/赫转为一次性附魔普攻并立即取消原术式发射；挥空也消耗本次附魔
             imbued_skill = None
             chant = self.director.active_chant
             if (
-                chant is not None
+                not kicking and chant is not None
                 and not chant.released
                 and chant.caster_id == actor.identifier
                 and chant.spec.skill in ("lapse_blue", "reversal_red")
@@ -2344,13 +2354,12 @@ class ArenaBridge:
                 self.director.active_chant = None
                 actor.ai_telegraph = 0.0
                 actor.ai_pending_skill = ""
-            elif sight is not None and self._manual_blue.consume_for_punch(self, actor):
+            elif not kicking and sight is not None and self._manual_blue.consume_for_punch(self, actor):
                 imbued_skill = "lapse_blue"
 
-            import melee_combos
             def miss(reason):
-                melee_combos.play_melee_whiff(self.game, self.director, actor)
-                return {"ok": False, "reason": reason, "command": kind,
+                motion = melee_combos.play_melee_whiff(self.game, self.director, actor)
+                return {"ok": False, "reason": reason, "command": kind, "motion": motion,
                         "actor": actor.identifier,
                         **({"imbued_consumed": imbued_skill} if imbued_skill else {})}
 

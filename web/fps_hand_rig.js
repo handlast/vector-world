@@ -111,6 +111,26 @@ function buildArticulatedHand(side, palette) {
   return { arm, palm, fingers, fxAnchor, side, poseForearm };
 }
 
+// Match the articulated hands: one rigid voxel mesh, cached per preset.
+// The trouser leg disappears below frame, not at a floating ankle.
+function buildKickBoot(marked) {
+  const {part} = makeKit({
+    cloth: marked ? 0xcbb5af : 0x272d49, fold: marked ? 0x986d69 : 0x3e4866,
+    leather: 0x242130, toe: 0x3c3746, sole: 0x171423,
+  }, .02);
+  const pivot = new THREE.Group();
+  part(pivot, "fps-kick-boot", [0,0,0], box => {
+    box(-3,3,-3,3,2,29,"cloth");
+    box(-3,3,2,3,7,9,"fold");
+    box(-3,3,2,3,13,14,"fold");
+    box(-3,3,-4,4,-3,4,"leather");
+    box(-3,3,4,8,-3,1,"toe");
+    box(-3,3,-4,8,-4,-3,"sole");
+  });
+  pivot.visible = false;
+  return pivot;
+}
+
 function jointBend([curl, , , distal], thumb, index) {
   // Share the authored distal bend across the two smaller phalanges.
   if (distal == null) return Math.min(1.15, curl * (index ? .57 : .83));
@@ -169,16 +189,19 @@ export class FpsHandRig {
   _buildForPreset(preset) {
     if (this.left) this.root.remove(this.left.arm);
     if (this.right) this.root.remove(this.right.arm);
+    if (this.boot) this.root.remove(this.boot);
     this.preset = preset;
     let set = this.handSets.get(preset);
     if (!set) {
       const pal = this._paletteFor(preset);
-      set = { left: buildArticulatedHand(-1, pal), right: buildArticulatedHand(1, pal) };
+      set = { left: buildArticulatedHand(-1, pal), right: buildArticulatedHand(1, pal), boot: buildKickBoot(pal.mark) };
       this.handSets.set(preset, set);
     }
     this.left = set.left;
     this.right = set.right;
-    this.root.add(this.left.arm, this.right.arm);
+    this.boot = set.boot;
+    this.boot.visible = false;
+    this.root.add(this.left.arm, this.right.arm, this.boot);
   }
 
   _buildSkillProps() {
@@ -268,6 +291,7 @@ export class FpsHandRig {
   }
 
   clearGesture() {
+    this.boot.visible = false;
     this.gesture = "idle";
     this.gestureTimer = 0;
     this.renderedGesture = "idle";
@@ -301,6 +325,7 @@ export class FpsHandRig {
     const bobY = Math.sin(this.bobPhase) * (isMoving ? 0.018 : 0.005);
 
     // Hide all skill props by default each frame
+    this.boot.visible = false;
     this.blueOrb.visible = false;
     this.redOrb.visible = false;
     this.purpleOrb.visible = false;
@@ -387,7 +412,12 @@ export class FpsHandRig {
         pos.set(sign*(.24-.10*w), -.18+.12*w, -.49-.12*w);
         rot.set(-.43-.65*w, .31*sign, .78*sign*w);
       } else if (basic.style === "stomp" || basic.style === "roundkick") {
-        // These are leg strikes in the full-body rig, so the hands brace.
+        // The boot itself must be readable even when both hands are gone.
+        const sweep = basic.style === "roundkick";
+        this.boot.visible = w > .025;
+        this.boot.position.set(sweep ? .48-.58*w : .25-.14*w, -.59+.39*w, -.38-.44*w);
+        this.boot.rotation.set(.64-.18*w, sweep ? .54 : .18, sweep ? -.56 : -.12);
+        // Surviving hands brace without crossing the target.
         pos.set(sign*(.24+.12*w), -.17-.09*w, -.52+.09*w);
         guardPos.set(-sign*(.20+.09*w), -.12-.06*w, -.51+.05*w);
         rot.set(.28+.44*w, -.10*sign, .26*sign*w);

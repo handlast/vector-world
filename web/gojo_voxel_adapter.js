@@ -35,7 +35,7 @@ export function bindGojoVoxelActor(rig, scene) {
   const scale=new T.Vector3(), a=new T.Vector3(), b=new T.Vector3();
   const bodyHeight=model.userData.characterProfile.height;
   return {
-    root, model, bones,
+    root, model, bones, mirror,
     update(actor, hidden) {
       root.visible=!hidden;
       root.position.set(rig.root.position.x,actor.pos[1],rig.root.position.z);

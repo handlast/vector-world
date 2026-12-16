@@ -20,16 +20,16 @@ class Hub {
  addEventListener(n,f){(this.events[n]??=[]).push(f);}
  emit(n,e={}){for(const f of this.events[n]??[])f({preventDefault(){},...e});}
 }
-test('acquisition click never punches, locked click fires once, unlock/blur cancels held movement',()=>{
+test('first canvas tap punches and captures, locked click fires once, unlock/blur cancels held movement',()=>{
  const win=new Hub(), doc=new Hub(), canvas=new Hub();doc.defaultView=win;canvas.ownerDocument=doc;
  canvas.setPointerCapture=()=>{};canvas.requestPointerLock=()=>{doc.pointerLockElement=canvas;doc.emit('pointerlockchange');};
  let taps=0, releases=0, right=0, gate=true;const ctl=new FpsControls();
  bindFpsPointers(canvas,ctl,{enabled:()=>gate,look(){},attack(){taps++;},secondary(){right++;},releaseKeys(){releases++;}});
  const click=(button,x=0,dx=0)=>{const a={pointerId:7,pointerType:'mouse',button,clientX:x,clientY:0};canvas.emit('pointerdown',a);canvas.emit('pointermove',{...a,clientX:x+dx});canvas.emit('pointerup',{...a,clientX:x+dx});};
- click(0);assert.equal(taps,0);click(0);assert.equal(taps,1);click(2);assert.equal(right,1);
+ click(0);assert.equal(taps,1);click(0);assert.equal(taps,2);click(2);assert.equal(right,1);
  doc.pointerLockElement=null;doc.emit('pointerlockchange');click(2,0,60);assert.equal(right,1);
  click(2);assert.equal(right,2);win.emit('blur');assert.equal(releases,2);
- gate=false;click(0);assert.equal(taps,1);
+ gate=false;click(0);assert.equal(taps,2);
 });
 
 test('FPS aim sends angles only, with signed Y pitch and matching visual limits',async()=>{
