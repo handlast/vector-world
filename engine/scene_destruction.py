@@ -1754,9 +1754,9 @@ def _vaporize_block(game, blk: RigidBlock):
     blk.omega[:] = 0.0
 
 
-def _shrine_recut_settled_prefix(game, field, blk, count):
-    """Thin an oversized settled block without moving its remaining vectors."""
-    ids = blk.indices[:count]
+def _shrine_recut_settled(game, field, blk, selected):
+    """Thin a settled block without moving any of its surviving vectors."""
+    ids = blk.indices[selected]
     field.record_cut(game, ids, material_classifier=classify_material)
     field.record_dust(game, ids)
     game.rasterizer.active[ids] = False
@@ -1765,9 +1765,11 @@ def _shrine_recut_settled_prefix(game, field, blk, count):
     del game._settled_debris[int(blk.indices[0])]
     # Replace the record instead of mutating it: a chunk can still reference
     # the old settled block. That reference is pruned by the regular pass.
-    local = blk.local_pts[count:]
+    keep = np.ones(len(blk.indices), dtype=bool)
+    keep[selected] = False
+    local = blk.local_pts[keep]
     remaining = RigidBlock(
-        blk.indices[count:], blk.base_positions[count:], local, blk.centroid.copy(),
+        blk.indices[keep], blk.base_positions[keep], local, blk.centroid.copy(),
         blk.velocity.copy(), blk.omega.copy(), float(max(.35, -local[:, 1].min())),
         settled=True, fracture_stage=blk.fracture_stage,
     )
@@ -1849,31 +1851,37 @@ def _process_existing_debris_interaction(game, mode: str, center: np.ndarray, ra
             if remaining < size <= budget:
                 # It can fit as a whole on another pulse.
                 continue
-            if size <= remaining:
-                points = np.concatenate([b.local_pts + b.centroid for b in group])
-                if domain_field.inside(points).all():
-                    recut.update(id(b) for b in group)
-                    remaining -= size
+            # Evaluate all samples of this owner as one vectorized batch.
+            # Keep each slice attached to its actual rigid block; outside
+            # siblings must not veto cuts to material within the field.
+            points = np.concatenate([b.local_pts + b.centroid for b in group])
+            eligible = domain_field.inside(points)
+            wholly_inside = eligible.all()
+            if wholly_inside and size <= remaining:
+                recut.update(id(b) for b in group)
+                remaining -= size
                 continue
-
-            # An owner larger than the entire allowance would otherwise be
-            # bypassed forever. Finish the old full-block path where possible,
-            # then trim stationary geometry without promoting moving rubble.
-            # Keep the conservative boundary check, without concatenating a
-            # whole collapsed building's pose just to test its eligibility.
-            if not all(domain_field.inside(b.local_pts + b.centroid).all() for b in group):
+            # Do not subdivide a body straddling a rival shell.
+            if not wholly_inside and (domain_field.excluded or not eligible.any()):
                 continue
-            for blk in sorted(group, key=lambda b: int(b.indices[0])):
+            starts = np.cumsum(np.fromiter((len(b.indices) for b in group), dtype=np.intp))
+            first = np.r_[0, starts[:-1]]
+            for i in sorted(range(len(group)), key=lambda j: int(group[j].indices[0])):
                 if not remaining:
                     break
+                blk = group[i]
                 count = len(blk.indices)
-                if count <= remaining:
+                inside = eligible[first[i]:starts[i]]
+                if count <= remaining and (wholly_inside or inside.all()):
                     recut.add(id(blk))
                     remaining -= count
-                elif game._settled_debris.get(int(blk.indices[0])) is blk:
-                    _shrine_recut_settled_prefix(game, domain_field, blk, remaining)
-                    devoured_voxels += remaining
-                    remaining = 0
+                    continue
+                if game._settled_debris.get(int(blk.indices[0])) is blk:
+                    selected = np.flatnonzero(inside)[:remaining]
+                    if len(selected):
+                        _shrine_recut_settled(game, domain_field, blk, selected)
+                        devoured_voxels += len(selected)
+                        remaining -= len(selected)
 
     if recut and pending_park:
         for blk in pending_park:
@@ -2290,6 +2298,7 @@ def destroy(
                     kept_p.append(blk)
             game._pending_park_queue = kept_p
 
+    bond_recut_budget = MAX_INDICES_PER_CAST // 10
     for assembly in getattr(game, "_bonded_assemblies", ()):
         delivered = assembly.sphere(game,c_vec,float(radius),float(inner_radius),float(strength))
         if domain_field is not None and delivered:
@@ -2298,7 +2307,32 @@ def destroy(
                 points = game.rasterizer.positions[ids] + game.rasterizer.offsets[ids]
                 if not domain_field.inside(points).any():
                     del delivered[key]
+            raw_impulse = delivered.copy()
             domain_field.load_bonds(assembly,delivered)
+            if domain_field.wide_area and not domain_field.excluded and mode == "shred":
+                # After the joints have already failed, the next pulses can
+                # cut the isolated material too, not just kick it forever.
+                # Keep whole members across the rim and still-connected parts.
+                jointed = {key for edge in assembly.live_edges for key in edge}
+                inspect = game.rasterizer
+                erase_members = {}
+                for key, peak in tuple(delivered.items()):
+                    ids = assembly.ids[key]
+                    threshold = bonded_structure.MATERIAL[assembly.members[key].material][1]
+                    exposure = domain_field.fatigue[id(assembly), key]
+                    if (key in jointed or len(ids) > bond_recut_budget
+                            or exposure <= .56 * raw_impulse[key] or peak < threshold):
+                        continue
+                    p = inspect.positions[ids] + inspect.offsets[ids]
+                    if not domain_field.inside(p).all():
+                        continue
+                    erase_members[key] = delivered.pop(key)
+                    bond_recut_budget -= len(ids)
+                    domain_field.record_cut(game, ids, material_classifier=classify_material)
+                    domain_field.record_dust(game, ids)
+                    domain_field.pulverized += len(ids)
+                if erase_members:
+                    debris_hits += len(bonded_debris.resolve(game,assembly,erase_members,"erase",c_vec,slash_normal))
         if not delivered:
             continue
         detached = bonded_debris.resolve(game,assembly,delivered,mode,c_vec,slash_normal)

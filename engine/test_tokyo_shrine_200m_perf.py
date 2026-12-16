@@ -95,7 +95,11 @@ class TokyoShrine200mPerfTest(unittest.TestCase):
         # parking budget affects how many have moved by the last sampled frame.
         self.assertEqual(sync_res["damaged"], 37)
         self.assertEqual(sync_res["half_damaged"], 33)
-        self.assertEqual(np.count_nonzero(sync_res["claimed"]), 22116)
+        bonded = sync_res["bridge"].game._bonded_mask[:len(sync_res["claimed"])]
+        self.assertEqual(np.count_nonzero(sync_res["claimed"] & ~bonded), 22062)
+        # The isolated footings (six samples) used to be immune once their
+        # authored joints were gone. They no longer survive a valid recut.
+        self.assertEqual(np.count_nonzero(sync_res["claimed"] & bonded), 60)
         for result in (sync_res, queued_res):
             self.assertGreaterEqual(result["moved_or_gone"], 0.95 * 22116)
 
