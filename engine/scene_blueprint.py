@@ -2058,6 +2058,10 @@ def build_scene_world(blueprint: SceneBlueprint, *, boss_preset: str | None = No
     else:
         boss = world_boss.add_colossus(builder, flat_ground, ax, az)
 
+    if solid_roofs and blueprint.scene_id == "shibuya_scramble":
+        import impact_subcells
+        impact_subcells.reserve(builder)
+
     entity = glyph_vectors.VectorEntity(
         identifier=f"scene-{blueprint.scene_id}",
         name=blueprint.name,

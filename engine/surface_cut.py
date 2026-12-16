@@ -51,6 +51,9 @@ def _cells(vectors, a, b, reach=0.0):
         return
     c = raster.positions[ids] + raster.offsets[ids]
     h = vectors.half_sizes[ids]
+    detail = getattr(game, "impact_subcells", None)
+    if detail is not None and detail.used:
+        ids, c, h = detail.boxes(ids, c, h)
     half = np.column_stack((h, np.where((c[:,1] > -.35) & (c[:,1] < .45), h*.28, h), h))
     # Coarse buckets can contain hundreds of unrelated cells. Cull them in
     # bulk before the exact slab intersection and clipped-face operations.

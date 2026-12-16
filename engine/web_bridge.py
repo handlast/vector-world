@@ -528,6 +528,9 @@ class ArenaBridge:
         self._vector_base_scale = np.clip(
             np.round((scales / ENV_MAX_SCALE) * 255.0), 1, 255
         ).astype(np.uint8)
+        if self.scene_id == scramble.SCENE:
+            import impact_subcells
+            self.game.impact_subcells = impact_subcells.ImpactSubcells(self.game, self._vector_base_scale)
         # Match the quantized widths sent to VEC1. The ground remains
         # walkable support rather than an extruded wall, and actor glyphs
         # are not static obstacles.
@@ -599,6 +602,10 @@ class ArenaBridge:
         if self._last_sent_env_crack is not None:
             damage = getattr(self.game, "_destruction_damage", None)
             crack = damage[:env_n] if damage is not None else self._last_sent_env_crack
+        reserved = 0
+        detail = getattr(self.game, "impact_subcells", None)
+        if detail is not None:
+            env_active, reserved = detail.frame(self.game, env_active, self._vector_material, crack)
         if dirty and not full_env and crack is not None:
             # Invalidate the cached material entries for both delta encoders.
             # 255 is outside the two-bit crack range. Never touch live damage.
@@ -620,7 +627,7 @@ class ArenaBridge:
             env_scale_byte = np.where(env_active, self._vector_base_scale, 0).astype(np.uint32)
             env_rgba = (env_colors.astype(np.uint32) & 0x00FFFFFF) | (env_scale_byte << 24)
             offset_sq = np.einsum("ij,ij->i", rasterizer.offsets[:env_n], rasterizer.offsets[:env_n])
-            self._vector_env_destroyed = int((~env_active | (offset_sq > 0.04)).sum())
+            self._vector_env_destroyed = int((~env_active | (offset_sq > 0.04)).sum()) - reserved
             env_parts = (
                 np.ascontiguousarray(env_pos, dtype="<f4"),
                 np.ascontiguousarray(env_rgba, dtype="<u4"),
@@ -645,7 +652,10 @@ class ArenaBridge:
                 self._vec1_delta_buffers,
             )
             if env_delta_count > 0:
-                self._vector_env_destroyed = destroyed_cnt
+                if detail is not None and detail.used and diff_pos_cnt >= 12:
+                    # Newly occupied child slots are not falling buildings.
+                    diff_pos_cnt -= int(np.count_nonzero(env_parts[0] >= detail.start))
+                self._vector_env_destroyed = destroyed_cnt - reserved
                 vre = getattr(self.game, "vector_rule_engine", None)
                 if vre is not None and hasattr(vre, "record_rule") and diff_pos_cnt >= 12:
                     vre.record_rule(

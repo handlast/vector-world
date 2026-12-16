@@ -481,6 +481,18 @@ class StructuralSupportGraph:
         self.last_diagnostics: dict[str, Any] = {}
         self.slab_hop_limit = self._compute_slab_hop_limits()
 
+    def drop_cladding_edge(self, a, b):
+        """Local copy on first edit. Templates and other arenas stay immutable."""
+        if not self._adjacency.data.flags.writeable:
+            self._adjacency = self._adjacency.copy()
+            self.neighbors = list(self.neighbors)
+        for x, y in ((a, b), (b, a)):
+            start, stop = self._adjacency.indptr[x:x+2]
+            index = self._adjacency.indices[start:stop].searchsorted(y)
+            self._adjacency.data[start + index] = False
+            self.neighbors[x] = tuple(k for k in self.neighbors[x] if k != y)
+        self.last_live_key = None
+
     def _sample_ground(self, game, structures):
         pos = self.positions
         half = structures.half_sizes[self.ids]

@@ -34,6 +34,7 @@ from scipy.sparse.csgraph import connected_components
 
 import sound_fx
 import shrine_facade_rims
+import impact_subcells
 import vector_surface_relief as relief
 import battle_surface_materials as _battle_mats
 import bonded_structure
@@ -47,7 +48,7 @@ import structural_support_rules
 
 FLUID_PARTS = frozenset({"water", "river"})
 TERRAIN_PARTS = frozenset({"ground", "road", "path", "arena-floor", "park-ground", "river-water", "stone-embankment"})
-PROTECTED_PARTS = FLUID_PARTS | TERRAIN_PARTS
+PROTECTED_PARTS = FLUID_PARTS | TERRAIN_PARTS | {impact_subcells.PART}
 
 # Universal material durability & fracture profiles (classified from glyph.part prefixes/tokens)
 MATERIAL_PROFILES = {
@@ -200,7 +201,7 @@ def _ensure_state(game):
         strength = np.full(len(lookup), 0.65, dtype=np.float32)
         scale = np.ones(len(lookup), dtype=np.float32)
         for part, i in lookup.items():
-            if part in FLUID_PARTS:
+            if part in FLUID_PARTS or part == impact_subcells.PART:
                 continue
             if part in TERRAIN_PARTS:
                 kind[i] = 1
@@ -2276,6 +2277,13 @@ def destroy(
     hits = _query(game, center, radius, inner_radius=inner_radius, mode=mode,
                   strength=strength, bound_outer=bound_outer, domain_field=domain_field,
                   shell_candidates=shell_candidates, shape=shape, slash_normal=slash_normal, wave_reach=wave_reach)
+    attachment_changes = None
+    detail = getattr(game, "impact_subcells", None)
+    if (detail is not None and len(hits) and mode == "blast" and shape == "box_contact"
+            and not inner_radius and domain_field is None and wave_reach is None):
+        hits = detail.pressure(game, hits, c_vec, float(radius), bound_outer)
+        if detail.changed:
+            attachment_changes = detail.detach_lost_faces(game)
     furnace_front = mode == "blast" and shape == "cylinder" and vap_half > 0.0 and wave_reach is not None
     if furnace_front and shell_candidates is not None and len(shell_candidates):
         # A real paid core leaves soot after the flame shader has faded. Do
@@ -2289,13 +2297,20 @@ def destroy(
             game, candidates[(dist >= inner_radius) & (dist <= radius)],
         )
     if not len(hits):
+        secondary = 0
+        report = {}
+        if check_collapse and attachment_changes is not None and len(attachment_changes):
+            game._last_structural_collapse = None
+            secondary = _trigger_structural_collapse(game, c_vec, radius, strength=strength,
+                                                       structure_hits=attachment_changes)
+            report = game._last_structural_collapse or {}
         game._last_destruction_accounting = {
             "mode": mode,
             "direct_destroyed_count": 0,
             "direct_destroyed_ids": (),
-            "secondary_collapsed_count": 0,
-            "secondary_collapsed_ids": (),
-            "secondary_mode": "none",
+            "secondary_collapsed_count": int(secondary or 0),
+            "secondary_collapsed_ids": tuple(report.get("collapsed_ids", ())),
+            "secondary_mode": report.get("collapse_mode", "none"),
             "overlap_count": 0,
         }
         return debris_hits + terrain_hits
@@ -2413,7 +2428,8 @@ def destroy(
     secondary_ids = ()
     if check_collapse:
         fresh = domain_field is not None and not getattr(game, "_pending_collapse_queue", None)
-        secondary_collapsed = int(_trigger_structural_collapse(game, c, radius, strength=strength, structure_hits=hits) or 0)
+        check_ids = hits if attachment_changes is None else np.concatenate((hits, attachment_changes))
+        secondary_collapsed = int(_trigger_structural_collapse(game, c, radius, strength=strength, structure_hits=check_ids) or 0)
         if fresh and getattr(game, "_pending_collapse_queue", None):
             game._defer_new_collapse = True
         last_sc = getattr(game, "_last_structural_collapse", None)
@@ -2864,6 +2880,9 @@ def reset(game):
             game.rasterizer.offsets[erased] = 0.0
     for assembly in getattr(game, "_bonded_assemblies", ()):
         assembly.reset()
+    detail = getattr(game, "impact_subcells", None)
+    if detail is not None:
+        detail.reset()
     game._vector_surface_relief = None
     marks = getattr(getattr(game, "combat_feel", None), "surface_cuts", None)
     if marks is not None:

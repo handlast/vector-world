@@ -67,6 +67,9 @@ def _nearby_boxes(game, solid, half_sizes, half_max, start, end, feet, head, rad
     indexes = indexes[solid[indexes] & raster.active[indexes]]
     centers = raster.positions[indexes] + raster.offsets[indexes]
     half = half_sizes[indexes]
+    detail = getattr(game, "impact_subcells", None)
+    if detail is not None and detail.used:
+        indexes, centers, half = detail.boxes(indexes, centers, half)
     # Same near-ground vertical flattening as the vector box shader.
     half_y = np.where((centers[:, 1] > -0.35) & (centers[:, 1] < 0.45), half * 0.28, half)
     hits_height = ((centers[:, 1] + half_y > feet + _CLEARANCE)
@@ -263,6 +266,9 @@ class VectorBuildings:
         r = g.rasterizer
         pos = r.positions[claimed] + r.offsets[claimed]
         half = self.half_sizes[claimed]
+        detail = getattr(g, "impact_subcells", None)
+        if detail is not None and detail.used:
+            claimed, pos, half = detail.boxes(claimed, pos, half)
         y = pos[:,1]
         top = y + np.where((y > -0.35) & (y < 0.45), 0.28 * half, half)
         within = (r.active[claimed] & (np.abs(pos[:,0]-x) <= half + _SOLE_RADIUS)
@@ -369,6 +375,9 @@ class PlayerSweep:
             # Only the reachable contact layer, not everything down a long
             # dash. Crowded heaps are solid rather than unbounded push work.
             ids = box_ids[hits & (lower <= first + _CLEARANCE / distance)]
+            detail = getattr(self.game, "impact_subcells", None)
+            if detail is not None and detail.used:
+                ids = ids[np.sort(np.unique(ids, return_index=True)[1])]
             contacts.extend(ids[:9].tolist())  # eight pushes max; ninth signals a heap
         return max(0.0, first - _CLEARANCE / distance)
 

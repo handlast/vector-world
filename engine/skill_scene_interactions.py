@@ -192,7 +192,8 @@ def cut_surface(game, skill, start, end, polygons, charge, *, normal=None):
     if not polygons or not reach:
         return ()
     r = rule(skill)
-    ids = np.fromiter((i for i, _ in polygons), dtype=np.intp)
+    # Several clipped subfaces may belong to one physical bay.
+    ids = np.fromiter(dict.fromkeys(i for i, _ in polygons), dtype=np.intp)
     curve = SpatialCurve((tuple(start), tuple(end)), (reach,), reach)
     # Keep the exact clipped line even on a grazing contact. Only its
     # incident component works against each material's existing threshold.
