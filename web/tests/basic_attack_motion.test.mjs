@@ -158,3 +158,73 @@ test("armless melee raises a real foot and leaves a legible FPS kick, never a ph
     rig.dispose();
   }
 });
+
+test("Gojo punch sleeves stay below frame on both sides during motion, turns and recovery", async () => {
+  const {Vector3} = await import("three");
+  for (const [aspect,fov] of [[16/9,59],[9/16,66]]) {
+    const camera = new PerspectiveCamera(fov,aspect,.025,420);
+    const fps = new FpsHandRig(camera);
+    fps.setVisible(true);
+    const hands = [fps.left,fps.right];
+    const sleeves = hands.map(h => h.arm.getObjectByName("forearm"));
+    const ends = [];
+    for (const motion of BASIC_ATTACK_CYCLES.gojo_satoru) {
+      for (let i=-1;i<=36;i++) {
+        const progress = i/36;
+        camera.position.set(720 + i,15-i,52);
+        camera.rotation.set(.5*progress,5*progress,0);
+        camera.fov = fov + 10 * Math.sin(progress * Math.PI);
+        camera.updateProjectionMatrix();
+        fps.update(1/120,true,basicAttackGesture({motion,progress}));
+        camera.updateMatrixWorld(true);
+        for (const [k,sleeve] of sleeves.entries()) {
+          const palm = hands[k].palm.getWorldPosition(new Vector3()).project(camera);
+          assert.ok(Math.abs(palm.x)<1 && Math.abs(palm.y)<1 && palm.x * hands[k].side>0, motion);
+          assert.ok(Number.isFinite(sleeve.scale.y) && sleeve.scale.y>0);
+          const end = fps.root.worldToLocal(sleeve.localToWorld(new Vector3(0,.24,0)));
+          ends[k] ??= end.clone();
+          assert.ok(end.distanceTo(ends[k]) < 1e-7, motion);
+          for (const x of [-.05,.05]) for (const z of [-.05,.05]) {
+            const cap = sleeve.localToWorld(new Vector3(x,.24,z)).project(camera);
+            assert.ok(cap.y < -1 && Math.abs(cap.z)<1, motion);
+          }
+        }
+      }
+    }
+  }
+});
+
+test("rapid Gojo punch changes bridge pose gaps but never carry through a cast or a restored arm", async () => {
+  const {syncLinkedHands} = await import("../body_links.js");
+  const camera = new PerspectiveCamera(59,16/9,.025,420);
+  const fps = new FpsHandRig(camera);
+  fps.setVisible(true);
+  const [right,left,upper] = BASIC_ATTACK_CYCLES.gojo_satoru;
+  const dt = 1/120, frame = (motion,progress) => fps.update(dt,false,basicAttackGesture({motion,progress}) ?? undefined);
+  const hands = [fps.left,fps.right];
+  fps.triggerGesture("basic:"+left,.30); // ACK before any authoritative snapshot
+  for (let i=0;i<11;i++) fps.update(dt);
+  assert.ok(fps.left.arm.position.z<-.78 && fps.right.arm.position.z>-.55);
+  for (const [name,p] of [[left,.15],[right,.3],[upper,.44],[left,.31],[null,0]]) {
+    const previous = hands.map(h=>h.arm.position.clone());
+    frame(name,p);
+    hands.forEach((h,k)=>assert.ok(h.arm.position.distanceTo(previous[k])<.08, name));
+  }
+  for (let i=0;i<10;i++) frame(null,0);
+  for (const {arm} of hands) assert.equal(arm.position.z,-.51);
+  syncLinkedHands(fps,{body_breaks:["arm_right"]});
+  frame(left,.3);
+  syncLinkedHands(fps,{body_breaks:[]});
+  frame(left,.33);
+  assert.ok(fps.right.arm.visible && fps.right.arm.position.z>-.55);
+  fps.update(dt,false,{name:"sign_red",stage:"windup",progress:1});
+  const fresh = new FpsHandRig(camera);
+  fresh.setVisible(true);
+  fresh.bobPhase = fps.bobPhase - dt * 2.6;
+  fresh.update(dt,false,{name:"sign_red",stage:"windup",progress:1});
+  camera.updateMatrixWorld(true);
+  for (const hand of ["left","right"]) {
+    const sleeve = rig=>rig[hand].arm.getObjectByName("forearm").matrixWorld;
+    assert.ok(sleeve(fps).equals(sleeve(fresh)));
+  }
+});

@@ -2365,6 +2365,9 @@ function sendFpsAction(command) {
     if (kicking || !state?.vector_loadouts?.[playerActorId]?.LMB) {
       if (actor?.void_controlled) return;
       fpsFeel.onPrimaryAttack();
+      // Immediate recoil, but don't guess a right jab before the bridge
+      // identifies the actual combo limb (including a whiff or RCT).
+      if (actor?.preset === "gojo_satoru") return;
       const motion = kicking ? (actor.preset === "ryomen_sukuna" ? "shrine_slash_kick" : "aerial_downward_kick")
         : BASIC_ATTACK_CYCLES[actor?.preset]?.[useLeft ? 1 : 0];
       fpsHands.triggerGesture(motion ? `basic:${motion}` : "punch", .30);
@@ -3092,6 +3095,10 @@ function connectWebSocket() {
       if (payload.command === "player_attack" && cameraMode === "player") {
         if (payload.actor !== playerActorId) return;
         if (payload.ok && payload.target) pulseCrosshair();
+        if (fpsHands.preset === "gojo_satoru" && BASIC_ATTACK_CYCLES.gojo_satoru.includes(payload.motion)) {
+          // Fallback for sparse snapshots; the director gesture supersedes it.
+          fpsHands.triggerGesture(`basic:${payload.motion}`, .30);
+        }
         const imbuedSkill = payload.imbued?.skill || payload.imbued_consumed;
         if (imbuedSkill === "lapse_blue" || imbuedSkill === "reversal_red") {
           const isRed = imbuedSkill === "reversal_red";

@@ -47,6 +47,21 @@ function buildArticulatedHand(side, palette) {
   // behind the wrist bands stretches, so their spacing stays fixed.
   const direction = new THREE.Vector3();
   const turn = new THREE.Quaternion();
+  // The palm turns independently of the sleeve. Aim the cuff at a fixed
+  // elbow below the viewport, using the *fitted* wrist in viewmodel space.
+  // Undo palm rotation before applying the new aim so an uppercut cannot
+  // swing the sleeve over the fist. Scale only the fabric behind the cuff.
+  const anchor = new THREE.Vector3();
+  function anchorSleeve(widthFit) {
+    anchor.set(side * .30 * widthFit, -.415, -.26);
+    direction.copy(wrist).multiplyScalar(arm.scale.y).applyQuaternion(arm.quaternion).add(arm.position);
+    direction.subVectors(anchor, direction);
+    const length = direction.length() / arm.scale.y;
+    forearmPivot.quaternion.setFromUnitVectors(forearm, direction.normalize())
+      .premultiply(turn.copy(arm.quaternion).invert());
+    sleeve.scale.y = Math.max(.001, length - .08) / .24;
+  }
+
   function poseForearm(weight, across = 0) {
     forearmPivot.quaternion.identity();
     if (weight > 0) {
@@ -108,7 +123,7 @@ function buildArticulatedHand(side, palette) {
   fxAnchor.position.set(0, 0.02, -0.15);
   arm.add(fxAnchor);
 
-  return { arm, palm, fingers, fxAnchor, side, poseForearm };
+  return { arm, palm, fingers, fxAnchor, side, poseForearm, anchorSleeve };
 }
 
 // Match the articulated hands: one rigid voxel mesh, cached per preset.
@@ -173,6 +188,7 @@ export class FpsHandRig {
     this.renderedGesture = "idle";
     this.renderedPose = idlePose();
 
+    this.guardTurn = new THREE.Quaternion();
     this.castTip = new THREE.Vector3();
     this.otherCastTip = new THREE.Vector3();
     this._buildForPreset("gojo_satoru");
@@ -190,6 +206,7 @@ export class FpsHandRig {
     if (this.left) this.root.remove(this.left.arm);
     if (this.right) this.root.remove(this.right.arm);
     if (this.boot) this.root.remove(this.boot);
+    this.trackGuard = false;
     this.preset = preset;
     let set = this.handSets.get(preset);
     if (!set) {
@@ -275,6 +292,7 @@ export class FpsHandRig {
   }
 
   setVisible(vis) {
+    if (!vis) this.trackGuard = false;
     this.root.visible = Boolean(vis);
   }
 
@@ -291,6 +309,7 @@ export class FpsHandRig {
   }
 
   clearGesture() {
+    this.trackGuard = false;
     this.boot.visible = false;
     this.gesture = "idle";
     this.gestureTimer = 0;
@@ -385,21 +404,23 @@ export class FpsHandRig {
     const fusion = g === "sign_purple" || g === "sign_unlimited_purple";
     const tracked = fpsCastPose(g, stage, phase, Boolean(observedGesture));
     const staged = g === "sign_shrine_seal" || g === "sign_fuga" || g === "sign_world_slash";
-    const guards = staged && [
+    const basic = g.startsWith("basic:") ? sampleBasicAttack(g.slice(6), p) : null;
+    const gojoBasic = this.preset === "gojo_satoru" && Boolean(basic);
+    const guards = (staged || gojoBasic) && [
       [lPos, lRot, lPos.clone(), lRot.clone()],
       [rPos, rRot, rPos.clone(), rRot.clone()],
     ];
-    const weight = released || stage === "open" ? 1 - smooth(phase, .48, 1) : smooth(phase, 0, .43);
+    const weight = gojoBasic ? smooth(p, 0, .12) * (1 - smooth(p, .72, 1))
+      : released || stage === "open" ? 1 - smooth(phase, .48, 1) : smooth(phase, 0, .43);
     const draw = released ? 1 : smooth(phase, .19, .86);
-    const basic = g.startsWith("basic:") ? sampleBasicAttack(g.slice(6), p) : null;
     if (basic) {
       const left = basic.side === "left", sign = left ? -1 : 1, w = basic.reach;
       const pos = left ? lPos : rPos, rot = left ? lRot : rRot;
       const guardPos = left ? rPos : lPos, guardRot = left ? rRot : lRot;
       const grip = left ? this.left : this.right;
       const guard = left ? this.right : this.left;
-      this._setFingers(grip, fist);
-      this._setFingers(guard, brace);
+      this._setFingers(grip, fist, gojoBasic ? weight : 1, openHand);
+      this._setFingers(guard, brace, gojoBasic ? weight : 1, openHand);
       if (basic.style === "uppercut") {
         pos.set(sign*(.23-.05*w), -.24+.40*w, -.48-.23*w);
         rot.set(-.9*w, -.18*sign, .37*sign*w);
@@ -584,9 +605,9 @@ export class FpsHandRig {
       this.sealRing.rotation.z = p * 8.0;
     }
 
-    if (staged) {
-      // The seal rolls the wrists by almost a quarter turn. Interpolate on
-      // the shortest rotation arc and return to the current breathing pose.
+    if (guards) {
+      // Cover both the seal and the transitions into/out of a basic strike.
+      // The guard is the current breathing pose, not a fixed off-axis pose.
       for (const [pos, rot, rest, rotation] of guards) {
         pos.lerp(rest, 1 - weight);
         const guard = new THREE.Quaternion().setFromEuler(rotation);
@@ -623,13 +644,26 @@ export class FpsHandRig {
     }
     this.left.arm.scale.setScalar(armScale);
     this.right.arm.scale.setScalar(armScale);
-    this.left.arm.position.copy(lPos);
-    this.left.arm.rotation.copy(lRot);
-    this.right.arm.position.copy(rPos);
-    this.right.arm.rotation.copy(rRot);
-    this.left.poseForearm(staged ? weight : tracked?.left?.weight ?? 0);
-    this.right.poseForearm(staged ? weight : tracked?.right?.weight ?? 0,
-      g === "sign_cleave" && released ? smooth(phase, 0, .46) : 0);
+    const anchored = gojoBasic || (this.preset === "gojo_satoru" && g === "idle");
+    // Uninterrupted 300 ms punches stay on the authored curve. Only bridge
+    // jumps (a new attack mid-swing, sparse snapshots, or an interruption)
+    // faster than its peak speed. Never blend across camera/preset changes.
+    const follow = anchored && this.trackGuard && dt > 0;
+    for (const hand of [this.left, this.right]) {
+      const { arm } = hand;
+      const pos = hand === this.left ? lPos : rPos;
+      const rot = hand === this.left ? lRot : rRot;
+      if (follow && arm.visible) {
+        const distance = arm.position.distanceTo(pos);
+        if (distance > 9 * dt) pos.lerp(arm.position, 1 - 9 * dt / distance);
+        arm.quaternion.rotateTowards(this.guardTurn.setFromEuler(rot), 26 * dt);
+      } else arm.rotation.copy(rot);
+      arm.position.copy(pos);
+      if (anchored) hand.anchorSleeve(widthFit);
+      else hand.poseForearm(staged ? weight : (hand === this.left ? tracked?.left : tracked?.right)?.weight ?? 0,
+        hand === this.right && g === "sign_cleave" && released ? smooth(phase, 0, .46) : 0);
+    }
+    this.trackGuard = anchored;
     // Posed fingertip -> viewmodel-local. Do this *after* viewport fit and
     // joint rotation so a portrait viewport or a moving camera cannot detach it.
     const atTip=(hand,out)=>{
