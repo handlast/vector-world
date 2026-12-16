@@ -95,7 +95,7 @@ class WardPursuitBridgeTest(unittest.TestCase):
             self.assertGreaterEqual(planner.call_count, 1)
             self.assertLessEqual(planner.call_count, 4)
         self.assertGreater(max(z for x, z in path), -30.)
-        self.assertTrue(boss_ai.cleave_can_reach(b.game, s, g))
+        self.finish_approach()
 
     def test_equal_speed_runner_enters_reach_without_passive_push_or_teleport(self):
         self.arrange((-23., 0.), (-11., 0.))
@@ -108,5 +108,22 @@ class WardPursuitBridgeTest(unittest.TestCase):
             self.assertLess(math.dist(s.anchor, before), .59)
             if tick == 25:
                 self.assertAlmostEqual(math.dist(g.anchor, s.anchor), 12.)
-        self.assertTrue(boss_ai.cleave_can_reach(b.game, s, g))
+        self.finish_approach()
         self.assertIsNone(getattr(g, '_street_pursuit', None))
+
+    def finish_approach(self):
+        b, s, g = self.bridge, self.chaser, self.runner
+        # Retain the original chase deadline. The old 8.4-unit cast
+        # shortcut counted this approach as contact in a metre scene.
+        self.assertLess(math.dist(g.anchor, s.anchor), 8.35)
+        self.assertFalse(boss_ai.cleave_can_reach(b.game, s, g))
+        goal = g.anchor
+        for _ in range(20):
+            before = s.anchor
+            b.advance(1/60)
+            self.assertEqual(g.anchor, goal)
+            self.assertLess(math.dist(s.anchor, before), .59)
+            if boss_ai.cleave_can_reach(b.game, s, g):
+                break
+        self.assertLessEqual(math.dist(s.anchor, g.anchor), 3.5)
+        self.assertTrue(boss_ai.cleave_can_reach(b.game, s, g))

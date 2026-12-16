@@ -216,14 +216,24 @@ def slash_release_point(actor, *, metric_height=None):
     return (float(x), y, float(z))
 
 
-def _touch_radius(attacker, target):
+def _touch_radius(attacker, target, *, game=None):
+    if getattr(game, "_metric_height", None) is not None:
+        # Match ordinary close casts, not the old arena's 8.4-unit reach.
+        return 3.5
     return 3.2 * (float(getattr(attacker, "size", 1.0)) + float(getattr(target, "size", 1.0))) + 2.0
 
 
-def cleave_can_reach(game, attacker, target) -> bool:
+def cleave_can_reach(game, attacker, target, *, legacy_manual=False) -> bool:
     """Contact-range approximation shared by the AI and web cast paths."""
-    start, end = _actor_pos(attacker), _actor_pos(target)
-    reach = _touch_radius(attacker, target)
+    height = getattr(game, "_metric_height", None)
+    if height is not None:
+        start = slash_release_point(attacker, metric_height=height)
+        end = slash_release_point(target, metric_height=height)
+    else:
+        start, end = _actor_pos(attacker), _actor_pos(target)
+    # Spectator/manual commands without a sight retain their authored
+    # selection range. They still have to clear cover on the actual map.
+    reach = _touch_radius(attacker, target, game=None if legacy_manual else game)
     distance = math.dist(start, end)
     if distance > reach:
         return False
@@ -523,7 +533,7 @@ def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIP
         start = slash_release_point(attacker, metric_height=metric_height)
         aim = cleave_body_marks.chest_target(target, metric_height=metric_height)
         distance = math.dist(start, aim)
-        reach = 3.5 if metric_height is not None else _touch_radius(attacker, target)
+        reach = _touch_radius(attacker, target, game=game)
         limit = min(1., reach / max(.001, distance))
         end = tuple(a + (b - a) * limit for a, b in zip(start, aim))
         body_attachment = cleave_body_marks.ordinary_attachment(
@@ -1690,10 +1700,20 @@ def step_all(game, dt: float) -> list[str]:
             nav = actor._street_pursuit = Pursuit(target.identifier, side=sign)
         steering = None
         retreat = has_ranged and not presses_forward and dist < profile.preferred_range * .72
+        touch_goal = None
+        if profile.seek_touch and getattr(game, "_metric_height", None) is not None:
+            # A touch fighter wants to exchange blows, not orbit at maximum
+            # cast range. This is only a steering goal, never a separation
+            # constraint. The player can still walk all the way to contact.
+            body = actor_body_contact.contact_radius(game, actor, target)
+            if body:
+                touch_goal = body + .35
+        chase_range = profile.preferred_range + 1.5
+        if profile.seek_touch:
+            chase_range = touch_goal or _touch_radius(actor, target, game=game) - .15
         if nav is not None:
             sign = nav.side
-            chasing = (not retreat and (dist > profile.preferred_range + 1.5
-                       or (profile.seek_touch and dist > _touch_radius(actor, target) - .15)))
+            chasing = not retreat and dist > chase_range
             speed *= nav.pressure(now, dist, target.anchor, chasing)
             if nav.turns:
                 steering = nav.steer(now, actor.anchor, target.anchor, speed * dt,
@@ -1712,9 +1732,21 @@ def step_all(game, dt: float) -> list[str]:
             # This step is horizontal; airborne maneuvers require legal purchase.
             actor._dash_cd = profile.dash_cooldown
             events.append(f"{actor.identifier}:gap_close_dash:{target.identifier}")
+        elif touch_goal is not None and dist <= profile.preferred_range + 1.5:
+            # Cap the last step and the angular speed of ordinary footwork.
+            # Running sideways at 12.4 m/s around two touching bodies used
+            # to circle at ~17 rad/s. Leave actual evasive bursts untouched.
+            if dist > touch_goal + .05:
+                step = min(speed * dt, dist - touch_goal)
+                blocked_wall = _move_actor(game, actor, ux * step, uz * step)
+            elif .35 < actor.ai_cooldown % .9 <= .55:
+                # Take a short lateral step between planted guard beats.
+                # Endless orbit makes even a held forward walk spiral past.
+                step = min(speed * .50, 2., dist * 1.2) * dt * sign
+                blocked_wall = _move_actor(game, actor, -uz * step, ux * step)
         elif profile.seek_touch and dist <= profile.preferred_range + 1.5 and (
-            abs(_actor_pos(actor)[1] - _actor_pos(target)[1]) < _touch_radius(actor, target)
-            and math.dist(_actor_pos(actor), _actor_pos(target)) > _touch_radius(actor, target) - .15
+            abs(_actor_pos(actor)[1] - _actor_pos(target)[1]) < _touch_radius(actor, target, game=game)
+            and math.dist(_actor_pos(actor), _actor_pos(target)) > chase_range
         ):
             # Close the last gap rather than circling just outside reach.
             # Expensive occlusion is checked on intent and release, not each step.

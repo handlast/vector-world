@@ -1719,7 +1719,7 @@ class ArenaBridge:
                 target = self._actor(target_id)
             if (target is not None and target.alive and target.roster_visible
                     and boss_ai.are_factions_hostile(actor.faction, target.faction)):
-                self._spawn_skill(actor, "cleave", target=target)
+                self._spawn_skill(actor, "cleave", target=target, legacy_manual=sight is None)
 
     def _gojo_technique_denial(self, actor, skill):
         if actor is None or actor.preset != shinjuku_duel.GOJO_PRESET or skill not in CAST_SECONDS:
@@ -1734,7 +1734,8 @@ class ArenaBridge:
             return {**ack, "reason": "technique_cooldown", "cooldown_remaining": round(left, 2)}
         return None
 
-    def _spawn_skill(self, actor, skill: str, *, aim=None, origin=None, target=None, point_blank=False):
+    def _spawn_skill(self, actor, skill: str, *, aim=None, origin=None, target=None, point_blank=False,
+                     legacy_manual=False):
         if skill in ("black_flash", "melee_strike"):
             return False
         if actor is None or void_controlled(actor) or self.game.domain_manager.is_furnace_charging(actor.identifier):
@@ -1751,10 +1752,10 @@ class ArenaBridge:
             return False
         if skill in ("summon_mahoraga", "summon_agito"):
             return shinjuku_duel.release_shadow(self.game, actor, skill.removeprefix("summon_"), opponent) is not None
-        if skill == "cleave" and not boss_ai.cleave_can_reach(self.game, actor, opponent):
+        if skill == "cleave" and not boss_ai.cleave_can_reach(self.game, actor, opponent, legacy_manual=legacy_manual):
             return scene_skills.try_touch_surface(self.game, actor, opponent, aim=aim)
         if skill == "dismantle" and point_blank:
-            if not boss_ai.cleave_can_reach(self.game, actor, opponent):
+            if not boss_ai.cleave_can_reach(self.game, actor, opponent, legacy_manual=legacy_manual):
                 return False
             boss_ai._apply_damage_to_actor(self.game, actor, opponent, skill, boss_ai.resolve_profile(actor),
                                           contact_variant="point_blank")
@@ -2068,7 +2069,8 @@ class ArenaBridge:
             if skill == "zero_dismantle":
                 if float(getattr(actor, "domain_burnout", 0.0)) > 0.0:
                     return {"ok": False, "skill": "dismantle", "reason": "ct_burnout"}
-                ok = self._spawn_skill(actor, "dismantle", point_blank=True)
+                ok = self._spawn_skill(actor, "dismantle", point_blank=True,
+                                       legacy_manual=command.get("view") != "first_person")
                 return {"ok": ok, "skill": "dismantle", "variant": "point_blank", "actor": actor.identifier,
                         **({} if ok else {"reason": "point_blank_out_of_range"})}
             sight = self._fps_aim(actor, command) if actor is not None else None
@@ -2103,6 +2105,7 @@ class ArenaBridge:
                 skill,
                 origin=sight.origin if sight is not None else None,
                 aim=sight.point(100.0) if sight is not None else None,
+                legacy_manual=sight is None,
             )
             if ok and actor.preset == shinjuku_duel.GOJO_PRESET:
                 self._manual_blue.commit_cast(self, actor.identifier, skill)
@@ -2280,9 +2283,12 @@ class ArenaBridge:
                     else:
                         target = ((self._fps_trace(actor, sight, 3.5)[1] if sight else self._opponent(actor))
                                   if skill == "dismantle" else None)
-                        point_blank = target is not None and boss_ai.cleave_can_reach(self.game, actor, target)
-                        ok = self._spawn_skill(actor, skill, target=target, point_blank=point_blank,
-                             origin=sight.origin if sight else None, aim=sight.point(100.) if sight else None)
+                        point_blank = target is not None and boss_ai.cleave_can_reach(
+                            self.game, actor, target, legacy_manual=sight is None)
+                        ok = self._spawn_skill(
+                            actor, skill, target=target, point_blank=point_blank, legacy_manual=sight is None,
+                            origin=sight.origin if sight else None, aim=sight.point(100.) if sight else None,
+                        )
                         if skill in ("cleave", "dismantle"):
                             result = {"ok": ok, "actor": actor.identifier, "skill": skill,
                                       "pos": list(actor.anchor), "blocked": blocked}

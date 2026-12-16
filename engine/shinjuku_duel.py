@@ -804,7 +804,7 @@ def _exchange_intent(game, actor, target, chosen, now):
     if blue_id == s.identifier and 0. <= now - blue_at <= 8.:
         return chosen
     start, end = boss_ai._actor_pos(g), boss_ai._actor_pos(s)
-    reach = boss_ai._touch_radius(s, g)
+    reach = boss_ai._touch_radius(s, g, game=game)
     gap = math.dist(start, end)
     # A closing intent buys at most one short footwork window. No teleport,
     # wall pass, fake melee or infinite waiting when the opponent retreats.
