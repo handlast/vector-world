@@ -48,6 +48,7 @@ import { autonomousDuel, cinematicSubjects } from "/arena/duel_motion_and_camera
 import { tenShadowsLabels } from "/ten_shadows_status.js";
 import { bindFpsPointers, FpsControls, fpsSight, lookAfterDelta } from "/fps_controls.js";
 import { selectFpsLockTarget, trackFpsLockTarget } from "/arena/fps_target_lock.js";
+import { TerrainSubstrate } from "/arena/terrain_substrate.js";
 import { FpsWalkEye } from "/arena/fps_walk_eye.js";
 import { ApexOwFeelRig } from "/fps_feel_rig.js";
 import { FpsHandRig } from "/fps_hand_rig.js";
@@ -214,6 +215,7 @@ const fpsInput = new FpsControls();
 const fpsMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
 const fpsFeel = new ApexOwFeelRig({ audio: animeAudio, reducedMotionQuery: fpsMotionQuery });
 const fpsWalkEye = new FpsWalkEye();
+const fpsWatchEye = new FpsWalkEye();
 const fpsViewRay = new THREE.Vector3();
 let nonFpsFov = 46;
 let fpsStrideAt = -Infinity;
@@ -1520,7 +1522,7 @@ function buildGround() {
   macroBacking.rotation.x = -Math.PI * .5;
   macroBacking.position.y = -4.8;
   macroBacking.visible = false;
-  groundLandscape = { backing: ground, horizonApron, macroBacking, decor };
+  groundLandscape = { backing: ground, horizonApron, macroBacking, decor, substrate: new TerrainSubstrate(scene) };
   scene.add(ground, horizonApron, macroBacking, decor);
 
   const roadMaterial = toon(0x090d16);
@@ -2135,6 +2137,7 @@ function stopLiveWalk() {
 }
 function clearFpsInput() {
   fpsWalkEye.clear();
+  fpsWatchEye.clear();
   stopLiveWalk();
   lastClimb = false;
   shiftPointer = null;
@@ -2447,14 +2450,7 @@ function updateCamera(dt) {
     fpsHands.setVisible(true);
     fpsHands.update(dt, ["run", "dash"].includes(actor.pose), watchedHands.forActor(actor.id));
     syncLinkedHands(fpsHands, actor);
-    const eyeY = firstPersonEyeY(actor);
-    fpsWatchAim.set(actor.pos[0], eyeY, actor.pos[2]);
-    // Only smooth inside the current actor's clearance. A crash, dash or
-    // transfer must not draw a chord through the wall between snapshots.
-    const clearance = Math.min(.14, (actor.body_radius ?? .34) * .45);
-    if (switched || camera.position.distanceToSquared(fpsWatchAim) > clearance ** 2)
-      camera.position.copy(fpsWatchAim);
-    else camera.position.lerp(fpsWatchAim, 1 - Math.exp(-26 * dt));
+    camera.position.set(actor.pos[0], firstPersonEyeY(actor), actor.pos[2]);
     const opponent = state.actors.find((target) => target.id === actor.target);
     if (opponent && Math.hypot(opponent.pos[0] - actor.pos[0], opponent.pos[2] - actor.pos[2]) > 0.05) {
       fpsWatchAim.set(opponent.pos[0], opponent.pos[1]+.78*(firstPersonEyeY(opponent)-opponent.pos[1]), opponent.pos[2]);
@@ -2463,6 +2459,10 @@ function updateCamera(dt) {
       fpsWatchAim.copy(camera.position).add(fpsWatchDirection.set(Math.sin(yaw), -0.04, Math.cos(yaw)));
     }
     camera.lookAt(fpsWatchAim);
+    // Translate only along the verified path; no spring/threshold alternation
+    // or direction change as a side effect of the interpolated eye.
+    if (!switched && dt < .05) fpsWatchEye.present(camera, actor, performance.now());
+    else fpsWatchEye.clear();
   } else if (cameraMode === "player") {
     hurtVignetteAlpha *= Math.exp(-dt * 6.5);
     hitmarkerAlpha = Math.max(0, hitmarkerAlpha - dt * 5.6);
@@ -2812,6 +2812,7 @@ function syncRenderModeVisibility() {
     // and shallow base otherwise cover the bottom of an authentic crater.
     const useContinuousBacking = currentScene === "tokyo_10km" || currentScene === SCRAMBLE || currentScene === SHIBUYA_WARD;
     groundLandscape.macroBacking.visible = useContinuousBacking;
+    groundLandscape.substrate.root.visible = useContinuousBacking && vectorCityActive;
     groundLandscape.backing.visible = !useContinuousBacking;
     groundLandscape.horizonApron.visible = !useContinuousBacking;
     groundLandscape.decor.visible = !useContinuousBacking && !vectorCityActive;
@@ -2923,6 +2924,10 @@ function commitSceneFrame({ snapshot, reset }, fullVectorFrame = null) {
     if (label && label.textContent !== content) label.textContent = content;
   }
   watchedHands.sync(snapshot);
+  if (cameraMode === "spectate" && !skillAB.active) {
+    const actor = watchedHands.choose(snapshot.actors, spectatorActorId, spectatorAutoFollow);
+    fpsWatchEye.push(snapshot, actor?.id, performance.now(), { observing: true });
+  } else fpsWatchEye.clear();
   applyState(snapshot, reset, fullVectorFrame);
 }
 
@@ -3259,6 +3264,8 @@ const vectorRuleHud = (() => {
 
 function applyState(payload, reset, fullVectorFrame) {
   const sceneChanged = Boolean(payload?.scene_id && payload.scene_id !== currentScene);
+  if (reset || sceneChanged) groundLandscape?.substrate.clear();
+  groundLandscape?.substrate.apply(payload?.terrain_substrate);
   if (reset || sceneChanged || (payload && Object.prototype.hasOwnProperty.call(payload, "macro_city") && payload.macro_city === null)) {
     macroCityRenderer.clear();
   }
@@ -4135,6 +4142,7 @@ window.__ANIME_ARENA__ = {
       effects: fxDirector.diagnostics,
       redResolution: redResolution.diagnostics,
       vectorMode,
+      terrainSubstrateFaces: groundLandscape?.substrate.count ?? 0,
       vectorEngine: vectorRenderer.getStats(),
       survey: survey.diagnostics,
       shibuyaWard: shibuyaWardLod.diagnostics,

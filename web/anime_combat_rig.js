@@ -1120,7 +1120,7 @@ export class AnimeCombatRig {
       return;
     }
     this.voidPoseReady = true;
-    const action = actionInfo?.action || actorState.pose || "idle";
+    const action = actorState.pose === "climb" ? "climb" : actionInfo?.action || actorState.pose || "idle";
     const p = actionInfo?.progress ?? 0.0;
     const gojoAction = this.preset==="gojo_satoru" && actorState.pose!=="hit" && actorState.pose!=="stun"
       ? /^cast_(blue|red|purple|void_seal)(?:_release)?$/.exec(action) : null;
@@ -1145,7 +1145,19 @@ export class AnimeCombatRig {
     this.smearMat.opacity = 0.0;
     this.smearArc.scale.setScalar(1.0);
 
-    if (action === "duel_stride") {
+    if (action === "climb") {
+      const step = Math.sin(now * 14);
+      this.spine.rotation.set(.32, .16 * step, .08 * step);
+      this.neck.rotation.x = -.28;
+      this.leftShoulder.rotation.set(-1.56 - .44 * step, .11, .28);
+      this.rightShoulder.rotation.set(-1.56 + .44 * step, -.11, -.28);
+      this.leftElbow.rotation.x = -.78 + .22 * step;
+      this.rightElbow.rotation.x = -.78 - .22 * step;
+      this.leftHip.rotation.x = -.44 + .51 * step;
+      this.rightHip.rotation.x = -.44 - .51 * step;
+      this.leftKnee.rotation.x = .56 + .38 * step;
+      this.rightKnee.rotation.x = .56 - .38 * step;
+    } else if (action === "duel_stride") {
       // Feet advance with real root travel rather than looping at a fixed
       // world-clock speed while the fighter is planting or watching.
       const lead = this.preset === "gojo_satoru" ? -1 : 1;

@@ -756,6 +756,8 @@ class WorldCollision:
         self._rubble_grid = None
         self._rubble_revision = 0
         self.terrain_craters = []      # (cx, cz, radius, depth, rim_h)
+        self.terrain_revision = 0
+        self.skill_ground_traces = None
         self.breached_colliders = set()
         self.vector_buildings = None
         self._district_index = None
@@ -825,6 +827,7 @@ class WorldCollision:
             self._rubble_grid_meta = (id(self.rubble_surfaces), len(self.rubble_surfaces))
 
     def add_terrain_crater(self, cx, cz, radius, depth, rim_h):
+        self.terrain_revision += 1
         if len(self.terrain_craters) >= 48:
             self.terrain_craters.pop(0)
         self.terrain_craters.append(
@@ -848,6 +851,7 @@ class WorldCollision:
                     self.breached_colliders.add(id(collider))
 
     def reset_destruction(self):
+        self.terrain_revision += 1
         self.skill_ground_traces = None
         self.rubble_surfaces.clear()
         self.invalidate_rubble_grid()
@@ -855,6 +859,8 @@ class WorldCollision:
         self.breached_colliders.clear()
 
     def add_hole(self, identifier, x, z, radius, kind):
+        if kind in ("terrain", "bridge"):
+            self.terrain_revision += 1
         self.holes[identifier] = CutHole(
             identifier=identifier,
             x=float(x),
@@ -866,10 +872,14 @@ class WorldCollision:
     def update_hole(self, identifier, radius):
         hole = self.holes.get(identifier)
         if hole is not None:
+            if hole.kind in ("terrain", "bridge") and hole.radius != radius:
+                self.terrain_revision += 1
             hole.radius = max(0.0, float(radius))
 
     def remove_hole(self, identifier):
-        self.holes.pop(identifier, None)
+        hole = self.holes.pop(identifier, None)
+        if hole is not None and hole.kind in ("terrain", "bridge"):
+            self.terrain_revision += 1
 
     def terrain_height(self, x, z):
         base_h = 0.0 if self.flat_ground else ground_height(x, z)

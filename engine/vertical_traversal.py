@@ -34,7 +34,7 @@ def immobilized(actor):
                    ('stagger_remaining', 'freeze_remaining', 'time_lock_remaining')))
 
 
-def _wall_ahead(game, actor, direction, sweep):
+def _wall_ahead(game, actor, direction, sweep, *, anchor=None):
     """Two bands of attached facade, never the arena boundary / loose particles."""
     if not any(direction) or sweep is None:
         return False
@@ -43,7 +43,7 @@ def _wall_ahead(game, actor, direction, sweep):
     ys = (sweep.feet + .65, sweep.feet + .65 + half_height)
     # Same footprint and slab test as horizontal movement. A single sample
     # a metre behind the contact misses chamfers and exposed breach edges.
-    x, z = actor.anchor
+    x, z = actor.anchor if anchor is None else anchor
     dx, dz = delta = (direction[0] * 1.25, direction[1] * 1.25)
     slash = game.slash_system
     cell = slash.environment_cell_size
@@ -61,7 +61,7 @@ def _wall_ahead(game, actor, direction, sweep):
     if len(ix):
         pos = raster.positions[ix] + raster.offsets[ix]
         half = vec.half_sizes[ix]
-        near, far = swept_box_intervals(pos, half + sweep.radius, actor.anchor, delta)
+        near, far = swept_box_intervals(pos, half + sweep.radius, (x, z), delta)
         # Legacy oversized wall cells sometimes already overlap the body.
         # Only accept those if a forward probe still points into the wall.
         reach = sweep.radius + 1.
@@ -276,27 +276,10 @@ def _crest_height(game, actor, unit, sweep):
     return None
 
 
-def shift_hold(game, actor, direction=(0.0, 0.0), dt: float = 1.0 / 60.0) -> dict:
+def climb_step(game, actor, unit, dt):
+    """Shared wall contact/ceiling/crest step; callers own input or route intent."""
     if immobilized(actor):
-        actor._shift_down_at = None
-        actor._shift_mode = "normal"
-        return {"ok": False, "action": "shift_hold", "reason": "immobilized", **shift_status(actor)}
-    now = _shift_clock(game)
-    down_at = getattr(actor, "_shift_down_at", None)
-    if down_at is None:
-        # A held packet after an interruption may resume sprinting but is
-        # never a new tap. Only an explicit key-down can arm a dash.
-        actor._shift_tap_armed = False
-        actor._shift_down_at = now
-        actor._shift_mode = "pending"
-        return {"ok": True, "action": "shift_hold", "mode": "pending", **shift_status(actor)}
-    held = now - float(down_at)
-    if held + 1e-9 < SHIFT_HOLD_THRESHOLD:
-        actor._shift_mode = "pending"
-        return {"ok": True, "action": "shift_hold", "mode": "pending", "held": round(held, 4), **shift_status(actor)}
-
-    length = math.hypot(*direction)
-    unit = (direction[0] / length, direction[1] / length) if length > 1e-5 else (0.0, 0.0)
+        return None
     sweep = sweep_for(game, actor)
     can_climb = (
         getattr(actor, "preset", "") != "mahoraga"
@@ -321,9 +304,38 @@ def shift_hold(game, actor, direction=(0.0, 0.0), dt: float = 1.0 / 60.0) -> dic
             x, z = actor.anchor
             if abs(game.collision.support_height(x, target_y, z) - crest) < .05:
                 actor._shift_mode = "sprint"
-            return {"ok": True, "action": "shift_hold", "mode": "crest", **shift_status(actor)}
+            return "crest"
 
-        return {"ok": True, "action": "shift_hold", "mode": "climb", "held": round(held, 4), **shift_status(actor)}
+        return "climb"
+
+    return None
+
+
+def shift_hold(game, actor, direction=(0.0, 0.0), dt: float = 1.0 / 60.0) -> dict:
+    if immobilized(actor):
+        actor._shift_down_at = None
+        actor._shift_mode = "normal"
+        return {"ok": False, "action": "shift_hold", "reason": "immobilized", **shift_status(actor)}
+    now = _shift_clock(game)
+    down_at = getattr(actor, "_shift_down_at", None)
+    if down_at is None:
+        # A held packet after an interruption may resume sprinting but is
+        # never a new tap. Only an explicit key-down can arm a dash.
+        actor._shift_tap_armed = False
+        actor._shift_down_at = now
+        actor._shift_mode = "pending"
+        return {"ok": True, "action": "shift_hold", "mode": "pending", **shift_status(actor)}
+    held = now - float(down_at)
+    if held + 1e-9 < SHIFT_HOLD_THRESHOLD:
+        actor._shift_mode = "pending"
+        return {"ok": True, "action": "shift_hold", "mode": "pending", "held": round(held, 4), **shift_status(actor)}
+
+    length = math.hypot(*direction)
+    unit = (direction[0] / length, direction[1] / length) if length > 1e-5 else (0.0, 0.0)
+    mode = climb_step(game, actor, unit, dt)
+    if mode is not None:
+        return {"ok": True, "action": "shift_hold", "mode": mode,
+                **({"held": round(held, 4)} if mode == "climb" else {}), **shift_status(actor)}
 
     if is_grounded(game, actor):
         actor._shift_mode = "sprint"

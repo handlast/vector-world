@@ -3,7 +3,30 @@
 // Neither extrapolation nor a camera spring is safe at a wall or a ledge.
 const DELAY_MS = 20;
 const GAP_MS = 55;
-const MAX_OFFSET = .16;
+const MAX_OFFSET = .21;
+
+// A walking delay translates the whole view. Check the actual *horizontal*
+// near-plane footprint along that translation; treating every corner as a
+// sphere in the worst possible direction artificially reset the camera
+// between packets, especially when walking forward.
+function directionalClearance(camera, radius, dx, dz) {
+  radius -= .01;
+  if (!(radius > 0)) return 0;
+  const {x,y,z,w} = camera.quaternion;
+  const h = camera.near * Math.tan(camera.fov * Math.PI / 360), wd = h * camera.aspect;
+  const xx=1-2*(y*y+z*z), xy=2*(x*y-z*w), xz=2*(x*z+y*w);
+  const zx=2*(x*z-y*w), zy=2*(y*z+x*w), zz=1-2*(x*x+y*y);
+  let limit=Math.min(MAX_OFFSET,radius);
+  for(let i=0;i<4;i++) {
+    const u=i&1?wd:-wd, v=i&2?h:-h;
+    const cx=xx*u+xy*v-xz*camera.near, cz=zx*u+zy*v-zz*camera.near;
+    const rest=radius*radius-cx*cx-cz*cz;
+    if (!(rest > 0)) return 0;
+    const dot=cx*dx+cz*dz;
+    limit=Math.min(limit,Math.sqrt(dot*dot+rest)-dot);
+  }
+  return limit;
+}
 
 export class FpsWalkEye {
   constructor() {
@@ -26,20 +49,24 @@ export class FpsWalkEye {
 
   // Called on committed snapshots, not on render: multiple packets can
   // arrive between frames. Never retain state across discontinuous movement.
-  push(snapshot, playerId, now) {
-    const actor = snapshot.actors.find(a => a.id === playerId);
+  push(snapshot, actorId, now, { observing = false } = {}) {
+    const actor = snapshot.actors.find(a => a.id === actorId);
+    const motion = snapshot.director?.actor_actions?.[actorId];
     const time = Math.round(snapshot.server_time * 1000);
-    if (!actor?.player_controlled || actor.pose !== "run" || actor.vertical_speed
+    if (!actor || (!observing && !actor.player_controlled) || snapshot.skill_ab
+        || !["run", "walk", "idle"].includes(actor.pose) || actor.vertical_speed
+        || actor.void_controlled || actor.void_control?.active
         || !["normal", "sprint"].includes(actor.locomotion_mode)
         || actor.slash_charge || actor.skill_windup || actor.skill_release || actor.blue_control
-        || snapshot.director?.actor_actions?.[playerId]?.dashing
+        || motion?.dashing || motion?.airborne
+        || /^(?:hit|stun|cast|combo|dash)/.test(motion?.action)
         || !Number.isFinite(time)) return this.clear();
 
     const last = this.samples.at(-1);
     const [x, y, z] = actor.pos;
     if (last) {
       const dt = time - last.time;
-      if (last.id !== playerId || last.scene !== snapshot.scene_id || snapshot.tick <= last.tick
+      if (last.id !== actorId || last.scene !== snapshot.scene_id || snapshot.tick <= last.tick
           || y !== last.y || actor.eye_height !== last.eyeHeight
           || dt <= 0 || dt > GAP_MS || now - last.arrival > GAP_MS
           || Math.hypot(x-last.x, z-last.z) > Math.min(.48, .016 * dt + .04)) this.clear();
@@ -47,7 +74,7 @@ export class FpsWalkEye {
     // Estimate the server-to-local clock offset from earliest delivery.
     // Let it drift slowly; do not replay jitter in packet arrival times.
     this.offset = this.samples.length ? Math.min(this.offset + .1, now - time) : now - time;
-    this.samples.push({ id:playerId, scene:snapshot.scene_id, tick:snapshot.tick,
+    this.samples.push({ id:actorId, scene:snapshot.scene_id, tick:snapshot.tick,
       x, y, z, eyeHeight:actor.eye_height, time, arrival:now });
     if (this.samples.length > 4) this.samples.shift();
   }
@@ -75,14 +102,10 @@ export class FpsWalkEye {
     const distance = Math.hypot(dx, dz);
     if (!distance) return;
 
-    // Keep even the near-plane corners inside the current body cylinder.
-    // Use a conservative radius for legacy scenes without body_radius.
-    const slope = Math.tan(camera.fov * Math.PI / 360);
-    const corner = camera.near * Math.hypot(1, slope, slope * camera.aspect);
-    const clearance = Math.min(MAX_OFFSET, (actor.body_radius ?? .34) - corner - .01);
+    // Never leave the current capsule, even if the requested FOV is so
+    // wide that its unshifted near plane already exceeds the body radius.
+    const clearance = directionalClearance(camera, actor.body_radius ?? .34, dx/distance, dz/distance);
     if (!(clearance > 0)) return;
-    // Ease the clearance cap over the same playback window. A constant
-    // cap would freeze the first few paints after each fast sprint packet.
     const remaining = Math.min(1, (latest.time - this.cursor) / DELAY_MS);
     const weight = Math.min(1, clearance * remaining / distance);
     camera.position.x += dx * weight;

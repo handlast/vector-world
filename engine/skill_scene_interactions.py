@@ -266,6 +266,7 @@ class GroundTraces:
     LIMIT = 256
     def __init__(self):
         self.paths, self.by_cell, self.last = [], {}, {}
+        self.revision = 0
         self.vector_depth = {}
         # Local terrain heals are ordered, like strokes. The cutoff prevents
         # an old repair from erasing a newly fired Purple over the same place.
@@ -297,6 +298,7 @@ class GroundTraces:
         for xx in range(lo[0],hi[0]+1):
             for zz in range(lo[1],hi[1]+1):
                 self.by_cell.setdefault((xx,zz),set()).add(idx)
+        self.revision += 1
         return True
 
     def restore(self, game, ids, center, radius):
@@ -322,6 +324,7 @@ class GroundTraces:
         for k in covered:
             self.repairs.setdefault(k,[]).append(patch)
         self.repair_count += 1
+        self.revision += 1
         self.last.clear()  # a later substep starts a distinct, post-repair span
         for i in ids:
             i = int(i)

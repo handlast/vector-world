@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 import actor_body_contact
+import duel_roof_routes
 from ai_street_pursuit import Pursuit
 import body_links
 from dataclasses import dataclass
@@ -1375,6 +1376,13 @@ def step_all(game, dt: float) -> list[str]:
         if step_opening_read(game, all_actors, feel, dt):
             return events
     for actor in all_actors:
+        if (getattr(actor, "_duel_roof_route", None) is not None
+                and (getattr(actor, "_player_controlled", False)
+                     or getattr(actor, "_void_lock_sources", None)
+                     or vertical_traversal.immobilized(actor)
+                     or getattr(actor, "ai_telegraph", 0.) > 0.
+                     or math.hypot(*getattr(actor, "knockback_vel", (0., 0.))) > 2.)):
+            duel_roof_routes.clear(actor, game.elapsed)
         if not actor.alive or not getattr(actor, "roster_visible", True):
             continue
         if getattr(actor, "_void_lock_sources", None):
@@ -1403,6 +1411,7 @@ def step_all(game, dt: float) -> list[str]:
         _step_vertical_physics(game, actor, dt)
 
         if actor.identifier in special or actor.identifier in counters:
+            duel_roof_routes.clear(actor, game.elapsed)
             continue
 
         # A windup belongs to the opponent it advertised. Aggro may change
@@ -1423,6 +1432,7 @@ def step_all(game, dt: float) -> list[str]:
             actor._committed_ai_target = None
             target = _select_target(game, actor, all_actors)
         if target is None:
+            duel_roof_routes.clear(actor, game.elapsed)
             actor.ai_target_id = ""
             actor._street_pursuit = None
             continue
@@ -1442,9 +1452,11 @@ def step_all(game, dt: float) -> list[str]:
                     actor.ai_telegraph = 0.0
                     actor.ai_pending_skill = ""
                     actor.ai_cooldown = max(actor.ai_cooldown, 0.9)
+                    duel_roof_routes.clear(actor, game.elapsed)
                     events.append(f"{actor.identifier}:domain_expand:{inst.spec.domain_id}")
                     continue
         if _try_evade_incoming_projectiles(game, actor, dt, events):
+            duel_roof_routes.clear(actor, game.elapsed)
             continue
         profile = resolve_profile(actor)
         contextual_style = actor.preset in CONTEXT_SKILL_PICKERS
@@ -1498,6 +1510,7 @@ def step_all(game, dt: float) -> list[str]:
                             feel.observe_world_slash(game, "blue_step", owner=target.identifier,
                                                      target=actor.identifier, start=before,
                                                      end=_actor_pos(actor))
+                        duel_roof_routes.clear(actor, now)
                         events.append(f"{actor.identifier}:blue_evade:{target.identifier}")
                         continue
 
@@ -1656,6 +1669,10 @@ def step_all(game, dt: float) -> list[str]:
                     from shinjuku_duel import record_completed_duel_skill
                     record_completed_duel_skill(actor, target, skill)
                 actor._chant_hud_release = (skill, actor.ai_cast_count)
+            continue
+
+        if (contextual_style and duel_roof_routes.step(
+                game, actor, target, dist, dt, now, events, _move_actor)):
             continue
 
         if _space_while_recovering(game, actor, target, profile, dt):

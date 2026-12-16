@@ -40,6 +40,7 @@ import vector_surface_relief
 import structural_support_rules
 import debris_batch
 import vec1_environment_delta
+from terrain_substrate import TerrainSubstrate
 from shibuya_materials_128 import (
     MAT16_CRACK_SHIFT,
     VEC1_FLAG_MAT16,
@@ -455,6 +456,7 @@ class ArenaBridge:
             )
 
     def _prepare_vector_stream(self):
+        self._terrain_substrate = None
         self._vec1_delta_buffers = {}  # Scratch belongs to this stream, not the previous scene.
         self.game._metric_height = self._metric_height()
         rasterizer = self.game.rasterizer
@@ -475,6 +477,8 @@ class ArenaBridge:
             return
         env_n = min(len(self.game.world.entity.glyphs), len(rasterizer.positions))
         self._vector_env_count = env_n
+        if self.scene_id in ("tokyo_10km", scramble.SCENE, shibuya_ward.SCENE):
+            self._terrain_substrate = TerrainSubstrate(self.game.world.entity.glyphs, env_n)
         base_pos = rasterizer.positions[:env_n]
         y = base_pos[:, 1]
         is_shinjuku = self.scene_id == "shinjuku_ruins"
@@ -652,6 +656,12 @@ class ArenaBridge:
                         cooldown=1.2,
                     )
 
+        if self._terrain_substrate is not None:
+            if full_env:
+                self._terrain_substrate.note_full(self.game)
+            elif env_delta_count:
+                self._terrain_substrate.note(self.game, env_parts[0])
+
         env_destroyed = self._vector_env_destroyed
         if getattr(self, "_ward_streamer", None) is not None:
             unused = shibuya_ward.ENV_POOL_CAPACITY - self._ward_streamer.used_voxels
@@ -745,6 +755,9 @@ class ArenaBridge:
             return "hit"
         if actor.ai_telegraph > 0.0:
             return "windup"
+        if (getattr(actor, "_duel_roof_route", None) is not None
+                and getattr(actor, "_shift_mode", "normal") == "climb"):
+            return "climb"
         if float(getattr(actor, "_jump_vy", 0.0)) > 0.0:
             return "jump"
         if float(getattr(actor, "_dodge_timer", 0.0)) > 0.0:
@@ -759,6 +772,10 @@ class ArenaBridge:
     def _actor_yaw(self, actor, opponent) -> float:
         if self.skill_ab is not None and actor is self.skill_ab.caster:
             return math.pi  # Face the locked range axis (-Z), not the flank target.
+        route = getattr(actor, "_duel_roof_route", None)
+        if (route is not None and not getattr(actor, "_player_controlled", False)
+                and getattr(actor, "_shift_mode", "normal") == "climb"):
+            return math.atan2(*route.inward)
         if opponent is None:
             return 0.0
         dx = opponent.anchor[0] - actor.anchor[0]
@@ -1395,7 +1412,9 @@ class ArenaBridge:
             )
             for instance in manager.active.values()
         )
+        ground = self._terrain_substrate.consume(self.game.collision) if self._terrain_substrate is not None else None
         return {
+            **({"terrain_substrate": ground} if ground else {}),
             "server_time": round(time.time(), 3),
             # These advance with simulation, not wall time. A paid Furnace
             # wave outlives its domain; the domain clock remains valid then.

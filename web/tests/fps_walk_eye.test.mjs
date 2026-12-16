@@ -15,9 +15,18 @@ function frame(eye, snap, now, aspect = 16/9) {
   camera.position.set(actor.pos[0], actor.pos[1]+actor.eye_height, actor.pos[2]);
   camera.lookAt(1, 4, -5);
   const direction = camera.getWorldDirection(new Vector3());
+  const authority = camera.position.clone();
   const y = camera.position.y;
   eye.present(camera, actor, now);
   assert.equal(camera.position.y, y);
+  if (camera.position.distanceToSquared(authority) > 1e-12) {
+    const h=camera.near*Math.tan(camera.fov*Math.PI/360);
+    for(const sx of [-1,1]) for(const sy of [-1,1]) {
+      const corner=new Vector3(sx*h*aspect,sy*h,-camera.near).applyQuaternion(camera.quaternion)
+        .add(camera.position).sub(authority);
+      assert.ok(Math.hypot(corner.x,corner.z) <= actor.body_radius-.01+1e-9);
+    }
+  }
   assert.ok(camera.getWorldDirection(new Vector3()).distanceTo(direction) < 1e-10);
   return camera.position;
 }
@@ -38,7 +47,7 @@ test("confirmed walk and sprint remain continuous at high display rates, never a
       const x = frame(eye, snap, t).x;
       if (x === previousX) ++held;
       const server = snap.actors[0].pos[0];
-      assert.ok(x >= previousX && x <= server && server-x <= .160001);
+      assert.ok(x >= previousX && x <= server && server-x <= .210001);
       previousX = x;
     }
     assert.ok(held <= Math.max(3, rawHeld*.15), {held,rawHeld,hz,speed});
@@ -51,8 +60,7 @@ test("lateral motion stays inside collision clearance even with a wide lens, the
   eye.push(a,"p",0);
   eye.push(b,"p",20);
   const z = frame(eye,b,22,3).z;
-  const slope = Math.tan(67.5*Math.PI/360);
-  assert.ok(z < .2 && .2-z + .1*Math.hypot(1, slope, 3*slope) <= .34);
+  assert.ok(z < .2);
   assert.equal(frame(eye,b,22,6).z,.2);
   assert.equal(frame(eye,b,40).z,.2);
   assert.equal(frame(eye,b,250).z,.2);
@@ -88,4 +96,80 @@ test("skill input forces an exact eye on the next paint even if packets arrived 
   eye.push(d,"p",60);
   assert.equal(frame(eye,d,61).x,.42);
   assert.equal(frame(eye,d,64).x,.42);
+});
+
+test("AI first-person playback no longer alternates between spring and snaps", () => {
+  for (const speed of [.009, .013175]) {
+    const eye = new FpsWalkEye();
+    let oldX=0, currentX=0, next=0, snap, peak=0, oldPeak=0, held=0, oldHeld=0;
+    const frameMs=1000/240;
+    for (let i=0; i<240; i++) {
+      const now=i*frameMs;
+      while (next<=now) {
+        snap=packet(next, speed*next, {player_controlled:false});
+        eye.push(snap,"p",next,{observing:true});
+        next+=17;
+      }
+      const x=frame(eye,snap,now).x;
+      const authority=snap.actors[0].pos[0];
+      const old=authority-oldX>.14 ? authority : oldX+(authority-oldX)*(1-Math.exp(-26*frameMs/1000));
+      assert.ok(x>=currentX && x<=authority && authority-x<=.210001);
+      if (i>4) {
+        if (x===currentX) held++;
+        if (old===oldX) oldHeld++;
+        peak=Math.max(peak,x-currentX);
+        oldPeak=Math.max(oldPeak,old-oldX);
+      }
+      currentX=x;
+      oldX=old;
+    }
+    assert.ok(peak < .7*oldPeak, {peak,oldPeak,speed});
+    assert.ok(held < .15*oldHeld, {held,oldHeld,speed});
+  }
+});
+
+test("watch role changes, stairs, disruption and discontinuities remain authoritative", () => {
+  for (const next of [
+    packet(20,10,{player_controlled:false}),
+    packet(20,.13,{player_controlled:false,pos:[.13,.001,0]}),
+    packet(20,.13,{player_controlled:false,id:"q"}),
+    packet(20,.13,{player_controlled:false,vertical_speed:-1}),
+    packet(20,.13,{player_controlled:false,pose:"stun"}),
+    packet(20,.13,{player_controlled:false,void_controlled:true}),
+    {...packet(20,.13,{player_controlled:false}),director:{actor_actions:{p:{airborne:true}}}},
+  ]) {
+    const eye=new FpsWalkEye();
+    eye.push(packet(0,0,{player_controlled:false}), "p",0,{observing:true});
+    eye.push(next,next.actors[0].id,20,{observing:true});
+    assert.deepEqual(frame(eye,next,23).toArray(),[next.actors[0].pos[0],next.actors[0].pos[1]+1.74,0]);
+  }
+});
+
+test("normal sprint stays paced through uneven packet arrivals without changing the shot ray", () => {
+  const eye=new FpsWalkEye();
+  const speed=.013175, displayMs=1000/240, delivery=[1,3,-2,0,4,-1];
+  const errors=[];
+  let next=0,j=0,last,snap;
+  for(let i=0;i<480;i++) {
+    const now=i*displayMs;
+    while(next+delivery[j%delivery.length]<=now) {
+      snap=packet(next,speed*next,{locomotion_mode:"sprint"});
+      eye.push(snap,"p",next+delivery[j%delivery.length]);
+      next+=17;
+      j++;
+    }
+    if (!snap) continue;
+    const a=snap.actors[0], cam=new PerspectiveCamera(67.5,16/9,.1,420);
+    cam.position.set(a.pos[0],1.74,0);
+    cam.lookAt(a.pos[0]+3,1.74,0);
+    const q=cam.quaternion.clone();
+    eye.present(cam,a,now);
+    assert.ok(cam.quaternion.equals(q));
+    assert.equal(cam.position.y,1.74);
+    assert.ok(cam.position.x <= a.pos[0] && cam.position.x >= a.pos[0]-.210001);
+    if (now>150) errors.push(Math.abs(cam.position.x-last-speed*displayMs));
+    last=cam.position.x;
+  }
+  errors.sort((a,b)=>a-b);
+  assert.ok(errors[Math.floor(.95*errors.length)] < .045);
 });
