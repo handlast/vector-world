@@ -382,15 +382,12 @@ button:focus-visible, select:focus-visible, summary:focus-visible, #prompt-input
 .message-pill.visible { opacity: 1; }
 body.domain-hud-active .message-pill { top: calc(var(--hud-top) + 141px); }
 
-.winner-banner {
-  position: fixed; z-index: 40; left: 50%; top: 48%; transform: translate(-50%, -50%) scale(.84) skewX(-5deg); width: min(880px, 86vw);
-  padding: 24px 38px 31px; text-align: center; background: linear-gradient(90deg, transparent, rgba(4,5,11,.96) 13%, rgba(4,5,11,.96) 87%, transparent);
-  border-top: 1px solid rgba(255,255,255,.7); border-bottom: 1px solid rgba(255,255,255,.28); opacity: 0; visibility: hidden;
-  transition: opacity .3s, visibility .3s, transform .35s cubic-bezier(.2,.9,.2,1); pointer-events: none;
-}
-.winner-banner.show { opacity: 1; visibility: visible; transform: translate(-50%, -50%) scale(1) skewX(-5deg); }
-.winner-banner small { display: block; font: 800 9px/1 ui-monospace, Consolas, monospace; letter-spacing: .5em; color: var(--gold); }
-.winner-banner strong { display: block; margin-top: 8px; font: italic 900 clamp(38px, 7vw, 92px)/.92 Impact, "Arial Black", sans-serif; letter-spacing: .01em; color: #fff; text-shadow: 7px 0 0 rgba(255,49,95,.58), -7px 0 0 rgba(92,244,255,.4); }
+/* The result replaces the phase readout, never the sightline or pointer. */
+.winner-banner { display: none; pointer-events: none; }
+.winner-banner.show { display: grid; gap: 5px; }
+.phase-panel > .winner-banner.show ~ * { display: none !important; }
+.winner-banner small { color: var(--gold); font-size: 11px; }
+.winner-banner strong { font: italic 900 clamp(11px, 1.25vw, 16px)/1.1 var(--mono); color: #fff; }
 
 .speed-lines {
   position: fixed; inset: 0; z-index: 7; pointer-events: none; opacity: 0;

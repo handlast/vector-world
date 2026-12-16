@@ -39,6 +39,7 @@
       <div class="domain-buffs" id="gojo-buffs" aria-label="五条悟的领域状态" hidden></div>
     </section>
     <section class="phase-panel" aria-label="对决阶段">
+      <div class="winner-banner" id="winner-banner" role="status"><strong></strong><small>对局结束 · <kbd>N</kbd> 重开</small></div>
       <div class="phase-heading">
         <span class="versus" aria-hidden="true">VS</span>
         <span class="phase-number">PHASE <b id="phase-value">1</b></span>
@@ -97,8 +98,8 @@
       <button id="slowmo-btn" class="utility-button" type="button" title="T：0.25x 子弹时间">
         <kbd>T</kbd><span>子弹时间</span>
       </button>
-      <button id="reset-btn" class="utility-button" type="button" title="重置战局（非第一视角操控时可按 R）">
-        <kbd>R</kbd><span>重置</span>
+      <button id="reset-btn" class="utility-button" type="button" title="N：重置战局">
+        <kbd>N</kbd><span>重置</span>
       </button>
       <select id="scene-select" aria-label="切换场景">
         <option value="shinjuku_ruins">新宿决战废墟</option>
@@ -177,7 +178,6 @@
   <div id="ab-readout" class="ab-readout" hidden></div>
 
   <div class="message-pill" id="message-pill">ANIME ARENA ONLINE</div>
-  <div class="winner-banner" id="winner-banner"><small>FINAL VERDICT</small><strong></strong></div>
   <div class="speed-lines" id="speed-lines"></div>
   <div id="world-slash-readout" aria-live="polite" hidden></div>
   <div class="toast" id="toast" role="status"></div>

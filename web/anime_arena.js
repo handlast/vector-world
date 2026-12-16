@@ -46,7 +46,7 @@ import { ScrambleDirectorSight } from "/arena/scramble_director_sight.js";
 import { CinematicCameraRig } from "/cinematic_camera_rig.js";
 import { autonomousDuel, cinematicSubjects } from "/arena/duel_motion_and_camera_framing.js";
 import { tenShadowsLabels } from "/ten_shadows_status.js";
-import { bindFpsPointers, FpsControls, fpsSight, lookAfterDelta } from "/fps_controls.js";
+import { arenaKey, isDuelKey, roundKeyCommand, bindFpsPointers, FpsControls, fpsSight, lookAfterDelta } from "/fps_controls.js";
 import { selectFpsLockTarget, trackFpsLockTarget } from "/arena/fps_target_lock.js";
 import { TerrainSubstrate } from "/arena/terrain_substrate.js";
 import { FpsWalkEye } from "/arena/fps_walk_eye.js";
@@ -344,8 +344,8 @@ function renderFpsSkillbar(preset, watching = false) {
     return;
   }
   const slots = isSukuna
-    ? [["1","解·按住","dismantle"],["2","捌·按住","cleave"],["3","灶／灶·开","fuga_flame"],["F","借楼突击","terrain_vault"],["5","伏魔御厨子","malevolent_shrine"],["6","世界斩","world_cutting_slash"],["R","反转","rct"],["G","换五条","swap_actor"]]
-    : [["1","苍 · 点按引爆／按住操控","lapse_blue"],["2","赫","reversal_red"],["3","虚式茈","hollow_purple"],["F","苍移/借楼","terrain_vault"],["5","无量空处","unlimited_void"],["6","无限制茈","unlimited_purple"],["7","落花","falling_blossom_emotion"],["8","缩域","shrink_domain"],["R","反转","rct"],["G","换宿傩","swap_actor"]];
+    ? [["1","解·按住","dismantle"],["2","捌·按住","cleave"],["3","灶／灶·开","fuga_flame"],["9","借楼突击","terrain_vault"],["5","伏魔御厨子","malevolent_shrine"],["6","世界斩","world_cutting_slash"],["R","反转","rct"],["G","换五条","swap_actor"]]
+    : [["1","苍 · 点按引爆／按住操控","lapse_blue"],["2","赫","reversal_red"],["3","虚式茈","hollow_purple"],["9","苍移/借楼","terrain_vault"],["5","无量空处","unlimited_void"],["6","无限制茈","unlimited_purple"],["7","落花","falling_blossom_emotion"],["8","缩域","shrink_domain"],["R","反转","rct"],["G","换宿傩","swap_actor"]];
   const action = ([k, lbl, icon]) => `<button type="button" class="fps-slot" data-fps-key="${k}"${k === "5" ? " data-domain-slot" : ""} aria-label="${lbl}"><kbd>${k}</kbd>${skillPixelMarkup(icon)}${lbl}${!isSukuna && (k==="1" || k==="2") ? "<small data-technique-state></small>" : ""}${k==="Shift" ? "<small data-dash-cooldown></small>" : ""}</button>`;
   fpsUi.bar.innerHTML = `<span class="fps-who">${name} · 玩家第一视角</span>` +
     [...slots, ["LMB","平A","basic_attack"], ["Tab","锁定目标","swap_actor"], ["Shift","点按冲刺 · 按住疾跑／爬墙","dash"]].map(action).join("");
@@ -456,6 +456,7 @@ const impactPulses = new ImpactPulseTracker();
 const sceneFrames = new ArenaSceneFrames();
 let sceneFrameTimer = null;
 let manualSceneFrameRequest = false;
+let fullFrameTimedOut = false;
 const SCENE_FRAME_TIMEOUT = 1500;
 let lastImpactKind = "";
 let hitstopUntil = 0;
@@ -2241,7 +2242,7 @@ function setCameraMode(mode) {
     if (controlled) setPlayerFpsActor(controlled);
     showToast(window.matchMedia("(pointer: coarse)").matches
       ? "左侧滑动移动 · 右侧拖动转向、轻点平A · 点技能栏施术或瞬步"
-      : "鼠标转向（未锁定时拖动） · 左键平A · Tab 锁定／解锁 · WASD 移动 · Shift 轻按冲刺／按住疾跑，迎墙攀附 · 1–6 结印 · G 换人 · P 退出");
+      : "鼠标转向（未锁定时拖动） · 左键平A · Tab 锁定／解锁 · WASD 移动 · Shift 轻按冲刺／按住疾跑，迎墙攀附 · 9 借楼 · R 反转 · N 重开 · G 换人 · P 退出");
   } else if (isSpectator) {
     spectatorAutoFollow = true;
     spectatorActorId = "";
@@ -2262,7 +2263,7 @@ function castFpsSlot(key) {
   const queued = send({
     type: "player_control",
     actor_id: playerActorId,
-    skill_key: key === "F" ? "f" : key,
+    skill_key: key,
     ...fpsSight(fpsYaw,fpsPitch),
     active: true,
   });
@@ -2330,12 +2331,18 @@ function thirdPersonPrimaryAttack() {
   if (actor) send({type:"player_attack", actor_id:actor.id});
 }
 
-function requestRecovery() {
-  if (!fpsInputEnabled() || !playerActorId) return;
-  const status = state?.actors?.find(a => a.id === playerActorId)?.domain_status;
-  // Keep the R key for burnout if both recovery paths are available.
-  const repair = status?.arm_rct && !(status.burnout_remaining > 0);
-  send({type: repair ? "rct_arm_recovery" : "rct_ct_recovery", actor_id:playerActorId});
+function useRoundShortcut(key) {
+  if (!ui.promptDock.hidden || !skillAB.dock.hidden || document.hidden
+      || skillAB.active || skillAB.request) return;
+  // A missing full snapshot leaves the old scene gated. Once automatic
+  // retry is exhausted, allow exactly the advertised manual restart.
+  const retry = key === "n" && fullFrameTimedOut && !manualSceneFrameRequest;
+  if (sceneFramePending() && !retry) return;
+  const command = roundKeyCommand(key, cameraMode, state, playerActorId);
+  if (command) {
+    if (send(command) && command.type === "reset") showToast("正在重开战局…");
+  } else if (state?.winner) showToast("对局结束 · 按 N 重开");
+  else if (cameraMode !== "player") showToast("R 为玩家反转术式 · 按 N 重开");
 }
 
 function fpsPrimaryAttack() {
@@ -2431,7 +2438,7 @@ function updateCamera(dt) {
     if (state && cameraMode === "player" && playerActorId && !sceneFramePending()) {
       setCameraMode("cinematic");
       playerActorId = "";
-      showToast("角色已退场 · 按 R 重开");
+      showToast("角色已退场 · 按 N 重开");
     }
     fpsHands.setVisible(false);
     if (controls.enabled) controls.update();
@@ -2479,7 +2486,7 @@ function updateCamera(dt) {
       if (playerActorId && !sceneFramePending()) {
         setCameraMode("cinematic");
         playerActorId = "";
-        showToast("角色已退场 · 按 R 重开");
+        showToast("角色已退场 · 按 N 重开");
       }
       fpsHands.setVisible(false);
       return;
@@ -2974,7 +2981,7 @@ function connectWebSocket() {
   manualSceneFrameRequest = false;
   let earlyFullFrame = null;
   let retriedFullFrame = false;
-  let fullFrameTimedOut = false;
+  fullFrameTimedOut = false;
   connection.binaryType = "arraybuffer";
   connection.addEventListener("open", () => {
     if (socket !== connection) return;
@@ -3021,6 +3028,10 @@ function connectWebSocket() {
         if (!fullFrameTimedOut) ui.socketStatus.textContent = "等待完整向量场景";
       }
       if (skillAB.acknowledge(payload)) return;
+      if (payload.ok && typeof payload.scene_id === "string") {
+        ui.toast.classList.remove("show");
+        return;
+      }
       if (cameraMode === "player" && !skillAB.active && !sceneFramePending()) {
         fpsFeel.acknowledge(payload, playerActorId, fpsInput.axes(pressedKeys).strafe);
       }
@@ -3107,6 +3118,8 @@ function connectWebSocket() {
         if (payload.blocked) showToast("瞬步被障碍截停");
         return;
       }
+      // A keyup must not replace recovery feedback with "术式注入成功".
+      if (payload.ok && payload.command === "walk_stop") return;
       // Movement/lease acknowledgements aren't ability confirmations.
       if (payload.ok && typeof payload.actor === "string" && Array.isArray(payload.pos)
         && typeof payload.blocked === "boolean" && !payload.message && !payload.summary) return;
@@ -3684,7 +3697,8 @@ function bindUi() {
       ui.promptToggle.focus();
       return;
     }
-    if (event.target.closest("input, textarea, select")) return;
+    if (event.repeat || event.isComposing || event.ctrlKey || event.metaKey || event.altKey
+      || event.target.closest("input, textarea, select, [contenteditable]")) return;
     if (event.key.toLowerCase() === "h") {
       const clean = document.body.classList.toggle("cinema-clean");
       if (clean) setPromptDock(false);
@@ -3696,34 +3710,31 @@ function bindUi() {
     }
   });
   window.addEventListener("keydown", (event) => {
-    // Shift changes "1" to "!" in a sprint; pair both edges by physical key.
-    const key = event.code === "Digit1" ? "1" : event.key.toLowerCase();
+    const key = arenaKey(event);
     if (skillAB.active || skillAB.request) return;
-    if (event.target.closest("input, textarea, select")
+    if (event.target.closest("input, textarea, select, [contenteditable]")
       || (key === " " && event.target.closest("button, summary"))) return;
     if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
-    if (key === "tab" && !event.shiftKey && !event.target.closest("[contenteditable]")
+    if (key === "tab" && !event.shiftKey
         && fpsInputEnabled() && playerActorId) {
       event.preventDefault();
       if (!event.repeat) toggleFpsLockTarget();
       return;
     }
     if (cameraMode === "player" && (!ui.promptDock.hidden || !skillAB.dock.hidden)) return;
-    if (sceneFramePending() && (
-      /^[j1-6 ]$|^shift$/.test(key) || (cameraMode === "player" && /^[wasdr]$/.test(key))
-    )) {
+    if ((cameraMode === "spectate" || sceneFramePending()) && isDuelKey(key)) {
       event.preventDefault();
       return;
     }
-    // Watching is read-only, including keys that would otherwise take control
-    // implicitly (skills 1–6), move, dash or punch.
-    if (cameraMode === "spectate" && /^[wasdqejr1-6 ]$|^shift$|^arrow/.test(key)) {
+    if (event.repeat && ["c", "v", "m"].includes(key)) {
       event.preventDefault();
       return;
     }
     if (["w", "a", "s", "d", "q", "e", "arrowup", "arrowdown", "arrowleft", "arrowright"].includes(key)) {
       pressedKeys.add(key);
-      if (!event.repeat && fpsInputEnabled() && ["w","a","s","d"].includes(key)) sendPlayerMovement();
+      // A direction edge cannot wait for the next 45 ms walk refresh:
+      // keyup may cancel that timer before a short tap has been sent.
+      if (!event.repeat && fpsInputEnabled() && ["w","a","s","d"].includes(key)) sendPlayerMovement(true, true);
       event.preventDefault();
     } else if (key === "j") {
       event.preventDefault();
@@ -3744,22 +3755,20 @@ function bindUi() {
     } else if (key === "f") {
       event.preventDefault();
       if (event.repeat) return;
-      if (cameraMode === "player") castFpsSlot("f");
-      else toggleFixedObserver();
+      toggleFixedObserver();
+    } else if (key === "9" && cameraMode === "player") {
+      event.preventDefault();
+      if (!event.repeat) castFpsSlot("9");
     } else if (key === "t") {
       event.preventDefault();
       // Keep the explicit training button. A stray T next to R during play
       // may restore normal speed, never leave a fight stuck at 0.25x.
       if (event.repeat || (cameraMode === "player" && !(state?.time_scale < .99))) return;
       send({ type: "toggle_slowmo", restore_only: cameraMode === "player" });
-    } else if (key === "r") {
+    } else if (key === "r" || key === "n") {
       event.preventDefault();
       if (event.repeat) return;
-      if (cameraMode === "player" && playerActorId) {
-        requestRecovery();
-      } else {
-        send({ type: "reset" });
-      }
+      useRoundShortcut(key);
     } else if (key === "c") {
       event.preventDefault();
       cycleCameraMode();
@@ -3791,7 +3800,7 @@ function bindUi() {
           setPlayerFpsActor(nextActor);
         }
       }
-    } else if (key === "b" || key === "v" || ["1", "2", "3", "4", "5", "6", "7", "8"].includes(key)) {
+    } else if (key === "b" || ["1", "2", "3", "4", "5", "6", "7", "8"].includes(key)) {
       event.preventDefault();
       if (event.repeat) return;
       if (cameraMode !== "player") setCameraMode("player");
@@ -3801,11 +3810,11 @@ function bindUi() {
         startSlashHold(key === "1" ? "dismantle" : "cleave", "key:" + key);
         return;
       }
-      castFpsSlot(key === "b" ? "7" : (key === "v" ? "8" : key));
+      castFpsSlot(key === "b" ? "7" : key);
     }
   });
   window.addEventListener("keyup", (event) => {
-    const k = event.code === "Digit1" ? "1" : event.key.toLowerCase();
+    const k = arenaKey(event);
     if (k === "1") endBlue("release", "key:1");
     if (k === "1" || k === "2") finishSlashHold("release", "key:" + k);
     const hadShift = k === "shift" && pressedKeys.has("shift");
@@ -3860,7 +3869,7 @@ function bindUi() {
     else if (key==="Shift") { if (!e.detail) { sendPlayerShift("down"); sendPlayerShift("up", fpsSight(fpsYaw, fpsPitch)); } }
     else if (key==="Tab") toggleFpsLockTarget();
     else if(key==="LMB") fpsPrimaryAttack();
-    else if(key==="R") requestRecovery();
+    else if(key==="R") useRoundShortcut("r");
     else if(key==="G") {
       const next=state?.actors?.find(a=>a.id!==playerActorId && isFpsDuelist(a));
       if(next) setPlayerFpsActor(next);
@@ -3911,7 +3920,7 @@ function bindUi() {
     if (dist < 6) thirdPersonPrimaryAttack();
   });
   ui.slowmo.addEventListener("click", () => send({ type: "toggle_slowmo" }));
-  ui.reset.addEventListener("click", () => send({ type: "reset" }));
+  ui.reset.addEventListener("click", () => useRoundShortcut("n"));
   ui.scene.addEventListener("change", () => {
     requestedSurveyScene = "";
     if (!skillAB.active && [SCRAMBLE, SHIBUYA_WARD].includes(ui.scene.value)) {

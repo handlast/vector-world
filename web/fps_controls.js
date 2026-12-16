@@ -1,3 +1,23 @@
+// Resolve both edges by the physical number row: Shift+2 can go down as
+// "@" but come up as "2" when sprint is released first (and vice versa).
+export function arenaKey({ code, key }) {
+  return /^Digit[1-9]$/.test(code) ? code.slice(-1) : key.toLowerCase();
+}
+
+// All duel commands, including shortcuts that implicitly take control.
+// R and N have separate routing below: neither can transfer control.
+export function isDuelKey(key) {
+  return /^[wasdqejb1-9 ]$|^shift$|^arrow/.test(key);
+}
+
+export function roundKeyCommand(key, mode, state, playerId) {
+  if (key === "n") return { type: "reset" };
+  if (key !== "r" || mode !== "player" || state?.winner || !playerId) return null;
+  const status = state?.actors?.find(a => a.id === playerId)?.domain_status;
+  const repair = status?.arm_rct && !(status.burnout_remaining > 0);
+  return { type: repair ? "rct_arm_recovery" : "rct_ct_recovery", actor_id: playerId };
+}
+
 // Input intent only. The bridge always owns the player's position and sweeps:
 // no client-side blink, movement extrapolation or collision proxy.
 export class FpsControls {

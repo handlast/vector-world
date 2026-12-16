@@ -166,10 +166,15 @@ def controls(page, stream):
     def fresh_pair():
         # Independent tests should not inherit the end of a long fight.
         first = page.evaluate("__ANIME_ARENA__.state.actors[0]?.id")
+        marker = len(stream.commands)
         page.keyboard.press("r")
+        page.keyboard.down("n")
+        page.keyboard.down("n")  # keyboard repeat must not start a second round
+        page.keyboard.up("n")
         page.wait_for_function("""first => __ANIME_ARENA__.diagnostics.survey?.ready &&
             __ANIME_ARENA__.state.actors.length === 2 && __ANIME_ARENA__.state.actors[0].id !== first""",
             arg=first, timeout=45000)
+        check("unexpected restart/input", [c["type"] for c in stream.commands[marker:]] == ["reset"])
 
     fresh_pair()
     fixed = sample("f", "fixed", "fixed")
@@ -185,9 +190,11 @@ def controls(page, stream):
     check("orbit drift", math.dist(idle[0]["view"]["position"], idle[-1]["view"]["position"]) < .001)
     watch = sample("o", "watch", "spectate")
     check("spectate took control or lost hands", all(s["hands"] and s["pov"] and not s["player"] and matches_first_person(s) for s in watch))
-    page.keyboard.press("2")
+    marker = len(stream.commands)
+    for key in ("2", "7", "8", "9", "b", "r"):
+        page.keyboard.press(key)
     sample("o", "watchExit", "cinematic")
-    check("spectator sent gameplay input", all(c["type"] == "reset" for c in stream.commands))
+    check("spectator sent gameplay input or reset", len(stream.commands) == marker)
     fresh_pair()
     start = len(stream.commands)
     page.keyboard.press("p")
