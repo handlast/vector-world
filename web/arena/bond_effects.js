@@ -106,7 +106,8 @@ export class BondEffects {
     const ahead=(a,b,c)=>[x+Math.cos(dir)*a+Math.sin(dir)*c,chest+b,z-Math.sin(dir)*a+Math.cos(dir)*c];
     if(id==="pair_beam"&&point){
       const origin=ahead(.22*h,0,.4);
-      this.line(origin,point,.29*fade,IVORY);
+      const support=actor.preset==="rika";
+      this.line(origin,point,(support?.11:.29)*fade,support?GOLD:IVORY);
       for(let i=0;i<3;i++){
         const arc=f=>{const a=i*2.1+f*9+5*p;return [
           x+(point[0]-x)*f+.24*Math.cos(a),

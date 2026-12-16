@@ -11,7 +11,7 @@ def release(game, actor, skill, *, point=None, amount=0., recovery=.42):
 
 
 def sample(actor, now, windup=None, chant=None):
-    cast = getattr(actor, "_pair_cast", None)
+    cast = getattr(actor, "_pair_cast", None) or getattr(actor, "_pair_assist", None)
     if cast:
         return {"skill": cast.skill, "stage": "windup", "p": round(max(0., min(1.,
                 (now - cast.start) / (cast.due - cast.start))), 4)}

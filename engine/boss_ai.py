@@ -1395,10 +1395,11 @@ def step_all(game, dt: float) -> list[str]:
 
     events: list[str] = list(proj_events) + [f"{k}:domain_expand:{v}" for k,v in counters.items()]
     special = set()
-    if getattr(game, "duel_preset", None) == "shinjuku":
+    encounter = getattr(game, "duel_preset", None)
+    if encounter in ("shinjuku", "yuta"):
         from shinjuku_duel import step_opening_read, step_ten_shadows
         special = step_ten_shadows(game, dt, events)
-        if step_opening_read(game, all_actors, feel, dt):
+        if encounter == "shinjuku" and step_opening_read(game, all_actors, feel, dt):
             return events
     for actor in all_actors:
         if (getattr(actor, "_duel_roof_route", None) is not None
@@ -1435,6 +1436,11 @@ def step_all(game, dt: float) -> list[str]:
 
         _step_knockback_and_wall_slam(game, actor, dt)
         _step_vertical_physics(game, actor, dt)
+
+        if actor.preset == "rika" and getattr(actor, "_pair_assist", None):
+            # An idle ally may jointly charge, but can never begin a claw
+            # mid-charge. Impact, gravity and time locks still run above.
+            continue
 
         if actor.identifier in special or actor.identifier in counters:
             duel_roof_routes.clear(actor, game.elapsed)
@@ -1903,6 +1909,14 @@ def step_all(game, dt: float) -> list[str]:
                 actor._cleave_ai_windup_id = f"{actor.identifier}:ai-cleave:{round(now * 1000)}"
             actor.ai_pending_skill = picked
             actor.ai_telegraph = profile.telegraph_time
+            if actor.preset == "yuta_okkotsu" and picked == "pair_beam":
+                import yuta_combat
+                beam = yuta_combat.coordinate_beam(game, actor)
+                if beam is None:
+                    actor.ai_pending_skill, actor.ai_telegraph = "", 0.
+                    actor._committed_ai_target = None
+                else:
+                    actor.ai_telegraph = beam.due - beam.start
 
     combat_feel.step_actor_animations(game, dt, float(getattr(game, "elapsed", 0.0)))
     _separate_overlapping_actors(game, all_actors)

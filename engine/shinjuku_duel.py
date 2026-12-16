@@ -966,3 +966,5 @@ def register_shinjuku_bosses():
     for preset in (GOJO_PRESET, SUKUNA_PRESET, AGITO_PRESET):
         boss_ai.CUSTOM_CAST_HOOKS[preset] = _shinjuku_on_cast
     boss_ai.CONFIRMED_HIT_OBSERVERS[GOJO_PRESET] = _record_shinjuku_hit
+    for preset in (yuta_combat.YUTA, yuta_combat.RIKA):
+        boss_ai.CONFIRMED_HIT_OBSERVERS[preset] = observe_shadow_hit

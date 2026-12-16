@@ -1,6 +1,24 @@
 // Presentation budget only: CSS size, camera matrices, input and VEC1 slots
 // are never changed. Moderate resolution changes beat dropping input frames.
 const SCALES = [1, 0.85, 0.72, 0.62];
+export const fpsRenderRatio = (baseRatio, tier) => Math.round(baseRatio * SCALES[tier] * 100) / 100;
+
+// Canvas allocation can synchronously wait on GPU work. The automatic
+// budget can recommend a new ratio during combat, not resize the canvas.
+export function createSceneDrawingRatio(initial, onCommit) {
+  let requested = initial, applied = initial;
+  return {
+    request(value) { requested = value; },
+    commit() {
+      if (requested === applied) return false;
+      onCommit(requested);
+      applied = requested;
+      return true;
+    },
+    get state() { return { requested, applied }; },
+  };
+}
+
 const MIN_DOWNSHIFT_MS = 500;
 const MIN_UPSHIFT_MS = 4800;
 
@@ -12,7 +30,7 @@ export function createFpsRenderBudget({ baseRatio, mode = "auto", onRatio }) {
   let up = 0;
   let events = 0;
 
-  const ratioFor = (i) => Math.round(baseRatio * SCALES[i] * 100) / 100;
+  const ratioFor = (i) => fpsRenderRatio(baseRatio, i);
   function apply(next, now) {
     down = 0;
     up = 0;

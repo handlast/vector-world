@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createFpsRenderBudget } from "../arena/fps_render_budget.js";
+import { createFpsRenderBudget, createSceneDrawingRatio } from "../arena/fps_render_budget.js";
 
 function harness(mode = "auto") {
   const changes = [];
@@ -47,4 +47,17 @@ test("fixed comparison, and explicit fast mode do not oscillate", () => {
   assert.deepEqual(fast.changes, [0.9]);
   fast.steps(17, 1, false);
   assert.deepEqual(fast.changes, [0.9, 1.25]);
+});
+
+test("automatic gameplay requests cause a single resize at the scene boundary, not per frame", () => {
+  const applied = [];
+  const drawing = createSceneDrawingRatio(1.25, ratio => applied.push(ratio));
+  const budget = createFpsRenderBudget({baseRatio:1.25,onRatio:value => drawing.request(value)});
+  for (let i=0;i<120;i++) budget.sample(i*33,33,true);
+  assert.equal(drawing.state.requested,0.78);
+  assert.equal(drawing.state.applied,1.25);
+  assert.deepEqual(applied,[]);
+  assert.equal(drawing.commit(),true);
+  assert.deepEqual(applied,[0.78]);
+  assert.equal(drawing.commit(),false);
 });

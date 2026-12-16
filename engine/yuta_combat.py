@@ -11,6 +11,7 @@ import boss_ai
 import domain_engine
 import skill_scene_interactions as scene
 import web_fps_aim as aim
+import vertical_traversal
 import world_boss
 import world_runtime
 
@@ -18,6 +19,8 @@ YUTA, RIKA, DOMAIN = "yuta_okkotsu", "rika", "authentic_mutual_love"
 BOND, VOICE, BEAM, DRAW, ICE, CUT = "rika_link", "cursed_speech", "pair_beam", "draw_copy", "thin_ice", "copied_cut"
 SLASHES = ("iaido", "return_cut", "crescent")
 CLAW, POUND = "rika_claw", "rika_slam"
+BEAM_LINK = 7.0
+BEAM_ERRORS = {"need_rika", "rika_out_of_link", "rika_link_blocked", "rika_interrupted", "rika_busy"}
 SLOTS = {"1": BOND, "2": VOICE, "3": BEAM, "4": DRAW, "5": DOMAIN, "6": ICE}
 # distance, wind-up, recovery, cooldown, CE, damage, resistance channel
 MOVES = {
@@ -73,6 +76,48 @@ def companion(game, actor):
     ally = game.roster.actors.get(getattr(actor, "_rika_id", None))
     if ally and ally.alive and ally.roster_visible and game.elapsed < ally._bond_until:
         return ally
+
+
+def beam_reason(game, actor):
+    ally = companion(game, actor)
+    if ally is None:
+        return "need_rika"
+    if vertical_traversal.immobilized(ally) or domain_engine.void_controlled(ally):
+        return "rika_interrupted"
+    if (getattr(ally, "ai_telegraph", 0.) > 0.
+            or game.elapsed < getattr(ally, "_pair_recover", 0.)):
+        return "rika_busy"
+    origin, partner = chest(game, actor), chest(game, ally)
+    if math.dist(origin, partner) > BEAM_LINK:
+        return "rika_out_of_link"
+    if not scene.clear_segment(game, origin, partner, reach=BEAM_LINK):
+        return "rika_link_blocked"
+
+
+def coordinate_beam(game, actor, direction=(0., 0., 1.)):
+    why = beam_reason(game, actor)
+    if why:
+        return None
+    ally = companion(game, actor)
+    now = game.elapsed
+    cast = Cast(BEAM, now, now + MOVES[BEAM][1], direction)
+    actor._beam_ally = ally.identifier
+    actor._beam_failure = None
+    ally._pair_assist = cast
+    return cast
+
+
+def clear_beam(game, actor, why=None):
+    ally = game.roster.actors.get(getattr(actor, "_beam_ally", None))
+    actor._beam_ally = None
+    if ally is not None:
+        ally._pair_assist = None
+    if why:
+        actor._beam_failure = why, game.elapsed + 1.45
+
+
+def committed_partner(game, actor):
+    return (companion(game, actor) if getattr(actor, "_beam_ally", None) else None)
 
 
 def summon(game, actor):
@@ -135,6 +180,8 @@ def status(game, actor):
     dom, ally = field(game, actor), companion(game, actor)
     return {"bond": round(ally._bond_until-game.elapsed, 1) if ally else 0,
             "spent": bool(getattr(actor, "_rika_id", None)),
+            **({"beam_cancel": actor._beam_failure[0]}
+               if getattr(actor, "_beam_failure", None) and game.elapsed < actor._beam_failure[1] else {}),
             "cooldowns": {k: round(t-game.elapsed, 2) for k, t in getattr(actor, "_pair_cd", {}).items()
                           if t > game.elapsed},
             "held": dom._held if dom else None, "near": nearest(game, actor, dom),
@@ -148,8 +195,8 @@ def reason(game, actor, move, *, copied=False):
         return "ct_burnout"
     if move == BOND and getattr(actor, "_rika_id", None):
         return "bond_spent"
-    if move == BEAM and not companion(game, actor):
-        return "need_rika"
+    if move == BEAM and (why := beam_reason(game, actor)):
+        return why
     if move in (VOICE, ICE) and not copied and not companion(game, actor):
         return "need_rika"
     if not copied and game.elapsed < getattr(actor, "_pair_cd", {}).get(move, 0.):
@@ -162,6 +209,13 @@ def reason(game, actor, move, *, copied=False):
 def resolve(game, actor, move, target, point, *, copied=False):
     reach, _, recovery, cd, cost, _, _ = MOVES[move]
     amount = 0.
+    ally = None
+    if move == BEAM:
+        why = beam_reason(game, actor)
+        ally = committed_partner(game, actor)
+        clear_beam(game, actor, why if why else None if ally else "rika_interrupted")
+        if why or ally is None:
+            return False
     if move == BOND:
         if not summon(game, actor):
             return False
@@ -171,8 +225,10 @@ def resolve(game, actor, move, target, point, *, copied=False):
                                                boss_ai.resolve_profile(actor), impact=(point, tuple(x-y for x, y in zip(point, chest(game, actor)))))
         if amount > 0 and move == VOICE:
             target.time_lock_remaining = max(target.time_lock_remaining, .85)
-    if move == BEAM:
-        actor_cues.release(game, companion(game, actor), move, recovery=recovery)
+    if ally is not None:
+        actor_cues.release(game, ally, move, point=chest(game, actor), recovery=recovery)
+        ally.ai_cooldown = max(ally.ai_cooldown, recovery)
+        ally._pair_recover = game.elapsed + recovery
     if not copied:
         actor._pair_cd = {**getattr(actor, "_pair_cd", {}), move: game.elapsed + cd}
         if cost:
@@ -236,7 +292,9 @@ def command(bridge, actor, key, sight):
         return ack(False, "aim_required")
     if copied:
         copied._held = None
-    actor._pair_cast = Cast(move, now, now+MOVES[move][1], sight.direction if sight else (0, 0, 1), copied)
+    direction = sight.direction if sight else (0., 0., 1.)
+    actor._pair_cast = coordinate_beam(game, actor, direction) if move == BEAM else Cast(
+        move, now, now+MOVES[move][1], direction, copied)
     if key == "LMB":
         actor._pair_step, actor._pair_chain = (step+1) % 3, now+1.25
     return {**ack(), "windup": MOVES[move][1]}
@@ -245,6 +303,22 @@ def command(bridge, actor, key, sight):
 def advance(bridge):
     game = bridge.game
     for actor in list(game.roster.actors.values()):
+        if getattr(actor, "_beam_ally", None):
+            cast = getattr(actor, "_pair_cast", None)
+            manual_beam = cast and cast.skill == BEAM and getattr(actor, "_player_controlled", False)
+            ai_beam = (not getattr(actor, "_player_controlled", False)
+                       and actor.ai_pending_skill == BEAM and actor.ai_telegraph > 0.)
+            why = (beam_reason(game, actor) if (manual_beam or ai_beam) and actor.alive
+                   and not vertical_traversal.immobilized(actor)
+                   and not domain_engine.void_controlled(actor) else "rika_interrupted")
+            if why:
+                clear_beam(game, actor, why)
+                if cast and cast.skill == BEAM:
+                    actor._pair_cast = None
+                if actor.ai_pending_skill == BEAM:
+                    actor.ai_pending_skill = ""
+                    actor.ai_telegraph = 0.
+                    actor._committed_ai_target = None
         owner_id = getattr(actor, "_bond_owner", None)
         if owner_id and actor.alive:
             owner = game.roster.actors.get(owner_id)
@@ -259,6 +333,8 @@ def advance(bridge):
                 or (cast.field and field(game, actor) is not cast.field)
                 or reason(game, actor, cast.skill, copied=bool(cast.field))):
             actor._pair_cast = None
+            if cast.skill == BEAM:
+                clear_beam(game, actor, reason(game, actor, BEAM) or "rika_interrupted")
             continue
         if game.elapsed < cast.due:
             continue
@@ -267,7 +343,8 @@ def advance(bridge):
         sight = aim.Sight(start, cast.direction)
         distance, target, _ = aim.trace(bridge, actor, sight, MOVES[cast.skill][0])
         if not resolve(game, actor, cast.skill, target, sight.point(distance), copied=bool(cast.field)):
-            bridge.event_feed.append({"text": "「里香」周围没有落脚点", "t": game.elapsed})
+            if cast.skill == BOND:
+                bridge.event_feed.append({"text": "「里香」周围没有落脚点", "t": game.elapsed})
 
 
 def pick(actor, target, profile, *, game=None):
@@ -296,9 +373,14 @@ def ai_release(game, actor, target, move):
             actor_cues.release(game, actor, move, recovery=.52)
             return True
         return False
-    if move not in MOVES or reason(game, actor, move):
+    why = reason(game, actor, move) if move in MOVES else "unknown_skill"
+    if why:
+        if move == BEAM:
+            clear_beam(game, actor, why if why in BEAM_ERRORS else "rika_interrupted")
         return False
     origin, point = chest(game, actor), chest(game, target)
     if move != BOND and not scene.clear_segment(game, origin, point, reach=MOVES[move][0]):
+        if move == BEAM:
+            clear_beam(game, actor, "rika_link_blocked")
         return False
     return resolve(game, actor, move, target, point)

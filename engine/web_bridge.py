@@ -422,6 +422,7 @@ class ArenaBridge:
     @_bridge_locked
     def close(self):
         self._walk_intent = None
+        self._fresh_walk_received = False
         if self.game is not None:
             try:
                 shibuya_ward.release_runtime(self.game.world)
@@ -1007,7 +1008,9 @@ class ArenaBridge:
                 }
                 if pending_skill == "cleave":
                     skill_windup["id"] = getattr(actor, "_cleave_ai_windup_id", skill_windup["id"])
-                skill_windup["duration"] = boss_ai.resolve_profile(actor).telegraph_time
+                skill_windup["duration"] = (yuta_combat.MOVES[yuta_combat.BEAM][1]
+                                            if actor.preset == yuta_combat.YUTA and pending_skill == yuta_combat.BEAM
+                                            else boss_ai.resolve_profile(actor).telegraph_time)
             release = getattr(actor, "_cleave_release", None)
             skill_release = boss_ai.cleave_release_state(release, now)
             sources = sorted(getattr(actor, "_void_lock_sources", ()))
@@ -1583,23 +1586,26 @@ class ArenaBridge:
 
     @_bridge_locked
     def advance(self, dt: float):
+        walk_received = getattr(self, "_fresh_walk_received", False)
+        self._fresh_walk_received = False
         if self.skill_ab is not None:
             self.skill_ab.step(self, max(0.0, min(0.08, float(dt))))
             return
-        # A live first-person fight should not lose simulation time to the
-        # per-tick 80 ms physics cap on a brief WebSocket hitch. Run at most
-        # one extra tick, without carrying debt or replaying stale walk input.
-        # Long stalls, deliberate slow motion and spectator playback keep the
-        # original single capped tick.
+        # The websocket reads input after the delay measured by dt. A fresh
+        # walk packet must not expire against time before we received it, or
+        # move across that time. At most one normal, collision-swept input step.
+        # Without a new packet, keep dropping motion across long clock gaps.
+        fresh_sample = 1.0 / 60.0 if walk_received and dt > .08 else None
         if (.08 < dt <= .16 and self.game.time_scale == 1.0
                 and any(getattr(a, "_player_controlled", False)
                         for a in self.game.roster.actors.values())):
-            self._advance_walk(0., dt)  # expire the lease against the full gap
+            if fresh_sample is None:
+                self._advance_walk(0., dt)
             dt *= .5
-            self._advance_tick(dt)
-        self._advance_tick(dt)
+            self._advance_tick(dt, walk_sample=0.)
+        self._advance_tick(dt, walk_sample=fresh_sample)
 
-    def _advance_tick(self, dt: float):
+    def _advance_tick(self, dt: float, *, walk_sample=None):
         before = {
             actor.identifier: (actor.hp, actor.dead)
             for actor in self.game.roster.actors.values()
@@ -1607,7 +1613,10 @@ class ArenaBridge:
         effective_dt = max(0.0, min(0.08, float(dt) * float(self.game.time_scale)))
         self._sync_macro_streamer()
         real_dt = max(0., float(dt))
-        self._advance_walk(effective_dt, real_dt)
+        if walk_sample is None:
+            self._advance_walk(effective_dt, real_dt)
+        elif walk_sample:
+            self._advance_walk(min(effective_dt, walk_sample * self.game.time_scale), walk_sample)
         # Input duration is real time, even through slow motion or capped sim
         # ticks. Only simulation time can produce movement.
         self.game._input_elapsed = getattr(self.game, "_input_elapsed", 0.) + real_dt
@@ -2789,13 +2798,17 @@ async def websocket_endpoint(websocket: WebSocket):
                 command = await asyncio.wait_for(websocket.receive_json(), timeout=delay)
             except asyncio.TimeoutError:
                 command = None
+            walk_received = False
             if command is not None:
                 try:
+                    prior_walk = bridge._walk_intent
                     response = bridge.apply_live_command(command)
                     if response.get("ok") and command.get("type") in ("switch_scene", "reset", "skill_ab_setup"):
                         if surfaces_delta is not None:
                             surfaces_delta.previous.clear()
                         seen_cut_pulses.clear()
+                    walk_received = (response.get("ok") and bridge._walk_intent is not None
+                                     and bridge._walk_intent is not prior_walk)
                     await websocket.send_json({"type": "ack", **response})
                 except (TypeError, ValueError) as exc:
                     await websocket.send_json(
@@ -2804,6 +2817,7 @@ async def websocket_endpoint(websocket: WebSocket):
             current = time.perf_counter()
             frame_dt = max(1.0 / 240.0, current - previous)
             previous = current
+            bridge._fresh_walk_received = walk_received
             bridge.advance(frame_dt)
             vec_bytes = bridge.vector_frame(include_actors=False) if vector_stream else None
             state = bridge.public_state(seen_cut_pulses=seen_cut_pulses)

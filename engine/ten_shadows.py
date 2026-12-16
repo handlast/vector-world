@@ -15,6 +15,7 @@ import world_runtime
 
 GOJO, SUKUNA, MAHO, AGITO = "gojo_satoru", "ryomen_sukuna", "mahoraga", "merged_beast_agito"
 PRESSURE_MEMORY = 4.0
+PRESSURE_OPPONENTS = {"shinjuku": (GOJO,), "yuta": ("yuta_okkotsu", "rika")}
 BLADE_REACH = 4.5
 # Finite strike power; changed shell resistance/HP can survive and demand another hit.
 ADAPTED_BLADE_POWER = 550.0
@@ -54,8 +55,11 @@ def _autonomous(actor):
 
 
 def observe_hit(game, attacker, target, skill, damage):
-    if (getattr(game, "duel_preset", "") != "shinjuku" or damage <= 0 or target.preset != SUKUNA
-            or attacker.preset != GOJO or not boss_ai.are_factions_hostile(attacker.faction, target.faction)):
+    # Ordinary Ten Shadows earns the same response to actual hostile damage
+    # in either encounter. Unlimited Void soul proxy remains Gojo-specific.
+    if (damage <= 0 or target.preset != SUKUNA
+            or attacker.preset not in PRESSURE_OPPONENTS.get(getattr(game, "duel_preset", ""), ())
+            or not boss_ai.are_factions_hostile(attacker.faction, target.faction)):
         return
     p = _plan(target)
     p.hit_at, p.attacker = float(game.elapsed), attacker.identifier
@@ -249,7 +253,7 @@ def _blade_contact(game, dm, maho, p, now, dt, events):
 def step_ten_shadows(game, dt, events):
     """Called after the real domain/impact step, before ordinary AI; returned actors keep normal physics."""
     held = set()
-    if getattr(game, "duel_preset", "") != "shinjuku" or dt <= 0:
+    if getattr(game, "duel_preset", "") not in PRESSURE_OPPONENTS or dt <= 0:
         return held
     dm = getattr(game, "domain_manager", None)
     if not dm:
@@ -270,6 +274,8 @@ def step_ten_shadows(game, dt, events):
             else:
                 held.add(maho.identifier)
                 _blade_contact(game, dm, maho, p, now, dt, events)
+        if game.duel_preset != "shinjuku":
+            continue
         for gojo in (a for a in roster if a.preset == GOJO and _alive(a) and boss_ai.are_factions_hostile(owner.faction, a.faction)):
             void = _active_void(dm, gojo)
             if not void:

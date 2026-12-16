@@ -1,6 +1,6 @@
 import { CombatCalloutBillboards } from "./arena/combat_callout_billboards.js";
 import { FpsViewmodelPass } from "./arena/fps_viewmodel_pass.js";
-import { createFpsRenderBudget } from "./arena/fps_render_budget.js";
+import { createFpsRenderBudget, createSceneDrawingRatio, fpsRenderRatio } from "./arena/fps_render_budget.js";
 import { ShibuyaWardBattleLod, SHIBUYA_WARD } from "./arena/shibuya_ward_battle_lod.js";
 import { ScrambleBattleLod, SCRAMBLE } from "./arena/shibuya_scramble_battle_lod.js";
 import { PurpleContactAccent, purpleLightRange } from "./purple_energy_fx.js";
@@ -133,6 +133,13 @@ const courseMatch = currentScene==="rift_7000";
 let obliqueLane=courseMatch && route.get("lane")==="oblique";
 const laneYaw=()=>obliqueLane ? Math.atan2(-.6,.8) : -Math.PI/2;
 const pairMatch = !courseMatch && route.get("fighter")==="yuta";
+const beamHint = {
+  need_rika: "先按 1，连接里香",
+  rika_out_of_link: "靠近里香 7 米内才能合击",
+  rika_link_blocked: "里香与乙骨被掩体隔开",
+  rika_interrupted: "合击中断 · 双方需能自由行动",
+  rika_busy: "等里香完成当前攻击再合击",
+};
 const bladeName = {cursed_speech:"咒言",thin_ice:"薄冰破",copied_cut:"解"};
 const pairReadout = $("#pair-readout"), pairToggle = $("#pair-toggle");
 pairToggle.textContent = pairMatch ? "返回五宿" : "乙骨 × 里香";
@@ -175,7 +182,9 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.96;
 const nativeArenaRatio = Math.min(window.devicePixelRatio || 1, 1.25);
-renderer.setPixelRatio(nativeArenaRatio);
+const fpsRenderMode = captureMode ? "fixed" : route.get("fpsRender") ?? "auto";
+const initialArenaRatio = fpsRenderMode === "fast" ? fpsRenderRatio(nativeArenaRatio, 2) : nativeArenaRatio;
+renderer.setPixelRatio(initialArenaRatio);
 renderer.setSize(window.innerWidth, window.innerHeight, false);
 
 const scene = new THREE.Scene();
@@ -382,7 +391,7 @@ function renderFpsSkillbar(preset, watching = false) {
     return;
   }
   const slots = runner ? [["1","解 · 7 km","dismantle"],["2","校准轴线／斜线","swap_actor"],["9","借楼","terrain_vault"]] : pair
-    ? [["1","里香","rika_link"],["2","咒言","cursed_speech"],["3","纯爱砲","pair_beam"],["4","取刀／用刀","draw_copy"],["5","真贋相愛","authentic_mutual_love"],["6","薄冰破","thin_ice"],["9","借楼","terrain_vault"],["R","反转","rct"],["G","换宿傩","swap_actor"]]
+    ? [["1","里香","rika_link"],["2","咒言","cursed_speech"],["3","共鸣咒力炮","pair_beam"],["4","取刀／用刀","draw_copy"],["5","真贋相愛","authentic_mutual_love"],["6","薄冰破","thin_ice"],["9","借楼","terrain_vault"],["R","反转","rct"],["G","换宿傩","swap_actor"]]
     : isSukuna
     ? [["1","解·按住","dismantle"],["2","捌·按住","cleave"],["3","灶／灶·开","fuga_flame"],["9","借楼突击","terrain_vault"],["5","伏魔御厨子","malevolent_shrine"],["6","世界斩","world_cutting_slash"],["R","反转","rct"],["G",pairMatch?"换乙骨":"换五条","swap_actor"]]
     : [["1","苍 · 点按引爆／按住操控","lapse_blue"],["2","赫","reversal_red"],["3","虚式茈","hollow_purple"],["9","苍移/借楼","terrain_vault"],["5","无量空处","unlimited_void"],["6","无限制茈","unlimited_purple"],["7","落花","falling_blossom_emotion"],["8","缩域","shrink_domain"],["R","反转","rct"],["G","换宿傩","swap_actor"]];
@@ -426,13 +435,14 @@ const bloom = new UnrealBloomPass(
 );
 composer.addPass(preserveCutMask(bloom));
 const visualBench = mountVoxelVisualBench({ bloom, cavityAoPass, vectorRenderer });
+const drawingRatio = createSceneDrawingRatio(initialArenaRatio, ratio => renderer.setPixelRatio(ratio));
+let explicitRatioBoundary = false;
 const fpsRenderBudget = createFpsRenderBudget({
   baseRatio: nativeArenaRatio,
-  mode: captureMode ? "fixed" : route.get("fpsRender") ?? "auto",
-  onRatio(ratio) {
-    renderer.setPixelRatio(ratio);
-    // Sync offscreen targets only on compositor use. The ordinary city
-    // camera draws directly and should not allocate unused large targets.
+  mode: fpsRenderMode,
+  onRatio: value => {
+    // Explicit fixed/fast picks at boot are stable, including during N.
+    if (fpsRenderMode === "auto") drawingRatio.request(value);
   },
 });
 
@@ -2696,8 +2706,8 @@ function updateHud(nextState) {
       pair.spent ? "里香 · 已退场" : "1 连接里香 · 解锁 2 / 3 / 6";
     const prompt=inField ? (held ? "4 释放「"+held+"」" : pair.near!=null ? "4 拔取金色刀" : "靠近领域中的刀") : "";
     const cooldowns=Object.entries(pair.cooldowns).filter(([id])=>id!=="rika_link").map(([id,t])=>
-      (bladeName[id] || (id==="pair_beam"?"纯爱砲":""))+" "+Math.ceil(t)+"s").filter(x=>!x.startsWith(" "));
-    setHudText(pairReadout,[bond,prompt,...cooldowns].filter(Boolean).join("   /   "));
+      (bladeName[id] || (id==="pair_beam"?"共鸣咒力炮":""))+" "+Math.ceil(t)+"s").filter(x=>!x.startsWith(" "));
+    setHudText(pairReadout,[bond,prompt,beamHint[pair.beam_cancel],...cooldowns].filter(Boolean).join("   /   "));
   }
   const sukuna = nextState.actors.find((actor) => actor.preset === "ryomen_sukuna");
   updateFighterUi(gojo, ui.gojoHealth, ui.gojoDelay, ui.gojoHp, ui.gojoTags);
@@ -2906,6 +2916,12 @@ function toggleVectorMode() {
 }
 
 function commitSceneFrame({ snapshot, reset }, fullVectorFrame = null) {
+  if (reset && explicitRatioBoundary) {
+    explicitRatioBoundary = false;
+    // An explicit N/map load already needs a full scene snapshot. Allocate
+    // during that transition, never while A/D or the camera are active.
+    if (!snapshot.skill_ab) drawingRatio.commit();
+  }
   const oldPlayerPreset = state?.actors?.find((actor) => actor.id === playerActorId)?.preset;
   const oldWatchPreset = state?.actors?.find((actor) => actor.id === spectatorActorId)?.preset;
   state = snapshot;
@@ -3015,6 +3031,7 @@ function connectWebSocket() {
   sceneFrameTimer = null;
   sceneFrames.reconnect();
   manualSceneFrameRequest = false;
+  explicitRatioBoundary = false;
   let earlyFullFrame = null;
   let retriedFullFrame = false;
   fullFrameTimedOut = false;
@@ -3174,7 +3191,7 @@ function connectWebSocket() {
         return;
       }
       const denial = {
-        need_rika:"先按 1，连接里香", bond_spent:"本局已完全显现过里香",
+        ...beamHint, bond_spent:"本局已完全显现过里香",
         need_domain:"先按 5 展开领域", approach_blade:"靠近金色刀柄再按 4",
         cooldown:"术式冷却中", low_energy:"咒力不足",
         ct_burnout: "术式熔断中，暂时不能施术",
@@ -3206,6 +3223,7 @@ function connectWebSocket() {
     }
     if (payload.type === "error") {
       manualSceneFrameRequest = false;
+      explicitRatioBoundary = false;
       if (skillAB.acknowledge({ ...payload, ok: false })) return;
       showToast(`规则拒绝：${payload.message}`);
       return;
@@ -3277,7 +3295,10 @@ function send(command) {
     "player_control", "player_attack", "player_dash", "player_traverse", "cast_skill", "rct_ct_recovery", "rct_arm_recovery", "domain_clash", "prompt_rule",
     "set_loadout", "cast_loadout", "blue_focus", "blue_control", "slash_charge",
   ].includes(command.type)) return false;
-  if (command.type === "reset" || command.type === "switch_scene") manualSceneFrameRequest = true;
+  if (command.type === "reset" || command.type === "switch_scene") {
+    manualSceneFrameRequest = true;
+    explicitRatioBoundary = true;
+  }
   if (command.skill_key != null || ["player_attack", "cast_skill", "cast_loadout",
       "blue_control", "slash_charge", "player_dash", "player_traverse"].includes(command.type))
     fpsWalkEye.interrupt();
@@ -3543,7 +3564,7 @@ function updatePurpleSceneLight(dt) {
   vectorRenderer.setPurpleLight(point,range,gain,tint[0]);
 }
 let lastVisualBenchFrameAt = performance.now();
-let lastComposerRatio = nativeArenaRatio;
+let lastComposerRatio = initialArenaRatio;
 function renderArenaFrame() {
   fpsViewmodelPass.select(cameraMode === "player" && !skillAB.active);
   vectorRenderer.prepareView(camera);
@@ -3709,8 +3730,10 @@ function animate() {
   macroCityRenderer.update(clock.elapsedTime);
   shibuyaWardRenderer.update(clock.elapsedTime);
   const interval = frameStart - lastVisualBenchFrameAt;
-  fpsRenderBudget.sample(frameStart, interval, !document.hidden && firstStateReceived &&
-    !skillAB.active && !sceneFramePending() && !visualBench.isBenchmarkRunning() &&
+  // Do not replace a measured recommendation with "native" while the
+  // snapshot for its approved application boundary is still in flight.
+  if (!sceneFramePending()) fpsRenderBudget.sample(frameStart, interval, !document.hidden &&
+    firstStateReceived && !skillAB.active && !visualBench.isBenchmarkRunning() &&
     (cameraMode === "player" || cameraMode === "spectate"));
   renderArenaFrame();
   visualBench.tick(interval);
@@ -4123,7 +4146,7 @@ window.__ANIME_ARENA__ = {
       phase: currentPhase,
       fps: smoothedFps,
       qualityDowngrades: fpsRenderBudget.state.tier,
-      fpsRenderBudget: fpsRenderBudget.state,
+      fpsRenderBudget: { ...fpsRenderBudget.state, drawing: drawingRatio.state },
       renderedFrames: performanceProbe.renderedFrames,
       lastFrameMs: performanceProbe.lastFrameMs,
       actors: [...actors.keys()],
