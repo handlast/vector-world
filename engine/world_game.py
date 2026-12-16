@@ -700,6 +700,7 @@ class WorldData:
     prop_geometry: tuple = ()
     # (first, stop, pitch in metres) for authored grids without solid proxies.
     cell_pitch_ranges: tuple[tuple[int, int, float], ...] = ()
+    macro_metropolis: dict | None = None
 
 
 class _DistrictBroadPhase:

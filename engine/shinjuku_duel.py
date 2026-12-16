@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
+from functools import lru_cache
 from dataclasses import dataclass
 
 import numpy as np
@@ -38,16 +39,8 @@ AGITO_PRESET = "merged_beast_agito"
 # Smooth-SDF 3D Character Sculpts (Gojo, Sukuna, Merged Beast Agito)
 # ---------------------------------------------------------------------------
 
-def add_gojo_satoru(
-    builder,
-    ground_fn,
-    x=world_boss.ARENA_CENTER[0],
-    z=world_boss.ARENA_CENTER[1],
-    identifier="gojo-satoru",
-):
-    """Smooth-SDF sculpted Gojo Satoru (Shinjuku compression shirt, spiky white hair, Six Eyes aura)."""
-    start, base, parts = len(builder.glyphs), ground_fn(x, z), defaultdict(list)
-
+@lru_cache(maxsize=1)
+def _gojo_surface():
     def gojo_sdf(p: np.ndarray):
         d_chest = mesh_sculptor._sd_ellipsoid(p, (0.0, 10.2, 0.1), (1.75, 1.55, 1.10))
         d_waist = mesh_sculptor._sd_capsule(p, (0.0, 6.4, 0.0), (0.0, 9.6, 0.1), 1.05, 1.48)
@@ -96,6 +89,23 @@ def add_gojo_satoru(
     pts, normals, pids = mesh_sculptor._extract_sdf_surface(
         gojo_sdf, (-4.2, -0.2, -2.5), (4.2, 16.0, 5.8), (48, 72, 36), band=0.20
     )
+    # Only read-only rest geometry is reused by live actors.
+    for array in (pts, normals, pids):
+        array.setflags(write=False)
+    return pts, normals, pids
+
+
+def add_gojo_satoru(
+    builder,
+    ground_fn,
+    x=world_boss.ARENA_CENTER[0],
+    z=world_boss.ARENA_CENTER[1],
+    identifier="gojo-satoru",
+):
+    """Smooth-SDF sculpted Gojo Satoru (Shinjuku compression shirt, spiky white hair, Six Eyes aura)."""
+    start, base, parts = len(builder.glyphs), ground_fn(x, z), defaultdict(list)
+
+    pts, normals, pids = _gojo_surface()
     part_meta = {
         0: ("gojo-torso", (75, 165, 225), (170, 245, 255), 0.28),
         1: ("gojo-arm", (236, 224, 214), (160, 225, 255), 0.05),
@@ -128,16 +138,8 @@ def add_gojo_satoru(
     return actor
 
 
-def add_ryomen_sukuna(
-    builder,
-    ground_fn,
-    x=world_boss.ARENA_CENTER[0],
-    z=world_boss.ARENA_CENTER[1],
-    identifier="ryomen-sukuna",
-):
-    """Smooth-SDF sculpted Ryomen Sukuna (Shinjuku kimono haori, dark obi, crimson aura, pink hair)."""
-    start, base, parts = len(builder.glyphs), ground_fn(x, z), defaultdict(list)
-
+@lru_cache(maxsize=1)
+def _sukuna_surface():
     def sukuna_sdf(p: np.ndarray):
         d_haori = mesh_sculptor._smin(
             mesh_sculptor._sd_ellipsoid(p, (0.0, 10.4, 0.0), (2.25, 1.85, 1.35)),
@@ -180,6 +182,23 @@ def add_ryomen_sukuna(
     pts, normals, pids = mesh_sculptor._extract_sdf_surface(
         sukuna_sdf, (-4.4, -0.2, -2.6), (4.4, 16.0, 3.8), (48, 72, 34), band=0.20
     )
+    # Only read-only rest geometry is reused by live actors.
+    for array in (pts, normals, pids):
+        array.setflags(write=False)
+    return pts, normals, pids
+
+
+def add_ryomen_sukuna(
+    builder,
+    ground_fn,
+    x=world_boss.ARENA_CENTER[0],
+    z=world_boss.ARENA_CENTER[1],
+    identifier="ryomen-sukuna",
+):
+    """Smooth-SDF sculpted Ryomen Sukuna (Shinjuku kimono haori, dark obi, crimson aura, pink hair)."""
+    start, base, parts = len(builder.glyphs), ground_fn(x, z), defaultdict(list)
+
+    pts, normals, pids = _sukuna_surface()
     part_meta = {
         0: ("sukuna-haori", (232, 224, 218), (255, 110, 125), 0.04),
         1: ("sukuna-obi", (34, 24, 34), (255, 95, 115), 0.0),
@@ -213,16 +232,8 @@ def add_ryomen_sukuna(
     return actor
 
 
-def add_merged_beast_agito(
-    builder,
-    ground_fn,
-    x=world_boss.ARENA_CENTER[0],
-    z=world_boss.ARENA_CENTER[1],
-    identifier="merged-beast-agito",
-):
-    """Smooth-SDF Merged Beast Agito (Nue lightning wings + Great Serpent tail + Round Deer antlers)."""
-    start, base, parts = len(builder.glyphs), ground_fn(x, z), defaultdict(list)
-
+@lru_cache(maxsize=1)
+def _agito_surface():
     def agito_sdf(p: np.ndarray):
         # Agile predatory torso + muscular shoulders
         d_body = mesh_sculptor._smin(
@@ -267,6 +278,23 @@ def add_merged_beast_agito(
     pts, normals, pids = mesh_sculptor._extract_sdf_surface(
         agito_sdf, (-7.2, -0.2, -5.8), (7.2, 17.2, 2.8), (52, 66, 34), band=0.21
     )
+    # Only read-only rest geometry is reused by live actors.
+    for array in (pts, normals, pids):
+        array.setflags(write=False)
+    return pts, normals, pids
+
+
+def add_merged_beast_agito(
+    builder,
+    ground_fn,
+    x=world_boss.ARENA_CENTER[0],
+    z=world_boss.ARENA_CENTER[1],
+    identifier="merged-beast-agito",
+):
+    """Smooth-SDF Merged Beast Agito (Nue lightning wings + Great Serpent tail + Round Deer antlers)."""
+    start, base, parts = len(builder.glyphs), ground_fn(x, z), defaultdict(list)
+
+    pts, normals, pids = _agito_surface()
     part_meta = {
         0: ("agito-body", (52, 56, 78), (115, 225, 255), 0.04),
         1: ("agito-head", (235, 232, 224), (150, 240, 255), 0.12),

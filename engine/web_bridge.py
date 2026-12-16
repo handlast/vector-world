@@ -365,7 +365,7 @@ class ArenaBridge:
         self._prepare_buildings()
         self.game.vector_rule_engine = vector_rules_100.VectorRuleEngine100()
         self._prepare_vector_stream()
-        _raw_macro = scene_blueprint.build_macro_metropolis_manifest(self.game.scene_blueprint) if getattr(self.game, 'scene_blueprint', None) else None
+        _raw_macro = self.game.world.macro_metropolis
         survey_path = os.environ.get("VECTOR_TOKYO_SURVEY")
         if scene_id == "tokyo_10km" and survey_path:
             from tokyo_survey import load_compiled_survey

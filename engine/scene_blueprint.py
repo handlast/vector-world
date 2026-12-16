@@ -2020,6 +2020,7 @@ def build_scene_world(blueprint: SceneBlueprint, *, boss_preset: str | None = No
             prop_geometry.append(PropGeometry(prop_index, colliders[-1], start, len(builder.glyphs)))
 
     # 2b) Procedural 1km noise-driven outer city + elevated expressways
+    macro = None
     if pcfg:
         _add_procedural_noise_city(
             builder, colliders, prop_geometry,
@@ -2092,6 +2093,7 @@ def build_scene_world(blueprint: SceneBlueprint, *, boss_preset: str | None = No
         stats={"scene_id": blueprint.scene_id, "glyphs": len(builder.glyphs), "colliders": len(colliders)},
         prop_geometry=tuple(prop_geometry),
         cell_pitch_ranges=tuple(cell_pitch_ranges),
+        macro_metropolis=macro,
     )
     atmo = chunk_culling.AtmosphereSettings(
         sky_top=blueprint.atmosphere.sky_top,

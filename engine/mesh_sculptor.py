@@ -11,6 +11,7 @@ import json
 import math
 import struct
 from collections import defaultdict
+from functools import lru_cache
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -144,16 +145,8 @@ def _extract_sdf_surface(sdf_fn, bounds_min, bounds_max, res_xyz, *, band=0.20):
     return pts, normals, part_ids
 
 
-def add_sculpted_sdf_mahoraga(
-    builder,
-    ground_fn,
-    x=world_boss.ARENA_CENTER[0],
-    z=world_boss.ARENA_CENTER[1],
-    identifier="mahoraga-sdf",
-):
-    """ZBrush-grade Smooth-SDF Sculpted Mahoraga in heroic dynamic combat pose (~6,500+ surface voxels)."""
-    start, base, parts = len(builder.glyphs), ground_fn(x, z), defaultdict(list)
-
+@lru_cache(maxsize=1)
+def _mahoraga_surface():
     def mahoraga_sdf(p: np.ndarray):
         d_chest = _sd_ellipsoid(p, (0.0, 12.8, 0.25), (2.75, 2.05, 1.75))
         d_pec_l = _sd_ellipsoid(p, (-1.25, 12.9, 1.25), (1.28, 1.02, 0.92))
@@ -218,6 +211,23 @@ def add_sculpted_sdf_mahoraga(
     pts, normals, pids = _extract_sdf_surface(
         mahoraga_sdf, (-6.8, -0.4, -5.0), (11.5, 25.4, 5.2), (62, 82, 36), band=0.19
     )
+    # Only read-only rest geometry is reused by live actors.
+    for array in (pts, normals, pids):
+        array.setflags(write=False)
+    return pts, normals, pids
+
+
+def add_sculpted_sdf_mahoraga(
+    builder,
+    ground_fn,
+    x=world_boss.ARENA_CENTER[0],
+    z=world_boss.ARENA_CENTER[1],
+    identifier="mahoraga-sdf",
+):
+    """ZBrush-grade Smooth-SDF Sculpted Mahoraga in heroic dynamic combat pose (~6,500+ surface voxels)."""
+    start, base, parts = len(builder.glyphs), ground_fn(x, z), defaultdict(list)
+
+    pts, normals, pids = _mahoraga_surface()
 
     part_meta = {
         0: ("mahoraga-torso", (226, 234, 246), (175, 218, 255), 0.0),
