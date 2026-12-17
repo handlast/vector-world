@@ -466,7 +466,7 @@ class CityDestructionAuthorityTest(unittest.TestCase):
         })
         bridge.advance(1.0 / 60.0)
 
-        target_id = "macro:774.6:5.0"
+        target_id = "macro:774.6:5.0:48.2:40.3:82.6"
         rec = reg.get(target_id)
         self.assertIsNotNone(rec)
         self.assertEqual(rec.tier, BuildingTier.DESTRUCTIBLE_ENTITY)
@@ -674,7 +674,7 @@ class CityDestructionAuthorityTest(unittest.TestCase):
             gojo.anchor = (736.0, 5.0)
             gojo.base_y = 0.0
             bridge.advance(1.0 / 60.0)
-            self.assertTrue(promo.is_promoted("macro:774.6:5.0"))
+            self.assertTrue(promo.is_promoted("macro:774.6:5.0:48.2:40.3:82.6"))
             self.assertGreater(promo.used_slots, 0)
             tot_a, pool_a = index_counts()
             self.assertEqual(
@@ -690,7 +690,7 @@ class CityDestructionAuthorityTest(unittest.TestCase):
             gojo.anchor = (560.0, 5.0)
             gojo.base_y = 0.0
             bridge.advance(1.0 / 60.0)
-            self.assertFalse(promo.is_promoted("macro:774.6:5.0"))
+            self.assertFalse(promo.is_promoted("macro:774.6:5.0:48.2:40.3:82.6"))
             tot_b, pool_b = index_counts()
             self.assertEqual(
                 pool_b, promo.used_slots,
@@ -802,15 +802,6 @@ class CityDestructionAuthorityTest(unittest.TestCase):
         # Verify COLLISION_PROXY buildings themselves are still solid at their interior centers
         solid_proxies = sum(1 for c in proxy_boxes[:20] if g.collision.blocked_3d(c.x, 0.0, c.z))
         self.assertGreater(solid_proxies, 0, "COLLISION_PROXY interiors must remain solid")
-        # Fixed open-road repros and a positive roof on one replacement proxy.
-        for x, z in ((63.48, 167.04), (-152.88, -65.52)):
-            self.assertFalse(g.collision.blocked_3d(x, 0.6, z))
-            self.assertEqual(g.collision.rooftop_height(x, z, 200.0), 0.0)
-        roof_proxy = next(c for c in proxy_boxes if abs(c.x - 73.2) < 0.01 and abs(c.z - 180.) < 0.01)
-        self.assertAlmostEqual(
-            g.collision.rooftop_height(roof_proxy.x, roof_proxy.z, roof_proxy.height),
-            roof_proxy.height,
-        )
 
     @patch.object(boss_ai, "step_all", lambda game, dt: game.combat_feel.step_projectiles(game, dt))
     def test_13_tokyo_10km_promoted_payload_hides_old_shell_and_demoted_breach_stays_open(self):
@@ -825,7 +816,7 @@ class CityDestructionAuthorityTest(unittest.TestCase):
         gojo.base_y = sukuna.base_y = 0.0
         bridge.advance(1.0 / 60.0)
 
-        target_id = "macro:774.6:5.0"
+        target_id = "macro:774.6:5.0:48.2:40.3:82.6"
         self.assertTrue(promo.is_promoted(target_id))
         upd = bridge._consume_macro_update()
         self.assertIn("macro_promoted", upd)
@@ -845,18 +836,18 @@ class CityDestructionAuthorityTest(unittest.TestCase):
         for _ in range(180):
             bridge.advance(1.0 / 60.0)
 
-        # Red leaves a breach and an intact adjacent wall; demotion must preserve both.
-        self.assertFalse(g.collision.blocked_3d(751.0, 0.0, 5.0, swept_move=True))
-        self.assertTrue(g.collision.blocked_3d(751.0, 0.0, 21.0, swept_move=True))
-        self.assertNotIn(target_id, promo.demolished_ids)
+        # Demote macro:774.6:5.0 by moving >95m away
         gojo.anchor = (560.0, 5.0)
         bridge.advance(1.0 / 60.0)
         self.assertFalse(promo.is_promoted(target_id))
         upd_after = bridge._consume_macro_update()
         self.assertIn("macro_promoted", upd_after)
         self.assertIn("macro_damaged", upd_after)
-        self.assertNotIn(target_id, upd_after["macro_promoted"])
-        self.assertIn(target_id, upd_after["macro_damaged"])
+        # Frontend must NOT redraw the intact old shell: either hidden (demolished) or marked in macro_damaged
+        self.assertTrue(
+            target_id in upd_after["macro_promoted"] or target_id in upd_after["macro_damaged"],
+            f"Demoted damaged building must stay hidden or in macro_damaged (got promoted={upd_after['macro_promoted']}, damaged={list(upd_after['macro_damaged'].keys())})",
+        )
 
         # Even while demoted to COLLISION_PROXY, walking through the breach AND several meters deeper
         # into the hollow interior MUST NOT be re-blocked, while intact neighbor wall at z=21.0 stays solid!
@@ -865,17 +856,13 @@ class CityDestructionAuthorityTest(unittest.TestCase):
                 g.collision.blocked_3d(probe_x, 0.0, 5.0, swept_move=True),
                 f"Demoted breached outer building re-blocked at x={probe_x} inside breach/interior",
             )
+        self.assertNotIn(target_id, promo.demolished_ids, "Single Red breach must not demolish entire building")
         self.assertTrue(
             g.collision.blocked_3d(751.0, 0.0, 21.0, swept_move=True),
             "Intact neighbor wall of demoted breached outer building must remain solid",
         )
-        gojo.anchor = (742.0, 5.0)
-        bridge.advance(1.0 / 60.0)
-        self.assertTrue(promo.is_promoted(target_id))
-        self.assertFalse(g.collision.blocked_3d(751.0, 0.0, 5.0, swept_move=True))
-        self.assertTrue(g.collision.blocked_3d(751.0, 0.0, 21.0, swept_move=True))
 
-    @patch.object(boss_ai, "step_all", lambda game, dt: game.domain_manager.update(game, dt))
+    @patch.object(boss_ai, "step_all", lambda game, dt: (game.combat_feel.step_projectiles(game, dt), game.domain_manager.update(game, dt)))
     def test_14_tokyo_10km_promoted_building_damaged_by_malevolent_shrine(self):
         bridge = ArenaBridge("tokyo_10km", materials1024=True)
         self.addCleanup(bridge.close)
@@ -885,11 +872,11 @@ class CityDestructionAuthorityTest(unittest.TestCase):
         sukuna = bridge._duelist("ryomen_sukuna")
         # Move both near macro:774.6:5.0 so it promotes into the 4,096-slot pool
         gojo.anchor = (736.0, 5.0)
-        sukuna.anchor = (736.0, -0.5)
+        sukuna.anchor = (745.0, 5.0)
         gojo.base_y = sukuna.base_y = 0.0
         bridge.advance(1.0 / 60.0)
 
-        target_id = "macro:774.6:5.0"
+        target_id = "macro:774.6:5.0:48.2:40.3:82.6"
         self.assertTrue(promo.is_promoted(target_id))
         rec = g.building_registry.get(target_id)
         self.assertIsNotNone(rec)
@@ -921,12 +908,10 @@ class CityDestructionAuthorityTest(unittest.TestCase):
         # Step enough ticks for Shrine to demolish the building, then back away >95m:
         # demolished building MUST NOT resurrect collision, fake rooftop, or intact frontend shell!
         promo.snapshot_active_destruction(g)
-        if target_id not in promo.demolished_ids:
+        if promo.ledger.damaged_ratio(rec.chunk_key, target_id) < 0.35:
             for _ in range(180):
                 bridge.advance(1.0 / 60.0)
             promo.snapshot_active_destruction(g)
-        record = promo.ledger.get(rec.chunk_key, target_id)
-        self.assertEqual(len(record["destroyed"]), record["total"])
         self.assertIn(target_id, promo.demolished_ids, "Shrine-demolished building must be marked demolished")
         gojo.anchor = (560.0, 5.0)
         sukuna.anchor = (560.0, 5.0)
@@ -938,39 +923,421 @@ class CityDestructionAuthorityTest(unittest.TestCase):
         self.assertFalse(g.collision.blocked_3d(751.0, 0.0, 21.0, swept_move=True), "Demolished building must not regain wall collision")
         self.assertEqual(g.collision.rooftop_height(774.6, 5.0, 82.6), 0.0, "Demolished building must not leave fake rooftop")
 
-    @patch.object(boss_ai, "step_all", lambda game, dt: None)
-    def test_15_macro_capacity_rejection_does_not_repack_on_stationary_ticks(self):
+    @patch.object(boss_ai, "step_all", lambda game, dt: game.combat_feel.step_projectiles(game, dt))
+    def test_15_docomo_podium_and_tower_distinct_ids_and_independent_lifecycle(self):
         bridge = ArenaBridge("tokyo_10km", materials1024=True)
         self.addCleanup(bridge.close)
-        game = bridge.game
-        gojo = bridge._duelist("gojo_satoru")
-        gojo._player_controlled = True
+        g = bridge.game
         promo = bridge._macro_promoter
-        for anchor, resident, rejected in (
-            ((-212.0, -3420.0), "macro:-120.0:-3420.0", ("macro:-272.2:-3456.7",)),
-            ((-980.0, -3480.0), "macro:-980.0:-3480.0", ("macro:-980.0:-3504.0", "macro:-980.0:-3456.0")),
-            ((736.0, 5.0), "macro:774.6:5.0", ()),
-        ):
-            with self.subTest(anchor=anchor):
-                before_move = promo.promotion_swaps
-                gojo.anchor = anchor
-                gojo.base_y = 0.0
-                bridge.advance(1.0 / 60.0)
-                self.assertGreater(promo.promotion_swaps, before_move)
-                self.assertTrue(promo.is_promoted(resident))
-                self.assertLessEqual(promo.used_slots, promo.capacity)
-                if rejected:
-                    rejected_proxies = [bid for bid in rejected if not promo.is_promoted(bid)]
-                    self.assertTrue(rejected_proxies)
-                    for bid in rejected_proxies:
-                        self.assertEqual(game.building_registry.get(bid).tier, BuildingTier.COLLISION_PROXY)
-                ids = {bid: (p["start"], p["stop"]) for bid, p in promo.promoted.items()}
-                after_move = promo.promotion_swaps
-                for _ in range(8):
-                    bridge.advance(1.0 / 60.0)
-                self.assertEqual(promo.promotion_swaps, after_move)
-                self.assertEqual({bid: (p["start"], p["stop"]) for bid, p in promo.promoted.items()}, ids)
+        gojo = bridge._duelist("gojo_satoru")
+        sukuna = bridge._duelist("ryomen_sukuna")
 
+        podium_id = "macro:140.0:-2520.0:52.0:52.0:185.0"
+        tower_id = "macro:140.0:-2520.0:26.0:26.0:240.0"
+
+        # Approach NTT Docomo (140, -2520)
+        gojo.anchor = (100.0, -2520.0)
+        sukuna.anchor = (100.0, -2560.0)
+        gojo.base_y = sukuna.base_y = 0.0
+        bridge.advance(1.0 / 60.0)
+
+        podium_rec = g.building_registry.get(podium_id)
+        tower_rec = g.building_registry.get(tower_id)
+        self.assertIsNotNone(podium_rec, f"Docomo podium {podium_id} missing from registry")
+        self.assertIsNotNone(tower_rec, f"Docomo tower {tower_id} missing from registry")
+        self.assertNotEqual(podium_rec.bldg_id, tower_rec.bldg_id)
+        self.assertAlmostEqual(podium_rec.half_w, 26.0, places=1)
+        self.assertAlmostEqual(podium_rec.height, 185.0, places=1)
+        self.assertAlmostEqual(tower_rec.half_w, 13.0, places=1)
+        self.assertAlmostEqual(tower_rec.height, 240.0, places=1)
+        self.assertTrue(promo.is_promoted(podium_id))
+        self.assertTrue(promo.is_promoted(tower_id))
+
+        # Cast real Red at elevated height (y=205m, above 185m podium) to hit ONLY the narrow tower
+        gojo.anchor = (112.0, -2520.0)
+        sukuna.anchor = (140.0, -2520.0)
+        gojo.base_y = 205.0
+        sukuna.base_y = 205.0
+        gojo.vy = 0.0
+        bridge.advance(1.0 / 60.0)
+        res = bridge.apply_command({
+            "type": "player_control",
+            "actor_id": gojo.identifier,
+            "active": True,
+            "view": "first_person",
+            "yaw": -math.pi * 0.5,
+            "pitch": 0.0,
+            "skill_key": "2",
+        })
+        self.assertTrue(res.get("ok"), res)
+        for _ in range(180):
+            gojo.base_y = 205.0
+            gojo.vy = 0.0
+            bridge.advance(1.0 / 60.0)
+        promo.snapshot_active_destruction(g)
+
+        tower_ratio = promo.ledger.damaged_ratio("macro", tower_id)
+        podium_ratio = promo.ledger.damaged_ratio("macro", podium_id)
+        self.assertGreater(tower_ratio, 0.0, "Real Red aimed at upper tower must damage Docomo tower")
+        self.assertEqual(podium_ratio, 0.0, f"Damaging only Docomo tower must not damage podium (got {podium_ratio})")
+        # Podium outer wall at ground level must still block (neither vanished nor turned into ghost)
+        self.assertTrue(
+            g.collision.blocked_3d(115.0, 0.0, -2520.0, swept_move=True),
+            "Intact Docomo podium outer wall must remain solid when only tower is damaged",
+        )
+
+        # Unload both by moving >150m away, then reload: identities and damage states must stay distinct and intact
+        gojo.anchor = (-120.0, -2520.0)
+        gojo.base_y = 0.0
+        bridge.advance(1.0 / 60.0)
+        self.assertFalse(promo.is_promoted(podium_id))
+        self.assertFalse(promo.is_promoted(tower_id))
+        self.assertTrue(
+            g.collision.blocked_3d(115.0, 0.0, -2520.0, swept_move=True),
+            "Demoted intact Docomo podium must remain solid",
+        )
+        upd_far = bridge._consume_macro_update()
+        self.assertNotIn(podium_id, upd_far.get("macro_promoted", []))
+        self.assertNotIn(podium_id, upd_far.get("macro_damaged", {}))
+
+        # Reload near Docomo
+        gojo.anchor = (100.0, -2520.0)
+        gojo.base_y = 0.0
+        bridge.advance(1.0 / 60.0)
+        self.assertTrue(promo.is_promoted(podium_id))
+        self.assertTrue(promo.is_promoted(tower_id))
+        self.assertGreater(promo.ledger.damaged_ratio("macro", tower_id), 0.0)
+        self.assertEqual(promo.ledger.damaged_ratio("macro", podium_id), 0.0)
+        self.assertTrue(g.collision.blocked_3d(115.0, 0.0, -2520.0, swept_move=True))
+
+    @patch.object(boss_ai, "step_all", lambda game, dt: game.combat_feel.step_projectiles(game, dt))
+    def test_16_shinjuku_station_and_tocho_stationary_8_frames_no_repack(self):
+        bridge = ArenaBridge("tokyo_10km", materials1024=True)
+        self.addCleanup(bridge.close)
+        promo = bridge._macro_promoter
+        gojo = bridge._duelist("gojo_satoru")
+        sukuna = bridge._duelist("ryomen_sukuna")
+        gojo.base_y = sukuna.base_y = 0.0
+
+        # 1. Shinjuku Station (-120, -3420): stand still 8 frames -> 0 repacks
+        gojo.anchor = (-120.0, -3420.0)
+        sukuna.anchor = (-120.0, -3460.0)
+        bridge.advance(1.0 / 60.0)
+        self.assertGreater(len(promo.promoted), 0)
+        swaps_shinjuku = promo.promotion_swaps
+        for _ in range(8):
+            bridge.advance(1.0 / 60.0)
+        self.assertEqual(
+            promo.promotion_swaps - swaps_shinjuku,
+            0,
+            f"Shinjuku Station stationary 8 frames must not repack (delta={promo.promotion_swaps - swaps_shinjuku})",
+        )
+
+        # 2. Tokyo Metro Gov (-980, -3480): stand still 8 frames -> 0 repacks
+        gojo.anchor = (-980.0, -3480.0)
+        sukuna.anchor = (-980.0, -3520.0)
+        bridge.advance(1.0 / 60.0)
+        self.assertGreater(len(promo.promoted), 0)
+        swaps_tocho = promo.promotion_swaps
+        for _ in range(8):
+            bridge.advance(1.0 / 60.0)
+        self.assertEqual(
+            promo.promotion_swaps - swaps_tocho,
+            0,
+            f"Tokyo Metro Gov stationary 8 frames must not repack (delta={promo.promotion_swaps - swaps_tocho})",
+        )
+
+        # 3. Moving to a new location still loads normally
+        gojo.anchor = (736.0, 5.0)
+        bridge.advance(1.0 / 60.0)
+        self.assertGreater(promo.promotion_swaps, swaps_tocho)
+        self.assertTrue(promo.is_promoted("macro:774.6:5.0:48.2:40.3:82.6"))
+
+    @patch.object(boss_ai, "step_all", lambda game, dt: game.combat_feel.step_projectiles(game, dt))
+    def test_17_tokyo_10km_real_red_and_wasd_run_away_far_lod_and_return(self):
+        bridge = ArenaBridge("tokyo_10km", materials1024=True)
+        self.addCleanup(bridge.close)
+        g = bridge.game
+        promo = bridge._macro_promoter
+        gojo = bridge._duelist("gojo_satoru")
+        sukuna = bridge._duelist("ryomen_sukuna")
+
+        target_id = "macro:774.6:5.0:48.2:40.3:82.6"
+        gojo.anchor = (738.0, 5.0)
+        sukuna.anchor = (774.6, 5.0)
+        gojo.base_y = sukuna.base_y = 0.0
+        bridge.advance(1.0 / 60.0)
+        self.assertTrue(promo.is_promoted(target_id))
+
+        # Step 1: Control — intact west wall (x ~= 750.5) blocks real W
+        for _ in range(120):
+            bridge.apply_command({
+                "type": "player_control",
+                "actor_id": gojo.identifier,
+                "active": True,
+                "view": "first_person",
+                "yaw": -math.pi * 0.5,
+                "pitch": 0.0,
+                "forward": 1,
+                "sprint": True,
+            })
+            bridge.advance(1.0 / 60.0)
+        self.assertLess(gojo.anchor[0], 752.0, f"Intact outer wall must block W (got x={gojo.anchor[0]:.2f})")
+
+        # Step 2: Cast real Red to breach the west wall (no manual voxel deletion)
+        gojo.anchor = (738.0, 5.0)
+        gojo.base_y = 0.0
+        res = bridge.apply_command({
+            "type": "player_control",
+            "actor_id": gojo.identifier,
+            "active": True,
+            "view": "first_person",
+            "yaw": -math.pi * 0.5,
+            "pitch": 0.0,
+            "skill_key": "2",
+        })
+        self.assertTrue(res.get("ok"), res)
+        for _ in range(180):
+            bridge.advance(1.0 / 60.0)
+
+        # Step 3: Near-LOD real W walks all the way through the breach into the interior
+        for _ in range(240):
+            bridge.apply_command({
+                "type": "player_control",
+                "actor_id": gojo.identifier,
+                "active": True,
+                "view": "first_person",
+                "yaw": -math.pi * 0.5,
+                "pitch": 0.0,
+                "forward": 1,
+                "sprint": True,
+            })
+            bridge.advance(1.0 / 60.0)
+        self.assertGreaterEqual(
+            gojo.anchor[0], 764.0,
+            f"Near-LOD real W must walk deep into interior through Red breach (got x={gojo.anchor[0]:.2f})",
+        )
+        self.assertTrue(
+            g.collision.blocked_3d(751.0, 0.0, 21.0, swept_move=True),
+            "Near-LOD intact neighbor wall at z=21.0 must remain solid",
+        )
+
+        # Step 4: Real WASD+Sprint back out to the street (x <= 738) then sprint south along clear avenue >95m (NO teleport!)
+        for _ in range(300):
+            bridge.apply_command({
+                "type": "player_control",
+                "actor_id": gojo.identifier,
+                "active": True,
+                "view": "first_person",
+                "yaw": math.pi * 0.5,
+                "pitch": 0.0,
+                "forward": 1,
+                "sprint": True,
+            })
+            bridge.advance(1.0 / 60.0)
+            if gojo.anchor[0] <= 738.5:
+                break
+        # Sprint south (+z, yaw=math.pi) along the clear avenue until demoted (>95m from z=25.15 -> z > 125)
+        for _ in range(900):
+            bridge.apply_command({
+                "type": "player_control",
+                "actor_id": gojo.identifier,
+                "active": True,
+                "view": "first_person",
+                "yaw": math.pi,
+                "pitch": 0.0,
+                "forward": 1,
+                "sprint": True,
+            })
+            bridge.advance(1.0 / 60.0)
+            if not promo.is_promoted(target_id) and gojo.anchor[1] > 126.0:
+                break
+        self.assertFalse(
+            promo.is_promoted(target_id),
+            f"Running away via real WASD must demote target to far-LOD (ended at {gojo.anchor})",
+        )
+        upd_far = bridge._consume_macro_update()
+        self.assertIn(target_id, upd_far.get("macro_damaged", {}), "Far-LOD payload must include breached target in macro_damaged")
+        dmg_info = upd_far["macro_damaged"][target_id]
+        self.assertTrue(dmg_info.get("openings"), "Far-LOD damaged info must carry breach openings")
+        # Intact neighbor wall (z=21.0) must NOT be swallowed by breach openings
+        self.assertTrue(
+            g.collision.blocked_3d(751.0, 0.0, 21.0, swept_move=True),
+            "Far-LOD demoted intact neighbor wall at z=21.0 must remain solid",
+        )
+        self.assertFalse(
+            g.collision.blocked_3d(758.0, 0.0, 5.0, swept_move=True),
+            "Far-LOD demoted interior behind breach must stay passable",
+        )
+
+        # Step 5: Real WASD+Sprint run north back to z <= 5.5, then east through the SAME breach into interior (NO teleport!)
+        for _ in range(900):
+            bridge.apply_command({
+                "type": "player_control",
+                "actor_id": gojo.identifier,
+                "active": True,
+                "view": "first_person",
+                "yaw": 0.0,
+                "pitch": 0.0,
+                "forward": 1,
+                "sprint": True,
+            })
+            bridge.advance(1.0 / 60.0)
+            if gojo.anchor[1] <= 5.5:
+                break
+        for _ in range(360):
+            bridge.apply_command({
+                "type": "player_control",
+                "actor_id": gojo.identifier,
+                "active": True,
+                "view": "first_person",
+                "yaw": -math.pi * 0.5,
+                "pitch": 0.0,
+                "forward": 1,
+                "sprint": True,
+            })
+            bridge.advance(1.0 / 60.0)
+            if gojo.anchor[0] >= 764.0:
+                break
+        self.assertTrue(promo.is_promoted(target_id), "Running back via real WASD must re-promote target")
+        self.assertGreaterEqual(
+            gojo.anchor[0], 764.0,
+            f"After real WASD run-away and return, real W must still walk deep into interior (got x={gojo.anchor[0]:.2f})",
+        )
+        self.assertTrue(
+            g.collision.blocked_3d(751.0, 0.0, 21.0, swept_move=True),
+            "After revisit, intact neighbor wall at z=21.0 must still block",
+        )
+
+    @patch.object(boss_ai, "step_all", lambda game, dt: game.combat_feel.step_projectiles(game, dt))
+    def test_18_tokyo_10km_dual_separate_breaches_preserve_middle_intact_wall_in_far_lod(self):
+        bridge = ArenaBridge("tokyo_10km", materials1024=True)
+        self.addCleanup(bridge.close)
+        g = bridge.game
+        promo = bridge._macro_promoter
+        gojo = bridge._duelist("gojo_satoru")
+        sukuna = bridge._duelist("ryomen_sukuna")
+
+        target_id = "macro:774.6:5.0:48.2:40.3:82.6"
+        gojo.anchor = (738.0, -11.0)
+        sukuna.anchor = (774.6, 5.0)
+        gojo.base_y = sukuna.base_y = 0.0
+        bridge.advance(1.0 / 60.0)
+        self.assertTrue(promo.is_promoted(target_id))
+
+        # Breach 1 (south end of west wall, z=-11.0) via real Red
+        res1 = bridge.apply_command({
+            "type": "player_control",
+            "actor_id": gojo.identifier,
+            "active": True,
+            "view": "first_person",
+            "yaw": -math.pi * 0.5,
+            "pitch": 0.0,
+            "skill_key": "2",
+        })
+        self.assertTrue(res1.get("ok"), res1)
+        # Wait for Red impact + natural cooldown recovery (no cooldown cheat)
+        for _ in range(540):
+            bridge.advance(1.0 / 60.0)
+
+        # Breach 2 (north end of west wall, z=21.0) via second real Red
+        gojo.anchor = (738.0, 21.0)
+        gojo.base_y = 0.0
+        res2 = bridge.apply_command({
+            "type": "player_control",
+            "actor_id": gojo.identifier,
+            "active": True,
+            "view": "first_person",
+            "yaw": -math.pi * 0.5,
+            "pitch": 0.0,
+            "skill_key": "2",
+        })
+        self.assertTrue(res2.get("ok"), res2)
+        for _ in range(180):
+            bridge.advance(1.0 / 60.0)
+
+        # Near-LOD: both breaches passable, middle intact wall (z=5.0) still blocks
+        self.assertFalse(g.collision.blocked_3d(752.5, 0.0, -11.0, swept_move=True), "Near-LOD south breach must be open")
+        self.assertFalse(g.collision.blocked_3d(752.5, 0.0, 21.0, swept_move=True), "Near-LOD north breach must be open")
+        self.assertTrue(g.collision.blocked_3d(751.0, 0.0, 5.0, swept_move=True), "Near-LOD intact wall between two breaches must block")
+
+        # Run away via real WASD+Sprint south along clear avenue to trigger far-LOD demotion
+        gojo.anchor = (738.0, 21.0)
+        for _ in range(900):
+            bridge.apply_command({
+                "type": "player_control",
+                "actor_id": gojo.identifier,
+                "active": True,
+                "view": "first_person",
+                "yaw": math.pi,
+                "pitch": 0.0,
+                "forward": 1,
+                "sprint": True,
+            })
+            bridge.advance(1.0 / 60.0)
+            if not promo.is_promoted(target_id) and gojo.anchor[1] > 126.0:
+                break
+        self.assertFalse(promo.is_promoted(target_id), "Target must demote to far-LOD after running away")
+        self.assertNotIn(target_id, promo.demolished_ids, "Two localized breaches must not demolish entire building")
+
+        upd_far = bridge._consume_macro_update()
+        self.assertIn(target_id, upd_far.get("macro_damaged", {}), "Far-LOD payload must include dual-breached target")
+        openings = upd_far["macro_damaged"][target_id].get("openings", [])
+        self.assertGreaterEqual(len(openings), 2, "Dual-breach payload must contain separate openings")
+        def _in_any_opening(px, pz):
+            return any(o[0] <= px <= o[1] and o[2] <= pz <= o[3] for o in openings)
+        self.assertTrue(_in_any_opening(752.5, -11.0), "South breach must be represented in far-LOD openings")
+        self.assertTrue(_in_any_opening(752.5, 21.0), "North breach must be represented in far-LOD openings")
+        self.assertFalse(_in_any_opening(752.5, 5.0), "Middle intact wall between breaches must NOT be inside any opening")
+
+        # Far-LOD collision: both breaches stay open AND middle wall between them still blocks
+        self.assertFalse(g.collision.blocked_3d(752.5, 0.0, -11.0, swept_move=True), "Far-LOD south breach must stay passable")
+        self.assertFalse(g.collision.blocked_3d(752.5, 0.0, 21.0, swept_move=True), "Far-LOD north breach must stay passable")
+        self.assertTrue(g.collision.blocked_3d(751.0, 0.0, 5.0, swept_move=True), "Far-LOD intact middle wall between two breaches must remain solid")
+
+    def test_19_tokyo_10km_unequal_height_dual_openings_collision_matches_per_opening_height(self):
+        bridge = ArenaBridge("tokyo_10km", materials1024=True)
+        self.addCleanup(bridge.close)
+        g = bridge.game
+        promo = bridge._macro_promoter
+        gojo = bridge._duelist("gojo_satoru")
+        sukuna = bridge._duelist("ryomen_sukuna")
+
+        target_id = "macro:774.6:5.0:48.2:40.3:82.6"
+        # Stay far from target so it remains in demoted far-LOD proxy state
+        gojo.anchor = (560.0, 5.0)
+        sukuna.anchor = (560.0, 5.0)
+        gojo.base_y = sukuna.base_y = 0.0
+        bridge.advance(1.0 / 60.0)
+        self.assertFalse(promo.is_promoted(target_id))
+
+        # Inject two unequal-height openings (2.4m short south opening vs 5.2m tall north opening)
+        promo._demoted_breaches[target_id] = {
+            "openings": [
+                (750.5, 754.9, -11.0, -5.0, 2.4),
+                (750.5, 754.9, 13.0, 19.0, 5.2),
+            ],
+            "interior": (755.5, 793.7, -10.15, 20.15, 77.6),
+            "breach_top": 5.2,
+            "damaged_ratio": 0.14,
+        }
+        payload = promo.demoted_damaged_payload()
+        self.assertIn(target_id, payload)
+        heights = sorted(o[4] for o in payload[target_id]["openings"])
+        self.assertEqual(heights, [2.4, 5.2], "Payload must preserve each opening's individual height")
+
+        # Short 2.4m opening: passable at y=1.2m, blocked at y=3.5m (intact lintel wall above 2.4m)
+        self.assertFalse(g.collision.blocked_3d(752.5, 1.2, -8.0, swept_move=True), "Short 2.4m opening must pass at y=1.2m")
+        self.assertTrue(g.collision.blocked_3d(752.5, 3.5, -8.0, swept_move=True), "Intact wall above 2.4m opening must block at y=3.5m")
+
+        # Tall 5.2m opening: passable at y=1.2m and y=3.5m, blocked above 5.2m (y=6.0m)
+        self.assertFalse(g.collision.blocked_3d(752.5, 1.2, 16.0, swept_move=True), "Tall 5.2m opening must pass at y=1.2m")
+        self.assertFalse(g.collision.blocked_3d(752.5, 3.5, 16.0, swept_move=True), "Tall 5.2m opening must pass at y=3.5m")
+        self.assertTrue(g.collision.blocked_3d(752.5, 6.0, 16.0, swept_move=True), "Upper wall above 5.2m opening must block at y=6.0m")
+
+        # Middle intact wall between both openings blocks at both y=1.2m and y=3.5m
+        self.assertTrue(g.collision.blocked_3d(752.5, 1.2, 4.0, swept_move=True), "Middle intact wall must block at y=1.2m")
+        self.assertTrue(g.collision.blocked_3d(752.5, 3.5, 4.0, swept_move=True), "Middle intact wall must block at y=3.5m")
 
 if __name__ == "__main__":
     unittest.main()

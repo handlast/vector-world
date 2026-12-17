@@ -192,7 +192,7 @@ export class MacroCityRenderer {
   }
 
   _macroId(b) {
-    return `macro:${Number(b[0]).toFixed(1)}:${Number(b[1]).toFixed(1)}`;
+    return `macro:${Number(b[0]).toFixed(1)}:${Number(b[1]).toFixed(1)}:${Number(b[2]).toFixed(1)}:${Number(b[3]).toFixed(1)}:${Number(b[4]).toFixed(1)}`;
   }
 
   _filterUnpromoted(list) {
@@ -207,13 +207,98 @@ export class MacroCityRenderer {
         out.push(b);
         continue;
       }
-      // Partially breached demoted building: never redraw the intact full-height shell.
-      // Emit the upper intact torso above breach_top so the breach remains visibly open.
+      // Partially breached demoted building: never redraw the intact full-height shell,
+      // and never erase intact ground-floor neighbor walls beside the breach.
+      const bx = Number(b[0] || 0);
+      const bz = Number(b[1] || 0);
+      const bw = Number(b[2] || 0);
+      const bd = Number(b[3] || 0);
       const h = Number(b[4] || 0);
-      const cutY = Math.min(Math.max(2.4, Number(dmg.breach_top || 4.0)), Math.max(2.4, h - 1.5));
+      const rawOpenings = Array.isArray(dmg.openings) ? dmg.openings : [];
+      let maxOpeningY = 0;
+      for (const o of rawOpenings) {
+        if (Array.isArray(o) && o.length >= 5) {
+          const oy = Number(o[4]);
+          if (Number.isFinite(oy) && oy > maxOpeningY) maxOpeningY = oy;
+        }
+      }
+      const rawCutY = Math.max(Number(dmg.breach_top || 0), maxOpeningY) || 4.0;
+      const cutY = Math.min(Math.max(2.4, rawCutY), Math.max(2.4, h - 1.5));
       const upperH = h - cutY;
       if (upperH > 1.0) {
-        out.push([b[0], b[1], b[2], b[3], upperH, b[5], b[6], cutY]);
+        out.push([bx, bz, bw, bd, upperH, b[5], b[6], cutY]);
+      }
+      // Slice [0..cutY] by each opening's individual height o[4] and carve only the
+      // openings active in each vertical band so shorter openings keep their intact lintel
+      // wall above o[4] instead of being over-carved to the tallest opening's height.
+      if (rawOpenings.length > 0 && bw > 2.0 && bd > 2.0) {
+        const bx0 = bx - bw * 0.5;
+        const bx1 = bx + bw * 0.5;
+        const bz0 = bz - bd * 0.5;
+        const bz1 = bz + bd * 0.5;
+        const minEdge = 0.4;
+        const parsed = [];
+        for (const o of rawOpenings) {
+          if (!Array.isArray(o) || o.length < 4) continue;
+          const gx0 = Math.max(bx0, Number(o[0]));
+          const gx1 = Math.min(bx1, Number(o[1]));
+          const gz0 = Math.max(bz0, Number(o[2]));
+          const gz1 = Math.min(bz1, Number(o[3]));
+          if (!(gx1 > gx0 && gz1 > gz0)) continue;
+          const rawY = o.length >= 5 && Number.isFinite(Number(o[4])) ? Number(o[4]) : cutY;
+          const y1 = Math.min(cutY, Math.max(0.0, rawY));
+          if (y1 <= 0.05) continue;
+          parsed.push([gx0, gx1, gz0, gz1, y1]);
+        }
+        const rawLevels = [0, cutY];
+        for (const o of parsed) {
+          if (o[4] > 0.05 && o[4] < cutY - 0.05) rawLevels.push(o[4]);
+        }
+        rawLevels.sort((a, bVal) => a - bVal);
+        const yLevels = [rawLevels[0]];
+        for (let li = 1; li < rawLevels.length; li += 1) {
+          if (rawLevels[li] - yLevels[yLevels.length - 1] >= 0.02) {
+            yLevels.push(rawLevels[li]);
+          }
+        }
+        if (yLevels[yLevels.length - 1] < cutY) yLevels.push(cutY);
+
+        for (let bi = 0; bi < yLevels.length - 1; bi += 1) {
+          const bandY0 = yLevels[bi];
+          const bandY1 = yLevels[bi + 1];
+          const bandMid = (bandY0 + bandY1) * 0.5;
+          let rects = [[bx0, bx1, bz0, bz1]];
+          for (const [gx0, gx1, gz0, gz1, y1] of parsed) {
+            if (y1 <= bandMid) continue;
+            const next = [];
+            for (const r of rects) {
+              const [rx0, rx1, rz0, rz1] = r;
+              if (gx1 <= rx0 || gx0 >= rx1 || gz1 <= rz0 || gz0 >= rz1) {
+                next.push(r);
+                continue;
+              }
+              const cx0 = Math.max(rx0, gx0);
+              const cx1 = Math.min(rx1, gx1);
+              const cz0 = Math.max(rz0, gz0);
+              const cz1 = Math.min(rz1, gz1);
+              if (cz0 - rz0 >= minEdge) next.push([rx0, rx1, rz0, cz0]);
+              if (rz1 - cz1 >= minEdge) next.push([rx0, rx1, cz1, rz1]);
+              if (cx0 - rx0 >= minEdge) next.push([rx0, cx0, cz0, cz1]);
+              if (rx1 - cx1 >= minEdge) next.push([cx1, rx1, cz0, cz1]);
+            }
+            rects = next;
+            if (rects.length === 0) break;
+          }
+          const baseY = bi === 0 ? -0.5 : bandY0;
+          const bandH = bandY1 - baseY;
+          for (const [rx0, rx1, rz0, rz1] of rects) {
+            const rw = rx1 - rx0;
+            const rd = rz1 - rz0;
+            if (rw >= minEdge && rd >= minEdge && bandH > 0.01) {
+              out.push([(rx0 + rx1) * 0.5, (rz0 + rz1) * 0.5, rw, rd, bandH, b[5], b[6], baseY]);
+            }
+          }
+        }
       }
     }
     return out;
@@ -229,7 +314,12 @@ export class MacroCityRenderer {
     const changed = new Set();
     for (const [id, prev] of this._damagedMap.entries()) {
       const cur = next.get(id);
-      if (!cur || cur.breach_top !== prev.breach_top || cur.damaged_ratio !== prev.damaged_ratio) {
+      if (
+        !cur ||
+        cur.breach_top !== prev.breach_top ||
+        cur.damaged_ratio !== prev.damaged_ratio ||
+        JSON.stringify(cur.openings || []) !== JSON.stringify(prev.openings || [])
+      ) {
         changed.add(id);
       }
     }

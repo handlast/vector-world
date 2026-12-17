@@ -58,6 +58,21 @@ def release_runtime(world_data) -> None:
     _PROMO_RUNTIME_REGISTRY.pop(id(world_data), None)
 
 
+def macro_component_id(x: float, z: float, w: float, d: float, h: float) -> str:
+    """Canonical component ID distinguishing co-located macro volumes without shifting coordinates."""
+    return f"macro:{float(x):.1f}:{float(z):.1f}:{float(w):.1f}:{float(d):.1f}:{float(h):.1f}"
+
+
+def macro_collider_id(collider) -> str:
+    return macro_component_id(
+        collider.x,
+        collider.z,
+        collider.half_width * 2.0,
+        collider.half_depth * 2.0,
+        collider.height,
+    )
+
+
 def _compile_box_shell(rec: BuildingAuthorityRecord):
     """Compile a hollow facade + roof voxel shell for any axis-aligned collision proxy."""
     hw = max(1.5, float(rec.half_w))
@@ -138,11 +153,11 @@ class MacroProxyPromoter:
         self.promotion_swaps: int = 0
         self._indexed_cells: set[tuple[int, int, int]] = set()
         self._purged_reserved_cells: bool = False
-        self._bound_collider_ids: dict[str, int] = {}
+        self._bound_collider_ids: dict[str, tuple[int, ...]] = {}
         self._demoted_breaches: dict[str, dict] = {}
         self.demolished_ids: set[str] = set()
 
-    def clear_pool(self, bridge, *, refresh_shrine: bool = True) -> None:
+    def clear_pool(self, bridge) -> None:
         game = bridge.game
         if game is None or game.rasterizer is None:
             return
@@ -183,8 +198,7 @@ class MacroProxyPromoter:
         self.promoted.clear()
         self._bound_collider_ids.clear()
         self.used_slots = 0
-        if refresh_shrine:
-            self._refresh_shrine_index(game)
+        self._refresh_shrine_index(game)
 
     def snapshot_active_destruction(self, game) -> int:
         raster = getattr(game, "rasterizer", None)
@@ -207,11 +221,13 @@ class MacroProxyPromoter:
             )
             if changed:
                 recorded += 1
+                ratio = self.ledger.damaged_ratio(info["chunk_key"], bid)
                 lrec = self.ledger.get(info["chunk_key"], bid)
-                if self._all_shell_cells_destroyed(lrec):
+                severe = self._severe_collapse_ratio(lrec, float(info["cell"]), e - s)
+                if severe >= 0.35:
                     self.demolished_ids.add(bid)
                 if reg is not None:
-                    reg.mark_damaged(bid, self.ledger.damaged_ratio(info["chunk_key"], bid))
+                    reg.mark_damaged(bid, ratio)
         return recorded
 
     def is_promoted(self, bldg_id: str) -> bool:
@@ -257,33 +273,51 @@ class MacroProxyPromoter:
                 desired.append((math.hypot(dx, dz), rec))
                 seen.add(rec.bldg_id)
 
-        # Use one admission plan for change detection and packing. Rejected candidates
-        # must not reset the live pool every tick, and mere distance reordering must
-        # not recycle identical owners' slots.
-        self.snapshot_active_destruction(game)
-        desired.sort(key=lambda item: (
-            not self.ledger.is_damaged(item[1].chunk_key, item[1].bldg_id),
-            item[0], item[1].bldg_id,
-        ))
-        admitted = self._admit_shells(desired)
-        fitted = {rec.bldg_id: len(shell[0]) for rec, shell in admitted}
-        current = {bid: info["stop"] - info["start"] for bid, info in self.promoted.items()}
-        if fitted == current:
+        # Prioritize already-damaged outer buildings (Tier 0) ahead of intact ones
+        desired.sort(key=lambda item: (0 if self.ledger.is_damaged(item[1].chunk_key, item[1].bldg_id) else 1, item[0], item[1].bldg_id))
+
+        # Pre-plan which candidates actually fit inside the fixed 4,096-slot pool so
+        # stationary frames never thrash when more candidates exist than fit in the budget.
+        planned: list[tuple[BuildingAuthorityRecord, tuple]] = []
+        planned_ids: set[str] = set()
+        budget_used = 0
+        for _, rec in desired:
+            shell = self._shell_cache.get(rec.bldg_id)
+            if shell is None:
+                shell = _compile_box_shell(rec)
+                self._shell_cache[rec.bldg_id] = shell
+                if len(self._shell_cache) > self._cache_limit:
+                    self._shell_cache.popitem(last=False)
+            else:
+                self._shell_cache.move_to_end(rec.bldg_id)
+            n = len(shell[0])
+            if budget_used + n > self.capacity:
+                continue
+            planned.append((rec, shell))
+            planned_ids.add(rec.bldg_id)
+            budget_used += n
+
+        if planned_ids == set(self.promoted.keys()):
+            # Always keep live destruction snapshotted for active promoted buildings
+            self.snapshot_active_destruction(game)
             if self.promoted:
                 live_cols = self._live_macro_colliders_by_id(bridge)
                 if any(
-                    bid in live_cols and id(live_cols[bid]) != self._bound_collider_ids.get(bid)
+                    bid in live_cols
+                    and tuple(sorted(id(c) for c in live_cols[bid])) != self._bound_collider_ids.get(bid)
                     for bid in self.promoted
                 ):
                     self._sync_collision_for_promoted(bridge)
             return list(self.promoted.keys())
 
+        # Snapshot live destruction before clearing/repacking the pool
+        self.snapshot_active_destruction(game)
         prev_promoted = dict(self.promoted)
-        self.clear_pool(bridge, refresh_shrine=False)
+        self.clear_pool(bridge)
 
         # Demote buildings leaving the pool back to COLLISION_PROXY in registry
         for bid, info in prev_promoted.items():
-            if bid not in fitted:
+            if bid not in planned_ids:
                 rec = reg.get(bid)
                 if rec is not None:
                     reg.register_collision_proxy(
@@ -315,9 +349,12 @@ class MacroProxyPromoter:
         rad_scl_lut = np.asarray([v["radius_scale"] for v in profiles], dtype=np.float32)
 
         cursor = self.base
-        for rec, shell in admitted:
+        limit = self.base + self.capacity
+        for rec, shell in planned:
             bp, bn, bc, bm, bs, bi, cell = shell
             n = len(bp)
+            if cursor + n > limit:
+                continue
             s, e = cursor, cursor + n
             raster.positions[s:e] = bp
             raster.colors[s:e] = bc
@@ -397,32 +434,6 @@ class MacroProxyPromoter:
         self._refresh_shrine_index(game)
         return list(self.promoted.keys())
 
-    def _admit_shells(self, candidates):
-        admitted = []
-        remaining = self.capacity
-        for _, rec in candidates:
-            if remaining == 0:
-                break
-            shell = self._shell_cache.get(rec.bldg_id)
-            if shell is None:
-                shell = _compile_box_shell(rec)
-                self._shell_cache[rec.bldg_id] = shell
-                if len(self._shell_cache) > self._cache_limit:
-                    self._shell_cache.popitem(last=False)
-            else:
-                self._shell_cache.move_to_end(rec.bldg_id)
-            count = len(shell[0])
-            if count <= remaining:
-                admitted.append((rec, shell))
-                remaining -= count
-        return admitted
-
-    @staticmethod
-    def _all_shell_cells_destroyed(lrec) -> bool:
-        # Offsets include detached or slightly moved vectors that can still
-        # physically block. Only an empty authored shell loses all proxy walls.
-        return lrec is not None and lrec["total"] > 0 and len(lrec["destroyed"]) == lrec["total"]
-
     def _refresh_shrine_index(self, game) -> None:
         """Keep ShrineVectorField spatial index synchronized with promoted/demoted outer voxels."""
         slash = getattr(game, "slash_system", None)
@@ -437,32 +448,50 @@ class MacroProxyPromoter:
                     tf.indices = None
                     tf.sectors = None
 
+    @staticmethod
+    def _severe_collapse_ratio(lrec: dict | None, cell: float, total: int) -> float:
+        """Fraction of voxels truly destroyed or displaced past one full voxel cell."""
+        if not lrec or total <= 0:
+            return 0.0
+        severe = set(lrec["destroyed"])
+        thresh_sq = float(cell) * float(cell)
+        for li, off in lrec["offsets"].items():
+            if off[0] * off[0] + off[1] * off[1] + off[2] * off[2] > thresh_sq:
+                severe.add(li)
+        return len(severe) / float(total)
+
     def _record_demoted_breaches(self, bldg_id: str, chunk_key: str) -> None:
         """Preserve breach openings, hollow interior, and demolished state on demotion."""
         lrec = self.ledger.get(chunk_key, bldg_id)
         shell = self._shell_cache.get(bldg_id)
         if lrec is None or shell is None:
             return
-        if self._all_shell_cells_destroyed(lrec):
-            self.demolished_ids.add(bldg_id)
-            self._demoted_breaches.pop(bldg_id, None)
-            return
         ratio = self.ledger.damaged_ratio(chunk_key, bldg_id)
         bp = shell[0]
         cell = float(shell[6])
         half = cell * 0.5
+        severe = self._severe_collapse_ratio(lrec, cell, len(bp))
         breached_indices = set(lrec["destroyed"])
         for li, off in lrec["offsets"].items():
             if off[0] * off[0] + off[1] * off[1] + off[2] * off[2] > (cell * 0.45) ** 2:
                 breached_indices.add(li)
 
+        ground_total = 0
+        ground_breached = 0
         openings: list[tuple[float, float, float, float, float]] = []
-        for li in sorted(breached_indices):
-            if not 0 <= li < len(bp):
-                continue
-            vx, vy, vz = (float(v) for v in bp[li])
+        for li in range(len(bp)):
+            vy = float(bp[li, 1])
             if vy - half <= 3.2:
-                openings.append((vx - half, vx + half, vz - half, vz + half, vy + half))
+                ground_total += 1
+                if li in breached_indices:
+                    ground_breached += 1
+                    vx, vz = float(bp[li, 0]), float(bp[li, 2])
+                    openings.append((vx - half, vx + half, vz - half, vz + half, vy + half))
+
+        if severe >= 0.35 or (ground_total > 0 and ground_breached / ground_total >= 0.60):
+            self.demolished_ids.add(bldg_id)
+            self._demoted_breaches.pop(bldg_id, None)
+            return
 
         if openings:
             min_bx = float(bp[:, 0].min()) - half
@@ -506,9 +535,9 @@ class MacroProxyPromoter:
         return out
 
     def is_demoted_breach(self, collider, x: float, y: float, z: float) -> bool:
-        if (not self._demoted_breaches and not self.demolished_ids) or getattr(collider, "label", None) != "macro-building":
+        if (not self._demoted_breaches and not self.demolished_ids) or getattr(collider, "label", None) not in ("macro-building", "shinjuku-landmark"):
             return False
-        bid = f"macro:{collider.x:.1f}:{collider.z:.1f}"
+        bid = macro_collider_id(collider)
         if bid in self.demolished_ids:
             return True
         entry = self._demoted_breaches.get(bid)
@@ -524,33 +553,41 @@ class MacroProxyPromoter:
                 return True
         return False
 
-    def _live_macro_colliders_by_id(self, bridge) -> dict[str, object]:
-        """Return live BoxCollider instances from MacroDistrictStreamer keyed by bldg_id."""
-        by_id: dict[str, object] = {}
+    def _live_macro_colliders_by_id(self, bridge) -> dict[str, list[object]]:
+        """Return all live BoxCollider instances (streamed + landmark base copies) keyed by canonical component bldg_id."""
+        by_id: dict[str, list[object]] = {}
+        seen_obj_ids: dict[str, set[int]] = {}
+
+        def _add(c):
+            bid = macro_collider_id(c)
+            oid = id(c)
+            bucket = seen_obj_ids.setdefault(bid, set())
+            if oid not in bucket:
+                bucket.add(oid)
+                by_id.setdefault(bid, []).append(c)
+
         ms = getattr(bridge, "_macro_streamer", None)
         if ms is not None:
-            # Check warm cache first, then active chunks so active instances win.
             for group in getattr(ms, "_warm_colliders", {}).values():
                 for c in group:
-                    by_id[f"macro:{c.x:.1f}:{c.z:.1f}"] = c
+                    _add(c)
             for group in getattr(ms, "_active_colliders", {}).values():
                 for c in group:
-                    by_id[f"macro:{c.x:.1f}:{c.z:.1f}"] = c
+                    _add(c)
         game = getattr(bridge, "game", None)
         if game is not None and game.collision is not None:
             for c in getattr(game.collision, "colliders", ()):
-                if getattr(c, "label", None) == "macro-building":
-                    bid = f"macro:{c.x:.1f}:{c.z:.1f}"
-                    by_id.setdefault(bid, c)
+                if getattr(c, "label", None) in ("macro-building", "shinjuku-landmark"):
+                    _add(c)
         return by_id
 
     def _sync_collision_for_promoted(self, bridge) -> None:
         """Bind promoted outer buildings' live BoxColliders into VectorBuildings ownership.
 
-        Passing the exact BoxCollider instance held by MacroDistrictStreamer lets
+        Passing all live BoxCollider instances matching each promoted component ID (both
+        MacroDistrictStreamer boxes and any co-registered shinjuku-landmark base box) lets
         WorldCollision.blocked_3d / _DistrictBroadPhase recognize `vectors.owns(collider)`
-        as True, handing wall & breach collision cleanly to live voxel geometry while
-        unpromoted macro buildings keep their solid proxy boxes.
+        as True without ever touching a co-located sibling component (e.g. Docomo podium vs tower).
         """
         import web_movement
         import world_game
@@ -560,20 +597,24 @@ class MacroProxyPromoter:
             return
         live_by_id = self._live_macro_colliders_by_id(bridge)
         extra_geo = []
-        bound_ids: dict[str, int] = {}
+        bound_ids: dict[str, tuple[int, ...]] = {}
         for bid, info in self.promoted.items():
-            bc = live_by_id.get(bid)
-            if bc is None:
-                bc = world_game.BoxCollider(
-                    info["cx"],
-                    info["cz"],
-                    info["half_w"],
-                    info["half_d"],
-                    "macro-building",
-                    height=info["height"],
-                )
-            bound_ids[bid] = id(bc)
-            extra_geo.append((bc, np.arange(info["start"], info["stop"], dtype=np.int32)))
+            cols = live_by_id.get(bid)
+            if not cols:
+                cols = [
+                    world_game.BoxCollider(
+                        info["cx"],
+                        info["cz"],
+                        info["half_w"],
+                        info["half_d"],
+                        "macro-building",
+                        height=info["height"],
+                    )
+                ]
+            idx_arr = np.arange(info["start"], info["stop"], dtype=np.int32)
+            bound_ids[bid] = tuple(sorted(id(bc) for bc in cols))
+            for bc in cols:
+                extra_geo.append((bc, idx_arr))
         self._bound_collider_ids = bound_ids
         game.collision.vector_buildings = web_movement.VectorBuildings(
             game,

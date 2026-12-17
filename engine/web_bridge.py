@@ -1180,7 +1180,7 @@ class ArenaBridge:
         for col in getattr(self.game.collision, "colliders", ()):
             if id(col) in base_set:
                 continue
-            bid = f"macro:{col.x:.1f}:{col.z:.1f}"
+            bid = macro_proxy_promoter.macro_collider_id(col)
             if promo is not None and promo.is_promoted(bid):
                 continue
             reg.register_collision_proxy(

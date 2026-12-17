@@ -770,9 +770,17 @@ class _BuildingSupportGraph:
     def __init__(self, game, b_ids: np.ndarray, ground_fn):
         self.ids = b_ids
         pos = game.rasterizer.positions[b_ids]
-        voxel_y = pos[:, 1].astype(np.float32, copy=True)
+        vb = getattr(getattr(game, "collision", None), "vector_buildings", None)
+        half_sizes = getattr(vb, "half_sizes", None)
+        if half_sizes is not None and len(b_ids) and int(b_ids.max()) < len(half_sizes):
+            hs = half_sizes[b_ids]
+            voxel_y = np.where(hs > GROUND_ANCHOR_TOLERANCE, pos[:, 1] - hs, pos[:, 1]).astype(np.float32, copy=True)
+            cell_step = max(3.68, float(hs.max()) * 2.05)
+        else:
+            voxel_y = pos[:, 1].astype(np.float32, copy=True)
+            cell_step = 3.68
         self.voxel_y = voxel_y
-        cells_xyz = np.floor(pos / 3.68).astype(np.int64)
+        cells_xyz = np.floor(pos / cell_step).astype(np.int64)
         keys = ((cells_xyz[:, 0] + 32768) << 34) | ((cells_xyz[:, 1] + 32768) << 17) | (cells_xyz[:, 2] + 32768)
         uniq_keys, first_idx, cell_of_voxel, counts = np.unique(
             keys, return_index=True, return_inverse=True, return_counts=True
