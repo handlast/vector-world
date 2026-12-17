@@ -281,10 +281,11 @@ def _actor_scale_bytes(actor, valid_bounds, active_mask):
 class ArenaBridge:
     """Own one authoritative duel simulation and serialize its render state."""
 
-    def __init__(self, scene_id: str = "shibuya_crossing", *, materials1024=False, fighter="gojo", pilot=False):
+    def __init__(self, scene_id: str = "shibuya_crossing", *, materials1024=False, fighter="gojo", pilot=False, furniture_enabled=True):
         self.pilot = pilot
         self.fighter = fighter
         self.materials1024 = materials1024
+        self.furniture_enabled = bool(furniture_enabled)
         if scene_id not in ALLOWED_SCENES:
             raise ValueError(f"unsupported scene: {scene_id}")
         self.scene_id = scene_id
@@ -339,16 +340,21 @@ class ArenaBridge:
         self.course = None
         duel = sweep_course.FIGHTER if scene_id == sweep_course.SCENE else (
             "yuta" if self.fighter == "yuta" else "shinjuku")
-        self.game = world_game.WorldGame(
-            120,
-            40,
-            backend="raster",
-            runtime_dir=Path(self._runtime.name),
-            scene_id=scene_id,
-            scene_path=scene_path,
-            duel_preset=duel if scene_path is None else None,
-            solid_web_roofs=True,
-        )
+        _prev_furn = shibuya_ward.DEFAULT_FURNITURE_ENABLED
+        shibuya_ward.DEFAULT_FURNITURE_ENABLED = self.furniture_enabled
+        try:
+            self.game = world_game.WorldGame(
+                120,
+                40,
+                backend="raster",
+                runtime_dir=Path(self._runtime.name),
+                scene_id=scene_id,
+                scene_path=scene_path,
+                duel_preset=duel if scene_path is None else None,
+                solid_web_roofs=True,
+            )
+        finally:
+            shibuya_ward.DEFAULT_FURNITURE_ENABLED = _prev_furn
         if self.pilot and self.game.duel_preset == "yuta":
             owner = self._duelist(yuta_combat.YUTA)
             if owner is not None:
@@ -1242,6 +1248,7 @@ class ArenaBridge:
             np.round(arrs["scl"] * (255.0 / ENV_MAX_SCALE)), 1, 255
         ).astype(np.uint8)
         self._vector_half_sizes[:env_n] = self._vector_base_scale[:env_n].astype(np.float32) * (ENV_MAX_SCALE / 510.0)
+        moved = np.any(arrs["offsets"] != 0, axis=1)
         self._vector_solid[:env_n] = arrs["solid"]
         # This very same index backs movement, aim, roof traversal, strikes
         # and terrain destruction. Do not leave the station hash behind!
@@ -1250,7 +1257,6 @@ class ArenaBridge:
         xyz = np.floor(arrs["pos"][:used] / slash.environment_cell_size).astype(np.int32)
         for i, key in enumerate(zip(*[a.tolist() for a in xyz.T])):
             cells[key].append(i)
-        moved = np.any(arrs["offsets"] != 0, axis=1)
         slash.claimed[:env_n] = moved
         game.collision.vector_buildings = web_movement.VectorBuildings(
             game, self._building_geometry, self._vector_half_sizes,
@@ -1320,7 +1326,8 @@ class ArenaBridge:
         pinned_needs_swap = bool(pinned) and any(
             k not in self._ward_streamer.active_battle_keys for k in desired_keys
         )
-        if pinned_changed or pinned_needs_swap or math.hypot(fx - ax, fz - az) >= shibuya_ward.REFOCUS_METRES:
+        interior_needs_swap = self._ward_streamer.interior_transition_needed(fx, fz)
+        if pinned_changed or pinned_needs_swap or interior_needs_swap or math.hypot(fx - ax, fz - az) >= shibuya_ward.REFOCUS_METRES:
             self._ward_streamer.snapshot_active_destruction(self.game)
             arrs = self._ward_streamer.build_active_arrays(
                 desired_keys, fx, fz, pinned_points=pinned

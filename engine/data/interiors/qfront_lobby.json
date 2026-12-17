@@ -1,10 +1,18 @@
 {
   "building_id": "shibuya2025-layout-v1:557eda346632",
+  "room_name": "QFRONT Ground Lobby",
+  "is_surveyed_interior": false,
+  "design_note": "Game-design lobby and mezzanine inside surveyed QFRONT footprint; not a surveyed floorplan.",
   "seed": 557346632,
   "cell": 0.4,
+  "preload_radius_m": 85.0,
   "portals": [
     {"id": "crossing-entrance", "bounds_xz": [-22.8, -18.0, -34.0, -27.0], "clear_height": 3.15},
     {"id": "east-side-exit", "bounds_xz": [-2.4, 2.4, -46.8, -41.4], "clear_height": 3.15}
+  ],
+  "walk_lanes": [
+    {"id": "front-entry-lane", "bounds_xz": [-22.0, -18.8, -36.0, -29.0]},
+    {"id": "east-corridor-lane", "bounds_xz": [-18.4, -2.0, -44.2, -41.6]}
   ],
   "stairs": {
     "x": [-22.0, -18.8], "start_z": -36.0, "run_cells": 2, "steps": 9,
@@ -13,6 +21,10 @@
   "floor_inlay": [
     [-22.4, -18.4, -36.0, -31.2],
     [-18.4, -3.2, -43.6, -41.6]
+  ],
+  "sign_trims": [
+    {"axis": "x", "fixed_coord": -31.4, "span": [-22.0, -18.8], "ys": [3.8, 4.2], "color": 10212560},
+    {"axis": "z", "fixed_coord": -0.6, "span": [-45.6, -42.4], "ys": [3.8], "color": 10212560}
   ],
   "furniture": [
     {"id": "entrance-bench", "kind": "bench", "x": -25.6, "z": -36.4, "width_cells": 6},
