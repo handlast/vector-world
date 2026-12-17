@@ -19,7 +19,32 @@
 <body>
   <canvas id="stage" tabindex="-1" aria-label="日漫三渲二 3D 动作对战场景"></canvas>
   <div id="fps-hurt-vignette" aria-hidden="true"></div>
-  <div id="fps-hitmarker" aria-hidden="true"></div>
+  <div id="fps-speed-lines" aria-hidden="true"></div>
+  <div id="fps-pilot-hud" aria-hidden="true"></div>
+  <div id="fps-hitmarker" aria-hidden="true">
+    <svg class="hm-svg" viewBox="-24 -24 48 48" width="44" height="44" focusable="false">
+      <g class="hm-cross" stroke="currentColor" stroke-width="2.4" stroke-linecap="square">
+        <line x1="-13" y1="-13" x2="-5" y2="-5"/>
+        <line x1="13" y1="-13" x2="5" y2="-5"/>
+        <line x1="13" y1="13" x2="5" y2="5"/>
+        <line x1="-13" y1="13" x2="-5" y2="5"/>
+      </g>
+      <polygon class="hm-shield" points="0,-14 12,-7 12,7 0,14 -12,7 -12,-7" fill="none" stroke="currentColor" stroke-width="2.2"/>
+      <g class="hm-shatter" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+        <polyline points="-15,-9 -7,-14 -2,-8"/>
+        <polyline points="15,-9 7,-14 2,-8"/>
+        <polyline points="15,9 7,14 2,8"/>
+        <polyline points="-15,9 -7,14 -2,8"/>
+      </g>
+      <g class="hm-kill" stroke="currentColor" stroke-width="2.6" stroke-linecap="square">
+        <line x1="-18" y1="-18" x2="-11" y2="-11"/>
+        <line x1="18" y1="-18" x2="11" y2="-11"/>
+        <line x1="18" y1="18" x2="11" y2="11"/>
+        <line x1="-18" y1="18" x2="-11" y2="11"/>
+      </g>
+    </svg>
+    <span class="hit-tag"></span>
+  </div>
   <div id="loading" class="loading">
     <div class="loading-mark">咒</div>
     <div class="loading-copy">构建领域</div>

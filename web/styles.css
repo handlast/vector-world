@@ -716,14 +716,78 @@ body.fps-mode:not(.fps-spectate, .skill-ab-active) :is(#fps-hurt-vignette,#fps-h
   background: radial-gradient(ellipse at 50% 46%, transparent 46%, #39051765 76%, #29030ef0 100%),
     linear-gradient(90deg, #aa183a80, transparent 11% 89%, #aa183a80);
 }
+#fps-speed-lines {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 8;
+  pointer-events: none;
+  opacity: 0;
+  background:
+    repeating-conic-gradient(
+      from 0deg at 50% 50%,
+      rgba(142, 232, 255, 0.16) 0deg 1.1deg,
+      transparent 1.1deg 9.5deg
+    );
+  -webkit-mask-image: radial-gradient(circle at 50% 50%, transparent 62%, rgba(0, 0, 0, 0.9) 96%);
+  mask-image: radial-gradient(circle at 50% 50%, transparent 62%, rgba(0, 0, 0, 0.9) 96%);
+  transition: opacity 0.12s linear;
+}
+#fps-pilot-hud {
+  display: none;
+  position: fixed;
+  left: 50%;
+  bottom: 108px;
+  z-index: 28;
+  transform: translateX(-50%);
+  pointer-events: none;
+  padding: 3px 9px;
+  border-radius: 3px;
+  background: rgba(6, 10, 18, 0.72);
+  border: 1px solid rgba(140, 210, 255, 0.35);
+  color: #d4efff;
+  font: 700 11px/1.2 var(--mono);
+  letter-spacing: 0.06em;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+body.fps-mode:not(.fps-spectate, .skill-ab-active) :is(#fps-speed-lines, #fps-pilot-hud) { display: block; }
+#fps-pilot-hud.active { opacity: 1; }
+#fps-pilot-hud.overdrive {
+  border-color: rgba(92, 244, 255, 0.82);
+  color: #5cf4ff;
+  box-shadow: 0 0 10px rgba(92, 244, 255, 0.28);
+}
 #fps-hitmarker {
-  z-index: 31; inset: 50% auto auto 50%; width: 28px; height: 28px;
+  z-index: 31; inset: 50% auto auto 50%; width: 44px; height: 44px;
   transform: translate(-50%, -50%) scale(var(--hit-scale, 1));
-  background: linear-gradient(45deg, transparent 43%, currentColor 44% 56%, transparent 57%) 0 0 / 8px 8px no-repeat,
-    linear-gradient(-45deg, transparent 43%, currentColor 44% 56%, transparent 57%) 100% 0 / 8px 8px no-repeat,
-    linear-gradient(45deg, transparent 43%, currentColor 44% 56%, transparent 57%) 100% 100% / 8px 8px no-repeat,
-    linear-gradient(-45deg, transparent 43%, currentColor 44% 56%, transparent 57%) 0 100% / 8px 8px no-repeat;
-  filter: drop-shadow(0 1px 1px #0a0710);
+  filter: drop-shadow(0 1px 2px #05070e);
+}
+#fps-hitmarker .hm-svg { display: block; width: 100%; height: 100%; }
+#fps-hitmarker .hm-shield,
+#fps-hitmarker .hm-shatter,
+#fps-hitmarker .hm-kill { display: none; }
+#fps-hitmarker[data-tier="guarded"] .hm-cross { display: none; }
+#fps-hitmarker[data-tier="guarded"] .hm-shield { display: block; }
+#fps-hitmarker[data-tier="guard_break"] .hm-shatter { display: block; }
+#fps-hitmarker[data-tier="kill"] .hm-kill { display: block; }
+#fps-hitmarker .hit-tag {
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 4px);
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font: 800 10px/1 var(--mono);
+  letter-spacing: 0.08em;
+  padding: 2px 5px;
+  border-radius: 2px;
+  background: rgba(8, 10, 18, 0.82);
+  color: currentColor;
+}
+#fps-hitmarker .hit-tag:empty { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  #fps-hitmarker { transform: translate(-50%, -50%) !important; }
+  #fps-speed-lines { display: none !important; }
 }
 body.fps-mode:not(.fps-spectate, .skill-ab-active) #fps-crosshair { display: block; }
 body.fps-mode:not(.skill-ab-active) #fps-skillbar  { display: flex; }

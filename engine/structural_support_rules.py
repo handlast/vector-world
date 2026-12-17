@@ -902,6 +902,10 @@ def _spawn_segment_batch(
                 tilt_angle=0.0,
                 snap_angle=snap_rad,
             )
+            sd.record_collapse_event(
+                game, "tilt_start", pivot,
+                mass=blk_mass, voxels=len(b_idx), mode="tilt_topple",
+            )
         elif collapse_mode == "vertical_drop":
             # Full-ring separation: clean straight downward drop (no artificial sideways kick)
             vel = np.array([0.0, -1.5, 0.0], dtype=np.float32)

@@ -656,6 +656,9 @@ def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIP
     # 1) Overwhelming Power-Scale Check -> bypass counterplay & instant-kill!
     arb = tactical_combat.evaluate_power_scale(attacker, target, skill_name)
     overwhelming_kill = False
+    hit_guarded = bool(float(u_verdict.damage_mult) <= 0.05)
+    hit_guard_broken = False
+    prev_stagger = float(getattr(target, "stagger_remaining", 0.0))
     if arb.overwhelming and applied > 0.0:
         applied = max(applied, float(target.hp) + 50.0)
         overwhelming_kill = True
@@ -669,7 +672,10 @@ def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIP
         # 2) Active Tactical Counter Resolution (Evade / Parry / Guard-Counter -> opens Punish Window!)
         active_ctr = getattr(target, "_active_counter", None)
         if active_ctr is not None and float(getattr(target, "_tactical_active_timer", 0.0)) > 0.0 and applied > 0.0:
+            hit_guarded = True
             applied *= float(active_ctr.damage_mult)
+            if applied >= 30.0:
+                hit_guard_broken = True
             attacker._tactical_recovery_open = max(
                 float(getattr(attacker, "_tactical_recovery_open", 0.0)),
                 float(active_ctr.punish_window),
@@ -709,7 +715,23 @@ def _apply_damage_to_actor(game, attacker, target, skill_name: str, profile: AIP
         target.hp = 0.0
         target.dead = True
 
-    combat_feel.confirm_player_hit(attacker, target, actual, critical=skill_name == "black_flash")
+    if overwhelming_kill or (
+        float(getattr(target, "stagger_remaining", 0.0)) > prev_stagger + 0.05 and actual > 0.0
+    ):
+        hit_guard_broken = True
+    _spark_pt = (
+        body_attachment[1] if body_attachment else (impact[0] if impact else None)
+    )
+    combat_feel.confirm_player_hit(
+        attacker,
+        target,
+        actual,
+        critical=skill_name == "black_flash",
+        guarded=hit_guarded,
+        guard_broken=hit_guard_broken,
+        game=game,
+        hit_pos=_spark_pt,
+    )
     if actual > 0 and skill_name in body_links.CUTS:
         parts = (body_attachment[2]["body_part"],) if body_attachment and "body_part" in body_attachment[2] else ()
         point = body_attachment[1] if body_attachment else (impact[0] if impact else None)

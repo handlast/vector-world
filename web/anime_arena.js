@@ -1,4 +1,5 @@
 import { CombatCalloutBillboards } from "./arena/combat_callout_billboards.js";
+import { TriplePillarVfx } from "./arena/triple_pillar_vfx.js";
 import { FpsViewmodelPass } from "./arena/fps_viewmodel_pass.js";
 import { createFpsRenderBudget, createSceneDrawingRatio, fpsRenderRatio } from "./arena/fps_render_budget.js";
 import { ShibuyaWardBattleLod, SHIBUYA_WARD } from "./arena/shibuya_ward_battle_lod.js";
@@ -219,6 +220,8 @@ const shrineSupport = (x,z,ceiling) => usesVectorCity() ? vectorRenderer.support
 const shrineFooting = (origin,yaw,reach) => usesVectorCity()
   ? vectorRenderer.shrineFooting(origin,yaw,reach) : null;
 const fxDirector = new AnimeFxDirector(scene);
+const triplePillarVfx = new TriplePillarVfx(scene);
+window.addEventListener("pagehide", () => triplePillarVfx.dispose(), { once: true });
 const worldSlashFx = new WorldSlashFx(scene);
 const domainClashVfx = new DomainClashVfx(scene);
 const animeAudio = new AnimeAudioSynth();
@@ -514,17 +517,37 @@ const lastHitSeq = new Map();
 
 const hurtVignette = $("#fps-hurt-vignette");
 const hitmarker = $("#fps-hitmarker");
+const speedLinesEl = $("#fps-speed-lines");
+const pilotHudEl = $("#fps-pilot-hud");
 
 function flashHurtVignette(intensity = 0.85) {
   hurtVignetteAlpha = Math.max(hurtVignetteAlpha, Math.min(1, intensity));
   cameraShake = Math.max(cameraShake, 0.24 * Math.min(1.5, intensity + 0.35));
 }
 
+const HITMARKER_TIERS = {
+  light: { color: "#ffffff", label: "" },
+  heavy: { color: "#ffd15c", label: "" },
+  crit: { color: "#ffbd3b", label: "暴击" },
+  guarded: { color: "#9ee8ff", label: "防护" },
+  guard_break: { color: "#5cf4ff", label: "破防" },
+  kill: { color: "#ff4d6a", label: "击倒" },
+};
+let lastCollapseEventSeq = 0;
+let lastHitSparkSeq = 0;
+
 function flashHitmarker(heavy = false, tier = null) {
+  const resolved = tier ?? (heavy ? "heavy" : "light");
+  const meta = HITMARKER_TIERS[resolved] ?? HITMARKER_TIERS.light;
   hitmarkerAlpha = 1.0;
-  hitmarkerColor = tier === "kill" ? "#ff4d6a" : (heavy ? "#ffd15c" : "#ffffff");
-  cameraShake = Math.max(cameraShake, heavy ? 0.14 : 0.06);
-  fpsFeel.onHitConfirm(tier ?? (heavy ? "heavy" : "light"));
+  hitmarkerColor = meta.color;
+  if (hitmarker) {
+    hitmarker.dataset.tier = resolved;
+    const tag = hitmarker.querySelector(".hit-tag");
+    if (tag) tag.textContent = meta.label;
+  }
+  cameraShake = Math.max(cameraShake, resolved === "guarded" ? 0.04 : (heavy ? 0.14 : 0.06));
+  fpsFeel.onHitConfirm(resolved);
 }
 let manualCameraUntil = 0;
 let cinematicImpactUntil = 0;
@@ -2557,6 +2580,9 @@ function updateCamera(dt) {
       axes: isMoving ? axes : null,
       fpsHands,
       crosshairEl: fpsUi.cross,
+      yaw: fpsYaw,
+      speedLinesEl,
+      pilotHudEl,
     });
     // Tab changes orientation only; keep presenting the same swept walk path
     // between network ticks. Casts and traversal still interrupt this at once.
@@ -3383,6 +3409,9 @@ function applyState(payload, reset, fullVectorFrame) {
     for (const object of blackHoles.values()) scene.remove(object.group);
     blackHoles.clear();
     fxDirector.clear();
+    triplePillarVfx.clear();
+    lastCollapseEventSeq = 0;
+    lastHitSparkSeq = 0;
     worldSlashFx.reset();
     domainClashVfx.clear();
     for (const effect of slashEffects.values()) scene.remove(effect.group);
@@ -3436,6 +3465,21 @@ function applyState(payload, reset, fullVectorFrame) {
   skillABFx.sync(payload.skill_ab, payload.actors, reset);
   if (payload.vector_rules) vectorRuleHud.update(payload.vector_rules);
   syncRigidBlocks(payload.rigid_blocks);
+  if (Array.isArray(payload.collapse_events)) {
+    for (const ev of payload.collapse_events) {
+      if (!ev || !Number.isFinite(ev.seq) || ev.seq <= lastCollapseEventSeq) continue;
+      lastCollapseEventSeq = ev.seq;
+      animeAudio.playCollapseEvent(ev.kind, ev.mass, ev.seed);
+      triplePillarVfx.spawnCollapseEvent(ev);
+    }
+  }
+  if (Array.isArray(payload.hit_sparks)) {
+    for (const ev of payload.hit_sparks) {
+      if (!ev || !Number.isFinite(ev.seq) || ev.seq <= lastHitSparkSeq) continue;
+      lastHitSparkSeq = ev.seq;
+      triplePillarVfx.spawnHitSpark(ev);
+    }
+  }
   if (!skillAB.active) {
     syncProjectiles(payload.projectiles.filter((shot) => !shot.world_slash_lock && shot.skill !== "dismantle"));
     purpleContact.sync(payload.projectile_events, payload.world_time);
@@ -3693,6 +3737,7 @@ function animate() {
   updateGhosts(dt);
   updateLightning(dt);
   fxDirector.update(dt);
+  triplePillarVfx.update(dt, camera);
   updatePurpleSceneLight(dt);
   worldSlashFx.update(dt);
   updateImbuedPunchBursts(dt);

@@ -294,6 +294,8 @@ def resolve_melee_contact(game, actor, opponent, hit_pos, *, origin=None, direct
     guard = getattr(opponent, "_active_counter", None)
     guard_active = guard is not None and float(getattr(opponent, "_tactical_active_timer", 0.0)) > 0.0
     if guard_active and float(guard.damage_mult) <= 0.0:
+        import combat_feel
+        combat_feel.confirm_player_hit(actor, opponent, 0.0, guarded=True, game=game, hit_pos=hit_pos)
         return {"ok": False, "reason": "guarded", "black_flash": False}
 
     kit = get_melee_kit(getattr(actor, "preset", ""))
@@ -353,6 +355,17 @@ def resolve_melee_contact(game, actor, opponent, hit_pos, *, origin=None, direct
     opponent.hp = max(hp_floor, float(opponent.hp) - damage)
     if lethal and opponent.hp <= 0.0:
         opponent.dead = True
+    import combat_feel
+    combat_feel.confirm_player_hit(
+        actor,
+        opponent,
+        damage,
+        critical=bf_proc,
+        guarded=guard_active,
+        guard_broken=bool(guard_active and damage >= 24.0),
+        game=game,
+        hit_pos=hit_pos,
+    )
     if bf_proc and damage > 0.0:
         observer = boss_ai.CONFIRMED_HIT_OBSERVERS.get(getattr(actor, "preset", ""))
         if observer is not None:

@@ -1057,6 +1057,23 @@ class ArenaBridge:
                         if getattr(actor, "_shift_mode", "normal") in ("sprint", "climb")
                         else "normal"
                     ),
+                    **(
+                        {
+                            "parkour_wall": (
+                                [round(float(actor._parkour.wall[0]), 3), round(float(actor._parkour.wall[1]), 3)]
+                                if getattr(actor, "_parkour", None) and actor._parkour.wall is not None
+                                else None
+                            ),
+                            "parkour_speed": round(
+                                float(math.hypot(*actor._parkour.velocity))
+                                if getattr(actor, "_parkour", None) else 0.0,
+                                2,
+                            ),
+                            "parkour_chain": int(getattr(actor._parkour, "chain", 0)) if getattr(actor, "_parkour", None) else 0,
+                            "parkour_event": getattr(actor, "_parkour_event", None),
+                        }
+                        if player_controlled else {}
+                    ),
                     "air_dash_available": not bool(getattr(actor, "_air_dash_used", False)),
                     "dash_cooldown": round(shift_dash_remaining(self.game, actor), 3),
                     "skill_release": skill_release,
@@ -1500,6 +1517,8 @@ class ArenaBridge:
             **({"course": self.course.status()} if self.course else {}),
             **self._consume_macro_update(),
             "rigid_blocks": self._serialize_rigid_blocks(),
+            "collapse_events": list(getattr(self.game, "_collapse_events", ())),
+            "hit_sparks": list(getattr(self.game, "_hit_spark_events", ())),
             "projectiles": self._serialize_projectiles(),
             "world_slash_windup": self._world_slash_windup(),
             "world_slash_events": list(self.game.combat_feel.world_slash_events),

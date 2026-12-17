@@ -26,13 +26,58 @@ import surface_cut
 SPIDERWEB_BURST_DELAY = .30
 
 
-def confirm_player_hit(attacker, target, damage, *, critical=False):
-    """One sequenced feedback cue per player, independent of victim visibility."""
-    if not getattr(attacker, "_player_controlled", False) or attacker is target or damage <= 0:
+def confirm_player_hit(
+    attacker,
+    target,
+    damage,
+    *,
+    critical=False,
+    guarded=False,
+    guard_broken=False,
+    game=None,
+    hit_pos=None,
+):
+    """One sequenced feedback cue per player, independent of victim visibility.
+
+    Distinguishes miss (returns without emitting) from guarded block, guard break,
+    light/heavy/critical HP hits, and knockdown/KO.
+    """
+    if not getattr(attacker, "_player_controlled", False) or attacker is target:
+        return
+    if damage <= 0 and not guarded and not guard_broken:
         return
     seq = getattr(attacker, "_fps_hit", {}).get("seq", 0) + 1
-    tier = "kill" if not target.alive else "crit" if critical else "heavy" if damage >= 38 else "light"
+    if not target.alive:
+        tier = "kill"
+    elif guard_broken:
+        tier = "guard_break"
+    elif critical:
+        tier = "crit"
+    elif guarded:
+        tier = "guarded"
+    elif damage >= 38:
+        tier = "heavy"
+    else:
+        tier = "light"
     attacker._fps_hit = {"seq": seq, "tier": tier}
+    if game is not None:
+        pos = hit_pos
+        if pos is None and hasattr(target, "anchor"):
+            pos = (float(target.anchor[0]), float(getattr(target, "base_y", 0.0)) + 1.35, float(target.anchor[1]))
+        if pos is not None:
+            import procedural_noise as pnoise
+            buf = getattr(game, "_hit_spark_events", None)
+            if buf is None:
+                buf = deque(maxlen=12)
+                game._hit_spark_events = buf
+            s_seq = int(getattr(game, "_hit_spark_seq", 0)) + 1
+            game._hit_spark_seq = s_seq
+            buf.append({
+                "seq": s_seq,
+                "tier": tier,
+                "pos": [round(float(pos[0]), 3), round(float(pos[1]), 3), round(float(pos[2]), 3)],
+                "seed": pnoise.organic_seed_from_point(pos, s_seq),
+            })
 
 
 @dataclass(frozen=True)

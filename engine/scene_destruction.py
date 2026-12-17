@@ -116,6 +116,7 @@ class RigidBlock:
     collapse_mode: str = ""
     collapse_phase: str = ""
     hinge_pivot: np.ndarray | None = None
+    _impact_event_emitted: bool = False
     hinge_axis: np.ndarray | None = None
     tilt_angle: float = 0.0
     snap_angle: float = 0.28
@@ -150,6 +151,30 @@ class DestructionWave:
     vaporize_half_extent: float = 0.0
     token: object = field(default_factory=object, compare=False, repr=False)
     on_front: Callable[[object, DestructionWave, float], None] | None = field(default=None, compare=False, repr=False)
+
+
+def record_collapse_event(game, kind: str, point, *, mass: float = 0.0, voxels: int = 0, mode: str = ""):
+    """Emit a bounded, sequenced structural collapse lifecycle event with deterministic organic seed."""
+    if game is None:
+        return
+    import procedural_noise as pnoise
+    buf = getattr(game, "_collapse_events", None)
+    if buf is None:
+        buf = deque(maxlen=16)
+        game._collapse_events = buf
+    seq = int(getattr(game, "_collapse_event_seq", 0)) + 1
+    game._collapse_event_seq = seq
+    px, py, pz = float(point[0]), float(point[1]), float(point[2])
+    buf.append({
+        "seq": seq,
+        "kind": str(kind),
+        "pos": [round(px, 3), round(py, 3), round(pz, 3)],
+        "mass": round(float(mass), 1),
+        "voxels": int(voxels),
+        "mode": str(mode or ""),
+        "seed": pnoise.organic_seed_from_point((px, py, pz), seq),
+        "at": round(float(getattr(game, "elapsed", 0.0)), 3),
+    })
 
 
 def _ensure_state(game):
@@ -384,6 +409,9 @@ def _query(
         # permanently behind the annulus, even right next to the caster.
         reach = radius if wave_reach is None else wave_reach
         eff_r = float(reach) * (r_scale[indexes] if r_scale is not None else 1.0)
+        if mode in ("blast", "shred", "uproot") and len(positions):
+            import procedural_noise as pnoise
+            eff_r = eff_r * pnoise.fracture_radius_field(positions, center, fbm_amp=0.13, crack_amp=0.09)
         if bound_outer:
             eff_r = np.minimum(eff_r, float(radius))
         keep = distances <= eff_r
@@ -2808,8 +2836,13 @@ def update(game, dt: float):
                 blk.tilt_angle = float(blk.tilt_angle) + abs(w_cur * dt)
                 blk._support_static_geom = None
                 if blk.tilt_angle >= float(blk.snap_angle):
+                    snap_pt = blk.hinge_pivot if blk.hinge_pivot is not None else blk.centroid
                     blk.hinge_pivot = None
                     blk.collapse_phase = "toppling"
+                    record_collapse_event(
+                        game, "shear_snap", snap_pt,
+                        mass=blk.mass, voxels=len(blk.indices), mode=blk.collapse_mode,
+                    )
                 _publish_block_pose(game, blk)
                 continue
             structural = support is not None and support.managed(blk)
@@ -2858,6 +2891,14 @@ def update(game, dt: float):
                         blk.fracture_stage = 1
                         bonded_impacts.append((blk.assembly, delivered, blk.centroid.copy()))
                 # Secondary Impact Fracture: a falling upper building slams into the ground and shatters!
+                if not blk._impact_event_emitted and impact_speed >= 4.2 and (
+                    len(blk.indices) >= 8 or float(blk.mass) >= 20.0 or blk.can_shatter
+                ):
+                    blk._impact_event_emitted = True
+                    record_collapse_event(
+                        game, "heavy_impact", blk.centroid,
+                        mass=blk.mass, voxels=len(blk.indices), mode=blk.collapse_mode,
+                    )
                 if blk.can_shatter and impact_speed >= SECONDARY_SHATTER_SPEED:
                     _publish_block_pose(game, blk)
                     blk.settled = True

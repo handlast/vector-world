@@ -2,6 +2,7 @@ import * as THREE from "three";
 
 const POOL_SIZE = 3;
 const LIFE_MS = 670;
+export const DAMAGE_AGGREGATE_WINDOW_MS = 420;
 const HEIGHT = 24;
 const MAX_WIDTH = 180;
 const LANES = [0, -HEIGHT, HEIGHT];
@@ -48,8 +49,30 @@ export class CalloutLifetimes {
       if (item.id <= this.latest) continue;
       const life = Math.min(LIFE_MS, item.remaining * 1000);
       if (item.duration - item.remaining <= LIFE_MS / 1000 && life > 20) {
-        const label = item.damage > 0 ? `−${formatDamage.format(item.damage)}` : item.text;
-        this.entries.set(item.id, {item, label, at: now, end: now + life});
+        let merged = false;
+        if (item.damage > 0 && item.target_id) {
+          for (const [prevId, prev] of this.entries) {
+            const elapsed = now - prev.at;
+            if (prev.item.target_id === item.target_id && prev.item.damage > 0
+                && elapsed > 0 && elapsed <= DAMAGE_AGGREGATE_WINDOW_MS) {
+              const total = (prev.damageSum ?? prev.item.damage) + item.damage;
+              this.entries.delete(prevId);
+              this.entries.set(item.id, {
+                item,
+                damageSum: total,
+                label: `−${formatDamage.format(total)}`,
+                at: now,
+                end: now + life,
+              });
+              merged = true;
+              break;
+            }
+          }
+        }
+        if (!merged) {
+          const label = item.damage > 0 ? `−${formatDamage.format(item.damage)}` : item.text;
+          this.entries.set(item.id, {item, damageSum: item.damage || 0, label, at: now, end: now + life});
+        }
       }
       this.latest = item.id;
     }
