@@ -655,6 +655,32 @@ class BoxCollider:
     half_depth: float
     label: str
     height: float = 0.0
+    footprint: tuple[tuple[float, float], ...] | None = None
+
+
+def _point_in_or_near_polygon(ring: tuple[tuple[float, float], ...], x: float, z: float, radius: float) -> bool:
+    n = len(ring)
+    if n < 3:
+        return True
+    inside = False
+    r2 = radius * radius
+    x0, z0 = ring[-1]
+    for x1, z1 in ring:
+        if (z0 > z) != (z1 > z):
+            if x < (x1 - x0) * (z - z0) / (z1 - z0) + x0:
+                inside = not inside
+        # Distance squared from (x, z) to segment (x0, z0)-(x1, z1)
+        dx = x1 - x0
+        dz = z1 - z0
+        seg2 = dx * dx + dz * dz
+        if seg2 > 1e-12:
+            t = max(0.0, min(1.0, ((x - x0) * dx + (z - z0) * dz) / seg2))
+            px = x0 + t * dx
+            pz = z0 + t * dz
+            if (x - px) * (x - px) + (z - pz) * (z - pz) <= r2:
+                return True
+        x0, z0 = x1, z1
+    return inside
 
 
 @dataclass(frozen=True)
@@ -763,6 +789,7 @@ class WorldCollision:
         self.vector_buildings = None
         self._district_index = None
         self.boundary_contains = None
+        self.demoted_breach_check = None
 
     def set_streamed_colliders(self, extra, *, district=None):
         self.colliders = self._base_colliders + tuple(extra)
@@ -942,11 +969,16 @@ class WorldCollision:
         """Only physical, resident district buildings. Never visual survey proxies."""
         if self._district_index is None:
             return None
+        vectors = self.vector_buildings
         for box in self._district_index.at(x, z, swept_move=False):
             if (isinstance(box, BoxCollider) and box.label == "macro-building"
-                    and id(box) not in self.breached_colliders and box.height >= 4.
+                    and id(box) not in self.breached_colliders
+                    and not (vectors is not None and vectors.owns(box))
+                    and box.height >= 4.
                     and abs(x - box.x) <= box.half_width + margin
                     and abs(z - box.z) <= box.half_depth + margin):
+                if self.demoted_breach_check is not None and self.demoted_breach_check(box, x, box.height - 0.5, z):
+                    continue
                 return box.height
         return None
 
@@ -970,6 +1002,14 @@ class WorldCollision:
                 and abs(z - collider.z) <= collider.half_depth + 0.35
                 and cy >= h - 2.4
             ):
+                if collider.footprint is not None and not _point_in_or_near_polygon(
+                    collider.footprint, x, z, 0.35
+                ):
+                    continue
+                if self.demoted_breach_check is not None and self.demoted_breach_check(
+                    collider, x, h - 0.5, z
+                ):
+                    continue
                 if h > best_h:
                     best_h = h
         return best_h
@@ -987,6 +1027,10 @@ class WorldCollision:
                 # VEC1 is the actual deformed top, not the analytic crater
                 # function or a cluster-wide rubble rectangle.
                 gh = floor
+            elif self.flat_ground:
+                # Outer flat-city districts outside authored road bins still use
+                # exact voxel rubble_height instead of a cluster-wide rubble slab.
+                gh = self.terrain_height(x, z)
             rubble = vectors.rubble_height(x, current_y, z)
             if rubble is not None:
                 gh = max(gh, rubble)
@@ -1035,6 +1079,14 @@ class WorldCollision:
                     abs(x - collider.x) <= collider.half_width + PLAYER_RADIUS
                     and abs(z - collider.z) <= collider.half_depth + PLAYER_RADIUS
                 ):
+                    if collider.footprint is not None and not _point_in_or_near_polygon(
+                        collider.footprint, x, z, PLAYER_RADIUS
+                    ):
+                        continue
+                    if self.demoted_breach_check is not None and self.demoted_breach_check(
+                        collider, x, cy, z
+                    ):
+                        continue
                     if (
                         collider.label in ("house", "tower")
                         and self._pass_hole(x, z, "structure")
@@ -1080,6 +1132,14 @@ class WorldCollision:
                     abs(x - collider.x) <= collider.half_width + PLAYER_RADIUS
                     and abs(z - collider.z) <= collider.half_depth + PLAYER_RADIUS
                 ):
+                    if collider.footprint is not None and not _point_in_or_near_polygon(
+                        collider.footprint, x, z, PLAYER_RADIUS
+                    ):
+                        continue
+                    if self.demoted_breach_check is not None and self.demoted_breach_check(
+                        collider, x, 0.0, z
+                    ):
+                        continue
                     if (
                         collider.label in ("house", "tower")
                         and self._pass_hole(x, z, "structure")

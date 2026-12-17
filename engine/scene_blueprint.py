@@ -2064,9 +2064,13 @@ def build_scene_world(blueprint: SceneBlueprint, *, boss_preset: str | None = No
     else:
         boss = world_boss.add_colossus(builder, flat_ground, ax, az)
 
+    macro_promo_span = None
     if solid_roofs and blueprint.scene_id == "shibuya_scramble":
         import impact_subcells
         impact_subcells.reserve(builder)
+    elif blueprint.scene_id == "tokyo_10km":
+        import macro_proxy_promoter
+        macro_promo_span = macro_proxy_promoter.reserve(builder)
 
     entity = glyph_vectors.VectorEntity(
         identifier=f"scene-{blueprint.scene_id}",
@@ -2108,6 +2112,9 @@ def build_scene_world(blueprint: SceneBlueprint, *, boss_preset: str | None = No
     if ward_streamer is not None:
         import shibuya_ward_battle as shibuya_ward
         shibuya_ward.register_runtime(world_data, ward_streamer, ward_initial_arrs)
+    if macro_promo_span is not None:
+        import macro_proxy_promoter
+        macro_proxy_promoter.register_runtime(world_data, macro_promo_span[0], macro_promo_span[1])
     chunk_index = chunk_culling.SpatialChunkIndex(
         np.asarray([g.position for g in builder.glyphs], dtype=np.float32), chunk_size=32.0
     )

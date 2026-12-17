@@ -20,6 +20,11 @@ from pathlib import Path
 import numpy as np
 
 import shibuya_scramble_battle as scramble
+from city_building_registry import (
+    BuildingTier,
+    CityBuildingRegistry,
+    NonDestructibleReason,
+)
 
 SCENE = "shibuya_ward_2025"
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -34,6 +39,7 @@ ACTIVE_BATTLE_RADIUS = 1   # 3x3 candidate window; only nearest shells fit the a
 VISUAL_CHUNK_RADIUS = 2    # 5x5 = 1280m x 1280m lightweight architectural shells
 LOOKAHEAD_SECONDS = 0.65
 REFOCUS_METRES = 80.0  # hysteresis: do not thrash at a tile edge
+PLAYER_PROTECTED_RADIUS = 160.0  # distant domains use remaining budget, never evicting player-local walls
 
 # Compact part ID lookup (avoids Python string list copying during chunk swaps)
 PART_ID_TO_STR = (
@@ -117,6 +123,7 @@ class CompiledBuildingMeta:
     style: int
     local_start: int
     local_stop: int
+    footprint_ring: tuple[tuple[float, float], ...] | None = None
 
 
 class ChunkDestructionLedger:
@@ -139,10 +146,16 @@ class ChunkDestructionLedger:
         active_slice: np.ndarray,
         offsets_slice: np.ndarray,
         damage_slice: np.ndarray | None,
+        claimed_slice: np.ndarray | None = None,
     ) -> bool:
-        inactive = np.flatnonzero(~active_slice)
+        destroyed_mask = ~active_slice
+        inactive = np.flatnonzero(destroyed_mask)
         off_sq = np.einsum("ij,ij->i", offsets_slice, offsets_slice)
-        moved = np.flatnonzero(active_slice & (off_sq > 0.04))
+        moved_mask = active_slice & (off_sq > 0.04)
+        if claimed_slice is not None:
+            # Record even small settled displacements on claimed pieces without vaporizing them.
+            moved_mask = moved_mask | (active_slice & claimed_slice & (off_sq > 1e-4))
+        moved = np.flatnonzero(moved_mask)
         dmg_idx = np.flatnonzero(damage_slice > 0) if damage_slice is not None else np.empty(0, dtype=np.intp)
         if len(inactive) == 0 and len(moved) == 0 and len(dmg_idx) == 0:
             return False
@@ -351,6 +364,7 @@ class ShibuyaWardPack:
                 style=0,
                 local_start=0,
                 local_stop=tot,
+                footprint_ring=tuple((float(pt[0]), float(pt[1])) for pt in building["rings"][0]),
             )
             out.append((meta, pos, nrm, col, mat, np.full(tot, cell, dtype=np.float32), pids))
         return out
@@ -438,16 +452,20 @@ class ShibuyaWardPack:
             style=style,
             local_start=0,
             local_stop=tot,
+            footprint_ring=tuple((float(pt[0]), float(pt[1])) for pt in ring),
         )
         return (meta, pos, nrm, col, mat, np.full(tot, cell, dtype=np.float32), pids)
 
-    def nearby_buildings(self, battle_keys, x, z):
-        """Allocate whole buildings by distance to the footprint, never chunk/file order.
+    def nearby_buildings(self, battle_keys, x, z, pinned_points=(), damaged_ids=()):
+        """Allocate whole buildings by distance to player or active skill coverage.
 
-        A per-chunk cap used to skip e.g. a small shop directly in front of the
-        camera in favour of towers hundreds of metres away in that same tile.
+        Prioritizes footprints near the player and inside active skill/domain coverage
+        within the fixed VEC1 slot budget rather than arbitrary chunk/file order.
         """
-        if "0,0" in battle_keys and max(abs(x), abs(z)) < 160:
+        in_core = max(abs(x), abs(z)) < 160 or any(
+            math.hypot(px, pz) - pr < 160 for px, pz, pr in pinned_points
+        )
+        if "0,0" in battle_keys and in_core:
             if self._core_parts is None:
                 self._core_parts = self._compile_scramble_shells()
             yield from self._core_parts
@@ -455,11 +473,24 @@ class ShibuyaWardPack:
         for key in battle_keys:
             for rec in self.raw_chunks.get(key, {}).get("b", ()):
                 # conservative circumscribed circle also includes rotated corners
-                d = math.hypot(x-rec["x"], z-rec["z"]) - .5 * math.hypot(rec["l"], rec["w"])
-                if d < 325:
-                    candidates.append((d, key, rec["id"], rec))
-        candidates.sort(key=lambda c: c[:3])
-        for _, key, bid, rec in candidates:
+                half_diag = 0.5 * math.hypot(rec["l"], rec["w"])
+                d = math.hypot(x - rec["x"], z - rec["z"]) - half_diag
+                min_dp = math.inf
+                for px, pz, pr in pinned_points:
+                    dp = math.hypot(px - rec["x"], pz - rec["z"]) - pr - half_diag
+                    if dp < min_dp:
+                        min_dp = dp
+                if d < PLAYER_PROTECTED_RADIUS or rec["id"] in damaged_ids:
+                    # Tier 0: Player-local protected zone or already-breached building; never evicted or plugged.
+                    candidates.append((0, d, key, rec["id"], rec))
+                elif min_dp <= 0.0:
+                    # Tier 1: Active domain/skill coverage uses remaining slot budget.
+                    candidates.append((1, min_dp, key, rec["id"], rec))
+                elif d < 325.0:
+                    # Tier 2: Outer buildings sorted by distance to player.
+                    candidates.append((2, d, key, rec["id"], rec))
+        candidates.sort(key=lambda c: c[:4])
+        for _, _, key, bid, rec in candidates:
             item = self._compiled_cache.get(bid)
             if item is None:
                 item = self._compile_ward_building(rec, key)
@@ -477,6 +508,7 @@ class ShibuyaWardStreamer:
     def __init__(self, pack: ShibuyaWardPack | None = None):
         self.pack = pack or ShibuyaWardPack.load()
         self.ledger = ChunkDestructionLedger()
+        self.registry = CityBuildingRegistry(SCENE)
         self.chunk_size = self.pack.chunk_size
         self.focus_chunk: tuple[int, int] | None = None
         self.active_battle_keys: tuple[str, ...] = ()
@@ -506,6 +538,7 @@ class ShibuyaWardStreamer:
 
     def reset(self):
         self.ledger.clear()
+        self.registry.clear()
         self.focus_chunk = None
         self.active_battle_keys = ()
         self.visual_keys = frozenset()
@@ -573,10 +606,13 @@ class ShibuyaWardStreamer:
         if rasterizer is None or not self.active_parts:
             return 0
         damage = getattr(game, "_destruction_damage", None)
+        claimed = getattr(game, "_destruction_claimed", None)
         newly_recorded = 0
         start, stop = self.scramble_floor_count, self.used_voxels
         off = rasterizer.offsets[start:stop]
         dirty = ~rasterizer.active[start:stop] | (np.einsum("ij,ij->i", off, off) > .04)
+        if claimed is not None:
+            dirty |= claimed[start:stop]
         if damage is not None:
             dirty |= damage[start:stop] > 0
         if not dirty.any():
@@ -594,16 +630,28 @@ class ShibuyaWardStreamer:
                 rasterizer.active[s:e],
                 rasterizer.offsets[s:e],
                 damage[s:e] if damage is not None else None,
+                claimed[s:e] if claimed is not None else None,
             )
-            if changed and not part["damaged"]:
-                part["damaged"] = True
-                newly_recorded += 1
+            if changed:
+                ratio = self.ledger.damaged_ratio(part["chunk_key"], part["bldg_id"])
+                self.registry.mark_damaged(part["bldg_id"], ratio)
+                if not part["damaged"]:
+                    part["damaged"] = True
+                    newly_recorded += 1
         if newly_recorded:
             self._damage_rev += 1
         return newly_recorded
 
-    def build_active_arrays(self, battle_keys: tuple[str, ...], x: float, z: float):
+    def build_active_arrays(
+        self,
+        battle_keys: tuple[str, ...],
+        x: float,
+        z: float,
+        *,
+        pinned_points: list[tuple[float, float, float]] = (),
+    ):
         self.active_center = (x, z)
+        self.registry.clear()
         t0 = time.perf_counter()
         pos = self._buf_pos
         nrm = self._buf_nrm
@@ -632,26 +680,71 @@ class ShibuyaWardStreamer:
         active[:cursor] = True
         active_parts = []
         colliders_meta = []
-        for b, bp, bn, bc, bm, bs, bi in self.pack.nearby_buildings(battle_keys, x, z):
-            s, e = cursor, cursor + len(bp)
+        proxy_colliders_meta = []
+        damaged_ids = {bid for (_ck, bid) in self.ledger._records}
+        for b, bp, bn, bc, bm, bs, bi in self.pack.nearby_buildings(
+            battle_keys, x, z, pinned_points=pinned_points, damaged_ids=damaged_ids
+        ):
+            needed = len(bp)
+            s, e = cursor, cursor + needed
+            rec = self.ledger.get(b.chunk_key, b.bldg_id)
+            dmg_ratio = self.ledger.damaged_ratio(b.chunk_key, b.bldg_id) if rec is not None else 0.0
             if e > ENV_POOL_CAPACITY:
-                break
+                # Never let an intact building turn into air when the voxel budget is full:
+                # mount a lightweight COLLISION_PROXY collider under the same canonical bldg_id.
+                self.registry.register_collision_proxy(
+                    b.bldg_id,
+                    chunk_key=b.chunk_key,
+                    cx=b.cx,
+                    cz=b.cz,
+                    half_w=b.half_w,
+                    half_d=b.half_d,
+                    height=b.height,
+                    reason=NonDestructibleReason.SLOT_BUDGET_EXCEEDED,
+                    required_slots=needed,
+                    source_key=b.source_key,
+                )
+                if rec is not None:
+                    self.registry.mark_damaged(b.bldg_id, dmg_ratio)
+                proxy_colliders_meta.append(
+                    (b.cx, b.cz, b.half_w, b.half_d, max(2.0, b.height - b.pitch * 0.5),
+                     "proxy-midrise" if b.height < 60 else "proxy-skyscraper",
+                     b.footprint_ring)
+                )
+                if cursor >= ENV_POOL_CAPACITY:
+                    continue
+                continue
             pos[s:e], nrm[s:e], col[s:e] = bp, bn, bc
             mat[s:e], scl[s:e], pids[s:e] = bm, bs, bi
             active[s:e] = solid[s:e] = True
-            rec = self.ledger.get(b.chunk_key, b.bldg_id)
             if rec is not None:
                 inactive = np.fromiter(rec["destroyed"], dtype=np.intp)
-                active[s + inactive] = False
+                if len(inactive):
+                    active[s + inactive] = False
                 for li, off in rec["offsets"].items():
                     if active[s + li]:
                         offsets[s + li] = off
                 for li, dval in rec["damage"].items():
                     damage[s + li] = dval
+            self.registry.register_destructible(
+                b.bldg_id,
+                chunk_key=b.chunk_key,
+                cx=b.cx,
+                cz=b.cz,
+                half_w=b.half_w,
+                half_d=b.half_d,
+                height=b.height,
+                slot_start=s,
+                slot_stop=e,
+                damaged=rec is not None,
+                damaged_ratio=dmg_ratio,
+                source_key=b.source_key,
+            )
             active_parts.append({
                 "bldg_id": b.bldg_id, "chunk_key": b.chunk_key,
                 "is_scramble": b.is_scramble, "source_key": b.source_key,
                 "start": s, "stop": e, "damaged": rec is not None,
+                "tier": BuildingTier.DESTRUCTIBLE_ENTITY.value,
             })
             colliders_meta.append((b.cx, b.cz, b.half_w, b.half_d, b.height - b.pitch * .5,
                                    s, e, "midrise" if b.height < 60 else "skyscraper"))
@@ -679,6 +772,7 @@ class ShibuyaWardStreamer:
             "solid": solid,
             "pids": pids,
             "colliders_meta": colliders_meta,
+            "proxy_colliders_meta": proxy_colliders_meta,
             "used": cursor,
         }
 
@@ -753,9 +847,11 @@ class ShibuyaWardStreamer:
                     "start": p["start"],
                     "stop": p["stop"],
                     "damaged": p["damaged"],
+                    "tier": p.get("tier", BuildingTier.DESTRUCTIBLE_ENTITY.value),
                 }
                 for p in self.active_parts
             ],
+            "registry_summary": self.registry.summary(),
         }
 
 

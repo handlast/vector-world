@@ -63,6 +63,12 @@ from manual_blue_control import CAST_SECONDS, ManualBlueControl
 import shibuya_scramble_battle as scramble
 import actor_body_contact
 import shibuya_ward_battle as shibuya_ward
+import macro_proxy_promoter
+from city_building_registry import (
+    BuildingTier,
+    CityBuildingRegistry,
+    NonDestructibleReason,
+)
 import web_movement
 from vertical_traversal import shift_dash_remaining
 import fps_street_parkour as parkour
@@ -375,10 +381,18 @@ class ArenaBridge:
         self._ward_clear_pending = self._ward_streamer is None
         self._ward_last_focus_pos = None
         self._ward_snapshot_tick = -1
+        self._ward_active_pinned_sig = ()
         if self._ward_streamer is not None:
             self.game.collision.boundary_contains = self._ward_streamer.pack.contains_point
         self._macro_streamer = scene_blueprint.MacroDistrictStreamer(_raw_macro) if _raw_macro else None
+        _promo_span = macro_proxy_promoter.get_runtime(self.game.world)
+        self._macro_promoter = (
+            macro_proxy_promoter.MacroProxyPromoter(_promo_span[0], _promo_span[1])
+            if (_promo_span is not None and self._macro_streamer is not None) else None
+        )
         self._macro_city_clear_pending = self._macro_streamer is None
+        self._last_sent_macro_promoted = None
+        self._last_sent_macro_damaged = None
         if self._macro_streamer is not None:
             sx, sz = self.game.world.start
             _extra_pts = [
@@ -406,6 +420,9 @@ class ArenaBridge:
                     structural_support_rules.prepare_structural_graphs(self.game)
                     scene_destruction.prepare_cohesive_topology(self.game)
                 prepare_shrine_index(self.game)
+        if getattr(self, '_macro_promoter', None) is not None:
+            self._macro_promoter.clear_pool(self)
+        self._sync_building_registry()
         if self.game.duel_preset == sweep_course.FIGHTER:
             self.course = sweep_course.Course(self)
             # A stationary training partner keeps the reference start repeatable.
@@ -426,7 +443,9 @@ class ArenaBridge:
         if self.game is not None:
             try:
                 shibuya_ward.release_runtime(self.game.world)
+                macro_proxy_promoter.release_runtime(self.game.world)
                 self._ward_streamer = self._ward_initial_arrays = None
+                self._macro_promoter = None
                 self.game.close()
             finally:
                 self.game = None
@@ -1129,6 +1148,53 @@ class ArenaBridge:
             attached &= ~self.game._destruction_claimed[indexes]
         return float(attached.mean())
 
+    def _sync_building_registry(self):
+        if self.game is None:
+            return
+        if self._ward_streamer is not None:
+            self.game.building_registry = self._ward_streamer.registry
+            return
+        reg = getattr(self.game, "building_registry", None)
+        if not isinstance(reg, CityBuildingRegistry) or reg.scene_id != self.scene_id:
+            reg = CityBuildingRegistry(self.scene_id)
+            self.game.building_registry = reg
+            for idx, (defn, (col, indexes)) in enumerate(zip(self._buildings, self._building_geometry)):
+                bid = str(defn.get("id") or f"building-{idx}")
+                s_idx = int(indexes[0]) if len(indexes) else -1
+                e_idx = int(indexes[-1]) + 1 if len(indexes) else -1
+                reg.register_destructible(
+                    bid,
+                    chunk_key="core",
+                    cx=float(col.x),
+                    cz=float(col.z),
+                    half_w=float(col.half_width),
+                    half_d=float(col.half_depth),
+                    height=float(col.height),
+                    slot_start=s_idx,
+                    slot_stop=e_idx,
+                    source_key=str(defn.get("kind") or col.label),
+                )
+        reg.clear_tier(BuildingTier.COLLISION_PROXY)
+        base_set = set(id(c) for c in getattr(self.game.collision, "_base_colliders", ()))
+        promo = getattr(self, "_macro_promoter", None)
+        for col in getattr(self.game.collision, "colliders", ()):
+            if id(col) in base_set:
+                continue
+            bid = f"macro:{col.x:.1f}:{col.z:.1f}"
+            if promo is not None and promo.is_promoted(bid):
+                continue
+            reg.register_collision_proxy(
+                bid,
+                chunk_key="macro",
+                cx=float(col.x),
+                cz=float(col.z),
+                half_w=float(col.half_width),
+                half_d=float(col.half_depth),
+                height=float(col.height),
+                reason=NonDestructibleReason.MACRO_PROXY_UNPROMOTED,
+                source_key=str(col.label),
+            )
+
     def _apply_ward_arrays(self, arrs: dict, *, rebuild_world: bool = True):
         game = self.game
         raster = game.rasterizer
@@ -1160,8 +1226,12 @@ class ArenaBridge:
             object.__setattr__(game.world, "prop_geometry", tuple(prop_geo))
             object.__setattr__(game.world, "colliders", tuple(cols))
             game.collision._base_colliders = tuple(cols)
-            game.collision.set_streamed_colliders(())
             self._prepare_buildings()
+        proxy_cols = [
+            world_game.BoxCollider(cx, cz, hw, hd, label, height=ch, footprint=fp)
+            for (cx, cz, hw, hd, ch, label, fp) in arrs.get("proxy_colliders_meta", ())
+        ]
+        game.collision.set_streamed_colliders(proxy_cols)
         raster.positions[:env_n] = arrs["pos"]
         raster.colors[:env_n] = arrs["col"]
         raster.active[:env_n] = arrs["active"]
@@ -1189,7 +1259,7 @@ class ArenaBridge:
         scene_destruction._ensure_state(game)
         game._destruction_claimed[:env_n] = moved | (arrs["solid"] & ~arrs["active"])
         game._destruction_damage[:env_n] = arrs["damage"]
-        game._destructible_env_mask[:env_n] = arrs["solid"]
+        game._destructible_env_mask[:env_n] = self._ward_streamer.registry.destructible_mask(env_n)
         profiles = [scene_destruction.MATERIAL_PROFILES[scene_destruction.classify_material(part)]
                     for part in shibuya_ward.PART_ID_TO_STR]
         for field, name in ((game._material_min_strength, "min_strength"),
@@ -1245,9 +1315,24 @@ class ArenaBridge:
         )
         self._ward_streamer.update_visual_window(cx, cz)
         ax, az = self._ward_streamer.active_center
-        if math.hypot(fx - ax, fz - az) >= shibuya_ward.REFOCUS_METRES:
+        pinned_sig = tuple(sorted((round(px / 16.0), round(pz / 16.0), round(pr / 16.0)) for px, pz, pr in pinned))
+        pinned_changed = bool(pinned) and pinned_sig != getattr(self, "_ward_active_pinned_sig", ())
+        pinned_needs_swap = bool(pinned) and any(
+            k not in self._ward_streamer.active_battle_keys for k in desired_keys
+        )
+        if pinned_changed or pinned_needs_swap or math.hypot(fx - ax, fz - az) >= shibuya_ward.REFOCUS_METRES:
             self._ward_streamer.snapshot_active_destruction(self.game)
-            arrs = self._ward_streamer.build_active_arrays(desired_keys, fx, fz)
+            arrs = self._ward_streamer.build_active_arrays(
+                desired_keys, fx, fz, pinned_points=pinned
+            )
+            self._apply_ward_arrays(arrs, rebuild_world=True)
+            self._ward_active_pinned_sig = pinned_sig
+        elif not pinned and getattr(self, "_ward_active_pinned_sig", ()):
+            self._ward_active_pinned_sig = ()
+            self._ward_streamer.snapshot_active_destruction(self.game)
+            arrs = self._ward_streamer.build_active_arrays(
+                desired_keys, fx, fz, pinned_points=()
+            )
             self._apply_ward_arrays(arrs, rebuild_world=True)
 
     def _sync_macro_streamer(self):
@@ -1275,6 +1360,9 @@ class ArenaBridge:
         )
         if cols is not None:
             self.game.collision.set_streamed_colliders(cols, district=self._macro_streamer)
+            self._sync_building_registry()
+        if getattr(self, "_macro_promoter", None) is not None:
+            self._macro_promoter.sync_near_focus(self, float(focus.anchor[0]), float(focus.anchor[1]))
 
     def _consume_macro_update(self):
         # Send the shell spans in the JSON paired with every full VEC1,
@@ -1301,7 +1389,19 @@ class ArenaBridge:
                                               "children": detail.frame_ranges}
             return payload
         if self._macro_streamer is not None:
-            return self._macro_streamer.consume_visual()
+            payload = self._macro_streamer.consume_visual()
+            promo = getattr(self, "_macro_promoter", None)
+            if promo is not None:
+                cur_hidden = tuple(sorted(set(promo.promoted.keys()) | promo.demolished_ids))
+                cur_damaged = promo.demoted_damaged_payload()
+                full = payload.get("macro_city") is not None
+                if full or cur_hidden != getattr(self, "_last_sent_macro_promoted", None) or cur_damaged != getattr(self, "_last_sent_macro_damaged", None):
+                    self._last_sent_macro_promoted = cur_hidden
+                    self._last_sent_macro_damaged = cur_damaged
+                    payload = dict(payload)
+                    payload["macro_promoted"] = list(cur_hidden)
+                    payload["macro_damaged"] = cur_damaged
+            return payload
         if self._macro_city_clear_pending or getattr(self, "_ward_clear_pending", False):
             self._macro_city_clear_pending = False
             self._ward_clear_pending = False

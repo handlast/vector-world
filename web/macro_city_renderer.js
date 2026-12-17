@@ -135,7 +135,11 @@ export class MacroCityRenderer {
       depthTest: true,
     });
     this.skylineMesh = null;
+    this._skylineRaw = [];
     this.chunkMeshes = new Map();
+    this._chunkRawData = new Map();
+    this._promotedIds = new Set();
+    this._damagedMap = new Map();
     this.groundGroup = null;
     this.buildingCount = 0;
     this.landmarks = [];
@@ -157,9 +161,9 @@ export class MacroCityRenderer {
     const bounds = new THREE.Box3();
     const corner = new THREE.Vector3();
     for (let i = 0; i < count; i += 1) {
-      const b = list[i]; // [x, z, w, d, h, zoneId, seed]
+      const b = list[i]; // [x, z, w, d, h, zoneId, seed, optionalBaseY]
       aPos[i * 3] = b[0];
-      aPos[i * 3 + 1] = -0.5;
+      aPos[i * 3 + 1] = b.length > 7 && Number.isFinite(b[7]) ? b[7] : -0.5;
       aPos[i * 3 + 2] = b[1];
       aSize[i * 3] = b[2];
       aSize[i * 3 + 1] = b[4];
@@ -185,6 +189,118 @@ export class MacroCityRenderer {
     const mesh = new THREE.Mesh(geom, this.material);
     mesh.name = name;
     return mesh;
+  }
+
+  _macroId(b) {
+    return `macro:${Number(b[0]).toFixed(1)}:${Number(b[1]).toFixed(1)}`;
+  }
+
+  _filterUnpromoted(list) {
+    if (!Array.isArray(list) || list.length === 0) return [];
+    if (this._promotedIds.size === 0 && this._damagedMap.size === 0) return list;
+    const out = [];
+    for (const b of list) {
+      const id = this._macroId(b);
+      if (this._promotedIds.has(id)) continue;
+      const dmg = this._damagedMap.get(id);
+      if (!dmg) {
+        out.push(b);
+        continue;
+      }
+      // Partially breached demoted building: never redraw the intact full-height shell.
+      // Emit the upper intact torso above breach_top so the breach remains visibly open.
+      const h = Number(b[4] || 0);
+      const cutY = Math.min(Math.max(2.4, Number(dmg.breach_top || 4.0)), Math.max(2.4, h - 1.5));
+      const upperH = h - cutY;
+      if (upperH > 1.0) {
+        out.push([b[0], b[1], b[2], b[3], upperH, b[5], b[6], cutY]);
+      }
+    }
+    return out;
+  }
+
+  setDamagedShells(damagedObj) {
+    const next = new Map();
+    if (damagedObj && typeof damagedObj === "object") {
+      for (const [id, info] of Object.entries(damagedObj)) {
+        if (info && typeof info === "object") next.set(id, info);
+      }
+    }
+    const changed = new Set();
+    for (const [id, prev] of this._damagedMap.entries()) {
+      const cur = next.get(id);
+      if (!cur || cur.breach_top !== prev.breach_top || cur.damaged_ratio !== prev.damaged_ratio) {
+        changed.add(id);
+      }
+    }
+    for (const id of next.keys()) {
+      if (!this._damagedMap.has(id)) changed.add(id);
+    }
+    if (changed.size === 0) return;
+    this._damagedMap = next;
+    if (this._skylineRaw.some((b) => changed.has(this._macroId(b)))) {
+      this._rebuildSkyline();
+    }
+    for (const [key, list] of this._chunkRawData.entries()) {
+      if (list.some((b) => changed.has(this._macroId(b)))) {
+        this._rebuildChunk(key, list);
+      }
+    }
+    this._recount();
+  }
+
+  _rebuildSkyline() {
+    if (this.skylineMesh) {
+      this.root.remove(this.skylineMesh);
+      this.skylineMesh.geometry.dispose();
+      this.skylineMesh = null;
+    }
+    const filtered = this._filterUnpromoted(this._skylineRaw);
+    this.skylineMesh = this._buildInstancedMesh(filtered, "macro-shinjuku-skyline-10km");
+    if (this.skylineMesh) this.root.add(this.skylineMesh);
+  }
+
+  _rebuildChunk(key, list) {
+    const prev = this.chunkMeshes.get(key);
+    if (prev) {
+      this.root.remove(prev);
+      prev.geometry.dispose();
+      this.chunkMeshes.delete(key);
+    }
+    const filtered = this._filterUnpromoted(list);
+    const mesh = this._buildInstancedMesh(filtered, `macro-chunk-${key}`);
+    if (mesh) {
+      this.chunkMeshes.set(key, mesh);
+      this.root.add(mesh);
+    }
+  }
+
+  setPromotedIds(ids) {
+    const next = new Set(Array.isArray(ids) ? ids : []);
+    if (next.size === this._promotedIds.size) {
+      let same = true;
+      for (const id of next) {
+        if (!this._promotedIds.has(id)) {
+          same = false;
+          break;
+        }
+      }
+      if (same) return;
+    }
+    const changed = new Set();
+    for (const id of this._promotedIds) if (!next.has(id)) changed.add(id);
+    for (const id of next) if (!this._promotedIds.has(id)) changed.add(id);
+    this._promotedIds = next;
+
+    if (this._skylineRaw.some((b) => changed.has(this._macroId(b)))) {
+      this._rebuildSkyline();
+    }
+    for (const [key, list] of this._chunkRawData.entries()) {
+      if (list.some((b) => changed.has(this._macroId(b)))) {
+        this._rebuildChunk(key, list);
+      }
+    }
+    this._recount();
   }
 
   _recount() {
@@ -238,8 +354,8 @@ export class MacroCityRenderer {
 
     // 2) Permanent 10km Skyline Mesh
     const skylineList = Array.isArray(manifest.skyline) ? manifest.skyline : (manifest.buildings || []);
-    this.skylineMesh = this._buildInstancedMesh(skylineList, "macro-shinjuku-skyline-10km");
-    if (this.skylineMesh) this.root.add(this.skylineMesh);
+    this._skylineRaw = skylineList;
+    this._rebuildSkyline();
 
     // 3) Initial 5x5 Active District Chunks around player
     if (manifest.chunks && typeof manifest.chunks === "object") {
@@ -251,6 +367,7 @@ export class MacroCityRenderer {
   applyChunkDelta(delta) {
     if (!delta) return;
     for (const key of delta.remove || []) {
+      this._chunkRawData.delete(key);
       const old = this.chunkMeshes.get(key);
       if (old) {
         this.root.remove(old);
@@ -260,17 +377,8 @@ export class MacroCityRenderer {
     }
     if (delta.add && typeof delta.add === "object") {
       for (const [key, list] of Object.entries(delta.add)) {
-        const prev = this.chunkMeshes.get(key);
-        if (prev) {
-          this.root.remove(prev);
-          prev.geometry.dispose();
-          this.chunkMeshes.delete(key);
-        }
-        const mesh = this._buildInstancedMesh(list, `macro-chunk-${key}`);
-        if (mesh) {
-          this.chunkMeshes.set(key, mesh);
-          this.root.add(mesh);
-        }
+        this._chunkRawData.set(key, list);
+        this._rebuildChunk(key, list);
       }
     }
     this._recount();
@@ -291,6 +399,10 @@ export class MacroCityRenderer {
       m.geometry.dispose();
     }
     this.chunkMeshes.clear();
+    this._chunkRawData.clear();
+    this._skylineRaw = [];
+    this._promotedIds.clear();
+    this._damagedMap.clear();
     if (this.groundGroup) {
       const materials = new Set();
       this.groundGroup.traverse(m => {

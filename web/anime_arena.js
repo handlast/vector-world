@@ -3381,6 +3381,8 @@ function applyState(payload, reset, fullVectorFrame) {
   }
   if (payload?.macro_city) macroCityRenderer.loadManifest(payload.macro_city);
   if (payload?.macro_chunks) macroCityRenderer.applyChunkDelta(payload.macro_chunks);
+  if (Array.isArray(payload?.macro_promoted)) macroCityRenderer.setPromotedIds(payload.macro_promoted);
+  if (payload?.macro_damaged && typeof payload.macro_damaged === "object") macroCityRenderer.setDamagedShells(payload.macro_damaged);
   if (reset) {
     chantHud.reset();
     animeAudio.orbFoley.reset(payload.projectile_events);

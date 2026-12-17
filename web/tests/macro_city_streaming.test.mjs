@@ -51,3 +51,35 @@ test("a reset can reload the same city manifest and frees old ground", () => {
   renderer.loadManifest(manifest);
   assert.equal(renderer.buildingCount, 1);
 });
+
+test("MacroCityRenderer.setPromotedIds hides promoted outer building shells in both chunks and skyline", () => {
+  const scene = new THREE.Scene();
+  const renderer = new MacroCityRenderer(scene);
+  const b1 = [774.6, 5.0, 48.2, 40.3, 82.6, 0, 0.42];
+  const b2 = [840.0, 5.0, 30.0, 28.0, 40.0, 1, 0.15];
+  renderer.loadManifest({
+    extent: 5000,
+    seed: 1,
+    total_buildings: 2,
+    skyline: [b1],
+    chunks: { "3,0": [b1, b2] },
+    parks: [],
+    corridors: [],
+    landmarks: [],
+  });
+  assert.equal(renderer.skylineMesh.geometry.instanceCount, 1);
+  assert.equal(renderer.chunkMeshes.get("3,0").geometry.instanceCount, 2);
+  assert.equal(renderer.buildingCount, 3);
+
+  // Promote macro:774.6:5.0 -> both skyline and chunk shell must hide it immediately
+  renderer.setPromotedIds(["macro:774.6:5.0"]);
+  assert.equal(renderer.skylineMesh, null);
+  assert.equal(renderer.chunkMeshes.get("3,0").geometry.instanceCount, 1);
+  assert.equal(renderer.buildingCount, 1);
+
+  // Demote -> old shell cleanly restores
+  renderer.setPromotedIds([]);
+  assert.equal(renderer.skylineMesh.geometry.instanceCount, 1);
+  assert.equal(renderer.chunkMeshes.get("3,0").geometry.instanceCount, 2);
+  assert.equal(renderer.buildingCount, 3);
+});
