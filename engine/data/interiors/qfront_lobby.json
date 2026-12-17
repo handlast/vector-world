@@ -1,0 +1,22 @@
+{
+  "building_id": "shibuya2025-layout-v1:557eda346632",
+  "seed": 557346632,
+  "cell": 0.4,
+  "portals": [
+    {"id": "crossing-entrance", "bounds_xz": [-22.8, -18.0, -34.0, -27.0], "clear_height": 3.15},
+    {"id": "east-side-exit", "bounds_xz": [-2.4, 2.4, -46.8, -41.4], "clear_height": 3.15}
+  ],
+  "stairs": {
+    "x": [-22.0, -18.8], "start_z": -36.0, "run_cells": 2, "steps": 9,
+    "landing_xz": [-24.0, -16.8, -48.0, -43.2]
+  },
+  "floor_inlay": [
+    [-22.4, -18.4, -36.0, -31.2],
+    [-18.4, -3.2, -43.6, -41.6]
+  ],
+  "furniture": [
+    {"id": "entrance-bench", "kind": "bench", "x": -25.6, "z": -36.4, "width_cells": 6},
+    {"id": "east-counter", "kind": "counter", "x": -11.2, "z": -46.4, "width_cells": 8},
+    {"id": "north-shelf", "kind": "shelf", "x": -24.8, "z": -52.4, "width_cells": 5}
+  ]
+}

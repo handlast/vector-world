@@ -139,13 +139,17 @@ class VectorBuildings:
                                for key, indexes in self.floor_bins.items()}
         glyphs = game.world.entity.glyphs
         for i, (collider, indexes) in enumerate(geometry):
-            self.solid[indexes] = True
+            self.solid[indexes] = collider.label != "interior-decor"
             self.owner[indexes] = i
             ys = game.rasterizer.positions[indexes, 1]
             if ward:
-                # Streamed shells have only one walkable roof; avoid two
-                # full scans of the spawn-era glyph table on every swap.
-                self.roofs[id(collider)] = indexes[np.abs(ys - collider.height) < .15]
+                if collider.label == "interior-walk":
+                    self._add_storey_index(collider, indexes, frame=0)
+                elif collider.label == "interior-decor":
+                    self.roofs[id(collider)] = indexes[:0]
+                else:
+                    # Streamed surveyed shells have only one walkable roof.
+                    self.roofs[id(collider)] = indexes[np.abs(ys - collider.height) < .15]
                 continue
             authored_storeys = [
                 j for j in indexes if (glyphs[j].part.startswith("bond-concrete-slab-")
@@ -161,25 +165,9 @@ class VectorBuildings:
                 self.walkable_storeys.add(id(collider))
                 self.roofs[id(collider)] = np.asarray(authored_storeys, dtype=np.intp)
             elif struct_storeys:
-                key = id(collider)
-                self.walkable_storeys.add(key)
-                self.roofs[key] = np.asarray(struct_storeys, dtype=np.intp)
-                buckets = {}
                 frames = getattr(game, "building_frames", None)
                 frame = frames.keys[indexes[0]] if frames is not None else 0
-                expansion = frames.expand[frame] if frame else 1.
-                # Small, yawed owners need finer bins: their projected
-                # broad-phase box is wider, but usually has fewer storeys.
-                width = self.struct_bin_width[key] = 2 if frame else 4
-                for j in struct_storeys:
-                    x, _, z = map(float, game.rasterizer.positions[j])
-                    reach = float(self.half_sizes[j])*expansion + .58 + .35 + .001
-                    for bx in range(math.floor((x - reach) / width), math.floor((x + reach) / width) + 1):
-                        for bz in range(math.floor((z - reach) / width), math.floor((z + reach) / width) + 1):
-                            buckets.setdefault((bx, bz), []).append(j)
-                self.struct_roof_bins[key] = {
-                    cell: np.asarray(ids, dtype=np.intp) for cell, ids in buckets.items()
-                }
+                self._add_storey_index(collider, struct_storeys, frame)
             else:
                 self.roofs[id(collider)] = indexes[np.abs(ys - collider.height) < 0.15]
         # The surveyed shells share a 1.2 m authored lattice. Use actual
@@ -200,6 +188,24 @@ class VectorBuildings:
             common = np.concatenate([self.bodies[owner] for owner in owners])
             self.cohesive_roots.add(int(common[0]))
             self.cohesive_bodies.update({owner: common for owner in owners})
+
+    def _add_storey_index(self, collider, indexes, frame):
+        key = id(collider)
+        self.walkable_storeys.add(key)
+        self.roofs[key] = np.asarray(indexes, dtype=np.intp)
+        frames = getattr(self.game, "building_frames", None)
+        expansion = frames.expand[frame] if frame else 1.
+        width = self.struct_bin_width[key] = 2 if frame or collider.label == "interior-walk" else 4
+        buckets = {}
+        for i in indexes:
+            x, _, z = map(float, self.game.rasterizer.positions[i])
+            reach = float(self.half_sizes[i])*expansion + .58 + .35 + .001
+            for bx in range(math.floor((x - reach) / width), math.floor((x + reach) / width) + 1):
+                for bz in range(math.floor((z - reach) / width), math.floor((z + reach) / width) + 1):
+                    buckets.setdefault((bx, bz), []).append(i)
+        self.struct_roof_bins[key] = {
+            cell: np.asarray(ids, dtype=np.intp) for cell, ids in buckets.items()
+        }
 
     def floor_height(self, x, z):
         idx = self.floor_bins.get((math.floor(x / 4), math.floor(z / 4)))
@@ -340,8 +346,13 @@ class VectorBuildings:
         # Viaduct stairs must step up as the movement capsule reaches their
         # leading edge; a narrower footprint collides before it can climb.
         sole_radius = .58 if collider.label == "viaduct" or storeys else _SOLE_RADIUS
+        reach = 2.4
+        if storeys:
+            # Do not auto-step onto the interior's low second storey from below.
+            reach = (_MAX_STEP if collider.label == "interior-walk"
+                     else np.where(np.abs(centers[:, 1] - collider.height) < 0.15, 2.4, _MAX_STEP))
         above_support = (footprint(self.game, idx, centers, half, x, z, sole_radius, inclusive=True)
-                         & (y + (np.where(np.abs(centers[:, 1] - collider.height) < 0.15, 2.4, _MAX_STEP) if storeys else 2.4) >= tops))
+                         & (y + reach >= tops))
         return float(tops[above_support].max(initial=0.0))
 
 

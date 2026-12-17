@@ -139,3 +139,26 @@ test("ward boundary warning follows the real polygon, including its closing edge
   assert.equal(lod.nearBoundary(100, 196), true);
   assert.equal(lod.nearBoundary(100, 100), false);
 });
+
+test("a mounted open interior exposes live aperture geometry without damage", () => {
+  const layer = makeFakeLayer(32);
+  const renderer = makeFakeRenderer();
+  const lod = new ShibuyaWardBattleLod(layer, renderer);
+  lod.reset({ battle_ownership: { pool_capacity: 32, floor_count: 0, parts: [
+    { bldg_id: "qfront", tier: "destructible_entity", is_scramble: true,
+      live_apertures: true, start: 0, stop: 8, damaged: false },
+    { bldg_id: "station", tier: "destructible_entity", is_scramble: true,
+      start: 8, stop: 16, damaged: false },
+  ] } });
+  lod.sync(makeVec1Packet(true, 32));
+  assert.equal(renderer.exposed.get("qfront"), true);
+  assert.equal(layer.surveyCovered[3], 0);
+  assert.equal(renderer.exposed.get("station"), false);
+  lod.applyDelta({ battle_ownership: { pool_capacity: 32, floor_count: 0, parts: [
+    { bldg_id: "station", tier: "destructible_entity", is_scramble: true,
+      start: 0, stop: 8, damaged: false },
+  ] } });
+  lod.sync(makeVec1Packet(true, 32));
+  assert.equal(renderer.exposed.get("qfront"), false);
+  assert.equal(layer.surveyCovered[3], 1);
+});

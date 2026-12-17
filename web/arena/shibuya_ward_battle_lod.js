@@ -90,7 +90,7 @@ export class ShibuyaWardBattleLod {
       // Show actual VEC1 walls while active so the surface players aim at
       // has precisely the same position and dimensions as its collider.
       const isDestructible = p.tier ? p.tier === "destructible_entity" : true;
-      if (isDestructible && (p.damaged || p.is_scramble === false)) {
+      if (isDestructible && (p.damaged || p.live_apertures || p.is_scramble === false)) {
         nextExposed.add(p.bldg_id);
         this.renderer.setBuildingExposed(p.bldg_id, true);
         this.layer.surveyCovered.fill(0, p.start, p.stop);

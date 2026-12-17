@@ -480,7 +480,7 @@ class ArenaBridge:
             index, box = geometry.prop_index, geometry.collider
             props = self.game.scene_blueprint.props
             prop = props[index] if index < len(props) else {"vector_only": True}
-            if box.label not in ("skyscraper", "midrise", "pillar", "viaduct", "viaduct-pier"):
+            if box.label not in ("skyscraper", "midrise", "pillar", "viaduct", "viaduct-pier", "interior-walk", "interior-decor"):
                 continue
             self._building_geometry.append((box, np.arange(geometry.start, geometry.stop, dtype=np.intp)))
             self._buildings.append(

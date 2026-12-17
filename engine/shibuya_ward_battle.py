@@ -20,6 +20,7 @@ from pathlib import Path
 import numpy as np
 
 import shibuya_scramble_battle as scramble
+import ward_interiors
 from city_building_registry import (
     BuildingTier,
     CityBuildingRegistry,
@@ -51,7 +52,12 @@ PART_ID_TO_STR = (
     "podium-concrete",# 5
     "podium-glass",   # 6
     "concrete-cap",   # 7
+    ward_interiors.WALK,
+    ward_interiors.FURNITURE,
+    ward_interiors.DECOR,
 )
+_INTERIOR_WALK_ID = PART_ID_TO_STR.index(ward_interiors.WALK)
+_INTERIOR_DECOR_ID = PART_ID_TO_STR.index(ward_interiors.DECOR)
 
 # Style -> 1024-slot PBR material mapping (wall, glass, roof, podium_wall, color_hex)
 STYLE_MATERIALS = {
@@ -124,6 +130,8 @@ class CompiledBuildingMeta:
     local_start: int
     local_stop: int
     footprint_ring: tuple[tuple[float, float], ...] | None = None
+    interior_owner: str = ""
+    entrance_support_slots: int = 0
 
 
 class ChunkDestructionLedger:
@@ -299,6 +307,7 @@ class ShibuyaWardPack:
             wx, wz = gx[edge].astype(np.float32), gz[edge].astype(np.float32)
             rx, rz = gx[filled].astype(np.float32), gz[filled].astype(np.float32)
             h = float(building["height"])
+            interior = ward_interiors.qfront_layout() if pid == ward_interiors.QFRONT_ID else None
             n_levels = max(2, math.ceil(h / cell))
             pitch = float(finish.get("upperPitch", finish.get("upperFloorHeight", 3.8)))
             podium_h = float(finish.get("podiumHeight", finish.get("shopHeight", 0.0)))
@@ -366,8 +375,50 @@ class ShibuyaWardPack:
                 local_stop=tot,
                 footprint_ring=tuple((float(pt[0]), float(pt[1])) for pt in building["rings"][0]),
             )
-            out.append((meta, pos, nrm, col, mat, np.full(tot, cell, dtype=np.float32), pids))
+            room_parts = ()
+            if interior is not None:
+                room_parts = tuple(self._compile_interiors(building["rings"]))
+                # The first room component is mandatory: never open a normal
+                # entrance to an interior whose stairs did not fit the pool.
+                walk = room_parts[0][0]
+                if walk.source_key != ward_interiors.WALK:
+                    raise ValueError("QFRONT stairs must precede optional interior components")
+                meta.entrance_support_slots = walk.local_stop
+                keep = np.ones(tot, dtype=np.bool_)
+                keep[:wall_n] = ~ward_interiors.portal_mask(interior, *pos[:wall_n].T)
+                pos, nrm, col, mat, pids = (a[keep] for a in (pos, nrm, col, mat, pids))
+                meta.local_stop = len(pos)
+            out.append((meta, pos, nrm, col, mat, np.full(len(pos), cell, dtype=np.float32), pids))
+            out.extend(room_parts)
         return out
+
+    @staticmethod
+    def _compile_interiors(rings):
+        cell = ward_interiors.CELL
+        for part in ward_interiors.qfront_parts():
+            pos = np.asarray([(x, y, z) for x, y, z, *_ in part.glyphs], dtype=np.float32)
+            if not scramble._contains(rings, pos[:, 0], pos[:, 2]).all():
+                raise ValueError(f"QFRONT interior overlaps the street: {part.id}")
+            n = len(pos)
+            nrm = np.zeros((n, 3), dtype=np.float32)
+            nrm[:, 1] = 1.0
+            col = np.asarray([_hex_to_bgr_u32(row[3]) for row in part.glyphs], dtype=np.uint32)
+            mat = np.asarray([row[4] for row in part.glyphs], dtype=np.uint16)
+            pids = np.asarray([PART_ID_TO_STR.index(row[5]) for row in part.glyphs], dtype=np.uint8)
+            x0, _, z0 = pos.min(axis=0)
+            x1, y1, z1 = pos.max(axis=0)
+            labels = tuple(dict.fromkeys(row[5] for row in part.glyphs))
+            if len(labels) != 1:
+                raise ValueError(f"Interior component mixed roles: {part.id}")
+            meta = CompiledBuildingMeta(
+                bldg_id=f"{ward_interiors.QFRONT_ID}/interior/{part.id}", chunk_key="0,0",
+                is_scramble=False, source_key=labels[0], cx=float((x0+x1)*.5),
+                cz=float((z0+z1)*.5), half_w=float((x1-x0+cell)*.5),
+                half_d=float((z1-z0+cell)*.5), height=float(y1+cell*.5),
+                pitch=cell, style=0, local_start=0, local_stop=n,
+                interior_owner=ward_interiors.QFRONT_ID,
+            )
+            yield meta, pos, nrm, col, mat, np.full(n, cell, dtype=np.float32), pids
 
     def _compile_ward_building(self, rec: dict, chunk_key: str):
         cell = float(rec.get("p", 2.4))
@@ -682,6 +733,7 @@ class ShibuyaWardStreamer:
         colliders_meta = []
         proxy_colliders_meta = []
         damaged_ids = {bid for (_ck, bid) in self.ledger._records}
+        open_interiors = set()
         for b, bp, bn, bc, bm, bs, bi in self.pack.nearby_buildings(
             battle_keys, x, z, pinned_points=pinned_points, damaged_ids=damaged_ids
         ):
@@ -689,7 +741,10 @@ class ShibuyaWardStreamer:
             s, e = cursor, cursor + needed
             rec = self.ledger.get(b.chunk_key, b.bldg_id)
             dmg_ratio = self.ledger.damaged_ratio(b.chunk_key, b.bldg_id) if rec is not None else 0.0
-            if e > ENV_POOL_CAPACITY:
+            if b.interior_owner and (b.interior_owner not in open_interiors or e > ENV_POOL_CAPACITY):
+                continue  # Omitted furniture cannot install a collision proxy inside the room.
+            required = needed + b.entrance_support_slots
+            if cursor + required > ENV_POOL_CAPACITY:
                 # Never let an intact building turn into air when the voxel budget is full:
                 # mount a lightweight COLLISION_PROXY collider under the same canonical bldg_id.
                 self.registry.register_collision_proxy(
@@ -701,7 +756,7 @@ class ShibuyaWardStreamer:
                     half_d=b.half_d,
                     height=b.height,
                     reason=NonDestructibleReason.SLOT_BUDGET_EXCEEDED,
-                    required_slots=needed,
+                    required_slots=required,
                     source_key=b.source_key,
                 )
                 if rec is not None:
@@ -716,7 +771,8 @@ class ShibuyaWardStreamer:
                 continue
             pos[s:e], nrm[s:e], col[s:e] = bp, bn, bc
             mat[s:e], scl[s:e], pids[s:e] = bm, bs, bi
-            active[s:e] = solid[s:e] = True
+            active[s:e] = True
+            solid[s:e] = bi != _INTERIOR_DECOR_ID
             if rec is not None:
                 inactive = np.fromiter(rec["destroyed"], dtype=np.intp)
                 if len(inactive):
@@ -740,14 +796,19 @@ class ShibuyaWardStreamer:
                 damaged_ratio=dmg_ratio,
                 source_key=b.source_key,
             )
+            if b.entrance_support_slots:
+                open_interiors.add(b.bldg_id)
             active_parts.append({
                 "bldg_id": b.bldg_id, "chunk_key": b.chunk_key,
                 "is_scramble": b.is_scramble, "source_key": b.source_key,
                 "start": s, "stop": e, "damaged": rec is not None,
                 "tier": BuildingTier.DESTRUCTIBLE_ENTITY.value,
+                **({"live_apertures": True} if b.entrance_support_slots else {}),
             })
             colliders_meta.append((b.cx, b.cz, b.half_w, b.half_d, b.height - b.pitch * .5,
-                                   s, e, "midrise" if b.height < 60 else "skyscraper"))
+                                   s, e, "interior-walk" if bi[0] == _INTERIOR_WALK_ID else
+                                   "interior-decor" if bi[0] == _INTERIOR_DECOR_ID else
+                                   "midrise" if b.height < 60 else "skyscraper"))
             cursor = e
         pos[cursor:] = 0
         mat[cursor:] = 0
@@ -848,6 +909,7 @@ class ShibuyaWardStreamer:
                     "stop": p["stop"],
                     "damaged": p["damaged"],
                     "tier": p.get("tier", BuildingTier.DESTRUCTIBLE_ENTITY.value),
+                    **({"live_apertures": True} if p.get("live_apertures") else {}),
                 }
                 for p in self.active_parts
             ],
