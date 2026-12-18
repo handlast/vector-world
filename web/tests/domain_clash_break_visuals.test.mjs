@@ -8,6 +8,7 @@ registerHooks({resolve(name,ctx,next){
 }});
 const {Scene,PerspectiveCamera,Vector3,DoubleSide}=await import("three");
 const {DomainClashVfx}=await import("../domain_clash_vfx.js");
+const tailOf=(v,d)=>v.breaks.tails.get(d.owner+":"+d.id+":"+(d.opened_at??0));
 const shrine={id:"malevolent_shrine",owner:"s",center:[18,1.5,0],radius:200,opened_at:2,
   remaining:10,age:1,clashing:true,maintain_hp:120,max_maintain_hp:400,barrier_hp:0,max_barrier_hp:1};
 const closed={id:"unlimited_void",owner:"v",center:[0,1.5,0],radius:26,opened_at:2,
@@ -47,14 +48,14 @@ test("a fresh caster break sheds bounded, moving chips at the last visible model
   const [s]=v.domains.values(),anchor=s.userData.body.getWorldPosition(new Vector3());
   const survivor=[{...closed,clashing:false}];
   sync(survivor,[start,end]);
-  const tail=v.breaks.tails.get(shrine.id);
+  const tail=tailOf(v,shrine);
   assert.equal(v.size,1);assert.equal(v.wasClashing,false);
   assert.ok(tail.broken&&tail.chips.isInstancedMesh&&tail.chips.count<=96);
   assert.deepEqual(tail.chips.getWorldPosition(new Vector3()),anchor);
   const first=tail.chips.instanceMatrix.array.slice();step(4);
   assert.notDeepEqual(tail.chips.instanceMatrix.array,first);
   assert.ok(tail.obj.userData.body.userData.condense.value<1);
-  sync(survivor,[start,end]); assert.equal(v.breaks.tails.get(shrine.id),tail);
+  sync(survivor,[start,end]); assert.equal(tailOf(v,shrine),tail);
   let disposed=false; tail.chips.addEventListener("dispose",()=>{disposed=true;});
   step(22);sync(survivor,[start,end]);
   assert.equal(v.breaks.tails.size,0);assert.ok(disposed&&!tail.obj.parent);
@@ -64,7 +65,7 @@ test("mutual loss honours each original cause: shrine fades quietly while broken
   sync([shrine,closed],[start]);step();
   sync([],[start,{...end,reason:"mutual",cause:"expired"},{...end,seq:3,owner:"v",reason:"mutual",cause:"shell_broken"}]);
   step(3);
-  const s=v.breaks.tails.get(shrine.id), b=v.breaks.tails.get(closed.id);
+  const s=tailOf(v,shrine), b=tailOf(v,closed);
   assert.ok(!s.broken&&!s.chips&&s.obj.userData.body.userData.condense.value<1);
   assert.ok(b.broken&&b.chips.count===72);
   assert.equal(v.wasClashing,false); assert.equal(v.size,0);
@@ -90,7 +91,7 @@ test("a real terminal shell strike between renders cracks from the final surface
   assert.ok(prepared && !prepared.parent);
   sync([],[],1);sync([closed],[start]); // intentionally no draw between WebSocket packets
   sync([],[start,strike]);
-  const tail=v.breaks.tails.get(closed.id);
+  const tail=tailOf(v,closed);
   assert.deepEqual(tail.obj.position.toArray(),closed.center);
   const p=tail.panels, mat=p.material;
   assert.equal(p,prepared);assert.equal(v.breaks.firstPanels,null);
@@ -102,14 +103,14 @@ test("a real terminal shell strike between renders cracks from the final surface
   let disposed=false;
   p.geometry.addEventListener("dispose",()=>{disposed=true;});
   step(4);assert.ok(mat.uniforms.progress.value>.2);
-  sync([],[strike]);assert.equal(v.breaks.tails.get(closed.id),tail);
+  sync([],[strike]);assert.equal(tailOf(v,closed),tail);
   step(18);assert.ok(disposed&&!tail.obj.parent);
 });
 test("dropped live snapshot recovers only an authenticated fresh closed shell, never a replay or expiry",()=>{
   const {v,sync,step}=fixture();
   sync([],[strike]);assert.equal(v.breaks.tails.size,0);
   v.clear();sync([],[],1);
-  sync([],[strike]);assert.ok(v.breaks.tails.get(closed.id).panels);
+  sync([],[strike]);assert.ok(tailOf(v,closed).panels);
   step(21);sync([],[strike]);assert.equal(v.breaks.tails.size,0);
   for(const e of [{...strike,at:1},{...strike,reason:"expired"},{...strike,shell_center:null},
                   {...strike,shell_id:shrine.id},{...strike,shell_radius:-1}]){
@@ -117,7 +118,7 @@ test("dropped live snapshot recovers only an authenticated fresh closed shell, n
   }
   v.clear();sync([closed],[start]);step();
   sync([], [{...strike,reason:"expired"}]);
-  assert.ok(!v.breaks.tails.get(closed.id).panels);
+  assert.ok(!tailOf(v,closed).panels);
 });
 
 test("fractional opening timestamps and elevated ground-level strikes preserve contact and reject stale casts",()=>{
@@ -127,7 +128,7 @@ test("fractional opening timestamps and elevated ground-level strikes preserve c
   const hit={...strike,shell_opened_at:opened_at,shell_center:[-7,4.8991,-4],shell_radius:26,
     point:[-7,.5567,-4+Math.sqrt(26**2-(4.8991-.5567)**2)]};
   sync([item],[start]);sync([],[hit]);
-  const tail=v.breaks.tails.get(closed.id);
+  const tail=tailOf(v,item);
   assert.ok(Math.abs(tail.panels.material.uniforms.origin.value.y-(.5567-4.8991)/26)<1e-6);
   assert.equal(v.root.children.filter(c=>c.userData.kind===closed.id).length,1);
   v.clear();sync([item],[start]);sync([],[{...hit,shell_opened_at:2}]);

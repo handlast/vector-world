@@ -89,6 +89,10 @@ class PairPlaytest(unittest.TestCase):
     def test_domain_draw_cancel_and_clash(self):
         self.assertTrue(self.cast("5")["ok"])
         domain = y.field(self.game, self.owner)
+        wire = next(d for d in self.bridge.public_state()["domains"] if d["owner"] == self.owner.identifier)
+        self.assertEqual((wire["id"], wire["display_name"], wire["type"], wire["radius"], wire["tint_rgb"]),
+                         (domain.spec.domain_id, domain.spec.display_name, domain.spec.domain_type,
+                          domain.spec.radius, list(domain.spec.tint_rgb)))
         n = len(domain._copies)
         self.assertGreater(n, 8)
         self.assertEqual(self.cast("4")["reveal"], domain._held)

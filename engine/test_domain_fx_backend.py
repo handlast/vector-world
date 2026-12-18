@@ -218,8 +218,8 @@ class DomainFxBackendTests(unittest.TestCase):
 
     def test_websocket_continuous_stream_once_per_pulse_scene_switch_and_reconnect(self):
         class DeterministicShrineBridge(ArenaBridge):
-            def __init__(self, scene_id="shibuya_open"):
-                super().__init__(scene_id)
+            def __init__(self, scene_id="shibuya_open", **options):
+                super().__init__(scene_id, **options)
                 self._started = False
 
             def advance(self, dt: float):
