@@ -176,6 +176,57 @@ def _fbm2(x: float, z: float, seed: int, octaves: int = 3) -> float:
     return total / max(1e-6, norm)
 
 
+# Zone / facade families retain their established materials; only the visual
+# colors vary. Neighboring parcels inherit more of the street than the site.
+_DISTRICT_WALL_TONES = {
+    "river_park": "#7a583c",
+    "commercial_neon": "#525864",
+    "office_ceramic": "#6b665d",
+    "residential_brick": "#5f4138",
+}
+_RESIDENTIAL_CLADDING_TONES = {"ceramic": "#6e6960", "miyashita_park": "#7a583c"}
+
+
+def _procedural_building_palette(prop, gx, gz, seed):
+    x, z = prop["x"], prop["z"]
+    district = _fbm2(x / 240, z / 240, seed + 1097, octaves=2)
+    district = (district - .5) * 2
+    parcel = 2 * _hash2(gx, gz, seed + 1171) - 1
+    warm = 10 * district + 3 * parcel
+    value = 9 * district + 8 * parcel
+    anchor = _DISTRICT_WALL_TONES[prop["zone"]]
+    if prop["zone"] == "residential_brick":
+        anchor = _RESIDENTIAL_CLADDING_TONES.get(prop["style"], anchor)
+    r, g, b = _rgb_tuple(anchor)
+    def tint(rgb):
+        return _rgb_to_hex(tuple(round(c) for c in rgb))
+    body = (r + value + warm, g + value, b + value - warm)
+    return {
+        "wall_color": tint(body),
+        "glass_color": tint((32 + value * .35 + warm * .5,
+                             48 + value * .5, 66 + value * .6 - warm * .6)),
+        "plinth_color": tint((body[0] * .69 + 15, body[1] * .69 + 13, body[2] * .69 + 13)),
+        "roof_color": tint((body[0] * .47 + 12, body[1] * .47 + 14, body[2] * .47 + 19)),
+        "facade_accent": tint((body[0] * .66 + 92, body[1] * .66 + 79, body[2] * .66 + 63)),
+        "facade_pattern": ("plain", "edge_bays", "belt")[int(_hash2(gx, gz, seed + 1237) * 3)],
+    }
+
+
+def _facade_cladding(prop, wall):
+    """Map existing facade cells to one palette; callers still own their geometry."""
+    plinth = prop.get("plinth_color", wall)
+    accent = prop.get("facade_accent", wall)
+    pattern = prop.get("facade_pattern")
+
+    def color(base, edge, belt):
+        if base:
+            return plinth
+        if (pattern == "edge_bays" and edge) or (pattern == "belt" and belt):
+            return accent
+        return wall
+    return color
+
+
 def _road_coords(extent: float, spacing: float) -> list[float]:
     if spacing <= 0.0:
         return [0.0]
@@ -352,6 +403,8 @@ def _add_cylinder_tower(builder, colliders, prop: dict, box_collider_cls, auto_l
     r = min(max(20.0, min(42.0, float(prop.get("width", 28.0)))), max(20.0, min(42.0, float(prop.get("depth", 28.0))))) * 0.5
     h = max(48.0, min(160.0, float(prop.get("height", 96.0))))
     wall_col, glass_col = prop.get("wall_color", "#1d2740"), prop.get("glass_color", "#274c7a")
+    clad_color = _facade_cladding(prop, wall_col)
+    roof_col = prop.get("roof_color", "#1b2436")
     lit_pal = prop.get("lit_colors", ["#ff5ca8", "#5ce8ff", "#ffd870", "#fff0b8"])
     accent = (prop.get("neon") or {}).get("color", "#ff4da6")
     seed = int(prop.get("seed", int(abs(cx * 31 + cz * 17))))
@@ -367,7 +420,10 @@ def _add_cylinder_tower(builder, colliders, prop: dict, box_collider_cls, auto_l
             elif iy in (1, 2):
                 builder.add(pos, nrm, "#", lit_pal[(seed + k + iy) % len(lit_pal)], "lit-window")
             elif iy in (3, ny // 2, ny - 2):
-                builder.add(pos, nrm, "-", wall_col, "concrete-wall")
+                # On cylindrical bands, repeat edge bays at four compass breaks.
+                edge = k in (0, ring_n // 4, ring_n // 2, 3 * ring_n // 4)
+                col = clad_color(iy == 3, edge, iy == ny // 2)
+                builder.add(pos, nrm, "-", col, "concrete-wall")
             elif k % 4 == 0:
                 builder.add(pos, nrm, "|", "#131b2e", "steel-pillar")
             else:
@@ -379,7 +435,7 @@ def _add_cylinder_tower(builder, colliders, prop: dict, box_collider_cls, auto_l
         for gx in range(-lim, lim + 1):
             for gz in range(-lim, lim + 1):
                 if math.hypot(gx * 3.6, gz * 3.6) <= r - 1.5:
-                    builder.add((cx + gx * 3.6, h, cz + gz * 3.6), (0.0, 1.0, 0.0), "=", "#1b2436", "concrete-roof")
+                    builder.add((cx + gx * 3.6, h, cz + gz * 3.6), (0.0, 1.0, 0.0), "=", roof_col, "concrete-roof")
     _add_rooftop_crown(builder, cx, cz, r * 0.7, r * 0.7, h, seed, accent)
     if add_light:
         auto_lights.append(chunk_culling.PointLight((cx, h * 0.35, cz), _rgb_tuple(accent, (255, 92, 168)), radius=32.0, intensity=0.85))
@@ -662,6 +718,8 @@ def _add_skyscraper(builder, colliders, prop: dict, box_collider_cls, auto_light
     d = max(16.0, min(46.0, float(prop.get("depth", 24.0))))
     h = max(48.0, min(168.0, float(prop.get("height", 88.0))))
     wall_col, glass_col = prop.get("wall_color", "#4c525e"), prop.get("glass_color", "#202e42")
+    clad_color = _facade_cladding(prop, wall_col)
+    roof_col = prop.get("roof_color", "#1b2436")
     clad_part = "ceramic-tile" if style == "ceramic_tower" else ("brick-wall" if style == "brick_zakkyo" else ("aluminum-clad" if style == "stepped_tower" else "concrete-wall"))
     lit_pal = prop.get("lit_colors", ["#e8c488", "#d9b070", "#f4e1be", "#c2d6e8"])
     pod_pal = prop.get("podium_colors", ["#ebb96e", "#f5d7a0", "#d89c56", "#e4cfa8"])
@@ -670,7 +728,9 @@ def _add_skyscraper(builder, colliders, prop: dict, box_collider_cls, auto_light
     podium_rows = 4 if style == "stepped_tower" else 0
     screen_face = (prop.get("neon") or {}).get("face", "+z") if style == "qfront_screen" else ""
 
-    def _emit(x, y, z, nrm, is_c, is_slab, row_i, col_i, ftag):
+    belt = 3 * max(1, round(ny / 6))
+
+    def _emit(x, y, z, nrm, is_c, is_slab, row_i, col_i, ftag, edge):
         if style == "qfront_screen" and ftag == screen_face and 4 <= row_i <= 11 and not is_c:
             builder.add((x, y, z), nrm, "=", ("#f05a4f", "#f2b857", "#e8eef5", "#48b8e0")[(seed + row_i * 3 + col_i * 5) % 4], "neon-sign-wall")
         elif is_c:
@@ -681,7 +741,8 @@ def _add_skyscraper(builder, colliders, prop: dict, box_collider_cls, auto_light
                         "lit-window" if shop else "glass-wall")
         elif is_slab:
             p_tag = "stone-masonry" if (style == "ceramic_tower" and row_i in (0, 3)) else clad_part
-            builder.add((x, y, z), nrm, "-", wall_col, p_tag)
+            col = clad_color(row_i == 0, edge, row_i == belt)
+            builder.add((x, y, z), nrm, "-", col, p_tag)
         else:
             lit = ((seed * 131 + row_i * 73 + col_i * 37) % 100) < 24 and row_i >= 3
             builder.add((x, y, z), nrm, "#" if lit else "+", lit_pal[(seed + row_i + col_i) % len(lit_pal)] if lit else glass_col,
@@ -697,12 +758,12 @@ def _add_skyscraper(builder, colliders, prop: dict, box_collider_cls, auto_light
         for ix in range(nx + 1):
             x = cx - chw + ix * (cw / nx)
             is_c = ix in (0, nx)
-            _emit(x, y, cz + chd, (0.0, 0.0, 1.0), is_c, slab, iy, ix, "+z")
-            _emit(x, y, cz - chd, (0.0, 0.0, -1.0), is_c, slab, iy, ix + 5, "-z")
+            _emit(x, y, cz + chd, (0.0, 0.0, 1.0), is_c, slab, iy, ix, "+z", ix in (1, nx - 1))
+            _emit(x, y, cz - chd, (0.0, 0.0, -1.0), is_c, slab, iy, ix + 5, "-z", ix in (1, nx - 1))
         for iz in range(1, nz):
             z = cz - chd + iz * (cd / nz)
-            _emit(cx + chw, y, z, (1.0, 0.0, 0.0), False, slab, iy, iz + 9, "+x")
-            _emit(cx - chw, y, z, (-1.0, 0.0, 0.0), False, slab, iy, iz + 13, "-x")
+            _emit(cx + chw, y, z, (1.0, 0.0, 0.0), False, slab, iy, iz + 9, "+x", iz in (1, nz - 1))
+            _emit(cx - chw, y, z, (-1.0, 0.0, 0.0), False, slab, iy, iz + 13, "-x", iz in (1, nz - 1))
         if podium_rows and iy == podium_rows:
             for ix in range(1, nx):
                 x = cx - chw + ix * (cw / nx)
@@ -716,7 +777,7 @@ def _add_skyscraper(builder, colliders, prop: dict, box_collider_cls, auto_light
     for ix in range(1, tnx):
         x = cx - thw + ix * (tw / tnx)
         for dz in (thd, -thd):
-            builder.add((x, h, cz + dz), (0.0, 1.0, 0.0), "=", "#1b2436", "concrete-roof")
+            builder.add((x, h, cz + dz), (0.0, 1.0, 0.0), "=", roof_col, "concrete-roof")
 
     neon = prop.get("neon")
     accent = "#5ce8ff"
@@ -743,7 +804,7 @@ def _add_skyscraper(builder, colliders, prop: dict, box_collider_cls, auto_light
     if solid_roof:
         for ix in range(1, tnx):
             for iz in range(1, tnz):
-                builder.add((cx - thw + ix * tw / tnx, h, cz - thd + iz * td / tnz), (0.0, 1.0, 0.0), "=", "#1b2436", "concrete-roof")
+                builder.add((cx - thw + ix * tw / tnx, h, cz - thd + iz * td / tnz), (0.0, 1.0, 0.0), "=", roof_col, "concrete-roof")
     _add_rooftop_crown(builder, cx, cz, thw, thd, h, seed, accent)
     colliders.append(box_collider_cls(cx, cz, hw, hd, "skyscraper", height=h))
 
@@ -769,6 +830,8 @@ def _add_midrise_block(builder, colliders, prop: dict, box_collider_cls, auto_li
     h = max(12.0, min(44.0, float(prop.get("height", 24.0))))
     style = str(prop.get("style", "ceramic")).lower()
     wall_col = prop.get("wall_color", "#6e6960" if style == "ceramic" else ("#604138" if style == "brick_zakkyo" else "#505662"))
+    clad_color = _facade_cladding(prop, wall_col)
+    roof_col = prop.get("roof_color", "#1b2436")
     win_col = prop.get("glass_color", "#223044")
     neon_col = prop.get("neon_color", "#e89c4a")
     lit_palette = prop.get("lit_colors", ["#ebb96e", "#f5d7a0", "#d89c56", "#c2d6e8"])
@@ -778,6 +841,8 @@ def _add_midrise_block(builder, colliders, prop: dict, box_collider_cls, auto_li
     nx = max(3, int(round(w / stride)))
     nz = max(3, int(round(d / stride)))
     ny = max(3, int(round(h / stride)))
+    belt = 2 * max(1, round(ny / 4))
+
     for iy in range(ny + 1):
         y = iy * (h / max(1, ny))
         is_slab = (iy == 0 or iy == ny or iy % 2 == 0)
@@ -791,7 +856,7 @@ def _add_midrise_block(builder, colliders, prop: dict, box_collider_cls, auto_li
                 col = lit_palette[(seed + ix) % len(lit_palette)]
                 ch, part = "#", "lit-window"
             elif is_slab:
-                col, ch, part = wall_col, "#", clad_part
+                col, ch, part = clad_color(iy == 0, ix in (0, nx), iy == belt), "#", clad_part
             else:
                 lit = ((seed + iy * 17 + ix * 31) % 10) < 3
                 col = lit_palette[(seed + iy + ix) % len(lit_palette)] if lit else win_col
@@ -800,7 +865,7 @@ def _add_midrise_block(builder, colliders, prop: dict, box_collider_cls, auto_li
             builder.add((x, y, cz - hd), (0.0, 0.0, -1.0), ch, col, part)
         for iz in range(1, nz):
             z = cz - hd + iz * (d / nz)
-            col = wall_col if is_slab else win_col
+            col = clad_color(iy == 0, iz in (1, nz - 1), iy == belt) if is_slab else win_col
             ch = "#" if is_slab else "+"
             part = "concrete-wall" if is_slab else "glass-window"
             builder.add((cx + hw, y, z), (1.0, 0.0, 0.0), ch, col, part)
@@ -809,7 +874,7 @@ def _add_midrise_block(builder, colliders, prop: dict, box_collider_cls, auto_li
         for ix in range(1, nx):
             for iz in range(1, nz):
                 builder.add((cx - hw + ix * w / nx, h, cz - hd + iz * d / nz),
-                            (0.0, 1.0, 0.0), "=", "#1b2436", "concrete-roof")
+                            (0.0, 1.0, 0.0), "=", roof_col, "concrete-roof")
     if style == "miyashita_park":
         for gx in range(1, nx):
             for gz in range(1, nz):
@@ -1498,16 +1563,12 @@ def _add_procedural_noise_city(builder, colliders, prop_geometry,
                         for dy in (4.5, 6.5):
                             builder.add((cx + tx, dy, cz + tz), (0.0, 1.0, 0.0), "*", leaf, "wood-tree")
                     continue
-                start_g, col_start = len(builder.glyphs), len(colliders)
                 prop = {
                     "kind": "midrise", "zone": zone, "x": cx, "z": cz, "width": w, "depth": d,
                     "height": max(13.0, min(22.0, h_raw)), "style": "miyashita_park", "seed": b_seed,
                     "wall_color": "#7a583c", "glass_color": "#203044", "neon_color": "#f0c478",
                 }
-                _add_midrise_block(builder, colliders, prop, box_collider_cls, auto_lights,
-                                   solid_roof=solid_roofs, stride=lod_stride)
             elif zone == "commercial_neon":
-                start_g, col_start = len(builder.glyphs), len(colliders)
                 if style_n > 0.68:
                     style = "cylinder_109"
                 elif style_n > 0.48:
@@ -1524,10 +1585,7 @@ def _add_procedural_noise_city(builder, colliders, prop_geometry,
                     "neon": {"color": neon_col, "y": h_raw * 0.36, "width": w * 0.72, "face": face},
                     "vertical_neon_color": neon_pal[(b_seed + 2) % len(neon_pal)],
                 }
-                _add_skyscraper(builder, colliders, prop, box_collider_cls, auto_lights,
-                                solid_roof=solid_roofs, stride=lod_stride, add_light=False)
             elif zone == "office_ceramic":
-                start_g, col_start = len(builder.glyphs), len(colliders)
                 style = "ceramic_tower" if style_n > 0.35 else "stepped_tower"
                 wall_col = ("#726c62", "#6b665d", "#5e646e")[b_seed % 3]
                 prop = {
@@ -1538,10 +1596,7 @@ def _add_procedural_noise_city(builder, colliders, prop_geometry,
                 }
                 if b_seed % 4 == 0:
                     prop["neon"] = {"color": "#e8eef5", "y": h_raw * 0.42, "width": w * 0.55, "face": face}
-                _add_skyscraper(builder, colliders, prop, box_collider_cls, auto_lights,
-                                solid_roof=solid_roofs, stride=lod_stride, add_light=False)
             else:  # residential_brick
-                start_g, col_start = len(builder.glyphs), len(colliders)
                 style = "brick_zakkyo" if style_n > 0.34 else ("miyashita_park" if style_n < 0.16 else "ceramic")
                 wall_col = "#5f4138" if style == "brick_zakkyo" else ("#7a583c" if style == "miyashita_park" else "#6e6960")
                 prop = {
@@ -1549,8 +1604,15 @@ def _add_procedural_noise_city(builder, colliders, prop_geometry,
                     "height": max(15.0, min(42.0, h_raw)), "style": style, "seed": b_seed,
                     "wall_color": wall_col, "glass_color": glass_col, "neon_color": "#f0b868",
                 }
+            if blueprint.scene_id == "tokyo_10km":
+                prop.update(_procedural_building_palette(prop, gx, gz, seed))
+            start_g, col_start = len(builder.glyphs), len(colliders)
+            if prop["kind"] == "midrise":
                 _add_midrise_block(builder, colliders, prop, box_collider_cls, auto_lights,
                                    solid_roof=solid_roofs, stride=lod_stride)
+            else:
+                _add_skyscraper(builder, colliders, prop, box_collider_cls, auto_lights,
+                                solid_roof=solid_roofs, stride=lod_stride, add_light=False)
             if len(colliders) == col_start + 1 and len(builder.glyphs) > start_g:
                 prop["procedural"] = True
                 prop["vector_only"] = True
