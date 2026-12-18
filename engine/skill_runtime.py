@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from mahoraga_adaptation import AdaptationExposure
+from mahoraga_adaptation import AdaptationExposure, protected
 import scene_destruction
 import skill_composition
 
@@ -302,10 +302,13 @@ def apply_boss_damage_and_counterplay(game, actor, skill_id, skill_group, raw_da
     _ensure_destruction_state(game)
     actor_tags = get_actor_tags(actor)
     skill_tags = get_skill_tags(skill_id, skill_group, ignore_armor=ignore_armor, is_domain=is_domain)
+    wheel = actor.preset == "mahoraga"
+    if wheel and protected(game, actor):
+        raw_damage = 0.0
     inter = actor.resolve_skill_interaction(
         skill_id, skill_group, raw_damage,
         force_pressure=force_pressure, ignore_armor=ignore_armor, hit_parts=hit_parts, is_domain=is_domain,
-        adaptation_exposure=adaptation_exposure,
+        adaptation_exposure=adaptation_exposure, defer_adaptation=True,
     )
     # Optional custom boss combat controller hook (e.g., Grand Archmage Merlin)
     ctrl = getattr(actor, "combat_controller", None)
@@ -324,6 +327,8 @@ def apply_boss_damage_and_counterplay(game, actor, skill_id, skill_group, raw_da
     if eff > 0.0:
         applied_hp = actor.apply_hp_damage(eff)
         body_links.record_hit(game, actor, skill_id, applied_hp or 0., parts=hit_parts)
+        if wheel and (applied_hp or 0.) > 0. and actor.alive:
+            actor.commit_wheel_contact(inter, skill_id, skill_group, adaptation_exposure)
         if eff >= 80.0:
             game.hit_flash_remaining = max(game.hit_flash_remaining, 0.08)
     if skill_id == "fuga_flame" and eff > 0.0:

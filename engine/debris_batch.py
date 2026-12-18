@@ -166,7 +166,7 @@ def warmup():
         READY = True
     except Exception:
         logging.getLogger(__name__).warning("Using Python debris solver", exc_info=True)
-    for _mod_name in ("collapse_batch", "support_batch", "vec1_batch"):
+    for _mod_name in ("building_collapse_connectivity", "debris_support_contacts", "vec1_environment_delta"):
         try:
             __import__(_mod_name).warmup()
         except Exception:
@@ -182,7 +182,7 @@ class Batch:
         self.refs = []
         for i, blk in enumerate(blocks):
             n = len(blk.indices)
-            if (not blk.settled and 0 < n <= 4 and not blk.can_shatter
+            if (not blk.settled and 0 < n <= 4 and not blk.can_shatter and getattr(blk, 'hinge_pivot', None) is None
                     and blk.assembly is None and support.managed(blk)
                     and (n > 1 or not blk.local_pts.any())
                     and int(blk.indices.min()) >= 0 and int(blk.indices.max()) < limit

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-// Pure presentation of the DomainManager event stream. Two draws per owner:
+// Pure presentation of the DomainManager event stream. Four batched layers per owner:
 // actual damage radius (dust) and actual terrain propagation radius (fire).
 const positive=n=>Number.isFinite(n)&&n>0;
 const point=p=>Array.isArray(p)&&p.length===3&&p.every(Number.isFinite);
@@ -12,7 +12,7 @@ return mix(mix(hash2(i),hash2(i+vec2(1,0)),f.x),mix(hash2(i+vec2(0,1)),hash2(i+v
 `;
 function paint(geometry,uniforms,vertexShader,fragmentShader){
   const m=new THREE.Mesh(geometry,new THREE.ShaderMaterial({uniforms,vertexShader,fragmentShader,
-    depthWrite:false,transparent:true,side:THREE.DoubleSide,toneMapped:false}));
+    depthWrite:false,transparent:true,side:THREE.DoubleSide,forceSinglePass:true,toneMapped:false}));
   m.frustumCulled=false;return m;
 }
 function ashFloor(u){
@@ -32,23 +32,29 @@ function ashFloor(u){
         alpha=live*(1.-smoothstep(reach*.16,reach,r))*(ash*.35+vein*.95);
         col=mix(vec3(.34,.027,.003),vec3(1.,.49,.058),clamp(vein*1.36,0.,1.));
       }else{
-        float d=r-front,ign=exp(-age*5.)*ash*(.27+.62*vein);
-        float edge=exp(-abs(d+(n-.5)*.7)*3.5)*(1.-smoothstep(.94,1.12,age/travel));
-        float swept=(1.-smoothstep(-.07,.8,d))*(1.-smoothstep(terrainReach-.29,terrainReach+.07,r))*(1.-smoothstep(travel,travel+1.04,age));
+        float d=r-front;
+        if(d>0.||d< -12.)discard;
+        // A brief local wake clears the lane while distant cells are still
+        // being hit. The actual soot belongs to the persistent scene layer.
+        float wake=1.-smoothstep(2.,12.,-d);
+        float ign=exp(-age*5.)*ash*(.27+.62*vein);
+        float edge=exp(-abs(d)*2.)*step(age,travel);
+        feather=1.;
+        float swept=(1.-smoothstep(-.07,.8,d))*(1.-smoothstep(terrainReach-.29,terrainReach+.07,r))*(1.-smoothstep(travel,travel+.22,age));
         float heat=swept*(.08+.64*vein+.22*ash)*exp(-max(0.,front-r)*.17);
         float coals=swept*pow(grain,5.);
         col=mix(vec3(.057,.016,.008),vec3(.92,.125,.014),clamp(heat*2.+ign*1.7,0.,1.));
         col=mix(col,vec3(1.,.66,.23),clamp(edge+coals*.64,0.,1.));
-        alpha=clamp(ign+edge*.82+swept*.18+heat+coals*.6,0.,.91);
+        alpha=clamp(ign+edge*.91+wake*(swept*.18+heat+coals*.6),0.,.91);
       }
       alpha*=feather;if(alpha<.018)discard;gl_FragColor=vec4(col,alpha);
       #include <colorspace_fragment>
     }`);
 }
 function flameSkirt(u){
-  // Forty folded flame vanes, each with a bifurcated shoulder, lift out of
+  // Sixty-four folded flame vanes, each with a bifurcated shoulder, lift out of
   // the embers. One mesh, no textures, no additive light on the whole screen.
-  const g=new THREE.BufferGeometry(),pos=[],sector=[],idx=[],sectors=40,rows=6;
+  const g=new THREE.BufferGeometry(),pos=[],sector=[],idx=[],sectors=64,rows=8;
   for(let i=0;i<sectors;i++){
     const angle=(i+.5)*Math.PI*2/sectors,seed=(i*137+57)%97/97;
     for(let j=0;j<=rows;j++)for(let k=0;k<3;k++){
@@ -60,18 +66,21 @@ function flameSkirt(u){
   return paint(g,u,`attribute vec2 sector;uniform float reach,terrainReach,front,charge,age,released,travel,heightSpan;varying vec3 brush;
   void main(){
     float h=position.y,s=position.x,seed=sector.y;
-    float lift=released>.5?(1.-smoothstep(.59,1.08,age/travel))*smoothstep(0.,.10,age):pow(charge,1.25);
-    float rad=released>.5?max(.09,front*(.48+.26*seed)):terrainReach*(.14+.70*seed);
-    float head=mix(3.1,9.7,seed)*(.83+.30*sin(3.*sector.x)+.19*sin(7.*sector.x));
+    // A serrated crown of hot tips trails the *actual* contact edge. Never
+    // cover a street the simulation has not reached (including in slow-mo).
+    float lift=released>.5?(1.-smoothstep(travel,travel+.29,age))*smoothstep(0.,.09,age):pow(charge,1.25);
+    float wake=min(front*.36,2.+7.*seed);
+    float rad=released>.5?front-wake:terrainReach*(.14+.70*seed);
+    float head=mix(4.6,16.,seed)*(.9+.25*sin(3.*sector.x)+.18*sin(7.*sector.x+age*9.));
     // In an excavated street the dust is below intact road height.
     // The plume fills the column between the real ignition floor and the
     // original cast centre, instead of disappearing beneath the rim.
     float breach=clamp(heightSpan-1.5,0.,7.)*(.72+.37*seed);
     float height=(released>.5?min(head+breach,front*(.61+.41*seed)+breach):(.28+.85*seed))*lift;
-    float width=released>.5?(1.18+1.00*seed):(.17+.16*seed);
+    float width=released>.5?(.53+.37*seed):(.17+.16*seed);
     float a=sector.x+s*.079*width*(1.-pow(h,1.6))+.086*h*h*sin(7.*seed+age*3.);
-    float curl=released>.5?(front*.24*h+height*.40*sin(2.55*h)):0.;
-    vec2 xz=vec2(cos(a),sin(a))*clamp(rad+curl,0.,reach);
+    float curl=released>.5?wake*(.89*sin(2.9*h)-.16*h):0.;
+    vec2 xz=vec2(cos(a),sin(a))*clamp(rad+curl,0.,released>.5?front:reach);
     gl_Position=projectionMatrix*modelViewMatrix*vec4(xz.x,.065+h*height*(1.-.23*abs(s)),xz.y,1.);
     brush=vec3(s,h,seed);
   }`,`varying vec3 brush;uniform float charge,released,age,travel;
@@ -81,50 +90,64 @@ function flameSkirt(u){
     float heat=clamp((1.-h)*.68+bevel*.43,0.,1.);
     vec3 col=mix(vec3(.42,.026,.005),vec3(1.,.235,.010),smoothstep(.16,.64+.11*sin(9.*h+seed*14.+s*4.),heat));
     col=mix(col,vec3(1.,.77,.30),smoothstep(.73,1.,heat));
-    float alpha=released>.5?(1.-smoothstep(.78,1.08,age/travel))*smoothstep(0.,.06,age):charge*.82;
+    // Ink red outer lobes and uneven gold tongues split with height.
+    float split=sin(13.*s+seed*27.+age*7.+h*6.)*.13+.10*sin(seed*19.-h*9.);
+    float cut=1.-smoothstep(.61,.93,h+split+.35*abs(s));
+    col=mix(col,vec3(1.,.96,.61),smoothstep(.78,.98,heat+.22*split));
+    float alpha=released>.5?(1.-smoothstep(travel,travel+.29,age))*smoothstep(0.,.06,age)*cut:charge*.82;
     alpha*=smoothstep(0.,.06,h)*(1.-smoothstep(.86,1.,h))*(.66+.33*bevel);
     if(alpha<.035)discard;gl_FragColor=vec4(col,alpha);
     #include <colorspace_fragment>
   }`);
 }
 function vaporPillar(u){
-  const geo=new THREE.CylinderGeometry(1,1,1,32,1,true);
+  const geo=new THREE.CylinderGeometry(1,1,1,48,12,true);
   geo.translate(0,.5,0);
-  return paint(geo,u,`varying vec2 vUv;uniform float vaporRadius,age,released,travel;
+  return paint(geo,u,`varying vec2 vUv;uniform float vaporRadius,age,released,travel,front;
   void main(){
     vUv=uv;
-    float r=max(.001,vaporRadius);
+    float r=min(vaporRadius,front);
     float rise=released>.5?smoothstep(0.,.18,age)*(1.-smoothstep(.78,1.18,age/max(.2,travel))):0.;
-    float h=mix(14.,115.,rise);
-    float flare=1.+.16*uv.y*uv.y+.06*sin(uv.y*12.-age*14.);
-    vec3 p=vec3(position.x*r*flare,position.y*h,position.z*r*flare);
+    float h=mix(4.,115.,rise);
+    float angle=uv.x*6.2831853;
+    float crown=smoothstep(.58,1.,uv.y);
+    h*=1.+crown*(.11*sin(7.*angle+age*6.)+.09*cos(11.*angle));
+    float flare=.70+.16*sin(uv.y*9.-age*7.)+.085*sin(6.*angle+uv.y*7.);
+    float w=min(front,r*flare);
+    vec3 p=vec3(position.x*w,position.y*h,position.z*w);
     gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
-  }`,`varying vec2 vUv;uniform float vaporRadius,age,released,travel;
+  }`,`varying vec2 vUv;uniform float vaporRadius,age,released,travel,front;
   ${noise}
   void main(){
     if(released<.5||vaporRadius<.5)discard;
     float fade=smoothstep(0.,.10,age)*(1.-smoothstep(.72,1.15,age/max(.2,travel)));
     float n=soil(vec2(vUv.x*10.,vUv.y*6.-age*3.2));
-    float band=smoothstep(.04,.22,vUv.y)*(1.-smoothstep(.74,1.,vUv.y));
+    float band=smoothstep(0.,.045,vUv.y)*(1.-smoothstep(.58,1.,vUv.y));
+    float plume=soil(vec2(vUv.x*32.,vUv.y*3.-age*4.));
+    band*=smoothstep(.09,.53,plume+.22*n-.25*vUv.y);
     vec3 col=mix(vec3(1.,.26,.02),vec3(1.,.92,.62),clamp(.45+.55*n*(1.-.45*vUv.y),0.,1.));
-    float alpha=fade*band*(.42+.46*n);
+    col=mix(vec3(.47,.016,.002),col,smoothstep(.18,.67,plume));
+    float alpha=fade*band*(.32+.47*n);
     if(alpha<.02)discard;gl_FragColor=vec4(col,clamp(alpha,0.,.88));
     #include <colorspace_fragment>
   }`);
 }
 function shockwaveRing(u){
-  const geo=new THREE.RingGeometry(.84,1.,64,1);
+  const geo=new THREE.RingGeometry(.84,1.,192,1);
   geo.rotateX(-Math.PI/2);
-  return paint(geo,u,`varying vec2 vPos;uniform float shockFront,shockAlpha;
+  return paint(geo,u,`varying vec2 vPos;uniform float shockFront,heightSpan;
   void main(){
     vPos=position.xz;
-    float r=max(.001,shockFront);
-    gl_Position=projectionMatrix*modelViewMatrix*vec4(position.x*r,.32+1.2*shockAlpha,position.z*r,1.);
-  }`,`varying vec2 vPos;uniform float shockAlpha,shockDist;
+    // A fixed-width ribbon, not 16% of a 300m radius. Its bright edge
+    // must coincide with first coverage even at the far side of the ring.
+    float r=max(.001,shockFront-3.*(1.-length(vPos))/.16);
+    vec2 at=normalize(vPos)*r;
+    gl_Position=projectionMatrix*modelViewMatrix*vec4(at.x,clamp(heightSpan-1.34,.16,6.)+1.05*smoothstep(.84,1.,length(vPos)),at.y,1.);
+  }`,`varying vec2 vPos;uniform float shockAlpha,shockDist,shockLive;
   void main(){
     if(shockDist<.5||shockAlpha<.015)discard;
     float rr=length(vPos);
-    float rim=smoothstep(.84,.96,rr)*(1.-smoothstep(.97,1.0,rr));
+    float rim=.28*smoothstep(.84,.98,rr)+.72*smoothstep(.96,.999,rr)*shockLive;
     vec3 col=mix(vec3(1.,.42,.08),vec3(1.,.86,.48),smoothstep(.90,.98,rr));
     float alpha=rim*shockAlpha*.82;
     if(alpha<.015)discard;gl_FragColor=vec4(col,alpha);
@@ -132,7 +155,7 @@ function shockwaveRing(u){
   }`);
 }
 function make(owner,origin,radius){
-  const u={};for(const [k,v] of Object.entries({reach:radius,terrainReach:radius,front:0,charge:0,age:0,released:0,travel:1,heightSpan:1.5,vaporRadius:0,shockDist:0,shockFront:radius,shockAlpha:0}))u[k]={value:v};
+  const u={};for(const [k,v] of Object.entries({reach:radius,terrainReach:radius,front:0,charge:0,age:0,released:0,travel:1,heightSpan:1.5,vaporRadius:0,shockDist:0,shockFront:radius,shockAlpha:0,shockLive:0}))u[k]={value:v};
   const group=new THREE.Group();group.name='domain-furnace:'+owner;
   const ash=ashFloor(u),flame=flameSkirt(u),pillar=vaporPillar(u),shock=shockwaveRing(u);
   ash.name='ember-dust-and-leading-edge';flame.name='ground-fire-front';pillar.name='vaporize-pillar';shock.name='outer-shockwave-ring';
@@ -164,10 +187,11 @@ vec3 furnaceOnSurface(vec3 lit,vec3 p,vec3 n){
       hot=cinder*.85;
     }else{
       float d=r-fx.z;
-      float behind=smoothstep(-.2,.8,-d);
+      if(d>0.||d< -12.)continue;
+      float behind=smoothstep(-.2,.8,-d)*(1.-smoothstep(2.,12.,-d));
       float edge=exp(-abs(d+.23*fold)*1.33);
       float wake=exp(-max(0.,-d)*.47)*smoothstep(-.45,.15,-d);
-      float fade=1.-smoothstep(.85,1.55,fx.w);
+      float fade=1.-smoothstep(0.,.22,fx.w);
       strength=low*(1.35*edge+.75*wake*(.53+.47*islands)+.67*behind*cinder+.18*behind*islands)*fade;
       hot=clamp(1.21*edge+cinder*.55,0.,1.);
     }
@@ -183,7 +207,7 @@ export class ShrineFurnaceBlastFx {
   _drop(key){const v=this.views.get(key);if(!v)return;v.group.removeFromParent();for(const m of v.group.children){m.geometry.dispose();m.material.dispose();}this.views.delete(key);}
   clear(){for(const k of this.views.keys())this._drop(k);if(this.surface)this.surface.uFurnaceCount.value=0;this.lastSeq=0;this.initial=true;}
   _get(k,p,r){let v=this.views.get(k);if(!v&&this.views.size<4){v=make(k,p,r);this.root.add(v.group);this.views.set(k,v);}return v;}
-  sync(domains,events,actors){
+  sync(domains,events,actors,domainTime){
     if(!Array.isArray(events)||!Array.isArray(domains))return;
     const active=new Map(domains.filter(d=>d.id==='malevolent_shrine'&&point(d.center)&&positive(d.radius)).map(d=>[d.owner,d]));
     const states=new Map((actors||[]).map(a=>[a.id,a.domain_status?.furnace]));
@@ -195,7 +219,8 @@ export class ShrineFurnaceBlastFx {
       if(e.kind==='furnace_cancel'){this._drop(e.owner);continue;}
       if(e.kind!=='furnace_release'||!point(e.point)||!positive(e.radius)||!positive(e.terrain_radius)||!positive(e.terrain_speed))continue;
       const d=active.get(e.owner);
-      const age=d&&Number.isFinite(d.age)&&Number.isFinite(d.opened_at)&&Number.isFinite(e.at)?Math.max(0,d.age+d.opened_at-e.at):0;
+      const age=Number.isFinite(domainTime)&&Number.isFinite(e.at)?Math.max(0,domainTime-e.at):
+        d&&Number.isFinite(d.age)&&Number.isFinite(d.opened_at)&&Number.isFinite(e.at)?Math.max(0,d.age+d.opened_at-e.at):0;
       const travel=Math.min(e.radius,e.terrain_radius)/e.terrain_speed;
       const shockDist=positive(e.shockwave_distance)?e.shockwave_distance:0;
       const shockSpeed=positive(e.shockwave_speed)?e.shockwave_speed:0;
@@ -223,13 +248,20 @@ export class ShrineFurnaceBlastFx {
     for(const [k,v] of this.views){
       const d=active.get(k);
       if(v.stage==='charge'&&!d){this._drop(k);continue;}
-      // Step over missed frames using the SAME simulation clock as the terrain
-      // wave. Interpolate between snapshots but never race ahead in slow-mo.
+      // The damaging edge is a simulation output. Never project wall time
+      // ahead of its packet, even if the Shrine has already collapsed.
       if(v.stage==='release'){
-        v.clock=d&&Number.isFinite(d.age)&&Number.isFinite(d.opened_at)&&Number.isFinite(v.eventAt)
-          ? Math.max(0,d.opened_at+d.age-v.eventAt) : null;
-        if(v.clock!==null)v.age=Math.max(v.clock,Math.min(v.age,v.clock+.10));
-        v.netIdle=0;
+        v.authoritative=Number.isFinite(domainTime)&&Number.isFinite(v.eventAt);
+        if(v.authoritative){
+          v.age=Math.max(0,domainTime-v.eventAt);
+          this._present(k,v);
+        }else{
+          // Backwards compatibility with recordings without domain_time.
+          v.clock=d&&Number.isFinite(d.age)&&Number.isFinite(d.opened_at)&&Number.isFinite(v.eventAt)
+            ? Math.max(0,d.opened_at+d.age-v.eventAt) : null;
+          if(v.clock!==null)v.age=Math.max(v.clock,Math.min(v.age,v.clock+.10));
+          v.netIdle=0;
+        }
       }
     }
   }
@@ -242,24 +274,35 @@ export class ShrineFurnaceBlastFx {
     if(!this.surface)return;
     const u=this.surface;let i=0;
     for(const v of this.views.values()){
+      if(v.stage==='release'&&v.age>v.innerTravel+.22)continue;
       const p=v.group.position;u.uFurnaceAreas.value[i].set(p.x,p.y,p.z,v.u.reach.value);
-      u.uFurnaceStages.value[i++].set(v.u.charge.value,v.u.released.value,v.u.front.value,v.u.age.value/v.u.travel.value);
+      u.uFurnaceStages.value[i++].set(v.u.charge.value,v.u.released.value,v.u.front.value,v.u.age.value-v.u.travel.value);
     }
     u.uFurnaceCount.value=i;
   }
   _syncShockwave(v){
+    v.u.shockLive.value=0;
     if(v.u.shockDist.value<=0||v.shockSpeed<=0){v.u.shockAlpha.value=0;return;}
-    const shockAge=v.age-v.innerTravel*.85;
+    // The gameplay wave has two successive phases: the outer ring starts
+    // when the core finishes, not while the fire front is still inside it.
+    const shockAge=v.age-v.innerTravel;
     if(shockAge<=0){v.u.shockFront.value=v.u.terrainReach.value;v.u.shockAlpha.value=0;return;}
     const p=clamp((shockAge*v.shockSpeed)/v.u.shockDist.value,0,1);
     v.u.shockFront.value=v.u.terrainReach.value+p*v.u.shockDist.value;
-    v.u.shockAlpha.value=Math.sin(p*Math.PI)*(1.-.35*p);
+    // Keep the damaging rim readable through the last metre; fade only
+    // after the wave reaches its authoritative maximum distance.
+    const tail=Math.max(0,shockAge-v.u.shockDist.value/v.shockSpeed);
+    v.u.shockLive.value=tail<=1e-6?1:0;
+    v.u.shockAlpha.value=(.48+.38*Math.sin(p*Math.PI))*clamp(1-tail/.4);
   }
-  update(dt){for(const [k,v] of this.views)if(v.stage==='release'){
-    const step=clamp(dt,0,.20);v.netIdle+=step;v.age+=step;
-    if(v.clock!==null && v.netIdle<.40)v.age=Math.min(v.age,v.clock+.10);
-    if(v.age>(v.totalTravel||v.u.travel.value)+1.05){this._drop(k);continue;}
+  _present(k,v){
+    if(v.age>v.totalTravel+1.05){this._drop(k);return;}
     v.u.age.value=v.age;v.u.front.value=Math.min(v.u.terrainReach.value,v.age*v.speed);
     this._syncShockwave(v);
+  }
+  update(dt){for(const [k,v] of this.views)if(v.stage==='release'&&!v.authoritative){
+    const step=clamp(dt,0,.20);v.netIdle+=step;v.age+=step;
+    if(v.clock!==null && v.netIdle<.40)v.age=Math.min(v.age,v.clock+.10);
+    this._present(k,v);
   }}
 }

@@ -19,25 +19,28 @@ from __future__ import annotations
 
 import numpy as np
 
-import shibuya_surfaces as surfaces
+from surface_catalog import BASE_IDS, DISTRICT, LEGACY
 from shibuya_materials_128 import (
-    MAT16_STATE_SHIFT,
     STATE_CURSED_RESIDUE,
     STATE_SCORCHED,
     STATE_SLASH_CUT,
 )
 
-MAT_CONCRETE_FRACTURE = 112
-MAT_EXPOSED_REBAR = 113
-MAT_SHATTERED_GLASS = 114
-MAT_FUGA_CHARRED = 115
-MAT_MOLTEN_EMBER = 116
-MAT_SHRINE_CUT = 118
-MAT_PURPLE_AFTERGLOW = 126
+MAT_CONCRETE_FRACTURE = BASE_IDS["fresh_concrete_fracture"]
+MAT_EXPOSED_REBAR = BASE_IDS["exposed_bent_rebar"]
+MAT_SHATTERED_GLASS = BASE_IDS["shattered_tempered_glass"]
+MAT_FUGA_CHARRED = BASE_IDS["fuga_charred_carbon"]
+MAT_MOLTEN_EMBER = BASE_IDS["molten_ember_edge"]
+MAT_SHRINE_CUT = BASE_IDS["shrine_mirror_cut_face"]
+MAT_PURPLE_AFTERGLOW = BASE_IDS["hollow_purple_afterglow"]
 
 _CUT_SLOTS = np.full(256, MAT_SHRINE_CUT, dtype=np.uint16)
 _CUT_SLOTS[[8, 9, 10, 11, 12, 65, 75, 90, 97, 106, 114]] = MAT_SHATTERED_GLASS
 _CUT_SLOTS[[24, 25, 26, 27, 28, 29, 74, 77, 83, 85, 88, 89, 92, 93, 102, 110, 113]] = MAT_EXPOSED_REBAR
+
+
+def _layout(game):
+    return DISTRICT if getattr(game, "_extended_surfaces", False) else LEGACY
 
 
 def _targets(game, indices):
@@ -54,10 +57,7 @@ def _targets(game, indices):
 def _apply(game, idx, slots, state):
     mat = game._vector_material
     old = mat[idx]
-    if getattr(game, "_extended_surfaces", False):
-        updated = (old & 0xFF80) | slots | (state << surfaces.STATE_SHIFT)
-    else:
-        updated = (old & 0xFF00) | slots | (state << MAT16_STATE_SHIFT)
+    updated = _layout(game).replace_base(old, slots, state)
     changed = updated != old
     ids = idx[changed]
     mat[ids] = updated[changed]
@@ -70,7 +70,7 @@ def apply_shrine_slash_surface(game, indices) -> int:
     if not len(idx):
         return 0
     # Repeat cuts must still recognize the underlying glass or metal.
-    slots = _CUT_SLOTS[game._orig_vector_material[idx] & (127 if getattr(game, "_extended_surfaces", False) else 255)]
+    slots = _CUT_SLOTS[game._orig_vector_material[idx] & _layout(game).base_mask]
     return _apply(game, idx, slots, STATE_SLASH_CUT)
 
 
@@ -96,6 +96,30 @@ def apply_fuga_scorch_surface(game, indices, center, radius: float) -> int:
     return _apply(game, idx, slots, STATE_SCORCHED)
 
 
+def apply_furnace_ruin_surface(game, indices) -> int:
+    """Cold carbon after a paid core front; temporary embers are shader-only."""
+    mat, idx = _targets(game, indices)
+    raster = getattr(game, "rasterizer", None)
+    if not len(idx) or raster is None:
+        return 0
+    layout = _layout(game)
+    already_soot = ((mat[idx] & layout.base_mask) == MAT_FUGA_CHARRED) & (
+        (mat[idx] & (STATE_SCORCHED << layout.state_shift)) != 0
+    )
+    idx = idx[~already_soot]
+    if not len(idx):
+        return 0
+    if getattr(raster, "colors", None) is not None:
+        if getattr(game, "_scorched_colors", None) is None:
+            game._scorched_colors = raster.colors[:len(mat)].copy()
+        col = game._scorched_colors[idx]
+        red = col & 255
+        green = (col >> 8) & 255
+        blue = (col >> 16) & 255
+        raster.colors[idx] = ((red * 92) >> 8) | (((green * 86) >> 8) << 8) | (((blue * 87) >> 8) << 16)
+    return _apply(game, idx, MAT_FUGA_CHARRED, STATE_SCORCHED)
+
+
 def apply_purple_afterglow_surface(game, rim_indices) -> int:
     _, idx = _targets(game, rim_indices)
     return _apply(game, idx, MAT_PURPLE_AFTERGLOW, STATE_CURSED_RESIDUE) if len(idx) else 0
@@ -105,7 +129,7 @@ def apply_collapse_fracture_surface(game, indices) -> int:
     mat, idx = _targets(game, indices)
     if not len(idx):
         return 0
-    slots = mat[idx] & (127 if getattr(game, "_extended_surfaces", False) else 255)
+    slots = mat[idx] & _layout(game).base_mask
     concrete = idx[(slots <= 7) | (slots == 91)]
     return _apply(game, concrete, MAT_CONCRETE_FRACTURE, 0)
 
@@ -118,7 +142,7 @@ def restore_battle_surfaces(game) -> int:
         return 0
     saved = getattr(game, "_scorched_colors", None)
     if saved is not None:
-        shift = surfaces.STATE_SHIFT if getattr(game, "_extended_surfaces", False) else MAT16_STATE_SHIFT
+        shift = _layout(game).state_shift
         burned = np.flatnonzero(mat & (STATE_SCORCHED << shift))
         game.rasterizer.colors[burned] = saved[burned]
         game._battle_mat_dirty.update(burned.tolist())

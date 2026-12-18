@@ -108,3 +108,32 @@ class DomainResourceTest(unittest.TestCase):
         self.assertEqual(manager.force_recover(game, sukuna)["reason"], "insufficient_hp")
         self.assertEqual(sukuna.hp, 55.0)
         self.assertEqual(manager.actor_status(sukuna)["energy"]["current"], 1000.0)
+
+    def test_finite_energy_resumes_after_burnout_and_stops_at_maximum(self):
+        actor = fighter("ryomen_sukuna")
+        game, dm = world(actor), DomainManager()
+        actor._domain_energy_spent = 1000.
+        actor.domain_burnout = .5
+        actor._domain_recovery_strain = 2
+        energy = lambda: dm.actor_status(actor)["energy"]
+        self.assertEqual(energy()["regen_per_second"], 0)
+        dm.update(game, .75)
+        self.assertEqual(energy()["current"], 3.)
+        self.assertEqual(energy()["regen_per_second"], 12.)
+        self.assertFalse(dm.can_expand(actor))
+        dm.update(game, 17.25)
+        self.assertTrue(dm.can_expand(actor))
+        self.assertEqual(energy()["current"], 210.)
+        dm.expand(game, actor)
+        self.assertEqual(energy()["regen_per_second"], 0.)
+        dm.update(game, .1)
+        self.assertEqual(energy()["current"], 0.)
+        dm.reset()
+        actor.alive = False
+        dm.update(game, 1.)
+        self.assertEqual(energy()["current"], 0.)
+        actor.alive = True
+        dm.update(game, 90.)
+        self.assertEqual(energy()["current"], 1000.)
+        self.assertEqual(energy()["regen_per_second"], 0.)
+        self.assertEqual(actor._domain_recovery_strain, 2)

@@ -28,22 +28,31 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 import glyph_vectors  # noqa: E402
-import blueprint_loader  # noqa: E402
+try:
+    from engine.smart_cloth_physics import apply_actor_cloth_physics as _apply_actor_cloth_physics
+except ImportError:
+    try:
+        from smart_cloth_physics import apply_actor_cloth_physics as _apply_actor_cloth_physics
+    except ImportError:
+        _apply_actor_cloth_physics = None
+import skill_boss_blueprint_loader  # noqa: E402
 import skill_composition  # noqa: E402
 import skill_runtime  # noqa: E402
 import skill_effects  # noqa: E402
 import visual_director  # noqa: E402
 import world_boss  # noqa: E402
+import mahoraga_adaptation  # noqa: E402
 import world_runtime  # noqa: E402
 import merlin_boss  # noqa: E402
 import shinjuku_duel  # noqa: E402
 import boss_ai  # noqa: E402
 import combat_feel  # noqa: E402
+import sound_fx  # noqa: E402
 import domain_engine  # noqa: E402
 import chunk_culling  # noqa: E402
 import mesh_sculptor  # noqa: E402
 import scene_blueprint  # noqa: E402
-from compact_grid import CompactGrid  # noqa: E402
+from glyph_color_depth_grid import CompactGrid  # noqa: E402
 
 merlin_boss.register_merlin()
 shinjuku_duel.register_shinjuku_bosses()
@@ -646,6 +655,32 @@ class BoxCollider:
     half_depth: float
     label: str
     height: float = 0.0
+    footprint: tuple[tuple[float, float], ...] | None = None
+
+
+def _point_in_or_near_polygon(ring: tuple[tuple[float, float], ...], x: float, z: float, radius: float) -> bool:
+    n = len(ring)
+    if n < 3:
+        return True
+    inside = False
+    r2 = radius * radius
+    x0, z0 = ring[-1]
+    for x1, z1 in ring:
+        if (z0 > z) != (z1 > z):
+            if x < (x1 - x0) * (z - z0) / (z1 - z0) + x0:
+                inside = not inside
+        # Distance squared from (x, z) to segment (x0, z0)-(x1, z1)
+        dx = x1 - x0
+        dz = z1 - z0
+        seg2 = dx * dx + dz * dz
+        if seg2 > 1e-12:
+            t = max(0.0, min(1.0, ((x - x0) * dx + (z - z0) * dz) / seg2))
+            px = x0 + t * dx
+            pz = z0 + t * dz
+            if (x - px) * (x - px) + (z - pz) * (z - pz) <= r2:
+                return True
+        x0, z0 = x1, z1
+    return inside
 
 
 @dataclass(frozen=True)
@@ -689,6 +724,52 @@ class WorldData:
     start: tuple[float, float]
     stats: dict
     prop_geometry: tuple = ()
+    # (first, stop, pitch in metres) for authored grids without solid proxies.
+    cell_pitch_ranges: tuple[tuple[int, int, float], ...] = ()
+    macro_metropolis: dict | None = None
+
+
+class _DistrictBroadPhase:
+    """XZ bins for immutable proxy bounds, not live vectors or destructible state.
+
+    The city already has a compact manifest. Store only (owner, row) references
+    in every touched bin, including overhanging facades and the player margin.
+    Distant boxes are materialized only for actual swept movement samples.
+    """
+    CELL = 128.0
+
+    def __init__(self, base, district):
+        self.district = district
+        self.base = {}
+        self.other = []
+        self.rows = {}
+        for box in base:
+            if isinstance(box, BoxCollider):
+                self._add(self.base, box.x, box.z, box.half_width, box.half_depth, box)
+            elif isinstance(box, CircleCollider):
+                self._add(self.base, box.x, box.z, box.radius, box.radius, box)
+            else:
+                self.other.append(box)  # e.g. arena rings keep their exact checks
+        for owner, rows in district.all_by_chunk.items():
+            for i, row in enumerate(rows):
+                self._add(self.rows, row[0], row[1], row[2]*0.5, row[3]*0.5, (owner, i))
+
+    def _add(self, bins, x, z, hw, hd, value):
+        # Slightly over-cover exact floating point boundary contacts.
+        hw += PLAYER_RADIUS + 1e-6
+        hd += PLAYER_RADIUS + 1e-6
+        for i in range(math.floor((x-hw)/self.CELL), math.floor((x+hw)/self.CELL)+1):
+            for j in range(math.floor((z-hd)/self.CELL), math.floor((z+hd)/self.CELL)+1):
+                bins.setdefault((i, j), []).append(value)
+
+    def at(self, x, z, swept_move):
+        key = math.floor(x/self.CELL), math.floor(z/self.CELL)
+        yield from self.other
+        yield from self.base.get(key, ())
+        for owner, i in self.rows.get(key, ()):
+            group = self.district.collision_group(owner, swept_move=swept_move)
+            if group is not None:
+                yield group[i]
 
 
 class WorldCollision:
@@ -702,11 +783,24 @@ class WorldCollision:
         self._rubble_grid = None
         self._rubble_revision = 0
         self.terrain_craters = []      # (cx, cz, radius, depth, rim_h)
+        self.terrain_revision = 0
+        self.skill_ground_traces = None
         self.breached_colliders = set()
         self.vector_buildings = None
+        self._district_index = None
+        self.boundary_contains = None
+        self.demoted_breach_check = None
 
-    def set_streamed_colliders(self, extra):
+    def set_streamed_colliders(self, extra, *, district=None):
         self.colliders = self._base_colliders + tuple(extra)
+        if self.breached_colliders:
+            # IDs are valid only for still-mounted objects. Preserve static and
+            # overlapping groups, but never leak a breach via a recycled id().
+            self.breached_colliders.intersection_update(map(id, self.colliders))
+        if district is None:
+            self._district_index = None
+        elif self._district_index is None or self._district_index.district is not district:
+            self._district_index = _DistrictBroadPhase(self._base_colliders, district)
 
     def _rubble_grid_add(self, box):
         grid = getattr(self, "_rubble_grid", None)
@@ -761,6 +855,7 @@ class WorldCollision:
             self._rubble_grid_meta = (id(self.rubble_surfaces), len(self.rubble_surfaces))
 
     def add_terrain_crater(self, cx, cz, radius, depth, rim_h):
+        self.terrain_revision += 1
         if len(self.terrain_craters) >= 48:
             self.terrain_craters.pop(0)
         self.terrain_craters.append(
@@ -784,6 +879,7 @@ class WorldCollision:
                     self.breached_colliders.add(id(collider))
 
     def reset_destruction(self):
+        self.terrain_revision += 1
         self.skill_ground_traces = None
         self.rubble_surfaces.clear()
         self.invalidate_rubble_grid()
@@ -791,6 +887,8 @@ class WorldCollision:
         self.breached_colliders.clear()
 
     def add_hole(self, identifier, x, z, radius, kind):
+        if kind in ("terrain", "bridge"):
+            self.terrain_revision += 1
         self.holes[identifier] = CutHole(
             identifier=identifier,
             x=float(x),
@@ -802,10 +900,14 @@ class WorldCollision:
     def update_hole(self, identifier, radius):
         hole = self.holes.get(identifier)
         if hole is not None:
+            if hole.kind in ("terrain", "bridge") and hole.radius != radius:
+                self.terrain_revision += 1
             hole.radius = max(0.0, float(radius))
 
     def remove_hole(self, identifier):
-        self.holes.pop(identifier, None)
+        hole = self.holes.pop(identifier, None)
+        if hole is not None and hole.kind in ("terrain", "bridge"):
+            self.terrain_revision += 1
 
     def terrain_height(self, x, z):
         base_h = 0.0 if self.flat_ground else ground_height(x, z)
@@ -863,6 +965,23 @@ class WorldCollision:
             for hole in self.holes.values()
         )
 
+    def mounted_macro_top(self, x, z, *, margin=0.0):
+        """Only physical, resident district buildings. Never visual survey proxies."""
+        if self._district_index is None:
+            return None
+        vectors = self.vector_buildings
+        for box in self._district_index.at(x, z, swept_move=False):
+            if (isinstance(box, BoxCollider) and box.label == "macro-building"
+                    and id(box) not in self.breached_colliders
+                    and not (vectors is not None and vectors.owns(box))
+                    and box.height >= 4.
+                    and abs(x - box.x) <= box.half_width + margin
+                    and abs(z - box.z) <= box.half_depth + margin):
+                if self.demoted_breach_check is not None and self.demoted_breach_check(box, x, box.height - 0.5, z):
+                    continue
+                return box.height
+        return None
+
     def rooftop_height(self, x, z, current_y=0.0):
         """Return rooftop elevation if (x, z) lies on an intact building roof reachable from current_y."""
         best_h = 0.0
@@ -883,6 +1002,14 @@ class WorldCollision:
                 and abs(z - collider.z) <= collider.half_depth + 0.35
                 and cy >= h - 2.4
             ):
+                if collider.footprint is not None and not _point_in_or_near_polygon(
+                    collider.footprint, x, z, 0.35
+                ):
+                    continue
+                if self.demoted_breach_check is not None and self.demoted_breach_check(
+                    collider, x, h - 0.5, z
+                ):
+                    continue
                 if h > best_h:
                     best_h = h
         return best_h
@@ -900,15 +1027,23 @@ class WorldCollision:
                 # VEC1 is the actual deformed top, not the analytic crater
                 # function or a cluster-wide rubble rectangle.
                 gh = floor
+            elif self.flat_ground:
+                # Outer flat-city districts outside authored road bins still use
+                # exact voxel rubble_height instead of a cluster-wide rubble slab.
+                gh = self.terrain_height(x, z)
             rubble = vectors.rubble_height(x, current_y, z)
             if rubble is not None:
                 gh = max(gh, rubble)
         # 0 is the legacy sentinel for "no roof", not a plane across pits.
         return max(gh, rh) if rh > 0.0 else gh
 
-    def blocked_3d(self, x, y, z, *, include_vector_buildings=True, radius=None, height=None):
+    def blocked_3d(self, x, y, z, *, include_vector_buildings=True, radius=None, height=None,
+                   swept_move=False):
         """Check terrain, obstacles and (when installed by the web arena) live building vectors."""
-        if math.hypot(x, z) > self.playable_radius:
+        if self.boundary_contains is not None:
+            if not self.boundary_contains(x, z):
+                return True
+        elif math.hypot(x, z) > self.playable_radius:
             return True
         terrain_hole = self._pass_hole(x, z, "terrain")
         bridge_hole = self._pass_hole(x, z, "bridge")
@@ -930,9 +1065,9 @@ class WorldCollision:
                 vb_kw["height"] = height
             if vectors.blocked(x, cy, z, **vb_kw):
                 return True
-        if False:
-            return True
-        for collider in self.colliders:
+        candidates = (self.colliders if self._district_index is None
+                      else self._district_index.at(x, z, swept_move))
+        for collider in candidates:
             if id(collider) in self.breached_colliders or (vectors is not None and vectors.owns(collider)):
                 continue
             if isinstance(collider, BoxCollider):
@@ -944,6 +1079,14 @@ class WorldCollision:
                     abs(x - collider.x) <= collider.half_width + PLAYER_RADIUS
                     and abs(z - collider.z) <= collider.half_depth + PLAYER_RADIUS
                 ):
+                    if collider.footprint is not None and not _point_in_or_near_polygon(
+                        collider.footprint, x, z, PLAYER_RADIUS
+                    ):
+                        continue
+                    if self.demoted_breach_check is not None and self.demoted_breach_check(
+                        collider, x, cy, z
+                    ):
+                        continue
                     if (
                         collider.label in ("house", "tower")
                         and self._pass_hole(x, z, "structure")
@@ -966,7 +1109,10 @@ class WorldCollision:
     def blocked(self, x, z):
         if self.vector_buildings is not None:
             return self.blocked_3d(x, self.ground_height(x, z), z)
-        if math.hypot(x, z) > self.playable_radius:
+        if self.boundary_contains is not None:
+            if not self.boundary_contains(x, z):
+                return True
+        elif math.hypot(x, z) > self.playable_radius:
             return True
         terrain_hole = self._pass_hole(x, z, "terrain")
         bridge_hole = self._pass_hole(x, z, "bridge")
@@ -986,6 +1132,14 @@ class WorldCollision:
                     abs(x - collider.x) <= collider.half_width + PLAYER_RADIUS
                     and abs(z - collider.z) <= collider.half_depth + PLAYER_RADIUS
                 ):
+                    if collider.footprint is not None and not _point_in_or_near_polygon(
+                        collider.footprint, x, z, PLAYER_RADIUS
+                    ):
+                        continue
+                    if self.demoted_breach_check is not None and self.demoted_breach_check(
+                        collider, x, 0.0, z
+                    ):
+                        continue
                     if (
                         collider.label in ("house", "tower")
                         and self._pass_hole(x, z, "structure")
@@ -3215,6 +3369,9 @@ class MonsterRoster:
         builder = _GeometryBuilder()
         if preset == "warden":
             actor = _add_monster(builder, x, z)
+        elif preset in ("yuta_okkotsu", "rika", "rift_runner"):
+            import yuta_combat
+            actor = yuta_combat.build_proxy(builder, ground_height, x, z, preset, spawn["id"])
         elif preset == "thrall":
             actor = world_boss.add_thrall(
                 builder,
@@ -3395,6 +3552,8 @@ class MonsterRoster:
                     actor.vector_strength = 0.0
             if actor.time_lock_remaining > 0.0:
                 continue
+            if actor.preset == "mahoraga" and actor.limb_repair is not None and dt > 0.:
+                mahoraga_adaptation.step_limb_repair(actor, dt, self)
             actor.patrol_phase += dt * actor.speed
             travel = (
                 math.sin(actor.patrol_phase * 0.55) * actor.move_span
@@ -3472,6 +3631,11 @@ class MonsterRoster:
                 ) * actor.vector_strength
             if actor.detached_glyphs:
                 body_links.pose_fragments(actor, self.rasterizer, elapsed)
+            if _apply_actor_cloth_physics is not None and (
+                getattr(actor, "cloth_solver", None) is not None
+                or getattr(actor, "rig_animator", None) is not None
+            ):
+                _apply_actor_cloth_physics(actor, self.rasterizer, dt)
             if actor.severed and actor.upper_glyphs and "waist" not in actor.body_breaks:
                 self.sever_elapsed[actor.identifier] = (
                     self.sever_elapsed.get(actor.identifier, 0.0) + dt
@@ -3748,6 +3912,9 @@ class WorldGame:
     ):
         if columns < 32 or rows < 18:
             raise ValueError("游戏窗口至少需要 32 x 18 字符格")
+        # Both the web bridge and desktop use this load boundary, before
+        # any combat ticks. The sound bank is shared across scene changes.
+        sound_fx.DEFAULT_SOUND_BANK.preload()
         self.columns = columns
         self.rows = rows
         self.cell_aspect = float(cell_aspect)
@@ -3778,6 +3945,10 @@ class WorldGame:
                 self.world.colliders, flat_ground=bp.terrain == "flat_city",
                 playable_radius=_pr,
             )
+            survey_bounds = getattr(bp, "survey_playable_bounds", None)
+            if survey_bounds is not None:
+                x0, z0, x1, z1 = survey_bounds
+                self.collision.boundary_contains = lambda x, z: x0 <= x <= x1 and z0 <= z <= z1
             self.ground_height = self.collision.ground_height
         else:
             self.world = build_world()
@@ -3787,8 +3958,8 @@ class WorldGame:
         self.save_path = self.runtime_dir / "world-save.json"
         self.loadout_path = self.runtime_dir / "skill-loadout.json"
         self.runtime_path = self.runtime_dir / "world-runtime.json"
-        blueprint_loader.load_skill_blueprints_dir(HERE / "data" / "skills")
-        blueprint_loader.load_boss_blueprints_dir(HERE / "data" / "bosses")
+        skill_boss_blueprint_loader.load_skill_blueprints_dir(HERE / "data" / "skills")
+        skill_boss_blueprint_loader.load_boss_blueprints_dir(HERE / "data" / "bosses")
         mesh_sculptor.discover_mesh_bosses(HERE / "data" / "bosses")
         self.save = world_runtime.load_save(self.save_path)
         self.loadout = world_runtime.load_loadout(self.loadout_path)
@@ -4201,9 +4372,11 @@ class WorldGame:
             self.cast_sequence += 1
             cast_id = f"slash-{self.cast_sequence}"
             base_hp = (6.0 if actor.preset == "thrall" else (spec.hp_damage or skill_effects.SPATIAL_SLASH.hp_damage)) * eff_p
+            if actor.preset == "mahoraga" and mahoraga_adaptation.protected(self, actor):
+                continue
             inter = actor.resolve_skill_interaction(
                 skill_key, grp, base_hp, ignore_armor=ignore_armor, hit_parts=hit.parts,
-                adaptation_exposure=adaptation_exposure,
+                adaptation_exposure=adaptation_exposure, defer_adaptation=True,
             )
             if inter.get("adaptation_blocked"):
                 continue  # A fully adapted slash must not still poise-break or sever glyphs.
@@ -4298,6 +4471,8 @@ class WorldGame:
                     curve,
                     strength=cut_strength,
                 )
+            if actor.preset == "mahoraga" and actor.alive and before_hp > actor.hp:
+                actor.commit_wheel_contact(inter, skill_key, grp, adaptation_exposure)
             if actor.last_event == "stagger":
                 self.boss_controller.warning = None
                 self._set_message("The colossus falls to one knee.")
@@ -4737,7 +4912,7 @@ class WorldGame:
         return self.time_scale
 
     def spawn_duel_preset(self, preset: str, *, anchors=None):
-        if str(preset or "").lower() != "shinjuku":
+        if str(preset or "").lower() not in ("shinjuku", "yuta", "rift_runner"):
             return
         for _aid, _act in list(self.roster.actors.items()):
             if _act.preset not in (shinjuku_duel.GOJO_PRESET, shinjuku_duel.SUKUNA_PRESET):
@@ -4752,7 +4927,8 @@ class WorldGame:
         ax, az = self.world.shrine
         gojo_anchor, sukuna_anchor = anchors or ((ax - 7.0, az), (ax + 7.0, az))
         sp_g = world_runtime.basic_spawn(
-            shinjuku_duel.GOJO_PRESET, anchor=gojo_anchor, hp=1800.0, faction="team_a"
+            {"yuta":"yuta_okkotsu","rift_runner":"rift_runner"}.get(preset,shinjuku_duel.GOJO_PRESET),
+            anchor=gojo_anchor, hp=1650. if preset in ("yuta","rift_runner") else 1800., faction="team_a"
         )
         sp_s = world_runtime.basic_spawn(
             shinjuku_duel.SUKUNA_PRESET, anchor=sukuna_anchor, hp=1850.0, faction="team_b"
@@ -4762,7 +4938,11 @@ class WorldGame:
             if actor is not None:
                 self.roster._apply_spawn_stats(actor, sp)
                 self.roster.actors[actor.identifier] = actor
-        self._set_message("SHINJUKU SHOWDOWN: GOJO SATORU vs RYOMEN SUKUNA!")
+        if preset == "rift_runner":
+            self._set_message("7 km · calibration lanes")
+            return
+        self._set_message("YUTA OKKOTSU vs RYOMEN SUKUNA!" if preset == "yuta" else
+                          "SHINJUKU SHOWDOWN: GOJO SATORU vs RYOMEN SUKUNA!")
 
     def _update_boss_combat(self, dt):
         boss = self.world.boss

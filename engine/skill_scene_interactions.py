@@ -29,7 +29,7 @@ class SceneRule:
 # the existing authority; a support/defense is not permission to crater a city.
 RULES = {
     "draw": SceneRule("uproot", 7.2, 1.25),
-    "pressure": SceneRule("blast", 6.8, 1.35),
+    "pressure": SceneRule("pressure", 6.8, 1.35),
     "cut": SceneRule("sweep", 1.45, 1.45),
     "world_cut": SceneRule("plane", 2.6, 2.),
     "touch": SceneRule("touch", .9, 1.15),
@@ -184,6 +184,26 @@ class SweptBlade:
         return ids[self.overlaps(points,np.column_stack((half,hy,half)))]
 
 
+def cut_surface(game, skill, start, end, polygons, charge, *, normal=None):
+    """The blade already clipped its footprint to the first struck face.
+    Use those exact structural IDs, not a sphere or a second centreline ray.
+    """
+    reach = math.dist(start, end)
+    if not polygons or not reach:
+        return ()
+    r = rule(skill)
+    # Several clipped subfaces may belong to one physical bay.
+    ids = np.fromiter(dict.fromkeys(i for i, _ in polygons), dtype=np.intp)
+    curve = SpatialCurve((tuple(start), tuple(end)), (reach,), reach)
+    # Keep the exact clipped line even on a grazing contact. Only its
+    # incident component works against each material's existing threshold.
+    delivered = r.strength * (1. + .55 * charge)
+    if normal is not None:
+        incidence = abs(sum((b-a)*n for a,b,n in zip(start,end,normal))) / reach
+        delivered *= min(1., incidence)
+    return sd.shred_curve(game, curve, r.radius, strength=delivered, shape_hits=ids)
+
+
 def terrain_contact(game, skill, start, end, contact, *, scale=1.):
     """Only called for a confirmed solid contact; coordinates are actual flight geometry."""
     r = rule(skill)
@@ -207,7 +227,8 @@ def terrain_contact(game, skill, start, end, contact, *, scale=1.):
     if r.contact == "pressure":
         move_loose(game, contact, radius=r.radius*1.5, impulse=7.*scale)
         # Material thresholds distinguish brittle glass from an intact steel core.
-        return sd.destroy(game, "blast", contact, r.radius, strength=r.strength*scale, deform_ground=False)
+        return sd.destroy(game, "blast", contact, r.radius, strength=r.strength*scale,
+                          deform_ground=False, shape="box_contact", bound_outer=True)
     if r.contact in ("blast","erase","uproot"):
         if r.contact == "uproot":
             move_loose(game, contact, radius=r.radius * 1.4, impulse=-7.5 * scale)
@@ -246,6 +267,7 @@ class GroundTraces:
     LIMIT = 256
     def __init__(self):
         self.paths, self.by_cell, self.last = [], {}, {}
+        self.revision = 0
         self.vector_depth = {}
         # Local terrain heals are ordered, like strokes. The cutoff prevents
         # an old repair from erasing a newly fired Purple over the same place.
@@ -277,6 +299,7 @@ class GroundTraces:
         for xx in range(lo[0],hi[0]+1):
             for zz in range(lo[1],hi[1]+1):
                 self.by_cell.setdefault((xx,zz),set()).add(idx)
+        self.revision += 1
         return True
 
     def restore(self, game, ids, center, radius):
@@ -302,6 +325,7 @@ class GroundTraces:
         for k in covered:
             self.repairs.setdefault(k,[]).append(patch)
         self.repair_count += 1
+        self.revision += 1
         self.last.clear()  # a later substep starts a distinct, post-repair span
         for i in ids:
             i = int(i)

@@ -1,0 +1,107 @@
+{
+  "schema_version": "structural-support-rules-v2",
+  "scene_id": "shibuya_scramble",
+  "disclaimer": "All internal load-bearing piers, columns, and floor slabs defined here are simplified game-rule structural proxies placed strictly inside official PLATEAU 2025 LOD1 footprints and heights; they do not claim to represent real architectural internal blueprints.",
+  "material_tier_policy": {
+    "reference": "docs/material_evidence_shibuya_shinjuku/README.md",
+    "shibuya_scramble_high_strength_overrides": false,
+    "notes": "Current shibuya_scramble sample uses default material tiers only (zero high-strength concrete overrides). External landmarks may map only verified specific component classes (e.g. CFT columns), never whole buildings."
+  },
+  "roles": {
+    "load_bearing": {
+      "part": "struct-bearing",
+      "can_carry_load": true,
+      "transmits_vertical_load": true,
+      "transmits_lateral_span": true,
+      "walkable": false,
+      "weight": 1.0
+    },
+    "floor_slab": {
+      "part": "struct-slab",
+      "can_carry_load": true,
+      "transmits_vertical_load": false,
+      "transmits_lateral_span": true,
+      "walkable": true,
+      "weight": 0.75
+    },
+    "exterior_wall": {
+      "part": "struct-wall",
+      "can_carry_load": false,
+      "transmits_vertical_load": false,
+      "transmits_lateral_span": false,
+      "walkable": false,
+      "weight": 0.45
+    },
+    "facade_glazing": {
+      "part": "struct-glass",
+      "can_carry_load": false,
+      "transmits_vertical_load": false,
+      "transmits_lateral_span": false,
+      "walkable": false,
+      "weight": 0.15
+    },
+    "decoration": {
+      "part": "struct-decor",
+      "can_carry_load": false,
+      "transmits_vertical_load": false,
+      "transmits_lateral_span": false,
+      "walkable": false,
+      "weight": 0.05
+    }
+  },
+  "default_budget": {
+    "min_story_support_ratio": 0.34,
+    "cantilever_max_m": 6.0,
+    "max_cladding_hops": 4,
+    "max_collapse_blocks_per_frame": 10,
+    "max_debris_voxels_per_frame": 3600,
+    "tilt_eccentricity_threshold": 0.24,
+    "tilt_max_support_ratio": 0.65,
+    "tilt_snap_angle_rad": 0.28,
+    "light_debris_max_mass": 2.2
+  },
+  "explicit_links": [],
+  "profiles": {
+    "shibuya2025-layout-v1:30d0dffc9e52": {
+      "name": "Station south rectangular shell",
+      "lattice": "survey_rectangle",
+      "story_height_m": 4.8,
+      "column_spacing_m": 4.8,
+      "interior_core_columns": true,
+      "glazing_ratio": 0.74,
+      "component_material_tiers": {}
+    },
+    "shibuya2025-layout-v1:557eda346632": {
+      "name": "QFRONT",
+      "massing_class": "tall_curtain_tower",
+      "story_height_m": 7.2,
+      "column_spacing_m": 9.6,
+      "interior_core_columns": true,
+      "glazing_ratio": 0.74,
+      "rooftop_decoration": true,
+      "min_story_support_ratio": 0.34,
+      "cantilever_max_m": 6.0,
+      "max_cladding_hops": 4,
+      "tilt_eccentricity_threshold": 0.26,
+      "tilt_max_support_ratio": 0.60,
+      "tilt_snap_angle_rad": 0.26,
+      "component_material_tiers": {}
+    },
+    "shibuya2025-layout-v1:f97bb1f81daf": {
+      "name": "Shibuya_Station_Concourse",
+      "massing_class": "wide_lowrise_concourse",
+      "story_height_m": 4.8,
+      "column_spacing_m": 10.8,
+      "interior_core_columns": true,
+      "glazing_ratio": 0.6,
+      "rooftop_decoration": true,
+      "min_story_support_ratio": 0.35,
+      "cantilever_max_m": 7.2,
+      "max_cladding_hops": 4,
+      "tilt_eccentricity_threshold": 0.30,
+      "tilt_max_support_ratio": 0.55,
+      "tilt_snap_angle_rad": 0.28,
+      "component_material_tiers": {}
+    }
+  }
+}

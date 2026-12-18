@@ -47,3 +47,28 @@ export const TOKYO_FINISHES = Object.freeze([
 export const TOKYO_FINISH_GLSL = `const vec3 finishTint[64] = vec3[64](
   ${TOKYO_FINISHES.map(([,r,g,b]) => `vec3(${r},${g},${b})`).join(",\n  ")}
 );`;
+
+// Local cube faces, before oriented-building frames rotate them. A profile is
+// compiled once with the shader; it does not allocate a material per voxel.
+export const TREE_TRUNK_FACES = Object.freeze({default:"bark", up:"endGrain", down:"endGrain"});
+
+export function localFaceMaskGLSL(profile, finish) {
+  const pairs = [["east","west","x","y","z"], ["up","down","y","x","z"], ["south","north","z","x","y"]];
+  if (!profile.default) throw new Error("Face finishes require a default");
+  for (const face of Object.keys(profile)) {
+    if (face !== "default" && !pairs.some(([pos,neg]) => pos === face || neg === face))
+      throw new Error("Unknown local face: " + face);
+  }
+  const terms = [];
+  let count = 0;
+  for (const [pos,neg,axis,b,c] of pairs) {
+    const positive = (profile[pos] ?? profile.default) === finish;
+    const negative = (profile[neg] ?? profile.default) === finish;
+    count += Number(positive) + Number(negative);
+    if (!positive && !negative) continue;
+    const coord = "vLocalPos." + axis;
+    const test = positive && negative ? "abs(" + coord + ")" : positive ? coord : "-" + coord;
+    terms.push(`(${test} >= max(abs(vLocalPos.${b}), abs(vLocalPos.${c})))`);
+  }
+  return count === 6 ? "true" : terms.join(" || ") || "false";
+}

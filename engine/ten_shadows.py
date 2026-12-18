@@ -15,6 +15,7 @@ import world_runtime
 
 GOJO, SUKUNA, MAHO, AGITO = "gojo_satoru", "ryomen_sukuna", "mahoraga", "merged_beast_agito"
 PRESSURE_MEMORY = 4.0
+PRESSURE_OPPONENTS = {"shinjuku": (GOJO,), "yuta": ("yuta_okkotsu", "rika")}
 BLADE_REACH = 4.5
 # Finite strike power; changed shell resistance/HP can survive and demand another hit.
 ADAPTED_BLADE_POWER = 550.0
@@ -54,8 +55,11 @@ def _autonomous(actor):
 
 
 def observe_hit(game, attacker, target, skill, damage):
-    if (getattr(game, "duel_preset", "") != "shinjuku" or damage <= 0 or target.preset != SUKUNA
-            or attacker.preset != GOJO or not boss_ai.are_factions_hostile(attacker.faction, target.faction)):
+    # Ordinary Ten Shadows earns the same response to actual hostile damage
+    # in either encounter. Unlimited Void soul proxy remains Gojo-specific.
+    if (damage <= 0 or target.preset != SUKUNA
+            or attacker.preset not in PRESSURE_OPPONENTS.get(getattr(game, "duel_preset", ""), ())
+            or not boss_ai.are_factions_hostile(attacker.faction, target.faction)):
         return
     p = _plan(target)
     p.hit_at, p.attacker = float(game.elapsed), attacker.identifier
@@ -180,6 +184,14 @@ def release_shadow(game, owner, kind, target, *, rescue_field=None):
                     actor.register_adaptation(family)
         else:
             p.agito_id = ident
+    # Dynamic glyph builders use legacy valley terrain. Seat a new or
+    # recalled shadow immediately, before its first public snapshot; borrow
+    # the summoner's elevation only as a ceiling for the live support query.
+    coll = getattr(game, "collision", None)
+    if getattr(coll, "vector_buildings", None) is not None:
+        x, z = actor.anchor
+        actor.base_y = float(coll.support_height(x, owner.base_y, z))
+        actor._jump_vy = 0.0
     # Only commit a receipt once the authoritative world actually produced a live
     # entity; the ledger never invents hitpoints, upgrades, or a second body.
     p.ledger.manifest(kind, actor.identifier)
@@ -224,6 +236,8 @@ def _blade_contact(game, dm, maho, p, now, dt, events):
                 return
     if dm.apply_shell_damage(field.owner_id, source, point, ADAPTED_BLADE_POWER) <= 0:
         return
+    import actor_cues
+    actor_cues.release(game, maho, "adapted_shell_strike", point=point)
     maho._strike_timer = .28
     p.blade_due = now + .65
     events.append(f"{maho.identifier}:adapted_shell_strike:{field.owner_id}")
@@ -239,7 +253,7 @@ def _blade_contact(game, dm, maho, p, now, dt, events):
 def step_ten_shadows(game, dt, events):
     """Called after the real domain/impact step, before ordinary AI; returned actors keep normal physics."""
     held = set()
-    if getattr(game, "duel_preset", "") != "shinjuku" or dt <= 0:
+    if getattr(game, "duel_preset", "") not in PRESSURE_OPPONENTS or dt <= 0:
         return held
     dm = getattr(game, "domain_manager", None)
     if not dm:
@@ -260,6 +274,8 @@ def step_ten_shadows(game, dt, events):
             else:
                 held.add(maho.identifier)
                 _blade_contact(game, dm, maho, p, now, dt, events)
+        if game.duel_preset != "shinjuku":
+            continue
         for gojo in (a for a in roster if a.preset == GOJO and _alive(a) and boss_ai.are_factions_hostile(owner.faction, a.faction)):
             void = _active_void(dm, gojo)
             if not void:

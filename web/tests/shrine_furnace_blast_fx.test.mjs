@@ -55,3 +55,54 @@ test('wider earned Furnace visual uses live radius on charge reconnect and actua
  const e={...event('furnace_release',47),radius:72,terrain_radius:72};
  fx.sync([d],[e],status('spent'));const v=fx.views.get('s');assert.equal(v.u.terrainReach.value,72);assert.equal(v.u.reach.value,72);
 });
+
+test('the visible outer rim uses the same two-stage arrival times as damage',()=>{
+ const fx=fixture(),e={...event('furnace_release',48),radius:200,terrain_radius:200,
+   terrain_speed:55,shockwave_distance:100,shockwave_speed:80};
+ const inner=200/55,at250=inner+50/80,at299=inner+99/80,end=inner+100/80;
+ const sample=(age)=>{
+   fx.sync([{...d,radius:200,opened_at:e.at,age}],[e],status('spent'));
+   fx.update(0);
+   return fx.views.get('s').u;
+ };
+ let u=sample(inner-.25);
+ assert.ok(u.front.value<200);
+ assert.equal(u.shockAlpha.value,0);
+ assert.equal(u.shockFront.value,200);
+ u=sample(at250-.02);assert.ok(u.shockFront.value<250);
+ u=sample(at250);assert.ok(Math.abs(u.shockFront.value-250)<1e-8);
+ u=sample(at299);assert.ok(Math.abs(u.shockFront.value-299)<1e-8);
+ assert.ok(u.shockAlpha.value>=.48);
+ u=sample(end+.2);assert.equal(u.shockFront.value,300);assert.ok(u.shockAlpha.value>0);
+ u=sample(end+.5);assert.equal(u.shockAlpha.value,0);
+});
+
+test('damage edge holds the last authoritative sample through slow motion, dropouts and Shrine loss',()=>{
+ const fx=fixture(),e={...event('furnace_release',49),radius:200,terrain_radius:200,
+   terrain_speed:55,shockwave_distance:100,shockwave_speed:80};
+ const inner=200/55,arrival=inner+50/80;
+ fx.sync([d],[e],status('spent'),e.at+.5);
+ const v=fx.views.get('s');
+ assert.equal(v.u.front.value,27.5);
+ for(let i=0;i<10;i++)fx.update(.1);
+ assert.equal(v.u.front.value,27.5);
+ fx.sync([],[],[],e.at+inner-.01);
+ assert.ok(v.u.front.value<200);
+ assert.equal(v.u.shockAlpha.value,0);
+ fx.sync([],[e,e],[],e.at+arrival-.01);
+ fx.update(.05);
+ assert.ok(Math.abs(v.u.shockFront.value-249.2)<1e-8);
+ assert.equal(v.u.front.value,200);
+ fx.sync([],[],[],e.at+arrival);
+ assert.ok(Math.abs(v.u.shockFront.value-250)<1e-8);
+ assert.equal(fx.views.size,1);
+ assert.equal(v.u.shockLive.value,1);
+ fx.sync([],[],[],e.at+inner+1.25+.04);
+ assert.equal(v.u.shockLive.value,0);
+ assert.ok(v.u.shockAlpha.value>0);
+ fx.sync([],[],[],e.at+inner+1.25+.5);
+ assert.equal(v.u.shockAlpha.value,0);
+ fx.sync([],[e],[],e.at+inner+1.25+1.1);
+ assert.equal(fx.views.size,0);
+ assert.equal(fx.root.children.length,0);
+});

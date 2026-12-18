@@ -1,0 +1,14 @@
+{
+  "scene_id": "rift_7000",
+  "name": "远距试场 · 双线 7 km",
+  "terrain": "flat_city",
+  "unit_system": "metre",
+  "human_body_height": 1.90,
+  "extent": 7200.0,
+  "playable_radius": 7100.0,
+  "start": [0.0, 8.0],
+  "arena_center": [0.0, 0.0],
+  "boss_preset": "colossus",
+  "atmosphere": {"sky_top":[26,39,62],"sky_horizon":[107,151,184],"fog_color":[61,84,115],"fog_density":0.002,"fog_start":80},
+  "props": [{"kind":"sweep_course","vector_only":true}]
+}

@@ -1,5 +1,6 @@
+import { slideStreetEye } from "./arena/scramble_director_sight.js";
 import * as THREE from "three";
-import { cinematicSubjects, DuelShotPlanner, duelRigGround } from "./duel_readability.js";
+import { cinematicSubjects, DuelShotPlanner, duelRigGround, isShibuyaStreet } from "./arena/duel_motion_and_camera_framing.js";
 
 // HUD geometry changes on orientation, control wrap and status-row changes.
 // Never force layout on every animation frame.
@@ -69,6 +70,8 @@ export class CinematicCameraRig {
     this._vFocus = new THREE.Vector3();
     this._vRay = new THREE.Vector3();
     this._vScreen = new THREE.Vector3();
+    this._priorEye = [0, 0, 0];
+    this._streetEye = [0, 0, 0];
     this._vUp = new THREE.Vector3(0, 1, 0);
     this._shakeEuler = new THREE.Euler(0, 0, 0, "YXZ");
   }
@@ -224,7 +227,7 @@ export class CinematicCameraRig {
     return desiredPos;
   }
 
-  update(dt, state, { cameraMode = "cinematic", now = performance.now(), domainWide = false, impactClose = false } = {}) {
+  update(dt, state, { cameraMode = "cinematic", now = performance.now(), domainWide = false, impactClose = false, streetSight = null } = {}) {
     if (!state?.actors?.length) return false;
     const pair = cameraMode === "cinematic" ? cinematicSubjects(state) : null;
     if (pair) {
@@ -239,8 +242,13 @@ export class CinematicCameraRig {
         dt, aspect: this.camera.aspect, eye: this.camera.position.toArray(), sceneId: state.scene_id,
         safe: this.hud ?? undefined, reducedMotion: this.reducedMotion?.matches,
         domain: domainWide || state.domains?.some(d => d.remaining > 0),
-        impact: impactClose,
+        impact: impactClose, state, streetSight,
       });
+      const street = streetSight && isShibuyaStreet(state.scene_id) && pair[0].body_height > 0 && pair[1].body_height > 0;
+      if (street) {
+        this.camera.position.toArray(this._priorEye);
+        this._vMid.copy(this.controls.target);
+      }
       this._vDesired.set(...frame.position);
       this._vFocus.set(...frame.focus);
       const visualWidthChanged = (this.camera.aspect < 0.85) !== (this._duelAspect < 0.85);
@@ -273,6 +281,19 @@ export class CinematicCameraRig {
         const spread = this.camera.position.distanceTo(this._vFocus) < frame.distance - 1;
         this.camera.position.lerp(this._vDesired, Math.max(catchUp, 1 - Math.exp(-(spread ? 9 : 5) * dt)));
         this.controls.target.lerp(this._vFocus, Math.max(catchUp, 1 - Math.exp(-7 * dt)));
+      }
+      if (street && !frame.fresh && !visualWidthChanged) {
+        // Fast escape or reacquisition: translate eye and aim together so
+        // the catch-up above cannot jump across a building in a single tick.
+        const travel = this._vAxis.fromArray(this._priorEye).distanceTo(this.camera.position);
+        const limit = dt * 110;
+        if (travel > limit) {
+          this.camera.position.lerp(this._vAxis, 1 - limit / travel);
+          this.controls.target.lerp(this._vMid, 1 - limit / travel);
+        }
+        this.camera.position.toArray(this._streetEye);
+        frame.blocked = slideStreetEye(streetSight, this._priorEye, this._streetEye, pair, frame.subjectIds, dt);
+        this.camera.position.fromArray(this._streetEye);
       }
       this.currentFov = this.targetFov = frame.fov;
       if (this.camera.fov !== frame.fov) {

@@ -98,6 +98,24 @@ export function sampleBasicAttack(name, progress) {
     const a = keys[i][joint] ?? rest, b = keys[i+1][joint] ?? rest;
     rotations[joint] = a.map((v, k) => v + (b[k]-v)*w);
   }
+  // A separate recovery beat lets the striking shoulder retract while the
+  // rear leg catches the body. Do not move the collider or the firing ray.
+  if (["straight","sun","uppercut","stomp"].includes(clip.style)) {
+    const sign=clip.side==="left"?-1:1;
+    const brace=Math.sin(Math.PI*ease(p/clip.peakAt));
+    const recoil=Math.sin(Math.PI*ease((p-clip.peakAt-.075)/(.925-clip.peakAt)));
+    const weight=clip.style==="sun"?1.35:1;
+    rotations.hips[1]+=sign*(.09*brace+.14*recoil)*weight;
+    rotations.chest[2]+=sign*(.075*brace-.09*recoil);
+    rotations[clip.side+"Knee"][0]+=.19*brace+.16*recoil;
+    rotations[clip.side+"Elbow"][0]-=.37*recoil;
+    rotations[clip.side+"Shoulder"][0]+=.27*recoil;
+    rotations.neck[1]-=sign*(.06*brace+.13*recoil);
+    if(clip.style==="stomp"){
+      rotations.rightHip[0]-=.68*recoil;
+      rotations.rightKnee[0]+=.72*recoil;
+    }
+  }
   return {
     rotations, side: clip.side, style: clip.style,
     // Same normalized phase drives the first-person wrists and fingers.
@@ -106,7 +124,14 @@ export function sampleBasicAttack(name, progress) {
 }
 
 export function bindBasicAttack(rig, sample) {
-  for (const [joint, angles] of Object.entries(sample.rotations)) rig[joint].rotation.set(...angles);
+  // An authored skin can face +Z: its anatomical right arm lives at
+  // negative X and is driven by the proxy's left joint. Mirror this pose
+  // once, so a remaining hand swings on the same side as the viewmodel.
+  const flip = rig.gojoVoxel?.mirror ?? rig.rosterVoxel?.mirror;
+  for (const [joint, [x,y,z]] of Object.entries(sample.rotations)) {
+    const key = flip ? joint.replace(/^(left|right)/, k => k === "left" ? "right" : "left") : joint;
+    rig[key].rotation.set(x, flip ? -y : y, flip ? -z : z);
+  }
 }
 
 export function basicAttackGesture(action) {

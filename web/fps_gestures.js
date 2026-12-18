@@ -3,13 +3,14 @@ import { basicAttackGesture } from "./basic_attack_motion.js";
 // A spectator's hands are a read-only projection of cast telemetry, not a
 // second action timer or a simulated key press.
 const SIGN_TABLE = {
+  rift_runner: new Map(),
+  yuta_okkotsu: new Map(),
   gojo_satoru: new Map(Object.entries({
     lapse_blue: "sign_blue",
     reversal_red: "sign_red",
     hollow_purple: "sign_purple",
     unlimited_purple: "sign_unlimited_purple",
     unlimited_void: "sign_void_seal",
-    black_flash: "sign_black_flash",
     cast_blue: "sign_blue",
     cast_red: "sign_red",
     cast_purple: "sign_purple",
@@ -23,7 +24,6 @@ const SIGN_TABLE = {
     world_cutting_slash: "sign_world_slash",
     dismantle: "sign_dismantle",
     cleave: "sign_cleave",
-    black_flash: "sign_black_flash",
     cast_shrine_seal: "sign_shrine_seal",
     cast_fuga_bow: "sign_fuga",
     cast_world_slash: "sign_world_slash",
@@ -43,6 +43,13 @@ export function preferredDuelist(actors, previousId, filter = isFpsDuelist) {
 }
 
 function directorGesture(actor, director) {
+  if (actor.preset==="rift_runner" && actor.combat_motion?.skill==="ribbon_7000") {
+    return {name:"sign_dismantle", stage:actor.combat_motion.stage, progress:actor.combat_motion.p};
+  }
+  if (actor.preset==="yuta_okkotsu" && actor.combat_motion) {
+    const {skill,stage,p}=actor.combat_motion;
+    return { name: "pair:"+skill, stage, progress:p };
+  }
   const signs = SIGN_TABLE[actor.preset];
   const chant = director?.chant;
   const ownsChant = chant?.caster_id === actor.id;

@@ -1,18 +1,25 @@
 ---
 name: vector-world-proof
-description: Turn Vector World gameplay and browser changes into falsifiable checks and live evidence. Use for skill modules, Boss parts, vector destruction, and WebSocket scene or camera regressions in this repository.
+description: 在向量世界修改或审查玩法、技能、角色、移动、建筑破坏、场景同步、镜头或性能时使用。先复现，再用玩家实际入口和反例验收，防止重复实现与回归。
 ---
 
-# Verify Vector World behavior
+# 向量世界：先证明问题，再证明修复
 
-**Make the first implementation worth copying.** A workaround left in the repository becomes a tempting example for the next developer or agent. In the code you touch, follow the best existing implementation, not the nearest one. If a shortcut is becoming the pattern, replace it with the smallest sound interface and a check that rejects the shortcut. Don't use this principle to start a repository-wide cleanup.
+按顺序执行。只做审查时跳过改代码的步骤；不擅自重写、部署或发布。不要求特定模型、插件或浏览器工具。
 
-1. **Name the outcome and boundary.** In a sentence, state what the player will see or do, what must stay unchanged, and what observation would fail the task. Confirm ambiguous product choices; pick technical details by testing when possible.
-2. **Start with raw evidence.** Compare the same scene, actor pose, camera and inputs on the baseline. Read the shortest relevant path from the engine decision through the WebSocket to Three.js. For a failure, capture the first layer where reality diverges.
-3. **Make one small, enforceable change.** The engine owns geometry, hit, detach and damage decisions. The browser projects those decisions, never supplies a simulated success. For example, add a test that an old vector frame cannot leak geometry into a new scene, rather than telling future code to ignore the occasional flash.
-4. **Prove both outcomes.** Run the actual path a player uses. For each new success assertion, check the nearest negative case: a miss, a surviving wall, a malformed blueprint, an old scene frame, or an already-cancelled attack. See [runtime checks](references/runtime-checks.md).
-5. **Report what the evidence supports.** State the revision, exact command, outcome and limits. Pair screenshots with engine or wire values for behavior claims. Label controlled fixtures, software rendering, known baseline failures and untested Windows/hardware paths. If a check cannot run, report it as unverified.
+**允许许愿，不先指定实现。** 遇到「更快」「更壮观」「删掉一半复杂度」这类愿望，先写成「想得到的结果 / 不能牺牲的行为 / 怎么量 / 到哪一步停」。先量基线，再做一次可回退的小实验；没提升、破坏底线或到达事先定好的上限就停。愿望是挑战目标，不是已经达到的结果，也不自动授权合并或上线。
 
-Do not expand a verification task into a rewrite, deployment, or release. Put new deterministic checks in the relevant test file; revise this skill only when repeated use exposes a missing project-specific decision.
+1. **定义结果。** 写一句「在什么场景，玩家做什么，应看到什么，什么必须不变」。目标有歧义且会改变玩法时先确认。体验标准见[游戏设计准则](../../../docs/GAME_DESIGN_STANDARDS.md)。
+2. **复现原状。** 记下版本、场景、角色位置、镜头、输入和实际结果。沿输入 → 引擎判定 → WebSocket 消息 → 浏览器画面，找到第一个不符合预期的环节。没复现就标明，不把推测当原因。
+3. **先找已有实现。** 找到负责这个行为的模块和调用者。引擎决定碰撞、命中、伤害与脱落；前端表现判定结果。用目录、文件名和清楚的接口标明归属，让最顺手的用法就是正确用法。不能靠隐藏模型、伪造飘字或为某栋楼写特例来通过验收。
+4. **让错误可被拦截。** 能自动判断的错误，在最近的测试、数据校验、lint 或 CI 中选一处加检查，先确认旧行为会失败。修根因，复用现有路径。替换旧路径前核查调用者；确实无人依赖才删除。不为一次修复新增一套框架或顺手清理无关模块。能用接口或测试表达的规则不要只写成注释；保留说明不变量和取舍的注释。
+5. **同条件复测。** 跑检查，再从玩家实际入口重走第 2 步。验证一个应成功的例子和最接近的一个应失败的例子。画面用同机位前后对照；动作和卡顿看连续录屏、输入日志或帧时间，别拿截图当证据。先用已有命令走通最小的「改、跑、看、再改」闭环；可重复验收后才接持续自动化。测试入口与选择见[运行时检查](references/runtime-checks.md)。
+6. **按证据交付。** 每项写「通过 / 失败 / 未验证」，附版本、命令或操作、修改前后观察值和反例。如果必须的入口跑不了，只报告已验部分；把受阻那一层标为「未验证」，写清缺什么、下一步怎么验。单测通过不代表玩家实测通过，后端耗时不是显示帧率。
 
-Adapted from Lauren Tan's [AI Engineer talk](https://ai.engineer/code/2026/talks/lauren-tan) and pstack's [goal framing](https://github.com/cursor/plugins/blob/main/pstack/docs/guide/02-poteto-mode.md) and [runtime verification](https://github.com/cursor/plugins/blob/main/pstack/docs/guide/06-verify-and-ship.md). These are project-specific instructions, not copied tutorials or an installed pstack dependency.
+## 例：一发赫能否在 QFRONT 开路？
+
+- **正例**：在涩谷站前第一人称，用 2 施放赫打中 QFRONT 非承重墙面。碎块落稳后按 W，记录穿过原墙面的前后坐标、命中建筑 ID 和仍在的楼顶高度。
+- **反例**：重置后同位置不施放，按 W 应被完整墙挡住；邻近完好墙也应挡人。
+- **证据边界**：直接删墙只能验证洞口碰撞。向后端发送移动指令只能验证引擎路径。没有实际浏览器按键记录，就把浏览器验收标为「未验证」。
+
+本项目按 Lauren Tan（土豆姐）的 [AI Engineer 演讲](https://ai.engineer/code/2026/talks/lauren-tan)、[项目内验证 Skill 示例](https://github.com/poteto/verification-skill-example) 和 pstack 的[目标界定](https://github.com/cursor/plugins/blob/main/pstack/docs/guide/02-poteto-mode.md)、[运行时验证](https://github.com/cursor/plugins/blob/main/pstack/docs/guide/06-verify-and-ship.md)提炼，不要求安装 pstack。

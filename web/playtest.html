@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#050711">
+  <title>向量世界 · 涩谷死斗</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --card: #101728;
+      --border: #24324d;
+      --text: #eaf2ff;
+      --muted: #9ab0d0;
+      --accent: #5cf4ff;
+      --warn: #ffb84d;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: radial-gradient(circle at 20% 0%, #13203d 0%, var(--bg) 60%);
+      color: var(--text);
+      font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+      padding: 32px 20px 48px;
+    }
+    main { max-width: 1040px; margin: 0 auto; }
+    header { margin-bottom: 24px; }
+    h1 { margin: 0 0 8px; font-size: 28px; letter-spacing: 0.04em; }
+    .lead { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.6; }
+    .disclosure {
+      margin: 16px 0 24px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: rgba(255, 184, 77, 0.08);
+      border: 1px solid rgba(255, 184, 77, 0.35);
+      color: #ffe2b3;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      transition: border-color 0.15s ease, transform 0.15s ease;
+    }
+    .card:hover { border-color: var(--accent); transform: translateY(-2px); }
+    .badges { display: flex; flex-wrap: wrap; gap: 6px; }
+    .badge {
+      font-size: 11px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      border: 1px solid #354b72;
+      color: #c7dcff;
+      background: rgba(92, 244, 255, 0.08);
+    }
+    .badge.camera { border-color: #4f3d7a; color: #e1ccff; background: rgba(173, 128, 255, 0.12); }
+    .card h2 { margin: 0; font-size: 18px; }
+    .sub { margin: 0; font-size: 13px; color: #c7d6ee; }
+    .note { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.5; flex: 1; }
+    .actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 4px; }
+    .launch {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 8px 14px;
+      border-radius: 8px;
+      background: var(--accent);
+      color: #04101a;
+      font-weight: 700;
+      font-size: 13px;
+      text-decoration: none;
+    }
+    .direct {
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11px;
+      color: var(--muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    footer {
+      margin-top: 28px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px 20px;
+      align-items: center;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    footer a { color: var(--accent); text-decoration: none; }
+    footer a:hover { text-decoration: underline; }
+    select, button { font: inherit; }
+    label { display: grid; gap: 6px; color: var(--muted); }
+    select { color: var(--text); background: var(--bg); padding: 10px; border: 1px solid var(--border); border-radius: 6px; }
+    .launch { border: 0; cursor: pointer; }
+    main { max-width: 720px; }
+    footer a { margin-right: 12px; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <header><h1 id="heading">涩谷死斗</h1>
+      <p class="lead" id="intro">从站前街口开战。进 QFRONT 或 MAGNET 绕掩体，打出缺口，再回街上继续交手，全程同一张地图。</p>
+    </header>
+    <form id="match" class="card" method="get" action="/">
+      <input type="hidden" name="scene" value="shibuya_ward_2025">
+      <label>选择角色或观战主角<select name="fighter"><option value="gojo">五条悟</option><option value="sukuna">两面宿傩</option><option value="yuta">乙骨忧太 × 里香</option></select></label>
+      <label>视角<select name="play"><option value="1">第一人称 · 手操</option><option value="0">导演镜头 · 双方 AI</option></select></label>
+      <p class="note">涩谷区实景轮廓；无实测资料的店铺室内及普通建筑外观按游戏规则生成。</p>
+      <button class="launch" type="submit">进入涩谷</button>
+    </form>
+    <section class="grid" id="lab" aria-label="开发测试" hidden></section>
+    <footer><a id="switch-page" href="/playtest/lab">开发测试</a><span id="previews"></span></footer>
+  </main>
+  <script type="module">
+    import { wardMatchUrl, LAB_MODES, DIRECT_PREVIEWS } from "/playtest_modes.js";
+    const lab = location.pathname === "/playtest/lab";
+    const diag = new URLSearchParams(location.search).get("diag") === "1";
+    const match = document.querySelector("#match"), grid = document.querySelector("#lab");
+    match.hidden = lab; grid.hidden = !lab;
+    match.addEventListener("submit", e => {
+      e.preventDefault();
+      location.assign(wardMatchUrl(match.fighter.value, match.play.value, diag));
+    });
+    const link = document.querySelector("#switch-page");
+    link.href = (lab ? "/playtest" : "/playtest/lab") + (diag ? "?diag=1" : "");
+    if (lab) {
+      document.title = document.querySelector("#heading").textContent = "开发测试";
+      document.querySelector("#intro").textContent = "压测、旧站前战场和美术样板均独立启动，不会影响涩谷死斗。";
+      link.textContent = "返回涩谷死斗";
+      for (const m of LAB_MODES) {
+        const card = document.createElement("article"), a = document.createElement("a"), p = document.createElement("p");
+        card.className = "card"; a.className = "launch"; a.href = m.url + (diag ? "&diag=1" : ""); a.textContent = m.title;
+        p.className = "note"; p.textContent = m.note; card.append(a, p); grid.append(card);
+      }
+      for (const m of DIRECT_PREVIEWS) {
+        const a=document.createElement("a"); a.href=m.url; a.textContent=m.title; document.querySelector("#previews").append(a);
+      }
+    }
+    const proto = location.protocol === "https:" ? "wss" : "ws";
+    const hubWs = new WebSocket(proto + "://" + location.host + "/ws/hub");
+    window.addEventListener("pagehide", () => hubWs.close(1000, "nav"), {once:true});
+  </script>
+</body>
+</html>

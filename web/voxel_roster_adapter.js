@@ -1,3 +1,8 @@
+import {createRunner, runnerPose} from "./voxel_models/rift_runner.js";
+import { createPair } from "./previews/character-voxel/pair/index.mjs";
+import { bindPairPerformance, sukunaPerformance } from "./arena/combat_performance.js";
+import { bindAdultExterior } from "./arena/adult_exterior_motion.js";
+import { bindSummonCombatMotion } from "./summon_combat_motion.js";
 import * as THREE from "three";
 import { createAdult } from "./previews/character-voxel/adults/adults.mjs";
 import { createSummon } from "./previews/character-voxel/summons/summons.mjs";
@@ -6,6 +11,9 @@ import { createFlier } from "./previews/ten-shadows/fliers.mjs";
 import { createCreature } from "./previews/ten-shadows/creatures.mjs";
 
 const ROSTER_BUILDERS = {
+  rift_runner: {make:createRunner,kind:"runner",fallbackHeight:5.84},
+  yuta_okkotsu: { make: createPair, kind: "yuta", fallbackHeight: 5.55 },
+  rika: { make: createPair, kind: "rika", fallbackHeight: 8.77 },
   ryomen_sukuna: { make: createAdult, kind: "sukuna", fallbackHeight: 5.95, castAction: "cast", attackAction: "cast" },
   mahoraga: { make: createSummon, kind: "mahoraga", fallbackHeight: 8.6, castAction: "attack", attackAction: "attack" },
   merged_beast_agito: { make: createSummon, kind: "merged_beast_agito", fallbackHeight: 8.1, castAction: "attack", attackAction: "attack" },
@@ -50,10 +58,15 @@ export function bindVoxelRosterActor(preset, rig, scene) {
 
   const model = built.root;
   model.updateMatrixWorld(true);
-  const box = new THREE.Box3().setFromObject(model);
-  const baseHeight = Math.max(0.1, box.max.y - box.min.y);
-  const minY = Number.isFinite(box.min.y) ? box.min.y : 0;
-  model.position.y -= minY;
+  // The summon generator grounds the feet and records body height excluding
+  // the floating halo; a whole-mesh AABB both shrinks the body and skins
+  // tens of thousands of vertices on the first visible frame.
+  const motion = spec.make === createSummon ? bindSummonCombatMotion(built, rig) : null;
+  const adult = spec.make === createAdult || spec.kind === "yuta" || spec.kind === "runner" ? bindAdultExterior(rig,new Map(Object.entries(built.bones)),spec.kind==="sukuna" ? model : null) : null;
+  const pair = spec.make === createPair ? bindPairPerformance(built) : null;
+  const box = (motion || pair) ? null : new THREE.Box3().setFromObject(model);
+  const baseHeight = pair ? model.userData.characterProfile.height : motion ? model.userData.height : Math.max(0.1, box.max.y - box.min.y);
+  if (Number.isFinite(box?.min.y)) model.position.y -= box.min.y;
 
   const root = new THREE.Group();
   root.name = `voxel-roster-${preset}`;
@@ -76,13 +89,15 @@ export function bindVoxelRosterActor(preset, rig, scene) {
     node.visible = false;
   });
   rig._spawnAfterimage = () => {};
+  rig.nativeVoxelHands = spec.kind === "sukuna";
 
   return {
     preset,
     kind: spec.kind,
+    mirror: adult?.mirror,
     root,
     model,
-    update(actor, hidden, timeS) {
+    update(actor, hidden, timeS, dt = 1/60) {
       root.visible = !hidden;
       root.position.set(rig.root.position.x, actor.pos[1], rig.root.position.z);
       root.rotation.y = rig.root.rotation.y;
@@ -90,7 +105,12 @@ export function bindVoxelRosterActor(preset, rig, scene) {
         ? actor.body_height
         : spec.fallbackHeight * (actor.scale ?? 1);
       root.scale.setScalar(targetHeight / baseHeight);
-      if (typeof built.update === "function") {
+      if (adult) adult.update(actor);
+      if (pair) pair(actor,timeS);
+      else if (spec.kind==="runner") runnerPose(built.bones,actor);
+      else if (adult) sukunaPerformance(built.bones,actor);
+      else if (motion) motion(actor, timeS, Math.min(.1, Math.max(0,dt)));
+      else if (typeof built.update === "function") {
         built.update(timeS, resolveAction(actor, spec));
       }
     },

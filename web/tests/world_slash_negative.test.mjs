@@ -40,8 +40,10 @@ test("negative uses one local, depth-tested draw with bounded geometry and reduc
   assert.equal(mat.blendSrcAlpha,THREE.OneFactor);assert.equal(mat.blendDstAlpha,THREE.ZeroFactor);
   fx.sync(shot);assert.ok(mat.uniforms.strength.value<=.33);fx.update(.19);assert.equal(fx.mesh.visible,false);
   const geometry=fx.mesh.geometry;geometry.computeBoundingBox();
-  assert.equal(geometry.boundingBox.max.x-geometry.boundingBox.min.x,2);
-  assert.ok(geometry.boundingBox.max.y-geometry.boundingBox.min.y<.82);
+  assert.deepEqual(geometry.boundingBox.min.toArray(),[-2.5,-1,0]);
+  assert.deepEqual(geometry.boundingBox.max.toArray(),[2.5,1,0]);
+  assert.equal(fx.mesh.scale.x,shot.radius);
+  assert.match(mat.vertexShader,/clamp\(safeSpan, 1\., abs\(position.x\)\)/);
   assert.match(mat.fragmentShader,/areaGate/);
 });
 test("tell, Blue step and miss never create an inversion or a target hit marker",()=>{
@@ -53,13 +55,16 @@ test("tell, Blue step and miss never create an inversion or a target hit marker"
     packet({world_slash_windup:{target:"g",origin:[1,8,1],aim:[11,8,1]}});
     assert.equal(fx.flight.visible,false);assert.equal(fx.guide.visible,true);
     packet({projectiles:[shot],world_slash_events:[{seq:1,kind:"blue_step",start:[11,1,1],end:[13,1,1]}]});
-    assert.deepEqual(fx.flight.position.toArray(),shot.pos);assert.equal(fx.burst.visible,false);
-    packet({world_slash_events:[{seq:2,kind:"miss"}]});fx.update(.13);assert.equal(fx.flight.visible,false);assert.equal(fx.burst.visible,false);
+    assert.equal(fx.guide.visible,false);assert.equal(fx.lock.visible,false);
+    assert.deepEqual(fx.flight.position.toArray(),shot.pos);assert.notEqual(fx.stage,"hit");
+    packet({world_slash_events:[{seq:2,kind:"miss"}]});fx.update(.13);assert.equal(fx.flight.visible,false);assert.notEqual(fx.stage,"hit");
     packet({world_slash_events:[{seq:3,kind:"hit",damage:0,target:"g",point:[9,2,1]}]});
-    assert.equal(fx.burst.visible,false);
+    assert.equal(fx.readout.textContent,"世界斩 · 接触");
     packet({world_slash_events:[{seq:4,kind:"hit",damage:4,target:"g",point:[9,2,1]}]});
-    assert.deepEqual(fx.burst.position.toArray(),[9,2,1]);assert.equal(fx.burst.visible,true);
-    fx.reset();assert.equal(fx.burst.visible,false);assert.equal(fx.flight.visible,false);
+    assert.equal(fx.readout.textContent,"世界斩命中 · −4");
+    assert.equal(fx.stage,"hit");
+    assert.ok(fx.root.children.every(c => !c.visible || c === fx.step || c === fx.landing));
+    fx.reset();assert.ok(fx.root.children.every(c => !c.visible));
   } finally {delete globalThis.document;}
 });
 
@@ -74,4 +79,35 @@ test("final output inverts display luminance in neutral grayscale, not complemen
   assert.equal(bloom.blendMaterial.blendSrc,THREE.SrcAlphaFactor);
   assert.equal(bloom.blendMaterial.blendSrcAlpha,THREE.ZeroFactor);
   assert.equal(bloom.blendMaterial.blendDstAlpha,THREE.OneFactor);
+});
+
+test("the signed slit sweeps once, follows the physical straight axis and never billboards its length",()=>{
+  const fx = new WorldSlashNegative(()=>false), {mesh} = fx;
+  const {front, resolution} = mesh.material.uniforms;
+  fx.sync(shot);
+  const start = front.value;
+  assert.ok(start > 0 && start < .2);
+  fx.update(.035);
+  const half = front.value;
+  assert.ok(half > .45 && half < .65);
+  fx.sync({...shot,pos:[6,8,1]});
+  assert.equal(front.value,half);
+  fx.update(.055);
+  assert.ok(front.value > 1);
+  const {position} = mesh.geometry.attributes;
+  for (let i=0;i<position.count;i++) {
+    assert.ok(Math.abs(position.getY(i) - .4*position.getX(i)) < 1e-6);
+    assert.equal(position.getZ(i),0);
+  }
+  const pose = mesh.quaternion.clone();
+  mesh.onBeforeRender({getCurrentViewport: v => v.set(0,0,1024,512)});
+  assert.deepEqual(resolution.value.toArray(), [1024,512]);
+  assert.ok(mesh.quaternion.equals(pose));
+  fx.sync({...shot,id:"next"});
+  assert.equal(front.value,start);
+  fx.reset();
+  assert.equal(front.value,0);
+  const reduced = new WorldSlashNegative(()=>true);
+  reduced.sync(shot);
+  assert.ok(reduced.mesh.material.uniforms.front.value >= 1.06);
 });

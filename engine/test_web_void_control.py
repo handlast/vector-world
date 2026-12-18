@@ -2,6 +2,8 @@
 import unittest
 
 import blue_field
+import boss_ai
+import tactical_combat
 import domain_engine
 from web_bridge import ArenaBridge
 
@@ -84,8 +86,43 @@ class WebVoidControlTest(unittest.TestCase):
         for actor in (self.gojo, self.sukuna):
             self.assertFalse(self.state_of(actor)["void_controlled"])
         before = self.sukuna.anchor
-        self.assertTrue(self.command("player_control", forward=1., view="first_person", yaw=0.)["ok"])
+        self.assertTrue(self.command("player_control", forward=1., view="first_person", yaw=0., pitch=0.)["ok"])
         self.assertNotEqual(before, self.sukuna.anchor)
+
+    def test_tokyo_shrine_break_ends_live_clash_and_void_interrupts_parry(self):
+        b = ArenaBridge("tokyo_10km", materials1024=True)
+        self.addCleanup(b.close)
+        g, s = b._duelist("gojo_satoru"), b._duelist("ryomen_sukuna")
+        dm = b.game.domain_manager
+        self.assertTrue(b.apply_command({"type": "player_control", "actor_id": g.identifier})["ok"])
+        self.assertTrue(b.apply_command({"type": "domain_clash", "restage": True})["ok"])
+        b.advance(.033)
+        self.assertTrue(all("CLASH" in a["tags"] for a in b.public_state()["actors"]))
+        self.assertFalse(domain_engine.void_controlled(s))
+        # A valid defensive read just before a field loss used to stay live
+        # through the entire lock and deal counter damage while stunned.
+        counter = tactical_combat.plan_tactical_counter(s, g, "melee_strike", 2.)
+        self.assertEqual(counter.action, "clash_counter")
+        s._active_counter, s._tactical_active_timer = counter, .9
+        dm.notify_owner_damaged(b.game, s.identifier, dm.active[s.identifier].maintain_hp)
+        b.advance(.033)
+        self.assertIsNone(dm.clash)
+        self.assertTrue(s.domain_clashed)
+        self.assertTrue(all("CLASH" not in a["tags"] for a in b.public_state()["actors"]))
+        self.assertFalse(domain_engine.void_controlled(s))  # no retroactive damage
+        b.advance(.033)
+        start, count = s.anchor, s.ai_cast_count
+        for _ in range(5):
+            b.advance(.033)
+            state = next(a for a in b.public_state()["actors"] if a["id"] == s.identifier)
+            self.assertEqual(state["void_control"], {"active": True, "sources": [g.identifier]})
+            self.assertEqual(state["pose"], "stun")
+            self.assertEqual((s.anchor, s.ai_cast_count), (start, count))
+        self.assertIsNone(s._active_counter)
+        self.assertEqual(tactical_combat.plan_tactical_counter(s, g, "melee_strike", 2.).action, "none")
+        before = g.hp
+        boss_ai._apply_damage_to_actor(b.game, g, s, "melee_strike", boss_ai.resolve_profile(g))
+        self.assertEqual(g.hp, before)
 
     def test_domain_contact_cancels_queued_cleave_without_release_or_damage(self):
         ack = self.command("player_control", skill_key="2", view="first_person", yaw=1.57, pitch=0.)

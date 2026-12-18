@@ -238,7 +238,9 @@ class DomainFxBackendTests(unittest.TestCase):
         pulse_seg_sends = {}
         client = TestClient(web_bridge.app)
         with patch.object(web_bridge, "ArenaBridge", DeterministicShrineBridge):
-            with client.websocket_connect("/ws?vector=1") as ws:
+            # This fixture only opens its Shrine on shibuya_open; the default
+            # browser map is now shibuya_crossing and cannot trigger it.
+            with client.websocket_connect("/ws?vector=1&scene=shibuya_open") as ws:
                 for _ in range(140):
                     msg = ws.receive()
                     if "text" not in msg or msg["text"] is None:

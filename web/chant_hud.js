@@ -57,7 +57,7 @@ export function chooseLocalMandarin(voices) {
   return found.find(v => /^(?:zh|cmn)[-_](?:CN|Hans)\b/i.test(v.lang)) ?? found[0] ?? null;
 }
 
-export function createChantSpeech({ engine, Utterance, now = () => performance.now() } = {}) {
+export function createChantSpeech({ engine, Utterance, now = () => performance.now(), onSpeaking = () => {} } = {}) {
   let enabled = false, active = null, cards = new Map();
   const pending = new Map();
   const available = () => typeof Utterance === "function" && engine && typeof engine.getVoices === "function"
@@ -66,16 +66,23 @@ export function createChantSpeech({ engine, Utterance, now = () => performance.n
     pending.clear();
     if (!active) return;
     active = null; // ignore the stale onend callback after cancel()
+    onSpeaking(null);
     engine.cancel();
   }
   function pump() {
     if (!enabled || active) return;
-    const voice = available();
-    if (!voice) return;
+    const primary = available();
+    if (!primary) return;
     for (const [preset, entry] of pending) {
       pending.delete(preset);
       if (cards.get(preset)?.id !== entry.card.id || now() - entry.queued > 450) continue;
       const { card } = entry;
+      // Prefer two distinct local voices in the same language, never a
+      // remote voice. A single-voice system still distinguishes the pitches.
+      const voice = card.preset === "ryomen_sukuna"
+        ? engine.getVoices().find(v => v?.localService === true && v.lang === primary.lang
+            && (v.voiceURI || v.name) !== (primary.voiceURI || primary.name)) ?? primary
+        : primary;
       const message = new Utterance(card.text);
       message.voice = voice;
       message.lang = voice.lang;
@@ -83,9 +90,11 @@ export function createChantSpeech({ engine, Utterance, now = () => performance.n
       message.rate = 1.18;
       message.pitch = card.preset === "ryomen_sukuna" ? .85 : 1;
       active = { card, message };
+      onSpeaking(card.preset);
       const end = () => {
         if (active?.message !== message) return;
         active = null;
+        onSpeaking(null);
         pump();
       };
       message.onend = message.onerror = end;
@@ -105,9 +114,11 @@ export function createChantSpeech({ engine, Utterance, now = () => performance.n
     sync(next, fresh) {
       cards = next;
       if (!enabled) return;
-      // A cut-off cast must not finish speaking after its interruption.
-      if (active && (!cards.has(active.card.preset) || cards.get(active.card.preset).phase === "interrupted")) {
+      // A late syllable must not continue over a new line/release. Switching
+      // cameras alone is not a new event and must never replay or revoice it.
+      if (active && cards.get(active.card.preset)?.id !== active.card.id) {
         active = null;
+        onSpeaking(null);
         engine.cancel();
       }
       for (const card of fresh) {
@@ -137,8 +148,14 @@ export function chantPlacement(preset, point, w, h, both) {
 
 export function createChantHud(doc = document, host = doc.defaultView) {
   const state = new ChantHudState();
-  const speech = createChantSpeech({engine: host?.speechSynthesis, Utterance: host?.SpeechSynthesisUtterance});
   const nodes = new Map();
+  const speech = createChantSpeech({
+    engine: host?.speechSynthesis, Utterance: host?.SpeechSynthesisUtterance,
+    onSpeaking(speaker) {
+      for (const [preset, node] of nodes) node.region.classList.toggle("is-speaking", preset === speaker);
+    },
+  });
+  let firstPerson = false, povId = "";
   if (!doc.querySelector("link[data-chant-hud-style]")) {
     const style = doc.createElement("link");
     style.rel = "stylesheet";
@@ -158,7 +175,8 @@ export function createChantHud(doc = document, host = doc.defaultView) {
     region.setAttribute("aria-atomic", "true");
     region.setAttribute("aria-label", `${name}的咏唱与术式`);
     stage.append(region);
-    nodes.set(preset, { region, id: 0 });
+    const fighter = preset === "gojo_satoru" ? "gojo" : "sukuna";
+    nodes.set(preset, { region, id: 0, heading: doc.querySelector(`.fighter.${fighter} .fighter-name`) });
   }
   const button = doc.createElement("button");
   button.id = "chant-voice-btn";
@@ -179,12 +197,19 @@ export function createChantHud(doc = document, host = doc.defaultView) {
   host?.speechSynthesis?.addEventListener?.("voiceschanged", refreshToggle);
   refreshToggle();
 
+  function markPerspective(node) {
+    // Never infer the speaker from the view. Both sides may chant at once.
+    if (!firstPerson || !node.card || !povId) delete node.region.dataset.pov;
+    else node.region.dataset.pov = node.card.actor === povId ? "本视角" : "对手";
+  }
+
   function render(cards) {
     for (const [preset, node] of nodes) {
       const next = cards.get(preset);
       if ((next?.id ?? 0) === node.id) continue;
       node.id = next?.id ?? 0;
       node.card = next;
+      markPerspective(node);
       if (!next) { node.region.replaceChildren(); continue; }
       const card = doc.createElement("div");
       card.className = `fighter-chant-card fighter-chant-card--${next.phase}`;
@@ -200,7 +225,24 @@ export function createChantHud(doc = document, host = doc.defaultView) {
     }
   }
   return {
+    // The O spectator and P player share a first-person sightline. G and
+    // auto-follow only switch labels, not the actor-bound live regions.
+    setView(mode, actorId = "") {
+      const fps = mode === "player" || mode === "spectate";
+      if (fps === firstPerson && actorId === povId) return;
+      const move = firstPerson !== fps;
+      firstPerson = fps;
+      povId = actorId;
+      for (const node of nodes.values()) {
+        markPerspective(node);
+        if (!move) continue;
+        node.position = null;
+        node.region.removeAttribute("style");
+        (firstPerson ? node.heading ?? stage : stage).append(node.region);
+      }
+    },
     place(project, width, height) {
+      if (firstPerson) return;
       const both = [...nodes.values()].every(n=>n.card);
       for (const [preset,node] of nodes) {
         if (!node.card) continue;
@@ -226,6 +268,7 @@ export function createChantHud(doc = document, host = doc.defaultView) {
     },
     dispose() {
       this.reset();
+      this.setView("cinematic");
       doc.body.classList.remove("chant-hud-authoritative");
       stage.remove();
       button.remove();

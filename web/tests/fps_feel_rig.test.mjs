@@ -122,3 +122,18 @@ test("air dash braking and climbing are not landings", () => {
   frame();
   assert.deepEqual(sounds,[]);
 });
+
+test("a confirmed partial Shift dash has one cue; a flush wall or cooldown has none", () => {
+  const {sounds,rig,camera,frame} = setup();
+  const ack = (distance, ok=true) => rig.acknowledge({
+    command:"player_shift", actor:"me", triggered:"ground_dash", blocked:true, distance, ok,
+  }, "me", 0);
+  ack(.04);
+  ack(0, false);
+  assert.equal(sounds.length, 0);
+  ack(6.3);
+  assert.deepEqual(sounds, [["playFpsDash"]]);
+  for(let i=0; i<5; ++i) frame();
+  assert.ok(camera.fov > 75 && camera.fov <= 83);
+  assert.deepEqual(camera.position.toArray(), [2,22,-1]);
+});

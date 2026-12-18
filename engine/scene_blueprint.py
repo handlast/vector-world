@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import dataclass, field
+from collections import OrderedDict
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -53,6 +54,7 @@ class SceneBlueprint:
     unit_system: str = "legacy"
     procedural_city: dict = field(default_factory=dict)
     shrine_radius_metres: float | None = None
+    survey_playable_bounds: tuple[float, float, float, float] | None = None
 
 
 TOKYO_SCENE_ID = "shibuya_tokyo"
@@ -172,6 +174,58 @@ def _fbm2(x: float, z: float, seed: int, octaves: int = 3) -> float:
         amp *= 0.5
         freq *= 2.03
     return total / max(1e-6, norm)
+
+
+# Zone / facade families retain their established materials; only the visual
+# colors vary. Neighboring parcels inherit more of the street than the site.
+_DISTRICT_WALL_TONES = {
+    "river_park": "#7a583c",
+    "commercial_neon": "#525864",
+    "office_ceramic": "#6b665d",
+    "residential_brick": "#5f4138",
+}
+_RESIDENTIAL_CLADDING_TONES = {"ceramic": "#6e6960", "miyashita_park": "#7a583c"}
+
+
+def _procedural_building_palette(prop, gx, gz, seed, *, anchor=None):
+    x, z = prop["x"], prop["z"]
+    district = _fbm2(x / 240, z / 240, seed + 1097, octaves=2)
+    district = (district - .5) * 2
+    parcel = 2 * _hash2(gx, gz, seed + 1171) - 1
+    warm = 10 * district + 3 * parcel
+    value = 9 * district + 8 * parcel
+    if anchor is None:
+        anchor = _DISTRICT_WALL_TONES[prop["zone"]]
+        if prop["zone"] == "residential_brick":
+            anchor = _RESIDENTIAL_CLADDING_TONES.get(prop["style"], anchor)
+    r, g, b = _rgb_tuple(anchor)
+    def tint(rgb):
+        return _rgb_to_hex(tuple(round(c) for c in rgb))
+    body = (r + value + warm, g + value, b + value - warm)
+    return {
+        "wall_color": tint(body),
+        "glass_color": tint((32 + value * .35 + warm * .5,
+                             48 + value * .5, 66 + value * .6 - warm * .6)),
+        "plinth_color": tint((body[0] * .69 + 15, body[1] * .69 + 13, body[2] * .69 + 13)),
+        "roof_color": tint((body[0] * .47 + 12, body[1] * .47 + 14, body[2] * .47 + 19)),
+        "facade_accent": tint((body[0] * .66 + 92, body[1] * .66 + 79, body[2] * .66 + 63)),
+        "facade_pattern": ("plain", "edge_bays", "belt")[int(_hash2(gx, gz, seed + 1237) * 3)],
+    }
+
+
+def _facade_cladding(prop, wall):
+    """Map existing facade cells to one palette; callers still own their geometry."""
+    plinth = prop.get("plinth_color", wall)
+    accent = prop.get("facade_accent", wall)
+    pattern = prop.get("facade_pattern")
+
+    def color(base, edge, belt):
+        if base:
+            return plinth
+        if (pattern == "edge_bays" and edge) or (pattern == "belt" and belt):
+            return accent
+        return wall
+    return color
 
 
 def _road_coords(extent: float, spacing: float) -> list[float]:
@@ -350,6 +404,8 @@ def _add_cylinder_tower(builder, colliders, prop: dict, box_collider_cls, auto_l
     r = min(max(20.0, min(42.0, float(prop.get("width", 28.0)))), max(20.0, min(42.0, float(prop.get("depth", 28.0))))) * 0.5
     h = max(48.0, min(160.0, float(prop.get("height", 96.0))))
     wall_col, glass_col = prop.get("wall_color", "#1d2740"), prop.get("glass_color", "#274c7a")
+    clad_color = _facade_cladding(prop, wall_col)
+    roof_col = prop.get("roof_color", "#1b2436")
     lit_pal = prop.get("lit_colors", ["#ff5ca8", "#5ce8ff", "#ffd870", "#fff0b8"])
     accent = (prop.get("neon") or {}).get("color", "#ff4da6")
     seed = int(prop.get("seed", int(abs(cx * 31 + cz * 17))))
@@ -365,7 +421,10 @@ def _add_cylinder_tower(builder, colliders, prop: dict, box_collider_cls, auto_l
             elif iy in (1, 2):
                 builder.add(pos, nrm, "#", lit_pal[(seed + k + iy) % len(lit_pal)], "lit-window")
             elif iy in (3, ny // 2, ny - 2):
-                builder.add(pos, nrm, "-", wall_col, "concrete-wall")
+                # On cylindrical bands, repeat edge bays at four compass breaks.
+                edge = k in (0, ring_n // 4, ring_n // 2, 3 * ring_n // 4)
+                col = clad_color(iy == 3, edge, iy == ny // 2)
+                builder.add(pos, nrm, "-", col, "concrete-wall")
             elif k % 4 == 0:
                 builder.add(pos, nrm, "|", "#131b2e", "steel-pillar")
             else:
@@ -377,7 +436,7 @@ def _add_cylinder_tower(builder, colliders, prop: dict, box_collider_cls, auto_l
         for gx in range(-lim, lim + 1):
             for gz in range(-lim, lim + 1):
                 if math.hypot(gx * 3.6, gz * 3.6) <= r - 1.5:
-                    builder.add((cx + gx * 3.6, h, cz + gz * 3.6), (0.0, 1.0, 0.0), "=", "#1b2436", "concrete-roof")
+                    builder.add((cx + gx * 3.6, h, cz + gz * 3.6), (0.0, 1.0, 0.0), "=", roof_col, "concrete-roof")
     _add_rooftop_crown(builder, cx, cz, r * 0.7, r * 0.7, h, seed, accent)
     if add_light:
         auto_lights.append(chunk_culling.PointLight((cx, h * 0.35, cz), _rgb_tuple(accent, (255, 92, 168)), radius=32.0, intensity=0.85))
@@ -660,6 +719,8 @@ def _add_skyscraper(builder, colliders, prop: dict, box_collider_cls, auto_light
     d = max(16.0, min(46.0, float(prop.get("depth", 24.0))))
     h = max(48.0, min(168.0, float(prop.get("height", 88.0))))
     wall_col, glass_col = prop.get("wall_color", "#4c525e"), prop.get("glass_color", "#202e42")
+    clad_color = _facade_cladding(prop, wall_col)
+    roof_col = prop.get("roof_color", "#1b2436")
     clad_part = "ceramic-tile" if style == "ceramic_tower" else ("brick-wall" if style == "brick_zakkyo" else ("aluminum-clad" if style == "stepped_tower" else "concrete-wall"))
     lit_pal = prop.get("lit_colors", ["#e8c488", "#d9b070", "#f4e1be", "#c2d6e8"])
     pod_pal = prop.get("podium_colors", ["#ebb96e", "#f5d7a0", "#d89c56", "#e4cfa8"])
@@ -668,7 +729,9 @@ def _add_skyscraper(builder, colliders, prop: dict, box_collider_cls, auto_light
     podium_rows = 4 if style == "stepped_tower" else 0
     screen_face = (prop.get("neon") or {}).get("face", "+z") if style == "qfront_screen" else ""
 
-    def _emit(x, y, z, nrm, is_c, is_slab, row_i, col_i, ftag):
+    belt = 3 * max(1, round(ny / 6))
+
+    def _emit(x, y, z, nrm, is_c, is_slab, row_i, col_i, ftag, edge):
         if style == "qfront_screen" and ftag == screen_face and 4 <= row_i <= 11 and not is_c:
             builder.add((x, y, z), nrm, "=", ("#f05a4f", "#f2b857", "#e8eef5", "#48b8e0")[(seed + row_i * 3 + col_i * 5) % 4], "neon-sign-wall")
         elif is_c:
@@ -679,7 +742,8 @@ def _add_skyscraper(builder, colliders, prop: dict, box_collider_cls, auto_light
                         "lit-window" if shop else "glass-wall")
         elif is_slab:
             p_tag = "stone-masonry" if (style == "ceramic_tower" and row_i in (0, 3)) else clad_part
-            builder.add((x, y, z), nrm, "-", wall_col, p_tag)
+            col = clad_color(row_i == 0, edge, row_i == belt)
+            builder.add((x, y, z), nrm, "-", col, p_tag)
         else:
             lit = ((seed * 131 + row_i * 73 + col_i * 37) % 100) < 24 and row_i >= 3
             builder.add((x, y, z), nrm, "#" if lit else "+", lit_pal[(seed + row_i + col_i) % len(lit_pal)] if lit else glass_col,
@@ -695,12 +759,12 @@ def _add_skyscraper(builder, colliders, prop: dict, box_collider_cls, auto_light
         for ix in range(nx + 1):
             x = cx - chw + ix * (cw / nx)
             is_c = ix in (0, nx)
-            _emit(x, y, cz + chd, (0.0, 0.0, 1.0), is_c, slab, iy, ix, "+z")
-            _emit(x, y, cz - chd, (0.0, 0.0, -1.0), is_c, slab, iy, ix + 5, "-z")
+            _emit(x, y, cz + chd, (0.0, 0.0, 1.0), is_c, slab, iy, ix, "+z", ix in (1, nx - 1))
+            _emit(x, y, cz - chd, (0.0, 0.0, -1.0), is_c, slab, iy, ix + 5, "-z", ix in (1, nx - 1))
         for iz in range(1, nz):
             z = cz - chd + iz * (cd / nz)
-            _emit(cx + chw, y, z, (1.0, 0.0, 0.0), False, slab, iy, iz + 9, "+x")
-            _emit(cx - chw, y, z, (-1.0, 0.0, 0.0), False, slab, iy, iz + 13, "-x")
+            _emit(cx + chw, y, z, (1.0, 0.0, 0.0), False, slab, iy, iz + 9, "+x", iz in (1, nz - 1))
+            _emit(cx - chw, y, z, (-1.0, 0.0, 0.0), False, slab, iy, iz + 13, "-x", iz in (1, nz - 1))
         if podium_rows and iy == podium_rows:
             for ix in range(1, nx):
                 x = cx - chw + ix * (cw / nx)
@@ -714,7 +778,7 @@ def _add_skyscraper(builder, colliders, prop: dict, box_collider_cls, auto_light
     for ix in range(1, tnx):
         x = cx - thw + ix * (tw / tnx)
         for dz in (thd, -thd):
-            builder.add((x, h, cz + dz), (0.0, 1.0, 0.0), "=", "#1b2436", "concrete-roof")
+            builder.add((x, h, cz + dz), (0.0, 1.0, 0.0), "=", roof_col, "concrete-roof")
 
     neon = prop.get("neon")
     accent = "#5ce8ff"
@@ -741,7 +805,7 @@ def _add_skyscraper(builder, colliders, prop: dict, box_collider_cls, auto_light
     if solid_roof:
         for ix in range(1, tnx):
             for iz in range(1, tnz):
-                builder.add((cx - thw + ix * tw / tnx, h, cz - thd + iz * td / tnz), (0.0, 1.0, 0.0), "=", "#1b2436", "concrete-roof")
+                builder.add((cx - thw + ix * tw / tnx, h, cz - thd + iz * td / tnz), (0.0, 1.0, 0.0), "=", roof_col, "concrete-roof")
     _add_rooftop_crown(builder, cx, cz, thw, thd, h, seed, accent)
     colliders.append(box_collider_cls(cx, cz, hw, hd, "skyscraper", height=h))
 
@@ -767,6 +831,8 @@ def _add_midrise_block(builder, colliders, prop: dict, box_collider_cls, auto_li
     h = max(12.0, min(44.0, float(prop.get("height", 24.0))))
     style = str(prop.get("style", "ceramic")).lower()
     wall_col = prop.get("wall_color", "#6e6960" if style == "ceramic" else ("#604138" if style == "brick_zakkyo" else "#505662"))
+    clad_color = _facade_cladding(prop, wall_col)
+    roof_col = prop.get("roof_color", "#1b2436")
     win_col = prop.get("glass_color", "#223044")
     neon_col = prop.get("neon_color", "#e89c4a")
     lit_palette = prop.get("lit_colors", ["#ebb96e", "#f5d7a0", "#d89c56", "#c2d6e8"])
@@ -776,6 +842,8 @@ def _add_midrise_block(builder, colliders, prop: dict, box_collider_cls, auto_li
     nx = max(3, int(round(w / stride)))
     nz = max(3, int(round(d / stride)))
     ny = max(3, int(round(h / stride)))
+    belt = 2 * max(1, round(ny / 4))
+
     for iy in range(ny + 1):
         y = iy * (h / max(1, ny))
         is_slab = (iy == 0 or iy == ny or iy % 2 == 0)
@@ -789,7 +857,7 @@ def _add_midrise_block(builder, colliders, prop: dict, box_collider_cls, auto_li
                 col = lit_palette[(seed + ix) % len(lit_palette)]
                 ch, part = "#", "lit-window"
             elif is_slab:
-                col, ch, part = wall_col, "#", clad_part
+                col, ch, part = clad_color(iy == 0, ix in (0, nx), iy == belt), "#", clad_part
             else:
                 lit = ((seed + iy * 17 + ix * 31) % 10) < 3
                 col = lit_palette[(seed + iy + ix) % len(lit_palette)] if lit else win_col
@@ -798,7 +866,7 @@ def _add_midrise_block(builder, colliders, prop: dict, box_collider_cls, auto_li
             builder.add((x, y, cz - hd), (0.0, 0.0, -1.0), ch, col, part)
         for iz in range(1, nz):
             z = cz - hd + iz * (d / nz)
-            col = wall_col if is_slab else win_col
+            col = clad_color(iy == 0, iz in (1, nz - 1), iy == belt) if is_slab else win_col
             ch = "#" if is_slab else "+"
             part = "concrete-wall" if is_slab else "glass-window"
             builder.add((cx + hw, y, z), (1.0, 0.0, 0.0), ch, col, part)
@@ -807,7 +875,7 @@ def _add_midrise_block(builder, colliders, prop: dict, box_collider_cls, auto_li
         for ix in range(1, nx):
             for iz in range(1, nz):
                 builder.add((cx - hw + ix * w / nx, h, cz - hd + iz * d / nz),
-                            (0.0, 1.0, 0.0), "=", "#1b2436", "concrete-roof")
+                            (0.0, 1.0, 0.0), "=", roof_col, "concrete-roof")
     if style == "miyashita_park":
         for gx in range(1, nx):
             for gz in range(1, nz):
@@ -858,7 +926,24 @@ def _add_vehicle(builder, colliders, prop: dict, box_collider_cls):
                 builder.add((x, height, z), (0.0, 1.0, 0.0), "#", "#9ec8ff", "glass-window")
     colliders.append(box_collider_cls(cx, cz, hl, hw, "vehicle"))
 
-def _add_train_car(builder, colliders, prop: dict, box_collider_cls):
+# The 10 km map uses metre-scale street props, not 3.68 m facade cells.
+# Both pitches survive VEC1's 6/255 m quantization exactly (codes 34 and 17).
+TRAIN_PITCH = 0.8
+GANTRY_PITCH = 0.4
+SIGNAL_WIDTH = 0.6
+GATE_PANEL_PITCH = 2.0  # VEC1 code 85
+GATE_POST_PITCH = 54 * 6.0 / 255  # 7 rows reach the lintel on the 9.8 m Tokyo gates
+
+
+def _train_axis(origin, span, legacy_step, metric):
+    if metric:
+        count = max(2, round(span / TRAIN_PITCH))
+        return [origin + (i - (count - 1) * .5) * TRAIN_PITCH for i in range(count)]
+    steps = int(span / legacy_step)
+    return [origin - span * .5 + i * (span / max(1, steps)) for i in range(steps + 1)]
+
+
+def _add_train_car(builder, colliders, prop: dict, box_collider_cls, *, metric=False):
     cx, cz = float(prop["x"]), float(prop["z"])
     y0 = float(prop.get("y", 0.4))
     length = float(prop.get("length", 14.0))
@@ -867,20 +952,22 @@ def _add_train_car(builder, colliders, prop: dict, box_collider_cls):
     body_col = prop.get("color", "#b8c8d8")
     stripe_col = prop.get("stripe_color", "#70e040")  # Yamanote line green!
     hl, hw = length * 0.5, width * 0.5
-    for ix in range(int(length / 0.9) + 1):
-        x = cx - hl + ix * (length / max(1, int(length / 0.9)))
-        for iy in range(int(height / 0.85) + 1):
-            y = y0 + iy * (height / max(1, int(height / 0.85)))
+    xs = _train_axis(cx, length, .9, metric)
+    ys = _train_axis(y0 + height * .5, height, .85, metric)
+    zs = _train_axis(cz, width, .9, metric)
+    for ix, x in enumerate(xs):
+        for iy, y in enumerate(ys):
             is_win = (1 <= iy <= 2) and (ix % 3 != 0)
             is_stripe = (iy == 1) and (ix % 3 == 0)
             part = "glass-window-accent" if is_win else "steel-train"
             col = "#ffe6a0" if is_win else (stripe_col if is_stripe else body_col)
             ch = "#" if is_win else ("=" if is_stripe else "@")
-            builder.add((x, y, cz + hw), (0.0, 0.0, 1.0), ch, col, part)
-            builder.add((x, y, cz - hw), (0.0, 0.0, -1.0), ch, col, part)
-        for iz in range(int(width / 0.9) + 1):
-            z = cz - hw + iz * (width / max(1, int(width / 0.9)))
-            builder.add((x, y0 + height, z), (0.0, 1.0, 0.0), "=", "#7e8a9c", "steel-train")
+            builder.add((x, y, zs[-1]), (0.0, 0.0, 1.0), ch, col, part)
+            builder.add((x, y, zs[0]), (0.0, 0.0, -1.0), ch, col, part)
+        # The side columns already own both roof edges. Never stamp another
+        # coplanar, differently coloured roof sample on top of those cells.
+        for z in (zs[1:-1] if metric else zs):
+            builder.add((x, ys[-1], z), (0.0, 1.0, 0.0), "=", "#7e8a9c", "steel-train")
     colliders.append(box_collider_cls(cx, cz, hl, hw, "train"))
 
 
@@ -903,20 +990,35 @@ def _add_skybridge(builder, colliders, prop: dict, box_collider_cls, auto_lights
     auto_lights.append(chunk_culling.PointLight((cx, y0 + 1.5, cz), _rgb_tuple(neon_col, (92, 232, 255)), radius=22.0, intensity=0.55))
 
 
-def _add_arcade_gate(builder, colliders, prop: dict, box_collider_cls, auto_lights: list):
+def _add_arcade_gate(builder, colliders, prop: dict, box_collider_cls, auto_lights: list, *, metric=False):
     cx, cz = float(prop["x"]), float(prop["z"])
     span, h = float(prop.get("width", 16.0)), float(prop.get("height", 9.6))
     color, accent, hw = prop.get("color", "#ff4da6"), prop.get("accent_color", "#ffd870"), span * 0.5
+    first = len(builder.glyphs)
+    if metric:
+        # Flush against the underside of the lower panel, never inside it.
+        underside = h - GATE_PANEL_PITCH * .5
+        rows = math.ceil(underside / GATE_POST_PITCH)
+        post_y = [underside - (rows - i - .5) * GATE_POST_PITCH for i in range(rows)]
+        cols = max(1, round(span / GATE_PANEL_PITCH))
+        dx = dy = GATE_PANEL_PITCH
+    else:
+        post_y = [iy * 1.6 for iy in range(int(h // 1.6) + 1)]
+        cols = max(6, int(round(span / 2.0)))
+        dx, dy = span / cols, 1.8
     for sx in (-hw, hw):
-        for iy in range(int(h // 1.6) + 1):
-            builder.add((cx + sx, iy * 1.6, cz), (0.0, 0.0, 1.0), "|", "#2c364d", "steel-pillar")
-    cols = max(6, int(round(span / 2.0)))
+        for y in post_y:
+            builder.add((cx + sx, y, cz), (0.0, 0.0, 1.0), "|", "#2c364d", "steel-pillar")
+    panels = len(builder.glyphs)
     for i in range(cols + 1):
-        tx = cx - hw + i * (span / cols)
+        tx = cx + (i - cols * .5) * dx if metric else cx - hw + i * dx
         c1, c2 = (color, accent) if i % 2 == 0 else (accent, color)
         builder.add((tx, h, cz), (0.0, 0.0, 1.0), "=", c1, "neon-sign-wall")
-        builder.add((tx, h + 1.8, cz), (0.0, 0.0, 1.0), "#", c2, "neon-sign-wall")
+        builder.add((tx, h + dy, cz), (0.0, 0.0, 1.0), "#", c2, "neon-sign-wall")
     auto_lights.append(chunk_culling.PointLight((cx, h, cz), _rgb_tuple(color, (255, 77, 166)), radius=24.0, intensity=0.80))
+    if metric:
+        return ((first, panels, GATE_POST_PITCH), (panels, len(builder.glyphs), GATE_PANEL_PITCH))
+    return ()
 
 
 def _add_subway_entrance(builder, colliders, prop: dict, box_collider_cls, auto_lights: list):
@@ -947,13 +1049,21 @@ def _add_street_tree(builder, colliders, prop: dict, circle_collider_cls):
     colliders.append(circle_collider_cls(cx, cz, 0.65, "tree"))
 
 
-def _add_traffic_gantry(builder, colliders, prop: dict, circle_collider_cls, auto_lights: list):
+def _add_traffic_gantry(builder, colliders, prop: dict, circle_collider_cls, auto_lights: list, *, metric=False):
     cx, cz, span = float(prop["x"]), float(prop["z"]), float(prop.get("span", 11.0))
     axis, h = str(prop.get("axis", "x")).lower(), float(prop.get("height", 6.2))
-    for iy in range(int(h // 1.1) + 1):
-        builder.add((cx, iy * 1.1, cz), (0.0, 0.0, 1.0), "|", "#606a78", "steel-gantry")
-    step = 1.8 if span >= 0 else -1.8
-    for i in range(1, max(2, int(abs(span) // 1.8)) + 1):
+    if metric:
+        # Start at the elbow so the pole and horizontal arm meet exactly.
+        pole = (h - i * GANTRY_PITCH for i in range(round(h / GANTRY_PITCH)))
+        step = math.copysign(GANTRY_PITCH, span)
+        count = max(1, round(abs(span) / GANTRY_PITCH))
+    else:
+        pole = (iy * 1.1 for iy in range(int(h // 1.1) + 1))
+        step = 1.8 if span >= 0 else -1.8
+        count = max(2, int(abs(span) // 1.8))
+    for y in pole:
+        builder.add((cx, y, cz), (0.0, 0.0, 1.0), "|", "#606a78", "steel-gantry")
+    for i in range(1, count + 1):
         px, pz = (cx + i * step, cz) if axis == "x" else (cx, cz + i * step)
         builder.add((px, h, pz), (0.0, 1.0, 0.0), "-", "#6c7686", "steel-gantry")
     sx, sz = (cx + span * 0.55, cz) if axis == "x" else (cx, cz + span * 0.55)
@@ -1454,16 +1564,12 @@ def _add_procedural_noise_city(builder, colliders, prop_geometry,
                         for dy in (4.5, 6.5):
                             builder.add((cx + tx, dy, cz + tz), (0.0, 1.0, 0.0), "*", leaf, "wood-tree")
                     continue
-                start_g, col_start = len(builder.glyphs), len(colliders)
                 prop = {
                     "kind": "midrise", "zone": zone, "x": cx, "z": cz, "width": w, "depth": d,
                     "height": max(13.0, min(22.0, h_raw)), "style": "miyashita_park", "seed": b_seed,
                     "wall_color": "#7a583c", "glass_color": "#203044", "neon_color": "#f0c478",
                 }
-                _add_midrise_block(builder, colliders, prop, box_collider_cls, auto_lights,
-                                   solid_roof=solid_roofs, stride=lod_stride)
             elif zone == "commercial_neon":
-                start_g, col_start = len(builder.glyphs), len(colliders)
                 if style_n > 0.68:
                     style = "cylinder_109"
                 elif style_n > 0.48:
@@ -1480,10 +1586,7 @@ def _add_procedural_noise_city(builder, colliders, prop_geometry,
                     "neon": {"color": neon_col, "y": h_raw * 0.36, "width": w * 0.72, "face": face},
                     "vertical_neon_color": neon_pal[(b_seed + 2) % len(neon_pal)],
                 }
-                _add_skyscraper(builder, colliders, prop, box_collider_cls, auto_lights,
-                                solid_roof=solid_roofs, stride=lod_stride, add_light=False)
             elif zone == "office_ceramic":
-                start_g, col_start = len(builder.glyphs), len(colliders)
                 style = "ceramic_tower" if style_n > 0.35 else "stepped_tower"
                 wall_col = ("#726c62", "#6b665d", "#5e646e")[b_seed % 3]
                 prop = {
@@ -1494,10 +1597,7 @@ def _add_procedural_noise_city(builder, colliders, prop_geometry,
                 }
                 if b_seed % 4 == 0:
                     prop["neon"] = {"color": "#e8eef5", "y": h_raw * 0.42, "width": w * 0.55, "face": face}
-                _add_skyscraper(builder, colliders, prop, box_collider_cls, auto_lights,
-                                solid_roof=solid_roofs, stride=lod_stride, add_light=False)
             else:  # residential_brick
-                start_g, col_start = len(builder.glyphs), len(colliders)
                 style = "brick_zakkyo" if style_n > 0.34 else ("miyashita_park" if style_n < 0.16 else "ceramic")
                 wall_col = "#5f4138" if style == "brick_zakkyo" else ("#7a583c" if style == "miyashita_park" else "#6e6960")
                 prop = {
@@ -1505,8 +1605,15 @@ def _add_procedural_noise_city(builder, colliders, prop_geometry,
                     "height": max(15.0, min(42.0, h_raw)), "style": style, "seed": b_seed,
                     "wall_color": wall_col, "glass_color": glass_col, "neon_color": "#f0b868",
                 }
+            if blueprint.scene_id == "tokyo_10km":
+                prop.update(_procedural_building_palette(prop, gx, gz, seed))
+            start_g, col_start = len(builder.glyphs), len(colliders)
+            if prop["kind"] == "midrise":
                 _add_midrise_block(builder, colliders, prop, box_collider_cls, auto_lights,
                                    solid_roof=solid_roofs, stride=lod_stride)
+            else:
+                _add_skyscraper(builder, colliders, prop, box_collider_cls, auto_lights,
+                                solid_roof=solid_roofs, stride=lod_stride, add_light=False)
             if len(colliders) == col_start + 1 and len(builder.glyphs) > start_g:
                 prop["procedural"] = True
                 prop["vector_only"] = True
@@ -1518,8 +1625,8 @@ def _add_procedural_noise_city(builder, colliders, prop_geometry,
 def build_macro_metropolis_manifest(blueprint: SceneBlueprint) -> dict | None:
     """Build deterministic 10km x 10km (100 km^2) Greater Shibuya + Whole Shinjuku Ward GPU manifest.
 
-    Sent once per scene load (~220KB compact flat arrays) and rendered in 1 single InstancedMesh
-    draw call (<0.25ms GPU) for 244+ FPS. Real Tokyo relative layout: Shibuya at (0,0),
+    The manifest is indexed into a permanent skyline and streamed local chunks.
+    Approximate Tokyo layout: Shibuya at (0,0),
     Yoyogi Park at (-550,-1600), Shinjuku Station & Nishi-Shinjuku 243m Twin Towers at z=-3400m.
     """
     cfg = blueprint.procedural_city
@@ -1664,30 +1771,42 @@ class MacroDistrictStreamer:
     """Streams 10km x 10km Greater Shibuya + Shinjuku buildings in 512m x 512m district chunks.
 
     - Permanent skyline: keep mid-rises and towers visible across the full 10 km map.
-    - Visual chunks: 5x5 active district chunks around player streamed incrementally (add/remove).
+    - Visual chunks: 5x5 window around player plus a bounded unload margin.
     - Physics colliders: 3x3 local chunks dynamically mounted into WorldCollision as player moves.
     """
 
-    def __init__(self, manifest: dict, *, chunk_size: float = 512.0, view_radius: int = 2, col_radius: int = 1):
+    def __init__(self, manifest: dict, *, chunk_size: float = 512.0, view_radius: int = 2, col_radius: int = 1, unload_margin: float = 48.0):
         self.manifest = manifest
         self.chunk_size = float(chunk_size)
         self.view_radius = int(view_radius)
         self.col_radius = int(col_radius)
+        self.unload_margin = min(max(0.0, float(unload_margin)), self.chunk_size * 0.25)
         self.skyline: list[list[float]] = []
         self.chunks: dict[tuple[int, int], list[list[float]]] = {}
-        for b in manifest.get("buildings", ()):
-            if b[4] >= 30.0:
+        survey_skyline = manifest.get("survey_skyline_count")
+        for number, b in enumerate(manifest.get("buildings", ())):
+            if (number < survey_skyline if survey_skyline is not None else b[4] >= 30.0):
                 self.skyline.append(b)
             else:
                 key = (math.floor(b[0] / self.chunk_size), math.floor(b[1] / self.chunk_size))
                 self.chunks.setdefault(key, []).append(b)
         self.all_by_chunk: dict[tuple[int, int], list[list[float]]] = {}
-        for b in manifest.get("buildings", ()):
-            key = (math.floor(b[0] / self.chunk_size), math.floor(b[1] / self.chunk_size))
-            self.all_by_chunk.setdefault(key, []).append(b)
-        self.loaded_keys: set[tuple[int, int]] = set()
+        if "survey" not in manifest:
+            for b in manifest.get("buildings", ()):
+                self.all_by_chunk.setdefault(self._point_chunk(b[0], b[1]), []).append(b)
+        self.loaded_keys: frozenset[tuple[int, int]] = frozenset()
         self.focus_chunk: tuple[int, int] | None = None
         self.col_chunks: frozenset[tuple[int, int]] = frozenset()
+        self._nominal_keys = set()
+        self._focus_position = None
+        self._actor_chunks = frozenset()
+        self._last_points = None
+        self._active_colliders = {}
+        # One diagonal seam's outgoing strip (five groups for 3x3).
+        # These immutable boxes are NOT mounted in WorldCollision.
+        self._warm_limit = 4 * self.col_radius + 1
+        self._warm_colliders = OrderedDict()
+        self._published_visual = None
 
     def _key_str(self, key: tuple[int, int]) -> str:
         return f"{key[0]},{key[1]}"
@@ -1695,28 +1814,64 @@ class MacroDistrictStreamer:
     def _window(self, cx: int, cz: int, r: int) -> set[tuple[int, int]]:
         return {(cx + dx, cz + dz) for dx in range(-r, r + 1) for dz in range(-r, r + 1)}
 
-    def _collision_chunks_for_points(self, points: list[tuple[float, float]]) -> frozenset[tuple[int, int]]:
-        keys: set[tuple[int, int]] = set()
-        for px, pz in points:
-            cx, cz = math.floor(px / self.chunk_size), math.floor(pz / self.chunk_size)
-            for k in self._window(cx, cz, self.col_radius):
-                if k in self.all_by_chunk:
-                    keys.add(k)
-        return frozenset(keys)
+    def _point_chunk(self, x, z):
+        return math.floor(x / self.chunk_size), math.floor(z / self.chunk_size)
 
-    def _local_colliders_for_chunks(self, chunk_keys: frozenset[tuple[int, int]], box_collider_cls) -> list:
-        cols = []
-        for k in sorted(chunk_keys):
-            for b in self.all_by_chunk.get(k, ()):
-                cols.append(box_collider_cls(b[0], b[1], b[2] * 0.5, b[3] * 0.5, "macro-building", height=b[4]))
-        return cols
+    def _build_group(self, key):
+        return tuple(
+            self._box_collider_cls(b[0], b[1], b[2]*0.5, b[3]*0.5, "macro-building", height=b[4])
+            for b in self.all_by_chunk[key]
+        )
 
-    def initial_payload(self, x: float, z: float, box_collider_cls, extra_points=()) -> tuple[dict, list]:
-        cx, cz = math.floor(x / self.chunk_size), math.floor(z / self.chunk_size)
-        self.focus_chunk = (cx, cz)
-        self.loaded_keys = {k for k in self._window(cx, cz, self.view_radius) if k in self.chunks}
-        self.col_chunks = self._collision_chunks_for_points([(x, z), *extra_points])
-        payload = {
+    def _remember_group(self, key, group):
+        self._warm_colliders[key] = group
+        if len(self._warm_colliders) > self._warm_limit:
+            self._warm_colliders.popitem(last=False)
+
+    def collision_group(self, key, *, swept_move):
+        """Probing a distant movement sample never shifts another actor's window."""
+        group = self._active_colliders.get(key)
+        if group is None and swept_move:
+            group = self._warm_colliders.get(key)
+            if group is None:
+                group = self._build_group(key)
+                self._remember_group(key, group)
+        return group
+
+    def _collision_update(self, points, box_collider_cls):
+        if "survey" in self.manifest:
+            return None  # Geographic AABBs are visual only.
+        self._box_collider_cls = box_collider_cls
+        actor_chunks = frozenset(self._point_chunk(x, z) for x, z in points)
+        if actor_chunks == self._actor_chunks:
+            return None
+        self._actor_chunks = actor_chunks
+        desired = frozenset(
+            k for cx, cz in actor_chunks for k in self._window(cx, cz, self.col_radius)
+            if k in self.all_by_chunk
+        )
+        if desired == self.col_chunks:
+            return None
+        active = {}
+        for k in sorted(desired):
+            active[k] = self._active_colliders.get(k)
+            if active[k] is None:
+                active[k] = self._warm_colliders.pop(k, None) or self._build_group(k)
+        for k in self.col_chunks - desired:
+            self._remember_group(k, self._active_colliders[k])
+        self._active_colliders = active
+        self.col_chunks = desired
+        return [c for group in active.values() for c in group]
+
+    def _visual_delta(self, previous_keys):
+        return {
+            "focus_chunk": list(self.focus_chunk),
+            "add": {self._key_str(k): self.chunks[k] for k in sorted(self.loaded_keys - previous_keys)},
+            "remove": [self._key_str(k) for k in sorted(previous_keys - self.loaded_keys)],
+        }
+
+    def _visual_snapshot(self):
+        return {
             "extent": self.manifest["extent"],
             "seed": self.manifest["seed"],
             "chunk_size": self.chunk_size,
@@ -1724,32 +1879,104 @@ class MacroDistrictStreamer:
             "parks": self.manifest["parks"],
             "corridors": self.manifest["corridors"],
             "skyline": self.skyline,
-            "chunks": {self._key_str(k): self.chunks[k] for k in self.loaded_keys},
-            "focus_chunk": [cx, cz],
+            "chunks": {self._key_str(k): self.chunks[k] for k in sorted(self.loaded_keys)},
+            "focus_chunk": list(self.focus_chunk),
             "total_buildings": len(self.manifest["buildings"]),
+            **({"survey": self.manifest["survey"]} if "survey" in self.manifest else {}),
         }
-        return payload, self._local_colliders_for_chunks(self.col_chunks, box_collider_cls)
 
-    def update_focus(self, x: float, z: float, box_collider_cls, extra_points=()) -> tuple[dict | None, list | None]:
-        cx, cz = math.floor(x / self.chunk_size), math.floor(z / self.chunk_size)
-        delta = None
-        if (cx, cz) != self.focus_chunk:
-            self.focus_chunk = (cx, cz)
-            desired = {k for k in self._window(cx, cz, self.view_radius) if k in self.chunks}
-            added = desired - self.loaded_keys
-            removed = self.loaded_keys - desired
-            self.loaded_keys = desired
-            delta = {
-                "focus_chunk": [cx, cz],
-                "add": {self._key_str(k): self.chunks[k] for k in added},
-                "remove": [self._key_str(k) for k in removed],
-            }
-        desired_col = self._collision_chunks_for_points([(x, z), *extra_points])
-        cols = None
-        if desired_col != self.col_chunks:
-            self.col_chunks = desired_col
-            cols = self._local_colliders_for_chunks(desired_col, box_collider_cls)
-        return delta, cols
+    def consume_visual(self):
+        """Serialize what the client needs now, not every intermediate focus move."""
+        current = self.focus_chunk, self.loaded_keys
+        previous = self._published_visual
+        if current == previous:
+            return {}
+        if previous is None:
+            payload = {"macro_city": self._visual_snapshot()}
+        else:
+            payload = {"macro_chunks": self._visual_delta(previous[1])}
+        self._published_visual = current
+        return payload
+
+    def initial_payload(self, x: float, z: float, box_collider_cls, extra_points=()) -> tuple[dict, list]:
+        cx, cz = self.focus_chunk = self._point_chunk(x, z)
+        self._nominal_keys = frozenset(self._window(cx, cz, self.view_radius).intersection(self.chunks))
+        self.loaded_keys = self._nominal_keys
+        self._focus_position = (x, z)
+        self.col_chunks = self._actor_chunks = frozenset()
+        self._active_colliders = {}
+        self._warm_colliders.clear()
+        self._published_visual = None
+        self._last_points = ((x, z), *extra_points)
+        cols = self._collision_update(self._last_points, box_collider_cls)
+        return self._visual_snapshot(), cols or []
+
+    def update_focus(self, x: float, z: float, box_collider_cls, extra_points=(), *, emit_delta=True):
+        points = ((x, z), *extra_points)
+        if points == self._last_points:
+            return None, None
+        self._last_points = points
+        cx, cz = self._point_chunk(x, z)
+        previous_focus = self.focus_chunk
+        previous_keys = self.loaded_keys
+        self.focus_chunk = (cx, cz)
+        if self.focus_chunk != previous_focus:
+            self._nominal_keys = frozenset(self._window(cx, cz, self.view_radius).intersection(self.chunks))
+        if (x, z) != self._focus_position:
+            self._focus_position = (x, z)
+            if self.unload_margin and previous_keys - self._nominal_keys:
+                # Load the nominal window immediately. Hold only neighboring
+                # strips already in memory while near their departure edge.
+                size = self.chunk_size
+                limit = self.view_radius * size + self.unload_margin
+                self.loaded_keys = self._nominal_keys | {
+                    (kx, kz) for kx, kz in previous_keys - self._nominal_keys
+                    if max(kx * size - x, x - (kx + 1) * size,
+                           kz * size - z, z - (kz + 1) * size) <= limit
+                }
+            else:
+                self.loaded_keys = self._nominal_keys
+        cols = self._collision_update(points, box_collider_cls)
+        changed = self.focus_chunk != previous_focus or self.loaded_keys != previous_keys
+        return (self._visual_delta(previous_keys) if emit_delta and changed else None), cols
+
+
+def _compile_tokyo_footings(builder, prop_geometry, cell_pitch_ranges):
+    # The VEC1 shallow ground band (-.35 < Y < .45) also thins legacy
+    # structure cells centered on Y=0. Their top was buried in the pavement,
+    # leaving a horizontal gap to the next façade course. Re-author those
+    # existing structural cells, not a non-destructible skirt or collider.
+    # These widths match ArenaBridge's core/outer Tokyo façade budgets.
+    core_wall, outer_wall, lod_edge = 3.68, 5.85, 160.
+    for geo in prop_geometry:
+        if geo.collider.label not in ("midrise", "skyscraper"):
+            continue
+        rows = range(geo.start, geo.stop)
+        glyphs = builder.glyphs
+        footing = [i for i in rows if abs(glyphs[i].position[1]) < 1.e-6]
+        if not footing:
+            continue  # Already-grounded authored structures use their own pitch.
+        next_y = min((glyphs[i].position[1] for i in rows if glyphs[i].position[1] > .5), default=None)
+        if next_y is None:
+            continue
+        # Quantization can change either face by centimetres. A small real
+        # overlap makes footing stable under the same packed width as collision.
+        runs = []
+        for i in footing:
+            x, _, z = glyphs[i].position
+            outer = max(abs(x), abs(z)) > lod_edge
+            upper_width = outer_wall if outer else core_wall
+            top = next_y - upper_width * .5 + .12
+            width = outer_wall if outer or top + .13 > 3.98 else 3.98
+            center_y = max(.48, top - width * .5)
+            glyphs[i] = replace(glyphs[i], position=(x, center_y, z))
+            if runs and runs[-1][1] == i and runs[-1][2] == width:
+                a, _, pitch = runs.pop()
+                runs.append((a, i + 1, pitch))
+            else:
+                runs.append((i, i + 1, width))
+        cell_pitch_ranges.extend(runs)
+
 
 def build_scene_world(blueprint: SceneBlueprint, *, boss_preset: str | None = None, solid_roofs=False):
     """Compile a SceneBlueprint into a full WorldData + AtmosphereSettings + SpatialChunkIndex."""
@@ -1758,12 +1985,33 @@ def build_scene_world(blueprint: SceneBlueprint, *, boss_preset: str | None = No
     builder = world_game._GeometryBuilder()
     colliders = []
     prop_geometry = []
+    cell_pitch_ranges = []
     auto_lights: list[chunk_culling.PointLight] = list(blueprint.atmosphere.point_lights)
     flat_ground = lambda _x, _z: 0.0
 
     tokyo = blueprint.scene_id == TOKYO_SCENE_ID
     pcfg = blueprint.procedural_city
-    if tokyo:
+    ward_streamer = None
+    ward_initial_arrs = None
+    if blueprint.scene_id == "rift_7000":
+        import sweep_course
+        _add_flat_city_ground(builder,32.,[],0.)
+        sweep_course.compile_lane(builder,colliders,prop_geometry,cell_pitch_ranges,
+                                  world_game.BoxCollider,PropGeometry)
+    elif blueprint.scene_id == "shibuya_ward_2025":
+        import shibuya_ward_battle as shibuya_ward
+        ward_streamer, ward_initial_arrs = shibuya_ward.compile_initial_pool(builder, blueprint)
+        ward_props = []
+        for idx, (cx, cz, hw, hd, ch, start, stop, label) in enumerate(ward_initial_arrs["colliders_meta"]):
+            bc = world_game.BoxCollider(cx, cz, hw, hd, label, height=ch)
+            colliders.append(bc)
+            prop_geometry.append(PropGeometry(idx, bc, start, stop))
+            ward_props.append({"kind": "survey_shell", "vector_only": True})
+        blueprint.props[:] = ward_props
+    elif blueprint.scene_id == "shibuya_scramble":
+        import shibuya_scramble_battle as scramble
+        cell_pitch_ranges.append(scramble.compile_ground(builder, blueprint))
+    elif tokyo:
         _add_tokyo_flat_city_ground(builder, blueprint.extent, blueprint.crosswalks, blueprint.floor_center_y, road_half_width=blueprint.road_half_width)
     else:
         _add_flat_city_ground(
@@ -1776,6 +2024,7 @@ def build_scene_world(blueprint: SceneBlueprint, *, boss_preset: str | None = No
         )
 
     # Opt-in experimental skyline; legacy maps retain their authored builders.
+    metric_props = blueprint.scene_id == "tokyo_10km"
     macro = blueprint.scene_id == "shibuya_metropolis"
     tower_builder = _add_tokyo_skyscraper if tokyo else (_add_macro_skyscraper if macro else (_add_skyscraper if pcfg else _add_legacy_skyscraper))
     midrise_builder = _add_tokyo_midrise_block if tokyo else (_add_macro_midrise_block if macro else _add_midrise_block)
@@ -1784,7 +2033,10 @@ def build_scene_world(blueprint: SceneBlueprint, *, boss_preset: str | None = No
     for prop_index, prop in enumerate(blueprint.props):
         start, collider_start = len(builder.glyphs), len(colliders)
         kind = str(prop.get("kind", "skyscraper")).lower()
-        if solid_roofs and prop.get("structure") == "bonded_shibuya_v1":
+        if kind == "survey_shell" and blueprint.scene_id == "shibuya_scramble":
+            scramble.add_shell(builder, colliders, prop, world_game.BoxCollider)
+            cell_pitch_ranges.append((start, len(builder.glyphs), scramble.CELL))
+        elif solid_roofs and prop.get("structure") == "bonded_shibuya_v1":
             import shibuya_bonded_buildings
             shibuya_bonded_buildings.add_building(builder, colliders, prop, world_game.BoxCollider)
         elif kind == "skyscraper":
@@ -1792,7 +2044,7 @@ def build_scene_world(blueprint: SceneBlueprint, *, boss_preset: str | None = No
         elif kind == "streetlamp":
             _add_streetlamp(builder, colliders, prop, world_game.CircleCollider, auto_lights)
         elif kind == "train_car":
-            _add_train_car(builder, colliders, prop, world_game.BoxCollider)
+            _add_train_car(builder, colliders, prop, world_game.BoxCollider, metric=metric_props)
         elif kind == "midrise" and solid_roofs and prop.get("structure") == "bonded_arcade_v1":
             import bonded_structure
             bonded_structure.add_arcade(builder, colliders, prop, world_game.BoxCollider)
@@ -1810,7 +2062,9 @@ def build_scene_world(blueprint: SceneBlueprint, *, boss_preset: str | None = No
         elif kind == "skybridge":
             _add_skybridge(builder, colliders, prop, world_game.BoxCollider, auto_lights)
         elif kind == "arcade_gate":
-            _add_arcade_gate(builder, colliders, prop, world_game.BoxCollider, auto_lights)
+            cell_pitch_ranges.extend(_add_arcade_gate(
+                builder, colliders, prop, world_game.BoxCollider, auto_lights, metric=metric_props,
+            ))
         elif kind == "subway_entrance":
             _add_subway_entrance(builder, colliders, prop, world_game.BoxCollider, auto_lights)
         elif kind == "street_tree":
@@ -1820,7 +2074,7 @@ def build_scene_world(blueprint: SceneBlueprint, *, boss_preset: str | None = No
         elif tokyo and kind == "street_kiosk":
             _add_tokyo_street_kiosk(builder, colliders, prop, world_game.BoxCollider, auto_lights)
         elif kind == "traffic_gantry":
-            _add_traffic_gantry(builder, colliders, prop, world_game.CircleCollider, auto_lights)
+            _add_traffic_gantry(builder, colliders, prop, world_game.CircleCollider, auto_lights, metric=metric_props)
         elif kind == "street_kiosk":
             _add_street_kiosk(builder, colliders, prop, world_game.BoxCollider, auto_lights)
         elif kind == "mesh":
@@ -1829,6 +2083,7 @@ def build_scene_world(blueprint: SceneBlueprint, *, boss_preset: str | None = No
             prop_geometry.append(PropGeometry(prop_index, colliders[-1], start, len(builder.glyphs)))
 
     # 2b) Procedural 1km noise-driven outer city + elevated expressways
+    macro = None
     if pcfg:
         _add_procedural_noise_city(
             builder, colliders, prop_geometry,
@@ -1838,6 +2093,9 @@ def build_scene_world(blueprint: SceneBlueprint, *, boss_preset: str | None = No
         if macro:
             for hb in macro["buildings"][:16]:
                 colliders.append(world_game.BoxCollider(hb[0], hb[1], hb[2] * 0.5, hb[3] * 0.5, "shinjuku-landmark", height=hb[4]))
+
+    if metric_props:
+        _compile_tokyo_footings(builder, prop_geometry, cell_pitch_ranges)
 
     # 3) Bake local point lights into static scene architecture glyphs before adding Boss
     if auto_lights and builder.glyphs:
@@ -1869,6 +2127,14 @@ def build_scene_world(blueprint: SceneBlueprint, *, boss_preset: str | None = No
     else:
         boss = world_boss.add_colossus(builder, flat_ground, ax, az)
 
+    macro_promo_span = None
+    if solid_roofs and blueprint.scene_id == "shibuya_scramble":
+        import impact_subcells
+        impact_subcells.reserve(builder)
+    elif blueprint.scene_id == "tokyo_10km":
+        import macro_proxy_promoter
+        macro_promo_span = macro_proxy_promoter.reserve(builder)
+
     entity = glyph_vectors.VectorEntity(
         identifier=f"scene-{blueprint.scene_id}",
         name=blueprint.name,
@@ -1893,6 +2159,8 @@ def build_scene_world(blueprint: SceneBlueprint, *, boss_preset: str | None = No
         start=blueprint.start,
         stats={"scene_id": blueprint.scene_id, "glyphs": len(builder.glyphs), "colliders": len(colliders)},
         prop_geometry=tuple(prop_geometry),
+        cell_pitch_ranges=tuple(cell_pitch_ranges),
+        macro_metropolis=macro,
     )
     atmo = chunk_culling.AtmosphereSettings(
         sky_top=blueprint.atmosphere.sky_top,
@@ -1904,6 +2172,12 @@ def build_scene_world(blueprint: SceneBlueprint, *, boss_preset: str | None = No
         weather_intensity=blueprint.atmosphere.weather_intensity,
         point_lights=tuple(auto_lights),
     )
+    if ward_streamer is not None:
+        import shibuya_ward_battle as shibuya_ward
+        shibuya_ward.register_runtime(world_data, ward_streamer, ward_initial_arrs)
+    if macro_promo_span is not None:
+        import macro_proxy_promoter
+        macro_proxy_promoter.register_runtime(world_data, macro_promo_span[0], macro_promo_span[1])
     chunk_index = chunk_culling.SpatialChunkIndex(
         np.asarray([g.position for g in builder.glyphs], dtype=np.float32), chunk_size=32.0
     )

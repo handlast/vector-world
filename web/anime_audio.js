@@ -1,3 +1,6 @@
+import { organicJitter } from "./procedural_noise.js";
+import { OrbFoley } from "./orb_foley.js";
+
 /**
  * Refined Web Audio synthesizer for Japanese anime combat & chanting SFX.
  * Routed through a soft low-pass filter + dynamics compressor with per-type cooldowns
@@ -11,6 +14,7 @@ export class AnimeAudioSynth {
     this.muted = false;
     this.lastCueId = 0;
     this.lastPlayedByKind = new Map();
+    this.orbFoley = new OrbFoley(this);
     const unlock = () => this.unlock();
     window.addEventListener("pointerdown", unlock, { passive: true });
     window.addEventListener("keydown", unlock, { passive: true });
@@ -48,6 +52,7 @@ export class AnimeAudioSynth {
       sfxGain.gain.value = 0.85;
       sfxGain.connect(comp);
       this.sfxBus = sfxGain;
+      this.orbFoley.unlock(this.ctx);
     } catch {
       this.ctx = null;
       this.master = null;
@@ -56,6 +61,7 @@ export class AnimeAudioSynth {
 
   toggleMute() {
     this.muted = !this.muted;
+    if (this.muted) this.orbFoley.stop();
     return this.muted;
   }
 
@@ -70,6 +76,7 @@ export class AnimeAudioSynth {
 
   playCue(cue) {
     if (this.muted || !this.ctx || !this.master || this.ctx.state !== "running") return;
+    if (this.orbFoley.cue(cue)) return;
     const nowMs = performance.now();
     const lastMs = this.lastPlayedByKind.get(cue.kind) ?? 0;
     if (nowMs - lastMs < 130) return;
@@ -242,11 +249,75 @@ export class AnimeAudioSynth {
    * Overwatch-style tiered hit confirmation SFX ("light" | "heavy" | "crit" | "kill").
    * Pitch gently rises across combo hits for crisp tactile escalation.
    */
+  _jitter(spread = 0.055, seed = 0) {
+    this._audioStep = ((this._audioStep ?? 0) + 1) % 4096;
+    return organicJitter(this._audioStep, spread, Math.floor((Number(seed) || 0) * 997));
+  }
+
   playFpsHit(tier = "light", combo = 1) {
     if (!this._sfxReady(`fps_hit_${tier}`, 28)) return;
     const ctx = this.ctx;
     const now = ctx.currentTime;
-    const pitchBoost = 1 + Math.min(6, Math.max(0, combo - 1)) * 0.032;
+    const pitchBoost = (1 + Math.min(6, Math.max(0, combo - 1)) * 0.032) * this._jitter(0.045, combo);
+
+    if (tier === "guarded") {
+      const clink = ctx.createOscillator();
+      const overtone = ctx.createOscillator();
+      const gain = ctx.createGain();
+      clink.type = "triangle";
+      overtone.type = "sine";
+      clink.frequency.setValueAtTime(1180 * pitchBoost, now);
+      clink.frequency.exponentialRampToValueAtTime(760, now + 0.075);
+      overtone.frequency.setValueAtTime(2240 * pitchBoost, now);
+      overtone.frequency.exponentialRampToValueAtTime(1620, now + 0.055);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.18, now + 0.004);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
+      clink.connect(gain);
+      overtone.connect(gain);
+      gain.connect(this.sfxBus);
+      clink.start(now); overtone.start(now);
+      clink.stop(now + 0.09); overtone.stop(now + 0.09);
+      return;
+    }
+
+    if (tier === "guard_break") {
+      const crack = ctx.createOscillator();
+      const crackGain = ctx.createGain();
+      crack.type = "sawtooth";
+      crack.frequency.setValueAtTime(2950 * pitchBoost, now);
+      crack.frequency.exponentialRampToValueAtTime(840, now + 0.14);
+      crackGain.gain.setValueAtTime(0.001, now);
+      crackGain.gain.linearRampToValueAtTime(0.24, now + 0.004);
+      crackGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+      crack.connect(crackGain).connect(this.sfxBus);
+      crack.start(now); crack.stop(now + 0.17);
+
+      const noise = ctx.createBufferSource();
+      noise.buffer = this._makeNoiseBuffer(0.22);
+      const bp = ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.setValueAtTime(3400 * this._jitter(0.07), now);
+      bp.Q.setValueAtTime(1.8, now);
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(0.001, now);
+      nGain.gain.linearRampToValueAtTime(0.26, now + 0.006);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.21);
+      noise.connect(bp).connect(nGain).connect(this.sfxBus);
+      noise.start(now);
+
+      const sub = ctx.createOscillator();
+      const subGain = ctx.createGain();
+      sub.type = "sine";
+      sub.frequency.setValueAtTime(145, now);
+      sub.frequency.exponentialRampToValueAtTime(48, now + 0.14);
+      subGain.gain.setValueAtTime(0.001, now);
+      subGain.gain.linearRampToValueAtTime(0.26, now + 0.005);
+      subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+      sub.connect(subGain).connect(this.sfxBus);
+      sub.start(now); sub.stop(now + 0.16);
+      return;
+    }
 
     // 1. Crisp OW transient tick (high-passed short snap)
     const tick = ctx.createOscillator();
@@ -328,6 +399,122 @@ export class AnimeAudioSynth {
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
     src.connect(bp).connect(gain).connect(this.sfxBus);
     src.start(now);
+  }
+
+  /** Titanfall-2 procedural parkour foley ("slide" | "wall_run" | "wall_kick" | "mantle" | "land"). */
+  playParkourFoley(kind = "land") {
+    if (!this._sfxReady(`parkour_${kind}`, kind === "wall_run" ? 90 : 60)) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const j = this._jitter(0.08);
+    if (kind === "slide") {
+      const noise = ctx.createBufferSource();
+      noise.buffer = this._makeNoiseBuffer(0.26);
+      const bp = ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.setValueAtTime(1120 * j, now);
+      bp.frequency.exponentialRampToValueAtTime(400 * j, now + 0.24);
+      bp.Q.setValueAtTime(1.1, now);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.16, now + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+      noise.connect(bp).connect(g).connect(this.sfxBus);
+      noise.start(now);
+      return;
+    }
+    if (kind === "wall_kick" || kind === "wall_run") {
+      const thump = ctx.createOscillator();
+      const g = ctx.createGain();
+      thump.type = "triangle";
+      thump.frequency.setValueAtTime((kind === "wall_kick" ? 215 : 165) * j, now);
+      thump.frequency.exponentialRampToValueAtTime(56, now + 0.09);
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(kind === "wall_kick" ? 0.22 : 0.14, now + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.10);
+      thump.connect(g).connect(this.sfxBus);
+      thump.start(now); thump.stop(now + 0.11);
+      return;
+    }
+    if (kind === "mantle") {
+      for (const [offset, freq] of [[0, 320 * j], [0.095, 220 * j]]) {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(freq, now + offset);
+        osc.frequency.exponentialRampToValueAtTime(95, now + offset + 0.065);
+        g.gain.setValueAtTime(0.001, now + offset);
+        g.gain.linearRampToValueAtTime(0.16, now + offset + 0.008);
+        g.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.075);
+        osc.connect(g).connect(this.sfxBus);
+        osc.start(now + offset); osc.stop(now + offset + 0.08);
+      }
+      return;
+    }
+    this.playFpsLand(0.65);
+  }
+
+  /** THE FINALS 3-stage structural collapse audio ("tilt_start" | "shear_snap" | "heavy_impact"). */
+  playCollapseEvent(kind = "heavy_impact", mass = 40, seed = 0) {
+    if (!this._sfxReady(`collapse_${kind}`, kind === "heavy_impact" ? 160 : 120)) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const j = this._jitter(0.09, seed);
+    const weight = Math.max(0.45, Math.min(1.4, Math.sqrt(Math.max(10, Number(mass) || 30)) / 9));
+    if (kind === "tilt_start") {
+      const groan = ctx.createOscillator();
+      const lp = ctx.createBiquadFilter();
+      const g = ctx.createGain();
+      groan.type = "sawtooth";
+      groan.frequency.setValueAtTime(72 * j, now);
+      groan.frequency.exponentialRampToValueAtTime(45 * j, now + 0.44);
+      lp.type = "lowpass";
+      lp.frequency.setValueAtTime(250 * j, now);
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.16 * weight, now + 0.06);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+      groan.connect(lp).connect(g).connect(this.sfxBus);
+      groan.start(now); groan.stop(now + 0.50);
+      return;
+    }
+    if (kind === "shear_snap") {
+      const noise = ctx.createBufferSource();
+      noise.buffer = this._makeNoiseBuffer(0.18);
+      const bp = ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.setValueAtTime(1450 * j, now);
+      bp.Q.setValueAtTime(1.4, now);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.24 * weight, now + 0.005);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
+      noise.connect(bp).connect(g).connect(this.sfxBus);
+      noise.start(now);
+      return;
+    }
+    const sub = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    sub.type = "sine";
+    sub.frequency.setValueAtTime(64 * j, now);
+    sub.frequency.exponentialRampToValueAtTime(23, now + 0.36);
+    subGain.gain.setValueAtTime(0.001, now);
+    subGain.gain.linearRampToValueAtTime(0.28 * weight, now + 0.012);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.40);
+    sub.connect(subGain).connect(this.sfxBus);
+    sub.start(now); sub.stop(now + 0.42);
+
+    const rubble = ctx.createBufferSource();
+    rubble.buffer = this._makeNoiseBuffer(0.38);
+    const lp = ctx.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.setValueAtTime(540 * j, now);
+    lp.frequency.exponentialRampToValueAtTime(155, now + 0.36);
+    const rGain = ctx.createGain();
+    rGain.gain.setValueAtTime(0.001, now);
+    rGain.gain.linearRampToValueAtTime(0.22 * weight, now + 0.018);
+    rGain.gain.exponentialRampToValueAtTime(0.001, now + 0.37);
+    rubble.connect(lp).connect(rGain).connect(this.sfxBus);
+    rubble.start(now);
   }
 
   /** Grounded Apex landing thud scaled by fall speed. */

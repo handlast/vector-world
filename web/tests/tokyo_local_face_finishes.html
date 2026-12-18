@@ -1,0 +1,46 @@
+<!doctype html><meta charset="utf-8"><title>Tokyo tree face regression</title>
+<pre id="result">Running WebGL2 checks…</pre>
+<script type="importmap">{"imports":{"three":"../vendor/three/build/three.module.min.js"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { VectorArenaRenderer } from '../vector_renderer.js';
+
+// Open /tests/tokyo_local_face_finishes.html on the running game server.
+// For base slot 59, legacy MAT16 supplies the same LUT values without face overrides.
+const result=document.querySelector('#result');
+try {
+  const renderer=new THREE.WebGLRenderer({antialias:false});
+  renderer.setSize(64,64);
+  const scene=new THREE.Scene(), arena=new VectorArenaRenderer(scene);
+  const target=new THREE.WebGLRenderTarget(64,64);
+  const camera=new THREE.OrthographicCamera(-1.5,1.5,1.5,-1.5,.1,40);
+  function draw(slot,flags,axis,roll) {
+    const frame=new ArrayBuffer(42);
+    new Uint32Array(frame,0,6).set([0x31434556,flags,1,1,0,0]);
+    new Float32Array(frame,24,3).set([0,5,0]);
+    new Uint8Array(frame,36,4).set([100,76,56,85]);
+    new Uint16Array(frame,40,1)[0]=slot;
+    if(!arena.applyBinaryFrame(frame,'tokyo_10km')) throw Error('Frame rejected');
+    arena.setBuildingFrames(roll?{ranges:[[0,1,1]],children:[],
+      bases:[[1,0,0,0,1,0,0,0,1],[0,1,0,-1,0,0,0,0,1]]}:null);
+    camera.position.set(axis[0]*6,5+axis[1]*6,axis[2]*6);
+    camera.up.set(0,axis[1]?0:1,axis[1]?1:0);
+    camera.lookAt(0,5,0);camera.updateMatrixWorld();arena.prepareView(camera);
+    renderer.setRenderTarget(target);renderer.render(scene,camera);
+    const pixels=new Uint8Array(64*64*4);
+    renderer.readRenderTargetPixels(target,0,0,64,64,pixels);
+    return {pixels,calls:renderer.info.render.calls};
+  }
+  let checks=0;
+  for(const axis of [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]]) {
+    for(const [slot,roll] of [[59,false],[59,true],[52,false]]) {
+      const old=draw(slot,21,axis,roll), current=draw(slot,53,axis,roll);
+      const changed=old.pixels.some((v,i)=>v!==current.pixels[i]);
+      if(!old.calls || old.calls!==current.calls || changed!==(slot===59 && Boolean(roll?axis[0]:axis[1])))
+        throw Error(JSON.stringify({axis,slot,roll,changed,calls:[old.calls,current.calls]}));
+      checks++;
+    }
+  }
+  result.textContent=checks+' GPU face checks passed';
+} catch(error) { result.textContent='FAIL: '+error; throw error; }
+</script>

@@ -1,20 +1,58 @@
+// Resolve both edges by the physical number row: Shift+2 can go down as
+// "@" but come up as "2" when sprint is released first (and vice versa).
+export function arenaKey({ code, key }) {
+  return /^Digit[1-9]$/.test(code) ? code.slice(-1) : key.toLowerCase();
+}
+
+// All duel commands, including shortcuts that implicitly take control.
+// R and N have separate routing below: neither can transfer control.
+export function isDuelKey(key) {
+  return /^[wasdqezjb1-9 ]$|^shift$|^arrow/.test(key);
+}
+
+export function roundKeyCommand(key, mode, state, playerId) {
+  if (key === "n") return { type: "reset" };
+  if (key !== "r" || mode !== "player" || state?.winner || !playerId) return null;
+  const status = state?.actors?.find(a => a.id === playerId)?.domain_status;
+  const repair = status?.arm_rct && !(status.burnout_remaining > 0);
+  return { type: repair ? "rct_arm_recovery" : "rct_ct_recovery", actor_id: playerId };
+}
+
 // Input intent only. The bridge always owns the player's position and sweeps:
 // no client-side blink, movement extrapolation or collision proxy.
 export class FpsControls {
   constructor() { this.clear(); }
   clear() {
+    this.stopWalkClock();
     this.contacts = new Map();
     this.forward = 0;
     this.strafe = 0;
     this.nextStep = 0;
   }
-  // The server applies one fixed displacement per command. Carry fractional
+  // Keep refreshing live intent at the old 45 ms cadence. Carry fractional
   // frame time across steps, without replaying a backlog after a stall.
   stepDue(now) {
     if (now < this.nextStep) return false;
     const interval = 45;
     this.nextStep = (now - this.nextStep >= interval ? now : this.nextStep) + interval;
     return true;
+  }
+  // Fill gaps between renders with one wake-up, never a queue of movement
+  // packets. The wake-up must sample current input (including yaw) again.
+  walkDue(now, wake) {
+    const due = this.stepDue(now);
+    if (due) this.stopWalkClock(); // a frame/key event beat the timer
+    if (this.walkTimer == null) {
+      this.walkTimer = setTimeout(() => {
+        this.walkTimer = null;
+        wake();
+      }, Math.ceil(this.nextStep - now));
+    }
+    return due;
+  }
+  stopWalkClock() {
+    if (this.walkTimer != null) clearTimeout(this.walkTimer);
+    this.walkTimer = null;
   }
   axes(keys) {
     const f = Number(keys.has("w")) - Number(keys.has("s")) + this.forward;
@@ -40,7 +78,7 @@ export class FpsControls {
       this.strafe = len ? speed*dx/len : 0;
       this.forward = len ? -speed*dy/len : 0;
     }
-    if (!c.dragged || (c.role !== "look" && c.role !== "mouseAim")) return null;
+    if (!c.dragged || !["look","mouseAim","mouseClick"].includes(c.role)) return null;
     // Restore motion accumulated while distinguishing a tap from a drag.
     return wasDragging ? [mx, my] : [dx, dy];
   }
@@ -62,14 +100,15 @@ export function lookAfterDelta(yaw,pitch,dx,dy,touch=false) {
   return [yaw-dx*sx, Math.min(1.25,Math.max(-1.25,pitch-dy*sy))];
 }
 
-// Lock is obtained on click, not pointerdown. Its acquisition click must not
-// also attack. When lock is unsupported/denied the next click can attack and
-// a secondary drag can still look without discharging an equipped RMB skill.
-export function bindFpsPointers(canvas, input, { enabled, look, attack, secondary, releaseKeys }) {
+// A deliberate play gesture captures only. The first actual canvas tap
+// also swings once, even when the browser denies lock. An unlocked drag
+// only aims; locked clicks already dispatch on pointerdown.
+export function bindFpsPointers(canvas, input, { enabled, look, attack, secondary, releaseKeys, releaseWalk, hoverAim }) {
   const doc=canvas.ownerDocument, win=doc.defaultView;
   let fallback=false, wasLocked=false;
   const clear=()=>{ input.clear(); releaseKeys(); };
-  const lock=()=>{
+  const capture=()=>{
+    if (!enabled() || doc.pointerLockElement===canvas || fallback) return;
     if (!canvas.requestPointerLock) { fallback=true; return; }
     try { canvas.requestPointerLock()?.catch?.(()=>{fallback=true;}); }
     catch { fallback=true; }
@@ -77,6 +116,7 @@ export function bindFpsPointers(canvas, input, { enabled, look, attack, secondar
   doc.addEventListener("pointerlockerror",()=>{ fallback=true; });
   doc.addEventListener("pointerlockchange",()=>{
     const locked=doc.pointerLockElement===canvas;
+    if (locked && !enabled()) { doc.exitPointerLock?.(); return; }
     if(wasLocked&&!locked) {clear(); fallback=false;}
     if(locked) fallback=false;
     wasLocked=locked;
@@ -89,7 +129,12 @@ export function bindFpsPointers(canvas, input, { enabled, look, attack, secondar
   // Mouse pointer lock intentionally uses mousemove (relative deltas are not
   // reliably available on pointermove in all browsers).
   win.addEventListener("mousemove",e=>{
-    if(enabled()&&doc.pointerLockElement===canvas) look(e.movementX,e.movementY,false);
+    // A held steering key can aim immediately after play=1, before the first
+    // capture click. Drags already deliver pointermove; never consume twice.
+    if (enabled() && (doc.pointerLockElement===canvas ||
+        (!doc.pointerLockElement && !e.buttons && hoverAim?.()))) {
+      look(e.movementX,e.movementY,false);
+    }
   });
   canvas.addEventListener("contextmenu",e=>{if(enabled())e.preventDefault();});
   canvas.addEventListener("pointerdown",e=>{
@@ -102,6 +147,7 @@ export function bindFpsPointers(canvas, input, { enabled, look, attack, secondar
     } else if(doc.pointerLockElement===canvas){
       if(e.button===0)attack(); else if(e.button===2)secondary();
     } else if(e.button===2||e.button===0){
+      canvas.focus?.({preventScroll:true});
       input.start(e.pointerId,e.button===2?"mouseAim":"mouseClick",e.clientX,e.clientY);
       canvas.setPointerCapture(e.pointerId);
     }
@@ -115,10 +161,17 @@ export function bindFpsPointers(canvas, input, { enabled, look, attack, secondar
     if(!enabled()){input.end(e.pointerId);return;}
     const delta=input.motion(e.pointerId,e.clientX,e.clientY);
     if(delta && (delta[0] || delta[1]))look(...delta,e.pointerType==="touch");
+    const walked=input.contacts.get(e.pointerId)?.role==="walk";
     const role=input.end(e.pointerId);
+    if(walked)releaseWalk?.();
     if(role==="look")attack();
     else if(role==="mouseAim")secondary();
-    else if(role==="mouseClick") { if(fallback)attack();else lock(); }
+    else if(role==="mouseClick") { attack(); capture(); }
   });
-  for(const type of ["pointercancel","lostpointercapture"])canvas.addEventListener(type,e=>input.end(e.pointerId));
+  for(const type of ["pointercancel","lostpointercapture"])canvas.addEventListener(type,e=>{
+    const walked=input.contacts.get(e.pointerId)?.role==="walk";
+    input.end(e.pointerId);
+    if(walked)releaseWalk?.();
+  });
+  return { capture };
 }

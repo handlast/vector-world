@@ -30,58 +30,76 @@ export class WorldSlashOutputPass extends OutputPass {
     }`);
   }
 }
-const X_SECTIONS = 24;
 const WORLD_Z = new THREE.Vector3(0, 0, 1);
 const finite3 = p => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite);
 const VERTEX = `
+  uniform vec2 resolution;
   varying vec2 bladeUV;
-  varying vec4 screenPos;
-  varying vec4 centerPos;
+  varying vec2 screenOffset;
+  varying float halfWidth;
   void main() {
+    // Same centerline as SweptBlade. Only the thickness faces the eye: using
+    // a billboard for the whole cut would let it swivel when the camera moves.
+    vec4 center = projectionMatrix * modelViewMatrix * vec4(0., 0., 0., 1.);
+    vec4 axis = projectionMatrix * modelViewMatrix * vec4(1., .4, 0., 0.);
+    // The visual tips extend beyond the physical blade. Shorten that extra
+    // reach symmetrically if one tip would cross the eye; the actual core
+    // retains its own near gate below. Never stretch forward along velocity.
+    float safeSpan = (center.w - .85) / max(.0001, abs(axis.w));
+    float span = clamp(safeSpan, 1., abs(position.x));
+    vec4 clip = center + sign(position.x) * span * axis;
+    vec2 tangent = (axis.xy * center.w - center.xy * axis.w) * resolution;
+    float arc = length(tangent);
+    vec2 normal = vec2(-tangent.y, tangent.x) / max(arc, .0001);
+    // A fully edge-on or camera-crossing cut must not become a fullscreen quad.
+    float halfLength = .5 * arc / max(.0001, center.w * center.w);
+    float nearGate = smoothstep(.25, .85, center.w - abs(axis.w));
+    float areaGate = nearGate * smoothstep(1., 6., halfLength);
+    // More reach, not a thicker beam. Preserve a legible hairline at distance.
+    halfWidth = clamp(.018 * span * halfLength, 2.20, 6.) * areaGate;
+    clip.xy += normal * (2. * uv.y - 1.) * (2. * halfWidth) * clip.w / resolution;
+    gl_Position = clip;
     bladeUV = uv;
-    vec4 center = modelViewMatrix*vec4(0.,0.,0.,1.);
-    centerPos = projectionMatrix*center;
-    screenPos = projectionMatrix*modelViewMatrix*vec4(position,1.);
-    gl_Position = screenPos;
+    // Interpolate in homogeneous space. A perspective-correct varying of an
+    // already divided offset would shift the fade *off* the center obliquely.
+    screenOffset = clip.xy - clip.w * center.xy / max(.001, center.w);
   }
 `;
 const FRAGMENT = `
   uniform float strength;
+  uniform float front;
   varying vec2 bladeUV;
-  varying vec4 screenPos;
-  varying vec4 centerPos;
+  varying vec2 screenOffset;
+  varying float halfWidth;
   void main() {
-    // Prevent a near-plane intersection from ever inverting the entire viewport.
-    if (centerPos.w < 0.8) discard;
-    vec2 offset = screenPos.xy/screenPos.w-centerPos.xy/centerPos.w;
-    float areaGate = 1.-smoothstep(.30,.47,length(offset));
-    float mid = abs(bladeUV.y*2.-1.);
-    float ink = 1.-smoothstep(.67,1.,mid);
-    float k = ink*areaGate*strength;
+    // The tip crosses once, leaving a thinner incision. The two edges share
+    // one width function, keeping their midpoint on the exact physical axis.
+    float t = bladeUV.x;
+    float behind = front - t;
+    float tip = 1. - smoothstep(.035, .34, behind);
+    float taper = smoothstep(0., .30, t) * smoothstep(0., .24, 1. - t);
+    float width = halfWidth * sqrt(taper) * (.65 + .35 * tip)
+      * smoothstep(0., .060, behind);
+    float edge = abs(2. * bladeUV.y - 1.) * halfWidth;
+    float ink = 1. - smoothstep(max(0., width - .72), width + .20, edge);
+    float areaGate = 1. - smoothstep(.68, .93, length(screenOffset) * gl_FragCoord.w);
+    float k = ink * areaGate * strength * smoothstep(0., .45, width);
     if (k < .008) discard;
-    gl_FragColor=vec4(0.,0.,0.,-k);
+    gl_FragColor = vec4(0.,0.,0.,-k);
   }
 `;
 
 function seamGeometry() {
-  const vertices=[],uv=[],idx=[];
-  for (let i=0;i<=X_SECTIONS;i++) {
-    const t=i/X_SECTIONS, x=t*2-1;
-    const aperture=Math.pow(Math.max(0,1-Math.abs(x)),.75)*(1.0+.24*x);
-    const notch=(Math.sin(t*17.+.4)*.028+Math.sin(t*32.+1.5)*.012)*aperture;
-    // A planar fracture in the blade plane, not a pipe pointing out of the palm.
-    // Rear lip pulls away in depth so the silhouette also reads from the side.
-    vertices.push(x, x*.40+notch-aperture*.13, -aperture*.16,
-                  x, x*.40+notch+aperture*.11,  aperture*.04);
-    uv.push(t,0,t,1);
-    const j=i*2;
-    if (i<X_SECTIONS) idx.push(j,j+1,j+2,j+1,j+3,j+2);
-  }
-  const g=new THREE.BufferGeometry();
-  g.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
-  g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
-  g.setIndex(idx);
-  return g;
+  // Duplicate the centerline only for signed screen-width extrusion in VERTEX.
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute([
+    -1,-.4,0, -1,-.4,0, 1,.4,0, 1,.4,0
+  ], 3));
+  g.setAttribute("uv", new THREE.Float32BufferAttribute([0,0, 0,1, 1,0, 1,1], 2));
+  g.setIndex([0,1,2, 1,3,2]);
+  // Expand the visual silhouette only. This also gives Three the correct
+  // culling bounds; shot.radius, the lock and contact receipts are untouched.
+  return g.scale(2.5, 2.5, 1);
 }
 
 export function isWorldSlashShot(shot) {
@@ -95,7 +113,8 @@ export class WorldSlashNegative {
   constructor(reducedMotion=()=>globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ?? false) {
     this.reducedMotion=reducedMotion;
     const mat=new THREE.ShaderMaterial({
-      vertexShader:VERTEX,fragmentShader:FRAGMENT,uniforms:{strength:{value:0}},
+      vertexShader:VERTEX,fragmentShader:FRAGMENT,
+      uniforms:{strength:{value:0},front:{value:0},resolution:{value:new THREE.Vector2(1,1)}},
       transparent:true,depthTest:true,depthWrite:false,side:THREE.DoubleSide,toneMapped:false,
       blending:THREE.CustomBlending,blendEquation:THREE.AddEquation,
       blendSrc:THREE.ZeroFactor,blendDst:THREE.OneFactor,
@@ -107,6 +126,11 @@ export class WorldSlashNegative {
     this.mesh=new THREE.Mesh(seamGeometry(),mat);
     this.mesh.name='world-slash-local-negative';
     this.mesh.renderOrder=8;
+    const viewport = new THREE.Vector4();
+    this.mesh.onBeforeRender = renderer => {
+      renderer.getCurrentViewport(viewport);
+      mat.uniforms.resolution.value.set(Math.max(1, viewport.z), Math.max(1, viewport.w));
+    };
     this.direction=new THREE.Vector3();
     this.reset();
   }
@@ -116,6 +140,7 @@ export class WorldSlashNegative {
     this.tail=null;
     this.mesh.visible=false;
     this.mesh.material.uniforms.strength.value=0;
+    this.mesh.material.uniforms.front.value=0;
   }
   sync(shot){
     if (!isWorldSlashShot(shot)){
@@ -142,7 +167,10 @@ export class WorldSlashNegative {
       if(this.tail>=.12){this.reset();return;}
     }
     // A single release beat with a gentle decay (no oscillations or strobe).
-    const reduced=this.reducedMotion(), hold=reduced ? .07 : .16, end=reduced ? .18 : .36;
+    const reduced=this.reducedMotion(), hold=reduced ? .07 : .115, end=reduced ? .18 : .30;
+    // Start slightly open so even the first observed sample has a visible tip.
+    // Same-shot WS packets update the pose without restarting the reveal.
+    this.mesh.material.uniforms.front.value = reduced ? 1.4 : Math.min(1.4, .13 + this.age / .085);
     const alpha=Math.max(0,Math.min(1,(end-this.age)/(end-hold)))*(reduced ? .32 : 1.0)
       *(this.tail===null?1:1-this.tail/.12);
     this.mesh.material.uniforms.strength.value=alpha;

@@ -5,6 +5,34 @@ import web_bridge
 
 
 class WebBridgeTest(unittest.TestCase):
+    def test_live_clock_short_hitch_recovery_does_not_replay_input_or_override_training(self):
+        bridge = web_bridge.ArenaBridge("shibuya_scramble", materials1024=True)
+        self.addCleanup(bridge.close)
+        actor = bridge._duelist("gojo_satoru")
+        opponent = bridge._duelist("ryomen_sukuna")
+        opponent.freeze_remaining = 10.
+        def elapsed(dt):
+            before = bridge.game.elapsed
+            bridge.advance(dt)
+            return bridge.game.elapsed - before
+
+        self.assertAlmostEqual(elapsed(.12), .08)  # spectator unchanged
+        bridge.apply_command(dict(type="player_control", actor_id=actor.identifier,
+                                  active=True, continuous_walk=True, forward=1.))
+        before = actor.anchor
+        for _ in range(10):
+            self.assertAlmostEqual(elapsed(.12), .12)
+        self.assertEqual(actor.anchor, before)
+        self.assertIsNone(bridge._walk_intent)
+        self.assertAlmostEqual(elapsed(.16), .16)
+        self.assertAlmostEqual(elapsed(4.), .08)  # suspension, no backlog
+        self.assertAlmostEqual(elapsed(1/60), 1/60)
+        bridge.apply_command(dict(type="toggle_slowmo"))
+        self.assertAlmostEqual(elapsed(.12), .03)
+        for _ in range(2):  # repeated T before the next snapshot is idempotent
+            bridge.apply_command(dict(type="toggle_slowmo", restore_only=True))
+            self.assertAlmostEqual(elapsed(.12), .12)
+
     def test_required_state_stream_has_no_ghost_colossus(self):
         bridge = web_bridge.ArenaBridge()
         try:
@@ -112,8 +140,14 @@ class WebBridgeTest(unittest.TestCase):
             manager = bridge.game.domain_manager
             shrine = manager.active[sukuna.identifier]
             hp_before, sustain_before = sukuna.hp, shrine.maintain_hp
-            self.assertTrue(bridge.apply_command({"type": "cast_skill", "actor_id": gojo.identifier,
-                                                  "skill": "black_flash"})["ok"])
+            gx, gz = gojo.anchor
+            sukuna.anchor = (gx + 2.2, gz)
+            sukuna.base_y = gojo.base_y
+            # Stage an unguarded opening; successful counters cannot proc Black Flash.
+            sukuna._tactical_active_timer = 0.0
+            gojo._force_next_black_flash = True  # test-only deterministic proc
+            contact = bridge.apply_command({"type": "player_attack", "actor_id": gojo.identifier})
+            self.assertTrue(contact.get("black_flash"), contact)
             self.assertLess(sukuna.hp, hp_before)
             self.assertLess(shrine.maintain_hp, sustain_before)
             self.assertEqual(shrine.barrier_hp, shrine.max_barrier_hp)

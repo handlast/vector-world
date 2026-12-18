@@ -216,6 +216,7 @@ class ProceduralSoundBank:
         self._busy_until: float = 0.0
         self._busy_priority: int = 0
         self._winsound_paths: dict[str, Path] = {}
+        self._preloaded = False
 
     @property
     def backend_name(self) -> str:
@@ -261,6 +262,33 @@ class ProceduralSoundBank:
             "domain": _synth_domain(),
             "fuga": _synth_fuga(),
         }
+
+    def preload(self) -> None:
+        """Prepare playback once, without emitting audio or consuming cooldowns."""
+        if self._preloaded or not self.enabled:
+            return
+        self.ensure_loaded()
+        self._probe_mixer()
+        if self._pg_mixer is not None:
+            for name in self._clips:
+                self._get_pg_sound(name)
+        elif _winsound is not None:
+            for name, wav in self._clips.items():
+                try:
+                    self._winsound_path(name, wav)
+                except OSError:
+                    # A read-only cache should not prevent entering a game.
+                    break
+        self._preloaded = True
+
+    def _winsound_path(self, name: str, wav: bytes) -> Path:
+        path = self._winsound_paths.get(name)
+        if path is None or not path.exists():
+            WIN_SOUND_CACHE.mkdir(parents=True, exist_ok=True)
+            path = WIN_SOUND_CACHE / f"{name}.wav"
+            path.write_bytes(wav)
+            self._winsound_paths[name] = path
+        return path
 
     def _get_pg_sound(self, name: str):
         if self._pg_mixer is None:
@@ -321,17 +349,12 @@ class ProceduralSoundBank:
         self._busy_priority = prio
         if _winsound is not None:
             try:
-                path = self._winsound_paths.get(name)
-                if path is None or not path.exists():
-                    WIN_SOUND_CACHE.mkdir(parents=True, exist_ok=True)
-                    path = WIN_SOUND_CACHE / f"{name}.wav"
-                    path.write_bytes(wav)
-                    self._winsound_paths[name] = path
+                path = self._winsound_path(name, wav)
                 _winsound.PlaySound(
                     str(path),
                     _winsound.SND_FILENAME | _winsound.SND_ASYNC | _winsound.SND_NODEFAULT,
                 )
-            except RuntimeError:
+            except (OSError, RuntimeError):
                 return False
         return True
 

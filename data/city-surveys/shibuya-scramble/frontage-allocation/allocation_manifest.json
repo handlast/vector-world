@@ -1,0 +1,198 @@
+{
+  "schema_version": "1.2",
+  "baseline_commit": "869812f",
+  "corridor_name": "涩谷站前西侧—中心街入口连续街面（道玄坂口 渋谷駅前ビル → 渋谷西村・大盛堂 → 中心街口 → QFRONT）",
+  "data_version": "shibuya2025-layout-v1",
+  "layout_file": "web/previews/shibuya-scramble/scramble_source_layout.json",
+  "raw_id_audit": {
+    "has_original_gml_or_osm_id": false,
+    "finding": "scripts/tokyo_survey/build_scramble_layout.py 仅按父轮廓中心点生成代理来源键 source_key（shibuya2025:<x>:<z>），未保留原始 PLATEAU gml_id / bldg_id；因此统计中按「来源组」口径表述，不把代理分组当真实建筑栋数。",
+    "identity_strategy": "使用 <data_version>:<sha256_12(归一化轮廓环 + 0.1m量化高度)> 作为唯一 part_id，不依赖数组下标、面积或中心点；若同一 part_id 重复出现或来源键与清单 source_group_id 不符，一律标冲突并留灰。"
+  },
+  "counts": {
+    "inventoried_source_groups": 8,
+    "inventoried_parts_total": 10,
+    "applied_source_groups": 6,
+    "applied_parts_total": 6,
+    "applied_parts_active": 6,
+    "applied_parts_proposed_first_batch": 0,
+    "gray_or_deferred_parts_total": 4,
+    "deferred_low_rise_retail_parts": 0,
+    "gray_excluded_slivers": 2,
+    "gray_excluded_uncertain": 2,
+    "scene_total_source_groups": 21,
+    "scene_total_parts": 23
+  },
+  "parts": [
+    {
+      "label": "P01",
+      "source_group_id": "shibuya2025:-57.64:33.12",
+      "part_id": "shibuya2025-layout-v1:f34fbe3d3adf",
+      "building_name": "渋谷駅前ビル（主楼）",
+      "height_m": 35.1,
+      "recommended_template": "street-commercial",
+      "status": "active_pilot",
+      "needs_building_override": true,
+      "override_notes": "东北转角 L'Occitane 1F 入口锚点、1F–2F 金色招牌带、9F 屋顶女儿墙；数据化配置于 template_instances.json",
+      "basis": "已核实 9F RC（OSM way/60739635，顶高 35.1m），1F–3F 沿街商铺（L'Occitane / auショップ）＋4F–9F 办公窗带，与 facade-reference 调研一致。",
+      "sources": [
+        "https://www.openstreetmap.org/way/60739635",
+        "https://prtimes.jp/main/html/rd/p/000000467.000011965.html",
+        "https://www.chintai-jimusho.com/building/46177/"
+      ],
+      "snapshot_index_note": "idx=9 (informational only; matching strictly uses part_id + source_group_id verification)"
+    },
+    {
+      "label": "P02",
+      "source_group_id": "shibuya2025:-57.64:33.12",
+      "part_id": "shibuya2025-layout-v1:e72291fdce40",
+      "building_name": "站前楼西侧切分副块（邻接副块，非主楼）",
+      "height_m": 35.1,
+      "recommended_template": null,
+      "status": "excluded_gray_sliver",
+      "needs_building_override": false,
+      "override_notes": "强制留灰，防止与主楼 P01 串样。",
+      "basis": "与主楼 P01 共享来源组（shibuya2025:-57.64:33.12），实为道路差分切出的邻接 3 层建筑范围（OSM way/155807221）副块，不可套用主楼模板。",
+      "sources": [
+        "https://www.openstreetmap.org/way/155807221",
+        "scripts/tokyo_survey/build_scramble_layout.py"
+      ],
+      "snapshot_index_note": "idx=10 (informational only; matching strictly uses part_id + source_group_id verification)"
+    },
+    {
+      "label": "P03",
+      "source_group_id": "shibuya2025:-83.62:55.33",
+      "part_id": "shibuya2025-layout-v1:7ca0dd26cb69",
+      "building_name": "道玄坂西边界截断块（身份未核实）",
+      "height_m": 14.5,
+      "recommended_template": null,
+      "status": "excluded_gray_uncertain",
+      "needs_building_override": false,
+      "override_notes": "位于样板西界 x=-76 截断处，留灰不凑数。",
+      "basis": "主体大部分位于样板 bounds 外，对应邻近 3 层建筑（OSM way/155807221）西侧残片，临街立面与商户身份未完整核实，留灰。",
+      "sources": [
+        "https://www.openstreetmap.org/way/155807221"
+      ],
+      "snapshot_index_note": "idx=13 (informational only; matching strictly uses part_id + source_group_id verification)"
+    },
+    {
+      "label": "P04",
+      "source_group_id": "shibuya2025:-55.62:-38.55",
+      "part_id": "shibuya2025-layout-v1:373b9ca9e165",
+      "building_name": "渋谷西村・大盛堂沿街商办楼（主楼）",
+      "height_m": 24.1,
+      "recommended_template": "street-commercial",
+      "status": "active_validation",
+      "needs_building_override": true,
+      "override_notes": "东南转角入口锚点、暗红招牌带、2F 深框裙房（7.6m）与宽幅办公窗带参数；数据化配置于 template_instances.json",
+      "basis": "已核实 6F（OSM way/136690966，顶高 24.1m），1F 渋谷西村フルーツ/大盛堂書店、2F フルーツパーラー、4F 诊所与 5F 事务所，典型商铺裙房＋办公窗带。",
+      "sources": [
+        "https://www.openstreetmap.org/way/136690966",
+        "https://shibuyadogenzaka.com/?p=504",
+        "https://www.office-navi.jp/building/02048697/",
+        "https://taiseido.co.jp/information.html"
+      ],
+      "snapshot_index_note": "idx=16 (informational only; matching strictly uses part_id + source_group_id verification)"
+    },
+    {
+      "label": "P05",
+      "source_group_id": "shibuya2025:-55.62:-38.55",
+      "part_id": "shibuya2025-layout-v1:103db8bc9a4e",
+      "building_name": "西村/大盛堂东北侧切分副块（邻接副块，非主楼）",
+      "height_m": 24.1,
+      "recommended_template": null,
+      "status": "excluded_gray_sliver",
+      "needs_building_override": false,
+      "override_notes": "强制留灰，防止与主楼 P04 串样。",
+      "basis": "与主楼 P04 共享来源组（shibuya2025:-55.62:-38.55），实为道路差分切离中心街东北侧的 41.8 m² 独立三角副块，落于邻近低层餐饮楼范围，不可套用 P04 模板。",
+      "sources": [
+        "https://www.openstreetmap.org/way/1233446448",
+        "scripts/tokyo_survey/build_scramble_layout.py"
+      ],
+      "snapshot_index_note": "idx=15 (informational only; matching strictly uses part_id + source_group_id verification)"
+    },
+    {
+      "label": "P06",
+      "source_group_id": "shibuya2025:-35.71:-52.40",
+      "part_id": "shibuya2025-layout-v1:993d9eae99f2",
+      "building_name": "中心街口东侧低层商铺楼（壱角家 / 山下本気うどん）",
+      "height_m": 9.2,
+      "recommended_template": "low-rise-retail",
+      "status": "active_low_rise_retail_pilot",
+      "needs_building_override": false,
+      "override_notes": "套用低层沿街商铺模板（low-rise-retail），按 2F 高玻璃比店面＋暖红招牌带参数配置，无需专属着色器。",
+      "basis": "已核实 2 层玻璃立面餐饮商铺（9.2m，OSM way/1233446448, levels=2, material=glass），与 low-rise-retail 模板匹配。",
+      "sources": [
+        "https://www.openstreetmap.org/way/1233446448",
+        "https://www.openstreetmap.org/node/12137056794"
+      ],
+      "snapshot_index_note": "idx=18 (informational only; matching strictly uses part_id + source_group_id verification)"
+    },
+    {
+      "label": "P07",
+      "source_group_id": "shibuya2025:-40.67:-56.28",
+      "part_id": "shibuya2025-layout-v1:16e20327b344",
+      "building_name": "中心街口西侧低层商铺楼（超俺流塩ラーメン）",
+      "height_m": 10.1,
+      "recommended_template": "low-rise-retail",
+      "status": "active_low_rise_retail_pilot",
+      "needs_building_override": false,
+      "override_notes": "与 P06 共用低层沿街商铺模板（low-rise-retail），仅改 3F 紧凑层高、混凝土材质槽与暖金招牌带参数，验证低层模板跨栋复用。",
+      "basis": "已核实 3 层混凝土窄面宽商业楼（10.1m，OSM way/1233446447, levels=3, material=concrete），与 low-rise-retail 模板匹配。",
+      "sources": [
+        "https://www.openstreetmap.org/way/1233446447",
+        "https://www.openstreetmap.org/node/12137036487"
+      ],
+      "snapshot_index_note": "idx=17 (informational only; matching strictly uses part_id + source_group_id verification)"
+    },
+    {
+      "label": "P08",
+      "source_group_id": "shibuya2025:-48.72:-64.19",
+      "part_id": "shibuya2025-layout-v1:bfd350f9cfad",
+      "building_name": "渋谷平和クワトロビル（中心街中段商办楼）",
+      "height_m": 24.2,
+      "recommended_template": "street-commercial",
+      "status": "active_corridor_pilot",
+      "needs_building_override": false,
+      "override_notes": "验证既有 street-commercial 商办模板；标准 7 层商办体量（24.2m），纯参数化配置，无单栋特例代码。",
+      "basis": "OSM way/136691389（name=渋谷平和クワトロビル, building=office, levels=7）紧邻中心街商业带，低层商业＋上部办公格局与 street-commercial 模板高度匹配。",
+      "sources": [
+        "https://www.openstreetmap.org/way/136691389"
+      ],
+      "snapshot_index_note": "idx=22 (informational only; matching strictly uses part_id + source_group_id verification)"
+    },
+    {
+      "label": "P09",
+      "source_group_id": "shibuya2025:-25.09:-78.53",
+      "part_id": "shibuya2025-layout-v1:bda38a74fde2",
+      "building_name": "QFRONT 北侧后排截断合并块（身份不明）",
+      "height_m": 31.6,
+      "recommended_template": null,
+      "status": "excluded_gray_uncertain",
+      "needs_building_override": false,
+      "override_notes": "北边界 z=-72 截断且跨多栋建筑，留灰不凑数。",
+      "basis": "主体延伸至样板北界 z=-72 之外且为跨多栋宇田川町建筑的矩形代理合并块（1092.2 m²），单一建筑身份与立面分界无法核实，留灰。",
+      "sources": [
+        "web/previews/shibuya-scramble/scramble_source_layout.json"
+      ],
+      "snapshot_index_note": "idx=19 (informational only; matching strictly uses part_id + source_group_id verification)"
+    },
+    {
+      "label": "P10",
+      "source_group_id": "shibuya2025:-16.89:-43.19",
+      "part_id": "shibuya2025-layout-v1:557eda346632",
+      "building_name": "QFRONT（キューフロント，东端样板锚点）",
+      "height_m": 45.9,
+      "recommended_template": "media-retail",
+      "status": "active_pilot_anchor",
+      "needs_building_override": true,
+      "override_notes": "已有独立 QFRONT-W1-SCRAMBLE-ARC 弧面 Q'S EYE 主屏模块，本轮保持不动。",
+      "basis": "既有四角样板楼（OSM way/136691386，8F，45.9m），作为本段西侧—中心街口连续街面东端锚点纳入盘点，不修改其现有着色器或配置。",
+      "sources": [
+        "https://www.openstreetmap.org/way/136691386",
+        "data/city-surveys/shibuya-scramble/facade-reference/README.md"
+      ],
+      "snapshot_index_note": "idx=20 (informational only; matching strictly uses part_id + source_group_id verification)"
+    }
+  ]
+}

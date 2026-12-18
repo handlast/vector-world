@@ -20,16 +20,16 @@ class Hub {
  addEventListener(n,f){(this.events[n]??=[]).push(f);}
  emit(n,e={}){for(const f of this.events[n]??[])f({preventDefault(){},...e});}
 }
-test('acquisition click never punches, locked click fires once, unlock/blur cancels held movement',()=>{
+test('first canvas tap punches and captures, locked click fires once, unlock/blur cancels held movement',()=>{
  const win=new Hub(), doc=new Hub(), canvas=new Hub();doc.defaultView=win;canvas.ownerDocument=doc;
  canvas.setPointerCapture=()=>{};canvas.requestPointerLock=()=>{doc.pointerLockElement=canvas;doc.emit('pointerlockchange');};
  let taps=0, releases=0, right=0, gate=true;const ctl=new FpsControls();
  bindFpsPointers(canvas,ctl,{enabled:()=>gate,look(){},attack(){taps++;},secondary(){right++;},releaseKeys(){releases++;}});
  const click=(button,x=0,dx=0)=>{const a={pointerId:7,pointerType:'mouse',button,clientX:x,clientY:0};canvas.emit('pointerdown',a);canvas.emit('pointermove',{...a,clientX:x+dx});canvas.emit('pointerup',{...a,clientX:x+dx});};
- click(0);assert.equal(taps,0);click(0);assert.equal(taps,1);click(2);assert.equal(right,1);
+ click(0);assert.equal(taps,1);click(0);assert.equal(taps,2);click(2);assert.equal(right,1);
  doc.pointerLockElement=null;doc.emit('pointerlockchange');click(2,0,60);assert.equal(right,1);
  click(2);assert.equal(right,2);win.emit('blur');assert.equal(releases,2);
- gate=false;click(0);assert.equal(taps,1);
+ gate=false;click(0);assert.equal(taps,2);
 });
 
 test('FPS aim sends angles only, with signed Y pitch and matching visual limits',async()=>{
@@ -63,4 +63,44 @@ test("touch look retains slow initial drag and last displacement without firing"
   for(let x=201;x<=207;x++) canvas.emit("pointermove",point(x));
   canvas.emit("pointerup",point(210));
   assert.deepEqual(deltas,[[7,0],[3,0]]);
+});
+
+test("explicit play capture is gated; denied pointer lock still allows left drag without a punch",()=>{
+  const win=new Hub(), doc=new Hub(), canvas=new Hub();
+  doc.defaultView=win; canvas.ownerDocument=doc;
+  canvas.focus=()=>{}; canvas.setPointerCapture=()=>{};
+  let active=false, requests=0, attacks=0;
+  const deltas=[];
+  canvas.requestPointerLock=()=>{requests++; throw new Error("unsupported");};
+  const pointers=bindFpsPointers(canvas,new FpsControls(),{
+    enabled:()=>active,look:(x,y)=>deltas.push([x,y]),attack:()=>attacks++,releaseKeys(){}
+  });
+  pointers.capture(); assert.equal(requests,0);
+  active=true;
+  pointers.capture(); assert.equal(requests,1);
+  const point=x=>({pointerId:1,pointerType:"mouse",button:0,clientX:x,clientY:40});
+  canvas.emit("pointerdown",point(50));
+  canvas.emit("pointermove",point(75));
+  canvas.emit("pointerup",point(80));
+  assert.deepEqual(deltas,[[25,0],[5,0]]);
+  assert.equal(attacks,0);
+  canvas.emit("pointerdown",point(50));
+  canvas.emit("pointerup",point(50));
+  assert.equal(attacks,1);
+});
+
+test("keyboard steering before pointer capture is scoped and does not double count drags",()=>{
+  const win=new Hub(), doc=new Hub(), canvas=new Hub();
+  doc.defaultView=win; canvas.ownerDocument=doc;
+  let hold=false;
+  const deltas=[];
+  bindFpsPointers(canvas,new FpsControls(),{
+    enabled:()=>true, hoverAim:()=>hold,look:(x,y)=>deltas.push([x,y]),releaseKeys(){}
+  });
+  const move=(buttons,target=canvas)=>win.emit("mousemove",{target,buttons,movementX:32,movementY:5});
+  move(0); hold=true;move(0);move(1);move(2);move(0,doc); hold=false; move(0,doc);
+  assert.deepEqual(deltas,[[32,5],[32,5]]);
+  doc.pointerLockElement=canvas;
+  move(0);
+  assert.equal(deltas.length,3);
 });

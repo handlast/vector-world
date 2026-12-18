@@ -36,3 +36,20 @@ class DomainHudBridgeTest(unittest.TestCase):
         self.assertEqual(status(s)["recovery_strain"], 1)
         self.assertEqual(status(s)["next_recovery_hp_cost"], 90)
         self.assertTrue(status(s)["can_expand"])
+
+    def test_player_control_and_snapshots_do_not_refill_or_block_regen(self):
+        b = web_bridge.ArenaBridge("shibuya_scramble")
+        self.addCleanup(b.close)
+        s = b._duelist("ryomen_sukuna")
+        cmd = dict(type="player_control", actor_id=s.identifier, active=True)
+        self.assertTrue(b.apply_command(cmd)["ok"])
+        s._domain_energy_spent = 1000.
+        def read():
+            return next(a["domain_status"]["energy"] for a in b.public_state()["actors"] if a["id"] == s.identifier)
+        for _ in range(3):
+            b.apply_command(cmd)
+            self.assertEqual(read()["current"], 0.)
+        for _ in range(5):
+            b.advance(.04)
+        self.assertAlmostEqual(read()["current"], 2.4)
+        self.assertEqual(read()["regen_per_second"], 12.)

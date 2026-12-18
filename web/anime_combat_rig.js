@@ -1,3 +1,4 @@
+import { ExteriorStride } from "./arena/adult_exterior_motion.js";
 import * as THREE from "three";
 import { makePurpleEnergy, setPurpleEnergy, purpleChargeCompression } from "./purple_energy_fx.js";
 import { gojoCastBeat, gojoCastKind } from "./gojo_cast_motion.js";
@@ -5,7 +6,7 @@ import { bindArenaRig } from "./rig_rules.js";
 import { bindBasicAttack, sampleBasicAttack } from "./basic_attack_motion.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { AdaptationWheelMotion } from "./mahoraga_adaptation.js";
-import { DuelMotionMemory, duelRigGround } from "./duel_readability.js";
+import { DuelMotionMemory, duelRigGround } from "./arena/duel_motion_and_camera_framing.js";
 import { bindRigCleaveParts } from "./rig_cleave_surface.js";
 import { makeFurnaceEmber, updateFurnaceEmber } from "./furnace_flame_fx.js";
 
@@ -231,6 +232,7 @@ export class AnimeCombatRig {
     this.shape = shape;
     this.scaleTarget = new THREE.Vector3();
     this.duelMotion = new DuelMotionMemory();
+    if (preset === "gojo_satoru" || preset === "ryomen_sukuna" || preset === "yuta_okkotsu" || preset === "rift_runner") this.stride = new ExteriorStride();
     this.duelDisplay = null;
     const isAgito = preset === "merged_beast_agito";
     const isMahoraga = preset === "mahoraga";
@@ -1046,7 +1048,16 @@ export class AnimeCombatRig {
     }
     const native = actorState.skill_windup;
     const nativeRelease = actorState.skill_release;
-    const canChop = actorState.pose !== "hit" && actorState.pose !== "stun";
+    const canChop = !/^(?:hit|stun)/.test(actorState.pose);
+    const cue = actorState.combat_motion;
+    const gojoCue = this.preset === "gojo_satoru" && gojoCastKind(cue?.skill);
+    if (canChop && gojoCue && !slash?.skillAB && !actionInfo?.motion &&
+        [undefined,"idle","run","duel_stride","duel_read"].includes(actionInfo?.action) &&
+        ["windup","release"].includes(cue.stage)) {
+      const key = gojoCue === "void" ? "void_seal" : gojoCue;
+      actionInfo = { action:"cast_"+key+(cue.stage === "release" ? "_release" : ""),
+        progress:cue.p,skill:cue.skill };
+    }
     if (canChop && native?.skill === "cleave" && native.remaining > 0) {
       // Distinct shoulder/hand leading silhouette, from this caster's own
       // reported wind-up; no outstretched attack on announced cancel.
@@ -1086,7 +1097,8 @@ export class AnimeCombatRig {
       actorState.pos[2],
     );
     const followSpeed = actionInfo?.dashing ? 28.0 : 18.0;
-    this.root.position.lerp(targetPos, 1 - Math.exp(-followSpeed * dt));
+    if (this.stride) this.stride.path.present(this.root.position, actorState, slash?.frameStart);
+    else this.root.position.lerp(targetPos, 1 - Math.exp(-followSpeed * dt));
     // The engine already integrates jumps and falls. Don't blend the soles
     // through a solid roof when the authoritative support rises this tick.
     this.root.position.y = targetPos.y;
@@ -1100,6 +1112,15 @@ export class AnimeCombatRig {
     let dyaw = ((actorState.yaw - this.root.rotation.y + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
     this.root.rotation.y += dyaw * (1 - Math.exp(-16 * dt));
 
+    // An automatic wheel turn is not a voluntary action. Stun freezes the body only.
+    if (this.wheel) {
+      this.wheelCue.sync(adaptation);
+      this.wheelCue.step(dt);
+      this.wheel.rotation.z = this.wheelCue.rotation;
+      this.wheelMaterial.emissiveIntensity = 0.18 + 0.55 * this.wheelCue.pulse;
+      this.wheelMarker.scale.setScalar(1 + 0.17 * this.wheelCue.pulse);
+    }
+
     const voidLocked = actorState.void_control?.active ?? actorState.void_controlled ?? false;
     // Preserve the last visible articulated pose only on confirmed sure-hit
     // exposure; support/root transform continues to follow the server.
@@ -1108,7 +1129,7 @@ export class AnimeCombatRig {
       return;
     }
     this.voidPoseReady = true;
-    const action = actionInfo?.action || actorState.pose || "idle";
+    const action = actorState.pose === "climb" ? "climb" : actionInfo?.action || actorState.pose || "idle";
     const p = actionInfo?.progress ?? 0.0;
     const gojoAction = this.preset==="gojo_satoru" && actorState.pose!=="hit" && actorState.pose!=="stun"
       ? /^cast_(blue|red|purple|void_seal)(?:_release)?$/.exec(action) : null;
@@ -1117,7 +1138,7 @@ export class AnimeCombatRig {
     const now = performance.now() * 0.001;
 
     this.rigBinding.resetCorePose();
-    if (this.cleaveKnifeHand) {
+    if (this.cleaveKnifeHand && !this.nativeVoxelHands) {
       const furnace = action === "cast_fuga_bow" || action === "cast_fuga_bow_release";
       this.cleaveKnifeHand.visible = furnace || action === "native_wrist_release" || action === "native_cleave_windup" || action === "native_cleave_chop";
       this.rightHandDefault.visible = !this.cleaveKnifeHand.visible;
@@ -1133,7 +1154,19 @@ export class AnimeCombatRig {
     this.smearMat.opacity = 0.0;
     this.smearArc.scale.setScalar(1.0);
 
-    if (action === "duel_stride") {
+    if (action === "climb") {
+      const step = Math.sin(now * 14);
+      this.spine.rotation.set(.32, .16 * step, .08 * step);
+      this.neck.rotation.x = -.28;
+      this.leftShoulder.rotation.set(-1.56 - .44 * step, .11, .28);
+      this.rightShoulder.rotation.set(-1.56 + .44 * step, -.11, -.28);
+      this.leftElbow.rotation.x = -.78 + .22 * step;
+      this.rightElbow.rotation.x = -.78 - .22 * step;
+      this.leftHip.rotation.x = -.44 + .51 * step;
+      this.rightHip.rotation.x = -.44 - .51 * step;
+      this.leftKnee.rotation.x = .56 + .38 * step;
+      this.rightKnee.rotation.x = .56 - .38 * step;
+    } else if (action === "duel_stride") {
       // Feet advance with real root travel rather than looping at a fixed
       // world-clock speed while the fighter is planting or watching.
       const lead = this.preset === "gojo_satoru" ? -1 : 1;
@@ -1447,7 +1480,7 @@ export class AnimeCombatRig {
       this.rightShoulder.rotation.set(-1.75, 0, -0.80);
       this.leftHip.rotation.x = 0.60;
       this.rightHip.rotation.x = -0.42;
-    } else if (action === "run") {
+    } else if (action === "run" && !this.stride) {
       const beast = Boolean(this.beastTail);
       const heavy = Boolean(this.wheel);
       const stride = Math.sin(now * (beast ? 19 : heavy ? 11 : 16));
@@ -1506,14 +1539,6 @@ export class AnimeCombatRig {
     for (let i = 0; i < this.coatTails.length; i += 1) {
       this.coatTails[i].rotation.x = 0.22 + (actionInfo?.dashing ? 0.58 : 0.0) + Math.sin(now * 7.5 + i) * 0.12;
     }
-    if (this.wheel) {
-      this.wheelCue.sync(adaptation);
-      this.wheelCue.step(dt);
-      this.wheel.rotation.z = this.wheelCue.rotation;
-      this.wheelMaterial.emissiveIntensity = 0.18 + 0.55 * this.wheelCue.pulse;
-      this.wheelMarker.scale.setScalar(1 + 0.17 * this.wheelCue.pulse);
-    }
-
     this.smearArc.visible = this.smearMat.opacity > .006;
     if (this.zoneRim) this.zoneRim.value = actorState.tags?.includes("黑闪ZONE") ? .82 + .18*Math.sin(now*6) : 0;
     if (this.voidStunGroup) {
@@ -1538,6 +1563,11 @@ export class AnimeCombatRig {
       }
     }
 
+    this.stride?.apply(this, actorState, action, dt, {
+      progress:p,dashing:actionInfo?.dashing,airborne:actionInfo?.airborne,basic:this.basicMotion,
+      targetRange:slash?.targetRange,skillAB:slash?.skillAB,
+      directorTail:slash?.handChant?.released && slash.handChant.caster_id === actorState.id,
+    });
     if (slash?.hit?.hold > 0 && action !== "stun") {
       const weight = slash.hit.hold;
       const [fromX, , fromZ] = slash.hit.direction;

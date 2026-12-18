@@ -1,0 +1,236 @@
+{
+  "road": {
+    "url": "https://assets.cms.plateau.reearth.io/assets/a9/127c8d-6901-4ddb-9ee0-29866ac80669/13113_shibuya-ku_pref_2025_citygml_1_op_tran_mvt_lod1/{z}/{x}/{y}.mvt",
+    "tiles": [
+      {
+        "file": "13113-road-16-58192-25807.mvt",
+        "sha256": "6ea4ae4fb7bdb90c38ce51fcacdaad5afd41ea54d9e160f81e6ce088718d00f2",
+        "extent": 65536,
+        "features": 527,
+        "cell_m": 0.008
+      },
+      {
+        "file": "13113-road-16-58193-25806.mvt",
+        "sha256": "d47c6ee75828b3c2ad9572cceea4b29bbf374d696387023e97fadd1d2895fffa",
+        "extent": 65536,
+        "features": 440,
+        "cell_m": 0.008
+      },
+      {
+        "file": "13113-road-16-58193-25807.mvt",
+        "sha256": "7b52e95c2e4f82f78b96e8cc60d85ad4edb0ff89e4acad5776c5ad614f1f3645",
+        "extent": 65536,
+        "features": 445,
+        "cell_m": 0.008
+      },
+      {
+        "file": "13113-road-16-58194-25805.mvt",
+        "sha256": "1ef0e838e6bd2481a32f957eae68052155446596d0d07cf8f060be2bee41cd91",
+        "extent": 65536,
+        "features": 384,
+        "cell_m": 0.008
+      },
+      {
+        "file": "13113-road-16-58194-25806.mvt",
+        "sha256": "90537721dc7af14577ab8db5303009f2d85ce1c1ff40d1199afa6abf1f5ad0bc",
+        "extent": 65536,
+        "features": 479,
+        "cell_m": 0.008
+      },
+      {
+        "file": "13113-road-16-58194-25807.mvt",
+        "sha256": "612568fa9fb4d006aedbdd84b27ebef0e7a68805315e9b84558d87c8e835a154",
+        "extent": 65536,
+        "features": 325,
+        "cell_m": 0.008
+      },
+      {
+        "file": "13113-road-16-58195-25804.mvt",
+        "sha256": "ac154d0c45185c34e4a884275365a11a249c426bf77af1327570f341fd010578",
+        "extent": 65536,
+        "features": 436,
+        "cell_m": 0.008
+      },
+      {
+        "file": "13113-road-16-58195-25805.mvt",
+        "sha256": "ebcb1b52b924ad5b556d54cbde335bb58760048f141d04f75e3a6d403e7f177b",
+        "extent": 65536,
+        "features": 477,
+        "cell_m": 0.008
+      },
+      {
+        "file": "13113-road-16-58195-25806.mvt",
+        "sha256": "268870e9253828d1acfc0664dcca5f417bf2474272f51703fe33de39b85d4426",
+        "extent": 65536,
+        "features": 449,
+        "cell_m": 0.008
+      },
+      {
+        "file": "13113-road-16-58195-25807.mvt",
+        "sha256": "4aec0e51b8615b72c82f0faf77ff34f2dce041b83d55ce4ad9bfc2becd17b541",
+        "extent": 65536,
+        "features": 375,
+        "cell_m": 0.008
+      },
+      {
+        "file": "13113-road-16-58192-25808.mvt",
+        "sha256": "ccb41d0969956c527e2fa901c69e3364e85a61e5b87040a7d31342a8b8c71a9b",
+        "extent": 65536,
+        "features": 432,
+        "cell_m": 0.008
+      },
+      {
+        "file": "13113-road-16-58193-25808.mvt",
+        "sha256": "60e88663b4105226f54a19f2c9efb2206cb89b8779090a5c249dd5e26c89f8a2",
+        "extent": 65536,
+        "features": 408,
+        "cell_m": 0.008
+      },
+      {
+        "file": "13113-road-16-58194-25808.mvt",
+        "sha256": "c1fd854a4d07743155c82acb91db76bbf283f80b10bbbac2a6136dbc94eb3018",
+        "extent": 65536,
+        "features": 328,
+        "cell_m": 0.008
+      },
+      {
+        "file": "13113-road-16-58194-25809.mvt",
+        "sha256": "829d5bd2c95e564baf276662a352a6da357414358cffe8b9de11a3ca6fb6fda4",
+        "extent": 65536,
+        "features": 418,
+        "cell_m": 0.008
+      },
+      {
+        "file": "13113-road-16-58194-25810.mvt",
+        "sha256": "690ddaa029b4dfc7990c472dec1af357481c7e0ec2b350a40b51cca84b448b62",
+        "extent": 65536,
+        "features": 447,
+        "cell_m": 0.008
+      },
+      {
+        "file": "13113-road-16-58195-25808.mvt",
+        "sha256": "bdc44abd14cd09305980f68e1049400e5bdd1a395ad6fd3b22c08c50339bd4c1",
+        "extent": 65536,
+        "features": 263,
+        "cell_m": 0.008
+      },
+      {
+        "file": "13113-road-16-58195-25809.mvt",
+        "sha256": "523a40f169887760d7babbbd6004799b13a8189da02e3eefedf67a75ed62adda",
+        "extent": 65536,
+        "features": 266,
+        "cell_m": 0.008
+      },
+      {
+        "file": "13113-road-16-58195-25810.mvt",
+        "sha256": "62b60b938cf512599f0cec5626e9b0ea11542bc105a0425b28ed5c2213ab82fb",
+        "extent": 65536,
+        "features": 243,
+        "cell_m": 0.008
+      },
+      {
+        "file": "13113-road-14-14549-6451.mvt",
+        "sha256": "5fa12e9038ce39757b2043e885b628a78827f6e41910838eabc9174fdf9148ff",
+        "extent": 65536,
+        "features": 3355,
+        "cell_m": 0.03
+      },
+      {
+        "file": "13113-road-14-14549-6452.mvt",
+        "sha256": "a6e61731d2f0b82c6d8e7745e2d37a3d984512d03f77545c06790cea595c1a72",
+        "extent": 65536,
+        "features": 2873,
+        "cell_m": 0.03
+      },
+      {
+        "file": "13113-road-14-14549-6453.mvt",
+        "sha256": "a51a0508baa45131af7681b70e971e66cda07f28bd25ac0c06e208dedbf830a2",
+        "extent": 65536,
+        "features": 2476,
+        "cell_m": 0.03
+      },
+      {
+        "file": "13113-road-14-14550-6451.mvt",
+        "sha256": "582246432649dd18e435aa9fcf239bc45fb8e39fe01d197f75f2568e997d15b0",
+        "extent": 65536,
+        "features": 1539,
+        "cell_m": 0.03
+      },
+      {
+        "file": "13113-road-14-14550-6452.mvt",
+        "sha256": "2b59bb4dc516212cb0de7fe24dfc9b16b0e273651d68ef3295528d7dee94d1b1",
+        "extent": 65536,
+        "features": 2803,
+        "cell_m": 0.03
+      },
+      {
+        "file": "13113-road-14-14550-6453.mvt",
+        "sha256": "eb578c388faf94a5830d3e9be4534b9f7e377a6b0edf4a3fd1a4ccfbd45a08d1",
+        "extent": 65536,
+        "features": 3521,
+        "cell_m": 0.03
+      }
+    ]
+  },
+  "luse": {
+    "url": "https://assets.cms.plateau.reearth.io/assets/e2/2632af-298d-4159-b58d-205ed1df1d8d/13113_shibuya-ku_pref_2025_citygml_1_op_luse_mvt/{z}/{x}/{y}.mvt",
+    "tiles": [
+      {
+        "file": "13113-luse-14-14548-6451.mvt",
+        "sha256": "1718dafdfb9fe9c2f7decf05b7516167744b8f1954edfa0c1a6f65c2f8ba78ce",
+        "extent": 512,
+        "features": 8614,
+        "cell_m": 3.88
+      },
+      {
+        "file": "13113-luse-14-14548-6452.mvt",
+        "sha256": "e6d80f778b4798c0bf72c5d300cc48a0ba1acd4a0bfe31e34e73a07cc0944746",
+        "extent": 512,
+        "features": 6789,
+        "cell_m": 3.881
+      },
+      {
+        "file": "13113-luse-14-14549-6451.mvt",
+        "sha256": "9a75b9fc98456dcb643b1e7c25a64e70cb4be0d33dc934353a5594dd3225a8ed",
+        "extent": 512,
+        "features": 4506,
+        "cell_m": 3.88
+      },
+      {
+        "file": "13113-luse-14-14549-6452.mvt",
+        "sha256": "992c5f573090a1d1259b6ee23672345204a2d5a8f411ba68dcf728f664124666",
+        "extent": 512,
+        "features": 3862,
+        "cell_m": 3.881
+      },
+      {
+        "file": "13113-luse-14-14549-6453.mvt",
+        "sha256": "05c3d7715df0e85b7b4267db353a9002b7b6e78f23a618b5fd71f119f38899cc",
+        "extent": 512,
+        "features": 5322,
+        "cell_m": 3.882
+      },
+      {
+        "file": "13113-luse-14-14550-6451.mvt",
+        "sha256": "f5a1b934ffdf50e535a17f76b6715c3fcf0be9c5654152938a5fbaaf7fcf6f57",
+        "extent": 512,
+        "features": 4533,
+        "cell_m": 3.88
+      },
+      {
+        "file": "13113-luse-14-14550-6452.mvt",
+        "sha256": "37c5fdcc5cad6dd64e7b7f478b4cf747f0f5ac3eb4fb1c67b3dccb38388dfb5e",
+        "extent": 512,
+        "features": 4553,
+        "cell_m": 3.881
+      },
+      {
+        "file": "13113-luse-14-14550-6453.mvt",
+        "sha256": "1a69eee75159a193146ee449f5c21824e1a279120f4d1fc7228595c1d6697928",
+        "extent": 512,
+        "features": 5255,
+        "cell_m": 3.882
+      }
+    ]
+  }
+}

@@ -1,0 +1,169 @@
+{
+  "building_id": "shibuya2025-layout-v1:7f2b5a232aed",
+  "room_name": "MAGNET Streetfront Shop",
+  "is_surveyed_interior": false,
+  "design_note": "Game-design streetfront shop inside surveyed MAGNET footprint; not a surveyed floorplan.",
+  "seed": 725232801,
+  "cell": 0.4,
+  "preload_radius_m": 85.0,
+  "portals": [
+    {
+      "id": "west-street-entrance",
+      "bounds_xz": [
+        20.4,
+        26.4,
+        -29.4,
+        -24.6
+      ],
+      "clear_height": 3.15
+    },
+    {
+      "id": "south-scramble-exit",
+      "bounds_xz": [
+        31.2,
+        36.0,
+        -13.2,
+        -9.6
+      ],
+      "clear_height": 3.15
+    }
+  ],
+  "walk_lanes": [
+    {
+      "id": "west-entry-lane",
+      "bounds_xz": [
+        22.8,
+        30.0,
+        -28.6,
+        -25.4
+      ]
+    },
+    {
+      "id": "north-bypass-lane",
+      "bounds_xz": [
+        29.2,
+        38.4,
+        -31.8,
+        -28.6
+      ]
+    },
+    {
+      "id": "east-return-lane",
+      "bounds_xz": [
+        35.2,
+        38.4,
+        -29.0,
+        -16.2
+      ]
+    },
+    {
+      "id": "south-exit-lane",
+      "bounds_xz": [
+        31.6,
+        36.0,
+        -17.0,
+        -10.8
+      ]
+    },
+    {
+      "id": "west-flank-lane",
+      "bounds_xz": [
+        26.4,
+        29.6,
+        -26.0,
+        -19.8
+      ]
+    }
+  ],
+  "floor_inlay": [
+    [
+      24.0,
+      29.6,
+      -27.8,
+      -26.2
+    ],
+    [
+      35.6,
+      37.2,
+      -29.6,
+      -16.0
+    ],
+    [
+      32.4,
+      34.8,
+      -16.4,
+      -12.0
+    ]
+  ],
+  "sign_trims": [
+    {
+      "axis": "z",
+      "fixed_coord": 23.8,
+      "span": [
+        -28.8,
+        -25.2
+      ],
+      "ys": [
+        3.6
+      ],
+      "color": 10212560
+    },
+    {
+      "axis": "x",
+      "fixed_coord": -12.2,
+      "span": [
+        31.6,
+        35.6
+      ],
+      "ys": [
+        3.6
+      ],
+      "color": 10212560
+    }
+  ],
+  "small_decor": [
+    {
+      "id": "north-display-plinth",
+      "x": 33.6,
+      "z": -33.6,
+      "width_cells": 3
+    },
+    {
+      "id": "east-wall-accent",
+      "x": 40.4,
+      "z": -19.2,
+      "width_cells": 2
+    }
+  ],
+  "furniture": [
+    {
+      "id": "center-display-counter",
+      "kind": "counter",
+      "x": 32.4,
+      "z": -26.8,
+      "width_cells": 2,
+      "depth_cells": 8
+    },
+    {
+      "id": "west-checkout-counter",
+      "kind": "counter",
+      "x": 27.6,
+      "z": -32.8,
+      "width_cells": 6
+    },
+    {
+      "id": "east-merch-shelf",
+      "kind": "shelf",
+      "x": 40.4,
+      "z": -24.4,
+      "width_cells": 6
+    },
+    {
+      "id": "south-bench",
+      "kind": "bench",
+      "x": 29.2,
+      "z": -18.4,
+      "width_cells": 5
+    }
+  ]
+}

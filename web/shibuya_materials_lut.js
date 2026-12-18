@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { buildMaterialAtlas } from "./material_atlas.js";
 
 // 0..63: Exact original 64 Tokyo PBR material slots (zero visual regression)
 const BASE_64_PBR = [
@@ -59,7 +60,7 @@ const SHIBUYA_64_127_PBR = [
 // Eight finishes per authored surface. Order matches shibuya_surfaces.FINISHES.
 export const SHIBUYA_MATERIAL_COUNT = 1024;
 export const MATERIAL_LUT_CAPACITY = SHIBUYA_MATERIAL_COUNT;
-const finishes = [
+const TOKYO_FINISHES = [
   // roughness, metallic, emission, texture frequency
   [1,1,1,1], [.48,1.06,1.08,.94], [.30,1.12,1,1.16], [1.08,1.1,.95,1.62],
   [1.21,.74,.78,1.10], [.79,.88,.94,.82], [.62,1.04,1.18,1.09], [1.04,.58,.67,.65],
@@ -69,7 +70,7 @@ export function buildMaterial1024LutData() {
   const bases = BASE_64_PBR.concat(SHIBUYA_64_127_PBR);
   const data = new Uint8Array(MATERIAL_LUT_CAPACITY * 4);
   for (let i = 0; i < MATERIAL_LUT_CAPACITY; i++) {
-    const base = bases[i & 127], finish = finishes[i >> 7];
+    const base = bases[i & 127], finish = TOKYO_FINISHES[i >> 7];
     for (let c = 0; c < 4; c++) {
       const range = c === 2 ? 2 : c === 3 ? 4.5 : 1;
       data[4*i+c] = Math.min(255, Math.round(255 * base[c] * finish[c] / range));
@@ -79,7 +80,9 @@ export function buildMaterial1024LutData() {
 }
 
 export function buildMaterial1024LutTexture() {
-  return makeTexture(buildMaterial1024LutData());
+  const tokyo = buildMaterialAtlas([{ offset: 0, rgba: buildMaterial1024LutData() }],
+                                   { slots: SHIBUYA_MATERIAL_COUNT });
+  return makeTexture(tokyo.data, tokyo.width, tokyo.height);
 }
 
 export function buildMaterial256LutData() {
@@ -101,9 +104,9 @@ export function buildMaterial256LutTexture() {
   return makeTexture(buildMaterial256LutData());
 }
 
-function makeTexture(data) {
+function makeTexture(data, width = data.length / 4, height = 1) {
   if (typeof THREE.DataTexture !== "function") return null;
-  const tex = new THREE.DataTexture(data, data.length / 4, 1, THREE.RGBAFormat);
+  const tex = new THREE.DataTexture(data, width, height, THREE.RGBAFormat);
   tex.minFilter = THREE.NearestFilter;
   tex.magFilter = THREE.NearestFilter;
   tex.wrapS = THREE.ClampToEdgeWrapping;

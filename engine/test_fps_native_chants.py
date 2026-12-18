@@ -59,20 +59,34 @@ class NativeSightTest(unittest.TestCase):
         self.recover()
         self.assertEqual(self.g.base_y,1.9)
 
-    def test_blue_anchor_above_caster_and_red_misses_unless_lane_crosses_it(self):
+    def prime_elevated_blue(self):
         self.s.anchor=(28.,-40.)
         c=self.press("1",yaw=1.1,pitch=.52);self.release(c)
         orb=next(o for o in self.d.limitless_orbs if o["kind"]=="blue_persistent")
         self.assertGreater(orb["pos"][1],self.b._body_dims(self.g)[0]+2.)
         self.assertLess(orb["pos"][0],self.g.anchor[0]-3.)
         self.assertGreater(c.origin[1],0.)
-        self.recover()
+        # Advance the original Blue projectile too; director-only ticks leave it at the muzzle.
+        for _ in range(24):
+            self.b.game.combat_feel.step_projectiles(self.b.game,.04)
+            self.d.step(self.b,.04)
+        return orb
+
+    def test_red_missing_blue_leaves_anchor_and_cannot_immediately_recast(self):
+        orb=self.prime_elevated_blue()
         c=self.press("2",yaw=-1.1,pitch=.50);self.release(c)
         for _ in range(24):
             self.b.game.combat_feel.step_projectiles(self.b.game,.04)
             self.d.step(self.b,.04)
         self.assertTrue(any(o["id"]==orb["id"] for o in self.d.limitless_orbs))
         self.assertFalse(any(o["kind"]=="unlimited_purple" for o in self.d.limitless_orbs))
+        retry=self.b.apply_command(dict(type="player_control",actor_id=self.g.identifier,active=True,
+                                      skill_key="2",view="first_person",yaw=1.1,pitch=.52))
+        self.assertFalse(retry["ok"])
+        self.assertEqual(retry["reason"],"technique_cooldown")
+
+    def test_fresh_red_crossing_elevated_blue_creates_purple(self):
+        orb=self.prime_elevated_blue()
         c=self.press("2",yaw=1.1,pitch=.52);self.release(c)
         for _ in range(12):
             self.b.game.combat_feel.step_projectiles(self.b.game,.04)
@@ -112,16 +126,29 @@ class NativeSightTest(unittest.TestCase):
         for skill in ("dismantle","cleave","dismantle","cleave","dismantle"):
             shinjuku_duel.record_completed_duel_skill(self.s,self.g,skill)
         c=self.press("6",actor=self.s,yaw=.35,pitch=.62)
+        self.assertTrue(shinjuku_duel.world_slash_ready(self.s,self.g))
         self.g.anchor=(24.,-40.)  # acquired Gojo now moved opposite the intended lane
         self.release(c)
         shot=self.b.game.combat_feel.projectiles[-1]
         self.assertEqual(shot.skill_name,"world_cutting_slash")
+        self.assertEqual(self.s._duel_slash_progress, (self.g.identifier, 0, 0))
+        self.assertEqual(self.b.apply_command(command)["reason"], "world_slash_locked")
         self.assertEqual(shot.slash_lock,(c.origin,c.target_pos))
         self.assertLess(shot.velocity[0],0.)
         self.assertGreater(shot.velocity[1],0.)
         self.assertLess(shot.velocity[2],0.)
         self.assertLess(c.target_pos[0],self.s.anchor[0])
         self.assertNotEqual(c.target_pos[0],self.g.anchor[0])
+
+    def test_world_slash_interruption_does_not_spend_progress(self):
+        for skill in ("dismantle","cleave","dismantle","cleave","dismantle"):
+            shinjuku_duel.record_completed_duel_skill(self.s,self.g,skill)
+        c=self.press("6",actor=self.s)
+        self.s.stagger_remaining=1.0
+        self.d._release_chant(self.b,c)
+        self.assertFalse(c.released)
+        self.assertTrue(shinjuku_duel.world_slash_ready(self.s,self.g))
+        self.assertFalse(any(p.skill_name == "world_cutting_slash" for p in self.b.game.combat_feel.projectiles))
 
     def test_furnace_flies_along_player_pitch_without_unearned_hit_feedback(self):
         c=self.press("3",actor=self.s,yaw=-1.2,pitch=.45)

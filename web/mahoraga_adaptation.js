@@ -12,6 +12,8 @@ const FAMILY_LABELS = new Map(Object.entries({
   force: ["斥力", "#ffaaa9"],
   fire: ["火焰", "#ffc087"],
   void: ["虚空", "#d9b8ff"],
+  domain_void: ["无量空处", "#97dcff"],
+  spatial_subdivision: ["无下限", "#a4ecec"],
   world_slash: ["世界斩", "#f0d2f8"],
   impact: ["冲击", "#ffd79c"],
   lightning: ["雷击", "#d1e1ff"],
@@ -36,6 +38,7 @@ export function readMahoragaAdaptation(actor) {
   const lastFamily = seen.has(data.last_family) ? data.last_family : null;
   return {
     actorId: actor.id, turnSeq: data.turn_seq, families, lastFamily,
+    repairing: data.repairing === true,
     focus: families.find(({ id }) => id === lastFamily) ?? null,
   };
 }

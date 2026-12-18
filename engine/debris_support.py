@@ -11,7 +11,7 @@ from bisect import bisect_right
 
 import numpy as np
 
-import support_batch
+import debris_support_contacts
 
 _CELL = 8.0
 _SKIN = 0.06
@@ -31,6 +31,14 @@ class DebrisSupport:
         self._max_bucket_y = -1e9
         for block in game._settled_debris.values():
             self.add(block)
+
+    def settled_owner(self, index):
+        """Look up a contact's sleeping body without scanning the whole city."""
+        r = self.game.rasterizer
+        x, _, z = r.positions[index] + r.offsets[index]
+        cell = (math.floor(float(x) / _CELL), math.floor(float(z) / _CELL))
+        row = self.buckets.get(cell, {}).get(index)
+        return self.game._settled_debris.get(row[0]) if row is not None else None
 
     def managed(self, block):
         cached = getattr(block, "_support_managed", None)
@@ -255,14 +263,14 @@ class DebrisSupport:
                     top = self._cell_max_y.get(cell)
                     if top is None or top < best:
                         continue
-                    if support_batch.READY and (drop or len(self.buckets[cell]) >= 8):
+                    if debris_support_contacts.READY and (drop or len(self.buckets[cell]) >= 8):
                         ca = self._cell_arrays.get(cell)
                         if ca is None:
                             bucket = self.buckets[cell]
                             arr = np.asarray(tuple(bucket.values()), dtype=np.float32)
                             ca = [arr, len(arr)]
                             self._cell_arrays[cell] = ca
-                        res = support_batch.small_contact_cell(x, z, half, ceiling, best, owner, ca[0][:ca[1]])
+                        res = debris_support_contacts.small_contact_cell(x, z, half, ceiling, best, owner, ca[0][:ca[1]])
                         if res is not None:
                             best = res
                         continue
@@ -344,7 +352,7 @@ class DebrisSupport:
             iz0, iz1 = math.floor((cz + lz0) / _CELL), math.floor((cz + lz1) / _CELL)
             cell_max = self._cell_max_y
             buckets = self.buckets
-            if support_batch.READY:
+            if debris_support_contacts.READY:
                 cell_arrays = self._cell_arrays
                 for gx in range(ix0, ix1 + 1):
                     for gz in range(iz0, iz1 + 1):
@@ -361,7 +369,7 @@ class DebrisSupport:
                             ca = [arr, len(arr)]
                             cell_arrays[cell] = ca
                         arr, cnt = ca
-                        res = support_batch.static_contact(
+                        res = debris_support_contacts.static_contact(
                             lx, lz, local_bottoms, half, cx, cy, prev_y, cz,
                             arr[:cnt], owner, _SKIN, drop, correction,
                         )

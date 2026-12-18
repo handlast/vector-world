@@ -37,3 +37,27 @@
 .chant-voice-toggle[aria-pressed="true"] { color: #a1f3ff; border-color: #77dbed; }
 .chant-voice-toggle:disabled { cursor: default; color: #bfcbd9; border-color: #495769; }
 body.cinema-clean .chant-voice-toggle { pointer-events: none; }
+
+/* Player and AI POV: reuse the English name's space, not the stage.
+ * A cast should never resize a life bar or shift the reticle. */
+.fps-mode :is(.anime-chant-overlay, .manga-chant-stage) { display:none; }
+.fps-mode .fighter-name { container-type:inline-size; }
+.fighter-name:has(.fighter-chant-card) > span { display:none; }
+.fighter-name .fighter-chant-slot { position:static; min-width:0; overflow:hidden; align-items:center; gap:6px; }
+.fighter-name .fighter-chant-slot.is-speaking { box-shadow:inset 0 -1px var(--fighter-accent); }
+@container (min-width: 245px) {
+  .fighter-name .fighter-chant-slot[data-pov]::before {
+    content:attr(data-pov); flex:none; color:#c2cede; font:600 11px/1.1 system-ui,sans-serif;
+  }
+}
+.fighter-name .fighter-chant-slot:empty { position:absolute; }
+.fighter-name .fighter-chant-card {
+  display:block; padding:0; min-width:0; transform:none; animation:none; filter:none;
+}
+.fighter-name .fighter-chant-card::before,.fighter-name .fighter-chant-card::after { content:none; }
+.fighter-name .fighter-chant-phase { position:absolute; display:block; clip-path:inset(100%); }
+.fighter-name .fighter-chant-card .fighter-chant-words {
+  display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:var(--fighter-accent);
+  font:750 clamp(11px,1.1vw,15px)/1.1 system-ui,sans-serif; letter-spacing:0; -webkit-text-stroke:0;
+}
+.fighter-name .fighter-chant-card--interrupted .fighter-chant-words { color:#bec4d2; text-decoration:line-through; }

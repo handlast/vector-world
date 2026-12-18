@@ -10,7 +10,7 @@ import body_links
 import boss_ai
 import scene_destruction
 import shibuya_surfaces
-import vec1_batch
+import vec1_environment_delta
 from web_bridge import ArenaBridge
 from world_boss import MonsterActor
 
@@ -34,7 +34,7 @@ class DistrictTests(unittest.TestCase):
         self.assertEqual(struct.unpack_from("<6I", delta)[1:5], (56, n, 1, 0))
         self.assertEqual(delta[44:], b"\xff\xff")
         bridge.game._battle_mat_dirty.add(0)
-        with patch.object(vec1_batch, "READY", False):
+        with patch.object(vec1_environment_delta, "READY", False):
             self.assertEqual(bridge.vector_frame(include_actors=False), delta)
         full = bridge.vector_frame(force_full=True, include_actors=False)
         self.assertEqual(full[24+n*16:26+n*16], delta[44:])
@@ -58,7 +58,8 @@ class LinkTests(unittest.TestCase):
             body_links.record_hit(game, actor, "cleave", amount, parts=["UpperArm_L"])
         self.assertFalse(actor.body_breaks)
         body_links.record_hit(game, actor, "cleave", 15, parts=["UpperArm_L"])
-        body_links.record_hit(game, actor, "world_cutting_slash", 1)
+        dealt = actor.apply_hp_damage(actor.hp)
+        body_links.record_hit(game, actor, "world_cutting_slash", dealt)
         self.assertEqual(body_links.broken(actor), {"arm_left", "waist"})
         self.assertEqual(actor.detached_glyphs["arm_left"][0].tolist(), [1])
         self.assertEqual(actor.detached_glyphs["waist"][0].tolist(), [2])
@@ -67,20 +68,93 @@ class LinkTests(unittest.TestCase):
         actor.reset()
         self.assertFalse(body_links.broken(actor) or actor.detached_glyphs or actor.link_damage)
 
-    def test_confirmed_hit_and_lethal_remnant(self):
+    def test_sustained_slashes_only_separate_arms_on_a_survivor(self):
+        actor = MonsterActor("a", "gojo_satoru", (0, 0), (), 0, 1800, 1800)
+        game = SimpleNamespace(elapsed=0.)
+        for _ in range(10):
+            body_links.record_hit(game, actor, "malevolent_shrine", actor.apply_hp_damage(50.))
+        self.assertEqual(body_links.broken(actor), {"arm_left", "arm_right"})
+        self.assertFalse(actor.severed)
+        self.assertNotIn("waist", actor.severed_parts)
+        body_links.record_hit(game, actor, "cleave", actor.apply_hp_damage(200.), parts=["torso"])
+        self.assertNotIn("waist", actor.body_breaks)
+        body_links.record_hit(game, actor, "cleave", actor.apply_hp_damage(actor.hp), parts=["torso"])
+        self.assertIn("waist", actor.body_breaks)
+
+    def test_protected_lethal_hit_does_not_leave_a_break_after_hp_rollback(self):
+        actor = MonsterActor("a", "gojo_satoru", (0, 0), (), 0, 1800, 1)
+        game = SimpleNamespace(elapsed=1., _invincible_until={"a": 5.})
+        body_links.record_hit(game, actor, "world_cutting_slash", actor.apply_hp_damage(10.))
+        self.assertFalse(actor.body_breaks or actor.severed or actor.severed_parts)
+
+    def test_world_cut_preserves_live_target_and_launch_then_retires_lethal_target(self):
         bridge = ArenaBridge()
         self.addCleanup(bridge.close)
         caster = bridge._duelist("ryomen_sukuna")
         target = bridge._duelist("gojo_satoru")
+        def cut():
+            return boss_ai._apply_damage_to_actor(
+                bridge.game, caster, target, "world_cutting_slash", boss_ai.resolve_profile(caster))
+
         before = target.hp
-        dealt = boss_ai._apply_damage_to_actor(
-            bridge.game, caster, target, "world_cutting_slash", boss_ai.resolve_profile(caster))
+        dealt = cut()
         self.assertGreater(dealt, 0)
         self.assertAlmostEqual(before-target.hp, dealt)
-        self.assertIn("waist", target.body_breaks)
+        self.assertTrue(target.alive)
+        self.assertFalse(target.severed or target.detached_glyphs)
+        self.assertTrue(any(target.knockback_vel))
+        self.assertGreater(target._jump_vy, 0.)
         state = bridge.public_state()
-        actors = state["actors"] if target.alive else state["body_remnants"]
-        self.assertIn("waist", next(a for a in actors if a["id"] == target.identifier)["body_breaks"])
-        target.dead = True
-        bridge.game.elapsed += 2
-        self.assertFalse(bridge.public_state()["body_remnants"])
+        live = next(a for a in state["actors"] if a["id"] == target.identifier)
+        self.assertNotIn("waist", live["body_breaks"])
+        self.assertNotIn("waist", live["severed_parts"])
+        self.assertFalse(state["body_remnants"])
+
+        target.hp = 1.
+        self.assertEqual(cut(), 1.)
+        self.assertFalse(target.alive)
+        self.assertTrue(target.severed)
+        self.assertGreater(len(target.detached_glyphs["waist"][0]), 0)
+        anchor, casts = target.anchor, target.ai_cast_count
+        for tick in range(21):
+            if tick:
+                bridge.advance(.08)
+            if tick not in (0, 5, 15, 20):
+                continue
+            state = bridge.public_state()
+            self.assertNotIn(target.identifier, [a["id"] for a in state["actors"]])
+            self.assertEqual((target.anchor, target.ai_cast_count), (anchor, casts))
+            if tick == 20:
+                self.assertFalse(state["body_remnants"])
+            else:
+                self.assertEqual(state["body_remnants"], [
+                    {"id": target.identifier, "preset": target.preset, "body_breaks": ["waist"]}])
+            if tick == 5:
+                # Duplicate receipt cannot restart the falling pieces' lifetime.
+                body_links.record_hit(bridge.game, target, "world_cutting_slash", 1.)
+
+    def test_late_player_inputs_do_not_control_a_defeated_actor(self):
+        bridge = ArenaBridge()
+        self.addCleanup(bridge.close)
+        actor = bridge._duelist("gojo_satoru")
+        def send(kind, **extra):
+            return bridge.apply_command({"type": kind, "actor_id": actor.identifier, **extra})
+
+        self.assertTrue(send("player_control")["ok"])
+        body_links.record_hit(bridge.game, actor, "world_cutting_slash", actor.apply_hp_damage(actor.hp))
+        anchor = actor.anchor
+        for kind, extras in [
+            ("player_control", {"forward": 1., "dash": True, "skill_key": "1"}),
+            ("player_shift", {"phase": "down"}), ("player_dash", {}),
+            ("player_traverse", {}), ("player_attack", {}), ("rct_ct_recovery", {}),
+            ("cast_skill", {"skill": "lapse_blue"}), ("cast_loadout", {"slot": "1"}),
+        ]:
+            with self.subTest(kind=kind):
+                result = send(kind, **extras)
+                self.assertFalse(result["ok"])
+                self.assertEqual(result["reason"], "actor_defeated")
+        self.assertTrue(send("player_shift", phase="cancel")["ok"])
+        self.assertTrue(send("player_control", active=False, forward=1., skill_key="1")["ok"])
+        self.assertFalse(actor._player_controlled)
+        self.assertEqual(anchor, actor.anchor)
+        self.assertIsNone(bridge.director.active_chant)

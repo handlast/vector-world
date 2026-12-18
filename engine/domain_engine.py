@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 import body_links
+from domain_shell_contact import ACTOR_POINT_HEIGHT
 import combat_feel
 from collections import deque
 from dataclasses import dataclass, field, replace
@@ -87,7 +88,7 @@ class _FurnaceWave:
 _FURNACE_WINDUP = 0.90
 _FURNACE_FUEL_COST = 100.0
 _FUEL_PER_PULVERIZED_VECTOR = 1.0
-GOJO_DOMAIN_RCT_PER_SECOND = 30.0
+GOJO_SHRINE_RCT_PER_SECOND = 16.0
 FALLING_BLOSSOM_DURATION = 8.0
 FALLING_BLOSSOM_COOLDOWN = 12.0
 FALLING_BLOSSOM_DAMAGE_MULT = 0.28
@@ -104,11 +105,13 @@ class DomainResourceProfile:
     domain_cost: float
     recovery_cost: float
     max_recovery_strain: int = 3
+    regen_per_second: float = 0.0
 
 
 _DOMAIN_RESOURCES = {
+    "yuta_okkotsu": DomainResourceProfile("finite", 1200., 210., 80., regen_per_second=12.),
     "gojo_satoru": DomainResourceProfile("effective_infinite", None, 210.0, 80.0),
-    "ryomen_sukuna": DomainResourceProfile("finite", 1000.0, 210.0, 80.0),
+    "ryomen_sukuna": DomainResourceProfile("finite", 1000.0, 210.0, 80.0, regen_per_second=12.0),
 }
 
 
@@ -161,6 +164,7 @@ class ActiveDomainInstance:
     applied_until: float = 0.0
     last_contact_at: dict[str, float] = field(default_factory=dict)
     adaptation_exposure: adaptation.AdaptationExposure = field(default_factory=adaptation.AdaptationExposure)
+    shell_break_point: tuple[float, float, float] | None = None
 
 
 @dataclass
@@ -188,6 +192,12 @@ class DomainClashState:
 
 # Built-in Universal Domain Library (JJK + Fate + 神秘复苏 + extensible for mods!)
 BUILTIN_DOMAINS: dict[str, DomainSpec] = {
+    "authentic_mutual_love": DomainSpec(
+        domain_id="authentic_mutual_love", display_name="真贋相愛", domain_type="closed_barrier",
+        tier=4, refinement=95., radius=24., duration=15., barrier_hp=480.,
+        sure_hit_effect="jacobs_ladder", sure_hit_dps=49., tint_rgb=(64, 27, 51),
+        sure_hit_phenomenon="jacobs_ladder",
+    ),
     "unlimited_void": DomainSpec(
         domain_id="unlimited_void",
         display_name="无量空处",
@@ -260,6 +270,7 @@ BUILTIN_DOMAINS: dict[str, DomainSpec] = {
 
 PRESET_DOMAIN_MAP: dict[str, str] = {
     "gojo_satoru": "unlimited_void",
+    "yuta_okkotsu": "authentic_mutual_love",
     "ryomen_sukuna": "malevolent_shrine",
     "sukuna_vessel": "malevolent_shrine",
     "merlin_archmage": "unlimited_blade_works",
@@ -316,7 +327,7 @@ def with_barrier_form(spec: DomainSpec, form: str) -> DomainSpec:
 
 def _actor_point(actor) -> tuple[float, float, float]:
     x, z = actor.anchor
-    return float(x), float(getattr(actor, "base_y", 0.0)) + 1.5, float(z)
+    return float(x), float(getattr(actor, "base_y", 0.0)) + ACTOR_POINT_HEIGHT, float(z)
 
 
 def _contains(domain: ActiveDomainInstance, point: tuple[float, float, float]) -> bool:
@@ -456,6 +467,12 @@ class DomainManager:
         if profile is not None and profile.maximum is not None:
             actor._domain_energy_spent = float(getattr(actor, "_domain_energy_spent", 0.0)) + amount
 
+    def _regen_rate(self, actor, profile):
+        if (not profile or profile.maximum is None or not actor.alive
+                or actor.identifier in self.active or getattr(actor, "_domain_energy_spent", 0.) <= 0.):
+            return 0.
+        return profile.regen_per_second
+
     def _expand_reason(self, actor, *, rehearsal=False) -> str | None:
         if not actor.alive:
             return "unavailable"
@@ -544,6 +561,7 @@ class DomainManager:
                 "maximum": profile.maximum,
                 "domain_cost": profile.domain_cost,
                 "recovery_cost": profile.recovery_cost,
+                "regen_per_second": self._regen_rate(actor, profile) if not burnout else 0.,
             },
             "recovery_strain": strain,
             "max_recovery_strain": profile.max_recovery_strain if profile else 0,
@@ -716,7 +734,7 @@ class DomainManager:
             self._emit(game, f"领域展开 · {spec.display_name} ({spec.domain_type.upper()} Lv.{spec.tier})")
         return inst
 
-    def _collapse_domain(self, game, dom, reason, at, *, winner=None, point=None):
+    def _collapse_domain(self, game, dom, reason, at, *, winner=None, point=None, cause=None):
         self._cancel_furnace(dom, at, reason)
         self.active.pop(dom.owner_id, None)
         self._prune_void_locks()
@@ -726,7 +744,16 @@ class DomainManager:
         owner = self._actors(game).get(dom.owner_id)
         if owner is not None:
             owner.domain_burnout = max(float(getattr(owner, "domain_burnout", 0.0)), dom.spec.burnout_seconds)
-        self._record("collapse", at, dom.owner_id, target=winner, point=point or dom.center, reason=reason)
+        # Mutual is an outcome, not the reason this particular field broke.
+        # Keep the old outcome while distinguishing expiry from a forced break.
+        ending = {"cause": cause} if cause else {}
+        # A compacted barrier can open and break between two displayed frames.
+        # Its last authoritative geometry survives even if the live field did not.
+        if dom.spec.domain_type == "closed_barrier" and (cause or reason) != "expired":
+            ending.update(shell_id=dom.spec.domain_id, shell_center=[round(float(x), 4) for x in dom.center],
+                          shell_radius=dom.spec.radius, shell_opened_at=dom.opened_at)
+        self._record("collapse", at, dom.owner_id, target=winner, point=point or dom.center,
+                     reason=reason, coverage=ending)
         vre = getattr(game, "vector_rule_engine", None)
         if vre is not None and hasattr(vre, "record_rule"):
             vre.record_rule("R78", f"领域结界破碎·碎片离心飞散 ({dom.spec.display_name})",
@@ -786,6 +813,10 @@ class DomainManager:
         resistance = dom.spec.inner_resistance if _contains(dom, source_point) else dom.spec.outer_resistance
         amount = min(dom.barrier_hp, damage / max(resistance, _EPSILON))
         dom.barrier_hp -= amount
+        # A direct strike (including an adapted blade) happens between domain
+        # ticks. Preserve its terminal point until the batched loss is emitted.
+        if amount > 0.0 and dom.barrier_hp <= _EPSILON:
+            dom.shell_break_point = tuple(impact_point)
         return amount
 
     def _prune_void_locks(self):
@@ -808,6 +839,13 @@ class DomainManager:
     def _lock_void(self, dom, actor):
         if not hasattr(actor, "_void_lock_sources"):
             actor._void_lock_sources = {}
+        # A committed parry is still a voluntary response. Otherwise its
+        # frozen timer can reduce incoming damage and riposte during exposure.
+        if not actor._void_lock_sources and getattr(actor, "_tactical_active_timer", 0.) > 0.:
+            actor._active_counter = None
+            actor._tactical_active_timer = 0.
+            actor._tactical_state = "neutral"
+            actor._tactical_tag = ""
         actor._traverse_drive = 0.
         actor._void_lock_sources[dom.owner_id] = dom
         self._locked_targets[actor.identifier] = actor
@@ -828,10 +866,11 @@ class DomainManager:
         if resistance <= 0.0 or not target.alive:
             return False
         damage *= resistance
-        if (
+        countered = (
             float(getattr(target, "falling_blossom_remaining", 0.0)) > 0.0
             and dom.spec.sure_hit_effect in ("endless_slash", "sword_barrage")
-        ):
+        )
+        if countered:
             damage *= FALLING_BLOSSOM_DAMAGE_MULT
         before = target.hp
         if dom.spec.sure_hit_effect == "info_overload":
@@ -848,10 +887,23 @@ class DomainManager:
         else:
             target.hp = max(0.0, target.hp - damage)
         applied = max(0.0, before - target.hp)
+        if countered and applied > _EPSILON:
+            # Stamp actual mitigated contacts, before any automatic healing.
+            target._blossom_counter_at = at
         combat_feel.confirm_player_hit(self._actors(game).get(dom.owner_id), target, applied)
         if dom.spec.sure_hit_effect == "endless_slash":
             body_links.record_hit(game, target, "malevolent_shrine", applied)
-        if family and target.alive and applied > _EPSILON and hasattr(target, "register_adaptation"):
+        if (applied > _EPSILON and target.alive and target.hp > 0.0
+                and target.preset == "gojo_satoru" and dom.spec.domain_id == "malevolent_shrine"):
+            from boss_ai import are_factions_hostile
+            if are_factions_hostile(dom.faction, target.faction):
+                # Shrine RCT offsets only this actual injury. It never restores old HP
+                # when Falling Blossom leaves less damage than the RCT rate.
+                recovered = min(applied, GOJO_SHRINE_RCT_PER_SECOND * dt)
+                target.hp = min(target.max_hp, target.hp + recovered)
+                target._domain_rct_active = recovered > _EPSILON
+        if (family and target.alive and applied > _EPSILON and hasattr(target, "register_adaptation")
+                and not adaptation.protected(game, target)):
             target.register_adaptation(family, exposure=dom.adaptation_exposure)
         if applied > _EPSILON or dom.spec.sure_hit_effect == "info_overload":
             dom.last_contact_at[target.identifier] = at
@@ -871,7 +923,8 @@ class DomainManager:
             dom = self.active[oid]
             simultaneous = sorted(rivals[oid] & losses.keys())
             winner = None if simultaneous else next(iter(sorted(rivals[oid])), None)
-            self._collapse_domain(game, dom, "mutual" if simultaneous else cause, at, winner=winner, point=point)
+            self._collapse_domain(game, dom, "mutual" if simultaneous else cause, at,
+                                  winner=winner, point=point, cause=cause if simultaneous else None)
 
     def _collect_losses(self, actors, shell_contacts):
         losses = {}
@@ -882,10 +935,21 @@ class DomainManager:
             elif dom.maintain_hp <= _EPSILON:
                 losses[oid] = ("caster_broken", None)
             elif dom.spec.domain_type == "closed_barrier" and dom.barrier_hp <= _EPSILON:
-                losses[oid] = ("shell_broken", shell_contacts.get(oid))
+                losses[oid] = ("shell_broken", dom.shell_break_point or shell_contacts.get(oid))
             elif dom.remaining <= _EPSILON:
                 losses[oid] = ("expired", None)
         return losses
+
+    @staticmethod
+    def _advance_falling_blossom(actors, dt):
+        # This buff can outlive the last field, or be cast before one opens.
+        for actor in actors:
+            fbe = float(getattr(actor, "falling_blossom_remaining", 0.0))
+            if fbe > 0.0:
+                actor.falling_blossom_remaining = max(0.0, fbe - dt)
+            fbe_cd = float(getattr(actor, "_fbe_cooldown", 0.0))
+            if fbe_cd > 0.0:
+                actor._fbe_cooldown = max(0.0, fbe_cd - dt)
 
     def update(self, game, dt: float):
         if dt <= 0.0:
@@ -902,12 +966,21 @@ class DomainManager:
         actors = sorted(by_id.values(), key=lambda a: a.identifier)
         for actor in actors:
             actor._domain_rct_active = False
-            if getattr(actor, "domain_burnout", 0.0) > 0.0:
-                actor.domain_burnout = max(0.0, actor.domain_burnout - dt)
+            burnout = max(0., getattr(actor, "domain_burnout", 0.))
+            if burnout:
+                actor.domain_burnout = max(0., burnout - dt)
+            # One simulation clock for players and AI. Don't refund an active
+            # field, its burnout or any forced recovery's HP/strain cost.
+            if dt > burnout and getattr(actor, "_domain_energy_spent", 0.) > 0.:
+                rate = self._regen_rate(actor, self._resource_profile(actor))
+                if rate:
+                    debt = actor._domain_energy_spent - (dt - burnout) * rate
+                    actor._domain_energy_spent = 0. if debt <= _EPSILON else debt
         self._prune_void_locks()
         if self._furnace_waves:
             self._step_furnace_waves(game, actors, dt)
         if not self.active:
+            self._advance_falling_blossom(actors, dt)
             return
 
         pairs = self._choose_pairs()
@@ -983,19 +1056,11 @@ class DomainManager:
         self._resolve_losses(game, at, self._collect_losses(by_id, contacts), self._choose_pairs())
         self._refresh_clash(game, at)
         self._prune_void_locks()
-        for actor in actors:
-            fbe = float(getattr(actor, "falling_blossom_remaining", 0.0))
-            if fbe > 0.0:
-                actor.falling_blossom_remaining = max(0.0, fbe - dt)
-            fbe_cd = float(getattr(actor, "_fbe_cooldown", 0.0))
-            if fbe_cd > 0.0:
-                actor._fbe_cooldown = max(0.0, fbe_cd - dt)
+        self._advance_falling_blossom(actors, dt)
         if self.active:
             shrines = [d for d in self.active.values() if d.spec.sure_hit_effect == "endless_slash"]
             for actor in actors:
                 if actor.preset == "gojo_satoru" and actor.alive:
-                    actor._domain_rct_active = True
-                    actor.hp = min(actor.max_hp, actor.hp + GOJO_DOMAIN_RCT_PER_SECOND * dt)
                     # Autonomous Gojo deploys Falling Blossom Emotion when facing Malevolent Shrine
                     # during a pressured clash or right after his barrier collapses.
                     if (
@@ -1021,7 +1086,9 @@ class DomainManager:
         field.begin([(r.center,r.spec.radius) for r in rivals])
         hits = scene_destruction.destroy(
             game, "shred", dom.center, dom.spec.radius, strength=1.55, domain_field=field,
-            deform_ground=False, check_collapse=(not rivals), bound_outer=True,
+            # Rival shells exclude direct cuts at the field boundary. They
+            # do not carry the weight of a building whose supports were cut.
+            deform_ground=False, bound_outer=True,
         )
         # Fuel is actual pulverized material, never changed offsets or retired
         # old physics blocks. During a clash the furnace remains fully sealed.
@@ -1040,7 +1107,7 @@ class DomainManager:
 
     def is_furnace_charging(self, owner_id):
         dom = self.active.get(owner_id)
-        return dom is not None and dom.furnace_target is not None
+        return dom is not None and dom.furnace_cast_id is not None
 
     @staticmethod
     def _furnace_geometry(dom):
@@ -1063,11 +1130,12 @@ class DomainManager:
     def _furnace_status(self, dom):
         if dom is None or dom.spec.sure_hit_effect != "endless_slash":
             return None
-        state = ("spent" if dom.fuga_detonated else "charging" if dom.furnace_target is not None
+        state = ("spent" if dom.fuga_detonated else "charging" if dom.furnace_cast_id is not None
                  else "ready" if dom.dust_fuel >= _FURNACE_FUEL_COST else "collecting")
         return {
             "state": state,
             "fuel": round(dom.dust_fuel, 2),
+            "clashing": bool(dom.clashing),
             "target": dom.furnace_target,
             "cast_id": dom.furnace_cast_id,
             "remaining": round(max(0.0, dom.furnace_release_at - self._sim_time), 3),
@@ -1085,7 +1153,7 @@ class DomainManager:
         return round(height, 4) if math.isfinite(height) and height <= y + .25 else None
 
     def _cancel_furnace(self, dom, at, reason):
-        if dom.furnace_target is not None:
+        if dom.furnace_cast_id is not None:
             coverage = self._furnace_geometry(dom)
             if dom.furnace_cast_id:
                 coverage["cast_id"] = dom.furnace_cast_id
@@ -1119,15 +1187,60 @@ class DomainManager:
             "_tactical_recovery_open", "domain_burnout",
         ))
 
+    @staticmethod
+    def _furnace_caster_available(owner):
+        return (owner is not None and owner.alive and getattr(owner, "roster_visible", True)
+                and not void_controlled(owner)
+                and not any(float(getattr(owner, key, 0.0)) > 0.0 for key in
+                            ("freeze_remaining", "time_lock_remaining", "stagger_remaining",
+                             "domain_burnout", "ai_telegraph")))
+
+    def _begin_furnace(self, game, dom, at, target=None):
+        # A manual cast commits to the fixed domain center, not a fighter.
+        # The cast ID (not a made-up target ID) identifies both windups.
+        dom.furnace_cast_seq += 1
+        dom.furnace_cast_id = f"{dom.owner_id}:{round(dom.opened_at, 4)}:furnace:{dom.furnace_cast_seq}"
+        dom.furnace_target = target
+        dom.furnace_release_at = at + _FURNACE_WINDUP
+        dom.furnace_ground_y = self._furnace_ground(game, dom.center)
+        self._record("furnace_charge", at, dom.owner_id, target=target, point=dom.center,
+                     reason="manual_ignition" if target is None else "target_open",
+                     coverage={"cast_id": dom.furnace_cast_id, **self._furnace_geometry(dom)})
+        self._emit(game, "灶·开：正在引燃领域粉尘" if target is None else "灶·开：锁定破绽，正在引燃领域粉尘")
+
+    def request_player_furnace(self, game, owner):
+        """Return None to use the ordinary flame; never spawn it on a busy/denied cast."""
+        dom = self.active.get(owner.identifier)
+        if (dom is None or dom.spec.domain_id != "malevolent_shrine" or dom.fuga_detonated
+                or dom.clashing or dom.dust_fuel < _FURNACE_FUEL_COST):
+            return None
+        at = self._now(game)
+        if (dom.furnace_cast_id is not None or at < dom.furnace_retry_at):
+            return {"ok": False, "reason": "cast_busy"}
+        if (self._actors(game).get(dom.owner_id) is not owner or owner.preset != "ryomen_sukuna"
+                or not getattr(owner, "_player_controlled", False) or not self._furnace_caster_available(owner)):
+            return {"ok": False, "reason": "caster_unavailable"}
+        if (dom.remaining <= _FURNACE_WINDUP or dom.maintain_hp <= _EPSILON
+                or not _contains(dom, _actor_point(owner))):
+            return None
+        self._begin_furnace(game, dom, at)
+        return {"ok": True, "variant": "shrine_furnace", "cast_id": dom.furnace_cast_id,
+                "windup": True, "phase": "windup", "windup_remaining": _FURNACE_WINDUP}
+
     def _step_furnace(self, game, dom, actors, at, dt):
         if dom.fuga_detonated or dom.dust_fuel < _FURNACE_FUEL_COST:
+            self._cancel_furnace(dom, at, "fuel_unavailable")
             return
         owner = self._actors(game).get(dom.owner_id)
-        if (owner is None or not owner.alive or not getattr(owner, "roster_visible", True)
-                or getattr(owner, "_player_controlled", False)
-                or any(float(getattr(owner, key, 0.0)) > 0.0 for key in
-                       ("freeze_remaining", "time_lock_remaining", "stagger_remaining", "domain_burnout", "ai_telegraph"))):
+        manual = dom.furnace_cast_id is not None and dom.furnace_target is None
+        if (not self._furnace_caster_available(owner)
+                or bool(getattr(owner, "_player_controlled", False)) != manual
+                or (manual and not _contains(dom, _actor_point(owner)))):
             self._cancel_furnace(dom, at, "caster_unavailable")
+            return
+        if manual:
+            if at + _EPSILON >= dom.furnace_release_at:
+                self._release_furnace(game, dom, actors, at)
             return
         if dom.furnace_target is not None:
             target = self._actors(game).get(dom.furnace_target)
@@ -1147,15 +1260,7 @@ class DomainManager:
         # throughout the tell. An escape must not retarget a bystander.
         choice = min(((-opening, key) for opening, key in enemies if opening >= 0.30), default=None)
         if choice is not None:
-            dom.furnace_cast_seq += 1
-            dom.furnace_cast_id = f"{dom.owner_id}:{round(dom.opened_at, 4)}:furnace:{dom.furnace_cast_seq}"
-            dom.furnace_target = choice[1]
-            dom.furnace_release_at = at + _FURNACE_WINDUP
-            dom.furnace_ground_y = self._furnace_ground(game, dom.center)
-            self._record("furnace_charge", at, dom.owner_id, target=dom.furnace_target, point=dom.center,
-                         reason="target_open", coverage={"cast_id": dom.furnace_cast_id,
-                                                         **self._furnace_geometry(dom)})
-            self._emit(game, "灶·开：锁定破绽，正在引燃领域粉尘")
+            self._begin_furnace(game, dom, at, choice[1])
 
     def _release_furnace(self, game, dom, actors, at):
         cast_id = dom.furnace_cast_id or f"{dom.owner_id}:{round(dom.opened_at, 4)}:furnace:{max(1, dom.furnace_cast_seq)}"
@@ -1202,19 +1307,33 @@ class DomainManager:
                                          strength=4.2, edge_strength=.55, speed=terrain_speed)
             for target in actors:
                 if self._furnace_enemy(dom, target, radius=terrain_radius):
-                    burst = 360.0 if target.preset == "mahoraga" and "fire" not in target.adaptation_immune else 175.0
-                    before = target.hp
-                    if hasattr(target, "apply_damage"):
-                        target.apply_damage(burst, poise_damage=200.0)
-                    elif hasattr(target, "apply_hp_damage"):
-                        target.apply_hp_damage(burst)
-                    else:
-                        target.hp = max(0.0, target.hp - burst)
-                    applied = max(0.0, before - target.hp)
-                    combat_feel.confirm_player_hit(owner, target, applied)
-                    self.notify_owner_damaged(game, target.identifier, applied)
+                    burst = 360.0 if target.preset == "mahoraga" else 175.0
+                    self._apply_furnace_hit(game, owner, target, "fire", burst, 200.)
         sound_fx.play("fuga")
         self._emit(game, f"灶·开 (THERMOBARIC FUGA)！{dom.spec.display_name} 引爆建筑粉尘！")
+
+    def _apply_furnace_hit(self, game, owner, target, family, damage, poise):
+        # Each wave already owns a hit_actors set. Its burning core and
+        # outer pressure front are distinct, mutually exclusive contacts.
+        wheel = getattr(target, "preset", "") == "mahoraga"
+        if wheel:
+            resistance = adaptation.hit_multiplier(target, family)
+            if resistance <= 0. or adaptation.protected(game, target):
+                return False
+            damage *= resistance
+        before = target.hp
+        if hasattr(target, "apply_damage"):
+            target.apply_damage(damage, poise_damage=poise)
+        elif hasattr(target, "apply_hp_damage"):
+            target.apply_hp_damage(damage)
+        else:
+            target.hp = max(0.0, target.hp - damage)
+        applied = max(0.0, before - target.hp)
+        if wheel and applied > _EPSILON and target.alive:
+            target.register_adaptation(family)
+        combat_feel.confirm_player_hit(owner, target, applied)
+        self.notify_owner_damaged(game, target.identifier, applied)
+        return True
 
     def _step_furnace_waves(self, game, actors, dt: float):
         from boss_ai import are_factions_hostile
@@ -1250,20 +1369,12 @@ class DomainManager:
                 if dist > cur + 1e-6 or dist > max_r + 1e-6:
                     continue
                 wave.hit_actors.add(tid)
-                base = 360.0 if getattr(target, "preset", "") == "mahoraga" and "fire" not in getattr(target, "adaptation_immune", ()) else 175.0
+                base = 360.0 if getattr(target, "preset", "") == "mahoraga" else 175.0
                 dmg, poise, kb = furnace_distance_falloff(dist, wave.core_radius, wave.shockwave_distance, base)
-                if dmg <= 0.0:
+                family = "fire" if dist <= wave.core_radius else "impact"
+                if dmg <= 0.0 or not self._apply_furnace_hit(
+                        game, self._actors(game).get(wave.owner_id), target, family, dmg, poise):
                     continue
-                before = target.hp
-                if hasattr(target, "apply_damage"):
-                    target.apply_damage(dmg, poise_damage=poise)
-                elif hasattr(target, "apply_hp_damage"):
-                    target.apply_hp_damage(dmg)
-                else:
-                    target.hp = max(0.0, target.hp - dmg)
-                applied = max(0.0, before - target.hp)
-                combat_feel.confirm_player_hit(self._actors(game).get(wave.owner_id), target, applied)
-                self.notify_owner_damaged(game, tid, applied)
                 if kb > 0.0:
                     dx, dz = tx - cx, tz - cz
                     horiz = math.hypot(dx, dz)

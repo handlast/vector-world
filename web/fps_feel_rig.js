@@ -1,3 +1,5 @@
+import { valueNoise1D } from "./procedural_noise.js";
+
 class Spring1D {
   constructor(stiffness = 180, damping = 22, initial = 0) {
     this.k = stiffness;
@@ -55,6 +57,37 @@ export class InputBuffer {
   }
 }
 
+export { valueNoise1D };
+
+/**
+ * Compute Titanfall-2-style wall-run camera roll around the optical forward axis.
+ * Because camera.rotateZ(rad) rotates strictly around local -Z, the center aim ray
+ * has zero drift. `wallNormal` points INTO the facade (same convention as server).
+ */
+export function computeWallRunRollRad(cameraYaw, wallNormal, { maxRoll = 0.17, reducedMotion = false } = {}) {
+  if (!Array.isArray(wallNormal) || wallNormal.length < 2) return 0;
+  const nx = Number(wallNormal[0]) || 0;
+  const nz = Number(wallNormal[1]) || 0;
+  const len = Math.hypot(nx, nz);
+  if (len < 1e-4) return 0;
+  const rightX = Math.cos(cameraYaw);
+  const rightZ = -Math.sin(cameraYaw);
+  const side = (rightX * nx + rightZ * nz) / len;
+  if (Math.abs(side) < 0.18) return 0;
+  const cap = reducedMotion ? 0.035 : maxRoll;
+  return Math.sign(side) * cap;
+}
+
+export function parkourFovBoost(locomotionMode, isDashOrSprint, forward = 0) {
+  if (locomotionMode === "wall_jump") return 10.0;
+  if (locomotionMode === "wall_run") return 7.8;
+  if (locomotionMode === "slide") return 6.8;
+  if (locomotionMode === "mantle") return 2.8;
+  if (isDashOrSprint) return 8.5;
+  if (forward > 0.35) return 2.2;
+  return 0;
+}
+
 export class ApexOwFeelRig {
   constructor({ audio = null, reducedMotionQuery = null } = {}) {
     this.audio = audio;
@@ -88,7 +121,7 @@ export class ApexOwFeelRig {
     // Subtle toast indicator when toggling F8
     this._toast = null;
     this._toastTimer = null;
-    window.addEventListener("keydown", (ev) => {
+    if (typeof window !== "undefined") window.addEventListener("keydown", (ev) => {
       if (ev.key === "F8" && !ev.repeat) {
         ev.preventDefault();
         this.setEnabled(!this.enabled);
@@ -122,6 +155,8 @@ export class ApexOwFeelRig {
     this.hitstopRemaining = 0;
     this.hitComboCount = 0;
     this.lastHitAt = -Infinity;
+    this.lastParkourEventSeq = 0;
+    this.noiseClock = 0;
     this.buffer.clear();
     this.root?.position.set(0, 0, 0);
     this.root?.rotation.set(0, 0, 0);
@@ -168,9 +203,9 @@ export class ApexOwFeelRig {
 
   onDash(strafe = 0) {
     if (!this.enabled) return;
-    this.fovSpring.impulse(105.0);
+    this.fovSpring.impulse(175.0);
     this.rollSpring.impulse(-strafe * 0.65);
-    this.kickZ.impulse(0.45);
+    this.kickZ.impulse(1.1);
     this.spreadSpring.impulse(5.0);
     this.audio?.playFpsDash?.();
   }
@@ -179,10 +214,13 @@ export class ApexOwFeelRig {
     if (!payload.ok || !actorId || payload.actor !== actorId) return;
     if (payload.command === "player_dash" || payload.command === "player_traverse"
         || (payload.command === "player_shift" && ["ground_dash", "air_dash"].includes(payload.triggered))) {
-      if (!payload.blocked) this.onDash(strafe);
+      // A real dash intercepted after travelling still deserves a cue;
+      // a flush obstruction or a rejected gesture never plays it.
+      if (!payload.blocked || (payload.command === "player_shift" && payload.distance >= .5))
+        this.onDash(strafe);
     } else if (payload.skill && (payload.command !== "slash_charge" || payload.phase === "release")) {
       this.onSkillCast(["hollow_purple", "unlimited_purple", "world_cutting_slash",
-        "malevolent_shrine", "unlimited_void", "fuga_flame", "black_flash"].includes(payload.skill));
+        "malevolent_shrine", "unlimited_void", "fuga_flame", "black_flash"].includes(payload.skill), payload.skill);
     }
   }
 
@@ -194,13 +232,14 @@ export class ApexOwFeelRig {
     this.charging = Boolean(active);
   }
 
-  onSkillCast(heavy = false) {
+  onSkillCast(heavy = false, skill = null) {
     if (!this.enabled) return;
     this.fovSpring.impulse(heavy ? 72.0 : 42.0);
     this.kickZ.impulse(heavy ? 0.95 : 0.60);
     this.kickPitch.impulse(heavy ? 1.10 : 0.65);
     this.spreadSpring.impulse(heavy ? 9.0 : 5.5);
-    this.audio?.playFpsCast?.(heavy);
+    // Orb releases have their own sampled sound, not a second ACK beep.
+    if (skill !== "lapse_blue" && skill !== "reversal_red") this.audio?.playFpsCast?.(heavy);
   }
 
   /**
@@ -214,11 +253,13 @@ export class ApexOwFeelRig {
     else this.hitComboCount = 1;
     this.lastHitAt = now;
 
-    const isHeavy = tier === "heavy" || tier === "crit" || tier === "kill";
-    this.spreadSpring.impulse(isHeavy ? 8.5 : 4.2);
-    this.kickZ.impulse(isHeavy ? 0.35 : 0.16);
+    const isHeavy = tier === "heavy" || tier === "crit" || tier === "guard_break" || tier === "kill";
+    this.spreadSpring.impulse(
+      tier === "guarded" ? 2.6 : (tier === "guard_break" ? 9.8 : (isHeavy ? 8.5 : 4.2)),
+    );
+    this.kickZ.impulse(tier === "guarded" ? 0.08 : (isHeavy ? 0.35 : 0.16));
     if (isHeavy) {
-      this.hitstopRemaining = tier === "kill" ? 0.045 : 0.028;
+      this.hitstopRemaining = tier === "kill" ? 0.048 : (tier === "guard_break" ? 0.040 : 0.028);
     }
     this.audio?.playFpsHit?.(tier, this.hitComboCount);
   }
@@ -226,7 +267,7 @@ export class ApexOwFeelRig {
   /**
    * Step all springs and apply zero-drift camera + viewmodel + crosshair feel.
    */
-  update({ dt, camera, baseFov, actor, axes, fpsHands, crosshairEl }) {
+  update({ dt, camera, baseFov, actor, axes, fpsHands, crosshairEl, yaw = 0, speedLinesEl = null, pilotHudEl = null }) {
     if (!camera) return;
     this.root = fpsHands?.root;
     this.crosshair = crosshairEl;
@@ -244,11 +285,48 @@ export class ApexOwFeelRig {
       this.audio?.playFpsLand?.(strength);
     }
     this.lastVy = this.enabled ? vy : 0;
-    if (!this.enabled || reduced) {
+    const pEv = actor?.parkour_event;
+    if (this.enabled && pEv && Number.isFinite(pEv.seq) && pEv.seq > (this.lastParkourEventSeq ?? 0)) {
+      this.lastParkourEventSeq = pEv.seq;
+      this.audio?.playParkourFoley?.(pEv.kind);
+    }
+    const loco = actor?.locomotion_mode ?? "normal";
+    const speed = Number(actor?.parkour_speed) || 0;
+    const chain = Number(actor?.parkour_chain) || 0;
+    if (pilotHudEl) {
+      const showPilot = this.enabled && (speed >= 12.5 || ["slide", "wall_run", "wall_jump", "mantle"].includes(loco));
+      pilotHudEl.classList.toggle("active", showPilot);
+      if (showPilot) {
+        const modeLabel = loco === "wall_run" ? "贴墙跑"
+          : loco === "wall_jump" ? "蹬墙跳"
+          : loco === "slide" ? "滑铲"
+          : loco === "mantle" ? "翻越"
+          : "冲刺";
+        const chainStr = chain >= 2 ? ` · x${chain}` : "";
+        pilotHudEl.textContent = `${speed.toFixed(1)} m/s · ${modeLabel}${chainStr}`;
+        pilotHudEl.classList.toggle("overdrive", speed >= 17.0);
+      }
+    }
+    if (speedLinesEl) {
+      const intensity = (!this.enabled || reduced) ? 0 : Math.max(0, Math.min(1, (speed - 15.0) / 7.0));
+      speedLinesEl.style.opacity = intensity > 0.02 ? (intensity * 0.65).toFixed(3) : "0";
+    }
+    if (!this.enabled) {
       if (camera.fov !== baseFov) {
         camera.fov = baseFov;
         camera.updateProjectionMatrix();
       }
+      return;
+    }
+    if (reduced) {
+      if (camera.fov !== baseFov) {
+        camera.fov = baseFov;
+        camera.updateProjectionMatrix();
+      }
+      const wallRoll = loco === "wall_run"
+        ? computeWallRunRollRad(yaw, actor.parkour_wall, { reducedMotion: true })
+        : 0;
+      if (Math.abs(wallRoll) > 1e-4) camera.rotateZ(wallRoll);
       return;
     }
 
@@ -264,43 +342,48 @@ export class ApexOwFeelRig {
     const moving = Math.abs(forward) > 0.05 || Math.abs(strafe) > 0.05;
     const isDashPose = actor?.pose === "dash";
 
-    // 1. Dynamic FOV target (Apex sprint/dash widening + OW charge focus)
-    let targetFovDelta = 0;
-    if (isDashPose || this.sprinting) targetFovDelta += 8.5;
-    else if (forward > 0.35) targetFovDelta += 2.2;
+    // 1. Dynamic FOV target (Titanfall parkour + Apex sprint/dash widening + charge focus)
+    let targetFovDelta = parkourFovBoost(loco, isDashPose || this.sprinting, forward);
     if (this.charging) targetFovDelta -= 3.2;
     this.fovSpring.target = targetFovDelta;
-    const fovDelta = Math.max(-5.5, Math.min(13.0, this.fovSpring.step(dt)));
+    const fovDelta = Math.max(-5.5, Math.min(14.0, this.fovSpring.step(dt)));
     const nextFov = baseFov + fovDelta;
     if (Math.abs(camera.fov - nextFov) > 0.03) {
       camera.fov = nextFov;
       camera.updateProjectionMatrix();
     }
 
-    // 2. Strafe Roll around forward sight axis (zero crosshair drift!)
-    const rollMax = (isDashPose || this.sprinting) ? 0.038 : 0.024; // ~1.4 to 2.2 deg
-    this.rollSpring.target = -strafe * rollMax;
-    const rollRad = Math.max(-0.055, Math.min(0.055, this.rollSpring.step(dt)));
+    // 2. Wall-Run Bank (~9.7 deg) + Strafe Roll around forward optical axis (zero aim drift!)
+    const wallRoll = loco === "wall_run"
+      ? computeWallRunRollRad(yaw, actor?.parkour_wall, { maxRoll: 0.17, reducedMotion: false })
+      : 0;
+    const rollMax = (isDashPose || this.sprinting) ? 0.038 : 0.024;
+    this.rollSpring.target = wallRoll !== 0 ? wallRoll : (-strafe * rollMax);
+    const rollRad = Math.max(-0.20, Math.min(0.20, this.rollSpring.step(dt)));
     camera.rotateZ(rollRad);
 
     // 3. Apply landing dip only to the hands. Keep the authoritative eye fixed.
     this.dipSpring.target = 0;
     const dipY = Math.max(-0.11, Math.min(0.05, this.dipSpring.step(dt)));
 
-    // 4. Viewmodel Sway + Banking + Recoil Kick on fpsHands.root
+    // 4. Viewmodel Sway + Parkour Slide/Mantle Cues + Organic 1D Noise Micro-Cadence
     this.swayX.target = -strafe * 0.022;
-    this.swayY.target = moving ? -0.008 : 0;
-    this.kickZ.target = 0;
-    this.kickPitch.target = 0;
+    this.swayY.target = loco === "slide" ? -0.038 : loco === "mantle" ? 0.034 : (moving ? -0.008 : 0);
+    this.kickZ.target = loco === "mantle" ? -0.020 : 0;
+    this.kickPitch.target = loco === "mantle" ? 0.08 : loco === "slide" ? -0.05 : 0;
 
     const sx = Math.max(-0.045, Math.min(0.045, this.swayX.step(effDt)));
     const sy = Math.max(-0.040, Math.min(0.040, this.swayY.step(effDt)));
     const kz = Math.max(-0.025, Math.min(0.075, this.kickZ.step(effDt)));
     const kp = Math.max(-0.12, Math.min(0.16, this.kickPitch.step(effDt)));
 
+    this.noiseClock = (this.noiseClock ?? 0) + effDt * (loco === "wall_run" || loco === "slide" ? 9.8 : moving ? 6.4 : 1.5);
+    const nAmp = loco === "slide" ? 0.0058 : loco === "wall_run" ? 0.0048 : moving ? 0.0024 : 0.0009;
+    const nx = valueNoise1D(this.noiseClock, 11) * nAmp;
+    const ny = valueNoise1D(this.noiseClock * 1.37 + 19.3, 29) * nAmp;
     if (fpsHands?.root) {
-      fpsHands.root.position.set(sx, sy + dipY * 0.45, kz);
-      fpsHands.root.rotation.set(kp + sy * 1.4, sx * 1.8, -strafe * 0.055 + sx * 1.2);
+      fpsHands.root.position.set(sx + nx, sy + dipY * 0.45 + ny, kz);
+      fpsHands.root.rotation.set(kp + sy * 1.4 + ny * 1.6, sx * 1.8 + nx * 1.4, -strafe * 0.055 + sx * 1.2);
     }
 
     // 5. Dynamic Crosshair Spread (OW-style crisp expansion & snap recovery)

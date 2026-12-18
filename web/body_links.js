@@ -99,6 +99,11 @@ export function syncLinkedHands(hands, actor) {
   const zones = actor.body_breaks ?? [];
   hands.left.arm.visible = !zones.includes("arm_left");
   hands.right.arm.visible = !zones.includes("arm_right");
+  const blade = hands.handSets?.get(hands.preset)?.blade;
+  if (blade) {
+    const grip = hands.right.arm.visible ? hands.right.arm : hands.left.arm;
+    if (blade.parent !== grip) grip.add(blade);
+  }
   if (!hands.left.arm.visible || !hands.right.arm.visible) {
     hands.fugaBow.visible = false;
     hands.sealRing.visible = false;

@@ -17,15 +17,41 @@
   </script>
 </head>
 <body>
-  <canvas id="stage" aria-label="日漫三渲二 3D 动作对战场景"></canvas>
+  <canvas id="stage" tabindex="-1" aria-label="日漫三渲二 3D 动作对战场景"></canvas>
   <div id="fps-hurt-vignette" aria-hidden="true"></div>
-  <div id="fps-hitmarker" aria-hidden="true"></div>
+  <div id="fps-speed-lines" aria-hidden="true"></div>
+  <div id="fps-pilot-hud" aria-hidden="true"></div>
+  <div id="fps-hitmarker" aria-hidden="true">
+    <svg class="hm-svg" viewBox="-24 -24 48 48" width="44" height="44" focusable="false">
+      <g class="hm-cross" stroke="currentColor" stroke-width="2.4" stroke-linecap="square">
+        <line x1="-13" y1="-13" x2="-5" y2="-5"/>
+        <line x1="13" y1="-13" x2="5" y2="-5"/>
+        <line x1="13" y1="13" x2="5" y2="5"/>
+        <line x1="-13" y1="13" x2="-5" y2="5"/>
+      </g>
+      <polygon class="hm-shield" points="0,-14 12,-7 12,7 0,14 -12,7 -12,-7" fill="none" stroke="currentColor" stroke-width="2.2"/>
+      <g class="hm-shatter" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+        <polyline points="-15,-9 -7,-14 -2,-8"/>
+        <polyline points="15,-9 7,-14 2,-8"/>
+        <polyline points="15,9 7,14 2,8"/>
+        <polyline points="-15,9 -7,14 -2,8"/>
+      </g>
+      <g class="hm-kill" stroke="currentColor" stroke-width="2.6" stroke-linecap="square">
+        <line x1="-18" y1="-18" x2="-11" y2="-11"/>
+        <line x1="18" y1="-18" x2="11" y2="-11"/>
+        <line x1="18" y1="18" x2="11" y2="11"/>
+        <line x1="-18" y1="18" x2="-11" y2="11"/>
+      </g>
+    </svg>
+    <span class="hit-tag"></span>
+  </div>
   <div id="loading" class="loading">
     <div class="loading-mark">咒</div>
     <div class="loading-copy">构建领域</div>
     <div class="loading-track"><i></i></div>
   </div>
 
+  <div id="pair-readout" hidden></div>
   <header class="hud top-hud" id="top-hud">
     <section class="fighter gojo">
       <div class="fighter-name"><span>GOJO SATORU</span><b>五条悟</b></div>
@@ -39,6 +65,7 @@
       <div class="domain-buffs" id="gojo-buffs" aria-label="五条悟的领域状态" hidden></div>
     </section>
     <section class="phase-panel" aria-label="对决阶段">
+      <div class="winner-banner" id="winner-banner" role="status"><strong></strong><small>对局结束 · <kbd>N</kbd> 重开</small></div>
       <div class="phase-heading">
         <span class="versus" aria-hidden="true">VS</span>
         <span class="phase-number">PHASE <b id="phase-value">1</b></span>
@@ -85,6 +112,9 @@
       <button id="camera-btn" class="utility-button" type="button" title="C：切换电影运镜 / 固定视角 / 自由环绕 / AI 第一视角 / 玩家控制">
         <kbd>C</kbd><span id="camera-mode-label">电影运镜</span>
       </button>
+      <button id="third-person-attack-btn" class="utility-button" type="button" title="J 或轻点场景：平A">
+        <kbd>J</kbd><span>平A</span>
+      </button>
       <button id="fixed-cam-btn" class="utility-button" type="button" title="F：一键切换固定视角">
         <kbd>F</kbd><span>固定视角</span>
       </button>
@@ -94,12 +124,19 @@
       <button id="slowmo-btn" class="utility-button" type="button" title="T：0.25x 子弹时间">
         <kbd>T</kbd><span>子弹时间</span>
       </button>
-      <button id="reset-btn" class="utility-button" type="button" title="重置战局（非第一视角操控时可按 R）">
-        <kbd>R</kbd><span>重置</span>
+      <button id="reset-btn" class="utility-button" type="button" title="N：重置战局">
+        <kbd>N</kbd><span>重置</span>
       </button>
+      <a id="playtest-hub-link" class="utility-button" href="/playtest" title="返回涩谷死斗，选择角色或观战">
+        <span>角色与观战</span>
+      </a>
+      <button id="pair-toggle" class="utility-button" type="button" title="切换角色并开始新对局">乙骨 × 里香</button>
       <select id="scene-select" aria-label="切换场景">
+        <option value="rift_7000">解 · 7 km 双线试场</option>
         <option value="shinjuku_ruins">新宿决战废墟</option>
-        <option value="tokyo_10km" selected>宏伟涩谷 · 新宿 10 km 都市</option>
+        <option value="tokyo_10km" selected>涩谷 · 新宿 10 km（程序城）</option>
+        <option value="shibuya_scramble">涩谷站前 · 精细样板（半径 71 m）</option>
+        <option value="shibuya_ward_2025">涩谷全区 · 15.11 km²（分区加载测试）</option>
       </select>
       <button id="prompt-toggle-btn" class="utility-button" type="button" aria-expanded="false" aria-controls="prompt-dock">
         <span>术式指令</span>
@@ -172,7 +209,6 @@
   <div id="ab-readout" class="ab-readout" hidden></div>
 
   <div class="message-pill" id="message-pill">ANIME ARENA ONLINE</div>
-  <div class="winner-banner" id="winner-banner"><small>FINAL VERDICT</small><strong></strong></div>
   <div class="speed-lines" id="speed-lines"></div>
   <div id="world-slash-readout" aria-live="polite" hidden></div>
   <div class="toast" id="toast" role="status"></div>
@@ -180,6 +216,6 @@
   <div class="fatal" id="fatal" hidden></div>
 
   <script type="module" src="/anime_arena.js"></script>
-  <script type="module" src="/loadout_lab.js"></script>
+  <script type="module" src="/arena/vector_loadout_editor_panel.js"></script>
 </body>
 </html>

@@ -12,11 +12,14 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
+from functools import lru_cache
 from dataclasses import dataclass
 
 import numpy as np
 
 import boss_ai
+import melee_combos
+import duel_policy
 import mesh_sculptor
 import scene_destruction
 import skill_scene_interactions as scene_skills
@@ -36,16 +39,8 @@ AGITO_PRESET = "merged_beast_agito"
 # Smooth-SDF 3D Character Sculpts (Gojo, Sukuna, Merged Beast Agito)
 # ---------------------------------------------------------------------------
 
-def add_gojo_satoru(
-    builder,
-    ground_fn,
-    x=world_boss.ARENA_CENTER[0],
-    z=world_boss.ARENA_CENTER[1],
-    identifier="gojo-satoru",
-):
-    """Smooth-SDF sculpted Gojo Satoru (Shinjuku compression shirt, spiky white hair, Six Eyes aura)."""
-    start, base, parts = len(builder.glyphs), ground_fn(x, z), defaultdict(list)
-
+@lru_cache(maxsize=1)
+def _gojo_surface():
     def gojo_sdf(p: np.ndarray):
         d_chest = mesh_sculptor._sd_ellipsoid(p, (0.0, 10.2, 0.1), (1.75, 1.55, 1.10))
         d_waist = mesh_sculptor._sd_capsule(p, (0.0, 6.4, 0.0), (0.0, 9.6, 0.1), 1.05, 1.48)
@@ -94,6 +89,23 @@ def add_gojo_satoru(
     pts, normals, pids = mesh_sculptor._extract_sdf_surface(
         gojo_sdf, (-4.2, -0.2, -2.5), (4.2, 16.0, 5.8), (48, 72, 36), band=0.20
     )
+    # Only read-only rest geometry is reused by live actors.
+    for array in (pts, normals, pids):
+        array.setflags(write=False)
+    return pts, normals, pids
+
+
+def add_gojo_satoru(
+    builder,
+    ground_fn,
+    x=world_boss.ARENA_CENTER[0],
+    z=world_boss.ARENA_CENTER[1],
+    identifier="gojo-satoru",
+):
+    """Smooth-SDF sculpted Gojo Satoru (Shinjuku compression shirt, spiky white hair, Six Eyes aura)."""
+    start, base, parts = len(builder.glyphs), ground_fn(x, z), defaultdict(list)
+
+    pts, normals, pids = _gojo_surface()
     part_meta = {
         0: ("gojo-torso", (75, 165, 225), (170, 245, 255), 0.28),
         1: ("gojo-arm", (236, 224, 214), (160, 225, 255), 0.05),
@@ -126,16 +138,8 @@ def add_gojo_satoru(
     return actor
 
 
-def add_ryomen_sukuna(
-    builder,
-    ground_fn,
-    x=world_boss.ARENA_CENTER[0],
-    z=world_boss.ARENA_CENTER[1],
-    identifier="ryomen-sukuna",
-):
-    """Smooth-SDF sculpted Ryomen Sukuna (Shinjuku kimono haori, dark obi, crimson aura, pink hair)."""
-    start, base, parts = len(builder.glyphs), ground_fn(x, z), defaultdict(list)
-
+@lru_cache(maxsize=1)
+def _sukuna_surface():
     def sukuna_sdf(p: np.ndarray):
         d_haori = mesh_sculptor._smin(
             mesh_sculptor._sd_ellipsoid(p, (0.0, 10.4, 0.0), (2.25, 1.85, 1.35)),
@@ -178,6 +182,23 @@ def add_ryomen_sukuna(
     pts, normals, pids = mesh_sculptor._extract_sdf_surface(
         sukuna_sdf, (-4.4, -0.2, -2.6), (4.4, 16.0, 3.8), (48, 72, 34), band=0.20
     )
+    # Only read-only rest geometry is reused by live actors.
+    for array in (pts, normals, pids):
+        array.setflags(write=False)
+    return pts, normals, pids
+
+
+def add_ryomen_sukuna(
+    builder,
+    ground_fn,
+    x=world_boss.ARENA_CENTER[0],
+    z=world_boss.ARENA_CENTER[1],
+    identifier="ryomen-sukuna",
+):
+    """Smooth-SDF sculpted Ryomen Sukuna (Shinjuku kimono haori, dark obi, crimson aura, pink hair)."""
+    start, base, parts = len(builder.glyphs), ground_fn(x, z), defaultdict(list)
+
+    pts, normals, pids = _sukuna_surface()
     part_meta = {
         0: ("sukuna-haori", (232, 224, 218), (255, 110, 125), 0.04),
         1: ("sukuna-obi", (34, 24, 34), (255, 95, 115), 0.0),
@@ -211,16 +232,8 @@ def add_ryomen_sukuna(
     return actor
 
 
-def add_merged_beast_agito(
-    builder,
-    ground_fn,
-    x=world_boss.ARENA_CENTER[0],
-    z=world_boss.ARENA_CENTER[1],
-    identifier="merged-beast-agito",
-):
-    """Smooth-SDF Merged Beast Agito (Nue lightning wings + Great Serpent tail + Round Deer antlers)."""
-    start, base, parts = len(builder.glyphs), ground_fn(x, z), defaultdict(list)
-
+@lru_cache(maxsize=1)
+def _agito_surface():
     def agito_sdf(p: np.ndarray):
         # Agile predatory torso + muscular shoulders
         d_body = mesh_sculptor._smin(
@@ -265,6 +278,23 @@ def add_merged_beast_agito(
     pts, normals, pids = mesh_sculptor._extract_sdf_surface(
         agito_sdf, (-7.2, -0.2, -5.8), (7.2, 17.2, 2.8), (52, 66, 34), band=0.21
     )
+    # Only read-only rest geometry is reused by live actors.
+    for array in (pts, normals, pids):
+        array.setflags(write=False)
+    return pts, normals, pids
+
+
+def add_merged_beast_agito(
+    builder,
+    ground_fn,
+    x=world_boss.ARENA_CENTER[0],
+    z=world_boss.ARENA_CENTER[1],
+    identifier="merged-beast-agito",
+):
+    """Smooth-SDF Merged Beast Agito (Nue lightning wings + Great Serpent tail + Round Deer antlers)."""
+    start, base, parts = len(builder.glyphs), ground_fn(x, z), defaultdict(list)
+
+    pts, normals, pids = _agito_surface()
     part_meta = {
         0: ("agito-body", (52, 56, 78), (115, 225, 255), 0.04),
         1: ("agito-head", (235, 232, 224), (150, 240, 255), 0.12),
@@ -311,7 +341,7 @@ GOJO_AI_PROFILE = boss_ai.AIProfile(
     skills=(
         "lapse_blue",
         "reversal_red",
-        "black_flash",
+        "melee_strike",
         "unlimited_void",
         "unlimited_purple",
     ),
@@ -333,7 +363,7 @@ SUKUNA_AI_PROFILE = boss_ai.AIProfile(
         "domain_amplification",
         "dismantle",
         "cleave",
-        "black_flash",
+        "melee_strike",
         "malevolent_shrine",
         "summon_mahoraga",
         "summon_agito",
@@ -380,7 +410,6 @@ MAHORAGA_AI_PROFILE = boss_ai.AIProfile(
 SHINJUKU_SKILLS = {
     "lapse_blue":           (34.0,  "gravity",     "uproot", 7.4,  1.25),
     "reversal_red":         (44.0,  "force",       "blast",  7.0,  1.40),
-    "black_flash":          (52.0,  "impact",      "blast",  6.2,  1.45),
     "unlimited_void":       (44.0,  "void",        "uproot", 10.5, 1.35),
     "unlimited_purple":     (105.0, "void",        "erase",  14.0, 1.90),
     "domain_amplification": (58.0,  "pierce",      "blast",  5.2,  1.20),
@@ -421,9 +450,28 @@ def world_slash_ready(actor, target) -> bool:
     return target_id == target.identifier and dismantles >= min_dismantles and cleaves >= min_cleaves
 
 
+def world_slash_progress(actor, target) -> dict:
+    """Expose the same bound-to-opponent charge accounting used by the cast."""
+    ready = world_slash_ready(actor, target) and bool(getattr(target, "alive", False))
+    if getattr(target, "preset", "") != GOJO_PRESET:
+        return {"ready": ready, "mode": "adaptation"}
+    tid, dismantles, cleaves = getattr(actor, "_duel_slash_progress", ("", 0, 0))
+    need_dismantle, need_cleave = WORLD_SLASH_REQUIREMENTS
+    return {
+        "ready": ready, "mode": "duel",
+        "dismantle": dismantles if tid == target.identifier else 0,
+        "cleave": cleaves if tid == target.identifier else 0,
+        "dismantle_required": need_dismantle, "cleave_required": need_cleave,
+    }
+
+
 def record_completed_duel_skill(actor, target, skill: str):
-    """Count a legal resolved action/launch once, even if it misses or is blocked."""
+    """Charge on each completed slash; spend only once the world slash launches."""
     if actor.preset != SUKUNA_PRESET or getattr(target, "preset", "") != GOJO_PRESET:
+        return
+    if skill == "world_cutting_slash":
+        if world_slash_ready(actor, target):
+            actor._duel_slash_progress = (target.identifier, 0, 0)
         return
     if skill not in ("dismantle", "cleave"):
         return
@@ -578,6 +626,8 @@ def step_opening_read(game, actors, feel, dt) -> bool:
         actor.ai_pending_skill = ""
         actor.ai_cast_count += 1
         actor.ai_cooldown = profile.attack_cooldown
+        import actor_cues
+        actor_cues.release(game, actor, skill)
         record_completed_duel_skill(actor, target, skill)
         return shot
 
@@ -666,6 +716,7 @@ def _duel_style_skill(actor, target, *, now: float, phase: int = 2, wounded_ally
     """
     dist = math.dist(boss_ai._actor_pos(actor), boss_ai._actor_pos(target))
     melee = dist <= 11.5
+    fist_reach = melee and melee_combos.ai_melee_can_reach(game, actor, target)
     hp_ratio = actor.hp / max(1.0, actor.max_hp)
     burnout = float(getattr(actor, "domain_burnout", 0.0)) > 0.0
     vulnerable = (
@@ -678,7 +729,7 @@ def _duel_style_skill(actor, target, *, now: float, phase: int = 2, wounded_ally
 
     if actor.preset == GOJO_PRESET:
         if burnout:
-            return "black_flash" if melee else ""
+            return "melee_strike" if fist_reach else ""
         if getattr(target, "preset", "") == AGITO_PRESET and "gravity" not in immune:
             return "lapse_blue"
         target_id, until = getattr(actor, "_duel_purple_opening", ("", -math.inf))
@@ -691,8 +742,8 @@ def _duel_style_skill(actor, target, *, now: float, phase: int = 2, wounded_ally
             and _skill_ready(actor, "unlimited_purple", now, 12.0)
         ):
             return "unlimited_purple"
-        if melee and (vulnerable or punish) and hp_ratio < 0.78 and "impact" not in immune:
-            return "black_flash"
+        if fist_reach and (vulnerable or punish) and "impact" not in immune:
+            return "melee_strike"
         if (
             (dist <= 16.0 or (blue_target == target.identifier and 0.0 <= now - blue_at <= 8.0 and dist <= 30.0))
             and "force" not in immune and _skill_ready(actor, "reversal_red", now, 3.8)
@@ -702,14 +753,14 @@ def _duel_style_skill(actor, target, *, now: float, phase: int = 2, wounded_ally
             return "lapse_blue"
         if "force" not in immune:
             return "reversal_red"
-        return "black_flash" if melee and "impact" not in immune else ""
+        return "melee_strike" if fist_reach and "impact" not in immune else ""
 
     if actor.preset == SUKUNA_PRESET:
         if burnout:
             if not melee or not boss_ai.cleave_can_reach(game, actor, target):
                 return ""
-            if hp_ratio < 0.85 and (vulnerable or punish):
-                return "black_flash"
+            if fist_reach and (vulnerable or punish):
+                return "melee_strike"
             return "domain_amplification"
         summons = ten_shadows_status(actor, phase, game)
         if summons["mahoraga"]["ready"]:
@@ -724,8 +775,8 @@ def _duel_style_skill(actor, target, *, now: float, phase: int = 2, wounded_ally
             return "world_cutting_slash"
         if melee:
             in_touch = boss_ai.cleave_can_reach(game, actor, target)
-            if in_touch and punish and hp_ratio < 0.82 and "impact" not in immune:
-                return "black_flash"
+            if fist_reach and punish and "impact" not in immune:
+                return "melee_strike"
             # A filter that will still be down when the windup completes
             # is not worth paying the amplification cooldown to bypass.
             boundary = universal_combat_rules.get_universal_profile(target).defense
@@ -741,7 +792,7 @@ def _duel_style_skill(actor, target, *, now: float, phase: int = 2, wounded_ally
             if not in_touch:
                 # A real projectile, not melee damage through a wall or a gap.
                 return "dismantle" if "slash" not in immune else ""
-            return "black_flash" if "impact" not in immune else ""
+            return "melee_strike" if fist_reach and "impact" not in immune else ""
         if phase >= 2 and "slash" in immune and "fire" not in immune and _skill_ready(actor, "fuga_flame", now, 9.0):
             return "fuga_flame"
         return "dismantle" if "slash" not in immune else ""
@@ -762,6 +813,72 @@ def _duel_style_skill(actor, target, *, now: float, phase: int = 2, wounded_ally
         return "agito_nue_lightning" if "lightning" not in immune else ""
 
     return None
+
+
+def _exchange_intent(game, actor, target, chosen, now):
+    """Refine only a neutral 1v1 AI choice, never opening, rescue or player inputs."""
+    if (chosen not in ("reversal_red", "lapse_blue", "dismantle")
+            or {actor.preset, target.preset} != {GOJO_PRESET, SUKUNA_PRESET}
+            or getattr(game, "duel_preset", None) != "shinjuku"
+            or any(getattr(a, "_player_controlled", False) for a in (actor, target))
+            or sum(a.alive and a.roster_visible for a in game.roster.actors.values()) != 2):
+        return chosen
+    g, s = (actor, target) if actor.preset == GOJO_PRESET else (target, actor)
+    if (any(getattr(a, "domain_burnout", 0.) > 0. or getattr(a, "_tactical_recovery_open", 0.) > 0.
+            or getattr(a, "time_lock_remaining", 0.) > 0. or getattr(a, "stagger_remaining", 0.) > 0.
+            or getattr(a, "_tactical_punish_buff", 0.) > 0. or getattr(a, "frozen", False)
+            for a in (g, s))):
+        return chosen
+    # Red after a confirmed Blue has a real follow-up; never throw it away.
+    blue_id, blue_at = getattr(g, "_duel_blue_hit", ("", -math.inf))
+    if blue_id == s.identifier and 0. <= now - blue_at <= 8.:
+        return chosen
+    start, end = boss_ai._actor_pos(g), boss_ai._actor_pos(s)
+    reach = boss_ai._touch_radius(s, g, game=game)
+    gap = math.dist(start, end)
+    # A closing intent buys at most one short footwork window. No teleport,
+    # wall pass, fake melee or infinite waiting when the opponent retreats.
+    window = .55
+    if (gap > reach + SUKUNA_AI_PROFILE.move_speed * window or abs(start[1]-end[1]) >= reach
+            or not scene_skills.clear_segment(game, start, end, reach=gap)):
+        return chosen
+    # The main loop has already handled any legal response to a visible
+    # wind-up. Keep walking if committed, but abandon a fruitless chase.
+    if actor is s:
+        previous, count, since, old_gap = getattr(s, "_close_read", ("", -1, -math.inf, 0.))
+        if (previous, count) == (g.identifier, s.ai_cast_count) and now >= since:
+            stalled = now - since >= .16 and old_gap - gap < .25 and g.ai_telegraph <= 0.
+            return chosen if stalled or now - since >= window else ""
+    filtered = universal_combat_rules.get_universal_profile(g).defense.approach_damage_mult
+    amp = _skill_ready(s, "domain_amplification", now, 7.) and "pierce" not in g.adaptation_immune
+    contact = "domain_amplification" if amp else "cleave"
+
+    def threat(source, defender, skill):
+        # A guard read only discounts exposure. It never executes a counter.
+        guard = tactical_combat.plan_tactical_counter(defender, source, skill, gap)
+        power = boss_ai.SKILL_DAMAGE_PROFILE[skill][0]
+        if skill == "cleave":
+            power *= boss_ai.cleave_health_scale(source, defender)
+        if skill in ("cleave", "dismantle"):
+            power *= filtered
+        return power * guard.damage_mult / max(1., defender.hp)
+
+    mix = duel_policy.exchange(
+        threat(g, s, "reversal_red"), threat(g, s, "lapse_blue"),
+        threat(s, g, contact), threat(s, g, "dismantle"),
+        can_repel=gap <= 16. and _skill_ready(g, "reversal_red", now, 3.8) and "force" not in s.adaptation_immune,
+        can_pull="gravity" not in s.adaptation_immune,
+        can_close=amp or "adaptive_cut" not in g.adaptation_immune,
+        can_poke="slash" not in g.adaptation_immune,
+    )
+    if mix is None:
+        return chosen
+    if actor is g:
+        return "reversal_red" if duel_policy.sample(g, s, mix.repel) else "lapse_blue"
+    if duel_policy.sample(s, g, mix.close):
+        s._close_read = (g.identifier, s.ai_cast_count, now, gap)
+        return ""
+    return chosen
 
 
 def _shinjuku_pick_skill(actor, target, profile: boss_ai.AIProfile, *, game=None) -> str | None:
@@ -785,6 +902,7 @@ def _shinjuku_pick_skill(actor, target, profile: boss_ai.AIProfile, *, game=None
             for other in game.roster.actors.values()
         )
     chosen = _duel_style_skill(actor, target, now=now, phase=int(getattr(game, "battle_phase", 2)), wounded_ally=wounded_ally, game=game)
+    chosen = _exchange_intent(game, actor, target, chosen, now)
     if chosen:
         history[chosen] = now
         actor._duel_last_intent = history  # bounded by the finite set of named skills
@@ -795,11 +913,6 @@ def _shinjuku_on_cast(game, attacker, target, skill_name: str, base_dmg: float) 
     """Balanced canonical Shinjuku 3v1 combat rules."""
     msg = ""
 
-    # 0) Black Flash Zone Buff: +25% damage on Gojo's next technique!
-    if getattr(attacker, "_black_flash_zone", False):
-        base_dmg *= 1.25
-        attacker._black_flash_zone = False
-
     # 1) Gojo's Passive Infinity Barrier is now authoritatively resolved by
     #    universal_combat_rules.evaluate_universal_combat_hit (spatial_subdivision vs bypasses)
     #    inside boss_ai._apply_damage_to_actor so it is never double-applied.
@@ -808,18 +921,6 @@ def _shinjuku_on_cast(game, attacker, target, skill_name: str, base_dmg: float) 
     if attacker.preset == GOJO_PRESET and target.preset == AGITO_PRESET and skill_name == "lapse_blue":
         base_dmg *= 3.2
         msg = "MAXIMUM OUTPUT: LAPSE BLUE! 五条悟最大输出「苍」直击嵌合兽·颚吐！"
-
-    # 4) Canonical Black Flash (BOTH Gojo AND Sukuna!) -> RCT Output Recovery + 120% Zone + Burnout Cut
-    if skill_name == "black_flash" and attacker.preset in (GOJO_PRESET, SUKUNA_PRESET):
-        heal_amt = 55.0 if attacker.preset == GOJO_PRESET else 65.0
-        heal = min(attacker.max_hp - attacker.hp, heal_amt)
-        attacker.hp += heal
-        attacker._black_flash_zone = True
-        bo = float(getattr(attacker, "domain_burnout", 0.0))
-        if bo > 0.0:
-            attacker.domain_burnout = max(0.0, bo - 2.5)
-        who = "GOJO" if attacker.preset == GOJO_PRESET else "SUKUNA"
-        msg = f"BLACK FLASH! {who} 120% ZONE +{heal:.0f} HP!"
 
     # 5) A directed empowered Purple may splash nearby hostile shikigami at impact.
     if attacker.preset == GOJO_PRESET and skill_name == "unlimited_purple":
@@ -872,6 +973,10 @@ def register_shinjuku_bosses():
     setattr(world_boss, f"add_{GOJO_PRESET}", add_gojo_satoru)
     setattr(world_boss, f"add_{SUKUNA_PRESET}", add_ryomen_sukuna)
     setattr(world_boss, f"add_{AGITO_PRESET}", add_merged_beast_agito)
+    import yuta_combat
+    yuta_combat.register()
+    import sweep_course
+    sweep_course.register()
     world_runtime.register_boss_preset(GOJO_PRESET, 1800.0)
     world_runtime.register_boss_preset(SUKUNA_PRESET, 1850.0)
     world_runtime.register_boss_preset(AGITO_PRESET, 720.0)
@@ -889,3 +994,5 @@ def register_shinjuku_bosses():
     for preset in (GOJO_PRESET, SUKUNA_PRESET, AGITO_PRESET):
         boss_ai.CUSTOM_CAST_HOOKS[preset] = _shinjuku_on_cast
     boss_ai.CONFIRMED_HIT_OBSERVERS[GOJO_PRESET] = _record_shinjuku_hit
+    for preset in (yuta_combat.YUTA, yuta_combat.RIKA):
+        boss_ai.CONFIRMED_HIT_OBSERVERS[preset] = observe_shadow_hit

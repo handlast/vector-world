@@ -6,17 +6,30 @@ const phase=(x,a,b)=>THREE.MathUtils.smoothstep(x,a,b);
 // The physical model never changes height. A fragment reveal condenses it
 // out of thin, ground-anchored streams; no transparent copy of the shrine.
 export function attachShrineFormation(body){
-  const reveal={value:0};
+  const reveal={value:0}, fracture={value:0};
   for(const obj of body.children){
     const m=obj.material;
-    m.customProgramCacheKey=()=>"shrine-condense-v1";
+    m.customProgramCacheKey=()=>"shrine-cracked-condense-v2";
     m.onBeforeCompile=shader=>{
       shader.uniforms.condense=reveal;
+      shader.uniforms.fracture=fracture;
       shader.vertexShader="varying vec3 shrineLocal;\n"+shader.vertexShader.replace(
         "#include <begin_vertex>","#include <begin_vertex>\nshrineLocal=position;");
-      shader.fragmentShader="uniform float condense; varying vec3 shrineLocal;\n"+
+      shader.fragmentShader="uniform float condense,fracture; varying vec3 shrineLocal;\n"+
         shader.fragmentShader.replace("#include <color_fragment>",`
           #include <color_fragment>
+          if(fracture>.01){
+            // Local coordinates are shared across roof, beams and all faces.
+            vec3 cell=shrineLocal*.44;
+            cell+=.18*sin(cell.yzx*3.)+.045*sin(cell.zxy*11.);
+            vec3 seams=abs(fract(cell)-.5);
+            float gap=min(seams.x,min(seams.y,seams.z));
+            float activeCrack=smoothstep(.4,1.,fracture+.24*sin(cell.x+cell.y));
+            float width=activeCrack*.013;
+            float heat=1.-smoothstep(width,width+clamp(fwidth(gap),.003,.025),gap);
+            diffuseColor.rgb=mix(diffuseColor.rgb,vec3(2.5,.19,.026),activeCrack*heat);
+            if(gap<width*.45)discard;
+          }
           if(condense<.999){
             vec3 q=floor(shrineLocal*8.);
             float n=fract(sin(dot(q,vec3(12.9898,78.233,36.176)))*43758.5453);
@@ -30,6 +43,7 @@ export function attachShrineFormation(body){
     };
   }
   body.userData.condense=reveal;
+  body.userData.fracture=fracture;
 }
 
 export function makeShrineFog(){

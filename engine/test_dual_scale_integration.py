@@ -189,13 +189,18 @@ class DualScaleIntegrationTests(unittest.TestCase):
         self.assertIsNotNone(shrine)
         gojo.hp = gojo.max_hp
         bridge.game.domain_manager._apply_sure_hit(bridge.game, shrine, gojo, 1.0, bridge.game.elapsed)
-        dmg_with_fbe = gojo.max_hp - gojo.hp
+        # Separate the hit receipt from Gojo's automatic post-hit RCT.
+        # Here the reduced 14 HP hit is healed in full, not a 0% hit.
+        dmg_with_fbe = gojo.last_hit
+        self.assertAlmostEqual(dmg_with_fbe, 14.)
+        self.assertAlmostEqual(gojo.hp, gojo.max_hp)
 
         gojo.falling_blossom_remaining = 0.0
         gojo.hp = gojo.max_hp
         bridge.game.domain_manager._apply_sure_hit(bridge.game, shrine, gojo, 1.0, bridge.game.elapsed + 1.0)
-        dmg_without_fbe = gojo.max_hp - gojo.hp
-        self.assertGreater(dmg_without_fbe, 0.0)
+        dmg_without_fbe = gojo.last_hit
+        self.assertAlmostEqual(dmg_without_fbe, 50.)
+        self.assertAlmostEqual(gojo.max_hp - gojo.hp, 34.)
         self.assertAlmostEqual(dmg_with_fbe / dmg_without_fbe, 0.28, places=2)
 
 
@@ -213,7 +218,8 @@ class DualScaleIntegrationTests(unittest.TestCase):
         blocked = bridge._move_player(gojo, 1.4, 0.0, slide=True)
         self.assertTrue(blocked)
         dist_after = ((gojo.anchor[0] - sukuna.anchor[0]) ** 2 + (gojo.anchor[1] - sukuna.anchor[1]) ** 2) ** 0.5
-        self.assertGreaterEqual(dist_after, 0.75)
+        radii = bridge._body_dims(gojo)[2] + bridge._body_dims(sukuna)[2]
+        self.assertAlmostEqual(dist_after, radii)
 
         # AI overlap separation pushes overlapping non-player actors apart
         gojo.anchor = (0.0, 0.0)
@@ -221,7 +227,7 @@ class DualScaleIntegrationTests(unittest.TestCase):
         import boss_ai
         boss_ai._separate_overlapping_actors(bridge.game, [gojo, sukuna])
         dist_sep = ((gojo.anchor[0] - sukuna.anchor[0]) ** 2 + (gojo.anchor[1] - sukuna.anchor[1]) ** 2) ** 0.5
-        self.assertGreater(dist_sep, 0.8)
+        self.assertAlmostEqual(dist_sep, radii)
 
     def test_universal_hit_feedback_and_infinity_block(self):
         """Hits trigger hit_flash, recoil pose, shock rings, and Infinity block feedback."""
