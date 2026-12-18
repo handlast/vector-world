@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#050711">
+  <title>向量世界 · 统一试玩入口</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --card: #101728;
+      --border: #24324d;
+      --text: #eaf2ff;
+      --muted: #9ab0d0;
+      --accent: #5cf4ff;
+      --warn: #ffb84d;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: radial-gradient(circle at 20% 0%, #13203d 0%, var(--bg) 60%);
+      color: var(--text);
+      font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+      padding: 32px 20px 48px;
+    }
+    main { max-width: 1040px; margin: 0 auto; }
+    header { margin-bottom: 24px; }
+    h1 { margin: 0 0 8px; font-size: 28px; letter-spacing: 0.04em; }
+    .lead { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.6; }
+    .disclosure {
+      margin: 16px 0 24px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: rgba(255, 184, 77, 0.08);
+      border: 1px solid rgba(255, 184, 77, 0.35);
+      color: #ffe2b3;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      transition: border-color 0.15s ease, transform 0.15s ease;
+    }
+    .card:hover { border-color: var(--accent); transform: translateY(-2px); }
+    .badges { display: flex; flex-wrap: wrap; gap: 6px; }
+    .badge {
+      font-size: 11px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      border: 1px solid #354b72;
+      color: #c7dcff;
+      background: rgba(92, 244, 255, 0.08);
+    }
+    .badge.camera { border-color: #4f3d7a; color: #e1ccff; background: rgba(173, 128, 255, 0.12); }
+    .card h2 { margin: 0; font-size: 18px; }
+    .sub { margin: 0; font-size: 13px; color: #c7d6ee; }
+    .note { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.5; flex: 1; }
+    .actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 4px; }
+    .launch {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 8px 14px;
+      border-radius: 8px;
+      background: var(--accent);
+      color: #04101a;
+      font-weight: 700;
+      font-size: 13px;
+      text-decoration: none;
+    }
+    .direct {
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11px;
+      color: var(--muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    footer {
+      margin-top: 28px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px 20px;
+      align-items: center;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    footer a { color: var(--accent); text-decoration: none; }
+    footer a:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>向量世界 · 统一试玩入口</h1>
+      <p class="lead">单服务全内容试玩枢纽：无需切换分支，保留所有原始直达链接；切换模式均启动独立干净对局，不串键位与破坏状态。</p>
+      <div class="disclosure" id="scope-disclosure"></div>
+    </header>
+    <section class="grid" id="mode-grid" aria-label="试玩模式列表"></section>
+    <footer>
+      <span>资产与样板直达：</span>
+      <span id="preview-links"></span>
+    </footer>
+  </main>
+  <script type="module">
+    import { PLAYTEST_MODES, DIRECT_PREVIEWS, SCOPE_DISCLOSURE } from "/playtest_modes.js";
+    document.getElementById("scope-disclosure").textContent = SCOPE_DISCLOSURE;
+    const grid = document.getElementById("mode-grid");
+    for (const m of PLAYTEST_MODES) {
+      const card = document.createElement("article");
+      card.className = "card";
+      card.dataset.modeId = m.id;
+      card.innerHTML = `
+        <div class="badges">
+          <span class="badge">${m.scopeTag}</span>
+          <span class="badge camera">${m.cameraLabel}</span>
+        </div>
+        <h2>${m.title}</h2>
+        <p class="sub">${m.subtitle}</p>
+        <p class="note">${m.scopeNote}</p>
+        <div class="actions">
+          <a class="launch" href="${m.url}">进入试玩</a>
+          <span class="direct" title="${m.url}">${m.url}</span>
+        </div>
+      `;
+      grid.appendChild(card);
+    }
+    const previews = document.getElementById("preview-links");
+    previews.innerHTML = DIRECT_PREVIEWS
+      .map(p => `<a href="${p.url}">${p.title}</a>`)
+      .join(" · ");
+  </script>
+</body>
+</html>

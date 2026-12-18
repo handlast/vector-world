@@ -611,8 +611,9 @@ class CityDestructionAuthorityTest(unittest.TestCase):
         affected_before = len(lrec_q["destroyed"] | set(lrec_q["offsets"].keys()))
         self.assertGreater(affected_before, 0)
 
-        # Move far enough (>700m, multiple 256m chunks away) that QFRONT TRULY UNLOADS out of active_parts & registry!
+        # Move both duelists far enough (>700m, multiple 256m chunks away) that QFRONT is unoccupied and TRULY UNLOADS!
         gojo.anchor = (760.0, 0.0)
+        sukuna.anchor = (760.0, -20.0)
         bridge.advance(1.0 / 60.0)
         self.assertFalse(
             any(p["bldg_id"] == target_bid for p in ws.active_parts),

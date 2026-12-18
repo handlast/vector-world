@@ -3397,6 +3397,8 @@ function applyState(payload, reset, fullVectorFrame) {
       scene.remove(model.root);
       actors.delete(preset);
     }
+    clearFpsInput();
+    fpsHands.clearGesture();
     fragments.clear();
     for (const rig of combatRigs.values()) retireRig(rig);
     combatRigs.clear();

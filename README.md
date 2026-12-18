@@ -6,38 +6,36 @@
 
 ## 试玩
 
-整合试玩分支：`dot/integrated-playtest`。从 `main` 的战斗、角色、材质和
-10 km 都市出发，整合苍的手动操控、Tab 锁定、灶·开表现同步、被动黑闪和决斗 AI，
-以及纯体素绑骨、布料、城市分块、道路材质和涩谷街景样板。详见
-[试玩内容与边界](docs/INTEGRATED_PLAYTEST_SCOPE.md)。
-
-- **涩谷站前 · 调查街区 155 × 148 m**：在游戏的地图下拉框选择，或服务启动后打开
-  [直接操控入口](http://127.0.0.1:8765/?scene=shibuya_scramble&play=1)。
-  这里复用斜向横道与 QFRONT、MAGNET 等街景。楼壳和屋顶参与碰撞、破坏和攀爬。
-- **宏伟涩谷 · 新宿 10 km 都市**：保留的大范围程序生成战斗测试图，不是全量实景。
+统一试玩分支：`exp/playtest-hub-outer-ward`。打开
+[统一试玩菜单](http://127.0.0.1:8767/playtest)，可进入全涩谷手操、站前导演观战、
+乙骨与里香、10 km 程序都市和 7 km「解」压测。QFRONT、MAGNET 和公园通店铺的
+室内为游戏设计，不是实测室内图。10 km 场景不是新宿全城实景；7 km 是压测试场。
 
 ```powershell
-git clone --single-branch --branch dot/integrated-playtest https://github.com/handlast/vector-world.git vector-world-playtest
+git clone --single-branch --branch exp/playtest-hub-outer-ward https://github.com/handlast/vector-world.git vector-world-playtest
 cd vector-world-playtest
 ```
 
-**Windows，建议 64 位 Python 3.12。** 在游戏目录打开 PowerShell，一次性安装依赖：
+**Windows，建议 64 位 Python 3.12。** 已有 `.venv` 的玩家跳过建环境和安装依赖：
 
 ```powershell
 py -3.12 -m venv .venv
-.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-安装完成后，双击 **`启动黑客松-日漫3D版.cmd`**。服务启动后自动打开
-`http://127.0.0.1:8765/`，保持启动窗口开启。若端口被占用，关闭旧的游戏窗口再试。
-若未装 `py`，可用指向 Python 3.12 的 `python` 替换第一行。
+```powershell
+.\.venv\Scripts\python.exe -u engine\web_bridge.py --port 8767 --open-browser --auto-shutdown-delay 0
+```
+
+返回菜单或关闭最后一个游戏标签都不关服务；在 PowerShell 按 **Ctrl+C** 停止。
+若端口已被占用，先在旧启动窗口停止旧服务。
 
 Linux / macOS 或命令行调试：
 
 ```sh
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python engine/web_bridge.py --open-browser
+.venv/bin/python -u engine/web_bridge.py --port 8767 --open-browser --auto-shutdown-delay 0
 ```
 
 只在本机试玩；默认绑定 `127.0.0.1`。安装依赖后，网页的 JS、模型资源和渲染
@@ -48,8 +46,8 @@ python3.12 -m venv .venv
 
 - **O**：AI 第一视角，实时随施术显示结印，不接管角色；**G** 切换观战对象。
 - 点击 **操控主角** 或按 **P** 进入玩家第一视角；想直接进入可打开
-  `http://127.0.0.1:8765/?play=1`。不带参数仍先进入观战。
-- 玩家第一视角中，**WASD** 移动，**Space** 瞬步，轻按 **Shift** 冲刺或空闪，朝墙按住 **W + Shift** 可攀墙登顶（在空地则疾跑），**1–6** 施术，**G** 换人。
+  `http://127.0.0.1:8767/?play=1`。不带参数仍先进入观战。
+- 玩家第一视角中，**WASD** 移动，**Space** 跳跃／蹬墙，**Q** 冲刺／空闪，**Z** 滑铲，轻按 **Shift** 也可冲刺或空闪，朝墙按住 **W + Shift** 可攀墙登顶（在空地则疾跑），**1–6** 施术，**G** 换人。
   **左键 / J** 沿准星判定近身平 A，不会自动追敌。方向型咏唱按起手准星定向；领域仍以自己为中心。
   双手模型会随实际施法结印；切到观战或配招对照不会接管玩家。手机可用左右触控区移动、转向，点技能栏施术。
 - **F8** 开关玩家第一视角的动态视野、手部惯性、准星扩张和动作音效。**M** 切换静音。
@@ -57,6 +55,7 @@ python3.12 -m venv .venv
 - **Tab** 锁定／解除目标。五条悟的 **1** 点按引爆「苍」，按住可用视角与滚轮操控，续按吟唱维持，松开留在场上。
   场上引力锚仍可用短条上的缓引、凝引、借势调控，或按 `[`、`]`、`\`。
   借势仍受墙体碰撞约束，弹道也只有经过实际力场时才可能被拉偏。
+- **N**：重开战局；**R**：手操时触发反转术式，不会重开。
 - **C**：切换镜头；**F**：固定镜头；**T**：子弹时间；地图下拉框可切换调查街区和程序生成都市。
 - 可拖入自己有权使用的 **VRM / GLB** 模型；也可在底部输入规则，如「召唤魔虚罗」。
 - 输入「召唤黑洞吞噬大楼」会攻击实际摩天楼；正式向量模式不叠不可破坏的楼壳。
@@ -91,4 +90,4 @@ python3.12 -m venv .venv
 
 ### 涩谷四角立面样板
 
-启动游戏服务后，打开 [涩谷街景漫游](http://127.0.0.1:8765/previews/shibuya-scramble/)、[角色模型](http://127.0.0.1:8765/previews/character-voxel/) 或 [十影模型](http://127.0.0.1:8765/previews/ten-shadows/)。街景漫游是同一下载包内的独立美术预览，不是整张战斗地图。
+启动游戏服务后，打开 [涩谷街景漫游](http://127.0.0.1:8767/previews/shibuya-scramble/)、[角色模型](http://127.0.0.1:8767/previews/character-voxel/) 或 [十影模型](http://127.0.0.1:8767/previews/ten-shadows/)。街景漫游是同一下载包内的独立美术预览，不是整张战斗地图。

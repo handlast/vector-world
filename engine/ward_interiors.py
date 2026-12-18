@@ -19,6 +19,7 @@ import numpy as np
 
 QFRONT_ID = "shibuya2025-layout-v1:557eda346632"
 MAGNET_ID = "shibuya2025-layout-v1:7f2b5a232aed"
+KOEN_DORI_ARCADE_ID = "bldg_840056c1-4ff3-45cb-9401-4973f8fd5ed1"
 CELL = 0.4  # Exact VEC1 scale step with ENV_MAX_SCALE=6.
 DEFAULT_PRELOAD_RADIUS_M = 85.0
 WALK = "interior-step"
@@ -302,7 +303,7 @@ class InteriorRoomRegistry:
 @lru_cache(maxsize=1)
 def default_registry() -> InteriorRoomRegistry:
     reg = InteriorRoomRegistry()
-    for fname in ("qfront_lobby.json", "magnet_street_shop.json"):
+    for fname in ("qfront_lobby.json", "magnet_street_shop.json", "koen_dori_arcade.json"):
         path = _PROFILES / fname
         if path.is_file():
             reg.register_profile(json.loads(path.read_text(encoding="utf-8")))

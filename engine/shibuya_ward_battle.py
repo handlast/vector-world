@@ -40,6 +40,7 @@ ACTIVE_BATTLE_RADIUS = 1   # 3x3 candidate window; only nearest shells fit the a
 VISUAL_CHUNK_RADIUS = 2    # 5x5 = 1280m x 1280m lightweight architectural shells
 LOOKAHEAD_SECONDS = 0.65
 REFOCUS_METRES = 80.0  # hysteresis: do not thrash at a tile edge
+INTERIOR_HYSTERESIS_METRES = 10.0  # 85m enter / 95m exit hysteresis across all swap triggers
 PLAYER_PROTECTED_RADIUS = 160.0  # distant domains use remaining budget, never evicting player-local walls
 
 # Compact part ID lookup (avoids Python string list copying during chunk swaps)
@@ -383,42 +384,62 @@ class ShibuyaWardPack:
                 local_stop=tot,
                 footprint_ring=tuple((float(pt[0]), float(pt[1])) for pt in building["rings"][0]),
             )
-            if interior is not None:
-                self._interior_rings[pid] = building["rings"]
-                meta.has_interior = True
-                meta.interior_preload_radius = interior_tmpl.preload_radius_m
-                meta.entrance_support_slots = ward_interiors.mandatory_support_slots(interior)
-                keep = np.ones(tot, dtype=np.bool_)
-                keep[:wall_n] = ~ward_interiors.portal_mask(interior, *pos[:wall_n].T)
-                fill = ~keep
-                pos_open, nrm_open, col_open, mat_open, pids_open = (a[keep] for a in (pos, nrm, col, mat, pids))
-                # Append portal-fill voxels AFTER open-shell voxels so ledger local indices 0..len(open)-1 never shift
-                pos_closed = np.concatenate((pos_open, pos[fill]), axis=0)
-                nrm_closed = np.concatenate((nrm_open, nrm[fill]), axis=0)
-                col_closed = np.concatenate((col_open, col[fill]), axis=0)
-                mat_closed = np.concatenate((mat_open, mat[fill]), axis=0)
-                pids_closed = np.concatenate((pids_open, pids[fill]), axis=0)
-                closed_meta = CompiledBuildingMeta(
-                    bldg_id=meta.bldg_id, chunk_key=meta.chunk_key, is_scramble=meta.is_scramble,
-                    source_key=meta.source_key, cx=meta.cx, cz=meta.cz, half_w=meta.half_w,
-                    half_d=meta.half_d, height=meta.height, pitch=meta.pitch, style=meta.style,
-                    local_start=0, local_stop=len(pos_closed), footprint_ring=meta.footprint_ring,
-                    has_interior=True, interior_preload_radius=meta.interior_preload_radius,
-                    entrance_support_slots=meta.entrance_support_slots,
+            if interior_tmpl is not None:
+                pos, nrm, col, mat, pids = self._apply_interior_shell_split(
+                    pid, meta, building["rings"], cell, wall_n, pos, nrm, col, mat, pids, interior_tmpl
                 )
-                self._closed_interior_shells[pid] = (
-                    closed_meta, pos_closed, nrm_closed, col_closed, mat_closed,
-                    np.full(len(pos_closed), cell, dtype=np.float32), pids_closed,
-                )
-                pos, nrm, col, mat, pids = pos_open, nrm_open, col_open, mat_open, pids_open
-                meta.local_stop = len(pos)
             out.append((meta, pos, nrm, col, mat, np.full(len(pos), cell, dtype=np.float32), pids))
         return out
+
+    def _apply_interior_shell_split(
+        self,
+        pid: str,
+        meta: CompiledBuildingMeta,
+        rings: list,
+        cell: float,
+        wall_n: int,
+        pos: np.ndarray,
+        nrm: np.ndarray,
+        col: np.ndarray,
+        mat: np.ndarray,
+        pids: np.ndarray,
+        interior_tmpl: ward_interiors.RoomTemplate,
+    ):
+        """Shared portal-carving & closed-shell tail-append for both Scramble and regular Ward buildings."""
+        interior = interior_tmpl.profile
+        self._interior_rings[pid] = rings
+        meta.has_interior = True
+        meta.interior_preload_radius = interior_tmpl.preload_radius_m
+        meta.entrance_support_slots = ward_interiors.mandatory_support_slots(interior)
+        keep = np.ones(len(pos), dtype=np.bool_)
+        keep[:wall_n] = ~ward_interiors.portal_mask(interior, *pos[:wall_n].T)
+        fill = ~keep
+        pos_open, nrm_open, col_open, mat_open, pids_open = (a[keep] for a in (pos, nrm, col, mat, pids))
+        pos_closed = np.concatenate((pos_open, pos[fill]), axis=0)
+        nrm_closed = np.concatenate((nrm_open, nrm[fill]), axis=0)
+        col_closed = np.concatenate((col_open, col[fill]), axis=0)
+        mat_closed = np.concatenate((mat_open, mat[fill]), axis=0)
+        pids_closed = np.concatenate((pids_open, pids[fill]), axis=0)
+        closed_meta = CompiledBuildingMeta(
+            bldg_id=meta.bldg_id, chunk_key=meta.chunk_key, is_scramble=meta.is_scramble,
+            source_key=meta.source_key, cx=meta.cx, cz=meta.cz, half_w=meta.half_w,
+            half_d=meta.half_d, height=meta.height, pitch=meta.pitch, style=meta.style,
+            local_start=0, local_stop=len(pos_closed), footprint_ring=meta.footprint_ring,
+            has_interior=True, interior_preload_radius=meta.interior_preload_radius,
+            entrance_support_slots=meta.entrance_support_slots,
+        )
+        self._closed_interior_shells[pid] = (
+            closed_meta, pos_closed, nrm_closed, col_closed, mat_closed,
+            np.full(len(pos_closed), cell, dtype=np.float32), pids_closed,
+        )
+        meta.local_stop = len(pos_open)
+        return pos_open, nrm_open, col_open, mat_open, pids_open
 
     def compile_room_arrays(
         self,
         bldg_id: str,
         *,
+        chunk_key: str = "0,0",
         registry: ward_interiors.InteriorRoomRegistry | None = None,
         include_furniture: bool = True,
         include_decor: bool = True,
@@ -454,7 +475,7 @@ class ShibuyaWardPack:
                 raise ValueError(f"Interior component mixed roles: {part.id}")
             meta = CompiledBuildingMeta(
                 bldg_id=f"{bldg_id}/interior/{part.id}",
-                chunk_key="0,0",
+                chunk_key=chunk_key,
                 is_scramble=False,
                 source_key=labels[0],
                 cx=float((x0 + x1) * 0.5),
@@ -560,21 +581,57 @@ class ShibuyaWardPack:
             local_stop=tot,
             footprint_ring=tuple((float(pt[0]), float(pt[1])) for pt in ring),
         )
-        return (meta, pos, nrm, col, mat, np.full(tot, cell, dtype=np.float32), pids)
+        interior_tmpl = self.interior_registry.get(meta.bldg_id)
+        if interior_tmpl is not None:
+            pos, nrm, col, mat, pids = self._apply_interior_shell_split(
+                meta.bldg_id, meta, [ring], cell, wall_n, pos, nrm, col, mat, pids, interior_tmpl
+            )
+        return (meta, pos, nrm, col, mat, np.full(len(pos), cell, dtype=np.float32), pids)
 
-    def nearby_buildings(self, battle_keys, x, z, pinned_points=(), damaged_ids=()):
-        """Allocate whole buildings by distance to player or active skill coverage.
+    def occupied_interiors(
+        self,
+        occupied_points: tuple[tuple[float, float], ...] | list[tuple[float, float]] = (),
+    ) -> dict[str, str]:
+        """Return {bldg_id: chunk_key} for every interior building currently containing an actor."""
+        if not occupied_points:
+            return {}
+        if self._core_parts is None and any(max(abs(ox), abs(oz)) < 160.0 for ox, oz in occupied_points):
+            self._core_parts = self._compile_scramble_shells()
+        occupied: dict[str, str] = {}
+        for pid, (meta, *_) in self._closed_interior_shells.items():
+            if meta.footprint_ring and any(_point_in_ring(meta.footprint_ring, ox, oz) for ox, oz in occupied_points):
+                occupied[pid] = meta.chunk_key
+        return occupied
 
-        Prioritizes footprints near the player and inside active skill/domain coverage
-        within the fixed VEC1 slot budget rather than arbitrary chunk/file order.
+    def nearby_buildings(
+        self,
+        battle_keys,
+        x,
+        z,
+        pinned_points=(),
+        damaged_ids=(),
+        occupied_points=(),
+    ):
+        """Allocate whole buildings by distance to player, occupied interiors, or active skill coverage.
+
+        Prioritizes occupied interiors and footprints near the player or inside active
+        skill/domain coverage within the fixed VEC1 slot budget rather than arbitrary chunk order.
         """
+        occ_interiors = self.occupied_interiors(occupied_points)
         in_core = max(abs(x), abs(z)) < 160 or any(
             math.hypot(px, pz) - pr < 160 for px, pz, pr in pinned_points
         )
-        if "0,0" in battle_keys and in_core:
-            if self._core_parts is None:
-                self._core_parts = self._compile_scramble_shells()
-            yield from self._core_parts
+        if "0,0" in battle_keys:
+            if in_core:
+                if self._core_parts is None:
+                    self._core_parts = self._compile_scramble_shells()
+                yield from self._core_parts
+            elif occ_interiors:
+                if self._core_parts is None:
+                    self._core_parts = self._compile_scramble_shells()
+                for item in self._core_parts:
+                    if item[0].bldg_id in occ_interiors:
+                        yield item
         candidates = []
         for key in battle_keys:
             for rec in self.raw_chunks.get(key, {}).get("b", ()):
@@ -586,7 +643,10 @@ class ShibuyaWardPack:
                     dp = math.hypot(px - rec["x"], pz - rec["z"]) - pr - half_diag
                     if dp < min_dp:
                         min_dp = dp
-                if d < PLAYER_PROTECTED_RADIUS or rec["id"] in damaged_ids:
+                if rec["id"] in occ_interiors:
+                    # Tier -1: Occupied interior building; never unloaded or evicted while an actor is inside.
+                    candidates.append((-1, d, key, rec["id"], rec))
+                elif d < PLAYER_PROTECTED_RADIUS or rec["id"] in damaged_ids:
                     # Tier 0: Player-local protected zone or already-breached building; never evicted or plugged.
                     candidates.append((0, d, key, rec["id"], rec))
                 elif min_dp <= 0.0:
@@ -656,6 +716,9 @@ class ShibuyaWardStreamer:
     def reset(self):
         self.ledger.clear()
         self.registry.clear()
+        self.active_room_ids.clear()
+        self.active_furniture_ids.clear()
+        self.omitted_decor_rooms.clear()
         self.focus_chunk = None
         self.active_battle_keys = ()
         self.visual_keys = frozenset()
@@ -690,6 +753,7 @@ class ShibuyaWardStreamer:
         vx: float = 0.0,
         vz: float = 0.0,
         pinned_points: list[tuple[float, float, float]] = (),
+        occupied_points: tuple[tuple[float, float], ...] | list[tuple[float, float]] = (),
     ) -> tuple[tuple[int, int], tuple[str, ...]]:
         cx, cz = self.point_chunk(x, z)
         keys = self._window_keys(cx, cz, ACTIVE_BATTLE_RADIUS)
@@ -707,6 +771,9 @@ class ShibuyaWardStreamer:
                     k = f"{bx},{bz}"
                     if k in self.pack.raw_chunks or k == "0,0":
                         keys.add(k)
+        for ckey in self.pack.occupied_interiors(occupied_points).values():
+            if ckey in self.pack.raw_chunks or ckey == "0,0":
+                keys.add(ckey)
         ordered = []
         if "0,0" in keys:
             ordered.append("0,0")
@@ -766,6 +833,7 @@ class ShibuyaWardStreamer:
         z: float,
         *,
         pinned_points: list[tuple[float, float, float]] = (),
+        occupied_points: tuple[tuple[float, float], ...] | list[tuple[float, float]] = (),
     ):
         self.active_center = (x, z)
         self.registry.clear()
@@ -861,11 +929,21 @@ class ShibuyaWardStreamer:
             return True
 
         for b, bp, bn, bc, bm, bs, bi in self.pack.nearby_buildings(
-            battle_keys, x, z, pinned_points=pinned_points, damaged_ids=damaged_ids
+            battle_keys, x, z, pinned_points=pinned_points, damaged_ids=damaged_ids, occupied_points=occupied_points
         ):
+            was_open = b.bldg_id in self.active_room_ids
+            room_occupied = bool(
+                b.has_interior
+                and b.footprint_ring
+                and (
+                    _point_in_ring(b.footprint_ring, x, z)
+                    or any(_point_in_ring(b.footprint_ring, ox, oz) for ox, oz in occupied_points)
+                )
+            )
+            room_threshold = b.interior_preload_radius + (INTERIOR_HYSTERESIS_METRES if was_open else 0.0)
             near_room = bool(
                 b.has_interior
-                and (math.hypot(b.cx - x, b.cz - z) <= b.interior_preload_radius)
+                and (room_occupied or math.hypot(b.cx - x, b.cz - z) <= room_threshold)
             )
             if b.has_interior and not near_room and b.bldg_id in self.pack._closed_interior_shells:
                 b, bp, bn, bc, bm, bs, bi = self.pack._closed_interior_shells[b.bldg_id]
@@ -901,6 +979,7 @@ class ShibuyaWardStreamer:
                 open_interiors.add(b.bldg_id)
                 for rb, rbp, rbn, rbc, rbm, rbs, rbi in self.pack.compile_room_arrays(
                     b.bldg_id,
+                    chunk_key=b.chunk_key,
                     registry=self.interior_registry,
                     include_furniture=self.furniture_enabled,
                     include_decor=True,
@@ -940,16 +1019,30 @@ class ShibuyaWardStreamer:
             "used": cursor,
         }
 
-    def interior_transition_needed(self, x: float, z: float, *, hysteresis_m: float = 10.0) -> bool:
-        """Return True when crossing an interior's preload radius requires swapping closed/open shells."""
+    def interior_transition_needed(
+        self,
+        x: float,
+        z: float,
+        *,
+        hysteresis_m: float = INTERIOR_HYSTERESIS_METRES,
+        occupied_points: tuple[tuple[float, float], ...] | list[tuple[float, float]] = (),
+    ) -> bool:
+        """Return True when crossing an interior's preload/exit threshold requires swapping closed/open shells."""
         for pid, (meta, *_) in self.pack._closed_interior_shells.items():
             d = math.hypot(meta.cx - x, meta.cz - z)
             is_open = pid in self.active_room_ids
-            if not is_open and d <= meta.interior_preload_radius:
+            occupied = bool(
+                meta.footprint_ring
+                and (
+                    _point_in_ring(meta.footprint_ring, x, z)
+                    or any(_point_in_ring(meta.footprint_ring, ox, oz) for ox, oz in occupied_points)
+                )
+            )
+            if not is_open and (occupied or d <= meta.interior_preload_radius):
                 entry = self.registry.get(pid)
                 if entry is None or entry.tier == BuildingTier.DESTRUCTIBLE_ENTITY:
                     return True
-            elif is_open and d > meta.interior_preload_radius + hysteresis_m:
+            elif is_open and not occupied and d > meta.interior_preload_radius + hysteresis_m:
                 return True
         return False
 

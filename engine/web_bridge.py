@@ -63,6 +63,7 @@ from manual_blue_control import CAST_SECONDS, ManualBlueControl
 import shibuya_scramble_battle as scramble
 import actor_body_contact
 import shibuya_ward_battle as shibuya_ward
+from spatial_cells import PackedSpatialCells
 import macro_proxy_promoter
 from city_building_registry import (
     BuildingTier,
@@ -1252,11 +1253,10 @@ class ArenaBridge:
         self._vector_solid[:env_n] = arrs["solid"]
         # This very same index backs movement, aim, roof traversal, strikes
         # and terrain destruction. Do not leave the station hash behind!
-        cells = slash.environment_cells
-        cells.clear()
         xyz = np.floor(arrs["pos"][:used] / slash.environment_cell_size).astype(np.int32)
-        for i, key in enumerate(zip(*[a.tolist() for a in xyz.T])):
-            cells[key].append(i)
+        if not isinstance(slash.environment_cells, PackedSpatialCells):
+            slash.environment_cells = PackedSpatialCells()
+        slash.environment_cells.build_from_xyz(xyz)
         slash.claimed[:env_n] = moved
         game.collision.vector_buildings = web_movement.VectorBuildings(
             game, self._building_geometry, self._vector_half_sizes,
@@ -1316,8 +1316,13 @@ class ArenaBridge:
                 c = getattr(fw, "center", None)
                 if c is not None:
                     pinned.append((float(c[0]), float(c[2]), 320.0))
+        occupied_pts = tuple(
+            (float(a.anchor[0]), float(a.anchor[1]))
+            for a in self.game.roster.actors.values()
+            if a.alive and getattr(a, "roster_visible", True)
+        )
         (cx, cz), desired_keys = self._ward_streamer.compute_desired_battle_keys(
-            fx, fz, vx=vx, vz=vz, pinned_points=pinned
+            fx, fz, vx=vx, vz=vz, pinned_points=pinned, occupied_points=occupied_pts
         )
         self._ward_streamer.update_visual_window(cx, cz)
         ax, az = self._ward_streamer.active_center
@@ -1326,11 +1331,13 @@ class ArenaBridge:
         pinned_needs_swap = bool(pinned) and any(
             k not in self._ward_streamer.active_battle_keys for k in desired_keys
         )
-        interior_needs_swap = self._ward_streamer.interior_transition_needed(fx, fz)
+        interior_needs_swap = self._ward_streamer.interior_transition_needed(
+            fx, fz, occupied_points=occupied_pts
+        )
         if pinned_changed or pinned_needs_swap or interior_needs_swap or math.hypot(fx - ax, fz - az) >= shibuya_ward.REFOCUS_METRES:
             self._ward_streamer.snapshot_active_destruction(self.game)
             arrs = self._ward_streamer.build_active_arrays(
-                desired_keys, fx, fz, pinned_points=pinned
+                desired_keys, fx, fz, pinned_points=pinned, occupied_points=occupied_pts
             )
             self._apply_ward_arrays(arrs, rebuild_world=True)
             self._ward_active_pinned_sig = pinned_sig
@@ -1338,7 +1345,7 @@ class ArenaBridge:
             self._ward_active_pinned_sig = ()
             self._ward_streamer.snapshot_active_destruction(self.game)
             arrs = self._ward_streamer.build_active_arrays(
-                desired_keys, fx, fz, pinned_points=()
+                desired_keys, fx, fz, pinned_points=(), occupied_points=occupied_pts
             )
             self._apply_ward_arrays(arrs, rebuild_world=True)
 
@@ -2223,6 +2230,13 @@ class ArenaBridge:
                 self.skill_ab is not None and scene_id == skill_ab.SCENE_ID
             ):
                 raise ValueError("unsupported scene_id")
+            if "fighter" in command:
+                fighter = str(command.get("fighter") or "gojo").strip().lower()
+                if fighter not in ("gojo", "yuta", "relay"):
+                    raise ValueError("unsupported fighter")
+                self.fighter = fighter
+            if "pilot" in command:
+                self.pilot = bool(command.get("pilot"))
             return self.reset(scene_id)
         if self.skill_ab is not None:
             return {"ok": False, "command": kind, "reason": "range_uses_locked_cast"}
@@ -2897,6 +2911,11 @@ async def index():
     return FileResponse(WEB_DIR / "index.html")
 
 
+@app.get("/playtest")
+async def playtest_hub():
+    return FileResponse(WEB_DIR / "playtest.html")
+
+
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
     global _active_ws_clients, _shutdown_task
@@ -2968,18 +2987,22 @@ async def websocket_endpoint(websocket: WebSocket):
 app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
 
 
-def _open_arena_page(host: str, port: int):
+def _open_arena_page(host: str, port: int, entry_path: str = "/playtest"):
     if host in ("0.0.0.0", "::"):
         host = "127.0.0.1" if host == "0.0.0.0" else "::1"
     if ":" in host:
         host = f"[{host}]"
-    url = f"http://{host}:{port}/"
+    path = entry_path if entry_path.startswith("/") else f"/{entry_path}"
+    url = f"http://{host}:{port}{path}"
     try:
         if webbrowser.open(url, new=2):
             return
     except (OSError, webbrowser.Error):
         pass
     print(f"Open this address in your browser: {url}", flush=True)
+
+
+_open_entry_path = "/playtest"
 
 
 class _BrowserLaunchServer(uvicorn.Server):
@@ -2990,7 +3013,7 @@ class _BrowserLaunchServer(uvicorn.Server):
         if self.started:
             port = self.servers[0].sockets[0].getsockname()[1]
             threading.Thread(
-                target=_open_arena_page, args=(self.config.host, port), daemon=True,
+                target=_open_arena_page, args=(self.config.host, port, _open_entry_path), daemon=True,
             ).start()
 
 
@@ -2999,11 +3022,14 @@ def main(argv=None):
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--open-browser", action="store_true",
-                        help="Open the Three.js game after this server has started.")
+                        help="Open the unified playtest hub after this server has started.")
+    parser.add_argument("--entry", default="/playtest",
+                        help="Path to open with --open-browser (default: /playtest; use / for direct arena).")
     parser.add_argument("--auto-shutdown-delay", type=float, default=3.0,
                         help="Seconds to wait after the last browser tab closes before shutting down (0 disables).")
     args = parser.parse_args(argv)
-    global _active_server, _auto_shutdown_delay
+    global _active_server, _auto_shutdown_delay, _open_entry_path
+    _open_entry_path = str(args.entry or "/playtest")
     _auto_shutdown_delay = max(0.0, float(args.auto_shutdown_delay))
     config = uvicorn.Config(
         app,
