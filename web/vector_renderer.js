@@ -1,7 +1,7 @@
 import { createVisibleInstances, OUTLINE_RANGE } from "./arena/vec1_visible_instances.js";
 import { CONNECTED_SURFACES_GLSL } from "./tokyo_connected_surfaces.js";
 import * as THREE from "three";
-import { TOKYO_FINISH_GLSL } from "./tokyo_material_finishes.js";
+import { TOKYO_FINISH_GLSL, TREE_TRUNK_FACES, localFaceMaskGLSL } from "./tokyo_material_finishes.js";
 import { buildMaterial1024LutTexture } from "./shibuya_materials_lut.js";
 import { MATERIAL_ATLAS_GLSL } from "./material_atlas.js";
 import { SHRINE_POOL_GLSL } from "./shrine_pool_surface.js";
@@ -371,8 +371,17 @@ const FILL_FRAGMENT = /* glsl */ `
             ibl * F * .42 * seam + vec3(.17,.19,.23)*polish*band;
     } else if (mIdx == 59) {
       // Trunk: matte fissures, no luminous canopy rim.
-      float ridge = sin(facade.x*29.+sin(facade.y*2.4)*1.2);
-      lit *= 1.-.39*smoothstep(.55,.88,ridge)*nearDetail;
+      if (district && slot == 59 && (${localFaceMaskGLSL(TREE_TRUNK_FACES, "endGrain")})) {
+        // Cut wood: original off-centre, elliptical rings with a filtered far tone.
+        vec2 cut = (vLocalPos.xz - vec2(.07, -.04)) * vec2(1., 1.18);
+        float cycles = length(cut) * 5. + .12 * sin(9. * cut.x + 3. * cut.y);
+        float ink = .5 + .5 * cos(6.2831853 * cycles);
+        float fade = 1. - smoothstep(.14, .50, fwidth(cycles));
+        lit *= vec3(1.36, 1.16, .92) * (1. - .24 * mix(.5, ink, fade));
+      } else {
+        float ridge = sin(facade.x*29.+sin(facade.y*2.4)*1.2);
+        lit *= 1.-.39*smoothstep(.55,.88,ridge)*nearDetail;
+      }
     } else if (fam == 7) {
       // 56..58 Backlit Foliage vs 60..63 Soft Park Turf
       float micro = fract(52.9829 * fract(dot(floor(vWorldPos * dScale), vec3(.06711,.00584,.0913))));
