@@ -17,23 +17,13 @@ class PlaytestHubTest(unittest.TestCase):
         client = TestClient(app)
         r_hub = client.get("/playtest")
         self.assertEqual(r_hub.status_code, 200)
-        self.assertIn("统一试玩入口", r_hub.text)
-        self.assertIn("/playtest_modes.js", r_hub.text)
-
-        r_root = client.get("/")
-        self.assertEqual(r_root.status_code, 200)
-        self.assertIn('href="/playtest"', r_root.text)
-
-        r_modes = client.get("/playtest_modes.js")
-        self.assertEqual(r_modes.status_code, 200)
-        for url in (
-            "/?scene=shibuya_ward_2025&play=1",
-            "/?scene=shibuya_scramble&play=0",
-            "/?scene=shibuya_scramble&fighter=yuta&play=1",
-            "/?scene=tokyo_10km&play=1",
-            "/?scene=rift_7000&play=1",
-        ):
-            self.assertIn(url, r_modes.text)
+        self.assertIn('id="match"', r_hub.text)
+        self.assertIn('/playtest_modes.js', r_hub.text)
+        self.assertEqual(client.get("/").content, r_hub.content)
+        self.assertEqual(client.get("/playtest/lab").status_code, 200)
+        for query in ("?scene=shibuya_ward_2025&fighter=sukuna&play=1",
+                      "?scene=shibuya_scramble&play=0", "?scene=tokyo_10km&play=1", "?scene=rift_7000&play=1"):
+            self.assertIn('id="stage"', client.get("/" + query).text)
 
     def test_02_switch_scene_and_reset_clear_input_actors_domains_and_destruction(self):
         bridge = ArenaBridge("shibuya_ward_2025", materials1024=True)

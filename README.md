@@ -6,13 +6,12 @@
 
 ## 试玩
 
-统一试玩分支：`exp/playtest-hub-outer-ward`。打开
-[统一试玩菜单](http://127.0.0.1:8767/playtest)，可进入全涩谷手操、站前导演观战、
-乙骨与里香、10 km 程序都市和 7 km「解」压测。QFRONT、MAGNET 和公园通店铺的
-室内为游戏设计，不是实测室内图。10 km 场景不是新宿全城实景；7 km 是压测试场。
+打开[涩谷死斗](http://127.0.0.1:8767/playtest)，选五条、宿傩或乙骨×里香，再选手操或导演镜头。都在同一个涩谷区战场开局。试试从街口追到 MAGNET 西门，打坏中岛柜后从南门回街上。QFRONT、MAGNET 和公园通店铺的室内是游戏设计，不是实测室内图。
+
+[开发测试](http://127.0.0.1:8767/playtest/lab)单独保留 10 km 程序都市、7 km「解」双线压测及旧站前回归；旧直达链接仍可用。
 
 ```powershell
-git clone --single-branch --branch exp/playtest-hub-outer-ward https://github.com/handlast/vector-world.git vector-world-playtest
+git clone --single-branch --branch exp/shibuya-deathmatch https://github.com/handlast/vector-world.git vector-world-playtest
 cd vector-world-playtest
 ```
 

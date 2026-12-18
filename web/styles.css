@@ -991,3 +991,5 @@ body.cinema-clean .utility-panel { pointer-events: none; }
   font:600 12px/1.55 system-ui,sans-serif; font-variant-numeric:tabular-nums;
   border-left:3px solid #ff7e8d; background:linear-gradient(90deg,#24162cf2,#1f1829cf);
 }
+
+.utility-panel [hidden] { display: none !important; }

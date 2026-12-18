@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#050711">
-  <title>向量世界 · 统一试玩入口</title>
+  <title>向量世界 · 涩谷死斗</title>
   <style>
     :root {
       --bg: #070b14;
@@ -101,58 +101,58 @@
     }
     footer a { color: var(--accent); text-decoration: none; }
     footer a:hover { text-decoration: underline; }
+    select, button { font: inherit; }
+    label { display: grid; gap: 6px; color: var(--muted); }
+    select { color: var(--text); background: var(--bg); padding: 10px; border: 1px solid var(--border); border-radius: 6px; }
+    .launch { border: 0; cursor: pointer; }
+    main { max-width: 720px; }
+    footer a { margin-right: 12px; }
+    [hidden] { display: none !important; }
   </style>
 </head>
 <body>
   <main>
-    <header>
-      <h1>向量世界 · 统一试玩入口</h1>
-      <p class="lead">单服务全内容试玩枢纽：无需切换分支，保留所有原始直达链接；切换模式均启动独立干净对局，不串键位与破坏状态。</p>
-      <div class="disclosure" id="scope-disclosure"></div>
+    <header><h1 id="heading">涩谷死斗</h1>
+      <p class="lead" id="intro">从站前街口开战。进 QFRONT 或 MAGNET 绕掩体，打出缺口，再回街上继续交手，全程同一张地图。</p>
     </header>
-    <section class="grid" id="mode-grid" aria-label="试玩模式列表"></section>
-    <footer>
-      <span>资产与样板直达：</span>
-      <span id="preview-links"></span>
-    </footer>
+    <form id="match" class="card" method="get" action="/">
+      <input type="hidden" name="scene" value="shibuya_ward_2025">
+      <label>选择角色或观战主角<select name="fighter"><option value="gojo">五条悟</option><option value="sukuna">两面宿傩</option><option value="yuta">乙骨忧太 × 里香</option></select></label>
+      <label>视角<select name="play"><option value="1">第一人称 · 手操</option><option value="0">导演镜头 · 双方 AI</option></select></label>
+      <p class="note">涩谷区实景轮廓；无实测资料的店铺室内及普通建筑外观按游戏规则生成。</p>
+      <button class="launch" type="submit">进入涩谷</button>
+    </form>
+    <section class="grid" id="lab" aria-label="开发测试" hidden></section>
+    <footer><a id="switch-page" href="/playtest/lab">开发测试</a><span id="previews"></span></footer>
   </main>
   <script type="module">
-    import { PLAYTEST_MODES, DIRECT_PREVIEWS, SCOPE_DISCLOSURE } from "/playtest_modes.js";
-    document.getElementById("scope-disclosure").textContent = SCOPE_DISCLOSURE;
-    const grid = document.getElementById("mode-grid");
-    for (const m of PLAYTEST_MODES) {
-      const card = document.createElement("article");
-      card.className = "card";
-      card.dataset.modeId = m.id;
-      card.innerHTML = `
-        <div class="badges">
-          <span class="badge">${m.scopeTag}</span>
-          <span class="badge camera">${m.cameraLabel}</span>
-        </div>
-        <h2>${m.title}</h2>
-        <p class="sub">${m.subtitle}</p>
-        <p class="note">${m.scopeNote}</p>
-        <div class="actions">
-          <a class="launch" href="${m.url}${new URLSearchParams(location.search).get('diag')==='1'?(m.url.includes('?')?'&diag=1':'?diag=1'):''}">进入试玩</a>
-          <span class="direct" title="${m.url}">${m.url}</span>
-        </div>
-      `;
-      grid.appendChild(card);
+    import { wardMatchUrl, LAB_MODES, DIRECT_PREVIEWS } from "/playtest_modes.js";
+    const lab = location.pathname === "/playtest/lab";
+    const diag = new URLSearchParams(location.search).get("diag") === "1";
+    const match = document.querySelector("#match"), grid = document.querySelector("#lab");
+    match.hidden = lab; grid.hidden = !lab;
+    match.addEventListener("submit", e => {
+      e.preventDefault();
+      location.assign(wardMatchUrl(match.fighter.value, match.play.value, diag));
+    });
+    const link = document.querySelector("#switch-page");
+    link.href = (lab ? "/playtest" : "/playtest/lab") + (diag ? "?diag=1" : "");
+    if (lab) {
+      document.title = document.querySelector("#heading").textContent = "开发测试";
+      document.querySelector("#intro").textContent = "压测、旧站前战场和美术样板均独立启动，不会影响涩谷死斗。";
+      link.textContent = "返回涩谷死斗";
+      for (const m of LAB_MODES) {
+        const card = document.createElement("article"), a = document.createElement("a"), p = document.createElement("p");
+        card.className = "card"; a.className = "launch"; a.href = m.url + (diag ? "&diag=1" : ""); a.textContent = m.title;
+        p.className = "note"; p.textContent = m.note; card.append(a, p); grid.append(card);
+      }
+      for (const m of DIRECT_PREVIEWS) {
+        const a=document.createElement("a"); a.href=m.url; a.textContent=m.title; document.querySelector("#previews").append(a);
+      }
     }
-    const previews = document.getElementById("preview-links");
-    previews.innerHTML = DIRECT_PREVIEWS
-      .map(p => `<a href="${p.url}">${p.title}</a>`)
-      .join(" · ");
-
-    // Keep server alive while browsing /playtest so returning from an arena never triggers auto-shutdown.
-    (() => {
-      const proto = location.protocol === "https:" ? "wss" : "ws";
-      let hubWs = null;
-      try {
-        hubWs = new WebSocket(`${proto}://${location.host}/ws/hub`);
-        window.addEventListener("pagehide", () => { try { hubWs?.close(1000, "nav"); } catch {} });
-      } catch {}
-    })();
+    const proto = location.protocol === "https:" ? "wss" : "ws";
+    const hubWs = new WebSocket(proto + "://" + location.host + "/ws/hub");
+    window.addEventListener("pagehide", () => hubWs.close(1000, "nav"), {once:true});
   </script>
 </body>
 </html>

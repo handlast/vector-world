@@ -132,6 +132,7 @@ let currentScene = [SCRAMBLE, SHIBUYA_WARD, "shinjuku_ruins", "rift_7000"].inclu
 const courseMatch = currentScene==="rift_7000";
 let obliqueLane=courseMatch && route.get("lane")==="oblique";
 const laneYaw=()=>obliqueLane ? Math.atan2(-.6,.8) : -Math.PI/2;
+const initialPlayerPreset = route.get("fighter")==="sukuna" ? "ryomen_sukuna" : route.get("fighter")==="yuta" ? "yuta_okkotsu" : null;
 const pairMatch = !courseMatch && route.get("fighter")==="yuta";
 const beamHint = {
   need_rika: "先按 1，连接里香",
@@ -168,6 +169,12 @@ if(pairMatch){
   document.body.classList.add("pair-duel");
   ui.domainBars.authentic_mutual_love={...ui.domainBars.unlimited_void,name:"真爱"};
   delete ui.domainBars.unlimited_void;
+}
+if (currentScene === SHIBUYA_WARD) {
+  ui.scene.hidden = true;
+  pairToggle.hidden = true;
+  $("#ab-toggle").hidden = true;
+  $("#playtest-hub-link").href = "/playtest" + (route.get("diag")==="1" ? "?diag=1" : "");
 }
 const captureMode = route.has("capture");
 const opensAsPlayer = courseMatch ? route.get("play")!=="0" : route.get("play") === "1";
@@ -2984,7 +2991,7 @@ function commitSceneFrame({ snapshot, reset }, fullVectorFrame = null) {
     lastPlayerCommand = 0;
     lastWatchActorId = "";
     spectatorActorId = snapshot.actors.find((actor) => actor.preset === oldWatchPreset && isWatchableDuelist(actor))?.id ?? "";
-    const selected = snapshot.actors.find((actor) => actor.preset === oldPlayerPreset)
+    const selected = snapshot.actors.find((actor) => actor.preset === (oldPlayerPreset ?? initialPlayerPreset))
       ?? preferredDuelist(snapshot.actors, playerActorId);
     playerActorId = selected?.id ?? "";
     watchedHands.reset();

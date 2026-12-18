@@ -13,6 +13,7 @@ import gzip
 import json
 import math
 import time
+import zlib
 from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,6 +22,7 @@ import numpy as np
 
 import shibuya_scramble_battle as scramble
 import ward_interiors
+from scene_blueprint import _procedural_building_palette
 from city_building_registry import (
     BuildingTier,
     CityBuildingRegistry,
@@ -78,6 +80,25 @@ def _hex_to_bgr_u32(hex_color: int) -> int:
     g = (hex_color >> 8) & 0xFF
     b = hex_color & 0xFF
     return int(r | (g << 8) | (b << 16))
+
+
+# PLATEAU supplies massing, not paint. Only ordinary anonymous near shells
+# with inferred finishes opt in. Surveyed Scramble facades use a separate compiler.
+_INFERRED_FINISH_ZONES = {5: "commercial_neon", 6: "office_ceramic", 7: "residential_brick"}
+
+
+def _inferred_facade(rec, interior_registry):
+    zone = _INFERRED_FINISH_ZONES.get(rec.get("s"))
+    if (not zone or rec.get("facade_source", "inferred") != "inferred"
+            or rec.get("lm") or rec.get("n") or interior_registry.get(rec["id"])):
+        return None
+    x, z = rec["x"], rec["z"]
+    # ID remains stable if the same building is rebuilt after eviction.
+    parcel = zlib.crc32(rec["id"].encode("utf-8"))
+    return _procedural_building_palette(
+        {"zone": zone, "style": "", "x": x, "z": z}, parcel, 0, 2025,
+        anchor=f"#{STYLE_MATERIALS[rec['s']][4]:06x}",
+    )
 
 
 def _point_in_ring(ring: list[list[float]], x: float, z: float) -> bool:
@@ -532,6 +553,24 @@ class ShibuyaWardPack:
         c_glass = _hex_to_bgr_u32(0x3a5268 if style != 2 else 0x8b6a44)
         c_roof = _hex_to_bgr_u32(0x526b5c if style == 2 else 0x8a959c)
 
+        palette = _inferred_facade(rec, self.interior_registry)
+        c_base = c_accent = c_wall
+        edge = None
+        pattern = None
+        if palette is not None:
+            c_wall, c_glass, c_roof, c_base, c_accent = (
+                _hex_to_bgr_u32(int(palette[key][1:], 16))
+                for key in ("wall_color", "glass_color", "roof_color", "plinth_color", "facade_accent")
+            )
+            pattern = palette["facade_pattern"]
+            if pattern == "edge_bays":
+                # Use OBB-relative corners rather than decorating world-grid stripes.
+                a = math.radians(rec["yaw"])
+                dx, dz = wx - rec["x"], wz - rec["z"]
+                u = dx * math.cos(a) - dz * math.sin(a)
+                v = dx * math.sin(a) + dz * math.cos(a)
+                edge = (np.abs(u) > rec["l"] * .5 - cell * 1.4) & (np.abs(v) > rec["w"] * .5 - cell * 1.4)
+
         lw = len(wx)
         wall_n = lw * (n_levels - 1)
         roof_n = len(rx)
@@ -552,7 +591,12 @@ class ShibuyaWardPack:
             pos[cursor:cursor + lw, 1] = y
             pos[cursor:cursor + lw, 2] = wz
             nrm[cursor:cursor + lw, 2] = 1.0
-            col[cursor:cursor + lw] = np.where(win_mask, c_glass, c_wall)
+            face = c_base if j == 0 else c_wall
+            if j > 0 and edge is not None:
+                face = np.where(edge, c_accent, c_wall)
+            elif j > 0 and pattern == "belt" and j == n_levels // 2:
+                face = c_accent
+            col[cursor:cursor + lw] = np.where(win_mask, c_glass, face)
             mat[cursor:cursor + lw] = np.where(win_mask, m_glass, m_pwall if y < 4.5 else m_wall)
             pids[cursor:cursor + lw] = np.where(win_mask, 4, 3)
             cursor += lw

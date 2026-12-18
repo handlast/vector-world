@@ -1,6 +1,6 @@
 """Real browser CDP playtest freeze/stall probe for Vector World.
 
-Drives /playtest -> 全涩谷五宿手操 -> 站前 BvB 导演镜头 -> 返回菜单 -> 重进
+Drives /playtest -> 全涩谷五宿手操 -> 全区 BvB 导演镜头 -> 返回菜单 -> 重进
 using real browser Input.dispatchKeyEvent and mouse events (no coordinate teleporting).
 Runs on cloud Linux headless Chromium (SwiftShader WebGL); NOT Windows GPU.
 """
@@ -145,13 +145,17 @@ async def click_hub_mode(cdp, base_url, mode, *, navigate=True):
         nav = await cdp.call("Page.navigate", {"url": base_url + "/playtest?diag=1"})
         if nav.get("errorText"):
             raise RuntimeError(f"Could not open playtest menu: {nav['errorText']}")
-    selector = json.dumps(f'[data-mode-id="{mode}"] a.launch')
+    if mode not in ("shibuya_ward_fps", "ward_bvb_director"):
+        raise ValueError(mode)
+    play = "0" if mode == "ward_bvb_director" else "1"
     deadline = time.monotonic() + 25
     while time.monotonic() < deadline:
         href = await cdp.eval_js(f"""(() => {{
-            const link = location.pathname === '/playtest' && document.querySelector({selector});
-            if (!link) return null;
-            const href = link.getAttribute('href'); link.click(); return href;
+            const form = location.pathname === '/playtest' && document.querySelector('#match');
+            if (!form) return null;
+            form.play.value = '{play}'; form.fighter.value = 'gojo';
+            const href = '/?' + new URLSearchParams(new FormData(form)) + '&diag=1';
+            form.requestSubmit(); return href;
         }})()""")
         if href:
             return href
@@ -325,17 +329,17 @@ async def run_probe(repo_dir: str, out_json: str | None = None):
                 "backend_stalls": ((be_p1.get("diag") or {}).get("stalls") or [])[-5:],
             }
 
-            # Phase 2: Control round — return to /playtest -> 站前 BvB 导演镜头
-            await click_hub_mode(cdp, base_url, "scramble_bvb_director")
+            # Phase 2: Control round — return to /playtest -> 全区 BvB 导演镜头
+            await click_hub_mode(cdp, base_url, "ward_bvb_director")
             bvb_ready = await _wait_arena_ready(cdp, timeout=25.0)
-            if not bvb_ready or "shibuya_scramble" not in (await cdp.eval_js("location.search")):
+            if not bvb_ready or "shibuya_ward_2025" not in (await cdp.eval_js("location.search")):
                 raise RuntimeError("BvB control never became ready")
             await asyncio.sleep(3.5)
             fe_bvb = await cdp.eval_js("window.__vwDiag.dump()")
             if not any(f["camera"] == "cinematic" for f in fe_bvb["state_frames"]):
                 raise RuntimeError("BvB had no director-camera state frames")
             be_bvb = await _backend_diag(cdp)
-            result["phases"]["scramble_bvb_control"] = {
+            result["phases"]["ward_bvb_control"] = {
                 "ready": bvb_ready,
                 "frontend_summary": fe_bvb.get("summary") if isinstance(fe_bvb, dict) else None,
                 "frontend_stall_count": fe_bvb.get("stall_count") if isinstance(fe_bvb, dict) else None,

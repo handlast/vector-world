@@ -24,7 +24,7 @@ from pathlib import Path
 
 import numpy as np
 import uvicorn
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -2980,10 +2980,12 @@ async def _delayed_shutdown(delay: float):
 
 
 @app.get("/")
-async def index():
-    return FileResponse(WEB_DIR / "index.html")
+async def index(request: Request):
+    # Existing arena deep links still open directly; the plain launch URL is the lobby.
+    return FileResponse(WEB_DIR / ("playtest.html" if not (set(request.query_params) - {"diag"}) else "index.html"))
 
 
+@app.get("/playtest/lab")
 @app.get("/playtest")
 async def playtest_hub():
     return FileResponse(WEB_DIR / "playtest.html")
@@ -3171,7 +3173,7 @@ def main(argv=None):
     parser.add_argument("--open-browser", action="store_true",
                         help="Open the unified playtest hub after this server has started.")
     parser.add_argument("--entry", default="/playtest",
-                        help="Path to open with --open-browser (default: /playtest; use / for direct arena).")
+                        help="Path to open with --open-browser (default: /playtest; use /?scene=shibuya_ward_2025&play=1 for direct arena).")
     parser.add_argument("--auto-shutdown-delay", type=float, default=3.0,
                         help="Seconds to wait after the last browser tab closes before shutting down (0 disables).")
     args = parser.parse_args(argv)

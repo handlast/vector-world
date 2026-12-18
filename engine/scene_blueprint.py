@@ -187,16 +187,17 @@ _DISTRICT_WALL_TONES = {
 _RESIDENTIAL_CLADDING_TONES = {"ceramic": "#6e6960", "miyashita_park": "#7a583c"}
 
 
-def _procedural_building_palette(prop, gx, gz, seed):
+def _procedural_building_palette(prop, gx, gz, seed, *, anchor=None):
     x, z = prop["x"], prop["z"]
     district = _fbm2(x / 240, z / 240, seed + 1097, octaves=2)
     district = (district - .5) * 2
     parcel = 2 * _hash2(gx, gz, seed + 1171) - 1
     warm = 10 * district + 3 * parcel
     value = 9 * district + 8 * parcel
-    anchor = _DISTRICT_WALL_TONES[prop["zone"]]
-    if prop["zone"] == "residential_brick":
-        anchor = _RESIDENTIAL_CLADDING_TONES.get(prop["style"], anchor)
+    if anchor is None:
+        anchor = _DISTRICT_WALL_TONES[prop["zone"]]
+        if prop["zone"] == "residential_brick":
+            anchor = _RESIDENTIAL_CLADDING_TONES.get(prop["style"], anchor)
     r, g, b = _rgb_tuple(anchor)
     def tint(rgb):
         return _rgb_to_hex(tuple(round(c) for c in rgb))
