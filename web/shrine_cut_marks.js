@@ -1,3 +1,4 @@
+import { clashPair, barrierType } from "./domain_presentation.js";
 import * as THREE from "three";
 import { MicroVoxelPool } from "./micro_voxel_pool.js";
 
@@ -335,7 +336,8 @@ export class ShrineCutMarks {
       if(!storm){storm=makeStorm(d.radius,d.center);this.root.add(storm);this.storms.set(key,storm);}
       storm.position.fromArray(d.center);storm.userData.radius=d.radius;
       if(Number.isFinite(d.age)&&d.age>storm.userData.age+.11)storm.userData.age=d.age;
-      const rival=d.clashing?list.find(x=>x.id==="unlimited_void"&&x.clashing&&valid(x.center)&&x.remaining>0):null;
+      const participants=clashPair(list);
+      const rival=participants.includes(d)?participants.find(x=>x!==d&&barrierType(x)==="closed_barrier"&&valid(x.center)):null;
       const un=storm.material.uniforms;
       if(rival)un.voidCenter.value.fromArray(rival.center).sub(storm.position);
       un.voidRadius.value=rival?.radius??0;

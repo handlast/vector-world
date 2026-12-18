@@ -1589,6 +1589,8 @@ class ArenaBridge:
             domains.append(
                 {
                     "id": instance.spec.domain_id,
+                    "display_name": instance.spec.display_name,
+                    "tint_rgb": list(instance.spec.tint_rgb),
                     **({"contacts": [ident for ident, at in instance.last_contact_at.items()
                                      if manager._sim_time-at < .16]} if instance.spec.domain_id == yuta_combat.DOMAIN else {}),
                     "type": instance.spec.domain_type,

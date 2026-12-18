@@ -1,3 +1,4 @@
+import { presentationKind, instanceKey, clashPair } from "./domain_presentation.js";
 import * as THREE from "three";
 import { makeVoidLens } from "./unlimited_void_lens.js";
 import { advanceShrineFormation } from "./shrine_formation.js";
@@ -238,6 +239,22 @@ function seam(){
   return g;
 }
 
+// Generic closed territory: one reusable surface per opening. Its centre,
+// radius and base tint come from the active instance, not from a cast cue.
+function makeClosedShell(item){
+  const rgb=item.tint_rgb;
+  const color=Array.isArray(rgb)&&rgb.length===3&&rgb.every(n=>Number.isInteger(n)&&n>=0&&n<=255)
+    ? new THREE.Color(rgb[0]/255,rgb[1]/255,rgb[2]/255).convertSRGBToLinear() : new THREE.Color(0x302636);
+  const group=new THREE.Group();
+  const body=new THREE.Mesh(new THREE.SphereGeometry(1,40,24),new THREE.MeshBasicMaterial({
+    color,side:THREE.DoubleSide,transparent:true,opacity:0,depthWrite:false,toneMapped:false,
+  }));
+  body.material.forceSinglePass=true;
+  body.name="closed-domain-shell";
+  // Render the shell before transparent combat accents, including the domain's swords.
+  body.renderOrder=-1;
+  group.add(body);group.userData.body=body;return group;
+}
 export class DomainClashVfx {
   constructor(scene){
     this.root=new THREE.Group();this.root.name="domain-clash-vfx-root";scene.add(this.root);
@@ -254,13 +271,15 @@ export class DomainClashVfx {
     this.domainSeq=delta.seq;
     this.cuts.sync(items,{authoritative});
     this.furnace.sync(items,events,actors,domainTime);
-    const live=new Set();let fresh=false,voidDom=null,shrineDom=null;
+    const live=new Set();let fresh=false;
     for(const item of Array.isArray(items)?items:[]){
-      if(![VOID,SHRINE].includes(item?.id)||!finite3(item.center)||!(Number.isFinite(item.radius)&&item.radius>0)||item.remaining<=0)continue;
-      const key=item.owner+':'+item.id+':'+(item.opened_at??0);live.add(key);
+      const profile=presentationKind(item);
+      if(!profile||!finite3(item.center)||!(Number.isFinite(item.radius)&&item.radius>0)||!(item.remaining>0))continue;
+      const key=instanceKey(item);live.add(key);
       let obj=this.domains.get(key);
       if(!obj){
-        obj=item.id===VOID?makeVoid():makeShrine();
+        obj=profile==="void"?makeVoid():profile==="shrine"?makeShrine():makeClosedShell(item);
+        obj.userData.profile=profile;
         const caster=actors?.find(a=>a.id===item.owner);
         obj.userData.age=Math.max(0,item.age??0);obj.userData.yawSet=false;obj.userData.kind=item.id;
         if(item.id===SHRINE&&Number.isFinite(caster?.yaw)){
@@ -274,7 +293,7 @@ export class DomainClashVfx {
           obj.userData.yawSet=true;
         }
         obj.userData.owner=item.owner;obj.userData.openedAt=item.opened_at??0;
-        this.breaks.remove(item.id);
+        this.breaks.removePrevious(item.owner,item.id);
         this.root.add(obj);this.domains.set(key,obj);
         fresh ||= !authoritative || (!joined && obj.userData.age<.45);
       }
@@ -283,49 +302,56 @@ export class DomainClashVfx {
       obj.userData.clashing=item.clashing===true;
       const [hp,max]=item.id===SHRINE ? [item.maintain_hp,item.max_maintain_hp] : [item.barrier_hp,item.max_barrier_hp];
       obj.userData.pressure=max>0&&Number.isFinite(hp)?1-THREE.MathUtils.clamp(hp/max,0,1):0;
-      if(item.id===VOID||!obj.userData.anchorSet){obj.position.fromArray(item.center);obj.userData.anchorSet=true;}
-      if(item.id===VOID)voidDom=obj;else shrineDom=obj;
+      if(profile!=="shrine"||!obj.userData.anchorSet){obj.position.fromArray(item.center);obj.userData.anchorSet=true;}
+
     }
-    let retiredVoid=false;
+    const retired=[];
     for(const [key,obj] of this.domains)if(!live.has(key)){
       const u=obj.userData;
-      retiredVoid ||= u.kind===VOID;
-      const replaced=u.kind===VOID?voidDom:shrineDom;
-      const end=!replaced && this.liveEvents.find(e=>e.kind==="collapse"&&e.owner===u.owner&&e.at+1e-6>=u.openedAt
+      const replaced=[...this.domains].some(([k,o])=>live.has(k)&&o.userData.kind===u.kind&&o.userData.owner===u.owner);
+      const end=!replaced && this.liveEvents.find(e=>e.kind==="collapse"&&e.owner===u.owner&&(!e.shell_id||e.shell_id===u.kind)&&e.at+1e-6>=u.openedAt
         && (e.shell_opened_at==null || e.shell_opened_at===u.openedAt));
+      retired.push(u);
       this.breaks.retire(obj,end);
       this.domains.delete(key);
     }
     // A live observer can receive a break after an entire short-lived field
     // fell between snapshots. Rebuild only from the terminal server geometry.
-    if(authoritative&&!voidDom&&!retiredVoid){
-      const missed=this.liveEvents.findLast(e=>e.kind==="collapse" && e.shell_id===VOID);
-      if(missed)this.breaks.shatterShell(this.root,missed);
+    if(authoritative)for(const e of this.liveEvents){
+      if(e.kind!=="collapse" || !e.shell_id)continue;
+      // A stale event from an earlier opening must not resurrect a shell when
+      // the newer observed opening disappears without an authenticated break.
+      if(retired.some(u=>u.owner===e.owner && u.kind===e.shell_id &&
+          (e.shell_opened_at==null || e.shell_opened_at<=u.openedAt)))continue;
+      if(![...this.domains.values()].some(o=>o.userData.kind===e.shell_id&&o.userData.owner===e.owner))
+        this.breaks.shatterShell(this.root,e);
     }
-    const clash=Boolean(voidDom?.userData.clashing && shrineDom?.userData.clashing);
+    const [left,right]=clashPair(items);
+    const leftObj=left&&this.domains.get(instanceKey(left)),rightObj=right&&this.domains.get(instanceKey(right));
+    const clash=Boolean(leftObj&&rightObj);
     if(clash){
       // No fabricated sphere around the open sanctuary. Use the server's
       // overlap point when it still belongs to these specific openings.
-      const va=voidDom.userData, sa=shrineDom.userData;
+      const va=leftObj.userData, sa=rightObj.userData;
       const event=Array.isArray(events)&&events.findLast(e=>e?.kind==="clash_start" && e.at+1e-6>=Math.max(va.openedAt,sa.openedAt)
         && ((e.owner===va.owner&&e.target===sa.owner)||(e.owner===sa.owner&&e.target===va.owner)));
       const point=authoritative ? event?.point : clashPoint;
       const seam=this.clashWallGroup;
-      const d=voidDom.position.distanceTo(shrineDom.position);
+      const d=leftObj.position.distanceTo(rightObj.position);
       const along=(Math.max(0,d-sa.radius)+Math.min(d,va.radius))/2;
-      seam.position.copy(voidDom.position).lerp(shrineDom.position,d>0?along/d:0);
+      seam.position.copy(leftObj.position).lerp(rightObj.position,d>0?along/d:0);
       if(finite3(point)){
         const p=new THREE.Vector3().fromArray(point);
-        if(p.distanceTo(voidDom.position)<=va.radius+.01&&p.distanceTo(shrineDom.position)<=sa.radius+.01) seam.position.copy(p);
+        if(p.distanceTo(leftObj.position)<=va.radius+.01&&p.distanceTo(rightObj.position)<=sa.radius+.01) seam.position.copy(p);
       }
-      if(!this.wasClashing||seam.userData.a!==voidDom||seam.userData.b!==shrineDom){
+      if(!this.wasClashing||seam.userData.a!==leftObj||seam.userData.b!==rightObj){
         seam.userData.wallMat.uniforms.uBalance.value=.5;
         seam.userData.time=0;
-        seam.userData.a=voidDom;seam.userData.b=shrineDom;
+        seam.userData.a=leftObj;seam.userData.b=rightObj;
       }
-      const voidItem = (Array.isArray(items) ? items : []).find(d => d?.id === VOID);
-      if (this.clashWallGroup.userData.wallMat && Number.isFinite(voidItem?.clash_percent)) {
-        this.clashWallGroup.userData.wallMat.uniforms.uBalance.value = THREE.MathUtils.clamp(voidItem.clash_percent / 100, 0, 1);
+
+      if (this.clashWallGroup.userData.wallMat && Number.isFinite(left.clash_percent)) {
+        this.clashWallGroup.userData.wallMat.uniforms.uBalance.value = THREE.MathUtils.clamp(left.clash_percent / 100, 0, 1);
       }
     }
     if(!clash)this.clashWallGroup.userData.a=this.clashWallGroup.userData.b=null;
@@ -362,6 +388,10 @@ export class DomainClashVfx {
       const u=obj.userData,body=u.body;
       u.age+=step;
       const open=ease(u.age,0,u.kind===VOID?.66:.62);
+      if(u.profile==="shell"){
+        body.scale.setScalar(u.radius);body.material.opacity=.96*open;
+        continue;
+      }
       if(camera && !u.yawSet){
         const dx=camera.position.x-obj.position.x,dz=camera.position.z-obj.position.z;
         if(u.kind===VOID){

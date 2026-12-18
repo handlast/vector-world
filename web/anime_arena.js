@@ -1,3 +1,4 @@
+import { clashPair, domainName } from "./domain_presentation.js";
 import { CombatCalloutBillboards } from "./arena/combat_callout_billboards.js";
 import { createFreezeDiag } from "./freeze_diag.js";
 import { TriplePillarVfx } from "./arena/triple_pillar_vfx.js";
@@ -77,10 +78,8 @@ const ui = {
   domainB: $("#domain-b"),
   domainStrength: $("#domain-strength"),
   domainDemo: $("#domain-demo"),
-  domainBars: {
-    unlimited_void: { name: "无量", label: $("#void-form"), barrier: $("#void-barrier"), maintain: $("#void-maintain") },
-    malevolent_shrine: { name: "御厨子", label: $("#shrine-form"), barrier: $("#shrine-barrier"), maintain: $("#shrine-maintain") },
-  },
+  domainBars: ["void","shrine"].map(side=>({label:$("#"+side+"-form"),
+    barrier:$("#"+side+"-barrier"), maintain:$("#"+side+"-maintain")})),
   gojoHealth: $("#gojo-health"),
   gojoDelay: $("#gojo-delay"),
   gojoHp: $("#gojo-hp"),
@@ -167,8 +166,7 @@ if(pairMatch){
   $("#gojo-tags").textContent="模仿";
   $("#gojo-hp").textContent="1650 / 1650";
   document.body.classList.add("pair-duel");
-  ui.domainBars.authentic_mutual_love={...ui.domainBars.unlimited_void,name:"真爱"};
-  delete ui.domainBars.unlimited_void;
+
 }
 if (currentScene === SHIBUYA_WARD) {
   ui.scene.hidden = true;
@@ -2779,22 +2777,19 @@ function updateHud(nextState) {
   let phaseLabel = nextState.battle_phase_label.replace(/^PHASE \d+:?\s*/i, "");
   ui.phaseRail.forEach((item, index) => item.classList.toggle("active", index < currentPhase));
   const domains = nextState.domains;
-  const explicitClash = domains.some(({ clashing }) => typeof clashing === "boolean");
-  if (domains.length >= 2 && (!explicitClash || domains.filter(({ clashing }) => clashing===true).length >= 2)) {
-    const pair = domains.filter(d => !explicitClash || d.clashing);
-    const first = pair.find(d => d.id==="unlimited_void" || d.id==="authentic_mutual_love") ?? pair[0];
-    const second = pair.find(d => d!==first);
+  const [first,second]=clashPair(domains);
+  if (first && second) {
     ui.domainMeter.hidden = false;
     ui.domainMeter.style.setProperty("--clash", `${first.clash_percent}%`);
-    setHudText(ui.domainA, first.id === "unlimited_void" ? "无量" : first.id==="authentic_mutual_love" ? "真爱" : "A");
-    setHudText(ui.domainB, second.id === "malevolent_shrine" ? "御厨子" : "B");
-    if (explicitClash) phaseLabel = "领域对拼 · 重叠区必中抵消";
+    setHudText(ui.domainA,domainName(first));
+    setHudText(ui.domainB,domainName(second));
+    phaseLabel = "领域对拼 · 重叠区必中抵消";
   } else {
     ui.domainMeter.hidden = true;
   }
   setHudText(ui.phaseLabel, phaseLabel);
   ui.domainDemo.hidden = !Array.isArray(nextState.domain_events);
-  updateDomainStrength(domains);
+  updateDomainStrength(domains,[gojo?.id,sukuna?.id]);
   ui.slowmo.classList.toggle("active", nextState.time_scale < 0.99);
   setHudText(ui.time, `${Number(nextState.time_scale).toFixed(2)}×`);
   document.body.classList.toggle("slowmo", nextState.time_scale < 0.99);
@@ -2846,10 +2841,11 @@ function updateHud(nextState) {
 
 const DOMAIN_FORM_LABELS = { standard: "标准", compact: "紧凑", inverted: "反转" };
 
-function updateDomainStrength(domains) {
+function updateDomainStrength(domains,owners) {
   let hasStrength = false;
-  for (const [id, { name, label, barrier, maintain }] of Object.entries(ui.domainBars)) {
-    const domain = domains.find((item) => item.id === id);
+  for (const [i, { label, barrier, maintain }] of ui.domainBars.entries()) {
+    const domain = domains.find((item) => item.owner === owners[i]);
+    const name = domainName(domain);
     const form = DOMAIN_FORM_LABELS[domain?.form];
     setHudText(label, form ? `${name}·${form}` : name);
     for (const [meter, value, max] of [

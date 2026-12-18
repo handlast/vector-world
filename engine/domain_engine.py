@@ -750,7 +750,7 @@ class DomainManager:
         # A compacted barrier can open and break between two displayed frames.
         # Its last authoritative geometry survives even if the live field did not.
         if dom.spec.domain_type == "closed_barrier" and (cause or reason) != "expired":
-            ending.update(shell_id=dom.spec.domain_id, shell_center=[round(float(x), 4) for x in dom.center],
+            ending.update(shell_id=dom.spec.domain_id, shell_type=dom.spec.domain_type, shell_center=[round(float(x), 4) for x in dom.center],
                           shell_radius=dom.spec.radius, shell_opened_at=dom.opened_at)
         self._record("collapse", at, dom.owner_id, target=winner, point=point or dom.center,
                      reason=reason, coverage=ending)

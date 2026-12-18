@@ -1,3 +1,4 @@
+import { instanceKey } from "./domain_presentation.js";
 import * as THREE from "three";
 import { fracturedShell, placeFracture } from "./domain_shell_panels.js";
 
@@ -96,16 +97,27 @@ export class DomainBreakFx {
     this.dispose(tail.obj);
     this.tails.delete(key);
   }
+  removePrevious(owner,kind) {
+    for(const [key,t] of this.tails) {
+      const u=t.obj.userData;
+      if(u.owner===owner && u.kind===kind)this.remove(key);
+    }
+  }
   shatterShell(root,event,last=null) {
-    const kind = "unlimited_void", cause = collapseCause(event);
+    const kind = event.shell_id ?? last?.userData.kind, cause = collapseCause(event);
+    if(!kind || (event.shell_id && last && event.shell_id!==last.userData.kind))return;
+    if(!last && (event.shell_type ?? (kind==="unlimited_void" ? "closed_barrier" : null))!=="closed_barrier")return;
+    const owner=event.owner??last?.userData.owner;
+    const openedAt=event.shell_opened_at??last?.userData.openedAt;
+    const key=instanceKey({owner,id:kind,opened_at:openedAt});
     if (!root || event.kind !== "collapse" || !BREAK_CAUSES.has(cause) ||
-        this.tails.get(kind)?.seq === event.seq) return;
+        this.tails.get(key)?.seq === event.seq) return;
     const geometrySent = event.shell_id === kind && Number.isFinite(event.shell_radius) &&
       event.shell_radius > 0 && Array.isArray(event.shell_center) &&
       event.shell_center.length === 3 && event.shell_center.every(Number.isFinite);
     if (!geometrySent && !last) return;
     const obj = new THREE.Group();
-    obj.userData.kind = kind;
+    Object.assign(obj.userData,{kind,owner,openedAt});
     obj.userData.radius = geometrySent ? event.shell_radius : last.userData.radius;
     if (geometrySent) obj.position.fromArray(event.shell_center);
     else obj.position.copy(last.position);
@@ -113,15 +125,16 @@ export class DomainBreakFx {
     this.firstPanels = null;
     placeFracture(panels,obj.userData.radius,obj.position,event);
     obj.add(panels);
-    this.remove(kind);
+    this.remove(key);
     root.add(obj);
     const tail = {obj, shrine:false, cause, broken:true, age:0, seq:event.seq, panels,
                   ...breakChips(obj,false)};
-    this.tails.set(kind,tail);
+    this.tails.set(key,tail);
     this.updateTail(tail,0);
   }
   retire(obj, event) {
     const u = obj.userData, shrine = u.kind===SHRINE;
+    const key=instanceKey({owner:u.owner,id:u.kind,opened_at:u.openedAt});
     const cause = event && collapseCause(event);
     const broken = BREAK_CAUSES.has(cause);
     if (!shrine && broken) {
@@ -132,18 +145,24 @@ export class DomainBreakFx {
       this.dispose(obj);
       return;
     }
+    if(u.profile==="shell"){
+      if(cause!=="expired"){obj.removeFromParent();this.dispose(obj);return;}
+      this.remove(key);
+      this.tails.set(key,{obj,age:0,cause,broken:false,reveal:u.body.material.opacity});
+      return;
+    }
     if ((!broken && cause!=="expired") || (shrine ? !u.body.visible : !u.body.material.uniforms.opened.value)) {
       obj.removeFromParent();
       this.dispose(obj);
       return;
     }
-    this.remove(u.kind);
+    this.remove(key);
     const tail = {obj, shrine, cause, broken, age:0, seq:event.seq,
       reveal:shrine ? u.body.userData.condense.value : u.body.material.uniforms.opened.value};
     if (shrine) u.fog.visible=false;
     else u.lens.visible=false;
     if (broken) Object.assign(tail, breakChips(obj,shrine));
-    this.tails.set(u.kind,tail);
+    this.tails.set(key,tail);
     this.updateTail(tail,0);
   }
   updateTail(tail,t) {
@@ -155,6 +174,7 @@ export class DomainBreakFx {
     }
     const left = reveal*(1-smooth(t,0,broken ? .53 : 1));
     u.body.visible=left>.001;
+    if(u.profile==="shell"){u.body.material.opacity=left;return;}
     if (shrine) {
       u.body.userData.condense.value = left;
       u.body.userData.fracture.value = broken ? 1 : 0;
