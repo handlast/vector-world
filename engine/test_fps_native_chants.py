@@ -59,20 +59,34 @@ class NativeSightTest(unittest.TestCase):
         self.recover()
         self.assertEqual(self.g.base_y,1.9)
 
-    def test_blue_anchor_above_caster_and_red_misses_unless_lane_crosses_it(self):
+    def prime_elevated_blue(self):
         self.s.anchor=(28.,-40.)
         c=self.press("1",yaw=1.1,pitch=.52);self.release(c)
         orb=next(o for o in self.d.limitless_orbs if o["kind"]=="blue_persistent")
         self.assertGreater(orb["pos"][1],self.b._body_dims(self.g)[0]+2.)
         self.assertLess(orb["pos"][0],self.g.anchor[0]-3.)
         self.assertGreater(c.origin[1],0.)
-        self.recover()
+        # Advance the original Blue projectile too; director-only ticks leave it at the muzzle.
+        for _ in range(24):
+            self.b.game.combat_feel.step_projectiles(self.b.game,.04)
+            self.d.step(self.b,.04)
+        return orb
+
+    def test_red_missing_blue_leaves_anchor_and_cannot_immediately_recast(self):
+        orb=self.prime_elevated_blue()
         c=self.press("2",yaw=-1.1,pitch=.50);self.release(c)
         for _ in range(24):
             self.b.game.combat_feel.step_projectiles(self.b.game,.04)
             self.d.step(self.b,.04)
         self.assertTrue(any(o["id"]==orb["id"] for o in self.d.limitless_orbs))
         self.assertFalse(any(o["kind"]=="unlimited_purple" for o in self.d.limitless_orbs))
+        retry=self.b.apply_command(dict(type="player_control",actor_id=self.g.identifier,active=True,
+                                      skill_key="2",view="first_person",yaw=1.1,pitch=.52))
+        self.assertFalse(retry["ok"])
+        self.assertEqual(retry["reason"],"technique_cooldown")
+
+    def test_fresh_red_crossing_elevated_blue_creates_purple(self):
+        orb=self.prime_elevated_blue()
         c=self.press("2",yaw=1.1,pitch=.52);self.release(c)
         for _ in range(12):
             self.b.game.combat_feel.step_projectiles(self.b.game,.04)
