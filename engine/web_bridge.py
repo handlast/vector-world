@@ -65,6 +65,7 @@ import actor_body_contact
 import shibuya_ward_battle as shibuya_ward
 from spatial_cells import PackedSpatialCells
 from freeze_diag import BackendFreezeDiag
+from vector_translator import VectorTranslatorRecorder, translate_world
 import macro_proxy_promoter
 from city_building_registry import (
     BuildingTier,
@@ -293,6 +294,7 @@ class ArenaBridge:
         self.scene_id = scene_id
         self._state_lock = threading.RLock()
         self.freeze_diag = BackendFreezeDiag(enabled=diag)
+        self.vector_translator = VectorTranslatorRecorder(enabled=self.freeze_diag.enabled)
         self._last_spatial_index_ms: float = 0.0
         self._runtime = None
         self.game = None
@@ -323,7 +325,24 @@ class ArenaBridge:
         debris_batch.warmup()
         self._start_game(scene_id)
 
+    def _on_translator_destruction(self, *, mode, center, radius, direct_ids=(), secondary_ids=()):
+        self.vector_translator.record_destruction(
+            self,
+            mode=mode,
+            center=center,
+            radius=radius,
+            direct_ids=direct_ids,
+            secondary_ids=secondary_ids,
+        )
+
+    def _sync_translator_hook(self):
+        if self.game is not None:
+            self.game._on_destruction_event = (
+                self._on_translator_destruction if self.vector_translator.enabled else None
+            )
+
     def _start_game(self, scene_id: str, *, scene_path=None):
+        self.vector_translator.clear()
         # Older bookmarks on the current web client open the unified Shibuya map.
         if self.materials1024 and scene_id.startswith("shibuya_") and scene_id not in (scramble.SCENE, shibuya_ward.SCENE):
             scene_id = "tokyo_10km"
@@ -433,6 +452,7 @@ class ArenaBridge:
         if getattr(self, '_macro_promoter', None) is not None:
             self._macro_promoter.clear_pool(self)
         self._sync_building_registry()
+        self._sync_translator_hook()
         if self.game.duel_preset == sweep_course.FIGHTER:
             self.course = sweep_course.Course(self)
             # A stationary training partner keeps the reference start repeatable.
@@ -903,6 +923,10 @@ class ArenaBridge:
                 rasterizer.offsets[idx, 0] += landing[0] - start[0]
                 rasterizer.offsets[idx, 2] += landing[1] - start[1]
             self._sync_macro_streamer()
+            if self.vector_translator.enabled:
+                self.vector_translator.note_actor_motion(self, actor)
+        if blocked and self.vector_translator.enabled:
+            self.vector_translator.record_collision_blocked(self, actor=actor, dx=dx, dz=dz)
         return blocked
 
     def _stop_walk(self, actor, *, cancel_shift=False):
@@ -2241,12 +2265,27 @@ class ArenaBridge:
         """
         cmd_type = str(command.get("type", "")).strip()
         if cmd_type == "diag_toggle":
-            self.freeze_diag.set_enabled(bool(command.get("enabled", True)))
+            on = bool(command.get("enabled", True))
+            self.freeze_diag.set_enabled(on)
+            self.vector_translator.set_enabled(on)
             if command.get("clear"):
                 self.freeze_diag.clear()
+                self.vector_translator.clear()
+            self._sync_translator_hook()
             return {"ok": True, "command": "diag_toggle", "enabled": self.freeze_diag.enabled}
         if cmd_type == "diag_dump":
             return {"ok": True, "command": "diag_dump", "diag": self.freeze_diag.dump()}
+        if cmd_type == "vector_translate":
+            opts = command.get("options") if isinstance(command.get("options"), dict) else {}
+            allowed = {"max_objects", "max_events", "max_bytes", "radius_m", "event_window_s", "format", "mode", "session_id", "target", "reset_stream"}
+            filtered = {k: opts[k] for k in allowed if k in opts}
+            translated = translate_world(
+                self,
+                camera=command.get("camera") if isinstance(command.get("camera"), dict) else None,
+                render_diag=command.get("render_diag") if isinstance(command.get("render_diag"), dict) else None,
+                **filtered,
+            )
+            return {"ok": True, "command": "vector_translate", **translated}
         self._live_movement_command = True
         try:
             return self.apply_command(command)
@@ -2634,6 +2673,32 @@ class ArenaBridge:
                             if not ok:
                                 result["reason"] = "cleave_out_of_range" if skill == "cleave" else "cast_unavailable"
                             return result
+            if command.get("yaw") is not None:
+                actor._fps_yaw = float(command["yaw"])
+            if command.get("pitch") is not None:
+                actor._fps_pitch = float(command["pitch"])
+            if skill is not None and self.vector_translator.enabled:
+                _cast_ev = self.vector_translator.record_skill_cast(
+                    tick=self.tick,
+                    sim_t=float(getattr(self.game, "elapsed", 0.0)),
+                    actor_id=actor.identifier,
+                    skill=skill,
+                    skill_key=skill_key,
+                    ok=True,
+                    origin=sight.origin if sight is not None else None,
+                    direction=sight.direction if sight is not None else None,
+                    yaw_rad=command.get("yaw"),
+                    pitch_rad=command.get("pitch"),
+                )
+                _ac = getattr(self.director, "active_chant", None)
+                if (
+                    _cast_ev is not None
+                    and _ac is not None
+                    and _ac.caster_id == actor.identifier
+                    and _ac.spec.skill == skill
+                    and getattr(_ac, "_vt_cast_event_id", None) is None
+                ):
+                    _ac._vt_cast_event_id = _cast_ev["event_id"]
             return {
                 "ok": True,
                 "actor": actor.identifier,
@@ -3056,7 +3121,7 @@ async def websocket_endpoint(websocket: WebSocket):
                         seen_cut_pulses.clear()
                     walk_received = (response.get("ok") and bridge._walk_intent is not None
                                      and bridge._walk_intent is not prior_walk)
-                    if bridge.freeze_diag.enabled and command.get("type") != "diag_dump":
+                    if bridge.freeze_diag.enabled and command.get("type") not in ("diag_dump", "vector_translate"):
                         if "input_seq" in response:
                             response["diag_round"] = diag_round
                         if (walk_received and command.get("continuous_walk") is True

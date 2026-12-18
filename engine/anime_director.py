@@ -769,35 +769,43 @@ class AnimeBattleDirector:
         domain = None
         if fps is not None and not (is_domain or is_summon):
             chant.origin, chant.target_pos, sight_range = self._aim_from_hand(bridge,actor,fps)
-        if locked_slash:
-            actor._duel_manual_slash_until = 0.0
-            if (chant.aim_delta is None or target is None or not target.alive
-                    or target.identifier != chant.target_id or not shinjuku_duel.world_slash_ready(actor, target)):
-                self._interrupt_chant(chant, actor)
-                return
-            if fps is None:
-                chant.origin = boss_ai._actor_pos(actor)
-                chant.target_pos = tuple(a + d for a, d in zip(chant.origin, chant.aim_delta))
-                released = bridge._spawn_skill(actor, spec.skill, aim=chant.target_pos)
-            else:
+        _vt_cast_id = getattr(chant, "_vt_cast_event_id", None)
+        _vt_feel = getattr(bridge.game, "combat_feel", None) if _vt_cast_id is not None else None
+        if _vt_feel is not None:
+            _vt_feel._spawning_cast_event_id = _vt_cast_id
+        try:
+            if locked_slash:
+                actor._duel_manual_slash_until = 0.0
+                if (chant.aim_delta is None or target is None or not target.alive
+                        or target.identifier != chant.target_id or not shinjuku_duel.world_slash_ready(actor, target)):
+                    self._interrupt_chant(chant, actor)
+                    return
+                if fps is None:
+                    chant.origin = boss_ai._actor_pos(actor)
+                    chant.target_pos = tuple(a + d for a, d in zip(chant.origin, chant.aim_delta))
+                    released = bridge._spawn_skill(actor, spec.skill, aim=chant.target_pos)
+                else:
+                    released = bridge._spawn_skill(actor, spec.skill, aim=chant.target_pos, origin=chant.origin)
+            elif is_domain:
+                domain = bridge._open_domain(actor, spec.skill)
+                released = domain is not None
+            elif is_summon:
+                released = shinjuku_duel.release_shadow(bridge.game, actor, "mahoraga", target) is not None
+            elif fps is not None:
                 released = bridge._spawn_skill(actor, spec.skill, aim=chant.target_pos, origin=chant.origin)
-        elif is_domain:
-            domain = bridge._open_domain(actor, spec.skill)
-            released = domain is not None
-        elif is_summon:
-            released = shinjuku_duel.release_shadow(bridge.game, actor, "mahoraga", target) is not None
-        elif fps is not None:
-            released = bridge._spawn_skill(actor, spec.skill, aim=chant.target_pos, origin=chant.origin)
-        elif spec.skill == "reversal_red" and target is not None and bridge._metric_height() is not None:
-            # Target-directed (no camera ray) is still a real, dodgeable shot.
-            # Do not launch it from the old sprite centre, metres above the rig.
-            ax, az = actor.anchor
-            tx, tz = target.anchor
-            origin = (ax, float(actor.base_y) + .80 * bridge._body_dims(actor)[1], az)
-            chest = (tx, float(target.base_y) + .62 * bridge._body_dims(target)[1], tz)
-            released = bridge._spawn_skill(actor, spec.skill, aim=chest, origin=origin)
-        else:
-            released = bridge._spawn_skill(actor, spec.skill)
+            elif spec.skill == "reversal_red" and target is not None and bridge._metric_height() is not None:
+                # Target-directed (no camera ray) is still a real, dodgeable shot.
+                # Do not launch it from the old sprite centre, metres above the rig.
+                ax, az = actor.anchor
+                tx, tz = target.anchor
+                origin = (ax, float(actor.base_y) + .80 * bridge._body_dims(actor)[1], az)
+                chest = (tx, float(target.base_y) + .62 * bridge._body_dims(target)[1], tz)
+                released = bridge._spawn_skill(actor, spec.skill, aim=chest, origin=origin)
+            else:
+                released = bridge._spawn_skill(actor, spec.skill)
+        finally:
+            if _vt_feel is not None:
+                _vt_feel._spawning_cast_event_id = None
         if not released:
             self._interrupt_chant(chant, actor)
             return  # a rejected cast has no beam, damage, or release cue

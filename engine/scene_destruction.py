@@ -2458,6 +2458,9 @@ def destroy(
             _push(game, DebrisChunk(rim, blocks, 2.2, "blast", anchor))
         if check_collapse:
             _trigger_structural_collapse(game, c, radius, strength=strength, structure_hits=hits)
+        _hook = getattr(game, "_on_destruction_event", None)
+        if _hook is not None and len(hits):
+            _hook(mode=mode, center=anchor, radius=float(radius), direct_ids=tuple(map(int, hits)), secondary_ids=())
         return debris_hits + int(len(hits))
 
     if mode not in ("blast", "uproot", "shred"):
@@ -2564,6 +2567,9 @@ def destroy(
         "secondary_mode": secondary_mode,
         "overlap_count": int(overlap),
     }
+    _hook = getattr(game, "_on_destruction_event", None)
+    if _hook is not None and (direct_ids or secondary_ids):
+        _hook(mode=mode, center=anchor, radius=float(radius), direct_ids=direct_ids, secondary_ids=secondary_ids)
     return debris_hits + int(len(hits))
 
 

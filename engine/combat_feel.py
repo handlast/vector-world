@@ -260,6 +260,7 @@ class CombatFeelEngine:
         self._spiderweb_fractures = deque()
         self.surface_cuts = deque(maxlen=surface_cut.MAX_MARKS)
         self.projectile_events = deque(maxlen=32)
+        self._sim_elapsed: float | None = None
         self._projectile_event_seq = 0
         self.loadout_impacts = deque(maxlen=24)
         self.loadout_terminals = deque(maxlen=32)
@@ -300,6 +301,8 @@ class CombatFeelEngine:
         }
         if extra:
             entry.update(extra)
+        if "at" not in entry and self._sim_elapsed is not None:
+            entry["at"] = round(self._sim_elapsed, 4)
         self.projectile_events.append(entry)
 
     def resolve_purple_burst(self, game, point, *, burst_id, owner_id, skill, radius, reason, front=None):
@@ -514,6 +517,9 @@ class CombatFeelEngine:
         self.projectiles.append(proj)
         if skill_name == "lapse_blue":
             self.blue_releases.append((proj, tuple(origin), tuple(target_pos)))
+        _cid = getattr(self, "_spawning_cast_event_id", None)
+        if _cid is not None:
+            proj._vt_cast_event_id = _cid
         return proj
 
     def spawn_cast_plan(self, actor, plan, origin, aim, *, power, dest_mode, dest_radius, strength, request_id="", fps_metric_height=None):
@@ -733,6 +739,7 @@ class CombatFeelEngine:
 
     def step_projectiles(self, game, dt: float) -> list[str]:
         """Advance all 3D projectiles: mid-air beam clashes, building piercing, and actor impacts."""
+        self._sim_elapsed = float(getattr(game, "elapsed", 0.0))
         if not self.projectiles or dt <= 0.0:
             return []
         import boss_ai
@@ -850,8 +857,20 @@ class CombatFeelEngine:
                 if pressure or lp is None or math.hypot(impact[0] - lp[0], impact[2] - lp[1]) >= 3.2:
                     proj._last_pierce_pos = (impact[0], impact[2])
                     if not lane_cut:
-                        scene_skills.terrain_contact(game, proj.skill_name, proj.trail[-1],
-                                                    proj.position, impact, scale=proj.power_scale)
+                        _track = getattr(game, "_on_destruction_event", None) is not None
+                        if _track:
+                            game._active_skill_context = {
+                                "actor_id": proj.owner_id,
+                                "skill": proj.skill_name,
+                                "projectile_id": proj.identifier,
+                                "cast_event_id": getattr(proj, "_vt_cast_event_id", None),
+                            }
+                        try:
+                            scene_skills.terrain_contact(game, proj.skill_name, proj.trail[-1],
+                                                        proj.position, impact, scale=proj.power_scale)
+                        finally:
+                            if _track:
+                                game._active_skill_context = None
                     self.trigger_shake(0.55, 0.22, origin=proj.position, cam_pos=cam_pos)
                     self.observe_skill_contact(proj.skill_name, "terrain_hit", point=impact,
                                                direction=proj.velocity, actor_id=proj.owner_id)
@@ -905,8 +924,20 @@ class CombatFeelEngine:
                 if proj.skill_name == "reversal_red":
                     # A real ground stop, not a horizontal wall breach. Use the
                     # shared deformer so both footing and relief move together.
-                    scene_destruction.destroy(game, "blast", street, scene_rule.radius,
-                                              strength=scene_rule.strength, bound_outer=True)
+                    _track = getattr(game, "_on_destruction_event", None) is not None
+                    if _track:
+                        game._active_skill_context = {
+                            "actor_id": proj.owner_id,
+                            "skill": proj.skill_name,
+                            "projectile_id": proj.identifier,
+                                "cast_event_id": getattr(proj, "_vt_cast_event_id", None),
+                        }
+                    try:
+                        scene_destruction.destroy(game, "blast", street, scene_rule.radius,
+                                                  strength=scene_rule.strength, bound_outer=True)
+                    finally:
+                        if _track:
+                            game._active_skill_context = None
                     self.record_projectile_event(proj, "red_impact", street, target_kind="terrain")
                 else:
                     self._finish_native_purple(game, proj, street, "terrain")
@@ -915,7 +946,19 @@ class CombatFeelEngine:
 
             # Ground responds only to the part of the directed carrier which
             # has already travelled; stopping at cover truncates this frame.
-            scene_skills.step_flight_scene(game, proj, proj.trail[-1], proj.position)
+            _track_fs = getattr(game, "_on_destruction_event", None) is not None
+            if _track_fs:
+                game._active_skill_context = {
+                    "actor_id": proj.owner_id,
+                    "skill": proj.skill_name,
+                    "projectile_id": proj.identifier,
+                                "cast_event_id": getattr(proj, "_vt_cast_event_id", None),
+                }
+            try:
+                scene_skills.step_flight_scene(game, proj, proj.trail[-1], proj.position)
+            finally:
+                if _track_fs:
+                    game._active_skill_context = None
             if proj.skill_name == "lapse_blue":
                 from blue_field import RADII as BLUE_RADII
                 tier = max(1, min(3, int(getattr(proj, "blue_level", 1))))

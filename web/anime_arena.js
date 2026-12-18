@@ -3082,6 +3082,50 @@ window.__vwDiag = {
     ws.addEventListener("message", done);
     ws.send(JSON.stringify({type:"diag_dump"}));
   }),
+  translate: (options = {}) => new Promise((resolve, reject) => {
+    const ws = socket;
+    if (ws?.readyState !== WebSocket.OPEN) return reject(new Error("Arena socket is not connected"));
+    const fwd = new THREE.Vector3();
+    camera.getWorldDirection(fwd);
+    const camSnap = {
+      source: "browser_three_camera",
+      mode: cameraMode,
+      position: camera.position.toArray(),
+      forward: fwd.toArray(),
+      yaw_rad: cameraMode === "player" ? fpsYaw : null,
+      pitch_rad: cameraMode === "player" ? fpsPitch : null,
+      fov_deg: camera.fov,
+      aspect: camera.aspect,
+      near_m: camera.near,
+      far_m: camera.far,
+    };
+    const renderDiag = {
+      vectorEngine: vectorRenderer.getStats(),
+      redResolution: redResolution.diagnostics,
+      effects: fxDirector.diagnostics,
+      drawingBuffer: [renderer.domElement.width, renderer.domElement.height],
+      webgl: Boolean(renderer.getContext()),
+    };
+    function done(e) {
+      if (typeof e.data !== "string") return;
+      const message = JSON.parse(e.data);
+      if (message.type !== "ack" || message.command !== "vector_translate") return;
+      clearTimeout(timeout);
+      ws.removeEventListener("message", done);
+      resolve(message);
+    }
+    const timeout = setTimeout(() => {
+      ws.removeEventListener("message", done);
+      reject(new Error("Timed out waiting for vector translator"));
+    }, 8000);
+    ws.addEventListener("message", done);
+    ws.send(JSON.stringify({
+      type: "vector_translate",
+      camera: camSnap,
+      render_diag: renderDiag,
+      options: options && typeof options === "object" ? options : {},
+    }));
+  }),
   dump: () => freezeDiag.dump(),
 };
 
