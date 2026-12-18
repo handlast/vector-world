@@ -152,7 +152,8 @@ export class BondEffects {
   }
   lane(c){
     const [x,y,z]=c.origin,[dx,dz]=c.direction;
-    const at=(d,s=0,h=0)=>[x+d*dx-s*dz,y+h,z+d*dz+s*dx];
+    const slope=Number(c.slope)||0;
+    const at=(d,s=0,h=0)=>[x+d*dx-s*dz,y+d*slope+h,z+d*dz+s*dx];
     if(c.age<.36){
       const alpha=1-c.age/.36;
       // The attack is instant. Chunk traversal is deferred structural work,

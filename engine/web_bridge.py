@@ -64,6 +64,7 @@ import shibuya_scramble_battle as scramble
 import actor_body_contact
 import shibuya_ward_battle as shibuya_ward
 from spatial_cells import PackedSpatialCells
+from freeze_diag import BackendFreezeDiag
 import macro_proxy_promoter
 from city_building_registry import (
     BuildingTier,
@@ -282,7 +283,7 @@ def _actor_scale_bytes(actor, valid_bounds, active_mask):
 class ArenaBridge:
     """Own one authoritative duel simulation and serialize its render state."""
 
-    def __init__(self, scene_id: str = "shibuya_crossing", *, materials1024=False, fighter="gojo", pilot=False, furniture_enabled=True):
+    def __init__(self, scene_id: str = "shibuya_crossing", *, materials1024=False, fighter="gojo", pilot=False, furniture_enabled=True, diag: bool | None = None):
         self.pilot = pilot
         self.fighter = fighter
         self.materials1024 = materials1024
@@ -291,6 +292,8 @@ class ArenaBridge:
             raise ValueError(f"unsupported scene: {scene_id}")
         self.scene_id = scene_id
         self._state_lock = threading.RLock()
+        self.freeze_diag = BackendFreezeDiag(enabled=diag)
+        self._last_spatial_index_ms: float = 0.0
         self._runtime = None
         self.game = None
         self.tick = 0
@@ -940,7 +943,18 @@ class ArenaBridge:
         if getattr(actor, "_shift_mode", "normal") == "sprint":
             speed *= traversal.SPRINT_SPEED_MULT
         if any(direction):
-            self._move_player(actor, *(v * speed * dt for v in direction), slide=True)
+            receipt = getattr(self, "_diag_walk_receipt", None)
+            before = tuple(actor.anchor) if receipt and receipt["actor"] == actor.identifier else None
+            blocked = self._move_player(actor, *(v * speed * dt for v in direction), slide=True)
+            if before is not None:
+                receipt["displacement_m"] += math.dist(before, actor.anchor)
+            if blocked and self.freeze_diag.enabled:
+                self.freeze_diag.note_collision_hit(
+                    actor_id=str(actor.identifier),
+                    collider=None,  # Sweep reports blocking, not the identity of the collider.
+                    blocked=True,
+                    pos=(float(actor.anchor[0]), float(getattr(actor, "base_y", 0.0)), float(actor.anchor[1])),
+                )
 
     def _player_blink(self, actor, command, forward, strafe, *, distance=11.5):
         self._stop_walk(actor)
@@ -1256,7 +1270,9 @@ class ArenaBridge:
         xyz = np.floor(arrs["pos"][:used] / slash.environment_cell_size).astype(np.int32)
         if not isinstance(slash.environment_cells, PackedSpatialCells):
             slash.environment_cells = PackedSpatialCells()
+        _t_sp = time.perf_counter()
         slash.environment_cells.build_from_xyz(xyz)
+        self._last_spatial_index_ms = (time.perf_counter() - _t_sp) * 1000.0
         slash.claimed[:env_n] = moved
         game.collision.vector_buildings = web_movement.VectorBuildings(
             game, self._building_geometry, self._vector_half_sizes,
@@ -1328,26 +1344,73 @@ class ArenaBridge:
         ax, az = self._ward_streamer.active_center
         pinned_sig = tuple(sorted((round(px / 16.0), round(pz / 16.0), round(pr / 16.0)) for px, pz, pr in pinned))
         pinned_changed = bool(pinned) and pinned_sig != getattr(self, "_ward_active_pinned_sig", ())
-        pinned_needs_swap = bool(pinned) and any(
-            k not in self._ward_streamer.active_battle_keys for k in desired_keys
+        pinned_keys = self._ward_streamer.pinned_battle_keys(pinned)
+        pinned_needs_swap = bool(pinned_keys) and any(
+            k not in self._ward_streamer.active_battle_keys for k in pinned_keys
         )
         interior_needs_swap = self._ward_streamer.interior_transition_needed(
             fx, fz, occupied_points=occupied_pts
         )
-        if pinned_changed or pinned_needs_swap or interior_needs_swap or math.hypot(fx - ax, fz - az) >= shibuya_ward.REFOCUS_METRES:
+        refocus_exceeded = math.hypot(fx - ax, fz - az) >= shibuya_ward.REFOCUS_METRES
+        if pinned_changed or pinned_needs_swap or interior_needs_swap or refocus_exceeded:
+            reasons = []
+            if pinned_changed:
+                reasons.append("pinned_changed")
+            if pinned_needs_swap:
+                reasons.append("pinned_needs_swap")
+            if interior_needs_swap:
+                reasons.append("interior_needs_swap")
+            if refocus_exceeded:
+                reasons.append("refocus_dist")
+            _t0 = time.perf_counter()
             self._ward_streamer.snapshot_active_destruction(self.game)
+            _t1 = time.perf_counter()
             arrs = self._ward_streamer.build_active_arrays(
                 desired_keys, fx, fz, pinned_points=pinned, occupied_points=occupied_pts
             )
+            _t2 = time.perf_counter()
             self._apply_ward_arrays(arrs, rebuild_world=True)
+            _t3 = time.perf_counter()
             self._ward_active_pinned_sig = pinned_sig
+            self.freeze_diag.record_swap(
+                tick=self.tick,
+                sim_t=float(getattr(self.game, "elapsed", 0.0)),
+                swap_count=self._ward_streamer.swap_count,
+                reasons=reasons,
+                snapshot_ms=(_t1 - _t0) * 1000.0,
+                build_arrays_ms=(_t2 - _t1) * 1000.0,
+                interior_load_ms=self._ward_streamer.last_interior_load_ms,
+                spatial_index_ms=self._last_spatial_index_ms,
+                apply_ms=(_t3 - _t2) * 1000.0,
+                active_rooms=sorted(self._ward_streamer.active_room_ids),
+                occupied_pts=[[round(ox, 2), round(oz, 2)] for ox, oz in occupied_pts],
+                focus_pos=[round(fx, 2), round(fz, 2)],
+            )
         elif not pinned and getattr(self, "_ward_active_pinned_sig", ()):
             self._ward_active_pinned_sig = ()
+            _t0 = time.perf_counter()
             self._ward_streamer.snapshot_active_destruction(self.game)
+            _t1 = time.perf_counter()
             arrs = self._ward_streamer.build_active_arrays(
                 desired_keys, fx, fz, pinned_points=(), occupied_points=occupied_pts
             )
+            _t2 = time.perf_counter()
             self._apply_ward_arrays(arrs, rebuild_world=True)
+            _t3 = time.perf_counter()
+            self.freeze_diag.record_swap(
+                tick=self.tick,
+                sim_t=float(getattr(self.game, "elapsed", 0.0)),
+                swap_count=self._ward_streamer.swap_count,
+                reasons=["pinned_cleared"],
+                snapshot_ms=(_t1 - _t0) * 1000.0,
+                build_arrays_ms=(_t2 - _t1) * 1000.0,
+                interior_load_ms=self._ward_streamer.last_interior_load_ms,
+                spatial_index_ms=self._last_spatial_index_ms,
+                apply_ms=(_t3 - _t2) * 1000.0,
+                active_rooms=sorted(self._ward_streamer.active_room_ids),
+                occupied_pts=[[round(ox, 2), round(oz, 2)] for ox, oz in occupied_pts],
+                focus_pos=[round(fx, 2), round(fz, 2)],
+            )
 
     def _sync_macro_streamer(self):
         if self._ward_streamer is not None:
@@ -2176,6 +2239,14 @@ class ArenaBridge:
         Direct engine scripts may still replay historical shift/traverse packets,
         but no browser query parameter or client command switches the live rules.
         """
+        cmd_type = str(command.get("type", "")).strip()
+        if cmd_type == "diag_toggle":
+            self.freeze_diag.set_enabled(bool(command.get("enabled", True)))
+            if command.get("clear"):
+                self.freeze_diag.clear()
+            return {"ok": True, "command": "diag_toggle", "enabled": self.freeze_diag.enabled}
+        if cmd_type == "diag_dump":
+            return {"ok": True, "command": "diag_dump", "diag": self.freeze_diag.dump()}
         self._live_movement_command = True
         try:
             return self.apply_command(command)
@@ -2444,6 +2515,8 @@ class ArenaBridge:
                 and chant.fps_direction is not None
             ):
                 chant.fps_direction = sight.direction
+            if sight is not None and self.course and actor is self.course.fighter and self.course.pending:
+                self.course.update_aim(sight)
             skill = None
             if skill_key:
                 if not is_active or self.game.domain_manager.is_furnace_charging(actor.identifier):
@@ -2916,6 +2989,24 @@ async def playtest_hub():
     return FileResponse(WEB_DIR / "playtest.html")
 
 
+@app.websocket("/ws/hub")
+async def playtest_hub_ws(websocket: WebSocket):
+    global _active_ws_clients, _shutdown_task
+    await websocket.accept()
+    _active_ws_clients += 1
+    _cancel_pending_shutdown()
+    try:
+        while True:
+            await websocket.receive_text()
+    except (WebSocketDisconnect, ConnectionResetError, BrokenPipeError, RuntimeError):
+        pass
+    finally:
+        _active_ws_clients = max(0, _active_ws_clients - 1)
+        if _active_ws_clients == 0 and _active_server is not None and _auto_shutdown_delay > 0.0:
+            _cancel_pending_shutdown()
+            _shutdown_task = asyncio.create_task(_delayed_shutdown(_auto_shutdown_delay))
+
+
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
     global _active_ws_clients, _shutdown_task
@@ -2929,9 +3020,13 @@ async def websocket_endpoint(websocket: WebSocket):
     )
     requested_scene = str(websocket.query_params.get("scene", "")).strip()
     initial_scene = requested_scene if requested_scene in ALLOWED_SCENES else "shibuya_crossing"
+    diag_q = str(websocket.query_params.get("diag", "")).lower()
+    diag_flag = True if diag_q in ("1", "true", "yes") else (False if diag_q in ("0", "false", "no") else None)
     bridge = ArenaBridge(initial_scene, materials1024=websocket.query_params.get("materials") == "1024",
+                         diag=diag_flag,
                          **({"fighter": websocket.query_params.get("fighter"), "pilot": websocket.query_params.get("pilot") == "1"}
                             if websocket.query_params.get("fighter") == "yuta" or initial_scene == sweep_course.SCENE else {}))
+    diag_round = 1
     seen_cut_pulses: set[tuple[str, float, int]] = set()
     surfaces_delta = vector_surface_relief.SurfaceStream() if websocket.query_params.get("surfaceDelta") == "1" else None
     try:
@@ -2944,16 +3039,42 @@ async def websocket_endpoint(websocket: WebSocket):
             except asyncio.TimeoutError:
                 command = None
             walk_received = False
+            bridge._diag_walk_receipt = None
             if command is not None:
                 try:
+                    _t_cmd = time.perf_counter()
                     prior_walk = bridge._walk_intent
                     response = bridge.apply_live_command(command)
+                    if "input_seq" in command and isinstance(response, dict) and "input_seq" not in response:
+                        response = {**response, "input_seq": command["input_seq"], "tick": bridge.tick}
                     if response.get("ok") and command.get("type") in ("switch_scene", "reset", "skill_ab_setup"):
+                        diag_round += 1
                         if surfaces_delta is not None:
                             surfaces_delta.previous.clear()
                         seen_cut_pulses.clear()
                     walk_received = (response.get("ok") and bridge._walk_intent is not None
                                      and bridge._walk_intent is not prior_walk)
+                    if bridge.freeze_diag.enabled and command.get("type") != "diag_dump":
+                        if "input_seq" in response:
+                            response["diag_round"] = diag_round
+                        if (walk_received and command.get("continuous_walk") is True
+                                and type(command.get("input_seq")) is int):
+                            bridge._diag_walk_receipt = {"input_seq": command["input_seq"],
+                                "round": diag_round, "actor": bridge._walk_intent[0].identifier,
+                                "displacement_m": 0.0}
+                        _pos = response.get("pos") if isinstance(response.get("pos"), list) else None
+                        bridge.freeze_diag.record_ack(
+                            input_seq=command.get("input_seq"),
+                            tick=bridge.tick,
+                            sim_t=float(getattr(bridge.game, "elapsed", 0.0)),
+                            cmd_type=str(command.get("type", "")),
+                            ok=bool(response.get("ok")),
+                            reason=response.get("reason"),
+                            blocked=response.get("blocked") if isinstance(response.get("blocked"), bool) else None,
+                            collider=response.get("collider") if isinstance(response.get("collider"), str) else None,
+                            player_pos=_pos,
+                            handle_ms=(time.perf_counter() - _t_cmd) * 1000.0,
+                        )
                     await websocket.send_json({"type": "ack", **response})
                 except (TypeError, ValueError) as exc:
                     await websocket.send_json(
@@ -2963,12 +3084,38 @@ async def websocket_endpoint(websocket: WebSocket):
             frame_dt = max(1.0 / 240.0, current - previous)
             previous = current
             bridge._fresh_walk_received = walk_received
+            _t_adv0 = time.perf_counter()
             bridge.advance(frame_dt)
+            _t_adv1 = time.perf_counter()
             vec_bytes = bridge.vector_frame(include_actors=False) if vector_stream else None
+            _t_vec1 = time.perf_counter()
             state = bridge.public_state(seen_cut_pulses=seen_cut_pulses)
-            await websocket.send_json(surfaces_delta.encode(state) if surfaces_delta is not None else state)
+            if bridge._diag_walk_receipt and bridge._diag_walk_receipt["displacement_m"] > 0:
+                state["diag_walk"] = bridge._diag_walk_receipt
+            bridge._diag_walk_receipt = None
+            encoded_state = surfaces_delta.encode(state) if surfaces_delta is not None else state
+            _t_st1 = time.perf_counter()
+            await websocket.send_json(encoded_state)
             if vec_bytes:
                 await websocket.send_bytes(vec_bytes)
+            _t_send1 = time.perf_counter()
+            if bridge.freeze_diag.enabled:
+                _p = next((a for a in bridge.game.roster.actors.values() if getattr(a, "_player_controlled", False)), None)
+                bridge.freeze_diag.record_tick(
+                    tick=bridge.tick,
+                    sim_t=float(getattr(bridge.game, "elapsed", 0.0)),
+                    frame_dt_ms=frame_dt * 1000.0,
+                    advance_ms=(_t_adv1 - _t_adv0) * 1000.0,
+                    vec_encode_ms=(_t_vec1 - _t_adv1) * 1000.0,
+                    vec_bytes=len(vec_bytes) if vec_bytes else 0,
+                    state_encode_ms=(_t_st1 - _t_vec1) * 1000.0,
+                    ws_send_ms=(_t_send1 - _t_st1) * 1000.0,
+                    time_scale=float(getattr(bridge.game, "time_scale", 1.0)),
+                    player_pos=[round(float(_p.anchor[0]), 3), round(float(getattr(_p, "base_y", 0.0)), 3), round(float(_p.anchor[1]), 3)] if _p is not None else None,
+                    player_controlled=bool(getattr(_p, "_player_controlled", False)) if _p is not None else None,
+                    walk_active=bridge._walk_intent is not None,
+                    cast_busy=bool(getattr(_p, "_cast_busy_timer", 0.0) > 0.0) if _p is not None else False,
+                )
             await asyncio.sleep(max(0.0, 1.0 / 60.0 - (time.perf_counter() - current)))
     except (WebSocketDisconnect, ConnectionResetError, BrokenPipeError):
         pass

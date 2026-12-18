@@ -700,6 +700,7 @@ class ShibuyaWardStreamer:
         self.used_voxels: int = 0
         self.swap_count: int = 0
         self.last_swap_ms: float = 0.0
+        self.last_interior_load_ms: float = 0.0
         self.swap_times_ms: list[float] = []
         # Reusable contiguous scratch buffers for zero-allocation chunk swaps
         self._buf_pos = np.zeros((ENV_POOL_CAPACITY, 3), dtype=np.float32)
@@ -732,6 +733,7 @@ class ShibuyaWardStreamer:
         self.used_voxels = 0
         self.swap_count = 0
         self.last_swap_ms = 0.0
+        self.last_interior_load_ms = 0.0
         self.swap_times_ms.clear()
 
     def point_chunk(self, x: float, z: float) -> tuple[int, int]:
@@ -744,6 +746,21 @@ class ShibuyaWardStreamer:
                 k = f"{cx + dx},{cz + dz}"
                 if k in self.pack.raw_chunks or k == "0,0":
                     keys.add(k)
+        return keys
+
+    def pinned_battle_keys(
+        self,
+        pinned_points: list[tuple[float, float, float]] = (),
+    ) -> set[str]:
+        keys: set[str] = set()
+        for px, pz, pr in pinned_points:
+            x0, x1 = math.floor((px - pr) / self.chunk_size), math.floor((px + pr) / self.chunk_size)
+            z0, z1 = math.floor((pz - pr) / self.chunk_size), math.floor((pz + pr) / self.chunk_size)
+            for bx in range(x0, x1 + 1):
+                for bz in range(z0, z1 + 1):
+                    k = f"{bx},{bz}"
+                    if k in self.pack.raw_chunks or k == "0,0":
+                        keys.add(k)
         return keys
 
     def compute_desired_battle_keys(
@@ -763,14 +780,8 @@ class ShibuyaWardStreamer:
             lcx, lcz = self.point_chunk(lx, lz)
             if (lcx, lcz) != (cx, cz):
                 keys.update(self._window_keys(lcx, lcz, ACTIVE_BATTLE_RADIUS))
-        for px, pz, pr in pinned_points:
-            x0, x1 = math.floor((px - pr) / self.chunk_size), math.floor((px + pr) / self.chunk_size)
-            z0, z1 = math.floor((pz - pr) / self.chunk_size), math.floor((pz + pr) / self.chunk_size)
-            for bx in range(x0, x1 + 1):
-                for bz in range(z0, z1 + 1):
-                    k = f"{bx},{bz}"
-                    if k in self.pack.raw_chunks or k == "0,0":
-                        keys.add(k)
+        if pinned_points:
+            keys.update(self.pinned_battle_keys(pinned_points))
         for ckey in self.pack.occupied_interiors(occupied_points).values():
             if ckey in self.pack.raw_chunks or ckey == "0,0":
                 keys.add(ckey)
@@ -870,6 +881,7 @@ class ShibuyaWardStreamer:
         open_interiors = set()
         active_furniture_ids = []
         omitted_decor_rooms = set()
+        interior_load_s = 0.0
 
         def _mount_part(mb, mbp, mbn, mbc, mbm, mbs, mbi, *, live_apertures: bool = False) -> bool:
             nonlocal cursor
@@ -976,6 +988,7 @@ class ShibuyaWardStreamer:
                 continue
             _mount_part(b, bp, bn, bc, bm, bs, bi, live_apertures=near_room)
             if near_room:
+                _t_room = time.perf_counter()
                 open_interiors.add(b.bldg_id)
                 for rb, rbp, rbn, rbc, rbm, rbs, rbi in self.pack.compile_room_arrays(
                     b.bldg_id,
@@ -989,6 +1002,8 @@ class ShibuyaWardStreamer:
                             active_furniture_ids.append(rb.bldg_id)
                     elif rbi[0] == _INTERIOR_DECOR_ID:
                         omitted_decor_rooms.add(b.bldg_id)
+                interior_load_s += time.perf_counter() - _t_room
+        self.last_interior_load_ms = interior_load_s * 1000.0
         self.active_room_ids = open_interiors
         self.active_furniture_ids = active_furniture_ids
         self.omitted_decor_rooms = omitted_decor_rooms

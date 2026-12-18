@@ -1,4 +1,5 @@
 import { CombatCalloutBillboards } from "./arena/combat_callout_billboards.js";
+import { createFreezeDiag } from "./freeze_diag.js";
 import { TriplePillarVfx } from "./arena/triple_pillar_vfx.js";
 import { FpsViewmodelPass } from "./arena/fps_viewmodel_pass.js";
 import { createFpsRenderBudget, createSceneDrawingRatio, fpsRenderRatio } from "./arena/fps_render_budget.js";
@@ -2203,13 +2204,14 @@ function fpsInputEnabled() {
 function setPlayerFpsActor(actor) {
   finishSlashHold("cancel");
   clearFpsInput();
+  if (playerActorId !== actor.id) freezeDiag.boundary();
   playerActorId = actor.id;
   fpsHands.clearGesture();
   fpsHands.setPreset(actor.preset);
   renderFpsSkillbar(actor.preset);
   // Bridge yaw points down model +Z, while the manual camera looks along -Z.
   fpsYaw = actor.preset==="rift_runner" ? laneYaw() : (actor.yaw ?? 0) + Math.PI;
-  fpsPitch = -0.04;
+  fpsPitch = actor.preset==="rift_runner" ? 0 : -0.04;
   if (send({ type: "player_control", actor_id: actor.id, active: true })) lastPlayerCommand = performance.now();
 }
 
@@ -2301,7 +2303,7 @@ function castFpsSlot(key) {
     obliqueLane=!obliqueLane;
     setFpsLockTarget(null);
     fpsYaw=laneYaw();
-    fpsPitch=-.04;
+    fpsPitch=0; // Both test ribbons are level; mouse look remains unrestricted.
     showToast((obliqueLane?"斜线":"轴线")+" · 已校准朝向，回起点请按 N");
     return;
   }
@@ -2718,7 +2720,7 @@ function updateHud(nextState) {
   const range=nextState.course;
   pairReadout.hidden=!(pair || range) || skillAB.active;
   if(range){
-    const hint=range.pending ? "蓄力中" : range.done ? "完成" : range.seq ? "处理中" : "按 1 沿准星水平方向释放";
+    const hint=range.pending ? "蓄力中" : range.done ? "完成" : range.seq ? "处理中" : "按 1 沿准星方向释放";
     const progress=range.seq ? " · 已检 "+Math.round(range.bands_completed)+" m · "+range.columns+" 列 / "+range.removed+" 块 · 伤害 "+range.damage : "";
     const cd=range.ready_in>0 ? " · "+range.ready_in.toFixed(1)+" s" : "";
     setHudText(pairReadout,hint+progress+cd+"  /  N 重置");
@@ -3042,6 +3044,40 @@ function closeArenaSocketOnExit() {
 window.addEventListener("pagehide", closeArenaSocketOnExit);
 window.addEventListener("beforeunload", closeArenaSocketOnExit);
 
+const freezeDiag = createFreezeDiag(
+  new URLSearchParams(location.search).get("diag") === "1"
+    || (() => { try { return localStorage.getItem("vw_diag") === "1"; } catch { return false; } })()
+);
+window.__vwDiag = {
+  isEnabled: () => freezeDiag.isEnabled(),
+  setEnabled(on) {
+    freezeDiag.setEnabled(on);
+    try { localStorage.setItem("vw_diag", on ? "1" : "0"); } catch {}
+    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "diag_toggle", enabled: Boolean(on) }));
+  },
+  clear: () => freezeDiag.clear(),
+  // Query this tab's live game socket; never guess which server-side arena to inspect.
+  backend: () => new Promise((resolve, reject) => {
+    const ws = socket;
+    if (ws?.readyState !== WebSocket.OPEN) return reject(new Error("Arena socket is not connected"));
+    function done(e) {
+      if (typeof e.data !== "string") return;
+      const message = JSON.parse(e.data);
+      if (message.type !== "ack" || message.command !== "diag_dump") return;
+      clearTimeout(timeout);
+      ws.removeEventListener("message", done);
+      resolve(message);
+    }
+    const timeout = setTimeout(() => {
+      ws.removeEventListener("message", done);
+      reject(new Error("Timed out waiting for arena diagnostics"));
+    }, 5000);
+    ws.addEventListener("message", done);
+    ws.send(JSON.stringify({type:"diag_dump"}));
+  }),
+  dump: () => freezeDiag.dump(),
+};
+
 function connectWebSocket() {
   clearTimeout(reconnectTimer);
   const previous = socket;
@@ -3049,8 +3085,9 @@ function connectWebSocket() {
   ui.socketStatus.textContent = "连接领域规则引擎";
   const protocol = location.protocol === "https:" ? "wss" : "ws";
   let lastCuts = [], lastRelief = [];
-  const connection = new WebSocket(`${protocol}://${location.host}/ws?vector=1&materials=1024&surfaceDelta=1&scene=${encodeURIComponent(requestedSurveyScene || currentScene)}${pairMatch?"&fighter=yuta"+(opensAsPlayer?"&pilot=1":""):courseMatch&&opensAsPlayer?"&pilot=1":""}`);
+  const connection = new WebSocket(`${protocol}://${location.host}/ws?vector=1&materials=1024&surfaceDelta=1${freezeDiag.isEnabled()?"&diag=1":""}&scene=${encodeURIComponent(requestedSurveyScene || currentScene)}${pairMatch?"&fighter=yuta"+(opensAsPlayer?"&pilot=1":""):courseMatch&&opensAsPlayer?"&pilot=1":""}`);
   socket = connection;
+  freezeDiag.boundary();
   if (previous && previous.readyState < 2) previous.close();
   clearTimeout(sceneFrameTimer);
   sceneFrameTimer = null;
@@ -3070,6 +3107,7 @@ function connectWebSocket() {
   connection.addEventListener("message", (event) => {
     if (socket !== connection) return;
     if (event.data instanceof ArrayBuffer) {
+      freezeDiag.onVecFrame(event.data.byteLength);
       if (sceneFrames.newArena || sceneFrames.pending || !vectorRenderer.hasReceivedFrame) {
         // A zero/delta or malformed packet cannot stand in for the new board.
         if (!isCompleteVectorSnapshot(event.data)) return;
@@ -3094,9 +3132,11 @@ function connectWebSocket() {
       return;
     }
     if (payload.type === "ack") {
+      freezeDiag.onAck(payload);
       // Reset and switch acknowledge the new round even when its tick happens
       // to equal the previous tick (e.g. an immediate restart on page load).
       if (payload.ok && typeof payload.scene_id === "string") {
+        freezeDiag.boundary();
         sceneFrames.expectRestart();
         if (manualSceneFrameRequest) {
           manualSceneFrameRequest = false;
@@ -3259,6 +3299,16 @@ function connectWebSocket() {
     lastRelief = payload.surface_relief ?? lastRelief;
     payload.surface_cuts = lastCuts;
     payload.surface_relief = lastRelief;
+    if (freezeDiag.isEnabled()) {
+      const _pa = payload.actors?.find((a) => a.id === playerActorId && a.player_controlled);
+      freezeDiag.onStateFrame(payload, {
+        camera: cameraMode,
+        scenePending: sceneFramePending(),
+        playerControlled: _pa?.player_controlled ?? null,
+        actor: _pa?.id ?? null,
+        pos: _pa?.pos ?? null,
+      });
+    }
     const next = sceneFrames.stage(payload, state, vectorMode || payload.scene_id === SCRAMBLE || payload.scene_id === SHIBUYA_WARD || Boolean(payload.skill_ab));
     if (next) {
       clearTimeout(sceneFrameTimer);
@@ -3327,7 +3377,19 @@ function send(command) {
   if (command.skill_key != null || ["player_attack", "cast_skill", "cast_loadout",
       "blue_control", "slash_charge", "player_dash", "player_traverse"].includes(command.type))
     fpsWalkEye.interrupt();
-  socket.send(JSON.stringify(command));
+  let outbound = command;
+  if (freezeDiag.isEnabled()) {
+    const _pa = state?.actors?.find((a) => a.id === playerActorId || a.player_controlled);
+    const _seq = freezeDiag.attachSend(command, {
+      camera: cameraMode,
+      fpsEnabled: fpsInputEnabled(),
+      scenePending: sceneFramePending(),
+      wsBuffered: socket.bufferedAmount,
+      pos: _pa?.pos ?? null,
+    });
+    if (_seq) outbound = { ...command, input_seq: _seq };
+  }
+  socket.send(JSON.stringify(outbound));
   return true;
 }
 
@@ -3791,6 +3853,15 @@ function animate() {
   performanceProbe.renderedFrames += 1;
   performanceProbe.frameCount += 1;
   performanceProbe.lastFrameMs = performance.now() - frameStart;
+  if (freezeDiag.isEnabled()) {
+    freezeDiag.onRaf(frameStart, performanceProbe.lastFrameMs, {
+      camera: cameraMode,
+      scenePending: sceneFramePending(),
+      fullFrameTimedOut,
+      stateTick: state?.tick ?? null,
+      wsBuffered: socket?.bufferedAmount ?? 0,
+    });
+  }
   const elapsed = performance.now() - performanceProbe.windowStarted;
   if (elapsed >= 1000) {
     performanceProbe.fps = (performanceProbe.frameCount * 1000) / elapsed;
@@ -3849,6 +3920,10 @@ function bindUi() {
   });
   window.addEventListener("keydown", (event) => {
     const key = arenaKey(event);
+    if (freezeDiag.isEnabled() && !event.repeat) {
+      const _pa = state?.actors?.find((a) => a.id === playerActorId || a.player_controlled);
+      freezeDiag.onKey("keydown", key, { camera: cameraMode, fpsEnabled: fpsInputEnabled(), scenePending: sceneFramePending(), pos: _pa?.pos ?? null, actor: playerActorId });
+    }
     if (skillAB.active || skillAB.request) return;
     if (event.target.closest("input, textarea, select, [contenteditable]")
       || (key === " " && event.target.closest("button, summary"))) return;
@@ -3962,6 +4037,10 @@ function bindUi() {
   });
   window.addEventListener("keyup", (event) => {
     const k = arenaKey(event);
+    if (freezeDiag.isEnabled()) {
+      const _pa = state?.actors?.find((a) => a.id === playerActorId || a.player_controlled);
+      freezeDiag.onKey("keyup", k, { camera: cameraMode, fpsEnabled: fpsInputEnabled(), scenePending: sceneFramePending(), pos: _pa?.pos ?? null, actor: playerActorId });
+    }
     if (k === "1") endBlue("release", "key:1");
     if (k === "1" || k === "2") finishSlashHold("release", "key:" + k);
     const hadShift = k === "shift" && pressedKeys.has("shift");

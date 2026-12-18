@@ -133,7 +133,7 @@
         <p class="sub">${m.subtitle}</p>
         <p class="note">${m.scopeNote}</p>
         <div class="actions">
-          <a class="launch" href="${m.url}">进入试玩</a>
+          <a class="launch" href="${m.url}${new URLSearchParams(location.search).get('diag')==='1'?(m.url.includes('?')?'&diag=1':'?diag=1'):''}">进入试玩</a>
           <span class="direct" title="${m.url}">${m.url}</span>
         </div>
       `;
@@ -143,6 +143,16 @@
     previews.innerHTML = DIRECT_PREVIEWS
       .map(p => `<a href="${p.url}">${p.title}</a>`)
       .join(" · ");
+
+    // Keep server alive while browsing /playtest so returning from an arena never triggers auto-shutdown.
+    (() => {
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      let hubWs = null;
+      try {
+        hubWs = new WebSocket(`${proto}://${location.host}/ws/hub`);
+        window.addEventListener("pagehide", () => { try { hubWs?.close(1000, "nav"); } catch {} });
+      } catch {}
+    })();
   </script>
 </body>
 </html>

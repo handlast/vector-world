@@ -83,6 +83,7 @@ class Course:
         self.work = None
         self.seq = self.frames = self.removed = self.broken = self.damage = self.falling = 0
         self.at = 0.
+        self.slope = 0.
         self.done = None
         self.moving = []
         self.recent = []
@@ -103,19 +104,32 @@ class Course:
             reason="horizontal_aim_required"
         if reason:
             return {**result,"ok":False,"reason":reason}
-        self.pending=(game.elapsed,sight.direction[0],sight.direction[2])
+        self.pending=(game.elapsed,sight.direction[0],sight.direction[1],sight.direction[2],float(sight.origin[1]))
         self.ready=game.elapsed + WINDUP + COOLDOWN
         return {**result,"ok":True,"windup":WINDUP,"reach":RANGE}
 
-    def _release(self, game, dx, dz):
+    def update_aim(self, sight):
+        if self.pending is None or sight is None:
+            return
+        if math.hypot(sight.direction[0], sight.direction[2]) < .01:
+            return
+        self.pending = (self.pending[0], sight.direction[0], sight.direction[1], sight.direction[2], float(sight.origin[1]))
+
+    def _hit_y_at(self, along: float) -> float:
+        return self.y + max(0.0, along) * self.slope
+
+    def _release(self, game, dx, dy, dz, origin_y):
         actor=self.fighter
+        horiz=math.hypot(dx,dz)
         ribbon=Ribbon(*actor.anchor,dx,dz,RANGE,HALF_WIDTH)
         self.work=Traversal(self.grid,ribbon)
         self.seq+=1
         self.at=game.elapsed
         self.done=None
         self.frames=self.removed=self.broken=self.damage=self.falling=0
-        self.y=actor.base_y+1.48
+        pitched = abs(dy) >= 1e-5
+        self.slope = (dy / horiz) if pitched else 0.0
+        self.y = float(origin_y) if pitched else (actor.base_y + 1.48)
         point=None
         for other in list(game.roster.actors.values()):
             if (not other.alive or not other.roster_visible or other is actor
@@ -126,23 +140,27 @@ class Course:
             x,z=other.anchor
             along=(x-ribbon.x)*ribbon.dx+(z-ribbon.z)*ribbon.dz
             lateral=(x-ribbon.x)*ribbon.dz-(z-ribbon.z)*ribbon.dx
-            if not (other.base_y <= self.y <= other.base_y+height and
+            hit_y = self._hit_y_at(along)
+            if not (other.base_y <= hit_y <= other.base_y+height and
                     math.hypot(max(abs(lateral)-HALF_WIDTH,0),max(-along,along-RANGE,0))<=radius):
                 continue
-            point=(x,self.y,z)
+            point=(x,hit_y,z)
             self.damage += boss_ai._apply_damage_to_actor(
                 game,actor,other,SKILL,boss_ai.resolve_profile(actor),
-                impact=(point,(ribbon.dx,0.,ribbon.dz)))
+                impact=(point,(ribbon.dx,dy,ribbon.dz)))
         actor_cues.release(game,actor,SKILL,point=point,amount=self.damage,recovery=.56)
 
     def _hit(self, i):
         game=self.bridge.game
         box, ids=self.columns[i]
-        if not 0. <= self.y < box.height:
+        r=self.work.ribbon
+        along=(box.x-r.x)*r.dx+(box.z-r.z)*r.dz
+        hit_y=self._hit_y_at(along)
+        if not 0. <= hit_y < box.height:
             return
         # At most ten cells in one owned column. Disconnect its supported
         # suffix only. Repeated hits never duplicate a detached column.
-        slot=int(self.y/PITCH)
+        slot=int(hit_y/PITCH)
         ras=game.rasterizer
         idx=ids[slot]
         if not ras.active[idx]:
@@ -158,12 +176,12 @@ class Course:
             lifetime = .36 if math.dist((box.x,box.z),self.fighter.anchor)<120. else .065
             self.moving.append((upper,lifetime,game.elapsed))
             self.falling+=len(upper)
-        self.recent.append([round(box.x,2),round(box.z,2),round(self.y,2),game.elapsed])
+        self.recent.append([round(box.x,2),round(box.z,2),round(hit_y,2),game.elapsed])
 
     def step(self):
         game=self.bridge.game
         if self.pending:
-            start,dx,dz=self.pending
+            start,dx,dy,dz,origin_y=self.pending
             a=self.fighter
             if (not a.alive or not a.roster_visible or not getattr(a,"_player_controlled",False)
                     or a.frozen or a.time_lock_remaining>0 or domain_engine.void_controlled(a)):
@@ -171,7 +189,7 @@ class Course:
                 self.ready=game.elapsed
             elif game.elapsed-start >= WINDUP:
                 self.pending=None
-                self._release(game,dx,dz)
+                self._release(game,dx,dy,dz,origin_y)
         if not self.work or self.done is not None:
             return
         self.frames+=1
@@ -211,7 +229,7 @@ class Course:
         r=self.work.ribbon
         return {**state,"done":self.done is not None,"bands_completed":self.work.covered,
                 "seconds":round((self.done or now)-self.at,3),"age":round(now-self.at,3),
-                "origin":[r.x,self.y,r.z],"direction":[r.dx,r.dz],"slices":self.frames,
+                "origin":[r.x,self.y,r.z],"direction":[r.dx,r.dz],"slope":round(self.slope,6),"slices":self.frames,
                 "columns":self.broken,"removed":self.removed,"damage":round(self.damage,2),
                 "tiles":len(self.work.tiles),"tests":self.work.tests,
                 "recent":[[x,z,y,round(now-t,3)] for x,z,y,t in self.recent]}
