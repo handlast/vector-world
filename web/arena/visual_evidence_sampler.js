@@ -238,6 +238,7 @@ export async function captureLockedFrameThreePass({
   useComposer = false,
   fpsViewmodelIncluded = true,
   renderExitToTarget,
+  renderExitToScreen = null,
   sampleWidth = 128,
   sampleHeight = 72,
   preferAsync = true,
@@ -278,8 +279,14 @@ export async function captureLockedFrameThreePass({
     return base;
   }
 
-  const w = Math.max(32, Math.min(256, Math.floor(Number(sampleWidth) || 128)));
-  const h = Math.max(18, Math.min(256, Math.floor(Number(sampleHeight) || 72)));
+  // An explicit native-resolution readback avoids interpreting a pre-display
+  // render target or a decimated thumbnail as the presented sRGB image.
+  const gl = renderExitToScreen ? renderer.getContext() : null;
+  const w = gl ? gl.drawingBufferWidth : Math.max(32, Math.min(256, Math.floor(Number(sampleWidth) || 128)));
+  const h = gl ? gl.drawingBufferHeight : Math.max(18, Math.min(256, Math.floor(Number(sampleHeight) || 72)));
+  if (gl && (w * h > 900000 || renderer.outputColorSpace !== THREE.SRGBColorSpace)) {
+    throw new Error("Native sRGB capture requires an sRGB canvas of at most 900000 pixels for the socket payload");
+  }
   const rt = _getCaptureRt(w, h);
   const prevRt = typeof renderer.getRenderTarget === "function" ? renderer.getRenderTarget() : null;
   const restore = entry.nodes.map(part => [part, part.visible]);
@@ -287,23 +294,32 @@ export async function captureLockedFrameThreePass({
   let on1Raw, offRaw, on2Raw;
   let actualW = w, actualH = h;
 
+  async function drawAndRead() {
+    if (gl) {
+      renderer.setRenderTarget(null);
+      renderExitToScreen();
+      if (gl.isContextLost() || renderer.getRenderTarget() || gl.drawingBufferWidth !== w ||
+          gl.drawingBufferHeight !== h) throw new Error("Canvas changed during capture");
+      const pixels = new Uint8Array(w * h * 4);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      if (gl.getError() !== gl.NO_ERROR) throw new Error("Canvas readback failed");
+      readMode = "canvas_srgb_rgba8";
+      return pixels;
+    }
+    const target = renderExitToTarget(rt) || rt;
+    actualW = target.width || w;
+    actualH = target.height || h;
+    const read = await _readRtPixels(renderer, target, actualW, actualH, preferAsync);
+    readMode = read.mode;
+    return read.buf;
+  }
+
   try {
-    const rt1 = renderExitToTarget(rt) || rt;
-    actualW = rt1.width || w;
-    actualH = rt1.height || h;
-    const r1 = await _readRtPixels(renderer, rt1, actualW, actualH, preferAsync);
-    on1Raw = r1.buf;
-    readMode = r1.mode;
-
+    on1Raw = await drawAndRead();
     for (const [part] of restore) part.visible = false;
-    const rt2 = renderExitToTarget(rt) || rt;
-    const r2 = await _readRtPixels(renderer, rt2, actualW, actualH, preferAsync);
-    offRaw = r2.buf;
-
+    offRaw = await drawAndRead();
     for (const [part, visible] of restore) part.visible = visible;
-    const rt3 = renderExitToTarget(rt) || rt;
-    const r3 = await _readRtPixels(renderer, rt3, actualW, actualH, preferAsync);
-    on2Raw = r3.buf;
+    on2Raw = await drawAndRead();
     base.geometry_mask = projectGeometry(renderer, camera, entry.nodes, rt, base);
   } finally {
     for (const [part, visible] of restore) part.visible = visible;

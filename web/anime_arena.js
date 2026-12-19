@@ -3233,6 +3233,7 @@ window.__vwDiag = {
         sampleHeight: options?.sampleHeight ?? 72,
         preferAsync: options?.preferAsync !== false,
         renderExitToTarget: (rt) => renderArenaExitToTarget(rt, useComposer, fpsOn),
+        renderExitToScreen: options.finalCanvas ? drawArenaExit : null,
       });
     } finally {
       evidenceCaptureBusy = false;
@@ -3901,6 +3902,11 @@ function renderArenaExitToTarget(rt, useComposer, fpsOn) {
 
 function renderArenaFrame() {
   evidenceRenderFrameId += 1;
+  drawArenaExit();
+}
+
+// Replay the same player exit without advancing the frame stamp or simulation.
+function drawArenaExit() {
   fpsViewmodelPass.select(cameraMode === "player" && !skillAB.active);
   vectorRenderer.prepareView(camera);
   // Keep the signed-alpha output pass for the entire visible negative slit,

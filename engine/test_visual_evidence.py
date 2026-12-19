@@ -143,3 +143,33 @@ class Topology(unittest.TestCase):
             bad = project(**changes)
             self.assertIsNone(bad["geometry_truth"])
             self.assertTrue(bad["facts"]["sample_valid"])
+
+
+class PresentedPeaks(unittest.TestCase):
+    def test_same_projection_different_valleys(self):
+        # Same bounds and two projected islands, different final sRGB images.
+        width, height = 90, 10
+        mask = np.zeros((height, width), np.uint8)
+        mask[:, 10:30] = mask[:, 60:80] = 255
+
+        def profile(bridge):
+            image = np.repeat(mask[..., None], 4, axis=2)
+            image[:, 30:60, :3] = bridge
+            return ve.measure_peaks(image.tobytes(), bytes(image.size), mask.tobytes(), width, height)
+
+        split, filled = profile(0), profile(255)
+        self.assertEqual(split["peak_count"], 2)
+        self.assertEqual(split["valleys"][0]["drop"], 1.0)
+        self.assertEqual(split["valleys"][0]["michelson"], 1.0)
+        self.assertEqual(filled["peak_count"], 1)
+        self.assertEqual(filled["valleys"], [])
+        self.assertGreater(split["strip_contrast"], filled["strip_contrast"])
+        self.assertAlmostEqual(profile(128)["valleys"][0]["luminance"], 0.216, places=3)
+
+    def test_background_is_not_a_target(self):
+        pixel = np.zeros((5, 40, 4), np.uint8)
+        pixel[:, 10:25, :3] = 255
+        raw = pixel.tobytes()
+        result = ve.measure_peaks(raw, raw, bytes([255] * 200), 40, 5)
+        self.assertEqual(result["peak_count"], 0)
+        self.assertIsNone(ve.measure_peaks(raw, raw, bytes(200), 40, 5))

@@ -21,9 +21,11 @@ from typing import Any
 
 if __package__:
     from .visual_sources import GameEffectSources
+    from .visual_peaks import describe_peaks, measure_peaks
     from .visual_grid import describe_grid, difference_grids, geometry_grid
 else:
     from visual_sources import GameEffectSources
+    from visual_peaks import describe_peaks, measure_peaks
     from visual_grid import describe_grid, difference_grids, geometry_grid
 
 TOTAL_DELTA_THRESHOLD = 12
@@ -642,6 +644,9 @@ def compile_targeted_evidence(
         raw = _decode_rgba(mask.get("mask_b64"), w * h)
         if raw is not None:
             geometry = geometry_grid(raw, w, h)
+            if (geometry and px["status"] == "DIFF_DETECTED"
+                    and render_capture.get("readback_mode") == "canvas_srgb_rgba8"):
+                px["presented_peaks"] = measure_peaks(on1, off, raw, w, h)
 
     if px["status"] == "UNVERIFIED_UNSTABLE_RESTORE":
         verdict = "UNVERIFIED_UNSTABLE_RESTORE"
@@ -795,14 +800,16 @@ def format_targeted_evidence(
         c4 = f"时序变化（{td['sample_count']}帧，{view}，与上一采样相比）：{td['screen_shift_direction']}。"
     else:
         c4 = "无可比较的前帧。"
+    photometry = px.get("presented_peaks")
+    brightness = describe_peaks(photometry) if photometry else ""
     c5 = f"来源：{px.get('source')} @ {frame_tag}。"
 
-    clauses = [c1, c2, c3, c4, c5, grid_text]
+    clauses = [c1, brightness, c2, c3, c4, c5, grid_text]
     if max_chars is not None and max_chars > 0:
         # Prune optional evidence clauses from least essential (temporal -> crosshair -> area) while keeping source tag
         kept = [c1, c5]
         pruned = False
-        for opt in (c2, c3, c4):
+        for opt in (brightness, c2, c3, c4):
             cand = "".join(kept[:-1] + [opt, kept[-1]])
             if len(cand) <= max_chars:
                 kept.insert(-1, opt)
