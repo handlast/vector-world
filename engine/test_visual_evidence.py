@@ -165,6 +165,8 @@ class PresentedPeaks(unittest.TestCase):
         shallow = profile(254)
         self.assertEqual(shallow["peak_count"], 2)
         self.assertEqual(shallow["deep_gaps"], 0)
+        self.assertTrue(all(p["prominence"] >= 0.08 for p in shallow["peaks"]))
+        self.assertIn("等高峰可共用远处低谷", ve.describe_peaks(shallow))
         self.assertLess(shallow["valleys"][0]["michelson"], 0.01)
         self.assertGreater(shallow["luminance_range"][1], 0.99)
         self.assertEqual(filled["peak_count"], 1)

@@ -40,7 +40,8 @@ def measure_peaks(on, off, mask, width, height):
         return gaussian_filter1d(np.percentile(strip, 90, axis=0), sigma=1.0)
 
     light, background = profile(on), profile(off)
-    indices, _ = find_peaks(light, height=MIN_Y, prominence=PROMINENCE, distance=3)
+    indices, props = find_peaks(light, height=MIN_Y, prominence=PROMINENCE, distance=3)
+    prominences = dict(zip(indices, props["prominences"]))
     # OFF is only a background veto. All reported levels are from ON.
     indices = [int(i) for i in indices if start <= i < stop and light[i] - background[i] >= PROMINENCE]
     valleys = []
@@ -69,7 +70,10 @@ def measure_peaks(on, off, mask, width, height):
         # Equal-height peaks may share a distant baseline in scipy. Count
         # intervening dips independently, without inferring a human count.
         deep_gaps=sum(v["separated"] for v in valleys),
-        peaks=[dict(at=i, luminance=round(float(light[i]), 4)) for i in indices],
+        peaks=[
+            dict(at=i, luminance=round(float(light[i]), 4), prominence=round(float(prominences[i]), 4))
+            for i in indices
+        ],
         valleys=valleys,
         strip_contrast=contrast(high, low),
         profile=light[start:stop].round(5).tolist(),
@@ -79,12 +83,17 @@ def measure_peaks(on, off, mask, width, height):
 def describe_peaks(measurement):
     axis = "纵向" if measurement["axis"] == "y" else "横向"
     valleys = measurement["valleys"]
+    prominences = [p["prominence"] for p in measurement["peaks"] if "prominence" in p]
+    extent = ""
+    if prominences:
+        extent = f"实测范围{min(prominences):.4f}～{max(prominences):.4f}。"
     pairs = "、".join(f"{v['drop']:.3f}/{v['michelson']:.3f}" for v in valleys[:24])
     if len(valleys) > 24:
         pairs += "…"
     return (
         f"最终画面{axis}亮度剖面范围{measurement['luminance_range']}（0黑，1白），"
-        f"测得{measurement['peak_count']}个候选亮峰（相对亮度≥{MIN_Y}，突出度≥{PROMINENCE}）。"
+        f"测得{measurement['peak_count']}个候选亮峰（相对亮度≥{MIN_Y}，整条剖面突出度≥{PROMINENCE}）。"
+        f"{extent}等高峰可共用远处低谷，分隔程度另看相邻两峰之间的谷底。"
         f"相邻峰间落差≥{PROMINENCE}的间隔共{measurement['deep_gaps']}个。"
         + (f"相邻峰间落差/局部米歇尔逊对比度依次为{pairs}。" if valleys else "无可比较的相邻峰对。")
         + f"目标区剖面对比度（P95、P5）为{measurement['strip_contrast']}。"

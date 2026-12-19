@@ -20,3 +20,15 @@ python -X utf8 tools/verify_visual_evidence.py --chromium --chromium-timeout 65
 ## 登记新对象
 
 在 `engine/visual_sources.py` 从真实来源登记实例与事件，并在 `web/anime_arena.js` 的 `effectBindings` 绑定同一实例的专属节点。一个实例有多个独立部件时用 `parts`，共享批次须声明 `isolatedTargetOnly: false`。采样器仅凭实例 ID 查询登记表。没有来源、节点共享或恢复不一致时，不能根据差分描述该实例。
+
+## 同帧泛光盲读
+
+```powershell
+python -X utf8 tools/visual_bloom.py --strengths 0.42 4
+```
+
+在 Windows Edge 的 /playtest 中重放固定八片几何，锁住同一帧，只调整 bloom.strength。脚本核对相机、部件矩阵和颜色、投影、来源、绘制次数、三图及恢复一致性。它随机分配字母，输出目录见第一行。CAPTURED 只表示取证完成。先把 anonymous.txt 单独交给文本读者，要求分开回答几何块数和肉眼能分辨的亮芯数，允许未知。锁定答案后给真人看各目录 on1.png，再核对。不得把模型判断或自动采集结果记作真人评分。
+
+最终画面读数保存在 evidence.json 的 result.pixel_truth.presented_peaks。几何独立投影只限定长条测区，区内保留全部间隙。开图按 sRGB 反变换取相对亮度，短轴取 P90，长轴用标准差 1 像素的高斯平滑。关图只筛除背景峰。该方法适用于有独立几何投影的横向或纵向长条，不能推出任意形状的视觉块数。
+
+候选峰的突出度用整行或整列计算，多个等高峰可以共用远处的低谷。相邻峰间落差只看两峰之间，用较暗峰值减去中间最低值。两者即使用同一阈值也可能不同。局部米歇尔逊对比度用这个差除以两者之和。strip_contrast 用测区 P95 和 P5 计算。0.08 是信号测量阈值，真人能否分辨仍需目视复核。
