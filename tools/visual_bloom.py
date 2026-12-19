@@ -51,6 +51,8 @@ def capture(page, base, out, strengths):
             geometry=geometry["components"],
             frame=result["frame_id"],
             peak_count=peaks["peak_count"],
+            deep_gaps=peaks["deep_gaps"],
+            luminance_range=peaks["luminance_range"],
             strip_contrast=peaks["strip_contrast"],
             valleys=peaks["valleys"],
         )

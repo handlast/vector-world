@@ -52,6 +52,7 @@ def measure_peaks(on, off, mask, width, height):
                 at=at,
                 luminance=round(float(low), 4),
                 drop=round(float(high - low), 4),
+                separated=bool(high - low >= PROMINENCE),
                 michelson=contrast(high, low),
             )
         )
@@ -63,7 +64,11 @@ def measure_peaks(on, off, mask, width, height):
         cross_span=[top, bottom],
         min_prominence=PROMINENCE,
         min_luminance=MIN_Y,
+        luminance_range=[round(float(fn(light[start:stop])), 5) for fn in (np.min, np.max)],
         peak_count=len(indices),
+        # Equal-height peaks may share a distant baseline in scipy. Count
+        # intervening dips independently, without inferring a human count.
+        deep_gaps=sum(v["separated"] for v in valleys),
         peaks=[dict(at=i, luminance=round(float(light[i]), 4)) for i in indices],
         valleys=valleys,
         strip_contrast=contrast(high, low),
@@ -78,8 +83,9 @@ def describe_peaks(measurement):
     if len(valleys) > 24:
         pairs += "…"
     return (
-        f"最终画面{axis}亮度剖面测得{measurement['peak_count']}个显著亮峰"
-        f"（相对亮度≥{MIN_Y}，突出度≥{PROMINENCE}）。"
+        f"最终画面{axis}亮度剖面范围{measurement['luminance_range']}（0黑，1白），"
+        f"测得{measurement['peak_count']}个候选亮峰（相对亮度≥{MIN_Y}，突出度≥{PROMINENCE}）。"
+        f"相邻峰间落差≥{PROMINENCE}的间隔共{measurement['deep_gaps']}个。"
         + (f"相邻峰间落差/局部米歇尔逊对比度依次为{pairs}。" if valleys else "无可比较的相邻峰对。")
         + f"目标区剖面对比度（P95、P5）为{measurement['strip_contrast']}。"
     )
