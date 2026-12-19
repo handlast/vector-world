@@ -49,6 +49,7 @@ export function createAnimeSkyDome() {
       uTime: { value: 0 },
       uVoidWeight: {value:0},
       uShrineWeight: {value:0},
+      uLoveWeight: {value:0},
     },
     vertexShader: /* glsl */ `
       varying vec3 vDir;
@@ -64,6 +65,7 @@ export function createAnimeSkyDome() {
       uniform float uTime;
       uniform float uVoidWeight;
       uniform float uShrineWeight;
+      uniform float uLoveWeight;
       varying vec3 vDir;
       ${NOISE_GLSL}
       void main() {
@@ -120,6 +122,9 @@ export function createAnimeSkyDome() {
         shrineSky+=vec3(.205,.029,.036)*(relief-.15);
         col=mix(col,shrineSky,clamp(uShrineWeight,0.,1.));
         col=mix(col,vec3(.012,.018,.042),clamp(uVoidWeight*.8,0.,1.));
+        vec3 loveSky=mix(vec3(.31,.15,.22),vec3(.07,.04,.12),smoothstep(.0,.78,h));
+        loveSky+=vec3(.18,.11,.08)*pow(1.-smoothstep(.0,.28,h),2.);
+        col=mix(col,loveSky,clamp(uLoveWeight*.92,0.,1.));
         gl_FragColor = vec4(col, 1.0);
       }
     `,

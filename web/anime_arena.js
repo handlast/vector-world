@@ -1,5 +1,6 @@
 import { CombatCalloutBillboards } from "./arena/combat_callout_billboards.js";
 import { createFreezeDiag } from "./freeze_diag.js";
+import { captureFxSightProbe } from "./arena/fx_sight_probe.js";
 import { TriplePillarVfx } from "./arena/triple_pillar_vfx.js";
 import { FpsViewmodelPass } from "./arena/fps_viewmodel_pass.js";
 import { createFpsRenderBudget, createSceneDrawingRatio, fpsRenderRatio } from "./arena/fps_render_budget.js";
@@ -167,7 +168,7 @@ if(pairMatch){
   $("#gojo-tags").textContent="模仿";
   $("#gojo-hp").textContent="1650 / 1650";
   document.body.classList.add("pair-duel");
-  ui.domainBars.authentic_mutual_love={...ui.domainBars.unlimited_void,name:"真爱"};
+  ui.domainBars.authentic_mutual_love={...ui.domainBars.unlimited_void,name:"真贋相愛"};
   delete ui.domainBars.unlimited_void;
 }
 if (currentScene === SHIBUYA_WARD) {
@@ -195,7 +196,8 @@ renderer.setPixelRatio(initialArenaRatio);
 renderer.setSize(window.innerWidth, window.innerHeight, false);
 
 const scene = new THREE.Scene();
-const bondEffects = new BondEffects(scene);
+const bondCapParam = Number(route.get("bond_capacity"));
+const bondEffects = new BondEffects(scene, Number.isFinite(bondCapParam) && bondCapParam > 0 ? { capacity: bondCapParam } : {});
 const purpleContact = new PurpleContactAccent(scene);
 const redResolution = new RedResolutionFx(scene);
 const purpleLight = new THREE.PointLight(0xef71ff,0,0,2);
@@ -2785,8 +2787,9 @@ function updateHud(nextState) {
     const first = pair.find(d => d.id==="unlimited_void" || d.id==="authentic_mutual_love") ?? pair[0];
     const second = pair.find(d => d!==first);
     ui.domainMeter.hidden = false;
+    ui.domainMeter.classList.toggle("love-domain", first.id === "authentic_mutual_love");
     ui.domainMeter.style.setProperty("--clash", `${first.clash_percent}%`);
-    setHudText(ui.domainA, first.id === "unlimited_void" ? "无量" : first.id==="authentic_mutual_love" ? "真爱" : "A");
+    setHudText(ui.domainA, first.id === "unlimited_void" ? "无量" : first.id==="authentic_mutual_love" ? "真贋相愛" : "A");
     setHudText(ui.domainB, second.id === "malevolent_shrine" ? "御厨子" : "B");
     if (explicitClash) phaseLabel = "领域对拼 · 重叠区必中抵消";
   } else {
@@ -2867,6 +2870,7 @@ function updateDomainStrength(domains) {
     }
   }
   ui.domainStrength.hidden = !hasStrength;
+  ui.domainStrength.classList.toggle("love-domain", domains.some((item) => item.id === "authentic_mutual_love"));
   document.body.classList.toggle("domain-hud-active", hasStrength);
 }
 
@@ -3056,6 +3060,18 @@ const freezeDiag = createFreezeDiag(
     || (() => { try { return localStorage.getItem("vw_diag") === "1"; } catch { return false; } })()
 );
 window.__vwDiag = {
+  setBondCapacity(cap) { return bondEffects.setCapacity(cap); },
+  setCameraPose(pos, target) {
+    if (!Array.isArray(pos) || pos.length !== 3) return false;
+    cameraMode = "free";
+    camera.position.set(Number(pos[0]), Number(pos[1]), Number(pos[2]));
+    if (Array.isArray(target) && target.length === 3) {
+      controls.target.set(Number(target[0]), Number(target[1]), Number(target[2]));
+    }
+    camera.lookAt(controls.target);
+    controls.update();
+    return true;
+  },
   isEnabled: () => freezeDiag.isEnabled(),
   setEnabled(on) {
     freezeDiag.setEnabled(on);
@@ -3099,12 +3115,49 @@ window.__vwDiag = {
       near_m: camera.near,
       far_m: camera.far,
     };
+    const wantFxSight = options && typeof options === "object" && (options.include_sight || options.mode === "sight" || options.fx_sight);
+    const fxSight = wantFxSight ? captureFxSightProbe({
+      renderer,
+      camera,
+      renderFrame: () => (typeof composer !== "undefined" && composer ? composer.render() : renderer.render(scene, camera)),
+      projectiles,
+      stateProjectiles: state?.projectiles,
+      fxRoots: [
+        ...(Array.isArray(redResolution?.pool)
+          ? redResolution.pool.map((slot, i) => ({ kind: `red_resolution_${i}`, root: slot?.mesh }))
+          : []),
+        { kind: "fx_director", root: fxDirector?.root },
+        { kind: "purple_contact", root: purpleContact?.mesh },
+        { kind: "triple_pillar", root: triplePillarVfx?.group },
+        { kind: "world_slash", root: worldSlashFx?.root },
+        { kind: "domain_clash", root: domainClashVfx?.root },
+        {
+          kind: "bond_effects",
+          root: bondEffects?.mesh,
+          sharedInstanced: true,
+          instanceStats: bondEffects?.getStats?.() || null,
+        },
+      ],
+      domainDiag: {
+        state_tick: state?.tick ?? null,
+        sim_t: state?.world_time ?? state?.domain_time ?? null,
+        manifestations: [
+          ...(domainClashVfx?.getDiagnostics?.()?.manifestations || []),
+          ...(bondEffects?.getDomainDiagnostics?.()?.manifestations || []),
+        ],
+        weights: domainClashVfx?.getDiagnostics?.()?.weights || null,
+        break_tails: domainClashVfx?.getDiagnostics?.()?.break_tails || [],
+      },
+      pixelProbe: options?.pixel_probe !== false,
+      pixelAb: options?.pixel_ab !== false,
+    }) : null;
     const renderDiag = {
       vectorEngine: vectorRenderer.getStats(),
       redResolution: redResolution.diagnostics,
       effects: fxDirector.diagnostics,
       drawingBuffer: [renderer.domElement.width, renderer.domElement.height],
       webgl: Boolean(renderer.getContext()),
+      ...(fxSight ? { fx_sight: fxSight } : {}),
     };
     function done(e) {
       if (typeof e.data !== "string") return;
@@ -3753,7 +3806,7 @@ function animate() {
   updateCamera(dt); // Select the POV before deciding which world model to hide.
   const fpsActorId = skillAB.active ? "" : cameraMode === "player" ? playerActorId : cameraMode === "spectate" ? spectatorActorId : "";
   chantHud.setView(cameraMode, fpsActorId);
-  bondEffects.update(state,fpsActorId);
+  bondEffects.update(state, fpsActorId, camera, dt);
   skillABFx.update(frameStart);
   for (const [id,start] of wristReleases) if (frameStart-start>=190) wristReleases.delete(id);
   for (const shot of projectiles.values()) {
@@ -4364,6 +4417,8 @@ window.__ANIME_ARENA__ = {
             reveal:o.userData.body.userData.condense.value})),
         void: [...domainClashVfx.domains.values()].filter(o=>o.userData.kind==="unlimited_void")
           .map(o=>({lens:o.userData.lens.visible, shell:o.userData.outerShell.material.uniforms.opened.value})),
+        love: [...domainClashVfx.domains.values()].filter(o=>o.userData.kind==="authentic_mutual_love")
+          .map(o=>({shell:o.userData.outerShell.material.uniforms.opened.value, inner:o.userData.innerDome.visible})),
         surfaceCutBatches: domainClashVfx.cuts.owners.size,
         realDustBatches: domainClashVfx.cuts.dusts.size,
         lockedActors: (state?.actors??[]).filter(a=>a.void_control?.active??a.void_controlled)

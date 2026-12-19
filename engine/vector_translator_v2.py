@@ -24,6 +24,8 @@ import math
 import time
 from typing import Any
 
+from vector_sight_compiler import render_sight_text
+
 SCHEMA_VERSION_V2 = "vt/v2"
 DEFAULT_V2_MAX_BYTES = 4096
 
@@ -135,6 +137,8 @@ def _cam_changed(prev: dict[str, Any] | None, curr: dict[str, Any]) -> bool:
 def _compact_actor(a: dict[str, Any]) -> dict[str, Any]:
     st = a.get("action_state") or {}
     act_st = "cast" if st.get("cast_busy") else ("walk" if st.get("walk_active") else "idle")
+    mot = a.get("motion") or {}
+    gait = str(mot.get("gait") or act_st)
     out: dict[str, Any] = {
         "id": str(a["id"]),
         "pl": 1 if a.get("is_player_controlled") else 0,
@@ -142,7 +146,15 @@ def _compact_actor(a: dict[str, Any]) -> dict[str, Any]:
         "z": _short_zone(a.get("zone")),
         "hp": [round(float(a.get("hp", 0.0)), 1), round(float(a.get("max_hp", 0.0)), 1)],
         "st": act_st,
+        "g": gait,
     }
+    spd = float(mot.get("speed_mps", 0.0) or 0.0)
+    vy = float(mot.get("vy_mps", 0.0) or 0.0)
+    if spd > 0.05 or abs(vy) > 0.1:
+        out["v"] = [round(spd, 2), round(vy, 2)]
+    path_m = float(mot.get("path_m_3s", 0.0) or 0.0)
+    if path_m > 0.25:
+        out["tr_m"] = [round(path_m, 2), round(float(mot.get("net_m_3s", 0.0) or 0.0), 2)]
     if not a.get("alive", True):
         out["alive"] = 0
     return out
@@ -151,7 +163,7 @@ def _compact_actor(a: dict[str, Any]) -> dict[str, Any]:
 def _actor_changed(prev: dict[str, Any] | None, curr: dict[str, Any]) -> bool:
     if prev is None:
         return True
-    for k in ("pl", "z", "hp", "st", "alive"):
+    for k in ("pl", "z", "hp", "st", "g", "alive"):
         if prev.get(k) != curr.get(k):
             return True
     p0, p1 = prev.get("p"), curr.get("p")
@@ -452,6 +464,7 @@ def encode_v2_stream(
     target: str | None = None,
     max_bytes: int = DEFAULT_V2_MAX_BYTES,
     reset_stream: bool = False,
+    sight_builder=None,
     t0: float | None = None,
 ) -> dict[str, Any]:
     """Encode live engine extraction into a token-native v2 Keyframe, Delta, or Inspect frame."""
@@ -588,6 +601,9 @@ def encode_v2_stream(
         payload["m"] = [0.0, 0, 0]
         prior_eids = set(session._emitted_event_ids)
 
+    if sight_builder is not None:
+        payload["sight"] = sight_builder(session._obj_to_alias, session._actor_to_alias)
+
     # Hard byte budget enforcement with strict causal-chain re-verification.
     cap = max(460, max_bytes - 24)
     dropped_objs = 0
@@ -639,11 +655,29 @@ def encode_v2_stream(
             break
 
     # Stage 2: drop secondary fields if still over tight cap (e.g. 512 B).
+    # When sight was explicitly requested, preserve sight.domains & sight.anomalies
+    # by trimming non-sight secondaries and heavy sight grids first.
     for sec_key in ("prt", "cf", "ch", "o_del", "act"):
         if _json_bytes(payload) <= cap:
             break
         if sec_key in payload and payload[sec_key]:
             payload.pop(sec_key, None)
+            _mark_trunc()
+    if _json_bytes(payload) > cap and isinstance(payload.get("sight"), dict):
+        s_obj = payload["sight"]
+        for s_sub in ("grid", "screen", "actors", "diff", "crosshair"):
+            if _json_bytes(payload) <= cap:
+                break
+            if s_sub in s_obj:
+                s_obj.pop(s_sub, None)
+                _mark_trunc()
+        if _json_bytes(payload) > cap and isinstance(s_obj.get("domains"), list):
+            for d_item in s_obj["domains"]:
+                if isinstance(d_item, dict):
+                    d_item.pop("fe_manifestations", None)
+            _mark_trunc()
+        if _json_bytes(payload) > cap:
+            payload.pop("sight", None)
             _mark_trunc()
 
     if _json_bytes(payload) > cap and "cam" in payload:
@@ -771,7 +805,12 @@ def render_v2_summary_text(payload: dict[str, Any], session: SemanticStreamSessi
     for a in (payload.get("act") or ()):
         tag = "玩家" if a.get("pl") else "角色"
         aid_lbl = f"{a['a']}={a['id']}" if a.get("id") else str(a.get("a"))
-        lines.append(f"{tag} {aid_lbl}: pos={a['p']} 区={a['z']} HP={a['hp'][0]}/{a['hp'][1]} 态={a['st']}")
+        mv_s = f" 步态={a.get('g', a['st'])}"
+        if a.get("v"):
+            mv_s += f" 速={a['v'][0]}m/s(vy={a['v'][1]})"
+        if a.get("tr_m"):
+            mv_s += f" 3s路程={a['tr_m'][0]}m/净={a['tr_m'][1]}m"
+        lines.append(f"{tag} {aid_lbl}: pos={a['p']} 区={a['z']} HP={a['hp'][0]}/{a['hp'][1]} 态={a['st']}{mv_s}")
 
     prts = payload.get("prt") or []
     if prts:
@@ -819,5 +858,8 @@ def render_v2_summary_text(payload: dict[str, Any], session: SemanticStreamSessi
     tr = payload.get("tr")
     if tr and (tr[0] or tr[1]):
         lines.append(f"截断: 对象-{tr[0]} 事件-{tr[1]}")
+
+    if isinstance(payload.get("sight"), dict):
+        lines.append(render_sight_text(payload["sight"]))
 
     return "\n".join(lines)

@@ -610,5 +610,579 @@ class VectorTranslatorTest(unittest.TestCase):
         self.assertIn("materials", ip["obj"])
 
 
+
+    def test_17_sight_compiler_crosshair_screen_16x9_grid_and_visual_diff(self):
+        from vector_sight_compiler import diff_sight_snapshots
+
+        # 1) Face intact counter inside MAGNET
+        self.go(18.0, -27.0, tol=0.8)
+        self.go(28.2, -26.8, tol=0.5)
+        for _ in range(45):
+            self.tick_walk(-math.pi * 0.5)
+        self.stop()
+        # Look slightly down at counter center (y=0.6 from eye y=1.74, dist~1.4m -> pitch ~ -0.65)
+        self.command(yaw=-math.pi * 0.5, pitch=-0.55)
+
+        r_before = self.bridge.apply_live_command({
+            "type": "vector_translate",
+            "options": {"format": "v2", "mode": "sight", "session_id": "t17", "max_bytes": 6144},
+        })
+        self.assertTrue(r_before["ok"])
+        p_before = r_before["payload"]
+        ca = next(o["a"] for o in p_before["obj"] if o["id"] == COUNTER_ID)
+        s_before = p_before["sight"]
+        self.assertEqual(s_before["xhair"]["hit"], 1)
+        self.assertEqual(s_before["xhair"]["o"], ca, f"Crosshair should hit counter {ca}, got {s_before['xhair']}")
+        self.assertTrue(any(e["a"] == ca for e in s_before["screen"]))
+        self.assertEqual(len(s_before["grid"]["rows"]), 9)
+        self.assertEqual(len(s_before["grid"]["rows"][0]), 16)
+        grid_text_before = "".join(s_before["grid"]["rows"])
+        sym_ca = next((k for k, v in s_before["grid"]["legend"].items() if v == ca), None)
+        self.assertIsNotNone(sym_ca, f"Counter {ca} must appear in 16x9 semantic viewport legend")
+        self.assertGreater(grid_text_before.count(sym_ca), 0)
+
+        # 2) Cast Red to destroy counter, then re-compile sight from same aim
+        self.command(yaw=-math.pi * 0.5, pitch=-0.22, skill_key="2")
+        for _ in range(180):
+            self.bridge.advance(DT)
+        self.command(yaw=-math.pi * 0.5, pitch=-0.55)
+
+        r_after = self.bridge.apply_live_command({
+            "type": "vector_translate",
+            "options": {"format": "v2", "mode": "sight", "session_id": "t17", "max_bytes": 6144},
+        })
+        s_after = r_after["payload"]["sight"]
+        self.assertNotEqual(s_after["xhair"]["o"], ca, "After Red destroys counter, crosshair should pass through original footprint")
+        self.assertTrue(s_after["skill_profile"], "Skill profile must record Red cast & destruction")
+        self.assertTrue(any(h["o"] == ca and h["blk_after"] == 0 for pr in s_after["skill_profile"] for h in pr["hit_objs"]))
+
+        vdiff = diff_sight_snapshots(s_before, s_after)
+        self.assertIn("xhair_diff", vdiff)
+        self.assertIn("grid_diff", vdiff)
+        self.assertGreater(vdiff["grid_diff"]["changed_cells"], 0)
+
+    def test_18_sight_compiler_detects_camera_wall_clip_and_floating_voxels(self):
+        for act in self.bridge.game.roster.actors.values():
+            act._player_controlled = False
+        # 1) Camera embedded right inside intact counter center (32.4, 0.6, -26.8) -> camera_wall_clip
+        r_clip = self.bridge.apply_live_command({
+            "type": "vector_translate",
+            "camera": {
+                "position": [32.4, 0.6, -26.8],
+                "forward": [1.0, 0.0, 0.0],
+                "fov_deg": 60.0,
+                "aspect": 1.7778,
+                "near_m": 0.1,
+                "far_m": 420.0,
+                "mode": "spectator",
+            },
+            "options": {"format": "v2", "mode": "sight", "session_id": "t18a", "max_bytes": 6144},
+        })
+        anoms = r_clip["payload"]["sight"]["anomalies"]
+        self.assertTrue(any(a["kind"] == "camera_wall_clip" for a in anoms), f"Expected camera_wall_clip, got {anoms}")
+
+        # 2) Elevate one solid voxel of counter to y=2.5m with nothing beneath it -> floating_solid_voxels
+        reg = self.bridge.game.building_registry
+        rec = reg.get(COUNTER_ID)
+        raster = self.bridge.game.rasterizer
+        slot = rec.slot_start
+        orig_off = raster.offsets[slot].copy()
+        try:
+            raster.offsets[slot] = [0.0, 2.2, 0.0]
+            r_flt = self.bridge.apply_live_command({
+                "type": "vector_translate",
+                "camera": {
+                    "position": [30.0, 1.74, -26.8],
+                    "forward": [1.0, 0.0, 0.0],
+                    "fov_deg": 60.0,
+                    "aspect": 1.7778,
+                    "near_m": 0.1,
+                    "far_m": 420.0,
+                    "mode": "spectator",
+                },
+                "options": {"format": "v2", "mode": "sight", "session_id": "t18b", "max_bytes": 6144},
+            })
+            anoms2 = r_flt["payload"]["sight"]["anomalies"]
+            self.assertTrue(any(a["kind"] == "floating_solid_voxels" for a in anoms2), f"Expected floating_solid_voxels, got {anoms2}")
+        finally:
+            raster.offsets[slot] = orig_off
+
+    def test_19_sight_compiler_disabled_by_default_adds_zero_bytes(self):
+        r = self.bridge.apply_live_command({
+            "type": "vector_translate",
+            "options": {"format": "v2", "mode": "auto", "session_id": "t19"},
+        })
+        self.assertNotIn("sight", r["payload"])
+
+
+    def test_20_actor_motion_gait_speed_trail_and_stuck_anomaly(self):
+        # 1) Walk across street into MAGNET -> verify gait, speed, and 3s motion trail
+        self.go(18.0, -27.0, tol=0.8)
+        r_walk = self.bridge.apply_live_command({
+            "type": "vector_translate",
+            "options": {"format": "v2", "mode": "sight", "session_id": "t20", "max_bytes": 6144},
+        })
+        p = r_walk["payload"]
+        me = next(a for a in p["act"] if a["pl"] == 1)
+        self.assertIn(me["g"], ("walk", "sprint"))
+        self.assertGreater(me["v"][0], 0.5)
+        self.assertGreater(me["tr_m"][0], 0.5)
+        trails = p["sight"]["motion_trails"]
+        self.assertTrue(any(t["a"] == me["a"] and len(t["pts"]) >= 2 for t in trails))
+
+        # 2) Keep walking into intact counter for 0.6s -> verify actor_stuck_on_walk anomaly
+        self.go(28.2, -26.8, tol=0.5)
+        for _ in range(70):
+            self.tick_walk(-math.pi * 0.5)
+        r_stuck = self.bridge.apply_live_command({
+            "type": "vector_translate",
+            "options": {"format": "v2", "mode": "sight", "session_id": "t20", "max_bytes": 6144},
+        })
+        anoms = r_stuck["payload"]["sight"]["anomalies"]
+        self.assertTrue(any(a["kind"] == "actor_stuck_on_walk" for a in anoms), f"Expected actor_stuck_on_walk, got {anoms}")
+
+        # 3) Vertical launch & below-floor checks
+        self.player._jump_vy = 7.0
+        self.player.base_y = -0.5
+        r_vert = self.bridge.apply_live_command({
+            "type": "vector_translate",
+            "options": {"format": "v2", "mode": "sight", "session_id": "t20", "max_bytes": 6144},
+        })
+        me_v = next(a for a in r_vert["payload"]["act"] if a["pl"] == 1)
+        self.assertEqual(me_v["g"], "launched")
+        self.assertTrue(any(a["kind"] == "actor_below_floor" for a in r_vert["payload"]["sight"]["anomalies"]))
+
+    def test_21_other_actor_projected_into_16x9_viewport_and_screen(self):
+        # Position Sukuna 6m directly in front of Gojo on open street so he is clearly visible
+        sukuna = self.bridge._duelist("ryomen_sukuna")
+        px, pz = self.player.anchor
+        self.player.base_y = 0.0
+        sukuna.anchor = (px, pz - 6.0)
+        sukuna.base_y = 0.0
+        self.command(yaw=0.0, pitch=0.0)
+        self.bridge.advance(DT)
+
+        r = self.bridge.apply_live_command({
+            "type": "vector_translate",
+            "options": {"format": "v2", "mode": "sight", "session_id": "t21", "max_bytes": 6144},
+        })
+        p = r["payload"]
+        suk_alias = next(a["a"] for a in p["act"] if a["id"] == sukuna.identifier)
+        sight = p["sight"]
+        self.assertTrue(any(e["a"] == suk_alias and e.get("actor") == 1 for e in sight["screen"]), f"Sukuna {suk_alias} missing from screen: {sight['screen']}")
+        grid = sight["grid"]
+        self.assertIn(suk_alias, grid["legend"].values(), f"Sukuna {suk_alias} missing from 16x9 legend: {grid['legend']}")
+        sym = next(k for k, v in grid["legend"].items() if v == suk_alias)
+        self.assertIn(sym, "".join(grid["rows"]))
+
+
+    def test_22_frontend_fx_sight_single_pass_is_unattributed_never_seen(self):
+        # Single-pass sample without A/B toggle MUST stay unattributed_screen_sample,
+        # NEVER upgraded to "seen" (webgl_pixel_delta_confirmed) even if bright red.
+        r = self.bridge.apply_live_command({
+            "type": "vector_translate",
+            "render_diag": {
+                "vectorEngine": {"ready": True},
+                "webgl": True,
+                "drawingBuffer": [1280, 720],
+                "fx_sight": {
+                    "probe_ms": 0.92,
+                    "layer1_three_fx": [
+                        {
+                            "id": "proj-red-1",
+                            "kind": "projectile",
+                            "skill": "reversal_red",
+                            "world_pos": [31.9, 1.4, -26.8],
+                            "visible": True,
+                            "meshes": 4,
+                            "max_opacity": 0.95,
+                            "in_frustum": True,
+                            "zone": "C",
+                            "cov": [18.2, 22.4],
+                            "ndc": [0.02, -0.04],
+                            "px": {"source": "unattributed_screen_sample", "rgb": [248, 68, 72], "luma": 0.43, "hue": "red"},
+                        }
+                    ],
+                    "layer2_pixel_probe": {
+                        "enabled": True,
+                        "ab_enabled": False,
+                        "ok": True,
+                        "buffer": [1280, 720],
+                        "crosshair": {"source": "unattributed_screen_sample", "rgb": [230, 74, 76], "luma": 0.41, "hue": "red"},
+                    },
+                },
+            },
+            "options": {"format": "v2", "mode": "sight", "session_id": "t22", "max_bytes": 6144},
+        })
+        self.assertTrue(r["ok"])
+        fxv = r["payload"]["sight"]["fx_visuals"]
+        self.assertEqual(fxv["evidence"], "screen_sample_unattributed")
+        self.assertEqual(fxv["fx"][0]["attribution"], "unattributed_screen_sample")
+        self.assertEqual(fxv["fx"][0]["px"]["source"], "unattributed_screen_sample")
+        self.assertIn("来源未确认", r["summary_text"])
+
+    def test_23_frontend_fx_sight_white_and_black_wall_occlusion_counterexamples(self):
+        # Dot's exact Chromium occlusion counterexamples:
+        # (A) Red FX hidden behind a WHITE wall without A/B -> MUST NOT claim FX seen.
+        # (B) Red FX hidden behind a BLACK wall without A/B -> MUST NOT claim black shader.
+        for label, wall_rgb, wall_luma, wall_hue in (
+            ("white_wall", [245, 245, 245], 0.96, "neutral"),
+            ("black_wall", [2, 2, 3], 0.008, "dark"),
+        ):
+            r = self.bridge.apply_live_command({
+                "type": "vector_translate",
+                "render_diag": {
+                    "vectorEngine": {"ready": True},
+                    "webgl": True,
+                    "fx_sight": {
+                        "probe_ms": 0.8,
+                        "layer1_three_fx": [
+                            {
+                                "id": f"proj-occluded-{label}",
+                                "kind": "projectile",
+                                "skill": "reversal_red",
+                                "world_pos": [32.0, 1.4, -26.8],
+                                "visible": True,
+                                "meshes": 3,
+                                "max_opacity": 0.95,
+                                "in_frustum": True,
+                                "zone": "C",
+                                "cov": [12.0, 14.0],
+                                "ndc": [0.0, 0.0],
+                                "px": {"source": "unattributed_screen_sample", "rgb": wall_rgb, "luma": wall_luma, "hue": wall_hue},
+                            }
+                        ],
+                        "layer2_pixel_probe": {"enabled": True, "ab_enabled": False, "ok": True, "buffer": [1280, 720]},
+                    },
+                },
+                "options": {"format": "v2", "mode": "sight", "session_id": f"t23_{label}", "max_bytes": 6144},
+            })
+            fxv = r["payload"]["sight"]["fx_visuals"]
+            self.assertEqual(fxv["evidence"], "screen_sample_unattributed", f"{label} must stay unattributed")
+            self.assertEqual(fxv["fx"][0]["attribution"], "unattributed_screen_sample")
+            anoms = r["payload"]["sight"]["anomalies"]
+            self.assertFalse(
+                any(a["kind"] == "fx_visual_black_or_missing" for a in anoms),
+                f"{label} must NEVER falsely fire fx_visual_black_or_missing: {anoms}",
+            )
+
+        # (C) Same-camera A/B behind wall: delta_max == 0 -> reports no_pixel_change_occluded_or_invisible
+        r_ab_occ = self.bridge.apply_live_command({
+            "type": "vector_translate",
+            "render_diag": {
+                "vectorEngine": {"ready": True},
+                "webgl": True,
+                "fx_sight": {
+                    "probe_ms": 1.6,
+                    "layer1_three_fx": [
+                        {
+                            "id": "proj-red-behind-wall",
+                            "kind": "projectile",
+                            "skill": "reversal_red",
+                            "world_pos": [32.0, 1.4, -26.8],
+                            "visible": True,
+                            "meshes": 3,
+                            "max_opacity": 0.95,
+                            "in_frustum": True,
+                            "zone": "C",
+                            "cov": [12.0, 14.0],
+                            "ndc": [0.0, 0.0],
+                            "px": {"source": "unattributed_screen_sample", "rgb": [245, 245, 245], "luma": 0.96, "hue": "neutral"},
+                            "ab": {"confirmed": False, "delta_rgb": [0, 0, 0], "delta_max": 0, "delta_luma": 0.0},
+                        }
+                    ],
+                    "layer2_pixel_probe": {"enabled": True, "ab_enabled": True, "ok": True, "buffer": [1280, 720]},
+                },
+            },
+            "options": {"format": "v2", "mode": "sight", "session_id": "t23_ab_occ", "max_bytes": 6144},
+        })
+        fxv_occ = r_ab_occ["payload"]["sight"]["fx_visuals"]
+        self.assertEqual(fxv_occ["evidence"], "screen_sample_unattributed")
+        self.assertEqual(fxv_occ["fx"][0]["attribution"], "no_pixel_change_occluded_or_invisible")
+        self.assertTrue(any(a["kind"] == "fx_no_pixel_delta" for a in r_ab_occ["payload"]["sight"]["anomalies"]))
+        self.assertIn("同机位开关无变化", r_ab_occ["summary_text"])
+
+    def test_24_frontend_fx_sight_ab_delta_confirms_visible_and_catches_desync(self):
+        from types import SimpleNamespace
+        fake_proj = SimpleNamespace(
+            identifier="proj-red-ab-ok",
+            skill_name="reversal_red",
+            owner_id=self.player.identifier,
+            position=[32.0, 1.4, -26.8],
+        )
+        orig_projs = list(self.bridge.game.combat_feel.projectiles)
+        self.bridge.game.combat_feel.projectiles.append(fake_proj)
+        try:
+            r = self.bridge.apply_live_command({
+                "type": "vector_translate",
+                "render_diag": {
+                    "vectorEngine": {"ready": True},
+                    "webgl": True,
+                    "fx_sight": {
+                        "probe_ms": 1.8,
+                        "layer1_three_fx": [
+                            {
+                                "id": "proj-red-ab-ok",
+                                "kind": "projectile",
+                                "skill": "reversal_red",
+                                "world_pos": [36.5, 1.4, -26.8],
+                                "visible": True,
+                                "meshes": 3,
+                                "max_opacity": 0.9,
+                                "in_frustum": True,
+                                "zone": "MR",
+                                "cov": [12.0, 14.0],
+                                "ndc": [0.4, 0.0],
+                                "px": {"source": "unattributed_screen_sample", "rgb": [240, 62, 68], "luma": 0.42, "hue": "red"},
+                                "ab": {"confirmed": True, "delta_rgb": [210, 42, 46], "delta_max": 210, "delta_luma": 0.35},
+                            }
+                        ],
+                        "layer2_pixel_probe": {"enabled": True, "ab_enabled": True, "ok": True, "buffer": [1280, 720]},
+                    },
+                },
+                "options": {"format": "v2", "mode": "sight", "session_id": "t24", "max_bytes": 6144},
+            })
+        finally:
+            self.bridge.game.combat_feel.projectiles[:] = orig_projs
+
+        fxv = r["payload"]["sight"]["fx_visuals"]
+        self.assertEqual(fxv["evidence"], "webgl_pixel_delta_confirmed")
+        self.assertEqual(fxv["fx"][0]["attribution"], "pixel_delta_confirmed")
+        self.assertIn("同机位对照确认可见", r["summary_text"])
+        self.assertTrue(any(a["kind"] == "fx_backend_frontend_desync" for a in r["payload"]["sight"]["anomalies"]))
+
+
+
+class TestYutaDomainSightDiagnostics(unittest.TestCase):
+    """Checks A–E backend & LLM Sight compiler coverage for Yuta's authentic_mutual_love."""
+
+    @staticmethod
+    def _make_yuta_bridge():
+        from web_bridge import ArenaBridge
+        import yuta_combat
+
+        bridge = ArenaBridge(scene_id="shibuya_scramble", fighter="yuta")
+        yuta = bridge._duelist(yuta_combat.YUTA)
+        sukuna = bridge._duelist("ryomen_sukuna")
+        yuta.anchor = (-7.0, 0.0)
+        yuta.base_y = 0.0
+        sukuna.anchor = (-2.0, 0.0)
+        sukuna.base_y = 0.0
+        return bridge, yuta, sukuna, bridge.game.domain_manager, yuta_combat
+
+    def test_25_yuta_solo_domain_and_strict_closed_domain_unrendered(self):
+        bridge, yuta, sukuna, mgr, yuta_combat = self._make_yuta_bridge()
+        yuta_combat.command(bridge, yuta, "5", None)
+        # Check opening_not_ready right after cast (age_s < 0.15)
+        bridge.advance(0.05)
+        snap0 = bridge.public_state()
+        r_open = bridge.apply_live_command({
+            "type": "vector_translate",
+            "camera": {"position": [-10.0, 2.2, 3.5], "forward": [0.75, -0.1, -0.65], "fov_deg": 60.0, "aspect": 16 / 9, "near_m": 0.1, "far_m": 400.0},
+            "render_diag": {
+                "webgl": True,
+                "fx_sight": {
+                    "layer1_three_fx": [],
+                    "layer2_pixel_probe": {"enabled": False, "ab_enabled": False},
+                    "domain_diag": {"state_tick": snap0["tick"], "sim_t": snap0["world_time"], "manifestations": []},
+                },
+            },
+            "options": {"format": "v2", "mode": "sight", "session_id": "t25_open"},
+        })
+        d0 = r_open["payload"]["sight"]["domains"][0]
+        self.assertEqual(d0["visual_status"], "opening_not_ready")
+        self.assertFalse(any(a["kind"] == "closed_domain_unrendered" for a in r_open["payload"]["sight"]["anomalies"]))
+
+        # Advance to t = 2.0s
+        for _ in range(39):
+            bridge.advance(0.05)
+        snap = bridge.public_state()
+        yuta_dom = next(d for d in snap["domains"] if d["id"] == "authentic_mutual_love")
+        inst_id = f"{yuta_dom['owner']}:{yuta_dom['id']}:{round(float(yuta_dom.get('opened_at', 0.0)), 4)}"
+        cam_inside = {"position": [-10.0, 2.2, 3.5], "forward": [0.75, -0.1, -0.65], "fov_deg": 60.0, "aspect": 16 / 9, "near_m": 0.1, "far_m": 400.0}
+        cam_outside = {"position": [-42.0, 12.0, 14.0], "forward": [0.89, -0.22, -0.39], "fov_deg": 60.0, "aspect": 16 / 9, "near_m": 0.1, "far_m": 400.0}
+
+        # (E) No frontend evidence -> unsampled_no_frontend, never claims player saw it, no false unrendered
+        r_no_fe = bridge.apply_live_command({
+            "type": "vector_translate",
+            "camera": cam_inside,
+            "options": {"format": "v2", "mode": "sight", "session_id": "t25_nofe"},
+        })
+        d_nofe = r_no_fe["payload"]["sight"]["domains"][0]
+        self.assertEqual(d_nofe["domain_id"], "authentic_mutual_love")
+        self.assertEqual(d_nofe["domain_type"], "closed_barrier")
+        self.assertEqual(d_nofe["visual_status"], "unsampled_no_frontend")
+        self.assertGreater(d_nofe["swords"]["logical_count"], 0)
+        self.assertLessEqual(d_nofe["swords"]["in_frustum_count"], d_nofe["swords"]["logical_count"])
+        self.assertFalse(any(a["kind"] == "closed_domain_unrendered" for a in r_no_fe["payload"]["sight"]["anomalies"]))
+        self.assertNotIn("确认可见", r_no_fe["summary_text"])
+
+        # Desynced tick -> frontend_backend_desync, no false closed_domain_unrendered
+        r_desync = bridge.apply_live_command({
+            "type": "vector_translate",
+            "camera": cam_inside,
+            "render_diag": {
+                "webgl": True,
+                "fx_sight": {
+                    "layer1_three_fx": [],
+                    "layer2_pixel_probe": {"enabled": False, "ab_enabled": False},
+                    "domain_diag": {"state_tick": max(0, snap["tick"] - 50), "sim_t": 0.0, "manifestations": []},
+                },
+            },
+            "options": {"format": "v2", "mode": "sight", "session_id": "t25_desync"},
+        })
+        self.assertEqual(r_desync["payload"]["sight"]["domains"][0]["visual_status"], "frontend_backend_desync")
+        self.assertFalse(any(a["kind"] == "closed_domain_unrendered" for a in r_desync["payload"]["sight"]["anomalies"]))
+
+        # Synced frontend with missing shell -> fires closed_domain_unrendered
+        r_old_fe = bridge.apply_live_command({
+            "type": "vector_translate",
+            "camera": cam_outside,
+            "render_diag": {
+                "webgl": True,
+                "fx_sight": {
+                    "layer1_three_fx": [],
+                    "layer2_pixel_probe": {"enabled": False, "ab_enabled": False},
+                    "domain_diag": {"state_tick": snap["tick"], "sim_t": snap["world_time"], "manifestations": []},
+                },
+            },
+            "options": {"format": "v2", "mode": "sight", "session_id": "t25_oldfe"},
+        })
+        self.assertEqual(r_old_fe["payload"]["sight"]["domains"][0]["visual_status"], "closed_domain_unrendered")
+        self.assertTrue(any(a["kind"] == "closed_domain_unrendered" for a in r_old_fe["payload"]["sight"]["anomalies"]))
+
+        # Synced NEW frontend with shell + sword_field + jacobs_ladder (no pixel_ab) -> rendered_unsampled_pixels
+        r_new_fe = bridge.apply_live_command({
+            "type": "vector_translate",
+            "camera": cam_inside,
+            "render_diag": {
+                "webgl": True,
+                "fx_sight": {
+                    "layer1_three_fx": [],
+                    "layer2_pixel_probe": {"enabled": False, "ab_enabled": False},
+                    "domain_diag": {
+                        "state_tick": snap["tick"],
+                        "sim_t": snap["world_time"],
+                        "manifestations": [
+                            {"domain_instance_id": inst_id, "domain_id": "authentic_mutual_love", "manifestation_type": "shell", "present": True, "visible": True, "opened": 1.0, "interior": 1.0, "requested_instances": 1, "drawn_instances": 1, "dropped_instances": 0, "capacity": 1},
+                            {"domain_instance_id": inst_id, "domain_id": "authentic_mutual_love", "manifestation_type": "sword_field", "present": True, "visible": True, "gameplay_swords_drawn": 21, "gameplay_drawn": 63, "decor_swords_drawn": 72, "decor_drawn": 116, "requested_instances": 179, "drawn_instances": 179, "dropped_instances": 0, "capacity": 768, "shared_instanced": True},
+                            {"domain_instance_id": inst_id, "domain_id": "authentic_mutual_love", "manifestation_type": "jacobs_ladder", "present": True, "visible": True, "active_targets": [sukuna.identifier], "ladder_stage": "pillar", "requested_instances": 37, "drawn_instances": 37, "dropped_instances": 0, "capacity": 768, "shared_instanced": True},
+                        ],
+                    },
+                },
+            },
+            "options": {"format": "v2", "mode": "sight", "session_id": "t25_newfe"},
+        })
+        d_new = r_new_fe["payload"]["sight"]["domains"][0]
+        self.assertEqual(d_new["visual_status"], "rendered_unsampled_pixels")
+        self.assertEqual(d_new["swords"]["rendered_gameplay_instances"], 63)
+        self.assertEqual(d_new["swords"]["rendered_decor_instances"], 116)
+        self.assertFalse(any(a["kind"] == "closed_domain_unrendered" for a in r_new_fe["payload"]["sight"]["anomalies"]))
+        self.assertNotIn("确认可见", r_new_fe["summary_text"])
+
+    def test_26_yuta_vs_sukuna_clash_and_suppressed_sure_hit_no_false_ladder(self):
+        bridge, yuta, sukuna, mgr, yuta_combat = self._make_yuta_bridge()
+        yuta_combat.command(bridge, yuta, "5", None)
+        bridge._open_domain(sukuna, "malevolent_shrine")
+        for _ in range(40):
+            bridge.advance(0.05)
+        snap = bridge.public_state()
+        yuta_dom = next(d for d in snap["domains"] if d["id"] == "authentic_mutual_love")
+        suk_dom = next(d for d in snap["domains"] if d["id"] == "malevolent_shrine")
+        y_id = f"{yuta_dom['owner']}:{yuta_dom['id']}:{round(float(yuta_dom.get('opened_at', 0.0)), 4)}"
+        s_id = f"{suk_dom['owner']}:{suk_dom['id']}:{round(float(suk_dom.get('opened_at', 0.0)), 4)}"
+
+        r = bridge.apply_live_command({
+            "type": "vector_translate",
+            "camera": {"position": [-10.0, 2.2, 3.5], "forward": [0.75, -0.1, -0.65], "fov_deg": 60.0, "aspect": 16 / 9, "near_m": 0.1, "far_m": 400.0},
+            "render_diag": {
+                "webgl": True,
+                "fx_sight": {
+                    "layer1_three_fx": [],
+                    "layer2_pixel_probe": {"enabled": False, "ab_enabled": False},
+                    "domain_diag": {
+                        "state_tick": snap["tick"],
+                        "sim_t": snap["world_time"],
+                        "manifestations": [
+                            {"domain_instance_id": y_id, "domain_id": "authentic_mutual_love", "manifestation_type": "shell", "present": True, "visible": True, "requested_instances": 1, "drawn_instances": 1, "dropped_instances": 0, "capacity": 1},
+                            {"domain_instance_id": s_id, "domain_id": "malevolent_shrine", "manifestation_type": "shell", "present": False, "visible": False, "open_barrier": True, "requested_instances": 0, "drawn_instances": 0, "dropped_instances": 0, "capacity": 0},
+                            {"domain_instance_id": y_id, "domain_id": "authentic_mutual_love", "manifestation_type": "clash_seam", "present": True, "visible": True, "pair": [y_id, s_id], "balance": yuta_dom["clash_percent"] / 100.0, "requested_instances": 1, "drawn_instances": 1, "dropped_instances": 0, "capacity": 1},
+                            {"domain_instance_id": s_id, "domain_id": "malevolent_shrine", "manifestation_type": "clash_seam", "present": True, "visible": True, "pair": [y_id, s_id], "balance": yuta_dom["clash_percent"] / 100.0, "requested_instances": 1, "drawn_instances": 1, "dropped_instances": 0, "capacity": 1},
+                            {"domain_instance_id": y_id, "domain_id": "authentic_mutual_love", "manifestation_type": "jacobs_ladder", "present": False, "visible": False, "active_targets": [], "ladder_stage": "idle", "requested_instances": 0, "drawn_instances": 0, "dropped_instances": 0, "capacity": 768, "shared_instanced": True},
+                        ],
+                    },
+                },
+            },
+            "options": {"format": "v2", "mode": "sight", "session_id": "t26_clash"},
+        })
+        doms = {d["domain_id"]: d for d in r["payload"]["sight"]["domains"]}
+        self.assertEqual(doms["malevolent_shrine"]["domain_type"], "open_barrier")
+        self.assertEqual(doms["malevolent_shrine"]["visual_status"], "open_barrier_no_shell_expected")
+        self.assertTrue(bool(doms["authentic_mutual_love"]["sure_hit"]["configured_effect"]))
+        self.assertEqual(doms["authentic_mutual_love"]["sure_hit"]["state"], "suppressed_by_clash")
+        self.assertFalse(doms["authentic_mutual_love"]["sure_hit"]["triggered_this_frame"])
+        self.assertFalse(any(a["kind"] == "closed_domain_unrendered" for a in r["payload"]["sight"]["anomalies"]))
+
+    def test_27_forced_break_natural_expiry_and_overbudget_telemetry(self):
+        bridge, yuta, sukuna, mgr, yuta_combat = self._make_yuta_bridge()
+        yuta_combat.command(bridge, yuta, "5", None)
+        for _ in range(20):
+            bridge.advance(0.05)
+        snap = bridge.public_state()
+        yuta_dom = next(d for d in snap["domains"] if d["id"] == "authentic_mutual_love")
+        y_id = f"{yuta_dom['owner']}:{yuta_dom['id']}:{round(float(yuta_dom.get('opened_at', 0.0)), 4)}"
+
+        # Check D: Over-budget decor dropped count is readable and does not break shell/gameplay
+        r_cap = bridge.apply_live_command({
+            "type": "vector_translate",
+            "camera": {"position": [-10.0, 2.2, 3.5], "forward": [0.75, -0.1, -0.65], "fov_deg": 60.0, "aspect": 16 / 9, "near_m": 0.1, "far_m": 400.0},
+            "render_diag": {
+                "webgl": True,
+                "fx_sight": {
+                    "layer1_three_fx": [],
+                    "layer2_pixel_probe": {"enabled": False, "ab_enabled": False},
+                    "domain_diag": {
+                        "state_tick": snap["tick"],
+                        "sim_t": snap["world_time"],
+                        "manifestations": [
+                            {"domain_instance_id": y_id, "domain_id": "authentic_mutual_love", "manifestation_type": "shell", "present": True, "visible": True, "requested_instances": 1, "drawn_instances": 1, "dropped_instances": 0, "capacity": 1},
+                            {"domain_instance_id": y_id, "domain_id": "authentic_mutual_love", "manifestation_type": "sword_field", "present": True, "visible": True, "gameplay_swords_drawn": 21, "gameplay_drawn": 63, "gameplay_dropped": 0, "decor_swords_drawn": 10, "decor_drawn": 17, "decor_dropped": 99, "requested_instances": 179, "drawn_instances": 80, "dropped_instances": 99, "capacity": 80, "shared_instanced": True},
+                        ],
+                    },
+                },
+            },
+            "options": {"format": "v2", "mode": "sight", "session_id": "t27_cap"},
+        })
+        d_cap = r_cap["payload"]["sight"]["domains"][0]
+        self.assertEqual(d_cap["swords"]["rendered_gameplay_instances"], 63)
+        self.assertEqual(d_cap["swords"]["rendered_decor_instances"], 17)
+        self.assertEqual(d_cap["fe_manifestations"]["sword_field"]["dropped_instances"], 99)
+
+        # Check C: Forced shell break clears domain cleanly
+        dom_obj = mgr.active[yuta.identifier]
+        cx, cy, cz = dom_obj.center
+        r_m = dom_obj.spec.radius
+        mgr.apply_shell_damage(yuta.identifier, (cx + r_m + 3.0, cy, cz), (cx + r_m, cy, cz), 5000.0)
+        for _ in range(4):
+            bridge.advance(0.05)
+        snap_after = bridge.public_state()
+        self.assertFalse(any(d["id"] == "authentic_mutual_love" for d in snap_after["domains"]))
+        yuta_snap = next(a for a in snap_after["actors"] if a["id"] == yuta.identifier)
+        self.assertEqual(len(yuta_snap.get("pair", {}).get("swords", [])), 0)
+        break_evs = [e for e in snap_after.get("domain_events", []) if e.get("kind") == "collapse" and e.get("owner") == yuta.identifier]
+        self.assertTrue(any(e.get("reason") == "shell_broken" for e in break_evs), f"Expected shell_broken, got {break_evs}")
+
+        # Natural expiry branch
+        bridge2, yuta2, _, mgr2, yc2 = self._make_yuta_bridge()
+        yc2.command(bridge2, yuta2, "5", None)
+        bridge2.advance(0.05)
+        mgr2.active[yuta2.identifier].remaining = 0.02
+        for _ in range(4):
+            bridge2.advance(0.05)
+        snap_nat = bridge2.public_state()
+        self.assertFalse(any(d["id"] == "authentic_mutual_love" for d in snap_nat["domains"]))
+        nat_evs = [e for e in snap_nat.get("domain_events", []) if e.get("kind") == "collapse" and e.get("owner") == yuta2.identifier]
+        self.assertTrue(any(e.get("reason") != "shell_broken" for e in nat_evs), f"Expected natural expiry, got {nat_evs}")
+
 if __name__ == "__main__":
     unittest.main()

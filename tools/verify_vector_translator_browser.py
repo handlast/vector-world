@@ -412,6 +412,92 @@ async def run_verification(repo_dir: Path, out_dir: Path) -> dict:
                 "blocks_original_footprint": c_ce["layers"]["collision"]["blocks_original_footprint"],
                 "counter_causal_chains": len(chains_ce),
             }
+            # === BROWSER REGRESSION: Overlapping FX A/B order invariance ===
+            # Red FX in front completely occludes Blue FX behind it.
+            # Swapping detection order ([red, blue] vs [blue, red] vs [blue]) MUST produce
+            # identical attribution and delta results (Blue stays occluded/unconfirmed).
+            overlap_res = await cdp.eval_js(
+                """(async () => {
+                  const THREE = await import("three");
+                  const { captureFxSightProbe } = await import("/arena/fx_sight_probe.js");
+                  const canvas = document.createElement("canvas");
+                  canvas.width = 64;
+                  canvas.height = 64;
+                  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, preserveDrawingBuffer: true });
+                  renderer.setSize(64, 64, false);
+                  renderer.setClearColor(0x101010, 1);
+                  const scene = new THREE.Scene();
+                  const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 100);
+                  camera.position.set(0, 0, 0);
+                  camera.lookAt(0, 0, -5);
+                  camera.updateMatrixWorld(true);
+
+                  const redMesh = new THREE.Mesh(
+                    new THREE.BoxGeometry(2.2, 2.2, 0.1),
+                    new THREE.MeshBasicMaterial({ color: 0xff2020 })
+                  );
+                  redMesh.position.set(0, 0, -4);
+                  const blueMesh = new THREE.Mesh(
+                    new THREE.BoxGeometry(2.2, 2.2, 0.1),
+                    new THREE.MeshBasicMaterial({ color: 0x2040ff })
+                  );
+                  blueMesh.position.set(0, 0, -6);
+                  scene.add(redMesh);
+                  scene.add(blueMesh);
+
+                  const renderFrame = () => renderer.render(scene, camera);
+                  const runOrder = (fxRoots) => {
+                    const out = captureFxSightProbe({
+                      renderer,
+                      camera,
+                      renderFrame,
+                      fxRoots,
+                      pixelProbe: true,
+                      pixelAb: true,
+                    });
+                    const byKind = {};
+                    for (const it of out.layer1_three_fx) {
+                      byKind[it.kind] = {
+                        attribution: it.attribution,
+                        confirmed: it.ab?.confirmed ?? null,
+                        delta_max: it.ab?.delta_max ?? null,
+                        rgb: it.px?.rgb ?? null,
+                      };
+                    }
+                    return byKind;
+                  };
+
+                  const blueOnly = runOrder([{ kind: "blue_back", root: blueMesh }]);
+                  const redThenBlue = runOrder([
+                    { kind: "red_front", root: redMesh },
+                    { kind: "blue_back", root: blueMesh },
+                  ]);
+                  const blueThenRed = runOrder([
+                    { kind: "blue_back", root: blueMesh },
+                    { kind: "red_front", root: redMesh },
+                  ]);
+
+                  redMesh.geometry.dispose();
+                  redMesh.material.dispose();
+                  blueMesh.geometry.dispose();
+                  blueMesh.material.dispose();
+                  renderer.dispose();
+                  return { blueOnly, redThenBlue, blueThenRed };
+                })()""",
+                await_promise=True,
+            )
+            bo = overlap_res["blueOnly"]["blue_back"]
+            rb_r = overlap_res["redThenBlue"]["red_front"]
+            rb_b = overlap_res["redThenBlue"]["blue_back"]
+            br_r = overlap_res["blueThenRed"]["red_front"]
+            br_b = overlap_res["blueThenRed"]["blue_back"]
+            assert bo["confirmed"] is False and bo["attribution"] == "no_pixel_change_occluded_or_invisible", overlap_res
+            assert rb_r["confirmed"] is True and rb_r["attribution"] == "pixel_delta_confirmed", overlap_res
+            assert rb_b["confirmed"] is False and rb_b["attribution"] == "no_pixel_change_occluded_or_invisible", overlap_res
+            assert br_r == rb_r, f"Red result changed on order swap: {overlap_res}"
+            assert br_b == rb_b, f"Blue result changed on order swap: {overlap_res}"
+            report["checks"]["overlapping_fx_order_invariance"] = overlap_res
+
             report["console_errors"] = cdp.console_errors
             report["page_errors"] = cdp.page_errors
             report["ok"] = True

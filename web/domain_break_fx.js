@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { fracturedShell, placeFracture } from "./domain_shell_panels.js";
 
-const SHRINE = "malevolent_shrine";
+const SHRINE = "malevolent_shrine", LOVE = "authentic_mutual_love";
 const BREAK_CAUSES = new Set(["caster_broken", "owner_down", "shell_broken", "tier_suppression"]);
 const smooth = THREE.MathUtils.smoothstep;
 
@@ -31,7 +31,7 @@ function breakChips(obj, shrine) {
   const n = shrine ? 90 : 72;
   const chips = new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),
     new THREE.MeshBasicMaterial({transparent:true, depthWrite:false, toneMapped:false}), n);
-  chips.name = shrine ? "shrine-eave-and-bone-fragments" : "void-shell-splinters";
+  chips.name = shrine ? "shrine-eave-and-bone-fragments" : (obj.userData.kind === LOVE ? "love-shell-splinters" : "void-shell-splinters");
   chips.frustumCulled = false;
   chips.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   chips.renderOrder = 6;
@@ -51,7 +51,7 @@ function breakChips(obj, shrine) {
       // An open domain has no second sphere. Only the closed shell sheds glass.
       const y = (i+.5)/n, r = Math.sqrt(1-y*y);
       start.set(x*r,y,z*r).multiplyScalar(radius);
-      color.setHex([0xa8edff,0x638cfa,0xff7790,0xf2ffff][i%4]);
+      color.setHex(obj.userData.kind === LOVE ? [0xf2c278,0xc678dd,0xe52d63,0xfff3d8][i%4] : [0xa8edff,0x638cfa,0xff7790,0xf2ffff][i%4]);
     }
     chips.setColorAt(i,color);
     seeds.push({start, a, dx:x, dz:z, k:((i*73)%97)/97});
@@ -97,7 +97,8 @@ export class DomainBreakFx {
     this.tails.delete(key);
   }
   shatterShell(root,event,last=null) {
-    const kind = "unlimited_void", cause = collapseCause(event);
+    const kind = last?.userData?.kind === LOVE || event?.shell_id === LOVE ? LOVE : "unlimited_void";
+    const cause = collapseCause(event);
     if (!root || event.kind !== "collapse" || !BREAK_CAUSES.has(cause) ||
         this.tails.get(kind)?.seq === event.seq) return;
     const geometrySent = event.shell_id === kind && Number.isFinite(event.shell_radius) &&
@@ -141,7 +142,7 @@ export class DomainBreakFx {
     const tail = {obj, shrine, cause, broken, age:0, seq:event.seq,
       reveal:shrine ? u.body.userData.condense.value : u.body.material.uniforms.opened.value};
     if (shrine) u.fog.visible=false;
-    else u.lens.visible=false;
+    else if (u.lens) u.lens.visible=false;
     if (broken) Object.assign(tail, breakChips(obj,shrine));
     this.tails.set(u.kind,tail);
     this.updateTail(tail,0);

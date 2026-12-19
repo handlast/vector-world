@@ -2277,7 +2277,7 @@ class ArenaBridge:
             return {"ok": True, "command": "diag_dump", "diag": self.freeze_diag.dump()}
         if cmd_type == "vector_translate":
             opts = command.get("options") if isinstance(command.get("options"), dict) else {}
-            allowed = {"max_objects", "max_events", "max_bytes", "radius_m", "event_window_s", "format", "mode", "session_id", "target", "reset_stream"}
+            allowed = {"max_objects", "max_events", "max_bytes", "radius_m", "event_window_s", "format", "mode", "session_id", "target", "reset_stream", "include_sight"}
             filtered = {k: opts[k] for k in allowed if k in opts}
             translated = translate_world(
                 self,

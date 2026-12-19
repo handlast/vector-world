@@ -142,6 +142,11 @@ button { color: inherit; }
 }
 .domain-meter[hidden] { display: none; }
 .domain-meter > div { height: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--cyan) var(--clash, 50%), #ff7793 var(--clash, 50%)); }
+.domain-meter.love-domain { color: #f6dff0; }
+.domain-meter.love-domain > div { background: linear-gradient(90deg, #d78ce6 var(--clash, 50%), #ff7793 var(--clash, 50%)); }
+.domain-strength.love-domain .void-side { color: #e8a7f0; }
+.domain-strength.love-domain meter:not([id^="shrine-"])::-webkit-meter-optimum-value { background: linear-gradient(90deg, #b85ec8, #f2b77d); }
+.domain-strength.love-domain meter:not([id^="shrine-"])::-moz-meter-bar { background: linear-gradient(90deg, #b85ec8, #f2b77d); }
 
 .domain-strength {
   display: grid;

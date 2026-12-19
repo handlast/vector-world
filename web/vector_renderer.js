@@ -118,6 +118,7 @@ const FILL_FRAGMENT = /* glsl */ `
   ${MATERIAL_ATLAS_GLSL}
   ${SHRINE_POOL_GLSL}
   uniform vec2 uDomainLight;
+  uniform float uLoveLight;
   uniform vec4 uPurpleLight;
   uniform float uPurpleGain;
   uniform vec3 uLimitlessTint;
@@ -661,6 +662,8 @@ const FILL_FRAGMENT = /* glsl */ `
     vec3 shrineGrade = finalColor * vec3(.86,.44,.47) + value*vec3(.13,.009,.018);
     finalColor = mix(finalColor,shrineGrade,uDomainLight.x*.74);
     finalColor = mix(finalColor,voidGrade,uDomainLight.y*.90);
+    vec3 loveGrade = mix(finalColor * vec3(.92,.76,.88) + value*vec3(.09,.04,.07), vec3(.24,.15,.26)*value + vec3(.06,.03,.05), .38);
+    finalColor = mix(finalColor,loveGrade,clamp(uLoveLight,0.,1.)*.72);
     if (uPurpleGain > .002) {
       vec3 d = uPurpleLight.xyz-vWorldPos;
       float d2=dot(d,d);
@@ -823,6 +826,7 @@ function createInstancedLayer({
       uShrineAge: { value: 0 },
       uShrineAxis: { value: new THREE.Vector2(1,0) },
       uDomainLight: { value: new THREE.Vector2() },
+      uLoveLight: { value: 0 },
       uPurpleLight: { value: new THREE.Vector4() },
       uPurpleGain: { value: 0 },
       uLimitlessTint: { value: new THREE.Vector3(.61,.10,.91) },

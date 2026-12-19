@@ -9,7 +9,7 @@ import { makeShrine } from "./shrine_model.js";
 
 // Visuals are consumers of DomainManager snapshots. No casts, timers dealing damage,
 // invented radii/owners, or moves to make two domains appear to collide.
-const VOID = "unlimited_void", SHRINE = "malevolent_shrine";
+const VOID = "unlimited_void", SHRINE = "malevolent_shrine", LOVE = "authentic_mutual_love";
 const finite3 = v => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
 const ease = THREE.MathUtils.smoothstep;
 
@@ -150,6 +150,183 @@ function makeVoid() {
   return group;
 }
 
+function makeMutualLove() {
+  // Canon-inspired "真贋相愛" (Authentic Mutual Love):
+  // - Outer closed barrier (FrontSide): crystalline amethyst-plum shell with rose-gold fresnel & stress cracks.
+  // - Inner otherworld dome (BackSide): twilight-dusk horizon, ruined monolithic silhouettes, overhead knotted
+  //   ceremonial cords (mizuhiki/bond motif), and drifting cursed-energy motes.
+  const mat = new THREE.ShaderMaterial({
+    side: THREE.BackSide, transparent: true, depthWrite: false, toneMapped: false,
+    uniforms: {
+      age: { value: 0 }, opened: { value: 0 }, pressure: { value: 0 },
+      facing: { value: new THREE.Vector3(0, .25, -.96).normalize() },
+    },
+    vertexShader: `
+      varying vec3 vLocal;
+      void main() {
+        vLocal = position;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: `
+      varying vec3 vLocal;
+      uniform vec3 facing;
+      uniform float age, opened, pressure;
+      float ink(float d, float width) { return 1.0 - smoothstep(width, width + max(fwidth(d), 0.001), abs(d)); }
+      void main() {
+        vec3 dir = normalize(vLocal);
+        float h = clamp(dir.y * 0.5 + 0.5, 0.0, 1.0);
+        // Twilight plum-indigo zenith -> dusty rose dusk -> warm amber-rose horizon
+        vec3 zenith = vec3(0.055, 0.025, 0.095);
+        vec3 mid = vec3(0.19, 0.085, 0.175);
+        vec3 horizon = vec3(0.42, 0.21, 0.24);
+        vec3 col = mix(horizon, mid, smoothstep(0.46, 0.68, h));
+        col = mix(col, zenith, smoothstep(0.64, 0.94, h));
+
+        // Soft drifting dusk clouds
+        float az = atan(dir.z, dir.x);
+        float cloud = sin(az * 3.0 + age * 0.08) * 0.5 + sin(az * 7.0 - dir.y * 9.0 + age * 0.05) * 0.35;
+        float veil = exp(-6.0 * abs(dir.y - 0.16 - 0.05 * cloud));
+        col += veil * vec3(0.24, 0.11, 0.16) * 0.55;
+
+        // Micro-pixel voxel quantization for inner dome cords & ruined silhouettes
+        float qAz = floor(az * 96.0) / 96.0;
+        float qY = floor(dir.y * 128.0) / 128.0;
+
+        // Overhead braided shimenawa bond-cord ribbons + knot bosses + stepped voxel shide
+        for (int i = 0; i < 3; i++) {
+          float fi = float(i);
+          float bandY = 0.27 + fi * 0.16 + 0.085 * sin(qAz * (2.0 + fi) + fi * 1.9 + age * 0.05);
+          float dy = qY - bandY;
+          float thickness = 0.011 - fi * 0.0018;
+          float ribbon = 1.0 - step(thickness, abs(dy));
+          float weave = 0.58 + 0.42 * step(0.45, fract(qAz * 36.0 + sign(dy) * 0.25 + fi * 0.33));
+          float knot = (1.0 - step(0.019, abs(dy))) * step(0.84, fract(qAz * 3.5 + fi * 0.41));
+          vec3 cordCol = (i == 1) ? vec3(0.96, 0.78, 0.44) : vec3(0.86, 0.24, 0.42);
+          float cordMask = clamp(ribbon + knot * 0.85, 0.0, 1.0) * smoothstep(0.02, 0.16, dir.y);
+          col = mix(col, cordCol * mix(weave, 1.15, knot), cordMask * 0.78);
+          // Stepped paper shide pendants hanging from the lower cord
+          if (i == 0) {
+            float cellAz = fract(qAz * 5.0 + 0.15);
+            float hang = step(0.44, cellAz) * step(cellAz, 0.56);
+            float drop = bandY - qY;
+            float zig = step(0.006, drop) * step(drop, 0.072);
+            float shideStep = step(0.25, fract(drop * 42.0 + cellAz * 3.0));
+            col = mix(col, vec3(0.98, 0.93, 0.84), hang * zig * shideStep * 0.75 * smoothstep(0.02, 0.12, dir.y));
+          }
+        }
+
+        // Two-tier stepped voxel ruined silhouettes: far monoliths + mid broken archways
+        float farCol = floor(qAz * 18.0);
+        float farH = (0.032 + 0.075 * fract(sin(farCol * 78.233) * 43758.5453)) * step(0.22, fract(qAz * 18.0)) - 0.015;
+        float farMask = (1.0 - step(farH, qY)) * smoothstep(-0.28, -0.05, dir.y);
+        col = mix(col, vec3(0.085, 0.042, 0.105), farMask * 0.62);
+
+        float midCol = floor(qAz * 9.0 + 0.5);
+        float pillar = step(0.18, fract(qAz * 9.0)) * step(fract(qAz * 9.0), 0.34);
+        float lintel = step(0.12, fract(qAz * 9.0)) * step(fract(qAz * 9.0), 0.72) * step(0.048, qY) * (1.0 - step(0.068, qY));
+        float midH = (0.045 + 0.055 * abs(sin(midCol * 12.7))) * pillar - 0.02;
+        float midMask = clamp((1.0 - step(midH, qY)) * pillar + lintel * step(0.35, fract(sin(midCol * 19.1) * 913.7)), 0.0, 1.0);
+        midMask *= smoothstep(-0.28, -0.04, dir.y);
+        col = mix(col, vec3(0.038, 0.018, 0.048), midMask * 0.9);
+        col += vec3(0.84, 0.54, 0.36) * (1.0 - step(0.008, abs(qY - max(farH, midH)))) * smoothstep(-0.08, 0.06, dir.y) * 0.42;
+
+        // Subtle drifting golden-rose spirit motes
+        vec3 cellPos = dir * 96.0 + vec3(0.0, -age * 0.35, 0.0);
+        vec3 cell = floor(cellPos);
+        vec3 seed = fract(cell * vec3(0.1031, 0.1173, 0.0973));
+        seed += dot(seed, seed.yzx + 33.33);
+        seed = fract((seed.xxy + seed.yzz) * seed.zyx);
+        float mote = 1.0 - smoothstep(0.04, 0.26, length(fract(cellPos) - 0.3 - 0.4 * seed));
+        col += step(0.935, fract(seed.x * 19.7)) * mote * vec3(1.0, 0.84, 0.56) * smoothstep(-0.05, 0.4, dir.y);
+
+        // Interior fracture cracks under external shell pressure
+        if (pressure > 0.07) {
+          vec3 q = dir * 4.5;
+          q += 0.25 * sin(q.yzx * 1.8 + sin(q.zxy)) + 0.04 * sin(q.zxy * 11.0);
+          vec3 f = abs(fract(q) - 0.5);
+          float dist = min(f.x, min(f.y, f.z));
+          float tension = smoothstep(0.42, 1.05, pressure + 0.35 * sin(dot(q, vec3(0.7, 0.35, 1.1))));
+          float cut = ink(dist, 0.0025 + 0.003 * pressure) * tension * smoothstep(-0.1, 0.3, dir.y);
+          col += mix(vec3(0.98, 0.78, 0.42), vec3(0.98, 0.18, 0.34), pressure) * cut * (0.22 + 0.48 * pressure);
+        }
+
+        float alpha = opened * mix(0.42, 0.96, smoothstep(-0.48, -0.08, dir.y));
+        gl_FragColor = vec4(col, alpha);
+        #include <colorspace_fragment>
+      }`
+  });
+  const body = new THREE.Mesh(new THREE.SphereGeometry(1, 64, 40), mat);
+  body.name = "love-far-horizon";
+  body.renderOrder = 1;
+
+  const outerMat = new THREE.ShaderMaterial({
+    side: THREE.FrontSide, transparent: true, depthWrite: false, toneMapped: false,
+    uniforms: {
+      age: { value: 0 }, opened: { value: 0 }, pressure: { value: 0 }, clashing: { value: 0 }, interior: { value: 0 },
+    },
+    vertexShader: `
+      varying vec3 vNormal;
+      varying vec3 vViewDir;
+      varying vec3 vLocal;
+      void main() {
+        vLocal = position;
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vNormal = normalize(normalMatrix * normal);
+        vViewDir = normalize(-mv.xyz);
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `
+      varying vec3 vNormal;
+      varying vec3 vViewDir;
+      varying vec3 vLocal;
+      uniform float age, opened, pressure, clashing, interior;
+      void main() {
+        vec3 n = normalize(vNormal);
+        vec3 v = normalize(vViewDir);
+        float ndv = clamp(dot(n, v), 0.0, 1.0);
+        float fresnel = pow(1.0 - ndv, 2.2);
+        float impact = sqrt(max(0.0, 1.0 - ndv * ndv));
+        float shellPath = ndv - sqrt(max(0.0, 0.915 * 0.915 - impact * impact));
+        float seamAA = max(0.001, fwidth(impact));
+        float inner = 1.0 - smoothstep(0.001, 0.004 + seamAA, abs(impact - 0.915));
+        float outer = 1.0 - smoothstep(0.002, 0.008 + seamAA, 1.0 - impact);
+
+        // Deep plum-amethyst barrier membrane with rose-gold rim & woven cord sheen
+        vec3 baseCol = mix(vec3(0.18, 0.08, 0.22), vec3(0.68, 0.36, 0.56), fresnel);
+        vec3 q = normalize(vLocal) * 7.5;
+        q += 0.32 * sin(q.yzx * 1.7 + sin(q.zxy));
+        vec3 facets = abs(fract(q) - 0.5);
+        float seam = min(facets.x, min(facets.y, facets.z));
+        float fracture = (1.0 - smoothstep(0.014, 0.014 + fwidth(seam), seam))
+                       * smoothstep(0.24, 0.86, abs(sin(q.x * 0.6 + q.z + q.y * 0.45)));
+        float stress = clashing * 0.16 + pressure * 0.84;
+        vec3 ray = refract(-v, n, 0.74);
+        float glint = pow(max(0.0, dot(ray, normalize(vec3(-0.55, 0.35, -0.75)))), 14.0);
+        vec3 col = baseCol * 0.62 + vec3(0.95, 0.74, 0.48) * glint * 0.65
+                 + mix(vec3(0.96, 0.74, 0.44), vec3(1.0, 0.22, 0.38), pressure) * fracture * stress;
+        float density = clamp(shellPath * 2.5, 0.0, 1.0);
+        col += vec3(0.24, 0.11, 0.26) * density + vec3(0.86, 0.52, 0.68) * inner * 0.8 + vec3(0.98, 0.82, 0.56) * outer * 0.55;
+        float thickness = 0.14 + 0.42 * density * density + 0.22 * inner + 0.56 * outer + 0.24 * fresnel;
+        float alpha = opened * (1.0 - interior) * clamp(thickness + glint * 0.14 + fracture * stress * 0.62, 0.0, 0.88);
+        gl_FragColor = vec4(col, alpha);
+        #include <colorspace_fragment>
+      }`
+  });
+  const outerShell = new THREE.Mesh(new THREE.SphereGeometry(1, 80, 56), outerMat);
+  outerShell.name = "love-outer-shell";
+  outerShell.renderOrder = 3;
+
+  const group = new THREE.Group();
+  group.name = "domain-authentic-mutual-love";
+  group.add(body);
+  group.add(outerShell);
+  group.userData.body = body;
+  group.userData.outerShell = outerShell;
+  group.userData.lens = null;
+  return group;
+}
+
+
 // A single open sanctuary, built from architectural geometry. Batch by palette:
 // share meshes across rafters, beams, fangs and scattered bones.
 function dispose(group){
@@ -169,6 +346,7 @@ function seam(){
     uniforms: {
       uTime: { value: 0 },
       uBalance: { value: 0.5 },
+      uLeftCol: { value: new THREE.Vector3(0.28, 0.82, 1.0) },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -179,6 +357,7 @@ function seam(){
     fragmentShader: `
       varying vec2 vUv;
       uniform float uTime, uBalance;
+      uniform vec3 uLeftCol;
       void main() {
         vec2 p = vUv * 2.0 - 1.0;
         float jag = (uBalance-.5)*.24 + 0.08 * sin(p.y * 16.0 + uTime * 9.0) + 0.04 * sin(p.y * 37.0 - uTime * 14.0);
@@ -188,7 +367,7 @@ function seam(){
         float vFade = (1.-smoothstep(.25,1.,abs(p.y))) * (1.-smoothstep(.35,1.,abs(p.x)));
         float split = jag + .16*sin(p.y*8.+uTime*1.8)*cos(p.y*12.);
         float filament = exp(-70.*abs(p.x-split))*smoothstep(.05,.35,abs(p.y));
-        vec3 voidCol = vec3(0.28, 0.82, 1.0);
+        vec3 voidCol = uLeftCol;
         vec3 shrineCol = vec3(1.0, 0.16, 0.26);
         vec3 sideCol = p.x < jag ? voidCol : shrineCol;
         float pulse = 0.82 + 0.18 * sin(uTime * 11.0 + p.y * 6.0);
@@ -245,7 +424,7 @@ export class DomainClashVfx {
     this.furnace=new ShrineFurnaceBlastFx(this.root);
     this.breaks=new DomainBreakFx(dispose);this.domainSeq=null;this.liveEvents=[];
     this.domains=new Map();this.fbeAuras=new Map();this.clashWallGroup=seam();this.root.add(this.clashWallGroup);
-    this.wasClashing=false;this.shrineWeight=0;this.voidWeight=0;this.sky=null;
+    this.wasClashing=false;this.shrineWeight=0;this.voidWeight=0;this.loveWeight=0;this.sky=null;
   }
   sync(items,{authoritative=false,clashPoint=null,events,actors,domainTime}={}){
     const delta=liveDomainEvents(events,this.domainSeq,domainTime);
@@ -254,19 +433,19 @@ export class DomainClashVfx {
     this.domainSeq=delta.seq;
     this.cuts.sync(items,{authoritative});
     this.furnace.sync(items,events,actors,domainTime);
-    const live=new Set();let fresh=false,voidDom=null,shrineDom=null;
+    const live=new Set();let fresh=false,voidDom=null,loveDom=null,shrineDom=null;
     for(const item of Array.isArray(items)?items:[]){
-      if(![VOID,SHRINE].includes(item?.id)||!finite3(item.center)||!(Number.isFinite(item.radius)&&item.radius>0)||item.remaining<=0)continue;
+      if(![VOID,SHRINE,LOVE].includes(item?.id)||!finite3(item.center)||!(Number.isFinite(item.radius)&&item.radius>0)||item.remaining<=0)continue;
       const key=item.owner+':'+item.id+':'+(item.opened_at??0);live.add(key);
       let obj=this.domains.get(key);
       if(!obj){
-        obj=item.id===VOID?makeVoid():makeShrine();
+        obj=item.id===VOID?makeVoid():(item.id===LOVE?makeMutualLove():makeShrine());
         const caster=actors?.find(a=>a.id===item.owner);
         obj.userData.age=Math.max(0,item.age??0);obj.userData.yawSet=false;obj.userData.kind=item.id;
         if(item.id===SHRINE&&Number.isFinite(caster?.yaw)){
           obj.rotation.y=caster.yaw;obj.userData.yawSet=true;
         }
-        if(item.id===VOID&&Number.isFinite(caster?.yaw)){
+        if((item.id===VOID||item.id===LOVE)&&Number.isFinite(caster?.yaw)){
           // +Z is actor forward at yaw zero. Lock to the opening, never
           // reorient the core when either camera or caster turns afterwards.
           const a=caster.yaw+.132;
@@ -283,14 +462,15 @@ export class DomainClashVfx {
       obj.userData.clashing=item.clashing===true;
       const [hp,max]=item.id===SHRINE ? [item.maintain_hp,item.max_maintain_hp] : [item.barrier_hp,item.max_barrier_hp];
       obj.userData.pressure=max>0&&Number.isFinite(hp)?1-THREE.MathUtils.clamp(hp/max,0,1):0;
-      if(item.id===VOID||!obj.userData.anchorSet){obj.position.fromArray(item.center);obj.userData.anchorSet=true;}
-      if(item.id===VOID)voidDom=obj;else shrineDom=obj;
+      if(item.id===VOID||item.id===LOVE||!obj.userData.anchorSet){obj.position.fromArray(item.center);obj.userData.anchorSet=true;}
+      if(item.id===VOID)voidDom=obj;else if(item.id===LOVE)loveDom=obj;else shrineDom=obj;
     }
-    let retiredVoid=false;
+    let retiredVoid=false,retiredLove=false;
     for(const [key,obj] of this.domains)if(!live.has(key)){
       const u=obj.userData;
       retiredVoid ||= u.kind===VOID;
-      const replaced=u.kind===VOID?voidDom:shrineDom;
+      retiredLove ||= u.kind===LOVE;
+      const replaced=u.kind===VOID?voidDom:(u.kind===LOVE?loveDom:shrineDom);
       const end=!replaced && this.liveEvents.find(e=>e.kind==="collapse"&&e.owner===u.owner&&e.at+1e-6>=u.openedAt
         && (e.shell_opened_at==null || e.shell_opened_at===u.openedAt));
       this.breaks.retire(obj,end);
@@ -302,30 +482,43 @@ export class DomainClashVfx {
       const missed=this.liveEvents.findLast(e=>e.kind==="collapse" && e.shell_id===VOID);
       if(missed)this.breaks.shatterShell(this.root,missed);
     }
-    const clash=Boolean(voidDom?.userData.clashing && shrineDom?.userData.clashing);
+    if(authoritative&&!loveDom&&!retiredLove){
+      const missedLove=this.liveEvents.findLast(e=>e.kind==="collapse" && e.shell_id===LOVE);
+      if(missedLove)this.breaks.shatterShell(this.root,missedLove);
+    }
+    const closedDom=voidDom||loveDom;
+    const clash=Boolean(closedDom?.userData.clashing && shrineDom?.userData.clashing);
     if(clash){
       // No fabricated sphere around the open sanctuary. Use the server's
       // overlap point when it still belongs to these specific openings.
-      const va=voidDom.userData, sa=shrineDom.userData;
+      const va=closedDom.userData, sa=shrineDom.userData;
       const event=Array.isArray(events)&&events.findLast(e=>e?.kind==="clash_start" && e.at+1e-6>=Math.max(va.openedAt,sa.openedAt)
         && ((e.owner===va.owner&&e.target===sa.owner)||(e.owner===sa.owner&&e.target===va.owner)));
       const point=authoritative ? event?.point : clashPoint;
       const seam=this.clashWallGroup;
-      const d=voidDom.position.distanceTo(shrineDom.position);
+      const d=closedDom.position.distanceTo(shrineDom.position);
       const along=(Math.max(0,d-sa.radius)+Math.min(d,va.radius))/2;
-      seam.position.copy(voidDom.position).lerp(shrineDom.position,d>0?along/d:0);
+      seam.position.copy(closedDom.position).lerp(shrineDom.position,d>0?along/d:0);
       if(finite3(point)){
         const p=new THREE.Vector3().fromArray(point);
-        if(p.distanceTo(voidDom.position)<=va.radius+.01&&p.distanceTo(shrineDom.position)<=sa.radius+.01) seam.position.copy(p);
+        if(p.distanceTo(closedDom.position)<=va.radius+.01&&p.distanceTo(shrineDom.position)<=sa.radius+.01) seam.position.copy(p);
       }
-      if(!this.wasClashing||seam.userData.a!==voidDom||seam.userData.b!==shrineDom){
+      if(!this.wasClashing||seam.userData.a!==closedDom||seam.userData.b!==shrineDom){
         seam.userData.wallMat.uniforms.uBalance.value=.5;
         seam.userData.time=0;
-        seam.userData.a=voidDom;seam.userData.b=shrineDom;
+        seam.userData.a=closedDom;seam.userData.b=shrineDom;
       }
-      const voidItem = (Array.isArray(items) ? items : []).find(d => d?.id === VOID);
-      if (this.clashWallGroup.userData.wallMat && Number.isFinite(voidItem?.clash_percent)) {
-        this.clashWallGroup.userData.wallMat.uniforms.uBalance.value = THREE.MathUtils.clamp(voidItem.clash_percent / 100, 0, 1);
+      const isLove=va.kind===LOVE;
+      if(seam.userData.wallMat?.uniforms?.uLeftCol){
+        if(isLove) seam.userData.wallMat.uniforms.uLeftCol.value.set(0.92, 0.56, 0.84);
+        else seam.userData.wallMat.uniforms.uLeftCol.value.set(0.28, 0.82, 1.0);
+      }
+      for(const [idx,ring] of (seam.userData.rings||[]).entries()){
+        if(idx%2===0) ring.material.color.setHex(isLove?0xf2c278:0x62d8ff);
+      }
+      const closedItem = (Array.isArray(items) ? items : []).find(d => d?.id === va.kind);
+      if (this.clashWallGroup.userData.wallMat && Number.isFinite(closedItem?.clash_percent)) {
+        this.clashWallGroup.userData.wallMat.uniforms.uBalance.value = THREE.MathUtils.clamp(closedItem.clash_percent / 100, 0, 1);
       }
     }
     if(!clash)this.clashWallGroup.userData.a=this.clashWallGroup.userData.b=null;
@@ -353,7 +546,7 @@ export class DomainClashVfx {
     this.cuts.update(step);
     this.furnace.update(step);
     this.furnace.bindSurface(environmentMaterial);
-    let shrine=0,insideVoid=0;
+    let shrine=0,insideVoid=0,insideLove=0;
     const pool = environmentMaterial?.uniforms?.uShrinePool?.value;
     if(pool)pool.w=0;
     if(environmentMaterial)this.environmentMaterial=environmentMaterial;
@@ -361,10 +554,10 @@ export class DomainClashVfx {
     for(const obj of this.domains.values()){
       const u=obj.userData,body=u.body;
       u.age+=step;
-      const open=ease(u.age,0,u.kind===VOID?.66:.62);
+      const open=ease(u.age,0,(u.kind===VOID||u.kind===LOVE)?.66:.62);
       if(camera && !u.yawSet){
         const dx=camera.position.x-obj.position.x,dz=camera.position.z-obj.position.z;
-        if(u.kind===VOID){
+        if(u.kind===VOID||u.kind===LOVE){
           // Replay/legacy packets can omit the actor. Even a camera exactly
           // on the centre must get an off-axis lens on its first frame.
           const f=body.material.uniforms.facing.value;
@@ -379,12 +572,15 @@ export class DomainClashVfx {
       }
       const d=camera?camera.position.distanceTo(obj.position):Infinity;
       const local=1-ease(d,u.radius*.86,u.radius);
-      if(u.kind===VOID){
-        body.scale.setScalar(u.radius);u.lens.visible=open>.02;
-        const f=body.material.uniforms.facing.value;
-        u.lens.position.set(f.x*.50,.32,f.z*.50).multiplyScalar(u.radius);
-        u.lens.scale.setScalar(Math.max(.001,u.radius*.173*open));
-        u.lens.userData.time.value=u.age;
+      if(u.kind===VOID||u.kind===LOVE){
+        body.scale.setScalar(u.radius);
+        if(u.lens){
+          u.lens.visible=open>.02;
+          const f=body.material.uniforms.facing.value;
+          u.lens.position.set(f.x*.50,.32,f.z*.50).multiplyScalar(u.radius);
+          u.lens.scale.setScalar(Math.max(.001,u.radius*.173*open));
+          u.lens.userData.time.value=u.age;
+        }
         const uni=body.material.uniforms;uni.opened.value=open;uni.age.value=u.age;uni.pressure.value=u.clashing?u.pressure:0;
         if (u.outerShell) {
           u.outerShell.scale.setScalar(u.radius);
@@ -394,7 +590,8 @@ export class DomainClashVfx {
           ou.clashing.value = u.clashing ? 1.0 : 0.0;
           ou.interior.value = 1-ease(d,u.radius*.97,u.radius*1.015);
         }
-        insideVoid=Math.max(insideVoid,local*open);
+        if(u.kind===VOID) insideVoid=Math.max(insideVoid,local*open);
+        else insideLove=Math.max(insideLove,local*open);
       }else{
         // Fixed at cast orientation on the support plane, never follows the fighter.
         const reach=Math.min(7.6,u.radius*.20);
@@ -444,10 +641,14 @@ export class DomainClashVfx {
       advanceFallingBlossom(aura,step);
     }
     const factor=1-Math.exp(-step*5);
-    this.shrineWeight+=(shrine-this.shrineWeight)*factor;this.voidWeight+=(insideVoid-this.voidWeight)*factor;
+    this.shrineWeight+=(shrine-this.shrineWeight)*factor;
+    this.voidWeight+=(insideVoid-this.voidWeight)*factor;
+    this.loveWeight+=(insideLove-this.loveWeight)*factor;
     this.environmentMaterial?.uniforms?.uDomainLight?.value.set(this.shrineWeight,this.voidWeight);
+    if(this.environmentMaterial?.uniforms?.uLoveLight) this.environmentMaterial.uniforms.uLoveLight.value=this.loveWeight;
     if(!sky)return;
     sky.uniforms.uShrineWeight.value=this.shrineWeight;sky.uniforms.uVoidWeight.value=this.voidWeight;
+    if(sky.uniforms.uLoveWeight) sky.uniforms.uLoveWeight.value=this.loveWeight;
     sky.uniforms.uTime.value+=step;
   }
   clear(){
@@ -461,10 +662,86 @@ export class DomainClashVfx {
     for (const aura of this.fbeAuras.values()) { this.root.remove(aura); dispose(aura); }
     this.fbeAuras.clear();
     this.wasClashing=false;this.clashWallGroup.visible=false;
-    this.shrineWeight=this.voidWeight=0;
+    this.shrineWeight=this.voidWeight=this.loveWeight=0;
     this.environmentMaterial?.uniforms?.uDomainLight?.value.set(0,0);
+    if(this.environmentMaterial?.uniforms?.uLoveLight) this.environmentMaterial.uniforms.uLoveLight.value=0;
     this.environmentMaterial?.uniforms?.uShrinePool?.value.set(0,0,0,0);
-    if(this.sky){this.sky.uniforms.uVoidWeight.value=0;this.sky.uniforms.uShrineWeight.value=0;}
+    if(this.sky){
+      this.sky.uniforms.uVoidWeight.value=0;this.sky.uniforms.uShrineWeight.value=0;
+      if(this.sky.uniforms.uLoveWeight) this.sky.uniforms.uLoveWeight.value=0;
+    }
+  }
+  getDiagnostics(){
+    const manifestations=[];
+    const instId=(u)=>`${u.owner}:${u.kind}:${Number((u.openedAt??0).toFixed(4))}`;
+    for(const obj of this.domains.values()){
+      const u=obj.userData;
+      const id=instId(u);
+      if(u.kind===VOID||u.kind===LOVE){
+        const hasShell=Boolean(u.outerShell||u.body);
+        const vis=Boolean(obj.visible&&(u.outerShell?.visible||u.body?.visible));
+        manifestations.push({
+          domain_instance_id:id,
+          domain_id:u.kind,
+          manifestation_type:"shell",
+          present:hasShell,
+          visible:vis,
+          opened:Number((u.body?.material?.uniforms?.opened?.value??0).toFixed(3)),
+          interior:Number((u.outerShell?.material?.uniforms?.interior?.value??0).toFixed(3)),
+          requested_instances:1,
+          drawn_instances:vis?1:0,
+          dropped_instances:0,
+          capacity:1,
+        });
+      }else if(u.kind===SHRINE){
+        manifestations.push({
+          domain_instance_id:id,
+          domain_id:u.kind,
+          manifestation_type:"shell",
+          present:false,
+          visible:false,
+          open_barrier:true,
+          shrine_body_visible:Boolean(obj.visible&&u.body?.visible),
+          requested_instances:0,
+          drawn_instances:0,
+          dropped_instances:0,
+          capacity:0,
+        });
+      }
+    }
+    const seam=this.clashWallGroup;
+    if(seam?.visible&&seam.userData?.a&&seam.userData?.b){
+      const ua=seam.userData.a.userData, ub=seam.userData.b.userData;
+      const idA=instId(ua), idB=instId(ub);
+      const bal=Number((seam.userData.wallMat?.uniforms?.uBalance?.value??0.5).toFixed(3));
+      for(const [id,kind] of [[idA,ua.kind],[idB,ub.kind]]){
+        manifestations.push({
+          domain_instance_id:id,
+          domain_id:kind,
+          manifestation_type:"clash_seam",
+          present:true,
+          visible:true,
+          pair:[idA,idB],
+          balance:bal,
+          requested_instances:1,
+          drawn_instances:1,
+          dropped_instances:0,
+          capacity:1,
+        });
+      }
+    }
+    return {
+      manifestations,
+      weights:{
+        shrine:Number(this.shrineWeight.toFixed(3)),
+        void:Number(this.voidWeight.toFixed(3)),
+        love:Number(this.loveWeight.toFixed(3)),
+      },
+      active_count:this.domains.size,
+      break_tails:[...this.breaks.tails.entries()].map(([k,t])=>({
+        domain_id:k, broken:Boolean(t.broken), cause:t.cause||null, age:Number((t.age||0).toFixed(3)),
+      })),
+    };
   }
   get size(){return this.domains.size;}
 }

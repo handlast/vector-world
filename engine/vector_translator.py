@@ -28,6 +28,7 @@ from surface_catalog import BASE_NAMES
 import ward_interiors
 import web_fps_aim
 import web_movement
+from vector_sight_compiler import compile_sight
 from vector_translator_v2 import DEFAULT_V2_MAX_BYTES, SemanticStreamSession, encode_v2_stream
 
 SCHEMA_VERSION = "vector-translator/v1"
@@ -647,6 +648,7 @@ class VectorTranslatorRecorder:
         self._destroyed_footprints: dict[str, dict[str, Any]] = {}
         self._traversed_footprints: set[tuple[str, str]] = set()
         self._v2_sessions: dict[str, SemanticStreamSession] = {}
+        self._motion_trail: dict[str, deque[tuple[float, float, float, float, bool]]] = {}
 
     def set_enabled(self, enabled: bool) -> None:
         self.enabled = bool(enabled)
@@ -661,6 +663,7 @@ class VectorTranslatorRecorder:
         for sess in self._v2_sessions.values():
             sess.reset()
         self._v2_sessions.clear()
+        self._motion_trail.clear()
 
     def get_v2_session(self, session_id: str = "default") -> SemanticStreamSession:
         sid = str(session_id or "default")
@@ -830,6 +833,13 @@ class VectorTranslatorRecorder:
             return
         sim_t = float(getattr(bridge.game, "elapsed", 0.0))
         actor_id = str(actor.identifier)
+        # Always sample blocked walk attempts into motion_trail so stuck detection sees zero-displacement holds
+        trail = self._motion_trail.get(actor_id)
+        if trail is None:
+            trail = deque(maxlen=40)
+            self._motion_trail[actor_id] = trail
+        if not trail or (sim_t - trail[-1][0]) >= 0.10:
+            trail.append((sim_t, float(actor.anchor[0]), float(getattr(actor, "base_y", 0.0)), float(actor.anchor[1]), True))
         blockers = _resolve_blocking_objects(bridge, actor, dx, dz)
         key = (actor_id, tuple(blockers))
         last_t = self._last_block_at.get(key, -1e9)
@@ -862,11 +872,26 @@ class VectorTranslatorRecorder:
             return
         actor_id = str(actor.identifier)
         x, z = float(actor.anchor[0]), float(actor.anchor[1])
+        y = float(getattr(actor, "base_y", 0.0))
+        sim_t = float(getattr(bridge.game, "elapsed", 0.0))
+        walk_active = bool(bridge._walk_intent is not None and bridge._walk_intent[0] is actor)
+
+        # Record bounded motion trail samples (~8Hz or on meaningful displacement) for speed/gait/stuck diagnostics
+        trail = self._motion_trail.get(actor_id)
+        if trail is None:
+            trail = deque(maxlen=40)
+            self._motion_trail[actor_id] = trail
+        if (
+            not trail
+            or (sim_t - trail[-1][0]) >= 0.12
+            or ((x - trail[-1][1]) ** 2 + (y - trail[-1][2]) ** 2 + (z - trail[-1][3]) ** 2) >= 0.09
+        ):
+            trail.append((sim_t, x, y, z, walk_active))
+
         prev = self._last_actor_pos.get(actor_id)
         if prev is not None and (x - prev[0]) ** 2 + (z - prev[1]) ** 2 < 0.0625:
             return
         self._last_actor_pos[actor_id] = (x, z)
-        sim_t = float(getattr(bridge.game, "elapsed", 0.0))
         tick = int(getattr(bridge, "tick", 0))
 
         zone = _actor_zone(bridge, x, z)
@@ -915,6 +940,96 @@ class VectorTranslatorRecorder:
                         position=_round_vec((x, getattr(actor, "base_y", 0.0), z)),
                         after_destruction_sim_t=round(fp["destroyed_at_sim_t"], 4),
                     )
+
+
+    def summarize_actor_motion(self, bridge, actor, sim_t: float, window_s: float = 3.0) -> dict[str, Any]:
+        actor_id = str(actor.identifier)
+        x, y, z = float(actor.anchor[0]), float(getattr(actor, "base_y", 0.0)), float(actor.anchor[1])
+        vy = float(getattr(actor, "_jump_vy", 0.0) or 0.0)
+        shift_mode = str(getattr(actor, "_shift_mode", "normal") or "normal")
+        walk_active = bool(bridge._walk_intent is not None and bridge._walk_intent[0] is actor)
+
+        trail = [pt for pt in (self._motion_trail.get(actor_id) or ()) if sim_t - pt[0] <= window_s]
+        if not trail or (x - trail[-1][1]) ** 2 + (z - trail[-1][3]) ** 2 > 1e-4:
+            trail.append((sim_t, x, y, z, walk_active))
+
+        path_m = 0.0
+        max_step_m = 0.0
+        max_step_speed = 0.0
+        for i in range(1, len(trail)):
+            dt = max(1e-4, trail[i][0] - trail[i - 1][0])
+            step = math.hypot(trail[i][1] - trail[i - 1][1], trail[i][3] - trail[i - 1][3])
+            path_m += step
+            if step > max_step_m:
+                max_step_m = step
+            if dt <= 0.09 and (step / dt) > max_step_speed:
+                max_step_speed = step / dt
+
+        net_m = math.hypot(trail[-1][1] - trail[0][1], trail[-1][3] - trail[0][3]) if len(trail) >= 2 else 0.0
+
+        # Recent instantaneous velocity over last ~0.35s
+        speed_mps = 0.0
+        move_dir: list[float] | None = None
+        for pt in reversed(trail[:-1]):
+            dt_r = trail[-1][0] - pt[0]
+            if dt_r >= 0.08:
+                dx = trail[-1][1] - pt[1]
+                dz = trail[-1][3] - pt[3]
+                dist_r = math.hypot(dx, dz)
+                speed_mps = dist_r / dt_r
+                if dist_r > 0.03:
+                    move_dir = [round(dx / dist_r, 3), round(dz / dist_r, 3)]
+                break
+
+        # Walk-intent stuck detection: over the trailing >=0.35s of continuous walk_active,
+        # check whether max displacement from current position stayed < 0.12m.
+        stuck_dur = 0.0
+        if walk_active and len(trail) >= 2:
+            cur_t, cur_x, _, cur_z, _ = trail[-1]
+            oldest_stuck_t = cur_t
+            for pt in reversed(trail[:-1]):
+                if not pt[4]:
+                    break
+                if math.hypot(cur_x - pt[1], cur_z - pt[3]) >= 0.12:
+                    break
+                oldest_stuck_t = pt[0]
+            if (cur_t - oldest_stuck_t) >= 0.35:
+                stuck_dur = cur_t - oldest_stuck_t
+
+        # Authoritative gait classification
+        if vy > 4.5:
+            gait = "launched"
+        elif vy > 0.35:
+            gait = "jump_rise"
+        elif vy < -0.35 or y > 0.45:
+            gait = "fall" if vy < -0.35 else "airborne"
+        elif shift_mode == "climb":
+            gait = "climb"
+        elif (walk_active or speed_mps > 0.4) and shift_mode == "sprint":
+            gait = "sprint"
+        elif walk_active or speed_mps > 0.4:
+            gait = "walk"
+        else:
+            gait = "idle"
+
+        # Downsample trail to at most 5 waypoints
+        waypoints: list[list[float]] = []
+        if path_m > 0.25 and len(trail) >= 2:
+            idxs = sorted(set([0, len(trail) // 4, len(trail) // 2, (3 * len(trail)) // 4, len(trail) - 1]))
+            waypoints = [[round(trail[i][1], 2), round(trail[i][2], 2), round(trail[i][3], 2)] for i in idxs]
+
+        return {
+            "gait": gait,
+            "speed_mps": round(speed_mps, 2),
+            "vy_mps": round(vy, 2),
+            "move_dir": move_dir,
+            "path_m_3s": round(path_m, 2),
+            "net_m_3s": round(net_m, 2),
+            "waypoints": waypoints,
+            "stuck_walk_s": round(stuck_dur, 2),
+            "max_step_m": round(max_step_m, 2),
+            "max_step_speed_mps": round(max_step_speed, 2),
+        }
 
 
 def _build_camera_state(bridge, player, camera_input: dict[str, Any] | None) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -1179,6 +1294,7 @@ def translate_world(
     session_id: str = "default",
     target: str | None = None,
     reset_stream: bool = False,
+    include_sight: bool = False,
 ) -> dict[str, Any]:
     """On-demand read-only translation of nearby world state and recent events."""
     t0 = time.perf_counter()
@@ -1230,15 +1346,28 @@ def translate_world(
                 "backend_tick": tick,
                 "renderer_ready": False,
             })
-        screen_render_ev = (
-            "renderer_frame_ready_unverified_pixels"
-            if isinstance(vec_eng, dict) and vec_eng.get("ready")
-            else "unverified"
+        fx_s = render_diag.get("fx_sight")
+        l2_px = fx_s.get("layer2_pixel_probe") if isinstance(fx_s, dict) else None
+        l1_items = fx_s.get("layer1_three_fx") if isinstance(fx_s, dict) else None
+        any_ab_ok = isinstance(l1_items, list) and any(
+            isinstance(it, dict) and isinstance(it.get("ab"), dict) and it["ab"].get("confirmed")
+            for it in l1_items
         )
+        if isinstance(l2_px, dict) and l2_px.get("ok") and any_ab_ok:
+            screen_render_ev = "webgl_pixel_delta_confirmed"
+        elif isinstance(l2_px, dict) and l2_px.get("ok"):
+            screen_render_ev = "screen_sample_unattributed"
+        elif isinstance(fx_s, dict):
+            screen_render_ev = "frontend_three_projected_unverified_pixels"
+        elif isinstance(vec_eng, dict) and vec_eng.get("ready"):
+            screen_render_ev = "renderer_frame_ready_unverified_pixels"
+        else:
+            screen_render_ev = "unverified"
     else:
         render_diag_block = {"status": "unavailable"}
         screen_render_ev = "unverified"
 
+    recorder = getattr(bridge, "vector_translator", None)
     # Actors
     player_zone = (
         _actor_zone(bridge, px, pz)
@@ -1275,10 +1404,14 @@ def translate_world(
                 "walk_active": bool(bridge._walk_intent is not None and bridge._walk_intent[0] is act),
                 "cast_busy": bool(getattr(act, "_cast_busy_timer", 0.0) > 0.0),
             },
+            "motion": (
+                recorder.summarize_actor_motion(bridge, act, sim_t)
+                if (recorder is not None and hasattr(recorder, "summarize_actor_motion"))
+                else {"gait": "unknown", "speed_mps": 0.0, "vy_mps": 0.0, "move_dir": None, "path_m_3s": 0.0, "net_m_3s": 0.0, "waypoints": [], "stuck_walk_s": 0.0, "max_step_m": 0.0, "max_step_speed_mps": 0.0}
+            ),
         })
 
     # Recent events from recorder + combat_feel.projectile_events
-    recorder = getattr(bridge, "vector_translator", None)
     raw_events: list[dict[str, Any]] = []
     if recorder is not None:
         for ev in recorder.events:
@@ -1590,13 +1723,18 @@ def translate_world(
             sess = rec_obj.get_v2_session(session_id)
         else:
             sess = SemanticStreamSession(session_id)
+        want_sight = bool(include_sight) or str(mode or "").lower() == "sight"
+        eff_mode = "auto" if str(mode or "").lower() == "sight" else str(mode or "auto").lower()
+        sight_fn = (lambda omap, amap: compile_sight(bridge, payload, omap, amap)) if want_sight else None
+        v2_cap = max(max_bytes, 8192) if (want_sight and max_bytes == DEFAULT_V2_MAX_BYTES) else max_bytes
         return encode_v2_stream(
             payload,
             sess,
-            mode=str(mode or "auto").lower(),
+            mode=eff_mode,
             target=target,
-            max_bytes=max_bytes,
+            max_bytes=v2_cap,
             reset_stream=bool(reset_stream),
+            sight_builder=sight_fn,
             t0=t0,
         )
 
