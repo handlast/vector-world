@@ -129,7 +129,7 @@ export async function load(url, context, nextLoad) {
     try:
         env = {**os.environ, "VW_REPO_ROOT": str(REPO_ROOT)}
         res = subprocess.run(
-            ["node", "--experimental-loader", loader_path, "web/tests/visual_evidence_sampler.test.mjs"],
+            ["node", "--experimental-loader", Path(loader_path).as_uri(), "web/tests/visual_evidence_sampler.test.mjs"],
             cwd=REPO_ROOT,
             env=env,
             capture_output=True,
@@ -240,6 +240,7 @@ def test_jacobs_ladder_matrix() -> dict[str, Any]:
             "render_frame_id": 100,
             "rendered_terrain_version": ef2["terrain_version"],
             "instance_id": inst_id,
+            "source_event_id": event_id_hit,
             "isolated_target_only": True,
             "mesh_submitted": True,
             "drawn_instances": 7,
@@ -338,8 +339,19 @@ def test_jacobs_ladder_matrix() -> dict[str, Any]:
         )
         assert res_unstable["verdict"] == "UNVERIFIED_UNSTABLE_RESTORE"
 
-        # 7. Cross-epoch after reset
+        one = bytearray(on1)
+        one[0] ^= 1
+        assert ve.analyze_three_pass_diff(on1, off, one, w, h)["status"] == "UNVERIFIED_UNSTABLE_RESTORE"
+
+        # Readback slower than the socket history, then a round boundary.
+        key = ef2["epoch"], ef2["state_seq"]
+        assert tracker.lookup(*key, observe=True) is ef2
+        for _ in range(33):
+            tracker.record_frame(bridge=bridge, public_state=st3, has_vector_bytes=False)
+        assert tracker.lookup(*key) is ef2
+        assert tracker.lookup(ef3["epoch"], ef3["state_seq"]) is None
         tracker.on_reset()
+        assert tracker.lookup(*key) is None
         _, ef_new = tracker.record_frame(bridge=bridge, public_state=st3, has_vector_bytes=True)
         res_xepoch = ve.compile_targeted_evidence(engine_frame=ef_new, render_capture=cap_unoccluded, instance_id=inst_id)
         assert res_xepoch["verdict"] == "UNVERIFIED_EPOCH_MISMATCH"
@@ -531,6 +543,7 @@ def test_reversal_red_abstraction_reuse() -> dict[str, Any]:
             "render_frame_id": 200,
             "rendered_terrain_version": ef["terrain_version"],
             "instance_id": "red_flight:red_cast_2",
+            "source_event_id": ef["instances"]["red_flight:red_cast_2"]["event_id"],
             "isolated_target_only": True,
             "mesh_submitted": True,
             "drawn_instances": 1,
@@ -545,6 +558,7 @@ def test_reversal_red_abstraction_reuse() -> dict[str, Any]:
         cap_i1 = {
             **cap_f2,
             "instance_id": "red_impact:501:red_cast_1",
+            "source_event_id": ef["instances"]["red_impact:501:red_cast_1"]["event_id"],
             "pixels": {"width": w, "height": h, "on1_b64": _b64(full_scene), "off_b64": _b64(off_impact1), "on2_b64": _b64(full_scene)},
         }
         res_f2 = ve.compile_targeted_evidence(engine_frame=ef, render_capture=cap_f2, instance_id="red_flight:red_cast_2", anonymous=True, anonymous_label="对象 B")
@@ -555,6 +569,9 @@ def test_reversal_red_abstraction_reuse() -> dict[str, Any]:
         assert "左侧" in res_f2["pixel_truth"]["screen_zone_zh"]
         assert "右侧" in res_i1["pixel_truth"]["screen_zone_zh"]
 
+        stale = ve.compile_targeted_evidence(engine_frame=ef, instance_id=cap_f2["instance_id"],
+            render_capture={**cap_f2, "source_event_id": cap_i1["source_event_id"]})
+        assert stale["verdict"] == "UNVERIFIED_SOURCE_EVENT"
         # Static audit: ensure ZERO Red-specific branches exist in the evidence analyzer/compiler/sampler
         sampler_code = "\n".join(
             ln for ln in (REPO_ROOT / "web/arena/visual_evidence_sampler.js").read_text(encoding="utf-8").splitlines()
@@ -604,6 +621,7 @@ def run_blind_test_counterintuitive() -> dict[str, Any]:
             "render_frame_id": 300,
             "rendered_terrain_version": ef["terrain_version"],
             "instance_id": inst_id,
+            "source_event_id": ef["instances"][inst_id]["event_id"],
             "isolated_target_only": True,
             "mesh_submitted": True,
             "drawn_instances": 7,
@@ -712,7 +730,7 @@ def benchmark_overhead() -> dict[str, Any]:
             "normal_frame_diag_off_median_ms": round(statistics.median(off_times), 3),
             "normal_frame_with_stamp_median_ms": round(statistics.median(stamp_times), 3),
             "ondemand_pixel_diff_128x72_median_ms": round(statistics.median(cap_times), 3),
-            "browser_gpu_readback_ms": "UNVERIFIED (offline container without loopback/Chromium)",
+            "browser_gpu_readback_ms": "Not measured separately. Browser capture_ms includes rendering and readback.",
         }
     finally:
         bridge.close()
@@ -855,250 +873,16 @@ def test_live_ws_evidence_protocol() -> dict[str, Any]:
 
 
 def run_chromium_playtest_acceptance(timeout_s: float = 45.0) -> dict[str, Any]:
-    """Launch real uvicorn web_bridge + real Chromium via CDP (zero Playwright dependency)."""
-    import asyncio
-    import shutil
-    import urllib.request
-    import websockets
-
-    milestones: dict[str, Any] = {
-        "server_ready": False,
-        "chromium_binary": None,
-        "cdp_connected": False,
-        "playtest_loaded": False,
-        "arena_entered": False,
-        "vwDiag_present": False,
-        "ws_online": False,
-    }
-    chrome_bin = next((shutil.which(c) for c in ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable") if shutil.which(c)), None)
-    milestones["chromium_binary"] = chrome_bin
-    if not chrome_bin:
-        return {"status": "UNVERIFIED", "reason": "No chromium/google-chrome binary found on PATH", "milestones": milestones}
-
-    srv_port = _free_port()
-    cdp_port = _free_port()
-    env = {**os.environ, "PYTHONPATH": str(REPO_ROOT / "engine")}
-    srv = subprocess.Popen(
-        [sys.executable, "-m", "uvicorn", "web_bridge:app", "--host", "127.0.0.1", "--port", str(srv_port), "--log-level", "warning"],
-        cwd=REPO_ROOT,
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-    chrome = None
-    try:
-        for _ in range(40):
-            try:
-                with urllib.request.urlopen(f"http://127.0.0.1:{srv_port}/playtest", timeout=1.0) as r:
-                    if r.status == 200:
-                        milestones["server_ready"] = True
-                        break
-            except Exception:
-                time.sleep(0.25)
-        if not milestones["server_ready"]:
-            return {"status": "FAIL", "reason": "uvicorn /playtest did not start within 10s", "milestones": milestones}
-
-        chrome = subprocess.Popen(
-            [
-                chrome_bin, "--headless=new", "--no-sandbox", "--disable-dev-shm-usage",
-                "--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist",
-                f"--remote-debugging-port={cdp_port}", "--window-size=1280,720", "about:blank",
-            ],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        ws_url = None
-        for _ in range(30):
-            try:
-                with urllib.request.urlopen(f"http://127.0.0.1:{cdp_port}/json/list", timeout=1.0) as r:
-                    pages = [t for t in json.loads(r.read().decode()) if t.get("type") == "page"]
-                    if pages:
-                        ws_url = pages[0]["webSocketDebuggerUrl"]
-                        milestones["cdp_connected"] = True
-                        break
-            except Exception:
-                time.sleep(0.25)
-        if not ws_url:
-            return {"status": "FAIL", "reason": "Chromium CDP endpoint did not open", "milestones": milestones}
-
-        async def _drive() -> dict[str, Any]:
-            net_errors: list[str] = []
-            js_errors: list[str] = []
-            async with websockets.connect(ws_url, max_size=25 * 1024 * 1024) as ws:
-                mid = 0
-                async def send(method: str, params: dict | None = None) -> dict:
-                    nonlocal mid
-                    mid += 1
-                    await ws.send(json.dumps({"id": mid, "method": method, "params": params or {}}))
-                    while True:
-                        msg = json.loads(await asyncio.wait_for(ws.recv(), timeout=15.0))
-                        if msg.get("id") == mid:
-                            return msg
-                        m = msg.get("method")
-                        if m == "Network.loadingFailed":
-                            net_errors.append(str(msg.get("params", {}).get("errorText") or "loadingFailed"))
-                        elif m == "Runtime.exceptionThrown":
-                            js_errors.append(json.dumps(msg.get("params"), ensure_ascii=False)[:240])
-
-                await send("Runtime.enable")
-                await send("Network.enable")
-                await send("Page.enable")
-                await send("Page.navigate", {"url": f"http://127.0.0.1:{srv_port}/playtest"})
-                await asyncio.sleep(1.5)
-                if any("ERR_BLOCKED_BY_ADMINISTRATOR" in e for e in net_errors):
-                    return {
-                        "status": "UNVERIFIED",
-                        "reason": "Chromium enterprise URLBlocklist blocked 127.0.0.1 (net::ERR_BLOCKED_BY_ADMINISTRATOR)",
-                        "milestones": milestones,
-                        "net_errors": net_errors,
-                    }
-
-                # Check /playtest loaded and submit fighter=yuta into arena
-                pt = await send("Runtime.evaluate", {
-                    "expression": "(() => { const s = document.querySelector('select[name=fighter]'); if (!s) return 'no_form'; s.value = 'yuta'; document.querySelector('button[type=submit]')?.click(); return 'submitted'; })()",
-                    "returnByValue": True,
-                })
-                if pt.get("result", {}).get("result", {}).get("value") != "submitted":
-                    return {"status": "FAIL", "reason": f"/playtest form not found: {pt}", "milestones": milestones, "js_errors": js_errors}
-                milestones["playtest_loaded"] = True
-
-                deadline = time.time() + timeout_s
-                while time.time() < deadline:
-                    await asyncio.sleep(0.5)
-                    st = await send("Runtime.evaluate", {
-                        "expression": "JSON.stringify({vwDiag: typeof window.__vwDiag, online: Boolean(document.querySelector('#socket-dot')?.classList.contains('online'))})",
-                        "returnByValue": True,
-                    })
-                    val = json.loads(st.get("result", {}).get("result", {}).get("value") or "{}")
-                    if val.get("vwDiag") == "object":
-                        milestones["arena_entered"] = True
-                        milestones["vwDiag_present"] = True
-                    if val.get("online"):
-                        milestones["ws_online"] = True
-                        break
-                if not milestones["ws_online"]:
-                    return {"status": "FAIL", "reason": f"Arena did not become online within {timeout_s}s", "milestones": milestones, "js_errors": js_errors, "net_errors": net_errors}
-
-                out_dir = ARTIFACT_DIR / "chromium_real"
-                out_dir.mkdir(parents=True, exist_ok=True)
-
-                # Measure diagnostics-OFF normal browser frame time (20 rAF intervals)
-                raf_res = await send("Runtime.evaluate", {
-                    "expression": """new Promise(resolve => {
-                        const dts = []; let last = performance.now();
-                        function step(now) {
-                            dts.push(now - last); last = now;
-                            if (dts.length >= 20) { dts.sort((a,b)=>a-b); resolve(JSON.stringify({median_ms: Number(dts[10].toFixed(2))})); }
-                            else requestAnimationFrame(step);
-                        }
-                        requestAnimationFrame(step);
-                    })""",
-                    "awaitPromise": True,
-                    "returnByValue": True,
-                })
-                raf_diag_off = json.loads(raf_res.get("result", {}).get("result", {}).get("value") or "{}")
-
-                # Case 1: Pre-cast (not triggered)
-                qo_before = await send("Runtime.evaluate", {
-                    "expression": "window.__vwDiag.quickObserve({anonymous: true}).then(r => JSON.stringify(r))",
-                    "awaitPromise": True,
-                    "returnByValue": True,
-                })
-                te_notrig = await send("Runtime.evaluate", {
-                    "expression": "window.__vwDiag.targetedEvidence('jacobs_ladder:none', {anonymous: true}).then(r => JSON.stringify(r))",
-                    "awaitPromise": True,
-                    "returnByValue": True,
-                })
-
-                # Case 2: Cast Yuta's real domain (key '5') and wait for active jacobs_ladder:* instance
-                await send("Runtime.evaluate", {
-                    "expression": "window.dispatchEvent(new KeyboardEvent('keydown', {key: '5', code: 'Digit5', bubbles: true})); setTimeout(() => window.dispatchEvent(new KeyboardEvent('keyup', {key: '5', code: 'Digit5', bubbles: true})), 120); 'dispatched'",
-                    "returnByValue": True,
-                })
-                milestones["cast_5_dispatched"] = True
-                ladder_inst_id = None
-                for _ in range(30):
-                    await asyncio.sleep(0.25)
-                    q_poll = await send("Runtime.evaluate", {
-                        "expression": "window.__vwDiag.quickObserve({anonymous: false}).then(r => JSON.stringify(r))",
-                        "awaitPromise": True,
-                        "returnByValue": True,
-                    })
-                    qd = json.loads(q_poll.get("result", {}).get("result", {}).get("value") or "{}")
-                    for obj in qd.get("objects", []):
-                        iid = str(obj.get("instance_id") or "")
-                        if iid.startswith("jacobs_ladder:") and iid != "jacobs_ladder:none" and obj.get("mesh_submitted"):
-                            ladder_inst_id = iid
-                            break
-                    if ladder_inst_id:
-                        break
-                milestones["ladder_instance_found"] = ladder_inst_id
-
-                # Capture live arena screenshot via WebGL canvas (avoids SwiftShader CDP compositor timeout)
-                canvas_res = await send("Runtime.evaluate", {
-                    "expression": "window.__vwDiag.captureCanvasDataUrl()",
-                    "returnByValue": True,
-                })
-                data_url = str(canvas_res.get("result", {}).get("result", {}).get("value") or "")
-                if data_url.startswith("data:image/png;base64,"):
-                    (out_dir / "playtest_arena.png").write_bytes(base64.b64decode(data_url.split(",", 1)[1]))
-                    milestones["arena_screenshot_saved"] = True
-
-                # Capture real same-frame 3-pass ON_1 -> OFF -> ON_2 for Jacob's Ladder
-                te_ladder = None
-                if ladder_inst_id:
-                    te_res = await send("Runtime.evaluate", {
-                        "expression": f"window.__vwDiag.targetedEvidence({json.dumps(ladder_inst_id)}, {{anonymous: true, includeRawCapture: true}}).then(r => JSON.stringify(r))",
-                        "awaitPromise": True,
-                        "returnByValue": True,
-                    })
-                    te_ladder = json.loads(te_res.get("result", {}).get("result", {}).get("value") or "{}")
-                    raw_cap = te_ladder.pop("_raw_capture", None) or {}
-                    px = raw_cap.get("pixels") or {}
-                    if px.get("on1_b64") and px.get("off_b64") and px.get("on2_b64"):
-                        pw, ph = int(px["width"]), int(px["height"])
-                        b_on1 = base64.b64decode(px["on1_b64"])
-                        b_off = base64.b64decode(px["off_b64"])
-                        b_on2 = base64.b64decode(px["on2_b64"])
-                        _save_rgba_png(out_dir / "on1.png", b_on1, pw, ph)
-                        _save_rgba_png(out_dir / "off.png", b_off, pw, ph)
-                        _save_rgba_png(out_dir / "on2.png", b_on2, pw, ph)
-                        _save_diff_png(out_dir / "diff.png", b_on1, b_off, pw, ph)
-                        (out_dir / "engine_event.json").write_text(json.dumps(te_ladder.get("engine_truth"), ensure_ascii=False, indent=2), encoding="utf-8")
-                        (out_dir / "anonymous_text.txt").write_text(str(te_ladder.get("summary_text") or ""), encoding="utf-8")
-                        milestones["three_pass_saved"] = True
-
-                return {
-                    "status": "PASS" if milestones.get("three_pass_saved") else "PARTIAL",
-                    "milestones": milestones,
-                    "browser_normal_frame_diag_off_ms": raf_diag_off.get("median_ms"),
-                    "quick_observe_before_cast": json.loads(qo_before["result"]["result"]["value"]),
-                    "not_triggered_verdict": json.loads(te_notrig["result"]["result"]["value"]).get("verdict"),
-                    "ladder_targeted_evidence": te_ladder,
-                    "js_errors": js_errors,
-                    "artifacts_dir": str(out_dir.relative_to(REPO_ROOT)),
-                }
-
-        return asyncio.run(_drive())
-    finally:
-        if chrome:
-            chrome.terminate()
-            try:
-                chrome.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                chrome.kill()
-        srv.terminate()
-        try:
-            srv.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            srv.kill()
+    if __package__:
+        from .visual_browser import run
+    else:
+        from visual_browser import run
+    return run(ARTIFACT_DIR, _free_port(), timeout_s)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--chromium", action="store_true", help="Run real Chromium /playtest acceptance via CDP")
+    parser.add_argument("--chromium", action="store_true", help="Run real /playtest acceptance via Playwright (Edge on Windows)")
     parser.add_argument("--chromium-timeout", type=float, default=45.0, help="Readiness timeout in seconds for --chromium")
     args = parser.parse_args()
 
@@ -1117,12 +901,12 @@ def main() -> int:
         report["chromium_real_browser"] = run_chromium_playtest_acceptance(timeout_s=args.chromium_timeout)
     else:
         report["chromium_real_browser"] = "UNVERIFIED (not run; pass --chromium on host with real browser)"
-    report["windows"] = "UNTESTED"
+    report["platform"] = sys.platform
 
     ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
     (ARTIFACT_DIR / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(report, ensure_ascii=False, indent=2))
-    return 0
+    return int(args.chromium and report["chromium_real_browser"]["status"] != "PASS")
 
 
 if __name__ == "__main__":

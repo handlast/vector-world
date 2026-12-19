@@ -3038,7 +3038,7 @@ async def websocket_endpoint(websocket: WebSocket):
     seen_cut_pulses: set[tuple[str, float, int]] = set()
     surfaces_delta = vector_surface_relief.SurfaceStream() if websocket.query_params.get("surfaceDelta") == "1" else None
     evidence_tracker = visual_evidence.EngineEvidenceTracker()
-    evidence_history_by_instance: dict[str, list[dict]] = {}
+    evidence_history_by_instance: dict[tuple[str, str], list[dict]] = {}
     last_evidence_frame: dict | None = None
     try:
         previous = time.perf_counter()
@@ -3058,7 +3058,7 @@ async def websocket_endpoint(websocket: WebSocket):
                     if _cmd_kind == "visual_quick_observe":
                         _rsnap = command.get("render_snapshot") if isinstance(command.get("render_snapshot"), dict) else None
                         _ef = (
-                            evidence_tracker.lookup(_rsnap.get("epoch"), _rsnap.get("state_seq"))
+                            evidence_tracker.lookup(_rsnap.get("epoch"), _rsnap.get("state_seq"), observe=True)
                             if _rsnap is not None else last_evidence_frame
                         ) or last_evidence_frame or {"epoch": evidence_tracker.epoch, "state_seq": evidence_tracker.state_seq, "terrain_version": evidence_tracker.terrain_version, "expects_vector_frame": False, "sim_t": 0.0, "instances": {}}
                         _qres = visual_evidence.compile_quick_observe(
@@ -3077,7 +3077,9 @@ async def websocket_endpoint(websocket: WebSocket):
                         )
                         if _ef is None:
                             _ef = last_evidence_frame or {"epoch": evidence_tracker.epoch, "state_seq": evidence_tracker.state_seq, "terrain_version": evidence_tracker.terrain_version, "expects_vector_frame": False, "sim_t": 0.0, "instances": {}}
-                        _prev = evidence_history_by_instance.get(_inst, [])
+                        _source = (_ef["instances"].get(_inst) or {}).get("event_id")
+                        _key = (_inst, _source)
+                        _prev = evidence_history_by_instance.get(_key, [])
                         _tres = visual_evidence.compile_targeted_evidence(
                             engine_frame=_ef,
                             render_capture=_rcap,
@@ -3089,7 +3091,7 @@ async def websocket_endpoint(websocket: WebSocket):
                         )
                         if _tres.get("pixel_truth", {}).get("status") == "DIFF_DETECTED":
                             _prev.append(_tres)
-                            evidence_history_by_instance[_inst] = _prev[-8:]
+                            evidence_history_by_instance[_key] = _prev[-8:]
                         await websocket.send_json({"type": "ack", "command": "visual_targeted_evidence", "ok": True, **_tres})
                         continue
                     prior_walk = bridge._walk_intent

@@ -1,10 +1,6 @@
 /**
  * Skill-Agnostic Player-Exit Visual Evidence Sampler (Three-Fact Separation).
  *
- * Works identically for Jacob's Ladder (`jacobs_ladder:*`), Reversal Red flight
- * (`red_flight:*`), Reversal Red impact (`red_impact:*`), and any future isolated
- * render target registered in `EvidenceTargetRegistry`.
- *
  * Guarantees:
  * - Zero overhead when diagnostics are disabled (0 extra draws, 0 readbacks, 0 scans).
  * - On-demand locked-frame 3-pass `ON_1 -> ONLY_TARGET_OFF -> RESTORE (ON_2)` through
@@ -74,13 +70,14 @@ export function hashCameraPose(camera) {
 }
 
 async function _readRtPixels(renderer, rt, w, h, preferAsync) {
-  const buf = new Uint8Array(w * h * 4);
-  if (preferAsync && typeof renderer.readRenderTargetPixelsAsync === "function") {
-    await renderer.readRenderTargetPixelsAsync(rt, 0, 0, w, h, buf);
-    return { buf, mode: "readRenderTargetPixelsAsync" };
-  }
-  renderer.readRenderTargetPixels(rt, 0, 0, w, h, buf);
-  return { buf, mode: "readRenderTargetPixelsSync" };
+  // Composer output is RGBA16F. WebGL requires a matching readback type.
+  const half = rt.texture?.type === THREE.HalfFloatType;
+  const raw = half ? new Uint16Array(w * h * 4) : new Uint8Array(w * h * 4);
+  const asyncRead = preferAsync && typeof renderer.readRenderTargetPixelsAsync === "function";
+  if (asyncRead) await renderer.readRenderTargetPixelsAsync(rt, 0, 0, w, h, raw);
+  else renderer.readRenderTargetPixels(rt, 0, 0, w, h, raw);
+  const buf = half ? Uint8ClampedArray.from(raw, x => 255 * THREE.DataUtils.fromHalfFloat(x)) : raw;
+  return { buf, mode: asyncRead ? "readRenderTargetPixelsAsync" : "readRenderTargetPixelsSync" };
 }
 
 function _downsampleTopDown(src, srcW, srcH, dstW, dstH) {
@@ -101,10 +98,6 @@ function _downsampleTopDown(src, srcW, srcH, dstW, dstH) {
   return dst;
 }
 
-/**
- * Unified Render-Target Registry: every skill (Jacob's Ladder, Reversal Red flight,
- * Reversal Red impact, etc.) binds its live instance_id -> isolated Three.js node here.
- */
 export class EvidenceTargetRegistry {
   constructor() {
     this._entries = new Map();
@@ -112,16 +105,22 @@ export class EvidenceTargetRegistry {
   clear() {
     this._entries.clear();
   }
-  register({ instanceId, skill, phase, node, isolatedTargetOnly, drawnInstances = null }) {
+  register({ instanceId, sourceEventId, phase, node, parts = [node], isolatedTargetOnly, drawnInstances = null }) {
     if (!instanceId) return;
-    this._entries.set(String(instanceId), {
-      instanceId: String(instanceId),
-      skill: String(skill || "unknown"),
-      phase: String(phase || "active"),
-      node: node || null,
-      isolatedTargetOnly: Boolean(isolatedTargetOnly),
-      drawnInstances,
-    });
+    const id = String(instanceId);
+    const nodes = [...new Set(parts.filter(Boolean))];
+    const entry = {
+      instanceId: id, sourceEventId, phase, node: nodes[0], nodes, drawnInstances,
+      isolatedTargetOnly: isolatedTargetOnly === true && nodes.length > 0,
+    };
+    // A parent toggle also hides its descendants. Deny both conflicting claims.
+    for (const other of this._entries.values()) {
+      if (id === other.instanceId || nodes.some(a => other.nodes.some(b =>
+        a === b || a.getObjectById?.(b.id) || b.getObjectById?.(a.id)))) {
+        entry.isolatedTargetOnly = other.isolatedTargetOnly = false;
+      }
+    }
+    this._entries.set(id, entry);
   }
   get(instanceId) {
     return this._entries.get(String(instanceId)) || null;
@@ -139,6 +138,7 @@ export class EvidenceTargetRegistry {
       let zone = null;
       if (meshSubmitted && camera) {
         node.updateMatrixWorld?.(true);
+        if (node.isInstancedMesh) node.computeBoundingBox();
         _box.setFromObject(node);
         if (!_box.isEmpty()) {
           _box.getCenter(_center);
@@ -151,7 +151,7 @@ export class EvidenceTargetRegistry {
       }
       instances.push({
         instance_id: ent.instanceId,
-        skill: ent.skill,
+        source_event_id: ent.sourceEventId,
         phase: ent.phase,
         isolated_target_only: ent.isolatedTargetOnly,
         mesh_submitted: meshSubmitted,
@@ -174,7 +174,7 @@ export class EvidenceTargetRegistry {
 export async function captureLockedFrameThreePass({
   renderer,
   camera,
-  entry,
+  registry, instanceId,
   frameMeta = {},
   useComposer = false,
   fpsViewmodelIncluded = true,
@@ -185,6 +185,7 @@ export async function captureLockedFrameThreePass({
 }) {
   const t0 = performance.now();
   const camBefore = hashCameraPose(camera);
+  const entry = registry.get(instanceId);
   const node = entry?.node || null;
   const isolated = entry?.isolatedTargetOnly === true;
   const drawn = entry?.drawnInstances != null
@@ -198,6 +199,8 @@ export async function captureLockedFrameThreePass({
     render_frame_id: frameMeta.render_frame_id ?? null,
     rendered_terrain_version: frameMeta.rendered_terrain_version ?? null,
     instance_id: entry?.instanceId ?? null,
+    source_event_id: entry?.sourceEventId ?? null,
+    part_ids: entry?.nodes.map(part => part.uuid) ?? [],
     isolated_target_only: isolated,
     mesh_submitted: meshSubmitted,
     drawn_instances: drawn,
@@ -211,7 +214,7 @@ export async function captureLockedFrameThreePass({
   };
 
   // Refuse to toggle non-isolated targets or missing camera/renderer
-  if (!isolated || !meshSubmitted || !renderer || typeof renderExitToTarget !== "function" || !camBefore) {
+  if (!entry?.sourceEventId || !isolated || !meshSubmitted || !renderer || typeof renderExitToTarget !== "function" || !camBefore) {
     base.capture_ms = Number((performance.now() - t0).toFixed(2));
     return base;
   }
@@ -220,13 +223,12 @@ export async function captureLockedFrameThreePass({
   const h = Math.max(18, Math.min(256, Math.floor(Number(sampleHeight) || 72)));
   const rt = _getCaptureRt(w, h);
   const prevRt = typeof renderer.getRenderTarget === "function" ? renderer.getRenderTarget() : null;
-  const prevVis = node.visible;
+  const restore = entry.nodes.map(part => [part, part.visible]);
   let readMode = "none";
   let on1Raw, offRaw, on2Raw;
   let actualW = w, actualH = h;
 
   try {
-    node.visible = true;
     const rt1 = renderExitToTarget(rt) || rt;
     actualW = rt1.width || w;
     actualH = rt1.height || h;
@@ -234,17 +236,17 @@ export async function captureLockedFrameThreePass({
     on1Raw = r1.buf;
     readMode = r1.mode;
 
-    node.visible = false;
+    for (const [part] of restore) part.visible = false;
     const rt2 = renderExitToTarget(rt) || rt;
     const r2 = await _readRtPixels(renderer, rt2, actualW, actualH, preferAsync);
     offRaw = r2.buf;
 
-    node.visible = true;
+    for (const [part, visible] of restore) part.visible = visible;
     const rt3 = renderExitToTarget(rt) || rt;
     const r3 = await _readRtPixels(renderer, rt3, actualW, actualH, preferAsync);
     on2Raw = r3.buf;
   } finally {
-    node.visible = prevVis;
+    for (const [part, visible] of restore) part.visible = visible;
     if (typeof renderer.setRenderTarget === "function") {
       renderer.setRenderTarget(prevRt);
     }

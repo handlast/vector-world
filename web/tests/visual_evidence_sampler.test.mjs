@@ -132,6 +132,7 @@ async function testUnifiedThreePassAndFailClosed() {
     instanceId: "jacobs_ladder:sukuna",
     skill: "jacobs_ladder",
     phase: "active",
+    sourceEventId: "event-1",
     node: ladderNode,
     isolatedTargetOnly: true,
     drawnInstances: 7,
@@ -140,6 +141,7 @@ async function testUnifiedThreePassAndFailClosed() {
     instanceId: "red_flight:red_1",
     skill: "reversal_red",
     phase: "flight",
+    sourceEventId: "event-2",
     node: redFlightNode,
     isolatedTargetOnly: true,
     drawnInstances: 1,
@@ -148,7 +150,8 @@ async function testUnifiedThreePassAndFailClosed() {
     instanceId: "shared_unisolated:other",
     skill: "jacobs_ladder",
     phase: "active",
-    node: ladderNode,
+    node: ladderNode.clone(),
+    sourceEventId: "event-3",
     isolatedTargetOnly: false,
     drawnInstances: 7,
   });
@@ -182,7 +185,7 @@ async function testUnifiedThreePassAndFailClosed() {
   const capBad = await captureLockedFrameThreePass({
     renderer,
     camera,
-    entry: registry.get("shared_unisolated:other"),
+    registry, instanceId: "shared_unisolated:other",
     frameMeta: { epoch: 1, state_seq: 10, render_frame_id: 42, rendered_terrain_version: 2 },
     renderExitToTarget: (rt) => {
       renderer.setRenderTarget(rt);
@@ -198,7 +201,7 @@ async function testUnifiedThreePassAndFailClosed() {
   const capLadder = await captureLockedFrameThreePass({
     renderer,
     camera,
-    entry: registry.get("jacobs_ladder:sukuna"),
+    registry, instanceId: "jacobs_ladder:sukuna",
     frameMeta: { epoch: 1, state_seq: 10, render_frame_id: 42, rendered_terrain_version: 2 },
     useComposer: true,
     fpsViewmodelIncluded: true,
@@ -218,7 +221,7 @@ async function testUnifiedThreePassAndFailClosed() {
   const capRed = await captureLockedFrameThreePass({
     renderer,
     camera,
-    entry: registry.get("red_flight:red_1"),
+    registry, instanceId: "red_flight:red_1",
     frameMeta: { epoch: 1, state_seq: 10, render_frame_id: 42, rendered_terrain_version: 2 },
     useComposer: true,
     fpsViewmodelIncluded: true,
@@ -233,6 +236,19 @@ async function testUnifiedThreePassAndFailClosed() {
   assert.equal(capRed.pixels.on1_b64, capRed.pixels.on2_b64);
   assert.equal(redFlightNode.visible, true);
 
+  const group = new THREE.Group();
+  const child = new THREE.Mesh();
+  group.add(child);
+  for (const [id, node] of [["a", group], ["b", child]]) {
+    registry.register({instanceId:id, sourceEventId:id, node, isolatedTargetOnly:true});
+  }
+  for (const id of ["a", "b"]) {
+    const reject = await captureLockedFrameThreePass({
+      registry, instanceId:id, renderer, camera,
+      renderExitToTarget: () => assert.fail("Shared node must never be toggled"),
+    });
+    assert.equal(reject.pixels, null);
+  }
   console.log("PASS testUnifiedThreePassAndFailClosed");
 }
 

@@ -1,0 +1,107 @@
+"""Isolated loopback test process. No game endpoints or command handlers added."""
+
+import json
+import sys
+import time
+import uuid
+from pathlib import Path
+
+import uvicorn
+import web_bridge as game
+
+
+def log(**data):
+    with (Path(sys.argv[2]) / "events.jsonl").open("a", encoding="utf8") as f:
+        print(json.dumps(data, ensure_ascii=False), file=f)
+
+
+class PracticeSources(game.visual_evidence.GameEffectSources):
+    def collect(self, bridge, public_state, sim_t):
+        sources = super().collect(bridge, public_state, sim_t)
+        if bridge.prop:
+            sources[bridge.prop["instance_id"]] = bridge.prop
+        return sources
+
+
+class Practice(game.ArenaBridge):
+    slow_until = 0
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.player = self._duelist("yuta_okkotsu") or self._duelist("gojo_satoru")
+        self.partner = self._duelist("ryomen_sukuna")
+        # A real scene prop, no skill or hit event. Retire it before combat.
+        self.prop = None
+        if self.player.preset == "gojo_satoru":
+            self.prop = dict(
+                instance_id="prop",
+                event_id=uuid.uuid4().hex,
+                phase="placed",
+                effect_active=True,
+                position=[-2, 2, -2],
+            )
+            log(placed=self.prop)
+        self.player._player_controlled = True
+        self.partner._course_dummy = True
+        self.player.anchor = (-7.0, 0.0)
+        self.partner.anchor = (7.0, 0.0)
+        log(
+            player=self.player.identifier,
+            target=self.partner.identifier,
+            positions=[self.player.anchor, self.partner.anchor],
+            scene=self.scene_id,
+        )
+
+    def public_state(self, **kwargs):
+        state = super().public_state(**kwargs)
+        state["practice_prop"] = self.prop
+        return state
+
+    def apply_live_command(self, command):
+        result = super().apply_live_command(command)
+        if command.get("skill_key"):
+            self.prop = None
+            log(input=command, ack=result, tick=self.tick, sim_t=self.game.elapsed)
+            if result.get("ok"):
+                self.slow_until = self.game.elapsed + (1.5 if self.game.domain_manager.active else 0)
+        return result
+
+    def advance(self, dt):
+        self.partner.anchor = (7.0, 0.0)
+        # Manual idle ownership also suppresses the AI's automatic domain counter.
+        self.partner._player_controlled = True
+        flying = self.game.combat_feel.projectiles
+        if flying:
+            self.slow_until = self.game.elapsed + 0.2
+        if self.game.elapsed < self.slow_until:
+            time.sleep(0.22 if flying else 0.12)  # pace short-lived frames for an external observer
+            dt = 1 / 120 if flying else 1 / 60
+        super().advance(dt)
+        self.partner.anchor = (7.0, 0.0)
+
+
+class Recorder(game.visual_evidence.EngineEvidenceTracker):
+    def record_frame(self, **kwargs):
+        stamp, frame = super().record_frame(**kwargs)
+        if frame["instances"]:
+            public = kwargs["public_state"]
+            bridge = kwargs["bridge"]
+            log(
+                frame=frame,
+                projectiles=public["projectile_events"],
+                shots=public["projectiles"],
+                player=bridge.player.identifier,
+                partner=bridge.partner.anchor,
+                contacts=[
+                    dict(owner=d.owner_id, domain=d.spec.domain_id, times=d.last_contact_at)
+                    for d in bridge.game.domain_manager.active.values()
+                ],
+            )
+        return stamp, frame
+
+
+if __name__ == "__main__":
+    game.visual_evidence.GameEffectSources = PracticeSources
+    game.ArenaBridge = Practice
+    game.visual_evidence.EngineEvidenceTracker = Recorder
+    uvicorn.run(game.app, host="127.0.0.1", port=int(sys.argv[1]), log_level="warning")

@@ -217,6 +217,22 @@ let evidenceRenderFrameId = 0;
 let evidenceStateStamp = null;
 let evidenceAppliedTerrainVersion = 0;
 let evidenceCaptureBusy = false;
+let evidenceQueue = null;
+let nextEvidenceFrame = null;
+
+// Keep both animation and incoming state/vector pairs at the rendered boundary.
+// Diagnostic ACK listeners stay live. Replay the original callbacks in order.
+async function holdEvidenceFrame(read) {
+  if (evidenceQueue) throw new Error("Frame already locked");
+  evidenceQueue = [];
+  try {
+    return await read();
+  } finally {
+    const pending = evidenceQueue;
+    evidenceQueue = null;
+    for (const apply of pending) apply();
+  }
+}
 
 function resetVisualEvidenceState() {
   evidenceStateStamp = null;
@@ -224,14 +240,22 @@ function resetVisualEvidenceState() {
   evidenceRegistry.clear();
 }
 
+const effectBindings = [bindContacts, bindProjectiles];
+
 function syncVisualEvidenceTargets() {
   evidenceRegistry.clear();
+  const register = entry => evidenceRegistry.register({
+    ...entry, sourceEventId: evidenceStateStamp?.sources?.[entry.instanceId],
+  });
+  for (const bind of effectBindings) bind(register);
+}
+
+function bindContacts(register) {
   const ladderDiag = bondEffects.getJacobsLadderDiag?.();
   if (ladderDiag?.mesh && ladderDiag.contacts.length > 0) {
     for (const c of ladderDiag.contacts) {
-      evidenceRegistry.register({
+      register({
         instanceId: `jacobs_ladder:${c.targetId}`,
-        skill: "jacobs_ladder",
         phase: "active",
         node: ladderDiag.mesh,
         isolatedTargetOnly: ladderDiag.isolatedTargetOnly,
@@ -239,22 +263,23 @@ function syncVisualEvidenceTargets() {
       });
     }
   }
+}
+
+function bindProjectiles(register) {
   for (const [id, obj] of projectiles) {
     if (obj?.skill !== "reversal_red") continue;
-    evidenceRegistry.register({
+    register({
       instanceId: `red_flight:${id}`,
-      skill: "reversal_red",
       phase: "flight",
-      node: obj.group,
+      parts: [obj.group, obj.trail],
       isolatedTargetOnly: true,
       drawnInstances: obj.group?.visible ? 1 : 0,
     });
   }
   for (const fx of redResolution.pool || []) {
     if (!fx?.mesh?.visible || !Number.isInteger(fx.seq) || !fx.eventId) continue;
-    evidenceRegistry.register({
+    register({
       instanceId: `red_impact:${fx.seq}:${fx.eventId}`,
-      skill: "reversal_red",
       phase: "impact_tail",
       node: fx.mesh,
       isolatedTargetOnly: true,
@@ -3107,6 +3132,10 @@ const freezeDiag = createFreezeDiag(
     || (() => { try { return localStorage.getItem("vw_diag") === "1"; } catch { return false; } })()
 );
 window.__vwDiag = {
+  withRenderedFrame: read => new Promise((resolve, reject) => {
+    if (nextEvidenceFrame || evidenceQueue) return reject(new Error("Frame already requested"));
+    nextEvidenceFrame = () => holdEvidenceFrame(read).then(resolve, reject);
+  }),
   isEnabled: () => freezeDiag.isEnabled(),
   setEnabled(on) {
     freezeDiag.setEnabled(on);
@@ -3164,6 +3193,9 @@ window.__vwDiag = {
     }));
   }),
   targetedEvidence: async (instanceId, options = {}) => {
+    if (!evidenceQueue) {
+      return window.__vwDiag.withRenderedFrame(() => window.__vwDiag.targetedEvidence(instanceId, options));
+    }
     const ws = socket;
     if (ws?.readyState !== WebSocket.OPEN) throw new Error("Arena socket is not connected");
     if (evidenceCaptureBusy) throw new Error("Evidence capture already in progress");
@@ -3171,14 +3203,13 @@ window.__vwDiag = {
     let renderCapture;
     try {
       syncVisualEvidenceTargets();
-      const entry = evidenceRegistry.get(instanceId);
       const defaultComposer = (!courseMatch && currentScene !== "tokyo_10km" && currentScene !== SCRAMBLE && currentScene !== SHIBUYA_WARD) || route.has("bloom") || worldSlashFx.negative.mesh.visible;
       const useComposer = worldSlashFx.negative.mesh.visible || visualBench.shouldUseComposer(defaultComposer);
       const fpsOn = cameraMode === "player" && !skillAB.active;
       renderCapture = await captureLockedFrameThreePass({
         renderer,
         camera,
-        entry,
+        registry: evidenceRegistry, instanceId,
         frameMeta: {
           epoch: evidenceStateStamp?.epoch ?? null,
           state_seq: evidenceStateStamp?.state_seq ?? null,
@@ -3252,7 +3283,11 @@ function connectWebSocket() {
     ui.socketStatus.textContent = "规则引擎在线";
     skillAB.connect(true);
   });
-  connection.addEventListener("message", (event) => {
+  connection.addEventListener("message", event => {
+    if (evidenceQueue) evidenceQueue.push(() => applyMessage(event));
+    else applyMessage(event);
+  });
+  function applyMessage(event) {
     if (socket !== connection) return;
     if (event.data instanceof ArrayBuffer) {
       freezeDiag.onVecFrame(event.data.byteLength);
@@ -3492,7 +3527,7 @@ function connectWebSocket() {
         }
       }, SCENE_FRAME_TIMEOUT);
     }
-  });
+  }
   connection.addEventListener("close", () => {
     if (socket !== connection) return;
     clearTimeout(sceneFrameTimer);
@@ -3877,7 +3912,7 @@ function renderArenaFrame() {
 
 function animate() {
   requestAnimationFrame(animate);
-  if (evidenceCaptureBusy) return;
+  if (evidenceCaptureBusy || evidenceQueue) return;
   const frameStart = performance.now();
   const dt = Math.min(0.05, clock.getDelta());
   updateCamera(dt); // Select the POV before deciding which world model to hide.
@@ -4029,6 +4064,11 @@ function animate() {
     firstStateReceived && !skillAB.active && !visualBench.isBenchmarkRunning() &&
     (cameraMode === "player" || cameraMode === "spectate"));
   renderArenaFrame();
+  if (nextEvidenceFrame) {
+    const run = nextEvidenceFrame;
+    nextEvidenceFrame = null;
+    run();
+  }
   visualBench.tick(interval);
   lastVisualBenchFrameAt = frameStart;
   performanceProbe.renderedFrames += 1;

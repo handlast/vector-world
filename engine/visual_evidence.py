@@ -17,13 +17,15 @@ Strict three-fact separation (single source of truth for structured data & text)
 from __future__ import annotations
 
 import base64
-from dataclasses import dataclass, field
 from typing import Any
+
+if __package__:
+    from .visual_sources import GameEffectSources
+else:
+    from visual_sources import GameEffectSources
 
 TOTAL_DELTA_THRESHOLD = 12
 CORE_DELTA_FLOOR = 48
-RESTORE_MAX_DELTA_TOL = 2
-RESTORE_DRIFT_PCT_TOL = 0.1
 
 
 def _classify_hue_zh(r: int, g: int, b: int) -> tuple[str, str]:
@@ -87,36 +89,22 @@ def _decode_rgba(raw: Any, expected_len: int) -> bytes | None:
 
 
 class EngineEvidenceTracker:
-    """Tracks correlated engine truth per WebSocket session without touching VEC1 layout.
-
-    Distinguishes:
-    - Domain open (`domain_open_no_hit`) vs brand-new ladder hit (`new_hit`) vs
-      continuing hit (`sustained`) vs dissipating tail (`fade_residue`).
-    - Reversal Red flight (`red_flight:{proj_id}`) vs impact burst (`red_impact:{seq}:{proj_id}`),
-      keeping adjacent casts strictly separated by unique `instance_id` and `event_id`.
-    """
+    """Tracks correlated engine truth per WebSocket session without touching VEC1 layout."""
 
     def __init__(self) -> None:
         self.epoch: int = 1
         self.state_seq: int = 0
         self.terrain_version: int = 0
-        self._event_counter: int = 0
-        self._prev_ladder_contacts: dict[tuple[str, str], float] = {}
-        self._active_ladder_events: dict[tuple[str, str], str] = {}
-        self._seen_red_impact_seqs: dict[int, str] = {}
+        self.sources = GameEffectSources(self.epoch)
+        self._observed: dict | None = None
         self._history: dict[tuple[int, int], dict[str, Any]] = {}
 
     def on_reset(self) -> None:
         self.epoch += 1
         self.terrain_version = 0
-        self._prev_ladder_contacts.clear()
-        self._active_ladder_events.clear()
-        self._seen_red_impact_seqs.clear()
+        self.sources = GameEffectSources(self.epoch)
+        self._observed = None
         self._history.clear()
-
-    def _next_event_id(self, skill: str, cast_id: str, target_id: str) -> str:
-        self._event_counter += 1
-        return f"ev:{self.epoch}:{self._event_counter}:{skill}:{cast_id}:{target_id}"
 
     def record_frame(
         self,
@@ -132,130 +120,13 @@ class EngineEvidenceTracker:
 
         tick = int(getattr(bridge, "tick", 0))
         sim_t = round(float(getattr(bridge.game, "elapsed", 0.0)), 4)
-        instances: dict[str, dict[str, Any]] = {}
-
-        # 1. Jacob's Ladder: actual hit-point event tracking (domain open != hit; recent window != new hit)
-        dm = getattr(bridge.game, "domain_manager", None)
-        active_doms = getattr(dm, "active", {}) or {}
-        yuta_inst = next(
-            (inst for inst in active_doms.values() if str(inst.spec.domain_id) == "authentic_mutual_love"),
-            None,
-        )
-        if yuta_inst is not None:
-            opened_at = round(float(getattr(yuta_inst, "opened_at", 0.0) or 0.0), 4)
-            cast_id = f"{yuta_inst.owner_id}:authentic_mutual_love:{opened_at}"
-            clashing = bool(getattr(yuta_inst, "clashing", False))
-            dom_sim_t = float(getattr(dm, "_sim_time", sim_t))
-            last_contacts = getattr(yuta_inst, "last_contact_at", None) or {}
-            any_target_entry = False
-            for tid, contact_t_raw in last_contacts.items():
-                tid_s = str(tid)
-                contact_t = float(contact_t_raw)
-                age = dom_sim_t - contact_t
-                key = (cast_id, tid_s)
-                prev_t = self._prev_ladder_contacts.get(key)
-                if not clashing and age < 0.16:
-                    if prev_t is None or (contact_t - prev_t) >= 0.16:
-                        phase = "new_hit"
-                        ev_id = self._next_event_id("jacobs_ladder", cast_id, tid_s)
-                        self._active_ladder_events[key] = ev_id
-                    else:
-                        phase = "sustained"
-                        ev_id = self._active_ladder_events.get(key) or self._next_event_id("jacobs_ladder", cast_id, tid_s)
-                    self._prev_ladder_contacts[key] = contact_t
-                    any_target_entry = True
-                    inst_id = f"jacobs_ladder:{tid_s}"
-                    instances[inst_id] = {
-                        "instance_id": inst_id,
-                        "skill": "jacobs_ladder",
-                        "event_id": ev_id,
-                        "cast_id": cast_id,
-                        "target_id": tid_s,
-                        "phase": phase,
-                        "triggered_this_frame": (phase == "new_hit"),
-                        "effect_active": True,
-                        "contact_at_s": round(contact_t, 4),
-                        "sim_t": sim_t,
-                    }
-                elif 0.16 <= age < 0.45:
-                    any_target_entry = True
-                    ev_id = self._active_ladder_events.get(key) or self._next_event_id("jacobs_ladder", cast_id, tid_s)
-                    inst_id = f"jacobs_ladder:{tid_s}"
-                    instances[inst_id] = {
-                        "instance_id": inst_id,
-                        "skill": "jacobs_ladder",
-                        "event_id": ev_id,
-                        "cast_id": cast_id,
-                        "target_id": tid_s,
-                        "phase": "fade_residue",
-                        "triggered_this_frame": False,
-                        "effect_active": False,
-                        "contact_at_s": round(contact_t, 4),
-                        "sim_t": sim_t,
-                    }
-            if not any_target_entry:
-                # Domain is open, but Jacob's Ladder has NOT hit anyone!
-                instances["jacobs_ladder:none"] = {
-                    "instance_id": "jacobs_ladder:none",
-                    "skill": "jacobs_ladder",
-                    "event_id": None,
-                    "cast_id": cast_id,
-                    "target_id": None,
-                    "phase": "suppressed_by_clash" if clashing else "domain_open_no_hit",
-                    "triggered_this_frame": False,
-                    "effect_active": False,
-                    "sim_t": sim_t,
-                }
-
-        # 2. Reversal Red (赫): zero Red-specific evidence logic — same instance table!
-        for proj in (public_state.get("projectiles") or ()):
-            if not isinstance(proj, dict) or proj.get("skill") != "reversal_red":
-                continue
-            pid = str(proj.get("id"))
-            inst_id = f"red_flight:{pid}"
-            instances[inst_id] = {
-                "instance_id": inst_id,
-                "skill": "reversal_red",
-                "event_id": f"ev:{self.epoch}:flight:reversal_red:{pid}",
-                "cast_id": pid,
-                "target_id": None,
-                "phase": "flight",
-                "triggered_this_frame": False,
-                "effect_active": True,
-                "position": proj.get("position"),
-                "sim_t": sim_t,
-            }
-        for ev in (public_state.get("projectile_events") or ()):
-            if not isinstance(ev, dict) or ev.get("skill") != "reversal_red":
-                continue
-            ev_seq = ev.get("seq")
-            if not isinstance(ev_seq, int):
-                continue
-            pid = str(ev.get("id") or ev_seq)
-            if ev_seq not in self._seen_red_impact_seqs:
-                self._seen_red_impact_seqs[ev_seq] = self._next_event_id("reversal_red", pid, str(ev.get("kind") or "impact"))
-                is_new = True
-            else:
-                is_new = False
-            inst_id = f"red_impact:{ev_seq}:{pid}"
-            instances[inst_id] = {
-                "instance_id": inst_id,
-                "skill": "reversal_red",
-                "event_id": self._seen_red_impact_seqs[ev_seq],
-                "cast_id": pid,
-                "target_id": str(ev.get("kind") or "red_impact"),
-                "phase": "impact_tail",
-                "triggered_this_frame": is_new,
-                "effect_active": True,
-                "position": ev.get("point"),
-                "sim_t": sim_t,
-            }
-
+        instances = self.sources.collect(bridge, public_state, sim_t)
         wire_stamp = {
             "epoch": self.epoch,
             "state_seq": self.state_seq,
             "terrain_version": self.terrain_version,
             "expects_vector_frame": bool(has_vector_bytes),
+            "sources": {iid: obj["event_id"] for iid, obj in instances.items() if obj.get("event_id")},
             "tick": tick,
             "sim_t": sim_t,
         }
@@ -268,10 +139,18 @@ class EngineEvidenceTracker:
             del self._history[next(iter(self._history))]
         return wire_stamp, full_frame
 
-    def lookup(self, epoch: Any, state_seq: Any) -> dict[str, Any] | None:
-        if not isinstance(epoch, int) or not isinstance(state_seq, int):
+    def lookup(self, epoch: Any, state_seq: Any, *, observe=False) -> dict[str, Any] | None:
+        if type(epoch) is not int or type(state_seq) is not int:
             return None
-        return self._history.get((epoch, state_seq))
+        key = (epoch, state_seq)
+        frame = self._history.get(key)
+        # GPU readback may outlast the rolling history. Pin one observed frame
+        # per socket, never a substitute from a newer tick or another epoch.
+        if self._observed and key == (self._observed["epoch"], self._observed["state_seq"]):
+            frame = self._observed
+        if observe:
+            self._observed = frame
+        return frame
 
 
 def analyze_three_pass_diff(
@@ -306,10 +185,10 @@ def analyze_three_pass_diff(
         o = idx * 4
         r1, g1, b1 = on1_rgba[o], on1_rgba[o + 1], on1_rgba[o + 2]
         r2, g2, b2 = on2_rgba[o], on2_rgba[o + 1], on2_rgba[o + 2]
-        rd = max(abs(r1 - r2), abs(g1 - g2), abs(b1 - b2))
+        rd = max(abs(r1 - r2), abs(g1 - g2), abs(b1 - b2), abs(on1_rgba[o + 3] - on2_rgba[o + 3]))
         if rd > restore_max_delta:
             restore_max_delta = rd
-        if rd > RESTORE_MAX_DELTA_TOL:
+        if rd:
             restore_drifted += 1
         d = max(abs(r1 - off_rgba[o]), abs(g1 - off_rgba[o + 1]), abs(b1 - off_rgba[o + 2]))
         deltas[idx] = d
@@ -317,8 +196,7 @@ def analyze_three_pass_diff(
             max_rgb_delta = d
 
     restore_drift_pct = round((restore_drifted / n) * 100.0, 3)
-    restore_stable = (restore_max_delta <= RESTORE_MAX_DELTA_TOL) or (restore_drift_pct <= RESTORE_DRIFT_PCT_TOL and restore_max_delta <= 8)
-    if not restore_stable:
+    if restore_max_delta:
         return {
             "status": "UNVERIFIED_UNSTABLE_RESTORE",
             "restore_stable": False,
@@ -512,8 +390,10 @@ def compile_quick_observe(
             "render_state": rstate,
         }
         if not anonymous:
-            row["skill"] = eng.get("skill") or ren.get("skill")
+            row["skill"] = eng.get("skill")
             row["event_id"] = eng.get("event_id")
+            row["source_event_id"] = ren.get("source_event_id")
+            row["cast_id"] = eng.get("cast_id")
         rows.append(row)
 
     return {
@@ -555,6 +435,11 @@ def compile_targeted_evidence(
         "state_seq": eng_seq,
         "terrain_version": eng_tv,
         "tick": engine_frame.get("tick"),
+        "position": (eng_inst or {}).get("position"),
+        "contact_at_s": (eng_inst or {}).get("contact_at_s"),
+        "owner_id": (eng_inst or {}).get("owner_id"),
+        "kind": (eng_inst or {}).get("kind"),
+        "target_kind": (eng_inst or {}).get("target_kind"),
         "sim_t": engine_frame.get("sim_t"),
         "instance_id": instance_id,
         "event_id": eng_inst.get("event_id") if isinstance(eng_inst, dict) else None,
@@ -638,6 +523,7 @@ def compile_targeted_evidence(
         "rendered_terrain_version": cap_tv,
         "terrain_synced": terrain_synced,
         "instance_id": anonymous_label if anonymous else (cap_iid or None),
+        "source_event_id": None if anonymous else render_capture.get("source_event_id"),
         "isolated_target_only": isolated,
         "mesh_submitted": bool(render_capture.get("mesh_submitted")),
         "drawn_instances": int(render_capture.get("drawn_instances") or 0),
@@ -653,7 +539,7 @@ def compile_targeted_evidence(
     if cap_iid != instance_id:
         return _finalize("UNVERIFIED_WRONG_INSTANCE", ren_truth, {
             "status": "UNVERIFIED_WRONG_INSTANCE",
-            "reason": f"requested instance_id != captured instance_id",
+            "reason": "requested instance_id != captured instance_id",
             "source": "provenance_gate",
         })
     if not isolated:
@@ -701,6 +587,12 @@ def compile_targeted_evidence(
             "status": "UNVERIFIED_TARGET_NOT_SUBMITTED",
             "reason": f"render_truth reports target was not submitted (mesh_submitted={ren_truth['mesh_submitted']}, drawn_instances={ren_truth['drawn_instances']})",
             "source": "provenance_gate",
+        })
+
+    if not ev_engine["event_id"] or render_capture.get("source_event_id") != ev_engine["event_id"]:
+        return _finalize("UNVERIFIED_SOURCE_EVENT", ren_truth, {
+            "status": "UNVERIFIED_SOURCE_EVENT", "source": "provenance_gate",
+            "reason": "missing or mismatched source event",
         })
 
     px_pkg = render_capture.get("pixels") if isinstance(render_capture.get("pixels"), dict) else None
@@ -833,7 +725,7 @@ def format_targeted_evidence(
     if px.get("status") != "DIFF_DETECTED":
         reason = f"（{px.get('reason')}）" if px.get("reason") else ""
         if verdict == "BELOW_DETECTION_THRESHOLD":
-            txt = f"{subj}：三遍差分结果低于检测条件（零差分，不能单凭零差分断言被遮挡）。来源：{px.get('source')} @ {frame_tag}。"
+            txt = f"{subj}：三遍差分结果低于检测条件（不能单凭零差分断言被遮挡）。来源：{px.get('source')} @ {frame_tag}。"
         elif verdict == "NOT_TRIGGERED":
             txt = f"{subj}：本帧未触发且未提交渲染。来源：{px.get('source')} @ {frame_tag}。"
         else:
