@@ -443,16 +443,38 @@ def compile_quick_observe(
     }
 
 
+_MEASURED_STATUSES = {"DIFF_DETECTED", "BELOW_DETECTION_THRESHOLD", "ZERO_PIXEL_DIFF"}
+
+
 def observation_facts(record):
     """Read measurements independently, including v1 archives with an ambiguous verdict."""
     render = record.get("render_truth") or {}
     pixels = record.get("pixel_truth") or {}
+    engine = record.get("engine_truth") or {}
     submitted = render.get("mesh_submitted")
-    if (render.get("instance_id") != record.get("instance_id")
+    iid = record.get("instance_id")
+    if (type(submitted) is not bool or not iid or render.get("instance_id") != iid
+            or engine.get("instance_id", iid) != iid
             or record.get("verdict") == "UNVERIFIED_WRONG_INSTANCE"):
         submitted = None
-    valid = (pixels.get("status") in {"DIFF_DETECTED", "BELOW_DETECTION_THRESHOLD", "ZERO_PIXEL_DIFF"}
-             and pixels.get("restore_stable") is True and type(pixels.get("max_rgb_delta")) is int)
+    # Anonymous records drop the engine identifiers only after validating the capture.
+    source = engine.get("event_id")
+    render_source = render.get("source_event_id")
+    source_matches = ((isinstance(source, str) and bool(source) and source == render_source)
+                      or ("instance_id" not in engine and "event_id" not in engine
+                          and "source_event_id" in render and render_source is None))
+    drawn = render.get("drawn_instances")
+    delta = pixels.get("max_rgb_delta")
+    status = pixels.get("status")
+    valid = (
+        submitted is True and render.get("isolated_target_only") is True
+        and type(drawn) is int and drawn > 0
+        and source_matches
+        and status in _MEASURED_STATUSES and pixels.get("restore_stable") is True
+        and type(delta) is int and 0 <= delta <= 255
+        and (status != "ZERO_PIXEL_DIFF" or delta == 0)
+        and (status != "DIFF_DETECTED" or delta > 0)
+    )
     return {"mesh_submitted": submitted, "sample_valid": valid,
             "rgb_diff_nonzero": pixels["max_rgb_delta"] > 0 if valid else None}
 
@@ -579,7 +601,7 @@ def compile_targeted_evidence(
         "source_event_id": None if anonymous else render_capture.get("source_event_id"),
         "isolated_target_only": isolated,
         "mesh_submitted": render_capture.get("mesh_submitted") if type(render_capture.get("mesh_submitted")) is bool else None,
-        "drawn_instances": int(render_capture.get("drawn_instances") or 0),
+        "drawn_instances": render_capture.get("drawn_instances") if _is_int(render_capture.get("drawn_instances")) else 0,
         "postprocessing_active": bool(render_capture.get("postprocessing_active")),
         "fps_viewmodel_included": bool(render_capture.get("fps_viewmodel_included", True)),
         "camera_locked": cam_valid,
@@ -632,7 +654,8 @@ def compile_targeted_evidence(
             "source": "provenance_gate",
         })
 
-    if not ev_engine["effect_active"] and not ev_engine["triggered_this_frame"] and not ren_truth["mesh_submitted"]:
+    if (not ev_engine["effect_active"] and not ev_engine["triggered_this_frame"]
+            and not ren_truth["mesh_submitted"] and render_capture.get("pixels") is None):
         return _finalize("NOT_TRIGGERED", ren_truth, {"status": "NOT_SAMPLED_INACTIVE", "source": "engine_and_render_truth"})
 
     if not ren_truth["mesh_submitted"] or ren_truth["drawn_instances"] <= 0:
@@ -708,6 +731,7 @@ def compile_targeted_evidence(
             r_inst = r.get("instance_id")
             if (
                 r_ep != eng_epoch
+                or not observation_facts(r)["sample_valid"]
                 or rpx.get("status") != "DIFF_DETECTED"
                 or not rpx.get("grids", {}).get("support", {}).get("centroid_ndc")
                 or not _is_int(r_seq)
@@ -783,9 +807,12 @@ def format_targeted_evidence(
     subj = anonymous_label if anonymous else str(record.get("instance_id") or anonymous_label)
     frame_tag = f"epoch={fid.get('epoch')}/seq={fid.get('state_seq')}/rf={fid.get('render_frame_id')}/tv={fid.get('rendered_terrain_version')}"
 
-    facts = record.get("facts") or observation_facts(record)
+    # Archived records may contain stale cached facts from a different target.
+    facts = observation_facts(record)
     submission = {True: "已提交渲染", False: "未提交渲染", None: "渲染提交情况未知"}[facts["mesh_submitted"]]
     if not facts["sample_valid"]:
+        if px.get("status") in _MEASURED_STATUSES:
+            verdict = "UNVERIFIED_ATTRIBUTION"
         txt = f"{subj}：{submission}。采样无效，像素差异未知（{verdict}）。"
     elif not facts["rgb_diff_nonzero"]:
         txt = f"{subj}：{submission}，但开关该特效未测得像素差异。采样有效。"

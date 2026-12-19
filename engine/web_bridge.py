@@ -3066,7 +3066,8 @@ async def websocket_endpoint(websocket: WebSocket):
                             render_snapshot=_rsnap,
                             anonymous=bool(command.get("anonymous", False)),
                         )
-                        await websocket.send_json({"type": "ack", "command": "visual_quick_observe", "ok": True, **_qres})
+                        await websocket.send_json({"type": "ack", "command": "visual_quick_observe", "ok": True,
+                                                   "request_id": command.get("request_id"), **_qres})
                         continue
                     if _cmd_kind == "visual_targeted_evidence":
                         _rcap = command.get("render_capture") if isinstance(command.get("render_capture"), dict) else None
@@ -3092,7 +3093,8 @@ async def websocket_endpoint(websocket: WebSocket):
                         if _tres.get("pixel_truth", {}).get("status") == "DIFF_DETECTED":
                             _prev.append(_tres)
                             evidence_history_by_instance[_key] = _prev[-8:]
-                        await websocket.send_json({"type": "ack", "command": "visual_targeted_evidence", "ok": True, **_tres})
+                        await websocket.send_json({"type": "ack", "command": "visual_targeted_evidence", "ok": True,
+                                                   "request_id": command.get("request_id"), **_tres})
                         continue
                     prior_walk = bridge._walk_intent
                     response = bridge.apply_live_command(command)

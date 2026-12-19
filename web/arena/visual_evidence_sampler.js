@@ -98,6 +98,14 @@ function _downsampleTopDown(src, srcW, srcH, dstW, dstH) {
   return dst;
 }
 
+function isSubmitted(node, drawn) {
+  if (!node || !Number.isSafeInteger(drawn) || drawn <= 0) return false;
+  for (let part = node; part; part = part.parent) {
+    if (!part.visible) return false;
+  }
+  return !node.isInstancedMesh || node.count > 0;
+}
+
 export class EvidenceTargetRegistry {
   constructor() {
     this._entries = new Map();
@@ -120,6 +128,10 @@ export class EvidenceTargetRegistry {
         entry.isolatedTargetOnly = other.isolatedTargetOnly = false;
       }
     }
+    // Keep every disputed part reserved until clear(), even if a duplicate ID
+    // replaces the original entry before a third claim arrives.
+    const previous = this._entries.get(id);
+    if (previous) entry.nodes = [...new Set([...nodes, ...previous.nodes])];
     this._entries.set(id, entry);
   }
   get(instanceId) {
@@ -133,7 +145,7 @@ export class EvidenceTargetRegistry {
       const drawn = ent.drawnInstances != null
         ? Number(ent.drawnInstances)
         : (node?.isInstancedMesh ? Number(node.count || 0) : (node?.visible ? 1 : 0));
-      const meshSubmitted = Boolean(node && node.visible && drawn > 0);
+      const meshSubmitted = isSubmitted(node, drawn);
       let inFrustum = false;
       let zone = null;
       if (meshSubmitted && camera) {
@@ -251,7 +263,7 @@ export async function captureLockedFrameThreePass({
   const drawn = entry?.drawnInstances != null
     ? Number(entry.drawnInstances)
     : (node?.isInstancedMesh ? Number(node.count || 0) : (node?.visible ? 1 : 0));
-  const meshSubmitted = Boolean(node && node.visible && drawn > 0);
+  const meshSubmitted = isSubmitted(node, drawn);
 
   const base = {
     epoch: frameMeta.epoch ?? null,

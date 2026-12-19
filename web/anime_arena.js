@@ -217,6 +217,8 @@ let evidenceRenderFrameId = 0;
 let evidenceStateStamp = null;
 let evidenceAppliedTerrainVersion = 0;
 let evidenceCaptureBusy = false;
+// Captures are serialized, but multiple replies can still be in flight.
+let evidenceRequestId = 0;
 let evidenceQueue = null;
 let nextEvidenceFrame = null;
 
@@ -3188,11 +3190,12 @@ window.__vwDiag = {
     };
     const renderSnap = evidenceQueue ? snapshot() : await window.__vwDiag.withRenderedFrame(snapshot);
     if (ws !== socket || ws.readyState !== WebSocket.OPEN) throw new Error("Arena socket changed during observation");
+    const requestId = ++evidenceRequestId;
     return new Promise((resolve, reject) => {
       function done(e) {
         if (typeof e.data !== "string") return;
         const message = JSON.parse(e.data);
-        if (message.type !== "ack" || message.command !== "visual_quick_observe") return;
+        if (message.type !== "ack" || message.command !== "visual_quick_observe" || message.request_id !== requestId) return;
         clearTimeout(timeout);
         ws.removeEventListener("message", done);
         resolve(message);
@@ -3204,6 +3207,7 @@ window.__vwDiag = {
       ws.addEventListener("message", done);
       ws.send(JSON.stringify({
         type: "visual_quick_observe",
+        request_id: requestId,
         render_snapshot: renderSnap,
         anonymous: Boolean(options?.anonymous),
       }));
@@ -3245,10 +3249,11 @@ window.__vwDiag = {
       evidenceCaptureBusy = false;
     }
     return await new Promise((resolve, reject) => {
+      const requestId = ++evidenceRequestId;
       function done(e) {
         if (typeof e.data !== "string") return;
         const message = JSON.parse(e.data);
-        if (message.type !== "ack" || message.command !== "visual_targeted_evidence") return;
+        if (message.type !== "ack" || message.command !== "visual_targeted_evidence" || message.request_id !== requestId) return;
         clearTimeout(timeout);
         ws.removeEventListener("message", done);
         resolve(options?.includeRawCapture ? { ...message, _raw_capture: renderCapture } : message);
@@ -3260,6 +3265,7 @@ window.__vwDiag = {
       ws.addEventListener("message", done);
       ws.send(JSON.stringify({
         type: "visual_targeted_evidence",
+        request_id: requestId,
         instance_id: String(instanceId || ""),
         render_capture: renderCapture,
         anonymous: Boolean(options?.anonymous),

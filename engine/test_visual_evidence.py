@@ -55,6 +55,37 @@ class Facts(unittest.TestCase):
         record["pixel_truth"]["status"] = "BELOW_DETECTION_THRESHOLD"
         self.assertIn("已提交渲染，但开关该特效未测得像素差异", ve.format_targeted_evidence(record))
 
+    def test_archived_diff_requires_matching_isolated_submission(self):
+        for changes in (dict(mesh_submitted=False), dict(isolated_target_only=False),
+                        dict(drawn_instances=0), dict(instance_id="other"),
+                        dict(source_event_id="other")):
+            with self.subTest(changes=changes):
+                record = observe(bytes([210] * 16), bytes(16), 2, 2, active=True)
+                self.assertTrue(record["facts"]["sample_valid"])
+                record["render_truth"].update(changes)  # stale cached facts
+                self.assertFalse(ve.observation_facts(record)["sample_valid"])
+                text = ve.format_targeted_evidence(record)
+                self.assertIn("像素差异未知", text)
+                for term in ("取样主色", "占屏", "投影", "差分质心", "CONFIRMED_DIFF_DETECTED"):
+                    self.assertNotIn(term, text)
+
+    def test_named_archive_cannot_treat_missing_sources_as_a_match(self):
+        record = observe(bytes([210] * 16), bytes(16), 2, 2, active=True)
+        record["engine_truth"]["event_id"] = None
+        record["render_truth"]["source_event_id"] = None
+        self.assertFalse(ve.observation_facts(record)["sample_valid"])
+
+    def test_nonzero_pixels_without_submission_or_isolation(self):
+        for changes in (dict(mesh_submitted=False), dict(isolated_target_only=False),
+                        dict(drawn_instances=0), dict(drawn_instances=True)):
+            with self.subTest(changes=changes):
+                record = observe(bytes([210] * 16), bytes(16), 2, 2, **changes)
+                self.assertTrue(record["verdict"].startswith(("UNKNOWN_", "UNVERIFIED_")))
+                self.assertFalse(record["facts"]["sample_valid"])
+                self.assertIsNone(record["facts"]["rgb_diff_nonzero"])
+                self.assertNotIn("max_rgb_delta", record["pixel_truth"])
+                self.assertIsNone(record["geometry_truth"])
+
     def test_nonzero_below_threshold(self):
         r = observe(bytes([1, 0, 0, 0]), bytes(4), 1, 1)
         self.assertTrue(r["facts"]["rgb_diff_nonzero"])

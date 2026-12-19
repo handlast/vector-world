@@ -249,6 +249,25 @@ async function testUnifiedThreePassAndFailClosed() {
     });
     assert.equal(reject.pixels, null);
   }
+  // A duplicate ID must not erase its earlier ownership claim and allow a
+  // later alias to capture a shared part.
+  registry.clear();
+  for (const [id, node] of [["x", child], ["x", redFlightNode], ["y", child]]) {
+    registry.register({instanceId:id, sourceEventId:id, node, isolatedTargetOnly:true});
+  }
+  assert.equal(registry.get("y").isolatedTargetOnly, false);
+  registry.clear();
+  group.visible = false;
+  registry.register({instanceId:"z", sourceEventId:"z", node:child, isolatedTargetOnly:true});
+  assert.equal(registry.snapshotQuickObserve(camera).instances[0].mesh_submitted, false);
+  const before = renderer.stats;
+  const hidden = await captureLockedFrameThreePass({
+    registry, instanceId:"z", renderer, camera,
+    renderExitToTarget: () => assert.fail("Hidden ancestor prevents submission"),
+  });
+  assert.equal(hidden.mesh_submitted, false);
+  assert.equal(hidden.pixels, null);
+  assert.deepEqual(renderer.stats, before);
   console.log("PASS testUnifiedThreePassAndFailClosed");
 }
 

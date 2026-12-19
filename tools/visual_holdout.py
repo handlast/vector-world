@@ -12,6 +12,17 @@ import visual_browser as browser
 def capture(page, base, out):
     browser.enter(page, base, "gojo")
     page.evaluate("placeHoldout()")
+    pair = page.evaluate("readOverlappingEvidence()")
+    browser.save(out / "overlap.json", pair)
+    a, b = pair["a"], pair["b"]
+    browser.require(a["instance_id"] == pair["visible"] and a["facts"]["rgb_diff_nonzero"], "positive lost")
+    browser.require(b["_raw_capture"]["mesh_submitted"] is False and b["_raw_capture"]["pixels"] is None,
+                    "hidden target sampled")
+    browser.require(b["instance_id"] == pair["hidden"] and not b["facts"]["sample_valid"]
+                    and "grids" not in b["pixel_truth"] and b["geometry_truth"] is None,
+                    "wrong target received pixel evidence")
+    if "--overlap-only" in sys.argv:
+        return {"visible": a["facts"], "hidden": b["facts"]}
     packet = page.evaluate("readHoldout()")
     (out / "canvas.png").write_bytes(base64.b64decode(packet["canvas"].split(",")[1], validate=True))
     with (out / "events.jsonl").open(encoding="utf8") as source:
