@@ -1,0 +1,47 @@
+branch	commit_sha	disposition	reason
+codex/v5-combat-movement	ff8e491bcac2674ab48b53dd26c5c2fa5d3676e0	retire	strict ancestor of baseline main
+codex/vectorfix5-wip	d313f30fb02c3a790438bd20ad7172d81b8ce69b	keep	contains commits outside baseline main
+dot/character-voxel-art	06afa1985327868c412899a8c497fbda63a4278d	retire	strict ancestor of baseline main
+dot/combat-integration	3e65dcbda92374d404f6c5825eb701463e611b2c	retire	strict ancestor of baseline main
+dot/dual-scale-model	9e563e2d0314f7f1cb68cb2dfd63840380beaf2b	retire	strict ancestor of baseline main
+dot/duel-ai-lab	6a516b28bf099dc28ae841521c15191421feadeb	retire	strict ancestor of baseline main
+dot/furnace-wave-sync	9050d26ad4334e5639b32ba20744308ff988c57a	retire	strict ancestor of baseline main
+dot/gojo-blue-steering	2a8180032cd55691cb28a55229008308432297fe	retire	strict ancestor of baseline main
+dot/gojo-vfx-polish	283e23fda1cd893b80a2285b74c7451a75d50306	retire	strict ancestor of baseline main
+dot/integrated-playtest	af33cec463d3c491b6fe8ae21d3d432e3ed14b77	retire	strict ancestor of baseline main
+dot/playable	b392fafddf6383b2a4f06a481e0e7dab308ba4ab	retire	strict ancestor of baseline main
+dot/playable-slash-port	b392fafddf6383b2a4f06a481e0e7dab308ba4ab	retire	strict ancestor of baseline main
+dot/repo-context-naming	0618b7aaa1ad6fd30c31c00b0b2835cb3f5adec3	retire	strict ancestor of baseline main
+dot/shibuya-facade-pilot	06f1fd61f90f57abb555d2d4e9821525da0cb1dc	retire	strict ancestor of baseline main
+dot/shrine-200m-baseline	af1747eae98694ea949fb4417fe213f8d13caf30	retire	strict ancestor of baseline main
+dot/shrine-200m-numba	cf729dd3787cd95ac213c4c6ef0a834f621232f4	retire	strict ancestor of baseline main
+dot/shrine-200m-perf-v2	47a8a6ab298f9a4ad6009afd49b26336f8fea0b2	retire	strict ancestor of baseline main
+dot/shrine-200m-perf-v4	fe56b165f2260aecdb7f9136949c38e60b33b4b2	retire	strict ancestor of baseline main
+dot/shrine-200m-perf-v4.1	40ed58824bc4cfcaf93beb3de3234e7a16fb9570	retire	strict ancestor of baseline main
+dot/skill-vector-contract	d224ee3ac98c1e1538a12ad07b9a92a226958433	retire	strict ancestor of baseline main
+dot/smart-cloth-hybrid-v2	5039e1b78f6fb77bf46bcbd723ac38df5a6465a1	retire	strict ancestor of baseline main
+dot/tab-target-lock	c488891518e19243891cfca0d22a79099135df82	retire	strict ancestor of baseline main
+dot/ten-shadows-art	9d3559838647d3f1de12d6c09b4dc2c8873d63f4	retire	strict ancestor of baseline main
+dot/v5-engine-perf	cc4ff419f48bc8a6f1f3a06271efae0bd7e4f9a3	retire	strict ancestor of baseline main
+dot/v5-furnace-300m	518bf03cb7a95338b371c06fac1ce5bd60e79bf1	retire	strict ancestor of baseline main
+dot/world-materials-v5	66b2d04958a9266a237bac068eccaa1af351e660	retire	strict ancestor of baseline main
+exp/city-destruction-playtest	8f34f3368c25b684549f800d1359b2f95d8f00ed	retire	strict ancestor of baseline main
+exp/magnet-shop-interior	2f5c5125bdad6a1c9c962c7d104955a1f755c39d	retire	strict ancestor of baseline main
+exp/material-face-profiles	5a6b030e3736590e9a4c9ec3b6941ab859b7510a	keep	recent material pilot
+exp/playtest-freeze-diagnostics	ac312dfe96498be14b5773cd53c2680eafba0214	keep	active diagnostics entry
+exp/playtest-hub-outer-ward	7f5d0185591422587b5a98255b892640d83c19c6	retire	strict ancestor of baseline main
+exp/procedural-city-facades	49ba65c60e84857253547ec80109ef21b927a5b9	keep	recent material pilot
+exp/qfront-lobby-playtest	9761681e35da1dadb3e25e737c44a3ed91dd3aa2	retire	strict ancestor of baseline main
+exp/shibuya-deathmatch	793f345b00a9231ac54006bae36ed1b2adeb9aef	keep	README and active playtest
+exp/triple-pillar-feel	de936604215fa6c672174347d1c33f34d1508f82	retire	strict ancestor of baseline main
+exp/vector-translator-v2	204c84ee0ba69dd17486444452b7ef2ab85a024b	keep	contains commits outside baseline main
+integration/shibuya-main-20261219	8afa200d7bd6523f5232a09d3ebb8f1900a3c8b9	keep	recent PR 1
+main	4fbed9905be861e6cf5057818f6b59bb17b9e486	keep	default
+main2.0	2d407813b2b284649c3ac2e930ca8138a57545d6	keep	named release baseline
+pilot/budgeted-long-ribbon-sweep	e5d8eb51a23d6e9ccfef5f9aef745ced35b95fc5	keep	contains commits outside baseline main
+pilot/character-rigs-and-7km-stress	9c199fb4759446d9fba8a600fa88af2ba6c20f84	keep	active rig and 7km playtest
+pilot/shibuya-chase-and-skill-aftermath	7bb109ba4a9808049295b623e9937c01af5faae1	keep	prior player launcher
+pilot/shibuya-structural-fps	dc514a81b54ab0f1cbe33cb35116ab39a053c349	keep	contains commits outside baseline main
+pilot/shibuya-wallrun-parkour	67677a62b1900a4e993387d0fe81cd6e2f3cef39	keep	contains commits outside baseline main
+refactor/domain-presentation-authority-v1	b2c8b45b28280b5f968369921a10d626018d4553	keep	recent PR 2
+test-combined	bff7e44de3be7b62123b07459f8f5839494e32fa	keep	contains commits outside baseline main
