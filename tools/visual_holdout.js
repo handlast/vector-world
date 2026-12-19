@@ -41,6 +41,35 @@ window.placeHoldout = () => {
       register({instanceId, parts:nodes, isolatedTargetOnly:true});
     }
   });
+  window.readBloomSeries = strengths => __vwDiag.withRenderedFrame(async () => {
+    const obs = await __vwDiag.quickObserve();
+    const row = obs.objects.find(o => parts.has(o.id) && o.render_state === "submitted_isolated" &&
+      o.event_id && o.event_id === o.source_event_id);
+    if (!row || parts.size !== 1) throw new Error("Expected a single isolated target");
+    const original = bloom.strength;
+    const captures = [];
+    try {
+      for (const strength of strengths) {
+        bloom.strength = strength;
+        draws.clear();
+        const result = await __vwDiag.targetedEvidence(row.id, {
+          includeRawCapture:true, finalCanvas:true, preferAsync:false,
+        });
+        const settings = {
+          radius:bloom.radius, threshold:bloom.threshold, exposure:renderer.toneMappingExposure,
+          projection:camera.projectionMatrix.toArray(), view:camera.matrixWorldInverse.toArray(),
+          meshes:parts.get(row.id).map(m => ({
+            id:m.uuid, matrix:m.matrixWorld.toArray(), color:m.material.color.toArray(),
+            dimensions:m.geometry.parameters,
+          })),
+        };
+        captures.push({obs, row, result, settings, draws:Object.fromEntries(draws), bloom:practiceBloom()});
+      }
+      return captures;
+    } finally {
+      bloom.strength = original;
+    }
+  });
   window.readHoldout = () => __vwDiag.withRenderedFrame(async () => {
     const canvas = renderer.domElement.toDataURL();
     const obs = await __vwDiag.quickObserve();

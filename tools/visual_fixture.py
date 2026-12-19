@@ -18,6 +18,32 @@ def log(**data):
 
 
 def new_holdout():
+    if os.environ.get("VW_BLOOM_PAIR") == "1":
+        # Replay the exact eight poses of the prior held-out fragmented prop.
+        items = [
+            dict(
+                instance_id=uuid.uuid4().hex,
+                event_id=uuid.uuid4().hex,
+                phase="placed",
+                effect_active=True,
+                shape="pieces",
+                y=0.63,
+                span=1.1474824666952634,
+                thickness=0.07865515144377748,
+                rotations=[
+                    -0.2927014730941203,
+                    0.1149268904211957,
+                    -0.08777353650495062,
+                    0.16912296134639881,
+                    0.25833650103612227,
+                    -0.07089226542144772,
+                    -0.01862628336541916,
+                    -0.335811897522328,
+                ],
+            )
+        ]
+        log(holdout=items)
+        return items
     # One randomized layout, never selected for its measured appearance.
     rng = random.SystemRandom()
     slots = [0.63, 0.23, -0.17]
