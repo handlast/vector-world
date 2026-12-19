@@ -240,7 +240,18 @@ function resetVisualEvidenceState() {
   evidenceRegistry.clear();
 }
 
-const effectBindings = [bindContacts, bindProjectiles];
+const effectBindings = [bindContacts, bindProjectiles, bindFractures];
+
+function bindFractures(register) {
+  for (const {seq, broken, panels, chips, obj} of domainClashVfx.breaks.tails.values()) {
+    if (!broken || !panels || !Number.isSafeInteger(seq)) continue;
+    register({
+      instanceId: `fracture:${seq}`,
+      parts: [panels, chips],
+      isolatedTargetOnly: panels.parent === obj && chips?.parent === obj,
+    });
+  }
+}
 
 function syncVisualEvidenceTargets() {
   evidenceRegistry.clear();

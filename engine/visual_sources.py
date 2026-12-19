@@ -6,6 +6,7 @@ class GameEffectSources:
     def __init__(self, epoch: int):
         self.epoch = epoch
         self._event_counter: int = 0
+        self._last_domain_seq = 0
         self._prev_ladder_contacts: dict[tuple[str, str], float] = {}
         self._active_ladder_events: dict[tuple[str, str], str] = {}
         self._seen_red_impact_seqs: dict[int, str] = {}
@@ -19,7 +20,34 @@ class GameEffectSources:
 
         self.register_contacts(instances, bridge, sim_t)
         self.register_projectiles(instances, public_state, sim_t)
+        self.register_fractures(instances, public_state)
         return instances
+
+    def register_fractures(self, instances, public_state):
+        # The server records a discrete break. Its rolling history is not a
+        # duration: only the renderer knows when the last fragments leave.
+        previous = self._last_domain_seq
+        for event in public_state.get("domain_events") or ():
+            seq = event.get("seq")
+            if type(seq) is not int or seq <= 0:
+                continue
+            self._last_domain_seq = max(self._last_domain_seq, seq)
+            if event.get("kind") != "collapse" or event.get("shell_type") != "closed_barrier":
+                continue
+            if not event.get("shell_id") or event.get("shell_opened_at") is None:
+                continue
+            iid = f"fracture:{seq}"
+            instances[iid] = {
+                "instance_id": iid,
+                "event_id": f"domain:{self.epoch}:{seq}",
+                "cast_id": f"{event['owner']}:{event['shell_id']}:{event['shell_opened_at']}",
+                "owner_id": event["owner"],
+                "kind": event["kind"],
+                "position": event.get("point"),
+                "phase": "break" if seq > previous else "tail",
+                "triggered_this_frame": seq > previous,
+                "effect_active": False,
+            }
 
     def register_contacts(self, instances, bridge, sim_t):
         dm = getattr(bridge.game, "domain_manager", None)
