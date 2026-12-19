@@ -111,7 +111,7 @@ export class RedResolutionFx {
     const shards = makeBurstSplinters("red");
     shards.renderOrder = 6;
     mesh.add(shards);
-    const slot = {mesh, uniforms, shards};
+    const slot = {mesh, uniforms, shards, seq: 0, eventId: null, kind: null};
     this.pool.push(slot);
     return slot;
   }
@@ -127,6 +127,8 @@ export class RedResolutionFx {
       const fx = this.pool.find(f => !f.mesh.visible) ?? (this.pool.length < capacity
         ? this.makeSlot() : this.pool.reduce((a,b) => a.seq < b.seq ? a : b));
       fx.seq = e.seq;
+      fx.eventId = e.id;
+      fx.kind = e.kind;
       fx.mode = mode;
       fx.mesh.visible = true;
       fx.mesh.position.fromArray(e.point);

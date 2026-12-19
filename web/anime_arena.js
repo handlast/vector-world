@@ -14,6 +14,7 @@ import { bindGojoVoxelActor } from "./gojo_voxel_adapter.js";
 import { bindVoxelRosterActor } from "./voxel_roster_adapter.js";
 import { BASIC_ATTACK_CYCLES } from "/basic_attack_motion.js";
 import { BondEffects } from "/arena/bond_effects.js";
+import { EvidenceTargetRegistry, captureLockedFrameThreePass } from "/arena/visual_evidence_sampler.js";
 import { skillPixelMarkup } from "/skill_pixel_icons.js";
 import { syncDomainHud } from "/domain_hud.js";
 import { mountBlueFocus, mountBlueLocator, ownedBlue } from "/blue_focus_controls.js";
@@ -211,8 +212,62 @@ function directorManifest() {
   if (currentScene === SCRAMBLE) return survey.manifest;
   return null;
 }
+const evidenceRegistry = new EvidenceTargetRegistry();
+let evidenceRenderFrameId = 0;
+let evidenceStateStamp = null;
+let evidenceAppliedTerrainVersion = 0;
+let evidenceCaptureBusy = false;
+
+function resetVisualEvidenceState() {
+  evidenceStateStamp = null;
+  evidenceAppliedTerrainVersion = 0;
+  evidenceRegistry.clear();
+}
+
+function syncVisualEvidenceTargets() {
+  evidenceRegistry.clear();
+  const ladderDiag = bondEffects.getJacobsLadderDiag?.();
+  if (ladderDiag?.mesh && ladderDiag.contacts.length > 0) {
+    for (const c of ladderDiag.contacts) {
+      evidenceRegistry.register({
+        instanceId: `jacobs_ladder:${c.targetId}`,
+        skill: "jacobs_ladder",
+        phase: "active",
+        node: ladderDiag.mesh,
+        isolatedTargetOnly: ladderDiag.isolatedTargetOnly,
+        drawnInstances: ladderDiag.count,
+      });
+    }
+  }
+  for (const [id, obj] of projectiles) {
+    if (obj?.skill !== "reversal_red") continue;
+    evidenceRegistry.register({
+      instanceId: `red_flight:${id}`,
+      skill: "reversal_red",
+      phase: "flight",
+      node: obj.group,
+      isolatedTargetOnly: true,
+      drawnInstances: obj.group?.visible ? 1 : 0,
+    });
+  }
+  for (const fx of redResolution.pool || []) {
+    if (!fx?.mesh?.visible || !Number.isInteger(fx.seq) || !fx.eventId) continue;
+    evidenceRegistry.register({
+      instanceId: `red_impact:${fx.seq}:${fx.eventId}`,
+      skill: "reversal_red",
+      phase: "impact_tail",
+      node: fx.mesh,
+      isolatedTargetOnly: true,
+      drawnInstances: 1,
+    });
+  }
+}
+
 function applyArenaVectors(buffer) {
   if (!vectorRenderer.applyBinaryFrame(buffer, currentScene)) return false;
+  if (evidenceStateStamp && Number.isInteger(evidenceStateStamp.terrain_version)) {
+    evidenceAppliedTerrainVersion = evidenceStateStamp.terrain_version;
+  }
   if (currentScene === SHIBUYA_WARD) shibuyaWardLod.sync(buffer);
   if (currentScene === SCRAMBLE) survey.sync(buffer);
   if (directorSight) {
@@ -3079,6 +3134,95 @@ window.__vwDiag = {
     ws.send(JSON.stringify({type:"diag_dump"}));
   }),
   dump: () => freezeDiag.dump(),
+  quickObserve: (options = {}) => new Promise((resolve, reject) => {
+    const ws = socket;
+    if (ws?.readyState !== WebSocket.OPEN) return reject(new Error("Arena socket is not connected"));
+    syncVisualEvidenceTargets();
+    const renderSnap = evidenceRegistry.snapshotQuickObserve(camera, {
+      epoch: evidenceStateStamp?.epoch ?? null,
+      state_seq: evidenceStateStamp?.state_seq ?? null,
+      render_frame_id: evidenceRenderFrameId,
+      rendered_terrain_version: evidenceAppliedTerrainVersion,
+    });
+    function done(e) {
+      if (typeof e.data !== "string") return;
+      const message = JSON.parse(e.data);
+      if (message.type !== "ack" || message.command !== "visual_quick_observe") return;
+      clearTimeout(timeout);
+      ws.removeEventListener("message", done);
+      resolve(message);
+    }
+    const timeout = setTimeout(() => {
+      ws.removeEventListener("message", done);
+      reject(new Error("Timed out waiting for visual_quick_observe"));
+    }, 5000);
+    ws.addEventListener("message", done);
+    ws.send(JSON.stringify({
+      type: "visual_quick_observe",
+      render_snapshot: renderSnap,
+      anonymous: Boolean(options?.anonymous),
+    }));
+  }),
+  targetedEvidence: async (instanceId, options = {}) => {
+    const ws = socket;
+    if (ws?.readyState !== WebSocket.OPEN) throw new Error("Arena socket is not connected");
+    if (evidenceCaptureBusy) throw new Error("Evidence capture already in progress");
+    evidenceCaptureBusy = true;
+    let renderCapture;
+    try {
+      syncVisualEvidenceTargets();
+      const entry = evidenceRegistry.get(instanceId);
+      const defaultComposer = (!courseMatch && currentScene !== "tokyo_10km" && currentScene !== SCRAMBLE && currentScene !== SHIBUYA_WARD) || route.has("bloom") || worldSlashFx.negative.mesh.visible;
+      const useComposer = worldSlashFx.negative.mesh.visible || visualBench.shouldUseComposer(defaultComposer);
+      const fpsOn = cameraMode === "player" && !skillAB.active;
+      renderCapture = await captureLockedFrameThreePass({
+        renderer,
+        camera,
+        entry,
+        frameMeta: {
+          epoch: evidenceStateStamp?.epoch ?? null,
+          state_seq: evidenceStateStamp?.state_seq ?? null,
+          render_frame_id: evidenceRenderFrameId,
+          rendered_terrain_version: evidenceAppliedTerrainVersion,
+        },
+        useComposer,
+        fpsViewmodelIncluded: fpsOn,
+        sampleWidth: options?.sampleWidth ?? 128,
+        sampleHeight: options?.sampleHeight ?? 72,
+        preferAsync: options?.preferAsync !== false,
+        renderExitToTarget: (rt) => renderArenaExitToTarget(rt, useComposer, fpsOn),
+      });
+    } finally {
+      evidenceCaptureBusy = false;
+    }
+    return await new Promise((resolve, reject) => {
+      function done(e) {
+        if (typeof e.data !== "string") return;
+        const message = JSON.parse(e.data);
+        if (message.type !== "ack" || message.command !== "visual_targeted_evidence") return;
+        clearTimeout(timeout);
+        ws.removeEventListener("message", done);
+        resolve(options?.includeRawCapture ? { ...message, _raw_capture: renderCapture } : message);
+      }
+      const timeout = setTimeout(() => {
+        ws.removeEventListener("message", done);
+        reject(new Error("Timed out waiting for visual_targeted_evidence"));
+      }, 8000);
+      ws.addEventListener("message", done);
+      ws.send(JSON.stringify({
+        type: "visual_targeted_evidence",
+        instance_id: String(instanceId || ""),
+        render_capture: renderCapture,
+        anonymous: Boolean(options?.anonymous),
+        anonymous_label: options?.anonymousLabel || "对象 A",
+        max_text_chars: Number.isInteger(options?.maxTextChars) ? options.maxTextChars : null,
+      }));
+    });
+  },
+  captureCanvasDataUrl: () => {
+    renderArenaFrame();
+    return renderer.domElement.toDataURL("image/png");
+  },
 };
 
 function connectWebSocket() {
@@ -3095,6 +3239,7 @@ function connectWebSocket() {
   clearTimeout(sceneFrameTimer);
   sceneFrameTimer = null;
   sceneFrames.reconnect();
+  resetVisualEvidenceState();
   manualSceneFrameRequest = false;
   explicitRatioBoundary = false;
   let earlyFullFrame = null;
@@ -3141,6 +3286,7 @@ function connectWebSocket() {
       if (payload.ok && typeof payload.scene_id === "string") {
         freezeDiag.boundary();
         sceneFrames.expectRestart();
+        resetVisualEvidenceState();
         if (manualSceneFrameRequest) {
           manualSceneFrameRequest = false;
           retriedFullFrame = false;
@@ -3506,6 +3652,7 @@ function applyState(payload, reset, fullVectorFrame) {
     manualCameraUntil = 0;
     currentPhase = 0;
     vectorRenderer.clear();
+    resetVisualEvidenceState();
     directorSight = null;
     survey.reset(currentScene === SCRAMBLE ? payload.survey_battle : null);
     if (currentScene !== SHIBUYA_WARD) shibuyaWardLod.reset(null);
@@ -3518,6 +3665,7 @@ function applyState(payload, reset, fullVectorFrame) {
   if (payload.building_frames) vectorRenderer.setBuildingFrames(payload.building_frames);
   if (payload.shibuya_ward) shibuyaWardLod.reset(payload.shibuya_ward);
   if (payload.shibuya_ward_delta) shibuyaWardLod.applyDelta(payload.shibuya_ward_delta);
+  if (payload.evidence) evidenceStateStamp = payload.evidence;
   if (fullVectorFrame) applyArenaVectors(fullVectorFrame);
   updateBattlefieldBoundary(payload);
   chantHud.update(payload.director?.hud_chants, payload.actors);
@@ -3677,7 +3825,36 @@ function updatePurpleSceneLight(dt) {
 }
 let lastVisualBenchFrameAt = performance.now();
 let lastComposerRatio = initialArenaRatio;
+function renderArenaExitToTarget(rt, useComposer, fpsOn) {
+  fpsViewmodelPass.select(fpsOn);
+  vectorRenderer.prepareView(camera);
+  bloom.enabled = !skillAB.active && visualBench.getActivePreset().bloomEnabled;
+  if (useComposer) {
+    const ratio = renderer.getPixelRatio();
+    if (ratio !== lastComposerRatio) {
+      composer.setPixelRatio(ratio);
+      lastComposerRatio = ratio;
+    }
+    const prevToScreen = composer.renderToScreen;
+    composer.renderToScreen = false;
+    try {
+      composer.render();
+    } finally {
+      composer.renderToScreen = prevToScreen;
+    }
+    const outRt = composer.readBuffer || rt;
+    renderer.setRenderTarget(outRt);
+    fpsViewmodelPass.render(renderer);
+    return outRt;
+  }
+  renderer.setRenderTarget(rt);
+  renderer.render(scene, camera);
+  fpsViewmodelPass.render(renderer);
+  return rt;
+}
+
 function renderArenaFrame() {
+  evidenceRenderFrameId += 1;
   fpsViewmodelPass.select(cameraMode === "player" && !skillAB.active);
   vectorRenderer.prepareView(camera);
   // Keep the signed-alpha output pass for the entire visible negative slit,
@@ -3700,6 +3877,7 @@ function renderArenaFrame() {
 
 function animate() {
   requestAnimationFrame(animate);
+  if (evidenceCaptureBusy) return;
   const frameStart = performance.now();
   const dt = Math.min(0.05, clock.getDelta());
   updateCamera(dt); // Select the POV before deciding which world model to hide.

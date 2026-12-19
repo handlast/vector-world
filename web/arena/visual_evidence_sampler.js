@@ -1,0 +1,271 @@
+/**
+ * Skill-Agnostic Player-Exit Visual Evidence Sampler (Three-Fact Separation).
+ *
+ * Works identically for Jacob's Ladder (`jacobs_ladder:*`), Reversal Red flight
+ * (`red_flight:*`), Reversal Red impact (`red_impact:*`), and any future isolated
+ * render target registered in `EvidenceTargetRegistry`.
+ *
+ * Guarantees:
+ * - Zero overhead when diagnostics are disabled (0 extra draws, 0 readbacks, 0 scans).
+ * - On-demand locked-frame 3-pass `ON_1 -> ONLY_TARGET_OFF -> RESTORE (ON_2)` through
+ *   the exact player rendering exit (`renderArenaFrame()` including post-processing
+ *   and `fpsViewmodelPass`).
+ * - Never hides a shared FX batch to fake attribution (`isolated_target_only` must be true).
+ */
+import * as THREE from "three";
+
+const _box = new THREE.Box3();
+const _center = new THREE.Vector3();
+const _ndc = new THREE.Vector3();
+
+let _rtCache = null;
+let _rtCacheKey = "";
+
+function _getCaptureRt(width, height) {
+  const key = `${width}x${height}`;
+  if (_rtCache && _rtCacheKey === key) return _rtCache;
+  if (_rtCache && typeof _rtCache.dispose === "function") _rtCache.dispose();
+  _rtCache = new THREE.WebGLRenderTarget(width, height, {
+    minFilter: THREE.LinearFilter,
+    magFilter: THREE.LinearFilter,
+    format: THREE.RGBAFormat,
+    type: THREE.UnsignedByteType,
+    depthBuffer: true,
+    stencilBuffer: false,
+  });
+  _rtCacheKey = key;
+  return _rtCache;
+}
+
+function _flipTopDown(buf, width, height) {
+  const out = new Uint8Array(buf.length);
+  const rowBytes = width * 4;
+  for (let y = 0; y < height; y++) {
+    const src = (height - 1 - y) * rowBytes;
+    out.set(buf.subarray(src, src + rowBytes), y * rowBytes);
+  }
+  return out;
+}
+
+function _toBase64(bytes) {
+  if (typeof Buffer !== "undefined" && typeof Buffer.from === "function") {
+    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
+  }
+  let bin = "";
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+  }
+  return btoa(bin);
+}
+
+function _zone9(nx, ny) {
+  const col = nx < -0.33 ? "L" : (nx > 0.33 ? "R" : "C");
+  const row = ny > 0.33 ? "T" : (ny < -0.33 ? "B" : "M");
+  return (row === "M" && col === "C") ? "C" : `${row}${col}`;
+}
+
+export function hashCameraPose(camera) {
+  if (!camera || !camera.position || !camera.quaternion) return null;
+  const p = camera.position;
+  const q = camera.quaternion;
+  const r = (v) => Number(v || 0).toFixed(4);
+  return `${r(p.x)},${r(p.y)},${r(p.z)}|${r(q.x)},${r(q.y)},${r(q.z)},${r(q.w)}|${r(camera.fov)}|${r(camera.aspect)}`;
+}
+
+async function _readRtPixels(renderer, rt, w, h, preferAsync) {
+  const buf = new Uint8Array(w * h * 4);
+  if (preferAsync && typeof renderer.readRenderTargetPixelsAsync === "function") {
+    await renderer.readRenderTargetPixelsAsync(rt, 0, 0, w, h, buf);
+    return { buf, mode: "readRenderTargetPixelsAsync" };
+  }
+  renderer.readRenderTargetPixels(rt, 0, 0, w, h, buf);
+  return { buf, mode: "readRenderTargetPixelsSync" };
+}
+
+function _downsampleTopDown(src, srcW, srcH, dstW, dstH) {
+  if (srcW === dstW && srcH === dstH) return src;
+  const dst = new Uint8Array(dstW * dstH * 4);
+  for (let y = 0; y < dstH; y++) {
+    const sy = Math.min(srcH - 1, Math.floor((y + 0.5) * srcH / dstH));
+    for (let x = 0; x < dstW; x++) {
+      const sx = Math.min(srcW - 1, Math.floor((x + 0.5) * srcW / dstW));
+      const so = (sy * srcW + sx) * 4;
+      const doff = (y * dstW + x) * 4;
+      dst[doff] = src[so];
+      dst[doff + 1] = src[so + 1];
+      dst[doff + 2] = src[so + 2];
+      dst[doff + 3] = src[so + 3];
+    }
+  }
+  return dst;
+}
+
+/**
+ * Unified Render-Target Registry: every skill (Jacob's Ladder, Reversal Red flight,
+ * Reversal Red impact, etc.) binds its live instance_id -> isolated Three.js node here.
+ */
+export class EvidenceTargetRegistry {
+  constructor() {
+    this._entries = new Map();
+  }
+  clear() {
+    this._entries.clear();
+  }
+  register({ instanceId, skill, phase, node, isolatedTargetOnly, drawnInstances = null }) {
+    if (!instanceId) return;
+    this._entries.set(String(instanceId), {
+      instanceId: String(instanceId),
+      skill: String(skill || "unknown"),
+      phase: String(phase || "active"),
+      node: node || null,
+      isolatedTargetOnly: Boolean(isolatedTargetOnly),
+      drawnInstances,
+    });
+  }
+  get(instanceId) {
+    return this._entries.get(String(instanceId)) || null;
+  }
+  snapshotQuickObserve(camera, frameMeta = {}) {
+    if (camera && typeof camera.updateMatrixWorld === "function") camera.updateMatrixWorld(true);
+    const instances = [];
+    for (const ent of this._entries.values()) {
+      const node = ent.node;
+      const drawn = ent.drawnInstances != null
+        ? Number(ent.drawnInstances)
+        : (node?.isInstancedMesh ? Number(node.count || 0) : (node?.visible ? 1 : 0));
+      const meshSubmitted = Boolean(node && node.visible && drawn > 0);
+      let inFrustum = false;
+      let zone = null;
+      if (meshSubmitted && camera) {
+        node.updateMatrixWorld?.(true);
+        _box.setFromObject(node);
+        if (!_box.isEmpty()) {
+          _box.getCenter(_center);
+          _ndc.copy(_center).project(camera);
+          if (_ndc.z >= -1 && _ndc.z <= 1 && _ndc.x >= -1 && _ndc.x <= 1 && _ndc.y >= -1 && _ndc.y <= 1) {
+            inFrustum = true;
+            zone = _zone9(_ndc.x, _ndc.y);
+          }
+        }
+      }
+      instances.push({
+        instance_id: ent.instanceId,
+        skill: ent.skill,
+        phase: ent.phase,
+        isolated_target_only: ent.isolatedTargetOnly,
+        mesh_submitted: meshSubmitted,
+        drawn_instances: drawn,
+        in_frustum: inFrustum,
+        in_frustum_is_not_visible: true,
+        screen_zone_9: zone,
+      });
+    }
+    return {
+      epoch: frameMeta.epoch ?? null,
+      state_seq: frameMeta.state_seq ?? null,
+      render_frame_id: frameMeta.render_frame_id ?? null,
+      rendered_terrain_version: frameMeta.rendered_terrain_version ?? null,
+      instances,
+    };
+  }
+}
+
+export async function captureLockedFrameThreePass({
+  renderer,
+  camera,
+  entry,
+  frameMeta = {},
+  useComposer = false,
+  fpsViewmodelIncluded = true,
+  renderExitToTarget,
+  sampleWidth = 128,
+  sampleHeight = 72,
+  preferAsync = true,
+}) {
+  const t0 = performance.now();
+  const camBefore = hashCameraPose(camera);
+  const node = entry?.node || null;
+  const isolated = entry?.isolatedTargetOnly === true;
+  const drawn = entry?.drawnInstances != null
+    ? Number(entry.drawnInstances)
+    : (node?.isInstancedMesh ? Number(node.count || 0) : (node?.visible ? 1 : 0));
+  const meshSubmitted = Boolean(node && node.visible && drawn > 0);
+
+  const base = {
+    epoch: frameMeta.epoch ?? null,
+    state_seq: frameMeta.state_seq ?? null,
+    render_frame_id: frameMeta.render_frame_id ?? null,
+    rendered_terrain_version: frameMeta.rendered_terrain_version ?? null,
+    instance_id: entry?.instanceId ?? null,
+    isolated_target_only: isolated,
+    mesh_submitted: meshSubmitted,
+    drawn_instances: drawn,
+    postprocessing_active: Boolean(useComposer),
+    fps_viewmodel_included: Boolean(fpsViewmodelIncluded),
+    camera_hash_before: camBefore,
+    camera_hash_after: camBefore,
+    readback_mode: "none",
+    capture_ms: 0,
+    pixels: null,
+  };
+
+  // Refuse to toggle non-isolated targets or missing camera/renderer
+  if (!isolated || !meshSubmitted || !renderer || typeof renderExitToTarget !== "function" || !camBefore) {
+    base.capture_ms = Number((performance.now() - t0).toFixed(2));
+    return base;
+  }
+
+  const w = Math.max(32, Math.min(256, Math.floor(Number(sampleWidth) || 128)));
+  const h = Math.max(18, Math.min(256, Math.floor(Number(sampleHeight) || 72)));
+  const rt = _getCaptureRt(w, h);
+  const prevRt = typeof renderer.getRenderTarget === "function" ? renderer.getRenderTarget() : null;
+  const prevVis = node.visible;
+  let readMode = "none";
+  let on1Raw, offRaw, on2Raw;
+  let actualW = w, actualH = h;
+
+  try {
+    node.visible = true;
+    const rt1 = renderExitToTarget(rt) || rt;
+    actualW = rt1.width || w;
+    actualH = rt1.height || h;
+    const r1 = await _readRtPixels(renderer, rt1, actualW, actualH, preferAsync);
+    on1Raw = r1.buf;
+    readMode = r1.mode;
+
+    node.visible = false;
+    const rt2 = renderExitToTarget(rt) || rt;
+    const r2 = await _readRtPixels(renderer, rt2, actualW, actualH, preferAsync);
+    offRaw = r2.buf;
+
+    node.visible = true;
+    const rt3 = renderExitToTarget(rt) || rt;
+    const r3 = await _readRtPixels(renderer, rt3, actualW, actualH, preferAsync);
+    on2Raw = r3.buf;
+  } finally {
+    node.visible = prevVis;
+    if (typeof renderer.setRenderTarget === "function") {
+      renderer.setRenderTarget(prevRt);
+    }
+  }
+
+  const camAfter = hashCameraPose(camera);
+  const on1Top = _downsampleTopDown(_flipTopDown(on1Raw, actualW, actualH), actualW, actualH, w, h);
+  const offTop = _downsampleTopDown(_flipTopDown(offRaw, actualW, actualH), actualW, actualH, w, h);
+  const on2Top = _downsampleTopDown(_flipTopDown(on2Raw, actualW, actualH), actualW, actualH, w, h);
+
+  return {
+    ...base,
+    camera_hash_after: camAfter,
+    readback_mode: readMode,
+    capture_ms: Number((performance.now() - t0).toFixed(2)),
+    pixels: {
+      width: w,
+      height: h,
+      on1_b64: _toBase64(on1Top),
+      off_b64: _toBase64(offTop),
+      on2_b64: _toBase64(on2Top),
+    },
+  };
+}

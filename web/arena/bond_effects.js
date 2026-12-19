@@ -11,6 +11,7 @@ export class BondEffects {
     this.node=new T.Object3D();
     this.dir=new T.Vector3();
     this.color=new T.Color();
+    this._ladderContacts=[];
   }
   init(){
     const mesh=this.mesh=new T.InstancedMesh(new T.BoxGeometry(),
@@ -19,10 +20,17 @@ export class BondEffects {
     mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
     mesh.frustumCulled=false;
     this.scene.add(mesh);
+    const ladderMesh=this.ladderMesh=new T.InstancedMesh(new T.BoxGeometry(),
+      new T.MeshBasicMaterial({toneMapped:false}), 128);
+    ladderMesh.name="jacobs-ladder-pillars";
+    ladderMesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
+    ladderMesh.frustumCulled=false;
+    ladderMesh.visible=false;
+    this.scene.add(ladderMesh);
   }
-  line(a,b,width,tint){
-    const {mesh,node,dir}=this;
-    if(mesh.count===768 || width<.003)return;
+  line(a,b,width,tint,targetMesh=this.mesh,cap=768){
+    const {node,dir}=this;
+    if(!targetMesh || targetMesh.count===cap || width<.003)return;
     dir.set(b[0]-a[0],b[1]-a[1],b[2]-a[2]);
     const length=dir.length();
     if(length<.001)return;
@@ -30,8 +38,8 @@ export class BondEffects {
     node.quaternion.setFromUnitVectors(yAxis,dir.multiplyScalar(1/length));
     node.scale.set(width,length+.003,width);
     node.updateMatrix();
-    mesh.setMatrixAt(mesh.count,node.matrix);
-    mesh.setColorAt(mesh.count++,this.color.setHex(tint));
+    targetMesh.setMatrixAt(targetMesh.count,node.matrix);
+    targetMesh.setColorAt(targetMesh.count++,this.color.setHex(tint));
   }
   circular(x,y,z,r,width,tint,start=0,sweep=2*Math.PI,count=30,slope=0){
     let prev;
@@ -77,10 +85,16 @@ export class BondEffects {
     for(const target of actors){
       if(!domain.contacts?.includes(target.id))continue;
       const [tx,ty,tz]=target.pos;
+      this._ladderContacts.push({
+        domainId: domain.id,
+        ownerId: domain.owner,
+        targetId: target.id,
+        position: [tx, ty, tz],
+      });
       for(let i=0;i<7;i++){
         const d=t*4+i*2.39;
         this.line([tx+Math.sin(d)*.68,ty,tz+Math.cos(d)*.68],
-          [tx+Math.sin(d)*.68,ty+11,tz+Math.cos(d)*.68],.052,i%2?GOLD:IVORY);
+          [tx+Math.sin(d)*.68,ty+11,tz+Math.cos(d)*.68],.052,i%2?GOLD:IVORY,this.ladderMesh,128);
       }
     }
   }
@@ -176,12 +190,15 @@ export class BondEffects {
   update(state,viewId){
     const domain=state?.domains?.find(d=>d.id==="authentic_mutual_love");
     const c=state?.course, lane=c?.origin&&(c.age<.36 || c.recent.length);
+    this._ladderContacts=[];
     if(!lane&&!domain&&!state?.actors?.some(a=>MOVE.test(a.combat_motion?.skill))){
       if(this.mesh)this.mesh.visible=false;
+      if(this.ladderMesh)this.ladderMesh.visible=false;
       return;
     }
     if(!this.mesh)this.init();
     this.mesh.count=0;
+    if(this.ladderMesh)this.ladderMesh.count=0;
     if(lane)this.lane(c);
     const owner=domain&&state.actors.find(a=>a.id===domain.owner);
     if(owner?.pair)this.territory(domain,owner,state.actors);
@@ -189,5 +206,19 @@ export class BondEffects {
     this.mesh.visible=!!this.mesh.count;
     this.mesh.instanceMatrix.needsUpdate=true;
     if(this.mesh.instanceColor)this.mesh.instanceColor.needsUpdate=true;
+    if(this.ladderMesh){
+      this.ladderMesh.visible=!!this.ladderMesh.count;
+      this.ladderMesh.instanceMatrix.needsUpdate=true;
+      if(this.ladderMesh.instanceColor)this.ladderMesh.instanceColor.needsUpdate=true;
+    }
+  }
+  getJacobsLadderDiag(){
+    const contacts=this._ladderContacts||[];
+    return {
+      mesh: this.ladderMesh||null,
+      count: this.ladderMesh ? this.ladderMesh.count : 0,
+      contacts: [...contacts],
+      isolatedTargetOnly: Boolean(this.ladderMesh && contacts.length===1),
+    };
   }
 }

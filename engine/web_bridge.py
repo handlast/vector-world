@@ -43,6 +43,10 @@ import vector_surface_relief
 import structural_support_rules
 import debris_batch
 import vec1_environment_delta
+try:
+    import visual_evidence
+except ImportError:
+    from engine import visual_evidence
 from terrain_substrate import TerrainSubstrate
 from shibuya_materials_128 import (
     MAT16_CRACK_SHIFT,
@@ -3033,6 +3037,9 @@ async def websocket_endpoint(websocket: WebSocket):
     diag_round = 1
     seen_cut_pulses: set[tuple[str, float, int]] = set()
     surfaces_delta = vector_surface_relief.SurfaceStream() if websocket.query_params.get("surfaceDelta") == "1" else None
+    evidence_tracker = visual_evidence.EngineEvidenceTracker()
+    evidence_history_by_instance: dict[str, list[dict]] = {}
+    last_evidence_frame: dict | None = None
     try:
         previous = time.perf_counter()
         while True:
@@ -3047,12 +3054,53 @@ async def websocket_endpoint(websocket: WebSocket):
             if command is not None:
                 try:
                     _t_cmd = time.perf_counter()
+                    _cmd_kind = command.get("type") if isinstance(command, dict) else None
+                    if _cmd_kind == "visual_quick_observe":
+                        _rsnap = command.get("render_snapshot") if isinstance(command.get("render_snapshot"), dict) else None
+                        _ef = (
+                            evidence_tracker.lookup(_rsnap.get("epoch"), _rsnap.get("state_seq"))
+                            if _rsnap is not None else last_evidence_frame
+                        ) or last_evidence_frame or {"epoch": evidence_tracker.epoch, "state_seq": evidence_tracker.state_seq, "terrain_version": evidence_tracker.terrain_version, "expects_vector_frame": False, "sim_t": 0.0, "instances": {}}
+                        _qres = visual_evidence.compile_quick_observe(
+                            engine_frame=_ef,
+                            render_snapshot=_rsnap,
+                            anonymous=bool(command.get("anonymous", False)),
+                        )
+                        await websocket.send_json({"type": "ack", "command": "visual_quick_observe", "ok": True, **_qres})
+                        continue
+                    if _cmd_kind == "visual_targeted_evidence":
+                        _rcap = command.get("render_capture") if isinstance(command.get("render_capture"), dict) else None
+                        _inst = str(command.get("instance_id") or "")
+                        _ef = (
+                            evidence_tracker.lookup(_rcap.get("epoch"), _rcap.get("state_seq"))
+                            if _rcap is not None else None
+                        )
+                        if _ef is None:
+                            _ef = last_evidence_frame or {"epoch": evidence_tracker.epoch, "state_seq": evidence_tracker.state_seq, "terrain_version": evidence_tracker.terrain_version, "expects_vector_frame": False, "sim_t": 0.0, "instances": {}}
+                        _prev = evidence_history_by_instance.get(_inst, [])
+                        _tres = visual_evidence.compile_targeted_evidence(
+                            engine_frame=_ef,
+                            render_capture=_rcap,
+                            instance_id=_inst,
+                            previous_records=_prev,
+                            anonymous=bool(command.get("anonymous", False)),
+                            anonymous_label=str(command.get("anonymous_label") or "对象 A"),
+                            max_text_chars=command.get("max_text_chars") if isinstance(command.get("max_text_chars"), int) else None,
+                        )
+                        if _tres.get("pixel_truth", {}).get("status") == "DIFF_DETECTED":
+                            _prev.append(_tres)
+                            evidence_history_by_instance[_inst] = _prev[-8:]
+                        await websocket.send_json({"type": "ack", "command": "visual_targeted_evidence", "ok": True, **_tres})
+                        continue
                     prior_walk = bridge._walk_intent
                     response = bridge.apply_live_command(command)
                     if "input_seq" in command and isinstance(response, dict) and "input_seq" not in response:
                         response = {**response, "input_seq": command["input_seq"], "tick": bridge.tick}
                     if response.get("ok") and command.get("type") in ("switch_scene", "reset", "skill_ab_setup"):
                         diag_round += 1
+                        evidence_tracker.on_reset()
+                        evidence_history_by_instance.clear()
+                        last_evidence_frame = None
                         if surfaces_delta is not None:
                             surfaces_delta.previous.clear()
                         seen_cut_pulses.clear()
@@ -3097,7 +3145,14 @@ async def websocket_endpoint(websocket: WebSocket):
             if bridge._diag_walk_receipt and bridge._diag_walk_receipt["displacement_m"] > 0:
                 state["diag_walk"] = bridge._diag_walk_receipt
             bridge._diag_walk_receipt = None
+            _ev_wire, last_evidence_frame = evidence_tracker.record_frame(
+                bridge=bridge,
+                public_state=state,
+                has_vector_bytes=bool(vec_bytes),
+            )
             encoded_state = surfaces_delta.encode(state) if surfaces_delta is not None else state
+            if isinstance(encoded_state, dict):
+                encoded_state["evidence"] = _ev_wire
             _t_st1 = time.perf_counter()
             await websocket.send_json(encoded_state)
             if vec_bytes:
