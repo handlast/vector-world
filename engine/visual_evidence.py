@@ -368,30 +368,58 @@ def compile_quick_observe(
     inclusion with player-visible pixels.
     """
     eng_instances = engine_frame.get("instances") or {}
-    ren_items = {
-        str(it.get("instance_id")): it
-        for it in ((render_snapshot or {}).get("instances") or ())
-        if isinstance(it, dict) and it.get("instance_id")
-    }
+    render_frame = (render_snapshot or {}).get("render_frame_id")
+    stamp_keys = (("epoch", "epoch"), ("state_seq", "state_seq"),
+                  ("terrain_version", "rendered_terrain_version"))
+    ren_items: dict[str, dict[str, Any]] = {}
+    duplicates: set[str] = set()
+    if render_snapshot is None:
+        snapshot_status = "no_render_snapshot"
+    elif not (
+        type(render_frame) is int and render_frame > 0
+        and all(type(engine_frame.get(e)) is int and type(render_snapshot.get(r)) is int
+                and engine_frame.get(e) == render_snapshot.get(r) for e, r in stamp_keys)
+    ):
+        snapshot_status = "unverified_frame_stamp"
+    else:
+        snapshot_status = "matched_frame"
+        items = render_snapshot.get("instances")
+        for it in items if isinstance(items, list) else ():
+            iid = it.get("instance_id") if isinstance(it, dict) else None
+            if isinstance(iid, str) and iid:
+                if iid in ren_items:
+                    duplicates.add(iid)
+                ren_items[iid] = it
     all_ids = sorted(set(eng_instances.keys()) | set(ren_items.keys()))
     rows: list[dict[str, Any]] = []
     for idx, iid in enumerate(all_ids):
         anon_label = f"对象 {chr(ord('A') + (idx % 26))}"
         eng = eng_instances.get(iid) or {}
         ren = ren_items.get(iid) or {}
-        in_frustum = bool(ren.get("in_frustum")) if ren else None
-        if ren.get("mesh_submitted"):
-            rstate = "submitted_isolated" if ren.get("isolated_target_only") else "submitted_shared_only"
-        elif ren:
+        source = eng.get("event_id")
+        if iid in duplicates:
+            ren = {}
+            rstate = "unverified_duplicate_instance"
+        elif ren and iid in eng_instances and not (
+            isinstance(source, str) and bool(source) and ren.get("source_event_id") == source
+        ):
+            ren = {}
+            rstate = "unverified_source_event"
+        elif ren.get("mesh_submitted") is True:
+            rstate = "submitted_isolated" if ren.get("isolated_target_only") is True else "submitted_shared_only"
+        elif ren.get("mesh_submitted") is False:
             rstate = "not_submitted"
+        elif ren:
+            rstate = "unverified_submission"
         else:
-            rstate = "unobserved_no_render_snapshot"
+            rstate = "unverified_frame_stamp" if snapshot_status == "unverified_frame_stamp" else "unobserved_no_render_snapshot"
+        in_frustum = ren.get("in_frustum")
         row = {
             "id": anon_label if anonymous else iid,
             "anonymous_label": anon_label,
             "phase": str(eng.get("phase") or "unknown"),
             "screen_zone_9": ren.get("screen_zone_9"),
-            "in_frustum": in_frustum,
+            "in_frustum": in_frustum if type(in_frustum) is bool else None,
             "in_frustum_is_not_visible": True,
             "render_state": rstate,
         }
@@ -404,11 +432,12 @@ def compile_quick_observe(
 
     return {
         "v": "vw-quick-observe/v1",
+        "snapshot_status": snapshot_status,
         "frame_id": {
             "epoch": engine_frame.get("epoch"),
             "state_seq": engine_frame.get("state_seq"),
             "terrain_version": engine_frame.get("terrain_version"),
-            "render_frame_id": (render_snapshot or {}).get("render_frame_id"),
+            "render_frame_id": render_frame if snapshot_status == "matched_frame" else None,
         },
         "objects": rows,
     }

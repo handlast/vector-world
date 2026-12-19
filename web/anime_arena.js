@@ -3174,35 +3174,41 @@ window.__vwDiag = {
     ws.send(JSON.stringify({type:"diag_dump"}));
   }),
   dump: () => freezeDiag.dump(),
-  quickObserve: (options = {}) => new Promise((resolve, reject) => {
+  quickObserve: async (options = {}) => {
     const ws = socket;
-    if (ws?.readyState !== WebSocket.OPEN) return reject(new Error("Arena socket is not connected"));
-    syncVisualEvidenceTargets();
-    const renderSnap = evidenceRegistry.snapshotQuickObserve(camera, {
-      epoch: evidenceStateStamp?.epoch ?? null,
-      state_seq: evidenceStateStamp?.state_seq ?? null,
-      render_frame_id: evidenceRenderFrameId,
-      rendered_terrain_version: evidenceAppliedTerrainVersion,
+    if (ws?.readyState !== WebSocket.OPEN) throw new Error("Arena socket is not connected");
+    const snapshot = () => {
+      syncVisualEvidenceTargets();
+      return evidenceRegistry.snapshotQuickObserve(camera, {
+        epoch: evidenceStateStamp?.epoch ?? null,
+        state_seq: evidenceStateStamp?.state_seq ?? null,
+        render_frame_id: evidenceRenderFrameId,
+        rendered_terrain_version: evidenceAppliedTerrainVersion,
+      });
+    };
+    const renderSnap = evidenceQueue ? snapshot() : await window.__vwDiag.withRenderedFrame(snapshot);
+    if (ws !== socket || ws.readyState !== WebSocket.OPEN) throw new Error("Arena socket changed during observation");
+    return new Promise((resolve, reject) => {
+      function done(e) {
+        if (typeof e.data !== "string") return;
+        const message = JSON.parse(e.data);
+        if (message.type !== "ack" || message.command !== "visual_quick_observe") return;
+        clearTimeout(timeout);
+        ws.removeEventListener("message", done);
+        resolve(message);
+      }
+      const timeout = setTimeout(() => {
+        ws.removeEventListener("message", done);
+        reject(new Error("Timed out waiting for visual_quick_observe"));
+      }, 5000);
+      ws.addEventListener("message", done);
+      ws.send(JSON.stringify({
+        type: "visual_quick_observe",
+        render_snapshot: renderSnap,
+        anonymous: Boolean(options?.anonymous),
+      }));
     });
-    function done(e) {
-      if (typeof e.data !== "string") return;
-      const message = JSON.parse(e.data);
-      if (message.type !== "ack" || message.command !== "visual_quick_observe") return;
-      clearTimeout(timeout);
-      ws.removeEventListener("message", done);
-      resolve(message);
-    }
-    const timeout = setTimeout(() => {
-      ws.removeEventListener("message", done);
-      reject(new Error("Timed out waiting for visual_quick_observe"));
-    }, 5000);
-    ws.addEventListener("message", done);
-    ws.send(JSON.stringify({
-      type: "visual_quick_observe",
-      render_snapshot: renderSnap,
-      anonymous: Boolean(options?.anonymous),
-    }));
-  }),
+  },
   targetedEvidence: async (instanceId, options = {}) => {
     if (!evidenceQueue) {
       return window.__vwDiag.withRenderedFrame(() => window.__vwDiag.targetedEvidence(instanceId, options));

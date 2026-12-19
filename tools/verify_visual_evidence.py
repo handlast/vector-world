@@ -461,7 +461,7 @@ def test_jacobs_ladder_matrix() -> dict[str, Any]:
                 "state_seq": ef2["state_seq"],
                 "render_frame_id": 100,
                 "rendered_terrain_version": ef2["terrain_version"],
-                "instances": [{"instance_id": inst_id, "in_frustum": True, "mesh_submitted": True, "isolated_target_only": True, "screen_zone_9": "middle_right"}],
+                "instances": [{"instance_id": inst_id, "source_event_id": ef2["instances"][inst_id]["event_id"], "in_frustum": True, "mesh_submitted": True, "isolated_target_only": True, "screen_zone_9": "middle_right"}],
             },
             anonymous=True,
         )

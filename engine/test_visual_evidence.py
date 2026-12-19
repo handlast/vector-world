@@ -78,6 +78,53 @@ class Facts(unittest.TestCase):
                 self.assertIn("像素差异未知", r["summary_text"])
 
 
+class QuickObserveProvenance(unittest.TestCase):
+    def observe(self, *, stamp=None, rows=None):
+        engine = dict(epoch=2, state_seq=11, terrain_version=4, instances={
+            "sample": dict(event_id="new-event", phase="active"),
+        })
+        self.row = dict(instance_id="sample", source_event_id="new-event",
+                        mesh_submitted=True, isolated_target_only=True,
+                        in_frustum=True, screen_zone_9="TL")
+        render = dict(epoch=2, state_seq=11, rendered_terrain_version=4, render_frame_id=16,
+                      instances=[self.row] if rows is None else rows)
+        render.update(stamp or {})
+        return ve.compile_quick_observe(engine_frame=engine, render_snapshot=render)
+
+    def test_valid_frame_keeps_target_and_render_only_rows(self):
+        r = self.observe()
+        self.assertEqual(r["frame_id"]["render_frame_id"], 16)
+        self.assertEqual(r["objects"][0]["render_state"], "submitted_isolated")
+        r = self.observe(rows=[self.row, dict(self.row, instance_id="orphan", source_event_id=None)])
+        self.assertEqual({row["id"]: row["render_state"] for row in r["objects"]},
+                         {"sample": "submitted_isolated", "orphan": "submitted_isolated"})
+
+    def test_stale_or_unknown_frame_does_not_join(self):
+        for stamp in (dict(epoch=1), dict(state_seq=10), dict(rendered_terrain_version=3),
+                      dict(render_frame_id=0), dict(render_frame_id=True)):
+            with self.subTest(stamp=stamp):
+                r = self.observe(stamp=stamp)
+                self.assertIsNone(r["frame_id"]["render_frame_id"])
+                row = r["objects"][0]
+                self.assertEqual(row["event_id"], "new-event")
+                self.assertIsNone(row["source_event_id"])
+                self.assertIsNone(row["screen_zone_9"])
+                self.assertIsNone(row["in_frustum"])
+
+    def test_same_frame_wrong_source_or_duplicate_does_not_join(self):
+        self.observe()
+        for rows in ([dict(self.row, source_event_id="old-event")],
+                     [dict(self.row, source_event_id=None)],
+                     [self.row, dict(self.row, mesh_submitted=False)]):
+            with self.subTest(rows=rows):
+                r = self.observe(rows=rows)
+                self.assertEqual(r["frame_id"]["render_frame_id"], 16)
+                row = r["objects"][0]
+                self.assertIn(row["render_state"], {"unverified_source_event", "unverified_duplicate_instance"})
+                self.assertIsNone(row["source_event_id"])
+                self.assertIsNone(row["screen_zone_9"])
+
+
 class Topology(unittest.TestCase):
     def test_pooling_does_not_bridge_gaps(self):
         # Two components fall in the very same text cell.
