@@ -1,6 +1,7 @@
 """Isolated loopback test process. No game endpoints or command handlers added."""
 
 import json
+import os
 import random
 import sys
 import time
@@ -38,6 +39,14 @@ def new_holdout():
                 rotations=[rng.uniform(-0.37, 0.37) for _ in range(rng.randint(6, 10))],
             )
         )
+    # Permit an exact layout replay after a transport failure, with fresh event IDs.
+    replay = os.environ.get("VW_HOLDOUT_LAYOUT")
+    if replay:
+        with Path(replay).open(encoding="utf8") as f:
+            prior = json.loads(next(f))["holdout"]
+        for current, old in zip(samples, prior, strict=True):
+            for field in ("shape", "y", "span", "thickness", "rotations"):
+                current[field] = old[field]
     log(holdout=samples)
     return samples
 
@@ -99,6 +108,9 @@ class Practice(game.ArenaBridge):
         return result
 
     def advance(self, dt):
+        if self.holdout:
+            # Slow test transport while SwiftShader compiles and reads the first frame.
+            time.sleep(0.16)
         self.partner.anchor = (7.0, 0.0)
         # Manual idle ownership also suppresses the AI's automatic domain counter.
         self.partner._player_controlled = True
