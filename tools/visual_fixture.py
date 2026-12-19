@@ -1,6 +1,7 @@
 """Isolated loopback test process. No game endpoints or command handlers added."""
 
 import json
+import random
 import sys
 import time
 import uuid
@@ -15,11 +16,39 @@ def log(**data):
         print(json.dumps(data, ensure_ascii=False), file=f)
 
 
+def new_holdout():
+    # One randomized layout, never selected for its measured appearance.
+    rng = random.SystemRandom()
+    slots = [0.63, 0.23, -0.17]
+    kinds = ["band", "pieces", "screened"]
+    rng.shuffle(slots)
+    rng.shuffle(kinds)
+    samples = []
+    for kind, y in zip(kinds, slots):
+        samples.append(
+            dict(
+                instance_id=uuid.uuid4().hex,
+                event_id=uuid.uuid4().hex,
+                phase="placed",
+                effect_active=True,
+                shape=kind,
+                y=y,
+                span=rng.uniform(1.14, 1.32),
+                thickness=rng.uniform(0.065, 0.095),
+                rotations=[rng.uniform(-0.37, 0.37) for _ in range(rng.randint(6, 10))],
+            )
+        )
+    log(holdout=samples)
+    return samples
+
+
 class PracticeSources(game.visual_evidence.GameEffectSources):
     def collect(self, bridge, public_state, sim_t):
         sources = super().collect(bridge, public_state, sim_t)
         if bridge.prop:
             sources[bridge.prop["instance_id"]] = bridge.prop
+        for item in bridge.holdout:
+            sources[item["instance_id"]] = item
         return sources
 
 
@@ -32,7 +61,8 @@ class Practice(game.ArenaBridge):
         self.partner = self._duelist("ryomen_sukuna")
         # A real scene prop, no skill or hit event. Retire it before combat.
         self.prop = None
-        if self.player.preset == "gojo_satoru":
+        self.holdout = new_holdout() if "--holdout" in sys.argv else []
+        if self.player.preset == "gojo_satoru" and not self.holdout:
             self.prop = dict(
                 instance_id="prop",
                 event_id=uuid.uuid4().hex,
@@ -55,6 +85,8 @@ class Practice(game.ArenaBridge):
     def public_state(self, **kwargs):
         state = super().public_state(**kwargs)
         state["practice_prop"] = self.prop
+        if self.holdout:
+            state["holdout"] = self.holdout
         return state
 
     def apply_live_command(self, command):

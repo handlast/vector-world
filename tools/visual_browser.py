@@ -336,7 +336,7 @@ def audit(out):
     return samples
 
 
-def run(root, port, timeout):
+def run(root, port, timeout, *, holdout=None):
     root.mkdir(parents=True, exist_ok=True)
     out = Path(tempfile.mkdtemp(prefix="browser-", dir=root))
     print(out, flush=True)
@@ -346,7 +346,8 @@ def run(root, port, timeout):
     report["worktree"] = subprocess.check_output(["git", "status", "--short"], cwd=ROOT, text=True).strip()
     with (out / "server.log").open("wb") as log:
         server = subprocess.Popen(
-            [sys.executable, "-X", "utf8", str(HERE / "visual_fixture.py"), str(port), str(out)],
+            [sys.executable, "-X", "utf8", str(HERE / "visual_fixture.py"), str(port), str(out)]
+            + (["--holdout"] if holdout else []),
             env={**os.environ, "PYTHONPATH": str(ROOT / "engine")},
             cwd=ROOT,
             stdout=log,
@@ -383,17 +384,23 @@ def run(root, port, timeout):
                     response = route.fetch()
                     route.fulfill(
                         response=response,
-                        body=response.text() + "\n" + (HERE / "visual_fixture.js").read_text("utf8"),
+                        body=response.text()
+                        + "\n"
+                        + (HERE / "visual_fixture.js").read_text("utf8")
+                        + ("\n" + (HERE / "visual_holdout.js").read_text("utf8") if holdout else ""),
                     )
 
                 page.route("**/anime_arena.js", fixture)
                 try:
                     report["user_agent"] = page.evaluate("navigator.userAgent")
-                    drive(page, base, out)
+                    if holdout:
+                        report["samples"] = holdout(page, base, out)
+                    else:
+                        drive(page, base, out)
+                        report["samples"] = audit(out)
                     report["renderer"] = page.evaluate("practiceRenderer()")
-                    report["samples"] = audit(out)
                     require(not report["errors"], "browser errors")
-                    report["status"] = "PASS"
+                    report["status"] = "CAPTURED" if holdout else "PASS"
                 except Exception:
                     print(report["errors"][:4], flush=True)
                     try:
