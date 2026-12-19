@@ -171,6 +171,65 @@ export class EvidenceTargetRegistry {
   }
 }
 
+// A separate, unlit projection of the bound triangles. Never replace materials
+// in the live scene, and never treat a post-process halo as geometry.
+function projectGeometry(renderer, camera, nodes, rt, stamp) {
+  if (!renderer.isWebGLRenderer) return null;
+  const meshes = new Set();
+  let supported = true;
+  for (const root of nodes) {
+    root.traverseVisible(object => {
+      if (!object.layers.test(camera.layers) || object.isGroup) return;
+      const m = object.material;
+      // Unknown vertex transforms or fragment discards cannot safely be
+      // reproduced by a white material. Reject the entire partial projection.
+      if (!object.isMesh || object.isSkinnedMesh || object.isBatchedMesh ||
+          object.morphTargetInfluences || !m?.isMeshBasicMaterial ||
+          m.transparent || m.map || m.alphaMap || m.alphaTest || m.wireframe ||
+          m.clippingPlanes?.length || m.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile) {
+        supported = false;
+      } else if (m.visible) meshes.add(object);
+    });
+  }
+  if (!supported || !meshes.size) return null;
+  const projection = new THREE.Scene();
+  projection.background = new THREE.Color(0);
+  try {
+    for (const mesh of meshes) {
+      const white = new THREE.MeshBasicMaterial({side:mesh.material.side, toneMapped:false});
+      const proxy = mesh.isInstancedMesh
+        ? new THREE.InstancedMesh(mesh.geometry, white, mesh.count)
+        : new THREE.Mesh(mesh.geometry, white);
+      if (mesh.isInstancedMesh) {
+        proxy.instanceMatrix.array.set(mesh.instanceMatrix.array.subarray(0, 16 * mesh.count));
+      }
+      proxy.matrixAutoUpdate = false;
+      proxy.matrix.copy(mesh.matrixWorld);
+      proxy.layers.mask = mesh.layers.mask;
+      proxy.frustumCulled = false;
+      projection.add(proxy);
+    }
+    const {width, height} = rt;
+    renderer.setRenderTarget(rt);
+    renderer.render(projection, camera);
+    const rgba = new Uint8Array(width * height * 4);
+    renderer.readRenderTargetPixels(rt, 0, 0, width, height, rgba);
+    const mask = _flipTopDown(rgba, width, height).filter((_, i) => i % 4 === 0);
+    return {
+      kind:"isolated_projection", width, height, mask_b64:_toBase64(mask),
+      instance_id:stamp.instance_id, source_event_id:stamp.source_event_id,
+      part_ids:stamp.part_ids, camera_hash_before:stamp.camera_hash_before,
+      epoch:stamp.epoch, state_seq:stamp.state_seq, render_frame_id:stamp.render_frame_id,
+      rendered_terrain_version:stamp.rendered_terrain_version,
+    };
+  } finally {
+    for (const proxy of projection.children) {
+      proxy.material.dispose();
+      if (proxy.isInstancedMesh) proxy.dispose();
+    }
+  }
+}
+
 export async function captureLockedFrameThreePass({
   renderer,
   camera,
@@ -245,6 +304,7 @@ export async function captureLockedFrameThreePass({
     const rt3 = renderExitToTarget(rt) || rt;
     const r3 = await _readRtPixels(renderer, rt3, actualW, actualH, preferAsync);
     on2Raw = r3.buf;
+    base.geometry_mask = projectGeometry(renderer, camera, entry.nodes, rt, base);
   } finally {
     for (const [part, visible] of restore) part.visible = visible;
     if (typeof renderer.setRenderTarget === "function") {

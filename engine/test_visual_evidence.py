@@ -1,6 +1,9 @@
 """Generic observations, independent of game content."""
 
+import base64
 import unittest
+
+import numpy as np
 
 try:
     from . import visual_evidence as ve
@@ -44,6 +47,14 @@ class Facts(unittest.TestCase):
                 for word in ("未提交", "遮挡", "未触发"):
                     self.assertNotIn(word, r["summary_text"])
 
+    def test_archived_inactive_zero(self):
+        record = observe(bytes(4), bytes(4), 1, 1)
+        record.pop("facts")
+        record["verdict"] = "NOT_TRIGGERED"
+        record["pixel_truth"].pop("grids")
+        record["pixel_truth"]["status"] = "BELOW_DETECTION_THRESHOLD"
+        self.assertIn("已提交渲染，但开关该特效未测得像素差异", ve.format_targeted_evidence(record))
+
     def test_nonzero_below_threshold(self):
         r = observe(bytes([1, 0, 0, 0]), bytes(4), 1, 1)
         self.assertTrue(r["facts"]["rgb_diff_nonzero"])
@@ -65,3 +76,70 @@ class Facts(unittest.TestCase):
                     r["facts"], dict(mesh_submitted=submitted, sample_valid=False, rgb_diff_nonzero=None)
                 )
                 self.assertIn("像素差异未知", r["summary_text"])
+
+
+class Topology(unittest.TestCase):
+    def test_pooling_does_not_bridge_gaps(self):
+        # Two components fall in the very same text cell.
+        width = 128
+        on = bytearray(width * 4)
+        on[0] = on[8] = 255
+        r = observe(on, bytes(len(on)), width, 1)
+        support = r["pixel_truth"]["grids"]["support"]
+        self.assertEqual(support["components"], 2)
+        self.assertEqual(support["empty_column_runs_px"], [1])
+        self.assertEqual(support["rows"][0][0], "+")
+        self.assertIsNone(r["geometry_truth"])
+        self.assertNotIn("轮廓呈", r["summary_text"])
+
+    def test_diagonal_and_enclosed_hole(self):
+        # Connectivity and projected empty columns answer different questions.
+        from scipy.ndimage import label
+
+        mask = np.eye(3, dtype=bool)
+        self.assertEqual(label(mask)[1], 3)
+        pixels = np.repeat(mask.astype("uint8") * 255, 4).tobytes()
+        r = observe(pixels, bytes(len(pixels)), 3, 3)
+        self.assertEqual(r["pixel_truth"]["grids"]["support"]["components"], 1)
+        mask = np.ones((5, 5), bool)
+        mask[1:4, 1:4] = False
+        pixels = np.repeat(mask.astype("uint8") * 255, 4).tobytes()
+        r = observe(pixels, bytes(len(pixels)), 5, 5)
+        self.assertEqual(r["pixel_truth"]["grids"]["support"]["rows"][2], "A...A")
+
+    def test_independent_geometry_or_unknown(self):
+        raw = bytes([255, 0, 0, 0, 255])
+        mask = dict(
+            kind="isolated_projection",
+            epoch=1,
+            state_seq=1,
+            render_frame_id=1,
+            instance_id="sample",
+            source_event_id="source",
+            part_ids=["piece"],
+            rendered_terrain_version=1,
+            camera_hash_before="p",
+            width=5,
+            height=1,
+            mask_b64=base64.b64encode(raw).decode(),
+        )
+
+        def project(**changes):
+            return observe(
+                bytes([255] * 20), bytes(20), 5, 1, part_ids=["piece"], geometry_mask={**mask, **changes}
+            )
+
+        r = project()
+        self.assertEqual(r["geometry_truth"]["components"], 2)
+        self.assertEqual(r["pixel_truth"]["grids"]["support"]["components"], 1)
+        self.assertIn("独立几何投影", r["summary_text"])
+        for changes in [
+            dict(render_frame_id=2),
+            dict(part_ids=["other"]),
+            dict(width=4),
+            dict(mask_b64="AAAAAAE="),
+            dict(source_event_id="stale"),
+        ]:
+            bad = project(**changes)
+            self.assertIsNone(bad["geometry_truth"])
+            self.assertTrue(bad["facts"]["sample_valid"])

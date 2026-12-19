@@ -260,8 +260,8 @@ def test_jacobs_ladder_matrix() -> dict[str, Any]:
             anonymous_label="对象 A",
         )
         assert res_unocc["pixel_truth"]["status"] == "DIFF_DETECTED", res_unocc
-        assert res_unocc["pixel_truth"]["contour_orientation"] in ("vertical", "slender_vertical")
-        assert res_unocc["pixel_truth"]["crosshair_overlap"] == "outer_glow_only"
+        assert res_unocc["pixel_truth"]["bbox_orientation"] in ("vertical", "slender_vertical")
+        assert res_unocc["pixel_truth"]["crosshair_overlap"] == "weak_diff"
         assert res_unocc["pixel_truth"]["core_peak_region_pct"] < res_unocc["pixel_truth"]["diff_area_pct"]
         assert "雅各布" not in res_unocc["summary_text"] and "天梯" not in res_unocc["summary_text"] and "乙骨" not in res_unocc["summary_text"]
         # Save sample artifacts for unoccluded case
@@ -390,7 +390,7 @@ def test_jacobs_ladder_matrix() -> dict[str, Any]:
             "rendered_terrain_version": ef3["terrain_version"],
             "pixels": {"width": w, "height": h, "on1_b64": _b64(on1_shifted), "off_b64": _b64(off), "on2_b64": _b64(on1_shifted)},
         }
-        # Valid forward order (ef2/rf=100 -> ef3/rf=105): MUST detect向右移动
+        # Valid forward order (ef2/rf=100 -> ef3/rf=105): report only a screen-distribution change
         res_fwd = ve.compile_targeted_evidence(
             engine_frame=ef3,
             render_capture=cap_f3,
@@ -401,7 +401,8 @@ def test_jacobs_ladder_matrix() -> dict[str, Any]:
         )
         assert res_fwd["temporal_series"] is not None, res_fwd
         assert res_fwd["temporal_series"]["camera_consistent"] is True
-        assert res_fwd["temporal_series"]["motion_direction"] == "向右移动", res_fwd["temporal_series"]
+        assert res_fwd["temporal_series"]["motion_direction"] is None
+        assert "差分分布质心右偏" in res_fwd["summary_text"] and "移动" not in res_fwd["summary_text"]
 
         # Cross-camera forward frames (Frame 1 cam_abc123 -> Frame 2 cam_different_pose, each individually locked):
         # MUST NOT claim effect moved ("向右移动"); may ONLY report screen-position shift!
@@ -421,9 +422,9 @@ def test_jacobs_ladder_matrix() -> dict[str, Any]:
         assert res_xcam["temporal_series"] is not None, res_xcam
         assert res_xcam["temporal_series"]["camera_consistent"] is False, res_xcam["temporal_series"]
         assert res_xcam["temporal_series"]["motion_direction"] is None, res_xcam["temporal_series"]
-        assert res_xcam["temporal_series"]["screen_shift_direction"] == "画面位置右移", res_xcam["temporal_series"]
+        assert res_xcam["temporal_series"]["screen_shift_direction"] == "差分分布质心右偏", res_xcam["temporal_series"]
         assert "向右移动" not in res_xcam["summary_text"], res_xcam["summary_text"]
-        assert "机位已变化" in res_xcam["summary_text"] and "画面位置右移" in res_xcam["summary_text"], res_xcam["summary_text"]
+        assert "机位已变化" in res_xcam["summary_text"] and "差分分布质心右偏" in res_xcam["summary_text"], res_xcam["summary_text"]
 
         # Reversed order (passing newer res_fwd as previous_records for older ef2/rf=100): MUST REJECT!
         res_rev = ve.compile_targeted_evidence(

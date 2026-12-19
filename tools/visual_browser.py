@@ -35,6 +35,10 @@ def record(out, label, data, blocked=False):
     cap = result["_raw_capture"]
     px = cap.pop("pixels")
     save(folder / "evidence.json", data)
+    mask = cap.get("geometry_mask")
+    if mask and result.get("geometry_truth"):
+        raw = base64.b64decode(mask["mask_b64"], validate=True)
+        Image.frombytes("L", (mask["width"], mask["height"]), raw).save(folder / "geometry.png")
     truth = result["engine_truth"]
     save(folder / "engine_event.json", truth)
     print(

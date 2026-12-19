@@ -21,8 +21,10 @@ from typing import Any
 
 if __package__:
     from .visual_sources import GameEffectSources
+    from .visual_grid import describe_grid, difference_grids, geometry_grid
 else:
     from visual_sources import GameEffectSources
+    from visual_grid import describe_grid, difference_grids, geometry_grid
 
 TOTAL_DELTA_THRESHOLD = 12
 CORE_DELTA_FLOOR = 48
@@ -169,7 +171,7 @@ def analyze_three_pass_diff(
     - If RESTORE (ON_2) diverges from ON_1 -> `UNVERIFIED_UNSTABLE_RESTORE`.
     - Zero differential -> `ZERO_PIXEL_DIFF` (never asserts occlusion alone).
     - Without an independent target mask, reports `diff_region` and separates
-      `core_peak_region_pct` vs `outer_glow_pct`, explicitly noting bloom bleed.
+      `core_peak_region_pct` vs `weak_diff_pct`, explicitly noting bloom bleed.
     """
     n = width * height
     expected = n * 4
@@ -259,6 +261,7 @@ def analyze_three_pass_diff(
                     peak_luma = luma
                 core_colors[qkey] = core_colors.get(qkey, 0) + 1
 
+    grids = difference_grids(deltas, width, height, total_delta_threshold, core_thresh)
     if total_px == 0:
         return {
             "status": "BELOW_DETECTION_THRESHOLD" if max_rgb_delta else "ZERO_PIXEL_DIFF",
@@ -266,14 +269,15 @@ def analyze_three_pass_diff(
             "restore_max_delta": restore_max_delta,
             "restore_drift_pct": restore_drift_pct,
             "max_rgb_delta": max_rgb_delta,
+            "grids": grids,
             "diff_area_pct": 0.0,
             "core_peak_region_pct": 0.0,
-            "outer_glow_pct": 0.0,
+            "weak_diff_pct": 0.0,
         }
 
     diff_area_pct = round((total_px / n) * 100.0, 2)
     core_pct = round((core_px / n) * 100.0, 2)
-    outer_glow_pct = round(max(0.0, diff_area_pct - core_pct), 2)
+    weak_diff_pct = round(max(0.0, diff_area_pct - core_pct), 2)
 
     use_core = core_px > 0
     bx0, bx1, by0, by1 = (c_min_x, c_max_x, c_min_y, c_max_y) if use_core else (t_min_x, t_max_x, t_min_y, t_max_y)
@@ -294,7 +298,7 @@ def analyze_three_pass_diff(
     nx1 = round(((bx1 + 1) / width) * 2.0 - 1.0, 3)
     ny1 = round(1.0 - (by0 / height) * 2.0, 3)
     ny0 = round(1.0 - ((by1 + 1) / height) * 2.0, 3)
-    z_code, z_zh = _zone9(0.5 * (nx0 + nx1), 0.5 * (ny0 + ny1))
+    z_code, z_zh = _zone9(*grids["support"]["centroid_ndc"])
 
     bucket = core_colors if use_core else all_colors
     denom = core_px if use_core else total_px
@@ -318,9 +322,9 @@ def analyze_three_pass_diff(
                         peak_luma = luma
 
     if xhair_core_hits >= 2:
-        xhair_overlap = "core_and_glow"
+        xhair_overlap = "strong_diff"
     elif xhair_total_hits >= 2:
-        xhair_overlap = "outer_glow_only"
+        xhair_overlap = "weak_diff"
     else:
         xhair_overlap = "none"
 
@@ -330,17 +334,18 @@ def analyze_three_pass_diff(
         "restore_max_delta": restore_max_delta,
         "restore_drift_pct": restore_drift_pct,
         "max_rgb_delta": max_rgb_delta,
+        "grids": grids,
         "diff_area_pct": diff_area_pct,
         "core_peak_region_pct": core_pct,
-        "outer_glow_pct": outer_glow_pct,
-        "mask_caveat": "no_independent_target_mask_outer_glow_may_include_bloom_not_solid_width",
+        "weak_diff_pct": weak_diff_pct,
+        "mask_caveat": "difference_support_includes_postprocessing",
         "screen_zone_9": z_code,
         "screen_zone_zh": z_zh,
         "diff_bbox_ndc": [nx0, ny0, nx1, ny1],
         "core_width_pct": round(nw * 100.0, 1),
         "core_height_pct": round(nh * 100.0, 1),
-        "contour_orientation": orient_en,
-        "contour_orientation_zh": orient_zh,
+        "bbox_orientation": orient_en,
+        "bbox_orientation_zh": orient_zh,
         "dominant_colors": dom_en,
         "dominant_colors_zh": dom_zh,
         "mean_luma": round(luma_sum / max(1, denom), 3),
@@ -407,6 +412,20 @@ def compile_quick_observe(
     }
 
 
+def observation_facts(record):
+    """Read measurements independently, including v1 archives with an ambiguous verdict."""
+    render = record.get("render_truth") or {}
+    pixels = record.get("pixel_truth") or {}
+    submitted = render.get("mesh_submitted")
+    if (render.get("instance_id") != record.get("instance_id")
+            or record.get("verdict") == "UNVERIFIED_WRONG_INSTANCE"):
+        submitted = None
+    valid = (pixels.get("status") in {"DIFF_DETECTED", "BELOW_DETECTION_THRESHOLD", "ZERO_PIXEL_DIFF"}
+             and pixels.get("restore_stable") is True and type(pixels.get("max_rgb_delta")) is int)
+    return {"mesh_submitted": submitted, "sample_valid": valid,
+            "rgb_diff_nonzero": pixels["max_rgb_delta"] > 0 if valid else None}
+
+
 def compile_targeted_evidence(
     *,
     engine_frame: dict[str, Any],
@@ -455,6 +474,8 @@ def compile_targeted_evidence(
     def _is_pos_int(v: Any) -> bool:
         return isinstance(v, int) and not isinstance(v, bool) and v > 0
 
+    geometry = None
+
     def _finalize(
         verdict: str,
         ren_truth: dict[str, Any] | None,
@@ -462,17 +483,8 @@ def compile_targeted_evidence(
         temporal: dict[str, Any] | None = None,
         temporal_rejected_reason: str | None = None,
     ) -> dict[str, Any]:
-        valid = px_truth.get("status") in {"DIFF_DETECTED", "BELOW_DETECTION_THRESHOLD", "ZERO_PIXEL_DIFF"}
-        submitted = (ren_truth or {}).get("mesh_submitted")
-        if (ren_truth or {}).get("instance_id") != (anonymous_label if anonymous else instance_id) or verdict == "UNVERIFIED_WRONG_INSTANCE":
-            submitted = None
         rec = {
             "v": "vw-targeted-evidence/v1",
-            "facts": {
-                "mesh_submitted": submitted,
-                "sample_valid": valid,
-                "rgb_diff_nonzero": px_truth["max_rgb_delta"] > 0 if valid else None,
-            },
             "instance_id": anonymous_label if anonymous else instance_id,
             "verdict": verdict,
             "frame_id": {
@@ -493,6 +505,8 @@ def compile_targeted_evidence(
             "temporal_series": temporal,
             **({"temporal_rejected_reason": temporal_rejected_reason} if temporal_rejected_reason else {}),
         }
+        rec["facts"] = observation_facts(rec)
+        rec["geometry_truth"] = geometry if rec["facts"]["sample_valid"] else None
         rec["summary_text"] = format_targeted_evidence(rec, anonymous=anonymous, anonymous_label=anonymous_label, max_chars=max_text_chars)
         return rec
 
@@ -618,6 +632,16 @@ def compile_targeted_evidence(
 
     px = analyze_three_pass_diff(on1, off, on2, w, h)
     px["source"] = "pixel_3pass_diff"
+    mask = render_capture.get("geometry_mask")
+    if (isinstance(mask, dict) and mask.get("kind") == "isolated_projection"
+            and mask.get("width") == w and mask.get("height") == h
+            and render_capture.get("part_ids") and all(
+                mask.get(k) == render_capture.get(k) for k in (
+                    "instance_id", "source_event_id", "part_ids", "camera_hash_before",
+                    "epoch", "state_seq", "render_frame_id", "rendered_terrain_version"))):
+        raw = _decode_rgba(mask.get("mask_b64"), w * h)
+        if raw is not None:
+            geometry = geometry_grid(raw, w, h)
 
     if px["status"] == "UNVERIFIED_UNSTABLE_RESTORE":
         verdict = "UNVERIFIED_UNSTABLE_RESTORE"
@@ -651,6 +675,7 @@ def compile_targeted_evidence(
             if (
                 r_ep != eng_epoch
                 or rpx.get("status") != "DIFF_DETECTED"
+                or not rpx.get("grids", {}).get("support", {}).get("centroid_ndc")
                 or not _is_int(r_seq)
                 or not _is_pos_int(r_rf)
                 or (r_inst not in (instance_id, expected_inst))
@@ -681,33 +706,27 @@ def compile_targeted_evidence(
             temporal_rejected_reason = "non_monotonic_or_reversed_frames"
         else:
             prev_px = valid_chain[-1]["pixel_truth"]
-            pb = prev_px.get("diff_bbox_ndc") or [0, 0, 0, 0]
-            cb = px.get("diff_bbox_ndc") or [0, 0, 0, 0]
-            dx = round(0.5 * (cb[0] + cb[2]) - 0.5 * (pb[0] + pb[2]), 3)
-            dy = round(0.5 * (cb[1] + cb[3]) - 0.5 * (pb[1] + pb[3]), 3)
-            # Cross-camera check: if camera pose changed across frames, we can ONLY report
-            # screen-position shift ("画面位置变化"), NEVER claim the effect itself moved!
+            pb = prev_px["grids"]["support"]["centroid_ndc"]
+            cb = px["grids"]["support"]["centroid_ndc"]
+            dx, dy = round(cb[0] - pb[0], 3), round(cb[1] - pb[1], 3)
             prev_cams = [
                 (r.get("frame_id") or {}).get("camera_hash") or (r.get("render_truth") or {}).get("camera_hash")
                 for r in valid_chain
             ]
             camera_consistent = bool(cam_before) and all(pc == cam_before for pc in prev_cams)
             if abs(dx) < 0.02 and abs(dy) < 0.02:
-                mdir = "基本静止"
-                sdir = "画面位置基本不变"
+                sdir = "差分分布质心基本不变"
             elif abs(dx) >= abs(dy):
-                mdir = "向右移动" if dx > 0 else "向左移动"
-                sdir = "画面位置右移" if dx > 0 else "画面位置左移"
+                sdir = "差分分布质心右偏" if dx > 0 else "差分分布质心左偏"
             else:
-                mdir = "向上移动" if dy > 0 else "向下移动"
-                sdir = "画面位置上移" if dy > 0 else "画面位置下移"
+                sdir = "差分分布质心上偏" if dy > 0 else "差分分布质心下偏"
             temporal = {
                 "sample_count": len(valid_chain) + 1,
                 "camera_consistent": camera_consistent,
                 "dx_ndc": dx,
                 "dy_ndc": dy,
                 "screen_shift_direction": sdir,
-                "motion_direction": mdir if camera_consistent else None,
+                "motion_direction": None,
                 "area_pct_delta": round(float(px["diff_area_pct"]) - float(prev_px.get("diff_area_pct", 0.0)), 2),
                 "core_width_pct_delta": round(float(px["core_width_pct"]) - float(prev_px.get("core_width_pct", 0.0)), 1),
             }
@@ -730,7 +749,7 @@ def format_targeted_evidence(
     subj = anonymous_label if anonymous else str(record.get("instance_id") or anonymous_label)
     frame_tag = f"epoch={fid.get('epoch')}/seq={fid.get('state_seq')}/rf={fid.get('render_frame_id')}/tv={fid.get('rendered_terrain_version')}"
 
-    facts = record["facts"]
+    facts = record.get("facts") or observation_facts(record)
     submission = {True: "已提交渲染", False: "未提交渲染", None: "渲染提交情况未知"}[facts["mesh_submitted"]]
     if not facts["sample_valid"]:
         txt = f"{subj}：{submission}。采样无效，像素差异未知（{verdict}）。"
@@ -738,37 +757,47 @@ def format_targeted_evidence(
         txt = f"{subj}：{submission}，但开关该特效未测得像素差异。采样有效。"
     elif px["status"] == "BELOW_DETECTION_THRESHOLD":
         txt = f"{subj}：{submission}，采样有效。有像素差异，但低于检测阈值。"
+    elif not px.get("grids"):
+        txt = f"{subj}：{submission}，采样有效，有像素差异。缺少差分网格。"
     else:
         txt = ""
+    geometry = record.get("geometry_truth")
+    panels = []
+    if facts["sample_valid"] and px.get("grids") and (facts["rgb_diff_nonzero"] or geometry):
+        grids = px["grids"]
+        support = grids["support"]
+        w, h = support["sample_size"]
+        panels.append(f"\n{w}×{h}采样，先按八邻域标记，再缩为网格。每图独立编号，字母或数字为区域，.为空，+为多区，?为编号溢出。")
+        panels.append(describe_grid(f"屏幕差分（RGB最大通道差≥{grids['threshold']}，含后处理）", support))
+        if geometry is not None:
+            panels.append(describe_grid("独立几何投影边界（无泛光，不计场景遮挡，连通数按填充投影）", geometry))
+        elif facts["rgb_diff_nonzero"]:
+            panels.append("未取得独立几何轮廓。")
+            if grids["strong"]["pixels"] and grids["strong"]["pixels"] != support["pixels"]:
+                panels.append(describe_grid(f"强差分（≥{grids['strong_threshold']}，仅像素响应）", grids["strong"]))
+    grid_text = "\n".join(panels)
     if txt:
         txt += f"来源：{px.get('source')} @ {frame_tag}。"
-        return txt[:max_chars] if max_chars and max_chars > 0 else txt
+        if max_chars and max_chars > 0 and len(txt + grid_text) > max_chars:
+            record["budget_pruned"] = True
+            return txt[:max_chars]
+        return txt + grid_text
 
     # Build modular clauses; if budget trims a clause, its dependent conclusion is omitted cleanly
     cols = "、".join(px.get("dominant_colors_zh") or [])
-    c1 = f"{subj}：{submission}，采样有效，有像素差异。差分位于{px.get('screen_zone_zh')}，主色{cols}，轮廓呈{px.get('contour_orientation_zh')}。"
-    c2 = (
-        f"差分区域屏占{px.get('diff_area_pct')}%（高亮核心区{px.get('core_peak_region_pct')}%、宽{px.get('core_width_pct')}%，外围亮区{px.get('outer_glow_pct')}%，无独立遮罩不把泛光当本体宽度）。"
-    )
-    xh = px.get("crosshair_overlap")
-    if xh == "core_and_glow":
-        c3 = "核心区与外围亮区覆盖了准星。"
-    elif xh == "outer_glow_only":
-        c3 = "外围亮区覆盖了准星。"
-    else:
-        c3 = "未覆盖准星。"
+    c1 = f"{subj}：{submission}，采样有效，有像素差异。差分质心在{px['screen_zone_zh']}，取样主色{cols}。"
+    c2 = f"达阈值的差分占屏{px['diff_area_pct']}%，强差分占屏{px['core_peak_region_pct']}%。"
+    if support["pixels"] >= 3:
+        c2 += f"{'强' if px['core_peak_region_pct'] else ''}差分包围框呈{px['bbox_orientation_zh']}。"
+    c3 = "差分与准星邻域重叠。" if px["crosshair_overlap"] != "none" else "未测得准星邻域重叠。"
     if isinstance(td, dict):
-        if td.get("camera_consistent") is True and td.get("motion_direction"):
-            c4 = f"时序变化（{td['sample_count']}帧，同机位）：{td['motion_direction']}，核心宽变化{td['core_width_pct_delta']:+.1f}%。"
-        else:
-            c4 = f"时序变化（{td['sample_count']}帧，跨机位）：{td.get('screen_shift_direction', '画面位置变化')}（机位已变化，不能判断特效自身运动方向），核心宽变化{td['core_width_pct_delta']:+.1f}%。"
-    elif record.get("temporal_rejected_reason") == "non_monotonic_or_reversed_frames":
-        c4 = "运动方向：未测（帧序非严格递增或存在倒序，拒绝推断运动方向）。"
+        view = "同机位" if td["camera_consistent"] else "机位已变化"
+        c4 = f"时序变化（{td['sample_count']}帧，{view}，与上一采样相比）：{td['screen_shift_direction']}。"
     else:
-        c4 = "运动方向：未测（无时间序列）。"
+        c4 = "无可比较的前帧。"
     c5 = f"来源：{px.get('source')} @ {frame_tag}。"
 
-    clauses = [c1, c2, c3, c4, c5]
+    clauses = [c1, c2, c3, c4, c5, grid_text]
     if max_chars is not None and max_chars > 0:
         # Prune optional evidence clauses from least essential (temporal -> crosshair -> area) while keeping source tag
         kept = [c1, c5]
@@ -781,7 +810,11 @@ def format_targeted_evidence(
                 pruned = True
                 if opt is c4:
                     record["temporal_series"] = None
+        if len("".join(kept)) + len(grid_text) <= max_chars:
+            kept.append(grid_text)
+        else:
+            pruned = True
         if pruned:
             record["budget_pruned"] = True
-        return "".join(kept)
+        return "".join(kept)[:max_chars]
     return "".join(clauses)
