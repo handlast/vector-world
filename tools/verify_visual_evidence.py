@@ -271,14 +271,14 @@ def test_jacobs_ladder_matrix() -> dict[str, Any]:
         _save_rgba_png(out_u / "on2.png", on2, w, h)
         _save_diff_png(out_u / "diff.png", on1, off, w, h)
 
-        # --- Pixel Truth Case B: Hit behind opaque wall (zero diff -> BELOW_DETECTION_THRESHOLD, NOT occlusion claim) ---
+        # --- Pixel Truth Case B: Hit behind opaque wall (zero diff -> ZERO_PIXEL_DIFF, NOT occlusion claim) ---
         cap_wall = {
             **cap_unoccluded,
             "pixels": {"width": w, "height": h, "on1_b64": _b64(off), "off_b64": _b64(off), "on2_b64": _b64(off)},
         }
         res_wall = ve.compile_targeted_evidence(engine_frame=ef2, render_capture=cap_wall, instance_id=inst_id, anonymous=True)
-        assert res_wall["pixel_truth"]["status"] == "BELOW_DETECTION_THRESHOLD"
-        assert "低于检测条件" in res_wall["summary_text"] and "不能单凭零差分断言被遮挡" in res_wall["summary_text"]
+        assert res_wall["pixel_truth"]["status"] == "ZERO_PIXEL_DIFF"
+        assert "已提交渲染，但开关该特效未测得像素差异" in res_wall["summary_text"]
 
         # --- Pixel Truth Case C: Not triggered, other FX on screen ---
         res_notrig = ve.compile_targeted_evidence(engine_frame=ef1, render_capture=cap_unoccluded, instance_id=inst_id, anonymous=True)

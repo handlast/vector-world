@@ -86,7 +86,7 @@ def record(out, label, data, blocked=False):
         "frame mismatch",
     )
     require(
-        result["verdict"] == ("BELOW_DETECTION_THRESHOLD" if blocked else "CONFIRMED_DIFF_DETECTED")
+        result["verdict"] == ("ZERO_PIXEL_DIFF" if blocked else "CONFIRMED_DIFF_DETECTED")
         and bool(diff.getbbox()) != blocked,
         result["verdict"],
     )

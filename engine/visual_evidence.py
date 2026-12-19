@@ -9,7 +9,7 @@ Strict three-fact separation (single source of truth for structured data & text)
    `render_frame_id`, `camera_pose`, and `instance_id` -> isolated render node binding.
 3. Pixel Truth (`pixel_truth`): on-demand locked-frame 3-pass `ON_1 -> OFF -> RESTORE`
    through the exact player exit (including active post-processing & FPS viewmodel).
-   - Never asserts occlusion from zero-diff alone (`BELOW_DETECTION_THRESHOLD`).
+   - Never asserts occlusion from zero-diff alone (`ZERO_PIXEL_DIFF`).
    - Never claims outer bloom glow width equals solid target width.
    - Fails closed on any missing/mismatched provenance (`UNVERIFIED_*` / `UNKNOWN_*`).
    - Prunes conclusions whenever their supporting evidence is trimmed by budget.
@@ -167,7 +167,7 @@ def analyze_three_pass_diff(
 
     Honesty rules:
     - If RESTORE (ON_2) diverges from ON_1 -> `UNVERIFIED_UNSTABLE_RESTORE`.
-    - Zero differential -> `BELOW_DETECTION_THRESHOLD` (never asserts occlusion alone).
+    - Zero differential -> `ZERO_PIXEL_DIFF` (never asserts occlusion alone).
     - Without an independent target mask, reports `diff_region` and separates
       `core_peak_region_pct` vs `outer_glow_pct`, explicitly noting bloom bleed.
     """
@@ -261,7 +261,7 @@ def analyze_three_pass_diff(
 
     if total_px == 0:
         return {
-            "status": "BELOW_DETECTION_THRESHOLD",
+            "status": "BELOW_DETECTION_THRESHOLD" if max_rgb_delta else "ZERO_PIXEL_DIFF",
             "restore_stable": True,
             "restore_max_delta": restore_max_delta,
             "restore_drift_pct": restore_drift_pct,
@@ -269,7 +269,6 @@ def analyze_three_pass_diff(
             "diff_area_pct": 0.0,
             "core_peak_region_pct": 0.0,
             "outer_glow_pct": 0.0,
-            "note": "zero_diff_means_below_threshold_cannot_assert_occlusion_alone",
         }
 
     diff_area_pct = round((total_px / n) * 100.0, 2)
@@ -463,8 +462,17 @@ def compile_targeted_evidence(
         temporal: dict[str, Any] | None = None,
         temporal_rejected_reason: str | None = None,
     ) -> dict[str, Any]:
+        valid = px_truth.get("status") in {"DIFF_DETECTED", "BELOW_DETECTION_THRESHOLD", "ZERO_PIXEL_DIFF"}
+        submitted = (ren_truth or {}).get("mesh_submitted")
+        if (ren_truth or {}).get("instance_id") != (anonymous_label if anonymous else instance_id) or verdict == "UNVERIFIED_WRONG_INSTANCE":
+            submitted = None
         rec = {
             "v": "vw-targeted-evidence/v1",
+            "facts": {
+                "mesh_submitted": submitted,
+                "sample_valid": valid,
+                "rgb_diff_nonzero": px_truth["max_rgb_delta"] > 0 if valid else None,
+            },
             "instance_id": anonymous_label if anonymous else instance_id,
             "verdict": verdict,
             "frame_id": {
@@ -525,7 +533,7 @@ def compile_targeted_evidence(
         "instance_id": anonymous_label if anonymous else (cap_iid or None),
         "source_event_id": None if anonymous else render_capture.get("source_event_id"),
         "isolated_target_only": isolated,
-        "mesh_submitted": bool(render_capture.get("mesh_submitted")),
+        "mesh_submitted": render_capture.get("mesh_submitted") if type(render_capture.get("mesh_submitted")) is bool else None,
         "drawn_instances": int(render_capture.get("drawn_instances") or 0),
         "postprocessing_active": bool(render_capture.get("postprocessing_active")),
         "fps_viewmodel_included": bool(render_capture.get("fps_viewmodel_included", True)),
@@ -616,7 +624,7 @@ def compile_targeted_evidence(
     elif px["status"] == "DIFF_DETECTED":
         verdict = "CONFIRMED_DIFF_DETECTED" if (ev_engine["effect_active"] or ev_engine["triggered_this_frame"]) else "RESIDUE_DIFF_WITHOUT_ENGINE_ACTIVE"
     else:
-        verdict = "BELOW_DETECTION_THRESHOLD" if (ev_engine["effect_active"] or ev_engine["triggered_this_frame"]) else "NOT_TRIGGERED"
+        verdict = px["status"]
 
     # Temporal series ONLY when valid prior records exist in same epoch AND are strictly forward-monotonic
     temporal = None
@@ -722,19 +730,23 @@ def format_targeted_evidence(
     subj = anonymous_label if anonymous else str(record.get("instance_id") or anonymous_label)
     frame_tag = f"epoch={fid.get('epoch')}/seq={fid.get('state_seq')}/rf={fid.get('render_frame_id')}/tv={fid.get('rendered_terrain_version')}"
 
-    if px.get("status") != "DIFF_DETECTED":
-        reason = f"（{px.get('reason')}）" if px.get("reason") else ""
-        if verdict == "BELOW_DETECTION_THRESHOLD":
-            txt = f"{subj}：三遍差分结果低于检测条件（不能单凭零差分断言被遮挡）。来源：{px.get('source')} @ {frame_tag}。"
-        elif verdict == "NOT_TRIGGERED":
-            txt = f"{subj}：本帧未触发且未提交渲染。来源：{px.get('source')} @ {frame_tag}。"
-        else:
-            txt = f"{subj}：未验证（{verdict}{reason}），拒绝下可见性结论。来源：{px.get('source')} @ {frame_tag}。"
-        return txt[:max_chars] if (max_chars and len(txt) > max_chars) else txt
+    facts = record["facts"]
+    submission = {True: "已提交渲染", False: "未提交渲染", None: "渲染提交情况未知"}[facts["mesh_submitted"]]
+    if not facts["sample_valid"]:
+        txt = f"{subj}：{submission}。采样无效，像素差异未知（{verdict}）。"
+    elif not facts["rgb_diff_nonzero"]:
+        txt = f"{subj}：{submission}，但开关该特效未测得像素差异。采样有效。"
+    elif px["status"] == "BELOW_DETECTION_THRESHOLD":
+        txt = f"{subj}：{submission}，采样有效。有像素差异，但低于检测阈值。"
+    else:
+        txt = ""
+    if txt:
+        txt += f"来源：{px.get('source')} @ {frame_tag}。"
+        return txt[:max_chars] if max_chars and max_chars > 0 else txt
 
     # Build modular clauses; if budget trims a clause, its dependent conclusion is omitted cleanly
     cols = "、".join(px.get("dominant_colors_zh") or [])
-    c1 = f"{subj}位于{px.get('screen_zone_zh')}，主色{cols}，轮廓呈{px.get('contour_orientation_zh')}。"
+    c1 = f"{subj}：{submission}，采样有效，有像素差异。差分位于{px.get('screen_zone_zh')}，主色{cols}，轮廓呈{px.get('contour_orientation_zh')}。"
     c2 = (
         f"差分区域屏占{px.get('diff_area_pct')}%（高亮核心区{px.get('core_peak_region_pct')}%、宽{px.get('core_width_pct')}%，外围亮区{px.get('outer_glow_pct')}%，无独立遮罩不把泛光当本体宽度）。"
     )
