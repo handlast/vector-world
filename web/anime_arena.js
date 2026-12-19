@@ -4418,7 +4418,7 @@ window.__ANIME_ARENA__ = {
         void: [...domainClashVfx.domains.values()].filter(o=>o.userData.kind==="unlimited_void")
           .map(o=>({lens:o.userData.lens.visible, shell:o.userData.outerShell.material.uniforms.opened.value})),
         love: [...domainClashVfx.domains.values()].filter(o=>o.userData.kind==="authentic_mutual_love")
-          .map(o=>({shell:o.userData.outerShell.material.uniforms.opened.value, inner:o.userData.innerDome.visible})),
+          .map(o=>({shell:o.userData.outerShell.material.uniforms.opened.value, inner:o.userData.body.visible})),
         surfaceCutBatches: domainClashVfx.cuts.owners.size,
         realDustBatches: domainClashVfx.cuts.dusts.size,
         lockedActors: (state?.actors??[]).filter(a=>a.void_control?.active??a.void_controlled)

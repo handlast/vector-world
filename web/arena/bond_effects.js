@@ -354,7 +354,7 @@ export class BondEffects {
   _drawDomainSwordsAndLadder(domain, owner, actors, camera, dt) {
     const t = Number(domain.age) || 0;
     const size = Math.min(1, 0.14 + t * 2.8, Math.max(0, Number(domain.remaining) || 0) * 4);
-    const instId = `${domain.owner}:${domain.id}:${Number((domain.opened_at ?? 0).toFixed(4))}`;
+    const instId = `${domain.owner}:${domain.id}:${(domain.opened_at ?? 0).toFixed(4)}`;
 
     // Priority 2: Jacob's Ladder (only on real triggered sure-hit contacts) + ground scorch decals.
     const { primaryStage, renderedTargets, scorchActive } = this._drawJacobsLadder(domain, instId, actors, dt);

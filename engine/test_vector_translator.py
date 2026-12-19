@@ -998,7 +998,7 @@ class TestYutaDomainSightDiagnostics(unittest.TestCase):
             bridge.advance(0.05)
         snap = bridge.public_state()
         yuta_dom = next(d for d in snap["domains"] if d["id"] == "authentic_mutual_love")
-        inst_id = f"{yuta_dom['owner']}:{yuta_dom['id']}:{round(float(yuta_dom.get('opened_at', 0.0)), 4)}"
+        inst_id = f"{yuta_dom['owner']}:{yuta_dom['id']}:{float(yuta_dom.get('opened_at', 0.0)):.4f}"
         cam_inside = {"position": [-10.0, 2.2, 3.5], "forward": [0.75, -0.1, -0.65], "fov_deg": 60.0, "aspect": 16 / 9, "near_m": 0.1, "far_m": 400.0}
         cam_outside = {"position": [-42.0, 12.0, 14.0], "forward": [0.89, -0.22, -0.39], "fov_deg": 60.0, "aspect": 16 / 9, "near_m": 0.1, "far_m": 400.0}
 
@@ -1080,6 +1080,32 @@ class TestYutaDomainSightDiagnostics(unittest.TestCase):
         self.assertFalse(any(a["kind"] == "closed_domain_unrendered" for a in r_new_fe["payload"]["sight"]["anomalies"]))
         self.assertNotIn("确认可见", r_new_fe["summary_text"])
 
+    def test_28_domain_root_pixels_are_not_individual_shell_evidence(self):
+        bridge, yuta, _, _, yuta_combat = self._make_yuta_bridge()
+        yuta_combat.command(bridge, yuta, "5", None)
+        for _ in range(30):
+            bridge.advance(0.05)
+        snap = bridge.public_state()
+        domain = next(d for d in snap["domains"] if d["id"] == "authentic_mutual_love")
+        inst_id = f"{domain['owner']}:{domain['id']}:{float(domain['opened_at']):.4f}"
+        shell = {"domain_instance_id": inst_id, "domain_id": domain["id"],
+                 "manifestation_type": "shell", "present": True, "visible": True}
+        domain_diag = {"state_tick": snap["tick"], "sim_t": snap["world_time"], "manifestations": [shell]}
+        fx = {"layer1_three_fx": [{"id": "domain_clash", "ab": {"confirmed": True}}],
+              "layer2_pixel_probe": {"enabled": True, "ab_enabled": True}, "domain_diag": domain_diag}
+        request = {"type": "vector_translate", "render_diag": {"webgl": True, "fx_sight": fx},
+                   "options": {"format": "v2", "mode": "sight", "session_id": "t28_domain_root", "max_bytes": 8192}}
+
+        def find_status():
+            reply = bridge.apply_live_command(request)
+            return reply["payload"]["sight"]["domains"][0]["visual_status"]
+
+        self.assertEqual(find_status(), "rendered_unverified_pixels")
+        shell["domain_instance_id"] = inst_id + "_different_opening"
+        self.assertEqual(find_status(), "closed_domain_unrendered")
+        del domain_diag["state_tick"]
+        self.assertEqual(find_status(), "frontend_backend_desync")
+
     def test_26_yuta_vs_sukuna_clash_and_suppressed_sure_hit_no_false_ladder(self):
         bridge, yuta, sukuna, mgr, yuta_combat = self._make_yuta_bridge()
         yuta_combat.command(bridge, yuta, "5", None)
@@ -1089,8 +1115,8 @@ class TestYutaDomainSightDiagnostics(unittest.TestCase):
         snap = bridge.public_state()
         yuta_dom = next(d for d in snap["domains"] if d["id"] == "authentic_mutual_love")
         suk_dom = next(d for d in snap["domains"] if d["id"] == "malevolent_shrine")
-        y_id = f"{yuta_dom['owner']}:{yuta_dom['id']}:{round(float(yuta_dom.get('opened_at', 0.0)), 4)}"
-        s_id = f"{suk_dom['owner']}:{suk_dom['id']}:{round(float(suk_dom.get('opened_at', 0.0)), 4)}"
+        y_id = f"{yuta_dom['owner']}:{yuta_dom['id']}:{float(yuta_dom.get('opened_at', 0.0)):.4f}"
+        s_id = f"{suk_dom['owner']}:{suk_dom['id']}:{float(suk_dom.get('opened_at', 0.0)):.4f}"
 
         r = bridge.apply_live_command({
             "type": "vector_translate",
@@ -1130,7 +1156,7 @@ class TestYutaDomainSightDiagnostics(unittest.TestCase):
             bridge.advance(0.05)
         snap = bridge.public_state()
         yuta_dom = next(d for d in snap["domains"] if d["id"] == "authentic_mutual_love")
-        y_id = f"{yuta_dom['owner']}:{yuta_dom['id']}:{round(float(yuta_dom.get('opened_at', 0.0)), 4)}"
+        y_id = f"{yuta_dom['owner']}:{yuta_dom['id']}:{float(yuta_dom.get('opened_at', 0.0)):.4f}"
 
         # Check D: Over-budget decor dropped count is readable and does not break shell/gameplay
         r_cap = bridge.apply_live_command({

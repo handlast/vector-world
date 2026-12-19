@@ -756,12 +756,11 @@ def compile_domains_sight(
     fe_synced = False
     fe_desync_reason: str | None = None
     fe_manif_by_key: dict[tuple[str, str], dict[str, Any]] = {}
-    fe_manif_by_id_type: dict[tuple[str, str], dict[str, Any]] = {}
     if isinstance(fe_dom_diag, dict):
         fe_tick = fe_dom_diag.get("state_tick")
         fe_sim_t = fe_dom_diag.get("sim_t")
-        tick_ok = (fe_tick is None) or (abs(int(fe_tick) - be_tick) <= 2)
-        time_ok = (fe_sim_t is None) or (abs(float(fe_sim_t) - elapsed) <= 0.35)
+        tick_ok = type(fe_tick) is int and abs(fe_tick - be_tick) <= 2
+        time_ok = type(fe_sim_t) in (int, float) and abs(fe_sim_t - elapsed) <= 0.35
         fe_synced = bool(tick_ok and time_ok)
         if not fe_synced:
             fe_desync_reason = f"fe_tick={fe_tick},be_tick={be_tick},fe_t={fe_sim_t},be_t={round(elapsed, 3)}"
@@ -769,12 +768,9 @@ def compile_domains_sight(
             if not isinstance(m, dict):
                 continue
             inst_k = str(m.get("domain_instance_id") or "")
-            dom_k = str(m.get("domain_id") or "")
             mtype = str(m.get("manifestation_type") or "")
             if inst_k and mtype:
                 fe_manif_by_key[(inst_k, mtype)] = m
-            if dom_k and mtype and (dom_k, mtype) not in fe_manif_by_id_type:
-                fe_manif_by_id_type[(dom_k, mtype)] = m
 
     clash_obj = getattr(dm, "clash", None)
     percent_a = 50
@@ -790,7 +786,7 @@ def compile_domains_sight(
         did = str(spec.domain_id)
         owner = str(instance.owner_id)
         opened_at = float(getattr(instance, "opened_at", 0.0) or 0.0)
-        inst_id = f"{owner}:{did}:{round(opened_at, 4)}"
+        inst_id = f"{owner}:{did}:{opened_at:.4f}"
         age_s = round(max(0.0, elapsed - opened_at), 3)
         center = [round(float(v), 3) for v in instance.center]
         radius_m = round(float(spec.radius), 2)
@@ -838,7 +834,7 @@ def compile_domains_sight(
 
         # Frontend manifestations lookup for this domain instance
         def _find_m(mtype: str) -> dict[str, Any] | None:
-            return fe_manif_by_key.get((inst_id, mtype)) or fe_manif_by_id_type.get((did, mtype))
+            return fe_manif_by_key.get((inst_id, mtype)) if fe_synced else None
 
         fe_shell = _find_m("shell")
         fe_seam = _find_m("clash_seam")
@@ -916,7 +912,9 @@ def compile_domains_sight(
                 })
             else:
                 # Shell exists in frontend: check A/B pixel delta if available
-                shell_l1 = fe_l1_by_id.get(f"domain_shell:{did}") or fe_l1_by_id.get("domain_clash")
+                # The domain_clash root also contains other domains, seams and break tails.
+                # Only an A/B probe of this exact shell may confirm its pixels.
+                shell_l1 = fe_l1_by_id.get(f"domain_shell:{inst_id}")
                 ab = shell_l1.get("ab") if isinstance(shell_l1, dict) else None
                 if isinstance(ab, dict):
                     if ab.get("confirmed"):

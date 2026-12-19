@@ -673,7 +673,7 @@ export class DomainClashVfx {
   }
   getDiagnostics(){
     const manifestations=[];
-    const instId=(u)=>`${u.owner}:${u.kind}:${Number((u.openedAt??0).toFixed(4))}`;
+    const instId=(u)=>`${u.owner}:${u.kind}:${(u.openedAt??0).toFixed(4)}`;
     for(const obj of this.domains.values()){
       const u=obj.userData;
       const id=instId(u);
