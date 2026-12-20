@@ -1,0 +1,145 @@
+{
+  "suite_name": "structural_support_core_v1",
+  "cases": [
+    {
+      "case_id": "qfront_intact_stays_standing",
+      "description": "Intact primary building must remain completely supported with no collapse.",
+      "initial_state": {
+        "part_id": "shibuya2025-layout-v1:557eda346632",
+        "solver_mode": "auto"
+      },
+      "operations": [
+        { "op_id": "op_intact", "action": "intact" }
+      ],
+      "evidence_keys": [
+        { "key": "collapse_mode", "required": true },
+        { "key": "unsupported_count", "required": true },
+        { "key": "core_unsupported_count", "required": true },
+        { "key": "core_intact_ratio", "required": true },
+        { "key": "solver_backend", "required": false }
+      ],
+      "assertions": [
+        {
+          "op_id": "op_intact",
+          "evidence_key": "collapse_mode",
+          "operator": "exact_eq",
+          "expected": "none"
+        },
+        {
+          "op_id": "op_intact",
+          "evidence_key": "unsupported_count",
+          "operator": "exact_eq",
+          "expected": 0
+        },
+        {
+          "op_id": "op_intact",
+          "evidence_key": "core_intact_ratio",
+          "operator": "gte",
+          "expected": 1.0
+        }
+      ]
+    },
+    {
+      "case_id": "qfront_miss_or_glazing_stays_standing",
+      "description": "Miss outside bounds and non-structural glazing removal must not collapse the structural core.",
+      "initial_state": {
+        "part_id": "shibuya2025-layout-v1:557eda346632",
+        "solver_mode": "auto"
+      },
+      "operations": [
+        { "op_id": "op_miss", "action": "miss_outside" },
+        { "op_id": "op_glazing_only", "action": "sever_non_structural" }
+      ],
+      "evidence_keys": [
+        { "key": "collapse_mode", "required": true },
+        { "key": "core_unsupported_count", "required": true },
+        { "key": "core_intact_ratio", "required": true }
+      ],
+      "assertions": [
+        {
+          "op_id": "op_miss",
+          "evidence_key": "collapse_mode",
+          "operator": "exact_eq",
+          "expected": "none"
+        },
+        {
+          "op_id": "op_miss",
+          "evidence_key": "core_unsupported_count",
+          "operator": "exact_eq",
+          "expected": 0
+        },
+        {
+          "op_id": "op_glazing_only",
+          "evidence_key": "core_unsupported_count",
+          "operator": "exact_eq",
+          "expected": 0
+        },
+        {
+          "op_id": "op_glazing_only",
+          "evidence_key": "core_intact_ratio",
+          "operator": "gte",
+          "expected": 1.0
+        }
+      ]
+    },
+    {
+      "case_id": "qfront_key_supports_severed_collapses",
+      "description": "Severing all lower bearing columns must trigger structural collapse.",
+      "initial_state": {
+        "part_id": "shibuya2025-layout-v1:557eda346632",
+        "solver_mode": "auto"
+      },
+      "operations": [
+        { "op_id": "op_sever_base", "action": "sever_key_supports", "y_min": 1.5, "y_max": 9.0 }
+      ],
+      "evidence_keys": [
+        { "key": "collapse_mode", "required": true },
+        { "key": "core_unsupported_count", "required": true }
+      ],
+      "assertions": [
+        {
+          "op_id": "op_sever_base",
+          "evidence_key": "collapse_mode",
+          "operator": "not_in_set",
+          "expected": ["none", "unknown"]
+        },
+        {
+          "op_id": "op_sever_base",
+          "evidence_key": "core_unsupported_count",
+          "operator": "gt",
+          "expected": 0
+        }
+      ]
+    },
+    {
+      "case_id": "heterogeneous_magnet_intact_stays_standing",
+      "description": "Heterogeneous non-QFRONT building sample (MAGNET) must remain intact when undamaged.",
+      "initial_state": {
+        "part_id": "shibuya2025-layout-v1:7f2b5a232aed",
+        "solver_mode": "auto"
+      },
+      "operations": [
+        { "op_id": "op_intact", "action": "intact" }
+      ],
+      "evidence_keys": [
+        { "key": "collapse_mode", "required": true },
+        { "key": "core_unsupported_count", "required": true },
+        { "key": "core_intact_ratio", "required": true }
+      ],
+      "assertions": [
+        {
+          "op_id": "op_intact",
+          "evidence_key": "collapse_mode",
+          "operator": "exact_eq",
+          "expected": "none"
+        },
+        {
+          "op_id": "op_intact",
+          "evidence_key": "core_unsupported_count",
+          "operator": "exact_eq",
+          "expected": 0
+        }
+      ]
+    }
+  ]
+}
