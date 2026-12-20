@@ -1,3 +1,4 @@
+import {createRenderFrameHistory} from "./arena/render_frame_history.js";
 import { clashPair, domainName } from "./domain_presentation.js";
 import { CombatCalloutBillboards } from "./arena/combat_callout_billboards.js";
 import { createFreezeDiag } from "./freeze_diag.js";
@@ -212,6 +213,7 @@ function directorManifest() {
   if (currentScene === SCRAMBLE) return survey.manifest;
   return null;
 }
+const frameHistory = route.get("frame_history") === "1" ? createRenderFrameHistory() : null;
 const evidenceRegistry = new EvidenceTargetRegistry();
 let evidenceRenderFrameId = 0;
 let evidenceStateStamp = null;
@@ -237,6 +239,7 @@ async function holdEvidenceFrame(read) {
 }
 
 function resetVisualEvidenceState() {
+  frameHistory?.reset();
   evidenceStateStamp = null;
   evidenceAppliedTerrainVersion = 0;
   evidenceRegistry.clear();
@@ -303,6 +306,7 @@ function bindProjectiles(register) {
 
 function applyArenaVectors(buffer) {
   if (!vectorRenderer.applyBinaryFrame(buffer, currentScene)) return false;
+  frameHistory?.vectorApplied(buffer);
   if (evidenceStateStamp && Number.isInteger(evidenceStateStamp.terrain_version)) {
     evidenceAppliedTerrainVersion = evidenceStateStamp.terrain_version;
   }
@@ -3145,6 +3149,7 @@ const freezeDiag = createFreezeDiag(
     || (() => { try { return localStorage.getItem("vw_diag") === "1"; } catch { return false; } })()
 );
 window.__vwDiag = {
+  frameHistory: query => frameHistory ? frameHistory.read(query) : {enabled:false},
   withRenderedFrame: read => new Promise((resolve, reject) => {
     if (nextEvidenceFrame || evidenceQueue) return reject(new Error("Frame already requested"));
     nextEvidenceFrame = () => holdEvidenceFrame(read).then(resolve, reject);
@@ -3294,6 +3299,7 @@ function connectWebSocket() {
   clearTimeout(sceneFrameTimer);
   sceneFrameTimer = null;
   sceneFrames.reconnect();
+  frameHistory?.wireBoundary();
   resetVisualEvidenceState();
   manualSceneFrameRequest = false;
   explicitRatioBoundary = false;
@@ -3314,6 +3320,7 @@ function connectWebSocket() {
   function applyMessage(event) {
     if (socket !== connection) return;
     if (event.data instanceof ArrayBuffer) {
+      frameHistory?.wireVector(event.data);
       freezeDiag.onVecFrame(event.data.byteLength);
       if (sceneFrames.newArena || sceneFrames.pending || !vectorRenderer.hasReceivedFrame) {
         // A zero/delta or malformed packet cannot stand in for the new board.
@@ -3345,6 +3352,7 @@ function connectWebSocket() {
       if (payload.ok && typeof payload.scene_id === "string") {
         freezeDiag.boundary();
         sceneFrames.expectRestart();
+        frameHistory?.wireBoundary();
         resetVisualEvidenceState();
         if (manualSceneFrameRequest) {
           manualSceneFrameRequest = false;
@@ -3517,6 +3525,7 @@ function connectWebSocket() {
         pos: _pa?.pos ?? null,
       });
     }
+    frameHistory?.wireState(payload.evidence);
     const next = sceneFrames.stage(payload, state, vectorMode || payload.scene_id === SCRAMBLE || payload.scene_id === SHIBUYA_WARD || Boolean(payload.skill_ab));
     if (next) {
       clearTimeout(sceneFrameTimer);
@@ -3557,6 +3566,7 @@ function connectWebSocket() {
     clearTimeout(sceneFrameTimer);
     sceneFrameTimer = null;
     sceneFrames.reconnect();
+    frameHistory?.disconnect();
     clearFpsInput();
     skillAB.connect(false);
     ui.socketDot.classList.remove("online");
@@ -3724,6 +3734,7 @@ function applyState(payload, reset, fullVectorFrame) {
   if (payload.building_frames) vectorRenderer.setBuildingFrames(payload.building_frames);
   if (payload.shibuya_ward) shibuyaWardLod.reset(payload.shibuya_ward);
   if (payload.shibuya_ward_delta) shibuyaWardLod.applyDelta(payload.shibuya_ward_delta);
+  frameHistory?.state(payload.evidence);
   if (payload.evidence) evidenceStateStamp = payload.evidence;
   if (fullVectorFrame) applyArenaVectors(fullVectorFrame);
   updateBattlefieldBoundary(payload);
@@ -4093,6 +4104,7 @@ function animate() {
     firstStateReceived && !skillAB.active && !visualBench.isBenchmarkRunning() &&
     (cameraMode === "player" || cameraMode === "spectate"));
   renderArenaFrame();
+  frameHistory?.record(evidenceRenderFrameId, performance.now(), camera, renderer.domElement, cameraMode);
   if (nextEvidenceFrame) {
     const run = nextEvidenceFrame;
     nextEvidenceFrame = null;
