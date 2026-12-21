@@ -1104,8 +1104,8 @@ export class VectorArenaRenderer {
     this.stats.outerGroundPoints = 0;
   }
 
-  applyBinaryFrame(buffer, sceneId) {
-    const header = vectorFrameHeader(buffer);
+  applyBinaryFrame(buffer, sceneId, begin = 0) {
+    const header = vectorFrameHeader(buffer, begin);
     if (!header) return false;
     const flags = header[1];
     const fullEnv = (flags & 1) !== 0;
@@ -1125,7 +1125,7 @@ export class VectorArenaRenderer {
     const uniforms = layer.fillMaterial.uniforms;
     if (hasDeltaMaterials && (!uniforms.uMacroMaterials.value ||
         materialMode !== uniforms.uMat16Mode.value)) return false;
-    let offset = 24;
+    let offset = begin + 24;
 
     // 1. Environment layer (full upload on scene load/reset, sparse delta thereafter)
     if (fullEnv) {
@@ -1263,7 +1263,7 @@ export class VectorArenaRenderer {
     this.stats.envDeltaLast = envDeltaCount;
     this.stats.envDestroyed = envDestroyed;
     this.stats.binaryFrames += 1;
-    this.stats.lastBytes = buffer.byteLength;
+    this.stats.lastBytes = buffer.byteLength - begin;
     return true;
   }
 

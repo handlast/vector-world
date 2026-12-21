@@ -114,9 +114,9 @@ export class ShibuyaWardBattleLod {
     if (this.layer.posAttr) this.layer.posAttr.needsUpdate = true;
   }
 
-  sync(packet) {
+  sync(packet,offset = 0) {
     if (!this.ownership || !this.ownerByVoxel) return;
-    const header = new Uint32Array(packet, 0, 6);
+    const header = new Uint32Array(packet, offset, 6);
     const full = (header[1] & 1) !== 0;
     const count = header[2];
     const layer = this.layer;
@@ -134,7 +134,7 @@ export class ShibuyaWardBattleLod {
 
     const deltaCount = header[3];
     if (deltaCount <= 0) return;
-    const deltaIdx = new Uint32Array(packet, 24, deltaCount);
+    const deltaIdx = new Uint32Array(packet, offset + 24, deltaCount);
     const covered = layer.surveyCovered;
     const color = new Uint32Array(layer.colorArray.buffer);
     const origPos = this.original.pos;

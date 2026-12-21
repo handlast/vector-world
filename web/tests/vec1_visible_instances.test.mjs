@@ -135,3 +135,19 @@ test("VEC1 frame palette follows source slots, live subcells, frustum compaction
   assert.equal(layer.fillMesh.geometry.attributes.instanceFrame, undefined);
   assert.equal(layer.fillMaterial.defines.BUILDING_FRAMES, undefined);
 });
+
+test("VEC1 parsed in-place with a frame prefix produces identical full and delta state", () => {
+  const legacy = new VectorArenaRenderer(new Scene());
+  const tagged = new VectorArenaRenderer(new Scene());
+  for (const raw of [full([[2,3,5],[7,9,11]]), delta(2,0,[-5,0,-1],0), delta(2,1,[9,13,15],20)]) {
+    const envelope=new Uint8Array(16+raw.byteLength);
+    envelope.fill(255,0,16);
+    envelope.set(new Uint8Array(raw),16);
+    assert.ok(legacy.applyBinaryFrame(raw,'shibuya_ward_2025'));
+    assert.ok(tagged.applyBinaryFrame(envelope.buffer,'shibuya_ward_2025',16));
+    assert.deepEqual(tagged.envLayer.posArray.slice(0,6),legacy.envLayer.posArray.slice(0,6));
+    assert.deepEqual(tagged.envLayer.colorArray.slice(0,8),legacy.envLayer.colorArray.slice(0,8));
+    assert.deepEqual(tagged.envLayer.materialArray.slice(0,2),legacy.envLayer.materialArray.slice(0,2));
+    assert.deepEqual(tagged.stats,legacy.stats);
+  }
+});

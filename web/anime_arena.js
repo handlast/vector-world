@@ -59,6 +59,7 @@ import { ApexOwFeelRig } from "/fps_feel_rig.js";
 import { FpsHandRig } from "/fps_hand_rig.js";
 import { FpsWatchGestures, isFpsDuelist, isWatchableDuelist, playerFpsGesture, preferredDuelist } from "/fps_gestures.js";
 import { ArenaSceneFrames, isCompleteVectorSnapshot } from "/arena/vec1_scene_snapshot_gate.js";
+import { TerrainApplyReceipt } from "/arena/terrain_apply_receipt.js";
 import { comparisonView } from "/skill_ab_view.js";
 import { SkillComparisonControls } from "/skill_ab_controls.js";
 import { SkillComparisonFx } from "/skill_ab_fx.js";
@@ -217,7 +218,8 @@ const frameHistory = route.get("frame_history") === "1" ? createRenderFrameHisto
 const evidenceRegistry = new EvidenceTargetRegistry();
 let evidenceRenderFrameId = 0;
 let evidenceStateStamp = null;
-let evidenceAppliedTerrainVersion = 0;
+const terrainReceipt = new TerrainApplyReceipt();
+let renderedEvidenceFrame = null;
 let evidenceCaptureBusy = false;
 // Captures are serialized, but multiple replies can still be in flight.
 let evidenceRequestId = 0;
@@ -225,8 +227,7 @@ let evidenceQueue = null;
 let nextEvidenceFrame = null;
 let playerDrawReceipts = null;
 function evidenceFrameMeta() {
-  return {epoch:evidenceStateStamp?.epoch ?? null, state_seq:evidenceStateStamp?.state_seq ?? null,
-    render_frame_id:evidenceRenderFrameId, rendered_terrain_version:evidenceAppliedTerrainVersion};
+  return renderedEvidenceFrame ?? terrainReceipt.frame(evidenceRenderFrameId, currentScene);
 }
 
 // Keep both animation and incoming state/vector pairs at the rendered boundary.
@@ -246,7 +247,7 @@ async function holdEvidenceFrame(read) {
 function resetVisualEvidenceState() {
   frameHistory?.reset();
   evidenceStateStamp = null;
-  evidenceAppliedTerrainVersion = 0;
+  renderedEvidenceFrame = null;
   evidenceRegistry.clear();
 }
 
@@ -309,18 +310,21 @@ function bindProjectiles(register) {
   }
 }
 
-function applyArenaVectors(buffer) {
-  if (!vectorRenderer.applyBinaryFrame(buffer, currentScene)) return false;
-  frameHistory?.vectorApplied(buffer);
-  if (evidenceStateStamp && Number.isInteger(evidenceStateStamp.terrain_version)) {
-    evidenceAppliedTerrainVersion = evidenceStateStamp.terrain_version;
-  }
-  if (currentScene === SHIBUYA_WARD) shibuyaWardLod.sync(buffer);
-  if (currentScene === SCRAMBLE) survey.sync(buffer);
-  if (directorSight) {
-    const manifest = directorManifest();
-    if (manifest?.parts?.length) directorSight.sync(vectorRenderer.envLayer, manifest, buffer);
-    else directorSight = null;
+function applyArenaVectors(packet) {
+  const { buffer, offset } = packet;
+  let applied = false;
+  try {
+    if (!buffer || !vectorRenderer.applyBinaryFrame(buffer, currentScene, offset)) return false;
+    if (currentScene === SHIBUYA_WARD) shibuyaWardLod.sync(buffer, offset);
+    if (currentScene === SCRAMBLE) survey.sync(buffer, offset);
+    if (directorSight) {
+      const manifest = directorManifest();
+      if (manifest?.parts?.length) directorSight.sync(vectorRenderer.envLayer, manifest, buffer, offset);
+      else directorSight = null;
+    }
+    applied = true;
+  } finally {
+    terrainReceipt.noteApply(packet,currentScene,applied);
   }
   return true;
 }
@@ -3287,14 +3291,14 @@ function connectWebSocket() {
   ui.socketStatus.textContent = "连接领域规则引擎";
   const protocol = location.protocol === "https:" ? "wss" : "ws";
   let lastCuts = [], lastRelief = [];
-  const connection = new WebSocket(`${protocol}://${location.host}/ws?vector=1&materials=1024&surfaceDelta=1${freezeDiag.isEnabled()?"&diag=1":""}&scene=${encodeURIComponent(requestedSurveyScene || currentScene)}${pairMatch?"&fighter=yuta"+(opensAsPlayer?"&pilot=1":""):courseMatch&&opensAsPlayer?"&pilot=1":""}`);
+  const connection = new WebSocket(`${protocol}://${location.host}/ws?vector=1&materials=1024&surfaceDelta=1&vectorEvidence=1${freezeDiag.isEnabled()?"&diag=1":""}&scene=${encodeURIComponent(requestedSurveyScene || currentScene)}${pairMatch?"&fighter=yuta"+(opensAsPlayer?"&pilot=1":""):courseMatch&&opensAsPlayer?"&pilot=1":""}`);
   socket = connection;
   freezeDiag.boundary();
   if (previous && previous.readyState < 2) previous.close();
   clearTimeout(sceneFrameTimer);
   sceneFrameTimer = null;
   sceneFrames.reconnect();
-  frameHistory?.wireBoundary();
+  terrainReceipt.boundary("new_connection");
   resetVisualEvidenceState();
   manualSceneFrameRequest = false;
   explicitRatioBoundary = false;
@@ -3315,23 +3319,23 @@ function connectWebSocket() {
   function applyMessage(event) {
     if (socket !== connection) return;
     if (event.data instanceof ArrayBuffer) {
-      frameHistory?.wireVector(event.data);
+      const packet = terrainReceipt.receive(event.data);
       freezeDiag.onVecFrame(event.data.byteLength);
       if (sceneFrames.newArena || sceneFrames.pending || !vectorRenderer.hasReceivedFrame) {
         // A zero/delta or malformed packet cannot stand in for the new board.
-        if (!isCompleteVectorSnapshot(event.data)) return;
+        if (!packet.buffer || !isCompleteVectorSnapshot(packet.buffer,packet.offset)) return;
         if (sceneFrames.pending) {
-          flushSceneFrame(event.data);
+          flushSceneFrame(packet);
           retriedFullFrame = false;
           fullFrameTimedOut = false;
           return;
         }
         if (sceneFrames.newArena) {
-          earlyFullFrame = event.data; // Also accept older replay tools' binary-first order.
+          earlyFullFrame = packet; // Also accept older replay tools' binary-first order.
           return;
         }
       }
-      if (applyArenaVectors(event.data)) syncRenderModeVisibility();
+      if (packet.buffer && applyArenaVectors(packet)) syncRenderModeVisibility();
       return;
     }
     let payload;
@@ -3347,7 +3351,8 @@ function connectWebSocket() {
       if (payload.ok && typeof payload.scene_id === "string") {
         freezeDiag.boundary();
         sceneFrames.expectRestart();
-        frameHistory?.wireBoundary();
+        terrainReceipt.boundary("restart_ack");
+        earlyFullFrame = null;
         resetVisualEvidenceState();
         if (manualSceneFrameRequest) {
           manualSceneFrameRequest = false;
@@ -3520,7 +3525,7 @@ function connectWebSocket() {
         pos: _pa?.pos ?? null,
       });
     }
-    frameHistory?.wireState(payload.evidence);
+    terrainReceipt.wireState(payload.evidence, payload.scene_id);
     const next = sceneFrames.stage(payload, state, vectorMode || payload.scene_id === SCRAMBLE || payload.scene_id === SHIBUYA_WARD || Boolean(payload.skill_ab));
     if (next) {
       clearTimeout(sceneFrameTimer);
@@ -3561,7 +3566,8 @@ function connectWebSocket() {
     clearTimeout(sceneFrameTimer);
     sceneFrameTimer = null;
     sceneFrames.reconnect();
-    frameHistory?.disconnect();
+    terrainReceipt.boundary("disconnected");
+    resetVisualEvidenceState();
     clearFpsInput();
     skillAB.connect(false);
     ui.socketDot.classList.remove("online");
@@ -3716,6 +3722,7 @@ function applyState(payload, reset, fullVectorFrame) {
     manualCameraUntil = 0;
     currentPhase = 0;
     vectorRenderer.clear();
+    terrainReceipt.worldCleared(currentScene);
     resetVisualEvidenceState();
     directorSight = null;
     survey.reset(currentScene === SCRAMBLE ? payload.survey_battle : null);
@@ -3729,8 +3736,8 @@ function applyState(payload, reset, fullVectorFrame) {
   if (payload.building_frames) vectorRenderer.setBuildingFrames(payload.building_frames);
   if (payload.shibuya_ward) shibuyaWardLod.reset(payload.shibuya_ward);
   if (payload.shibuya_ward_delta) shibuyaWardLod.applyDelta(payload.shibuya_ward_delta);
-  frameHistory?.state(payload.evidence);
-  if (payload.evidence) evidenceStateStamp = payload.evidence;
+  terrainReceipt.state(payload.evidence, payload.scene_id);
+  evidenceStateStamp = payload.evidence ?? null;
   if (fullVectorFrame) applyArenaVectors(fullVectorFrame);
   updateBattlefieldBoundary(payload);
   chantHud.update(payload.director?.hud_chants, payload.actors);
@@ -3920,6 +3927,7 @@ function renderArenaExitToTarget(rt, useComposer, fpsOn) {
 
 function renderArenaFrame() {
   evidenceRenderFrameId += 1;
+  renderedEvidenceFrame = (nextEvidenceFrame || frameHistory) ? terrainReceipt.frame(evidenceRenderFrameId, currentScene) : null;
   playerDrawReceipts = null;
   if (!nextEvidenceFrame) return drawArenaExit();
   syncVisualEvidenceTargets();
@@ -4102,7 +4110,7 @@ function animate() {
     firstStateReceived && !skillAB.active && !visualBench.isBenchmarkRunning() &&
     (cameraMode === "player" || cameraMode === "spectate"));
   renderArenaFrame();
-  frameHistory?.record(evidenceRenderFrameId, performance.now(), camera, renderer.domElement, cameraMode);
+  frameHistory?.record(evidenceFrameMeta(), performance.now(), camera, renderer.domElement, cameraMode);
   if (nextEvidenceFrame) {
     const run = nextEvidenceFrame;
     nextEvidenceFrame = null;

@@ -245,6 +245,7 @@ export class EvidenceTargetRegistry {
       state_seq: frameMeta.state_seq ?? null,
       render_frame_id: frameMeta.render_frame_id ?? null,
       rendered_terrain_version: frameMeta.rendered_terrain_version ?? null,
+      terrain_provenance: frameMeta.terrain_provenance,
       instances,
     };
   }
@@ -335,6 +336,7 @@ export async function captureLockedFrameThreePass({
     state_seq: frameMeta.state_seq ?? null,
     render_frame_id: frameMeta.render_frame_id ?? null,
     rendered_terrain_version: frameMeta.rendered_terrain_version ?? null,
+    terrain_provenance: frameMeta.terrain_provenance,
     instance_id: entry?.instanceId ?? null,
     source_event_id: entry?.sourceEventId ?? null,
     part_ids: entry?.nodes.map(part => part.uuid) ?? [],

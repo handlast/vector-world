@@ -88,9 +88,9 @@ export class ScrambleBattleLod {
     this.manifest = manifest;
     this.diagnostics = manifest ? { ready: false } : null;
   }
-  sync(packet) {
+  sync(packet,offset = 0) {
     if (!this.manifest) return;
-    const header = new Uint32Array(packet, 0, 6);
+    const header = new Uint32Array(packet, offset, 6);
     const count = header[2], full = header[1] & 1;
     const layer = this.layer;
     if (!this.original && full) {
@@ -106,7 +106,7 @@ export class ScrambleBattleLod {
       return;
     }
     if (!this.index) return; // mount reconciles all in-flight updates
-    this.refresh(full ? null : new Uint32Array(packet, 24, header[3]));
+    this.refresh(full ? null : new Uint32Array(packet, offset + 24, header[3]));
   }
   async mount(manifest, count) {
     const [{buildScrambleSurfaces}, layout, curb, fronts] = await Promise.all([

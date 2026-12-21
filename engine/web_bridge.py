@@ -3026,6 +3026,7 @@ async def websocket_endpoint(websocket: WebSocket):
         "true",
         "yes",
     )
+    tagged_vector_evidence = vector_stream and websocket.query_params.get("vectorEvidence") == "1"
     requested_scene = str(websocket.query_params.get("scene", "")).strip()
     initial_scene = requested_scene if requested_scene in ALLOWED_SCENES else "shibuya_crossing"
     diag_q = str(websocket.query_params.get("diag", "")).lower()
@@ -3057,6 +3058,8 @@ async def websocket_endpoint(websocket: WebSocket):
                     _cmd_kind = command.get("type") if isinstance(command, dict) else None
                     if _cmd_kind == "visual_quick_observe":
                         _rsnap = command.get("render_snapshot") if isinstance(command.get("render_snapshot"), dict) else None
+                        if tagged_vector_evidence and _rsnap is not None and "terrain_provenance" not in _rsnap:
+                            _rsnap["terrain_provenance"] = {"status": "unknown", "reason": "missing_receipt"}
                         _ef = (
                             evidence_tracker.lookup(_rsnap.get("epoch"), _rsnap.get("state_seq"), observe=True)
                             if _rsnap is not None else last_evidence_frame
@@ -3071,6 +3074,8 @@ async def websocket_endpoint(websocket: WebSocket):
                         continue
                     if _cmd_kind == "visual_targeted_evidence":
                         _rcap = command.get("render_capture") if isinstance(command.get("render_capture"), dict) else None
+                        if tagged_vector_evidence and _rcap is not None and "terrain_provenance" not in _rcap:
+                            _rcap["terrain_provenance"] = {"status": "unknown", "reason": "missing_receipt"}
                         _inst = str(command.get("instance_id") or "")
                         _ef = (
                             evidence_tracker.lookup(_rcap.get("epoch"), _rcap.get("state_seq"))
@@ -3160,6 +3165,8 @@ async def websocket_endpoint(websocket: WebSocket):
             _t_st1 = time.perf_counter()
             await websocket.send_json(encoded_state)
             if vec_bytes:
+                if tagged_vector_evidence:
+                    vec_bytes = visual_evidence.tag_vector_bytes(_ev_wire, vec_bytes)
                 await websocket.send_bytes(vec_bytes)
             _t_send1 = time.perf_counter()
             if bridge.freeze_diag.enabled:

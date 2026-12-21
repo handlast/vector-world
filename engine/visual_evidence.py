@@ -17,6 +17,7 @@ Strict three-fact separation (single source of truth for structured data & text)
 from __future__ import annotations
 
 import base64
+import struct
 from typing import Any
 
 if __package__:
@@ -92,6 +93,11 @@ def _decode_rgba(raw: Any, expected_len: int) -> bytes | None:
     return None
 
 
+def tag_vector_bytes(stamp: dict, vec: bytes) -> bytes:
+    """Negotiated WebSocket correlation only. The inner VEC1 bytes are unchanged."""
+    return struct.pack("<4sIII", b"VWT1", stamp["epoch"], stamp["state_seq"], stamp["terrain_version"]) + vec
+
+
 class EngineEvidenceTracker:
     """Tracks correlated engine truth per WebSocket session without touching VEC1 layout."""
 
@@ -130,6 +136,7 @@ class EngineEvidenceTracker:
             "state_seq": self.state_seq,
             "terrain_version": self.terrain_version,
             "expects_vector_frame": bool(has_vector_bytes),
+            "scene_id": public_state.get("scene_id"),
             "sources": {iid: obj["event_id"] for iid, obj in instances.items() if obj.get("event_id")},
             "tick": tick,
             "sim_t": sim_t,
@@ -356,6 +363,28 @@ def analyze_three_pass_diff(
     }
 
 
+def terrain_provenance(record, engine_frame):
+    # Archives and non-negotiated test producers legitimately predate this field.
+    if "terrain_provenance" not in record:
+        return None
+    value = record.get("terrain_provenance")
+    if not isinstance(value, dict):
+        return {"status": "unknown", "reason": "invalid_receipt"}
+    status, reason = value.get("status"), value.get("reason")
+    if status != "matched":
+        return {"status": "unknown", "reason": str(reason or "invalid_receipt")[:80]}
+    sequence = value.get("applied_state_seq")
+    def positive(v):
+        return type(v) is int and v > 0
+    if (value.get("scene_id") != engine_frame.get("scene_id") or not positive(sequence)
+            or not positive(record.get("rendered_terrain_version"))
+            or (sequence != engine_frame.get("state_seq") and not (
+                positive(engine_frame.get("state_seq")) and sequence < engine_frame["state_seq"]
+                and engine_frame.get("expects_vector_frame") is False))):
+        return {"status": "unknown", "reason": "receipt_engine_mismatch"}
+    return {key: value.get(key) for key in ("status", "reason", "scene_id", "applied_state_seq")}
+
+
 def compile_quick_observe(
     *,
     engine_frame: dict[str, Any],
@@ -369,6 +398,7 @@ def compile_quick_observe(
     """
     eng_instances = engine_frame.get("instances") or {}
     render_frame = (render_snapshot or {}).get("render_frame_id")
+    provenance = terrain_provenance(render_snapshot or {}, engine_frame)
     stamp_keys = (("epoch", "epoch"), ("state_seq", "state_seq"),
                   ("terrain_version", "rendered_terrain_version"))
     ren_items: dict[str, dict[str, Any]] = {}
@@ -376,7 +406,8 @@ def compile_quick_observe(
     if render_snapshot is None:
         snapshot_status = "no_render_snapshot"
     elif not (
-        type(render_frame) is int and render_frame > 0
+        (provenance is None or provenance["status"] == "matched")
+        and type(render_frame) is int and render_frame > 0
         and all(type(engine_frame.get(e)) is int and type(render_snapshot.get(r)) is int
                 and engine_frame.get(e) == render_snapshot.get(r) for e, r in stamp_keys)
     ):
@@ -433,6 +464,7 @@ def compile_quick_observe(
     return {
         "v": "vw-quick-observe/v1",
         "snapshot_status": snapshot_status,
+        "terrain_provenance": provenance,
         "frame_id": {
             "epoch": engine_frame.get("epoch"),
             "state_seq": engine_frame.get("state_seq"),
@@ -591,6 +623,9 @@ def compile_targeted_evidence(
         or int(eng_tv) <= 0
         or (isinstance(cap_tv, int) and cap_tv == int(eng_tv))
     )
+    provenance = terrain_provenance(render_capture, engine_frame)
+    if provenance is not None and provenance["status"] != "matched":
+        terrain_synced = False
     if eng_expects_vec and (not isinstance(cap_tv, int) or cap_tv != int(eng_tv or 0)):
         terrain_synced = False
 
@@ -600,6 +635,7 @@ def compile_targeted_evidence(
         "render_frame_id": cap_rf,
         "rendered_terrain_version": cap_tv,
         "terrain_synced": terrain_synced,
+        "terrain_provenance": provenance,
         "instance_id": anonymous_label if anonymous else (cap_iid or None),
         "source_event_id": None if anonymous else render_capture.get("source_event_id"),
         "isolated_target_only": isolated,

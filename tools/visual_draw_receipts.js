@@ -39,7 +39,7 @@ window.placeReceiptProps = () => {
     for (const order of [false,true]) {
       reverse = order;
       console.info('receipt-fixture quick', order, evidenceRenderFrameId);
-      const meta = {epoch:evidenceStateStamp?.epoch,state_seq:evidenceStateStamp?.state_seq,render_frame_id:evidenceRenderFrameId,rendered_terrain_version:evidenceAppliedTerrainVersion};
+      const meta = evidenceFrameMeta();
       const receipts = typeof playerDrawReceipts !== "undefined" ? playerDrawReceipts : null;
       syncVisualEvidenceTargets();
       const obs = local ? evidenceRegistry.snapshotQuickObserve(camera,meta,receipts) : await __vwDiag.quickObserve();

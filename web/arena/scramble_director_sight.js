@@ -8,9 +8,9 @@ const HALF_SCALE = 6 / 510; // VEC1 environment alpha × ENV_MAX_SCALE / 255 / 2
 const hash = (x, y, z) => (x & 63) | ((z & 63) << 6) | ((y & 31) << 12);
 
 export class ScrambleDirectorSight {
-  sync(layer, manifest, packet = null) {
+  sync(layer, manifest, packet = null, offset = 0) {
     const count = manifest.parts.at(-1).stop;
-    const header = packet && new Uint32Array(packet, 0, 6);
+    const header = packet && new Uint32Array(packet, offset, 6);
     // Ward ownership is re-published on damage too. Only the slot range,
     // not manifest identity, defines the spatial index. Real pool swaps
     // arrive as a full frame; sparse packets carry changed slot numbers.
@@ -31,7 +31,7 @@ export class ScrambleDirectorSight {
       this.maxHalf = 0;
       for (let i = manifest.floor_count; i < count; i++) this.updateSlot(i);
     } else if (header[3]) {
-      const dirty = new Uint32Array(packet, 24, header[3]);
+      const dirty = new Uint32Array(packet, offset + 24, header[3]);
       for (let j = 0; j < dirty.length; j++) {
         const i = dirty[j];
         if (i >= manifest.floor_count && i < count) this.updateSlot(i);

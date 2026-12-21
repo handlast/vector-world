@@ -121,6 +121,35 @@ class Facts(unittest.TestCase):
                 self.assertIn("像素差异未知", r["summary_text"])
 
 
+class TerrainReceiptFacts(unittest.TestCase):
+    def test_opted_in_binary_retains_original_exact_bytes(self):
+        v = b"VEC1" + bytes(range(140))
+        stamp = dict(epoch=8, state_seq=41, terrain_version=6)
+        self.assertEqual(ve.tag_vector_bytes(stamp,v),
+            b"VWT1" + bytes([8,0,0,0,41,0,0,0,6,0,0,0]) + v)
+
+    def test_unknown_terrain_refuses_both_exits(self):
+        engine = dict(epoch=1,state_seq=3,terrain_version=5,scene_id="arena",
+            expects_vector_frame=False,instances={"part":{"event_id":"a","effect_active":True}})
+        base = dict(epoch=1,state_seq=3,render_frame_id=80,rendered_terrain_version=5)
+        row = dict(instance_id="part",source_event_id="a",isolated_target_only=True,
+            mesh_submitted=False,drawn_instances=0,camera_hash_before="cam",camera_hash_after="cam")
+        for evidence, expected in [
+            ({"status":"unknown","reason":"missing_vector"},"missing_vector"),
+            ({"status":"matched","scene_id":"neighbor","applied_state_seq":3},"receipt_engine_mismatch"),
+            ({"status":"matched","scene_id":"arena","applied_state_seq":4},"receipt_engine_mismatch"),
+        ]:
+            with self.subTest(evidence=evidence):
+                meta = {**base,"terrain_provenance":evidence}
+                fast = ve.compile_quick_observe(engine_frame=engine,render_snapshot={**meta,"instances":[row]})
+                target = ve.compile_targeted_evidence(engine_frame=engine,instance_id="part",render_capture={**meta,**row})
+                self.assertEqual(fast["snapshot_status"],"unverified_frame_stamp")
+                self.assertEqual(target["verdict"],"UNVERIFIED_TERRAIN_DESYNC")
+                self.assertEqual(fast["terrain_provenance"]["reason"],expected)
+                self.assertEqual(fast["terrain_provenance"],target["render_truth"]["terrain_provenance"])
+                self.assertIsNone(target["facts"]["mesh_submitted"])
+
+
 class QuickObserveProvenance(unittest.TestCase):
     def observe(self, *, stamp=None, rows=None):
         engine = dict(epoch=2, state_seq=11, terrain_version=4, instances={
