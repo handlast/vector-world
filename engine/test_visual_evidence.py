@@ -1,6 +1,7 @@
 """Generic observations, independent of game content."""
 
 import base64
+import json
 import unittest
 
 import numpy as np
@@ -35,6 +36,31 @@ def observe(on, off, w, h, *, restored=None, active=False, **overrides):
 
 
 class Facts(unittest.TestCase):
+    def test_draw_count_distinguishes_unknown_from_zero(self):
+        rgba = bytes([8, 16, 24, 255])
+        cases = (
+            ("shared", dict(isolated_target_only=False, mesh_submitted=None, drawn_instances=None),
+             None, None, "UNKNOWN_NOT_ISOLATED"),
+            ("isolated_unknown_count", dict(drawn_instances=None),
+             None, True, "UNVERIFIED_DRAW_COUNT"),
+            ("invalid_bool_count", dict(drawn_instances=False),
+             None, True, "UNVERIFIED_DRAW_COUNT"),
+            ("explicit_zero", dict(mesh_submitted=False, drawn_instances=0),
+             0, False, "UNVERIFIED_TARGET_NOT_SUBMITTED"),
+            ("contradictory_zero", dict(drawn_instances=0),
+             0, True, "UNVERIFIED_DRAW_COUNT"),
+        )
+        for name, capture, drawn, submitted, verdict in cases:
+            with self.subTest(name=name):
+                row = observe(rgba, rgba, 1, 1, active=True, **capture)
+                public = json.loads(json.dumps(row))
+                self.assertEqual(public["render_truth"]["drawn_instances"], drawn)
+                self.assertEqual(public["verdict"], verdict)
+                self.assertEqual(public["facts"], {
+                    "mesh_submitted": submitted, "sample_valid": False, "rgb_diff_nonzero": None,
+                })
+                self.assertNotIn("未测得像素差异", public["summary_text"])
+
     def test_submitted_zero_regardless_of_trigger(self):
         for active in (False, True):
             with self.subTest(active=active):

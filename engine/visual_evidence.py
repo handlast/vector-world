@@ -629,6 +629,9 @@ def compile_targeted_evidence(
     if eng_expects_vec and (not isinstance(cap_tv, int) or cap_tv != int(eng_tv or 0)):
         terrain_synced = False
 
+    # An absent, non-integer, or negative count is not an observed zero.
+    drawn = render_capture.get("drawn_instances")
+    drawn_count = drawn if _is_int(drawn) and drawn >= 0 else None
     ren_truth = {
         "epoch": cap_epoch,
         "state_seq": cap_seq,
@@ -640,7 +643,7 @@ def compile_targeted_evidence(
         "source_event_id": None if anonymous else render_capture.get("source_event_id"),
         "isolated_target_only": isolated,
         "mesh_submitted": render_capture.get("mesh_submitted") if type(render_capture.get("mesh_submitted")) is bool else None,
-        "drawn_instances": render_capture.get("drawn_instances") if _is_int(render_capture.get("drawn_instances")) else 0,
+        "drawn_instances": drawn_count,
         "postprocessing_active": bool(render_capture.get("postprocessing_active")),
         "fps_viewmodel_included": bool(render_capture.get("fps_viewmodel_included", True)),
         "camera_locked": cam_valid,
@@ -707,7 +710,7 @@ def compile_targeted_evidence(
             and not ren_truth["mesh_submitted"] and render_capture.get("pixels") is None):
         return _finalize("NOT_TRIGGERED", ren_truth, {"status": "NOT_SAMPLED_INACTIVE", "source": "engine_and_render_truth"})
 
-    if ren_truth["mesh_submitted"] and ren_truth["drawn_instances"] <= 0:
+    if ren_truth["mesh_submitted"] and (drawn_count is None or drawn_count == 0):
         return _finalize("UNVERIFIED_DRAW_COUNT", ren_truth, {
             "status": "UNVERIFIED_DRAW_COUNT", "source": "provenance_gate",
         })
