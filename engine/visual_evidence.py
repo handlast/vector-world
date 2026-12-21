@@ -17,6 +17,7 @@ Strict three-fact separation (single source of truth for structured data & text)
 from __future__ import annotations
 
 import base64
+import hashlib
 import struct
 from typing import Any
 
@@ -488,7 +489,7 @@ def observation_facts(record):
     if (type(submitted) is not bool or not iid or render.get("instance_id") != iid
             or engine.get("instance_id", iid) != iid
             or record.get("verdict") in {"UNKNOWN_NOT_ISOLATED", "UNVERIFIED_WRONG_INSTANCE", "UNVERIFIED_SOURCE_EVENT",
-                "UNVERIFIED_EPOCH_MISMATCH", "UNVERIFIED_STATE_SEQ_MISMATCH",
+                "UNVERIFIED_SCENE_MISMATCH", "UNVERIFIED_EPOCH_MISMATCH", "UNVERIFIED_STATE_SEQ_MISMATCH",
                 "UNVERIFIED_MISSING_RENDER_FRAME_ID", "UNVERIFIED_TERRAIN_DESYNC",
                 "UNVERIFIED_CAMERA_MISSING_OR_MOVED"}):
         submitted = None
@@ -516,6 +517,7 @@ def observation_facts(record):
 
 def compile_targeted_evidence(
     *,
+    require_draw_receipt: bool = False,
     engine_frame: dict[str, Any],
     render_capture: dict[str, Any] | None,
     instance_id: str,
@@ -530,6 +532,7 @@ def compile_targeted_evidence(
     If `max_text_chars` drops any supporting evidence field, conclusions depending on
     that field are also omitted.
     """
+    eng_scene = engine_frame.get("scene_id")
     eng_epoch = engine_frame.get("epoch")
     eng_seq = engine_frame.get("state_seq")
     eng_tv = engine_frame.get("terrain_version")
@@ -537,6 +540,7 @@ def compile_targeted_evidence(
     eng_inst = (engine_frame.get("instances") or {}).get(instance_id)
 
     ev_engine = {
+        "scene_id": eng_scene,
         "epoch": eng_epoch,
         "state_seq": eng_seq,
         "terrain_version": eng_tv,
@@ -562,6 +566,7 @@ def compile_targeted_evidence(
     def _is_pos_int(v: Any) -> bool:
         return isinstance(v, int) and not isinstance(v, bool) and v > 0
 
+    producer = None
     geometry = None
 
     def _finalize(
@@ -576,6 +581,7 @@ def compile_targeted_evidence(
             "instance_id": anonymous_label if anonymous else instance_id,
             "verdict": verdict,
             "frame_id": {
+                "scene_id": eng_scene,
                 "epoch": eng_epoch,
                 "state_seq": eng_seq,
                 "terrain_version": eng_tv,
@@ -593,6 +599,8 @@ def compile_targeted_evidence(
             "temporal_series": temporal,
             **({"temporal_rejected_reason": temporal_rejected_reason} if temporal_rejected_reason else {}),
         }
+        if producer is not None:
+            rec["draw_receipt"] = {"verified": True} if anonymous else {"verified": True, **producer}
         rec["facts"] = observation_facts(rec)
         rec["geometry_truth"] = geometry if rec["facts"]["sample_valid"] else None
         rec["summary_text"] = format_targeted_evidence(rec, anonymous=anonymous, anonymous_label=anonymous_label, max_chars=max_text_chars)
@@ -603,8 +611,11 @@ def compile_targeted_evidence(
             return _finalize("NOT_TRIGGERED", None, {"status": "NOT_SAMPLED_INACTIVE", "source": "engine_truth"})
         return _finalize("UNVERIFIED_NO_RENDER_CAPTURE", None, {"status": "UNVERIFIED_NO_RENDER_CAPTURE", "reason": "no render capture supplied", "source": "provenance_gate"})
 
+    cap_scene = render_capture.get("scene_id")
     cap_epoch = render_capture.get("epoch")
     cap_seq = render_capture.get("state_seq")
+    raw_parts = render_capture.get("part_ids")
+    cap_parts = [str(p).strip() for p in raw_parts if isinstance(p, str) and p.strip()] if isinstance(raw_parts, list) else []
     cap_tv = render_capture.get("rendered_terrain_version")
     cap_rf = render_capture.get("render_frame_id")
     cap_iid = str(render_capture.get("instance_id") or "").strip()
@@ -633,6 +644,7 @@ def compile_targeted_evidence(
     drawn = render_capture.get("drawn_instances")
     drawn_count = drawn if _is_int(drawn) and drawn >= 0 else None
     ren_truth = {
+        "scene_id": cap_scene,
         "epoch": cap_epoch,
         "state_seq": cap_seq,
         "render_frame_id": cap_rf,
@@ -641,6 +653,7 @@ def compile_targeted_evidence(
         "terrain_provenance": provenance,
         "instance_id": anonymous_label if anonymous else (cap_iid or None),
         "source_event_id": None if anonymous else render_capture.get("source_event_id"),
+        "part_ids": [] if anonymous else cap_parts,
         "isolated_target_only": isolated,
         "mesh_submitted": render_capture.get("mesh_submitted") if type(render_capture.get("mesh_submitted")) is bool else None,
         "drawn_instances": drawn_count,
@@ -669,6 +682,12 @@ def compile_targeted_evidence(
         return _finalize("UNVERIFIED_CAMERA_MISSING_OR_MOVED", ren_truth, {
             "status": "UNVERIFIED_CAMERA_MISSING_OR_MOVED",
             "reason": "camera pose missing or changed during 3-pass capture",
+            "source": "provenance_gate",
+        })
+    if isinstance(eng_scene, str) and eng_scene.strip() and cap_scene is not None and cap_scene != eng_scene:
+        return _finalize("UNVERIFIED_SCENE_MISMATCH", ren_truth, {
+            "status": "UNVERIFIED_SCENE_MISMATCH",
+            "reason": f"engine_scene_id={eng_scene!r} != capture_scene_id={cap_scene!r}",
             "source": "provenance_gate",
         })
     if not _is_int(eng_epoch) or not _is_int(cap_epoch) or cap_epoch != eng_epoch:
@@ -737,6 +756,40 @@ def compile_targeted_evidence(
     on1 = _decode_rgba(px_pkg.get("on1_rgba") or px_pkg.get("on1_b64"), expected)
     off = _decode_rgba(px_pkg.get("off_rgba") or px_pkg.get("off_b64"), expected)
     on2 = _decode_rgba(px_pkg.get("on2_rgba") or px_pkg.get("on2_b64"), expected)
+    if require_draw_receipt and on1 and off and on2:
+        identity = {"scene_id": cap_scene, "epoch": eng_epoch, "state_seq": eng_seq,
+                    "render_frame_id": cap_rf, "rendered_terrain_version": cap_tv, "camera_hash": cam_before,
+                    "instance_id": instance_id, "source_event_id": ev_engine["event_id"], "part_ids": cap_parts,
+                    "cast_id": ev_engine["cast_id"], "target_id": ev_engine["target_id"]}
+        manifest = render_capture.get("draw_receipt")
+        def reject(reason):
+            return _finalize("UNVERIFIED_DRAW_RECEIPT", ren_truth,
+                             {"status":"UNVERIFIED_DRAW_RECEIPT", "reason":reason, "source":"provenance_gate"})
+        if not cap_scene or cap_scene != eng_scene or not cap_parts or not ev_engine["event_id"] or not cam_valid:
+            return reject("missing draw identity")
+        if not isinstance(provenance, dict) or provenance.get("status") != "matched" or (render_capture.get("terrain_provenance") or {}).get("scene_id") != cap_scene:
+            return reject("no matched terrain/scene receipt")
+        if not isinstance(manifest, dict) or manifest.get("identity") != identity:
+            return reject("producer identity mismatch")
+        if any(k not in render_capture or render_capture[k] != identity[k] for k in ("cast_id","target_id")):
+            return reject("callback source ownership mismatch")
+        if (manifest.get("width"),manifest.get("height")) != (w,h) or manifest.get("hashes") != [_sha256_hex(v) for v in (on1,off,on2)]:
+            return reject("exported pixels differ from producer manifest")
+        passes = manifest.get("read_passes")
+        if not isinstance(passes,list) or len(passes) != 3 or not all(isinstance(x,dict) and
+                _is_pos_int(x.get("width")) and _is_pos_int(x.get("height")) and
+                x.get("mode") in ("readRenderTargetPixelsAsync","readRenderTargetPixelsSync","canvas_sync") for x in passes):
+            return reject("missing actual per-pass read details")
+        mask = render_capture.get("geometry_mask")
+        expected_mask = {"width":mask["width"],"height":mask["height"],"mode":"geometry_sync"} if isinstance(mask,dict) and _is_pos_int(mask.get("width")) and _is_pos_int(mask.get("height")) else None
+        if ("mask_read" not in manifest or (mask is not None and expected_mask is None)
+                or manifest["mask_read"] != expected_mask):
+            return reject("missing mask read details")
+        if on1 != on2:
+            return _finalize("UNVERIFIED_UNSTABLE_RESTORE", ren_truth,
+                             {"status":"UNVERIFIED_UNSTABLE_RESTORE","source":"provenance_gate"})
+        producer = manifest
+
     if not (on1 and off and on2 and w > 0 and h > 0):
         return _finalize("UNVERIFIED_INVALID_PIXELS", ren_truth, {"status": "UNVERIFIED_INVALID_PIXELS", "reason": "invalid 3-pass RGBA dimensions", "source": "provenance_gate"})
 
@@ -937,3 +990,133 @@ def format_targeted_evidence(
             record["budget_pruned"] = True
         return "".join(kept)[:max_chars]
     return "".join(clauses)
+
+
+def _sha256_hex(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def bind_single_draw_evidence_receipt(
+    *,
+    engine_frame: dict[str, Any],
+    render_capture: dict[str, Any] | None,
+    instance_id: str,
+    image_frame_stamps: dict[str, dict[str, Any]] | None = None,
+    previous_records: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Validate one single-callback evidence receipt and bind identity + raw images.
+
+    Reuses `compile_targeted_evidence` as the single source of truth. Fails closed
+    on wrong frame, wrong object, missing scene/part/camera/terrain/source binding,
+    missing or unstable images, or zero measured pixel diff (never asserting occlusion
+    or non-draw from zero diff alone).
+    """
+    report = compile_targeted_evidence(
+        engine_frame=engine_frame,
+        render_capture=render_capture,
+        instance_id=instance_id,
+        previous_records=previous_records,
+    )
+    verdict = report["verdict"]
+    ren = report.get("render_truth") or {}
+    eng = report.get("engine_truth") or {}
+    facts = report.get("facts") or {}
+
+    cap = render_capture if isinstance(render_capture, dict) else {}
+    px_pkg = cap.get("pixels") if isinstance(cap.get("pixels"), dict) else {}
+    w = px_pkg.get("width") if isinstance(px_pkg.get("width"), int) and not isinstance(px_pkg.get("width"), bool) else 0
+    h = px_pkg.get("height") if isinstance(px_pkg.get("height"), int) and not isinstance(px_pkg.get("height"), bool) else 0
+    expected_len = w * h * 4 if (w > 0 and h > 0) else 0
+    on1 = _decode_rgba(px_pkg.get("on1_rgba") or px_pkg.get("on1_b64"), expected_len) if expected_len else None
+    off = _decode_rgba(px_pkg.get("off_rgba") or px_pkg.get("off_b64"), expected_len) if expected_len else None
+    on2 = _decode_rgba(px_pkg.get("on2_rgba") or px_pkg.get("on2_b64"), expected_len) if expected_len else None
+    images_present = bool(on1 and off and on2 and w > 0 and h > 0)
+    on1_sha = _sha256_hex(on1) if on1 else None
+    off_sha = _sha256_hex(off) if off else None
+    on2_sha = _sha256_hex(on2) if on2 else None
+    restore_exact = bool(images_present and on1_sha == on2_sha)
+
+    binding = {
+        "scene_id": ren.get("scene_id") if ren.get("scene_id") is not None else eng.get("scene_id"),
+        "epoch": ren.get("epoch"),
+        "state_seq": ren.get("state_seq"),
+        "render_frame_id": ren.get("render_frame_id"),
+        "rendered_terrain_version": ren.get("rendered_terrain_version"),
+        "terrain_provenance": ren.get("terrain_provenance"),
+        "camera_hash": ren.get("camera_hash"),
+        "instance_id": ren.get("instance_id"),
+        "part_ids": list(ren.get("part_ids") or []),
+        "source_event_id": ren.get("source_event_id"),
+    }
+    images = {
+        "width": w if images_present else None,
+        "height": h if images_present else None,
+        "on1_sha256": on1_sha,
+        "off_sha256": off_sha,
+        "on2_sha256": on2_sha,
+        "restore_exact": restore_exact,
+    }
+
+    def _fail(reason: str, override_verdict: str | None = None) -> dict[str, Any]:
+        return {
+            "v": "vw-single-draw-receipt/v1",
+            "status": "FAIL",
+            "verdict": override_verdict or verdict,
+            "reason": reason,
+            "binding": binding,
+            "images": images,
+            "report": report,
+        }
+
+    # Optional per-image provenance check (catches swapped adjacent-frame images)
+    if isinstance(image_frame_stamps, dict):
+        expected_identity = {
+            "scene_id": eng.get("scene_id"),
+            "epoch": eng.get("epoch"),
+            "state_seq": eng.get("state_seq"),
+            "render_frame_id": ren.get("render_frame_id"),
+            "instance_id": instance_id,
+        }
+        for slot in ("on1", "off", "on2"):
+            stamp = image_frame_stamps.get(slot)
+            if not isinstance(stamp, dict):
+                return _fail(f"missing image frame stamp for {slot}", "UNVERIFIED_IMAGE_STAMP")
+            for k, exp_v in expected_identity.items():
+                if exp_v is not None and stamp.get(k) != exp_v:
+                    return _fail(
+                        f"image {slot} {k} mismatch: expected {exp_v!r}, got {stamp.get(k)!r}",
+                        "UNVERIFIED_IMAGE_FRAME_MISMATCH",
+                    )
+
+    if verdict == "ZERO_PIXEL_DIFF":
+        return _fail(
+            "target was submitted but measured zero pixel diff; does not assert occluded or undrawn",
+            "ZERO_PIXEL_DIFF",
+        )
+    if verdict != "CONFIRMED_DIFF_DETECTED":
+        return _fail(f"verdict={verdict}")
+    if not facts.get("sample_valid") or not facts.get("rgb_diff_nonzero"):
+        return _fail("sample_valid or rgb_diff_nonzero is not true")
+    if not binding["scene_id"]:
+        return _fail("missing scene_id in single-callback receipt", "UNVERIFIED_MISSING_SCENE_ID")
+    if not binding["part_ids"]:
+        return _fail("missing part_ids in single-callback receipt", "UNVERIFIED_MISSING_PART_IDS")
+    if not images_present:
+        return _fail("missing or invalid on1/off/on2 raw images", "UNVERIFIED_INVALID_PIXELS")
+    if not restore_exact:
+        return _fail("restore image on2 does not match on1 byte-for-byte", "UNVERIFIED_UNSTABLE_RESTORE")
+
+    verified = compile_targeted_evidence(engine_frame=engine_frame, render_capture=render_capture,
+                                        instance_id=instance_id, require_draw_receipt=True)
+    if not (verified.get("draw_receipt") or {}).get("verified"):
+        return _fail("producer did not bind this image triplet", verified["verdict"])
+    report = verified
+    return {
+        "v": "vw-single-draw-receipt/v1",
+        "status": "PASS",
+        "verdict": verdict,
+        "reason": "single-callback identity, part binding, raw images, and exact restore verified with measured pixel diff",
+        "binding": binding,
+        "images": images,
+        "report": report,
+    }

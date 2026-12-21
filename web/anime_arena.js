@@ -268,6 +268,7 @@ function syncVisualEvidenceTargets() {
   evidenceRegistry.clear();
   const register = entry => evidenceRegistry.register({
     ...entry, sourceEventId: evidenceStateStamp?.sources?.[entry.instanceId],
+    owner: evidenceStateStamp?.source_owners?.[entry.instanceId],
   });
   for (const bind of effectBindings) bind(register);
 }

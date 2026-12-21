@@ -139,7 +139,7 @@ async function testUnifiedThreePassAndFailClosed() {
     instanceId: "jacobs_ladder:sukuna",
     skill: "jacobs_ladder",
     phase: "active",
-    sourceEventId: "event-1",
+    sourceEventId: "event-1", owner:["cast-A","target-A"],
     node: ladderNode,
     isolatedTargetOnly: true,
     drawnInstances: 7,
@@ -148,7 +148,7 @@ async function testUnifiedThreePassAndFailClosed() {
     instanceId: "red_flight:red_1",
     skill: "reversal_red",
     phase: "flight",
-    sourceEventId: "event-2",
+    sourceEventId: "event-2", owner:["cast-B","target-B"],
     node: redFlightNode,
     isolatedTargetOnly: true,
     drawnInstances: 1,
@@ -188,7 +188,7 @@ async function testUnifiedThreePassAndFailClosed() {
     return buf;
   });
 
-  const sceneMeta = {epoch:1,state_seq:10,render_frame_id:42,rendered_terrain_version:2};
+  const sceneMeta = {terrain_provenance:{status:"matched",scene_id:"probe",applied_state_seq:10},epoch:1,state_seq:10,render_frame_id:42,rendered_terrain_version:2};
   const receipts = registry.measureFrame(renderer,camera,scene,sceneMeta,()=>renderer.render(scene,camera));
   const origProjection = camera.projectionMatrix.clone();
   camera.projectionMatrix.elements[0] *= .98;
@@ -234,6 +234,14 @@ async function testUnifiedThreePassAndFailClosed() {
   assert.equal(ladderNode.visible, true, "Node visibility must be restored after 3-pass");
   assert.equal(capLadder.readback_mode, "readRenderTargetPixelsAsync");
 
+  // Same sampler creates origin hashes; the mocked renderer exercises wiring, not WebGL correctness.
+  const {createHash} = await import("node:crypto");
+  const expected = ["on1_b64","off_b64","on2_b64"].map(k=>createHash("sha256").update(Buffer.from(capLadder.pixels[k],"base64")).digest("hex"));
+  assert.deepEqual(capLadder.draw_receipt.hashes,expected);
+  assert.equal(capLadder.draw_receipt.identity.scene_id,"probe");
+  assert.equal(capLadder.draw_receipt.identity.cast_id,"cast-A");
+  assert.equal(capLadder.draw_receipt.identity.target_id,"target-A");
+  assert.deepEqual(capLadder.draw_receipt.read_passes.map(x=>x.mode),Array(3).fill("readRenderTargetPixelsAsync"));
   // 3. Capture Reversal Red flight via the EXACT SAME unified 3-pass sampler
   const capRed = await captureLockedFrameThreePass({
     renderer,

@@ -144,7 +144,7 @@ function observed(entry, receipts, camera, meta) {
       !camera.matrixWorld.equals(receipts.view) || !stampKeys.every(k =>
         Number.isSafeInteger(meta[k]) && meta[k] === receipts.meta[k])) return null;
   const claim = receipts.bindings.get(entry.instanceId);
-  if (!claim || claim.source !== entry.sourceEventId || claim.parts.size !== entry.nodes.length ||
+  if (!claim || claim.source !== entry.sourceEventId || claim.owner?.[0] !== entry.owner?.[0] || claim.owner?.[1] !== entry.owner?.[1] || claim.parts.size !== entry.nodes.length ||
       !entry.nodes.every(p=>claim.parts.has(p) && belongsToScene(p,receipts.scene))) return null;
   const objects = ownedObjects(entry.nodes);
   if (objects.size !== claim.objects.size || [...objects].some(obj=>!claim.objects.has(obj))) return null;
@@ -170,12 +170,12 @@ export class EvidenceTargetRegistry {
   clear() {
     this._entries.clear();
   }
-  register({ instanceId, sourceEventId, phase, node, parts = [node], isolatedTargetOnly }) {
+  register({ instanceId, sourceEventId, owner, phase, node, parts = [node], isolatedTargetOnly }) {
     if (!instanceId) return;
     const id = String(instanceId);
     const nodes = [...new Set(parts.filter(Boolean))];
     const entry = {
-      instanceId: id, sourceEventId, phase, nodes,
+      instanceId: id, sourceEventId, owner: Array.isArray(owner) ? owner.slice() : null, phase, nodes,
       isolatedTargetOnly: isolatedTargetOnly === true && nodes.length > 0,
     };
     // A parent toggle also hides its descendants. Deny both conflicting claims.
@@ -197,7 +197,7 @@ export class EvidenceTargetRegistry {
   measureFrame(renderer, camera, scene, meta, render) {
     const bindings = new Map();
     for (const ent of this._entries.values()) if (ent.isolatedTargetOnly && ent.nodes.every(p=>belongsToScene(p,scene))) {
-      bindings.set(ent.instanceId,{source:ent.sourceEventId,parts:new Set(ent.nodes),objects:ownedObjects(ent.nodes)});
+      bindings.set(ent.instanceId,{source:ent.sourceEventId,owner:ent.owner,parts:new Set(ent.nodes),objects:ownedObjects(ent.nodes)});
     }
     const {draws} = measurePlayerDraws(renderer,camera,scene,render);
     return {camera, scene, projection:camera.projectionMatrix.clone(), view:camera.matrixWorld.clone(),
@@ -298,7 +298,7 @@ function projectGeometry(renderer, camera, nodes, rt, stamp) {
     return {
       kind:"isolated_projection", width, height, mask_b64:_toBase64(mask),
       instance_id:stamp.instance_id, source_event_id:stamp.source_event_id,
-      part_ids:stamp.part_ids, camera_hash_before:stamp.camera_hash_before,
+      scene_id:stamp.scene_id, part_ids:stamp.part_ids, camera_hash_before:stamp.camera_hash_before,
       epoch:stamp.epoch, state_seq:stamp.state_seq, render_frame_id:stamp.render_frame_id,
       rendered_terrain_version:stamp.rendered_terrain_version,
     };
@@ -332,6 +332,9 @@ export async function captureLockedFrameThreePass({
   const meshSubmitted = leaves ? leaves.size > 0 : null;
 
   const base = {
+    scene_id: receipts?.meta?.terrain_provenance?.scene_id ?? null,
+    cast_id: receipts?.bindings?.get(instanceId)?.owner?.[0] ?? null,
+    target_id: receipts?.bindings?.get(instanceId)?.owner?.[1] ?? null,
     epoch: frameMeta.epoch ?? null,
     state_seq: frameMeta.state_seq ?? null,
     render_frame_id: frameMeta.render_frame_id ?? null,
@@ -384,6 +387,7 @@ export async function captureLockedFrameThreePass({
     return value;
   }
   const badReplay = new Error("Draw receipt changed in locked replay");
+  const readPasses = [];
   async function drawAndRead(on) {
     if (gl) {
       renderer.setRenderTarget(null);
@@ -394,6 +398,7 @@ export async function captureLockedFrameThreePass({
       gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
       if (gl.getError() !== gl.NO_ERROR) throw new Error("Canvas readback failed");
       readMode = "canvas_srgb_rgba8";
+      readPasses.push({width:w,height:h,mode:"canvas_sync"});
       return pixels;
     }
     const target = checkedRender(() => renderExitToTarget(rt),on) || rt;
@@ -401,6 +406,7 @@ export async function captureLockedFrameThreePass({
     actualH = target.height || h;
     const read = await _readRtPixels(renderer, target, actualW, actualH, preferAsync);
     readMode = read.mode;
+    readPasses.push({width:actualW,height:actualH,mode:readMode});
     return read.buf;
   }
 
@@ -422,12 +428,31 @@ export async function captureLockedFrameThreePass({
   }
 
   const camAfter = hashCameraPose(camera);
+  if (readPasses.some(p => p.width !== actualW || p.height !== actualH)) return {...base, pixels:null};
   const on1Top = _downsampleTopDown(_flipTopDown(on1Raw, actualW, actualH), actualW, actualH, w, h);
   const offTop = _downsampleTopDown(_flipTopDown(offRaw, actualW, actualH), actualW, actualH, w, h);
   const on2Top = _downsampleTopDown(_flipTopDown(on2Raw, actualW, actualH), actualW, actualH, w, h);
 
+  // Commit the actual exported bytes in the still-held draw callback; a separately
+  // persisted image triplet is later checked against this producer-side receipt.
+  const ownerAtDraw = receipts?.bindings?.get(instanceId)?.owner;
+  const id = {scene_id:base.scene_id,epoch:base.epoch,state_seq:base.state_seq,render_frame_id:base.render_frame_id,
+    rendered_terrain_version:base.rendered_terrain_version, camera_hash:camBefore,
+    instance_id:base.instance_id, source_event_id:base.source_event_id, part_ids:base.part_ids,
+    cast_id:base.cast_id, target_id:base.target_id};
+  let receipt = null;
+  if (globalThis.crypto?.subtle && Array.isArray(ownerAtDraw) && ownerAtDraw.length === 2) {
+    const hashes = await Promise.all([on1Top,offTop,on2Top].map(async a => {
+      const b = new Uint8Array(await crypto.subtle.digest("SHA-256",a));
+      return Array.from(b,x=>x.toString(16).padStart(2,"0")).join("");
+    }));
+    const mask = base.geometry_mask;
+    receipt = {identity:id, width:w, height:h, hashes, read_passes:readPasses,
+      mask_read:mask ? {width:mask.width,height:mask.height,mode:"geometry_sync"} : null};
+  }
   return {
     ...base,
+    draw_receipt:receipt,
     camera_hash_after: camAfter,
     readback_mode: readMode,
     capture_ms: Number((performance.now() - t0).toFixed(2)),

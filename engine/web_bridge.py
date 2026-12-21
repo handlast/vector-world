@@ -3087,7 +3087,7 @@ async def websocket_endpoint(websocket: WebSocket):
                         _key = (_inst, _source)
                         _prev = evidence_history_by_instance.get(_key, [])
                         _tres = visual_evidence.compile_targeted_evidence(
-                            engine_frame=_ef,
+                            require_draw_receipt=True, engine_frame=_ef,
                             render_capture=_rcap,
                             instance_id=_inst,
                             previous_records=_prev,
@@ -3159,6 +3159,11 @@ async def websocket_endpoint(websocket: WebSocket):
                 public_state=state,
                 has_vector_bytes=bool(vec_bytes),
             )
+            if tagged_vector_evidence and _ev_wire["sources"]:
+                _ev_wire["source_owners"] = {
+                    iid: [last_evidence_frame["instances"][iid].get("cast_id"),
+                          last_evidence_frame["instances"][iid].get("target_id")]
+                    for iid in _ev_wire["sources"]}
             encoded_state = surfaces_delta.encode(state) if surfaces_delta is not None else state
             if isinstance(encoded_state, dict):
                 encoded_state["evidence"] = _ev_wire
