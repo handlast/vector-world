@@ -101,23 +101,39 @@ def sample(page, out, label, phases, *, skip="", after=0, blocked=False, bloom=F
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         pair = page.evaluate(
-            """({phases,skip,after,bloom}) => __vwDiag.withRenderedFrame(async () => {
-          const obs = await __vwDiag.quickObserve();
-          const row = obs.objects.find(o => o.id && o.render_state === "submitted_isolated"
-            && o.event_id && o.event_id === o.source_event_id && phases.includes(o.phase)
-            && o.cast_id !== skip && obs.frame_id.state_seq > after);
-          if (!row) return [{obs}];
-          const take = async () => ({obs,row,bloom:practiceBloom(),
-            result:await __vwDiag.targetedEvidence(row.id,
-              {includeRawCapture:true, preferAsync:false, sampleWidth:256, sampleHeight:144})});
-          const first = await take();
-          if (!bloom) return [first];
+            """async ({phases,skip,after,bloom,nextFrameMs}) => {
+          let timer, frameWaitExpired = false;
+          const missingFrame = new Promise((_, reject) => {
+            timer = setTimeout(() => {
+              frameWaitExpired = true;
+              reject(new Error("Timed out waiting for the next rendered evidence frame"));
+            }, nextFrameMs);
+          });
           try {
-            practiceBloom(0);
-            return [first, await take()];
-          } finally { practiceBloom(first.bloom.strength); }
-        })""",
-            dict(phases=phases, skip=skip, after=after, bloom=bloom),
+            return await Promise.race([missingFrame, __vwDiag.withRenderedFrame(async () => {
+              // Fail only if the draw callback never started. A late callback
+              // drains normally without observing or taking any pixel sample.
+              if (frameWaitExpired) return;
+              clearTimeout(timer);
+              const obs = await __vwDiag.quickObserve();
+              const row = obs.objects.find(o => o.id && o.render_state === "submitted_isolated"
+                && o.event_id && o.event_id === o.source_event_id && phases.includes(o.phase)
+                && o.cast_id !== skip && obs.frame_id.state_seq > after);
+              if (!row) return [{obs}];
+              const take = async () => ({obs,row,bloom:practiceBloom(),
+                result:await __vwDiag.targetedEvidence(row.id,
+                  {includeRawCapture:true, preferAsync:false, sampleWidth:256, sampleHeight:144})});
+              const first = await take();
+              if (!bloom) return [first];
+              try {
+                practiceBloom(0);
+                return [first, await take()];
+              } finally { practiceBloom(first.bloom.strength); }
+            })]);
+          } finally { clearTimeout(timer); }
+        }""",
+            dict(phases=phases, skip=skip, after=after, bloom=bloom,
+                 nextFrameMs=max(1, int(1000 * (deadline - time.monotonic())))),
         )
         data = pair[0]
         if "row" in data:
