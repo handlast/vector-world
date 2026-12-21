@@ -35,6 +35,27 @@ class ShibuyaWardBattleTest(unittest.TestCase):
     def setUp(self):
         self.bridge.reset()
 
+    def test_ward_swap_preserves_exact_moved_mask_and_shrine_cells(self):
+        b = self.bridge
+        stream = b._ward_streamer
+        arrs = stream.build_active_arrays(stream.active_battle_keys, *stream.active_center)
+        ids = np.flatnonzero(arrs["solid"][:arrs["used"]])
+        tiny = np.nextafter(np.float32(0), np.float32(1))
+        arrs["offsets"][ids[:4]] = [(tiny, 0, 0), (0, -tiny, 0), (0, 0, .25), (-0., 0, 0)]
+        arrs["active"][ids[3]] = False
+        b._apply_ward_arrays(arrs)
+
+        slash = b.game.slash_system
+        moved = np.any(arrs["offsets"] != 0, axis=1)
+        np.testing.assert_array_equal(slash.claimed[:len(moved)], moved)
+        np.testing.assert_array_equal(b.game._destruction_claimed[:len(moved)],
+                                      moved | (arrs["solid"] & ~arrs["active"]))
+        actual_ids, cells = slash._shrine_index
+        np.testing.assert_array_equal(actual_ids, ids)
+        expected = np.floor(arrs["pos"][ids] / slash.environment_cell_size).astype(np.int32)
+        np.testing.assert_array_equal(cells, expected.T)
+        self.assertTrue(cells.flags.c_contiguous)
+
     def test_pack_coverage_provenance_and_styles(self):
         b = self.bridge
         self.assertEqual(b.scene_id, ward.SCENE)

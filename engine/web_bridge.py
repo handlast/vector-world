@@ -1263,7 +1263,10 @@ class ArenaBridge:
             np.round(arrs["scl"] * (255.0 / ENV_MAX_SCALE)), 1, 255
         ).astype(np.uint8)
         self._vector_half_sizes[:env_n] = self._vector_base_scale[:env_n].astype(np.float32) * (ENV_MAX_SCALE / 510.0)
-        moved = np.any(arrs["offsets"] != 0, axis=1)
+        # Process the three columns directly instead of reducing one tiny
+        # row per slot. Even a subnormal displacement still counts as moved.
+        dx, dy, dz = arrs["offsets"].T
+        moved = (dx != 0) | (dy != 0) | (dz != 0)
         self._vector_solid[:env_n] = arrs["solid"]
         # This very same index backs movement, aim, roof traversal, strikes
         # and terrain destruction. Do not leave the station hash behind!
@@ -1290,7 +1293,8 @@ class ArenaBridge:
         # We already have the exact active structural slots and cell
         # coordinates. Avoid reconstructing them by flattening every bucket.
         ids = np.flatnonzero(arrs["solid"][:used])
-        slash._shrine_index = ids, xyz[ids].T.copy()
+        # Gather into axis-major order without an intermediate (N, 3) gather.
+        slash._shrine_index = ids, np.stack([axis[ids] for axis in xyz.T])
         self._vector_needs_full_env = True
         self._ward_ownership_pending = not rebuild_world
 
