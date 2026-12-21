@@ -7,3 +7,5 @@ venv/
 .coverage
 .pytest_cache/
 test-results/
+tools/codegraph-portable/
+
