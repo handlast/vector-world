@@ -455,7 +455,10 @@ def observation_facts(record):
     iid = record.get("instance_id")
     if (type(submitted) is not bool or not iid or render.get("instance_id") != iid
             or engine.get("instance_id", iid) != iid
-            or record.get("verdict") == "UNVERIFIED_WRONG_INSTANCE"):
+            or record.get("verdict") in {"UNKNOWN_NOT_ISOLATED", "UNVERIFIED_WRONG_INSTANCE", "UNVERIFIED_SOURCE_EVENT",
+                "UNVERIFIED_EPOCH_MISMATCH", "UNVERIFIED_STATE_SEQ_MISMATCH",
+                "UNVERIFIED_MISSING_RENDER_FRAME_ID", "UNVERIFIED_TERRAIN_DESYNC",
+                "UNVERIFIED_CAMERA_MISSING_OR_MOVED"}):
         submitted = None
     # Anonymous records drop the engine identifiers only after validating the capture.
     source = engine.get("event_id")
@@ -654,18 +657,32 @@ def compile_targeted_evidence(
             "source": "provenance_gate",
         })
 
+    if ev_engine["event_id"] and render_capture.get("source_event_id") != ev_engine["event_id"]:
+        return _finalize("UNVERIFIED_SOURCE_EVENT", ren_truth, {
+            "status": "UNVERIFIED_SOURCE_EVENT", "source": "provenance_gate",
+        })
+    if ren_truth["mesh_submitted"] is None:
+        return _finalize("UNVERIFIED_SUBMISSION", ren_truth, {
+            "status": "UNVERIFIED_SUBMISSION", "source": "provenance_gate",
+            "reason": "No player-frame draw receipt matching this target",
+        })
+
     if (not ev_engine["effect_active"] and not ev_engine["triggered_this_frame"]
             and not ren_truth["mesh_submitted"] and render_capture.get("pixels") is None):
         return _finalize("NOT_TRIGGERED", ren_truth, {"status": "NOT_SAMPLED_INACTIVE", "source": "engine_and_render_truth"})
 
-    if not ren_truth["mesh_submitted"] or ren_truth["drawn_instances"] <= 0:
+    if ren_truth["mesh_submitted"] and ren_truth["drawn_instances"] <= 0:
+        return _finalize("UNVERIFIED_DRAW_COUNT", ren_truth, {
+            "status": "UNVERIFIED_DRAW_COUNT", "source": "provenance_gate",
+        })
+    if not ren_truth["mesh_submitted"]:
         return _finalize("UNVERIFIED_TARGET_NOT_SUBMITTED", ren_truth, {
             "status": "UNVERIFIED_TARGET_NOT_SUBMITTED",
             "reason": f"render_truth reports target was not submitted (mesh_submitted={ren_truth['mesh_submitted']}, drawn_instances={ren_truth['drawn_instances']})",
             "source": "provenance_gate",
         })
 
-    if not ev_engine["event_id"] or render_capture.get("source_event_id") != ev_engine["event_id"]:
+    if not ev_engine["event_id"]:
         return _finalize("UNVERIFIED_SOURCE_EVENT", ren_truth, {
             "status": "UNVERIFIED_SOURCE_EVENT", "source": "provenance_gate",
             "reason": "missing or mismatched source event",

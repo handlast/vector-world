@@ -72,24 +72,26 @@ window.placeHoldout = () => {
   });
   // Same locked frame, two requests in flight. A reply for the visible object
   // must never supply measurements for a second, unsubmitted object.
-  window.readOverlappingEvidence = () => __vwDiag.withRenderedFrame(async () => {
+  window.readOverlappingEvidence = async () => {
     const visible = props.find(p => p.shape === "band").instance_id;
     const hidden = props.find(p => p.shape === "pieces").instance_id;
     const nodes = parts.get(hidden);
     const prior = nodes.map(n => n.visible);
     try {
       for (const n of nodes) n.visible = false;
-      await __vwDiag.quickObserve();
-      const first = __vwDiag.targetedEvidence(visible, {preferAsync:false});
-      // Synchronous readback completes in microtasks, before the socket reply.
-      for (let i = 0; evidenceCaptureBusy && i < 64; ++i) await Promise.resolve();
-      const second = __vwDiag.targetedEvidence(hidden, {includeRawCapture:true});
-      const [a, b] = await Promise.all([first, second]);
-      return {visible, hidden, a, b};
+      return await __vwDiag.withRenderedFrame(async () => {
+        await __vwDiag.quickObserve();
+        const first = __vwDiag.targetedEvidence(visible, {preferAsync:false});
+        // Synchronous readback completes in microtasks, before the socket reply.
+        for (let i = 0; evidenceCaptureBusy && i < 64; ++i) await Promise.resolve();
+        const second = __vwDiag.targetedEvidence(hidden, {includeRawCapture:true});
+        const [a, b] = await Promise.all([first, second]);
+        return {visible, hidden, a, b};
+      });
     } finally {
       nodes.forEach((n, i) => { n.visible = prior[i]; });
     }
-  });
+  };
   window.readHoldout = () => __vwDiag.withRenderedFrame(async () => {
     // Pin the engine frame before the potentially slow canvas readback.
     const observe = __vwDiag.quickObserve();

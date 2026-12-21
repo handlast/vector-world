@@ -223,6 +223,11 @@ let evidenceCaptureBusy = false;
 let evidenceRequestId = 0;
 let evidenceQueue = null;
 let nextEvidenceFrame = null;
+let playerDrawReceipts = null;
+function evidenceFrameMeta() {
+  return {epoch:evidenceStateStamp?.epoch ?? null, state_seq:evidenceStateStamp?.state_seq ?? null,
+    render_frame_id:evidenceRenderFrameId, rendered_terrain_version:evidenceAppliedTerrainVersion};
+}
 
 // Keep both animation and incoming state/vector pairs at the rendered boundary.
 // Diagnostic ACK listeners stay live. Replay the original callbacks in order.
@@ -3186,12 +3191,7 @@ window.__vwDiag = {
     if (ws?.readyState !== WebSocket.OPEN) throw new Error("Arena socket is not connected");
     const snapshot = () => {
       syncVisualEvidenceTargets();
-      return evidenceRegistry.snapshotQuickObserve(camera, {
-        epoch: evidenceStateStamp?.epoch ?? null,
-        state_seq: evidenceStateStamp?.state_seq ?? null,
-        render_frame_id: evidenceRenderFrameId,
-        rendered_terrain_version: evidenceAppliedTerrainVersion,
-      });
+      return evidenceRegistry.snapshotQuickObserve(camera, evidenceFrameMeta(), playerDrawReceipts);
     };
     const renderSnap = evidenceQueue ? snapshot() : await window.__vwDiag.withRenderedFrame(snapshot);
     if (ws !== socket || ws.readyState !== WebSocket.OPEN) throw new Error("Arena socket changed during observation");
@@ -3235,13 +3235,8 @@ window.__vwDiag = {
       renderCapture = await captureLockedFrameThreePass({
         renderer,
         camera,
-        registry: evidenceRegistry, instanceId,
-        frameMeta: {
-          epoch: evidenceStateStamp?.epoch ?? null,
-          state_seq: evidenceStateStamp?.state_seq ?? null,
-          render_frame_id: evidenceRenderFrameId,
-          rendered_terrain_version: evidenceAppliedTerrainVersion,
-        },
+        registry: evidenceRegistry, instanceId, receipts:playerDrawReceipts,
+        frameMeta:evidenceFrameMeta(),
         useComposer,
         fpsViewmodelIncluded: fpsOn,
         sampleWidth: options?.sampleWidth ?? 128,
@@ -3925,7 +3920,10 @@ function renderArenaExitToTarget(rt, useComposer, fpsOn) {
 
 function renderArenaFrame() {
   evidenceRenderFrameId += 1;
-  drawArenaExit();
+  playerDrawReceipts = null;
+  if (!nextEvidenceFrame) return drawArenaExit();
+  syncVisualEvidenceTargets();
+  playerDrawReceipts = evidenceRegistry.measureFrame(renderer,camera,scene,evidenceFrameMeta(),drawArenaExit);
 }
 
 // Replay the same player exit without advancing the frame stamp or simulation.

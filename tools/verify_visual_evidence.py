@@ -377,7 +377,9 @@ def test_jacobs_ladder_matrix() -> dict[str, Any]:
             render_capture={**cap_unoccluded, "drawn_instances": 0},
             instance_id=inst_id,
         )
-        assert res_nodraw["verdict"] == "UNVERIFIED_TARGET_NOT_SUBMITTED", res_nodraw
+        assert res_nodraw["verdict"] == "UNVERIFIED_DRAW_COUNT", res_nodraw
+        assert res_nodraw["facts"]["sample_valid"] is False
+        assert res_nodraw["facts"]["rgb_diff_nonzero"] is None
 
         # 10. Forward monotonic temporal frames vs REVERSED temporal frames
         on1_shifted = bytearray(off)

@@ -11,6 +11,7 @@
 import * as THREE from "three";
 
 const _box = new THREE.Box3();
+const _leafBox = new THREE.Box3();
 const _center = new THREE.Vector3();
 const _ndc = new THREE.Vector3();
 
@@ -98,12 +99,68 @@ function _downsampleTopDown(src, srcW, srcH, dstW, dstH) {
   return dst;
 }
 
-function isSubmitted(node, drawn) {
-  if (!node || !Number.isSafeInteger(drawn) || drawn <= 0) return false;
-  for (let part = node; part; part = part.parent) {
-    if (!part.visible) return false;
+// Instrument only the requested player draw. Three calls onAfterRender even
+// for empty draw ranges, so confirm a counter increment inside renderBufferDirect.
+export function measurePlayerDraws(renderer, camera, scene, render) {
+  const old = renderer?.renderBufferDirect;
+  const lost = () => renderer?.getContext?.()?.isContextLost?.() === true;
+  if (lost() || typeof old !== "function" || !Number.isSafeInteger(renderer.info?.render?.calls)) {
+    return {value:render(), draws:null};
   }
-  return !node.isInstancedMesh || node.count > 0;
+  const draws = new Map();
+  let observedWorld = false;
+  renderer.renderBufferDirect = function(...args) {
+    const [cam, world, , , leaf] = args;
+    if (cam !== camera || world !== scene) return old.apply(this,args);
+    observedWorld = true;
+    const before = this.info.render.calls;
+    const value = old.apply(this,args);
+    if (this.info.render.calls > before && leaf) {
+      const n = leaf.isBatchedMesh || leaf.geometry?.isInstancedBufferGeometry ? null :
+        (leaf.isInstancedMesh ? leaf.count : 1);
+      draws.set(leaf, n);
+    }
+    return value;
+  };
+  try {
+    const value = render();
+    return {value, draws:observedWorld && !lost() ? draws : null};
+  } finally { renderer.renderBufferDirect = old; }
+}
+
+function belongsToScene(part,scene) {
+  for (let p=part; p; p=p.parent) if (p===scene) return true;
+  return false;
+}
+function ownedObjects(parts) {
+  const objects = new Set();
+  for (const part of parts) part.traverse(obj=>objects.add(obj));
+  return objects;
+}
+const stampKeys = ["epoch","state_seq","render_frame_id","rendered_terrain_version"];
+function observed(entry, receipts, camera, meta) {
+  if (!entry?.isolatedTargetOnly || !entry.sourceEventId || !receipts?.draws ||
+      camera !== receipts.camera || !camera.projectionMatrix.equals(receipts.projection) ||
+      !camera.matrixWorld.equals(receipts.view) || !stampKeys.every(k =>
+        Number.isSafeInteger(meta[k]) && meta[k] === receipts.meta[k])) return null;
+  const claim = receipts.bindings.get(entry.instanceId);
+  if (!claim || claim.source !== entry.sourceEventId || claim.parts.size !== entry.nodes.length ||
+      !entry.nodes.every(p=>claim.parts.has(p) && belongsToScene(p,receipts.scene))) return null;
+  const objects = ownedObjects(entry.nodes);
+  if (objects.size !== claim.objects.size || [...objects].some(obj=>!claim.objects.has(obj))) return null;
+  const leaves = new Map();
+  for (const obj of objects) if (receipts.draws.has(obj)) leaves.set(obj,receipts.draws.get(obj));
+  return leaves;
+}
+
+function instanceCount(leaves) {
+  if (!leaves) return null;
+  let sum = 0;
+  for (const n of leaves.values()) {
+    if (!Number.isSafeInteger(n) || n < 1) return null;
+    sum += n;
+  }
+  return sum;
 }
 
 export class EvidenceTargetRegistry {
@@ -113,12 +170,12 @@ export class EvidenceTargetRegistry {
   clear() {
     this._entries.clear();
   }
-  register({ instanceId, sourceEventId, phase, node, parts = [node], isolatedTargetOnly, drawnInstances = null }) {
+  register({ instanceId, sourceEventId, phase, node, parts = [node], isolatedTargetOnly }) {
     if (!instanceId) return;
     const id = String(instanceId);
     const nodes = [...new Set(parts.filter(Boolean))];
     const entry = {
-      instanceId: id, sourceEventId, phase, node: nodes[0], nodes, drawnInstances,
+      instanceId: id, sourceEventId, phase, nodes,
       isolatedTargetOnly: isolatedTargetOnly === true && nodes.length > 0,
     };
     // A parent toggle also hides its descendants. Deny both conflicting claims.
@@ -137,28 +194,38 @@ export class EvidenceTargetRegistry {
   get(instanceId) {
     return this._entries.get(String(instanceId)) || null;
   }
-  snapshotQuickObserve(camera, frameMeta = {}) {
+  measureFrame(renderer, camera, scene, meta, render) {
+    const bindings = new Map();
+    for (const ent of this._entries.values()) if (ent.isolatedTargetOnly && ent.nodes.every(p=>belongsToScene(p,scene))) {
+      bindings.set(ent.instanceId,{source:ent.sourceEventId,parts:new Set(ent.nodes),objects:ownedObjects(ent.nodes)});
+    }
+    const {draws} = measurePlayerDraws(renderer,camera,scene,render);
+    return {camera, scene, projection:camera.projectionMatrix.clone(), view:camera.matrixWorld.clone(),
+      meta:{...meta}, draws, bindings};
+  }
+  snapshotQuickObserve(camera, frameMeta = {}, receipts = null) {
     if (camera && typeof camera.updateMatrixWorld === "function") camera.updateMatrixWorld(true);
     const instances = [];
     for (const ent of this._entries.values()) {
-      const node = ent.node;
-      const drawn = ent.drawnInstances != null
-        ? Number(ent.drawnInstances)
-        : (node?.isInstancedMesh ? Number(node.count || 0) : (node?.visible ? 1 : 0));
-      const meshSubmitted = isSubmitted(node, drawn);
-      let inFrustum = false;
+      const leaves = observed(ent,receipts,camera,frameMeta);
+      const drawn = instanceCount(leaves);
+      const meshSubmitted = leaves ? leaves.size > 0 : null;
+      let inFrustum = null;
       let zone = null;
       if (meshSubmitted && camera) {
-        node.updateMatrixWorld?.(true);
-        if (node.isInstancedMesh) node.computeBoundingBox();
-        _box.setFromObject(node);
+        _box.makeEmpty();
+        for (const leaf of leaves.keys()) {
+          // Use only the submitted primitive; setFromObject would include hidden children.
+          const indexed = leaf.isInstancedMesh ? leaf : leaf.geometry;
+          if (!indexed) continue;
+          if (!indexed.boundingBox || leaf.isInstancedMesh) indexed.computeBoundingBox?.();
+          if (indexed.boundingBox) _box.union(_leafBox.copy(indexed.boundingBox).applyMatrix4(leaf.matrixWorld));
+        }
         if (!_box.isEmpty()) {
           _box.getCenter(_center);
           _ndc.copy(_center).project(camera);
-          if (_ndc.z >= -1 && _ndc.z <= 1 && _ndc.x >= -1 && _ndc.x <= 1 && _ndc.y >= -1 && _ndc.y <= 1) {
-            inFrustum = true;
-            zone = _zone9(_ndc.x, _ndc.y);
-          }
+          inFrustum = _ndc.z >= -1 && _ndc.z <= 1 && Math.abs(_ndc.x) <= 1 && Math.abs(_ndc.y) <= 1;
+          if (inFrustum) zone = _zone9(_ndc.x, _ndc.y);
         }
       }
       instances.push({
@@ -245,7 +312,7 @@ function projectGeometry(renderer, camera, nodes, rt, stamp) {
 export async function captureLockedFrameThreePass({
   renderer,
   camera,
-  registry, instanceId,
+  registry, instanceId, receipts = null,
   frameMeta = {},
   useComposer = false,
   fpsViewmodelIncluded = true,
@@ -258,12 +325,10 @@ export async function captureLockedFrameThreePass({
   const t0 = performance.now();
   const camBefore = hashCameraPose(camera);
   const entry = registry.get(instanceId);
-  const node = entry?.node || null;
   const isolated = entry?.isolatedTargetOnly === true;
-  const drawn = entry?.drawnInstances != null
-    ? Number(entry.drawnInstances)
-    : (node?.isInstancedMesh ? Number(node.count || 0) : (node?.visible ? 1 : 0));
-  const meshSubmitted = isSubmitted(node, drawn);
+  const leaves = observed(entry,receipts,camera,frameMeta);
+  const drawn = instanceCount(leaves);
+  const meshSubmitted = leaves ? leaves.size > 0 : null;
 
   const base = {
     epoch: frameMeta.epoch ?? null,
@@ -286,7 +351,7 @@ export async function captureLockedFrameThreePass({
   };
 
   // Refuse to toggle non-isolated targets or missing camera/renderer
-  if (!entry?.sourceEventId || !isolated || !meshSubmitted || !renderer || typeof renderExitToTarget !== "function" || !camBefore) {
+  if (!entry?.sourceEventId || !isolated || !meshSubmitted || !drawn || !renderer || typeof renderExitToTarget !== "function" || !camBefore) {
     base.capture_ms = Number((performance.now() - t0).toFixed(2));
     return base;
   }
@@ -306,10 +371,21 @@ export async function captureLockedFrameThreePass({
   let on1Raw, offRaw, on2Raw;
   let actualW = w, actualH = h;
 
-  async function drawAndRead() {
+  // Compare the exact submitted leaf set on both ON passes; observing a
+  // different part of the same compound target does not validate these pixels.
+  function checkedRender(render, on) {
+    const {value,draws} = measurePlayerDraws(renderer,camera,receipts.scene,render);
+    const current = observed(entry,{...receipts,draws},camera,frameMeta);
+    const good = current && (on ? current.size === leaves.size &&
+      [...leaves].every(([leaf,n]) => current.get(leaf) === n) : current.size === 0);
+    if (!good) throw badReplay;
+    return value;
+  }
+  const badReplay = new Error("Draw receipt changed in locked replay");
+  async function drawAndRead(on) {
     if (gl) {
       renderer.setRenderTarget(null);
-      renderExitToScreen();
+      checkedRender(renderExitToScreen,on);
       if (gl.isContextLost() || renderer.getRenderTarget() || gl.drawingBufferWidth !== w ||
           gl.drawingBufferHeight !== h) throw new Error("Canvas changed during capture");
       const pixels = new Uint8Array(w * h * 4);
@@ -318,7 +394,7 @@ export async function captureLockedFrameThreePass({
       readMode = "canvas_srgb_rgba8";
       return pixels;
     }
-    const target = renderExitToTarget(rt) || rt;
+    const target = checkedRender(() => renderExitToTarget(rt),on) || rt;
     actualW = target.width || w;
     actualH = target.height || h;
     const read = await _readRtPixels(renderer, target, actualW, actualH, preferAsync);
@@ -327,12 +403,15 @@ export async function captureLockedFrameThreePass({
   }
 
   try {
-    on1Raw = await drawAndRead();
+    on1Raw = await drawAndRead(true);
     for (const [part] of restore) part.visible = false;
-    offRaw = await drawAndRead();
+    offRaw = await drawAndRead(false);
     for (const [part, visible] of restore) part.visible = visible;
-    on2Raw = await drawAndRead();
+    on2Raw = await drawAndRead(true);
     base.geometry_mask = projectGeometry(renderer, camera, entry.nodes, rt, base);
+  } catch (e) {
+    if (e !== badReplay) throw e;
+    return {...base, capture_ms:Number((performance.now()-t0).toFixed(2)), pixels:null};
   } finally {
     for (const [part, visible] of restore) part.visible = visible;
     if (typeof renderer.setRenderTarget === "function") {

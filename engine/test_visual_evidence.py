@@ -92,10 +92,22 @@ class Facts(unittest.TestCase):
         self.assertEqual(r["verdict"], "BELOW_DETECTION_THRESHOLD")
         self.assertIn("有像素差异", r["summary_text"])
 
+    def test_receipt_missing_or_bound_to_a_different_event_cannot_prove_absence(self):
+        for fields, verdict in [
+            (dict(mesh_submitted=None), "UNVERIFIED_SUBMISSION"),
+            (dict(mesh_submitted=False, source_event_id="other"), "UNVERIFIED_SOURCE_EVENT"),
+            (dict(mesh_submitted=False, state_seq=999), "UNVERIFIED_STATE_SEQ_MISMATCH"),
+        ]:
+            with self.subTest(fields=fields):
+                rec = observe(bytes(4), bytes(4), 1, 1, **fields)
+                self.assertEqual(rec["verdict"], verdict)
+                self.assertIsNone(rec["facts"]["mesh_submitted"])
+                self.assertFalse(rec["facts"]["sample_valid"])
+
     def test_invalid_is_unknown_even_for_identical_images(self):
         for extra, submitted in [
             (dict(restored=bytes([1, 0, 0, 0])), True),
-            (dict(isolated_target_only=False), True),
+            (dict(isolated_target_only=False), None),  # shared draw is not target-specific evidence
             (dict(mesh_submitted=False), False),
             (dict(mesh_submitted=None), None),
             (dict(pixels=None), True),

@@ -12,6 +12,8 @@ function makeFakeRenderer(drawSceneCb) {
   let readCount = 0;
   let renderCount = 0;
   return {
+    info:{render:{calls:0}},
+    renderBufferDirect() { this.info.render.calls++; },
     get stats() {
       return { readCount, renderCount };
     },
@@ -23,6 +25,11 @@ function makeFakeRenderer(drawSceneCb) {
     },
     render(scene, camera) {
       renderCount += 1;
+      scene.traverseVisible(obj=>{
+        if (obj.isMesh && obj.material.visible && obj.layers.test(camera.layers)) {
+          this.renderBufferDirect(camera,scene,obj.geometry,obj.material,obj,null);
+        }
+      });
       if (currentRt) {
         currentRt._pixels = drawSceneCb(scene, camera, currentRt.width, currentRt.height);
       }
@@ -181,11 +188,21 @@ async function testUnifiedThreePassAndFailClosed() {
     return buf;
   });
 
+  const sceneMeta = {epoch:1,state_seq:10,render_frame_id:42,rendered_terrain_version:2};
+  const receipts = registry.measureFrame(renderer,camera,scene,sceneMeta,()=>renderer.render(scene,camera));
+  const origProjection = camera.projectionMatrix.clone();
+  camera.projectionMatrix.elements[0] *= .98;
+  assert.equal(registry.snapshotQuickObserve(camera,sceneMeta,receipts).instances[0].mesh_submitted,null);
+  camera.projectionMatrix.copy(origProjection);
+  const notObserved = registry.snapshotQuickObserve(camera,sceneMeta);
+  assert.equal(notObserved.instances[0].mesh_submitted,null);
+  assert.equal(registry.snapshotQuickObserve(camera,{...sceneMeta,state_seq:11},receipts).instances[0].mesh_submitted,null);
+  assert.equal(registry.snapshotQuickObserve(camera,sceneMeta,receipts).instances[0].mesh_submitted,true);
   // 1. Refuse non-isolated target with ZERO renders and ZERO readbacks
   const capBad = await captureLockedFrameThreePass({
     renderer,
     camera,
-    registry, instanceId: "shared_unisolated:other",
+    registry, receipts, instanceId: "shared_unisolated:other",
     frameMeta: { epoch: 1, state_seq: 10, render_frame_id: 42, rendered_terrain_version: 2 },
     renderExitToTarget: (rt) => {
       renderer.setRenderTarget(rt);
@@ -194,14 +211,14 @@ async function testUnifiedThreePassAndFailClosed() {
     },
   });
   assert.equal(capBad.pixels, null, "Non-isolated target must return null pixels");
-  assert.equal(renderer.stats.renderCount, 0, "Non-isolated target must trigger 0 extra renders");
+  assert.equal(renderer.stats.renderCount, 1, "Non-isolated target must trigger 0 extra renders");
   assert.equal(renderer.stats.readCount, 0, "Non-isolated target must trigger 0 readbacks");
 
   // 2. Capture Jacob's Ladder via unified 3-pass
   const capLadder = await captureLockedFrameThreePass({
     renderer,
     camera,
-    registry, instanceId: "jacobs_ladder:sukuna",
+    registry, receipts, instanceId: "jacobs_ladder:sukuna",
     frameMeta: { epoch: 1, state_seq: 10, render_frame_id: 42, rendered_terrain_version: 2 },
     useComposer: true,
     fpsViewmodelIncluded: true,
@@ -221,7 +238,7 @@ async function testUnifiedThreePassAndFailClosed() {
   const capRed = await captureLockedFrameThreePass({
     renderer,
     camera,
-    registry, instanceId: "red_flight:red_1",
+    registry, receipts, instanceId: "red_flight:red_1",
     frameMeta: { epoch: 1, state_seq: 10, render_frame_id: 42, rendered_terrain_version: 2 },
     useComposer: true,
     fpsViewmodelIncluded: true,
@@ -239,6 +256,7 @@ async function testUnifiedThreePassAndFailClosed() {
   const group = new THREE.Group();
   const child = new THREE.Mesh();
   group.add(child);
+  scene.add(group);
   for (const [id, node] of [["a", group], ["b", child]]) {
     registry.register({instanceId:id, sourceEventId:id, node, isolatedTargetOnly:true});
   }
@@ -259,10 +277,15 @@ async function testUnifiedThreePassAndFailClosed() {
   registry.clear();
   group.visible = false;
   registry.register({instanceId:"z", sourceEventId:"z", node:child, isolatedTargetOnly:true});
-  assert.equal(registry.snapshotQuickObserve(camera).instances[0].mesh_submitted, false);
+  const hiddenReceipt = registry.measureFrame(renderer,camera,scene,sceneMeta,()=>renderer.render(scene,camera));
+  assert.equal(registry.snapshotQuickObserve(camera,sceneMeta,hiddenReceipt).instances[0].mesh_submitted,false);
+  assert.equal(registry.snapshotQuickObserve(camera,sceneMeta,receipts).instances[0].mesh_submitted,null);
+  child.add(new THREE.Mesh());
+  assert.equal(registry.snapshotQuickObserve(camera,sceneMeta,hiddenReceipt).instances[0].mesh_submitted,null);
+  child.remove(child.children[0]);
   const before = renderer.stats;
   const hidden = await captureLockedFrameThreePass({
-    registry, instanceId:"z", renderer, camera,
+    registry, instanceId:"z", renderer, camera, frameMeta:sceneMeta, receipts:hiddenReceipt,
     renderExitToTarget: () => assert.fail("Hidden ancestor prevents submission"),
   });
   assert.equal(hidden.mesh_submitted, false);
