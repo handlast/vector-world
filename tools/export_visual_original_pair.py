@@ -49,7 +49,8 @@ def validate_pair(a, b):
     return moved_meshes(a, b)
 
 
-def run(out, timeout):
+def run(out, timeout, browser_path=None):
+    from compile_visual_motion import ORIGINAL_V2, compile_pair
     from playwright.sync_api import sync_playwright
     from visual_browser import enter, press
     out.mkdir(parents=True, exist_ok=True)
@@ -83,7 +84,9 @@ def run(out, timeout):
             with sync_playwright() as pw:
                 options = {"headless": True, "args": ["--use-angle=swiftshader"],
                     "timeout": max(1, int(1000 * (deadline - time.monotonic())))}
-                if sys.platform == "win32":
+                if browser_path:
+                    options["executable_path"] = str(browser_path)
+                elif sys.platform == "win32":
                     options["channel"] = "msedge"
                 browser = pw.chromium.launch(**options)
                 try:
@@ -114,8 +117,8 @@ def run(out, timeout):
                     first = None
                     while time.monotonic() < deadline:
                         draw = page.evaluate("(args) => window.readOriginalDraw(args)", {
-                            "after": first["frame"]["state_seq"] if first else 0,
-                            "target": first["object"] if first else None,
+                            "after": first["frame"]["render_frame_id"] if first else 0,
+                            "target": {k:first["object"][k] for k in ("id", "event_id", "cast_id")} if first else None,
                             "waitMs":max(1,min(7000,int(1000*(deadline-time.monotonic())))),
                         })
                         if not draw:
@@ -125,16 +128,19 @@ def run(out, timeout):
                             first = draw
                             (directory / "original-first.json").write_text(json.dumps(first), encoding="utf8")
                             continue
-                        moved = validate_pair(first, draw)
-                        if not moved:
-                            continue
-                        if errors:
-                            raise RuntimeError(f"Browser page errors: {errors[:2]}")
-                        payload = dict(schema="vw.original_draw_pair.v1", status="CAPTURED_ORIGINALS_ONLY",
-                            fixture="visual_fixture", frames=[first,draw], moved_submitted_meshes=moved,
+                        payload = dict(schema=ORIGINAL_V2, status="CAPTURED_ORIGINALS_ONLY",
+                            fixture="visual_fixture", frames=[first,draw],
                             pixel_match="not_measured", replay="not_tested", occlusion="not_measured",
                             camera_basis="camera-to-world and projection",
                             pose_basis="world matrices of ordinary submitted mesh objects")
+                        report = compile_pair(payload)
+                        if report["status"] != "CONFIRMED":
+                            raise ValueError(f"Unverified original draws: {report['reason']}")
+                        if not report["motion"]["submitted"]["translated_count"]:
+                            continue
+                        if errors:
+                            raise RuntimeError(f"Browser page errors: {errors[:2]}")
+                        payload["moved_submitted_meshes"] = moved_meshes(first, draw)
                         dest = directory / "original-draw-pair.json"
                         dest.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf8")
                         print(dest)
@@ -155,7 +161,8 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--out", type=Path, default=ROOT / "tmp" / "original-draw-pair")
     p.add_argument("--timeout", type=int, default=85)
+    p.add_argument("--browser-path", type=Path, help="Use an installed Chromium executable")
     args = p.parse_args()
     if not 10 <= args.timeout <= 180:
         p.error("--timeout must be 10–180 seconds")
-    sys.exit(run(args.out, args.timeout))
+    sys.exit(run(args.out, args.timeout, args.browser_path))

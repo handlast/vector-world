@@ -386,6 +386,15 @@ def terrain_provenance(record, engine_frame):
     return {key: value.get(key) for key in ("status", "reason", "scene_id", "applied_state_seq")}
 
 
+def compile_visual_motion(payload: dict[str, Any]) -> dict[str, Any]:
+    """Offline draw-pair compiler. Leave the normal observation path unchanged."""
+    if __package__:
+        from .visual_motion import compile_visual_motion as compile_pair
+    else:
+        from visual_motion import compile_visual_motion as compile_pair
+    return compile_pair(payload)
+
+
 def compile_quick_observe(
     *,
     engine_frame: dict[str, Any],
