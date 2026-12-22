@@ -38,6 +38,7 @@ export class FpsWalkEye {
   clear() {
     this.samples.length = 0;
     this.cursor = -Infinity;
+    this.paintX = this.paintZ = NaN;
   }
 
   // A cast or traversal may be queued between paints, followed by several
@@ -95,6 +96,9 @@ export class FpsWalkEye {
       return this.clear();
     }
     if (!latest || latest.id !== actor.id) return;
+    const previousX = this.paintX, previousZ = this.paintZ;
+    this.paintX = camera.position.x;
+    this.paintZ = camera.position.z;
     if (this.samples.length < 2 || now - latest.arrival >= DELAY_MS) {
       this.cursor = latest.time;
       return;
@@ -123,8 +127,20 @@ export class FpsWalkEye {
       const phase = remaining / latest.firstRemaining;
       remaining = Math.max(phase * .5, 1.5 * phase - .5);
     }
-    const weight = Math.min(1, clearance * remaining / distance);
+    let weight = Math.min(1, clearance * remaining / distance);
+    // Capping the delay can put the painted eye ahead of the time cursor.
+    // A new packet must not restart its delay behind that painted point.
+    // Advance toward the current authority, not a remembered input direction:
+    // a genuine turn/recoil can still reverse at once.
+    if (Number.isFinite(previousX)) {
+      const ax = latest.x-previousX, az = latest.z-previousZ;
+      const length2 = ax*ax+az*az, retreat = -(dx*ax+dz*az);
+      if (!length2) weight = 0;
+      else if (retreat > 0) weight = Math.min(weight,length2/retreat);
+    }
     camera.position.x += dx * weight;
     camera.position.z += dz * weight;
+    this.paintX = camera.position.x;
+    this.paintZ = camera.position.z;
   }
 }

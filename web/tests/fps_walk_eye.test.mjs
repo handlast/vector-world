@@ -196,3 +196,32 @@ test("fast grounded sprint retains only bounded confirmed steps at 30 and 60 Hz"
     assert.equal(frame(eye,snap,34).x,step);
   }
 });
+
+// An ordered five-millisecond server step can arrive after a longer sprint
+// step. The latest server point never moves backwards, even though the
+// short-window presentation clamp previously pulled the next paint back.
+test("uneven sprint delivery never rewinds a previously painted step", () => {
+  const eye = new FpsWalkEye(), camera = new PerspectiveCamera(59,16/9,.1,420);
+  let snap, shown = -Infinity;
+  const push = (t,x,arrival=t,props={}) => {
+    snap=packet(t,x,{locomotion_mode:"sprint",...props});
+    eye.push(snap,"p",arrival);
+  };
+  const paint = (t, forward=true) => {
+    const actor=snap.actors[0];
+    camera.position.set(actor.pos[0],1.74,0);
+    eye.present(camera,actor,t);
+    if (forward) assert.ok(camera.position.x+1e-9>=shown,"display reversed despite forward authority");
+    assert.ok(Math.abs(camera.position.x-actor.pos[0])<=.210001);
+    return shown=camera.position.x;
+  };
+  push(625,9.06946); paint(626);
+  push(642,9.34928); paint(666.667); paint(670.833);
+  push(674,9.876); paint(675); paint(679.167); paint(683.333);
+  push(679,9.9583,687); paint(687.5); paint(700); paint(708);
+  assert.equal(shown,9.9583,"stall settles at authority");
+  push(711,9.75,711); paint(714,false);
+  assert.ok(shown<9.9583,"actual reversal is not hidden");
+  push(731,9.1,731,{pose:"hit"});
+  assert.equal(paint(732,false),9.1,"knockback snaps without smoothing");
+});
