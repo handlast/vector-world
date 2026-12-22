@@ -20,6 +20,7 @@ import threading
 import time
 import webbrowser
 from collections import deque
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
@@ -39,6 +40,7 @@ import prompt_rule_compiler
 import scene_blueprint
 import shibuya_surfaces as surfaces
 import scene_destruction
+import sound_fx
 import vector_surface_relief
 import structural_support_rules
 import debris_batch
@@ -2997,30 +2999,40 @@ async def playtest_hub():
     return FileResponse(WEB_DIR / "playtest.html")
 
 
-@app.websocket("/ws/hub")
-async def playtest_hub_ws(websocket: WebSocket):
+@contextmanager
+def _accepted_tab():
+    """A tab stays counted until cleanup ends, even if init or teardown raises."""
     global _active_ws_clients, _shutdown_task
-    await websocket.accept()
     _active_ws_clients += 1
     _cancel_pending_shutdown()
     try:
-        while True:
-            await websocket.receive_text()
-    except (WebSocketDisconnect, ConnectionResetError, BrokenPipeError, RuntimeError):
-        pass
+        yield
     finally:
-        _active_ws_clients = max(0, _active_ws_clients - 1)
-        if _active_ws_clients == 0 and _active_server is not None and _auto_shutdown_delay > 0.0:
+        _active_ws_clients -= 1
+        if not _active_ws_clients and _active_server is not None and _auto_shutdown_delay > 0:
             _cancel_pending_shutdown()
             _shutdown_task = asyncio.create_task(_delayed_shutdown(_auto_shutdown_delay))
 
 
+@app.websocket("/ws/hub")
+async def playtest_hub_ws(websocket: WebSocket):
+    await websocket.accept()
+    with _accepted_tab():
+        try:
+            while True:
+                await websocket.receive_text()
+        except (WebSocketDisconnect, ConnectionResetError, BrokenPipeError, RuntimeError):
+            pass
+
+
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
-    global _active_ws_clients, _shutdown_task
     await websocket.accept()
-    _active_ws_clients += 1
-    _cancel_pending_shutdown()
+    with _accepted_tab():
+        await _serve_arena_socket(websocket)
+
+
+async def _serve_arena_socket(websocket: WebSocket):
     vector_stream = str(websocket.query_params.get("vector", "")).lower() in (
         "1",
         "true",
@@ -3133,10 +3145,6 @@ async def websocket_endpoint(websocket: WebSocket):
             raise
     finally:
         bridge.close()
-        _active_ws_clients = max(0, _active_ws_clients - 1)
-        if _active_ws_clients == 0 and _active_server is not None and _auto_shutdown_delay > 0.0:
-            _cancel_pending_shutdown()
-            _shutdown_task = asyncio.create_task(_delayed_shutdown(_auto_shutdown_delay))
 
 
 app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
@@ -3182,6 +3190,8 @@ def main(argv=None):
                         help="Path to open with --open-browser (default: /playtest; use /?scene=shibuya_ward_2025&play=1 for direct arena).")
     parser.add_argument("--auto-shutdown-delay", type=float, default=3.0,
                         help="Seconds to wait after the last browser tab closes before shutting down (0 disables).")
+    parser.add_argument("--no-host-audio", action="store_true",
+                        help="Do not use the Python host speaker during this server run; browser audio is unchanged.")
     args = parser.parse_args(argv)
     global _active_server, _auto_shutdown_delay, _open_entry_path
     _open_entry_path = str(args.entry or "/playtest")
@@ -3197,10 +3207,14 @@ def main(argv=None):
     server_class = _BrowserLaunchServer if args.open_browser else uvicorn.Server
     server = server_class(config)
     _active_server = server
+    previous_bank = sound_fx.DEFAULT_SOUND_BANK
+    if args.no_host_audio:
+        sound_fx.DEFAULT_SOUND_BANK = sound_fx.ProceduralSoundBank(enabled=False)
     try:
         server.run()
     finally:
         _active_server = None
+        sound_fx.DEFAULT_SOUND_BANK = previous_bank
 
 
 if __name__ == "__main__":

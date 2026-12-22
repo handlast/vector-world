@@ -11,7 +11,7 @@
 [开发测试](http://127.0.0.1:8767/playtest/lab)单独保留 10 km 程序都市、7 km「解」双线压测及旧站前回归；旧直达链接仍可用。
 
 ```powershell
-git clone --single-branch --branch exp/shibuya-deathmatch https://github.com/handlast/vector-world.git vector-world-playtest
+git clone --single-branch --branch main https://github.com/handlast/vector-world.git vector-world-playtest
 cd vector-world-playtest
 ```
 
@@ -23,18 +23,18 @@ py -3.12 -m venv .venv
 ```
 
 ```powershell
-.\.venv\Scripts\python.exe -u engine\web_bridge.py --port 8767 --open-browser --auto-shutdown-delay 0
+.\.venv\Scripts\python.exe -u engine\web_bridge.py --port 8767 --open-browser
 ```
 
-返回菜单或关闭最后一个游戏标签都不关服务；在 PowerShell 按 **Ctrl+C** 停止。
-若端口已被占用，先在旧启动窗口停止旧服务。
+刷新、返回菜单或关闭其中一个试玩标签不影响其余连接；最后一个游戏或菜单标签断开后，默认等待 3 秒退出。需要常驻调试时才加 `--auto-shutdown-delay 0`；要立即停止，在本次启动窗口按 **Ctrl+C**。
+若端口已被占用，先在旧启动窗口停止旧服务。自动验收或共享机器可加 `--no-host-audio`，防止 Python 在服务器扬声器播放战斗音效；不关闭玩家浏览器的网页音效。
 
 Linux / macOS 或命令行调试：
 
 ```sh
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python -u engine/web_bridge.py --port 8767 --open-browser --auto-shutdown-delay 0
+.venv/bin/python -u engine/web_bridge.py --port 8767 --open-browser
 ```
 
 只在本机试玩；默认绑定 `127.0.0.1`。安装依赖后，网页的 JS、模型资源和渲染

@@ -15,7 +15,19 @@ export class AnimeAudioSynth {
     this.lastCueId = 0;
     this.lastPlayedByKind = new Map();
     this.orbFoley = new OrbFoley(this);
-    const unlock = () => this.unlock();
+    this.departed = false;
+    const unlock = () => { if (!this.departed && !window.document?.hidden) this.unlock(); };
+    window.document?.addEventListener("visibilitychange", () => {
+      // Mute the common output, including sources scheduled before hiding.
+      if (this.output) this.output.gain.value = window.document.hidden ? 0 : .36;
+      if (window.document.hidden) this.orbFoley.stop();
+    });
+    window.addEventListener("pagehide", () => {
+      this.departed = true;
+      this.orbFoley.stop();
+      if (this.output) this.output.gain.value = 0;
+      this.ctx?.close().catch(() => {});
+    }, {once: true});
     window.addEventListener("pointerdown", unlock, { passive: true });
     window.addEventListener("keydown", unlock, { passive: true });
   }
@@ -42,7 +54,8 @@ export class AnimeAudioSynth {
       lpf.Q.value = 0.6;
 
       const gain = this.ctx.createGain();
-      gain.gain.value = 0.36;
+      this.output = gain;
+      gain.gain.value = window.document?.hidden ? 0 : 0.36;
 
       lpf.connect(comp).connect(gain).connect(this.ctx.destination);
       this.master = lpf;

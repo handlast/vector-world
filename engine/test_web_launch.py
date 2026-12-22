@@ -22,7 +22,7 @@ class BrowserLaunchTest(unittest.IsolatedAsyncioTestCase):
             with patch.object(web_bridge.threading, "Thread") as thread:
                 await server.startup()
                 thread.assert_called_once_with(
-                    target=web_bridge._open_arena_page, args=("127.0.0.1", 48765), daemon=True,
+                    target=web_bridge._open_arena_page, args=("127.0.0.1", 48765, "/playtest"), daemon=True,
                 )
                 thread.return_value.start.assert_called_once()
 

@@ -104,3 +104,15 @@ test("keyboard steering before pointer capture is scoped and does not double cou
   move(0);
   assert.equal(deltas.length,3);
 });
+
+test('page departure releases its own pointer lock but never a different canvas', () => {
+ const win=new Hub(), doc=new Hub(), canvas=new Hub(), ctl=new FpsControls();
+ doc.defaultView=win; canvas.ownerDocument=doc;
+ let exits=0, clears=0;
+ doc.exitPointerLock=()=>{exits++; doc.pointerLockElement=null;};
+ bindFpsPointers(canvas,ctl,{enabled:()=>true,look(){},attack(){},releaseKeys(){clears++;}});
+ doc.pointerLockElement=canvas; win.emit('pagehide');
+ assert.equal(exits,1); assert.equal(clears,1);
+ doc.pointerLockElement={}; doc.hidden=true; doc.emit('visibilitychange');
+ assert.equal(exits,1); assert.equal(clears,2);
+});

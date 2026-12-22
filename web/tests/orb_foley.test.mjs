@@ -163,3 +163,26 @@ test("Red pressure increases with chant beat; release is a separate outward samp
   for(let i=1;i<4;i++) assert.ok(voices[i].playbackRate.value>voices[i-1].playbackRate.value);
   assert.equal(voices[4].buffer,"air_outward");
 });
+
+
+test("hidden output mutes already scheduled sources; departed pages cannot unlock audio", () => {
+  const previousWindow = globalThis.window;
+  const handlers = {}, docEvents = {};
+  try {
+    globalThis.window = {
+      addEventListener: (type, fn) => { handlers[type] = fn; },
+      document: { hidden: false, addEventListener: (type, fn) => { docEvents[type] = fn; } }
+    };
+    const synth = new AnimeAudioSynth();
+    let closes=0, unlocks=0;
+    synth.output={gain:{value:.36}};
+    synth.ctx={close(){closes++;return Promise.resolve();}};
+    synth.unlock=()=>{unlocks++;};
+    globalThis.window.document.hidden=true; docEvents.visibilitychange();
+    assert.equal(synth.output.gain.value,0); handlers.pointerdown(); assert.equal(unlocks,0);
+    globalThis.window.document.hidden=false; docEvents.visibilitychange();
+    assert.equal(synth.output.gain.value,.36); handlers.keydown(); assert.equal(unlocks,1);
+    handlers.pagehide(); assert.equal(closes,1); assert.equal(synth.output.gain.value,0);
+    handlers.keydown(); assert.equal(unlocks,1);
+  } finally { globalThis.window=previousWindow; }
+});

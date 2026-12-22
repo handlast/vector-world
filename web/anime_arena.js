@@ -498,6 +498,7 @@ function updateBattlefieldBoundary(payload) {
 const combatCallouts = new CombatCalloutBillboards(scene);
 
 let socket = null;
+let pageDeparted = false;
 let state = null;
 let mahoragaAdaptation = null;
 let reconnectTimer = null;
@@ -3039,13 +3040,15 @@ function flushSceneFrame(fullVectorFrame = null) {
 }
 
 function closeArenaSocketOnExit() {
+  pageDeparted = true;
   clearTimeout(reconnectTimer);
   if (socket && socket.readyState < 2) {
     socket.close(1000, "page_closed");
   }
 }
 window.addEventListener("pagehide", closeArenaSocketOnExit);
-window.addEventListener("beforeunload", closeArenaSocketOnExit);
+// A cancelled beforeunload is not a departure. BFCache restores need a fresh renderer.
+window.addEventListener("pageshow", event => { if (event.persisted && pageDeparted) location.reload(); });
 
 const freezeDiag = createFreezeDiag(
   new URLSearchParams(location.search).get("diag") === "1"
@@ -3082,6 +3085,7 @@ window.__vwDiag = {
 };
 
 function connectWebSocket() {
+  if (pageDeparted) return;
   clearTimeout(reconnectTimer);
   const previous = socket;
   ui.socketDot.classList.remove("online");
@@ -3356,7 +3360,7 @@ function connectWebSocket() {
     skillAB.connect(false);
     ui.socketDot.classList.remove("online");
     ui.socketStatus.textContent = "重连领域规则引擎";
-    reconnectTimer = setTimeout(connectWebSocket, 1600);
+    if (!pageDeparted) reconnectTimer = setTimeout(connectWebSocket, 1600);
   });
   connection.addEventListener("error", () => connection.close());
 }

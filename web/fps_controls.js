@@ -116,13 +116,18 @@ export function bindFpsPointers(canvas, input, { enabled, look, attack, secondar
   doc.addEventListener("pointerlockerror",()=>{ fallback=true; });
   doc.addEventListener("pointerlockchange",()=>{
     const locked=doc.pointerLockElement===canvas;
-    if (locked && !enabled()) { doc.exitPointerLock?.(); return; }
+    if (locked && (!enabled() || doc.hidden)) { doc.exitPointerLock?.(); return; }
     if(wasLocked&&!locked) {clear(); fallback=false;}
     if(locked) fallback=false;
     wasLocked=locked;
   });
-  win.addEventListener("blur",clear);
-  doc.addEventListener("visibilitychange",()=>{if(doc.hidden)clear();});
+  const releasePage = () => {
+    clear();
+    if (doc.pointerLockElement === canvas) doc.exitPointerLock?.();
+  };
+  win.addEventListener("blur",releasePage);
+  win.addEventListener("pagehide",releasePage);
+  doc.addEventListener("visibilitychange",()=>{if(doc.hidden)releasePage();});
   doc.addEventListener("focusin",e=>{
     if(e.target.closest?.("input,textarea,select,[contenteditable=true],dialog")) clear();
   });
