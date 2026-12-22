@@ -8,6 +8,7 @@ import { ShibuyaWardBattleLod, SHIBUYA_WARD } from "./arena/shibuya_ward_battle_
 import { ScrambleBattleLod, SCRAMBLE } from "./arena/shibuya_scramble_battle_lod.js";
 import { PurpleContactAccent, purpleLightRange } from "./purple_energy_fx.js";
 import { RedResolutionFx } from "./red_resolution_fx.js";
+import { BreachDestructionFx } from "./breach_destruction_fx.js";
 import { firstPersonFov, orbitInputEnabled } from "/camera_mode_policy.js";
 import { bodyShards, releaseBodyLinks, syncLinkedHands, updateBodyLinks } from "./body_links.js";
 import { bindGojoVoxelActor } from "./gojo_voxel_adapter.js";
@@ -228,6 +229,10 @@ const shrineFooting = (origin,yaw,reach) => usesVectorCity()
 const fxDirector = new AnimeFxDirector(scene);
 const triplePillarVfx = new TriplePillarVfx(scene);
 window.addEventListener("pagehide", () => triplePillarVfx.dispose(), { once: true });
+const breachDestructionFx = new BreachDestructionFx(scene, {
+  resolveFloorY: (x, z, y) => shrineSupport(x, z, y + 0.6) ?? (currentScene === SHIBUYA_WARD || currentScene === SCRAMBLE ? -0.28 : 0.02),
+});
+window.addEventListener("pagehide", () => breachDestructionFx.dispose(), { once: true });
 const worldSlashFx = new WorldSlashFx(scene);
 const domainClashVfx = new DomainClashVfx(scene);
 const animeAudio = new AnimeAudioSynth();
@@ -3474,6 +3479,7 @@ function applyState(payload, reset, fullVectorFrame) {
     domainClashVfx.clear();
     purpleContact.reset(payload.projectile_events);
     redResolution.reset(payload.projectile_events);
+    breachDestructionFx.reset(payload.projectile_events);
     for (const object of projectiles.values()) removeProjectile(object);
     for (const mesh of projectiles.rigidBlocks?.values() ?? []) scene.remove(mesh);
     projectiles.rigidBlocks?.clear();
@@ -3557,6 +3563,7 @@ function applyState(payload, reset, fullVectorFrame) {
     syncProjectiles(payload.projectiles.filter((shot) => !shot.world_slash_lock && shot.skill !== "dismantle"));
     purpleContact.sync(payload.projectile_events, payload.world_time);
     redResolution.sync(payload.projectile_events);
+    breachDestructionFx.sync(payload.projectile_events);
     slashContactFx.sync(payload.skill_contacts);
     dismantleContactFx.sync(payload.skill_contacts);
     slashSpreadFx.sync(payload.skill_contacts);
@@ -3681,6 +3688,7 @@ function updatePurpleSceneLight(dt) {
 }
 let lastVisualBenchFrameAt = performance.now();
 let lastComposerRatio = initialArenaRatio;
+const lastSceneRenderInfo = { calls: 0, triangles: 0 };
 function renderArenaFrame() {
   fpsViewmodelPass.select(cameraMode === "player" && !skillAB.active);
   vectorRenderer.prepareView(camera);
@@ -3699,6 +3707,8 @@ function renderArenaFrame() {
   } else {
     renderer.render(scene, camera);
   }
+  lastSceneRenderInfo.calls = renderer.info.render.calls;
+  lastSceneRenderInfo.triangles = renderer.info.render.triangles;
   fpsViewmodelPass.render(renderer);
 }
 
@@ -3811,6 +3821,7 @@ function animate() {
   updateLightning(dt);
   fxDirector.update(dt);
   triplePillarVfx.update(dt, camera);
+  breachDestructionFx.update(dt, camera);
   updatePurpleSceneLight(dt);
   worldSlashFx.update(dt);
   updateImbuedPunchBursts(dt);
@@ -4396,6 +4407,8 @@ window.__ANIME_ARENA__ = {
       surfaceRelief: surfaceRelief.mesh.geometry.instanceCount,
       effects: fxDirector.diagnostics,
       redResolution: redResolution.diagnostics,
+      breachVfx: breachDestructionFx.diagnostics,
+      renderInfo: { calls: lastSceneRenderInfo.calls, triangles: lastSceneRenderInfo.triangles },
       vectorMode,
       terrainSubstrateFaces: groundLandscape?.substrate.count ?? 0,
       vectorEngine: vectorRenderer.getStats(),

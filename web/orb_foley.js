@@ -42,7 +42,7 @@ export class OrbFoley {
       if (Number.isSafeInteger(event?.seq)) this.lastRed = Math.max(this.lastRed, event.seq);
     }
     this.fieldId = null;
-    this.lastInhale = this.lastPierce = -Infinity;
+    this.lastInhale = this.lastPierce = this.lastBreachAudioMs = -Infinity;
   }
 
   _play(clip, level, rate = 1, delay = 0, charge = null) {
@@ -172,6 +172,111 @@ export class OrbFoley {
       } else if (event.kind === "red_expire") {
         this._play("air_outward", .19, .84);
       }
+      if (event.target_kind === "terrain" && (event.kind === "red_impact" || event.kind === "red_pierce")) {
+        const breach = event.breach;
+        const glass = Number(breach?.glass) > 0 ? Number(breach.glass) : 0;
+        const wall = Number(breach?.wall) > 0 ? Number(breach.wall) : 0;
+        if (glass > 0 || wall > 0) this._playBreachFoley(glass, wall, event.seq);
+      }
+    }
+  }
+
+  _getBreachNoiseBuffer(ctx) {
+    if (typeof this.audio._makeNoiseBuffer === "function") {
+      try {
+        const buf = this.audio._makeNoiseBuffer(0.28);
+        if (buf) return buf;
+      } catch { /* Fall through to local cache if ctx lacks createBuffer. */ }
+    }
+    if (typeof ctx.createBuffer !== "function") return null;
+    if (!this._breachNoiseBuf || this._breachNoiseCtx !== ctx) {
+      const sampleRate = ctx.sampleRate || 22050;
+      const len = Math.max(64, Math.floor(sampleRate * 0.28));
+      const buf = ctx.createBuffer(1, len, sampleRate);
+      const ch = buf.getChannelData?.(0);
+      if (ch) {
+        for (let i = 0; i < len; i += 1) {
+          const v = Math.sin(i * 12.9898 + 0.5) * 43758.5453;
+          ch[i] = (v - Math.floor(v)) * 2 - 1;
+        }
+      }
+      this._breachNoiseBuf = buf;
+      this._breachNoiseCtx = ctx;
+    }
+    return this._breachNoiseBuf;
+  }
+
+  _playBreachFoley(glass, wall, seed = 0) {
+    const { ctx, muted, sfxBus } = this.audio;
+    if (muted || !sfxBus || ctx?.state !== "running") return;
+    if (typeof ctx.createBiquadFilter !== "function" || typeof ctx.createOscillator !== "function") return;
+    const nowMs = performance.now();
+    if (nowMs - (this.lastBreachAudioMs ?? -Infinity) < 75) return;
+    this.lastBreachAudioMs = nowMs;
+
+    const now = ctx.currentTime;
+    const jitter = (salt, spread = 0.07) => {
+      const x = Math.sin((Number(seed) || 0) * 12.9898 + salt * 78.233) * 43758.5453;
+      const u = x - Math.floor(x);
+      return 1 + (u * 2 - 1) * spread;
+    };
+    const track = node => {
+      this.live.add(node);
+      node.onended = () => { this.live.delete(node); };
+      return node;
+    };
+    const noiseBuf = typeof ctx.createBufferSource === "function" ? this._getBreachNoiseBuffer(ctx) : null;
+    const playFilteredNoise = (type, f0, f1, q, delay, dur, peak, attack = 0.006) => {
+      if (!noiseBuf) return;
+      const t = now + delay;
+      const src = track(ctx.createBufferSource());
+      src.buffer = noiseBuf;
+      const filter = ctx.createBiquadFilter();
+      filter.type = type;
+      filter.Q.value = q;
+      filter.frequency.setValueAtTime(f0, t);
+      if (f1 != null) filter.frequency.exponentialRampToValueAtTime(f1, t + Math.max(0.01, dur - 0.01));
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(Math.max(0.002, peak), t + attack);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      src.connect(filter).connect(gain).connect(sfxBus);
+      src.start(t);
+      src.stop(t + dur + 0.01);
+    };
+    const playTone = (type, f0, f1, delay, dur, peak, attack = 0.004) => {
+      const t = now + delay;
+      const osc = track(ctx.createOscillator());
+      osc.type = type;
+      osc.frequency.setValueAtTime(f0, t);
+      if (f1 != null) osc.frequency.exponentialRampToValueAtTime(f1, t + Math.max(0.01, dur - 0.005));
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(Math.max(0.002, peak), t + attack);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      osc.connect(gain).connect(sfxBus);
+      osc.start(t);
+      osc.stop(t + dur + 0.01);
+    };
+
+    if (wall > 0) {
+      const w = Math.min(1, 0.45 + 0.55 * Math.min(1, wall / 20));
+      playFilteredNoise("bandpass", 1350 * jitter(1), 420 * jitter(2), 1.3, 0, 0.13, 0.16 * w, 0.005);
+      playFilteredNoise("bandpass", 780 * jitter(3), 260 * jitter(4), 0.9, 0.075, 0.22, 0.08 * w, 0.015);
+      playTone("triangle", 118 * jitter(5), 44 * jitter(6), 0, 0.095, 0.09 * w, 0.005);
+    }
+    if (glass > 0) {
+      const g = Math.min(1, 0.45 + 0.55 * Math.min(1, glass / 16));
+      playFilteredNoise("highpass", 4200 * jitter(7), null, 0.8, 0, 0.11, 0.11 * g, 0.004);
+      const tinkles = [
+        [0.025, 4900, 0.052, 0.050],
+        [0.080, 3450, 0.075, 0.042],
+        [0.160, 5350, 0.048, 0.035],
+      ];
+      tinkles.forEach(([delay, freq, dur, peak], idx) => {
+        const f = Math.min(5900, Math.max(2900, freq * jitter(10 + idx, 0.07)));
+        playTone("sine", f, null, delay, dur, peak * g, 0.003);
+      });
     }
   }
 }

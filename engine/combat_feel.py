@@ -25,6 +25,126 @@ import surface_cut
 
 SPIDERWEB_BURST_DELAY = .30
 
+_RED_BREACH_MAT_BY_MIN_STR = {
+    0.2: "glass",
+    0.33: "brick",
+    0.35: "neon",
+    0.45: "wood",
+    1.25: "steel",
+}
+
+
+def _summarize_red_breach(game, proj, impact, radius):
+    """Build read-only breach metadata for a confirmed Reversal Red structure hit."""
+    acct = getattr(game, "_last_destruction_accounting", None)
+    if not isinstance(acct, dict):
+        return None
+    if int(acct.get("direct_destroyed_count", 0)) <= 0:
+        return None
+    raw_ids = acct.get("direct_destroyed_ids")
+    if not raw_ids:
+        return None
+    raster = getattr(game, "rasterizer", None)
+    if raster is None:
+        return None
+
+    pos = raster.positions
+    off = raster.offsets
+    n = len(pos)
+    src_col = getattr(game, "_scorched_colors", None)
+    colors = getattr(raster, "colors", None)
+    min_str = getattr(game, "_material_min_strength", None)
+    glyphs = getattr(getattr(getattr(game, "world", None), "entity", None), "glyphs", None)
+
+    total = glass = wall = steel = neon = 0
+    glass_items = []
+    wall_items = []
+    wall_color_counts: dict[int, int] = {}
+
+    for raw_i in raw_ids:
+        i = int(raw_i)
+        if i < 0 or i >= n:
+            continue
+        if min_str is not None and i < len(min_str):
+            mat = _RED_BREACH_MAT_BY_MIN_STR.get(round(float(min_str[i]), 2), "concrete")
+        elif glyphs is not None and i < len(glyphs):
+            mat = scene_destruction.classify_material(glyphs[i].part)
+        else:
+            mat = "concrete"
+
+        if src_col is not None and i < len(src_col):
+            c = int(src_col[i])
+            r = c & 0xFF
+            g = (c >> 8) & 0xFF
+            b = (c >> 16) & 0xFF
+            hex_int = (r << 16) | (g << 8) | b
+        elif colors is not None and i < len(colors):
+            c = int(colors[i])
+            r = c & 0xFF
+            g = (c >> 8) & 0xFF
+            b = (c >> 16) & 0xFF
+            hex_int = (r << 16) | (g << 8) | b
+        else:
+            hex_int = 0x8E8880
+
+        total += 1
+        if mat == "glass":
+            glass += 1
+            glass_items.append((i, hex_int))
+        elif mat == "steel":
+            steel += 1
+        elif mat == "neon":
+            neon += 1
+        else:
+            wall += 1
+            wall_items.append((i, hex_int))
+            wall_color_counts[hex_int] = wall_color_counts.get(hex_int, 0) + 1
+
+    if total <= 0:
+        return None
+
+    def _sample(items, limit):
+        m = len(items)
+        if m == 0:
+            return []
+        if m <= limit:
+            chosen = items
+        else:
+            chosen = [items[(j * (m - 1)) // (limit - 1)] for j in range(limit)]
+        out = []
+        for idx, hex_int in chosen:
+            x = float(pos[idx][0]) + float(off[idx][0])
+            y = float(pos[idx][1]) + float(off[idx][1])
+            z = float(pos[idx][2]) + float(off[idx][2])
+            out.append([round(x, 2), round(y, 2), round(z, 2), hex_int])
+        return out
+
+    dominant_color = max(wall_color_counts, key=wall_color_counts.get) if wall_color_counts else 0x8E8880
+
+    vel = getattr(proj, "velocity", None)
+    unit_dir = [0.0, 0.0, -1.0]
+    if vel is not None and len(vel) >= 3:
+        vx, vy, vz = float(vel[0]), float(vel[1]), float(vel[2])
+        mag = math.sqrt(vx * vx + vy * vy + vz * vz)
+        if mag > 1e-6 and math.isfinite(mag):
+            unit_dir = [round(vx / mag, 4), round(vy / mag, 4), round(vz / mag, 4)]
+
+    floor_y = round(float(scene_destruction._ground_height_fn(game)(float(impact[0]), float(impact[2]))), 3)
+
+    return {
+        "total": total,
+        "glass": glass,
+        "wall": wall,
+        "steel": steel,
+        "neon": neon,
+        "dir": unit_dir,
+        "floor_y": floor_y,
+        "radius": round(float(radius), 3),
+        "color": dominant_color,
+        "glass_samples": _sample(glass_items, 10),
+        "wall_samples": _sample(wall_items, 12),
+    }
+
 
 def confirm_player_hit(
     attacker,
@@ -849,9 +969,14 @@ class CombatFeelEngine:
                 lp = proj._last_pierce_pos
                 if pressure or lp is None or math.hypot(impact[0] - lp[0], impact[2] - lp[1]) >= 3.2:
                     proj._last_pierce_pos = (impact[0], impact[2])
+                    red_breach = None
                     if not lane_cut:
+                        if proj.skill_name == "reversal_red":
+                            game._last_destruction_accounting = None
                         scene_skills.terrain_contact(game, proj.skill_name, proj.trail[-1],
                                                     proj.position, impact, scale=proj.power_scale)
+                        if proj.skill_name == "reversal_red":
+                            red_breach = _summarize_red_breach(game, proj, impact, scene_rule.radius)
                     self.trigger_shake(0.55, 0.22, origin=proj.position, cam_pos=cam_pos)
                     self.observe_skill_contact(proj.skill_name, "terrain_hit", point=impact,
                                                direction=proj.velocity, actor_id=proj.owner_id)
@@ -875,8 +1000,11 @@ class CombatFeelEngine:
                     stopped = stop_on_terrain or stopped_by_material or not proj.pierce_buildings or proj.pierce_budget <= 0
                     if proj.skill_name == "reversal_red":
                         # A breached wall vents pressure, but the carrier can still hit a body.
-                        self.record_projectile_event(proj, "red_impact" if stopped else "red_pierce",
-                                                     impact, target_kind="terrain")
+                        self.record_projectile_event(
+                            proj, "red_impact" if stopped else "red_pierce",
+                            impact, target_kind="terrain",
+                            **({"breach": red_breach} if red_breach else {}),
+                        )
                     elif proj.skill_name == "lapse_blue":
                         self._blue_contact(game, "impact" if stopped else "pierce", impact)
                     if stopped:
@@ -905,9 +1033,14 @@ class CombatFeelEngine:
                 if proj.skill_name == "reversal_red":
                     # A real ground stop, not a horizontal wall breach. Use the
                     # shared deformer so both footing and relief move together.
+                    game._last_destruction_accounting = None
                     scene_destruction.destroy(game, "blast", street, scene_rule.radius,
                                               strength=scene_rule.strength, bound_outer=True)
-                    self.record_projectile_event(proj, "red_impact", street, target_kind="terrain")
+                    red_breach = _summarize_red_breach(game, proj, street, scene_rule.radius)
+                    self.record_projectile_event(
+                        proj, "red_impact", street, target_kind="terrain",
+                        **({"breach": red_breach} if red_breach else {}),
+                    )
                 else:
                     self._finish_native_purple(game, proj, street, "terrain")
                 dead_ids.add(proj.identifier)
