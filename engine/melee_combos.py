@@ -385,10 +385,10 @@ def resolve_melee_contact(game, actor, opponent, hit_pos, *, origin=None, direct
     dist = math.hypot(dx, dz)
     # On metric vector maps the fourth hit launches a body, not an
     # instantaneous blast at the fist. No homing to a nearby building.
+    vector_contacts = (getattr(getattr(game, "scene_blueprint", None), "unit_system", "") == "metre"
+                       and getattr(getattr(game, "collision", None), "vector_buildings", None) is not None)
     launch_body = (dist > 1e-4 and move.launch and not guard_active and not imbued_skill
-                   and opponent.alive and damage > 0.
-                   and getattr(getattr(game, "scene_blueprint", None), "unit_system", "") == "metre"
-                   and getattr(getattr(game, "collision", None), "vector_buildings", None) is not None)
+                   and opponent.alive and damage > 0. and vector_contacts)
     if launch_body:
         speed = move.knockback * 3.2  # same conversion as heavy skill launches
         opponent.knockback_vel = [dx / dist * speed, dz / dist * speed]
@@ -438,7 +438,12 @@ def resolve_melee_contact(game, actor, opponent, hit_pos, *, origin=None, direct
     if ring_r > 0.0:
         feel.spawn_shock_ring(hit_pos, max_radius=ring_r, color=arc_color, duration=0.52 if bf_proc else 0.42)
     blast_r = max(move.blast_radius, 9.2 if bf_proc else 0.0)
-    if not launch_body and blast_r > 0.0 and hasattr(game, "destruct_environment"):
+    if vector_contacts and bf_proc:
+        # A body contact can push loose fragments. Only a later collision of
+        # the launched victim with a solid face owns structural destruction.
+        import skill_scene_interactions as scene_skills
+        scene_skills.actor_contact(game, "black_flash", hit_pos)
+    elif not vector_contacts and blast_r > 0.0 and hasattr(game, "destruct_environment"):
         try:
             game.destruct_environment("blast", hit_pos, blast_r, strength=2.6 if bf_proc else 2.2)
         except Exception:

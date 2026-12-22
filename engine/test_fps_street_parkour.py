@@ -63,6 +63,27 @@ class FirstPersonStreetParkour(unittest.TestCase):
         self.assertFalse(a._air_dash_used)
         self.assertEqual(self.action("dash")["reason"], "dash_cooldown")
 
+    def test_ward_sprint_jump_without_authored_floor_does_not_end_simulation(self):
+        # The street can use analytic ground while the mantle probe has no
+        # vector tile at all. Its missing sample is not a zero-height ledge.
+        a = self.spawn(-28., 80., ward=True)
+        game = self.bridge.game
+        self.assertIsNone(game.collision.vector_buildings.floor_height(*a.anchor))
+        self.assertEqual(self.action()["mode"], "jump")
+        self.walk(80)
+        self.assertIs(game, self.bridge.game)
+        self.assertGreater(a.anchor[0], -20.)
+        self.assertAlmostEqual(a.base_y, game.collision.support_height(a.anchor[0], a.base_y, a.anchor[1]), delta=.06)
+        self.assertFalse(getattr(a, "_traverse_in_air", False))
+
+    def test_absent_vector_ledge_may_still_have_a_mounted_macro(self):
+        vec = SimpleNamespace(floor_height=lambda x,z: None)
+        collision = SimpleNamespace(mounted_macro_top=lambda x,z,margin: None)
+        g = SimpleNamespace(collision=collision)
+        self.assertIsNone(parkour._ledge_top(g, vec, 0, 0, .3))
+        collision.mounted_macro_top = lambda x,z,margin: 5.75
+        self.assertEqual(parkour._ledge_top(g, vec, 0, 0, .3), 5.75)
+
     def test_split_controls_reject_old_dash_and_traversal_packets(self):
         a = self.spawn(-13., 0.)
         self.shift("up")

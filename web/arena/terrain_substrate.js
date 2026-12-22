@@ -59,6 +59,9 @@ export class TerrainSubstrate {
   }
   apply(payload) {
     if (!payload) return;
+    // Full snapshots are authoritative replacements, including zero tiles.
+    // Ordinary partial updates never remove unrelated terrain.
+    if (payload.full === true && Array.isArray(payload.add)) this.clear();
     const dirty = new Set();
     for (const id of payload.remove ?? []) {
       const key = this.#rows.get(id);

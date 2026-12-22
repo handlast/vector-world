@@ -1885,13 +1885,13 @@ class MacroDistrictStreamer:
             **({"survey": self.manifest["survey"]} if "survey" in self.manifest else {}),
         }
 
-    def consume_visual(self):
+    def consume_visual(self, *, force_full=False):
         """Serialize what the client needs now, not every intermediate focus move."""
         current = self.focus_chunk, self.loaded_keys
         previous = self._published_visual
-        if current == previous:
+        if not force_full and current == previous:
             return {}
-        if previous is None:
+        if force_full or previous is None:
             payload = {"macro_city": self._visual_snapshot()}
         else:
             payload = {"macro_chunks": self._visual_delta(previous[1])}

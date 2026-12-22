@@ -1447,7 +1447,7 @@ class ArenaBridge:
         if getattr(self, "_macro_promoter", None) is not None:
             self._macro_promoter.sync_near_focus(self, float(focus.anchor[0]), float(focus.anchor[1]))
 
-    def _consume_macro_update(self):
+    def _consume_macro_update(self, *, force_full=False):
         # Send the shell spans in the JSON paired with every full VEC1,
         # including forced snapshots, scene resets and socket reconnects.
         if self._ward_streamer is not None:
@@ -1472,7 +1472,7 @@ class ArenaBridge:
                                               "children": detail.frame_ranges}
             return payload
         if self._macro_streamer is not None:
-            payload = self._macro_streamer.consume_visual()
+            payload = self._macro_streamer.consume_visual(force_full=force_full)
             promo = getattr(self, "_macro_promoter", None)
             if promo is not None:
                 cur_hidden = tuple(sorted(set(promo.promoted.keys()) | promo.demolished_ids))
@@ -1652,7 +1652,7 @@ class ArenaBridge:
         return ""
 
     @_bridge_locked
-    def public_state(self, *, seen_cut_pulses=None):
+    def public_state(self, *, seen_cut_pulses=None, force_full=False):
         self._sync_macro_streamer()
         if self.game is None:
             raise RuntimeError("bridge is closed")
@@ -1673,7 +1673,9 @@ class ArenaBridge:
             )
             for instance in manager.active.values()
         )
-        ground = self._terrain_substrate.consume(self.game.collision) if self._terrain_substrate is not None else None
+        ground = (self._terrain_substrate.consume(self.game.collision, force_full=force_full)
+                  if self._terrain_substrate is not None else
+                  {"full": True, "add": [], "remove": []} if force_full else None)
         return {
             **({"terrain_substrate": ground} if ground else {}),
             "server_time": round(time.time(), 3),
@@ -1700,7 +1702,7 @@ class ArenaBridge:
             "ten_shadows": shinjuku_duel.ten_shadows_status(sukuna, phase, self.game) if sukuna else None,
             "buildings": self._serialize_buildings(),
             **({"course": self.course.status()} if self.course else {}),
-            **self._consume_macro_update(),
+            **self._consume_macro_update(force_full=force_full),
             "rigid_blocks": self._serialize_rigid_blocks(),
             "collapse_events": list(getattr(self.game, "_collapse_events", ())),
             "hit_sparks": list(getattr(self.game, "_hit_spark_events", ())),
@@ -3059,12 +3061,22 @@ async def _serve_arena_socket(websocket: WebSocket):
             except asyncio.TimeoutError:
                 command = None
             walk_received = False
+            force_full = False
             bridge._diag_walk_receipt = None
             if command is not None:
                 try:
                     _t_cmd = time.perf_counter()
                     prior_walk = bridge._walk_intent
-                    response = bridge.apply_live_command(command)
+                    if command.get("type") == "resync_vectors":
+                        # Rebuild the browser snapshot, never the simulation.
+                        force_full = vector_stream
+                        response = {"ok": force_full, "command": "resync_vectors"}
+                        if force_full:
+                            seen_cut_pulses.clear()
+                            if surfaces_delta is not None:
+                                surfaces_delta.previous.clear()
+                    else:
+                        response = bridge.apply_live_command(command)
                     if "input_seq" in command and isinstance(response, dict) and "input_seq" not in response:
                         response = {**response, "input_seq": command["input_seq"], "tick": bridge.tick}
                     if response.get("ok") and command.get("type") in ("switch_scene", "reset", "skill_ab_setup"):
@@ -3107,9 +3119,9 @@ async def _serve_arena_socket(websocket: WebSocket):
             _t_adv0 = time.perf_counter()
             bridge.advance(frame_dt)
             _t_adv1 = time.perf_counter()
-            vec_bytes = bridge.vector_frame(include_actors=False) if vector_stream else None
+            vec_bytes = bridge.vector_frame(force_full=force_full, include_actors=False) if vector_stream else None
             _t_vec1 = time.perf_counter()
-            state = bridge.public_state(seen_cut_pulses=seen_cut_pulses)
+            state = bridge.public_state(seen_cut_pulses=seen_cut_pulses, force_full=force_full)
             if bridge._diag_walk_receipt and bridge._diag_walk_receipt["displacement_m"] > 0:
                 state["diag_walk"] = bridge._diag_walk_receipt
             bridge._diag_walk_receipt = None

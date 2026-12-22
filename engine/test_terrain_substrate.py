@@ -84,3 +84,34 @@ class TerrainSubstrateTest(unittest.TestCase):
             self.assertEqual(update["remove"], [0])
             self.assertEqual([tile[0] for tile in update["add"]], [2])
             self.assertIsNone(self.visual.consume(self.col))
+
+    def test_full_snapshot_replaces_missing_removals_and_can_be_empty(self):
+        ids = self.fixture(["road"] * 3)
+        self.raster.positions[:, 0] = [0., 10., 20.]
+        self.raster.active[:] = False
+        self.visual.note(self.game, ids)
+        first = self.visual.consume(self.col, force_full=True)
+        self.assertEqual(first["full"], True)
+        self.assertEqual([face[0] for face in first["add"]], [0, 1, 2])
+
+        # Client misses a removal. The next full snapshot must omit removed
+        # geometry, even when no more pending deltas remain.
+        self.raster.active[0] = True
+        self.visual.note_full(self.game)
+        self.assertEqual(self.visual.consume(self.col)["remove"], [0])
+        recovered = self.visual.consume(self.col, force_full=True)
+        self.assertEqual(recovered["full"], True)
+        self.assertEqual(recovered["remove"], [])
+        self.assertEqual(recovered["add"], first["add"][1:])
+
+        # A queued removal beyond the per-tick geometry budget must not leak
+        # back into a full snapshot.
+        self.raster.active[:] = True
+        self.visual.note_full(self.game)
+        from unittest.mock import patch
+        with patch("terrain_substrate.PATCHES_PER_FRAME", 1):
+            empty = self.visual.consume(self.col, force_full=True)
+        self.assertEqual(empty, {"full": True, "add": [], "remove": []})
+        self.visual.consume(self.col)
+        self.assertEqual(self.visual.consume(self.col, force_full=True), empty)
+        self.assertIsNone(self.visual.consume(self.col))

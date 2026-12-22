@@ -142,9 +142,9 @@ class TerrainSubstrate:
                             stale.add(i)
         return sorted(stale)
 
-    def consume(self, collision):
+    def consume(self, collision, *, force_full=False):
         if not self.tiles and not self.pending:
-            return None
+            return {"full": True, "add": [], "remove": []} if force_full else None
         traces = collision.skill_ground_traces
         revision, trace_revision = collision.terrain_revision, getattr(traces, "revision", 0)
         if revision != self.terrain_revision or trace_revision != self.trace_revision:
@@ -152,7 +152,7 @@ class TerrainSubstrate:
             # Drop obsolete surfaces immediately even if the replacement is
             # deferred. Never show an old flat cap over a new depression.
             removals = self.invalidate_shape_changes(collision, traces)
-        elif not self.pending:
+        elif not self.pending and not force_full:
             return None
         else:
             removals = []
@@ -184,4 +184,10 @@ class TerrainSubstrate:
             if self.sent.get(i) != face:
                 self.sent[i] = face
                 additions.append(face)
+        if force_full:
+            # A full replacement supersedes even unconsumed removals. Keep
+            # pending new geometry bounded as usual; deliver it incrementally.
+            for i in self.sent.keys() - self.tiles.keys():
+                self.sent.pop(i)
+            return {"full": True, "add": list(self.sent.values()), "remove": []}
         return {"add": additions, "remove": removals} if additions or removals else None

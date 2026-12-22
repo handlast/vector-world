@@ -33,3 +33,37 @@ test("exposed earth draws only supplied terrain surfaces and retires old caps", 
   assert.equal(substrate.count,0);
   assert.equal(substrate.root.children.length,0);
 });
+
+test("authoritative full snapshots remove lost caps, replace geometry and can clear to empty", () => {
+  const substrate = new TerrainSubstrate(new T.Scene());
+  const flat = [-.018, -.018, -.018, -.018];
+  const changed = [-2.018, -2.018, -2.018, -2.018];
+  const a = [5,0,0,1,1,flat], b = [6,26,0,1,1,flat], c = [7,52,0,1,1,flat];
+  substrate.apply({full:true,add:[a,b,c],remove:[]});
+  const oldMeshes = [...substrate.root.children];
+  assert.equal(substrate.count,3);
+  const nextB = [6,26,0,1,1,changed];
+  // The remove of ID 5 was missed; the later normal delta changes ID 6.
+  substrate.apply({add:[nextB],remove:[]});
+  assert.equal(substrate.count,3); // unaffected IDs survive the delta
+  let disposals=0;
+  for (const m of substrate.root.children) m.geometry.addEventListener("dispose",()=>disposals++);
+  substrate.apply({full:true,add:[nextB,c],remove:[]});
+  assert.equal(disposals,3);
+  assert.equal(substrate.count,2);
+  assert.ok(!substrate.root.children.some(m=>oldMeshes.includes(m)));
+  const fresh = new TerrainSubstrate(new T.Scene());
+  fresh.apply({full:true,add:[nextB,c],remove:[]});
+  const meshBytes = s => s.root.children.map(m=>[
+    ...m.geometry.attributes.position.array,...m.geometry.index.array,
+  ]);
+  assert.deepEqual(meshBytes(substrate),meshBytes(fresh));
+  // Test retained ID identity through the actual receiver's incremental removal.
+  substrate.apply({remove:[6],add:[]});
+  assert.equal(substrate.count,1);
+  fresh.apply({remove:[6],add:[]});
+  assert.deepEqual(meshBytes(substrate),meshBytes(fresh));
+  substrate.apply({full:true,add:[],remove:[]});
+  assert.equal(substrate.count,0);
+  assert.equal(substrate.root.children.length,0);
+});

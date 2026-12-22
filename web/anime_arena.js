@@ -504,6 +504,8 @@ const combatCallouts = new CombatCalloutBillboards(scene);
 
 let socket = null;
 let pageDeparted = false;
+let disconnectedRound = false;
+let disconnectedHub = null;
 let state = null;
 let mahoragaAdaptation = null;
 let reconnectTimer = null;
@@ -2390,6 +2392,16 @@ function thirdPersonPrimaryAttack() {
 }
 
 function useRoundShortcut(key) {
+  if (key === "n" && disconnectedRound && ui.promptDock.hidden && !document.hidden) {
+    // Disconnect destroyed the old server simulation. Only explicit input
+    // may open another; a new socket is not a resume.
+    if (skillAB.active) {
+      location.reload();
+    } else {
+      connectWebSocket();
+    }
+    return;
+  }
   if (!ui.promptDock.hidden || !skillAB.dock.hidden || document.hidden
       || skillAB.active || skillAB.request) return;
   // A missing full snapshot leaves the old scene gated. Once automatic
@@ -3050,6 +3062,7 @@ function closeArenaSocketOnExit() {
   if (socket && socket.readyState < 2) {
     socket.close(1000, "page_closed");
   }
+  if (disconnectedHub?.readyState < 2) disconnectedHub.close(1000, "page_closed");
 }
 window.addEventListener("pagehide", closeArenaSocketOnExit);
 // A cancelled beforeunload is not a departure. BFCache restores need a fresh renderer.
@@ -3092,6 +3105,7 @@ window.__vwDiag = {
 function connectWebSocket() {
   if (pageDeparted) return;
   clearTimeout(reconnectTimer);
+  disconnectedRound = false;
   const previous = socket;
   ui.socketDot.classList.remove("online");
   ui.socketStatus.textContent = "连接领域规则引擎";
@@ -3112,6 +3126,8 @@ function connectWebSocket() {
   connection.binaryType = "arraybuffer";
   connection.addEventListener("open", () => {
     if (socket !== connection) return;
+    if (disconnectedHub?.readyState < 2) disconnectedHub.close(1000, "new_round");
+    disconnectedHub = null;
     ui.socketDot.classList.add("online");
     ui.socketStatus.textContent = "规则引擎在线";
     skillAB.connect(true);
@@ -3145,6 +3161,7 @@ function connectWebSocket() {
     }
     if (payload.type === "ack") {
       freezeDiag.onAck(payload);
+      if (payload.command === "resync_vectors") return;
       // Reset and switch acknowledge the new round even when its tick happens
       // to equal the previous tick (e.g. an immediate restart on page load).
       if (payload.ok && typeof payload.scene_id === "string") {
@@ -3343,10 +3360,7 @@ function connectWebSocket() {
         if (!retriedFullFrame) {
           retriedFullFrame = true;
           ui.socketStatus.textContent = "完整向量未到，正在重试";
-          const retry = waiting.skill_ab
-            ? { type: "skill_ab_setup", variant: waiting.skill_ab.variant }
-            : { type: "switch_scene", scene_id: waiting.scene_id };
-          connection.send(JSON.stringify(retry));
+          connection.send(JSON.stringify({ type: "resync_vectors" }));
         } else {
           fullFrameTimedOut = true;
           ui.socketStatus.textContent = "完整向量未到，请重置重试";
@@ -3364,8 +3378,21 @@ function connectWebSocket() {
     clearFpsInput();
     skillAB.connect(false);
     ui.socketDot.classList.remove("online");
-    ui.socketStatus.textContent = "重连领域规则引擎";
-    if (!pageDeparted) reconnectTimer = setTimeout(connectWebSocket, 1600);
+    if (pageDeparted) return;
+    if (state) {
+      disconnectedRound = true;
+      // The existing lobby channel keeps a still-running local server alive
+      // while this tab waits for N. It never constructs an arena.
+      if (!disconnectedHub || disconnectedHub.readyState >= 2) {
+        disconnectedHub = new WebSocket(`${protocol}://${location.host}/ws/hub`);
+      }
+      ui.socketStatus.textContent = "旧对局已断开 · N 开启新局";
+      if (document.pointerLockElement === renderer.domElement) document.exitPointerLock?.();
+      showToast("连接已断开，旧对局无法恢复。按 N 主动开启新局；若服务已退出则需重新启动。");
+    } else {
+      ui.socketStatus.textContent = "重连领域规则引擎";
+      reconnectTimer = setTimeout(connectWebSocket, 1600);
+    }
   });
   connection.addEventListener("error", () => connection.close());
 }
@@ -3942,10 +3969,15 @@ function bindUi() {
       const _pa = state?.actors?.find((a) => a.id === playerActorId || a.player_controlled);
       freezeDiag.onKey("keydown", key, { camera: cameraMode, fpsEnabled: fpsInputEnabled(), scenePending: sceneFramePending(), pos: _pa?.pos ?? null, actor: playerActorId });
     }
-    if (skillAB.active || skillAB.request) return;
     if (event.target.closest("input, textarea, select, [contenteditable]")
       || (key === " " && event.target.closest("button, summary"))) return;
     if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (key === "n" && disconnectedRound) {
+      event.preventDefault();
+      if (!event.repeat) useRoundShortcut(key);
+      return;
+    }
+    if (skillAB.active || skillAB.request) return;
     if (key === "tab" && !event.shiftKey
         && fpsInputEnabled() && playerActorId) {
       event.preventDefault();

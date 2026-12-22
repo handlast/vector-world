@@ -78,12 +78,12 @@ def _leave_wall(actor, motion):
 
 
 def _ledge_top(game, vec, x, z, radius):
-    top = float(vec.floor_height(x, z))
+    top = vec.floor_height(x, z)
     macro = getattr(game.collision, "mounted_macro_top", None)
     if callable(macro):
         mtop = macro(x, z, margin=radius)
         if mtop is not None:
-            top = max(top, float(mtop))
+            top = float(mtop) if top is None else max(top, float(mtop))
     return top
 
 
@@ -105,6 +105,8 @@ def _find_mantle_ledge(game, actor, direction, sweep):
     for probe in (r + .55, r + 1.15):
         tx, tz = ax + ux * probe, az + uz * probe
         top = _ledge_top(game, vec, tx, tz, r)
+        if top is None:
+            continue
         rise = top - y
         if not (MANTLE_MIN_HEIGHT <= rise <= MANTLE_MAX_HEIGHT):
             continue
@@ -267,7 +269,7 @@ def advance(bridge, actor, direction, shift, dt):
             return False
         # Verify the ledge is still physically intact mid-mantle (live destruction).
         live_top = _ledge_top(game, vec, target[0], target[2], float(sweep.radius))
-        if live_top < target[1] - .55:
+        if live_top is None or live_top < target[1] - .55:
             actor._parkour = Motion("jump", state.velocity, age=.06, chain=state.chain)
             actor._parkour_airborne = True
             actor._traverse_in_air = True
