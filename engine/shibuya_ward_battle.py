@@ -22,6 +22,7 @@ import numpy as np
 
 import shibuya_scramble_battle as scramble
 import ward_interiors
+import ward_material_selector
 from scene_blueprint import _procedural_building_palette
 from city_building_registry import (
     BuildingTier,
@@ -548,7 +549,16 @@ class ShibuyaWardPack:
             return self._compile_ward_building(rec2, chunk_key)
 
         style = int(rec.get("s", 7))
-        m_wall, m_glass, m_roof, m_pwall, c_hex = STYLE_MATERIALS.get(style, STYLE_MATERIALS[7])
+        _, _, _, _, c_hex = STYLE_MATERIALS.get(style, STYLE_MATERIALS[7])
+        mat_assign = ward_material_selector.select_ward_building_materials(
+            rec, chunk_key, style=style, height=h
+        )
+        m_wall = mat_assign.wall
+        m_glass = mat_assign.glass
+        m_roof = mat_assign.roof
+        m_pwall = mat_assign.podium
+        m_store = mat_assign.storefront
+        m_struct = mat_assign.structure
         c_wall = _hex_to_bgr_u32(c_hex)
         c_glass = _hex_to_bgr_u32(0x3a5268 if style != 2 else 0x8b6a44)
         c_roof = _hex_to_bgr_u32(0x526b5c if style == 2 else 0x8a959c)
@@ -597,7 +607,16 @@ class ShibuyaWardPack:
             elif j > 0 and pattern == "belt" and j == n_levels // 2:
                 face = c_accent
             col[cursor:cursor + lw] = np.where(win_mask, c_glass, face)
-            mat[cursor:cursor + lw] = np.where(win_mask, m_glass, m_pwall if y < 4.5 else m_wall)
+            if y < 4.5:
+                m_face = m_pwall
+                m_win = m_store
+            elif n_levels >= 5 and j == n_levels // 2:
+                m_face = m_struct
+                m_win = m_glass
+            else:
+                m_face = m_wall
+                m_win = m_glass
+            mat[cursor:cursor + lw] = np.where(win_mask, m_win, m_face)
             pids[cursor:cursor + lw] = np.where(win_mask, 4, 3)
             cursor += lw
 
