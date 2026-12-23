@@ -133,7 +133,9 @@
     match.hidden = lab; grid.hidden = !lab;
     match.addEventListener("submit", e => {
       e.preventDefault();
-      location.assign(wardMatchUrl(match.fighter.value, match.play.value, diag));
+      const target = new URL(wardMatchUrl(match.fighter.value, match.play.value, diag), location.origin);
+      if (new URLSearchParams(location.search).get("fractures") === "1") target.searchParams.set("fractures", "1");
+      location.assign(target.href);
     });
     const link = document.querySelector("#switch-page");
     link.href = (lab ? "/playtest" : "/playtest/lab") + (diag ? "?diag=1" : "");

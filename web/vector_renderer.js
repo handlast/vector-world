@@ -898,6 +898,7 @@ function createInstancedLayer({
       this.capacity = target;
     },
     dispose() {
+      this.detached?.dispose();
       this.visibleInstances?.dispose();
       this.geometry.dispose();
       this.fillMaterial.uniforms.uMaterialAtlas.value?.dispose();
@@ -1087,6 +1088,7 @@ export class VectorArenaRenderer {
   }
 
   clear() {
+    this.envLayer.detached?.reset();
     this.setBuildingFrames(null);
     this.hasReceivedFrame = false;
     this.envLayer.fillMaterial.uniforms.uMacroMaterials.value = 0;

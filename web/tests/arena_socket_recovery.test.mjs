@@ -42,7 +42,7 @@ function full() {
   header.set([0x31434556, 1, 2, 2, 0, 0]);
   return bytes;
 }
-function harness() {
+function harness(DetachedBatch = null) {
   let now = 0, seq = 0;
   const timers = new Map(), sockets = [], commits = [], toasts = [], canvas = {};
   class FakeSocket {
@@ -73,7 +73,7 @@ function harness() {
   }
   const cls = {add(){}, remove(){}};
   const env = {
-    ArrayBuffer, WebSocket: FakeSocket, socket: null, disconnectedHub: null,
+    DetachedBatch, ArrayBuffer, WebSocket: FakeSocket, socket: null, disconnectedHub: null,
     disconnectedRound: false, pageDeparted: false, state: null, reconnectTimer: null,
     sceneFrameTimer: null, fullFrameTimedOut: false, manualSceneFrameRequest: false,
     explicitRatioBoundary: false, SCENE_FRAME_TIMEOUT: 1500,
@@ -211,4 +211,9 @@ test("same-round handler delivers explicit terrain full replacement after missed
   assert.equal(h.commits.at(-1).next.reset,false);
   assert.equal(substrate.count,0);
   assert.equal(substrate.root.children.length,0);
+});
+
+test("the arena requests detached ownership only with the visual module enabled", () => {
+  assert.doesNotMatch(harness().sockets[0].url, /fractures=/);
+  assert.match(harness(class {}).sockets[0].url, /[?&]fractures=1(&|$)/);
 });

@@ -3048,6 +3048,9 @@ async def _serve_arena_socket(websocket: WebSocket):
                          diag=diag_flag,
                          **({"fighter": websocket.query_params.get("fighter"), "pilot": websocket.query_params.get("pilot") == "1"}
                             if websocket.query_params.get("fighter") == "yuta" or initial_scene == sweep_course.SCENE else {}))
+    fractures = vector_stream and websocket.query_params.get("fractures") == "1"
+    if fractures:
+        from detached_visuals import detached_groups
     diag_round = 1
     seen_cut_pulses: set[tuple[str, float, int]] = set()
     surfaces_delta = vector_surface_relief.SurfaceStream() if websocket.query_params.get("surfaceDelta") == "1" else None
@@ -3122,6 +3125,8 @@ async def _serve_arena_socket(websocket: WebSocket):
             vec_bytes = bridge.vector_frame(force_full=force_full, include_actors=False) if vector_stream else None
             _t_vec1 = time.perf_counter()
             state = bridge.public_state(seen_cut_pulses=seen_cut_pulses, force_full=force_full)
+            if fractures and bridge.scene_id == shibuya_ward.SCENE and bridge.extended:
+                state["detached"] = {"paired": bool(vec_bytes), "groups": detached_groups(bridge.game)}
             if bridge._diag_walk_receipt and bridge._diag_walk_receipt["displacement_m"] > 0:
                 state["diag_walk"] = bridge._diag_walk_receipt
             bridge._diag_walk_receipt = None

@@ -203,6 +203,14 @@ scene.background = new THREE.Color(0x03050c);
 scene.fog = new THREE.FogExp2(0x34304b, 0.0072);
 const vectorRenderer = new VectorArenaRenderer(scene);
 const macroCityRenderer = new MacroCityRenderer(scene);
+const DetachedBatch = route.get("fractures") === "1"
+  ? (await import("./arena/detached_batch.js")).DetachedBatch : null;
+let pendingDetached;
+function commitDetached(groups) {
+  const layer = vectorRenderer.envLayer;
+  if (groups?.length && !layer.detached) layer.detached = new DetachedBatch(layer);
+  layer.detached?.set(groups, shibuyaWardLod);
+}
 const shibuyaWardRenderer = new ShibuyaWardRenderer(scene);
 const shibuyaWardLod = new ShibuyaWardBattleLod(vectorRenderer.envLayer, shibuyaWardRenderer);
 const survey = new ScrambleBattleLod(vectorRenderer.envLayer);
@@ -215,6 +223,10 @@ function directorManifest() {
 function applyArenaVectors(buffer) {
   if (!vectorRenderer.applyBinaryFrame(buffer, currentScene)) return false;
   if (currentScene === SHIBUYA_WARD) shibuyaWardLod.sync(buffer);
+  if (DetachedBatch) {
+    commitDetached(currentScene === SHIBUYA_WARD ? pendingDetached : null);
+    pendingDetached = null;
+  }
   if (currentScene === SCRAMBLE) survey.sync(buffer);
   if (directorSight) {
     const manifest = directorManifest();
@@ -3111,7 +3123,7 @@ function connectWebSocket() {
   ui.socketStatus.textContent = "连接领域规则引擎";
   const protocol = location.protocol === "https:" ? "wss" : "ws";
   let lastCuts = [], lastRelief = [];
-  const connection = new WebSocket(`${protocol}://${location.host}/ws?vector=1&materials=1024&surfaceDelta=1${freezeDiag.isEnabled()?"&diag=1":""}&scene=${encodeURIComponent(requestedSurveyScene || currentScene)}${pairMatch?"&fighter=yuta"+(opensAsPlayer?"&pilot=1":""):courseMatch&&opensAsPlayer?"&pilot=1":""}`);
+  const connection = new WebSocket(`${protocol}://${location.host}/ws?vector=1&materials=1024&surfaceDelta=1${DetachedBatch?"&fractures=1":""}${freezeDiag.isEnabled()?"&diag=1":""}&scene=${encodeURIComponent(requestedSurveyScene || currentScene)}${pairMatch?"&fighter=yuta"+(opensAsPlayer?"&pilot=1":""):courseMatch&&opensAsPlayer?"&pilot=1":""}`);
   socket = connection;
   freezeDiag.boundary();
   if (previous && previous.readyState < 2) previous.close();
@@ -3555,6 +3567,13 @@ function applyState(payload, reset, fullVectorFrame) {
   if (payload.building_frames) vectorRenderer.setBuildingFrames(payload.building_frames);
   if (payload.shibuya_ward) shibuyaWardLod.reset(payload.shibuya_ward);
   if (payload.shibuya_ward_delta) shibuyaWardLod.applyDelta(payload.shibuya_ward_delta);
+  // Consume ownership with its ordered VEC1 packet, including full resets.
+  // Quiet ticks send JSON only, so retirements must also work without bytes.
+  if (DetachedBatch) {
+    const snapshot = currentScene === SHIBUYA_WARD ? payload.detached : null;
+    pendingDetached = snapshot?.paired ? snapshot.groups : null;
+    if (!snapshot?.paired) commitDetached(snapshot?.groups);
+  }
   if (fullVectorFrame) applyArenaVectors(fullVectorFrame);
   updateBattlefieldBoundary(payload);
   chantHud.update(payload.director?.hud_chants, payload.actors);

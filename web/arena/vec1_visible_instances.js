@@ -70,7 +70,7 @@ export function createVisibleInstances(source) {
   const {posArray: pos, colorArray: color, materialArray, outerFloorArray} = source;
   const rgba = new Uint32Array(color.buffer);
   const matrix = new THREE.Matrix4(), lastMatrix = new THREE.Matrix4();
-  let lastVersion = -1, lastFrames = null;
+  let lastVersion = -1, lastFrames = null, lastDebris;
   const frustum = new THREE.Frustum();
   const eye = new THREE.Vector3();
   const outlineRangeSq = (OUTLINE_RANGE + 0.01) ** 2;
@@ -85,11 +85,13 @@ export function createVisibleInstances(source) {
       matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
       // Every full packet and every position/color/material delta queues a
       // posAttr update. Even when the camera stops, authoritative changes win.
-      if (lastVersion === source.posAttr.version && lastFrames === source.frameKeys && lastMatrix.equals(matrix)) return;
+      if (lastDebris === source.detached?.revision && lastVersion === source.posAttr.version && lastFrames === source.frameKeys && lastMatrix.equals(matrix)) return;
+      lastDebris = source.detached?.revision;
       lastFrames = source.frameKeys;
       lastVersion = source.posAttr.version;
       lastMatrix.copy(matrix);
       frustum.setFromProjectionMatrix(matrix, camera.coordinateSystem);
+      const replaced = source.detached?.update(frustum, eye);
       const planes = frustum.planes;
       const total = source.geometry.instanceCount;
       // A cube fits in sqrt(3)/2 * scale plus one outline expansion.
@@ -108,6 +110,7 @@ export function createVisibleInstances(source) {
           const { normal, constant } = planes[p];
           if (normal.x * x + normal.y * y + normal.z * z + constant < -radius) continue next;
         }
+        if (replaced?.has(i)) continue;
         fill.emit(i, x, y, z, rgba[i], floor, materialArray[i]);
         const dx = x - eye.x, dy = y - eye.y, dz = z - eye.z;
         if (dx * dx + dy * dy + dz * dz <= outlineRangeSq)
