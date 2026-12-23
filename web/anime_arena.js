@@ -3132,7 +3132,7 @@ function connectWebSocket() {
   ui.socketStatus.textContent = "连接领域规则引擎";
   const protocol = location.protocol === "https:" ? "wss" : "ws";
   let lastCuts = [], lastRelief = [];
-  const connection = new WebSocket(`${protocol}://${location.host}/ws?vector=1&materials=1024&surfaceDelta=1${DetachedBatch?"&fractures=1":""}${freezeDiag.isEnabled()?"&diag=1":""}&scene=${encodeURIComponent(requestedSurveyScene || currentScene)}${pairMatch?"&fighter=yuta"+(opensAsPlayer?"&pilot=1":""):courseMatch&&opensAsPlayer?"&pilot=1":""}`);
+  const connection = new WebSocket(`${protocol}://${location.host}/ws?vector=1&materials=1024&surfaceDelta=1${route.get("wardEdges")==="1"?"&wardEdges=1":""}${DetachedBatch?"&fractures=1":""}${freezeDiag.isEnabled()?"&diag=1":""}&scene=${encodeURIComponent(requestedSurveyScene || currentScene)}${pairMatch?"&fighter=yuta"+(opensAsPlayer?"&pilot=1":""):courseMatch&&opensAsPlayer?"&pilot=1":""}`);
   socket = connection;
   freezeDiag.boundary();
   if (previous && previous.readyState < 2) previous.close();

@@ -285,7 +285,8 @@ def _actor_scale_bytes(actor, valid_bounds, active_mask):
 class ArenaBridge:
     """Own one authoritative duel simulation and serialize its render state."""
 
-    def __init__(self, scene_id: str = "shibuya_crossing", *, materials1024=False, fighter="gojo", pilot=False, furniture_enabled=True, diag: bool | None = None):
+    def __init__(self, scene_id: str = "shibuya_crossing", *, materials1024=False, fighter="gojo", pilot=False, furniture_enabled=True, ward_oriented=False, diag: bool | None = None):
+        self.ward_oriented = bool(ward_oriented)
         self.pilot = pilot
         self.fighter = fighter
         self.materials1024 = materials1024
@@ -346,6 +347,7 @@ class ArenaBridge:
         self.course = None
         duel = sweep_course.FIGHTER if scene_id == sweep_course.SCENE else (
             "yuta" if self.fighter == "yuta" else "shinjuku")
+        token = shibuya_ward.WARD_ORIENTED_LAYOUT.set(True) if self.ward_oriented else None
         _prev_furn = shibuya_ward.DEFAULT_FURNITURE_ENABLED
         shibuya_ward.DEFAULT_FURNITURE_ENABLED = self.furniture_enabled
         try:
@@ -361,6 +363,8 @@ class ArenaBridge:
             )
         finally:
             shibuya_ward.DEFAULT_FURNITURE_ENABLED = _prev_furn
+            if token is not None:
+                shibuya_ward.WARD_ORIENTED_LAYOUT.reset(token)
         if self.pilot and self.game.duel_preset == "yuta":
             owner = self._duelist(yuta_combat.YUTA)
             if owner is not None:
@@ -1265,6 +1269,13 @@ class ArenaBridge:
             np.round(arrs["scl"] * (255.0 / ENV_MAX_SCALE)), 1, 255
         ).astype(np.uint8)
         self._vector_half_sizes[:env_n] = self._vector_base_scale[:env_n].astype(np.float32) * (ENV_MAX_SCALE / 510.0)
+        if self.ward_oriented:
+            from building_frames import FrameIndex
+            ranges=[[p["start"],p["stop"],p["frame_key"]]
+                    for p in self._ward_streamer.active_parts if p.get("frame_key")]
+            game.building_frames = FrameIndex.from_ranges(self._ward_streamer.pack.frame_bases, ranges,
+                                                         self._vector_half_sizes)
+            self._ward_frame_pending = True
         # Process the three columns directly instead of reducing one tiny
         # row per slot. Even a subnormal displacement still counts as moved.
         dx, dy, dz = arrs["offsets"].T
@@ -1457,6 +1468,11 @@ class ArenaBridge:
             self._ward_ownership_pending = False
             if payload:
                 payload["macro_city"] = None
+            if self.ward_oriented and (force_full or self._ward_frame_pending):
+                payload["building_frames"] = {**self.game.building_frames.manifest(), "children": [],
+                                              "layout": "ward-rectangle-v1",
+                                              "generation": self._ward_streamer.swap_count}
+                self._ward_frame_pending = False
             return payload
         if self.scene_id == scramble.SCENE:
             detail = self.game.impact_subcells
@@ -3046,6 +3062,7 @@ async def _serve_arena_socket(websocket: WebSocket):
     diag_flag = True if diag_q in ("1", "true", "yes") else (False if diag_q in ("0", "false", "no") else None)
     bridge = ArenaBridge(initial_scene, materials1024=websocket.query_params.get("materials") == "1024",
                          diag=diag_flag,
+                         ward_oriented=vector_stream and websocket.query_params.get("wardEdges") == "1",
                          **({"fighter": websocket.query_params.get("fighter"), "pilot": websocket.query_params.get("pilot") == "1"}
                             if websocket.query_params.get("fighter") == "yuta" or initial_scene == sweep_course.SCENE else {}))
     fractures = vector_stream and websocket.query_params.get("fractures") == "1"

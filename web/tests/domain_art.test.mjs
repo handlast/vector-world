@@ -225,3 +225,30 @@ test("shrine film uses the visual footing, not the damage centre or camera, and 
   v.clear();
   assert.deepEqual(pool.value.toArray(),[0,0,0,0]);
 });
+
+test('roof samples and visual footing follow the owner basis, never a neighbour frame',async()=>{
+ const {VectorArenaRenderer}=await import('../vector_renderer.js');
+ const c=Math.SQRT1_2,palette=new Float32Array([1,0,0,0,1,0,0,0,1, c,0,c,0,1,0,-c,0,c]);
+ const layer={geometry:{instanceCount:1},posArray:new Float32Array([0,2,0]),
+  colorArray:new Uint8Array([0,0,0,85]),outerFloorArray:new Uint8Array(1),
+  frameKeys:new Uint8Array([1]),fillMaterial:{uniforms:{uBuildingFrame:{value:palette}}}};
+ const view={envLayer:layer};
+ const roof=(x,z)=>VectorArenaRenderer.prototype.supportBelow.call(view,x,z,4);
+ const spot=(x,z)=>VectorArenaRenderer.prototype.shrineFooting.call(view,[x,3,z+7],0,7);
+ assert.equal(roof(1.2,0),3);assert.equal(roof(.9,.9),null);
+ assert.deepEqual(spot(1.2,0),{x:0,z:-7,y:3});assert.equal(spot(.9,.9),null);
+ layer.frameKeys[0]=0;assert.equal(roof(1.2,0),null);assert.equal(roof(.9,.9),3);
+ const plain=spot(.9,.9);layer.frameKeys=null;assert.deepEqual(spot(.9,.9),plain);
+});
+
+test('a rotated wall corner blocks a visual staging box even when its centre is outside legacy extent',async()=>{
+ const {VectorArenaRenderer}=await import('../vector_renderer.js');
+ const c=Math.SQRT1_2, b=new Float32Array([1,0,0,0,1,0,0,0,1,c,0,c,0,1,0,-c,0,c]);
+ // The candidate at (0,-7) is supported; wall centre +7.8 leaves a 0.2
+ // gap for an unrotated 1m half-width, but the rotated corner reaches it.
+ const layer={geometry:{instanceCount:2},posArray:new Float32Array([0,0,-7,7.8,3,-7]),
+ colorArray:new Uint8Array([0,0,0,85,0,0,0,85]),outerFloorArray:new Uint8Array(2),
+ frameKeys:new Uint8Array([0,1]),fillMaterial:{uniforms:{uBuildingFrame:{value:b}}}};
+ const spot=()=>VectorArenaRenderer.prototype.shrineFooting.call({envLayer:layer},[0,1,0],0,7);
+ assert.equal(spot(),null);layer.frameKeys[1]=0;assert.equal(spot().x,0);
+});

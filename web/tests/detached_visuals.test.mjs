@@ -172,3 +172,34 @@ test("budget overflow and hidden or inactive member always preserve complete par
   }
   assert.equal(layer.fillMesh.geometry.instanceCount+batch.replaced.size,190);
 });
+
+test("one owner's frame cannot suppress another owner's fragments; vertex keys follow the slot", () => {
+  const {arena, layer, batch, camera, lod, show} = fixture();
+  lod.parts = [{start:0, stop:2, tier:"destructible_entity", bldg_id:"first"},
+               {start:2, stop:4, tier:"destructible_entity", bldg_id:"second"}];
+  lod.ownerByVoxel.set([0,0,1,1]);
+  const groups = [["first",0,[[0,2],[1,9]]],["second",2,[[2,2],[3,9]]]];
+  const n = show(groups);
+  assert.ok(n > 0);
+  assert.equal(batch.mesh.geometry.getAttribute("instanceFrame"), undefined);
+  const I=[1,0,0,0,1,0,0,0,1], R=[0,0,-1,0,1,0,1,0,0];
+  const set = (ranges) => {arena.setBuildingFrames({bases:[I,R],ranges,children:[]}); arena.prepareView(camera);};
+  set([[2,4,1]]);
+  assert.equal(batch.mesh.geometry.drawRange.count, n);
+  assert.deepEqual([...batch.replaced], [0,1,2,3]);
+  const attr=batch.mesh.geometry.getAttribute("instanceFrame");
+  const keys = Array.from(attr.array.subarray(0,n));
+  const split=keys.indexOf(1);
+  assert.ok(split>0 && split<n);
+  assert.ok(keys.slice(0,split).every(k=>k===0) && keys.slice(split).every(k=>k===1));
+  assert.equal(batch.mesh.material,layer.fillMaterial); // identical local -> world transform to parent
+  const v=attr.version;
+  camera.position.x+=.01; arena.prepareView(camera);
+  assert.equal(attr.version,v); // no upload on camera-only movement
+  set([[0,2,1]]);
+  assert.deepEqual(Array.from(attr.array.subarray(0,n)),keys.map(k=>1-k));
+  set([]);
+  assert.equal(batch.mesh.geometry.drawRange.count,n);
+  batch.reset();
+  assert.equal(batch.mesh.visible,false);
+});

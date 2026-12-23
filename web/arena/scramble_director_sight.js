@@ -14,7 +14,10 @@ export class ScrambleDirectorSight {
     // Ward ownership is re-published on damage too. Only the slot range,
     // not manifest identity, defines the spatial index. Real pool swaps
     // arrive as a full frame; sparse packets carry changed slot numbers.
-    const full = !header || (header[1] & 1) || this.pos !== layer.posArray ||
+    const keys=layer.frameKeys, bases=keys && layer.fillMaterial.uniforms.uBuildingFrame.value;
+    const changedFrames=keys!==this.keys || bases!==this.bases;
+    this.keys=keys; this.bases=bases;
+    const full = changedFrames || !header || (header[1] & 1) || this.pos !== layer.posArray ||
       this.rgba !== layer.colorArray || this.floorCount !== manifest.floor_count || this.next?.length !== count;
     if (full) {
       this.floorCount = manifest.floor_count;
@@ -42,7 +45,8 @@ export class ScrambleDirectorSight {
   updateSlot(i) {
     const { pos, bucket, head, next, prev } = this;
     const k = 3 * i, half = this.rgba[4 * i + 3] * HALF_SCALE;
-    this.maxHalf = Math.max(half, this.maxHalf);
+    const frame=this.keys?.[i], b=this.bases, j=frame*9;
+    this.maxHalf = Math.max(frame ? half*(Math.abs(b[j])+Math.abs(b[j+2])) : half, this.maxHalf);
     const key = half ? hash(Math.floor(pos[k] / BIN), Math.floor(pos[k+1] / BIN),
       Math.floor(pos[k+2] / BIN)) : -1;
     const old = bucket[i];
@@ -69,7 +73,7 @@ export class ScrambleDirectorSight {
     // Enclose each short slice of the ray, then test the full segment exactly.
     // Hash wrapping only introduces extra candidates, never a wrapped wall.
     const slices = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy), Math.abs(dz)) / BIN));
-    const margin = this.maxHalf + clearance;
+    const margin = this.maxHalf + (this.keys ? clearance*Math.SQRT2 : clearance);
     const rx = (.5 * Math.abs(dx) / slices + margin) / BIN;
     const ry = (.5 * Math.abs(dy) / slices + margin) / BIN;
     const rz = (.5 * Math.abs(dz) / slices + margin) / BIN;
@@ -82,6 +86,24 @@ export class ScrambleDirectorSight {
             for (let i = head[hash(a, b, c)]; i !== -1; i = next[i]) {
               const k = 3 * i, h = rgba[4 * i + 3] * HALF_SCALE + clearance;
               const px = pos[k] - ox, py = pos[k+1] - oy, pz = pos[k+2] - oz;
+              const frame=this.keys?.[i];
+              if (frame) {
+                // The shader stores the axes as matrix columns. Transform
+                // eye-to-centre and segment direction to that same local basis.
+                const b=this.bases,j=9*frame;
+                const u=px*b[j]+pz*b[j+2], v=px*b[j+6]+pz*b[j+8];
+                const du=dx*b[j]+dz*b[j+2], dv=dx*b[j+6]+dz*b[j+8];
+                const hy=pos[k+1]>-.35 && pos[k+1]<.45 ? h*.28 : h;
+                let lo=0, hi=1;
+                if (!du) {if(Math.abs(u)>h)continue;} else {
+                  const a=(u-h)/du,c=(u+h)/du;lo=Math.max(lo,Math.min(a,c));hi=Math.min(hi,Math.max(a,c));}
+                if (!dv) {if(Math.abs(v)>h)continue;} else {
+                  const a=(v-h)/dv,c=(v+h)/dv;lo=Math.max(lo,Math.min(a,c));hi=Math.min(hi,Math.max(a,c));}
+                if (!dy) {if(Math.abs(py)>hy)continue;} else {
+                  const a=(py-hy)/dy,c=(py+hy)/dy;lo=Math.max(lo,Math.min(a,c));hi=Math.min(hi,Math.max(a,c));}
+                if(lo<=hi)return true;
+                continue;
+              }
               let low = Math.max(0, (ix > 0 ? px - h : px + h) * ix);
               let high = Math.min(1, (ix > 0 ? px + h : px - h) * ix);
               if (low > high) continue;

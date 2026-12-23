@@ -9,6 +9,8 @@ Architecture:
 """
 from __future__ import annotations
 
+from contextvars import ContextVar
+import copy
 import gzip
 import json
 import math
@@ -157,6 +159,7 @@ class CompiledBuildingMeta:
     entrance_support_slots: int = 0
     has_interior: bool = False
     interior_preload_radius: float = 0.0
+    frame_key: int = 0
 
 
 class ChunkDestructionLedger:
@@ -231,9 +234,13 @@ class ChunkDestructionLedger:
         return len(self._records)
 
 
+WARD_ORIENTED_LAYOUT = ContextVar("ward_oriented_layout", default=False)
+
+
 class ShibuyaWardPack:
     """Loaded read-only 2025 Shibuya Ward map pack with cached contiguous compiled chunk shells."""
 
+    oriented_owners = None
     _instance_cache: dict[str, "ShibuyaWardPack"] = {}
 
     @classmethod
@@ -272,6 +279,39 @@ class ShibuyaWardPack:
         self._closed_interior_shells: dict[str, tuple] = {}
         self._room_arrays_cache: OrderedDict = OrderedDict()
         self._room_arrays_cache_limit = 32
+
+    # A session owns its layout and compiled local ordinals. Never mutate the
+    # shared legacy pack or learn directions later as flight paths diverge.
+    def oriented_session(self, x, z):
+        from building_frames import rectangle_lattice
+        pack = copy.copy(self)
+        pack._compiled_cache = OrderedDict()
+        pack.frame_bases = [np.eye(3)]
+        pack.oriented_owners = {}
+        # The pilot is deliberately bounded to the spawn neighbourhood.
+        # Prefer measured rings; where only box/yaw exists the result remains inferred.
+        cx, cz = math.floor(x / self.chunk_size), math.floor(z / self.chunk_size)
+        candidates = sorted(((not bool(r.get("r")), math.hypot(r["x"] - x, r["z"] - z), r["id"], r)
+                             for u in range(cx - 1, cx + 2) for v in range(cz - 1, cz + 2)
+                             for r in self.raw_chunks.get(f"{u},{v}", {}).get("b", ())
+                             if math.hypot(r["x"] - x, r["z"] - z) <= 220),
+                            key=lambda row: row[:3])
+        for _, _, bid, r in candidates:
+            ring = r.get("r") or _obb_corners(r["x"], r["z"], r["l"], r["w"], r["yaw"])
+            try:
+                _, _, basis = rectangle_lattice([ring], float(r.get("p", 2.4)))
+            except ValueError:
+                continue
+            if min(abs(basis[0, 0]), abs(basis[0, 2])) < .05:
+                continue
+            key = next((k for k, b in enumerate(pack.frame_bases) if np.max(abs(b - basis)) < 1e-8), None)
+            if key is None:
+                if len(pack.frame_bases) == 16:
+                    continue
+                key = len(pack.frame_bases)
+                pack.frame_bases.append(basis)
+            pack.oriented_owners[bid] = key
+        return pack
 
     def contains_point(self, x: float, z: float, margin: float = 0.0) -> bool:
         """Check if (x, z) is inside Shibuya Ward N03 polygon (with small border margin for straddling landmarks)."""
@@ -522,17 +562,28 @@ class ShibuyaWardPack:
         cell = float(rec.get("p", 2.4))
         h = max(cell * 1.1, float(rec["h"]))
         ring = rec.get("r") or _obb_corners(rec["x"], rec["z"], rec["l"], rec["w"], rec["yaw"])
-        arr = np.asarray(ring, dtype=np.float64)
-        xs_r, zs_r = arr[:, 0], arr[:, 1]
-        x_lo, x_hi = math.floor(xs_r.min() / cell), math.ceil(xs_r.max() / cell)
-        z_lo, z_hi = math.floor(zs_r.min() / cell), math.ceil(zs_r.max() / cell)
-        ax = (np.arange(x_lo, x_hi) + 0.5) * cell
-        az = (np.arange(z_lo, z_hi) + 0.5) * cell
-        if len(ax) == 0 or len(az) == 0:
-            ax = np.array([float(rec["x"])])
-            az = np.array([float(rec["z"])])
-        gx, gz = np.meshgrid(ax, az)
-        filled = _points_in_ring_vec(ring, gx, gz)
+        key = self.oriented_owners and self.oriented_owners.get(rec["id"])
+        if key:
+            from building_frames import rectangle_lattice
+            try:
+                gx, gz, _ = rectangle_lattice([ring], cell)
+                filled = np.ones(gx.shape, dtype=bool)
+            except ValueError:
+                # Coarsening can make a formerly eligible footprint too thin.
+                # Do not silently attach a rotated basis to a legacy layout.
+                key = None
+        if not key:
+            arr = np.asarray(ring, dtype=np.float64)
+            xs_r, zs_r = arr[:, 0], arr[:, 1]
+            x_lo, x_hi = math.floor(xs_r.min() / cell), math.ceil(xs_r.max() / cell)
+            z_lo, z_hi = math.floor(zs_r.min() / cell), math.ceil(zs_r.max() / cell)
+            ax = (np.arange(x_lo, x_hi) + 0.5) * cell
+            az = (np.arange(z_lo, z_hi) + 0.5) * cell
+            if len(ax) == 0 or len(az) == 0:
+                ax = np.array([float(rec["x"])])
+                az = np.array([float(rec["z"])])
+            gx, gz = np.meshgrid(ax, az)
+            filled = _points_in_ring_vec(ring, gx, gz)
         if not filled.any():
             rx = np.array([float(rec["x"])], dtype=np.float32)
             rz = np.array([float(rec["z"])], dtype=np.float32)
@@ -628,15 +679,17 @@ class ShibuyaWardPack:
         mat[cursor:] = m_roof
         pids[cursor:] = 7
 
+        span = cell * (abs(self.frame_bases[key][0, 0]) + abs(self.frame_bases[key][0, 2])) if key else cell
         meta = CompiledBuildingMeta(
             bldg_id=rec["id"],
+            frame_key=key or 0,
             chunk_key=chunk_key,
             is_scramble=False,
             source_key=rec.get("lm") or rec["id"],
             cx=float((rx.max() + rx.min()) * 0.5),
             cz=float((rz.max() + rz.min()) * 0.5),
-            half_w=float((np.ptp(rx) + cell) * 0.5),
-            half_d=float((np.ptp(rz) + cell) * 0.5),
+            half_w=float((np.ptp(rx) + span) * 0.5),
+            half_d=float((np.ptp(rz) + span) * 0.5),
             height=h,
             pitch=cell,
             style=style,
@@ -991,6 +1044,7 @@ class ShibuyaWardStreamer:
                 "is_scramble": mb.is_scramble, "source_key": mb.source_key,
                 "start": ms, "stop": me, "damaged": mrec is not None,
                 "tier": BuildingTier.DESTRUCTIBLE_ENTITY.value,
+                **({"frame_key": mb.frame_key} if mb.frame_key else {}),
                 **({"live_apertures": True} if live_apertures else {}),
             })
             colliders_meta.append((
@@ -1210,8 +1264,10 @@ DEFAULT_FURNITURE_ENABLED = True
 def compile_initial_pool(builder, blueprint):
     """Allocate the fixed-capacity environment pool in WorldData during scene_blueprint.build_scene_world."""
     pack = ShibuyaWardPack.load()
-    streamer = ShibuyaWardStreamer(pack, furniture_enabled=DEFAULT_FURNITURE_ENABLED)
     sx, sz = float(blueprint.start[0]), float(blueprint.start[1])
+    if WARD_ORIENTED_LAYOUT.get():
+        pack = pack.oriented_session(sx, sz)
+    streamer = ShibuyaWardStreamer(pack, furniture_enabled=DEFAULT_FURNITURE_ENABLED)
     (cx, cz), battle_keys = streamer.compute_desired_battle_keys(sx, sz)
     streamer.update_visual_window(cx, cz)
     arrs = streamer.build_active_arrays(battle_keys, sx, sz)

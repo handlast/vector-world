@@ -74,6 +74,19 @@ class FrameIndex:
         self.expand = abs(self.flat[:, 0]).sum(axis=1)
         self.half_max = float(np.max(half_sizes * self.expand[self.keys], initial=0.))
 
+    @classmethod
+    def from_ranges(cls, bases, ranges, half_sizes):
+        index=cls.__new__(cls)
+        index.keys=np.zeros(len(half_sizes),dtype=np.uint8)
+        index.ranges=ranges
+        index.bases=np.asarray(bases)
+        index.flat=index.bases[:,::2,::2].copy()
+        index.expand=abs(index.flat[:,0]).sum(axis=1)
+        for start,stop,key in ranges:
+            index.keys[start:stop]=key
+        index.half_max=float(np.max(half_sizes*index.expand[index.keys],initial=0.))
+        return index
+
     def localize(self, ids, delta):
         """Rotate world offsets in place. Never translate or modify owner centers."""
         keys = self.keys[ids]

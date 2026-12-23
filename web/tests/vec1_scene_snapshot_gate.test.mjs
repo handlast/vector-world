@@ -69,3 +69,16 @@ test("a declared material tail must be complete before committing a new scene", 
   assert.equal(isCompleteVectorSnapshot(vector({ flags: 9, total: 58 })), false);
   assert.equal(isCompleteVectorSnapshot(vector({ flags: 13, total: 58 })), false);
 });
+
+test("Ward remount holds old ownership and orientation until full VEC1, without restarting", () => {
+  const gate = new ArenaSceneFrames(), state = {scene_id:"shibuya_ward_2025", tick:17};
+  gate.stage(state,null,true);
+  gate.take();
+  const layout = {scene_id:state.scene_id,tick:18,building_frames:{layout:"ward-rectangle-v1",generation:2}};
+  assert.equal(gate.stage(layout,state,true),null);
+  assert.equal(gate.stage({...state,tick:19},state,true),null);
+  assert.equal(gate.pending.snapshot,layout);
+  const commit = gate.take();
+  assert.equal(commit.reset,false);
+  assert.equal(commit.snapshot.building_frames.generation,2);
+});

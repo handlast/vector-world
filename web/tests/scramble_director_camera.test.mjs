@@ -157,3 +157,17 @@ test("republished ward damage ownership updates only the dirty vector; pool chan
   sight.sync(layer, { ...manifest, parts: [{ start: 1, stop: 3 }] }, delta);
   assert.deepEqual(visited, [1, 2]);
 });
+
+test("camera rays use current owner orientation on recycled slots, including the far corner",()=>{
+ const c=Math.SQRT1_2,b=new Float32Array([1,0,0,0,1,0,0,0,1,c,0,c,0,1,0,-c,0,c]);
+ const manifest={floor_count:0,parts:[{start:0,stop:1}]};
+ // Centre just across a bucket boundary: broad phase must cover the rotated corner.
+ const layer={posArray:new Float32Array([2.9,4,0]),colorArray:new Uint8Array([0,0,0,85]),
+    frameKeys:new Uint8Array([1]),fillMaterial:{uniforms:{uBuildingFrame:{value:b}}}};
+ const s=new ScrambleDirectorSight();s.sync(layer,manifest);
+ const down=(x,z)=>s.blocked([x,6,z],x,2,z,0);
+ assert.ok(down(4.1,0));assert.ok(!down(3.8,.9));assert.ok(s.blocked([1.5,4,0],4.3,4,0,0));
+ const bytes=new Uint32Array([0x31434556,0,1,0,0,0]).buffer;
+ layer.frameKeys=new Uint8Array([0]);s.sync(layer,manifest,bytes);
+ assert.ok(!down(4.1,0));assert.ok(down(3.8,.9));
+});

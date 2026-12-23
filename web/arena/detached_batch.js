@@ -137,7 +137,7 @@ export class DetachedBatch {
     let vertices = 0;
     this.replaced.clear();
     body: for (const members of this.bodies) {
-      if (layer.frameKeys || this.replaced.size+members.length > MAX_MEMBERS) continue;
+      if (this.replaced.size+members.length > MAX_MEMBERS) continue;
       let inView = false, groupVertices = 0;
       const group = [];
       for (const m of members) {
@@ -160,7 +160,7 @@ export class DetachedBatch {
         const [{i},verts] = entry;
         this.replaced.add(i);
         draws.push(entry);
-        state.push(i,verts,pos[3*i],pos[3*i+1],pos[3*i+2],rgba[i],mat[i]);
+        state.push(i,verts,pos[3*i],pos[3*i+1],pos[3*i+2],rgba[i],mat[i],layer.frameKeys?.[i] ?? -1);
       }
     }
 
@@ -171,9 +171,18 @@ export class DetachedBatch {
       return vertices ? this.replaced : null;
     }
     this.drawState=state;
+    // Only framed scenes with a visible detached body need this attribute.
+    // Parent cubes and clipped triangles use the same local->world shader;
+    // non-instanced triangles repeat the slot's frame key at each vertex.
+    let frames = this.mesh.geometry.getAttribute("instanceFrame");
+    if (vertices && layer.frameKeys && !frames) {
+      frames = new THREE.BufferAttribute(new Uint8Array(MAX_VERTICES),1).setUsage(THREE.DynamicDrawUsage);
+      this.mesh.geometry.setAttribute("instanceFrame",frames);
+    }
     let count=0;
     for (const [{i,family},verts] of draws) {
       const glass = family === "glass", c = i*4;
+      if (layer.frameKeys) frames.array.fill(layer.frameKeys[i],count,count+verts.length/7);
       for (let j=0; j<verts.length; j+=7) {
         const t = verts[j+6], k = count++*STRIDE;
         for (let a=0; a<6; a++) data[k+a] = verts[j+a];
@@ -191,6 +200,11 @@ export class DetachedBatch {
       this.buffer.clearUpdateRanges();
       this.buffer.addUpdateRange(0,count*STRIDE);
       this.buffer.needsUpdate = true;
+      if (layer.frameKeys) {
+        frames.clearUpdateRanges();
+        frames.addUpdateRange(0,count);
+        frames.needsUpdate = true;
+      }
     }
     return count ? this.replaced : null;
   }

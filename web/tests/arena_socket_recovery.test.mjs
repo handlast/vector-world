@@ -42,7 +42,7 @@ function full() {
   header.set([0x31434556, 1, 2, 2, 0, 0]);
   return bytes;
 }
-function harness(DetachedBatch = null) {
+function harness(DetachedBatch = null, query = "") {
   let now = 0, seq = 0;
   const timers = new Map(), sockets = [], commits = [], toasts = [], canvas = {};
   class FakeSocket {
@@ -73,7 +73,7 @@ function harness(DetachedBatch = null) {
   }
   const cls = {add(){}, remove(){}};
   const env = {
-    DetachedBatch, ArrayBuffer, WebSocket: FakeSocket, socket: null, disconnectedHub: null,
+    route:new URLSearchParams(query), DetachedBatch, ArrayBuffer, WebSocket: FakeSocket, socket: null, disconnectedHub: null,
     disconnectedRound: false, pageDeparted: false, state: null, reconnectTimer: null,
     sceneFrameTimer: null, fullFrameTimedOut: false, manualSceneFrameRequest: false,
     explicitRatioBoundary: false, SCENE_FRAME_TIMEOUT: 1500,
@@ -216,4 +216,18 @@ test("same-round handler delivers explicit terrain full replacement after missed
 test("the arena requests detached ownership only with the visual module enabled", () => {
   assert.doesNotMatch(harness().sockets[0].url, /fractures=/);
   assert.match(harness(class {}).sockets[0].url, /[?&]fractures=1(&|$)/);
+});
+
+test("real socket negotiates optional Ward edges and commits remount atomically, without reset", () => {
+  assert.equal(new URL(harness().sockets[0].url).searchParams.has("wardEdges"), false);
+  const h=harness(null,"wardEdges=1"), ws=h.sockets[0];
+  assert.equal(new URL(ws.url).searchParams.get("wardEdges"), "1");
+  ws.open(); ws.message(snapshot(1)); ws.message(full());
+  ws.message(snapshot(20,{building_frames:{layout:"ward-rectangle-v1", generation:2}}));
+  assert.equal(h.env.state.tick, 1);
+  ws.message(new ArrayBuffer(4)); // not a complete replacement
+  assert.equal(h.env.state.tick, 1);
+  ws.message(full());
+  assert.equal(h.env.state.tick, 20);
+  assert.equal(h.commits.at(-1).next.reset, false);
 });

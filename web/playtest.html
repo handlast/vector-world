@@ -136,6 +136,7 @@
     match.addEventListener("submit", e => {
       e.preventDefault();
       const target = new URL(wardMatchUrl(match.fighter.value, match.play.value, diag, surfaceNormals), location.origin);
+      if (params.get("wardEdges") === "1") target.searchParams.set("wardEdges","1");
       if (new URLSearchParams(location.search).get("fractures") === "1") target.searchParams.set("fractures", "1");
       location.assign(target.href);
     });

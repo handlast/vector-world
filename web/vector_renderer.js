@@ -14,6 +14,24 @@ const ENV_MAX_SCALE = 6.0;
 const ACTOR_MAX_SCALE = 1.25;
 const fullUploadsPending = new WeakSet();
 
+// Same column-major basis as frameLocal() in the vertex shader; vectors
+// are measured from the slot centre. Only upright frames are accepted by
+// the authoritative frame table. Key zero keeps the legacy path.
+function insideCellXZ(b, k, dx, dz, h) {
+  if (!k) return Math.abs(dx) <= h && Math.abs(dz) <= h;
+  const j = k*9;
+  return Math.abs(dx*b[j]+dz*b[j+2]) <= h && Math.abs(dx*b[j+6]+dz*b[j+8]) <= h;
+}
+
+function overlapsFootingXZ(b,k,dx,dz,du,dv,cos,sin,h) {
+  // du, dv are cell-centre minus candidate-centre along the staging axes.
+  const j=k*9, ax=b[j], az=b[j+2], bx=b[j+6], bz=b[j+8];
+  const au=Math.abs(ax*cos-az*sin), av=Math.abs(ax*sin+az*cos);
+  const bu=Math.abs(bx*cos-bz*sin), bv=Math.abs(bx*sin+bz*cos);
+  return Math.abs(du)<6.6+h*(au+bu) && Math.abs(dv)<5.1+h*(av+bv) &&
+    Math.abs(dx*ax+dz*az)<h+6.6*au+5.1*av && Math.abs(dx*bx+dz*bz)<h+6.6*bu+5.1*bv;
+}
+
 function queueVectorUpload(attribute, start = 0, count = 0) {
   if (count === 0) {
     attribute.clearUpdateRanges();
@@ -1059,14 +1077,14 @@ export class VectorArenaRenderer {
   supportBelow(x, z, ceiling) {
     const layer = this.envLayer;
     let top = -Infinity;
+    const bases=layer.frameKeys && layer.fillMaterial.uniforms.uBuildingFrame.value;
     for (let i=0; i<layer.geometry.instanceCount; i++) {
       const half = layer.colorArray[i*4+3] / 255 * ENV_MAX_SCALE * .5;
       const j = i*3, y = layer.posArray[j+1];
       const flat = layer.outerFloorArray[i] || (y<.45 && y>-.35);
       const width = layer.outerFloorArray[i] ? CITY_OUTER_CELL_WIDTH*.5 : half;
       const surface = y + half * (flat ? .28 : 1);
-      if (half>0 && surface<=ceiling && Math.abs(layer.posArray[j]-x)<=width &&
-          Math.abs(layer.posArray[j+2]-z)<=width) top=Math.max(top,surface);
+      if (half>0 && surface<=ceiling && insideCellXZ(bases,layer.frameKeys?.[i],layer.posArray[j]-x,layer.posArray[j+2]-z,width)) top=Math.max(top,surface);
     }
     return Number.isFinite(top) ? top : null;
   }
@@ -1078,6 +1096,7 @@ export class VectorArenaRenderer {
     const candidates=[[0,-reach],[-7,-reach],[7,-reach],[0,-reach-7],[-6,-reach-7],[6,-reach-7]];
     const world=candidates.map(([u,v])=>[x+u*cos+v*sin,z-u*sin+v*cos]);
     const layer=this.envLayer, cells=layer.geometry.instanceCount, floors=Array(6).fill(-Infinity), blockers=new Uint8Array(6);
+    const bases=layer.frameKeys && layer.fillMaterial.uniforms.uBuildingFrame.value;
     for(let i=0;i<cells;i++){
       const j=i*3,h=layer.colorArray[i*4+3]/255*ENV_MAX_SCALE*.5;
       if(!(h>0))continue;
@@ -1088,10 +1107,11 @@ export class VectorArenaRenderer {
       if(top<y-12||py-h>y+8)continue;
       const dx=px-x,dz=pz-z;
       const uu=dx*cos-dz*sin,vv=dx*sin+dz*cos, ext=h*(Math.abs(sin)+Math.abs(cos));
+      const key=layer.frameKeys?.[i];
       for(let k=0;k<6;k++){
         const [u,v]=candidates[k], [wx,wz]=world[k];
-        if(top<=y+.14&&Math.abs(px-wx)<=width&&Math.abs(pz-wz)<=width)floors[k]=Math.max(floors[k],top);
-        if(!flat&&top>y+.20&&py-h<y+7.8&&Math.abs(uu-u)<6.6+ext&&Math.abs(vv-v)<5.1+ext){
+        if(top<=y+.14&&insideCellXZ(bases,key,px-wx,pz-wz,width))floors[k]=Math.max(floors[k],top);
+        if(!flat&&top>y+.20&&py-h<y+7.8&&(key ? overlapsFootingXZ(bases,key,px-wx,pz-wz,uu-u,vv-v,cos,sin,h) : Math.abs(uu-u)<6.6+ext&&Math.abs(vv-v)<5.1+ext)){
           blockers[k]=1;
         }
       }

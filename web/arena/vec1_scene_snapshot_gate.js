@@ -16,10 +16,15 @@ export class ArenaSceneFrames {
 
   stage(snapshot, current, vectorMode) {
     const reset = this.newArena || !current || snapshot.scene_id !== current.scene_id
-      || snapshot.tick < current.tick || this.pending !== null;
+      || snapshot.tick < current.tick || this.pending?.reset === true;
+    const wardLayout = snapshot.building_frames?.layout === "ward-rectangle-v1";
+    // A new slot generation (owner spans, bases AND positions) changes as
+    // one unit. Wait for its complete VEC1, but do not restart the match.
+    // Quiet snapshots cannot replace the queued layout while awaiting resync.
+    if (!reset && this.pending && !wardLayout) return null;
     this.newArena = false;
     const next = { snapshot, reset };
-    if (vectorMode && reset) {
+    if (vectorMode && (reset || wardLayout)) {
       this.pending = next;
       return null;
     }
