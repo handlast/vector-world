@@ -161,6 +161,9 @@ const WARD_FRAGMENT = /* glsl */ `
     vec3 V = normalize(cameraPosition - vWorldPos);
     float rim = pow(1.0 - max(dot(vNormal, V), 0.0), 3.4);
     col += vec3(0.11, 0.16, 0.24) * rim * (isRoof < 0.5 ? 0.30 : 0.12);
+#ifdef WARD_NIGHT_BOUNCE
+    col=nightBounce(col,(isRoof>.5?roofCol:wallCol),vWorldPos,vNormal);
+#endif
     col = clamp((col * (2.51 * col + 0.03)) / (col * (2.43 * col + 0.59) + 0.14), 0.0, 1.0);
     vec3 horizonFog = vec3(0.036, 0.048, 0.084);
     col = mix(col, horizonFog, vFog * 0.86);
@@ -279,6 +282,7 @@ export class ShibuyaWardRenderer {
           }
         }
       });
+      this.nightLighting?.bindGroup(g);
       this.root.add(g);
     } catch (err) {
       console.warn("Scramble core surfaces unavailable inside Shibuya Ward:", err);
@@ -434,6 +438,7 @@ export class ShibuyaWardRenderer {
       }
     }
     this.skylineGroup = sg;
+    this.nightLighting?.bindGroup(sg);
     this.root.add(sg);
 
     // 3) Mount authored Shibuya Scramble Crossing (8 detailed facades + 5 crosswalks + curbs)

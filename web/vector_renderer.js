@@ -669,6 +669,10 @@ const FILL_FRAGMENT = /* glsl */ `
     #endif
 
 #endif
+#if defined(WARD_NIGHT_BOUNCE) && defined(TOKYO_10KM_SURFACES)
+    // Skip explicitly emissive families and slash-bright surfaces.
+    if (emis < .5 && (surfState & 4) == 0) lit=nightBounce(lit,albedo,vWorldPos,N);
+#endif
     lit = shrineFilm(lit, vWorldPos, N, V);
 #ifdef TOKYO_10KM_SURFACES
     float steppedFog = smoothstep(uFogNear * .50, uFogFar * .92, dist);

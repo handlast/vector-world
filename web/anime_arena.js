@@ -221,6 +221,21 @@ function commitDetached(groups) {
   layer.detached?.set(groups, shibuyaWardLod);
 }
 const shibuyaWardRenderer = new ShibuyaWardRenderer(scene, surfaceNormals);
+let nightLighting=null, nightDisposed=false;
+if (currentScene===SHIBUYA_WARD && route.get("nightLight")==="1") {
+  import("./ward_night_light.js").then(m=>m.loadWardNightLight()).then(light=>{
+    if(nightDisposed) {light.dispose();return;}
+    nightLighting=light;
+    light.bindPrimitive(vectorRenderer.envLayer.fillMaterial);
+    light.bindPrimitive(shibuyaWardRenderer.material);
+    shibuyaWardRenderer.nightLighting=light;
+    Object.values(shibuyaWardRenderer.groundMats).forEach(m=>light.bindStandard(m));
+    light.bindGroup(shibuyaWardRenderer.scrambleGroup);
+    light.bindGroup(shibuyaWardRenderer.skylineGroup);
+    if(groundLandscape)light.bindStandard(groundLandscape.substrate.material);
+  }).catch(err=>console.warn("Night lighting unavailable; retaining base scene:",err));
+  window.addEventListener("pagehide",ev=>{if(!ev.persisted){nightDisposed=true;nightLighting?.dispose();}},{once:false});
+}
 const shibuyaWardLod = new ShibuyaWardBattleLod(vectorRenderer.envLayer, shibuyaWardRenderer);
 const survey = new ScrambleBattleLod(vectorRenderer.envLayer);
 let directorSight = null;
@@ -3748,6 +3763,7 @@ let lastVisualBenchFrameAt = performance.now();
 let lastComposerRatio = initialArenaRatio;
 const lastSceneRenderInfo = { calls: 0, triangles: 0 };
 function renderArenaFrame() {
+  nightLighting?.update(camera.position.x,camera.position.z,currentScene===SHIBUYA_WARD);
   fpsViewmodelPass.select(cameraMode === "player" && !skillAB.active);
   vectorRenderer.prepareView(camera);
   // Keep the signed-alpha output pass for the entire visible negative slit,
@@ -4510,6 +4526,25 @@ window.__ANIME_ARENA__ = {
   cycleCameraMode,
   visualBench,
   fpsFeel,
+  ...(route.get("nightLight")==="1" && route.get("diag")==="1" ? {
+    nightLightProbe(x,y,z){return nightLighting?{...nightLighting.describe(),
+      sample:nightLighting.field.sampleWorld(x,y,z),calls:lastSceneRenderInfo.calls,triangles:lastSceneRenderInfo.triangles,
+      programs:renderer.info.programs.length,glError:renderer.getContext().getError()}:null;},
+    nightLightComparison(on){nightLighting?.setStrength(on===true);},
+    // Diagnostic only: keep statistics across all composer passes (normally reset per pass).
+    captureNightLight(){
+      const old=renderer.info.autoReset, gl=renderer.getContext();
+      renderer.info.autoReset=false; renderer.info.reset();
+      try{
+        const t=performance.now();renderArenaFrame();
+        const submitWallMs=performance.now()-t;
+        const {calls,triangles}=renderer.info.render;
+        const allProgramsLinked=renderer.info.programs.every(p=>gl.getProgramParameter(p.program,gl.LINK_STATUS));
+        return {png:renderer.domElement.toDataURL("image/png"),calls,triangles,submitWallMs,
+                allProgramsLinked, envSlots:vectorRenderer.getStats().envTotal};
+      } finally { renderer.info.autoReset=old; renderer.info.reset(); }
+    }
+  }:{}),
   captureDataURL() {
     renderArenaFrame();
     return renderer.domElement.toDataURL("image/png");
