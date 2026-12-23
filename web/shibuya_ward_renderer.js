@@ -214,7 +214,8 @@ function buildPolygonLayerMesh(rings, y, material, name) {
 }
 
 export class ShibuyaWardRenderer {
-  constructor(scene) {
+  constructor(scene, surfaceNormals = null) {
+    this.surfaceNormals = surfaceNormals;
     this.scene = scene;
     this.root = new THREE.Group();
     this.root.name = "shibuya-ward-2025-root";
@@ -264,7 +265,7 @@ export class ShibuyaWardRenderer {
       if (this.manifest !== generation) return;
       const g = new THREE.Group();
       g.name = "shibuya-ward-scramble-core";
-      const { blockGroup, decorated } = buildScrambleSurfaces(g, layout, curb, fronts);
+      const { blockGroup, decorated } = buildScrambleSurfaces(g, layout, curb, fronts, this.surfaceNormals);
       for (const { mesh, styled } of decorated) mesh.material = styled;
       this.scrambleGroup = g;
       this.scrambleMeshesById.clear();

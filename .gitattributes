@@ -1,0 +1,2 @@
+# Linear RG8 data must not be treated as UTF-8 or converted by Windows Git.
+web/assets/*.rg8 binary

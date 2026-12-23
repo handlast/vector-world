@@ -201,7 +201,16 @@ const purpleLight = new THREE.PointLight(0xef71ff,0,0,2);
 scene.add(purpleLight);
 scene.background = new THREE.Color(0x03050c);
 scene.fog = new THREE.FogExp2(0x34304b, 0.0072);
-const vectorRenderer = new VectorArenaRenderer(scene);
+// Ward-only opt-in. The default entry loads no additional module or textures.
+// Start loading alongside the arena. A delayed or failed asset never holds
+// up the first world packet, controls, or the original surface materials.
+const surfaceNormals = currentScene === SHIBUYA_WARD && route.get("surfaceNormals") === "1"
+  ? import("./surface_normals.js").then(m => m.loadSurfaceNormals()).catch(error => {
+      console.warn("Surface normals unavailable, using base materials",error);
+      return null;
+    })
+  : null;
+const vectorRenderer = new VectorArenaRenderer(scene, surfaceNormals);
 const macroCityRenderer = new MacroCityRenderer(scene);
 const DetachedBatch = route.get("fractures") === "1"
   ? (await import("./arena/detached_batch.js")).DetachedBatch : null;
@@ -211,7 +220,7 @@ function commitDetached(groups) {
   if (groups?.length && !layer.detached) layer.detached = new DetachedBatch(layer);
   layer.detached?.set(groups, shibuyaWardLod);
 }
-const shibuyaWardRenderer = new ShibuyaWardRenderer(scene);
+const shibuyaWardRenderer = new ShibuyaWardRenderer(scene, surfaceNormals);
 const shibuyaWardLod = new ShibuyaWardBattleLod(vectorRenderer.envLayer, shibuyaWardRenderer);
 const survey = new ScrambleBattleLod(vectorRenderer.envLayer);
 let directorSight = null;

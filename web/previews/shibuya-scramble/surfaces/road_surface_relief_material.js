@@ -7,19 +7,31 @@ export const ROAD_RELIEF_PRESETS=Object.freeze({
   paint: Object.freeze({slot:34,kind:2,height:.002}),
 });
 
-export function roadSurfaceReliefMaterial(registry, key, color, strength) {
+export function roadSurfaceReliefMaterial(registry, key, color, strength, surfaceNormals=null) {
   const layer=ROAD_RELIEF_PRESETS[key];
   const mat=new THREE.MeshStandardMaterial({
     color,roughness:registry[layer.slot*4]/255,metalness:registry[layer.slot*4+1]/255,
     side:THREE.DoubleSide,
   });
+  if (surfaceNormals?.then) {
+    const pending = surfaceNormals;
+    surfaceNormals = null; // never expose an unpopulated sampler
+    pending.then(maps => {
+      if (!maps) return;
+      surfaceNormals = maps;
+      mat.defines.SURFACE_NORMALS=1;
+      mat.needsUpdate=true;
+    });
+  } else if(surfaceNormals) mat.defines.SURFACE_NORMALS=1;
   mat.onBeforeCompile=shader=>{
+    if(surfaceNormals) shader.uniforms.uSurfaceNormals={value:surfaceNormals.texture};
     shader.uniforms.uRoadRelief=strength;
     shader.uniforms.uRoadLayer={value:new THREE.Vector2(layer.kind,layer.height)};
     shader.vertexShader=shader.vertexShader
       .replace("#include <common>","#include <common>\nvarying vec2 vRoadXZ;")
       .replace("#include <begin_vertex>","#include <begin_vertex>\nvRoadXZ=(modelMatrix*vec4(position,1.)).xz;");
     shader.fragmentShader=shader.fragmentShader.replace("#include <common>",`#include <common>
+      ${surfaceNormals?.glsl ?? ""}
       varying vec2 vRoadXZ;
       uniform float uRoadRelief;
       uniform vec2 uRoadLayer;
@@ -69,6 +81,9 @@ export function roadSurfaceReliefMaterial(registry, key, color, strength) {
         diffuseColor.rgb*=mix(1.,tone,uRoadRelief);
       }
     `).replace("#include <normal_fragment_maps>",`#include <normal_fragment_maps>
+      #ifdef SURFACE_NORMALS
+        vec3 micro=surfaceSlope(vec3(vRoadXZ.x,0.,vRoadXZ.y),vec3(0.,1.,0.),${layer.slot},length(vViewPosition));
+      #endif
       if(uRoadRelief>0. && roadMedium>.001){
         float eps=.025;
         float base=heightAt(vRoadXZ,roadMedium,roadFine);
@@ -77,10 +92,13 @@ export function roadSurfaceReliefMaterial(registry, key, color, strength) {
                    *(uRoadLayer.y*uRoadRelief*roadMedium/eps);
         slope=clamp(slope,vec2(-.46),vec2(.46));
         vec3 reliefN=normalize(vec3(-slope.x,1.,-slope.y));
+        #ifdef SURFACE_NORMALS
+          reliefN+=micro*uRoadRelief*roadMedium;
+        #endif
         normal=normalize(mat3(viewMatrix)*reliefN);
       }
     `);
   };
-  mat.customProgramCacheKey=()=>"shibuya-road-surface-relief-v1";
+  mat.customProgramCacheKey=()=>surfaceNormals?"shibuya-road-normals-v1":"shibuya-road-surface-relief-v1";
   return mat;
 }

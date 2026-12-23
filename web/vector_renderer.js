@@ -158,9 +158,6 @@ const FILL_FRAGMENT = /* glsl */ `
     float dist = length(toCam);
     vec3 V = toCam / max(dist, 1e-4);
     vec3 H = normalize(uKeyDir + V);
-    float ndotl = dot(N, uKeyDir);
-    float ndotv = max(dot(N, V), 0.001);
-    float ndoth = max(dot(N, H), 0.0);
     int matId = int(floor(vMat + 0.5));
 
     // 64-Material Data-Driven PBR LUT (6-bit ID 0..63 + 2-bit crack in bits 6..7):
@@ -221,6 +218,18 @@ const FILL_FRAGMENT = /* glsl */ `
     if ((surfState & 2) != 0) { rough = min(rough, 0.14); }
     if ((surfState & 4) != 0) { rough = min(rough, 0.10); metal = max(metal, 0.35); }
 
+    // Only lighting sees the mapped normal. Preserve the geometric face for
+    // pattern coordinates, glass/roof masks, AO, cracks, cuts and silhouettes.
+    vec3 lightN = N;
+#ifdef SURFACE_NORMALS
+    // A slash flag is per voxel, not a face identity. No cut-face mapping.
+    vec3 slope = surfaceSlope(vWorldPos,N,(surfState & 4) == 0 ? slot : -1,dist);
+    lightN = normalize(N+slope);
+#endif
+    float ndotl = dot(lightN, uKeyDir);
+    float ndotv = max(dot(lightN, V), 0.001);
+    float ndoth = max(dot(lightN, H), 0.0);
+
     // Grounded linear albedo + subtle contact AO near street level (prevents floating boxes)
     vec3 albedo = mix(vColor * vColor, vColor, 0.38);
     float groundAO = (abs(N.y) < 0.5) ? mix(0.66, 1.0, smoothstep(0.0, 3.2, vWorldPos.y)) : 1.0;
@@ -240,7 +249,7 @@ const FILL_FRAGMENT = /* glsl */ `
     float fres = pow(1.0 - ndotv, 4.0);
     vec3 F0 = mix(vec3(0.04), albedo, metal);
     vec3 F = F0 + (1.0 - F0) * fres;
-    vec3 R = reflect(-V, N);
+    vec3 R = reflect(-V, lightN);
     vec3 ibl = evalTokyoIBL(R, rough);
     lit += F * ibl * mix(1.05, 0.14, rough) * groundAO;
     lit += F * min(ggxD * 0.18, 2.4) * max(0.0, ndotl + 0.15) * vec3(0.92, 0.95, 1.0);
@@ -920,7 +929,7 @@ export class VectorArenaRenderer {
     }
   }
 
-  constructor(scene) {
+  constructor(scene, surfaceNormals = null) {
     this.scene = scene;
     this.root = new THREE.Group();
     this.root.name = "vector-arena-root";
@@ -937,6 +946,20 @@ export class VectorArenaRenderer {
       fogNear: 180.0,
       fogFar: 620.0,
     });
+
+    if (surfaceNormals) {
+      const fill = this.envLayer.fillMaterial;
+      const activate = maps => {
+        if (!maps) return;
+        fill.defines.SURFACE_NORMALS = 1;
+        fill.uniforms.uSurfaceNormals = { value: maps.texture };
+        fill.fragmentShader = maps.glsl + fill.fragmentShader;
+        fill.needsUpdate = true;
+        fill.addEventListener("dispose", () => maps.texture.dispose());
+      };
+      if (surfaceNormals.then) surfaceNormals.then(activate);
+      else activate(surfaceNormals);
+    }
 
     this.actorLayer = createInstancedLayer({
       capacity: 28000,

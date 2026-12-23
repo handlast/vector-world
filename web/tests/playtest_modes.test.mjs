@@ -15,3 +15,11 @@ test("developer links preserve old course, procedural city and both station-fron
   const urls = menu.LAB_MODES.map(m=>m.url);
   for (const link of ["/?scene=tokyo_10km&play=1","/?scene=rift_7000&play=1","/?scene=shibuya_scramble&play=0","/?scene=shibuya_scramble&fighter=yuta&play=1"]) assert.ok(urls.includes(link));
 });
+
+test("ward launcher preserves explicit normal maps only on opt in", () => {
+  for (const flag of [undefined,false,true]) for (const diag of [false,true]) {
+    const url = new URL(menu.wardMatchUrl("yuta","0",diag,flag), "https://arena.invalid");
+    assert.equal(url.searchParams.get("diag"),diag ? "1" : null);
+    assert.equal(url.searchParams.get("surfaceNormals"),flag ? "1" : null);
+  }
+});

@@ -1,11 +1,12 @@
 // One public arena. A roster selection changes actors, not maps.
-export function wardMatchUrl(fighter = "gojo", play = "1", diag = false) {
+export function wardMatchUrl(fighter = "gojo", play = "1", diag = false, surfaceNormals = false) {
   const query = new URLSearchParams({
     scene: "shibuya_ward_2025",
     fighter: ["gojo", "sukuna", "yuta"].includes(fighter) ? fighter : "gojo",
     play: play === "0" ? "0" : "1",
   });
   if (diag) query.set("diag", "1");
+  if (surfaceNormals === true) query.set("surfaceNormals", "1");
   return "/?" + query;
 }
 

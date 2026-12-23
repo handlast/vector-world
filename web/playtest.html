@@ -128,12 +128,14 @@
   <script type="module">
     import { wardMatchUrl, LAB_MODES, DIRECT_PREVIEWS } from "/playtest_modes.js";
     const lab = location.pathname === "/playtest/lab";
-    const diag = new URLSearchParams(location.search).get("diag") === "1";
+    const params = new URLSearchParams(location.search);
+    const diag = params.get("diag") === "1";
+    const surfaceNormals = params.get("surfaceNormals") === "1";
     const match = document.querySelector("#match"), grid = document.querySelector("#lab");
     match.hidden = lab; grid.hidden = !lab;
     match.addEventListener("submit", e => {
       e.preventDefault();
-      const target = new URL(wardMatchUrl(match.fighter.value, match.play.value, diag), location.origin);
+      const target = new URL(wardMatchUrl(match.fighter.value, match.play.value, diag, surfaceNormals), location.origin);
       if (new URLSearchParams(location.search).get("fractures") === "1") target.searchParams.set("fractures", "1");
       location.assign(target.href);
     });

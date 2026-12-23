@@ -13,14 +13,14 @@ import {buildMaterial1024LutData} from "../../shibuya_materials_lut.js";
 
 
 // Shared by the independent survey viewer and arena; no HUD, camera or render loop.
-export function buildScrambleSurfaces(scene,layout,curbGeometry,exportedAllocations){
+export function buildScrambleSurfaces(scene,layout,curbGeometry,exportedAllocations,surfaceNormals=null){
 const unpacked = buildMaterial1024LutData();
 const material = (id,color) => new THREE.MeshStandardMaterial({
   color, roughness:unpacked[id*4]/255, metalness:unpacked[id*4+1]/255, side:THREE.DoubleSide,
 });
 const roadBump={value:1};
 const pave=roadSurfaceReliefMaterial(unpacked,"granite",0x99958a,roadBump);
-const asphalt=roadSurfaceReliefMaterial(unpacked,"asphalt",0x3c444b,roadBump);
+const asphalt=roadSurfaceReliefMaterial(unpacked,"asphalt",0x3c444b,roadBump,surfaceNormals);
 const paint=roadSurfaceReliefMaterial(unpacked,"paint",0xe5e4d8,roadBump);
 const wall=material(2,0x7a8c99), roof=material(5,0x99a6ad), sourceWall=material(2,0x8f989f);
 function toShape([outer,...holes]){
