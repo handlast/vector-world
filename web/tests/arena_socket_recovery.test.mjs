@@ -218,8 +218,9 @@ test("the arena requests detached ownership only with the visual module enabled"
   assert.match(harness(class {}).sockets[0].url, /[?&]fractures=1(&|$)/);
 });
 
-test("real socket negotiates optional Ward edges and commits remount atomically, without reset", () => {
-  assert.equal(new URL(harness().sockets[0].url).searchParams.has("wardEdges"), false);
+test("real socket defaults to Ward edges, honors explicit rollback and commits remount atomically, without reset", () => {
+  assert.equal(new URL(harness().sockets[0].url).searchParams.get("wardEdges"), "1");
+  assert.equal(new URL(harness(null,"wardEdges=0").sockets[0].url).searchParams.get("wardEdges"), "0");
   const h=harness(null,"wardEdges=1"), ws=h.sockets[0];
   assert.equal(new URL(ws.url).searchParams.get("wardEdges"), "1");
   ws.open(); ws.message(snapshot(1)); ws.message(full());

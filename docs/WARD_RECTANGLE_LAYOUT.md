@@ -1,7 +1,11 @@
-# Bounded Ward rectangle layout trial (off by default)
+# Bounded Ward rectangle layout (default for the Ward arena)
 
-Open `/playtest?wardEdges=1` on the normal server and select a character. Starting
-`/playtest` without the flag uses the original grid. Do not apply a saved ledger
+Open `/playtest` and select a character, or open the Ward arena directly.
+The bounded layout is enabled by default; `?wardEdges=1` selects the same layout.
+Use `/playtest?wardEdges=0` (or `&wardEdges=0` on a direct Ward URL) to
+restore the original grid. This changes neither other scenes nor the defaults for
+normal maps or polygon fragments. New clients explicitly negotiate the layout
+on the game socket; older clients that omit the capability retain the original grid. Do not apply a saved ledger
 from a different layout: the trial starts a new arena, has its own compiled cache,
 and preserves owner/local ordinals only **within the same layout**.
 
