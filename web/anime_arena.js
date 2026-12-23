@@ -221,8 +221,9 @@ function commitDetached(groups) {
   layer.detached?.set(groups, shibuyaWardLod);
 }
 const shibuyaWardRenderer = new ShibuyaWardRenderer(scene, surfaceNormals);
+const useWardNightLight = currentScene === SHIBUYA_WARD && route.get("nightLight") !== "0";
 let nightLighting=null, nightDisposed=false;
-if (currentScene===SHIBUYA_WARD && route.get("nightLight")==="1") {
+if (useWardNightLight) {
   import("./ward_night_light.js").then(m=>m.loadWardNightLight()).then(light=>{
     if(nightDisposed) {light.dispose();return;}
     nightLighting=light;
@@ -4526,7 +4527,7 @@ window.__ANIME_ARENA__ = {
   cycleCameraMode,
   visualBench,
   fpsFeel,
-  ...(route.get("nightLight")==="1" && route.get("diag")==="1" ? {
+  ...(useWardNightLight && route.get("diag")==="1" ? {
     nightLightProbe(x,y,z){return nightLighting?{...nightLighting.describe(),
       sample:nightLighting.field.sampleWorld(x,y,z),calls:lastSceneRenderInfo.calls,triangles:lastSceneRenderInfo.triangles,
       programs:renderer.info.programs.length,glError:renderer.getContext().getError()}:null;},

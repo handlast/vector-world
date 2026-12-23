@@ -7,6 +7,7 @@ import base64
 import hashlib
 import json
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 import tempfile
 
 import numpy as np
@@ -59,8 +60,8 @@ VIEWS = (
 )
 
 
-def select_ward(page, base, enabled):
-    page.goto(base.rstrip("/") + "/playtest?diag=1" + ("&nightLight=1" if enabled else ""),
+def select_ward(page, base, enabled=None):
+    page.goto(base.rstrip("/") + "/playtest?diag=1" + ("" if enabled is None else f"&nightLight={int(enabled)}"),
               wait_until="domcontentloaded")
     page.locator("#match button").click(no_wait_after=True)
     page.wait_for_function("""window.__ANIME_ARENA__?.ready &&
@@ -79,7 +80,8 @@ def capture(args):
         page = browser.new_page(viewport={"width": 512, "height": 288})
         page.on("pageerror", lambda err: errors.append(str(err)))
         page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
-        select_ward(page, args.base_url, True)
+        select_ward(page, args.base_url)
+        report["default_url"] = page.url
         page.wait_for_function("__ANIME_ARENA__.nightLightProbe?.(0,0,0)", timeout=30000)
         report["renderer"] = page.evaluate("""()=>{const gl=document.querySelector('canvas').getContext('webgl2');
           const e=gl.getExtension('WEBGL_debug_renderer_info');return gl.getParameter(e?e.UNMASKED_RENDERER_WEBGL:gl.RENDERER)}""")
@@ -102,14 +104,26 @@ def capture(args):
             report["views"].append(result)
             (out/"report.json").write_text(json.dumps(report,indent=2))
         page.close()
-        page=browser.new_page(viewport={"width":480,"height":270})
-        urls=[];page.on("request",lambda req:urls.append(req.url))
-        select_ward(page,args.base_url,False)
-        report["default"]={"url":page.url,"night_module_requests":[u for u in urls if "night_light" in u],
-                           "has_probe":page.evaluate("typeof __ANIME_ARENA__.nightLightProbe !== 'undefined'")}
+        for enabled in (True, False):
+            page=browser.new_page(viewport={"width":480,"height":270})
+            urls=[];page.on("request",lambda req:urls.append(req.url))
+            select_ward(page,args.base_url,enabled)
+            if enabled:
+                page.wait_for_function("__ANIME_ARENA__.nightLightProbe?.(0,0,0)?.active", timeout=30000)
+            mode="explicit_on" if enabled else "explicit_off"
+            report[mode]={"url":page.url,"night_module_requests":[u for u in urls if "night_light" in u],
+                          "has_probe":page.evaluate("typeof __ANIME_ARENA__.nightLightProbe !== 'undefined'")}
+            page.close()
         browser.close()
     report["errors"]=errors
-    report["pass"]=report["sampler"]["error"]==0 and report["sampler"]["max_error"]<=2 and not errors and not report["default"]["has_probe"] and not report["default"]["night_module_requests"] and all(
+    def flag(url):
+        return parse_qs(urlsplit(url).query).get("nightLight")
+    route_pass=(flag(report["default_url"]) is None
+                and flag(report["explicit_on"]["url"])==["1"]
+                and report["explicit_on"]["has_probe"] and bool(report["explicit_on"]["night_module_requests"])
+                and flag(report["explicit_off"]["url"])==["0"]
+                and not report["explicit_off"]["has_probe"] and not report["explicit_off"]["night_module_requests"])
+    report["pass"]=report["sampler"]["error"]==0 and report["sampler"]["max_error"]<=2 and not errors and route_pass and all(
         row["restored"] and (row["changed"]==0 if row["name"]=="sky-control" else row["difference_gte_8"]>0)
         and len({(r["calls"],r["triangles"]) for r in row["runs"]})==1
         and all(r["probe"]["glError"]==0 and r["allProgramsLinked"] for r in row["runs"]) for row in report["views"])
