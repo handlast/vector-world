@@ -173,7 +173,10 @@ if (currentScene === SHIBUYA_WARD) {
   ui.scene.hidden = true;
   pairToggle.hidden = true;
   $("#ab-toggle").hidden = true;
-  $("#playtest-hub-link").href = "/playtest" + (route.get("diag")==="1" ? "?diag=1" : "");
+  const hub = new URL("/playtest", location.origin);
+  if (route.get("diag")==="1") hub.searchParams.set("diag","1");
+  if (["0","1"].includes(route.get("shellIndex"))) hub.searchParams.set("shellIndex",route.get("shellIndex"));
+  $("#playtest-hub-link").href = hub.pathname + hub.search;
 }
 const captureMode = route.has("capture");
 const opensAsPlayer = courseMatch ? route.get("play")!=="0" : route.get("play") === "1";
@@ -3151,7 +3154,7 @@ function connectWebSocket() {
   // Explicit negotiation keeps older clients on the axis-aligned protocol.
   // Retain the Ward preference for this socket if a lab scene switches to Ward.
   const wardEdges = route.get("wardEdges") === "0" ? "0" : "1";
-  const connection = new WebSocket(`${protocol}://${location.host}/ws?vector=1&materials=1024&surfaceDelta=1&wardEdges=${wardEdges}${DetachedBatch?"&fractures=1":""}${freezeDiag.isEnabled()?"&diag=1":""}&scene=${encodeURIComponent(requestedSurveyScene || currentScene)}${pairMatch?"&fighter=yuta"+(opensAsPlayer?"&pilot=1":""):courseMatch&&opensAsPlayer?"&pilot=1":""}`);
+  const connection = new WebSocket(`${protocol}://${location.host}/ws?vector=1&materials=1024&surfaceDelta=1&wardEdges=${wardEdges}${["0","1"].includes(route.get("shellIndex"))?"&shellIndex="+route.get("shellIndex"):""}${DetachedBatch?"&fractures=1":""}${freezeDiag.isEnabled()?"&diag=1":""}&scene=${encodeURIComponent(requestedSurveyScene || currentScene)}${pairMatch?"&fighter=yuta"+(opensAsPlayer?"&pilot=1":""):courseMatch&&opensAsPlayer?"&pilot=1":""}`);
   socket = connection;
   freezeDiag.boundary();
   if (previous && previous.readyState < 2) previous.close();

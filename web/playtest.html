@@ -137,6 +137,7 @@
       e.preventDefault();
       const target = new URL(wardMatchUrl(match.fighter.value, match.play.value, diag, surfaceNormals), location.origin);
       if (["0", "1"].includes(params.get("nightLight"))) target.searchParams.set("nightLight", params.get("nightLight"));
+      if (["0", "1"].includes(params.get("shellIndex"))) target.searchParams.set("shellIndex", params.get("shellIndex"));
       if (["0", "1"].includes(params.get("wardEdges"))) target.searchParams.set("wardEdges", params.get("wardEdges"));
       if (new URLSearchParams(location.search).get("fractures") === "1") target.searchParams.set("fractures", "1");
       location.assign(target.href);

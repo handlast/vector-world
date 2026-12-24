@@ -235,6 +235,107 @@ class ChunkDestructionLedger:
 
 
 WARD_ORIENTED_LAYOUT = ContextVar("ward_oriented_layout", default=False)
+WARD_SHELL_SPATIAL_INDEX = ContextVar("ward_shell_spatial_index", default=False)
+
+DEFAULT_CLOSED_SHELL_CACHE_LIMIT = 64
+DEFAULT_SHELL_INDEX_CELL_SIZE = 128.0
+MAX_LOCAL_SHELL_RADIUS = 256.0
+
+
+def _ring_aabb(
+    ring, cx: float, cz: float, half_w: float, half_d: float
+) -> tuple[float, float, float, float]:
+    if ring:
+        xs = [float(p[0]) for p in ring]
+        zs = [float(p[1]) for p in ring]
+        return (min(xs), max(xs), min(zs), max(zs))
+    return (cx - half_w, cx + half_w, cz - half_d, cz + half_d)
+
+
+class InteriorShellSpatialIndex:
+    """Lightweight 2D grid index over visited interior shell metadata (zero voxel arrays)."""
+
+    def __init__(self, cell_size: float = DEFAULT_SHELL_INDEX_CELL_SIZE):
+        self.cell_size = max(16.0, float(cell_size))
+        self.metas: dict[str, CompiledBuildingMeta] = {}
+        self._meta_cells: dict[str, tuple[tuple[int, int], ...]] = {}
+        self._meta_center_cell: dict[str, tuple[int, int]] = {}
+        self._grid: dict[tuple[int, int], list[str]] = {}
+        self._center_grid: dict[tuple[int, int], list[str]] = {}
+        self._large_radius_ids: set[str] = set()
+        self.max_local_radius: float = 0.0
+
+    def _cell(self, coord: float) -> int:
+        return math.floor(coord / self.cell_size)
+
+    def _remove_id(self, bldg_id: str) -> None:
+        old_cells = self._meta_cells.pop(bldg_id, ())
+        for ck in old_cells:
+            bucket = self._grid.get(ck)
+            if bucket is not None:
+                try:
+                    bucket.remove(bldg_id)
+                except ValueError:
+                    pass
+                if not bucket:
+                    del self._grid[ck]
+        old_center = self._meta_center_cell.pop(bldg_id, None)
+        if old_center is not None:
+            bucket = self._center_grid.get(old_center)
+            if bucket is not None:
+                try:
+                    bucket.remove(bldg_id)
+                except ValueError:
+                    pass
+                if not bucket:
+                    del self._center_grid[old_center]
+        self._large_radius_ids.discard(bldg_id)
+
+    def upsert(self, meta: CompiledBuildingMeta) -> None:
+        bid = meta.bldg_id
+        if bid in self.metas:
+            self._remove_id(bid)
+        self.metas[bid] = meta
+        x0, x1, z0, z1 = _ring_aabb(meta.footprint_ring, meta.cx, meta.cz, meta.half_w, meta.half_d)
+        ix0, ix1 = self._cell(x0), self._cell(x1)
+        iz0, iz1 = self._cell(z0), self._cell(z1)
+        cells: list[tuple[int, int]] = []
+        for ix in range(ix0, ix1 + 1):
+            for iz in range(iz0, iz1 + 1):
+                ck = (ix, iz)
+                cells.append(ck)
+                self._grid.setdefault(ck, []).append(bid)
+        self._meta_cells[bid] = tuple(cells)
+        cck = (self._cell(meta.cx), self._cell(meta.cz))
+        self._meta_center_cell[bid] = cck
+        self._center_grid.setdefault(cck, []).append(bid)
+        r = float(meta.interior_preload_radius)
+        if r > MAX_LOCAL_SHELL_RADIUS:
+            self._large_radius_ids.add(bid)
+        elif r > self.max_local_radius:
+            self.max_local_radius = r
+
+    def query_point(self, x: float, z: float) -> list[str]:
+        bucket = self._grid.get((self._cell(x), self._cell(z)))
+        return list(bucket) if bucket else []
+
+    def query_radius(self, x: float, z: float, extra_radius: float = 0.0) -> set[str]:
+        radius = self.max_local_radius + max(0.0, float(extra_radius))
+        out: set[str] = set()
+        if radius > 0.0 or self._center_grid:
+            ix0, ix1 = self._cell(x - radius), self._cell(x + radius)
+            iz0, iz1 = self._cell(z - radius), self._cell(z + radius)
+            for ix in range(ix0, ix1 + 1):
+                for iz in range(iz0, iz1 + 1):
+                    bucket = self._center_grid.get((ix, iz))
+                    if bucket:
+                        out.update(bucket)
+        if self._large_radius_ids:
+            out.update(self._large_radius_ids)
+        return out
+
+    def __len__(self) -> int:
+        return len(self.metas)
 
 
 class ShibuyaWardPack:
@@ -248,13 +349,22 @@ class ShibuyaWardPack:
         target = (pack_dir or DEFAULT_PACK_DIR).resolve()
         key = str(target)
         cached = cls._instance_cache.get(key)
-        if cached is not None:
-            return cached
-        inst = cls(target)
-        cls._instance_cache[key] = inst
-        return inst
+        if cached is None:
+            cached = cls(target, shell_spatial_index=False)
+            cls._instance_cache[key] = cached
+        # Experimental layouts own caches. Resolve the flag once, not at
+        # arbitrary later calls after a ContextVar token is restored.
+        if WARD_SHELL_SPATIAL_INDEX.get():
+            return cached._fresh_shell_session()
+        return cached
 
-    def __init__(self, pack_dir: Path):
+    def __init__(
+        self,
+        pack_dir: Path,
+        *,
+        shell_spatial_index: bool | None = None,
+        closed_shell_cache_limit: int = DEFAULT_CLOSED_SHELL_CACHE_LIMIT,
+    ):
         self.pack_dir = pack_dir
         m_path = pack_dir / "shibuya_ward_2025_manifest.json.gz"
         c_path = pack_dir / "shibuya_ward_2025_chunks.json.gz"
@@ -276,15 +386,97 @@ class ShibuyaWardPack:
         self._scramble_floor_cache = None
         self.interior_registry = ward_interiors.default_registry()
         self._interior_rings: dict[str, list] = {}
-        self._closed_interior_shells: dict[str, tuple] = {}
+        self._closed_interior_shells: OrderedDict[str, tuple] = OrderedDict()
+        self._closed_shell_cache_limit = max(4, int(closed_shell_cache_limit))
+        self._pinned_closed_shell_ids: set[str] = set()
+        self._shell_spatial_index_override = bool(WARD_SHELL_SPATIAL_INDEX.get()) if shell_spatial_index is None else bool(shell_spatial_index)
+        self._interior_shell_index = InteriorShellSpatialIndex()
+        self._raw_building_lookup: dict[tuple[str, str], dict] = {}
+        self.closed_shell_evictions: int = 0
+        self.closed_shell_reloads: int = 0
+        self.last_occupied_candidates: int = 0
         self._room_arrays_cache: OrderedDict = OrderedDict()
         self._room_arrays_cache_limit = 32
+
+    def shell_spatial_index_enabled(self) -> bool:
+        return self._shell_spatial_index_override
+
+    def _fresh_shell_session(self):
+        # Only immutable map sources may be shared. Compiled geometry and
+        # owner/local ordinal metadata are not reusable between layouts.
+        pack = copy.copy(self)
+        pack._shell_spatial_index_override = True
+        pack._compiled_cache = OrderedDict()
+        pack._core_parts = None
+        pack._interior_rings = {}
+        pack._closed_interior_shells = OrderedDict()
+        pack._pinned_closed_shell_ids = set()
+        pack._interior_shell_index = InteriorShellSpatialIndex()
+        pack._raw_building_lookup = {}
+        pack._room_arrays_cache = OrderedDict()
+        pack.closed_shell_evictions = pack.closed_shell_reloads = pack.last_occupied_candidates = 0
+        return pack
+
+    def _evict_closed_interior_shells(self) -> None:
+        if not self.shell_spatial_index_enabled():
+            return
+        if len(self._closed_interior_shells) <= self._closed_shell_cache_limit:
+            return
+        evict_keys: list[str] = []
+        excess = len(self._closed_interior_shells) - self._closed_shell_cache_limit
+        for k in self._closed_interior_shells:
+            if len(evict_keys) >= excess:
+                break
+            if k in self._pinned_closed_shell_ids:
+                continue
+            evict_keys.append(k)
+        for k in evict_keys:
+            self._closed_interior_shells.pop(k, None)
+            self.closed_shell_evictions += 1
+
+    def get_closed_interior_shell(self, bldg_id: str, *, chunk_key: str = "") -> tuple | None:
+        cached = self._closed_interior_shells.get(bldg_id)
+        if cached is not None:
+            if self.shell_spatial_index_enabled():
+                self._closed_interior_shells.move_to_end(bldg_id)
+            return cached
+        if not self.shell_spatial_index_enabled():
+            return None
+        meta = self._interior_shell_index.metas.get(bldg_id)
+        ck = chunk_key or (meta.chunk_key if meta is not None else "")
+        rec = self._raw_building_lookup.get((ck, bldg_id))
+        if rec is None and ck in self.raw_chunks:
+            for cand in self.raw_chunks[ck].get("b", ()):
+                if cand["id"] == bldg_id:
+                    rec = cand
+                    self._raw_building_lookup[(ck, bldg_id)] = rec
+                    break
+        # Even when core has >cache_limit rooms, one requested shell is
+        # transiently pinned while its exact source geometry is regenerated.
+        # Mounted arrays are copied: no persistent pin depends on a live slot.
+        self._pinned_closed_shell_ids.add(bldg_id)
+        try:
+            if rec is not None:
+                self._compile_ward_building(rec, ck)
+            elif meta is not None and meta.is_scramble:
+                self._compile_scramble_shells()
+            else:
+                return None
+            self.closed_shell_reloads += 1
+            out = self._closed_interior_shells.get(bldg_id)
+            if out is None:
+                raise RuntimeError(f"closed interior shell absent after regeneration: {bldg_id}")
+            self._closed_interior_shells.move_to_end(bldg_id)
+            return out
+        finally:
+            self._pinned_closed_shell_ids.discard(bldg_id)
+            self._evict_closed_interior_shells()
 
     # A session owns its layout and compiled local ordinals. Never mutate the
     # shared legacy pack or learn directions later as flight paths diverge.
     def oriented_session(self, x, z):
         from building_frames import rectangle_lattice
-        pack = copy.copy(self)
+        pack = self._fresh_shell_session() if self.shell_spatial_index_enabled() else copy.copy(self)
         pack._compiled_cache = OrderedDict()
         pack.frame_bases = [np.eye(3)]
         pack.oriented_owners = {}
@@ -490,10 +682,15 @@ class ShibuyaWardPack:
             has_interior=True, interior_preload_radius=meta.interior_preload_radius,
             entrance_support_slots=meta.entrance_support_slots,
         )
+        if self.shell_spatial_index_enabled():
+            self._interior_shell_index.upsert(closed_meta)
         self._closed_interior_shells[pid] = (
             closed_meta, pos_closed, nrm_closed, col_closed, mat_closed,
             np.full(len(pos_closed), cell, dtype=np.float32), pids_closed,
         )
+        if self.shell_spatial_index_enabled():
+            self._closed_interior_shells.move_to_end(pid)
+            self._evict_closed_interior_shells()
         meta.local_stop = len(pos_open)
         return pos_open, nrm_open, col_open, mat_open, pids_open
 
@@ -699,6 +896,8 @@ class ShibuyaWardPack:
         )
         interior_tmpl = self.interior_registry.get(meta.bldg_id)
         if interior_tmpl is not None:
+            if self.shell_spatial_index_enabled():
+                self._raw_building_lookup[(chunk_key, meta.bldg_id)] = rec
             pos, nrm, col, mat, pids = self._apply_interior_shell_split(
                 meta.bldg_id, meta, [ring], cell, wall_n, pos, nrm, col, mat, pids, interior_tmpl
             )
@@ -714,6 +913,19 @@ class ShibuyaWardPack:
         if self._core_parts is None and any(max(abs(ox), abs(oz)) < 160.0 for ox, oz in occupied_points):
             self._core_parts = self._compile_scramble_shells()
         occupied: dict[str, str] = {}
+        if self.shell_spatial_index_enabled():
+            checked: set[str] = set()
+            for ox, oz in occupied_points:
+                for pid in self._interior_shell_index.query_point(ox, oz):
+                    if pid in occupied:
+                        continue
+                    checked.add(pid)
+                    meta = self._interior_shell_index.metas.get(pid)
+                    if meta is not None and meta.footprint_ring and _point_in_ring(meta.footprint_ring, ox, oz):
+                        occupied[pid] = meta.chunk_key
+            self.last_occupied_candidates = len(checked)
+            return occupied
+        self.last_occupied_candidates = len(self._closed_interior_shells)
         for pid, (meta, *_) in self._closed_interior_shells.items():
             if meta.footprint_ring and any(_point_in_ring(meta.footprint_ring, ox, oz) for ox, oz in occupied_points):
                 occupied[pid] = meta.chunk_key
@@ -817,6 +1029,7 @@ class ShibuyaWardStreamer:
         self.swap_count: int = 0
         self.last_swap_ms: float = 0.0
         self.last_interior_load_ms: float = 0.0
+        self.last_transition_candidates: int = 0
         self.swap_times_ms: list[float] = []
         # Reusable contiguous scratch buffers for zero-allocation chunk swaps
         self._buf_pos = np.zeros((ENV_POOL_CAPACITY, 3), dtype=np.float32)
@@ -850,6 +1063,7 @@ class ShibuyaWardStreamer:
         self.swap_count = 0
         self.last_swap_ms = 0.0
         self.last_interior_load_ms = 0.0
+        self.last_transition_candidates = 0
         self.swap_times_ms.clear()
 
     def point_chunk(self, x: float, z: float) -> tuple[int, int]:
@@ -1074,8 +1288,12 @@ class ShibuyaWardStreamer:
                 b.has_interior
                 and (room_occupied or math.hypot(b.cx - x, b.cz - z) <= room_threshold)
             )
-            if b.has_interior and not near_room and b.bldg_id in self.pack._closed_interior_shells:
-                b, bp, bn, bc, bm, bs, bi = self.pack._closed_interior_shells[b.bldg_id]
+            if b.has_interior and not near_room:
+                closed_shell = self.pack.get_closed_interior_shell(b.bldg_id, chunk_key=b.chunk_key)
+                if closed_shell is not None:
+                    b, bp, bn, bc, bm, bs, bi = closed_shell
+                elif self.pack.shell_spatial_index_enabled():
+                    raise RuntimeError(f"cannot mount unready interior without closed shell: {b.bldg_id}")
             needed = len(bp)
             rec = self.ledger.get(b.chunk_key, b.bldg_id)
             dmg_ratio = self.ledger.damaged_ratio(b.chunk_key, b.bldg_id) if rec is not None else 0.0
@@ -1160,6 +1378,35 @@ class ShibuyaWardStreamer:
         occupied_points: tuple[tuple[float, float], ...] | list[tuple[float, float]] = (),
     ) -> bool:
         """Return True when crossing an interior's preload/exit threshold requires swapping closed/open shells."""
+        if self.pack.shell_spatial_index_enabled():
+            idx = self.pack._interior_shell_index
+            candidates = idx.query_radius(x, z, extra_radius=hysteresis_m)
+            candidates.update(idx.query_point(x, z))
+            for ox, oz in occupied_points:
+                candidates.update(idx.query_point(ox, oz))
+            candidates.update(self.active_room_ids)
+            self.last_transition_candidates = len(candidates)
+            for pid in candidates:
+                meta = idx.metas.get(pid)
+                if meta is None:
+                    continue
+                d = math.hypot(meta.cx - x, meta.cz - z)
+                is_open = pid in self.active_room_ids
+                occupied = bool(
+                    meta.footprint_ring
+                    and (
+                        _point_in_ring(meta.footprint_ring, x, z)
+                        or any(_point_in_ring(meta.footprint_ring, ox, oz) for ox, oz in occupied_points)
+                    )
+                )
+                if not is_open and (occupied or d <= meta.interior_preload_radius):
+                    entry = self.registry.get(pid)
+                    if entry is None or entry.tier == BuildingTier.DESTRUCTIBLE_ENTITY:
+                        return True
+                elif is_open and not occupied and d > meta.interior_preload_radius + hysteresis_m:
+                    return True
+            return False
+        self.last_transition_candidates = len(self.pack._closed_interior_shells)
         for pid, (meta, *_) in self.pack._closed_interior_shells.items():
             d = math.hypot(meta.cx - x, meta.cz - z)
             is_open = pid in self.active_room_ids

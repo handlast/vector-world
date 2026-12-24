@@ -285,8 +285,9 @@ def _actor_scale_bytes(actor, valid_bounds, active_mask):
 class ArenaBridge:
     """Own one authoritative duel simulation and serialize its render state."""
 
-    def __init__(self, scene_id: str = "shibuya_crossing", *, materials1024=False, fighter="gojo", pilot=False, furniture_enabled=True, ward_oriented=False, diag: bool | None = None):
+    def __init__(self, scene_id: str = "shibuya_crossing", *, materials1024=False, fighter="gojo", pilot=False, furniture_enabled=True, ward_oriented=False, shell_index: bool | None = None, diag: bool | None = None):
         self.ward_oriented = bool(ward_oriented)
+        self.shell_index = bool(shibuya_ward.WARD_SHELL_SPATIAL_INDEX.get() if shell_index is None else shell_index)
         self.pilot = pilot
         self.fighter = fighter
         self.materials1024 = materials1024
@@ -348,6 +349,7 @@ class ArenaBridge:
         duel = sweep_course.FIGHTER if scene_id == sweep_course.SCENE else (
             "yuta" if self.fighter == "yuta" else "shinjuku")
         token = shibuya_ward.WARD_ORIENTED_LAYOUT.set(True) if self.ward_oriented else None
+        shell_token = shibuya_ward.WARD_SHELL_SPATIAL_INDEX.set(self.shell_index)
         _prev_furn = shibuya_ward.DEFAULT_FURNITURE_ENABLED
         shibuya_ward.DEFAULT_FURNITURE_ENABLED = self.furniture_enabled
         try:
@@ -363,6 +365,7 @@ class ArenaBridge:
             )
         finally:
             shibuya_ward.DEFAULT_FURNITURE_ENABLED = _prev_furn
+            shibuya_ward.WARD_SHELL_SPATIAL_INDEX.reset(shell_token)
             if token is not None:
                 shibuya_ward.WARD_ORIENTED_LAYOUT.reset(token)
         if self.pilot and self.game.duel_preset == "yuta":
@@ -1790,6 +1793,15 @@ class ArenaBridge:
                 else {"total_rules": 100, "clashes_resolved": 0}
             ),
             "director": self.director.serialize(),
+            **({"room_shell_index": {
+                "enabled": self._ward_streamer.pack.shell_spatial_index_enabled(),
+                "retained_shells": len(self._ward_streamer.pack._closed_interior_shells),
+                "indexed_shells": len(self._ward_streamer.pack._interior_shell_index),
+                "occupied_candidates": self._ward_streamer.pack.last_occupied_candidates,
+                "transition_candidates": self._ward_streamer.last_transition_candidates,
+                "evictions": self._ward_streamer.pack.closed_shell_evictions,
+                "reloads": self._ward_streamer.pack.closed_shell_reloads,
+            }} if self._ward_streamer is not None and self.shell_index else {}),
             "vector_stats": {
                 "env_total": self._vector_env_count,
                 "env_destroyed": max(0, self._vector_env_destroyed - (
@@ -3063,6 +3075,7 @@ async def _serve_arena_socket(websocket: WebSocket):
     bridge = ArenaBridge(initial_scene, materials1024=websocket.query_params.get("materials") == "1024",
                          diag=diag_flag,
                          ward_oriented=vector_stream and websocket.query_params.get("wardEdges") == "1",
+                         shell_index=vector_stream and websocket.query_params.get("shellIndex") == "1",
                          **({"fighter": websocket.query_params.get("fighter"), "pilot": websocket.query_params.get("pilot") == "1"}
                             if websocket.query_params.get("fighter") == "yuta" or initial_scene == sweep_course.SCENE else {}))
     fractures = vector_stream and websocket.query_params.get("fractures") == "1"
