@@ -1,0 +1,19 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><title>TW 成品级构件表现</title>
+<style>*{box-sizing:border-box}body{background:#222d37;color:#fff;margin:0;font:14px system-ui;height:100svh;display:flex;flex-direction:column}
+header,footer{padding:6px 12px}header{display:flex;gap:8px;flex-wrap:wrap;align-items:center}button,select{font:inherit}
+canvas{width:100%;height:100%;display:block;touch-action:none}main{min-height:64px;flex:1;position:relative}
+#perf{position:absolute;left:8px;bottom:8px;background:#000a;padding:4px 8px;border-radius:4px;font:12px ui-monospace,Consolas,monospace;pointer-events:none}
+details{position:relative}summary{cursor:pointer;padding:2px 6px;background:#33414e;border-radius:4px}
+#features{position:absolute;z-index:3;top:26px;left:0;background:#1b252fee;padding:8px 12px;border-radius:6px;display:grid;grid-template-columns:repeat(2,max-content);gap:2px 18px;min-width:330px}
+body.capture header,body.capture footer,body.capture #perf{display:none}body.capture main{position:fixed;inset:0}</style>
+<script type="importmap">{"imports":{"three":"/vendor/three/build/three.module.min.js","three/addons/":"/vendor/three/examples/jsm/"}}</script>
+<header><strong>TW 成品级构件</strong>
+<select id="sample" aria-label="建筑"></select>
+<select id="view" aria-label="视图"><option value="F">C · 成品表现</option><option value="B">B · 构件基线（原版）</option><option value="A">A · 原向量建筑＋连续材质</option></select>
+<select id="preset" aria-label="时间"></select>
+<select id="cam" aria-label="机位"><option value="">机位…</option><option value="far">远</option><option value="mid">中</option><option value="near">近</option><option value="door">门洞</option><option value="roof">屋顶</option><option value="window">窗框</option><option value="seam">漫反射接缝</option></select>
+<button id="reset">还原视角</button><button id="seed">切换设计种子</button>
+<label><input id="anim" type="checkbox" checked> 动画</label>
+<details><summary>功能开关</summary><div id="features"></div></details></header>
+<main><canvas></canvas><div id="perf">…</div></main><footer id="status">正在读取原标本…</footer>
+<script type="module" src="app.mjs"></script></html>
