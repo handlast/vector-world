@@ -14,6 +14,7 @@
       --muted: #9ab0d0;
       --accent: #5cf4ff;
       --warn: #ffb84d;
+      --off: #8a9bb8;
     }
     * { box-sizing: border-box; }
     body {
@@ -24,7 +25,7 @@
       font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
       padding: 32px 20px 48px;
     }
-    main { max-width: 1040px; margin: 0 auto; }
+    main { max-width: 720px; margin: 0 auto; }
     header { margin-bottom: 24px; }
     h1 { margin: 0 0 8px; font-size: 28px; letter-spacing: 0.04em; }
     .lead { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.6; }
@@ -57,13 +58,16 @@
     .badges { display: flex; flex-wrap: wrap; gap: 6px; }
     .badge {
       font-size: 11px;
-      padding: 3px 8px;
+      padding: 2px 8px;
       border-radius: 999px;
       border: 1px solid #354b72;
       color: #c7dcff;
       background: rgba(92, 244, 255, 0.08);
+      white-space: nowrap;
     }
-    .badge.camera { border-color: #4f3d7a; color: #e1ccff; background: rgba(173, 128, 255, 0.12); }
+    .badge.active { border-color: rgba(92, 244, 255, 0.65); color: #5cf4ff; background: rgba(92, 244, 255, 0.14); }
+    .badge.process { border-color: rgba(255, 184, 77, 0.55); color: #ffd48a; background: rgba(255, 184, 77, 0.1); }
+    .badge.unavailable { border-color: rgba(138, 155, 184, 0.45); color: #b7c3d6; background: rgba(138, 155, 184, 0.08); }
     .card h2 { margin: 0; font-size: 18px; }
     .sub { margin: 0; font-size: 13px; color: #c7d6ee; }
     .note { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.5; flex: 1; }
@@ -79,6 +83,94 @@
       font-weight: 700;
       font-size: 13px;
       text-decoration: none;
+      border: 0;
+      cursor: pointer;
+    }
+    .btn-ghost {
+      padding: 4px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.03);
+      color: var(--text);
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .btn-ghost:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+    .btn-ghost:disabled { opacity: 0.45; cursor: not-allowed; }
+    .exp-panel {
+      margin: 4px 0 0;
+      padding: 12px 14px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: rgba(7, 11, 20, 0.55);
+      display: grid;
+      gap: 10px;
+    }
+    .exp-panel legend {
+      padding: 0 6px;
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .exp-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .exp-check {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      color: var(--text);
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .exp-check input { margin-top: 2px; accent-color: var(--accent); }
+    .exp-list {
+      display: grid;
+      gap: 6px;
+      padding-left: 4px;
+    }
+    .exp-item {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .exp-item .exp-check { font-size: 12px; color: #dbe7fa; }
+    .exp-item-note { font-size: 11px; color: var(--muted); margin-left: 22px; }
+    .exp-extra {
+      border-top: 1px solid var(--border);
+      padding-top: 8px;
+      display: grid;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .exp-extra summary { cursor: pointer; color: #c7d6ee; }
+    .exp-block {
+      margin-top: 6px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: rgba(16, 23, 40, 0.75);
+      border: 1px solid #22304a;
+      display: grid;
+      gap: 4px;
+    }
+    .exp-block code {
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11px;
+      color: #c8f9ff;
+      background: #060a12;
+      padding: 4px 6px;
+      border-radius: 4px;
+      overflow-x: auto;
+      white-space: pre;
     }
     .direct {
       font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
@@ -99,14 +191,11 @@
       font-size: 13px;
       color: var(--muted);
     }
-    footer a { color: var(--accent); text-decoration: none; }
+    footer a { color: var(--accent); text-decoration: none; margin-right: 12px; }
     footer a:hover { text-decoration: underline; }
     select, button { font: inherit; }
     label { display: grid; gap: 6px; color: var(--muted); }
     select { color: var(--text); background: var(--bg); padding: 10px; border: 1px solid var(--border); border-radius: 6px; }
-    .launch { border: 0; cursor: pointer; }
-    main { max-width: 720px; }
-    footer a { margin-right: 12px; }
     [hidden] { display: none !important; }
   </style>
 </head>
@@ -119,6 +208,26 @@
       <input type="hidden" name="scene" value="shibuya_ward_2025">
       <label>选择角色或观战主角<select name="fighter"><option value="gojo">五条悟</option><option value="sukuna">两面宿傩</option><option value="yuta">乙骨忧太 × 里香</option></select></label>
       <label>视角<select name="play"><option value="1">第一人称 · 手操</option><option value="0">导演镜头 · 双方 AI</option></select></label>
+      <fieldset class="exp-panel" id="experience-panel">
+        <legend>新版操作体验（可选 · 旧默认保持不变）</legend>
+        <div class="exp-head">
+          <label class="exp-check">
+            <input type="checkbox" id="exp-master">
+            <span><strong>启用新版操作体验</strong>（5 项已接入开关）</span>
+          </label>
+          <div class="badges">
+            <span class="badge" id="exp-status">当前：旧默认</span>
+            <button type="button" class="btn-ghost" id="exp-legacy-btn" title="关闭此面板五项开关，不改原有调试或自定义参数">一键回旧模式</button>
+          </div>
+        </div>
+        <div class="exp-list" id="exp-list"></div>
+        <p class="note" id="exp-defaults"></p>
+        <details class="exp-extra" id="exp-boundary">
+          <summary>进程级配置与未接入项（真实状态说明）</summary>
+          <div id="exp-process-list"></div>
+          <div id="exp-unavailable-list"></div>
+        </details>
+      </fieldset>
       <p class="note">涩谷区实景轮廓；无实测资料的店铺室内及普通建筑外观按游戏规则生成。</p>
       <button class="launch" type="submit">进入涩谷</button>
     </form>
@@ -126,29 +235,174 @@
     <footer><a id="switch-page" href="/playtest/lab">开发测试</a><span id="previews"></span></footer>
   </main>
   <script type="module">
-    import { wardMatchUrl, LAB_MODES, DIRECT_PREVIEWS } from "/playtest_modes.js";
+    import {
+      wardMatchUrl,
+      LAB_MODES,
+      DIRECT_PREVIEWS,
+      EXPERIENCE_OPT_IN_FLAGS,
+      ALWAYS_ON_DEFAULTS,
+      PROCESS_LEVEL_CONFIGS,
+      UNAVAILABLE_FEATURES,
+      readExperienceState,
+      applyExperienceFlags,
+      clearExperienceFlags,
+      carryWardHubOptions,
+    } from "/playtest_modes.js";
     import { carryFpsAimOptions } from "/arena/fps_aim_response.js";
     const lab = location.pathname === "/playtest/lab";
     const params = new URLSearchParams(location.search);
     const diag = params.get("diag") === "1";
-    const surfaceNormals = params.get("surfaceNormals") === "1";
+    let surfaceNormals = params.get("surfaceNormals") === "1";
     const match = document.querySelector("#match"), grid = document.querySelector("#lab");
     match.hidden = lab; grid.hidden = !lab;
+    const link = document.querySelector("#switch-page");
+
+    function syncHubLink() {
+      const target = new URL(lab ? "/playtest" : "/playtest/lab", location.origin);
+      carryWardHubOptions(params, target.searchParams);
+      link.href = target.pathname + target.search;
+    }
+
+    const expMaster = document.querySelector("#exp-master");
+    const expStatus = document.querySelector("#exp-status");
+    const expLegacyBtn = document.querySelector("#exp-legacy-btn");
+    const expList = document.querySelector("#exp-list");
+    const expDefaults = document.querySelector("#exp-defaults");
+    const expProcessList = document.querySelector("#exp-process-list");
+    const expUnavailableList = document.querySelector("#exp-unavailable-list");
+    const flagInputs = new Map();
+
+    for (const item of EXPERIENCE_OPT_IN_FLAGS) {
+      const row = document.createElement("div");
+      const line = document.createElement("div");
+      line.className = "exp-item";
+      const label = document.createElement("label");
+      label.className = "exp-check";
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.dataset.expKey = item.key;
+      const title = document.createElement("span");
+      title.textContent = `${item.label} (${item.key}=${item.value})`;
+      label.append(input, title);
+      const badge = document.createElement("span");
+      badge.className = "badge";
+      badge.dataset.expBadge = item.key;
+      line.append(label, badge);
+      const note = document.createElement("div");
+      note.className = "exp-item-note";
+      note.textContent = item.note;
+      row.append(line, note);
+      expList.append(row);
+      flagInputs.set(item.key, { input, badge, item });
+      input.addEventListener("change", () => {
+        if (input.checked) params.set(item.key, item.value);
+        else params.delete(item.key);
+        commitParams();
+      });
+    }
+
+    expDefaults.textContent = "已有常开/默认：" + ALWAYS_ON_DEFAULTS.join("；") + "。";
+
+    for (const proc of PROCESS_LEVEL_CONFIGS) {
+      const box = document.createElement("div");
+      box.className = "exp-block";
+      const head = document.createElement("div");
+      head.className = "exp-item";
+      const title = document.createElement("strong");
+      title.style.color = "#eaf2ff";
+      title.textContent = `${proc.label} (${proc.key})`;
+      const badge = document.createElement("span");
+      badge.className = "badge process";
+      badge.textContent = "进程级 · 客户端未验证";
+      head.append(title, badge);
+      const note = document.createElement("div");
+      note.textContent = proc.note;
+      const cmdBash = document.createElement("code");
+      cmdBash.textContent = proc.commandPosix;
+      const cmdPs = document.createElement("code");
+      cmdPs.textContent = proc.commandPowerShell;
+      box.append(head, note, cmdBash, cmdPs);
+      expProcessList.append(box);
+    }
+
+    for (const feat of UNAVAILABLE_FEATURES) {
+      const box = document.createElement("div");
+      box.className = "exp-block";
+      const head = document.createElement("div");
+      head.className = "exp-item";
+      const title = document.createElement("strong");
+      title.style.color = "#c7d6ee";
+      title.textContent = feat.label;
+      const badge = document.createElement("span");
+      badge.className = "badge unavailable";
+      badge.textContent = "不可用 · 未接入";
+      head.append(title, badge);
+      const note = document.createElement("div");
+      note.textContent = feat.note;
+      box.append(head, note);
+      expUnavailableList.append(box);
+    }
+
+    function renderExperienceState() {
+      const state = readExperienceState(params);
+      surfaceNormals = state.flags.surfaceNormals;
+      expMaster.checked = state.allEnabled;
+      expMaster.indeterminate = state.anyEnabled && !state.allEnabled;
+      expLegacyBtn.disabled = !state.anyEnabled;
+      expStatus.className = state.anyEnabled ? "badge active" : "badge";
+      expStatus.textContent = state.anyEnabled
+        ? `已选 ${state.enabledCount}/${state.totalCount} 项（进入实战时请求）`
+        : "当前：旧默认";
+      for (const [key, entry] of flagInputs.entries()) {
+        const active = state.flags[key];
+        entry.input.checked = active;
+        entry.badge.className = active ? "badge active" : "badge";
+        entry.badge.textContent = active ? "已选用" : "未启用";
+      }
+      syncHubLink();
+    }
+
+    function commitParams() {
+      const qs = params.toString();
+      // Bare / also serves this lobby, but a query on / is an arena deep link.
+      const hubPath = lab ? "/playtest/lab" : "/playtest";
+      history.replaceState(null, "", hubPath + (qs ? "?" + qs : "") + location.hash);
+      renderExperienceState();
+    }
+
+    expMaster.addEventListener("change", () => {
+      if (expMaster.checked) {
+        const allOn = {};
+        for (const item of EXPERIENCE_OPT_IN_FLAGS) allOn[item.key] = true;
+        applyExperienceFlags(params, allOn);
+      } else {
+        clearExperienceFlags(params);
+      }
+      commitParams();
+    });
+
+    expLegacyBtn.addEventListener("click", () => {
+      clearExperienceFlags(params);
+      commitParams();
+    });
+
+    renderExperienceState();
+
     match.addEventListener("submit", e => {
       e.preventDefault();
       const target = new URL(wardMatchUrl(match.fighter.value, match.play.value, diag, surfaceNormals), location.origin);
-      if (["0", "1"].includes(params.get("timberFinish"))) target.searchParams.set("timberFinish", params.get("timberFinish"));
-      if (params.get("combatReadout") === "1") target.searchParams.set("combatReadout", "1");
-      if (["0", "1"].includes(params.get("nightLight"))) target.searchParams.set("nightLight", params.get("nightLight"));
-      if (["0", "1"].includes(params.get("shellIndex"))) target.searchParams.set("shellIndex", params.get("shellIndex"));
-      if (["0", "1"].includes(params.get("wardEdges"))) target.searchParams.set("wardEdges", params.get("wardEdges"));
-      if (new URLSearchParams(location.search).get("fractures") === "1") target.searchParams.set("fractures", "1");
+      for (const key of ["timberFinish", "nightLight", "shellIndex", "wardEdges"]) {
+        const value = params.get(key);
+        if (value === "0" || value === "1") target.searchParams.set(key, value);
+      }
+      for (const key of ["combatReadout", "fractures"]) {
+        if (params.get(key) === "1") target.searchParams.set(key, "1");
+      }
       if (params.get("keyLayout") === "apex") target.searchParams.set("keyLayout", "apex");
       carryFpsAimOptions(params, target.searchParams);
       location.assign(target.href);
     });
-    const link = document.querySelector("#switch-page");
-    link.href = (lab ? "/playtest" : "/playtest/lab") + (diag ? "?diag=1" : "");
+
     if (lab) {
       document.title = document.querySelector("#heading").textContent = "开发测试";
       document.querySelector("#intro").textContent = "压测、旧站前战场和美术样板均独立启动，不会影响涩谷死斗。";

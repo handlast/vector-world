@@ -54,7 +54,7 @@ import { tenShadowsLabels } from "/ten_shadows_status.js";
 import { createKeybindingResolver, PRESET_APEX, legacyArenaKey } from "/keybinding_layout.js";
 import { arenaKey, isDuelKey, roundKeyCommand, bindFpsPointers, FpsControls, fpsSight, lookAfterDelta } from "/fps_controls.js";
 import { selectFpsLockTarget, trackFpsLockTarget } from "/arena/fps_target_lock.js";
-import { readFpsAimConfig, applyLookDeltaSafe, resolveOptInFov, shortestAngleDelta, carryFpsAimOptions, reconcileReleasedKeys, FpsAimDiagnostics } from "/arena/fps_aim_response.js";
+import { readFpsAimConfig, applyLookDeltaSafe, resolveOptInFov, shortestAngleDelta, reconcileReleasedKeys, FpsAimDiagnostics } from "/arena/fps_aim_response.js";
 import { TerrainSubstrate } from "/arena/terrain_substrate.js";
 import { FpsWalkEye } from "/arena/fps_walk_eye.js";
 import { ApexOwFeelRig } from "/fps_feel_rig.js";
@@ -131,6 +131,7 @@ const COLORS = {
 };
 
 import { mountCombatReadout } from "./arena/combat_readout.mjs";
+import { carryWardHubOptions } from "./playtest_modes.js";
 const route = new URLSearchParams(location.search);
 const combatReadout = route.get("combatReadout") === "1" ? mountCombatReadout(document) : null;
 let currentScene = [SCRAMBLE, SHIBUYA_WARD, "shinjuku_ruins", "rift_7000"].includes(route.get("scene")) ? route.get("scene") : "tokyo_10km";
@@ -152,6 +153,7 @@ pairToggle.textContent = pairMatch ? "返回五宿" : "乙骨 × 里香";
 pairToggle.addEventListener("click",()=>{
   const query = new URLSearchParams({scene:courseMatch?SCRAMBLE:currentScene,play:"1"});
   if(!pairMatch) query.set("fighter","yuta");
+  carryWardHubOptions(route, query);
   location.search=query;
 });
 if(courseMatch){
@@ -179,10 +181,7 @@ if (currentScene === SHIBUYA_WARD) {
   pairToggle.hidden = true;
   $("#ab-toggle").hidden = true;
   const hub = new URL("/playtest", location.origin);
-  if (route.get("diag")==="1") hub.searchParams.set("diag","1");
-  carryFpsAimOptions(route, hub.searchParams);
-  if (route.get("keyLayout") === "apex") hub.searchParams.set("keyLayout", "apex");
-  if (["0","1"].includes(route.get("shellIndex"))) hub.searchParams.set("shellIndex",route.get("shellIndex"));
+  carryWardHubOptions(route, hub.searchParams);
   $("#playtest-hub-link").href = hub.pathname + hub.search;
 }
 const captureMode = route.has("capture");
