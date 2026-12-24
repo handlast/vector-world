@@ -1,0 +1,5 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TW 真实构件对照</title>
+<style>*{box-sizing:border-box}body{background:#222d37;color:#fff;margin:0;font:15px system-ui;height:100svh;display:flex;flex-direction:column}header,footer{padding:8px 14px}header{display:flex;gap:8px;flex-wrap:wrap}button,select{font:inherit}canvas{width:100%;height:100%;display:block;touch-action:none}main{min-height:64px;flex:1}</style>
+<script type="importmap">{"imports":{"three":"/vendor/three/build/three.module.min.js","three/addons/":"/vendor/three/examples/jsm/"}}</script>
+<header><strong>建筑构件对照</strong><select id="sample" aria-label="建筑"></select><select id="mode" aria-label="模式"><option value="B">B · 真实构件</option><option value="A">A · 原向量建筑＋连续材质</option></select><button id="reset">还原视角</button><button id="seed">切换设计种子</button></header>
+<main><canvas></canvas></main><footer id="status">正在读取原标本…</footer><script type="module" src="app.mjs"></script></html>
