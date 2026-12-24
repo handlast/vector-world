@@ -2993,6 +2993,7 @@ class ArenaBridge:
 app = FastAPI(title="Anime Arena", docs_url=None, redoc_url=None)
 _active_server: uvicorn.Server | None = None
 _active_ws_clients = 0
+_ws_conn_seq = 0
 _shutdown_task: asyncio.Task | None = None
 _auto_shutdown_delay = 3.0
 
@@ -3081,9 +3082,15 @@ async def _serve_arena_socket(websocket: WebSocket):
     fractures = vector_stream and websocket.query_params.get("fractures") == "1"
     if fractures:
         from detached_visuals import detached_groups
+    global _ws_conn_seq
+    _ws_conn_seq += 1
+    conn_id = _ws_conn_seq
     diag_round = 1
+    bridge.freeze_diag.set_session(conn_id=conn_id, scene_id=bridge.scene_id, round_id=diag_round)
+    bridge.freeze_diag.record_event("ws_open", tick=bridge.tick, sim_t=float(getattr(bridge.game, "elapsed", 0.0)), detail={"vector": vector_stream, "materials": websocket.query_params.get("materials") == "1024", "requested_scene": initial_scene})
     seen_cut_pulses: set[tuple[str, float, int]] = set()
     surfaces_delta = vector_surface_relief.SurfaceStream() if websocket.query_params.get("surfaceDelta") == "1" else None
+    close_reason = "normal"
     try:
         previous = time.perf_counter()
         while True:
@@ -3100,6 +3107,8 @@ async def _serve_arena_socket(websocket: WebSocket):
                 try:
                     _t_cmd = time.perf_counter()
                     prior_walk = bridge._walk_intent
+                    _prev_scene = bridge.scene_id
+                    _prev_tick = bridge.tick
                     if command.get("type") == "resync_vectors":
                         # Rebuild the browser snapshot, never the simulation.
                         force_full = vector_stream
@@ -3108,12 +3117,16 @@ async def _serve_arena_socket(websocket: WebSocket):
                             seen_cut_pulses.clear()
                             if surfaces_delta is not None:
                                 surfaces_delta.previous.clear()
+                        bridge.freeze_diag.record_event("resync_vectors", tick=bridge.tick, sim_t=float(getattr(bridge.game, "elapsed", 0.0)), detail={"force_full": force_full, "ok": force_full})
                     else:
                         response = bridge.apply_live_command(command)
                     if "input_seq" in command and isinstance(response, dict) and "input_seq" not in response:
                         response = {**response, "input_seq": command["input_seq"], "tick": bridge.tick}
-                    if response.get("ok") and command.get("type") in ("switch_scene", "reset", "skill_ab_setup"):
+                    if response.get("ok") and command.get("type") in ("switch_scene", "reset", "skill_ab_setup", "skill_ab_exit"):
+                        _prev_round = diag_round
                         diag_round += 1
+                        bridge.freeze_diag.set_session(conn_id=conn_id, scene_id=bridge.scene_id, round_id=diag_round)
+                        bridge.freeze_diag.record_event("round_change", tick=bridge.tick, sim_t=float(getattr(bridge.game, "elapsed", 0.0)), detail={"command": str(command.get("type")), "prev_scene": _prev_scene, "prev_tick": _prev_tick, "prev_round": _prev_round, "new_round": diag_round, "reason": response.get("reason")})
                         if surfaces_delta is not None:
                             surfaces_delta.previous.clear()
                         seen_cut_pulses.clear()
@@ -3160,6 +3173,10 @@ async def _serve_arena_socket(websocket: WebSocket):
             if bridge._diag_walk_receipt and bridge._diag_walk_receipt["displacement_m"] > 0:
                 state["diag_walk"] = bridge._diag_walk_receipt
             bridge._diag_walk_receipt = None
+            if bridge.freeze_diag.enabled:
+                # Issued by the authority; never infer server round/connection from browser counters.
+                state["diag_session"] = {"conn": conn_id, "round": diag_round,
+                                         "pid": bridge.freeze_diag.pid}
             encoded_state = surfaces_delta.encode(state) if surfaces_delta is not None else state
             _t_st1 = time.perf_counter()
             await websocket.send_json(encoded_state)
@@ -3182,15 +3199,26 @@ async def _serve_arena_socket(websocket: WebSocket):
                     player_controlled=bool(getattr(_p, "_player_controlled", False)) if _p is not None else None,
                     walk_active=bridge._walk_intent is not None,
                     cast_busy=bool(getattr(_p, "_cast_busy_timer", 0.0) > 0.0) if _p is not None else False,
+                    scene_id=bridge.scene_id,
+                    round_id=diag_round,
+                    player_hp=float(getattr(_p, "hp", 0.0)) if _p is not None and hasattr(_p, "hp") else None,
+                    env_destroyed=(state.get("vector_stats") or {}).get("env_destroyed"),
+                    vec_kind=(("full" if (vec_bytes[4] & 1) else "delta") if vec_bytes else "none"),
                 )
             await asyncio.sleep(max(0.0, 1.0 / 60.0 - (time.perf_counter() - current)))
-    except (WebSocketDisconnect, ConnectionResetError, BrokenPipeError):
-        pass
+    except (WebSocketDisconnect, ConnectionResetError, BrokenPipeError) as exc:
+        close_reason = type(exc).__name__
     except RuntimeError as exc:
         msg = str(exc).lower()
         if "close" not in msg and "disconnect" not in msg:
+            close_reason = f"error:{type(exc).__name__}"
             raise
+        close_reason = "runtime_close"
+    except Exception as exc:
+        close_reason = f"error:{type(exc).__name__}"
+        raise
     finally:
+        bridge.freeze_diag.record_event("ws_close", tick=bridge.tick, sim_t=float(getattr(getattr(bridge, "game", None), "elapsed", 0.0)), detail={"reason": close_reason})
         bridge.close()
 
 

@@ -1,8 +1,11 @@
-"""Toggleable short-term (~5–6 s) ring-buffer diagnostics for freeze/stall triage.
+"""Toggleable bounded (~30 s at 60 Hz) ring-buffer diagnostics for freeze/stall and
+unexpected round-restart triage.
 
 Zero per-frame stdout spam; records tick timings, sim clock, time_scale, collision
 hits, ward-swap phase breakdowns (interior load / spatial index / encode / send),
-and input_seq-aligned command ACKs.
+input_seq-aligned command ACKs, and a bounded lifecycle event chain (ws_open/close,
+resync_vectors, reset/switch_scene/skill_ab_*, player HP & destroyed-count anchors,
+and exception class names without swallowing errors).
 """
 from __future__ import annotations
 
@@ -32,39 +35,87 @@ def _summary(values: list[float]) -> dict[str, Any]:
     }
 
 
-class BackendFreezeDiag:
-    """Bounded ~6 s (360-tick) ring buffer aligned by world tick and input_seq."""
+_DIAG_MODULE_START_MS = round(time.perf_counter() * 1000.0, 2)
 
-    def __init__(self, *, enabled: bool | None = None, tick_capacity: int = 360):
+
+class BackendFreezeDiag:
+    """Bounded >=30 s (1800-tick @ 60 Hz) ring buffer aligned by world tick, round, and input_seq."""
+
+    def __init__(self, *, enabled: bool | None = None, tick_capacity: int = 1800, event_capacity: int = 240):
         if enabled is None:
             enabled = str(os.environ.get("VW_DIAG", "")).lower() in ("1", "true", "yes")
         self.enabled: bool = bool(enabled)
+        self.pid: int = os.getpid()
+        self.conn_id: int | None = None
+        self.scene_id: str | None = None
+        self.round_id: int = 1
         self.ticks: deque[dict[str, Any]] = deque(maxlen=tick_capacity)
-        self.acks: deque[dict[str, Any]] = deque(maxlen=160)
+        self.acks: deque[dict[str, Any]] = deque(maxlen=240)
         self.swaps: deque[dict[str, Any]] = deque(maxlen=64)
-        self.stalls: deque[dict[str, Any]] = deque(maxlen=16)
+        self.stalls: deque[dict[str, Any]] = deque(maxlen=32)
+        self.events: deque[dict[str, Any]] = deque(maxlen=event_capacity)
         self._pending_swap: dict[str, Any] | None = None
         self._last_hit: dict[str, Any] | None = None
         self._stall_threshold_ms: float = 50.0
         self._total_ticks: int = 0
         self._total_swaps: int = 0
         self._total_stalls: int = 0
+        self._total_events: int = 0
         self._max_tick_ms: float = 0.0
 
     def set_enabled(self, enabled: bool) -> None:
         self.enabled = bool(enabled)
+
+    def set_session(self, *, conn_id: int | None = None, scene_id: str | None = None, round_id: int | None = None) -> None:
+        if conn_id is not None:
+            self.conn_id = int(conn_id)
+        if scene_id is not None:
+            self.scene_id = str(scene_id)
+        if round_id is not None:
+            self.round_id = int(round_id)
 
     def clear(self) -> None:
         self.ticks.clear()
         self.acks.clear()
         self.swaps.clear()
         self.stalls.clear()
+        self.events.clear()
         self._pending_swap = None
         self._last_hit = None
         self._total_ticks = 0
         self._total_swaps = 0
         self._total_stalls = 0
+        self._total_events = 0
         self._max_tick_ms = 0.0
+
+    def record_event(
+        self,
+        kind: str,
+        *,
+        tick: int | None = None,
+        sim_t: float | None = None,
+        scene_id: str | None = None,
+        round_id: int | None = None,
+        conn_id: int | None = None,
+        detail: dict[str, Any] | None = None,
+    ) -> None:
+        if not self.enabled:
+            return
+        self._total_events += 1
+        rec: dict[str, Any] = {
+            "t": round(time.perf_counter() * 1000.0, 2),
+            "kind": str(kind),
+            "conn_id": self.conn_id if conn_id is None else int(conn_id),
+            "round": self.round_id if round_id is None else int(round_id),
+            "scene_id": self.scene_id if scene_id is None else str(scene_id),
+        }
+        if tick is not None:
+            rec["tick"] = int(tick)
+        if sim_t is not None:
+            rec["sim_t"] = round(float(sim_t), 4)
+        if detail:
+            rec["detail"] = dict(detail)
+        self.events.append(rec)
 
     def note_collision_hit(self, *, actor_id: str, collider: str | None, blocked: bool, pos: tuple[float, float, float]) -> None:
         if not self.enabled:
@@ -94,6 +145,9 @@ class BackendFreezeDiag:
             return
         self.acks.append({
             "t": round(time.perf_counter() * 1000.0, 2),
+            "conn_id": self.conn_id,
+            "round": self.round_id,
+            "scene_id": self.scene_id,
             "input_seq": input_seq,
             "tick": int(tick),
             "sim_t": round(float(sim_t), 4),
@@ -127,6 +181,9 @@ class BackendFreezeDiag:
         self._total_swaps += 1
         rec = {
             "t": round(time.perf_counter() * 1000.0, 2),
+            "conn_id": self.conn_id,
+            "round": self.round_id,
+            "scene_id": self.scene_id,
             "tick": int(tick),
             "sim_t": round(float(sim_t), 4),
             "swap_count": int(swap_count),
@@ -159,9 +216,18 @@ class BackendFreezeDiag:
         player_controlled: bool | None,
         walk_active: bool,
         cast_busy: bool = False,
+        scene_id: str | None = None,
+        round_id: int | None = None,
+        player_hp: float | None = None,
+        env_destroyed: int | None = None,
+        vec_kind: str | None = None,
     ) -> None:
         if not self.enabled:
             return
+        if scene_id is not None:
+            self.scene_id = str(scene_id)
+        if round_id is not None:
+            self.round_id = int(round_id)
         total_ms = advance_ms + vec_encode_ms + state_encode_ms + ws_send_ms
         self._total_ticks += 1
         if total_ms > self._max_tick_ms:
@@ -172,6 +238,9 @@ class BackendFreezeDiag:
         self._last_hit = None
         entry = {
             "t": round(time.perf_counter() * 1000.0, 2),
+            "conn_id": self.conn_id,
+            "round": self.round_id,
+            "scene_id": self.scene_id,
             "tick": int(tick),
             "sim_t": round(float(sim_t), 4),
             "frame_dt_ms": round(float(frame_dt_ms), 3),
@@ -179,10 +248,13 @@ class BackendFreezeDiag:
             "advance_ms": round(float(advance_ms), 3),
             "vec_encode_ms": round(float(vec_encode_ms), 3),
             "vec_bytes": int(vec_bytes),
+            "vec_kind": vec_kind,
             "state_encode_ms": round(float(state_encode_ms), 3),
             "ws_send_ms": round(float(ws_send_ms), 3),
             "time_scale": round(float(time_scale), 3),
             "pos": player_pos,
+            "hp": round(float(player_hp), 1) if player_hp is not None else None,
+            "env_destroyed": int(env_destroyed) if env_destroyed is not None else None,
             "player_controlled": player_controlled,
             "walk_active": bool(walk_active),
             "cast_busy": bool(cast_busy),
@@ -203,6 +275,10 @@ class BackendFreezeDiag:
         if total_ms >= self._stall_threshold_ms:
             self._total_stalls += 1
             self.stalls.append({
+                "t": entry["t"],
+                "conn_id": entry["conn_id"],
+                "round": entry["round"],
+                "scene_id": entry["scene_id"],
                 "tick": entry["tick"],
                 "sim_t": entry["sim_t"],
                 "tick_ms": entry["tick_ms"],
@@ -210,6 +286,7 @@ class BackendFreezeDiag:
                 "vec_encode_ms": entry["vec_encode_ms"],
                 "state_encode_ms": entry["state_encode_ms"],
                 "ws_send_ms": entry["ws_send_ms"],
+                "env_destroyed": entry["env_destroyed"],
                 "swap": entry["swap"],
                 "hit": entry["hit"],
             })
@@ -218,9 +295,19 @@ class BackendFreezeDiag:
         tick_list = list(self.ticks)
         return {
             "enabled": self.enabled,
+            "meta": {
+                "pid": self.pid,
+                "diag_module_start_ms": _DIAG_MODULE_START_MS,
+                "conn_id": self.conn_id,
+                "scene_id": self.scene_id,
+                "round": self.round_id,
+                "tick_capacity": self.ticks.maxlen,
+                "event_capacity": self.events.maxlen,
+            },
             "total_ticks": self._total_ticks,
             "total_swaps": self._total_swaps,
             "total_stalls": self._total_stalls,
+            "total_events": self._total_events,
             "max_tick_ms": round(self._max_tick_ms, 3),
             "summary": {
                 "tick_ms": _summary([x["tick_ms"] for x in tick_list]),
@@ -229,6 +316,7 @@ class BackendFreezeDiag:
                 "state_encode_ms": _summary([x["state_encode_ms"] for x in tick_list]),
                 "ws_send_ms": _summary([x["ws_send_ms"] for x in tick_list]),
             },
+            "events": list(self.events),
             "ticks": tick_list,
             "acks": list(self.acks),
             "swaps": list(self.swaps),

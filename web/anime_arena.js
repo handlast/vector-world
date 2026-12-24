@@ -2438,7 +2438,10 @@ function useRoundShortcut(key) {
   if (key === "n" && disconnectedRound && ui.promptDock.hidden && !document.hidden) {
     // Disconnect destroyed the old server simulation. Only explicit input
     // may open another; a new socket is not a resume.
-    if (skillAB.active) {
+    if (connectWebSocket.reloadPending) return;
+    freezeDiag.recordEvent?.("manual_restart_after_disconnect", { reload: Boolean(skillAB.active || connectWebSocket.restoreHeld) });
+    if (skillAB.active || connectWebSocket.restoreHeld) {
+      connectWebSocket.reloadPending = true;
       location.reload();
     } else {
       connectWebSocket();
@@ -3007,6 +3010,19 @@ function toggleVectorMode() {
 }
 
 function commitSceneFrame({ snapshot, reset }, fullVectorFrame = null) {
+  if (freezeDiag.isEnabled?.() && (reset || fullVectorFrame)) {
+    const _pa = snapshot?.actors?.find((a) => a.id === playerActorId || a.player_controlled);
+    freezeDiag.recordEvent?.("scene_commit", {
+      reset: Boolean(reset),
+      prev_scene: state?.scene_id ?? currentScene ?? null,
+      scene_id: snapshot?.scene_id ?? null,
+      prev_tick: state?.tick ?? null,
+      tick: snapshot?.tick ?? null,
+      full_frame: Boolean(fullVectorFrame),
+      hp: Number.isFinite(_pa?.hp) ? _pa.hp : null,
+      destroyed_ref: Number.isFinite(snapshot?.vector_stats?.env_destroyed) ? snapshot.vector_stats.env_destroyed : null,
+    });
+  }
   if (reset && explicitRatioBoundary) {
     explicitRatioBoundary = false;
     // An explicit N/map load already needs a full scene snapshot. Allocate
@@ -3107,9 +3123,54 @@ function closeArenaSocketOnExit() {
   }
   if (disconnectedHub?.readyState < 2) disconnectedHub.close(1000, "page_closed");
 }
-window.addEventListener("pagehide", closeArenaSocketOnExit);
+// A restored document cannot recover a disposed ArenaBridge. Keep a lost
+// round visibly ended until an explicit N/button; a fresh socket is a new game.
+function holdRestoredRound(source) {
+  connectWebSocket.restoreHeld = true;
+  disconnectedRound = true;
+  clearTimeout(reconnectTimer);
+  clearTimeout(sceneFrameTimer);
+  clearFpsInput();
+  ui.socketDot.classList.remove("online");
+  ui.socketStatus.textContent = "旧对局已结束 · 按 N 或重开按钮另开新局";
+  ui.loading.classList.add("done");
+  if (document.pointerLockElement === renderer.domElement) document.exitPointerLock?.();
+  if (!disconnectedHub || disconnectedHub.readyState >= 2) {
+    const proto = location.protocol === "https:" ? "wss" : "ws";
+    disconnectedHub = new WebSocket(proto + "://" + location.host + "/ws/hub");
+  }
+  freezeDiag.recordEvent?.("restoration_held", { source });
+  freezeDiag.checkpoint?.(true);
+  showToast("页面恢复了，但旧对局连接已结束。没有开启新局；按 N 或点重开。");
+}
+window.addEventListener("pagehide", (event) => {
+  freezeDiag.recordEvent?.("pagehide", { persisted: Boolean(event?.persisted) });
+  freezeDiag.checkpoint?.(true);
+  closeArenaSocketOnExit();
+});
 // A cancelled beforeunload is not a departure. BFCache restores need a fresh renderer.
-window.addEventListener("pageshow", event => { if (event.persisted && pageDeparted) location.reload(); });
+window.addEventListener("pageshow", event => {
+  freezeDiag.recordEvent?.("pageshow", { persisted: Boolean(event?.persisted), page_departed: Boolean(pageDeparted) });
+  if (event.persisted && pageDeparted) holdRestoredRound("bfcache");
+});
+document.addEventListener("visibilitychange", () => {
+  freezeDiag.recordEvent?.("visibilitychange", { state: document.visibilityState, hidden: Boolean(document.hidden) });
+});
+window.addEventListener("error", (event) => {
+  freezeDiag.recordEvent?.("js_error", {
+    error_type: ["TypeError","ReferenceError","RangeError","SyntaxError"].includes(event?.error?.name) ? event.error.name : "other",
+    line: event?.lineno ?? null,
+  });
+});
+window.addEventListener("unhandledrejection", (event) => {
+  freezeDiag.recordEvent?.("unhandledrejection", { reason_type: typeof event?.reason });
+});
+renderer?.domElement?.addEventListener?.("webglcontextlost", () => {
+  freezeDiag.recordEvent?.("webglcontextlost", { tick: state?.tick ?? null });
+});
+renderer?.domElement?.addEventListener?.("webglcontextrestored", () => {
+  freezeDiag.recordEvent?.("webglcontextrestored", { tick: state?.tick ?? null });
+});
 
 const freezeDiag = createFreezeDiag(
   new URLSearchParams(location.search).get("diag") === "1"
@@ -3143,13 +3204,36 @@ window.__vwDiag = {
     ws.send(JSON.stringify({type:"diag_dump"}));
   }),
   dump: () => freezeDiag.dump(),
+  export: () => freezeDiag.dump(),
 };
 
+// Optional local export, even after a lost socket. No remote logging or browser automation.
+if (freezeDiag.isEnabled()) {
+  const diagButton = document.createElement("button");
+  diagButton.type = "button";
+  diagButton.textContent = "保存故障记录";
+  ui.reset.insertAdjacentElement("afterend", diagButton);
+  diagButton.addEventListener("click", async () => {
+    diagButton.disabled = true;
+    try {
+      const front = freezeDiag.dump();  // Capture before waiting for a peer.
+      let backend = null;
+      try { backend = (await window.__vwDiag.backend())?.diag ?? null; } catch {}
+      const json = JSON.stringify({version:1, front, backend, backend_available: Boolean(backend)});
+      const link = document.createElement("a"), url = URL.createObjectURL(new Blob([json],{type:"application/json"}));
+      link.href = url; link.download = "vw-freeze-diagnostics.json"; link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } finally { diagButton.disabled = false; }
+  });
+}
+
 function connectWebSocket() {
-  if (pageDeparted) return;
+  if (pageDeparted || connectWebSocket.restoreHeld) return;
   clearTimeout(reconnectTimer);
   disconnectedRound = false;
   const previous = socket;
+  const connId = (connectWebSocket._seq = (connectWebSocket._seq || 0) + 1);
+  freezeDiag.setContext?.({ connId, sceneId: requestedSurveyScene || currentScene });
   ui.socketDot.classList.remove("online");
   ui.socketStatus.textContent = "连接领域规则引擎";
   const protocol = location.protocol === "https:" ? "wss" : "ws";
@@ -3167,11 +3251,13 @@ function connectWebSocket() {
   manualSceneFrameRequest = false;
   explicitRatioBoundary = false;
   let earlyFullFrame = null;
+  let sawRoundState = false;
   let retriedFullFrame = false;
   fullFrameTimedOut = false;
   connection.binaryType = "arraybuffer";
   connection.addEventListener("open", () => {
     if (socket !== connection) return;
+    freezeDiag.recordEvent?.("ws_open", { conn_id: connId, scene_id: requestedSurveyScene || currentScene });
     if (disconnectedHub?.readyState < 2) disconnectedHub.close(1000, "new_round");
     disconnectedHub = null;
     ui.socketDot.classList.add("online");
@@ -3207,7 +3293,10 @@ function connectWebSocket() {
     }
     if (payload.type === "ack") {
       freezeDiag.onAck(payload);
-      if (payload.command === "resync_vectors") return;
+      if (payload.command === "resync_vectors") {
+        freezeDiag.recordEvent?.("resync_ack", { ok: Boolean(payload.ok), tick: payload.tick ?? null, round: payload.diag_round ?? null });
+        return;
+      }
       // Reset and switch acknowledge the new round even when its tick happens
       // to equal the previous tick (e.g. an immediate restart on page load).
       if (payload.ok && typeof payload.scene_id === "string") {
@@ -3370,6 +3459,7 @@ function connectWebSocket() {
     }
     // Frame staging may replace pending JSON while waiting for binary VEC1.
     // Rehydrate the negotiated per-connection snapshots before staging.
+    sawRoundState ||= Number.isInteger(payload.tick) && typeof payload.scene_id === "string" && Array.isArray(payload.actors);
     lastCuts = payload.surface_cuts ?? lastCuts;
     lastRelief = payload.surface_relief ?? lastRelief;
     payload.surface_cuts = lastCuts;
@@ -3382,6 +3472,7 @@ function connectWebSocket() {
         playerControlled: _pa?.player_controlled ?? null,
         actor: _pa?.id ?? null,
         pos: _pa?.pos ?? null,
+        hp: _pa?.hp ?? null,
       });
     }
     const next = sceneFrames.stage(payload, state, vectorMode || payload.scene_id === SCRAMBLE || payload.scene_id === SHIBUYA_WARD || Boolean(payload.skill_ab));
@@ -3405,10 +3496,12 @@ function connectWebSocket() {
         if (socket !== connection || !waiting || connection.readyState !== WebSocket.OPEN) return;
         if (!retriedFullFrame) {
           retriedFullFrame = true;
+          freezeDiag.recordEvent?.("resync_sent", { conn_id: connId, tick: waiting.tick ?? null, scene_id: waiting.scene_id ?? null });
           ui.socketStatus.textContent = "完整向量未到，正在重试";
           connection.send(JSON.stringify({ type: "resync_vectors" }));
         } else {
           fullFrameTimedOut = true;
+          freezeDiag.recordEvent?.("full_frame_timeout", { conn_id: connId, tick: waiting.tick ?? null, scene_id: waiting.scene_id ?? null, had_state: Boolean(state) });
           ui.socketStatus.textContent = "完整向量未到，请重置重试";
           if (!state) ui.loading.querySelector(".loading-copy").textContent = "等待完整向量帧，请刷新重连";
           showToast("未收到完整向量帧，已保留原场景");
@@ -3416,8 +3509,18 @@ function connectWebSocket() {
       }, SCENE_FRAME_TIMEOUT);
     }
   });
-  connection.addEventListener("close", () => {
+  connection.addEventListener("close", (event) => {
     if (socket !== connection) return;
+    freezeDiag.recordEvent?.("ws_close", {
+      conn_id: connId,
+      code: event?.code ?? null,
+      // The close reason is arbitrary peer text. Only export the standardized code.
+      was_clean: Boolean(event?.wasClean),
+      had_state: Boolean(state),
+      saw_round_state: sawRoundState,
+      page_departed: Boolean(pageDeparted),
+      tick: state?.tick ?? null,
+    });
     clearTimeout(sceneFrameTimer);
     sceneFrameTimer = null;
     sceneFrames.reconnect();
@@ -3425,8 +3528,10 @@ function connectWebSocket() {
     skillAB.connect(false);
     ui.socketDot.classList.remove("online");
     if (pageDeparted) return;
-    if (state) {
+    if (state || sawRoundState) {
+      // A staged snapshot is already a running server round, even before first draw.
       disconnectedRound = true;
+      ui.loading?.classList?.add("done");
       // The existing lobby channel keeps a still-running local server alive
       // while this tab waits for N. It never constructs an arena.
       if (!disconnectedHub || disconnectedHub.readyState >= 2) {
@@ -3440,7 +3545,10 @@ function connectWebSocket() {
       reconnectTimer = setTimeout(connectWebSocket, 1600);
     }
   });
-  connection.addEventListener("error", () => connection.close());
+  connection.addEventListener("error", () => {
+    freezeDiag.recordEvent?.("ws_error", { conn_id: connId, ready_state: connection.readyState });
+    connection.close();
+  });
 }
 
 function send(command) {
@@ -4024,7 +4132,7 @@ function bindUi() {
   });
   window.addEventListener("keydown", (event) => {
     const key = arenaKey(event);
-    if (freezeDiag.isEnabled() && !event.repeat) {
+    if (freezeDiag.isEnabled() && !event.repeat && !event.isComposing && !event.target.closest("input, textarea, select, [contenteditable]")) {
       const _pa = state?.actors?.find((a) => a.id === playerActorId || a.player_controlled);
       freezeDiag.onKey("keydown", key, { camera: cameraMode, fpsEnabled: fpsInputEnabled(), scenePending: sceneFramePending(), pos: _pa?.pos ?? null, actor: playerActorId });
     }
@@ -4146,7 +4254,7 @@ function bindUi() {
   });
   window.addEventListener("keyup", (event) => {
     const k = arenaKey(event);
-    if (freezeDiag.isEnabled()) {
+    if (freezeDiag.isEnabled() && !event.isComposing && !event.target.closest("input, textarea, select, [contenteditable]")) {
       const _pa = state?.actors?.find((a) => a.id === playerActorId || a.player_controlled);
       freezeDiag.onKey("keyup", k, { camera: cameraMode, fpsEnabled: fpsInputEnabled(), scenePending: sceneFramePending(), pos: _pa?.pos ?? null, actor: playerActorId });
     }
@@ -4601,7 +4709,10 @@ try {
   buildGround();
   bindUi();
   setCameraMode(opensAsPlayer ? "player" : "cinematic");
-  connectWebSocket();
+  const restored = document.wasDiscarded ? "discard" :
+    performance.getEntriesByType?.("navigation")?.[0]?.type === "back_forward" ? "history" : null;
+  if (restored) holdRestoredRound(restored);
+  else connectWebSocket();
   animate();
 } catch (error) {
   showFatal(error);
