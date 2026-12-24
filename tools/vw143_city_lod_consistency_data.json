@@ -1,0 +1,114 @@
+{
+  "task_id": "VW-143",
+  "baseline_repo": "handlast/vector-world",
+  "baseline_commit": "373b13d21ccd6fd33e913c68ecfb8be7726bcd3b",
+  "baseline_tree": "c48919d077fb105c1a66d04117cf2bf931b6e321",
+  "brief_repo": "handlast/agent-briefs",
+  "brief_commit": "3c877647e147673d292d654ef020e76d57aefef5",
+  "brief_path": "tasks/VW-143-city-destruction-render-readout-consistency.md",
+  "timing_unit": "ms",
+  "city_preview_scope": "/tw-buildings/city/ (exterior visual preview only; no real destruction hook)",
+  "member_states": [
+    "intact_wall",
+    "breach_opening",
+    "falling_debris",
+    "unhit_neighbor"
+  ],
+  "evidence_layers": [
+    "authoritative_state",
+    "same_frame_submission",
+    "actual_visible_evidence"
+  ],
+  "positive_cases": [
+    {
+      "id": "pos_repeated_hit_breach",
+      "description": "Repeated hits on a single generic wall member remove that member from macro, detail, shadow occluder, and AO occupancy while keeping adjacent unhit neighbors intact.",
+      "initial_members": [
+        { "id": "blkA:lot01:wall_0", "role": "wall", "tier": "macro", "state": "intact_wall", "occluder": true },
+        { "id": "blkA:lot01:mullion_0", "role": "detail", "tier": "detail", "state": "intact_wall", "occluder": false },
+        { "id": "blkA:lot01:wall_1", "role": "wall", "tier": "macro", "state": "unhit_neighbor", "occluder": true }
+      ],
+      "events": [
+        { "type": "hit", "member_id": "blkA:lot01:wall_0", "next_state": "breach_opening" },
+        { "type": "hit", "member_id": "blkA:lot01:wall_0", "next_state": "breach_opening" },
+        { "type": "spawn_debris", "source_member_id": "blkA:lot01:wall_0", "debris_id": "debris:blkA:lot01:wall_0:0" },
+        { "type": "lod_toggle", "tier_far": true },
+        { "type": "lod_toggle", "tier_far": false },
+        { "type": "camera_cut", "view": "away_then_return" },
+        { "type": "zone_evict", "zone": "blkA" },
+        { "type": "zone_reload", "zone": "blkA" }
+      ],
+      "expect": {
+        "resurrected_members": [],
+        "stale_shadow_occluders": [],
+        "deleted_unhit_neighbors": [],
+        "active_debris_linked": true,
+        "far_shell_occludes_breach": false
+      }
+    },
+    {
+      "id": "pos_lod_hysteresis_no_resurrection",
+      "description": "Crossing the LOD hysteresis band (near -> far >84m -> near <76m) keeps breached members hidden and preserves unhit neighbors.",
+      "events": [
+        { "type": "hit", "member_id": "blkA:lot01:wall_0", "next_state": "breach_opening" },
+        { "type": "camera_distance_m", "value": 92.0 },
+        { "type": "camera_distance_m", "value": 64.0 }
+      ],
+      "expect": {
+        "resurrected_members": [],
+        "stale_shadow_occluders": [],
+        "deleted_unhit_neighbors": []
+      }
+    },
+    {
+      "id": "pos_cross_zone_evict_and_reload",
+      "description": "Evicting a damaged zone and reloading it preserves the damaged ledger and does not restore the destroyed shell or old shadow caster.",
+      "events": [
+        { "type": "hit", "member_id": "blkA:lot01:wall_0", "next_state": "breach_opening" },
+        { "type": "zone_evict", "zone": "blkA" },
+        { "type": "zone_reload", "zone": "blkA" }
+      ],
+      "expect": {
+        "resurrected_members": [],
+        "stale_shadow_occluders": [],
+        "deleted_unhit_neighbors": []
+      }
+    }
+  ],
+  "negative_cases": [
+    {
+      "id": "neg_naive_lod_resurrects_destroyed_wall",
+      "description": "Naive bakeSector.apply({macro, detail}) without a destroyed-member filter re-copies initial lists.macro/lists.detail on LOD toggle, resurrecting destroyed walls.",
+      "mode": "naive_unfiltered_lod",
+      "must_fail_check": "no_wall_resurrection"
+    },
+    {
+      "id": "neg_static_shadow_occluder_ghost",
+      "description": "Static shadow/AO bake captured once at scene creation continues casting shadow from a destroyed wall occluder.",
+      "mode": "static_occluder_bake",
+      "must_fail_check": "no_stale_shadow"
+    },
+    {
+      "id": "neg_submission_masquerades_as_visible",
+      "description": "Treating same-frame draw/buffer submission as actual pixel-visible eye evidence must be rejected.",
+      "evidence": {
+        "same_frame_submitted": true,
+        "actual_visible_verified": false,
+        "claimed_status": "PIXEL_VISIBLE_PASS"
+      },
+      "must_fail_check": "separate_submission_from_visibility"
+    },
+    {
+      "id": "neg_far_shell_hides_breach_for_collision",
+      "description": "Keeping an intact far-distance outer shell over a breached opening to mask collision holes must be rejected.",
+      "mode": "far_shell_mask_over_breach",
+      "must_fail_check": "no_far_shell_occlusion_fraud"
+    },
+    {
+      "id": "neg_unhit_neighbor_collateral_delete",
+      "description": "Removing an unhit adjacent wall member during destruction of a target wall must be rejected.",
+      "mode": "collateral_delete_neighbor",
+      "must_fail_check": "preserve_unhit_neighbors"
+    }
+  ]
+}

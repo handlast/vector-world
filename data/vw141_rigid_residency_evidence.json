@@ -1,0 +1,105 @@
+{
+  "task": "VW-141",
+  "scene": "shibuya_ward_2025",
+  "chunk_pair": [
+    "-1,-1",
+    "0,-1"
+  ],
+  "pack_load_ms": 175.201,
+  "swap_timings_ms": {
+    "visit_chunk_a_ms": 160.454,
+    "depart_far_ms": 0.594,
+    "simultaneous_return_ms": 23.78
+  },
+  "contract_step_ms": 0.965,
+  "chunks_active_at_far": [],
+  "key_a_absent_at_far": true,
+  "key_b_absent_at_far": true,
+  "key_a_present_on_return": true,
+  "key_b_present_on_return": true,
+  "baseline_slot_shifts_observed": 128,
+  "baseline_slot_shift_examples": [
+    {
+      "chunk_key": "-1,-1",
+      "bldg_id": "bldg_390aef14-fadd-4f7d-9a73-b7a80f0d5a28",
+      "visit1_slots": [
+        30928,
+        31219
+      ],
+      "visit2_slots": [
+        48662,
+        48953
+      ]
+    },
+    {
+      "chunk_key": "-1,-1",
+      "bldg_id": "bldg_9ee90930-ef48-466d-8846-56db6fb092c9",
+      "visit1_slots": [
+        31219,
+        31484
+      ],
+      "visit2_slots": [
+        45601,
+        45866
+      ]
+    },
+    {
+      "chunk_key": "-1,-1",
+      "bldg_id": "bldg_2088bed5-2eeb-40e8-bd2c-23a94396784c",
+      "visit1_slots": [
+        31484,
+        31608
+      ],
+      "visit2_slots": [
+        45866,
+        45990
+      ]
+    },
+    {
+      "chunk_key": "-1,-1",
+      "bldg_id": "bldg_e3266cef-e329-4903-85c8-c8938f7641fe",
+      "visit1_slots": [
+        31608,
+        31826
+      ],
+      "visit2_slots": [
+        56987,
+        57205
+      ]
+    }
+  ],
+  "baseline_ledger_fields": [
+    "damage",
+    "destroyed",
+    "offsets",
+    "total"
+  ],
+  "baseline_missing_fields": [
+    "logical_owner",
+    "group_id",
+    "phase",
+    "velocity",
+    "omega",
+    "support_ref",
+    "fracture_stage",
+    "parent_fragment_id",
+    "pending_restore"
+  ],
+  "contract_restore_trace": {
+    "pass1_ordinary": 0,
+    "pass1_reserve": 1,
+    "pass1_still_pending": 3,
+    "pass2_ordinary": 2,
+    "pass2_reserve": 0,
+    "pass2_still_pending": 1,
+    "pass3_ordinary": 1,
+    "pass3_reserve": 0,
+    "pass3_still_pending": 0
+  },
+  "env": {
+    "python": "3.11.2",
+    "platform": "Linux-6.12.105+-x86_64-with-glibc2.36",
+    "numpy": "2.1.3"
+  },
+  "note": "Headless Python CPU timings only (ms); browser/WebGL2 GPU/real input untested (UNKNOWN/WAIT_INPUT)."
+}

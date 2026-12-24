@@ -1,0 +1,376 @@
+{
+  "task_id": "VW-140",
+  "baseline_commit": "373b13d21ccd6fd33e913c68ecfb8be7726bcd3b",
+  "source": "web/tw-buildings/city/{district,grammar}.mjs",
+  "timing_unit": "ms",
+  "gpu_runtime_status": "UNTESTED",
+  "browser_physics_collision_status": "UNTESTED",
+  "urban_block_integration_status": "WAIT_INPUT",
+  "positive_members": [
+    {
+      "parent_id": "ne_08/gf/right/wall0",
+      "category": "long_wall",
+      "material": "cladding",
+      "passed": true,
+      "checks": {
+        "no_whole_member_delete": true,
+        "volume_conservation": true,
+        "mass_conservation": true,
+        "lineage_and_unique_ids": true,
+        "breach_continuity": true,
+        "irregular_non_cube_shards": true,
+        "bounded_support_cascade": true,
+        "idempotent_repeat_hit": true
+      },
+      "metrics": {
+        "original_volume_m3": 14.436681,
+        "intact_volume_m3": 13.737946,
+        "shard_volume_m3": 0.681267,
+        "dust_volume_m3": 0.017468,
+        "retained_fraction": 0.9516,
+        "volume_rel_error": 1.23044680094121e-16,
+        "mass_rel_error": 2.1912652594153027e-16,
+        "intact_piece_count": 4,
+        "shard_count": 7,
+        "shard_area_cv": 0.4479,
+        "shard_oblique_count": 7,
+        "shard_vertex_counts": [
+          4,
+          5,
+          6
+        ],
+        "lost_contact_count": 1,
+        "cascade_depth": 1,
+        "cascade_ratio": 0.05
+      },
+      "elapsed_ms": 0.2809,
+      "dup_elapsed_ms": 0.0006,
+      "state_hash": "989a1c42f94cc347"
+    },
+    {
+      "parent_id": "se_01/main/f1/front/vmul0_1",
+      "category": "window_edge",
+      "material": "mullion",
+      "passed": true,
+      "checks": {
+        "no_whole_member_delete": true,
+        "volume_conservation": true,
+        "mass_conservation": true,
+        "lineage_and_unique_ids": true,
+        "breach_continuity": true,
+        "irregular_non_cube_shards": true,
+        "bounded_support_cascade": true,
+        "idempotent_repeat_hit": true
+      },
+      "metrics": {
+        "original_volume_m3": 0.097569,
+        "intact_volume_m3": 0.090363,
+        "shard_volume_m3": 0.007134,
+        "dust_volume_m3": 7.2e-05,
+        "retained_fraction": 0.926144,
+        "volume_rel_error": 5.120460534326423e-15,
+        "mass_rel_error": 4.9628430660269914e-15,
+        "intact_piece_count": 4,
+        "shard_count": 5,
+        "shard_area_cv": 0.5339,
+        "shard_oblique_count": 5,
+        "shard_vertex_counts": [
+          4,
+          5
+        ],
+        "lost_contact_count": 0,
+        "cascade_depth": 0,
+        "cascade_ratio": 0.0
+      },
+      "elapsed_ms": 0.158,
+      "dup_elapsed_ms": 0.0003,
+      "state_hash": "f18ad39c8d0679ae"
+    },
+    {
+      "parent_id": "ne_01/setback/f13/left/win0",
+      "category": "glass_curtain_wall",
+      "material": "glass",
+      "passed": true,
+      "checks": {
+        "no_whole_member_delete": true,
+        "volume_conservation": true,
+        "mass_conservation": true,
+        "lineage_and_unique_ids": true,
+        "breach_continuity": true,
+        "irregular_non_cube_shards": true,
+        "bounded_support_cascade": true,
+        "idempotent_repeat_hit": true
+      },
+      "metrics": {
+        "original_volume_m3": 0.705967,
+        "intact_volume_m3": 0.671798,
+        "shard_volume_m3": 0.033656,
+        "dust_volume_m3": 0.000513,
+        "retained_fraction": 0.9516,
+        "volume_rel_error": 2.9879908241154567e-15,
+        "mass_rel_error": 3.0919099997246932e-15,
+        "intact_piece_count": 4,
+        "shard_count": 11,
+        "shard_area_cv": 0.41,
+        "shard_oblique_count": 11,
+        "shard_vertex_counts": [
+          4,
+          5,
+          6
+        ],
+        "lost_contact_count": 0,
+        "cascade_depth": 0,
+        "cascade_ratio": 0.0
+      },
+      "elapsed_ms": 0.3103,
+      "dup_elapsed_ms": 0.0002,
+      "state_hash": "9ce6bd04abe78853"
+    },
+    {
+      "parent_id": "sw_07/terrace/deck",
+      "category": "floor_slab",
+      "material": "roof",
+      "passed": true,
+      "checks": {
+        "no_whole_member_delete": true,
+        "volume_conservation": true,
+        "mass_conservation": true,
+        "lineage_and_unique_ids": true,
+        "breach_continuity": true,
+        "irregular_non_cube_shards": true,
+        "bounded_support_cascade": true,
+        "idempotent_repeat_hit": true
+      },
+      "metrics": {
+        "original_volume_m3": 40.480916,
+        "intact_volume_m3": 38.52164,
+        "shard_volume_m3": 1.904417,
+        "dust_volume_m3": 0.05486,
+        "retained_fraction": 0.9516,
+        "volume_rel_error": 1.7552535972875108e-16,
+        "mass_rel_error": 1.6339815305658282e-16,
+        "intact_piece_count": 4,
+        "shard_count": 8,
+        "shard_area_cv": 0.334,
+        "shard_oblique_count": 8,
+        "shard_vertex_counts": [
+          4,
+          5,
+          6
+        ],
+        "lost_contact_count": 2,
+        "cascade_depth": 1,
+        "cascade_ratio": 0.1
+      },
+      "elapsed_ms": 0.1951,
+      "dup_elapsed_ms": 0.0002,
+      "state_hash": "2868113c194f2e86"
+    },
+    {
+      "parent_id": "sw_04/gf/front/col1",
+      "category": "column_pier",
+      "material": "stone",
+      "passed": true,
+      "checks": {
+        "no_whole_member_delete": true,
+        "volume_conservation": true,
+        "mass_conservation": true,
+        "lineage_and_unique_ids": true,
+        "breach_continuity": true,
+        "irregular_non_cube_shards": true,
+        "bounded_support_cascade": true,
+        "idempotent_repeat_hit": true
+      },
+      "metrics": {
+        "original_volume_m3": 1.833374,
+        "intact_volume_m3": 1.744639,
+        "shard_volume_m3": 0.086073,
+        "dust_volume_m3": 0.002662,
+        "retained_fraction": 0.9516,
+        "volume_rel_error": 1.2111255816407674e-16,
+        "mass_rel_error": 0.0,
+        "intact_piece_count": 4,
+        "shard_count": 6,
+        "shard_area_cv": 0.5092,
+        "shard_oblique_count": 5,
+        "shard_vertex_counts": [
+          4,
+          5
+        ],
+        "lost_contact_count": 1,
+        "cascade_depth": 1,
+        "cascade_ratio": 0.05
+      },
+      "elapsed_ms": 0.1282,
+      "dup_elapsed_ms": 0.0003,
+      "state_hash": "d270102a658470d2"
+    }
+  ],
+  "counterexamples": {
+    "different_seed": {
+      "passed": true,
+      "seed_101_hash": "14dceb885180e43d",
+      "seed_202_hash": "83d0dc163bdb27ea",
+      "seed_101_cv": 0.2781,
+      "seed_202_cv": 0.2022,
+      "elapsed_ms": 0.3377
+    },
+    "oblique_slice": {
+      "parent_id": "ne_08/gf/right/wall0",
+      "category": "long_wall",
+      "material": "cladding",
+      "passed": true,
+      "checks": {
+        "no_whole_member_delete": true,
+        "volume_conservation": true,
+        "mass_conservation": true,
+        "lineage_and_unique_ids": true,
+        "breach_continuity": true,
+        "irregular_non_cube_shards": true,
+        "bounded_support_cascade": true
+      },
+      "metrics": {
+        "original_volume_m3": 14.436681,
+        "intact_volume_m3": 11.41,
+        "shard_volume_m3": 2.951015,
+        "dust_volume_m3": 0.075667,
+        "retained_fraction": 0.790348,
+        "volume_rel_error": 1.23044680094121e-16,
+        "mass_rel_error": 0.0,
+        "intact_piece_count": 1,
+        "shard_count": 7,
+        "shard_area_cv": 0.2586,
+        "shard_oblique_count": 7,
+        "shard_vertex_counts": [
+          4,
+          5
+        ],
+        "lost_contact_count": 5,
+        "cascade_depth": 1,
+        "cascade_ratio": 0.25
+      },
+      "elapsed_ms": 0.1737
+    },
+    "edge_graze": {
+      "parent_id": "ne_08/gf/right/wall0",
+      "category": "long_wall",
+      "material": "cladding",
+      "passed": true,
+      "checks": {
+        "no_whole_member_delete": true,
+        "volume_conservation": true,
+        "mass_conservation": true,
+        "lineage_and_unique_ids": true,
+        "breach_continuity": true,
+        "irregular_non_cube_shards": true,
+        "bounded_support_cascade": true
+      },
+      "metrics": {
+        "original_volume_m3": 14.436681,
+        "intact_volume_m3": 14.331921,
+        "shard_volume_m3": 0.102141,
+        "dust_volume_m3": 0.002619,
+        "retained_fraction": 0.992743,
+        "volume_rel_error": 1.23044680094121e-16,
+        "mass_rel_error": 0.0,
+        "intact_piece_count": 3,
+        "shard_count": 5,
+        "shard_area_cv": 0.5466,
+        "shard_oblique_count": 5,
+        "shard_vertex_counts": [
+          4,
+          5
+        ],
+        "lost_contact_count": 3,
+        "cascade_depth": 1,
+        "cascade_ratio": 0.15
+      },
+      "elapsed_ms": 0.1126
+    },
+    "miss": {
+      "parent_id": "ne_08/gf/right/wall0",
+      "category": "long_wall",
+      "material": "cladding",
+      "passed": true,
+      "checks": {
+        "no_whole_member_delete": true,
+        "volume_conservation": true,
+        "mass_conservation": true,
+        "lineage_and_unique_ids": true,
+        "breach_continuity": true,
+        "irregular_non_cube_shards": true,
+        "bounded_support_cascade": true,
+        "miss_untouched": true,
+        "hash_unchanged": true
+      },
+      "metrics": {
+        "original_volume_m3": 14.436681,
+        "intact_volume_m3": 14.436681,
+        "shard_volume_m3": 0,
+        "dust_volume_m3": 0.0,
+        "retained_fraction": 1.0,
+        "volume_rel_error": 0.0,
+        "mass_rel_error": 0.0,
+        "intact_piece_count": 1,
+        "shard_count": 0,
+        "shard_area_cv": 0.0,
+        "shard_oblique_count": 0,
+        "shard_vertex_counts": [],
+        "lost_contact_count": 0,
+        "cascade_depth": 0,
+        "cascade_ratio": 0.0
+      },
+      "elapsed_ms": 0.003
+    }
+  },
+  "negative_rejections": [
+    {
+      "case": "bad_whole_delete",
+      "rejected_as_expected": true,
+      "failed_checks": [
+        "no_whole_member_delete",
+        "volume_conservation",
+        "mass_conservation",
+        "irregular_non_cube_shards"
+      ]
+    },
+    {
+      "case": "bad_equal_cubes",
+      "rejected_as_expected": true,
+      "failed_checks": [
+        "irregular_non_cube_shards"
+      ]
+    },
+    {
+      "case": "bad_mass_leak",
+      "rejected_as_expected": true,
+      "failed_checks": [
+        "volume_conservation",
+        "mass_conservation"
+      ]
+    },
+    {
+      "case": "bad_orphan_child",
+      "rejected_as_expected": true,
+      "failed_checks": [
+        "lineage_and_unique_ids"
+      ]
+    },
+    {
+      "case": "bad_unbounded_cascade",
+      "rejected_as_expected": true,
+      "failed_checks": [
+        "bounded_support_cascade"
+      ]
+    }
+  ],
+  "summary": {
+    "positive_passed": 5,
+    "positive_total": 5,
+    "counterexamples_passed": 4,
+    "counterexamples_total": 4,
+    "negative_rejected": 5,
+    "negative_total": 5,
+    "total_suite_ms": 7.2117
+  }
+}
