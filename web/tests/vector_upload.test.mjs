@@ -220,3 +220,21 @@ test("1024 finishes preserve the 10+2+4 layout and reject mixed delta layouts", 
   assert.ok(arena.applyBinaryFrame(patch));
   assert.equal(layer.materialArray[0], 65535);
 });
+
+test("opt-in timber finish changes only the environment fill, never a VEC1 board", () => {
+  const original = new VectorArenaRenderer(new Scene());
+  const opt = new VectorArenaRenderer(new Scene(), null, true);
+  const malformed = new VectorArenaRenderer(new Scene(), null, "1");
+  assert.equal(original.envLayer.fillMaterial.defines.TIMBER_FINISH, undefined);
+  assert.equal(malformed.envLayer.fillMaterial.defines.TIMBER_FINISH, undefined);
+  assert.equal(opt.envLayer.fillMaterial.defines.TIMBER_FINISH, 1);
+  for (const layer of [opt.envLayer, opt.actorLayer, opt.cityLayer]) {
+    assert.equal(layer.outlineMaterial.defines.TIMBER_FINISH, undefined);
+    if (layer !== opt.envLayer) assert.equal(layer.fillMaterial.defines.TIMBER_FINISH, undefined);
+  }
+  for (const renderer of [original, opt]) {
+    renderer.applyBinaryFrame(full(5));
+    renderer.applyBinaryFrame(delta(5, 2, [3, 2, 1]));
+  }
+  assert.deepEqual([...original.envLayer.posArray.slice(0, 15)], [...opt.envLayer.posArray.slice(0, 15)]);
+});

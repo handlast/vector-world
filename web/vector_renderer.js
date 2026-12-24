@@ -376,10 +376,23 @@ const FILL_FRAGMENT = /* glsl */ `
     } else if (fam == 6) {
       // 48..51 Recessed Mortar Brick vs 52..55 Warm Cedar Timber Louvers
       if (mIdx >= 52) {
+#ifdef TIMBER_FINISH
+        // The registry distinguishes slats (52) from plank, panel and solid timber (53–55).
+        // Preserve true louver gaps; a broad, low-contrast continuous m-scale variation
+        // must not paint deep recesses over intact board faces (including furniture).
+        if (mIdx > 52) {
+          vec3 G = vWorldPos * .80;
+          float broad = sin(dot(G,vec3(.36,.57,.69)) + .8*sin(dot(G,vec3(.58,-.29,.25))));
+          lit *= .84 + .026*broad;
+        } else {
+#endif
         float sl = fract(facade.x * dScale);
         float louver = smoothstep(0.18, 0.28, sl) * (1.0 - smoothstep(0.86, 0.96, sl));
         float woodGrain = 0.92 + 0.12 * sin(facade.y * 9.0 + floor(facade.x * dScale) * 5.7);
         lit *= mix(0.52, woodGrain * 1.08, louver);
+#ifdef TIMBER_FINISH
+        }
+#endif
       } else {
         float row = floor(facade.y * dScale * 2.0);
         vec2 bu = fract(vec2(facade.x * dScale + mod(row, 2.0) * 0.5, facade.y * dScale * 2.0));
@@ -951,7 +964,7 @@ export class VectorArenaRenderer {
     }
   }
 
-  constructor(scene, surfaceNormals = null) {
+  constructor(scene, surfaceNormals = null, timberFinish = false) {
     this.scene = scene;
     this.root = new THREE.Group();
     this.root.name = "vector-arena-root";
@@ -969,6 +982,7 @@ export class VectorArenaRenderer {
       fogFar: 620.0,
     });
 
+    if (timberFinish === true) this.envLayer.fillMaterial.defines.TIMBER_FINISH = 1;
     if (surfaceNormals) {
       const fill = this.envLayer.fillMaterial;
       const activate = maps => {

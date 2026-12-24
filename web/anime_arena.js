@@ -214,7 +214,8 @@ const surfaceNormals = currentScene === SHIBUYA_WARD && route.get("surfaceNormal
       return null;
     })
   : null;
-const vectorRenderer = new VectorArenaRenderer(scene, surfaceNormals);
+const vectorRenderer = new VectorArenaRenderer(scene, surfaceNormals,
+  currentScene === SHIBUYA_WARD && route.get("timberFinish") !== "0");
 const typedShapeEye = makeShapeEye(vectorRenderer);
 const macroCityRenderer = new MacroCityRenderer(scene);
 const DetachedBatch = route.get("fractures") === "1"
