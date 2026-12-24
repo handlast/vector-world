@@ -1,3 +1,4 @@
+import { makeShapeEye } from "./arena/typed_shape_eye.js";
 import { clashPair, domainName } from "./domain_presentation.js";
 import { CombatCalloutBillboards } from "./arena/combat_callout_billboards.js";
 import { createFreezeDiag } from "./freeze_diag.js";
@@ -214,6 +215,7 @@ const surfaceNormals = currentScene === SHIBUYA_WARD && route.get("surfaceNormal
     })
   : null;
 const vectorRenderer = new VectorArenaRenderer(scene, surfaceNormals);
+const typedShapeEye = makeShapeEye(vectorRenderer);
 const macroCityRenderer = new MacroCityRenderer(scene);
 const DetachedBatch = route.get("fractures") === "1"
   ? (await import("./arena/detached_batch.js")).DetachedBatch : null;
@@ -3775,16 +3777,21 @@ function renderArenaFrame() {
   const defaultComposer = (!courseMatch && currentScene !== "tokyo_10km" && currentScene !== SCRAMBLE && currentScene !== SHIBUYA_WARD) || route.has("bloom") || worldSlashFx.negative.mesh.visible;
   const useComposer = worldSlashFx.negative.mesh.visible || visualBench.shouldUseComposer(defaultComposer);
   bloom.enabled = !skillAB.active && visualBench.getActivePreset().bloomEnabled;
-  if (useComposer) {
-    const ratio = renderer.getPixelRatio();
-    if (ratio !== lastComposerRatio) {
-      composer.setPixelRatio(ratio);
-      lastComposerRatio = ratio;
+  typedShapeEye.begin(currentScene,camera);
+  let worldRenderOK=false;
+  try {
+    if (useComposer) {
+      const ratio = renderer.getPixelRatio();
+      if (ratio !== lastComposerRatio) {
+        composer.setPixelRatio(ratio);
+        lastComposerRatio = ratio;
+      }
+      composer.render();
+    } else {
+      renderer.render(scene, camera);
     }
-    composer.render();
-  } else {
-    renderer.render(scene, camera);
-  }
+    worldRenderOK=true;
+  } finally { typedShapeEye.end(worldRenderOK); }
   lastSceneRenderInfo.calls = renderer.info.render.calls;
   lastSceneRenderInfo.triangles = renderer.info.render.triangles;
   fpsViewmodelPass.render(renderer);
@@ -4363,6 +4370,8 @@ function showFatal(error) {
 }
 
 window.__ANIME_ARENA__ = {
+  captureShapeFrame: opts => typedShapeEye.capture(opts),
+  readShapeFrame: (id, opts) => typedShapeEye.read(id, opts),
   get ready() {
     return firstStateReceived && !!state;
   },
