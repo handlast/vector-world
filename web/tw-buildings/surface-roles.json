@@ -1,0 +1,64 @@
+{
+  "schema": 1,
+  "roles": [
+    "arch_voussoir",
+    "bridge_deck",
+    "bunting_a",
+    "bunting_b",
+    "bunting_rope",
+    "chimney",
+    "door",
+    "drain_grate",
+    "fence",
+    "flower",
+    "foundation",
+    "ladder",
+    "path_stone",
+    "pillar",
+    "platform",
+    "quoin",
+    "roof_slate",
+    "roof_tile",
+    "roof_trim",
+    "rubble",
+    "shrine_roof",
+    "shrine_wall",
+    "stair",
+    "terrain",
+    "terrain_moss",
+    "timber",
+    "vine",
+    "wall_plaster",
+    "wall_stone",
+    "water",
+    "window_frame",
+    "window_glass"
+  ],
+  "samples": {
+    "lakeside_cottage": {
+      "sha256": "3b2214dd2d884d134215c4a638769f5a1e23843ec18f84cd2580cf6ca82571b3",
+      "source": "f1dc46b51e043de1c36d82d0c2c23b2cbb27c5b5599b796066c208d5eecd308d",
+      "labels": "Fx0dFxcXFxcXFxcXHR0XFxcXFxcXFwgXHR0XFxcXFxcXFwgREhIRERISERESEREXHR0XFwoKCgoKFwgaDxsbGw8JDxsbGw8aDxsbGw8PGxsbDxESGRkZEhEREhkSERESEREXHR0XFwoKCgoKFwgbGx8bHhsaGxsREhIRERISERESEREXHR0XBwoKCgoKFwgaGxsbGxobGxsbERISERESEhEREhERDAwMDAwKCgoKChcGGwYbGxsbGxESEhEREhIRERIRERcdHRcHCgoKCgoXCBobGxsbGhsbGxsREhIRERISERESEREXHR0XFwoKCgoKFwgbGx8bHhsaGxsREhIRERISERESEREXHR0XFwoKCgoKFwgaDxsbGw8PGxsbDxoPGxsbDw8bGxsPERIZGRkSERESGRIRERIRERcdHRcXFxcXFxcXCBESEhEREhIRERIRERcdHRcXFxcXFxcXCBcdHRcXFxcXFxcX"
+    },
+    "gable_inn_2f": {
+      "sha256": "7406d1750f1190eddc73b6b5dc4555e970e0fa0b8ae61e2b20b15360488ed1d1",
+      "source": "465820fb01c5f0d0cef3104eda9b37ead50391feb00925e34f2a8e9f06828c20",
+      "labels": "FxcXFxcXFxcXFxcXFxcXFxcXFxcXFxERERERERERFxcKCgoKCgoKFxcPHBwcHBwPDxwcHBwcDw8cHBwcHA8PHBwcHBwPDxsbGxsbDw8bGxsbGw8PGxsbGxsPERkZGRkZGRkRERkZGRkZEREZGRkREREXFwoKCgoKCgoXFxwcHxwcHBwODg4ODhwbGxsbGxsRBRERBRERBRERBQUFEhcXCgoKCgoKChcXHBwcHBwcHA4ODg4OHBsbHxsbGxERHxsREhIREREXFwoKCgoKCgoXFwYcBhwcHBwODg4ODhwbGxsbGxsRER4bERISERERFxcKCgoKCgoKFxccHBwcHBwcDg4ODg4cGxsbGxsbEREREREREREXFwoKCgoKCgoXFxwcHBwcHBwODg4ODhwPGxsGGxsPDxsbBhsbDw8bGxsbGw8RGRkZGRkZGRERGRkZGRkRERkZGRERERcXCgoKCgoKChcXHBwfHBwcHA4ODg4OHAgIEREREREREREXFwoKCgoKCgoXFxwcHBwcHBwODg4ODhwICBcXCgoKCgoKChcXDxwcHBwcDw8cHBwcHA8PHBwcHBwPDw4ODg4ODwgICAgICAgXFxcXFxcXFxcXFxcXFxcXFxcXFxcX"
+    },
+    "alley_arch_bunting": {
+      "sha256": "1923c604680a671639c416b41c4ab289709005ddae2a08575c727544bb951194",
+      "source": "369f36083a82209616d62038e4e38604840ec418be850116f465d8ae49be2cc1",
+      "labels": "DAwMDAwMDAwMDAwMDAwMDAwMDxsbGxsbDw8bGxsbGw8PGxsbGxsPDxsbGxsbDw8bGxsbGw8QEBAQEBAQDAwMDAwMDAwMGxsbGxsbGxsbGxAQEBAQEBAMDAwMDAwMDAwbGxsbGxsbGxsbEBAQEBAQEAwMDAwMDAwMDBsbGxsbGxsbGxsQEBAQEBAQDAwMDAwMDAwMDxsbGxsbDw8bGxsbGw8PGxsbGxsPDxsbGxsbDw8bGxsbGw8QEBAQEBAQDAwMDAwMDAwMAAMAAwQcBAwMDAwMDAwMDAIDAgACBBwEDAwMDAwMDAwMAAMAAwQcBAwMDAwMDAwMDA8cHBwcHA8PHBwcHBwPDxwcHBwcDw8cHBwcHA8PHBwcHBwPEREREREREQwMDAwMDAwMDBwcHBwcHBwcHBwRERERERERDAwMDAwMDAwMHBwcHBwcHBwcHBEREREREREMDAwMDAwMDAwcHBwcHBwcHBwcEREREREREQwMDAwMDAwMDA8cHBwcHA8PHBwcHBwPDxwcHBwcDw8cHBwcHA8PHBwcHBwPEREREREREQwMDAwMDAwMDA=="
+    },
+    "overhang_bridge_tower": {
+      "sha256": "e1087180097e1044f983fc614acd8c47d2d3d4866edf7be610319f4216d40f35",
+      "source": "244185f38c622ed7adbf6dd5077d3bb9be93e2f702baab8d54bd96d7e41e6576",
+      "labels": "FxcXFxcXFxcXFhcXFxcXFxcXFw0NFg0NFg0NDQ0BAQEBGRkZGRAQEBAXFxcXFxcXFxcWFgEBAQEZGRAQEBAXFxcXFxcXFxcNDQ4BAQEBGRkQEBAQFxcXFxcXFxcXFxcKCgoKDRcXHBwcHA0cHBwcDhwcHBwLAQEBAQsZGRkZEBAQEBcXFxcXFxcXFxcXCgoKChcXFxwcHBwcHAEBAQEZGRAQEBAXFxcXFxcXFxcXFwoKCgoXFxccHBwcHBwBAQEBGRkQEBAQFxcXFxcXFxcXFxcKCgoKFxcXHBwcHBwcHBwcHBwcAQEBARkZGRkQEBAQFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXAQEBARkZEBAQEBcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFw0NDQ0BAQEBGRkZGRAQEBAXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxc="
+    },
+    "breached_shrine_ruin": {
+      "sha256": "55d93f1fa8d35e98c829aaf5fb5cd383ce09f69e406a0c972063ee4852ef016d",
+      "source": "6b7ec97eb3fe312d6fedc3792fb9d7b4c2c1d29160a09bde897fb2127b6fb4f6",
+      "labels": "FxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXARMBEwEXFxcXFxcXFxcTARQUFBQUFBQXFwoKCgoKFxcVFRUTFRUVFRUVFRUVFRUVFRQUFBQUFBQXFwoKCgoKFxcVFRUVFRUVFBQUFBQUFBcXCgoKCgoXFxUVFRUVFRUVFRUVFRUVFRUVFRQUFBQUFBQXFxcXFxcXFxcUFBQUFBQU"
+    }
+  }
+}
