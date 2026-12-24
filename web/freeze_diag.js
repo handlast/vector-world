@@ -230,6 +230,7 @@ export function createFreezeDiag(initialEnabled = false) {
         input_seq: id,
         event: eventType,
         key,
+        physical_code: typeof ctx.physicalCode === "string" ? ctx.physicalCode.slice(0,24) : null,
         key_actor: ctx.actor ?? null,
         conn_id: ctxConnId,
         scene_id: ctxSceneId,

@@ -51,8 +51,10 @@ import { ScrambleDirectorSight } from "/arena/scramble_director_sight.js";
 import { CinematicCameraRig } from "/cinematic_camera_rig.js";
 import { autonomousDuel, cinematicSubjects } from "/arena/duel_motion_and_camera_framing.js";
 import { tenShadowsLabels } from "/ten_shadows_status.js";
+import { createKeybindingResolver, PRESET_APEX, legacyArenaKey } from "/keybinding_layout.js";
 import { arenaKey, isDuelKey, roundKeyCommand, bindFpsPointers, FpsControls, fpsSight, lookAfterDelta } from "/fps_controls.js";
 import { selectFpsLockTarget, trackFpsLockTarget } from "/arena/fps_target_lock.js";
+import { readFpsAimConfig, applyLookDeltaSafe, resolveOptInFov, shortestAngleDelta, carryFpsAimOptions, reconcileReleasedKeys, FpsAimDiagnostics } from "/arena/fps_aim_response.js";
 import { TerrainSubstrate } from "/arena/terrain_substrate.js";
 import { FpsWalkEye } from "/arena/fps_walk_eye.js";
 import { ApexOwFeelRig } from "/fps_feel_rig.js";
@@ -176,6 +178,8 @@ if (currentScene === SHIBUYA_WARD) {
   $("#ab-toggle").hidden = true;
   const hub = new URL("/playtest", location.origin);
   if (route.get("diag")==="1") hub.searchParams.set("diag","1");
+  carryFpsAimOptions(route, hub.searchParams);
+  if (route.get("keyLayout") === "apex") hub.searchParams.set("keyLayout", "apex");
   if (["0","1"].includes(route.get("shellIndex"))) hub.searchParams.set("shellIndex",route.get("shellIndex"));
   $("#playtest-hub-link").href = hub.pathname + hub.search;
 }
@@ -316,6 +320,18 @@ const fpsInput = new FpsControls();
 const fpsMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
 const fpsFeel = new ApexOwFeelRig({ audio: animeAudio, reducedMotionQuery: fpsMotionQuery });
 const fpsWalkEye = new FpsWalkEye();
+// Only the opt-in preset remaps keyboard input. Existing keyboard commands,
+// mouse gestures, skill buttons and the bridge remain the sole action owners.
+const apexKeys = route.get("keyLayout") === "apex" ? createKeybindingResolver(PRESET_APEX) : null;
+function keyboardContext() {
+  const a = preferredDuelist(state?.actors ?? [], playerActorId);
+  return { cameraMode, fighterPreset:a?.preset, vectorLoadout:state?.vector_loadouts?.[a?.id],
+    allowMovementChord:cameraMode === "player" && (document.pointerLockElement === renderer.domElement || document.activeElement === renderer.domElement),
+    hidden:document.hidden, promptDockOpen:!ui.promptDock.hidden, skillAbDockOpen:!skillAB.dock.hidden,
+    skillAbActive:skillAB.active, skillAbRequest:skillAB.request, disconnectedRound, sceneFramePending:sceneFramePending() };
+}
+const fpsAimConfig = readFpsAimConfig(typeof location !== "undefined" ? location.search : "");
+const fpsAimDiag = new FpsAimDiagnostics({ enabled: fpsAimConfig.diag });
 const fpsWatchEye = new FpsWalkEye();
 const fpsViewRay = new THREE.Vector3();
 let nonFpsFov = 46;
@@ -450,7 +466,8 @@ function renderFpsSkillbar(preset, watching = false) {
     : isSukuna
     ? [["1","解·按住","dismantle"],["2","捌·按住","cleave"],["3","灶／灶·开","fuga_flame"],["9","借楼突击","terrain_vault"],["5","伏魔御厨子","malevolent_shrine"],["6","世界斩","world_cutting_slash"],["R","反转","rct"],["G",pairMatch?"换乙骨":"换五条","swap_actor"]]
     : [["1","苍 · 点按引爆／按住操控","lapse_blue"],["2","赫","reversal_red"],["3","虚式茈","hollow_purple"],["9","苍移/借楼","terrain_vault"],["5","无量空处","unlimited_void"],["6","无限制茈","unlimited_purple"],["7","落花","falling_blossom_emotion"],["8","缩域","shrink_domain"],["R","反转","rct"],["G","换宿傩","swap_actor"]];
-  const action = ([k, lbl, icon]) => `<button type="button" class="fps-slot" data-fps-key="${k}"${k === "5" ? " data-domain-slot" : ""} aria-label="${lbl}"><kbd>${k}</kbd>${skillPixelMarkup(icon)}${lbl}${!runner && !pair && !isSukuna && (k==="1" || k==="2") ? "<small data-technique-state></small>" : ""}${k==="Q" ? "<small data-dash-cooldown></small>" : ""}</button>`;
+  const label = (k) => apexKeys ? ({Q:"E", Z:"C / Ctrl", "1":"1 / Q","5":"5 / Z"}[k] ?? k) : k;
+  const action = ([k, lbl, icon]) => `<button type="button" class="fps-slot" data-fps-key="${k}"${k === "5" ? " data-domain-slot" : ""} aria-label="${lbl}"><kbd>${label(k)}</kbd>${skillPixelMarkup(icon)}${lbl}${!runner && !pair && !isSukuna && (k==="1" || k==="2") ? "<small data-technique-state></small>" : ""}${k==="Q" ? "<small data-dash-cooldown></small>" : ""}</button>`;
   fpsUi.bar.innerHTML = `<span class="fps-who">${name} · 玩家第一视角</span>` +
     [...slots, ["LMB","平A","basic_attack"], ["Tab","锁定目标","swap_actor"], ["Shift","疾跑","dash"],["Q","冲刺","dash"],["Z","滑铲","dash"],["Space","跳跃／蹬墙","dash"]].map(action).join("");
 }
@@ -2234,6 +2251,7 @@ function stopLiveWalk() {
   walkOwner = "";
 }
 function clearFpsInput() {
+  apexKeys?.releaseAll("arena_clear");
   fpsWalkEye.clear();
   fpsWatchEye.clear();
   stopLiveWalk();
@@ -2248,7 +2266,7 @@ function clearFpsInput() {
   }
   finishSlashHold("cancel");
   fpsInput.clear();
-  pressedKeys.clear();
+  fpsAimDiag.recordInputClear(reconcileReleasedKeys(pressedKeys));
   fpsLastAnchor = null;
   fpsStrideAt = -Infinity;
 }
@@ -2337,6 +2355,7 @@ function setCameraMode(mode) {
     if (controlled) setPlayerFpsActor(controlled);
     showToast(window.matchMedia("(pointer: coarse)").matches
       ? "左侧滑动移动 · 右侧拖动转向、轻点平A · 点技能栏施术或瞬步"
+      : apexKeys ? "Shift 疾跑 · Space 跳跃／蹬墙 · C 滑铲 · E 冲刺 · Q 术式 · Z 终极 · N 重开"
       : "Shift 疾跑 · Space 跳跃／蹬墙 · Z 滑铲 · Q 冲刺 · 左键平A · Tab 锁定 · 9 借楼 · R 反转 · N 重开");
   } else if (isSpectator) {
     spectatorAutoFollow = true;
@@ -2358,6 +2377,7 @@ function castFpsSlot(key) {
   if(courseMatch && key==="2"){
     obliqueLane=!obliqueLane;
     setFpsLockTarget(null);
+    if (fpsAimDiag.enabled) fpsAimDiag.forgetAim();
     fpsYaw=laneYaw();
     fpsPitch=0; // Both test ribbons are level; mouse look remains unrestricted.
     showToast((obliqueLane?"斜线":"轴线")+" · 已校准朝向，回起点请按 N");
@@ -2379,10 +2399,10 @@ function castFpsSlot(key) {
   // A miss may have a hand release, but never a contact mark.
 }
 
-function traverseFps(action) {
+function traverseFps(action, inputSequence = 0) {
   if (!fpsInputEnabled() || !playerActorId) return;
   const axes = fpsInput.axes(pressedKeys);
-  sendFpsAction({type:"player_traverse", actor_id:playerActorId, action, ...axes, ...fpsSight(fpsYaw, fpsPitch)});
+  sendFpsAction({type:"player_traverse", actor_id:playerActorId, action, ...(inputSequence ? {input_seq:inputSequence} : {}), ...axes, ...fpsSight(fpsYaw, fpsPitch)});
 }
 function sendPlayerShift(phase, sight = {yaw:fpsYaw}) {
   if (!fpsInputEnabled() || !playerActorId) return;
@@ -2506,8 +2526,10 @@ function sendPlayerMovement(walkOnly = false, immediate = false) {
     if (socket?.readyState !== WebSocket.OPEN || socket.bufferedAmount > 4096) return;
   } else {
     stopLiveWalk();
+    const yawDiff = lastSentFpsYaw === null ? 0
+      : (fpsAimConfig.enabled ? Math.abs(shortestAngleDelta(lastSentFpsYaw, fpsYaw)) : Math.abs(fpsYaw - lastSentFpsYaw));
     const aimChanged = lastSentFpsYaw === null
-      || Math.abs(fpsYaw - lastSentFpsYaw) > .004 || Math.abs(fpsPitch - lastSentFpsPitch) > .004;
+      || yawDiff > .004 || Math.abs(fpsPitch - lastSentFpsPitch) > .004;
     if (walkOnly || now - lastPlayerCommand < (aimChanged ? 45 : 950)) return;
   }
   lastPlayerCommand = now;
@@ -2526,7 +2548,8 @@ function firstPersonEyeY(actor) {
 }
 
 function syncFirstPersonLens() {
-  const fov = firstPersonFov(camera.aspect);
+  const base = firstPersonFov(camera.aspect);
+  const fov = fpsAimConfig.enabled ? resolveOptInFov(base, fpsAimConfig.fovDeg) : base;
   if (camera.fov !== fov) {
     camera.fov = fov;
     camera.updateProjectionMatrix();
@@ -2612,12 +2635,15 @@ function updateCamera(dt) {
     }
     if (playerActorId !== actor.id) setPlayerFpsActor(actor);
     if (fpsLockTargetId !== null && !blueHold && fpsInputEnabled()) {
+      if (fpsAimDiag.enabled) fpsAimDiag.forgetAim();
       const target = state.actors.find(({ id }) => id === fpsLockTargetId);
       const aim = trackFpsLockTarget(actor, target, fpsYaw, fpsPitch, dt);
       if (aim) {
         fpsYaw = aim.yaw;
         fpsPitch = aim.pitch;
       } else setFpsLockTarget(null);
+    } else if (fpsAimDiag.enabled) {
+      fpsAimDiag.checkAimIntegrity(fpsYaw, fpsPitch);
     }
     fpsHands.setVisible(true);
     const axes = fpsInput.axes(pressedKeys);
@@ -2646,7 +2672,7 @@ function updateCamera(dt) {
     fpsFeel.update({
       dt,
       camera,
-      baseFov: firstPersonFov(camera.aspect),
+      baseFov: fpsAimConfig.enabled ? resolveOptInFov(firstPersonFov(camera.aspect), fpsAimConfig.fovDeg) : firstPersonFov(camera.aspect),
       actor,
       axes: isMoving ? axes : null,
       fpsHands,
@@ -2660,6 +2686,7 @@ function updateCamera(dt) {
     if (isMoving && !gesture && !slashHold && !blueHold
         && fpsInputEnabled() && dt < .05) fpsWalkEye.present(camera, actor, now);
     else fpsWalkEye.clear();
+    if (fpsAimDiag.enabled) fpsAimDiag.recordPresentationOffset(actor.pos, camera.position.x, camera.position.z);
   } else {
     fpsHands.setVisible(false);
     const now = performance.now();
@@ -3173,7 +3200,7 @@ renderer?.domElement?.addEventListener?.("webglcontextrestored", () => {
 });
 
 const freezeDiag = createFreezeDiag(
-  new URLSearchParams(location.search).get("diag") === "1"
+  fpsAimConfig.diag || route.get("diag") === "1"
     || (() => { try { return localStorage.getItem("vw_diag") === "1"; } catch { return false; } })()
 );
 window.__vwDiag = {
@@ -3293,6 +3320,7 @@ function connectWebSocket() {
     }
     if (payload.type === "ack") {
       freezeDiag.onAck(payload);
+      if (fpsAimDiag.enabled && typeof payload.input_seq === "number") fpsAimDiag.recordAck(payload.input_seq, performance.now());
       if (payload.command === "resync_vectors") {
         freezeDiag.recordEvent?.("resync_ack", { ok: Boolean(payload.ok), tick: payload.tick ?? null, round: payload.diag_round ?? null });
         return;
@@ -3580,7 +3608,10 @@ function send(command) {
       wsBuffered: socket.bufferedAmount,
       pos: _pa?.pos ?? null,
     });
-    if (_seq) outbound = { ...command, input_seq: _seq };
+    if (_seq) {
+      outbound = { ...command, input_seq: _seq };
+      if (fpsAimDiag.enabled) fpsAimDiag.recordSend(_seq, performance.now());
+    }
   }
   socket.send(JSON.stringify(outbound));
   return true;
@@ -4131,14 +4162,18 @@ function bindUi() {
     }
   });
   window.addEventListener("keydown", (event) => {
-    const key = arenaKey(event);
+    const input = apexKeys?.resolveKeyDown(event, keyboardContext());
+    if (input?.type === "system_escape") { clearFpsInput(); return; }
+    const key = apexKeys ? legacyArenaKey(input) : arenaKey(event);
+    if (!key) return;
+    let keyboardSeq = 0;
     if (freezeDiag.isEnabled() && !event.repeat && !event.isComposing && !event.target.closest("input, textarea, select, [contenteditable]")) {
       const _pa = state?.actors?.find((a) => a.id === playerActorId || a.player_controlled);
-      freezeDiag.onKey("keydown", key, { camera: cameraMode, fpsEnabled: fpsInputEnabled(), scenePending: sceneFramePending(), pos: _pa?.pos ?? null, actor: playerActorId });
+      keyboardSeq = freezeDiag.onKey("keydown", key, { physicalCode:event.code, camera: cameraMode, fpsEnabled: fpsInputEnabled(), scenePending: sceneFramePending(), pos: _pa?.pos ?? null, actor: playerActorId });
     }
     if (event.target.closest("input, textarea, select, [contenteditable]")
       || (key === " " && event.target.closest("button, summary"))) return;
-    if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.isComposing || (event.ctrlKey && !input?.movementChord) || event.metaKey || event.altKey) return;
     if (key === "n" && disconnectedRound) {
       event.preventDefault();
       if (!event.repeat) useRoundShortcut(key);
@@ -4167,7 +4202,7 @@ function bindUi() {
       }
     } else if (cameraMode === "player" && ["q","z"," "].includes(key)) {
       event.preventDefault();
-      if (!event.repeat) traverseFps({"q":"dash","z":"slide"," ":"jump"}[key]);
+      if (!event.repeat) traverseFps({"q":"dash","z":"slide"," ":"jump"}[key], keyboardSeq);
     } else if (["w","a","s","d","arrowup","arrowdown","arrowleft","arrowright"].includes(key)) {
       pressedKeys.add(key);
       // A direction edge cannot wait for the next 45 ms walk refresh:
@@ -4242,7 +4277,12 @@ function bindUi() {
     } else if (key === "b" || ["1", "2", "3", "4", "5", "6", "7", "8"].includes(key)) {
       event.preventDefault();
       if (event.repeat) return;
-      if (cameraMode !== "player") setCameraMode("player");
+      if (cameraMode !== "player") {
+        setCameraMode("player");
+        // Taking control clears old actor keys. Register this same physical
+        // down in the new actor context before starting a held skill.
+        if (apexKeys && legacyArenaKey(apexKeys.resolveKeyDown(event, keyboardContext())) !== key) return;
+      }
       if (!playerActorId) return;
       if (key === "1" && canControlBlue()) { beginBlue("key:1"); return; }
       if (canChargeSlash() && (key === "1" || key === "2")) {
@@ -4253,7 +4293,12 @@ function bindUi() {
     }
   });
   window.addEventListener("keyup", (event) => {
-    const k = arenaKey(event);
+    const input = apexKeys?.resolveKeyUp(event, keyboardContext());
+    if (input?.type === "action" && input.actionId === "move_slide") {
+      event.preventDefault(); traverseFps("slide"); return;
+    }
+    const k = apexKeys ? (input?.type === "release" && !input.stillHeld ? legacyArenaKey(input) : null) : arenaKey(event);
+    if (!k) return;
     if (freezeDiag.isEnabled() && !event.isComposing && !event.target.closest("input, textarea, select, [contenteditable]")) {
       const _pa = state?.actors?.find((a) => a.id === playerActorId || a.player_controlled);
       freezeDiag.onKey("keyup", k, { camera: cameraMode, fpsEnabled: fpsInputEnabled(), scenePending: sceneFramePending(), pos: _pa?.pos ?? null, actor: playerActorId });
@@ -4319,6 +4364,7 @@ function bindUi() {
     } else castFpsSlot(key);
     if (e.detail) e.target.closest("button")?.blur();
   });
+  if (apexKeys) window.addEventListener("compositionstart", clearFpsInput);
   const fpsPointers = bindFpsPointers(renderer.domElement, fpsInput, {
     enabled: fpsInputEnabled,
     hoverAim: () => blueHold?.source === "key:1",
@@ -4326,7 +4372,28 @@ function bindUi() {
     releaseWalk: () => sendPlayerMovement(true, true),
     look(dx,dy,touch) {
       if (fpsLockTargetId !== null && !blueHold) return;
-      [fpsYaw,fpsPitch] = lookAfterDelta(fpsYaw,fpsPitch,dx,dy,touch);
+      const evMs = fpsAimDiag.enabled ? performance.now() : null;
+      if (!Number.isFinite(dx) || !Number.isFinite(dy)) {
+        fpsAimDiag.recordLocalLook({rejected:true});
+        return;
+      }
+      if (fpsAimConfig.enabled) {
+        const next = applyLookDeltaSafe(fpsYaw, fpsPitch, dx, dy, {
+          touch,
+          sensitivity: fpsAimConfig.sensitivity,
+          invertY: fpsAimConfig.invertY,
+          fovScale: fpsAimConfig.fovScale,
+          currentFov: camera.fov,
+          baseFov: resolveOptInFov(firstPersonFov(camera.aspect), fpsAimConfig.fovDeg),
+        });
+        fpsYaw = next.yaw;
+        fpsPitch = next.pitch;
+        if (fpsAimDiag.enabled) fpsAimDiag.recordLocalLook({ eventMs: evMs, appliedMs: performance.now(), ...next });
+        if (next.rejected) return;
+      } else {
+        [fpsYaw,fpsPitch] = lookAfterDelta(fpsYaw,fpsPitch,dx,dy,touch);
+        if (fpsAimDiag.enabled) fpsAimDiag.recordLocalLook({ eventMs: evMs, appliedMs: performance.now(), yaw: fpsYaw, pitch: fpsPitch });
+      }
       fpsFeel.onLookDelta(dx, dy);
     },
     attack: fpsPrimaryAttack,
@@ -4585,6 +4652,8 @@ window.__ANIME_ARENA__ = {
         kickVisible: fpsHands.root.visible && fpsHands.boot.visible,
         cameraEye: camera.position.toArray(),
         viewAngles: [fpsYaw,fpsPitch],
+        fpsAimEnabled: fpsAimConfig.enabled,
+        fpsAimDiag: fpsAimDiag.summary(),
         handProps: ["blueOrb", "redOrb", "purpleOrb", "fugaFlame", "sealRing", "bfSpark"]
           .filter((prop) => fpsHands.root.visible && fpsHands[prop].visible),
       },

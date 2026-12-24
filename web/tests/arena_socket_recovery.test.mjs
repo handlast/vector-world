@@ -5,6 +5,8 @@ import vm from "node:vm";
 import { registerHooks } from "node:module";
 import { ArenaSceneFrames, isCompleteVectorSnapshot } from "../arena/vec1_scene_snapshot_gate.js";
 import { roundKeyCommand } from "../fps_controls.js";
+import { createFreezeDiag } from "../freeze_diag.js";
+import { FpsAimDiagnostics } from "../arena/fps_aim_response.js";
 registerHooks({
   resolve(name, context, next) {
     return name === "three"
@@ -44,6 +46,7 @@ function full() {
 }
 function harness(DetachedBatch = null, query = "") {
   let now = 0, seq = 0;
+  const aimDiag = new URLSearchParams(query).get("fpsAimDiag") === "1";
   const timers = new Map(), sockets = [], commits = [], toasts = [], canvas = {};
   class FakeSocket {
     static OPEN = 1;
@@ -81,7 +84,9 @@ function harness(DetachedBatch = null, query = "") {
     pairMatch: false, courseMatch: false, opensAsPlayer: true, vectorMode: true,
     SCRAMBLE: "shibuya_scramble", SHIBUYA_WARD: "shibuya_ward_2025",
     sceneFrames: new ArenaSceneFrames(), isCompleteVectorSnapshot, roundKeyCommand,
-    freezeDiag: {isEnabled: () => false, boundary(){}, onVecFrame(){}, onAck(){}},
+    freezeDiag: createFreezeDiag(aimDiag),
+    fpsAimDiag: new FpsAimDiagnostics({enabled:aimDiag}),
+    beamHint:{}, performance: {now:()=>now}, fpsInputEnabled: () => false,
     ui: {socketDot:{classList:cls}, socketStatus:{textContent:""},
       toast:{classList:cls}, promptDock:{hidden:true}, loading:{querySelector:()=>({})}},
     skillAB: {active:false, request:null, dock:{hidden:true}, connect(){}, acknowledge(){return false;}},
@@ -231,4 +236,19 @@ test("real socket defaults to Ward edges, honors explicit rollback and commits r
   ws.message(full());
   assert.equal(h.env.state.tick, 20);
   assert.equal(h.commits.at(-1).next.reset, false);
+});
+
+
+test("opt-in aim RTT follows real send and ACK handlers, rejects an unrelated ACK", () => {
+  const h = harness(null, "fpsAimDiag=1"), ws = h.sockets[0];
+  ws.open(); ws.message(snapshot(1)); ws.message(full());
+  assert.equal(h.env.send({type:"player_control", actor_id:"a"}), true);
+  const sequence = ws.sent.at(-1).input_seq;
+  assert.ok(Number.isInteger(sequence) && sequence > 0);
+  h.advance(11);
+  ws.message({type:"ack",ok:true,command:"player_control", input_seq:sequence+1});
+  assert.equal(h.env.fpsAimDiag.summary().ackRttMs.count,0);
+  h.advance(12);
+  ws.message({type:"ack",ok:true,command:"player_control", input_seq:sequence});
+  assert.deepEqual(h.env.fpsAimDiag.summary().ackRttMs, {count:1,p50:23,p95:23,max:23});
 });

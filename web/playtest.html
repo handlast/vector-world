@@ -127,6 +127,7 @@
   </main>
   <script type="module">
     import { wardMatchUrl, LAB_MODES, DIRECT_PREVIEWS } from "/playtest_modes.js";
+    import { carryFpsAimOptions } from "/arena/fps_aim_response.js";
     const lab = location.pathname === "/playtest/lab";
     const params = new URLSearchParams(location.search);
     const diag = params.get("diag") === "1";
@@ -141,6 +142,8 @@
       if (["0", "1"].includes(params.get("shellIndex"))) target.searchParams.set("shellIndex", params.get("shellIndex"));
       if (["0", "1"].includes(params.get("wardEdges"))) target.searchParams.set("wardEdges", params.get("wardEdges"));
       if (new URLSearchParams(location.search).get("fractures") === "1") target.searchParams.set("fractures", "1");
+      if (params.get("keyLayout") === "apex") target.searchParams.set("keyLayout", "apex");
+      carryFpsAimOptions(params, target.searchParams);
       location.assign(target.href);
     });
     const link = document.querySelector("#switch-page");

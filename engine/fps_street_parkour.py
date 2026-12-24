@@ -157,6 +157,9 @@ def _recent_landing_carry(game, actor):
 
 
 def request(bridge, actor, action, direction):
+    import parkour_momentum
+    if parkour_momentum.is_enabled(actor):
+        return parkour_momentum.request(bridge, actor, action, direction)
     game = bridge.game
     if vt.immobilized(actor) or actor.preset == "mahoraga":
         return None, "immobilized"
@@ -241,6 +244,9 @@ def request(bridge, actor, action, direction):
 
 def advance(bridge, actor, direction, shift, dt):
     """Consume this leased walk tick or yield to ordinary sprint/climb."""
+    import parkour_momentum
+    if parkour_momentum.is_enabled(actor):
+        return parkour_momentum.advance(bridge, actor, direction, shift, dt)
     game = bridge.game
     state = getattr(actor, "_parkour", None)
     # A running step off a ledge can also feed the first wall. Don't capture

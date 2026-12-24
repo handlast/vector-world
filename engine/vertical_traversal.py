@@ -219,13 +219,16 @@ def is_grounded(game, actor) -> bool:
     return (abs(feet - floor) <= 0.10 or on_ledge) and abs(vy) <= 0.10 and not getattr(actor, "_traverse_in_air", False)
 
 
-def refresh_air_dash_if_grounded(actor) -> None:
+def refresh_air_dash_if_grounded(actor, game=None) -> None:
     if getattr(actor, "_shift_mode", "normal") != "climb":
         actor._air_dash_used = False
         if getattr(actor, "_parkour_airborne", False):
             actor._parkour_airborne = False
         motion = getattr(actor, "_parkour", None)
         if motion is not None and motion.mode != "slide":
+            import parkour_momentum
+            if game is not None and motion.mode in ("jump", "wall_run", "wall_jump") and parkour_momentum.is_enabled(actor):
+                parkour_momentum.record_authoritative_landing(game, actor, motion)
             actor._parkour = None
         if getattr(actor, "_wall_time", 0.) or getattr(actor, "_parkour_last_wall", None):
             actor._wall_time = 0.

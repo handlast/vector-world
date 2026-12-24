@@ -915,6 +915,9 @@ class ArenaBridge:
         return blocked
 
     def _stop_walk(self, actor, *, cancel_shift=False):
+        if hasattr(actor, "_parkour_jump_buffer_until"):
+            import parkour_momentum
+            parkour_momentum.cancel_pending_input(actor)
         if self._walk_intent is not None and self._walk_intent[0] is actor:
             self._walk_intent = None
         if cancel_shift:
@@ -2803,6 +2806,9 @@ class ArenaBridge:
                     result = vertical_traversal.execute_player_dash(self, actor, command, f, s)
                     if result["ok"]:
                         actor._parkour = None
+                        if hasattr(actor, "_parkour_jump_buffer_until"):
+                            import parkour_momentum
+                            parkour_momentum.cancel_pending_input(actor)
                     return {"command": kind, "actor": actor.identifier, **result}
                 mode, reason = parkour.request(self, actor, action, self._player_direction(actor, command, f, s))
             elif live:

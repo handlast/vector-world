@@ -1154,16 +1154,21 @@ def _step_vertical_physics(game, actor, dt: float):
             h = sweep.head - sweep.feet
             sweep.feet, sweep.head = new_y, new_y+h
             vertical_traversal.glide(game,actor,dt,sweep)
-        if touched_top or (new_y <= cur_y and abs(new_y-support_y) < .065 and vy <= 0.):
+        near_floor = new_y <= cur_y and abs(new_y-support_y) < .065 and vy <= 0.
+        if near_floor and vy < -.10 and traversing and getattr(actor, "_parkour", None) is not None:
+            import parkour_momentum
+            if parkour_momentum.is_enabled(actor):
+                near_floor = False  # Approaching support is not a landing; let the sweep finish.
+        if touched_top or near_floor:
             landed = True
             if traversing:
                 actor._traverse_in_air, actor._traverse_drive = False, 0.
         if landed:
-            vertical_traversal.refresh_air_dash_if_grounded(actor)
+            vertical_traversal.refresh_air_dash_if_grounded(actor, game)
     else:
         actor.base_y = shell.vertical(game, actor, support_y)
         actor._jump_vy = 0.0
-        vertical_traversal.refresh_air_dash_if_grounded(actor)
+        vertical_traversal.refresh_air_dash_if_grounded(actor, game)
 
 
 def _find_rooftop_vantage(game, actor, target, *, min_dist: float = 10.0, max_dist: float = 54.0):
