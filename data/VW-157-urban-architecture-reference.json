@@ -1,0 +1,475 @@
+{
+  "task_id": "VW-157",
+  "title": "Independent Urban Architecture Reference (Tokyo / Shibuya)",
+  "baseline_commit": "6b2baf162e0a1d8c781e02e47cd035f457ffc820",
+  "prior_baseline_commit": "b5661328dafdc4f80858f48e9b88ac65c2ec20ac",
+  "baseline_diff_summary": {
+    "commits_ahead": 1,
+    "commit_subject": "feat(render): enable reversible TW material and ambient enhancement (VW-150)",
+    "files_changed": 7,
+    "insertions": 552,
+    "deletions": 33,
+    "touched_files": [
+      "web/anime_arena.js",
+      "web/playtest.html",
+      "web/playtest_modes.js",
+      "web/tests/playtest_modes.test.mjs",
+      "web/tests/tw_live_material_bridge.test.mjs",
+      "web/tw_live_material_bridge.js",
+      "web/vector_renderer.js"
+    ]
+  },
+  "constraints": {
+    "uses_tw_sample_screenshots": false,
+    "mandates_single_style": false,
+    "downloads_unlicensed_assets": false,
+    "copies_commercial_models": false,
+    "live_browser_tested": false,
+    "modifies_production_code": false
+  },
+  "open_data_references": [
+    {
+      "name": "MLIT Project PLATEAU Open Data",
+      "url": "https://www.mlit.go.jp/plateau/open-data/",
+      "license": "PDL1.0 compatible with CC BY 4.0 where general terms apply; verify dataset-specific exceptions, third-party rights and survey law",
+      "notes": "Verify Tokyo dataset year, content, licensing and attribution/edit statement. No data or photos downloaded.",
+      "license_url": "https://www.mlit.go.jp/plateau/site-policy/"
+    }
+  ],
+  "categories": {
+    "retail": {
+      "label_zh": "现代商铺",
+      "optional_directions": [
+        "Independently compare frontage and massing arrangements",
+        "Compare street connectivity and floor organization; label all invented dimensions"
+      ],
+      "cases": [
+        {
+          "id": "R-01",
+          "name": "Aesop Shibuya",
+          "location": "Shibuya-ku, Tokyo",
+          "architect_or_developer": "Torafu Architects",
+          "year": 2013,
+          "dimensions": {
+            "width_m": 2.6,
+            "depth_m": 7.8,
+            "max_height_m": 3.9,
+            "host_building_floors": 3,
+            "unit_floor": "1F"
+          },
+          "entrance": "UNKNOWN unless noted in independently verified project description.",
+          "facade_rhythm": "UNKNOWN unless noted in independently verified project description.",
+          "floor_proportion": "UNKNOWN unless noted in independently verified project description.",
+          "setback": "UNKNOWN unless noted in independently verified project description.",
+          "skyline": "UNKNOWN unless noted in independently verified project description.",
+          "source_urls": [
+            "https://torafu.com/works/asp_s"
+          ],
+          "dimension_source_notes": "Primary-source publication or architect-authored project description; not a field survey.",
+          "uncertainty": "并非 2018 年另一家 7×12m 涩谷店。整栋建筑高度未知。",
+          "reference_status": "PARTIAL_PRIMARY_VERIFIED",
+          "verified_description": "早期店铺位于三层建筑首层，窄深空间，3.9m 为最大室内净高。"
+        },
+        {
+          "id": "R-02",
+          "name": "Dior Omotesando",
+          "location": "UNVERIFIED_LEAD_ONLY",
+          "architect_or_developer": "UNKNOWN",
+          "year": "UNKNOWN",
+          "dimensions": {
+            "site_area_m2": "UNKNOWN",
+            "built_up_area_m2": "UNKNOWN",
+            "total_floor_area_m2": "UNKNOWN",
+            "program_levels": "UNKNOWN"
+          },
+          "entrance": "UNKNOWN (receipt lead not independently checked)",
+          "facade_rhythm": "UNKNOWN (receipt lead not independently checked)",
+          "floor_proportion": "UNKNOWN (receipt lead not independently checked)",
+          "setback": "UNKNOWN (receipt lead not independently checked)",
+          "skyline": "UNKNOWN (receipt lead not independently checked)",
+          "source_urls": [
+            "https://www.archiweb.cz/en/b/dior-omotesando"
+          ],
+          "dimension_source_notes": "Lead only; not independently checked.",
+          "uncertainty": "All dimensions and geometry claims UNKNOWN.",
+          "reference_status": "UNVERIFIED_LEAD_ONLY"
+        },
+        {
+          "id": "R-03",
+          "name": "Omotesando Keyaki Building",
+          "location": "UNVERIFIED_LEAD_ONLY",
+          "architect_or_developer": "UNKNOWN",
+          "year": "UNKNOWN",
+          "dimensions": {
+            "total_floor_area_m2": "UNKNOWN"
+          },
+          "entrance": "UNKNOWN (receipt lead not independently checked)",
+          "facade_rhythm": "UNKNOWN (receipt lead not independently checked)",
+          "floor_proportion": "UNKNOWN (receipt lead not independently checked)",
+          "setback": "UNKNOWN (receipt lead not independently checked)",
+          "skyline": "UNKNOWN (receipt lead not independently checked)",
+          "source_urls": [
+            "https://www.archdaily.com/770864/omotesando-keyaki-building-norihiko-dan-and-associates"
+          ],
+          "dimension_source_notes": "Lead only; not independently checked.",
+          "uncertainty": "All dimensions and geometry claims UNKNOWN.",
+          "reference_status": "UNVERIFIED_LEAD_ONLY"
+        },
+        {
+          "id": "R-04",
+          "name": "Coach Shibuya",
+          "location": "Shibuya, Tokyo",
+          "architect_or_developer": "Neumann & Rudy",
+          "year": "UNKNOWN",
+          "dimensions": {
+            "total_floor_area_m2": "UNKNOWN",
+            "total_floor_area_sf": "UNKNOWN",
+            "store_area_m2": 1142,
+            "store_area_sf": 12300
+          },
+          "entrance": "UNKNOWN unless noted in independently verified project description.",
+          "facade_rhythm": "UNKNOWN unless noted in independently verified project description.",
+          "floor_proportion": "UNKNOWN unless noted in independently verified project description.",
+          "setback": "UNKNOWN unless noted in independently verified project description.",
+          "skyline": "UNKNOWN unless noted in independently verified project description.",
+          "source_urls": [
+            "https://www.nr.works/work/coach-shibuya/"
+          ],
+          "dimension_source_notes": "Primary-source publication or architect-authored project description; not a field survey.",
+          "uncertainty": "2005为发表时间；2003/2004为获奖时间。店铺面积不是整栋总面积。",
+          "reference_status": "PARTIAL_PRIMARY_VERIFIED",
+          "verified_description": "店铺描述中有背光蚀刻玻璃、木质体块、双层通高空间和开放楼梯。"
+        }
+      ]
+    },
+    "apartment": {
+      "label_zh": "公寓",
+      "optional_directions": [
+        "Independently compare frontage and massing arrangements",
+        "Compare street connectivity and floor organization; label all invented dimensions"
+      ],
+      "cases": [
+        {
+          "id": "A-01",
+          "name": "Park Court Shibuya The Tower",
+          "location": "1-12 Udagawacho, Shibuya-ku, Tokyo",
+          "architect_or_developer": "Mitsui Fudosan Residential",
+          "year": 2020,
+          "dimensions": {
+            "floors_above": 39,
+            "floors_below": "UNKNOWN",
+            "height_m": "UNKNOWN",
+            "units": 503
+          },
+          "entrance": "UNKNOWN unless noted in independently verified project description.",
+          "facade_rhythm": "UNKNOWN unless noted in independently verified project description.",
+          "floor_proportion": "UNKNOWN unless noted in independently verified project description.",
+          "setback": "UNKNOWN unless noted in independently verified project description.",
+          "skyline": "UNKNOWN unless noted in independently verified project description.",
+          "source_urls": [
+            "https://www.31sumai.com/mfr/G2401/about.html"
+          ],
+          "dimension_source_notes": "Primary-source publication or architect-authored project description; not a field survey.",
+          "uncertainty": "官方503户，与回执505户不同。高度、地下层数、裙房和层高未核验。",
+          "reference_status": "PARTIAL_PRIMARY_VERIFIED",
+          "verified_description": "开发商确认住宅塔楼层数与户数。"
+        },
+        {
+          "id": "A-02",
+          "name": "Daikanyama Address The Tower",
+          "location": "UNVERIFIED_LEAD_ONLY",
+          "architect_or_developer": "UNKNOWN",
+          "year": "UNKNOWN",
+          "dimensions": {
+            "height_m": "UNKNOWN"
+          },
+          "entrance": "UNKNOWN (receipt lead not independently checked)",
+          "facade_rhythm": "UNKNOWN (receipt lead not independently checked)",
+          "floor_proportion": "UNKNOWN (receipt lead not independently checked)",
+          "setback": "UNKNOWN (receipt lead not independently checked)",
+          "skyline": "UNKNOWN (receipt lead not independently checked)",
+          "source_urls": [
+            "https://builtjapan.com/en/tags/Shibuya/"
+          ],
+          "dimension_source_notes": "Lead only; not independently checked.",
+          "uncertainty": "All dimensions and geometry claims UNKNOWN.",
+          "reference_status": "UNVERIFIED_LEAD_ONLY"
+        },
+        {
+          "id": "A-03",
+          "name": "Fudomae Apartment with Six Voids",
+          "location": "Meguro-ku (near Meguro Fudoson, adjacent Tokyo reference)",
+          "architect_or_developer": "Akira Koyama + KEY OPERATION INC.",
+          "year": 2020,
+          "dimensions": {
+            "floors_above": 5,
+            "units": 14,
+            "site_depth_m": "UNKNOWN",
+            "void_min_m": "UNKNOWN",
+            "outdoor_passage_width_m": "UNKNOWN",
+            "upper_overhang_from_lot_line_cm": "UNKNOWN",
+            "vertical_voids": 6
+          },
+          "entrance": "UNKNOWN unless noted in independently verified project description.",
+          "facade_rhythm": "UNKNOWN unless noted in independently verified project description.",
+          "floor_proportion": "UNKNOWN unless noted in independently verified project description.",
+          "setback": "UNKNOWN unless noted in independently verified project description.",
+          "skyline": "UNKNOWN unless noted in independently verified project description.",
+          "source_urls": [
+            "https://www.archdaily.com/949198/fudomae-apartment-with-six-voids-key-operation-inc-architects-plus-akira-koyama"
+          ],
+          "dimension_source_notes": "Primary-source publication or architect-authored project description; not a field survey.",
+          "uncertainty": "位于目黑而非涩谷。具体采光及疏散法定值、通道尺寸未核实，不作法规依据。",
+          "reference_status": "PARTIAL_PRIMARY_VERIFIED",
+          "verified_description": "设计方说明前后两体量由开放通道和楼梯连通，六个空隙用于采光。"
+        }
+      ]
+    },
+    "office": {
+      "label_zh": "办公楼",
+      "optional_directions": [
+        "Independently compare frontage and massing arrangements",
+        "Compare street connectivity and floor organization; label all invented dimensions"
+      ],
+      "cases": [
+        {
+          "id": "O-01",
+          "name": "Shibuya Scramble Square (East / Central / West)",
+          "location": "2-24-12 Shibuya, Shibuya-ku, Tokyo",
+          "architect_or_developer": "Nikken Sekkei / Kengo Kuma / SANAA et al.",
+          "year": 2019,
+          "dimensions": {
+            "east_floors_above": 47,
+            "east_floors_below": 7,
+            "east_roof_m": "UNKNOWN",
+            "east_top_floor_m": "UNKNOWN",
+            "east_max_m": "UNKNOWN",
+            "east_area_m2": "UNKNOWN",
+            "complex_area_m2": "UNKNOWN",
+            "central_floors": "UNKNOWN",
+            "central_height_m": "UNKNOWN",
+            "west_floors": "UNKNOWN",
+            "west_height_m": "UNKNOWN",
+            "east_height_approx_m": 230,
+            "complex_area_approx_m2": 276000,
+            "central_planned_height_approx_m": 61,
+            "west_planned_height_approx_m": 76
+          },
+          "entrance": "UNKNOWN unless noted in independently verified project description.",
+          "facade_rhythm": "UNKNOWN unless noted in independently verified project description.",
+          "floor_proportion": "UNKNOWN unless noted in independently verified project description.",
+          "setback": "UNKNOWN unless noted in independently verified project description.",
+          "skyline": "UNKNOWN unless noted in independently verified project description.",
+          "source_urls": [
+            "https://www.shibuya-scramble-square.com/en/",
+            "https://www.tokyu.co.jp/company/news/pdf/20190704_1_1.pdf#page=6",
+            "https://www.shibuya-scramble-square.com/assets/pdf/about/190704%281%29.pdf#page=6",
+            "https://www.tokyu.co.jp/global/e-book/ebtkk/pageindices/index23.html"
+          ],
+          "dimension_source_notes": "Primary-source publication or architect-authored project description; not a field survey.",
+          "uncertainty": "2019东栋开业；中西栋是历史规划数据不是完工测量。精确高度口径、单层高度未知。",
+          "reference_status": "PARTIAL_PRIMARY_VERIFIED",
+          "verified_description": "与车站连接的综合体及顶部观景台。"
+        },
+        {
+          "id": "O-02",
+          "name": "Shibuya Sakura Stage",
+          "location": "1-1 Sakuragaokacho, Shibuya-ku, Tokyo",
+          "architect_or_developer": "Nikken Sekkei et al.",
+          "year": 2023,
+          "dimensions": {
+            "shibuya_tower_floors": "UNKNOWN",
+            "shibuya_tower_height_m": "UNKNOWN",
+            "central_floors": "UNKNOWN",
+            "central_height_m": "UNKNOWN",
+            "sakura_tower_floors": "UNKNOWN",
+            "sakura_tower_height_m": "UNKNOWN",
+            "block_c_floors": "UNKNOWN",
+            "block_c_height_m": "UNKNOWN",
+            "district_area_approx_ha": 2.6,
+            "total_floor_area_approx_m2": 240000,
+            "max_height_above_GL_approx_m": 180
+          },
+          "entrance": "UNKNOWN unless noted in independently verified project description.",
+          "facade_rhythm": "UNKNOWN unless noted in independently verified project description.",
+          "floor_proportion": "UNKNOWN unless noted in independently verified project description.",
+          "setback": "UNKNOWN unless noted in independently verified project description.",
+          "skyline": "UNKNOWN unless noted in independently verified project description.",
+          "source_urls": [
+            "https://www.nikken.jp/ja/projects/shibuya_sakura_stage_redevelopment_project.html"
+          ],
+          "dimension_source_notes": "Primary-source publication or architect-authored project description; not a field survey.",
+          "uncertainty": "设计方网页给近似地区总面积及GL+高度；各塔楼单独尺寸未知。",
+          "reference_status": "PARTIAL_PRIMARY_VERIFIED",
+          "verified_description": "连接检票口、过街天桥、两处平台和大台阶的多层公共空间。"
+        },
+        {
+          "id": "O-03",
+          "name": "Shibuya Stream",
+          "location": "3-21-3 Shibuya, Shibuya-ku, Tokyo",
+          "architect_or_developer": "Tokyu Corporation",
+          "year": 2018,
+          "dimensions": {
+            "floors_above": 35,
+            "height_m": "UNKNOWN",
+            "total_floor_area_m2": "UNKNOWN",
+            "floors_below": 4,
+            "height_approx_m": 180,
+            "total_floor_area_approx_m2": 116000
+          },
+          "entrance": "UNKNOWN unless noted in independently verified project description.",
+          "facade_rhythm": "UNKNOWN unless noted in independently verified project description.",
+          "floor_proportion": "UNKNOWN unless noted in independently verified project description.",
+          "setback": "UNKNOWN unless noted in independently verified project description.",
+          "skyline": "UNKNOWN unless noted in independently verified project description.",
+          "source_urls": [
+            "https://www.tokyu.co.jp/shibuya-redevelopment/assets/pdf/shibuya_strategy_2025_en_web.pdf#page=1",
+            "https://www.tokyu.co.jp/global/e-book/ebtkk/pageindices/index23.html"
+          ],
+          "dimension_source_notes": "Primary-source publication or architect-authored project description; not a field survey.",
+          "uncertainty": "开发商给约116000 m²，不认可原回执118379.92 m²的精度。",
+          "reference_status": "PARTIAL_PRIMARY_VERIFIED",
+          "verified_description": "原铁路用地上的商办和酒店综合体。"
+        },
+        {
+          "id": "O-04",
+          "name": "Coeru Shibuya Offices and Commercial Building",
+          "location": "UNVERIFIED_LEAD_ONLY",
+          "architect_or_developer": "UNKNOWN",
+          "year": "UNKNOWN",
+          "dimensions": {
+            "total_floor_area_m2": "UNKNOWN"
+          },
+          "entrance": "UNKNOWN (receipt lead not independently checked)",
+          "facade_rhythm": "UNKNOWN (receipt lead not independently checked)",
+          "floor_proportion": "UNKNOWN (receipt lead not independently checked)",
+          "setback": "UNKNOWN (receipt lead not independently checked)",
+          "skyline": "UNKNOWN (receipt lead not independently checked)",
+          "source_urls": [
+            "https://www.archdaily.com/1003157/coeru-shibuya-offices-and-commercial-building-maeda-corporation"
+          ],
+          "dimension_source_notes": "Lead only; not independently checked.",
+          "uncertainty": "All dimensions and geometry claims UNKNOWN.",
+          "reference_status": "UNVERIFIED_LEAD_ONLY"
+        }
+      ]
+    },
+    "corner_commercial": {
+      "label_zh": "街角商业",
+      "optional_directions": [
+        "Independently compare frontage and massing arrangements",
+        "Compare street connectivity and floor organization; label all invented dimensions"
+      ],
+      "cases": [
+        {
+          "id": "C-01",
+          "name": "Tokyu Plaza Harajuku 'Harakado'",
+          "location": "6-31-21 Jingumae, Shibuya-ku, Tokyo",
+          "architect_or_developer": "Tokyu Land et al.",
+          "year": 2024,
+          "dimensions": {
+            "site_area_m2": "UNKNOWN",
+            "total_floor_area_m2": "UNKNOWN",
+            "floors_above": "UNKNOWN",
+            "floors_below": "UNKNOWN",
+            "penthouse": "UNKNOWN",
+            "max_height_m": "UNKNOWN",
+            "operator_reported_floors_above": 10,
+            "operator_reported_floors_below": 2
+          },
+          "entrance": "UNKNOWN unless noted in independently verified project description.",
+          "facade_rhythm": "UNKNOWN unless noted in independently verified project description.",
+          "floor_proportion": "UNKNOWN unless noted in independently verified project description.",
+          "setback": "UNKNOWN unless noted in independently verified project description.",
+          "skyline": "UNKNOWN unless noted in independently verified project description.",
+          "source_urls": [
+            "https://www.tokyu-land.co.jp/urban/shopping/list/014.html",
+            "https://www.tokyu-land.co.jp/company/magazine/harakado.html",
+            "https://www.tokyu-land.co.jp/news/2024/001207.html"
+          ],
+          "dimension_source_notes": "Primary-source publication or architect-authored project description; not a field survey.",
+          "uncertainty": "运营资料地上10、地下2，与回执9/3加屋顶层口径不一致；2024为开业年，精确结构层数和高度未知。",
+          "reference_status": "PARTIAL_PRIMARY_VERIFIED",
+          "verified_description": "商业楼与露台公共空间。"
+        },
+        {
+          "id": "C-02",
+          "name": "Tokyu Plaza Omotesando 'Omokado'",
+          "location": "4-30-3 Jingumae, Shibuya-ku, Tokyo",
+          "architect_or_developer": "UNKNOWN",
+          "year": "UNKNOWN",
+          "dimensions": {
+            "rooftop_terrace_floor": "UNKNOWN"
+          },
+          "entrance": "UNKNOWN unless noted in independently verified project description.",
+          "facade_rhythm": "UNKNOWN unless noted in independently verified project description.",
+          "floor_proportion": "UNKNOWN unless noted in independently verified project description.",
+          "setback": "UNKNOWN unless noted in independently verified project description.",
+          "skyline": "UNKNOWN unless noted in independently verified project description.",
+          "source_urls": [
+            "https://www.tokyu-land.co.jp/company/magazine/harakado.html"
+          ],
+          "dimension_source_notes": "Primary-source publication or architect-authored project description; not a field survey.",
+          "uncertainty": "花园存在，尺寸与所在楼层未核实。",
+          "reference_status": "PARTIAL_PRIMARY_VERIFIED",
+          "verified_description": "Harakado对面，开发商描述屋顶森林。"
+        },
+        {
+          "id": "C-03",
+          "name": "Shibuya PARCO (Shibuya PARCO Hulic Building)",
+          "location": "15-1 Udagawacho, Shibuya-ku, Tokyo",
+          "architect_or_developer": "PARCO",
+          "year": 2019,
+          "dimensions": {
+            "floors_above": "UNKNOWN",
+            "floors_below": "UNKNOWN",
+            "height_m": "UNKNOWN",
+            "total_floor_area_m2": "UNKNOWN",
+            "entire_building_floors_above": 19,
+            "entire_building_floors_below": 3,
+            "commercial_area_approx_m2": 42000
+          },
+          "entrance": "UNKNOWN unless noted in independently verified project description.",
+          "facade_rhythm": "UNKNOWN unless noted in independently verified project description.",
+          "floor_proportion": "UNKNOWN unless noted in independently verified project description.",
+          "setback": "UNKNOWN unless noted in independently verified project description.",
+          "skyline": "UNKNOWN unless noted in independently verified project description.",
+          "source_urls": [
+            "https://www.parco.co.jp/en/advantage/shibuyaparco.php"
+          ],
+          "dimension_source_notes": "Primary-source publication or architect-authored project description; not a field survey.",
+          "uncertainty": "商业面积不是整栋总面积；高度、退台与楼梯尺寸未知。",
+          "reference_status": "PARTIAL_PRIMARY_VERIFIED",
+          "verified_description": "外部步行系统与楼梯连接街道和上部楼层。"
+        },
+        {
+          "id": "C-04",
+          "name": "Fukasawa Commercial Building",
+          "location": "UNVERIFIED_LEAD_ONLY",
+          "architect_or_developer": "UNKNOWN",
+          "year": "UNKNOWN",
+          "dimensions": {
+            "floors_above": "UNKNOWN"
+          },
+          "entrance": "UNKNOWN (receipt lead not independently checked)",
+          "facade_rhythm": "UNKNOWN (receipt lead not independently checked)",
+          "floor_proportion": "UNKNOWN (receipt lead not independently checked)",
+          "setback": "UNKNOWN (receipt lead not independently checked)",
+          "skyline": "UNKNOWN (receipt lead not independently checked)",
+          "source_urls": [
+            "https://uni.xyz/journals/fukasawa-commercial-building-red-columns"
+          ],
+          "dimension_source_notes": "Lead only; not independently checked.",
+          "uncertainty": "All dimensions and geometry claims UNKNOWN.",
+          "reference_status": "UNVERIFIED_LEAD_ONLY"
+        }
+      ]
+    }
+  },
+  "independent_review": {
+    "date": "2026-12-24",
+    "verified_cases": 10,
+    "unverified_leads": 5,
+    "scope": "Partial source-check only; no universal dimensions or construction-code inference."
+  }
+}

@@ -1,0 +1,427 @@
+{
+  "dataset_id": "VW-161-design-import-samples",
+  "schema_version": "vw-design-import/1",
+  "baseline_commit": "6b2baf162e0a1d8c781e02e47cd035f457ffc820",
+  "cell_size_m_default": 0.4,
+  "cases": [
+    {
+      "case_id": "valid_entry_bay",
+      "description": "Valid exact entry aperture (1.6×2.8m), lintel, side wall panel, and brace; offline only.",
+      "expected_status": "OFFLINE_GEOMETRY_PASS",
+      "expected_error_codes": [],
+      "payload": {
+        "schema_version": "vw-design-import/1",
+        "units": "m",
+        "coord_frame": "y_up_rhs",
+        "bldg_id": "vw161_demo_entry_01",
+        "cell_size_m": 0.4,
+        "forward_dir": [
+          1.0,
+          0.0,
+          0.0
+        ],
+        "members": [
+          {
+            "member_id": "entry_door",
+            "source_id": "src_arch_001",
+            "role": "door_frame",
+            "shape": "frame",
+            "material": "steel",
+            "origin_m": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "size_m": [
+              2.4,
+              3.2,
+              0.4
+            ],
+            "wall": 1,
+            "door": true
+          },
+          {
+            "member_id": "entry_lintel",
+            "source_id": "src_arch_002",
+            "role": "lintel",
+            "shape": "beam",
+            "material": "concrete",
+            "origin_m": [
+              0.0,
+              3.2,
+              0.0
+            ],
+            "size_m": [
+              2.4,
+              0.4,
+              0.4
+            ]
+          },
+          {
+            "member_id": "east_wall_panel",
+            "source_id": "src_arch_003",
+            "role": "wall",
+            "shape": "panel",
+            "material": "concrete",
+            "origin_m": [
+              2.4,
+              0.0,
+              0.0
+            ],
+            "size_m": [
+              1.6,
+              3.6,
+              0.4
+            ]
+          },
+          {
+            "member_id": "canopy_brace",
+            "source_id": "src_arch_004",
+            "role": "brace",
+            "shape": "brace",
+            "material": "steel",
+            "origin_m": [
+              0.0,
+              3.2,
+              0.4
+            ],
+            "size_m": [
+              1.2,
+              1.2,
+              0.4
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "reject_unsupported_shape_curve",
+      "description": "Design model emits unsupported curved arch/cylinder geometry; must reject without box fallback",
+      "expected_status": "REJECT",
+      "expected_error_codes": [
+        "UNSUPPORTED_SHAPE"
+      ],
+      "payload": {
+        "schema_version": "vw-design-import/1",
+        "units": "m",
+        "coord_frame": "y_up_rhs",
+        "bldg_id": "vw161_reject_curve_01",
+        "cell_size_m": 0.4,
+        "members": [
+          {
+            "member_id": "curved_canopy",
+            "source_id": "src_curve_001",
+            "role": "roof",
+            "shape": "bezier_arch",
+            "material": "glass",
+            "origin_m": [
+              0.0,
+              3.2,
+              0.0
+            ],
+            "size_m": [
+              3.2,
+              1.2,
+              1.6
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "reject_fake_opening_panel",
+      "description": "Solid panel claiming door_frame role must be rejected",
+      "expected_status": "REJECT",
+      "expected_error_codes": [
+        "FAKE_OPENING_SHAPE"
+      ],
+      "payload": {
+        "schema_version": "vw-design-import/1",
+        "units": "m",
+        "coord_frame": "y_up_rhs",
+        "bldg_id": "vw161_reject_fake_door_01",
+        "cell_size_m": 0.4,
+        "members": [
+          {
+            "member_id": "fake_door",
+            "source_id": "src_door_001",
+            "role": "door_frame",
+            "shape": "panel",
+            "material": "steel",
+            "origin_m": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "size_m": [
+              2.4,
+              3.2,
+              0.4
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "reject_blocked_opening",
+      "description": "Real hollow frame doorway blocked by an interior brick infill panel",
+      "expected_status": "REJECT",
+      "expected_error_codes": [
+        "BLOCKED_OPENING"
+      ],
+      "payload": {
+        "schema_version": "vw-design-import/1",
+        "units": "m",
+        "coord_frame": "y_up_rhs",
+        "bldg_id": "vw161_reject_blocked_01",
+        "cell_size_m": 0.4,
+        "members": [
+          {
+            "member_id": "entry_door",
+            "source_id": "src_blk_001",
+            "role": "door_frame",
+            "shape": "frame",
+            "material": "steel",
+            "origin_m": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "size_m": [
+              2.4,
+              3.2,
+              0.4
+            ],
+            "wall": 1,
+            "door": true
+          },
+          {
+            "member_id": "void_blocker",
+            "source_id": "src_blk_002",
+            "role": "wall",
+            "shape": "panel",
+            "material": "brick",
+            "origin_m": [
+              0.4,
+              0.0,
+              0.0
+            ],
+            "size_m": [
+              1.6,
+              2.8,
+              0.4
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "reject_duplicate_and_overlap",
+      "description": "Duplicate member_id and overlapping geometry cells between distinct members",
+      "expected_status": "REJECT",
+      "expected_error_codes": [
+        "DUPLICATE_MEMBER_ID",
+        "MEMBER_OVERLAP"
+      ],
+      "payload": {
+        "schema_version": "vw-design-import/1",
+        "units": "m",
+        "coord_frame": "y_up_rhs",
+        "bldg_id": "vw161_reject_overlap_01",
+        "cell_size_m": 0.4,
+        "members": [
+          {
+            "member_id": "beam_a",
+            "source_id": "src_ov_001",
+            "role": "beam",
+            "shape": "beam",
+            "material": "steel",
+            "origin_m": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "size_m": [
+              2.4,
+              0.4,
+              0.4
+            ]
+          },
+          {
+            "member_id": "beam_a",
+            "source_id": "src_ov_002",
+            "role": "beam",
+            "shape": "beam",
+            "material": "steel",
+            "origin_m": [
+              0.0,
+              0.4,
+              0.0
+            ],
+            "size_m": [
+              2.4,
+              0.4,
+              0.4
+            ]
+          },
+          {
+            "member_id": "beam_b",
+            "source_id": "src_ov_003",
+            "role": "beam",
+            "shape": "beam",
+            "material": "concrete",
+            "origin_m": [
+              1.2,
+              0.0,
+              0.0
+            ],
+            "size_m": [
+              2.4,
+              0.4,
+              0.4
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "reject_quantization_error",
+      "description": "Metric size misaligned beyond centimetre quantization tolerance",
+      "expected_status": "REJECT",
+      "expected_error_codes": [
+        "QUANTIZATION_OUT_OF_TOLERANCE"
+      ],
+      "payload": {
+        "schema_version": "vw-design-import/1",
+        "units": "m",
+        "coord_frame": "y_up_rhs",
+        "bldg_id": "vw161_reject_quant_01",
+        "cell_size_m": 0.4,
+        "members": [
+          {
+            "member_id": "bad_quant_beam",
+            "source_id": "src_q_001",
+            "role": "beam",
+            "shape": "beam",
+            "material": "concrete",
+            "origin_m": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "size_m": [
+              1.746666667,
+              0.4,
+              0.4
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "reject_version_and_units",
+      "description": "Wrong schema_version and imperial units",
+      "expected_status": "REJECT",
+      "expected_error_codes": [
+        "INVALID_VERSION",
+        "INVALID_UNITS"
+      ],
+      "payload": {
+        "schema_version": "vw-design-import/99",
+        "units": "ft",
+        "coord_frame": "y_up_rhs",
+        "bldg_id": "vw161_reject_ver_01",
+        "cell_size_m": 0.4,
+        "members": [
+          {
+            "member_id": "beam_ft",
+            "source_id": "src_v_001",
+            "role": "beam",
+            "shape": "beam",
+            "material": "steel",
+            "origin_m": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "size_m": [
+              2.4,
+              0.4,
+              0.4
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "reject_missing_id_and_role",
+      "description": "Missing source_id, unknown role, and unsupported material",
+      "expected_status": "REJECT",
+      "expected_error_codes": [
+        "MISSING_SOURCE_ID",
+        "INVALID_ROLE",
+        "INVALID_MATERIAL"
+      ],
+      "payload": {
+        "schema_version": "vw-design-import/1",
+        "units": "m",
+        "coord_frame": "y_up_rhs",
+        "bldg_id": "vw161_reject_meta_01",
+        "cell_size_m": 0.4,
+        "members": [
+          {
+            "member_id": "mystery_part",
+            "source_id": "",
+            "role": "ornament_blob",
+            "shape": "beam",
+            "material": "marble",
+            "origin_m": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "size_m": [
+              2.4,
+              0.4,
+              0.4
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "reject_budget_exceeded",
+      "description": "Single panel exceeds bonded_structure.MAX_SAMPLES (512)",
+      "expected_status": "REJECT",
+      "expected_error_codes": [
+        "BUDGET_EXCEEDED"
+      ],
+      "payload": {
+        "schema_version": "vw-design-import/1",
+        "units": "m",
+        "coord_frame": "y_up_rhs",
+        "bldg_id": "vw161_reject_budget_01",
+        "cell_size_m": 0.4,
+        "members": [
+          {
+            "member_id": "huge_slab",
+            "source_id": "src_b_001",
+            "role": "slab",
+            "shape": "panel",
+            "material": "concrete",
+            "origin_m": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "size_m": [
+              12.0,
+              0.4,
+              8.0
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,258 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:vector-world:vw-159:urban-parametric-structure-catalog:v1",
+  "title": "VW-159 Urban Parametric Structure Catalog (Style-Free)",
+  "description": "Style-free parametric architectural member catalog reusing engine/vector_structure_shapes.py, engine/voxel_scale_tiers.py, and existing building/interior generators. No color palettes, textures, lighting presets, or art-style bindings are allowed.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "task_id",
+    "baseline_commit",
+    "style_bound",
+    "units",
+    "runtime_limits",
+    "reviewed_constraints",
+    "components"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "task_id": {
+      "const": "VW-159"
+    },
+    "baseline_commit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "style_bound": {
+      "const": false
+    },
+    "units": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["length", "up_axis", "env_max_scale_m", "interior_cell_m", "vec1_scale_byte_range"],
+      "properties": {
+        "length": { "const": "metre" },
+        "up_axis": { "const": "+Y" },
+        "env_max_scale_m": { "const": 6.0 },
+        "interior_cell_m": { "const": 0.4 },
+        "vec1_scale_byte_range": {
+          "type": "array",
+          "items": { "type": "integer" },
+          "prefixItems": [{ "const": 1 }, { "const": 255 }],
+          "minItems": 2,
+          "maxItems": 2
+        }
+      }
+    },
+    "runtime_limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "vector_structure_max_box_cells",
+        "bonded_arcade_max_members",
+        "bonded_arcade_max_edges",
+        "bonded_arcade_max_samples",
+        "district_building_max_members",
+        "district_building_max_edges",
+        "district_building_max_samples",
+        "frame_palette_max",
+        "rectangle_tolerance_m"
+      ],
+      "properties": {
+        "vector_structure_max_box_cells": { "type": "integer", "const": 32768 },
+        "bonded_arcade_max_members": { "type": "integer", "const": 48 },
+        "bonded_arcade_max_edges": { "type": "integer", "const": 128 },
+        "bonded_arcade_max_samples": { "type": "integer", "const": 512 },
+        "district_building_max_members": { "type": "integer", "const": 300 },
+        "district_building_max_edges": { "type": "integer", "const": 360 },
+        "district_building_max_samples": { "type": "integer", "const": 2200 },
+        "frame_palette_max": { "type": "integer", "const": 16 },
+        "rectangle_tolerance_m": { "type": "number", "const": 0.012 }
+      }
+    },
+    "reviewed_constraints": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "source", "summary"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "source": { "type": "string", "minLength": 1 },
+          "summary": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "components": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/component" }
+    }
+  },
+  "$defs": {
+    "vec3_num": {
+      "type": "array",
+      "items": { "type": "number", "exclusiveMinimum": 0 },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "vec3_int_pos": {
+      "type": "array",
+      "items": { "type": "integer", "minimum": 1 },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "vec3_int": {
+      "type": "array",
+      "items": { "type": "integer" },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "vec3_bool": {
+      "type": "array",
+      "items": { "type": "boolean" },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "component": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "category",
+        "structural_role",
+        "material_slot",
+        "geometry_mode",
+        "runtime_status",
+        "load_bearing",
+        "target_size_m",
+        "source_refs"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_.-]+$"
+        },
+        "category": {
+          "enum": [
+            "wall_beam_column",
+            "window_and_frame",
+            "door",
+            "cornice",
+            "balcony",
+            "floor_slab",
+            "stair",
+            "storefront_fixture"
+          ]
+        },
+        "structural_role": {
+          "enum": [
+            "wall",
+            "beam",
+            "column",
+            "window_glazing",
+            "window_frame",
+            "door_frame",
+            "door_leaf",
+            "cornice",
+            "parapet",
+            "canopy",
+            "balcony_slab",
+            "balcony_guard",
+            "floor_slab",
+            "stair_flight",
+            "stair_tread",
+            "storefront_glazing",
+            "storefront_awning",
+            "storefront_sign_box"
+          ]
+        },
+        "material_slot": {
+          "enum": [
+            "opaque_structural",
+            "opaque_infill",
+            "glazing",
+            "frame_alloy",
+            "fixture_enclosure",
+            "neutral_non_solid"
+          ]
+        },
+        "geometry_mode": {
+          "enum": [
+            "vector_structure_shape",
+            "vec1_stepped_sequence",
+            "rejected_non_expressible"
+          ]
+        },
+        "runtime_status": {
+          "enum": [
+            "OFFLINE_EXACT",
+            "WAIT_INPUT_GEOMETRY",
+            "REJECTED_BY_RUNTIME_CONTRACT",
+            "WAIT_INPUT_ROOM_REGISTRY"
+          ]
+        },
+        "load_bearing": { "type": "boolean" },
+        "target_size_m": { "$ref": "#/$defs/vec3_num" },
+        "shape_spec": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "size_cells", "cell_size_m"],
+          "properties": {
+            "kind": { "enum": ["beam", "panel", "angle", "brace", "wedge", "frame"] },
+            "size_cells": { "$ref": "#/$defs/vec3_int_pos" },
+            "cell_size_m": { "type": "number", "exclusiveMinimum": 0 },
+            "origin": { "$ref": "#/$defs/vec3_int" },
+            "turns": { "$ref": "#/$defs/vec3_int" },
+            "mirror": { "$ref": "#/$defs/vec3_bool" },
+            "wall": { "type": "integer", "minimum": 1 },
+            "door": { "type": "boolean" }
+          }
+        },
+        "step_spec": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["step_count", "pitch_m", "rise_m", "start_top_m", "tread_width_m"],
+          "properties": {
+            "step_count": { "type": "integer", "minimum": 2 },
+            "pitch_m": { "type": "number", "exclusiveMinimum": 0 },
+            "rise_m": { "type": "number", "exclusiveMinimum": 0 },
+            "start_top_m": { "type": "number", "minimum": 0 },
+            "tread_width_m": { "type": "number", "exclusiveMinimum": 0 }
+          }
+        },
+        "opening_clear_m": {
+          "type": "array",
+          "items": { "type": "number", "minimum": 0 },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "rejection_reason": { "type": "string", "minLength": 1 },
+        "quantization_note": { "type": "string", "minLength": 1 },
+        "source_refs": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "geometry_mode": { "const": "vector_structure_shape" } } },
+          "then": { "required": ["shape_spec"] }
+        },
+        {
+          "if": { "properties": { "geometry_mode": { "const": "vec1_stepped_sequence" } } },
+          "then": { "required": ["step_spec"] }
+        },
+        {
+          "if": { "properties": { "geometry_mode": { "const": "rejected_non_expressible" } } },
+          "then": { "required": ["rejection_reason"] }
+        }
+      ]
+    }
+  }
+}

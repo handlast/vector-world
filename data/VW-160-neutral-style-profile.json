@@ -1,0 +1,266 @@
+{
+  "schema": "vw160.style_profile.v1",
+  "baseCommit": "6b2baf162e0a1d8c781e02e47cd035f457ffc820",
+  "prevCommit": "b5661328dafdc4f80858f48e9b88ac65c2ec20ac",
+  "note": "Internal technical regression fixture only; not a creative brief, not loaded at runtime. Existing named presets echo production bridge values; palette and arbitrary colors are not instructions for the creative model.",
+  "baseline_default": {
+    "schema": "vw160.style_profile.v1",
+    "id": "tw_night_baseline_default",
+    "bridge": {
+      "enabled": true,
+      "blend": 1,
+      "preset": "night"
+    },
+    "lighting": {
+      "sunDir": [
+        0.4211809623631152,
+        0.742080743211203,
+        0.5214621438781426
+      ],
+      "sunCol": [
+        0.16,
+        0.25,
+        0.54
+      ],
+      "skyCol": [
+        0.005,
+        0.011,
+        0.036
+      ],
+      "horCol": [
+        0.022,
+        0.032,
+        0.072
+      ],
+      "gndCol": [
+        0.012,
+        0.017,
+        0.034
+      ],
+      "urbanGlow": [
+        0.045,
+        0.052,
+        0.095
+      ],
+      "ambI": 0.56,
+      "lampOn": 1,
+      "signOn": 1,
+      "wetness": 0.54,
+      "night": 1,
+      "fogCol": [
+        0.016,
+        0.024,
+        0.056
+      ],
+      "fogDen": 0.0052,
+      "exposure": 1.08
+    },
+    "renderer": {
+      "voxelBevelAo": 1
+    },
+    "palette": {
+      "roleHexMap": {}
+    },
+    "material": {
+      "roughnessScale": "UNKNOWN",
+      "normalStrength": "UNKNOWN",
+      "specularScale": "UNKNOWN",
+      "metallicOverride": "UNKNOWN"
+    },
+    "detail": {
+      "cityFeatureFlags": {
+        "mat": true,
+        "detail": true,
+        "lod": true,
+        "geo": true,
+        "sun": true,
+        "shadow": true,
+        "ao": true,
+        "interior": true,
+        "lights": true,
+        "street": true,
+        "props": true,
+        "sky": true
+      },
+      "finishExtraFlags": {
+        "land": true,
+        "water": true
+      },
+      "liveLodFadeRange": "UNKNOWN"
+    }
+  },
+  "neutral_ab_variants": {
+    "tw_finish_off_rollback": {
+      "schema": "vw160.style_profile.v1",
+      "id": "tw_finish_off_rollback",
+      "bridge": {
+        "enabled": false,
+        "blend": 0,
+        "preset": "night"
+      },
+      "lighting": {
+        "sunDir": [
+          0.4211809623631152,
+          0.742080743211203,
+          0.5214621438781426
+        ],
+        "sunCol": [
+          0.16,
+          0.25,
+          0.54
+        ],
+        "skyCol": [
+          0.005,
+          0.011,
+          0.036
+        ],
+        "horCol": [
+          0.022,
+          0.032,
+          0.072
+        ],
+        "gndCol": [
+          0.012,
+          0.017,
+          0.034
+        ],
+        "urbanGlow": [
+          0.045,
+          0.052,
+          0.095
+        ],
+        "ambI": 0.56,
+        "lampOn": 1,
+        "signOn": 1,
+        "wetness": 0.54,
+        "night": 1,
+        "fogCol": [
+          0.016,
+          0.024,
+          0.056
+        ],
+        "fogDen": 0.0052,
+        "exposure": 1.08
+      },
+      "renderer": {
+        "voxelBevelAo": 1
+      },
+      "palette": {
+        "roleHexMap": {}
+      },
+      "material": {
+        "roughnessScale": "UNKNOWN",
+        "normalStrength": "UNKNOWN",
+        "specularScale": "UNKNOWN",
+        "metallicOverride": "UNKNOWN"
+      },
+      "detail": {
+        "cityFeatureFlags": {
+          "mat": true,
+          "detail": true,
+          "lod": true,
+          "geo": true,
+          "sun": true,
+          "shadow": true,
+          "ao": true,
+          "interior": true,
+          "lights": true,
+          "street": true,
+          "props": true,
+          "sky": true
+        },
+        "finishExtraFlags": {
+          "land": true,
+          "water": true
+        },
+        "liveLodFadeRange": "UNKNOWN"
+      }
+    },
+    "tw_dusk_existing_preset": {
+      "schema": "vw160.style_profile.v1",
+      "id": "tw_dusk_existing_preset",
+      "bridge": {
+        "enabled": true,
+        "blend": 1,
+        "preset": "dusk"
+      },
+      "lighting": {
+        "sunDir": [
+          0.7790656814374609,
+          0.23971251736537258,
+          0.5793052502996504
+        ],
+        "sunCol": [
+          2.55,
+          1.18,
+          0.5
+        ],
+        "skyCol": [
+          0.12,
+          0.18,
+          0.4
+        ],
+        "horCol": [
+          0.76,
+          0.38,
+          0.28
+        ],
+        "gndCol": [
+          0.14,
+          0.12,
+          0.14
+        ],
+        "urbanGlow": [
+          0.18,
+          0.11,
+          0.14
+        ],
+        "ambI": 0.78,
+        "lampOn": 0.72,
+        "signOn": 0.85,
+        "wetness": 0.26,
+        "night": 0.52,
+        "fogCol": [
+          0.36,
+          0.24,
+          0.28
+        ],
+        "fogDen": 0.0034,
+        "exposure": 1.04
+      },
+      "renderer": {
+        "voxelBevelAo": 1
+      },
+      "palette": {
+        "roleHexMap": {}
+      },
+      "material": {
+        "roughnessScale": "UNKNOWN",
+        "normalStrength": "UNKNOWN",
+        "specularScale": "UNKNOWN",
+        "metallicOverride": "UNKNOWN"
+      },
+      "detail": {
+        "cityFeatureFlags": {
+          "mat": true,
+          "detail": true,
+          "lod": true,
+          "geo": true,
+          "sun": true,
+          "shadow": true,
+          "ao": true,
+          "interior": true,
+          "lights": true,
+          "street": true,
+          "props": true,
+          "sky": true
+        },
+        "finishExtraFlags": {
+          "land": true,
+          "water": true
+        },
+        "liveLodFadeRange": "UNKNOWN"
+      }
+    }
+  }
+}

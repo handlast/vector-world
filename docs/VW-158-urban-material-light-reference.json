@@ -1,0 +1,257 @@
+{
+  "task_id": "VW-158",
+  "title": "都市材质、灯光与时段表现资料",
+  "scope": "independent_neutral_research_and_engine_constraints; not survey",
+  "creates_new_shader": false,
+  "modifies_production_files": false,
+  "prescribes_house_style": false,
+  "fake_light_is_real_gi": false,
+  "baseline": {
+    "repo": "handlast/vector-world",
+    "brief_repo": "handlast/agent-briefs",
+    "brief_commit": "fc7262f1a8bdc8c8df91a884a464d4ca67b7960e",
+    "brief_path": "tasks/VW-158-urban-material-light-art-reference.md",
+    "brief_typo_note": "brief references TW-150, referring to VW-150",
+    "pre_vw150_commit": "b5661328dafdc4f80858f48e9b88ac65c2ec20ac",
+    "head_commit": "6b2baf162e0a1d8c781e02e47cd035f457ffc820",
+    "diff_summary": "1 commit, 7 files, +552/-33 lines (VW-150)"
+  },
+  "presets_from_city_light_mjs": {
+    "night": {
+      "label": "东京夜景",
+      "lampOn": 1.0,
+      "signOn": 1.0,
+      "wetness": 0.54,
+      "ambI": 0.56,
+      "exposure": 1.08,
+      "fogDen": 0.0052,
+      "urbanGlow": [
+        0.045,
+        0.052,
+        0.095
+      ],
+      "sunCol": [
+        0.16,
+        0.25,
+        0.54
+      ]
+    },
+    "dusk": {
+      "label": "黄昏",
+      "lampOn": 0.72,
+      "signOn": 0.85,
+      "wetness": 0.26,
+      "ambI": 0.78,
+      "exposure": 1.04,
+      "fogDen": 0.0034,
+      "urbanGlow": [
+        0.18,
+        0.11,
+        0.14
+      ],
+      "sunCol": [
+        2.55,
+        1.18,
+        0.5
+      ]
+    },
+    "day": {
+      "label": "白天",
+      "lampOn": 0.0,
+      "signOn": 0.12,
+      "wetness": 0.08,
+      "ambI": 0.82,
+      "exposure": 1.02,
+      "fogDen": 0.0022,
+      "urbanGlow": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sunCol": [
+        2.05,
+        1.88,
+        1.56
+      ]
+    }
+  },
+  "vw150_boundaries": {
+    "default_on_scenes": [
+      "shibuya_ward_2025"
+    ],
+    "opt_out_query": "twFinish=0",
+    "preset_query": "twPreset=night|dusk|day",
+    "excluded_slots": [
+      13,
+      14,
+      56,
+      57,
+      58,
+      60,
+      61,
+      62,
+      63
+    ],
+    "no_bump_conditions": [
+      "(surfState & 4) != 0",
+      "CITY_SEM.SIGN_EMIS",
+      "CITY_SEM.PAINT"
+    ],
+    "dist_fade_start_m": 42.0,
+    "dist_early_out_m": 195.0,
+    "extra_draw_calls": 0,
+    "extra_gpu_textures": 0,
+    "touches_world_game_py": false,
+    "touches_detached_batch": false,
+    "extra_draw_calls_status": "Same-frame actual Ward software-browser A/B/A had 82 draws for OFF/ON/OFF. No claim of zero computational overhead.",
+    "extra_gpu_textures_status": "Bridge adds no texture allocation/sampler; existing normal/atlas/night light may allocate textures independently.",
+    "no_bump_conditions_note": "Cut flag returns base-lit before effect; signage/paint skip derived bump but may still receive analytic tint or lighting.",
+    "dist_fade_end_m": 165.0
+  },
+  "materials": [
+    {
+      "id": "glass",
+      "vector_slots": "8..12",
+      "city_sem": "CITY_SEM.GLASS",
+      "roughness_ref": "UNKNOWN (not a verified real-world measurement)",
+      "ior_ref": "UNKNOWN (not a verified real-world measurement)",
+      "f0_normal_ref": "UNKNOWN (not a verified real-world measurement)",
+      "references": [
+        "https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html"
+      ],
+      "research_question": "How to distinguish reflection, transmission, and frame geometry with bounded cost?"
+    },
+    {
+      "id": "concrete",
+      "vector_slots": "0..7",
+      "city_sem": "CITY_SEM.CONCRETE",
+      "roughness_ref": "UNKNOWN (not a verified real-world measurement)",
+      "metalness_ref": "UNKNOWN (not a verified real-world measurement)",
+      "references": [
+        "https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html"
+      ],
+      "research_question": "How to express continuous surfaces, material-scale detail and true seams without exposing fixed block lattice?"
+    },
+    {
+      "id": "metal",
+      "vector_slots": "24..31",
+      "city_sem": "CITY_SEM.METAL",
+      "roughness_ref": "UNKNOWN (not a verified real-world measurement)",
+      "metalness_ref": "UNKNOWN (not a verified real-world measurement)",
+      "references": [
+        "https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html"
+      ],
+      "research_question": "How to distinguish exposed conductive surfaces from coatings and varying surface finish?"
+    },
+    {
+      "id": "coated_cladding",
+      "vector_slots": "34, 40..51",
+      "city_sem": "CITY_SEM.CLADDING / CITY_SEM.PAINT",
+      "roughness_ref": "UNKNOWN (not a verified real-world measurement)",
+      "metalness_ref": "UNKNOWN (not a verified real-world measurement)",
+      "references": [
+        "https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html"
+      ],
+      "research_question": "How to distinguish coating/tile surface roughness and geometric joints without adding a second grid?"
+    },
+    {
+      "id": "asphalt",
+      "vector_slots": "15, 32..33",
+      "city_sem": "CITY_SEM.ASPHALT",
+      "roughness_ref": "UNKNOWN (not a verified real-world measurement)",
+      "cct_street_k": "UNKNOWN (not a verified real-world measurement)",
+      "references": [
+        "https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html"
+      ],
+      "research_question": "How to distinguish wet and dry surface appearance while being honest about reflection approximation?"
+    },
+    {
+      "id": "sidewalk",
+      "vector_slots": "35..39",
+      "city_sem": "CITY_SEM.SIDEWALK",
+      "roughness_ref": "UNKNOWN (not a verified real-world measurement)",
+      "real_world_slab_scale_m": "UNKNOWN (not a verified real-world measurement)",
+      "references": [
+        "https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html"
+      ],
+      "research_question": "How to represent varied actual paving modules at appropriate physical scales, with filtered distant detail?"
+    },
+    {
+      "id": "warm_interior_light",
+      "vector_slots": "16..23",
+      "city_sem": "CITY_SEM.SIGN_EMIS",
+      "cct_interior_k": "UNKNOWN (not a verified real-world measurement)",
+      "references": [
+        "https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html"
+      ],
+      "research_question": "How to represent differing interior activity and emission; avoid claiming real physically illuminated rooms unless actually modeled?"
+    }
+  ],
+  "optional_strategies": [
+    "Independent design directions, choose own visual approach.",
+    "Consider material semantics, continuous sampling, and actual geometric joints.",
+    "Compare low-cost and higher-fidelity choices against measured end-to-end workload."
+  ],
+  "verification_gate": {
+    "submitter_observation": {
+      "node_version": "v18.20.4",
+      "live_browser_webgl2": "UNTESTED",
+      "checks": [
+        {
+          "name": "tw_live_material_bridge.test.mjs",
+          "status": "PASS",
+          "passed": 5,
+          "total": 5,
+          "duration_ms": 190.41,
+          "wall_ms": 347.8
+        },
+        {
+          "name": "playtest_modes.test.mjs",
+          "status": "PASS",
+          "passed": 10,
+          "total": 10,
+          "duration_ms": 236.95,
+          "wall_ms": 380.0
+        },
+        {
+          "name": "night_light_field.test.mjs",
+          "status": "FAIL",
+          "passed": 7,
+          "total": 8,
+          "note": "1 TypeError under Node v18.20.4",
+          "duration_ms": 386.98,
+          "wall_ms": 518.6
+        },
+        {
+          "name": "tw-finish.test.mjs",
+          "status": "UNTESTED",
+          "note": "requires node:module registerHooks (unavailable in Node v18.20.4)"
+        }
+      ]
+    },
+    "independent_node24": {
+      "status": "PASS",
+      "command": "node --test web/tests/tw_live_material_bridge.test.mjs web/tests/playtest_modes.test.mjs web/tests/night_light_field.test.mjs web/tests/tw-finish.test.mjs",
+      "passed": 41,
+      "total": 41,
+      "node_version": "v24.24.0",
+      "meaning": "code contract tests, not image quality or frame performance"
+    },
+    "independent_live_browser": "UNTESTED by VW158; historical VW150 same-frame software browser evidence is separate and not a new art benchmark"
+  },
+  "independent_primary_references": [
+    {
+      "url": "https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html",
+      "supports": "core PBR material model: normalized roughness, metallic and dielectric F0 convention. Not a measured materials catalog."
+    },
+    {
+      "url": "https://www.khronos.org/gltf/pbr/",
+      "supports": "material channels and normal perturbation concepts"
+    },
+    {
+      "url": "https://docs.ambientcg.com/license/",
+      "supports": "ambientCG downloadable assets and preview renders CC0 1.0 as described; no downloads in this task"
+    }
+  ],
+  "presets_from_city_light_mjs_status": "Existing renderer configuration values, not physical reference, art target or measurements. No need for model to use existing hue/exposure options."
+}

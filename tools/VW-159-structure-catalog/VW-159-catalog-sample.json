@@ -1,0 +1,507 @@
+{
+  "schema_version": "1.0.0",
+  "task_id": "VW-159",
+  "baseline_commit": "6b2baf162e0a1d8c781e02e47cd035f457ffc820",
+  "style_bound": false,
+  "units": {
+    "length": "metre",
+    "up_axis": "+Y",
+    "env_max_scale_m": 6.0,
+    "interior_cell_m": 0.4,
+    "vec1_scale_byte_range": [
+      1,
+      255
+    ]
+  },
+  "runtime_limits": {
+    "vector_structure_max_box_cells": 32768,
+    "bonded_arcade_max_members": 48,
+    "bonded_arcade_max_edges": 128,
+    "bonded_arcade_max_samples": 512,
+    "district_building_max_members": 300,
+    "district_building_max_edges": 360,
+    "district_building_max_samples": 2200,
+    "frame_palette_max": 16,
+    "rectangle_tolerance_m": 0.012
+  },
+  "reviewed_constraints": [
+    {
+      "id": "VEC1_UNIFORM_CUBE_SCALE",
+      "source": "engine/voxel_scale_tiers.py; engine/web_bridge.py; docs/STRUCTURAL_CONTACT_AND_DEBRIS_SUPPORT.md",
+      "summary": "VEC1 carries one uniform cube scale byte in [1,255] mapped to ENV_MAX_SCALE=6.0 m; thin anisotropic panels or sub-cell glass cannot be represented without inflating thickness or subdividing."
+    },
+    {
+      "id": "INTEGER_LATTICE_90DEG_ONLY",
+      "source": "engine/vector_structure_shapes.py; engine/building_frames.py",
+      "summary": "vector_structure_shapes supports only 90-degree turns and stair-stepped brace/wedge profiles; FrameIndex supports upright buildings only (max 16 frames) and rectangle_lattice rejects non-rectangular footprints beyond 0.012 m tolerance."
+    },
+    {
+      "id": "VW149_NO_SILENT_BOX_FALLBACK",
+      "source": "agent-briefs/tasks/VW-149-tw-existing-compiler-bridge.md",
+      "summary": "Unexpressible geometry (arbitrary polygons, holes, setbacks, oblique panels) must be rejected explicitly rather than silently filled as cuboids or dropped."
+    },
+    {
+      "id": "VW151_ROOM_REGISTRY_GATING",
+      "source": "agent-briefs/tasks/VW-151-tw-shell-existing-room-adapter.md; engine/ward_interiors.py",
+      "summary": "Playable interior rooms require CELL=0.4 m and explicit room registry support; unapproved high-rise floors or multi-flight stairs return WAIT_INPUT rather than modifying restricted core."
+    },
+    {
+      "id": "NO_LIVE_REGISTRATION",
+      "source": "engine/shibuya_ward_battle.py; engine/web_bridge.py",
+      "summary": "OFFLINE_EXACT means isolated lattice dimensions and direct VEC1 scale byte match, not runtime registration or style/material/physics proof. Material slots here are semantic labels, not actual catalog/wire IDs. Use one consistent cell grid and test combined occupancy/owner/capacity separately."
+    }
+  ],
+  "components": [
+    {
+      "id": "struct.column.steel_3m",
+      "category": "wall_beam_column",
+      "structural_role": "column",
+      "material_slot": "opaque_structural",
+      "geometry_mode": "vector_structure_shape",
+      "runtime_status": "OFFLINE_EXACT",
+      "load_bearing": true,
+      "target_size_m": [
+        0.4,
+        3.2,
+        0.4
+      ],
+      "shape_spec": {
+        "kind": "beam",
+        "size_cells": [
+          1,
+          8,
+          1
+        ],
+        "cell_size_m": 0.4,
+        "origin": [
+          0,
+          0,
+          0
+        ]
+      },
+      "quantization_note": "Exact on CELL=0.4 m (VEC1 byte 17 -> 0.4000 m).",
+      "source_refs": [
+        "engine/vector_structure_shapes.py:shape_cells('beam')",
+        "engine/ward_interiors.py:CELL",
+        "engine/shibuya_bonded_buildings.py:measured_members"
+      ]
+    },
+    {
+      "id": "struct.beam.lintel_1p8m",
+      "category": "wall_beam_column",
+      "structural_role": "beam",
+      "material_slot": "opaque_structural",
+      "geometry_mode": "vector_structure_shape",
+      "runtime_status": "WAIT_INPUT_GEOMETRY",
+      "load_bearing": true,
+      "target_size_m": [
+        1.8,
+        0.3,
+        0.3
+      ],
+      "shape_spec": {
+        "kind": "beam",
+        "size_cells": [
+          6,
+          1,
+          1
+        ],
+        "cell_size_m": 0.3,
+        "origin": [
+          0,
+          8,
+          0
+        ]
+      },
+      "quantization_note": "Matches docs/VECTOR_STRUCTURE_SHAPES.md canonical 0.30 m example; VEC1 byte 13 -> 0.3059 m (+0.0059 m).",
+      "source_refs": [
+        "docs/VECTOR_STRUCTURE_SHAPES.md",
+        "engine/vector_structure_shapes.py:shape_cells('beam')",
+        "web/tw-buildings/city/grammar.mjs:gf/lintel"
+      ]
+    },
+    {
+      "id": "struct.wall.bay_panel_2p4m",
+      "category": "wall_beam_column",
+      "structural_role": "wall",
+      "material_slot": "opaque_infill",
+      "geometry_mode": "vector_structure_shape",
+      "runtime_status": "OFFLINE_EXACT",
+      "load_bearing": false,
+      "target_size_m": [
+        2.4,
+        2.8,
+        0.4
+      ],
+      "shape_spec": {
+        "kind": "panel",
+        "size_cells": [
+          6,
+          7,
+          1
+        ],
+        "cell_size_m": 0.4,
+        "origin": [
+          0,
+          0,
+          0
+        ]
+      },
+      "quantization_note": "Non-load-bearing infill panel; exact on CELL=0.4 m.",
+      "source_refs": [
+        "engine/vector_structure_shapes.py:shape_cells('panel')",
+        "engine/shibuya_bonded_buildings.py:measured_members",
+        "web/tw-buildings/city/grammar.mjs:gf/wall"
+      ]
+    },
+    {
+      "id": "opening.window_frame.std_1p8x1p5m",
+      "category": "window_and_frame",
+      "structural_role": "window_frame",
+      "material_slot": "frame_alloy",
+      "geometry_mode": "vector_structure_shape",
+      "runtime_status": "WAIT_INPUT_GEOMETRY",
+      "load_bearing": false,
+      "target_size_m": [
+        1.8,
+        1.5,
+        0.3
+      ],
+      "shape_spec": {
+        "kind": "frame",
+        "size_cells": [
+          6,
+          5,
+          1
+        ],
+        "cell_size_m": 0.3,
+        "wall": 1,
+        "door": false
+      },
+      "opening_clear_m": [
+        1.2,
+        0.9
+      ],
+      "quantization_note": "Frame rim quantized to 0.30 m (vs typical 0.05-0.10 m real mullion); sill retained (door=false).",
+      "source_refs": [
+        "engine/vector_structure_shapes.py:shape_cells('frame')",
+        "web/tw-buildings/city/grammar.mjs:sill/head/vmul"
+      ]
+    },
+    {
+      "id": "opening.window_glazing.panel_1p2x0p9m",
+      "category": "window_and_frame",
+      "structural_role": "window_glazing",
+      "material_slot": "glazing",
+      "geometry_mode": "vector_structure_shape",
+      "runtime_status": "WAIT_INPUT_GEOMETRY",
+      "load_bearing": false,
+      "target_size_m": [
+        1.2,
+        0.9,
+        0.04
+      ],
+      "shape_spec": {
+        "kind": "panel",
+        "size_cells": [
+          4,
+          3,
+          1
+        ],
+        "cell_size_m": 0.3,
+        "origin": [
+          1,
+          1,
+          0
+        ]
+      },
+      "quantization_note": "Sub-cell glass thickness 0.04 m inflates to 0.30 m (+0.26 m) under uniform lattice cell; requires typed thin-panel stream for exact thickness.",
+      "source_refs": [
+        "docs/VECTOR_STRUCTURE_SHAPES.md",
+        "docs/STRUCTURAL_CONTACT_AND_DEBRIS_SUPPORT.md",
+        "web/tw-buildings/city/grammar.mjs:win"
+      ]
+    },
+    {
+      "id": "opening.door_frame.clear_1p2x2p1m",
+      "category": "door",
+      "structural_role": "door_frame",
+      "material_slot": "frame_alloy",
+      "geometry_mode": "vector_structure_shape",
+      "runtime_status": "WAIT_INPUT_GEOMETRY",
+      "load_bearing": false,
+      "target_size_m": [
+        1.8,
+        2.4,
+        0.3
+      ],
+      "shape_spec": {
+        "kind": "frame",
+        "size_cells": [
+          6,
+          8,
+          1
+        ],
+        "cell_size_m": 0.3,
+        "wall": 1,
+        "door": true
+      },
+      "opening_clear_m": [
+        1.2,
+        2.1
+      ],
+      "quantization_note": "Matches docs/VECTOR_STRUCTURE_SHAPES.md; door=true removes sill for walkable opening accommodating 1.80 m nominal actor.",
+      "source_refs": [
+        "docs/VECTOR_STRUCTURE_SHAPES.md",
+        "engine/vector_structure_shapes.py:shape_cells('frame', door=True)",
+        "web/tw-buildings/city/grammar.mjs:doorTransom/doorStile"
+      ]
+    },
+    {
+      "id": "envelope.cornice.edge_wedge_2p4m",
+      "category": "cornice",
+      "structural_role": "cornice",
+      "material_slot": "opaque_structural",
+      "geometry_mode": "vector_structure_shape",
+      "runtime_status": "WAIT_INPUT_GEOMETRY",
+      "load_bearing": false,
+      "target_size_m": [
+        2.4,
+        0.6,
+        0.6
+      ],
+      "shape_spec": {
+        "kind": "wedge",
+        "size_cells": [
+          8,
+          2,
+          2
+        ],
+        "cell_size_m": 0.3
+      },
+      "quantization_note": "Continuous cornice chamfer is quantized into face-connected integer stair steps along XY.",
+      "source_refs": [
+        "engine/vector_structure_shapes.py:shape_cells('wedge')",
+        "docs/VECTOR_STRUCTURE_SHAPES.md"
+      ]
+    },
+    {
+      "id": "envelope.parapet.roof_lip_3p6m",
+      "category": "cornice",
+      "structural_role": "parapet",
+      "material_slot": "opaque_structural",
+      "geometry_mode": "vector_structure_shape",
+      "runtime_status": "OFFLINE_EXACT",
+      "load_bearing": false,
+      "target_size_m": [
+        3.6,
+        1.2,
+        0.4
+      ],
+      "shape_spec": {
+        "kind": "panel",
+        "size_cells": [
+          9,
+          3,
+          1
+        ],
+        "cell_size_m": 0.4
+      },
+      "quantization_note": "Matches grammar.mjs parapet height range (0.95-1.45 m) snapped to 1.20 m at CELL=0.4 m.",
+      "source_refs": [
+        "web/tw-buildings/city/grammar.mjs:parapetH",
+        "engine/ward_interiors.py:CELL"
+      ]
+    },
+    {
+      "id": "facade.balcony_slab.cantilever_3p2x1p2m",
+      "category": "balcony",
+      "structural_role": "balcony_slab",
+      "material_slot": "opaque_structural",
+      "geometry_mode": "vector_structure_shape",
+      "runtime_status": "OFFLINE_EXACT",
+      "load_bearing": false,
+      "target_size_m": [
+        3.2,
+        0.4,
+        1.2
+      ],
+      "shape_spec": {
+        "kind": "panel",
+        "size_cells": [
+          8,
+          1,
+          3
+        ],
+        "cell_size_m": 0.4
+      },
+      "quantization_note": "Slab thickness inflated vs typical 0.18-0.25 m architectural slab to match CELL=0.4 m.",
+      "source_refs": [
+        "web/tw-buildings/city/grammar.mjs:balSlab",
+        "engine/vector_structure_shapes.py:shape_cells('panel')"
+      ]
+    },
+    {
+      "id": "facade.balcony_guard.rail_3p2m",
+      "category": "balcony",
+      "structural_role": "balcony_guard",
+      "material_slot": "frame_alloy",
+      "geometry_mode": "vector_structure_shape",
+      "runtime_status": "WAIT_INPUT_GEOMETRY",
+      "load_bearing": false,
+      "target_size_m": [
+        3.2,
+        1.1,
+        0.08
+      ],
+      "shape_spec": {
+        "kind": "panel",
+        "size_cells": [
+          8,
+          3,
+          1
+        ],
+        "cell_size_m": 0.4,
+        "origin": [
+          0,
+          1,
+          2
+        ]
+      },
+      "quantization_note": "Height snaps 1.10 m -> 1.20 m (+0.10 m); thickness snaps 0.08 m -> 0.40 m (+0.32 m) on CELL=0.4 m.",
+      "source_refs": [
+        "web/tw-buildings/city/grammar.mjs:balGuard/balRail",
+        "engine/ward_interiors.py:CELL"
+      ]
+    },
+    {
+      "id": "struct.floor_slab.module_4p8x3p6m",
+      "category": "floor_slab",
+      "structural_role": "floor_slab",
+      "material_slot": "opaque_structural",
+      "geometry_mode": "vector_structure_shape",
+      "runtime_status": "OFFLINE_EXACT",
+      "load_bearing": true,
+      "target_size_m": [
+        4.8,
+        0.4,
+        3.6
+      ],
+      "shape_spec": {
+        "kind": "panel",
+        "size_cells": [
+          12,
+          1,
+          9
+        ],
+        "cell_size_m": 0.4
+      },
+      "quantization_note": "108 occupied cells, well within MAX_BOX_CELLS=32768 and bonded_arcade MAX_SAMPLES=512.",
+      "source_refs": [
+        "engine/shibuya_bonded_buildings.py:measured_members",
+        "engine/bonded_structure.py:MAX_SAMPLES"
+      ]
+    },
+    {
+      "id": "circ.stair_flight.stepped_approach",
+      "category": "stair",
+      "structural_role": "stair_flight",
+      "material_slot": "opaque_structural",
+      "geometry_mode": "vec1_stepped_sequence",
+      "runtime_status": "WAIT_INPUT_ROOM_REGISTRY",
+      "load_bearing": true,
+      "target_size_m": [
+        4.8,
+        2.8,
+        1.6
+      ],
+      "step_spec": {
+        "step_count": 16,
+        "pitch_m": 0.3,
+        "rise_m": 0.175,
+        "start_top_m": 0.0,
+        "tread_width_m": 1.6
+      },
+      "quantization_note": "Reuses vector_viaduct.py stepped-tread pattern; smooth ramps are unavailable. Multi-floor interior stairs require explicit VW-151 room registry acceptance.",
+      "source_refs": [
+        "engine/vector_viaduct.py:approach",
+        "agent-briefs/tasks/VW-151-tw-shell-existing-room-adapter.md"
+      ]
+    },
+    {
+      "id": "retail.storefront.canopy_and_awning_bay",
+      "category": "storefront_fixture",
+      "structural_role": "storefront_awning",
+      "material_slot": "fixture_enclosure",
+      "geometry_mode": "vector_structure_shape",
+      "runtime_status": "OFFLINE_EXACT",
+      "load_bearing": false,
+      "target_size_m": [
+        3.2,
+        0.8,
+        1.2
+      ],
+      "shape_spec": {
+        "kind": "wedge",
+        "size_cells": [
+          8,
+          2,
+          3
+        ],
+        "cell_size_m": 0.4
+      },
+      "quantization_note": "Sloped storefront awning represented as face-connected stepped wedge; non-solid signage/lighting decoupled.",
+      "source_refs": [
+        "web/tw-buildings/city/grammar.mjs:canopy/awning",
+        "engine/bonded_structure.py:arcade"
+      ]
+    },
+    {
+      "id": "retail.storefront.sign_box_2p4m",
+      "category": "storefront_fixture",
+      "structural_role": "storefront_sign_box",
+      "material_slot": "neutral_non_solid",
+      "geometry_mode": "vector_structure_shape",
+      "runtime_status": "OFFLINE_EXACT",
+      "load_bearing": false,
+      "target_size_m": [
+        2.4,
+        0.8,
+        0.4
+      ],
+      "shape_spec": {
+        "kind": "beam",
+        "size_cells": [
+          6,
+          2,
+          1
+        ],
+        "cell_size_m": 0.4
+      },
+      "quantization_note": "Pure neutral enclosure slot; color, typography, and emissive styling are intentionally unbound.",
+      "source_refs": [
+        "web/tw-buildings/city/grammar.mjs:signBox/blade"
+      ]
+    },
+    {
+      "id": "reject.polygon.chamfered_corner_wall",
+      "category": "wall_beam_column",
+      "structural_role": "wall",
+      "material_slot": "opaque_structural",
+      "geometry_mode": "rejected_non_expressible",
+      "runtime_status": "REJECTED_BY_RUNTIME_CONTRACT",
+      "load_bearing": true,
+      "target_size_m": [
+        6.0,
+        3.2,
+        0.4
+      ],
+      "rejection_reason": "Arbitrary polygon footprints, non-90-degree oblique walls, and rotated setbacks are rejected by engine/building_frames.py:rectangle_lattice (4-corner rectangle, tolerance 0.012 m) and engine/vector_structure_shapes.py (90-degree turns only). Per VW-149, silent cuboid fallback is forbidden.",
+      "source_refs": [
+        "engine/building_frames.py:rectangle_lattice",
+        "docs/STRUCTURAL_CONTACT_AND_DEBRIS_SUPPORT.md",
+        "agent-briefs/tasks/VW-149-tw-existing-compiler-bridge.md"
+      ]
+    }
+  ]
+}

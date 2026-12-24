@@ -1,0 +1,132 @@
+{
+  "schema": "VW-162-art-acceptance/v1",
+  "task_id": "VW-162",
+  "baseline": {
+    "base_commit": "6b2baf162e0a1d8c781e02e47cd035f457ffc820",
+    "previous_commit": "b5661328dafdc4f80858f48e9b88ac65c2ec20ac",
+    "vw150_tw_finish_default_ward": true,
+    "vw150_reversible_flag": "twFinish=0",
+    "allowed_tw_presets": [
+      "night",
+      "dusk",
+      "day"
+    ],
+    "timing_unit": "ms"
+  },
+  "handoff_separation": {
+    "engine_constraints_verified": false,
+    "engine_constraints_scope": "STATIC_BASELINE_ONLY",
+    "style_prelocked": false,
+    "internal_templates_exposed": false,
+    "engine_constraints": [
+      "后端决定几何、碰撞、命中与破坏；前端仅表现结果",
+      "shibuya_ward_2025 默认 twFinish=1，必须保留 twFinish=0 回退路径",
+      "twPreset 仅允许 night / dusk / day，不把补光宣称为真实 GI",
+      "所有耗时统一以 ms 记录，禁止使用 FPS"
+    ],
+    "art_freedom": [
+      "自由决定入口尺度、立面节奏、楼层比例、退台与天际线",
+      "自由选择低成本夜景材质与光色策略",
+      "按 VW-157 / VW-158 自行取舍现实参考案例"
+    ]
+  },
+  "workflow_stages": {
+    "independent_ideation": {
+      "status": "WAIT_INPUT",
+      "note": "等待独立构思（不提供内部样板）"
+    },
+    "reference_selection": {
+      "status": "WAIT_INPUT",
+      "sources": [],
+      "vw157_ref": "tasks/VW-157-urban-independent-architecture-reference.md",
+      "vw158_ref": "tasks/VW-158-urban-material-light-art-reference.md",
+      "claimed_as_runtime_evidence": false
+    },
+    "same_component_input_check": {
+      "status": "UNTESTED",
+      "component_id": "",
+      "preset": "night",
+      "compare_tw_finish_off_vs_on": true
+    },
+    "live_playtest_comparison": {
+      "status": "UNTESTED",
+      "camera_id": "",
+      "viewport": "",
+      "url_baseline": "/?scene=shibuya_ward_2025&fighter=gojo&play=1&twFinish=0&twPreset=night",
+      "url_candidate": "/?scene=shibuya_ward_2025&fighter=gojo&play=1&twFinish=1&twPreset=night",
+      "live_browser_verified": false
+    }
+  },
+  "tracks": {
+    "geometry": {
+      "status": "UNTESTED",
+      "evidence_type": "none",
+      "note": "待同一构件输入校验"
+    },
+    "visual": {
+      "status": "UNTESTED",
+      "evidence_type": "none",
+      "note": "待 /playtest 同机位实机对照"
+    },
+    "cpu_ms": {
+      "status": "UNTESTED",
+      "unit": "ms",
+      "p50_ms": null,
+      "p95_ms": null,
+      "p99_ms": null,
+      "max_ms": null
+    },
+    "gpu_ms": {
+      "status": "UNTESTED",
+      "unit": "ms",
+      "live_browser_verified": false,
+      "p50_ms": null,
+      "p95_ms": null,
+      "p99_ms": null,
+      "max_ms": null
+    },
+    "playability": {
+      "status": "UNTESTED",
+      "live_input_verified": false,
+      "note": "待实际玩家入口测试"
+    }
+  },
+  "rubric": {
+    "near_window_edge": {
+      "status": "UNTESTED",
+      "objective_metric": null,
+      "subjective_score": null,
+      "note": ""
+    },
+    "facade_no_fake_grid": {
+      "status": "UNTESTED",
+      "objective_metric": null,
+      "subjective_score": null,
+      "note": ""
+    },
+    "distant_silhouette": {
+      "status": "UNTESTED",
+      "objective_metric": null,
+      "subjective_score": null,
+      "note": ""
+    },
+    "night_clarity": {
+      "status": "UNTESTED",
+      "objective_metric": null,
+      "subjective_score": null,
+      "note": ""
+    },
+    "entrance_readability": {
+      "status": "UNTESTED",
+      "objective_metric": null,
+      "subjective_score": null,
+      "note": ""
+    },
+    "resource_delta": {
+      "status": "UNTESTED",
+      "objective_metric": null,
+      "subjective_score": null,
+      "note": ""
+    }
+  }
+}
