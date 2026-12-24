@@ -130,7 +130,9 @@ const COLORS = {
   white: 0xffffff,
 };
 
+import { mountCombatReadout } from "./arena/combat_readout.mjs";
 const route = new URLSearchParams(location.search);
+const combatReadout = route.get("combatReadout") === "1" ? mountCombatReadout(document) : null;
 let currentScene = [SCRAMBLE, SHIBUYA_WARD, "shinjuku_ruins", "rift_7000"].includes(route.get("scene")) ? route.get("scene") : "tokyo_10km";
 const courseMatch = currentScene==="rift_7000";
 let obliqueLane=courseMatch && route.get("lane")==="oblique";
@@ -3259,6 +3261,7 @@ function connectWebSocket() {
   clearTimeout(reconnectTimer);
   disconnectedRound = false;
   const previous = socket;
+  combatReadout?.reset();
   const connId = (connectWebSocket._seq = (connectWebSocket._seq || 0) + 1);
   freezeDiag.setContext?.({ connId, sceneId: requestedSurveyScene || currentScene });
   ui.socketDot.classList.remove("online");
@@ -3268,7 +3271,7 @@ function connectWebSocket() {
   // Explicit negotiation keeps older clients on the axis-aligned protocol.
   // Retain the Ward preference for this socket if a lab scene switches to Ward.
   const wardEdges = route.get("wardEdges") === "0" ? "0" : "1";
-  const connection = new WebSocket(`${protocol}://${location.host}/ws?vector=1&materials=1024&surfaceDelta=1&wardEdges=${wardEdges}${["0","1"].includes(route.get("shellIndex"))?"&shellIndex="+route.get("shellIndex"):""}${DetachedBatch?"&fractures=1":""}${freezeDiag.isEnabled()?"&diag=1":""}&scene=${encodeURIComponent(requestedSurveyScene || currentScene)}${pairMatch?"&fighter=yuta"+(opensAsPlayer?"&pilot=1":""):courseMatch&&opensAsPlayer?"&pilot=1":""}`);
+  const connection = new WebSocket(`${protocol}://${location.host}/ws?vector=1&materials=1024&surfaceDelta=1${combatReadout?"&combatReadout=1":""}&wardEdges=${wardEdges}${["0","1"].includes(route.get("shellIndex"))?"&shellIndex="+route.get("shellIndex"):""}${DetachedBatch?"&fractures=1":""}${freezeDiag.isEnabled()?"&diag=1":""}&scene=${encodeURIComponent(requestedSurveyScene || currentScene)}${pairMatch?"&fighter=yuta"+(opensAsPlayer?"&pilot=1":""):courseMatch&&opensAsPlayer?"&pilot=1":""}`);
   socket = connection;
   freezeDiag.boundary();
   if (previous && previous.readyState < 2) previous.close();
@@ -3539,6 +3542,7 @@ function connectWebSocket() {
   });
   connection.addEventListener("close", (event) => {
     if (socket !== connection) return;
+    combatReadout?.reset();
     freezeDiag.recordEvent?.("ws_close", {
       conn_id: connId,
       code: event?.code ?? null,
@@ -3797,6 +3801,7 @@ function applyState(payload, reset, fullVectorFrame) {
     syncDomains(payload.domains, payload.domain_events, payload.actors, payload.domain_time);
   }
   syncRenderModeVisibility();
+  combatReadout?.frame(payload, cameraMode === "player" && !skillAB.active ? playerActorId : "");
   const floatingTexts = Array.isArray(payload.world_slash_events)
     ? (payload.floating_texts ?? []).filter(({ text }) => !/WORLD[_ ]CUTTING[_ ]SLASH/.test(text))
     : payload.floating_texts;

@@ -2772,7 +2772,6 @@ class ArenaBridge:
                         return miss("path_blocked")
                 hit_pos = point
 
-            before = opponent.hp
             result = melee_combos.execute_melee_attack(
                 self,
                 actor,
@@ -2784,7 +2783,7 @@ class ArenaBridge:
             )
             if not result.get("ok"):
                 return {**result, **miss(result["reason"])}
-            combat_feel.confirm_player_hit(actor, opponent, before - opponent.hp, critical=result.get("black_flash"))
+            # resolve_melee_contact already confirmed this exact contact, with its guard tier.
             return result
         if kind == "player_traverse":
             import vertical_traversal
@@ -3085,6 +3084,7 @@ async def _serve_arena_socket(websocket: WebSocket):
                          shell_index=vector_stream and websocket.query_params.get("shellIndex") == "1",
                          **({"fighter": websocket.query_params.get("fighter"), "pilot": websocket.query_params.get("pilot") == "1"}
                             if websocket.query_params.get("fighter") == "yuta" or initial_scene == sweep_course.SCENE else {}))
+    combat_receipts = websocket.query_params.get("combatReadout") == "1"
     fractures = vector_stream and websocket.query_params.get("fractures") == "1"
     if fractures:
         from detached_visuals import detached_groups
@@ -3174,6 +3174,21 @@ async def _serve_arena_socket(websocket: WebSocket):
             vec_bytes = bridge.vector_frame(force_full=force_full, include_actors=False) if vector_stream else None
             _t_vec1 = time.perf_counter()
             state = bridge.public_state(seen_cut_pulses=seen_cut_pulses, force_full=force_full)
+            if combat_receipts:
+                state["combat_session"] = {"conn": conn_id, "round": diag_round}
+                for row in state["actors"]:
+                    if not row["player_controlled"]:
+                        continue
+                    owner = bridge.game.roster.actors.get(row["id"])
+                    cast = getattr(owner, "_pair_cast", None)
+                    if isinstance(cast, yuta_combat.Cast) and cast.due > bridge.game.elapsed:
+                        row["pair_windup"] = {"skill": cast.skill, "remaining": round(cast.due - bridge.game.elapsed, 3)}
+                    if not row["fps_hit"]:
+                        continue
+                    target = getattr(owner, "_fps_contact_target", None)
+                    if (target and target[0] == row["fps_hit"]["seq"] and
+                            isinstance(target[1], str) and target[1] and target[1] != row["id"]):
+                        row["fps_contact"] = {**row["fps_hit"], "source": row["id"], "target": target[1]}
             if fractures and bridge.scene_id == shibuya_ward.SCENE and bridge.extended:
                 state["detached"] = {"paired": bool(vec_bytes), "groups": detached_groups(bridge.game)}
             if bridge._diag_walk_receipt and bridge._diag_walk_receipt["displacement_m"] > 0:

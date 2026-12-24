@@ -164,7 +164,11 @@ def confirm_player_hit(
     """
     if not getattr(attacker, "_player_controlled", False) or attacker is target:
         return
-    if damage <= 0 and not guarded and not guard_broken:
+    if isinstance(damage, (bool, np.bool_)) or not isinstance(damage, (float, int, np.integer, np.floating)) or not math.isfinite(damage):
+        return
+    if any(type(flag) not in (bool, np.bool_) and flag is not None for flag in (critical, guarded, guard_broken)):
+        return
+    if damage < 0 or (damage == 0 and not guarded and not guard_broken):
         return
     seq = getattr(attacker, "_fps_hit", {}).get("seq", 0) + 1
     if not target.alive:
@@ -180,6 +184,8 @@ def confirm_player_hit(
     else:
         tier = "light"
     attacker._fps_hit = {"seq": seq, "tier": tier}
+    # Same contact and same producer sequence; do not join sparks or HP deltas by time.
+    attacker._fps_contact_target = (seq, getattr(target, "identifier", None))
     if game is not None:
         pos = hit_pos
         if pos is None and hasattr(target, "anchor"):

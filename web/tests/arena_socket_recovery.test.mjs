@@ -85,6 +85,7 @@ function harness(DetachedBatch = null, query = "") {
     SCRAMBLE: "shibuya_scramble", SHIBUYA_WARD: "shibuya_ward_2025",
     sceneFrames: new ArenaSceneFrames(), isCompleteVectorSnapshot, roundKeyCommand,
     freezeDiag: createFreezeDiag(aimDiag),
+    combatReadout: null,
     fpsAimDiag: new FpsAimDiagnostics({enabled:aimDiag}),
     beamHint:{}, performance: {now:()=>now}, fpsInputEnabled: () => false,
     ui: {socketDot:{classList:cls}, socketStatus:{textContent:""},
