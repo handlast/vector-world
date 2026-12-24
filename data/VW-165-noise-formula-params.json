@@ -1,0 +1,305 @@
+{
+  "task_id": "VW-165",
+  "title": "Continuous Surface & Multi-Scale Noise Formula Drafts",
+  "baseline_commit": "a47c6e5ee7ab64d34fbd57ef2d2c0d52810b5009",
+  "brief_reference_commit": "6b2baf162e0a1d8c781e02e47cd035f457ffc820",
+  "agent_briefs_commit": "ac4facb6c0d64a061e2190825712f01043125420",
+  "status_note": "Offline math/pseudocode draft only. Not a locked art style, not a shader rewrite, not GPU/live verified. Noise parameters are renderer defaults/proposals only, not measured material data. Fixed total-amplitude denominator; no abrupt axis-threshold shortcut.",
+  "timing_unit": "ms",
+  "excluded_material_indices": [
+    13,
+    14,
+    56,
+    57,
+    58,
+    60,
+    61,
+    62,
+    63
+  ],
+  "no_bump_semantics": [
+    "SIGN_EMIS",
+    "PAINT"
+  ],
+  "cut_face_state_bit": 4,
+  "parameters": {
+    "k_tri": {
+      "value": 4.0,
+      "min": 1.0,
+      "max": 12.0,
+      "unit": "dimensionless",
+      "classification": "NEW_PROPOSAL",
+      "gpu_cost": "UNKNOWN"
+    },
+    "lacunarity": {
+      "value": 2.07,
+      "min": 1.8,
+      "max": 2.5,
+      "unit": "ratio",
+      "classification": "EXISTING_VW150",
+      "source": "web/tw_live_material_bridge.js:89",
+      "gpu_cost": "UNKNOWN"
+    },
+    "persistence": {
+      "value": 0.5,
+      "min": 0.3,
+      "max": 0.65,
+      "unit": "ratio",
+      "classification": "EXISTING_VW150",
+      "source": "web/tw_live_material_bridge.js:90",
+      "gpu_cost": "UNKNOWN"
+    },
+    "max_octaves": {
+      "value": 4,
+      "min": 1,
+      "max": 4,
+      "unit": "count",
+      "classification": "EXISTING_VW150",
+      "source": "web/tw_live_material_bridge.js:85",
+      "gpu_cost": "UNKNOWN"
+    },
+    "nyquist_fade_start": {
+      "value": 0.2,
+      "min": 0.05,
+      "max": 0.45,
+      "unit": "cycles/px",
+      "classification": "EXISTING_VW150",
+      "source": "web/tw_live_material_bridge.js:87",
+      "gpu_cost": "UNKNOWN"
+    },
+    "nyquist_fade_end": {
+      "value": 0.5,
+      "min": 0.2,
+      "max": 0.5,
+      "unit": "cycles/px",
+      "classification": "EXISTING_VW150",
+      "source": "web/tw_live_material_bridge.js:87",
+      "gpu_cost": "UNKNOWN"
+    },
+    "dist_fade_start_m": {
+      "value": 42.0,
+      "min": 10.0,
+      "max": 120.0,
+      "unit": "m",
+      "classification": "EXISTING_VW150",
+      "source": "web/tw_live_material_bridge.js:144",
+      "gpu_cost": "UNKNOWN"
+    },
+    "dist_fade_end_m": {
+      "value": 165.0,
+      "min": 60.0,
+      "max": 195.0,
+      "unit": "m",
+      "classification": "EXISTING_VW150",
+      "source": "web/tw_live_material_bridge.js:144",
+      "gpu_cost": "UNKNOWN"
+    },
+    "dist_exit_m": {
+      "value": 195.0,
+      "min": 100.0,
+      "max": 300.0,
+      "unit": "m",
+      "classification": "EXISTING_VW150",
+      "source": "web/tw_live_material_bridge.js:136",
+      "gpu_cost": "UNKNOWN"
+    },
+    "bump_fp_start": {
+      "value": 0.008,
+      "min": 0.001,
+      "max": 0.04,
+      "unit": "m/px",
+      "classification": "EXISTING_VW150",
+      "source": "web/tw_live_material_bridge.js:208",
+      "gpu_cost": "UNKNOWN"
+    },
+    "bump_fp_end": {
+      "value": 0.045,
+      "min": 0.01,
+      "max": 0.1,
+      "unit": "m/px",
+      "classification": "EXISTING_VW150",
+      "source": "web/tw_live_material_bridge.js:208",
+      "gpu_cost": "UNKNOWN"
+    },
+    "grime_h0_m": {
+      "value": 0.2,
+      "min": 0.0,
+      "max": 1.0,
+      "unit": "m",
+      "classification": "EXISTING_VW150",
+      "source": "web/tw_live_material_bridge.js:159",
+      "gpu_cost": "UNKNOWN"
+    },
+    "grime_h1_m": {
+      "value": 2.4,
+      "min": 0.5,
+      "max": 6.0,
+      "unit": "m",
+      "classification": "EXISTING_VW150",
+      "source": "web/tw_live_material_bridge.js:159",
+      "gpu_cost": "UNKNOWN"
+    },
+    "det_eps": {
+      "value": 1e-08,
+      "min": 1e-10,
+      "max": 1e-05,
+      "unit": "m^2",
+      "classification": "EXISTING_VW150",
+      "source": "web/tw_live_material_bridge.js:100",
+      "gpu_cost": "UNKNOWN"
+    },
+    "h_max_m": {
+      "value": 0.005,
+      "min": 0.0005,
+      "max": 0.02,
+      "unit": "m",
+      "classification": "NEW_PROPOSAL",
+      "gpu_cost": "UNKNOWN"
+    },
+    "max_normal_tilt_deg": {
+      "value": 35.0,
+      "min": 5.0,
+      "max": 60.0,
+      "unit": "deg",
+      "classification": "NEW_PROPOSAL",
+      "gpu_cost": "UNKNOWN"
+    },
+    "grazing_ndv_start": {
+      "value": 0.05,
+      "min": 0.0,
+      "max": 0.2,
+      "unit": "dimensionless",
+      "classification": "NEW_PROPOSAL",
+      "gpu_cost": "UNKNOWN"
+    },
+    "grazing_ndv_end": {
+      "value": 0.25,
+      "min": 0.1,
+      "max": 0.6,
+      "unit": "dimensionless",
+      "classification": "NEW_PROPOSAL",
+      "gpu_cost": "UNKNOWN"
+    },
+    "d_dark_max": {
+      "value": 0.35,
+      "min": 0.0,
+      "max": 0.5,
+      "unit": "dimensionless",
+      "classification": "NEW_PROPOSAL",
+      "gpu_cost": "UNKNOWN"
+    },
+    "rough_min": {
+      "value": 0.04,
+      "min": 0.01,
+      "max": 0.15,
+      "unit": "dimensionless",
+      "classification": "NEW_PROPOSAL",
+      "gpu_cost": "UNKNOWN"
+    },
+    "rough_max": {
+      "value": 0.98,
+      "min": 0.8,
+      "max": 1.0,
+      "unit": "dimensionless",
+      "classification": "NEW_PROPOSAL",
+      "gpu_cost": "UNKNOWN"
+    }
+  },
+  "material_profiles_reference_only": {
+    "CONCRETE": {
+      "mIdx_example": 0,
+      "f0_cycles_per_m": 5.5,
+      "h_scale_m": 0.0018,
+      "rough_0": 0.86,
+      "spec_0": 0.04,
+      "classification": "EXISTING_VW150_CONFIG_NOT_MEASURED"
+    },
+    "CLADDING": {
+      "mIdx_example": 40,
+      "f0_cycles_per_m": 10.0,
+      "h_scale_m": 0.0012,
+      "rough_0": 0.62,
+      "spec_0": 0.08,
+      "classification": "EXISTING_VW150_CONFIG_NOT_MEASURED"
+    },
+    "METAL": {
+      "mIdx_example": 24,
+      "f0_cycles_per_m": 14.0,
+      "h_scale_m": 0.0008,
+      "rough_0": 0.36,
+      "spec_0": 0.34,
+      "classification": "EXISTING_VW150_CONFIG_NOT_MEASURED"
+    },
+    "GLASS": {
+      "mIdx_example": 8,
+      "f0_cycles_per_m": 0.65,
+      "h_scale_m": 0.0012,
+      "rough_0": 0.09,
+      "spec_0": 0.24,
+      "classification": "EXISTING_VW150_CONFIG_NOT_MEASURED"
+    },
+    "ASPHALT": {
+      "mIdx_example": 32,
+      "f0_cycles_per_m": 6.5,
+      "h_scale_m": 0.0032,
+      "rough_0": 0.84,
+      "spec_0": 0.04,
+      "classification": "EXISTING_VW150_CONFIG_NOT_MEASURED"
+    },
+    "SIDEWALK": {
+      "mIdx_example": 35,
+      "f0_cycles_per_m": 12.0,
+      "h_scale_m": 0.0015,
+      "rough_0": 0.82,
+      "spec_0": 0.035,
+      "classification": "EXISTING_VW150_CONFIG_NOT_MEASURED"
+    }
+  },
+  "deterministic_cases": [
+    {
+      "id": "P1_off_identity",
+      "kind": "positive",
+      "expect": "exact identity when blend=0.0"
+    },
+    {
+      "id": "P2_cross_member_continuity",
+      "kind": "positive",
+      "expect": "world-space shared boundary delta < 1e-6 and triplanar 45deg delta < 0.05"
+    },
+    {
+      "id": "P3_nyquist_attenuation",
+      "kind": "positive",
+      "expect": "high frequency f0=24.0 at fp=0.05 evaluates strictly to 0.0"
+    },
+    {
+      "id": "P4_wear_and_upward_puddle",
+      "kind": "positive",
+      "expect": "horizontal road dampness reduces roughness; vertical wall dampness == 0.0"
+    },
+    {
+      "id": "N1_cut_face_and_emissive_no_bump",
+      "kind": "negative",
+      "expect": "surfState&4, SIGN_EMIS, PAINT return exact Ng"
+    },
+    {
+      "id": "N2_excluded_materials_skip",
+      "kind": "negative",
+      "expect": "water 13-14 and foliage 56-58,60-63 return sem=-1"
+    },
+    {
+      "id": "N3_degenerate_det_safe",
+      "kind": "negative",
+      "expect": "det=0 returns exact Ng with zero NaN/Inf"
+    },
+    {
+      "id": "N4_hard_axis_snap_seam_counterexample",
+      "kind": "negative",
+      "expect": "hard single-axis projection jumps across 45deg seam while triplanar stays continuous"
+    },
+    {
+      "id": "N5_distinct_physical_materials",
+      "kind": "negative",
+      "expect": "matte concrete rough_0=0.86 != glossy glass rough_0=0.09"
+    }
+  ]
+}

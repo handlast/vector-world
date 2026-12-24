@@ -1,0 +1,210 @@
+{
+  "schema_version": "vw-streetscape-layout-draft/1",
+  "task_id": "VW-167",
+  "units": "m",
+  "coord_frame": "straight_segment_local_s_t_m; optional rigid Y-up right-handed world transform (origin_x_m, origin_z_m, yaw_rad); height callback local(s,t) returns world-Y synthetic sample",
+  "collision_policy": "decorative_only_no_engine_mutation",
+  "disclaimer": "Neutral scene-agnostic offline test fixtures. Not tied to any production scene, style profile, or GPU benchmark. All dimensions, densities and slope thresholds are synthetic test choices, not design rules or measured ground. Footprint radius is a conservative decorative envelope, not a collision volume.",
+  "distance_matrix_m": {
+    "streetlamp:streetlamp": 8.0,
+    "streetlamp:street_tree": 2.4,
+    "streetlamp:planter": 1.4,
+    "streetlamp:bench": 1.8,
+    "street_tree:street_tree": 5.0,
+    "street_tree:planter": 1.6,
+    "street_tree:bench": 2.0,
+    "planter:planter": 1.2,
+    "planter:bench": 1.2,
+    "bench:bench": 2.2
+  },
+  "default_rules": [
+    {
+      "category": "streetlamp",
+      "priority": 100,
+      "algorithm": "jittered_grid",
+      "density_per_m": 0.08,
+      "min_spacing_m": 8.0,
+      "footprint_radius_m": 0.25,
+      "jitter_s_ratio": 0.35,
+      "jitter_t_ratio": 0.2,
+      "max_slope_tan": 0.2,
+      "allowed_surfaces": [
+        "sidewalk_curb",
+        "paving_stone",
+        "concrete_strip"
+      ],
+      "collision_affecting": false,
+      "decorative_only": true
+    },
+    {
+      "category": "street_tree",
+      "priority": 80,
+      "algorithm": "jittered_grid",
+      "density_per_m": 0.14,
+      "min_spacing_m": 5.0,
+      "footprint_radius_m": 0.65,
+      "jitter_s_ratio": 0.55,
+      "jitter_t_ratio": 0.3,
+      "max_slope_tan": 0.18,
+      "allowed_surfaces": [
+        "sidewalk_curb",
+        "tree_pit",
+        "paving_stone"
+      ],
+      "collision_affecting": false,
+      "decorative_only": true
+    },
+    {
+      "category": "planter",
+      "priority": 50,
+      "algorithm": "poisson_disk_strip",
+      "density_per_m": 0.25,
+      "min_spacing_m": 1.8,
+      "footprint_radius_m": 0.4,
+      "poisson_k_attempts": 24,
+      "max_slope_tan": 0.15,
+      "allowed_surfaces": [
+        "sidewalk_curb",
+        "paving_stone",
+        "concrete_strip"
+      ],
+      "collision_affecting": false,
+      "decorative_only": true
+    },
+    {
+      "category": "bench",
+      "priority": 60,
+      "algorithm": "low_discrepancy_strip",
+      "density_per_m": 0.07,
+      "min_spacing_m": 2.2,
+      "footprint_radius_m": 0.55,
+      "max_slope_tan": 0.1,
+      "allowed_surfaces": [
+        "sidewalk_curb",
+        "paving_stone"
+      ],
+      "collision_affecting": false,
+      "decorative_only": true
+    }
+  ],
+  "segments": [
+    {
+      "id": "seg_commercial_narrow",
+      "description": "Narrow commercial frontage with frequent doorways and strict pedestrian corridor.",
+      "length_m": 40.0,
+      "sidewalk_width_m": 3.0,
+      "curb_offset_m": 0.2,
+      "curb_zone_width_m": 1.1,
+      "sidewalk_clear_width_m": 1.5,
+      "corner_setback_m": 2.5,
+      "ground_profile": {
+        "kind": "linear_slope",
+        "base_y_m": 0.15,
+        "slope_s": 0.02,
+        "slope_t": 0.01,
+        "surface_tag": "sidewalk_curb"
+      },
+      "doorways": [
+        {
+          "id": "door_a",
+          "s_center_m": 10.0,
+          "half_width_m": 1.4,
+          "front_depth_m": 2.6
+        },
+        {
+          "id": "door_b",
+          "s_center_m": 22.0,
+          "half_width_m": 1.8,
+          "front_depth_m": 2.6
+        },
+        {
+          "id": "door_c",
+          "s_center_m": 31.5,
+          "half_width_m": 1.2,
+          "front_depth_m": 2.6
+        }
+      ]
+    },
+    {
+      "id": "seg_boulevard_wide",
+      "description": "Wide boulevard strip allowing streetlamps, trees, benches, and organic planters.",
+      "length_m": 60.0,
+      "sidewalk_width_m": 5.2,
+      "curb_offset_m": 0.3,
+      "curb_zone_width_m": 2.2,
+      "sidewalk_clear_width_m": 2.4,
+      "corner_setback_m": 3.5,
+      "ground_profile": {
+        "kind": "gentle_wave",
+        "base_y_m": 0.18,
+        "amp_m": 0.12,
+        "wavelength_m": 30.0,
+        "surface_tag": "paving_stone"
+      },
+      "doorways": [
+        {
+          "id": "door_blvd_1",
+          "s_center_m": 18.0,
+          "half_width_m": 2.2,
+          "front_depth_m": 3.2
+        },
+        {
+          "id": "door_blvd_2",
+          "s_center_m": 44.0,
+          "half_width_m": 2.0,
+          "front_depth_m": 3.2
+        }
+      ]
+    },
+    {
+      "id": "seg_steep_ramp_negative",
+      "description": "Negative case: excessive slope along entire frontage must reject slope-sensitive props.",
+      "length_m": 24.0,
+      "sidewalk_width_m": 3.6,
+      "curb_offset_m": 0.2,
+      "curb_zone_width_m": 1.4,
+      "sidewalk_clear_width_m": 1.8,
+      "corner_setback_m": 2.0,
+      "ground_profile": {
+        "kind": "linear_slope",
+        "base_y_m": 0.0,
+        "slope_s": 0.28,
+        "slope_t": 0.02,
+        "surface_tag": "concrete_strip"
+      },
+      "doorways": []
+    }
+  ],
+  "negative_test_cases": [
+    {
+      "id": "neg_clear_width_overflow",
+      "expected_error": "clear_width_overlap",
+      "segment_override": {
+        "sidewalk_width_m": 2.0,
+        "curb_offset_m": 0.3,
+        "curb_zone_width_m": 1.0,
+        "sidewalk_clear_width_m": 1.2
+      }
+    },
+    {
+      "id": "neg_invalid_ground_surface",
+      "expected_rejection_reason": "invalid_ground_surface",
+      "surface_tag": "road_asphalt"
+    },
+    {
+      "id": "neg_invalid_spacing",
+      "expected_error": "invalid_rule_parameter",
+      "rule_override": {
+        "min_spacing_m": 0.0
+      }
+    },
+    {
+      "id": "neg_collision_flag_tamper",
+      "expected_error": "collision_invariant_violated",
+      "rule_override": {
+        "collision_affecting": true
+      }
+    }
+  ],
+  "distance_matrix_policy": "symmetric additional edge clearance; explicit cross-category override or max of both category minima if absent; same category cannot lower own minimum"
+}
