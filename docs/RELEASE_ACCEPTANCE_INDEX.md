@@ -55,3 +55,27 @@ Ahead/behind counts are against the exact baseline above; 'already reachable' re
 | `test-combined` | `bff7e44` | 1 | 141 | Retain; inspect unique changes before integration. |
 
 The old visual-evidence branch contains original-draw/motion evidence; vector-translator v2 and Yuta sight partially share history. The three pilot branches contain ribbon sweep, structural support and parkour experiment code. The legacy V5 skill/VFX branches are substantially behind the current gameplay; their unique changes need compatibility review rather than wholesale replay. The archive is recovery metadata, not an engine feature.
+
+## Independent review of diverged historical branches
+
+| branch | unique behavior / evidence | integration decision |
+|---|---|---|
+| exp/visual-evidence-v3.2 | 24 unique commits, 5 identical files already present. Old terrain receipt accepts a fabricated matching header without a VEC1 receive event; it cannot prove original rendered terrain. | Salvage standalone universal verifier only; its nine local tests pass. Do not overwrite the current renderer/receipt pipeline. |
+| exp/vector-translator-v2 | Encoder can truncate a 40-actor keyframe, cache all 40 as sent, then omit them in future deltas; inspect response returned 2130B under a 1024B cap. | Keep old branch as history, do not merge the runtime; repair independently if needed. |
+| exp/yuta-domain-sight-v1 | Contains v2 and two Yuta changes. Main already has Yuta domain presentation; shared newer renderer overlaps. | Do not merge wholesale or repeat v2. |
+| pilot/budgeted-long-ribbon-sweep | All three changed blobs are identical to current main and used by sweep course. | No transplant required. |
+| pilot/shibuya-structural-fps | Newer main has structural profiles v2 and replacement support implementation. Old collision filter returned zero candidates for an active solid claimed wall with zero displacement; current returned one. | Do not regress collision. Historical handoff doc obsolete. |
+| pilot/shibuya-wallrun-parkour | Current core preserves old functions and adds mantle, eight probe directions, momentum limits and new Q/Space/Z controls. Old airborne camera smoothing differs from current conservative authoritative correction. | Correct outdated control/frame-pacing docs only. Real route required before changing interpolation. |
+| codex/vectorfix5-wip | 24 old commits, 141 behind. Some features already match main; others superseded. Old training range and generic fracture test design are candidate ideas, not compatible production code. | Retain history; defer skill changes, remake general fracture fixture if useful. |
+| test-combined | Its unique commit is the first unique commit of the V5 WIP. | Not an independent feature set. |
+| archive/branch-cleanup-20261219 | Historical recovery manifest only. | Preserve it; not engine code. |
+
+### General-purpose verification recovered from the old visual evidence branch
+
+A standalone, reviewed verifier with its two test modules, synthetic demo adapter, sample cases and adapter contract now resides in `tools/`. Execute:
+
+```powershell
+python -B -m unittest discover -s tools -p 'test_universal_verifier*.py' -v
+```
+
+Nine tests passed on the pinned main baseline. PASS/FAIL/UNTESTED are separate states; an adapter's returned target string does not prove the checkout. Only execute reviewed trusted adapter commands, not untrusted suite-provided instructions. The demo measures a synthetic work unit, not the game's frame time. This addition and the two documentation changes do not change game behavior. Existing relevant movement and structure runs passed 37 of 38 backend checks; the macro wall-climb height counterexample (77.962m versus 79m) is unresolved. No whole-game or GPU frame-rate claim.

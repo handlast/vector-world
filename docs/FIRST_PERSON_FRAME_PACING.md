@@ -17,7 +17,9 @@ diagnostics expose the active tier and pixel ratio.
 
 The surveyed shell's first-cut footing queries are batched by floor tile bin.
 The support graph, live tile transforms, collision, and detached voxel IDs
-remain authoritative. This is independent of the opt-in structural rules pilot.
+remain authoritative. The profiled survey structures now use the current structural
+rules engine; the old two-building experimental branch is not a separate
+runtime requirement.
 Software WebGL measurements are an A/B check, not a target FPS estimate for
 Windows hardware.
 

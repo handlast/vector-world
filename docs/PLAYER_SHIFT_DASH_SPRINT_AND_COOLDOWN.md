@@ -1,7 +1,26 @@
-# Steering: Shift tap dash and Shift hold sprint
+# Steering: live first-person parkour and dash
 
-- In player control, a Shift tap shorter than 180 ms dashes on release. Holding Shift and direction instead sprints; pressing forward into a live climbable face retains the existing wall climb. Releasing a hold does not dash.
-- One server-side cooldown of 2 seconds covers ground and airborne Shift dashes that actually move the actor. An immediate retry or an unmoving collision does not refresh the timer, and a cooldown rejection is not queued. A partial, nontrivial dash still counts. Dash distance is unchanged.
-- The separate one-air-dash-per-airtime condition still applies, and only a supported landing restores the air charge. The cooldown is independent of sprinting and is shown in the Shift slot.
-- Space no longer sends a dash from the game UI. It is not rebound to jump in this change. On touch screens hold or tap the Shift slot. Both the pointer and keyboard airborne tap use the reticle direction.
-- Legacy recorded scenarios can still call the historical `player_dash` command. The player UI does not use that path.
+The normal `/playtest` player controls use the current split-action protocol.
+The old Shift-tap dash pilot is no longer the live control scheme.
+
+- **Shift + direction:** hold to sprint. Tapping Shift alone neither dashes
+  nor climbs in live play. Releasing the hold stops sprint input.
+- **Space:** jump. Sprint and jump alongside a supported, live wall to run
+  along it; press Space again to kick away. Loss of contact or valid movement
+  interrupts the run; it cannot restore a spent air dash.
+- **Z:** slide during an active ground sprint. Space can carry slide momentum
+  into a jump. The eye and shot origin lower together; collision clearance is
+  unchanged, so this does not permit sliding under a low obstacle.
+- **Q:** dash on the action key press, along movement on
+  ground or the reticle in air. In the live protocol the command is
+  `player_traverse` with `action:"dash"`. Ground and airborne dashes share
+  the two-second cooldown; only a supported landing restores a spent air
+  charge. Rejected cooldown commands are not queued. The cooldown is
+  displayed on the Q slot.
+- Historical command replays may still use legacy dash and unqualified
+  traversal through non-live command paths. The live socket intentionally
+  rejects those alternate commands to avoid multiple dash paths.
+
+See [QFRONT live parkour](QFRONT_PARKOUR_PLAYTEST.md) for the reproduction
+route. These are controls and collision semantics, not a native GPU or
+Windows frame-pacing result.

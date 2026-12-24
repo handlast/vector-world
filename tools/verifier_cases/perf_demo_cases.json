@@ -1,0 +1,38 @@
+{
+  "suite_name": "perf_optimization_demo_v1",
+  "cases": [
+    {
+      "case_id": "exact_output_and_interleaved_perf",
+      "description": "Candidate optimization must produce bit-identical checksum and meet latency/memory/overhead budgets.",
+      "initial_state": {
+        "n": 2000,
+        "iterations": 40
+      },
+      "operations": [
+        { "op_id": "op_compute", "action": "sum_of_squares" }
+      ],
+      "evidence_keys": [
+        { "key": "checksum", "required": true },
+        { "key": "perf", "required": true }
+      ],
+      "assertions": [
+        {
+          "op_id": "op_compute",
+          "evidence_key": "checksum",
+          "operator": "exact_eq",
+          "compare_to": "baseline"
+        },
+        {
+          "op_id": "op_compute",
+          "evidence_key": "perf",
+          "operator": "perf_interleaved",
+          "metrics": ["p95_ms", "p99_ms", "max_ms"],
+          "max_ratio": 1.05,
+          "max_memory_ratio": 1.25,
+          "max_ffi_overhead_ms": 0.5,
+          "max_copy_overhead_ms": 0.5
+        }
+      ]
+    }
+  ]
+}
