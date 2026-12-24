@@ -17,6 +17,8 @@ from typing import Any
 
 import numpy as np
 
+import room_furniture_planner as rfp
+
 QFRONT_ID = "shibuya2025-layout-v1:557eda346632"
 MAGNET_ID = "shibuya2025-layout-v1:7f2b5a232aed"
 KOEN_DORI_ARCADE_ID = "bldg_840056c1-4ff3-45cb-9401-4973f8fd5ed1"
@@ -161,6 +163,32 @@ def _compile_furniture_part(item: dict[str, Any], rng: np.random.Generator) -> I
                     continue
                 if shape == "shelf" and not (y in (0, 2) or x in (0, w - 1)):
                     continue
+                if shape == "desk" and not (y == 2 or (y in (0, 1) and x in (0, w - 1))):
+                    continue
+                if shape == "chair" and not ((y == 1) or (y == 0 and x in (0, w - 1) and z in (0, d - 1)) or (y == 2 and z == d - 1)):
+                    continue
+                if shape == "cabinet" and not (y in (0, 1, 2)):
+                    continue
+                if shape == "table_chair":
+                    # Front strip (z in [0, 1]): table with legs + tabletop; back strip (z == d-1): paired chair
+                    if z < max(1, d - 2):
+                        if not (y == 2 or (y in (0, 1) and x in (0, w - 1) and z == 0)):
+                            continue
+                    elif z == d - 1 and 1 <= x <= max(1, w - 2):
+                        if not (y == 1 or (y == 0 and x in (1, max(1, w - 2))) or (y == 2 and x in (1, max(1, w - 2)))):
+                            continue
+                    else:
+                        continue
+                if shape == "office_desk":
+                    # Front strip (z < d-2): wide desk + side drawer pedestal; back strip (z == d-1): chair
+                    if z < max(1, d - 2):
+                        if not (y == 2 or (y in (0, 1) and (x == 0 or x == w - 1 or x == w - 2))):
+                            continue
+                    elif z == d - 1 and 1 <= x <= max(1, w - 3):
+                        if not (y == 1 or (y == 0 and x in (1, max(1, w - 3))) or (y == 2 and x == 1)):
+                            continue
+                    else:
+                        continue
                 tone = int(rng.integers(0, 13))
                 color = ((base_rgb[0] + tone) << 16) | ((base_rgb[1] + tone) << 8) | (base_rgb[2] + tone)
                 rows.append((
@@ -216,10 +244,15 @@ def compile_room_parts(
     *,
     include_furniture: bool = True,
     include_decor: bool = True,
+    footprint_rings: list[Any] | None = None,
+    wall_pitch: float = 1.2,
+    auto_furniture: bool = True,
+    plan_out: dict[str, Any] | None = None,
+    balance_inlay_budget: bool = False,
 ) -> tuple[InteriorPart, ...]:
     """Compile room parts in strict budget priority order:
     1. Mandatory walk/stairs (WALK)
-    2. Gameplay cover furniture with stable IDs (FURNITURE)
+    2. Gameplay cover furniture with stable IDs (FURNITURE): authored + auto-planned
     3. Single batched visual-only small decor part (DECOR, dropped FIRST when budget is tight)
     """
     validate_room_profile(profile)
@@ -230,10 +263,43 @@ def compile_room_parts(
     if include_furniture:
         for item in profile.get("furniture") or ():
             parts.append(_compile_furniture_part(item, rng))
-    if include_decor:
-        decor = _compile_batched_decor(profile, rng)
-        if decor is not None:
-            parts.append(decor)
+
+    # Compile legacy decoration independently of automatic furniture. Never
+    # recolor existing signage/decor because a new furniture item was selected.
+    decor = _compile_batched_decor(profile, rng) if include_decor else None
+    if include_furniture and auto_furniture and footprint_rings is not None:
+        plan = rfp.plan_room_furniture(
+            profile, footprint_rings=footprint_rings, wall_pitch=wall_pitch, cell=CELL,
+        )
+        auto_rng = np.random.default_rng(int(profile["seed"]) ^ 0x144D)
+        eligible = [i for i, g in enumerate(decor.glyphs) if g[1] == -0.025 and g[4] == 5] if decor else []
+        selected = []
+        cost = 0
+        for item in plan.items:
+            part = _compile_furniture_part(item, auto_rng)
+            if balance_inlay_budget and cost + len(part.glyphs) > len(eligible):
+                continue
+            parts.append(part)
+            selected.append(item)
+            cost += len(part.glyphs)
+        if balance_inlay_budget and cost:
+            # Spend only non-solid ground-inlay glyphs. Thin the old inlays
+            # evenly; keep every non-inlay glyph (including signage) verbatim.
+            assert decor is not None and cost <= len(eligible)
+            drop = {eligible[(i * len(eligible)) // cost] for i in range(cost)}
+            # The ordinary destruction ledger addresses entries by local row
+            # within a part. A reduced row order must never reuse the old
+            # accents owner (even though all accents are non-solid).
+            decor = InteriorPart("accents-vw144-v2", tuple(g for i, g in enumerate(decor.glyphs) if i not in drop),
+                                 role=decor.role, optional=decor.optional)
+        if plan_out is not None:
+            metrics = dict(plan.metrics)
+            metrics.update(placed_count=len(selected), proposed_count=len(plan.items),
+                           auto_glyphs=cost, inlay_glyphs_spent=cost if balance_inlay_budget else 0)
+            reason = plan.reason if len(selected) == len(plan.items) else "insufficient_optional_inlay_budget"
+            plan_out["plan"] = rfp.FurniturePlan(tuple(selected), reason, metrics)
+    if decor is not None and decor.glyphs:
+        parts.append(decor)
     return tuple(parts)
 
 
@@ -242,7 +308,8 @@ class InteriorRoomRegistry:
 
     def __init__(self, cache_limit: int = 32):
         self._templates: dict[str, RoomTemplate] = {}
-        self._compiled: OrderedDict[tuple[str, int, bool, bool], tuple[InteriorPart, ...]] = OrderedDict()
+        self._compiled: OrderedDict[tuple[Any, ...], tuple[tuple[InteriorPart, ...], rfp.FurniturePlan | None]] = OrderedDict()
+        self.last_furniture_plans: dict[str, rfp.FurniturePlan] = {}
         self._cache_limit = max(4, int(cache_limit))
 
     def register_profile(self, profile: dict[str, Any]) -> RoomTemplate:
@@ -267,33 +334,64 @@ class InteriorRoomRegistry:
     def __contains__(self, building_id: str) -> bool:
         return building_id in self._templates
 
+    @staticmethod
+    def profile_cache_key(tmpl: RoomTemplate) -> str:
+        # Profile lists and rings are data, not merely a seed or owner id.
+        return json.dumps(tmpl.profile, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
     def compile_parts(
         self,
         building_id: str,
         *,
         include_furniture: bool = True,
         include_decor: bool = True,
+        footprint_rings: list[Any] | None = None,
+        wall_pitch: float = 1.2,
+        auto_furniture: bool = True,
+        balance_inlay_budget: bool = False,
     ) -> tuple[InteriorPart, ...]:
         tmpl = self._templates.get(building_id)
         if tmpl is None:
             return ()
-        key = (building_id, tmpl.seed, bool(include_furniture), bool(include_decor))
+        use_auto = bool(include_furniture and auto_furniture and footprint_rings is not None)
+        key = (
+            building_id,
+            self.profile_cache_key(tmpl),
+            bool(include_furniture),
+            bool(include_decor),
+            use_auto,
+            rfp.layout_geometry_key(footprint_rings, wall_pitch) if use_auto else (),
+            bool(balance_inlay_budget),
+        )
         cached = self._compiled.get(key)
         if cached is not None:
             self._compiled.move_to_end(key)
-            return cached
+            parts, plan = cached
+            if plan is not None:
+                self.last_furniture_plans[building_id] = plan
+            return parts
+        plan_out: dict[str, Any] = {}
         parts = compile_room_parts(
             tmpl.profile,
             include_furniture=include_furniture,
             include_decor=include_decor,
+            footprint_rings=footprint_rings,
+            wall_pitch=wall_pitch,
+            auto_furniture=auto_furniture,
+            plan_out=plan_out,
+            balance_inlay_budget=balance_inlay_budget,
         )
-        self._compiled[key] = parts
+        plan = plan_out.get("plan")
+        if plan is not None:
+            self.last_furniture_plans[building_id] = plan
+        self._compiled[key] = (parts, plan)
         while len(self._compiled) > self._cache_limit:
             self._compiled.popitem(last=False)
         return parts
 
     def clear_compiled_cache(self) -> None:
         self._compiled.clear()
+        self.last_furniture_plans.clear()
 
     @property
     def compiled_cache_size(self) -> int:

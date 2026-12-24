@@ -14,6 +14,7 @@ import copy
 import gzip
 import json
 import math
+import os
 import time
 import zlib
 from collections import OrderedDict
@@ -702,21 +703,38 @@ class ShibuyaWardPack:
         registry: ward_interiors.InteriorRoomRegistry | None = None,
         include_furniture: bool = True,
         include_decor: bool = True,
+        auto_furniture: bool = False,
+        wall_pitch: float = 1.2,
     ):
         reg = registry if registry is not None else self.interior_registry
         tmpl = reg.get(bldg_id)
         if tmpl is None:
             return ()
-        cache_key = (id(reg), bldg_id, tmpl.seed, bool(include_furniture), bool(include_decor))
+        rings = self._interior_rings.get(bldg_id)
+        cache_key = (
+            reg,
+            bldg_id,
+            chunk_key,
+            reg.profile_cache_key(tmpl),
+            bool(include_furniture),
+            bool(include_decor),
+            bool(auto_furniture),
+            ward_interiors.rfp.layout_geometry_key(rings, wall_pitch),
+        )
         cached = self._room_arrays_cache.get(cache_key)
         if cached is not None:
             self._room_arrays_cache.move_to_end(cache_key)
             return cached
         cell = ward_interiors.CELL
-        rings = self._interior_rings.get(bldg_id)
         compiled = []
         for part in reg.compile_parts(
-            bldg_id, include_furniture=include_furniture, include_decor=include_decor
+            bldg_id,
+            include_furniture=include_furniture,
+            include_decor=include_decor,
+            footprint_rings=rings,
+            wall_pitch=wall_pitch,
+            auto_furniture=auto_furniture,
+            balance_inlay_budget=True,
         ):
             pos = np.asarray([(x, y, z) for x, y, z, *_ in part.glyphs], dtype=np.float32)
             if rings is not None and not scramble._contains(rings, pos[:, 0], pos[:, 2]).all():
@@ -1008,6 +1026,8 @@ class ShibuyaWardStreamer:
     ):
         self.pack = pack or ShibuyaWardPack.load()
         self.furniture_enabled = bool(furniture_enabled)
+        # Opt-in at server start: never silently remove a player-facing inlay.
+        self.auto_furniture_enabled = os.environ.get("VW_ROOM_FURNITURE_V2", "0") == "1"
         self.interior_registry = interior_registry if interior_registry is not None else self.pack.interior_registry
         self.active_room_ids: set[str] = set()
         self.active_furniture_ids: list[str] = []
@@ -1325,13 +1345,22 @@ class ShibuyaWardStreamer:
             if near_room:
                 _t_room = time.perf_counter()
                 open_interiors.add(b.bldg_id)
-                for rb, rbp, rbn, rbc, rbm, rbs, rbi in self.pack.compile_room_arrays(
-                    b.bldg_id,
+                room_kwargs = dict(
                     chunk_key=b.chunk_key,
                     registry=self.interior_registry,
                     include_furniture=self.furniture_enabled,
                     include_decor=True,
-                ):
+                    wall_pitch=float(b.pitch),
+                )
+                room = self.pack.compile_room_arrays(b.bldg_id, **room_kwargs)
+                # If the full legacy room would not fit, keep its existing
+                # support/furniture/optional-decor ordering and skip the trial.
+                if (self.auto_furniture_enabled and self.furniture_enabled
+                        and cursor + sum(len(r[1]) for r in room) <= ENV_POOL_CAPACITY):
+                    trial = self.pack.compile_room_arrays(b.bldg_id, auto_furniture=True, **room_kwargs)
+                    if sum(len(r[1]) for r in trial) == sum(len(r[1]) for r in room):
+                        room = trial
+                for rb, rbp, rbn, rbc, rbm, rbs, rbi in room:
                     if _mount_part(rb, rbp, rbn, rbc, rbm, rbs, rbi):
                         if rbi[0] != _INTERIOR_DECOR_ID and rbi[0] != _INTERIOR_WALK_ID:
                             active_furniture_ids.append(rb.bldg_id)
