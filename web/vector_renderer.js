@@ -436,6 +436,9 @@ const FILL_FRAGMENT = /* glsl */ `
     if (fam != 2) lit += vColor * emis * uEmissiveBoost;
     if ((surfState & 8) != 0) lit += vec3(.12, .05, .26) * uEmissiveBoost;
     lit *= finishTint[mIdx];
+#ifdef TW_LIVE_FINISH
+    lit = twApplyLiveFinish(lit, vWorldPos, N, V, mIdx, surfState, dist);
+#endif
     if (district && N.y > .8 && (slot == 104 || slot == 82)) {
       // Broad diagonal pedestrian crossing between the four existing zebra walks.
       vec2 street = vWorldPos.xz + vec2(0., 2.);
@@ -964,7 +967,7 @@ export class VectorArenaRenderer {
     }
   }
 
-  constructor(scene, surfaceNormals = null, timberFinish = false) {
+  constructor(scene, surfaceNormals = null, timberFinish = false, twFinish = null) {
     this.scene = scene;
     this.root = new THREE.Group();
     this.root.name = "vector-arena-root";
@@ -995,6 +998,17 @@ export class VectorArenaRenderer {
       };
       if (surfaceNormals.then) surfaceNormals.then(activate);
       else activate(surfaceNormals);
+    }
+    this.twFinish = null;
+    if (twFinish) {
+      const fill = this.envLayer.fillMaterial;
+      const activateTw = bridge => {
+        if (!bridge) return;
+        this.twFinish = bridge;
+        bridge.bindToMaterial(fill, THREE);
+      };
+      if (twFinish.then) twFinish.then(activateTw);
+      else activateTw(twFinish);
     }
 
     this.actorLayer = createInstancedLayer({
@@ -1677,6 +1691,10 @@ export class VectorArenaRenderer {
     if (moved) {
       this.cityLayer.posAttr.needsUpdate = true;
     }
+  }
+
+  setTwFinishEnabled(on) {
+    return this.twFinish ? this.twFinish.setEnabled(on === true) : false;
   }
 
   setVoxelBevelAo(strength = 1.0) {

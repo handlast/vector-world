@@ -13,7 +13,7 @@ export function wardMatchUrl(fighter = "gojo", play = "1", diag = false, surface
 }
 
 // Real, already-wired opt-in flags supported by web/anime_arena.js and /ws.
-// Default remains OFF so legacy behavior is preserved unless opted in.
+// Existing five options stay opt-in; TW finish defaults on in the formal Ward.
 export const EXPERIENCE_OPT_IN_FLAGS = [
   {
     key: "keyLayout",
@@ -50,6 +50,14 @@ export const EXPERIENCE_OPT_IN_FLAGS = [
     note: "请求涩谷实战中已有的碎片表现，需发生对应破坏。",
     scope: "client+ws",
   },
+  {
+    key: "twFinish",
+    value: "1",
+    defaultEnabled: true,
+    label: "TW 连续材质与环境补光（实验）",
+    note: "只调整实战环境表面的连续细节、反射和模拟环境补光；不改变场景几何、碰撞或全局日夜（涩谷实战默认开启，twFinish=0 可回退）。",
+    scope: "client",
+  },
 ];
 
 export const ALWAYS_ON_DEFAULTS = [
@@ -78,6 +86,27 @@ export const UNAVAILABLE_FEATURES = [
   },
 ];
 
+// The formal Ward defaults on; other developer routes retain old defaults.
+export function isTwFinishEnabled(params, scene = "shibuya_ward_2025") {
+  const val = params.get("twFinish");
+  return val === "1" || (val !== "0" && scene === "shibuya_ward_2025");
+}
+
+export function carryTwFinishOptions(source, target) {
+  const val = source.get("twFinish");
+  if (val === "0" || val === "1") target.set("twFinish", val);
+  const preset = source.get("twPreset");
+  if (preset === "night" || preset === "dusk" || preset === "day") target.set("twPreset", preset);
+  return target;
+}
+
+export function setExperienceFlag(params, item, enabled) {
+  if (enabled) params.set(item.key, item.value);
+  else if (item.defaultEnabled) params.set(item.key, "0");
+  else params.delete(item.key);
+  return params;
+}
+
 export function readExperienceState(input = "") {
   const params = input instanceof URLSearchParams
     ? input
@@ -85,7 +114,9 @@ export function readExperienceState(input = "") {
   const flags = {};
   let enabledCount = 0;
   for (const item of EXPERIENCE_OPT_IN_FLAGS) {
-    const active = params.get(item.key) === item.value;
+    const active = item.key === "twFinish"
+      ? isTwFinishEnabled(params, params.get("scene") || "shibuya_ward_2025")
+      : params.get(item.key) === item.value;
     flags[item.key] = active;
     if (active) enabledCount++;
   }
@@ -101,18 +132,14 @@ export function readExperienceState(input = "") {
 
 export function applyExperienceFlags(params, flags = {}) {
   for (const item of EXPERIENCE_OPT_IN_FLAGS) {
-    if (flags[item.key]) {
-      params.set(item.key, item.value);
-    } else {
-      params.delete(item.key);
-    }
+    setExperienceFlag(params, item, flags[item.key]);
   }
   return params;
 }
 
 export function clearExperienceFlags(params) {
   for (const item of EXPERIENCE_OPT_IN_FLAGS) {
-    params.delete(item.key);
+    setExperienceFlag(params, item, false);
   }
   return params;
 }
@@ -125,6 +152,7 @@ export function carryWardHubOptions(source, target) {
   if (source.get("combatReadout") === "1") target.set("combatReadout", "1");
   if (source.get("surfaceNormals") === "1") target.set("surfaceNormals", "1");
   if (source.get("fractures") === "1") target.set("fractures", "1");
+  carryTwFinishOptions(source, target);
   for (const key of ["shellIndex", "timberFinish", "nightLight", "wardEdges"]) {
     const val = source.get(key);
     if (val === "0" || val === "1") target.set(key, val);

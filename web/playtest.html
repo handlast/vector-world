@@ -209,15 +209,15 @@
       <label>选择角色或观战主角<select name="fighter"><option value="gojo">五条悟</option><option value="sukuna">两面宿傩</option><option value="yuta">乙骨忧太 × 里香</option></select></label>
       <label>视角<select name="play"><option value="1">第一人称 · 手操</option><option value="0">导演镜头 · 双方 AI</option></select></label>
       <fieldset class="exp-panel" id="experience-panel">
-        <legend>新版操作体验（可选 · 旧默认保持不变）</legend>
+        <legend>新版操作体验（可选 · TW 材质默认开启）</legend>
         <div class="exp-head">
           <label class="exp-check">
             <input type="checkbox" id="exp-master">
-            <span><strong>启用新版操作体验</strong>（5 项已接入开关）</span>
+            <span><strong>启用新版操作体验</strong>（6 项已接入开关）</span>
           </label>
           <div class="badges">
             <span class="badge" id="exp-status">当前：旧默认</span>
-            <button type="button" class="btn-ghost" id="exp-legacy-btn" title="关闭此面板五项开关，不改原有调试或自定义参数">一键回旧模式</button>
+            <button type="button" class="btn-ghost" id="exp-legacy-btn" title="关闭此面板六项开关，不改原有调试或自定义参数">一键回旧模式</button>
           </div>
         </div>
         <div class="exp-list" id="exp-list"></div>
@@ -246,9 +246,9 @@
       readExperienceState,
       applyExperienceFlags,
       clearExperienceFlags,
+      setExperienceFlag,
       carryWardHubOptions,
     } from "/playtest_modes.js";
-    import { carryFpsAimOptions } from "/arena/fps_aim_response.js";
     const lab = location.pathname === "/playtest/lab";
     const params = new URLSearchParams(location.search);
     const diag = params.get("diag") === "1";
@@ -295,8 +295,7 @@
       expList.append(row);
       flagInputs.set(item.key, { input, badge, item });
       input.addEventListener("change", () => {
-        if (input.checked) params.set(item.key, item.value);
-        else params.delete(item.key);
+        setExperienceFlag(params, item, input.checked);
         commitParams();
       });
     }
@@ -391,15 +390,7 @@
     match.addEventListener("submit", e => {
       e.preventDefault();
       const target = new URL(wardMatchUrl(match.fighter.value, match.play.value, diag, surfaceNormals), location.origin);
-      for (const key of ["timberFinish", "nightLight", "shellIndex", "wardEdges"]) {
-        const value = params.get(key);
-        if (value === "0" || value === "1") target.searchParams.set(key, value);
-      }
-      for (const key of ["combatReadout", "fractures"]) {
-        if (params.get(key) === "1") target.searchParams.set(key, "1");
-      }
-      if (params.get("keyLayout") === "apex") target.searchParams.set("keyLayout", "apex");
-      carryFpsAimOptions(params, target.searchParams);
+      carryWardHubOptions(params, target.searchParams);
       location.assign(target.href);
     });
 

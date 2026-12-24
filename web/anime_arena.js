@@ -131,7 +131,7 @@ const COLORS = {
 };
 
 import { mountCombatReadout } from "./arena/combat_readout.mjs";
-import { carryWardHubOptions } from "./playtest_modes.js";
+import { carryWardHubOptions, carryTwFinishOptions, isTwFinishEnabled } from "./playtest_modes.js";
 const route = new URLSearchParams(location.search);
 const combatReadout = route.get("combatReadout") === "1" ? mountCombatReadout(document) : null;
 let currentScene = [SCRAMBLE, SHIBUYA_WARD, "shinjuku_ruins", "rift_7000"].includes(route.get("scene")) ? route.get("scene") : "tokyo_10km";
@@ -219,8 +219,18 @@ const surfaceNormals = currentScene === SHIBUYA_WARD && route.get("surfaceNormal
       return null;
     })
   : null;
+const useTwFinish = isTwFinishEnabled(route, currentScene);
+const twFinish = useTwFinish
+  ? import("./tw_live_material_bridge.js").then(m => m.createTwLiveMaterialBridge({
+      preset: route.get("twPreset") || "night",
+      enabled: true,
+    })).catch(error => {
+      console.warn("TW live material bridge unavailable, using base materials", error);
+      return null;
+    })
+  : null;
 const vectorRenderer = new VectorArenaRenderer(scene, surfaceNormals,
-  currentScene === SHIBUYA_WARD && route.get("timberFinish") !== "0");
+  currentScene === SHIBUYA_WARD && route.get("timberFinish") !== "0", twFinish);
 const typedShapeEye = makeShapeEye(vectorRenderer);
 const macroCityRenderer = new MacroCityRenderer(scene);
 const DetachedBatch = route.get("fractures") === "1"
@@ -4438,7 +4448,7 @@ function bindUi() {
   ui.scene.addEventListener("change", () => {
     requestedSurveyScene = "";
     if(courseMatch || ui.scene.value==="rift_7000"){
-      location.search=new URLSearchParams({scene:ui.scene.value,play:"1"});return;
+      location.search=carryTwFinishOptions(route,new URLSearchParams({scene:ui.scene.value,play:"1"}));return;
     }
     if (!skillAB.active && [SCRAMBLE, SHIBUYA_WARD].includes(ui.scene.value)) {
       // Keep the requested scene across a reconnect while the map is
@@ -4726,6 +4736,8 @@ window.__ANIME_ARENA__ = {
       sample:nightLighting.field.sampleWorld(x,y,z),calls:lastSceneRenderInfo.calls,triangles:lastSceneRenderInfo.triangles,
       programs:renderer.info.programs.length,glError:renderer.getContext().getError()}:null;},
     nightLightComparison(on){nightLighting?.setStrength(on===true);},
+    twFinishProbe(){return vectorRenderer.twFinish?vectorRenderer.twFinish.describe():null;},
+    twFinishComparison(on){return vectorRenderer.setTwFinishEnabled(on===true);},
     // Diagnostic only: keep statistics across all composer passes (normally reset per pass).
     captureNightLight(){
       const old=renderer.info.autoReset, gl=renderer.getContext();

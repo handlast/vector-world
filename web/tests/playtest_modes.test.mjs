@@ -28,13 +28,14 @@ test("ward launcher preserves explicit normal maps only on opt in", () => {
   }
 });
 
-test("VW-145 default keeps legacy off and exposes only real wired switches", () => {
+test("VW-150 default enables only TW finish while other five switches remain off", () => {
   const def = menu.readExperienceState("");
-  assert.equal(def.enabledCount, 0);
-  assert.equal(def.anyEnabled, false);
+  assert.equal(def.enabledCount, 1);
+  assert.deepEqual(def.flags, {keyLayout:false,fpsAim:false,combatReadout:false,surfaceNormals:false,fractures:false,twFinish:true});
+  assert.equal(def.anyEnabled, true);
   assert.equal(def.allEnabled, false);
   const keys = menu.EXPERIENCE_OPT_IN_FLAGS.map(f => f.key);
-  assert.deepEqual(keys, ["keyLayout", "fpsAim", "combatReadout", "surfaceNormals", "fractures"]);
+  assert.deepEqual(keys, ["keyLayout", "fpsAim", "combatReadout", "surfaceNormals", "fractures", "twFinish"]);
   for (const fake of ["parkourV2", "VW_PARKOUR_MOMENTUM_V2", "twBuildings", "furniture", "interiors"]) {
     assert.ok(!keys.includes(fake));
   }
@@ -92,6 +93,12 @@ function realLobby(url, fighter = "gojo", play = "1") {
     },
     enter: () => match.handlers.submit({ preventDefault() {} }),
     legacy: () => document.querySelector("#exp-legacy-btn").handlers.click(),
+    toggle(key, enabled) {
+      const row = document.querySelector("#exp-list").children.find(r=>r.children[0].children[0].children[0].dataset.expKey===key);
+      const control = row.children[0].children[0].children[0];
+      control.checked=enabled;
+      control.handlers.change();
+    },
   };
 }
 
@@ -130,7 +137,7 @@ test("VW-145 actual lobby events keep root alias on lobby across refresh and old
   assert.equal(back.current.searchParams.get("fighter"), "yuta");
   assert.equal(back.current.searchParams.get("diag"), "1");
   for (const item of menu.EXPERIENCE_OPT_IN_FLAGS) {
-    assert.equal(back.current.searchParams.has(item.key), false);
+    assert.equal(back.current.searchParams.get(item.key), item.defaultEnabled ? "0" : null);
   }
 });
 
@@ -159,7 +166,7 @@ test("VW-145 rejects invalid/unknown flag values during propagation", () => {
   );
   const carried = menu.carryWardHubOptions(dirty, new URLSearchParams());
   assert.deepEqual(Object.fromEntries(carried), {});
-  assert.equal(menu.readExperienceState(dirty).anyEnabled, false);
+  assert.equal(menu.readExperienceState(dirty).enabledCount, 1);
 });
 
 test("VW-145 playtest.html includes master toggle, legacy revert, and honest boundaries", () => {
@@ -171,4 +178,41 @@ test("VW-145 playtest.html includes master toggle, legacy revert, and honest bou
   assert.ok(html.includes("一键回旧模式"));
   assert.ok(html.includes("进程级 · 客户端未验证"));
   assert.ok(html.includes("不可用 · 未接入"));
+});
+
+
+test("TW default formal launch, individual explicit disable round-trip and re-enable", () => {
+  const first=realLobby("http://localhost/playtest");
+  assert.match(first.element("#exp-status").textContent,/1\/6/);
+  first.enter();
+  assert.equal(menu.isTwFinishEnabled(first.current.searchParams,first.current.searchParams.get("scene")),true);
+  assert.equal(first.current.searchParams.has("twFinish"),false);
+  const lobby=realLobby("http://localhost/playtest?twPreset=dusk&timberFinish=0");
+  lobby.toggle("twFinish", false);
+  assert.equal(lobby.current.searchParams.get("twFinish"),"0");
+  lobby.enter();
+  assert.equal(lobby.current.searchParams.get("twFinish"),"0");
+  assert.equal(lobby.current.searchParams.get("twPreset"),"dusk");
+  assert.equal(lobby.current.searchParams.get("timberFinish"),"0");
+  assert.equal(menu.isTwFinishEnabled(lobby.current.searchParams),false);
+  const target=menu.carryWardHubOptions(lobby.current.searchParams,new URLSearchParams());
+  const back=realLobby("http://localhost/playtest?"+target);
+  assert.equal(menu.readExperienceState(back.current.searchParams).enabledCount,0);
+  back.toggle("twFinish",true);
+  assert.equal(back.current.searchParams.get("twFinish"),"1");
+  assert.equal(back.current.searchParams.get("twPreset"),"dusk");
+  assert.equal(back.current.searchParams.get("timberFinish"),"0");
+  back.all(false);
+  assert.equal(back.current.searchParams.get("twFinish"),"0");
+});
+
+test("TW arena entry semantics, direct lab scope and carry of literal 0", () => {
+  for (const scene of ["shibuya_ward_2025","shibuya_scramble","tokyo_10km","rift_7000"]) {
+    for (const [raw,enabled] of [["",scene==="shibuya_ward_2025"],["twFinish=0",false],["twFinish=1",true],["twFinish=oops",scene==="shibuya_ward_2025"]]) {
+      const source=new URLSearchParams(raw);
+      assert.equal(menu.isTwFinishEnabled(source,scene),enabled);
+      const forwarded=menu.carryTwFinishOptions(source,new URLSearchParams());
+      assert.equal(menu.isTwFinishEnabled(forwarded,scene),enabled);
+    }
+  }
 });
