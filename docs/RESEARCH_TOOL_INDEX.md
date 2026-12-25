@@ -10,7 +10,7 @@
 - **DRAFT / PARTIAL**：资料、公式或受限内核；仅复用已通过的部分，不应把任务整体写成完成。
 - **REVISE / WAIT_INPUT**：未满足门槛，或缺真实输入/设备/证据。不用自报 PASS、截图或理论收益替代。
 
-本指南记录截至 `8aee9169f98800b861525aefad703f73ef0d99ca` 的仓内工具。后续新增或替换工具必须同步更新此索引和相应说明，不需要借助某个聊天记录才能使用。任务账本在 [agent-briefs](https://github.com/handlast/agent-briefs)；任务账本中的 PREP_REVIEWED、PARTIAL 与本仓实际存在的工具是两个概念，不能把待审补丁当成已安装模块。
+本指南记录截至 `80e248e1023161841b8cf4207fea72cf64d94302` 的仓内工具。后续新增或替换工具必须同步更新此索引和相应说明，不需要借助某个聊天记录才能使用。任务账本在 [agent-briefs](https://github.com/handlast/agent-briefs)；任务账本中的 PREP_REVIEWED、PARTIAL 与本仓实际存在的工具是两个概念，不能把待审补丁当成已安装模块。
 
 ## 2. 眼睛 / 向量编译器（优先阅读）
 
@@ -33,6 +33,8 @@
 
 | 眼睛深度/法线与线性光照 VW-260–267 | [复跑说明](VW_DEPTH_LIGHT_OFFLINE.md)、[实际展示抓取](../tools/vw_depth_light/capture.mjs)、[组合工具](../tools/vw_depth_light/compose.py)、[测试](../tests/test_vw_depth_light.py)；归档提交 `8aee916` | OFFLINE_PREP，固定静态展示子集正交深度/法线与线性光照：4225深度及近构件样本精确，436严格法线样本，1条完整场景树冠命中不在单楼范围；真实像素/实际游戏眼睛权威/GPU仍未验。不是任意JSON解析或渲染管线。 |
 
+| 编译器精确几何真值 VW-307–314 | [复跑说明](research/VW307-314-NUMERIC-TRUTH.md)、[tools/numeric_truth](../tools/numeric_truth/)、[测试](../tests/test_numeric_truth.py)；归档提交 `80e248e` | OFFLINE_PREP，严格有限 binary64/可无损表示整数；12测试及独立1000组det2、6561线段组合、263二维/1827三维定向/10969边对通过。原308/309可靠内核、310–312的EXACT路径；禁未经验证的原adaptive FAST。独立本机整批额外6.411ms/86.585ms，非实时。原文保留候选阶段记录，回归独立证据已完成；游戏权威、跨语言和实际眼睛未接入。 |
+
 **从仓库根目录复跑（Node 24、Python 3.12；输出为本地临时文件）**：
 
 ```powershell
@@ -47,6 +49,10 @@ python -B -m tools.chc_offline
 
 # 深度与法线诊断（默认固定快照；实际数据捕获与compose命令见说明）
 python -B tests/test_vw_depth_light.py -v
+
+# 编译器离线精确几何真值
+python -B -m unittest discover -s tests -p test_numeric_truth.py -v
+python -B -m tools.numeric_truth
 ```
 
 需在当前 Node/Python 环境执行。若固定源校验或样本哈希失败，报告 WAIT_INPUT，不擅自重签源/固定结果哈希。Linux/macOS 复跑见各工具说明。PowerShell 7 的输出文件编码为 UTF-8 无 BOM；其他 shell 采用文档中的重定向方法。
