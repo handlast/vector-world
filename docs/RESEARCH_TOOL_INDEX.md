@@ -10,7 +10,7 @@
 - **DRAFT / PARTIAL**：资料、公式或受限内核；仅复用已通过的部分，不应把任务整体写成完成。
 - **REVISE / WAIT_INPUT**：未满足门槛，或缺真实输入/设备/证据。不用自报 PASS、截图或理论收益替代。
 
-本指南记录截至 `2891b6bce5287be75949917ca932ea573aa452aa` 的仓内工具。后续新增或替换工具必须同步更新此索引和相应说明，不需要借助某个聊天记录才能使用。任务账本在 [agent-briefs](https://github.com/handlast/agent-briefs)；任务账本中的 PREP_REVIEWED、PARTIAL 与本仓实际存在的工具是两个概念，不能把待审补丁当成已安装模块。
+本指南记录截至 `8aee9169f98800b861525aefad703f73ef0d99ca` 的仓内工具。后续新增或替换工具必须同步更新此索引和相应说明，不需要借助某个聊天记录才能使用。任务账本在 [agent-briefs](https://github.com/handlast/agent-briefs)；任务账本中的 PREP_REVIEWED、PARTIAL 与本仓实际存在的工具是两个概念，不能把待审补丁当成已安装模块。
 
 ## 2. 眼睛 / 向量编译器（优先阅读）
 
@@ -31,6 +31,8 @@
 | 建筑挤出 VW-183–188 | [复跑说明](EXTRUSION_PREP_R4.md)、[capture.mjs](../tools/extrusion_prep/capture.mjs)、[compose.py](../tools/extrusion_prep/compose.py)、[测试](../tests/test_extrusion_prep.py)；归档提交 `b93a871` | OFFLINE_PREP，有限正交剖面、轴对齐局部盒体、小批事件、预验证稳定身份、整数纹理周期。30实际构件原形通过、26拆层通过、4薄带退化拒绝；角柱重叠和真实最终立面材质策略仍阻断产品接入。 |
 | 遮挡 VW-189–195 | [复跑说明](CHC_OFFLINE_R3.md)、[tools/chc_offline](../tools/chc_offline/)、[测试](../tests/test_chc_offline.py)；归档提交 `2891b6b` | OFFLINE_PREP，静态正交 CPU 几何/模拟票据诊断，387实际构件、4644三角形、768独立射线对照。draw始终保留所有源 ID；真实查询0。独立CPU额外约12.18ms，未证实提速。长期模拟票据饥饿、真实查询/像素/GPU仍待验，不得启用跳绘。 |
 
+| 眼睛深度/法线与线性光照 VW-260–267 | [复跑说明](VW_DEPTH_LIGHT_OFFLINE.md)、[实际展示抓取](../tools/vw_depth_light/capture.mjs)、[组合工具](../tools/vw_depth_light/compose.py)、[测试](../tests/test_vw_depth_light.py)；归档提交 `8aee916` | OFFLINE_PREP，固定静态展示子集正交深度/法线与线性光照：4225深度及近构件样本精确，436严格法线样本，1条完整场景树冠命中不在单楼范围；真实像素/实际游戏眼睛权威/GPU仍未验。不是任意JSON解析或渲染管线。 |
+
 **从仓库根目录复跑（Node 24、Python 3.12；输出为本地临时文件）**：
 
 ```powershell
@@ -42,6 +44,9 @@ python -B tests/test_extrusion_prep.py -v
 # 遮挡联合工具，不创建或修改任何真实查询
 python -B -m unittest discover -s tests -p test_chc_offline.py -v
 python -B -m tools.chc_offline
+
+# 深度与法线诊断（默认固定快照；实际数据捕获与compose命令见说明）
+python -B tests/test_vw_depth_light.py -v
 ```
 
 需在当前 Node/Python 环境执行。若固定源校验或样本哈希失败，报告 WAIT_INPUT，不擅自重签源/固定结果哈希。Linux/macOS 复跑见各工具说明。PowerShell 7 的输出文件编码为 UTF-8 无 BOM；其他 shell 采用文档中的重定向方法。
