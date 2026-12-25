@@ -256,3 +256,14 @@ test('a real ray at the intersection does not pick hidden street geometry', () =
     assert.equal(c.pickMember(ray), 'street/asphalt/base');
   } finally { c.dispose(); }
 });
+
+test('city shaders preserve baked source attributes and block cobblestone/lava-noise/shadow-speckle regressions', async () => {
+  const { CITY_VS, CITY_FS } = await import(new URL('shaders.mjs', cityDir));
+  assert.match(CITY_VS, /attribute vec3 aCol;attribute vec2 aUv;attribute vec4 aSem;/);
+  assert.doesNotMatch(CITY_FS, /vn\(vec2\(uv\.x\*3\.6\+seed\*19\./, 'signage must not regress to low-freq value-noise clouds');
+  assert.doesNotMatch(CITY_FS, /\.86\+\.26\*rnd/, 'cladding must not regress to high-variance Minecraft tile jitter');
+  assert.doesNotMatch(CITY_FS, /v\+=step\(d,uv\.z\+bias\)/, 'sunShadow must use smooth PCF instead of binary step speckle');
+  assert.doesNotMatch(CITY_FS, /fract\(wp\.y\/floorH\)/, 'glass parallax must not wrap floor slabs across mid-pane');
+  assert.match(CITY_FS, /float soffit=smoothstep\(/, 'volAO must preserve architectural soffit contact occlusion');
+});
+

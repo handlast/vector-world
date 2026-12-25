@@ -106,3 +106,10 @@ test("live wiring respects Ward default and explicit disable and never binds to 
   assert.match(arena, /const useTwFinish = isTwFinishEnabled\(route, currentScene\);/);
   assert.match(modes, /key:\s*"twFinish"/);
 });
+
+test("live bridge distinguishes ceramic glaze from fired brick and preserves soffit AO without extra textures", () => {
+  assert.match(TW_LIVE_BRIDGE_GLSL, /float isBrick = mIdx >= 48 \? 1\.0 : 0\.0;/);
+  assert.match(TW_LIVE_BRIDGE_GLSL, /float soffitAO = smoothstep\(-0\.25, -0\.85, Ng\.y\)/);
+  assert.match(TW_LIVE_BRIDGE_GLSL, /float horBand = exp\(-abs\(R\.y\)/);
+});
+

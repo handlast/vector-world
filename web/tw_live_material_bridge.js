@@ -153,54 +153,58 @@ vec3 twApplyLiveFinish(
   float ambI = uTwEnvParams.w;
 
   if (sem == ${CITY_SEM.CONCRETE}) {
-    // The native finish already owns panel/seam geometry: never layer a second grid.
-    float lowf = vn3(wp * 0.25) - 0.5;
-    float g = twFbmL(uv, 5.5, fp, 3);
-    float grime = (1.0 - smoothstep(0.2, 2.4, wp.y)) * (1.0 - abs(Ng.y)) * 0.12;
-    tintScale = (1.0 + 0.10 * lowf) * (1.0 + 0.04 * g) * (1.0 - grime);
-    h = g * 0.0018;
-    rough = 0.86; spec = 0.04;
+    // Native finish owns panel/seam geometry: add only broad curing tone & subtle mineral grain.
+    float lowf = vn3(wp * 0.16) - 0.5;
+    float g = twFbmL(uv, 7.0, fp, 3);
+    float grime = (1.0 - smoothstep(0.15, 2.0, wp.y)) * (1.0 - abs(Ng.y)) * 0.14;
+    tintScale = (1.0 + 0.065 * lowf) * (1.0 + 0.026 * g) * (1.0 - grime);
+    h = g * 0.0011;
+    rough = clamp(0.85 - 0.06 * lowf, 0.78, 0.92); spec = 0.042;
   } else if (sem == ${CITY_SEM.CLADDING}) {
-    // Preserve brick/tile pattern native to each slot. Add only filtered continuous detail.
-    float g = twFbmL(uv, 10.0, fp, 3);
-    tintScale = (1.0 + 0.08 * (vn3(wp * 0.35) - 0.5)) * (1.0 + 0.04 * g);
-    h = g * 0.0012;
-    rough = 0.62; spec = 0.08;
+    // Differentiate glazed Japanese ceramic tile (40..47) from matte fired brick (48..51)
+    // while preserving each slot's native bond and mortar geometry.
+    float isBrick = mIdx >= 48 ? 1.0 : 0.0;
+    float g = twFbmL(uv, mix(11.0, 14.0, isBrick), fp, 3);
+    tintScale = (1.0 + 0.055 * (vn3(wp * 0.22) - 0.5)) * (1.0 + mix(0.025, 0.04, isBrick) * g);
+    h = g * mix(0.0007, 0.0014, isBrick);
+    rough = mix(0.46, 0.80, isBrick);
+    spec = mix(0.09, 0.04, isBrick);
   } else if (sem == ${CITY_SEM.METAL}) {
-    float g = twFbmL(vec2(uv.x * 14.0, uv.y * 2.2), 1.0, fp, 3);
-    tintScale = 1.0 + 0.10 * (vn3(wp * 0.8) - 0.5) + 0.04 * g;
-    h = g * 0.0008;
-    rough = 0.36; spec = 0.34; metal = 0.62;
+    float g = twFbmL(vec2(uv.x * 2.0, uv.y * 16.0), 1.0, fp, 2);
+    tintScale = 1.0 + 0.065 * (vn3(wp * 0.5) - 0.5) + 0.03 * g;
+    h = g * 0.00055;
+    rough = 0.28; spec = 0.42; metal = 0.78;
   } else if (sem == ${CITY_SEM.GLASS}) {
-    float w = vn(uv * 0.65) - 0.5;
-    h = w * 0.0012;
-    rough = 0.09; spec = 0.24; metal = 0.06;
+    // Subtle architectural pane thermal pillow distortion for realistic curved sky reflections.
+    float w = sin(uv.x * 1.95) * sin(uv.y * 1.65) * 0.65 + (vn(uv * 0.65) - 0.5) * 0.35;
+    h = w * 0.0016;
+    rough = 0.06; spec = 0.30; metal = 0.08;
     tintScale = 1.0;
   } else if (sem == ${CITY_SEM.ASPHALT}) {
-    float g1 = twFbmL(wp.xz, 6.5, fp, 3);
-    float g2 = twFbmL(wp.xz, 24.0, fp, 2);
-    float wear = smoothstep(0.2, 0.8, vn(wp.xz * 0.18 + 4.2));
-    float puddle = smoothstep(0.42, 0.74, vn(wp.xz * 0.28 + 1.7) + 0.25 * g1) * wetness;
-    tintScale = (0.88 + 0.20 * wear) * (1.0 + 0.07 * g1 + 0.04 * g2);
-    h = (g1 * 0.0032 + g2 * 0.0014) * (1.0 - puddle * 0.75);
-    rough = mix(0.84, 0.22, puddle);
-    spec = mix(0.04, 0.16, puddle);
+    float g1 = twFbmL(wp.xz, 5.5, fp, 3);
+    float g2 = twFbmL(wp.xz, 22.0, fp, 2);
+    float wear = smoothstep(0.22, 0.82, vn(wp.xz * 0.16 + 4.2));
+    float puddle = smoothstep(0.44, 0.76, vn(wp.xz * 0.24 + 1.7) + 0.22 * g1) * wetness;
+    tintScale = (0.90 + 0.16 * wear) * (1.0 + 0.055 * g1 + 0.03 * g2);
+    h = (g1 * 0.0024 + g2 * 0.0010) * (1.0 - puddle * 0.80);
+    rough = mix(0.84, 0.15, puddle);
+    spec = mix(0.045, 0.20, puddle);
   } else if (sem == ${CITY_SEM.SIDEWALK}) {
-    float damp = smoothstep(0.52, 0.82, vn(wp.xz * 0.35 + 9.0)) * wetness * 0.55;
-    float g = twFbmL(wp.xz, 12.0, fp, 2);
-    tintScale = 1.0 + 0.08 * g;
-    h = g * 0.0015;
-    rough = mix(0.82, 0.34, damp);
-    spec = mix(0.035, 0.10, damp);
+    float damp = smoothstep(0.50, 0.82, vn(wp.xz * 0.30 + 9.0)) * wetness * 0.60;
+    float g = twFbmL(wp.xz, 10.0, fp, 2);
+    tintScale = 1.0 + 0.05 * g;
+    h = g * 0.0010;
+    rough = mix(0.78, 0.24, damp);
+    spec = mix(0.04, 0.14, damp);
   } else if (sem == ${CITY_SEM.WOOD_ACCENT}) {
     // No painted slats on solid wood (slots 53–55); slot 52's real
     // louver pattern comes from the original renderer.
     vec2 grainUv = vec2(uv.x * 2.2, uv.y * 16.0);
     float grainFp = max(fp * 16.0, 1e-5);
     float g = twFbmL(grainUv, 1.0, grainFp, 3);
-    tintScale = 1.0 + 0.045 * g;
+    tintScale = 1.0 + 0.04 * g;
     h = g * 0.0006;
-    rough = 0.64; spec = 0.055;
+    rough = 0.54; spec = 0.07;
   }
 
   // Never bump-map slash-cut faces ((surfState & 4) != 0) or emissive signage.
@@ -209,29 +213,37 @@ vec3 twApplyLiveFinish(
   vec3 bumped = twBumpN(Ng, wp, h * bf * distFade);
   vec3 N = allowBump ? bumped : Ng;
 
-  // Low-cost contact AO near ground & vertical wall bases (no extra 3D texture pass).
-  float baseGrimeAO = (1.0 - smoothstep(0.0, 2.4, wp.y)) * (1.0 - abs(Ng.y)) * 0.22;
-  float aov = clamp(1.0 - baseGrimeAO, 0.55, 1.0);
+  // Low-cost contact AO near ground & under architectural overhangs/soffits (no extra 3D texture pass).
+  float baseGrimeAO = (1.0 - smoothstep(0.0, 1.9, wp.y)) * (1.0 - abs(Ng.y)) * 0.26;
+  float soffitAO = smoothstep(-0.25, -0.85, Ng.y) * 0.22;
+  float aov = clamp((1.0 - baseGrimeAO) * (1.0 - soffitAO), 0.50, 1.0);
 
-  // Subtle directional + urban-canyon bounce term calibrated by TW preset.
+  // Sculpted directional + urban-canyon bounce term calibrated by TW preset.
   float ndl = max(dot(N, uTwSunDir), 0.0);
   float ndg = max(dot(Ng, uTwSunDir), 0.0);
   float bumpDelta = (ndl - ndg);
   vec3 hemi = mix(uTwGndCol, uTwSkyCol, N.y * 0.5 + 0.5) * ambI;
-  vec3 canyonBounce = uTwUrbanGlow * (0.28 + 0.32 * (1.0 - abs(N.y))) * night * lampOn;
-  float hFade = exp(-max(wp.y - 0.5, 0.0) * 0.065);
-  vec3 lfBounce = uTwUrbanGlow * hFade * mix(0.52, 1.0, clamp(N.y * 0.5 + 0.5, 0.0, 1.0)) * lampOn * 0.85;
+  vec3 canyonBounce = uTwUrbanGlow * (0.22 + 0.24 * (1.0 - abs(N.y))) * night * lampOn;
+  float roadMask = smoothstep(0.45, 0.90, Ng.y);
+  float hFade = exp(-max(wp.y - 0.35, 0.0) * mix(0.145, 0.060, roadMask));
+  vec3 lfBounce = uTwUrbanGlow * hFade * mix(0.28, 0.92, clamp(N.y * 0.5 + 0.5, 0.0, 1.0)) * lampOn * mix(0.48, 0.85, roadMask);
 
   vec3 halfDir = uTwSunDir + viewDir;
   vec3 H = halfDir / max(length(halfDir), 1e-4);
-  float sp = pow(max(dot(N, H), 0.0), mix(10.0, 160.0, 1.0 - rough)) * (1.0 - rough);
+  float a2 = max(0.004, rough * rough * rough * rough);
+  float nh = max(dot(N, H), 0.0);
+  float dn = nh * nh * (a2 - 1.0) + 1.0;
+  float sp = min(a2 / (3.14159 * dn * dn + 1e-4), 16.0) * max(ndl, 0.0);
   float fres = spec + (1.0 - spec) * pow(1.0 - max(dot(N, viewDir), 0.0), 5.0);
-  vec3 envRef = mix(uTwGndCol, uTwSkyCol, reflect(-viewDir, N).y * 0.5 + 0.5) * fres * (1.0 - rough);
+  vec3 R = reflect(-viewDir, N);
+  float horBand = exp(-abs(R.y) * mix(7.0, 2.5, rough));
+  vec3 envSky = mix(uTwGndCol, uTwSkyCol, clamp(R.y * 0.5 + 0.5, 0.0, 1.0)) + uTwUrbanGlow * horBand * (0.65 + 0.75 * night);
+  vec3 envRef = envSky * fres * (1.0 - rough * rough);
 
   vec3 adapted = baseLit * mix(1.0, tintScale, distFade) * aov;
-  adapted += baseLit * uTwSunCol * (bumpDelta * 0.22) * distFade;
-  adapted += (hemi * 0.08 + canyonBounce * 0.45 + lfBounce) * aov * distFade;
-  adapted += (uTwSunCol * sp * spec * 0.14 + envRef * mix(vec3(1.0), baseLit * 1.4, metal) * 0.18) * distFade;
+  adapted += baseLit * uTwSunCol * (bumpDelta * 0.24) * distFade;
+  adapted += (hemi * 0.07 + canyonBounce * 0.38 + lfBounce) * aov * distFade;
+  adapted += (uTwSunCol * sp * spec * 0.14 + envRef * mix(vec3(1.0), baseLit * 1.45, metal) * 0.22) * distFade;
   return mix(baseLit, max(adapted, vec3(0.0)), blend * distFade);
 }
 `;
