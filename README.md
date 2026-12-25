@@ -73,6 +73,8 @@ python3.12 -m venv .venv
 
 ## 文件与验证
 
+**模型接手先读：[研发工具索引与接手指南](docs/RESEARCH_TOOL_INDEX.md)。** 已验工具、实际运行入口、复跑命令和未接入的研究成果均分类索引。
+
 按任务找入口、查看命名约定和旧路径迁移表：[仓库路径导航](docs/REPOSITORY_PATHS_AND_NAMING.md)。
 
 - `engine/web_bridge.py`：唯一游戏服务入口。其余 `engine/` 是共用引擎运行依赖。
