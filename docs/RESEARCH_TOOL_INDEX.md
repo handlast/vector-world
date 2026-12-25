@@ -36,6 +36,7 @@
 | 编译器精确几何真值 VW-307–314 | [复跑说明](research/VW307-314-NUMERIC-TRUTH.md)、[tools/numeric_truth](../tools/numeric_truth/)、[测试](../tests/test_numeric_truth.py)；归档提交 `80e248e` | OFFLINE_PREP，严格有限 binary64/可无损表示整数；12测试及独立1000组det2、6561线段组合、263二维/1827三维定向/10969边对通过。原308/309可靠内核、310–312的EXACT路径；禁未经验证的原adaptive FAST。独立本机整批额外6.411ms/86.585ms，非实时。原文保留候选阶段记录，回归独立证据已完成；游戏权威、跨语言和实际眼睛未接入。 |
 
 | 立面单件材质周期 VW-339（原生受限工具） | [复跑说明](FACADE_MEMBER_PERIOD_PREP.md)、[实际烘焙抓取](../tools/facade_member_period_prep/capture.mjs)、[诊断工具](../tools/facade_member_period_prep/audit.py)、[测试](../tests/test_facade_member_period_prep.py)；归档提交 `c1bf8aa` | OFFLINE_PREP，严格已知矩形单件/建筑身份/六材质物理格尺寸、只报告假定整数N与误差。实际30栋12641源成员、3892合格单件与独立真实底边一致、7784次N精确复算、21非法输入拒绝，最大端点2.744µm、周长13.096µm。1763/3892满足假设2%非批准缩放，真实相位差不等可见接缝；无整栋连续立面、UV或生产材质修改。 |
+| 单栋都市建筑工具链封装（Phase 1） | [封装说明](VW_SINGLE_BUILDING_TOOLCHAIN.md)、[二进制采集](../tools/vw_toolchain/capture_building.mjs)、[总调度器](../tools/vw_toolchain/__main__.py)、[IR校验](../tools/vw_toolchain/ir_validator.py)、[适配器](../tools/vw_toolchain/adapters/)、[原子发布](../tools/vw_toolchain/publisher.py)、[测试](../tests/test_vw_toolchain.py)；基于基线 `10a9fb3` | OFFLINE_PREP，单一事实源封装（默认 `planDistrict(11,1)` `nw_01`：387构件/205 macro+182 detail/9288顶点/4644三角/14角色/631584B 7个二进制类型数组），独立复跑 generator 逐项绑定 `seed`/`count`/`lot`/构件几何，全通道校验（含 `aSem.y`）与闭合流形面双射拓扑、单源单汇无孤立 DAG、严格五适配器实跑门禁及 9 文件完整 manifest/防 `current` 丢失重置/安全恢复重试。不改原工具与 `world_game.py`；`chc_offline` 387/387 同源一致，`vw_depth_light` 387/387 同楼定机位一致，`extrusion_prep` 10/387 原快照交集精确+全楼158通过/229量化拒，`facade_member_period_prep` 133/387 零差，`numeric_truth` 原历史数据集0交集独立执行+全楼精确谓词评估。19项工具链测试、8项发布回归和38项原工具回归。R3 仅恢复有提交凭据且核验完整的最新版本，旧版无日志目录需人工核验；生产引擎、原生 GPU 及玩家实测均 WAIT_INPUT。可完整删除新文件回退。 |
 
 **从仓库根目录复跑（Node 24、Python 3.12；输出为本地临时文件）**：
 
@@ -60,6 +61,11 @@ python -B -m tools.numeric_truth
 node tools/facade_member_period_prep/capture.mjs . | Set-Content -Encoding utf8NoBOM (Join-Path $env:TEMP 'vw-facade-member-capture.json')
 python -B tools/facade_member_period_prep/audit.py (Join-Path $env:TEMP 'vw-facade-member-capture.json')
 python -B tests/test_facade_member_period_prep.py -v
+
+# 单栋都市建筑第一阶段工具链（串联上述五套原工具 + 二进制类型数组 + 原子发布，不改生产/原工具）
+python -B -m tools.vw_toolchain --building nw_01 --seed 11 --out-dir (Join-Path $env:TEMP 'vw-toolchain-nw01')
+python -B -m tools.vw_toolchain --aba --building nw_01 --seed 11 --b-building nw_01 --b-seed 17 --out-dir (Join-Path $env:TEMP 'vw-toolchain-aba')
+python -B -m unittest tests/test_vw_toolchain.py -v
 ```
 
 需在当前 Node/Python 环境执行。若固定源校验或样本哈希失败，报告 WAIT_INPUT，不擅自重签源/固定结果哈希。Linux/macOS 复跑见各工具说明。PowerShell 7 的输出文件编码为 UTF-8 无 BOM；其他 shell 采用文档中的重定向方法。
