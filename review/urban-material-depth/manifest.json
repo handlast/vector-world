@@ -1,0 +1,86 @@
+[
+  {
+    "view": "hero_day",
+    "base_bytes": 652242,
+    "base_sha256": "f7aa94400aa7fc97",
+    "cand_bytes": 638761,
+    "cand_sha256": "8e8bc75c73b7eb14"
+  },
+  {
+    "view": "hero_night",
+    "base_bytes": 714491,
+    "base_sha256": "8ba9a313abc4668e",
+    "cand_bytes": 598971,
+    "cand_sha256": "9ff0d0f576307bea"
+  },
+  {
+    "view": "hero_dusk",
+    "base_bytes": 657188,
+    "base_sha256": "a6b4124a5a7735db",
+    "cand_bytes": 525214,
+    "cand_sha256": "afcbf9176c29f244"
+  },
+  {
+    "view": "office_day",
+    "base_bytes": 501855,
+    "base_sha256": "dc141f3206cd0990",
+    "cand_bytes": 539564,
+    "cand_sha256": "bd3a905d6cd960f4"
+  },
+  {
+    "view": "office_night",
+    "base_bytes": 567174,
+    "base_sha256": "91c2fd2d4584a169",
+    "cand_bytes": 536033,
+    "cand_sha256": "7dca009d7afd447f"
+  },
+  {
+    "view": "mansion_day",
+    "base_bytes": 511555,
+    "base_sha256": "244626b8f47a790a",
+    "cand_bytes": 567398,
+    "cand_sha256": "a529308415bc8cbe"
+  },
+  {
+    "view": "mansion_night",
+    "base_bytes": 436830,
+    "base_sha256": "d86dc502ae11c0db",
+    "cand_bytes": 427822,
+    "cand_sha256": "a88163edf1aede3c"
+  },
+  {
+    "view": "shop_night",
+    "base_bytes": 607810,
+    "base_sha256": "13f9cb27d6925f78",
+    "cand_bytes": 536856,
+    "cand_sha256": "6c252b2e82001e55"
+  },
+  {
+    "view": "corner_day",
+    "base_bytes": 645749,
+    "base_sha256": "61a8688002bbac08",
+    "cand_bytes": 614820,
+    "cand_sha256": "9d79191b57cd1a79"
+  },
+  {
+    "view": "aerial_day",
+    "base_bytes": 775633,
+    "base_sha256": "8f41b407c79f68b6",
+    "cand_bytes": 767061,
+    "cand_sha256": "3a00dade2d4a1065"
+  },
+  {
+    "view": "aerial_night",
+    "base_bytes": 742871,
+    "base_sha256": "d2efaca9932f0777",
+    "cand_bytes": 691423,
+    "cand_sha256": "d063da2e70d6dc5b"
+  },
+  {
+    "view": "avenue_night",
+    "base_bytes": 742531,
+    "base_sha256": "2d39c92184f12b90",
+    "cand_bytes": 629310,
+    "cand_sha256": "99796b17ff8aa8fe"
+  }
+]
