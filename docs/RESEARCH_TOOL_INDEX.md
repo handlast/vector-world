@@ -35,6 +35,8 @@
 
 | 编译器精确几何真值 VW-307–314 | [复跑说明](research/VW307-314-NUMERIC-TRUTH.md)、[tools/numeric_truth](../tools/numeric_truth/)、[测试](../tests/test_numeric_truth.py)；归档提交 `80e248e` | OFFLINE_PREP，严格有限 binary64/可无损表示整数；12测试及独立1000组det2、6561线段组合、263二维/1827三维定向/10969边对通过。原308/309可靠内核、310–312的EXACT路径；禁未经验证的原adaptive FAST。独立本机整批额外6.411ms/86.585ms，非实时。原文保留候选阶段记录，回归独立证据已完成；游戏权威、跨语言和实际眼睛未接入。 |
 
+| 立面单件材质周期 VW-339（原生受限工具） | [复跑说明](FACADE_MEMBER_PERIOD_PREP.md)、[实际烘焙抓取](../tools/facade_member_period_prep/capture.mjs)、[诊断工具](../tools/facade_member_period_prep/audit.py)、[测试](../tests/test_facade_member_period_prep.py)；归档提交 `c1bf8aa` | OFFLINE_PREP，严格已知矩形单件/建筑身份/六材质物理格尺寸、只报告假定整数N与误差。实际30栋12641源成员、3892合格单件与独立真实底边一致、7784次N精确复算、21非法输入拒绝，最大端点2.744µm、周长13.096µm。1763/3892满足假设2%非批准缩放，真实相位差不等可见接缝；无整栋连续立面、UV或生产材质修改。 |
+
 **从仓库根目录复跑（Node 24、Python 3.12；输出为本地临时文件）**：
 
 ```powershell
@@ -53,6 +55,11 @@ python -B tests/test_vw_depth_light.py -v
 # 编译器离线精确几何真值
 python -B -m unittest discover -s tests -p test_numeric_truth.py -v
 python -B -m tools.numeric_truth
+
+# 单件材质周期诊断（严格固定9个源码blob，不会修改纹理或几何）
+node tools/facade_member_period_prep/capture.mjs . | Set-Content -Encoding utf8NoBOM (Join-Path $env:TEMP 'vw-facade-member-capture.json')
+python -B tools/facade_member_period_prep/audit.py (Join-Path $env:TEMP 'vw-facade-member-capture.json')
+python -B tests/test_facade_member_period_prep.py -v
 ```
 
 需在当前 Node/Python 环境执行。若固定源校验或样本哈希失败，报告 WAIT_INPUT，不擅自重签源/固定结果哈希。Linux/macOS 复跑见各工具说明。PowerShell 7 的输出文件编码为 UTF-8 无 BOM；其他 shell 采用文档中的重定向方法。
