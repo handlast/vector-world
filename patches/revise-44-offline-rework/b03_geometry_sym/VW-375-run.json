@@ -1,0 +1,530 @@
+{
+  "task": "VW-375",
+  "baseline_commit": "149ce7a9807f399219a0905b68eff081053c9367",
+  "status": "PASS_OFFLINE",
+  "wait_input": [
+    "GPU_HARDWARE_TIMING",
+    "PRESENTED_PIXELS",
+    "LIVE_GAMEPLAY_AUTHORITY"
+  ],
+  "real": {
+    "suite": "real_tw_city_24_members",
+    "sources_sha256": "6632a2002df3bcc2eaaedf0bd5cbd2763254523fa92a078a2c07ecf86a918386",
+    "seed": 11,
+    "count": 30,
+    "total_district_buildings": 30,
+    "total_district_parts": 12641,
+    "member_count": 24,
+    "raw_f32_sha256_verified": 24,
+    "authority": "DISPLAY_ONLY",
+    "presentedPixels": "UNKNOWN",
+    "memory_kind": "CPU_BYTES_NOT_VRAM",
+    "total_member_buffer_bytes": 38016,
+    "checks": {
+      "self_exact": {
+        "pass": 24,
+        "fail": 0
+      },
+      "rotation_permuted_exact": {
+        "pass": 24,
+        "fail": 0
+      },
+      "reflection_reversed_winding": {
+        "pass": 24,
+        "fail": 0
+      },
+      "dropped_tri_keep_verts_rejected": {
+        "pass": 24,
+        "fail": 0
+      },
+      "rewired_coincident_uv_nor_rejected": {
+        "pass": 24,
+        "fail": 0
+      },
+      "two_sided_dup_face_rejected": {
+        "pass": 24,
+        "fail": 0
+      },
+      "min_cov_0_inverted_normals_rejected": {
+        "pass": 24,
+        "fail": 0
+      },
+      "nan_translation_rejected": {
+        "pass": 24,
+        "fail": 0
+      },
+      "scale_1_00001_rejected": {
+        "pass": 24,
+        "fail": 0
+      },
+      "scale_2x_rigid_tol_8_rejected": {
+        "pass": 24,
+        "fail": 0
+      },
+      "zero_pct_normal_rejected": {
+        "pass": 24,
+        "fail": 0
+      }
+    },
+    "members": [
+      {
+        "id": "nw_01/core/main",
+        "archetype": "department",
+        "role": "cladding",
+        "lod": "macro",
+        "verts": 24,
+        "tris": 12,
+        "raw_buffer_bytes": 1584,
+        "raw_f32_sha256_all_match": true,
+        "self_verdict": "EXACT",
+        "rot_verdict": "EXACT",
+        "ref_verdict": "RIGID_REFLECTION",
+        "drop_verdict": "MISMATCH",
+        "rewire_verdict": "INVALID"
+      },
+      {
+        "id": "ne_01/core/main",
+        "archetype": "curtain_wall",
+        "role": "metal",
+        "lod": "macro",
+        "verts": 24,
+        "tris": 12,
+        "raw_buffer_bytes": 1584,
+        "raw_f32_sha256_all_match": true,
+        "self_verdict": "EXACT",
+        "rot_verdict": "EXACT",
+        "ref_verdict": "RIGID_REFLECTION",
+        "drop_verdict": "MISMATCH",
+        "rewire_verdict": "INVALID"
+      },
+      {
+        "id": "nw_02/core/main",
+        "archetype": "office",
+        "role": "cladding",
+        "lod": "macro",
+        "verts": 24,
+        "tris": 12,
+        "raw_buffer_bytes": 1584,
+        "raw_f32_sha256_all_match": true,
+        "self_verdict": "EXACT",
+        "rot_verdict": "EXACT",
+        "ref_verdict": "RIGID_REFLECTION",
+        "drop_verdict": "MISMATCH",
+        "rewire_verdict": "INVALID"
+      },
+      {
+        "id": "nw_03/core/main",
+        "archetype": "shopfront",
+        "role": "concrete",
+        "lod": "macro",
+        "verts": 24,
+        "tris": 12,
+        "raw_buffer_bytes": 1584,
+        "raw_f32_sha256_all_match": true,
+        "self_verdict": "EXACT",
+        "rot_verdict": "EXACT",
+        "ref_verdict": "RIGID_REFLECTION",
+        "drop_verdict": "MISMATCH",
+        "rewire_verdict": "INVALID"
+      },
+      {
+        "id": "nw_04/core/main",
+        "archetype": "mansion",
+        "role": "tile",
+        "lod": "macro",
+        "verts": 24,
+        "tris": 12,
+        "raw_buffer_bytes": 1584,
+        "raw_f32_sha256_all_match": true,
+        "self_verdict": "EXACT",
+        "rot_verdict": "EXACT",
+        "ref_verdict": "RIGID_REFLECTION",
+        "drop_verdict": "MISMATCH",
+        "rewire_verdict": "INVALID"
+      },
+      {
+        "id": "nw_01/gf/front/glass0",
+        "archetype": "department",
+        "role": "storefront",
+        "lod": "macro",
+        "verts": 24,
+        "tris": 12,
+        "raw_buffer_bytes": 1584,
+        "raw_f32_sha256_all_match": true,
+        "self_verdict": "EXACT",
+        "rot_verdict": "EXACT",
+        "ref_verdict": "RIGID_REFLECTION",
+        "drop_verdict": "MISMATCH",
+        "rewire_verdict": "INVALID"
+      },
+      {
+        "id": "nw_01/gf/front/canopyLamp",
+        "archetype": "department",
+        "role": "lamp",
+        "lod": "detail",
+        "verts": 24,
+        "tris": 12,
+        "raw_buffer_bytes": 1584,
+        "raw_f32_sha256_all_match": true,
+        "self_verdict": "EXACT",
+        "rot_verdict": "EXACT",
+        "ref_verdict": "RIGID_REFLECTION",
+        "drop_verdict": "MISMATCH",
+        "rewire_verdict": "INVALID"
+      },
+      {
+        "id": "nw_01/main/f1/front/win0",
+        "archetype": "department",
+        "role": "glass",
+        "lod": "macro",
+        "verts": 24,
+        "tris": 12,
+        "raw_buffer_bytes": 1584,
+        "raw_f32_sha256_all_match": true,
+        "self_verdict": "EXACT",
+        "rot_verdict": "EXACT",
+        "ref_verdict": "RIGID_REFLECTION",
+        "drop_verdict": "MISMATCH",
+        "rewire_verdict": "INVALID"
+      },
+      {
+        "id": "nw_03/gf/front/awning0",
+        "archetype": "shopfront",
+        "role": "awning",
+        "lod": "detail",
+        "verts": 24,
+        "tris": 12,
+        "raw_buffer_bytes": 1584,
+        "raw_f32_sha256_all_match": true,
+        "self_verdict": "EXACT",
+        "rot_verdict": "EXACT",
+        "ref_verdict": "RIGID_REFLECTION",
+        "drop_verdict": "MISMATCH",
+        "rewire_verdict": "INVALID"
+      },
+      {
+        "id": "nw_01/roof/penthouse",
+        "archetype": "department",
+        "role": "concrete",
+        "lod": "macro",
+        "verts": 24,
+        "tris": 12,
+        "raw_buffer_bytes": 1584,
+        "raw_f32_sha256_all_match": true,
+        "self_verdict": "EXACT",
+        "rot_verdict": "EXACT",
+        "ref_verdict": "RIGID_REFLECTION",
+        "drop_verdict": "MISMATCH",
+        "rewire_verdict": "INVALID"
+      },
+      {
+        "id": "nw_01/gf/front/frameT0",
+        "archetype": "department",
+        "role": "frame",
+        "lod": "detail",
+        "verts": 24,
+        "tris": 12,
+        "raw_buffer_bytes": 1584,
+        "raw_f32_sha256_all_match": true,
+        "self_verdict": "EXACT",
+        "rot_verdict": "EXACT",
+        "ref_verdict": "RIGID_REFLECTION",
+        "drop_verdict": "MISMATCH",
+        "rewire_verdict": "INVALID"
+      },
+      {
+        "id": "nw_01/roof/cooler0",
+        "archetype": "department",
+        "role": "hvac",
+        "lod": "detail",
+        "verts": 24,
+        "tris": 12,
+        "raw_buffer_bytes": 1584,
+        "raw_f32_sha256_all_match": true,
+        "self_verdict": "EXACT",
+        "rot_verdict": "EXACT",
+        "ref_verdict": "RIGID_REFLECTION",
+        "drop_verdict": "MISMATCH",
+        "rewire_verdict": "INVALID"
+      },
+      {
+        "id": "nw_01/gf/front/canopy",
+        "archetype": "department",
+        "role": "metal",
+        "lod": "macro",
+        "verts": 24,
+        "tris": 12,
+        "raw_buffer_bytes": 1584,
+        "raw_f32_sha256_all_match": true,
+        "self_verdict": "EXACT",
+        "rot_verdict": "EXACT",
+        "ref_verdict": "RIGID_REFLECTION",
+        "drop_verdict": "MISMATCH",
+        "rewire_verdict": "INVALID"
+      },
+      {
+        "id": "nw_01/gf/front/mul0",
+        "archetype": "department",
+        "role": "mullion",
+        "lod": "detail",
+        "verts": 24,
+        "tris": 12,
+        "raw_buffer_bytes": 1584,
+        "raw_f32_sha256_all_match": true,
+        "self_verdict": "EXACT",
+        "rot_verdict": "EXACT",
+        "ref_verdict": "RIGID_REFLECTION",
+        "drop_verdict": "MISMATCH",
+        "rewire_verdict": "INVALID"
+      },
+      {
+        "id": "nw_01/terrace/pF",
+        "archetype": "department",
+        "role": "parapet",
+        "lod": "macro",
+        "verts": 24,
+        "tris": 12,
+        "raw_buffer_bytes": 1584,
+        "raw_f32_sha256_all_match": true,
+        "self_verdict": "EXACT",
+        "rot_verdict": "EXACT",
+        "ref_verdict": "RIGID_REFLECTION",
+        "drop_verdict": "MISMATCH",
+        "rewire_verdict": "INVALID"
+      },
+      {
+        "id": "nw_02/roof/waterTank",
+        "archetype": "office",
+        "role": "precast",
+        "lod": "detail",
+        "verts": 24,
+        "tris": 12,
+        "raw_buffer_bytes": 1584,
+        "raw_f32_sha256_all_match": true,
+        "self_verdict": "EXACT",
+        "rot_verdict": "EXACT",
+        "ref_verdict": "RIGID_REFLECTION",
+        "drop_verdict": "MISMATCH",
+        "rewire_verdict": "INVALID"
+      },
+      {
+        "id": "nw_03/main/f2/front/balGuard0",
+        "archetype": "shopfront",
+        "role": "railing",
+        "lod": "detail",
+        "verts": 24,
+        "tris": 12,
+        "raw_buffer_bytes": 1584,
+        "raw_f32_sha256_all_match": true,
+        "self_verdict": "EXACT",
+        "rot_verdict": "EXACT",
+        "ref_verdict": "RIGID_REFLECTION",
+        "drop_verdict": "MISMATCH",
+        "rewire_verdict": "INVALID"
+      },
+      {
+        "id": "nw_01/terrace/deck",
+        "archetype": "department",
+        "role": "roof",
+        "lod": "macro",
+        "verts": 24,
+        "tris": 12,
+        "raw_buffer_bytes": 1584,
+        "raw_f32_sha256_all_match": true,
+        "self_verdict": "EXACT",
+        "rot_verdict": "EXACT",
+        "ref_verdict": "RIGID_REFLECTION",
+        "drop_verdict": "MISMATCH",
+        "rewire_verdict": "INVALID"
+      },
+      {
+        "id": "nw_01/gf/front/signFace",
+        "archetype": "department",
+        "role": "sign",
+        "lod": "macro",
+        "verts": 24,
+        "tris": 12,
+        "raw_buffer_bytes": 1584,
+        "raw_f32_sha256_all_match": true,
+        "self_verdict": "EXACT",
+        "rot_verdict": "EXACT",
+        "ref_verdict": "RIGID_REFLECTION",
+        "drop_verdict": "MISMATCH",
+        "rewire_verdict": "INVALID"
+      },
+      {
+        "id": "nw_04/main/f1/front/balGuard0",
+        "archetype": "mansion",
+        "role": "spandrel",
+        "lod": "detail",
+        "verts": 24,
+        "tris": 12,
+        "raw_buffer_bytes": 1584,
+        "raw_f32_sha256_all_match": true,
+        "self_verdict": "EXACT",
+        "rot_verdict": "EXACT",
+        "ref_verdict": "RIGID_REFLECTION",
+        "drop_verdict": "MISMATCH",
+        "rewire_verdict": "INVALID"
+      },
+      {
+        "id": "nw_01/gf/front/lintel",
+        "archetype": "department",
+        "role": "stone",
+        "lod": "macro",
+        "verts": 24,
+        "tris": 12,
+        "raw_buffer_bytes": 1584,
+        "raw_f32_sha256_all_match": true,
+        "self_verdict": "EXACT",
+        "rot_verdict": "EXACT",
+        "ref_verdict": "RIGID_REFLECTION",
+        "drop_verdict": "MISMATCH",
+        "rewire_verdict": "INVALID"
+      },
+      {
+        "id": "nw_01/gf/front/canopyWood",
+        "archetype": "department",
+        "role": "wood",
+        "lod": "detail",
+        "verts": 24,
+        "tris": 12,
+        "raw_buffer_bytes": 1584,
+        "raw_f32_sha256_all_match": true,
+        "self_verdict": "EXACT",
+        "rot_verdict": "EXACT",
+        "ref_verdict": "RIGID_REFLECTION",
+        "drop_verdict": "MISMATCH",
+        "rewire_verdict": "INVALID"
+      },
+      {
+        "id": "nw_01/core/setback",
+        "archetype": "department",
+        "role": "cladding",
+        "lod": "macro",
+        "verts": 24,
+        "tris": 12,
+        "raw_buffer_bytes": 1584,
+        "raw_f32_sha256_all_match": true,
+        "self_verdict": "EXACT",
+        "rot_verdict": "EXACT",
+        "ref_verdict": "RIGID_REFLECTION",
+        "drop_verdict": "MISMATCH",
+        "rewire_verdict": "INVALID"
+      },
+      {
+        "id": "nw_01/main/front/cornerL",
+        "archetype": "department",
+        "role": "cladding",
+        "lod": "macro",
+        "verts": 24,
+        "tris": 12,
+        "raw_buffer_bytes": 1584,
+        "raw_f32_sha256_all_match": true,
+        "self_verdict": "EXACT",
+        "rot_verdict": "EXACT",
+        "ref_verdict": "RIGID_REFLECTION",
+        "drop_verdict": "MISMATCH",
+        "rewire_verdict": "INVALID"
+      }
+    ],
+    "wall_ms": 1958.998,
+    "cpu_ms": 1932.911
+  },
+  "synthetic": {
+    "suite": "synthetic_ground_truth_1200",
+    "seed": 375,
+    "total_cases": 1200,
+    "passed_cases": 1200,
+    "failed_cases": 0,
+    "categories": {
+      "proper_rigid_rotation": {
+        "pass": 200,
+        "fail": 0
+      },
+      "rigid_reflection_reversed_winding": {
+        "pass": 150,
+        "fail": 0
+      },
+      "mirror_unreversed_winding": {
+        "pass": 100,
+        "fail": 0
+      },
+      "dropped_face_or_opening": {
+        "pass": 100,
+        "fail": 0
+      },
+      "single_vertex_displaced": {
+        "pass": 100,
+        "fail": 0
+      },
+      "valid_side_by_side": {
+        "pass": 25,
+        "fail": 0
+      },
+      "duplicate_face_one_sided": {
+        "pass": 25,
+        "fail": 0
+      },
+      "duplicate_face_two_sided": {
+        "pass": 50,
+        "fail": 0
+      },
+      "inverted_normals_min_cov_0": {
+        "pass": 35,
+        "fail": 0
+      },
+      "zero_pct_normal_coverage": {
+        "pass": 30,
+        "fail": 0
+      },
+      "perturbed_normal": {
+        "pass": 35,
+        "fail": 0
+      },
+      "mixed_material_or_sem": {
+        "pass": 100,
+        "fail": 0
+      },
+      "rewired_coincident_corner": {
+        "pass": 40,
+        "fail": 0
+      },
+      "uv_seam_shift": {
+        "pass": 30,
+        "fail": 0
+      },
+      "reversed_winding_single_tri": {
+        "pass": 30,
+        "fail": 0
+      },
+      "same_bbox_different_triangulation": {
+        "pass": 25,
+        "fail": 0
+      },
+      "scale_1_00001_rejected": {
+        "pass": 25,
+        "fail": 0
+      },
+      "scale_2x_rigid_tol_8_rejected": {
+        "pass": 25,
+        "fail": 0
+      },
+      "shear_rejected": {
+        "pass": 25,
+        "fail": 0
+      },
+      "nan_translation_rejected": {
+        "pass": 25,
+        "fail": 0
+      },
+      "fake_source_hash_rejected": {
+        "pass": 25,
+        "fail": 0
+      }
+    },
+    "failures": [],
+    "wall_ms": 13329.874,
+    "cpu_ms": 13168.578
+  }
+}

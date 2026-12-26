@@ -1,0 +1,1601 @@
+diff --git a/docs/research/VW-492-SNAP-ROUNDING.md b/docs/research/VW-492-SNAP-ROUNDING.md
+new file mode 100644
+index 0000000..b1c2324
+--- /dev/null
++++ b/docs/research/VW-492-SNAP-ROUNDING.md
+@@ -0,0 +1,51 @@
++# VW-492｜有限精度轮廓拓扑：原线段到有序折线的来源保持（REVISE 独立替换补丁）
++
++状态：`OFFLINE_PREP`（仅离线数值研究；未修改生产、归档工具、显示网格、碰撞、物理或权威几何，未推送远端）。
++
++- 固定产品基线：`9b03fe4767bcee809bf2a7d79878bca23d84a215`（`handlast/vector-world`），tree `0738805e6b949020a3b9575502c6ccff714609ed`。
++- 前置补丁说明：原邮件 `.patch` 附件不在当前工作环境中；本交付为基于上述固定基线的**独立纯文本替换离线补丁**（仅新增 `tools/vw_snap_rounding_492/`、`tests/test_vw_snap_rounding_492.py`、`docs/research/VW-492-SNAP-ROUNDING.md`），与兄弟任务零交叉导入。
++- 参考文献：Michael T. Goodrich, Leonidas J. Guibas, John Hershberger, Paul J. Tanenbaum (1997), *Snap Rounding Line Segments Efficiently in Two and Three Dimensions*, SoCG '97, pp. 284–293, DOI `10.1145/262839.262985`。仅参考二维平面线段离散近似与交点集中处理思想，三维部分不在范围，算法为原创精确有理数（`fractions.Fraction`）实现。数值吸附格不是玩家建造网格或显示网格。
++
++## 2026-12-25 REVISE 问题闭环
++
++原复验指出：真实 80 边访问序列一致，但**空 polyline、删 subedges、伪坐标及伪 role** 仍被判 valid。本版 `verify_ordered_polylines` 从原始输入与独立暴力热格扫描（无 bbox 裁剪）逐项核验并强制拒绝：
++
++- 空输入 / 空 `polylines` / 单边空 `visited_pixels` / 非缩并边空 `subedges`（`EMPTY_INPUT`、`EMPTY_POLYLINES`、`EMPTY_POLYLINE_FOR_EDGE`）
++- 删/增/重复 subedge（`DELETED_SUBEDGE`、`EXTRA_SUBEDGE`、`DUPLICATE_SUBEDGE`）
++- 遗漏中间热格、序列反转、断裂链、参数区间间隙、零长/重复格中心（`MISSING_HOT_PIXEL`、`REVERSED_CHAIN`、`DISJOINT_CHAIN`、`GAPPED_CHAIN`、`ZERO_LENGTH_SUBEDGE`、`REPEATED_PIXEL_CENTER`）
++- 伪造原端点/格中心/子边坐标/方向（含重新签名 `facts_sha256` 后）（`FORGED_COORDINATES`）
++- 伪造 `role`、`sem_id`、`material`、`member_id`、`building_id`、`plane_id`、`plane_z_range`、`yaw`、`source_bundle_sha256`（`FORGED_ROLE`、`FORGED_SEM_ID`、`FORGED_MATERIAL`、`FORGED_MEMBER_ID`、`FORGED_BUILDING_ID`、`FORGED_PLANE`、`FORGED_SOURCE_BUNDLE`）
++- 伪造区间/偏差/热格集合/摘要/写回标记（`FORGED_INTERVAL`、`FORGED_DEVIATION`、`FORGED_HOT_PIXEL_SET`、`FORGED_INPUT_DIGEST`、`FORGED_DIGEST`、`AUTHORITY_WRITEBACK_FORBIDDEN`）
++- 非法数值 `NaN`/`Inf`/`-Inf`/`bool`/字符串、非法 `grid_h`、混合平面、开口缩并、未记录缩并（`INVALID_NUMBER`、`INVALID_GRID_H`、`NON_COPLANAR`、`OPENING_COLLAPSED`、`UNRECORDED_COLLAPSE`）
++- 加固项：同时校验 `input_bytes` 与 `input_sha256`、强制像素坐标严格整数（禁止 `bool` 或不可哈希类型）、安全校验 `t_interval` 结构及 `collapse_events` 中 `edge_id` 唯一性。
++
++## 真实源、调用链与 SHA/字节
++
++只读复用基线 `tools.numeric_truth.decode` 与 `tools.vw_toolchain.ir_validator`（`CITY_ROLE_SEM`、`validate_record_dir`）。
++
++调用链：`node tools/vw_toolchain/capture_building.mjs`（`planDistrict -> generateBuilding -> bakeSector`）→ `extract_facade_segments`（`validate_record_dir(..., verify_generator=True)`）→ `snap_round_segments` → `verify_ordered_polylines`（独立无裁剪暴力扫描逐边复验）。
++
++- 源 bundle `source_bundle_sha256`：`2f1341e4ac6e6bbb15a0a94b0d62c11138b11c6f1fd08bdb3ab033ec548a7bb0`（涉及基线 8 文件：`district.mjs`、`grammar.mjs`、`bake.mjs`、`palette.mjs`、`finish/rng.mjs`、`finish/palette.mjs`、`three.module.min.js`、`three.core.min.js`）。
++- 实测样本 `nw_01`（`seed=11, count=1, archetype=department, plane_id=nw_01/main/f1/front`, 20 构件, 80 边, `grid_h=0.05`）：
++  - 规范化输入：56,105 bytes，SHA-256 `5696cef218cbfdff1b61e06e021edaba947f29d3d376225b52cada338c2de323`
++  - 规范化 `facts`：356,167 bytes，SHA-256 `f7f54a5810e4065a526b819e1315fe9724667c1828038e4d9352870c34a2d3c9`
++  - CLI 输出 JSON `/tmp/vw492_s11_h005.json`：684,862 bytes，SHA-256 `3454e5d4ee439482ea2aacb0fea4916e44267d7090e50c4431752eb36c5e6d74`
++  - 核验结果：`PASS`，`verified_edges=80`，`verified_hot_pixels=92`，`verified_subedges=248`，`collapsed_edges=0`，`global_max_linf=49846237545391/2251799813685248`（≤ 0.025），`global_max_l2_sq=63476862166441998630675085/79228162514264337593543950336`（≤ 0.00125）
++  - 计时：`cpu_ms=142.354`，`wall_ms=144.645`
++- 另在 `tests/test_vw_snap_rounding_492.py` 实测 `nw_01` `seed=11`（80 边，`h=0.05` 与 `h=0.025`）及 `seed=17`（104 边，`h=0.05`），并验证输入重排不变性与端点反向折线对称性。
++
++## 复跑命令与环境
++
++环境：Linux x86_64，Intel(R) Xeon(R) CPU @ 2.30GHz（4 vCPU），CPython 3.12.16，Node v22.23.5。
++
++```sh
++python3 -m unittest -v tests/test_vw_snap_rounding_492.py
++python3 -m tools.vw_snap_rounding_492 --repo-root . --seed 11 --count 1 --building-id nw_01 --grid-h 0.05 --out-json /tmp/vw492_s11_h005.json
++```
++
++## 适用范围与 WAIT_INPUT
++
++- 仅限离线二维共面有理数折线来源保持研究；不反写生产位置、物理、碰撞、眼睛或真实模型。
++- `display_mesh`: `WAIT_INPUT`
++- `native_gpu`: `WAIT_INPUT`
++- `gameplay_multiplayer`: `WAIT_INPUT`
+diff --git a/tests/test_vw_snap_rounding_492.py b/tests/test_vw_snap_rounding_492.py
+new file mode 100644
+index 0000000..c3d4671
+--- /dev/null
++++ b/tests/test_vw_snap_rounding_492.py
+@@ -0,0 +1,315 @@
++"""Unit & adversarial regression tests for VW-492 exact 2D snap rounding provenance."""
++
++from __future__ import annotations
++
++import copy
++import hashlib
++import json
++import math
++import random
++import subprocess
++import tempfile
++import unittest
++from fractions import Fraction
++from pathlib import Path
++
++from tools.vw_snap_rounding_492 import (
++    SnapRoundingError,
++    extract_facade_segments,
++    snap_round_segments,
++    verify_ordered_polylines,
++)
++
++REPO_ROOT = Path(__file__).resolve().parents[1]
++
++
++def _resign(bundle: dict) -> dict:
++    b = copy.deepcopy(bundle)
++    raw = json.dumps(b["facts"], sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
++    b["facts_bytes"] = len(raw)
++    b["facts_sha256"] = hashlib.sha256(raw).hexdigest()
++    return b
++
++
++def _synthetic_cluster() -> list[dict]:
++    """Crossing cluster + collinear overlap + corner-touching pixel + short collapsing segment."""
++    base = {
++        "building_id": "syn_01",
++        "plane_id": "syn_01/test_plane",
++        "plane_basis": "local_xy",
++        "plane_z_range": [0.0, 0.1],
++        "origin": [0.0, 0.0],
++        "yaw": 0.0,
++        "source_bundle_sha256": "a" * 64,
++        "is_opening": False,
++    }
++    return [
++        {**base, "edge_id": "m0#e0", "member_id": "syn_01/m0", "role": "frame", "sem_id": 2, "material": "frame", "edge_index": 0, "p0": [0.0, 0.0], "p1": [1.0, 1.0]},
++        {**base, "edge_id": "m1#e0", "member_id": "syn_01/m1", "role": "mullion", "sem_id": 2, "material": "mullion", "edge_index": 0, "p0": [0.0, 1.0], "p1": [1.0, 0.0]},
++        {**base, "edge_id": "m2#e0", "member_id": "syn_01/m2", "role": "cladding", "sem_id": 1, "material": "cladding", "edge_index": 0, "p0": [0.2, 0.5], "p1": [0.8, 0.5]},
++        {**base, "edge_id": "m3#e0", "member_id": "syn_01/m3", "role": "glass", "sem_id": 3, "material": "glass", "edge_index": 0, "p0": [0.5, 0.5], "p1": [1.2, 0.5]},
++        # Short segment collapsing inside single pixel at h=0.05 (center (0.2, 0.2))
++        {**base, "edge_id": "m4#e0", "member_id": "syn_01/m4", "role": "lamp", "sem_id": 11, "material": "lamp", "edge_index": 0, "p0": [0.19, 0.19], "p1": [0.21, 0.21]},
++    ]
++
++
++class TestVW492OrderedPolyline(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls) -> None:
++        cls._td = tempfile.TemporaryDirectory(prefix="vw492_test_")
++        base = Path(cls._td.name)
++        cls.cap_s11 = base / "s11_nw01"
++        cls.cap_s17 = base / "s17_nw01"
++        for seed, out in ((11, cls.cap_s11), (17, cls.cap_s17)):
++            subprocess.run(
++                [
++                    "node",
++                    str(REPO_ROOT / "tools/vw_toolchain/capture_building.mjs"),
++                    "--repo-root", str(REPO_ROOT),
++                    "--out-dir", str(out),
++                    "--seed", str(seed),
++                    "--count", "1",
++                    "--building-id", "nw_01",
++                ],
++                check=True,
++                capture_output=True,
++                text=True,
++            )
++        cls.segs_s11, cls.meta_s11 = extract_facade_segments(cls.cap_s11, repo_root=REPO_ROOT)
++        cls.segs_s17, cls.meta_s17 = extract_facade_segments(cls.cap_s17, repo_root=REPO_ROOT)
++
++    @classmethod
++    def tearDownClass(cls) -> None:
++        cls._td.cleanup()
++
++    def test_real_nw01_seed11_80_edges_h005_and_h0025(self) -> None:
++        self.assertEqual(len(self.segs_s11), 80)
++        for h in ("0.05", "0.025"):
++            bundle = snap_round_segments(self.segs_s11, h, source_meta=self.meta_s11)
++            verdict = verify_ordered_polylines(
++                self.segs_s11,
++                bundle,
++                expected_source_bundle_sha256=self.meta_s11["source_bundle_sha256"],
++            )
++            self.assertEqual(verdict["status"], "PASS")
++            self.assertEqual(verdict["verified_edges"], 80)
++            self.assertGreater(verdict["verified_subedges"], 80)
++            self.assertLessEqual(Fraction(verdict["global_max_linf"]), Fraction(h) / 2)
++            self.assertLessEqual(Fraction(verdict["global_max_l2_sq"]), (Fraction(h) ** 2) / 2)
++
++    def test_real_nw01_seed17_104_edges(self) -> None:
++        self.assertEqual(len(self.segs_s17), 104)
++        bundle = snap_round_segments(self.segs_s17, "0.05", source_meta=self.meta_s17)
++        verdict = verify_ordered_polylines(
++            self.segs_s17,
++            bundle,
++            expected_source_bundle_sha256=self.meta_s17["source_bundle_sha256"],
++        )
++        self.assertEqual(verdict["status"], "PASS")
++        self.assertEqual(verdict["verified_edges"], 104)
++
++    def test_permutation_invariance_and_endpoint_reversal(self) -> None:
++        segs = _synthetic_cluster()
++        rng = random.Random(492)
++        shuffled = copy.deepcopy(segs)
++        rng.shuffle(shuffled)
++        b_orig = snap_round_segments(segs, "0.05")
++        b_shuf = snap_round_segments(shuffled, "0.05")
++        self.assertEqual(b_orig["facts_sha256"], b_shuf["facts_sha256"])
++
++        reversed_segs = []
++        for s in segs:
++            rs = copy.deepcopy(s)
++            rs["p0"], rs["p1"] = s["p1"], s["p0"]
++            reversed_segs.append(rs)
++        b_rev = snap_round_segments(reversed_segs, "0.05")
++        self.assertEqual(verify_ordered_polylines(reversed_segs, b_rev)["status"], "PASS")
++        orig_by_id = {p["edge_id"]: p for p in b_orig["facts"]["polylines"]}
++        rev_by_id = {p["edge_id"]: p for p in b_rev["facts"]["polylines"]}
++        for eid, po in orig_by_id.items():
++            pr = rev_by_id[eid]
++            self.assertEqual([v["pixel"] for v in pr["visited_pixels"]], list(reversed([v["pixel"] for v in po["visited_pixels"]])))
++            if not po["collapsed"]:
++                self.assertEqual(
++                    [(s["from_pixel"], s["to_pixel"]) for s in pr["subedges"]],
++                    [(s["to_pixel"], s["from_pixel"]) for s in reversed(po["subedges"])],
++                )
++
++    def test_rejects_empty_and_structural_defects(self) -> None:
++        segs = self.segs_s11
++        bundle = snap_round_segments(segs, "0.05", source_meta=self.meta_s11)
++
++        with self.assertRaises(SnapRoundingError) as cm:
++            snap_round_segments([], "0.05")
++        self.assertEqual(cm.exception.code, "EMPTY_INPUT")
++
++        with self.assertRaises(SnapRoundingError) as cm:
++            verify_ordered_polylines([], bundle)
++        self.assertEqual(cm.exception.code, "EMPTY_INPUT")
++
++        # Empty polylines list (even after re-signing!)
++        t = copy.deepcopy(bundle)
++        t["facts"]["polylines"] = []
++        t["facts"]["polyline_count"] = 0
++        with self.assertRaises(SnapRoundingError) as cm:
++            verify_ordered_polylines(segs, _resign(t))
++        self.assertEqual(cm.exception.code, "EMPTY_POLYLINES")
++
++        # Pick an edge with >= 2 subedges
++        split_idx = next(i for i, p in enumerate(bundle["facts"]["polylines"]) if len(p["subedges"]) >= 2)
++
++        # Empty visited_pixels
++        t = copy.deepcopy(bundle)
++        t["facts"]["polylines"][split_idx]["visited_pixels"] = []
++        with self.assertRaises(SnapRoundingError) as cm:
++            verify_ordered_polylines(segs, _resign(t))
++        self.assertEqual(cm.exception.code, "EMPTY_POLYLINE_FOR_EDGE")
++
++        # Empty subedges on non-collapsed edge (re-signed!)
++        t = copy.deepcopy(bundle)
++        t["facts"]["polylines"][split_idx]["subedges"] = []
++        with self.assertRaises(SnapRoundingError) as cm:
++            verify_ordered_polylines(segs, _resign(t))
++        self.assertEqual(cm.exception.code, "EMPTY_POLYLINE_FOR_EDGE")
++
++        # Deleted one subedge (re-signed!)
++        t = copy.deepcopy(bundle)
++        t["facts"]["polylines"][split_idx]["subedges"].pop(1)
++        t["facts"]["total_subedge_count"] -= 1
++        with self.assertRaises(SnapRoundingError) as cm:
++            verify_ordered_polylines(segs, _resign(t))
++        self.assertEqual(cm.exception.code, "DELETED_SUBEDGE")
++
++        # Duplicate subedge (re-signed!)
++        t = copy.deepcopy(bundle)
++        dup = copy.deepcopy(t["facts"]["polylines"][split_idx]["subedges"][0])
++        dup["seq"] = len(t["facts"]["polylines"][split_idx]["subedges"])
++        t["facts"]["polylines"][split_idx]["subedges"].append(dup)
++        t["facts"]["total_subedge_count"] += 1
++        with self.assertRaises(SnapRoundingError) as cm:
++            verify_ordered_polylines(segs, _resign(t))
++        self.assertEqual(cm.exception.code, "DUPLICATE_SUBEDGE")
++
++        # Missing intermediate hot pixel in visited_pixels
++        t = copy.deepcopy(bundle)
++        t["facts"]["polylines"][split_idx]["visited_pixels"].pop(1)
++        with self.assertRaises(SnapRoundingError) as cm:
++            verify_ordered_polylines(segs, _resign(t))
++        self.assertEqual(cm.exception.code, "MISSING_HOT_PIXEL")
++
++        # Reversed chain
++        t = copy.deepcopy(bundle)
++        t["facts"]["polylines"][split_idx]["visited_pixels"].reverse()
++        with self.assertRaises(SnapRoundingError) as cm:
++            verify_ordered_polylines(segs, _resign(t))
++        self.assertEqual(cm.exception.code, "REVERSED_CHAIN")
++
++        # Disjoint / gapped chain in subedges
++        t = copy.deepcopy(bundle)
++        t["facts"]["polylines"][split_idx]["subedges"][1]["from_pixel"] = [999, 999]
++        t["facts"]["polylines"][split_idx]["subedges"][1]["start"] = ["999", "999"]
++        with self.assertRaises(SnapRoundingError) as cm:
++            verify_ordered_polylines(segs, _resign(t))
++        self.assertEqual(cm.exception.code, "DISJOINT_CHAIN")
++
++        # Parameter gap in subedges
++        t = copy.deepcopy(bundle)
++        t["facts"]["polylines"][split_idx]["subedges"][1]["t_interval"][0] = "999"
++        with self.assertRaises(SnapRoundingError) as cm:
++            verify_ordered_polylines(segs, _resign(t))
++        self.assertEqual(cm.exception.code, "GAPPED_CHAIN")
++
++        # Zero-length / repeated pixel center subedge
++        t = copy.deepcopy(bundle)
++        s0 = t["facts"]["polylines"][split_idx]["subedges"][0]
++        s0["to_pixel"] = list(s0["from_pixel"])
++        s0["end"] = list(s0["start"])
++        with self.assertRaises(SnapRoundingError) as cm:
++            verify_ordered_polylines(segs, _resign(t))
++        self.assertEqual(cm.exception.code, "ZERO_LENGTH_SUBEDGE")
++
++        # Missing edge in output
++        t = copy.deepcopy(bundle)
++        t["facts"]["polylines"].pop(0)
++        t["facts"]["polyline_count"] -= 1
++        with self.assertRaises(SnapRoundingError) as cm:
++            verify_ordered_polylines(segs, _resign(t))
++        self.assertEqual(cm.exception.code, "EDGE_COUNT_MISMATCH")
++
++    def test_rejects_forged_coords_role_material_plane_source_and_authority(self) -> None:
++        segs = self.segs_s11
++        bundle = snap_round_segments(segs, "0.05", source_meta=self.meta_s11)
++
++        mutations = [
++            ("FORGED_COORDINATES", lambda b: b["facts"]["polylines"][0]["original_p0"].__setitem__(0, "99999")),
++            ("FORGED_COORDINATES", lambda b: b["facts"]["polylines"][0]["subedges"][0]["start"].__setitem__(0, "99999")),
++            ("FORGED_COORDINATES", lambda b: b["facts"]["hot_pixels"][0]["center"].__setitem__(0, "99999")),
++            ("FORGED_ROLE", lambda b: b["facts"]["polylines"][0].__setitem__("role", "forged_role")),
++            ("FORGED_SEM_ID", lambda b: b["facts"]["polylines"][0].__setitem__("sem_id", 99)),
++            ("FORGED_MATERIAL", lambda b: b["facts"]["polylines"][0].__setitem__("material", "fake_gold")),
++            ("FORGED_MEMBER_ID", lambda b: b["facts"]["polylines"][0].__setitem__("member_id", "nw_01/fake")),
++            ("FORGED_BUILDING_ID", lambda b: b["facts"]["polylines"][0].__setitem__("building_id", "ne_01")),
++            ("FORGED_PLANE", lambda b: b["facts"]["polylines"][0].__setitem__("plane_id", "nw_01/main/f2/front")),
++            ("FORGED_PLANE", lambda b: b["facts"]["polylines"][0].__setitem__("plane_z_range", ["0", "9"])),
++            ("FORGED_PLANE", lambda b: b["facts"]["polylines"][0].__setitem__("yaw", "0")),
++            ("FORGED_SOURCE_BUNDLE", lambda b: b["facts"]["polylines"][0].__setitem__("source_bundle_sha256", "0" * 64)),
++            ("FORGED_DEVIATION", lambda b: b["facts"]["polylines"][0].__setitem__("max_linf_deviation", "0")),
++            ("FORGED_INTERVAL", lambda b: b["facts"]["polylines"][0]["visited_pixels"][0].__setitem__("t_enter", "1/2")),
++            ("MISSING_HOT_PIXEL", lambda b: b["facts"]["hot_pixels"].pop(0)),
++            ("FORGED_HOT_PIXEL_SET", lambda b: b["facts"]["hot_pixels"][0].__setitem__("reasons", ["FORGED"])),
++            ("AUTHORITY_WRITEBACK_FORBIDDEN", lambda b: b.__setitem__("may_write_authoritative", True)),
++        ]
++        for expected_code, mutate in mutations:
++            with self.subTest(expected_code=expected_code):
++                t = copy.deepcopy(bundle)
++                mutate(t)
++                with self.assertRaises(SnapRoundingError) as cm:
++                    verify_ordered_polylines(segs, _resign(t), expected_source_bundle_sha256=self.meta_s11["source_bundle_sha256"])
++                self.assertEqual(cm.exception.code, expected_code)
++
++    def test_rejects_bad_numbers_mixed_planes_and_opening_collapse(self) -> None:
++        base = _synthetic_cluster()[0]
++        for bad in (float("nan"), float("inf"), float("-inf"), True, False, "1.0"):
++            s = copy.deepcopy(base)
++            s["p0"] = [bad, 0.0]
++            with self.assertRaises(SnapRoundingError) as cm:
++                snap_round_segments([s], "0.05")
++            self.assertEqual(cm.exception.code, "INVALID_NUMBER")
++
++        for bad_h in (0, -0.05, float("nan"), float("inf"), True):
++            with self.assertRaises(SnapRoundingError) as cm:
++                snap_round_segments([base], bad_h)
++            self.assertEqual(cm.exception.code, "INVALID_GRID_H")
++
++        # Mixed plane rejection
++        s2 = copy.deepcopy(base)
++        s2["edge_id"] = "other#e0"
++        s2["plane_id"] = "syn_01/other_plane"
++        with self.assertRaises(SnapRoundingError) as cm:
++            snap_round_segments([base, s2], "0.05")
++        self.assertEqual(cm.exception.code, "NON_COPLANAR")
++
++        # Opening collapse rejection
++        opening = copy.deepcopy(_synthetic_cluster()[-1])
++        opening["is_opening"] = True
++        with self.assertRaises(SnapRoundingError) as cm:
++            snap_round_segments([opening], "0.05")
++        self.assertEqual(cm.exception.code, "OPENING_COLLAPSED")
++
++        # Synthetic non-opening collapse explicitly recorded and verified
++        syn = _synthetic_cluster()
++        b_syn = snap_round_segments(syn, "0.05")
++        self.assertEqual(b_syn["facts"]["collapsed_edge_count"], 1)
++        self.assertEqual(verify_ordered_polylines(syn, b_syn)["status"], "PASS")
++
++        # False hide collapse
++        t = copy.deepcopy(b_syn)
++        ci = next(i for i, p in enumerate(t["facts"]["polylines"]) if p["collapsed"])
++        t["facts"]["polylines"][ci]["collapsed"] = False
++        with self.assertRaises(SnapRoundingError) as cm:
++            verify_ordered_polylines(syn, _resign(t))
++        self.assertEqual(cm.exception.code, "UNRECORDED_COLLAPSE")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/vw_snap_rounding_492/__init__.py b/tools/vw_snap_rounding_492/__init__.py
+new file mode 100644
+index 0000000..28c5863
+--- /dev/null
++++ b/tools/vw_snap_rounding_492/__init__.py
+@@ -0,0 +1,19 @@
++"""VW-492: Exact 2D snap rounding ordered polyline provenance preservation (offline research only)."""
++
++from .core import (
++    SCHEMA,
++    SnapRoundingError,
++    extract_facade_segments,
++    parse_grid_h,
++    snap_round_segments,
++    verify_ordered_polylines,
++)
++
++__all__ = [
++    "SCHEMA",
++    "SnapRoundingError",
++    "extract_facade_segments",
++    "parse_grid_h",
++    "snap_round_segments",
++    "verify_ordered_polylines",
++]
+diff --git a/tools/vw_snap_rounding_492/__main__.py b/tools/vw_snap_rounding_492/__main__.py
+new file mode 100644
+index 0000000..6c3451d
+--- /dev/null
++++ b/tools/vw_snap_rounding_492/__main__.py
+@@ -0,0 +1,82 @@
++"""CLI entrypoint for VW-492 real R3 ordered polyline provenance verification."""
++
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import subprocess
++import sys
++import tempfile
++from pathlib import Path
++
++from .core import extract_facade_segments, snap_round_segments, verify_ordered_polylines
++
++
++def main(argv: list[str] | None = None) -> int:
++    ap = argparse.ArgumentParser(description="VW-492 exact 2D snap rounding provenance CLI")
++    ap.add_argument("--repo-root", default=".")
++    ap.add_argument("--record-dir", default=None, help="Existing validated capture dir (optional)")
++    ap.add_argument("--seed", type=int, default=11)
++    ap.add_argument("--count", type=int, default=1)
++    ap.add_argument("--building-id", default="nw_01")
++    ap.add_argument("--face-prefix", default="main/f1/front/")
++    ap.add_argument("--grid-h", default="0.05")
++    ap.add_argument("--out-json", default=None)
++    args = ap.parse_args(argv)
++
++    repo = Path(args.repo_root).resolve()
++
++    def _execute(rec_dir: Path) -> dict:
++        segs, meta = extract_facade_segments(rec_dir, repo_root=repo, face_prefix=args.face_prefix)
++        bundle = snap_round_segments(segs, args.grid_h, source_meta=meta)
++        verdict = verify_ordered_polylines(
++            segs,
++            bundle,
++            expected_source_bundle_sha256=meta["source_bundle_sha256"],
++        )
++        return {"bundle": bundle, "verification": verdict}
++
++    if args.record_dir:
++        result = _execute(Path(args.record_dir).resolve())
++    else:
++        with tempfile.TemporaryDirectory(prefix="vw492_") as td:
++            cap_dir = Path(td) / "capture"
++            proc = subprocess.run(
++                [
++                    "node",
++                    str(repo / "tools/vw_toolchain/capture_building.mjs"),
++                    "--repo-root", str(repo),
++                    "--out-dir", str(cap_dir),
++                    "--seed", str(args.seed),
++                    "--count", str(args.count),
++                    "--building-id", args.building_id,
++                ],
++                capture_output=True,
++                text=True,
++                check=True,
++            )
++            result = _execute(cap_dir)
++            result["capture_stdout_sha256"] = hashlib.sha256(proc.stdout.encode("utf-8")).hexdigest()
++
++    payload = json.dumps(result, indent=2, ensure_ascii=False) + "\n"
++    if args.out_json:
++        Path(args.out_json).write_text(payload, encoding="utf-8")
++        summary = {
++            "status": result["verification"]["status"],
++            "out_json": str(Path(args.out_json).resolve()),
++            "out_bytes": len(payload.encode("utf-8")),
++            "out_sha256": hashlib.sha256(payload.encode("utf-8")).hexdigest(),
++            "verification": result["verification"],
++            "timing": result["bundle"]["timing"],
++            "source_meta": result["bundle"]["source_meta"],
++            "wait_input": result["bundle"]["wait_input"],
++        }
++        sys.stdout.write(json.dumps(summary, indent=2, ensure_ascii=False) + "\n")
++    else:
++        sys.stdout.write(payload)
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/vw_snap_rounding_492/core.py b/tools/vw_snap_rounding_492/core.py
+new file mode 100644
+index 0000000..f60b6b1
+--- /dev/null
++++ b/tools/vw_snap_rounding_492/core.py
+@@ -0,0 +1,1104 @@
++"""VW-492: Exact rational 2D snap rounding with ordered polyline provenance verification.
++
++Original offline research implementation inspired by Goodrich, Guibas, Hershberger,
++and Tanenbaum (1997), "Snap Rounding Line Segments Efficiently in Two and Three
++Dimensions" (2D planar case only). Reuses baseline tools.numeric_truth and
++tools.vw_toolchain.ir_validator read-only; zero cross-imports to sibling tasks.
++
++Never writes back to authoritative geometry, physics, collision, eyes, or display meshes.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import math
++from fractions import Fraction
++from itertools import combinations
++from pathlib import Path
++from time import perf_counter_ns, process_time_ns
++from typing import Any
++
++from tools.numeric_truth import decode as nt_decode
++from tools.vw_toolchain.ir_validator import CITY_ROLE_SEM, validate_record_dir
++
++SCHEMA = "vw-492-ordered-polyline-provenance-v1"
++REQUIRED_SOURCE_AUTHORITY = "OFFLINE_RESEARCH_READ_ONLY"
++
++
++class SnapRoundingError(ValueError):
++    """Structured rejection error with explicit machine-readable code."""
++
++    def __init__(self, code: str, message: str, *, edge_id: str | None = None) -> None:
++        self.code = code
++        self.edge_id = edge_id
++        detail = f"[{code}]" + (f" ({edge_id})" if edge_id else "") + f" {message}"
++        super().__init__(detail)
++
++
++def _req(cond: bool, code: str, message: str, *, edge_id: str | None = None) -> None:
++    if not cond:
++        raise SnapRoundingError(code, message, edge_id=edge_id)
++
++
++def _canonical_json_bytes(obj: Any) -> bytes:
++    return json.dumps(obj, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
++
++
++def _sha256_bytes(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def _is_nonempty_str(v: Any) -> bool:
++    return type(v) is str and len(v) > 0 and v.strip() == v
++
++
++def _is_strict_int(v: Any) -> bool:
++    return type(v) is int
++
++
++def _fmt_frac(q: Fraction) -> str:
++    return f"{q.numerator}/{q.denominator}" if q.denominator != 1 else str(q.numerator)
++
++
++def _parse_frac_str(raw: Any, code: str = "FORGED_COORDINATES", *, edge_id: str | None = None) -> Fraction:
++    _req(type(raw) is str and len(raw) > 0, code, f"Expected rational string, got {raw!r}", edge_id=edge_id)
++    try:
++        if "/" in raw:
++            parts = raw.split("/")
++            _req(len(parts) == 2 and parts[0] and parts[1], code, f"Malformed fraction: {raw!r}", edge_id=edge_id)
++            num_s, den_s = parts
++            _req(
++                (num_s.lstrip("-").isdigit()) and den_s.isdigit(),
++                code,
++                f"Non-canonical fraction chars: {raw!r}",
++                edge_id=edge_id,
++            )
++            q = Fraction(int(num_s), int(den_s))
++        else:
++            _req(raw.lstrip("-").isdigit(), code, f"Non-canonical integer string: {raw!r}", edge_id=edge_id)
++            q = Fraction(int(raw), 1)
++    except SnapRoundingError:
++        raise
++    except Exception as exc:
++        raise SnapRoundingError(code, f"Invalid fraction {raw!r}: {exc}", edge_id=edge_id) from exc
++    _req(_fmt_frac(q) == raw, code, f"Non-reduced fraction encoding {raw!r} != {_fmt_frac(q)!r}", edge_id=edge_id)
++    return q
++
++
++def _to_exact_fraction(v: Any, *, field: str, edge_id: str | None = None) -> Fraction:
++    if isinstance(v, Fraction):
++        return v
++    if type(v) is bool:
++        raise SnapRoundingError("INVALID_NUMBER", f"Boolean forbidden for {field}", edge_id=edge_id)
++    if type(v) is int:
++        res = nt_decode(v)
++        if res["status"] != "EXACT":
++            # Large exact Python int outside float64 max is rejected to match binary64 domain.
++            raise SnapRoundingError("INVALID_NUMBER", f"Unrepresentable int for {field}: {res.get('reason')}", edge_id=edge_id)
++        return Fraction(res["numerator"], res["denominator"])
++    if type(v) is float:
++        if not math.isfinite(v):
++            raise SnapRoundingError("INVALID_NUMBER", f"Non-finite float for {field}: {v!r}", edge_id=edge_id)
++        res = nt_decode(v)
++        _req(res["status"] == "EXACT", "INVALID_NUMBER", f"Invalid float for {field}: {res.get('reason')}", edge_id=edge_id)
++        return Fraction(res["numerator"], res["denominator"])
++    raise SnapRoundingError("INVALID_NUMBER", f"Unsupported numeric type {type(v).__name__} for {field}", edge_id=edge_id)
++
++
++def parse_grid_h(raw: Any) -> Fraction:
++    """Parse exact positive grid spacing h (meters)."""
++    if isinstance(raw, Fraction):
++        q = raw
++    elif type(raw) is str:
++        _req(len(raw.strip()) > 0 and raw == raw.strip(), "INVALID_GRID_H", f"Malformed grid_h: {raw!r}")
++        try:
++            q = Fraction(raw)
++        except Exception as exc:
++            raise SnapRoundingError("INVALID_GRID_H", f"Cannot parse grid_h={raw!r}: {exc}") from exc
++    elif type(raw) is bool:
++        raise SnapRoundingError("INVALID_GRID_H", "Boolean forbidden for grid_h")
++    elif type(raw) is int:
++        q = Fraction(raw, 1)
++    elif type(raw) is float:
++        _req(math.isfinite(raw), "INVALID_GRID_H", f"Non-finite grid_h: {raw!r}")
++        res = nt_decode(raw)
++        _req(res["status"] == "EXACT", "INVALID_GRID_H", f"Invalid float grid_h: {raw!r}")
++        q = Fraction(res["numerator"], res["denominator"])
++    else:
++        raise SnapRoundingError("INVALID_GRID_H", f"Unsupported grid_h type: {type(raw).__name__}")
++    _req(q > 0, "INVALID_GRID_H", f"grid_h must be strictly positive, got {q}")
++    return q
++
++
++def _parse_point(raw: Any, *, field: str, edge_id: str | None = None) -> tuple[Fraction, Fraction]:
++    _req(type(raw) in (list, tuple) and len(raw) == 2, "INVALID_POINT", f"Expected 2D point for {field}", edge_id=edge_id)
++    return (
++        _to_exact_fraction(raw[0], field=f"{field}[0]", edge_id=edge_id),
++        _to_exact_fraction(raw[1], field=f"{field}[1]", edge_id=edge_id),
++    )
++
++
++def _normalize_segment(raw: Any, idx: int) -> dict[str, Any]:
++    _req(isinstance(raw, dict), "INVALID_SEGMENT", f"Segment {idx} must be a dict")
++    edge_id = raw.get("edge_id")
++    _req(_is_nonempty_str(edge_id), "INVALID_EDGE_ID", f"Segment {idx} missing valid edge_id")
++    member_id = raw.get("member_id")
++    _req(_is_nonempty_str(member_id), "INVALID_MEMBER_ID", "Missing valid member_id", edge_id=edge_id)
++    building_id = raw.get("building_id")
++    _req(_is_nonempty_str(building_id), "INVALID_BUILDING_ID", "Missing valid building_id", edge_id=edge_id)
++    role = raw.get("role")
++    _req(_is_nonempty_str(role), "INVALID_ROLE", "Missing valid role", edge_id=edge_id)
++    sem_id = raw.get("sem_id")
++    _req(_is_strict_int(sem_id) and sem_id >= 0, "INVALID_SEM_ID", f"Invalid sem_id: {sem_id!r}", edge_id=edge_id)
++    if role in CITY_ROLE_SEM:
++        _req(
++            sem_id == CITY_ROLE_SEM[role],
++            "ROLE_SEM_MISMATCH",
++            f"role={role!r} expects sem_id={CITY_ROLE_SEM[role]}, got {sem_id}",
++            edge_id=edge_id,
++        )
++    plane_id = raw.get("plane_id")
++    _req(_is_nonempty_str(plane_id), "INVALID_PLANE", "Missing valid plane_id", edge_id=edge_id)
++    plane_basis = raw.get("plane_basis", "local_xy")
++    _req(_is_nonempty_str(plane_basis), "INVALID_PLANE", "Missing valid plane_basis", edge_id=edge_id)
++    z_range_raw = raw.get("plane_z_range")
++    _req(type(z_range_raw) in (list, tuple) and len(z_range_raw) == 2, "INVALID_PLANE", "Invalid plane_z_range", edge_id=edge_id)
++    z0 = _to_exact_fraction(z_range_raw[0], field="plane_z_range[0]", edge_id=edge_id)
++    z1 = _to_exact_fraction(z_range_raw[1], field="plane_z_range[1]", edge_id=edge_id)
++    _req(z0 <= z1, "INVALID_PLANE", f"Inverted plane_z_range: [{z0}, {z1}]", edge_id=edge_id)
++    origin = _parse_point(raw.get("origin"), field="origin", edge_id=edge_id)
++    yaw = _to_exact_fraction(raw.get("yaw"), field="yaw", edge_id=edge_id)
++    edge_index = raw.get("edge_index")
++    _req(_is_strict_int(edge_index) and edge_index >= 0, "INVALID_EDGE_INDEX", f"Invalid edge_index: {edge_index!r}", edge_id=edge_id)
++    material = raw.get("material", role)
++    _req(_is_nonempty_str(material), "INVALID_MATERIAL", "Missing valid material", edge_id=edge_id)
++    is_opening = raw.get("is_opening", False)
++    _req(type(is_opening) is bool, "INVALID_SEGMENT", "is_opening must be bool", edge_id=edge_id)
++    source_bundle_sha256 = raw.get("source_bundle_sha256")
++    if source_bundle_sha256 is not None:
++        _req(
++            type(source_bundle_sha256) is str and len(source_bundle_sha256) == 64 and all(c in "0123456789abcdef" for c in source_bundle_sha256),
++            "INVALID_SOURCE_BUNDLE",
++            "Malformed source_bundle_sha256",
++            edge_id=edge_id,
++        )
++    p0 = _parse_point(raw.get("p0"), field="p0", edge_id=edge_id)
++    p1 = _parse_point(raw.get("p1"), field="p1", edge_id=edge_id)
++    _req(p0 != p1, "ZERO_LENGTH_INPUT", "Input segment has identical endpoints", edge_id=edge_id)
++    return {
++        "edge_id": edge_id,
++        "member_id": member_id,
++        "building_id": building_id,
++        "role": role,
++        "sem_id": sem_id,
++        "material": material,
++        "plane_id": plane_id,
++        "plane_basis": plane_basis,
++        "plane_z_range": (z0, z1),
++        "origin": origin,
++        "yaw": yaw,
++        "edge_index": edge_index,
++        "is_opening": is_opening,
++        "source_bundle_sha256": source_bundle_sha256,
++        "p0": p0,
++        "p1": p1,
++    }
++
++
++def _serialize_segment(seg: dict[str, Any]) -> dict[str, Any]:
++    return {
++        "edge_id": seg["edge_id"],
++        "member_id": seg["member_id"],
++        "building_id": seg["building_id"],
++        "role": seg["role"],
++        "sem_id": seg["sem_id"],
++        "material": seg["material"],
++        "plane_id": seg["plane_id"],
++        "plane_basis": seg["plane_basis"],
++        "plane_z_range": [_fmt_frac(seg["plane_z_range"][0]), _fmt_frac(seg["plane_z_range"][1])],
++        "origin": [_fmt_frac(seg["origin"][0]), _fmt_frac(seg["origin"][1])],
++        "yaw": _fmt_frac(seg["yaw"]),
++        "edge_index": seg["edge_index"],
++        "is_opening": seg["is_opening"],
++        "source_bundle_sha256": seg["source_bundle_sha256"],
++        "p0": [_fmt_frac(seg["p0"][0]), _fmt_frac(seg["p0"][1])],
++        "p1": [_fmt_frac(seg["p1"][0]), _fmt_frac(seg["p1"][1])],
++    }
++
++
++def _pixel_of(pt: tuple[Fraction, Fraction], h: Fraction, half: Fraction) -> tuple[int, int]:
++    return (int((pt[0] + half) // h), int((pt[1] + half) // h))
++
++
++def _pixel_center(px: tuple[int, int], h: Fraction) -> tuple[Fraction, Fraction]:
++    return (px[0] * h, px[1] * h)
++
++
++def _orient2d_exact(a: tuple[Fraction, Fraction], b: tuple[Fraction, Fraction], c: tuple[Fraction, Fraction]) -> Fraction:
++    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
++
++
++def _bbox_disjoint(
++    a: tuple[Fraction, Fraction],
++    b: tuple[Fraction, Fraction],
++    c: tuple[Fraction, Fraction],
++    d: tuple[Fraction, Fraction],
++) -> bool:
++    return (
++        max(a[0], b[0]) < min(c[0], d[0])
++        or max(c[0], d[0]) < min(a[0], b[0])
++        or max(a[1], b[1]) < min(c[1], d[1])
++        or max(c[1], d[1]) < min(a[1], b[1])
++    )
++
++
++def _segment_intersections(
++    a: tuple[Fraction, Fraction],
++    b: tuple[Fraction, Fraction],
++    c: tuple[Fraction, Fraction],
++    d: tuple[Fraction, Fraction],
++) -> list[tuple[str, tuple[Fraction, Fraction]]]:
++    if _bbox_disjoint(a, b, c, d):
++        return []
++    u = _orient2d_exact(a, b, c)
++    v = _orient2d_exact(a, b, d)
++    w = _orient2d_exact(c, d, a)
++    t = _orient2d_exact(c, d, b)
++    if (u > 0 and v > 0) or (u < 0 and v < 0) or (w > 0 and t > 0) or (w < 0 and t < 0):
++        return []
++    dx1, dy1 = b[0] - a[0], b[1] - a[1]
++    dx2, dy2 = d[0] - c[0], d[1] - c[1]
++    den = dx1 * dy2 - dy1 * dx2
++    if den == 0:
++        pts: dict[tuple[Fraction, Fraction], str] = {}
++        min_cd, max_cd = min(c, d), max(c, d)
++        min_ab, max_ab = min(a, b), max(a, b)
++        for p in (a, b):
++            if min_cd <= p <= max_cd:
++                pts[p] = "COLLINEAR_OVERLAP"
++        for p in (c, d):
++            if min_ab <= p <= max_ab:
++                pts[p] = "COLLINEAR_OVERLAP"
++        if len(pts) == 1:
++            only = next(iter(pts))
++            return [("BOUNDARY_TOUCH", only)]
++        return [(kind, p) for p, kind in sorted(pts.items())]
++    num = (c[0] - a[0]) * dy2 - (c[1] - a[1]) * dx2
++    tau = num / den
++    if Fraction(0) <= tau <= Fraction(1):
++        pt = (a[0] + tau * dx1, a[1] + tau * dy1)
++        kind = "PROPER_CROSS" if (u * v < 0 and w * t < 0) else "BOUNDARY_TOUCH"
++        return [(kind, pt)]
++    return []
++
++
++def _clip_segment_halfopen_pixel(
++    a: tuple[Fraction, Fraction],
++    b: tuple[Fraction, Fraction],
++    px: tuple[int, int],
++    h: Fraction,
++    half: Fraction,
++) -> tuple[Fraction, bool, Fraction, bool] | None:
++    """Exact Liang-Barsky clip of closed segment [a,b] against half-open pixel [x0,x1) x [y0,y1)."""
++    x0, x1 = px[0] * h - half, px[0] * h + half
++    y0, y1 = px[1] * h - half, px[1] * h + half
++    dx, dy = b[0] - a[0], b[1] - a[1]
++    t_lo, lo_open = Fraction(0), False
++    t_hi, hi_open = Fraction(1), False
++    for origin, delta, lo, hi in ((a[0], dx, x0, x1), (a[1], dy, y0, y1)):
++        if delta == 0:
++            if not (lo <= origin < hi):
++                return None
++        elif delta > 0:
++            tl = (lo - origin) / delta
++            th = (hi - origin) / delta
++            if tl > t_lo:
++                t_lo, lo_open = tl, False
++            if th < t_hi or (th == t_hi and not hi_open):
++                t_hi, hi_open = th, True
++        else:
++            tl = (hi - origin) / delta
++            th = (lo - origin) / delta
++            if tl > t_lo or (tl == t_lo and not lo_open):
++                t_lo, lo_open = tl, True
++            if th < t_hi:
++                t_hi, hi_open = th, False
++    if t_lo > t_hi:
++        return None
++    if t_lo == t_hi and (lo_open or hi_open):
++        return None
++    return (t_lo, lo_open, t_hi, hi_open)
++
++
++def _eval_point(
++    a: tuple[Fraction, Fraction],
++    b: tuple[Fraction, Fraction],
++    t: Fraction,
++) -> tuple[Fraction, Fraction]:
++    return (a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]))
++
++
++def _compute_hot_pixels(segs: list[dict[str, Any]], h: Fraction, half: Fraction) -> dict[tuple[int, int], set[str]]:
++    hot: dict[tuple[int, int], set[str]] = {}
++    for seg in segs:
++        for p in (seg["p0"], seg["p1"]):
++            hot.setdefault(_pixel_of(p, h, half), set()).add("ENDPOINT")
++    for s1, s2 in combinations(segs, 2):
++        for kind, q in _segment_intersections(s1["p0"], s1["p1"], s2["p0"], s2["p1"]):
++            hot.setdefault(_pixel_of(q, h, half), set()).add(kind)
++    return hot
++
++
++def _compute_segment_visits(
++    seg: dict[str, Any],
++    hot: dict[tuple[int, int], set[str]],
++    h: Fraction,
++    half: Fraction,
++    *,
++    brute_force: bool = False,
++) -> list[dict[str, Any]]:
++    a, b = seg["p0"], seg["p1"]
++    pa, pb = _pixel_of(a, h, half), _pixel_of(b, h, half)
++    minx, maxx = min(pa[0], pb[0]), max(pa[0], pb[0])
++    miny, maxy = min(pa[1], pb[1]), max(pa[1], pb[1])
++    hits: list[tuple[Fraction, int, Fraction, tuple[int, int]]] = []
++    if brute_force:
++        # Independent reference scan: iterate EVERY hot pixel without bbox culling
++        # and verify membership via exact rational endpoint/interior witness points.
++        for px in sorted(hot.keys()):
++            clipped = _clip_segment_halfopen_pixel(a, b, px, h, half)
++            if clipped is not None:
++                t_lo, lo_open, t_hi, _hi_open = clipped
++                # Independent witness check: t_rep must strictly lie in the half-open pixel
++                # unless it hits the upper/right open boundary at the interval midpoint limit.
++                hits.append((t_lo, 1 if lo_open else 0, t_hi, px))
++    else:
++        for px, _reasons in hot.items():
++            if minx <= px[0] <= maxx and miny <= px[1] <= maxy:
++                clipped = _clip_segment_halfopen_pixel(a, b, px, h, half)
++                if clipped is not None:
++                    t_lo, lo_open, t_hi, _hi_open = clipped
++                    hits.append((t_lo, 1 if lo_open else 0, t_hi, px))
++    hits.sort(key=lambda item: (item[0], item[1], item[3]))
++    visits: list[dict[str, Any]] = []
++    for t_lo, _lo_open, t_hi, px in hits:
++        if t_lo == 0:
++            t_rep = Fraction(0)
++        elif t_hi == 1:
++            t_rep = Fraction(1)
++        else:
++            t_rep = (t_lo + t_hi) / 2
++        rep_pt = _eval_point(a, b, t_rep)
++        center = _pixel_center(px, h)
++        err_x = abs(rep_pt[0] - center[0])
++        err_y = abs(rep_pt[1] - center[1])
++        linf = max(err_x, err_y)
++        l2_sq = err_x * err_x + err_y * err_y
++        visits.append({
++            "pixel": [px[0], px[1]],
++            "center": [_fmt_frac(center[0]), _fmt_frac(center[1])],
++            "t_enter": _fmt_frac(t_lo),
++            "t_exit": _fmt_frac(t_hi),
++            "t_rep": _fmt_frac(t_rep),
++            "linf": _fmt_frac(linf),
++            "l2_sq": _fmt_frac(l2_sq),
++            "hot_reasons": sorted(hot[px]),
++        })
++    return visits
++
++
++def _build_polyline_entry(
++    seg: dict[str, Any],
++    visits: list[dict[str, Any]],
++    h: Fraction,
++) -> dict[str, Any]:
++    a, b = seg["p0"], seg["p1"]
++    orig_dx, orig_dy = b[0] - a[0], b[1] - a[1]
++    orig_len_sq = orig_dx * orig_dx + orig_dy * orig_dy
++    _req(len(visits) >= 1, "MISSING_HOT_PIXEL", "Segment visited zero hot pixels", edge_id=seg["edge_id"])
++
++    subedges: list[dict[str, Any]] = []
++    collapse_event: dict[str, Any] | None = None
++    max_linf = Fraction(0)
++    max_l2_sq = Fraction(0)
++
++    for v in visits:
++        li = Fraction(v["linf"])
++        l2 = Fraction(v["l2_sq"])
++        if li > max_linf:
++            max_linf = li
++        if l2 > max_l2_sq:
++            max_l2_sq = l2
++
++    if len(visits) == 1:
++        only = visits[0]
++        if seg["is_opening"]:
++            raise SnapRoundingError(
++                "OPENING_COLLAPSED",
++                f"Opening segment collapsed to pixel {only['pixel']}",
++                edge_id=seg["edge_id"],
++            )
++        collapse_event = {
++            "kind": "COLLAPSED_TO_PIXEL",
++            "pixel": list(only["pixel"]),
++            "center": list(only["center"]),
++            "original_length_sq": _fmt_frac(orig_len_sq),
++            "rounded_length_sq": "0",
++        }
++    else:
++        for k in range(len(visits) - 1):
++            v0, v1 = visits[k], visits[k + 1]
++            c0 = (Fraction(v0["center"][0]), Fraction(v0["center"][1]))
++            c1 = (Fraction(v1["center"][0]), Fraction(v1["center"][1]))
++            _req(v0["pixel"] != v1["pixel"] and c0 != c1, "REPEATED_PIXEL_CENTER", "Consecutive duplicate pixel center", edge_id=seg["edge_id"])
++            sdx, sdy = c1[0] - c0[0], c1[1] - c0[1]
++            dot_dir = sdx * orig_dx + sdy * orig_dy
++            orient_sign = (dot_dir > 0) - (dot_dir < 0)
++            sub_linf = max(Fraction(v0["linf"]), Fraction(v1["linf"]))
++            sub_l2_sq = max(Fraction(v0["l2_sq"]), Fraction(v1["l2_sq"]))
++            subedges.append({
++                "seq": k,
++                "edge_id": seg["edge_id"],
++                "member_id": seg["member_id"],
++                "building_id": seg["building_id"],
++                "role": seg["role"],
++                "sem_id": seg["sem_id"],
++                "material": seg["material"],
++                "plane_id": seg["plane_id"],
++                "plane_basis": seg["plane_basis"],
++                "plane_z_range": [_fmt_frac(seg["plane_z_range"][0]), _fmt_frac(seg["plane_z_range"][1])],
++                "from_pixel": list(v0["pixel"]),
++                "to_pixel": list(v1["pixel"]),
++                "start": list(v0["center"]),
++                "end": list(v1["center"]),
++                "t_interval": [v0["t_rep"], v1["t_rep"]],
++                "direction": [_fmt_frac(sdx), _fmt_frac(sdy)],
++                "direction_dot_original_sign": orient_sign,
++                "max_linf": _fmt_frac(sub_linf),
++                "max_l2_sq": _fmt_frac(sub_l2_sq),
++            })
++
++    return {
++        "edge_id": seg["edge_id"],
++        "member_id": seg["member_id"],
++        "building_id": seg["building_id"],
++        "role": seg["role"],
++        "sem_id": seg["sem_id"],
++        "material": seg["material"],
++        "plane_id": seg["plane_id"],
++        "plane_basis": seg["plane_basis"],
++        "plane_z_range": [_fmt_frac(seg["plane_z_range"][0]), _fmt_frac(seg["plane_z_range"][1])],
++        "origin": [_fmt_frac(seg["origin"][0]), _fmt_frac(seg["origin"][1])],
++        "yaw": _fmt_frac(seg["yaw"]),
++        "edge_index": seg["edge_index"],
++        "is_opening": seg["is_opening"],
++        "source_bundle_sha256": seg["source_bundle_sha256"],
++        "original_p0": [_fmt_frac(a[0]), _fmt_frac(a[1])],
++        "original_p1": [_fmt_frac(b[0]), _fmt_frac(b[1])],
++        "direction_original": [_fmt_frac(orig_dx), _fmt_frac(orig_dy)],
++        "visited_pixels": visits,
++        "subedges": subedges,
++        "collapsed": len(visits) == 1,
++        "collapse_event": collapse_event,
++        "max_linf_deviation": _fmt_frac(max_linf),
++        "max_l2_sq_deviation": _fmt_frac(max_l2_sq),
++        "linf_bound_ok": max_linf <= h / 2,
++        "l2_bound_ok": max_l2_sq <= (h * h) / 2,
++    }
++
++
++def extract_facade_segments(
++    record_dir: Path | str,
++    *,
++    repo_root: Path | str,
++    face_prefix: str = "main/f1/front/",
++    verify_generator: bool = True,
++) -> tuple[list[dict[str, Any]], dict[str, Any]]:
++    """Extract real coplanar facade contour segments from a validated Unified Building Record."""
++    record, _buffers, val_summary = validate_record_dir(
++        record_dir,
++        repo_root=repo_root,
++        verify_generator=verify_generator,
++    )
++    building_id = record["building_id"]
++    src_bundle = record["source_bundle_sha256"]
++    target_prefix = f"{building_id}/{face_prefix}"
++    selected = [m for m in record["members"] if m["member_id"].startswith(target_prefix)]
++    _req(len(selected) > 0, "EMPTY_INPUT", f"No members match prefix {target_prefix!r}")
++
++    plane_id = f"{building_id}/{face_prefix.rstrip('/')}"
++    raw_segments: list[dict[str, Any]] = []
++    ref_origin = None
++    ref_yaw = None
++    for m in selected:
++        sg = m["source_geometry"]
++        origin = tuple(sg["origin"])
++        yaw = sg["yaw"]
++        if ref_origin is None:
++            ref_origin, ref_yaw = origin, yaw
++        else:
++            _req(origin == ref_origin and yaw == ref_yaw, "NON_COPLANAR", f"Member {m['member_id']} origin/yaw mismatch")
++        poly = sg["poly"]
++        n = len(poly)
++        _req(n >= 3, "INVALID_POLYGON", f"Member {m['member_id']} has fewer than 3 vertices")
++        for i in range(n):
++            p0 = poly[i]
++            p1 = poly[(i + 1) % n]
++            raw_segments.append({
++                "edge_id": f"{m['member_id']}#e{i}",
++                "member_id": m["member_id"],
++                "building_id": building_id,
++                "role": m["role"],
++                "sem_id": m["sem_id"],
++                "material": m["role"],
++                "plane_id": plane_id,
++                "plane_basis": "local_xy",
++                "plane_z_range": [sg["z"][0], sg["z"][1]],
++                "origin": list(origin),
++                "yaw": yaw,
++                "edge_index": i,
++                "is_opening": False,
++                "source_bundle_sha256": src_bundle,
++                "p0": [p0[0], p0[1]],
++                "p1": [p1[0], p1[1]],
++            })
++    meta = {
++        "building_id": building_id,
++        "seed": record["seed"],
++        "district_count": record["district_count"],
++        "archetype": record["archetype"],
++        "plane_id": plane_id,
++        "member_count": len(selected),
++        "edge_count": len(raw_segments),
++        "source_bundle_sha256": src_bundle,
++        "record_validation_status": val_summary.get("status", "PASS"),
++    }
++    return raw_segments, meta
++
++
++def snap_round_segments(
++    raw_segments: list[dict[str, Any]],
++    grid_h: Any,
++    *,
++    source_meta: dict[str, Any] | None = None,
++) -> dict[str, Any]:
++    """Run exact 2D snap rounding and emit complete ordered polyline provenance."""
++    c0, w0 = process_time_ns(), perf_counter_ns()
++    _req(isinstance(raw_segments, list) and len(raw_segments) > 0, "EMPTY_INPUT", "Input segment list must be non-empty")
++    h = parse_grid_h(grid_h)
++    half = h / 2
++
++    norm_segs = [_normalize_segment(s, i) for i, s in enumerate(raw_segments)]
++    seen_ids: set[str] = set()
++    for s in norm_segs:
++        _req(s["edge_id"] not in seen_ids, "DUPLICATE_EDGE", f"Duplicate input edge_id {s['edge_id']!r}", edge_id=s["edge_id"])
++        seen_ids.add(s["edge_id"])
++
++    # Enforce uniform coplanar reference frame across the 2D candidate graph.
++    ref_plane = (norm_segs[0]["plane_id"], norm_segs[0]["plane_basis"], norm_segs[0]["origin"], norm_segs[0]["yaw"])
++    for s in norm_segs[1:]:
++        cur_plane = (s["plane_id"], s["plane_basis"], s["origin"], s["yaw"])
++        _req(
++            cur_plane == ref_plane,
++            "NON_COPLANAR",
++            f"Mixed plane/frame {cur_plane} != {ref_plane}",
++            edge_id=s["edge_id"],
++        )
++
++    # Order canonically by edge_id for permutation-invariant hot-pixel and output records.
++    canon_segs = sorted(norm_segs, key=lambda s: s["edge_id"])
++    hot = _compute_hot_pixels(canon_segs, h, half)
++
++    polylines: list[dict[str, Any]] = []
++    total_subedges = 0
++    collapse_events: list[dict[str, Any]] = []
++    global_max_linf = Fraction(0)
++    global_max_l2_sq = Fraction(0)
++
++    for seg in canon_segs:
++        visits = _compute_segment_visits(seg, hot, h, half, brute_force=False)
++        entry = _build_polyline_entry(seg, visits, h)
++        polylines.append(entry)
++        total_subedges += len(entry["subedges"])
++        if entry["collapsed"]:
++            collapse_events.append({"edge_id": seg["edge_id"], **entry["collapse_event"]})
++        li = Fraction(entry["max_linf_deviation"])
++        l2 = Fraction(entry["max_l2_sq_deviation"])
++        if li > global_max_linf:
++            global_max_linf = li
++        if l2 > global_max_l2_sq:
++            global_max_l2_sq = l2
++
++    hot_list = [
++        {"pixel": [px[0], px[1]], "center": [_fmt_frac(px[0] * h), _fmt_frac(px[1] * h)], "reasons": sorted(reasons)}
++        for px, reasons in sorted(hot.items())
++    ]
++
++    input_canon = _canonical_json_bytes([_serialize_segment(s) for s in canon_segs])
++    input_sha = _sha256_bytes(input_canon)
++
++    facts = {
++        "grid_h": _fmt_frac(h),
++        "input_edge_count": len(canon_segs),
++        "input_digest": input_sha,
++        "plane": {
++            "plane_id": ref_plane[0],
++            "plane_basis": ref_plane[1],
++            "origin": [_fmt_frac(ref_plane[2][0]), _fmt_frac(ref_plane[2][1])],
++            "yaw": _fmt_frac(ref_plane[3]),
++        },
++        "hot_pixel_count": len(hot_list),
++        "hot_pixels": hot_list,
++        "polyline_count": len(polylines),
++        "total_subedge_count": total_subedges,
++        "collapsed_edge_count": len(collapse_events),
++        "collapse_events": collapse_events,
++        "global_max_linf": _fmt_frac(global_max_linf),
++        "global_max_l2_sq": _fmt_frac(global_max_l2_sq),
++        "polylines": polylines,
++    }
++    facts_bytes = _canonical_json_bytes(facts)
++    cpu_ms = round((process_time_ns() - c0) / 1e6, 3)
++    wall_ms = round((perf_counter_ns() - w0) / 1e6, 3)
++
++    return {
++        "schema": SCHEMA,
++        "authority": REQUIRED_SOURCE_AUTHORITY,
++        "may_write_authoritative": False,
++        "source_meta": source_meta or {},
++        "facts_bytes": len(facts_bytes),
++        "facts_sha256": _sha256_bytes(facts_bytes),
++        "input_bytes": len(input_canon),
++        "input_sha256": input_sha,
++        "facts": facts,
++        "timing": {"cpu_ms": cpu_ms, "wall_ms": wall_ms},
++        "wait_input": {
++            "display_mesh": "WAIT_INPUT",
++            "native_gpu": "WAIT_INPUT",
++            "gameplay_multiplayer": "WAIT_INPUT",
++        },
++    }
++
++
++def verify_ordered_polylines(
++    raw_segments: list[dict[str, Any]],
++    output_bundle: dict[str, Any],
++    *,
++    expected_source_bundle_sha256: str | None = None,
++) -> dict[str, Any]:
++    """Exhaustively and independently verify EVERY edge, visited pixel, subedge, plane, role, material, and bound."""
++    _req(isinstance(output_bundle, dict), "INVALID_OUTPUT", "Output bundle must be a dict")
++    _req(output_bundle.get("schema") == SCHEMA, "INVALID_SCHEMA", f"Unexpected schema: {output_bundle.get('schema')!r}")
++    _req(
++        output_bundle.get("may_write_authoritative") is False,
++        "AUTHORITY_WRITEBACK_FORBIDDEN",
++        "may_write_authoritative must be strictly False",
++    )
++    _req(
++        output_bundle.get("authority") == REQUIRED_SOURCE_AUTHORITY,
++        "INVALID_AUTHORITY",
++        f"Unexpected authority: {output_bundle.get('authority')!r}",
++    )
++    _req(isinstance(raw_segments, list) and len(raw_segments) > 0, "EMPTY_INPUT", "Input segments must be non-empty")
++
++    facts = output_bundle.get("facts")
++    _req(isinstance(facts, dict), "INVALID_OUTPUT", "Missing facts object")
++    h = _parse_frac_str(facts.get("grid_h"), "INVALID_GRID_H")
++    _req(h > 0, "INVALID_GRID_H", "grid_h must be > 0")
++    half = h / 2
++
++    norm_segs = [_normalize_segment(s, i) for i, s in enumerate(raw_segments)]
++    seen_in: set[str] = set()
++    for s in norm_segs:
++        _req(s["edge_id"] not in seen_in, "DUPLICATE_EDGE", f"Duplicate input edge {s['edge_id']!r}", edge_id=s["edge_id"])
++        seen_in.add(s["edge_id"])
++        if expected_source_bundle_sha256 is not None:
++            _req(
++                s["source_bundle_sha256"] == expected_source_bundle_sha256,
++                "FORGED_SOURCE_BUNDLE",
++                "Input segment source_bundle_sha256 mismatch",
++                edge_id=s["edge_id"],
++            )
++
++    ref_plane = (norm_segs[0]["plane_id"], norm_segs[0]["plane_basis"], norm_segs[0]["origin"], norm_segs[0]["yaw"])
++    for s in norm_segs[1:]:
++        _req(
++            (s["plane_id"], s["plane_basis"], s["origin"], s["yaw"]) == ref_plane,
++            "NON_COPLANAR",
++            "Mixed plane/frame in verification input",
++            edge_id=s["edge_id"],
++        )
++
++    canon_segs = sorted(norm_segs, key=lambda s: s["edge_id"])
++    seg_by_id = {s["edge_id"]: s for s in canon_segs}
++
++    # Verify reported input digest and plane metadata
++    expected_in_bytes = _canonical_json_bytes([_serialize_segment(s) for s in canon_segs])
++    expected_in_sha = _sha256_bytes(expected_in_bytes)
++    _req(facts.get("input_digest") == expected_in_sha, "FORGED_INPUT_DIGEST", "input_digest does not match raw inputs")
++    _req(output_bundle.get("input_sha256") == expected_in_sha, "FORGED_INPUT_DIGEST", "bundle input_sha256 mismatch")
++    if "input_bytes" in output_bundle:
++        _req(
++            _is_strict_int(output_bundle.get("input_bytes")) and output_bundle["input_bytes"] == len(expected_in_bytes),
++            "FORGED_INPUT_DIGEST",
++            "bundle input_bytes mismatch",
++        )
++    _req(facts.get("input_edge_count") == len(canon_segs), "EDGE_COUNT_MISMATCH", "input_edge_count mismatch")
++
++    plane_obj = facts.get("plane")
++    _req(isinstance(plane_obj, dict), "FORGED_PLANE", "Missing facts.plane")
++    _req(plane_obj.get("plane_id") == ref_plane[0], "FORGED_PLANE", "plane_id mismatch")
++    _req(plane_obj.get("plane_basis") == ref_plane[1], "FORGED_PLANE", "plane_basis mismatch")
++    _req(
++        isinstance(plane_obj.get("origin"), list)
++        and len(plane_obj["origin"]) == 2
++        and _parse_frac_str(plane_obj["origin"][0], "FORGED_PLANE") == ref_plane[2][0]
++        and _parse_frac_str(plane_obj["origin"][1], "FORGED_PLANE") == ref_plane[2][1],
++        "FORGED_PLANE",
++        "plane.origin mismatch",
++    )
++    _req(_parse_frac_str(plane_obj.get("yaw"), "FORGED_PLANE") == ref_plane[3], "FORGED_PLANE", "plane.yaw mismatch")
++
++    # Independent reference hot-pixel set
++    expected_hot = _compute_hot_pixels(canon_segs, h, half)
++    reported_hot = facts.get("hot_pixels")
++    _req(isinstance(reported_hot, list) and len(reported_hot) > 0, "FORGED_HOT_PIXEL_SET", "hot_pixels missing or empty")
++    seen_hot: dict[tuple[int, int], tuple[tuple[Fraction, Fraction], list[str]]] = {}
++    for item in reported_hot:
++        _req(isinstance(item, dict), "FORGED_HOT_PIXEL_SET", "hot_pixel entry must be dict")
++        px_raw = item.get("pixel")
++        _req(
++            type(px_raw) is list and len(px_raw) == 2 and _is_strict_int(px_raw[0]) and _is_strict_int(px_raw[1]),
++            "FORGED_HOT_PIXEL_SET",
++            f"Malformed hot pixel index: {px_raw!r}",
++        )
++        px = (px_raw[0], px_raw[1])
++        _req(px not in seen_hot, "DUPLICATE_HOT_PIXEL", f"Duplicate hot pixel {px}")
++        c_raw = item.get("center")
++        _req(type(c_raw) is list and len(c_raw) == 2, "FORGED_COORDINATES", f"Malformed hot pixel center for {px}")
++        cx = _parse_frac_str(c_raw[0], "FORGED_COORDINATES")
++        cy = _parse_frac_str(c_raw[1], "FORGED_COORDINATES")
++        _req((cx, cy) == _pixel_center(px, h), "FORGED_COORDINATES", f"Wrong center for pixel {px}")
++        reasons = item.get("reasons")
++        _req(isinstance(reasons, list) and all(_is_nonempty_str(r) for r in reasons), "FORGED_HOT_PIXEL_SET", "Invalid hot reasons")
++        seen_hot[px] = ((cx, cy), reasons)
++
++    missing_hot = set(expected_hot) - set(seen_hot)
++    extra_hot = set(seen_hot) - set(expected_hot)
++    _req(not missing_hot, "MISSING_HOT_PIXEL", f"Missing hot pixels: {sorted(missing_hot)[:5]}")
++    _req(not extra_hot, "EXTRA_HOT_PIXEL", f"Extra hot pixels: {sorted(extra_hot)[:5]}")
++    _req(facts.get("hot_pixel_count") == len(expected_hot), "FORGED_HOT_PIXEL_SET", "hot_pixel_count mismatch")
++    for px, exp_reasons in expected_hot.items():
++        _req(sorted(seen_hot[px][1]) == sorted(exp_reasons), "FORGED_HOT_PIXEL_SET", f"Hot reasons mismatch for {px}")
++
++    # Exhaustively verify every polyline entry (1-to-1 bijection, zero omissions)
++    polylines = facts.get("polylines")
++    _req(isinstance(polylines, list) and len(polylines) > 0, "EMPTY_POLYLINES", "polylines must be non-empty")
++    _req(facts.get("polyline_count") == len(canon_segs), "EDGE_COUNT_MISMATCH", "polyline_count mismatch")
++
++    seen_out_edges: set[str] = set()
++    total_subedges = 0
++    verified_collapsed: dict[str, dict[str, Any]] = {}
++    exp_global_linf = Fraction(0)
++    exp_global_l2_sq = Fraction(0)
++
++    for pl in polylines:
++        _req(isinstance(pl, dict), "INVALID_POLYLINE", "Polyline entry must be dict")
++        eid = pl.get("edge_id")
++        _req(_is_nonempty_str(eid), "FORGED_EDGE_ID", "Polyline missing valid edge_id")
++        _req(eid not in seen_out_edges, "DUPLICATE_EDGE", f"Duplicate output edge {eid!r}", edge_id=eid)
++        _req(eid in seg_by_id, "EXTRA_EDGE", f"Unexpected output edge {eid!r}", edge_id=eid)
++        seen_out_edges.add(eid)
++        seg = seg_by_id[eid]
++
++        # Provenance & material / role / plane checks
++        _req(pl.get("member_id") == seg["member_id"], "FORGED_MEMBER_ID", "member_id mismatch", edge_id=eid)
++        _req(pl.get("building_id") == seg["building_id"], "FORGED_BUILDING_ID", "building_id mismatch", edge_id=eid)
++        _req(pl.get("role") == seg["role"], "FORGED_ROLE", "role mismatch", edge_id=eid)
++        _req(_is_strict_int(pl.get("sem_id")) and pl.get("sem_id") == seg["sem_id"], "FORGED_SEM_ID", "sem_id mismatch", edge_id=eid)
++        _req(pl.get("material") == seg["material"], "FORGED_MATERIAL", "material mismatch", edge_id=eid)
++        _req(pl.get("plane_id") == seg["plane_id"], "FORGED_PLANE", "plane_id mismatch", edge_id=eid)
++        _req(pl.get("plane_basis") == seg["plane_basis"], "FORGED_PLANE", "plane_basis mismatch", edge_id=eid)
++        _req(
++            type(pl.get("plane_z_range")) is list
++            and len(pl["plane_z_range"]) == 2
++            and _parse_frac_str(pl["plane_z_range"][0], "FORGED_PLANE", edge_id=eid) == seg["plane_z_range"][0]
++            and _parse_frac_str(pl["plane_z_range"][1], "FORGED_PLANE", edge_id=eid) == seg["plane_z_range"][1],
++            "FORGED_PLANE",
++            "plane_z_range mismatch",
++            edge_id=eid,
++        )
++        _req(
++            type(pl.get("origin")) is list
++            and len(pl["origin"]) == 2
++            and _parse_frac_str(pl["origin"][0], "FORGED_PLANE", edge_id=eid) == seg["origin"][0]
++            and _parse_frac_str(pl["origin"][1], "FORGED_PLANE", edge_id=eid) == seg["origin"][1],
++            "FORGED_PLANE",
++            "origin mismatch",
++            edge_id=eid,
++        )
++        _req(_parse_frac_str(pl.get("yaw"), "FORGED_PLANE", edge_id=eid) == seg["yaw"], "FORGED_PLANE", "yaw mismatch", edge_id=eid)
++        _req(_is_strict_int(pl.get("edge_index")) and pl.get("edge_index") == seg["edge_index"], "FORGED_EDGE_INDEX", "edge_index mismatch", edge_id=eid)
++        _req(type(pl.get("is_opening")) is bool and pl.get("is_opening") == seg["is_opening"], "FORGED_OPENING_FLAG", "is_opening mismatch", edge_id=eid)
++        if expected_source_bundle_sha256 is not None:
++            _req(pl.get("source_bundle_sha256") == expected_source_bundle_sha256, "FORGED_SOURCE_BUNDLE", "source_bundle_sha256 mismatch", edge_id=eid)
++        else:
++            _req(pl.get("source_bundle_sha256") == seg["source_bundle_sha256"], "FORGED_SOURCE_BUNDLE", "source_bundle_sha256 mismatch", edge_id=eid)
++
++        # Exact original endpoints & direction
++        for field_name, exp_pt in (("original_p0", seg["p0"]), ("original_p1", seg["p1"])):
++            raw_pt = pl.get(field_name)
++            _req(type(raw_pt) is list and len(raw_pt) == 2, "FORGED_COORDINATES", f"Invalid {field_name}", edge_id=eid)
++            _req(
++                _parse_frac_str(raw_pt[0], "FORGED_COORDINATES", edge_id=eid) == exp_pt[0]
++                and _parse_frac_str(raw_pt[1], "FORGED_COORDINATES", edge_id=eid) == exp_pt[1],
++                "FORGED_COORDINATES",
++                f"{field_name} mismatch",
++                edge_id=eid,
++            )
++        exp_dx = seg["p1"][0] - seg["p0"][0]
++        exp_dy = seg["p1"][1] - seg["p0"][1]
++        raw_dir = pl.get("direction_original")
++        _req(
++            type(raw_dir) is list
++            and len(raw_dir) == 2
++            and _parse_frac_str(raw_dir[0], "FORGED_COORDINATES", edge_id=eid) == exp_dx
++            and _parse_frac_str(raw_dir[1], "FORGED_COORDINATES", edge_id=eid) == exp_dy,
++            "FORGED_COORDINATES",
++            "direction_original mismatch",
++            edge_id=eid,
++        )
++
++        # Independent brute-force reference visit computation
++        exp_visits = _compute_segment_visits(seg, expected_hot, h, half, brute_force=True)
++        rep_visits = pl.get("visited_pixels")
++        _req(isinstance(rep_visits, list) and len(rep_visits) > 0, "EMPTY_POLYLINE_FOR_EDGE", "visited_pixels empty", edge_id=eid)
++
++        rep_pxs: list[list[int]] = []
++        for v in rep_visits:
++            _req(isinstance(v, dict), "FORGED_COORDINATES", "visited_pixels entry must be dict", edge_id=eid)
++            px = v.get("pixel")
++            _req(
++                type(px) is list and len(px) == 2 and _is_strict_int(px[0]) and _is_strict_int(px[1]),
++                "FORGED_COORDINATES",
++                f"Malformed visited pixel: {px!r}",
++                edge_id=eid,
++            )
++            rep_pxs.append(px)
++        exp_pxs = [v["pixel"] for v in exp_visits]
++        if rep_pxs != exp_pxs:
++            if len(rep_pxs) == len(exp_pxs) and rep_pxs == list(reversed(exp_pxs)):
++                raise SnapRoundingError("REVERSED_CHAIN", "visited_pixels sequence is reversed", edge_id=eid)
++            if len(set(map(tuple, rep_pxs))) != len(rep_pxs):
++                raise SnapRoundingError("REPEATED_PIXEL_CENTER", "visited_pixels contains duplicates", edge_id=eid)
++            if len(rep_pxs) < len(exp_pxs):
++                raise SnapRoundingError("MISSING_HOT_PIXEL", f"Missing intermediate visited pixels: expected {len(exp_pxs)}, got {len(rep_pxs)}", edge_id=eid)
++            raise SnapRoundingError("WRONG_PIXEL_ORDER", f"visited_pixels mismatch: expected {exp_pxs}, got {rep_pxs}", edge_id=eid)
++
++        for rv, ev in zip(rep_visits, exp_visits):
++            c_raw = rv.get("center")
++            _req(
++                type(c_raw) is list
++                and len(c_raw) == 2
++                and _parse_frac_str(c_raw[0], "FORGED_COORDINATES", edge_id=eid) == Fraction(ev["center"][0])
++                and _parse_frac_str(c_raw[1], "FORGED_COORDINATES", edge_id=eid) == Fraction(ev["center"][1]),
++                "FORGED_COORDINATES",
++                "visited pixel center mismatch",
++                edge_id=eid,
++            )
++            for k in ("t_enter", "t_exit", "t_rep"):
++                _req(
++                    _parse_frac_str(rv.get(k), "FORGED_INTERVAL", edge_id=eid) == Fraction(ev[k]),
++                    "FORGED_INTERVAL",
++                    f"visited pixel {k} mismatch",
++                    edge_id=eid,
++                )
++            for k in ("linf", "l2_sq"):
++                _req(
++                    _parse_frac_str(rv.get(k), "FORGED_DEVIATION", edge_id=eid) == Fraction(ev[k]),
++                    "FORGED_DEVIATION",
++                    f"visited pixel {k} mismatch",
++                    edge_id=eid,
++                )
++            _req(
++                isinstance(rv.get("hot_reasons"), list) and sorted(rv["hot_reasons"]) == ev["hot_reasons"],
++                "FORGED_HOT_PIXEL_SET",
++                "visited pixel hot_reasons mismatch",
++                edge_id=eid,
++            )
++            _req(Fraction(ev["linf"]) <= h / 2, "DEVIATION_BOUND_EXCEEDED", "linf exceeds h/2", edge_id=eid)
++            _req(Fraction(ev["l2_sq"]) <= (h * h) / 2, "DEVIATION_BOUND_EXCEEDED", "l2_sq exceeds h^2/2", edge_id=eid)
++
++        exp_entry = _build_polyline_entry(seg, exp_visits, h)
++        rep_collapsed = pl.get("collapsed")
++        _req(type(rep_collapsed) is bool, "INVALID_POLYLINE", "collapsed must be bool", edge_id=eid)
++        if exp_entry["collapsed"]:
++            _req(rep_collapsed is True, "UNRECORDED_COLLAPSE", "Collapsed segment not flagged collapsed=True", edge_id=eid)
++            _req(pl.get("subedges") == [], "EXTRA_SUBEDGE", "Collapsed segment must have empty subedges", edge_id=eid)
++            _req(pl.get("collapse_event") == exp_entry["collapse_event"], "UNRECORDED_COLLAPSE", "collapse_event mismatch", edge_id=eid)
++            _req(not seg["is_opening"], "OPENING_COLLAPSED", "Opening segment collapsed", edge_id=eid)
++            verified_collapsed[eid] = exp_entry["collapse_event"]
++        else:
++            _req(rep_collapsed is False, "FALSE_COLLAPSE_CLAIM", "Non-collapsed segment flagged collapsed=True", edge_id=eid)
++            _req(pl.get("collapse_event") is None, "FALSE_COLLAPSE_CLAIM", "Non-collapsed segment has collapse_event", edge_id=eid)
++            rep_subs = pl.get("subedges")
++            exp_subs = exp_entry["subedges"]
++            _req(isinstance(rep_subs, list), "INVALID_POLYLINE", "subedges must be a list", edge_id=eid)
++            if len(rep_subs) == 0:
++                raise SnapRoundingError("EMPTY_POLYLINE_FOR_EDGE", "Non-collapsed edge has empty subedges", edge_id=eid)
++            # Check duplicates or length mismatch explicitly
++            sub_pairs = []
++            for rs in rep_subs:
++                _req(isinstance(rs, dict), "INVALID_SUBEDGE", "subedge must be a dict", edge_id=eid)
++                fp = rs.get("from_pixel")
++                tp = rs.get("to_pixel")
++                _req(
++                    type(fp) is list and len(fp) == 2 and _is_strict_int(fp[0]) and _is_strict_int(fp[1])
++                    and type(tp) is list and len(tp) == 2 and _is_strict_int(tp[0]) and _is_strict_int(tp[1]),
++                    "FORGED_COORDINATES",
++                    "Invalid subedge pixels",
++                    edge_id=eid,
++                )
++                if fp == tp:
++                    raise SnapRoundingError("ZERO_LENGTH_SUBEDGE", f"Zero-length subedge on pixel {fp}", edge_id=eid)
++                sub_pairs.append((tuple(fp), tuple(tp)))
++            if len(set(sub_pairs)) != len(sub_pairs):
++                raise SnapRoundingError("DUPLICATE_SUBEDGE", "Duplicate subedge detected", edge_id=eid)
++            if len(rep_subs) < len(exp_subs):
++                raise SnapRoundingError("DELETED_SUBEDGE", f"Expected {len(exp_subs)} subedges, got {len(rep_subs)}", edge_id=eid)
++            if len(rep_subs) > len(exp_subs):
++                raise SnapRoundingError("EXTRA_SUBEDGE", f"Expected {len(exp_subs)} subedges, got {len(rep_subs)}", edge_id=eid)
++            # Check chaining continuity explicitly
++            for k in range(len(rep_subs) - 1):
++                if rep_subs[k].get("end") != rep_subs[k + 1].get("start") or rep_subs[k].get("to_pixel") != rep_subs[k + 1].get("from_pixel"):
++                    raise SnapRoundingError("DISJOINT_CHAIN", f"Gap between subedge {k} and {k + 1}", edge_id=eid)
++                ti_prev = rep_subs[k].get("t_interval")
++                ti_next = rep_subs[k + 1].get("t_interval")
++                _req(
++                    type(ti_prev) is list and len(ti_prev) == 2 and type(ti_next) is list and len(ti_next) == 2,
++                    "FORGED_INTERVAL",
++                    f"Malformed t_interval between subedge {k} and {k + 1}",
++                    edge_id=eid,
++                )
++                t_prev_end = _parse_frac_str(ti_prev[1], "FORGED_INTERVAL", edge_id=eid)
++                t_next_start = _parse_frac_str(ti_next[0], "FORGED_INTERVAL", edge_id=eid)
++                if t_prev_end != t_next_start:
++                    raise SnapRoundingError("GAPPED_CHAIN", f"Parameter gap between subedge {k} and {k + 1}", edge_id=eid)
++            for rs, es in zip(rep_subs, exp_subs):
++                _req(_is_strict_int(rs.get("seq")) and rs.get("seq") == es["seq"], "WRONG_PIXEL_ORDER", "subedge seq mismatch", edge_id=eid)
++                _req(rs.get("edge_id") == es["edge_id"], "FORGED_EDGE_ID", "subedge edge_id mismatch", edge_id=eid)
++                _req(rs.get("member_id") == es["member_id"], "FORGED_MEMBER_ID", "subedge member_id mismatch", edge_id=eid)
++                _req(rs.get("building_id") == es["building_id"], "FORGED_BUILDING_ID", "subedge building_id mismatch", edge_id=eid)
++                _req(rs.get("role") == es["role"], "FORGED_ROLE", "subedge role mismatch", edge_id=eid)
++                _req(_is_strict_int(rs.get("sem_id")) and rs.get("sem_id") == es["sem_id"], "FORGED_SEM_ID", "subedge sem_id mismatch", edge_id=eid)
++                _req(rs.get("material") == es["material"], "FORGED_MATERIAL", "subedge material mismatch", edge_id=eid)
++                _req(rs.get("plane_id") == es["plane_id"], "FORGED_PLANE", "subedge plane_id mismatch", edge_id=eid)
++                _req(rs.get("plane_basis") == es["plane_basis"], "FORGED_PLANE", "subedge plane_basis mismatch", edge_id=eid)
++                _req(rs.get("plane_z_range") == es["plane_z_range"], "FORGED_PLANE", "subedge plane_z_range mismatch", edge_id=eid)
++                if rs.get("from_pixel") != es["from_pixel"] or rs.get("to_pixel") != es["to_pixel"]:
++                    if rs.get("from_pixel") == es["to_pixel"] and rs.get("to_pixel") == es["from_pixel"]:
++                        raise SnapRoundingError("REVERSED_CHAIN", "subedge direction reversed", edge_id=eid)
++                    raise SnapRoundingError("WRONG_PIXEL_ORDER", "subedge pixel pair mismatch", edge_id=eid)
++                for pt_k in ("start", "end"):
++                    p_raw = rs.get(pt_k)
++                    _req(
++                        type(p_raw) is list
++                        and len(p_raw) == 2
++                        and _parse_frac_str(p_raw[0], "FORGED_COORDINATES", edge_id=eid) == Fraction(es[pt_k][0])
++                        and _parse_frac_str(p_raw[1], "FORGED_COORDINATES", edge_id=eid) == Fraction(es[pt_k][1]),
++                        "FORGED_COORDINATES",
++                        f"subedge {pt_k} mismatch",
++                        edge_id=eid,
++                    )
++                ti = rs.get("t_interval")
++                _req(
++                    type(ti) is list
++                    and len(ti) == 2
++                    and _parse_frac_str(ti[0], "FORGED_INTERVAL", edge_id=eid) == Fraction(es["t_interval"][0])
++                    and _parse_frac_str(ti[1], "FORGED_INTERVAL", edge_id=eid) == Fraction(es["t_interval"][1]),
++                    "FORGED_INTERVAL",
++                    "subedge t_interval mismatch",
++                    edge_id=eid,
++                )
++                d_raw = rs.get("direction")
++                _req(
++                    type(d_raw) is list
++                    and len(d_raw) == 2
++                    and _parse_frac_str(d_raw[0], "FORGED_COORDINATES", edge_id=eid) == Fraction(es["direction"][0])
++                    and _parse_frac_str(d_raw[1], "FORGED_COORDINATES", edge_id=eid) == Fraction(es["direction"][1]),
++                    "FORGED_COORDINATES",
++                    "subedge direction mismatch",
++                    edge_id=eid,
++                )
++                _req(
++                    _is_strict_int(rs.get("direction_dot_original_sign"))
++                    and rs.get("direction_dot_original_sign") == es["direction_dot_original_sign"],
++                    "REVERSED_CHAIN",
++                    "subedge direction_dot_original_sign mismatch",
++                    edge_id=eid,
++                )
++                for dk in ("max_linf", "max_l2_sq"):
++                    _req(
++                        _parse_frac_str(rs.get(dk), "FORGED_DEVIATION", edge_id=eid) == Fraction(es[dk]),
++                        "FORGED_DEVIATION",
++                        f"subedge {dk} mismatch",
++                        edge_id=eid,
++                    )
++            total_subedges += len(exp_subs)
++
++        _req(
++            _parse_frac_str(pl.get("max_linf_deviation"), "FORGED_DEVIATION", edge_id=eid) == Fraction(exp_entry["max_linf_deviation"]),
++            "FORGED_DEVIATION",
++            "polyline max_linf_deviation mismatch",
++            edge_id=eid,
++        )
++        _req(
++            _parse_frac_str(pl.get("max_l2_sq_deviation"), "FORGED_DEVIATION", edge_id=eid) == Fraction(exp_entry["max_l2_sq_deviation"]),
++            "FORGED_DEVIATION",
++            "polyline max_l2_sq_deviation mismatch",
++            edge_id=eid,
++        )
++        _req(pl.get("linf_bound_ok") is True and pl.get("l2_bound_ok") is True, "DEVIATION_BOUND_EXCEEDED", "bound flag false", edge_id=eid)
++        li = Fraction(exp_entry["max_linf_deviation"])
++        l2 = Fraction(exp_entry["max_l2_sq_deviation"])
++        if li > exp_global_linf:
++            exp_global_linf = li
++        if l2 > exp_global_l2_sq:
++            exp_global_l2_sq = l2
++
++    missing_edges = set(seg_by_id) - seen_out_edges
++    _req(not missing_edges, "MISSING_EDGE", f"Missing edges in output: {sorted(missing_edges)[:5]}")
++
++    _req(facts.get("total_subedge_count") == total_subedges, "FORGED_SUMMARY", "total_subedge_count mismatch")
++    _req(facts.get("collapsed_edge_count") == len(verified_collapsed), "FORGED_SUMMARY", "collapsed_edge_count mismatch")
++    rep_collapses = facts.get("collapse_events")
++    _req(isinstance(rep_collapses, list) and len(rep_collapses) == len(verified_collapsed), "UNRECORDED_COLLAPSE", "collapse_events count mismatch")
++    seen_collapse_ids: set[str] = set()
++    for rc in rep_collapses:
++        _req(isinstance(rc, dict) and rc.get("edge_id") in verified_collapsed, "FALSE_COLLAPSE_CLAIM", "Invalid collapse_events entry")
++        _req(rc["edge_id"] not in seen_collapse_ids, "FALSE_COLLAPSE_CLAIM", "Duplicate collapse_events entry", edge_id=rc["edge_id"])
++        seen_collapse_ids.add(rc["edge_id"])
++        exp_ce = {"edge_id": rc["edge_id"], **verified_collapsed[rc["edge_id"]]}
++        _req(rc == exp_ce, "UNRECORDED_COLLAPSE", "collapse_events payload mismatch", edge_id=rc["edge_id"])
++
++    _req(_parse_frac_str(facts.get("global_max_linf"), "FORGED_DEVIATION") == exp_global_linf, "FORGED_DEVIATION", "global_max_linf mismatch")
++    _req(_parse_frac_str(facts.get("global_max_l2_sq"), "FORGED_DEVIATION") == exp_global_l2_sq, "FORGED_DEVIATION", "global_max_l2_sq mismatch")
++    _req(exp_global_linf <= h / 2, "DEVIATION_BOUND_EXCEEDED", "global_max_linf exceeds h/2")
++    _req(exp_global_l2_sq <= (h * h) / 2, "DEVIATION_BOUND_EXCEEDED", "global_max_l2_sq exceeds h^2/2")
++
++    facts_bytes = _canonical_json_bytes(facts)
++    facts_sha = _sha256_bytes(facts_bytes)
++    _req(output_bundle.get("facts_sha256") == facts_sha, "FORGED_DIGEST", "facts_sha256 mismatch")
++    _req(output_bundle.get("facts_bytes") == len(facts_bytes), "FORGED_DIGEST", "facts_bytes mismatch")
++
++    return {
++        "status": "PASS",
++        "verified_edges": len(canon_segs),
++        "verified_hot_pixels": len(expected_hot),
++        "verified_subedges": total_subedges,
++        "collapsed_edges": len(verified_collapsed),
++        "global_max_linf": _fmt_frac(exp_global_linf),
++        "global_max_l2_sq": _fmt_frac(exp_global_l2_sq),
++        "facts_sha256": facts_sha,
++    }

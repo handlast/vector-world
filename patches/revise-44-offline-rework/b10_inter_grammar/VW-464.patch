@@ -1,0 +1,3797 @@
+diff --git a/docs/research/VW-464-INTERACTIVE-GRAMMAR.md b/docs/research/VW-464-INTERACTIVE-GRAMMAR.md
+new file mode 100644
+index 0000000..f3ebc8d
+--- /dev/null
++++ b/docs/research/VW-464-INTERACTIVE-GRAMMAR.md
+@@ -0,0 +1,108 @@
++# VW-464｜交互建筑语法与局部定制保留契约（OFFLINE_PREP）
++
++> **补丁来源说明**：本环境未附带历史邮件中的 `.patch` 附件，本交付为基于固定基线 `9b03fe4767bcee809bf2a7d79878bca23d84a215`（tree `0738805e6b949020a3b9575502c6ccff714609ed`）的**全新、自包含替代离线补丁**。未修改任何生产代码、原工具文件或 `docs/RESEARCH_TOOL_INDEX.md`。
++
++> **状态界定**
++> - **离线语法契约与独立 A/B/A**：`OFFLINE_PREP_PASS`（复用基线 R3 `tools/vw_toolchain/` 与未改动 `web/tw-buildings/city/*.mjs`，22/22 项正反例测试通过）。
++> - **浏览器 / 编辑器交互 UI**：`WAIT_INPUT`（无真实浏览器拖拽/拾取界面实测）。
++> - **原生 GPU / 屏幕像素 / 显存**：`WAIT_INPUT`（离线 CPU 验证不替代 GPU 计时或像素读回）。
++> - **联机多人同步 / 生产引擎接入 (`world_game.py`)**：`WAIT_INPUT`（不宣称原论文或本补丁实现联机同步）。
++
++---
++
++## 1. 研究来源与设计原则
++
++- **参考论文**：Markus Lipp, Peter Wonka, Michael Wimmer (2008), *Interactive Visual Editing of Grammars for Procedural Architecture*, ACM TOG 27(3), 102:1–10, DOI [10.1145/1360612.1360701](https://doi.org/10.1145/1360612.1360701), [TU Wien 项目页](https://www.cg.tuwien.ac.at/research/publications/2008/LIPP-2008-IEV/)。不复制论文图或源码。
++- **Tiny Glade 启发**：公开学习“直接操作轮廓/体量 + 重新生成时保留局部手工定制”的建造体验理念，不猜测闭源实现，不改现有死斗玩法。
++- **复用基线与 SSOT**：直接复用未改动的 `web/tw-buildings/city/{district,grammar,bake,palette}.mjs`、`tools/vw_toolchain/capture_building.mjs` 与 `tools/vw_toolchain/ir_validator.py:validate_record_dir`（完整 8 文件源哈希、单源单汇 DAG、7 个小端二进制类型数组、`index < vertex_count` 越界检查、闭合 2-流形半边拓扑、定向面双射及 `aSem.y` / `aUv` / `aCol` / `normal` 全属性校验）。所有输出标明 `may_write_authoritative = false`。
++
++---
++
++## 2. 20:53 与 21:02 复验缺陷逐项阻断对照
++
++| 历史缺陷（20:53 / 21:02 回执） | 本替代补丁的阻断机制 | 对应回归测试 |
++| --- | --- | --- |
++| 对同一 base 哈希两次、无真实 B/A2 | `run_seed_aba`、`run_width_edit_aba` 与 `run_interactive_edit_session` 强制分别启动独立 Node 子进程写入隔离目录；`verify_aba_captures` 检查路径/目录 inode/7 缓冲与 `record.json` 文件 inode 去重及 `capture_id` 唯一性 | `test_01`, `test_02`, `test_15`, `test_16` |
++| 重签 `index=999999` 仍 PASS | 强制调用基线 R3 `validate_record_dir` 检查 `index[i] < vertex_count`（不信任调用方哈希） | `test_10` |
++| 删除 A2 构件 / 改拓扑 / 伪 `building_id` / 伪源 | 基线 R3 `validate_record_dir` + `verify_generator=True`（以及编辑态独立 oracle）逐件绑定 `planDistrict` + `generateBuilding`、闭合流形拓扑与 8 个工作树源哈希 | `test_11`, `test_12`, `test_13`, `test_14` |
++| B 仅改内存 `role` 字典、无真实 7 缓冲几何变化 | `verify_aba_captures(..., require_all_buffers_changed=True)` 强制 B 相对 A1 **全部 7 个二进制缓冲**与 `geometry_summary` 均发生变化，且通过独立生成器或编辑重放 oracle 校验 | `test_17` |
++| 缺目标、空 base、跨 scene/building、全伪记录、NaN/Inf、bool-as-int、越权反写 | `validate_edit_plan`、`load_strict_json` 与基线 R3 联合阻断：严格键集、`type(v) is int`、`math.isfinite`、禁止 `macro`/`detail` 冒充角色、禁止 `AUTHORITATIVE`/`PHYSICS` 等写回标记 | `test_18`, `test_19`, `test_20`, `test_22` |
++| 局部修改在重新生成后静默丢失 / 冲突被静默吞掉 | `contract.py` 独立重放编辑并直接核验烘焙后 `aSem`/`aCol`/`record.json` 与 `edit_receipt.json`；显式区分 `CONFLICT_MISSING_TARGET`、`CONFLICT_AMBIGUOUS_LOCATOR`、`CONFLICT_VALUE_COLLISION` 与 `resolved_conflicts`（`dropped_silently == []`） | `test_06`, `test_07`, `test_08`, `test_21` |
++
++---
++
++## 3. 共享模板文件结构（零单楼特例）
++
++- `tools/vw_interactive_grammar_464/__init__.py`：Schema 常量、冲突码、严格类型/JSON 解析器与通用 `parse_member_id` 层次定位器（适配 `grammar.mjs` 全部构件命名规则）。
++- `tools/vw_interactive_grammar_464/capture_variant.mjs`：Node 22/24 离线捕获与真实 Three.js `bakeSector` 烘焙器。支持四类共享操作：
++  1. `drag_footprint`：修改真实 `lot` 边界（`frontage_w_delta_m`, `lot_depth_delta_m`），重新执行未改动 `generateBuilding(editedLot, seed)`；
++  2. `change_height`：绕 `lot.baseY` 单调缩放垂直坐标（保持接地锚点、凸性与绕序）；
++  3. `override_local`：精确 ID 或单目标语义定位（`tier/floor/face/kind/bay`），0 匹配报 `CONFLICT_MISSING_TARGET`，>1 匹配报 `CONFLICT_AMBIGUOUS_LOCATOR`；
++  4. `override_floor`：整层语义选择器（支持 `face="*"`），同属性异值按显式策略报 `CONFLICT_VALUE_COLLISION` 或写入审计 `resolved_conflicts`。
++- `tools/vw_interactive_grammar_464/contract.py`：严格 `edit_plan` 校验、独立 Node+Python 重放 oracle、复用基线 R3 的 `validate_variant_dir` 与 fail-closed `verify_aba_captures`。
++- `tools/vw_interactive_grammar_464/session.py`：独立 `run_seed_aba`、`run_width_edit_aba` 与完整编辑会话 `run_interactive_edit_session`（`A1 -> S1..S4 -> 单步撤销 -> 撤销至独立 A2 -> 从头重放 R1`）。
++- `tools/vw_interactive_grammar_464/__main__.py`：统一 CLI 入口。
++- `tests/test_vw_interactive_grammar_464.py`：22 项正例与对抗负例 `unittest`。
++
++**关于“小屋”对照对象的诚实说明**：当前基线 `web/tw-buildings/city/district.mjs` 仅包含 5 类东京都市建筑原型（`department`、`curtain_wall`、`office`、`shopfront`、`mansion`），**不含坡屋顶木质小屋**。本验证诚实选用当前城市中的窄面低层真实商住楼 **`nw_03`（`shopfront`, 4 层, `7.96m × 12.55m`, 201 件, `count=10`）** 作为第二栋对照建筑，与现代转角楼 **`nw_01`（`department`, 6 层, 387 件）** 共用完全相同的操作模板（`build_shared_edit_sequence`），零单楼分支特例，并额外在第三栋 `ne_03` 上验证通用性。
++
++---
++
++## 4. 实测数据（Node `v22.23.5` / Python `3.12.16` / Linux CPU 离线）
++
++固定 8 文件源码包摘要 `source_bundle_sha256`：`2f1341e4ac6e6bbb15a0a94b0d62c11138b11c6f1fd08bdb3ab033ec548a7bb0`。
++
++### 4.1 真实 R3 `nw_01` 跨种子 A1 / B(seed=17) / A2（`count=1`）
++
++| 阶段 | 种子 | 构件数 | 顶点数 | 三角数 | `record.json` 字节 | `record.json` SHA256 | 7 缓冲总字节 |
++| --- | ---: | ---: | ---: | ---: | ---: | --- | ---: |
++| A1 | 11 | 387 | 9,288 | 4,644 | 697,900 | `3bb9c72c22e633b39abfba5e4626b2fdffb0bf48bab9dfd6eb56386a08991b0c` | 631,584 |
++| B | 17 | 578 | 13,872 | 6,936 | 1,041,319 | `c4de17d0e8e51fbad7f1da771a8acc64611fca6b77ad0d8af3d4489d72b4f410` | 943,296 |
++| A2 | 11 | 387 | 9,288 | 4,644 | 697,900 | `3bb9c72c22e633b39abfba5e4626b2fdffb0bf48bab9dfd6eb56386a08991b0c` | 631,584 |
++
++结果：A1 与 A2 `record.json` 及全部 7 个二进制缓冲逐字节相等；B 与 A1 **7/7** 缓冲不同。
++
++### 4.2 真实几何宽度编辑 A1 / B(frontage `+2.0m`) / A2（`nw_01`, `seed=11, count=1`）
++
++| 阶段 | 构件数 | 顶点数 | 三角数 | `record.json` 字节 | `record.json` SHA256 | 7 缓冲总字节 | Oracle 变更统计 |
++| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
++| A1 | 387 | 9,288 | 4,644 | 697,900 | `3bb9c72c22e633b39abfba5e4626b2fdffb0bf48bab9dfd6eb56386a08991b0c` | 631,584 | — |
++| B | 423 | 10,152 | 5,076 | 762,704 | `41cc4b3de430bf0b2fd3965fc0f37977bf82a7180fbf0e88077090ec378939c1` | 690,336 | modified=384, untouched=2, added=37, removed=1 (`nw_01/gf/front/mul2`) |
++| A2 | 387 | 9,288 | 4,644 | 697,900 | `3bb9c72c22e633b39abfba5e4626b2fdffb0bf48bab9dfd6eb56386a08991b0c` | 631,584 | — |
++
++结果：A1 与 A2 逐字节一致；B 与 A1 **7/7** 缓冲不同，AABB Z 跨度精确扩张 `[-24.592, -8.378] -> [-25.592, -7.378]`。
++
++### 4.3 共享模板完整编辑会话（`count=10, seed=11`）
++
++序列：`S1 drag_footprint(+2.0m)` -> `S2 change_height(×1.15)` -> `S3 override_local(main/f2/front/win1: color_hex=0x62B8E8, room=0.12)` -> `S4 override_floor(main/f2/front/win*: emis=0.88)` -> 单步撤销（与 S3 逐字节一致） -> 撤销至独立 A2（与 A1 7/7 缓冲一致） -> 全量重放 R1（与 S4 7/7 缓冲一致）。
++
++| 建筑 | 原型 | A1 构件数 / 字节 | S4 构件数 / 字节 | S2 高度变化 (`aabb_hi.y`) | 保留定制数 | 冲突数 | 单步 Node 耗时范围 |
++| --- | --- | --- | --- | --- | ---: | ---: | --- |
++| `nw_01` | `department` | 387 / 697,901B (`631,584B` bin) | 423 / 764,309B (`d1b4f19c0412...`) | `28.355m -> 32.584m`（底锚 `0.160m`） | 6（2 local + 4 floor） | 0 | 240.7–290.3 ms |
++| `nw_03` | `shopfront` | 201 / 361,870B (`328,032B` bin) | 209 / 376,551B (`e9cca19c4193...`) | `16.381m -> 18.814m`（底锚 `0.160m`） | 5（2 local + 3 floor） | 0 | 186.5–277.3 ms |
++
++跨种子/缩宽冲突实测（`test_06`, `test_07`, `test_08`）：
++- `nw_01` 切到 `seed=17`：`win1` 存活并保留 3 项定制（`emis`/`room`/`color_hex` 在二进制 `aSem`/`aCol` 直接核验）；`nw_01/blade/front/1/face` 消失并显式上报 `CONFLICT_MISSING_TARGET`（`allow_conflicts=False` 时 fail-closed）。
++- `nw_01` `+2.0m`：`nw_01/gf/front/mul2` 因开间从 3 增至 4 转为门洞而消失，显式报 `CONFLICT_MISSING_TARGET`。
++- `nw_03` `-3.0m`：201 -> 158 件，`nw_03/gf/front/glass2` 消失，显式报 `CONFLICT_MISSING_TARGET`。
++- 同层/局部同改 `emis` 异值：默认 `report_conflict` 显式上报 `CONFLICT_VALUE_COLLISION`；`local_wins` 写入审计 `resolved_conflicts`；`error` 立即阻断。
++- 单目标语义选择器命中 3 扇窗：显式报 `CONFLICT_AMBIGUOUS_LOCATOR`，拒绝猜测。
++
++---
++
++## 5. 复跑命令（仓库根目录执行）
++
++```sh
++python3 -B -m unittest tests/test_vw_interactive_grammar_464.py -v
++python3 -B -m tools.vw_interactive_grammar_464 --demo --out-dir /tmp/vw464_demo
++python3 -B -m tools.vw_interactive_grammar_464 --aba-seed --building nw_01 --seed 11 --b-seed 17 --count 1 --out-dir /tmp/vw464_seed_aba
++python3 -B -m tools.vw_interactive_grammar_464 --aba-width --building nw_01 --seed 11 --count 1 --width-delta 2.0 --out-dir /tmp/vw464_width_aba
++```
++
++---
++
++## 6. 限制与回退路径
++
++- **WAIT_INPUT**：浏览器拖拽/拾取编辑器 UI、原生 GPU timer 与屏幕像素、联机多人冲突协商/同步、与 `world_game.py` 碰撞/破坏系统的生产接入。
++- **已知边界**：当前 `change_height` 仅执行绕 `baseY` 的严格正比例缩放（`[0.5, 2.5]`），未改写 `grammar.mjs` 增加任意增删楼层参数；`drag_footprint` 仅做对称 `frontageW`/`lotDepth` 边界调整（`[4.0, 80.0]m`）。
++- **零侵入回退**：删除 `tools/vw_interactive_grammar_464/`、`tests/test_vw_interactive_grammar_464.py` 与 `docs/research/VW-464-INTERACTIVE-GRAMMAR.md` 即可 100% 恢复基线 `9b03fe4767bcee809bf2a7d79878bca23d84a215`。
+diff --git a/tests/test_vw_interactive_grammar_464.py b/tests/test_vw_interactive_grammar_464.py
+new file mode 100644
+index 0000000..1a040f1
+--- /dev/null
++++ b/tests/test_vw_interactive_grammar_464.py
+@@ -0,0 +1,720 @@
++"""Comprehensive positive & adversarial regression suite for VW-464.
++
++Reuses real baseline `tools/vw_toolchain/` captures (R3 `nw_01` seed=11 & seed=17,
++plus real low-rise `nw_03` shopfront at count=10) and `ir_validator.validate_record_dir`.
++Blocks EVERY defect flagged in the 20:53 and 21:02 review notes.
++"""
++
++from __future__ import annotations
++
++import array
++import copy
++import hashlib
++import json
++import math
++import os
++import shutil
++import subprocess
++import sys
++import tempfile
++import unittest
++from pathlib import Path
++
++REPO_ROOT = Path(__file__).resolve().parents[1]
++if str(REPO_ROOT) not in sys.path:
++    sys.path.insert(0, str(REPO_ROOT))
++
++from tools.vw_interactive_grammar_464 import (
++    CONFLICT_AMBIGUOUS_LOCATOR,
++    CONFLICT_MISSING_TARGET,
++    CONFLICT_VALUE_COLLISION,
++    EDIT_PLAN_SCHEMA,
++    EXPECTED_BUFFER_NAMES,
++    GrammarContractError,
++    load_strict_json,
++)
++from tools.vw_interactive_grammar_464.contract import (
++    validate_edit_plan,
++    validate_variant_dir,
++    verify_aba_captures,
++)
++from tools.vw_interactive_grammar_464.session import (
++    capture_base_building,
++    capture_variant_building,
++    make_edit_plan,
++    run_interactive_edit_session,
++    run_seed_aba,
++    run_width_edit_aba,
++)
++from tools.vw_toolchain.adapters.base import detect_node_binary
++
++
++def _sha256_bytes(b: bytes) -> str:
++    return hashlib.sha256(b).hexdigest()
++
++
++def _resign_buffer_and_record(rec_dir: Path, buf_name: str, new_bytes: bytes) -> dict:
++    """Re-sign buffer SHA256/bytes AND record.json metadata so naive hash-only gates would pass."""
++    rpath = rec_dir / "record.json"
++    rec = json.loads(rpath.read_text(encoding="utf-8"))
++    meta = rec["buffers"][buf_name]
++    (rec_dir / meta["path"]).write_bytes(new_bytes)
++    meta["bytes"] = len(new_bytes)
++    meta["sha256"] = _sha256_bytes(new_bytes)
++    rpath.write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
++    return rec
++
++
++def _copy_dir_with_new_capture_id(src: Path, dst: Path, new_cid: str) -> None:
++    shutil.copytree(src, dst)
++    for meta_name in ("run_meta.json", "edit_receipt.json"):
++        mp = dst / meta_name
++        if mp.is_file():
++            data = json.loads(mp.read_text(encoding="utf-8"))
++            data["capture_id"] = new_cid
++            mp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
++
++
++class TestVW464InteractiveGrammar(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls) -> None:
++        cls._td = tempfile.TemporaryDirectory(prefix="vw464_test_")
++        cls.tmp = Path(cls._td.name)
++        cls.node_bin, cls.node_ver = detect_node_binary()
++
++        # Real independent base captures reused across read-only negative mutation tests
++        cls.base_a1 = cls.tmp / "shared_A1"
++        cls.base_b_seed17 = cls.tmp / "shared_B_seed17"
++        cls.base_a2 = cls.tmp / "shared_A2"
++        capture_base_building(
++            repo_root=REPO_ROOT, out_dir=cls.base_a1, building_id="nw_01",
++            seed=11, count=1, role_label="A1", node_bin=cls.node_bin,
++        )
++        capture_base_building(
++            repo_root=REPO_ROOT, out_dir=cls.base_b_seed17, building_id="nw_01",
++            seed=17, count=1, role_label="B", node_bin=cls.node_bin,
++        )
++        capture_base_building(
++            repo_root=REPO_ROOT, out_dir=cls.base_a2, building_id="nw_01",
++            seed=11, count=1, role_label="A2", node_bin=cls.node_bin,
++        )
++
++    @classmethod
++    def tearDownClass(cls) -> None:
++        cls._td.cleanup()
++
++    # ---------------- POSITIVE TESTS ----------------
++
++    def test_01_real_r3_seed17_aba_all_7_buffers(self) -> None:
++        res = run_seed_aba(
++            repo_root=REPO_ROOT,
++            out_dir=self.tmp / "aba_seed",
++            building_id="nw_01",
++            a_seed=11,
++            b_seed=17,
++            count=1,
++        )
++        self.assertTrue(res["ok"])
++        self.assertEqual(res["summary"]["A1"]["member_count"], 387)
++        self.assertEqual(res["summary"]["B"]["member_count"], 578)
++        self.assertEqual(res["summary"]["A2"]["member_count"], 387)
++        self.assertTrue(res["checks"]["a1_equals_a2_record_sha256"])
++        self.assertTrue(res["checks"]["a1_equals_a2_all_7_buffers"])
++        self.assertEqual(res["checks"]["b_changed_buffer_count"], 7)
++
++    def test_02_real_width_plus_2m_aba_all_7_buffers(self) -> None:
++        res = run_width_edit_aba(
++            repo_root=REPO_ROOT,
++            out_dir=self.tmp / "aba_width",
++            building_id="nw_01",
++            seed=11,
++            count=1,
++            frontage_w_delta_m=2.0,
++        )
++        self.assertTrue(res["ok"])
++        self.assertEqual(res["summary"]["A1"]["member_count"], 387)
++        self.assertEqual(res["summary"]["B"]["member_count"], 423)
++        self.assertEqual(res["summary"]["A2"]["member_count"], 387)
++        self.assertEqual(res["checks"]["b_changed_buffer_count"], 7)
++        self.assertTrue(res["checks"]["a1_equals_a2_all_7_buffers"])
++        counts = res["summary"]["B"]["oracle"]["counts"]
++        self.assertEqual(counts["added_member_count"], 37)
++        self.assertEqual(counts["removed_member_count"], 1)
++        self.assertGreater(counts["untouched_member_count"], 0)
++        self.assertGreater(counts["modified_member_count"], 0)
++
++    def test_03_shared_template_modern_nw01_session(self) -> None:
++        res = run_interactive_edit_session(
++            repo_root=REPO_ROOT,
++            out_dir=self.tmp / "session_nw01",
++            building_id="nw_01",
++            seed=11,
++            district_count=10,
++        )
++        self.assertTrue(res["ok"])
++        self.assertEqual(res["archetype"], "department")
++        self.assertEqual(res["base_A1"]["member_count"], 387)
++        self.assertTrue(res["checks"]["undo_one_step_byte_exact"])
++        self.assertTrue(res["checks"]["undo_to_base_a1_eq_a2_all_7_buffers"])
++        self.assertTrue(res["checks"]["reapply_matches_final_all_7_buffers"])
++        self.assertTrue(res["checks"]["final_b_changed_all_7_buffers"])
++        self.assertEqual(res["checks"]["conflict_count"], 0)
++        # Floor 2 front gains a 4th bay after +2.0m widening: win0..win3 -> 2 local + 4 floor = 6 overrides preserved
++        self.assertEqual(res["checks"]["preserved_override_count"], 6)
++        self.assertGreater(res["steps"][1]["aabb_hi"][1], res["base_A1"]["aabb_hi"][1])
++        self.assertAlmostEqual(res["steps"][1]["aabb_lo"][1], res["base_A1"]["aabb_lo"][1], places=5)
++
++    def test_04_shared_template_small_nw03_shopfront_session(self) -> None:
++        res = run_interactive_edit_session(
++            repo_root=REPO_ROOT,
++            out_dir=self.tmp / "session_nw03",
++            building_id="nw_03",
++            seed=11,
++            district_count=10,
++        )
++        self.assertTrue(res["ok"])
++        self.assertEqual(res["archetype"], "shopfront")
++        self.assertEqual(res["base_A1"]["member_count"], 201)
++        self.assertEqual(res["steps"][0]["member_count"], 209)
++        self.assertTrue(res["checks"]["undo_one_step_byte_exact"])
++        self.assertTrue(res["checks"]["undo_to_base_a1_eq_a2_all_7_buffers"])
++        self.assertTrue(res["checks"]["reapply_matches_final_all_7_buffers"])
++        self.assertTrue(res["checks"]["final_b_changed_all_7_buffers"])
++        self.assertEqual(res["checks"]["conflict_count"], 0)
++        self.assertGreaterEqual(res["checks"]["preserved_override_count"], 5)
++
++    def test_05_third_building_ne03_confirms_no_special_cases(self) -> None:
++        res = run_width_edit_aba(
++            repo_root=REPO_ROOT,
++            out_dir=self.tmp / "aba_ne03",
++            building_id="ne_03",
++            seed=11,
++            count=10,
++            frontage_w_delta_m=2.0,
++        )
++        self.assertTrue(res["ok"])
++        self.assertEqual(res["checks"]["b_changed_buffer_count"], 7)
++
++    def test_06_override_preserved_across_seed17_regen_and_missing_target_flagged(self) -> None:
++        # On nw_01: main/f2/front/win1 survives under seed=17, while blade/front/1/face disappears!
++        plan = make_edit_plan(
++            building_id="nw_01",
++            seed=17,
++            district_count=1,
++            operations=[
++                {
++                    "op_id": "op_keep_win",
++                    "op": "override_local",
++                    "target_building_id": "nw_01",
++                    "locator": {"building_id": "nw_01", "tier": "main", "floor": 2, "face": "front", "kind": "win", "bay": 1},
++                    "changes": {"emis": 0.91, "room": 0.11, "color_hex": 0x4EC4E8},
++                },
++                {
++                    "op_id": "op_lost_blade",
++                    "op": "override_local",
++                    "target_building_id": "nw_01",
++                    "locator": {"exact_id": "nw_01/blade/front/1/face"},
++                    "changes": {"color_hex": 0xFF0000},
++                },
++            ],
++        )
++        d = self.tmp / "regen_seed17_override"
++        capture_variant_building(repo_root=REPO_ROOT, out_dir=d, edit_plan=plan, node_bin=self.node_bin)
++        _, _, vs = validate_variant_dir(d, repo_root=REPO_ROOT, edit_plan=plan, allow_conflicts=True, node_bin=self.node_bin)
++        self.assertEqual(vs["oracle"]["counts"]["preserved_override_count"], 3)
++        self.assertEqual(vs["oracle"]["counts"]["conflict_count"], 1)
++        self.assertEqual(vs["oracle"]["conflicts"][0]["code"], CONFLICT_MISSING_TARGET)
++        self.assertEqual(vs["oracle"]["conflicts"][0]["op_id"], "op_lost_blade")
++
++        # Same plan with allow_conflicts=False must FAIL closed
++        with self.assertRaises(GrammarContractError) as ctx:
++            validate_variant_dir(d, repo_root=REPO_ROOT, edit_plan=plan, allow_conflicts=False, node_bin=self.node_bin)
++        self.assertEqual(ctx.exception.code, "UNRESOLVED_CONFLICTS")
++
++    def test_07_real_missing_target_on_nw01_widen_and_nw03_shrink(self) -> None:
++        # nw_01 +2.0m removes nw_01/gf/front/mul2
++        p1 = make_edit_plan(
++            building_id="nw_01", seed=11, district_count=1,
++            operations=[
++                {"op_id": "w", "op": "drag_footprint", "target_building_id": "nw_01", "frontage_w_delta_m": 2.0, "lot_depth_delta_m": 0.0},
++                {"op_id": "m", "op": "override_local", "target_building_id": "nw_01", "locator": {"exact_id": "nw_01/gf/front/mul2"}, "changes": {"color_hex": 0x112233}},
++            ],
++        )
++        d1 = self.tmp / "miss_nw01_mul2"
++        capture_variant_building(repo_root=REPO_ROOT, out_dir=d1, edit_plan=p1, node_bin=self.node_bin)
++        _, _, v1 = validate_variant_dir(d1, repo_root=REPO_ROOT, edit_plan=p1, allow_conflicts=True, node_bin=self.node_bin)
++        self.assertEqual(v1["oracle"]["conflicts"][0]["code"], CONFLICT_MISSING_TARGET)
++
++        # nw_03 -3.0m removes nw_03/gf/front/glass2
++        p2 = make_edit_plan(
++            building_id="nw_03", seed=11, district_count=10,
++            operations=[
++                {"op_id": "s", "op": "drag_footprint", "target_building_id": "nw_03", "frontage_w_delta_m": -3.0, "lot_depth_delta_m": 0.0},
++                {"op_id": "g", "op": "override_local", "target_building_id": "nw_03", "locator": {"exact_id": "nw_03/gf/front/glass2"}, "changes": {"emis": 0.5}},
++            ],
++        )
++        d2 = self.tmp / "miss_nw03_glass2"
++        capture_variant_building(repo_root=REPO_ROOT, out_dir=d2, edit_plan=p2, node_bin=self.node_bin)
++        _, _, v2 = validate_variant_dir(d2, repo_root=REPO_ROOT, edit_plan=p2, allow_conflicts=True, node_bin=self.node_bin)
++        self.assertEqual(v2["oracle"]["counts"]["final_member_count"], 158)
++        self.assertEqual(v2["oracle"]["conflicts"][0]["code"], CONFLICT_MISSING_TARGET)
++
++    def test_08_conflict_collision_and_explicit_resolution_and_ambiguity(self) -> None:
++        ops = [
++            {
++                "op_id": "op_local",
++                "op": "override_local",
++                "target_building_id": "nw_01",
++                "locator": {"building_id": "nw_01", "tier": "main", "floor": 2, "face": "front", "kind": "win", "bay": 1},
++                "changes": {"emis": 0.95},
++            },
++            {
++                "op_id": "op_floor",
++                "op": "override_floor",
++                "target_building_id": "nw_01",
++                "locator": {"building_id": "nw_01", "tier": "main", "floor": 2, "face": "front", "kind": "win"},
++                "changes": {"emis": 0.25},
++            },
++        ]
++        # Default report_conflict keeps explicit conflict
++        p_rep = make_edit_plan(building_id="nw_01", seed=11, district_count=1, operations=ops, conflict_policy="report_conflict")
++        d_rep = self.tmp / "conf_report"
++        capture_variant_building(repo_root=REPO_ROOT, out_dir=d_rep, edit_plan=p_rep, node_bin=self.node_bin)
++        _, _, v_rep = validate_variant_dir(d_rep, repo_root=REPO_ROOT, edit_plan=p_rep, allow_conflicts=True, node_bin=self.node_bin)
++        self.assertEqual(v_rep["oracle"]["counts"]["conflict_count"], 1)
++        self.assertEqual(v_rep["oracle"]["conflicts"][0]["code"], CONFLICT_VALUE_COLLISION)
++
++        # Explicit local_wins records audited resolved_conflict (never silent!)
++        p_loc = make_edit_plan(building_id="nw_01", seed=11, district_count=1, operations=ops, conflict_policy="local_wins")
++        d_loc = self.tmp / "conf_local_wins"
++        capture_variant_building(repo_root=REPO_ROOT, out_dir=d_loc, edit_plan=p_loc, node_bin=self.node_bin)
++        _, _, v_loc = validate_variant_dir(d_loc, repo_root=REPO_ROOT, edit_plan=p_loc, allow_conflicts=False, node_bin=self.node_bin)
++        self.assertEqual(v_loc["oracle"]["counts"]["conflict_count"], 0)
++        self.assertEqual(v_loc["oracle"]["counts"]["resolved_conflict_count"], 1)
++
++        # Error policy fails closed at capture time
++        p_err = make_edit_plan(building_id="nw_01", seed=11, district_count=1, operations=ops, conflict_policy="error")
++        with self.assertRaises(GrammarContractError):
++            capture_variant_building(repo_root=REPO_ROOT, out_dir=self.tmp / "conf_err", edit_plan=p_err, node_bin=self.node_bin)
++
++        # Ambiguous single-target locator matching 3 windows -> CONFLICT_AMBIGUOUS_LOCATOR
++        p_amb = make_edit_plan(
++            building_id="nw_01", seed=11, district_count=1,
++            operations=[{
++                "op_id": "op_amb",
++                "op": "override_local",
++                "target_building_id": "nw_01",
++                "locator": {"building_id": "nw_01", "tier": "main", "floor": 2, "face": "front", "kind": "win"},
++                "changes": {"color_hex": 0x123456},
++            }],
++        )
++        d_amb = self.tmp / "conf_amb"
++        capture_variant_building(repo_root=REPO_ROOT, out_dir=d_amb, edit_plan=p_amb, node_bin=self.node_bin)
++        _, _, v_amb = validate_variant_dir(d_amb, repo_root=REPO_ROOT, edit_plan=p_amb, allow_conflicts=True, node_bin=self.node_bin)
++        self.assertEqual(v_amb["oracle"]["conflicts"][0]["code"], CONFLICT_AMBIGUOUS_LOCATOR)
++        self.assertEqual(v_amb["oracle"]["counts"]["preserved_override_count"], 0)
++
++    def test_09_no_hardcoded_building_ids_in_tool_source(self) -> None:
++        tool_dir = REPO_ROOT / "tools" / "vw_interactive_grammar_464"
++        for fname in ("__init__.py", "capture_variant.mjs", "contract.py", "session.py"):
++            src = (tool_dir / fname).read_text(encoding="utf-8")
++            # Default CLI/signature values may mention nw_01, zero branching special cases on nw_03/sw_02/etc.
++            self.assertNotIn("if building_id ==", src)
++            self.assertNotIn("nw_03", src)
++            self.assertNotIn("sw_02", src)
++            self.assertNotIn("if (lot.id ===", src)
++
++    # ---------------- NEGATIVE COUNTEREXAMPLES (20:53 + 21:02 REVIEW DEFECTS) ----------------
++
++    def test_10_reject_resigned_index_999999(self) -> None:
++        d = self.tmp / "neg_index_999999"
++        _copy_dir_with_new_capture_id(self.base_a2, d, "neg-idx-999999")
++        arr = array.array("I")
++        arr.frombytes((d / "buffers" / "index.u32").read_bytes())
++        arr[0] = 999999
++        _resign_buffer_and_record(d, "index", arr.tobytes())
++        with self.assertRaises(GrammarContractError) as ctx:
++            verify_aba_captures(self.base_a1, self.base_b_seed17, d, repo_root=REPO_ROOT, b_seed=17)
++        self.assertEqual(ctx.exception.code, "INDEX_OUT_OF_RANGE")
++
++    def test_11_reject_resigned_deleted_a2_member(self) -> None:
++        d = self.tmp / "neg_deleted_a2_member"
++        _copy_dir_with_new_capture_id(self.base_a2, d, "neg-del-member")
++        rpath = d / "record.json"
++        rec = json.loads(rpath.read_text(encoding="utf-8"))
++        # Delete last member and re-sign member_count / lod_tiers counts consistently where possible
++        removed = rec["members"].pop()
++        rec["geometry_summary"]["member_count"] = len(rec["members"])
++        rec["lod_tiers"][removed["lod_tier"]]["member_count"] -= 1
++        rpath.write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
++        with self.assertRaises(GrammarContractError) as ctx:
++            verify_aba_captures(self.base_a1, self.base_b_seed17, d, repo_root=REPO_ROOT, b_seed=17)
++        self.assertIn(ctx.exception.code, ("MISSING_TRIANGLES", "GENERATOR_BINDING_MISMATCH", "LOD_TRIANGLE_COUNT_MISMATCH", "A1_A2_MISMATCH"))
++
++    def test_12_reject_resigned_mutated_topology(self) -> None:
++        d = self.tmp / "neg_mutated_topo"
++        _copy_dir_with_new_capture_id(self.base_a2, d, "neg-mut-topo")
++        arr = array.array("I")
++        arr.frombytes((d / "buffers" / "index.u32").read_bytes())
++        # Flip first triangle winding (i1 <-> i2) and re-sign index.u32 SHA256
++        arr[1], arr[2] = arr[2], arr[1]
++        _resign_buffer_and_record(d, "index", arr.tobytes())
++        with self.assertRaises(GrammarContractError) as ctx:
++            verify_aba_captures(self.base_a1, self.base_b_seed17, d, repo_root=REPO_ROOT, b_seed=17)
++        self.assertIn(ctx.exception.code, ("BAKED_NORMAL_MISMATCH", "INVALID_FACE_FAN_TOPOLOGY", "DUPLICATE_OR_MISSING_FACE_TOPOLOGY"))
++
++    def test_13_reject_resigned_forged_building_id(self) -> None:
++        d = self.tmp / "neg_forged_bid"
++        _copy_dir_with_new_capture_id(self.base_b_seed17, d, "neg-forged-bid")
++        rpath = d / "record.json"
++        rec = json.loads(rpath.read_text(encoding="utf-8"))
++        rec["building_id"] = "fake_99"
++        rec["lot"]["id"] = "fake_99"
++        for node in rec["provenance_graph"]:
++            node["node_id"] = node["node_id"].replace("nw_01", "fake_99")
++            node["parents"] = [p.replace("nw_01", "fake_99") for p in node["parents"]]
++        for m in rec["members"]:
++            m["building_id"] = "fake_99"
++            m["member_id"] = m["member_id"].replace("nw_01/", "fake_99/")
++        rpath.write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
++        with self.assertRaises(GrammarContractError) as ctx:
++            validate_variant_dir(d, repo_root=REPO_ROOT)
++        self.assertIn(ctx.exception.code, ("GENERATOR_BINDING_MISMATCH", "BAKED_ASEM_Y_MISMATCH"))
++
++    def test_14_reject_forged_source_bundle(self) -> None:
++        d = self.tmp / "neg_forged_src"
++        _copy_dir_with_new_capture_id(self.base_a2, d, "neg-forged-src")
++        rpath = d / "record.json"
++        rec = json.loads(rpath.read_text(encoding="utf-8"))
++        rec["source_files"][0]["sha256"] = "0" * 64
++        rpath.write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
++        with self.assertRaises(GrammarContractError) as ctx:
++            validate_variant_dir(d, repo_root=REPO_ROOT)
++        self.assertEqual(ctx.exception.code, "SOURCE_HASH_MISMATCH")
++
++    def test_15_reject_fake_a2_aliases_and_reused_capture(self) -> None:
++        # Same directory as A1
++        with self.assertRaises(GrammarContractError) as ctx:
++            verify_aba_captures(self.base_a1, self.base_b_seed17, self.base_a1, repo_root=REPO_ROOT, b_seed=17)
++        self.assertEqual(ctx.exception.code, "FAKE_A2_ALIAS")
++
++        # Symlinked A2 dir -> A1
++        sym_a2 = self.tmp / "neg_sym_a2"
++        os.symlink(self.base_a1, sym_a2)
++        with self.assertRaises(GrammarContractError) as ctx:
++            verify_aba_captures(self.base_a1, self.base_b_seed17, sym_a2, repo_root=REPO_ROOT, b_seed=17)
++        self.assertEqual(ctx.exception.code, "FAKE_A2_ALIAS")
++
++        # Hardlinked record.json inside separate A2 dir
++        hl_a2 = self.tmp / "neg_hardlink_a2"
++        (hl_a2 / "buffers").mkdir(parents=True)
++        os.link(self.base_a1 / "record.json", hl_a2 / "record.json")
++        for n, ext in (("position", "f32"), ("normal", "f32"), ("aCol", "f32"), ("aUv", "f32"), ("aSem", "f32"), ("index", "u32"), ("triangle_member", "u32")):
++            shutil.copy2(self.base_a1 / "buffers" / f"{n}.{ext}", hl_a2 / "buffers" / f"{n}.{ext}")
++        with self.assertRaises(GrammarContractError) as ctx:
++            verify_aba_captures(self.base_a1, self.base_b_seed17, hl_a2, repo_root=REPO_ROOT, b_seed=17)
++        self.assertEqual(ctx.exception.code, "FAKE_A2_ALIAS")
++
++        # Verbatim copy of A1 (same capture_id)
++        dup_a2 = self.tmp / "neg_dup_cid_a2"
++        shutil.copytree(self.base_a1, dup_a2)
++        with self.assertRaises(GrammarContractError) as ctx:
++            verify_aba_captures(self.base_a1, self.base_b_seed17, dup_a2, repo_root=REPO_ROOT, b_seed=17)
++        self.assertEqual(ctx.exception.code, "FAKE_A2_REUSED_CAPTURE")
++
++    def test_16_reject_fake_a2_from_seed17(self) -> None:
++        d = self.tmp / "neg_fake_a2_seed17"
++        _copy_dir_with_new_capture_id(self.base_b_seed17, d, "neg-fake-a2-s17")
++        with self.assertRaises(GrammarContractError) as ctx:
++            verify_aba_captures(self.base_a1, self.base_b_seed17, d, repo_root=REPO_ROOT, b_seed=17)
++        self.assertIn(ctx.exception.code, ("SEED_MISMATCH", "A1_A2_MISMATCH"))
++
++    def test_17_reject_role_only_in_memory_b_edit_and_noop_b(self) -> None:
++        # B equals A1 -> B_NOT_DISTINCT_FROM_A1
++        d_same = self.tmp / "neg_b_eq_a1"
++        _copy_dir_with_new_capture_id(self.base_a1, d_same, "neg-b-eq-a1")
++        with self.assertRaises(GrammarContractError) as ctx:
++            verify_aba_captures(self.base_a1, d_same, self.base_a2, repo_root=REPO_ROOT, b_seed=11)
++        self.assertEqual(ctx.exception.code, "B_NOT_DISTINCT_FROM_A1")
++
++        # Role-only edit plan (does NOT change geometry/index/triangle_member/position/normal/aUv!)
++        role_plan = make_edit_plan(
++            building_id="nw_01", seed=11, district_count=1,
++            operations=[{
++                "op_id": "op_role_only",
++                "op": "override_local",
++                "target_building_id": "nw_01",
++                "locator": {"building_id": "nw_01", "tier": "main", "floor": 2, "face": "front", "kind": "win", "bay": 1},
++                "changes": {"role": "spandrel"},
++            }],
++        )
++        d_role = self.tmp / "neg_b_role_only"
++        capture_variant_building(repo_root=REPO_ROOT, out_dir=d_role, edit_plan=role_plan, node_bin=self.node_bin)
++        with self.assertRaises(GrammarContractError) as ctx:
++            verify_aba_captures(
++                self.base_a1, d_role, self.base_a2,
++                repo_root=REPO_ROOT, b_seed=11, b_edit_plan=role_plan,
++                require_all_buffers_changed=True,
++            )
++        self.assertEqual(ctx.exception.code, "INSUFFICIENT_BUFFER_DELTA")
++
++        # Direct tampered role field in record.json without geometry regeneration
++        d_mem_role = self.tmp / "neg_b_mem_role_tamper"
++        _copy_dir_with_new_capture_id(self.base_a1, d_mem_role, "neg-b-mem-role")
++        rpath = d_mem_role / "record.json"
++        rec = json.loads(rpath.read_text(encoding="utf-8"))
++        rec["members"][0]["role"] = "glass"
++        rpath.write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
++        with self.assertRaises(GrammarContractError):
++            verify_aba_captures(self.base_a1, d_mem_role, self.base_a2, repo_root=REPO_ROOT, b_seed=11)
++
++    def test_18_reject_empty_base_and_all_fake_record(self) -> None:
++        # Empty base members=[]
++        d_empty = self.tmp / "neg_empty_base"
++        _copy_dir_with_new_capture_id(self.base_a1, d_empty, "neg-empty")
++        rpath = d_empty / "record.json"
++        rec = json.loads(rpath.read_text(encoding="utf-8"))
++        rec["members"] = []
++        rpath.write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
++        with self.assertRaises(GrammarContractError) as ctx:
++            validate_variant_dir(d_empty, repo_root=REPO_ROOT)
++        self.assertEqual(ctx.exception.code, "EMPTY_MEMBER_BATCH")
++
++        # All-fake synthetic record dir
++        d_fake = self.tmp / "neg_all_fake"
++        d_fake.mkdir()
++        (d_fake / "record.json").write_text(json.dumps({
++            "schema": "vw-unified-building-record-v1",
++            "schema_version": 1,
++            "world_id": "fake-world",
++            "building_id": "fake_box",
++            "scene_revision": 1,
++            "seed": 1,
++            "district_count": 1,
++            "units": "meters",
++            "coordinate_basis": "Y_UP_RIGHT_HANDED",
++            "endianness": "little",
++            "authority": "OFFLINE_PREP_DISPLAY_DERIVED",
++            "may_write_authoritative": False,
++            "stage": "DisplayGeometry",
++            "authoritative_source_stage": "VectorMember",
++            "provenance_graph": [],
++            "source_files": [],
++            "source_bundle_sha256": "a" * 64,
++            "buffers": {},
++            "members": [],
++        }), encoding="utf-8")
++        with self.assertRaises(GrammarContractError):
++            validate_variant_dir(d_fake, repo_root=REPO_ROOT)
++
++    def test_19_reject_nan_inf_bool_cross_scene_cross_building_missing_target(self) -> None:
++        # Missing target
++        for bad_bid in ("", "   ", None):
++            with self.assertRaises(GrammarContractError):
++                validate_edit_plan({
++                    "schema": EDIT_PLAN_SCHEMA, "schema_version": 1,
++                    "world_id": "tw-city-tokyo", "scene_revision": 1,
++                    "target_building_id": bad_bid, "seed": 11, "district_count": 1,
++                    "authority": "OFFLINE_PREP_EDIT_CONTRACT", "may_write_authoritative": False,
++                    "operations": [],
++                })
++
++        # Nonexistent building in real district
++        p_nonexist = make_edit_plan(building_id="zz_99", seed=11, district_count=1, operations=[])
++        with self.assertRaises(GrammarContractError) as ctx:
++            capture_variant_building(repo_root=REPO_ROOT, out_dir=self.tmp / "neg_zz99", edit_plan=p_nonexist, node_bin=self.node_bin)
++        self.assertEqual(ctx.exception.code, "VARIANT_CAPTURE_FAILED")
++
++        # Cross-scene world_id / scene_revision
++        base_plan = make_edit_plan(building_id="nw_01", seed=11, district_count=1, operations=[])
++        with self.assertRaises(GrammarContractError) as ctx:
++            validate_edit_plan(base_plan, expected_world_id="other-world")
++        self.assertEqual(ctx.exception.code, "WORLD_MISMATCH")
++        with self.assertRaises(GrammarContractError) as ctx:
++            validate_edit_plan(base_plan, expected_scene_revision=99)
++        self.assertEqual(ctx.exception.code, "REVISION_MISMATCH")
++
++        # Cross-building override locator
++        p_cross = copy.deepcopy(base_plan)
++        p_cross["operations"] = [{
++            "op_id": "cross", "op": "override_local", "target_building_id": "nw_01",
++            "locator": {"exact_id": "nw_03/main/f2/front/win1"},
++            "changes": {"emis": 0.5},
++        }]
++        with self.assertRaises(GrammarContractError) as ctx:
++            validate_edit_plan(p_cross)
++        self.assertEqual(ctx.exception.code, "CROSS_BUILDING_LOCATOR")
++
++        # NaN / Inf in JSON
++        nan_json = self.tmp / "neg_nan.json"
++        nan_json.write_text('{"x": NaN}', encoding="utf-8")
++        with self.assertRaises(GrammarContractError) as ctx:
++            load_strict_json(nan_json)
++        self.assertEqual(ctx.exception.code, "NONFINITE_JSON")
++
++        for bad_val in (float("nan"), float("inf"), float("-inf"), True, False, "1.5"):
++            p_bad = copy.deepcopy(base_plan)
++            p_bad["operations"] = [{
++                "op_id": "bad", "op": "change_height", "target_building_id": "nw_01",
++                "height_scale": bad_val,
++            }]
++            with self.assertRaises(GrammarContractError):
++                validate_edit_plan(p_bad)
++
++        # Bool-as-int in seed, color_hex, floor, bay, scene_revision
++        for bad_field in ("seed", "district_count", "scene_revision", "schema_version"):
++            pb = copy.deepcopy(base_plan)
++            pb[bad_field] = True
++            with self.assertRaises(GrammarContractError):
++                validate_edit_plan(pb)
++
++        for bad_chg in ({"role": "macro"}, {"role": "detail"}, {"role": "lava"}, {"color_hex": True}, {"emis": True}, {"room": 1.5}):
++            pc = copy.deepcopy(base_plan)
++            pc["operations"] = [{
++                "op_id": "badchg", "op": "override_local", "target_building_id": "nw_01",
++                "locator": {"exact_id": "nw_01/main/f2/front/win1"}, "changes": bad_chg,
++            }]
++            with self.assertRaises(GrammarContractError):
++                validate_edit_plan(pc)
++
++        # Authority writeback & duplicate op_id & unknown extra keys & out-of-bounds scale/width
++        p_auth = copy.deepcopy(base_plan)
++        p_auth["may_write_authoritative"] = True
++        with self.assertRaises(GrammarContractError) as ctx:
++            validate_edit_plan(p_auth)
++        self.assertEqual(ctx.exception.code, "AUTHORITY_WRITEBACK_FORBIDDEN")
++
++        p_tok = copy.deepcopy(base_plan)
++        p_tok["authority"] = "PHYSICS_WRITE"
++        with self.assertRaises(GrammarContractError) as ctx:
++            validate_edit_plan(p_tok)
++        self.assertEqual(ctx.exception.code, "AUTHORITY_WRITEBACK_FORBIDDEN")
++
++        p_dup = copy.deepcopy(base_plan)
++        p_dup["operations"] = [
++            {"op_id": "dup", "op": "change_height", "target_building_id": "nw_01", "height_scale": 1.1},
++            {"op_id": "dup", "op": "change_height", "target_building_id": "nw_01", "height_scale": 1.2},
++        ]
++        with self.assertRaises(GrammarContractError):
++            validate_edit_plan(p_dup)
++
++        p_ext = copy.deepcopy(base_plan)
++        p_ext["surprise"] = 1
++        with self.assertRaises(GrammarContractError):
++            validate_edit_plan(p_ext)
++
++        p_neg_h = copy.deepcopy(base_plan)
++        p_neg_h["operations"] = [{"op_id": "h", "op": "change_height", "target_building_id": "nw_01", "height_scale": 0.0}]
++        with self.assertRaises(GrammarContractError):
++            validate_edit_plan(p_neg_h)
++
++        p_collapse = make_edit_plan(
++            building_id="nw_01", seed=11, district_count=1,
++            operations=[{"op_id": "c", "op": "drag_footprint", "target_building_id": "nw_01", "frontage_w_delta_m": -12.0, "lot_depth_delta_m": 0.0}],
++        )
++        with self.assertRaises(GrammarContractError):
++            capture_variant_building(repo_root=REPO_ROOT, out_dir=self.tmp / "neg_collapse", edit_plan=p_collapse, node_bin=self.node_bin)
++
++    def test_20_reject_nan_in_binary_buffer_and_tampered_asem_y_and_tri_member(self) -> None:
++        # NaN in position.f32 (even re-signed!)
++        d_nan = self.tmp / "neg_bin_nan"
++        _copy_dir_with_new_capture_id(self.base_a2, d_nan, "neg-bin-nan")
++        parr = array.array("f")
++        parr.frombytes((d_nan / "buffers" / "position.f32").read_bytes())
++        parr[0] = float("nan")
++        _resign_buffer_and_record(d_nan, "position", parr.tobytes())
++        with self.assertRaises(GrammarContractError) as ctx:
++            validate_variant_dir(d_nan, repo_root=REPO_ROOT)
++        self.assertEqual(ctx.exception.code, "NONFINITE_BUFFER_VALUE")
++
++        # Tampered aSem.y (even re-signed!)
++        d_y = self.tmp / "neg_asem_y"
++        _copy_dir_with_new_capture_id(self.base_a2, d_y, "neg-asem-y")
++        sarr = array.array("f")
++        sarr.frombytes((d_y / "buffers" / "aSem.f32").read_bytes())
++        sarr[1] = 0.123456
++        _resign_buffer_and_record(d_y, "aSem", sarr.tobytes())
++        with self.assertRaises(GrammarContractError) as ctx:
++            validate_variant_dir(d_y, repo_root=REPO_ROOT)
++        self.assertEqual(ctx.exception.code, "BAKED_ASEM_Y_MISMATCH")
++
++        # Tampered triangle_member.u32 (even re-signed!)
++        d_tm = self.tmp / "neg_tri_mem"
++        _copy_dir_with_new_capture_id(self.base_a2, d_tm, "neg-tri-mem")
++        tarr = array.array("I")
++        tarr.frombytes((d_tm / "buffers" / "triangle_member.u32").read_bytes())
++        tarr[0] = 5
++        _resign_buffer_and_record(d_tm, "triangle_member", tarr.tobytes())
++        with self.assertRaises(GrammarContractError) as ctx:
++            validate_variant_dir(d_tm, repo_root=REPO_ROOT)
++        self.assertEqual(ctx.exception.code, "TRIANGLE_MEMBER_MAP_MISMATCH")
++
++    def test_21_reject_lost_override_and_forged_edit_receipt(self) -> None:
++        plan_no_ov = make_edit_plan(building_id="nw_01", seed=11, district_count=1, operations=[])
++        plan_with_ov = make_edit_plan(
++            building_id="nw_01", seed=11, district_count=1,
++            operations=[{
++                "op_id": "op_emis",
++                "op": "override_local",
++                "target_building_id": "nw_01",
++                "locator": {"building_id": "nw_01", "tier": "main", "floor": 2, "face": "front", "kind": "win", "bay": 1},
++                "changes": {"emis": 0.99, "room": 0.05},
++            }],
++        )
++        # Valid capture WITHOUT override, validated claiming plan WITH override -> EDIT_ORACLE_MISMATCH
++        d_lost = self.tmp / "neg_lost_ov"
++        capture_variant_building(repo_root=REPO_ROOT, out_dir=d_lost, edit_plan=plan_no_ov, node_bin=self.node_bin)
++        with self.assertRaises(GrammarContractError) as ctx:
++            validate_variant_dir(d_lost, repo_root=REPO_ROOT, edit_plan=plan_with_ov, node_bin=self.node_bin)
++        self.assertEqual(ctx.exception.code, "EDIT_ORACLE_MISMATCH")
++
++        # Valid capture WITH override, then tamper edit_receipt.json conflict_count / dropped_silently
++        d_rc = self.tmp / "neg_forged_receipt"
++        capture_variant_building(repo_root=REPO_ROOT, out_dir=d_rc, edit_plan=plan_with_ov, node_bin=self.node_bin)
++        rc_path = d_rc / "edit_receipt.json"
++        rc = json.loads(rc_path.read_text(encoding="utf-8"))
++        rc["dropped_silently"] = [{"op_id": "op_emis"}]
++        rc_path.write_text(json.dumps(rc, indent=2) + "\n", encoding="utf-8")
++        with self.assertRaises(GrammarContractError) as ctx:
++            validate_variant_dir(d_rc, repo_root=REPO_ROOT, edit_plan=plan_with_ov, node_bin=self.node_bin)
++        self.assertEqual(ctx.exception.code, "RECEIPT_ORACLE_MISMATCH")
++
++        # Tamper preserved_override_count
++        rc["dropped_silently"] = []
++        rc["counts"]["preserved_override_count"] = 0
++        rc_path.write_text(json.dumps(rc, indent=2) + "\n", encoding="utf-8")
++        with self.assertRaises(GrammarContractError) as ctx:
++            validate_variant_dir(d_rc, repo_root=REPO_ROOT, edit_plan=plan_with_ov, node_bin=self.node_bin)
++        self.assertEqual(ctx.exception.code, "RECEIPT_ORACLE_MISMATCH")
++
++    def test_22_cli_smoke_and_path_traversal_guard(self) -> None:
++        # Path traversal in buffer path
++        d_trav = self.tmp / "neg_traversal"
++        _copy_dir_with_new_capture_id(self.base_a2, d_trav, "neg-trav")
++        rpath = d_trav / "record.json"
++        rec = json.loads(rpath.read_text(encoding="utf-8"))
++        rec["buffers"]["position"]["path"] = "../shared_A1/buffers/position.f32"
++        rpath.write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
++        with self.assertRaises(GrammarContractError) as ctx:
++            validate_variant_dir(d_trav, repo_root=REPO_ROOT)
++        self.assertEqual(ctx.exception.code, "INVALID_BUFFER_PATH")
++
++        # Node script rejects invalid flags / missing edit-plan
++        script = REPO_ROOT / "tools" / "vw_interactive_grammar_464" / "capture_variant.mjs"
++        p = subprocess.run([self.node_bin, str(script), "--out-dir", str(self.tmp / "cli_bad"), "--bad-flag", "1"], capture_output=True, text=True)
++        self.assertNotEqual(p.returncode, 0)
++
++        # Python CLI --aba-seed runs cleanly
++        cli_out = self.tmp / "cli_aba_seed"
++        p2 = subprocess.run(
++            [sys.executable, "-B", "-m", "tools.vw_interactive_grammar_464", "--aba-seed", "--out-dir", str(cli_out)],
++            cwd=REPO_ROOT, capture_output=True, text=True,
++        )
++        self.assertEqual(p2.returncode, 0, msg=p2.stderr)
++        report = json.loads((cli_out / "report.json").read_text(encoding="utf-8"))
++        self.assertTrue(report["ok"])
++        self.assertEqual(report["checks"]["b_changed_buffer_count"], 7)
++
++
++if __name__ == "__main__":
++    unittest.main(verbosity=2)
+diff --git a/tools/vw_interactive_grammar_464/__init__.py b/tools/vw_interactive_grammar_464/__init__.py
+new file mode 100644
+index 0000000..6691d7e
+--- /dev/null
++++ b/tools/vw_interactive_grammar_464/__init__.py
+@@ -0,0 +1,229 @@
++"""VW-464 offline interactive architectural grammar & persistent editability contract.
++
++Reuses the real baseline `tools/vw_toolchain/` capture (`capture_building.mjs`) and
++exhaustive R3 validator (`ir_validator.validate_record_dir`), plus unmodified
++`web/tw-buildings/city/{district,grammar,bake,palette}.mjs`.
++
++Inspired by Lipp, Wonka & Wimmer (2008), *Interactive Visual Editing of Grammars
++for Procedural Architecture* (ACM TOG 27(3), 102:1-10), and public Tiny Glade
++building-ergonomics concepts (without copying paper figures/code or speculating
++about closed-source implementations).
++
++All outputs are offline CPU preparation artifacts (`may_write_authoritative=False`).
++Browser UI, editor gameplay, native GPU, live multiplayer, and production engine
++integration remain explicitly `WAIT_INPUT`.
++"""
++
++from __future__ import annotations
++
++import json
++import math
++from pathlib import Path
++from typing import Any
++
++from tools.vw_toolchain.ir_validator import (
++    CITY_ROLE_SEM,
++    FORBIDDEN_DERIVED_AUTHORITY_TOKENS,
++)
++
++SCHEMA_VERSION = 1
++EDIT_PLAN_SCHEMA = "vw-grammar-edit-plan-v1"
++EDIT_RECEIPT_SCHEMA = "vw-grammar-edit-receipt-v1"
++ABA_REPORT_SCHEMA = "vw-grammar-aba-report-v1"
++SESSION_REPORT_SCHEMA = "vw-grammar-session-report-v1"
++RUN_META_SCHEMA = "vw-grammar-capture-meta-v1"
++
++ALLOWED_EDIT_OPS = frozenset({
++    "drag_footprint",
++    "change_height",
++    "override_local",
++    "override_floor",
++})
++ALLOWED_POLICIES = frozenset({"report_conflict", "error"})
++ALLOWED_CONFLICT_POLICIES = frozenset({"report_conflict", "local_wins", "last_wins", "error"})
++ALLOWED_FACES = frozenset({"front", "back", "left", "right"})
++ALLOWED_FLOOR_FACES = frozenset({"front", "back", "left", "right", "*"})
++ALLOWED_TIERS = frozenset({"main", "setback"})
++ALLOWED_LOD_TIERS = frozenset({"macro", "detail"})
++ALLOWED_CHANGE_KEYS = frozenset({"role", "color_hex", "emis", "room", "lod_tier"})
++ALLOWED_ROLES = frozenset(r for r in CITY_ROLE_SEM.keys() if r not in ALLOWED_LOD_TIERS)
++
++MIN_FOOTPRINT_M = 4.0
++MAX_FOOTPRINT_M = 80.0
++MAX_DELTA_ABS_M = 40.0
++MIN_HEIGHT_SCALE = 0.5
++MAX_HEIGHT_SCALE = 2.5
++
++CONFLICT_VALUE_COLLISION = "CONFLICT_VALUE_COLLISION"
++CONFLICT_MISSING_TARGET = "CONFLICT_MISSING_TARGET"
++CONFLICT_AMBIGUOUS_LOCATOR = "CONFLICT_AMBIGUOUS_LOCATOR"
++
++EXPECTED_BUFFER_NAMES = (
++    "position",
++    "normal",
++    "aCol",
++    "aUv",
++    "aSem",
++    "index",
++    "triangle_member",
++)
++
++FORBIDDEN_AUTH_TOKENS = FORBIDDEN_DERIVED_AUTHORITY_TOKENS
++
++
++class GrammarContractError(ValueError):
++    """Structured fail-closed error for VW-464 edit plan, capture, or A/B/A contract checks."""
++
++    def __init__(self, code: str, message: str, *, context: dict[str, Any] | None = None):
++        self.code = code
++        self.context = context or {}
++        super().__init__(f"{code}: {message}")
++
++
++def is_strict_int(v: Any) -> bool:
++    return type(v) is int
++
++
++def is_strict_num(v: Any) -> bool:
++    return type(v) in (int, float) and math.isfinite(float(v))
++
++
++def is_nonempty_str(v: Any) -> bool:
++    return type(v) is str and len(v) > 0 and v == v.strip()
++
++
++def is_sha256_hex(v: Any) -> bool:
++    return type(v) is str and len(v) == 64 and all(c in "0123456789abcdef" for c in v)
++
++
++def load_strict_json(path: Path) -> Any:
++    """Parse UTF-8 JSON while rejecting NaN, Infinity, and -Infinity constants."""
++    def _bad_const(tok: str) -> Any:
++        raise GrammarContractError("NONFINITE_JSON", f"Non-finite JSON constant {tok!r} in {path}")
++
++    try:
++        text = path.read_text(encoding="utf-8")
++    except Exception as exc:
++        raise GrammarContractError("MISSING_OR_UNREADABLE_JSON", f"Cannot read {path}: {exc}") from exc
++    try:
++        return json.loads(text, parse_constant=_bad_const)
++    except GrammarContractError:
++        raise
++    except Exception as exc:
++        raise GrammarContractError("INVALID_JSON", f"Malformed JSON in {path}: {exc}") from exc
++
++
++def parse_member_id(member_id: str) -> dict[str, Any] | None:
++    """Parse any real `grammar.mjs` member ID into structured hierarchy fields (zero per-building cases)."""
++    if not is_nonempty_str(member_id):
++        return None
++    parts = member_id.split("/")
++    if len(parts) < 3:
++        return None
++    bid = parts[0]
++    # Pattern 1: <bid>/<tier>/f<floor>/<face>/<kind><bay?>(_<sub>)?
++    if len(parts) == 5 and parts[1] in ("main", "setback") and parts[2].startswith("f") and parts[2][1:].isdigit() and parts[3] in ALLOWED_FACES:
++        floor = int(parts[2][1:])
++        leaf = parts[4]
++        sub = None
++        if "_" in leaf:
++            leaf_base, sub_s = leaf.split("_", 1)
++            if sub_s.isdigit():
++                sub = int(sub_s)
++            else:
++                leaf_base = leaf
++        else:
++            leaf_base = leaf
++        idx = len(leaf_base)
++        while idx > 0 and leaf_base[idx - 1].isdigit():
++            idx -= 1
++        if idx == 0:
++            return None
++        kind = leaf_base[:idx]
++        bay = int(leaf_base[idx:]) if idx < len(leaf_base) else None
++        return {
++            "building_id": bid,
++            "category": "facade",
++            "tier": parts[1],
++            "floor": floor,
++            "face": parts[3],
++            "kind": kind,
++            "bay": bay,
++            "sub": sub,
++        }
++    # Pattern 2: <bid>/<tier>/<face>/cornerL|cornerR
++    if len(parts) == 4 and parts[1] in ("main", "setback") and parts[2] in ALLOWED_FACES:
++        return {
++            "building_id": bid,
++            "category": "tier_corner",
++            "tier": parts[1],
++            "floor": None,
++            "face": parts[2],
++            "kind": parts[3],
++            "bay": None,
++            "sub": None,
++        }
++    # Pattern 3: <bid>/gf/<face>/<name>
++    if len(parts) == 4 and parts[1] == "gf" and parts[2] in ALLOWED_FACES:
++        leaf = parts[3]
++        idx = len(leaf)
++        while idx > 0 and leaf[idx - 1].isdigit():
++            idx -= 1
++        kind = leaf[:idx] if idx > 0 else leaf
++        bay = int(leaf[idx:]) if 0 < idx < len(leaf) else None
++        return {
++            "building_id": bid,
++            "category": "gf",
++            "tier": "main",
++            "floor": 0,
++            "face": parts[2],
++            "kind": kind,
++            "bay": bay,
++            "sub": None,
++        }
++    # Pattern 4: <bid>/blade/<face>/<idx>/<part>
++    if len(parts) == 5 and parts[1] == "blade" and parts[2] in ALLOWED_FACES and parts[3].isdigit():
++        return {
++            "building_id": bid,
++            "category": "blade",
++            "tier": "main",
++            "floor": None,
++            "face": parts[2],
++            "kind": parts[4],
++            "bay": int(parts[3]),
++            "sub": None,
++        }
++    # Pattern 5: <bid>/media/<face>/<part>
++    if len(parts) == 4 and parts[1] == "media" and parts[2] in ALLOWED_FACES:
++        return {
++            "building_id": bid,
++            "category": "media",
++            "tier": "main",
++            "floor": None,
++            "face": parts[2],
++            "kind": parts[3],
++            "bay": None,
++            "sub": None,
++        }
++    # Pattern 6: <bid>/<core|terrace|roof>/<part>
++    if len(parts) == 3 and parts[1] in ("core", "terrace", "roof"):
++        return {
++            "building_id": bid,
++            "category": parts[1],
++            "tier": None,
++            "floor": None,
++            "face": None,
++            "kind": parts[2],
++            "bay": None,
++            "sub": None,
++        }
++    return {
++        "building_id": bid,
++        "category": "other",
++        "tier": None,
++        "floor": None,
++        "face": None,
++        "kind": parts[-1],
++        "bay": None,
++        "sub": None,
++    }
+diff --git a/tools/vw_interactive_grammar_464/__main__.py b/tools/vw_interactive_grammar_464/__main__.py
+new file mode 100644
+index 0000000..f3ff682
+--- /dev/null
++++ b/tools/vw_interactive_grammar_464/__main__.py
+@@ -0,0 +1,94 @@
++"""CLI entrypoint for VW-464 offline interactive grammar & persistent editability contract."""
++
++from __future__ import annotations
++
++import argparse
++import json
++import sys
++from pathlib import Path
++
++from . import GrammarContractError, load_strict_json
++from .contract import verify_aba_captures
++from .session import run_interactive_edit_session, run_seed_aba, run_width_edit_aba
++
++
++def main(argv: list[str] | None = None) -> int:
++    ap = argparse.ArgumentParser(description="VW-464 offline interactive architectural grammar contract")
++    ap.add_argument("--repo-root", default=".")
++    ap.add_argument("--out-dir", required=True)
++    mode = ap.add_mutually_exclusive_group(required=True)
++    mode.add_argument("--aba-seed", action="store_true", help="Run A1(seed) -> B(b-seed) -> A2(fresh seed)")
++    mode.add_argument("--aba-width", action="store_true", help="Run A1 -> B(frontage +delta) -> A2")
++    mode.add_argument("--demo", action="store_true", help="Run full modern (nw_01) + low-rise (nw_03) demo suite")
++    mode.add_argument("--verify-aba", nargs=3, metavar=("A1", "B", "A2"), help="Verify existing A1 B A2 dirs")
++    ap.add_argument("--building", default="nw_01")
++    ap.add_argument("--seed", type=int, default=11)
++    ap.add_argument("--b-seed", type=int, default=17)
++    ap.add_argument("--count", type=int, default=1)
++    ap.add_argument("--width-delta", type=float, default=2.0)
++    ap.add_argument("--b-edit-plan", default=None)
++    args = ap.parse_args(argv)
++
++    repo = Path(args.repo_root).resolve()
++    out_dir = Path(args.out_dir).resolve()
++    out_dir.mkdir(parents=True, exist_ok=True)
++
++    try:
++        if args.aba_seed:
++            res = run_seed_aba(
++                repo_root=repo, out_dir=out_dir, building_id=args.building,
++                a_seed=args.seed, b_seed=args.b_seed, count=args.count,
++            )
++        elif args.aba_width:
++            res = run_width_edit_aba(
++                repo_root=repo, out_dir=out_dir, building_id=args.building,
++                seed=args.seed, count=args.count, frontage_w_delta_m=args.width_delta,
++            )
++        elif args.verify_aba:
++            b_plan = load_strict_json(Path(args.b_edit_plan)) if args.b_edit_plan else None
++            res = verify_aba_captures(
++                args.verify_aba[0], args.verify_aba[1], args.verify_aba[2],
++                repo_root=repo,
++                expected_building_id=args.building,
++                a_seed=args.seed,
++                a_count=args.count,
++                b_seed=(args.seed if b_plan is not None else args.b_seed),
++                b_count=args.count,
++                b_edit_plan=b_plan,
++            )
++        else:
++            seed_aba = run_seed_aba(
++                repo_root=repo, out_dir=out_dir / "nw01_seed_aba",
++                building_id="nw_01", a_seed=11, b_seed=17, count=1,
++            )
++            width_aba = run_width_edit_aba(
++                repo_root=repo, out_dir=out_dir / "nw01_width_aba",
++                building_id="nw_01", seed=11, count=1, frontage_w_delta_m=2.0,
++            )
++            modern = run_interactive_edit_session(
++                repo_root=repo, out_dir=out_dir / "session_nw01_modern",
++                building_id="nw_01", seed=11, district_count=10,
++            )
++            small = run_interactive_edit_session(
++                repo_root=repo, out_dir=out_dir / "session_nw03_shopfront",
++                building_id="nw_03", seed=11, district_count=10,
++            )
++            res = {
++                "ok": all(x["ok"] for x in (seed_aba, width_aba, modern, small)),
++                "status": "OFFLINE_PREP_PASS",
++                "nw01_seed_aba": seed_aba,
++                "nw01_width_aba": width_aba,
++                "session_nw01_modern": modern,
++                "session_nw03_shopfront": small,
++            }
++        report_path = out_dir / "report.json"
++        report_path.write_text(json.dumps(res, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
++        print(json.dumps({"ok": res["ok"], "status": res["status"], "report": str(report_path)}, ensure_ascii=False))
++        return 0 if res["ok"] else 1
++    except GrammarContractError as exc:
++        print(json.dumps({"ok": False, "status": "FAIL", "error_code": exc.code, "reason": str(exc)}, ensure_ascii=False), file=sys.stderr)
++        return 1
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/vw_interactive_grammar_464/capture_variant.mjs b/tools/vw_interactive_grammar_464/capture_variant.mjs
+new file mode 100644
+index 0000000..fc462ed
+--- /dev/null
++++ b/tools/vw_interactive_grammar_464/capture_variant.mjs
+@@ -0,0 +1,981 @@
++// VW-464 Offline Interactive Grammar Variant Capture & Real Three.js Baker (Node 22/24, CPU only).
++// Reuses UNMODIFIED web/tw-buildings/city/{district,grammar,bake,palette}.mjs.
++// Exports a strict vw-unified-building-record-v1 + all 7 little-endian binary TypedArrays
++// AND an auditable edit_receipt.json (vw-grammar-edit-receipt-v1).
++// Zero per-building special cases; never mutates production files; never writes authoritative state.
++
++import { createHash, randomUUID } from 'node:crypto';
++import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
++import * as moduleNs from 'node:module';
++import { join, resolve } from 'node:path';
++import { performance } from 'node:perf_hooks';
++import { pathToFileURL } from 'node:url';
++
++const SOURCE_FILES = [
++  'web/tw-buildings/city/district.mjs',
++  'web/tw-buildings/city/grammar.mjs',
++  'web/tw-buildings/city/bake.mjs',
++  'web/tw-buildings/city/palette.mjs',
++  'web/tw-buildings/finish/rng.mjs',
++  'web/tw-buildings/finish/palette.mjs',
++  'web/vendor/three/build/three.module.min.js',
++  'web/vendor/three/build/three.core.min.js',
++];
++
++const ALLOWED_OPS = new Set(['drag_footprint', 'change_height', 'override_local', 'override_floor']);
++const ALLOWED_POLICIES = new Set(['report_conflict', 'error']);
++const ALLOWED_CONFLICT_POLICIES = new Set(['report_conflict', 'local_wins', 'last_wins', 'error']);
++const ALLOWED_FACES = new Set(['front', 'back', 'left', 'right']);
++const ALLOWED_FLOOR_FACES = new Set(['front', 'back', 'left', 'right', '*']);
++const ALLOWED_TIERS = new Set(['main', 'setback']);
++const ALLOWED_LOD_TIERS = new Set(['macro', 'detail']);
++const ALLOWED_CHANGE_KEYS = new Set(['role', 'color_hex', 'emis', 'room', 'lod_tier']);
++const FORBIDDEN_AUTH_TOKENS = ['AUTHORITATIVE', 'PHYSICS', 'COLLISION', 'DESTRUCTION', 'RUNTIME_WRITE'];
++
++const MIN_FOOTPRINT_M = 4.0;
++const MAX_FOOTPRINT_M = 80.0;
++const MAX_DELTA_ABS_M = 40.0;
++const MIN_HEIGHT_SCALE = 0.5;
++const MAX_HEIGHT_SCALE = 2.5;
++
++function req(cond, code, msg) {
++  if (!cond) {
++    const err = new Error(`${code}: ${msg}`);
++    err.code = code;
++    throw err;
++  }
++}
++
++function isStrictInt(v) {
++  return typeof v === 'number' && Number.isInteger(v) && Number.isSafeInteger(v);
++}
++
++function isStrictNum(v) {
++  return typeof v === 'number' && Number.isFinite(v);
++}
++
++function isNonemptyStr(v) {
++  return typeof v === 'string' && v.length > 0 && v === v.trim();
++}
++
++function exactKeys(obj, allowed, code, ctx) {
++  req(obj !== null && typeof obj === 'object' && !Array.isArray(obj), code, `${ctx} must be object`);
++  const keys = Object.keys(obj);
++  for (const k of keys) {
++    req(allowed.has(k), code, `unexpected key "${k}" in ${ctx}`);
++  }
++}
++
++function parseStrictIntArg(raw, flagName) {
++  req(typeof raw === 'string' && /^-?\d+$/.test(raw.trim()), 'INVALID_ARG', `invalid ${flagName}: ${raw}`);
++  const n = Number(raw.trim());
++  req(Number.isSafeInteger(n), 'INVALID_ARG', `invalid ${flagName}: ${raw}`);
++  return n;
++}
++
++function parseArgs(argv) {
++  const args = {
++    repoRoot: '.',
++    outDir: null,
++    editPlanPath: null,
++    seed: 11,
++    count: 1,
++    buildingId: 'nw_01',
++    sceneRevision: 1,
++    worldId: 'tw-city-tokyo',
++  };
++  for (let i = 0; i < argv.length; i++) {
++    const k = argv[i];
++    const v = argv[i + 1];
++    if (k === '--repo-root') { args.repoRoot = v; i++; }
++    else if (k === '--out-dir') { args.outDir = v; i++; }
++    else if (k === '--edit-plan') { args.editPlanPath = v; i++; }
++    else if (k === '--seed') { args.seed = parseStrictIntArg(v, '--seed'); i++; }
++    else if (k === '--count') { args.count = parseStrictIntArg(v, '--count'); i++; }
++    else if (k === '--building-id') { args.buildingId = v; i++; }
++    else if (k === '--scene-revision') { args.sceneRevision = parseStrictIntArg(v, '--scene-revision'); i++; }
++    else if (k === '--world-id') { args.worldId = v; i++; }
++    else { throw new Error(`INVALID_ARG: unknown argument: ${k}`); }
++  }
++  req(isNonemptyStr(args.outDir), 'INVALID_ARG', 'missing required --out-dir');
++  req(isNonemptyStr(args.editPlanPath), 'INVALID_ARG', 'missing required --edit-plan');
++  req(isStrictInt(args.seed) && args.seed >= 0 && args.seed <= 0xffffffff, 'INVALID_ARG', `invalid --seed: ${args.seed}`);
++  req(isStrictInt(args.count) && args.count >= 1 && args.count <= 30, 'INVALID_ARG', `invalid --count: ${args.count}`);
++  req(isStrictInt(args.sceneRevision) && args.sceneRevision >= 1, 'INVALID_ARG', `invalid --scene-revision: ${args.sceneRevision}`);
++  req(isNonemptyStr(args.buildingId), 'INVALID_ARG', `invalid --building-id: ${args.buildingId}`);
++  req(isNonemptyStr(args.worldId), 'INVALID_ARG', `invalid --world-id: ${args.worldId}`);
++  return args;
++}
++
++function sha256Bytes(buf) {
++  return createHash('sha256').update(buf).digest('hex');
++}
++
++function gitBlobSha1(buf) {
++  return createHash('sha1').update(`blob ${buf.byteLength}\0`).update(buf).digest('hex');
++}
++
++function asUint8View(typedArray) {
++  return new Uint8Array(typedArray.buffer, typedArray.byteOffset, typedArray.byteLength);
++}
++
++function detectEndianness() {
++  const b = new ArrayBuffer(2);
++  new DataView(b).setInt16(0, 256, true);
++  return new Int16Array(b)[0] === 256 ? 'little' : 'big';
++}
++
++function parseMemberId(memberId) {
++  if (!isNonemptyStr(memberId)) return null;
++  const parts = memberId.split('/');
++  if (parts.length < 3) return null;
++  const bid = parts[0];
++  if (parts.length === 5 && ALLOWED_TIERS.has(parts[1]) && /^f\d+$/.test(parts[2]) && ALLOWED_FACES.has(parts[3])) {
++    const floor = Number(parts[2].slice(1));
++    const leaf = parts[4];
++    let leafBase = leaf;
++    let sub = null;
++    const us = leaf.indexOf('_');
++    if (us > 0) {
++      const rest = leaf.slice(us + 1);
++      if (/^\d+$/.test(rest)) {
++        leafBase = leaf.slice(0, us);
++        sub = Number(rest);
++      }
++    }
++    let idx = leafBase.length;
++    while (idx > 0 && leafBase[idx - 1] >= '0' && leafBase[idx - 1] <= '9') idx--;
++    if (idx === 0) return null;
++    const kind = leafBase.slice(0, idx);
++    const bay = idx < leafBase.length ? Number(leafBase.slice(idx)) : null;
++    return { building_id: bid, category: 'facade', tier: parts[1], floor, face: parts[3], kind, bay, sub };
++  }
++  if (parts.length === 4 && ALLOWED_TIERS.has(parts[1]) && ALLOWED_FACES.has(parts[2])) {
++    return { building_id: bid, category: 'tier_corner', tier: parts[1], floor: null, face: parts[2], kind: parts[3], bay: null, sub: null };
++  }
++  if (parts.length === 4 && parts[1] === 'gf' && ALLOWED_FACES.has(parts[2])) {
++    const leaf = parts[3];
++    let idx = leaf.length;
++    while (idx > 0 && leaf[idx - 1] >= '0' && leaf[idx - 1] <= '9') idx--;
++    const kind = idx > 0 ? leaf.slice(0, idx) : leaf;
++    const bay = idx > 0 && idx < leaf.length ? Number(leaf.slice(idx)) : null;
++    return { building_id: bid, category: 'gf', tier: 'main', floor: 0, face: parts[2], kind, bay, sub: null };
++  }
++  if (parts.length === 5 && parts[1] === 'blade' && ALLOWED_FACES.has(parts[2]) && /^\d+$/.test(parts[3])) {
++    return { building_id: bid, category: 'blade', tier: 'main', floor: null, face: parts[2], kind: parts[4], bay: Number(parts[3]), sub: null };
++  }
++  if (parts.length === 4 && parts[1] === 'media' && ALLOWED_FACES.has(parts[2])) {
++    return { building_id: bid, category: 'media', tier: 'main', floor: null, face: parts[2], kind: parts[3], bay: null, sub: null };
++  }
++  if (parts.length === 3 && (parts[1] === 'core' || parts[1] === 'terrace' || parts[1] === 'roof')) {
++    return { building_id: bid, category: parts[1], tier: null, floor: null, face: null, kind: parts[2], bay: null, sub: null };
++  }
++  return { building_id: bid, category: 'other', tier: null, floor: null, face: null, kind: parts[parts.length - 1], bay: null, sub: null };
++}
++
++function validateChanges(changes, CITY_ROLE_SEM, ctx) {
++  req(changes !== null && typeof changes === 'object' && !Array.isArray(changes), 'INVALID_CHANGES', `${ctx} must be object`);
++  const keys = Object.keys(changes);
++  req(keys.length > 0, 'EMPTY_CHANGES', `${ctx} must be non-empty`);
++  for (const k of keys) {
++    req(ALLOWED_CHANGE_KEYS.has(k), 'INVALID_CHANGE_KEY', `unexpected key "${k}" in ${ctx}`);
++    const v = changes[k];
++    if (k === 'role') {
++      req(isNonemptyStr(v) && !ALLOWED_LOD_TIERS.has(v) && Object.prototype.hasOwnProperty.call(CITY_ROLE_SEM, v),
++        'INVALID_MATERIAL_ROLE', `invalid or tier-confused role "${v}" in ${ctx}`);
++    } else if (k === 'color_hex') {
++      req(isStrictInt(v) && v >= 0 && v <= 0xffffff, 'INVALID_COLOR_HEX', `invalid color_hex in ${ctx}`);
++    } else if (k === 'emis') {
++      req(isStrictNum(v) && v >= 0.0 && v <= 1.0, 'INVALID_SEM_VALUE', `invalid emis in ${ctx}`);
++    } else if (k === 'room') {
++      req(isStrictNum(v) && v >= 0.0 && v <= 1.0, 'INVALID_SEM_VALUE', `invalid room in ${ctx}`);
++    } else if (k === 'lod_tier') {
++      req(ALLOWED_LOD_TIERS.has(v), 'INVALID_LOD_TIER', `invalid lod_tier "${v}" in ${ctx}`);
++    }
++  }
++}
++
++function validatePlan(plan, args, CITY_ROLE_SEM) {
++  const topAllowed = new Set([
++    'schema', 'schema_version', 'world_id', 'scene_revision', 'target_building_id',
++    'seed', 'district_count', 'authority', 'may_write_authoritative',
++    'conflict_policy', 'missing_target_policy', 'ambiguous_policy', 'operations',
++  ]);
++  exactKeys(plan, topAllowed, 'INVALID_EDIT_PLAN', 'edit_plan');
++  req(plan.schema === 'vw-grammar-edit-plan-v1', 'INVALID_EDIT_PLAN_SCHEMA', `bad schema: ${plan.schema}`);
++  req(isStrictInt(plan.schema_version) && plan.schema_version === 1, 'INVALID_EDIT_PLAN_SCHEMA', `bad schema_version: ${plan.schema_version}`);
++  req(isNonemptyStr(plan.world_id) && plan.world_id === args.worldId, 'WORLD_MISMATCH', `world_id ${plan.world_id} != ${args.worldId}`);
++  req(isStrictInt(plan.scene_revision) && plan.scene_revision === args.sceneRevision, 'REVISION_MISMATCH', `scene_revision ${plan.scene_revision} != ${args.sceneRevision}`);
++  req(isNonemptyStr(plan.target_building_id) && plan.target_building_id === args.buildingId, 'TARGET_MISMATCH', `target_building_id ${plan.target_building_id} != ${args.buildingId}`);
++  req(isStrictInt(plan.seed) && plan.seed === args.seed, 'SEED_MISMATCH', `seed ${plan.seed} != ${args.seed}`);
++  req(isStrictInt(plan.district_count) && plan.district_count === args.count, 'COUNT_MISMATCH', `district_count ${plan.district_count} != ${args.count}`);
++  req(plan.may_write_authoritative === false, 'AUTHORITY_WRITEBACK_FORBIDDEN', 'may_write_authoritative must be false');
++  req(isNonemptyStr(plan.authority), 'INVALID_AUTHORITY', 'missing authority');
++  const up = plan.authority.toUpperCase();
++  for (const tok of FORBIDDEN_AUTH_TOKENS) {
++    req(!up.includes(tok), 'AUTHORITY_WRITEBACK_FORBIDDEN', `forbidden authority token ${tok}`);
++  }
++  const conflictPolicy = plan.conflict_policy ?? 'report_conflict';
++  const missingPolicy = plan.missing_target_policy ?? 'report_conflict';
++  const ambiguousPolicy = plan.ambiguous_policy ?? 'report_conflict';
++  req(ALLOWED_CONFLICT_POLICIES.has(conflictPolicy), 'INVALID_POLICY', `bad conflict_policy: ${conflictPolicy}`);
++  req(ALLOWED_POLICIES.has(missingPolicy), 'INVALID_POLICY', `bad missing_target_policy: ${missingPolicy}`);
++  req(ALLOWED_POLICIES.has(ambiguousPolicy), 'INVALID_POLICY', `bad ambiguous_policy: ${ambiguousPolicy}`);
++  req(Array.isArray(plan.operations), 'INVALID_OPERATIONS', 'operations must be list');
++
++  const seenOpIds = new Set();
++  for (let i = 0; i < plan.operations.length; i++) {
++    const op = plan.operations[i];
++    req(op !== null && typeof op === 'object' && !Array.isArray(op), 'INVALID_OP', `op[${i}] must be object`);
++    req(isNonemptyStr(op.op_id) && !seenOpIds.has(op.op_id), 'INVALID_OP_ID', `missing or duplicate op_id at ${i}`);
++    seenOpIds.add(op.op_id);
++    req(ALLOWED_OPS.has(op.op), 'INVALID_OP', `unknown op "${op.op}"`);
++    req(op.target_building_id === plan.target_building_id, 'CROSS_BUILDING_OP', `op ${op.op_id} targets ${op.target_building_id} != ${plan.target_building_id}`);
++
++    if (op.op === 'drag_footprint') {
++      exactKeys(op, new Set(['op_id', 'op', 'target_building_id', 'frontage_w_delta_m', 'lot_depth_delta_m']), 'INVALID_OP', op.op_id);
++      req(isStrictNum(op.frontage_w_delta_m) && Math.abs(op.frontage_w_delta_m) <= MAX_DELTA_ABS_M, 'INVALID_DELTA', `bad frontage_w_delta_m in ${op.op_id}`);
++      req(isStrictNum(op.lot_depth_delta_m) && Math.abs(op.lot_depth_delta_m) <= MAX_DELTA_ABS_M, 'INVALID_DELTA', `bad lot_depth_delta_m in ${op.op_id}`);
++    } else if (op.op === 'change_height') {
++      exactKeys(op, new Set(['op_id', 'op', 'target_building_id', 'height_scale']), 'INVALID_OP', op.op_id);
++      req(isStrictNum(op.height_scale) && op.height_scale >= MIN_HEIGHT_SCALE && op.height_scale <= MAX_HEIGHT_SCALE,
++        'INVALID_HEIGHT_SCALE', `bad height_scale in ${op.op_id}`);
++    } else if (op.op === 'override_local') {
++      exactKeys(op, new Set(['op_id', 'op', 'target_building_id', 'locator', 'changes']), 'INVALID_OP', op.op_id);
++      validateChanges(op.changes, CITY_ROLE_SEM, `${op.op_id}.changes`);
++      const loc = op.locator;
++      req(loc !== null && typeof loc === 'object' && !Array.isArray(loc), 'INVALID_LOCATOR', `bad locator in ${op.op_id}`);
++      if (Object.prototype.hasOwnProperty.call(loc, 'exact_id')) {
++        exactKeys(loc, new Set(['exact_id']), 'INVALID_LOCATOR', `${op.op_id}.locator`);
++        req(isNonemptyStr(loc.exact_id) && loc.exact_id.startsWith(`${plan.target_building_id}/`),
++          'CROSS_BUILDING_LOCATOR', `exact_id ${loc.exact_id} does not belong to ${plan.target_building_id}`);
++      } else {
++        exactKeys(loc, new Set(['building_id', 'tier', 'floor', 'face', 'kind', 'bay', 'role']), 'INVALID_LOCATOR', `${op.op_id}.locator`);
++        req(loc.building_id === plan.target_building_id, 'CROSS_BUILDING_LOCATOR', `locator.building_id mismatch in ${op.op_id}`);
++        if (loc.tier !== undefined) req(ALLOWED_TIERS.has(loc.tier), 'INVALID_LOCATOR', `bad tier in ${op.op_id}`);
++        if (loc.floor !== undefined) req(isStrictInt(loc.floor) && loc.floor >= 0 && loc.floor <= 50, 'INVALID_LOCATOR', `bad floor in ${op.op_id}`);
++        if (loc.face !== undefined) req(ALLOWED_FACES.has(loc.face), 'INVALID_LOCATOR', `bad face in ${op.op_id}`);
++        if (loc.kind !== undefined) req(isNonemptyStr(loc.kind), 'INVALID_LOCATOR', `bad kind in ${op.op_id}`);
++        if (loc.bay !== undefined) req(isStrictInt(loc.bay) && loc.bay >= 0 && loc.bay <= 100, 'INVALID_LOCATOR', `bad bay in ${op.op_id}`);
++        if (loc.role !== undefined) req(isNonemptyStr(loc.role) && Object.prototype.hasOwnProperty.call(CITY_ROLE_SEM, loc.role), 'INVALID_LOCATOR', `bad role in ${op.op_id}`);
++        req(loc.floor !== undefined || loc.kind !== undefined || loc.face !== undefined || loc.bay !== undefined || loc.role !== undefined,
++          'INVALID_LOCATOR', `empty semantic locator in ${op.op_id}`);
++      }
++    } else if (op.op === 'override_floor') {
++      exactKeys(op, new Set(['op_id', 'op', 'target_building_id', 'locator', 'changes']), 'INVALID_OP', op.op_id);
++      validateChanges(op.changes, CITY_ROLE_SEM, `${op.op_id}.changes`);
++      const loc = op.locator;
++      exactKeys(loc, new Set(['building_id', 'tier', 'floor', 'face', 'kind', 'role']), 'INVALID_LOCATOR', `${op.op_id}.locator`);
++      req(loc.building_id === plan.target_building_id, 'CROSS_BUILDING_LOCATOR', `locator.building_id mismatch in ${op.op_id}`);
++      req(isStrictInt(loc.floor) && loc.floor >= 0 && loc.floor <= 50, 'INVALID_LOCATOR', `floor required in ${op.op_id}`);
++      if (loc.tier !== undefined) req(ALLOWED_TIERS.has(loc.tier), 'INVALID_LOCATOR', `bad tier in ${op.op_id}`);
++      if (loc.face !== undefined) req(ALLOWED_FLOOR_FACES.has(loc.face), 'INVALID_LOCATOR', `bad face in ${op.op_id}`);
++      if (loc.kind !== undefined) req(isNonemptyStr(loc.kind), 'INVALID_LOCATOR', `bad kind in ${op.op_id}`);
++      if (loc.role !== undefined) req(isNonemptyStr(loc.role) && Object.prototype.hasOwnProperty.call(CITY_ROLE_SEM, loc.role), 'INVALID_LOCATOR', `bad role in ${op.op_id}`);
++    }
++  }
++  return { conflictPolicy, missingPolicy, ambiguousPolicy };
++}
++
++function matchLocator(part, parsed, loc, isFloor) {
++  if (Object.prototype.hasOwnProperty.call(loc, 'exact_id')) {
++    return part.id === loc.exact_id;
++  }
++  if (!parsed || parsed.building_id !== loc.building_id) return false;
++  if (loc.tier !== undefined && parsed.tier !== loc.tier) return false;
++  if (loc.floor !== undefined && parsed.floor !== loc.floor) return false;
++  if (loc.face !== undefined) {
++    if (isFloor && loc.face === '*') {
++      if (parsed.face === null) return false;
++    } else if (parsed.face !== loc.face) {
++      return false;
++    }
++  }
++  if (loc.kind !== undefined && parsed.kind !== loc.kind) return false;
++  if (!isFloor && loc.bay !== undefined && parsed.bay !== loc.bay) return false;
++  if (loc.role !== undefined && part.role !== loc.role) return false;
++  return true;
++}
++
++function partAttrValue(part, field) {
++  if (field === 'role') return part.role;
++  if (field === 'color_hex') return part.color;
++  if (field === 'emis') return part.emis ?? 0;
++  if (field === 'room') return part.room ?? 0;
++  if (field === 'lod_tier') return part.lod === 'detail' ? 'detail' : 'macro';
++  throw new Error(`unknown field: ${field}`);
++}
++
++function setPartAttrValue(part, field, val) {
++  if (field === 'role') part.role = val;
++  else if (field === 'color_hex') part.color = val;
++  else if (field === 'emis') part.emis = val;
++  else if (field === 'room') part.room = val;
++  else if (field === 'lod_tier') part.lod = val;
++}
++
++function valuesEqual(a, b) {
++  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) <= 1e-12;
++  return a === b;
++}
++
++function clonePart(p) {
++  return {
++    id: p.id,
++    role: p.role,
++    color: p.color,
++    origin: [p.origin[0], p.origin[1]],
++    yaw: p.yaw,
++    poly: p.poly.map((pt) => [pt[0], pt[1]]),
++    z: [p.z[0], p.z[1]],
++    lod: p.lod === 'detail' ? 'detail' : 'macro',
++    emis: p.emis ?? 0,
++    room: p.room ?? 0,
++    seedVal: p.seedVal ?? null,
++  };
++}
++
++function lotSummary(lot) {
++  return {
++    id: lot.id,
++    block: lot.block,
++    zone: lot.zone,
++    archetype: lot.archetype,
++    cx: lot.cx,
++    cz: lot.cz,
++    baseY: lot.baseY,
++    x0: lot.x0,
++    x1: lot.x1,
++    z0: lot.z0,
++    z1: lot.z1,
++    worldW: lot.worldW,
++    worldD: lot.worldD,
++    frontageW: lot.frontageW,
++    lotDepth: lot.lotDepth,
++    frontYaw: lot.frontYaw,
++    cornerYaw: lot.cornerYaw,
++    seed: lot.seed,
++  };
++}
++
++async function main() {
++  const endian = detectEndianness();
++  req(endian === 'little', 'INVALID_ENDIANNESS', `unsupported host endianness: ${endian}`);
++
++  const args = parseArgs(process.argv.slice(2));
++  const root = resolve(args.repoRoot);
++  const outDir = resolve(args.outDir);
++  const buffersDir = join(outDir, 'buffers');
++  mkdirSync(buffersDir, { recursive: true });
++
++  const wallStart = performance.now();
++  const cpuStart = process.cpuUsage();
++
++  // Hash all 8 working-tree source files BEFORE importing.
++  const sourceFiles = [];
++  const bundleHash = createHash('sha256');
++  for (const relPath of SOURCE_FILES) {
++    const absPath = resolve(root, relPath);
++    const bytes = readFileSync(absPath);
++    const sha256 = sha256Bytes(bytes);
++    const gitBlob = gitBlobSha1(bytes);
++    sourceFiles.push({ path: relPath, bytes: bytes.byteLength, sha256, git_blob_sha1: gitBlob });
++    bundleHash.update(`${relPath}\0${bytes.byteLength}\0${sha256}\n`);
++  }
++  const sourceBundleSha256 = bundleHash.digest('hex');
++
++  const planRawBytes = readFileSync(resolve(args.editPlanPath));
++  const plan = JSON.parse(planRawBytes.toString('utf8'));
++  const planSha256 = sha256Bytes(planRawBytes);
++
++  if (typeof moduleNs.registerHooks === 'function') {
++    const threeUrl = pathToFileURL(resolve(root, 'web/vendor/three/build/three.module.min.js')).href;
++    moduleNs.registerHooks({
++      resolve(specifier, context, next) {
++        if (specifier === 'three') {
++          return { url: threeUrl, format: 'module', shortCircuit: true };
++        }
++        return next(specifier, context);
++      },
++    });
++  }
++
++  const imp = (rel) => import(pathToFileURL(resolve(root, rel)).href);
++  const { planDistrict } = await imp('web/tw-buildings/city/district.mjs');
++  const { generateBuilding } = await imp('web/tw-buildings/city/grammar.mjs');
++  const { bakeSector } = await imp('web/tw-buildings/city/bake.mjs');
++  const { CITY_ROLE_SEM } = await imp('web/tw-buildings/city/palette.mjs');
++
++  const { conflictPolicy, missingPolicy, ambiguousPolicy } = validatePlan(plan, args, CITY_ROLE_SEM);
++
++  const district = planDistrict(args.seed, args.count);
++  const baseLot = district.lots.find((l) => l.id === args.buildingId);
++  req(Boolean(baseLot), 'MISSING_TARGET_BUILDING',
++    `building "${args.buildingId}" not found in planDistrict(seed=${args.seed}, count=${args.count})`);
++
++  const baseBuilding = generateBuilding(baseLot, args.seed);
++  req(Array.isArray(baseBuilding.parts) && baseBuilding.parts.length > 0, 'EMPTY_BASE_BUILDING',
++    `generateBuilding produced empty parts for ${baseLot.id}`);
++  const baseIds = new Set(baseBuilding.parts.map((p) => p.id));
++
++  // Phase A: Structural footprint edits (re-runs real unmodified generateBuilding!)
++  let dwTotal = 0.0;
++  let ddTotal = 0.0;
++  let heightScaleTotal = 1.0;
++  const footprintOps = [];
++  const heightOps = [];
++  const overrideOps = [];
++
++  for (const op of plan.operations) {
++    if (op.op === 'drag_footprint') {
++      dwTotal += op.frontage_w_delta_m;
++      ddTotal += op.lot_depth_delta_m;
++      footprintOps.push(op);
++    } else if (op.op === 'change_height') {
++      heightScaleTotal *= op.height_scale;
++      heightOps.push(op);
++    } else {
++      overrideOps.push(op);
++    }
++  }
++
++  const rot90 = Math.abs(Math.sin(baseLot.frontYaw)) > 0.5;
++  const dx = rot90 ? ddTotal : dwTotal;
++  const dz = rot90 ? dwTotal : ddTotal;
++  const editedLot = {
++    ...baseLot,
++    x0: baseLot.x0 - dx * 0.5,
++    x1: baseLot.x1 + dx * 0.5,
++    z0: baseLot.z0 - dz * 0.5,
++    z1: baseLot.z1 + dz * 0.5,
++  };
++  editedLot.cx = (editedLot.x0 + editedLot.x1) * 0.5;
++  editedLot.cz = (editedLot.z0 + editedLot.z1) * 0.5;
++  editedLot.worldW = editedLot.x1 - editedLot.x0;
++  editedLot.worldD = editedLot.z1 - editedLot.z0;
++  editedLot.frontageW = rot90 ? editedLot.worldD : editedLot.worldW;
++  editedLot.lotDepth = rot90 ? editedLot.worldW : editedLot.worldD;
++
++  req(editedLot.frontageW >= MIN_FOOTPRINT_M && editedLot.frontageW <= MAX_FOOTPRINT_M,
++    'INVALID_FOOTPRINT_BOUNDS', `edited frontageW=${editedLot.frontageW} out of [${MIN_FOOTPRINT_M}, ${MAX_FOOTPRINT_M}]`);
++  req(editedLot.lotDepth >= MIN_FOOTPRINT_M && editedLot.lotDepth <= MAX_FOOTPRINT_M,
++    'INVALID_FOOTPRINT_BOUNDS', `edited lotDepth=${editedLot.lotDepth} out of [${MIN_FOOTPRINT_M}, ${MAX_FOOTPRINT_M}]`);
++  req(heightScaleTotal >= MIN_HEIGHT_SCALE && heightScaleTotal <= MAX_HEIGHT_SCALE,
++    'INVALID_HEIGHT_SCALE', `cumulative height_scale=${heightScaleTotal} out of [${MIN_HEIGHT_SCALE}, ${MAX_HEIGHT_SCALE}]`);
++
++  const hasStructuralDelta = (dwTotal !== 0.0 || ddTotal !== 0.0);
++  const regenBuilding = hasStructuralDelta ? generateBuilding(editedLot, args.seed) : baseBuilding;
++  req(Array.isArray(regenBuilding.parts) && regenBuilding.parts.length > 0, 'EMPTY_REGEN_BUILDING',
++    `regenerated building has empty parts for ${editedLot.id}`);
++
++  const regenById = new Map();
++  const workingParts = regenBuilding.parts.map((p) => {
++    const cp = clonePart(p);
++    regenById.set(cp.id, p);
++    return cp;
++  });
++  const baseById = new Map(baseBuilding.parts.map((p) => [p.id, p]));
++  const partById = new Map(workingParts.map((p) => [p.id, p]));
++  const parsedById = new Map(workingParts.map((p) => [p.id, parseMemberId(p.id)]));
++
++  const modifiedSet = new Set();
++
++  // Phase B: Height scaling relative to lot.baseY (preserves ground anchoring, convexity, winding!)
++  if (Math.abs(heightScaleTotal - 1.0) > 1e-12) {
++    const by = editedLot.baseY;
++    for (const p of workingParts) {
++      let changed = false;
++      for (let k = 0; k < p.poly.length; k++) {
++        const ny = by + (p.poly[k][1] - by) * heightScaleTotal;
++        if (Math.abs(ny - p.poly[k][1]) > 1e-12) changed = true;
++        p.poly[k][1] = ny;
++      }
++      if (changed) modifiedSet.add(p.id);
++    }
++  }
++
++  // Phase C: Persistent local/floor semantic overrides with explicit conflict & ambiguity detection
++  const fieldOwnership = new Map(); // `${mid}\0${field}` -> { op_id, scope, rank, value }
++  const conflicts = [];
++  const resolvedConflicts = [];
++  const preservedOverrides = [];
++  const appliedOpsTrace = [];
++
++  for (const op of footprintOps) {
++    appliedOpsTrace.push({ op_id: op.op_id, op: op.op, matched_count: workingParts.length, status: 'APPLIED' });
++  }
++  for (const op of heightOps) {
++    appliedOpsTrace.push({ op_id: op.op_id, op: op.op, matched_count: workingParts.length, status: 'APPLIED' });
++  }
++
++  for (const op of overrideOps) {
++    const isFloor = op.op === 'override_floor';
++    const scope = isFloor ? 'floor' : 'local';
++    const rank = isFloor ? 1 : 2;
++    const matched = [];
++    for (const p of workingParts) {
++      if (matchLocator(p, parsedById.get(p.id), op.locator, isFloor)) {
++        matched.push(p);
++      }
++    }
++
++    if (matched.length === 0) {
++      req(missingPolicy !== 'error', 'CONFLICT_MISSING_TARGET', `op ${op.op_id} matched 0 members`);
++      conflicts.push({
++        code: 'CONFLICT_MISSING_TARGET',
++        op_id: op.op_id,
++        scope,
++        locator: op.locator,
++        reason: 'selector matched 0 members after generation/regeneration',
++      });
++      appliedOpsTrace.push({ op_id: op.op_id, op: op.op, matched_count: 0, status: 'CONFLICT_MISSING_TARGET' });
++      continue;
++    }
++
++    if (!isFloor && matched.length > 1) {
++      req(ambiguousPolicy !== 'error', 'CONFLICT_AMBIGUOUS_LOCATOR',
++        `op ${op.op_id} matched ${matched.length} members for single-target override_local`);
++      conflicts.push({
++        code: 'CONFLICT_AMBIGUOUS_LOCATOR',
++        op_id: op.op_id,
++        scope,
++        locator: op.locator,
++        matched_ids: matched.map((m) => m.id).sort(),
++        reason: `single-target override_local matched ${matched.length} members`,
++      });
++      appliedOpsTrace.push({ op_id: op.op_id, op: op.op, matched_count: matched.length, status: 'CONFLICT_AMBIGUOUS_LOCATOR' });
++      continue;
++    }
++
++    const opAppliedIds = [];
++    const changeKeys = Object.keys(op.changes).sort();
++    for (const p of matched) {
++      let memberTouched = false;
++      for (const field of changeKeys) {
++        const incomingVal = op.changes[field];
++        const key = `${p.id}\0${field}`;
++        const prev = fieldOwnership.get(key);
++        if (prev && !valuesEqual(prev.value, incomingVal)) {
++          if (conflictPolicy === 'error') {
++            req(false, 'CONFLICT_VALUE_COLLISION',
++              `conflict on ${p.id}.${field}: ${prev.op_id}(${prev.value}) vs ${op.op_id}(${incomingVal})`);
++          } else if (conflictPolicy === 'last_wins') {
++            resolvedConflicts.push({
++              code: 'CONFLICT_VALUE_COLLISION',
++              policy: 'last_wins',
++              member_id: p.id,
++              field,
++              existing_op_id: prev.op_id,
++              existing_scope: prev.scope,
++              existing_value: prev.value,
++              incoming_op_id: op.op_id,
++              incoming_scope: scope,
++              incoming_value: incomingVal,
++              winner_op_id: op.op_id,
++              winner_value: incomingVal,
++            });
++            setPartAttrValue(p, field, incomingVal);
++            fieldOwnership.set(key, { op_id: op.op_id, scope, rank, value: incomingVal });
++            memberTouched = true;
++          } else if (conflictPolicy === 'local_wins' && prev.rank !== rank) {
++            const incomingWins = rank > prev.rank;
++            const winner = incomingWins
++              ? { op_id: op.op_id, scope, rank, value: incomingVal }
++              : prev;
++            resolvedConflicts.push({
++              code: 'CONFLICT_VALUE_COLLISION',
++              policy: 'local_wins',
++              member_id: p.id,
++              field,
++              existing_op_id: prev.op_id,
++              existing_scope: prev.scope,
++              existing_value: prev.value,
++              incoming_op_id: op.op_id,
++              incoming_scope: scope,
++              incoming_value: incomingVal,
++              winner_op_id: winner.op_id,
++              winner_value: winner.value,
++            });
++            if (incomingWins) {
++              setPartAttrValue(p, field, incomingVal);
++              fieldOwnership.set(key, winner);
++            }
++            memberTouched = true;
++          } else {
++            // report_conflict (or equal-scope tie under local_wins): explicit unresolved conflict!
++            const incomingWins = rank > prev.rank;
++            const kept = incomingWins
++              ? { op_id: op.op_id, scope, rank, value: incomingVal }
++              : prev;
++            conflicts.push({
++              code: 'CONFLICT_VALUE_COLLISION',
++              member_id: p.id,
++              field,
++              existing_op_id: prev.op_id,
++              existing_scope: prev.scope,
++              existing_value: prev.value,
++              incoming_op_id: op.op_id,
++              incoming_scope: scope,
++              incoming_value: incomingVal,
++              kept_op_id: kept.op_id,
++              kept_value: kept.value,
++              resolution: 'KEPT_HIGHER_PRECEDENCE_PENDING_USER',
++            });
++            if (incomingWins) {
++              setPartAttrValue(p, field, incomingVal);
++              fieldOwnership.set(key, kept);
++            }
++            memberTouched = true;
++          }
++        } else {
++          setPartAttrValue(p, field, incomingVal);
++          fieldOwnership.set(key, { op_id: op.op_id, scope, rank, value: incomingVal });
++          memberTouched = true;
++        }
++      }
++      if (memberTouched) {
++        opAppliedIds.push(p.id);
++        const orig = regenById.get(p.id);
++        if (orig) {
++          for (const field of changeKeys) {
++            if (!valuesEqual(partAttrValue(p, field), partAttrValue(orig, field))) {
++              modifiedSet.add(p.id);
++            }
++          }
++        }
++      }
++    }
++    for (const mid of opAppliedIds.sort()) {
++      const p = partById.get(mid);
++      for (const field of changeKeys) {
++        const owner = fieldOwnership.get(`${mid}\0${field}`);
++        if (owner && owner.op_id === op.op_id) {
++          preservedOverrides.push({
++            op_id: op.op_id,
++            scope,
++            member_id: mid,
++            field,
++            applied_value: partAttrValue(p, field),
++          });
++        }
++      }
++    }
++    appliedOpsTrace.push({
++      op_id: op.op_id,
++      op: op.op,
++      matched_count: matched.length,
++      matched_ids: matched.map((m) => m.id).sort(),
++      status: 'APPLIED',
++    });
++  }
++
++  // Classify exact identity delta against original base (un-edited planDistrict(seed, count))
++  const regenIds = new Set(workingParts.map((p) => p.id));
++  const addedMembers = [...regenIds].filter((id) => !baseIds.has(id)).sort();
++  const removedMembers = [...baseIds].filter((id) => !regenIds.has(id)).sort();
++  const keptMembers = [...regenIds].filter((id) => baseIds.has(id)).sort();
++  // Also detect structural geometry drift on kept members caused by drag_footprint
++  for (const mid of keptMembers) {
++    const bp = baseById.get(mid);
++    const wp = partById.get(mid);
++    const geomChanged = (
++      Math.abs(bp.origin[0] - wp.origin[0]) > 1e-12
++      || Math.abs(bp.origin[1] - wp.origin[1]) > 1e-12
++      || Math.abs(bp.yaw - wp.yaw) > 1e-12
++      || Math.abs(bp.z[0] - wp.z[0]) > 1e-12
++      || Math.abs(bp.z[1] - wp.z[1]) > 1e-12
++      || bp.poly.length !== wp.poly.length
++      || bp.poly.some((pt, idx) => Math.abs(pt[0] - wp.poly[idx][0]) > 1e-12 || Math.abs(pt[1] - wp.poly[idx][1]) > 1e-12)
++      || bp.role !== wp.role
++      || bp.color !== wp.color
++      || (bp.lod === 'detail' ? 'detail' : 'macro') !== (wp.lod === 'detail' ? 'detail' : 'macro')
++      || Math.abs((bp.emis ?? 0) - (wp.emis ?? 0)) > 1e-12
++      || Math.abs((bp.room ?? 0) - (wp.room ?? 0)) > 1e-12
++    );
++    if (geomChanged) modifiedSet.add(mid);
++  }
++  const modifiedMembers = [...modifiedSet].filter((id) => baseIds.has(id)).sort();
++  const untouchedMembers = keptMembers.filter((id) => !modifiedSet.has(id)).sort();
++
++  // Bake final parts using REAL unmodified Three.js bakeSector
++  const baked = bakeSector(workingParts, {
++    keyColors: regenBuilding.paletteColors,
++    owner: editedLot.id,
++  });
++
++  try {
++    const geom = baked.geometry;
++    const posArr = geom.getAttribute('position').array;
++    const norArr = geom.getAttribute('normal').array;
++    const colArr = geom.getAttribute('aCol').array;
++    const uvArr = geom.getAttribute('aUv').array;
++    const semArr = geom.getAttribute('aSem').array;
++    const idxArr = geom.getIndex().array;
++
++    const macroCount = baked.lists.macro.length;
++    const detailCount = baked.lists.detail.length;
++    const totalIndexCount = idxArr.length;
++    req(totalIndexCount === macroCount + detailCount && totalIndexCount > 0 && totalIndexCount % 3 === 0,
++      'INVALID_INDEX_LENGTH', `invalid index length ${totalIndexCount}`);
++
++    const totalTriangles = totalIndexCount / 3;
++    const triMember = new Uint32Array(totalTriangles);
++    const triOwned = new Uint8Array(totalTriangles);
++
++    const members = [];
++    const roleCounts = {};
++    const semCounts = {};
++    let macroMembers = 0;
++    let detailMembers = 0;
++
++    for (let i = 0; i < workingParts.length; i++) {
++      const part = workingParts[i];
++      const range = baked.ranges[i];
++      const expectedTier = part.lod === 'detail' ? 'detail' : 'macro';
++      const expectedSem = CITY_ROLE_SEM[part.role];
++      req(range.id === part.id && range.tier === expectedTier && expectedSem !== undefined && range.sem === expectedSem,
++        'BAKE_INVARIANT_FAILED', `bake mismatch for ${part.id}`);
++
++      const tierOffset = range.tier === 'macro' ? 0 : macroCount;
++      const globalStart = tierOffset + range.start;
++      const globalEnd = tierOffset + range.end;
++      const idxLen = globalEnd - globalStart;
++      if (range.tier === 'macro') macroMembers++;
++      else detailMembers++;
++
++      const lo = [Infinity, Infinity, Infinity];
++      const hi = [-Infinity, -Infinity, -Infinity];
++      let firstCol = null;
++      for (let j = globalStart; j < globalEnd; j += 3) {
++        const triIdx = j / 3;
++        req(triOwned[triIdx] === 0 && baked.memberAt({ faceIndex: triIdx }) === part.id,
++          'TRIANGLE_OWNERSHIP_FAILED', `tri ${triIdx} ownership error for ${part.id}`);
++        triOwned[triIdx] = 1;
++        triMember[triIdx] = i;
++        for (let k = 0; k < 3; k++) {
++          const vIdx = idxArr[j + k];
++          const pOff = vIdx * 3;
++          const x = posArr[pOff], y = posArr[pOff + 1], z = posArr[pOff + 2];
++          if (x < lo[0]) lo[0] = x;
++          if (y < lo[1]) lo[1] = y;
++          if (z < lo[2]) lo[2] = z;
++          if (x > hi[0]) hi[0] = x;
++          if (y > hi[1]) hi[1] = y;
++          if (z > hi[2]) hi[2] = z;
++          if (firstCol === null) firstCol = [colArr[pOff], colArr[pOff + 1], colArr[pOff + 2]];
++        }
++      }
++      roleCounts[part.role] = (roleCounts[part.role] ?? 0) + 1;
++      const sk = String(expectedSem);
++      semCounts[sk] = (semCounts[sk] ?? 0) + 1;
++
++      members.push({
++        member_index: i,
++        member_id: part.id,
++        building_id: editedLot.id,
++        world_id: args.worldId,
++        scene_revision: args.sceneRevision,
++        role: part.role,
++        sem_id: expectedSem,
++        color_hex: part.color,
++        albedo_linear: firstCol,
++        emis: part.emis ?? 0,
++        room: part.room ?? 0,
++        seed_val: part.seedVal ?? null,
++        lod_tier: range.tier,
++        tier_local_index_range: [range.start, range.end],
++        global_index_range: [globalStart, globalEnd],
++        triangle_range: [globalStart / 3, globalEnd / 3],
++        triangle_count: idxLen / 3,
++        source_geometry: {
++          origin: [part.origin[0], part.origin[1]],
++          yaw: part.yaw,
++          poly: part.poly.map((pt) => [pt[0], pt[1]]),
++          z: [part.z[0], part.z[1]],
++        },
++        baked_aabb: { lo, hi },
++        provenance: {
++          stage: 'DisplayGeometry',
++          parent_stage: 'VectorMember',
++          source_part_index: i,
++          irreversible_losses: ['float64_to_float32_vertex_quantization'],
++        },
++      });
++    }
++
++    const bufferSpecs = [
++      ['position', 'buffers/position.f32', 'float32', 3, posArr],
++      ['normal', 'buffers/normal.f32', 'float32', 3, norArr],
++      ['aCol', 'buffers/aCol.f32', 'float32', 3, colArr],
++      ['aUv', 'buffers/aUv.f32', 'float32', 2, uvArr],
++      ['aSem', 'buffers/aSem.f32', 'float32', 4, semArr],
++      ['index', 'buffers/index.u32', 'uint32', 1, idxArr],
++      ['triangle_member', 'buffers/triangle_member.u32', 'uint32', 1, triMember],
++    ];
++    const buffersMeta = {};
++    for (const [name, relPath, dtype, itemSize, arr] of bufferSpecs) {
++      const view = asUint8View(arr);
++      writeFileSync(join(outDir, relPath), view);
++      buffersMeta[name] = {
++        path: relPath,
++        dtype,
++        item_size: itemSize,
++        count: arr.length / itemSize,
++        element_count: arr.length,
++        bytes: view.byteLength,
++        sha256: sha256Bytes(view),
++        endianness: 'little',
++      };
++    }
++
++    const record = {
++      schema: 'vw-unified-building-record-v1',
++      schema_version: 1,
++      stage: 'DisplayGeometry',
++      authoritative_source_stage: 'VectorMember',
++      authority: 'OFFLINE_PREP_DISPLAY_DERIVED',
++      may_write_authoritative: false,
++      world_id: args.worldId,
++      scene_revision: args.sceneRevision,
++      seed: args.seed,
++      district_count: args.count,
++      building_id: editedLot.id,
++      block: editedLot.block,
++      archetype: regenBuilding.archetype,
++      lot: {
++        id: editedLot.id,
++        block: editedLot.block,
++        zone: editedLot.zone,
++        archetype: editedLot.archetype,
++        cx: editedLot.cx,
++        cz: editedLot.cz,
++        baseY: editedLot.baseY,
++        x0: editedLot.x0,
++        x1: editedLot.x1,
++        z0: editedLot.z0,
++        z1: editedLot.z1,
++        frontYaw: editedLot.frontYaw,
++        cornerYaw: editedLot.cornerYaw,
++        seed: editedLot.seed,
++      },
++      units: 'meters',
++      coordinate_basis: 'Y_UP_RIGHT_HANDED',
++      endianness: 'little',
++      runtime: {
++        node_version: process.version,
++        platform: process.platform,
++        arch: process.arch,
++      },
++      source_files: sourceFiles,
++      source_bundle_sha256: sourceBundleSha256,
++      palette_colors: regenBuilding.paletteColors,
++      lod_tiers: {
++        order: ['macro', 'detail'],
++        macro: { index_offset: 0, index_count: macroCount, triangle_count: macroCount / 3, member_count: macroMembers },
++        detail: { index_offset: macroCount, index_count: detailCount, triangle_count: detailCount / 3, member_count: detailMembers },
++      },
++      buffers: buffersMeta,
++      geometry_summary: {
++        vertex_count: geom.getAttribute('position').count,
++        index_count: totalIndexCount,
++        triangle_count: totalTriangles,
++        member_count: members.length,
++        vertex_bytes: baked.vertexBytes,
++        index_bytes: baked.indexBytes,
++        total_cpu_geometry_bytes: baked.vertexBytes + baked.indexBytes,
++        aabb_lo: baked.aabb.lo,
++        aabb_hi: baked.aabb.hi,
++        role_counts: roleCounts,
++        distinct_role_count: Object.keys(roleCounts).length,
++        sem_counts: semCounts,
++        distinct_sem_count: Object.keys(semCounts).length,
++      },
++      provenance_graph: [
++        { node_id: 'src:city-js', stage: 'SourceAsset', parents: [], authority: 'READ_ONLY_SOURCE' },
++        { node_id: `vm:${editedLot.id}`, stage: 'VectorMember', parents: ['src:city-js'], authority: 'OFFLINE_AUTHORITATIVE_SNAPSHOT' },
++        { node_id: `dg:${editedLot.id}`, stage: 'DisplayGeometry', parents: [`vm:${editedLot.id}`], authority: 'OFFLINE_PREP_DISPLAY_DERIVED' },
++      ],
++      members,
++    };
++
++    const recordBytes = Buffer.from(JSON.stringify(record, null, 2) + '\n', 'utf8');
++    writeFileSync(join(outDir, 'record.json'), recordBytes);
++
++    const wallMs = performance.now() - wallStart;
++    const cpuDelta = process.cpuUsage(cpuStart);
++    const cpuMs = (cpuDelta.user + cpuDelta.system) / 1000;
++
++    const receipt = {
++      schema: 'vw-grammar-edit-receipt-v1',
++      schema_version: 1,
++      capture_id: randomUUID(),
++      authority: 'OFFLINE_PREP_EDIT_CONTRACT',
++      may_write_authoritative: false,
++      world_id: args.worldId,
++      scene_revision: args.sceneRevision,
++      target_building_id: editedLot.id,
++      seed: args.seed,
++      district_count: args.count,
++      source_bundle_sha256: sourceBundleSha256,
++      edit_plan_sha256: planSha256,
++      record_sha256: sha256Bytes(recordBytes),
++      record_bytes: recordBytes.byteLength,
++      base_lot: lotSummary(baseLot),
++      edited_lot: lotSummary(editedLot),
++      footprint_delta: { frontage_w_delta_m: dwTotal, lot_depth_delta_m: ddTotal },
++      height_scale: heightScaleTotal,
++      counts: {
++        base_member_count: baseBuilding.parts.length,
++        regen_member_count: regenBuilding.parts.length,
++        final_member_count: workingParts.length,
++        modified_member_count: modifiedMembers.length,
++        untouched_member_count: untouchedMembers.length,
++        added_member_count: addedMembers.length,
++        removed_member_count: removedMembers.length,
++        preserved_override_count: preservedOverrides.length,
++        conflict_count: conflicts.length,
++        resolved_conflict_count: resolvedConflicts.length,
++      },
++      modified_members: modifiedMembers,
++      untouched_members: untouchedMembers,
++      added_members: addedMembers,
++      removed_members: removedMembers,
++      preserved_overrides: preservedOverrides,
++      conflicts,
++      resolved_conflicts: resolvedConflicts,
++      dropped_silently: [],
++      applied_ops: appliedOpsTrace,
++      runtime: {
++        node_version: process.version,
++        pid: process.pid,
++        wall_ms: wallMs,
++        cpu_ms: cpuMs,
++      },
++    };
++    const receiptBytes = Buffer.from(JSON.stringify(receipt, null, 2) + '\n', 'utf8');
++    writeFileSync(join(outDir, 'edit_receipt.json'), receiptBytes);
++
++    process.stdout.write(JSON.stringify({
++      ok: true,
++      out_dir: outDir,
++      capture_id: receipt.capture_id,
++      record_sha256: receipt.record_sha256,
++      record_bytes: receipt.record_bytes,
++      receipt_sha256: sha256Bytes(receiptBytes),
++      receipt_bytes: receiptBytes.byteLength,
++      source_bundle_sha256: sourceBundleSha256,
++      building_id: editedLot.id,
++      counts: receipt.counts,
++      wall_ms: wallMs,
++      cpu_ms: cpuMs,
++      node_version: process.version,
++    }) + '\n');
++  } finally {
++    baked.geometry.dispose();
++  }
++}
++
++main().catch((err) => {
++  process.stderr.write(`capture_variant_error: ${err?.stack || err}\n`);
++  process.exit(1);
++});
+diff --git a/tools/vw_interactive_grammar_464/contract.py b/tools/vw_interactive_grammar_464/contract.py
+new file mode 100644
+index 0000000..a9770a0
+--- /dev/null
++++ b/tools/vw_interactive_grammar_464/contract.py
+@@ -0,0 +1,1106 @@
++"""Strict offline validation, independent edit-replay oracle, and A/B/A gate for VW-464.
++
++Reuses baseline `tools.vw_toolchain.ir_validator.validate_record_dir` without duplicating
++buffer/topology/provenance checks. Adds:
++1. Strict `edit_plan` schema & semantic validation (zero NaN/Inf/bool-as-int/unknown keys/
++   cross-scene/cross-building/tier-confused role/authority writeback).
++2. Independent Node oracle calling unmodified `planDistrict` + `generateBuilding` +
++   pure-Python edit replay to verify every edited member and `edit_receipt.json` item-by-item
++   (zero trust in caller-supplied hashes, counts, or self-reported conflict lists).
++3. Fail-closed `verify_aba_captures` blocking identical/aliased/reused A2 directories,
++   re-signed `index=999999`, deleted A2 members, mutated topology, forged `building_id`,
++   in-memory role-only B edits, and missing 7-buffer geometry deltas.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import math
++import os
++import subprocess
++from pathlib import Path
++from typing import Any
++
++from tools.vw_toolchain.adapters.base import detect_node_binary
++from tools.vw_toolchain.ir_validator import (
++    CITY_ROLE_SEM,
++    LoadedBuffers,
++    ValidationError,
++    validate_record_dir,
++)
++
++from . import (
++    ALLOWED_CHANGE_KEYS,
++    ALLOWED_CONFLICT_POLICIES,
++    ALLOWED_EDIT_OPS,
++    ALLOWED_FACES,
++    ALLOWED_FLOOR_FACES,
++    ALLOWED_LOD_TIERS,
++    ALLOWED_POLICIES,
++    ALLOWED_ROLES,
++    ALLOWED_TIERS,
++    CONFLICT_AMBIGUOUS_LOCATOR,
++    CONFLICT_MISSING_TARGET,
++    CONFLICT_VALUE_COLLISION,
++    EDIT_PLAN_SCHEMA,
++    EDIT_RECEIPT_SCHEMA,
++    EXPECTED_BUFFER_NAMES,
++    FORBIDDEN_AUTH_TOKENS,
++    MAX_DELTA_ABS_M,
++    MAX_FOOTPRINT_M,
++    MAX_HEIGHT_SCALE,
++    MIN_FOOTPRINT_M,
++    MIN_HEIGHT_SCALE,
++    SCHEMA_VERSION,
++    GrammarContractError,
++    is_nonempty_str,
++    is_sha256_hex,
++    is_strict_int,
++    is_strict_num,
++    load_strict_json,
++    parse_member_id,
++)
++
++_ORACLE_WITH_LOT_JS = r"""
++import { resolve } from 'node:path';
++import { pathToFileURL } from 'node:url';
++const [repoRoot, seedStr, countStr, buildingId, dwStr, ddStr] = process.argv.slice(1);
++const seed = Number(seedStr);
++const count = Number(countStr);
++const dw = Number(dwStr);
++const dd = Number(ddStr);
++const { planDistrict } = await import(pathToFileURL(resolve(repoRoot, 'web/tw-buildings/city/district.mjs')).href);
++const { generateBuilding } = await import(pathToFileURL(resolve(repoRoot, 'web/tw-buildings/city/grammar.mjs')).href);
++const district = planDistrict(seed, count);
++const baseLot = district.lots.find((l) => l.id === buildingId);
++if (!baseLot) {
++  process.stdout.write(JSON.stringify({ found: false, available: district.lots.map((l) => l.id) }));
++  process.exit(0);
++}
++const baseBld = generateBuilding(baseLot, seed);
++const rot90 = Math.abs(Math.sin(baseLot.frontYaw)) > 0.5;
++const dx = rot90 ? dd : dw;
++const dz = rot90 ? dw : dd;
++const editedLot = {
++  ...baseLot,
++  x0: baseLot.x0 - dx * 0.5,
++  x1: baseLot.x1 + dx * 0.5,
++  z0: baseLot.z0 - dz * 0.5,
++  z1: baseLot.z1 + dz * 0.5,
++};
++editedLot.cx = (editedLot.x0 + editedLot.x1) * 0.5;
++editedLot.cz = (editedLot.z0 + editedLot.z1) * 0.5;
++editedLot.worldW = editedLot.x1 - editedLot.x0;
++editedLot.worldD = editedLot.z1 - editedLot.z0;
++editedLot.frontageW = rot90 ? editedLot.worldD : editedLot.worldW;
++editedLot.lotDepth = rot90 ? editedLot.worldW : editedLot.worldD;
++const hasDelta = (dw !== 0 || dd !== 0);
++const regenBld = hasDelta ? generateBuilding(editedLot, seed) : baseBld;
++const serLot = (lot) => ({
++  id: lot.id, block: lot.block, zone: lot.zone, archetype: lot.archetype,
++  cx: lot.cx, cz: lot.cz, baseY: lot.baseY,
++  x0: lot.x0, x1: lot.x1, z0: lot.z0, z1: lot.z1,
++  worldW: lot.worldW, worldD: lot.worldD, frontageW: lot.frontageW, lotDepth: lot.lotDepth,
++  frontYaw: lot.frontYaw, cornerYaw: lot.cornerYaw, seed: lot.seed,
++});
++const serPart = (p) => ({
++  id: p.id, role: p.role, color: p.color,
++  lod: p.lod === 'detail' ? 'detail' : 'macro',
++  emis: p.emis ?? 0, room: p.room ?? 0, seedVal: p.seedVal ?? null,
++  origin: [p.origin[0], p.origin[1]], yaw: p.yaw,
++  poly: p.poly.map((pt) => [pt[0], pt[1]]), z: [p.z[0], p.z[1]],
++});
++process.stdout.write(JSON.stringify({
++  found: true,
++  base_lot: serLot(baseLot),
++  edited_lot: serLot(editedLot),
++  building_id: regenBld.id,
++  block: editedLot.block,
++  archetype: regenBld.archetype,
++  palette_colors: regenBld.paletteColors,
++  base_parts: baseBld.parts.map(serPart),
++  regen_parts: regenBld.parts.map(serPart),
++}));
++"""
++
++
++def _req(cond: bool, code: str, message: str, *, context: dict[str, Any] | None = None) -> None:
++    if not cond:
++        raise GrammarContractError(code, message, context=context)
++
++
++def _exact_keys(obj: Any, allowed: frozenset[str], code: str, ctx: str) -> None:
++    _req(type(obj) is dict, code, f"{ctx} must be dict")
++    extra = sorted(set(obj.keys()) - set(allowed))
++    _req(len(extra) == 0, code, f"Unexpected keys {extra} in {ctx}")
++
++
++def _nums_close(a: Any, b: Any, tol: float = 1e-12) -> bool:
++    if a is None and b is None:
++        return True
++    if not (is_strict_num(a) and is_strict_num(b)):
++        return False
++    return abs(float(a) - float(b)) <= tol
++
++
++def _vals_equal(a: Any, b: Any) -> bool:
++    if type(a) in (int, float) and type(b) in (int, float):
++        return abs(float(a) - float(b)) <= 1e-12
++    return type(a) is type(b) and a == b
++
++
++def _sha256_file(path: Path) -> str:
++    return hashlib.sha256(path.read_bytes()).hexdigest()
++
++
++def _validate_changes(changes: Any, ctx: str) -> None:
++    _req(type(changes) is dict, "INVALID_CHANGES", f"{ctx} must be dict")
++    _req(len(changes) > 0, "EMPTY_CHANGES", f"{ctx} must be non-empty")
++    for k, v in changes.items():
++        _req(k in ALLOWED_CHANGE_KEYS, "INVALID_CHANGE_KEY", f"Unexpected change key {k!r} in {ctx}")
++        if k == "role":
++            _req(is_nonempty_str(v) and v in ALLOWED_ROLES, "INVALID_MATERIAL_ROLE",
++                 f"Invalid or tier-confused material role {v!r} in {ctx}")
++        elif k == "color_hex":
++            _req(is_strict_int(v) and 0 <= v <= 0xFFFFFF, "INVALID_COLOR_HEX",
++                 f"Invalid color_hex {v!r} in {ctx}")
++        elif k == "emis":
++            _req(is_strict_num(v) and 0.0 <= float(v) <= 1.0, "INVALID_SEM_VALUE",
++                 f"Invalid emis {v!r} in {ctx} (require finite [0, 1])")
++        elif k == "room":
++            _req(is_strict_num(v) and 0.0 <= float(v) <= 1.0, "INVALID_SEM_VALUE",
++                 f"Invalid room {v!r} in {ctx} (require finite [0, 1])")
++        elif k == "lod_tier":
++            _req(is_nonempty_str(v) and v in ALLOWED_LOD_TIERS, "INVALID_LOD_TIER",
++                 f"Invalid lod_tier {v!r} in {ctx}")
++
++
++def validate_edit_plan(
++    plan: Any,
++    *,
++    expected_world_id: str | None = None,
++    expected_scene_revision: int | None = None,
++    expected_building_id: str | None = None,
++    expected_seed: int | None = None,
++    expected_count: int | None = None,
++) -> dict[str, Any]:
++    """Exhaustively validate a declarative VW-464 edit plan (fail-closed)."""
++    top_allowed = frozenset({
++        "schema", "schema_version", "world_id", "scene_revision", "target_building_id",
++        "seed", "district_count", "authority", "may_write_authoritative",
++        "conflict_policy", "missing_target_policy", "ambiguous_policy", "operations",
++    })
++    _exact_keys(plan, top_allowed, "INVALID_EDIT_PLAN", "edit_plan")
++    _req(plan.get("schema") == EDIT_PLAN_SCHEMA, "INVALID_EDIT_PLAN_SCHEMA",
++         f"Expected schema {EDIT_PLAN_SCHEMA!r}, got {plan.get('schema')!r}")
++    _req(is_strict_int(plan.get("schema_version")) and plan["schema_version"] == SCHEMA_VERSION,
++         "INVALID_EDIT_PLAN_SCHEMA", f"Expected schema_version {SCHEMA_VERSION}")
++
++    world_id = plan.get("world_id")
++    scene_rev = plan.get("scene_revision")
++    target_bid = plan.get("target_building_id")
++    seed = plan.get("seed")
++    dcount = plan.get("district_count")
++
++    _req(is_nonempty_str(world_id), "INVALID_WORLD_ID", "Missing or invalid world_id")
++    _req(is_strict_int(scene_rev) and scene_rev >= 1, "INVALID_SCENE_REVISION",
++         f"Invalid scene_revision: {scene_rev!r}")
++    _req(is_nonempty_str(target_bid), "MISSING_TARGET_BUILDING",
++         f"Missing or invalid target_building_id: {target_bid!r}")
++    _req(is_strict_int(seed) and 0 <= seed <= 0xFFFFFFFF, "INVALID_SEED", f"Invalid seed: {seed!r}")
++    _req(is_strict_int(dcount) and 1 <= dcount <= 30, "INVALID_DISTRICT_COUNT",
++         f"Invalid district_count: {dcount!r}")
++
++    if expected_world_id is not None:
++        _req(world_id == expected_world_id, "WORLD_MISMATCH",
++             f"edit_plan.world_id {world_id!r} != {expected_world_id!r}")
++    if expected_scene_revision is not None:
++        _req(scene_rev == expected_scene_revision, "REVISION_MISMATCH",
++             f"edit_plan.scene_revision {scene_rev!r} != {expected_scene_revision!r}")
++    if expected_building_id is not None:
++        _req(target_bid == expected_building_id, "TARGET_MISMATCH",
++             f"edit_plan.target_building_id {target_bid!r} != {expected_building_id!r}")
++    if expected_seed is not None:
++        _req(seed == expected_seed, "SEED_MISMATCH", f"edit_plan.seed {seed!r} != {expected_seed!r}")
++    if expected_count is not None:
++        _req(dcount == expected_count, "COUNT_MISMATCH",
++             f"edit_plan.district_count {dcount!r} != {expected_count!r}")
++
++    _req(plan.get("may_write_authoritative") is False, "AUTHORITY_WRITEBACK_FORBIDDEN",
++         "edit_plan.may_write_authoritative must be False")
++    auth = plan.get("authority")
++    _req(is_nonempty_str(auth), "INVALID_AUTHORITY", "Missing authority tag")
++    upper_auth = auth.upper()
++    for tok in FORBIDDEN_AUTH_TOKENS:
++        _req(tok not in upper_auth, "AUTHORITY_WRITEBACK_FORBIDDEN",
++             f"Forbidden authority token {tok} in {auth!r}")
++
++    conflict_policy = plan.get("conflict_policy", "report_conflict")
++    missing_policy = plan.get("missing_target_policy", "report_conflict")
++    ambiguous_policy = plan.get("ambiguous_policy", "report_conflict")
++    _req(conflict_policy in ALLOWED_CONFLICT_POLICIES, "INVALID_POLICY",
++         f"Invalid conflict_policy: {conflict_policy!r}")
++    _req(missing_policy in ALLOWED_POLICIES, "INVALID_POLICY",
++         f"Invalid missing_target_policy: {missing_policy!r}")
++    _req(ambiguous_policy in ALLOWED_POLICIES, "INVALID_POLICY",
++         f"Invalid ambiguous_policy: {ambiguous_policy!r}")
++
++    ops = plan.get("operations")
++    _req(type(ops) is list, "INVALID_OPERATIONS", "operations must be a list")
++
++    seen_op_ids: set[str] = set()
++    for i, op in enumerate(ops):
++        _req(type(op) is dict, "INVALID_OP", f"operations[{i}] must be dict")
++        op_id = op.get("op_id")
++        op_kind = op.get("op")
++        _req(is_nonempty_str(op_id) and op_id not in seen_op_ids, "INVALID_OP_ID",
++             f"Missing or duplicate op_id at index {i}: {op_id!r}")
++        seen_op_ids.add(op_id)
++        _req(is_nonempty_str(op_kind) and op_kind in ALLOWED_EDIT_OPS, "INVALID_OP",
++             f"Unknown edit op {op_kind!r} in {op_id}")
++        _req(op.get("target_building_id") == target_bid, "CROSS_BUILDING_OP",
++             f"op {op_id} targets {op.get('target_building_id')!r} != {target_bid!r}")
++
++        if op_kind == "drag_footprint":
++            _exact_keys(op, frozenset({"op_id", "op", "target_building_id", "frontage_w_delta_m", "lot_depth_delta_m"}),
++                        "INVALID_OP", op_id)
++            dw = op.get("frontage_w_delta_m")
++            dd = op.get("lot_depth_delta_m")
++            _req(is_strict_num(dw) and abs(float(dw)) <= MAX_DELTA_ABS_M, "INVALID_DELTA",
++                 f"Invalid frontage_w_delta_m {dw!r} in {op_id}")
++            _req(is_strict_num(dd) and abs(float(dd)) <= MAX_DELTA_ABS_M, "INVALID_DELTA",
++                 f"Invalid lot_depth_delta_m {dd!r} in {op_id}")
++        elif op_kind == "change_height":
++            _exact_keys(op, frozenset({"op_id", "op", "target_building_id", "height_scale"}), "INVALID_OP", op_id)
++            hs = op.get("height_scale")
++            _req(is_strict_num(hs) and MIN_HEIGHT_SCALE <= float(hs) <= MAX_HEIGHT_SCALE,
++                 "INVALID_HEIGHT_SCALE", f"Invalid height_scale {hs!r} in {op_id}")
++        elif op_kind == "override_local":
++            _exact_keys(op, frozenset({"op_id", "op", "target_building_id", "locator", "changes"}), "INVALID_OP", op_id)
++            _validate_changes(op.get("changes"), f"{op_id}.changes")
++            loc = op.get("locator")
++            _req(type(loc) is dict, "INVALID_LOCATOR", f"Invalid locator in {op_id}")
++            if "exact_id" in loc:
++                _exact_keys(loc, frozenset({"exact_id"}), "INVALID_LOCATOR", f"{op_id}.locator")
++                eid = loc["exact_id"]
++                _req(is_nonempty_str(eid) and eid.startswith(f"{target_bid}/"),
++                     "CROSS_BUILDING_LOCATOR", f"exact_id {eid!r} does not belong to {target_bid!r}")
++            else:
++                _exact_keys(loc, frozenset({"building_id", "tier", "floor", "face", "kind", "bay", "role"}),
++                            "INVALID_LOCATOR", f"{op_id}.locator")
++                _req(loc.get("building_id") == target_bid, "CROSS_BUILDING_LOCATOR",
++                     f"locator.building_id {loc.get('building_id')!r} != {target_bid!r}")
++                if "tier" in loc:
++                    _req(loc["tier"] in ALLOWED_TIERS, "INVALID_LOCATOR", f"Invalid tier in {op_id}")
++                if "floor" in loc:
++                    _req(is_strict_int(loc["floor"]) and 0 <= loc["floor"] <= 50,
++                         "INVALID_LOCATOR", f"Invalid floor in {op_id}")
++                if "face" in loc:
++                    _req(loc["face"] in ALLOWED_FACES, "INVALID_LOCATOR", f"Invalid face in {op_id}")
++                if "kind" in loc:
++                    _req(is_nonempty_str(loc["kind"]), "INVALID_LOCATOR", f"Invalid kind in {op_id}")
++                if "bay" in loc:
++                    _req(is_strict_int(loc["bay"]) and 0 <= loc["bay"] <= 100,
++                         "INVALID_LOCATOR", f"Invalid bay in {op_id}")
++                if "role" in loc:
++                    _req(is_nonempty_str(loc["role"]) and loc["role"] in CITY_ROLE_SEM,
++                         "INVALID_LOCATOR", f"Invalid role in {op_id}")
++                _req(any(k in loc for k in ("floor", "kind", "face", "bay", "role")),
++                     "INVALID_LOCATOR", f"Empty semantic locator in {op_id}")
++        elif op_kind == "override_floor":
++            _exact_keys(op, frozenset({"op_id", "op", "target_building_id", "locator", "changes"}), "INVALID_OP", op_id)
++            _validate_changes(op.get("changes"), f"{op_id}.changes")
++            loc = op.get("locator")
++            _exact_keys(loc, frozenset({"building_id", "tier", "floor", "face", "kind", "role"}),
++                        "INVALID_LOCATOR", f"{op_id}.locator")
++            _req(loc.get("building_id") == target_bid, "CROSS_BUILDING_LOCATOR",
++                 f"locator.building_id {loc.get('building_id')!r} != {target_bid!r}")
++            _req("floor" in loc and is_strict_int(loc["floor"]) and 0 <= loc["floor"] <= 50,
++                 "INVALID_LOCATOR", f"floor (strict int 0..50) required in {op_id}")
++            if "tier" in loc:
++                _req(loc["tier"] in ALLOWED_TIERS, "INVALID_LOCATOR", f"Invalid tier in {op_id}")
++            if "face" in loc:
++                _req(loc["face"] in ALLOWED_FLOOR_FACES, "INVALID_LOCATOR", f"Invalid face in {op_id}")
++            if "kind" in loc:
++                _req(is_nonempty_str(loc["kind"]), "INVALID_LOCATOR", f"Invalid kind in {op_id}")
++            if "role" in loc:
++                _req(is_nonempty_str(loc["role"]) and loc["role"] in CITY_ROLE_SEM,
++                     "INVALID_LOCATOR", f"Invalid role in {op_id}")
++
++    return {
++        "conflict_policy": conflict_policy,
++        "missing_target_policy": missing_policy,
++        "ambiguous_policy": ambiguous_policy,
++    }
++
++
++def _match_locator(part: dict[str, Any], parsed: dict[str, Any] | None, loc: dict[str, Any], is_floor: bool) -> bool:
++    if "exact_id" in loc:
++        return part["id"] == loc["exact_id"]
++    if parsed is None or parsed["building_id"] != loc["building_id"]:
++        return False
++    if "tier" in loc and parsed["tier"] != loc["tier"]:
++        return False
++    if "floor" in loc and parsed["floor"] != loc["floor"]:
++        return False
++    if "face" in loc:
++        if is_floor and loc["face"] == "*":
++            if parsed["face"] is None:
++                return False
++        elif parsed["face"] != loc["face"]:
++            return False
++    if "kind" in loc and parsed["kind"] != loc["kind"]:
++        return False
++    if not is_floor and "bay" in loc and parsed["bay"] != loc["bay"]:
++        return False
++    if "role" in loc and part["role"] != loc["role"]:
++        return False
++    return True
++
++
++def _part_attr(part: dict[str, Any], field: str) -> Any:
++    if field == "role":
++        return part["role"]
++    if field == "color_hex":
++        return part["color"]
++    if field == "emis":
++        return part["emis"]
++    if field == "room":
++        return part["room"]
++    if field == "lod_tier":
++        return part["lod"]
++    raise GrammarContractError("INVALID_CHANGE_KEY", f"Unknown field {field!r}")
++
++
++def _set_part_attr(part: dict[str, Any], field: str, val: Any) -> None:
++    if field == "role":
++        part["role"] = val
++    elif field == "color_hex":
++        part["color"] = val
++    elif field == "emis":
++        part["emis"] = float(val)
++    elif field == "room":
++        part["room"] = float(val)
++    elif field == "lod_tier":
++        part["lod"] = val
++
++
++def replay_edit_plan_oracle(
++    repo_root: Path,
++    plan: dict[str, Any],
++    *,
++    node_bin: str | None = None,
++) -> dict[str, Any]:
++    """Independently run real unmodified `planDistrict` + `generateBuilding` and replay edits in Python."""
++    policies = validate_edit_plan(plan)
++    if node_bin is None:
++        node_bin, _ = detect_node_binary()
++
++    dw_total = 0.0
++    dd_total = 0.0
++    height_scale_total = 1.0
++    override_ops: list[dict[str, Any]] = []
++    for op in plan["operations"]:
++        if op["op"] == "drag_footprint":
++            dw_total += float(op["frontage_w_delta_m"])
++            dd_total += float(op["lot_depth_delta_m"])
++        elif op["op"] == "change_height":
++            height_scale_total *= float(op["height_scale"])
++        else:
++            override_ops.append(op)
++
++    _req(MIN_HEIGHT_SCALE <= height_scale_total <= MAX_HEIGHT_SCALE,
++         "INVALID_HEIGHT_SCALE", f"Cumulative height_scale {height_scale_total} out of bounds")
++
++    proc = subprocess.run(
++        [
++            node_bin,
++            "--input-type=module",
++            "-e",
++            _ORACLE_WITH_LOT_JS,
++            str(repo_root.resolve()),
++            str(plan["seed"]),
++            str(plan["district_count"]),
++            plan["target_building_id"],
++            repr(dw_total),
++            repr(dd_total),
++        ],
++        cwd=repo_root,
++        capture_output=True,
++        text=True,
++        timeout=30.0,
++    )
++    _req(proc.returncode == 0, "GENERATOR_EXECUTION_FAILED",
++         f"Independent oracle failed: {proc.stderr.strip() or proc.returncode}")
++    gen = json.loads(proc.stdout)
++    _req(gen.get("found") is True, "MISSING_TARGET_BUILDING",
++         f"Building {plan['target_building_id']!r} not in planDistrict(seed={plan['seed']}, count={plan['district_count']})")
++
++    edited_lot = gen["edited_lot"]
++    _req(MIN_FOOTPRINT_M <= edited_lot["frontageW"] <= MAX_FOOTPRINT_M,
++         "INVALID_FOOTPRINT_BOUNDS", f"Edited frontageW={edited_lot['frontageW']} out of bounds")
++    _req(MIN_FOOTPRINT_M <= edited_lot["lotDepth"] <= MAX_FOOTPRINT_M,
++         "INVALID_FOOTPRINT_BOUNDS", f"Edited lotDepth={edited_lot['lotDepth']} out of bounds")
++
++    base_parts = gen["base_parts"]
++    regen_parts = gen["regen_parts"]
++    _req(len(base_parts) > 0 and len(regen_parts) > 0, "EMPTY_BASE_BUILDING",
++         "Generator returned empty parts list")
++
++    base_by_id = {p["id"]: p for p in base_parts}
++    regen_by_id = {p["id"]: p for p in regen_parts}
++    base_ids = set(base_by_id.keys())
++
++    working_parts = [
++        {
++            "id": p["id"],
++            "role": p["role"],
++            "color": p["color"],
++            "lod": p["lod"],
++            "emis": p["emis"],
++            "room": p["room"],
++            "seedVal": p["seedVal"],
++            "origin": [p["origin"][0], p["origin"][1]],
++            "yaw": p["yaw"],
++            "poly": [[pt[0], pt[1]] for pt in p["poly"]],
++            "z": [p["z"][0], p["z"][1]],
++        }
++        for p in regen_parts
++    ]
++    part_by_id = {p["id"]: p for p in working_parts}
++    parsed_by_id = {p["id"]: parse_member_id(p["id"]) for p in working_parts}
++
++    modified_set: set[str] = set()
++    if abs(height_scale_total - 1.0) > 1e-12:
++        by = float(edited_lot["baseY"])
++        for p in working_parts:
++            changed = False
++            for pt in p["poly"]:
++                ny = by + (float(pt[1]) - by) * height_scale_total
++                if abs(ny - float(pt[1])) > 1e-12:
++                    changed = True
++                pt[1] = ny
++            if changed:
++                modified_set.add(p["id"])
++
++    field_ownership: dict[tuple[str, str], dict[str, Any]] = {}
++    conflicts: list[dict[str, Any]] = []
++    resolved_conflicts: list[dict[str, Any]] = []
++    preserved_overrides: list[dict[str, Any]] = []
++    conflict_policy = policies["conflict_policy"]
++    missing_policy = policies["missing_target_policy"]
++    ambiguous_policy = policies["ambiguous_policy"]
++
++    for op in override_ops:
++        is_floor = op["op"] == "override_floor"
++        scope = "floor" if is_floor else "local"
++        rank = 1 if is_floor else 2
++        matched = [p for p in working_parts if _match_locator(p, parsed_by_id[p["id"]], op["locator"], is_floor)]
++
++        if len(matched) == 0:
++            _req(missing_policy != "error", CONFLICT_MISSING_TARGET, f"op {op['op_id']} matched 0 members")
++            conflicts.append({"code": CONFLICT_MISSING_TARGET, "op_id": op["op_id"], "scope": scope})
++            continue
++        if not is_floor and len(matched) > 1:
++            _req(ambiguous_policy != "error", CONFLICT_AMBIGUOUS_LOCATOR,
++                 f"op {op['op_id']} matched {len(matched)} members for single-target override_local")
++            conflicts.append({
++                "code": CONFLICT_AMBIGUOUS_LOCATOR,
++                "op_id": op["op_id"],
++                "scope": scope,
++                "matched_ids": sorted(m["id"] for m in matched),
++            })
++            continue
++
++        change_keys = sorted(op["changes"].keys())
++        applied_ids: list[str] = []
++        for p in matched:
++            touched = False
++            for field in change_keys:
++                incoming_val = op["changes"][field]
++                fkey = (p["id"], field)
++                prev = field_ownership.get(fkey)
++                if prev is not None and not _vals_equal(prev["value"], incoming_val):
++                    if conflict_policy == "error":
++                        raise GrammarContractError(
++                            CONFLICT_VALUE_COLLISION,
++                            f"Conflict on {p['id']}.{field}: {prev['op_id']} vs {op['op_id']}",
++                        )
++                    elif conflict_policy == "last_wins":
++                        resolved_conflicts.append({
++                            "code": CONFLICT_VALUE_COLLISION,
++                            "member_id": p["id"],
++                            "field": field,
++                            "winner_op_id": op["op_id"],
++                            "winner_value": incoming_val,
++                        })
++                        _set_part_attr(p, field, incoming_val)
++                        field_ownership[fkey] = {"op_id": op["op_id"], "scope": scope, "rank": rank, "value": incoming_val}
++                        touched = True
++                    elif conflict_policy == "local_wins" and prev["rank"] != rank:
++                        incoming_wins = rank > prev["rank"]
++                        winner = {"op_id": op["op_id"], "scope": scope, "rank": rank, "value": incoming_val} if incoming_wins else prev
++                        resolved_conflicts.append({
++                            "code": CONFLICT_VALUE_COLLISION,
++                            "member_id": p["id"],
++                            "field": field,
++                            "winner_op_id": winner["op_id"],
++                            "winner_value": winner["value"],
++                        })
++                        if incoming_wins:
++                            _set_part_attr(p, field, incoming_val)
++                            field_ownership[fkey] = winner
++                        touched = True
++                    else:
++                        incoming_wins = rank > prev["rank"]
++                        kept = {"op_id": op["op_id"], "scope": scope, "rank": rank, "value": incoming_val} if incoming_wins else prev
++                        conflicts.append({
++                            "code": CONFLICT_VALUE_COLLISION,
++                            "member_id": p["id"],
++                            "field": field,
++                            "existing_op_id": prev["op_id"],
++                            "incoming_op_id": op["op_id"],
++                            "kept_op_id": kept["op_id"],
++                            "kept_value": kept["value"],
++                        })
++                        if incoming_wins:
++                            _set_part_attr(p, field, incoming_val)
++                            field_ownership[fkey] = kept
++                        touched = True
++                else:
++                    _set_part_attr(p, field, incoming_val)
++                    field_ownership[fkey] = {"op_id": op["op_id"], "scope": scope, "rank": rank, "value": incoming_val}
++                    touched = True
++            if touched:
++                applied_ids.append(p["id"])
++                orig = regen_by_id[p["id"]]
++                for field in change_keys:
++                    if not _vals_equal(_part_attr(p, field), _part_attr(orig, field)):
++                        modified_set.add(p["id"])
++        for mid in sorted(applied_ids):
++            p = part_by_id[mid]
++            for field in change_keys:
++                owner = field_ownership.get((mid, field))
++                if owner is not None and owner["op_id"] == op["op_id"]:
++                    preserved_overrides.append({
++                        "op_id": op["op_id"],
++                        "scope": scope,
++                        "member_id": mid,
++                        "field": field,
++                        "applied_value": _part_attr(p, field),
++                    })
++
++    regen_ids = {p["id"] for p in working_parts}
++    added_members = sorted(regen_ids - base_ids)
++    removed_members = sorted(base_ids - regen_ids)
++    kept_members = sorted(regen_ids & base_ids)
++    for mid in kept_members:
++        bp = base_by_id[mid]
++        wp = part_by_id[mid]
++        geom_changed = (
++            not _nums_close(bp["origin"][0], wp["origin"][0])
++            or not _nums_close(bp["origin"][1], wp["origin"][1])
++            or not _nums_close(bp["yaw"], wp["yaw"])
++            or not _nums_close(bp["z"][0], wp["z"][0])
++            or not _nums_close(bp["z"][1], wp["z"][1])
++            or len(bp["poly"]) != len(wp["poly"])
++            or any(
++                not _nums_close(bp["poly"][k][0], wp["poly"][k][0])
++                or not _nums_close(bp["poly"][k][1], wp["poly"][k][1])
++                for k in range(len(bp["poly"]))
++            )
++            or bp["role"] != wp["role"]
++            or bp["color"] != wp["color"]
++            or bp["lod"] != wp["lod"]
++            or not _nums_close(bp["emis"], wp["emis"])
++            or not _nums_close(bp["room"], wp["room"])
++        )
++        if geom_changed:
++            modified_set.add(mid)
++
++    modified_members = sorted(mid for mid in modified_set if mid in base_ids)
++    untouched_members = sorted(mid for mid in kept_members if mid not in modified_set)
++
++    return {
++        "base_lot": gen["base_lot"],
++        "edited_lot": edited_lot,
++        "building_id": gen["building_id"],
++        "block": gen["block"],
++        "archetype": gen["archetype"],
++        "palette_colors": gen["palette_colors"],
++        "base_member_count": len(base_parts),
++        "regen_member_count": len(regen_parts),
++        "parts": working_parts,
++        "footprint_delta": {"frontage_w_delta_m": dw_total, "lot_depth_delta_m": dd_total},
++        "height_scale": height_scale_total,
++        "modified_members": modified_members,
++        "untouched_members": untouched_members,
++        "added_members": added_members,
++        "removed_members": removed_members,
++        "preserved_overrides": preserved_overrides,
++        "conflicts": conflicts,
++        "resolved_conflicts": resolved_conflicts,
++    }
++
++
++def validate_variant_dir(
++    record_dir: Path | str,
++    *,
++    repo_root: Path | str,
++    edit_plan: dict[str, Any] | None = None,
++    expected_world_id: str | None = None,
++    expected_scene_revision: int | None = None,
++    expected_building_id: str | None = None,
++    expected_seed: int | None = None,
++    expected_count: int | None = None,
++    allow_conflicts: bool = True,
++    require_receipt: bool | None = None,
++    node_bin: str | None = None,
++) -> tuple[dict[str, Any], LoadedBuffers, dict[str, Any]]:
++    """Validate a base OR edited building record directory with zero trust in caller hashes.
++
++    - Always executes baseline R3 `tools.vw_toolchain.ir_validator.validate_record_dir`:
++      source SHA256 + git blob SHA1, provenance DAG, all 7 binary buffers, strict index bounds,
++      closed 2-manifold face bijection, exact vertex normals/aCol/aUv/aSem.{x,y,z,w}, LOD offsets,
++      zero orphan vertices, zero uncovered triangles, and full geometry_summary checks.
++    - When `edit_plan` is None: enables baseline `verify_generator=True` directly!
++    - When `edit_plan` is given: runs `validate_record_dir(..., verify_generator=False)` and then
++      binds EVERY member, lot field, preserved override (checked directly inside baked binary
++      buffers too!), and `edit_receipt.json` against `replay_edit_plan_oracle`.
++    """
++    rdir = Path(record_dir)
++    repo = Path(repo_root).resolve()
++    _req(rdir.is_dir(), "MISSING_RECORD_DIR", f"Record directory does not exist: {rdir}")
++
++    has_edits = edit_plan is not None
++    try:
++        record, buffers, r3_summary = validate_record_dir(
++            rdir,
++            repo_root=repo,
++            node_bin=node_bin,
++            verify_generator=(not has_edits),
++        )
++    except ValidationError as exc:
++        raise GrammarContractError(exc.code, str(exc), context={"member_id": exc.member_id}) from exc
++
++    if expected_world_id is not None:
++        _req(record["world_id"] == expected_world_id, "WORLD_MISMATCH",
++             f"record.world_id {record['world_id']!r} != {expected_world_id!r}")
++    if expected_scene_revision is not None:
++        _req(record["scene_revision"] == expected_scene_revision, "REVISION_MISMATCH",
++             f"record.scene_revision {record['scene_revision']!r} != {expected_scene_revision!r}")
++    if expected_building_id is not None:
++        _req(record["building_id"] == expected_building_id, "TARGET_MISMATCH",
++             f"record.building_id {record['building_id']!r} != {expected_building_id!r}")
++    if expected_seed is not None:
++        _req(record["seed"] == expected_seed, "SEED_MISMATCH",
++             f"record.seed {record['seed']!r} != {expected_seed!r}")
++    if expected_count is not None:
++        _req(record["district_count"] == expected_count, "COUNT_MISMATCH",
++             f"record.district_count {record['district_count']!r} != {expected_count!r}")
++
++    oracle_summary: dict[str, Any] = {"mode": "baseline_r3_generator", "verified": True}
++    receipt_data: dict[str, Any] | None = None
++
++    if has_edits:
++        validate_edit_plan(
++            edit_plan,
++            expected_world_id=record["world_id"],
++            expected_scene_revision=record["scene_revision"],
++            expected_building_id=record["building_id"],
++            expected_seed=record["seed"],
++            expected_count=record["district_count"],
++        )
++        oracle = replay_edit_plan_oracle(repo, edit_plan, node_bin=node_bin)
++        _req(record["building_id"] == oracle["building_id"], "EDIT_ORACLE_MISMATCH",
++             f"building_id {record['building_id']!r} != oracle {oracle['building_id']!r}")
++        _req(record["block"] == oracle["block"], "EDIT_ORACLE_MISMATCH", "block mismatch")
++        _req(record["archetype"] == oracle["archetype"], "EDIT_ORACLE_MISMATCH", "archetype mismatch")
++        _req(record["palette_colors"] == oracle["palette_colors"], "EDIT_ORACLE_MISMATCH", "palette mismatch")
++
++        rlot = record["lot"]
++        olot = oracle["edited_lot"]
++        for sk in ("id", "block", "zone", "archetype"):
++            _req(rlot.get(sk) == olot[sk], "EDIT_ORACLE_MISMATCH", f"lot.{sk} mismatch")
++        _req(rlot.get("seed") == olot["seed"], "EDIT_ORACLE_MISMATCH", "lot.seed mismatch")
++        for nk in ("cx", "cz", "baseY", "x0", "x1", "z0", "z1", "frontYaw", "cornerYaw"):
++            _req(_nums_close(rlot.get(nk), olot[nk]), "EDIT_ORACLE_MISMATCH", f"lot.{nk} mismatch")
++
++        members = record["members"]
++        oparts = oracle["parts"]
++        _req(len(members) == len(oparts), "EDIT_ORACLE_MISMATCH",
++             f"member count {len(members)} != oracle {len(oparts)}")
++        member_by_id: dict[str, dict[str, Any]] = {}
++        for i, (m, op) in enumerate(zip(members, oparts)):
++            mid = m["member_id"]
++            _req(mid == op["id"], "EDIT_ORACLE_MISMATCH", f"member[{i}] {mid!r} != oracle {op['id']!r}")
++            _req(m["role"] == op["role"], "EDIT_ORACLE_MISMATCH", f"{mid} role mismatch")
++            _req(m["color_hex"] == op["color"], "EDIT_ORACLE_MISMATCH", f"{mid} color_hex mismatch")
++            _req(m["lod_tier"] == op["lod"], "EDIT_ORACLE_MISMATCH", f"{mid} lod_tier mismatch")
++            _req(_nums_close(m["emis"], op["emis"]), "EDIT_ORACLE_MISMATCH", f"{mid} emis mismatch")
++            _req(_nums_close(m["room"], op["room"]), "EDIT_ORACLE_MISMATCH", f"{mid} room mismatch")
++            _req(_nums_close(m["seed_val"], op["seedVal"]), "EDIT_ORACLE_MISMATCH", f"{mid} seed_val mismatch")
++            sg = m["source_geometry"]
++            _req(_nums_close(sg["origin"][0], op["origin"][0]) and _nums_close(sg["origin"][1], op["origin"][1]),
++                 "EDIT_ORACLE_MISMATCH", f"{mid} origin mismatch")
++            _req(_nums_close(sg["yaw"], op["yaw"]), "EDIT_ORACLE_MISMATCH", f"{mid} yaw mismatch")
++            _req(_nums_close(sg["z"][0], op["z"][0]) and _nums_close(sg["z"][1], op["z"][1]),
++                 "EDIT_ORACLE_MISMATCH", f"{mid} z mismatch")
++            _req(
++                len(sg["poly"]) == len(op["poly"])
++                and all(
++                    _nums_close(rp[0], gp[0]) and _nums_close(rp[1], gp[1])
++                    for rp, gp in zip(sg["poly"], op["poly"])
++                ),
++                "EDIT_ORACLE_MISMATCH", f"{mid} poly mismatch",
++            )
++            member_by_id[mid] = m
++
++        # Directly verify EVERY preserved override landed inside the baked binary buffers (aSem/aCol)!
++        idx_arr = buffers.index
++        sem_arr = buffers.aSem
++        for pov in oracle["preserved_overrides"]:
++            mid = pov["member_id"]
++            m = member_by_id.get(mid)
++            _req(m is not None, "OVERRIDE_LOST", f"Preserved override target {mid} missing in record")
++            t0, t1 = m["triangle_range"]
++            sample_vi = idx_arr[t0 * 3]
++            field = pov["field"]
++            val = pov["applied_value"]
++            if field == "role":
++                _req(m["role"] == val and abs(sem_arr[sample_vi * 4] - CITY_ROLE_SEM[val]) <= 1e-6,
++                     "OVERRIDE_LOST", f"Role override lost on {mid}")
++            elif field == "color_hex":
++                _req(m["color_hex"] == val, "OVERRIDE_LOST", f"Color override lost on {mid}")
++            elif field == "emis":
++                _req(abs(sem_arr[sample_vi * 4 + 2] - float(val)) <= 1e-5,
++                     "OVERRIDE_LOST", f"emis override lost in aSem.z on {mid}")
++            elif field == "room":
++                _req(abs(sem_arr[sample_vi * 4 + 3] - float(val)) <= 1e-5,
++                     "OVERRIDE_LOST", f"room override lost in aSem.w on {mid}")
++            elif field == "lod_tier":
++                _req(m["lod_tier"] == val, "OVERRIDE_LOST", f"lod_tier override lost on {mid}")
++
++        if not allow_conflicts:
++            _req(len(oracle["conflicts"]) == 0, "UNRESOLVED_CONFLICTS",
++                 f"Expected 0 unresolved conflicts, got {len(oracle['conflicts'])}",
++                 context={"conflicts": oracle["conflicts"]})
++
++        # Verify edit_receipt.json strictly against oracle (zero trust in self-reported stats!)
++        need_receipt = True if require_receipt is None else require_receipt
++        rpath = rdir / "edit_receipt.json"
++        if need_receipt:
++            _req(rpath.is_file(), "MISSING_EDIT_RECEIPT", f"Missing {rpath}")
++            receipt_data = load_strict_json(rpath)
++            _req(type(receipt_data) is dict, "INVALID_EDIT_RECEIPT", "edit_receipt.json must be dict")
++            _req(receipt_data.get("schema") == EDIT_RECEIPT_SCHEMA, "INVALID_EDIT_RECEIPT", "Bad receipt schema")
++            _req(receipt_data.get("may_write_authoritative") is False, "AUTHORITY_WRITEBACK_FORBIDDEN",
++                 "edit_receipt.may_write_authoritative must be False")
++            auth = receipt_data.get("authority", "")
++            _req(is_nonempty_str(auth) and all(tok not in auth.upper() for tok in FORBIDDEN_AUTH_TOKENS),
++                 "AUTHORITY_WRITEBACK_FORBIDDEN", f"Bad receipt authority {auth!r}")
++            _req(is_nonempty_str(receipt_data.get("capture_id")), "INVALID_EDIT_RECEIPT", "Missing capture_id")
++            _req(receipt_data.get("world_id") == record["world_id"], "RECEIPT_ORACLE_MISMATCH", "world_id mismatch")
++            _req(receipt_data.get("scene_revision") == record["scene_revision"], "RECEIPT_ORACLE_MISMATCH", "scene_revision mismatch")
++            _req(receipt_data.get("target_building_id") == record["building_id"], "RECEIPT_ORACLE_MISMATCH", "target_building_id mismatch")
++            _req(receipt_data.get("seed") == record["seed"], "RECEIPT_ORACLE_MISMATCH", "seed mismatch")
++            _req(receipt_data.get("district_count") == record["district_count"], "RECEIPT_ORACLE_MISMATCH", "district_count mismatch")
++            _req(receipt_data.get("source_bundle_sha256") == record["source_bundle_sha256"],
++                 "RECEIPT_ORACLE_MISMATCH", "source_bundle_sha256 mismatch")
++            _req(is_sha256_hex(receipt_data.get("edit_plan_sha256")),
++                 "INVALID_EDIT_RECEIPT", "Malformed edit_plan_sha256")
++            rec_bytes = (rdir / "record.json").read_bytes()
++            _req(receipt_data.get("record_bytes") == len(rec_bytes)
++                 and receipt_data.get("record_sha256") == hashlib.sha256(rec_bytes).hexdigest(),
++                 "RECEIPT_ORACLE_MISMATCH", "receipt record sha256/bytes disagree with record.json on disk")
++            _req(receipt_data.get("dropped_silently") == [], "RECEIPT_ORACLE_MISMATCH",
++                 "dropped_silently must be empty list")
++            _req(receipt_data.get("modified_members") == oracle["modified_members"],
++                 "RECEIPT_ORACLE_MISMATCH", "modified_members disagrees with oracle")
++            _req(receipt_data.get("untouched_members") == oracle["untouched_members"],
++                 "RECEIPT_ORACLE_MISMATCH", "untouched_members disagrees with oracle")
++            _req(receipt_data.get("added_members") == oracle["added_members"],
++                 "RECEIPT_ORACLE_MISMATCH", "added_members disagrees with oracle")
++            _req(receipt_data.get("removed_members") == oracle["removed_members"],
++                 "RECEIPT_ORACLE_MISMATCH", "removed_members disagrees with oracle")
++            rcounts = receipt_data.get("counts")
++            _req(type(rcounts) is dict, "INVALID_EDIT_RECEIPT", "Missing receipt.counts")
++            _req(rcounts.get("base_member_count") == oracle["base_member_count"], "RECEIPT_ORACLE_MISMATCH", "base_member_count mismatch")
++            _req(rcounts.get("regen_member_count") == oracle["regen_member_count"], "RECEIPT_ORACLE_MISMATCH", "regen_member_count mismatch")
++            _req(rcounts.get("final_member_count") == len(oparts), "RECEIPT_ORACLE_MISMATCH", "final_member_count mismatch")
++            _req(rcounts.get("modified_member_count") == len(oracle["modified_members"]), "RECEIPT_ORACLE_MISMATCH", "modified_member_count mismatch")
++            _req(rcounts.get("untouched_member_count") == len(oracle["untouched_members"]), "RECEIPT_ORACLE_MISMATCH", "untouched_member_count mismatch")
++            _req(rcounts.get("added_member_count") == len(oracle["added_members"]), "RECEIPT_ORACLE_MISMATCH", "added_member_count mismatch")
++            _req(rcounts.get("removed_member_count") == len(oracle["removed_members"]), "RECEIPT_ORACLE_MISMATCH", "removed_member_count mismatch")
++            _req(rcounts.get("preserved_override_count") == len(oracle["preserved_overrides"]), "RECEIPT_ORACLE_MISMATCH", "preserved_override_count mismatch")
++            _req(rcounts.get("conflict_count") == len(oracle["conflicts"]), "RECEIPT_ORACLE_MISMATCH", "conflict_count mismatch")
++            _req(rcounts.get("resolved_conflict_count") == len(oracle["resolved_conflicts"]), "RECEIPT_ORACLE_MISMATCH", "resolved_conflict_count mismatch")
++            rec_conf = receipt_data.get("conflicts")
++            _req(type(rec_conf) is list and len(rec_conf) == len(oracle["conflicts"])
++                 and [c.get("code") for c in rec_conf] == [c["code"] for c in oracle["conflicts"]],
++                 "RECEIPT_ORACLE_MISMATCH", "receipt.conflicts disagrees with oracle")
++            rec_res_conf = receipt_data.get("resolved_conflicts")
++            _req(type(rec_res_conf) is list and len(rec_res_conf) == len(oracle["resolved_conflicts"])
++                 and [c.get("code") for c in rec_res_conf] == [c["code"] for c in oracle["resolved_conflicts"]],
++                 "RECEIPT_ORACLE_MISMATCH", "receipt.resolved_conflicts disagrees with oracle")
++
++        oracle_summary = {
++            "mode": "edited_generator_and_replay_oracle",
++            "verified": True,
++            "footprint_delta": oracle["footprint_delta"],
++            "height_scale": oracle["height_scale"],
++            "counts": {
++                "base_member_count": oracle["base_member_count"],
++                "regen_member_count": oracle["regen_member_count"],
++                "final_member_count": len(oparts),
++                "modified_member_count": len(oracle["modified_members"]),
++                "untouched_member_count": len(oracle["untouched_members"]),
++                "added_member_count": len(oracle["added_members"]),
++                "removed_member_count": len(oracle["removed_members"]),
++                "preserved_override_count": len(oracle["preserved_overrides"]),
++                "conflict_count": len(oracle["conflicts"]),
++                "resolved_conflict_count": len(oracle["resolved_conflicts"]),
++            },
++            "conflicts": oracle["conflicts"],
++            "resolved_conflicts": oracle["resolved_conflicts"],
++            "preserved_overrides": oracle["preserved_overrides"],
++            "modified_members": oracle["modified_members"],
++            "added_members": oracle["added_members"],
++            "removed_members": oracle["removed_members"],
++        }
++
++    rec_bytes_final = (rdir / "record.json").read_bytes()
++    out_summary = dict(r3_summary)
++    out_summary["record_bytes"] = len(rec_bytes_final)
++    out_summary["record_sha256"] = hashlib.sha256(rec_bytes_final).hexdigest()
++    out_summary["oracle"] = oracle_summary
++    out_summary["receipt"] = receipt_data
++    return record, buffers, out_summary
++
++
++def _extract_capture_id(rdir: Path) -> str | None:
++    for fname in ("run_meta.json", "edit_receipt.json"):
++        p = rdir / fname
++        if p.is_file():
++            data = load_strict_json(p)
++            cid = data.get("capture_id") if type(data) is dict else None
++            _req(is_nonempty_str(cid), "INVALID_CAPTURE_META", f"Invalid capture_id in {p}")
++            return cid
++    return None
++
++
++def _check_no_aliasing(dirs: dict[str, Path]) -> None:
++    """Reject identical directories, symlinks pointing to same directory, or hardlinked files."""
++    resolved = {label: d.resolve() for label, d in dirs.items()}
++    labels = list(dirs.keys())
++    for i in range(len(labels)):
++        for j in range(i + 1, len(labels)):
++            la, lb = labels[i], labels[j]
++            da, db = dirs[la], dirs[lb]
++            _req(resolved[la] != resolved[lb], "FAKE_A2_ALIAS",
++                 f"{la} and {lb} resolve to the same directory: {resolved[la]}")
++            try:
++                _req(not os.path.samefile(da, db), "FAKE_A2_ALIAS",
++                     f"{la} and {lb} refer to the same directory inode")
++            except OSError:
++                pass
++            # Check record.json and all 7 binary buffer files for hardlink/symlink aliasing
++            rel_paths = ["record.json"] + [
++                f"buffers/{n}.{ext}"
++                for n, ext in (
++                    ("position", "f32"), ("normal", "f32"), ("aCol", "f32"), ("aUv", "f32"),
++                    ("aSem", "f32"), ("index", "u32"), ("triangle_member", "u32"),
++                )
++            ]
++            for rel in rel_paths:
++                fa, fb = da / rel, db / rel
++                if fa.exists() and fb.exists():
++                    sa, sb = fa.stat(), fb.stat()
++                    _req((sa.st_dev, sa.st_ino) != (sb.st_dev, sb.st_ino), "FAKE_A2_ALIAS",
++                         f"{la}/{rel} and {lb}/{rel} share the same file inode (hardlink/symlink alias)")
++
++
++def verify_aba_captures(
++    a1_dir: Path | str,
++    b_dir: Path | str,
++    a2_dir: Path | str,
++    *,
++    repo_root: Path | str,
++    expected_world_id: str = "tw-city-tokyo",
++    expected_scene_revision: int = 1,
++    expected_building_id: str = "nw_01",
++    a_seed: int = 11,
++    a_count: int = 1,
++    b_seed: int | None = None,
++    b_count: int | None = None,
++    b_edit_plan: dict[str, Any] | None = None,
++    require_all_buffers_changed: bool = True,
++    require_distinct_capture_ids: bool = True,
++    allow_b_conflicts: bool = True,
++    node_bin: str | None = None,
++) -> dict[str, Any]:
++    """Fail-closed A1 / B / A2 verification gate using real R3 validator + edit oracle."""
++    p_a1, p_b, p_a2 = Path(a1_dir), Path(b_dir), Path(a2_dir)
++    for label, d in (("A1", p_a1), ("B", p_b), ("A2", p_a2)):
++        _req(d.is_dir(), "MISSING_CAPTURE_DIR", f"{label} directory missing: {d}")
++
++    _check_no_aliasing({"A1": p_a1, "B": p_b, "A2": p_a2})
++
++    cid_a1 = _extract_capture_id(p_a1)
++    cid_b = _extract_capture_id(p_b)
++    cid_a2 = _extract_capture_id(p_a2)
++    if require_distinct_capture_ids:
++        _req(cid_a1 is not None and cid_b is not None and cid_a2 is not None,
++             "MISSING_CAPTURE_ID", "All three independent runs (A1, B, A2) must carry capture_id metadata")
++        _req(len({cid_a1, cid_b, cid_a2}) == 3, "FAKE_A2_REUSED_CAPTURE",
++             f"capture_id reused across A1/B/A2: A1={cid_a1}, B={cid_b}, A2={cid_a2}")
++
++    # Validate A1 and A2 against REAL baseline R3 validator with verify_generator=True
++    rec_a1, buf_a1, sum_a1 = validate_variant_dir(
++        p_a1,
++        repo_root=repo_root,
++        edit_plan=None,
++        expected_world_id=expected_world_id,
++        expected_scene_revision=expected_scene_revision,
++        expected_building_id=expected_building_id,
++        expected_seed=a_seed,
++        expected_count=a_count,
++        node_bin=node_bin,
++    )
++    eff_b_seed = a_seed if b_seed is None else b_seed
++    eff_b_count = a_count if b_count is None else b_count
++    rec_b, buf_b, sum_b = validate_variant_dir(
++        p_b,
++        repo_root=repo_root,
++        edit_plan=b_edit_plan,
++        expected_world_id=expected_world_id,
++        expected_scene_revision=expected_scene_revision,
++        expected_building_id=expected_building_id,
++        expected_seed=eff_b_seed,
++        expected_count=eff_b_count,
++        allow_conflicts=allow_b_conflicts,
++        node_bin=node_bin,
++    )
++    rec_a2, buf_a2, sum_a2 = validate_variant_dir(
++        p_a2,
++        repo_root=repo_root,
++        edit_plan=None,
++        expected_world_id=expected_world_id,
++        expected_scene_revision=expected_scene_revision,
++        expected_building_id=expected_building_id,
++        expected_seed=a_seed,
++        expected_count=a_count,
++        node_bin=node_bin,
++    )
++
++    # Exact A1 == A2 byte equality across record.json + ALL 7 binary buffers
++    _req(rec_a1["source_bundle_sha256"] == rec_a2["source_bundle_sha256"] == rec_b["source_bundle_sha256"],
++         "SOURCE_BUNDLE_MISMATCH", "A1/B/A2 source_bundle_sha256 disagree")
++    _req(sum_a1["record_sha256"] == sum_a2["record_sha256"] and sum_a1["record_bytes"] == sum_a2["record_bytes"],
++         "A1_A2_MISMATCH", f"A1 record.json != A2 record.json ({sum_a1['record_sha256']} vs {sum_a2['record_sha256']})")
++    for bname in EXPECTED_BUFFER_NAMES:
++        _req(
++            buf_a1.digests[bname] == buf_a2.digests[bname] and buf_a1.byte_sizes[bname] == buf_a2.byte_sizes[bname],
++            "A1_A2_MISMATCH", f"A1 buffer {bname} != A2 buffer {bname}",
++        )
++
++    # Exact B != A1 verification across ALL 7 buffers (blocks role-only / no-op B!)
++    changed_buffers = [
++        bname for bname in EXPECTED_BUFFER_NAMES
++        if buf_b.digests[bname] != buf_a1.digests[bname] or buf_b.byte_sizes[bname] != buf_a1.byte_sizes[bname]
++    ]
++    unchanged_buffers = [bname for bname in EXPECTED_BUFFER_NAMES if bname not in changed_buffers]
++    _req(len(changed_buffers) > 0 and sum_b["record_sha256"] != sum_a1["record_sha256"],
++         "B_NOT_DISTINCT_FROM_A1", "B produced zero delta relative to A1")
++    if require_all_buffers_changed:
++        _req(len(changed_buffers) == len(EXPECTED_BUFFER_NAMES),
++             "INSUFFICIENT_BUFFER_DELTA",
++             f"B only changed {len(changed_buffers)}/7 buffers; unchanged={unchanged_buffers}",
++             context={"changed_buffers": changed_buffers, "unchanged_buffers": unchanged_buffers})
++
++    a1_aabb = (rec_a1["geometry_summary"]["aabb_lo"], rec_a1["geometry_summary"]["aabb_hi"])
++    b_aabb = (rec_b["geometry_summary"]["aabb_lo"], rec_b["geometry_summary"]["aabb_hi"])
++    geom_summary_changed = (
++        rec_a1["geometry_summary"]["member_count"] != rec_b["geometry_summary"]["member_count"]
++        or rec_a1["geometry_summary"]["vertex_count"] != rec_b["geometry_summary"]["vertex_count"]
++        or rec_a1["geometry_summary"]["triangle_count"] != rec_b["geometry_summary"]["triangle_count"]
++        or a1_aabb != b_aabb
++    )
++    if require_all_buffers_changed:
++        _req(geom_summary_changed, "NO_GEOMETRY_DELTA",
++             "B did not alter member_count, vertex_count, triangle_count, or building AABB")
++
++    return {
++        "ok": True,
++        "status": "OFFLINE_PREP_PASS",
++        "world_id": expected_world_id,
++        "scene_revision": expected_scene_revision,
++        "building_id": expected_building_id,
++        "source_bundle_sha256": rec_a1["source_bundle_sha256"],
++        "capture_ids": {"A1": cid_a1, "B": cid_b, "A2": cid_a2},
++        "checks": {
++            "distinct_dirs_and_inodes": True,
++            "distinct_capture_ids": require_distinct_capture_ids,
++            "a1_r3_validated": True,
++            "b_r3_and_oracle_validated": True,
++            "a2_r3_validated": True,
++            "a1_equals_a2_record_sha256": True,
++            "a1_equals_a2_all_7_buffers": True,
++            "b_changed_buffer_count": len(changed_buffers),
++            "b_changed_buffers": changed_buffers,
++            "b_unchanged_buffers": unchanged_buffers,
++            "b_geometry_summary_changed": geom_summary_changed,
++        },
++        "summary": {
++            "A1": {
++                "seed": a_seed,
++                "count": a_count,
++                "member_count": sum_a1["member_count"],
++                "vertex_count": sum_a1["vertex_count"],
++                "triangle_count": sum_a1["triangle_count"],
++                "record_bytes": sum_a1["record_bytes"],
++                "record_sha256": sum_a1["record_sha256"],
++                "total_binary_bytes": sum_a1["total_binary_bytes"],
++                "buffer_digests": sum_a1["buffer_digests"],
++                "buffer_bytes": sum_a1["buffer_bytes"],
++                "aabb_lo": rec_a1["geometry_summary"]["aabb_lo"],
++                "aabb_hi": rec_a1["geometry_summary"]["aabb_hi"],
++            },
++            "B": {
++                "seed": eff_b_seed,
++                "count": eff_b_count,
++                "member_count": sum_b["member_count"],
++                "vertex_count": sum_b["vertex_count"],
++                "triangle_count": sum_b["triangle_count"],
++                "record_bytes": sum_b["record_bytes"],
++                "record_sha256": sum_b["record_sha256"],
++                "total_binary_bytes": sum_b["total_binary_bytes"],
++                "buffer_digests": sum_b["buffer_digests"],
++                "buffer_bytes": sum_b["buffer_bytes"],
++                "aabb_lo": rec_b["geometry_summary"]["aabb_lo"],
++                "aabb_hi": rec_b["geometry_summary"]["aabb_hi"],
++                "oracle": sum_b["oracle"],
++            },
++            "A2": {
++                "seed": a_seed,
++                "count": a_count,
++                "member_count": sum_a2["member_count"],
++                "vertex_count": sum_a2["vertex_count"],
++                "triangle_count": sum_a2["triangle_count"],
++                "record_bytes": sum_a2["record_bytes"],
++                "record_sha256": sum_a2["record_sha256"],
++                "total_binary_bytes": sum_a2["total_binary_bytes"],
++                "buffer_digests": sum_a2["buffer_digests"],
++                "buffer_bytes": sum_a2["buffer_bytes"],
++                "aabb_lo": rec_a2["geometry_summary"]["aabb_lo"],
++                "aabb_hi": rec_a2["geometry_summary"]["aabb_hi"],
++            },
++        },
++        "wait_input_boundaries": [
++            "browser_editor_ui",
++            "native_gpu_and_presented_pixels",
++            "live_multiplayer_sync",
++            "production_engine_gameplay",
++        ],
++    }
+diff --git a/tools/vw_interactive_grammar_464/session.py b/tools/vw_interactive_grammar_464/session.py
+new file mode 100644
+index 0000000..f21c431
+--- /dev/null
++++ b/tools/vw_interactive_grammar_464/session.py
+@@ -0,0 +1,517 @@
++"""Shared-template interactive editing session, capture runners, and A/B/A workflows for VW-464.
++
++Executes genuinely separate Node subprocesses for A1, B (seed=17 or real geometric edit),
++and A2 (fresh independent capture — never copying or reusing A1). Zero per-building special cases.
++"""
++
++from __future__ import annotations
++
++import json
++import platform
++import time
++import uuid
++from pathlib import Path
++from typing import Any
++
++from tools.vw_toolchain.adapters.base import detect_node_binary, run_subprocess_timed
++
++from . import (
++    EDIT_PLAN_SCHEMA,
++    EXPECTED_BUFFER_NAMES,
++    RUN_META_SCHEMA,
++    SCHEMA_VERSION,
++    SESSION_REPORT_SCHEMA,
++    GrammarContractError,
++)
++from .contract import (
++    validate_edit_plan,
++    validate_variant_dir,
++    verify_aba_captures,
++)
++
++
++def make_edit_plan(
++    *,
++    building_id: str,
++    seed: int = 11,
++    district_count: int = 1,
++    world_id: str = "tw-city-tokyo",
++    scene_revision: int = 1,
++    operations: list[dict[str, Any]],
++    conflict_policy: str = "report_conflict",
++    missing_target_policy: str = "report_conflict",
++    ambiguous_policy: str = "report_conflict",
++) -> dict[str, Any]:
++    plan = {
++        "schema": EDIT_PLAN_SCHEMA,
++        "schema_version": SCHEMA_VERSION,
++        "world_id": world_id,
++        "scene_revision": scene_revision,
++        "target_building_id": building_id,
++        "seed": seed,
++        "district_count": district_count,
++        "authority": "OFFLINE_PREP_EDIT_CONTRACT",
++        "may_write_authoritative": False,
++        "conflict_policy": conflict_policy,
++        "missing_target_policy": missing_target_policy,
++        "ambiguous_policy": ambiguous_policy,
++        "operations": operations,
++    }
++    validate_edit_plan(plan)
++    return plan
++
++
++def capture_base_building(
++    *,
++    repo_root: Path | str,
++    out_dir: Path | str,
++    building_id: str = "nw_01",
++    seed: int = 11,
++    count: int = 1,
++    scene_revision: int = 1,
++    world_id: str = "tw-city-tokyo",
++    role_label: str = "base",
++    node_bin: str | None = None,
++) -> dict[str, Any]:
++    """Run unmodified baseline `tools/vw_toolchain/capture_building.mjs` into an isolated dir."""
++    repo = Path(repo_root).resolve()
++    dest = Path(out_dir).resolve()
++    dest.mkdir(parents=True, exist_ok=True)
++    if node_bin is None:
++        node_bin, node_ver = detect_node_binary()
++    else:
++        node_ver = "caller-supplied"
++
++    script = repo / "tools" / "vw_toolchain" / "capture_building.mjs"
++    cmd = [
++        node_bin,
++        str(script),
++        "--repo-root", str(repo),
++        "--out-dir", str(dest),
++        "--seed", str(seed),
++        "--count", str(count),
++        "--building-id", str(building_id),
++        "--scene-revision", str(scene_revision),
++        "--world-id", str(world_id),
++    ]
++    t0 = time.time_ns()
++    proc = run_subprocess_timed(cmd, cwd=repo)
++    t1 = time.time_ns()
++    if proc["returncode"] != 0:
++        raise GrammarContractError(
++            "BASE_CAPTURE_FAILED",
++            proc["stderr"] or f"capture_building.mjs exited {proc['returncode']}",
++        )
++    stdout_obj = json.loads(proc["stdout"])
++    capture_id = str(uuid.uuid4())
++    meta = {
++        "schema": RUN_META_SCHEMA,
++        "schema_version": SCHEMA_VERSION,
++        "capture_id": capture_id,
++        "role_label": role_label,
++        "authority": "OFFLINE_PREP_DISPLAY_DERIVED",
++        "may_write_authoritative": False,
++        "world_id": world_id,
++        "scene_revision": scene_revision,
++        "building_id": building_id,
++        "seed": seed,
++        "district_count": count,
++        "started_ns": t0,
++        "finished_ns": t1,
++        "wall_ms": proc["wall_ms"],
++        "node_cpu_ms": stdout_obj.get("cpu_ms"),
++        "node_version": stdout_obj.get("node_version", node_ver),
++        "command": cmd,
++        "record_sha256": stdout_obj["record_sha256"],
++        "record_bytes": stdout_obj["record_bytes"],
++        "source_bundle_sha256": stdout_obj["source_bundle_sha256"],
++    }
++    (dest / "run_meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
++    return meta
++
++
++def capture_variant_building(
++    *,
++    repo_root: Path | str,
++    out_dir: Path | str,
++    edit_plan: dict[str, Any],
++    node_bin: str | None = None,
++) -> dict[str, Any]:
++    """Run `capture_variant.mjs` for an explicit validated edit_plan into an isolated dir."""
++    validate_edit_plan(edit_plan)
++    repo = Path(repo_root).resolve()
++    dest = Path(out_dir).resolve()
++    dest.mkdir(parents=True, exist_ok=True)
++    if node_bin is None:
++        node_bin, _ = detect_node_binary()
++
++    plan_path = dest / "edit_plan.json"
++    plan_path.write_text(json.dumps(edit_plan, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
++
++    script = repo / "tools" / "vw_interactive_grammar_464" / "capture_variant.mjs"
++    cmd = [
++        node_bin,
++        str(script),
++        "--repo-root", str(repo),
++        "--out-dir", str(dest),
++        "--edit-plan", str(plan_path),
++        "--seed", str(edit_plan["seed"]),
++        "--count", str(edit_plan["district_count"]),
++        "--building-id", str(edit_plan["target_building_id"]),
++        "--scene-revision", str(edit_plan["scene_revision"]),
++        "--world-id", str(edit_plan["world_id"]),
++    ]
++    proc = run_subprocess_timed(cmd, cwd=repo)
++    if proc["returncode"] != 0:
++        raise GrammarContractError(
++            "VARIANT_CAPTURE_FAILED",
++            proc["stderr"] or f"capture_variant.mjs exited {proc['returncode']}",
++        )
++    out = json.loads(proc["stdout"])
++    out["wall_ms"] = proc["wall_ms"]
++    return out
++
++
++def run_seed_aba(
++    *,
++    repo_root: Path | str,
++    out_dir: Path | str,
++    building_id: str = "nw_01",
++    a_seed: int = 11,
++    b_seed: int = 17,
++    count: int = 1,
++    scene_revision: int = 1,
++    world_id: str = "tw-city-tokyo",
++) -> dict[str, Any]:
++    """Execute independent A1 (a_seed) -> B (b_seed) -> A2 (fresh a_seed) and verify via R3."""
++    repo = Path(repo_root).resolve()
++    base = Path(out_dir).resolve()
++    node_bin, _ = detect_node_binary()
++
++    capture_base_building(
++        repo_root=repo, out_dir=base / "A1", building_id=building_id,
++        seed=a_seed, count=count, scene_revision=scene_revision, world_id=world_id,
++        role_label="A1", node_bin=node_bin,
++    )
++    capture_base_building(
++        repo_root=repo, out_dir=base / "B", building_id=building_id,
++        seed=b_seed, count=count, scene_revision=scene_revision, world_id=world_id,
++        role_label="B", node_bin=node_bin,
++    )
++    capture_base_building(
++        repo_root=repo, out_dir=base / "A2", building_id=building_id,
++        seed=a_seed, count=count, scene_revision=scene_revision, world_id=world_id,
++        role_label="A2", node_bin=node_bin,
++    )
++    return verify_aba_captures(
++        base / "A1", base / "B", base / "A2",
++        repo_root=repo,
++        expected_world_id=world_id,
++        expected_scene_revision=scene_revision,
++        expected_building_id=building_id,
++        a_seed=a_seed,
++        a_count=count,
++        b_seed=b_seed,
++        b_count=count,
++        require_all_buffers_changed=True,
++        require_distinct_capture_ids=True,
++        node_bin=node_bin,
++    )
++
++
++def run_width_edit_aba(
++    *,
++    repo_root: Path | str,
++    out_dir: Path | str,
++    building_id: str = "nw_01",
++    seed: int = 11,
++    count: int = 1,
++    frontage_w_delta_m: float = 2.0,
++    scene_revision: int = 1,
++    world_id: str = "tw-city-tokyo",
++) -> dict[str, Any]:
++    """Execute independent A1 -> B (real geometric width delta via generateBuilding) -> A2."""
++    repo = Path(repo_root).resolve()
++    base = Path(out_dir).resolve()
++    node_bin, _ = detect_node_binary()
++
++    b_plan = make_edit_plan(
++        building_id=building_id,
++        seed=seed,
++        district_count=count,
++        world_id=world_id,
++        scene_revision=scene_revision,
++        operations=[{
++            "op_id": "op_drag_width",
++            "op": "drag_footprint",
++            "target_building_id": building_id,
++            "frontage_w_delta_m": frontage_w_delta_m,
++            "lot_depth_delta_m": 0.0,
++        }],
++    )
++    capture_base_building(
++        repo_root=repo, out_dir=base / "A1", building_id=building_id,
++        seed=seed, count=count, scene_revision=scene_revision, world_id=world_id,
++        role_label="A1", node_bin=node_bin,
++    )
++    capture_variant_building(
++        repo_root=repo, out_dir=base / "B", edit_plan=b_plan, node_bin=node_bin,
++    )
++    capture_base_building(
++        repo_root=repo, out_dir=base / "A2", building_id=building_id,
++        seed=seed, count=count, scene_revision=scene_revision, world_id=world_id,
++        role_label="A2", node_bin=node_bin,
++    )
++    return verify_aba_captures(
++        base / "A1", base / "B", base / "A2",
++        repo_root=repo,
++        expected_world_id=world_id,
++        expected_scene_revision=scene_revision,
++        expected_building_id=building_id,
++        a_seed=seed,
++        a_count=count,
++        b_seed=seed,
++        b_count=count,
++        b_edit_plan=b_plan,
++        require_all_buffers_changed=True,
++        require_distinct_capture_ids=True,
++        allow_b_conflicts=False,
++        node_bin=node_bin,
++    )
++
++
++def build_shared_edit_sequence(
++    *,
++    building_id: str,
++    seed: int = 11,
++    district_count: int = 10,
++    frontage_w_delta_m: float = 2.0,
++    height_scale: float = 1.15,
++    floor: int = 2,
++    face: str = "front",
++    bay: int = 1,
++    local_color_hex: int = 0x62B8E8,
++    local_room: float = 0.12,
++    floor_emis: float = 0.88,
++) -> list[dict[str, Any]]:
++    """Return the exact shared template sequence used identically for modern & small buildings."""
++    return [
++        {
++            "op_id": "op_drag_footprint",
++            "op": "drag_footprint",
++            "target_building_id": building_id,
++            "frontage_w_delta_m": frontage_w_delta_m,
++            "lot_depth_delta_m": 0.0,
++        },
++        {
++            "op_id": "op_change_height",
++            "op": "change_height",
++            "target_building_id": building_id,
++            "height_scale": height_scale,
++        },
++        {
++            "op_id": "op_local_window",
++            "op": "override_local",
++            "target_building_id": building_id,
++            "locator": {
++                "building_id": building_id,
++                "tier": "main",
++                "floor": floor,
++                "face": face,
++                "kind": "win",
++                "bay": bay,
++            },
++            "changes": {
++                "color_hex": local_color_hex,
++                "room": local_room,
++            },
++        },
++        {
++            "op_id": "op_floor_windows",
++            "op": "override_floor",
++            "target_building_id": building_id,
++            "locator": {
++                "building_id": building_id,
++                "tier": "main",
++                "floor": floor,
++                "face": face,
++                "kind": "win",
++            },
++            "changes": {
++                "emis": floor_emis,
++            },
++        },
++    ]
++
++
++def run_interactive_edit_session(
++    *,
++    repo_root: Path | str,
++    out_dir: Path | str,
++    building_id: str,
++    seed: int = 11,
++    district_count: int = 10,
++    world_id: str = "tw-city-tokyo",
++    scene_revision: int = 1,
++    operations: list[dict[str, Any]] | None = None,
++) -> dict[str, Any]:
++    """Run full shared-template sequence: A1 -> step1..N -> undo(N-1..0=A2) -> reapply -> verify."""
++    repo = Path(repo_root).resolve()
++    base = Path(out_dir).resolve()
++    node_bin, node_version = detect_node_binary()
++    ops = operations if operations is not None else build_shared_edit_sequence(
++        building_id=building_id,
++        seed=seed,
++        district_count=district_count,
++    )
++
++    # 1. Fresh base capture A1
++    capture_base_building(
++        repo_root=repo, out_dir=base / "A1_base", building_id=building_id,
++        seed=seed, count=district_count, scene_revision=scene_revision,
++        world_id=world_id, role_label="A1_base", node_bin=node_bin,
++    )
++    rec_a1, buf_a1, sum_a1 = validate_variant_dir(
++        base / "A1_base", repo_root=repo,
++        expected_world_id=world_id, expected_scene_revision=scene_revision,
++        expected_building_id=building_id, expected_seed=seed, expected_count=district_count,
++        node_bin=node_bin,
++    )
++
++    # 2. Apply operations cumulatively (history stack)
++    history: list[dict[str, Any]] = []
++    step_summaries: list[dict[str, Any]] = []
++    step_buf_digests: list[dict[str, str]] = []
++    step_rec_shas: list[str] = []
++
++    for idx in range(len(ops)):
++        prefix_ops = ops[: idx + 1]
++        plan = make_edit_plan(
++            building_id=building_id,
++            seed=seed,
++            district_count=district_count,
++            world_id=world_id,
++            scene_revision=scene_revision,
++            operations=prefix_ops,
++        )
++        sdir = base / f"S{idx + 1}_{ops[idx]['op_id']}"
++        cap = capture_variant_building(repo_root=repo, out_dir=sdir, edit_plan=plan, node_bin=node_bin)
++        rec, buf, vs = validate_variant_dir(
++            sdir, repo_root=repo, edit_plan=plan,
++            allow_conflicts=False, node_bin=node_bin,
++        )
++        history.append({"step": idx + 1, "op_id": ops[idx]["op_id"], "plan": plan, "dir": str(sdir)})
++        step_buf_digests.append(buf.digests)
++        step_rec_shas.append(vs["record_sha256"])
++        changed_vs_a1 = [n for n in EXPECTED_BUFFER_NAMES if buf.digests[n] != buf_a1.digests[n]]
++        step_summaries.append({
++            "step": idx + 1,
++            "op_id": ops[idx]["op_id"],
++            "op": ops[idx]["op"],
++            "member_count": vs["member_count"],
++            "vertex_count": vs["vertex_count"],
++            "triangle_count": vs["triangle_count"],
++            "record_bytes": vs["record_bytes"],
++            "record_sha256": vs["record_sha256"],
++            "aabb_lo": rec["geometry_summary"]["aabb_lo"],
++            "aabb_hi": rec["geometry_summary"]["aabb_hi"],
++            "changed_buffers_vs_a1": changed_vs_a1,
++            "oracle_counts": vs["oracle"]["counts"],
++            "wall_ms": cap["wall_ms"],
++        })
++
++    # 3. Undo one step (back to S_{N-1}) and verify byte-exact equality with step N-1
++    undo_step_ok = True
++    if len(history) >= 2:
++        prev_plan = history[-2]["plan"]
++        u_prev_dir = base / "U1_undo_one_step"
++        capture_variant_building(repo_root=repo, out_dir=u_prev_dir, edit_plan=prev_plan, node_bin=node_bin)
++        _, u_prev_buf, u_prev_vs = validate_variant_dir(
++            u_prev_dir, repo_root=repo, edit_plan=prev_plan, allow_conflicts=False, node_bin=node_bin,
++        )
++        undo_step_ok = (
++            u_prev_vs["record_sha256"] == step_rec_shas[-2]
++            and u_prev_buf.digests == step_buf_digests[-2]
++        )
++        if not undo_step_ok:
++            raise GrammarContractError("UNDO_STEP_MISMATCH", "Undo one step failed to match prior state byte-for-byte")
++
++    # 4. Undo all the way back to base (fresh independent A2 capture)
++    capture_base_building(
++        repo_root=repo, out_dir=base / "A2_undo_base", building_id=building_id,
++        seed=seed, count=district_count, scene_revision=scene_revision,
++        world_id=world_id, role_label="A2_undo_base", node_bin=node_bin,
++    )
++    aba_check = verify_aba_captures(
++        base / "A1_base",
++        Path(history[-1]["dir"]),
++        base / "A2_undo_base",
++        repo_root=repo,
++        expected_world_id=world_id,
++        expected_scene_revision=scene_revision,
++        expected_building_id=building_id,
++        a_seed=seed,
++        a_count=district_count,
++        b_seed=seed,
++        b_count=district_count,
++        b_edit_plan=history[-1]["plan"],
++        require_all_buffers_changed=True,
++        require_distinct_capture_ids=True,
++        allow_b_conflicts=False,
++        node_bin=node_bin,
++    )
++
++    # 5. Reapply full saved edit_plan cleanly from scratch and verify byte-exact equality with final step
++    reapply_dir = base / "R1_reapply_final"
++    final_plan = history[-1]["plan"]
++    capture_variant_building(repo_root=repo, out_dir=reapply_dir, edit_plan=final_plan, node_bin=node_bin)
++    _, r_buf, r_vs = validate_variant_dir(
++        reapply_dir, repo_root=repo, edit_plan=final_plan, allow_conflicts=False, node_bin=node_bin,
++    )
++    reapply_exact = (r_vs["record_sha256"] == step_rec_shas[-1] and r_buf.digests == step_buf_digests[-1])
++    if not reapply_exact:
++        raise GrammarContractError("REAPPLY_MISMATCH", "Reapply failed to match pre-undo final state byte-for-byte")
++
++    return {
++        "schema": SESSION_REPORT_SCHEMA,
++        "schema_version": SCHEMA_VERSION,
++        "ok": aba_check["ok"] and undo_step_ok and reapply_exact,
++        "status": "OFFLINE_PREP_PASS",
++        "building_id": building_id,
++        "archetype": rec_a1["archetype"],
++        "seed": seed,
++        "district_count": district_count,
++        "world_id": world_id,
++        "scene_revision": scene_revision,
++        "source_bundle_sha256": rec_a1["source_bundle_sha256"],
++        "runtime": {
++            "python_version": platform.python_version(),
++            "node_version": node_version,
++        },
++        "base_A1": {
++            "member_count": sum_a1["member_count"],
++            "vertex_count": sum_a1["vertex_count"],
++            "triangle_count": sum_a1["triangle_count"],
++            "record_bytes": sum_a1["record_bytes"],
++            "record_sha256": sum_a1["record_sha256"],
++            "total_binary_bytes": sum_a1["total_binary_bytes"],
++            "aabb_lo": rec_a1["geometry_summary"]["aabb_lo"],
++            "aabb_hi": rec_a1["geometry_summary"]["aabb_hi"],
++        },
++        "steps": step_summaries,
++        "checks": {
++            "undo_one_step_byte_exact": undo_step_ok,
++            "undo_to_base_a1_eq_a2_all_7_buffers": aba_check["checks"]["a1_equals_a2_all_7_buffers"],
++            "reapply_matches_final_all_7_buffers": reapply_exact,
++            "final_b_changed_all_7_buffers": aba_check["checks"]["b_changed_buffer_count"] == 7,
++            "preserved_override_count": step_summaries[-1]["oracle_counts"]["preserved_override_count"],
++            "conflict_count": step_summaries[-1]["oracle_counts"]["conflict_count"],
++        },
++        "aba_check": aba_check,
++        "wait_input_boundaries": [
++            "browser_editor_ui",
++            "native_gpu_and_presented_pixels",
++            "live_multiplayer_sync",
++            "production_engine_gameplay",
++        ],
++    }

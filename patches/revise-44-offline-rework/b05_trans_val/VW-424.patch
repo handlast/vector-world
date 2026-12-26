@@ -1,0 +1,1110 @@
+diff --git a/docs/research/VW-424-TRANSLATION-VALIDATION.md b/docs/research/VW-424-TRANSLATION-VALIDATION.md
+new file mode 100644
+index 0000000..30bc1d2
+--- /dev/null
++++ b/docs/research/VW-424-TRANSLATION-VALIDATION.md
+@@ -0,0 +1,55 @@
++# VW-424｜眼睛投影记录与分页的有界无损验证（REVISE 替换返工）
++
++- 基线提交：`10a9fb36c11c9680e0d15a9a3065eeae7227d437`
++- 基线 tree：`77e8153db50ebd29e1e8df15560552b031bc1dcd`
++- 状态：`OFFLINE_PREP`（`BOUNDED_DOMAIN_ONLY`，非浏览器 Node harness，非全域证明）
++- 替换说明：此前邮件 `.patch` 附件未出现在当前工作区，本交付为基于固定基线 `10a9fb36c11c9680e0d15a9a3065eeae7227d437` 的干净独立替换补丁，零修改生产代码，与 VW-419/420/423 零交叉导入。
++- 参考思路：Nuno P. Lopes et al. (2021), *Alive2: Bounded Translation Validation for LLVM*, PLDI 2021, DOI `10.1145/3453483.3454030`。
++
++## 1. 固定源码与真实夹具
++
++- `web/arena/typed_shape_eye.js`：7864 B，SHA-256 `cb2ad218c42ba828389378cd23ce047aaf92ddb9d21c62ac1ce2d1f3b162e070`，blob `7f91a2e89487514b737835b402871db4d24e740c`
++- `web/tw-buildings/lakeside_cottage.vec1`：360 cells，6504 B，SHA-256 `3b2214dd2d884d134215c4a638769f5a1e23843ec18f84cd2580cf6ca82571b3`（`ENV_MAX_SCALE = 6.0`）
++
++## 2. 已修复的复验阻断项
++
++针对 `2026-12-25 17:05 REVISE` 缺陷逐项闭合：
++
++1. **直接消费真实 `makeShapeEye` 输出结构**：不要求在单条 record 内伪造 `id` / `capture_id`；`id`/`draw`/`scene`/`wireUpdates`/`seq`/`revision`/`camera` 位于页面封套，record 按实际 `box`/`scalar`（`type/center/size/yaw/faceY/owner/member/material/index`）与 `fracture`（`type/index/vertices/owner/member/identity`）格式直接校验。
++2. **真实 API 捕获 + 分页 + 截断 + 过期**：经 `node_harness.mjs` 直接运行真实 `makeShapeEye`、`readBatch`、`page`（非浏览器 Node 环境），读取 `lakeside_cottage.vec1` 全部 360 单元（`maxBytes=1024` → 180 页，单页最大 927 B UTF-8，`VERIFIED_LOSSLESS`）；`maxItems=8` 真截断（8/360，4 页，最大 919 B）在要求无损时返回 `TRUNCATED_LOSSY`（`ok=False`），显式允许截断时记录 8/360 覆盖；新捕获后旧 capture ID 立即抛出过期异常。
++3. **非观察/不可用/损坏行绝不假装空场景或无损**：`batch='not_observed'` 与 `'unavailable'` 返回 `UNKNOWN`；含 1 条属性不一致行的 `box` 返回 `PARTIAL_INVALID`（`ok=False`，`invalid=1`，`coverage=15/16`）；`EMPTY_COVERAGE` 拒绝非空源返回 0 条。
++4. **全量变异拦截（10/10）**：位置改 999、负尺寸、材质改 9000、bool 材质、混帧重标 `id`/`scene`、截断冒充无损、倒序页、重复游标、超大页（> `maxBytes`）、空中间页、伪造 `pixels='visible'`、遗漏记录全部被 `REFUTED` / `TRUNCATED_LOSSY` 拦住。同时实测 UTF-8 字节预算（含中文 CJK `owner`/`member`）扫描（`maxBytes=1024/1536/2048/3072/4096/8192` → 3/6/9/15/16/16 条），以及 `box`（float32 `Math.fround`、负坐标、`yaw=π/4`）、`scalar`（压平地面 + 外扩地格 `3.902`/`11.9` + `uBuildingFrame` yaw + 隐藏过滤）、`fracture` 三角形与边界报错。
++
++## 3. 复跑命令与实测结果
++
++```bash
++python3 -B -m tools.vw_translation_validation_424 --repo .
++python3 -B -m unittest -v tests.test_vw_translation_validation_424
++```
++
++实测（Python 3.12.16，Node v22.23.5）：
++- `verdict`: `VERIFIED`（`output_bytes=183001`，SHA-256 `5e4e44405e55cb1a688619de3c81d9c4140ed03d2059f27c698f77d9d82e7b28`，`cpu_ms=418.559`）
++- `cottage_full`: `VERIFIED_LOSSLESS`（360/360，180 页，max 927 B ≤ 1024 B）
++- `cottage_cap8_lossless`: `TRUNCATED_LOSSY`（`ok=False`，8/360，4 页，max 919 B）
++- `expired_capture_rejected`: `True`
++- `not_observed` / `unavailable`: `UNKNOWN` / `UNKNOWN`
++- `box_capture`: `VERIFIED_LOSSLESS`（16/16，6 页，max 995 B）
++- `box_invalid_row`: `PARTIAL_INVALID`（`ok=False`，15/16，`invalid=1`）
++- `scalar_flat_framed`: `VERIFIED_LOSSLESS`（3/3，1 页，max 1098 B ≤ 2048 B）
++- `fracture_capture`: `VERIFIED_LOSSLESS`（2/2，1 页，max 748 B ≤ 2048 B）
++- `page_bounds_checks`: 4/4（`tiny_budget`/`huge_budget`/`neg_cursor`/`frac_col` 全拒）
++- `mutation_checks`: `10/10` 全部拦截
++- 单测：2/2 OK。
++
++## 4. `WAIT_INPUT` 与边界
++
++- `WAIT_INPUT`：使用非浏览器 Node.js harness；未执行真实浏览器 Three.js/WebGL2/GPU 渲染、屏幕像素、遮挡、支撑、可通行性与实战对局验证。
++- 仅校验有界夹具与真实 `lakeside_cottage.vec1` 静态批数据，不宣称像素可见性或全域形式化证明。
++
++## 5. 一次人工确认清单
++
++1. 确认补丁仅新增 `tools/vw_translation_validation_424/`、`tests/test_vw_translation_validation_424.py`、`docs/research/VW-424-TRANSLATION-VALIDATION.md`，未修改生产文件。
++2. 确认直接消费真实 `makeShapeEye` 输出，未要求单条 record 手拼 `id` / `capture_id`。
++3. 确认 `lakeside_cottage.vec1` 360 单元无损分页、`maxItems=8` 真截断拒绝冒充无损、旧 capture 过期异常均复核通过。
++4. 确认 10/10 变异（位置 999、负尺寸、材质 9000、混帧、截断、倒序、超页、空页、伪造像素声明、遗漏记录）均被拒绝。
++5. 确认浏览器/GPU/像素/支撑/可通行性/实战维持 `WAIT_INPUT`。
+diff --git a/tests/test_vw_translation_validation_424.py b/tests/test_vw_translation_validation_424.py
+new file mode 100644
+index 0000000..bf2a139
+--- /dev/null
++++ b/tests/test_vw_translation_validation_424.py
+@@ -0,0 +1,112 @@
++"""Unit tests for VW-424 typed_shape_eye.js projection & pagination validation."""
++
++from __future__ import annotations
++
++import copy
++import json
++import pathlib
++import subprocess
++import unittest
++
++from tools.vw_translation_validation_424 import (
++    run_eye_projection_validation,
++    validate_eye_pages,
++)
++
++REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
++
++
++class TestVW424EyeProjectionValidation(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls) -> None:
++        cls.report = run_eye_projection_validation(REPO_ROOT)
++
++    def test_real_eye_captures_verified_and_honest_truncation_and_expiry(self) -> None:
++        r = self.report
++        self.assertEqual(r["verdict"], "VERIFIED")
++        self.assertEqual(r["cottage_full"]["verdict"], "VERIFIED_LOSSLESS")
++        self.assertEqual(r["cottage_full"]["coverage"], 360)
++        self.assertLessEqual(r["cottage_full"]["max_page_bytes"], 1024)
++
++        self.assertEqual(r["cottage_cap8_lossless"]["verdict"], "TRUNCATED_LOSSY")
++        self.assertFalse(r["cottage_cap8_lossless"]["ok"])
++        self.assertEqual(r["cottage_cap8_acknowledged"]["coverage"], 8)
++        self.assertTrue(r["cottage_cap8_acknowledged"]["ok"])
++
++        self.assertTrue(r["expired_capture_rejected"])
++        self.assertEqual(r["not_observed"]["verdict"], "UNKNOWN")
++        self.assertEqual(r["unavailable"]["verdict"], "UNKNOWN")
++        self.assertEqual(r["box_capture"]["verdict"], "VERIFIED_LOSSLESS")
++        self.assertEqual(r["box_invalid_row"]["verdict"], "PARTIAL_INVALID")
++        self.assertFalse(r["box_invalid_row"]["ok"])
++        self.assertEqual(r["scalar_flat_framed"]["verdict"], "VERIFIED_LOSSLESS")
++        self.assertEqual(r["fracture_capture"]["verdict"], "VERIFIED_LOSSLESS")
++        self.assertEqual(r["mutation_checks_passed"], r["mutation_checks_total"])
++        self.assertTrue(all(r["page_bounds_checks"].values()))
++        self.assertIs(r["global_proof"], False)
++
++    def test_direct_raw_eye_records_accepted_without_invented_record_ids(self) -> None:
++        harness = REPO_ROOT / "tools" / "vw_translation_validation_424" / "node_harness.mjs"
++        proc = subprocess.run(
++            ["node", str(harness)],
++            input=json.dumps({"repo_root": str(REPO_ROOT)}).encode("utf-8"),
++            capture_output=True,
++            check=True,
++        )
++        js_out = json.loads(proc.stdout.decode("utf-8"))
++        pages = js_out["cottage_full"]["pages"]
++        # Confirm real records have NO id / capture_id keys
++        first_rec = pages[0]["records"][0]
++        self.assertNotIn("id", first_rec)
++        self.assertNotIn("capture_id", first_rec)
++        self.assertIn("index", first_rec)
++
++        # Build synthetic expected list from actual raw records for isolated negative tests
++        all_recs = [copy.deepcopy(r) for pg in pages for r in pg["records"]]
++
++        # Control passes directly
++        ctrl = validate_eye_pages(copy.deepcopy(pages), all_recs, max_bytes=1024, expected_kind="scalar")
++        self.assertEqual(ctrl["verdict"], "VERIFIED_LOSSLESS")
++
++        # Mutate position to 999
++        bad_pos = copy.deepcopy(pages)
++        bad_pos[0]["records"][0]["center"][0] = 999.0
++        self.assertEqual(validate_eye_pages(bad_pos, all_recs, max_bytes=1024)["verdict"], "REFUTED")
++
++        # Negative size
++        bad_sz = copy.deepcopy(pages)
++        bad_sz[0]["records"][0]["size"][1] = -0.5
++        self.assertTrue(any("INVALID_SIZE" in s for s in validate_eye_pages(bad_sz, all_recs, max_bytes=1024)["reasons"]))
++
++        # Material 9000 & bool material
++        bad_mat = copy.deepcopy(pages)
++        bad_mat[0]["records"][0]["material"] = 9000
++        self.assertTrue(any("MATERIAL_MISMATCH" in s for s in validate_eye_pages(bad_mat, all_recs, max_bytes=1024)["reasons"]))
++        bool_mat = copy.deepcopy(pages)
++        bool_mat[0]["records"][0]["material"] = True
++        self.assertTrue(any("MATERIAL_MISMATCH" in s for s in validate_eye_pages(bool_mat, all_recs, max_bytes=1024)["reasons"]))
++
++        # Mixed frame scene / draw relabel
++        bad_mix = copy.deepcopy(pages)
++        bad_mix[1]["scene"] = "other_scene"
++        self.assertTrue(any("FRAME_METADATA_MISMATCH" in s for s in validate_eye_pages(bad_mix, all_recs, max_bytes=1024)["reasons"]))
++
++        # Duplicate cursor / reversed order / empty page / oversized page / out-of-range maxBytes
++        self.assertFalse(validate_eye_pages(list(reversed(copy.deepcopy(pages))), all_recs, max_bytes=1024)["ok"])
++        dup_cur = copy.deepcopy(pages)
++        dup_cur[1]["next"] = dup_cur[0]["next"]
++        self.assertFalse(validate_eye_pages(dup_cur, all_recs, max_bytes=1024)["ok"])
++        self.assertFalse(validate_eye_pages(pages, all_recs, max_bytes=512)["ok"])
++        self.assertFalse(validate_eye_pages(pages, all_recs, max_bytes=65537)["ok"])
++        self.assertFalse(validate_eye_pages(pages, all_recs, max_bytes=True)["ok"])
++
++        # Empty coverage on non-empty source must never pass
++        empty_pg = copy.deepcopy(pages[:1])
++        empty_pg[0]["records"] = []
++        empty_pg[0]["next"] = None
++        empty_pg[0]["matched"] = 0
++        self.assertEqual(validate_eye_pages(empty_pg, all_recs, max_bytes=1024)["verdict"], "REFUTED")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/vw_translation_validation_424/__init__.py b/tools/vw_translation_validation_424/__init__.py
+new file mode 100644
+index 0000000..bf1de81
+--- /dev/null
++++ b/tools/vw_translation_validation_424/__init__.py
+@@ -0,0 +1,21 @@
++"""VW-424: Bounded lossless validation for typed_shape_eye.js projection & pagination.
++
++Standalone offline tool pinned to baseline 10a9fb36c11c9680e0d15a9a3065eeae7227d437.
++No cross-imports with sibling VW-419/420/423 packages. No runtime code changes.
++"""
++
++from .validator import (
++    BASELINE_COMMIT,
++    BASELINE_TREE,
++    run_eye_projection_validation,
++    utf8_json_bytes,
++    validate_eye_pages,
++)
++
++__all__ = [
++    "BASELINE_COMMIT",
++    "BASELINE_TREE",
++    "run_eye_projection_validation",
++    "utf8_json_bytes",
++    "validate_eye_pages",
++]
+diff --git a/tools/vw_translation_validation_424/__main__.py b/tools/vw_translation_validation_424/__main__.py
+new file mode 100644
+index 0000000..9e5572c
+--- /dev/null
++++ b/tools/vw_translation_validation_424/__main__.py
+@@ -0,0 +1,22 @@
++"""CLI entrypoint for VW-424 typed shape eye projection validation."""
++
++from __future__ import annotations
++
++import argparse
++import json
++
++from .validator import run_eye_projection_validation
++
++
++def main(argv: list[str] | None = None) -> int:
++    ap = argparse.ArgumentParser(description="VW-424 typed shape eye validation")
++    ap.add_argument("--repo", default=".", help="Path to vector-world baseline clone")
++    args = ap.parse_args(argv)
++
++    report = run_eye_projection_validation(args.repo)
++    print(json.dumps(report, indent=2, ensure_ascii=False))
++    return 0 if report["verdict"] == "VERIFIED" else 1
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/vw_translation_validation_424/node_harness.mjs b/tools/vw_translation_validation_424/node_harness.mjs
+new file mode 100644
+index 0000000..50d3604
+--- /dev/null
++++ b/tools/vw_translation_validation_424/node_harness.mjs
+@@ -0,0 +1,257 @@
++// Non-browser Node.js harness calling the authoritative baseline
++// web/arena/typed_shape_eye.js against real lakeside_cottage.vec1 (360 cells),
++// box fixtures (with yaw/CJK/negative coords/invalid row), scalar flattened/framed
++// fixtures, and fracture triangle fixtures.
++import fs from "node:fs";
++import path from "node:path";
++import { pathToFileURL } from "node:url";
++
++const input = JSON.parse(fs.readFileSync(0, "utf8"));
++const repoRoot = path.resolve(input.repo_root);
++const eyeUrl = pathToFileURL(path.join(repoRoot, "web/arena/typed_shape_eye.js")).href;
++const { makeShapeEye, readBatch, page } = await import(eyeUrl);
++
++const attr = (rows) => Object.fromEntries(["getX", "getY", "getZ", "getW"].map((k, j) => [k, (i) => rows[i][j]]));
++const mkFlatAttr = (arr, stride, norm = false) => ({
++  getX: (i) => (norm ? arr[i * stride] / 255 : arr[i * stride]),
++  getY: (i) => (norm ? arr[i * stride + 1] / 255 : arr[i * stride + 1]),
++  getZ: (i) => (norm ? arr[i * stride + 2] / 255 : arr[i * stride + 2]),
++  getW: (i) => (norm ? arr[i * stride + 3] / 255 : arr[i * stride + 3]),
++});
++
++const readAllPages = (eye, id, maxBytes) => {
++  const pages = [];
++  const rawSizes = [];
++  let cursor = 0;
++  do {
++    const pg = eye.read(id, { cursor, maxBytes });
++    rawSizes.push(Buffer.byteLength(JSON.stringify(pg), "utf8"));
++    pages.push(pg);
++    cursor = pg.next;
++  } while (cursor !== null);
++  return { pages, rawSizes };
++};
++
++// 1. Real lakeside_cottage.vec1 (360 cells, 6504 B, flags=21)
++const cottageBuf = fs.readFileSync(path.join(repoRoot, "web/tw-buildings/lakeside_cottage.vec1"));
++const ab = cottageBuf.buffer.slice(cottageBuf.byteOffset, cottageBuf.byteOffset + cottageBuf.byteLength);
++const hdr = new Uint32Array(ab, 0, 6);
++const n = hdr[2];
++const pos = new Float32Array(ab, 24, n * 3);
++const col = new Uint8Array(ab, 24 + n * 12, n * 4);
++const mat = new Uint16Array(ab, 24 + n * 16, n);
++const cottageMesh = {
++  geometry: {
++    instanceCount: n,
++    attributes: {
++      instancePos: mkFlatAttr(pos, 3, false),
++      instanceColorScale: mkFlatAttr(col, 4, true),
++      instanceOuterFloor: { getX: () => 0 },
++      instanceMaterial: { getX: (i) => mat[i] },
++    },
++  },
++  material: { uniforms: { uMaxScale: { value: 6.0 }, uFlattenGround: { value: 0.0 } } },
++  onAfterRender() {},
++};
++const cottageEng = { stats: { binaryFrames: 7 }, boxSequence: 11, boxRevision: 3, envLayer: { fillMesh: cottageMesh } };
++const eye = makeShapeEye(cottageEng);
++const cam = { position: { toArray: () => [-12, 8, 18] }, quaternion: { toArray: () => [0, 0, 0, 1] }, fov: 50, aspect: 16 / 9 };
++
++let p = eye.capture({ kind: "scalar", maxItems: 512 });
++eye.begin("lakeside_cottage", cam);
++cottageMesh.onAfterRender(null, null, cam);
++eye.end(true);
++const idFull = await p;
++const cottageFull = readAllPages(eye, idFull, 1024);
++
++// Capture #2 with maxItems=8 -> real truncation + expires idFull
++p = eye.capture({ kind: "scalar", maxItems: 8 });
++eye.begin("lakeside_cottage", cam);
++cottageMesh.onAfterRender(null, null, cam);
++eye.end(true);
++const idCap8 = await p;
++let expiredRejected = false;
++try {
++  eye.read(idFull);
++} catch {
++  expiredRejected = true;
++}
++const cottageCap8 = readAllPages(eye, idCap8, 1024);
++
++// Capture #3 with not_observed (onAfterRender never called for matching camera)
++p = eye.capture({ kind: "scalar", maxItems: 16 });
++eye.begin("lakeside_cottage", cam);
++cottageMesh.onAfterRender(null, null, {});
++eye.end(true);
++const idNotObs = await p;
++const cottageNotObs = readAllPages(eye, idNotObs, 1024);
++
++// Capture #4 with unavailable mesh
++const emptyEye = makeShapeEye({ envLayer: {} });
++p = emptyEye.capture({ kind: "scalar", maxItems: 16 });
++emptyEye.begin("empty", cam);
++emptyEye.end(true);
++const idUnavail = await p;
++const unavailPages = readAllPages(emptyEye, idUnavail, 1024);
++
++// 2. Real box fixture (negative coords, yaw, CJK UTF-8 owner/member, plus 1 invalid mismatch row)
++const boxRows = Array.from({ length: 16 }, (_, i) => [
++  "建筑" + (i % 2),
++  "内层构件" + i,
++  -10.25 + i * 1.5,
++  -2.0 + i * 0.5,
++  -5.5 + i * 0.25,
++  4.0,
++  0.5 + (i % 3) * 0.25,
++  0.75,
++  i % 4 === 0 ? Math.PI / 4 : 0,
++  2 + (i % 5),
++  1,
++]);
++const boxGeo = {
++  instanceCount: boxRows.length,
++  attributes: {
++    instancePos: attr(boxRows.map((r) => r.slice(2, 5).map(Math.fround))),
++    instanceBox: attr(boxRows.map((r) => r.slice(5, 9).map(Math.fround))),
++    instanceMaterial: attr(boxRows.map((r) => [r[9]])),
++  },
++};
++const boxMesh = { geometry: boxGeo, material: { uniforms: {} }, onAfterRender() {} };
++const boxEng = { boxBatch: { meshes: [{ mesh: boxMesh }] }, boxRows, stats: { binaryFrames: 2 }, boxSequence: 4, boxRevision: 9, envLayer: {} };
++const boxEye = makeShapeEye(boxEng);
++p = boxEye.capture({ kind: "box", maxItems: 64 });
++boxEye.begin("box_fixture", cam);
++boxMesh.onAfterRender(null, null, cam);
++boxEye.end(true);
++const idBox = await p;
++const boxCapture = readAllPages(boxEye, idBox, 1024);
++
++// Box with 1 mismatched row (invalid=1)
++const badRows = boxRows.map((r) => r.slice());
++badRows[3][5] = 999.0;
++const badBoxEng = { ...boxEng, boxRows: badRows };
++const badBoxEye = makeShapeEye(badBoxEng);
++p = badBoxEye.capture({ kind: "box", maxItems: 64 });
++badBoxEye.begin("box_bad_row", cam);
++boxMesh.onAfterRender(null, null, cam);
++badBoxEye.end(true);
++const idBadBox = await p;
++const boxInvalidRow = readAllPages(badBoxEye, idBadBox, 4096);
++
++// 3. Flattened + outer floor + frame yaw scalar fixture
++const scalarSpec = [
++  { pos: [0, 2, 0], scaleByte: 128, mat: 1, floor: 0 },
++  { pos: [10, 0, -4], scaleByte: 128, mat: 2, floor: 1 },
++  { pos: [-20, 0, 8], scaleByte: 128, mat: 3, floor: 2 },
++  { pos: [1, 2, 3], scaleByte: 0, mat: 4, floor: 0 }, // hidden
++];
++const basis = [
++  1, 0, 0, 0, 1, 0, 0, 0, 1,
++  0, 0, -1, 0, 1, 0, 1, 0, 0,
++];
++const flatMesh = {
++  material: { uniforms: { uMaxScale: { value: 6.0 }, uFlattenGround: { value: 1.0 }, uBuildingFrame: { value: basis } } },
++  geometry: {
++    instanceCount: scalarSpec.length,
++    attributes: {
++      instancePos: attr(scalarSpec.map((s) => s.pos)),
++      instanceColorScale: attr(scalarSpec.map((s) => [0, 0, 0, s.scaleByte / 255])),
++      instanceMaterial: attr(scalarSpec.map((s) => [s.mat])),
++      instanceOuterFloor: attr(scalarSpec.map((s) => [s.floor])),
++      instanceFrame: attr([[1], [0], [0], [0]]),
++    },
++  },
++  onAfterRender() {},
++};
++const flatEng = { stats: { binaryFrames: 1 }, boxSequence: 0, boxRevision: 0, envLayer: { fillMesh: flatMesh } };
++const flatEye = makeShapeEye(flatEng);
++p = flatEye.capture({ kind: "scalar", maxItems: 64 });
++flatEye.begin("scalar_flat", cam);
++flatMesh.onAfterRender(null, null, cam);
++flatEye.end(true);
++const idFlat = await p;
++const scalarFlat = readAllPages(flatEye, idFlat, 2048);
++
++// 4. Fracture triangle fixture
++const fracMesh = {
++  material: { uniforms: { uMaxScale: { value: 2.0 } } },
++  geometry: {
++    drawRange: { start: 0, count: 6 },
++    attributes: {
++      position: { ...attr([[0, 0, 0], [0.5, 0, 0], [0, 0, 0.5], [1, 0, 0], [1, 0.5, 0], [1, 0, 0.5]]), count: 6 },
++      instancePos: attr([[8, 0, 1], [8, 0, 1], [8, 0, 1], [-2, 1, 3], [-2, 1, 3], [-2, 1, 3]]),
++      instanceColorScale: attr(Array(6).fill([0, 0, 0, 0.5])),
++    },
++  },
++  onAfterRender() {},
++};
++const fracEng = { stats: { binaryFrames: 1 }, envLayer: { detached: { mesh: fracMesh } } };
++const fracEye = makeShapeEye(fracEng);
++p = fracEye.capture({ kind: "fracture", maxItems: 16 });
++fracEye.begin("fracture_fx", cam);
++fracMesh.onAfterRender(null, null, cam);
++fracEye.end(true);
++const idFrac = await p;
++const fracCapture = readAllPages(fracEye, idFrac, 2048);
++
++// 5. Page budget bounds rejection checks
++let tinyBudgetRejected = false;
++try {
++  page(cottageFull.pages[0], { cursor: 0, maxBytes: 512 });
++} catch {
++  tinyBudgetRejected = true;
++}
++let hugeBudgetRejected = false;
++try {
++  page(cottageFull.pages[0], { cursor: 0, maxBytes: 70000 });
++} catch {
++  hugeBudgetRejected = true;
++}
++let negCursorRejected = false;
++try {
++  page(cottageFull.pages[0], { cursor: -1, maxBytes: 1024 });
++} catch {
++  negCursorRejected = true;
++}
++let fracColRejected = false;
++try {
++  await fracEye.capture({ kind: "fracture", column: [0, 0] });
++} catch {
++  fracColRejected = true;
++}
++
++// 6. Sweep page sizes across 1..32 records via maxBytes tuning on box batch
++const sampleSizes = {};
++const boxFullRecs = boxEye.read(idBox, { cursor: 0, maxBytes: 65536 });
++for (const budget of [1024, 1536, 2048, 3072, 4096, 8192]) {
++  const pg = page(boxFullRecs, { cursor: 0, maxBytes: budget });
++  sampleSizes[String(budget)] = {
++    count: pg.records.length,
++    utf8_bytes: Buffer.byteLength(JSON.stringify(pg), "utf8"),
++  };
++}
++
++// 7. Also verify direct readBatch output matches
++const directCottage = readBatch(cottageMesh, "scalar", cottageEng, { maxItems: 512 });
++
++process.stdout.write(JSON.stringify({
++  cottage_full: cottageFull,
++  cottage_cap8: cottageCap8,
++  expired_rejected: expiredRejected,
++  cottage_not_observed: cottageNotObs,
++  unavailable: unavailPages,
++  box_capture: boxCapture,
++  box_invalid_row: boxInvalidRow,
++  scalar_flat: scalarFlat,
++  fracture_capture: fracCapture,
++  box_source_rows: boxRows,
++  scalar_flat_spec: scalarSpec,
++  page_bounds_checks: {
++    tiny_budget_rejected: tinyBudgetRejected,
++    huge_budget_rejected: hugeBudgetRejected,
++    neg_cursor_rejected: negCursorRejected,
++    frac_col_rejected: fracColRejected,
++  },
++  page_budget_sweep: sampleSizes,
++  direct_cottage_matched: directCottage.matched,
++}));
+diff --git a/tools/vw_translation_validation_424/validator.py b/tools/vw_translation_validation_424/validator.py
+new file mode 100644
+index 0000000..430a967
+--- /dev/null
++++ b/tools/vw_translation_validation_424/validator.py
+@@ -0,0 +1,607 @@
++"""Bounded lossless validation for web/arena/typed_shape_eye.js records and pagination.
++
++Consumes the REAL raw output format of makeShapeEye / readBatch / page (no invented
++id/capture_id fields inside individual records). Detects position/size/yaw/faceY/
++material/owner/member mutations, mixed capture frames, truncation falsely claimed
++as lossless, empty coverage, reversed/duplicate/skipped cursors, oversized UTF-8
++pages, empty intermediate pages, forged epistemic claims, and expired captures.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import math
++import pathlib
++import struct
++import subprocess
++import time
++from typing import Any
++
++BASELINE_COMMIT = "10a9fb36c11c9680e0d15a9a3065eeae7227d437"
++BASELINE_TREE = "77e8153db50ebd29e1e8df15560552b031bc1dcd"
++EYE_PATH = "web/arena/typed_shape_eye.js"
++EYE_SHA256 = "cb2ad218c42ba828389378cd23ce047aaf92ddb9d21c62ac1ce2d1f3b162e070"
++EYE_BYTES = 7864
++COTTAGE_PATH = "web/tw-buildings/lakeside_cottage.vec1"
++COTTAGE_SHA256 = "3b2214dd2d884d134215c4a638769f5a1e23843ec18f84cd2580cf6ca82571b3"
++COTTAGE_BYTES = 6504
++
++CITY_OUTER_CELL_WIDTH = 1.30 * 3 + 0.002
++EXPECTED_UNIT = "m;Y-up;yaw rad +Z to +X"
++EXPECTED_CLAIM = "batch-only; not individual visibility"
++_UNKNOWN_CLAIM_FIELDS = ("pixels", "occlusion", "support", "walkability", "roomLayout")
++_META_IDENTITY_FIELDS = (
++    "id",
++    "draw",
++    "scene",
++    "wireUpdates",
++    "seq",
++    "revision",
++    "camera",
++    "kind",
++    "column",
++    "unit",
++    "batch",
++    "claim",
++    "pixels",
++    "occlusion",
++    "support",
++    "walkability",
++    "roomLayout",
++    "matched",
++    "invalid",
++    "truncated",
++)
++_ENVELOPE_KEYS = frozenset((*_META_IDENTITY_FIELDS, "records", "cpuMs", "next"))
++_BOX_SCALAR_REC_KEYS = frozenset({"type", "center", "size", "yaw", "faceY", "owner", "member", "material", "index"})
++_FRAC_REC_KEYS = frozenset({"type", "index", "vertices", "owner", "member", "identity"})
++
++
++def _f32(x: float) -> float:
++    return struct.unpack("<f", struct.pack("<f", float(x)))[0]
++
++
++def _js_num_normalize(obj: Any) -> Any:
++    """Normalize integer-valued floats like -6.0 -> -6 to match JSON.stringify byte count."""
++    if type(obj) is float and math.isfinite(obj) and obj.is_integer() and abs(obj) < 1e15:
++        return int(obj)
++    if type(obj) is list:
++        return [_js_num_normalize(x) for x in obj]
++    if type(obj) is dict:
++        return {k: _js_num_normalize(v) for k, v in obj.items()}
++    return obj
++
++
++def utf8_json_bytes(obj: Any) -> int:
++    normalized = _js_num_normalize(obj)
++    return len(json.dumps(normalized, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
++
++
++def _strict_int(v: Any) -> bool:
++    return type(v) is int
++
++
++def _finite_real(v: Any) -> bool:
++    return type(v) in (int, float) and math.isfinite(float(v))
++
++
++def _vec_close(actual: Any, expected: list[float], tol: float = 1e-12) -> bool:
++    if type(actual) is not list or len(actual) != len(expected):
++        return False
++    return all(_finite_real(a) and abs(float(a) - float(b)) <= tol for a, b in zip(actual, expected))
++
++
++def _decode_cottage_expected_scalar(raw: bytes, max_scale: float = 6.0) -> list[dict[str, Any]]:
++    magic, flags, count, entries, actors, _ = struct.unpack_from("<6I", raw, 0)
++    if magic != 0x31434556 or not (flags & 1) or count != entries:
++        raise ValueError("Invalid cottage VEC1")
++    pos = struct.unpack_from(f"<{count * 3}f", raw, 24)
++    col = raw[24 + count * 12 : 24 + count * 16]
++    mat = struct.unpack_from(f"<{count}H", raw, 24 + count * 16 + actors * 16)
++    expected: list[dict[str, Any]] = []
++    for i in range(count):
++        scale = (col[i * 4 + 3] / 255.0) * max_scale
++        if not (scale > 0.001):
++            continue
++        cx, cy, cz = pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]
++        expected.append({
++            "type": "cube",
++            "center": [cx, cy, cz],
++            "size": [scale, scale, scale],
++            "yaw": 0,
++            "faceY": [cy - scale / 2.0, cy + scale / 2.0],
++            "owner": None,
++            "member": None,
++            "material": mat[i],
++            "index": i,
++        })
++    return expected
++
++
++def _expected_box_from_rows(rows: list[list[Any]]) -> list[dict[str, Any]]:
++    out = []
++    for i, r in enumerate(rows):
++        owner, member = r[0], r[1]
++        cx, cy, cz = (_f32(r[2]), _f32(r[3]), _f32(r[4]))
++        sx, sy, sz = (_f32(r[5]), _f32(r[6]), _f32(r[7]))
++        yaw = _f32(r[8])
++        mat = r[9]
++        out.append({
++            "type": "upright-box",
++            "center": [cx, cy, cz],
++            "size": [sx, sy, sz],
++            "yaw": yaw,
++            "faceY": [cy - sy / 2.0, cy + sy / 2.0],
++            "owner": owner,
++            "member": member,
++            "material": mat,
++            "index": i,
++        })
++    return out
++
++
++def _expected_flat_scalar(spec: list[dict[str, Any]]) -> list[dict[str, Any]]:
++    out = []
++    for i, s in enumerate(spec):
++        scale = (s["scaleByte"] / 255.0) * 6.0
++        if not (scale > 0.001):
++            continue
++        cx, cy, cz = s["pos"]
++        f = s["floor"]
++        wide = (11.9 if f >= 1.5 else CITY_OUTER_CELL_WIDTH) if f > 0.5 else scale
++        hy = scale * 0.28 if (f > 0.5 or (-0.35 < cy < 0.45)) else scale
++        size = [wide, hy, wide]
++        yaw = math.atan2(1.0, 0.0) if i == 0 else 0.0  # basis k=1: [0,0,-1, 0,1,0, 1,0,0]
++        rec_type = "cube" if (size[0] == size[1] == size[2]) else "flattened-cell"
++        out.append({
++            "type": rec_type,
++            "center": [cx, cy, cz],
++            "size": size,
++            "yaw": yaw,
++            "faceY": [cy - hy / 2.0, cy + hy / 2.0],
++            "owner": None,
++            "member": None,
++            "material": s["mat"],
++            "index": i,
++        })
++    return out
++
++
++def _expected_fracture() -> list[dict[str, Any]]:
++    return [
++        {
++            "type": "triangle",
++            "index": 0,
++            "vertices": [[8.0, 0.0, 1.0], [8.5, 0.0, 1.0], [8.0, 0.0, 1.5]],
++            "owner": None,
++            "member": None,
++            "identity": "frame-local",
++        },
++        {
++            "type": "triangle",
++            "index": 1,
++            "vertices": [[-1.0, 1.0, 3.0], [-1.0, 1.5, 3.0], [-1.0, 1.0, 3.5]],
++            "owner": None,
++            "member": None,
++            "identity": "frame-local",
++        },
++    ]
++
++
++def validate_eye_pages(
++    pages: Any,
++    expected_source: list[dict[str, Any]],
++    *,
++    max_bytes: int = 4096,
++    require_lossless: bool = True,
++    expected_kind: str = "scalar",
++    raw_page_bytes: list[int] | None = None,
++) -> dict[str, Any]:
++    """Validate raw typed_shape_eye.js page sequence against independent source truth."""
++    if not _strict_int(max_bytes) or max_bytes < 1024 or max_bytes > 65536:
++        return {"verdict": "REJECTED", "ok": False, "reasons": ["MAX_BYTES_OUT_OF_RANGE"], "coverage": 0, "expected": len(expected_source)}
++    if type(pages) is not list or len(pages) == 0:
++        return {"verdict": "REJECTED", "ok": False, "reasons": ["EMPTY_OR_INVALID_PAGES"], "coverage": 0, "expected": len(expected_source)}
++
++    reasons: list[str] = []
++    ref_meta: dict[str, Any] | None = None
++    collected: list[dict[str, Any]] = []
++    cursor_expected = 0
++    max_observed_bytes = 0
++
++    for pi, pg in enumerate(pages):
++        if type(pg) is not dict:
++            return {"verdict": "REJECTED", "ok": False, "reasons": [f"PAGE_{pi}_NOT_DICT"], "coverage": len(collected), "expected": len(expected_source)}
++        missing = sorted(_ENVELOPE_KEYS - set(pg.keys()))
++        extra = sorted(set(pg.keys()) - _ENVELOPE_KEYS)
++        if missing:
++            reasons.append(f"PAGE_{pi}_MISSING_KEYS:{','.join(missing)}")
++        if extra:
++            reasons.append(f"PAGE_{pi}_EXTRA_KEYS:{','.join(extra)}")
++        if missing or extra:
++            continue
++
++        # Byte budget enforcement (real UTF-8 bytes)
++        py_bytes = utf8_json_bytes(pg)
++        observed_b = py_bytes
++        if raw_page_bytes is not None and pi < len(raw_page_bytes):
++            observed_b = max(observed_b, int(raw_page_bytes[pi]))
++        if observed_b > max_observed_bytes:
++            max_observed_bytes = observed_b
++        if observed_b > max_bytes:
++            reasons.append(f"PAGE_BYTE_BUDGET_EXCEEDED:page={pi},bytes={observed_b},max={max_bytes}")
++
++        # Metadata consistency across all pages (detects mixed frames / relabeling)
++        if not _strict_int(pg["id"]) or pg["id"] < 1:
++            reasons.append(f"INVALID_CAPTURE_ID:page={pi}")
++        if not _strict_int(pg["draw"]) or pg["draw"] < 1:
++            reasons.append(f"INVALID_DRAW_SERIAL:page={pi}")
++        if pg["kind"] != expected_kind:
++            reasons.append(f"KIND_MISMATCH:page={pi},got={pg['kind']!r}")
++        if pg["unit"] != EXPECTED_UNIT:
++            reasons.append(f"UNIT_MISMATCH:page={pi}")
++        if pg["claim"] != EXPECTED_CLAIM:
++            reasons.append(f"FORGED_OBSERVATION_CLAIM:page={pi}")
++        for uf in _UNKNOWN_CLAIM_FIELDS:
++            if pg[uf] != "unknown":
++                reasons.append(f"FORGED_EPISTEMIC_FIELD:{uf}:page={pi}")
++        if not _strict_int(pg["matched"]) or pg["matched"] < 0:
++            reasons.append(f"INVALID_MATCHED_COUNT:page={pi}")
++        if not _strict_int(pg["invalid"]) or pg["invalid"] < 0:
++            reasons.append(f"INVALID_INVALID_COUNT:page={pi}")
++        if type(pg["truncated"]) is not bool:
++            reasons.append(f"INVALID_TRUNCATED_BOOL:page={pi}")
++
++        if ref_meta is None:
++            ref_meta = {k: pg[k] for k in _META_IDENTITY_FIELDS}
++        else:
++            for k in _META_IDENTITY_FIELDS:
++                if pg[k] != ref_meta[k]:
++                    reasons.append(f"FRAME_METADATA_MISMATCH:{k}:page={pi}")
++
++        recs = pg["records"]
++        if type(recs) is not list:
++            reasons.append(f"RECORDS_NOT_LIST:page={pi}")
++            continue
++        is_last = pi == len(pages) - 1
++        nxt = pg["next"]
++        if len(recs) == 0 and (not is_last or (ref_meta and ref_meta["batch"] == "submitted" and ref_meta["matched"] > 0)):
++            reasons.append(f"EMPTY_PAGE:page={pi}")
++        cursor_expected += len(recs)
++        if not is_last:
++            if not _strict_int(nxt):
++                reasons.append(f"NEXT_CURSOR_INVALID:page={pi},next={nxt!r}")
++            elif nxt != cursor_expected:
++                reasons.append(f"CURSOR_ORDER_OR_GAP:page={pi},next={nxt},expected={cursor_expected}")
++        else:
++            if nxt is not None:
++                reasons.append(f"FINAL_PAGE_NON_NULL_NEXT:page={pi},next={nxt!r}")
++
++        collected.extend(recs)
++
++    if ref_meta is None:
++        return {"verdict": "REJECTED", "ok": False, "reasons": reasons or ["NO_VALID_PAGE"], "coverage": 0, "expected": len(expected_source)}
++
++    if ref_meta["batch"] != "submitted":
++        verdict = "UNKNOWN" if ref_meta["batch"] in ("not_observed", "unavailable") else "REJECTED"
++        return {
++            "verdict": verdict,
++            "ok": (not require_lossless) and len(reasons) == 0,
++            "reasons": reasons + [f"BATCH_{ref_meta['batch'].upper()}"],
++            "coverage": 0,
++            "expected": len(expected_source),
++            "max_page_bytes": max_observed_bytes,
++        }
++
++    # Verify each record strictly against expected_source (no invented id/capture_id required!)
++    seen_indices: set[int] = set()
++    by_expected_idx = {r["index"]: r for r in expected_source}
++    for pos_i, rec in enumerate(collected):
++        if type(rec) is not dict:
++            reasons.append(f"RECORD_NOT_DICT:at={pos_i}")
++            continue
++        expected_keys = _FRAC_REC_KEYS if expected_kind == "fracture" else _BOX_SCALAR_REC_KEYS
++        if set(rec.keys()) != expected_keys:
++            reasons.append(f"RECORD_SCHEMA_MISMATCH:at={pos_i},keys={sorted(rec.keys())}")
++            continue
++        idx = rec["index"]
++        if not _strict_int(idx) or idx < 0:
++            reasons.append(f"INVALID_RECORD_INDEX:at={pos_i}")
++            continue
++        if idx in seen_indices:
++            reasons.append(f"DUPLICATE_RECORD_INDEX:{idx}")
++            continue
++        seen_indices.add(idx)
++        exp = by_expected_idx.get(idx)
++        if exp is None:
++            reasons.append(f"UNEXPECTED_RECORD_INDEX:{idx}")
++            continue
++        if rec["type"] != exp["type"]:
++            reasons.append(f"TYPE_MISMATCH:idx={idx}")
++        if rec["owner"] != exp["owner"] or rec["member"] != exp["member"]:
++            reasons.append(f"IDENTITY_MISMATCH:idx={idx}")
++        if expected_kind == "fracture":
++            if rec["identity"] != exp["identity"]:
++                reasons.append(f"FRAC_IDENTITY_MISMATCH:idx={idx}")
++            verts = rec["vertices"]
++            if type(verts) is not list or len(verts) != 3 or not all(_vec_close(v, ev, tol=1e-9) for v, ev in zip(verts, exp["vertices"])):
++                reasons.append(f"VERTEX_MISMATCH:idx={idx}")
++        else:
++            if not _strict_int(rec["material"]) or rec["material"] != exp["material"]:
++                reasons.append(f"MATERIAL_MISMATCH:idx={idx},got={rec['material']!r},exp={exp['material']}")
++            if not _vec_close(rec["center"], exp["center"], tol=1e-6):
++                reasons.append(f"POSITION_MISMATCH:idx={idx},got={rec['center']!r}")
++            size = rec["size"]
++            if type(size) is not list or len(size) != 3 or not all(_finite_real(s) and float(s) > 0 for s in size):
++                reasons.append(f"INVALID_SIZE:idx={idx},got={size!r}")
++            elif not _vec_close(size, exp["size"], tol=1e-9):
++                reasons.append(f"SIZE_MISMATCH:idx={idx},got={size!r}")
++            if not _finite_real(rec["yaw"]) or abs(float(rec["yaw"]) - float(exp["yaw"])) > 1e-9:
++                reasons.append(f"YAW_MISMATCH:idx={idx},got={rec['yaw']!r}")
++            if not _vec_close(rec["faceY"], exp["faceY"], tol=1e-6):
++                reasons.append(f"FACE_Y_MISMATCH:idx={idx},got={rec['faceY']!r}")
++            elif _vec_close(rec["center"], exp["center"], tol=1e-6) and type(size) is list and len(size) == 3 and all(_finite_real(s) and float(s) > 0 for s in size):
++                cy, sy = float(rec["center"][1]), float(size[1])
++                if not _vec_close(rec["faceY"], [cy - sy / 2.0, cy + sy / 2.0], tol=1e-9):
++                    reasons.append(f"FACE_Y_INCONSISTENT:idx={idx}")
++
++    # Coverage / truncation / invalid-row semantics
++    if len(expected_source) > 0 and len(collected) == 0:
++        reasons.append("EMPTY_COVERAGE")
++    if ref_meta["matched"] != len(expected_source) and not (ref_meta["invalid"] > 0 and ref_meta["matched"] + ref_meta["invalid"] == len(expected_source)):
++        reasons.append(f"MATCHED_COUNT_MISMATCH:got={ref_meta['matched']},exp={len(expected_source)}")
++
++    is_truncated = ref_meta["truncated"] or (len(collected) < ref_meta["matched"])
++    has_invalid = ref_meta["invalid"] > 0
++    if not has_invalid and len(collected) < len(expected_source):
++        is_truncated = True
++
++    if reasons:
++        verdict = "REFUTED"
++        ok = False
++    elif is_truncated:
++        verdict = "TRUNCATED_LOSSY"
++        ok = not require_lossless
++    elif has_invalid:
++        verdict = "PARTIAL_INVALID"
++        ok = not require_lossless
++    else:
++        verdict = "VERIFIED_LOSSLESS"
++        ok = True
++
++    return {
++        "verdict": verdict,
++        "ok": ok,
++        "reasons": reasons,
++        "pages": len(pages),
++        "coverage": len(collected),
++        "matched": ref_meta["matched"],
++        "invalid": ref_meta["invalid"],
++        "truncated": ref_meta["truncated"],
++        "expected": len(expected_source),
++        "max_page_bytes": max_observed_bytes,
++    }
++
++
++def _mutation_checks(cottage_pages: list[dict[str, Any]], cottage_exp: list[dict[str, Any]]) -> list[dict[str, Any]]:
++    import copy
++
++    def clone():
++        return copy.deepcopy(cottage_pages)
++
++    # 1. Mutate position to 999
++    m_pos = clone()
++    m_pos[0]["records"][0]["center"][0] = 999.0
++    # 2. Mutate size negative
++    m_neg_sz = clone()
++    m_neg_sz[0]["records"][0]["size"][0] = -1.0
++    # 3. Mutate material to 9000
++    m_mat = clone()
++    m_mat[0]["records"][0]["material"] = 9000
++    # 4. Mixed frame / relabeled capture ID on page 1
++    m_mix = clone()
++    m_mix[1]["id"] = m_mix[0]["id"] + 1
++    # 5. Truncated 8/360 claimed as lossless
++    m_trunc = clone()[:2]
++    m_trunc[0]["truncated"] = True
++    m_trunc[1]["truncated"] = True
++    m_trunc[1]["next"] = None
++    # 6. Reversed page order
++    m_rev = list(reversed(clone()))
++    # 7. Oversized page > 1024
++    m_big = [dict(clone()[0], records=cottage_exp[:20], next=20)]
++    # 8. Empty page with non-null next
++    m_empty = clone()
++    m_empty.insert(0, {**clone()[0], "records": [], "next": 0})
++    # 9. Forged pixels claim
++    m_claim = clone()
++    m_claim[0]["pixels"] = "visible"
++    # 10. Omitted record (missing index 0, next adjusted)
++    m_omit = clone()
++    m_omit[0]["records"] = m_omit[0]["records"][1:]
++    m_omit[0]["next"] = len(m_omit[0]["records"])
++
++    tests = [
++        ("mutate_pos_999", m_pos, 1024, True, "POSITION_MISMATCH"),
++        ("mutate_negative_size", m_neg_sz, 1024, True, "INVALID_SIZE"),
++        ("mutate_material_9000", m_mat, 1024, True, "MATERIAL_MISMATCH"),
++        ("mixed_frame_id", m_mix, 1024, True, "FRAME_METADATA_MISMATCH"),
++        ("truncated_claimed_lossless", m_trunc, 1024, True, "TRUNCATED_LOSSY"),
++        ("reversed_pages", m_rev, 1024, True, "CURSOR_ORDER_OR_GAP"),
++        ("oversized_page", m_big, 1024, True, "PAGE_BYTE_BUDGET_EXCEEDED"),
++        ("empty_page", m_empty, 1024, True, "EMPTY_PAGE"),
++        ("forged_pixels_claim", m_claim, 1024, True, "FORGED_EPISTEMIC_FIELD"),
++        ("omitted_record", m_omit, 1024, True, "CURSOR_ORDER_OR_GAP"),
++    ]
++    out = []
++    for name, pgs, mb, req_lossless, marker in tests:
++        res = validate_eye_pages(pgs, cottage_exp, max_bytes=mb, require_lossless=req_lossless, expected_kind="scalar")
++        matched = (not res["ok"]) and (marker == res["verdict"] or any(marker in r for r in res["reasons"]))
++        out.append({"case": name, "verdict": res["verdict"], "reasons": res["reasons"][:4], "ok": matched})
++    return out
++
++
++def run_eye_projection_validation(repo_root: str | pathlib.Path) -> dict[str, Any]:
++    start = time.perf_counter()
++    root = pathlib.Path(repo_root).resolve()
++
++    eye_raw = (root / EYE_PATH).read_bytes()
++    if len(eye_raw) != EYE_BYTES or hashlib.sha256(eye_raw).hexdigest() != EYE_SHA256:
++        raise RuntimeError(f"Pinned source mismatch for {EYE_PATH}")
++    cottage_raw = (root / COTTAGE_PATH).read_bytes()
++    if len(cottage_raw) != COTTAGE_BYTES or hashlib.sha256(cottage_raw).hexdigest() != COTTAGE_SHA256:
++        raise RuntimeError(f"Pinned fixture mismatch for {COTTAGE_PATH}")
++
++    harness = pathlib.Path(__file__).with_name("node_harness.mjs")
++    payload = json.dumps({"repo_root": str(root)}).encode("utf-8")
++    proc = subprocess.run(
++        ["node", str(harness)],
++        input=payload,
++        capture_output=True,
++        timeout=30,
++        check=True,
++    )
++    js_out = json.loads(proc.stdout.decode("utf-8"))
++
++    cottage_exp = _decode_cottage_expected_scalar(cottage_raw)
++    cottage_full_res = validate_eye_pages(
++        js_out["cottage_full"]["pages"],
++        cottage_exp,
++        max_bytes=1024,
++        require_lossless=True,
++        expected_kind="scalar",
++        raw_page_bytes=js_out["cottage_full"]["rawSizes"],
++    )
++    cottage_cap8_lossless_res = validate_eye_pages(
++        js_out["cottage_cap8"]["pages"],
++        cottage_exp,
++        max_bytes=1024,
++        require_lossless=True,
++        expected_kind="scalar",
++        raw_page_bytes=js_out["cottage_cap8"]["rawSizes"],
++    )
++    cottage_cap8_ack_res = validate_eye_pages(
++        js_out["cottage_cap8"]["pages"],
++        cottage_exp,
++        max_bytes=1024,
++        require_lossless=False,
++        expected_kind="scalar",
++        raw_page_bytes=js_out["cottage_cap8"]["rawSizes"],
++    )
++    not_obs_res = validate_eye_pages(
++        js_out["cottage_not_observed"]["pages"],
++        cottage_exp,
++        max_bytes=1024,
++        require_lossless=True,
++        expected_kind="scalar",
++    )
++    unavail_res = validate_eye_pages(
++        js_out["unavailable"]["pages"],
++        cottage_exp,
++        max_bytes=1024,
++        require_lossless=True,
++        expected_kind="scalar",
++    )
++
++    box_exp = _expected_box_from_rows(js_out["box_source_rows"])
++    box_res = validate_eye_pages(
++        js_out["box_capture"]["pages"],
++        box_exp,
++        max_bytes=1024,
++        require_lossless=True,
++        expected_kind="box",
++        raw_page_bytes=js_out["box_capture"]["rawSizes"],
++    )
++    box_bad_exp = [r for r in box_exp if r["index"] != 3]
++    box_invalid_row_res = validate_eye_pages(
++        js_out["box_invalid_row"]["pages"],
++        box_exp,
++        max_bytes=4096,
++        require_lossless=True,
++        expected_kind="box",
++        raw_page_bytes=js_out["box_invalid_row"]["rawSizes"],
++    )
++    box_invalid_partial_ok = (
++        box_invalid_row_res["verdict"] == "PARTIAL_INVALID"
++        and box_invalid_row_res["invalid"] == 1
++        and box_invalid_row_res["coverage"] == len(box_bad_exp)
++    )
++
++    flat_exp = _expected_flat_scalar(js_out["scalar_flat_spec"])
++    flat_res = validate_eye_pages(
++        js_out["scalar_flat"]["pages"],
++        flat_exp,
++        max_bytes=2048,
++        require_lossless=True,
++        expected_kind="scalar",
++        raw_page_bytes=js_out["scalar_flat"]["rawSizes"],
++    )
++
++    frac_exp = _expected_fracture()
++    frac_res = validate_eye_pages(
++        js_out["fracture_capture"]["pages"],
++        frac_exp,
++        max_bytes=2048,
++        require_lossless=True,
++        expected_kind="fracture",
++        raw_page_bytes=js_out["fracture_capture"]["rawSizes"],
++    )
++
++    mut_checks = _mutation_checks(js_out["cottage_full"]["pages"], cottage_exp)
++    mut_ok = all(r["ok"] for r in mut_checks)
++    bounds_ok = all(js_out["page_bounds_checks"].values())
++    expired_ok = js_out["expired_rejected"] is True
++
++    all_ok = (
++        cottage_full_res["verdict"] == "VERIFIED_LOSSLESS"
++        and cottage_full_res["coverage"] == 360
++        and cottage_cap8_lossless_res["verdict"] == "TRUNCATED_LOSSY"
++        and cottage_cap8_lossless_res["ok"] is False
++        and cottage_cap8_ack_res["ok"] is True
++        and cottage_cap8_ack_res["coverage"] == 8
++        and not_obs_res["verdict"] == "UNKNOWN"
++        and unavail_res["verdict"] == "UNKNOWN"
++        and box_res["verdict"] == "VERIFIED_LOSSLESS"
++        and box_invalid_partial_ok
++        and flat_res["verdict"] == "VERIFIED_LOSSLESS"
++        and frac_res["verdict"] == "VERIFIED_LOSSLESS"
++        and expired_ok
++        and bounds_ok
++        and mut_ok
++    )
++    cpu_ms = (time.perf_counter() - start) * 1000.0
++    return {
++        "task": "VW-424",
++        "baseline_commit": BASELINE_COMMIT,
++        "baseline_tree": BASELINE_TREE,
++        "scope": "BOUNDED_DOMAIN_ONLY",
++        "global_proof": False,
++        "source": {"path": EYE_PATH, "bytes": EYE_BYTES, "sha256": EYE_SHA256},
++        "fixture": {"path": COTTAGE_PATH, "bytes": COTTAGE_BYTES, "sha256": COTTAGE_SHA256},
++        "output_sha256": hashlib.sha256(proc.stdout).hexdigest(),
++        "output_bytes": len(proc.stdout),
++        "verdict": "VERIFIED" if all_ok else "REFUTED",
++        "cottage_full": cottage_full_res,
++        "cottage_cap8_lossless": cottage_cap8_lossless_res,
++        "cottage_cap8_acknowledged": cottage_cap8_ack_res,
++        "expired_capture_rejected": expired_ok,
++        "not_observed": not_obs_res,
++        "unavailable": unavail_res,
++        "box_capture": box_res,
++        "box_invalid_row": box_invalid_row_res,
++        "scalar_flat_framed": flat_res,
++        "fracture_capture": frac_res,
++        "page_bounds_checks": js_out["page_bounds_checks"],
++        "page_budget_sweep": js_out["page_budget_sweep"],
++        "mutation_checks_passed": sum(1 for r in mut_checks if r["ok"]),
++        "mutation_checks_total": len(mut_checks),
++        "mutation_checks": mut_checks,
++        "wait_input_reasons": [
++            "WAIT_INPUT: Non-browser Node.js harness used; real browser WebGL/GPU rendering, pixels, occlusion, support, walkability, and live combat playtest are not verified.",
++        ],
++        "notes": [
++            "Prior email .patch attachments were absent; clean standalone replacement from baseline 10a9fb36c11c9680e0d15a9a3065eeae7227d437.",
++        ],
++        "cpu_ms": round(cpu_ms, 3),
++    }

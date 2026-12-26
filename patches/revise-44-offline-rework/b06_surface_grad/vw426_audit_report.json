@@ -1,0 +1,2156 @@
+{
+  "schema": "vw-426-source-audit-v2",
+  "baseline_commit": "10a9fb36c11c9680e0d15a9a3065eeae7227d437",
+  "status": "PASS",
+  "files_audited": 14,
+  "total_bytes_audited": 407102,
+  "files": [
+    {
+      "path": "web/tw-buildings/city/shaders.mjs",
+      "role": "city_shader",
+      "bytes": 17542,
+      "sha256": "db1f5d6035757fd4a8b89bc9f71c1177390301655e6a5a49729dd864c6ab6723",
+      "git_blob": "b68317701aedfbd6e87749d090e3ba51a9d30751",
+      "hash_match": true,
+      "glsl_segments": [
+        {
+          "owner": "CITY_UNIFORMS",
+          "lines": [
+            5,
+            16
+          ],
+          "functions": []
+        },
+        {
+          "owner": "CITY_LIGHTING",
+          "lines": [
+            18,
+            129
+          ],
+          "functions": [
+            "bumpN",
+            "fbmL",
+            "finishCol",
+            "localLights",
+            "shadeUrban",
+            "skyEnv",
+            "sunShadow",
+            "urbanLightField",
+            "volAO"
+          ]
+        },
+        {
+          "owner": "URBAN_PATTERNS",
+          "lines": [
+            131,
+            294
+          ],
+          "functions": [
+            "asphaltMat",
+            "claddingMat",
+            "concreteMat",
+            "glassMat",
+            "lampEmisMat",
+            "metalMat",
+            "roofMembraneMat",
+            "sidewalkMat",
+            "signEmisMat",
+            "spandrelMat",
+            "tactileMat",
+            "vehicleBodyMat",
+            "woodAccentMat"
+          ]
+        },
+        {
+          "owner": "CITY_VS",
+          "lines": [
+            296,
+            303
+          ],
+          "functions": [
+            "main"
+          ]
+        },
+        {
+          "owner": "CITY_INST_VS",
+          "lines": [
+            305,
+            325
+          ],
+          "functions": [
+            "main"
+          ]
+        },
+        {
+          "owner": "CITY_FS",
+          "lines": [
+            327,
+            370
+          ],
+          "functions": [
+            "main"
+          ]
+        },
+        {
+          "owner": "CANOPY_VS",
+          "lines": [
+            373,
+            390
+          ],
+          "functions": [
+            "main"
+          ]
+        },
+        {
+          "owner": "CANOPY_FS",
+          "lines": [
+            392,
+            408
+          ],
+          "functions": [
+            "main"
+          ]
+        },
+        {
+          "owner": "CITY_SKY_FS",
+          "lines": [
+            412,
+            449
+          ],
+          "functions": [
+            "main"
+          ]
+        }
+      ],
+      "js_calls_checked": [],
+      "js_symbols_checked": [
+        "CITY_VS",
+        "CITY_INST_VS",
+        "CITY_FS",
+        "CANOPY_FS",
+        "CITY_SKY_FS"
+      ]
+    },
+    {
+      "path": "web/tw-buildings/finish/shaders.mjs",
+      "role": "finish_shader",
+      "bytes": 24224,
+      "sha256": "f65632a24b1bc44d2a5c815cc8853f6988932f296fa6a14f6757b2e20b93c238",
+      "git_blob": "8384e106df49d7ff317ad1e490f31db7a7aad383",
+      "hash_match": true,
+      "glsl_segments": [
+        {
+          "owner": "NOISE",
+          "lines": [
+            2,
+            14
+          ],
+          "functions": [
+            "h11",
+            "h21",
+            "h22",
+            "h31",
+            "ign",
+            "vn",
+            "vn3",
+            "vogel"
+          ]
+        },
+        {
+          "owner": "UNIFORMS",
+          "lines": [
+            16,
+            28
+          ],
+          "functions": []
+        },
+        {
+          "owner": "LIGHTING",
+          "lines": [
+            30,
+            137
+          ],
+          "functions": [
+            "bumpN",
+            "fbmL",
+            "finishCol",
+            "localLights",
+            "lodOn",
+            "roomMask",
+            "shade",
+            "shadeEx",
+            "skyEnv",
+            "sunShadow",
+            "volAO"
+          ]
+        },
+        {
+          "owner": "BUILDING_PATTERNS",
+          "lines": [
+            139,
+            291
+          ],
+          "functions": [
+            "cellular",
+            "dressed",
+            "groundSide",
+            "groundTop",
+            "metalPart",
+            "plaster",
+            "shutterLouver",
+            "stoneWall",
+            "tileRoof",
+            "woodGrain"
+          ]
+        },
+        {
+          "owner": "BUILDING_VS",
+          "lines": [
+            293,
+            297
+          ],
+          "functions": [
+            "main"
+          ]
+        },
+        {
+          "owner": "BUILDING_FS",
+          "lines": [
+            299,
+            378
+          ],
+          "functions": [
+            "main",
+            "waterShade"
+          ]
+        },
+        {
+          "owner": "GRASS_VS",
+          "lines": [
+            381,
+            398
+          ],
+          "functions": [
+            "main"
+          ]
+        },
+        {
+          "owner": "GRASS_FS",
+          "lines": [
+            399,
+            417
+          ],
+          "functions": [
+            "main"
+          ]
+        },
+        {
+          "owner": "BLOB_VS",
+          "lines": [
+            420,
+            437
+          ],
+          "functions": [
+            "main"
+          ]
+        },
+        {
+          "owner": "BLOB_FS",
+          "lines": [
+            438,
+            479
+          ],
+          "functions": [
+            "main"
+          ]
+        },
+        {
+          "owner": "SKY_VS",
+          "lines": [
+            482,
+            485
+          ],
+          "functions": [
+            "main"
+          ]
+        },
+        {
+          "owner": "SKY_FS",
+          "lines": [
+            486,
+            525
+          ],
+          "functions": [
+            "main"
+          ]
+        }
+      ],
+      "js_calls_checked": [],
+      "js_symbols_checked": [
+        "BUILDING_VS",
+        "BUILDING_FS",
+        "GRASS_FS",
+        "BLOB_FS",
+        "SKY_VS",
+        "SKY_FS"
+      ]
+    },
+    {
+      "path": "web/tw_live_material_bridge.js",
+      "role": "live_material_bridge",
+      "bytes": 13031,
+      "sha256": "bb5593c4c00e1799c138863d398e6d8f671efac12872545168c78bc15f8eb465",
+      "git_blob": "1b01fabf22d82ba9b20dca4ef8e869b864a3935c",
+      "hash_match": true,
+      "glsl_segments": [
+        {
+          "owner": "TW_LIVE_BRIDGE_GLSL",
+          "lines": [
+            72,
+            237
+          ],
+          "functions": [
+            "twApplyLiveFinish",
+            "twBumpN",
+            "twFbmL",
+            "twSemForVector"
+          ]
+        }
+      ],
+      "js_calls_checked": [
+        "bindToMaterial"
+      ],
+      "js_symbols_checked": [
+        "TW_LIVE_BRIDGE_GLSL",
+        "createTwLiveMaterialBridge",
+        "mapVectorMaterialToTwSem"
+      ]
+    },
+    {
+      "path": "web/surface_normals.js",
+      "role": "surface_normal_asset_loader",
+      "bytes": 3107,
+      "sha256": "0d5912553eb2ad4e1967960fcf809ec2a81db7223c6a6814b10963b638069b29",
+      "git_blob": "c826714d0eb86a76234eceb4f99fdd1f15196ea3",
+      "hash_match": true,
+      "glsl_segments": [
+        {
+          "owner": "return",
+          "lines": [
+            39,
+            62
+          ],
+          "functions": [
+            "normalProfile",
+            "surfaceSlope"
+          ]
+        }
+      ],
+      "js_calls_checked": [],
+      "js_symbols_checked": [
+        "loadSurfaceNormals",
+        "createSurfaceNormals",
+        "normalLayer"
+      ]
+    },
+    {
+      "path": "web/vector_renderer.js",
+      "role": "live_renderer",
+      "bytes": 78382,
+      "sha256": "80f31e3862c401db9cf7097f2638ab36a2384134784d93e07c0bbba36b15091d",
+      "git_blob": "e70f0d17c9348853a765c4880755a5fa1f7434cf",
+      "hash_match": true,
+      "glsl_segments": [],
+      "js_calls_checked": [
+        "surfaceSlope",
+        "twApplyLiveFinish",
+        "bindToMaterial"
+      ],
+      "js_symbols_checked": [
+        "VectorArenaRenderer"
+      ]
+    },
+    {
+      "path": "web/anime_arena.js",
+      "role": "live_entry",
+      "bytes": 206126,
+      "sha256": "ec6003e397b0da3af86c215538f0386935b444bb4f1dfb1bf6f952d7e2335b89",
+      "git_blob": "e29427ea0f60928cf70163f6cad30bdf0bbc5d05",
+      "hash_match": true,
+      "glsl_segments": [],
+      "js_calls_checked": [
+        "loadSurfaceNormals",
+        "createTwLiveMaterialBridge",
+        "VectorArenaRenderer"
+      ],
+      "js_symbols_checked": [
+        "surfaceNormals",
+        "twFinish"
+      ]
+    },
+    {
+      "path": "web/tw-buildings/city/render.mjs",
+      "role": "city_renderer",
+      "bytes": 16294,
+      "sha256": "14192324361697c1b468385f361717009111e985547f3f2a2882f8f3ac667fc0",
+      "git_blob": "04bd27fcf67390f7ea8057d537d6833a27cd984c",
+      "hash_match": true,
+      "glsl_segments": [],
+      "js_calls_checked": [
+        "bakeSector",
+        "ShaderMaterial"
+      ],
+      "js_symbols_checked": [
+        "createCity"
+      ]
+    },
+    {
+      "path": "web/tw-buildings/finish/render.mjs",
+      "role": "finish_renderer",
+      "bytes": 10098,
+      "sha256": "e0358d797241c62439604eaf2f62584e0099f8983895552eca719ccfa566ef96",
+      "git_blob": "1b6dddd2e40f8cbd4fb1b5ed2d64eeb1541147ec",
+      "hash_match": true,
+      "glsl_segments": [],
+      "js_calls_checked": [
+        "bakeFinish",
+        "ShaderMaterial"
+      ],
+      "js_symbols_checked": [
+        "createFinish"
+      ]
+    },
+    {
+      "path": "web/tw-buildings/city/bake.mjs",
+      "role": "city_baker",
+      "bytes": 11886,
+      "sha256": "5d13ca2def918ee7951048d3e3ecb5a2432212daddc71a434ec523d11911e729",
+      "git_blob": "88c72dbd63438fd17412c57f30dc124673f04b04",
+      "hash_match": true,
+      "glsl_segments": [],
+      "js_calls_checked": [],
+      "js_symbols_checked": [
+        "faceBasis",
+        "bakeSector",
+        "buildInstancedPropGeometry"
+      ]
+    },
+    {
+      "path": "web/tw-buildings/finish/bake.mjs",
+      "role": "finish_baker",
+      "bytes": 5054,
+      "sha256": "902bb77d69afbf46bdad3f19c5d96827a6b05b5e686122a5fe734ef28b309fce",
+      "git_blob": "837471d4cc99f1e0cf4912723ce876b4e34ab32e",
+      "hash_match": true,
+      "glsl_segments": [],
+      "js_calls_checked": [],
+      "js_symbols_checked": [
+        "faceBasis",
+        "bakeFinish"
+      ]
+    },
+    {
+      "path": "web/tw-buildings/city/palette.mjs",
+      "role": "city_palette",
+      "bytes": 5935,
+      "sha256": "5f85f9d266f2af1412486e9090f408dd0d470ef4269aead41ba77050bd43a693",
+      "git_blob": "57e7f1b6201a138795c04d344ab9ca950e5b674d",
+      "hash_match": true,
+      "glsl_segments": [],
+      "js_calls_checked": [],
+      "js_symbols_checked": [
+        "CITY_SEM",
+        "CITY_ROLE_SEM",
+        "isEmissiveRole"
+      ]
+    },
+    {
+      "path": "web/tw-buildings/finish/palette.mjs",
+      "role": "finish_palette",
+      "bytes": 3025,
+      "sha256": "b69238f447708abd66a4f62aaa19dc913233c4aa203d19b1813923a7ff2cea51",
+      "git_blob": "223a86398f24cde7964c10bef7667a9164da1176",
+      "hash_match": true,
+      "glsl_segments": [],
+      "js_calls_checked": [],
+      "js_symbols_checked": [
+        "SEM",
+        "ROLE_SEM"
+      ]
+    },
+    {
+      "path": "web/arena/typed_shape_eye.js",
+      "role": "authoritative_eye",
+      "bytes": 7864,
+      "sha256": "cb2ad218c42ba828389378cd23ce047aaf92ddb9d21c62ac1ce2d1f3b162e070",
+      "git_blob": "7f91a2e89487514b737835b402871db4d24e740c",
+      "hash_match": true,
+      "glsl_segments": [],
+      "js_calls_checked": [],
+      "js_symbols_checked": [
+        "readBatch",
+        "makeShapeEye"
+      ]
+    },
+    {
+      "path": "web/previews/shibuya-scramble/surfaces/road_surface_relief_material.js",
+      "role": "preview_road_relief",
+      "bytes": 4534,
+      "sha256": "8cb144ec3b69d7bb3c0c3a767196d966e6c40b68d69a5fdb4c301bb9d14b0641",
+      "git_blob": "231dea117a53596675b2fc16e3300ae8f984e79c",
+      "hash_match": true,
+      "glsl_segments": [],
+      "js_calls_checked": [
+        "surfaceSlope"
+      ],
+      "js_symbols_checked": [
+        "roadSurfaceReliefMaterial"
+      ]
+    }
+  ],
+  "glsl_definitions": {
+    "web/tw-buildings/city/shaders.mjs::CITY_LIGHTING:fbmL": {
+      "line": 20,
+      "end_line": 25,
+      "params": "vec2 p,float f0,float fp,int octs",
+      "body_chars": 172,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "smoothstep",
+        "vn"
+      ]
+    },
+    "web/tw-buildings/city/shaders.mjs::CITY_LIGHTING:bumpN": {
+      "line": 26,
+      "end_line": 29,
+      "params": "vec3 n,vec3 p,float h",
+      "body_chars": 191,
+      "has_det_guard": false,
+      "uses_screen_derivatives": true,
+      "calls": [
+        "abs",
+        "cross",
+        "dFdx",
+        "dFdy",
+        "dot",
+        "normalize",
+        "sign"
+      ]
+    },
+    "web/tw-buildings/city/shaders.mjs::CITY_LIGHTING:skyEnv": {
+      "line": 30,
+      "end_line": 37,
+      "params": "vec3 d",
+      "body_chars": 273,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "abs",
+        "clamp",
+        "dot",
+        "exp",
+        "max",
+        "mix",
+        "pow",
+        "smoothstep"
+      ]
+    },
+    "web/tw-buildings/city/shaders.mjs::CITY_LIGHTING:sunShadow": {
+      "line": 38,
+      "end_line": 52,
+      "params": "vec3 wp,vec3 Ng,float ndl",
+      "body_chars": 501,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "clamp",
+        "dot",
+        "ign",
+        "step",
+        "textureLod",
+        "textureSize",
+        "vogel"
+      ]
+    },
+    "web/tw-buildings/city/shaders.mjs::CITY_LIGHTING:volAO": {
+      "line": 53,
+      "end_line": 59,
+      "params": "vec3 wp,vec3 Ng",
+      "body_chars": 420,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "abs",
+        "clamp",
+        "max",
+        "smoothstep",
+        "texture"
+      ]
+    },
+    "web/tw-buildings/city/shaders.mjs::CITY_LIGHTING:urbanLightField": {
+      "line": 60,
+      "end_line": 69,
+      "params": "vec3 wp,vec3 N",
+      "body_chars": 449,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "abs",
+        "clamp",
+        "exp",
+        "max",
+        "mix",
+        "texture"
+      ]
+    },
+    "web/tw-buildings/city/shaders.mjs::CITY_LIGHTING:localLights": {
+      "line": 70,
+      "end_line": 89,
+      "params": "vec3 wp,vec3 N,vec3 V,float rough,float spec",
+      "body_chars": 497,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "dot",
+        "inversesqrt",
+        "max",
+        "mix",
+        "normalize",
+        "pow"
+      ]
+    },
+    "web/tw-buildings/city/shaders.mjs::CITY_LIGHTING:shadeUrban": {
+      "line": 90,
+      "end_line": 119,
+      "params": "S s,vec3 Ng,vec3 N,vec3 wp",
+      "body_chars": 1276,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "abs",
+        "dot",
+        "localLights",
+        "max",
+        "mix",
+        "normalize",
+        "pow",
+        "reflect",
+        "skyEnv",
+        "sunShadow",
+        "texture",
+        "urbanLightField",
+        "volAO"
+      ]
+    },
+    "web/tw-buildings/city/shaders.mjs::CITY_LIGHTING:finishCol": {
+      "line": 120,
+      "end_line": 128,
+      "params": "vec3 col,vec3 wp",
+      "body_chars": 256,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "clamp",
+        "exp",
+        "length",
+        "max",
+        "mix",
+        "pow"
+      ]
+    },
+    "web/tw-buildings/city/shaders.mjs::URBAN_PATTERNS:concreteMat": {
+      "line": 132,
+      "end_line": 150,
+      "params": "inout S s,vec3 wp,vec2 uv,float fp",
+      "body_chars": 684,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "clamp",
+        "fbmL",
+        "floor",
+        "fract",
+        "h21",
+        "min",
+        "mix",
+        "smoothstep",
+        "vn",
+        "vn3"
+      ]
+    },
+    "web/tw-buildings/city/shaders.mjs::URBAN_PATTERNS:claddingMat": {
+      "line": 152,
+      "end_line": 167,
+      "params": "inout S s,vec3 wp,vec2 uv,float fp",
+      "body_chars": 568,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "clamp",
+        "fbmL",
+        "floor",
+        "fract",
+        "h21",
+        "min",
+        "mix",
+        "mod",
+        "smoothstep",
+        "vn3"
+      ]
+    },
+    "web/tw-buildings/city/shaders.mjs::URBAN_PATTERNS:metalMat": {
+      "line": 169,
+      "end_line": 174,
+      "params": "inout S s,vec3 wp,vec2 uv,float fp",
+      "body_chars": 163,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "fbmL",
+        "vn3"
+      ]
+    },
+    "web/tw-buildings/city/shaders.mjs::URBAN_PATTERNS:spandrelMat": {
+      "line": 176,
+      "end_line": 179,
+      "params": "inout S s,vec3 wp,vec2 uv,float fp",
+      "body_chars": 84,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "vn3"
+      ]
+    },
+    "web/tw-buildings/city/shaders.mjs::URBAN_PATTERNS:glassMat": {
+      "line": 181,
+      "end_line": 215,
+      "params": "inout S s,vec3 wp,vec2 uv,vec3 Ng,float fp,float seed,float emis,float warmBias",
+      "body_chars": 1379,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "fract",
+        "h11",
+        "mix",
+        "sin",
+        "smoothstep",
+        "step",
+        "vn"
+      ]
+    },
+    "web/tw-buildings/city/shaders.mjs::URBAN_PATTERNS:asphaltMat": {
+      "line": 217,
+      "end_line": 226,
+      "params": "inout S s,vec3 wp,vec2 uv,float fp",
+      "body_chars": 387,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "fbmL",
+        "mix",
+        "smoothstep",
+        "vn"
+      ]
+    },
+    "web/tw-buildings/city/shaders.mjs::URBAN_PATTERNS:sidewalkMat": {
+      "line": 228,
+      "end_line": 240,
+      "params": "inout S s,vec3 wp,vec2 uv,float fp",
+      "body_chars": 484,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "clamp",
+        "fbmL",
+        "floor",
+        "fract",
+        "h21",
+        "min",
+        "mix",
+        "smoothstep",
+        "vn"
+      ]
+    },
+    "web/tw-buildings/city/shaders.mjs::URBAN_PATTERNS:tactileMat": {
+      "line": 242,
+      "end_line": 249,
+      "params": "inout S s,vec3 wp,vec2 uv,float fp",
+      "body_chars": 220,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "clamp",
+        "fract",
+        "length",
+        "mix",
+        "smoothstep"
+      ]
+    },
+    "web/tw-buildings/city/shaders.mjs::URBAN_PATTERNS:signEmisMat": {
+      "line": 251,
+      "end_line": 266,
+      "params": "inout S s,vec3 wp,vec2 uv,float fp,float seed,float emis",
+      "body_chars": 525,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "fract",
+        "max",
+        "min",
+        "mix",
+        "sin",
+        "smoothstep",
+        "vn"
+      ]
+    },
+    "web/tw-buildings/city/shaders.mjs::URBAN_PATTERNS:lampEmisMat": {
+      "line": 268,
+      "end_line": 274,
+      "params": "inout S s,vec3 wp,float seed,float emis",
+      "body_chars": 289,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "max",
+        "sin",
+        "smoothstep"
+      ]
+    },
+    "web/tw-buildings/city/shaders.mjs::URBAN_PATTERNS:roofMembraneMat": {
+      "line": 276,
+      "end_line": 281,
+      "params": "inout S s,vec3 wp,vec2 uv,float fp",
+      "body_chars": 189,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "fbmL",
+        "fract",
+        "min",
+        "mix",
+        "smoothstep"
+      ]
+    },
+    "web/tw-buildings/city/shaders.mjs::URBAN_PATTERNS:woodAccentMat": {
+      "line": 283,
+      "end_line": 288,
+      "params": "inout S s,vec3 wp,vec2 uv,float fp,float seed",
+      "body_chars": 201,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "fbmL",
+        "fract",
+        "mix",
+        "smoothstep"
+      ]
+    },
+    "web/tw-buildings/city/shaders.mjs::URBAN_PATTERNS:vehicleBodyMat": {
+      "line": 290,
+      "end_line": 293,
+      "params": "inout S s,vec3 wp,vec2 uv,float fp",
+      "body_chars": 80,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "fbmL"
+      ]
+    },
+    "web/tw-buildings/city/shaders.mjs::CITY_VS:main": {
+      "line": 299,
+      "end_line": 302,
+      "params": "",
+      "body_chars": 108,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": []
+    },
+    "web/tw-buildings/city/shaders.mjs::CITY_INST_VS:main": {
+      "line": 311,
+      "end_line": 324,
+      "params": "",
+      "body_chars": 459,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "cos",
+        "max",
+        "normalize",
+        "sin"
+      ]
+    },
+    "web/tw-buildings/city/shaders.mjs::CITY_FS:main": {
+      "line": 331,
+      "end_line": 369,
+      "params": "",
+      "body_chars": 1453,
+      "has_det_guard": false,
+      "uses_screen_derivatives": true,
+      "calls": [
+        "abs",
+        "asphaltMat",
+        "bumpN",
+        "claddingMat",
+        "concreteMat",
+        "dFdx",
+        "dFdy",
+        "finishCol",
+        "floor",
+        "fract",
+        "glassMat",
+        "lampEmisMat",
+        "length",
+        "max",
+        "metalMat",
+        "mix",
+        "normalize",
+        "roofMembraneMat",
+        "shadeUrban",
+        "sidewalkMat",
+        "signEmisMat",
+        "smoothstep",
+        "spandrelMat",
+        "step",
+        "tactileMat",
+        "vehicleBodyMat",
+        "woodAccentMat"
+      ]
+    },
+    "web/tw-buildings/city/shaders.mjs::CANOPY_VS:main": {
+      "line": 379,
+      "end_line": 389,
+      "params": "",
+      "body_chars": 388,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "cos",
+        "max",
+        "normalize",
+        "sin",
+        "vn3"
+      ]
+    },
+    "web/tw-buildings/city/shaders.mjs::CANOPY_FS:main": {
+      "line": 396,
+      "end_line": 407,
+      "params": "",
+      "body_chars": 370,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "finishCol",
+        "mix",
+        "normalize",
+        "shadeUrban",
+        "smoothstep",
+        "vn3"
+      ]
+    },
+    "web/tw-buildings/city/shaders.mjs::CITY_SKY_FS:main": {
+      "line": 417,
+      "end_line": 448,
+      "params": "",
+      "body_chars": 1235,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "abs",
+        "clamp",
+        "dot",
+        "exp",
+        "floor",
+        "fract",
+        "h31",
+        "length",
+        "max",
+        "mix",
+        "normalize",
+        "pow",
+        "sin",
+        "smoothstep",
+        "step",
+        "vn"
+      ]
+    },
+    "web/tw-buildings/finish/shaders.mjs::NOISE:h11": {
+      "line": 3,
+      "end_line": 3,
+      "params": "float p",
+      "body_chars": 51,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "fract"
+      ]
+    },
+    "web/tw-buildings/finish/shaders.mjs::NOISE:h21": {
+      "line": 4,
+      "end_line": 4,
+      "params": "vec2 p",
+      "body_chars": 82,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "dot",
+        "fract"
+      ]
+    },
+    "web/tw-buildings/finish/shaders.mjs::NOISE:h22": {
+      "line": 5,
+      "end_line": 5,
+      "params": "vec2 p",
+      "body_chars": 103,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "dot",
+        "fract"
+      ]
+    },
+    "web/tw-buildings/finish/shaders.mjs::NOISE:h31": {
+      "line": 6,
+      "end_line": 6,
+      "params": "vec3 p",
+      "body_chars": 67,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "dot",
+        "fract"
+      ]
+    },
+    "web/tw-buildings/finish/shaders.mjs::NOISE:vn": {
+      "line": 7,
+      "end_line": 8,
+      "params": "vec2 p",
+      "body_chars": 148,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "floor",
+        "fract",
+        "h21",
+        "mix"
+      ]
+    },
+    "web/tw-buildings/finish/shaders.mjs::NOISE:vn3": {
+      "line": 9,
+      "end_line": 11,
+      "params": "vec3 p",
+      "body_chars": 294,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "floor",
+        "fract",
+        "h31",
+        "mix"
+      ]
+    },
+    "web/tw-buildings/finish/shaders.mjs::NOISE:ign": {
+      "line": 12,
+      "end_line": 12,
+      "params": "vec2 p",
+      "body_chars": 65,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "dot",
+        "fract"
+      ]
+    },
+    "web/tw-buildings/finish/shaders.mjs::NOISE:vogel": {
+      "line": 13,
+      "end_line": 13,
+      "params": "int i,int n,float phi",
+      "body_chars": 101,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "cos",
+        "sin",
+        "sqrt"
+      ]
+    },
+    "web/tw-buildings/finish/shaders.mjs::LIGHTING:lodOn": {
+      "line": 32,
+      "end_line": 32,
+      "params": "",
+      "body_chars": 13,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": []
+    },
+    "web/tw-buildings/finish/shaders.mjs::LIGHTING:fbmL": {
+      "line": 33,
+      "end_line": 38,
+      "params": "vec2 p,float f0,float fp,int octs",
+      "body_chars": 171,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "smoothstep",
+        "vn"
+      ]
+    },
+    "web/tw-buildings/finish/shaders.mjs::LIGHTING:bumpN": {
+      "line": 39,
+      "end_line": 42,
+      "params": "vec3 n,vec3 p,float h",
+      "body_chars": 191,
+      "has_det_guard": false,
+      "uses_screen_derivatives": true,
+      "calls": [
+        "abs",
+        "cross",
+        "dFdx",
+        "dFdy",
+        "dot",
+        "normalize",
+        "sign"
+      ]
+    },
+    "web/tw-buildings/finish/shaders.mjs::LIGHTING:skyEnv": {
+      "line": 43,
+      "end_line": 48,
+      "params": "vec3 d",
+      "body_chars": 201,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "clamp",
+        "dot",
+        "max",
+        "mix",
+        "pow",
+        "smoothstep"
+      ]
+    },
+    "web/tw-buildings/finish/shaders.mjs::LIGHTING:roomMask": {
+      "line": 49,
+      "end_line": 54,
+      "params": "vec3 p",
+      "body_chars": 195,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "max",
+        "min",
+        "step"
+      ]
+    },
+    "web/tw-buildings/finish/shaders.mjs::LIGHTING:sunShadow": {
+      "line": 55,
+      "end_line": 70,
+      "params": "vec3 wp,vec3 Ng,float ndl",
+      "body_chars": 739,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "clamp",
+        "dot",
+        "ign",
+        "step",
+        "textureLod",
+        "textureSize",
+        "vogel"
+      ]
+    },
+    "web/tw-buildings/finish/shaders.mjs::LIGHTING:volAO": {
+      "line": 71,
+      "end_line": 76,
+      "params": "vec3 wp,vec3 Ng",
+      "body_chars": 346,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "clamp",
+        "max",
+        "texture"
+      ]
+    },
+    "web/tw-buildings/finish/shaders.mjs::LIGHTING:localLights": {
+      "line": 77,
+      "end_line": 106,
+      "params": "vec3 wp,vec3 N,float inR",
+      "body_chars": 1039,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "dot",
+        "inversesqrt",
+        "max",
+        "mix",
+        "sin",
+        "smoothstep"
+      ]
+    },
+    "web/tw-buildings/finish/shaders.mjs::LIGHTING:shadeEx": {
+      "line": 107,
+      "end_line": 130,
+      "params": "S s,vec3 Ng,vec3 N,vec3 wp,float useRoom,out float shOut",
+      "body_chars": 1208,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "abs",
+        "dot",
+        "localLights",
+        "max",
+        "mix",
+        "normalize",
+        "pow",
+        "reflect",
+        "roomMask",
+        "skyEnv",
+        "sunShadow",
+        "volAO"
+      ]
+    },
+    "web/tw-buildings/finish/shaders.mjs::LIGHTING:shade": {
+      "line": 131,
+      "end_line": 131,
+      "params": "S s,vec3 Ng,vec3 N,vec3 wp",
+      "body_chars": 41,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "shadeEx"
+      ]
+    },
+    "web/tw-buildings/finish/shaders.mjs::LIGHTING:finishCol": {
+      "line": 132,
+      "end_line": 136,
+      "params": "vec3 col,vec3 wp",
+      "body_chars": 244,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "clamp",
+        "exp",
+        "length",
+        "max",
+        "mix",
+        "pow"
+      ]
+    },
+    "web/tw-buildings/finish/shaders.mjs::BUILDING_PATTERNS:plaster": {
+      "line": 140,
+      "end_line": 148,
+      "params": "inout S s,vec3 wp,vec2 uv,float fp",
+      "body_chars": 436,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "fbmL",
+        "mix",
+        "smoothstep",
+        "vn",
+        "vn3"
+      ]
+    },
+    "web/tw-buildings/finish/shaders.mjs::BUILDING_PATTERNS:stoneWall": {
+      "line": 149,
+      "end_line": 171,
+      "params": "inout S s,vec3 wp,vec2 uv,float fp",
+      "body_chars": 1006,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "clamp",
+        "fbmL",
+        "floor",
+        "fract",
+        "h11",
+        "h21",
+        "min",
+        "mix",
+        "sin",
+        "smoothstep",
+        "vn",
+        "vn3"
+      ]
+    },
+    "web/tw-buildings/finish/shaders.mjs::BUILDING_PATTERNS:dressed": {
+      "line": 172,
+      "end_line": 177,
+      "params": "inout S s,vec3 wp,vec2 uv,float fp",
+      "body_chars": 192,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "fbmL",
+        "mix",
+        "smoothstep",
+        "vn3"
+      ]
+    },
+    "web/tw-buildings/finish/shaders.mjs::BUILDING_PATTERNS:woodGrain": {
+      "line": 178,
+      "end_line": 189,
+      "params": "inout S s,vec3 wp,vec2 uv,float fp,float seed,float paint",
+      "body_chars": 557,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "fbmL",
+        "mix",
+        "sin",
+        "smoothstep",
+        "vn",
+        "vn3"
+      ]
+    },
+    "web/tw-buildings/finish/shaders.mjs::BUILDING_PATTERNS:shutterLouver": {
+      "line": 190,
+      "end_line": 203,
+      "params": "inout S s,vec3 wp,vec2 uv,float fp,float seed,vec3 Ng",
+      "body_chars": 558,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "abs",
+        "clamp",
+        "fbmL",
+        "fract",
+        "mix",
+        "smoothstep",
+        "vn",
+        "vn3"
+      ]
+    },
+    "web/tw-buildings/finish/shaders.mjs::BUILDING_PATTERNS:tileRoof": {
+      "line": 204,
+      "end_line": 226,
+      "params": "inout S s,vec3 wp,vec2 uv,float fp,vec3 Ng,bool cap",
+      "body_chars": 1031,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "clamp",
+        "cos",
+        "fbmL",
+        "floor",
+        "fract",
+        "h11",
+        "h21",
+        "mix",
+        "smoothstep",
+        "vn",
+        "vn3"
+      ]
+    },
+    "web/tw-buildings/finish/shaders.mjs::BUILDING_PATTERNS:metalPart": {
+      "line": 227,
+      "end_line": 232,
+      "params": "inout S s,vec3 wp,vec2 uv,float fp",
+      "body_chars": 215,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "fbmL",
+        "mix",
+        "smoothstep",
+        "vn3"
+      ]
+    },
+    "web/tw-buildings/finish/shaders.mjs::BUILDING_PATTERNS:cellular": {
+      "line": 233,
+      "end_line": 238,
+      "params": "vec2 p,out float f1,out float f2,out vec2 id",
+      "body_chars": 236,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "floor",
+        "fract",
+        "h22",
+        "length"
+      ]
+    },
+    "web/tw-buildings/finish/shaders.mjs::BUILDING_PATTERNS:groundTop": {
+      "line": 239,
+      "end_line": 280,
+      "params": "inout S s,vec3 wp,float fp,float sem",
+      "body_chars": 2186,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "cellular",
+        "clamp",
+        "fbmL",
+        "floor",
+        "fract",
+        "h21",
+        "length",
+        "max",
+        "mix",
+        "smoothstep",
+        "step",
+        "texture",
+        "vn",
+        "vn3"
+      ]
+    },
+    "web/tw-buildings/finish/shaders.mjs::BUILDING_PATTERNS:groundSide": {
+      "line": 281,
+      "end_line": 290,
+      "params": "inout S s,vec3 wp,vec2 uv,float fp,float sem",
+      "body_chars": 410,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "mix",
+        "smoothstep",
+        "stoneWall",
+        "vn"
+      ]
+    },
+    "web/tw-buildings/finish/shaders.mjs::BUILDING_VS:main": {
+      "line": 296,
+      "end_line": 296,
+      "params": "",
+      "body_chars": 106,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": []
+    },
+    "web/tw-buildings/finish/shaders.mjs::BUILDING_FS:waterShade": {
+      "line": 303,
+      "end_line": 341,
+      "params": "vec3 wp,vec3 Ng,float fp",
+      "body_chars": 1849,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "dot",
+        "inversesqrt",
+        "localLights",
+        "max",
+        "mix",
+        "normalize",
+        "pow",
+        "reflect",
+        "skyEnv",
+        "smoothstep",
+        "sunShadow",
+        "texture",
+        "vn",
+        "volAO"
+      ]
+    },
+    "web/tw-buildings/finish/shaders.mjs::BUILDING_FS:main": {
+      "line": 342,
+      "end_line": 377,
+      "params": "",
+      "body_chars": 1454,
+      "has_det_guard": false,
+      "uses_screen_derivatives": true,
+      "calls": [
+        "abs",
+        "bumpN",
+        "dFdx",
+        "dFdy",
+        "dressed",
+        "finishCol",
+        "floor",
+        "groundSide",
+        "groundTop",
+        "length",
+        "max",
+        "metalPart",
+        "normalize",
+        "plaster",
+        "shade",
+        "shutterLouver",
+        "smoothstep",
+        "stoneWall",
+        "tileRoof",
+        "waterShade",
+        "woodGrain"
+      ]
+    },
+    "web/tw-buildings/finish/shaders.mjs::GRASS_VS:main": {
+      "line": 385,
+      "end_line": 397,
+      "params": "",
+      "body_chars": 463,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "cos",
+        "sin"
+      ]
+    },
+    "web/tw-buildings/finish/shaders.mjs::GRASS_FS:main": {
+      "line": 403,
+      "end_line": 416,
+      "params": "",
+      "body_chars": 606,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "dot",
+        "finishCol",
+        "max",
+        "mix",
+        "normalize",
+        "shadeEx",
+        "smoothstep",
+        "vn"
+      ]
+    },
+    "web/tw-buildings/finish/shaders.mjs::BLOB_VS:main": {
+      "line": 424,
+      "end_line": 436,
+      "params": "",
+      "body_chars": 531,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "cos",
+        "max",
+        "normalize",
+        "sin",
+        "vn3"
+      ]
+    },
+    "web/tw-buildings/finish/shaders.mjs::BLOB_FS:main": {
+      "line": 442,
+      "end_line": 478,
+      "params": "",
+      "body_chars": 1343,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "dot",
+        "finishCol",
+        "max",
+        "mix",
+        "normalize",
+        "shadeEx",
+        "smoothstep",
+        "vn3"
+      ]
+    },
+    "web/tw-buildings/finish/shaders.mjs::SKY_VS:main": {
+      "line": 484,
+      "end_line": 484,
+      "params": "",
+      "body_chars": 53,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": []
+    },
+    "web/tw-buildings/finish/shaders.mjs::SKY_FS:main": {
+      "line": 491,
+      "end_line": 524,
+      "params": "",
+      "body_chars": 1464,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "clamp",
+        "dot",
+        "floor",
+        "fract",
+        "h31",
+        "length",
+        "max",
+        "mix",
+        "normalize",
+        "pow",
+        "sin",
+        "smoothstep",
+        "step",
+        "vn"
+      ]
+    },
+    "web/tw_live_material_bridge.js::TW_LIVE_BRIDGE_GLSL:twFbmL": {
+      "line": 83,
+      "end_line": 93,
+      "params": "vec2 p, float f0, float fp, int octs",
+      "body_chars": 234,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": [
+        "smoothstep",
+        "vn"
+      ]
+    },
+    "web/tw_live_material_bridge.js::TW_LIVE_BRIDGE_GLSL:twBumpN": {
+      "line": 95,
+      "end_line": 103,
+      "params": "vec3 n, vec3 p, float h",
+      "body_chars": 269,
+      "has_det_guard": true,
+      "uses_screen_derivatives": true,
+      "calls": [
+        "abs",
+        "cross",
+        "dFdx",
+        "dFdy",
+        "dot",
+        "normalize",
+        "sign"
+      ]
+    },
+    "web/tw_live_material_bridge.js::TW_LIVE_BRIDGE_GLSL:twSemForVector": {
+      "line": 105,
+      "end_line": 122,
+      "params": "int mIdx",
+      "body_chars": 663,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": []
+    },
+    "web/tw_live_material_bridge.js::TW_LIVE_BRIDGE_GLSL:twApplyLiveFinish": {
+      "line": 126,
+      "end_line": 236,
+      "params": "vec3 baseLit,\n  vec3 wp,\n  vec3 Ng,\n  vec3 viewDir,\n  int mIdx,\n  int surfState,\n  float dist",
+      "body_chars": 4695,
+      "has_det_guard": false,
+      "uses_screen_derivatives": true,
+      "calls": [
+        "abs",
+        "clamp",
+        "dFdx",
+        "dFdy",
+        "dot",
+        "exp",
+        "length",
+        "max",
+        "mix",
+        "pow",
+        "reflect",
+        "smoothstep",
+        "twBumpN",
+        "twFbmL",
+        "twSemForVector",
+        "vn",
+        "vn3"
+      ]
+    },
+    "web/surface_normals.js::return:normalProfile": {
+      "line": 41,
+      "end_line": 46,
+      "params": "int slot",
+      "body_chars": 16,
+      "has_det_guard": false,
+      "uses_screen_derivatives": false,
+      "calls": []
+    },
+    "web/surface_normals.js::return:surfaceSlope": {
+      "line": 50,
+      "end_line": 61,
+      "params": "vec3 p, vec3 n, int slot, float dist",
+      "body_chars": 512,
+      "has_det_guard": false,
+      "uses_screen_derivatives": true,
+      "calls": [
+        "abs",
+        "cross",
+        "dFdx",
+        "dFdy",
+        "normalProfile",
+        "normalize",
+        "smoothstep",
+        "textureGrad",
+        "transpose"
+      ]
+    }
+  },
+  "glsl_call_edges_count": 438,
+  "bumpn_call_edges": [
+    {
+      "file": "web/tw-buildings/city/shaders.mjs",
+      "caller": "CITY_FS:main",
+      "callee": "bumpN",
+      "lines": [
+        366
+      ]
+    },
+    {
+      "file": "web/tw-buildings/finish/shaders.mjs",
+      "caller": "BUILDING_FS:main",
+      "callee": "bumpN",
+      "lines": [
+        372
+      ]
+    },
+    {
+      "file": "web/tw_live_material_bridge.js",
+      "caller": "TW_LIVE_BRIDGE_GLSL:twApplyLiveFinish",
+      "callee": "twBumpN",
+      "lines": [
+        209
+      ]
+    },
+    {
+      "file": "web/surface_normals.js",
+      "caller": "return:surfaceSlope",
+      "callee": "normalProfile",
+      "lines": [
+        53
+      ]
+    }
+  ],
+  "diagnostics": {
+    "bumpn_implementations": {
+      "city": {
+        "path": "web/tw-buildings/city/shaders.mjs",
+        "qualified": "CITY_LIGHTING:bumpN",
+        "line": 26,
+        "has_det_guard": false,
+        "uses_screen_derivatives": true,
+        "callers": [
+          "CITY_FS:main"
+        ],
+        "materials_bound": [
+          "staticMat (CITY_VS + CITY_FS)",
+          "instMat (CITY_INST_VS + CITY_FS)"
+        ]
+      },
+      "finish": {
+        "path": "web/tw-buildings/finish/shaders.mjs",
+        "qualified": "LIGHTING:bumpN",
+        "line": 39,
+        "has_det_guard": false,
+        "uses_screen_derivatives": true,
+        "callers": [
+          "BUILDING_FS:main"
+        ],
+        "materials_bound": [
+          "building (BUILDING_VS + BUILDING_FS)"
+        ]
+      },
+      "live_bridge": {
+        "path": "web/tw_live_material_bridge.js",
+        "qualified": "TW_LIVE_BRIDGE_GLSL:twBumpN",
+        "line": 95,
+        "has_det_guard": true,
+        "uses_screen_derivatives": true,
+        "callers": [
+          "TW_LIVE_BRIDGE_GLSL:twApplyLiveFinish -> web/vector_renderer.js:envLayer.fillMaterial"
+        ]
+      }
+    },
+    "separate_normal_paths": {
+      "surface_normals_asset": "web/surface_normals.js:surfaceSlope (opt-in surfaceNormals=1, sha256-verified ward-surfaces-v1.rg8)",
+      "city_canopy": "CANOPY_FS:main uses Ng + vn3 noise (no bumpN)",
+      "finish_water": "BUILDING_FS:waterShade uses analytic (g.x,1,g.y) wave normal (skips shade() after bumpN line)",
+      "finish_grass": "GRASS_FS:main mixes Ng with up (no bumpN)",
+      "finish_blob": "BLOB_FS:main perturbs Ng with vn3 noise (no bumpN)"
+    },
+    "authority_separation": {
+      "actor_layer_bound_to_tw_bridge": false,
+      "slash_cut_excluded_in_tw_bridge": true,
+      "slash_cut_excluded_in_surface_normals": true,
+      "typed_shape_eye_reads_shading_bump": false,
+      "typed_shape_eye_pixels_claim": "unknown",
+      "live_bridge_receives_geometric_N_not_lightN": true,
+      "bark_sem_falls_through_to_twbumpn_with_zero_h": true,
+      "city_long_axis_uv_swap": true,
+      "finish_long_axis_uv_swap": true,
+      "wood_grain_city_uv_y_stretch_slat_uv_x": true,
+      "wood_grain_finish_uv_y_stretch_rings_uv_y": true
+    }
+  },
+  "audit_cpu_ms": 697.728,
+  "wait_input_boundaries": {
+    "native_hardware_gpu": "WAIT_INPUT",
+    "presented_screen_pixels": "WAIT_INPUT",
+    "live_shibuya_playtest": "WAIT_INPUT"
+  },
+  "baked_capture_summary": {
+    "status": "PASS",
+    "seed": 11,
+    "distinct_city_roles_sampled": [
+      "cladding",
+      "concrete",
+      "glass",
+      "metal",
+      "roof",
+      "sign",
+      "spandrel",
+      "wood"
+    ],
+    "city_total_parts": 12641,
+    "city_total_tris": 151692,
+    "city_mirrored_uv_tris": 25282,
+    "city_role_sem_counts": {
+      "CLADDING": 29808,
+      "GLASS": 26268,
+      "METAL": 67872,
+      "SIGN_EMIS": 900,
+      "ROOF_MEMBRANE": 468,
+      "CONCRETE": 16896,
+      "SPANDREL": 8712,
+      "WOOD_ACCENT": 204,
+      "LAMP_EMIS": 480,
+      "AWNING": 84
+    },
+    "finish_buildings": [
+      {
+        "id": "lakeside_cottage",
+        "tris": 2456,
+        "sloped_tris": 280,
+        "mirrored_uv_tris": 352
+      },
+      {
+        "id": "gable_inn_2f",
+        "tris": 3764,
+        "sloped_tris": 396,
+        "mirrored_uv_tris": 550
+      }
+    ]
+  },
+  "baked_capture": {
+    "schema": "vw-426-baked-capture-v2",
+    "baseline_commit": "10a9fb36c11c9680e0d15a9a3065eeae7227d437",
+    "seed": 11,
+    "three_anchors": {
+      "web/vendor/three/build/three.core.min.js": "70c40977daa0f6e1e312c6b58e9bfe49cb5a87a4",
+      "web/vendor/three/build/three.module.min.js": "20d3c112761a519c7780a5ccc9f72a40937fa83b"
+    },
+    "city": {
+      "archetypes": {
+        "department": 4,
+        "curtain_wall": 5,
+        "office": 8,
+        "shopfront": 5,
+        "mansion": 8
+      },
+      "total_parts": 12641,
+      "street_parts": 137,
+      "total_tris": 151692,
+      "vertical_tris": 101128,
+      "horizontal_tris": 50564,
+      "sloped_tris": 0,
+      "mirrored_uv_tris": 25282,
+      "degenerate_uv_tris": 0,
+      "role_sem_counts": {
+        "CLADDING": 29808,
+        "GLASS": 26268,
+        "METAL": 67872,
+        "SIGN_EMIS": 900,
+        "ROOF_MEMBRANE": 468,
+        "CONCRETE": 16896,
+        "SPANDREL": 8712,
+        "WOOD_ACCENT": 204,
+        "LAMP_EMIS": 480,
+        "AWNING": 84
+      },
+      "samples": [
+        {
+          "member_id": "nw_01/core/main",
+          "role": "cladding",
+          "sem": 1,
+          "sem_name": "CLADDING",
+          "tier": "macro",
+          "index_range": [
+            0,
+            36
+          ],
+          "position": [
+            -27.145692825317383,
+            20.38169288635254,
+            -10.285202026367188
+          ],
+          "normal": [
+            -1,
+            0,
+            0
+          ],
+          "aUv": [
+            -10.285202026367188,
+            20.38169288635254
+          ],
+          "aSem": [
+            1,
+            0.31940957903862,
+            0,
+            0
+          ]
+        },
+        {
+          "member_id": "nw_01/gf/front/canopy",
+          "role": "metal",
+          "sem": 2,
+          "sem_name": "METAL",
+          "tier": "macro",
+          "index_range": [
+            324,
+            360
+          ],
+          "position": [
+            -11.449999809265137,
+            4.406054496765137,
+            -15.092655181884766
+          ],
+          "normal": [
+            -1,
+            0,
+            0
+          ],
+          "aUv": [
+            -15.092655181884766,
+            4.406054496765137
+          ],
+          "aSem": [
+            2,
+            0.17064116895198822,
+            0,
+            0
+          ]
+        },
+        {
+          "member_id": "nw_01/gf/front/canopyWood",
+          "role": "wood",
+          "sem": 13,
+          "sem_name": "WOOD_ACCENT",
+          "tier": "detail",
+          "index_range": [
+            260532,
+            260568
+          ],
+          "position": [
+            -11.380000114440918,
+            4.246054172515869,
+            -15.162654876708984
+          ],
+          "normal": [
+            -1,
+            0,
+            0
+          ],
+          "aUv": [
+            -15.162654876708984,
+            4.246054172515869
+          ],
+          "aSem": [
+            13,
+            0.8283355236053467,
+            0,
+            0
+          ]
+        },
+        {
+          "member_id": "nw_01/gf/front/signFace",
+          "role": "sign",
+          "sem": 10,
+          "sem_name": "SIGN_EMIS",
+          "tier": "macro",
+          "index_range": [
+            468,
+            504
+          ],
+          "position": [
+            -11.239999771118164,
+            5.05605411529541,
+            -11.617698669433594
+          ],
+          "normal": [
+            -1,
+            0,
+            0
+          ],
+          "aUv": [
+            -11.617698669433594,
+            5.05605411529541
+          ],
+          "aSem": [
+            10,
+            0.5145900249481201,
+            1,
+            0
+          ]
+        },
+        {
+          "member_id": "nw_01/main/f1/front/win0",
+          "role": "glass",
+          "sem": 3,
+          "sem_name": "GLASS",
+          "tier": "macro",
+          "index_range": [
+            576,
+            612
+          ],
+          "position": [
+            -11.766904830932617,
+            8.29081916809082,
+            -10.679183959960938
+          ],
+          "normal": [
+            -1,
+            0,
+            0
+          ],
+          "aUv": [
+            -10.679183959960938,
+            8.29081916809082
+          ],
+          "aSem": [
+            3,
+            0.6437512040138245,
+            0.7559332847595215,
+            0.639684796333313
+          ]
+        },
+        {
+          "member_id": "nw_01/terrace/deck",
+          "role": "roof",
+          "sem": 12,
+          "sem_name": "ROOF_MEMBRANE",
+          "tier": "macro",
+          "index_range": [
+            5760,
+            5796
+          ],
+          "position": [
+            -27.45259666442871,
+            20.42169189453125,
+            -9.978297233581543
+          ],
+          "normal": [
+            -1,
+            0,
+            0
+          ],
+          "aUv": [
+            -9.978297233581543,
+            20.42169189453125
+          ],
+          "aSem": [
+            12,
+            0.01545607391744852,
+            0,
+            0
+          ]
+        },
+        {
+          "member_id": "nw_01/roof/penthouse",
+          "role": "concrete",
+          "sem": 0,
+          "sem_name": "CONCRETE",
+          "tier": "macro",
+          "index_range": [
+            7272,
+            7308
+          ],
+          "position": [
+            -21.33544158935547,
+            27.114748001098633,
+            -15.847297668457031
+          ],
+          "normal": [
+            -1,
+            0,
+            0
+          ],
+          "aUv": [
+            -15.847297668457031,
+            27.114748001098633
+          ],
+          "aSem": [
+            0,
+            0.36206477880477905,
+            0,
+            0
+          ]
+        },
+        {
+          "member_id": "ne_01/main/f1/front/spB",
+          "role": "spandrel",
+          "sem": 4,
+          "sem_name": "SPANDREL",
+          "tier": "macro",
+          "index_range": [
+            7884,
+            7920
+          ],
+          "position": [
+            11.819999694824219,
+            6.055949687957764,
+            -23.335622787475586
+          ],
+          "normal": [
+            1,
+            0,
+            0
+          ],
+          "aUv": [
+            23.335622787475586,
+            6.055949687957764
+          ],
+          "aSem": [
+            4,
+            0.8076517581939697,
+            0,
+            0
+          ]
+        }
+      ]
+    },
+    "finish": {
+      "buildings": [
+        {
+          "id": "lakeside_cottage",
+          "parts": 206,
+          "tris": 2456,
+          "sloped_tris": 280,
+          "mirrored_uv_tris": 352,
+          "wood_parts": 32,
+          "roles": [
+            "base",
+            "cap",
+            "earth",
+            "fascia",
+            "lantern",
+            "metal",
+            "pave",
+            "plaster",
+            "roof",
+            "shutter",
+            "shutterRail",
+            "sill",
+            "tile",
+            "trim",
+            "water",
+            "wood"
+          ]
+        },
+        {
+          "id": "gable_inn_2f",
+          "parts": 315,
+          "tris": 3764,
+          "sloped_tris": 396,
+          "mirrored_uv_tris": 550,
+          "wood_parts": 58,
+          "roles": [
+            "base",
+            "cap",
+            "earth",
+            "fascia",
+            "lantern",
+            "metal",
+            "pave",
+            "plaster",
+            "roof",
+            "shutter",
+            "shutterRail",
+            "sill",
+            "step",
+            "stone",
+            "tile",
+            "trim",
+            "wood"
+          ]
+        }
+      ]
+    },
+    "capture_cpu_ms": 931.28
+  }
+}

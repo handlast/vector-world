@@ -1,0 +1,1985 @@
+diff --git a/docs/research/VW-178-INTERIOR-CIRCULATION.md b/docs/research/VW-178-INTERIOR-CIRCULATION.md
+new file mode 100644
+index 0000000..1549fb2
+--- /dev/null
++++ b/docs/research/VW-178-INTERIOR-CIRCULATION.md
+@@ -0,0 +1,65 @@
++# VW-178｜多层室内布局、楼梯与通行契约（独立重做版）
++
++> **声明（基线与附件缺失）**：本次返工环境不存在历史邮件 `.patch` 附件（早期复验曾引用基线 `10a9fb36`）。本交付为基于仓库当前精确基线 `7a505ccd74d3570e982eacd9a4bc7ee198f22bf1` 从零重建的**纯离线、自包含、可独立应用的替换补丁**，不修改任何生产代码或核心碰撞/支撑逻辑。
++
++## 1. 仓库真实文件与基线依据
++
++| 仓库文件 | 关键符号/常量 | 用途与约束依据 |
++|---|---|---|
++| `engine/ward_interiors.py` | `CELL = 0.4`, `validate_room_profile`, `_compile_stairs_rows`, `portal_mask`, `InteriorRoomRegistry`, `default_registry` | 既有室内按 `0.4 m` 格距、固定种子编译；仅支持已登记 owner（`qfront_lobby.json`, `magnet_street_shop.json`, `koen_dori_arcade.json`）。 |
++| `engine/room_furniture_planner.py` | `CELL = 0.4`, `DEFAULT_WALL_CLEARANCE_M = 1.6`, `DEFAULT_PORTAL_CLEARANCE_M = 1.6`, `DEFAULT_LANE_CLEARANCE_M = 1.4`, `DEFAULT_STAIRS_CLEARANCE_M = 1.2`, `DEFAULT_FURNITURE_CLEARANCE_M = 1.2`, `MIN_USABLE_AREA_M2 = 12.0` | 通用家具净距规则与最小可用面积参考。 |
++| `engine/world_game.py` | `PLAYER_RADIUS = 0.55`, `EYE_HEIGHT = 1.72` | 角色碰撞直径 `1.10 m`，用于校验门净宽下限不得低于角色直径。 |
++| `engine/web_movement.py` | `_CLEARANCE = 0.025`, `_MAX_STEP = 0.6`, `_SOLE_RADIUS = 0.22`, `blocked(..., radius=0.55, height=1.8)` | 真实胶囊体碰撞高度 `1.8 m` 与步高上限参考。 |
++| `engine/voxel_scale_tiers.py` | `ENV_MAX_SCALE = 6.0`, `encode_env_scale_byte` | 字节 `17` 对应精确 `0.4 m` 网格步长。 |
++| `docs/VW-159-161-neutral-engine-contract.zh.md` | Ward 初始化 `91,999/92,000` 槽（历史仅 `1` 空余） | 约束本契约不声称已具备任意新建筑实时槽位注册能力。 |
++
++## 2. 规则与公式（符号、单位、边界）
++
++默认值定义于 `tools/vw_interior_circulation_178/validator.py` 的 `CirculationRules`（风格无关，可供 Neon/Astra 按需调整但禁止将门净宽降至 `2 * PLAYER_RADIUS` 以下）：
++
++- **门净宽（沿宿主墙切向实测）**：设门矩形 `D = [x0, x1, z0, z1]`，宿主边界线段 `E` 为 `zone_a ∩ zone_b`（内门）或 `footprint` 外露边（外门）。**严禁取 `max(Δx, Δz)` 或读取自报 `width_m`**：
++  - `clear_width_m = overlap_length(D, E)` ≥ `1.2 m`（≥ `2 * 0.55 m` 碰撞直径）
++  - `wall_thickness_m = span_perp(D, E)` ∈ `(0, 0.8 m]`
++  - `clear_height_m` ∈ `[2.0 m, level.clear_height_m]`
++- **楼层标高与净高**：
++  - `level_index` 严格为整数（禁 `bool`/浮点）且连续，须包含 `level_index == 0`；
++  - `slab_thickness_m ≥ 0.2 m`，`clear_height_m = floor_height_m - slab_thickness_m ≥ 2.2 m`；
++  - 相邻层严格递增且无重叠/间隙：`elev[i] + floor_height[i] == elev[i+1]`（误差 `≤ 1e-6 m`）。
++- **楼梯与平台实几何**：
++  - 支持 `straight`（1 段 2 平台）、`l_turn`（2 正交段 3 平台，总面积 `≥ 7.2 m²`）、`switchback`（2 平行反向不重叠并排段 3 平台）。
++  - 踏步数 `risers` 为严格正整数（禁 `16.9` 与 `bool`）；`sum(flight.risers) == risers`；`|risers * riser_m - Δy| ≤ 1e-4`；`riser_m ∈ [0.1, 0.4] m`、`tread_m ≥ 0.4 m`。
++  - 每梯段：`flight_width ≥ 1.6 m`，`flight_length ≥ flight.risers * tread_m`。
++  - 平台：按梯型校验各平台与梯段在垂直端面满宽相接、无自重叠、底/顶平台分别在两端；并要求 `bottom_landing` 与 `from_zone`、`top_landing` 与 `to_zone` 实体接触宽 `≥ 1.6 m`。
++  - 重叠校验按**垂直层间跨度** `(from_level, to_level)` 与**楼层到达平面**分离计算，允许高层核心筒在相邻层间合法叠置双跑梯（同时拦截同跨度梯冲突和同层着陆平台冲突）。
++- **电梯井预留**：`bottom_level < top_level` 均为严格整数且所跨层全部存在；井道矩形须落于每一所跨层轮廓内、不与楼梯/其他井道重叠，且每层至少与一个分区有 `≥ 1.2 m` 接触；**仅记为空间预留（`active_transport = "WAIT_INPUT"`），不用于伪造可达连通。**
++- **可达性重算**：忽略所有输入自报键（`reachable`, `graph`, `connections`, `edges`, `width_m`, `declared_width_m`, `area_m2` 等，并记录到 `ignored_self_reports`）；仅从 `("EXTERIOR", "ground")` 经由已校验首层外门、同层实边内门、以及实几何校验通过的楼梯做 BFS。
++
++## 3. 历轮返工缺陷修复清单（R1–R4）
++
++| 轮次 | 退回缺陷 / 反例 | 修复方式与对应测试 |
++|---|---|---|
++| R1 | 办公双折梯 `2 m` 宽、夹层直梯 `6 m`（17×0.4=6.8）、工坊 L 梯 `4.32 m²`；仅 BFS 自报图 | 重构 5 个可行正例（均满足严格阈值）；原 3 不合格例转负例；BFS 严格由实几何重建 |
++| R2 | 22 级双跑 `3.2×3.2=10.24 m² < 14.08`、`0.121×64` L 梯、未知梯型、楼外 `100 m` 梯、负楼板、跨层重叠、上层假外门 | 分段/平台实矩形校验、严格梯型白名单、双层轮廓包含、负楼板/标高重叠/上层外门硬拒 |
++| R3 | `0.01×0.01` 门自报宽 `1.6`、无几何门/廊、非邻接廊、远离或 `0.01×0.01` 平台、`16.9` 级、反向井底、楼外家具、重叠 zone、地下假外门、NaN/缺 bounds 崩溃 | 全量类型/有限值防御（零崩溃）、共享边界实测、平台尺寸与接触校验、地下外门标高校验 |
++| R4 | 内门缺 zone、梯与 `from_zone` 不相交、缺 `landing`、井道离楼 `100 m`、门宽 `0.01 m` 但深度 `1.6 m` 自报宽 `1.6` | 门净宽仅沿真实共享/外露边计算并校验 `wall_axis` 与厚度；厚度超限仍同步输出 `DOOR_WIDTH_TOO_NARROW`；强制 `landings` 数量与两端 zone 实接；井道逐层校验轮廓包含与分区接触 |
++
++## 4. 复跑命令与验证分层
++
++```bash
++python3 -B -m unittest tests/test_vw_interior_circulation_178.py -v
++python3 -B -m tools.vw_interior_circulation_178
++```
++
++- **离线契约预验收（本补丁范围）**：`OFFLINE_CONTRACT_PASS` / `REJECT`（5 个正例 + 27 个负例及专项边界测试）。
++- **UNKNOWN / WAIT_INPUT（未验证项，禁止包装为实战）**：
++  - 真实 3D 楼板洞口切除、逐级梯段物理踏步与净空（headroom）碰撞
++  - 电梯轿厢运行时竖向运输与门开关状态
++  - 真实 Ward `92,000` 槽位预算、owner 注册与 `/playtest` 角色实走
++  - GPU/WebGL2 帧率与显示预览
++
++## 5. 消费者与接口
++
++- **消费者**：Neon（编辑器布局约束提示）、Astra（室内程序化生成）、独立验收门禁。
++- **输入**：中性 JSON 建筑布局对象（无美术/色板字段）。
++- **输出**：`{accepted, status, runtime_status: "WAIT_INPUT", scope, errors, warnings, ignored_self_reports, computed}`。
++- **独立性**：零外部依赖、零跨任务 import，可单独应用在基线 `7a505cc`。
+diff --git a/tests/test_vw_interior_circulation_178.py b/tests/test_vw_interior_circulation_178.py
+new file mode 100644
+index 0000000..10bc9da
+--- /dev/null
++++ b/tests/test_vw_interior_circulation_178.py
+@@ -0,0 +1,153 @@
++"""Comprehensive unit tests for VW-178 offline interior circulation contract."""
++from __future__ import annotations
++
++import copy
++import math
++import sys
++import unittest
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++if str(ROOT) not in sys.path:
++    sys.path.insert(0, str(ROOT))
++
++from tools.vw_interior_circulation_178 import (  # noqa: E402
++    DEFAULT_RULES,
++    CirculationRules,
++    negative_fixtures,
++    positive_fixtures,
++    validate_building_layout,
++)
++
++
++class TestVW178InteriorCirculation(unittest.TestCase):
++    def test_all_positive_fixtures_pass(self) -> None:
++        positives = positive_fixtures()
++        self.assertGreaterEqual(len(positives), 5)
++        for name, payload in positives.items():
++            with self.subTest(case=name):
++                snap = copy.deepcopy(payload)
++                res = validate_building_layout(payload)
++                self.assertTrue(res["accepted"], f"{name} failed: {res['errors']}")
++                self.assertEqual(res["status"], "OFFLINE_CONTRACT_PASS")
++                self.assertEqual(res["runtime_status"], "WAIT_INPUT")
++                self.assertEqual(res["computed"]["unreachable_zones"], [])
++                self.assertEqual(payload, snap, "validator must not mutate input")
++
++    def test_all_negative_fixtures_rejected_with_expected_codes(self) -> None:
++        cases = negative_fixtures()
++        self.assertGreaterEqual(len(cases), 25)
++        for name, payload, expected in cases:
++            with self.subTest(case=name):
++                res = validate_building_layout(payload)
++                self.assertFalse(res["accepted"], f"{name} unexpectedly passed: {res}")
++                self.assertEqual(res["status"], "REJECT")
++                self.assertEqual(res["runtime_status"], "WAIT_INPUT")
++                got = {e["code"] for e in res["errors"]}
++                self.assertTrue(
++                    expected.issubset(got),
++                    f"{name}: expected {sorted(expected)}, got {sorted(got)}",
++                )
++
++    def test_r4_door_width_never_uses_depth_even_with_spoofed_wall_axis(self) -> None:
++        b = positive_fixtures()["POS-OFFICE-CORE-3F"]
++        # Door on X-running exterior wall z=0: aperture along X is 0.01 m, depth along Z is 1.6 m.
++        b["doors"][0]["bounds_xz"] = [1.5, 1.51, -0.8, 0.8]
++        b["doors"][0]["wall_axis"] = "z"  # try spoofing axis to swap width and depth
++        b["doors"][0]["width_m"] = 1.6
++        res = validate_building_layout(b)
++        self.assertFalse(res["accepted"])
++        got = {e["code"] for e in res["errors"]}
++        self.assertIn("DOOR_NOT_ON_EXTERIOR_EDGE", got)
++        self.assertIn("DOOR_NOT_ON_EXTERIOR_EDGE", got)
++
++    def test_r4_interior_door_0_01_width_1_6_depth_rejected(self) -> None:
++        b = positive_fixtures()["POS-OFFICE-CORE-3F"]
++        # Shared edge between l0-corridor (z=[0,1.6]) and l0-west-lobby (z=[1.6,8]) runs along X at z=1.6.
++        b["doors"][2]["bounds_xz"] = [1.5, 1.51, 0.8, 2.4]
++        b["doors"][2]["wall_axis"] = "x"
++        b["doors"][2]["declared_width_m"] = 1.6
++        res = validate_building_layout(b)
++        self.assertFalse(res["accepted"])
++        got = {e["code"] for e in res["errors"]}
++        self.assertTrue({"DOOR_WIDTH_TOO_NARROW", "DOOR_ZONE_DISCONNECTED"}.intersection(got))
++
++    def test_bool_and_nonfinite_inputs_never_crash(self) -> None:
++        for bad in (None, [], "str", 42, True):
++            res = validate_building_layout(bad)  # type: ignore[arg-type]
++            self.assertFalse(res["accepted"])
++
++        b = positive_fixtures()["POS-MEZZANINE-2F"]
++        b["levels"][0]["level_index"] = False
++        b["stairs"][0]["risers"] = True
++        b["doors"][0]["exterior"] = "true"
++        b["levels"][1]["elevation_m"] = math.inf
++        b["ground_elevation_m"] = math.nan
++        res = validate_building_layout(b)
++        self.assertFalse(res["accepted"])
++        got = {e["code"] for e in res["errors"]}
++        self.assertIn("INVALID_LEVEL_INDEX", got)
++        self.assertIn("INVALID_GROUND_ELEVATION", got)
++
++    def test_non_adjacent_corridor_door_bridge_rejected(self) -> None:
++        b = positive_fixtures()["POS-OFFICE-CORE-3F"]
++        # Add room separated by 0.4 m gap from corridor; door tries to bridge gap
++        b["levels"][0]["zones"].append({"id": "l0-isolated", "role": "room", "bounds_xz": [9.2, 12.0, 4.0, 8.0]})
++        b["doors"].append({
++            "id": "d-jump",
++            "level_index": 0,
++            "exterior": False,
++            "zone_a": "l0-corridor",
++            "zone_b": "l0-isolated",
++            "bounds_xz": [9.6, 11.2, 1.4, 4.2],
++            "clear_height_m": 2.4,
++        })
++        res = validate_building_layout(b)
++        self.assertFalse(res["accepted"])
++        got = {e["code"] for e in res["errors"]}
++        self.assertIn("DOOR_ZONE_DISCONNECTED", got)
++        self.assertIn("UNREACHABLE_ZONE", got)
++
++    def test_shaft_must_touch_every_served_level(self) -> None:
++        b = positive_fixtures()["POS-OFFICE-CORE-3F"]
++        # Shrink level 2 corridor so shaft [9.2, 11.2, 1.6, 3.6] no longer touches level 2 corridor
++        b["levels"][2]["zones"][0]["bounds_xz"] = [0.0, 8.8, 0.0, 1.6]
++        res = validate_building_layout(b)
++        self.assertFalse(res["accepted"])
++        got = {e["code"] for e in res["errors"]}
++        self.assertIn("SHAFT_DISCONNECTED_LEVEL", got)
++
++    def test_furniture_blocking_door_or_stair_rejected(self) -> None:
++        b = positive_fixtures()["POS-OFFICE-CORE-3F"]
++        b["furniture"].append({
++            "id": "blocker-desk",
++            "level_index": 0,
++            "zone_id": "l0-core",
++            "bounds_xz": [4.2, 5.4, 2.0, 3.0],  # overlaps stair bottom landing
++        })
++        res = validate_building_layout(b)
++        self.assertFalse(res["accepted"])
++        self.assertIn("FURNITURE_BLOCKS_STAIR", {e["code"] for e in res["errors"]})
++
++    def test_cannot_lower_rules_below_player_collision_diameter(self) -> None:
++        bad_rules = CirculationRules(min_door_width_m=0.5)
++        res = validate_building_layout(positive_fixtures()["POS-MEZZANINE-2F"], rules=bad_rules)
++        self.assertFalse(res["accepted"])
++        self.assertIn("INVALID_RULES", {e["code"] for e in res["errors"]})
++
++    def test_ignored_self_reports_are_recorded_and_never_trusted(self) -> None:
++        b = positive_fixtures()["POS-MEZZANINE-2F"]
++        b["stairs"] = []
++        b["reachable"] = True
++        b["graph"] = {"m0-hall": ["m1-mezz"]}
++        b["doors"][0]["width_m"] = 99.0
++        res = validate_building_layout(b)
++        self.assertFalse(res["accepted"])
++        self.assertIn("root.reachable", res["ignored_self_reports"])
++        self.assertIn("root.graph", res["ignored_self_reports"])
++        self.assertIn("doors[0].width_m", res["ignored_self_reports"])
++        self.assertEqual(res["computed"]["validated_doors"][0]["computed_clear_width_m"], 1.6)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/vw_interior_circulation_178/__init__.py b/tools/vw_interior_circulation_178/__init__.py
+new file mode 100644
+index 0000000..068ba33
+--- /dev/null
++++ b/tools/vw_interior_circulation_178/__init__.py
+@@ -0,0 +1,19 @@
++"""[VW-178] Offline multi-level interior layout, stair, and circulation contract validator."""
++
++from .validator import (
++    DEFAULT_RULES,
++    CirculationRules,
++    validate_building_layout,
++)
++from .fixtures import (
++    positive_fixtures,
++    negative_fixtures,
++)
++
++__all__ = [
++    "CirculationRules",
++    "DEFAULT_RULES",
++    "negative_fixtures",
++    "positive_fixtures",
++    "validate_building_layout",
++]
+diff --git a/tools/vw_interior_circulation_178/__main__.py b/tools/vw_interior_circulation_178/__main__.py
+new file mode 100644
+index 0000000..1fd86b3
+--- /dev/null
++++ b/tools/vw_interior_circulation_178/__main__.py
+@@ -0,0 +1,53 @@
++"""CLI runner for VW-178 offline circulation contract fixtures."""
++from __future__ import annotations
++
++import json
++import sys
++
++from .fixtures import negative_fixtures, positive_fixtures
++from .validator import validate_building_layout
++
++
++def main() -> int:
++    pos_results = {}
++    all_ok = True
++    for name, payload in positive_fixtures().items():
++        res = validate_building_layout(payload)
++        pos_results[name] = {
++            "status": res["status"],
++            "accepted": res["accepted"],
++            "errors": res["errors"],
++            "computed": res["computed"],
++        }
++        if not res["accepted"]:
++            all_ok = False
++
++    neg_results = {}
++    for name, payload, expected in negative_fixtures():
++        res = validate_building_layout(payload)
++        got = {e["code"] for e in res["errors"]}
++        matched = (not res["accepted"]) and expected.issubset(got)
++        neg_results[name] = {
++            "status": res["status"],
++            "accepted": res["accepted"],
++            "expected_codes": sorted(expected),
++            "actual_codes": sorted(got),
++            "matched": matched,
++        }
++        if not matched:
++            all_ok = False
++
++    print(json.dumps({
++        "task": "VW-178",
++        "runtime_status": "WAIT_INPUT",
++        "all_ok": all_ok,
++        "positive_count": len(pos_results),
++        "negative_count": len(neg_results),
++        "positives": pos_results,
++        "negatives": neg_results,
++    }, indent=2, ensure_ascii=False))
++    return 0 if all_ok else 1
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/vw_interior_circulation_178/fixtures.py b/tools/vw_interior_circulation_178/fixtures.py
+new file mode 100644
+index 0000000..0ee7874
+--- /dev/null
++++ b/tools/vw_interior_circulation_178/fixtures.py
+@@ -0,0 +1,433 @@
++"""[VW-178] Positive and negative multi-level layout fixtures covering all review rounds."""
++from __future__ import annotations
++
++import copy
++import math
++from typing import Any
++
++
++def office_core_switchback_3f() -> dict[str, Any]:
++    """POS-1: 3-floor office core with valid switchback stairs (2x1.6m wide, 10 risers/floor @ 0.4m)."""
++    # Level height 4.0m (0.4 slab + 3.6 clear); 10 risers x 0.4m = 4.0m.
++    # Each switchback flight: 5 risers x 0.4m = 2.0m run, 1.6m wide.
++    # Bottom landing: [4.0, 5.6, 0.0, 1.6] (1.6x1.6)
++    # Flight 0:       [4.0, 5.6, 1.6, 3.6] (axis='z', 1.6x2.0, 5 risers)
++    # Mid landing:    [4.0, 7.2, 3.6, 5.2] (3.2x1.6)
++    # Flight 1:       [5.6, 7.2, 1.6, 3.6] (axis='z', 1.6x2.0, 5 risers)
++    # Top landing:    [5.6, 7.2, 0.0, 1.6] (1.6x1.6)
++    # Total footprint: [0, 12, 0, 8]. Corridor south band z in [0, 2]? Better:
++    # Make core hall on south side z in [0, 1.6]? No, corridor min width 1.6m!
++    # Wait: stairs placed inside footprint touching corridor z=[0, 1.6] along bottom/top landings!
++    # So stairs start at z=1.6:
++    #   bottom_l: [4.0, 5.6, 1.6, 3.2] (touches corridor z=1.6 along 1.6m!)
++    #   flight 0: [4.0, 5.6, 3.2, 5.2] (5 risers * 0.4 = 2.0m)
++    #   mid_l:    [4.0, 7.2, 5.2, 6.8] (3.2x1.6)
++    #   flight 1: [5.6, 7.2, 3.2, 5.2] (5 risers * 0.4 = 2.0m)
++    #   top_l:    [5.6, 7.2, 1.6, 3.2] (touches corridor z=1.6 along 1.6m!)
++    #   All inside core zone [4.0, 7.2, 1.6, 6.8] or adjacent to corridor [0, 12, 0, 1.6]!
++    def make_stair(sid: str, fl: int, tl: int, fz: str, tz: str) -> dict[str, Any]:
++        return {
++            "id": sid,
++            "stair_type": "switchback",
++            "from_level": fl,
++            "to_level": tl,
++            "from_zone": fz,
++            "to_zone": tz,
++            "risers": 10,
++            "riser_m": 0.4,
++            "tread_m": 0.4,
++            "flights": [
++                {"bounds_xz": [4.0, 5.6, 3.2, 5.2], "axis": "z", "risers": 5},
++                {"bounds_xz": [5.6, 7.2, 3.2, 5.2], "axis": "z", "risers": 5},
++            ],
++            "landings": [
++                {"bounds_xz": [4.0, 5.6, 1.6, 3.2]},
++                {"bounds_xz": [4.0, 7.2, 5.2, 6.8]},
++                {"bounds_xz": [5.6, 7.2, 1.6, 3.2]},
++            ],
++        }
++
++    return {
++        "bldg_id": "pos-office-core-3f",
++        "ground_elevation_m": 0.0,
++        "levels": [
++            {
++                "level_index": 0, "elevation_m": 0.0, "floor_height_m": 4.0, "slab_thickness_m": 0.4,
++                "footprint_xz": [0.0, 12.0, 0.0, 8.0],
++                "zones": [
++                    {"id": "l0-corridor", "role": "corridor", "bounds_xz": [0.0, 12.0, 0.0, 1.6]},
++                    {"id": "l0-core", "role": "core", "bounds_xz": [4.0, 8.8, 1.6, 8.0]},
++                    {"id": "l0-west-lobby", "role": "lobby", "bounds_xz": [0.0, 4.0, 1.6, 8.0]},
++                ],
++            },
++            {
++                "level_index": 1, "elevation_m": 4.0, "floor_height_m": 4.0, "slab_thickness_m": 0.4,
++                "footprint_xz": [0.0, 12.0, 0.0, 8.0],
++                "zones": [
++                    {"id": "l1-corridor", "role": "corridor", "bounds_xz": [0.0, 12.0, 0.0, 1.6]},
++                    {"id": "l1-core", "role": "core", "bounds_xz": [4.0, 8.8, 1.6, 8.0]},
++                    {"id": "l1-office", "role": "office", "bounds_xz": [0.0, 4.0, 1.6, 8.0]},
++                ],
++            },
++            {
++                "level_index": 2, "elevation_m": 8.0, "floor_height_m": 4.0, "slab_thickness_m": 0.4,
++                "footprint_xz": [0.0, 12.0, 0.0, 8.0],
++                "zones": [
++                    {"id": "l2-corridor", "role": "corridor", "bounds_xz": [0.0, 12.0, 0.0, 1.6]},
++                    {"id": "l2-core", "role": "core", "bounds_xz": [4.0, 8.8, 1.6, 8.0]},
++                    {"id": "l2-office", "role": "office", "bounds_xz": [0.0, 4.0, 1.6, 8.0]},
++                ],
++            },
++        ],
++        "doors": [
++            {"id": "d-ext-main", "level_index": 0, "exterior": True, "zone_a": "l0-corridor", "wall_axis": "x", "bounds_xz": [1.2, 2.8, -0.2, 0.2], "clear_height_m": 2.4},
++            {"id": "d-l0-core", "level_index": 0, "exterior": False, "zone_a": "l0-corridor", "zone_b": "l0-core", "wall_axis": "x", "bounds_xz": [7.2, 8.8, 1.4, 1.8], "clear_height_m": 2.4},
++            {"id": "d-l0-lobby", "level_index": 0, "exterior": False, "zone_a": "l0-corridor", "zone_b": "l0-west-lobby", "wall_axis": "x", "bounds_xz": [1.2, 2.8, 1.4, 1.8], "clear_height_m": 2.4},
++            {"id": "d-l1-core", "level_index": 1, "exterior": False, "zone_a": "l1-corridor", "zone_b": "l1-core", "wall_axis": "x", "bounds_xz": [7.2, 8.8, 1.4, 1.8], "clear_height_m": 2.4},
++            {"id": "d-l1-off", "level_index": 1, "exterior": False, "zone_a": "l1-corridor", "zone_b": "l1-office", "wall_axis": "x", "bounds_xz": [1.2, 2.8, 1.4, 1.8], "clear_height_m": 2.4},
++            {"id": "d-l2-core", "level_index": 2, "exterior": False, "zone_a": "l2-corridor", "zone_b": "l2-core", "wall_axis": "x", "bounds_xz": [7.2, 8.8, 1.4, 1.8], "clear_height_m": 2.4},
++            {"id": "d-l2-off", "level_index": 2, "exterior": False, "zone_a": "l2-corridor", "zone_b": "l2-office", "wall_axis": "x", "bounds_xz": [1.2, 2.8, 1.4, 1.8], "clear_height_m": 2.4},
++        ],
++        "stairs": [
++            make_stair("st-0-1", 0, 1, "l0-core", "l1-core"),
++            make_stair("st-1-2", 1, 2, "l1-core", "l2-core"),
++        ],
++        "elevator_shafts": [
++            {"id": "elev-1", "bottom_level": 0, "top_level": 2, "bounds_xz": [9.2, 11.2, 1.6, 3.6]},
++        ],
++        "furniture": [
++            {"id": "desk-l1-a", "level_index": 1, "zone_id": "l1-office", "bounds_xz": [0.4, 2.0, 4.0, 5.2]},
++            {"id": "desk-l2-a", "level_index": 2, "zone_id": "l2-office", "bounds_xz": [0.4, 2.0, 4.0, 5.2]},
++        ],
++    }
++
++
++def mezzanine_straight_2f() -> dict[str, Any]:
++    """POS-2: Mezzanine straight stair with 17 risers x 0.4 m = 6.8 m run (+ 2x1.6 m landings = 10.0 m total)."""
++    return {
++        "bldg_id": "pos-mezzanine-straight-2f",
++        "ground_elevation_m": 0.0,
++        "levels": [
++            {
++                "level_index": 0, "elevation_m": 0.0, "floor_height_m": 6.8, "slab_thickness_m": 0.4,
++                "footprint_xz": [0.0, 12.0, 0.0, 6.0],
++                "zones": [
++                    {"id": "m0-hall", "role": "lobby", "bounds_xz": [0.0, 12.0, 0.0, 6.0]},
++                ],
++            },
++            {
++                "level_index": 1, "elevation_m": 6.8, "floor_height_m": 3.6, "slab_thickness_m": 0.4,
++                "footprint_xz": [0.0, 12.0, 0.0, 6.0],
++                "zones": [
++                    {"id": "m1-mezz", "role": "mezzanine", "bounds_xz": [0.0, 12.0, 0.0, 6.0]},
++                ],
++            },
++        ],
++        "doors": [
++            {"id": "m-ext", "level_index": 0, "exterior": True, "zone_a": "m0-hall", "wall_axis": "x", "bounds_xz": [2.0, 3.6, -0.2, 0.2], "clear_height_m": 2.4},
++        ],
++        "stairs": [
++            {
++                "id": "m-st-straight",
++                "stair_type": "straight",
++                "from_level": 0, "to_level": 1,
++                "from_zone": "m0-hall", "to_zone": "m1-mezz",
++                "risers": 17, "riser_m": 0.4, "tread_m": 0.4,
++                "flights": [{"bounds_xz": [2.0, 8.8, 2.0, 3.6], "axis": "x", "risers": 17}],
++                "landings": [
++                    {"bounds_xz": [0.4, 2.0, 2.0, 3.6]},
++                    {"bounds_xz": [8.8, 10.4, 2.0, 3.6]},
++                ],
++            }
++        ],
++        "elevator_shafts": [],
++        "furniture": [
++            {"id": "m-bench", "level_index": 0, "zone_id": "m0-hall", "bounds_xz": [4.0, 6.0, 4.4, 5.2]},
++        ],
++    }
++
++
++def workshop_l_turn_2f() -> dict[str, Any]:
++    """POS-3: Workshop L-turn stair (2 flights x 1.6m wide x 2.4m long + 1.6x1.6 mid + 2 end landings = 15.36 m^2 >> 7.2 m^2)."""
++    return {
++        "bldg_id": "pos-workshop-l-2f",
++        "ground_elevation_m": 0.0,
++        "levels": [
++            {
++                "level_index": 0, "elevation_m": 0.0, "floor_height_m": 4.8, "slab_thickness_m": 0.4,
++                "footprint_xz": [0.0, 10.0, 0.0, 10.0],
++                "zones": [{"id": "w0-floor", "role": "workshop", "bounds_xz": [0.0, 10.0, 0.0, 10.0]}],
++            },
++            {
++                "level_index": 1, "elevation_m": 4.8, "floor_height_m": 3.6, "slab_thickness_m": 0.4,
++                "footprint_xz": [0.0, 10.0, 0.0, 10.0],
++                "zones": [{"id": "w1-loft", "role": "workshop", "bounds_xz": [0.0, 10.0, 0.0, 10.0]}],
++            },
++        ],
++        "doors": [
++            {"id": "w-ext", "level_index": 0, "exterior": True, "zone_a": "w0-floor", "wall_axis": "z", "bounds_xz": [-0.2, 0.2, 1.2, 2.8], "clear_height_m": 2.4},
++        ],
++        "stairs": [
++            {
++                "id": "w-st-l",
++                "stair_type": "l_turn",
++                "from_level": 0, "to_level": 1,
++                "from_zone": "w0-floor", "to_zone": "w1-loft",
++                "risers": 12, "riser_m": 0.4, "tread_m": 0.4,
++                "flights": [
++                    {"bounds_xz": [2.4, 4.8, 1.6, 3.2], "axis": "x", "risers": 6},
++                    {"bounds_xz": [4.8, 6.4, 3.2, 5.6], "axis": "z", "risers": 6},
++                ],
++                "landings": [
++                    {"bounds_xz": [0.8, 2.4, 1.6, 3.2]},
++                    {"bounds_xz": [4.8, 6.4, 1.6, 3.2]},
++                    {"bounds_xz": [4.8, 6.4, 5.6, 7.2]},
++                ],
++            }
++        ],
++        "elevator_shafts": [],
++        "furniture": [
++            {"id": "w-bench", "level_index": 0, "zone_id": "w0-floor", "bounds_xz": [7.2, 9.2, 2.0, 4.0]},
++        ],
++    }
++
++
++def mixed_retail_residential_3f() -> dict[str, Any]:
++    """POS-4: Ground retail + upper residential accessed strictly through interior stair (no upper exterior doors)."""
++    base = office_core_switchback_3f()
++    base["bldg_id"] = "pos-mixed-retail-res-3f"
++    base["levels"][0]["zones"][2]["role"] = "retail"
++    base["levels"][1]["zones"][2]["role"] = "residential"
++    base["levels"][2]["zones"][2]["role"] = "residential"
++    return base
++
++
++def open_plan_office_2f() -> dict[str, Any]:
++    """POS-5: Open-plan 2-floor office proving no building-type hardcoding."""
++    return {
++        "bldg_id": "pos-open-office-2f",
++        "ground_elevation_m": 0.0,
++        "levels": [
++            {
++                "level_index": 0, "elevation_m": 0.0, "floor_height_m": 4.0, "slab_thickness_m": 0.4,
++                "footprint_xz": [0.0, 12.0, 0.0, 8.0],
++                "zones": [{"id": "op0", "role": "open_plan", "bounds_xz": [0.0, 12.0, 0.0, 8.0]}],
++            },
++            {
++                "level_index": 1, "elevation_m": 4.0, "floor_height_m": 4.0, "slab_thickness_m": 0.4,
++                "footprint_xz": [0.0, 12.0, 0.0, 8.0],
++                "zones": [{"id": "op1", "role": "open_plan", "bounds_xz": [0.0, 12.0, 0.0, 8.0]}],
++            },
++        ],
++        "doors": [
++            {"id": "op-ext", "level_index": 0, "exterior": True, "zone_a": "op0", "wall_axis": "x", "bounds_xz": [0.8, 2.4, -0.2, 0.2], "clear_height_m": 2.4},
++        ],
++        "stairs": [
++            {
++                "id": "op-st",
++                "stair_type": "straight",
++                "from_level": 0, "to_level": 1,
++                "from_zone": "op0", "to_zone": "op1",
++                "risers": 10, "riser_m": 0.4, "tread_m": 0.4,
++                "flights": [{"bounds_xz": [3.2, 7.2, 2.0, 3.6], "axis": "x", "risers": 10}],
++                "landings": [
++                    {"bounds_xz": [1.6, 3.2, 2.0, 3.6]},
++                    {"bounds_xz": [7.2, 8.8, 2.0, 3.6]},
++                ],
++            }
++        ],
++        "elevator_shafts": [],
++        "furniture": [],
++    }
++
++
++def positive_fixtures() -> dict[str, dict[str, Any]]:
++    return {
++        "POS-OFFICE-CORE-3F": office_core_switchback_3f(),
++        "POS-MEZZANINE-2F": mezzanine_straight_2f(),
++        "POS-WORKSHOP-L-2F": workshop_l_turn_2f(),
++        "POS-MIXED-RETAIL-RES-3F": mixed_retail_residential_3f(),
++        "POS-OPEN-OFFICE-2F": open_plan_office_2f(),
++    }
++
++
++def negative_fixtures() -> list[tuple[str, dict[str, Any], set[str]]]:
++    """Every negative counterexample across R1, R2, R3, and R4 reviews."""
++    cases: list[tuple[str, dict[str, Any], set[str]]] = []
++
++    # R1-1: Office switchback 2m wide (insufficient for 2 x 1.6m flights)
++    b = office_core_switchback_3f()
++    b["stairs"][0]["flights"][0]["bounds_xz"] = [4.0, 5.0, 3.2, 5.2]
++    b["stairs"][0]["flights"][1]["bounds_xz"] = [5.0, 6.0, 3.2, 5.2]
++    b["stairs"][0]["landings"][1]["bounds_xz"] = [4.0, 6.0, 5.2, 6.8]
++    cases.append(("NEG-R1-switchback-2m-wide", b, {"STAIR_WIDTH_TOO_NARROW"}))
++
++    # R1-2: Mezzanine straight stair 6m long for 17 risers x 0.4 = 6.8m
++    b = mezzanine_straight_2f()
++    b["stairs"][0]["flights"][0]["bounds_xz"] = [2.0, 8.0, 2.0, 3.6]
++    b["stairs"][0]["landings"][1]["bounds_xz"] = [8.0, 9.6, 2.0, 3.6]
++    cases.append(("NEG-R1-mezzanine-6m-short", b, {"STAIR_RUN_TOO_SHORT"}))
++
++    # R1-3: Workshop L-stair 4.32 m^2 insufficient
++    b = workshop_l_turn_2f()
++    b["stairs"][0]["flights"][0] = {"bounds_xz": [2.4, 3.6, 1.6, 2.8], "axis": "x", "risers": 6}
++    b["stairs"][0]["flights"][1] = {"bounds_xz": [3.6, 4.8, 2.8, 4.0], "axis": "z", "risers": 6}
++    b["stairs"][0]["landings"] = [
++        {"bounds_xz": [1.8, 2.4, 1.6, 2.8]},
++        {"bounds_xz": [3.6, 4.8, 1.6, 2.8]},
++        {"bounds_xz": [3.6, 4.8, 4.0, 4.6]},
++    ]
++    cases.append(("NEG-R1-workshop-l-4.32m2", b, {"STAIR_WIDTH_TOO_NARROW", "STAIR_RUN_TOO_SHORT", "STAIR_AREA_INSUFFICIENT"}))
++
++    # R2-1: 22-riser switchback 3.2x3.2 = 10.24 m^2 < 14.08 m^2
++    b = office_core_switchback_3f()
++    b["levels"][0]["floor_height_m"] = 8.8
++    b["levels"][1]["elevation_m"] = 8.8
++    b["levels"][2]["elevation_m"] = 12.8
++    b["stairs"][0]["risers"] = 22
++    b["stairs"][0]["flights"][0] = {"bounds_xz": [4.0, 5.6, 3.2, 4.8], "axis": "z", "risers": 11}
++    b["stairs"][0]["flights"][1] = {"bounds_xz": [5.6, 7.2, 3.2, 4.8], "axis": "z", "risers": 11}
++    b["stairs"][0]["landings"][1] = {"bounds_xz": [4.0, 7.2, 4.8, 6.4]}
++    cases.append(("NEG-R2-22riser-10.24m2", b, {"STAIR_RUN_TOO_SHORT"}))
++
++    # R2-2: 0.121 x 64 m L-stair
++    b = workshop_l_turn_2f()
++    b["levels"][0]["footprint_xz"] = [0.0, 80.0, 0.0, 80.0]
++    b["levels"][1]["footprint_xz"] = [0.0, 80.0, 0.0, 80.0]
++    b["levels"][0]["zones"][0]["bounds_xz"] = [0.0, 80.0, 0.0, 80.0]
++    b["levels"][1]["zones"][0]["bounds_xz"] = [0.0, 80.0, 0.0, 80.0]
++    b["stairs"][0]["flights"][0] = {"bounds_xz": [2.0, 34.0, 2.0, 2.121], "axis": "x", "risers": 6}
++    b["stairs"][0]["flights"][1] = {"bounds_xz": [34.0, 34.121, 2.121, 34.121], "axis": "z", "risers": 6}
++    cases.append(("NEG-R2-thin-0.121x64-l-stair", b, {"STAIR_WIDTH_TOO_NARROW"}))
++
++    # R2-3: Unknown stair type with zero footprint
++    b = mezzanine_straight_2f()
++    b["stairs"][0]["stair_type"] = "magic_teleport"
++    b["stairs"][0]["flights"] = []
++    b["stairs"][0]["landings"] = []
++    cases.append(("NEG-R2-unknown-stair-type", b, {"INVALID_STAIR_TYPE"}))
++
++    # R2-4: Stair/door/corridor 100 m outside building
++    b = mezzanine_straight_2f()
++    b["stairs"][0]["flights"][0]["bounds_xz"] = [102.0, 108.8, 2.0, 3.6]
++    b["stairs"][0]["landings"][0]["bounds_xz"] = [100.4, 102.0, 2.0, 3.6]
++    b["stairs"][0]["landings"][1]["bounds_xz"] = [108.8, 110.4, 2.0, 3.6]
++    cases.append(("NEG-R2-stair-100m-outside", b, {"STAIR_OUT_OF_FOOTPRINT"}))
++
++    # R2-5: Negative slab thickness
++    b = mezzanine_straight_2f()
++    b["levels"][0]["slab_thickness_m"] = -0.4
++    cases.append(("NEG-R2-negative-slab", b, {"INVALID_SLAB_THICKNESS"}))
++
++    # R2-6: Overlapping level elevations
++    b = mezzanine_straight_2f()
++    b["levels"][1]["elevation_m"] = 3.2
++    cases.append(("NEG-R2-level-overlap", b, {"LEVEL_ELEVATION_OVERLAP"}))
++
++    # R2-7: Upper-floor fake exterior door bypassing stairs
++    b = mezzanine_straight_2f()
++    b["stairs"] = []
++    b["doors"].append({"id": "fake-up-ext", "level_index": 1, "exterior": True, "zone_a": "m1-mezz", "wall_axis": "x", "bounds_xz": [2.0, 3.6, -0.2, 0.2], "clear_height_m": 2.4})
++    cases.append(("NEG-R2-upper-fake-ext-door", b, {"UPPER_FLOOR_EXTERIOR_DOOR", "UNREACHABLE_ZONE"}))
++
++    # R3-1: 0.01x0.01 door self-reporting width_m=1.6
++    b = mezzanine_straight_2f()
++    b["doors"][0]["bounds_xz"] = [2.0, 2.01, -0.005, 0.005]
++    b["doors"][0]["width_m"] = 1.6
++    b["doors"][0]["declared_width_m"] = 1.6
++    cases.append(("NEG-R3-door-0.01-fake-width", b, {"DOOR_WIDTH_TOO_NARROW"}))
++
++    # R3-2: Empty doors / no geometry
++    b = mezzanine_straight_2f()
++    b["doors"] = []
++    cases.append(("NEG-R3-no-geometry-door", b, {"EMPTY_DOORS", "MISSING_GROUND_EXTERIOR_DOOR"}))
++
++    # R3-3: Non-adjacent corridor separated by void
++    b = office_core_switchback_3f()
++    b["levels"][0]["zones"].append({"id": "l0-floating-corridor", "role": "corridor", "bounds_xz": [9.6, 12.0, 5.6, 8.0]})
++    cases.append(("NEG-R3-disconnected-corridor", b, {"UNREACHABLE_ZONE"}))
++
++    # R3-4: Tiny 0.01x0.01 landing far from stair
++    b = mezzanine_straight_2f()
++    b["stairs"][0]["landings"][1]["bounds_xz"] = [11.5, 11.51, 5.5, 5.51]
++    cases.append(("NEG-R3-tiny-distant-landing", b, {"LANDING_TOO_SMALL", "LANDING_DISCONNECTED"}))
++
++    # R3-5: Fractional risers 16.9
++    b = mezzanine_straight_2f()
++    b["stairs"][0]["risers"] = 16.9
++    cases.append(("NEG-R3-fractional-risers-16.9", b, {"INVALID_RISER_COUNT"}))
++
++    # R3-6: Reversed elevator shaft levels
++    b = office_core_switchback_3f()
++    b["elevator_shafts"][0]["bottom_level"] = 2
++    b["elevator_shafts"][0]["top_level"] = 0
++    cases.append(("NEG-R3-reversed-shaft-levels", b, {"INVALID_SHAFT_LEVELS"}))
++
++    # R3-7: Furniture outside building
++    b = mezzanine_straight_2f()
++    b["furniture"][0]["bounds_xz"] = [50.0, 52.0, 50.0, 52.0]
++    cases.append(("NEG-R3-furniture-outside", b, {"FURNITURE_OUT_OF_FOOTPRINT", "FURNITURE_OUT_OF_ZONE"}))
++
++    # R3-8: Overlapping zones
++    b = office_core_switchback_3f()
++    b["levels"][0]["zones"][2]["bounds_xz"] = [0.0, 5.0, 1.6, 8.0]
++    cases.append(("NEG-R3-overlapping-zones", b, {"ZONE_OVERLAP"}))
++
++    # R3-9: Underground fake exterior door
++    b = mezzanine_straight_2f()
++    b["levels"].insert(0, {
++        "level_index": -1, "elevation_m": -4.0, "floor_height_m": 4.0, "slab_thickness_m": 0.4,
++        "footprint_xz": [0.0, 12.0, 0.0, 6.0],
++        "zones": [{"id": "b-vault", "role": "basement", "bounds_xz": [0.0, 12.0, 0.0, 6.0]}],
++    })
++    b["doors"].append({"id": "b-fake-ext", "level_index": -1, "exterior": True, "zone_a": "b-vault", "wall_axis": "x", "bounds_xz": [2.0, 3.6, -0.2, 0.2], "clear_height_m": 2.4})
++    cases.append(("NEG-R3-underground-fake-ext-door", b, {"UNDERGROUND_EXTERIOR_DOOR", "UNREACHABLE_ZONE"}))
++
++    # R3-10: Non-finite zone coordinate & missing bounds (must NOT crash!)
++    b = mezzanine_straight_2f()
++    b["levels"][0]["zones"][0]["bounds_xz"] = [0.0, math.nan, 0.0, 6.0]
++    cases.append(("NEG-R3-nan-zone-bounds", b, {"INVALID_ZONE_BOUNDS"}))
++
++    b = mezzanine_straight_2f()
++    del b["levels"][0]["zones"][0]["bounds_xz"]
++    cases.append(("NEG-R3-missing-zone-bounds", b, {"INVALID_ZONE_BOUNDS"}))
++
++    # R4-1: Interior door references nonexistent zone
++    b = office_core_switchback_3f()
++    b["doors"][1]["zone_b"] = "ghost-zone"
++    cases.append(("NEG-R4-door-missing-zone", b, {"UNKNOWN_ZONE"}))
++
++    # R4-2: Stair does not intersect actual from_zone
++    b = office_core_switchback_3f()
++    b["stairs"][0]["from_zone"] = "l0-west-lobby"
++    # bottom landing is [4.0, 5.6, 1.6, 3.2]; west-lobby is [0.0, 4.0, 1.6, 8.0] (1.6m edge touch along x=4.0!)
++    # Shift west-lobby to [0.0, 3.6, 1.6, 8.0] so stair is genuinely disconnected from from_zone
++    b["levels"][0]["zones"][2]["bounds_xz"] = [0.0, 3.6, 1.6, 8.0]
++    cases.append(("NEG-R4-stair-disconnected-from-zone", b, {"STAIR_NOT_CONNECTED_TO_FROM_ZONE"}))
++
++    # R4-3: Missing landings list
++    b = mezzanine_straight_2f()
++    b["stairs"][0]["landings"] = []
++    cases.append(("NEG-R4-missing-landing", b, {"MISSING_LANDING"}))
++
++    # R4-4: Valid shaft levels but shaft 100m outside building
++    b = office_core_switchback_3f()
++    b["elevator_shafts"][0]["bounds_xz"] = [110.0, 112.0, 1.6, 3.6]
++    cases.append(("NEG-R4-shaft-100m-outside", b, {"SHAFT_OUT_OF_FOOTPRINT"}))
++
++    # R4-5: Door aperture width 0.01 m while perpendicular depth is 1.6 m, self-reporting width_m=1.6
++    b = office_core_switchback_3f()
++    b["doors"][0]["wall_axis"] = "x"
++    b["doors"][0]["bounds_xz"] = [1.5, 1.51, -0.8, 0.8]
++    b["doors"][0]["width_m"] = 1.6
++    b["doors"][0]["declared_width_m"] = 1.6
++    cases.append(("NEG-R4-door-0.01-width-1.6-depth", b, {"DOOR_WIDTH_TOO_NARROW"}))
++
++    # R4-6: Self-reported reachable=True bypassing disconnected upper level
++    b = mezzanine_straight_2f()
++    b["stairs"] = []
++    b["reachable"] = True
++    b["graph"] = {"m0-hall": ["m1-mezz"]}
++    cases.append(("NEG-R4-fake-self-reported-graph", b, {"UNREACHABLE_ZONE"}))
++
++    return cases
+diff --git a/tools/vw_interior_circulation_178/validator.py b/tools/vw_interior_circulation_178/validator.py
+new file mode 100644
+index 0000000..3257762
+--- /dev/null
++++ b/tools/vw_interior_circulation_178/validator.py
+@@ -0,0 +1,1226 @@
++"""[VW-178] Geometry-driven offline validator for multi-level interior layouts,
++stairs, landings, doors, corridors, elevator shafts, and furniture anchors.
++
++Ground truth references (read-only baseline 7a505cc):
++- engine/ward_interiors.py: CELL = 0.4 m
++- engine/room_furniture_planner.py: default clearances (1.2 m - 1.6 m)
++- engine/world_game.py: PLAYER_RADIUS = 0.55 m (diameter 1.10 m)
++- engine/web_movement.py: blocked(..., radius=0.55, height=1.8), _MAX_STEP = 0.6 m
++- engine/voxel_scale_tiers.py: ENV_MAX_SCALE = 6.0 m (byte 17 = 0.4 m exact)
++
++All connectivity, door widths, stair spans, landing intersections, shaft bounds,
++and furniture ownership are recomputed strictly from actual geometry. Self-reported
++reachability graphs, declared widths, or declared exterior flags are ignored.
++Never mutates input payloads and never raises on malformed user inputs.
++"""
++from __future__ import annotations
++
++from collections import deque
++from dataclasses import dataclass
++import math
++from typing import Any
++
++EPS = 1e-6
++STAIR_TYPES = frozenset({"straight", "l_turn", "switchback"})
++ALLOWED_ZONE_ROLES = frozenset({
++    "lobby", "corridor", "room", "retail", "office", "residential",
++    "workshop", "core", "open_plan", "mezzanine", "basement", "utility",
++})
++ALLOWED_WALL_AXES = frozenset({"x", "z"})
++# Fields that are untrusted self-reports; accepted as metadata if present only
++# to record ignored claims, never trusted for pass/fail decisions.
++UNTRUSTED_SELF_REPORT_KEYS = frozenset({
++    "reachable", "graph", "connections", "edges", "declared_width_m",
++    "width_m", "declared_area_m2", "area_m2", "is_reachable", "path",
++    "declared_exterior",
++})
++
++
++@dataclass(frozen=True)
++class CirculationRules:
++    cell_size_m: float = 0.4
++    player_radius_m: float = 0.55
++    player_height_m: float = 1.8
++    min_door_width_m: float = 1.2
++    min_door_height_m: float = 2.0
++    max_wall_thickness_m: float = 0.8
++    min_corridor_width_m: float = 1.6
++    min_stair_flight_width_m: float = 1.6
++    min_stair_landing_depth_m: float = 1.6
++    min_tread_m: float = 0.4
++    max_riser_m: float = 0.4
++    min_riser_m: float = 0.1
++    min_l_stair_area_m2: float = 7.2
++    min_shaft_width_m: float = 1.6
++    min_shaft_depth_m: float = 1.6
++    min_slab_thickness_m: float = 0.2
++    min_level_clear_height_m: float = 2.2
++    max_ground_grade_delta_m: float = 0.05
++
++
++DEFAULT_RULES = CirculationRules()
++
++
++def _is_num(value: Any) -> bool:
++    if isinstance(value, bool) or not isinstance(value, (int, float)):
++        return False
++    try:
++        return math.isfinite(float(value))
++    except (OverflowError, ValueError):
++        return False
++
++
++def _is_strict_int(value: Any) -> bool:
++    return type(value) is int
++
++
++def _parse_rect(value: Any) -> tuple[float, float, float, float] | None:
++    """Parse [x0, x1, z0, z1] requiring strict finite numbers and x1 > x0, z1 > z0."""
++    if not isinstance(value, (list, tuple)) or len(value) != 4:
++        return None
++    if not all(_is_num(v) for v in value):
++        return None
++    x0, x1, z0, z1 = (float(v) for v in value)
++    if x1 <= x0 + EPS or z1 <= z0 + EPS:
++        return None
++    return (x0, x1, z0, z1)
++
++
++def _rect_area(r: tuple[float, float, float, float]) -> float:
++    return (r[1] - r[0]) * (r[3] - r[2])
++
++
++def _rect_contains(outer: tuple[float, float, float, float], inner: tuple[float, float, float, float], eps: float = EPS) -> bool:
++    return (
++        inner[0] >= outer[0] - eps
++        and inner[1] <= outer[1] + eps
++        and inner[2] >= outer[2] - eps
++        and inner[3] <= outer[3] + eps
++    )
++
++
++def _rects_overlap_area(a: tuple[float, float, float, float], b: tuple[float, float, float, float], eps: float = EPS) -> bool:
++    """True if rectangles share positive 2D interior area (> eps in both axes)."""
++    return (
++        min(a[1], b[1]) - max(a[0], b[0]) > eps
++        and min(a[3], b[3]) - max(a[2], b[2]) > eps
++    )
++
++
++def _shared_boundary_segment(
++    a: tuple[float, float, float, float],
++    b: tuple[float, float, float, float],
++    eps: float = EPS,
++) -> tuple[str, float, float, float] | None:
++    """If rectangles A and B share a collinear boundary edge, return (axis, fixed_coord, lo, hi).
++
++    axis='x' means the edge runs along X at fixed z=fixed_coord, spanning [lo, hi] in X.
++    axis='z' means the edge runs along Z at fixed x=fixed_coord, spanning [lo, hi] in Z.
++    """
++    # Check Z-constant shared edge (edge runs along X)
++    ox = min(a[1], b[1]) - max(a[0], b[0])
++    if ox > eps:
++        lo_x, hi_x = max(a[0], b[0]), min(a[1], b[1])
++        if abs(a[3] - b[2]) <= eps:
++            return ("x", a[3], lo_x, hi_x)
++        if abs(b[3] - a[2]) <= eps:
++            return ("x", b[3], lo_x, hi_x)
++    # Check X-constant shared edge (edge runs along Z)
++    oz = min(a[3], b[3]) - max(a[2], b[2])
++    if oz > eps:
++        lo_z, hi_z = max(a[2], b[2]), min(a[3], b[3])
++        if abs(a[1] - b[0]) <= eps:
++            return ("z", a[1], lo_z, hi_z)
++        if abs(b[1] - a[0]) <= eps:
++            return ("z", b[1], lo_z, hi_z)
++    return None
++
++
++def _rect_touches_rect_length(
++    a: tuple[float, float, float, float],
++    b: tuple[float, float, float, float],
++    eps: float = EPS,
++) -> float:
++    """Length of shared edge if touching, or min overlap span if intersecting, else 0."""
++    ox = min(a[1], b[1]) - max(a[0], b[0])
++    oz = min(a[3], b[3]) - max(a[2], b[2])
++    if ox > eps and oz > eps:
++        return max(ox, oz)
++    seg = _shared_boundary_segment(a, b, eps)
++    if seg is not None:
++        return seg[3] - seg[2]
++    return 0.0
++
++
++def _shared_edge_with_zone(
++    landing: tuple[float, float, float, float],
++    zone: tuple[float, float, float, float],
++    eps: float = EPS,
++) -> float:
++    """Effective access width between a stair landing and a zone.
++
++    If landing is inside or overlaps zone, return the shorter overlap dimension
++    (representing the minimum walkable contact opening); if abutting along an
++    edge, return the shared edge length; otherwise 0.0.
++    """
++    ox = min(landing[1], zone[1]) - max(landing[0], zone[0])
++    oz = min(landing[3], zone[3]) - max(landing[2], zone[2])
++    if ox > eps and oz > eps:
++        return min(ox, oz)
++    seg = _shared_boundary_segment(landing, zone, eps)
++    if seg is not None:
++        return seg[3] - seg[2]
++    return 0.0
++
++
++def _door_on_footprint_edge(
++    door: tuple[float, float, float, float],
++    footprint: tuple[float, float, float, float],
++    zone: tuple[float, float, float, float],
++    wall_axis: str | None,
++    max_thickness: float,
++    eps: float = EPS,
++) -> tuple[bool, float, str | None, str]:
++    """Check whether door lies on an exterior edge of footprint, bridging zone to outside.
++
++    Returns (valid, clear_width_along_edge, detected_axis, reason).
++    Never uses max(dx, dz) — clear width is strictly the span PARALLEL to the host edge.
++    """
++    fx0, fx1, fz0, fz1 = footprint
++    dx0, dx1, dz0, dz1 = door
++    candidates: list[tuple[str, float, float]] = []  # (axis, clear_w, thickness)
++
++    # North/South edges run along X (wall_axis == 'x')
++    # South edge z = fz0
++    if dz0 <= fz0 + eps and dz1 >= fz0 - eps and abs(zone[2] - fz0) <= eps:
++        ov_x = min(dx1, zone[1], fx1) - max(dx0, zone[0], fx0)
++        if dx0 >= fx0 - eps and dx1 <= fx1 + eps and ov_x > eps:
++            candidates.append(("x", ov_x, dz1 - dz0))
++    # North edge z = fz1
++    if dz0 <= fz1 + eps and dz1 >= fz1 - eps and abs(zone[3] - fz1) <= eps:
++        ov_x = min(dx1, zone[1], fx1) - max(dx0, zone[0], fx0)
++        if dx0 >= fx0 - eps and dx1 <= fx1 + eps and ov_x > eps:
++            candidates.append(("x", ov_x, dz1 - dz0))
++    # West edge x = fx0 (runs along Z, wall_axis == 'z')
++    if dx0 <= fx0 + eps and dx1 >= fx0 - eps and abs(zone[0] - fx0) <= eps:
++        ov_z = min(dz1, zone[3], fz1) - max(dz0, zone[2], fz0)
++        if dz0 >= fz0 - eps and dz1 <= fz1 + eps and ov_z > eps:
++            candidates.append(("z", ov_z, dx1 - dx0))
++    # East edge x = fx1 (runs along Z, wall_axis == 'z')
++    if dx0 <= fx1 + eps and dx1 >= fx1 - eps and abs(zone[1] - fx1) <= eps:
++        ov_z = min(dz1, zone[3], fz1) - max(dz0, zone[2], fz0)
++        if dz0 >= fz0 - eps and dz1 <= fz1 + eps and ov_z > eps:
++            candidates.append(("z", ov_z, dx1 - dx0))
++
++    if not candidates:
++        return (False, 0.0, None, "door does not sit on an exterior footprint edge touching zone")
++    if wall_axis is not None:
++        matched = [c for c in candidates if c[0] == wall_axis]
++        if not matched:
++            return (False, 0.0, candidates[0][0], f"door wall_axis={wall_axis!r} does not match host edge axis {candidates[0][0]!r}")
++        candidates = matched
++    # Pick candidate with minimal thickness (reject suspiciously wide depth masquerading as width)
++    axis, clear_w, thickness = min(candidates, key=lambda c: c[2])
++    if thickness <= eps or thickness > max_thickness + eps:
++        return (False, clear_w, axis, f"door thickness {thickness:.4f} m outside (0, {max_thickness}]")
++    return (True, clear_w, axis, "")
++
++
++def _door_on_interior_edge(
++    door: tuple[float, float, float, float],
++    zone_a: tuple[float, float, float, float],
++    zone_b: tuple[float, float, float, float],
++    wall_axis: str | None,
++    max_thickness: float,
++    eps: float = EPS,
++) -> tuple[bool, float, str | None, str]:
++    """Validate an interior door strictly against the shared boundary edge of zone_a and zone_b.
++
++    Clear passage width is strictly the door overlap ALONG the shared boundary edge,
++    never the perpendicular wall thickness / depth.
++    """
++    seg = _shared_boundary_segment(zone_a, zone_b, eps)
++    if seg is None:
++        return (False, 0.0, None, "zones do not share a collinear boundary edge")
++    axis, coord, seg_lo, seg_hi = seg
++    if wall_axis is not None and wall_axis != axis:
++        return (False, 0.0, axis, f"door wall_axis={wall_axis!r} mismatches shared boundary axis {axis!r}")
++    dx0, dx1, dz0, dz1 = door
++    if axis == "x":
++        # Shared edge runs along X at z=coord; door must straddle or touch z=coord
++        # and have width along X computed strictly within [seg_lo, seg_hi].
++        ov_lo, ov_hi = max(dx0, seg_lo), min(dx1, seg_hi)
++        if dx0 < seg_lo - eps or dx1 > seg_hi + eps:
++            return (False, 0.0, axis, "door extends beyond shared boundary segment along X")
++        clear_w = ov_hi - ov_lo
++        thickness = dz1 - dz0
++        spans_edge = (dz0 <= coord + eps and dz1 >= coord - eps)
++        touches_a = _rects_overlap_area(door, zone_a, eps) or abs(dz0 - zone_a[3]) <= eps or abs(dz1 - zone_a[2]) <= eps
++        touches_b = _rects_overlap_area(door, zone_b, eps) or abs(dz0 - zone_b[3]) <= eps or abs(dz1 - zone_b[2]) <= eps
++    else:
++        ov_lo, ov_hi = max(dz0, seg_lo), min(dz1, seg_hi)
++        if dz0 < seg_lo - eps or dz1 > seg_hi + eps:
++            return (False, 0.0, axis, "door extends beyond shared boundary segment along Z")
++        clear_w = ov_hi - ov_lo
++        thickness = dx1 - dx0
++        spans_edge = (dx0 <= coord + eps and dx1 >= coord - eps)
++        touches_a = _rects_overlap_area(door, zone_a, eps) or abs(dx0 - zone_a[1]) <= eps or abs(dx1 - zone_a[0]) <= eps
++        touches_b = _rects_overlap_area(door, zone_b, eps) or abs(dx0 - zone_b[1]) <= eps or abs(dx1 - zone_b[0]) <= eps
++
++    if not (spans_edge and touches_a and touches_b):
++        return (False, 0.0, axis, "door does not bridge across the shared boundary edge between both zones")
++    if clear_w <= eps:
++        return (False, 0.0, axis, "door clear width along shared edge is non-positive")
++    if thickness <= eps or thickness > max_thickness + eps:
++        return (False, clear_w, axis, f"door thickness {thickness:.4f} m outside (0, {max_thickness}]")
++    return (True, clear_w, axis, "")
++
++
++def _validate_flight_and_landing_contact(
++    flight: tuple[float, float, float, float],
++    axis: str,
++    landing: tuple[float, float, float, float],
++    expected_side: str | None = None,
++    eps: float = EPS,
++) -> tuple[bool, str | None, float]:
++    """Check flight meets landing squarely along its full cross-axis width.
++
++    expected_side in {'neg', 'pos', None}: whether landing is at the low ('neg') or
++    high ('pos') end of the flight along `axis`.
++    Returns (ok, side, contact_width).
++    """
++    fx0, fx1, fz0, fz1 = flight
++    lx0, lx1, lz0, lz1 = landing
++    if axis == "x":
++        f_w = fz1 - fz0
++        ov_w = min(fz1, lz1) - max(fz0, lz0)
++        if abs(fx0 - lx1) <= eps and ov_w >= f_w - eps:
++            side = "neg"
++        elif abs(fx1 - lx0) <= eps and ov_w >= f_w - eps:
++            side = "pos"
++        else:
++            return (False, None, 0.0)
++    else:
++        f_w = fx1 - fx0
++        ov_w = min(fx1, lx1) - max(fx0, lx0)
++        if abs(fz0 - lz1) <= eps and ov_w >= f_w - eps:
++            side = "neg"
++        elif abs(fz1 - lz0) <= eps and ov_w >= f_w - eps:
++            side = "pos"
++        else:
++            return (False, None, 0.0)
++    if expected_side is not None and side != expected_side:
++        return (False, side, ov_w)
++    return (True, side, ov_w)
++
++
++def _rect_axis_dims(rect: tuple[float, float, float, float], axis: str) -> tuple[float, float]:
++    """Return (length_along_axis, width_perpendicular_to_axis)."""
++    dx = rect[1] - rect[0]
++    dz = rect[3] - rect[2]
++    return (dx, dz) if axis == "x" else (dz, dx)
++
++
++def _rect_perp_interval(rect: tuple[float, float, float, float], axis: str) -> tuple[float, float]:
++    return (rect[2], rect[3]) if axis == "x" else (rect[0], rect[1])
++
++
++def validate_building_layout(
++    payload: dict[str, Any],
++    *,
++    rules: CirculationRules = DEFAULT_RULES,
++) -> dict[str, Any]:
++    """Validate a multi-level building circulation contract purely from geometry."""
++    errors: list[dict[str, Any]] = []
++    warnings: list[dict[str, Any]] = []
++    ignored_claims: list[str] = []
++
++    def err(code: str, msg: str, **extra: Any) -> None:
++        rec = {"code": code, "message": msg}
++        rec.update(extra)
++        errors.append(rec)
++
++    def scan_untrusted(obj: Any, path: str) -> None:
++        if isinstance(obj, dict):
++            for k in sorted(obj):
++                if k in UNTRUSTED_SELF_REPORT_KEYS:
++                    ignored_claims.append(f"{path}.{k}")
++
++    if not isinstance(payload, dict):
++        err("INVALID_ROOT", "payload must be a JSON object")
++        return {
++            "accepted": False,
++            "status": "REJECT",
++            "runtime_status": "WAIT_INPUT",
++            "errors": errors,
++            "warnings": warnings,
++            "ignored_self_reports": ignored_claims,
++            "computed": {},
++        }
++
++    scan_untrusted(payload, "root")
++    bldg_id = payload.get("bldg_id")
++    if not isinstance(bldg_id, str) or not bldg_id.strip():
++        err("INVALID_BUILDING_ID", "bldg_id must be a non-empty string")
++
++    ground_elevation_m = payload.get("ground_elevation_m", 0.0)
++    if not _is_num(ground_elevation_m):
++        err("INVALID_GROUND_ELEVATION", "ground_elevation_m must be finite")
++        ground_elevation_m = 0.0
++    else:
++        ground_elevation_m = float(ground_elevation_m)
++
++    # Validate rules sanity
++    if not _is_num(rules.min_door_width_m) or rules.min_door_width_m < 2.0 * rules.player_radius_m - EPS:
++        err("INVALID_RULES", "min_door_width_m cannot be smaller than player collision diameter")
++    if not _is_num(rules.min_stair_flight_width_m) or rules.min_stair_flight_width_m <= 0:
++        err("INVALID_RULES", "min_stair_flight_width_m must be positive")
++
++    # 1. Levels
++    raw_levels = payload.get("levels")
++    if not isinstance(raw_levels, list) or len(raw_levels) == 0:
++        err("EMPTY_LEVELS", "levels must be a non-empty list")
++        raw_levels = []
++
++    levels: dict[int, dict[str, Any]] = {}
++    zones_by_level: dict[int, dict[str, dict[str, Any]]] = {}
++    seen_zone_ids_global: set[str] = set()
++
++    for i, lv in enumerate(raw_levels):
++        if not isinstance(lv, dict):
++            err("INVALID_LEVEL", f"levels[{i}] must be an object")
++            continue
++        scan_untrusted(lv, f"levels[{i}]")
++        idx = lv.get("level_index")
++        if not _is_strict_int(idx):
++            err("INVALID_LEVEL_INDEX", f"levels[{i}].level_index must be a strict int (not bool/float)")
++            continue
++        if idx in levels:
++            err("DUPLICATE_LEVEL_INDEX", f"duplicate level_index {idx}", level_index=idx)
++            continue
++        elev = lv.get("elevation_m")
++        f2f = lv.get("floor_height_m")
++        slab = lv.get("slab_thickness_m")
++        fp = _parse_rect(lv.get("footprint_xz"))
++        if not _is_num(elev):
++            err("INVALID_ELEVATION", "elevation_m must be finite", level_index=idx)
++            continue
++        if not _is_num(f2f) or float(f2f) <= 0.0:
++            err("INVALID_FLOOR_HEIGHT", "floor_height_m must be finite and > 0", level_index=idx)
++            continue
++        if not _is_num(slab) or float(slab) < rules.min_slab_thickness_m - EPS:
++            err("INVALID_SLAB_THICKNESS", f"slab_thickness_m must be finite and >= {rules.min_slab_thickness_m}", level_index=idx)
++            continue
++        if fp is None:
++            err("INVALID_FOOTPRINT", "footprint_xz must be [x0, x1, z0, z1] with finite x1>x0, z1>z0", level_index=idx)
++            continue
++
++        elev_f, f2f_f, slab_f = float(elev), float(f2f), float(slab)
++        clear_h = f2f_f - slab_f
++        if clear_h < rules.min_level_clear_height_m - EPS:
++            err(
++                "INSUFFICIENT_CLEAR_HEIGHT",
++                f"level {idx} clear height {clear_h:.4f} m < {rules.min_level_clear_height_m} m",
++                level_index=idx,
++            )
++
++        lv_rec = {
++            "level_index": idx,
++            "elevation_m": elev_f,
++            "floor_height_m": f2f_f,
++            "slab_thickness_m": slab_f,
++            "clear_height_m": clear_h,
++            "footprint_xz": fp,
++            "ground_grade_m": float(lv["ground_grade_m"]) if _is_num(lv.get("ground_grade_m")) else None,
++        }
++        if "ground_grade_m" in lv and lv["ground_grade_m"] is not None and not _is_num(lv["ground_grade_m"]):
++            err("INVALID_GROUND_GRADE", "ground_grade_m must be finite", level_index=idx)
++        levels[idx] = lv_rec
++        zones_by_level[idx] = {}
++
++        # Zones on this level
++        raw_zones = lv.get("zones")
++        if not isinstance(raw_zones, list) or len(raw_zones) == 0:
++            err("EMPTY_ZONES", f"level {idx} must declare at least one zone", level_index=idx)
++            continue
++        level_zone_list: list[tuple[str, tuple[float, float, float, float]]] = []
++        for j, z in enumerate(raw_zones):
++            if not isinstance(z, dict):
++                err("INVALID_ZONE", f"level {idx} zones[{j}] must be an object", level_index=idx)
++                continue
++            scan_untrusted(z, f"levels[{idx}].zones[{j}]")
++            zid = z.get("id")
++            if not isinstance(zid, str) or not zid.strip():
++                err("INVALID_ZONE_ID", f"level {idx} zones[{j}].id must be non-empty string", level_index=idx)
++                continue
++            if zid in zones_by_level[idx] or zid in seen_zone_ids_global:
++                err("DUPLICATE_ZONE_ID", f"duplicate zone id {zid!r}", level_index=idx, zone_id=zid)
++                continue
++            role = z.get("role")
++            if not isinstance(role, str) or role not in ALLOWED_ZONE_ROLES:
++                err("INVALID_ZONE_ROLE", f"unsupported zone role {role!r}", level_index=idx, zone_id=zid)
++                continue
++            zrect = _parse_rect(z.get("bounds_xz"))
++            if zrect is None:
++                err("INVALID_ZONE_BOUNDS", f"zone {zid!r} missing valid finite bounds_xz", level_index=idx, zone_id=zid)
++                continue
++            if not _rect_contains(fp, zrect):
++                err("ZONE_OUT_OF_FOOTPRINT", f"zone {zid!r} extends outside level {idx} footprint", level_index=idx, zone_id=zid)
++            if role == "corridor":
++                min_dim = min(zrect[1] - zrect[0], zrect[3] - zrect[2])
++                if min_dim < rules.min_corridor_width_m - EPS:
++                    err(
++                        "CORRIDOR_TOO_NARROW",
++                        f"corridor {zid!r} min width {min_dim:.4f} m < {rules.min_corridor_width_m} m",
++                        level_index=idx,
++                        zone_id=zid,
++                    )
++            for other_id, other_rect in level_zone_list:
++                if _rects_overlap_area(zrect, other_rect):
++                    err(
++                        "ZONE_OVERLAP",
++                        f"zone {zid!r} overlaps zone {other_id!r} on level {idx}",
++                        level_index=idx,
++                        zone_id=zid,
++                        other_zone_id=other_id,
++                    )
++            level_zone_list.append((zid, zrect))
++            seen_zone_ids_global.add(zid)
++            zones_by_level[idx][zid] = {"id": zid, "role": role, "bounds_xz": zrect, "level_index": idx}
++
++    # Check consecutive level indices & strictly non-overlapping elevations
++    sorted_indices = sorted(levels)
++    if sorted_indices:
++        expected_seq = list(range(sorted_indices[0], sorted_indices[-1] + 1))
++        if sorted_indices != expected_seq:
++            err("NON_CONTIGUOUS_LEVELS", f"level_index sequence {sorted_indices} has gaps")
++        if 0 not in levels:
++            err("MISSING_GROUND_LEVEL", "level_index 0 (ground level) is required")
++        for a_idx, b_idx in zip(sorted_indices, sorted_indices[1:]):
++            la, lb = levels[a_idx], levels[b_idx]
++            if lb["elevation_m"] <= la["elevation_m"] + EPS:
++                err(
++                    "LEVEL_ELEVATION_NOT_INCREASING",
++                    f"level {b_idx} elevation {lb['elevation_m']} <= level {a_idx} elevation {la['elevation_m']}",
++                )
++            elif la["elevation_m"] + la["floor_height_m"] > lb["elevation_m"] + EPS:
++                err(
++                    "LEVEL_ELEVATION_OVERLAP",
++                    f"level {a_idx} top {la['elevation_m'] + la['floor_height_m']:.4f} overlaps level {b_idx} base {lb['elevation_m']:.4f}",
++                )
++            elif abs((la["elevation_m"] + la["floor_height_m"]) - lb["elevation_m"]) > EPS:
++                err(
++                    "LEVEL_ELEVATION_GAP",
++                    f"vertical gap between level {a_idx} top and level {b_idx} base",
++                )
++
++    # 2. Doors (recompute actual clear width strictly along shared/exterior wall edge)
++    raw_doors = payload.get("doors")
++    if not isinstance(raw_doors, list) or len(raw_doors) == 0:
++        err("EMPTY_DOORS", "doors must be a non-empty list with real geometry")
++        raw_doors = []
++
++    seen_door_ids: set[str] = set()
++    valid_door_rects_by_level: dict[int, list[tuple[str, tuple[float, float, float, float]]]] = {k: [] for k in levels}
++    adj: dict[tuple[str, ...], set[tuple[str, ...]]] = {
++        ("EXTERIOR", "ground"): set()
++    }
++    for l_idx, zmap in zones_by_level.items():
++        for zid in zmap:
++            adj[("ZONE", str(l_idx), zid)] = set()
++
++    ground_exterior_doors: list[str] = []
++    computed_doors: list[dict[str, Any]] = []
++
++    for i, d in enumerate(raw_doors):
++        if not isinstance(d, dict):
++            err("INVALID_DOOR", f"doors[{i}] must be an object")
++            continue
++        scan_untrusted(d, f"doors[{i}]")
++        did = d.get("id")
++        if not isinstance(did, str) or not did.strip():
++            err("INVALID_DOOR_ID", f"doors[{i}].id must be non-empty string")
++            continue
++        if did in seen_door_ids:
++            err("DUPLICATE_DOOR_ID", f"duplicate door id {did!r}", door_id=did)
++            continue
++        seen_door_ids.add(did)
++
++        l_idx = d.get("level_index")
++        if not _is_strict_int(l_idx) or l_idx not in levels:
++            err("INVALID_DOOR_LEVEL", f"door {did!r} references invalid level {l_idx!r}", door_id=did)
++            continue
++        lv = levels[l_idx]
++        drect = _parse_rect(d.get("bounds_xz"))
++        if drect is None:
++            err("INVALID_DOOR_BOUNDS", f"door {did!r} missing valid finite bounds_xz", door_id=did)
++            continue
++        clear_h = d.get("clear_height_m")
++        if not _is_num(clear_h) or float(clear_h) < rules.min_door_height_m - EPS:
++            err("DOOR_HEIGHT_TOO_LOW", f"door {did!r} clear_height_m invalid or < {rules.min_door_height_m}", door_id=did)
++            continue
++        if float(clear_h) > lv["clear_height_m"] + EPS:
++            err("DOOR_EXCEEDS_LEVEL_HEIGHT", f"door {did!r} clear_height_m exceeds level clear height", door_id=did)
++            continue
++
++        wall_axis = d.get("wall_axis")
++        if wall_axis is not None and (not isinstance(wall_axis, str) or wall_axis not in ALLOWED_WALL_AXES):
++            err("INVALID_WALL_AXIS", f"door {did!r} wall_axis must be 'x' or 'z'", door_id=did)
++            continue
++
++        is_ext = d.get("exterior")
++        if type(is_ext) is not bool:
++            err("INVALID_DOOR_EXTERIOR_FLAG", f"door {did!r} exterior must be a strict bool", door_id=did)
++            continue
++
++        # Check door lies near/inside level footprint (no 100m outside doors)
++        fp = lv["footprint_xz"]
++        fp_pad = (fp[0] - rules.max_wall_thickness_m, fp[1] + rules.max_wall_thickness_m,
++                  fp[2] - rules.max_wall_thickness_m, fp[3] + rules.max_wall_thickness_m)
++        if not _rect_contains(fp_pad, drect):
++            err("DOOR_OUT_OF_FOOTPRINT", f"door {did!r} lies far outside level {l_idx} footprint", door_id=did)
++            continue
++
++        zmap = zones_by_level[l_idx]
++        if is_ext:
++            za = d.get("zone_a")
++            zb = d.get("zone_b")
++            if zb not in (None, "EXTERIOR"):
++                err("INVALID_EXTERIOR_DOOR_TARGET", f"exterior door {did!r} must have zone_b=None or 'EXTERIOR'", door_id=did)
++                continue
++            if not isinstance(za, str) or za not in zmap:
++                err("UNKNOWN_ZONE", f"exterior door {did!r} references missing zone {za!r} on level {l_idx}", door_id=did)
++                continue
++            # Upper-floor fake exterior doors strictly rejected.
++            if l_idx > 0:
++                err(
++                    "UPPER_FLOOR_EXTERIOR_DOOR",
++                    f"door {did!r} on upper level {l_idx} cannot claim direct ground exterior egress",
++                    door_id=did,
++                    level_index=l_idx,
++                )
++                continue
++            # Underground fake exterior doors rejected unless level elevation matches explicit ground grade.
++            if l_idx < 0 or lv["elevation_m"] < ground_elevation_m - rules.max_ground_grade_delta_m:
++                err(
++                    "UNDERGROUND_EXTERIOR_DOOR",
++                    f"door {did!r} on basement/subgrade level {l_idx} (y={lv['elevation_m']}) cannot act as ground exterior door",
++                    door_id=did,
++                    level_index=l_idx,
++                )
++                continue
++            if abs(lv["elevation_m"] - ground_elevation_m) > rules.max_ground_grade_delta_m:
++                err(
++                    "EXTERIOR_DOOR_OFF_GRADE",
++                    f"door {did!r} level elevation {lv['elevation_m']} differs from ground {ground_elevation_m}",
++                    door_id=did,
++                )
++                continue
++            ok, clear_w, det_axis, reason = _door_on_footprint_edge(
++                drect, fp, zmap[za]["bounds_xz"], wall_axis, rules.max_wall_thickness_m
++            )
++            if not ok:
++                err("DOOR_NOT_ON_EXTERIOR_EDGE", f"door {did!r}: {reason}", door_id=did)
++                if det_axis is not None and clear_w < rules.min_door_width_m - EPS:
++                    err(
++                        "DOOR_WIDTH_TOO_NARROW",
++                        f"door {did!r} computed clear width along wall ({det_axis}) = {clear_w:.4f} m < {rules.min_door_width_m} m",
++                        door_id=did,
++                        computed_clear_width_m=round(clear_w, 6),
++                    )
++                continue
++            if clear_w < rules.min_door_width_m - EPS:
++                err(
++                    "DOOR_WIDTH_TOO_NARROW",
++                    f"door {did!r} computed clear width along wall ({det_axis}) = {clear_w:.4f} m < {rules.min_door_width_m} m",
++                    door_id=did,
++                    computed_clear_width_m=round(clear_w, 6),
++                )
++                continue
++            node_a = ("ZONE", str(l_idx), za)
++            adj[("EXTERIOR", "ground")].add(node_a)
++            adj[node_a].add(("EXTERIOR", "ground"))
++            ground_exterior_doors.append(did)
++            valid_door_rects_by_level[l_idx].append((did, drect))
++            computed_doors.append({
++                "id": did, "level_index": l_idx, "exterior": True,
++                "wall_axis": det_axis, "computed_clear_width_m": round(clear_w, 6),
++                "zone_a": za, "zone_b": "EXTERIOR",
++            })
++        else:
++            za = d.get("zone_a")
++            zb = d.get("zone_b")
++            if not isinstance(za, str) or za not in zmap:
++                err("UNKNOWN_ZONE", f"interior door {did!r} references missing zone_a {za!r} on level {l_idx}", door_id=did)
++                continue
++            if not isinstance(zb, str) or zb not in zmap:
++                err("UNKNOWN_ZONE", f"interior door {did!r} references missing zone_b {zb!r} on level {l_idx}", door_id=did)
++                continue
++            if za == zb:
++                err("SELF_CONNECTING_DOOR", f"door {did!r} connects zone {za!r} to itself", door_id=did)
++                continue
++            if not _rect_contains(fp, drect):
++                err("DOOR_OUT_OF_FOOTPRINT", f"interior door {did!r} extends outside level {l_idx} footprint", door_id=did)
++                continue
++            ok, clear_w, det_axis, reason = _door_on_interior_edge(
++                drect, zmap[za]["bounds_xz"], zmap[zb]["bounds_xz"], wall_axis, rules.max_wall_thickness_m
++            )
++            if not ok:
++                err("DOOR_ZONE_DISCONNECTED", f"door {did!r}: {reason}", door_id=did)
++                if det_axis is not None and clear_w > 0.0 and clear_w < rules.min_door_width_m - EPS:
++                    err(
++                        "DOOR_WIDTH_TOO_NARROW",
++                        f"door {did!r} computed clear width along wall ({det_axis}) = {clear_w:.4f} m < {rules.min_door_width_m} m",
++                        door_id=did,
++                        computed_clear_width_m=round(clear_w, 6),
++                    )
++                continue
++            if clear_w < rules.min_door_width_m - EPS:
++                err(
++                    "DOOR_WIDTH_TOO_NARROW",
++                    f"door {did!r} computed clear width along wall ({det_axis}) = {clear_w:.4f} m < {rules.min_door_width_m} m",
++                    door_id=did,
++                    computed_clear_width_m=round(clear_w, 6),
++                )
++                continue
++            node_a = ("ZONE", str(l_idx), za)
++            node_b = ("ZONE", str(l_idx), zb)
++            adj[node_a].add(node_b)
++            adj[node_b].add(node_a)
++            valid_door_rects_by_level[l_idx].append((did, drect))
++            computed_doors.append({
++                "id": did, "level_index": l_idx, "exterior": False,
++                "wall_axis": det_axis, "computed_clear_width_m": round(clear_w, 6),
++                "zone_a": za, "zone_b": zb,
++            })
++
++    if not ground_exterior_doors:
++        err("MISSING_GROUND_EXTERIOR_DOOR", "building must have at least one valid ground-level exterior door")
++
++    # 3. Stairs (exact flight + landing geometry, risers, tread, zone intersection)
++    raw_stairs = payload.get("stairs", [])
++    if not isinstance(raw_stairs, list):
++        err("INVALID_STAIRS", "stairs must be a list")
++        raw_stairs = []
++
++    seen_stair_ids: set[str] = set()
++    stair_rects_by_level: dict[int, list[tuple[str, tuple[float, float, float, float]]]] = {k: [] for k in levels}
++    stair_span_rects: dict[tuple[int, int], list[tuple[str, tuple[float, float, float, float]]]] = {}
++    stair_level_landing_rects: dict[int, list[tuple[str, tuple[float, float, float, float]]]] = {k: [] for k in levels}
++    computed_stairs: list[dict[str, Any]] = []
++
++    for i, st in enumerate(raw_stairs):
++        if not isinstance(st, dict):
++            err("INVALID_STAIR", f"stairs[{i}] must be an object")
++            continue
++        scan_untrusted(st, f"stairs[{i}]")
++        sid = st.get("id")
++        if not isinstance(sid, str) or not sid.strip():
++            err("INVALID_STAIR_ID", f"stairs[{i}].id must be non-empty string")
++            continue
++        if sid in seen_stair_ids:
++            err("DUPLICATE_STAIR_ID", f"duplicate stair id {sid!r}", stair_id=sid)
++            continue
++        seen_stair_ids.add(sid)
++
++        stype = st.get("stair_type")
++        if not isinstance(stype, str) or stype not in STAIR_TYPES:
++            err("INVALID_STAIR_TYPE", f"stair {sid!r} has unsupported stair_type {stype!r}", stair_id=sid)
++            continue
++
++        from_lvl = st.get("from_level")
++        to_lvl = st.get("to_level")
++        if not _is_strict_int(from_lvl) or not _is_strict_int(to_lvl):
++            err("INVALID_STAIR_LEVEL", f"stair {sid!r} level indices must be strict ints", stair_id=sid)
++            continue
++        if from_lvl not in levels or to_lvl not in levels:
++            err("UNKNOWN_STAIR_LEVEL", f"stair {sid!r} references missing level {from_lvl}->{to_lvl}", stair_id=sid)
++            continue
++        if to_lvl != from_lvl + 1:
++            err("INVALID_STAIR_SPAN", f"stair {sid!r} must connect adjacent ascending levels, got {from_lvl}->{to_lvl}", stair_id=sid)
++            continue
++
++        from_zone = st.get("from_zone")
++        to_zone = st.get("to_zone")
++        if not isinstance(from_zone, str) or from_zone not in zones_by_level[from_lvl]:
++            err("UNKNOWN_ZONE", f"stair {sid!r} from_zone {from_zone!r} missing on level {from_lvl}", stair_id=sid)
++            continue
++        if not isinstance(to_zone, str) or to_zone not in zones_by_level[to_lvl]:
++            err("UNKNOWN_ZONE", f"stair {sid!r} to_zone {to_zone!r} missing on level {to_lvl}", stair_id=sid)
++            continue
++
++        risers_total = st.get("risers")
++        riser_m = st.get("riser_m")
++        tread_m = st.get("tread_m")
++        if not _is_strict_int(risers_total) or risers_total < 1:
++            err("INVALID_RISER_COUNT", f"stair {sid!r} risers must be a positive strict integer, got {risers_total!r}", stair_id=sid)
++            continue
++        if not _is_num(riser_m) or not (rules.min_riser_m - EPS <= float(riser_m) <= rules.max_riser_m + EPS):
++            err("INVALID_RISER_HEIGHT", f"stair {sid!r} riser_m {riser_m!r} out of [{rules.min_riser_m}, {rules.max_riser_m}]", stair_id=sid)
++            continue
++        if not _is_num(tread_m) or float(tread_m) < rules.min_tread_m - EPS:
++            err("INVALID_TREAD_DEPTH", f"stair {sid!r} tread_m {tread_m!r} < {rules.min_tread_m}", stair_id=sid)
++            continue
++
++        delta_y = levels[to_lvl]["elevation_m"] - levels[from_lvl]["elevation_m"]
++        riser_f, tread_f = float(riser_m), float(tread_m)
++        if abs(risers_total * riser_f - delta_y) > 1e-4:
++            err(
++                "STAIR_RISE_MISMATCH",
++                f"stair {sid!r}: {risers_total} * {riser_f} = {risers_total * riser_f:.4f} != delta_y {delta_y:.4f}",
++                stair_id=sid,
++            )
++            continue
++
++        raw_flights = st.get("flights")
++        raw_landings = st.get("landings")
++        expected_flights = 1 if stype == "straight" else 2
++        expected_landings = expected_flights + 1
++        if not isinstance(raw_flights, list) or len(raw_flights) != expected_flights:
++            err(
++                "INVALID_FLIGHT_COUNT",
++                f"stair {sid!r} ({stype}) requires exactly {expected_flights} flight(s)",
++                stair_id=sid,
++            )
++            continue
++        if not isinstance(raw_landings, list) or len(raw_landings) < expected_landings:
++            err(
++                "MISSING_LANDING",
++                f"stair {sid!r} ({stype}) requires {expected_landings} landings (bottom, [mid], top)",
++                stair_id=sid,
++            )
++            continue
++        if len(raw_landings) != expected_landings:
++            err(
++                "INVALID_LANDING_COUNT",
++                f"stair {sid!r} ({stype}) expects exactly {expected_landings} landings, got {len(raw_landings)}",
++                stair_id=sid,
++            )
++            continue
++
++        # Parse flights and landings
++        flights: list[dict[str, Any]] = []
++        landings: list[tuple[float, float, float, float]] = []
++        stair_bad = False
++
++        for fi, fl in enumerate(raw_flights):
++            if not isinstance(fl, dict):
++                err("INVALID_FLIGHT", f"stair {sid!r} flights[{fi}] must be an object", stair_id=sid)
++                stair_bad = True
++                break
++            frect = _parse_rect(fl.get("bounds_xz"))
++            faxis = fl.get("axis")
++            frisers = fl.get("risers")
++            if frect is None:
++                err("INVALID_FLIGHT_BOUNDS", f"stair {sid!r} flights[{fi}] invalid bounds_xz", stair_id=sid)
++                stair_bad = True
++                break
++            if not isinstance(faxis, str) or faxis not in ALLOWED_WALL_AXES:
++                err("INVALID_FLIGHT_AXIS", f"stair {sid!r} flights[{fi}] axis must be 'x' or 'z'", stair_id=sid)
++                stair_bad = True
++                break
++            if not _is_strict_int(frisers) or frisers < 1:
++                err("INVALID_RISER_COUNT", f"stair {sid!r} flights[{fi}] risers must be positive strict int", stair_id=sid)
++                stair_bad = True
++                break
++            f_len, f_wid = _rect_axis_dims(frect, faxis)
++            req_len = frisers * tread_f
++            if f_wid < rules.min_stair_flight_width_m - EPS:
++                err(
++                    "STAIR_WIDTH_TOO_NARROW",
++                    f"stair {sid!r} flight {fi} width {f_wid:.4f} m < {rules.min_stair_flight_width_m} m",
++                    stair_id=sid,
++                )
++                stair_bad = True
++            if f_len < req_len - EPS:
++                err(
++                    "STAIR_RUN_TOO_SHORT",
++                    f"stair {sid!r} flight {fi} length {f_len:.4f} m < {frisers} * {tread_f} = {req_len:.4f} m",
++                    stair_id=sid,
++                )
++                stair_bad = True
++            flights.append({"rect": frect, "axis": faxis, "risers": frisers, "length": f_len, "width": f_wid})
++
++        for li, ld in enumerate(raw_landings):
++            lrect = _parse_rect(ld.get("bounds_xz") if isinstance(ld, dict) else ld)
++            if lrect is None:
++                err("INVALID_LANDING_BOUNDS", f"stair {sid!r} landings[{li}] invalid bounds_xz", stair_id=sid)
++                stair_bad = True
++                break
++            landings.append(lrect)
++
++        if stair_bad:
++            if stype == "l_turn" and len(flights) == expected_flights and len(landings) == expected_landings:
++                total_area_early = sum(_rect_area(f["rect"]) for f in flights) + sum(_rect_area(ld) for ld in landings)
++                if total_area_early < rules.min_l_stair_area_m2 - EPS:
++                    err(
++                        "STAIR_AREA_INSUFFICIENT",
++                        f"stair {sid!r} l_turn total area {total_area_early:.4f} < {rules.min_l_stair_area_m2}",
++                        stair_id=sid,
++                    )
++            continue
++
++        if sum(f["risers"] for f in flights) != risers_total:
++            err(
++                "FLIGHT_RISER_SUM_MISMATCH",
++                f"stair {sid!r} flight risers sum != declared risers {risers_total}",
++                stair_id=sid,
++            )
++            continue
++
++        # All flights and landings must lie strictly inside BOTH connected level footprints
++        all_parts = [f["rect"] for f in flights] + landings
++        for part in all_parts:
++            if not _rect_contains(levels[from_lvl]["footprint_xz"], part):
++                err("STAIR_OUT_OF_FOOTPRINT", f"stair {sid!r} extends outside level {from_lvl} footprint", stair_id=sid)
++                stair_bad = True
++            if not _rect_contains(levels[to_lvl]["footprint_xz"], part):
++                err("STAIR_OUT_OF_FOOTPRINT", f"stair {sid!r} extends outside level {to_lvl} footprint", stair_id=sid)
++                stair_bad = True
++        # No internal self-overlap between flights and landings
++        for a_i in range(len(all_parts)):
++            for b_i in range(a_i + 1, len(all_parts)):
++                if _rects_overlap_area(all_parts[a_i], all_parts[b_i]):
++                    err("STAIR_PART_OVERLAP", f"stair {sid!r} components {a_i} and {b_i} overlap in XZ", stair_id=sid)
++                    stair_bad = True
++        if stair_bad:
++            continue
++
++        # Validate per-type flight/landing geometry and contacts
++        bottom_l = landings[0]
++        top_l = landings[-1]
++        total_area = sum(_rect_area(p) for p in all_parts)
++
++        if stype == "straight":
++            f0 = flights[0]
++            bl_len, bl_wid = _rect_axis_dims(bottom_l, f0["axis"])
++            tl_len, tl_wid = _rect_axis_dims(top_l, f0["axis"])
++            if bl_len < rules.min_stair_landing_depth_m - EPS or bl_wid < f0["width"] - EPS:
++                err("LANDING_TOO_SMALL", f"stair {sid!r} bottom landing too small", stair_id=sid)
++                stair_bad = True
++            if tl_len < rules.min_stair_landing_depth_m - EPS or tl_wid < f0["width"] - EPS:
++                err("LANDING_TOO_SMALL", f"stair {sid!r} top landing too small", stair_id=sid)
++                stair_bad = True
++            ok_b, side_b, _ = _validate_flight_and_landing_contact(f0["rect"], f0["axis"], bottom_l)
++            ok_t, side_t, _ = _validate_flight_and_landing_contact(f0["rect"], f0["axis"], top_l)
++            if not ok_b:
++                err("LANDING_DISCONNECTED", f"stair {sid!r} bottom landing disconnected from flight 0", stair_id=sid)
++                stair_bad = True
++            if not ok_t:
++                err("LANDING_DISCONNECTED", f"stair {sid!r} top landing disconnected from flight 0", stair_id=sid)
++                stair_bad = True
++            if ok_b and ok_t and side_b == side_t:
++                err("LANDING_SAME_END", f"stair {sid!r} bottom and top landings touch same end of flight 0", stair_id=sid)
++                stair_bad = True
++        elif stype == "l_turn":
++            f0, f1 = flights[0], flights[1]
++            mid_l = landings[1]
++            if f0["axis"] == f1["axis"]:
++                err("INVALID_L_TURN_GEOMETRY", f"stair {sid!r} l_turn flights must be perpendicular", stair_id=sid)
++                stair_bad = True
++            if total_area < rules.min_l_stair_area_m2 - EPS:
++                err("STAIR_AREA_INSUFFICIENT", f"stair {sid!r} l_turn total area {total_area:.4f} < {rules.min_l_stair_area_m2}", stair_id=sid)
++                stair_bad = True
++            ok_b, side_b, _ = _validate_flight_and_landing_contact(f0["rect"], f0["axis"], bottom_l)
++            ok_m0, side_m0, _ = _validate_flight_and_landing_contact(f0["rect"], f0["axis"], mid_l)
++            ok_m1, side_m1, _ = _validate_flight_and_landing_contact(f1["rect"], f1["axis"], mid_l)
++            ok_t, side_t, _ = _validate_flight_and_landing_contact(f1["rect"], f1["axis"], top_l)
++            if not ok_b:
++                err("LANDING_DISCONNECTED", f"stair {sid!r} bottom landing disconnected from flight 0", stair_id=sid)
++                stair_bad = True
++            if not (ok_m0 and ok_m1):
++                err("LANDING_DISCONNECTED", f"stair {sid!r} mid landing must squarely connect flight 0 and flight 1", stair_id=sid)
++                stair_bad = True
++            if not ok_t:
++                err("LANDING_DISCONNECTED", f"stair {sid!r} top landing disconnected from flight 1", stair_id=sid)
++                stair_bad = True
++            if ok_b and ok_m0 and side_b == side_m0:
++                err("LANDING_SAME_END", f"stair {sid!r} flight 0 landings on same end", stair_id=sid)
++                stair_bad = True
++            if ok_m1 and ok_t and side_m1 == side_t:
++                err("LANDING_SAME_END", f"stair {sid!r} flight 1 landings on same end", stair_id=sid)
++                stair_bad = True
++            ml_len0, ml_len1 = _rect_axis_dims(mid_l, f0["axis"])
++            if ml_len0 < max(f1["width"], rules.min_stair_landing_depth_m) - EPS or ml_len1 < max(f0["width"], rules.min_stair_landing_depth_m) - EPS:
++                err("LANDING_TOO_SMALL", f"stair {sid!r} mid landing insufficient for L-turn widths", stair_id=sid)
++                stair_bad = True
++            bl_d, bl_w = _rect_axis_dims(bottom_l, f0["axis"])
++            tl_d, tl_w = _rect_axis_dims(top_l, f1["axis"])
++            if bl_d < rules.min_stair_landing_depth_m - EPS or bl_w < f0["width"] - EPS:
++                err("LANDING_TOO_SMALL", f"stair {sid!r} bottom landing too small", stair_id=sid)
++                stair_bad = True
++            if tl_d < rules.min_stair_landing_depth_m - EPS or tl_w < f1["width"] - EPS:
++                err("LANDING_TOO_SMALL", f"stair {sid!r} top landing too small", stair_id=sid)
++                stair_bad = True
++        elif stype == "switchback":
++            f0, f1 = flights[0], flights[1]
++            mid_l = landings[1]
++            if f0["axis"] != f1["axis"]:
++                err("INVALID_SWITCHBACK_GEOMETRY", f"stair {sid!r} switchback flights must be parallel", stair_id=sid)
++                stair_bad = True
++            else:
++                axis = f0["axis"]
++                # Flights must sit side by side (disjoint perpendicular intervals, gap >= 0)
++                p0 = _rect_perp_interval(f0["rect"], axis)
++                p1 = _rect_perp_interval(f1["rect"], axis)
++                if min(p0[1], p1[1]) - max(p0[0], p1[0]) > EPS:
++                    err("INVALID_SWITCHBACK_GEOMETRY", f"stair {sid!r} flights overlap laterally", stair_id=sid)
++                    stair_bad = True
++                required_span = f0["width"] + f1["width"]
++                span_lo, span_hi = min(p0[0], p1[0]), max(p0[1], p1[1])
++                ml_depth, ml_span = _rect_axis_dims(mid_l, axis)
++                if span_hi - span_lo < required_span - EPS:
++                    err("SWITCHBACK_SPAN_INSUFFICIENT", f"stair {sid!r} combined width < {required_span:.4f} m", stair_id=sid)
++                    stair_bad = True
++                if ml_span < required_span - EPS or ml_depth < max(f0["width"], f1["width"], rules.min_stair_landing_depth_m) - EPS:
++                    err("LANDING_TOO_SMALL", f"stair {sid!r} switchback mid landing too small", stair_id=sid)
++                    stair_bad = True
++                ok_b, side_b, _ = _validate_flight_and_landing_contact(f0["rect"], axis, bottom_l)
++                ok_m0, side_m0, _ = _validate_flight_and_landing_contact(f0["rect"], axis, mid_l)
++                ok_m1, side_m1, _ = _validate_flight_and_landing_contact(f1["rect"], axis, mid_l)
++                ok_t, side_t, _ = _validate_flight_and_landing_contact(f1["rect"], axis, top_l)
++                if not ok_b:
++                    err("LANDING_DISCONNECTED", f"stair {sid!r} bottom landing disconnected from flight 0", stair_id=sid)
++                    stair_bad = True
++                if not (ok_m0 and ok_m1):
++                    err("LANDING_DISCONNECTED", f"stair {sid!r} mid landing must squarely connect both switchback flights", stair_id=sid)
++                    stair_bad = True
++                if ok_m0 and ok_m1 and side_m0 != side_m1:
++                    err("INVALID_SWITCHBACK_GEOMETRY", f"stair {sid!r} mid landing must sit at the SAME turnaround end of both flights", stair_id=sid)
++                    stair_bad = True
++                if not ok_t:
++                    err("LANDING_DISCONNECTED", f"stair {sid!r} top landing disconnected from flight 1", stair_id=sid)
++                    stair_bad = True
++                if ok_b and ok_m0 and side_b == side_m0:
++                    err("LANDING_SAME_END", f"stair {sid!r} flight 0 landings on same end", stair_id=sid)
++                    stair_bad = True
++                if ok_m1 and ok_t and side_m1 == side_t:
++                    err("LANDING_SAME_END", f"stair {sid!r} flight 1 landings on same end", stair_id=sid)
++                    stair_bad = True
++                bl_d, bl_w = _rect_axis_dims(bottom_l, axis)
++                tl_d, tl_w = _rect_axis_dims(top_l, axis)
++                if bl_d < rules.min_stair_landing_depth_m - EPS or bl_w < f0["width"] - EPS:
++                    err("LANDING_TOO_SMALL", f"stair {sid!r} bottom landing too small", stair_id=sid)
++                    stair_bad = True
++                if tl_d < rules.min_stair_landing_depth_m - EPS or tl_w < f1["width"] - EPS:
++                    err("LANDING_TOO_SMALL", f"stair {sid!r} top landing too small", stair_id=sid)
++                    stair_bad = True
++
++        if stair_bad:
++            continue
++
++        # Check physical intersection/contact of bottom landing with from_zone and top landing with to_zone!
++        fz_rect = zones_by_level[from_lvl][from_zone]["bounds_xz"]
++        tz_rect = zones_by_level[to_lvl][to_zone]["bounds_xz"]
++        b_contact = _shared_edge_with_zone(bottom_l, fz_rect)
++        t_contact = _shared_edge_with_zone(top_l, tz_rect)
++        if b_contact < rules.min_stair_flight_width_m - EPS:
++            err(
++                "STAIR_NOT_CONNECTED_TO_FROM_ZONE",
++                f"stair {sid!r} bottom landing does not physically connect to from_zone {from_zone!r} (contact={b_contact:.4f} m)",
++                stair_id=sid,
++            )
++            continue
++        if t_contact < rules.min_stair_flight_width_m - EPS:
++            err(
++                "STAIR_NOT_CONNECTED_TO_TO_ZONE",
++                f"stair {sid!r} top landing does not physically connect to to_zone {to_zone!r} (contact={t_contact:.4f} m)",
++                stair_id=sid,
++            )
++            continue
++
++        # Prevent overlap with any OTHER stair in the same vertical story span (from_lvl, to_lvl)
++        # or on the same floor-plane landing level (stacked scissor/core stairs on distinct stories are valid).
++        span_key = (from_lvl, to_lvl)
++        span_list = stair_span_rects.setdefault(span_key, [])
++        for part in all_parts:
++            for existing_id, existing_rect in span_list:
++                if existing_id != sid and _rects_overlap_area(part, existing_rect):
++                    err("STAIR_OVERLAP", f"stair {sid!r} overlaps stair {existing_id!r} in story span {from_lvl}->{to_lvl}", stair_id=sid)
++        for existing_id, existing_rect in stair_level_landing_rects[from_lvl]:
++            if existing_id != sid and _rects_overlap_area(bottom_l, existing_rect):
++                err("STAIR_OVERLAP", f"stair {sid!r} bottom landing overlaps stair {existing_id!r} landing on level {from_lvl}", stair_id=sid)
++        for existing_id, existing_rect in stair_level_landing_rects[to_lvl]:
++            if existing_id != sid and _rects_overlap_area(top_l, existing_rect):
++                err("STAIR_OVERLAP", f"stair {sid!r} top landing overlaps stair {existing_id!r} landing on level {to_lvl}", stair_id=sid)
++
++        for part in all_parts:
++            span_list.append((sid, part))
++            stair_rects_by_level[from_lvl].append((sid, part))
++            stair_rects_by_level[to_lvl].append((sid, part))
++        stair_level_landing_rects[from_lvl].append((sid, bottom_l))
++        stair_level_landing_rects[to_lvl].append((sid, top_l))
++
++        na = ("ZONE", str(from_lvl), from_zone)
++        nb = ("ZONE", str(to_lvl), to_zone)
++        adj[na].add(nb)
++        adj[nb].add(na)
++        computed_stairs.append({
++            "id": sid, "stair_type": stype, "from_level": from_lvl, "to_level": to_lvl,
++            "from_zone": from_zone, "to_zone": to_zone,
++            "total_area_m2": round(total_area, 4),
++            "flights_area_m2": round(sum(_rect_area(f["rect"]) for f in flights), 4),
++            "risers": risers_total,
++        })
++
++    # 4. Elevator shafts (spatial reservation check; NOT counted as live transport)
++    raw_shafts = payload.get("elevator_shafts", [])
++    if not isinstance(raw_shafts, list):
++        err("INVALID_SHAFTS", "elevator_shafts must be a list")
++        raw_shafts = []
++
++    seen_shaft_ids: set[str] = set()
++    shaft_rects_by_level: dict[int, list[tuple[str, tuple[float, float, float, float]]]] = {k: [] for k in levels}
++    computed_shafts: list[dict[str, Any]] = []
++
++    for i, sh in enumerate(raw_shafts):
++        if not isinstance(sh, dict):
++            err("INVALID_SHAFT", f"elevator_shafts[{i}] must be an object")
++            continue
++        scan_untrusted(sh, f"elevator_shafts[{i}]")
++        shid = sh.get("id")
++        if not isinstance(shid, str) or not shid.strip():
++            err("INVALID_SHAFT_ID", f"elevator_shafts[{i}].id must be non-empty string")
++            continue
++        if shid in seen_shaft_ids:
++            err("DUPLICATE_SHAFT_ID", f"duplicate elevator shaft id {shid!r}", shaft_id=shid)
++            continue
++        seen_shaft_ids.add(shid)
++        bl = sh.get("bottom_level")
++        tl = sh.get("top_level")
++        if not _is_strict_int(bl) or not _is_strict_int(tl):
++            err("INVALID_SHAFT_LEVELS", f"shaft {shid!r} bottom_level/top_level must be strict ints", shaft_id=shid)
++            continue
++        if tl <= bl:
++            err("INVALID_SHAFT_LEVELS", f"shaft {shid!r} top_level {tl} must be > bottom_level {bl}", shaft_id=shid)
++            continue
++        if any(lv_i not in levels for lv_i in range(bl, tl + 1)):
++            err("INVALID_SHAFT_LEVELS", f"shaft {shid!r} spans nonexistent level(s) in [{bl}, {tl}]", shaft_id=shid)
++            continue
++        srect = _parse_rect(sh.get("bounds_xz"))
++        if srect is None:
++            err("INVALID_SHAFT_BOUNDS", f"shaft {shid!r} missing valid finite bounds_xz", shaft_id=shid)
++            continue
++        if (srect[1] - srect[0] < rules.min_shaft_width_m - EPS) or (srect[3] - srect[2] < rules.min_shaft_depth_m - EPS):
++            err("SHAFT_TOO_SMALL", f"shaft {shid!r} below minimum {rules.min_shaft_width_m}x{rules.min_shaft_depth_m}", shaft_id=shid)
++            continue
++        shaft_bad = False
++        for lv_i in range(bl, tl + 1):
++            if not _rect_contains(levels[lv_i]["footprint_xz"], srect):
++                err("SHAFT_OUT_OF_FOOTPRINT", f"shaft {shid!r} lies outside level {lv_i} footprint", shaft_id=shid, level_index=lv_i)
++                shaft_bad = True
++            # Must touch at least one zone on each served level with door-width contact
++            touched = any(
++                _shared_edge_with_zone(srect, z["bounds_xz"]) >= rules.min_door_width_m - EPS
++                for z in zones_by_level[lv_i].values()
++            )
++            if not touched:
++                err("SHAFT_DISCONNECTED_LEVEL", f"shaft {shid!r} does not touch any zone on level {lv_i}", shaft_id=shid, level_index=lv_i)
++                shaft_bad = True
++            for ex_id, ex_r in stair_rects_by_level[lv_i]:
++                if _rects_overlap_area(srect, ex_r):
++                    err("SHAFT_OVERLAPS_STAIR", f"shaft {shid!r} overlaps stair {ex_id!r} on level {lv_i}", shaft_id=shid)
++                    shaft_bad = True
++            for ex_id, ex_r in shaft_rects_by_level[lv_i]:
++                if _rects_overlap_area(srect, ex_r):
++                    err("SHAFT_OVERLAP", f"shaft {shid!r} overlaps shaft {ex_id!r} on level {lv_i}", shaft_id=shid)
++                    shaft_bad = True
++            shaft_rects_by_level[lv_i].append((shid, srect))
++        if not shaft_bad:
++            computed_shafts.append({"id": shid, "bottom_level": bl, "top_level": tl, "active_transport": "WAIT_INPUT"})
++
++    # 5. Furniture ownership & clearance
++    raw_furniture = payload.get("furniture", [])
++    if not isinstance(raw_furniture, list):
++        err("INVALID_FURNITURE", "furniture must be a list")
++        raw_furniture = []
++
++    seen_furn_ids: set[str] = set()
++    furn_by_level: dict[int, list[tuple[str, tuple[float, float, float, float]]]] = {k: [] for k in levels}
++    for i, item in enumerate(raw_furniture):
++        if not isinstance(item, dict):
++            err("INVALID_FURNITURE_ITEM", f"furniture[{i}] must be an object")
++            continue
++        fid = item.get("id")
++        if not isinstance(fid, str) or not fid.strip():
++            err("INVALID_FURNITURE_ID", f"furniture[{i}].id must be non-empty string")
++            continue
++        if fid in seen_furn_ids:
++            err("DUPLICATE_FURNITURE_ID", f"duplicate furniture id {fid!r}", furniture_id=fid)
++            continue
++        seen_furn_ids.add(fid)
++        l_idx = item.get("level_index")
++        zid = item.get("zone_id")
++        if not _is_strict_int(l_idx) or l_idx not in levels:
++            err("INVALID_FURNITURE_LEVEL", f"furniture {fid!r} references invalid level {l_idx!r}", furniture_id=fid)
++            continue
++        if not isinstance(zid, str) or zid not in zones_by_level[l_idx]:
++            err("UNKNOWN_ZONE", f"furniture {fid!r} references unknown zone {zid!r} on level {l_idx}", furniture_id=fid)
++            continue
++        frect = _parse_rect(item.get("bounds_xz"))
++        if frect is None:
++            err("INVALID_FURNITURE_BOUNDS", f"furniture {fid!r} missing valid finite bounds_xz", furniture_id=fid)
++            continue
++        if not _rect_contains(levels[l_idx]["footprint_xz"], frect):
++            err("FURNITURE_OUT_OF_FOOTPRINT", f"furniture {fid!r} lies outside level {l_idx} footprint", furniture_id=fid)
++        if not _rect_contains(zones_by_level[l_idx][zid]["bounds_xz"], frect):
++            err("FURNITURE_OUT_OF_ZONE", f"furniture {fid!r} lies outside declared zone {zid!r}", furniture_id=fid)
++        for did, dr in valid_door_rects_by_level[l_idx]:
++            if _rects_overlap_area(frect, dr):
++                err("FURNITURE_BLOCKS_DOOR", f"furniture {fid!r} overlaps door {did!r}", furniture_id=fid, door_id=did)
++        for sid, sr in stair_rects_by_level[l_idx]:
++            if _rects_overlap_area(frect, sr):
++                err("FURNITURE_BLOCKS_STAIR", f"furniture {fid!r} overlaps stair {sid!r}", furniture_id=fid, stair_id=sid)
++        for shid, shr in shaft_rects_by_level[l_idx]:
++            if _rects_overlap_area(frect, shr):
++                err("FURNITURE_BLOCKS_SHAFT", f"furniture {fid!r} overlaps shaft {shid!r}", furniture_id=fid, shaft_id=shid)
++        for ofid, ofr in furn_by_level[l_idx]:
++            if _rects_overlap_area(frect, ofr):
++                err("FURNITURE_OVERLAP", f"furniture {fid!r} overlaps furniture {ofid!r}", furniture_id=fid, other_id=ofid)
++        furn_by_level[l_idx].append((fid, frect))
++
++    # 6. Recompute reachability strictly via BFS over geometry-validated graph
++    start = ("EXTERIOR", "ground")
++    visited: set[tuple[str, ...]] = {start}
++    q: deque[tuple[str, ...]] = deque([start])
++    while q:
++        cur = q.popleft()
++        for nxt in adj.get(cur, ()):
++            if nxt not in visited:
++                visited.add(nxt)
++                q.append(nxt)
++
++    unreachable_zones: list[dict[str, Any]] = []
++    for l_idx in sorted(zones_by_level):
++        for zid in sorted(zones_by_level[l_idx]):
++            node = ("ZONE", str(l_idx), zid)
++            if node not in visited:
++                unreachable_zones.append({"level_index": l_idx, "zone_id": zid})
++                err(
++                    "UNREACHABLE_ZONE",
++                    f"zone {zid!r} on level {l_idx} is unreachable from ground exterior via validated geometry",
++                    level_index=l_idx,
++                    zone_id=zid,
++                )
++
++    accepted = len(errors) == 0
++    return {
++        "accepted": accepted,
++        "status": "OFFLINE_CONTRACT_PASS" if accepted else "REJECT",
++        "runtime_status": "WAIT_INPUT",
++        "scope": "2D horizontal/vertical necessary geometry contract only; real 3D slab openings, treads, headroom, collision, and live owner registration are WAIT_INPUT",
++        "bldg_id": bldg_id if isinstance(bldg_id, str) else None,
++        "errors": errors,
++        "warnings": warnings,
++        "ignored_self_reports": ignored_claims,
++        "computed": {
++            "level_count": len(levels),
++            "zone_count": sum(len(z) for z in zones_by_level.values()),
++            "ground_exterior_doors": ground_exterior_doors,
++            "validated_doors": computed_doors,
++            "validated_stairs": computed_stairs,
++            "validated_shafts": computed_shafts,
++            "reachable_zone_count": sum(1 for n in visited if n[0] == "ZONE"),
++            "unreachable_zones": unreachable_zones,
++        },
++    }

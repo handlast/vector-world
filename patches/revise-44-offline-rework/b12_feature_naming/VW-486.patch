@@ -1,0 +1,2052 @@
+diff --git a/docs/research/VW-486-FEATURE-NAMING.md b/docs/research/VW-486-FEATURE-NAMING.md
+new file mode 100644
+index 0000000..a6168aa
+--- /dev/null
++++ b/docs/research/VW-486-FEATURE-NAMING.md
+@@ -0,0 +1,101 @@
++# VW-486｜持久参数特征身份与向量编译：三角重排与细分后眼睛读取同一参数面（离线复工候选）
++
++状态：`OFFLINE_PREP_PASS`（仅离线候选补丁，禁止直接合入生产；GPU/浏览器/实机/联机均为 `WAIT_INPUT`）。
++固定产品基线：`9b03fe4767bcee809bf2a7d79878bca23d84a215`（`handlast/vector-world`），tree `0738805e6b949020a3b9575502c6ccff714609ed`。
++
++> **附件说明**：本环境未提供先前邮件中的 `.patch` 附件。本交付为基于上述固定基线 `9b03fe4767bcee809bf2a7d79878bca23d84a215` 独立重建的纯文本离线替代补丁（仅新增 `tools/vw_feature_naming_486/`、`tests/test_vw_feature_naming_486.py`、`docs/research/VW-486-FEATURE-NAMING.md`，零改动现有文件，零跨包引用）。
++
++## 1. 文献来源与范围边界
++
++- 借鉴来源：Rafael Bidarra, Paulos J. Nyirenda, Willem F. Bronsvoort (2005), *A Feature-Based Solution to the Persistent Naming Problem*, Computer-Aided Design and Applications 2(1–4):517–526，DOI `10.1080/16864360.2005.10738401`。仅借鉴“在参数域保留特征面名称、将输出边界与参数面关联、显式保留多义性而非静默猜测”的思想；不复制论文代码图，不宣称引擎实现 CAD 内核。
++- 区分边界：只验证固定真实 R3 离线链下的**参数特征面（`world_id/building_id/member_id/face_name`）与当次观察帧瞬时三角索引（`scene_revision/triangle_index`，`frame-local`）**的分离与不变性；观察数据严格只读（`may_write_authoritative=False`）。
++
++## 2. 2026-12-25 REVISE 复验问题与修复
++
++原复验指出：“真实 face 2→8 三角面积一致，但整体平移 100m、同 sem 换色、重复半面并删除另一半均 ok，`samples_checked=0`。”
++
++本次在 [face_model.py](../../tools/vw_feature_naming_486/face_model.py) 完成全维度校验（绝不只比较面积）：
++
++1. **来源与卫生约束**（`verify_provenance_binding`、`_validate_candidate_arrays`）：校验 `world_id`、`building_id`、`member_id`/`member_index`、`scene_revision`、`source_bundle_sha256`、`may_write_authoritative is False`、`identity_scope == "frame-local"`；拒绝 `bool`、字符串、`NaN`、`Inf`、越界或非严格整型索引与 `triangle_member`。
++2. **逐三角位置、外法向与全属性校验**：每枚三角按自身平面距离（`pos_tol=5e-4 m`）、2D 参数面多边形归属与**正向外法向**（`dot >= 1 - 1e-5`）唯一归属参数面；反法向/倒绕序立即报 `FLIPPED_NORMAL`。逐顶点核对 `normal`、`aCol`（直接拦住同 `sem_id` 换色 `MATERIAL_COLOR_MISMATCH`）、`aSem` 四通道（`sem_id`、`seed01`、`emis`、`room`）和世界米制 `aUv`。
++3. **完整面集合双射与半边拓扑**：先做焊接后的有向半边计数，重复有向半边立即报 `DUPLICATE_HALF_EDGE`（拦截“复制半面并删除另一半”，即使总面积与三角数完全相同且顶点被克隆）；对消内部反向半边后须形成唯一闭合有向环，简化共线顶点后必须与原 3D 参数面角点循环一致（不允许反转）；校验每面面积、面积加权质心、3D AABB。语义面与拓扑检查排在 `ORPHAN_VERTICES` 之前，确保删面报 `MISSING_PARAMETRIC_FACE`、重复半面报 `DUPLICATE_HALF_EDGE`。
++4. **真实内部采样覆盖（`samples_checked > 0`）**：对每面确定性生成质心 + `5×5` 网格 + 角点扇形子三角内部采样点（每构件 6 面 × 32 点 = 192 点），采用统一欧氏有符号边距离容差 `diag_tol=2e-5 m`（兼容 float32 烘焙量化约 `1e-6 m` 偏移，同时拦住孔洞与重叠），要求每个采样点恰好被 1 枚三角覆盖。若总采样数为 0 直接拒收（`ZERO_SAMPLES_CHECKED`）。
++5. **共享边 tie 显式多义**（`resolve_hit_feature`）：命中 `cap:z1` 与 `side:0` 共享边中点且无 `hit_normal` 时返回 `AMBIGUOUS`（候选 `['cap:z1', 'side:0']`）；给出法向后消歧为 `RESOLVED`（`cap:z1`）。
++
++## 3. 真实调用链与基线源文件摘要
++
++调用链：`tools/vw_feature_naming_486/runner.py` → `tools/vw_toolchain/capture_building.mjs`（Node.js 真实执行 `planDistrict` → `generateBuilding` → `bakeSector` 导出 7 个原始二进制缓冲）→ `tools/vw_toolchain/ir_validator.py:validate_record_dir(..., verify_generator=True)` → `build_member_parametric_faces` / `extract_member_mesh` → 6 类变换（`identity`、`diagonal_flip`、`triangle_reorder`、`vertex_permutation`、`midpoint_subdivision`、`mixed_all`）→ `verify_member_tessellation_invariance` 与 `resolve_hit_feature`。面定义对齐 [bake.mjs](../../web/tw-buildings/city/bake.mjs) 第 84–89 行。
++
++`source_bundle_sha256`（全部 8 份基线生成源文件）：`2f1341e4ac6e6bbb15a0a94b0d62c11138b11c6f1fd08bdb3ab033ec548a7bb0`。
++
++| 基线源文件 | 字节 | SHA-256 | Git Blob SHA-1 |
++| --- | ---: | --- | --- |
++| `web/tw-buildings/city/district.mjs` | 11707 | `fa773f56c3b01a8238d0ec62a96495f675eb2024253fb522bdc325456fc3b56d` | `ddd7ed231efb6a1d12bfd3e8899e80552be68612` |
++| `web/tw-buildings/city/grammar.mjs` | 40184 | `7dbf45b76f875f3e8fa5768120f39d9265b8b483b97b69594f2cd662760107fd` | `a8f231227b1c4b67efc72ab22436382ed85f3807` |
++| `web/tw-buildings/city/bake.mjs` | 11886 | `5d13ca2def918ee7951048d3e3ecb5a2432212daddc71a434ec523d11911e729` | `88c72dbd63438fd17412c57f30dc124673f04b04` |
++| `web/tw-buildings/city/palette.mjs` | 5935 | `5f85f9d266f2af1412486e9090f408dd0d470ef4269aead41ba77050bd43a693` | `57e7f1b6201a138795c04d344ab9ca950e5b674d` |
++| `web/tw-buildings/finish/rng.mjs` | 1493 | `b1d49972b18d059168288c1a5e97265fabe778bce3b518a1e0ea746438372151` | `77ffef2c75f202b3064db7d530de55dc28292cd2` |
++| `web/tw-buildings/finish/palette.mjs` | 3025 | `b69238f447708abd66a4f62aaa19dc913233c4aa203d19b1813923a7ff2cea51` | `223a86398f24cde7964c10bef7667a9164da1176` |
++| `web/vendor/three/build/three.module.min.js` | 338908 | `e2b5ee6bccd38fd6d8a2428546b83c5f2426d84b152ef82be8055556e3b40eb6` | `20d3c112761a519c7780a5ccc9f72a40937fa83b` |
++| `web/vendor/three/build/three.core.min.js` | 381124 | `61ba0df005b05991361d040d8ff670e1aadfd0ce7aeebd1fdb0725957a8957de` | `70c40977daa0f6e1e312c6b58e9bfe49cb5a87a4` |
++| `tools/vw_toolchain/capture_building.mjs` | 17359 | `ea57cb88fc0f9b878740fe38c08e13c2c154a60d4a552bbc3e519d41429d565b` | `c0fb3b5471ba95c5463b1e72898302d7279fe123` |
++| `tools/vw_toolchain/ir_validator.py` | 64501 | `ef784d5a52b27ef01aadf52bbbdfa78e2289f3f0e03ab878f1d4875f47cd2683` | `f18339ead40741724ddaad227269b9c6b1fd0942` |
++
++## 4. 真实样本输入、输出摘要与正反例结果
++
++运行环境：`Linux 6.18.65 x86_64`，`Intel(R) Xeon(R) CPU @ 2.30GHz`，`Python 3.12.16`，`Node v22.23.5`。
++
++- **Seed 11 `nw_01`**（387 构件，4644 三角，7 二进制缓冲共 631,584 B，`record.json` 697,900 B，SHA-256 `3bb9c72c22e633b39abfba5e4626b2fdffb0bf48bab9dfd6eb56386a08991b0c`，抓包 CPU 173.36 ms）：
++  - `position` (111456 B): `72c2a4664aa303f1c704fe167d9bc90f3ffd3b8cac238c3584ef9c92e266e0fe`
++  - `normal` (111456 B): `c291db5acbe6018e3d7466ad46a59de99b2f82e88bd7dafceac9ef4c08745e3b`
++  - `aCol` (111456 B): `c99c7be38e05d056302dc0a3d4f9c899bb58984303c6dd5b32339eef0f132a14`
++  - `aUv` (74304 B): `dbfdd07d894abba74c5a5dc80a7e6490a7c0b6b4614826ba47aac75b6426bb07`
++  - `aSem` (148608 B): `84e099ceff91415c9d4799fecf38a52c7c1a8d4bfcdf0e31ce1ec137f45cb2be`
++  - `index` (55728 B): `10a055963f18c390184056e5703701c8e95f7f44c00f86906026ff9c9332dbb8`
++  - `triangle_member` (18576 B): `f19cf1f13ed39cf4fe5328f9fc0f9b8768981852dac946edcfe7ef22be0fc79b`
++- **Seed 17 `nw_01`**（578 构件，6936 三角，7 二进制缓冲共 943,296 B，`record.json` 1,041,319 B，SHA-256 `c4de17d0e8e51fbad7f1da771a8acc64611fca6b77ad0d8af3d4489d72b4f410`，抓包 CPU 189.216 ms）：
++  - `position` (166464 B): `3008613b0d8ce46c9dbbfd49cfa692fcbfecf948e4db64eebbd558492c964120`
++  - `normal` (166464 B): `c2e5ee60cfbb12016364c5b91be0804edec0e5537feba5082a7c2e6aa01aa103`
++  - `aCol` (166464 B): `bda4336a3c4e2f75ca5366b1e318033253f4bf944a535b0a9131bb90963e385f`
++  - `aUv` (110976 B): `b39c2f802d106cb12140da507ebd37b35ae65a06836a548c5a419785113e33d6`
++  - `aSem` (221952 B): `4a146fbc81b0df3c8c37df7bc1d7fc7ad32fffaa952425ab97d4b3ff3d2de8e3`
++  - `index` (83232 B): `6ddbcb90b49df4d352105d227192ed52d404b107ef2f232513d08acc56f40022`
++  - `triangle_member` (27744 B): `afde720a02f1b0a968c9fede5c1fc2d6afb3fb709fce7bcd36a8e92477fc1825`
++
++CLI 整包实测（`vw486_report.json`：53,841 B，SHA-256 `2d5b1798c47a9c300ee90df74c7398a0d121c526cabcd4f0701b9dd7f3a042f5`）：
++- `positive_variant_checks`: **60**（2 seed × 5 代表构件 [`roof`/`storefront_door`/`window_glass`/`wall_cladding`/`parapet`] × 6 变换，三角数 12→12→12→12→48→48）。
++- `samples_checked_total`: **11,520**（每个变体均 192 次内部单重覆盖校验）。
++- 全局最大误差：`max_plane_err_m ≤ 8.970e-07 m`、`max_normal_err = 0.0`、`max_albedo_err ≤ 1.398e-08`、`max_uv_err_m = 0.0`、`max_centroid_err_m ≤ 1.035e-06 m`、`max_area_err_m2 ≤ 2.983e-05 m²`、`max_aabb_err_m ≤ 8.970e-07 m`。
++- 共享边 tie 探针（两 seed 全部 5 类构件）：无 `hit_normal` 时全部 `AMBIGUOUS`（`['cap:z1', 'side:0']`）；附 `cap:z1` 法向后全部 `RESOLVED`。
++- `negative_cases`: **34 / 34 全部拒绝**（两 seed 各 17 项真实变异反例，无硬编码）：
++  - `translate_100m` → `FACE_POSITION_OR_ORIENTATION_MISMATCH`
++  - `same_sem_color_swap` → `MATERIAL_COLOR_MISMATCH`
++  - `duplicate_half_delete_other_half` → `DUPLICATE_HALF_EDGE`（单测另有克隆顶点版本，同样报 `DUPLICATE_HALF_EDGE`）
++  - `flipped_normal` → `FLIPPED_NORMAL`
++  - `deleted_face` → `MISSING_PARAMETRIC_FACE`
++  - `material_seam_sem_swap` → `MATERIAL_SEM_MISMATCH`
++  - `uv_shift` → `UV_PROJECTION_MISMATCH`
++  - `bad_index_oob` → `INDEX_OUT_OF_RANGE`
++  - `wrong_triangle_member` → `WRONG_TRIANGLE_MEMBER`
++  - `forged_source_bundle_sha256` → `FORGED_PROVENANCE`
++  - `missing_source_bundle_sha256` → `MISSING_PROVENANCE`
++  - `writeback_authority_true` → `AUTHORITY_WRITEBACK_FORBIDDEN`
++  - `nan_position` / `inf_normal` → `NONFINITE_OR_BOOL_VALUE`
++  - `bool_index` → `BAD_INDEX_TYPE`
++  - `bool_triangle_member` → `BAD_MEMBER_INDEX_TYPE`
++  - `subtle_5cm_geometry_shift` → `FACE_POSITION_OR_ORIENTATION_MISMATCH`
++- 耗时：`wall_ms = 3260.444`，`cpu_ms = 2515.521`（离线 CPU 单进程 + 2 次 Node 抓包）。
++
++## 5. 复跑命令
++
++```sh
++python3 -B -m unittest -v tests/test_vw_feature_naming_486.py
++python3 -B -m tools.vw_feature_naming_486 --out-dir /tmp/vw486_out
++```
++
++## 6. 未完成门槛（WAIT_INPUT）
++
++- `live_browser_eye_capture`: `WAIT_INPUT`（未在浏览器实际捕获眼睛帧）
++- `native_gpu_and_pixels`: `WAIT_INPUT`（无 GPU、无像素/光栅遮挡证明）
++- `production_editor_integration`: `WAIT_INPUT`（未接入生产编辑与编译管线）
++- `live_gameplay_and_multiplayer`: `WAIT_INPUT`（未执行实战跑图与联机）
+diff --git a/tests/test_vw_feature_naming_486.py b/tests/test_vw_feature_naming_486.py
+new file mode 100644
+index 0000000..bf59517
+--- /dev/null
++++ b/tests/test_vw_feature_naming_486.py
+@@ -0,0 +1,268 @@
++"""Unit and integration tests for VW-486 tessellation-invariant parametric-face readout."""
++
++from __future__ import annotations
++
++import copy
++import math
++import tempfile
++import unittest
++from pathlib import Path
++
++from tools.vw_feature_naming_486.face_model import (
++    FaceVerificationError,
++    build_member_parametric_faces,
++    extract_member_mesh,
++    resolve_hit_feature,
++    verify_member_tessellation_invariance,
++)
++from tools.vw_feature_naming_486.runner import (
++    REPO_ROOT_DEFAULT,
++    _capture_real,
++    _pick_representative_members,
++    run_suite,
++)
++from tools.vw_feature_naming_486.tessellation import (
++    apply_diagonal_flip,
++    apply_midpoint_subdivision,
++    apply_mixed_tessellation,
++    apply_triangle_reorder,
++    apply_vertex_permutation,
++)
++
++
++class TestVW486FeatureNaming(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls) -> None:
++        cls._td = tempfile.TemporaryDirectory(prefix="test_vw486_")
++        cls.tmp = Path(cls._td.name)
++        cls.captures = {}
++        for seed in (11, 17):
++            rec, bufs, val, meta = _capture_real(
++                REPO_ROOT_DEFAULT,
++                cls.tmp / f"nw_01_seed_{seed}",
++                seed=seed,
++                count=1,
++                building_id="nw_01",
++            )
++            cls.captures[seed] = (rec, bufs, val, meta)
++
++    @classmethod
++    def tearDownClass(cls) -> None:
++        cls._td.cleanup()
++
++    def _roof_fixture(self, seed: int = 11):
++        rec, bufs, _val, _meta = self.captures[seed]
++        picked = _pick_representative_members(rec)
++        _label, idx = picked[0]
++        faces = build_member_parametric_faces(rec, bufs, idx)
++        base = extract_member_mesh(rec, bufs, idx)
++        return rec, faces, base, picked
++
++    def test_two_seeds_roof_window_door_wall_invariance(self) -> None:
++        for seed in (11, 17):
++            rec, bufs, _val, _meta = self.captures[seed]
++            picked = _pick_representative_members(rec)
++            labels = {lbl for lbl, _ in picked}
++            self.assertTrue({"roof", "storefront_door", "window_glass", "wall_cladding"}.issubset(labels))
++            for _label, idx in picked:
++                faces = build_member_parametric_faces(rec, bufs, idx)
++                base = extract_member_mesh(rec, bufs, idx)
++                sub = apply_midpoint_subdivision(base)
++                self.assertEqual(len(sub["index"]) // 3, (len(base["index"]) // 3) * 4)
++                for variant in (
++                    base,
++                    apply_diagonal_flip(base),
++                    apply_triangle_reorder(base, seed=486 + seed),
++                    apply_vertex_permutation(base, seed=4861 + seed),
++                    sub,
++                    apply_mixed_tessellation(base, seed=4862 + seed),
++                ):
++                    res = verify_member_tessellation_invariance(rec, faces, variant)
++                    self.assertTrue(res["ok"])
++                    self.assertEqual(res["persistent_face_count"], len(faces))
++                    self.assertGreater(res["samples_checked"], 0)
++                    self.assertFalse(res["identity_contract"]["may_write_authoritative"])
++                    # Ensure persistent face names remain identical across transforms
++                    self.assertEqual(set(res["faces"].keys()), set(faces.keys()))
++
++    def test_reject_translate_100m_with_same_area(self) -> None:
++        rec, faces, base, _ = self._roof_fixture()
++        sub = apply_midpoint_subdivision(base)
++        for vi in range(len(sub["position"]) // 3):
++            sub["position"][vi * 3] += 100.0
++        with self.assertRaises(FaceVerificationError) as ctx:
++            verify_member_tessellation_invariance(rec, faces, sub)
++        self.assertEqual(ctx.exception.code, "FACE_POSITION_OR_ORIENTATION_MISMATCH")
++
++    def test_reject_same_sem_color_swap(self) -> None:
++        rec, faces, base, _ = self._roof_fixture()
++        sub = apply_midpoint_subdivision(base)
++        sub["aCol"][0] = min(0.95, sub["aCol"][0] + 0.25)
++        with self.assertRaises(FaceVerificationError) as ctx:
++            verify_member_tessellation_invariance(rec, faces, sub)
++        self.assertEqual(ctx.exception.code, "MATERIAL_COLOR_MISMATCH")
++
++    def test_reject_duplicate_half_face_and_delete_other_half_equal_area(self) -> None:
++        rec, faces, base, _ = self._roof_fixture()
++        sub = apply_midpoint_subdivision(base)
++        ver = verify_member_tessellation_invariance(rec, faces, sub)
++        ft = ver["faces"]["cap:z1"]["candidate_triangle_indices"]
++        by_src: dict[int, list[int]] = {}
++        for t in ft:
++            by_src.setdefault(sub["ephemeral_triangle_source"][t], []).append(t)
++        halves = list(by_src.values())
++        self.assertEqual(len(halves), 2)
++        half_a, half_b = halves
++        self.assertEqual(len(half_a), 4)
++        self.assertEqual(len(half_b), 4)
++        # Overwrite half_b with exact copy of half_a -> identical triangle count (8) & area!
++        for dst, src in zip(half_b, half_a):
++            sub["index"][dst * 3 : dst * 3 + 3] = sub["index"][src * 3 : src * 3 + 3]
++        with self.assertRaises(FaceVerificationError) as ctx:
++            verify_member_tessellation_invariance(rec, faces, sub)
++        self.assertEqual(ctx.exception.code, "DUPLICATE_HALF_EDGE")
++
++    def test_reject_duplicate_half_with_cloned_vertices(self) -> None:
++        rec, faces, base, _ = self._roof_fixture()
++        sub = apply_midpoint_subdivision(base)
++        ver = verify_member_tessellation_invariance(rec, faces, sub)
++        ft = ver["faces"]["cap:z1"]["candidate_triangle_indices"]
++        by_src: dict[int, list[int]] = {}
++        for t in ft:
++            by_src.setdefault(sub["ephemeral_triangle_source"][t], []).append(t)
++        half_a, half_b = list(by_src.values())
++        # Clone vertices so index IDs differ while 3D geometry duplicates half_a!
++        for dst, src in zip(half_b, half_a):
++            new_tri = []
++            for old_vi in sub["index"][src * 3 : src * 3 + 3]:
++                nv = len(sub["position"]) // 3
++                for key, stride in (("position", 3), ("normal", 3), ("aCol", 3), ("aUv", 2), ("aSem", 4)):
++                    sub[key].extend(sub[key][old_vi * stride : (old_vi + 1) * stride])
++                new_tri.append(nv)
++            sub["index"][dst * 3 : dst * 3 + 3] = new_tri
++        with self.assertRaises(FaceVerificationError) as ctx:
++            verify_member_tessellation_invariance(rec, faces, sub)
++        self.assertEqual(ctx.exception.code, "DUPLICATE_HALF_EDGE")
++
++    def test_reject_flipped_normal_and_winding(self) -> None:
++        rec, faces, base, _ = self._roof_fixture()
++        pf = faces["cap:z1"]
++        t0 = next(
++            t for t in range(len(base["index"]) // 3)
++            if abs(sum(base["normal"][base["index"][t * 3] * 3 + k] * pf.normal[k] for k in range(3)) - 1.0) < 1e-4
++        )
++        i0, i1, i2 = base["index"][t0 * 3 : t0 * 3 + 3]
++        base["index"][t0 * 3 : t0 * 3 + 3] = [i0, i2, i1]
++        for vi in (i0, i1, i2):
++            for k in range(3):
++                base["normal"][vi * 3 + k] = -base["normal"][vi * 3 + k]
++        with self.assertRaises(FaceVerificationError) as ctx:
++            verify_member_tessellation_invariance(rec, faces, base)
++        self.assertEqual(ctx.exception.code, "FLIPPED_NORMAL")
++
++    def test_reject_deleted_face_bad_indices_uv_sem_and_subtle_shift(self) -> None:
++        rec, faces, base, _ = self._roof_fixture()
++        ver = verify_member_tessellation_invariance(rec, faces, base)
++        drop = set(ver["faces"]["cap:z1"]["candidate_triangle_indices"])
++
++        deleted = copy.deepcopy(base)
++        deleted["index"] = [
++            deleted["index"][t * 3 + k]
++            for t in range(len(base["index"]) // 3) if t not in drop
++            for k in range(3)
++        ]
++        deleted["triangle_member"] = [base["triangle_member"][t] for t in range(len(base["triangle_member"])) if t not in drop]
++        with self.assertRaises(FaceVerificationError) as ctx:
++            verify_member_tessellation_invariance(rec, faces, deleted)
++        self.assertEqual(ctx.exception.code, "MISSING_PARAMETRIC_FACE")
++
++        bad_oob = copy.deepcopy(base)
++        bad_oob["index"][0] = 999999
++        with self.assertRaises(FaceVerificationError) as ctx:
++            verify_member_tessellation_invariance(rec, faces, bad_oob)
++        self.assertEqual(ctx.exception.code, "INDEX_OUT_OF_RANGE")
++
++        bad_owner = copy.deepcopy(base)
++        bad_owner["triangle_member"][0] += 1
++        with self.assertRaises(FaceVerificationError) as ctx:
++            verify_member_tessellation_invariance(rec, faces, bad_owner)
++        self.assertEqual(ctx.exception.code, "WRONG_TRIANGLE_MEMBER")
++
++        bad_uv = copy.deepcopy(base)
++        bad_uv["aUv"][0] += 0.25
++        with self.assertRaises(FaceVerificationError) as ctx:
++            verify_member_tessellation_invariance(rec, faces, bad_uv)
++        self.assertEqual(ctx.exception.code, "UV_PROJECTION_MISMATCH")
++
++        bad_sem = copy.deepcopy(base)
++        bad_sem["aSem"][0] = float((int(bad_sem["aSem"][0]) + 1) % 16)
++        with self.assertRaises(FaceVerificationError) as ctx:
++            verify_member_tessellation_invariance(rec, faces, bad_sem)
++        self.assertEqual(ctx.exception.code, "MATERIAL_SEM_MISMATCH")
++
++        subtle = copy.deepcopy(base)
++        for k in range(3):
++            subtle["position"][k] += subtle["normal"][k] * 0.05
++        with self.assertRaises(FaceVerificationError) as ctx:
++            verify_member_tessellation_invariance(rec, faces, subtle)
++        self.assertEqual(ctx.exception.code, "FACE_POSITION_OR_ORIENTATION_MISMATCH")
++
++    def test_reject_provenance_tampering_nan_inf_bool(self) -> None:
++        rec, faces, base, _ = self._roof_fixture()
++        for mut_name, mut_fn, expected_code in (
++            ("missing_prov", lambda c: c.pop("source_bundle_sha256"), "MISSING_PROVENANCE"),
++            ("forged_prov", lambda c: c.__setitem__("source_bundle_sha256", "a" * 64), "FORGED_PROVENANCE"),
++            ("writeback", lambda c: c.__setitem__("may_write_authoritative", True), "AUTHORITY_WRITEBACK_FORBIDDEN"),
++            ("cross_world", lambda c: c.__setitem__("world_id", "evil-world"), "CROSS_WORLD_PROVENANCE"),
++            ("cross_bldg", lambda c: c.__setitem__("building_id", "ne_01"), "CROSS_BUILDING_PROVENANCE"),
++            ("stale_rev", lambda c: c.__setitem__("scene_revision", 99), "STALE_REVISION"),
++            ("nan_pos", lambda c: c["position"].__setitem__(0, math.nan), "NONFINITE_OR_BOOL_VALUE"),
++            ("inf_nor", lambda c: c["normal"].__setitem__(0, math.inf), "NONFINITE_OR_BOOL_VALUE"),
++            ("bool_pos", lambda c: c["position"].__setitem__(0, True), "NONFINITE_OR_BOOL_VALUE"),
++            ("bool_idx", lambda c: c["index"].__setitem__(0, True), "BAD_INDEX_TYPE"),
++            ("bool_tmem", lambda c: c["triangle_member"].__setitem__(0, False), "BAD_MEMBER_INDEX_TYPE"),
++            ("bool_rev", lambda c: c.__setitem__("scene_revision", True), "INVALID_SCENE_REVISION"),
++            ("bool_midx", lambda c: c.__setitem__("member_index", True), "INVALID_MEMBER_INDEX"),
++        ):
++            with self.subTest(case=mut_name):
++                cand = copy.deepcopy(base)
++                mut_fn(cand)
++                with self.assertRaises(FaceVerificationError) as ctx:
++                    verify_member_tessellation_invariance(rec, faces, cand)
++                self.assertEqual(ctx.exception.code, expected_code)
++
++    def test_shared_edge_tie_ambiguity_preserved(self) -> None:
++        rec, faces, base, _ = self._roof_fixture()
++        cap = faces["cap:z1"]
++        edge_mid = tuple(0.5 * (cap.corners[0][k] + cap.corners[1][k]) for k in range(3))
++        amb = resolve_hit_feature(faces, base, edge_mid, hit_normal=None)
++        self.assertEqual(amb["status"], "AMBIGUOUS")
++        self.assertGreaterEqual(len(amb["candidates"]), 2)
++        disamb = resolve_hit_feature(faces, base, edge_mid, hit_normal=cap.normal)
++        self.assertEqual(disamb["status"], "RESOLVED")
++        self.assertEqual(disamb["persistent_feature_ref"]["face_name"], "cap:z1")
++
++    def test_ephemeral_triangle_indices_shift_while_persistent_face_holds(self) -> None:
++        rec, faces, base, _ = self._roof_fixture()
++        reord = apply_triangle_reorder(base, seed=999)
++        res_base = verify_member_tessellation_invariance(rec, faces, base)
++        res_reord = verify_member_tessellation_invariance(rec, faces, reord)
++        self.assertNotEqual(
++            res_base["faces"]["cap:z1"]["candidate_triangle_indices"],
++            res_reord["faces"]["cap:z1"]["candidate_triangle_indices"],
++        )
++        self.assertEqual(
++            res_base["faces"]["cap:z1"]["persistent_feature_ref"],
++            res_reord["faces"]["cap:z1"]["persistent_feature_ref"],
++        )
++
++    def test_full_runner_passes_all_cases(self) -> None:
++        rep = run_suite(repo_root=REPO_ROOT_DEFAULT, out_dir=self.tmp / "runner_out", seeds=(11, 17))
++        self.assertEqual(rep["status"], "OFFLINE_PREP_PASS")
++        self.assertGreater(rep["samples_checked_total"], 1000)
++        self.assertEqual(rep["negative_cases_rejected"], rep["negative_cases_total"])
++        self.assertEqual(rep["wait_input_boundaries"]["native_gpu_and_pixels"], "WAIT_INPUT")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/vw_feature_naming_486/__init__.py b/tools/vw_feature_naming_486/__init__.py
+new file mode 100644
+index 0000000..71b0939
+--- /dev/null
++++ b/tools/vw_feature_naming_486/__init__.py
+@@ -0,0 +1,40 @@
++"""VW-486: Tessellation-invariant parametric-face readout over real R3 buffers (offline read-only).
++
++Inspired by Bidarra, Nyirenda, Bronsvoort (2005), *A Feature-Based Solution to the
++Persistent Naming Problem* (CAD&A 2(1-4):517-526). Reuses baseline tools/vw_toolchain/
++for real R3 capture and independent source/buffer validation without modifying production.
++"""
++
++from .face_model import (
++    FaceVerificationError,
++    ParametricFace,
++    PersistentFaceRef,
++    build_member_parametric_faces,
++    extract_member_mesh,
++    resolve_hit_feature,
++    verify_member_tessellation_invariance,
++    verify_provenance_binding,
++)
++from .tessellation import (
++    apply_diagonal_flip,
++    apply_midpoint_subdivision,
++    apply_mixed_tessellation,
++    apply_triangle_reorder,
++    apply_vertex_permutation,
++)
++
++__all__ = [
++    "FaceVerificationError",
++    "ParametricFace",
++    "PersistentFaceRef",
++    "build_member_parametric_faces",
++    "extract_member_mesh",
++    "resolve_hit_feature",
++    "verify_member_tessellation_invariance",
++    "verify_provenance_binding",
++    "apply_diagonal_flip",
++    "apply_midpoint_subdivision",
++    "apply_mixed_tessellation",
++    "apply_triangle_reorder",
++    "apply_vertex_permutation",
++]
+diff --git a/tools/vw_feature_naming_486/__main__.py b/tools/vw_feature_naming_486/__main__.py
+new file mode 100644
+index 0000000..92d43f6
+--- /dev/null
++++ b/tools/vw_feature_naming_486/__main__.py
+@@ -0,0 +1,6 @@
++"""Module entry point for `python3 -B -m tools.vw_feature_naming_486`."""
++
++from .runner import main
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/vw_feature_naming_486/face_model.py b/tools/vw_feature_naming_486/face_model.py
+new file mode 100644
+index 0000000..fe41cc6
+--- /dev/null
++++ b/tools/vw_feature_naming_486/face_model.py
+@@ -0,0 +1,979 @@
++"""Parametric-face decomposition, full geometric/attribute/topological invariance verification,
++and ambiguity-honest hit resolution for VW-486 (offline read-only).
++
++Reuses baseline `tools.vw_toolchain.ir_validator` helpers so material, UV basis, corner
++projection, and source-binding formulas come from one verified baseline definition.
++"""
++
++from __future__ import annotations
++
++import math
++from collections import Counter
++from dataclasses import dataclass
++from typing import Any
++
++from tools.vw_toolchain.ir_validator import (
++    CITY_ROLE_SEM,
++    LoadedBuffers,
++    _cross,
++    _dot,
++    _expected_member_corners,
++    _face_basis,
++    compute_building_key,
++    compute_unit_seed,
++    compute_urban_albedo,
++)
++
++Vec3 = tuple[float, float, float]
++Vec2 = tuple[float, float]
++
++
++class FaceVerificationError(ValueError):
++    """Fail-closed error carrying a machine-readable verification code."""
++
++    def __init__(self, code: str, message: str, *, context: dict[str, Any] | None = None):
++        self.code = code
++        self.context = context or {}
++        super().__init__(f"{code}: {message}")
++
++
++def _req(cond: bool, code: str, message: str, *, context: dict[str, Any] | None = None) -> None:
++    if not cond:
++        raise FaceVerificationError(code, message, context=context)
++
++
++def _is_strict_int(v: Any) -> bool:
++    return type(v) is int
++
++
++def _is_strict_num(v: Any) -> bool:
++    return type(v) in (int, float) and math.isfinite(float(v))
++
++
++def _is_nonempty_str(v: Any) -> bool:
++    return type(v) is str and len(v) > 0 and v == v.strip()
++
++
++def _is_sha256(v: Any) -> bool:
++    return type(v) is str and len(v) == 64 and all(c in "0123456789abcdef" for c in v)
++
++
++def _sub(a: Vec3, b: Vec3) -> Vec3:
++    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
++
++
++def _norm(v: Vec3) -> Vec3:
++    length = math.hypot(v[0], v[1], v[2])
++    if length <= 1e-12:
++        raise FaceVerificationError("DEGENERATE_NORMAL", f"Zero-length vector {v}")
++    return (v[0] / length, v[1] / length, v[2] / length)
++
++
++def _poly_area_3d(pts: list[Vec3], normal: Vec3) -> float:
++    origin = pts[0]
++    acc = (0.0, 0.0, 0.0)
++    for i in range(1, len(pts) - 1):
++        c = _cross(_sub(pts[i], origin), _sub(pts[i + 1], origin))
++        acc = (acc[0] + c[0], acc[1] + c[1], acc[2] + c[2])
++    return 0.5 * _dot(acc, normal)
++
++
++def _tri_area_3d(p0: Vec3, p1: Vec3, p2: Vec3) -> float:
++    c = _cross(_sub(p1, p0), _sub(p2, p0))
++    return 0.5 * math.hypot(c[0], c[1], c[2])
++
++
++def _tri_centroid(p0: Vec3, p1: Vec3, p2: Vec3) -> Vec3:
++    return ((p0[0] + p1[0] + p2[0]) / 3.0, (p0[1] + p1[1] + p2[1]) / 3.0, (p0[2] + p1[2] + p2[2]) / 3.0)
++
++
++@dataclass(frozen=True)
++class PersistentFaceRef:
++    world_id: str
++    building_id: str
++    member_id: str
++    face_name: str
++
++    def key(self) -> tuple[str, str, str, str]:
++        return (self.world_id, self.building_id, self.member_id, self.face_name)
++
++    def to_dict(self) -> dict[str, str]:
++        return {
++            "world_id": self.world_id,
++            "building_id": self.building_id,
++            "member_id": self.member_id,
++            "face_name": self.face_name,
++        }
++
++
++@dataclass(frozen=True)
++class ParametricFace:
++    ref: PersistentFaceRef
++    corners: tuple[Vec3, ...]
++    corner_indices: tuple[int, ...]
++    normal: Vec3
++    uv_u: Vec3
++    uv_v: Vec3
++    origin_2d: Vec3
++    plane_u: Vec3
++    plane_v: Vec3
++    poly_2d: tuple[Vec2, ...]
++    area: float
++    centroid: Vec3
++    aabb_lo: Vec3
++    aabb_hi: Vec3
++    role: str
++    sem_id: int
++    seed01: float
++    emis: float
++    room: float
++    albedo_linear: Vec3
++    source_triangle_indices: tuple[int, ...]
++
++
++def _build_plane_frame(origin: Vec3, normal: Vec3, p1: Vec3) -> tuple[Vec3, Vec3]:
++    u = _norm(_sub(p1, origin))
++    v = _norm(_cross(normal, u))
++    return u, v
++
++
++def _project_2d(pt: Vec3, origin: Vec3, u: Vec3, v: Vec3) -> Vec2:
++    d = _sub(pt, origin)
++    return (_dot(d, u), _dot(d, v))
++
++
++def _point_on_segment_2d(p: Vec2, a: Vec2, b: Vec2, tol: float) -> bool:
++    abx, aby = b[0] - a[0], b[1] - a[1]
++    apx, apy = p[0] - a[0], p[1] - a[1]
++    len2 = abx * abx + aby * aby
++    if len2 <= tol * tol:
++        return math.hypot(apx, apy) <= tol
++    t = (apx * abx + apy * aby) / len2
++    if t < -tol / math.sqrt(len2) or t > 1.0 + tol / math.sqrt(len2):
++        return False
++    cross = abs(abx * apy - aby * apx)
++    return cross / math.sqrt(len2) <= tol
++
++
++def _point_in_poly_2d(p: Vec2, poly: tuple[Vec2, ...] | list[Vec2], tol: float = 5e-4) -> bool:
++    """Inclusive point-in-polygon (ray casting + boundary tolerance)."""
++    n = len(poly)
++    for i in range(n):
++        if _point_on_segment_2d(p, poly[i], poly[(i + 1) % n], tol):
++            return True
++    inside = False
++    px, py = p
++    for i in range(n):
++        x1, y1 = poly[i]
++        x2, y2 = poly[(i + 1) % n]
++        if (y1 > py) != (y2 > py):
++            x_int = x1 + (py - y1) * (x2 - x1) / (y2 - y1)
++            if px < x_int:
++                inside = not inside
++    return inside
++
++
++def _point_in_poly_strict_interior_2d(p: Vec2, poly: tuple[Vec2, ...] | list[Vec2], margin: float) -> bool:
++    n = len(poly)
++    for i in range(n):
++        if _point_on_segment_2d(p, poly[i], poly[(i + 1) % n], margin):
++            return False
++    return _point_in_poly_2d(p, poly, tol=1e-9)
++
++
++def _signed_area_2d(poly: list[Vec2] | tuple[Vec2, ...]) -> float:
++    acc = 0.0
++    n = len(poly)
++    for i in range(n):
++        x1, y1 = poly[i]
++        x2, y2 = poly[(i + 1) % n]
++        acc += x1 * y2 - x2 * y1
++    return 0.5 * acc
++
++
++def _tri_2d_signed_area(a: Vec2, b: Vec2, c: Vec2) -> float:
++    return 0.5 * ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]))
++
++
++def _point_in_tri_strict(p: Vec2, a: Vec2, b: Vec2, c: Vec2, tol: float = 1e-6) -> bool:
++    # Strictly inside or on interior side of positive-area CCW triangle.
++    s = _tri_2d_signed_area(a, b, c)
++    if s <= 0.0:
++        return False
++    d0 = (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
++    d1 = (c[0] - b[0]) * (p[1] - b[1]) - (c[1] - b[1]) * (p[0] - b[0])
++    d2 = (a[0] - c[0]) * (p[1] - c[1]) - (a[1] - c[1]) * (p[0] - c[0])
++    scale = max(abs(s) * 2.0, 1e-9)
++    return d0 >= -tol * scale and d1 >= -tol * scale and d2 >= -tol * scale
++
++
++def _point_in_tri_distance_to_edge(p: Vec2, a: Vec2, b: Vec2, c: Vec2) -> float:
++    def seg_dist(u: Vec2, v: Vec2) -> float:
++        vx, vy = v[0] - u[0], v[1] - u[1]
++        l2 = vx * vx + vy * vy
++        if l2 <= 1e-18:
++            return math.hypot(p[0] - u[0], p[1] - u[1])
++        t = max(0.0, min(1.0, ((p[0] - u[0]) * vx + (p[1] - u[1]) * vy) / l2))
++        return math.hypot(p[0] - (u[0] + t * vx), p[1] - (u[1] + t * vy))
++    return min(seg_dist(a, b), seg_dist(b, c), seg_dist(c, a))
++
++
++def _point_on_triangle_3d(pt: Vec3, p0: Vec3, p1: Vec3, p2: Vec3, tol: float) -> bool:
++    e1 = _sub(p1, p0)
++    e2 = _sub(p2, p0)
++    n_raw = _cross(e1, e2)
++    n_len = math.hypot(*n_raw)
++    if n_len <= 1e-12:
++        return False
++    n = (n_raw[0] / n_len, n_raw[1] / n_len, n_raw[2] / n_len)
++    if abs(_dot(_sub(pt, p0), n)) > tol:
++        return False
++    u, v = _build_plane_frame(p0, n, p1)
++    p2d = _project_2d(pt, p0, u, v)
++    a2 = _project_2d(p0, p0, u, v)
++    b2 = _project_2d(p1, p0, u, v)
++    c2 = _project_2d(p2, p0, u, v)
++    return _point_in_poly_2d(p2d, (a2, b2, c2), tol=tol)
++
++
++def _aabb_of_points(pts: list[Vec3] | tuple[Vec3, ...]) -> tuple[Vec3, Vec3]:
++    return (
++        (min(p[0] for p in pts), min(p[1] for p in pts), min(p[2] for p in pts)),
++        (max(p[0] for p in pts), max(p[1] for p in pts), max(p[2] for p in pts)),
++    )
++
++
++def _generate_face_samples(face: ParametricFace, grid_n: int = 5) -> list[Vec2]:
++    """Generate deterministic non-empty interior + centroid coverage sample points in 2D plane coords."""
++    poly = face.poly_2d
++    us = [p[0] for p in poly]
++    vs = [p[1] for p in poly]
++    umin, umax = min(us), max(us)
++    vmin, vmax = min(vs), max(vs)
++    span = min(umax - umin, vmax - vmin)
++    margin = max(1e-4, min(0.01 * span, 0.005))
++
++    samples: list[Vec2] = []
++    # 1) Centroid of the parametric face
++    c2 = _project_2d(face.centroid, face.origin_2d, face.plane_u, face.plane_v)
++    if _point_in_poly_strict_interior_2d(c2, poly, margin * 0.25):
++        samples.append(c2)
++
++    # 2) Interior lattice across the face AABB
++    for iu in range(grid_n):
++        tu = (iu + 0.5) / grid_n
++        u = umin + tu * (umax - umin)
++        for iv in range(grid_n):
++            tv = (iv + 0.5) / grid_n
++            v = vmin + tv * (vmax - vmin)
++            cand = (u, v)
++            if _point_in_poly_strict_interior_2d(cand, poly, margin):
++                samples.append(cand)
++
++    # 3) Per-sub-triangle interior samples using face corner fan (ensures skinny polygons are hit!)
++    for i in range(1, len(poly) - 1):
++        a, b, c = poly[0], poly[i], poly[i + 1]
++        for w0, w1, w2 in ((0.5, 0.25, 0.25), (0.25, 0.5, 0.25), (0.25, 0.25, 0.5)):
++            cand = (w0 * a[0] + w1 * b[0] + w2 * c[0], w0 * a[1] + w1 * b[1] + w2 * c[1])
++            if _point_in_poly_strict_interior_2d(cand, poly, margin * 0.1):
++                samples.append(cand)
++
++    if not samples:
++        raise FaceVerificationError("EMPTY_SAMPLE_SET", f"Failed to generate interior samples for {face.ref.face_name}")
++    return samples
++
++
++def _simplify_collinear_cycle(pts: list[Vec3], normal: Vec3, tol: float = 5e-4) -> list[Vec3]:
++    """Remove intermediate collinear vertices along straight boundary edges."""
++    if len(pts) <= 3:
++        return pts
++    changed = True
++    cur = list(pts)
++    while changed and len(cur) > 3:
++        changed = False
++        out: list[Vec3] = []
++        m = len(cur)
++        for i in range(m):
++            prev_p = cur[(i - 1) % m]
++            p = cur[i]
++            next_p = cur[(i + 1) % m]
++            v1 = _sub(p, prev_p)
++            v2 = _sub(next_p, p)
++            l1 = math.hypot(*v1)
++            l2 = math.hypot(*v2)
++            if l1 <= tol or l2 <= tol:
++                changed = True
++                continue
++            d1 = (v1[0] / l1, v1[1] / l1, v1[2] / l1)
++            d2 = (v2[0] / l2, v2[1] / l2, v2[2] / l2)
++            cross_len = math.hypot(*_cross(d1, d2))
++            if cross_len <= 1e-4 and _dot(d1, d2) > 0.9999:
++                changed = True
++                continue
++            out.append(p)
++        cur = out
++    return cur
++
++
++def _cycles_match_3d(actual: list[Vec3], expected: tuple[Vec3, ...], tol: float = 5e-4) -> bool:
++    """Compare two oriented 3D closed cycles up to cyclic rotation (NO reversal allowed)."""
++    if len(actual) != len(expected):
++        return False
++    n = len(expected)
++    for shift in range(n):
++        if all(math.dist(actual[(i + shift) % n], expected[i]) <= tol for i in range(n)):
++            return True
++    return False
++
++
++def _weld_points(raw_pts: list[Vec3], tol: float = 5e-4) -> tuple[list[Vec3], list[int]]:
++    """Deterministically weld 3D points within tol without bucket-boundary flips."""
++    canonical: list[Vec3] = []
++    mapping: list[int] = []
++    for pt in raw_pts:
++        found = -1
++        for cid, cpt in enumerate(canonical):
++            if math.dist(pt, cpt) <= tol:
++                found = cid
++                break
++        if found < 0:
++            found = len(canonical)
++            canonical.append(pt)
++        mapping.append(found)
++    return canonical, mapping
++
++
++def build_member_parametric_faces(
++    record: dict[str, Any],
++    buffers: LoadedBuffers,
++    member_index: int,
++) -> dict[str, ParametricFace]:
++    """Derive exact parametric faces (`cap:z0`, `cap:z1`, `side:0..n-1`) for one real R3 member."""
++    _req(_is_strict_int(member_index) and 0 <= member_index < len(record["members"]),
++         "INVALID_MEMBER_INDEX", f"Invalid member_index: {member_index!r}")
++    m = record["members"][member_index]
++    mid = m["member_id"]
++    corners, _aabb, n, _cycles = _expected_member_corners(m["source_geometry"], mid)
++
++    # Exact face definitions matching web/tw-buildings/city/bake.mjs:84-89
++    face_defs: list[tuple[str, tuple[int, ...]]] = [
++        ("cap:z0", tuple(range(n - 1, -1, -1))),
++        ("cap:z1", tuple(range(n, 2 * n))),
++    ]
++    for i in range(n):
++        k = (i + 1) % n
++        face_defs.append((f"side:{i}", (i, k, n + k, n + i)))
++
++    role = m["role"]
++    sem_id = m["sem_id"]
++    _req(_is_strict_int(sem_id) and sem_id == CITY_ROLE_SEM[role], "ROLE_SEM_MISMATCH",
++         f"sem_id mismatch for {mid}")
++    bkey = compute_building_key(record["palette_colors"])
++    expected_alb = compute_urban_albedo(role, m["color_hex"], bkey)
++    seed_val = m.get("seed_val")
++    seed01 = float(seed_val) if seed_val is not None else compute_unit_seed(mid)
++    emis = float(m["emis"])
++    room = float(m["room"])
++
++    # Map actual triangles owned by this member to their parametric faces using real buffers.
++    tr0, tr1 = m["triangle_range"]
++    pos_arr = buffers.position
++    idx_arr = buffers.index
++    tmem_arr = buffers.triangle_member
++
++    face_tris_map: dict[str, list[int]] = {fname: [] for fname, _ in face_defs}
++    face_geom: list[tuple[str, tuple[int, ...], tuple[Vec3, ...], Vec3, Vec3, Vec3, Vec3, Vec3, tuple[Vec2, ...]]] = []
++
++    for fname, c_ids in face_defs:
++        f_corners = tuple(corners[ci] for ci in c_ids)
++        nv = _norm(_cross(_sub(f_corners[1], f_corners[0]), _sub(f_corners[2], f_corners[0])))
++        uv_u, uv_v = _face_basis(nv, sem_id, list(f_corners))
++        pu, pv = _build_plane_frame(f_corners[0], nv, f_corners[1])
++        poly2d = tuple(_project_2d(pt, f_corners[0], pu, pv) for pt in f_corners)
++        _req(_signed_area_2d(poly2d) > 1e-10, "DEGENERATE_PARAMETRIC_FACE",
++             f"Parametric face {mid}#{fname} has non-positive signed area")
++        face_geom.append((fname, c_ids, f_corners, nv, uv_u, uv_v, pu, pv, poly2d))
++
++    for tri in range(tr0, tr1):
++        _req(tmem_arr[tri] == member_index, "TRIANGLE_MEMBER_MISMATCH",
++             f"triangle_member[{tri}]={tmem_arr[tri]} != {member_index}")
++        i0, i1, i2 = idx_arr[tri * 3], idx_arr[tri * 3 + 1], idx_arr[tri * 3 + 2]
++        pts = [
++            (pos_arr[i0 * 3], pos_arr[i0 * 3 + 1], pos_arr[i0 * 3 + 2]),
++            (pos_arr[i1 * 3], pos_arr[i1 * 3 + 1], pos_arr[i1 * 3 + 2]),
++            (pos_arr[i2 * 3], pos_arr[i2 * 3 + 1], pos_arr[i2 * 3 + 2]),
++        ]
++        tn = _norm(_cross(_sub(pts[1], pts[0]), _sub(pts[2], pts[0])))
++        matches = []
++        for fname, _c_ids, f_corners, nv, _uu, _uv, pu, pv, poly2d in face_geom:
++            if _dot(tn, nv) < 1.0 - 1e-5:
++                continue
++            if all(abs(_dot(_sub(p, f_corners[0]), nv)) <= 3e-4 for p in pts):
++                if all(_point_in_poly_2d(_project_2d(p, f_corners[0], pu, pv), poly2d, tol=5e-4) for p in pts):
++                    matches.append(fname)
++        _req(len(matches) == 1, "SOURCE_TRI_FACE_AMBIGUOUS",
++             f"Source triangle {tri} of {mid} matched {matches} parametric faces")
++        face_tris_map[matches[0]].append(tri)
++
++    out: dict[str, ParametricFace] = {}
++    for fname, c_ids, f_corners, nv, uv_u, uv_v, pu, pv, poly2d in face_geom:
++        area = _poly_area_3d(list(f_corners), nv)
++        # Area-weighted centroid via corner fan
++        w_sum = 0.0
++        cx = cy = cz = 0.0
++        for i in range(1, len(f_corners) - 1):
++            ta = _tri_area_3d(f_corners[0], f_corners[i], f_corners[i + 1])
++            tc = _tri_centroid(f_corners[0], f_corners[i], f_corners[i + 1])
++            cx += ta * tc[0]
++            cy += ta * tc[1]
++            cz += ta * tc[2]
++            w_sum += ta
++        centroid = (cx / w_sum, cy / w_sum, cz / w_sum)
++        lo, hi = _aabb_of_points(f_corners)
++        src_tris = tuple(face_tris_map[fname])
++        _req(len(src_tris) >= 1, "EMPTY_SOURCE_FACE", f"No source triangles mapped to {mid}#{fname}")
++        out[fname] = ParametricFace(
++            ref=PersistentFaceRef(record["world_id"], record["building_id"], mid, fname),
++            corners=f_corners,
++            corner_indices=c_ids,
++            normal=nv,
++            uv_u=uv_u,
++            uv_v=uv_v,
++            origin_2d=f_corners[0],
++            plane_u=pu,
++            plane_v=pv,
++            poly_2d=poly2d,
++            area=area,
++            centroid=centroid,
++            aabb_lo=lo,
++            aabb_hi=hi,
++            role=role,
++            sem_id=sem_id,
++            seed01=seed01,
++            emis=emis,
++            room=room,
++            albedo_linear=expected_alb,
++            source_triangle_indices=src_tris,
++        )
++    return out
++
++
++def extract_member_mesh(
++    record: dict[str, Any],
++    buffers: LoadedBuffers,
++    member_index: int,
++) -> dict[str, Any]:
++    """Extract a standalone read-only candidate mesh dict for one real member (all 7 buffers)."""
++    m = record["members"][member_index]
++    tr0, tr1 = m["triangle_range"]
++    pos_arr = buffers.position
++    nor_arr = buffers.normal
++    col_arr = buffers.aCol
++    uv_arr = buffers.aUv
++    sem_arr = buffers.aSem
++    idx_arr = buffers.index
++    tmem_arr = buffers.triangle_member
++
++    old_to_new: dict[int, int] = {}
++    position: list[float] = []
++    normal: list[float] = []
++    aCol: list[float] = []
++    aUv: list[float] = []
++    aSem: list[float] = []
++    index: list[int] = []
++    triangle_member: list[int] = []
++    source_triangle_ids: list[int] = []
++
++    for tri in range(tr0, tr1):
++        for k in range(3):
++            old_v = int(idx_arr[tri * 3 + k])
++            if old_v not in old_to_new:
++                new_v = len(old_to_new)
++                old_to_new[old_v] = new_v
++                position.extend([float(pos_arr[old_v * 3 + c]) for c in range(3)])
++                normal.extend([float(nor_arr[old_v * 3 + c]) for c in range(3)])
++                aCol.extend([float(col_arr[old_v * 3 + c]) for c in range(3)])
++                aUv.extend([float(uv_arr[old_v * 2 + c]) for c in range(2)])
++                aSem.extend([float(sem_arr[old_v * 4 + c]) for c in range(4)])
++            index.append(old_to_new[old_v])
++        triangle_member.append(int(tmem_arr[tri]))
++        source_triangle_ids.append(tri)
++
++    return {
++        "schema": "vw-486-member-candidate-v1",
++        "world_id": record["world_id"],
++        "building_id": record["building_id"],
++        "member_id": m["member_id"],
++        "member_index": member_index,
++        "scene_revision": record["scene_revision"],
++        "source_bundle_sha256": record["source_bundle_sha256"],
++        "may_write_authoritative": False,
++        "identity_scope": "frame-local",
++        "transform_kind": "identity",
++        "position": position,
++        "normal": normal,
++        "aCol": aCol,
++        "aUv": aUv,
++        "aSem": aSem,
++        "index": index,
++        "triangle_member": triangle_member,
++        "ephemeral_triangle_source": source_triangle_ids,
++    }
++
++
++def verify_provenance_binding(candidate: dict[str, Any], source_record: dict[str, Any]) -> None:
++    """Reject missing, forged, cross-world, cross-building, or writeback-claiming provenance."""
++    _req(isinstance(candidate, dict), "INVALID_CANDIDATE", "Candidate must be dict")
++    _req(candidate.get("may_write_authoritative") is False, "AUTHORITY_WRITEBACK_FORBIDDEN",
++         "Candidate/observation must declare may_write_authoritative=False")
++    _req(candidate.get("identity_scope") == "frame-local", "INVALID_IDENTITY_SCOPE",
++         f"Expected identity_scope='frame-local', got {candidate.get('identity_scope')!r}")
++    _req(candidate.get("world_id") == source_record["world_id"], "CROSS_WORLD_PROVENANCE",
++         f"world_id {candidate.get('world_id')!r} != {source_record['world_id']!r}")
++    _req(candidate.get("building_id") == source_record["building_id"], "CROSS_BUILDING_PROVENANCE",
++         f"building_id {candidate.get('building_id')!r} != {source_record['building_id']!r}")
++    _req(_is_nonempty_str(candidate.get("member_id")), "MISSING_PROVENANCE", "Missing member_id")
++    _req(_is_strict_int(candidate.get("member_index")), "INVALID_MEMBER_INDEX",
++         f"member_index must be strict int (not bool), got {candidate.get('member_index')!r}")
++    _req(0 <= candidate["member_index"] < len(source_record["members"]), "INVALID_MEMBER_INDEX",
++         f"member_index out of range: {candidate['member_index']}")
++    _req(candidate["member_id"] == source_record["members"][candidate["member_index"]]["member_id"],
++         "PROVENANCE_MEMBER_MISMATCH", "member_id disagrees with member_index in source record")
++    _req(_is_strict_int(candidate.get("scene_revision")) and candidate["scene_revision"] >= 1,
++         "INVALID_SCENE_REVISION", f"Invalid scene_revision: {candidate.get('scene_revision')!r}")
++    _req(candidate["scene_revision"] == source_record["scene_revision"], "STALE_REVISION",
++         f"scene_revision {candidate['scene_revision']} != source {source_record['scene_revision']}")
++    sb = candidate.get("source_bundle_sha256")
++    _req(_is_sha256(sb), "MISSING_PROVENANCE", f"Missing or malformed source_bundle_sha256: {sb!r}")
++    _req(sb == source_record["source_bundle_sha256"], "FORGED_PROVENANCE",
++         f"source_bundle_sha256 mismatch: {sb} != {source_record['source_bundle_sha256']}")
++
++
++def _validate_candidate_arrays(candidate: dict[str, Any]) -> tuple[int, int]:
++    for key in ("position", "normal", "aCol", "aUv", "aSem", "index", "triangle_member"):
++        _req(isinstance(candidate.get(key), list), "MISSING_BUFFER", f"Candidate missing list buffer {key}")
++
++    pos, nor, col, uv, sem = (candidate[k] for k in ("position", "normal", "aCol", "aUv", "aSem"))
++    idx, tmem = candidate["index"], candidate["triangle_member"]
++
++    for name, arr, stride in (("position", pos, 3), ("normal", nor, 3), ("aCol", col, 3), ("aUv", uv, 2), ("aSem", sem, 4)):
++        _req(len(arr) > 0 and len(arr) % stride == 0, "INVALID_BUFFER_SHAPE",
++             f"{name} length {len(arr)} not positive multiple of {stride}")
++        for i, val in enumerate(arr):
++            _req(_is_strict_num(val), "NONFINITE_OR_BOOL_VALUE",
++                 f"{name}[{i}]={val!r} must be finite number (no bool/NaN/Inf)")
++
++    vcount = len(pos) // 3
++    _req(len(nor) == vcount * 3 and len(col) == vcount * 3 and len(uv) == vcount * 2 and len(sem) == vcount * 4,
++         "ATTRIBUTE_LENGTH_MISMATCH", "Vertex attribute lengths disagree with position vertex count")
++
++    _req(len(idx) > 0 and len(idx) % 3 == 0, "INVALID_INDEX_LENGTH",
++         f"index length {len(idx)} not positive multiple of 3")
++    tcount = len(idx) // 3
++    _req(len(tmem) == tcount, "TRIANGLE_MEMBER_LENGTH_MISMATCH",
++         f"triangle_member length {len(tmem)} != {tcount}")
++
++    for i, vi in enumerate(idx):
++        _req(_is_strict_int(vi), "BAD_INDEX_TYPE", f"index[{i}]={vi!r} must be strict int (not bool)")
++        _req(0 <= vi < vcount, "INDEX_OUT_OF_RANGE", f"index[{i}]={vi} out of [0, {vcount})")
++    for t, mi in enumerate(tmem):
++        _req(_is_strict_int(mi), "BAD_MEMBER_INDEX_TYPE",
++             f"triangle_member[{t}]={mi!r} must be strict int (not bool)")
++    return vcount, tcount
++
++
++def verify_member_tessellation_invariance(
++    source_record: dict[str, Any],
++    source_faces: dict[str, ParametricFace],
++    candidate: dict[str, Any],
++    *,
++    pos_tol: float = 5e-4,
++    normal_tol: float = 5e-4,
++    albedo_tol: float = 1e-5,
++    sem_tol: float = 1e-5,
++    uv_tol: float = 5e-4,
++    grid_n: int = 5,
++) -> dict[str, Any]:
++    """Verify full tessellation invariance of a candidate member mesh against its parametric faces.
++
++    Checks EVERY layer — NOT just area:
++      1. Provenance binding, no writeback, strict numeric/int/no-bool/no-NaN/Inf hygiene.
++      2. Exact triangle_member ownership on every triangle and exact per-vertex attributes:
++         aCol (blocks same-sem color swap!), all 4 channels of aSem (sem, seed01, emis, room),
++         normal (blocks flipped normal!), and world-meter aUv.
++      3. Exact parametric-face assignment (position on plane, inside polygon, matching outward normal).
++      4. Complete face-set bijection (all cap:z0, cap:z1, side:0..n-1 present, zero dropped/extra).
++      5. Quantized/welded directed half-edge cancellation:
++         - Blocks duplicate half-faces even if total area matches!
++         - Blocks flipped half-faces and cracks/holes!
++         - Simplified outer boundary cycle must equal exact 3D parametric face corners in winding order!
++      6. Real interior coverage sampling (`samples_checked > 0`):
++         - Every deterministic sample point inside each face must be hit by EXACTLY 1 triangle
++           (0 = hole/deleted half, >=2 = overlap/duplicated half).
++      7. Per-face area, weighted centroid, and 3D AABB agreement.
++    """
++    verify_provenance_binding(candidate, source_record)
++    vcount, tcount = _validate_candidate_arrays(candidate)
++    member_index = candidate["member_index"]
++
++    pos, nor, col, uv, sem = (candidate[k] for k in ("position", "normal", "aCol", "aUv", "aSem"))
++    idx, tmem = candidate["index"], candidate["triangle_member"]
++
++    expected_face_names = set(source_faces.keys())
++    _req(len(expected_face_names) > 0, "EMPTY_SOURCE_FACES", "source_faces is empty")
++
++    # Track per-face triangles and ephemeral mapping
++    face_assigned_tris: dict[str, list[dict[str, Any]]] = {fn: [] for fn in expected_face_names}
++    ephemeral_map: list[dict[str, Any]] = []
++    vertex_used = [False] * vcount
++
++    max_plane_err = 0.0
++    max_normal_err = 0.0
++    max_albedo_err = 0.0
++    max_uv_err = 0.0
++    max_sem_err = 0.0
++    max_centroid_err = 0.0
++    max_area_err = 0.0
++    max_aabb_err = 0.0
++
++    for tri in range(tcount):
++        _req(tmem[tri] == member_index, "WRONG_TRIANGLE_MEMBER",
++             f"triangle_member[{tri}]={tmem[tri]} != expected {member_index}")
++        i0, i1, i2 = idx[tri * 3], idx[tri * 3 + 1], idx[tri * 3 + 2]
++        _req(len({i0, i1, i2}) == 3, "DEGENERATE_TRIANGLE", f"Repeated vertex indices in tri {tri}: {(i0, i1, i2)}")
++        for vi in (i0, i1, i2):
++            vertex_used[vi] = True
++
++        pts: list[Vec3] = [(float(pos[vi * 3]), float(pos[vi * 3 + 1]), float(pos[vi * 3 + 2])) for vi in (i0, i1, i2)]
++        e1, e2 = _sub(pts[1], pts[0]), _sub(pts[2], pts[0])
++        cn = _cross(e1, e2)
++        cn_len = math.hypot(*cn)
++        _req(cn_len > 1e-10, "DEGENERATE_TRIANGLE", f"Zero-area triangle {tri}")
++        tri_normal = (cn[0] / cn_len, cn[1] / cn_len, cn[2] / cn_len)
++
++        # Match triangle to exact parametric face by position, polygon footprint, and OUTWARD normal!
++        normal_matched_faces: list[str] = []
++        plane_only_flipped: list[str] = []
++        for fname, pf in source_faces.items():
++            dists = [abs(_dot(_sub(p, pf.origin_2d), pf.normal)) for p in pts]
++            if max(dists) > pos_tol:
++                continue
++            pts2d = [_project_2d(p, pf.origin_2d, pf.plane_u, pf.plane_v) for p in pts]
++            if not all(_point_in_poly_2d(p2, pf.poly_2d, tol=pos_tol) for p2 in pts2d):
++                continue
++            dot_n = _dot(tri_normal, pf.normal)
++            if dot_n >= 1.0 - 1e-5:
++                normal_matched_faces.append(fname)
++                max_plane_err = max(max_plane_err, max(dists))
++            elif dot_n <= -1.0 + 1e-5:
++                plane_only_flipped.append(fname)
++
++        if not normal_matched_faces and plane_only_flipped:
++            raise FaceVerificationError(
++                "FLIPPED_NORMAL",
++                f"Triangle {tri} lies on face(s) {plane_only_flipped} with inverted winding/normal",
++                context={"triangle_index": tri, "faces": plane_only_flipped},
++            )
++        _req(len(normal_matched_faces) == 1, "FACE_POSITION_OR_ORIENTATION_MISMATCH",
++             f"Triangle {tri} matched {normal_matched_faces} parametric faces (pos/normal/bounds failed)",
++             context={"triangle_index": tri, "matched": normal_matched_faces})
++
++        fname = normal_matched_faces[0]
++        pf = source_faces[fname]
++
++        # Verify ALL per-vertex attributes against the parametric face definition
++        for vi, pt in zip((i0, i1, i2), pts):
++            nv = (float(nor[vi * 3]), float(nor[vi * 3 + 1]), float(nor[vi * 3 + 2]))
++            n_err = math.dist(nv, pf.normal)
++            gn_err = math.dist(nv, tri_normal)
++            max_normal_err = max(max_normal_err, n_err, gn_err)
++            _req(n_err <= normal_tol and gn_err <= normal_tol, "VERTEX_NORMAL_MISMATCH",
++                 f"Vertex {vi} normal {nv} disagrees with face {fname} normal {pf.normal} (err={n_err:.6g})")
++
++            cv = (float(col[vi * 3]), float(col[vi * 3 + 1]), float(col[vi * 3 + 2]))
++            c_err = max(abs(cv[k] - pf.albedo_linear[k]) for k in range(3))
++            max_albedo_err = max(max_albedo_err, c_err)
++            _req(c_err <= albedo_tol, "MATERIAL_COLOR_MISMATCH",
++                 f"Vertex {vi} aCol {cv} != expected {pf.albedo_linear} for {pf.role} (same-sem color swap blocked)")
++
++            sv = (float(sem[vi * 4]), float(sem[vi * 4 + 1]), float(sem[vi * 4 + 2]), float(sem[vi * 4 + 3]))
++            s_errs = (
++                abs(sv[0] - float(pf.sem_id)),
++                abs(sv[1] - pf.seed01),
++                abs(sv[2] - pf.emis),
++                abs(sv[3] - pf.room),
++            )
++            max_sem_err = max(max_sem_err, max(s_errs))
++            _req(s_errs[0] <= 1e-6, "MATERIAL_SEM_MISMATCH",
++                 f"Vertex {vi} aSem.x={sv[0]} != expected {pf.sem_id}")
++            _req(s_errs[1] <= 1e-6, "MATERIAL_SEED_MISMATCH",
++                 f"Vertex {vi} aSem.y={sv[1]} != expected seed01={pf.seed01}")
++            _req(s_errs[2] <= sem_tol and s_errs[3] <= sem_tol, "MATERIAL_EMIS_ROOM_MISMATCH",
++                 f"Vertex {vi} aSem emis/room mismatch: {sv[2:]}")
++
++            eu = _dot(pt, pf.uv_u)
++            ev = _dot(pt, pf.uv_v)
++            au, av = float(uv[vi * 2]), float(uv[vi * 2 + 1])
++            u_err = max(abs(au - eu), abs(av - ev))
++            max_uv_err = max(max_uv_err, u_err)
++            _req(u_err <= uv_tol, "UV_PROJECTION_MISMATCH",
++                 f"Vertex {vi} aUv ({au}, {av}) != expected ({eu}, {ev})")
++
++        face_assigned_tris[fname].append({
++            "triangle_index": tri,
++            "pts": pts,
++            "pts2d": [_project_2d(p, pf.origin_2d, pf.plane_u, pf.plane_v) for p in pts],
++            "area": _tri_area_3d(*pts),
++            "centroid": _tri_centroid(*pts),
++        })
++        ephemeral_map.append({
++            "triangle_index": tri,
++            "persistent_feature_ref": pf.ref.to_dict(),
++            "identity_scope": "frame-local",
++            "scene_revision": candidate["scene_revision"],
++        })
++
++    # Complete face set bijection + per-face half-edge topology + outer boundary cycle + coverage sampling!
++    samples_checked = 0
++    per_face_report: dict[str, dict[str, Any]] = {}
++
++    for fname in sorted(expected_face_names):
++        pf = source_faces[fname]
++        ftris = face_assigned_tris[fname]
++        _req(len(ftris) > 0, "MISSING_PARAMETRIC_FACE",
++             f"Parametric face {pf.ref.member_id}#{fname} has 0 triangles in candidate")
++
++        # Weld 3D points across this face so half-edge cancellation works even with non-shared vertex indices
++        raw_pts: list[Vec3] = []
++        for t in ftris:
++            raw_pts.extend(t["pts"])
++        canon_pts, weld_map = _weld_points(raw_pts, tol=pos_tol)
++
++        directed_edges: Counter[tuple[int, int]] = Counter()
++        all_face_pts: list[Vec3] = []
++        total_area = 0.0
++        wcx = wcy = wcz = 0.0
++
++        for ti, t in enumerate(ftris):
++            w0, w1, w2 = weld_map[ti * 3], weld_map[ti * 3 + 1], weld_map[ti * 3 + 2]
++            _req(len({w0, w1, w2}) == 3, "DEGENERATE_WELDED_TRIANGLE",
++                 f"Triangle {t['triangle_index']} on {fname} collapses after welding")
++            for a, b in ((w0, w1), (w1, w2), (w2, w0)):
++                directed_edges[(a, b)] += 1
++            all_face_pts.extend(t["pts"])
++            ta = t["area"]
++            tc = t["centroid"]
++            total_area += ta
++            wcx += ta * tc[0]
++            wcy += ta * tc[1]
++            wcz += ta * tc[2]
++
++        # 1) Reject ANY duplicate directed half-edge immediately (blocks duplicate half-face!)
++        for edge, cnt in directed_edges.items():
++            _req(cnt == 1, "DUPLICATE_HALF_EDGE",
++                 f"Face {fname} has duplicate directed half-edge {edge} count={cnt} (possible duplicated half-face)")
++
++        # 2) Cancel opposite interior directed half-edges: (a,b) and (b,a) both count==1 cancel cleanly.
++        boundary_edges: list[tuple[int, int]] = [
++            (a, b) for (a, b) in directed_edges if directed_edges.get((b, a), 0) == 0
++        ]
++        _req(len(boundary_edges) >= 3, "INVALID_FACE_BOUNDARY",
++             f"Face {fname} has fewer than 3 boundary edges after cancellation")
++
++        # Every boundary vertex must have out-degree == 1 and in-degree == 1 (single closed simple loop).
++        out_map: dict[int, list[int]] = {}
++        in_count: Counter[int] = Counter()
++        for a, b in boundary_edges:
++            out_map.setdefault(a, []).append(b)
++            in_count[b] += 1
++        for v in set(out_map.keys()) | set(in_count.keys()):
++            _req(len(out_map.get(v, [])) == 1 and in_count[v] == 1, "NON_MANIFOLD_FACE_BOUNDARY",
++                 f"Face {fname} boundary vertex {v} has out={len(out_map.get(v, []))}, in={in_count[v]}")
++
++        # Walk the single closed oriented boundary cycle
++        start_v = boundary_edges[0][0]
++        cycle_ids: list[int] = [start_v]
++        cur_v = out_map[start_v][0]
++        while cur_v != start_v:
++            _req(len(cycle_ids) <= len(boundary_edges), "DISCONNECTED_FACE_BOUNDARY",
++                 f"Boundary walk loop overflow on face {fname}")
++            cycle_ids.append(cur_v)
++            cur_v = out_map[cur_v][0]
++        _req(len(cycle_ids) == len(boundary_edges), "DISCONNECTED_FACE_BOUNDARY",
++             f"Face {fname} boundary has multiple disconnected loops ({len(cycle_ids)} vs {len(boundary_edges)})")
++
++        simplified = _simplify_collinear_cycle([canon_pts[vi] for vi in cycle_ids], pf.normal, tol=pos_tol)
++        _req(_cycles_match_3d(simplified, pf.corners, tol=pos_tol), "FACE_BOUNDARY_MISMATCH",
++             f"Face {fname} outer boundary {simplified} disagrees with expected parametric corners {pf.corners}")
++
++        # 3) Check total area, area-weighted centroid, and 3D AABB
++        area_err = abs(total_area - pf.area)
++        max_area_err = max(max_area_err, area_err)
++        _req(area_err <= max(1e-4, 1e-4 * pf.area), "FACE_AREA_MISMATCH",
++             f"Face {fname} area {total_area:.8f} != expected {pf.area:.8f}")
++
++        centroid = (wcx / total_area, wcy / total_area, wcz / total_area)
++        cent_err = math.dist(centroid, pf.centroid)
++        max_centroid_err = max(max_centroid_err, cent_err)
++        _req(cent_err <= pos_tol, "FACE_CENTROID_MISMATCH",
++             f"Face {fname} centroid {centroid} != expected {pf.centroid} (err={cent_err:.6g})")
++
++        cand_lo, cand_hi = _aabb_of_points(all_face_pts)
++        aabb_err = max(
++            max(abs(cand_lo[k] - pf.aabb_lo[k]) for k in range(3)),
++            max(abs(cand_hi[k] - pf.aabb_hi[k]) for k in range(3)),
++        )
++        max_aabb_err = max(max_aabb_err, aabb_err)
++        _req(aabb_err <= pos_tol, "FACE_AABB_MISMATCH",
++             f"Face {fname} AABB {(cand_lo, cand_hi)} != expected {(pf.aabb_lo, pf.aabb_hi)}")
++
++        # 4) Interior coverage sampling (strictly > 0 samples checked per face, exact 1x hit!)
++        # Use consistent Euclidean metric edge tolerance (~20um) to avoid float32 diagonal quantization noise
++        # while catching any hole or overlap cleanly.
++        diag_tol = 2e-5
++        samples = _generate_face_samples(pf, grid_n=grid_n)
++        face_hits = 0
++        for sp in samples:
++            strict_hits = 0
++            inclusive_hits = 0
++            for t in ftris:
++                a2, b2, c2 = t["pts2d"]
++                if _tri_2d_signed_area(a2, b2, c2) <= 0.0:
++                    continue
++                d_edges = []
++                for u2, v2 in ((a2, b2), (b2, c2), (c2, a2)):
++                    ex, ey = v2[0] - u2[0], v2[1] - u2[1]
++                    elen = math.hypot(ex, ey)
++                    if elen <= 1e-12:
++                        d_edges.append(-math.inf)
++                        break
++                    d_edges.append((ex * (sp[1] - u2[1]) - ey * (sp[0] - u2[0])) / elen)
++                min_d = min(d_edges)
++                if min_d > diag_tol:
++                    strict_hits += 1
++                if min_d >= -diag_tol:
++                    inclusive_hits += 1
++            if strict_hits == 0 and inclusive_hits >= 1:
++                hit_count = 1
++            else:
++                hit_count = strict_hits
++            _req(hit_count == 1, "FACE_COVERAGE_MISMATCH",
++                 f"Face {fname} sample {sp} covered {hit_count} times (expected exactly 1; 0=hole, >1=overlap)")
++            face_hits += 1
++            samples_checked += 1
++
++        per_face_report[fname] = {
++            "persistent_feature_ref": pf.ref.to_dict(),
++            "source_triangle_count": len(pf.source_triangle_indices),
++            "candidate_triangle_count": len(ftris),
++            "candidate_triangle_indices": sorted(t["triangle_index"] for t in ftris),
++            "area": round(total_area, 8),
++            "area_err": area_err,
++            "centroid_err_m": cent_err,
++            "aabb_err_m": aabb_err,
++            "boundary_corner_count": len(simplified),
++            "samples_checked": face_hits,
++        }
++
++    # Ensure no orphan vertices remain in candidate (checked after semantic face/topology errors)
++    orphans = [v for v, used in enumerate(vertex_used) if not used]
++    _req(len(orphans) == 0, "ORPHAN_VERTICES", f"Found {len(orphans)} unreferenced vertices")
++
++    _req(samples_checked > 0, "ZERO_SAMPLES_CHECKED", "Refusing pass with samples_checked == 0")
++    _req(set(per_face_report.keys()) == expected_face_names, "FACE_SET_MISMATCH",
++         "Verified face set differs from expected parametric faces")
++
++    return {
++        "ok": True,
++        "member_id": candidate["member_id"],
++        "transform_kind": candidate.get("transform_kind", "unknown"),
++        "persistent_face_count": len(per_face_report),
++        "expected_face_count": len(expected_face_names),
++        "candidate_triangle_count": tcount,
++        "candidate_vertex_count": vcount,
++        "samples_checked": samples_checked,
++        "max_plane_err_m": max_plane_err,
++        "max_normal_err": max_normal_err,
++        "max_albedo_err": max_albedo_err,
++        "max_uv_err_m": max_uv_err,
++        "max_sem_err": max_sem_err,
++        "max_centroid_err_m": max_centroid_err,
++        "max_area_err_m2": max_area_err,
++        "max_aabb_err_m": max_aabb_err,
++        "identity_contract": {
++            "persistent_identity": "world_id/building_id/member_id/face_name",
++            "ephemeral_observation": "scene_revision/triangle_index (frame-local)",
++            "may_write_authoritative": False,
++        },
++        "faces": per_face_report,
++        "ephemeral_triangle_map": ephemeral_map,
++    }
++
++
++def resolve_hit_feature(
++    source_faces: dict[str, ParametricFace],
++    candidate: dict[str, Any],
++    hit_point: Vec3,
++    *,
++    hit_normal: Vec3 | None = None,
++    tol: float = 5e-4,
++) -> dict[str, Any]:
++    """Resolve a 3D hit point on a candidate mesh to persistent parametric face identity.
++
++    Explicitly preserves ambiguity when a hit lies on a shared edge or corner without
++    a disambiguating normal (Bidarra 2005). Never guesses the first triangle.
++    """
++    _req(isinstance(hit_point, (list, tuple)) and len(hit_point) == 3 and all(_is_strict_num(x) for x in hit_point),
++         "INVALID_HIT_POINT", f"Invalid hit_point: {hit_point!r}")
++    hp = (float(hit_point[0]), float(hit_point[1]), float(hit_point[2]))
++    hn: Vec3 | None = None
++    if hit_normal is not None:
++        _req(isinstance(hit_normal, (list, tuple)) and len(hit_normal) == 3 and all(_is_strict_num(x) for x in hit_normal),
++             "INVALID_HIT_NORMAL", f"Invalid hit_normal: {hit_normal!r}")
++        hn = _norm((float(hit_normal[0]), float(hit_normal[1]), float(hit_normal[2])))
++
++    matched_faces: list[str] = []
++    for fname, pf in sorted(source_faces.items()):
++        if abs(_dot(_sub(hp, pf.origin_2d), pf.normal)) > tol:
++            continue
++        p2 = _project_2d(hp, pf.origin_2d, pf.plane_u, pf.plane_v)
++        if not _point_in_poly_2d(p2, pf.poly_2d, tol=tol):
++            continue
++        if hn is not None and _dot(hn, pf.normal) < 1.0 - 1e-3:
++            continue
++        matched_faces.append(fname)
++
++    if len(matched_faces) == 0:
++        return {"status": "UNRESOLVED", "candidates": [], "ephemeral_triangles": []}
++    if len(matched_faces) > 1:
++        return {
++            "status": "AMBIGUOUS",
++            "reason": "shared_edge_or_corner_tie",
++            "candidates": [source_faces[fn].ref.to_dict() for fn in matched_faces],
++            "ephemeral_triangles": [],
++        }
++
++    fname = matched_faces[0]
++    pf = source_faces[fname]
++    pos = candidate["position"]
++    idx = candidate["index"]
++    hit_tris = []
++    for tri in range(len(idx) // 3):
++        i0, i1, i2 = idx[tri * 3], idx[tri * 3 + 1], idx[tri * 3 + 2]
++        p0 = (float(pos[i0 * 3]), float(pos[i0 * 3 + 1]), float(pos[i0 * 3 + 2]))
++        p1 = (float(pos[i1 * 3]), float(pos[i1 * 3 + 1]), float(pos[i1 * 3 + 2]))
++        p2 = (float(pos[i2 * 3]), float(pos[i2 * 3 + 1]), float(pos[i2 * 3 + 2]))
++        if _point_on_triangle_3d(hp, p0, p1, p2, tol=tol):
++            hit_tris.append(tri)
++    return {
++        "status": "RESOLVED",
++        "persistent_feature_ref": pf.ref.to_dict(),
++        "ephemeral_observation": {
++            "scene_revision": candidate["scene_revision"],
++            "triangle_indices": hit_tris,
++            "identity_scope": "frame-local",
++            "may_write_authoritative": False,
++        },
++        "candidates": [pf.ref.to_dict()],
++        "shared_internal_diagonal_hit": len(hit_tris) > 1,
++    }
+diff --git a/tools/vw_feature_naming_486/runner.py b/tools/vw_feature_naming_486/runner.py
+new file mode 100644
+index 0000000..043d20d
+--- /dev/null
++++ b/tools/vw_feature_naming_486/runner.py
+@@ -0,0 +1,423 @@
++"""CLI runner for VW-486 real R3 tessellation-invariant parametric-face verification."""
++
++from __future__ import annotations
++
++import argparse
++import copy
++import hashlib
++import json
++import math
++import subprocess
++import sys
++import tempfile
++from pathlib import Path
++from time import perf_counter_ns, process_time_ns
++from typing import Any
++
++from tools.vw_toolchain.adapters.base import detect_node_binary, sha256_bytes
++from tools.vw_toolchain.ir_validator import validate_record_dir
++
++from .face_model import (
++    FaceVerificationError,
++    build_member_parametric_faces,
++    extract_member_mesh,
++    resolve_hit_feature,
++    verify_member_tessellation_invariance,
++)
++from .tessellation import (
++    apply_diagonal_flip,
++    apply_midpoint_subdivision,
++    apply_mixed_tessellation,
++    apply_triangle_reorder,
++    apply_vertex_permutation,
++)
++
++REPO_ROOT_DEFAULT = Path(__file__).resolve().parents[2]
++
++
++def _pick_representative_members(record: dict[str, Any]) -> list[tuple[str, int]]:
++    """Select real roof, door/storefront, window/glass, and wall/parapet members from nw_01."""
++    picked: list[tuple[str, int]] = []
++    targets = [
++        ("roof", {"roof"}),
++        ("storefront_door", {"storefront"}),
++        ("window_glass", {"glass"}),
++        ("wall_cladding", {"cladding", "precast", "stone", "concrete"}),
++        ("parapet", {"parapet"}),
++    ]
++    used_indices: set[int] = set()
++    for label, roles in targets:
++        for i, m in enumerate(record["members"]):
++            if i not in used_indices and m["role"] in roles:
++                picked.append((label, i))
++                used_indices.add(i)
++                break
++    return picked
++
++
++def _capture_real(repo_root: Path, out_dir: Path, *, seed: int, count: int, building_id: str) -> tuple[dict[str, Any], Any, dict[str, Any], dict[str, Any]]:
++    node_bin, node_ver = detect_node_binary()
++    out_dir.mkdir(parents=True, exist_ok=True)
++    cap_script = repo_root / "tools" / "vw_toolchain" / "capture_building.mjs"
++    t0 = perf_counter_ns()
++    proc = subprocess.run(
++        [
++            node_bin,
++            str(cap_script),
++            "--repo-root", str(repo_root),
++            "--out-dir", str(out_dir),
++            "--seed", str(seed),
++            "--count", str(count),
++            "--building-id", building_id,
++            "--scene-revision", "1",
++            "--world-id", "tw-city-tokyo",
++        ],
++        cwd=repo_root,
++        capture_output=True,
++        text=True,
++        timeout=60,
++    )
++    if proc.returncode != 0:
++        raise RuntimeError(f"capture_building.mjs failed: {proc.stderr or proc.stdout}")
++    cap_meta = json.loads(proc.stdout)
++    record, buffers, val_summary = validate_record_dir(out_dir, repo_root=repo_root, node_bin=node_bin, verify_generator=True)
++    cap_meta["node_version"] = node_ver
++    cap_meta["capture_wall_ms"] = round((perf_counter_ns() - t0) / 1e6, 3)
++    return record, buffers, val_summary, cap_meta
++
++
++def _expect_reject(name: str, fn) -> dict[str, Any]:
++    try:
++        fn()
++    except FaceVerificationError as exc:
++        return {"case": name, "rejected": True, "error_code": exc.code, "reason": str(exc)}
++    except Exception as exc:
++        return {"case": name, "rejected": False, "unexpected_error": f"{type(exc).__name__}: {exc}"}
++    return {"case": name, "rejected": False, "error_code": None, "reason": "UNEXPECTED_ACCEPT"}
++
++
++def _build_negative_cases(record: dict[str, Any], source_faces: dict[str, Any], base_cand: dict[str, Any]) -> list[dict[str, Any]]:
++    """Build real mutated candidates targeting every 21:28 REVISE defect (no hardcoded rejects!)."""
++    sub_cand = apply_midpoint_subdivision(base_cand)
++    target_fname = "cap:z1"
++    pf = source_faces[target_fname]
++    results: list[dict[str, Any]] = []
++
++    # 1. Translate entire member +100m (exact same area, normals, UVs? update UVs too so ONLY position catches it!)
++    def mut_translate_100m():
++        c = copy.deepcopy(sub_cand)
++        for vi in range(len(c["position"]) // 3):
++            c["position"][vi * 3] += 100.0
++        verify_member_tessellation_invariance(record, source_faces, c)
++    results.append(_expect_reject("translate_100m", mut_translate_100m))
++
++    # 2. Same aSem.x, swapped aCol color (material color swap with identical sem_id!)
++    def mut_same_sem_color_swap():
++        c = copy.deepcopy(sub_cand)
++        c["aCol"][0] = min(0.95, c["aCol"][0] + 0.25)
++        verify_member_tessellation_invariance(record, source_faces, c)
++    results.append(_expect_reject("same_sem_color_swap", mut_same_sem_color_swap))
++
++    # 3. Duplicate half of a subdivided face and DELETE the other half (EXACT same triangle count & area!)
++    def mut_dup_half_delete_other():
++        c = copy.deepcopy(sub_cand)
++        base_ver = verify_member_tessellation_invariance(record, source_faces, sub_cand)
++        ft = base_ver["faces"][target_fname]["candidate_triangle_indices"]
++        # Split the 8 triangles of cap:z1 into the two original source halves (4 + 4)
++        src_map = c["ephemeral_triangle_source"]
++        by_src: dict[int, list[int]] = {}
++        for t in ft:
++            by_src.setdefault(src_map[t], []).append(t)
++        halves = list(by_src.values())
++        assert len(halves) == 2 and len(halves[0]) == len(halves[1]) == 4
++        half_a, half_b = halves[0], halves[1]
++        # Overwrite half_b's triangles with EXACT copies of half_a's triangles (same area, same count = 8!)
++        for dst, src in zip(half_b, half_a):
++            c["index"][dst * 3 : dst * 3 + 3] = c["index"][src * 3 : src * 3 + 3]
++        verify_member_tessellation_invariance(record, source_faces, c)
++    results.append(_expect_reject("duplicate_half_delete_other_half", mut_dup_half_delete_other))
++
++    # 4. Flipped normal / reversed winding on one face (both index winding and vertex normal flipped!)
++    def mut_flipped_normal():
++        c = copy.deepcopy(base_cand)
++        t0 = next(
++            t for t in range(len(c["index"]) // 3)
++            if abs(sum(c["normal"][c["index"][t * 3] * 3 + k] * pf.normal[k] for k in range(3)) - 1.0) < 1e-4
++        )
++        i0, i1, i2 = c["index"][t0 * 3 : t0 * 3 + 3]
++        c["index"][t0 * 3 : t0 * 3 + 3] = [i0, i2, i1]
++        for vi in (i0, i1, i2):
++            for k in range(3):
++                c["normal"][vi * 3 + k] = -c["normal"][vi * 3 + k]
++        verify_member_tessellation_invariance(record, source_faces, c)
++    results.append(_expect_reject("flipped_normal", mut_flipped_normal))
++
++    # 5. Deleted parametric face (remove cap:z1 triangles)
++    def mut_deleted_face():
++        c = copy.deepcopy(base_cand)
++        base_ver = verify_member_tessellation_invariance(record, source_faces, base_cand)
++        drop = set(base_ver["faces"][target_fname]["candidate_triangle_indices"])
++        new_idx, new_tmem, new_src = [], [], []
++        for t in range(len(c["index"]) // 3):
++            if t in drop:
++                continue
++            new_idx.extend(c["index"][t * 3 : t * 3 + 3])
++            new_tmem.append(c["triangle_member"][t])
++            new_src.append(c["ephemeral_triangle_source"][t])
++        c["index"] = new_idx
++        c["triangle_member"] = new_tmem
++        c["ephemeral_triangle_source"] = new_src
++        verify_member_tessellation_invariance(record, source_faces, c)
++    results.append(_expect_reject("deleted_face", mut_deleted_face))
++
++    # 6. Material seam mismatch (swap aSem.x on one vertex to another material!)
++    def mut_material_seam():
++        c = copy.deepcopy(base_cand)
++        c["aSem"][0] = float((int(c["aSem"][0]) + 1) % 16)
++        verify_member_tessellation_invariance(record, source_faces, c)
++    results.append(_expect_reject("material_seam_sem_swap", mut_material_seam))
++
++    # 7. Subtle UV shift (0.25m)
++    def mut_uv_shift():
++        c = copy.deepcopy(base_cand)
++        c["aUv"][0] += 0.25
++        verify_member_tessellation_invariance(record, source_faces, c)
++    results.append(_expect_reject("uv_shift", mut_uv_shift))
++
++    # 8. Out-of-bounds vertex index
++    def mut_bad_index_oob():
++        c = copy.deepcopy(base_cand)
++        c["index"][0] = len(c["position"]) // 3 + 5
++        verify_member_tessellation_invariance(record, source_faces, c)
++    results.append(_expect_reject("bad_index_oob", mut_bad_index_oob))
++
++    # 9. Wrong triangle_member owner
++    def mut_wrong_owner():
++        c = copy.deepcopy(base_cand)
++        c["triangle_member"][0] = c["member_index"] + 1
++        verify_member_tessellation_invariance(record, source_faces, c)
++    results.append(_expect_reject("wrong_triangle_member", mut_wrong_owner))
++
++    # 10. Missing / forged provenance & writeback flag
++    def mut_forged_prov():
++        c = copy.deepcopy(base_cand)
++        c["source_bundle_sha256"] = "0" * 64
++        verify_member_tessellation_invariance(record, source_faces, c)
++    results.append(_expect_reject("forged_source_bundle_sha256", mut_forged_prov))
++
++    def mut_missing_prov():
++        c = copy.deepcopy(base_cand)
++        del c["source_bundle_sha256"]
++        verify_member_tessellation_invariance(record, source_faces, c)
++    results.append(_expect_reject("missing_source_bundle_sha256", mut_missing_prov))
++
++    def mut_writeback():
++        c = copy.deepcopy(base_cand)
++        c["may_write_authoritative"] = True
++        verify_member_tessellation_invariance(record, source_faces, c)
++    results.append(_expect_reject("writeback_authority_true", mut_writeback))
++
++    # 11. NaN / Inf / bool hygiene
++    def mut_nan_pos():
++        c = copy.deepcopy(base_cand)
++        c["position"][0] = math.nan
++        verify_member_tessellation_invariance(record, source_faces, c)
++    results.append(_expect_reject("nan_position", mut_nan_pos))
++
++    def mut_inf_normal():
++        c = copy.deepcopy(base_cand)
++        c["normal"][1] = math.inf
++        verify_member_tessellation_invariance(record, source_faces, c)
++    results.append(_expect_reject("inf_normal", mut_inf_normal))
++
++    def mut_bool_index():
++        c = copy.deepcopy(base_cand)
++        c["index"][0] = True
++        verify_member_tessellation_invariance(record, source_faces, c)
++    results.append(_expect_reject("bool_index", mut_bool_index))
++
++    def mut_bool_member_idx():
++        c = copy.deepcopy(base_cand)
++        c["triangle_member"][0] = False
++        verify_member_tessellation_invariance(record, source_faces, c)
++    results.append(_expect_reject("bool_triangle_member", mut_bool_member_idx))
++
++    # 12. Subtle geometric shift (0.05m on one face corner)
++    def mut_subtle_shift():
++        c = copy.deepcopy(base_cand)
++        # Shift vertex 0 along its own normal by 5cm
++        for k in range(3):
++            c["position"][k] += c["normal"][k] * 0.05
++        verify_member_tessellation_invariance(record, source_faces, c)
++    results.append(_expect_reject("subtle_5cm_geometry_shift", mut_subtle_shift))
++
++    return results
++
++
++def run_suite(*, repo_root: Path = REPO_ROOT_DEFAULT, out_dir: Path, seeds: tuple[int, ...] = (11, 17)) -> dict[str, Any]:
++    wall0 = perf_counter_ns()
++    cpu0 = process_time_ns()
++    out_dir = out_dir.resolve()
++    out_dir.mkdir(parents=True, exist_ok=True)
++
++    seed_reports: list[dict[str, Any]] = []
++    total_positive = 0
++    total_samples = 0
++    total_negative = 0
++    rejected_negative = 0
++
++    for seed in seeds:
++        cap_dir = out_dir / "captures" / f"nw_01_seed_{seed}"
++        record, buffers, val_summary, cap_meta = _capture_real(repo_root, cap_dir, seed=seed, count=1, building_id="nw_01")
++        picked = _pick_representative_members(record)
++        member_results: list[dict[str, Any]] = []
++        tie_results: list[dict[str, Any]] = []
++
++        for label, m_idx in picked:
++            faces = build_member_parametric_faces(record, buffers, m_idx)
++            base = extract_member_mesh(record, buffers, m_idx)
++            variants = [
++                base,
++                apply_diagonal_flip(base),
++                apply_triangle_reorder(base, seed=486 + seed),
++                apply_vertex_permutation(base, seed=4861 + seed),
++                apply_midpoint_subdivision(base),
++                apply_mixed_tessellation(base, seed=4862 + seed),
++            ]
++            variant_summaries = []
++            for v in variants:
++                res = verify_member_tessellation_invariance(record, faces, v)
++                assert res["ok"] is True and res["samples_checked"] > 0
++                total_positive += 1
++                total_samples += res["samples_checked"]
++                variant_summaries.append({
++                    "transform_kind": res["transform_kind"],
++                    "persistent_face_count": res["persistent_face_count"],
++                    "candidate_triangle_count": res["candidate_triangle_count"],
++                    "samples_checked": res["samples_checked"],
++                    "max_plane_err_m": res["max_plane_err_m"],
++                    "max_normal_err": res["max_normal_err"],
++                    "max_albedo_err": res["max_albedo_err"],
++                    "max_uv_err_m": res["max_uv_err_m"],
++                    "max_centroid_err_m": res["max_centroid_err_m"],
++                    "max_area_err_m2": res["max_area_err_m2"],
++                    "max_aabb_err_m": res["max_aabb_err_m"],
++                })
++
++            # Shared-edge tie probe on real cap:z1 <-> side:0 shared edge midpoint
++            cap = faces["cap:z1"]
++            edge_mid = tuple(0.5 * (cap.corners[0][k] + cap.corners[1][k]) for k in range(3))
++            tie_amb = resolve_hit_feature(faces, variants[4], edge_mid, hit_normal=None)
++            tie_res = resolve_hit_feature(faces, variants[4], edge_mid, hit_normal=cap.normal)
++            # Also interior center resolves cleanly to single face (and detects diagonal share)
++            center_hit = resolve_hit_feature(faces, variants[4], cap.centroid, hit_normal=cap.normal)
++            tie_results.append({
++                "label": label,
++                "member_id": base["member_id"],
++                "edge_mid_without_normal_status": tie_amb["status"],
++                "edge_mid_without_normal_candidates": [c["face_name"] for c in tie_amb["candidates"]],
++                "edge_mid_with_cap_normal_status": tie_res["status"],
++                "edge_mid_with_cap_normal_face": tie_res["persistent_feature_ref"]["face_name"] if tie_res["status"] == "RESOLVED" else None,
++                "cap_center_status": center_hit["status"],
++                "cap_center_ephemeral_tris": center_hit["ephemeral_observation"]["triangle_indices"] if center_hit["status"] == "RESOLVED" else [],
++            })
++            member_results.append({
++                "label": label,
++                "member_id": base["member_id"],
++                "member_index": m_idx,
++                "role": record["members"][m_idx]["role"],
++                "sem_id": record["members"][m_idx]["sem_id"],
++                "variants": variant_summaries,
++            })
++
++        # Run full negative suite on the real roof member (or first picked member)
++        neg_label, neg_idx = picked[0]
++        neg_faces = build_member_parametric_faces(record, buffers, neg_idx)
++        neg_base = extract_member_mesh(record, buffers, neg_idx)
++        neg_results = _build_negative_cases(record, neg_faces, neg_base)
++        total_negative += len(neg_results)
++        rejected_negative += sum(1 for r in neg_results if r["rejected"])
++
++        seed_reports.append({
++            "seed": seed,
++            "building_id": record["building_id"],
++            "source_bundle_sha256": record["source_bundle_sha256"],
++            "record_sha256": cap_meta["record_sha256"],
++            "record_bytes": cap_meta["record_bytes"],
++            "buffer_digests": val_summary["buffer_digests"],
++            "buffer_bytes": val_summary["buffer_bytes"],
++            "total_binary_bytes": val_summary["total_binary_bytes"],
++            "capture_wall_ms": cap_meta["capture_wall_ms"],
++            "capture_cpu_ms": cap_meta["cpu_ms"],
++            "node_version": cap_meta["node_version"],
++            "member_count": val_summary["member_count"],
++            "triangle_count": val_summary["triangle_count"],
++            "sampled_members": member_results,
++            "shared_edge_tie_probes": tie_results,
++            "negative_target_member": {"label": neg_label, "member_id": neg_base["member_id"]},
++            "negative_cases": neg_results,
++        })
++
++    wall_ms = round((perf_counter_ns() - wall0) / 1e6, 3)
++    cpu_ms = round((process_time_ns() - cpu0) / 1e6, 3)
++    all_ok = (rejected_negative == total_negative) and (total_positive > 0) and (total_samples > 0)
++
++    report = {
++        "schema": "vw-486-feature-naming-report-v1",
++        "task": "VW-486",
++        "status": "OFFLINE_PREP_PASS" if all_ok else "FAIL",
++        "may_write_authoritative": False,
++        "seeds": list(seeds),
++        "positive_variant_checks": total_positive,
++        "samples_checked_total": total_samples,
++        "negative_cases_total": total_negative,
++        "negative_cases_rejected": rejected_negative,
++        "wall_ms": wall_ms,
++        "cpu_ms": cpu_ms,
++        "wait_input_boundaries": {
++            "live_browser_eye_capture": "WAIT_INPUT",
++            "native_gpu_and_pixels": "WAIT_INPUT",
++            "production_editor_integration": "WAIT_INPUT",
++            "live_gameplay_and_multiplayer": "WAIT_INPUT",
++        },
++        "seed_reports": seed_reports,
++    }
++    report_bytes = (json.dumps(report, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
++    report_path = out_dir / "vw486_report.json"
++    report_path.write_bytes(report_bytes)
++    report["report_path"] = str(report_path)
++    report["report_bytes"] = len(report_bytes)
++    report["report_sha256"] = sha256_bytes(report_bytes)
++    return report
++
++
++def main(argv: list[str] | None = None) -> int:
++    ap = argparse.ArgumentParser(description="Run VW-486 tessellation-invariant parametric-face suite")
++    ap.add_argument("--repo-root", default=str(REPO_ROOT_DEFAULT))
++    ap.add_argument("--out-dir", default="")
++    ap.add_argument("--seeds", nargs="+", type=int, default=[11, 17])
++    args = ap.parse_args(argv)
++
++    if args.out_dir:
++        rep = run_suite(repo_root=Path(args.repo_root), out_dir=Path(args.out_dir), seeds=tuple(args.seeds))
++    else:
++        with tempfile.TemporaryDirectory(prefix="vw486_") as td:
++            rep = run_suite(repo_root=Path(args.repo_root), out_dir=Path(td), seeds=tuple(args.seeds))
++    print(json.dumps({
++        "task": rep["task"],
++        "status": rep["status"],
++        "seeds": rep["seeds"],
++        "positive_variant_checks": rep["positive_variant_checks"],
++        "samples_checked_total": rep["samples_checked_total"],
++        "negative_cases_total": rep["negative_cases_total"],
++        "negative_cases_rejected": rep["negative_cases_rejected"],
++        "wall_ms": rep["wall_ms"],
++        "cpu_ms": rep["cpu_ms"],
++        "report_bytes": rep["report_bytes"],
++        "report_sha256": rep["report_sha256"],
++    }, ensure_ascii=False))
++    return 0 if rep["status"] == "OFFLINE_PREP_PASS" else 1
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/vw_feature_naming_486/tessellation.py b/tools/vw_feature_naming_486/tessellation.py
+new file mode 100644
+index 0000000..2adf58c
+--- /dev/null
++++ b/tools/vw_feature_naming_486/tessellation.py
+@@ -0,0 +1,193 @@
++"""Tessellation-preserving transforms (and explicit geometry-corrupting mutators for negative tests)."""
++
++from __future__ import annotations
++
++import copy
++import random
++from typing import Any
++
++
++def _clone(cand: dict[str, Any]) -> dict[str, Any]:
++    return copy.deepcopy(cand)
++
++
++def _group_triangles_by_face(cand: dict[str, Any]) -> list[list[int]]:
++    """Group candidate triangles that belong to the same quad/face fan by shared plane normal + vertex block."""
++    idx = cand["index"]
++    pos = cand["position"]
++    nor = cand["normal"]
++    tcount = len(idx) // 3
++    groups: list[list[int]] = []
++    used = [False] * tcount
++
++    def tri_plane_sig(t: int) -> tuple[float, float, float, float]:
++        i0 = idx[t * 3]
++        nx, ny, nz = nor[i0 * 3], nor[i0 * 3 + 1], nor[i0 * 3 + 2]
++        px, py, pz = pos[i0 * 3], pos[i0 * 3 + 1], pos[i0 * 3 + 2]
++        d = nx * px + ny * py + nz * pz
++        return (round(nx, 3), round(ny, 3), round(nz, 3), round(d, 3))
++
++    by_sig: dict[tuple[float, float, float, float], list[int]] = {}
++    for t in range(tcount):
++        by_sig.setdefault(tri_plane_sig(t), []).append(t)
++    for tlist in by_sig.values():
++        groups.append(tlist)
++        for t in tlist:
++            used[t] = True
++    assert all(used)
++    return groups
++
++
++def apply_diagonal_flip(cand: dict[str, Any]) -> dict[str, Any]:
++    """Flip the diagonal of every coplanar quad face (2 triangles sharing one directed opposite edge)."""
++    out = _clone(cand)
++    idx = out["index"]
++    groups = _group_triangles_by_face(out)
++    flipped_quads = 0
++
++    for g in groups:
++        if len(g) != 2:
++            continue
++        t0, t1 = g
++        a = [idx[t0 * 3 + k] for k in range(3)]
++        b = [idx[t1 * 3 + k] for k in range(3)]
++        # Find shared undirected diagonal edge whose orientation is opposite in a and b
++        diag = None
++        for i in range(3):
++            u, v = a[i], a[(i + 1) % 3]
++            for j in range(3):
++                if b[j] == v and b[(j + 1) % 3] == u:
++                    diag = (i, j)
++                    break
++            if diag is not None:
++                break
++        if diag is None:
++            continue
++        i, j = diag
++        # a = (u, v, a_opp), b = (v, u, b_opp) -> quad cycle (a_opp, u, b_opp, v)
++        u, v, a_opp = a[i], a[(i + 1) % 3], a[(i + 2) % 3]
++        b_opp = b[(j + 2) % 3]
++        # New triangles preserve outward CCW winding: (a_opp, u, b_opp) and (a_opp, b_opp, v)
++        idx[t0 * 3 : t0 * 3 + 3] = [a_opp, u, b_opp]
++        idx[t1 * 3 : t1 * 3 + 3] = [a_opp, b_opp, v]
++        flipped_quads += 1
++
++    out["transform_kind"] = "diagonal_flip"
++    out["transform_meta"] = {"flipped_quads": flipped_quads}
++    return out
++
++
++def apply_midpoint_subdivision(cand: dict[str, Any]) -> dict[str, Any]:
++    """Conforming 1->4 midpoint subdivision on every triangle (each quad face goes 2->8 triangles)."""
++    out = _clone(cand)
++    pos, nor, col, uv, sem = out["position"], out["normal"], out["aCol"], out["aUv"], out["aSem"]
++    idx, tmem = out["index"], out["triangle_member"]
++    old_src = out["ephemeral_triangle_source"]
++
++    new_idx: list[int] = []
++    new_tmem: list[int] = []
++    new_src: list[int] = []
++    midpoint_cache: dict[tuple[int, int, tuple[float, float, float]], int] = {}
++
++    def get_midpoint(va: int, vb: int) -> int:
++        na = (round(nor[va * 3], 4), round(nor[va * 3 + 1], 4), round(nor[va * 3 + 2], 4))
++        key = (min(va, vb), max(va, vb), na)
++        if key in midpoint_cache:
++            return midpoint_cache[key]
++        nv = len(pos) // 3
++        for arr, stride in ((pos, 3), (nor, 3), (col, 3), (uv, 2), (sem, 4)):
++            for c in range(stride):
++                arr.append(0.5 * (arr[va * stride + c] + arr[vb * stride + c]))
++        midpoint_cache[key] = nv
++        return nv
++
++    tcount = len(idx) // 3
++    for t in range(tcount):
++        v0, v1, v2 = idx[t * 3], idx[t * 3 + 1], idx[t * 3 + 2]
++        m01 = get_midpoint(v0, v1)
++        m12 = get_midpoint(v1, v2)
++        m20 = get_midpoint(v2, v0)
++        sub_tris = [
++            (v0, m01, m20),
++            (m01, v1, m12),
++            (m20, m12, v2),
++            (m01, m12, m20),
++        ]
++        for s0, s1, s2 in sub_tris:
++            new_idx.extend([s0, s1, s2])
++            new_tmem.append(tmem[t])
++            new_src.append(old_src[t])
++
++    out["index"] = new_idx
++    out["triangle_member"] = new_tmem
++    out["ephemeral_triangle_source"] = new_src
++    out["transform_kind"] = "midpoint_subdivision"
++    out["transform_meta"] = {"old_triangles": tcount, "new_triangles": len(new_tmem)}
++    return out
++
++
++def apply_triangle_reorder(cand: dict[str, Any], *, seed: int = 486) -> dict[str, Any]:
++    """Deterministically shuffle triangle ordering in index + triangle_member in lockstep."""
++    out = _clone(cand)
++    idx, tmem = out["index"], out["triangle_member"]
++    old_src = out["ephemeral_triangle_source"]
++    tcount = len(idx) // 3
++    perm = list(range(tcount))
++    rng = random.Random(seed)
++    rng.shuffle(perm)
++    if perm == list(range(tcount)) and tcount > 1:
++        perm.reverse()
++
++    new_idx: list[int] = []
++    new_tmem: list[int] = []
++    new_src: list[int] = []
++    for old_t in perm:
++        new_idx.extend(idx[old_t * 3 : old_t * 3 + 3])
++        new_tmem.append(tmem[old_t])
++        new_src.append(old_src[old_t])
++
++    out["index"] = new_idx
++    out["triangle_member"] = new_tmem
++    out["ephemeral_triangle_source"] = new_src
++    out["transform_kind"] = "triangle_reorder"
++    out["transform_meta"] = {"shuffle_seed": seed, "moved_positions": sum(1 for i, p in enumerate(perm) if i != p)}
++    return out
++
++
++def apply_vertex_permutation(cand: dict[str, Any], *, seed: int = 4861) -> dict[str, Any]:
++    """Deterministically permute vertex buffer rows and remap index buffer accordingly."""
++    out = _clone(cand)
++    pos, nor, col, uv, sem = out["position"], out["normal"], out["aCol"], out["aUv"], out["aSem"]
++    vcount = len(pos) // 3
++    order = list(range(vcount))
++    random.Random(seed).shuffle(order)
++    if order == list(range(vcount)) and vcount > 1:
++        order.reverse()
++    inv = [0] * vcount
++    for new_i, old_i in enumerate(order):
++        inv[old_i] = new_i
++
++    for key, arr, stride in (("position", pos, 3), ("normal", nor, 3), ("aCol", col, 3), ("aUv", uv, 2), ("aSem", sem, 4)):
++        rebuilt: list[float] = []
++        for old_i in order:
++            rebuilt.extend(arr[old_i * stride : (old_i + 1) * stride])
++        out[key] = rebuilt
++    out["index"] = [inv[vi] for vi in out["index"]]
++    out["transform_kind"] = "vertex_permutation"
++    out["transform_meta"] = {"shuffle_seed": seed}
++    return out
++
++
++def apply_mixed_tessellation(cand: dict[str, Any], *, seed: int = 4862) -> dict[str, Any]:
++    """Diagonal flip -> midpoint subdivision -> vertex permutation -> triangle reorder."""
++    step1 = apply_diagonal_flip(cand)
++    step2 = apply_midpoint_subdivision(step1)
++    step3 = apply_vertex_permutation(step2, seed=seed)
++    step4 = apply_triangle_reorder(step3, seed=seed + 1)
++    step4["transform_kind"] = "mixed_all"
++    step4["transform_meta"] = {
++        "steps": ["diagonal_flip", "midpoint_subdivision", "vertex_permutation", "triangle_reorder"],
++        "original_triangles": len(cand["index"]) // 3,
++        "final_triangles": len(step4["index"]) // 3,
++    }
++    return step4

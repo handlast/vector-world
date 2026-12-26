@@ -1,0 +1,44 @@
+{
+  "task": "VW-419",
+  "baseline_commit": "10a9fb36c11c9680e0d15a9a3065eeae7227d437",
+  "baseline_tree": "77e8153db50ebd29e1e8df15560552b031bc1dcd",
+  "candidate_tree": "5ab65ab637abb2a7cacad3b06ce03ec859742b2f",
+  "patch_file": "VW-419.patch",
+  "patch_bytes": 87467,
+  "patch_sha256": "62dabf0a5423fa569a2fd3d27736f3b71d148d028658791061a29081cfba20b0",
+  "apply_check": "PASS",
+  "applied_tree_match": true,
+  "existing_files_modified": 0,
+  "files": [
+    {
+      "path": "docs/research/VW-419-TRANSLATION-VALIDATION.md",
+      "bytes": 5375,
+      "sha256": "e5e658bdef85b7bba9fe93b86b37146e1a745dc23a7535731d2c0544bd56be46"
+    },
+    {
+      "path": "tests/test_vw_translation_validation_419.py",
+      "bytes": 10556,
+      "sha256": "b8f0ab0500e0671be27957cec631ea3448c597baa16d967b3469707c2aaf6e40"
+    },
+    {
+      "path": "tools/vw_translation_validation_419/__init__.py",
+      "bytes": 941,
+      "sha256": "c77a6fd7e6bb8f1768daf26aefb99c5f3e793e16bc34038d62acc8a5676e41e6"
+    },
+    {
+      "path": "tools/vw_translation_validation_419/__main__.py",
+      "bytes": 1362,
+      "sha256": "c223664fb51fb3b8ae9c3e54e2ec0f7ae15613f08f5af316932cbb8d708de261"
+    },
+    {
+      "path": "tools/vw_translation_validation_419/contract.py",
+      "bytes": 41197,
+      "sha256": "4b5593ce9c6cc187a7568cc93bbd68972f2068dadf252ecf48ce3261168f7115"
+    },
+    {
+      "path": "tools/vw_translation_validation_419/oracle.py",
+      "bytes": 24676,
+      "sha256": "5c67cb88f2070f7d64aa46a31a895fccda37b19c48069c6b62aebde4e583149a"
+    }
+  ]
+}

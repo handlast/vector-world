@@ -1,0 +1,1709 @@
+{
+  "task": "VW-434",
+  "schema": "vw-434-microfacet-audit-v2",
+  "baseline_commit": "10a9fb36c11c9680e0d15a9a3065eeae7227d437",
+  "status": "OFFLINE_PREP",
+  "native_gpu_status": "WAIT_INPUT",
+  "live_playtest_status": "WAIT_INPUT",
+  "shader_audit": {
+    "verified_sources": {
+      "web/tw-buildings/city/shaders.mjs": {
+        "path": "web/tw-buildings/city/shaders.mjs",
+        "bytes": 17542,
+        "git_sha1": "b68317701aedfbd6e87749d090e3ba51a9d30751",
+        "sha256": "db1f5d6035757fd4a8b89bc9f71c1177390301655e6a5a49729dd864c6ab6723"
+      },
+      "web/tw-buildings/finish/shaders.mjs": {
+        "path": "web/tw-buildings/finish/shaders.mjs",
+        "bytes": 24224,
+        "git_sha1": "8384e106df49d7ff317ad1e490f31db7a7aad383",
+        "sha256": "f65632a24b1bc44d2a5c815cc8853f6988932f296fa6a14f6757b2e20b93c238"
+      },
+      "web/tw_live_material_bridge.js": {
+        "path": "web/tw_live_material_bridge.js",
+        "bytes": 13031,
+        "git_sha1": "1b01fabf22d82ba9b20dca4ef8e869b864a3935c",
+        "sha256": "bb5593c4c00e1799c138863d398e6d8f671efac12872545168c78bc15f8eb465"
+      },
+      "web/vector_renderer.js": {
+        "path": "web/vector_renderer.js",
+        "bytes": 78382,
+        "git_sha1": "e70f0d17c9348853a765c4880755a5fa1f7434cf",
+        "sha256": "80f31e3862c401db9cf7097f2638ab36a2384134784d93e07c0bbba36b15091d"
+      }
+    },
+    "city_shaders": {
+      "source": "web/tw-buildings/city/shaders.mjs",
+      "materials": {
+        "concreteMat": {
+          "rough": 0.86,
+          "spec": 0.04,
+          "metal": 0.0,
+          "metal_explicit": false
+        },
+        "claddingMat": {
+          "rough": 0.62,
+          "spec": 0.08,
+          "metal": 0.0,
+          "metal_explicit": false
+        },
+        "metalMat": {
+          "rough": 0.36,
+          "spec": 0.34,
+          "metal": 0.62,
+          "metal_explicit": true
+        },
+        "spandrelMat": {
+          "rough": 0.18,
+          "spec": 0.18,
+          "metal": 0.1,
+          "metal_explicit": true
+        },
+        "glassMat": {
+          "rough": 0.09,
+          "spec": 0.24,
+          "metal": 0.06,
+          "metal_explicit": true
+        },
+        "asphaltMat": {
+          "rough": "mix(.84,.22,puddle)",
+          "spec": "mix(.04,.16,puddle)",
+          "metal": 0.0,
+          "metal_explicit": false
+        },
+        "sidewalkMat": {
+          "rough": "mix(.82,.34,damp)",
+          "spec": "mix(.035,.10,damp)",
+          "metal": 0.0,
+          "metal_explicit": false
+        },
+        "tactileMat": {
+          "rough": 0.66,
+          "spec": 0.06,
+          "metal": 0.0,
+          "metal_explicit": false
+        },
+        "signEmisMat": {
+          "rough": 0.28,
+          "spec": 0.14,
+          "metal": 0.0,
+          "metal_explicit": false
+        },
+        "lampEmisMat": {
+          "rough": 0.25,
+          "spec": 0.15,
+          "metal": 0.0,
+          "metal_explicit": false
+        },
+        "roofMembraneMat": {
+          "rough": 0.9,
+          "spec": 0.025,
+          "metal": 0.0,
+          "metal_explicit": false
+        },
+        "woodAccentMat": {
+          "rough": 0.64,
+          "spec": 0.055,
+          "metal": 0.0,
+          "metal_explicit": false
+        },
+        "vehicleBodyMat": {
+          "rough": 0.22,
+          "spec": 0.26,
+          "metal": 0.35,
+          "metal_explicit": true
+        }
+      },
+      "specular_paths": {
+        "localLights": {
+          "exponent_expr": "mix(12.,140.,1.-rough)",
+          "coeff": 1.25,
+          "diffuse_coeff": 0.62,
+          "metal_diffuse_atten": "1.-s.metal*.65",
+          "uses_smith_g2": false
+        },
+        "shadeUrban_direct_sun": {
+          "exponent_expr": "mix(8.,200.,1.-s.rough)",
+          "metal_tint_expr": "mix(1.,s.alb.r*2.8+.25,s.metal)",
+          "uses_smith_g2": false
+        },
+        "shadeUrban_env_fresnel": {
+          "schlick_exponent": 5.0,
+          "f0_source": "s.spec",
+          "metal_tint_expr": "mix(vec3(1.),s.alb*1.75,s.metal)",
+          "wet_road_lightfield_reflection": true
+        },
+        "skyEnv_sun_lobe": {
+          "exponent": 48.0
+        }
+      },
+      "tone_mapping": "ACES_filmic_2.51_then_gamma_1/2.2",
+      "color_space": "linear_working_aces_to_srgb_approx_pow_inv_2.2",
+      "has_smith_g2": false,
+      "is_empirical_not_full_brdf": true,
+      "units": {
+        "position": "meters",
+        "uv": "world_meters",
+        "normal": "unit_world_Ng"
+      }
+    },
+    "finish_shaders": {
+      "source": "web/tw-buildings/finish/shaders.mjs",
+      "materials": {
+        "plaster": {
+          "rough": 0.93,
+          "spec": 0.025,
+          "metal": 0.0,
+          "metal_explicit": false
+        },
+        "stoneWall": {
+          "rough": 0.88,
+          "spec": 0.035,
+          "metal": 0.0,
+          "metal_explicit": false
+        },
+        "dressed": {
+          "rough": 0.84,
+          "spec": 0.04,
+          "metal": 0.0,
+          "metal_explicit": false
+        },
+        "woodGrain": {
+          "rough": "mix(.82,.64,paint)",
+          "spec": "mix(.03,.055,paint)",
+          "metal": 0.0,
+          "metal_explicit": false
+        },
+        "shutterLouver": {
+          "rough": 0.72,
+          "spec": 0.05,
+          "metal": 0.0,
+          "metal_explicit": false
+        },
+        "tileRoof": {
+          "rough": 0.64,
+          "spec": 0.045,
+          "metal": 0.0,
+          "metal_explicit": false
+        },
+        "metalPart": {
+          "rough": 0.44,
+          "spec": 0.32,
+          "metal": 0.52,
+          "metal_explicit": true
+        },
+        "groundTop": {
+          "rough": "mix(s.rough,.52,wet)",
+          "spec": "mix(.02,.045,st)",
+          "metal": 0.0,
+          "metal_explicit": false
+        }
+      },
+      "specular_paths": {
+        "shadeEx_direct_sun": {
+          "exponent_expr": "mix(8.,220.,1.-s.rough)",
+          "metal_tint_expr": "mix(1.,s.alb.r*3.+.2,s.metal)",
+          "uses_smith_g2": false
+        },
+        "shadeEx_env_fresnel": {
+          "schlick_exponent": 5.0,
+          "metal_tint_expr": "mix(vec3(1.),s.alb*1.8,s.metal)"
+        },
+        "waterShade": {
+          "sun_glint_exponent": 280.0,
+          "local_light_exponent": 42.0,
+          "fresnel_exponent": 4.5,
+          "fresnel_base": 0.025,
+          "fresnel_scale": 0.72
+        }
+      },
+      "has_smith_g2": false,
+      "is_empirical_not_full_brdf": true,
+      "color_space": "linear_working_aces_to_srgb_approx_pow_inv_2.2"
+    },
+    "live_bridge": {
+      "source": "web/tw_live_material_bridge.js",
+      "branches": {
+        "CONCRETE": {
+          "rough": 0.86,
+          "spec": 0.04,
+          "metal": 0.0,
+          "metal_explicit": false
+        },
+        "CLADDING": {
+          "rough": 0.62,
+          "spec": 0.08,
+          "metal": 0.0,
+          "metal_explicit": false
+        },
+        "METAL": {
+          "rough": 0.36,
+          "spec": 0.34,
+          "metal": 0.62,
+          "metal_explicit": true
+        },
+        "GLASS": {
+          "rough": 0.09,
+          "spec": 0.24,
+          "metal": 0.06,
+          "metal_explicit": true
+        },
+        "ASPHALT": {
+          "rough": "mix(0.84, 0.22, puddle)",
+          "spec": "mix(0.04, 0.16, puddle)",
+          "metal": 0.0,
+          "metal_explicit": false
+        },
+        "SIDEWALK": {
+          "rough": "mix(0.82, 0.34, damp)",
+          "spec": "mix(0.035, 0.10, damp)",
+          "metal": 0.0,
+          "metal_explicit": false
+        },
+        "WOOD_ACCENT": {
+          "rough": 0.64,
+          "spec": 0.055,
+          "metal": 0.0,
+          "metal_explicit": false
+        }
+      },
+      "stacks_onto_baseLit": true,
+      "specular_paths": {
+        "direct_sun": {
+          "exponent_expr": "mix(10.0, 160.0, 1.0 - rough)",
+          "coeff": 0.14,
+          "uses_smith_g2": false
+        },
+        "env_fresnel": {
+          "schlick_exponent": 5.0,
+          "coeff": 0.18,
+          "metal_tint_expr": "mix(vec3(1.0), baseLit * 1.4, metal)"
+        }
+      },
+      "cut_face_guard": true,
+      "extra_textures": 0,
+      "has_smith_g2": false,
+      "is_empirical_not_full_brdf": true
+    },
+    "vector_renderer": {
+      "source": "web/vector_renderer.js",
+      "mat_pbr_64_count": 64,
+      "mat_pbr_64_samples": {
+        "concrete_0": {
+          "rough": 0.84,
+          "metal": 0.04,
+          "emis": 0.0,
+          "dScale": 0.35
+        },
+        "glass_8": {
+          "rough": 0.1,
+          "metal": 0.16,
+          "emis": 0.0,
+          "dScale": 1.0
+        },
+        "asphalt_wet_15": {
+          "rough": 0.2,
+          "metal": 0.05,
+          "emis": 0.0,
+          "dScale": 0.23
+        },
+        "metal_24": {
+          "rough": 0.28,
+          "metal": 0.86,
+          "emis": 0.0,
+          "dScale": 0.6
+        },
+        "chrome_28": {
+          "rough": 0.14,
+          "metal": 0.96,
+          "emis": 0.0,
+          "dScale": 1.1
+        },
+        "tile_40": {
+          "rough": 0.38,
+          "metal": 0.08,
+          "emis": 0.0,
+          "dScale": 1.4
+        },
+        "wood_52": {
+          "rough": 0.62,
+          "metal": 0.04,
+          "emis": 0.0,
+          "dScale": 3.2
+        }
+      },
+      "mat_pbr_12_count": 12,
+      "tokyo_10km_specular": {
+        "ndf": "GGX_D_clamped_a2_0.004_scale_0.18_cap_2.4",
+        "a2_min": 0.004,
+        "fresnel_exponent": 4.0,
+        "uses_smith_g2": false,
+        "ibl_fn": "evalTokyoIBL"
+      },
+      "tokyo_12_specular": {
+        "shininess_expr": "mix(96.0, 6.0, rough * rough)",
+        "rim_exponent": 3.2,
+        "uses_smith_g2": false
+      },
+      "tw_live_finish_hook": true,
+      "has_smith_g2": false,
+      "is_empirical_not_full_brdf": true
+    }
+  },
+  "bake_validation": {
+    "buildings_validated": 5,
+    "total_city_parts": 2922,
+    "total_city_tris": 35064,
+    "city_global_lod": {
+      "macro": {
+        "parts": 1520,
+        "tris": 18240
+      },
+      "detail": {
+        "parts": 1402,
+        "tris": 16824
+      }
+    },
+    "city_concrete_roles": [
+      "cladding",
+      "concrete",
+      "frame",
+      "glass",
+      "hvac",
+      "lamp",
+      "metal",
+      "mullion",
+      "parapet",
+      "precast",
+      "roof",
+      "sign",
+      "spandrel",
+      "stone",
+      "storefront",
+      "wood"
+    ],
+    "streetscape_concrete_roles": [
+      "asphalt",
+      "curb",
+      "metal",
+      "paint",
+      "sidewalk",
+      "tactile"
+    ],
+    "finish_buildings": [
+      "gable_inn_2f",
+      "lakeside_cottage"
+    ],
+    "finish_concrete_roles": [
+      "base",
+      "cap",
+      "earth",
+      "fascia",
+      "lantern",
+      "metal",
+      "pave",
+      "plaster",
+      "roof",
+      "shutter",
+      "shutterRail",
+      "sill",
+      "step",
+      "stone",
+      "tile",
+      "trim",
+      "water",
+      "wood"
+    ],
+    "live_bridge_mapped": 55,
+    "live_bridge_bypassed": 9
+  },
+  "city_buildings": [
+    {
+      "building_id": "nw_01",
+      "lot_id": "nw_01",
+      "lot_seed": 1378272168,
+      "block": "NW",
+      "archetype": "department",
+      "source_parts": 387,
+      "baked_ranges": 387,
+      "tri_count": 4644,
+      "lod_ranges": {
+        "macro": {
+          "parts": 205,
+          "tris": 2460
+        },
+        "detail": {
+          "parts": 182,
+          "tris": 2184
+        }
+      },
+      "role_counts": {
+        "cladding": 108,
+        "stone": 16,
+        "storefront": 6,
+        "frame": 89,
+        "mullion": 62,
+        "metal": 29,
+        "wood": 2,
+        "lamp": 2,
+        "sign": 11,
+        "glass": 50,
+        "roof": 2,
+        "parapet": 8,
+        "concrete": 1,
+        "hvac": 1
+      },
+      "vertex_bytes": 557280,
+      "index_bytes": 55728,
+      "members_sha256": "20e97c6381c203d6521014078453e611093fb60543cc55c68108bcd88734a738"
+    },
+    {
+      "building_id": "ne_01",
+      "lot_id": "ne_01",
+      "lot_seed": 1075212832,
+      "block": "NE",
+      "archetype": "curtain_wall",
+      "source_parts": 1081,
+      "baked_ranges": 1081,
+      "tri_count": 12972,
+      "lod_ranges": {
+        "macro": {
+          "parts": 497,
+          "tris": 5964
+        },
+        "detail": {
+          "parts": 584,
+          "tris": 7008
+        }
+      },
+      "role_counts": {
+        "metal": 311,
+        "stone": 4,
+        "storefront": 8,
+        "frame": 244,
+        "mullion": 222,
+        "lamp": 2,
+        "spandrel": 112,
+        "glass": 168,
+        "roof": 2,
+        "parapet": 4,
+        "sign": 2,
+        "concrete": 1,
+        "hvac": 1
+      },
+      "vertex_bytes": 1556640,
+      "index_bytes": 155664,
+      "members_sha256": "540defd3e75c29e8a2ed688cb9d539d19b5314e63aab2fad800814fd393de863"
+    },
+    {
+      "building_id": "sw_01",
+      "lot_id": "sw_01",
+      "lot_seed": 3953312068,
+      "block": "SW",
+      "archetype": "department",
+      "source_parts": 334,
+      "baked_ranges": 334,
+      "tri_count": 4008,
+      "lod_ranges": {
+        "macro": {
+          "parts": 167,
+          "tris": 2004
+        },
+        "detail": {
+          "parts": 167,
+          "tris": 2004
+        }
+      },
+      "role_counts": {
+        "cladding": 85,
+        "stone": 16,
+        "storefront": 6,
+        "frame": 79,
+        "mullion": 52,
+        "metal": 32,
+        "wood": 2,
+        "lamp": 2,
+        "sign": 9,
+        "glass": 42,
+        "roof": 1,
+        "parapet": 4,
+        "concrete": 1,
+        "hvac": 2,
+        "precast": 1
+      },
+      "vertex_bytes": 480960,
+      "index_bytes": 48096,
+      "members_sha256": "cf87a7b54c5a75d41cb4acf59360452f476013235f7ea1307dfb0a1cc7a91a1e"
+    },
+    {
+      "building_id": "se_01",
+      "lot_id": "se_01",
+      "lot_seed": 2380508083,
+      "block": "SE",
+      "archetype": "curtain_wall",
+      "source_parts": 673,
+      "baked_ranges": 673,
+      "tri_count": 8076,
+      "lod_ranges": {
+        "macro": {
+          "parts": 339,
+          "tris": 4068
+        },
+        "detail": {
+          "parts": 334,
+          "tris": 4008
+        }
+      },
+      "role_counts": {
+        "metal": 219,
+        "stone": 4,
+        "storefront": 8,
+        "frame": 172,
+        "mullion": 78,
+        "lamp": 2,
+        "spandrel": 72,
+        "glass": 112,
+        "roof": 1,
+        "sign": 2,
+        "concrete": 1,
+        "hvac": 2
+      },
+      "vertex_bytes": 969120,
+      "index_bytes": 96912,
+      "members_sha256": "43944756f9b4161ac9a0d1724f406f6436a15ae7b043a77fc1f65ca70ecfc31f"
+    },
+    {
+      "building_id": "nw_02",
+      "lot_id": "nw_02",
+      "lot_seed": 344137911,
+      "block": "NW",
+      "archetype": "office",
+      "source_parts": 447,
+      "baked_ranges": 447,
+      "tri_count": 5364,
+      "lod_ranges": {
+        "macro": {
+          "parts": 312,
+          "tris": 3744
+        },
+        "detail": {
+          "parts": 135,
+          "tris": 1620
+        }
+      },
+      "role_counts": {
+        "cladding": 183,
+        "stone": 15,
+        "storefront": 3,
+        "frame": 70,
+        "mullion": 31,
+        "metal": 32,
+        "lamp": 1,
+        "sign": 1,
+        "glass": 97,
+        "roof": 2,
+        "parapet": 8,
+        "concrete": 1,
+        "hvac": 2,
+        "precast": 1
+      },
+      "vertex_bytes": 643680,
+      "index_bytes": 64368,
+      "members_sha256": "5cfd13c67fa9867c13b0aabd29136fbe37c071a41b7c36721059488d77ea0f25"
+    }
+  ],
+  "city_role_representatives": [
+    {
+      "scope": "city_building",
+      "seed": 11,
+      "lot_id": "nw_01",
+      "lot_seed": 1378272168,
+      "building_id": "nw_01",
+      "block": "NW",
+      "archetype": "department",
+      "member_id": "nw_01/core/main",
+      "identity_key": "11|nw_01|nw_01|nw_01/core/main",
+      "role": "cladding",
+      "sem": 1,
+      "lod": "macro",
+      "pos": [
+        -27.145692825317383,
+        20.38169288635254,
+        -10.285202026367188
+      ],
+      "Ng": [
+        -1,
+        0,
+        0
+      ],
+      "aCol": [
+        0.5306085348129272,
+        0.5058361887931824,
+        0.468363881111145
+      ],
+      "aUv": [
+        -10.285202026367188,
+        20.38169288635254
+      ],
+      "aSem": [
+        1,
+        0.31940957903862,
+        0,
+        0
+      ],
+      "tri_start": 0,
+      "tri_end": 12,
+      "tri_count": 12,
+      "part_sha256": "a364993c913fdb0a6f9395e7ffa3dbd5055ae7817482f0b4c35e55e269a561b2"
+    },
+    {
+      "scope": "city_building",
+      "seed": 11,
+      "lot_id": "nw_01",
+      "lot_seed": 1378272168,
+      "building_id": "nw_01",
+      "block": "NW",
+      "archetype": "department",
+      "member_id": "nw_01/roof/penthouse",
+      "identity_key": "11|nw_01|nw_01|nw_01/roof/penthouse",
+      "role": "concrete",
+      "sem": 0,
+      "lod": "macro",
+      "pos": [
+        -21.33544158935547,
+        27.114748001098633,
+        -15.847297668457031
+      ],
+      "Ng": [
+        -1,
+        0,
+        0
+      ],
+      "aCol": [
+        0.5021443963050842,
+        0.480744868516922,
+        0.44865357875823975
+      ],
+      "aUv": [
+        -15.847297668457031,
+        27.114748001098633
+      ],
+      "aSem": [
+        0,
+        0.36206477880477905,
+        0,
+        0
+      ],
+      "tri_start": 2424,
+      "tri_end": 2436,
+      "tri_count": 12,
+      "part_sha256": "77f17e891ce5f3adc401c86fc46e4c43e74d9809f322fad330c763bbe1e20d35"
+    },
+    {
+      "scope": "city_building",
+      "seed": 11,
+      "lot_id": "nw_01",
+      "lot_seed": 1378272168,
+      "building_id": "nw_01",
+      "block": "NW",
+      "archetype": "department",
+      "member_id": "nw_01/gf/front/frameT0",
+      "identity_key": "11|nw_01|nw_01|nw_01/gf/front/frameT0",
+      "role": "frame",
+      "sem": 2,
+      "lod": "detail",
+      "pos": [
+        -11.816131591796875,
+        4.196054458618164,
+        -10.679183959960938
+      ],
+      "Ng": [
+        -1,
+        0,
+        0
+      ],
+      "aCol": [
+        0.045817259699106216,
+        0.04216007888317108,
+        0.038671813905239105
+      ],
+      "aUv": [
+        -10.679183959960938,
+        4.196054458618164
+      ],
+      "aSem": [
+        2,
+        0.43202832341194153,
+        0,
+        0
+      ],
+      "tri_start": 0,
+      "tri_end": 12,
+      "tri_count": 12,
+      "part_sha256": "4f471f5309ab130e73336f8cf873d52d7af50c3c71890b91c40ce5ca3f2eee1f"
+    },
+    {
+      "scope": "city_building",
+      "seed": 11,
+      "lot_id": "nw_01",
+      "lot_seed": 1378272168,
+      "building_id": "nw_01",
+      "block": "NW",
+      "archetype": "department",
+      "member_id": "nw_01/main/f1/front/win0",
+      "identity_key": "11|nw_01|nw_01|nw_01/main/f1/front/win0",
+      "role": "glass",
+      "sem": 3,
+      "lod": "macro",
+      "pos": [
+        -11.766904830932617,
+        8.29081916809082,
+        -10.679183959960938
+      ],
+      "Ng": [
+        -1,
+        0,
+        0
+      ],
+      "aCol": [
+        0.024676425382494926,
+        0.049491073936223984,
+        0.07717383652925491
+      ],
+      "aUv": [
+        -10.679183959960938,
+        8.29081916809082
+      ],
+      "aSem": [
+        3,
+        0.6437512040138245,
+        0.7559332847595215,
+        0.639684796333313
+      ],
+      "tri_start": 192,
+      "tri_end": 204,
+      "tri_count": 12,
+      "part_sha256": "6fe11473f6eb49e5e3d3a3142e1df229e1416e0bfbceb8e4551094fc60606c8e"
+    },
+    {
+      "scope": "city_building",
+      "seed": 11,
+      "lot_id": "nw_01",
+      "lot_seed": 1378272168,
+      "building_id": "nw_01",
+      "block": "NW",
+      "archetype": "department",
+      "member_id": "nw_01/roof/cooler0",
+      "identity_key": "11|nw_01|nw_01|nw_01/roof/cooler0",
+      "role": "hvac",
+      "sem": 2,
+      "lod": "detail",
+      "pos": [
+        -24.14837646484375,
+        26.025848388671875,
+        -18.917482376098633
+      ],
+      "Ng": [
+        -1,
+        0,
+        0
+      ],
+      "aCol": [
+        0.15748240053653717,
+        0.1694839596748352,
+        0.18055540323257446
+      ],
+      "aUv": [
+        -18.917482376098633,
+        26.025848388671875
+      ],
+      "aSem": [
+        2,
+        0.3303978145122528,
+        0,
+        0
+      ],
+      "tri_start": 2124,
+      "tri_end": 2136,
+      "tri_count": 12,
+      "part_sha256": "67be383ac00e0e1e24541deb9b9fe65882ce03e17b195419c75919e42cac2972"
+    },
+    {
+      "scope": "city_building",
+      "seed": 11,
+      "lot_id": "nw_01",
+      "lot_seed": 1378272168,
+      "building_id": "nw_01",
+      "block": "NW",
+      "archetype": "department",
+      "member_id": "nw_01/gf/front/canopyLamp",
+      "identity_key": "11|nw_01|nw_01|nw_01/gf/front/canopyLamp",
+      "role": "lamp",
+      "sem": 11,
+      "lod": "detail",
+      "pos": [
+        -11.149999618530273,
+        4.256054401397705,
+        -15.592655181884766
+      ],
+      "Ng": [
+        -1,
+        0,
+        0
+      ],
+      "aCol": [
+        0.9599999785423279,
+        0.7518950700759888,
+        0.4259052872657776
+      ],
+      "aUv": [
+        -15.592655181884766,
+        4.256054401397705
+      ],
+      "aSem": [
+        11,
+        0.9447332620620728,
+        1,
+        0
+      ],
+      "tri_start": 120,
+      "tri_end": 132,
+      "tri_count": 12,
+      "part_sha256": "fd42e631cac8ec6575537c2da906723fac0403b7747c96f4f9b0c0d03a3351ae"
+    },
+    {
+      "scope": "city_building",
+      "seed": 11,
+      "lot_id": "nw_01",
+      "lot_seed": 1378272168,
+      "building_id": "nw_01",
+      "block": "NW",
+      "archetype": "department",
+      "member_id": "nw_01/gf/front/canopy",
+      "identity_key": "11|nw_01|nw_01|nw_01/gf/front/canopy",
+      "role": "metal",
+      "sem": 2,
+      "lod": "macro",
+      "pos": [
+        -11.449999809265137,
+        4.406054496765137,
+        -15.092655181884766
+      ],
+      "Ng": [
+        -1,
+        0,
+        0
+      ],
+      "aCol": [
+        0.04695785790681839,
+        0.04335363209247589,
+        0.039912767708301544
+      ],
+      "aUv": [
+        -15.092655181884766,
+        4.406054496765137
+      ],
+      "aSem": [
+        2,
+        0.17064116895198822,
+        0,
+        0
+      ],
+      "tri_start": 108,
+      "tri_end": 120,
+      "tri_count": 12,
+      "part_sha256": "7a7b0d64472dcdbeacb0aebd465b798ee867ee0be896ff241f8d4656a97e5dcd"
+    },
+    {
+      "scope": "city_building",
+      "seed": 11,
+      "lot_id": "nw_01",
+      "lot_seed": 1378272168,
+      "building_id": "nw_01",
+      "block": "NW",
+      "archetype": "department",
+      "member_id": "nw_01/gf/front/mul0",
+      "identity_key": "11|nw_01|nw_01|nw_01/gf/front/mul0",
+      "role": "mullion",
+      "sem": 2,
+      "lod": "detail",
+      "pos": [
+        -11.806131362915039,
+        4.196054458618164,
+        -12.791122436523438
+      ],
+      "Ng": [
+        -1,
+        0,
+        0
+      ],
+      "aCol": [
+        0.04421265050768852,
+        0.041043832898139954,
+        0.03803146257996559
+      ],
+      "aUv": [
+        4.196054458618164,
+        12.791122436523438
+      ],
+      "aSem": [
+        2,
+        0.825357973575592,
+        0,
+        0
+      ],
+      "tri_start": 36,
+      "tri_end": 48,
+      "tri_count": 12,
+      "part_sha256": "59b8b5e051fccbb25b85b14659ef15d1a66139fb66638f0cb1bb9786a32be730"
+    },
+    {
+      "scope": "city_building",
+      "seed": 11,
+      "lot_id": "nw_01",
+      "lot_seed": 1378272168,
+      "building_id": "nw_01",
+      "block": "NW",
+      "archetype": "department",
+      "member_id": "nw_01/terrace/pF",
+      "identity_key": "11|nw_01|nw_01|nw_01/terrace/pF",
+      "role": "parapet",
+      "sem": 0,
+      "lod": "macro",
+      "pos": [
+        -11.65999984741211,
+        21.231693267822266,
+        -9.828296661376953
+      ],
+      "Ng": [
+        -1,
+        0,
+        0
+      ],
+      "aCol": [
+        0.4891771972179413,
+        0.46804866194725037,
+        0.4365653395652771
+      ],
+      "aUv": [
+        -9.828296661376953,
+        21.231693267822266
+      ],
+      "aSem": [
+        0,
+        0.9754310846328735,
+        0,
+        0
+      ],
+      "tri_start": 1932,
+      "tri_end": 1944,
+      "tri_count": 12,
+      "part_sha256": "0aab3a1b402349484b5de045ff434d9003c3219e4959710f090d4b4813d292ea"
+    },
+    {
+      "scope": "city_building",
+      "seed": 11,
+      "lot_id": "sw_01",
+      "lot_seed": 3953312068,
+      "building_id": "sw_01",
+      "block": "SW",
+      "archetype": "department",
+      "member_id": "sw_01/roof/waterTank",
+      "identity_key": "11|sw_01|sw_01|sw_01/roof/waterTank",
+      "role": "precast",
+      "sem": 0,
+      "lod": "detail",
+      "pos": [
+        -14.300000190734863,
+        22.276071548461914,
+        12.32208251953125
+      ],
+      "Ng": [
+        -1,
+        0,
+        0
+      ],
+      "aCol": [
+        0.3816893696784973,
+        0.4064766466617584,
+        0.4248649775981903
+      ],
+      "aUv": [
+        12.32208251953125,
+        22.276071548461914
+      ],
+      "aSem": [
+        0,
+        0.9056456089019775,
+        0,
+        0
+      ],
+      "tri_start": 1956,
+      "tri_end": 1968,
+      "tri_count": 12,
+      "part_sha256": "4ae4fb4358e2980afe0c1d43c2648d77bffd1efe7cb6dcea5998a1d5c7069294"
+    },
+    {
+      "scope": "city_building",
+      "seed": 11,
+      "lot_id": "nw_01",
+      "lot_seed": 1378272168,
+      "building_id": "nw_01",
+      "block": "NW",
+      "archetype": "department",
+      "member_id": "nw_01/terrace/deck",
+      "identity_key": "11|nw_01|nw_01|nw_01/terrace/deck",
+      "role": "roof",
+      "sem": 12,
+      "lod": "macro",
+      "pos": [
+        -27.45259666442871,
+        20.42169189453125,
+        -9.978297233581543
+      ],
+      "Ng": [
+        -1,
+        0,
+        0
+      ],
+      "aCol": [
+        0.08737778663635254,
+        0.09220407158136368,
+        0.0985962450504303
+      ],
+      "aUv": [
+        -9.978297233581543,
+        20.42169189453125
+      ],
+      "aSem": [
+        12,
+        0.01545607391744852,
+        0,
+        0
+      ],
+      "tri_start": 1920,
+      "tri_end": 1932,
+      "tri_count": 12,
+      "part_sha256": "2318f0bb83caa736fcdd4ead115d7721b6618d6c22f85cdc4882cde97d25e2a8"
+    },
+    {
+      "scope": "city_building",
+      "seed": 11,
+      "lot_id": "nw_01",
+      "lot_seed": 1378272168,
+      "building_id": "nw_01",
+      "block": "NW",
+      "archetype": "department",
+      "member_id": "nw_01/gf/front/signFace",
+      "identity_key": "11|nw_01|nw_01|nw_01/gf/front/signFace",
+      "role": "sign",
+      "sem": 10,
+      "lod": "macro",
+      "pos": [
+        -11.239999771118164,
+        5.05605411529541,
+        -11.617698669433594
+      ],
+      "Ng": [
+        -1,
+        0,
+        0
+      ],
+      "aCol": [
+        0.8097630143165588,
+        0.18428198993206024,
+        0.08455134183168411
+      ],
+      "aUv": [
+        -11.617698669433594,
+        5.05605411529541
+      ],
+      "aSem": [
+        10,
+        0.5145900249481201,
+        1,
+        0
+      ],
+      "tri_start": 156,
+      "tri_end": 168,
+      "tri_count": 12,
+      "part_sha256": "fbec560a0e8140f1f2e7823751677513cdbf4767f58760c14fddce3070529805"
+    },
+    {
+      "scope": "city_building",
+      "seed": 11,
+      "lot_id": "ne_01",
+      "lot_seed": 1075212832,
+      "building_id": "ne_01",
+      "block": "NE",
+      "archetype": "curtain_wall",
+      "member_id": "ne_01/main/f1/front/spB",
+      "identity_key": "11|ne_01|ne_01|ne_01/main/f1/front/spB",
+      "role": "spandrel",
+      "sem": 4,
+      "lod": "macro",
+      "pos": [
+        11.819999694824219,
+        6.055949687957764,
+        -23.335622787475586
+      ],
+      "Ng": [
+        1,
+        0,
+        0
+      ],
+      "aCol": [
+        0.012000000104308128,
+        0.012000000104308128,
+        0.01240199338644743
+      ],
+      "aUv": [
+        23.335622787475586,
+        6.055949687957764
+      ],
+      "aSem": [
+        4,
+        0.8076517581939697,
+        0,
+        0
+      ],
+      "tri_start": 168,
+      "tri_end": 180,
+      "tri_count": 12,
+      "part_sha256": "41418d5f27c0a3dc3933ab85a90903f89424e500dfaf2ca3e4054bd4199b47d0"
+    },
+    {
+      "scope": "city_building",
+      "seed": 11,
+      "lot_id": "nw_01",
+      "lot_seed": 1378272168,
+      "building_id": "nw_01",
+      "block": "NW",
+      "archetype": "department",
+      "member_id": "nw_01/gf/front/lintel",
+      "identity_key": "11|nw_01|nw_01|nw_01/gf/front/lintel",
+      "role": "stone",
+      "sem": 1,
+      "lod": "macro",
+      "pos": [
+        -11.856904983520508,
+        5.205068111419678,
+        -10.63918399810791
+      ],
+      "Ng": [
+        -1,
+        0,
+        0
+      ],
+      "aCol": [
+        0.230733260512352,
+        0.2060340791940689,
+        0.1782197654247284
+      ],
+      "aUv": [
+        -10.63918399810791,
+        5.205068111419678
+      ],
+      "aSem": [
+        1,
+        0.09991364926099777,
+        0,
+        0
+      ],
+      "tri_start": 48,
+      "tri_end": 60,
+      "tri_count": 12,
+      "part_sha256": "74296fad468c0cc1fde1f1b9947879a3ea78af92aea49a27bdcc27d8847dd0c5"
+    },
+    {
+      "scope": "city_building",
+      "seed": 11,
+      "lot_id": "nw_01",
+      "lot_seed": 1378272168,
+      "building_id": "nw_01",
+      "block": "NW",
+      "archetype": "department",
+      "member_id": "nw_01/gf/front/glass0",
+      "identity_key": "11|nw_01|nw_01|nw_01/gf/front/glass0",
+      "role": "storefront",
+      "sem": 3,
+      "lod": "macro",
+      "pos": [
+        -11.856131553649902,
+        4.196054458618164,
+        -10.679183959960938
+      ],
+      "Ng": [
+        -1,
+        0,
+        0
+      ],
+      "aCol": [
+        0.025361880660057068,
+        0.05086582526564598,
+        0.07931755483150482
+      ],
+      "aUv": [
+        -10.679183959960938,
+        4.196054458618164
+      ],
+      "aSem": [
+        3,
+        0.7302696108818054,
+        0.8284138441085815,
+        0.8500000238418579
+      ],
+      "tri_start": 72,
+      "tri_end": 84,
+      "tri_count": 12,
+      "part_sha256": "f3ece1c3131a60cabd4501b5ec3ec193ec74e12fe139984328d5727fdde9bbfa"
+    },
+    {
+      "scope": "city_building",
+      "seed": 11,
+      "lot_id": "nw_01",
+      "lot_seed": 1378272168,
+      "building_id": "nw_01",
+      "block": "NW",
+      "archetype": "department",
+      "member_id": "nw_01/gf/front/canopyWood",
+      "identity_key": "11|nw_01|nw_01|nw_01/gf/front/canopyWood",
+      "role": "wood",
+      "sem": 13,
+      "lod": "detail",
+      "pos": [
+        -11.380000114440918,
+        4.246054172515869,
+        -15.162654876708984
+      ],
+      "Ng": [
+        -1,
+        0,
+        0
+      ],
+      "aCol": [
+        0.24918588995933533,
+        0.12235748022794724,
+        0.05717834457755089
+      ],
+      "aUv": [
+        -15.162654876708984,
+        4.246054172515869
+      ],
+      "aSem": [
+        13,
+        0.8283355236053467,
+        0,
+        0
+      ],
+      "tri_start": 108,
+      "tri_end": 120,
+      "tri_count": 12,
+      "part_sha256": "e3862a3755917f8b5b8cc157e8d786fdef4b43d1e692db4d35ff75cfccc72119"
+    }
+  ],
+  "streetscape_summary": {
+    "total_parts": 137,
+    "total_tris": 1644,
+    "role_counts": {
+      "asphalt": 1,
+      "sidewalk": 8,
+      "curb": 8,
+      "tactile": 8,
+      "paint": 96,
+      "metal": 16
+    },
+    "role_representatives": [
+      {
+        "scope": "city_streetscape",
+        "seed": 11,
+        "lot_id": "streetscape",
+        "lot_seed": 11,
+        "building_id": "streetscape",
+        "block": "STREET",
+        "archetype": "streetscape",
+        "member_id": "street/asphalt/base",
+        "identity_key": "11|streetscape|streetscape|street/asphalt/base",
+        "role": "asphalt",
+        "sem": 5,
+        "lod": "macro",
+        "pos": [
+          -130,
+          0,
+          -130
+        ],
+        "Ng": [
+          0,
+          0,
+          -1
+        ],
+        "aCol": [
+          0.012000000104308128,
+          0.01229250431060791,
+          0.014637176878750324
+        ],
+        "aUv": [
+          130,
+          0
+        ],
+        "aSem": [
+          5,
+          0.8673826456069946,
+          0,
+          0
+        ],
+        "tri_start": 0,
+        "tri_end": 12,
+        "tri_count": 12,
+        "part_sha256": "70ad55762e579ebe482a696d9244fcfd75c582e6ef9b74495b6003a865a5ac3b"
+      },
+      {
+        "scope": "city_streetscape",
+        "seed": 11,
+        "lot_id": "streetscape",
+        "lot_seed": 11,
+        "building_id": "streetscape",
+        "block": "STREET",
+        "archetype": "streetscape",
+        "member_id": "street/curb/NW/ave",
+        "identity_key": "11|streetscape|streetscape|street/curb/NW/ave",
+        "role": "curb",
+        "sem": 6,
+        "lod": "macro",
+        "pos": [
+          -7.239999771118164,
+          0.17499999701976776,
+          -48
+        ],
+        "Ng": [
+          0,
+          0,
+          -1
+        ],
+        "aCol": [
+          0.21142570674419403,
+          0.22061912715435028,
+          0.2325286567211151
+        ],
+        "aUv": [
+          7.239999771118164,
+          0.17499999701976776
+        ],
+        "aSem": [
+          6,
+          0.82960444688797,
+          0,
+          0
+        ],
+        "tri_start": 24,
+        "tri_end": 36,
+        "tri_count": 12,
+        "part_sha256": "8b0a78520ebd98c95c79a934e02a18697483583129827cebbd9a44b1b04b9432"
+      },
+      {
+        "scope": "city_streetscape",
+        "seed": 11,
+        "lot_id": "streetscape",
+        "lot_seed": 11,
+        "building_id": "streetscape",
+        "block": "STREET",
+        "archetype": "streetscape",
+        "member_id": "street/grate/0",
+        "identity_key": "11|streetscape|streetscape|street/grate/0",
+        "role": "metal",
+        "sem": 2,
+        "lod": "detail",
+        "pos": [
+          -9.199999809265137,
+          0.17499999701976776,
+          -37.150001525878906
+        ],
+        "Ng": [
+          0,
+          0,
+          -1
+        ],
+        "aCol": [
+          0.02040267363190651,
+          0.023137498646974564,
+          0.026852797716856003
+        ],
+        "aUv": [
+          9.199999809265137,
+          0.17499999701976776
+        ],
+        "aSem": [
+          2,
+          0.1551390290260315,
+          0,
+          0
+        ],
+        "tri_start": 624,
+        "tri_end": 636,
+        "tri_count": 12,
+        "part_sha256": "db70892f18377d9fcc53ccd5b3064c67ff8a742e4572c22db0e77eb80aa4ff4f"
+      },
+      {
+        "scope": "city_streetscape",
+        "seed": 11,
+        "lot_id": "streetscape",
+        "lot_seed": 11,
+        "building_id": "streetscape",
+        "block": "STREET",
+        "archetype": "streetscape",
+        "member_id": "street/cw/ave_-1_-5.8",
+        "identity_key": "11|streetscape|streetscape|street/cw/ave_-1_-5.8",
+        "role": "paint",
+        "sem": 8,
+        "lod": "macro",
+        "pos": [
+          -6.130000114440918,
+          0.009999999776482582,
+          -9.199999809265137
+        ],
+        "Ng": [
+          0,
+          0,
+          -1
+        ],
+        "aCol": [
+          0.6890888214111328,
+          0.7011001706123352,
+          0.7132375240325928
+        ],
+        "aUv": [
+          6.130000114440918,
+          0.009999999776482582
+        ],
+        "aSem": [
+          8,
+          0.5207141041755676,
+          0,
+          0
+        ],
+        "tri_start": 204,
+        "tri_end": 216,
+        "tri_count": 12,
+        "part_sha256": "4ccd2f7aad973d262ffcad1ab9ef5855c876f299edde41cc379ff92a4e746f5d"
+      },
+      {
+        "scope": "city_streetscape",
+        "seed": 11,
+        "lot_id": "streetscape",
+        "lot_seed": 11,
+        "building_id": "streetscape",
+        "block": "STREET",
+        "archetype": "streetscape",
+        "member_id": "street/sidewalk/NW",
+        "identity_key": "11|streetscape|streetscape|street/sidewalk/NW",
+        "role": "sidewalk",
+        "sem": 6,
+        "lod": "macro",
+        "pos": [
+          -54,
+          0.1599999964237213,
+          -48
+        ],
+        "Ng": [
+          0,
+          0,
+          -1
+        ],
+        "aCol": [
+          0.1475299596786499,
+          0.15498211979866028,
+          0.1647012084722519
+        ],
+        "aUv": [
+          54,
+          0.1599999964237213
+        ],
+        "aSem": [
+          6,
+          0.6055497527122498,
+          0,
+          0
+        ],
+        "tri_start": 12,
+        "tri_end": 24,
+        "tri_count": 12,
+        "part_sha256": "e940bd74426520a40a855431b98a3890faa75dd225ba40040c1ac523430a63c9"
+      },
+      {
+        "scope": "city_streetscape",
+        "seed": 11,
+        "lot_id": "streetscape",
+        "lot_seed": 11,
+        "building_id": "streetscape",
+        "block": "STREET",
+        "archetype": "streetscape",
+        "member_id": "street/tactile/NW/ave",
+        "identity_key": "11|streetscape|streetscape|street/tactile/NW/ave",
+        "role": "tactile",
+        "sem": 7,
+        "lod": "detail",
+        "pos": [
+          -8.3100004196167,
+          0.1720000058412552,
+          -46
+        ],
+        "Ng": [
+          0,
+          0,
+          -1
+        ],
+        "aCol": [
+          0.6659483313560486,
+          0.43521028757095337,
+          0.031023357063531876
+        ],
+        "aUv": [
+          8.3100004196167,
+          0.1720000058412552
+        ],
+        "aSem": [
+          7,
+          0.7690205574035645,
+          0,
+          0
+        ],
+        "tri_start": 0,
+        "tri_end": 12,
+        "tri_count": 12,
+        "part_sha256": "a4273d198a54bb5a27da1d47ffda507a7f2a67aff2fa6940b834425abd9ec3b2"
+      }
+    ]
+  },
+  "finish_buildings": [
+    {
+      "building_id": "lakeside_cottage",
+      "source_sha256": "f1dc46b51e043de1c36d82d0c2c23b2cbb27c5b5599b796066c208d5eecd308d",
+      "vec1_path": "web/tw-buildings/lakeside_cottage.vec1",
+      "vec1_bytes": 6504,
+      "vec1_sha256": "3b2214dd2d884d134215c4a638769f5a1e23843ec18f84cd2580cf6ca82571b3",
+      "total_parts": 206,
+      "tri_count": 2456,
+      "lod_ranges": {
+        "base": {
+          "parts": 158,
+          "tris": 1880
+        },
+        "geo": {
+          "parts": 0,
+          "tris": 0
+        },
+        "props": {
+          "parts": 48,
+          "tris": 576
+        }
+      },
+      "role_counts": {
+        "earth": 31,
+        "water": 12,
+        "pave": 10,
+        "base": 1,
+        "plaster": 27,
+        "wood": 32,
+        "sill": 11,
+        "trim": 16,
+        "shutter": 8,
+        "shutterRail": 16,
+        "roof": 3,
+        "cap": 1,
+        "tile": 20,
+        "fascia": 6,
+        "metal": 11,
+        "lantern": 1
+      },
+      "openings_count": 5
+    },
+    {
+      "building_id": "gable_inn_2f",
+      "source_sha256": "465820fb01c5f0d0cef3104eda9b37ead50391feb00925e34f2a8e9f06828c20",
+      "vec1_path": "web/tw-buildings/gable_inn_2f.vec1",
+      "vec1_bytes": 8502,
+      "vec1_sha256": "7406d1750f1190eddc73b6b5dc4555e970e0fa0b8ae61e2b20b15360488ed1d1",
+      "total_parts": 315,
+      "tri_count": 3764,
+      "lod_ranges": {
+        "base": {
+          "parts": 259,
+          "tris": 3092
+        },
+        "geo": {
+          "parts": 0,
+          "tris": 0
+        },
+        "props": {
+          "parts": 56,
+          "tris": 672
+        }
+      },
+      "role_counts": {
+        "earth": 22,
+        "pave": 10,
+        "base": 3,
+        "stone": 32,
+        "wood": 58,
+        "sill": 23,
+        "trim": 37,
+        "shutter": 18,
+        "shutterRail": 36,
+        "roof": 3,
+        "plaster": 24,
+        "cap": 1,
+        "tile": 28,
+        "fascia": 6,
+        "metal": 11,
+        "lantern": 1,
+        "step": 2
+      },
+      "openings_count": 11
+    }
+  ],
+  "live_bridge_summary": {
+    "slot_count": 64,
+    "mapped_count": 55,
+    "bypassed_count": 9,
+    "bypassed_slots": [
+      13,
+      14,
+      56,
+      57,
+      58,
+      60,
+      61,
+      62,
+      63
+    ],
+    "default_preset": "night"
+  },
+  "same_name_different_seed": {
+    "lot_id": "nw_01",
+    "seed_a": 11,
+    "seed_b": 29,
+    "lot_seed_a": 1378272168,
+    "lot_seed_b": 3018601859,
+    "archetype_a": "department",
+    "archetype_b": "department",
+    "member_id_a": "nw_01/core/main",
+    "member_id_b": "nw_01/core/main",
+    "identity_key_a": "11|nw_01|nw_01/core/main|1378272168",
+    "identity_key_b": "29|nw_01|nw_01/core/main|3018601859",
+    "part_count_a": 387,
+    "part_count_b": 436
+  },
+  "edge_cases": {
+    "missing_role_rejected": true,
+    "duplicate_identity_rejected": true,
+    "zero_intensity_light_response": 0.0,
+    "backface_view_response": 0.0,
+    "same_name_diff_seed_distinct": true
+  },
+  "timing": {
+    "cpu_capture_ms": 436.459,
+    "cpu_audit_ms": 995.643,
+    "native_gpu_ms": "WAIT_INPUT",
+    "live_playtest_ms": "WAIT_INPUT"
+  }
+}

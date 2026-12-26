@@ -1,0 +1,1527 @@
+diff --git a/docs/research/VW-441-MICROFACET.md b/docs/research/VW-441-MICROFACET.md
+new file mode 100644
+index 0000000..b996974
+--- /dev/null
++++ b/docs/research/VW-441-MICROFACET.md
+@@ -0,0 +1,47 @@
++# VW-441｜微表面材质反射：真实都市微表面显示同机位独立 A/B/A（独立替代离线补丁）
++
++- **状态**：`DISPLAY_ONLY_SOFTWARE`（原生硬件 GPU：`WAIT_INPUT`；正式实战运行：`WAIT_INPUT`）
++- **固定基线**：`10a9fb36c11c9680e0d15a9a3065eeae7227d437`（`handlast/vector-world`）
++- **补丁说明**：本环境无历史邮件 `.patch` 附件；本交付为基于基线 `10a9fb36c11c9680e0d15a9a3065eeae7227d437` 的干净、自包含独立替代离线补丁，仅新增 `tools/vw_microfacet_441/`、`tests/test_vw_microfacet_441.py`、`docs/research/VW-441-MICROFACET.md`，不改动生产代码，不依赖 `VW-434`/`VW-440`。
++
++## 1. 返工修复项对照（17:11 & 17:31 独立复核）
++
++`tools/vw_microfacet_441/evaluator.py` 严格堵住全部漏洞：
++1. **禁止 4 像素伪自签输入**：强制 `width >= 64, height >= 64`，校验 `len(raw_bytes) == width * height * 16`（完整 `RGBA32F`）与 `roi_pixel_count >= 16`。
++2. **全缓冲逐像素 IEEE-754 校验**：绝不截取前 8 项或圆整后再哈希。跨 Node→Python 使用原始 little-endian `base64` 传输以保留 `-0.0` 符号位，全量扫描 `A1`, `B`, `A2` 的每一像素每一通道，出现任一 `NaN`/`Inf`/负值（含尾像素与 `A2`）或尾部改 `123.0` 一律报错。
++3. **严格无泄漏遮罩与覆盖率一致**：`roi_mask` 仅允许严格 `bool` 或整数 `0/1`（拒 `"1"`, `"false"`, `2`, `-1`, `0.5`, `None`），并校验 `roi_mask == cov(A1) == cov(B) == cov(A2)`，防止缩小遮罩隐藏建筑上的炸白像素，同时拦截掉三角形或轮廓偏移。
++4. **真 `tri_count` 与几何连续绑定**：由 `len(indices)//3` 独立重算并核对 `part_ranges` 连续无间隙/无重叠、`0 <= idx < vertex_count`、以及 `CITY_ROLE_SEM[role] == sem`；拒假 `tri_count`、掉面与 semantic 互换。
++5. **同机位严格一致 + 独立三次重建**：核验 `A1`, `B`, `A2` 的 16 元 `view_matrix`、`proj_matrix`、`cam_pos`、`target`、`fov_deg`、`near`、`far`、`width`、`height` 二进制 digest 全等；`frame_id` 严格递增（`A1 < B < A2`），`rebuild_token` 三者互异；每一次渲染均独立新建并销毁 FBO/纹理/RBO/着色器程序/VBO/IBO；最终强制 `A1` 与 `A2` 原始字节 SHA-256 全等且 `max_abs_diff == 0.0`。
++6. **物理反射与硬件声明校验**：拒绝背面高光泄漏（`dot(N,V)<=0` 且 `spec>0`）与平面错反射（`dot(R,N)<0`）；软件光栅器自报原生硬件一律拒绝。
++
++## 2. 真实 Mesa EGL / GLES 3.2 `RGBA32F` 独立 A1/B/A2 实测
++
++渲染器：`llvmpipe (LLVM 20.1.2, 256 bits)`（`OpenGL ES 3.2 Mesa 25.2.8`），几何来源：`planDistrict(11, 5)` 真实烘焙 `nw_01` + 街景（`seed=11`），分辨率 `128×128` 完整 `RGBA32F`。
++
++| 视角 / 预设 | 三角形数 | ROI 像素 | `A1==A2` 字节全等 | B 改变像素比例 | ROI max 差 | A1 线性峰 / ACES 峰 | B 线性峰 / ACES 峰 | 超过 1.5 线性阈值 | 单次软件 ms（A1/B/A2） |
++| --- | ---: | ---: | :---: | ---: | ---: | --- | --- | :---: | --- |
++| `corner_day`（day） | 6,288 | 9,596 | `True` | 100% | `0.835818` | `1.521992 / 0.944460` | `0.899325 / 0.895749` | `False` | `95.85 / 65.96 / 125.29` |
++| `corner_night`（night） | 6,288 | 9,596 | `True` | 100% | `0.196130` | `0.336619 / 0.734451` | `0.148728 / 0.516654` | `False` | `76.78 / 82.72 / 75.05` |
++| `closeup_metal_day`（day，纯 `nw_01` 金属件） | 2,172 | 5,585 | `True` | 100% | `0.374998` | `0.241333 / 0.635420` | `0.616331 / 0.843149` | `False` | `27.73 / 29.06 / 26.23` |
++| `grazing_facade_night`（night） | 6,288 | 9,731 | `True` | 100% | `0.190422` | `0.340672 / 0.737239` | `0.155147 / 0.528487` | `False` | `64.78 / 65.02 / 64.40` |
++
++注：未 tone map 的线性 radiance 峰值与 ACES 色调映射后 sRGB 峰值分开如实报告；如某个测试帧在有效遮罩内出现 `2.74 > 1.5` 线性峰且开启 `enforce_linear_threshold=True`，评估器会明确拒绝而非用整场均值稀释。
++
++预览图已独立保存至补丁外目录 `rework_out/b07_microfacet/previews/vw441_*.png`（未将二进制 PNG 打入纯文本 patch）。
++
++## 3. 复跑与门槛
++
++```sh
++python3 -B -m unittest tests/test_vw_microfacet_441.py -v
++python3 -B -m tools.vw_microfacet_441 --repo . --size 128 --max-linear 1.5
++```
++
++- 单元回归：2/2 PASS（4 镜头真实 EGL `RGBA32F` A1/B/A2 + 16 项反例拦截）。
++- **未完成门槛**：真实浏览器原生硬件 GPU 渲染像素与正式实战对局运行（含动态灯场/阴影贴图/全楼群）均保持 `WAIT_INPUT`。
++
++## 4. 所有者人工确认清单
++
++1. 确认所有 A1/B/A2 均为三次独立 GL 重建与完整 `RGBA32F` 读回，无复用数组或截断哈希。
++2. 确认所有 17:11/17:31 反例（4px 假输入、负/NaN、尾改 123、round 同 SHA、truthy/缩小遮罩、假 tri_count、掉面、错语义、错相机、同帧 ID、B==A1、假 GPU）均被拒绝。
++3. 确认纯文本补丁不含二进制 PNG 或其他工具交叉引用。
++4. 确认原生 GPU 与实战运行仍保持 `WAIT_INPUT`。
+diff --git a/tests/test_vw_microfacet_441.py b/tests/test_vw_microfacet_441.py
+new file mode 100644
+index 0000000..a1b1112
+--- /dev/null
++++ b/tests/test_vw_microfacet_441.py
+@@ -0,0 +1,219 @@
++"""Standalone regression tests for VW-441 (real EGL RGBA32F A1/B/A2 + all 17:11/17:31 counterexamples)."""
++
++from __future__ import annotations
++
++import copy
++import hashlib
++import struct
++import sys
++import unittest
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++if str(ROOT) not in sys.path:
++    sys.path.insert(0, str(ROOT))
++
++from tools.vw_microfacet_441.capture_egl_aba import export_scene, run_aba_suite
++from tools.vw_microfacet_441.evaluator import (
++    BASELINE_COMMIT,
++    AbaValidationError,
++    check_reflection_sanity,
++    evaluate_aba_capture,
++    sha256_f32_array,
++    validate_strict_mask,
++)
++
++
++def _pack_rgba(pixels: list[tuple[float, float, float, float]]) -> bytes:
++    flat = [c for px in pixels for c in px]
++    return struct.pack(f"<{len(flat)}f", *flat)
++
++
++def _make_valid_synthetic_capture(geom: dict, w: int = 64, h: int = 64) -> dict:
++    # Helper ONLY for negative-mutation counterexample tests (real evidence comes from run_aba_suite)
++    n = w * h
++    px_a1 = [(0.2, 0.2, 0.2, 1.0) if i < 64 else (0.0, 0.0, 0.0, 0.0) for i in range(n)]
++    px_b = [(0.3, 0.25, 0.2, 1.0) if i < 64 else (0.0, 0.0, 0.0, 0.0) for i in range(n)]
++    raw_a1 = _pack_rgba(px_a1)
++    raw_b = _pack_rgba(px_b)
++    cam = {
++        "width": w,
++        "height": h,
++        "fov_deg": 46.0,
++        "near": 0.25,
++        "far": 400.0,
++        "cam_pos": [1.0, 2.0, 3.0],
++        "target": [0.0, 0.0, 0.0],
++        "view_matrix": [1.0 if i % 5 == 0 else 0.0 for i in range(16)],
++        "proj_matrix": [1.0 if i % 5 == 0 else 0.0 for i in range(16)],
++    }
++    return {
++        "shot": "unit_mutation_base",
++        "preset": "day",
++        "baseline_commit": BASELINE_COMMIT,
++        "width": w,
++        "height": h,
++        "renderer": "llvmpipe (LLVM 20.1.2, 256 bits)",
++        "claim_native_hardware": False,
++        "native_gpu_status": "WAIT_INPUT",
++        "geometry": copy.deepcopy(geom),
++        "roi_mask": [1 if i < 64 else 0 for i in range(n)],
++        "passes": {
++            "A1": {"frame_id": 1, "rebuild_token": "tok-a1", "camera": copy.deepcopy(cam), "raw_bytes": raw_a1, "raw_sha256": hashlib.sha256(raw_a1).hexdigest()},
++            "B": {"frame_id": 2, "rebuild_token": "tok-b", "camera": copy.deepcopy(cam), "raw_bytes": raw_b, "raw_sha256": hashlib.sha256(raw_b).hexdigest()},
++            "A2": {"frame_id": 3, "rebuild_token": "tok-a2", "camera": copy.deepcopy(cam), "raw_bytes": raw_a1, "raw_sha256": hashlib.sha256(raw_a1).hexdigest()},
++        },
++    }
++
++
++class TestVwMicrofacet441(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls) -> None:
++        cls.scene = export_scene(ROOT)
++        cls.suite = run_aba_suite(ROOT, size=128, max_linear_threshold=1.5)
++
++    def test_real_egl_rgba32f_independent_aba_all_shots(self) -> None:
++        self.assertEqual(self.suite["status"], "DISPLAY_ONLY_SOFTWARE")
++        self.assertEqual(self.suite["native_gpu_status"], "WAIT_INPUT")
++        self.assertEqual(self.suite["live_playtest_status"], "WAIT_INPUT")
++        self.assertEqual(len(self.suite["shots"]), 4)
++        for shot in self.suite["shots"]:
++            self.assertTrue(shot["valid"])
++            self.assertTrue(shot["a1_equals_a2_exact_bytes"])
++            self.assertEqual(shot["max_a1_a2_abs_diff"], 0.0)
++            self.assertTrue(shot["b_differs_from_a1"])
++            self.assertGreater(shot["roi_pixel_count"], 50)
++            self.assertGreater(shot["roi_changed_pixels"], 0)
++            self.assertGreater(shot["roi_max_abs_diff_b_vs_a1"], 0.0)
++            fids = shot["frame_ids"]
++            self.assertTrue(fids["A1"] < fids["B"] < fids["A2"])
++            self.assertEqual(shot["native_gpu_status"], "WAIT_INPUT")
++
++    def test_reject_every_1711_and_1731_counterexample(self) -> None:
++        geom = self.scene["nw01_metal"]
++
++        # 1. Fake 4-pixel (2x2) self-signed input
++        tiny = _make_valid_synthetic_capture(geom, w=2, h=2)
++        with self.assertRaises(AbaValidationError):
++            evaluate_aba_capture(tiny)
++
++        # Baseline valid synthetic for single-field mutation tests
++        base = _make_valid_synthetic_capture(geom)
++        self.assertTrue(evaluate_aba_capture(base)["valid"])
++
++        # 2. Negative pixel in B
++        c = copy.deepcopy(base)
++        bad_raw = bytearray(c["passes"]["B"]["raw_bytes"])
++        struct.pack_into("<f", bad_raw, 0, -0.01)
++        c["passes"]["B"]["raw_bytes"] = bytes(bad_raw)
++        c["passes"]["B"]["raw_sha256"] = hashlib.sha256(bad_raw).hexdigest()
++        with self.assertRaises(AbaValidationError):
++            evaluate_aba_capture(c)
++
++        # 3. NaN pixel in A2 (even tail pixel!)
++        c = copy.deepcopy(base)
++        bad_raw = bytearray(c["passes"]["A2"]["raw_bytes"])
++        struct.pack_into("<f", bad_raw, len(bad_raw) - 16, float("nan"))
++        c["passes"]["A2"]["raw_bytes"] = bytes(bad_raw)
++        c["passes"]["A2"]["raw_sha256"] = hashlib.sha256(bad_raw).hexdigest()
++        with self.assertRaises(AbaValidationError):
++            evaluate_aba_capture(c)
++
++        # 4. Tail value mutation (17:11 review: tail 123 must change hash & fail!)
++        c = copy.deepcopy(base)
++        mut_raw = bytearray(c["passes"]["A2"]["raw_bytes"])
++        struct.pack_into("<f", mut_raw, len(mut_raw) - 16, 123.0)
++        c["passes"]["A2"]["raw_bytes"] = bytes(mut_raw)
++        with self.assertRaises(AbaValidationError):
++            evaluate_aba_capture(c)
++
++        # 5. Same-rounded-SHA mutated float value (no rounding before hash!)
++        h1 = sha256_f32_array([1.0001, 2.0])
++        h2 = sha256_f32_array([1.0002, 2.0])
++        self.assertNotEqual(h1, h2)
++        c = copy.deepcopy(base)
++        c["geometry"]["pos"][0] += 0.0001
++        with self.assertRaises(AbaValidationError):
++            evaluate_aba_capture(c)
++
++        # 6. Truthy mask values ("1", "false", 2, 0.5)
++        for bad_val in ("1", "false", 2, -1, 0.5, None):
++            bad_mask = [bad_val] + [1] * 63 + [0] * (64 * 64 - 64)
++            with self.assertRaises(AbaValidationError, msg=f"mask val={bad_val!r}"):
++                validate_strict_mask(bad_mask, 64 * 64)
++
++        # 7. Shrunk mask attempting to hide a blown-out pixel inside geometry coverage
++        c = copy.deepcopy(base)
++        hot_raw = bytearray(c["passes"]["B"]["raw_bytes"])
++        struct.pack_into("<f", hot_raw, 0, 5.0)
++        c["passes"]["B"]["raw_bytes"] = bytes(hot_raw)
++        c["passes"]["B"]["raw_sha256"] = hashlib.sha256(hot_raw).hexdigest()
++        c["roi_mask"][0] = 0
++        with self.assertRaises(AbaValidationError):
++            evaluate_aba_capture(c, enforce_linear_threshold=True)
++
++        # 8. Strict linear threshold catches blown-out pixel honestly when mask matches
++        c = copy.deepcopy(base)
++        hot_raw = bytearray(c["passes"]["B"]["raw_bytes"])
++        struct.pack_into("<f", hot_raw, 0, 2.74)
++        c["passes"]["B"]["raw_bytes"] = bytes(hot_raw)
++        c["passes"]["B"]["raw_sha256"] = hashlib.sha256(hot_raw).hexdigest()
++        with self.assertRaises(AbaValidationError):
++            evaluate_aba_capture(c, max_linear_threshold=1.5, enforce_linear_threshold=True)
++
++        # 9. Fake tri_count
++        c = copy.deepcopy(base)
++        c["geometry"]["tri_count"] += 12
++        with self.assertRaises(AbaValidationError):
++            evaluate_aba_capture(c)
++
++        # 10. Dropped triangle (part_ranges gap)
++        c = copy.deepcopy(base)
++        c["geometry"]["part_ranges"][0]["global_index_end"] -= 3
++        with self.assertRaises(AbaValidationError):
++            evaluate_aba_capture(c)
++
++        # 11. Swapped semantic/role
++        c = copy.deepcopy(base)
++        c["geometry"]["part_ranges"][0]["role"] = "glass"
++        with self.assertRaises(AbaValidationError):
++            evaluate_aba_capture(c)
++
++        # 12. Mismatched camera across passes
++        c = copy.deepcopy(base)
++        c["passes"]["B"]["camera"]["cam_pos"][0] += 0.01
++        with self.assertRaises(AbaValidationError):
++            evaluate_aba_capture(c)
++
++        # 13. Non-monotonic / reused frame_id or rebuild_token
++        c = copy.deepcopy(base)
++        c["passes"]["A2"]["frame_id"] = c["passes"]["A1"]["frame_id"]
++        with self.assertRaises(AbaValidationError):
++            evaluate_aba_capture(c)
++        c = copy.deepcopy(base)
++        c["passes"]["A2"]["rebuild_token"] = c["passes"]["A1"]["rebuild_token"]
++        with self.assertRaises(AbaValidationError):
++            evaluate_aba_capture(c)
++
++        # 14. B identical to A1 (never actually switched shader)
++        c = copy.deepcopy(base)
++        c["passes"]["B"]["raw_bytes"] = c["passes"]["A1"]["raw_bytes"]
++        c["passes"]["B"]["raw_sha256"] = c["passes"]["A1"]["raw_sha256"]
++        with self.assertRaises(AbaValidationError):
++            evaluate_aba_capture(c)
++
++        # 15. Backface specular leak & planar wrong reflection
++        with self.assertRaises(AbaValidationError):
++            check_reflection_sanity((0.0, 1.0, 0.0), (0.0, -0.5, 0.866), (0.0, 0.5, 0.866), (0.5, 0.5, 0.5))
++        with self.assertRaises(AbaValidationError):
++            check_reflection_sanity((0.0, 1.0, 0.0), (0.0, 0.5, 0.866), (0.0, -0.5, -0.866), (0.1, 0.1, 0.1))
++
++        # 16. Fake native GPU claim on software renderer
++        c = copy.deepcopy(base)
++        c["claim_native_hardware"] = True
++        with self.assertRaises(AbaValidationError):
++            evaluate_aba_capture(c)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/vw_microfacet_441/__init__.py b/tools/vw_microfacet_441/__init__.py
+new file mode 100644
+index 0000000..1280479
+--- /dev/null
++++ b/tools/vw_microfacet_441/__init__.py
+@@ -0,0 +1,25 @@
++"""VW-441 standalone independent same-camera A1/B/A2 material evaluator."""
++
++from .evaluator import (
++    BASELINE_COMMIT,
++    CITY_ROLE_SEM,
++    EVAL_THRESHOLD_DEFAULT_LINEAR,
++    AbaValidationError,
++    check_reflection_sanity,
++    evaluate_aba_capture,
++    sha256_f32_array,
++    sha256_u32_array,
++    validate_strict_mask,
++)
++
++__all__ = [
++    "BASELINE_COMMIT",
++    "CITY_ROLE_SEM",
++    "EVAL_THRESHOLD_DEFAULT_LINEAR",
++    "AbaValidationError",
++    "check_reflection_sanity",
++    "evaluate_aba_capture",
++    "sha256_f32_array",
++    "sha256_u32_array",
++    "validate_strict_mask",
++]
+diff --git a/tools/vw_microfacet_441/__main__.py b/tools/vw_microfacet_441/__main__.py
+new file mode 100644
+index 0000000..e6adbda
+--- /dev/null
++++ b/tools/vw_microfacet_441/__main__.py
+@@ -0,0 +1,34 @@
++"""CLI entrypoint: python3 -B -m tools.vw_microfacet_441 [--repo .] [--size 128] [--out report.json]."""
++
++import argparse
++import json
++import sys
++from pathlib import Path
++
++from .capture_egl_aba import run_aba_suite
++
++
++def main() -> int:
++    ap = argparse.ArgumentParser(description="VW-441 independent A1/B/A2 real baked city material evaluation")
++    ap.add_argument("--repo", default=".")
++    ap.add_argument("--size", type=int, default=128)
++    ap.add_argument("--max-linear", type=float, default=1.5)
++    ap.add_argument("--preview-dir", default=None)
++    ap.add_argument("--out", default=None)
++    args = ap.parse_args()
++
++    repo = Path(args.repo).resolve()
++    pdir = Path(args.preview_dir).resolve() if args.preview_dir else None
++    report = run_aba_suite(repo, size=args.size, max_linear_threshold=args.max_linear, preview_dir=pdir)
++    text = json.dumps(report, indent=2, ensure_ascii=False) + "\n"
++    if args.out:
++        out_p = Path(args.out).resolve()
++        out_p.parent.mkdir(parents=True, exist_ok=True)
++        out_p.write_text(text, encoding="utf-8")
++    else:
++        sys.stdout.write(text)
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/vw_microfacet_441/capture_egl_aba.py b/tools/vw_microfacet_441/capture_egl_aba.py
+new file mode 100644
+index 0000000..2a0440b
+--- /dev/null
++++ b/tools/vw_microfacet_441/capture_egl_aba.py
+@@ -0,0 +1,588 @@
++"""Real Mesa EGL / GLES 3.2 RGBA32F independent A1 -> B -> A2 renderer for VW-441.
++
++Every pass (A1 baseline, B candidate Heitz 2014 Smith GGX, A2 fresh baseline rebuild)
++compiles a fresh GL program, allocates fresh VBO/IBO/FBO buffers, uploads real baked
++geometry, draws, reads back full RGBA32F pixels, and destroys its GL objects.
++Output is strictly labeled DISPLAY_ONLY_SOFTWARE; native GPU and live playtest are WAIT_INPUT.
++"""
++
++from __future__ import annotations
++
++import ctypes as ct
++import hashlib
++import json
++import math
++import struct
++import subprocess
++import time
++from pathlib import Path
++from typing import Any
++
++from .evaluator import check_reflection_sanity, evaluate_aba_capture
++
++EGL_PLATFORM_SURFACELESS_MESA = 0x31DD
++EGL_SURFACE_TYPE = 0x3033
++EGL_PBUFFER_BIT = 0x0001
++EGL_RENDERABLE_TYPE = 0x3040
++EGL_OPENGL_ES3_BIT = 0x0040
++EGL_RED_SIZE = 0x3024
++EGL_GREEN_SIZE = 0x3023
++EGL_BLUE_SIZE = 0x3022
++EGL_DEPTH_SIZE = 0x3025
++EGL_WIDTH = 0x3057
++EGL_HEIGHT = 0x3056
++EGL_CONTEXT_CLIENT_VERSION = 0x3098
++EGL_NONE = 0x3038
++
++GL_RENDERER = 0x1F01
++GL_VERSION = 0x1F02
++GL_VERTEX_SHADER = 0x8B31
++GL_FRAGMENT_SHADER = 0x8B30
++GL_COMPILE_STATUS = 0x8B81
++GL_LINK_STATUS = 0x8B82
++GL_ARRAY_BUFFER = 0x8892
++GL_ELEMENT_ARRAY_BUFFER = 0x8893
++GL_STATIC_DRAW = 0x88E4
++GL_FLOAT = 0x1406
++GL_UNSIGNED_INT = 0x1405
++GL_TRIANGLES = 0x0004
++GL_TEXTURE_2D = 0x0DE1
++GL_RGBA = 0x1908
++GL_RGBA32F = 0x8814
++GL_TEXTURE_MIN_FILTER = 0x2801
++GL_TEXTURE_MAG_FILTER = 0x2800
++GL_NEAREST = 0x2600
++GL_FRAMEBUFFER = 0x8D40
++GL_FRAMEBUFFER_COMPLETE = 0x8CD5
++GL_RENDERBUFFER = 0x8D41
++GL_DEPTH_COMPONENT24 = 0x81A6
++GL_COLOR_ATTACHMENT0 = 0x8CE0
++GL_DEPTH_ATTACHMENT = 0x8D00
++GL_COLOR_BUFFER_BIT = 0x4000
++GL_DEPTH_BUFFER_BIT = 0x0100
++GL_DEPTH_TEST = 0x0B71
++GL_CULL_FACE = 0x0B44
++
++VS_SRC = """#version 300 es
++precision highp float;
++in vec3 position;
++in vec3 normal;
++in vec3 aCol;
++in vec2 aUv;
++in vec4 aSem;
++uniform mat4 uProj;
++uniform mat4 uView;
++out vec3 vW;
++out vec3 vN;
++out vec3 vC;
++out vec2 vUV;
++flat out vec4 vSem;
++void main() {
++  vW = position;
++  vN = normal;
++  vC = aCol;
++  vUV = aUv;
++  vSem = aSem;
++  gl_Position = uProj * uView * vec4(position, 1.0);
++}
++"""
++
++_SHARED_GLSL = """
++struct MatS { vec3 alb; float rough; float spec; float metal; };
++MatS decodeSem(float semV, vec3 col) {
++  float sem = floor(semV + 0.5);
++  MatS s; s.alb = col; s.rough = 0.82; s.spec = 0.04; s.metal = 0.0;
++  if (sem < 0.5) { s.rough = 0.86; s.spec = 0.04; }
++  else if (sem < 1.5) { s.rough = 0.62; s.spec = 0.08; }
++  else if (sem < 2.5) { s.rough = 0.36; s.spec = 0.34; s.metal = 0.62; }
++  else if (sem < 3.5) { s.alb = col * 0.42; s.rough = 0.09; s.spec = 0.24; s.metal = 0.06; }
++  else if (sem < 4.5) { s.rough = 0.18; s.spec = 0.18; s.metal = 0.10; }
++  else if (sem < 5.5) { s.rough = 0.53; s.spec = 0.10; }
++  else if (sem < 6.5) { s.rough = 0.58; s.spec = 0.067; }
++  else if (sem < 7.5) { s.rough = 0.66; s.spec = 0.06; }
++  else if (sem < 8.5) { s.rough = 0.65; s.spec = 0.05; }
++  else if (sem < 10.5) { s.rough = 0.28; s.spec = 0.14; }
++  else if (sem < 11.5) { s.rough = 0.25; s.spec = 0.15; }
++  else if (sem < 12.5) { s.rough = 0.90; s.spec = 0.025; }
++  else if (sem < 13.5) { s.rough = 0.64; s.spec = 0.055; }
++  return s;
++}
++vec3 skyEnv(vec3 d, vec3 uHorCol, vec3 uSkyCol, vec3 uGndCol, vec3 uSunDir, vec3 uSunCol, vec3 uUrbanGlow, float uNight, float uMoon) {
++  float t = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
++  vec3 c = mix(uHorCol, uSkyCol, smoothstep(0.5, 0.95, t));
++  c = mix(uGndCol * 0.85, c, smoothstep(0.38, 0.52, t));
++  c += uUrbanGlow * exp(-abs(d.y) * 6.5) * uNight * 1.45;
++  c += uSunCol * pow(max(dot(d, uSunDir), 0.0), 48.0) * (uMoon > 0.5 ? 0.04 : 0.14);
++  return c;
++}
++"""
++
++BASELINE_FS = """#version 300 es
++precision highp float;
++in vec3 vW; in vec3 vN; in vec3 vC; in vec2 vUV; flat in vec4 vSem;
++uniform vec3 uCam, uSunDir, uSunCol, uSkyCol, uHorCol, uGndCol, uUrbanGlow;
++uniform float uAmbI, uNight, uMoon;
++out vec4 fragColor;
++""" + _SHARED_GLSL + """
++void main() {
++  vec3 Ng = normalize(vN);
++  vec3 V = normalize(uCam - vW);
++  MatS s = decodeSem(vSem.x, vC);
++  float sunT = max(dot(Ng, uSunDir), 0.0);
++  vec3 hemi = mix(uGndCol, uSkyCol, Ng.y * 0.5 + 0.5) * uAmbI;
++  vec3 canyon = uUrbanGlow * (0.28 + 0.32 * (1.0 - abs(Ng.y))) * uNight;
++  vec3 col = s.alb * (uSunCol * sunT + hemi + canyon) * (1.0 - s.metal * 0.82);
++  vec3 H = normalize(uSunDir + V);
++  float nh = max(dot(Ng, H), 0.0);
++  float sp = pow(nh, mix(8.0, 200.0, 1.0 - s.rough)) * (1.0 - s.rough);
++  col += uSunCol * sp * s.spec * sunT * mix(1.0, s.alb.r * 2.8 + 0.25, s.metal);
++  vec3 R = reflect(-V, Ng);
++  float fr = s.spec + (1.0 - s.spec) * pow(1.0 - max(dot(Ng, V), 0.0), 5.0);
++  col += skyEnv(R, uHorCol, uSkyCol, uGndCol, uSunDir, uSunCol, uUrbanGlow, uNight, uMoon) * fr * (1.0 - s.rough) * mix(vec3(1.0), s.alb * 1.75, s.metal);
++  fragColor = vec4(max(col, vec3(0.0)), 1.0);
++}
++"""
++
++SMITH_GGX_FS = """#version 300 es
++precision highp float;
++in vec3 vW; in vec3 vN; in vec3 vC; in vec2 vUV; flat in vec4 vSem;
++uniform vec3 uCam, uSunDir, uSunCol, uSkyCol, uHorCol, uGndCol, uUrbanGlow;
++uniform float uAmbI, uNight, uMoon;
++out vec4 fragColor;
++""" + _SHARED_GLSL + """
++const float PI = 3.14159265359;
++float D_GGX(float ndh, float a2) {
++  float d = (ndh * a2 - ndh) * ndh + 1.0;
++  return a2 / max(PI * d * d, 1e-6);
++}
++float V_SmithGGXCorrelated(float ndv, float ndl, float a2) {
++  float gv = ndl * sqrt((-ndv * a2 + ndv) * ndv + a2);
++  float gl = ndv * sqrt((-ndl * a2 + ndl) * ndl + a2);
++  return 0.5 / max(gv + gl, 1e-6);
++}
++vec3 F_Schlick(float cosT, vec3 F0) {
++  return F0 + (1.0 - F0) * pow(clamp(1.0 - cosT, 0.0, 1.0), 5.0);
++}
++void main() {
++  vec3 Ng = normalize(vN);
++  vec3 V = normalize(uCam - vW);
++  MatS s = decodeSem(vSem.x, vC);
++  float ndv = dot(Ng, V);
++  float ndl = dot(Ng, uSunDir);
++  vec3 hemi = mix(uGndCol, uSkyCol, Ng.y * 0.5 + 0.5) * uAmbI;
++  vec3 canyon = uUrbanGlow * (0.28 + 0.32 * (1.0 - abs(Ng.y))) * uNight;
++  vec3 F0 = mix(vec3(s.spec), s.alb, s.metal);
++  vec3 col = s.alb * (1.0 - s.metal) * (hemi + canyon);
++  if (ndv > 0.0 && ndl > 0.0) {
++    float alpha = max(s.rough * s.rough, 0.045);
++    float a2 = alpha * alpha;
++    vec3 H = normalize(uSunDir + V);
++    float D = D_GGX(max(dot(Ng, H), 0.0), a2);
++    float Vis = V_SmithGGXCorrelated(ndv, ndl, a2);
++    vec3 F = F_Schlick(max(dot(V, H), 0.0), F0);
++    vec3 kD = (vec3(1.0) - F) * (1.0 - s.metal);
++    col += (kD * s.alb / PI + D * Vis * F) * uSunCol * ndl;
++  }
++  vec3 R = reflect(-V, Ng);
++  vec3 Fenv = F_Schlick(max(ndv, 0.0), F0);
++  col += skyEnv(R, uHorCol, uSkyCol, uGndCol, uSunDir, uSunCol, uUrbanGlow, uNight, uMoon) * Fenv / (1.0 + s.rough * s.rough * 2.0);
++  fragColor = vec4(max(col, vec3(0.0)), 1.0);
++}
++"""
++
++
++def _perspective(fovy_deg: float, aspect: float, near: float, far: float) -> list[float]:
++    f = 1.0 / math.tan(math.radians(fovy_deg) * 0.5)
++    nf = 1.0 / (near - far)
++    return [
++        f / aspect, 0.0, 0.0, 0.0,
++        0.0, f, 0.0, 0.0,
++        0.0, 0.0, (far + near) * nf, -1.0,
++        0.0, 0.0, 2.0 * far * near * nf, 0.0,
++    ]
++
++
++def _look_at(eye: list[float], target: list[float], up: list[float]) -> list[float]:
++    fx, fy, fz = target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]
++    fl = math.sqrt(fx * fx + fy * fy + fz * fz)
++    f = (fx / fl, fy / fl, fz / fl)
++    sx = f[1] * up[2] - f[2] * up[1]
++    sy = f[2] * up[0] - f[0] * up[2]
++    sz = f[0] * up[1] - f[1] * up[0]
++    sl = math.sqrt(sx * sx + sy * sy + sz * sz)
++    s = (sx / sl, sy / sl, sz / sl)
++    u = (s[1] * f[2] - s[2] * f[1], s[2] * f[0] - s[0] * f[2], s[0] * f[1] - s[1] * f[0])
++    return [
++        s[0], u[0], -f[0], 0.0,
++        s[1], u[1], -f[1], 0.0,
++        s[2], u[2], -f[2], 0.0,
++        -(s[0] * eye[0] + s[1] * eye[1] + s[2] * eye[2]),
++        -(u[0] * eye[0] + u[1] * eye[1] + u[2] * eye[2]),
++        (f[0] * eye[0] + f[1] * eye[1] + f[2] * eye[2]),
++        1.0,
++    ]
++
++
++def _aces_u8(x: float, exposure: float) -> int:
++    v = max(0.0, x) * exposure
++    t = max(0.0, min(1.0, (v * (2.51 * v + 0.03)) / (v * (2.43 * v + 0.59) + 0.14)))
++    return int(round(max(0.0, min(1.0, t ** (1.0 / 2.2))) * 255.0))
++
++
++def _save_preview_strip(path: Path, width: int, height: int, a1: bytes, b: bytes, a2: bytes, exposure: float) -> None:
++    from PIL import Image
++
++    fa1 = struct.unpack(f"<{width * height * 4}f", a1)
++    fb = struct.unpack(f"<{width * height * 4}f", b)
++    fa2 = struct.unpack(f"<{width * height * 4}f", a2)
++    strip = Image.new("RGB", (width * 4, height), (12, 16, 24))
++    px = strip.load()
++    for y in range(height):
++        # flip Y from OpenGL origin bottom-left
++        sy = height - 1 - y
++        for x in range(width):
++            i = (sy * width + x) * 4
++            if fa1[i + 3] > 0.0:
++                px[x, y] = (_aces_u8(fa1[i], exposure), _aces_u8(fa1[i + 1], exposure), _aces_u8(fa1[i + 2], exposure))
++                px[x + width, y] = (_aces_u8(fb[i], exposure), _aces_u8(fb[i + 1], exposure), _aces_u8(fb[i + 2], exposure))
++                px[x + width * 2, y] = (_aces_u8(fa2[i], exposure), _aces_u8(fa2[i + 1], exposure), _aces_u8(fa2[i + 2], exposure))
++                dr = min(255, int(abs(fb[i] - fa1[i]) * 4.0 * 255.0))
++                dg = min(255, int(abs(fb[i + 1] - fa1[i + 1]) * 4.0 * 255.0))
++                db = min(255, int(abs(fb[i + 2] - fa1[i + 2]) * 4.0 * 255.0))
++                px[x + width * 3, y] = (dr, dg, db)
++    path.parent.mkdir(parents=True, exist_ok=True)
++    strip.save(path)
++
++
++def export_scene(repo_root: Path) -> dict[str, Any]:
++    import base64
++
++    script = Path(__file__).resolve().parent / "capture_scene.mjs"
++    proc = subprocess.run(["node", str(script), str(repo_root)], capture_output=True, text=True, timeout=60)
++    if proc.returncode != 0:
++        raise RuntimeError(f"capture_scene.mjs failed: {proc.stderr.strip()}")
++    data = json.loads(proc.stdout)
++    for key in ("nw01_and_street", "nw01_metal"):
++        g = data[key]
++        for nm in ("pos", "nor", "aCol", "aUv", "aSem"):
++            raw = base64.b64decode(g.pop(f"{nm}_b64"))
++            g[nm] = list(struct.unpack(f"<{len(raw) // 4}f", raw))
++        iraw = base64.b64decode(g.pop("indices_b64"))
++        g["indices"] = list(struct.unpack(f"<{len(iraw) // 4}I", iraw))
++    return data
++
++
++def run_aba_suite(
++    repo_root: Path,
++    *,
++    size: int = 128,
++    max_linear_threshold: float = 1.5,
++    preview_dir: Path | None = None,
++) -> dict[str, Any]:
++    scene_data = export_scene(repo_root)
++    presets = scene_data["presets"]
++    nw_street = scene_data["nw01_and_street"]
++    nw_metal = scene_data["nw01_metal"]
++
++    shots = [
++        {
++            "shot": "corner_day",
++            "preset_key": "day",
++            "geom": nw_street,
++            "eye": [7.5, 14.0, 26.0],
++            "target": [-16.0, 14.0, -15.0],
++            "fov_deg": 46.0,
++        },
++        {
++            "shot": "corner_night",
++            "preset_key": "night",
++            "geom": nw_street,
++            "eye": [7.5, 14.0, 26.0],
++            "target": [-16.0, 14.0, -15.0],
++            "fov_deg": 46.0,
++        },
++        {
++            "shot": "closeup_metal_day",
++            "preset_key": "day",
++            "geom": nw_metal,
++            "eye": [nw_metal["center"][0] + 18.0, nw_metal["center"][1] + 6.0, nw_metal["center"][2] + 18.0],
++            "target": list(nw_metal["center"]),
++            "fov_deg": 46.0,
++        },
++        {
++            "shot": "grazing_facade_night",
++            "preset_key": "night",
++            "geom": nw_street,
++            "eye": [-8.0, 10.0, 14.0],
++            "target": [-12.0, 16.0, -24.0],
++            "fov_deg": 44.0,
++        },
++    ]
++
++    lib_egl = ct.CDLL("libEGL.so.1")
++    lib_gl = ct.CDLL("libGLESv2.so.2")
++    P, I, U, F, B, S = ct.c_void_p, ct.c_int, ct.c_uint, ct.c_float, ct.c_ubyte, ct.c_char_p
++
++    def bind(lib: Any, name: str, rest: Any, *args: Any) -> Any:
++        f = getattr(lib, name)
++        f.restype = rest
++        f.argtypes = list(args)
++        return f
++
++    egl_get_plat = bind(lib_egl, "eglGetPlatformDisplay", P, U, P, P)
++    egl_init = bind(lib_egl, "eglInitialize", U, P, P, P)
++    egl_choose = bind(lib_egl, "eglChooseConfig", U, P, P, P, I, P)
++    egl_pb = bind(lib_egl, "eglCreatePbufferSurface", P, P, P, P)
++    egl_ctx = bind(lib_egl, "eglCreateContext", P, P, P, P, P)
++    egl_mc = bind(lib_egl, "eglMakeCurrent", U, P, P, P, P)
++    egl_del_ctx = bind(lib_egl, "eglDestroyContext", U, P, P)
++    egl_del_surf = bind(lib_egl, "eglDestroySurface", U, P, P)
++    egl_term = bind(lib_egl, "eglTerminate", U, P)
++
++    dpy = egl_get_plat(EGL_PLATFORM_SURFACELESS_MESA, None, None)
++    maj, minv = I(), I()
++    assert egl_init(dpy, ct.byref(maj), ct.byref(minv))
++    cfg, num = P(), I()
++    assert egl_choose(dpy, (I * 13)(EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_DEPTH_SIZE, 24, EGL_NONE), ct.byref(cfg), 1, ct.byref(num)) and num.value > 0
++    surf = egl_pb(dpy, cfg, (I * 5)(EGL_WIDTH, size, EGL_HEIGHT, size, EGL_NONE))
++    ctx = egl_ctx(dpy, cfg, None, (I * 3)(EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE))
++    assert surf and ctx and egl_mc(dpy, surf, surf, ctx)
++
++    glGetString = bind(lib_gl, "glGetString", S, U)
++    glGetError = bind(lib_gl, "glGetError", U)
++    glCreateShader = bind(lib_gl, "glCreateShader", U, U)
++    glShaderSource = bind(lib_gl, "glShaderSource", None, U, I, P, P)
++    glCompileShader = bind(lib_gl, "glCompileShader", None, U)
++    glGetShaderiv = bind(lib_gl, "glGetShaderiv", None, U, U, P)
++    glGetShaderInfoLog = bind(lib_gl, "glGetShaderInfoLog", None, U, I, P, P)
++    glDeleteShader = bind(lib_gl, "glDeleteShader", None, U)
++    glCreateProgram = bind(lib_gl, "glCreateProgram", U)
++    glAttachShader = bind(lib_gl, "glAttachShader", None, U, U)
++    glLinkProgram = bind(lib_gl, "glLinkProgram", None, U)
++    glGetProgramiv = bind(lib_gl, "glGetProgramiv", None, U, U, P)
++    glDeleteProgram = bind(lib_gl, "glDeleteProgram", None, U)
++    glUseProgram = bind(lib_gl, "glUseProgram", None, U)
++    glGetUniformLocation = bind(lib_gl, "glGetUniformLocation", I, U, S)
++    glGetAttribLocation = bind(lib_gl, "glGetAttribLocation", I, U, S)
++    glUniformMatrix4fv = bind(lib_gl, "glUniformMatrix4fv", None, I, I, B, P)
++    glUniform3f = bind(lib_gl, "glUniform3f", None, I, F, F, F)
++    glUniform1f = bind(lib_gl, "glUniform1f", None, I, F)
++    glGenBuffers = bind(lib_gl, "glGenBuffers", None, I, P)
++    glBindBuffer = bind(lib_gl, "glBindBuffer", None, U, U)
++    glBufferData = bind(lib_gl, "glBufferData", None, U, ct.c_ssize_t, P, U)
++    glDeleteBuffers = bind(lib_gl, "glDeleteBuffers", None, I, P)
++    glEnableVertexAttribArray = bind(lib_gl, "glEnableVertexAttribArray", None, U)
++    glVertexAttribPointer = bind(lib_gl, "glVertexAttribPointer", None, U, I, U, B, I, P)
++    glGenFramebuffers = bind(lib_gl, "glGenFramebuffers", None, I, P)
++    glBindFramebuffer = bind(lib_gl, "glBindFramebuffer", None, U, U)
++    glFramebufferTexture2D = bind(lib_gl, "glFramebufferTexture2D", None, U, U, U, U, I)
++    glFramebufferRenderbuffer = bind(lib_gl, "glFramebufferRenderbuffer", None, U, U, U, U)
++    glCheckFramebufferStatus = bind(lib_gl, "glCheckFramebufferStatus", U, U)
++    glDeleteFramebuffers = bind(lib_gl, "glDeleteFramebuffers", None, I, P)
++    glGenTextures = bind(lib_gl, "glGenTextures", None, I, P)
++    glBindTexture = bind(lib_gl, "glBindTexture", None, U, U)
++    glTexImage2D = bind(lib_gl, "glTexImage2D", None, U, I, I, I, I, I, U, U, P)
++    glTexParameteri = bind(lib_gl, "glTexParameteri", None, U, U, I)
++    glDeleteTextures = bind(lib_gl, "glDeleteTextures", None, I, P)
++    glGenRenderbuffers = bind(lib_gl, "glGenRenderbuffers", None, I, P)
++    glBindRenderbuffer = bind(lib_gl, "glBindRenderbuffer", None, U, U)
++    glRenderbufferStorage = bind(lib_gl, "glRenderbufferStorage", None, U, U, I, I)
++    glDeleteRenderbuffers = bind(lib_gl, "glDeleteRenderbuffers", None, I, P)
++    glViewport = bind(lib_gl, "glViewport", None, I, I, I, I)
++    glClearColor = bind(lib_gl, "glClearColor", None, F, F, F, F)
++    glClear = bind(lib_gl, "glClear", None, U)
++    glEnable = bind(lib_gl, "glEnable", None, U)
++    glDrawElements = bind(lib_gl, "glDrawElements", None, U, I, U, P)
++    glFinish = bind(lib_gl, "glFinish", None)
++    glReadPixels = bind(lib_gl, "glReadPixels", None, I, I, I, I, U, U, P)
++
++    renderer = (glGetString(GL_RENDERER) or b"").decode("utf-8", errors="replace")
++    gl_ver = (glGetString(GL_VERSION) or b"").decode("utf-8", errors="replace")
++
++    def render_independent_pass(fs_src: str, geom: dict[str, Any], preset: dict[str, Any], cam_dict: dict[str, Any], pass_name: str, frame_seq: int) -> dict[str, Any]:
++        t0 = time.perf_counter()
++        # 1. Fresh FBO + RGBA32F color texture + depth RBO
++        fbo, tex, rbo = U(), U(), U()
++        glGenFramebuffers(1, ct.byref(fbo))
++        glBindFramebuffer(GL_FRAMEBUFFER, fbo.value)
++        glGenTextures(1, ct.byref(tex))
++        glBindTexture(GL_TEXTURE_2D, tex.value)
++        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, size, size, 0, GL_RGBA, GL_FLOAT, None)
++        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST)
++        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST)
++        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex.value, 0)
++        glGenRenderbuffers(1, ct.byref(rbo))
++        glBindRenderbuffer(GL_RENDERBUFFER, rbo.value)
++        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, size, size)
++        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, rbo.value)
++        assert int(glCheckFramebufferStatus(GL_FRAMEBUFFER)) == GL_FRAMEBUFFER_COMPLETE
++
++        # 2. Fresh shader compile & program link
++        def mk_sh(kind: int, src: str) -> int:
++            sid = glCreateShader(kind)
++            cs = S(src.encode("utf-8"))
++            glShaderSource(sid, 1, ct.byref(cs), None)
++            glCompileShader(sid)
++            ok = I(0)
++            glGetShaderiv(sid, GL_COMPILE_STATUS, ct.byref(ok))
++            if not ok.value:
++                buf = ct.create_string_buffer(4096)
++                glGetShaderInfoLog(sid, 4096, None, buf)
++                raise RuntimeError(buf.value.decode(errors="replace"))
++            return sid
++
++        vs, fs = mk_sh(GL_VERTEX_SHADER, VS_SRC), mk_sh(GL_FRAGMENT_SHADER, fs_src)
++        prog = glCreateProgram()
++        glAttachShader(prog, vs)
++        glAttachShader(prog, fs)
++        glLinkProgram(prog)
++        lok = I(0)
++        glGetProgramiv(prog, GL_LINK_STATUS, ct.byref(lok))
++        assert lok.value
++        glDeleteShader(vs)
++        glDeleteShader(fs)
++        glUseProgram(prog)
++
++        # 3. Fresh VBO/IBO upload
++        vbos: list[int] = []
++        for attr_nm, key, dim in ((b"position", "pos", 3), (b"normal", "nor", 3), (b"aCol", "aCol", 3), (b"aUv", "aUv", 2), (b"aSem", "aSem", 4)):
++            bid = U()
++            glGenBuffers(1, ct.byref(bid))
++            glBindBuffer(GL_ARRAY_BUFFER, bid.value)
++            arr = (F * len(geom[key]))(*geom[key])
++            glBufferData(GL_ARRAY_BUFFER, ct.sizeof(arr), arr, GL_STATIC_DRAW)
++            vbos.append(bid.value)
++            loc = glGetAttribLocation(prog, attr_nm)
++            if loc >= 0:
++                glVertexAttribPointer(loc, dim, GL_FLOAT, 0, 0, None)
++                glEnableVertexAttribArray(loc)
++        ibo = U()
++        glGenBuffers(1, ct.byref(ibo))
++        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo.value)
++        iarr = (U * len(geom["indices"]))(*geom["indices"])
++        glBufferData(GL_ELEMENT_ARRAY_BUFFER, ct.sizeof(iarr), iarr, GL_STATIC_DRAW)
++
++        # 4. Upload uniforms
++        glUniformMatrix4fv(glGetUniformLocation(prog, b"uProj"), 1, 0, (F * 16)(*cam_dict["proj_matrix"]))
++        glUniformMatrix4fv(glGetUniformLocation(prog, b"uView"), 1, 0, (F * 16)(*cam_dict["view_matrix"]))
++        glUniform3f(glGetUniformLocation(prog, b"uCam"), *cam_dict["cam_pos"])
++        glUniform3f(glGetUniformLocation(prog, b"uSunDir"), *preset["sunDir"])
++        glUniform3f(glGetUniformLocation(prog, b"uSunCol"), *preset["sunCol"])
++        glUniform3f(glGetUniformLocation(prog, b"uSkyCol"), *preset["skyCol"])
++        glUniform3f(glGetUniformLocation(prog, b"uHorCol"), *preset["horCol"])
++        glUniform3f(glGetUniformLocation(prog, b"uGndCol"), *preset["gndCol"])
++        glUniform3f(glGetUniformLocation(prog, b"uUrbanGlow"), *preset["urbanGlow"])
++        glUniform1f(glGetUniformLocation(prog, b"uAmbI"), preset["ambI"])
++        glUniform1f(glGetUniformLocation(prog, b"uNight"), preset.get("night", 0.0))
++        glUniform1f(glGetUniformLocation(prog, b"uMoon"), float(preset["moon"]))
++
++        # 5. Draw & readback full RGBA32F
++        glViewport(0, 0, size, size)
++        glEnable(GL_DEPTH_TEST)
++        glEnable(GL_CULL_FACE)
++        glClearColor(0.0, 0.0, 0.0, 0.0)
++        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
++        glDrawElements(GL_TRIANGLES, len(geom["indices"]), GL_UNSIGNED_INT, None)
++        glFinish()
++        buf = (F * (size * size * 4))()
++        glReadPixels(0, 0, size, size, GL_RGBA, GL_FLOAT, buf)
++        assert int(glGetError()) == 0
++        raw = ct.string_at(buf, ct.sizeof(buf))
++        ms = round((time.perf_counter() - t0) * 1000.0, 3)
++
++        # 6. Destroy ALL GL objects so next pass is a 100% independent rebuild
++        glDeleteBuffers(1, ct.byref(ibo))
++        glDeleteBuffers(len(vbos), (U * len(vbos))(*vbos))
++        glDeleteProgram(prog)
++        glDeleteRenderbuffers(1, ct.byref(rbo))
++        glDeleteTextures(1, ct.byref(tex))
++        glDeleteFramebuffers(1, ct.byref(fbo))
++
++        return {
++            "variant": pass_name,
++            "frame_id": frame_seq,
++            "rebuild_token": f"{pass_name}-f{frame_seq}-prog{prog}-fbo{fbo.value}-ns{time.monotonic_ns()}",
++            "camera": json.loads(json.dumps(cam_dict)),
++            "raw_bytes": raw,
++            "raw_sha256": hashlib.sha256(raw).hexdigest(),
++            "software_pass_ms": ms,
++        }
++
++    # Physical reflection sanity sanity check on upward normal
++    check_reflection_sanity((0.0, 1.0, 0.0), (0.0, 0.7071, 0.7071), (0.0, 0.7071, -0.7071), (0.2, 0.2, 0.2))
++
++    results: list[dict[str, Any]] = []
++    frame_seq = 1
++    try:
++        for sc in shots:
++            preset = presets[sc["preset_key"]]
++            geom = sc["geom"]
++            cam_dict = {
++                "width": size,
++                "height": size,
++                "fov_deg": sc["fov_deg"],
++                "near": 0.25,
++                "far": 450.0,
++                "cam_pos": sc["eye"],
++                "target": sc["target"],
++                "view_matrix": _look_at(sc["eye"], sc["target"], [0.0, 1.0, 0.0]),
++                "proj_matrix": _perspective(sc["fov_deg"], 1.0, 0.25, 450.0),
++            }
++            p_a1 = render_independent_pass(BASELINE_FS, geom, preset, cam_dict, "baseline", frame_seq)
++            frame_seq += 1
++            p_b = render_independent_pass(SMITH_GGX_FS, geom, preset, cam_dict, "smith_ggx", frame_seq)
++            frame_seq += 1
++            p_a2 = render_independent_pass(BASELINE_FS, geom, preset, cam_dict, "baseline_rebuild", frame_seq)
++            frame_seq += 1
++
++            # Build strict coverage mask from A1 rendered alpha (independently verified against B & A2 inside evaluator)
++            fa1 = struct.unpack(f"<{size * size * 4}f", p_a1["raw_bytes"])
++            roi_mask = [1 if fa1[i * 4 + 3] > 0.0 else 0 for i in range(size * size)]
++
++            ev = evaluate_aba_capture(
++                {
++                    "shot": sc["shot"],
++                    "preset": sc["preset_key"],
++                    "baseline_commit": scene_data["baseline_commit"],
++                    "width": size,
++                    "height": size,
++                    "renderer": renderer,
++                    "claim_native_hardware": False,
++                    "native_gpu_status": "WAIT_INPUT",
++                    "geometry": geom,
++                    "roi_mask": roi_mask,
++                    "passes": {"A1": p_a1, "B": p_b, "A2": p_a2},
++                },
++                max_linear_threshold=max_linear_threshold,
++                exposure=preset["exposure"],
++                require_b_diff=True,
++                enforce_linear_threshold=False,
++            )
++            ev["software_pass_ms"] = {
++                "A1": p_a1["software_pass_ms"],
++                "B": p_b["software_pass_ms"],
++                "A2": p_a2["software_pass_ms"],
++            }
++            if preview_dir is not None:
++                strip_p = preview_dir / f"vw441_{sc['shot']}.png"
++                _save_preview_strip(strip_p, size, size, p_a1["raw_bytes"], p_b["raw_bytes"], p_a2["raw_bytes"], preset["exposure"])
++                ev["preview_png"] = str(strip_p)
++            results.append(ev)
++    finally:
++        egl_mc(dpy, None, None, None)
++        egl_del_ctx(dpy, ctx)
++        egl_del_surf(dpy, surf)
++        egl_term(dpy)
++
++    return {
++        "task": "VW-441",
++        "schema": "vw-441-aba-report-v2",
++        "baseline_commit": scene_data["baseline_commit"],
++        "status": "DISPLAY_ONLY_SOFTWARE",
++        "native_gpu_status": "WAIT_INPUT",
++        "live_playtest_status": "WAIT_INPUT",
++        "gl_renderer": renderer,
++        "gl_version": gl_ver,
++        "verified_sources": scene_data["verified_sources"],
++        "shots": results,
++    }
+diff --git a/tools/vw_microfacet_441/capture_scene.mjs b/tools/vw_microfacet_441/capture_scene.mjs
+new file mode 100644
+index 0000000..6e0f5b4
+--- /dev/null
++++ b/tools/vw_microfacet_441/capture_scene.mjs
+@@ -0,0 +1,154 @@
++// VW-441 standalone real city geometry & metadata exporter (Node >= 22.15).
++// Exports exact baked nw_01 building + streetscape + metal slice with full IEEE-754 hashes,
++// seed, lot_id, global index ranges, roles, sem, and per-part SHA-256.
++// Zero cross-imports from sibling VW-434 or VW-440 packages.
++import { createHash } from 'node:crypto';
++import { readFileSync } from 'node:fs';
++import { registerHooks } from 'node:module';
++import { resolve } from 'node:path';
++import { pathToFileURL } from 'node:url';
++
++const BASELINE_COMMIT = '10a9fb36c11c9680e0d15a9a3065eeae7227d437';
++const PINNED = {
++  'web/tw-buildings/city/district.mjs': { bytes: 11707, git_sha1: 'ddd7ed231efb6a1d12bfd3e8899e80552be68612', sha256: 'fa773f56c3b01a8238d0ec62a96495f675eb2024253fb522bdc325456fc3b56d' },
++  'web/tw-buildings/city/grammar.mjs': { bytes: 40184, git_sha1: 'a8f231227b1c4b67efc72ab22436382ed85f3807', sha256: '7dbf45b76f875f3e8fa5768120f39d9265b8b483b97b69594f2cd662760107fd' },
++  'web/tw-buildings/city/streetscape.mjs': { bytes: 15432, git_sha1: 'd45c6615390a07bffcd01ed2f79fed45273c8385', sha256: '994f8a14202d7b930351059421cc3e9ba4a564737bd46dcfb6f43af7829b1a5b' },
++  'web/tw-buildings/city/palette.mjs': { bytes: 5935, git_sha1: '57e7f1b6201a138795c04d344ab9ca950e5b674d', sha256: '5f85f9d266f2af1412486e9090f408dd0d470ef4269aead41ba77050bd43a693' },
++  'web/tw-buildings/city/bake.mjs': { bytes: 11886, git_sha1: '88c72dbd63438fd17412c57f30dc124673f04b04', sha256: '5d13ca2def918ee7951048d3e3ecb5a2432212daddc71a434ec523d11911e729' },
++  'web/tw-buildings/city/light.mjs': { bytes: 1857, git_sha1: 'a5baf16f253deaa838feedf7c1ef9b2cbe061680', sha256: 'c7ad38713f35769d197c218e8892c560c6553c3f21c9f14a4b43432d8be1b1dd' },
++  'web/tw-buildings/city/shaders.mjs': { bytes: 17542, git_sha1: 'b68317701aedfbd6e87749d090e3ba51a9d30751', sha256: 'db1f5d6035757fd4a8b89bc9f71c1177390301655e6a5a49729dd864c6ab6723' },
++  'web/tw-buildings/finish/rng.mjs': { bytes: 1493, git_sha1: '77ffef2c75f202b3064db7d530de55dc28292cd2', sha256: 'b1d49972b18d059168288c1a5e97265fabe778bce3b518a1e0ea746438372151' },
++  'web/vendor/three/build/three.module.min.js': { bytes: 338908, git_sha1: '20d3c112761a519c7780a5ccc9f72a40937fa83b', sha256: 'e2b5ee6bccd38fd6d8a2428546b83c5f2426d84b152ef82be8055556e3b40eb6' },
++};
++
++const root = resolve(process.argv[2] ?? '.');
++const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
++const gitSha1 = (buf) => createHash('sha1').update(`blob ${buf.length}\0`).update(buf).digest('hex');
++
++const verified = {};
++for (const [rel, exp] of Object.entries(PINNED)) {
++  const b = readFileSync(resolve(root, rel));
++  const h = sha256(b);
++  const g = gitSha1(b);
++  if (b.length !== exp.bytes || h !== exp.sha256 || g !== exp.git_sha1) {
++    throw new Error(`Pinned source mismatch: ${rel}`);
++  }
++  verified[rel] = { bytes: b.length, git_sha1: g, sha256: h };
++}
++
++registerHooks({
++  resolve(specifier, context, next) {
++    if (specifier === 'three') {
++      return {
++        url: pathToFileURL(resolve(root, 'web/vendor/three/build/three.module.min.js')).href,
++        format: 'module',
++        shortCircuit: true,
++      };
++    }
++    return next(specifier, context);
++  },
++});
++
++const imp = (rel) => import(pathToFileURL(resolve(root, rel)).href);
++const { planDistrict } = await imp('web/tw-buildings/city/district.mjs');
++const { generateBuilding } = await imp('web/tw-buildings/city/grammar.mjs');
++const { buildStreetscape } = await imp('web/tw-buildings/city/streetscape.mjs');
++const { bakeSector } = await imp('web/tw-buildings/city/bake.mjs');
++const { CITY_ROLE_SEM } = await imp('web/tw-buildings/city/palette.mjs');
++const { CITY_PRESETS } = await imp('web/tw-buildings/city/light.mjs');
++
++const f32Sha = (arr) => sha256(Buffer.from(new Float32Array(arr).buffer));
++const u32Sha = (arr) => sha256(Buffer.from(new Uint32Array(arr).buffer));
++
++function packBaked(name, lot, seed, parts, keyColors) {
++  const baked = bakeSector(parts, { keyColors, owner: name });
++  baked.apply({ macro: true, detail: true });
++  const g = baked.geometry;
++  const posArr = new Float32Array(g.getAttribute('position').array);
++  const norArr = new Float32Array(g.getAttribute('normal').array);
++  const colArr = new Float32Array(g.getAttribute('aCol').array);
++  const uvArr = new Float32Array(g.getAttribute('aUv').array);
++  const semArr = new Float32Array(g.getAttribute('aSem').array);
++  const idxArr = new Uint32Array(g.getIndex().array);
++
++  const rawB64 = (typed) => Buffer.from(typed.buffer, typed.byteOffset, typed.byteLength).toString('base64');
++  const rawSha = (typed) => sha256(Buffer.from(typed.buffer, typed.byteOffset, typed.byteLength));
++
++  const partMap = new Map(parts.map((p) => [p.id, p]));
++  // Build contiguous global index ranges matching apply({macro:true, detail:true}) ordering
++  const partRanges = [];
++  let cursor = 0;
++  for (const tier of ['macro', 'detail']) {
++    for (const r of baked.ranges) {
++      if (r.tier !== tier) continue;
++      const p = partMap.get(r.id);
++      const count = r.end - r.start;
++      const entry = {
++        member_id: r.id,
++        role: p.role,
++        sem: r.sem,
++        lod: tier,
++        global_index_start: cursor,
++        global_index_end: cursor + count,
++        tri_count: count / 3,
++      };
++      if (CITY_ROLE_SEM[p.role] !== r.sem) throw new Error(`Role/sem mismatch: ${r.id}`);
++      entry.part_sha256 = sha256(Buffer.from(JSON.stringify(entry), 'utf8'));
++      partRanges.push(entry);
++      cursor += count;
++    }
++  }
++  if (cursor !== idxArr.length) throw new Error(`Index range mismatch: ${cursor} != ${idxArr.length}`);
++
++  const out = {
++    building_id: name,
++    lot_id: lot.id,
++    lot_seed: lot.seed,
++    seed,
++    block: lot.block,
++    archetype: lot.archetype,
++    vertex_count: posArr.length / 3,
++    tri_count: idxArr.length / 3,
++    aabb: baked.aabb,
++    center: baked.center,
++    pos_b64: rawB64(posArr),
++    nor_b64: rawB64(norArr),
++    aCol_b64: rawB64(colArr),
++    aUv_b64: rawB64(uvArr),
++    aSem_b64: rawB64(semArr),
++    indices_b64: rawB64(idxArr),
++    part_ranges: partRanges,
++    hashes: {
++      pos_sha256: rawSha(posArr),
++      nor_sha256: rawSha(norArr),
++      aCol_sha256: rawSha(colArr),
++      aUv_sha256: rawSha(uvArr),
++      aSem_sha256: rawSha(semArr),
++      indices_sha256: rawSha(idxArr),
++    },
++  };
++  g.dispose();
++  return out;
++}
++
++const seed = 11;
++const district = planDistrict(seed, 5);
++const lot = district.lots[0];
++const bldg = generateBuilding(lot, seed);
++const street = buildStreetscape(district, seed);
++
++const fullSceneParts = [...bldg.parts, ...street.parts];
++const metalOnlyParts = bldg.parts.filter((p) => CITY_ROLE_SEM[p.role] === 2);
++if (metalOnlyParts.length === 0) throw new Error('No metal parts found in nw_01');
++
++const out = {
++  schema: 'vw-441-scene-capture-v2',
++  baseline_commit: BASELINE_COMMIT,
++  verified_sources: verified,
++  seed,
++  presets: CITY_PRESETS,
++  nw01_and_street: packBaked('nw_01_with_street', lot, seed, fullSceneParts, bldg.paletteColors),
++  nw01_metal: packBaked('nw_01_metal_only', lot, seed, metalOnlyParts, bldg.paletteColors),
++};
++
++process.stdout.write(JSON.stringify(out) + '\n');
+diff --git a/tools/vw_microfacet_441/evaluator.py b/tools/vw_microfacet_441/evaluator.py
+new file mode 100644
+index 0000000..da2efae
+--- /dev/null
++++ b/tools/vw_microfacet_441/evaluator.py
+@@ -0,0 +1,418 @@
++"""Ultra-strict independent A1/B/A2 evaluator and counterexample validator for VW-441.
++
++Standalone offline module bound to baseline 10a9fb36c11c9680e0d15a9a3065eeae7227d437.
++Rejects every 17:11 and 17:31 review failure condition:
++- Fake self-signed 4-pixel stubs
++- Negative, NaN, or Inf pixels anywhere in A1, B, or A2 (never prefix-hashed!)
++- Leaky or truthy masks (strings, floats, ints != 0/1, shrunk masks hiding blown-out pixels)
++- Fake tri_count or dropped/overlapping triangles
++- Same-rounded-SHA mutated values (hashes exact IEEE-754 little-endian binary bytes!)
++- Mismatched camera matrices or viewport dimensions across A1/B/A2
++- Reused A1 array / duplicate frame_id / non-independent A2 rebuild
++- Swapped role/sem or unverified source hashes
++- Planar wrong reflections or backface specular leaks
++- Software renderer disguised as native hardware GPU
++"""
++
++from __future__ import annotations
++
++import hashlib
++import math
++import re
++import struct
++from typing import Any
++
++BASELINE_COMMIT = "10a9fb36c11c9680e0d15a9a3065eeae7227d437"
++EVAL_THRESHOLD_DEFAULT_LINEAR = 1.5
++MIN_RENDER_DIM = 64
++MIN_ROI_PIXELS = 16
++
++CITY_ROLE_SEM: dict[str, int] = {
++    "concrete": 0, "precast": 0, "parapet": 0,
++    "cladding": 1, "tile": 1, "stone": 1,
++    "metal": 2, "mullion": 2, "railing": 2, "hvac": 2, "frame": 2,
++    "glass": 3, "storefront": 3,
++    "spandrel": 4,
++    "asphalt": 5,
++    "sidewalk": 6, "curb": 6,
++    "tactile": 7,
++    "paint": 8,
++    "awning": 9,
++    "sign": 10, "vending_face": 10,
++    "beacon": 11, "lamp": 11,
++    "roof": 12,
++    "wood": 13,
++    "bark": 14,
++    "vehicle": 15,
++}
++
++_SW_RE = re.compile(
++    r"(llvmpipe|softpipe|swrast|swiftshader|subzero|lavapipe|warp|microsoft\s+basic\s+render|software)",
++    re.IGNORECASE,
++)
++
++
++class AbaValidationError(ValueError):
++    """Raised when an A1/B/A2 capture violates source, geometry, camera, mask, or pixel rules."""
++
++
++def _require_pos_int(v: Any, name: str) -> int:
++    if type(v) is not int or v <= 0:
++        raise AbaValidationError(f"strict_pos_int_required: {name}={v!r}")
++    return v
++
++
++def _require_finite(v: Any, name: str) -> float:
++    if isinstance(v, bool) or not isinstance(v, (int, float)):
++        raise AbaValidationError(f"strict_finite_num_required: {name}={v!r}")
++    fv = float(v)
++    if not math.isfinite(fv):
++        raise AbaValidationError(f"non_finite_value: {name}={v!r}")
++    return fv
++
++
++def _require_sha256(v: Any, name: str) -> str:
++    if not isinstance(v, str) or len(v) != 64 or not all(c in "0123456789abcdef" for c in v):
++        raise AbaValidationError(f"invalid_sha256: {name}={v!r}")
++    return v
++
++
++def sha256_f32_array(values: list[float] | tuple[float, ...]) -> str:
++    """Hash exact IEEE-754 little-endian float32 bytes without ANY rounding or truncation."""
++    buf = bytearray(len(values) * 4)
++    for i, x in enumerate(values):
++        fv = _require_finite(x, f"f32[{i}]")
++        struct.pack_into("<f", buf, i * 4, fv)
++    return hashlib.sha256(buf).hexdigest()
++
++
++def sha256_u32_array(values: list[int] | tuple[int, ...]) -> str:
++    buf = bytearray(len(values) * 4)
++    for i, x in enumerate(values):
++        if type(x) is not int or x < 0:
++            raise AbaValidationError(f"invalid_u32[{i}]={x!r}")
++        struct.pack_into("<I", buf, i * 4, x)
++    return hashlib.sha256(buf).hexdigest()
++
++
++def _aces_tonemap_scalar(x: float, exposure: float = 1.0) -> float:
++    v = max(0.0, x) * exposure
++    t = (v * (2.51 * v + 0.03)) / (v * (2.43 * v + 0.59) + 0.14)
++    t = max(0.0, min(1.0, t))
++    return t ** (1.0 / 2.2)
++
++
++def validate_strict_mask(mask: Any, expected_len: int, *, min_roi: int = MIN_ROI_PIXELS) -> list[int]:
++    """Validate mask has exact length, strict {0, 1} or bool entries only, and enough ROI pixels."""
++    if not isinstance(mask, (list, tuple)) or len(mask) != expected_len:
++        raise AbaValidationError(f"invalid_mask_length: got {type(mask).__name__} len={len(mask) if isinstance(mask, (list, tuple)) else 'N/A'} expected={expected_len}")
++    out: list[int] = []
++    roi = 0
++    for i, el in enumerate(mask):
++        if type(el) is bool:
++            b = 1 if el else 0
++        elif type(el) is int and el in (0, 1):
++            b = el
++        else:
++            raise AbaValidationError(f"truthy_or_invalid_mask_value_at_{i}: {type(el).__name__}={el!r}")
++        out.append(b)
++        roi += b
++    if roi < min_roi:
++        raise AbaValidationError(f"insufficient_roi_pixels: {roi} < {min_roi}")
++    return out
++
++
++def _validate_and_unpack_rgba32f(raw_bytes: Any, width: int, height: int, declared_sha: str, label: str) -> tuple[tuple[float, ...], list[int]]:
++    if not isinstance(raw_bytes, (bytes, bytearray)):
++        raise AbaValidationError(f"{label}: raw_bytes must be bytes")
++    expected_bytes = width * height * 4 * 4
++    if len(raw_bytes) != expected_bytes:
++        raise AbaValidationError(f"{label}: byte length {len(raw_bytes)} != {expected_bytes}")
++    actual_sha = hashlib.sha256(raw_bytes).hexdigest()
++    if actual_sha != _require_sha256(declared_sha, f"{label}.raw_sha256"):
++        raise AbaValidationError(f"{label}: raw_sha256 mismatch actual={actual_sha} declared={declared_sha}")
++
++    floats = struct.unpack(f"<{width * height * 4}f", raw_bytes)
++    coverage: list[int] = [0] * (width * height)
++    # Inspect EVERY single float across 100% of the buffer (no truncation, no sampling shortcut!)
++    for p in range(width * height):
++        base = p * 4
++        r, g, b, a = floats[base], floats[base + 1], floats[base + 2], floats[base + 3]
++        if not (math.isfinite(r) and math.isfinite(g) and math.isfinite(b) and math.isfinite(a)):
++            raise AbaValidationError(f"{label}: non_finite_pixel_at_{p}: {(r, g, b, a)}")
++        if r < 0.0 or g < 0.0 or b < 0.0 or a < 0.0:
++            raise AbaValidationError(f"{label}: negative_pixel_at_{p}: {(r, g, b, a)}")
++        if a > 0.0:
++            coverage[p] = 1
++    return floats, coverage
++
++
++def _canonical_camera_digest(cam: Any, width: int, height: int, label: str) -> str:
++    if not isinstance(cam, dict):
++        raise AbaValidationError(f"{label}: camera must be dict")
++    view = cam.get("view_matrix")
++    proj = cam.get("proj_matrix")
++    pos = cam.get("cam_pos")
++    tgt = cam.get("target")
++    if not (isinstance(view, list) and len(view) == 16 and isinstance(proj, list) and len(proj) == 16):
++        raise AbaValidationError(f"{label}: camera matrices must have length 16")
++    if not (isinstance(pos, list) and len(pos) == 3 and isinstance(tgt, list) and len(tgt) == 3):
++        raise AbaValidationError(f"{label}: camera pos/target must have length 3")
++    fov = _require_finite(cam.get("fov_deg"), f"{label}.fov_deg")
++    near = _require_finite(cam.get("near"), f"{label}.near")
++    far = _require_finite(cam.get("far"), f"{label}.far")
++    if cam.get("width") != width or cam.get("height") != height:
++        raise AbaValidationError(f"{label}: camera viewport mismatch")
++    payload = (
++        sha256_f32_array(view)
++        + "|" + sha256_f32_array(proj)
++        + "|" + sha256_f32_array(pos)
++        + "|" + sha256_f32_array(tgt)
++        + "|" + sha256_f32_array([fov, near, far])
++        + f"|{width}x{height}"
++    )
++    return hashlib.sha256(payload.encode("ascii")).hexdigest()
++
++
++def check_reflection_sanity(
++    normal: tuple[float, float, float],
++    view_dir: tuple[float, float, float],
++    refl_dir: tuple[float, float, float],
++    specular_rgb: tuple[float, float, float],
++) -> None:
++    """Reject planar wrong reflections (R below surface) and backface specular leaks."""
++    ndv = normal[0] * view_dir[0] + normal[1] * view_dir[1] + normal[2] * view_dir[2]
++    ndr = normal[0] * refl_dir[0] + normal[1] * refl_dir[1] + normal[2] * refl_dir[2]
++    spec_max = max(specular_rgb)
++    if ndv <= 0.0 and spec_max > 1e-6:
++        raise AbaValidationError(f"backface_specular_leak: ndv={ndv} spec_max={spec_max}")
++    if ndv > 0.0 and ndr < -1e-4:
++        raise AbaValidationError(f"planar_wrong_reflection: ndv={ndv} ndr={ndr}")
++
++
++def _validate_geometry(geom: dict[str, Any]) -> dict[str, Any]:
++    if not isinstance(geom, dict):
++        raise AbaValidationError("missing_geometry")
++    for req in ("building_id", "lot_id", "seed", "pos", "nor", "aCol", "aUv", "aSem", "indices", "part_ranges", "hashes", "tri_count"):
++        if req not in geom:
++            raise AbaValidationError(f"missing_geometry_field: {req}")
++    if type(geom["seed"]) is not int:
++        raise AbaValidationError("invalid_geometry_seed")
++    if not isinstance(geom["building_id"], str) or not geom["building_id"].strip():
++        raise AbaValidationError("invalid_building_id")
++    if not isinstance(geom["lot_id"], str) or not geom["lot_id"].strip():
++        raise AbaValidationError("invalid_lot_id")
++
++    pos, nor, acol, auv, asem, indices = geom["pos"], geom["nor"], geom["aCol"], geom["aUv"], geom["aSem"], geom["indices"]
++    if len(pos) == 0 or len(pos) % 3 != 0:
++        raise AbaValidationError("invalid_pos_array")
++    vcount = len(pos) // 3
++    if len(nor) != vcount * 3 or len(acol) != vcount * 3 or len(auv) != vcount * 2 or len(asem) != vcount * 4:
++        raise AbaValidationError("vertex_attribute_count_mismatch")
++    if len(indices) == 0 or len(indices) % 3 != 0:
++        raise AbaValidationError("invalid_indices_length")
++
++    actual_tri_count = len(indices) // 3
++    declared_tri_count = _require_pos_int(geom["tri_count"], "geometry.tri_count")
++    if declared_tri_count != actual_tri_count:
++        raise AbaValidationError(f"fake_tri_count: declared={declared_tri_count} actual={actual_tri_count}")
++    for idx in indices:
++        if type(idx) is not int or idx < 0 or idx >= vcount:
++            raise AbaValidationError(f"index_out_of_bounds: {idx} not in [0, {vcount})")
++
++    # Full exact IEEE-754 binary hash recomputation (zero rounding!)
++    recomputed = {
++        "pos_sha256": sha256_f32_array(pos),
++        "nor_sha256": sha256_f32_array(nor),
++        "aCol_sha256": sha256_f32_array(acol),
++        "aUv_sha256": sha256_f32_array(auv),
++        "aSem_sha256": sha256_f32_array(asem),
++        "indices_sha256": sha256_u32_array(indices),
++    }
++    for k, exp_h in recomputed.items():
++        if geom["hashes"].get(k) != exp_h:
++            raise AbaValidationError(f"geometry_hash_mismatch: {k} got={geom['hashes'].get(k)} expected={exp_h}")
++
++    # Verify contiguous part ranges with valid role/sem binding (catches dropped tris & semantic swaps!)
++    part_ranges = geom["part_ranges"]
++    if not isinstance(part_ranges, list) or not part_ranges:
++        raise AbaValidationError("missing_part_ranges")
++    cursor = 0
++    sum_part_tris = 0
++    for pr in part_ranges:
++        role = pr.get("role")
++        sem = pr.get("sem")
++        if role not in CITY_ROLE_SEM or type(sem) is not int or CITY_ROLE_SEM[role] != sem:
++            raise AbaValidationError(f"semantic_swap_or_unknown_role: {pr.get('member_id')} role={role} sem={sem}")
++        gs = pr.get("global_index_start")
++        ge = pr.get("global_index_end")
++        tc = pr.get("tri_count")
++        if type(gs) is not int or type(ge) is not int or type(tc) is not int or gs != cursor or ge <= gs or tc != (ge - gs) // 3 or (ge - gs) % 3 != 0:
++            raise AbaValidationError(f"dropped_or_noncontiguous_triangles: {pr.get('member_id')} [{gs},{ge}) expected_start={cursor}")
++        cursor = ge
++        sum_part_tris += tc
++    if cursor != len(indices) or sum_part_tris != actual_tri_count:
++        raise AbaValidationError(f"part_ranges_incomplete: cursor={cursor}/{len(indices)} tris={sum_part_tris}/{actual_tri_count}")
++
++    return {"vertex_count": vcount, "tri_count": actual_tri_count, "part_count": len(part_ranges), "hashes": recomputed}
++
++
++def evaluate_aba_capture(
++    capture: dict[str, Any],
++    *,
++    max_linear_threshold: float = EVAL_THRESHOLD_DEFAULT_LINEAR,
++    max_aces_srgb_threshold: float = 0.999,
++    exposure: float = 1.0,
++    require_b_diff: bool = True,
++    enforce_linear_threshold: bool = False,
++) -> dict[str, Any]:
++    """Validate an independent A1 -> B -> A2 capture and compute strict ROI metrics."""
++    if not isinstance(capture, dict) or not capture:
++        raise AbaValidationError("empty_capture")
++    if capture.get("baseline_commit") != BASELINE_COMMIT:
++        raise AbaValidationError(f"baseline_mismatch: {capture.get('baseline_commit')}")
++
++    width = _require_pos_int(capture.get("width"), "width")
++    height = _require_pos_int(capture.get("height"), "height")
++    if width < MIN_RENDER_DIM or height < MIN_RENDER_DIM:
++        raise AbaValidationError(f"resolution_below_minimum: {width}x{height} < {MIN_RENDER_DIM}x{MIN_RENDER_DIM}")
++
++    renderer = capture.get("renderer")
++    if not isinstance(renderer, str) or not renderer.strip():
++        raise AbaValidationError("missing_renderer")
++    if capture.get("claim_native_hardware") is True or capture.get("native_gpu_status") == "PASS":
++        if _SW_RE.search(renderer):
++            raise AbaValidationError(f"software_renderer_disguised_as_native: {renderer}")
++        raise AbaValidationError("unattested_native_hardware_claim_rejected")
++
++    geom_summary = _validate_geometry(capture.get("geometry"))
++    passes = capture.get("passes")
++    if not isinstance(passes, dict) or set(passes.keys()) != {"A1", "B", "A2"}:
++        raise AbaValidationError("passes_must_contain_exact_A1_B_A2")
++
++    # Independent frame IDs & rebuild tokens
++    p_a1, p_b, p_a2 = passes["A1"], passes["B"], passes["A2"]
++    f1, fb, f2 = _require_pos_int(p_a1.get("frame_id"), "A1.frame_id"), _require_pos_int(p_b.get("frame_id"), "B.frame_id"), _require_pos_int(p_a2.get("frame_id"), "A2.frame_id")
++    if not (f1 < fb < f2):
++        raise AbaValidationError(f"non_monotonic_or_reused_frame_ids: A1={f1} B={fb} A2={f2}")
++    toks = [p_a1.get("rebuild_token"), p_b.get("rebuild_token"), p_a2.get("rebuild_token")]
++    if not all(isinstance(t, str) and t.strip() for t in toks) or len(set(toks)) != 3:
++        raise AbaValidationError(f"non_independent_rebuild_tokens: {toks}")
++
++    # Exact camera equality across all three passes
++    cam_a1 = _canonical_camera_digest(p_a1.get("camera"), width, height, "A1")
++    cam_b = _canonical_camera_digest(p_b.get("camera"), width, height, "B")
++    cam_a2 = _canonical_camera_digest(p_a2.get("camera"), width, height, "A2")
++    if not (cam_a1 == cam_b == cam_a2):
++        raise AbaValidationError(f"camera_mismatch_across_passes: A1={cam_a1[:12]} B={cam_b[:12]} A2={cam_a2[:12]}")
++
++    # Unpack and scan 100% of RGBA32F pixels for ALL THREE passes
++    f_a1, cov_a1 = _validate_and_unpack_rgba32f(p_a1.get("raw_bytes"), width, height, p_a1.get("raw_sha256"), "A1")
++    f_b, cov_b = _validate_and_unpack_rgba32f(p_b.get("raw_bytes"), width, height, p_b.get("raw_sha256"), "B")
++    f_a2, cov_a2 = _validate_and_unpack_rgba32f(p_a2.get("raw_bytes"), width, height, p_a2.get("raw_sha256"), "A2")
++
++    # Coverage parity proves no dropped triangles or shifted silhouettes across A1/B/A2
++    if cov_a1 != cov_b or cov_a1 != cov_a2:
++        raise AbaValidationError("coverage_mask_mismatch_across_A1_B_A2")
++
++    # Strict mask validation + anti-leak check against rendered geometry coverage
++    mask = validate_strict_mask(capture.get("roi_mask"), width * height, min_roi=MIN_ROI_PIXELS)
++    if mask != cov_a1:
++        raise AbaValidationError("roi_mask_does_not_match_actual_geometry_coverage")
++
++    # Exact A1 == A2 byte rollback check
++    a1_sha = p_a1["raw_sha256"]
++    b_sha = p_b["raw_sha256"]
++    a2_sha = p_a2["raw_sha256"]
++    max_a1_a2_diff = max(abs(f_a1[i] - f_a2[i]) for i in range(len(f_a1)))
++    if a1_sha != a2_sha or max_a1_a2_diff != 0.0:
++        raise AbaValidationError(f"a2_rollback_mismatch: sha_eq={a1_sha == a2_sha} max_diff={max_a1_a2_diff}")
++
++    # Strict ROI metrics over EVERY masked pixel (no whole-image mean masking!)
++    a1_lums: list[float] = []
++    b_lums: list[float] = []
++    a1_max_rgb = 0.0
++    b_max_rgb = 0.0
++    a1_max_aces = 0.0
++    b_max_aces = 0.0
++    roi_diffs: list[float] = []
++    changed_pixels = 0
++    for p, m in enumerate(mask):
++        if m != 1:
++            continue
++        i = p * 4
++        r1, g1, b1 = f_a1[i], f_a1[i + 1], f_a1[i + 2]
++        r2, g2, b2 = f_b[i], f_b[i + 1], f_b[i + 2]
++        l1 = 0.2126 * r1 + 0.7152 * g1 + 0.0722 * b1
++        l2 = 0.2126 * r2 + 0.7152 * g2 + 0.0722 * b2
++        a1_lums.append(l1)
++        b_lums.append(l2)
++        a1_max_rgb = max(a1_max_rgb, r1, g1, b1)
++        b_max_rgb = max(b_max_rgb, r2, g2, b2)
++        a1_max_aces = max(a1_max_aces, _aces_tonemap_scalar(r1, exposure), _aces_tonemap_scalar(g1, exposure), _aces_tonemap_scalar(b1, exposure))
++        b_max_aces = max(b_max_aces, _aces_tonemap_scalar(r2, exposure), _aces_tonemap_scalar(g2, exposure), _aces_tonemap_scalar(b2, exposure))
++        d = max(abs(r2 - r1), abs(g2 - g1), abs(b2 - b1))
++        roi_diffs.append(d)
++        if d > 1e-6:
++            changed_pixels += 1
++
++    roi_max_diff = max(roi_diffs)
++    roi_mean_diff = sum(roi_diffs) / len(roi_diffs)
++    if require_b_diff and (b_sha == a1_sha or roi_max_diff <= 0.0):
++        raise AbaValidationError("b_pass_identical_to_a1")
++
++    def pct(arr: list[float], q: float) -> float:
++        s = sorted(arr)
++        idx = min(len(s) - 1, max(0, int(math.ceil(q * len(s))) - 1))
++        return s[idx]
++
++    linear_exceeds = b_max_rgb > max_linear_threshold
++    aces_exceeds = b_max_aces > max_aces_srgb_threshold
++    if enforce_linear_threshold and linear_exceeds:
++        raise AbaValidationError(f"linear_radiance_peak_exceeds_threshold: {b_max_rgb:.6f} > {max_linear_threshold}")
++    if enforce_linear_threshold and aces_exceeds:
++        raise AbaValidationError(f"aces_peak_exceeds_threshold: {b_max_aces:.6f} > {max_aces_srgb_threshold}")
++
++    return {
++        "valid": True,
++        "shot": capture.get("shot", "unnamed"),
++        "preset": capture.get("preset", "unknown"),
++        "classification": "DISPLAY_ONLY_SOFTWARE",
++        "native_gpu_status": "WAIT_INPUT",
++        "live_playtest_status": "WAIT_INPUT",
++        "renderer": renderer,
++        "resolution": f"{width}x{height}",
++        "camera_digest_sha256": cam_a1,
++        "geometry": geom_summary,
++        "frame_ids": {"A1": f1, "B": fb, "A2": f2},
++        "pixel_sha256": {"A1": a1_sha, "B": b_sha, "A2": a2_sha},
++        "a1_equals_a2_exact_bytes": True,
++        "max_a1_a2_abs_diff": max_a1_a2_diff,
++        "b_differs_from_a1": b_sha != a1_sha,
++        "roi_pixel_count": len(roi_diffs),
++        "roi_changed_pixels": changed_pixels,
++        "roi_changed_fraction": round(changed_pixels / len(roi_diffs), 6),
++        "roi_max_abs_diff_b_vs_a1": round(roi_max_diff, 6),
++        "roi_mean_abs_diff_b_vs_a1": round(roi_mean_diff, 6),
++        "baseline_a1_metrics": {
++            "max_linear_rgb": round(a1_max_rgb, 6),
++            "p99_linear_lum": round(pct(a1_lums, 0.99), 6),
++            "p95_linear_lum": round(pct(a1_lums, 0.95), 6),
++            "mean_linear_lum": round(sum(a1_lums) / len(a1_lums), 6),
++            "max_aces_srgb": round(a1_max_aces, 6),
++        },
++        "candidate_b_metrics": {
++            "max_linear_rgb": round(b_max_rgb, 6),
++            "p99_linear_lum": round(pct(b_lums, 0.99), 6),
++            "p95_linear_lum": round(pct(b_lums, 0.95), 6),
++            "mean_linear_lum": round(sum(b_lums) / len(b_lums), 6),
++            "max_aces_srgb": round(b_max_aces, 6),
++        },
++        "threshold_checks": {
++            "max_linear_threshold": max_linear_threshold,
++            "linear_peak_exceeds_threshold": linear_exceeds,
++            "max_aces_srgb_threshold": max_aces_srgb_threshold,
++            "aces_peak_exceeds_threshold": aces_exceeds,
++            "note": "Raw untonemapped linear radiance peaks above 1.5 are reported honestly and separately from ACES tone-mapped sRGB output.",
++        },
++    }

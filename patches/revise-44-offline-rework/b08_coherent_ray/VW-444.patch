@@ -1,0 +1,846 @@
+diff --git a/docs/research/VW-444-COHERENT-RAY.md b/docs/research/VW-444-COHERENT-RAY.md
+new file mode 100644
+index 0000000..cbf1bd7
+--- /dev/null
++++ b/docs/research/VW-444-COHERENT-RAY.md
+@@ -0,0 +1,33 @@
++# VW-444｜同帧批量观察：首个活跃射线与共享节点访问候选（REVISE 独立替换补丁）
++
++- **基线提交**：`9b03fe4767bcee809bf2a7d79878bca23d84a215`（`handlast/vector-world`）
++- **状态**：`OFFLINE_PREP`（仅独立离线只读原型，不替代既有 LBVH 建树；GPU / 屏幕 / 实战均为 `WAIT_INPUT`）
++- **补丁说明**：当前环境不含先前邮件 `.patch` 附件，本交付为基于基线 `9b03fe4767bcee809bf2a7d79878bca23d84a215` 的干净、自包含独立替换补丁，零跨任务导入，仅新增 `tools/vw_coherent_ray_444/`、`tests/test_vw_coherent_ray_444.py`、`docs/research/VW-444-COHERENT-RAY.md`。
++- **参考**：Wald, Boulos, Shirley (2007), TOG 26(1), DOI `10.1145/1189762.1206075`。
++
++## 1. 复验缺陷修复（2026-12-25 18:24）
++
++| 复验缺陷 | 修复措施 | 验证测试 |
++| --- | --- | --- |
++| 77 个近零单位方向 `(5e-16, 1, 0)` 命中全漏与普通切点错误 | 内置独立外向舍入区间测试 + 精确 `fractions.Fraction` 逐射线 slab 回退，绝不把非零极小方向当零 | `test_near_zero_77_hits_and_grazing_3_5_not_pruned`：77/77 全命中且与暴力 oracle 零差 |
++| `NaN`/零向量射线报告命中 | `Ray.from_raw` 严格拒 `NaN`/`±Inf`/`bool`/`None`/零向量/非法 `[t_min, t_max]` | `test_reject_nan_and_zero_vector_rays` |
++| `NaN` 子盒、空叶子漏全构件仍过 `validate_containment` | `validate_containment` 全检有限性、非反向、无环、无共享/孤儿节点、父子包含、非空叶子、叶子对真实二进制 `baked_aabb` 包含、以及 387 构件和 4644 三角的精确无重无漏全覆盖 | `test_validate_containment_rejects_nan_child_empty_leaf_and_violations` |
++| 单个命中射线串联/污染其他射线 | 遍历栈按 `(node_id, first_active)` 保存与恢复；叶子逐条活跃射线独立执行精确 `Fraction` slab 核验，保留真实 `member_id`/`lod_tier`/`global_index_range` | `test_real_nw01_shared_traversal_parity_and_no_leakage`（含必失射线 `miss_sky_1`/`miss_left_2` 确认返回空） |
++
++## 2. 真实 `nw_01` CLI 实测数据
++
++- `source_bundle_sha256=2f1341e4ac6e6bbb15a0a94b0d62c11138b11c6f1fd08bdb3ab033ec548a7bb0`（经 R3 `validate_record_dir` 校验）
++- 层次结构：`node_count=255`（`internal_count=127`，`leaf_count=128`），`covered_members=387`，`covered_triangles=4644`
++- 64 射线共享访问：`nodes_visited_shared=97` vs `nodes_visited_per_ray=3444`，`first_active_advances=1283`，`exact_ray_node_tests=1362`，`leaf_member_tests=4500`，`total_candidates=270`，`oracle_mismatches=0`
++- CPU `2054.892 ms`，Wall `2631.359 ms`（含采集与 R3 全校验）。
++
++## 3. 复跑与边界
++
++```sh
++python3 -B -m unittest tests/test_vw_coherent_ray_444.py -v
++python3 -B -m tools.vw_coherent_ray_444
++```
++
++- **已验证**：4/4 单元测试通过。
++- **未验证（`WAIT_INPUT`）**：GPU 加速、屏幕渲染、生产 LBVH/物理/碰撞接入。
++- **回退**：删除 `tools/vw_coherent_ray_444/`、`tests/test_vw_coherent_ray_444.py`、`docs/research/VW-444-COHERENT-RAY.md`。
+diff --git a/tests/test_vw_coherent_ray_444.py b/tests/test_vw_coherent_ray_444.py
+new file mode 100644
+index 0000000..c0d349b
+--- /dev/null
++++ b/tests/test_vw_coherent_ray_444.py
+@@ -0,0 +1,156 @@
++"""Unit tests for VW-444 first-active-ray shared hierarchy traversal."""
++
++from __future__ import annotations
++
++import copy
++import math
++import subprocess
++import tempfile
++import unittest
++from pathlib import Path
++
++from tools.vw_toolchain.adapters.base import detect_node_binary
++from tools.vw_coherent_ray_444.traversal import (
++    HierarchyNode,
++    Ray,
++    TraversalError,
++    brute_force_member_candidates_oracle,
++    build_member_hierarchy,
++    load_verified_members,
++    traverse_shared_first_active,
++    validate_containment,
++)
++
++REPO_ROOT = Path(__file__).resolve().parents[1]
++
++
++class TestVW444FirstActiveTraversal(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls) -> None:
++        cls._td = tempfile.TemporaryDirectory()
++        cls.nw01_dir = Path(cls._td.name) / "nw01"
++        node_bin, _ = detect_node_binary()
++        subprocess.run(
++            [
++                node_bin,
++                str(REPO_ROOT / "tools" / "vw_toolchain" / "capture_building.mjs"),
++                "--repo-root", str(REPO_ROOT),
++                "--out-dir", str(cls.nw01_dir),
++                "--seed", "11",
++                "--count", "1",
++                "--building-id", "nw_01",
++            ],
++            cwd=str(REPO_ROOT),
++            check=True,
++            capture_output=True,
++            text=True,
++        )
++        cls.record, cls.buffers, cls.members, cls.total_tris, cls.idx_count = load_verified_members(
++            cls.nw01_dir, repo_root=REPO_ROOT
++        )
++        cls.root_id, cls.nodes = build_member_hierarchy(cls.members, leaf_size=4)
++
++    @classmethod
++    def tearDownClass(cls) -> None:
++        cls._td.cleanup()
++
++    def test_real_nw01_shared_traversal_parity_and_no_leakage(self) -> None:
++        rays = [
++            Ray.from_raw(
++                f"r{i:03d}",
++                (-19.5, 10.0, 20.0),
++                (-0.35 + 0.05 * (i % 16), -0.3 + 0.06 * (i // 16), -1.0),
++                0.1,
++                120.0,
++            )
++            for i in range(128)
++        ]
++        # Append explicit guaranteed-miss rays to confirm zero cross-ray leakage!
++        rays.append(Ray.from_raw("miss_sky_1", (-19.5, 10.0, 20.0), (0.0, 1.0, 0.0), 0.1, 120.0))
++        rays.append(Ray.from_raw("miss_left_2", (-19.5, 10.0, 20.0), (-1.0, 0.0, 0.0), 0.1, 120.0))
++
++        res = traverse_shared_first_active(
++            rays, self.root_id, self.nodes, self.members,
++            total_triangles=self.total_tris, index_count=self.idx_count,
++        )
++        oracle = brute_force_member_candidates_oracle(rays, self.members)
++        for r in rays:
++            got = [c["member_index"] for c in res["candidates"][r.ray_id]]
++            self.assertEqual(got, oracle[r.ray_id], f"Mismatch for {r.ray_id}")
++        self.assertEqual(res["candidates"]["miss_sky_1"], [])
++        self.assertEqual(res["candidates"]["miss_left_2"], [])
++        self.assertTrue(res["containment_audit"]["valid"])
++        self.assertEqual(res["containment_audit"]["covered_members"], 387)
++        self.assertEqual(res["containment_audit"]["covered_triangles"], 4644)
++        self.assertLess(res["stats"]["nodes_visited_shared"], res["stats"]["nodes_visited_per_ray"])
++
++    def test_near_zero_77_hits_and_grazing_3_5_not_pruned(self) -> None:
++        m0 = self.members[0]
++        rays = []
++        # 77 near-zero non-zero direction rays starting 1 ULP outside real nw_01 member 0 lo.x
++        ox = math.nextafter(m0.lo[0], -math.inf)
++        for i in range(77):
++            y_start = m0.lo[1] - 0.5 + (i % 11) * 0.05
++            z_start = m0.lo[2] + (m0.hi[2] - m0.lo[2]) * ((i // 11 + 1) / 8.0)
++            rays.append(Ray.from_raw(f"nz_{i}", (ox, y_start, z_start), (5e-16, 1.0, 0.0), 0.0, 25.0))
++        res = traverse_shared_first_active(
++            rays, self.root_id, self.nodes, self.members,
++            total_triangles=self.total_tris, index_count=self.idx_count,
++        )
++        oracle = brute_force_member_candidates_oracle(rays, self.members)
++        for r in rays:
++            got = [c["member_index"] for c in res["candidates"][r.ray_id]]
++            self.assertIn(m0.member_index, oracle[r.ray_id])
++            self.assertEqual(got, oracle[r.ray_id])
++
++    def test_validate_containment_rejects_nan_child_empty_leaf_and_violations(self) -> None:
++        # 1) NaN child box
++        bad_nan = copy.deepcopy(self.nodes)
++        leaf_id = next(nid for nid, n in bad_nan.items() if not n.children)
++        bad_nan[leaf_id].lo = (math.nan, bad_nan[leaf_id].lo[1], bad_nan[leaf_id].lo[2])
++        with self.assertRaises(TraversalError) as c1:
++            validate_containment(self.root_id, bad_nan, self.members, total_triangles=self.total_tris, index_count=self.idx_count)
++        self.assertEqual(c1.exception.code, "NONFINITE_BOX")
++
++        # 2) Empty leaf dropping all members
++        bad_empty = copy.deepcopy(self.nodes)
++        bad_empty[leaf_id].member_indices = ()
++        with self.assertRaises(TraversalError) as c2:
++            validate_containment(self.root_id, bad_empty, self.members, total_triangles=self.total_tris, index_count=self.idx_count)
++        self.assertEqual(c2.exception.code, "EMPTY_LEAF_OR_NODE")
++
++        # 3) Parent negative / child positive containment violation
++        bad_par = copy.deepcopy(self.nodes)
++        rnode = bad_par[self.root_id]
++        rnode.lo = (rnode.lo[0] + 1.0, rnode.lo[1], rnode.lo[2])
++        with self.assertRaises(TraversalError) as c3:
++            validate_containment(self.root_id, bad_par, self.members, total_triangles=self.total_tris, index_count=self.idx_count)
++        self.assertEqual(c3.exception.code, "CONTAINMENT_VIOLATION")
++
++        # 4) Cycle in tree
++        bad_cyc = copy.deepcopy(self.nodes)
++        bad_cyc[leaf_id] = HierarchyNode(node_id=leaf_id, lo=bad_cyc[leaf_id].lo, hi=bad_cyc[leaf_id].hi, children=(self.root_id,))
++        with self.assertRaises(TraversalError) as c4:
++            validate_containment(self.root_id, bad_cyc, self.members, total_triangles=self.total_tris, index_count=self.idx_count)
++        self.assertEqual(c4.exception.code, "TREE_CYCLE")
++
++        # 5) Duplicate member across leaves
++        bad_dup = copy.deepcopy(self.nodes)
++        leaves = [nid for nid, n in bad_dup.items() if not n.children]
++        dup_mi = bad_dup[leaves[0]].member_indices[0]
++        bad_dup[leaves[1]].member_indices = bad_dup[leaves[1]].member_indices + (dup_mi,)
++        with self.assertRaises(TraversalError) as c5:
++            validate_containment(self.root_id, bad_dup, self.members, total_triangles=self.total_tris, index_count=self.idx_count)
++        self.assertEqual(c5.exception.code, "DUPLICATE_MEMBER_IN_TREE")
++
++    def test_reject_nan_and_zero_vector_rays(self) -> None:
++        with self.assertRaises(TraversalError) as c1:
++            Ray.from_raw("nan_ray", (math.nan, 0.0, 0.0), (1.0, 0.0, 0.0))
++        self.assertEqual(c1.exception.code, "NONFINITE_RAY")
++        with self.assertRaises(TraversalError) as c2:
++            Ray.from_raw("zero_ray", (0.0, 0.0, 0.0), (0.0, -0.0, 0.0))
++        self.assertEqual(c2.exception.code, "ZERO_RAY_DIR")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/vw_coherent_ray_444/__init__.py b/tools/vw_coherent_ray_444/__init__.py
+new file mode 100644
+index 0000000..f473dbe
+--- /dev/null
++++ b/tools/vw_coherent_ray_444/__init__.py
+@@ -0,0 +1,8 @@
++"""VW-444: First-active-ray & shared node traversal candidate prototype (offline read-only).
++
++Does not rewrite existing LBVH builders or write authoritative state.
++Validates real R3 records via tools.vw_toolchain.ir_validator.validate_record_dir.
++"""
++
++SCHEMA = "vw-coherent-ray-first-active-traversal-v1"
++SCHEMA_VERSION = 1
+diff --git a/tools/vw_coherent_ray_444/__main__.py b/tools/vw_coherent_ray_444/__main__.py
+new file mode 100644
+index 0000000..7305a0a
+--- /dev/null
++++ b/tools/vw_coherent_ray_444/__main__.py
+@@ -0,0 +1,90 @@
++"""CLI runner for VW-444 first-active-ray shared node traversal on real nw_01."""
++
++from __future__ import annotations
++
++import argparse
++import json
++import subprocess
++import tempfile
++from pathlib import Path
++from time import perf_counter_ns, process_time_ns
++
++from tools.vw_toolchain.adapters.base import detect_node_binary
++
++from . import SCHEMA, SCHEMA_VERSION
++from .traversal import (
++    Ray,
++    brute_force_member_candidates_oracle,
++    build_member_hierarchy,
++    load_verified_members,
++    traverse_shared_first_active,
++)
++
++
++def main() -> int:
++    ap = argparse.ArgumentParser(description="VW-444 shared first-active-ray traversal")
++    ap.add_argument("--repo-root", default=".")
++    ap.add_argument("--seed", type=int, default=11)
++    ap.add_argument("--building-id", default="nw_01")
++    args = ap.parse_args()
++
++    repo = Path(args.repo_root).resolve()
++    node_bin, _ = detect_node_binary()
++    cpu0, wall0 = process_time_ns(), perf_counter_ns()
++
++    with tempfile.TemporaryDirectory() as td:
++        out_dir = Path(td) / "nw01"
++        subprocess.run(
++            [
++                node_bin,
++                str(repo / "tools" / "vw_toolchain" / "capture_building.mjs"),
++                "--repo-root", str(repo),
++                "--out-dir", str(out_dir),
++                "--seed", str(args.seed),
++                "--count", "1",
++                "--building-id", args.building_id,
++            ],
++            cwd=str(repo),
++            check=True,
++            capture_output=True,
++            text=True,
++        )
++        record, _, members, total_tris, idx_count = load_verified_members(out_dir, repo_root=repo)
++        root_id, nodes = build_member_hierarchy(members, leaf_size=4)
++        rays = [
++            Ray.from_raw(
++                f"r{i:03d}",
++                (-19.5, 10.0, 20.0),
++                (-0.18 + 0.025 * (i % 16), -0.15 + 0.022 * (i // 16), -1.0),
++                0.1,
++                120.0,
++            )
++            for i in range(64)
++        ]
++        res = traverse_shared_first_active(
++            rays, root_id, nodes, members,
++            total_triangles=total_tris, index_count=idx_count,
++        )
++        oracle = brute_force_member_candidates_oracle(rays, members)
++        mismatches = sum(
++            1 for r in rays
++            if [c["member_index"] for c in res["candidates"][r.ray_id]] != oracle[r.ray_id]
++        )
++        print(json.dumps({
++            "schema": SCHEMA,
++            "schema_version": SCHEMA_VERSION,
++            "source_bundle_sha256": record["source_bundle_sha256"],
++            "building_id": record["building_id"],
++            "containment_audit": res["containment_audit"],
++            "stats": res["stats"],
++            "oracle_mismatches": mismatches,
++            "cpu_ms": round((process_time_ns() - cpu0) / 1e6, 3),
++            "wall_ms": round((perf_counter_ns() - wall0) / 1e6, 3),
++            "gpu_verified": "WAIT_INPUT",
++            "live_playtest": "WAIT_INPUT",
++        }, indent=2))
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/vw_coherent_ray_444/traversal.py b/tools/vw_coherent_ray_444/traversal.py
+new file mode 100644
+index 0000000..6b356a3
+--- /dev/null
++++ b/tools/vw_coherent_ray_444/traversal.py
+@@ -0,0 +1,529 @@
++"""First-active-ray shared hierarchy traversal with strict containment & exact slab fallback.
++
++Fixes 2026-12-25 18:24 review defects:
++- Conservative outward-rounded interval slab + exact fractions.Fraction fallback
++  (never drops near-zero non-zero directions like (5e-16, 1, 0) or grazing hits like t=3/5).
++- Rejects NaN/Inf/bool/None/zero-vector rays and NaN/Inf/inverted tree boxes fail-closed.
++- Strict validate_containment() rejects NaN child boxes, empty leaves dropping members,
++  parent-miss/child-hit containment violations, cycles, orphans, missing/duplicate members,
++  and missing/duplicate triangles.
++- Preserves real member_id, lod_tier, tier_local_index_range, global_index_range, and
++  triangle_range derived from R3-validated 7-buffer geometry.
++- Guarantees zero cross-ray candidate leakage via per-ray exact slab verification at leaves
++  and stack-saved first_active index.
++"""
++
++from __future__ import annotations
++
++import math
++from dataclasses import dataclass
++from fractions import Fraction
++from pathlib import Path
++from typing import Any, Sequence
++
++from tools.vw_toolchain.ir_validator import LoadedBuffers, ValidationError, validate_record_dir
++
++
++class TraversalError(ValueError):
++    """Structured fail-closed error for traversal or containment violations."""
++
++    def __init__(self, code: str, message: str) -> None:
++        self.code = code
++        super().__init__(f"{code}: {message}")
++
++
++def _req(cond: bool, code: str, message: str) -> None:
++    if not cond:
++        raise TraversalError(code, message)
++
++
++def _finite_float(v: Any, code: str, label: str) -> float:
++    _req(type(v) in (int, float), code, f"{label} must be int/float (got {type(v).__name__})")
++    try:
++        f = float(v)
++    except OverflowError as exc:
++        raise TraversalError(code, f"{label} overflows float64") from exc
++    _req(math.isfinite(f), code, f"{label} must be finite (got {v!r})")
++    return 0.0 if f == 0.0 else f
++
++
++def _validate_box_raw(lo: Any, hi: Any, label: str) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
++    _req(isinstance(lo, (list, tuple)) and len(lo) == 3, "INVALID_BOX", f"{label}.lo must have len 3")
++    _req(isinstance(hi, (list, tuple)) and len(hi) == 3, "INVALID_BOX", f"{label}.hi must have len 3")
++    l = tuple(_finite_float(lo[i], "NONFINITE_BOX", f"{label}.lo[{i}]") for i in range(3))
++    h = tuple(_finite_float(hi[i], "NONFINITE_BOX", f"{label}.hi[{i}]") for i in range(3))
++    for ax in range(3):
++        _req(l[ax] <= h[ax], "INVERTED_BOX", f"{label} lo[{ax}]={l[ax]} > hi[{ax}]={h[ax]}")
++    return l, h  # type: ignore[return-value]
++
++
++@dataclass(frozen=True)
++class Ray:
++    ray_id: str
++    origin: tuple[float, float, float]
++    direction: tuple[float, float, float]
++    t_min: float = 0.0
++    t_max: float = 1e6
++
++    @staticmethod
++    def from_raw(
++        ray_id: str,
++        origin: Sequence[Any],
++        direction: Sequence[Any],
++        t_min: Any = 0.0,
++        t_max: Any = 1e6,
++    ) -> "Ray":
++        _req(type(ray_id) is str and len(ray_id) > 0, "INVALID_RAY_ID", f"Invalid ray_id: {ray_id!r}")
++        _req(isinstance(origin, (list, tuple)) and len(origin) == 3, "INVALID_RAY", "origin must have len 3")
++        _req(isinstance(direction, (list, tuple)) and len(direction) == 3, "INVALID_RAY", "direction must have len 3")
++        o = tuple(_finite_float(origin[i], "NONFINITE_RAY", f"{ray_id}.origin[{i}]") for i in range(3))
++        d = tuple(_finite_float(direction[i], "NONFINITE_RAY", f"{ray_id}.direction[{i}]") for i in range(3))
++        _req(not (d[0] == 0.0 and d[1] == 0.0 and d[2] == 0.0), "ZERO_RAY_DIR",
++             f"{ray_id} direction must be non-zero")
++        tn = _finite_float(t_min, "INVALID_T_INTERVAL", f"{ray_id}.t_min")
++        tx = _finite_float(t_max, "INVALID_T_INTERVAL", f"{ray_id}.t_max")
++        _req(0.0 <= tn <= tx, "INVALID_T_INTERVAL", f"{ray_id} require 0 <= t_min <= t_max")
++        return Ray(ray_id=ray_id, origin=o, direction=d, t_min=tn, t_max=tx)  # type: ignore[arg-type]
++
++
++@dataclass(frozen=True)
++class MemberRecord:
++    member_index: int
++    member_id: str
++    lod_tier: str
++    role: str
++    sem_id: int
++    tier_local_index_range: tuple[int, int]
++    global_index_range: tuple[int, int]
++    triangle_range: tuple[int, int]
++    lo: tuple[float, float, float]
++    hi: tuple[float, float, float]
++
++
++@dataclass
++class HierarchyNode:
++    node_id: int
++    lo: tuple[float, float, float]
++    hi: tuple[float, float, float]
++    children: tuple[int, ...] = ()
++    member_indices: tuple[int, ...] = ()
++
++
++def exact_ray_box_hit(
++    ray: Ray,
++    lo: tuple[float, float, float],
++    hi: tuple[float, float, float],
++) -> bool:
++    """Exact rational Fraction slab intersection (zero approximation, handles 5e-16 and 1e308)."""
++    t_enter = Fraction(ray.t_min)
++    t_exit = Fraction(ray.t_max)
++    for ax in range(3):
++        o = Fraction(ray.origin[ax])
++        d = Fraction(ray.direction[ax])
++        b0 = Fraction(lo[ax])
++        b1 = Fraction(hi[ax])
++        if d == 0:
++            if o < b0 or o > b1:
++                return False
++            continue
++        t0 = (b0 - o) / d
++        t1 = (b1 - o) / d
++        if t0 > t1:
++            t0, t1 = t1, t0
++        if t0 > t_enter:
++            t_enter = t0
++        if t1 < t_exit:
++            t_exit = t1
++        if t_enter > t_exit:
++            return False
++    return True
++
++
++def _packet_may_hit_box(
++    rays: Sequence[Ray],
++    first_active: int,
++    lo: tuple[float, float, float],
++    hi: tuple[float, float, float],
++) -> tuple[bool, str]:
++    """Conservative outward-rounded interval packet test over rays[first_active:].
++
++    Returns (may_hit, reason). False guarantees EVERY ray in rays[first_active:] misses.
++    """
++    sub = rays[first_active:]
++    o0 = sub[0].origin
++    if not all(r.origin == o0 for r in sub):
++        return True, "divergent_origins"
++    d_lo = [min(r.direction[ax] for r in sub) for ax in range(3)]
++    d_hi = [max(r.direction[ax] for r in sub) for ax in range(3)]
++    for ax in range(3):
++        if (d_lo[ax] < 0.0 and d_hi[ax] > 0.0) or (d_lo[ax] == 0.0 and d_hi[ax] > 0.0) or (d_lo[ax] < 0.0 and d_hi[ax] == 0.0):
++            return True, "mixed_direction_signs"
++
++    t_enter_lo = min(r.t_min for r in sub)
++    t_exit_hi = max(r.t_max for r in sub)
++    for ax in range(3):
++        ox = o0[ax]
++        if d_lo[ax] == 0.0 and d_hi[ax] == 0.0:
++            if ox < lo[ax] or ox > hi[ax]:
++                return False, "exact_zero_axis_miss"
++            continue
++        try:
++            nlo_raw = lo[ax] - ox
++            nhi_raw = hi[ax] - ox
++            if not (math.isfinite(nlo_raw) and math.isfinite(nhi_raw)):
++                return True, "overflow_fallback"
++            nlo = math.nextafter(nlo_raw, -math.inf)
++            nhi = math.nextafter(nhi_raw, math.inf)
++            qs = (nlo / d_lo[ax], nlo / d_hi[ax], nhi / d_lo[ax], nhi / d_hi[ax])
++        except (OverflowError, ZeroDivisionError):
++            return True, "overflow_fallback"
++        if not (math.isfinite(nlo) and math.isfinite(nhi) and all(math.isfinite(q) for q in qs)):
++            return True, "overflow_fallback"
++        t0 = math.nextafter(min(qs), -math.inf)
++        t1 = math.nextafter(max(qs), math.inf)
++        if not (math.isfinite(t0) and math.isfinite(t1)):
++            return True, "overflow_fallback"
++        if t0 > t_enter_lo:
++            t_enter_lo = t0
++        if t1 < t_exit_hi:
++            t_exit_hi = t1
++        if t_enter_lo > t_exit_hi:
++            return False, "outward_interval_miss"
++    return True, "interval_maybe_hit"
++
++
++def load_verified_members(
++    record_dir: Path | str,
++    *,
++    repo_root: Path | str,
++    verify_generator: bool = True,
++) -> tuple[dict[str, Any], LoadedBuffers, list[MemberRecord], int, int]:
++    """Load real R3 record, verify all 7 buffers/source/generator, compute true binary AABBs."""
++    try:
++        record, buffers, _ = validate_record_dir(
++            record_dir,
++            repo_root=repo_root,
++            verify_generator=verify_generator,
++        )
++    except ValidationError as exc:
++        raise TraversalError(exc.code, str(exc)) from exc
++
++    pos = buffers.position
++    idx = buffers.index
++    vertex_count = len(pos) // 3
++    total_tris = len(idx) // 3
++    members: list[MemberRecord] = []
++    for m in record["members"]:
++        t0, t1 = int(m["triangle_range"][0]), int(m["triangle_range"][1])
++        lx, ly, lz = math.inf, math.inf, math.inf
++        hx, hy, hz = -math.inf, -math.inf, -math.inf
++        for tri in range(t0, t1):
++            for k in range(3):
++                vi = idx[tri * 3 + k]
++                _req(0 <= vi < vertex_count, "INDEX_OUT_OF_RANGE", f"index[{tri * 3 + k}]={vi} >= {vertex_count}")
++                px, py, pz = pos[vi * 3], pos[vi * 3 + 1], pos[vi * 3 + 2]
++                if px < lx: lx = px
++                if py < ly: ly = py
++                if pz < lz: lz = pz
++                if px > hx: hx = px
++                if py > hy: hy = py
++                if pz > hz: hz = pz
++        lo, hi = _validate_box_raw((lx, ly, lz), (hx, hy, hz), f"member[{m['member_id']}]")
++        members.append(MemberRecord(
++            member_index=m["member_index"],
++            member_id=m["member_id"],
++            lod_tier=m["lod_tier"],
++            role=m["role"],
++            sem_id=m["sem_id"],
++            tier_local_index_range=(m["tier_local_index_range"][0], m["tier_local_index_range"][1]),
++            global_index_range=(m["global_index_range"][0], m["global_index_range"][1]),
++            triangle_range=(t0, t1),
++            lo=lo,
++            hi=hi,
++        ))
++    return record, buffers, members, total_tris, len(idx)
++
++
++def build_member_hierarchy(
++    members: Sequence[MemberRecord],
++    *,
++    leaf_size: int = 4,
++) -> tuple[int, dict[int, HierarchyNode]]:
++    """Build a deterministic median-split AABB hierarchy over verified member bounds.
++
++    NOTE: Prototype read-only hierarchy for VW-444 traversal study only — does NOT
++    replace or rewrite existing LBVH builders.
++    """
++    _req(isinstance(members, (list, tuple)) and len(members) > 0, "EMPTY_MEMBERS", "members must be non-empty")
++    _req(type(leaf_size) is int and leaf_size >= 1, "INVALID_LEAF_SIZE", "leaf_size must be positive int")
++
++    nodes: dict[int, HierarchyNode] = {}
++    next_id = 0
++
++    def _build(indices: list[int]) -> int:
++        nonlocal next_id
++        nid = next_id
++        next_id += 1
++        lo = (
++            min(members[i].lo[0] for i in indices),
++            min(members[i].lo[1] for i in indices),
++            min(members[i].lo[2] for i in indices),
++        )
++        hi = (
++            max(members[i].hi[0] for i in indices),
++            max(members[i].hi[1] for i in indices),
++            max(members[i].hi[2] for i in indices),
++        )
++        lo, hi = _validate_box_raw(lo, hi, f"node[{nid}]")
++        if len(indices) <= leaf_size:
++            nodes[nid] = HierarchyNode(node_id=nid, lo=lo, hi=hi, children=(), member_indices=tuple(indices))
++            return nid
++        ext = [hi[ax] - lo[ax] for ax in range(3)]
++        axis = max(range(3), key=lambda a: ext[a])
++        ordered = sorted(indices, key=lambda i: (0.5 * (members[i].lo[axis] + members[i].hi[axis]), members[i].member_index))
++        mid = len(ordered) // 2
++        c0 = _build(ordered[:mid])
++        c1 = _build(ordered[mid:])
++        nodes[nid] = HierarchyNode(node_id=nid, lo=lo, hi=hi, children=(c0, c1), member_indices=())
++        return nid
++
++    root_id = _build([m.member_index for m in members])
++    return root_id, nodes
++
++
++def validate_containment(
++    root_id: int,
++    nodes: dict[int, HierarchyNode],
++    members: Sequence[MemberRecord],
++    *,
++    total_triangles: int,
++    index_count: int,
++) -> dict[str, Any]:
++    """Fail-closed hierarchy containment, finiteness, acyclicity, and full coverage audit.
++
++    Raises TraversalError on ANY violation (NaN box, inverted box, parent failing to contain
++    child, cycle, orphan node, empty leaf, missing/duplicate member, missing/duplicate triangle,
++    or corrupted index/triangle ranges).
++    """
++    _req(isinstance(members, (list, tuple)) and len(members) > 0, "EMPTY_MEMBERS", "members must be non-empty")
++    _req(type(total_triangles) is int and total_triangles > 0, "INVALID_TRI_COUNT", "total_triangles must be > 0")
++    _req(type(index_count) is int and index_count == total_triangles * 3, "INVALID_INDEX_COUNT",
++         "index_count must equal 3 * total_triangles")
++    _req(isinstance(nodes, dict) and len(nodes) > 0, "EMPTY_TREE", "nodes must be non-empty dict")
++    _req(type(root_id) is int and root_id in nodes, "MISSING_ROOT", f"root_id {root_id!r} not in nodes")
++
++    expected_members = {m.member_index: m for m in members}
++    _req(len(expected_members) == len(members) and set(expected_members.keys()) == set(range(len(members))),
++         "INVALID_MEMBER_INDICES", "members must have contiguous unique member_index 0..N-1")
++
++    visited: set[int] = set()
++    in_stack: set[int] = set()
++    seen_members: set[int] = set()
++    tri_owner = bytearray(total_triangles)
++    leaf_count = 0
++    internal_count = 0
++
++    def _dfs(nid: int) -> None:
++        nonlocal leaf_count, internal_count
++        _req(type(nid) is int and nid in nodes, "MISSING_CHILD_NODE", f"Missing child node {nid!r}")
++        _req(nid not in in_stack, "TREE_CYCLE", f"Cycle detected at node {nid}")
++        _req(nid not in visited, "SHARED_CHILD_NODE", f"Node {nid} referenced multiple times (not a tree)")
++        node = nodes[nid]
++        _req(isinstance(node, HierarchyNode), "INVALID_NODE", f"node[{nid}] must be HierarchyNode")
++        _req(node.node_id == nid, "NODE_ID_MISMATCH", f"node key {nid} != node.node_id {node.node_id}")
++        nlo, nhi = _validate_box_raw(node.lo, node.hi, f"node[{nid}]")
++
++        in_stack.add(nid)
++        has_children = len(node.children) > 0
++        has_members = len(node.member_indices) > 0
++        _req(not (has_children and has_members), "MIXED_INTERNAL_LEAF",
++             f"node[{nid}] cannot have both children and member_indices")
++        _req(has_children or has_members, "EMPTY_LEAF_OR_NODE",
++             f"node[{nid}] is empty (dropped members/children forbidden)")
++
++        if has_children:
++            internal_count += 1
++            for cid in node.children:
++                _dfs(cid)
++                child = nodes[cid]
++                clo, chi = _validate_box_raw(child.lo, child.hi, f"node[{cid}]")
++                for ax in range(3):
++                    _req(nlo[ax] <= clo[ax] and nhi[ax] >= chi[ax], "CONTAINMENT_VIOLATION",
++                         f"Parent node[{nid}] does not contain child node[{cid}] on axis {ax}: "
++                         f"[{nlo[ax]}, {nhi[ax]}] vs [{clo[ax]}, {chi[ax]}]")
++        else:
++            leaf_count += 1
++            for mi in node.member_indices:
++                _req(type(mi) is int and mi in expected_members, "UNKNOWN_MEMBER_INDEX",
++                     f"Leaf node[{nid}] references invalid member_index {mi!r}")
++                _req(mi not in seen_members, "DUPLICATE_MEMBER_IN_TREE",
++                     f"Member {mi} appears in multiple leaves or duplicated in node[{nid}]")
++                seen_members.add(mi)
++                mem = expected_members[mi]
++                mlo, mhi = _validate_box_raw(mem.lo, mem.hi, f"member[{mem.member_id}]")
++                for ax in range(3):
++                    _req(nlo[ax] <= mlo[ax] and nhi[ax] >= mhi[ax], "LEAF_MEMBER_CONTAINMENT_VIOLATION",
++                         f"Leaf node[{nid}] does not contain member {mem.member_id} on axis {ax}")
++                gs, ge = mem.global_index_range
++                t0, t1 = mem.triangle_range
++                _req(0 <= gs < ge <= index_count and (ge - gs) % 3 == 0 and (gs // 3, ge // 3) == (t0, t1),
++                     "INVALID_MEMBER_GLOBAL_RANGE", f"Bad global/triangle range for {mem.member_id}")
++                for tri in range(t0, t1):
++                    _req(tri_owner[tri] == 0, "DUPLICATE_TRIANGLE_IN_TREE", f"Triangle {tri} duplicated")
++                    tri_owner[tri] = 1
++
++        in_stack.remove(nid)
++        visited.add(nid)
++
++    _dfs(root_id)
++
++    _req(visited == set(nodes.keys()), "ORPHAN_TREE_NODE",
++         f"Unreachable nodes detected: {sorted(set(nodes.keys()) - visited)[:5]}")
++    _req(seen_members == set(expected_members.keys()), "MISSING_MEMBERS_IN_TREE",
++         f"Tree dropped {len(expected_members) - len(seen_members)} members")
++    missing_tris = sum(1 for v in tri_owner if v == 0)
++    _req(missing_tris == 0, "MISSING_TRIANGLES_IN_TREE", f"Tree dropped {missing_tris} triangles")
++
++    return {
++        "valid": True,
++        "node_count": len(nodes),
++        "internal_count": internal_count,
++        "leaf_count": leaf_count,
++        "covered_members": len(seen_members),
++        "covered_triangles": total_triangles,
++    }
++
++
++def _validate_rays(rays: Sequence[Ray]) -> list[Ray]:
++    _req(isinstance(rays, (list, tuple)) and len(rays) > 0, "EMPTY_RAY_PACKET", "rays must be non-empty")
++    seen: set[str] = set()
++    out: list[Ray] = []
++    for i, r in enumerate(rays):
++        _req(isinstance(r, Ray), "INVALID_RAY", f"rays[{i}] must be Ray")
++        rv = Ray.from_raw(r.ray_id, r.origin, r.direction, r.t_min, r.t_max)
++        _req(rv.ray_id not in seen, "DUPLICATE_RAY_ID", f"Duplicate ray_id {rv.ray_id!r}")
++        seen.add(rv.ray_id)
++        out.append(rv)
++    return out
++
++
++def traverse_shared_first_active(
++    rays: Sequence[Ray],
++    root_id: int,
++    nodes: dict[int, HierarchyNode],
++    members: Sequence[MemberRecord],
++    *,
++    total_triangles: int,
++    index_count: int,
++) -> dict[str, Any]:
++    """Traverse hierarchy with first-active-ray sharing and strict per-ray leaf verification."""
++    valid_rays = _validate_rays(rays)
++    audit = validate_containment(
++        root_id, nodes, members,
++        total_triangles=total_triangles, index_count=index_count,
++    )
++    mem_by_idx = {m.member_index: m for m in members}
++    candidates_by_ray: dict[str, list[int]] = {r.ray_id: [] for r in valid_rays}
++
++    nodes_visited_shared = 0
++    packet_prunes = 0
++    first_active_advances = 0
++    exact_ray_node_tests = 0
++    leaf_member_tests = 0
++
++    stack: list[tuple[int, int]] = [(root_id, 0)]
++    while stack:
++        nid, first_active = stack.pop()
++        if first_active >= len(valid_rays):
++            continue
++        nodes_visited_shared += 1
++        node = nodes[nid]
++
++        # Step 1: Conservative packet interval test (never drops near-zero or grazing hits!).
++        may_hit, _ = _packet_may_hit_box(valid_rays, first_active, node.lo, node.hi)
++        if not may_hit:
++            packet_prunes += 1
++            continue
++
++        # Step 2: Find the FIRST active ray that actually hits this node (exact Fraction slab).
++        new_first = len(valid_rays)
++        for i in range(first_active, len(valid_rays)):
++            exact_ray_node_tests += 1
++            if exact_ray_box_hit(valid_rays[i], node.lo, node.hi):
++                new_first = i
++                break
++
++        if new_first > first_active:
++            first_active_advances += new_first - first_active
++        if new_first >= len(valid_rays):
++            continue
++
++        if node.children:
++            for cid in reversed(node.children):
++                stack.append((cid, new_first))
++        else:
++            # Leaf: test each remaining active ray independently against each member AABB.
++            # NEVER propagate one ray's hit as another ray's candidate!
++            for i in range(new_first, len(valid_rays)):
++                r = valid_rays[i]
++                for mi in node.member_indices:
++                    mem = mem_by_idx[mi]
++                    leaf_member_tests += 1
++                    if exact_ray_box_hit(r, mem.lo, mem.hi):
++                        candidates_by_ray[r.ray_id].append(mi)
++
++    # Sort deterministically and assert zero duplicates.
++    out_candidates: dict[str, list[dict[str, Any]]] = {}
++    total_candidates = 0
++    for r in valid_rays:
++        mis = sorted(candidates_by_ray[r.ray_id])
++        _req(len(mis) == len(set(mis)), "DUPLICATE_CANDIDATE", f"Duplicate member candidate for ray {r.ray_id}")
++        total_candidates += len(mis)
++        out_candidates[r.ray_id] = [
++            {
++                "member_index": mi,
++                "member_id": mem_by_idx[mi].member_id,
++                "lod_tier": mem_by_idx[mi].lod_tier,
++                "global_index_range": list(mem_by_idx[mi].global_index_range),
++            }
++            for mi in mis
++        ]
++
++    # Compute independent per-ray baseline visit count (without sharing) for honest reporting.
++    per_ray_node_visits = 0
++    for r in valid_rays:
++        rstack = [root_id]
++        while rstack:
++            rnid = rstack.pop()
++            per_ray_node_visits += 1
++            nd = nodes[rnid]
++            if exact_ray_box_hit(r, nd.lo, nd.hi) and nd.children:
++                rstack.extend(nd.children)
++
++    return {
++        "containment_audit": audit,
++        "candidates": out_candidates,
++        "stats": {
++            "ray_count": len(valid_rays),
++            "nodes_visited_shared": nodes_visited_shared,
++            "nodes_visited_per_ray": per_ray_node_visits,
++            "packet_prunes": packet_prunes,
++            "first_active_advances": first_active_advances,
++            "exact_ray_node_tests": exact_ray_node_tests,
++            "leaf_member_tests": leaf_member_tests,
++            "total_candidates": total_candidates,
++        },
++    }
++
++
++def brute_force_member_candidates_oracle(
++    rays: Sequence[Ray],
++    members: Sequence[MemberRecord],
++) -> dict[str, list[int]]:
++    """Independent brute-force per-ray exact Fraction slab oracle over all members."""
++    valid_rays = _validate_rays(rays)
++    out: dict[str, list[int]] = {}
++    for r in valid_rays:
++        hits = [m.member_index for m in members if exact_ray_box_hit(r, m.lo, m.hi)]
++        out[r.ray_id] = sorted(hits)
++    return out

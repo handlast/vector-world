@@ -1,0 +1,1891 @@
+diff --git a/docs/research/VW-440-MICROFACET.md b/docs/research/VW-440-MICROFACET.md
+new file mode 100644
+index 0000000..f4aa7b6
+--- /dev/null
++++ b/docs/research/VW-440-MICROFACET.md
+@@ -0,0 +1,59 @@
++# VW-440｜微表面材质反射：微表面着色独立实现成本与能力探针（独立替代离线补丁）
++
++- **状态**：`DISPLAY_ONLY_SOFTWARE`（原生硬件 GPU：`WAIT_INPUT`，`activation_allowed: false`；正式实战运行：`WAIT_INPUT`）
++- **固定基线**：`10a9fb36c11c9680e0d15a9a3065eeae7227d437`（`handlast/vector-world`）
++- **补丁说明**：本环境无历史邮件 `.patch` 附件；本交付为基于基线 `10a9fb36c11c9680e0d15a9a3065eeae7227d437` 的干净、自包含独立替代离线补丁，仅新增 `tools/vw_microfacet_440/`、`tests/test_vw_microfacet_440.py`、`docs/research/VW-440-MICROFACET.md`，不改动生产着色器，不交叉引用其他补丁包。
++
++## 1. 返工修复项对照（17:31 独立复核）
++
++`tools/vw_microfacet_440/probe_validator.py` 严格拦截全部伪造/异常报告反例：
++- 自报 `NVIDIA GeForce RTX 4090` 无实时硬件证明（`hardware_attestation_verified != True`）或缺失/零字节/0 像素 readback 一律拒绝；
++- `gpu_ms` / `cpu_submit_ms` 为 `NaN`、`Inf`、负数、字符串或 `bool` 一律拒绝；
++- 空或纯空白 `renderer`/`vendor` 一律拒绝；
++- `width`/`height` 为 `NaN`、`float`、`bool`、`<=0` 或字符串一律拒绝；
++- `frame_count` 为小数（如 `2.5`）、`bool`、`<=0` 或字符串一律拒绝；
++- 布尔字段（`compiled`/`linked`/`fbo_complete`/`query_available`/`disjoint`/`pixels_present`）传入 `"false"`, `"true"`, `"0"`, `"1"`, `0`, `1`, `None` 一律拒绝；
++- 软件光栅器（`llvmpipe`, `softpipe`, `swrast`, `SwiftShader`, `Subzero`, `WARP`, `Microsoft Basic Render Driver`, `lavapipe`）伪装原生硬件一律拒绝；
++- `disjoint=True` 或 `timer_source_renderer`/`disjoint_source_renderer` 与 `renderer` 不同源一律拒绝。
++
++## 2. 静态 GLSL 算子与纹理分析（不冒充 GPU 周期计时）
++
++| 指标 | 隔离基线（`city/shaders.mjs` 经验幂高光） | 候选 Heitz (2014) Smith GGX 高度相关单散射 | 差值 |
++| --- | ---: | ---: | ---: |
++| 纹理采样数 | 0 | 0 | 0 |
++| 分支数 | 13 | 14 | +1（`ndv>0 && ndl>0`） |
++| 乘除 token（近似） | 37 | 51 | +14 |
++| 加减 token（近似） | 23 | 33 | +10 |
++| 特殊内置函数调用 | 37 | 41 | +4 |
++
++另记录生产参考函数静态统计（`city_shadeUrban`、`finish_shadeEx`）。静态 token 数不等同硬件寄存器压力或实际 GPU 周期耗散。
++
++## 3. 真实软件 GL 探针实测（`nw_01` 真实烘焙几何，128×128，5 帧）
++
++| 后端 | 实际 Renderer | 变体 | 非零像素 / 总像素 | CPU 提交 ms | 软件光栅 ms | Query 可用 / Disjoint | 软件 Timer ms（非原生 GPU） | 分类 |
++| --- | --- | --- | --- | ---: | ---: | --- | ---: | --- |
++| Mesa EGL / GLES 3.2 (`RGBA32F`) | `llvmpipe (LLVM 20.1.2, 256 bits)` | Baseline | `5380 / 16384` | `1.0626` | `3.9071` | `True / False` | `0.6975` | `DISPLAY_ONLY_SOFTWARE` |
++| Mesa EGL / GLES 3.2 (`RGBA32F`) | `llvmpipe (LLVM 20.1.2, 256 bits)` | Smith GGX | `5380 / 16384` | `1.0982` | `4.6523` | `True / False` | `0.7368` | `DISPLAY_ONLY_SOFTWARE` |
++| Chromium WebGL 2.0 | `ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)` | Baseline | `5380 / 16384` | `0.0` | `0.0` | `False / False` | `None` | `DISPLAY_ONLY_SOFTWARE` |
++| Chromium WebGL 2.0 | `ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)` | Smith GGX | `5380 / 16384` | `0.0` | `0.1` | `False / False` | `None` | `DISPLAY_ONLY_SOFTWARE` |
++
++- 两后端均验证基线与候选输出 SHA-256 不同且覆盖像素完全一致（`5380 / 16384`）。
++- Chromium WebGL 2.0 虽报告支持 `EXT_disjoint_timer_query_webgl2`，但在同步 SwiftShader 读回下 `QUERY_RESULT_AVAILABLE` 返回 `false`，按真实结果记录 `query_available=False, gpu_ms=None`。
++- **真实 GL 负例通过**：损坏 GLSL 编译报错并拦截；零附件 FBO 返回 `0x8cd7`（`GL_FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT`）并拦截；零索引绘制返回 0 个非零像素并拦截。
++
++## 4. 复跑与门槛
++
++```sh
++python3 -B -m unittest tests/test_vw_microfacet_440.py -v
++python3 -B -m tools.vw_microfacet_440 --repo . --mode all --size 128 --frames 5
++```
++
++- 单元回归：4/4 PASS。
++- **未完成门槛**：实机独立显卡（如 NVIDIA/AMD/Apple Silicon 原生硬件 WebGL2/Vulkan）timer query、`disjoint=false` 采样与正式实战对局性能均保持 `WAIT_INPUT`，`activation_allowed=false`。
++
++## 5. 所有者人工确认清单
++
++1. 确认所有软件光栅数据严格标为 `DISPLAY_ONLY_SOFTWARE`，未冒充原生 GPU。
++2. 确认所有 17:31 伪造 RTX/NaN/bool/空白/小数帧/WARP/disjoint 反例均被拦截。
++3. 确认真实 Mesa EGL 与 Chromium WebGL 2.0 均已实际编译/链接/绘制/读回 `nw_01` 几何并通过 GL 负例。
++4. 确认静态 token 成本与硬件 GPU 周期明确区分，原生启用保持 `WAIT_INPUT`。
+diff --git a/tests/test_vw_microfacet_440.py b/tests/test_vw_microfacet_440.py
+new file mode 100644
+index 0000000..8c6899d
+--- /dev/null
++++ b/tests/test_vw_microfacet_440.py
+@@ -0,0 +1,222 @@
++"""Standalone regression tests for VW-440 (capability validator counterexamples + live GL probes)."""
++
++from __future__ import annotations
++
++import copy
++import sys
++import unittest
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++if str(ROOT) not in sys.path:
++    sys.path.insert(0, str(ROOT))
++
++from tools.vw_microfacet_440.probe_validator import (
++    GL_FRAMEBUFFER_COMPLETE,
++    ProbeValidationError,
++    is_software_renderer,
++    validate_probe_report,
++)
++from tools.vw_microfacet_440.run_probe import export_geometry, run_egl_probe, run_webgl2_probe
++from tools.vw_microfacet_440.shaders import compare_shader_costs
++
++
++def _make_fake_rtx_claim() -> dict:
++    return {
++        "vendor": "NVIDIA Corporation",
++        "renderer": "NVIDIA GeForce RTX 4090/PCIe/SSE2",
++        "unmasked_renderer": "NVIDIA GeForce RTX 4090/PCIe/SSE2",
++        "gl_version": "OpenGL ES 3.2",
++        "glsl_version": "OpenGL ES GLSL ES 3.20",
++        "precision": "highp float",
++        "width": 128,
++        "height": 128,
++        "channels": 4,
++        "bytes_per_channel": 4,
++        "frame_count": 5,
++        "measured_frames": 5,
++        "compiled": True,
++        "linked": True,
++        "fbo_complete": True,
++        "fbo_status": GL_FRAMEBUFFER_COMPLETE,
++        "gl_error": 0,
++        "pixels_present": True,
++        "pixel_count": 128 * 128,
++        "readback_bytes": 128 * 128 * 16,
++        "drawn_nonzero_pixels": 4200,
++        "pixels_sha256": "a" * 64,
++        "query_available": True,
++        "disjoint": False,
++        "cpu_submit_ms": 0.12,
++        "gpu_ms": 0.45,
++        "gpu_samples_ms": [0.44, 0.45, 0.45, 0.46, 0.45],
++        "claim_native_hardware": True,
++        "native_gpu_status": "PASS",
++        "activation_allowed": True,
++        "provenance": {
++            "context_source": "live_native_gl",
++            "renderer": "NVIDIA GeForce RTX 4090/PCIe/SSE2",
++            "timer_source_renderer": "NVIDIA GeForce RTX 4090/PCIe/SSE2",
++            "disjoint_source_renderer": "NVIDIA GeForce RTX 4090/PCIe/SSE2",
++            "hardware_attestation_verified": False,
++        },
++    }
++
++
++class TestVwMicrofacet440(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls) -> None:
++        cls.geom = export_geometry(ROOT)
++
++    def test_shader_cost_analysis_from_real_repo_sources(self) -> None:
++        cost = compare_shader_costs(ROOT)
++        self.assertEqual(cost["isolated_baseline"]["texture_fetches"], 0)
++        self.assertEqual(cost["isolated_smith_ggx"]["texture_fetches"], 0)
++        self.assertTrue(cost["isolated_baseline"]["static_op_count_is_not_gpu_cycle_cost"])
++        self.assertGreater(
++            cost["isolated_smith_ggx"]["approx_mul_div_tokens"],
++            cost["isolated_baseline"]["approx_mul_div_tokens"],
++        )
++        self.assertIn("city_shadeUrban", cost["production_reference_functions"])
++        self.assertIn("finish_shadeEx", cost["production_reference_functions"])
++
++    def test_reject_every_1731_review_counterexample(self) -> None:
++        # 1. Self-reported RTX claim without live attestation
++        r = _make_fake_rtx_claim()
++        with self.assertRaises(ProbeValidationError):
++            validate_probe_report(r)
++
++        # 2. RTX claim with missing pixels
++        r = _make_fake_rtx_claim()
++        r["provenance"]["hardware_attestation_verified"] = True
++        r["pixels_present"] = False
++        with self.assertRaises(ProbeValidationError):
++            validate_probe_report(r)
++
++        r = _make_fake_rtx_claim()
++        r["provenance"]["hardware_attestation_verified"] = True
++        r["drawn_nonzero_pixels"] = 0
++        with self.assertRaises(ProbeValidationError):
++            validate_probe_report(r)
++
++        r = _make_fake_rtx_claim()
++        r["provenance"]["hardware_attestation_verified"] = True
++        r["readback_bytes"] = 0
++        with self.assertRaises(ProbeValidationError):
++            validate_probe_report(r)
++
++        # 3. NaN / Inf / negative / string / bool gpu_ms
++        for bad_ms in (float("nan"), float("inf"), float("-inf"), -0.1, "0.45", True, False):
++            r = _make_fake_rtx_claim()
++            r["provenance"]["hardware_attestation_verified"] = True
++            r["gpu_ms"] = bad_ms
++            with self.assertRaises(ProbeValidationError, msg=f"gpu_ms={bad_ms!r}"):
++                validate_probe_report(r)
++
++        # 4. Empty or whitespace renderer
++        for bad_ren in ("", "   ", "\t\n", None):
++            r = _make_fake_rtx_claim()
++            r["renderer"] = bad_ren
++            with self.assertRaises(ProbeValidationError, msg=f"renderer={bad_ren!r}"):
++                validate_probe_report(r)
++
++        # 5. NaN / float / bool / <=0 width or height
++        for bad_w in (float("nan"), 128.0, 128.5, 0, -16, True, "128"):
++            r = _make_fake_rtx_claim()
++            r["width"] = bad_w
++            with self.assertRaises(ProbeValidationError, msg=f"width={bad_w!r}"):
++                validate_probe_report(r)
++
++        # 6. Fractional / bool / <=0 frame count
++        for bad_f in (2.5, 5.0, 0, -3, True, "5"):
++            r = _make_fake_rtx_claim()
++            r["frame_count"] = bad_f
++            with self.assertRaises(ProbeValidationError, msg=f"frame_count={bad_f!r}"):
++                validate_probe_report(r)
++
++        # 7. Truthy / falsy strings for booleans
++        for field in ("compiled", "linked", "fbo_complete", "query_available", "disjoint", "pixels_present"):
++            for bad_b in ("false", "true", "0", "1", 0, 1, None):
++                r = _make_fake_rtx_claim()
++                r[field] = bad_b
++                with self.assertRaises(ProbeValidationError, msg=f"{field}={bad_b!r}"):
++                    validate_probe_report(r)
++
++        # 8. Software renderers (WARP / SwiftShader / llvmpipe / Subzero / softpipe) disguised as hardware
++        for sw in (
++            "Microsoft Basic Render Driver (WARP)",
++            "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)))",
++            "llvmpipe (LLVM 20.1.2, 256 bits)",
++            "softpipe",
++            "Mesa Offscreen Software Rasterizer",
++        ):
++            self.assertTrue(is_software_renderer(sw), msg=sw)
++            r = _make_fake_rtx_claim()
++            r["renderer"] = sw
++            r["unmasked_renderer"] = sw
++            r["provenance"]["renderer"] = sw
++            r["provenance"]["timer_source_renderer"] = sw
++            r["provenance"]["disjoint_source_renderer"] = sw
++            r["provenance"]["hardware_attestation_verified"] = True
++            with self.assertRaises(ProbeValidationError, msg=sw):
++                validate_probe_report(r)
++
++        # 9. Disjoint=True must reject native PASS
++        r = _make_fake_rtx_claim()
++        r["provenance"]["hardware_attestation_verified"] = True
++        r["disjoint"] = True
++        with self.assertRaises(ProbeValidationError):
++            validate_probe_report(r)
++
++        # 10. Mismatched timer/disjoint renderer provenance
++        r = _make_fake_rtx_claim()
++        r["provenance"]["hardware_attestation_verified"] = True
++        r["provenance"]["timer_source_renderer"] = "Other GPU"
++        with self.assertRaises(ProbeValidationError):
++            validate_probe_report(r)
++
++        # 11. Unattested external hardware report stays WAIT_INPUT and activation_allowed=False
++        r = _make_fake_rtx_claim()
++        r["claim_native_hardware"] = False
++        r["native_gpu_status"] = "WAIT_INPUT"
++        r["activation_allowed"] = False
++        out = validate_probe_report(r)
++        self.assertEqual(out["native_gpu_status"], "WAIT_INPUT")
++        self.assertFalse(out["activation_allowed"])
++
++    def test_live_mesa_egl_gles3_probe_and_negative_gl_tests(self) -> None:
++        res = run_egl_probe(self.geom, size=128, frames=3)
++        self.assertEqual(res["classification"], "DISPLAY_ONLY_SOFTWARE")
++        self.assertEqual(res["native_gpu_status"], "WAIT_INPUT")
++        self.assertFalse(res["activation_allowed"])
++        self.assertTrue(res["pixels_differ_between_variants"])
++        for var in ("baseline_empirical", "candidate_smith_ggx"):
++            v = res["variants"][var]
++            self.assertGreater(v["drawn_nonzero_pixels"], 100)
++            self.assertEqual(v["gl_error"], 0)
++            self.assertTrue(v["fbo_complete"])
++            self.assertEqual(v["validation"]["classification"], "DISPLAY_ONLY_SOFTWARE")
++            self.assertEqual(v["validation"]["native_gpu_status"], "WAIT_INPUT")
++        neg = res["negative_gl_tests"]
++        self.assertTrue(neg["broken_shader_compile_rejected"])
++        self.assertTrue(neg["incomplete_fbo_rejected"])
++        self.assertTrue(neg["zero_draw_rejected_empty"])
++
++    def test_live_chromium_webgl2_probe_and_negative_gl_tests(self) -> None:
++        res = run_webgl2_probe(self.geom, size=128, frames=3)
++        self.assertEqual(res["classification"], "DISPLAY_ONLY_SOFTWARE")
++        self.assertEqual(res["native_gpu_status"], "WAIT_INPUT")
++        self.assertFalse(res["activation_allowed"])
++        self.assertTrue(res["pixels_differ_between_variants"])
++        for var in ("baseline_empirical", "candidate_smith_ggx"):
++            v = res["variants"][var]
++            self.assertGreater(v["drawn_nonzero_pixels"], 100)
++            self.assertEqual(v["gl_error"], 0)
++            self.assertTrue(v["fbo_complete"])
++            self.assertEqual(v["validation"]["classification"], "DISPLAY_ONLY_SOFTWARE")
++        self.assertTrue(res["negative_gl_tests"]["broken_shader_compile_rejected"])
++        self.assertTrue(res["negative_gl_tests"]["incomplete_fbo_rejected"])
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/vw_microfacet_440/__init__.py b/tools/vw_microfacet_440/__init__.py
+new file mode 100644
+index 0000000..9674c9b
+--- /dev/null
++++ b/tools/vw_microfacet_440/__init__.py
+@@ -0,0 +1,31 @@
++"""VW-440 standalone microfacet shader cost analysis and GL probe validator."""
++
++from .probe_validator import (
++    GL_FRAMEBUFFER_COMPLETE,
++    ProbeValidationError,
++    is_software_renderer,
++    validate_probe_report,
++)
++from .shaders import (
++    BASELINE_FS,
++    BASELINE_VS,
++    BROKEN_FS,
++    SMITH_GGX_FS,
++    SMITH_GGX_VS,
++    analyze_shader_cost,
++    compare_shader_costs,
++)
++
++__all__ = [
++    "BASELINE_FS",
++    "BASELINE_VS",
++    "BROKEN_FS",
++    "GL_FRAMEBUFFER_COMPLETE",
++    "SMITH_GGX_FS",
++    "SMITH_GGX_VS",
++    "ProbeValidationError",
++    "analyze_shader_cost",
++    "compare_shader_costs",
++    "is_software_renderer",
++    "validate_probe_report",
++]
+diff --git a/tools/vw_microfacet_440/__main__.py b/tools/vw_microfacet_440/__main__.py
+new file mode 100644
+index 0000000..37001f2
+--- /dev/null
++++ b/tools/vw_microfacet_440/__main__.py
+@@ -0,0 +1,37 @@
++"""CLI entrypoint: python3 -B -m tools.vw_microfacet_440 [--repo .] [--mode all|egl|webgl2|cost]."""
++
++import argparse
++import json
++import sys
++from pathlib import Path
++
++from .run_probe import run_combined_probe
++from .shaders import compare_shader_costs
++
++
++def main() -> int:
++    ap = argparse.ArgumentParser(description="VW-440 microfacet shader cost & capability probe")
++    ap.add_argument("--repo", default=".")
++    ap.add_argument("--mode", choices=("all", "egl", "webgl2", "cost"), default="all")
++    ap.add_argument("--size", type=int, default=128)
++    ap.add_argument("--frames", type=int, default=5)
++    ap.add_argument("--out", default=None)
++    args = ap.parse_args()
++
++    repo = Path(args.repo).resolve()
++    if args.mode == "cost":
++        res = {"task": "VW-440", "mode": "cost", "shader_cost": compare_shader_costs(repo)}
++    else:
++        res = run_combined_probe(repo, mode=args.mode, size=args.size, frames=args.frames)
++    text = json.dumps(res, indent=2, ensure_ascii=False) + "\n"
++    if args.out:
++        out_p = Path(args.out).resolve()
++        out_p.parent.mkdir(parents=True, exist_ok=True)
++        out_p.write_text(text, encoding="utf-8")
++    else:
++        sys.stdout.write(text)
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/vw_microfacet_440/capture_geometry.mjs b/tools/vw_microfacet_440/capture_geometry.mjs
+new file mode 100644
+index 0000000..36effaa
+--- /dev/null
++++ b/tools/vw_microfacet_440/capture_geometry.mjs
+@@ -0,0 +1,128 @@
++// VW-440 standalone real building geometry exporter (Node >= 22.15).
++// Exports real baked vertex/index arrays from nw_01 (planDistrict(11, 5)) with pinned source checks.
++// Zero cross-imports from sibling VW-434 or VW-441 tools.
++import { createHash } from 'node:crypto';
++import { readFileSync } from 'node:fs';
++import { registerHooks } from 'node:module';
++import { resolve } from 'node:path';
++import { pathToFileURL } from 'node:url';
++
++const BASELINE_COMMIT = '10a9fb36c11c9680e0d15a9a3065eeae7227d437';
++const PINNED = {
++  'web/tw-buildings/city/district.mjs': { bytes: 11707, sha256: 'fa773f56c3b01a8238d0ec62a96495f675eb2024253fb522bdc325456fc3b56d' },
++  'web/tw-buildings/city/grammar.mjs': { bytes: 40184, sha256: '7dbf45b76f875f3e8fa5768120f39d9265b8b483b97b69594f2cd662760107fd' },
++  'web/tw-buildings/city/palette.mjs': { bytes: 5935, sha256: '5f85f9d266f2af1412486e9090f408dd0d470ef4269aead41ba77050bd43a693' },
++  'web/tw-buildings/city/bake.mjs': { bytes: 11886, sha256: '5d13ca2def918ee7951048d3e3ecb5a2432212daddc71a434ec523d11911e729' },
++  'web/tw-buildings/city/light.mjs': { bytes: 1857, sha256: 'c7ad38713f35769d197c218e8892c560c6553c3f21c9f14a4b43432d8be1b1dd' },
++  'web/tw-buildings/city/shaders.mjs': { bytes: 17542, sha256: 'db1f5d6035757fd4a8b89bc9f71c1177390301655e6a5a49729dd864c6ab6723' },
++  'web/tw-buildings/finish/rng.mjs': { bytes: 1493, sha256: 'b1d49972b18d059168288c1a5e97265fabe778bce3b518a1e0ea746438372151' },
++  'web/vendor/three/build/three.module.min.js': { bytes: 338908, sha256: 'e2b5ee6bccd38fd6d8a2428546b83c5f2426d84b152ef82be8055556e3b40eb6' },
++};
++
++const root = resolve(process.argv[2] ?? '.');
++const sha256Hex = (b) => createHash('sha256').update(b).digest('hex');
++
++const verified = {};
++for (const [rel, exp] of Object.entries(PINNED)) {
++  const buf = readFileSync(resolve(root, rel));
++  const h = sha256Hex(buf);
++  if (buf.length !== exp.bytes || h !== exp.sha256) {
++    throw new Error(`Pinned source mismatch: ${rel}`);
++  }
++  verified[rel] = { bytes: buf.length, sha256: h };
++}
++
++registerHooks({
++  resolve(specifier, context, next) {
++    if (specifier === 'three') {
++      return {
++        url: pathToFileURL(resolve(root, 'web/vendor/three/build/three.module.min.js')).href,
++        format: 'module',
++        shortCircuit: true,
++      };
++    }
++    return next(specifier, context);
++  },
++});
++
++const imp = (rel) => import(pathToFileURL(resolve(root, rel)).href);
++const { planDistrict } = await imp('web/tw-buildings/city/district.mjs');
++const { generateBuilding } = await imp('web/tw-buildings/city/grammar.mjs');
++const { bakeSector } = await imp('web/tw-buildings/city/bake.mjs');
++const { CITY_PRESETS } = await imp('web/tw-buildings/city/light.mjs');
++
++const seed = 11;
++const district = planDistrict(seed, 5);
++const lot = district.lots[0];
++const bldg = generateBuilding(lot, seed);
++
++// Select real baked parts spanning concrete, cladding, metal, glass
++const baked = bakeSector(bldg.parts, { keyColors: bldg.paletteColors, owner: bldg.id });
++const g = baked.geometry;
++const pos = Array.from(g.getAttribute('position').array);
++const nor = Array.from(g.getAttribute('normal').array);
++const col = Array.from(g.getAttribute('aCol').array);
++const uv = Array.from(g.getAttribute('aUv').array);
++const sem = Array.from(g.getAttribute('aSem').array);
++const indices = Array.from(g.getIndex().array);
++
++// Find a real metal part for tight material probe verification too
++const metalRange = baked.ranges.find((r) => r.sem === 2);
++if (!metalRange) throw new Error('No real metal range found in nw_01');
++const metalPart = bldg.parts.find((p) => p.id === metalRange.id);
++const metalBaked = bakeSector([metalPart], { keyColors: bldg.paletteColors, owner: bldg.id });
++const mg = metalBaked.geometry;
++
++const f32Sha = (arr) => sha256Hex(Buffer.from(new Float32Array(arr).buffer));
++const u32Sha = (arr) => sha256Hex(Buffer.from(new Uint32Array(arr).buffer));
++
++const out = {
++  schema: 'vw-440-baked-geometry-v1',
++  baseline_commit: BASELINE_COMMIT,
++  verified_sources: verified,
++  seed,
++  lot_id: lot.id,
++  building_id: bldg.id,
++  archetype: lot.archetype,
++  presets: CITY_PRESETS,
++  full_building: {
++    part_count: bldg.parts.length,
++    vertex_count: pos.length / 3,
++    tri_count: indices.length / 3,
++    aabb: baked.aabb,
++    center: baked.center,
++    pos,
++    nor,
++    aCol: col,
++    aUv: uv,
++    aSem: sem,
++    indices,
++    hashes: {
++      pos_sha256: f32Sha(pos),
++      nor_sha256: f32Sha(nor),
++      aCol_sha256: f32Sha(col),
++      aUv_sha256: f32Sha(uv),
++      aSem_sha256: f32Sha(sem),
++      indices_sha256: u32Sha(indices),
++    },
++  },
++  metal_part: {
++    member_id: metalPart.id,
++    role: metalPart.role,
++    sem: metalRange.sem,
++    vertex_count: mg.getAttribute('position').count,
++    tri_count: mg.getIndex().count / 3,
++    aabb: metalBaked.aabb,
++    center: metalBaked.center,
++    pos: Array.from(mg.getAttribute('position').array),
++    nor: Array.from(mg.getAttribute('normal').array),
++    aCol: Array.from(mg.getAttribute('aCol').array),
++    aUv: Array.from(mg.getAttribute('aUv').array),
++    aSem: Array.from(mg.getAttribute('aSem').array),
++    indices: Array.from(mg.getIndex().array),
++  },
++};
++
++g.dispose();
++mg.dispose();
++process.stdout.write(JSON.stringify(out) + '\n');
+diff --git a/tools/vw_microfacet_440/probe_validator.py b/tools/vw_microfacet_440/probe_validator.py
+new file mode 100644
+index 0000000..ac72707
+--- /dev/null
++++ b/tools/vw_microfacet_440/probe_validator.py
+@@ -0,0 +1,262 @@
++"""Strict counterexample-proof GL capability & cost probe validator for VW-440.
++
++Rejects every review-identified spoof:
++- Self-reported RTX/hardware claims with missing or zero-byte pixels
++- NaN / Inf / negative / string / bool GPU ms or CPU ms
++- Empty or whitespace-only renderer / vendor strings
++- NaN / non-int / <=0 width or height
++- Fractional / bool / <=0 frame counts
++- Truthy strings ("false", "0", "yes", "true") for boolean flags
++- Software renderers (WARP, SwiftShader, llvmpipe, softpipe, Subzero) disguised as native hardware
++- Missing or mismatched same-source renderer provenance for timer query and disjoint flag
++"""
++
++from __future__ import annotations
++
++import math
++import re
++from typing import Any
++
++GL_FRAMEBUFFER_COMPLETE = 0x8CD5
++
++_SOFTWARE_RENDERER_RE = re.compile(
++    r"(llvmpipe|softpipe|swrast|swiftshader|subzero|lavapipe|microsoft\s+basic\s+render|"
++    r"\bwarp\b|software\s+raster|mesa\s+offscreen|headless|null\s+renderer|dummy|mock|"
++    r"emulator|unknown|generic|^n/?a$|^none$|\bcpu\b)",
++    re.IGNORECASE,
++)
++
++
++class ProbeValidationError(ValueError):
++    """Raised when a capability or shader cost probe report violates integrity rules."""
++
++
++def _require_bool(val: Any, name: str) -> bool:
++    if type(val) is not bool:
++        raise ProbeValidationError(f"strict_bool_required: {name} got {type(val).__name__}={val!r}")
++    return val
++
++
++def _require_pos_int(val: Any, name: str) -> int:
++    if type(val) is not int or val <= 0:
++        raise ProbeValidationError(f"strict_pos_int_required: {name} got {type(val).__name__}={val!r}")
++    return val
++
++
++def _require_nonneg_int(val: Any, name: str) -> int:
++    if type(val) is not int or val < 0:
++        raise ProbeValidationError(f"strict_nonneg_int_required: {name} got {type(val).__name__}={val!r}")
++    return val
++
++
++def _require_finite_nonneg_float(val: Any, name: str) -> float:
++    if isinstance(val, bool) or not isinstance(val, (int, float)):
++        raise ProbeValidationError(f"strict_finite_nonneg_float_required: {name} got {type(val).__name__}={val!r}")
++    fv = float(val)
++    if not math.isfinite(fv) or fv < 0.0:
++        raise ProbeValidationError(f"invalid_float_value: {name}={val!r}")
++    return fv
++
++
++def _require_nonempty_str(val: Any, name: str) -> str:
++    if not isinstance(val, str) or not val.strip():
++        raise ProbeValidationError(f"nonempty_str_required: {name} got {val!r}")
++    return val.strip()
++
++
++def _require_sha256(val: Any, name: str) -> str:
++    if not isinstance(val, str) or len(val) != 64 or not all(c in "0123456789abcdef" for c in val):
++        raise ProbeValidationError(f"invalid_sha256: {name} got {val!r}")
++    return val
++
++
++def is_software_renderer(name: str | None) -> bool:
++    if not name or not isinstance(name, str) or not name.strip():
++        return True
++    return bool(_SOFTWARE_RENDERER_RE.search(name.strip()))
++
++
++def validate_probe_report(report: dict[str, Any]) -> dict[str, Any]:
++    """Validate a probe report strictly and determine honest classification."""
++    if not isinstance(report, dict) or not report:
++        raise ProbeValidationError("empty_or_invalid_probe_report")
++
++    renderer = _require_nonempty_str(report.get("renderer"), "renderer")
++    vendor = _require_nonempty_str(report.get("vendor"), "vendor")
++    gl_version = _require_nonempty_str(report.get("gl_version"), "gl_version")
++    glsl_version = _require_nonempty_str(report.get("glsl_version"), "glsl_version")
++    precision = _require_nonempty_str(report.get("precision"), "precision")
++    unmasked_raw = report.get("unmasked_renderer")
++    unmasked = _require_nonempty_str(unmasked_raw, "unmasked_renderer") if unmasked_raw is not None else renderer
++
++    width = _require_pos_int(report.get("width"), "width")
++    height = _require_pos_int(report.get("height"), "height")
++    channels = _require_pos_int(report.get("channels", 4), "channels")
++    bytes_per_ch = _require_pos_int(report.get("bytes_per_channel", 1), "bytes_per_channel")
++    if channels != 4 or bytes_per_ch not in (1, 4):
++        raise ProbeValidationError(f"unsupported_pixel_format: channels={channels} bpc={bytes_per_ch}")
++
++    frame_count = _require_pos_int(report.get("frame_count"), "frame_count")
++    measured_frames = _require_pos_int(report.get("measured_frames"), "measured_frames")
++    if measured_frames > frame_count:
++        raise ProbeValidationError(f"measured_frames_exceeds_frame_count: {measured_frames} > {frame_count}")
++
++    compiled = _require_bool(report.get("compiled"), "compiled")
++    linked = _require_bool(report.get("linked"), "linked")
++    fbo_complete = _require_bool(report.get("fbo_complete"), "fbo_complete")
++    fbo_status = _require_nonneg_int(report.get("fbo_status"), "fbo_status")
++    gl_error = _require_nonneg_int(report.get("gl_error"), "gl_error")
++
++    if not compiled or not linked:
++        raise ProbeValidationError("shader_compile_or_link_failed")
++    if not fbo_complete or fbo_status != GL_FRAMEBUFFER_COMPLETE:
++        raise ProbeValidationError(f"incomplete_fbo: complete={fbo_complete} status=0x{fbo_status:x}")
++    if gl_error != 0:
++        raise ProbeValidationError(f"nonzero_gl_error: {gl_error}")
++
++    # Pixel readback completeness
++    pixels_present = _require_bool(report.get("pixels_present"), "pixels_present")
++    expected_pixels = width * height
++    expected_bytes = expected_pixels * channels * bytes_per_ch
++    pixel_count = _require_nonneg_int(report.get("pixel_count"), "pixel_count")
++    readback_bytes = _require_nonneg_int(report.get("readback_bytes"), "readback_bytes")
++    drawn_nonzero_pixels = _require_nonneg_int(report.get("drawn_nonzero_pixels"), "drawn_nonzero_pixels")
++
++    if not pixels_present or pixel_count != expected_pixels or readback_bytes != expected_bytes:
++        raise ProbeValidationError(
++            f"invalid_or_missing_pixels: present={pixels_present} count={pixel_count}/{expected_pixels} "
++            f"bytes={readback_bytes}/{expected_bytes}"
++        )
++    if drawn_nonzero_pixels <= 0 or drawn_nonzero_pixels > expected_pixels:
++        raise ProbeValidationError(f"zero_or_out_of_range_drawn_pixels: {drawn_nonzero_pixels}")
++    pixels_sha256 = _require_sha256(report.get("pixels_sha256"), "pixels_sha256")
++
++    # Timer query & disjoint checks
++    query_available = _require_bool(report.get("query_available"), "query_available")
++    disjoint = _require_bool(report.get("disjoint"), "disjoint")
++
++    cpu_submit_ms = _require_finite_nonneg_float(report.get("cpu_submit_ms"), "cpu_submit_ms")
++    sw_raster_raw = report.get("software_raster_ms")
++    software_raster_ms = (
++        _require_finite_nonneg_float(sw_raster_raw, "software_raster_ms")
++        if sw_raster_raw is not None
++        else None
++    )
++
++    gpu_ms_raw = report.get("gpu_ms")
++    gpu_samples_raw = report.get("gpu_samples_ms")
++    gpu_ms: float | None = None
++    if gpu_ms_raw is not None:
++        # Always validate gpu_ms type/range even when software/disjoint!
++        gpu_ms = _require_finite_nonneg_float(gpu_ms_raw, "gpu_ms")
++
++    validated_samples: list[float] = []
++    if gpu_samples_raw is not None:
++        if not isinstance(gpu_samples_raw, list):
++            raise ProbeValidationError("gpu_samples_ms_must_be_list")
++        for i, v in enumerate(gpu_samples_raw):
++            validated_samples.append(_require_finite_nonneg_float(v, f"gpu_samples_ms[{i}]"))
++
++    # Same-source provenance check
++    prov = report.get("provenance")
++    if not isinstance(prov, dict):
++        raise ProbeValidationError("missing_provenance")
++    ctx_source = _require_nonempty_str(prov.get("context_source"), "provenance.context_source")
++    if ctx_source not in ("live_egl_gles3", "live_webgl2_chromium", "live_native_gl"):
++        raise ProbeValidationError(f"invalid_context_source: {ctx_source}")
++    prov_renderer = _require_nonempty_str(prov.get("renderer"), "provenance.renderer")
++    timer_src_renderer = _require_nonempty_str(prov.get("timer_source_renderer"), "provenance.timer_source_renderer")
++    disjoint_src_renderer = _require_nonempty_str(prov.get("disjoint_source_renderer"), "provenance.disjoint_source_renderer")
++    if not (prov_renderer == renderer and timer_src_renderer == renderer and disjoint_src_renderer == renderer):
++        raise ProbeValidationError(
++            f"mismatched_renderer_provenance: report={renderer!r} prov={prov_renderer!r} "
++            f"timer={timer_src_renderer!r} disjoint={disjoint_src_renderer!r}"
++        )
++
++    is_sw = is_software_renderer(renderer) or is_software_renderer(unmasked) or is_software_renderer(vendor)
++    if ctx_source in ("live_egl_gles3", "live_webgl2_chromium") and is_sw:
++        pass
++    elif is_sw:
++        # Software renderer claiming live_native_gl is rejected
++        raise ProbeValidationError(f"software_renderer_disguised_as_native: {renderer} / {unmasked}")
++
++    claims_native = (
++        report.get("claim_native_hardware") is True
++        or report.get("native_gpu_status") == "PASS"
++        or report.get("activation_allowed") is True
++    )
++    if claims_native:
++        if is_sw:
++            raise ProbeValidationError(f"native_claim_with_software_renderer: {renderer} / {unmasked}")
++        if ctx_source != "live_native_gl":
++            raise ProbeValidationError(f"native_claim_with_non_native_context: {ctx_source}")
++        if not query_available or disjoint or gpu_ms is None or len(validated_samples) != measured_frames:
++            raise ProbeValidationError(
++                f"native_claim_without_valid_timer_query: avail={query_available} disjoint={disjoint} "
++                f"gpu_ms={gpu_ms} samples={len(validated_samples)}/{measured_frames}"
++            )
++        if prov.get("hardware_attestation_verified") is not True:
++            raise ProbeValidationError("native_claim_missing_live_hardware_attestation")
++
++    if query_available and not disjoint and validated_samples:
++        if len(validated_samples) != measured_frames:
++            raise ProbeValidationError(f"gpu_samples_length_mismatch: {len(validated_samples)} != {measured_frames}")
++        if gpu_ms is not None:
++            sorted_s = sorted(validated_samples)
++            mid = len(sorted_s) // 2
++            med = sorted_s[mid] if len(sorted_s) % 2 == 1 else 0.5 * (sorted_s[mid - 1] + sorted_s[mid])
++            mean = sum(sorted_s) / len(sorted_s)
++            if abs(gpu_ms - med) > max(1e-3, med * 0.05) and abs(gpu_ms - mean) > max(1e-3, mean * 0.05):
++                raise ProbeValidationError(f"gpu_ms_inconsistent_with_samples: gpu_ms={gpu_ms} med={med} mean={mean}")
++
++    if is_sw:
++        return {
++            "valid": True,
++            "classification": "DISPLAY_ONLY_SOFTWARE",
++            "is_software_renderer": True,
++            "native_gpu_status": "WAIT_INPUT",
++            "activation_allowed": False,
++            "renderer": renderer,
++            "unmasked_renderer": unmasked,
++            "pixels_sha256": pixels_sha256,
++            "cpu_submit_ms": cpu_submit_ms,
++            "software_raster_ms": software_raster_ms,
++            "native_gpu_ms": "WAIT_INPUT",
++            "query_available": query_available,
++            "disjoint": disjoint,
++        }
++
++    # Even syntactically valid external hardware reports without live attestation stay WAIT_INPUT
++    attested = prov.get("hardware_attestation_verified") is True and ctx_source == "live_native_gl"
++    if not attested:
++        return {
++            "valid": True,
++            "classification": "UNATTESTED_EXTERNAL_REPORT",
++            "is_software_renderer": False,
++            "native_gpu_status": "WAIT_INPUT",
++            "activation_allowed": False,
++            "renderer": renderer,
++            "unmasked_renderer": unmasked,
++            "pixels_sha256": pixels_sha256,
++            "cpu_submit_ms": cpu_submit_ms,
++            "software_raster_ms": software_raster_ms,
++            "native_gpu_ms": "WAIT_INPUT",
++            "query_available": query_available,
++            "disjoint": disjoint,
++        }
++
++    return {
++        "valid": True,
++        "classification": "NATIVE_HARDWARE_ATTESTED",
++        "is_software_renderer": False,
++        "native_gpu_status": "PASS",
++        "activation_allowed": True,
++        "renderer": renderer,
++        "unmasked_renderer": unmasked,
++        "pixels_sha256": pixels_sha256,
++        "cpu_submit_ms": cpu_submit_ms,
++        "software_raster_ms": software_raster_ms,
++        "native_gpu_ms": gpu_ms,
++        "query_available": query_available,
++        "disjoint": disjoint,
++    }
+diff --git a/tools/vw_microfacet_440/run_probe.py b/tools/vw_microfacet_440/run_probe.py
+new file mode 100644
+index 0000000..04c8eb4
+--- /dev/null
++++ b/tools/vw_microfacet_440/run_probe.py
+@@ -0,0 +1,821 @@
++"""Live software GL probes (Playwright Chromium WebGL2 + Mesa EGL/GLES 3.2) for VW-440.
++
++Strictly labels software rasterizers (SwiftShader / llvmpipe) as DISPLAY_ONLY_SOFTWARE
++with native_gpu_status='WAIT_INPUT' and activation_allowed=False.
++Includes real negative GL tests: shader compile failure, incomplete FBO, zero-pixel draw.
++"""
++
++from __future__ import annotations
++
++import ctypes as ct
++import hashlib
++import json
++import math
++import struct
++import subprocess
++import time
++from pathlib import Path
++from typing import Any
++
++from .probe_validator import GL_FRAMEBUFFER_COMPLETE, validate_probe_report
++from .shaders import (
++    BASELINE_FS,
++    BASELINE_VS,
++    BROKEN_FS,
++    SMITH_GGX_FS,
++    SMITH_GGX_VS,
++    compare_shader_costs,
++)
++
++# OpenGL / EGL constants
++EGL_PLATFORM_SURFACELESS_MESA = 0x31DD
++EGL_SURFACE_TYPE = 0x3033
++EGL_PBUFFER_BIT = 0x0001
++EGL_RENDERABLE_TYPE = 0x3040
++EGL_OPENGL_ES3_BIT = 0x0040
++EGL_RED_SIZE = 0x3024
++EGL_GREEN_SIZE = 0x3023
++EGL_BLUE_SIZE = 0x3022
++EGL_DEPTH_SIZE = 0x3025
++EGL_WIDTH = 0x3057
++EGL_HEIGHT = 0x3056
++EGL_CONTEXT_CLIENT_VERSION = 0x3098
++EGL_NONE = 0x3038
++
++GL_VENDOR = 0x1F00
++GL_RENDERER = 0x1F01
++GL_VERSION = 0x1F02
++GL_EXTENSIONS = 0x1F03
++GL_SHADING_LANGUAGE_VERSION = 0x8B8C
++GL_VERTEX_SHADER = 0x8B31
++GL_FRAGMENT_SHADER = 0x8B30
++GL_COMPILE_STATUS = 0x8B81
++GL_LINK_STATUS = 0x8B82
++GL_ARRAY_BUFFER = 0x8892
++GL_ELEMENT_ARRAY_BUFFER = 0x8893
++GL_STATIC_DRAW = 0x88E4
++GL_FLOAT = 0x1406
++GL_UNSIGNED_INT = 0x1405
++GL_TRIANGLES = 0x0004
++GL_TEXTURE_2D = 0x0DE1
++GL_RGBA = 0x1908
++GL_RGBA32F = 0x8814
++GL_UNSIGNED_BYTE = 0x1401
++GL_TEXTURE_MIN_FILTER = 0x2801
++GL_TEXTURE_MAG_FILTER = 0x2800
++GL_NEAREST = 0x2600
++GL_FRAMEBUFFER = 0x8D40
++GL_RENDERBUFFER = 0x8D41
++GL_DEPTH_COMPONENT24 = 0x81A6
++GL_COLOR_ATTACHMENT0 = 0x8CE0
++GL_DEPTH_ATTACHMENT = 0x8D00
++GL_COLOR_BUFFER_BIT = 0x4000
++GL_DEPTH_BUFFER_BIT = 0x0100
++GL_DEPTH_TEST = 0x0B71
++GL_CULL_FACE = 0x0B44
++GL_TIME_ELAPSED_EXT = 0x88BF
++GL_QUERY_RESULT_EXT = 0x8866
++GL_QUERY_RESULT_AVAILABLE_EXT = 0x8867
++GL_GPU_DISJOINT_EXT = 0x8FBB
++
++
++def _perspective(fovy_deg: float, aspect: float, near: float, far: float) -> list[float]:
++    f = 1.0 / math.tan(math.radians(fovy_deg) * 0.5)
++    nf = 1.0 / (near - far)
++    # Column-major OpenGL
++    return [
++        f / aspect, 0.0, 0.0, 0.0,
++        0.0, f, 0.0, 0.0,
++        0.0, 0.0, (far + near) * nf, -1.0,
++        0.0, 0.0, 2.0 * far * near * nf, 0.0,
++    ]
++
++
++def _look_at(eye: list[float], target: list[float], up: list[float]) -> list[float]:
++    fx, fy, fz = target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]
++    fl = math.sqrt(fx * fx + fy * fy + fz * fz)
++    f = (fx / fl, fy / fl, fz / fl)
++    sx = f[1] * up[2] - f[2] * up[1]
++    sy = f[2] * up[0] - f[0] * up[2]
++    sz = f[0] * up[1] - f[1] * up[0]
++    sl = math.sqrt(sx * sx + sy * sy + sz * sz)
++    s = (sx / sl, sy / sl, sz / sl)
++    u = (
++        s[1] * f[2] - s[2] * f[1],
++        s[2] * f[0] - s[0] * f[2],
++        s[0] * f[1] - s[1] * f[0],
++    )
++    # Column-major OpenGL
++    return [
++        s[0], u[0], -f[0], 0.0,
++        s[1], u[1], -f[1], 0.0,
++        s[2], u[2], -f[2], 0.0,
++        -(s[0] * eye[0] + s[1] * eye[1] + s[2] * eye[2]),
++        -(u[0] * eye[0] + u[1] * eye[1] + u[2] * eye[2]),
++        (f[0] * eye[0] + f[1] * eye[1] + f[2] * eye[2]),
++        1.0,
++    ]
++
++
++def export_geometry(repo_root: Path) -> dict[str, Any]:
++    script = Path(__file__).resolve().parent / "capture_geometry.mjs"
++    proc = subprocess.run(["node", str(script), str(repo_root)], capture_output=True, text=True, timeout=60)
++    if proc.returncode != 0:
++        raise RuntimeError(f"capture_geometry.mjs failed: {proc.stderr.strip()}")
++    return json.loads(proc.stdout)
++
++
++def run_egl_probe(geom_data: dict[str, Any], *, size: int = 128, frames: int = 5) -> dict[str, Any]:
++    """Run real Mesa EGL / GLES 3.2 RGBA32F probe on real baked nw_01 geometry."""
++    lib_egl = ct.CDLL("libEGL.so.1")
++    lib_gl = ct.CDLL("libGLESv2.so.2")
++    P, I, U, F, B, S = ct.c_void_p, ct.c_int, ct.c_uint, ct.c_float, ct.c_ubyte, ct.c_char_p
++    U64 = ct.c_uint64
++
++    def bind(lib: Any, name: str, rest: Any, *args: Any) -> Any:
++        f = getattr(lib, name)
++        f.restype = rest
++        f.argtypes = list(args)
++        return f
++
++    def bind_ptr(ptr: int, rest: Any, *args: Any) -> Any:
++        return ct.CFUNCTYPE(rest, *args)(ptr)
++
++    egl_get_plat = bind(lib_egl, "eglGetPlatformDisplay", P, U, P, P)
++    egl_init = bind(lib_egl, "eglInitialize", U, P, P, P)
++    egl_choose = bind(lib_egl, "eglChooseConfig", U, P, P, P, I, P)
++    egl_pb = bind(lib_egl, "eglCreatePbufferSurface", P, P, P, P)
++    egl_ctx = bind(lib_egl, "eglCreateContext", P, P, P, P, P)
++    egl_mc = bind(lib_egl, "eglMakeCurrent", U, P, P, P, P)
++    egl_proc = bind(lib_egl, "eglGetProcAddress", P, S)
++    egl_del_ctx = bind(lib_egl, "eglDestroyContext", U, P, P)
++    egl_del_surf = bind(lib_egl, "eglDestroySurface", U, P, P)
++    egl_term = bind(lib_egl, "eglTerminate", U, P)
++
++    dpy = egl_get_plat(EGL_PLATFORM_SURFACELESS_MESA, None, None)
++    maj, minv = I(), I()
++    assert egl_init(dpy, ct.byref(maj), ct.byref(minv))
++    cfg, num = P(), I()
++    cfg_attr = (I * 13)(EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_DEPTH_SIZE, 24, EGL_NONE)
++    assert egl_choose(dpy, cfg_attr, ct.byref(cfg), 1, ct.byref(num)) and num.value > 0
++    surf = egl_pb(dpy, cfg, (I * 5)(EGL_WIDTH, size, EGL_HEIGHT, size, EGL_NONE))
++    ctx = egl_ctx(dpy, cfg, None, (I * 3)(EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE))
++    assert surf and ctx and egl_mc(dpy, surf, surf, ctx)
++
++    try:
++        glGetString = bind(lib_gl, "glGetString", S, U)
++        glGetError = bind(lib_gl, "glGetError", U)
++        glGetIntegerv = bind(lib_gl, "glGetIntegerv", None, U, P)
++        glCreateShader = bind(lib_gl, "glCreateShader", U, U)
++        glShaderSource = bind(lib_gl, "glShaderSource", None, U, I, P, P)
++        glCompileShader = bind(lib_gl, "glCompileShader", None, U)
++        glGetShaderiv = bind(lib_gl, "glGetShaderiv", None, U, U, P)
++        glGetShaderInfoLog = bind(lib_gl, "glGetShaderInfoLog", None, U, I, P, P)
++        glDeleteShader = bind(lib_gl, "glDeleteShader", None, U)
++        glCreateProgram = bind(lib_gl, "glCreateProgram", U)
++        glAttachShader = bind(lib_gl, "glAttachShader", None, U, U)
++        glLinkProgram = bind(lib_gl, "glLinkProgram", None, U)
++        glGetProgramiv = bind(lib_gl, "glGetProgramiv", None, U, U, P)
++        glDeleteProgram = bind(lib_gl, "glDeleteProgram", None, U)
++        glUseProgram = bind(lib_gl, "glUseProgram", None, U)
++        glGetUniformLocation = bind(lib_gl, "glGetUniformLocation", I, U, S)
++        glGetAttribLocation = bind(lib_gl, "glGetAttribLocation", I, U, S)
++        glUniformMatrix4fv = bind(lib_gl, "glUniformMatrix4fv", None, I, I, B, P)
++        glUniform3f = bind(lib_gl, "glUniform3f", None, I, F, F, F)
++        glUniform1f = bind(lib_gl, "glUniform1f", None, I, F)
++        glUniform1i = bind(lib_gl, "glUniform1i", None, I, I)
++        glGenBuffers = bind(lib_gl, "glGenBuffers", None, I, P)
++        glBindBuffer = bind(lib_gl, "glBindBuffer", None, U, U)
++        glBufferData = bind(lib_gl, "glBufferData", None, U, ct.c_ssize_t, P, U)
++        glDeleteBuffers = bind(lib_gl, "glDeleteBuffers", None, I, P)
++        glEnableVertexAttribArray = bind(lib_gl, "glEnableVertexAttribArray", None, U)
++        glVertexAttribPointer = bind(lib_gl, "glVertexAttribPointer", None, U, I, U, B, I, P)
++        glGenFramebuffers = bind(lib_gl, "glGenFramebuffers", None, I, P)
++        glBindFramebuffer = bind(lib_gl, "glBindFramebuffer", None, U, U)
++        glFramebufferTexture2D = bind(lib_gl, "glFramebufferTexture2D", None, U, U, U, U, I)
++        glFramebufferRenderbuffer = bind(lib_gl, "glFramebufferRenderbuffer", None, U, U, U, U)
++        glCheckFramebufferStatus = bind(lib_gl, "glCheckFramebufferStatus", U, U)
++        glDeleteFramebuffers = bind(lib_gl, "glDeleteFramebuffers", None, I, P)
++        glGenTextures = bind(lib_gl, "glGenTextures", None, I, P)
++        glBindTexture = bind(lib_gl, "glBindTexture", None, U, U)
++        glTexImage2D = bind(lib_gl, "glTexImage2D", None, U, I, I, I, I, I, U, U, P)
++        glTexParameteri = bind(lib_gl, "glTexParameteri", None, U, U, I)
++        glDeleteTextures = bind(lib_gl, "glDeleteTextures", None, I, P)
++        glGenRenderbuffers = bind(lib_gl, "glGenRenderbuffers", None, I, P)
++        glBindRenderbuffer = bind(lib_gl, "glBindRenderbuffer", None, U, U)
++        glRenderbufferStorage = bind(lib_gl, "glRenderbufferStorage", None, U, U, I, I)
++        glDeleteRenderbuffers = bind(lib_gl, "glDeleteRenderbuffers", None, I, P)
++        glViewport = bind(lib_gl, "glViewport", None, I, I, I, I)
++        glClearColor = bind(lib_gl, "glClearColor", None, F, F, F, F)
++        glClear = bind(lib_gl, "glClear", None, U)
++        glEnable = bind(lib_gl, "glEnable", None, U)
++        glDrawElements = bind(lib_gl, "glDrawElements", None, U, I, U, P)
++        glFinish = bind(lib_gl, "glFinish", None)
++        glReadPixels = bind(lib_gl, "glReadPixels", None, I, I, I, I, U, U, P)
++
++        vendor = (glGetString(GL_VENDOR) or b"").decode("utf-8", errors="replace")
++        renderer = (glGetString(GL_RENDERER) or b"").decode("utf-8", errors="replace")
++        version = (glGetString(GL_VERSION) or b"").decode("utf-8", errors="replace")
++        glsl_ver = (glGetString(GL_SHADING_LANGUAGE_VERSION) or b"").decode("utf-8", errors="replace")
++        exts = (glGetString(GL_EXTENSIONS) or b"").decode("utf-8", errors="replace")
++        has_timer = "EXT_disjoint_timer_query" in exts
++
++        gen_q_p = egl_proc(b"glGenQueriesEXT")
++        beg_q_p = egl_proc(b"glBeginQueryEXT")
++        end_q_p = egl_proc(b"glEndQueryEXT")
++        get_q64_p = egl_proc(b"glGetQueryObjectui64vEXT")
++        get_qu_p = egl_proc(b"glGetQueryObjectuivEXT")
++        del_q_p = egl_proc(b"glDeleteQueriesEXT")
++        timer_ok = has_timer and all((gen_q_p, beg_q_p, end_q_p, get_q64_p, get_qu_p, del_q_p))
++        if timer_ok:
++            glGenQueriesEXT = bind_ptr(gen_q_p, None, I, P)
++            glBeginQueryEXT = bind_ptr(beg_q_p, None, U, U)
++            glEndQueryEXT = bind_ptr(end_q_p, None, U)
++            glGetQueryObjectui64vEXT = bind_ptr(get_q64_p, None, U, U, P)
++            glGetQueryObjectuivEXT = bind_ptr(get_qu_p, None, U, U, P)
++            glDeleteQueriesEXT = bind_ptr(del_q_p, None, I, P)
++
++        def compile_shader(kind: int, src: str) -> tuple[int, bool, str]:
++            sid = glCreateShader(kind)
++            csrc = S(src.encode("utf-8"))
++            glShaderSource(sid, 1, ct.byref(csrc), None)
++            glCompileShader(sid)
++            ok = I(0)
++            glGetShaderiv(sid, GL_COMPILE_STATUS, ct.byref(ok))
++            log_buf = ct.create_string_buffer(4096)
++            glGetShaderInfoLog(sid, 4096, None, log_buf)
++            return sid, bool(ok.value), log_buf.value.decode("utf-8", errors="replace").strip()
++
++        def build_program(vs_src: str, fs_src: str) -> tuple[int, bool, bool, str]:
++            vs, vok, vlog = compile_shader(GL_VERTEX_SHADER, vs_src)
++            fs, fok, flog = compile_shader(GL_FRAGMENT_SHADER, fs_src)
++            if not vok or not fok:
++                if vs:
++                    glDeleteShader(vs)
++                if fs:
++                    glDeleteShader(fs)
++                return 0, False, False, (vlog + "\n" + flog).strip()
++            prog = glCreateProgram()
++            glAttachShader(prog, vs)
++            glAttachShader(prog, fs)
++            glLinkProgram(prog)
++            lok = I(0)
++            glGetProgramiv(prog, GL_LINK_STATUS, ct.byref(lok))
++            glDeleteShader(vs)
++            glDeleteShader(fs)
++            return prog, True, bool(lok.value), ""
++
++        # Negative test 1: broken shader compile error must be detected and rejected
++        neg_prog, neg_comp, _, neg_log = build_program(BASELINE_VS, BROKEN_FS)
++        if neg_prog:
++            glDeleteProgram(neg_prog)
++
++        # Negative test 2: incomplete FBO (zero attachments) must fail GL_FRAMEBUFFER_COMPLETE
++        bad_fbo = U()
++        glGenFramebuffers(1, ct.byref(bad_fbo))
++        glBindFramebuffer(GL_FRAMEBUFFER, bad_fbo.value)
++        bad_fbo_status = int(glCheckFramebufferStatus(GL_FRAMEBUFFER))
++        glBindFramebuffer(GL_FRAMEBUFFER, 0)
++        glDeleteFramebuffers(1, ct.byref(bad_fbo))
++
++        # Build complete RGBA32F FBO + depth renderbuffer
++        fbo, tex, rbo = U(), U(), U()
++        glGenFramebuffers(1, ct.byref(fbo))
++        glBindFramebuffer(GL_FRAMEBUFFER, fbo.value)
++        glGenTextures(1, ct.byref(tex))
++        glBindTexture(GL_TEXTURE_2D, tex.value)
++        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, size, size, 0, GL_RGBA, GL_FLOAT, None)
++        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST)
++        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST)
++        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex.value, 0)
++        glGenRenderbuffers(1, ct.byref(rbo))
++        glBindRenderbuffer(GL_RENDERBUFFER, rbo.value)
++        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, size, size)
++        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, rbo.value)
++        fbo_status = int(glCheckFramebufferStatus(GL_FRAMEBUFFER))
++        fbo_complete = fbo_status == GL_FRAMEBUFFER_COMPLETE
++
++        # Upload real baked nw_01 full building geometry
++        b = geom_data["full_building"]
++        preset = geom_data["presets"]["day"]
++        eye = [5.4, 18.0, 26.0]
++        tgt = list(b["center"])
++        proj = _perspective(46.0, 1.0, 0.25, 400.0)
++        view = _look_at(eye, tgt, [0.0, 1.0, 0.0])
++
++        buf_ids: list[int] = []
++
++        def make_vbo(data: list[float]) -> int:
++            bid = U()
++            glGenBuffers(1, ct.byref(bid))
++            glBindBuffer(GL_ARRAY_BUFFER, bid.value)
++            arr = (F * len(data))(*data)
++            glBufferData(GL_ARRAY_BUFFER, ct.sizeof(arr), arr, GL_STATIC_DRAW)
++            buf_ids.append(bid.value)
++            return bid.value
++
++        vbo_pos = make_vbo(b["pos"])
++        vbo_nor = make_vbo(b["nor"])
++        vbo_col = make_vbo(b["aCol"])
++        vbo_uv = make_vbo(b["aUv"])
++        vbo_sem = make_vbo(b["aSem"])
++        ibo = U()
++        glGenBuffers(1, ct.byref(ibo))
++        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo.value)
++        iarr = (U * len(b["indices"]))(*b["indices"])
++        glBufferData(GL_ELEMENT_ARRAY_BUFFER, ct.sizeof(iarr), iarr, GL_STATIC_DRAW)
++        buf_ids.append(ibo.value)
++
++        def run_variant(name: str, vs_src: str, fs_src: str) -> dict[str, Any]:
++            prog, comp, lnk, err = build_program(vs_src, fs_src)
++            assert comp and lnk, f"{name} compile/link failed: {err}"
++            glUseProgram(prog)
++            glUniformMatrix4fv(glGetUniformLocation(prog, b"uProj"), 1, 0, (F * 16)(*proj))
++            glUniformMatrix4fv(glGetUniformLocation(prog, b"uView"), 1, 0, (F * 16)(*view))
++            glUniform3f(glGetUniformLocation(prog, b"uCam"), *eye)
++            glUniform3f(glGetUniformLocation(prog, b"uSunDir"), *preset["sunDir"])
++            glUniform3f(glGetUniformLocation(prog, b"uSunCol"), *preset["sunCol"])
++            glUniform3f(glGetUniformLocation(prog, b"uSkyCol"), *preset["skyCol"])
++            glUniform3f(glGetUniformLocation(prog, b"uHorCol"), *preset["horCol"])
++            glUniform3f(glGetUniformLocation(prog, b"uGndCol"), *preset["gndCol"])
++            glUniform3f(glGetUniformLocation(prog, b"uUrbanGlow"), *preset["urbanGlow"])
++            glUniform1f(glGetUniformLocation(prog, b"uAmbI"), preset["ambI"])
++            glUniform1f(glGetUniformLocation(prog, b"uNight"), preset.get("night", 0.0))
++            glUniform1f(glGetUniformLocation(prog, b"uMoon"), float(preset["moon"]))
++            glUniform1f(glGetUniformLocation(prog, b"uExposure"), preset["exposure"])
++            glUniform1i(glGetUniformLocation(prog, b"uToneMap"), 0)
++
++            for attr_name, vbo_id, dim in (
++                (b"position", vbo_pos, 3),
++                (b"normal", vbo_nor, 3),
++                (b"aCol", vbo_col, 3),
++                (b"aUv", vbo_uv, 2),
++                (b"aSem", vbo_sem, 4),
++            ):
++                loc = glGetAttribLocation(prog, attr_name)
++                if loc >= 0:
++                    glBindBuffer(GL_ARRAY_BUFFER, vbo_id)
++                    glVertexAttribPointer(loc, dim, GL_FLOAT, 0, 0, None)
++                    glEnableVertexAttribArray(loc)
++            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo.value)
++            glViewport(0, 0, size, size)
++            glEnable(GL_DEPTH_TEST)
++            glEnable(GL_CULL_FACE)
++
++            # Negative test: zero-index draw produces 0 non-zero pixels
++            glClearColor(0.0, 0.0, 0.0, 0.0)
++            glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
++            glDrawElements(GL_TRIANGLES, 0, GL_UNSIGNED_INT, None)
++            glFinish()
++            zero_buf = (F * (size * size * 4))()
++            glReadPixels(0, 0, size, size, GL_RGBA, GL_FLOAT, zero_buf)
++            zero_draw_nonzero = sum(1 for i in range(0, len(zero_buf), 4) if zero_buf[i + 3] > 0.0)
++
++            # Clear disjoint flag before measured draws
++            disjoint_val = I(0)
++            if timer_ok:
++                glGetIntegerv(GL_GPU_DISJOINT_EXT, ct.byref(disjoint_val))
++
++            cpu_submit_samples: list[float] = []
++            sw_raster_samples: list[float] = []
++            timer_samples_ms: list[float] = []
++            q_disjoint = False
++            for _ in range(frames):
++                q = U(0)
++                if timer_ok:
++                    glGenQueriesEXT(1, ct.byref(q))
++                    glBeginQueryEXT(GL_TIME_ELAPSED_EXT, q.value)
++                t0 = time.perf_counter()
++                glClearColor(0.0, 0.0, 0.0, 0.0)
++                glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
++                glDrawElements(GL_TRIANGLES, len(b["indices"]), GL_UNSIGNED_INT, None)
++                t_sub = (time.perf_counter() - t0) * 1000.0
++                if timer_ok:
++                    glEndQueryEXT(GL_TIME_ELAPSED_EXT)
++                glFinish()
++                t_tot = (time.perf_counter() - t0) * 1000.0
++                cpu_submit_samples.append(t_sub)
++                sw_raster_samples.append(t_tot)
++                if timer_ok:
++                    avail = I(0)
++                    glGetQueryObjectuivEXT(q.value, GL_QUERY_RESULT_AVAILABLE_EXT, ct.byref(avail))
++                    ns = U64(0)
++                    if avail.value:
++                        glGetQueryObjectui64vEXT(q.value, GL_QUERY_RESULT_EXT, ct.byref(ns))
++                        timer_samples_ms.append(ns.value / 1e6)
++                    glDeleteQueriesEXT(1, ct.byref(q))
++                    dv = I(0)
++                    glGetIntegerv(GL_GPU_DISJOINT_EXT, ct.byref(dv))
++                    if dv.value != 0:
++                        q_disjoint = True
++
++            px_buf = (F * (size * size * 4))()
++            glReadPixels(0, 0, size, size, GL_RGBA, GL_FLOAT, px_buf)
++            gl_err = int(glGetError())
++            raw_bytes = ct.string_at(px_buf, ct.sizeof(px_buf))
++            px_sha = hashlib.sha256(raw_bytes).hexdigest()
++            drawn_nonzero = 0
++            max_lin = 0.0
++            for i in range(0, len(px_buf), 4):
++                if px_buf[i + 3] > 0.0:
++                    drawn_nonzero += 1
++                    lum = max(px_buf[i], px_buf[i + 1], px_buf[i + 2])
++                    if lum > max_lin:
++                        max_lin = lum
++            glDeleteProgram(prog)
++
++            valid_timer = timer_ok and not q_disjoint and len(timer_samples_ms) == frames
++            sw_med = sorted(sw_raster_samples)[len(sw_raster_samples) // 2]
++            sub_med = sorted(cpu_submit_samples)[len(cpu_submit_samples) // 2]
++            timer_med = sorted(timer_samples_ms)[len(timer_samples_ms) // 2] if valid_timer else None
++
++            rec = {
++                "variant": name,
++                "vendor": vendor,
++                "renderer": renderer,
++                "unmasked_renderer": renderer,
++                "gl_version": version,
++                "glsl_version": glsl_ver,
++                "precision": "highp float",
++                "width": size,
++                "height": size,
++                "channels": 4,
++                "bytes_per_channel": 4,
++                "frame_count": frames,
++                "measured_frames": frames,
++                "compiled": comp,
++                "linked": lnk,
++                "fbo_complete": fbo_complete,
++                "fbo_status": fbo_status,
++                "gl_error": gl_err,
++                "pixels_present": True,
++                "pixel_count": size * size,
++                "readback_bytes": len(raw_bytes),
++                "drawn_nonzero_pixels": drawn_nonzero,
++                "pixels_sha256": px_sha,
++                "max_linear_rgb": round(max_lin, 6),
++                "query_available": valid_timer,
++                "disjoint": q_disjoint,
++                "cpu_submit_ms": round(sub_med, 4),
++                "software_raster_ms": round(sw_med, 4),
++                "gpu_ms": round(timer_med, 4) if timer_med is not None else None,
++                "gpu_samples_ms": [round(x, 4) for x in timer_samples_ms] if valid_timer else None,
++                "native_gpu_status": "WAIT_INPUT",
++                "activation_allowed": False,
++                "claim_native_hardware": False,
++                "zero_draw_negative_nonzero_pixels": zero_draw_nonzero,
++                "provenance": {
++                    "context_source": "live_egl_gles3",
++                    "renderer": renderer,
++                    "timer_source_renderer": renderer,
++                    "disjoint_source_renderer": renderer,
++                    "hardware_attestation_verified": False,
++                },
++            }
++            rec["validation"] = validate_probe_report(rec)
++            return rec
++
++        baseline_rec = run_variant("baseline_empirical", BASELINE_VS, BASELINE_FS)
++        smith_rec = run_variant("candidate_smith_ggx", SMITH_GGX_VS, SMITH_GGX_FS)
++
++        glDeleteBuffers(len(buf_ids), (U * len(buf_ids))(*buf_ids))
++        glDeleteRenderbuffers(1, ct.byref(rbo))
++        glDeleteTextures(1, ct.byref(tex))
++        glDeleteFramebuffers(1, ct.byref(fbo))
++
++        return {
++            "backend": "mesa_egl_gles3_2",
++            "classification": "DISPLAY_ONLY_SOFTWARE",
++            "native_gpu_status": "WAIT_INPUT",
++            "activation_allowed": False,
++            "building_id": geom_data["building_id"],
++            "tri_count": b["tri_count"],
++            "geometry_hashes": b["hashes"],
++            "variants": {
++                "baseline_empirical": baseline_rec,
++                "candidate_smith_ggx": smith_rec,
++            },
++            "pixels_differ_between_variants": baseline_rec["pixels_sha256"] != smith_rec["pixels_sha256"],
++            "negative_gl_tests": {
++                "broken_shader_compile_rejected": not neg_comp,
++                "broken_shader_log_excerpt": neg_log[:200],
++                "incomplete_fbo_status_hex": hex(bad_fbo_status),
++                "incomplete_fbo_rejected": bad_fbo_status != GL_FRAMEBUFFER_COMPLETE,
++                "zero_draw_rejected_empty": baseline_rec["zero_draw_negative_nonzero_pixels"] == 0,
++            },
++        }
++    finally:
++        egl_mc(dpy, None, None, None)
++        egl_del_ctx(dpy, ctx)
++        egl_del_surf(dpy, surf)
++        egl_term(dpy)
++
++
++def run_webgl2_probe(geom_data: dict[str, Any], *, size: int = 128, frames: int = 5) -> dict[str, Any]:
++    """Run real Playwright Chromium WebGL 2.0 (SwiftShader) probe on real baked nw_01 geometry."""
++    from playwright.sync_api import sync_playwright
++
++    b = geom_data["full_building"]
++    preset = geom_data["presets"]["day"]
++    eye = [5.4, 18.0, 26.0]
++    tgt = list(b["center"])
++    proj = _perspective(46.0, 1.0, 0.25, 400.0)
++    view = _look_at(eye, tgt, [0.0, 1.0, 0.0])
++
++    payload = {
++        "size": size,
++        "frames": frames,
++        "pos": b["pos"],
++        "nor": b["nor"],
++        "aCol": b["aCol"],
++        "aUv": b["aUv"],
++        "aSem": b["aSem"],
++        "indices": b["indices"],
++        "proj": proj,
++        "view": view,
++        "eye": eye,
++        "preset": preset,
++        "baselineVS": BASELINE_VS,
++        "baselineFS": BASELINE_FS,
++        "smithVS": SMITH_GGX_VS,
++        "smithFS": SMITH_GGX_FS,
++        "brokenFS": BROKEN_FS,
++    }
++
++    js = """async (p) => {
++      const c = document.createElement('canvas');
++      c.width = p.size; c.height = p.size;
++      const gl = c.getContext('webgl2', { antialias: false, preserveDrawingBuffer: true });
++      if (!gl) return { ok: false, error: 'webgl2_unavailable' };
++      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
++      const unmasked = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
++      const vendor = dbg ? gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR);
++      const renderer = gl.getParameter(gl.RENDERER);
++      const version = gl.getParameter(gl.VERSION);
++      const glslVer = gl.getParameter(gl.SHADING_LANGUAGE_VERSION);
++      const extTimer = gl.getExtension('EXT_disjoint_timer_query_webgl2');
++      const extFloat = gl.getExtension('EXT_color_buffer_float');
++
++      function compile(type, src) {
++        const s = gl.createShader(type);
++        gl.shaderSource(s, src);
++        gl.compileShader(s);
++        const ok = gl.getShaderParameter(s, gl.COMPILE_STATUS);
++        const log = gl.getShaderInfoLog(s) || '';
++        return { s, ok, log };
++      }
++      function build(vsSrc, fsSrc) {
++        const vs = compile(gl.VERTEX_SHADER, vsSrc);
++        const fs = compile(gl.FRAGMENT_SHADER, fsSrc);
++        if (!vs.ok || !fs.ok) {
++          gl.deleteShader(vs.s); gl.deleteShader(fs.s);
++          return { prog: null, compiled: false, linked: false, log: (vs.log + ' ' + fs.log).trim() };
++        }
++        const prog = gl.createProgram();
++        gl.attachShader(prog, vs.s); gl.attachShader(prog, fs.s);
++        gl.linkProgram(prog);
++        const linked = !!gl.getProgramParameter(prog, gl.LINK_STATUS);
++        gl.deleteShader(vs.s); gl.deleteShader(fs.s);
++        return { prog, compiled: true, linked, log: gl.getProgramInfoLog(prog) || '' };
++      }
++
++      const negBroken = build(p.baselineVS, p.brokenFS);
++      const badFbo = gl.createFramebuffer();
++      gl.bindFramebuffer(gl.FRAMEBUFFER, badFbo);
++      const badFboStatus = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
++      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
++      gl.deleteFramebuffer(badFbo);
++
++      // Build complete FBO (RGBA32F if extFloat else RGBA8)
++      const useFloat = !!extFloat;
++      const fbo = gl.createFramebuffer();
++      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
++      const tex = gl.createTexture();
++      gl.bindTexture(gl.TEXTURE_2D, tex);
++      gl.texImage2D(gl.TEXTURE_2D, 0, useFloat ? gl.RGBA32F : gl.RGBA8, p.size, p.size, 0, gl.RGBA, useFloat ? gl.FLOAT : gl.UNSIGNED_BYTE, null);
++      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
++      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
++      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
++      const rbo = gl.createRenderbuffer();
++      gl.bindRenderbuffer(gl.RENDERBUFFER, rbo);
++      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, p.size, p.size);
++      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, rbo);
++      const fboStatus = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
++
++      function makeVbo(arr) {
++        const b = gl.createBuffer();
++        gl.bindBuffer(gl.ARRAY_BUFFER, b);
++        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.STATIC_DRAW);
++        return b;
++      }
++      const vPos = makeVbo(p.pos), vNor = makeVbo(p.nor), vCol = makeVbo(p.aCol), vUv = makeVbo(p.aUv), vSem = makeVbo(p.aSem);
++      const ibo = gl.createBuffer();
++      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
++      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(p.indices), gl.STATIC_DRAW);
++
++      function bytesToB64(u8) {
++        let bin = '';
++        const chunk = 0x8000;
++        for (let i = 0; i < u8.length; i += chunk) {
++          bin += String.fromCharCode.apply(null, u8.subarray(i, i + chunk));
++        }
++        return btoa(bin);
++      }
++
++      async function runVar(name, vsSrc, fsSrc) {
++        const bp = build(vsSrc, fsSrc);
++        if (!bp.compiled || !bp.linked) return { ok: false, error: bp.log };
++        gl.useProgram(bp.prog);
++        gl.uniformMatrix4fv(gl.getUniformLocation(bp.prog, 'uProj'), false, new Float32Array(p.proj));
++        gl.uniformMatrix4fv(gl.getUniformLocation(bp.prog, 'uView'), false, new Float32Array(p.view));
++        gl.uniform3f(gl.getUniformLocation(bp.prog, 'uCam'), p.eye[0], p.eye[1], p.eye[2]);
++        gl.uniform3f(gl.getUniformLocation(bp.prog, 'uSunDir'), p.preset.sunDir[0], p.preset.sunDir[1], p.preset.sunDir[2]);
++        gl.uniform3f(gl.getUniformLocation(bp.prog, 'uSunCol'), p.preset.sunCol[0], p.preset.sunCol[1], p.preset.sunCol[2]);
++        gl.uniform3f(gl.getUniformLocation(bp.prog, 'uSkyCol'), p.preset.skyCol[0], p.preset.skyCol[1], p.preset.skyCol[2]);
++        gl.uniform3f(gl.getUniformLocation(bp.prog, 'uHorCol'), p.preset.horCol[0], p.preset.horCol[1], p.preset.horCol[2]);
++        gl.uniform3f(gl.getUniformLocation(bp.prog, 'uGndCol'), p.preset.gndCol[0], p.preset.gndCol[1], p.preset.gndCol[2]);
++        gl.uniform3f(gl.getUniformLocation(bp.prog, 'uUrbanGlow'), p.preset.urbanGlow[0], p.preset.urbanGlow[1], p.preset.urbanGlow[2]);
++        gl.uniform1f(gl.getUniformLocation(bp.prog, 'uAmbI'), p.preset.ambI);
++        gl.uniform1f(gl.getUniformLocation(bp.prog, 'uNight'), p.preset.night || 0);
++        gl.uniform1f(gl.getUniformLocation(bp.prog, 'uMoon'), p.preset.moon);
++        gl.uniform1f(gl.getUniformLocation(bp.prog, 'uExposure'), p.preset.exposure);
++        gl.uniform1i(gl.getUniformLocation(bp.prog, 'uToneMap'), 1);
++
++        for (const [nm, vb, dim] of [['position', vPos, 3], ['normal', vNor, 3], ['aCol', vCol, 3], ['aUv', vUv, 2], ['aSem', vSem, 4]]) {
++          const loc = gl.getAttribLocation(bp.prog, nm);
++          if (loc >= 0) {
++            gl.bindBuffer(gl.ARRAY_BUFFER, vb);
++            gl.vertexAttribPointer(loc, dim, gl.FLOAT, false, 0, 0);
++            gl.enableVertexAttribArray(loc);
++          }
++        }
++        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
++        gl.viewport(0, 0, p.size, p.size);
++        gl.enable(gl.DEPTH_TEST);
++        gl.enable(gl.CULL_FACE);
++
++        const subSamples = [], totSamples = [];
++        let disjoint = false;
++        let queryReturned = false;
++        const timerSamples = [];
++        if (extTimer) gl.getParameter(extTimer.GPU_DISJOINT_EXT);
++
++        for (let i = 0; i < p.frames; i++) {
++          let q = null;
++          if (extTimer) {
++            q = gl.createQuery();
++            gl.beginQuery(extTimer.TIME_ELAPSED_EXT, q);
++          }
++          const t0 = performance.now();
++          gl.clearColor(0, 0, 0, 0);
++          gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
++          gl.drawElements(gl.TRIANGLES, p.indices.length, gl.UNSIGNED_INT, 0);
++          const tSub = performance.now() - t0;
++          if (extTimer) gl.endQuery(extTimer.TIME_ELAPSED_EXT);
++          gl.finish();
++          const tTot = performance.now() - t0;
++          subSamples.push(tSub);
++          totSamples.push(tTot);
++          if (extTimer && q) {
++            const avail = gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE);
++            if (avail) {
++              timerSamples.push(gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6);
++              queryReturned = true;
++            }
++            if (gl.getParameter(extTimer.GPU_DISJOINT_EXT)) disjoint = true;
++            gl.deleteQuery(q);
++          }
++        }
++
++        const outBuf = useFloat ? new Float32Array(p.size * p.size * 4) : new Uint8Array(p.size * p.size * 4);
++        gl.readPixels(0, 0, p.size, p.size, gl.RGBA, useFloat ? gl.FLOAT : gl.UNSIGNED_BYTE, outBuf);
++        const glErr = gl.getError();
++        let nonzero = 0;
++        for (let i = 0; i < outBuf.length; i += 4) if (outBuf[i + 3] > 0) nonzero++;
++        const pxB64 = bytesToB64(new Uint8Array(outBuf.buffer));
++        gl.deleteProgram(bp.prog);
++        const med = a => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
++        const qValid = !!extTimer && queryReturned && !disjoint && timerSamples.length === p.frames;
++        return {
++          variant: name,
++          vendor,
++          renderer: unmasked,
++          unmasked_renderer: unmasked,
++          gl_renderer_masked: renderer,
++          gl_version: version,
++          glsl_version: glslVer,
++          precision: 'highp float',
++          width: p.size,
++          height: p.size,
++          channels: 4,
++          bytes_per_channel: useFloat ? 4 : 1,
++          frame_count: p.frames,
++          measured_frames: p.frames,
++          compiled: bp.compiled,
++          linked: bp.linked,
++          fbo_complete: fboStatus === gl.FRAMEBUFFER_COMPLETE,
++          fbo_status: fboStatus,
++          gl_error: glErr,
++          pixels_present: true,
++          pixel_count: p.size * p.size,
++          readback_bytes: outBuf.byteLength,
++          drawn_nonzero_pixels: nonzero,
++          pixels_b64: pxB64,
++          query_available: qValid,
++          disjoint,
++          cpu_submit_ms: Number(med(subSamples).toFixed(4)),
++          software_raster_ms: Number(med(totSamples).toFixed(4)),
++          gpu_ms: qValid ? Number(med(timerSamples).toFixed(4)) : null,
++          gpu_samples_ms: qValid ? timerSamples.map(x => Number(x.toFixed(4))) : null,
++          native_gpu_status: 'WAIT_INPUT',
++          activation_allowed: false,
++          claim_native_hardware: false,
++          provenance: {
++            context_source: 'live_webgl2_chromium',
++            renderer: unmasked,
++            timer_source_renderer: unmasked,
++            disjoint_source_renderer: unmasked,
++            hardware_attestation_verified: false,
++          },
++        };
++      }
++
++      const baseline = await runVar('baseline_empirical', p.baselineVS, p.baselineFS);
++      const smith = await runVar('candidate_smith_ggx', p.smithVS, p.smithFS);
++      gl.deleteBuffer(vPos); gl.deleteBuffer(vNor); gl.deleteBuffer(vCol); gl.deleteBuffer(vUv); gl.deleteBuffer(vSem); gl.deleteBuffer(ibo);
++      gl.deleteRenderbuffer(rbo); gl.deleteTexture(tex); gl.deleteFramebuffer(fbo);
++      return {
++        ok: true,
++        backend: 'chromium_webgl2_swiftshader',
++        has_timer_ext: !!extTimer,
++        has_color_buffer_float: useFloat,
++        baseline,
++        smith,
++        neg: {
++          broken_shader_compile_rejected: !negBroken.compiled,
++          broken_shader_log_excerpt: (negBroken.log || '').slice(0, 200),
++          incomplete_fbo_status_hex: '0x' + badFboStatus.toString(16),
++          incomplete_fbo_rejected: badFboStatus !== gl.FRAMEBUFFER_COMPLETE,
++        },
++      };
++    }"""
++
++    import base64
++
++    with sync_playwright() as p:
++        browser = p.chromium.launch(
++            headless=True,
++            args=["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
++        )
++        try:
++            page = browser.new_page()
++            raw = page.evaluate(js, payload)
++        finally:
++            browser.close()
++
++    if not raw.get("ok"):
++        raise RuntimeError(f"WebGL2 probe failed: {raw}")
++    for key in ("baseline", "smith"):
++        b64_data = raw[key].pop("pixels_b64")
++        px_bytes = base64.b64decode(b64_data)
++        raw[key]["readback_bytes"] = len(px_bytes)
++        raw[key]["pixels_sha256"] = hashlib.sha256(px_bytes).hexdigest()
++        raw[key]["validation"] = validate_probe_report(raw[key])
++    return {
++        "backend": raw["backend"],
++        "classification": "DISPLAY_ONLY_SOFTWARE",
++        "native_gpu_status": "WAIT_INPUT",
++        "activation_allowed": False,
++        "has_timer_ext": raw["has_timer_ext"],
++        "has_color_buffer_float": raw["has_color_buffer_float"],
++        "building_id": geom_data["building_id"],
++        "tri_count": b["tri_count"],
++        "geometry_hashes": b["hashes"],
++        "variants": {
++            "baseline_empirical": raw["baseline"],
++            "candidate_smith_ggx": raw["smith"],
++        },
++        "pixels_differ_between_variants": raw["baseline"]["pixels_sha256"] != raw["smith"]["pixels_sha256"],
++        "negative_gl_tests": raw["neg"],
++    }
++
++
++def run_combined_probe(repo_root: Path, *, mode: str = "all", size: int = 128, frames: int = 5) -> dict[str, Any]:
++    geom_data = export_geometry(repo_root)
++    out: dict[str, Any] = {
++        "task": "VW-440",
++        "schema": "vw-440-shader-probe-v2",
++        "baseline_commit": geom_data["baseline_commit"],
++        "status": "DISPLAY_ONLY_SOFTWARE",
++        "native_gpu_status": "WAIT_INPUT",
++        "live_playtest_status": "WAIT_INPUT",
++        "activation_allowed": False,
++        "verified_sources": geom_data["verified_sources"],
++        "shader_cost": compare_shader_costs(repo_root),
++        "probes": {},
++    }
++    if mode in ("all", "egl"):
++        out["probes"]["mesa_egl_gles3"] = run_egl_probe(geom_data, size=size, frames=frames)
++    if mode in ("all", "webgl2"):
++        out["probes"]["chromium_webgl2"] = run_webgl2_probe(geom_data, size=size, frames=frames)
++    return out
+diff --git a/tools/vw_microfacet_440/shaders.py b/tools/vw_microfacet_440/shaders.py
+new file mode 100644
+index 0000000..a3d90c3
+--- /dev/null
++++ b/tools/vw_microfacet_440/shaders.py
+@@ -0,0 +1,283 @@
++"""Isolated GLSL ES 3.00 shaders & static ALU/texture op-count analyzer for VW-440.
++
++Compares baseline empirical specular from web/tw-buildings/city/shaders.mjs (shadeUrban)
++against candidate Heitz (2014) isotropic GGX + height-correlated Smith G2 masking-shadowing.
++Does NOT modify any product shader file.
++"""
++
++from __future__ import annotations
++
++import re
++from pathlib import Path
++from typing import Any
++
++BASELINE_VS = """#version 300 es
++precision highp float;
++in vec3 position;
++in vec3 normal;
++in vec3 aCol;
++in vec2 aUv;
++in vec4 aSem;
++uniform mat4 uProj;
++uniform mat4 uView;
++out vec3 vW;
++out vec3 vN;
++out vec3 vC;
++out vec2 vUV;
++flat out vec4 vSem;
++void main() {
++  vW = position;
++  vN = normal;
++  vC = aCol;
++  vUV = aUv;
++  vSem = aSem;
++  gl_Position = uProj * uView * vec4(position, 1.0);
++}
++"""
++
++SMITH_GGX_VS = BASELINE_VS
++
++_SHARED_MAT_HELPERS = """
++struct MatSample {
++  vec3 alb;
++  float rough;
++  float spec;
++  float metal;
++};
++MatSample decodeCitySem(float semVal, vec3 col) {
++  float sem = floor(semVal + 0.5);
++  MatSample s;
++  s.alb = col;
++  s.rough = 0.82;
++  s.spec = 0.04;
++  s.metal = 0.0;
++  if (sem < 0.5) { s.rough = 0.86; s.spec = 0.04; }
++  else if (sem < 1.5) { s.rough = 0.62; s.spec = 0.08; }
++  else if (sem < 2.5) { s.rough = 0.36; s.spec = 0.34; s.metal = 0.62; }
++  else if (sem < 3.5) { s.alb = col * 0.42; s.rough = 0.09; s.spec = 0.24; s.metal = 0.06; }
++  else if (sem < 4.5) { s.rough = 0.18; s.spec = 0.18; s.metal = 0.10; }
++  else if (sem < 5.5) { s.rough = 0.53; s.spec = 0.10; }
++  else if (sem < 6.5) { s.rough = 0.58; s.spec = 0.067; }
++  else if (sem < 7.5) { s.rough = 0.66; s.spec = 0.06; }
++  else if (sem < 8.5) { s.rough = 0.65; s.spec = 0.05; }
++  else if (sem < 10.5) { s.rough = 0.28; s.spec = 0.14; }
++  else if (sem < 11.5) { s.rough = 0.25; s.spec = 0.15; }
++  else if (sem < 12.5) { s.rough = 0.90; s.spec = 0.025; }
++  else if (sem < 13.5) { s.rough = 0.64; s.spec = 0.055; }
++  return s;
++}
++vec3 skyEnv(vec3 d, vec3 uHorCol, vec3 uSkyCol, vec3 uGndCol, vec3 uSunDir, vec3 uSunCol, vec3 uUrbanGlow, float uNight, float uMoon) {
++  float t = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
++  vec3 c = mix(uHorCol, uSkyCol, smoothstep(0.5, 0.95, t));
++  c = mix(uGndCol * 0.85, c, smoothstep(0.38, 0.52, t));
++  float horBand = exp(-abs(d.y) * 6.5) * uNight;
++  c += uUrbanGlow * horBand * 1.45;
++  c += uSunCol * pow(max(dot(d, uSunDir), 0.0), 48.0) * (uMoon > 0.5 ? 0.04 : 0.14);
++  return c;
++}
++vec3 acesTone(vec3 col, float uExposure) {
++  vec3 x = max(col, vec3(0.0)) * uExposure;
++  x = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
++  return pow(x, vec3(1.0 / 2.2));
++}
++"""
++
++BASELINE_FS = """#version 300 es
++precision highp float;
++in vec3 vW;
++in vec3 vN;
++in vec3 vC;
++in vec2 vUV;
++flat in vec4 vSem;
++uniform vec3 uCam;
++uniform vec3 uSunDir;
++uniform vec3 uSunCol;
++uniform vec3 uSkyCol;
++uniform vec3 uHorCol;
++uniform vec3 uGndCol;
++uniform vec3 uUrbanGlow;
++uniform float uAmbI;
++uniform float uNight;
++uniform float uMoon;
++uniform float uExposure;
++uniform int uToneMap;
++out vec4 fragColor;
++""" + _SHARED_MAT_HELPERS + """
++void main() {
++  vec3 Ng = normalize(vN);
++  vec3 V = normalize(uCam - vW);
++  float fp = max(length(dFdx(vUV)), length(dFdy(vUV)));
++  MatSample s = decodeCitySem(vSem.x, vC);
++  float ndl = dot(Ng, uSunDir);
++  float sunT = max(ndl, 0.0);
++  vec3 hemi = mix(uGndCol, uSkyCol, Ng.y * 0.5 + 0.5) * uAmbI;
++  vec3 canyonFill = uUrbanGlow * (0.28 + 0.32 * (1.0 - abs(Ng.y))) * uNight;
++  vec3 diff = uSunCol * sunT + hemi + canyonFill;
++  vec3 col = s.alb * diff * (1.0 - s.metal * 0.82);
++  vec3 H = normalize(uSunDir + V);
++  float nh = max(dot(Ng, H), 0.0);
++  float sp = pow(nh, mix(8.0, 200.0, 1.0 - s.rough)) * (1.0 - s.rough);
++  col += uSunCol * sp * s.spec * sunT * mix(1.0, s.alb.r * 2.8 + 0.25, s.metal);
++  vec3 R = reflect(-V, Ng);
++  float fr = s.spec + (1.0 - s.spec) * pow(1.0 - max(dot(Ng, V), 0.0), 5.0);
++  vec3 envR = skyEnv(R, uHorCol, uSkyCol, uGndCol, uSunDir, uSunCol, uUrbanGlow, uNight, uMoon);
++  col += envR * fr * (1.0 - s.rough) * mix(vec3(1.0), s.alb * 1.75, s.metal);
++  col = max(col, vec3(0.0)) + vec3(0.0) * fp;
++  vec3 outCol = uToneMap == 1 ? acesTone(col, uExposure) : col;
++  fragColor = vec4(outCol, 1.0);
++}
++"""
++
++SMITH_GGX_FS = """#version 300 es
++precision highp float;
++in vec3 vW;
++in vec3 vN;
++in vec3 vC;
++in vec2 vUV;
++flat in vec4 vSem;
++uniform vec3 uCam;
++uniform vec3 uSunDir;
++uniform vec3 uSunCol;
++uniform vec3 uSkyCol;
++uniform vec3 uHorCol;
++uniform vec3 uGndCol;
++uniform vec3 uUrbanGlow;
++uniform float uAmbI;
++uniform float uNight;
++uniform float uMoon;
++uniform float uExposure;
++uniform int uToneMap;
++out vec4 fragColor;
++""" + _SHARED_MAT_HELPERS + """
++const float PI = 3.14159265359;
++float D_GGX(float ndh, float a2) {
++  float d = (ndh * a2 - ndh) * ndh + 1.0;
++  return a2 / max(PI * d * d, 1e-6);
++}
++float V_SmithGGXCorrelated(float ndv, float ndl, float a2) {
++  float gv = ndl * sqrt((-ndv * a2 + ndv) * ndv + a2);
++  float gl = ndv * sqrt((-ndl * a2 + ndl) * ndl + a2);
++  return 0.5 / max(gv + gl, 1e-6);
++}
++vec3 F_Schlick(float cosT, vec3 F0) {
++  float f = pow(clamp(1.0 - cosT, 0.0, 1.0), 5.0);
++  return F0 + (1.0 - F0) * f;
++}
++void main() {
++  vec3 Ng = normalize(vN);
++  vec3 V = normalize(uCam - vW);
++  float fp = max(length(dFdx(vUV)), length(dFdy(vUV)));
++  MatSample s = decodeCitySem(vSem.x, vC);
++  float ndv = dot(Ng, V);
++  float ndl = dot(Ng, uSunDir);
++  vec3 hemi = mix(uGndCol, uSkyCol, Ng.y * 0.5 + 0.5) * uAmbI;
++  vec3 canyonFill = uUrbanGlow * (0.28 + 0.32 * (1.0 - abs(Ng.y))) * uNight;
++  vec3 F0 = mix(vec3(s.spec), s.alb, s.metal);
++  vec3 diffuseColor = s.alb * (1.0 - s.metal);
++  vec3 col = diffuseColor * (hemi + canyonFill);
++  if (ndv > 0.0 && ndl > 0.0) {
++    float alpha = max(s.rough * s.rough, 0.045);
++    float a2 = alpha * alpha;
++    vec3 H = normalize(uSunDir + V);
++    float ndh = max(dot(Ng, H), 0.0);
++    float vdh = max(dot(V, H), 0.0);
++    float D = D_GGX(ndh, a2);
++    float Vis = V_SmithGGXCorrelated(ndv, ndl, a2);
++    vec3 F = F_Schlick(vdh, F0);
++    vec3 specBRDF = D * Vis * F;
++    vec3 kD = (vec3(1.0) - F) * (1.0 - s.metal);
++    vec3 diffBRDF = kD * s.alb / PI;
++    col += (diffBRDF + specBRDF) * uSunCol * ndl;
++  }
++  vec3 R = reflect(-V, Ng);
++  float ndvC = max(ndv, 0.0);
++  vec3 Fenv = F_Schlick(ndvC, F0);
++  vec3 envR = skyEnv(R, uHorCol, uSkyCol, uGndCol, uSunDir, uSunCol, uUrbanGlow, uNight, uMoon);
++  float envVis = 1.0 / (1.0 + s.rough * s.rough * 2.0);
++  col += envR * Fenv * envVis;
++  col = max(col, vec3(0.0)) + vec3(0.0) * fp;
++  vec3 outCol = uToneMap == 1 ? acesTone(col, uExposure) : col;
++  fragColor = vec4(outCol, 1.0);
++}
++"""
++
++BROKEN_FS = """#version 300 es
++precision highp float;
++out vec4 fragColor;
++void main() {
++  fragColor = vec4(undefined_symbol_for_negative_test, 1.0);
++}
++"""
++
++
++def _strip_comments(src: str) -> str:
++    src = re.sub(r"/\*.*?\*/", " ", src, flags=re.DOTALL)
++    src = re.sub(r"//[^\n]*", "", src)
++    return src
++
++
++def analyze_shader_cost(glsl_source: str, label: str = "shader") -> dict[str, Any]:
++    """Static token-based op & texture fetch count (NOT GPU cycle timing)."""
++    clean = _strip_comments(glsl_source)
++    special_fns = ("pow", "sqrt", "inversesqrt", "exp", "log", "normalize", "dot", "cross", "reflect", "dFdx", "dFdy", "smoothstep", "mix", "clamp", "max", "min", "abs", "length", "floor", "sin", "cos")
++    fn_counts = {fn: len(re.findall(rf"\b{fn}\s*\(", clean)) for fn in special_fns}
++    tex_fetches = len(re.findall(r"\b(?:texture|textureLod|texture2D|textureSize)\s*\(", clean))
++    branches = len(re.findall(r"\b(?:if|else\s+if)\s*\(", clean))
++    mul_div = len(re.findall(r"(?<![*/])([*/])(?![*/=])", clean))
++    add_sub = len(re.findall(r"(?<![+\-=])([+-])(?![+\-=])", clean))
++    return {
++        "label": label,
++        "bytes": len(glsl_source.encode("utf-8")),
++        "lines": len(glsl_source.splitlines()),
++        "texture_fetches": tex_fetches,
++        "branches": branches,
++        "approx_mul_div_tokens": mul_div,
++        "approx_add_sub_tokens": add_sub,
++        "special_fn_calls": {k: v for k, v in fn_counts.items() if v > 0},
++        "total_special_fn_calls": sum(fn_counts.values()),
++        "static_op_count_is_not_gpu_cycle_cost": True,
++    }
++
++
++def _extract_func_body(js_text: str, fn_name: str) -> str:
++    clean = _strip_comments(js_text)
++    m = re.search(rf"\b(?:vec3|float|void)\s+{re.escape(fn_name)}\s*\([^;{{}}]*\)\s*\{{", clean)
++    if not m:
++        raise ValueError(f"Function not found: {fn_name}")
++    open_i = m.end() - 1
++    depth = 0
++    for i in range(open_i, len(clean)):
++        if clean[i] == "{":
++            depth += 1
++        elif clean[i] == "}":
++            depth -= 1
++            if depth == 0:
++                return clean[open_i : i + 1]
++    raise ValueError(f"Unbalanced brace in {fn_name}")
++
++
++def compare_shader_costs(repo_root: Path) -> dict[str, Any]:
++    city_src = (repo_root / "web/tw-buildings/city/shaders.mjs").read_text(encoding="utf-8")
++    finish_src = (repo_root / "web/tw-buildings/finish/shaders.mjs").read_text(encoding="utf-8")
++
++    isolated_base = analyze_shader_cost(BASELINE_FS, "isolated_baseline_empirical_fs")
++    isolated_smith = analyze_shader_cost(SMITH_GGX_FS, "isolated_candidate_smith_ggx_fs")
++    prod_shade_urban = analyze_shader_cost(_extract_func_body(city_src, "shadeUrban"), "repo_city_shadeUrban")
++    prod_shade_ex = analyze_shader_cost(_extract_func_body(finish_src, "shadeEx"), "repo_finish_shadeEx")
++
++    return {
++        "isolated_baseline": isolated_base,
++        "isolated_smith_ggx": isolated_smith,
++        "delta_smith_minus_baseline": {
++            "texture_fetches": isolated_smith["texture_fetches"] - isolated_base["texture_fetches"],
++            "branches": isolated_smith["branches"] - isolated_base["branches"],
++            "approx_mul_div_tokens": isolated_smith["approx_mul_div_tokens"] - isolated_base["approx_mul_div_tokens"],
++            "approx_add_sub_tokens": isolated_smith["approx_add_sub_tokens"] - isolated_base["approx_add_sub_tokens"],
++            "total_special_fn_calls": isolated_smith["total_special_fn_calls"] - isolated_base["total_special_fn_calls"],
++        },
++        "production_reference_functions": {
++            "city_shadeUrban": prod_shade_urban,
++            "finish_shadeEx": prod_shade_ex,
++        },
++        "disclaimer": "Static token counts do not measure hardware shader occupancy, register pressure, or GPU cycle timing; native GPU cost remains WAIT_INPUT.",
++    }

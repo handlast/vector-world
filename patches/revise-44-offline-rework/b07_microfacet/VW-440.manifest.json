@@ -1,0 +1,54 @@
+{
+  "task": "VW-440",
+  "baseline_commit": "10a9fb36c11c9680e0d15a9a3065eeae7227d437",
+  "baseline_tree": "77e8153db50ebd29e1e8df15560552b031bc1dcd",
+  "candidate_tree": "4c8da1f1634faca33e565077a53b0638523df10a",
+  "patch_file": "VW-440.patch",
+  "patch_bytes": 85329,
+  "patch_sha256": "6b3f455116b5aeb0bae1e4c6afd008f3ba38e256ff0a8c6bb1fb60b5b9a53e8f",
+  "apply_check": "PASS",
+  "applied_tree_match": true,
+  "existing_files_modified": 0,
+  "files": [
+    {
+      "path": "docs/research/VW-440-MICROFACET.md",
+      "bytes": 4903,
+      "sha256": "0402144006e4d185f87c1e1c8a848772fded9e59c786b8c7cdaac0116237b920"
+    },
+    {
+      "path": "tests/test_vw_microfacet_440.py",
+      "bytes": 9576,
+      "sha256": "0368c17cbf9e89a1818e8bff8ae74f527fa44dc99b345ebec7340a48b73fa780"
+    },
+    {
+      "path": "tools/vw_microfacet_440/__init__.py",
+      "bytes": 664,
+      "sha256": "ef021c5caa918ea54bf7522b0f5fa4eec007c14a35d8132efdae199b47c63b9f"
+    },
+    {
+      "path": "tools/vw_microfacet_440/__main__.py",
+      "bytes": 1273,
+      "sha256": "2ad6501f4873639cef58a73bf2f367797243ea5695a89889263593b476b8b089"
+    },
+    {
+      "path": "tools/vw_microfacet_440/capture_geometry.mjs",
+      "bytes": 5216,
+      "sha256": "d696c66aac3c7928a83e5846c29b2fe469b54a9e890ba9104578b7a12103103e"
+    },
+    {
+      "path": "tools/vw_microfacet_440/probe_validator.py",
+      "bytes": 12413,
+      "sha256": "b59594420c8b378f49b3058e81223f5ceb2094eab15a13036020ae7dd49102e4"
+    },
+    {
+      "path": "tools/vw_microfacet_440/run_probe.py",
+      "bytes": 37392,
+      "sha256": "7bc8e2d5f2297679551741771c5cd477a094d59747bbcdaa4b1185593c28a385"
+    },
+    {
+      "path": "tools/vw_microfacet_440/shaders.py",
+      "bytes": 10379,
+      "sha256": "ee0d9acea42ddca40c170e65bb8798ccc514c275e9bbd247c9bf59958768f90d"
+    }
+  ]
+}

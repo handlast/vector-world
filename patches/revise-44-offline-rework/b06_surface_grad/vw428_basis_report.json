@@ -1,0 +1,71 @@
+{
+  "schema": "vw-428-basis-audit-v2",
+  "baseline_commit": "10a9fb36c11c9680e0d15a9a3065eeae7227d437",
+  "status": "PASS",
+  "samples_verified": 40,
+  "categories_seen": {
+    "city_vert_pos": 4,
+    "city_bottom_pos": 4,
+    "city_top_mirrored": 4,
+    "city_wood_vert": 4,
+    "finish_vert_pos": 4,
+    "finish_bottom_pos": 4,
+    "finish_top_mirrored": 4,
+    "finish_wood_vert": 4,
+    "finish_sloped_pos": 4,
+    "finish_sloped_mirrored": 4
+  },
+  "mirrored_samples_verified": 12,
+  "sloped_samples_verified": 8,
+  "instanced_transforms_verified": 8,
+  "max_world_grad_err": 3.8599292434603397e-07,
+  "max_uv_swap_err": 3.8599292434603397e-07,
+  "max_mirror_adjusted_err": 0.0,
+  "max_inst_normal_err": 1.9229626863835638e-16,
+  "real_geometry_totals": {
+    "city_plus_street": {
+      "total_tris": 153336,
+      "pos_det": 127780,
+      "neg_det_mirrored": 25556,
+      "degen_uv": 0,
+      "horiz_top_neg": 25556,
+      "horiz_bot_pos": 25556,
+      "vert_pos": 102224,
+      "vert_neg": 0,
+      "sloped_pos": 0,
+      "sloped_neg": 0
+    },
+    "finish": {
+      "lakeside_cottage": {
+        "total_tris": 2456,
+        "pos_det": 2104,
+        "neg_det_mirrored": 352,
+        "degen_uv": 0,
+        "horiz_top_neg": 338,
+        "horiz_bot_pos": 330,
+        "vert_pos": 1508,
+        "vert_neg": 0,
+        "sloped_pos": 266,
+        "sloped_neg": 14
+      },
+      "gable_inn_2f": {
+        "total_tris": 3764,
+        "pos_det": 3214,
+        "neg_det_mirrored": 550,
+        "degen_uv": 0,
+        "horiz_top_neg": 528,
+        "horiz_bot_pos": 512,
+        "vert_pos": 2328,
+        "vert_neg": 0,
+        "sloped_pos": 374,
+        "sloped_neg": 22
+      }
+    }
+  },
+  "audit_cpu_ms": 8.739,
+  "wait_input_boundaries": {
+    "native_hardware_gpu": "WAIT_INPUT",
+    "presented_screen_pixels": "WAIT_INPUT",
+    "live_shibuya_playtest": "WAIT_INPUT"
+  }
+}

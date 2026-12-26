@@ -1,0 +1,39 @@
+{
+  "task": "VW-496",
+  "baseline_commit": "9b03fe4767bcee809bf2a7d79878bca23d84a215",
+  "baseline_tree": "0738805e6b949020a3b9575502c6ccff714609ed",
+  "candidate_tree": "e31a0cda799e2a0e28023b9c6117129e00ad1965",
+  "patch_file": "VW-496.patch",
+  "patch_bytes": 86075,
+  "patch_sha256": "4e794c883ff6f20e4c52d271323be0823e71da9424fa146c8ef1363021243267",
+  "apply_check": "PASS",
+  "applied_tree_match": true,
+  "existing_files_modified": 0,
+  "files": [
+    {
+      "path": "docs/research/VW-496-SNAP-ROUNDING.md",
+      "bytes": 7368,
+      "sha256": "016819d4b17f3f5d202a87b80547e0070f3588ddd3027253b1ea012b11f8291c"
+    },
+    {
+      "path": "tests/test_vw_snap_rounding_496.py",
+      "bytes": 11896,
+      "sha256": "703a75515d63285e3ce532e11b0119e3db8f7e7dd8724fdefa82ae67637de83d"
+    },
+    {
+      "path": "tools/vw_snap_rounding_496/__init__.py",
+      "bytes": 481,
+      "sha256": "f9b71b6bdfb1f247a1f64ef1d6923cbaa1ede5c3e6b2066568af4afed565c003"
+    },
+    {
+      "path": "tools/vw_snap_rounding_496/__main__.py",
+      "bytes": 3070,
+      "sha256": "ba17b4c622ac76a7f8ee2426dddf429d3568aee82d290f111fca765fa8d58642"
+    },
+    {
+      "path": "tools/vw_snap_rounding_496/core.py",
+      "bytes": 60456,
+      "sha256": "5929fde4f5bd149513f15c8ec31212a8cd9e9319488dba436aed5fad53ca5359"
+    }
+  ]
+}

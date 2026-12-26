@@ -1,0 +1,4817 @@
+{
+  "schema": "vw-503-self-adjusting-benchmark-v1",
+  "node_version": "v22.23.5",
+  "loader_path": "/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p_devbox/c4b17d83-bc30-4419-a304-bd77916dd605/scratch/clones/b14_self_adjusting/tools/vw138_three_loader.mjs",
+  "repo_root": "/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p_devbox/c4b17d83-bc30-4419-a304-bd77916dd605/scratch/clones/b14_self_adjusting",
+  "rounds_per_scenario": 20,
+  "seeds": [
+    101,
+    202
+  ],
+  "source_bundle_sha256": "2f1341e4ac6e6bbb15a0a94b0d62c11138b11c6f1fd08bdb3ab033ec548a7bb0",
+  "source_files": [
+    {
+      "path": "web/tw-buildings/city/district.mjs",
+      "bytes": 11707,
+      "sha256": "fa773f56c3b01a8238d0ec62a96495f675eb2024253fb522bdc325456fc3b56d",
+      "git_blob_sha1": "ddd7ed231efb6a1d12bfd3e8899e80552be68612"
+    },
+    {
+      "path": "web/tw-buildings/city/grammar.mjs",
+      "bytes": 40184,
+      "sha256": "7dbf45b76f875f3e8fa5768120f39d9265b8b483b97b69594f2cd662760107fd",
+      "git_blob_sha1": "a8f231227b1c4b67efc72ab22436382ed85f3807"
+    },
+    {
+      "path": "web/tw-buildings/city/bake.mjs",
+      "bytes": 11886,
+      "sha256": "5d13ca2def918ee7951048d3e3ecb5a2432212daddc71a434ec523d11911e729",
+      "git_blob_sha1": "88c72dbd63438fd17412c57f30dc124673f04b04"
+    },
+    {
+      "path": "web/tw-buildings/city/palette.mjs",
+      "bytes": 5935,
+      "sha256": "5f85f9d266f2af1412486e9090f408dd0d470ef4269aead41ba77050bd43a693",
+      "git_blob_sha1": "57e7f1b6201a138795c04d344ab9ca950e5b674d"
+    },
+    {
+      "path": "web/tw-buildings/finish/rng.mjs",
+      "bytes": 1493,
+      "sha256": "b1d49972b18d059168288c1a5e97265fabe778bce3b518a1e0ea746438372151",
+      "git_blob_sha1": "77ffef2c75f202b3064db7d530de55dc28292cd2"
+    },
+    {
+      "path": "web/tw-buildings/finish/palette.mjs",
+      "bytes": 3025,
+      "sha256": "b69238f447708abd66a4f62aaa19dc913233c4aa203d19b1813923a7ff2cea51",
+      "git_blob_sha1": "223a86398f24cde7964c10bef7667a9164da1176"
+    },
+    {
+      "path": "web/vendor/three/build/three.module.min.js",
+      "bytes": 338908,
+      "sha256": "e2b5ee6bccd38fd6d8a2428546b83c5f2426d84b152ef82be8055556e3b40eb6",
+      "git_blob_sha1": "20d3c112761a519c7780a5ccc9f72a40937fa83b"
+    },
+    {
+      "path": "web/vendor/three/build/three.core.min.js",
+      "bytes": 381124,
+      "sha256": "61ba0df005b05991361d040d8ff670e1aadfd0ce7aeebd1fdb0725957a8957de",
+      "git_blob_sha1": "70c40977daa0f6e1e312c6b58e9bfe49cb5a87a4"
+    }
+  ],
+  "runs": [
+    {
+      "seed": 101,
+      "scenario": "single_sign_color",
+      "scope": "single",
+      "description": "Fine-grained sign color edit on 1 building (high subcall reuse expected).",
+      "target_ids": [
+        "ne_01"
+      ],
+      "edit_count": 1,
+      "district_lot_count": 30,
+      "strategies": {
+        "full_rebuild": {
+          "strategy": "full_rebuild",
+          "rounds": 20,
+          "equivalent": true,
+          "first_mismatch": null,
+          "truth_base_sha256": "c7baa75a0298ead0d467d699022ff2ccd10c69e2eca7a8df80cbc9c99daded04",
+          "truth_edit_sha256": "6539a4078dbfb8cc03d71bd95b3b2f3f324fee8c3ca72460582b38ff503c41aa",
+          "cand_edit_sha256": "6539a4078dbfb8cc03d71bd95b3b2f3f324fee8c3ca72460582b38ff503c41aa",
+          "building_count": 1,
+          "total_members": 740,
+          "total_vertices": 17760,
+          "total_triangles": 8880,
+          "total_buffer_bytes": 1207680,
+          "edit_delta": [
+            {
+              "id": "ne_01",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            }
+          ],
+          "cold_ms": 36.288569,
+          "p50_ms": 43.063299,
+          "p95_ms": 63.858539,
+          "min_ms": 40.55763,
+          "max_ms": 81.198278,
+          "peak_rss_bytes": 148946944,
+          "peak_heap_used_bytes": 67602256,
+          "memo_bytes": 0,
+          "cost_breakdown_ms": {
+            "record_ms": 0,
+            "compare_ms": 0,
+            "lookup_ms": 0,
+            "propagate_ms": 0,
+            "regen_ms": 20.898023,
+            "bake_ms": 14.808908,
+            "verify_ms": 7.583733
+          },
+          "counts": {
+            "subcalls_total": 1,
+            "subcalls_executed": 1,
+            "subcalls_reused": 0,
+            "subcall_reuse_ratio": 0,
+            "nodes_invalidated": 0,
+            "parts_total": 740,
+            "parts_recomputed": 740,
+            "parts_reused": 0,
+            "world_placed_reused": 0,
+            "world_placed_executed": 740,
+            "baked_vertices_updated": 17760,
+            "baked_triangles_updated": 8880,
+            "baked_modes": {
+              "full_bake_sector": 1
+            }
+          },
+          "speedup_vs_full_rebuild": 1,
+          "faster_than_full_rebuild": false
+        },
+        "per_building": {
+          "strategy": "per_building",
+          "rounds": 20,
+          "equivalent": true,
+          "first_mismatch": null,
+          "truth_base_sha256": "c7baa75a0298ead0d467d699022ff2ccd10c69e2eca7a8df80cbc9c99daded04",
+          "truth_edit_sha256": "6539a4078dbfb8cc03d71bd95b3b2f3f324fee8c3ca72460582b38ff503c41aa",
+          "cand_edit_sha256": "6539a4078dbfb8cc03d71bd95b3b2f3f324fee8c3ca72460582b38ff503c41aa",
+          "building_count": 1,
+          "total_members": 740,
+          "total_vertices": 17760,
+          "total_triangles": 8880,
+          "total_buffer_bytes": 1207680,
+          "edit_delta": [
+            {
+              "id": "ne_01",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            }
+          ],
+          "cold_ms": 25.431142,
+          "p50_ms": 42.192286,
+          "p95_ms": 47.526964,
+          "min_ms": 39.426069,
+          "max_ms": 51.606309,
+          "peak_rss_bytes": 166707200,
+          "peak_heap_used_bytes": 86280968,
+          "memo_bytes": 1173,
+          "cost_breakdown_ms": {
+            "record_ms": 0,
+            "compare_ms": 0.004365,
+            "lookup_ms": 0,
+            "propagate_ms": 0,
+            "regen_ms": 21.807521,
+            "bake_ms": 17.538996,
+            "verify_ms": 7.540484
+          },
+          "counts": {
+            "subcalls_total": 1,
+            "subcalls_executed": 1,
+            "subcalls_reused": 0,
+            "subcall_reuse_ratio": 0,
+            "nodes_invalidated": 1,
+            "parts_total": 740,
+            "parts_recomputed": 740,
+            "parts_reused": 0,
+            "world_placed_reused": 0,
+            "world_placed_executed": 740,
+            "baked_vertices_updated": 17760,
+            "baked_triangles_updated": 8880,
+            "baked_modes": {
+              "full_bake_sector": 1
+            }
+          },
+          "speedup_vs_full_rebuild": 1.0206,
+          "faster_than_full_rebuild": true
+        },
+        "subcall_ddg": {
+          "strategy": "subcall_ddg",
+          "rounds": 20,
+          "equivalent": true,
+          "first_mismatch": null,
+          "truth_base_sha256": "c7baa75a0298ead0d467d699022ff2ccd10c69e2eca7a8df80cbc9c99daded04",
+          "truth_edit_sha256": "6539a4078dbfb8cc03d71bd95b3b2f3f324fee8c3ca72460582b38ff503c41aa",
+          "cand_edit_sha256": "6539a4078dbfb8cc03d71bd95b3b2f3f324fee8c3ca72460582b38ff503c41aa",
+          "building_count": 1,
+          "total_members": 740,
+          "total_vertices": 17760,
+          "total_triangles": 8880,
+          "total_buffer_bytes": 1207680,
+          "edit_delta": [
+            {
+              "id": "ne_01",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            }
+          ],
+          "cold_ms": 28.532703,
+          "p50_ms": 11.133039,
+          "p95_ms": 16.523435,
+          "min_ms": 10.497058,
+          "max_ms": 20.075747,
+          "peak_rss_bytes": 143339520,
+          "peak_heap_used_bytes": 59938416,
+          "memo_bytes": 248658,
+          "cost_breakdown_ms": {
+            "record_ms": 0.015632,
+            "compare_ms": 0.255227,
+            "lookup_ms": 0.018356,
+            "propagate_ms": 0.000222,
+            "regen_ms": 0.473629,
+            "bake_ms": 2.452075,
+            "verify_ms": 7.352924
+          },
+          "counts": {
+            "subcalls_total": 57,
+            "subcalls_executed": 3,
+            "subcalls_reused": 54,
+            "subcall_reuse_ratio": 0.947368,
+            "nodes_invalidated": 3,
+            "parts_total": 740,
+            "parts_recomputed": 4,
+            "parts_reused": 736,
+            "world_placed_reused": 0,
+            "world_placed_executed": 740,
+            "baked_vertices_updated": 48,
+            "baked_triangles_updated": 24,
+            "baked_modes": {
+              "incremental_patch": 1
+            }
+          },
+          "speedup_vs_full_rebuild": 3.8681,
+          "faster_than_full_rebuild": true
+        }
+      }
+    },
+    {
+      "seed": 101,
+      "scenario": "single_move_elevate",
+      "scope": "single",
+      "description": "World translation + elevation edit (cx+3, baseY+1) on 1 building; local geometry reused, world placement & bake patched.",
+      "target_ids": [
+        "ne_01"
+      ],
+      "edit_count": 1,
+      "district_lot_count": 30,
+      "strategies": {
+        "full_rebuild": {
+          "strategy": "full_rebuild",
+          "rounds": 20,
+          "equivalent": true,
+          "first_mismatch": null,
+          "truth_base_sha256": "c7baa75a0298ead0d467d699022ff2ccd10c69e2eca7a8df80cbc9c99daded04",
+          "truth_edit_sha256": "8e88502cc4f0d5d6d95f6579ad29003ba85b8200aa93f8ecf3aa3e3d0b0bf907",
+          "cand_edit_sha256": "8e88502cc4f0d5d6d95f6579ad29003ba85b8200aa93f8ecf3aa3e3d0b0bf907",
+          "building_count": 1,
+          "total_members": 740,
+          "total_vertices": 17760,
+          "total_triangles": 8880,
+          "total_buffer_bytes": 1207680,
+          "edit_delta": [
+            {
+              "id": "ne_01",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            }
+          ],
+          "cold_ms": 26.992088,
+          "p50_ms": 24.656185,
+          "p95_ms": 33.708012,
+          "min_ms": 21.761793,
+          "max_ms": 38.659396,
+          "peak_rss_bytes": 166703104,
+          "peak_heap_used_bytes": 88562696,
+          "memo_bytes": 0,
+          "cost_breakdown_ms": {
+            "record_ms": 0,
+            "compare_ms": 0,
+            "lookup_ms": 0,
+            "propagate_ms": 0,
+            "regen_ms": 0.541443,
+            "bake_ms": 15.489183,
+            "verify_ms": 8.086214
+          },
+          "counts": {
+            "subcalls_total": 1,
+            "subcalls_executed": 1,
+            "subcalls_reused": 0,
+            "subcall_reuse_ratio": 0,
+            "nodes_invalidated": 0,
+            "parts_total": 740,
+            "parts_recomputed": 740,
+            "parts_reused": 0,
+            "world_placed_reused": 0,
+            "world_placed_executed": 740,
+            "baked_vertices_updated": 17760,
+            "baked_triangles_updated": 8880,
+            "baked_modes": {
+              "full_bake_sector": 1
+            }
+          },
+          "speedup_vs_full_rebuild": 1,
+          "faster_than_full_rebuild": false
+        },
+        "per_building": {
+          "strategy": "per_building",
+          "rounds": 20,
+          "equivalent": true,
+          "first_mismatch": null,
+          "truth_base_sha256": "c7baa75a0298ead0d467d699022ff2ccd10c69e2eca7a8df80cbc9c99daded04",
+          "truth_edit_sha256": "8e88502cc4f0d5d6d95f6579ad29003ba85b8200aa93f8ecf3aa3e3d0b0bf907",
+          "cand_edit_sha256": "8e88502cc4f0d5d6d95f6579ad29003ba85b8200aa93f8ecf3aa3e3d0b0bf907",
+          "building_count": 1,
+          "total_members": 740,
+          "total_vertices": 17760,
+          "total_triangles": 8880,
+          "total_buffer_bytes": 1207680,
+          "edit_delta": [
+            {
+              "id": "ne_01",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            }
+          ],
+          "cold_ms": 25.668931,
+          "p50_ms": 23.867717,
+          "p95_ms": 36.206448,
+          "min_ms": 21.513667,
+          "max_ms": 37.70597,
+          "peak_rss_bytes": 171503616,
+          "peak_heap_used_bytes": 88443672,
+          "memo_bytes": 1178,
+          "cost_breakdown_ms": {
+            "record_ms": 0,
+            "compare_ms": 0.00219,
+            "lookup_ms": 0,
+            "propagate_ms": 0,
+            "regen_ms": 0.427506,
+            "bake_ms": 14.347175,
+            "verify_ms": 7.85757
+          },
+          "counts": {
+            "subcalls_total": 1,
+            "subcalls_executed": 1,
+            "subcalls_reused": 0,
+            "subcall_reuse_ratio": 0,
+            "nodes_invalidated": 1,
+            "parts_total": 740,
+            "parts_recomputed": 740,
+            "parts_reused": 0,
+            "world_placed_reused": 0,
+            "world_placed_executed": 740,
+            "baked_vertices_updated": 17760,
+            "baked_triangles_updated": 8880,
+            "baked_modes": {
+              "full_bake_sector": 1
+            }
+          },
+          "speedup_vs_full_rebuild": 1.033,
+          "faster_than_full_rebuild": true
+        },
+        "subcall_ddg": {
+          "strategy": "subcall_ddg",
+          "rounds": 20,
+          "equivalent": true,
+          "first_mismatch": null,
+          "truth_base_sha256": "c7baa75a0298ead0d467d699022ff2ccd10c69e2eca7a8df80cbc9c99daded04",
+          "truth_edit_sha256": "8e88502cc4f0d5d6d95f6579ad29003ba85b8200aa93f8ecf3aa3e3d0b0bf907",
+          "cand_edit_sha256": "8e88502cc4f0d5d6d95f6579ad29003ba85b8200aa93f8ecf3aa3e3d0b0bf907",
+          "building_count": 1,
+          "total_members": 740,
+          "total_vertices": 17760,
+          "total_triangles": 8880,
+          "total_buffer_bytes": 1207680,
+          "edit_delta": [
+            {
+              "id": "ne_01",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            }
+          ],
+          "cold_ms": 28.851701,
+          "p50_ms": 16.048965,
+          "p95_ms": 36.411737,
+          "min_ms": 14.757164,
+          "max_ms": 49.2528,
+          "peak_rss_bytes": 158801920,
+          "peak_heap_used_bytes": 72099768,
+          "memo_bytes": 248628,
+          "cost_breakdown_ms": {
+            "record_ms": 0.01572,
+            "compare_ms": 0.227967,
+            "lookup_ms": 0.019567,
+            "propagate_ms": 0.000117,
+            "regen_ms": 0.476529,
+            "bake_ms": 7.924765,
+            "verify_ms": 7.487826
+          },
+          "counts": {
+            "subcalls_total": 57,
+            "subcalls_executed": 1,
+            "subcalls_reused": 56,
+            "subcall_reuse_ratio": 0.982456,
+            "nodes_invalidated": 1,
+            "parts_total": 740,
+            "parts_recomputed": 0,
+            "parts_reused": 740,
+            "world_placed_reused": 0,
+            "world_placed_executed": 740,
+            "baked_vertices_updated": 17760,
+            "baked_triangles_updated": 8880,
+            "baked_modes": {
+              "incremental_patch": 1
+            }
+          },
+          "speedup_vs_full_rebuild": 1.5363,
+          "faster_than_full_rebuild": true
+        }
+      }
+    },
+    {
+      "seed": 101,
+      "scenario": "single_topology",
+      "scope": "single",
+      "description": "Topology edit (frontageW+1.5 and cornerYaw toggle) on 1 building; part count changes, full bakeSector fallback.",
+      "target_ids": [
+        "ne_01"
+      ],
+      "edit_count": 1,
+      "district_lot_count": 30,
+      "strategies": {
+        "full_rebuild": {
+          "strategy": "full_rebuild",
+          "rounds": 20,
+          "equivalent": true,
+          "first_mismatch": null,
+          "truth_base_sha256": "c7baa75a0298ead0d467d699022ff2ccd10c69e2eca7a8df80cbc9c99daded04",
+          "truth_edit_sha256": "6a3cb742c7ad64f596c4651586557ffa0a99f08ebb3cc1b025c70bdcd39d5872",
+          "cand_edit_sha256": "6a3cb742c7ad64f596c4651586557ffa0a99f08ebb3cc1b025c70bdcd39d5872",
+          "building_count": 1,
+          "total_members": 583,
+          "total_vertices": 13992,
+          "total_triangles": 6996,
+          "total_buffer_bytes": 951456,
+          "edit_delta": [
+            {
+              "id": "ne_01",
+              "changed_fields": [
+                "member_count",
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_normal",
+                "buffer_aCol",
+                "buffer_aUv",
+                "buffer_aSem",
+                "buffer_index",
+                "buffer_triangle_member"
+              ]
+            }
+          ],
+          "cold_ms": 24.62871,
+          "p50_ms": 19.482728,
+          "p95_ms": 23.964458,
+          "min_ms": 17.587932,
+          "max_ms": 37.465302,
+          "peak_rss_bytes": 173027328,
+          "peak_heap_used_bytes": 90128768,
+          "memo_bytes": 0,
+          "cost_breakdown_ms": {
+            "record_ms": 0,
+            "compare_ms": 0,
+            "lookup_ms": 0,
+            "propagate_ms": 0,
+            "regen_ms": 0.475409,
+            "bake_ms": 13.326248,
+            "verify_ms": 6.145694
+          },
+          "counts": {
+            "subcalls_total": 1,
+            "subcalls_executed": 1,
+            "subcalls_reused": 0,
+            "subcall_reuse_ratio": 0,
+            "nodes_invalidated": 0,
+            "parts_total": 583,
+            "parts_recomputed": 583,
+            "parts_reused": 0,
+            "world_placed_reused": 0,
+            "world_placed_executed": 583,
+            "baked_vertices_updated": 13992,
+            "baked_triangles_updated": 6996,
+            "baked_modes": {
+              "full_bake_sector": 1
+            }
+          },
+          "speedup_vs_full_rebuild": 1,
+          "faster_than_full_rebuild": false
+        },
+        "per_building": {
+          "strategy": "per_building",
+          "rounds": 20,
+          "equivalent": true,
+          "first_mismatch": null,
+          "truth_base_sha256": "c7baa75a0298ead0d467d699022ff2ccd10c69e2eca7a8df80cbc9c99daded04",
+          "truth_edit_sha256": "6a3cb742c7ad64f596c4651586557ffa0a99f08ebb3cc1b025c70bdcd39d5872",
+          "cand_edit_sha256": "6a3cb742c7ad64f596c4651586557ffa0a99f08ebb3cc1b025c70bdcd39d5872",
+          "building_count": 1,
+          "total_members": 583,
+          "total_vertices": 13992,
+          "total_triangles": 6996,
+          "total_buffer_bytes": 951456,
+          "edit_delta": [
+            {
+              "id": "ne_01",
+              "changed_fields": [
+                "member_count",
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_normal",
+                "buffer_aCol",
+                "buffer_aUv",
+                "buffer_aSem",
+                "buffer_index",
+                "buffer_triangle_member"
+              ]
+            }
+          ],
+          "cold_ms": 24.09909,
+          "p50_ms": 19.669321,
+          "p95_ms": 23.66939,
+          "min_ms": 17.262328,
+          "max_ms": 30.077192,
+          "peak_rss_bytes": 168304640,
+          "peak_heap_used_bytes": 78048664,
+          "memo_bytes": 1191,
+          "cost_breakdown_ms": {
+            "record_ms": 0,
+            "compare_ms": 0.002568,
+            "lookup_ms": 0,
+            "propagate_ms": 0,
+            "regen_ms": 0.429489,
+            "bake_ms": 12.656943,
+            "verify_ms": 6.094382
+          },
+          "counts": {
+            "subcalls_total": 1,
+            "subcalls_executed": 1,
+            "subcalls_reused": 0,
+            "subcall_reuse_ratio": 0,
+            "nodes_invalidated": 1,
+            "parts_total": 583,
+            "parts_recomputed": 583,
+            "parts_reused": 0,
+            "world_placed_reused": 0,
+            "world_placed_executed": 583,
+            "baked_vertices_updated": 13992,
+            "baked_triangles_updated": 6996,
+            "baked_modes": {
+              "full_bake_sector": 1
+            }
+          },
+          "speedup_vs_full_rebuild": 0.9905,
+          "faster_than_full_rebuild": false
+        },
+        "subcall_ddg": {
+          "strategy": "subcall_ddg",
+          "rounds": 20,
+          "equivalent": true,
+          "first_mismatch": null,
+          "truth_base_sha256": "c7baa75a0298ead0d467d699022ff2ccd10c69e2eca7a8df80cbc9c99daded04",
+          "truth_edit_sha256": "6a3cb742c7ad64f596c4651586557ffa0a99f08ebb3cc1b025c70bdcd39d5872",
+          "cand_edit_sha256": "6a3cb742c7ad64f596c4651586557ffa0a99f08ebb3cc1b025c70bdcd39d5872",
+          "building_count": 1,
+          "total_members": 583,
+          "total_vertices": 13992,
+          "total_triangles": 6996,
+          "total_buffer_bytes": 951456,
+          "edit_delta": [
+            {
+              "id": "ne_01",
+              "changed_fields": [
+                "member_count",
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_normal",
+                "buffer_aCol",
+                "buffer_aUv",
+                "buffer_aSem",
+                "buffer_index",
+                "buffer_triangle_member"
+              ]
+            }
+          ],
+          "cold_ms": 29.269234,
+          "p50_ms": 22.997276,
+          "p95_ms": 28.46848,
+          "min_ms": 20.336054,
+          "max_ms": 34.90733,
+          "peak_rss_bytes": 192430080,
+          "peak_heap_used_bytes": 94288944,
+          "memo_bytes": 210038,
+          "cost_breakdown_ms": {
+            "record_ms": 0.025849,
+            "compare_ms": 0.250634,
+            "lookup_ms": 0.024214,
+            "propagate_ms": 0.00366,
+            "regen_ms": 1.100811,
+            "bake_ms": 14.26634,
+            "verify_ms": 6.334846
+          },
+          "counts": {
+            "subcalls_total": 55,
+            "subcalls_executed": 54,
+            "subcalls_reused": 1,
+            "subcall_reuse_ratio": 0.018182,
+            "nodes_invalidated": 56,
+            "parts_total": 583,
+            "parts_recomputed": 583,
+            "parts_reused": 0,
+            "world_placed_reused": 0,
+            "world_placed_executed": 583,
+            "baked_vertices_updated": 13992,
+            "baked_triangles_updated": 6996,
+            "baked_modes": {
+              "full_bake_sector": 1
+            }
+          },
+          "speedup_vs_full_rebuild": 0.8472,
+          "faster_than_full_rebuild": false
+        }
+      }
+    },
+    {
+      "seed": 101,
+      "scenario": "district_single_move",
+      "scope": "district",
+      "description": "Single-building move/elevate edit inside full 30-building district.",
+      "target_ids": [
+        "ne_01"
+      ],
+      "edit_count": 1,
+      "district_lot_count": 30,
+      "strategies": {
+        "full_rebuild": {
+          "strategy": "full_rebuild",
+          "rounds": 20,
+          "equivalent": true,
+          "first_mismatch": null,
+          "truth_base_sha256": "e302afcbc7d325b38c0c693f807955dd8de503b8f1ae5c7bbe0351bf66dbef5b",
+          "truth_edit_sha256": "1aafce0666a4696a3968fc92444d6e600bc2a129cff04631809e64f99f6448bc",
+          "cand_edit_sha256": "1aafce0666a4696a3968fc92444d6e600bc2a129cff04631809e64f99f6448bc",
+          "building_count": 30,
+          "total_members": 12454,
+          "total_vertices": 298896,
+          "total_triangles": 149448,
+          "total_buffer_bytes": 20324928,
+          "edit_delta": [
+            {
+              "id": "ne_01",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            }
+          ],
+          "cold_ms": 429.858266,
+          "p50_ms": 424.010448,
+          "p95_ms": 452.225484,
+          "min_ms": 398.478434,
+          "max_ms": 487.826376,
+          "peak_rss_bytes": 194678784,
+          "peak_heap_used_bytes": 85279208,
+          "memo_bytes": 0,
+          "cost_breakdown_ms": {
+            "record_ms": 0,
+            "compare_ms": 0,
+            "lookup_ms": 0,
+            "propagate_ms": 0,
+            "regen_ms": 10.076253,
+            "bake_ms": 268.067673,
+            "verify_ms": 134.323285
+          },
+          "counts": {
+            "subcalls_total": 30,
+            "subcalls_executed": 30,
+            "subcalls_reused": 0,
+            "subcall_reuse_ratio": 0,
+            "nodes_invalidated": 0,
+            "parts_total": 12454,
+            "parts_recomputed": 12454,
+            "parts_reused": 0,
+            "world_placed_reused": 0,
+            "world_placed_executed": 12454,
+            "baked_vertices_updated": 298896,
+            "baked_triangles_updated": 149448,
+            "baked_modes": {
+              "full_bake_sector": 30
+            }
+          },
+          "speedup_vs_full_rebuild": 1,
+          "faster_than_full_rebuild": false
+        },
+        "per_building": {
+          "strategy": "per_building",
+          "rounds": 20,
+          "equivalent": true,
+          "first_mismatch": null,
+          "truth_base_sha256": "e302afcbc7d325b38c0c693f807955dd8de503b8f1ae5c7bbe0351bf66dbef5b",
+          "truth_edit_sha256": "1aafce0666a4696a3968fc92444d6e600bc2a129cff04631809e64f99f6448bc",
+          "cand_edit_sha256": "1aafce0666a4696a3968fc92444d6e600bc2a129cff04631809e64f99f6448bc",
+          "building_count": 30,
+          "total_members": 12454,
+          "total_vertices": 298896,
+          "total_triangles": 149448,
+          "total_buffer_bytes": 20324928,
+          "edit_delta": [
+            {
+              "id": "ne_01",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            }
+          ],
+          "cold_ms": 430.382665,
+          "p50_ms": 24.743037,
+          "p95_ms": 30.436961,
+          "min_ms": 21.89304,
+          "max_ms": 35.630217,
+          "peak_rss_bytes": 184090624,
+          "peak_heap_used_bytes": 88929160,
+          "memo_bytes": 34212,
+          "cost_breakdown_ms": {
+            "record_ms": 0,
+            "compare_ms": 0.011767,
+            "lookup_ms": 0,
+            "propagate_ms": 0,
+            "regen_ms": 0.430985,
+            "bake_ms": 27.205459,
+            "verify_ms": 7.786889
+          },
+          "counts": {
+            "subcalls_total": 30,
+            "subcalls_executed": 1,
+            "subcalls_reused": 29,
+            "subcall_reuse_ratio": 0.966667,
+            "nodes_invalidated": 1,
+            "parts_total": 12454,
+            "parts_recomputed": 740,
+            "parts_reused": 11714,
+            "world_placed_reused": 11714,
+            "world_placed_executed": 740,
+            "baked_vertices_updated": 17760,
+            "baked_triangles_updated": 8880,
+            "baked_modes": {
+              "reused": 29,
+              "full_bake_sector": 1
+            }
+          },
+          "speedup_vs_full_rebuild": 17.1366,
+          "faster_than_full_rebuild": true
+        },
+        "subcall_ddg": {
+          "strategy": "subcall_ddg",
+          "rounds": 20,
+          "equivalent": true,
+          "first_mismatch": null,
+          "truth_base_sha256": "e302afcbc7d325b38c0c693f807955dd8de503b8f1ae5c7bbe0351bf66dbef5b",
+          "truth_edit_sha256": "1aafce0666a4696a3968fc92444d6e600bc2a129cff04631809e64f99f6448bc",
+          "cand_edit_sha256": "1aafce0666a4696a3968fc92444d6e600bc2a129cff04631809e64f99f6448bc",
+          "building_count": 30,
+          "total_members": 12454,
+          "total_vertices": 298896,
+          "total_triangles": 149448,
+          "total_buffer_bytes": 20324928,
+          "edit_delta": [
+            {
+              "id": "ne_01",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            }
+          ],
+          "cold_ms": 544.492491,
+          "p50_ms": 145.824377,
+          "p95_ms": 153.266526,
+          "min_ms": 141.371763,
+          "max_ms": 178.191933,
+          "peak_rss_bytes": 219889664,
+          "peak_heap_used_bytes": 126070312,
+          "memo_bytes": 4735822,
+          "cost_breakdown_ms": {
+            "record_ms": 0.462878,
+            "compare_ms": 6.699821,
+            "lookup_ms": 0.821454,
+            "propagate_ms": 0.000117,
+            "regen_ms": 0.622266,
+            "bake_ms": 9.33739,
+            "verify_ms": 125.376963
+          },
+          "counts": {
+            "subcalls_total": 1405,
+            "subcalls_executed": 1,
+            "subcalls_reused": 1404,
+            "subcall_reuse_ratio": 0.999288,
+            "nodes_invalidated": 1,
+            "parts_total": 740,
+            "parts_recomputed": 0,
+            "parts_reused": 12454,
+            "world_placed_reused": 11714,
+            "world_placed_executed": 740,
+            "baked_vertices_updated": 17760,
+            "baked_triangles_updated": 8880,
+            "baked_modes": {
+              "none": 29,
+              "incremental_patch": 1
+            }
+          },
+          "speedup_vs_full_rebuild": 2.9077,
+          "faster_than_full_rebuild": true
+        }
+      }
+    },
+    {
+      "seed": 101,
+      "scenario": "district_half_dirty",
+      "scope": "district",
+      "description": "15/30 buildings edited (50% dirty) across district.",
+      "target_ids": [
+        "nw_01",
+        "ne_01",
+        "sw_01",
+        "se_01",
+        "nw_02",
+        "nw_03",
+        "ne_02",
+        "ne_03",
+        "nw_04",
+        "sw_02",
+        "ne_04",
+        "nw_05",
+        "ne_05",
+        "sw_03",
+        "se_02"
+      ],
+      "edit_count": 15,
+      "district_lot_count": 30,
+      "strategies": {
+        "full_rebuild": {
+          "strategy": "full_rebuild",
+          "rounds": 20,
+          "equivalent": true,
+          "first_mismatch": null,
+          "truth_base_sha256": "e302afcbc7d325b38c0c693f807955dd8de503b8f1ae5c7bbe0351bf66dbef5b",
+          "truth_edit_sha256": "31aedced6c92e63163daf6fec5e2d982a9bc705f9992ea9847aa8dda51d24309",
+          "cand_edit_sha256": "31aedced6c92e63163daf6fec5e2d982a9bc705f9992ea9847aa8dda51d24309",
+          "building_count": 30,
+          "total_members": 12454,
+          "total_vertices": 298896,
+          "total_triangles": 149448,
+          "total_buffer_bytes": 20324928,
+          "edit_delta": [
+            {
+              "id": "nw_01",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "ne_01",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "sw_01",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "se_01",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "nw_02",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "nw_03",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "ne_02",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "ne_03",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "nw_04",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "sw_02",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "ne_04",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "nw_05",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "ne_05",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "sw_03",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "se_02",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            }
+          ],
+          "cold_ms": 463.458823,
+          "p50_ms": 517.787094,
+          "p95_ms": 572.284591,
+          "min_ms": 477.923107,
+          "max_ms": 640.874177,
+          "peak_rss_bytes": 266342400,
+          "peak_heap_used_bytes": 161807032,
+          "memo_bytes": 0,
+          "cost_breakdown_ms": {
+            "record_ms": 0,
+            "compare_ms": 0,
+            "lookup_ms": 0,
+            "propagate_ms": 0,
+            "regen_ms": 88.641719,
+            "bake_ms": 275.653496,
+            "verify_ms": 138.243051
+          },
+          "counts": {
+            "subcalls_total": 30,
+            "subcalls_executed": 30,
+            "subcalls_reused": 0,
+            "subcall_reuse_ratio": 0,
+            "nodes_invalidated": 0,
+            "parts_total": 12454,
+            "parts_recomputed": 12454,
+            "parts_reused": 0,
+            "world_placed_reused": 0,
+            "world_placed_executed": 12454,
+            "baked_vertices_updated": 298896,
+            "baked_triangles_updated": 149448,
+            "baked_modes": {
+              "full_bake_sector": 30
+            }
+          },
+          "speedup_vs_full_rebuild": 1,
+          "faster_than_full_rebuild": false
+        },
+        "per_building": {
+          "strategy": "per_building",
+          "rounds": 20,
+          "equivalent": true,
+          "first_mismatch": null,
+          "truth_base_sha256": "e302afcbc7d325b38c0c693f807955dd8de503b8f1ae5c7bbe0351bf66dbef5b",
+          "truth_edit_sha256": "31aedced6c92e63163daf6fec5e2d982a9bc705f9992ea9847aa8dda51d24309",
+          "cand_edit_sha256": "31aedced6c92e63163daf6fec5e2d982a9bc705f9992ea9847aa8dda51d24309",
+          "building_count": 30,
+          "total_members": 12454,
+          "total_vertices": 298896,
+          "total_triangles": 149448,
+          "total_buffer_bytes": 20324928,
+          "edit_delta": [
+            {
+              "id": "nw_01",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "ne_01",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "sw_01",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "se_01",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "nw_02",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "nw_03",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "ne_02",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "ne_03",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "nw_04",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "sw_02",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "ne_04",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "nw_05",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "ne_05",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "sw_03",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "se_02",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            }
+          ],
+          "cold_ms": 449.378644,
+          "p50_ms": 295.473164,
+          "p95_ms": 338.085086,
+          "min_ms": 276.890126,
+          "max_ms": 368.343845,
+          "peak_rss_bytes": 268013568,
+          "peak_heap_used_bytes": 88949440,
+          "memo_bytes": 34618,
+          "cost_breakdown_ms": {
+            "record_ms": 0,
+            "compare_ms": 0.040929,
+            "lookup_ms": 0,
+            "propagate_ms": 0,
+            "regen_ms": 88.935245,
+            "bake_ms": 138.868437,
+            "verify_ms": 68.709447
+          },
+          "counts": {
+            "subcalls_total": 30,
+            "subcalls_executed": 15,
+            "subcalls_reused": 15,
+            "subcall_reuse_ratio": 0.5,
+            "nodes_invalidated": 15,
+            "parts_total": 12454,
+            "parts_recomputed": 6353,
+            "parts_reused": 6101,
+            "world_placed_reused": 6101,
+            "world_placed_executed": 6353,
+            "baked_vertices_updated": 152472,
+            "baked_triangles_updated": 76236,
+            "baked_modes": {
+              "full_bake_sector": 15,
+              "reused": 15
+            }
+          },
+          "speedup_vs_full_rebuild": 1.7524,
+          "faster_than_full_rebuild": true
+        },
+        "subcall_ddg": {
+          "strategy": "subcall_ddg",
+          "rounds": 20,
+          "equivalent": true,
+          "first_mismatch": null,
+          "truth_base_sha256": "e302afcbc7d325b38c0c693f807955dd8de503b8f1ae5c7bbe0351bf66dbef5b",
+          "truth_edit_sha256": "31aedced6c92e63163daf6fec5e2d982a9bc705f9992ea9847aa8dda51d24309",
+          "cand_edit_sha256": "31aedced6c92e63163daf6fec5e2d982a9bc705f9992ea9847aa8dda51d24309",
+          "building_count": 30,
+          "total_members": 12454,
+          "total_vertices": 298896,
+          "total_triangles": 149448,
+          "total_buffer_bytes": 20324928,
+          "edit_delta": [
+            {
+              "id": "nw_01",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "ne_01",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "sw_01",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "se_01",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "nw_02",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "nw_03",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "ne_02",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "ne_03",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "nw_04",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "sw_02",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "ne_04",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "nw_05",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "ne_05",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "sw_03",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "se_02",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            }
+          ],
+          "cold_ms": 532.256319,
+          "p50_ms": 190.90106,
+          "p95_ms": 293.446544,
+          "min_ms": 182.655492,
+          "max_ms": 294.288339,
+          "peak_rss_bytes": 353161216,
+          "peak_heap_used_bytes": 249635408,
+          "memo_bytes": 4735910,
+          "cost_breakdown_ms": {
+            "record_ms": 0.518002,
+            "compare_ms": 6.050611,
+            "lookup_ms": 0.883985,
+            "propagate_ms": 0.002717,
+            "regen_ms": 6.21868,
+            "bake_ms": 44.525911,
+            "verify_ms": 125.989941
+          },
+          "counts": {
+            "subcalls_total": 1405,
+            "subcalls_executed": 30,
+            "subcalls_reused": 1375,
+            "subcall_reuse_ratio": 0.978648,
+            "nodes_invalidated": 30,
+            "parts_total": 6353,
+            "parts_recomputed": 79,
+            "parts_reused": 12375,
+            "world_placed_reused": 6101,
+            "world_placed_executed": 6353,
+            "baked_vertices_updated": 81408,
+            "baked_triangles_updated": 40704,
+            "baked_modes": {
+              "incremental_patch": 15,
+              "none": 15
+            }
+          },
+          "speedup_vs_full_rebuild": 2.7123,
+          "faster_than_full_rebuild": true
+        }
+      }
+    },
+    {
+      "seed": 101,
+      "scenario": "district_all_dirty",
+      "scope": "district",
+      "description": "30/30 buildings edited (100% dirty) across district; honestly measures DDG overhead vs full rebuild.",
+      "target_ids": [
+        "nw_01",
+        "ne_01",
+        "sw_01",
+        "se_01",
+        "nw_02",
+        "nw_03",
+        "ne_02",
+        "ne_03",
+        "nw_04",
+        "sw_02",
+        "ne_04",
+        "nw_05",
+        "ne_05",
+        "sw_03",
+        "se_02",
+        "se_03",
+        "nw_06",
+        "ne_06",
+        "sw_04",
+        "se_04",
+        "nw_07",
+        "nw_08",
+        "ne_07",
+        "ne_08",
+        "sw_05",
+        "sw_06",
+        "sw_07",
+        "se_05",
+        "se_06",
+        "se_07"
+      ],
+      "edit_count": 30,
+      "district_lot_count": 30,
+      "strategies": {
+        "full_rebuild": {
+          "strategy": "full_rebuild",
+          "rounds": 20,
+          "equivalent": true,
+          "first_mismatch": null,
+          "truth_base_sha256": "e302afcbc7d325b38c0c693f807955dd8de503b8f1ae5c7bbe0351bf66dbef5b",
+          "truth_edit_sha256": "c27e66239499d04a0975aaada6e2386f2b6e6cdf83890c929e6e81e00182ff31",
+          "cand_edit_sha256": "c27e66239499d04a0975aaada6e2386f2b6e6cdf83890c929e6e81e00182ff31",
+          "building_count": 30,
+          "total_members": 12599,
+          "total_vertices": 302376,
+          "total_triangles": 151188,
+          "total_buffer_bytes": 20561568,
+          "edit_delta": [
+            {
+              "id": "nw_01",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "ne_01",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "sw_01",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "se_01",
+              "changed_fields": [
+                "member_count",
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_normal",
+                "buffer_aCol",
+                "buffer_aUv",
+                "buffer_aSem",
+                "buffer_index",
+                "buffer_triangle_member"
+              ]
+            },
+            {
+              "id": "nw_02",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "nw_03",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "ne_02",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "ne_03",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "nw_04",
+              "changed_fields": []
+            },
+            {
+              "id": "sw_02",
+              "changed_fields": [
+                "member_count",
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_normal",
+                "buffer_aCol",
+                "buffer_aUv",
+                "buffer_aSem",
+                "buffer_index",
+                "buffer_triangle_member"
+              ]
+            },
+            {
+              "id": "ne_04",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "nw_05",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "ne_05",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "sw_03",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "se_02",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "se_03",
+              "changed_fields": [
+                "member_count",
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_normal",
+                "buffer_aCol",
+                "buffer_aUv",
+                "buffer_aSem",
+                "buffer_index",
+                "buffer_triangle_member"
+              ]
+            },
+            {
+              "id": "nw_06",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "ne_06",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "sw_04",
+              "changed_fields": [
+                "member_count",
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_normal",
+                "buffer_aCol",
+                "buffer_aUv",
+                "buffer_aSem",
+                "buffer_index",
+                "buffer_triangle_member"
+              ]
+            },
+            {
+              "id": "se_04",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "nw_07",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "nw_08",
+              "changed_fields": [
+                "member_count",
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_normal",
+                "buffer_aCol",
+                "buffer_aUv",
+                "buffer_aSem",
+                "buffer_index",
+                "buffer_triangle_member"
+              ]
+            },
+            {
+              "id": "ne_07",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "ne_08",
+              "changed_fields": []
+            },
+            {
+              "id": "sw_05",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "sw_06",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "sw_07",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "se_05",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "se_06",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "se_07",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            }
+          ],
+          "cold_ms": 392.932567,
+          "p50_ms": 528.831087,
+          "p95_ms": 545.081851,
+          "min_ms": 503.570271,
+          "max_ms": 567.537102,
+          "peak_rss_bytes": 469041152,
+          "peak_heap_used_bytes": 334329168,
+          "memo_bytes": 0,
+          "cost_breakdown_ms": {
+            "record_ms": 0,
+            "compare_ms": 0,
+            "lookup_ms": 0,
+            "propagate_ms": 0,
+            "regen_ms": 131.194039,
+            "bake_ms": 278.766105,
+            "verify_ms": 131.864484
+          },
+          "counts": {
+            "subcalls_total": 30,
+            "subcalls_executed": 30,
+            "subcalls_reused": 0,
+            "subcall_reuse_ratio": 0,
+            "nodes_invalidated": 0,
+            "parts_total": 12599,
+            "parts_recomputed": 12599,
+            "parts_reused": 0,
+            "world_placed_reused": 0,
+            "world_placed_executed": 12599,
+            "baked_vertices_updated": 302376,
+            "baked_triangles_updated": 151188,
+            "baked_modes": {
+              "full_bake_sector": 30
+            }
+          },
+          "speedup_vs_full_rebuild": 1,
+          "faster_than_full_rebuild": false
+        },
+        "per_building": {
+          "strategy": "per_building",
+          "rounds": 20,
+          "equivalent": true,
+          "first_mismatch": null,
+          "truth_base_sha256": "e302afcbc7d325b38c0c693f807955dd8de503b8f1ae5c7bbe0351bf66dbef5b",
+          "truth_edit_sha256": "c27e66239499d04a0975aaada6e2386f2b6e6cdf83890c929e6e81e00182ff31",
+          "cand_edit_sha256": "c27e66239499d04a0975aaada6e2386f2b6e6cdf83890c929e6e81e00182ff31",
+          "building_count": 30,
+          "total_members": 12599,
+          "total_vertices": 302376,
+          "total_triangles": 151188,
+          "total_buffer_bytes": 20561568,
+          "edit_delta": [
+            {
+              "id": "nw_01",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "ne_01",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "sw_01",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "se_01",
+              "changed_fields": [
+                "member_count",
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_normal",
+                "buffer_aCol",
+                "buffer_aUv",
+                "buffer_aSem",
+                "buffer_index",
+                "buffer_triangle_member"
+              ]
+            },
+            {
+              "id": "nw_02",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "nw_03",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "ne_02",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "ne_03",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "nw_04",
+              "changed_fields": []
+            },
+            {
+              "id": "sw_02",
+              "changed_fields": [
+                "member_count",
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_normal",
+                "buffer_aCol",
+                "buffer_aUv",
+                "buffer_aSem",
+                "buffer_index",
+                "buffer_triangle_member"
+              ]
+            },
+            {
+              "id": "ne_04",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "nw_05",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "ne_05",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "sw_03",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "se_02",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "se_03",
+              "changed_fields": [
+                "member_count",
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_normal",
+                "buffer_aCol",
+                "buffer_aUv",
+                "buffer_aSem",
+                "buffer_index",
+                "buffer_triangle_member"
+              ]
+            },
+            {
+              "id": "nw_06",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "ne_06",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "sw_04",
+              "changed_fields": [
+                "member_count",
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_normal",
+                "buffer_aCol",
+                "buffer_aUv",
+                "buffer_aSem",
+                "buffer_index",
+                "buffer_triangle_member"
+              ]
+            },
+            {
+              "id": "se_04",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "nw_07",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "nw_08",
+              "changed_fields": [
+                "member_count",
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_normal",
+                "buffer_aCol",
+                "buffer_aUv",
+                "buffer_aSem",
+                "buffer_index",
+                "buffer_triangle_member"
+              ]
+            },
+            {
+              "id": "ne_07",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "ne_08",
+              "changed_fields": []
+            },
+            {
+              "id": "sw_05",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "sw_06",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "sw_07",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "se_05",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "se_06",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "se_07",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            }
+          ],
+          "cold_ms": 398.367841,
+          "p50_ms": 553.877105,
+          "p95_ms": 591.820408,
+          "min_ms": 512.615466,
+          "max_ms": 607.331325,
+          "peak_rss_bytes": 397352960,
+          "peak_heap_used_bytes": 95640128,
+          "memo_bytes": 34939,
+          "cost_breakdown_ms": {
+            "record_ms": 0,
+            "compare_ms": 0.051024,
+            "lookup_ms": 0,
+            "propagate_ms": 0,
+            "regen_ms": 125.48861,
+            "bake_ms": 263.83164,
+            "verify_ms": 135.596239
+          },
+          "counts": {
+            "subcalls_total": 30,
+            "subcalls_executed": 30,
+            "subcalls_reused": 0,
+            "subcall_reuse_ratio": 0,
+            "nodes_invalidated": 30,
+            "parts_total": 12599,
+            "parts_recomputed": 12599,
+            "parts_reused": 0,
+            "world_placed_reused": 0,
+            "world_placed_executed": 12599,
+            "baked_vertices_updated": 302376,
+            "baked_triangles_updated": 151188,
+            "baked_modes": {
+              "full_bake_sector": 30
+            }
+          },
+          "speedup_vs_full_rebuild": 0.9548,
+          "faster_than_full_rebuild": false
+        },
+        "subcall_ddg": {
+          "strategy": "subcall_ddg",
+          "rounds": 20,
+          "equivalent": true,
+          "first_mismatch": null,
+          "truth_base_sha256": "e302afcbc7d325b38c0c693f807955dd8de503b8f1ae5c7bbe0351bf66dbef5b",
+          "truth_edit_sha256": "c27e66239499d04a0975aaada6e2386f2b6e6cdf83890c929e6e81e00182ff31",
+          "cand_edit_sha256": "c27e66239499d04a0975aaada6e2386f2b6e6cdf83890c929e6e81e00182ff31",
+          "building_count": 30,
+          "total_members": 12599,
+          "total_vertices": 302376,
+          "total_triangles": 151188,
+          "total_buffer_bytes": 20561568,
+          "edit_delta": [
+            {
+              "id": "nw_01",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "ne_01",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "sw_01",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "se_01",
+              "changed_fields": [
+                "member_count",
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_normal",
+                "buffer_aCol",
+                "buffer_aUv",
+                "buffer_aSem",
+                "buffer_index",
+                "buffer_triangle_member"
+              ]
+            },
+            {
+              "id": "nw_02",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "nw_03",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "ne_02",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "ne_03",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "nw_04",
+              "changed_fields": []
+            },
+            {
+              "id": "sw_02",
+              "changed_fields": [
+                "member_count",
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_normal",
+                "buffer_aCol",
+                "buffer_aUv",
+                "buffer_aSem",
+                "buffer_index",
+                "buffer_triangle_member"
+              ]
+            },
+            {
+              "id": "ne_04",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "nw_05",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "ne_05",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "sw_03",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "se_02",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "se_03",
+              "changed_fields": [
+                "member_count",
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_normal",
+                "buffer_aCol",
+                "buffer_aUv",
+                "buffer_aSem",
+                "buffer_index",
+                "buffer_triangle_member"
+              ]
+            },
+            {
+              "id": "nw_06",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "ne_06",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "sw_04",
+              "changed_fields": [
+                "member_count",
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_normal",
+                "buffer_aCol",
+                "buffer_aUv",
+                "buffer_aSem",
+                "buffer_index",
+                "buffer_triangle_member"
+              ]
+            },
+            {
+              "id": "se_04",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "nw_07",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "nw_08",
+              "changed_fields": [
+                "member_count",
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_normal",
+                "buffer_aCol",
+                "buffer_aUv",
+                "buffer_aSem",
+                "buffer_index",
+                "buffer_triangle_member"
+              ]
+            },
+            {
+              "id": "ne_07",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "ne_08",
+              "changed_fields": []
+            },
+            {
+              "id": "sw_05",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "sw_06",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "sw_07",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "se_05",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "se_06",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "se_07",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            }
+          ],
+          "cold_ms": 483.157498,
+          "p50_ms": 277.829713,
+          "p95_ms": 308.840947,
+          "min_ms": 260.998288,
+          "max_ms": 337.578637,
+          "peak_rss_bytes": 477880320,
+          "peak_heap_used_bytes": 306204288,
+          "memo_bytes": 4770510,
+          "cost_breakdown_ms": {
+            "record_ms": 0.488497,
+            "compare_ms": 6.12093,
+            "lookup_ms": 0.628759,
+            "propagate_ms": 0.0306,
+            "regen_ms": 10.33698,
+            "bake_ms": 163.157901,
+            "verify_ms": 123.324333
+          },
+          "counts": {
+            "subcalls_total": 1405,
+            "subcalls_executed": 449,
+            "subcalls_reused": 956,
+            "subcall_reuse_ratio": 0.680427,
+            "nodes_invalidated": 449,
+            "parts_total": 11403,
+            "parts_recomputed": 3866,
+            "parts_reused": 8733,
+            "world_placed_reused": 1196,
+            "world_placed_executed": 11403,
+            "baked_vertices_updated": 196584,
+            "baked_triangles_updated": 98292,
+            "baked_modes": {
+              "incremental_patch": 23,
+              "full_bake_sector": 5,
+              "none": 2
+            }
+          },
+          "speedup_vs_full_rebuild": 1.9034,
+          "faster_than_full_rebuild": true
+        }
+      }
+    },
+    {
+      "seed": 202,
+      "scenario": "single_sign_color",
+      "scope": "single",
+      "description": "Fine-grained sign color edit on 1 building (high subcall reuse expected).",
+      "target_ids": [
+        "ne_01"
+      ],
+      "edit_count": 1,
+      "district_lot_count": 30,
+      "strategies": {
+        "full_rebuild": {
+          "strategy": "full_rebuild",
+          "rounds": 20,
+          "equivalent": true,
+          "first_mismatch": null,
+          "truth_base_sha256": "d44817a3d104ed3694cc9fb0ace974b801da6e9cba9e74481bdc0c6efc775b16",
+          "truth_edit_sha256": "127f30af694111dd686aafca8ff945abf79f9694155ddbf36e1fca8dc5bb35aa",
+          "cand_edit_sha256": "127f30af694111dd686aafca8ff945abf79f9694155ddbf36e1fca8dc5bb35aa",
+          "building_count": 1,
+          "total_members": 475,
+          "total_vertices": 11400,
+          "total_triangles": 5700,
+          "total_buffer_bytes": 775200,
+          "edit_delta": [
+            {
+              "id": "ne_01",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            }
+          ],
+          "cold_ms": 15.986023,
+          "p50_ms": 25.696128,
+          "p95_ms": 27.522967,
+          "min_ms": 24.081062,
+          "max_ms": 28.649041,
+          "peak_rss_bytes": 441499648,
+          "peak_heap_used_bytes": 147942168,
+          "memo_bytes": 0,
+          "cost_breakdown_ms": {
+            "record_ms": 0,
+            "compare_ms": 0,
+            "lookup_ms": 0,
+            "propagate_ms": 0,
+            "regen_ms": 14.080104,
+            "bake_ms": 8.589706,
+            "verify_ms": 4.727053
+          },
+          "counts": {
+            "subcalls_total": 1,
+            "subcalls_executed": 1,
+            "subcalls_reused": 0,
+            "subcall_reuse_ratio": 0,
+            "nodes_invalidated": 0,
+            "parts_total": 475,
+            "parts_recomputed": 475,
+            "parts_reused": 0,
+            "world_placed_reused": 0,
+            "world_placed_executed": 475,
+            "baked_vertices_updated": 11400,
+            "baked_triangles_updated": 5700,
+            "baked_modes": {
+              "full_bake_sector": 1
+            }
+          },
+          "speedup_vs_full_rebuild": 1,
+          "faster_than_full_rebuild": false
+        },
+        "per_building": {
+          "strategy": "per_building",
+          "rounds": 20,
+          "equivalent": true,
+          "first_mismatch": null,
+          "truth_base_sha256": "d44817a3d104ed3694cc9fb0ace974b801da6e9cba9e74481bdc0c6efc775b16",
+          "truth_edit_sha256": "127f30af694111dd686aafca8ff945abf79f9694155ddbf36e1fca8dc5bb35aa",
+          "cand_edit_sha256": "127f30af694111dd686aafca8ff945abf79f9694155ddbf36e1fca8dc5bb35aa",
+          "building_count": 1,
+          "total_members": 475,
+          "total_vertices": 11400,
+          "total_triangles": 5700,
+          "total_buffer_bytes": 775200,
+          "edit_delta": [
+            {
+              "id": "ne_01",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            }
+          ],
+          "cold_ms": 14.737738,
+          "p50_ms": 25.63485,
+          "p95_ms": 27.492884,
+          "min_ms": 23.995108,
+          "max_ms": 32.668014,
+          "peak_rss_bytes": 435638272,
+          "peak_heap_used_bytes": 159190424,
+          "memo_bytes": 1155,
+          "cost_breakdown_ms": {
+            "record_ms": 0,
+            "compare_ms": 0.001466,
+            "lookup_ms": 0,
+            "propagate_ms": 0,
+            "regen_ms": 12.391904,
+            "bake_ms": 8.231399,
+            "verify_ms": 4.703674
+          },
+          "counts": {
+            "subcalls_total": 1,
+            "subcalls_executed": 1,
+            "subcalls_reused": 0,
+            "subcall_reuse_ratio": 0,
+            "nodes_invalidated": 1,
+            "parts_total": 475,
+            "parts_recomputed": 475,
+            "parts_reused": 0,
+            "world_placed_reused": 0,
+            "world_placed_executed": 475,
+            "baked_vertices_updated": 11400,
+            "baked_triangles_updated": 5700,
+            "baked_modes": {
+              "full_bake_sector": 1
+            }
+          },
+          "speedup_vs_full_rebuild": 1.0024,
+          "faster_than_full_rebuild": true
+        },
+        "subcall_ddg": {
+          "strategy": "subcall_ddg",
+          "rounds": 20,
+          "equivalent": true,
+          "first_mismatch": null,
+          "truth_base_sha256": "d44817a3d104ed3694cc9fb0ace974b801da6e9cba9e74481bdc0c6efc775b16",
+          "truth_edit_sha256": "127f30af694111dd686aafca8ff945abf79f9694155ddbf36e1fca8dc5bb35aa",
+          "cand_edit_sha256": "127f30af694111dd686aafca8ff945abf79f9694155ddbf36e1fca8dc5bb35aa",
+          "building_count": 1,
+          "total_members": 475,
+          "total_vertices": 11400,
+          "total_triangles": 5700,
+          "total_buffer_bytes": 775200,
+          "edit_delta": [
+            {
+              "id": "ne_01",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            }
+          ],
+          "cold_ms": 17.188705,
+          "p50_ms": 6.793795,
+          "p95_ms": 8.933219,
+          "min_ms": 6.06131,
+          "max_ms": 9.282505,
+          "peak_rss_bytes": 434249728,
+          "peak_heap_used_bytes": 168821688,
+          "memo_bytes": 174002,
+          "cost_breakdown_ms": {
+            "record_ms": 0.0088,
+            "compare_ms": 0.175011,
+            "lookup_ms": 0.014137,
+            "propagate_ms": 0.000393,
+            "regen_ms": 0.227198,
+            "bake_ms": 1.657584,
+            "verify_ms": 4.632902
+          },
+          "counts": {
+            "subcalls_total": 52,
+            "subcalls_executed": 6,
+            "subcalls_reused": 46,
+            "subcall_reuse_ratio": 0.884615,
+            "nodes_invalidated": 6,
+            "parts_total": 475,
+            "parts_recomputed": 14,
+            "parts_reused": 461,
+            "world_placed_reused": 0,
+            "world_placed_executed": 475,
+            "baked_vertices_updated": 72,
+            "baked_triangles_updated": 36,
+            "baked_modes": {
+              "incremental_patch": 1
+            }
+          },
+          "speedup_vs_full_rebuild": 3.7823,
+          "faster_than_full_rebuild": true
+        }
+      }
+    },
+    {
+      "seed": 202,
+      "scenario": "single_move_elevate",
+      "scope": "single",
+      "description": "World translation + elevation edit (cx+3, baseY+1) on 1 building; local geometry reused, world placement & bake patched.",
+      "target_ids": [
+        "ne_01"
+      ],
+      "edit_count": 1,
+      "district_lot_count": 30,
+      "strategies": {
+        "full_rebuild": {
+          "strategy": "full_rebuild",
+          "rounds": 20,
+          "equivalent": true,
+          "first_mismatch": null,
+          "truth_base_sha256": "d44817a3d104ed3694cc9fb0ace974b801da6e9cba9e74481bdc0c6efc775b16",
+          "truth_edit_sha256": "2ced4154a2a47f35d838441d1fa3f083d2c7c96b578f5b2af5b1ecc29e414551",
+          "cand_edit_sha256": "2ced4154a2a47f35d838441d1fa3f083d2c7c96b578f5b2af5b1ecc29e414551",
+          "building_count": 1,
+          "total_members": 475,
+          "total_vertices": 11400,
+          "total_triangles": 5700,
+          "total_buffer_bytes": 775200,
+          "edit_delta": [
+            {
+              "id": "ne_01",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            }
+          ],
+          "cold_ms": 17.006392,
+          "p50_ms": 13.041828,
+          "p95_ms": 13.613663,
+          "min_ms": 11.867664,
+          "max_ms": 14.132562,
+          "peak_rss_bytes": 439255040,
+          "peak_heap_used_bytes": 176490760,
+          "memo_bytes": 0,
+          "cost_breakdown_ms": {
+            "record_ms": 0,
+            "compare_ms": 0,
+            "lookup_ms": 0,
+            "propagate_ms": 0,
+            "regen_ms": 0.228988,
+            "bake_ms": 7.748082,
+            "verify_ms": 4.704999
+          },
+          "counts": {
+            "subcalls_total": 1,
+            "subcalls_executed": 1,
+            "subcalls_reused": 0,
+            "subcall_reuse_ratio": 0,
+            "nodes_invalidated": 0,
+            "parts_total": 475,
+            "parts_recomputed": 475,
+            "parts_reused": 0,
+            "world_placed_reused": 0,
+            "world_placed_executed": 475,
+            "baked_vertices_updated": 11400,
+            "baked_triangles_updated": 5700,
+            "baked_modes": {
+              "full_bake_sector": 1
+            }
+          },
+          "speedup_vs_full_rebuild": 1,
+          "faster_than_full_rebuild": false
+        },
+        "per_building": {
+          "strategy": "per_building",
+          "rounds": 20,
+          "equivalent": true,
+          "first_mismatch": null,
+          "truth_base_sha256": "d44817a3d104ed3694cc9fb0ace974b801da6e9cba9e74481bdc0c6efc775b16",
+          "truth_edit_sha256": "2ced4154a2a47f35d838441d1fa3f083d2c7c96b578f5b2af5b1ecc29e414551",
+          "cand_edit_sha256": "2ced4154a2a47f35d838441d1fa3f083d2c7c96b578f5b2af5b1ecc29e414551",
+          "building_count": 1,
+          "total_members": 475,
+          "total_vertices": 11400,
+          "total_triangles": 5700,
+          "total_buffer_bytes": 775200,
+          "edit_delta": [
+            {
+              "id": "ne_01",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            }
+          ],
+          "cold_ms": 12.568241,
+          "p50_ms": 15.893662,
+          "p95_ms": 17.016187,
+          "min_ms": 14.363259,
+          "max_ms": 17.146687,
+          "peak_rss_bytes": 442593280,
+          "peak_heap_used_bytes": 179865888,
+          "memo_bytes": 1161,
+          "cost_breakdown_ms": {
+            "record_ms": 0,
+            "compare_ms": 0.001885,
+            "lookup_ms": 0,
+            "propagate_ms": 0,
+            "regen_ms": 0.219357,
+            "bake_ms": 10.551378,
+            "verify_ms": 4.89374
+          },
+          "counts": {
+            "subcalls_total": 1,
+            "subcalls_executed": 1,
+            "subcalls_reused": 0,
+            "subcall_reuse_ratio": 0,
+            "nodes_invalidated": 1,
+            "parts_total": 475,
+            "parts_recomputed": 475,
+            "parts_reused": 0,
+            "world_placed_reused": 0,
+            "world_placed_executed": 475,
+            "baked_vertices_updated": 11400,
+            "baked_triangles_updated": 5700,
+            "baked_modes": {
+              "full_bake_sector": 1
+            }
+          },
+          "speedup_vs_full_rebuild": 0.8206,
+          "faster_than_full_rebuild": false
+        },
+        "subcall_ddg": {
+          "strategy": "subcall_ddg",
+          "rounds": 20,
+          "equivalent": true,
+          "first_mismatch": null,
+          "truth_base_sha256": "d44817a3d104ed3694cc9fb0ace974b801da6e9cba9e74481bdc0c6efc775b16",
+          "truth_edit_sha256": "2ced4154a2a47f35d838441d1fa3f083d2c7c96b578f5b2af5b1ecc29e414551",
+          "cand_edit_sha256": "2ced4154a2a47f35d838441d1fa3f083d2c7c96b578f5b2af5b1ecc29e414551",
+          "building_count": 1,
+          "total_members": 475,
+          "total_vertices": 11400,
+          "total_triangles": 5700,
+          "total_buffer_bytes": 775200,
+          "edit_delta": [
+            {
+              "id": "ne_01",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            }
+          ],
+          "cold_ms": 17.825108,
+          "p50_ms": 10.113887,
+          "p95_ms": 12.010067,
+          "min_ms": 9.142321,
+          "max_ms": 12.753076,
+          "peak_rss_bytes": 442748928,
+          "peak_heap_used_bytes": 184389272,
+          "memo_bytes": 173966,
+          "cost_breakdown_ms": {
+            "record_ms": 0.009332,
+            "compare_ms": 0.203348,
+            "lookup_ms": 0.025915,
+            "propagate_ms": 0.000179,
+            "regen_ms": 0.193979,
+            "bake_ms": 4.18645,
+            "verify_ms": 4.758136
+          },
+          "counts": {
+            "subcalls_total": 52,
+            "subcalls_executed": 1,
+            "subcalls_reused": 51,
+            "subcall_reuse_ratio": 0.980769,
+            "nodes_invalidated": 1,
+            "parts_total": 475,
+            "parts_recomputed": 0,
+            "parts_reused": 475,
+            "world_placed_reused": 0,
+            "world_placed_executed": 475,
+            "baked_vertices_updated": 11400,
+            "baked_triangles_updated": 5700,
+            "baked_modes": {
+              "incremental_patch": 1
+            }
+          },
+          "speedup_vs_full_rebuild": 1.2895,
+          "faster_than_full_rebuild": true
+        }
+      }
+    },
+    {
+      "seed": 202,
+      "scenario": "single_topology",
+      "scope": "single",
+      "description": "Topology edit (frontageW+1.5 and cornerYaw toggle) on 1 building; part count changes, full bakeSector fallback.",
+      "target_ids": [
+        "ne_01"
+      ],
+      "edit_count": 1,
+      "district_lot_count": 30,
+      "strategies": {
+        "full_rebuild": {
+          "strategy": "full_rebuild",
+          "rounds": 20,
+          "equivalent": true,
+          "first_mismatch": null,
+          "truth_base_sha256": "d44817a3d104ed3694cc9fb0ace974b801da6e9cba9e74481bdc0c6efc775b16",
+          "truth_edit_sha256": "2af4503272a08e16929f477c2949ec30bcb4c6306486ad113d2dccdf21d7b0cb",
+          "cand_edit_sha256": "2af4503272a08e16929f477c2949ec30bcb4c6306486ad113d2dccdf21d7b0cb",
+          "building_count": 1,
+          "total_members": 371,
+          "total_vertices": 8904,
+          "total_triangles": 4452,
+          "total_buffer_bytes": 605472,
+          "edit_delta": [
+            {
+              "id": "ne_01",
+              "changed_fields": [
+                "member_count",
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_normal",
+                "buffer_aCol",
+                "buffer_aUv",
+                "buffer_aSem",
+                "buffer_index",
+                "buffer_triangle_member"
+              ]
+            }
+          ],
+          "cold_ms": 14.303579,
+          "p50_ms": 11.345794,
+          "p95_ms": 13.857856,
+          "min_ms": 10.097063,
+          "max_ms": 14.006306,
+          "peak_rss_bytes": 453365760,
+          "peak_heap_used_bytes": 205351072,
+          "memo_bytes": 0,
+          "cost_breakdown_ms": {
+            "record_ms": 0,
+            "compare_ms": 0,
+            "lookup_ms": 0,
+            "propagate_ms": 0,
+            "regen_ms": 0.182027,
+            "bake_ms": 7.03302,
+            "verify_ms": 3.803255
+          },
+          "counts": {
+            "subcalls_total": 1,
+            "subcalls_executed": 1,
+            "subcalls_reused": 0,
+            "subcall_reuse_ratio": 0,
+            "nodes_invalidated": 0,
+            "parts_total": 371,
+            "parts_recomputed": 371,
+            "parts_reused": 0,
+            "world_placed_reused": 0,
+            "world_placed_executed": 371,
+            "baked_vertices_updated": 8904,
+            "baked_triangles_updated": 4452,
+            "baked_modes": {
+              "full_bake_sector": 1
+            }
+          },
+          "speedup_vs_full_rebuild": 1,
+          "faster_than_full_rebuild": false
+        },
+        "per_building": {
+          "strategy": "per_building",
+          "rounds": 20,
+          "equivalent": true,
+          "first_mismatch": null,
+          "truth_base_sha256": "d44817a3d104ed3694cc9fb0ace974b801da6e9cba9e74481bdc0c6efc775b16",
+          "truth_edit_sha256": "2af4503272a08e16929f477c2949ec30bcb4c6306486ad113d2dccdf21d7b0cb",
+          "cand_edit_sha256": "2af4503272a08e16929f477c2949ec30bcb4c6306486ad113d2dccdf21d7b0cb",
+          "building_count": 1,
+          "total_members": 371,
+          "total_vertices": 8904,
+          "total_triangles": 4452,
+          "total_buffer_bytes": 605472,
+          "edit_delta": [
+            {
+              "id": "ne_01",
+              "changed_fields": [
+                "member_count",
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_normal",
+                "buffer_aCol",
+                "buffer_aUv",
+                "buffer_aSem",
+                "buffer_index",
+                "buffer_triangle_member"
+              ]
+            }
+          ],
+          "cold_ms": 13.08555,
+          "p50_ms": 10.860847,
+          "p95_ms": 13.713332,
+          "min_ms": 9.816572,
+          "max_ms": 15.005877,
+          "peak_rss_bytes": 459374592,
+          "peak_heap_used_bytes": 211243848,
+          "memo_bytes": 1173,
+          "cost_breakdown_ms": {
+            "record_ms": 0,
+            "compare_ms": 0.001908,
+            "lookup_ms": 0,
+            "propagate_ms": 0,
+            "regen_ms": 0.166646,
+            "bake_ms": 6.659755,
+            "verify_ms": 3.793958
+          },
+          "counts": {
+            "subcalls_total": 1,
+            "subcalls_executed": 1,
+            "subcalls_reused": 0,
+            "subcall_reuse_ratio": 0,
+            "nodes_invalidated": 1,
+            "parts_total": 371,
+            "parts_recomputed": 371,
+            "parts_reused": 0,
+            "world_placed_reused": 0,
+            "world_placed_executed": 371,
+            "baked_vertices_updated": 8904,
+            "baked_triangles_updated": 4452,
+            "baked_modes": {
+              "full_bake_sector": 1
+            }
+          },
+          "speedup_vs_full_rebuild": 1.0447,
+          "faster_than_full_rebuild": true
+        },
+        "subcall_ddg": {
+          "strategy": "subcall_ddg",
+          "rounds": 20,
+          "equivalent": true,
+          "first_mismatch": null,
+          "truth_base_sha256": "d44817a3d104ed3694cc9fb0ace974b801da6e9cba9e74481bdc0c6efc775b16",
+          "truth_edit_sha256": "2af4503272a08e16929f477c2949ec30bcb4c6306486ad113d2dccdf21d7b0cb",
+          "cand_edit_sha256": "2af4503272a08e16929f477c2949ec30bcb4c6306486ad113d2dccdf21d7b0cb",
+          "building_count": 1,
+          "total_members": 371,
+          "total_vertices": 8904,
+          "total_triangles": 4452,
+          "total_buffer_bytes": 605472,
+          "edit_delta": [
+            {
+              "id": "ne_01",
+              "changed_fields": [
+                "member_count",
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_normal",
+                "buffer_aCol",
+                "buffer_aUv",
+                "buffer_aSem",
+                "buffer_index",
+                "buffer_triangle_member"
+              ]
+            }
+          ],
+          "cold_ms": 14.705812,
+          "p50_ms": 14.520125,
+          "p95_ms": 16.838122,
+          "min_ms": 13.527221,
+          "max_ms": 17.961838,
+          "peak_rss_bytes": 491421696,
+          "peak_heap_used_bytes": 250096248,
+          "memo_bytes": 146544,
+          "cost_breakdown_ms": {
+            "record_ms": 0.010554,
+            "compare_ms": 0.181388,
+            "lookup_ms": 0.016572,
+            "propagate_ms": 0.003001,
+            "regen_ms": 0.411096,
+            "bake_ms": 10.163771,
+            "verify_ms": 3.635321
+          },
+          "counts": {
+            "subcalls_total": 49,
+            "subcalls_executed": 48,
+            "subcalls_reused": 1,
+            "subcall_reuse_ratio": 0.020408,
+            "nodes_invalidated": 51,
+            "parts_total": 371,
+            "parts_recomputed": 371,
+            "parts_reused": 0,
+            "world_placed_reused": 0,
+            "world_placed_executed": 371,
+            "baked_vertices_updated": 8904,
+            "baked_triangles_updated": 4452,
+            "baked_modes": {
+              "full_bake_sector": 1
+            }
+          },
+          "speedup_vs_full_rebuild": 0.7814,
+          "faster_than_full_rebuild": false
+        }
+      }
+    },
+    {
+      "seed": 202,
+      "scenario": "district_single_move",
+      "scope": "district",
+      "description": "Single-building move/elevate edit inside full 30-building district.",
+      "target_ids": [
+        "ne_01"
+      ],
+      "edit_count": 1,
+      "district_lot_count": 30,
+      "strategies": {
+        "full_rebuild": {
+          "strategy": "full_rebuild",
+          "rounds": 20,
+          "equivalent": true,
+          "first_mismatch": null,
+          "truth_base_sha256": "b5edaf286f3f5a508258c3f99f2fd7b833f164f917dae0815cbec95a4a84ba99",
+          "truth_edit_sha256": "d5fd7a1eba76fcf40eccde933bcc4192b8db2755a48e1265eaca927881028e71",
+          "cand_edit_sha256": "d5fd7a1eba76fcf40eccde933bcc4192b8db2755a48e1265eaca927881028e71",
+          "building_count": 30,
+          "total_members": 12596,
+          "total_vertices": 302304,
+          "total_triangles": 151152,
+          "total_buffer_bytes": 20556672,
+          "edit_delta": [
+            {
+              "id": "ne_01",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            }
+          ],
+          "cold_ms": 366.941579,
+          "p50_ms": 400.83598,
+          "p95_ms": 445.307075,
+          "min_ms": 369.191378,
+          "max_ms": 460.694944,
+          "peak_rss_bytes": 589557760,
+          "peak_heap_used_bytes": 345832136,
+          "memo_bytes": 0,
+          "cost_breakdown_ms": {
+            "record_ms": 0,
+            "compare_ms": 0,
+            "lookup_ms": 0,
+            "propagate_ms": 0,
+            "regen_ms": 20.005057,
+            "bake_ms": 244.233005,
+            "verify_ms": 128.016674
+          },
+          "counts": {
+            "subcalls_total": 30,
+            "subcalls_executed": 30,
+            "subcalls_reused": 0,
+            "subcall_reuse_ratio": 0,
+            "nodes_invalidated": 0,
+            "parts_total": 12596,
+            "parts_recomputed": 12596,
+            "parts_reused": 0,
+            "world_placed_reused": 0,
+            "world_placed_executed": 12596,
+            "baked_vertices_updated": 302304,
+            "baked_triangles_updated": 151152,
+            "baked_modes": {
+              "full_bake_sector": 30
+            }
+          },
+          "speedup_vs_full_rebuild": 1,
+          "faster_than_full_rebuild": false
+        },
+        "per_building": {
+          "strategy": "per_building",
+          "rounds": 20,
+          "equivalent": true,
+          "first_mismatch": null,
+          "truth_base_sha256": "b5edaf286f3f5a508258c3f99f2fd7b833f164f917dae0815cbec95a4a84ba99",
+          "truth_edit_sha256": "d5fd7a1eba76fcf40eccde933bcc4192b8db2755a48e1265eaca927881028e71",
+          "cand_edit_sha256": "d5fd7a1eba76fcf40eccde933bcc4192b8db2755a48e1265eaca927881028e71",
+          "building_count": 30,
+          "total_members": 12596,
+          "total_vertices": 302304,
+          "total_triangles": 151152,
+          "total_buffer_bytes": 20556672,
+          "edit_delta": [
+            {
+              "id": "ne_01",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            }
+          ],
+          "cold_ms": 431.305009,
+          "p50_ms": 13.970213,
+          "p95_ms": 15.721229,
+          "min_ms": 12.802023,
+          "max_ms": 15.994972,
+          "peak_rss_bytes": 408621056,
+          "peak_heap_used_bytes": 67954728,
+          "memo_bytes": 34219,
+          "cost_breakdown_ms": {
+            "record_ms": 0,
+            "compare_ms": 0.011997,
+            "lookup_ms": 0,
+            "propagate_ms": 0,
+            "regen_ms": 0.25438,
+            "bake_ms": 8.166742,
+            "verify_ms": 4.948536
+          },
+          "counts": {
+            "subcalls_total": 30,
+            "subcalls_executed": 1,
+            "subcalls_reused": 29,
+            "subcall_reuse_ratio": 0.966667,
+            "nodes_invalidated": 1,
+            "parts_total": 12596,
+            "parts_recomputed": 475,
+            "parts_reused": 12121,
+            "world_placed_reused": 12121,
+            "world_placed_executed": 475,
+            "baked_vertices_updated": 11400,
+            "baked_triangles_updated": 5700,
+            "baked_modes": {
+              "reused": 29,
+              "full_bake_sector": 1
+            }
+          },
+          "speedup_vs_full_rebuild": 28.6922,
+          "faster_than_full_rebuild": true
+        },
+        "subcall_ddg": {
+          "strategy": "subcall_ddg",
+          "rounds": 20,
+          "equivalent": true,
+          "first_mismatch": null,
+          "truth_base_sha256": "b5edaf286f3f5a508258c3f99f2fd7b833f164f917dae0815cbec95a4a84ba99",
+          "truth_edit_sha256": "d5fd7a1eba76fcf40eccde933bcc4192b8db2755a48e1265eaca927881028e71",
+          "cand_edit_sha256": "d5fd7a1eba76fcf40eccde933bcc4192b8db2755a48e1265eaca927881028e71",
+          "building_count": 30,
+          "total_members": 12596,
+          "total_vertices": 302304,
+          "total_triangles": 151152,
+          "total_buffer_bytes": 20556672,
+          "edit_delta": [
+            {
+              "id": "ne_01",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            }
+          ],
+          "cold_ms": 512.504777,
+          "p50_ms": 140.108545,
+          "p95_ms": 152.016744,
+          "min_ms": 134.723379,
+          "max_ms": 153.013637,
+          "peak_rss_bytes": 411320320,
+          "peak_heap_used_bytes": 113166152,
+          "memo_bytes": 4785956,
+          "cost_breakdown_ms": {
+            "record_ms": 0.379556,
+            "compare_ms": 6.011486,
+            "lookup_ms": 0.520278,
+            "propagate_ms": 0.000127,
+            "regen_ms": 0.417014,
+            "bake_ms": 6.370132,
+            "verify_ms": 123.034346
+          },
+          "counts": {
+            "subcalls_total": 1410,
+            "subcalls_executed": 1,
+            "subcalls_reused": 1409,
+            "subcall_reuse_ratio": 0.999291,
+            "nodes_invalidated": 1,
+            "parts_total": 475,
+            "parts_recomputed": 0,
+            "parts_reused": 12596,
+            "world_placed_reused": 12121,
+            "world_placed_executed": 475,
+            "baked_vertices_updated": 11400,
+            "baked_triangles_updated": 5700,
+            "baked_modes": {
+              "none": 29,
+              "incremental_patch": 1
+            }
+          },
+          "speedup_vs_full_rebuild": 2.8609,
+          "faster_than_full_rebuild": true
+        }
+      }
+    },
+    {
+      "seed": 202,
+      "scenario": "district_half_dirty",
+      "scope": "district",
+      "description": "15/30 buildings edited (50% dirty) across district.",
+      "target_ids": [
+        "nw_01",
+        "ne_01",
+        "sw_01",
+        "se_01",
+        "nw_02",
+        "nw_03",
+        "ne_02",
+        "ne_03",
+        "nw_04",
+        "sw_02",
+        "ne_04",
+        "nw_05",
+        "ne_05",
+        "sw_03",
+        "se_02"
+      ],
+      "edit_count": 15,
+      "district_lot_count": 30,
+      "strategies": {
+        "full_rebuild": {
+          "strategy": "full_rebuild",
+          "rounds": 20,
+          "equivalent": true,
+          "first_mismatch": null,
+          "truth_base_sha256": "b5edaf286f3f5a508258c3f99f2fd7b833f164f917dae0815cbec95a4a84ba99",
+          "truth_edit_sha256": "3dbd4dae72e1f1ba22f281ece938e658576aaf49bd06995dd1a32f414b598ce5",
+          "cand_edit_sha256": "3dbd4dae72e1f1ba22f281ece938e658576aaf49bd06995dd1a32f414b598ce5",
+          "building_count": 30,
+          "total_members": 12596,
+          "total_vertices": 302304,
+          "total_triangles": 151152,
+          "total_buffer_bytes": 20556672,
+          "edit_delta": [
+            {
+              "id": "nw_01",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "ne_01",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "sw_01",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "se_01",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "nw_02",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "nw_03",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "ne_02",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "ne_03",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "nw_04",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "sw_02",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "ne_04",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "nw_05",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "ne_05",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "sw_03",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "se_02",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            }
+          ],
+          "cold_ms": 426.515011,
+          "p50_ms": 472.400571,
+          "p95_ms": 537.942803,
+          "min_ms": 447.08423,
+          "max_ms": 547.901798,
+          "peak_rss_bytes": 450461696,
+          "peak_heap_used_bytes": 153985208,
+          "memo_bytes": 0,
+          "cost_breakdown_ms": {
+            "record_ms": 0,
+            "compare_ms": 0,
+            "lookup_ms": 0,
+            "propagate_ms": 0,
+            "regen_ms": 70.261792,
+            "bake_ms": 246.730541,
+            "verify_ms": 134.692281
+          },
+          "counts": {
+            "subcalls_total": 30,
+            "subcalls_executed": 30,
+            "subcalls_reused": 0,
+            "subcall_reuse_ratio": 0,
+            "nodes_invalidated": 0,
+            "parts_total": 12596,
+            "parts_recomputed": 12596,
+            "parts_reused": 0,
+            "world_placed_reused": 0,
+            "world_placed_executed": 12596,
+            "baked_vertices_updated": 302304,
+            "baked_triangles_updated": 151152,
+            "baked_modes": {
+              "full_bake_sector": 30
+            }
+          },
+          "speedup_vs_full_rebuild": 1,
+          "faster_than_full_rebuild": false
+        },
+        "per_building": {
+          "strategy": "per_building",
+          "rounds": 20,
+          "equivalent": true,
+          "first_mismatch": null,
+          "truth_base_sha256": "b5edaf286f3f5a508258c3f99f2fd7b833f164f917dae0815cbec95a4a84ba99",
+          "truth_edit_sha256": "3dbd4dae72e1f1ba22f281ece938e658576aaf49bd06995dd1a32f414b598ce5",
+          "cand_edit_sha256": "3dbd4dae72e1f1ba22f281ece938e658576aaf49bd06995dd1a32f414b598ce5",
+          "building_count": 30,
+          "total_members": 12596,
+          "total_vertices": 302304,
+          "total_triangles": 151152,
+          "total_buffer_bytes": 20556672,
+          "edit_delta": [
+            {
+              "id": "nw_01",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "ne_01",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "sw_01",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "se_01",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "nw_02",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "nw_03",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "ne_02",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "ne_03",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "nw_04",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "sw_02",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "ne_04",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "nw_05",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "ne_05",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "sw_03",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "se_02",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            }
+          ],
+          "cold_ms": 393.826062,
+          "p50_ms": 299.442276,
+          "p95_ms": 610.448383,
+          "min_ms": 247.106022,
+          "max_ms": 627.732585,
+          "peak_rss_bytes": 428691456,
+          "peak_heap_used_bytes": 96237016,
+          "memo_bytes": 34638,
+          "cost_breakdown_ms": {
+            "record_ms": 0,
+            "compare_ms": 0.138241,
+            "lookup_ms": 0,
+            "propagate_ms": 0,
+            "regen_ms": 174.13046,
+            "bake_ms": 300.051835,
+            "verify_ms": 69.954345
+          },
+          "counts": {
+            "subcalls_total": 30,
+            "subcalls_executed": 15,
+            "subcalls_reused": 15,
+            "subcall_reuse_ratio": 0.5,
+            "nodes_invalidated": 15,
+            "parts_total": 12596,
+            "parts_recomputed": 6279,
+            "parts_reused": 6317,
+            "world_placed_reused": 6317,
+            "world_placed_executed": 6279,
+            "baked_vertices_updated": 150696,
+            "baked_triangles_updated": 75348,
+            "baked_modes": {
+              "full_bake_sector": 15,
+              "reused": 15
+            }
+          },
+          "speedup_vs_full_rebuild": 1.5776,
+          "faster_than_full_rebuild": true
+        },
+        "subcall_ddg": {
+          "strategy": "subcall_ddg",
+          "rounds": 20,
+          "equivalent": true,
+          "first_mismatch": null,
+          "truth_base_sha256": "b5edaf286f3f5a508258c3f99f2fd7b833f164f917dae0815cbec95a4a84ba99",
+          "truth_edit_sha256": "3dbd4dae72e1f1ba22f281ece938e658576aaf49bd06995dd1a32f414b598ce5",
+          "cand_edit_sha256": "3dbd4dae72e1f1ba22f281ece938e658576aaf49bd06995dd1a32f414b598ce5",
+          "building_count": 30,
+          "total_members": 12596,
+          "total_vertices": 302304,
+          "total_triangles": 151152,
+          "total_buffer_bytes": 20556672,
+          "edit_delta": [
+            {
+              "id": "nw_01",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "ne_01",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "sw_01",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "se_01",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "nw_02",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "nw_03",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "ne_02",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "ne_03",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "nw_04",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "sw_02",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "ne_04",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "nw_05",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "ne_05",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "sw_03",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "se_02",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            }
+          ],
+          "cold_ms": 1278.469066,
+          "p50_ms": 188.26394,
+          "p95_ms": 432.265727,
+          "min_ms": 183.631473,
+          "max_ms": 579.359673,
+          "peak_rss_bytes": 433983488,
+          "peak_heap_used_bytes": 288565128,
+          "memo_bytes": 4786048,
+          "cost_breakdown_ms": {
+            "record_ms": 0.46014,
+            "compare_ms": 7.321499,
+            "lookup_ms": 0.558025,
+            "propagate_ms": 0.003112,
+            "regen_ms": 6.704065,
+            "bake_ms": 51.593138,
+            "verify_ms": 125.18586
+          },
+          "counts": {
+            "subcalls_total": 1410,
+            "subcalls_executed": 35,
+            "subcalls_reused": 1375,
+            "subcall_reuse_ratio": 0.975177,
+            "nodes_invalidated": 35,
+            "parts_total": 6279,
+            "parts_recomputed": 113,
+            "parts_reused": 12483,
+            "world_placed_reused": 6317,
+            "world_placed_executed": 6279,
+            "baked_vertices_updated": 90336,
+            "baked_triangles_updated": 45168,
+            "baked_modes": {
+              "incremental_patch": 15,
+              "none": 15
+            }
+          },
+          "speedup_vs_full_rebuild": 2.5092,
+          "faster_than_full_rebuild": true
+        }
+      }
+    },
+    {
+      "seed": 202,
+      "scenario": "district_all_dirty",
+      "scope": "district",
+      "description": "30/30 buildings edited (100% dirty) across district; honestly measures DDG overhead vs full rebuild.",
+      "target_ids": [
+        "nw_01",
+        "ne_01",
+        "sw_01",
+        "se_01",
+        "nw_02",
+        "nw_03",
+        "ne_02",
+        "ne_03",
+        "nw_04",
+        "sw_02",
+        "ne_04",
+        "nw_05",
+        "ne_05",
+        "sw_03",
+        "se_02",
+        "se_03",
+        "nw_06",
+        "ne_06",
+        "sw_04",
+        "se_04",
+        "nw_07",
+        "nw_08",
+        "ne_07",
+        "ne_08",
+        "sw_05",
+        "sw_06",
+        "sw_07",
+        "se_05",
+        "se_06",
+        "se_07"
+      ],
+      "edit_count": 30,
+      "district_lot_count": 30,
+      "strategies": {
+        "full_rebuild": {
+          "strategy": "full_rebuild",
+          "rounds": 20,
+          "equivalent": true,
+          "first_mismatch": null,
+          "truth_base_sha256": "b5edaf286f3f5a508258c3f99f2fd7b833f164f917dae0815cbec95a4a84ba99",
+          "truth_edit_sha256": "b3544654819748d0ef0c97d24ffece5d001f2294145fdaf8b0efdf8fdec6c4cb",
+          "cand_edit_sha256": "b3544654819748d0ef0c97d24ffece5d001f2294145fdaf8b0efdf8fdec6c4cb",
+          "building_count": 30,
+          "total_members": 12782,
+          "total_vertices": 306768,
+          "total_triangles": 153384,
+          "total_buffer_bytes": 20860224,
+          "edit_delta": [
+            {
+              "id": "nw_01",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "ne_01",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "sw_01",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "se_01",
+              "changed_fields": [
+                "member_count",
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_normal",
+                "buffer_aCol",
+                "buffer_aUv",
+                "buffer_aSem",
+                "buffer_index",
+                "buffer_triangle_member"
+              ]
+            },
+            {
+              "id": "nw_02",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "nw_03",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "ne_02",
+              "changed_fields": [
+                "member_count",
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_normal",
+                "buffer_aCol",
+                "buffer_aUv",
+                "buffer_aSem",
+                "buffer_index",
+                "buffer_triangle_member"
+              ]
+            },
+            {
+              "id": "ne_03",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "nw_04",
+              "changed_fields": []
+            },
+            {
+              "id": "sw_02",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "ne_04",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "nw_05",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "ne_05",
+              "changed_fields": [
+                "member_count",
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_normal",
+                "buffer_aCol",
+                "buffer_aUv",
+                "buffer_aSem",
+                "buffer_index",
+                "buffer_triangle_member"
+              ]
+            },
+            {
+              "id": "sw_03",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "se_02",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "se_03",
+              "changed_fields": [
+                "member_count",
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_normal",
+                "buffer_aCol",
+                "buffer_aUv",
+                "buffer_aSem",
+                "buffer_index",
+                "buffer_triangle_member"
+              ]
+            },
+            {
+              "id": "nw_06",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "ne_06",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "sw_04",
+              "changed_fields": [
+                "member_count",
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_normal",
+                "buffer_aCol",
+                "buffer_aUv",
+                "buffer_aSem",
+                "buffer_index",
+                "buffer_triangle_member"
+              ]
+            },
+            {
+              "id": "se_04",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "nw_07",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "nw_08",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "ne_07",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "ne_08",
+              "changed_fields": []
+            },
+            {
+              "id": "sw_05",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "sw_06",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "sw_07",
+              "changed_fields": []
+            },
+            {
+              "id": "se_05",
+              "changed_fields": [
+                "member_count",
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_normal",
+                "buffer_aCol",
+                "buffer_aUv",
+                "buffer_aSem",
+                "buffer_index",
+                "buffer_triangle_member"
+              ]
+            },
+            {
+              "id": "se_06",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "se_07",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            }
+          ],
+          "cold_ms": 411.778875,
+          "p50_ms": 510.292689,
+          "p95_ms": 536.248902,
+          "min_ms": 491.495811,
+          "max_ms": 547.155929,
+          "peak_rss_bytes": 473346048,
+          "peak_heap_used_bytes": 329363760,
+          "memo_bytes": 0,
+          "cost_breakdown_ms": {
+            "record_ms": 0,
+            "compare_ms": 0,
+            "lookup_ms": 0,
+            "propagate_ms": 0,
+            "regen_ms": 121.502857,
+            "bake_ms": 263.553782,
+            "verify_ms": 133.249713
+          },
+          "counts": {
+            "subcalls_total": 30,
+            "subcalls_executed": 30,
+            "subcalls_reused": 0,
+            "subcall_reuse_ratio": 0,
+            "nodes_invalidated": 0,
+            "parts_total": 12782,
+            "parts_recomputed": 12782,
+            "parts_reused": 0,
+            "world_placed_reused": 0,
+            "world_placed_executed": 12782,
+            "baked_vertices_updated": 306768,
+            "baked_triangles_updated": 153384,
+            "baked_modes": {
+              "full_bake_sector": 30
+            }
+          },
+          "speedup_vs_full_rebuild": 1,
+          "faster_than_full_rebuild": false
+        },
+        "per_building": {
+          "strategy": "per_building",
+          "rounds": 20,
+          "equivalent": true,
+          "first_mismatch": null,
+          "truth_base_sha256": "b5edaf286f3f5a508258c3f99f2fd7b833f164f917dae0815cbec95a4a84ba99",
+          "truth_edit_sha256": "b3544654819748d0ef0c97d24ffece5d001f2294145fdaf8b0efdf8fdec6c4cb",
+          "cand_edit_sha256": "b3544654819748d0ef0c97d24ffece5d001f2294145fdaf8b0efdf8fdec6c4cb",
+          "building_count": 30,
+          "total_members": 12782,
+          "total_vertices": 306768,
+          "total_triangles": 153384,
+          "total_buffer_bytes": 20860224,
+          "edit_delta": [
+            {
+              "id": "nw_01",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "ne_01",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "sw_01",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "se_01",
+              "changed_fields": [
+                "member_count",
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_normal",
+                "buffer_aCol",
+                "buffer_aUv",
+                "buffer_aSem",
+                "buffer_index",
+                "buffer_triangle_member"
+              ]
+            },
+            {
+              "id": "nw_02",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "nw_03",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "ne_02",
+              "changed_fields": [
+                "member_count",
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_normal",
+                "buffer_aCol",
+                "buffer_aUv",
+                "buffer_aSem",
+                "buffer_index",
+                "buffer_triangle_member"
+              ]
+            },
+            {
+              "id": "ne_03",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "nw_04",
+              "changed_fields": []
+            },
+            {
+              "id": "sw_02",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "ne_04",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "nw_05",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "ne_05",
+              "changed_fields": [
+                "member_count",
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_normal",
+                "buffer_aCol",
+                "buffer_aUv",
+                "buffer_aSem",
+                "buffer_index",
+                "buffer_triangle_member"
+              ]
+            },
+            {
+              "id": "sw_03",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "se_02",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "se_03",
+              "changed_fields": [
+                "member_count",
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_normal",
+                "buffer_aCol",
+                "buffer_aUv",
+                "buffer_aSem",
+                "buffer_index",
+                "buffer_triangle_member"
+              ]
+            },
+            {
+              "id": "nw_06",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "ne_06",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "sw_04",
+              "changed_fields": [
+                "member_count",
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_normal",
+                "buffer_aCol",
+                "buffer_aUv",
+                "buffer_aSem",
+                "buffer_index",
+                "buffer_triangle_member"
+              ]
+            },
+            {
+              "id": "se_04",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "nw_07",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "nw_08",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "ne_07",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "ne_08",
+              "changed_fields": []
+            },
+            {
+              "id": "sw_05",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "sw_06",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "sw_07",
+              "changed_fields": []
+            },
+            {
+              "id": "se_05",
+              "changed_fields": [
+                "member_count",
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_normal",
+                "buffer_aCol",
+                "buffer_aUv",
+                "buffer_aSem",
+                "buffer_index",
+                "buffer_triangle_member"
+              ]
+            },
+            {
+              "id": "se_06",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "se_07",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            }
+          ],
+          "cold_ms": 391.788679,
+          "p50_ms": 514.284864,
+          "p95_ms": 541.282319,
+          "min_ms": 487.786573,
+          "max_ms": 567.149388,
+          "peak_rss_bytes": 453455872,
+          "peak_heap_used_bytes": 94380072,
+          "memo_bytes": 34937,
+          "cost_breakdown_ms": {
+            "record_ms": 0,
+            "compare_ms": 0.040493,
+            "lookup_ms": 0,
+            "propagate_ms": 0,
+            "regen_ms": 115.982331,
+            "bake_ms": 258.730758,
+            "verify_ms": 134.343684
+          },
+          "counts": {
+            "subcalls_total": 30,
+            "subcalls_executed": 30,
+            "subcalls_reused": 0,
+            "subcall_reuse_ratio": 0,
+            "nodes_invalidated": 30,
+            "parts_total": 12782,
+            "parts_recomputed": 12782,
+            "parts_reused": 0,
+            "world_placed_reused": 0,
+            "world_placed_executed": 12782,
+            "baked_vertices_updated": 306768,
+            "baked_triangles_updated": 153384,
+            "baked_modes": {
+              "full_bake_sector": 30
+            }
+          },
+          "speedup_vs_full_rebuild": 0.9922,
+          "faster_than_full_rebuild": false
+        },
+        "subcall_ddg": {
+          "strategy": "subcall_ddg",
+          "rounds": 20,
+          "equivalent": true,
+          "first_mismatch": null,
+          "truth_base_sha256": "b5edaf286f3f5a508258c3f99f2fd7b833f164f917dae0815cbec95a4a84ba99",
+          "truth_edit_sha256": "b3544654819748d0ef0c97d24ffece5d001f2294145fdaf8b0efdf8fdec6c4cb",
+          "cand_edit_sha256": "b3544654819748d0ef0c97d24ffece5d001f2294145fdaf8b0efdf8fdec6c4cb",
+          "building_count": 30,
+          "total_members": 12782,
+          "total_vertices": 306768,
+          "total_triangles": 153384,
+          "total_buffer_bytes": 20860224,
+          "edit_delta": [
+            {
+              "id": "nw_01",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "ne_01",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "sw_01",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "se_01",
+              "changed_fields": [
+                "member_count",
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_normal",
+                "buffer_aCol",
+                "buffer_aUv",
+                "buffer_aSem",
+                "buffer_index",
+                "buffer_triangle_member"
+              ]
+            },
+            {
+              "id": "nw_02",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "nw_03",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "ne_02",
+              "changed_fields": [
+                "member_count",
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_normal",
+                "buffer_aCol",
+                "buffer_aUv",
+                "buffer_aSem",
+                "buffer_index",
+                "buffer_triangle_member"
+              ]
+            },
+            {
+              "id": "ne_03",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "nw_04",
+              "changed_fields": []
+            },
+            {
+              "id": "sw_02",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "ne_04",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "nw_05",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "ne_05",
+              "changed_fields": [
+                "member_count",
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_normal",
+                "buffer_aCol",
+                "buffer_aUv",
+                "buffer_aSem",
+                "buffer_index",
+                "buffer_triangle_member"
+              ]
+            },
+            {
+              "id": "sw_03",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "se_02",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "se_03",
+              "changed_fields": [
+                "member_count",
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_normal",
+                "buffer_aCol",
+                "buffer_aUv",
+                "buffer_aSem",
+                "buffer_index",
+                "buffer_triangle_member"
+              ]
+            },
+            {
+              "id": "nw_06",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "ne_06",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "sw_04",
+              "changed_fields": [
+                "member_count",
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_normal",
+                "buffer_aCol",
+                "buffer_aUv",
+                "buffer_aSem",
+                "buffer_index",
+                "buffer_triangle_member"
+              ]
+            },
+            {
+              "id": "se_04",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "nw_07",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            },
+            {
+              "id": "nw_08",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "ne_07",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "ne_08",
+              "changed_fields": []
+            },
+            {
+              "id": "sw_05",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "sw_06",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "sw_07",
+              "changed_fields": []
+            },
+            {
+              "id": "se_05",
+              "changed_fields": [
+                "member_count",
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_normal",
+                "buffer_aCol",
+                "buffer_aUv",
+                "buffer_aSem",
+                "buffer_index",
+                "buffer_triangle_member"
+              ]
+            },
+            {
+              "id": "se_06",
+              "changed_fields": [
+                "member_sha256",
+                "aabb",
+                "buffer_position",
+                "buffer_aUv"
+              ]
+            },
+            {
+              "id": "se_07",
+              "changed_fields": [
+                "member_sha256",
+                "buffer_aCol"
+              ]
+            }
+          ],
+          "cold_ms": 499.508616,
+          "p50_ms": 307.473385,
+          "p95_ms": 333.940267,
+          "min_ms": 288.008846,
+          "max_ms": 381.664559,
+          "peak_rss_bytes": 540446720,
+          "peak_heap_used_bytes": 323455104,
+          "memo_bytes": 4831056,
+          "cost_breakdown_ms": {
+            "record_ms": 0.453218,
+            "compare_ms": 6.447212,
+            "lookup_ms": 0.690769,
+            "propagate_ms": 0.035007,
+            "regen_ms": 12.706907,
+            "bake_ms": 146.040614,
+            "verify_ms": 131.692082
+          },
+          "counts": {
+            "subcalls_total": 1411,
+            "subcalls_executed": 503,
+            "subcalls_reused": 908,
+            "subcall_reuse_ratio": 0.643515,
+            "nodes_invalidated": 502,
+            "parts_total": 11427,
+            "parts_recomputed": 5031,
+            "parts_reused": 7751,
+            "world_placed_reused": 1355,
+            "world_placed_executed": 11427,
+            "baked_vertices_updated": 214824,
+            "baked_triangles_updated": 107412,
+            "baked_modes": {
+              "incremental_patch": 21,
+              "full_bake_sector": 6,
+              "none": 3
+            }
+          },
+          "speedup_vs_full_rebuild": 1.6596,
+          "faster_than_full_rebuild": true
+        }
+      }
+    }
+  ],
+  "runtime_scope": {
+    "offline_cpu_only": true,
+    "browser_verified": "WAIT_INPUT",
+    "native_gpu_verified": "WAIT_INPUT",
+    "live_game_verified": "WAIT_INPUT",
+    "multiplayer_verified": "WAIT_INPUT"
+  },
+  "report_sha256": "1f2b22794b523816054680cefebc869090278f7ce13d5a62df0a5850adc92303"
+}

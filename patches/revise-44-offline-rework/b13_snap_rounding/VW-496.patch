@@ -1,0 +1,1793 @@
+diff --git a/docs/research/VW-496-SNAP-ROUNDING.md b/docs/research/VW-496-SNAP-ROUNDING.md
+new file mode 100644
+index 0000000..12b5223
+--- /dev/null
++++ b/docs/research/VW-496-SNAP-ROUNDING.md
+@@ -0,0 +1,62 @@
++# VW-496｜有限精度轮廓拓扑：真实轮廓舍入几何一致性独立验收（REVISE 独立替换补丁）
++
++状态：`OFFLINE_PREP`（仅离线数值研究；未修改生产、归档工具、显示网格、碰撞、物理或权威几何，未推送远端）。
++
++- 固定产品基线：`9b03fe4767bcee809bf2a7d79878bca23d84a215`（`handlast/vector-world`），tree `0738805e6b949020a3b9575502c6ccff714609ed`。
++- 前置补丁说明：原邮件 `.patch` 附件不在当前工作环境中；本交付为基于上述固定基线的**独立纯文本替换离线补丁**（仅新增 `tools/vw_snap_rounding_496/`、`tests/test_vw_snap_rounding_496.py`、`docs/research/VW-496-SNAP-ROUNDING.md`），与兄弟任务零交叉导入。
++- 参考文献：Goodrich, Guibas, Hershberger, Tanenbaum (1997), SoCG '97, pp. 284–293, DOI `10.1145/262839.262985`。仅参考二维平面部分，算法为原创精确有理数实现。数值吸附格不是玩家建造网格或显示网格。
++
++## 2026-12-25 REVISE 问题闭环
++
++原复验指出：真 80 边 `A1 0/0`，`B 20/28 collapse`，但**端点/格改 99999 重新签名、假 seed/building 仍 PASS，A2 未重生成**。本版 `execute_ab_pipeline` 与 `verify_independent_ab_gate` 实现真正独立 `A1 -> B -> A2` 全链路验收：
++
++1. **A1 独立进程采集与计算**：独立启动 `node tools/vw_toolchain/capture_building.mjs` 写入隔离临时目录 `a1_cap` → `validate_record_dir(..., verify_generator=True)` → 独立 Python worker 子进程（`fast_bbox` 模式）在细尺度 `h_a` 上运行精确有理数舍入。
++2. **B 独立进程对照与重复舍入实测**：独立 Python worker 子进程在粗尺度 `h_b` 上实际执行舍入，强制要求与 A1 有可观测几何/拓扑差异（`NO_OBSERVABLE_B_DIFF`），并对 pass-1 输出子边再次以同 `h_b` 舍入，如实记录非幂等性（`iterated_rounding.changed_on_repeat`）。
++3. **A2 全新独立重新采集与慢精确参考**：另起全新 Node 采集子进程写入独立临时目录 `a2_cap`（绝不读取或复用 `a1_cap` / `a1.json`）→ 重新校验 → 独立 Python worker 子进程（`slow_exact_reference` 无裁剪全扫描 + 共分母整数定向双检）在 `h_a` 重算。强制校验证明 `A1/B/A2` 具有互异 `run_id`、互异 `worker_pid`、互异 `capture_nonce`/`capture_dir_tag`/`capture_pid`、单调执行时间戳，且 `A1.facts_sha256 == A2.facts_sha256`、未舍入权威源字节与摘要前后完全一致。
++4. **验证器自身重新生成真实 R3 基准**：`verify_independent_ab_gate` 不信任任何重签名的报告字段，自行再次调用 `capture_building.mjs` + `validate_record_dir` + `slow_exact_reference` 重算 `h_a`、`h_b` 与重复舍入，并显式拒绝：
++   - 伪造端点/子边/像素（含 `99999` 重签）（`FORGED_COORDINATES`、`FORGED_PIXEL`）
++   - 伪造 `seed` / `count` / `building_id` / `member_id` / `role` / `source_bundle_sha256` / `buffer_digests`（`FORGED_SEED`、`FORGED_COUNT`、`FORGED_BUILDING_ID`、`FORGED_MEMBER_ID`、`FORGED_ROLE`、`FORGED_SOURCE_BUNDLE`、`FORGED_BUFFER_DIGEST`）
++   - 复用 A1 或伪造 A2（`REUSED_A2`）
++   - 遗漏内置 `0.035m` 细缝保护检查（`OMITTED_SLIT`）、伪造重复舍入记录（`FORGED_ITERATED_RECORD`）、过大 `h`（`EXCESSIVE_H`）、空输入/坏数/混层/非共面/断环/零长段、写回权威或 `WAIT_INPUT` 缺失。
++
++## 两规模真实 R3 实测结果、CPU/峰值内存与 SHA/字节
++
++只读复用基线 `tools.numeric_truth` 与 `tools.vw_toolchain.ir_validator`。源 bundle `source_bundle_sha256`：`2f1341e4ac6e6bbb15a0a94b0d62c11138b11c6f1fd08bdb3ab033ec548a7bb0`。
++
++### 规模 1：`nw_01` `seed=11, count=1`（`department`, `main/f1/front/`, 80 边, 20 环, `h_a=0.005`, `h_b=0.25`）
++
++- 输入规范化：45,045 bytes，SHA-256 `79ad9619899e2604dfbf397e4c106e67c22f2857c3a9a8acb882e1df8cad88f2`
++- `bundle`：707,547 bytes，SHA-256 `ccebdd4aaffbbad2eaf029a61c1fe41a45346ee057d8093524143b47b3fb9bb9`
++- 输出 JSON `/tmp/vw496_s11_025.json`：1,598,560 bytes，SHA-256 `79d4224df8c14655ce4985f778e2f1b81d483a3c6f93072ef57be5b47d73f774`
++- `A1`（`fast_bbox`, capture PID `81604`, worker PID `81640`）：`collapsed=0 edges / 0 rings`，内置 `0.035m` 缝隙 `SAFE`，`facts` 256,836 bytes，SHA-256 `03766adbd6036c54e064c11cd12d48e46b3b567e6c3778b92e4fae18aae753f4`，`cpu_ms=1643.469`，`wall_ms=1653.58`，`peak_tracemalloc=1,942,866 B`，`peak_rss=21,108 KB`
++- `B`（`fast_bbox`, worker PID `81641`）：`collapsed=20 edges / 10 rings`，`hot_pixel_delta=-68`，`subedge_delta=-98`，`new_merge_delta=+120`，内置 `0.035m` 缝隙 `UNSAFE`，`facts` 186,642 bytes，SHA-256 `5632d521b854d7ee496170ff21bcc23a0b0ebd325710a425d8dde76c2cbe6581`，`cpu_ms=2165.208`，`wall_ms=2195.086`，`peak_tracemalloc=2,170,144 B`，`peak_rss=21,840 KB`
++- 重复舍入（同 `h_b=0.25`）：`pass1=142 subedges / 20 collapsed` → `pass2=142 subedges / 0 collapsed`，`changed_on_repeat=true`（`7a5347...` ≠ `3deaea...`，显式记录非幂等）
++- `A2`（`slow_exact_reference`, 独立 capture PID `81642`, worker PID `81657`）：`facts` 256,836 bytes，SHA-256 **全等 A1**（`03766adbd6036c54e064c11cd12d48e46b3b567e6c3778b92e4fae18aae753f4`），`cpu_ms=5009.12`，`wall_ms=5046.488`，`peak_tracemalloc=1,942,725 B`，`peak_rss=23,544 KB`
++
++### 规模 2：`nw_01` `seed=17, count=1`（`department`, `main/f1/front/`, 104 边, 26 环, `h_a=0.005`, `h_b=0.25`）
++
++- 输入规范化：58,713 bytes，SHA-256 `bb96d7c2812766753c0c5c977a8a721eeae3da3b9aa100d1fc1f185c77111e6c`
++- `bundle`：927,934 bytes，SHA-256 `54ccd19f08abac4e85a9ee3c9a281197e6945468be024065b10d3d3f81d9cd32`
++- 输出 JSON `/tmp/vw496_s17_025.json`：2,095,280 bytes，SHA-256 `6776caae8ebf0c041ee3a86fc644c15a586567886225b1dfdce709df9b853614`
++- `A1` == `A2`（104 边，0 缩并，`facts` 340,455 bytes，SHA-256 `694d171d7242e81d07578931c7509c1fa331e883f0a0f43a67fa7604dd8cb466`）；`A1` `cpu_ms=2472.287` / `peak_tracemalloc=2,585,439 B` / `peak_rss=22,316 KB`；`A2` `cpu_ms=8014.765` / `peak_tracemalloc=2,585,298 B` / `peak_rss=25,108 KB`
++- `B`（`h_b=0.25`）：`collapsed=20 edges / 10 rings`，`hot_pixel_delta=-86`，`subedge_delta=-136`，`new_merge_delta=+109`，`cpu_ms=2912.64` / `peak_tracemalloc=2,780,379 B` / `peak_rss=23,572 KB`，`changed_on_repeat=true`（`pass1=182` → `pass2=182`，SHA `3b3260...` ≠ `093a5e...`）
++
++说明：以上 80 边在 `h_b=0.25` 下精确半开格路由产生 `20` 边缩并（`10` 环缩并）；未舍入权威源及 R3 缓冲摘要前后保持不变。
++
++## 复跑命令与环境
++
++环境：Linux x86_64，Intel(R) Xeon(R) CPU @ 2.30GHz（4 vCPU），CPython 3.12.16，Node v22.23.5。
++
++```sh
++python3 -m unittest -v tests/test_vw_snap_rounding_496.py
++python3 -m tools.vw_snap_rounding_496 --repo-root . --seed 11 --count 1 --building-id nw_01 --h-a 0.005 --h-b 0.25 --out-json /tmp/vw496_s11_025.json
++python3 -m tools.vw_snap_rounding_496 --repo-root . --seed 17 --count 1 --building-id nw_01 --h-a 0.005 --h-b 0.25 --out-json /tmp/vw496_s17_025.json
++```
++
++## 适用范围与 WAIT_INPUT
++
++- 仅限离线二维共面有理数舍入一致性验收；不反写权威位置、物理、碰撞、眼睛或显示网格。
++- `display_mesh`: `WAIT_INPUT`
++- `native_gpu`: `WAIT_INPUT`
++- `gameplay_multiplayer`: `WAIT_INPUT`
++- `physical_walkability`: `WAIT_INPUT`
+diff --git a/tests/test_vw_snap_rounding_496.py b/tests/test_vw_snap_rounding_496.py
+new file mode 100644
+index 0000000..924d0a4
+--- /dev/null
++++ b/tests/test_vw_snap_rounding_496.py
+@@ -0,0 +1,268 @@
++"""Unit & adversarial regression tests for VW-496 independent A1/B/A2 snap rounding gate."""
++
++from __future__ import annotations
++
++import copy
++import hashlib
++import json
++import unittest
++from pathlib import Path
++
++from tools.vw_snap_rounding_496 import (
++    ABGateError,
++    execute_ab_pipeline,
++    run_snap_rounding_exact,
++    verify_independent_ab_gate,
++)
++
++REPO_ROOT = Path(__file__).resolve().parents[1]
++
++
++def _canon(obj: object) -> bytes:
++    return json.dumps(obj, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
++
++
++def _resign_stage(stage: dict) -> None:
++    raw = _canon(stage["facts"])
++    stage["facts_bytes"] = len(raw)
++    stage["facts_sha256"] = hashlib.sha256(raw).hexdigest()
++
++
++def _resign_report(report: dict) -> dict:
++    r = copy.deepcopy(report)
++    raw = _canon(r["bundle"])
++    r["bundle_bytes"] = len(raw)
++    r["bundle_sha256"] = hashlib.sha256(raw).hexdigest()
++    return r
++
++
++def _syn_seg(edge_id: str = "e0", layer: str = "L1", p0=None, p1=None) -> dict:
++    return {
++        "edge_id": edge_id,
++        "member_id": "syn/m0",
++        "building_id": "syn",
++        "layer": layer,
++        "plane_id": "syn/L1",
++        "origin": [0.0, 0.0],
++        "yaw": 0.0,
++        "role": "cladding",
++        "sem_id": 1,
++        "source_bundle_sha256": "a" * 64,
++        "p0": p0 if p0 is not None else [0.0, 0.0],
++        "p1": p1 if p1 is not None else [1.0, 0.0],
++    }
++
++
++class TestVW496IndependentABGate(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls) -> None:
++        cls.rep_s11 = execute_ab_pipeline(
++            REPO_ROOT,
++            seed=11,
++            count=1,
++            building_id="nw_01",
++            face_prefix="main/f1/front/",
++            h_a="0.005",
++            h_b="0.25",
++            max_allowed_h="0.5",
++        )
++        cls.ver_s11 = verify_independent_ab_gate(
++            cls.rep_s11,
++            repo_root=REPO_ROOT,
++            expected_seed=11,
++            expected_count=1,
++            expected_building_id="nw_01",
++            expected_face_prefix="main/f1/front/",
++            max_allowed_h="0.5",
++        )
++
++    def test_real_scale1_nw01_seed11_independent_a1_b_a2(self) -> None:
++        b = self.rep_s11["bundle"]
++        self.assertEqual(self.ver_s11["status"], "PASS")
++        self.assertEqual(self.ver_s11["edge_count"], 80)
++        self.assertEqual(self.ver_s11["a1_collapsed_edges"], 0)
++        self.assertEqual(self.ver_s11["a1_collapsed_rings"], 0)
++        self.assertGreater(self.ver_s11["b_collapsed_edges"], 0)
++        self.assertEqual(b["a1"]["facts_sha256"], b["a2"]["facts_sha256"])
++        self.assertTrue(b["authority_immutable"])
++        # Distinct execution metadata across A1, B, A2
++        self.assertEqual(len({b["a1"]["run_meta"]["run_id"], b["b"]["run_meta"]["run_id"], b["a2"]["run_meta"]["run_id"]}), 3)
++        self.assertEqual(len({b["a1"]["run_meta"]["worker_pid"], b["b"]["run_meta"]["worker_pid"], b["a2"]["run_meta"]["worker_pid"]}), 3)
++        self.assertNotEqual(b["a1"]["capture_meta"]["capture_nonce"], b["a2"]["capture_meta"]["capture_nonce"])
++        self.assertNotEqual(b["a1"]["capture_meta"]["capture_dir_tag"], b["a2"]["capture_meta"]["capture_dir_tag"])
++        self.assertEqual(b["a1"]["run_meta"]["worker_mode"], "fast_bbox")
++        self.assertEqual(b["a2"]["run_meta"]["worker_mode"], "slow_exact_reference")
++        # Built-in 0.035m slit check honestly catches collapse at h_b=0.25 vs safe at h_a=0.005
++        self.assertEqual(b["a1"]["facts"]["builtin_slit_check"]["verdict"], "SAFE")
++        self.assertEqual(b["b"]["facts"]["builtin_slit_check"]["verdict"], "UNSAFE")
++        # Iterated rounding recorded explicitly
++        self.assertIn("changed_on_repeat", b["b"]["iterated_rounding"])
++        self.assertFalse(self.rep_s11["may_write_authoritative"])
++        self.assertFalse(self.rep_s11["walkable_claim"])
++        self.assertEqual(self.rep_s11["wait_input"]["display_mesh"], "WAIT_INPUT")
++        self.assertEqual(self.rep_s11["wait_input"]["native_gpu"], "WAIT_INPUT")
++        self.assertEqual(self.rep_s11["wait_input"]["gameplay_multiplayer"], "WAIT_INPUT")
++
++    def test_real_scale2_nw01_seed17_104_edges(self) -> None:
++        rep_s17 = execute_ab_pipeline(
++            REPO_ROOT,
++            seed=17,
++            count=1,
++            building_id="nw_01",
++            face_prefix="main/f1/front/",
++            h_a="0.005",
++            h_b="0.05",
++            max_allowed_h="0.5",
++        )
++        ver_s17 = verify_independent_ab_gate(
++            rep_s17,
++            repo_root=REPO_ROOT,
++            expected_seed=17,
++            expected_count=1,
++            expected_building_id="nw_01",
++            expected_face_prefix="main/f1/front/",
++            max_allowed_h="0.5",
++        )
++        self.assertEqual(ver_s17["status"], "PASS")
++        self.assertEqual(ver_s17["edge_count"], 104)
++        self.assertEqual(ver_s17["a1_collapsed_edges"], 0)
++        self.assertTrue(ver_s17["ab_diff"]["facts_digest_differs"])
++        self.assertEqual(rep_s17["bundle"]["b"]["facts"]["builtin_slit_check"]["verdict"], "UNSAFE")
++
++    def test_rejects_resigned_forged_coords_pixels_seed_building_and_reused_a2(self) -> None:
++        """Exact regression for 2026-12-25 REVISE: re-signing forged 99999 endpoints/pixels, fake seed/building, or reused A2 MUST FAIL."""
++
++        def _mut_a1_coord(r: dict) -> None:
++            r["bundle"]["a1"]["facts"]["polylines"][0]["original_p0"][0] = "99999"
++            _resign_stage(r["bundle"]["a1"])
++
++        def _mut_b_coord(r: dict) -> None:
++            r["bundle"]["b"]["facts"]["polylines"][0]["original_p1"][0] = "99999"
++            _resign_stage(r["bundle"]["b"])
++
++        def _mut_a2_pixel(r: dict) -> None:
++            r["bundle"]["a2"]["facts"]["hot_pixels"][0]["center"][0] = "99999"
++            _resign_stage(r["bundle"]["a2"])
++
++        def _mut_role(r: dict) -> None:
++            r["bundle"]["a1"]["facts"]["polylines"][0]["role"] = "forged"
++            _resign_stage(r["bundle"]["a1"])
++
++        def _mut_member(r: dict) -> None:
++            r["bundle"]["a1"]["facts"]["polylines"][0]["member_id"] = "nw_01/evil"
++            _resign_stage(r["bundle"]["a1"])
++
++        def _mut_src_sha(r: dict) -> None:
++            r["bundle"]["a1"]["facts"]["polylines"][0]["source_bundle_sha256"] = "0" * 64
++            _resign_stage(r["bundle"]["a1"])
++
++        def _mut_buffer_digest(r: dict) -> None:
++            k = next(iter(r["bundle"]["a1"]["provenance"]["buffer_digests"]))
++            r["bundle"]["a1"]["provenance"]["buffer_digests"][k] = "0" * 64
++
++        def _mut_reuse_a2_obj(r: dict) -> None:
++            r["bundle"]["a2"] = copy.deepcopy(r["bundle"]["a1"])
++
++        def _mut_reuse_nonce(r: dict) -> None:
++            r["bundle"]["a2"]["capture_meta"]["capture_nonce"] = r["bundle"]["a1"]["capture_meta"]["capture_nonce"]
++
++        def _mut_reuse_pid(r: dict) -> None:
++            r["bundle"]["a2"]["run_meta"]["worker_pid"] = r["bundle"]["a1"]["run_meta"]["worker_pid"]
++
++        def _mut_omit_slit(r: dict) -> None:
++            r["bundle"]["a1"]["facts"]["builtin_slit_check"] = None
++            _resign_stage(r["bundle"]["a1"])
++
++        def _mut_iterated(r: dict) -> None:
++            r["bundle"]["b"]["iterated_rounding"]["pass2_sub_sha256"] = "0" * 64
++
++        cases = [
++            ("FORGED_COORDINATES", _mut_a1_coord, {}),
++            ("FORGED_COORDINATES", _mut_b_coord, {}),
++            ("FORGED_PIXEL", _mut_a2_pixel, {}),
++            ("FORGED_ROLE", _mut_role, {}),
++            ("FORGED_MEMBER_ID", _mut_member, {}),
++            ("FORGED_SOURCE_BUNDLE", _mut_src_sha, {}),
++            ("FORGED_BUFFER_DIGEST", _mut_buffer_digest, {}),
++            ("REUSED_A2", _mut_reuse_a2_obj, {}),
++            ("REUSED_A2", _mut_reuse_nonce, {}),
++            ("REUSED_A2", _mut_reuse_pid, {}),
++            ("OMITTED_SLIT", _mut_omit_slit, {}),
++            ("FORGED_ITERATED_RECORD", _mut_iterated, {}),
++            ("FORGED_SEED", lambda r: r["bundle"]["target"].__setitem__("seed", 17), {"expected_seed": 11}),
++            ("FORGED_BUILDING_ID", lambda r: r["bundle"]["target"].__setitem__("building_id", "ne_01"), {"expected_building_id": "nw_01"}),
++            ("EXCESSIVE_H", lambda r: None, {"max_allowed_h": "0.1"}),
++            ("AUTHORITY_WRITEBACK_FORBIDDEN", lambda r: r.__setitem__("may_write_authoritative", True), {}),
++            ("WALKABLE_CLAIM_FORBIDDEN", lambda r: r.__setitem__("walkable_claim", True), {}),
++            ("MISSING_WAIT_INPUT", lambda r: r["wait_input"].__setitem__("native_gpu", "DONE"), {}),
++        ]
++        for expected_code, mutate, kwargs in cases:
++            with self.subTest(expected_code=expected_code, kwargs=kwargs):
++                t = copy.deepcopy(self.rep_s11)
++                mutate(t)
++                t = _resign_report(t)
++                with self.assertRaises(ABGateError) as cm:
++                    verify_independent_ab_gate(t, repo_root=REPO_ROOT, **kwargs)
++                self.assertEqual(cm.exception.code, expected_code)
++
++    def test_rejects_empty_bad_numbers_layers_planes_broken_rings_and_same_h(self) -> None:
++        with self.assertRaises(ABGateError) as cm:
++            execute_ab_pipeline(REPO_ROOT, seed=11, count=1, building_id="nw_01", h_a="0.05", h_b="0.05")
++        self.assertEqual(cm.exception.code, "NO_OBSERVABLE_B_DIFF")
++
++        with self.assertRaises(ABGateError) as cm:
++            execute_ab_pipeline(REPO_ROOT, seed=11, count=1, building_id="nw_01", h_a="0.005", h_b="0.8", max_allowed_h="0.5")
++        self.assertEqual(cm.exception.code, "EXCESSIVE_H")
++
++        with self.assertRaises(ABGateError) as cm:
++            run_snap_rounding_exact([], None, "0.05")
++        self.assertEqual(cm.exception.code, "EMPTY_INPUT")
++
++        for bad in (float("nan"), float("inf"), float("-inf"), True, False):
++            s = _syn_seg()
++            s["p0"] = [bad, 0.0]
++            with self.assertRaises(ABGateError) as cm:
++                run_snap_rounding_exact([s], None, "0.05")
++            self.assertEqual(cm.exception.code, "INVALID_NUMBER")
++
++        for bad_h in (0, -0.05, True, float("nan")):
++            with self.assertRaises(ABGateError) as cm:
++                run_snap_rounding_exact([_syn_seg()], None, bad_h)
++            self.assertIn(cm.exception.code, ("INVALID_GRID_H", "INVALID_NUMBER"))
++
++        # Mixed layer rejection
++        with self.assertRaises(ABGateError) as cm:
++            run_snap_rounding_exact([_syn_seg("e0", layer="L1"), _syn_seg("e1", layer="L2")], None, "0.05")
++        self.assertEqual(cm.exception.code, "WRONG_LAYER")
++
++        # Non-coplanar origin rejection
++        s2 = _syn_seg("e1")
++        s2["origin"] = [2.0, 0.0]
++        with self.assertRaises(ABGateError) as cm:
++            run_snap_rounding_exact([_syn_seg("e0"), s2], None, "0.05")
++        self.assertEqual(cm.exception.code, "NON_COPLANAR")
++
++        # Broken / open / self-intersecting rings rejected
++        for bad_ring in (
++            {"ring_id": "r0", "closed": False, "vertices": [[0, 0], [1, 0], [1, 1]]},
++            {"ring_id": "r1", "closed": True, "vertices": [[0, 0], [1, 0]]},
++            {"ring_id": "r2", "closed": True, "vertices": [[0, 0], [1, 1], [1, 0], [0, 1]]},
++        ):
++            with self.assertRaises(ABGateError) as cm:
++                run_snap_rounding_exact([_syn_seg()], [bad_ring], "0.05")
++            self.assertEqual(cm.exception.code, "BROKEN_RING")
++
++        # Zero-length segment and forged role/sem mismatch
++        with self.assertRaises(ABGateError) as cm:
++            run_snap_rounding_exact([_syn_seg(p0=[1.0, 1.0], p1=[1.0, 1.0])], None, "0.05")
++        self.assertEqual(cm.exception.code, "ZERO_LENGTH_INPUT")
++
++        bad_role = _syn_seg()
++        bad_role["sem_id"] = 99
++        with self.assertRaises(ABGateError) as cm:
++            run_snap_rounding_exact([bad_role], None, "0.05")
++        self.assertEqual(cm.exception.code, "FORGED_ROLE")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/vw_snap_rounding_496/__init__.py b/tools/vw_snap_rounding_496/__init__.py
+new file mode 100644
+index 0000000..54da920
+--- /dev/null
++++ b/tools/vw_snap_rounding_496/__init__.py
+@@ -0,0 +1,21 @@
++"""VW-496: Independent A1/B/A2 2D snap rounding consistency acceptance gate (offline only)."""
++
++from .core import (
++    SCHEMA,
++    ABGateError,
++    execute_ab_pipeline,
++    extract_building_plane,
++    run_snap_rounding_exact,
++    verify_independent_ab_gate,
++    verify_stage_facts,
++)
++
++__all__ = [
++    "SCHEMA",
++    "ABGateError",
++    "execute_ab_pipeline",
++    "extract_building_plane",
++    "run_snap_rounding_exact",
++    "verify_independent_ab_gate",
++    "verify_stage_facts",
++]
+diff --git a/tools/vw_snap_rounding_496/__main__.py b/tools/vw_snap_rounding_496/__main__.py
+new file mode 100644
+index 0000000..d5e2639
+--- /dev/null
++++ b/tools/vw_snap_rounding_496/__main__.py
+@@ -0,0 +1,85 @@
++"""CLI entrypoint for VW-496 independent A1/B/A2 snap rounding consistency gate."""
++
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import sys
++from pathlib import Path
++
++from .core import execute_ab_pipeline, execute_worker_file, verify_independent_ab_gate
++
++
++def main(argv: list[str] | None = None) -> int:
++    ap = argparse.ArgumentParser(description="VW-496 independent A1/B/A2 snap rounding acceptance gate")
++    ap.add_argument("--worker-in", default=None, help=argparse.SUPPRESS)
++    ap.add_argument("--worker-out", default=None, help=argparse.SUPPRESS)
++    ap.add_argument("--repo-root", default=".")
++    ap.add_argument("--seed", type=int, default=11)
++    ap.add_argument("--count", type=int, default=1)
++    ap.add_argument("--building-id", default="nw_01")
++    ap.add_argument("--face-prefix", default="main/f1/front/")
++    ap.add_argument("--h-a", default="0.005")
++    ap.add_argument("--h-b", default="0.25")
++    ap.add_argument("--max-allowed-h", default="0.5")
++    ap.add_argument("--out-json", default=None)
++    args = ap.parse_args(argv)
++
++    if args.worker_in and args.worker_out:
++        execute_worker_file(Path(args.worker_in), Path(args.worker_out))
++        return 0
++
++    repo = Path(args.repo_root).resolve()
++    report = execute_ab_pipeline(
++        repo,
++        seed=args.seed,
++        count=args.count,
++        building_id=args.building_id,
++        face_prefix=args.face_prefix,
++        h_a=args.h_a,
++        h_b=args.h_b,
++        max_allowed_h=args.max_allowed_h,
++    )
++    verdict = verify_independent_ab_gate(
++        report,
++        repo_root=repo,
++        expected_seed=args.seed,
++        expected_count=args.count,
++        expected_building_id=args.building_id,
++        expected_face_prefix=args.face_prefix,
++        max_allowed_h=args.max_allowed_h,
++    )
++    result = {"report": report, "verification": verdict}
++    payload = json.dumps(result, indent=2, ensure_ascii=False) + "\n"
++    if args.out_json:
++        out_p = Path(args.out_json).resolve()
++        out_p.write_text(payload, encoding="utf-8")
++        b = report["bundle"]
++        summary = {
++            "status": verdict["status"],
++            "out_json": str(out_p),
++            "out_bytes": len(payload.encode("utf-8")),
++            "out_sha256": hashlib.sha256(payload.encode("utf-8")).hexdigest(),
++            "verification": verdict,
++            "run_meta": {
++                "a1": b["a1"]["run_meta"],
++                "b": b["b"]["run_meta"],
++                "a2": b["a2"]["run_meta"],
++            },
++            "capture_meta": {
++                "a1": b["a1"]["capture_meta"],
++                "a2": b["a2"]["capture_meta"],
++            },
++            "iterated_rounding": b["b"]["iterated_rounding"],
++            "source_bundle_sha256": b["a1"]["provenance"]["source_bundle_sha256"],
++            "wait_input": report["wait_input"],
++        }
++        sys.stdout.write(json.dumps(summary, indent=2, ensure_ascii=False) + "\n")
++    else:
++        sys.stdout.write(payload)
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/vw_snap_rounding_496/core.py b/tools/vw_snap_rounding_496/core.py
+new file mode 100644
+index 0000000..e481cf2
+--- /dev/null
++++ b/tools/vw_snap_rounding_496/core.py
+@@ -0,0 +1,1327 @@
++"""VW-496: Independent A1 -> B -> A2 2D snap rounding consistency acceptance gate.
++
++Original offline research implementation inspired by Goodrich, Guibas, Hershberger,
++and Tanenbaum (1997), SoCG '97 (2D planar case only). Reuses baseline tools.numeric_truth
++and tools.vw_toolchain.ir_validator read-only; zero cross-imports to sibling tasks.
++
++Guarantees:
++- A1, B, and A2 execute in independent subprocesses with distinct run IDs, nonces, and PIDs.
++- A1 and A2 independently invoke node capture_building.mjs into separate directories; A2 never
++  copies or reuses A1 outputs and cross-checks with a brute-force slow exact reference.
++- B runs an actual snap rounding pass at a distinct scale h_b (must produce observable diff),
++  plus a second repeated rounding pass to record (not deny) non-idempotence.
++- Independent verification regenerates real R3 geometry from baseline source files and rejects
++  forged coordinates/pixels/subedges/roles/members/layers/seed/count/building_id/buffer digests,
++  empty inputs, broken rings, omitted slits, reused A2, excessive h, and authority writeback.
++- Never writes back to authoritative geometry, physics, collision, eyes, or display meshes.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import math
++import os
++import resource
++import subprocess
++import sys
++import tempfile
++import tracemalloc
++import uuid
++from collections import defaultdict
++from fractions import Fraction
++from itertools import combinations
++from pathlib import Path
++from time import perf_counter_ns, process_time_ns, time_ns
++from typing import Any
++
++from tools.numeric_truth import decode as nt_decode
++from tools.numeric_truth import polygon as nt_polygon
++from tools.vw_toolchain.ir_validator import CITY_ROLE_SEM, validate_record_dir
++
++SCHEMA = "vw-496-independent-ab-gate-v1"
++AUTHORITY = "OFFLINE_RESEARCH_READ_ONLY"
++DEFAULT_WAIT_INPUT = {
++    "display_mesh": "WAIT_INPUT",
++    "native_gpu": "WAIT_INPUT",
++    "gameplay_multiplayer": "WAIT_INPUT",
++    "physical_walkability": "WAIT_INPUT",
++}
++
++
++class ABGateError(ValueError):
++    """Structured rejection error with explicit machine-readable code."""
++
++    def __init__(self, code: str, message: str) -> None:
++        self.code = code
++        super().__init__(f"[{code}] {message}")
++
++
++def _req(cond: bool, code: str, message: str) -> None:
++    if not cond:
++        raise ABGateError(code, message)
++
++
++def _canon_bytes(obj: Any) -> bytes:
++    return json.dumps(obj, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
++
++
++def _sha256(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def _is_nonempty_str(v: Any) -> bool:
++    return type(v) is str and len(v) > 0 and v.strip() == v
++
++
++def _is_strict_int(v: Any) -> bool:
++    return type(v) is int
++
++
++def _is_hex64(v: Any) -> bool:
++    return type(v) is str and len(v) == 64 and all(c in "0123456789abcdef" for c in v)
++
++
++def _fmt_frac(q: Fraction) -> str:
++    return f"{q.numerator}/{q.denominator}" if q.denominator != 1 else str(q.numerator)
++
++
++def _fmt_pt(p: tuple[Fraction, Fraction]) -> list[str]:
++    return [_fmt_frac(p[0]), _fmt_frac(p[1])]
++
++
++def _parse_frac_str(raw: Any, code: str = "FORGED_COORDINATES") -> Fraction:
++    _req(type(raw) is str and len(raw) > 0, code, f"Expected rational string, got {raw!r}")
++    try:
++        if "/" in raw:
++            parts = raw.split("/")
++            _req(len(parts) == 2 and parts[0] and parts[1], code, f"Malformed fraction: {raw!r}")
++            _req(parts[0].lstrip("-").isdigit() and parts[1].isdigit(), code, f"Bad fraction chars: {raw!r}")
++            q = Fraction(int(parts[0]), int(parts[1]))
++        else:
++            _req(raw.lstrip("-").isdigit(), code, f"Bad int string: {raw!r}")
++            q = Fraction(int(raw), 1)
++    except ABGateError:
++        raise
++    except Exception as exc:
++        raise ABGateError(code, f"Invalid fraction {raw!r}: {exc}") from exc
++    _req(_fmt_frac(q) == raw, code, f"Non-canonical fraction {raw!r} != {_fmt_frac(q)!r}")
++    return q
++
++
++def _to_frac(v: Any, field: str) -> Fraction:
++    if isinstance(v, Fraction):
++        return v
++    if type(v) is bool:
++        raise ABGateError("INVALID_NUMBER", f"Boolean forbidden for {field}")
++    if type(v) is int:
++        r = nt_decode(v)
++        _req(r["status"] == "EXACT", "INVALID_NUMBER", f"Unrepresentable int for {field}")
++        return Fraction(r["numerator"], r["denominator"])
++    if type(v) is float:
++        _req(math.isfinite(v), "INVALID_NUMBER", f"Non-finite float for {field}: {v!r}")
++        r = nt_decode(v)
++        _req(r["status"] == "EXACT", "INVALID_NUMBER", f"Invalid float for {field}")
++        return Fraction(r["numerator"], r["denominator"])
++    if type(v) is str:
++        _req(len(v.strip()) > 0 and v == v.strip(), "INVALID_NUMBER", f"Malformed string for {field}: {v!r}")
++        try:
++            return Fraction(v)
++        except Exception as exc:
++            raise ABGateError("INVALID_NUMBER", f"Invalid rational string for {field}: {v!r}") from exc
++    raise ABGateError("INVALID_NUMBER", f"Unsupported type {type(v).__name__} for {field}")
++
++
++def parse_grid_h(raw: Any) -> Fraction:
++    _req(type(raw) is not bool, "INVALID_GRID_H", "Boolean forbidden for grid_h")
++    q = _to_frac(raw, "grid_h")
++    _req(q > 0, "INVALID_GRID_H", f"grid_h must be > 0, got {q}")
++    return q
++
++
++def _parse_pt(raw: Any, field: str) -> tuple[Fraction, Fraction]:
++    _req(type(raw) in (list, tuple) and len(raw) == 2, "INVALID_POINT", f"Expected 2D point for {field}")
++    return (_to_frac(raw[0], f"{field}[0]"), _to_frac(raw[1], f"{field}[1]"))
++
++
++def _pixel_of(pt: tuple[Fraction, Fraction], h: Fraction, half: Fraction) -> tuple[int, int]:
++    return (int((pt[0] + half) // h), int((pt[1] + half) // h))
++
++
++def _pixel_center(px: tuple[int, int], h: Fraction) -> tuple[Fraction, Fraction]:
++    return (px[0] * h, px[1] * h)
++
++
++def _orient(a: tuple[Fraction, Fraction], b: tuple[Fraction, Fraction], c: tuple[Fraction, Fraction]) -> Fraction:
++    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
++
++
++def _orient_int_ref(a: tuple[Fraction, Fraction], b: tuple[Fraction, Fraction], c: tuple[Fraction, Fraction]) -> int:
++    """Independent common-denominator integer cross-product sign check."""
++    den_x = math.lcm(a[0].denominator, b[0].denominator, c[0].denominator)
++    den_y = math.lcm(a[1].denominator, b[1].denominator, c[1].denominator)
++    ax, bx, cx = a[0].numerator * (den_x // a[0].denominator), b[0].numerator * (den_x // b[0].denominator), c[0].numerator * (den_x // c[0].denominator)
++    ay, by, cy = a[1].numerator * (den_y // a[1].denominator), b[1].numerator * (den_y // b[1].denominator), c[1].numerator * (den_y // c[1].denominator)
++    val = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
++    return (val > 0) - (val < 0)
++
++
++def _signed_area2(pts: list[tuple[Fraction, Fraction]]) -> Fraction:
++    n = len(pts)
++    return sum(pts[i][0] * pts[(i + 1) % n][1] - pts[i][1] * pts[(i + 1) % n][0] for i in range(n))
++
++
++def _pair_relation(
++    a: tuple[Fraction, Fraction],
++    b: tuple[Fraction, Fraction],
++    c: tuple[Fraction, Fraction],
++    d: tuple[Fraction, Fraction],
++    *,
++    slow_ref: bool = False,
++) -> tuple[str, list[tuple[Fraction, Fraction]]] | None:
++    if not slow_ref and (
++        max(a[0], b[0]) < min(c[0], d[0])
++        or max(c[0], d[0]) < min(a[0], b[0])
++        or max(a[1], b[1]) < min(c[1], d[1])
++        or max(c[1], d[1]) < min(a[1], b[1])
++    ):
++        return None
++    u, v = _orient(a, b, c), _orient(a, b, d)
++    w, t = _orient(c, d, a), _orient(c, d, b)
++    if slow_ref:
++        _req(((u > 0) - (u < 0)) == _orient_int_ref(a, b, c), "REF_PREDICATE_MISMATCH", "orient mismatch u")
++        _req(((v > 0) - (v < 0)) == _orient_int_ref(a, b, d), "REF_PREDICATE_MISMATCH", "orient mismatch v")
++        _req(((w > 0) - (w < 0)) == _orient_int_ref(c, d, a), "REF_PREDICATE_MISMATCH", "orient mismatch w")
++        _req(((t > 0) - (t < 0)) == _orient_int_ref(c, d, b), "REF_PREDICATE_MISMATCH", "orient mismatch t")
++    if (u > 0 and v > 0) or (u < 0 and v < 0) or (w > 0 and t > 0) or (w < 0 and t < 0):
++        return None
++    dx1, dy1 = b[0] - a[0], b[1] - a[1]
++    dx2, dy2 = d[0] - c[0], d[1] - c[1]
++    den = dx1 * dy2 - dy1 * dx2
++    if den == 0:
++        min_cd, max_cd = min(c, d), max(c, d)
++        min_ab, max_ab = min(a, b), max(a, b)
++        pts = sorted({p for p in (a, b) if min_cd <= p <= max_cd} | {p for p in (c, d) if min_ab <= p <= max_ab})
++        if not pts:
++            return None
++        if len(pts) == 1:
++            p = pts[0]
++            end1 = p in (a, b)
++            end2 = p in (c, d)
++            return ("ENDPOINT_TOUCH" if (end1 and end2) else "T_JUNCTION", pts)
++        return ("COLLINEAR_OVERLAP", [pts[0], pts[-1]])
++    t1 = ((c[0] - a[0]) * dy2 - (c[1] - a[1]) * dx2) / den
++    if not (Fraction(0) <= t1 <= Fraction(1)):
++        return None
++    q = (a[0] + t1 * dx1, a[1] + t1 * dy1)
++    t2 = (q[0] - c[0]) / dx2 if dx2 != 0 else (q[1] - c[1]) / dy2
++    if not (Fraction(0) <= t2 <= Fraction(1)):
++        return None
++    end1 = t1 in (0, 1)
++    end2 = t2 in (0, 1)
++    if not end1 and not end2:
++        kind = "PROPER_CROSS"
++    elif end1 and end2:
++        kind = "ENDPOINT_TOUCH"
++    else:
++        kind = "T_JUNCTION"
++    return (kind, [q])
++
++
++def _clip_segment_halfopen(
++    a: tuple[Fraction, Fraction],
++    b: tuple[Fraction, Fraction],
++    px: tuple[int, int],
++    h: Fraction,
++    half: Fraction,
++) -> tuple[Fraction, bool, Fraction, bool] | None:
++    x0, x1 = px[0] * h - half, px[0] * h + half
++    y0, y1 = px[1] * h - half, px[1] * h + half
++    dx, dy = b[0] - a[0], b[1] - a[1]
++    t_lo, lo_open = Fraction(0), False
++    t_hi, hi_open = Fraction(1), False
++    for origin, delta, lo, hi in ((a[0], dx, x0, x1), (a[1], dy, y0, y1)):
++        if delta == 0:
++            if not (lo <= origin < hi):
++                return None
++        elif delta > 0:
++            tl, th = (lo - origin) / delta, (hi - origin) / delta
++            if tl > t_lo:
++                t_lo, lo_open = tl, False
++            if th < t_hi or (th == t_hi and not hi_open):
++                t_hi, hi_open = th, True
++        else:
++            tl, th = (hi - origin) / delta, (lo - origin) / delta
++            if tl > t_lo or (tl == t_lo and not lo_open):
++                t_lo, lo_open = tl, True
++            if th < t_hi:
++                t_hi, hi_open = th, False
++    if t_lo > t_hi or (t_lo == t_hi and (lo_open or hi_open)):
++        return None
++    return (t_lo, lo_open, t_hi, hi_open)
++
++
++def _pt_seg_dist_sq(p: tuple[Fraction, Fraction], a: tuple[Fraction, Fraction], b: tuple[Fraction, Fraction]) -> Fraction:
++    dx, dy = b[0] - a[0], b[1] - a[1]
++    len_sq = dx * dx + dy * dy
++    if len_sq == 0:
++        return (p[0] - a[0]) ** 2 + (p[1] - a[1]) ** 2
++    num = (p[0] - a[0]) * dx + (p[1] - a[1]) * dy
++    if num <= 0:
++        return (p[0] - a[0]) ** 2 + (p[1] - a[1]) ** 2
++    if num >= len_sq:
++        return (p[0] - b[0]) ** 2 + (p[1] - b[1]) ** 2
++    t = num / len_sq
++    return (p[0] - (a[0] + t * dx)) ** 2 + (p[1] - (a[1] + t * dy)) ** 2
++
++
++def _locate_pt(pt: tuple[Fraction, Fraction], ring: list[tuple[Fraction, Fraction]]) -> str:
++    inside = False
++    n = len(ring)
++    for i in range(n):
++        a, b = ring[i], ring[(i + 1) % n]
++        s = _orient(a, b, pt)
++        if s == 0 and min(a, b) <= pt <= max(a, b):
++            return "BOUNDARY"
++        if (a[1] > pt[1]) != (b[1] > pt[1]) and (s > 0) == (a[1] < b[1]):
++            inside = not inside
++    return "INSIDE" if inside else "OUTSIDE"
++
++
++def _polygon_min_dist_sq(p1: list[tuple[Fraction, Fraction]], p2: list[tuple[Fraction, Fraction]]) -> tuple[Fraction, bool]:
++    if not p1 or not p2:
++        return (Fraction(0), True)
++    e1 = [(p1[i], p1[(i + 1) % len(p1)]) for i in range(len(p1))]
++    e2 = [(p2[i], p2[(i + 1) % len(p2)]) for i in range(len(p2))]
++    for a, b in e1:
++        for c, d in e2:
++            if _pair_relation(a, b, c, d) is not None:
++                return (Fraction(0), True)
++    if len(p2) >= 3 and _signed_area2(p2) != 0 and _locate_pt(p1[0], p2) != "OUTSIDE":
++        return (Fraction(0), True)
++    if len(p1) >= 3 and _signed_area2(p1) != 0 and _locate_pt(p2[0], p1) != "OUTSIDE":
++        return (Fraction(0), True)
++    best: Fraction | None = None
++    for a, b in e1:
++        for c, d in e2:
++            ds = min(_pt_seg_dist_sq(a, c, d), _pt_seg_dist_sq(b, c, d), _pt_seg_dist_sq(c, a, b), _pt_seg_dist_sq(d, a, b))
++            if best is None or ds < best:
++                best = ds
++    return (best if best is not None else Fraction(0), False)
++
++
++def _check_ring_simple(pts: list[tuple[Fraction, Fraction]]) -> str:
++    if len(pts) < 3:
++        return "COLLAPSED"
++    if len(set(pts)) != len(pts):
++        return "REPEATED_VERTEX"
++    edges = [(pts[i], pts[(i + 1) % len(pts)]) for i in range(len(pts))]
++    for (i, (a, b)), (j, (c, d)) in combinations(enumerate(edges), 2):
++        adj = (j == i + 1) or (i == 0 and j == len(pts) - 1)
++        rel = _pair_relation(a, b, c, d)
++        if adj:
++            if rel is not None and rel[0] != "ENDPOINT_TOUCH":
++                return "SELF_INTERSECTING"
++        elif rel is not None:
++            return "SELF_INTERSECTING"
++    if _signed_area2(pts) == 0:
++        return "ZERO_AREA"
++    return "SIMPLE"
++
++
++def _normalize_segments(raw_segments: Any) -> list[dict[str, Any]]:
++    _req(isinstance(raw_segments, list) and len(raw_segments) > 0, "EMPTY_INPUT", "segments must be non-empty list")
++    seen: set[str] = set()
++    out: list[dict[str, Any]] = []
++    for i, s in enumerate(raw_segments):
++        _req(isinstance(s, dict), "INVALID_SEGMENT", f"segment {i} must be dict")
++        eid = s.get("edge_id")
++        _req(_is_nonempty_str(eid), "FORGED_EDGE_ID", f"segment {i} invalid edge_id")
++        _req(eid not in seen, "DUPLICATE_EDGE", f"duplicate edge_id {eid!r}")
++        seen.add(eid)
++        mid = s.get("member_id")
++        _req(_is_nonempty_str(mid), "FORGED_MEMBER_ID", f"segment {eid} invalid member_id")
++        bid = s.get("building_id")
++        _req(_is_nonempty_str(bid), "FORGED_BUILDING_ID", f"segment {eid} invalid building_id")
++        layer = s.get("layer")
++        _req(_is_nonempty_str(layer), "WRONG_LAYER", f"segment {eid} invalid layer")
++        plane_id = s.get("plane_id")
++        _req(_is_nonempty_str(plane_id), "NON_COPLANAR", f"segment {eid} invalid plane_id")
++        origin = _parse_pt(s.get("origin"), f"{eid}.origin")
++        yaw = _to_frac(s.get("yaw"), f"{eid}.yaw")
++        role = s.get("role")
++        _req(_is_nonempty_str(role), "FORGED_ROLE", f"segment {eid} invalid role")
++        sem_id = s.get("sem_id")
++        _req(_is_strict_int(sem_id) and sem_id >= 0, "FORGED_ROLE", f"segment {eid} invalid sem_id")
++        if role in CITY_ROLE_SEM:
++            _req(sem_id == CITY_ROLE_SEM[role], "FORGED_ROLE", f"segment {eid} role/sem mismatch")
++        src_sha = s.get("source_bundle_sha256")
++        if src_sha is not None:
++            _req(_is_hex64(src_sha), "FORGED_SOURCE_BUNDLE", f"segment {eid} bad source_bundle_sha256")
++        p0 = _parse_pt(s.get("p0"), f"{eid}.p0")
++        p1 = _parse_pt(s.get("p1"), f"{eid}.p1")
++        _req(p0 != p1, "ZERO_LENGTH_INPUT", f"segment {eid} is zero-length")
++        out.append({
++            "edge_id": eid,
++            "member_id": mid,
++            "building_id": bid,
++            "layer": layer,
++            "plane_id": plane_id,
++            "origin": origin,
++            "yaw": yaw,
++            "role": role,
++            "sem_id": sem_id,
++            "source_bundle_sha256": src_sha,
++            "p0": p0,
++            "p1": p1,
++        })
++    out.sort(key=lambda item: item["edge_id"])
++    ref_plane = (out[0]["plane_id"], out[0]["layer"], out[0]["origin"], out[0]["yaw"])
++    for s in out[1:]:
++        cur_plane = (s["plane_id"], s["layer"], s["origin"], s["yaw"])
++        if cur_plane[1] != ref_plane[1]:
++            raise ABGateError("WRONG_LAYER", f"mixed layer {cur_plane[1]!r} != {ref_plane[1]!r}")
++        if cur_plane != ref_plane:
++            raise ABGateError("NON_COPLANAR", f"mixed plane/frame {cur_plane} != {ref_plane}")
++    return out
++
++
++def _normalize_rings(raw_rings: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
++    if raw_rings is None:
++        return []
++    _req(isinstance(raw_rings, list), "BROKEN_RING", "rings must be list or None")
++    seen: set[str] = set()
++    out: list[dict[str, Any]] = []
++    for i, r in enumerate(raw_rings):
++        _req(isinstance(r, dict), "BROKEN_RING", f"ring {i} must be dict")
++        rid = r.get("ring_id")
++        _req(_is_nonempty_str(rid) and rid not in seen, "BROKEN_RING", f"invalid/dup ring_id {rid!r}")
++        seen.add(rid)
++        closed = r.get("closed", True)
++        _req(type(closed) is bool and closed is True, "BROKEN_RING", f"ring {rid} is open/broken")
++        verts_raw = r.get("vertices")
++        _req(isinstance(verts_raw, list) and len(verts_raw) >= 3, "BROKEN_RING", f"ring {rid} needs >= 3 vertices")
++        verts = [_parse_pt(v, f"{rid}[{k}]") for k, v in enumerate(verts_raw)]
++        status = _check_ring_simple(verts)
++        _req(status == "SIMPLE", "BROKEN_RING", f"ring {rid} invalid: {status}")
++        out.append({
++            "ring_id": rid,
++            "member_id": r.get("member_id", rid),
++            "building_id": r.get("building_id", ""),
++            "layer": r.get("layer", ""),
++            "closed": True,
++            "vertices": verts,
++        })
++    return sorted(out, key=lambda x: x["ring_id"])
++
++
++def _serialize_segments(segs: list[dict[str, Any]]) -> list[dict[str, Any]]:
++    return [
++        {
++            "edge_id": s["edge_id"],
++            "member_id": s["member_id"],
++            "building_id": s["building_id"],
++            "layer": s["layer"],
++            "plane_id": s["plane_id"],
++            "origin": _fmt_pt(s["origin"]),
++            "yaw": _fmt_frac(s["yaw"]),
++            "role": s["role"],
++            "sem_id": s["sem_id"],
++            "source_bundle_sha256": s["source_bundle_sha256"],
++            "p0": _fmt_pt(s["p0"]),
++            "p1": _fmt_pt(s["p1"]),
++        }
++        for s in segs
++    ]
++
++
++def _serialize_rings(rings: list[dict[str, Any]]) -> list[dict[str, Any]]:
++    return [
++        {
++            "ring_id": r["ring_id"],
++            "member_id": r["member_id"],
++            "building_id": r["building_id"],
++            "layer": r["layer"],
++            "closed": r["closed"],
++            "vertices": [_fmt_pt(v) for v in r["vertices"]],
++        }
++        for r in rings
++    ]
++
++
++def _run_capture_subprocess(repo_root: Path, out_dir: Path, seed: int, count: int, building_id: str) -> dict[str, Any]:
++    proc = subprocess.Popen(
++        [
++            "node",
++            str(repo_root / "tools/vw_toolchain/capture_building.mjs"),
++            "--repo-root", str(repo_root),
++            "--out-dir", str(out_dir),
++            "--seed", str(seed),
++            "--count", str(count),
++            "--building-id", building_id,
++        ],
++        stdout=subprocess.PIPE,
++        stderr=subprocess.PIPE,
++        text=True,
++    )
++    t0 = time_ns()
++    stdout, stderr = proc.communicate()
++    t1 = time_ns()
++    if proc.returncode != 0:
++        raise ABGateError("CAPTURE_FAILED", f"capture_building.mjs failed (rc={proc.returncode}): {stderr.strip()}")
++    return {
++        "capture_pid": proc.pid,
++        "capture_nonce": uuid.uuid4().hex,
++        "capture_dir_tag": _sha256(str(out_dir).encode("utf-8"))[:16],
++        "capture_started_ns": t0,
++        "capture_finished_ns": t1,
++        "capture_stdout_sha256": _sha256(stdout.encode("utf-8")),
++    }
++
++
++def extract_building_plane(
++    record_dir: Path | str,
++    *,
++    repo_root: Path | str,
++    face_prefix: str = "main/f1/front/",
++    verify_generator: bool = True,
++) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
++    """Extract validated coplanar contour segments, rings, and full R3 provenance."""
++    rec, _bufs, val_summary = validate_record_dir(record_dir, repo_root=repo_root, verify_generator=verify_generator)
++    bid = rec["building_id"]
++    src_sha = rec["source_bundle_sha256"]
++    prefix = f"{bid}/{face_prefix}"
++    selected = [m for m in rec["members"] if m["member_id"].startswith(prefix)]
++    _req(len(selected) > 0, "EMPTY_INPUT", f"No members match {prefix!r}")
++    layer = f"{bid}/{face_prefix.rstrip('/')}"
++    plane_id = layer
++    raw_segs: list[dict[str, Any]] = []
++    raw_rings: list[dict[str, Any]] = []
++    ref_origin = None
++    ref_yaw = None
++    for m in selected:
++        sg = m["source_geometry"]
++        origin = list(sg["origin"])
++        yaw = sg["yaw"]
++        if ref_origin is None:
++            ref_origin, ref_yaw = origin, yaw
++        else:
++            _req(origin == ref_origin and yaw == ref_yaw, "NON_COPLANAR", f"member {m['member_id']} origin/yaw mismatch")
++        poly = sg["poly"]
++        _req(isinstance(poly, list) and len(poly) >= 3, "BROKEN_RING", f"member {m['member_id']} poly < 3 verts")
++        raw_rings.append({
++            "ring_id": m["member_id"],
++            "member_id": m["member_id"],
++            "building_id": bid,
++            "layer": layer,
++            "closed": True,
++            "vertices": [[p[0], p[1]] for p in poly],
++        })
++        n = len(poly)
++        for i in range(n):
++            raw_segs.append({
++                "edge_id": f"{m['member_id']}#e{i}",
++                "member_id": m["member_id"],
++                "building_id": bid,
++                "layer": layer,
++                "plane_id": plane_id,
++                "origin": origin,
++                "yaw": yaw,
++                "role": m["role"],
++                "sem_id": m["sem_id"],
++                "source_bundle_sha256": src_sha,
++                "p0": [poly[i][0], poly[i][1]],
++                "p1": [poly[(i + 1) % n][0], poly[(i + 1) % n][1]],
++            })
++    src_files = [
++        {"path": f["path"], "bytes": f["bytes"], "sha256": f["sha256"]}
++        for f in rec.get("source_files", [])
++    ]
++    provenance = {
++        "building_id": bid,
++        "seed": rec["seed"],
++        "count": rec["district_count"],
++        "archetype": rec["archetype"],
++        "face_prefix": face_prefix,
++        "plane_id": plane_id,
++        "layer": layer,
++        "member_count": len(selected),
++        "total_building_members": val_summary["member_count"],
++        "edge_count": len(raw_segs),
++        "triangle_count": val_summary["triangle_count"],
++        "vertex_count": val_summary["vertex_count"],
++        "source_bundle_sha256": src_sha,
++        "source_files": src_files,
++        "buffer_digests": val_summary["buffer_digests"],
++    }
++    return raw_segs, raw_rings, provenance
++
++
++def _compute_slit_check(h: Fraction) -> dict[str, Any]:
++    """Built-in exact 0.035m adjacent-rectangle slit check to audit narrow-opening preservation."""
++    half = h / 2
++    left = [(Fraction(-1), Fraction(0)), (Fraction(-7, 400), Fraction(0)), (Fraction(-7, 400), Fraction(2)), (Fraction(-1), Fraction(2))]
++    right = [(Fraction(7, 400), Fraction(0)), (Fraction(1), Fraction(0)), (Fraction(1), Fraction(2)), (Fraction(7, 400), Fraction(2))]
++    pre_dsq, pre_ov = _polygon_min_dist_sq(left, right)
++    left_s = [(((p[0] + half) // h) * h, ((p[1] + half) // h) * h) for p in left]
++    right_s = [(((p[0] + half) // h) * h, ((p[1] + half) // h) * h) for p in right]
++    post_dsq, post_ov = _polygon_min_dist_sq(left_s, right_s)
++    collapsed = (not pre_ov and pre_dsq > 0) and (post_ov or post_dsq == 0)
++    return {
++        "slit_id": "builtin_slit_0035m",
++        "grid_h": _fmt_frac(h),
++        "pre_dist_sq": _fmt_frac(pre_dsq),
++        "post_dist_sq": _fmt_frac(post_dsq),
++        "post_overlap": post_ov,
++        "collapsed": collapsed,
++        "verdict": "UNSAFE" if collapsed else "SAFE",
++    }
++
++
++def _evaluate_custom_slits(raw_slits: list[dict[str, Any]] | None, h: Fraction) -> list[dict[str, Any]]:
++    if not raw_slits:
++        return []
++    half = h / 2
++    res = []
++    for s in sorted(raw_slits, key=lambda x: x["slit_id"]):
++        p1 = [_parse_pt(p, f"{s['slit_id']}.a") for p in s["poly_a"]]
++        p2 = [_parse_pt(p, f"{s['slit_id']}.b") for p in s["poly_b"]]
++        pre_dsq, pre_ov = _polygon_min_dist_sq(p1, p2)
++        p1s = [(((p[0] + half) // h) * h, ((p[1] + half) // h) * h) for p in p1]
++        p2s = [(((p[0] + half) // h) * h, ((p[1] + half) // h) * h) for p in p2]
++        post_dsq, post_ov = _polygon_min_dist_sq(p1s, p2s)
++        collapsed = (not pre_ov and pre_dsq > 0) and (post_ov or post_dsq == 0)
++        res.append({
++            "slit_id": s["slit_id"],
++            "pre_dist_sq": _fmt_frac(pre_dsq),
++            "post_dist_sq": _fmt_frac(post_dsq),
++            "post_overlap": post_ov,
++            "collapsed": collapsed,
++            "verdict": "UNSAFE" if collapsed else "SAFE",
++        })
++    return res
++
++
++def run_snap_rounding_exact(
++    raw_segments: list[dict[str, Any]],
++    raw_rings: list[dict[str, Any]] | None,
++    grid_h: Any,
++    *,
++    mode: str = "fast_bbox",
++    include_builtin_slit: bool = True,
++    custom_slits: list[dict[str, Any]] | None = None,
++) -> dict[str, Any]:
++    """Run exact rational 2D snap rounding and emit full provenance + topology + deviation facts."""
++    _req(mode in ("fast_bbox", "slow_exact_reference"), "INVALID_MODE", f"Unknown mode: {mode!r}")
++    slow_ref = mode == "slow_exact_reference"
++    h = parse_grid_h(grid_h)
++    half = h / 2
++    segs = _normalize_segments(raw_segments)
++    rings = _normalize_rings(raw_rings)
++
++    input_bytes = _canon_bytes(_serialize_segments(segs))
++    input_sha = _sha256(input_bytes)
++
++    # 1. Compute exact hot pixels & original proper crossings
++    hot: dict[tuple[int, int], set[str]] = {}
++    for s in segs:
++        hot.setdefault(_pixel_of(s["p0"], h, half), set()).add("ENDPOINT")
++        hot.setdefault(_pixel_of(s["p1"], h, half), set()).add("ENDPOINT")
++
++    orig_rel_counts: dict[str, int] = defaultdict(int)
++    orig_proper_pairs: list[list[str]] = []
++    orig_touch_pairs: set[tuple[str, str]] = set()
++    for s1, s2 in combinations(segs, 2):
++        rel = _pair_relation(s1["p0"], s1["p1"], s2["p0"], s2["p1"], slow_ref=slow_ref)
++        if rel is None:
++            continue
++        kind, pts = rel
++        orig_rel_counts[kind] += 1
++        pair = sorted([s1["edge_id"], s2["edge_id"]])
++        orig_touch_pairs.add((pair[0], pair[1]))
++        if kind == "PROPER_CROSS":
++            orig_proper_pairs.append(pair)
++        for q in pts:
++            hot.setdefault(_pixel_of(q, h, half), set()).add(kind)
++    orig_proper_pairs.sort()
++
++    # 2. Compute ordered visits and subedges for every segment
++    polylines = []
++    sub_segs_for_arr = []
++    collapsed_edges: list[str] = []
++    global_max_linf = Fraction(0)
++    global_max_l2_sq = Fraction(0)
++    total_subedges = 0
++    hot_keys_sorted = sorted(hot.keys())
++
++    for s in segs:
++        a, b = s["p0"], s["p1"]
++        hits: list[tuple[Fraction, int, Fraction, tuple[int, int]]] = []
++        if slow_ref:
++            for px in hot_keys_sorted:
++                cl = _clip_segment_halfopen(a, b, px, h, half)
++                if cl is not None:
++                    hits.append((cl[0], 1 if cl[1] else 0, cl[2], px))
++        else:
++            pa, pb = _pixel_of(a, h, half), _pixel_of(b, h, half)
++            minx, maxx = min(pa[0], pb[0]), max(pa[0], pb[0])
++            miny, maxy = min(pa[1], pb[1]), max(pa[1], pb[1])
++            for px in hot_keys_sorted:
++                if minx <= px[0] <= maxx and miny <= px[1] <= maxy:
++                    cl = _clip_segment_halfopen(a, b, px, h, half)
++                    if cl is not None:
++                        hits.append((cl[0], 1 if cl[1] else 0, cl[2], px))
++        hits.sort(key=lambda x: (x[0], x[1], x[3]))
++        _req(len(hits) >= 1, "MISSING_HOT_PIXEL", f"edge {s['edge_id']} visited zero hot pixels")
++
++        visits = []
++        max_linf = Fraction(0)
++        max_l2_sq = Fraction(0)
++        for t_lo, _lo_open, t_hi, px in hits:
++            t_rep = Fraction(0) if t_lo == 0 else (Fraction(1) if t_hi == 1 else (t_lo + t_hi) / 2)
++            rep_pt = (a[0] + t_rep * (b[0] - a[0]), a[1] + t_rep * (b[1] - a[1]))
++            ctr = _pixel_center(px, h)
++            ex, ey = abs(rep_pt[0] - ctr[0]), abs(rep_pt[1] - ctr[1])
++            li, l2 = max(ex, ey), ex * ex + ey * ey
++            max_linf = max(max_linf, li)
++            max_l2_sq = max(max_l2_sq, l2)
++            visits.append({
++                "pixel": [px[0], px[1]],
++                "center": _fmt_pt(ctr),
++                "t_enter": _fmt_frac(t_lo),
++                "t_exit": _fmt_frac(t_hi),
++                "t_rep": _fmt_frac(t_rep),
++                "linf": _fmt_frac(li),
++                "l2_sq": _fmt_frac(l2),
++                "hot_reasons": sorted(hot[px]),
++            })
++        _req(max_linf <= half and max_l2_sq <= (h * h) / 2, "DEVIATION_BOUND_EXCEEDED", f"deviation bound exceeded for {s['edge_id']}")
++        global_max_linf = max(global_max_linf, max_linf)
++        global_max_l2_sq = max(global_max_l2_sq, max_l2_sq)
++
++        subedges = []
++        collapsed = len(visits) == 1
++        if collapsed:
++            collapsed_edges.append(s["edge_id"])
++        else:
++            for k in range(len(visits) - 1):
++                v0, v1 = visits[k], visits[k + 1]
++                c0 = _pixel_center((v0["pixel"][0], v0["pixel"][1]), h)
++                c1 = _pixel_center((v1["pixel"][0], v1["pixel"][1]), h)
++                subedges.append({
++                    "seq": k,
++                    "edge_id": s["edge_id"],
++                    "member_id": s["member_id"],
++                    "building_id": s["building_id"],
++                    "layer": s["layer"],
++                    "role": s["role"],
++                    "sem_id": s["sem_id"],
++                    "from_pixel": list(v0["pixel"]),
++                    "to_pixel": list(v1["pixel"]),
++                    "start": _fmt_pt(c0),
++                    "end": _fmt_pt(c1),
++                    "t_interval": [v0["t_rep"], v1["t_rep"]],
++                })
++                sub_segs_for_arr.append({
++                    "edge_id": f"{s['edge_id']}#s{k}",
++                    "source_edge_id": s["edge_id"],
++                    "member_id": s["member_id"],
++                    "building_id": s["building_id"],
++                    "layer": s["layer"],
++                    "plane_id": s["plane_id"],
++                    "origin": s["origin"],
++                    "yaw": s["yaw"],
++                    "role": s["role"],
++                    "sem_id": s["sem_id"],
++                    "source_bundle_sha256": s["source_bundle_sha256"],
++                    "p0": c0,
++                    "p1": c1,
++                })
++        total_subedges += len(subedges)
++        polylines.append({
++            "edge_id": s["edge_id"],
++            "member_id": s["member_id"],
++            "building_id": s["building_id"],
++            "layer": s["layer"],
++            "plane_id": s["plane_id"],
++            "role": s["role"],
++            "sem_id": s["sem_id"],
++            "source_bundle_sha256": s["source_bundle_sha256"],
++            "original_p0": _fmt_pt(a),
++            "original_p1": _fmt_pt(b),
++            "visited_pixels": visits,
++            "subedges": subedges,
++            "collapsed": collapsed,
++            "max_linf": _fmt_frac(max_linf),
++            "max_l2_sq": _fmt_frac(max_l2_sq),
++        })
++
++    # 3. Post-snap topology summary (exact edge pairs & new merges)
++    post_proper_pairs_set: set[tuple[str, str]] = set()
++    post_node_sources: dict[tuple[Fraction, Fraction], set[str]] = defaultdict(set)
++    for ss in sub_segs_for_arr:
++        post_node_sources[ss["p0"]].add(ss["source_edge_id"])
++        post_node_sources[ss["p1"]].add(ss["source_edge_id"])
++    for s1, s2 in combinations(sub_segs_for_arr, 2):
++        if s1["source_edge_id"] == s2["source_edge_id"]:
++            continue
++        rel = _pair_relation(s1["p0"], s1["p1"], s2["p0"], s2["p1"], slow_ref=False)
++        if rel is None:
++            continue
++        kind, pts = rel
++        pair = tuple(sorted([s1["source_edge_id"], s2["source_edge_id"]]))
++        if kind == "PROPER_CROSS":
++            post_proper_pairs_set.add(pair)
++        for q in pts:
++            post_node_sources[q].add(s1["source_edge_id"])
++            post_node_sources[q].add(s2["source_edge_id"])
++    new_merges: set[tuple[str, str]] = set()
++    for srcs in post_node_sources.values():
++        sl = sorted(srcs)
++        for u, v in combinations(sl, 2):
++            if (u, v) not in orig_touch_pairs:
++                new_merges.add((u, v))
++
++    # 4. Ring collapse & area preservation check
++    collapsed_rings: list[str] = []
++    ring_statuses = []
++    for r in rings:
++        pts_s = [_pixel_center(_pixel_of(v, h, half), h) for v in r["vertices"]]
++        dedup: list[tuple[Fraction, Fraction]] = []
++        for p in pts_s:
++            if not dedup or dedup[-1] != p:
++                dedup.append(p)
++        if len(dedup) > 1 and dedup[0] == dedup[-1]:
++            dedup.pop()
++        st = _check_ring_simple(dedup)
++        a2_pre = _signed_area2(r["vertices"])
++        a2_post = _signed_area2(dedup) if len(dedup) >= 3 else Fraction(0)
++        is_col = st in ("COLLAPSED", "ZERO_AREA")
++        if is_col:
++            collapsed_rings.append(r["ring_id"])
++        ring_statuses.append({
++            "ring_id": r["ring_id"],
++            "pre_area2": _fmt_frac(a2_pre),
++            "post_area2": _fmt_frac(a2_post),
++            "post_status": st,
++            "collapsed": is_col,
++        })
++
++    # 5. Built-in & custom slit checks
++    builtin_slit = _compute_slit_check(h) if include_builtin_slit else None
++    custom_slit_res = _evaluate_custom_slits(custom_slits, h)
++
++    facts = {
++        "grid_h": _fmt_frac(h),
++        "input_sha256": input_sha,
++        "input_bytes": len(input_bytes),
++        "edge_count": len(segs),
++        "ring_count": len(rings),
++        "plane_id": segs[0]["plane_id"],
++        "layer": segs[0]["layer"],
++        "hot_pixel_count": len(hot_keys_sorted),
++        "hot_pixels": [
++            {"pixel": [px[0], px[1]], "center": _fmt_pt(_pixel_center(px, h)), "reasons": sorted(hot[px])}
++            for px in hot_keys_sorted
++        ],
++        "total_subedge_count": total_subedges,
++        "collapsed_edge_count": len(collapsed_edges),
++        "collapsed_edges": sorted(collapsed_edges),
++        "collapsed_ring_count": len(collapsed_rings),
++        "collapsed_rings": sorted(collapsed_rings),
++        "global_max_linf": _fmt_frac(global_max_linf),
++        "global_max_l2_sq": _fmt_frac(global_max_l2_sq),
++        "orig_relation_counts": dict(sorted(orig_rel_counts.items())),
++        "orig_proper_crossing_pairs": orig_proper_pairs,
++        "post_proper_crossing_pairs": sorted([list(p) for p in post_proper_pairs_set]),
++        "new_merge_pairs": sorted([list(p) for p in new_merges]),
++        "polylines": polylines,
++        "ring_statuses": ring_statuses,
++        "builtin_slit_check": builtin_slit,
++        "custom_slit_checks": custom_slit_res,
++    }
++    fb = _canon_bytes(facts)
++    return {
++        "facts_bytes": len(fb),
++        "facts_sha256": _sha256(fb),
++        "facts": facts,
++        "_sub_segments_serialized": _serialize_segments(sub_segs_for_arr),
++    }
++
++
++def _run_worker_subprocess(
++    *,
++    repo_root: Path,
++    payload: dict[str, Any],
++) -> dict[str, Any]:
++    """Execute one snap rounding pass in an isolated child Python process."""
++    with tempfile.TemporaryDirectory(prefix="vw496_wk_") as td:
++        in_path = Path(td) / "in.json"
++        out_path = Path(td) / "out.json"
++        in_path.write_bytes(_canon_bytes(payload))
++        proc = subprocess.Popen(
++            [
++                sys.executable,
++                "-m",
++                "tools.vw_snap_rounding_496",
++                "--worker-in", str(in_path),
++                "--worker-out", str(out_path),
++            ],
++            cwd=str(repo_root),
++            stdout=subprocess.PIPE,
++            stderr=subprocess.PIPE,
++            text=True,
++        )
++        t0 = time_ns()
++        _stdout, stderr = proc.communicate()
++        t1 = time_ns()
++        if proc.returncode != 0:
++            raise ABGateError("WORKER_FAILED", f"worker subprocess failed (rc={proc.returncode}): {stderr.strip()}")
++        out = json.loads(out_path.read_text(encoding="utf-8"))
++        out["run_meta"]["host_started_ns"] = t0
++        out["run_meta"]["host_finished_ns"] = t1
++        return out
++
++
++def execute_worker_file(in_path: Path, out_path: Path) -> None:
++    """Entrypoint executed inside each isolated worker subprocess."""
++    c0, w0, t0 = process_time_ns(), perf_counter_ns(), time_ns()
++    tracemalloc.start()
++    req = json.loads(in_path.read_text(encoding="utf-8"))
++    segs = req["segments"]
++    rings = req.get("rings")
++    grid_h = req["grid_h"]
++    mode = req["mode"]
++    include_builtin_slit = req.get("include_builtin_slit", True)
++    custom_slits = req.get("custom_slits")
++    run_iterated = req.get("run_iterated", False)
++
++    res = run_snap_rounding_exact(
++        segs,
++        rings,
++        grid_h,
++        mode=mode,
++        include_builtin_slit=include_builtin_slit,
++        custom_slits=custom_slits,
++    )
++    iterated = None
++    if run_iterated:
++        sub_segs = res["_sub_segments_serialized"]
++        if len(sub_segs) > 0:
++            pass2 = run_snap_rounding_exact(
++                sub_segs,
++                None,
++                grid_h,
++                mode="fast_bbox",
++                include_builtin_slit=False,
++            )
++            pass2_sub_sha = _sha256(_canon_bytes(pass2["_sub_segments_serialized"]))
++            pass1_sub_sha = _sha256(_canon_bytes(sub_segs))
++            iterated = {
++                "grid_h": res["facts"]["grid_h"],
++                "pass1_subedge_count": len(sub_segs),
++                "pass2_subedge_count": pass2["facts"]["total_subedge_count"],
++                "pass1_collapsed_count": res["facts"]["collapsed_edge_count"],
++                "pass2_collapsed_count": pass2["facts"]["collapsed_edge_count"],
++                "pass1_sub_sha256": pass1_sub_sha,
++                "pass2_sub_sha256": pass2_sub_sha,
++                "changed_on_repeat": pass1_sub_sha != pass2_sub_sha,
++                "note": "Repeated same-h snap rounding is measured explicitly; idempotence is NOT assumed.",
++            }
++        else:
++            iterated = {
++                "grid_h": res["facts"]["grid_h"],
++                "pass1_subedge_count": 0,
++                "pass2_subedge_count": 0,
++                "pass1_collapsed_count": res["facts"]["collapsed_edge_count"],
++                "pass2_collapsed_count": 0,
++                "pass1_sub_sha256": _sha256(b"[]"),
++                "pass2_sub_sha256": _sha256(b"[]"),
++                "changed_on_repeat": False,
++                "note": "Pass 1 produced zero surviving subedges.",
++            }
++    _cur, peak_mem = tracemalloc.get_traced_memory()
++    tracemalloc.stop()
++    rss_kb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
++    out = {
++        "run_meta": {
++            "run_id": uuid.uuid4().hex,
++            "worker_pid": int(os.getpid()),
++            "worker_mode": mode,
++            "started_ns": t0,
++            "finished_ns": time_ns(),
++            "cpu_ms": round((process_time_ns() - c0) / 1e6, 3),
++            "wall_ms": round((perf_counter_ns() - w0) / 1e6, 3),
++            "peak_tracemalloc_bytes": int(peak_mem),
++            "peak_rss_kb": int(rss_kb),
++        },
++        "facts_bytes": res["facts_bytes"],
++        "facts_sha256": res["facts_sha256"],
++        "facts": res["facts"],
++        "iterated_rounding": iterated,
++    }
++    out_path.write_bytes(_canon_bytes(out))
++
++
++def _compute_ab_diff(a1_facts: dict[str, Any], b_facts: dict[str, Any]) -> dict[str, Any]:
++    diff = {
++        "h_a": a1_facts["grid_h"],
++        "h_b": b_facts["grid_h"],
++        "facts_digest_differs": a1_facts != b_facts,
++        "hot_pixel_delta": b_facts["hot_pixel_count"] - a1_facts["hot_pixel_count"],
++        "subedge_delta": b_facts["total_subedge_count"] - a1_facts["total_subedge_count"],
++        "collapsed_edge_delta": b_facts["collapsed_edge_count"] - a1_facts["collapsed_edge_count"],
++        "collapsed_ring_delta": b_facts["collapsed_ring_count"] - a1_facts["collapsed_ring_count"],
++        "post_crossing_delta": len(b_facts["post_proper_crossing_pairs"]) - len(a1_facts["post_proper_crossing_pairs"]),
++        "new_merge_delta": len(b_facts["new_merge_pairs"]) - len(a1_facts["new_merge_pairs"]),
++        "max_linf_a": a1_facts["global_max_linf"],
++        "max_linf_b": b_facts["global_max_linf"],
++        "a1_builtin_slit_verdict": a1_facts["builtin_slit_check"]["verdict"] if a1_facts["builtin_slit_check"] else None,
++        "b_builtin_slit_verdict": b_facts["builtin_slit_check"]["verdict"] if b_facts["builtin_slit_check"] else None,
++    }
++    return diff
++
++
++def _has_observable_diff(diff: dict[str, Any]) -> bool:
++    return bool(
++        diff["facts_digest_differs"]
++        and (
++            diff["hot_pixel_delta"] != 0
++            or diff["subedge_delta"] != 0
++            or diff["collapsed_edge_delta"] != 0
++            or diff["collapsed_ring_delta"] != 0
++            or diff["new_merge_delta"] != 0
++            or diff["post_crossing_delta"] != 0
++            or diff["max_linf_a"] != diff["max_linf_b"]
++        )
++    )
++
++
++def execute_ab_pipeline(
++    repo_root: Path | str,
++    *,
++    seed: int = 11,
++    count: int = 1,
++    building_id: str = "nw_01",
++    face_prefix: str = "main/f1/front/",
++    h_a: Any = "0.005",
++    h_b: Any = "0.05",
++    include_builtin_slit: bool = True,
++    custom_slits: list[dict[str, Any]] | None = None,
++    max_allowed_h: Any | None = None,
++) -> dict[str, Any]:
++    """Run real independent A1 (capture+fast) -> B (contrast+iterated) -> A2 (fresh capture+slow)."""
++    repo = Path(repo_root).resolve()
++    ha = parse_grid_h(h_a)
++    hb = parse_grid_h(h_b)
++    _req(ha != hb, "NO_OBSERVABLE_B_DIFF", f"h_a and h_b must differ ({ha} == {hb})")
++    if max_allowed_h is not None:
++        hm = parse_grid_h(max_allowed_h)
++        _req(ha <= hm and hb <= hm, "EXCESSIVE_H", f"scale exceeds max_allowed_h={hm} (h_a={ha}, h_b={hb})")
++
++    with tempfile.TemporaryDirectory(prefix="vw496_a1_") as td_a1, tempfile.TemporaryDirectory(prefix="vw496_a2_") as td_a2:
++        # Stage A1: fresh Node capture + validated extraction + fast_bbox worker subprocess
++        cap_a1 = _run_capture_subprocess(repo, Path(td_a1) / "cap", seed, count, building_id)
++        segs_a1, rings_a1, prov_a1 = extract_building_plane(Path(td_a1) / "cap", repo_root=repo, face_prefix=face_prefix)
++        ser_segs_a1 = _serialize_segments(_normalize_segments(segs_a1))
++        ser_rings_a1 = _serialize_rings(_normalize_rings(rings_a1))
++
++        wk_a1 = _run_worker_subprocess(
++            repo_root=repo,
++            payload={
++                "segments": ser_segs_a1,
++                "rings": ser_rings_a1,
++                "grid_h": _fmt_frac(ha),
++                "mode": "fast_bbox",
++                "include_builtin_slit": include_builtin_slit,
++                "custom_slits": custom_slits,
++                "run_iterated": False,
++            },
++        )
++        stage_a1 = {"capture_meta": cap_a1, "provenance": prov_a1, **wk_a1}
++
++        # Stage B: independent subprocess executing actual snap rounding at contrast h_b (+ repeat pass)
++        wk_b = _run_worker_subprocess(
++            repo_root=repo,
++            payload={
++                "segments": ser_segs_a1,
++                "rings": ser_rings_a1,
++                "grid_h": _fmt_frac(hb),
++                "mode": "fast_bbox",
++                "include_builtin_slit": include_builtin_slit,
++                "custom_slits": custom_slits,
++                "run_iterated": True,
++            },
++        )
++        stage_b = {"source_input_sha256": wk_a1["facts"]["input_sha256"], **wk_b}
++
++        # Stage A2: BRAND-NEW Node capture into separate directory + slow_exact_reference worker subprocess
++        cap_a2 = _run_capture_subprocess(repo, Path(td_a2) / "cap", seed, count, building_id)
++        segs_a2, rings_a2, prov_a2 = extract_building_plane(Path(td_a2) / "cap", repo_root=repo, face_prefix=face_prefix)
++        ser_segs_a2 = _serialize_segments(_normalize_segments(segs_a2))
++        ser_rings_a2 = _serialize_rings(_normalize_rings(rings_a2))
++
++        wk_a2 = _run_worker_subprocess(
++            repo_root=repo,
++            payload={
++                "segments": ser_segs_a2,
++                "rings": ser_rings_a2,
++                "grid_h": _fmt_frac(ha),
++                "mode": "slow_exact_reference",
++                "include_builtin_slit": include_builtin_slit,
++                "custom_slits": custom_slits,
++                "run_iterated": False,
++            },
++        )
++        stage_a2 = {"capture_meta": cap_a2, "provenance": prov_a2, **wk_a2}
++
++    _req(prov_a1 == prov_a2, "AUTHORITY_MUTATED", "R3 provenance changed between A1 and A2 captures")
++    _req(stage_a1["facts_sha256"] == stage_a2["facts_sha256"], "A1_A2_MISMATCH", "A1 and independent A2 facts differ")
++    ab_diff = _compute_ab_diff(stage_a1["facts"], stage_b["facts"])
++    _req(_has_observable_diff(ab_diff), "NO_OBSERVABLE_B_DIFF", "Stage B did not produce observable geometry/topology diff vs A1")
++
++    bundle_facts = {
++        "schema": SCHEMA,
++        "target": {
++            "seed": seed,
++            "count": count,
++            "building_id": building_id,
++            "face_prefix": face_prefix,
++            "h_a": _fmt_frac(ha),
++            "h_b": _fmt_frac(hb),
++            "include_builtin_slit": include_builtin_slit,
++            "custom_slit_ids": sorted(s["slit_id"] for s in (custom_slits or [])),
++        },
++        "authority_immutable": (
++            prov_a1["source_bundle_sha256"] == prov_a2["source_bundle_sha256"]
++            and stage_a1["facts"]["input_sha256"] == stage_a2["facts"]["input_sha256"]
++        ),
++        "a1_a2_facts_equal": stage_a1["facts_sha256"] == stage_a2["facts_sha256"],
++        "a1": stage_a1,
++        "b": stage_b,
++        "a2": stage_a2,
++        "ab_diff": ab_diff,
++    }
++    bfb = _canon_bytes(bundle_facts)
++    return {
++        "schema": SCHEMA,
++        "authority": AUTHORITY,
++        "may_write_authoritative": False,
++        "walkable_claim": False,
++        "bundle_bytes": len(bfb),
++        "bundle_sha256": _sha256(bfb),
++        "bundle": bundle_facts,
++        "wait_input": dict(DEFAULT_WAIT_INPUT),
++    }
++
++
++def verify_stage_facts(
++    raw_segments: list[dict[str, Any]],
++    raw_rings: list[dict[str, Any]] | None,
++    stage: dict[str, Any],
++    *,
++    grid_h: Any,
++    include_builtin_slit: bool = True,
++    custom_slits: list[dict[str, Any]] | None = None,
++    _precomputed_exp: dict[str, Any] | None = None,
++) -> dict[str, Any]:
++    """Verify one stage's complete facts payload against slow exact rational reference."""
++    _req(isinstance(stage, dict) and isinstance(stage.get("facts"), dict), "INVALID_STAGE", "missing stage.facts")
++    exp = _precomputed_exp if _precomputed_exp is not None else run_snap_rounding_exact(
++        raw_segments,
++        raw_rings,
++        grid_h,
++        mode="slow_exact_reference",
++        include_builtin_slit=include_builtin_slit,
++        custom_slits=custom_slits,
++    )
++    rf = stage["facts"]
++    ef = exp["facts"]
++
++    _req(rf.get("input_sha256") == ef["input_sha256"], "FORGED_INPUT_DIGEST", "input_sha256 mismatch")
++    _req(rf.get("grid_h") == ef["grid_h"], "INVALID_GRID_H", "stage grid_h mismatch")
++    _req(rf.get("layer") == ef["layer"], "WRONG_LAYER", "stage layer mismatch")
++    _req(rf.get("plane_id") == ef["plane_id"], "NON_COPLANAR", "stage plane_id mismatch")
++    _req(rf.get("hot_pixels") == ef["hot_pixels"], "FORGED_PIXEL", "hot_pixels mismatch")
++    _req(rf.get("edge_count") == ef["edge_count"], "EDGE_COUNT_MISMATCH", "edge_count mismatch")
++    rep_pls = rf.get("polylines")
++    exp_pls = ef["polylines"]
++    _req(isinstance(rep_pls, list) and len(rep_pls) == len(exp_pls), "EDGE_COUNT_MISMATCH", "polylines count mismatch")
++    for rp, ep in zip(rep_pls, exp_pls):
++        _req(isinstance(rp, dict) and rp.get("edge_id") == ep["edge_id"], "FORGED_EDGE_ID", "polyline edge_id mismatch")
++        _req(rp.get("member_id") == ep["member_id"], "FORGED_MEMBER_ID", f"member_id mismatch for {ep['edge_id']}")
++        _req(rp.get("building_id") == ep["building_id"], "FORGED_BUILDING_ID", f"building_id mismatch for {ep['edge_id']}")
++        _req(rp.get("layer") == ep["layer"], "WRONG_LAYER", f"layer mismatch for {ep['edge_id']}")
++        _req(rp.get("role") == ep["role"] and rp.get("sem_id") == ep["sem_id"], "FORGED_ROLE", f"role/sem mismatch for {ep['edge_id']}")
++        _req(rp.get("source_bundle_sha256") == ep["source_bundle_sha256"], "FORGED_SOURCE_BUNDLE", f"source_bundle mismatch for {ep['edge_id']}")
++    _req(rep_pls == exp_pls, "FORGED_COORDINATES", "polylines/endpoints/subedges/provenance mismatch")
++    _req(rf.get("collapsed_edges") == ef["collapsed_edges"], "UNRECORDED_COLLAPSE", "collapsed_edges mismatch")
++    _req(rf.get("orig_proper_crossing_pairs") == ef["orig_proper_crossing_pairs"], "TOPOLOGY_MISMATCH", "orig_proper_crossing_pairs mismatch")
++    _req(rf.get("post_proper_crossing_pairs") == ef["post_proper_crossing_pairs"], "TOPOLOGY_MISMATCH", "post_proper_crossing_pairs mismatch")
++    _req(rf.get("new_merge_pairs") == ef["new_merge_pairs"], "TOPOLOGY_MISMATCH", "new_merge_pairs mismatch")
++    _req(rf.get("ring_statuses") == ef["ring_statuses"], "BROKEN_RING", "ring_statuses mismatch")
++    if include_builtin_slit:
++        _req(rf.get("builtin_slit_check") == ef["builtin_slit_check"], "OMITTED_SLIT", "builtin_slit_check missing or forged")
++    if custom_slits:
++        _req(rf.get("custom_slit_checks") == ef["custom_slit_checks"], "OMITTED_SLIT", "custom_slit_checks missing or forged")
++    _req(rf == ef, "FORGED_FACTS", "stage facts mismatch against slow exact reference")
++    _req(stage.get("facts_sha256") == exp["facts_sha256"] and stage.get("facts_bytes") == exp["facts_bytes"], "FORGED_DIGEST", "stage facts digest mismatch")
++    return {"status": "PASS", "facts_sha256": exp["facts_sha256"]}
++
++
++def verify_independent_ab_gate(
++    report: dict[str, Any],
++    *,
++    repo_root: Path | str,
++    expected_seed: int | None = None,
++    expected_count: int | None = None,
++    expected_building_id: str | None = None,
++    expected_face_prefix: str | None = None,
++    require_builtin_slit: bool = True,
++    custom_slits: list[dict[str, Any]] | None = None,
++    max_allowed_h: Any | None = None,
++) -> dict[str, Any]:
++    """Independently regenerate R3 geometry and exhaustively verify A1 -> B -> A2 report."""
++    repo = Path(repo_root).resolve()
++    _req(isinstance(report, dict), "INVALID_REPORT", "report must be dict")
++    _req(report.get("schema") == SCHEMA, "INVALID_SCHEMA", f"unexpected schema {report.get('schema')!r}")
++    _req(report.get("authority") == AUTHORITY, "INVALID_AUTHORITY", "unexpected authority")
++    _req(report.get("may_write_authoritative") is False, "AUTHORITY_WRITEBACK_FORBIDDEN", "may_write_authoritative must be False")
++    _req(report.get("walkable_claim") is False, "WALKABLE_CLAIM_FORBIDDEN", "walkable_claim must be False")
++    wi = report.get("wait_input")
++    _req(isinstance(wi, dict) and all(wi.get(k) == "WAIT_INPUT" for k in DEFAULT_WAIT_INPUT), "MISSING_WAIT_INPUT", "wait_input flags missing")
++
++    bundle = report.get("bundle")
++    _req(isinstance(bundle, dict), "INVALID_REPORT", "missing bundle")
++    tgt = bundle.get("target")
++    _req(isinstance(tgt, dict), "INVALID_REPORT", "missing bundle.target")
++    seed = tgt.get("seed")
++    count = tgt.get("count")
++    building_id = tgt.get("building_id")
++    face_prefix = tgt.get("face_prefix")
++    _req(_is_strict_int(seed) and seed >= 0, "FORGED_SEED", f"invalid seed {seed!r}")
++    _req(_is_strict_int(count) and count >= 1, "FORGED_COUNT", f"invalid count {count!r}")
++    _req(_is_nonempty_str(building_id), "FORGED_BUILDING_ID", f"invalid building_id {building_id!r}")
++    _req(_is_nonempty_str(face_prefix), "WRONG_LAYER", f"invalid face_prefix {face_prefix!r}")
++    if expected_seed is not None:
++        _req(seed == expected_seed, "FORGED_SEED", f"seed {seed} != expected {expected_seed}")
++    if expected_count is not None:
++        _req(count == expected_count, "FORGED_COUNT", f"count {count} != expected {expected_count}")
++    if expected_building_id is not None:
++        _req(building_id == expected_building_id, "FORGED_BUILDING_ID", f"building_id {building_id!r} != expected {expected_building_id!r}")
++    if expected_face_prefix is not None:
++        _req(face_prefix == expected_face_prefix, "WRONG_LAYER", f"face_prefix {face_prefix!r} != expected {expected_face_prefix!r}")
++
++    ha = parse_grid_h(tgt.get("h_a"))
++    hb = parse_grid_h(tgt.get("h_b"))
++    _req(ha != hb, "NO_OBSERVABLE_B_DIFF", "h_a == h_b")
++    if max_allowed_h is not None:
++        hm = parse_grid_h(max_allowed_h)
++        _req(ha <= hm and hb <= hm, "EXCESSIVE_H", f"grid_h exceeds max_allowed_h={hm}")
++    inc_slit = tgt.get("include_builtin_slit")
++    _req(type(inc_slit) is bool, "OMITTED_SLIT", "include_builtin_slit must be bool")
++    if require_builtin_slit:
++        _req(inc_slit is True, "OMITTED_SLIT", "builtin slit check was omitted")
++
++    a1, b, a2 = bundle.get("a1"), bundle.get("b"), bundle.get("a2")
++    _req(isinstance(a1, dict) and isinstance(b, dict) and isinstance(a2, dict), "INVALID_REPORT", "missing stage a1/b/a2")
++
++    # Enforce strict A1 -> B -> A2 process & regeneration independence (NO reused A2!)
++    for label, st in (("a1", a1), ("b", b), ("a2", a2)):
++        rm = st.get("run_meta")
++        _req(isinstance(rm, dict), "INVALID_RUN_META", f"{label}.run_meta missing")
++        _req(_is_nonempty_str(rm.get("run_id")), "INVALID_RUN_META", f"{label}.run_id missing")
++        _req(_is_strict_int(rm.get("worker_pid")) and rm["worker_pid"] > 0, "INVALID_RUN_META", f"{label}.worker_pid invalid")
++        _req(_is_strict_int(rm.get("host_started_ns")) and _is_strict_int(rm.get("host_finished_ns")) and rm["host_finished_ns"] >= rm["host_started_ns"], "INVALID_RUN_META", f"{label} timestamps invalid")
++        _req(_is_strict_int(rm.get("peak_tracemalloc_bytes")) and rm["peak_tracemalloc_bytes"] >= 0, "INVALID_RUN_META", f"{label} peak_tracemalloc_bytes invalid")
++
++    rm1, rmb, rm2 = a1["run_meta"], b["run_meta"], a2["run_meta"]
++    run_ids = {rm1["run_id"], rmb["run_id"], rm2["run_id"]}
++    _req(len(run_ids) == 3, "REUSED_A2", "A1, B, and A2 must have distinct run_ids")
++    _req(rm1["worker_mode"] == "fast_bbox" and rm2["worker_mode"] == "slow_exact_reference", "REUSED_A2", "A2 must run in slow_exact_reference mode")
++    _req(rm1["worker_pid"] != rm2["worker_pid"] and rm1["worker_pid"] != rmb["worker_pid"] and rm2["worker_pid"] != rmb["worker_pid"], "REUSED_A2", "A1/B/A2 must execute in distinct worker PIDs")
++    _req(rmb["host_started_ns"] >= rm1["host_started_ns"] and rm2["host_started_ns"] >= rmb["host_started_ns"], "REUSED_A2", "A1 -> B -> A2 execution ordering violated")
++
++    cm1, cm2 = a1.get("capture_meta"), a2.get("capture_meta")
++    _req(isinstance(cm1, dict) and isinstance(cm2, dict), "REUSED_A2", "A1 and A2 must each record fresh capture_meta")
++    _req(_is_nonempty_str(cm1.get("capture_nonce")) and _is_nonempty_str(cm2.get("capture_nonce")), "REUSED_A2", "capture_nonce missing")
++    _req(cm1["capture_nonce"] != cm2["capture_nonce"], "REUSED_A2", "A2 reused A1 capture_nonce")
++    _req(cm1.get("capture_dir_tag") != cm2.get("capture_dir_tag"), "REUSED_A2", "A2 reused A1 capture directory")
++    _req(cm1.get("capture_pid") != cm2.get("capture_pid"), "REUSED_A2", "A2 reused A1 capture PID")
++    _req(_is_hex64(cm1.get("capture_stdout_sha256")) and _is_hex64(cm2.get("capture_stdout_sha256")), "REUSED_A2", "capture_stdout_sha256 missing/malformed")
++
++    # Fresh independent regeneration of R3 ground truth inside the verifier!
++    with tempfile.TemporaryDirectory(prefix="vw496_ver_") as td_v:
++        cap_v = Path(td_v) / "cap"
++        _run_capture_subprocess(repo, cap_v, seed, count, building_id)
++        segs_v, rings_v, prov_v = extract_building_plane(cap_v, repo_root=repo, face_prefix=face_prefix)
++
++    # Check claimed provenance on A1 and A2 against freshly regenerated R3 record
++    for label, st in (("a1", a1), ("a2", a2)):
++        p = st.get("provenance")
++        _req(isinstance(p, dict), "FORGED_PROVENANCE", f"{label}.provenance missing")
++        _req(p.get("seed") == prov_v["seed"], "FORGED_SEED", f"{label}.provenance.seed mismatch")
++        _req(p.get("count") == prov_v["count"], "FORGED_COUNT", f"{label}.provenance.count mismatch")
++        _req(p.get("building_id") == prov_v["building_id"], "FORGED_BUILDING_ID", f"{label}.provenance.building_id mismatch")
++        _req(p.get("source_bundle_sha256") == prov_v["source_bundle_sha256"], "FORGED_SOURCE_BUNDLE", f"{label}.source_bundle_sha256 mismatch")
++        _req(p.get("buffer_digests") == prov_v["buffer_digests"], "FORGED_BUFFER_DIGEST", f"{label}.buffer_digests mismatch")
++        _req(p == prov_v, "FORGED_PROVENANCE", f"{label}.provenance mismatch vs fresh R3 capture")
++
++    # Verify all 3 stages' facts exhaustively against fresh slow exact rational references
++    exp_a = run_snap_rounding_exact(
++        segs_v, rings_v, ha, mode="slow_exact_reference",
++        include_builtin_slit=inc_slit, custom_slits=custom_slits,
++    )
++    verify_stage_facts(segs_v, rings_v, a1, grid_h=ha, include_builtin_slit=inc_slit, custom_slits=custom_slits, _precomputed_exp=exp_a)
++    verify_stage_facts(segs_v, rings_v, a2, grid_h=ha, include_builtin_slit=inc_slit, custom_slits=custom_slits, _precomputed_exp=exp_a)
++    exp_b = run_snap_rounding_exact(
++        segs_v, rings_v, hb, mode="slow_exact_reference",
++        include_builtin_slit=inc_slit, custom_slits=custom_slits,
++    )
++    verify_stage_facts(segs_v, rings_v, b, grid_h=hb, include_builtin_slit=inc_slit, custom_slits=custom_slits, _precomputed_exp=exp_b)
++
++    _req(bundle.get("a1_a2_facts_equal") is True and a1["facts_sha256"] == a2["facts_sha256"], "A1_A2_MISMATCH", "A1/A2 facts digest mismatch")
++    _req(bundle.get("authority_immutable") is True, "AUTHORITY_MUTATED", "authority_immutable must be True")
++    _req(b.get("source_input_sha256") == a1["facts"]["input_sha256"], "FORGED_INPUT_DIGEST", "B source_input_sha256 mismatch")
++
++    exp_diff = _compute_ab_diff(a1["facts"], b["facts"])
++    _req(_has_observable_diff(exp_diff), "NO_OBSERVABLE_B_DIFF", "B produced no observable difference vs A1")
++    _req(bundle.get("ab_diff") == exp_diff, "FORGED_DIFF", "ab_diff mismatch")
++
++    # Verify iterated rounding record on B honestly
++    it_rep = b.get("iterated_rounding")
++    _req(isinstance(it_rep, dict), "MISSING_ITERATED_RECORD", "b.iterated_rounding missing")
++    sub_segs = exp_b["_sub_segments_serialized"]
++    if len(sub_segs) > 0:
++        pass2 = run_snap_rounding_exact(sub_segs, None, hb, mode="fast_bbox", include_builtin_slit=False)
++        p1_sha = _sha256(_canon_bytes(sub_segs))
++        p2_sha = _sha256(_canon_bytes(pass2["_sub_segments_serialized"]))
++        _req(it_rep.get("pass1_sub_sha256") == p1_sha and it_rep.get("pass2_sub_sha256") == p2_sha, "FORGED_ITERATED_RECORD", "iterated rounding SHA mismatch")
++        _req(it_rep.get("changed_on_repeat") == (p1_sha != p2_sha), "FORGED_ITERATED_RECORD", "changed_on_repeat mismatch")
++    else:
++        empty_sha = _sha256(b"[]")
++        _req(it_rep.get("pass1_subedge_count") == 0 and it_rep.get("pass2_subedge_count") == 0, "FORGED_ITERATED_RECORD", "zero-subedge iterated count mismatch")
++        _req(it_rep.get("pass1_sub_sha256") == empty_sha and it_rep.get("pass2_sub_sha256") == empty_sha, "FORGED_ITERATED_RECORD", "zero-subedge iterated SHA mismatch")
++        _req(it_rep.get("changed_on_repeat") is False, "FORGED_ITERATED_RECORD", "zero-subedge changed_on_repeat mismatch")
++
++    bfb = _canon_bytes(bundle)
++    _req(report.get("bundle_sha256") == _sha256(bfb) and report.get("bundle_bytes") == len(bfb), "FORGED_DIGEST", "bundle digest mismatch")
++
++    return {
++        "status": "PASS",
++        "building_id": building_id,
++        "seed": seed,
++        "count": count,
++        "edge_count": prov_v["edge_count"],
++        "h_a": _fmt_frac(ha),
++        "h_b": _fmt_frac(hb),
++        "a1_collapsed_edges": a1["facts"]["collapsed_edge_count"],
++        "a1_collapsed_rings": a1["facts"]["collapsed_ring_count"],
++        "b_collapsed_edges": b["facts"]["collapsed_edge_count"],
++        "b_collapsed_rings": b["facts"]["collapsed_ring_count"],
++        "a1_a2_facts_sha256": a1["facts_sha256"],
++        "b_facts_sha256": b["facts_sha256"],
++        "ab_diff": exp_diff,
++        "iterated_changed_on_repeat": it_rep["changed_on_repeat"],
++        "bundle_sha256": _sha256(bfb),
++    }

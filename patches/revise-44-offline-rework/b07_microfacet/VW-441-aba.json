@@ -1,0 +1,335 @@
+{
+  "task": "VW-441",
+  "schema": "vw-441-aba-report-v2",
+  "baseline_commit": "10a9fb36c11c9680e0d15a9a3065eeae7227d437",
+  "status": "DISPLAY_ONLY_SOFTWARE",
+  "native_gpu_status": "WAIT_INPUT",
+  "live_playtest_status": "WAIT_INPUT",
+  "gl_renderer": "llvmpipe (LLVM 20.1.2, 256 bits)",
+  "gl_version": "OpenGL ES 3.2 Mesa 25.2.8-0ubuntu0.24.04.5",
+  "verified_sources": {
+    "web/tw-buildings/city/district.mjs": {
+      "bytes": 11707,
+      "git_sha1": "ddd7ed231efb6a1d12bfd3e8899e80552be68612",
+      "sha256": "fa773f56c3b01a8238d0ec62a96495f675eb2024253fb522bdc325456fc3b56d"
+    },
+    "web/tw-buildings/city/grammar.mjs": {
+      "bytes": 40184,
+      "git_sha1": "a8f231227b1c4b67efc72ab22436382ed85f3807",
+      "sha256": "7dbf45b76f875f3e8fa5768120f39d9265b8b483b97b69594f2cd662760107fd"
+    },
+    "web/tw-buildings/city/streetscape.mjs": {
+      "bytes": 15432,
+      "git_sha1": "d45c6615390a07bffcd01ed2f79fed45273c8385",
+      "sha256": "994f8a14202d7b930351059421cc3e9ba4a564737bd46dcfb6f43af7829b1a5b"
+    },
+    "web/tw-buildings/city/palette.mjs": {
+      "bytes": 5935,
+      "git_sha1": "57e7f1b6201a138795c04d344ab9ca950e5b674d",
+      "sha256": "5f85f9d266f2af1412486e9090f408dd0d470ef4269aead41ba77050bd43a693"
+    },
+    "web/tw-buildings/city/bake.mjs": {
+      "bytes": 11886,
+      "git_sha1": "88c72dbd63438fd17412c57f30dc124673f04b04",
+      "sha256": "5d13ca2def918ee7951048d3e3ecb5a2432212daddc71a434ec523d11911e729"
+    },
+    "web/tw-buildings/city/light.mjs": {
+      "bytes": 1857,
+      "git_sha1": "a5baf16f253deaa838feedf7c1ef9b2cbe061680",
+      "sha256": "c7ad38713f35769d197c218e8892c560c6553c3f21c9f14a4b43432d8be1b1dd"
+    },
+    "web/tw-buildings/city/shaders.mjs": {
+      "bytes": 17542,
+      "git_sha1": "b68317701aedfbd6e87749d090e3ba51a9d30751",
+      "sha256": "db1f5d6035757fd4a8b89bc9f71c1177390301655e6a5a49729dd864c6ab6723"
+    },
+    "web/tw-buildings/finish/rng.mjs": {
+      "bytes": 1493,
+      "git_sha1": "77ffef2c75f202b3064db7d530de55dc28292cd2",
+      "sha256": "b1d49972b18d059168288c1a5e97265fabe778bce3b518a1e0ea746438372151"
+    },
+    "web/vendor/three/build/three.module.min.js": {
+      "bytes": 338908,
+      "git_sha1": "20d3c112761a519c7780a5ccc9f72a40937fa83b",
+      "sha256": "e2b5ee6bccd38fd6d8a2428546b83c5f2426d84b152ef82be8055556e3b40eb6"
+    }
+  },
+  "shots": [
+    {
+      "valid": true,
+      "shot": "corner_day",
+      "preset": "day",
+      "classification": "DISPLAY_ONLY_SOFTWARE",
+      "native_gpu_status": "WAIT_INPUT",
+      "live_playtest_status": "WAIT_INPUT",
+      "renderer": "llvmpipe (LLVM 20.1.2, 256 bits)",
+      "resolution": "128x128",
+      "camera_digest_sha256": "450d1b081815af4fa68888da0da60dfa458942f1b09e7d065d6fea1f3596c7b7",
+      "geometry": {
+        "vertex_count": 12576,
+        "tri_count": 6288,
+        "part_count": 524,
+        "hashes": {
+          "pos_sha256": "edc6adfb518471ee731d4ecc8121ebd6f579c712a8de3ac54624dd325f51ba5a",
+          "nor_sha256": "854bfd0386a63d062bdb37cc4f8ae7cb88ee07327dfbe7d9657df854eec8d468",
+          "aCol_sha256": "986963b9746c4bca8550a31129a4dcd0d076c8c991a528887fa28a3e99e72b70",
+          "aUv_sha256": "0a4c6e502b5a03fa6443759330f4e2e2d15dfb9043f30e641ee0e707cec0cb76",
+          "aSem_sha256": "dd24d6490101964e93a1e9ec58b116c58d569420eeee2bb4130b9785df4b6bc1",
+          "indices_sha256": "7b883d334c15062a62a1d437217f45e2cbe5cfbf79e54556ed7f9b07daca3780"
+        }
+      },
+      "frame_ids": {
+        "A1": 1,
+        "B": 2,
+        "A2": 3
+      },
+      "pixel_sha256": {
+        "A1": "f97bc9eb52ae83b04ef516d1c6c0205da80d75b2bd353763c08f31b43bad4bcf",
+        "B": "155377921da650c5c0e6834e5a01514d6cd33f3b8a735c17d2228acd29e1e7da",
+        "A2": "f97bc9eb52ae83b04ef516d1c6c0205da80d75b2bd353763c08f31b43bad4bcf"
+      },
+      "a1_equals_a2_exact_bytes": true,
+      "max_a1_a2_abs_diff": 0.0,
+      "b_differs_from_a1": true,
+      "roi_pixel_count": 9596,
+      "roi_changed_pixels": 9596,
+      "roi_changed_fraction": 1.0,
+      "roi_max_abs_diff_b_vs_a1": 0.835818,
+      "roi_mean_abs_diff_b_vs_a1": 0.179383,
+      "baseline_a1_metrics": {
+        "max_linear_rgb": 1.521992,
+        "p99_linear_lum": 1.213085,
+        "p95_linear_lum": 0.650812,
+        "mean_linear_lum": 0.298708,
+        "max_aces_srgb": 0.94446
+      },
+      "candidate_b_metrics": {
+        "max_linear_rgb": 0.899325,
+        "p99_linear_lum": 0.569463,
+        "p95_linear_lum": 0.331446,
+        "mean_linear_lum": 0.193417,
+        "max_aces_srgb": 0.895749
+      },
+      "threshold_checks": {
+        "max_linear_threshold": 1.5,
+        "linear_peak_exceeds_threshold": false,
+        "max_aces_srgb_threshold": 0.999,
+        "aces_peak_exceeds_threshold": false,
+        "note": "Raw untonemapped linear radiance peaks above 1.5 are reported honestly and separately from ACES tone-mapped sRGB output."
+      },
+      "software_pass_ms": {
+        "A1": 95.85,
+        "B": 65.959,
+        "A2": 125.292
+      },
+      "preview_png": "/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p_devbox/c4b17d83-bc30-4419-a304-bd77916dd605/scratch/rework_out/b07_microfacet/previews/vw441_corner_day.png"
+    },
+    {
+      "valid": true,
+      "shot": "corner_night",
+      "preset": "night",
+      "classification": "DISPLAY_ONLY_SOFTWARE",
+      "native_gpu_status": "WAIT_INPUT",
+      "live_playtest_status": "WAIT_INPUT",
+      "renderer": "llvmpipe (LLVM 20.1.2, 256 bits)",
+      "resolution": "128x128",
+      "camera_digest_sha256": "450d1b081815af4fa68888da0da60dfa458942f1b09e7d065d6fea1f3596c7b7",
+      "geometry": {
+        "vertex_count": 12576,
+        "tri_count": 6288,
+        "part_count": 524,
+        "hashes": {
+          "pos_sha256": "edc6adfb518471ee731d4ecc8121ebd6f579c712a8de3ac54624dd325f51ba5a",
+          "nor_sha256": "854bfd0386a63d062bdb37cc4f8ae7cb88ee07327dfbe7d9657df854eec8d468",
+          "aCol_sha256": "986963b9746c4bca8550a31129a4dcd0d076c8c991a528887fa28a3e99e72b70",
+          "aUv_sha256": "0a4c6e502b5a03fa6443759330f4e2e2d15dfb9043f30e641ee0e707cec0cb76",
+          "aSem_sha256": "dd24d6490101964e93a1e9ec58b116c58d569420eeee2bb4130b9785df4b6bc1",
+          "indices_sha256": "7b883d334c15062a62a1d437217f45e2cbe5cfbf79e54556ed7f9b07daca3780"
+        }
+      },
+      "frame_ids": {
+        "A1": 4,
+        "B": 5,
+        "A2": 6
+      },
+      "pixel_sha256": {
+        "A1": "d757d6b7ef13065e2aad79d49b166239b7437fa1b536875615710cdfecf87d41",
+        "B": "ae07e28c342cd6f1fb6ccaaf24898759959745ee6228c05b3a32fa68bd70fe0a",
+        "A2": "d757d6b7ef13065e2aad79d49b166239b7437fa1b536875615710cdfecf87d41"
+      },
+      "a1_equals_a2_exact_bytes": true,
+      "max_a1_a2_abs_diff": 0.0,
+      "b_differs_from_a1": true,
+      "roi_pixel_count": 9596,
+      "roi_changed_pixels": 9596,
+      "roi_changed_fraction": 1.0,
+      "roi_max_abs_diff_b_vs_a1": 0.19613,
+      "roi_mean_abs_diff_b_vs_a1": 0.03232,
+      "baseline_a1_metrics": {
+        "max_linear_rgb": 0.336619,
+        "p99_linear_lum": 0.147666,
+        "p95_linear_lum": 0.088892,
+        "mean_linear_lum": 0.037296,
+        "max_aces_srgb": 0.734451
+      },
+      "candidate_b_metrics": {
+        "max_linear_rgb": 0.148728,
+        "p99_linear_lum": 0.057852,
+        "p95_linear_lum": 0.044548,
+        "mean_linear_lum": 0.022922,
+        "max_aces_srgb": 0.516654
+      },
+      "threshold_checks": {
+        "max_linear_threshold": 1.5,
+        "linear_peak_exceeds_threshold": false,
+        "max_aces_srgb_threshold": 0.999,
+        "aces_peak_exceeds_threshold": false,
+        "note": "Raw untonemapped linear radiance peaks above 1.5 are reported honestly and separately from ACES tone-mapped sRGB output."
+      },
+      "software_pass_ms": {
+        "A1": 76.775,
+        "B": 82.718,
+        "A2": 75.05
+      },
+      "preview_png": "/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p_devbox/c4b17d83-bc30-4419-a304-bd77916dd605/scratch/rework_out/b07_microfacet/previews/vw441_corner_night.png"
+    },
+    {
+      "valid": true,
+      "shot": "closeup_metal_day",
+      "preset": "day",
+      "classification": "DISPLAY_ONLY_SOFTWARE",
+      "native_gpu_status": "WAIT_INPUT",
+      "live_playtest_status": "WAIT_INPUT",
+      "renderer": "llvmpipe (LLVM 20.1.2, 256 bits)",
+      "resolution": "128x128",
+      "camera_digest_sha256": "76b7bc0607e694304399146b484e8a1086d5afb06fc14fedca531cf01aaeb724",
+      "geometry": {
+        "vertex_count": 4344,
+        "tri_count": 2172,
+        "part_count": 181,
+        "hashes": {
+          "pos_sha256": "8f44f55b38b620404dab1b403e5daea5bd3c84fa2f725b6942785990126cad8e",
+          "nor_sha256": "c49615a60c0f23442ff37297a6fbc12ce3c9dda62d7c608ba834917f1abd9a8b",
+          "aCol_sha256": "161e67f95b02f6a6accea7588b1d2278bc332cdd5f95e681c1b946226839c4ec",
+          "aUv_sha256": "274fc14e4d155f02ce0274b74de83fb3bd2f273685e5a926f6b3afb4fb425a5e",
+          "aSem_sha256": "45d4a807bbbff7c771d1c0b39acabbba1cb07c7d57fd01f1d70fbdcb54fdece0",
+          "indices_sha256": "ea21645d7b719971c14d39bb4f77135b478221c0124ece76425d82845703f230"
+        }
+      },
+      "frame_ids": {
+        "A1": 7,
+        "B": 8,
+        "A2": 9
+      },
+      "pixel_sha256": {
+        "A1": "c9ffe646087b9d8fde21c9b7194d62c22a18ff4154b2dc72eb616f638863fc22",
+        "B": "044a5976d50397439d7f270304540f5e5abd4de01df315122a2fce925dec8be6",
+        "A2": "c9ffe646087b9d8fde21c9b7194d62c22a18ff4154b2dc72eb616f638863fc22"
+      },
+      "a1_equals_a2_exact_bytes": true,
+      "max_a1_a2_abs_diff": 0.0,
+      "b_differs_from_a1": true,
+      "roi_pixel_count": 5585,
+      "roi_changed_pixels": 5585,
+      "roi_changed_fraction": 1.0,
+      "roi_max_abs_diff_b_vs_a1": 0.374998,
+      "roi_mean_abs_diff_b_vs_a1": 0.01828,
+      "baseline_a1_metrics": {
+        "max_linear_rgb": 0.241333,
+        "p99_linear_lum": 0.181084,
+        "p95_linear_lum": 0.123662,
+        "mean_linear_lum": 0.045219,
+        "max_aces_srgb": 0.63542
+      },
+      "candidate_b_metrics": {
+        "max_linear_rgb": 0.616331,
+        "p99_linear_lum": 0.309396,
+        "p95_linear_lum": 0.175205,
+        "mean_linear_lum": 0.054939,
+        "max_aces_srgb": 0.843149
+      },
+      "threshold_checks": {
+        "max_linear_threshold": 1.5,
+        "linear_peak_exceeds_threshold": false,
+        "max_aces_srgb_threshold": 0.999,
+        "aces_peak_exceeds_threshold": false,
+        "note": "Raw untonemapped linear radiance peaks above 1.5 are reported honestly and separately from ACES tone-mapped sRGB output."
+      },
+      "software_pass_ms": {
+        "A1": 27.729,
+        "B": 29.061,
+        "A2": 26.226
+      },
+      "preview_png": "/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p_devbox/c4b17d83-bc30-4419-a304-bd77916dd605/scratch/rework_out/b07_microfacet/previews/vw441_closeup_metal_day.png"
+    },
+    {
+      "valid": true,
+      "shot": "grazing_facade_night",
+      "preset": "night",
+      "classification": "DISPLAY_ONLY_SOFTWARE",
+      "native_gpu_status": "WAIT_INPUT",
+      "live_playtest_status": "WAIT_INPUT",
+      "renderer": "llvmpipe (LLVM 20.1.2, 256 bits)",
+      "resolution": "128x128",
+      "camera_digest_sha256": "2950c4691050a05d143dcecafa331c82776470ed86cae318915527b89c463a89",
+      "geometry": {
+        "vertex_count": 12576,
+        "tri_count": 6288,
+        "part_count": 524,
+        "hashes": {
+          "pos_sha256": "edc6adfb518471ee731d4ecc8121ebd6f579c712a8de3ac54624dd325f51ba5a",
+          "nor_sha256": "854bfd0386a63d062bdb37cc4f8ae7cb88ee07327dfbe7d9657df854eec8d468",
+          "aCol_sha256": "986963b9746c4bca8550a31129a4dcd0d076c8c991a528887fa28a3e99e72b70",
+          "aUv_sha256": "0a4c6e502b5a03fa6443759330f4e2e2d15dfb9043f30e641ee0e707cec0cb76",
+          "aSem_sha256": "dd24d6490101964e93a1e9ec58b116c58d569420eeee2bb4130b9785df4b6bc1",
+          "indices_sha256": "7b883d334c15062a62a1d437217f45e2cbe5cfbf79e54556ed7f9b07daca3780"
+        }
+      },
+      "frame_ids": {
+        "A1": 10,
+        "B": 11,
+        "A2": 12
+      },
+      "pixel_sha256": {
+        "A1": "eb4dfa96faaba98bfe91c5ca4735ee70bfc4a4a4bf1a36e8caa115cc061340ee",
+        "B": "d0f567c249051451597c831f1a22495648f6ba208592346c6752596e8aa260ef",
+        "A2": "eb4dfa96faaba98bfe91c5ca4735ee70bfc4a4a4bf1a36e8caa115cc061340ee"
+      },
+      "a1_equals_a2_exact_bytes": true,
+      "max_a1_a2_abs_diff": 0.0,
+      "b_differs_from_a1": true,
+      "roi_pixel_count": 9731,
+      "roi_changed_pixels": 9731,
+      "roi_changed_fraction": 1.0,
+      "roi_max_abs_diff_b_vs_a1": 0.190422,
+      "roi_mean_abs_diff_b_vs_a1": 0.038011,
+      "baseline_a1_metrics": {
+        "max_linear_rgb": 0.340672,
+        "p99_linear_lum": 0.089503,
+        "p95_linear_lum": 0.088586,
+        "mean_linear_lum": 0.043375,
+        "max_aces_srgb": 0.737239
+      },
+      "candidate_b_metrics": {
+        "max_linear_rgb": 0.155147,
+        "p99_linear_lum": 0.060454,
+        "p95_linear_lum": 0.044969,
+        "mean_linear_lum": 0.027101,
+        "max_aces_srgb": 0.528487
+      },
+      "threshold_checks": {
+        "max_linear_threshold": 1.5,
+        "linear_peak_exceeds_threshold": false,
+        "max_aces_srgb_threshold": 0.999,
+        "aces_peak_exceeds_threshold": false,
+        "note": "Raw untonemapped linear radiance peaks above 1.5 are reported honestly and separately from ACES tone-mapped sRGB output."
+      },
+      "software_pass_ms": {
+        "A1": 64.776,
+        "B": 65.024,
+        "A2": 64.4
+      },
+      "preview_png": "/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p_devbox/c4b17d83-bc30-4419-a304-bd77916dd605/scratch/rework_out/b07_microfacet/previews/vw441_grazing_facade_night.png"
+    }
+  ]
+}

@@ -1,0 +1,1665 @@
+diff --git a/docs/research/VW-453-URBAN-COMPONENTS.md b/docs/research/VW-453-URBAN-COMPONENTS.md
+new file mode 100644
+index 0000000..a9fc409
+--- /dev/null
++++ b/docs/research/VW-453-URBAN-COMPONENTS.md
+@@ -0,0 +1,46 @@
++# VW-453｜抽象游戏技能形状与构件局部变化选择合同（REVISE 返工替换补丁）
++
++- **状态**：`OFFLINE_PREP`（仅离线通用虚拟几何选择合同；正式游戏技能、服务端权威碰撞与原生 GPU 渲染均为 `WAIT_INPUT`）
++- **固定基线**：`handlast/vector-world` `9b03fe4767bcee809bf2a7d79878bca23d84a215`
++- **补丁说明**：历史邮件 `.patch` 附件不在当前工作区，本交付为基于基线 `9b03fe4767bcee809bf2a7d79878bca23d84a215` 的干净、独立、自包含替换离线补丁，仅新增 `tools/vw_urban_components_453/`、`tests/test_vw_urban_components_453.py`、`docs/research/VW-453-URBAN-COMPONENTS.md`，零跨包依赖，零修改现有文件或 `world_game.py`。不涉及现实毁伤模型或武器分析。
++
++## 1. 六种彼此独立且严格区分的虚拟空间选择模式
++
++| 模式 | 几何定义与适用域 | 宽相 (`BROADPHASE_AABB_CANDIDATE`) | 窄相 (`NARROWPHASE_DISPLAY_MESH_HIT`) |
++| --- | --- | --- | --- |
++| `point` | 严格零体积探测点 `point`（禁传 `radius!=0`、`half_width`、`thickness` 等体积参数） | 点在 AABB 内 | 点在闭合挤出棱柱内（逆旋转局部 2D 射线法） |
++| `sphere` | `center` + 有限 `radius > 0` | AABB 最近点距离 `<= radius` | 精确点-三角距离（Ericson Voronoi 区域）`<= radius` |
++| `box` | 严格 `min_pt[i] < max_pt[i]`（拒倒置与零厚退化盒） | AABB-AABB 重叠 | Akenine-Möller 13 轴三角-AABB SAT |
++| `capsule` | 非退化线段 `start→end` + 有限 `radius > 0` | 线段到 AABB 精确距离 `<= radius` | 精确线段-三角距离 `<= radius` |
++| `plane_slab` | `origin` + 非零 `normal` + 有限 `half_thickness > 0`（或 `thickness > 0`） | 8 角点投影区间与 `[-h, h]` 重叠 | 三角形顶点投影区间与 `[-h, h]` 重叠 |
++| `cone` | `apex` + 非零 `axis` + 有限 `length > 0` + `0 < half_angle_rad < pi/2` | 顶点/12 面三角与有限圆锥相交 | 顶点/二次边求根/轴线穿面/底盘圆盘相交 |
++
++未列入上表的模式（如 `volume`、`default`、`magic_slash`、`""`、`None`）全部 fail-closed 抛 `UNSUPPORTED_KERNEL_MODE`。
++
++## 2. 返工修复对照（12月25日 20:04 复验意见）
++
++- **不再混同 `point` 与 `box`/`volume`**：`test_02` 在真实 `nw_01` 上证明棱柱外 `0.2 m` 的点未命中而半径 `0.5 m` 球与盒命中，且 `point` 拒收体积字段。
++- **不再把包围盒候选说成精确选中**：每次查询显式区分 `aabb_candidate_ids`、`mesh_hit_ids`、`broadphase_only_false_positives` 与 `truth_scope="DISPLAY_GEOMETRY_ONLY_NOT_GAMEPLAY_OR_PHYSICS"`；在真实 `nw_01` `seed=11` 与 `seed=17` 的 `box` 查询及合成对角面测试（显式标注 `SYNTHETIC_DIAGONAL_UNIT_TEST`）上均实测出 `broadphase_only_fp_count = 1`。
++- **非法输入零静默通过**：`NaN` 半宽、`Inf` 厚度、倒置/退化盒、`bool` 伪数字、零长线段/法线、越界圆锥角、负/非有限 `duration_s`、未知/非法 `material_weights`、空输入、重复 `member_id`、缺失来源、以及跨源混入（不同 `seed`/`world_id`/`scene_revision`/`source_bundle_sha256`）全部抛 `SelectionError`（`test_06`, `test_07`）。
++- **技能名无关与域外不动**：`skill_label` 仅作为元数据透传，完全不参与几何计算；不同标签相同参数输出完全一致的 SHA256，相同标签不同参数输出不同集合；未命中成员严格原样保留在 `untouched_member_ids` 中。
++- **独立几何真值校验**：`evaluate_selection_oracle` 对全部 6 种模式使用独立公式（独立 barycentric 点-三角距离、独立边面交叉盒检测、独立二次极小化线段距离、独立正切圆锥方程），在两 seed 全量查询上达成 `0` 差异。
++
++## 3. 真实 R3 两 seed 数据与 CPU 测量
++
++- `source_bundle_sha256`：`2f1341e4ac6e6bbb15a0a94b0d62c11138b11c6f1fd08bdb3ab033ec548a7bb0`
++- `seed=11` `nw_01`：387 构件 / 4644 三角形 / `record.json` `697900` B（SHA256 `3bb9c72c22e633b39abfba5e4626b2fdffb0bf48bab9dfd6eb56386a08991b0c`）
++- `seed=17` `nw_01`：578 构件 / 6936 三角形 / `record.json` `1041319` B（SHA256 `c4de17d0e8e51fbad7f1da771a8acc64611fca6b77ad0d8af3d4489d72b4f410`）
++- 默认 CLI 6 模式 × 2 seed 共 `5790` 组构件查询（纯 Python 未做空间索引加速的诚实 CPU `wall_ms`；`oracle` 差异均为 `0`），具体最新耗时与命中统计见复跑命令输出与批次 `REPORT.md`。
++
++## 4. 复跑命令
++
++```sh
++python3 -B -m tools.vw_urban_components_453
++python3 -B -m unittest tests/test_vw_urban_components_453.py -v
++```
++
++## 5. 边界、未验证项与回退
++
++- **未验证（`WAIT_INPUT`）**：`live_gameplay_skills`、`server_authoritative_collision`、`native_gpu_render`。
++- **已知性能边界**：纯 Python 全量逐三角精确查询（尤其 `capsule`/`cone` 宽相逐 12 个 AABB 三角形检测）仅用于离线合同验证，不可直接放进实时帧循环。
++- **回退**：删除 `tools/vw_urban_components_453/`、`tests/test_vw_urban_components_453.py`、`docs/research/VW-453-URBAN-COMPONENTS.md` 即可 100% 回到基线 `9b03fe4767bcee809bf2a7d79878bca23d84a215`。
+diff --git a/tests/test_vw_urban_components_453.py b/tests/test_vw_urban_components_453.py
+new file mode 100644
+index 0000000..66563aa
+--- /dev/null
++++ b/tests/test_vw_urban_components_453.py
+@@ -0,0 +1,252 @@
++"""Comprehensive positive + fail-closed negative test suite for VW-453."""
++
++from __future__ import annotations
++
++import copy
++import math
++import tempfile
++import unittest
++from pathlib import Path
++
++from tools.vw_urban_components_453 import (
++    SUPPORTED_MODES,
++    SelectionError,
++    capture_r3_building,
++    evaluate_selection_oracle,
++    load_verified_r3_dataset,
++    query_selection_kernel,
++    run_vw453_acceptance,
++    validate_dataset,
++    validate_kernel_spec,
++)
++
++REPO_ROOT = Path(__file__).resolve().parents[1]
++
++
++def _make_synthetic_rotated_dataset() -> dict:
++    """Explicitly labeled SYNTHETIC dataset with a diagonal triangle to prove broadphase != narrowphase."""
++    tri = ((0.0, 0.0, 0.0), (10.0, 0.0, 10.0), (10.0, 5.0, 10.0))
++    return {
++        "source": {
++            "world_id": "synthetic-unit-test",
++            "scene_revision": 1,
++            "seed": 1,
++            "building_id": "syn_01",
++            "source_bundle_sha256": "0" * 64,
++            "dataset_kind": "SYNTHETIC_DIAGONAL_UNIT_TEST",
++        },
++        "members": [
++            {
++                "member_id": "syn_01/diag_panel",
++                "world_id": "synthetic-unit-test",
++                "scene_revision": 1,
++                "seed": 1,
++                "building_id": "syn_01",
++                "source_bundle_sha256": "0" * 64,
++                "role": "glass",
++                "lod_tier": "macro",
++                "aabb_lo": (0.0, 0.0, 0.0),
++                "aabb_hi": (10.0, 5.0, 10.0),
++                "triangles": [tri],
++            }
++        ],
++    }
++
++
++class TestVW453AbstractSkillEffectKernels(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls) -> None:
++        cls._td = tempfile.TemporaryDirectory(prefix="vw453_test_")
++        base = Path(cls._td.name)
++        d11, d17 = base / "s11", base / "s17"
++        capture_r3_building(repo_root=REPO_ROOT, out_dir=d11, seed=11, building_id="nw_01")
++        capture_r3_building(repo_root=REPO_ROOT, out_dir=d17, seed=17, building_id="nw_01")
++        cls.ds11, cls.sum11 = load_verified_r3_dataset(d11, repo_root=REPO_ROOT, verify_generator=True)
++        cls.ds17, cls.sum17 = load_verified_r3_dataset(d17, repo_root=REPO_ROOT, verify_generator=True)
++
++    @classmethod
++    def tearDownClass(cls) -> None:
++        cls._td.cleanup()
++
++    def _assert_sel_err(self, fn, expected_codes: tuple[str, ...]) -> None:
++        with self.assertRaises(SelectionError) as ctx:
++            fn()
++        self.assertIn(ctx.exception.code, expected_codes, f"Unexpected error: {ctx.exception}")
++
++    def test_01_six_distinct_modes_and_oracle_zero_diff_two_seeds(self) -> None:
++        self.assertEqual(SUPPORTED_MODES, ("point", "sphere", "box", "capsule", "plane_slab", "cone"))
++        res = run_vw453_acceptance(repo_root=REPO_ROOT, seeds=(11, 17))
++        self.assertEqual(res["status"], "OFFLINE_PREP_PASS")
++        self.assertEqual(res["total_oracle_discrepancies"], 0)
++        self.assertEqual(res["seeds"]["11"]["member_count"], 387)
++        self.assertEqual(res["seeds"]["17"]["member_count"], 578)
++        self.assertEqual(res["total_member_queries"], (387 + 578) * 6)
++        self.assertEqual(res["wait_input"]["live_gameplay_skills"], "WAIT_INPUT")
++
++    def test_02_point_is_strictly_distinct_from_box_and_sphere(self) -> None:
++        # Pick the center of nw_01/core/main (empty interior vs solid prism) and an empty corner near outer shell.
++        m_pent = next(m for m in self.ds11["members"] if m["role"] == "concrete")
++        lo, hi = m_pent["aabb_lo"], m_pent["aabb_hi"]
++        # Point strictly outside pentagon by 0.2 m on X, while a box/sphere of radius 0.5 overlaps it!
++        pt_outside = [hi[0] + 0.2, 0.5 * (lo[1] + hi[1]), 0.5 * (lo[2] + hi[2])]
++        r_pt = query_selection_kernel(self.ds11, {"mode": "point", "point": pt_outside})
++        r_sph = query_selection_kernel(self.ds11, {"mode": "sphere", "center": pt_outside, "radius": 0.5})
++        r_box = query_selection_kernel(self.ds11, {
++            "mode": "box",
++            "min_pt": [pt_outside[0] - 0.5, pt_outside[1] - 0.5, pt_outside[2] - 0.5],
++            "max_pt": [pt_outside[0] + 0.5, pt_outside[1] + 0.5, pt_outside[2] + 0.5],
++        })
++        self.assertNotIn(m_pent["member_id"], r_pt["mesh_hit_ids"])
++        self.assertIn(m_pent["member_id"], r_sph["mesh_hit_ids"])
++        self.assertIn(m_pent["member_id"], r_box["mesh_hit_ids"])
++        # Point mode refuses volume parameters!
++        self._assert_sel_err(
++            lambda: validate_kernel_spec({"mode": "point", "point": pt_outside, "radius": 0.5}),
++            ("INVALID_DIMENSION",),
++        )
++        self._assert_sel_err(
++            lambda: validate_kernel_spec({"mode": "point", "point": pt_outside, "half_width": 0.5}),
++            ("INVALID_DIMENSION",),
++        )
++
++    def test_03_broadphase_aabb_distinct_from_narrowphase_mesh_hit(self) -> None:
++        syn = _make_synthetic_rotated_dataset()
++        # Corner (0, 0, 10) is well inside AABB [0..10, 0..5, 0..10], far from diagonal plane x == z!
++        for spec in (
++            {"mode": "point", "point": [0.5, 2.0, 9.5]},
++            {"mode": "sphere", "center": [0.5, 2.0, 9.5], "radius": 1.0},
++            {"mode": "box", "min_pt": [0.0, 1.0, 8.0], "max_pt": [2.0, 3.0, 10.0]},
++            {"mode": "capsule", "start": [0.5, 0.5, 9.5], "end": [0.5, 4.5, 9.5], "radius": 0.5},
++            {"mode": "plane_slab", "origin": [0.0, 2.0, 10.0], "normal": [1.0, 0.0, -1.0], "half_thickness": 0.5},
++            {"mode": "cone", "apex": [0.2, 2.0, 9.8], "axis": [0.0, 1.0, 0.0], "length": 2.0, "half_angle_rad": 0.3},
++        ):
++            res = query_selection_kernel(syn, spec)
++            orc = evaluate_selection_oracle(syn, spec)
++            self.assertEqual(res["aabb_candidate_ids"], ["syn_01/diag_panel"], f"mode={spec['mode']}")
++            self.assertEqual(res["mesh_hit_ids"], [], f"mode={spec['mode']}")
++            self.assertEqual(res["broadphase_only_false_positives"], ["syn_01/diag_panel"])
++            self.assertEqual(res["aabb_candidate_ids"], orc["aabb_candidate_ids"])
++            self.assertEqual(res["mesh_hit_ids"], orc["mesh_hit_ids"])
++
++    def test_04_skill_label_independence_and_determinism(self) -> None:
++        spec_a = {"mode": "sphere", "skill_label": "alpha_wave", "center": [-18.0, 8.0, -16.0], "radius": 4.0}
++        spec_b = {"mode": "sphere", "skill_label": "zeta_beam", "center": [-18.0, 8.0, -16.0], "radius": 4.0}
++        spec_c = {"mode": "sphere", "skill_label": "alpha_wave", "center": [-18.0, 8.0, -16.0], "radius": 9.0}
++        ra = query_selection_kernel(self.ds11, spec_a)
++        rb = query_selection_kernel(self.ds11, spec_b)
++        rc = query_selection_kernel(self.ds11, spec_c)
++        # Different label, same numeric params -> identical output & SHA256!
++        self.assertEqual(ra["mesh_hit_ids"], rb["mesh_hit_ids"])
++        self.assertEqual(ra["selection_sha256"], rb["selection_sha256"])
++        # Same label, different numeric params -> different output & SHA256!
++        self.assertNotEqual(ra["mesh_hit_ids"], rc["mesh_hit_ids"])
++        self.assertNotEqual(ra["selection_sha256"], rc["selection_sha256"])
++        # Untouched + mesh_hit partition equals all members.
++        self.assertEqual(ra["mesh_hit_count"] + ra["untouched_member_count"], 387)
++
++    def test_05_boundary_positive_and_negative(self) -> None:
++        m = next(m for m in self.ds11["members"] if m["role"] == "concrete")
++        lo, hi = m["aabb_lo"], m["aabb_hi"]
++        # Exact face touch hits; 1e-4 outside misses.
++        touch_pt = [hi[0], 0.5 * (lo[1] + hi[1]), 0.5 * (lo[2] + hi[2])]
++        miss_pt = [hi[0] + 1e-4, 0.5 * (lo[1] + hi[1]), 0.5 * (lo[2] + hi[2])]
++        rt = query_selection_kernel(self.ds11, {"mode": "point", "point": touch_pt})
++        rm = query_selection_kernel(self.ds11, {"mode": "point", "point": miss_pt})
++        self.assertIn(m["member_id"], rt["mesh_hit_ids"])
++        self.assertNotIn(m["member_id"], rm["mesh_hit_ids"])
++
++    def test_06_reject_nan_inf_inverted_box_bad_modes_and_invalid_dims(self) -> None:
++        # NaN half_width (must NEVER silently return empty!)
++        self._assert_sel_err(
++            lambda: query_selection_kernel(self.ds11, {
++                "mode": "plane_slab", "origin": [0, 0, 0], "normal": [0, 1, 0],
++                "half_thickness": 0.5, "half_width": math.nan,
++            }),
++            ("NONFINITE_PARAMETER",),
++        )
++        # Infinite thickness
++        self._assert_sel_err(
++            lambda: query_selection_kernel(self.ds11, {
++                "mode": "plane_slab", "origin": [0, 0, 0], "normal": [0, 1, 0],
++                "thickness": math.inf,
++            }),
++            ("NONFINITE_PARAMETER",),
++        )
++        # Inverted & degenerate boxes
++        self._assert_sel_err(
++            lambda: query_selection_kernel(self.ds11, {"mode": "box", "min_pt": [5, 0, 0], "max_pt": [2, 1, 1]}),
++            ("INVERTED_OR_DEGENERATE_BOX",),
++        )
++        self._assert_sel_err(
++            lambda: query_selection_kernel(self.ds11, {"mode": "box", "min_pt": [2, 0, 0], "max_pt": [2, 1, 1]}),
++            ("INVERTED_OR_DEGENERATE_BOX",),
++        )
++        # Unsupported modes
++        for bad_mode in ("volume", "default", "magic_slash", "", None):
++            self._assert_sel_err(
++                lambda bm=bad_mode: validate_kernel_spec({"mode": bm}),
++                ("UNSUPPORTED_KERNEL_MODE",),
++            )
++        # Bool sneaking in as numeric
++        self._assert_sel_err(
++            lambda: validate_kernel_spec({"mode": "sphere", "center": [0, 0, 0], "radius": True}),
++            ("INVALID_PARAMETER_TYPE",),
++        )
++        # Zero/negative radius, zero segment, zero normal, invalid cone angle, NaN duration, bad material weight
++        self._assert_sel_err(
++            lambda: validate_kernel_spec({"mode": "sphere", "center": [0, 0, 0], "radius": 0.0}),
++            ("INVALID_DIMENSION",),
++        )
++        self._assert_sel_err(
++            lambda: validate_kernel_spec({"mode": "capsule", "start": [1, 1, 1], "end": [1, 1, 1], "radius": 0.5}),
++            ("INVALID_DIMENSION",),
++        )
++        self._assert_sel_err(
++            lambda: validate_kernel_spec({"mode": "plane_slab", "origin": [0, 0, 0], "normal": [0, 0, 0], "half_thickness": 0.5}),
++            ("INVALID_DIMENSION",),
++        )
++        self._assert_sel_err(
++            lambda: validate_kernel_spec({"mode": "cone", "apex": [0, 0, 0], "axis": [0, 1, 0], "length": 2.0, "half_angle_rad": math.pi * 0.5}),
++            ("INVALID_DIMENSION",),
++        )
++        self._assert_sel_err(
++            lambda: validate_kernel_spec({"mode": "sphere", "center": [0, 0, 0], "radius": 1.0, "duration_s": math.nan}),
++            ("NONFINITE_PARAMETER",),
++        )
++        self._assert_sel_err(
++            lambda: validate_kernel_spec({"mode": "sphere", "center": [0, 0, 0], "radius": 1.0, "material_weights": {"fake_role": 1.0}}),
++            ("INVALID_MATERIAL_WEIGHT",),
++        )
++
++    def test_07_reject_empty_duplicate_ids_and_cross_source_records(self) -> None:
++        # Empty input
++        empty_ds = {"source": copy.deepcopy(self.ds11["source"]), "members": []}
++        self._assert_sel_err(lambda: validate_dataset(empty_ds), ("EMPTY_INPUT",))
++
++        # Duplicate member ID
++        dup_ds = copy.deepcopy(self.ds11)
++        dup_ds["members"].append(copy.deepcopy(dup_ds["members"][0]))
++        self._assert_sel_err(lambda: validate_dataset(dup_ds), ("DUPLICATE_MEMBER_ID",))
++
++        # Cross-source mixed records (seed 17 member injected into seed 11 dataset!)
++        mixed_ds = copy.deepcopy(self.ds11)
++        mixed_ds["members"].append(copy.deepcopy(self.ds17["members"][0]))
++        self._assert_sel_err(lambda: validate_dataset(mixed_ds), ("CROSS_SOURCE_MIXED_INPUT",))
++
++        # Cross-world mixed record
++        mixed_world = copy.deepcopy(self.ds11)
++        mixed_world["members"][0]["world_id"] = "other-world"
++        self._assert_sel_err(lambda: validate_dataset(mixed_world), ("CROSS_SOURCE_MIXED_INPUT",))
++
++        # Cross-revision mixed record
++        mixed_rev = copy.deepcopy(self.ds11)
++        mixed_rev["members"][0]["scene_revision"] = 42
++        self._assert_sel_err(lambda: validate_dataset(mixed_rev), ("CROSS_SOURCE_MIXED_INPUT",))
++
++        # Missing source provenance
++        no_prov = {"members": self.ds11["members"][:1]}
++        self._assert_sel_err(lambda: validate_dataset(no_prov), ("INVALID_PROVENANCE",))
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/vw_urban_components_453/__init__.py b/tools/vw_urban_components_453/__init__.py
+new file mode 100644
+index 0000000..d53da21
+--- /dev/null
++++ b/tools/vw_urban_components_453/__init__.py
+@@ -0,0 +1,31 @@
++"""VW-453: Abstract fictional game skill-effect spatial selection kernel contract.
++
++Purely virtual geometry selection contract (NO real-world weapon/damage modeling,
++NO skill-name hardcoding, NO mutation of authoritative geometry or `world_game.py`).
++"""
++
++from .kernels import (
++    SUPPORTED_MODES,
++    SelectionError,
++    build_selection_dataset_from_r3,
++    capture_r3_building,
++    evaluate_selection_oracle,
++    load_verified_r3_dataset,
++    query_selection_kernel,
++    run_vw453_acceptance,
++    validate_dataset,
++    validate_kernel_spec,
++)
++
++__all__ = [
++    "SUPPORTED_MODES",
++    "SelectionError",
++    "build_selection_dataset_from_r3",
++    "capture_r3_building",
++    "evaluate_selection_oracle",
++    "load_verified_r3_dataset",
++    "query_selection_kernel",
++    "run_vw453_acceptance",
++    "validate_dataset",
++    "validate_kernel_spec",
++]
+diff --git a/tools/vw_urban_components_453/__main__.py b/tools/vw_urban_components_453/__main__.py
+new file mode 100644
+index 0000000..ff1d69f
+--- /dev/null
++++ b/tools/vw_urban_components_453/__main__.py
+@@ -0,0 +1,17 @@
++"""CLI entrypoint for VW-453 abstract spatial selection kernel contract."""
++
++from __future__ import annotations
++
++import json
++
++from .kernels import run_vw453_acceptance
++
++
++def main() -> int:
++    result = run_vw453_acceptance()
++    print(json.dumps(result, indent=2, ensure_ascii=False))
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/vw_urban_components_453/kernels.py b/tools/vw_urban_components_453/kernels.py
+new file mode 100644
+index 0000000..00e1f1c
+--- /dev/null
++++ b/tools/vw_urban_components_453/kernels.py
+@@ -0,0 +1,1289 @@
++"""Strict spatial selection kernels for fictional game effects (VW-453).
++
++Addresses every defect from the Dec 25 20:04 independent review:
++1. Five clearly distinct supported virtual geometry modes (`point`, `sphere`, `box`,
++   `capsule`, `plane_slab`, plus `cone` = 6 distinct modes total — ZERO aliasing of
++   `point` to `box`/`volume`). Unsupported modes fail closed with `UNSUPPORTED_KERNEL_MODE`.
++2. Strict finite-number validation rejecting NaN, Inf, -Inf, bools, zero/negative radii
++   or thickness, inverted/degenerate boxes (`min >= max`), zero-length normals/axes/segments,
++   invalid durations, and invalid material weights.
++3. Strict single-source provenance validation rejecting empty input, duplicate member IDs,
++   missing source provenance, and cross-source mixed records (`world_id`, `scene_revision`,
++   `seed`, `building_id`, or `source_bundle_sha256` mismatch).
++4. Explicit separation between `BROADPHASE_AABB_CANDIDATE` (`aabb_candidate_ids`) and
++   `NARROWPHASE_DISPLAY_MESH_HIT` (`mesh_hit_ids`) plus `broadphase_only_false_positives`.
++   Never claims AABB candidates are exact model selections.
++5. Independent brute-force geometric oracle for 0-discrepancy verification across real
++   two-seed R3 display models (`nw_01` seed=11: 387 members; seed=17: 578 members).
++"""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import math
++import statistics
++import subprocess
++import tempfile
++from pathlib import Path
++from time import perf_counter_ns
++from typing import Any
++
++from tools.vw_toolchain.adapters.base import canonical_json_bytes, detect_node_binary, sha256_bytes
++from tools.vw_toolchain.ir_validator import CITY_ROLE_SEM, LoadedBuffers, ValidationError, validate_record_dir
++
++SCHEMA_NAME = "vw-453-abstract-skill-selection-contract-v2"
++SCHEMA_VERSION = 2
++REPO_ROOT_DEFAULT = Path(__file__).resolve().parents[2]
++SUPPORTED_MODES: tuple[str, ...] = ("point", "sphere", "box", "capsule", "plane_slab", "cone")
++_EPS = 1e-12
++_GEOM_TOL = 1e-9
++
++Vec3 = tuple[float, float, float]
++Tri3 = tuple[Vec3, Vec3, Vec3]
++
++
++class SelectionError(ValueError):
++    """Structured fail-closed error for VW-453 spatial selection contract."""
++
++    def __init__(self, code: str, message: str):
++        self.code = code
++        super().__init__(f"{code}: {message}")
++
++
++def _req(cond: bool, code: str, message: str) -> None:
++    if not cond:
++        raise SelectionError(code, message)
++
++
++def _is_finite_num(v: Any) -> bool:
++    return type(v) in (int, float) and math.isfinite(v)
++
++
++def _is_strict_int(v: Any) -> bool:
++    return type(v) is int
++
++
++def _is_nonempty_str(v: Any) -> bool:
++    return type(v) is str and len(v) > 0 and v == v.strip()
++
++
++def _parse_vec3(raw: Any, field: str) -> Vec3:
++    _req(isinstance(raw, (list, tuple)) and len(raw) == 3, "INVALID_PARAMETER_TYPE",
++         f"{field} must be a 3-element numeric sequence")
++    out: list[float] = []
++    for i, c in enumerate(raw):
++        _req(_is_finite_num(c), "NONFINITE_PARAMETER" if type(c) in (int, float) else "INVALID_PARAMETER_TYPE",
++             f"{field}[{i}] must be finite int/float, got {c!r}")
++        out.append(float(c))
++    return (out[0], out[1], out[2])
++
++
++def _parse_pos_num(raw: Any, field: str) -> float:
++    if type(raw) not in (int, float):
++        raise SelectionError("INVALID_PARAMETER_TYPE", f"{field} must be int/float, got {raw!r}")
++    if not math.isfinite(raw):
++        raise SelectionError("NONFINITE_PARAMETER", f"{field} must be finite, got {raw!r}")
++    fv = float(raw)
++    _req(fv > 0.0, "INVALID_DIMENSION", f"{field} must be strictly positive, got {fv}")
++    return fv
++
++
++def _vsub(a: Vec3, b: Vec3) -> Vec3:
++    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
++
++
++def _vadd(a: Vec3, b: Vec3) -> Vec3:
++    return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
++
++
++def _vmul(a: Vec3, s: float) -> Vec3:
++    return (a[0] * s, a[1] * s, a[2] * s)
++
++
++def _vdot(a: Vec3, b: Vec3) -> float:
++    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
++
++
++def _vcross(a: Vec3, b: Vec3) -> Vec3:
++    return (
++        a[1] * b[2] - a[2] * b[1],
++        a[2] * b[0] - a[0] * b[2],
++        a[0] * b[1] - a[1] * b[0],
++    )
++
++
++def _vlen(a: Vec3) -> float:
++    return math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2])
++
++
++def _vdist_sq(a: Vec3, b: Vec3) -> float:
++    dx, dy, dz = a[0] - b[0], a[1] - b[1], a[2] - b[2]
++    return dx * dx + dy * dy + dz * dz
++
++
++def _vnorm(v: Vec3, field: str) -> Vec3:
++    ln = _vlen(v)
++    _req(math.isfinite(ln) and ln > _EPS, "INVALID_DIMENSION", f"{field} must be non-zero vector")
++    return (v[0] / ln, v[1] / ln, v[2] / ln)
++
++
++# ---------------------------------------------------------------------------
++# Spec & dataset validation (fail-closed)
++# ---------------------------------------------------------------------------
++
++def validate_kernel_spec(spec: dict[str, Any]) -> dict[str, Any]:
++    """Validate and normalize an abstract fictional spatial selection kernel spec.
++
++    Note: `skill_label` is intentionally validated as metadata only and NEVER alters geometry.
++    """
++    _req(isinstance(spec, dict), "INVALID_SPEC", "Kernel spec must be a dict")
++    mode = spec.get("mode")
++    _req(_is_nonempty_str(mode) and mode in SUPPORTED_MODES, "UNSUPPORTED_KERNEL_MODE",
++         f"Unsupported mode {mode!r}; supported modes: {SUPPORTED_MODES}")
++
++    skill_label = spec.get("skill_label", "abstract_effect")
++    _req(_is_nonempty_str(skill_label), "INVALID_SKILL_LABEL", "skill_label must be non-empty string")
++
++    duration_s = spec.get("duration_s", 1.0)
++    duration_val = _parse_pos_num(duration_s, "duration_s")
++
++    mat_weights_raw = spec.get("material_weights")
++    mat_weights: dict[str, float] = {}
++    if mat_weights_raw is not None:
++        _req(isinstance(mat_weights_raw, dict), "INVALID_MATERIAL_WEIGHT", "material_weights must be a dict")
++        for role, w in mat_weights_raw.items():
++            _req(_is_nonempty_str(role) and role in CITY_ROLE_SEM, "INVALID_MATERIAL_WEIGHT",
++                 f"Unknown material role in material_weights: {role!r}")
++            if type(w) not in (int, float) or not math.isfinite(w):
++                raise SelectionError("INVALID_MATERIAL_WEIGHT", f"material_weights[{role!r}] must be finite number")
++            fw = float(w)
++            _req(0.0 <= fw <= 10.0, "INVALID_MATERIAL_WEIGHT", f"material_weights[{role!r}]={fw} out of [0, 10]")
++            mat_weights[role] = fw
++
++    norm: dict[str, Any] = {
++        "mode": mode,
++        "skill_label": skill_label,
++        "duration_s": duration_val,
++        "material_weights": mat_weights,
++    }
++
++    if mode == "point":
++        # Strictly zero-volume probe point; refuse non-zero radius/half_width/thickness!
++        for forbidden in ("half_width", "half_extents", "thickness", "half_thickness", "min_pt", "max_pt"):
++            _req(forbidden not in spec, "INVALID_DIMENSION",
++                 f"mode='point' forbids volume field {forbidden!r}; point is strictly zero-volume")
++        if "radius" in spec:
++            r = spec["radius"]
++            if type(r) not in (int, float) or not math.isfinite(r):
++                raise SelectionError("NONFINITE_PARAMETER", f"point.radius must be finite 0, got {r!r}")
++            _req(float(r) == 0.0, "INVALID_DIMENSION",
++                 f"mode='point' requires radius==0 (use mode='sphere' for non-zero radius), got {r}")
++        p = _parse_vec3(spec.get("point"), "point")
++        norm["point"] = p
++
++    elif mode == "sphere":
++        norm["center"] = _parse_vec3(spec.get("center"), "center")
++        norm["radius"] = _parse_pos_num(spec.get("radius"), "radius")
++
++    elif mode == "box":
++        lo = _parse_vec3(spec.get("min_pt"), "min_pt")
++        hi = _parse_vec3(spec.get("max_pt"), "max_pt")
++        for ax in range(3):
++            if lo[ax] >= hi[ax]:
++                raise SelectionError(
++                    "INVERTED_OR_DEGENERATE_BOX",
++                    f"box min_pt[{ax}]={lo[ax]} must be strictly less than max_pt[{ax}]={hi[ax]}",
++                )
++        norm["min_pt"] = lo
++        norm["max_pt"] = hi
++
++    elif mode == "capsule":
++        a = _parse_vec3(spec.get("start"), "start")
++        b = _parse_vec3(spec.get("end"), "end")
++        _req(_vlen(_vsub(b, a)) > _EPS, "INVALID_DIMENSION", "capsule segment start and end coincide")
++        norm["start"] = a
++        norm["end"] = b
++        norm["radius"] = _parse_pos_num(spec.get("radius"), "radius")
++
++    elif mode == "plane_slab":
++        origin = _parse_vec3(spec.get("origin"), "origin")
++        n_vec = _vnorm(_parse_vec3(spec.get("normal"), "normal"), "normal")
++        if "half_thickness" in spec:
++            half_t = _parse_pos_num(spec.get("half_thickness"), "half_thickness")
++        elif "thickness" in spec:
++            half_t = 0.5 * _parse_pos_num(spec.get("thickness"), "thickness")
++        else:
++            raise SelectionError("INVALID_DIMENSION", "plane_slab requires positive finite half_thickness or thickness")
++        if "half_width" in spec:
++            _parse_pos_num(spec["half_width"], "half_width")
++        norm["origin"] = origin
++        norm["normal"] = n_vec
++        norm["half_thickness"] = half_t
++
++    elif mode == "cone":
++        apex = _parse_vec3(spec.get("apex"), "apex")
++        axis = _vnorm(_parse_vec3(spec.get("axis"), "axis"), "axis")
++        length = _parse_pos_num(spec.get("length"), "length")
++        half_angle = _parse_pos_num(spec.get("half_angle_rad"), "half_angle_rad")
++        _req(half_angle < (math.pi * 0.5 - 1e-6), "INVALID_DIMENSION",
++             f"cone half_angle_rad must be strictly in (0, pi/2), got {half_angle}")
++        norm["apex"] = apex
++        norm["axis"] = axis
++        norm["length"] = length
++        norm["half_angle_rad"] = half_angle
++
++    # Optional explicit half_width guard (catches NaN half_width even if passed unexpectedly on other modes).
++    if "half_width" in spec:
++        _parse_pos_num(spec["half_width"], "half_width")
++    if "thickness" in spec:
++        _parse_pos_num(spec["thickness"], "thickness")
++    return norm
++
++
++def _validate_member_record(m: dict[str, Any], expected_source: dict[str, Any]) -> None:
++    _req(isinstance(m, dict), "INVALID_MEMBER", "Member entry must be a dict")
++    mid = m.get("member_id")
++    _req(_is_nonempty_str(mid), "INVALID_MEMBER_ID", f"Invalid member_id: {mid!r}")
++    for key in ("world_id", "scene_revision", "seed", "building_id", "source_bundle_sha256"):
++        if m.get(key) != expected_source[key]:
++            raise SelectionError(
++                "CROSS_SOURCE_MIXED_INPUT",
++                f"Member {mid!r} field {key}={m.get(key)!r} != dataset {expected_source[key]!r}",
++            )
++    role = m.get("role")
++    _req(_is_nonempty_str(role) and role in CITY_ROLE_SEM, "INVALID_MATERIAL_ROLE",
++         f"Invalid material role {role!r} on member {mid!r}")
++    lo = _parse_vec3(m.get("aabb_lo"), f"{mid}.aabb_lo")
++    hi = _parse_vec3(m.get("aabb_hi"), f"{mid}.aabb_hi")
++    for ax in range(3):
++        _req(lo[ax] <= hi[ax], "INVERTED_OR_DEGENERATE_BOX", f"Member {mid!r} has inverted AABB on axis {ax}")
++    tris = m.get("triangles")
++    _req(isinstance(tris, list) and len(tris) > 0, "INVALID_MEMBER_GEOMETRY",
++         f"Member {mid!r} must provide non-empty triangle list")
++    for ti, tri in enumerate(tris):
++        _req(isinstance(tri, (list, tuple)) and len(tri) == 3, "INVALID_MEMBER_GEOMETRY",
++             f"Member {mid!r} triangle[{ti}] malformed")
++        for vi, pt in enumerate(tri):
++            _parse_vec3(pt, f"{mid}.triangles[{ti}][{vi}]")
++
++
++def validate_dataset(dataset: dict[str, Any]) -> dict[str, Any]:
++    """Validate single-source provenance, non-empty members, unique IDs, and finite geometry."""
++    _req(isinstance(dataset, dict), "INVALID_DATASET", "Dataset must be a dict")
++    src = dataset.get("source")
++    _req(isinstance(src, dict), "INVALID_PROVENANCE", "Dataset missing source provenance dict")
++    for s_key in ("world_id", "building_id", "source_bundle_sha256"):
++        _req(_is_nonempty_str(src.get(s_key)), "INVALID_PROVENANCE", f"Missing source.{s_key}")
++    _req(_is_strict_int(src.get("scene_revision")) and src["scene_revision"] >= 1,
++         "INVALID_PROVENANCE", "source.scene_revision must be positive int")
++    _req(_is_strict_int(src.get("seed")) and src["seed"] >= 0,
++         "INVALID_PROVENANCE", "source.seed must be non-negative int")
++    members = dataset.get("members")
++    _req(isinstance(members, list) and len(members) > 0, "EMPTY_INPUT", "Dataset members must be non-empty")
++
++    seen_ids: set[str] = set()
++    for m in members:
++        _validate_member_record(m, src)
++        mid = m["member_id"]
++        _req(mid not in seen_ids, "DUPLICATE_MEMBER_ID", f"Duplicate member_id {mid!r}")
++        seen_ids.add(mid)
++    return src
++
++
++# ---------------------------------------------------------------------------
++# R3 real-building loading helpers
++# ---------------------------------------------------------------------------
++
++def capture_r3_building(
++    *,
++    repo_root: Path | str = REPO_ROOT_DEFAULT,
++    out_dir: Path | str,
++    seed: int = 11,
++    count: int = 1,
++    building_id: str = "nw_01",
++    world_id: str = "tw-city-tokyo",
++    scene_revision: int = 1,
++    node_bin: str | None = None,
++) -> dict[str, Any]:
++    repo = Path(repo_root).resolve()
++    target = Path(out_dir).resolve()
++    target.mkdir(parents=True, exist_ok=True)
++    if node_bin is None:
++        node_bin, _ = detect_node_binary()
++    script = repo / "tools" / "vw_toolchain" / "capture_building.mjs"
++    proc = subprocess.run(
++        [
++            node_bin, str(script),
++            "--repo-root", str(repo), "--out-dir", str(target),
++            "--seed", str(seed), "--count", str(count),
++            "--building-id", str(building_id),
++            "--scene-revision", str(scene_revision),
++            "--world-id", str(world_id),
++        ],
++        cwd=repo, capture_output=True, text=True, timeout=60.0,
++    )
++    _req(proc.returncode == 0, "R3_CAPTURE_FAILED", proc.stderr.strip() or f"exit {proc.returncode}")
++    return json.loads(proc.stdout)
++
++
++def build_selection_dataset_from_r3(record: dict[str, Any], buffers: LoadedBuffers) -> dict[str, Any]:
++    """Convert a verified R3 Unified Building Record + binary buffers into a VW-453 dataset."""
++    src = {
++        "world_id": record["world_id"],
++        "scene_revision": record["scene_revision"],
++        "seed": record["seed"],
++        "building_id": record["building_id"],
++        "source_bundle_sha256": record["source_bundle_sha256"],
++        "position_buffer_sha256": buffers.digests["position"],
++        "index_buffer_sha256": buffers.digests["index"],
++        "dataset_kind": "REAL_R3_DISPLAY_GEOMETRY",
++    }
++    pos = buffers.position
++    idx = buffers.index
++    members_out: list[dict[str, Any]] = []
++    for m in record["members"]:
++        gs, ge = m["global_index_range"]
++        tris: list[Tri3] = []
++        lo = [math.inf, math.inf, math.inf]
++        hi = [-math.inf, -math.inf, -math.inf]
++        for j in range(gs, ge, 3):
++            verts: list[Vec3] = []
++            for k in range(3):
++                vi = int(idx[j + k])
++                pt = (float(pos[vi * 3]), float(pos[vi * 3 + 1]), float(pos[vi * 3 + 2]))
++                for ax in range(3):
++                    if pt[ax] < lo[ax]:
++                        lo[ax] = pt[ax]
++                    if pt[ax] > hi[ax]:
++                        hi[ax] = pt[ax]
++                verts.append(pt)
++            tris.append((verts[0], verts[1], verts[2]))
++        members_out.append({
++            "member_id": m["member_id"],
++            "world_id": record["world_id"],
++            "scene_revision": record["scene_revision"],
++            "seed": record["seed"],
++            "building_id": record["building_id"],
++            "source_bundle_sha256": record["source_bundle_sha256"],
++            "role": m["role"],
++            "lod_tier": m["lod_tier"],
++            "aabb_lo": tuple(lo),
++            "aabb_hi": tuple(hi),
++            "triangles": tris,
++            "source_geometry": m["source_geometry"],
++        })
++    ds = {"source": src, "members": members_out}
++    validate_dataset(ds)
++    return ds
++
++
++def load_verified_r3_dataset(
++    record_dir: Path | str,
++    *,
++    repo_root: Path | str = REPO_ROOT_DEFAULT,
++    node_bin: str | None = None,
++    verify_generator: bool = True,
++) -> tuple[dict[str, Any], dict[str, Any]]:
++    try:
++        record, buffers, summary = validate_record_dir(
++            record_dir, repo_root=repo_root, node_bin=node_bin, verify_generator=verify_generator
++        )
++    except ValidationError as exc:
++        raise SelectionError(exc.code, str(exc)) from exc
++    return build_selection_dataset_from_r3(record, buffers), summary
++
++
++# ---------------------------------------------------------------------------
++# Exact geometric primitives (primary kernel)
++# ---------------------------------------------------------------------------
++
++def _aabb_corners(lo: Vec3, hi: Vec3) -> list[Vec3]:
++    return [
++        (lo[0], lo[1], lo[2]), (hi[0], lo[1], lo[2]),
++        (lo[0], hi[1], lo[2]), (hi[0], hi[1], lo[2]),
++        (lo[0], lo[1], hi[2]), (hi[0], lo[1], hi[2]),
++        (lo[0], hi[1], hi[2]), (hi[0], hi[1], hi[2]),
++    ]
++
++
++def _aabb_triangles(lo: Vec3, hi: Vec3) -> list[Tri3]:
++    c000, c100, c010, c110, c001, c101, c011, c111 = _aabb_corners(lo, hi)
++    return [
++        (c000, c100, c110), (c000, c110, c010),
++        (c001, c111, c101), (c001, c011, c111),
++        (c000, c010, c011), (c000, c011, c001),
++        (c100, c101, c111), (c100, c111, c110),
++        (c000, c001, c101), (c000, c101, c100),
++        (c010, c110, c111), (c010, c111, c011),
++    ]
++
++
++def _point_in_aabb(p: Vec3, lo: Vec3, hi: Vec3, tol: float = _GEOM_TOL) -> bool:
++    return (
++        lo[0] - tol <= p[0] <= hi[0] + tol
++        and lo[1] - tol <= p[1] <= hi[1] + tol
++        and lo[2] - tol <= p[2] <= hi[2] + tol
++    )
++
++
++def _closest_point_on_aabb(p: Vec3, lo: Vec3, hi: Vec3) -> Vec3:
++    return (
++        min(max(p[0], lo[0]), hi[0]),
++        min(max(p[1], lo[1]), hi[1]),
++        min(max(p[2], lo[2]), hi[2]),
++    )
++
++
++def _closest_point_on_triangle(p: Vec3, tri: Tri3) -> Vec3:
++    """Ericson Real-Time Collision Detection Voronoi-region closest point on triangle."""
++    a, b, c = tri
++    ab = _vsub(b, a)
++    ac = _vsub(c, a)
++    ap = _vsub(p, a)
++    d1 = _vdot(ab, ap)
++    d2 = _vdot(ac, ap)
++    if d1 <= 0.0 and d2 <= 0.0:
++        return a
++
++    bp = _vsub(p, b)
++    d3 = _vdot(ab, bp)
++    d4 = _vdot(ac, bp)
++    if d3 >= 0.0 and d4 <= d3:
++        return b
++
++    vc = d1 * d4 - d3 * d2
++    if vc <= 0.0 and d1 >= 0.0 and d3 <= 0.0:
++        v = d1 / (d1 - d3)
++        return _vadd(a, _vmul(ab, v))
++
++    cp = _vsub(p, c)
++    d5 = _vdot(ab, cp)
++    d6 = _vdot(ac, cp)
++    if d6 >= 0.0 and d5 <= d6:
++        return c
++
++    vb = d5 * d2 - d1 * d6
++    if vb <= 0.0 and d2 >= 0.0 and d6 <= 0.0:
++        w = d2 / (d2 - d6)
++        return _vadd(a, _vmul(ac, w))
++
++    va = d3 * d6 - d5 * d4
++    if va <= 0.0 and (d4 - d3) >= 0.0 and (d5 - d6) >= 0.0:
++        w = (d4 - d3) / ((d4 - d3) + (d5 - d6))
++        return _vadd(b, _vmul(_vsub(c, b), w))
++
++    denom = 1.0 / (va + vb + vc)
++    v = vb * denom
++    w = vc * denom
++    return _vadd(a, _vadd(_vmul(ab, v), _vmul(ac, w)))
++
++
++def _point_on_triangle(p: Vec3, tri: Tri3, tol: float = _GEOM_TOL) -> bool:
++    cp = _closest_point_on_triangle(p, tri)
++    return math.sqrt(_vdist_sq(p, cp)) <= tol
++
++
++def _point_in_closed_prism(p: Vec3, sg: dict[str, Any], tol: float = _GEOM_TOL) -> bool:
++    """Exact point-in-extruded-prism test using inverse yaw transform + 2D winding."""
++    ox, oz = float(sg["origin"][0]), float(sg["origin"][1])
++    yaw = float(sg["yaw"])
++    co, si = math.cos(yaw), math.sin(yaw)
++    dx, dy, dz = p[0] - ox, p[1], p[2] - oz
++    ax = co * dx - si * dz
++    az = si * dx + co * dz
++    z0, z1 = float(sg["z"][0]), float(sg["z"][1])
++    if az < z0 - tol or az > z1 + tol:
++        return False
++    poly = [(float(u), float(v)) for u, v in sg["poly"]]
++    # Check boundary edge inclusion first.
++    n = len(poly)
++    for i in range(n):
++        x1, y1 = poly[i]
++        x2, y2 = poly[(i + 1) % n]
++        ex, ey = x2 - x1, y2 - y1
++        elen2 = ex * ex + ey * ey
++        if elen2 > 0.0:
++            t = max(0.0, min(1.0, ((ax - x1) * ex + (dy - y1) * ey) / elen2))
++            if math.hypot(ax - (x1 + t * ex), dy - (y1 + t * ey)) <= tol:
++                return True
++    # Standard even-odd horizontal ray casting in local (ax, dy) plane.
++    inside = False
++    for i in range(n):
++        x1, y1 = poly[i]
++        x2, y2 = poly[(i + 1) % n]
++        if (y1 > dy) != (y2 > dy):
++            x_int = x1 + (dy - y1) * (x2 - x1) / (y2 - y1)
++            if ax < x_int:
++                inside = not inside
++    return inside
++
++
++def _point_in_member_exact(p: Vec3, member: dict[str, Any]) -> bool:
++    sg = member.get("source_geometry")
++    if isinstance(sg, dict):
++        return _point_in_closed_prism(p, sg)
++    # Fallback for synthetic non-prism triangle meshes: surface/coplanar hit.
++    return any(_point_on_triangle(p, tri) for tri in member["triangles"])
++
++
++def _segment_segment_dist_sq(p1: Vec3, q1: Vec3, p2: Vec3, q2: Vec3) -> float:
++    """Ericson exact closest-points squared distance between two 3D line segments."""
++    d1 = _vsub(q1, p1)
++    d2 = _vsub(q2, p2)
++    r = _vsub(p1, p2)
++    a = _vdot(d1, d1)
++    e = _vdot(d2, d2)
++    f = _vdot(d2, r)
++    if a <= _EPS and e <= _EPS:
++        return _vdot(r, r)
++    if a <= _EPS:
++        s = 0.0
++        t = max(0.0, min(1.0, f / e))
++    else:
++        c = _vdot(d1, r)
++        if e <= _EPS:
++            t = 0.0
++            s = max(0.0, min(1.0, -c / a))
++        else:
++            b = _vdot(d1, d2)
++            denom = a * e - b * b
++            s = max(0.0, min(1.0, (b * f - c * e) / denom)) if denom > _EPS else 0.0
++            t = (b * s + f) / e
++            if t < 0.0:
++                t = 0.0
++                s = max(0.0, min(1.0, -c / a))
++            elif t > 1.0:
++                t = 1.0
++                s = max(0.0, min(1.0, (b - c) / a))
++    c1 = _vadd(p1, _vmul(d1, s))
++    c2 = _vadd(p2, _vmul(d2, t))
++    return _vdist_sq(c1, c2)
++
++
++def _segment_intersects_triangle(a: Vec3, b: Vec3, tri: Tri3, tol: float = _GEOM_TOL) -> bool:
++    """Moller-Trumbore finite segment [a, b] vs triangle intersection."""
++    v0, v1, v2 = tri
++    d = _vsub(b, a)
++    e1 = _vsub(v1, v0)
++    e2 = _vsub(v2, v0)
++    h = _vcross(d, e2)
++    det = _vdot(e1, h)
++    if abs(det) <= 1e-12:
++        return False
++    inv_det = 1.0 / det
++    s = _vsub(a, v0)
++    u = inv_det * _vdot(s, h)
++    if u < -tol or u > 1.0 + tol:
++        return False
++    q = _vcross(s, e1)
++    v = inv_det * _vdot(d, q)
++    if v < -tol or u + v > 1.0 + tol:
++        return False
++    t = inv_det * _vdot(e2, q)
++    return -tol <= t <= 1.0 + tol
++
++
++def _segment_triangle_dist(a: Vec3, b: Vec3, tri: Tri3) -> float:
++    if _segment_intersects_triangle(a, b, tri):
++        return 0.0
++    v0, v1, v2 = tri
++    d_min = min(
++        _vdist_sq(a, _closest_point_on_triangle(a, tri)),
++        _vdist_sq(b, _closest_point_on_triangle(b, tri)),
++        _segment_segment_dist_sq(a, b, v0, v1),
++        _segment_segment_dist_sq(a, b, v1, v2),
++        _segment_segment_dist_sq(a, b, v2, v0),
++    )
++    return math.sqrt(max(0.0, d_min))
++
++
++def _segment_intersects_aabb(a: Vec3, b: Vec3, lo: Vec3, hi: Vec3, tol: float = _GEOM_TOL) -> bool:
++    """Slab method finite segment vs AABB intersection."""
++    d = _vsub(b, a)
++    t_min, t_max = 0.0, 1.0
++    for ax in range(3):
++        if abs(d[ax]) <= 1e-15:
++            if a[ax] < lo[ax] - tol or a[ax] > hi[ax] + tol:
++                return False
++        else:
++            inv_d = 1.0 / d[ax]
++            t1 = (lo[ax] - tol - a[ax]) * inv_d
++            t2 = (hi[ax] + tol - a[ax]) * inv_d
++            if t1 > t2:
++                t1, t2 = t2, t1
++            t_min = max(t_min, t1)
++            t_max = min(t_max, t2)
++            if t_min > t_max:
++                return False
++    return True
++
++
++def _segment_aabb_dist(a: Vec3, b: Vec3, lo: Vec3, hi: Vec3) -> float:
++    if _segment_intersects_aabb(a, b, lo, hi):
++        return 0.0
++    return min(_segment_triangle_dist(a, b, tri) for tri in _aabb_triangles(lo, hi))
++
++
++def _aabb_overlaps_aabb(lo1: Vec3, hi1: Vec3, lo2: Vec3, hi2: Vec3, tol: float = _GEOM_TOL) -> bool:
++    return all(lo1[ax] <= hi2[ax] + tol and hi1[ax] >= lo2[ax] - tol for ax in range(3))
++
++
++def _tri_overlaps_aabb_sat(tri: Tri3, lo: Vec3, hi: Vec3, tol: float = _GEOM_TOL) -> bool:
++    """Akenine-Moller 13-axis Separating Axis Theorem for exact triangle-vs-AABB overlap."""
++    c = ((lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5, (lo[2] + hi[2]) * 0.5)
++    ext = ((hi[0] - lo[0]) * 0.5 + tol, (hi[1] - lo[1]) * 0.5 + tol, (hi[2] - lo[2]) * 0.5 + tol)
++    v0, v1, v2 = _vsub(tri[0], c), _vsub(tri[1], c), _vsub(tri[2], c)
++    # 3 box axes
++    for ax in range(3):
++        p_min = min(v0[ax], v1[ax], v2[ax])
++        p_max = max(v0[ax], v1[ax], v2[ax])
++        if p_min > ext[ax] or p_max < -ext[ax]:
++            return False
++    # 9 edge cross axes
++    edges = (_vsub(v1, v0), _vsub(v2, v1), _vsub(v0, v2))
++    axes = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
++    for e in edges:
++        for ea in axes:
++            axis = _vcross(e, ea)
++            if _vdot(axis, axis) <= 1e-24:
++                continue
++            p0, p1, p2 = _vdot(v0, axis), _vdot(v1, axis), _vdot(v2, axis)
++            r = ext[0] * abs(axis[0]) + ext[1] * abs(axis[1]) + ext[2] * abs(axis[2])
++            if min(p0, p1, p2) > r or max(p0, p1, p2) < -r:
++                return False
++    # Triangle plane normal axis
++    tn = _vcross(edges[0], edges[1])
++    if _vdot(tn, tn) > 1e-24:
++        d = _vdot(tn, v0)
++        r = ext[0] * abs(tn[0]) + ext[1] * abs(tn[1]) + ext[2] * abs(tn[2])
++        if abs(d) > r:
++            return False
++    return True
++
++
++def _points_overlap_slab(pts: list[Vec3], origin: Vec3, normal: Vec3, half_t: float, tol: float = _GEOM_TOL) -> bool:
++    ds = [_vdot(_vsub(p, origin), normal) for p in pts]
++    return min(ds) <= half_t + tol and max(ds) >= -half_t - tol
++
++
++def _point_in_cone(p: Vec3, apex: Vec3, axis: Vec3, length: float, half_angle: float, tol: float = _GEOM_TOL) -> bool:
++    d = _vsub(p, apex)
++    t = _vdot(d, axis)
++    if t < -tol or t > length + tol:
++        return False
++    t_clamped = max(0.0, min(length, t))
++    perp_sq = max(0.0, _vdot(d, d) - t * t)
++    r_max = t_clamped * math.tan(half_angle) + tol
++    return math.sqrt(perp_sq) <= r_max
++
++
++def _segment_intersects_cone(p0: Vec3, p1: Vec3, apex: Vec3, axis: Vec3, length: float, half_angle: float, tol: float = _GEOM_TOL) -> bool:
++    """Exact quadratic test for finite segment [p0, p1] intersecting finite right circular cone."""
++    d0 = _vsub(p0, apex)
++    dv = _vsub(p1, p0)
++    t0 = _vdot(d0, axis)
++    td = _vdot(dv, axis)
++    # Clip s in [0, 1] to 0 <= t0 + s * td <= length.
++    s_lo, s_hi = 0.0, 1.0
++    if abs(td) <= 1e-15:
++        if t0 < -tol or t0 > length + tol:
++            return False
++    else:
++        a_t = (-tol - t0) / td
++        b_t = (length + tol - t0) / td
++        if a_t > b_t:
++            a_t, b_t = b_t, a_t
++        s_lo = max(s_lo, a_t)
++        s_hi = min(s_hi, b_t)
++        if s_lo > s_hi:
++            return False
++
++    cos2 = math.cos(half_angle) ** 2
++    # f(s) = cos2 * ||d0 + s*dv||^2 - (t0 + s*td)^2 <= 0
++    qa = cos2 * _vdot(dv, dv) - td * td
++    qb = 2.0 * (cos2 * _vdot(d0, dv) - t0 * td)
++    qc = cos2 * _vdot(d0, d0) - t0 * t0
++
++    def _check_s(s: float) -> bool:
++        pt = _vadd(p0, _vmul(dv, s))
++        return _point_in_cone(pt, apex, axis, length, half_angle, tol)
++
++    candidates = [s_lo, s_hi]
++    if abs(qa) > 1e-15:
++        # Vertex of parabola.
++        s_v = -qb / (2.0 * qa)
++        if s_lo <= s_v <= s_hi:
++            candidates.append(s_v)
++        disc = qb * qb - 4.0 * qa * qc
++        if disc >= 0.0:
++            rt = math.sqrt(disc)
++            for sr in ((-qb - rt) / (2.0 * qa), (-qb + rt) / (2.0 * qa)):
++                if s_lo <= sr <= s_hi:
++                    candidates.append(sr)
++    elif abs(qb) > 1e-15:
++        sr = -qc / qb
++        if s_lo <= sr <= s_hi:
++            candidates.append(sr)
++    return any(_check_s(s) for s in candidates)
++
++
++def _triangle_intersects_plane_disk(
++    tri: Tri3,
++    center: Vec3,
++    normal: Vec3,
++    radius: float,
++    tol: float = _GEOM_TOL,
++) -> bool:
++    """Exact intersection of triangle interior with circular disk (center, normal, radius)."""
++    d_vals = [_vdot(_vsub(p, center), normal) for p in tri]
++    if min(d_vals) > tol or max(d_vals) < -tol:
++        return False
++    # Collect intersection points of triangle edges (and coplanar vertices) with plane.
++    pts: list[Vec3] = []
++    for i in range(3):
++        p_a, p_b = tri[i], tri[(i + 1) % 3]
++        da, db = d_vals[i], d_vals[(i + 1) % 3]
++        if abs(da) <= tol:
++            pts.append(p_a)
++        if (da < -tol and db > tol) or (da > tol and db < -tol):
++            t = da / (da - db)
++            pts.append(_vadd(p_a, _vmul(_vsub(p_b, p_a), t)))
++    if not pts:
++        return False
++    # Check if disk center projects into coplanar triangle, or closest point on intersection hull <= radius.
++    if len(pts) == 1:
++        return math.sqrt(_vdist_sq(pts[0], center)) <= radius + tol
++    if len(pts) == 2:
++        # Closest point on segment pts[0]..pts[1] to center.
++        return math.sqrt(_segment_segment_dist_sq(center, center, pts[0], pts[1])) <= radius + tol
++    return math.sqrt(_vdist_sq(center, _closest_point_on_triangle(center, tri))) <= radius + tol
++
++
++def _triangle_intersects_cone(tri: Tri3, apex: Vec3, axis: Vec3, length: float, half_angle: float, tol: float = _GEOM_TOL) -> bool:
++    # 1. Vertices
++    if any(_point_in_cone(p, apex, axis, length, half_angle, tol) for p in tri):
++        return True
++    # 2. Edges
++    if (
++        _segment_intersects_cone(tri[0], tri[1], apex, axis, length, half_angle, tol)
++        or _segment_intersects_cone(tri[1], tri[2], apex, axis, length, half_angle, tol)
++        or _segment_intersects_cone(tri[2], tri[0], apex, axis, length, half_angle, tol)
++    ):
++        return True
++    # 3. Cone axis segment pierces triangle interior
++    base_center = _vadd(apex, _vmul(axis, length))
++    if _segment_intersects_triangle(apex, base_center, tri, tol):
++        return True
++    # 4. Cone base disk intersects triangle interior
++    base_r = length * math.tan(half_angle)
++    return _triangle_intersects_plane_disk(tri, base_center, axis, base_r, tol)
++
++
++def _aabb_intersects_kernel(lo: Vec3, hi: Vec3, norm: dict[str, Any]) -> bool:
++    mode = norm["mode"]
++    if mode == "point":
++        return _point_in_aabb(norm["point"], lo, hi)
++    if mode == "sphere":
++        cp = _closest_point_on_aabb(norm["center"], lo, hi)
++        return math.sqrt(_vdist_sq(norm["center"], cp)) <= norm["radius"] + _GEOM_TOL
++    if mode == "box":
++        return _aabb_overlaps_aabb(lo, hi, norm["min_pt"], norm["max_pt"])
++    if mode == "capsule":
++        return _segment_aabb_dist(norm["start"], norm["end"], lo, hi) <= norm["radius"] + _GEOM_TOL
++    if mode == "plane_slab":
++        return _points_overlap_slab(_aabb_corners(lo, hi), norm["origin"], norm["normal"], norm["half_thickness"])
++    if mode == "cone":
++        if _point_in_aabb(norm["apex"], lo, hi):
++            return True
++        return any(
++            _triangle_intersects_cone(tri, norm["apex"], norm["axis"], norm["length"], norm["half_angle_rad"])
++            for tri in _aabb_triangles(lo, hi)
++        )
++    raise SelectionError("UNSUPPORTED_KERNEL_MODE", f"Unhandled mode {mode!r}")
++
++
++def _member_narrowphase_hit(member: dict[str, Any], norm: dict[str, Any]) -> bool:
++    mode = norm["mode"]
++    tris: list[Tri3] = [
++        (tuple(t[0]), tuple(t[1]), tuple(t[2]))  # type: ignore[misc]
++        for t in member["triangles"]
++    ]
++    if mode == "point":
++        return _point_in_member_exact(norm["point"], member)
++    if mode == "sphere":
++        c = norm["center"]
++        r = norm["radius"] + _GEOM_TOL
++        return any(math.sqrt(_vdist_sq(c, _closest_point_on_triangle(c, tri))) <= r for tri in tris)
++    if mode == "box":
++        lo, hi = norm["min_pt"], norm["max_pt"]
++        return any(_tri_overlaps_aabb_sat(tri, lo, hi) for tri in tris)
++    if mode == "capsule":
++        a, b = norm["start"], norm["end"]
++        r = norm["radius"] + _GEOM_TOL
++        return any(_segment_triangle_dist(a, b, tri) <= r for tri in tris)
++    if mode == "plane_slab":
++        o, n, h = norm["origin"], norm["normal"], norm["half_thickness"]
++        return any(_points_overlap_slab([tri[0], tri[1], tri[2]], o, n, h) for tri in tris)
++    if mode == "cone":
++        return any(
++            _triangle_intersects_cone(tri, norm["apex"], norm["axis"], norm["length"], norm["half_angle_rad"])
++            for tri in tris
++        )
++    raise SelectionError("UNSUPPORTED_KERNEL_MODE", f"Unhandled mode {mode!r}")
++
++
++def query_selection_kernel(dataset: dict[str, Any], spec: dict[str, Any]) -> dict[str, Any]:
++    """Execute validated spatial selection returning separated broadphase vs narrowphase sets."""
++    src = validate_dataset(dataset)
++    norm = validate_kernel_spec(spec)
++    w0 = perf_counter_ns()
++
++    aabb_candidates: list[str] = []
++    mesh_hits: list[str] = []
++    untouched: list[str] = []
++    weighted_scores: dict[str, float] = {}
++    mat_weights = norm["material_weights"]
++
++    for m in dataset["members"]:
++        mid = m["member_id"]
++        lo = tuple(float(x) for x in m["aabb_lo"])
++        hi = tuple(float(x) for x in m["aabb_hi"])
++        in_aabb = _aabb_intersects_kernel(lo, hi, norm)  # type: ignore[arg-type]
++        if in_aabb:
++            aabb_candidates.append(mid)
++            if _member_narrowphase_hit(m, norm):
++                mesh_hits.append(mid)
++                weighted_scores[mid] = float(mat_weights.get(m["role"], 1.0))
++            else:
++                untouched.append(mid)
++        else:
++            untouched.append(mid)
++
++    aabb_candidates.sort()
++    mesh_hits.sort()
++    untouched.sort()
++    fp_only = sorted(set(aabb_candidates) - set(mesh_hits))
++    elapsed_ms = round((perf_counter_ns() - w0) / 1e6, 4)
++
++    geom_params = {k: v for k, v in norm.items() if k != "skill_label"}
++    selection_payload = {
++        "source_bundle_sha256": src["source_bundle_sha256"],
++        "seed": src["seed"],
++        "building_id": src["building_id"],
++        "mode": norm["mode"],
++        "geom_params": geom_params,
++        "aabb_candidate_ids": aabb_candidates,
++        "mesh_hit_ids": mesh_hits,
++    }
++    return {
++        "schema": SCHEMA_NAME,
++        "schema_version": SCHEMA_VERSION,
++        "truth_scope": "DISPLAY_GEOMETRY_ONLY_NOT_GAMEPLAY_OR_PHYSICS",
++        "may_write_authoritative": False,
++        "source": dict(src),
++        "mode": norm["mode"],
++        "skill_label_metadata_only": norm["skill_label"],
++        "duration_s": norm["duration_s"],
++        "queried_member_count": len(dataset["members"]),
++        "broadphase_stage": "BROADPHASE_AABB_CANDIDATE",
++        "narrowphase_stage": "NARROWPHASE_DISPLAY_MESH_HIT",
++        "aabb_candidate_ids": aabb_candidates,
++        "aabb_candidate_count": len(aabb_candidates),
++        "mesh_hit_ids": mesh_hits,
++        "mesh_hit_count": len(mesh_hits),
++        "broadphase_only_false_positives": fp_only,
++        "broadphase_only_fp_count": len(fp_only),
++        "untouched_member_ids": untouched,
++        "untouched_member_count": len(untouched),
++        "member_material_weights": weighted_scores,
++        "selection_sha256": sha256_bytes(canonical_json_bytes(selection_payload)),
++        "wall_ms": elapsed_ms,
++        "wait_input": {
++            "live_gameplay_skills": "WAIT_INPUT",
++            "server_authoritative_collision": "WAIT_INPUT",
++            "native_gpu_render": "WAIT_INPUT",
++        },
++    }
++
++
++# ---------------------------------------------------------------------------
++# Independent brute-force geometric oracle (separate decision logic!)
++# ---------------------------------------------------------------------------
++
++def _oracle_point_dist_to_tri_bruteforce(p: Vec3, tri: Tri3) -> float:
++    """Independent barycentric/edge distance evaluation (does not call Ericson helper)."""
++    v0, v1, v2 = tri
++    # Project p onto triangle plane; test barycentric coords via cross-product signs.
++    e0 = _vsub(v1, v0)
++    e1 = _vsub(v2, v0)
++    n = _vcross(e0, e1)
++    n2 = _vdot(n, n)
++    best_sq = min(_vdist_sq(p, v0), _vdist_sq(p, v1), _vdist_sq(p, v2))
++    # Edges
++    for ea, eb in ((v0, v1), (v1, v2), (v2, v0)):
++        ab = _vsub(eb, ea)
++        l2 = _vdot(ab, ab)
++        t = 0.0 if l2 <= _EPS else max(0.0, min(1.0, _vdot(_vsub(p, ea), ab) / l2))
++        cp = _vadd(ea, _vmul(ab, t))
++        best_sq = min(best_sq, _vdist_sq(p, cp))
++    # Interior projection
++    if n2 > 1e-24:
++        dist_plane = _vdot(_vsub(p, v0), n) / n2
++        proj = _vsub(p, _vmul(n, dist_plane))
++        c0 = _vdot(_vcross(_vsub(v1, v0), _vsub(proj, v0)), n)
++        c1 = _vdot(_vcross(_vsub(v2, v1), _vsub(proj, v1)), n)
++        c2 = _vdot(_vcross(_vsub(v0, v2), _vsub(proj, v2)), n)
++        if c0 >= -1e-12 and c1 >= -1e-12 and c2 >= -1e-12:
++            best_sq = min(best_sq, _vdist_sq(p, proj))
++    return math.sqrt(max(0.0, best_sq))
++
++
++def _oracle_tri_intersects_box(tri: Tri3, lo: Vec3, hi: Vec3) -> bool:
++    """Independent box-vs-triangle test via vertex containment + edge-vs-face + box-edge-vs-tri."""
++    if any(_point_in_aabb(p, lo, hi) for p in tri):
++        return True
++    box_tris = _aabb_triangles(lo, hi)
++    # Any triangle edge intersects any box face triangle.
++    for i in range(3):
++        pa, pb = tri[i], tri[(i + 1) % 3]
++        if any(_segment_intersects_triangle(pa, pb, bt) for bt in box_tris):
++            return True
++    # Any box edge intersects the triangle.
++    c = _aabb_corners(lo, hi)
++    edges_idx = (
++        (0, 1), (2, 3), (4, 5), (6, 7),
++        (0, 2), (1, 3), (4, 6), (5, 7),
++        (0, 4), (1, 5), (2, 6), (3, 7),
++    )
++    return any(_segment_intersects_triangle(c[i], c[j], tri) for i, j in edges_idx)
++
++
++def _oracle_seg_seg_dist(a: Vec3, b: Vec3, c: Vec3, d: Vec3) -> float:
++    """Independent clamped 2D quadratic minimization for segment-segment distance."""
++    u = _vsub(b, a)
++    v = _vsub(d, c)
++    w = _vsub(a, c)
++    uu, uv, vv = _vdot(u, u), _vdot(u, v), _vdot(v, v)
++    uw, vw = _vdot(u, w), _vdot(v, w)
++    # Candidate pairs (s, t) in [0,1]^2: interior stationary point + 4 boundary edges.
++    pairs: list[tuple[float, float]] = [(0.0, 0.0), (0.0, 1.0), (1.0, 0.0), (1.0, 1.0)]
++    det = uu * vv - uv * uv
++    if det > 1e-24:
++        si = (uv * vw - vv * uw) / det
++        ti = (uu * vw - uv * uw) / det
++        if 0.0 <= si <= 1.0 and 0.0 <= ti <= 1.0:
++            pairs.append((si, ti))
++    if vv > 1e-24:
++        pairs.append((0.0, max(0.0, min(1.0, vw / vv))))
++        pairs.append((1.0, max(0.0, min(1.0, (vw + uv) / vv))))
++    if uu > 1e-24:
++        pairs.append((max(0.0, min(1.0, -uw / uu)), 0.0))
++        pairs.append((max(0.0, min(1.0, (uv - uw) / uu)), 1.0))
++    best_sq = math.inf
++    for s, t in pairs:
++        pa = _vadd(a, _vmul(u, s))
++        pb = _vadd(c, _vmul(v, t))
++        best_sq = min(best_sq, _vdist_sq(pa, pb))
++    return math.sqrt(max(0.0, best_sq))
++
++
++def _oracle_seg_pierces_tri(a: Vec3, b: Vec3, tri: Tri3) -> bool:
++    """Independent plane-intersection + signed area barycentric test for segment vs triangle."""
++    v0, v1, v2 = tri
++    n = _vcross(_vsub(v1, v0), _vsub(v2, v0))
++    n2 = _vdot(n, n)
++    if n2 <= 1e-24:
++        return False
++    da = _vdot(_vsub(a, v0), n)
++    db = _vdot(_vsub(b, v0), n)
++    denom = da - db
++    if abs(denom) <= 1e-18:
++        return False
++    t = da / denom
++    if t < -_GEOM_TOL or t > 1.0 + _GEOM_TOL:
++        return False
++    p = _vadd(a, _vmul(_vsub(b, a), t))
++    c0 = _vdot(_vcross(_vsub(v1, v0), _vsub(p, v0)), n)
++    c1 = _vdot(_vcross(_vsub(v2, v1), _vsub(p, v1)), n)
++    c2 = _vdot(_vcross(_vsub(v0, v2), _vsub(p, v2)), n)
++    eps = 1e-9 * n2
++    return c0 >= -eps and c1 >= -eps and c2 >= -eps
++
++
++def _oracle_seg_tri_dist(a: Vec3, b: Vec3, tri: Tri3) -> float:
++    if _oracle_seg_pierces_tri(a, b, tri):
++        return 0.0
++    v0, v1, v2 = tri
++    return min(
++        _oracle_point_dist_to_tri_bruteforce(a, tri),
++        _oracle_point_dist_to_tri_bruteforce(b, tri),
++        _oracle_seg_seg_dist(a, b, v0, v1),
++        _oracle_seg_seg_dist(a, b, v1, v2),
++        _oracle_seg_seg_dist(a, b, v2, v0),
++    )
++
++
++def _oracle_pt_in_cone_tan(p: Vec3, apex: Vec3, axis: Vec3, length: float, half_angle: float) -> bool:
++    """Independent tangent-based point-in-cone predicate."""
++    rel = _vsub(p, apex)
++    h = _vdot(rel, axis)
++    if h < -_GEOM_TOL or h > length + _GEOM_TOL:
++        return False
++    axial = _vmul(axis, h)
++    radial = _vsub(rel, axial)
++    return _vlen(radial) <= max(0.0, min(length, h)) * math.tan(half_angle) + _GEOM_TOL
++
++
++def _oracle_tri_cone_hit(tri: Tri3, apex: Vec3, axis: Vec3, length: float, half_angle: float) -> bool:
++    """Independent tangent-quadratic + plane-chord cone-triangle test."""
++    if any(_oracle_pt_in_cone_tan(p, apex, axis, length, half_angle) for p in tri):
++        return True
++    tan2 = math.tan(half_angle) ** 2
++    for i in range(3):
++        p0, p1 = tri[i], tri[(i + 1) % 3]
++        d0, dv = _vsub(p0, apex), _vsub(p1, p0)
++        h0, hd = _vdot(d0, axis), _vdot(dv, axis)
++        s_lo, s_hi = 0.0, 1.0
++        if abs(hd) > 1e-15:
++            u0, u1 = (-_GEOM_TOL - h0) / hd, (length + _GEOM_TOL - h0) / hd
++            s_lo, s_hi = max(0.0, min(u0, u1)), min(1.0, max(u0, u1))
++        elif h0 < -_GEOM_TOL or h0 > length + _GEOM_TOL:
++            continue
++        if s_lo > s_hi:
++            continue
++        # r^2(s) - h(s)^2 * tan^2 <= 0  where r^2 = ||d||^2 - h^2
++        a_q = (_vdot(dv, dv) - hd * hd) - tan2 * hd * hd
++        b_q = 2.0 * ((_vdot(d0, dv) - h0 * hd) - tan2 * h0 * hd)
++        c_q = (_vdot(d0, d0) - h0 * h0) - tan2 * h0 * h0
++        cand_s = [s_lo, s_hi]
++        if abs(a_q) > 1e-15:
++            sv = -b_q / (2.0 * a_q)
++            if s_lo <= sv <= s_hi:
++                cand_s.append(sv)
++            disc = b_q * b_q - 4.0 * a_q * c_q
++            if disc >= 0.0:
++                sq = math.sqrt(disc)
++                for sr in ((-b_q - sq) / (2.0 * a_q), (-b_q + sq) / (2.0 * a_q)):
++                    if s_lo <= sr <= s_hi:
++                        cand_s.append(sr)
++        elif abs(b_q) > 1e-15:
++            sr = -c_q / b_q
++            if s_lo <= sr <= s_hi:
++                cand_s.append(sr)
++        if any(_oracle_pt_in_cone_tan(_vadd(p0, _vmul(dv, s)), apex, axis, length, half_angle) for s in cand_s):
++            return True
++    base = _vadd(apex, _vmul(axis, length))
++    if _oracle_seg_pierces_tri(apex, base, tri):
++        return True
++    # Plane t == length intersection segment vs disk of radius length * tan(half_angle).
++    base_r = length * math.tan(half_angle)
++    ds = [_vdot(_vsub(p, base), axis) for p in tri]
++    if min(ds) <= _GEOM_TOL and max(ds) >= -_GEOM_TOL:
++        pts: list[Vec3] = []
++        for i in range(3):
++            pa, pb = tri[i], tri[(i + 1) % 3]
++            da, db = ds[i], ds[(i + 1) % 3]
++            if abs(da) <= _GEOM_TOL:
++                pts.append(pa)
++            if (da < -_GEOM_TOL and db > _GEOM_TOL) or (da > _GEOM_TOL and db < -_GEOM_TOL):
++                pts.append(_vadd(pa, _vmul(_vsub(pb, pa), da / (da - db))))
++        if len(pts) == 1 and _vlen(_vsub(pts[0], base)) <= base_r + _GEOM_TOL:
++            return True
++        if len(pts) == 2 and _oracle_seg_seg_dist(base, base, pts[0], pts[1]) <= base_r + _GEOM_TOL:
++            return True
++        if len(pts) >= 3 and _oracle_point_dist_to_tri_bruteforce(base, tri) <= base_r + _GEOM_TOL:
++            return True
++    return False
++
++
++def _oracle_aabb_hit(lo: Vec3, hi: Vec3, norm: dict[str, Any]) -> bool:
++    mode = norm["mode"]
++    if mode == "point":
++        p = norm["point"]
++        return all(lo[i] - _GEOM_TOL <= p[i] <= hi[i] + _GEOM_TOL for i in range(3))
++    if mode == "sphere":
++        c = norm["center"]
++        sq = 0.0
++        for i in range(3):
++            if c[i] < lo[i]:
++                sq += (lo[i] - c[i]) ** 2
++            elif c[i] > hi[i]:
++                sq += (c[i] - hi[i]) ** 2
++        return math.sqrt(sq) <= norm["radius"] + _GEOM_TOL
++    if mode == "box":
++        b_lo, b_hi = norm["min_pt"], norm["max_pt"]
++        return not any(hi[i] < b_lo[i] - _GEOM_TOL or lo[i] > b_hi[i] + _GEOM_TOL for i in range(3))
++    if mode == "capsule":
++        a, b = norm["start"], norm["end"]
++        r = norm["radius"] + _GEOM_TOL
++        if all(lo[i] - _GEOM_TOL <= a[i] <= hi[i] + _GEOM_TOL for i in range(3)):
++            return True
++        if all(lo[i] - _GEOM_TOL <= b[i] <= hi[i] + _GEOM_TOL for i in range(3)):
++            return True
++        return any(_oracle_seg_tri_dist(a, b, bt) <= r for bt in _aabb_triangles(lo, hi))
++    if mode == "plane_slab":
++        o, n, h = norm["origin"], norm["normal"], norm["half_thickness"]
++        has_neg_ok = False
++        has_pos_ok = False
++        for corner in _aabb_corners(lo, hi):
++            s = _vdot(_vsub(corner, o), n)
++            if s <= h + _GEOM_TOL:
++                has_neg_ok = True
++            if s >= -h - _GEOM_TOL:
++                has_pos_ok = True
++        return has_neg_ok and has_pos_ok
++    if mode == "cone":
++        apex, axis, length, ha = norm["apex"], norm["axis"], norm["length"], norm["half_angle_rad"]
++        if all(lo[i] - _GEOM_TOL <= apex[i] <= hi[i] + _GEOM_TOL for i in range(3)):
++            return True
++        if any(_oracle_pt_in_cone_tan(c, apex, axis, length, ha) for c in _aabb_corners(lo, hi)):
++            return True
++        return any(_oracle_tri_cone_hit(bt, apex, axis, length, ha) for bt in _aabb_triangles(lo, hi))
++    raise SelectionError("UNSUPPORTED_KERNEL_MODE", f"Unhandled oracle mode {mode!r}")
++
++
++def _oracle_member_hit(member: dict[str, Any], norm: dict[str, Any]) -> bool:
++    mode = norm["mode"]
++    tris: list[Tri3] = [(tuple(t[0]), tuple(t[1]), tuple(t[2])) for t in member["triangles"]]  # type: ignore[misc]
++    if mode == "point":
++        sg = member.get("source_geometry")
++        if isinstance(sg, dict) and len(sg["poly"]) >= 3:
++            # Independent half-space check for convex polygons; fallback to ray cast otherwise.
++            ox, oz = float(sg["origin"][0]), float(sg["origin"][1])
++            yaw = float(sg["yaw"])
++            co, si = math.cos(yaw), math.sin(yaw)
++            p = norm["point"]
++            ax = co * (p[0] - ox) - si * (p[2] - oz)
++            ay = p[1]
++            az = si * (p[0] - ox) + co * (p[2] - oz)
++            z0, z1 = float(sg["z"][0]), float(sg["z"][1])
++            if az < z0 - _GEOM_TOL or az > z1 + _GEOM_TOL:
++                return False
++            # Compute signed polygon orientation and check all edge cross products for convex 2D poly.
++            poly = [(float(u), float(v)) for u, v in sg["poly"]]
++            signs = []
++            for i in range(len(poly)):
++                x1, y1 = poly[i]
++                x2, y2 = poly[(i + 1) % len(poly)]
++                signs.append((x2 - x1) * (ay - y1) - (y2 - y1) * (ax - x1))
++            if all(s >= -_GEOM_TOL for s in signs) or all(s <= _GEOM_TOL for s in signs):
++                return True
++            return _point_in_closed_prism(p, sg)
++        return any(_oracle_point_dist_to_tri_bruteforce(norm["point"], tri) <= _GEOM_TOL for tri in tris)
++    if mode == "sphere":
++        return any(
++            _oracle_point_dist_to_tri_bruteforce(norm["center"], tri) <= norm["radius"] + _GEOM_TOL
++            for tri in tris
++        )
++    if mode == "box":
++        return any(_oracle_tri_intersects_box(tri, norm["min_pt"], norm["max_pt"]) for tri in tris)
++    if mode == "capsule":
++        a, b = norm["start"], norm["end"]
++        r = norm["radius"] + _GEOM_TOL
++        return any(_oracle_seg_tri_dist(a, b, tri) <= r for tri in tris)
++    if mode == "plane_slab":
++        o, n, h = norm["origin"], norm["normal"], norm["half_thickness"]
++        for tri in tris:
++            ds = [_vdot(_vsub(p, o), n) for p in tri]
++            if min(ds) <= h + _GEOM_TOL and max(ds) >= -h - _GEOM_TOL:
++                return True
++        return False
++    if mode == "cone":
++        return any(
++            _oracle_tri_cone_hit(tri, norm["apex"], norm["axis"], norm["length"], norm["half_angle_rad"])
++            for tri in tris
++        )
++    raise SelectionError("UNSUPPORTED_KERNEL_MODE", f"Unhandled oracle mode {mode!r}")
++
++
++def evaluate_selection_oracle(dataset: dict[str, Any], spec: dict[str, Any]) -> dict[str, Any]:
++    """Independent oracle returning broadphase and narrowphase member ID sets."""
++    validate_dataset(dataset)
++    norm = validate_kernel_spec(spec)
++    aabb_ids: list[str] = []
++    mesh_ids: list[str] = []
++    for m in dataset["members"]:
++        lo = tuple(float(x) for x in m["aabb_lo"])
++        hi = tuple(float(x) for x in m["aabb_hi"])
++        if _oracle_aabb_hit(lo, hi, norm):  # type: ignore[arg-type]
++            aabb_ids.append(m["member_id"])
++            if _oracle_member_hit(m, norm):
++                mesh_ids.append(m["member_id"])
++    return {
++        "aabb_candidate_ids": sorted(aabb_ids),
++        "mesh_hit_ids": sorted(mesh_ids),
++    }
++
++
++def _make_default_specs_for_dataset(ds: dict[str, Any]) -> list[dict[str, Any]]:
++    xs = [x for m in ds["members"] for x in (m["aabb_lo"][0], m["aabb_hi"][0])]
++    ys = [y for m in ds["members"] for y in (m["aabb_lo"][1], m["aabb_hi"][1])]
++    zs = [z for m in ds["members"] for z in (m["aabb_lo"][2], m["aabb_hi"][2])]
++    cx, cy, cz = 0.5 * (min(xs) + max(xs)), 0.5 * (min(ys) + max(ys)), 0.5 * (min(zs) + max(zs))
++    return [
++        {"mode": "point", "skill_label": "probe_a", "point": [cx, cy, cz], "duration_s": 0.5},
++        {"mode": "sphere", "skill_label": "pulse_a", "center": [cx + 6.0, cy, cz + 4.0], "radius": 4.2, "duration_s": 0.8},
++        {"mode": "box", "skill_label": "vol_a", "min_pt": [cx - 3.0, cy - 2.0, cz - 3.0], "max_pt": [cx + 3.0, cy + 4.0, cz + 3.0], "duration_s": 1.0},
++        {"mode": "capsule", "skill_label": "band_a", "start": [max(xs) - 0.5, min(ys) + 4.0, cz - 5.0], "end": [max(xs) - 0.5, min(ys) + 12.0, cz + 5.0], "radius": 0.75, "duration_s": 0.4},
++        {"mode": "plane_slab", "skill_label": "slice_a", "origin": [cx, cy, cz], "normal": [0.0, 1.0, 0.2], "half_thickness": 0.6, "duration_s": 0.6},
++        {"mode": "cone", "skill_label": "fan_a", "apex": [max(xs) + 1.5, min(ys) + 6.0, cz], "axis": [-1.0, 0.1, 0.0], "length": 10.0, "half_angle_rad": 0.42, "duration_s": 0.7},
++    ]
++
++
++def run_vw453_acceptance(*, repo_root: Path | str = REPO_ROOT_DEFAULT, seeds: tuple[int, ...] = (11, 17)) -> dict[str, Any]:
++    """Run full two-seed real R3 selection verification + independent oracle + CPU timing."""
++    per_seed: dict[str, Any] = {}
++    timings_ms: list[float] = []
++    total_member_queries = 0
++    total_discrepancies = 0
++
++    for seed in seeds:
++        with tempfile.TemporaryDirectory(prefix=f"vw453_s{seed}_") as td:
++            cap = capture_r3_building(repo_root=repo_root, out_dir=td, seed=seed, building_id="nw_01")
++            ds, r3_sum = load_verified_r3_dataset(td, repo_root=repo_root, verify_generator=True)
++            mode_results: dict[str, Any] = {}
++            for spec in _make_default_specs_for_dataset(ds):
++                res = query_selection_kernel(ds, spec)
++                orc = evaluate_selection_oracle(ds, spec)
++                aabb_diff = len(set(res["aabb_candidate_ids"]) ^ set(orc["aabb_candidate_ids"]))
++                mesh_diff = len(set(res["mesh_hit_ids"]) ^ set(orc["mesh_hit_ids"]))
++                total_discrepancies += aabb_diff + mesh_diff
++                total_member_queries += res["queried_member_count"]
++                timings_ms.append(res["wall_ms"])
++                mode_results[spec["mode"]] = {
++                    "aabb_candidate_count": res["aabb_candidate_count"],
++                    "mesh_hit_count": res["mesh_hit_count"],
++                    "broadphase_only_fp_count": res["broadphase_only_fp_count"],
++                    "untouched_member_count": res["untouched_member_count"],
++                    "aabb_oracle_diff": aabb_diff,
++                    "mesh_oracle_diff": mesh_diff,
++                    "wall_ms": res["wall_ms"],
++                    "selection_sha256": res["selection_sha256"],
++                }
++            per_seed[str(seed)] = {
++                "record_bytes": cap["record_bytes"],
++                "record_sha256": cap["record_sha256"],
++                "source_bundle_sha256": cap["source_bundle_sha256"],
++                "member_count": r3_sum["member_count"],
++                "triangle_count": r3_sum["triangle_count"],
++                "modes": mode_results,
++            }
++
++    timings_sorted = sorted(timings_ms)
++    return {
++        "status": "OFFLINE_PREP_PASS" if total_discrepancies == 0 else "FAIL",
++        "supported_modes": list(SUPPORTED_MODES),
++        "total_member_queries": total_member_queries,
++        "total_oracle_discrepancies": total_discrepancies,
++        "cpu_query_ms": {
++            "p50": round(statistics.median(timings_sorted), 4) if timings_sorted else 0.0,
++            "max": round(max(timings_sorted), 4) if timings_sorted else 0.0,
++        },
++        "seeds": per_seed,
++        "wait_input": {
++            "live_gameplay_skills": "WAIT_INPUT",
++            "server_authoritative_collision": "WAIT_INPUT",
++            "native_gpu_render": "WAIT_INPUT",
++        },
++    }

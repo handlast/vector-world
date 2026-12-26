@@ -1,0 +1,1227 @@
+diff --git a/docs/research/VW-456-URBAN-COMPONENTS.md b/docs/research/VW-456-URBAN-COMPONENTS.md
+new file mode 100644
+index 0000000..13a9a3b
+--- /dev/null
++++ b/docs/research/VW-456-URBAN-COMPONENTS.md
+@@ -0,0 +1,43 @@
++# VW-456｜一栋真实都市构件破碎后的独立复验门槛（REVISE 返工替换补丁）
++
++- **状态**：`OFFLINE_PREP`（只读离线 `A1 -> B -> A2` 模型复验门槛；生产 `world_game.py`、实时物理破坏、玩家穿行与原生 GPU/像素均为 `WAIT_INPUT`）
++- **固定基线**：`handlast/vector-world` `9b03fe4767bcee809bf2a7d79878bca23d84a215`
++- **补丁说明**：历史邮件 `.patch` 附件不在当前工作区，本交付为基于基线 `9b03fe4767bcee809bf2a7d79878bca23d84a215` 的干净、独立、自包含替换离线补丁，仅新增 `tools/vw_urban_components_456/`、`tests/test_vw_urban_components_456.py`、`docs/research/VW-456-URBAN-COMPONENTS.md`，零跨包依赖，零修改现有文件或 `world_game.py`。另外核实：任务书提及的 `VW-156` 在基线 `9b03fe4767bcee809bf2a7d79878bca23d84a215` 中不存在；本实现复用已入库 R3 `tools/vw_toolchain/` 及 `docs/VW-138`、`docs/VW-140`、`docs/VW-141`、`docs/VW-143` 的既有约束。
++
++## 1. 返工修复对照（12月25日 20:04 复验意见）
++
++| 20:04 指出的缺陷 | 本次替换补丁阻断机制 | 对应测试 |
++| --- | --- | --- |
++| 复用 A1 冒充 A2 | 禁止相同对象、相同解析目录；强制独立 `capture_receipt.json`、唯一 `run_token`、唯一 `label`、互不相交的磁盘文件 inode `(st_dev, st_ino)`（拦截硬链接复用） | `test_02` |
++| 磁盘伪 `record` 改 `role`/`world`/`revision`/`geometry` 并重签非法 `index`（如 `UINT32_MAX`）仍 PASS | 对 `A1`、`B`、`A2` 全部强制调用真实 R3 `tools.vw_toolchain.ir_validator.validate_record_dir(..., verify_generator=True)` 核对 8 源文件 SHA/git blob、独立 Node 生成器绑定与合法 `index < vertex_count`；并额外强制三者匹配预期 `world_id`/`scene_revision`/`building_id`/`source_bundle_sha256` | `test_03` |
++| `B` 错源 / 空 / 仅改摘要 | 强制非空（成员/顶点/三角/7 缓冲字节均 `>0`）、同源 `source_bundle_sha256`、逐缓冲原始字节与成员集合核验 `B` 与 `A1` 存在真实几何/结构差异 | `test_04` |
++| 全伪空 `A` | `EMPTY_MEMBER_BATCH` / `EMPTY_RECORD` / 正体积门禁逐构件拒绝空集合 | `test_04` |
++| 仅比较总量（异 ID、负体积、重复 ID、无 ID、旁路改邻件、旧槽位、LOD 复活、跨帧/跨区） | `validate_aba_gate` 逐成员逐字段 + 全 7 缓冲逐字节核对 `A1 == A2`；`validate_local_demolition_stage` 覆盖 `glass`/`concrete`/`metal` 三类构件及 `point`/`line_band`/`plane_cut`/`box_volume` 四类抽象域，严格阻断异 ID、负/零体积、重复 ID、空 ID、未命中邻件改动、错 `cut_role`、禁用 `slot_index` 持久（VW-141）、远景 LOD 复活（VW-143）、跨帧/跨区与权威反写 | `test_01`, `test_05` |
++
++## 2. 真实独立 `A1 -> B -> A2` 数据（基线 R3 `nw_01`）
++
++- 共享 `source_bundle_sha256`：`2f1341e4ac6e6bbb15a0a94b0d62c11138b11c6f1fd08bdb3ab033ec548a7bb0`
++- `A1`（`seed=11`）：387 构件 / 9288 顶点 / 4644 三角形 / 体积 `5312.103123 m³` / 7 缓冲 `631584` B / `record.json` `697900` B / SHA256 `3bb9c72c22e633b39abfba5e4626b2fdffb0bf48bab9dfd6eb56386a08991b0c`
++- `B`（`seed=17`）：578 构件 / 13872 顶点 / 6936 三角形 / 体积 `7767.763942 m³` / 7 缓冲 `943296` B / `record.json` `1041319` B / SHA256 `c4de17d0e8e51fbad7f1da771a8acc64611fca6b77ad0d8af3d4489d72b4f410`；7 个二进制缓冲全部与 `A1` 存在真实差异。
++- `A2`（独立重新采集 `seed=11`）：全部 7 缓冲原始字节与 `record.json` SHA256 与 `A1` 完全一致，且 `run_token`、目录与文件 inode 均互不相同。
++- 局部拆解阶段验证：4 个受作用构件（覆盖 `concrete`/`glass`/`metal` 与 `point`/`line_band`/`plane_cut`/`box_volume`）、383 个未受作用构件、12 个唯一子体 ID、体积守恒最大误差 `0.0 m³`。
++
++## 3. 已登记的既有接入缺口（诚实只读）
++
++1. `VW-156` 不存在于基线 `9b03fe4767bcee809bf2a7d79878bca23d84a215`。
++2. `web/tw-buildings/city/bake.mjs` 的 `bakeSector.apply` 缺少 `destroyedMembers` 过滤（引自 VW-143）。
++3. 都市预览 `occluders` / 阴影 / AO 无按构件增量失效 API（引自 VW-138/143）。
++4. 尚未将 R3 都市构件接入 `engine/world_game.py`。
++5. 本地文件收据 `capture_receipt.json` 无外部硬件签名：若攻击者同时拥有整个本地目录写权限并同时伪造全套文件与收据，本工具不提供异机防篡改证明（与 R3 文档边界一致）。
++
++## 4. 复跑命令
++
++```sh
++python3 -B -m tools.vw_urban_components_456
++python3 -B -m unittest tests/test_vw_urban_components_456.py -v
++```
++
++## 5. 边界、未验证项与回退
++
++- **未验证（`WAIT_INPUT`）**：`production_world_game_integration`、`live_physics_destruction`、`player_traversal_through_breach`、`native_gpu_and_presented_pixels`。
++- **回退**：删除 `tools/vw_urban_components_456/`、`tests/test_vw_urban_components_456.py`、`docs/research/VW-456-URBAN-COMPONENTS.md` 即可 100% 回到基线 `9b03fe4767bcee809bf2a7d79878bca23d84a215`。
+diff --git a/tests/test_vw_urban_components_456.py b/tests/test_vw_urban_components_456.py
+new file mode 100644
+index 0000000..8e674d1
+--- /dev/null
++++ b/tests/test_vw_urban_components_456.py
+@@ -0,0 +1,339 @@
++"""Comprehensive positive + fail-closed negative test suite for VW-456."""
++
++from __future__ import annotations
++
++import copy
++import hashlib
++import json
++import os
++import shutil
++import struct
++import tempfile
++import unittest
++from pathlib import Path
++
++from tools.vw_urban_components_456 import (
++    GateError,
++    build_local_demolition_stage,
++    capture_independent_run,
++    run_vw456_acceptance,
++    validate_aba_gate,
++    validate_local_demolition_stage,
++)
++
++REPO_ROOT = Path(__file__).resolve().parents[1]
++
++
++def _resign_receipt(run_dir: Path) -> None:
++    rec_path = run_dir / "record.json"
++    raw_rec = rec_path.read_bytes()
++    rec = json.loads(raw_rec.decode("utf-8"))
++    rcpt_path = run_dir / "capture_receipt.json"
++    rcpt = json.loads(rcpt_path.read_text(encoding="utf-8"))
++    rcpt["record_sha256"] = hashlib.sha256(raw_rec).hexdigest()
++    rcpt["record_bytes"] = len(raw_rec)
++    rcpt["world_id"] = rec["world_id"]
++    rcpt["scene_revision"] = rec["scene_revision"]
++    rcpt["building_id"] = rec["building_id"]
++    rcpt["seed"] = rec["seed"]
++    rcpt["source_bundle_sha256"] = rec["source_bundle_sha256"]
++    rcpt["resolved_out_dir"] = str(run_dir.resolve())
++    inodes = {"record.json": [os.stat(rec_path).st_dev, os.stat(rec_path).st_ino]}
++    digests = {}
++    for bname, meta in rec["buffers"].items():
++        bp = run_dir / meta["path"]
++        digests[bname] = hashlib.sha256(bp.read_bytes()).hexdigest()
++        inodes[meta["path"]] = [os.stat(bp).st_dev, os.stat(bp).st_ino]
++    rcpt["buffer_digests"] = digests
++    rcpt["file_inodes"] = inodes
++    rcpt_path.write_text(json.dumps(rcpt, indent=2) + "\n", encoding="utf-8")
++
++
++class TestVW456OneBuildingDemolitionGate(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls) -> None:
++        cls._td = tempfile.TemporaryDirectory(prefix="vw456_test_")
++        cls.base = Path(cls._td.name)
++        cls.a1_dir = cls.base / "A1"
++        cls.b_dir = cls.base / "B"
++        cls.a2_dir = cls.base / "A2"
++        capture_independent_run(repo_root=REPO_ROOT, out_dir=cls.a1_dir, label="A1", seed=11, building_id="nw_01")
++        capture_independent_run(repo_root=REPO_ROOT, out_dir=cls.b_dir, label="B", seed=17, building_id="nw_01")
++        capture_independent_run(repo_root=REPO_ROOT, out_dir=cls.a2_dir, label="A2", seed=11, building_id="nw_01")
++        cls.gate_ok = validate_aba_gate(cls.a1_dir, cls.b_dir, cls.a2_dir, repo_root=REPO_ROOT)
++        cls.rec_a1, cls.buf_a1, cls.sum_a1 = cls.gate_ok["_verified_a1"]
++        cls.stage_ok = build_local_demolition_stage(cls.rec_a1, cls.buf_a1)
++
++    @classmethod
++    def tearDownClass(cls) -> None:
++        cls._td.cleanup()
++
++    def _assert_gate_err(self, fn, expected_codes: tuple[str, ...]) -> None:
++        with self.assertRaises(GateError) as ctx:
++            fn()
++        self.assertIn(ctx.exception.code, expected_codes, f"Unexpected error: {ctx.exception}")
++
++    def test_01_full_independent_aba_and_local_stage_pass(self) -> None:
++        self.assertTrue(self.gate_ok["ok"])
++        self.assertEqual(self.gate_ok["A1"]["member_count"], 387)
++        self.assertEqual(self.gate_ok["A1"]["triangle_count"], 4644)
++        self.assertEqual(self.gate_ok["A1"]["total_binary_bytes"], 631584)
++        self.assertEqual(self.gate_ok["B"]["member_count"], 578)
++        self.assertEqual(self.gate_ok["B"]["triangle_count"], 6936)
++        self.assertEqual(self.gate_ok["A1"]["record_sha256"], self.gate_ok["A2"]["record_sha256"])
++        self.assertNotEqual(self.gate_ok["A1"]["run_token"], self.gate_ok["A2"]["run_token"])
++        self.assertEqual(len(self.gate_ok["changed_buffers_in_b"]), 7)
++
++        st_val = validate_local_demolition_stage(self.stage_ok, self.rec_a1, self.buf_a1)
++        self.assertTrue(st_val["ok"])
++        self.assertEqual(st_val["roles_hit"], ["concrete", "glass", "metal"])
++        self.assertEqual(st_val["domains_hit"], ["box_volume", "line_band", "plane_cut", "point"])
++        self.assertLessEqual(st_val["max_volume_conservation_err_m3"], 1e-9)
++
++        full = run_vw456_acceptance(repo_root=REPO_ROOT)
++        self.assertEqual(full["status"], "OFFLINE_PREP_PASS")
++        self.assertEqual(full["wait_input"]["native_gpu_and_presented_pixels"], "WAIT_INPUT")
++
++    def test_02_reject_reused_a1_as_a2_directory_token_and_hardlink(self) -> None:
++        # 1) Same directory as A1
++        self._assert_gate_err(
++            lambda: validate_aba_gate(self.a1_dir, self.b_dir, self.a1_dir, repo_root=REPO_ROOT),
++            ("REUSED_A1_AS_A2",),
++        )
++        # 2) Copied directory keeping A1's run_token
++        copy_tok = self.base / "A2_same_token"
++        shutil.copytree(self.a1_dir, copy_tok)
++        rcpt = json.loads((copy_tok / "capture_receipt.json").read_text(encoding="utf-8"))
++        rcpt["resolved_out_dir"] = str(copy_tok.resolve())
++        inodes = {"record.json": [os.stat(copy_tok / "record.json").st_dev, os.stat(copy_tok / "record.json").st_ino]}
++        for rel in [m["path"] for m in self.rec_a1["buffers"].values()]:
++            inodes[rel] = [os.stat(copy_tok / rel).st_dev, os.stat(copy_tok / rel).st_ino]
++        rcpt["file_inodes"] = inodes
++        (copy_tok / "capture_receipt.json").write_text(json.dumps(rcpt, indent=2) + "\n", encoding="utf-8")
++        self._assert_gate_err(
++            lambda: validate_aba_gate(self.a1_dir, self.b_dir, copy_tok, repo_root=REPO_ROOT),
++            ("DUPLICATE_RUN_TOKEN",),
++        )
++        # 3) Hardlinked buffer file sharing A1 inode with fresh run_token
++        hl_dir = self.base / "A2_hardlink"
++        hl_dir.mkdir()
++        shutil.copy2(self.a1_dir / "record.json", hl_dir / "record.json")
++        (hl_dir / "buffers").mkdir()
++        for rel in [m["path"] for m in self.rec_a1["buffers"].values()]:
++            os.link(self.a1_dir / rel, hl_dir / rel)
++        shutil.copy2(self.a1_dir / "capture_receipt.json", hl_dir / "capture_receipt.json")
++        rcpt_hl = json.loads((hl_dir / "capture_receipt.json").read_text(encoding="utf-8"))
++        rcpt_hl["run_token"] = "A2:distinct_but_hardlinked"
++        rcpt_hl["label"] = "A2"
++        (hl_dir / "capture_receipt.json").write_text(json.dumps(rcpt_hl, indent=2) + "\n", encoding="utf-8")
++        _resign_receipt(hl_dir)
++        self._assert_gate_err(
++            lambda: validate_aba_gate(self.a1_dir, self.b_dir, hl_dir, repo_root=REPO_ROOT),
++            ("SHARED_FILE_INODE",),
++        )
++        # 4) Distinct token/inodes, copied A1 label
++        copy_lbl = self.base / "A2_same_label"
++        shutil.copytree(self.a1_dir, copy_lbl)
++        rcpt_l = json.loads((copy_lbl / "capture_receipt.json").read_text(encoding="utf-8"))
++        rcpt_l["run_token"] = "A2:distinct_token_stale_label"
++        (copy_lbl / "capture_receipt.json").write_text(json.dumps(rcpt_l, indent=2) + "\n", encoding="utf-8")
++        _resign_receipt(copy_lbl)
++        self._assert_gate_err(
++            lambda: validate_aba_gate(self.a1_dir, self.b_dir, copy_lbl, repo_root=REPO_ROOT),
++            ("DUPLICATE_RUN_LABEL",),
++        )
++
++    def test_03_reject_resigned_illegal_index_role_geometry_world_revision(self) -> None:
++        # 1) Re-signed UINT32_MAX index in A2!
++        bad_idx = self.base / "A2_resigned_uint32max"
++        shutil.copytree(self.a2_dir, bad_idx)
++        rec = json.loads((bad_idx / "record.json").read_text(encoding="utf-8"))
++        ip = bad_idx / rec["buffers"]["index"]["path"]
++        raw = bytearray(ip.read_bytes())
++        struct.pack_into("<I", raw, 0, 0xFFFFFFFF)
++        ip.write_bytes(raw)
++        rec["buffers"]["index"]["sha256"] = hashlib.sha256(raw).hexdigest()
++        (bad_idx / "record.json").write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
++        _resign_receipt(bad_idx)
++        self._assert_gate_err(
++            lambda: validate_aba_gate(self.a1_dir, self.b_dir, bad_idx, repo_root=REPO_ROOT),
++            ("INDEX_OUT_OF_RANGE",),
++        )
++
++        # 2) Re-signed tampered role in A2!
++        bad_role = self.base / "A2_resigned_role"
++        shutil.copytree(self.a2_dir, bad_role)
++        rec_r = json.loads((bad_role / "record.json").read_text(encoding="utf-8"))
++        rec_r["members"][0]["role"] = "concrete" if rec_r["members"][0]["role"] != "concrete" else "glass"
++        (bad_role / "record.json").write_text(json.dumps(rec_r, indent=2) + "\n", encoding="utf-8")
++        _resign_receipt(bad_role)
++        self._assert_gate_err(
++            lambda: validate_aba_gate(self.a1_dir, self.b_dir, bad_role, repo_root=REPO_ROOT),
++            ("ROLE_SEM_MISMATCH", "GENERATOR_BINDING_MISMATCH"),
++        )
++
++        # 3) Re-signed tampered world_id in A2!
++        bad_world = self.base / "A2_resigned_world"
++        shutil.copytree(self.a2_dir, bad_world)
++        rec_w = json.loads((bad_world / "record.json").read_text(encoding="utf-8"))
++        rec_w["world_id"] = "spoofed-world"
++        for m in rec_w["members"]:
++            m["world_id"] = "spoofed-world"
++        (bad_world / "record.json").write_text(json.dumps(rec_w, indent=2) + "\n", encoding="utf-8")
++        _resign_receipt(bad_world)
++        self._assert_gate_err(
++            lambda: validate_aba_gate(self.a1_dir, self.b_dir, bad_world, repo_root=REPO_ROOT),
++            ("WORLD_MISMATCH",),
++        )
++
++        # 4) Re-signed tampered scene_revision in A2!
++        bad_rev = self.base / "A2_resigned_rev"
++        shutil.copytree(self.a2_dir, bad_rev)
++        rec_v = json.loads((bad_rev / "record.json").read_text(encoding="utf-8"))
++        rec_v["scene_revision"] = 999
++        for m in rec_v["members"]:
++            m["scene_revision"] = 999
++        (bad_rev / "record.json").write_text(json.dumps(rec_v, indent=2) + "\n", encoding="utf-8")
++        _resign_receipt(bad_rev)
++        self._assert_gate_err(
++            lambda: validate_aba_gate(self.a1_dir, self.b_dir, bad_rev, repo_root=REPO_ROOT),
++            ("REVISION_MISMATCH",),
++        )
++
++        # 5) Re-signed tampered position geometry in A2!
++        bad_geo = self.base / "A2_resigned_geo"
++        shutil.copytree(self.a2_dir, bad_geo)
++        rec_g = json.loads((bad_geo / "record.json").read_text(encoding="utf-8"))
++        pp = bad_geo / rec_g["buffers"]["position"]["path"]
++        praw = bytearray(pp.read_bytes())
++        old_x = struct.unpack_from("<f", praw, 0)[0]
++        struct.pack_into("<f", praw, 0, old_x + 1.0)
++        pp.write_bytes(praw)
++        rec_g["buffers"]["position"]["sha256"] = hashlib.sha256(praw).hexdigest()
++        (bad_geo / "record.json").write_text(json.dumps(rec_g, indent=2) + "\n", encoding="utf-8")
++        _resign_receipt(bad_geo)
++        self._assert_gate_err(
++            lambda: validate_aba_gate(self.a1_dir, self.b_dir, bad_geo, repo_root=REPO_ROOT),
++            ("BAKED_SOURCE_GEOMETRY_MISMATCH", "DEGENERATE_BAKED_TRIANGLE", "BAKED_NORMAL_MISMATCH"),
++        )
++
++    def test_04_reject_bad_b_and_fake_empty_a(self) -> None:
++        # 1) Fake empty A1
++        empty_a = self.base / "A1_empty"
++        shutil.copytree(self.a1_dir, empty_a)
++        rec_e = json.loads((empty_a / "record.json").read_text(encoding="utf-8"))
++        rec_e["members"] = []
++        (empty_a / "record.json").write_text(json.dumps(rec_e, indent=2) + "\n", encoding="utf-8")
++        _resign_receipt(empty_a)
++        self._assert_gate_err(
++            lambda: validate_aba_gate(empty_a, self.b_dir, self.a2_dir, repo_root=REPO_ROOT),
++            ("EMPTY_MEMBER_BATCH", "EMPTY_RECORD"),
++        )
++
++        # 2) Empty B
++        empty_b = self.base / "B_empty"
++        shutil.copytree(self.b_dir, empty_b)
++        rec_be = json.loads((empty_b / "record.json").read_text(encoding="utf-8"))
++        rec_be["members"] = []
++        (empty_b / "record.json").write_text(json.dumps(rec_be, indent=2) + "\n", encoding="utf-8")
++        _resign_receipt(empty_b)
++        self._assert_gate_err(
++            lambda: validate_aba_gate(self.a1_dir, empty_b, self.a2_dir, repo_root=REPO_ROOT),
++            ("EMPTY_MEMBER_BATCH", "EMPTY_RECORD"),
++        )
++
++        # 3) B with wrong source_bundle_sha256
++        wrong_src_b = self.base / "B_wrong_source"
++        shutil.copytree(self.b_dir, wrong_src_b)
++        rec_ws = json.loads((wrong_src_b / "record.json").read_text(encoding="utf-8"))
++        rec_ws["source_bundle_sha256"] = "f" * 64
++        (wrong_src_b / "record.json").write_text(json.dumps(rec_ws, indent=2) + "\n", encoding="utf-8")
++        _resign_receipt(wrong_src_b)
++        self._assert_gate_err(
++            lambda: validate_aba_gate(self.a1_dir, wrong_src_b, self.a2_dir, repo_root=REPO_ROOT),
++            ("SOURCE_HASH_MISMATCH",),
++        )
++
++        # 4) B identical to A1 (same seed=11 re-captured; digest-only spoof fails because raw bytes match!)
++        dup_b = self.base / "B_same_as_A1"
++        capture_independent_run(repo_root=REPO_ROOT, out_dir=dup_b, label="B_fake", seed=11, building_id="nw_01")
++        self._assert_gate_err(
++            lambda: validate_aba_gate(self.a1_dir, dup_b, self.a2_dir, repo_root=REPO_ROOT, b_seed=11),
++            ("B_NOT_DISTINCT_FROM_A1",),
++        )
++
++    def test_05_reject_all_eight_local_demolition_stage_defects(self) -> None:
++        # 1) Different ID with equal totals
++        bad_id = copy.deepcopy(self.stage_ok)
++        bad_id["affected"][0]["member_id"] = "nw_01/nonexistent_swap"
++        self._assert_gate_err(
++            lambda: validate_local_demolition_stage(bad_id, self.rec_a1, self.buf_a1),
++            ("UNKNOWN_MEMBER_ID",),
++        )
++        # 2) Negative volume (even if sum matched!)
++        neg_vol = copy.deepcopy(self.stage_ok)
++        orig_v = neg_vol["affected"][0]["original_volume_m3"]
++        neg_vol["affected"][0]["shards"][0]["volume_m3"] = -1.0
++        neg_vol["affected"][0]["shards"][1]["volume_m3"] = orig_v - neg_vol["affected"][0]["kept_residual"]["volume_m3"] + 1.0
++        self._assert_gate_err(
++            lambda: validate_local_demolition_stage(neg_vol, self.rec_a1, self.buf_a1),
++            ("NONPOSITIVE_VOLUME",),
++        )
++        # 3) Duplicate shard ID
++        dup_id = copy.deepcopy(self.stage_ok)
++        dup_id["affected"][0]["shards"][1]["shard_id"] = dup_id["affected"][0]["shards"][0]["shard_id"]
++        self._assert_gate_err(
++            lambda: validate_local_demolition_stage(dup_id, self.rec_a1, self.buf_a1),
++            ("DUPLICATE_OR_MISSING_ID",),
++        )
++        # 4) Missing / blank ID
++        miss_id = copy.deepcopy(self.stage_ok)
++        miss_id["affected"][0]["member_id"] = ""
++        self._assert_gate_err(
++            lambda: validate_local_demolition_stage(miss_id, self.rec_a1, self.buf_a1),
++            ("MISSING_MEMBER_ID",),
++        )
++        # 5) Collateral edit to untouched member
++        col_edit = copy.deepcopy(self.stage_ok)
++        col_edit["unaffected"][0]["volume_m3"] *= 0.99
++        self._assert_gate_err(
++            lambda: validate_local_demolition_stage(col_edit, self.rec_a1, self.buf_a1),
++            ("COLLATERAL_VOLUME_EDIT",),
++        )
++        # 6) Forbidden raw slot persistence (VW-141)
++        slot_bad = copy.deepcopy(self.stage_ok)
++        slot_bad["collision_candidate_view"]["slot_index"] = 42
++        self._assert_gate_err(
++            lambda: validate_local_demolition_stage(slot_bad, self.rec_a1, self.buf_a1),
++            ("FORBIDDEN_SLOT_PERSISTENCE",),
++        )
++        # 7) Far LOD resurrection (VW-143)
++        lod_bad = copy.deepcopy(self.stage_ok)
++        lod_bad["lod_far_contains_removed_member"] = True
++        self._assert_gate_err(
++            lambda: validate_local_demolition_stage(lod_bad, self.rec_a1, self.buf_a1),
++            ("LOD_RESURRECTION_FORBIDDEN",),
++        )
++        # 8) Cross-frame & cross-zone mismatch + authoritative writeback
++        xf_bad = copy.deepcopy(self.stage_ok)
++        xf_bad["eye_readout_view"]["frame_token"] = "frame-stale-0000"
++        self._assert_gate_err(
++            lambda: validate_local_demolition_stage(xf_bad, self.rec_a1, self.buf_a1),
++            ("CROSS_FRAME_MISMATCH",),
++        )
++        xz_bad = copy.deepcopy(self.stage_ok)
++        xz_bad["collision_candidate_view"]["zone_id"] = "zone-other"
++        self._assert_gate_err(
++            lambda: validate_local_demolition_stage(xz_bad, self.rec_a1, self.buf_a1),
++            ("CROSS_ZONE_MISMATCH",),
++        )
++        wr_bad = copy.deepcopy(self.stage_ok)
++        wr_bad["may_write_authoritative"] = True
++        self._assert_gate_err(
++            lambda: validate_local_demolition_stage(wr_bad, self.rec_a1, self.buf_a1),
++            ("AUTHORITY_WRITEBACK_FORBIDDEN",),
++        )
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/vw_urban_components_456/__init__.py b/tools/vw_urban_components_456/__init__.py
+new file mode 100644
+index 0000000..dc8934c
+--- /dev/null
++++ b/tools/vw_urban_components_456/__init__.py
+@@ -0,0 +1,24 @@
++"""VW-456: Read-only staged offline demolition acceptance gate (A1 -> B -> A2).
++
++Reuses baseline R3 `tools/vw_toolchain/` for real capture, full generator binding,
++and all 7 binary buffer + legal index checks. Strictly offline read-only; never
++modifies `world_game.py` or claims production/GPU/live-gameplay verification.
++"""
++
++from .gate import (
++    GateError,
++    build_local_demolition_stage,
++    capture_independent_run,
++    run_vw456_acceptance,
++    validate_aba_gate,
++    validate_local_demolition_stage,
++)
++
++__all__ = [
++    "GateError",
++    "build_local_demolition_stage",
++    "capture_independent_run",
++    "run_vw456_acceptance",
++    "validate_aba_gate",
++    "validate_local_demolition_stage",
++]
+diff --git a/tools/vw_urban_components_456/__main__.py b/tools/vw_urban_components_456/__main__.py
+new file mode 100644
+index 0000000..8425bbb
+--- /dev/null
++++ b/tools/vw_urban_components_456/__main__.py
+@@ -0,0 +1,17 @@
++"""CLI entrypoint for VW-456 offline one-building demolition acceptance gate."""
++
++from __future__ import annotations
++
++import json
++
++from .gate import run_vw456_acceptance
++
++
++def main() -> int:
++    result = run_vw456_acceptance()
++    print(json.dumps(result, indent=2, ensure_ascii=False))
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/vw_urban_components_456/gate.py b/tools/vw_urban_components_456/gate.py
+new file mode 100644
+index 0000000..b66abb1
+--- /dev/null
++++ b/tools/vw_urban_components_456/gate.py
+@@ -0,0 +1,774 @@
++"""Fail-closed one-building demolition staged offline acceptance gate (VW-456).
++
++Addresses every defect from the Dec 25 20:04 independent review:
++1. Executes real R3 `capture_building.mjs` into three isolated directories:
++   - A1 (`nw_01`, seed=11)
++   - B  (`nw_01`, seed=17 — genuinely distinct building state & geometry/buffers)
++   - A2 (`nw_01`, seed=11 — genuinely fresh independent re-capture; NEVER reuses A1
++         Python objects, directory paths, run tokens, or file inodes!)
++2. Calls real R3 `tools.vw_toolchain.ir_validator.validate_record_dir(..., verify_generator=True)`
++   on A1, B, AND A2 so even re-signed disk tampering (`UINT32_MAX` index, altered role,
++   altered geometry/UV/normal/aCol/aSem/triangle_member, fake empty A) is caught.
++3. Enforces cross-run identity & provenance binding:
++   - Matches `world_id`, `scene_revision`, `building_id`, and `source_bundle_sha256`.
++   - Verifies non-empty members/verts/tris/7 buffers and strictly positive prism volumes.
++   - Verifies per-member byte-exact & property-exact `A1 == A2` (never totals-only!).
++   - Verifies genuinely distinct `B != A1` (not digest-only tweak or copy).
++4. Enforces staged single-building local demolition candidate checks across 3+ roles
++   (`glass`, `concrete`, `metal`) and 4 abstract virtual domains (`point`, `line_band`,
++   `plane_cut`, `box_volume`): volume conservation, positive volumes, unique/non-empty
++   IDs, exact parent/role/world/revision, untouched neighbor preservation, VW-141
++   forbidden slot-index persistence ban, VW-143 LOD resurrection ban, and cross-frame /
++   cross-zone rejection.
++5. Strictly read-only offline model verification; production, native GPU, and live
++   player traversal/destruction remain `WAIT_INPUT`.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import math
++import os
++import subprocess
++import tempfile
++import uuid
++from pathlib import Path
++from time import perf_counter_ns, process_time_ns, time_ns
++from typing import Any
++
++from tools.vw_toolchain.adapters.base import canonical_json_bytes, detect_node_binary, sha256_bytes
++from tools.vw_toolchain.ir_validator import LoadedBuffers, ValidationError, validate_record_dir
++
++GATE_SCHEMA = "vw-456-one-building-demolition-gate-v2"
++GATE_VERSION = 2
++REPO_ROOT_DEFAULT = Path(__file__).resolve().parents[2]
++REQUIRED_BUFFERS: tuple[str, ...] = (
++    "position",
++    "normal",
++    "aCol",
++    "aUv",
++    "aSem",
++    "index",
++    "triangle_member",
++)
++REQUIRED_ROLES: tuple[str, ...] = ("glass", "concrete", "metal")
++REQUIRED_DOMAINS: tuple[str, ...] = ("point", "line_band", "plane_cut", "box_volume")
++FORBIDDEN_SLOT_KEYS: frozenset[str] = frozenset({
++    "slot",
++    "slot_id",
++    "slot_index",
++    "slot_start",
++    "slot_stop",
++    "glyph_index",
++    "glyph_indices",
++    "env_slot",
++    "env_index",
++    "raw_slot",
++})
++VOLUME_TOL = 1e-9
++
++
++class GateError(ValueError):
++    """Structured fail-closed error for VW-456 acceptance gate."""
++
++    def __init__(self, code: str, message: str):
++        self.code = code
++        super().__init__(f"{code}: {message}")
++
++
++def _req(cond: bool, code: str, message: str) -> None:
++    if not cond:
++        raise GateError(code, message)
++
++
++def _is_strict_int(v: Any) -> bool:
++    return type(v) is int
++
++
++def _is_finite_num(v: Any) -> bool:
++    return type(v) in (int, float) and math.isfinite(v)
++
++
++def _is_nonempty_str(v: Any) -> bool:
++    return type(v) is str and len(v) > 0 and v == v.strip()
++
++
++def _file_inode(path: Path) -> tuple[int, int]:
++    st = os.stat(path)
++    return (int(st.st_dev), int(st.st_ino))
++
++
++def _prism_volume_m3(sg: dict[str, Any], member_id: str) -> float:
++    poly = sg.get("poly")
++    z = sg.get("z")
++    _req(isinstance(poly, list) and len(poly) >= 3, "INVALID_GEOMETRY", f"Malformed poly on {member_id}")
++    _req(isinstance(z, list) and len(z) == 2 and all(_is_finite_num(x) for x in z),
++         "INVALID_GEOMETRY", f"Malformed z interval on {member_id}")
++    dz = float(z[1]) - float(z[0])
++    _req(dz > 0.0, "NONPOSITIVE_VOLUME", f"Member {member_id} has non-positive extrusion thickness {dz}")
++    area2 = 0.0
++    for i in range(len(poly)):
++        x1, y1 = float(poly[i][0]), float(poly[i][1])
++        x2, y2 = float(poly[(i + 1) % len(poly)][0]), float(poly[(i + 1) % len(poly)][1])
++        area2 += x1 * y2 - x2 * y1
++    vol = abs(0.5 * area2) * dz
++    _req(math.isfinite(vol) and vol > 0.0, "NONPOSITIVE_VOLUME", f"Member {member_id} volume={vol} must be > 0")
++    return vol
++
++
++def _reject_forbidden_slot_keys(obj: Any, path: str = "$") -> None:
++    if isinstance(obj, dict):
++        for k, v in obj.items():
++            if isinstance(k, str) and k.lower() in FORBIDDEN_SLOT_KEYS:
++                raise GateError("FORBIDDEN_SLOT_PERSISTENCE", f"Forbidden reusable slot key {k!r} at {path}.{k}")
++            _reject_forbidden_slot_keys(v, f"{path}.{k}")
++    elif isinstance(obj, list):
++        for i, item in enumerate(obj):
++            _reject_forbidden_slot_keys(item, f"{path}[{i}]")
++
++
++def capture_independent_run(
++    *,
++    repo_root: Path | str = REPO_ROOT_DEFAULT,
++    out_dir: Path | str,
++    label: str,
++    seed: int,
++    count: int = 1,
++    building_id: str = "nw_01",
++    world_id: str = "tw-city-tokyo",
++    scene_revision: int = 1,
++    node_bin: str | None = None,
++) -> dict[str, Any]:
++    """Capture one fresh, independent R3 building directory with a unique receipt."""
++    repo = Path(repo_root).resolve()
++    target = Path(out_dir).resolve()
++    _req(not (target / "record.json").exists(), "DIRECTORY_ALREADY_POPULATED",
++         f"Refusing to overwrite existing capture directory {target} for {label}")
++    target.mkdir(parents=True, exist_ok=True)
++    if node_bin is None:
++        node_bin, _ = detect_node_binary()
++    script = repo / "tools" / "vw_toolchain" / "capture_building.mjs"
++    _req(script.is_file(), "MISSING_R3_CAPTURE_SCRIPT", f"Missing {script}")
++
++    t_start_ns = time_ns()
++    w0, c0 = perf_counter_ns(), process_time_ns()
++    proc = subprocess.run(
++        [
++            node_bin, str(script),
++            "--repo-root", str(repo),
++            "--out-dir", str(target),
++            "--seed", str(seed),
++            "--count", str(count),
++            "--building-id", str(building_id),
++            "--scene-revision", str(scene_revision),
++            "--world-id", str(world_id),
++        ],
++        cwd=repo, capture_output=True, text=True, timeout=60.0,
++    )
++    wall_ms = round((perf_counter_ns() - w0) / 1e6, 3)
++    py_cpu_ms = round((process_time_ns() - c0) / 1e6, 3)
++    _req(proc.returncode == 0, "R3_CAPTURE_FAILED", proc.stderr.strip() or f"exit {proc.returncode}")
++    cap = json.loads(proc.stdout)
++
++    rec_path = target / "record.json"
++    record_bytes = rec_path.read_bytes()
++    actual_record_sha = sha256_bytes(record_bytes)
++    _req(actual_record_sha == cap["record_sha256"], "CAPTURE_SHA_MISMATCH", "record.json digest mismatch")
++    record = json.loads(record_bytes.decode("utf-8"))
++
++    file_inodes: dict[str, list[int]] = {"record.json": list(_file_inode(rec_path))}
++    buffer_digests: dict[str, str] = {}
++    for bname in REQUIRED_BUFFERS:
++        rel = record["buffers"][bname]["path"]
++        bp = target / rel
++        _req(bp.is_file(), "MISSING_BINARY_BUFFER", f"Missing buffer file {bp}")
++        raw = bp.read_bytes()
++        buffer_digests[bname] = sha256_bytes(raw)
++        file_inodes[rel] = list(_file_inode(bp))
++
++    receipt = {
++        "schema": "vw-456-capture-receipt-v1",
++        "label": label,
++        "run_token": f"{label}:{uuid.uuid4().hex}",
++        "captured_at_ns": t_start_ns,
++        "resolved_out_dir": str(target),
++        "world_id": world_id,
++        "scene_revision": scene_revision,
++        "seed": seed,
++        "district_count": count,
++        "building_id": building_id,
++        "source_bundle_sha256": cap["source_bundle_sha256"],
++        "record_sha256": actual_record_sha,
++        "record_bytes": len(record_bytes),
++        "buffer_digests": buffer_digests,
++        "file_inodes": file_inodes,
++        "node_version": cap.get("node_version"),
++        "node_cpu_ms": round(float(cap.get("cpu_ms", 0.0)), 3),
++        "wall_ms": wall_ms,
++        "wrapper_cpu_ms": py_cpu_ms,
++    }
++    receipt_path = target / "capture_receipt.json"
++    receipt_path.write_text(json.dumps(receipt, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
++    return receipt
++
++
++def _load_and_verify_single_run(
++    run_dir: Path | str,
++    *,
++    repo_root: Path,
++    expected_world_id: str,
++    expected_scene_revision: int,
++    expected_building_id: str,
++    expected_seed: int,
++    expected_count: int,
++    node_bin: str | None = None,
++) -> tuple[dict[str, Any], LoadedBuffers, dict[str, Any], dict[str, Any], dict[str, bytes]]:
++    d = Path(run_dir).resolve()
++    receipt_path = d / "capture_receipt.json"
++    _req(receipt_path.is_file(), "MISSING_CAPTURE_RECEIPT", f"Missing capture_receipt.json in {d}")
++    try:
++        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
++    except Exception as exc:
++        raise GateError("INVALID_CAPTURE_RECEIPT", f"Corrupt capture_receipt.json in {d}: {exc}") from exc
++
++    _req(isinstance(receipt, dict) and receipt.get("schema") == "vw-456-capture-receipt-v1",
++         "INVALID_CAPTURE_RECEIPT", f"Invalid capture receipt schema in {d}")
++    _req(_is_nonempty_str(receipt.get("run_token")), "INVALID_RUN_TOKEN", f"Missing run_token in {d}")
++    _req(_is_strict_int(receipt.get("captured_at_ns")), "INVALID_CAPTURE_RECEIPT", f"Missing captured_at_ns in {d}")
++    _req(receipt.get("resolved_out_dir") == str(d), "RECEIPT_PATH_MISMATCH",
++         f"Receipt resolved_out_dir {receipt.get('resolved_out_dir')!r} != actual {str(d)!r} (copied receipt/reuse?)")
++
++    # Full real R3 validation WITH independent generator binding and legal index bounds!
++    try:
++        record, buffers, r3_sum = validate_record_dir(
++            d,
++            repo_root=repo_root,
++            node_bin=node_bin,
++            verify_generator=True,
++        )
++    except ValidationError as exc:
++        raise GateError(exc.code, str(exc)) from exc
++
++    # Non-empty strict assertions (blocks fake empty A or empty B).
++    _req(len(record["members"]) > 0, "EMPTY_RECORD", f"{d} has zero members")
++    _req(r3_sum["vertex_count"] > 0 and r3_sum["triangle_count"] > 0, "EMPTY_RECORD",
++         f"{d} has empty geometry")
++    _req(set(buffers.digests.keys()) == set(REQUIRED_BUFFERS), "MISSING_BINARY_BUFFER",
++         f"{d} missing required binary buffer(s)")
++    for bname in REQUIRED_BUFFERS:
++        _req(buffers.byte_sizes[bname] > 0, "EMPTY_BINARY_BUFFER", f"{d} buffer {bname} is empty")
++
++    # World / revision / building / seed / count binding (blocks tampered world/revision/wrong source!).
++    _req(record["world_id"] == expected_world_id, "WORLD_MISMATCH",
++         f"{d} world_id {record['world_id']!r} != expected {expected_world_id!r}")
++    _req(record["scene_revision"] == expected_scene_revision, "REVISION_MISMATCH",
++         f"{d} scene_revision {record['scene_revision']!r} != expected {expected_scene_revision!r}")
++    _req(record["building_id"] == expected_building_id, "BUILDING_MISMATCH",
++         f"{d} building_id {record['building_id']!r} != expected {expected_building_id!r}")
++    _req(record["seed"] == expected_seed, "SEED_MISMATCH",
++         f"{d} seed {record['seed']!r} != expected {expected_seed!r}")
++    _req(record["district_count"] == expected_count, "DISTRICT_COUNT_MISMATCH",
++         f"{d} district_count {record['district_count']!r} != expected {expected_count!r}")
++
++    rec_bytes = (d / "record.json").read_bytes()
++    actual_rec_sha = sha256_bytes(rec_bytes)
++    _req(receipt.get("record_sha256") == actual_rec_sha, "RECEIPT_DIGEST_MISMATCH",
++         f"{d} receipt record_sha256 disagrees with disk record.json")
++    _req(receipt.get("world_id") == expected_world_id, "WORLD_MISMATCH", "Receipt world_id mismatch")
++    _req(receipt.get("scene_revision") == expected_scene_revision, "REVISION_MISMATCH", "Receipt revision mismatch")
++    _req(receipt.get("building_id") == expected_building_id, "BUILDING_MISMATCH", "Receipt building_id mismatch")
++    _req(receipt.get("seed") == expected_seed, "SEED_MISMATCH", "Receipt seed mismatch")
++    _req(receipt.get("source_bundle_sha256") == record["source_bundle_sha256"],
++         "SOURCE_HASH_MISMATCH", "Receipt source_bundle_sha256 mismatch")
++    _req(receipt.get("buffer_digests") == buffers.digests,
++         "RECEIPT_DIGEST_MISMATCH", "Receipt buffer_digests disagree with verified binary buffers")
++
++    # Verify raw binary bytes & collect inode fingerprints (blocks hardlink / reused file spoofing!).
++    raw_buffers: dict[str, bytes] = {}
++    actual_inodes: dict[str, tuple[int, int]] = {"record.json": _file_inode(d / "record.json")}
++    for bname in REQUIRED_BUFFERS:
++        rel = record["buffers"][bname]["path"]
++        bp = d / rel
++        raw_buffers[bname] = bp.read_bytes()
++        actual_inodes[rel] = _file_inode(bp)
++    receipt_inodes = receipt.get("file_inodes")
++    _req(isinstance(receipt_inodes, dict), "INVALID_CAPTURE_RECEIPT", "Missing file_inodes in receipt")
++    for rel, ino in actual_inodes.items():
++        _req(receipt_inodes.get(rel) == list(ino), "FILE_INODE_MISMATCH",
++             f"File {rel} inode changed since capture in {d}")
++
++    # Verify positive volume on EVERY single member prism!
++    member_volumes: dict[str, float] = {}
++    for m in record["members"]:
++        mid = m["member_id"]
++        member_volumes[mid] = _prism_volume_m3(m["source_geometry"], mid)
++    r3_sum["member_volumes_m3"] = member_volumes
++    r3_sum["total_volume_m3"] = sum(member_volumes.values())
++    r3_sum["record_sha256"] = actual_rec_sha
++    r3_sum["record_bytes"] = len(rec_bytes)
++    r3_sum["inodes"] = actual_inodes
++
++    return record, buffers, r3_sum, receipt, raw_buffers
++
++
++def _compare_members_exact(rec_a: dict[str, Any], rec_b: dict[str, Any]) -> None:
++    ma = rec_a["members"]
++    mb = rec_b["members"]
++    _req(len(ma) == len(mb), "A1_A2_MEMBER_COUNT_MISMATCH", f"{len(ma)} != {len(mb)}")
++    fields = (
++        "member_index", "member_id", "building_id", "world_id", "scene_revision",
++        "role", "sem_id", "color_hex", "albedo_linear", "emis", "room", "seed_val",
++        "lod_tier", "tier_local_index_range", "global_index_range", "triangle_range",
++        "triangle_count", "source_geometry", "baked_aabb", "provenance",
++    )
++    for i, (a, b) in enumerate(zip(ma, mb)):
++        for f in fields:
++            _req(a.get(f) == b.get(f), "A1_A2_MEMBER_MISMATCH",
++                 f"Member[{i}] ({a.get('member_id')}) field {f} differs between A1 and A2")
++
++
++def validate_aba_gate(
++    a1_dir: Path | str,
++    b_dir: Path | str,
++    a2_dir: Path | str,
++    *,
++    repo_root: Path | str = REPO_ROOT_DEFAULT,
++    world_id: str = "tw-city-tokyo",
++    scene_revision: int = 1,
++    building_id: str = "nw_01",
++    a_seed: int = 11,
++    b_seed: int = 17,
++    count: int = 1,
++    node_bin: str | None = None,
++) -> dict[str, Any]:
++    """Verify genuinely independent A1 -> B -> A2 directories with full R3 validation."""
++    repo = Path(repo_root).resolve()
++    pa1, pb, pa2 = Path(a1_dir).resolve(), Path(b_dir).resolve(), Path(a2_dir).resolve()
++
++    # Block directory reuse immediately!
++    _req(pa1 != pa2, "REUSED_A1_AS_A2", "A2 directory is identical to A1 directory")
++    _req(pa1 != pb and pb != pa2, "REUSED_RUN_DIRECTORY", "B directory must be distinct from A1 and A2")
++
++    rec_a1, buf_a1, sum_a1, rcpt_a1, raw_a1 = _load_and_verify_single_run(
++        pa1, repo_root=repo, expected_world_id=world_id, expected_scene_revision=scene_revision,
++        expected_building_id=building_id, expected_seed=a_seed, expected_count=count, node_bin=node_bin,
++    )
++    rec_b, buf_b, sum_b, rcpt_b, raw_b = _load_and_verify_single_run(
++        pb, repo_root=repo, expected_world_id=world_id, expected_scene_revision=scene_revision,
++        expected_building_id=building_id, expected_seed=b_seed, expected_count=count, node_bin=node_bin,
++    )
++    rec_a2, buf_a2, sum_a2, rcpt_a2, raw_a2 = _load_and_verify_single_run(
++        pa2, repo_root=repo, expected_world_id=world_id, expected_scene_revision=scene_revision,
++        expected_building_id=building_id, expected_seed=a_seed, expected_count=count, node_bin=node_bin,
++    )
++
++    # Block reused objects, tokens, or hardlinked files across A1/B/A2!
++    _req(rec_a1 is not rec_a2 and raw_a1 is not raw_a2, "REUSED_A1_AS_A2", "A1 and A2 share in-memory object")
++    tokens = {rcpt_a1["run_token"], rcpt_b["run_token"], rcpt_a2["run_token"]}
++    _req(len(tokens) == 3, "DUPLICATE_RUN_TOKEN", "A1, B, and A2 must each have a unique run_token")
++    labels = {rcpt_a1.get("label"), rcpt_b.get("label"), rcpt_a2.get("label")}
++    _req(len(labels) == 3 and all(_is_nonempty_str(lb) for lb in labels),
++         "DUPLICATE_RUN_LABEL", "A1, B, and A2 receipts must carry distinct non-empty labels")
++
++    a1_inos = set(sum_a1["inodes"].values())
++    b_inos = set(sum_b["inodes"].values())
++    a2_inos = set(sum_a2["inodes"].values())
++    _req(a1_inos.isdisjoint(a2_inos), "SHARED_FILE_INODE", "A1 and A2 share on-disk file inode(s)")
++    _req(a1_inos.isdisjoint(b_inos) and b_inos.isdisjoint(a2_inos), "SHARED_FILE_INODE",
++         "B shares on-disk file inode(s) with A1 or A2")
++
++    # Enforce same underlying source bundle across all three runs.
++    _req(
++        rec_a1["source_bundle_sha256"] == rec_b["source_bundle_sha256"] == rec_a2["source_bundle_sha256"],
++        "CROSS_SOURCE_MISMATCH", "source_bundle_sha256 differs across A1/B/A2",
++    )
++
++    # Verify byte-exact & per-member exact A1 == A2 across ALL 7 binary buffers!
++    _req(sum_a1["record_sha256"] == sum_a2["record_sha256"], "A1_A2_RECORD_MISMATCH",
++         "A1 and A2 record.json SHA256 disagree")
++    for bname in REQUIRED_BUFFERS:
++        _req(buf_a1.digests[bname] == buf_a2.digests[bname], "A1_A2_BUFFER_MISMATCH",
++             f"Buffer {bname} SHA256 differs between A1 and A2")
++        _req(raw_a1[bname] == raw_a2[bname], "A1_A2_BUFFER_MISMATCH",
++             f"Buffer {bname} raw bytes differ between A1 and A2")
++    _compare_members_exact(rec_a1, rec_a2)
++
++    # Verify B is genuinely distinct from A1 (not a digest-only spoof or identical copy!).
++    _req(sum_b["record_sha256"] != sum_a1["record_sha256"], "B_NOT_DISTINCT_FROM_A1",
++         "B record_sha256 equals A1")
++    a1_ids = {m["member_id"] for m in rec_a1["members"]}
++    b_ids = {m["member_id"] for m in rec_b["members"]}
++    buf_diffs = [bname for bname in REQUIRED_BUFFERS if raw_b[bname] != raw_a1[bname]]
++    _req(
++        len(buf_diffs) >= 1 and (a1_ids != b_ids or raw_b["position"] != raw_a1["position"]),
++        "B_NOT_DISTINCT_FROM_A1",
++        "B has no genuine member/geometry difference from A1",
++    )
++
++    return {
++        "ok": True,
++        "schema": GATE_SCHEMA,
++        "checks": {
++            "independent_directories": True,
++            "unique_run_tokens": True,
++            "disjoint_file_inodes": True,
++            "same_source_bundle_sha256": True,
++            "r3_generator_bound_all_three": True,
++            "all_positive_member_volumes": True,
++            "a1_equals_a2_record_sha256": True,
++            "a1_equals_a2_all_7_buffers_exact_bytes": True,
++            "a1_equals_a2_per_member_properties": True,
++            "b_genuinely_distinct_from_a1": True,
++        },
++        "changed_buffers_in_b": sorted(buf_diffs),
++        "A1": _run_summary_view(rec_a1, sum_a1, rcpt_a1),
++        "B": _run_summary_view(rec_b, sum_b, rcpt_b),
++        "A2": _run_summary_view(rec_a2, sum_a2, rcpt_a2),
++        "_verified_a1": (rec_a1, buf_a1, sum_a1),
++    }
++
++
++def _run_summary_view(rec: dict[str, Any], summ: dict[str, Any], rcpt: dict[str, Any]) -> dict[str, Any]:
++    return {
++        "run_token": rcpt["run_token"],
++        "world_id": rec["world_id"],
++        "scene_revision": rec["scene_revision"],
++        "building_id": rec["building_id"],
++        "seed": rec["seed"],
++        "member_count": summ["member_count"],
++        "vertex_count": summ["vertex_count"],
++        "triangle_count": summ["triangle_count"],
++        "total_volume_m3": round(summ["total_volume_m3"], 6),
++        "total_binary_bytes": summ["total_binary_bytes"],
++        "record_bytes": summ["record_bytes"],
++        "record_sha256": summ["record_sha256"],
++        "source_bundle_sha256": rec["source_bundle_sha256"],
++        "buffer_bytes": summ["buffer_bytes"],
++        "buffer_digests": summ["buffer_digests"],
++        "wall_ms": rcpt["wall_ms"],
++        "node_cpu_ms": rcpt["node_cpu_ms"],
++    }
++
++
++# ---------------------------------------------------------------------------
++# Staged single-building local demolition candidate contract (read-only)
++# ---------------------------------------------------------------------------
++
++def _member_slice_sha(record: dict[str, Any], buffers: LoadedBuffers, member: dict[str, Any]) -> str:
++    gs, ge = member["global_index_range"]
++    ts, te = member["triangle_range"]
++    h = hashlib.sha256()
++    h.update(f"{member['member_id']}|{member['role']}|{member['lod_tier']}|{gs}:{ge}\n".encode("utf-8"))
++    for tri in range(ts, te):
++        h.update(f"tm:{buffers.triangle_member[tri]}:".encode("ascii"))
++        for k in range(3):
++            vi = int(buffers.index[tri * 3 + k])
++            h.update(
++                f"{vi}:{buffers.position[vi*3]:.6f},{buffers.position[vi*3+1]:.6f},{buffers.position[vi*3+2]:.6f}|".encode("ascii")
++            )
++    return h.hexdigest()
++
++
++def build_local_demolition_stage(
++    record: dict[str, Any],
++    buffers: LoadedBuffers,
++    *,
++    frame_token: str = "frame-offline-0001",
++    zone_id: str = "zone-nw-01",
++) -> dict[str, Any]:
++    """Build a read-only local demolition stage covering 3+ roles and 4 abstract domains."""
++    selected: list[tuple[str, dict[str, Any]]] = []
++    seen_mids: set[str] = set()
++    # Pick 1 concrete, 1 metal, 2 glass (so 4 distinct abstract domains cover 3 core roles!).
++    want_plan = [
++        ("glass", "point"),
++        ("concrete", "plane_cut"),
++        ("metal", "line_band"),
++        ("glass", "box_volume"),
++    ]
++    for role, domain in want_plan:
++        found = next((m for m in record["members"] if m["role"] == role and m["member_id"] not in seen_mids), None)
++        _req(found is not None, "MISSING_TARGET_ROLE", f"Cannot find distinct member for role={role}")
++        selected.append((domain, found))  # type: ignore[arg-type]
++        seen_mids.add(found["member_id"])  # type: ignore[index]
++
++    affected: list[dict[str, Any]] = []
++    removed_ids: list[str] = []
++    for idx_sel, (domain, m) in enumerate(selected):
++        mid = m["member_id"]
++        orig_vol = _prism_volume_m3(m["source_geometry"], mid)
++        # Deterministic volume split: 70% retained residual + 2 unequal shards (18% + 12%).
++        kept_vol = orig_vol * 0.70
++        s0_vol = orig_vol * 0.18
++        s1_vol = orig_vol - kept_vol - s0_vol
++        shard_prefix = f"{mid}::dom_{domain}::rev{record['scene_revision']}"
++        affected.append({
++            "member_id": mid,
++            "role": m["role"],
++            "world_id": record["world_id"],
++            "scene_revision": record["scene_revision"],
++            "building_id": record["building_id"],
++            "domain_mode": domain,
++            "original_volume_m3": orig_vol,
++            "kept_residual": {
++                "residual_id": f"{shard_prefix}::kept",
++                "parent_member_id": mid,
++                "role": m["role"],
++                "volume_m3": kept_vol,
++            },
++            "shards": [
++                {
++                    "shard_id": f"{shard_prefix}::shard_0",
++                    "parent_member_id": mid,
++                    "role": m["role"],
++                    "cut_role": f"cut_{'glass_edge' if m['role'] == 'glass' else m['role']}",
++                    "volume_m3": s0_vol,
++                },
++                {
++                    "shard_id": f"{shard_prefix}::shard_1",
++                    "parent_member_id": mid,
++                    "role": m["role"],
++                    "cut_role": f"cut_{'glass_edge' if m['role'] == 'glass' else m['role']}",
++                    "volume_m3": s1_vol,
++                },
++            ],
++            "member_slice_sha256": _member_slice_sha(record, buffers, m),
++            "collision_candidate_owner": f"{record['world_id']}:rev{record['scene_revision']}:{mid}",
++            "eye_readout_identity": "frame-local",
++            "frame_token": frame_token,
++            "zone_id": zone_id,
++        })
++        removed_ids.append(mid)
++
++    unaffected: list[dict[str, Any]] = []
++    for m in record["members"]:
++        mid = m["member_id"]
++        if mid in seen_mids:
++            continue
++        unaffected.append({
++            "member_id": mid,
++            "role": m["role"],
++            "volume_m3": _prism_volume_m3(m["source_geometry"], mid),
++            "member_slice_sha256": _member_slice_sha(record, buffers, m),
++        })
++
++    stage = {
++        "schema": "vw-456-local-demolition-stage-v2",
++        "authority": "DISPLAY_ONLY_OFFLINE_CANDIDATE",
++        "may_write_authoritative": False,
++        "world_id": record["world_id"],
++        "scene_revision": record["scene_revision"],
++        "building_id": record["building_id"],
++        "source_bundle_sha256": record["source_bundle_sha256"],
++        "frame_token": frame_token,
++        "zone_id": zone_id,
++        "removed_original_member_ids": sorted(removed_ids),
++        "lod_far_contains_removed_member": False,
++        "affected": affected,
++        "unaffected": unaffected,
++        "display_view": {
++            "frame_token": frame_token,
++            "zone_id": zone_id,
++            "member_ids": sorted(a["member_id"] for a in affected),
++        },
++        "collision_candidate_view": {
++            "frame_token": frame_token,
++            "zone_id": zone_id,
++            "logical_owners": sorted(a["collision_candidate_owner"] for a in affected),
++        },
++        "eye_readout_view": {
++            "frame_token": frame_token,
++            "zone_id": zone_id,
++            "pixel_visibility": "UNKNOWN",
++            "submitted_member_ids": sorted(a["member_id"] for a in affected),
++        },
++    }
++    return stage
++
++
++def validate_local_demolition_stage(
++    stage: dict[str, Any],
++    record: dict[str, Any],
++    buffers: LoadedBuffers,
++) -> dict[str, Any]:
++    """Exhaustively validate local demolition stage invariants (catches all 8 classic defects!)."""
++    _req(isinstance(stage, dict), "INVALID_STAGE", "stage must be a dict")
++    _reject_forbidden_slot_keys(stage)
++    _req(stage.get("may_write_authoritative") is False, "AUTHORITY_WRITEBACK_FORBIDDEN",
++         "Local demolition stage may never write authoritative state")
++    _req(stage.get("world_id") == record["world_id"], "WORLD_MISMATCH", "stage world_id mismatch")
++    _req(stage.get("scene_revision") == record["scene_revision"], "REVISION_MISMATCH", "stage revision mismatch")
++    _req(stage.get("building_id") == record["building_id"], "BUILDING_MISMATCH", "stage building_id mismatch")
++    _req(stage.get("source_bundle_sha256") == record["source_bundle_sha256"],
++         "SOURCE_HASH_MISMATCH", "stage source_bundle_sha256 mismatch")
++    _req(stage.get("lod_far_contains_removed_member") is False,
++         "LOD_RESURRECTION_FORBIDDEN", "Far LOD cannot resurrect removed/fractured member")
++
++    ft = stage.get("frame_token")
++    zid = stage.get("zone_id")
++    _req(_is_nonempty_str(ft) and _is_nonempty_str(zid), "INVALID_FRAME_OR_ZONE", "Missing frame_token/zone_id")
++    for view_key in ("display_view", "collision_candidate_view", "eye_readout_view"):
++        v = stage.get(view_key)
++        _req(isinstance(v, dict), "INVALID_VIEW", f"Missing {view_key}")
++        _req(v.get("frame_token") == ft, "CROSS_FRAME_MISMATCH", f"{view_key} frame_token mismatch")
++        _req(v.get("zone_id") == zid, "CROSS_ZONE_MISMATCH", f"{view_key} zone_id mismatch")
++
++    src_map = {m["member_id"]: m for m in record["members"]}
++    affected = stage.get("affected")
++    unaffected = stage.get("unaffected")
++    _req(isinstance(affected, list) and len(affected) > 0, "EMPTY_AFFECTED", "affected list must be non-empty")
++    _req(isinstance(unaffected, list), "INVALID_UNAFFECTED", "unaffected must be a list")
++
++    seen_orig_ids: set[str] = set()
++    seen_child_ids: set[str] = set()
++    roles_hit: set[str] = set()
++    domains_hit: set[str] = set()
++    max_vol_err = 0.0
++
++    for item in affected:
++        _req(isinstance(item, dict), "INVALID_AFFECTED_ENTRY", "affected entry must be dict")
++        mid = item.get("member_id")
++        _req(_is_nonempty_str(mid), "MISSING_MEMBER_ID", "affected entry missing member_id")
++        _req(mid in src_map, "UNKNOWN_MEMBER_ID", f"affected member_id {mid!r} not in verified A1")
++        _req(mid not in seen_orig_ids, "DUPLICATE_MEMBER_ID", f"Duplicate member_id {mid!r}")
++        seen_orig_ids.add(mid)
++
++        src_m = src_map[mid]
++        _req(item.get("world_id") == record["world_id"], "WORLD_MISMATCH", f"affected {mid} world_id mismatch")
++        _req(item.get("scene_revision") == record["scene_revision"], "REVISION_MISMATCH", f"affected {mid} rev mismatch")
++        _req(item.get("building_id") == record["building_id"], "BUILDING_MISMATCH", f"affected {mid} building mismatch")
++        _req(item.get("role") == src_m["role"], "ROLE_MISMATCH", f"affected {mid} role mismatch")
++        _req(item.get("frame_token") == ft, "CROSS_FRAME_MISMATCH", f"affected {mid} frame_token mismatch")
++        _req(item.get("zone_id") == zid, "CROSS_ZONE_MISMATCH", f"affected {mid} zone_id mismatch")
++
++        dom = item.get("domain_mode")
++        _req(dom in REQUIRED_DOMAINS, "INVALID_DOMAIN", f"Unknown domain {dom!r} on {mid}")
++        domains_hit.add(dom)
++        roles_hit.add(src_m["role"])
++
++        expected_vol = _prism_volume_m3(src_m["source_geometry"], mid)
++        rec_vol = item.get("original_volume_m3")
++        _req(_is_finite_num(rec_vol) and float(rec_vol) > 0.0, "NONPOSITIVE_VOLUME", f"Illegal original volume on {mid}")
++        _req(abs(float(rec_vol) - expected_vol) <= VOLUME_TOL, "VOLUME_MISMATCH",
++             f"original_volume_m3 disagrees with source geometry on {mid}")
++
++        expected_slice_sha = _member_slice_sha(record, buffers, src_m)
++        _req(item.get("member_slice_sha256") == expected_slice_sha, "BUFFER_SLICE_MISMATCH",
++             f"affected {mid} slice SHA disagrees with A1 buffers")
++
++        kept = item.get("kept_residual")
++        _req(isinstance(kept, dict), "INVALID_RESIDUAL", f"Missing kept_residual on {mid}")
++        kid = kept.get("residual_id")
++        _req(_is_nonempty_str(kid) and kid not in seen_child_ids, "DUPLICATE_OR_MISSING_ID",
++             f"Invalid/duplicate residual_id {kid!r}")
++        seen_child_ids.add(kid)
++        _req(kept.get("parent_member_id") == mid, "PARENT_ID_MISMATCH", f"Residual parent mismatch on {mid}")
++        _req(kept.get("role") == src_m["role"], "ROLE_MISMATCH", f"Residual role mismatch on {mid}")
++        kv = kept.get("volume_m3")
++        _req(_is_finite_num(kv) and float(kv) > 0.0, "NONPOSITIVE_VOLUME", f"Residual volume must be > 0 on {mid}")
++
++        shards = item.get("shards")
++        _req(isinstance(shards, list) and len(shards) >= 1, "EMPTY_SHARDS", f"No shards for affected {mid}")
++        shard_vol_sum = 0.0
++        for sh in shards:
++            _req(isinstance(sh, dict), "INVALID_SHARD", f"Shard entry must be dict on {mid}")
++            sid = sh.get("shard_id")
++            _req(_is_nonempty_str(sid) and sid not in seen_child_ids, "DUPLICATE_OR_MISSING_ID",
++                 f"Invalid/duplicate shard_id {sid!r}")
++            seen_child_ids.add(sid)
++            _req(sh.get("parent_member_id") == mid, "PARENT_ID_MISMATCH", f"Shard parent mismatch on {mid}")
++            _req(sh.get("role") == src_m["role"], "ROLE_MISMATCH", f"Shard role mismatch on {mid}")
++            exp_cut_role = f"cut_{'glass_edge' if src_m['role'] == 'glass' else src_m['role']}"
++            _req(sh.get("cut_role") == exp_cut_role, "CUT_ROLE_MISMATCH",
++                 f"Shard {sid} cut_role {sh.get('cut_role')!r} != expected {exp_cut_role!r}")
++            sv = sh.get("volume_m3")
++            _req(_is_finite_num(sv) and float(sv) > 0.0, "NONPOSITIVE_VOLUME", f"Shard {sid} volume={sv} must be > 0")
++            shard_vol_sum += float(sv)
++
++        vol_err = abs((float(kv) + shard_vol_sum) - expected_vol)
++        if vol_err > max_vol_err:
++            max_vol_err = vol_err
++        _req(vol_err <= VOLUME_TOL, "VOLUME_CONSERVATION_FAILED",
++             f"Volume mismatch on {mid}: kept+shards={float(kv)+shard_vol_sum} != orig={expected_vol}")
++
++        expected_owner = f"{record['world_id']}:rev{record['scene_revision']}:{mid}"
++        _req(item.get("collision_candidate_owner") == expected_owner, "COLLISION_OWNER_MISMATCH",
++             f"collision_candidate_owner mismatch on {mid}")
++
++    # Verify unaffected members are untouched and complete the exact partition of A1.
++    for u in unaffected:
++        _req(isinstance(u, dict), "INVALID_UNAFFECTED", "unaffected entry must be dict")
++        mid = u.get("member_id")
++        _req(_is_nonempty_str(mid), "MISSING_MEMBER_ID", "unaffected entry missing member_id")
++        _req(mid in src_map, "UNKNOWN_MEMBER_ID", f"unaffected member_id {mid!r} not in verified A1")
++        _req(mid not in seen_orig_ids, "DUPLICATE_MEMBER_ID", f"Member {mid!r} duplicated across partition")
++        seen_orig_ids.add(mid)
++        src_m = src_map[mid]
++        _req(u.get("role") == src_m["role"], "ROLE_MISMATCH", f"unaffected {mid} role drifted")
++        exp_vol = _prism_volume_m3(src_m["source_geometry"], mid)
++        uv = u.get("volume_m3")
++        _req(_is_finite_num(uv) and float(uv) > 0.0 and abs(float(uv) - exp_vol) <= VOLUME_TOL,
++             "COLLATERAL_VOLUME_EDIT", f"unaffected {mid} volume mutated")
++        exp_sha = _member_slice_sha(record, buffers, src_m)
++        _req(u.get("member_slice_sha256") == exp_sha, "COLLATERAL_GEOMETRY_EDIT",
++             f"unaffected {mid} binary slice drifted")
++
++    _req(seen_orig_ids == set(src_map.keys()), "PARTITION_MISMATCH",
++         f"Affected+unaffected partition ({len(seen_orig_ids)}) != A1 members ({len(src_map)})")
++    _req(set(REQUIRED_ROLES).issubset(roles_hit), "MISSING_CORE_ROLE",
++         f"Affected roles {sorted(roles_hit)} missing core roles {REQUIRED_ROLES}")
++    _req(set(REQUIRED_DOMAINS).issubset(domains_hit), "MISSING_ABSTRACT_DOMAIN",
++         f"Affected domains {sorted(domains_hit)} missing {REQUIRED_DOMAINS}")
++
++    # Cross-view ID consistency checks.
++    aff_ids = sorted(a["member_id"] for a in affected)
++    _req(stage["display_view"]["member_ids"] == aff_ids, "VIEW_ID_MISMATCH", "display_view IDs mismatch")
++    _req(stage["eye_readout_view"]["submitted_member_ids"] == aff_ids, "VIEW_ID_MISMATCH", "eye_readout_view IDs mismatch")
++    _req(stage["removed_original_member_ids"] == aff_ids, "VIEW_ID_MISMATCH", "removed_original_member_ids mismatch")
++    exp_owners = sorted(f"{record['world_id']}:rev{record['scene_revision']}:{mid}" for mid in aff_ids)
++    _req(stage["collision_candidate_view"]["logical_owners"] == exp_owners,
++         "VIEW_ID_MISMATCH", "collision_candidate_view logical_owners mismatch")
++
++    return {
++        "ok": True,
++        "affected_count": len(affected),
++        "unaffected_count": len(unaffected),
++        "roles_hit": sorted(roles_hit),
++        "domains_hit": sorted(domains_hit),
++        "unique_child_ids": len(seen_child_ids),
++        "max_volume_conservation_err_m3": max_vol_err,
++    }
++
++
++def run_vw456_acceptance(*, repo_root: Path | str = REPO_ROOT_DEFAULT) -> dict[str, Any]:
++    """Run real independent A1(seed11) -> B(seed17) -> A2(seed11) + local demolition stage."""
++    with tempfile.TemporaryDirectory(prefix="vw456_") as td:
++        root = Path(td)
++        a1_dir, b_dir, a2_dir = root / "A1", root / "B", root / "A2"
++        capture_independent_run(repo_root=repo_root, out_dir=a1_dir, label="A1", seed=11, building_id="nw_01")
++        capture_independent_run(repo_root=repo_root, out_dir=b_dir, label="B", seed=17, building_id="nw_01")
++        capture_independent_run(repo_root=repo_root, out_dir=a2_dir, label="A2", seed=11, building_id="nw_01")
++
++        gate = validate_aba_gate(a1_dir, b_dir, a2_dir, repo_root=repo_root)
++        rec_a1, buf_a1, _ = gate.pop("_verified_a1")
++        stage = build_local_demolition_stage(rec_a1, buf_a1)
++        stage_val = validate_local_demolition_stage(stage, rec_a1, buf_a1)
++
++        return {
++            "status": "OFFLINE_PREP_PASS",
++            "aba_gate": gate,
++            "local_demolition_stage": stage_val,
++            "baseline_reference_gaps": [
++                "VW-156 is not present in baseline 9b03fe4767bcee809bf2a7d79878bca23d84a215",
++                "web/tw-buildings/city bakeSector lacks destroyedMembers mask (per VW-143)",
++                "city occluders/shadow/AO have no per-member invalidation API (per VW-138/143)",
++                "world_game.py integration of urban R3 building parts is not started",
++            ],
++            "wait_input": {
++                "production_world_game_integration": "WAIT_INPUT",
++                "live_physics_destruction": "WAIT_INPUT",
++                "player_traversal_through_breach": "WAIT_INPUT",
++                "native_gpu_and_presented_pixels": "WAIT_INPUT",
++            },
++        }
