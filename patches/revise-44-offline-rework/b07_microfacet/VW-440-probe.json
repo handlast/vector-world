@@ -1,0 +1,447 @@
+{
+  "task": "VW-440",
+  "schema": "vw-440-shader-probe-v2",
+  "baseline_commit": "10a9fb36c11c9680e0d15a9a3065eeae7227d437",
+  "status": "DISPLAY_ONLY_SOFTWARE",
+  "native_gpu_status": "WAIT_INPUT",
+  "live_playtest_status": "WAIT_INPUT",
+  "activation_allowed": false,
+  "verified_sources": {
+    "web/tw-buildings/city/district.mjs": {
+      "bytes": 11707,
+      "sha256": "fa773f56c3b01a8238d0ec62a96495f675eb2024253fb522bdc325456fc3b56d"
+    },
+    "web/tw-buildings/city/grammar.mjs": {
+      "bytes": 40184,
+      "sha256": "7dbf45b76f875f3e8fa5768120f39d9265b8b483b97b69594f2cd662760107fd"
+    },
+    "web/tw-buildings/city/palette.mjs": {
+      "bytes": 5935,
+      "sha256": "5f85f9d266f2af1412486e9090f408dd0d470ef4269aead41ba77050bd43a693"
+    },
+    "web/tw-buildings/city/bake.mjs": {
+      "bytes": 11886,
+      "sha256": "5d13ca2def918ee7951048d3e3ecb5a2432212daddc71a434ec523d11911e729"
+    },
+    "web/tw-buildings/city/light.mjs": {
+      "bytes": 1857,
+      "sha256": "c7ad38713f35769d197c218e8892c560c6553c3f21c9f14a4b43432d8be1b1dd"
+    },
+    "web/tw-buildings/city/shaders.mjs": {
+      "bytes": 17542,
+      "sha256": "db1f5d6035757fd4a8b89bc9f71c1177390301655e6a5a49729dd864c6ab6723"
+    },
+    "web/tw-buildings/finish/rng.mjs": {
+      "bytes": 1493,
+      "sha256": "b1d49972b18d059168288c1a5e97265fabe778bce3b518a1e0ea746438372151"
+    },
+    "web/vendor/three/build/three.module.min.js": {
+      "bytes": 338908,
+      "sha256": "e2b5ee6bccd38fd6d8a2428546b83c5f2426d84b152ef82be8055556e3b40eb6"
+    }
+  },
+  "shader_cost": {
+    "isolated_baseline": {
+      "label": "isolated_baseline_empirical_fs",
+      "bytes": 3276,
+      "lines": 87,
+      "texture_fetches": 0,
+      "branches": 13,
+      "approx_mul_div_tokens": 37,
+      "approx_add_sub_tokens": 23,
+      "special_fn_calls": {
+        "pow": 4,
+        "exp": 1,
+        "normalize": 3,
+        "dot": 4,
+        "reflect": 1,
+        "dFdx": 1,
+        "dFdy": 1,
+        "smoothstep": 2,
+        "mix": 6,
+        "clamp": 2,
+        "max": 7,
+        "abs": 2,
+        "length": 2,
+        "floor": 1
+      },
+      "total_special_fn_calls": 37,
+      "static_op_count_is_not_gpu_cycle_cost": true
+    },
+    "isolated_smith_ggx": {
+      "label": "isolated_candidate_smith_ggx_fs",
+      "bytes": 4075,
+      "lines": 114,
+      "texture_fetches": 0,
+      "branches": 14,
+      "approx_mul_div_tokens": 51,
+      "approx_add_sub_tokens": 33,
+      "special_fn_calls": {
+        "pow": 3,
+        "sqrt": 2,
+        "exp": 1,
+        "normalize": 3,
+        "dot": 5,
+        "reflect": 1,
+        "dFdx": 1,
+        "dFdy": 1,
+        "smoothstep": 2,
+        "mix": 4,
+        "clamp": 3,
+        "max": 10,
+        "abs": 2,
+        "length": 2,
+        "floor": 1
+      },
+      "total_special_fn_calls": 41,
+      "static_op_count_is_not_gpu_cycle_cost": true
+    },
+    "delta_smith_minus_baseline": {
+      "texture_fetches": 0,
+      "branches": 1,
+      "approx_mul_div_tokens": 14,
+      "approx_add_sub_tokens": 10,
+      "total_special_fn_calls": 4
+    },
+    "production_reference_functions": {
+      "city_shadeUrban": {
+        "label": "repo_city_shadeUrban",
+        "bytes": 1134,
+        "lines": 30,
+        "texture_fetches": 1,
+        "branches": 3,
+        "approx_mul_div_tokens": 35,
+        "approx_add_sub_tokens": 23,
+        "special_fn_calls": {
+          "pow": 2,
+          "normalize": 2,
+          "dot": 4,
+          "reflect": 1,
+          "mix": 5,
+          "max": 3,
+          "abs": 1
+        },
+        "total_special_fn_calls": 18,
+        "static_op_count_is_not_gpu_cycle_cost": true
+      },
+      "finish_shadeEx": {
+        "label": "repo_finish_shadeEx",
+        "bytes": 1027,
+        "lines": 24,
+        "texture_fetches": 0,
+        "branches": 1,
+        "approx_mul_div_tokens": 35,
+        "approx_add_sub_tokens": 19,
+        "special_fn_calls": {
+          "pow": 2,
+          "normalize": 2,
+          "dot": 4,
+          "reflect": 1,
+          "mix": 7,
+          "max": 3,
+          "abs": 1
+        },
+        "total_special_fn_calls": 20,
+        "static_op_count_is_not_gpu_cycle_cost": true
+      }
+    },
+    "disclaimer": "Static token counts do not measure hardware shader occupancy, register pressure, or GPU cycle timing; native GPU cost remains WAIT_INPUT."
+  },
+  "probes": {
+    "mesa_egl_gles3": {
+      "backend": "mesa_egl_gles3_2",
+      "classification": "DISPLAY_ONLY_SOFTWARE",
+      "native_gpu_status": "WAIT_INPUT",
+      "activation_allowed": false,
+      "building_id": "nw_01",
+      "tri_count": 4644,
+      "geometry_hashes": {
+        "pos_sha256": "72c2a4664aa303f1c704fe167d9bc90f3ffd3b8cac238c3584ef9c92e266e0fe",
+        "nor_sha256": "c291db5acbe6018e3d7466ad46a59de99b2f82e88bd7dafceac9ef4c08745e3b",
+        "aCol_sha256": "c99c7be38e05d056302dc0a3d4f9c899bb58984303c6dd5b32339eef0f132a14",
+        "aUv_sha256": "dbfdd07d894abba74c5a5dc80a7e6490a7c0b6b4614826ba47aac75b6426bb07",
+        "aSem_sha256": "84e099ceff91415c9d4799fecf38a52c7c1a8d4bfcdf0e31ce1ec137f45cb2be",
+        "indices_sha256": "10a055963f18c390184056e5703701c8e95f7f44c00f86906026ff9c9332dbb8"
+      },
+      "variants": {
+        "baseline_empirical": {
+          "variant": "baseline_empirical",
+          "vendor": "Mesa",
+          "renderer": "llvmpipe (LLVM 20.1.2, 256 bits)",
+          "unmasked_renderer": "llvmpipe (LLVM 20.1.2, 256 bits)",
+          "gl_version": "OpenGL ES 3.2 Mesa 25.2.8-0ubuntu0.24.04.5",
+          "glsl_version": "OpenGL ES GLSL ES 3.20",
+          "precision": "highp float",
+          "width": 128,
+          "height": 128,
+          "channels": 4,
+          "bytes_per_channel": 4,
+          "frame_count": 5,
+          "measured_frames": 5,
+          "compiled": true,
+          "linked": true,
+          "fbo_complete": true,
+          "fbo_status": 36053,
+          "gl_error": 0,
+          "pixels_present": true,
+          "pixel_count": 16384,
+          "readback_bytes": 262144,
+          "drawn_nonzero_pixels": 5380,
+          "pixels_sha256": "66e367dabcfe7fcb43c95ec1b8e039b198f32a595c4e026667d375035c6e1778",
+          "max_linear_rgb": 1.613276,
+          "query_available": true,
+          "disjoint": false,
+          "cpu_submit_ms": 1.0626,
+          "software_raster_ms": 3.9071,
+          "gpu_ms": 0.6975,
+          "gpu_samples_ms": [
+            0.6975,
+            0.5635,
+            0.548,
+            0.7126,
+            0.7048
+          ],
+          "native_gpu_status": "WAIT_INPUT",
+          "activation_allowed": false,
+          "claim_native_hardware": false,
+          "zero_draw_negative_nonzero_pixels": 0,
+          "provenance": {
+            "context_source": "live_egl_gles3",
+            "renderer": "llvmpipe (LLVM 20.1.2, 256 bits)",
+            "timer_source_renderer": "llvmpipe (LLVM 20.1.2, 256 bits)",
+            "disjoint_source_renderer": "llvmpipe (LLVM 20.1.2, 256 bits)",
+            "hardware_attestation_verified": false
+          },
+          "validation": {
+            "valid": true,
+            "classification": "DISPLAY_ONLY_SOFTWARE",
+            "is_software_renderer": true,
+            "native_gpu_status": "WAIT_INPUT",
+            "activation_allowed": false,
+            "renderer": "llvmpipe (LLVM 20.1.2, 256 bits)",
+            "unmasked_renderer": "llvmpipe (LLVM 20.1.2, 256 bits)",
+            "pixels_sha256": "66e367dabcfe7fcb43c95ec1b8e039b198f32a595c4e026667d375035c6e1778",
+            "cpu_submit_ms": 1.0626,
+            "software_raster_ms": 3.9071,
+            "native_gpu_ms": "WAIT_INPUT",
+            "query_available": true,
+            "disjoint": false
+          }
+        },
+        "candidate_smith_ggx": {
+          "variant": "candidate_smith_ggx",
+          "vendor": "Mesa",
+          "renderer": "llvmpipe (LLVM 20.1.2, 256 bits)",
+          "unmasked_renderer": "llvmpipe (LLVM 20.1.2, 256 bits)",
+          "gl_version": "OpenGL ES 3.2 Mesa 25.2.8-0ubuntu0.24.04.5",
+          "glsl_version": "OpenGL ES GLSL ES 3.20",
+          "precision": "highp float",
+          "width": 128,
+          "height": 128,
+          "channels": 4,
+          "bytes_per_channel": 4,
+          "frame_count": 5,
+          "measured_frames": 5,
+          "compiled": true,
+          "linked": true,
+          "fbo_complete": true,
+          "fbo_status": 36053,
+          "gl_error": 0,
+          "pixels_present": true,
+          "pixel_count": 16384,
+          "readback_bytes": 262144,
+          "drawn_nonzero_pixels": 5380,
+          "pixels_sha256": "eb3fb9605ffebd963d6dee8f051f6e0f3df6b1dd30405f012c16bac542160ef6",
+          "max_linear_rgb": 0.803491,
+          "query_available": true,
+          "disjoint": false,
+          "cpu_submit_ms": 1.0982,
+          "software_raster_ms": 4.6523,
+          "gpu_ms": 0.7368,
+          "gpu_samples_ms": [
+            0.9009,
+            0.692,
+            0.7791,
+            0.7291,
+            0.7368
+          ],
+          "native_gpu_status": "WAIT_INPUT",
+          "activation_allowed": false,
+          "claim_native_hardware": false,
+          "zero_draw_negative_nonzero_pixels": 0,
+          "provenance": {
+            "context_source": "live_egl_gles3",
+            "renderer": "llvmpipe (LLVM 20.1.2, 256 bits)",
+            "timer_source_renderer": "llvmpipe (LLVM 20.1.2, 256 bits)",
+            "disjoint_source_renderer": "llvmpipe (LLVM 20.1.2, 256 bits)",
+            "hardware_attestation_verified": false
+          },
+          "validation": {
+            "valid": true,
+            "classification": "DISPLAY_ONLY_SOFTWARE",
+            "is_software_renderer": true,
+            "native_gpu_status": "WAIT_INPUT",
+            "activation_allowed": false,
+            "renderer": "llvmpipe (LLVM 20.1.2, 256 bits)",
+            "unmasked_renderer": "llvmpipe (LLVM 20.1.2, 256 bits)",
+            "pixels_sha256": "eb3fb9605ffebd963d6dee8f051f6e0f3df6b1dd30405f012c16bac542160ef6",
+            "cpu_submit_ms": 1.0982,
+            "software_raster_ms": 4.6523,
+            "native_gpu_ms": "WAIT_INPUT",
+            "query_available": true,
+            "disjoint": false
+          }
+        }
+      },
+      "pixels_differ_between_variants": true,
+      "negative_gl_tests": {
+        "broken_shader_compile_rejected": true,
+        "broken_shader_log_excerpt": "0:5(19): error: `undefined_symbol_for_negative_test' undeclared\n0:5(14): error: cannot construct `vec4' from a non-numeric data type",
+        "incomplete_fbo_status_hex": "0x8cd7",
+        "incomplete_fbo_rejected": true,
+        "zero_draw_rejected_empty": true
+      }
+    },
+    "chromium_webgl2": {
+      "backend": "chromium_webgl2_swiftshader",
+      "classification": "DISPLAY_ONLY_SOFTWARE",
+      "native_gpu_status": "WAIT_INPUT",
+      "activation_allowed": false,
+      "has_timer_ext": true,
+      "has_color_buffer_float": true,
+      "building_id": "nw_01",
+      "tri_count": 4644,
+      "geometry_hashes": {
+        "pos_sha256": "72c2a4664aa303f1c704fe167d9bc90f3ffd3b8cac238c3584ef9c92e266e0fe",
+        "nor_sha256": "c291db5acbe6018e3d7466ad46a59de99b2f82e88bd7dafceac9ef4c08745e3b",
+        "aCol_sha256": "c99c7be38e05d056302dc0a3d4f9c899bb58984303c6dd5b32339eef0f132a14",
+        "aUv_sha256": "dbfdd07d894abba74c5a5dc80a7e6490a7c0b6b4614826ba47aac75b6426bb07",
+        "aSem_sha256": "84e099ceff91415c9d4799fecf38a52c7c1a8d4bfcdf0e31ce1ec137f45cb2be",
+        "indices_sha256": "10a055963f18c390184056e5703701c8e95f7f44c00f86906026ff9c9332dbb8"
+      },
+      "variants": {
+        "baseline_empirical": {
+          "variant": "baseline_empirical",
+          "vendor": "Google Inc. (Google)",
+          "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+          "unmasked_renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+          "gl_renderer_masked": "WebKit WebGL",
+          "gl_version": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+          "glsl_version": "WebGL GLSL ES 3.00 (OpenGL ES GLSL ES 3.0 Chromium)",
+          "precision": "highp float",
+          "width": 128,
+          "height": 128,
+          "channels": 4,
+          "bytes_per_channel": 4,
+          "frame_count": 5,
+          "measured_frames": 5,
+          "compiled": true,
+          "linked": true,
+          "fbo_complete": true,
+          "fbo_status": 36053,
+          "gl_error": 0,
+          "pixels_present": true,
+          "pixel_count": 16384,
+          "readback_bytes": 262144,
+          "drawn_nonzero_pixels": 5380,
+          "query_available": false,
+          "disjoint": false,
+          "cpu_submit_ms": 0,
+          "software_raster_ms": 0,
+          "gpu_ms": null,
+          "gpu_samples_ms": null,
+          "native_gpu_status": "WAIT_INPUT",
+          "activation_allowed": false,
+          "claim_native_hardware": false,
+          "provenance": {
+            "context_source": "live_webgl2_chromium",
+            "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+            "timer_source_renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+            "disjoint_source_renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+            "hardware_attestation_verified": false
+          },
+          "pixels_sha256": "7c2fc64030841b52a98175621e4827e0df503322bdc39dd92b2cbbd994f5b29e",
+          "validation": {
+            "valid": true,
+            "classification": "DISPLAY_ONLY_SOFTWARE",
+            "is_software_renderer": true,
+            "native_gpu_status": "WAIT_INPUT",
+            "activation_allowed": false,
+            "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+            "unmasked_renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+            "pixels_sha256": "7c2fc64030841b52a98175621e4827e0df503322bdc39dd92b2cbbd994f5b29e",
+            "cpu_submit_ms": 0.0,
+            "software_raster_ms": 0.0,
+            "native_gpu_ms": "WAIT_INPUT",
+            "query_available": false,
+            "disjoint": false
+          }
+        },
+        "candidate_smith_ggx": {
+          "variant": "candidate_smith_ggx",
+          "vendor": "Google Inc. (Google)",
+          "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+          "unmasked_renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+          "gl_renderer_masked": "WebKit WebGL",
+          "gl_version": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+          "glsl_version": "WebGL GLSL ES 3.00 (OpenGL ES GLSL ES 3.0 Chromium)",
+          "precision": "highp float",
+          "width": 128,
+          "height": 128,
+          "channels": 4,
+          "bytes_per_channel": 4,
+          "frame_count": 5,
+          "measured_frames": 5,
+          "compiled": true,
+          "linked": true,
+          "fbo_complete": true,
+          "fbo_status": 36053,
+          "gl_error": 0,
+          "pixels_present": true,
+          "pixel_count": 16384,
+          "readback_bytes": 262144,
+          "drawn_nonzero_pixels": 5380,
+          "query_available": false,
+          "disjoint": false,
+          "cpu_submit_ms": 0,
+          "software_raster_ms": 0.1,
+          "gpu_ms": null,
+          "gpu_samples_ms": null,
+          "native_gpu_status": "WAIT_INPUT",
+          "activation_allowed": false,
+          "claim_native_hardware": false,
+          "provenance": {
+            "context_source": "live_webgl2_chromium",
+            "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+            "timer_source_renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+            "disjoint_source_renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+            "hardware_attestation_verified": false
+          },
+          "pixels_sha256": "b4cac6ed3174d0067b00f3d1c9b8d3e63803f58dc0a0bd388db1a62efa235994",
+          "validation": {
+            "valid": true,
+            "classification": "DISPLAY_ONLY_SOFTWARE",
+            "is_software_renderer": true,
+            "native_gpu_status": "WAIT_INPUT",
+            "activation_allowed": false,
+            "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+            "unmasked_renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+            "pixels_sha256": "b4cac6ed3174d0067b00f3d1c9b8d3e63803f58dc0a0bd388db1a62efa235994",
+            "cpu_submit_ms": 0.0,
+            "software_raster_ms": 0.1,
+            "native_gpu_ms": "WAIT_INPUT",
+            "query_available": false,
+            "disjoint": false
+          }
+        }
+      },
+      "pixels_differ_between_variants": true,
+      "negative_gl_tests": {
+        "broken_shader_compile_rejected": true,
+        "broken_shader_log_excerpt": "ERROR: 0:5: 'undefined_symbol_for_negative_test' : undeclared identifier\nERROR: 0:5: 'constructor' : not enough data provided for construction",
+        "incomplete_fbo_status_hex": "0x8cd7",
+        "incomplete_fbo_rejected": true
+      }
+    }
+  }
+}

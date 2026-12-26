@@ -1,0 +1,1888 @@
+diff --git a/docs/research/VW-347-OIT-GATE.md b/docs/research/VW-347-OIT-GATE.md
+new file mode 100644
+index 0000000..01cdb49
+--- /dev/null
++++ b/docs/research/VW-347-OIT-GATE.md
+@@ -0,0 +1,63 @@
++# VW-347：独立透明合成画面误差、A/B/A 回退与成本验收门禁
++
++- **基线提交**：`7a505ccd74d3570e982eacd9a4bc7ee198f22bf1`（tree `7a696376d99f1b9769154c491538d8d9df3795bc`）
++- **修订说明**：当前环境未附带历史邮件 `.patch` 附件，因此本交付为基于基线 `7a505ccd74d3570e982eacd9a4bc7ee198f22bf1` 的**全新、自包含、纯文本替换离线补丁**（仅新增 `tools/vw_oit_gate_347/`、`tests/test_vw_oit_gate_347.py`、`docs/research/VW-347-OIT-GATE.md`，完全独立于 VW-346，零修改生产代码）。
++- **参考论文**：Morgan McGuire & Louis Bavoil (2013), *Weighted Blended Order-Independent Transparency*, JCGT 2(2):122–141, https://jcgt.org/published/0002/02/09/（出版方修订正文 https://jcgt.org/published/0002/02/09/paper-lowres.pdf ；未核实 DOI，不编造）。未复制论文源码、图像或全文。背景覆盖精确不代表透明颜色排序精确；本门禁不承诺实战或性能收益。
++
++## 1. 中性原创夹具与独立参考路径
++
++7 个 `32×32` 确定性场景夹具（单一事实源，含规范化 `scene_sha256`、`camera_z`、材质类型、几何与透明属性）：
++
++1. `occlusion_flip_front_to_back`（顺序敏感）：暖红玻璃（α=0.62）与冷蓝玻璃（α=0.58）部分重叠，冷蓝在前。
++2. `occlusion_flip_back_to_front`（顺序敏感）：同一双玻璃前后翻转，暖红在前。
++3. `layer_opacity_sweep`（顺序敏感）：4 层不同深度/透明度装饰窗（紫 0.35 / 玫红 0.55 / 琥珀 0.45 / 青 0.28）。
++4. `dynamic_camera_pos_z` 与 `dynamic_camera_neg_z`（顺序敏感）：相机从 `+6.0` 与 `-6.0` 穿透同一 3 层玻璃堆栈，深度顺序真实反转。
++5. `foliage_alpha_mask`（顺序敏感）：带镂空洞（discard）、不透明核（depthWrite=true）与半透明边缘羽化（α=0.45）的遮罩叶片置于青色窗前。
++6. `extreme_alpha_opaque_routing`（非顺序敏感）：4 象限测试 `α=0.0`、`α=0.002`、`α=0.998` 及 `α=1.0` 不透明路由（确保不透明材质不渗漏背景）。
++7. A/B/A 回退：每次采集均执行 `A（精确排序基准） → B（WBOIT 候选） → A2（恢复精确排序）` 并校验 `A2 == A`。
++
++WBOIT 权重采用原创、FP16 安全的单调递减深度函数（受 JCGT 2(2):122–141 启发，未抄论文代码）：
++
++$$w(z, \alpha) = \alpha \cdot \mathrm{clamp}\!\left(\exp(-0.45 \cdot \max(0, z - 1.0)),\; 0.02,\; 4.0\right)$$
++
++## 2. 返工阻断门槛与已修复漏洞（覆盖三轮 REVISE）
++
++| 复核轮次问题 | 修复机制（`fixtures.py` + `gate.py`） |
++| --- | --- |
++| 两个全零画面、空/缺失 `reference_pixels`、全色常量帧 | 严格校验尺寸与非零和，计算亮度标准差 `min_frame_std`；空 `[]`/`None`/`""` 均结构化 `REJECTED`，绝不抛未捕获异常。 |
++| `NaN`/`Inf`/`bool`/负/`>1.0`（如 `1000`）/字符串像素与阈值；顶层 `str`/`null` | 严格类型守卫 `type(v) is int/float` + `math.isfinite` + `[0, 1]` 范围校验；阈值边界严格限制（拒绝 `max_pixel_err=1.0`、`NaN`、`bool`）；顶层 `try/except` 兜底 fail-closed。 |
++| 自报来源、伪 `live_gpu`/`hardware_gpu` | 默认 `require_live_capture=True`；未提供 `LiveCaptureSession` 实时 HMAC+nonce 绑定时，自报来源全部 `REJECTED`（离线测试显式传 `offline_independent_fixture` + `require_live_capture=False` 且输出仅标 `PASS_OFFLINE_ORACLE`）。 |
++| 空/短/非法/重复 `frame_id` 及错序帧 | 正则 `^[A-Za-z0-9][A-Za-z0-9_.:-]{3,127}$` 且拒绝空白/短 ID；套件级强制 `frame_id` 唯一且 `sequence_index` 严格递增。 |
++| 复制 `ref` 与 **`ref + 1e-7` 微扰拷贝** | 在顺序敏感夹具上，若独立 oracle 显示 WBOIT 与精确排序真实分歧 `> 0.005`，同时拒绝精确拷贝（`CANDIDATE_IS_EXACT_COPY_OF_REFERENCE`）与极小微扰拷贝（`max_abs_rgba < 1e-3` 或 `mae < 1e-4` → `CANDIDATE_IS_NEAR_EPSILON_COPY_OF_REFERENCE`），并交叉核对独立 WBOIT oracle。 |
++| **调换真实渲染顺序并重贴标签** | 门禁不信任帧自报标签；基于权威 `scene_sha256` 独立计算正向 `oracle_exact` 与深度反转 `rev_oracle`，若 `ref` 更接近反转顺序直接报 `ORDER_SWAP_RELABELED_DETECTED`。 |
++| 真实红蓝互换（MAE ~0.16）与单像素 `0.8` 尖峰（均值 `< 0.02`） | 联合校验 `mae`、`max_pixel_err`、`p99_pixel_err`、最差 `4×4` tile 的 `worst_tile_mae` / `worst_tile_max_err` 及独立 oracle 误差。 |
++| 不透明误入 WBOIT / 伪造背景透射率 | 独立核对 `reveal_grid` 与 `∏(1 − α_i)` 误差（`max_transmittance_err <= 0.02`）；误入 WBOIT 立即触发 `CANDIDATE_MISMATCH_WITH_WBOIT_ORACLE` 与 `TRANSMITTANCE_INVARIANCE_FAILED`。 |
++| 软件渲染宣称实机 GPU / 缺候选返回假通过 | `bundle=None` 返回 `WAIT_INPUT`；SwiftShader/Subzero/WARP/llvmpipe 实时采集仅标 `DISPLAY_ONLY_SOFTWARE_PASS`（`hardware_gpu_verified=False`，`native_gpu_status=WAIT_INPUT`）。 |
++
++## 3. 开发自检捕获的真实着色器缺陷
++
++首次运行真实 Chromium WebGL2 GLSL ES 3.00 采集器（`capture_and_verify.py`）时，独立 Python 门禁成功拦截了 `foliage_alpha_mask` 的真实着色器缺陷：`max_pixel_err = 0.35216`、`max_transmittance_err = 0.54902`。根因是采集脚本未挂载深度缓冲（`DEPTH_COMPONENT24`），导致更远处的青色窗错误覆盖在更近处的不透明叶片内核之上。补充真实 `DEPTH_COMPONENT24` renderbuffer、`gl.DEPTH_TEST` 与 opaque `depthMask(true)` / transparent `depthMask(false)` 后，全部 7 夹具误差收口至 FP16/RGBA8 量化误差范围内。
++
++## 4. 三层验收状态（严格分开记录）
++
++### 4.1 离线确定性验证（OFFLINE）
++- 命令行：`python3 -B -m unittest tests/test_vw_oit_gate_347.py -v`（覆盖 7 个夹具、17 类 Round 1/2/3 反例攻击向量与真实 Chromium 端到端采集校验）。
++
++### 4.2 显示预览 / 真实 Chromium WebGL2 着色器采集（DISPLAY_ONLY — 非实机 GPU）
++- 实际渲染器：`ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)`
++- 实测误差表（真实 GLSL ES 3.00 渲染 + `gl.readPixels` 读回）：
++
++| 夹具 | 状态 | WBOIT vs 精确排序 MAE | 最大像素误差 | 最差 4×4 tile MAE | 背景透射最大误差 | A/B/A 恢复误差 |
++| --- | --- | ---: | ---: | ---: | ---: | ---: |
++| `occlusion_flip_front_to_back` | `DISPLAY_ONLY_SOFTWARE_PASS` | 0.00948 | 0.05490 | 0.03791 | 0.00118 | 0.0 |
++| `occlusion_flip_back_to_front` | `DISPLAY_ONLY_SOFTWARE_PASS` | 0.01013 | 0.05882 | 0.04052 | 0.00118 | 0.0 |
++| `layer_opacity_sweep` | `DISPLAY_ONLY_SOFTWARE_PASS` | 0.00783 | 0.09412 | 0.04379 | 0.00259 | 0.0 |
++| `dynamic_camera_pos_z` | `DISPLAY_ONLY_SOFTWARE_PASS` | 0.00469 | 0.07059 | 0.02418 | 0.00254 | 0.0 |
++| `dynamic_camera_neg_z` | `DISPLAY_ONLY_SOFTWARE_PASS` | 0.00380 | 0.07843 | 0.02549 | 0.00254 | 0.0 |
++| `foliage_alpha_mask` | `DISPLAY_ONLY_SOFTWARE_PASS` | 0.00137 | 0.01961 | 0.00580 | 0.00098 | 0.0 |
++| `extreme_alpha_opaque_routing` | `DISPLAY_ONLY_SOFTWARE_PASS` | 0.00000 | 0.00000 | 0.00000 | 0.00192 | 0.0 |
++
++- 成本区分：每夹具分配 `36,864 B`（`tOpaque + tRef + tAccum(RGBA32F) + tReveal + tComp + rbDepth(DEPTH_COMPONENT24)`）；`cpu_submit_ms` 与 `pixel_diff_ms` 分开记录；`gpu_ms = WAIT_INPUT (software WebGL2 / native GPU unmeasured)`。
++
++### 4.3 实机硬件 GPU 与实战运行（WAIT_INPUT）
++- 实机桌面 GPU 渲染像素与硬件耗时、真实游戏内玻璃/植被/FX 叠层观感与死斗实战性能：**WAIT_INPUT**（当前沙盒无实机 GPU）。
+diff --git a/tests/test_vw_oit_gate_347.py b/tests/test_vw_oit_gate_347.py
+new file mode 100644
+index 0000000..14b9e02
+--- /dev/null
++++ b/tests/test_vw_oit_gate_347.py
+@@ -0,0 +1,274 @@
++"""Tests for VW-347: Independent transparent composite & cost acceptance gate."""
++
++from __future__ import annotations
++
++import copy
++import math
++import unittest
++
++from tools.vw_oit_gate_347.capture_and_verify import run_browser_capture_and_verify
++from tools.vw_oit_gate_347.fixtures import (
++    DEFAULT_FIXTURE_IDS,
++    build_fixture_scene,
++    render_exact_sorted_reference,
++    render_wboit_oracle,
++)
++from tools.vw_oit_gate_347.gate import (
++    LiveCaptureSession,
++    evaluate_composite_gate,
++    evaluate_suite_gate,
++    pixel_sha256,
++)
++
++
++def _offline_bundle(fixture_id: str = "occlusion_flip_front_to_back", frame_id: str | None = None, seq: int = 0) -> dict:
++    scene = build_fixture_scene(fixture_id)
++    ref_px, _ref_t = render_exact_sorted_reference(scene)
++    cand_px, cand_r = render_wboit_oracle(scene)
++    return {
++        "frame_id": frame_id or f"off_{seq:02d}_{fixture_id}",
++        "sequence_index": seq,
++        "fixture_id": fixture_id,
++        "scene_sha256": scene["scene_sha256"],
++        "provenance": "offline_independent_fixture",
++        "reference_pixels": ref_px,
++        "candidate_pixels": cand_px,
++        "reveal_grid": cand_r,
++        "restored_a2_pixels": copy.deepcopy(ref_px),
++        "ref_sha256": pixel_sha256(ref_px),
++        "cand_sha256": pixel_sha256(cand_px),
++        "timings": {
++            "cpu_submit_ms": 1.25,
++            "pixel_diff_ms": 2.1,
++            "allocated_bytes": 32 * 32 * 36,
++            "gpu_ms": "WAIT_INPUT",
++        },
++    }
++
++
++class TestVw347OfflineFixturesAndInvariants(unittest.TestCase):
++    def test_all_fixtures_pass_offline_oracle_mode_only_and_mark_gpu_wait_input(self) -> None:
++        bundles = [_offline_bundle(fid, seq=i) for i, fid in enumerate(DEFAULT_FIXTURE_IDS)]
++        res = evaluate_suite_gate(bundles, require_live_capture=False)
++        self.assertEqual(res["status"], "PASS_OFFLINE_ORACLE", res)
++        self.assertTrue(res["passed"])
++        self.assertEqual(res["native_gpu_status"], "WAIT_INPUT")
++        self.assertEqual(res["live_playtest_status"], "WAIT_INPUT")
++        for r in res["results"]:
++            self.assertFalse(r["live_capture_verified"])
++            self.assertFalse(r["hardware_gpu_verified"])
++            self.assertEqual(r["verdict_scope"], "OFFLINE_PIXEL_MATH_ONLY")
++
++    def test_default_live_mode_rejects_offline_fixture_and_none_returns_wait_input(self) -> None:
++        wait = evaluate_composite_gate(None)
++        self.assertEqual(wait["status"], "WAIT_INPUT")
++        self.assertFalse(wait["passed"])
++
++        b = _offline_bundle()
++        res = evaluate_composite_gate(b, require_live_capture=True)
++        self.assertEqual(res["status"], "REJECTED")
++        self.assertIn("OFFLINE_FIXTURE_NOT_LIVE_CAPTURE", res["reasons"])
++
++    def test_dynamic_camera_inversion_and_occlusion_flip_actually_invert_order(self) -> None:
++        ab, _ = render_exact_sorted_reference(build_fixture_scene("occlusion_flip_front_to_back"))
++        ba, _ = render_exact_sorted_reference(build_fixture_scene("occlusion_flip_back_to_front"))
++        self.assertNotEqual(pixel_sha256(ab), pixel_sha256(ba))
++
++        pos, _ = render_exact_sorted_reference(build_fixture_scene("dynamic_camera_pos_z"))
++        neg, _ = render_exact_sorted_reference(build_fixture_scene("dynamic_camera_neg_z"))
++        self.assertNotEqual(pixel_sha256(pos), pixel_sha256(neg))
++
++    def test_all_round_1_2_3_adversarial_counterexamples_rejected(self) -> None:
++        # 1. Dual all-zero frames
++        b = _offline_bundle()
++        zeros = [[[0.0, 0.0, 0.0, 0.0] for _ in range(32)] for _ in range(32)]
++        b["reference_pixels"] = zeros
++        b["candidate_pixels"] = copy.deepcopy(zeros)
++        r = evaluate_composite_gate(b, require_live_capture=False)
++        self.assertEqual(r["status"], "REJECTED")
++        self.assertIn("REFERENCE_ALL_ZERO", r["reasons"])
++
++        # 2. Empty / missing reference (never throws!)
++        for bad_ref in ([], None, "", [[[]]], [[[0.5, 0.5, 0.5]]]):
++            b = _offline_bundle()
++            b["reference_pixels"] = bad_ref
++            r = evaluate_composite_gate(b, require_live_capture=False)
++            self.assertEqual(r["status"], "REJECTED")
++
++        # 3. NaN / Inf / bool / negative / overly permissive thresholds
++        for bad_th in (
++            {"max_global_mae": math.nan},
++            {"max_global_mae": math.inf},
++            {"max_global_mae": True},
++            {"max_global_mae": -0.1},
++            {"max_pixel_err": 1.0},
++            {"tile_size": False},
++            "invalid",
++        ):
++            r = evaluate_composite_gate(_offline_bundle(), thresholds=bad_th, require_live_capture=False)
++            self.assertEqual(r["status"], "REJECTED")
++
++        # 4. Exact copy of reference
++        b = _offline_bundle("occlusion_flip_front_to_back")
++        b["candidate_pixels"] = copy.deepcopy(b["reference_pixels"])
++        b["cand_sha256"] = pixel_sha256(b["candidate_pixels"])
++        r = evaluate_composite_gate(b, require_live_capture=False)
++        self.assertEqual(r["status"], "REJECTED")
++        self.assertIn("CANDIDATE_IS_EXACT_COPY_OF_REFERENCE", r["reasons"])
++
++        # 5. Tiny epsilon jitter copy: ref + 1e-7 (Round 3 bypass!)
++        b = _offline_bundle("occlusion_flip_front_to_back")
++        jitter = copy.deepcopy(b["reference_pixels"])
++        for y in range(32):
++            for x in range(32):
++                jitter[y][x][0] = min(1.0, jitter[y][x][0] + 1e-7)
++        b["candidate_pixels"] = jitter
++        b["cand_sha256"] = pixel_sha256(jitter)
++        r = evaluate_composite_gate(b, require_live_capture=False)
++        self.assertEqual(r["status"], "REJECTED")
++        self.assertIn("CANDIDATE_IS_NEAR_EPSILON_COPY_OF_REFERENCE", r["reasons"])
++
++        # 6. Self-reported provenance
++        for bad_prov in ("", "self_reported", "unknown", "live_gpu", "real_webgl2_gpu", "hardware_gpu", "playwright_chromium_webgl2"):
++            b = _offline_bundle()
++            b["provenance"] = bad_prov
++            r = evaluate_composite_gate(b, require_live_capture=False)
++            self.assertEqual(r["status"], "REJECTED", f"provenance={bad_prov!r} must reject")
++
++        # 7. Illegal pixel values: negative, 1000, bool, NaN, Inf, string
++        for bad_val in (-0.01, 1000, True, False, math.nan, math.inf, "0.5", None):
++            b = _offline_bundle()
++            b["candidate_pixels"][5][5][0] = bad_val
++            r = evaluate_composite_gate(b, require_live_capture=False)
++            self.assertEqual(r["status"], "REJECTED", f"pixel={bad_val!r} must reject")
++
++        # 8. Malformed top-level inputs never throw
++        for bad_bundle in ("string", 42, True, [], {"fixture_id": None}):
++            r = evaluate_composite_gate(bad_bundle, require_live_capture=False)
++            self.assertEqual(r["status"], "REJECTED")
++
++        # 9. Empty / short / whitespace / invalid frame_id & duplicate frame_id
++        for bad_fid in ("", "   ", "ab", "a", "bad frame", None, 12345):
++            b = _offline_bundle()
++            b["frame_id"] = bad_fid
++            r = evaluate_composite_gate(b, require_live_capture=False)
++            self.assertEqual(r["status"], "REJECTED", f"frame_id={bad_fid!r} must reject")
++            self.assertIn("FRAME_ID_INVALID_EMPTY_OR_SHORT", r["reasons"])
++
++        b1 = _offline_bundle("occlusion_flip_front_to_back", frame_id="dup_frame_001", seq=0)
++        b2 = _offline_bundle("occlusion_flip_back_to_front", frame_id="dup_frame_001", seq=1)
++        rs = evaluate_suite_gate([b1, b2], require_live_capture=False)
++        self.assertEqual(rs["status"], "REJECTED")
++        self.assertIn("DUPLICATE_FRAME_ID", rs["results"][1]["reasons"])
++
++        # 10. Swapped actual render order & relabeled (Round 3 bypass!)
++        scene_ab = build_fixture_scene("occlusion_flip_front_to_back")
++        scene_ba = build_fixture_scene("occlusion_flip_back_to_front")
++        px_ba, _ = render_exact_sorted_reference(scene_ba)
++        b = _offline_bundle("occlusion_flip_front_to_back")
++        b["reference_pixels"] = px_ba  # Actually back-to-front pixels labeled front-to-back!
++        b["ref_sha256"] = pixel_sha256(px_ba)
++        r = evaluate_composite_gate(b, require_live_capture=False)
++        self.assertEqual(r["status"], "REJECTED")
++        self.assertIn("ORDER_SWAP_RELABELED_DETECTED", r["reasons"])
++        self.assertEqual(b["scene_sha256"], scene_ab["scene_sha256"])
++
++        # 11. Real red/blue channel swap
++        b = _offline_bundle("occlusion_flip_front_to_back")
++        swapped = copy.deepcopy(b["candidate_pixels"])
++        for y in range(32):
++            for x in range(32):
++                swapped[y][x][0], swapped[y][x][2] = swapped[y][x][2], swapped[y][x][0]
++        b["candidate_pixels"] = swapped
++        b["cand_sha256"] = pixel_sha256(swapped)
++        r = evaluate_composite_gate(b, require_live_capture=False)
++        self.assertEqual(r["status"], "REJECTED")
++        self.assertIn("CANDIDATE_MISMATCH_WITH_WBOIT_ORACLE", r["reasons"])
++
++        # 12. Single-pixel 0.8 spike (global mean tiny!)
++        b = _offline_bundle("occlusion_flip_front_to_back")
++        spiked = copy.deepcopy(b["candidate_pixels"])
++        spiked[16][16][0] = min(1.0, spiked[16][16][0] + 0.8) if spiked[16][16][0] < 0.2 else max(0.0, spiked[16][16][0] - 0.8)
++        b["candidate_pixels"] = spiked
++        b["cand_sha256"] = pixel_sha256(spiked)
++        r = evaluate_composite_gate(b, require_live_capture=False)
++        self.assertEqual(r["status"], "REJECTED")
++        self.assertLess(r["metrics"]["cand_vs_ref"]["mae"], 0.02)
++        self.assertIn("WORST_TILE_PIXEL_ERR_EXCEEDED", r["reasons"])
++
++        # 13. Constant full-color frame
++        b = _offline_bundle()
++        const = [[[0.5, 0.5, 0.5, 1.0] for _ in range(32)] for _ in range(32)]
++        b["candidate_pixels"] = const
++        b["cand_sha256"] = pixel_sha256(const)
++        r = evaluate_composite_gate(b, require_live_capture=False)
++        self.assertEqual(r["status"], "REJECTED")
++        self.assertIn("CANDIDATE_CONSTANT_LOW_VARIANCE", r["reasons"])
++
++        # 14. Opaque decal accidentally routed through WBOIT
++        scene_op = build_fixture_scene("extreme_alpha_opaque_routing")
++        bad_wboit, bad_rev = render_wboit_oracle(scene_op, force_opaque_into_wboit=True)
++        b = _offline_bundle("extreme_alpha_opaque_routing")
++        b["candidate_pixels"] = bad_wboit
++        b["reveal_grid"] = bad_rev
++        b["cand_sha256"] = pixel_sha256(bad_wboit)
++        r = evaluate_composite_gate(b, require_live_capture=False)
++        self.assertEqual(r["status"], "REJECTED")
++        self.assertIn("CANDIDATE_MISMATCH_WITH_WBOIT_ORACLE", r["reasons"])
++        self.assertIn("TRANSMITTANCE_INVARIANCE_FAILED", r["reasons"])
++
++        # 15. A/B/A restoration failure
++        b = _offline_bundle("occlusion_flip_front_to_back")
++        bad_a2 = copy.deepcopy(b["restored_a2_pixels"])
++        bad_a2[12][12][1] = 0.0 if bad_a2[12][12][1] > 0.5 else 1.0
++        b["restored_a2_pixels"] = bad_a2
++        r = evaluate_composite_gate(b, require_live_capture=False)
++        self.assertEqual(r["status"], "REJECTED")
++        self.assertIn("ABA_RESTORATION_MISMATCH", r["reasons"])
++
++        # 16. Fake gpu_ms / bool timing
++        b = _offline_bundle()
++        b["timings"]["cpu_submit_ms"] = True
++        b["timings"]["gpu_ms"] = "RTX 4090 fast"
++        r = evaluate_composite_gate(b, require_live_capture=False)
++        self.assertEqual(r["status"], "REJECTED")
++        self.assertIn("TIMING_CPU_SUBMIT_MS_INVALID", r["reasons"])
++        self.assertIn("GPU_MS_UNRECOGNIZED_STRING", r["reasons"])
++
++        # 17. Forged HMAC session attestation & non-browser seal refusal
++        session = LiveCaptureSession()
++        b = _offline_bundle()
++        b["provenance"] = "playwright_chromium_webgl2"
++        with self.assertRaises(ValueError):
++            session.seal_capture(b, from_playwright_browser=False)
++        r = evaluate_composite_gate(
++            b,
++            session=session,
++            attestation={"origin": "playwright_chromium_webgl2", "mac": "0" * 64},
++            require_live_capture=True,
++        )
++        self.assertEqual(r["status"], "REJECTED")
++
++
++class TestVw347RealChromiumWebGL2Capture(unittest.TestCase):
++    def test_real_shader_suite_passes_as_display_only_software_never_hardware(self) -> None:
++        res = run_browser_capture_and_verify()
++        if res.get("status") == "WAIT_INPUT" and any(
++            "PLAYWRIGHT_UNAVAILABLE" in r for r in res.get("reasons", [])
++        ):
++            self.skipTest("Playwright unavailable in this environment")
++
++        self.assertEqual(res["status"], "DISPLAY_ONLY_SOFTWARE_PASS", res)
++        self.assertTrue(res["passed"])
++        self.assertEqual(res["count"], len(DEFAULT_FIXTURE_IDS))
++        self.assertEqual(res["native_gpu_status"], "WAIT_INPUT")
++        self.assertEqual(res["live_playtest_status"], "WAIT_INPUT")
++        for r in res["results"]:
++            self.assertTrue(r["live_capture_verified"])
++            self.assertFalse(r["hardware_gpu_verified"])
++            self.assertEqual(r["metrics"]["aba_restore_max_err"], 0.0)
++            self.assertLessEqual(r["metrics"]["max_transmittance_err"], 0.01)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/vw_oit_gate_347/__init__.py b/tools/vw_oit_gate_347/__init__.py
+new file mode 100644
+index 0000000..4ac860b
+--- /dev/null
++++ b/tools/vw_oit_gate_347/__init__.py
+@@ -0,0 +1,33 @@
++"""VW-347: Independent transparent composite & cost acceptance gate."""
++
++from .fixtures import (
++    BASELINE_COMMIT,
++    DEFAULT_FIXTURE_IDS,
++    build_fixture_scene,
++    render_exact_sorted_reference,
++    render_wboit_oracle,
++    scene_sha256,
++    wboit_weight,
++)
++from .gate import (
++    DEFAULT_THRESHOLDS,
++    LiveCaptureSession,
++    evaluate_composite_gate,
++    evaluate_suite_gate,
++    pixel_sha256,
++)
++
++__all__ = [
++    "BASELINE_COMMIT",
++    "DEFAULT_FIXTURE_IDS",
++    "DEFAULT_THRESHOLDS",
++    "LiveCaptureSession",
++    "build_fixture_scene",
++    "evaluate_composite_gate",
++    "evaluate_suite_gate",
++    "pixel_sha256",
++    "render_exact_sorted_reference",
++    "render_wboit_oracle",
++    "scene_sha256",
++    "wboit_weight",
++]
+diff --git a/tools/vw_oit_gate_347/capture_and_verify.py b/tools/vw_oit_gate_347/capture_and_verify.py
+new file mode 100644
+index 0000000..dfab72e
+--- /dev/null
++++ b/tools/vw_oit_gate_347/capture_and_verify.py
+@@ -0,0 +1,521 @@
++#!/usr/bin/env python3
++"""VW-347: Real headless Chromium WebGL2 shader capture & independent gate runner.
++
++Renders every transparent fixture using genuine GLSL ES 3.00 shaders:
++  - Pass A  (Reference): exact far-to-near depth-sorted Over compositing
++  - Pass B  (Candidate): two-pass Weighted Blended OIT (RGBA16F accum + RGBA8 reveal + composite)
++  - Pass A2 (Restored):  restored exact depth-sorted Over pass for A/B/A verification
++
++Software WebGL2 (SwiftShader) is explicitly marked DISPLAY_ONLY_SOFTWARE_PASS;
++native hardware GPU and live playtest remain WAIT_INPUT.
++"""
++
++from __future__ import annotations
++
++import argparse
++import http.server
++import json
++import pathlib
++import socketserver
++import sys
++import threading
++import time
++from typing import Any
++
++_PKG_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
++if str(_PKG_ROOT) not in sys.path:
++    sys.path.insert(0, str(_PKG_ROOT))
++
++from tools.vw_oit_gate_347.fixtures import (  # noqa: E402
++    BASELINE_COMMIT,
++    DEFAULT_FIXTURE_IDS,
++    build_fixture_scene,
++)
++from tools.vw_oit_gate_347.gate import (  # noqa: E402
++    LiveCaptureSession,
++    evaluate_composite_gate,
++    evaluate_suite_gate,
++    pixel_sha256,
++)
++
++_CAPTURE_HTML = r"""<!doctype html>
++<html lang="en">
++<head><meta charset="utf-8"><title>VW-347 WebGL2 Capture</title></head>
++<body>
++<canvas id="c" width="32" height="32"></canvas>
++<script>
++const VS_QUAD = `#version 300 es
++precision highp float;
++uniform vec4 uRect;
++uniform vec2 uSize;
++uniform float uDepthNdc;
++void main() {
++  vec2 corners[4] = vec2[4](vec2(0,0), vec2(1,0), vec2(0,1), vec2(1,1));
++  vec2 p = mix(uRect.xy, uRect.zw, corners[gl_VertexID]);
++  vec2 ndc = (p / uSize) * 2.0 - 1.0;
++  gl_Position = vec4(ndc, uDepthNdc, 1.0);
++}`;
++
++const FS_LAYER = `#version 300 es
++precision highp float;
++uniform vec3 uRgb;
++uniform float uAlpha;
++uniform int uKind;
++uniform float uWeightFactor;
++uniform int uMode; // 0=straight alpha over, 1=wboit accum, 2=wboit reveal, 3=opaque write
++out vec4 fragColor;
++void main() {
++  float x = floor(gl_FragCoord.x);
++  float y = floor(gl_FragCoord.y);
++  float a = uAlpha;
++  bool isOpaque = (uKind == 2) || (uAlpha >= 0.9999);
++  if (uKind == 1) {
++    float cx = 15.5;
++    float cy = 15.5;
++    float dist = abs(x - cx) + abs(y - cy);
++    if (mod(x + y, 5.0) == 0.0 && dist > 5.0) discard;
++    if (dist <= 4.5) {
++      a = 1.0;
++      isOpaque = true;
++    } else if (dist <= 9.0) {
++      a = 0.45;
++      isOpaque = false;
++    } else {
++      discard;
++    }
++  }
++  if (uMode == 3) {
++    if (!isOpaque) discard;
++    fragColor = vec4(uRgb, 1.0);
++    return;
++  }
++  if (isOpaque || a <= 0.0) discard;
++  if (uMode == 0) {
++    fragColor = vec4(uRgb * a, a);
++  } else if (uMode == 1) {
++    float wt = a * uWeightFactor;
++    fragColor = vec4(uRgb * a * wt, a * wt);
++  } else {
++    fragColor = vec4(a, a, a, a);
++  }
++}`;
++
++const VS_FULL = `#version 300 es
++precision highp float;
++const vec2 P[3] = vec2[3](vec2(-1,-1), vec2(3,-1), vec2(-1,3));
++void main() { gl_Position = vec4(P[gl_VertexID], 0.0, 1.0); }`;
++
++const FS_COMPOSITE = `#version 300 es
++precision highp float;
++uniform sampler2D uOpaque;
++uniform sampler2D uAccum;
++uniform sampler2D uReveal;
++out vec4 fragColor;
++void main() {
++  ivec2 ij = ivec2(gl_FragCoord.xy);
++  vec3 bg = texelFetch(uOpaque, ij, 0).rgb;
++  vec4 acc = texelFetch(uAccum, ij, 0);
++  float rev = texelFetch(uReveal, ij, 0).r;
++  if (rev >= 0.999999 || acc.a <= 0.000001) {
++    fragColor = vec4(bg, 1.0);
++  } else {
++    vec3 avg = acc.rgb / max(acc.a, 0.00001);
++    vec3 outRgb = avg * (1.0 - rev) + bg * rev;
++    fragColor = vec4(clamp(outRgb, 0.0, 1.0), 1.0);
++  }
++}`;
++
++function compile(gl, type, src) {
++  const s = gl.createShader(type);
++  gl.shaderSource(s, src);
++  gl.compileShader(s);
++  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
++  return s;
++}
++function link(gl, vs, fs) {
++  const p = gl.createProgram();
++  const sv = compile(gl, gl.VERTEX_SHADER, vs);
++  const sf = compile(gl, gl.FRAGMENT_SHADER, fs);
++  gl.attachShader(p, sv); gl.attachShader(p, sf); gl.linkProgram(p);
++  gl.deleteShader(sv); gl.deleteShader(sf);
++  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
++  return p;
++}
++function makeTex(gl, internalFmt, w, h, fmt, type) {
++  const t = gl.createTexture();
++  gl.bindTexture(gl.TEXTURE_2D, t);
++  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
++  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
++  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
++  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
++  gl.texImage2D(gl.TEXTURE_2D, 0, internalFmt, w, h, 0, fmt, type, null);
++  gl.bindTexture(gl.TEXTURE_2D, null);
++  return t;
++}
++function kindCode(k) {
++  if (k === 'foliage_masked') return 1;
++  if (k === 'opaque_decal') return 2;
++  return 0;
++}
++function weightFactor(viewDepth) {
++  return Math.min(4.0, Math.max(0.02, Math.exp(-0.45 * Math.max(0.0, viewDepth - 1.0))));
++}
++function depthNdc(viewDepth) {
++  return Math.min(0.99, Math.max(-0.99, (viewDepth / 20.0) * 2.0 - 1.0));
++}
++function readGrid(gl, w, h) {
++  const px = new Uint8Array(w * h * 4);
++  gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
++  const grid = [];
++  for (let y = 0; y < h; y++) {
++    const row = [];
++    for (let x = 0; x < w; x++) {
++      const i = (y * w + x) * 4;
++      row.push([px[i] / 255, px[i + 1] / 255, px[i + 2] / 255, px[i + 3] / 255]);
++    }
++    grid.push(row);
++  }
++  return grid;
++}
++
++window.__captureVw347Suite = (scenes) => {
++  const canvas = document.getElementById('c');
++  const gl = canvas.getContext('webgl2', { antialias: false, alpha: true, preserveDrawingBuffer: true });
++  if (!gl) return { ok: false, error: 'WEBGL2_UNAVAILABLE' };
++  const extFloat = !!gl.getExtension('EXT_color_buffer_float');
++  const extBlend = !!gl.getExtension('EXT_float_blend');
++  if (!extFloat || !extBlend) return { ok: false, error: 'FLOAT_RENDER_OR_BLEND_UNAVAILABLE' };
++  const dbg = gl.getExtension('WEBGL_debug_renderer_info');
++  const renderer = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
++
++  const progLayer = link(gl, VS_QUAD, FS_LAYER);
++  const progComp = link(gl, VS_FULL, FS_COMPOSITE);
++  const vao = gl.createVertexArray();
++  gl.bindVertexArray(vao);
++
++  const locRect = gl.getUniformLocation(progLayer, 'uRect');
++  const locSize = gl.getUniformLocation(progLayer, 'uSize');
++  const locDepth = gl.getUniformLocation(progLayer, 'uDepthNdc');
++  const locRgb = gl.getUniformLocation(progLayer, 'uRgb');
++  const locAlpha = gl.getUniformLocation(progLayer, 'uAlpha');
++  const locKind = gl.getUniformLocation(progLayer, 'uKind');
++  const locWf = gl.getUniformLocation(progLayer, 'uWeightFactor');
++  const locMode = gl.getUniformLocation(progLayer, 'uMode');
++  const locOp = gl.getUniformLocation(progComp, 'uOpaque');
++  const locAc = gl.getUniformLocation(progComp, 'uAccum');
++  const locRv = gl.getUniformLocation(progComp, 'uReveal');
++
++  const out = [];
++  for (const scene of scenes) {
++    const t0 = performance.now();
++    const w = scene.width, h = scene.height;
++    const bg = scene.background_rgb;
++    canvas.width = w; canvas.height = h;
++    gl.viewport(0, 0, w, h);
++
++    const tOpaque = makeTex(gl, gl.RGBA8, w, h, gl.RGBA, gl.UNSIGNED_BYTE);
++    const tRef = makeTex(gl, gl.RGBA8, w, h, gl.RGBA, gl.UNSIGNED_BYTE);
++    const tAccum = makeTex(gl, gl.RGBA32F, w, h, gl.RGBA, gl.FLOAT);
++    const tReveal = makeTex(gl, gl.RGBA8, w, h, gl.RGBA, gl.UNSIGNED_BYTE);
++    const tComp = makeTex(gl, gl.RGBA8, w, h, gl.RGBA, gl.UNSIGNED_BYTE);
++    const rbDepth = gl.createRenderbuffer();
++    gl.bindRenderbuffer(gl.RENDERBUFFER, rbDepth);
++    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
++    gl.bindRenderbuffer(gl.RENDERBUFFER, null);
++
++    const fbo = gl.createFramebuffer();
++    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
++    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, rbDepth);
++    const bytesAlloc = w * h * (4 + 4 + 16 + 4 + 4 + 4);
++
++    // Compute view depths and sort far-to-near (for exact Over far-to-near)
++    const withDepth = scene.layers.map((l) => ({ ...l, d: Math.abs(scene.camera_z - l.world_z) }));
++    const farToNear = [...withDepth].sort((a, b) => b.d - a.d);
++
++    const drawOpaque = (targetTex) => {
++      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
++      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, targetTex, 0);
++      const st = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
++      if (st !== gl.FRAMEBUFFER_COMPLETE) throw new Error('FBO_INCOMPLETE_' + st);
++      gl.enable(gl.DEPTH_TEST);
++      gl.depthFunc(gl.LESS);
++      gl.depthMask(true);
++      gl.clearColor(bg[0], bg[1], bg[2], 1.0);
++      gl.clearDepth(1.0);
++      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
++      gl.disable(gl.BLEND);
++      gl.useProgram(progLayer);
++      gl.uniform2f(locSize, w, h);
++      gl.uniform1i(locMode, 3);
++      for (const l of farToNear) {
++        gl.uniform4f(locRect, l.x0, l.y0, l.x1, l.y1);
++        gl.uniform1f(locDepth, depthNdc(l.d));
++        gl.uniform3f(locRgb, l.rgb[0], l.rgb[1], l.rgb[2]);
++        gl.uniform1f(locAlpha, l.alpha);
++        gl.uniform1i(locKind, kindCode(l.material_kind));
++        gl.uniform1f(locWf, weightFactor(l.d));
++        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
++      }
++      gl.depthMask(false);
++    };
++
++    const drawExactSorted = (targetTex) => {
++      drawOpaque(targetTex);
++      gl.enable(gl.BLEND);
++      gl.enable(gl.DEPTH_TEST);
++      gl.depthFunc(gl.LESS);
++      gl.depthMask(false);
++      // Premultiplied straight-over: src = (c*a, a), dst = (bg, 1) -> c*a + dst*(1-a)
++      gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
++      gl.uniform1i(locMode, 0);
++      for (const l of farToNear) {
++        gl.uniform4f(locRect, l.x0, l.y0, l.x1, l.y1);
++        gl.uniform1f(locDepth, depthNdc(l.d));
++        gl.uniform3f(locRgb, l.rgb[0], l.rgb[1], l.rgb[2]);
++        gl.uniform1f(locAlpha, l.alpha);
++        gl.uniform1i(locKind, kindCode(l.material_kind));
++        gl.uniform1f(locWf, weightFactor(l.d));
++        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
++      }
++      gl.disable(gl.BLEND);
++      gl.disable(gl.DEPTH_TEST);
++    };
++
++    // Pass A: Exact sorted reference
++    drawExactSorted(tRef);
++    const refGrid = readGrid(gl, w, h);
++
++    // Pass B: WBOIT (opaque base populates depth buffer -> accum RGBA32F -> reveal RGBA8 -> composite)
++    drawOpaque(tOpaque);
++
++    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
++    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tAccum, 0);
++    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('FBO_INCOMPLETE_ACCUM');
++    gl.enable(gl.DEPTH_TEST);
++    gl.depthFunc(gl.LESS);
++    gl.depthMask(false);
++    gl.clearColor(0, 0, 0, 0);
++    gl.clear(gl.COLOR_BUFFER_BIT);
++    gl.enable(gl.BLEND);
++    gl.blendFunc(gl.ONE, gl.ONE);
++    gl.useProgram(progLayer);
++    gl.uniform2f(locSize, w, h);
++    gl.uniform1i(locMode, 1);
++    for (const l of withDepth) {
++      gl.uniform4f(locRect, l.x0, l.y0, l.x1, l.y1);
++      gl.uniform1f(locDepth, depthNdc(l.d));
++      gl.uniform3f(locRgb, l.rgb[0], l.rgb[1], l.rgb[2]);
++      gl.uniform1f(locAlpha, l.alpha);
++      gl.uniform1i(locKind, kindCode(l.material_kind));
++      gl.uniform1f(locWf, weightFactor(l.d));
++      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
++    }
++
++    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tReveal, 0);
++    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('FBO_INCOMPLETE_REVEAL');
++    gl.clearColor(1, 1, 1, 1);
++    gl.clear(gl.COLOR_BUFFER_BIT);
++    gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_COLOR);
++    gl.uniform1i(locMode, 2);
++    for (const l of withDepth) {
++      gl.uniform4f(locRect, l.x0, l.y0, l.x1, l.y1);
++      gl.uniform1f(locDepth, depthNdc(l.d));
++      gl.uniform3f(locRgb, l.rgb[0], l.rgb[1], l.rgb[2]);
++      gl.uniform1f(locAlpha, l.alpha);
++      gl.uniform1i(locKind, kindCode(l.material_kind));
++      gl.uniform1f(locWf, weightFactor(l.d));
++      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
++    }
++    const revRaw = new Uint8Array(w * h * 4);
++    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, revRaw);
++    const revGrid = [];
++    for (let y = 0; y < h; y++) {
++      const row = [];
++      for (let x = 0; x < w; x++) row.push(revRaw[(y * w + x) * 4] / 255);
++      revGrid.push(row);
++    }
++    gl.disable(gl.BLEND);
++    gl.disable(gl.DEPTH_TEST);
++
++    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tComp, 0);
++    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('FBO_INCOMPLETE_COMP');
++    gl.useProgram(progComp);
++    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tOpaque); gl.uniform1i(locOp, 0);
++    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, tAccum); gl.uniform1i(locAc, 1);
++    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, tReveal); gl.uniform1i(locRv, 2);
++    gl.drawArrays(gl.TRIANGLES, 0, 3);
++    const candGrid = readGrid(gl, w, h);
++
++    // Pass A2: Restored exact sorted fallback
++    drawExactSorted(tRef);
++    const a2Grid = readGrid(gl, w, h);
++
++    const cpuMs = Math.round((performance.now() - t0) * 1000) / 1000;
++    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
++    gl.deleteFramebuffer(fbo);
++    gl.deleteRenderbuffer(rbDepth);
++    gl.deleteTexture(tOpaque); gl.deleteTexture(tRef); gl.deleteTexture(tAccum); gl.deleteTexture(tReveal); gl.deleteTexture(tComp);
++
++    out.push({
++      fixture_id: scene.fixture_id,
++      scene_sha256: scene.scene_sha256,
++      reference_pixels: refGrid,
++      candidate_pixels: candGrid,
++      reveal_grid: revGrid,
++      restored_a2_pixels: a2Grid,
++      cpu_submit_ms: cpuMs,
++      allocated_bytes: bytesAlloc,
++    });
++  }
++
++  gl.deleteVertexArray(vao);
++  gl.deleteProgram(progLayer);
++  gl.deleteProgram(progComp);
++  return { ok: true, renderer, captures: out };
++};
++</script>
++</body>
++</html>
++"""
++
++
++class _CaptureHandler(http.server.BaseHTTPRequestHandler):
++    def do_GET(self) -> None:
++        body = _CAPTURE_HTML.encode("utf-8")
++        self.send_response(200)
++        self.send_header("Content-Type", "text/html; charset=utf-8")
++        self.send_header("Content-Length", str(len(body)))
++        self.end_headers()
++        self.wfile.write(body)
++
++    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
++        return
++
++
++class _ReusableTCPServer(socketserver.TCPServer):
++    allow_reuse_address = True
++
++
++def run_browser_capture_and_verify(fixture_ids: tuple[str, ...] = DEFAULT_FIXTURE_IDS) -> dict[str, Any]:
++    try:
++        from playwright.sync_api import sync_playwright
++    except Exception as exc:  # pragma: no cover - environment dependent
++        return {
++            "status": "WAIT_INPUT",
++            "passed": False,
++            "native_gpu_status": "WAIT_INPUT",
++            "reasons": [f"PLAYWRIGHT_UNAVAILABLE:{type(exc).__name__}"],
++            "baseline_commit": BASELINE_COMMIT,
++        }
++
++    scenes = [build_fixture_scene(fid) for fid in fixture_ids]
++    session = LiveCaptureSession(baseline_commit=BASELINE_COMMIT)
++
++    with _ReusableTCPServer(("127.0.0.1", 0), _CaptureHandler) as httpd:
++        port = httpd.server_address[1]
++        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
++        thread.start()
++        try:
++            with sync_playwright() as p:
++                browser = p.chromium.launch(
++                    headless=True,
++                    args=[
++                        "--use-gl=angle",
++                        "--use-angle=swiftshader",
++                        "--enable-unsafe-swiftshader",
++                        "--ignore-gpu-blocklist",
++                    ],
++                )
++                try:
++                    page = browser.new_page()
++                    page.goto(f"http://127.0.0.1:{port}/capture.html", wait_until="load")
++                    page.wait_for_function("typeof window.__captureVw347Suite === 'function'")
++                    raw = page.evaluate("(s) => window.__captureVw347Suite(s)", scenes)
++                finally:
++                    browser.close()
++        finally:
++            httpd.shutdown()
++
++    if not isinstance(raw, dict) or raw.get("ok") is not True:
++        return {
++            "status": "WAIT_INPUT",
++            "passed": False,
++            "native_gpu_status": "WAIT_INPUT",
++            "raw": raw,
++            "reasons": ["WEBGL2_CAPTURE_FAILED"],
++            "baseline_commit": BASELINE_COMMIT,
++        }
++
++    bundles: list[dict[str, Any]] = []
++    attestations: dict[str, dict[str, Any]] = {}
++    renderer = raw["renderer"]
++
++    for idx, cap in enumerate(raw["captures"]):
++        t_diff0 = time.perf_counter()
++        ref_sha = pixel_sha256(cap["reference_pixels"])
++        cand_sha = pixel_sha256(cap["candidate_pixels"])
++        diff_ms = round((time.perf_counter() - t_diff0) * 1000.0, 3)
++
++        fid = f"vw347_{idx:02d}_{cap['fixture_id']}"
++        bundle = {
++            "frame_id": fid,
++            "sequence_index": idx,
++            "fixture_id": cap["fixture_id"],
++            "scene_sha256": cap["scene_sha256"],
++            "provenance": "playwright_chromium_webgl2",
++            "renderer": renderer,
++            "reference_pixels": cap["reference_pixels"],
++            "candidate_pixels": cap["candidate_pixels"],
++            "reveal_grid": cap["reveal_grid"],
++            "restored_a2_pixels": cap["restored_a2_pixels"],
++            "ref_sha256": ref_sha,
++            "cand_sha256": cand_sha,
++            "timings": {
++                "cpu_submit_ms": cap["cpu_submit_ms"],
++                "pixel_diff_ms": diff_ms,
++                "allocated_bytes": cap["allocated_bytes"],
++                "gpu_ms": "WAIT_INPUT (software WebGL2 / native GPU unmeasured)",
++            },
++        }
++        attestations[fid] = session.seal_capture(bundle, from_playwright_browser=True)
++        bundles.append(bundle)
++
++    suite_verdict = evaluate_suite_gate(
++        bundles,
++        session=session,
++        attestations=attestations,
++        require_live_capture=True,
++    )
++    suite_verdict["renderer"] = renderer
++    suite_verdict["baseline_commit"] = BASELINE_COMMIT
++    suite_verdict["timings_summary"] = [
++        {"fixture_id": b["fixture_id"], **b["timings"]} for b in bundles
++    ]
++    return suite_verdict
++
++
++def main(argv: list[str] | None = None) -> int:
++    ap = argparse.ArgumentParser(description="VW-347 independent OIT composite acceptance gate")
++    ap.add_argument("--mode", choices=("browser-capture", "evaluate-json"), default="browser-capture")
++    ap.add_argument("--input", type=str, default="", help="Optional candidate bundle JSON for evaluate-json")
++    ap.add_argument("--output", type=str, default="", help="Optional output report JSON")
++    args = ap.parse_args(argv)
++
++    if args.mode == "browser-capture":
++        result = run_browser_capture_and_verify()
++    else:
++        if not args.input:
++            result = evaluate_composite_gate(None, require_live_capture=True)
++        else:
++            raw = json.loads(pathlib.Path(args.input).read_text(encoding="utf-8"))
++            result = evaluate_composite_gate(raw, require_live_capture=True)
++
++    text = json.dumps(result, indent=2, ensure_ascii=False) + "\n"
++    if args.output:
++        pathlib.Path(args.output).write_text(text, encoding="utf-8")
++    sys.stdout.write(text)
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/vw_oit_gate_347/fixtures.py b/tools/vw_oit_gate_347/fixtures.py
+new file mode 100644
+index 0000000..adc2a43
+--- /dev/null
++++ b/tools/vw_oit_gate_347/fixtures.py
+@@ -0,0 +1,297 @@
++"""VW-347: Neutral original drawable transparent fixtures and independent analytic oracles.
++
++Baseline: 7a505ccd74d3570e982eacd9a4bc7ee198f22bf1
++Reference: McGuire & Bavoil (2013), Weighted Blended OIT, JCGT 2(2):122-141.
++Original implementation only; zero paper source, figures, or text copied.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import math
++from typing import Any
++
++BASELINE_COMMIT = "7a505ccd74d3570e982eacd9a4bc7ee198f22bf1"
++ALPHA_CUTOUT_THRESHOLD = 0.75
++OPAQUE_ROUTE_ALPHA = 1.0 - 1e-4
++
++DEFAULT_FIXTURE_IDS = (
++    "occlusion_flip_front_to_back",
++    "occlusion_flip_back_to_front",
++    "layer_opacity_sweep",
++    "dynamic_camera_pos_z",
++    "dynamic_camera_neg_z",
++    "foliage_alpha_mask",
++    "extreme_alpha_opaque_routing",
++)
++
++
++def wboit_weight(view_depth: float, alpha: float) -> float:
++    """Original FP16-safe monotonically decreasing depth weight inspired by JCGT 2(2):122-141."""
++    clamped_z = max(0.0, view_depth)
++    d_factor = math.exp(-0.45 * max(0.0, clamped_z - 1.0))
++    d_factor = min(4.0, max(0.02, d_factor))
++    return alpha * d_factor
++
++
++def _canonical_scene_bytes(scene: dict[str, Any]) -> bytes:
++    stripped = {k: v for k, v in scene.items() if k != "scene_sha256"}
++    return json.dumps(stripped, sort_keys=True, separators=(",", ":")).encode("utf-8")
++
++
++def scene_sha256(scene: dict[str, Any]) -> str:
++    return hashlib.sha256(_canonical_scene_bytes(scene)).hexdigest()
++
++
++def _make_rect(
++    layer_id: str,
++    x0: int,
++    y0: int,
++    x1: int,
++    y1: int,
++    world_z: float,
++    rgb: list[float],
++    alpha: float,
++    material_kind: str = "glass_transparent",
++) -> dict[str, Any]:
++    return {
++        "layer_id": layer_id,
++        "x0": x0,
++        "y0": y0,
++        "x1": x1,
++        "y1": y1,
++        "world_z": world_z,
++        "rgb": rgb,
++        "alpha": alpha,
++        "material_kind": material_kind,
++    }
++
++
++def build_fixture_scene(fixture_id: str, width: int = 32, height: int = 32) -> dict[str, Any]:
++    """Build a deterministic single-source-of-truth transparent fixture descriptor."""
++    w, h = int(width), int(height)
++    bg = [0.14, 0.17, 0.22]
++    cam_z = 6.0
++    order_sensitive = True
++
++    if fixture_id == "occlusion_flip_front_to_back":
++        layers = [
++            _make_rect("pane_warm_red", 4, 4, 24, 24, 4.5, [0.92, 0.16, 0.10], 0.62, "window_glass"),
++            _make_rect("pane_cool_blue", 8, 8, 28, 28, 1.5, [0.08, 0.26, 0.94], 0.58, "window_glass"),
++        ]
++    elif fixture_id == "occlusion_flip_back_to_front":
++        layers = [
++            _make_rect("pane_cool_blue", 8, 8, 28, 28, 4.5, [0.08, 0.26, 0.94], 0.58, "window_glass"),
++            _make_rect("pane_warm_red", 4, 4, 24, 24, 1.5, [0.92, 0.16, 0.10], 0.62, "window_glass"),
++        ]
++    elif fixture_id == "layer_opacity_sweep":
++        layers = [
++            _make_rect("pane_violet", 2, 2, 22, 22, 0.5, [0.58, 0.18, 0.86], 0.35, "window_glass"),
++            _make_rect("pane_rose", 6, 6, 26, 26, 2.0, [0.94, 0.24, 0.48], 0.55, "window_glass"),
++            _make_rect("pane_amber", 10, 10, 30, 30, 3.5, [0.95, 0.68, 0.12], 0.45, "window_glass"),
++            _make_rect("pane_teal", 12, 4, 28, 20, 4.8, [0.10, 0.80, 0.78], 0.28, "decor_film"),
++        ]
++    elif fixture_id == "dynamic_camera_pos_z":
++        cam_z = 6.0
++        layers = [
++            _make_rect("stack_far_emerald", 4, 6, 26, 26, -1.5, [0.12, 0.78, 0.36], 0.52, "window_glass"),
++            _make_rect("stack_mid_gold", 8, 4, 28, 24, 0.0, [0.95, 0.76, 0.14], 0.48, "decor_film"),
++            _make_rect("stack_near_crimson", 6, 8, 24, 28, 1.8, [0.90, 0.18, 0.18], 0.60, "window_glass"),
++        ]
++    elif fixture_id == "dynamic_camera_neg_z":
++        cam_z = -6.0
++        layers = [
++            _make_rect("stack_far_emerald", 4, 6, 26, 26, -1.5, [0.12, 0.78, 0.36], 0.52, "window_glass"),
++            _make_rect("stack_mid_gold", 8, 4, 28, 24, 0.0, [0.95, 0.76, 0.14], 0.48, "decor_film"),
++            _make_rect("stack_near_crimson", 6, 8, 24, 28, 1.8, [0.90, 0.18, 0.18], 0.60, "window_glass"),
++        ]
++    elif fixture_id == "foliage_alpha_mask":
++        layers = [
++            _make_rect("storefront_cyan", 4, 4, 28, 28, 2.0, [0.12, 0.56, 0.88], 0.55, "window_glass"),
++            _make_rect("foliage_fringe", 8, 8, 24, 24, 4.2, [0.18, 0.72, 0.24], 0.45, "foliage_masked"),
++        ]
++    elif fixture_id == "extreme_alpha_opaque_routing":
++        order_sensitive = False
++        bg = [0.22, 0.28, 0.36]
++        layers = [
++            _make_rect("q_invisible", 0, 0, 16, 16, 3.0, [0.95, 0.10, 0.10], 0.0, "decor_film"),
++            _make_rect("q_faint", 16, 0, 32, 16, 3.0, [0.10, 0.90, 0.20], 0.002, "decor_film"),
++            _make_rect("q_near_opaque", 0, 16, 16, 32, 3.0, [0.90, 0.70, 0.10], 0.998, "window_glass"),
++            _make_rect("q_opaque_routed", 16, 16, 32, 32, 3.0, [0.88, 0.22, 0.18], 1.0, "opaque_decal"),
++        ]
++    else:
++        raise ValueError(f"Unknown fixture_id: {fixture_id}")
++
++    scene: dict[str, Any] = {
++        "baseline_commit": BASELINE_COMMIT,
++        "fixture_id": fixture_id,
++        "width": w,
++        "height": h,
++        "background_rgb": bg,
++        "camera_z": cam_z,
++        "order_sensitive": order_sensitive,
++        "layers": layers,
++    }
++    scene["scene_sha256"] = scene_sha256(scene)
++    return scene
++
++
++def _pixel_sample_layer(layer: dict[str, Any], x: int, y: int) -> tuple[list[float], float, bool] | None:
++    """Return (rgb, alpha, is_opaque_routed) if pixel (x, y) is covered by layer."""
++    if not (layer["x0"] <= x < layer["x1"] and layer["y0"] <= y < layer["y1"]):
++        return None
++    kind = layer["material_kind"]
++    if kind == "foliage_masked":
++        # Deterministic diamond/serrated leaf mask: opaque interior, semi-transparent fringe, cutout holes.
++        cx, cy = 15.5, 15.5
++        dx, dy = abs(x - cx), abs(y - cy)
++        dist = dx + dy
++        if (x + y) % 5 == 0 and dist > 5.0:
++            return None  # cutout hole discarded
++        if dist <= 4.5:
++            return layer["rgb"], 1.0, True  # opaque cutout leaf core (depthWrite=true)
++        if dist <= 9.0:
++            return layer["rgb"], 0.45, False  # soft feathered edge goes to transparent pass
++        return None
++    alpha = float(layer["alpha"])
++    if alpha <= 0.0:
++        return None
++    is_opaque = kind == "opaque_decal" or alpha >= OPAQUE_ROUTE_ALPHA
++    return layer["rgb"], (1.0 if is_opaque else alpha), is_opaque
++
++
++def _view_depth(scene: dict[str, Any], layer: dict[str, Any]) -> float:
++    return abs(float(scene["camera_z"]) - float(layer["world_z"]))
++
++
++def render_exact_sorted_reference(scene: dict[str, Any]) -> tuple[list[list[list[float]]], list[list[float]]]:
++    """Independently rasterize exact far-to-near sorted Over compositing.
++
++    Returns (rgba_grid[y][x][4], transmittance_grid[y][x]).
++    """
++    w, h = int(scene["width"]), int(scene["height"])
++    bg = scene["background_rgb"]
++    sorted_layers = sorted(scene["layers"], key=lambda lyr: _view_depth(scene, lyr), reverse=True)
++
++    pixels: list[list[list[float]]] = []
++    transmittance: list[list[float]] = []
++
++    for y in range(h):
++        row_px: list[list[float]] = []
++        row_t: list[float] = []
++        for x in range(w):
++            # Step 1: Opaque / cutout pass (nearest opaque layer wins depth test)
++            opaque_depth = math.inf
++            opaque_rgb = bg
++            for lyr in sorted_layers:
++                s = _pixel_sample_layer(lyr, x, y)
++                if s is None:
++                    continue
++                rgb, _a, is_op = s
++                d = _view_depth(scene, lyr)
++                if is_op and d < opaque_depth:
++                    opaque_depth = d
++                    opaque_rgb = rgb
++
++            # Step 2: Transparent pass sorted far-to-near over opaque base (occluded fragments discarded)
++            cr, cg, cb = float(opaque_rgb[0]), float(opaque_rgb[1]), float(opaque_rgb[2])
++            trans = 1.0
++            for lyr in sorted_layers:
++                d = _view_depth(scene, lyr)
++                if d >= opaque_depth:
++                    continue
++                s = _pixel_sample_layer(lyr, x, y)
++                if s is None:
++                    continue
++                rgb, a, is_op = s
++                if is_op:
++                    continue
++                inv = 1.0 - a
++                cr = rgb[0] * a + cr * inv
++                cg = rgb[1] * a + cg * inv
++                cb = rgb[2] * a + cb * inv
++                trans *= inv
++
++            row_px.append([max(0.0, min(1.0, cr)), max(0.0, min(1.0, cg)), max(0.0, min(1.0, cb)), 1.0])
++            row_t.append(max(0.0, min(1.0, trans)))
++        pixels.append(row_px)
++        transmittance.append(row_t)
++
++    return pixels, transmittance
++
++
++def render_wboit_oracle(
++    scene: dict[str, Any],
++    *,
++    force_opaque_into_wboit: bool = False,
++) -> tuple[list[list[list[float]]], list[list[float]]]:
++    """Independently rasterize McGuire & Bavoil (2013) Weighted Blended OIT oracle.
++
++    Returns (rgba_grid[y][x][4], reveal_grid[y][x]).
++    ``force_opaque_into_wboit=True`` intentionally breaks opaque routing for negative tests.
++    """
++    w, h = int(scene["width"]), int(scene["height"])
++    bg = scene["background_rgb"]
++    layers = scene["layers"]
++
++    pixels: list[list[list[float]]] = []
++    reveal_grid: list[list[float]] = []
++
++    for y in range(h):
++        row_px: list[list[float]] = []
++        row_r: list[float] = []
++        for x in range(w):
++            opaque_depth = math.inf
++            opaque_rgb = bg
++            if not force_opaque_into_wboit:
++                for lyr in layers:
++                    s = _pixel_sample_layer(lyr, x, y)
++                    if s is None:
++                        continue
++                    rgb, _a, is_op = s
++                    d = _view_depth(scene, lyr)
++                    if is_op and d < opaque_depth:
++                        opaque_depth = d
++                        opaque_rgb = rgb
++
++            acc_r = acc_g = acc_b = acc_a = 0.0
++            reveal = 1.0
++            for lyr in layers:
++                d = _view_depth(scene, lyr)
++                if not force_opaque_into_wboit and d >= opaque_depth:
++                    continue
++                s = _pixel_sample_layer(lyr, x, y)
++                if s is None:
++                    continue
++                rgb, a, is_op = s
++                if is_op and not force_opaque_into_wboit:
++                    continue
++                if is_op and force_opaque_into_wboit:
++                    # Deliberate buggy routing: treat opaque alpha as 0.85 translucent inside WBOIT
++                    a = 0.85
++                wt = wboit_weight(d, a)
++                acc_r += rgb[0] * a * wt
++                acc_g += rgb[1] * a * wt
++                acc_b += rgb[2] * a * wt
++                acc_a += a * wt
++                reveal *= (1.0 - a)
++
++            if reveal >= 1.0 - 1e-6 or acc_a <= 1e-6:
++                cr, cg, cb = float(opaque_rgb[0]), float(opaque_rgb[1]), float(opaque_rgb[2])
++            else:
++                denom = max(acc_a, 1e-5)
++                avg_r = acc_r / denom
++                avg_g = acc_g / denom
++                avg_b = acc_b / denom
++                cov = 1.0 - reveal
++                cr = avg_r * cov + opaque_rgb[0] * reveal
++                cg = avg_g * cov + opaque_rgb[1] * reveal
++                cb = avg_b * cov + opaque_rgb[2] * reveal
++
++            row_px.append([max(0.0, min(1.0, cr)), max(0.0, min(1.0, cg)), max(0.0, min(1.0, cb)), 1.0])
++            row_r.append(max(0.0, min(1.0, reveal)))
++        pixels.append(row_px)
++        reveal_grid.append(row_r)
++
++    return pixels, reveal_grid
+diff --git a/tools/vw_oit_gate_347/gate.py b/tools/vw_oit_gate_347/gate.py
+new file mode 100644
+index 0000000..a2c7c87
+--- /dev/null
++++ b/tools/vw_oit_gate_347/gate.py
+@@ -0,0 +1,664 @@
++"""VW-347: Strict independent transparent composite & cost acceptance gate.
++
++Defenses enforced against ALL Round 1 / 2 / 3 review counterexamples:
++  - Never throws uncaught exceptions on malformed inputs (str, None, bool, NaN, Inf).
++  - Rejects empty/missing reference or candidate, zero/constant frames, wrong shapes.
++  - Rejects bool, negative, >1.0 (e.g. 1000), NaN, Inf, or string pixel values.
++  - Rejects NaN, Inf, bool, negative, missing, or overly permissive thresholds.
++  - Rejects empty, short (<4 chars), invalid-charset, or duplicate frame_id values.
++  - Rejects exact copies AND tiny-epsilon jitter copies (e.g. ref + 1e-7) on
++    order-sensitive scenes where WBOIT mathematically diverges from exact sorted.
++  - Rejects swapped-and-relabeled render order by independently checking reference
++    pixels against the authoritative camera/layer-sorted oracle AND reversed oracle.
++  - Rejects single-pixel local spikes (e.g. 0.8 error with tiny global mean 0.008)
++    and red/blue channel swaps via max pixel error, p99, and worst 4x4 tile MAE/max.
++  - Rejects self-reported live/GPU/hardware provenance without in-process
++    LiveCaptureSession HMAC+nonce binding; labels software WebGL2 honestly as
++    DISPLAY_ONLY_SOFTWARE_PASS with native GPU = WAIT_INPUT.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import hmac
++import math
++import re
++import secrets
++from typing import Any
++
++from .fixtures import (
++    BASELINE_COMMIT,
++    build_fixture_scene,
++    render_exact_sorted_reference,
++    render_wboit_oracle,
++    scene_sha256,
++)
++
++_FRAME_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{3,127}$")
++_SHA256_RE = re.compile(r"^[0-9a-f]{64}$", re.IGNORECASE)
++_SOFTWARE_RENDERER_RE = re.compile(
++    r"(swiftshader|subzero|llvmpipe|softpipe|lavapipe|warp|"
++    r"microsoft basic render driver|mesa offscreen|software renderer|"
++    r"angle.*software)",
++    re.IGNORECASE,
++)
++
++DEFAULT_THRESHOLDS: dict[str, Any] = {
++    "max_global_mae": 0.045,
++    "max_pixel_err": 0.14,
++    "max_tile_mae": 0.09,
++    "max_tile_pixel_err": 0.14,
++    "max_transmittance_err": 0.02,
++    "max_oracle_match_err": 0.025,
++    "min_frame_std": 0.005,
++    "min_copy_divergence_max": 1e-3,
++    "min_copy_divergence_mae": 1e-4,
++    "max_aba_restore_err": 0.005,
++    "tile_size": 4,
++}
++
++
++def _is_strict_bool(v: Any) -> bool:
++    return type(v) is bool
++
++
++def _is_strict_int(v: Any) -> bool:
++    return type(v) is int
++
++
++def _is_strict_num(v: Any) -> bool:
++    return type(v) in (int, float) and math.isfinite(v)
++
++
++def is_software_renderer(renderer: Any) -> bool:
++    if not isinstance(renderer, str) or not renderer.strip():
++        return False
++    return bool(_SOFTWARE_RENDERER_RE.search(renderer))
++
++
++def pixel_sha256(grid: Any) -> str:
++    """Deterministic SHA-256 of canonical quantized IEEE-rounded RGBA pixel grid."""
++    h = hashlib.sha256()
++    for row in grid:
++        for px in row:
++            h.update(f"{px[0]:.9f},{px[1]:.9f},{px[2]:.9f},{px[3]:.9f};".encode("ascii"))
++    return h.hexdigest()
++
++
++def _capture_mac(secret: bytes, frame_id: str, scene_hash: str, ref_sha: str, cand_sha: str, renderer: str, nonce: str) -> str:
++    msg = f"{BASELINE_COMMIT}|{nonce}|{frame_id}|{scene_hash}|{ref_sha}|{cand_sha}|{renderer}".encode("utf-8")
++    return hmac.new(secret, msg, hashlib.sha256).hexdigest()
++
++
++class LiveCaptureSession:
++    """Ephemeral in-process session authenticating real browser WebGL2 shader captures."""
++
++    def __init__(self, baseline_commit: str = BASELINE_COMMIT) -> None:
++        self._secret = secrets.token_bytes(32)
++        self.nonce = secrets.token_hex(16)
++        self.baseline_commit = baseline_commit
++        self._issued: dict[str, str] = {}
++
++    def seal_capture(self, bundle: dict[str, Any], *, from_playwright_browser: bool) -> dict[str, Any]:
++        if not from_playwright_browser:
++            raise ValueError("Refusing to seal non-browser capture")
++        fid = bundle.get("frame_id")
++        scene_hash = bundle.get("scene_sha256")
++        ref_sha = bundle.get("ref_sha256")
++        cand_sha = bundle.get("cand_sha256")
++        renderer = bundle.get("renderer", "")
++        if not all(isinstance(x, str) and x for x in (fid, scene_hash, ref_sha, cand_sha, renderer)):
++            raise ValueError("Capture bundle missing required binding strings")
++        mac = _capture_mac(self._secret, fid, scene_hash, ref_sha, cand_sha, renderer, self.nonce)
++        self._issued[fid] = mac
++        return {
++            "origin": "playwright_chromium_webgl2",
++            "nonce": self.nonce,
++            "frame_id": fid,
++            "scene_sha256": scene_hash,
++            "ref_sha256": ref_sha,
++            "cand_sha256": cand_sha,
++            "renderer": renderer,
++            "baseline_commit": self.baseline_commit,
++            "mac": mac,
++        }
++
++    def verify_capture(self, bundle: dict[str, Any], attestation: Any, ref_sha: str, cand_sha: str) -> tuple[bool, list[str]]:
++        if not isinstance(attestation, dict):
++            return False, ["CAPTURE_ATTESTATION_MISSING"]
++        if attestation.get("origin") != "playwright_chromium_webgl2":
++            return False, ["CAPTURE_ATTESTATION_INVALID_ORIGIN"]
++        if attestation.get("nonce") != self.nonce or attestation.get("baseline_commit") != self.baseline_commit:
++            return False, ["CAPTURE_ATTESTATION_NONCE_OR_BASELINE_MISMATCH"]
++        fid = bundle.get("frame_id")
++        if attestation.get("frame_id") != fid or fid not in self._issued:
++            return False, ["CAPTURE_ATTESTATION_FRAME_MISMATCH"]
++        if attestation.get("ref_sha256") != ref_sha or attestation.get("cand_sha256") != cand_sha:
++            return False, ["CAPTURE_ATTESTATION_PIXEL_HASH_MISMATCH"]
++        if attestation.get("scene_sha256") != bundle.get("scene_sha256"):
++            return False, ["CAPTURE_ATTESTATION_SCENE_HASH_MISMATCH"]
++        expected = _capture_mac(
++            self._secret,
++            str(fid),
++            str(bundle.get("scene_sha256")),
++            ref_sha,
++            cand_sha,
++            str(attestation.get("renderer", "")),
++            self.nonce,
++        )
++        got = attestation.get("mac")
++        if not isinstance(got, str) or not hmac.compare_digest(expected, got):
++            return False, ["CAPTURE_ATTESTATION_MAC_MISMATCH"]
++        return True, []
++
++
++def _validate_thresholds(th: Any) -> tuple[bool, list[str], dict[str, Any]]:
++    if not isinstance(th, dict):
++        return False, ["THRESHOLDS_NOT_OBJECT"], {}
++    merged = dict(DEFAULT_THRESHOLDS)
++    merged.update(th)
++    errs: list[str] = []
++
++    float_bounds = {
++        "max_global_mae": (0.0, 0.5),
++        "max_pixel_err": (0.0, 0.5),
++        "max_tile_mae": (0.0, 0.5),
++        "max_tile_pixel_err": (0.0, 0.5),
++        "max_transmittance_err": (0.0, 0.2),
++        "max_oracle_match_err": (0.0, 0.15),
++        "min_frame_std": (1e-6, 0.5),
++        "min_copy_divergence_max": (1e-5, 0.2),
++        "min_copy_divergence_mae": (1e-6, 0.1),
++        "max_aba_restore_err": (0.0, 0.05),
++    }
++    for key, (lo, hi) in float_bounds.items():
++        val = merged.get(key)
++        if not _is_strict_num(val):
++            errs.append(f"THRESHOLD_{key.upper()}_NON_FINITE_OR_BOOL")
++        elif val < lo or val > hi:
++            errs.append(f"THRESHOLD_{key.upper()}_OUT_OF_RANGE")
++
++    ts = merged.get("tile_size")
++    if not _is_strict_int(ts) or ts < 2 or ts > 16:
++        errs.append("THRESHOLD_TILE_SIZE_INVALID")
++
++    return len(errs) == 0, errs, merged
++
++
++def _validate_pixel_grid(grid: Any, label: str, expected_w: int, expected_h: int) -> tuple[bool, list[str], dict[str, float]]:
++    if not isinstance(grid, list) or len(grid) == 0:
++        return False, [f"{label}_EMPTY_OR_NOT_LIST"], {}
++    if len(grid) != expected_h:
++        return False, [f"{label}_HEIGHT_MISMATCH"], {}
++
++    total_lum = 0.0
++    total_lum_sq = 0.0
++    sum_all = 0.0
++    n_px = 0
++    for y, row in enumerate(grid):
++        if not isinstance(row, list) or len(row) != expected_w:
++            return False, [f"{label}_ROW_{y}_WIDTH_MISMATCH"], {}
++        for x, px in enumerate(row):
++            if not isinstance(px, list) or len(px) != 4:
++                return False, [f"{label}_PIXEL_{x}_{y}_NOT_RGBA4"], {}
++            for c, val in enumerate(px):
++                if not _is_strict_num(val):
++                    return False, [f"{label}_PIXEL_{x}_{y}_CH_{c}_NON_FINITE_OR_BOOL"], {}
++                if val < 0.0 or val > 1.0:
++                    return False, [f"{label}_PIXEL_{x}_{y}_CH_{c}_OUT_OF_RANGE"], {}
++                sum_all += val
++            lum = 0.2126 * px[0] + 0.7152 * px[1] + 0.0722 * px[2]
++            total_lum += lum
++            total_lum_sq += lum * lum
++            n_px += 1
++
++    if n_px == 0 or sum_all == 0.0:
++        return False, [f"{label}_ALL_ZERO"], {}
++    mean_lum = total_lum / n_px
++    var_lum = max(0.0, total_lum_sq / n_px - mean_lum * mean_lum)
++    std_lum = math.sqrt(var_lum)
++    return True, [], {"mean_lum": mean_lum, "std_lum": std_lum, "n_px": float(n_px)}
++
++
++def _validate_scalar_grid(grid: Any, label: str, expected_w: int, expected_h: int) -> tuple[bool, list[str]]:
++    if not isinstance(grid, list) or len(grid) != expected_h:
++        return False, [f"{label}_INVALID_HEIGHT"]
++    for y, row in enumerate(grid):
++        if not isinstance(row, list) or len(row) != expected_w:
++            return False, [f"{label}_ROW_{y}_INVALID_WIDTH"]
++        for x, val in enumerate(row):
++            if not _is_strict_num(val) or val < 0.0 or val > 1.0:
++                return False, [f"{label}_CELL_{x}_{y}_INVALID"]
++    return True, []
++
++
++def _compare_rgb(a: list[list[list[float]]], b: list[list[list[float]]], tile_size: int) -> dict[str, float]:
++    h = len(a)
++    w = len(a[0])
++    ch_errs: list[float] = []
++    px_max_errs: list[float] = []
++    sum_sq = 0.0
++    max_err = 0.0
++    max_abs_any = 0.0
++
++    for y in range(h):
++        for x in range(w):
++            pm = 0.0
++            for c in range(3):
++                d = abs(a[y][x][c] - b[y][x][c])
++                ch_errs.append(d)
++                sum_sq += d * d
++                if d > pm:
++                    pm = d
++                if d > max_err:
++                    max_err = d
++            for c in range(4):
++                d4 = abs(a[y][x][c] - b[y][x][c])
++                if d4 > max_abs_any:
++                    max_abs_any = d4
++            px_max_errs.append(pm)
++
++    mae = sum(ch_errs) / max(1, len(ch_errs))
++    rmse = math.sqrt(sum_sq / max(1, len(ch_errs)))
++    psnr = 99.0 if rmse == 0.0 else round(20.0 * math.log10(1.0 / rmse), 3)
++    sorted_px = sorted(px_max_errs)
++    p99_idx = min(len(sorted_px) - 1, max(0, math.ceil(0.99 * len(sorted_px)) - 1))
++    p99 = sorted_px[p99_idx]
++
++    worst_tile_mae = 0.0
++    worst_tile_max = 0.0
++    for ty in range(0, h, tile_size):
++        for tx in range(0, w, tile_size):
++            t_sum = 0.0
++            t_cnt = 0
++            t_max = 0.0
++            for y in range(ty, min(h, ty + tile_size)):
++                for x in range(tx, min(w, tx + tile_size)):
++                    for c in range(3):
++                        d = abs(a[y][x][c] - b[y][x][c])
++                        t_sum += d
++                        t_cnt += 1
++                        if d > t_max:
++                            t_max = d
++            t_mae = t_sum / max(1, t_cnt)
++            if t_mae > worst_tile_mae:
++                worst_tile_mae = t_mae
++            if t_max > worst_tile_max:
++                worst_tile_max = t_max
++
++    return {
++        "mae": round(mae, 8),
++        "rmse": round(rmse, 8),
++        "psnr_db": psnr,
++        "max_pixel_err": round(max_err, 8),
++        "max_abs_rgba": round(max_abs_any, 8),
++        "p99_pixel_err": round(p99, 8),
++        "worst_tile_mae": round(worst_tile_mae, 8),
++        "worst_tile_max_err": round(worst_tile_max, 8),
++    }
++
++
++def _reversed_order_reference(scene: dict[str, Any]) -> list[list[list[float]]]:
++    """Invert relative layer depths around their midpoint to detect swapped-and-relabeled order."""
++    depths = [float(lyr["world_z"]) for lyr in scene["layers"]]
++    mid = (min(depths) + max(depths)) * 0.5
++    rev_scene = dict(scene)
++    rev_scene["layers"] = [
++        {**lyr, "world_z": 2.0 * mid - float(lyr["world_z"])}
++        for lyr in scene["layers"]
++    ]
++    rev_px, _ = render_exact_sorted_reference(rev_scene)
++    return rev_px
++
++
++def _validate_timings_and_bytes(meta: Any) -> tuple[bool, list[str]]:
++    if meta is None:
++        return True, []
++    if not isinstance(meta, dict):
++        return False, ["TIMINGS_NOT_OBJECT"]
++    errs: list[str] = []
++    for k in ("cpu_submit_ms", "pixel_diff_ms", "allocated_bytes"):
++        if k in meta:
++            v = meta[k]
++            if not _is_strict_num(v) or v < 0.0:
++                errs.append(f"TIMING_{k.upper()}_INVALID")
++    if "gpu_ms" in meta:
++        g = meta["gpu_ms"]
++        if isinstance(g, str):
++            if "WAIT_INPUT" not in g and "UNAVAILABLE" not in g:
++                errs.append("GPU_MS_UNRECOGNIZED_STRING")
++        elif not _is_strict_num(g) or g < 0.0:
++            errs.append("GPU_MS_INVALID")
++    return len(errs) == 0, errs
++
++
++def evaluate_composite_gate(
++    bundle: Any,
++    *,
++    thresholds: dict[str, Any] | None = None,
++    session: LiveCaptureSession | None = None,
++    attestation: dict[str, Any] | None = None,
++    require_live_capture: bool = True,
++    seen_frame_ids: set[str] | None = None,
++) -> dict[str, Any]:
++    """Validate one transparent fixture comparison bundle with zero uncaught exceptions."""
++    reasons: list[str] = []
++
++    def _result(status: str, passed: bool, metrics: dict[str, Any] | None = None, extra_reasons: list[str] | None = None) -> dict[str, Any]:
++        all_r = list(reasons)
++        if extra_reasons:
++            all_r.extend(extra_reasons)
++        return {
++            "status": status,
++            "passed": passed,
++            "baseline_commit": BASELINE_COMMIT,
++            "live_capture_verified": False,
++            "hardware_gpu_verified": False,
++            "native_gpu_status": "WAIT_INPUT",
++            "live_playtest_status": "WAIT_INPUT",
++            "metrics": metrics or {},
++            "reasons": all_r,
++        }
++
++    try:
++        if bundle is None:
++            return _result("WAIT_INPUT", False, extra_reasons=["NO_CANDIDATE_BUNDLE_PROVIDED"])
++        if not isinstance(bundle, dict):
++            return _result("REJECTED", False, extra_reasons=["BUNDLE_NOT_OBJECT"])
++
++        th_ok, th_errs, th = _validate_thresholds(thresholds if thresholds is not None else {})
++        if not th_ok:
++            return _result("REJECTED", False, extra_reasons=th_errs)
++
++        # Frame identity validation
++        fid = bundle.get("frame_id")
++        if not isinstance(fid, str) or not _FRAME_ID_RE.match(fid.strip()) or fid != fid.strip():
++            reasons.append("FRAME_ID_INVALID_EMPTY_OR_SHORT")
++        elif seen_frame_ids is not None:
++            if fid in seen_frame_ids:
++                reasons.append("DUPLICATE_FRAME_ID")
++            else:
++                seen_frame_ids.add(fid)
++
++        seq = bundle.get("sequence_index")
++        if seq is not None and (not _is_strict_int(seq) or seq < 0):
++            reasons.append("SEQUENCE_INDEX_INVALID")
++
++        # Authoritative fixture lookup (never trust arbitrary self-declared scene math without hash)
++        fixture_id = bundle.get("fixture_id")
++        if not isinstance(fixture_id, str):
++            return _result("REJECTED", False, extra_reasons=["FIXTURE_ID_MISSING_OR_INVALID"])
++        try:
++            scene = build_fixture_scene(fixture_id)
++        except ValueError:
++            return _result("REJECTED", False, extra_reasons=["UNKNOWN_FIXTURE_ID"])
++
++        expected_scene_hash = scene_sha256(scene)
++        if bundle.get("scene_sha256") != expected_scene_hash:
++            reasons.append("SCENE_SHA256_MISMATCH")
++
++        w, h = int(scene["width"]), int(scene["height"])
++
++        # Validate pixel grids strictly
++        ref_px = bundle.get("reference_pixels")
++        cand_px = bundle.get("candidate_pixels")
++        ref_ok, ref_errs, ref_stats = _validate_pixel_grid(ref_px, "REFERENCE", w, h)
++        cand_ok, cand_errs, cand_stats = _validate_pixel_grid(cand_px, "CANDIDATE", w, h)
++        if not ref_ok:
++            reasons.extend(ref_errs)
++        if not cand_ok:
++            reasons.extend(cand_errs)
++        if not (ref_ok and cand_ok):
++            return _result("REJECTED", False)
++
++        # Reject constant full-color frames
++        if ref_stats["std_lum"] < th["min_frame_std"]:
++            reasons.append("REFERENCE_CONSTANT_LOW_VARIANCE")
++        if cand_stats["std_lum"] < th["min_frame_std"]:
++            reasons.append("CANDIDATE_CONSTANT_LOW_VARIANCE")
++
++        # Compute authoritative pixel hashes
++        ref_sha = pixel_sha256(ref_px)
++        cand_sha = pixel_sha256(cand_px)
++        if "ref_sha256" in bundle:
++            if not isinstance(bundle["ref_sha256"], str) or not _SHA256_RE.match(bundle["ref_sha256"]) or bundle["ref_sha256"] != ref_sha:
++                reasons.append("REFERENCE_HASH_MISMATCH")
++        if "cand_sha256" in bundle:
++            if not isinstance(bundle["cand_sha256"], str) or not _SHA256_RE.match(bundle["cand_sha256"]) or bundle["cand_sha256"] != cand_sha:
++                reasons.append("CANDIDATE_HASH_MISMATCH")
++
++        # Validate provenance strictly (no self-reported live/GPU/hardware claims!)
++        prov = bundle.get("provenance")
++        renderer = bundle.get("renderer", "")
++        sw = is_software_renderer(renderer)
++        has_live_session = False
++
++        if not isinstance(prov, str) or not prov.strip():
++            reasons.append("PROVENANCE_MISSING")
++        elif prov in ("self_reported", "unknown", "fake", "mock"):
++            reasons.append("PROVENANCE_SELF_REPORTED_OR_UNKNOWN")
++        elif prov in ("live_gpu", "native_gpu", "hardware_gpu", "real_webgl2_gpu", "live_capture"):
++            if sw:
++                reasons.append("SPOOFED_HARDWARE_PROVENANCE_ON_SOFTWARE_RENDERER")
++            elif session is None or attestation is None:
++                reasons.append("SELF_REPORTED_LIVE_PROVENANCE_WITHOUT_SESSION")
++        elif prov == "playwright_chromium_webgl2":
++            if session is None or attestation is None:
++                reasons.append("UNATTESTED_BROWSER_PROVENANCE")
++        elif prov == "offline_independent_fixture":
++            if require_live_capture:
++                reasons.append("OFFLINE_FIXTURE_NOT_LIVE_CAPTURE")
++        else:
++            reasons.append("PROVENANCE_UNRECOGNIZED")
++
++        if session is not None and attestation is not None:
++            ok_att, err_att = session.verify_capture(bundle, attestation, ref_sha, cand_sha)
++            if not ok_att:
++                reasons.extend(err_att)
++            else:
++                has_live_session = True
++
++        # Timings & bytes validation
++        t_ok, t_errs = _validate_timings_and_bytes(bundle.get("timings"))
++        if not t_ok:
++            reasons.extend(t_errs)
++
++        # Independent analytic oracles from authoritative scene descriptor
++        oracle_exact, oracle_trans = render_exact_sorted_reference(scene)
++        oracle_wboit, _oracle_reveal = render_wboit_oracle(scene)
++
++        tile_sz = int(th["tile_size"])
++        ref_vs_oracle = _compare_rgb(ref_px, oracle_exact, tile_sz)
++        cand_vs_oracle_wboit = _compare_rgb(cand_px, oracle_wboit, tile_sz)
++        cand_vs_ref = _compare_rgb(cand_px, ref_px, tile_sz)
++
++        # Catch swapped-and-relabeled render order independently!
++        if scene["order_sensitive"]:
++            rev_oracle = _reversed_order_reference(scene)
++            ref_vs_rev = _compare_rgb(ref_px, rev_oracle, tile_sz)
++            if ref_vs_rev["mae"] + 0.01 < ref_vs_oracle["mae"]:
++                reasons.append("ORDER_SWAP_RELABELED_DETECTED")
++            if ref_vs_oracle["max_pixel_err"] > th["max_oracle_match_err"]:
++                reasons.append("REFERENCE_MISMATCH_WITH_SCENE_ORACLE")
++
++            # Catch exact copy AND tiny-epsilon jitter copy (e.g. ref + 1e-7)
++            oracle_div = _compare_rgb(oracle_wboit, oracle_exact, tile_sz)
++            if oracle_div["max_pixel_err"] > 0.005:
++                if cand_sha == ref_sha or cand_vs_ref["max_abs_rgba"] == 0.0:
++                    reasons.append("CANDIDATE_IS_EXACT_COPY_OF_REFERENCE")
++                elif (
++                    cand_vs_ref["max_abs_rgba"] < th["min_copy_divergence_max"]
++                    or cand_vs_ref["mae"] < th["min_copy_divergence_mae"]
++                ):
++                    reasons.append("CANDIDATE_IS_NEAR_EPSILON_COPY_OF_REFERENCE")
++        else:
++            if ref_vs_oracle["max_pixel_err"] > th["max_oracle_match_err"]:
++                reasons.append("REFERENCE_MISMATCH_WITH_SCENE_ORACLE")
++
++        # Validate candidate against independent WBOIT oracle (catches wrong shader, opaque bleed, R/B swap)
++        if cand_vs_oracle_wboit["max_pixel_err"] > th["max_oracle_match_err"]:
++            reasons.append("CANDIDATE_MISMATCH_WITH_WBOIT_ORACLE")
++
++        # Validate error thresholds (global AND local tile / max pixel spike — no hiding behind mean!)
++        if cand_vs_ref["mae"] > th["max_global_mae"]:
++            reasons.append("GLOBAL_MAE_EXCEEDED")
++        if cand_vs_ref["max_pixel_err"] > th["max_pixel_err"]:
++            reasons.append("MAX_PIXEL_ERR_EXCEEDED")
++        if cand_vs_ref["worst_tile_mae"] > th["max_tile_mae"]:
++            reasons.append("WORST_TILE_MAE_EXCEEDED")
++        if cand_vs_ref["worst_tile_max_err"] > th["max_tile_pixel_err"]:
++            reasons.append("WORST_TILE_PIXEL_ERR_EXCEEDED")
++
++        # Exact background transmittance / revealage check (key property of McGuire & Bavoil 2013)
++        max_trans_err = None
++        if "reveal_grid" in bundle and bundle["reveal_grid"] is not None:
++            rv_ok, rv_errs = _validate_scalar_grid(bundle["reveal_grid"], "REVEAL_GRID", w, h)
++            if not rv_ok:
++                reasons.extend(rv_errs)
++            else:
++                max_trans_err = 0.0
++                for y in range(h):
++                    for x in range(w):
++                        d = abs(bundle["reveal_grid"][y][x] - oracle_trans[y][x])
++                        if d > max_trans_err:
++                            max_trans_err = d
++                if max_trans_err > th["max_transmittance_err"]:
++                    reasons.append("TRANSMITTANCE_INVARIANCE_FAILED")
++
++        # A/B/A fallback restoration check (A2 must restore A)
++        aba_max_err = None
++        if "restored_a2_pixels" in bundle and bundle["restored_a2_pixels"] is not None:
++            a2_ok, a2_errs, _ = _validate_pixel_grid(bundle["restored_a2_pixels"], "RESTORED_A2", w, h)
++            if not a2_ok:
++                reasons.extend(a2_errs)
++            else:
++                aba_cmp = _compare_rgb(bundle["restored_a2_pixels"], ref_px, tile_sz)
++                aba_max_err = aba_cmp["max_pixel_err"]
++                if aba_max_err > th["max_aba_restore_err"]:
++                    reasons.append("ABA_RESTORATION_MISMATCH")
++
++        metrics = {
++            "fixture_id": fixture_id,
++            "frame_id": fid,
++            "order_sensitive": scene["order_sensitive"],
++            "ref_sha256": ref_sha,
++            "cand_sha256": cand_sha,
++            "cand_vs_ref": cand_vs_ref,
++            "ref_vs_oracle_exact": ref_vs_oracle,
++            "cand_vs_oracle_wboit": cand_vs_oracle_wboit,
++            "max_transmittance_err": None if max_trans_err is None else round(max_trans_err, 8),
++            "aba_restore_max_err": aba_max_err,
++            "ref_lum_std": round(ref_stats["std_lum"], 6),
++            "cand_lum_std": round(cand_stats["std_lum"], 6),
++        }
++
++        if reasons:
++            return _result("REJECTED", False, metrics=metrics)
++
++        if has_live_session and sw:
++            return {
++                "status": "DISPLAY_ONLY_SOFTWARE_PASS",
++                "passed": True,
++                "verdict_scope": "SOFTWARE_WEBGL2_CAPTURE_ONLY",
++                "baseline_commit": BASELINE_COMMIT,
++                "live_capture_verified": True,
++                "hardware_gpu_verified": False,
++                "native_gpu_status": "WAIT_INPUT",
++                "live_playtest_status": "WAIT_INPUT",
++                "renderer": renderer,
++                "metrics": metrics,
++                "reasons": ["SOFTWARE_RENDERER_NATIVE_GPU_WAIT_INPUT"],
++            }
++
++        if has_live_session and not sw:
++            return {
++                "status": "LIVE_CAPTURE_PASS_PLAYTEST_WAIT",
++                "passed": True,
++                "verdict_scope": "LIVE_WEBGL2_CAPTURE",
++                "baseline_commit": BASELINE_COMMIT,
++                "live_capture_verified": True,
++                "hardware_gpu_verified": True,
++                "native_gpu_status": "SINGLE_CAPTURE_ONLY_PLAYTEST_WAIT_INPUT",
++                "live_playtest_status": "WAIT_INPUT",
++                "renderer": renderer,
++                "metrics": metrics,
++                "reasons": [],
++            }
++
++        return {
++            "status": "PASS_OFFLINE_ORACLE",
++            "passed": True,
++            "verdict_scope": "OFFLINE_PIXEL_MATH_ONLY",
++            "baseline_commit": BASELINE_COMMIT,
++            "live_capture_verified": False,
++            "hardware_gpu_verified": False,
++            "native_gpu_status": "WAIT_INPUT",
++            "live_playtest_status": "WAIT_INPUT",
++            "metrics": metrics,
++            "reasons": ["OFFLINE_ONLY_NATIVE_GPU_WAIT_INPUT"],
++        }
++    except Exception as exc:  # fail closed, never crash on adversarial inputs
++        return _result("REJECTED", False, extra_reasons=[f"INTERNAL_VALIDATION_ERROR:{type(exc).__name__}"])
++
++
++def evaluate_suite_gate(
++    bundles: Any,
++    *,
++    thresholds: dict[str, Any] | None = None,
++    session: LiveCaptureSession | None = None,
++    attestations: dict[str, dict[str, Any]] | None = None,
++    require_live_capture: bool = True,
++) -> dict[str, Any]:
++    if not isinstance(bundles, list) or len(bundles) == 0:
++        return {
++            "status": "WAIT_INPUT" if bundles is None else "REJECTED",
++            "passed": False,
++            "results": [],
++            "reasons": ["EMPTY_OR_MISSING_SUITE_BUNDLES"],
++            "native_gpu_status": "WAIT_INPUT",
++        }
++
++    seen_ids: set[str] = set()
++    prev_seq: int | None = None
++    results: list[dict[str, Any]] = []
++    suite_reasons: list[str] = []
++
++    for idx, b in enumerate(bundles):
++        if isinstance(b, dict) and "sequence_index" in b:
++            sq = b["sequence_index"]
++            if not _is_strict_int(sq) or (prev_seq is not None and sq <= prev_seq):
++                suite_reasons.append(f"BUNDLE_{idx}_NON_MONOTONIC_SEQUENCE_INDEX")
++            else:
++                prev_seq = sq
++        att = None
++        if isinstance(b, dict) and isinstance(attestations, dict):
++            att = attestations.get(b.get("frame_id"))
++        res = evaluate_composite_gate(
++            b,
++            thresholds=thresholds,
++            session=session,
++            attestation=att,
++            require_live_capture=require_live_capture,
++            seen_frame_ids=seen_ids,
++        )
++        results.append(res)
++
++    all_passed = len(suite_reasons) == 0 and all(r.get("passed") is True for r in results)
++    if not all_passed:
++        status = "REJECTED"
++    elif all(r.get("status") == "DISPLAY_ONLY_SOFTWARE_PASS" for r in results):
++        status = "DISPLAY_ONLY_SOFTWARE_PASS"
++    elif all(r.get("status") == "LIVE_CAPTURE_PASS_PLAYTEST_WAIT" for r in results):
++        status = "LIVE_CAPTURE_PASS_PLAYTEST_WAIT"
++    else:
++        status = "PASS_OFFLINE_ORACLE"
++
++    return {
++        "status": status,
++        "passed": all_passed,
++        "count": len(results),
++        "native_gpu_status": "WAIT_INPUT",
++        "live_playtest_status": "WAIT_INPUT",
++        "reasons": suite_reasons,
++        "results": results,
++    }

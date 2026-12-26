@@ -1,0 +1,49 @@
+{
+  "task": "VW-478",
+  "baseline_commit": "9b03fe4767bcee809bf2a7d79878bca23d84a215",
+  "baseline_tree": "0738805e6b949020a3b9575502c6ccff714609ed",
+  "candidate_tree": "839b3032994f132be84f54147fc0fa57f556e7a3",
+  "patch_file": "VW-478.patch",
+  "patch_bytes": 68753,
+  "patch_sha256": "fc75324a90f9664dfb9ce14ca6dafca52762054a37508c9a9ff451b7fcd1f967",
+  "apply_check": "PASS",
+  "applied_tree_match": true,
+  "existing_files_modified": 0,
+  "files": [
+    {
+      "path": "docs/research/VW-478-STRAIGHT-SKELETON.md",
+      "bytes": 4213,
+      "sha256": "7a66a095efcd61f85a49c0acbf426bdb1546ecaa733db4988a43fe968bf8777f"
+    },
+    {
+      "path": "tests/test_vw_straight_skeleton_478.py",
+      "bytes": 8926,
+      "sha256": "d915c1345bc1a091569f010d65648999e2df2984b536629f372d407acf8dc970"
+    },
+    {
+      "path": "tools/vw_straight_skeleton_478/__init__.py",
+      "bytes": 816,
+      "sha256": "ddfa61b27e9c0df02f59ecf3b57c6e50ad66f4975b2f77cca6edfe64899dd2c0"
+    },
+    {
+      "path": "tools/vw_straight_skeleton_478/__main__.py",
+      "bytes": 146,
+      "sha256": "80bfd2dd83c768e58559d38359c417d9700231da0bc04f88884f945cdf285796"
+    },
+    {
+      "path": "tools/vw_straight_skeleton_478/cli.py",
+      "bytes": 3288,
+      "sha256": "09baf79becf58eafa6348d2250a3fafb9dd269e00cfea227f3afd5c2f0b7bc9e"
+    },
+    {
+      "path": "tools/vw_straight_skeleton_478/member_builder.py",
+      "bytes": 31775,
+      "sha256": "ea0efc4bc3726f76caf42172f9f19d9aedd32fa6384c7291d99684e2b256bcca"
+    },
+    {
+      "path": "tools/vw_straight_skeleton_478/validator.py",
+      "bytes": 16589,
+      "sha256": "4a7635cca8b9c6d1d3b955569c6c35fe5c1075ad3a64e0860a862e0c2b2a309a"
+    }
+  ]
+}

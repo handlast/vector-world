@@ -1,0 +1,3267 @@
+diff --git a/docs/research/VW-395-LSCM.md b/docs/research/VW-395-LSCM.md
+new file mode 100644
+index 0000000..c17b14e
+--- /dev/null
++++ b/docs/research/VW-395-LSCM.md
+@@ -0,0 +1,118 @@
++# VW-395｜真实建筑 UV 连续性与成本独立对照（LSCM 离线原型）
++
++> **说明**：本次返工环境中**不包含**早期邮件 `.patch` 附件；本交付为基于基线提交 `10a9fb36c11c9680e0d15a9a3065eeae7227d437`（tree `77e8153db50ebd29e1e8df15560552b031bc1dcd`）的**全新、自包含替换离线补丁**。仅新增 `tools/vw_lscm_395/`、`tests/test_vw_lscm_395.py`、`docs/research/VW-395-LSCM.md`，不修改任何生产代码、碰撞、物理、技能、权威状态或基线几何/UV，不推送远端。
++
++## 1. 论文来源与原创边界
++
++- Bruno Lévy, Sylvain Petitjean, Nicolas Ray, Jérôme Maillot (2002), *Least Squares Conformal Maps for Automatic Texture Atlas Generation*, ACM TOG 21(3):362–371. DOI `10.1145/566654.566590`.
++- 原创纯 Python 标准库实现（零第三方依赖、不移植论文代码或图）：局部正交基 `(e1, e2)` 与右手系法线 `e1 × e2 = +n`、尺度不变 Cauchy–Riemann 复权重（按 `1/√(2A_T)` 归一）、双最远边界顶点锚定（保留世界米制比例与砖缝/瓦片水平方向）、小图直接高斯消元（主元选择）/ 大图稀疏 Jacobi-PCG 正规方程求解，以及统一比例 shelf 图集打包（含 float32 安全间距）。
++- **明确边界**：保角 ≠ 全局无重叠 ≠ 真实纹理像素保真。本原型仅用于离线预验收与诊断定位，不代表 GPU 提速或最终渲染画质改善。
++
++## 2. 历次退回修订问题闭环对照
++
++| 退回项 | 根因 | 本版修复与验证证据 |
++| --- | --- | --- |
++| R1：387/387 默认 `1×1×1` 盒替代 | 未运行真实烘焙 | 由 Node 执行真实 `10a9fb3` `bakeSector` / `bakeFinish`，另读真实 `ward_interiors` 家具 JSON/几何规则；新增 `unique_bbox_dimensions` 反例门禁拒绝统一盒 |
++| R1：74304B 仅旧 UV 大小 / A/B/A 同字符串 | 未独立建 B 与 A2 | A1、A2 为两个独立 Node OS 子进程（不同 PID、`run_nonce`、`started_ns`），digest 逐位一致；B 生成真实不同 `uv_b`（IEEE-754 Float32），并列账 `extra_uv_bytes_if_coexisting_with_a` 与 `extra_uv_bytes_if_replacing_a` |
++| R2：LOD tier-local range 误读拼合 index（933/1802 错索引、10152/21624 漏/重） | 忽略 `lists.macro.length` / `base` 偏移 | 按 `tier_order` 累计 `tier_base`，逐成员核对 `index[tier_base + start : tier_base + end] == lists[tier][start : end]` 与 `memberAt({faceIndex}) == id`；全局 `visited[tri]` 确保每真三角恰好访问 1 次（漏=0，重=0，sem 错=0）；新增 R2 精准复现反例测试 |
++| R2：遗漏 `518976B` `aCol` | 统计缺少顶点色属性 | 强制校验并计入全部 5 项顶点属性（`position`、`normal`、`aCol`、`aUv`、`aSem`）+ `index`，要求总和严格等于 `baked.vertexBytes` / `baked.indexBytes`；缺少 `aCol` 直接拒收 |
++| R2：846 未改成员仍报 100% `adopted` | 采用率未与实际 UV 变化对齐 | 严格按 `ΔUV > 1e-6` 与互斥桶记账：成员级 (`adopted` / `fallback_unsupported_role` / `fallback_unchanged` / `fallback_gate_rejected`) 与精确三角级 (`adopted_lscm_packed` / `fallback_preserved_up_face_winding` / `fallback_gate_rejected` / `fallback_unsupported_role`) 严格闭合；未改标采用直接报错 |
++| R2：7648 零面积、1912 反绕、3824 重叠、532 连续边裂开 | 闭合盒未切缝直接投影 | 仅对支持角色按同 `(role, sem, normal)` + 连续 `aUv` 边并查成开放共面 chart（保持既有连续边为内部共享边）；保留 A 负绕向顶面 (`ny > 0.9`)；Float32 量化后逐 chart 复验零面积/绕向/畸变/自重叠，失败整 chart 回退 A；最终结果：**新增零面积=0，相对反绕=0，图集正面积重叠对=0，连续边撕裂=0** |
++
++## 3. 固定基线与真实来源清单（`10a9fb36c11c9680e0d15a9a3065eeae7227d437`）
++
++校验清单：`tools/vw_lscm_395/source_pins.json`（19 个源文件，运行期同时核验字节数、SHA-256、Git Blob SHA-1；`source_tree_hash = afece541285230d78ee1d089e82deadf380cd8e1179adea5d232be79adbb0563`）。
++
++| 路径 | 字节 | SHA-256（前 16 位） | Git Blob SHA-1（前 16 位） |
++| --- | ---: | --- | --- |
++| `web/vendor/three/build/three.module.min.js` | 338908 | `e2b5ee6bccd38fd6` | `20d3c112761a519c` |
++| `web/vendor/three/build/three.core.min.js` | 381124 | `61ba0df005b05991` | `70c40977daa0f6e1` |
++| `web/tw-buildings/city/district.mjs` | 11707 | `fa773f56c3b01a82` | `ddd7ed231efb6a1d` |
++| `web/tw-buildings/city/grammar.mjs` | 40184 | `7dbf45b76f875f3e` | `a8f231227b1c4b67` |
++| `web/tw-buildings/city/palette.mjs` | 5935 | `5f85f9d266f2af14` | `57e7f1b6201a1387` |
++| `web/tw-buildings/city/bake.mjs` | 11886 | `5d13ca2def918ee7` | `88c72dbd63438fd1` |
++| `web/tw-buildings/city/streetscape.mjs` | 15432 | `994f8a14202d7b93` | `d45c6615390a07bf` |
++| `web/tw-buildings/city/shaders.mjs` | 17542 | `db1f5d6035757fd4` | `b68317701aedfbd6` |
++| `web/tw-buildings/form/layout.mjs` | 7783 | `b0207b3305473a4d` | `7c1f46c68a91344e` |
++| `web/tw-buildings/form/sources.json` | 6531 | `1e6a2f83d9655e8f` | `1ee855e3b56661f0` |
++| `web/tw-buildings/finish/geometry.mjs` | 11359 | `6abd0b4899659e11` | `d19c3477f9b3c881` |
++| `web/tw-buildings/finish/palette.mjs` | 3025 | `b69238f447708abd` | `223a86398f24cde7` |
++| `web/tw-buildings/finish/bake.mjs` | 5054 | `902bb77d69afbf46` | `837471d4cc99f1e0` |
++| `web/tw-buildings/finish/rng.mjs` | 1493 | `b1d49972b18d0591` | `77ffef2c75f202b3` |
++| `web/tw-buildings/finish/shaders.mjs` | 24224 | `f65632a24b1bc44d` | `8384e106df49d7ff` |
++| `engine/ward_interiors.py` | 18009 | `ef9acc7ed8d80265` | `9d1cd8c6f6bfec55` |
++| `engine/data/interiors/qfront_lobby.json` | 1419 | `fbcdd824f17c7e13` | `62438d1bec2611fc` |
++| `engine/data/interiors/magnet_street_shop.json` | 2690 | `87cc0a2ab33c1d66` | `0350ceaa39c995ed` |
++| `engine/data/interiors/koen_dori_arcade.json` | 2601 | `813acf2bef3a7aba` | `0e3d3c7d8faaff8f` |
++
++*(完整 64 位 SHA-256 与 40 位 Git Blob SHA-1 见 `tools/vw_lscm_395/source_pins.json`。)*
++
++## 4. 真实数据覆盖范围与材料回退策略
++
++- **5 类真实都市建筑原型**（`city_5arch`, `bakeSector`, seed=11, `planDistrict(11,30)` 首栋代表）：`nw_01` (`department`, 387 件 / 182 detail)、`ne_01` (`curtain_wall`, 1081 件 / 584 detail)、`nw_02` (`office`, 447 件 / 135 detail)、`nw_03` (`shopfront`, 201 件 / 75 detail)、`nw_04` (`mansion`, 436 件 / 155 detail)。合计 **2,552 件、61,248 顶点、30,624 三角**。
++  - 支持改写角色：`concrete`, `precast`, `parapet`, `cladding`, `tile`, `stone`。
++  - 回退角色（保留 A）：`glass`, `storefront`, `spandrel`, `metal`, `mullion`, `railing`, `hvac`, `frame`, `roof` (使用 `wp.xz`), `wood`, `lamp`, `sign`, `beacon` 等。
++- **真实街道构件**（`streetscape`, `bakeSector`）：**137 件、3,288 顶点、1,644 三角**。全部为 `wp.xz` 或各向异性金属角色，100% 回退 A。
++- **真实斜屋顶与精修住宅**（`finish_gable_inn_2f`, `finish_lakeside_cottage`, `bakeFinish`, seed=11）：合计 **517 件、12,360 顶点、6,172 三角**（含斜坡 `roof`、瓦垄 `tile`、三角山墙 `gable`、门洞券石 `sill`、雨棚、烟囱）。
++  - 支持改写角色：`plaster`, `stone`, `roof`, `tile`, `sill`, `base`, `cap`。
++  - 回退角色（保留 A）：`wood`, `trim`, `fascia`, `post`, `shutter`, `shutterRail`, `metal`, `lantern`, `earth`, `pave`, `water`。
++- **真实室内家具**（`engine/data/interiors/{qfront_lobby,magnet_street_shop,koen_dori_arcade}.json` + `engine/ward_interiors.py` 0.4m VEC1 格子几何规则）：**10 件家具、3,256 暴露外壳顶点、1,628 三角**。因 VEC1 家具**无源 `aUv` 属性**，严格 A→B 改写表 **0 采用 / 10 回退** (`fallback_unsupported_no_source_uv`)；另单列只读外露四边形 LSCM 可行性探针（814/814 通过，最大角误差 `6.11e-12°`，最大能量 `2.07e-27`），不混入 A→B 采用率。
++
++## 5. 实测结果摘要（种子 `11`）
++
++### 5.1 A1 / A2 独立性
++
++- A1: `pid=29861`, `nonce=f79ffee4a0a110843bb7080df438cfbb`, 墙钟 `669.01 ms`, CPU `915.06 ms`
++- A2: `pid=30876`, `nonce=6ff05e665a49f5900936bfc92ab1fc83`, 墙钟 `610.95 ms`, CPU `861.02 ms`
++- 4 个 Three.js 域的 `buffer_digest`、`member_digest` 及全部 6 项属性 digest 逐位一致（`distinct_process_and_nonce=true`），确认 A→B→A2 可逆回退。
++
++### 5.2 各域核心指标对照
++
++| 域 | 构件(采用:干净/部分回退/不支持) | 三角(打包/保顶面/门禁拒回退/不支持) | 图集 Chart(收/拒/最大三角) | 最大角误差 A→B (°) | 最大保角比 A→B | LSCM 能量 A→B | 重叠对 B / 同子集 A | 撕裂连续边 | 源顶点不变 | B 墙钟/CPU (ms) | `tracemalloc` 峰值 |
++| --- | --- | --- | --- | --- | --- | --- | --- | ---: | --- | --- | ---: |
++| `city_5arch` | 2552 (656: 600/56 / 0 / 1896) | 30624 (6336 / 1312 / 224 / 22752) | 2714 / 56 / 6 (多三角 420) | 3.72e-13 → 0.000854 | 1.0000 → 1.0001 | 7.62e-25 → 5.34e-7 | **0** / ≥50000(截断) | **0** / 16512 | 是 | 20203.3 / 19983.9 | 18.67 MB |
++| `streetscape` | 137 (0 / 0 / 137) | 1644 (0 / 0 / 0 / 1644) | 0 / 0 / 0 | 0 → 0 | 1.0 → 1.0 | 0 → 0 | **0** / — | **0** / 842 | 是 | 7.9 / 7.9 | 0.34 MB |
++| `finish_gable_inn_2f` | 313 (114: 100/14 / 0 / 199) | 3740 (1144 / 156 / 60 / 2380) | 476 / 14 / 28 (PCG×2) | **2.8395 → 0.0080** | **1.1099 → 1.0002** | **0.01498 → 2.38e-8** | **0** / 28332 | **0** / 2142 | 是 | 3608.7 / 3573.9 | 2.88 MB |
++| `finish_lakeside_cottage` | 204 (63: 56/7 / 0 / 141) | 2432 (644 / 74 / 30 / 1684) | 270 / 7 / 20 (PCG×2) | **2.8395 → 0.0041** | **1.1099 → 1.0001** | **0.01259 → 2.26e-8** | **0** / 18323 | **0** / 1466 | 是 | 2046.6 / 1958.3 | 1.58 MB |
++
++所有 4 个域均满足：`introduced_zero_area = 0`、`negative_area_b_packed = 0`、`relative_winding_flips = 0`、`out_of_unit_bounds_packed_verts = 0`、`adopted_but_unchanged = 0`、`changed_tris == packed_tris`。
++
++*(注：A 在 `city_5arch` 中原本存在 148 条 `frame`/`metal` 跨面不连续边（最大跳变 `92.01` UV），因其属不支持角色保留原值，B 未撕裂也未擅改。顶面 `ny > 0.9` 在 A 中因 `faceBasis` 硬编码 `U=[1,0,0], V=[0,0,1]` 本身带有负绕向 `5104 + 274 + 546 + 348` 三角，B 保持其原样以免造成相对反绕。)*
++
++### 5.3 完整字节与内存成本（含 `aCol`）
++
++| 域 | 顶点总字节 | `position` | `normal` | `aCol` | `aUv` (A) | `aSem` | `index` | 并存 A+B 额外 UV | 原地替换额外 UV | CPU Chart 元数据 |
++| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
++| `city_5arch` | 3,674,880 | 734,976 | 734,976 | **734,976** | 489,984 | 979,968 | 367,488 | **+489,984 B** | **0 B** | 335,867 B |
++| `streetscape` | 197,280 | 39,456 | 39,456 | **39,456** | 26,304 | 52,608 | 19,728 | **+26,304 B** | **0 B** | 0 B |
++| `finish_gable_inn_2f` | 449,280 | 89,856 | 89,856 | **89,856** | 59,904 | 119,808 | 44,880 | **+59,904 B** | **0 B** | 54,412 B |
++| `finish_lakeside_cottage` | 292,320 | 58,464 | 58,464 | **58,464** | 38,976 | 77,952 | 29,184 | **+38,976 B** | **0 B** | 31,548 B |
++| **合计** | **4,613,760** | 922,752 | 922,752 | **922,752** | 615,168 | 1,230,336 | 461,280 | **+615,168 B** | **0 B** | 421,829 B |
++
++*注：`extra_uv_bytes_if_coexisting = 615,168 B` 仅在 A/B 双属性同时驻留时产生；若原地替换 `aUv` 则额外 UV 数组字节为 0，但不具备瞬时双缓冲回退。`city_5arch` 建筑图集效率 `0.8068`（比例 `0.007199 UV/m`，归一化间距 `0.000360`）；`finish_gable_inn_2f` 为 `0.7049`（`0.029760 UV/m`）；`finish_lakeside_cottage` 为 `0.7207`（`0.040128 UV/m`）。*
++
++## 6. 本次离线诊断对基线 `10a9fb3` 的真实发现
++
++1. **`bakeFinish` 门洞券石角畸变**：`gable_inn_2f` 与 `lakeside_cottage` 中门拱石（如 `inn_door_main/arch/0`，`sill`，`|n.y| = 0.901`）触发 `web/tw-buildings/finish/bake.mjs:14` 的 `Math.abs(n[1]) > 0.9` 硬阈值，被平投到 XZ 平面，导致 **2.8395° 角误差、1.1099 保角比**；LSCM 按真实斜面正交基展开后降至 **0.0080° / 1.0002**（能量下降 >60 万倍）。
++2. **`city_5arch` 共面角柱重叠**：`intra_chart_overlap` 门禁捕获 **56 个城市角柱重叠 chart（224 三角）**（例：`nw_01/main/front/cornerL` 与 `nw_01/main/left/cornerR` 在 `x = -11.4` 重叠），另有 `finish_gable_inn_2f` 14 个（60 三角）、`finish_lakeside_cottage` 7 个（30 三角），均自动整 chart 回退 A，杜绝了零面积/反绕/重叠扩散。
++
++## 7. 复跑命令
++
++从仓库根目录执行（需 Node ≥22.15 或 24，Python 3.12 标准库，零外部包）：
++
++```bash
++python3 -B -m tools.vw_lscm_395.pipeline --root . --seed 11 --out /tmp/vw395_report.json
++python3 -B -m unittest discover -s tests -p test_vw_lscm_395.py -v
++```
++
++测试集 `tests/test_vw_lscm_395.py` 共 **19 项（100% PASS）**：3 项合成数学验证（含 90° 开放曲面圆柱条带的 `sparse_pcg` 展开与 L 形直接高斯求解，明确标注合成测试）、3 项真实 `10a9fb3` A1→B→A2 集成/家具验证、13 项负例反例（空样本、假哈希、`source_tree_hash` 篡改、自证/复用 A1、**R2 LOD tier-local 偏移回归**、缺 `aCol`、默认 `1×1×1` 盒、相同 UV、全零 UV、NaN/Inf、未改成员冒标 adopted、源属性篡改、零面积/反绕/撕裂连续边检测）。
++
++## 8. 未完成外部验收门槛（诚实标记）
++
++| 门槛 | 状态 | 说明 |
++| --- | --- | --- |
++| 离线预验收（A1→B→A2 CPU 几何/UV/成本/反例） | **PASS（离线）** | 19/19 单元测试通过；本文件所述全部数字可复跑 |
++| 真实浏览器同机位像素 A/B/A 对照 | **WAIT_INPUT** | 无浏览器像素采样与砖缝/木纹/窗/屋顶肉眼及图像差证据 |
++| 原生 GPU 计时与实际显存增量 | **WAIT_INPUT** | 本机无真实 GPU 计时器；CPU 耗时/理论字节不代表 GPU 表现 |
++| 实战死斗运行验收 | **WAIT_INPUT** | 未接入游戏、碰撞或破坏权威流程 |
++| 生产接入 | **未修改** | 本补丁严格保持离线研究边界 |
+diff --git a/tests/test_vw_lscm_395.py b/tests/test_vw_lscm_395.py
+new file mode 100644
+index 0000000..3a29b59
+--- /dev/null
++++ b/tests/test_vw_lscm_395.py
+@@ -0,0 +1,398 @@
++"""Unit, integration, and negative-counterexample tests for VW-395 (offline LSCM benchmark)."""
++from __future__ import annotations
++
++import copy
++import math
++import pathlib
++import tempfile
++import unittest
++
++from tools.vw_lscm_395.furniture_source import load_real_furniture
++from tools.vw_lscm_395.lscm import solve_lscm_chart
++from tools.vw_lscm_395.pipeline import (
++    ELIGIBLE_ROLES,
++    PINS_PATH,
++    _probe_furniture_standalone,
++    run_lscm_on_domain,
++    run_node_capture,
++)
++from tools.vw_lscm_395.verify import (
++    check_continuous_edges,
++    compute_triangle_metrics,
++    count_positive_area_overlaps,
++    sha256_f32_array,
++    triangle_intersection_area_2d,
++    verify_candidate_b,
++    verify_capture_domain,
++    verify_independent_a1_a2,
++    verify_source_pins_py,
++)
++
++REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
++
++
++class TestLSCMMathSynthetic(unittest.TestCase):
++    """Clearly labeled SYNTHETIC mathematical unit tests for clean-room Lévy et al. (2002) LSCM."""
++
++    def test_curved_open_cylinder_strip_unfolds_isometrically(self) -> None:
++        # 90-degree open cylindrical strip (radius R=2.0, height H=1.5, 16x3 grid -> 192 free coords -> sparse_pcg!).
++        radius = 2.0
++        n_theta = 16
++        n_z = 3
++        theta_max = math.pi * 0.5
++        height = 1.5
++        verts = []
++        exact_uv = []
++        for iz in range(n_z + 1):
++            y = height * (iz / n_z)
++            for it in range(n_theta + 1):
++                th = theta_max * (it / n_theta)
++                verts.append((radius * math.cos(th), y, radius * math.sin(th)))
++                exact_uv.append((radius * th, y))
++        tris = []
++        stride = n_theta + 1
++        for iz in range(n_z):
++            for it in range(n_theta):
++                v0 = iz * stride + it
++                v1 = v0 + 1
++                v2 = v0 + stride + 1
++                v3 = v0 + stride
++                # Outward winding on convex cylinder surface.
++                tris.append((v0, v3, v2))
++                tris.append((v0, v2, v1))
++
++        # Pin two opposite corner vertices to their exact arc-length coordinates.
++        pin_a = 0
++        pin_b = (n_z + 1) * stride - 1
++        res = solve_lscm_chart(verts, tris, pin_uvs={pin_a: exact_uv[pin_a], pin_b: exact_uv[pin_b]})
++        self.assertEqual(res["solver"], "sparse_pcg")
++        self.assertLess(res["max_normal_residual"], 1e-10)
++        self.assertLess(res["conformal_energy"], 1e-18)
++
++        # Verify every triangle has near-zero angle distortion and beats naive XZ/XY planar projection!
++        max_ang_lscm = 0.0
++        max_ang_planar = 0.0
++        lscm_uv_tris = []
++        for i0, i1, i2 in tris:
++            m_lscm = compute_triangle_metrics(verts[i0], verts[i1], verts[i2], res["uvs"][i0], res["uvs"][i1], res["uvs"][i2])
++            self.assertGreater(m_lscm["area_uv"], 0.0)
++            max_ang_lscm = max(max_ang_lscm, m_lscm["angle_err_deg"])
++            lscm_uv_tris.append((res["uvs"][i0], res["uvs"][i1], res["uvs"][i2]))
++            # Naive XY projection compresses curved strip dramatically.
++            m_flat = compute_triangle_metrics(
++                verts[i0], verts[i1], verts[i2],
++                (verts[i0][0], verts[i0][1]), (verts[i1][0], verts[i1][1]), (verts[i2][0], verts[i2][1]),
++            )
++            max_ang_planar = max(max_ang_planar, m_flat["angle_err_deg"])
++        self.assertLess(max_ang_lscm, 1e-4)
++        self.assertGreater(max_ang_planar, 20.0)
++        self.assertEqual(count_positive_area_overlaps(lscm_uv_tris)["overlap_pairs"], 0)
++
++    def test_l_shaped_planar_chart_with_direct_gauss(self) -> None:
++        verts = [
++            (0.0, 0.0, 0.0), (2.0, 0.0, 0.0), (2.0, 1.0, 0.0),
++            (1.0, 1.0, 0.0), (1.0, 2.0, 0.0), (0.0, 2.0, 0.0),
++            (1.0, 0.0, 0.0), (0.0, 1.0, 0.0),
++        ]
++        tris = [(0, 6, 3), (0, 3, 7), (6, 1, 2), (6, 2, 3), (7, 3, 4), (7, 4, 5)]
++        res = solve_lscm_chart(verts, tris, ref_tangent=(1.0, 0.0, 0.0), ref_bitangent=(0.0, 1.0, 0.0), ref_normal=(0.0, 0.0, 1.0))
++        self.assertEqual(res["solver"], "direct_gauss")
++        self.assertLess(res["conformal_energy"], 1e-24)
++        for i0, i1, i2 in tris:
++            m = compute_triangle_metrics(verts[i0], verts[i1], verts[i2], res["uvs"][i0], res["uvs"][i1], res["uvs"][i2])
++            self.assertGreater(m["area_uv"], 0.0)
++            self.assertLess(m["angle_err_deg"], 1e-9)
++
++    def test_shared_edge_adjacent_triangles_have_zero_overlap_area(self) -> None:
++        t1 = ((0.0, 0.0), (1.0, 0.0), (0.0, 1.0))
++        t2 = ((1.0, 0.0), (1.0, 1.0), (0.0, 1.0))
++        self.assertEqual(triangle_intersection_area_2d(t1, t2), 0.0)
++        self.assertEqual(count_positive_area_overlaps([t1, t2])["overlap_pairs"], 0)
++        # Positive-area overlapping pair must be detected.
++        t3 = ((0.2, 0.2), (1.2, 0.2), (0.2, 1.2))
++        self.assertGreater(triangle_intersection_area_2d(t1, t3), 0.0)
++        self.assertEqual(count_positive_area_overlaps([t1, t3])["overlap_pairs"], 1)
++
++
++class TestVW395RealBenchmarkAndCounterexamples(unittest.TestCase):
++    """Real 10a9fb3 A1 -> B (LSCM) -> A2 verification plus strict negative counterexamples."""
++
++    a1: dict
++    a2: dict
++    b_results: dict
++    a1_a2_report: dict
++    furniture: dict
++    furn_report: dict
++
++    @classmethod
++    def setUpClass(cls) -> None:
++        domains = ["city_5arch", "streetscape", "finish_gable_inn_2f", "finish_lakeside_cottage"]
++        with tempfile.TemporaryDirectory() as td:
++            td_path = pathlib.Path(td)
++            cls.a1 = run_node_capture(REPO_ROOT, td_path / "a1.json", seed=11, domains=domains)
++            cls.b_results = {}
++            for dname in domains:
++                dom = cls.a1["domains"][dname]
++                verify_capture_domain(dom)
++                cls.b_results[dname] = run_lscm_on_domain(dom, ELIGIBLE_ROLES[dname])
++            cls.a2 = run_node_capture(REPO_ROOT, td_path / "a2.json", seed=11, domains=domains)
++            cls.a1_a2_report = verify_independent_a1_a2(cls.a1, cls.a2, REPO_ROOT, PINS_PATH)
++        cls.furniture = load_real_furniture(REPO_ROOT, PINS_PATH)
++        cls.furn_report = _probe_furniture_standalone(cls.furniture)
++
++    def test_real_source_pins_and_independent_a1_a2(self) -> None:
++        verify_source_pins_py(REPO_ROOT, PINS_PATH, self.a1)
++        self.assertTrue(self.a1_a2_report["distinct_process_and_nonce"])
++        self.assertNotEqual(self.a1_a2_report["a1_pid"], self.a1_a2_report["a2_pid"])
++        self.assertNotEqual(self.a1_a2_report["a1_run_nonce"], self.a1_a2_report["a2_run_nonce"])
++        for info in self.a1_a2_report["domains"].values():
++            self.assertTrue(info["digests_exact_match"])
++
++    def test_real_domains_all_invariants_pass(self) -> None:
++        for dname, res in self.b_results.items():
++            v = res["verification"]
++            with self.subTest(domain=dname):
++                self.assertEqual(v["zero_area_b_packed"], 0)
++                self.assertEqual(v["introduced_zero_area"], 0)
++                self.assertEqual(v["negative_area_b_packed"], 0)
++                self.assertEqual(v["relative_winding_flips"], 0)
++                self.assertEqual(v["out_of_unit_bounds_packed_verts"], 0)
++                self.assertEqual(v["atlas_overlap_check_b"]["overlap_pairs"], 0)
++                self.assertFalse(v["atlas_overlap_check_b"]["truncated"])
++                self.assertEqual(v["continuous_edges"]["broken_in_b"], 0)
++                self.assertEqual(v["adopted_but_unchanged"], 0)
++                self.assertEqual(v["changed_tris"], v["packed_tris"])
++                self.assertTrue(v["source_immutable_verified"])
++                self.assertEqual(sum(v["status_counts"].values()), v["member_count"])
++                self.assertEqual(sum(v["tri_exact_status_counts"].values()), v["triangle_count"])
++                # Byte accounting must include aCol.
++                self.assertIn("aCol", v["bytes"]["attr_bytes"])
++                self.assertEqual(sum(v["bytes"]["attr_bytes"].values()), v["bytes"]["vertex_bytes_total"])
++                self.assertEqual(v["bytes"]["extra_uv_bytes_if_coexisting_with_a"], v["bytes"]["uv_a_bytes"])
++                self.assertEqual(v["bytes"]["extra_uv_bytes_if_replacing_a"], 0)
++
++        # city_5arch covers all 5 archetypes, real LOD detail offsets, and reverts overlapping corner columns.
++        c = self.b_results["city_5arch"]
++        self.assertEqual(c["verification"]["member_count"], 2552)
++        self.assertEqual(c["verification"]["triangle_count"], 30624)
++        self.assertTrue(c["uv_b_differs_from_a"])
++        self.assertGreater(c["atlas"]["multi_tri_charts_gt2"], 100)
++        self.assertGreater(c["atlas"]["rejected_charts"], 0)
++        self.assertGreater(c["verification"]["atlas_overlap_check_a_same_subset"]["overlap_pairs"], 0)
++        self.assertEqual(c["verification"]["atlas_overlap_check_b"]["overlap_pairs"], 0)
++
++        # Verify unsupported roles remained bit-for-bit identical to A.
++        city_dom = self.a1["domains"]["city_5arch"]
++        uv_a = city_dom["uvs"]
++        uv_b = c["uv_b"]
++        idx = city_dom["indices"]
++        for m in city_dom["members"]:
++            if m["role"] not in ELIGIBLE_ROLES["city_5arch"]:
++                for j in range(m["combined_start"], m["combined_end"]):
++                    vi = idx[j]
++                    self.assertEqual(uv_b[2 * vi], uv_a[2 * vi])
++                    self.assertEqual(uv_b[2 * vi + 1], uv_a[2 * vi + 1])
++
++        # finish_gable_inn_2f & finish_lakeside_cottage improve real bakeFinish arch angle distortion (>2 deg -> <0.05 deg).
++        for dom_name in ("finish_gable_inn_2f", "finish_lakeside_cottage"):
++            fv = self.b_results[dom_name]["verification"]
++            self.assertGreater(fv["max_angle_err_deg_a"], 2.0)
++            self.assertLess(fv["max_angle_err_deg_b"], 0.05)
++            self.assertGreater(fv["lscm_energy_a_packed"], 0.005)
++            self.assertLess(fv["lscm_energy_b_packed"], 1e-5)
++            self.assertEqual(self.b_results[dom_name]["atlas"]["solver_counts"].get("sparse_pcg", 0), 2)
++
++        # Streetscape is 100% unsupported role fallback -> UV map stays identical to A, 0 adopted.
++        st = self.b_results["streetscape"]
++        self.assertFalse(st["uv_b_differs_from_a"])
++        self.assertEqual(st["verification"]["status_counts"].get("adopted", 0), 0)
++
++    def test_real_interior_furniture_honest_no_source_uv_fallback(self) -> None:
++        self.assertEqual(self.furn_report["item_count"], 10)
++        self.assertFalse(self.furn_report["source_uv_present"])
++        self.assertEqual(self.furn_report["adopted_in_ab_table"], 0)
++        self.assertEqual(self.furn_report["fallback_in_ab_table"], 10)
++        probe = self.furn_report["standalone_exposed_quad_lscm_probe"]
++        self.assertEqual(probe["quads_tested"], probe["quads_passed"])
++        self.assertGreater(probe["quads_tested"], 500)
++        self.assertLess(probe["max_angle_err_deg"], 1e-6)
++
++    # ---------- Negative Counterexamples ----------
++
++    def test_reject_empty_sample(self) -> None:
++        bad = {"name": "empty", "vertex_count": 0, "triangle_count": 0, "members": []}
++        with self.assertRaisesRegex(ValueError, "empty sample"):
++            verify_capture_domain(bad)
++
++    def test_reject_fake_hash(self) -> None:
++        bad = copy.deepcopy(self.a1["domains"]["streetscape"])
++        bad["digests"]["aUv"] = "0" * 64
++        with self.assertRaisesRegex(ValueError, "digest mismatch"):
++            verify_capture_domain(bad)
++
++    def test_reject_source_tree_hash_tamper(self) -> None:
++        bad = copy.deepcopy(self.a1)
++        bad["source_tree_hash"] = "f" * 64
++        with self.assertRaisesRegex(ValueError, "source_tree_hash mismatch"):
++            verify_source_pins_py(REPO_ROOT, PINS_PATH, bad)
++
++    def test_reject_self_certified_reused_a1_as_a2(self) -> None:
++        fake_a2 = copy.deepcopy(self.a1)
++        with self.assertRaisesRegex(ValueError, "Non-independent A2"):
++            verify_independent_a1_a2(self.a1, fake_a2, REPO_ROOT, PINS_PATH)
++
++    def test_reject_wrong_lod_tier_local_offset_regression(self) -> None:
++        # Recreate the exact Round-2 bug: read a 'detail' member at tier-local offset instead of macro_len + local_start.
++        bad = copy.deepcopy(self.a1["domains"]["city_5arch"])
++        detail_m = next(m for m in bad["members"] if m["tier"] == "detail")
++        detail_m["combined_start"] = detail_m["local_start"]
++        detail_m["combined_end"] = detail_m["local_end"]
++        with self.assertRaisesRegex(ValueError, "member_digest|LOD tier offset"):
++            verify_capture_domain(bad)
++        # Even if attacker re-signs member_digest, LOD offset verifier MUST still reject it!
++        import hashlib, json
++        bad["member_digest"] = hashlib.sha256(json.dumps(bad["members"], separators=(",", ":")).encode("utf-8")).hexdigest()
++        with self.assertRaisesRegex(ValueError, "LOD tier offset mismatch"):
++            verify_capture_domain(bad)
++
++    def test_reject_missing_acol_bytes(self) -> None:
++        bad = copy.deepcopy(self.a1["domains"]["streetscape"])
++        del bad["attr_bytes"]["aCol"]
++        with self.assertRaisesRegex(ValueError, "missing required attribute 'aCol'"):
++            verify_capture_domain(bad)
++
++    def test_reject_uniform_default_1x1x1_boxes(self) -> None:
++        import hashlib, json
++        # Construct 12 identical 1x1x1 boxes to verify Round-1 guard rejects default-box substitution.
++        bad = copy.deepcopy(self.a1["domains"]["streetscape"])
++        # Replace all members with 1x1x1 shifted vertices keeping counts consistent for first 12 members.
++        sub_m = bad["members"][:12]
++        bad["members"] = sub_m
++        bad["triangle_count"] = 12 * 12
++        bad["indices"] = []
++        bad["vertex_count"] = 12 * 24
++        pos, nor, col, uv, sem = [], [], [], [], []
++        for mi, m in enumerate(sub_m):
++            vbase = mi * 24
++            for f in range(6):
++                fb = vbase + f * 4
++                bad["indices"].extend((fb, fb + 1, fb + 2, fb, fb + 2, fb + 3))
++            m["tier"] = "macro"
++            m["local_start"] = mi * 36
++            m["local_end"] = (mi + 1) * 36
++            m["combined_start"] = mi * 36
++            m["combined_end"] = (mi + 1) * 36
++            m["tri_count"] = 12
++            for vi in range(24):
++                pos.extend((float(vi % 2), float((vi // 2) % 2), float((vi // 4) % 2)))
++                nor.extend((0.0, 0.0, 1.0))
++                col.extend((0.5, 0.5, 0.5))
++                uv.extend((float(vi % 2), float((vi // 2) % 2)))
++                sem.extend((float(m["sem"]), 0.5, 0.0, 0.0))
++        bad["tier_order"] = ["macro", "detail"]
++        bad["tier_index_lengths"] = {"macro": len(bad["indices"]), "detail": 0}
++        bad["positions"], bad["normals"], bad["colors"], bad["uvs"], bad["semantics"] = pos, nor, col, uv, sem
++        bad["attr_bytes"] = {"position": len(pos)*4, "normal": len(nor)*4, "aCol": len(col)*4, "aUv": len(uv)*4, "aSem": len(sem)*4}
++        bad["vertex_bytes"] = sum(bad["attr_bytes"].values())
++        bad["index_bytes"] = len(bad["indices"]) * 4
++        bad["total_geometry_bytes"] = bad["vertex_bytes"] + bad["index_bytes"]
++        bad["digests"] = {
++            "position": sha256_f32_array(pos),
++            "normal": sha256_f32_array(nor),
++            "aCol": sha256_f32_array(col),
++            "aUv": sha256_f32_array(uv),
++            "aSem": sha256_f32_array(sem),
++            "index": hashlib.sha256(b"".join(int(v).to_bytes(4, "little") for v in bad["indices"])).hexdigest(),
++        }
++        bad["buffer_digest"] = hashlib.sha256(json.dumps(bad["digests"], separators=(",", ":")).encode("utf-8")).hexdigest()
++        bad["member_digest"] = hashlib.sha256(json.dumps(bad["members"], separators=(",", ":")).encode("utf-8")).hexdigest()
++        with self.assertRaisesRegex(ValueError, "identical bounding dimensions"):
++            verify_capture_domain(bad)
++
++    def test_reject_identical_uv_map_claiming_adopted(self) -> None:
++        dom = self.a1["domains"]["streetscape"]
++        statuses = {m["id"]: "adopted" for m in dom["members"]}
++        with self.assertRaisesRegex(ValueError, "identical A==B UV map"):
++            verify_candidate_b(dom, list(dom["uvs"]), statuses, packed_tri_indices=[], expected_scale=1.0)
++
++    def test_reject_all_zero_uv_map_claiming_adopted(self) -> None:
++        dom = self.a1["domains"]["streetscape"]
++        statuses = {m["id"]: "adopted" for m in dom["members"]}
++        with self.assertRaisesRegex(ValueError, "all-zero UV map"):
++            verify_candidate_b(dom, [0.0] * len(dom["uvs"]), statuses, packed_tri_indices=[], expected_scale=1.0)
++
++    def test_reject_nan_and_inf(self) -> None:
++        dom = self.a1["domains"]["streetscape"]
++        statuses = {m["id"]: "fallback_unsupported_role" for m in dom["members"]}
++        for bad_val in (float("nan"), float("inf"), float("-inf")):
++            uv_bad = list(dom["uvs"])
++            uv_bad[0] = bad_val
++            with self.assertRaisesRegex(ValueError, "Non-finite"):
++                verify_candidate_b(dom, uv_bad, statuses, packed_tri_indices=[], expected_scale=1.0)
++
++    def test_reject_unchanged_member_falsely_marked_adopted(self) -> None:
++        dom = self.a1["domains"]["finish_lakeside_cottage"]
++        res = self.b_results["finish_lakeside_cottage"]
++        statuses = dict(res["member_statuses"])
++        unchanged_mid = next(mid for mid, st in statuses.items() if st != "adopted")
++        statuses[unchanged_mid] = "adopted"
++        with self.assertRaisesRegex(ValueError, "unchanged members falsely marked adopted"):
++            verify_candidate_b(
++                dom,
++                res["uv_b"],
++                statuses,
++                packed_tri_indices=res["packed_tri_indices"],
++                expected_scale=res["atlas"]["scale_uv_per_m"],
++            )
++
++    def test_reject_source_attribute_mutation(self) -> None:
++        dom = self.a1["domains"]["streetscape"]
++        statuses = {m["id"]: "fallback_unsupported_role" for m in dom["members"]}
++        bad_digests = dict(dom["digests"])
++        bad_digests["aCol"] = "a" * 64
++        with self.assertRaisesRegex(ValueError, "source attribute aCol mutated"):
++            verify_candidate_b(dom, list(dom["uvs"]), statuses, packed_tri_indices=[], expected_scale=1.0, source_digests_after=bad_digests)
++
++    def test_detect_zero_area_winding_flip_and_broken_edge(self) -> None:
++        dom = self.a1["domains"]["finish_lakeside_cottage"]
++        res = self.b_results["finish_lakeside_cottage"]
++        uv_flip = list(res["uv_b"])
++        # Flip U sign on the first packed triangle only -> triggers winding flip AND broken edge if adjacent.
++        ti0 = res["packed_tri_indices"][0]
++        i0, i1, i2 = dom["indices"][3 * ti0 : 3 * ti0 + 3]
++        uv_flip[2 * i1], uv_flip[2 * i2] = uv_flip[2 * i2], uv_flip[2 * i1]
++        uv_flip[2 * i1 + 1], uv_flip[2 * i2 + 1] = uv_flip[2 * i2 + 1], uv_flip[2 * i1 + 1]
++        v_flip = verify_candidate_b(
++            dom, uv_flip, res["member_statuses"],
++            packed_tri_indices=res["packed_tri_indices"],
++            expected_scale=res["atlas"]["scale_uv_per_m"],
++            check_a_overlaps=False,
++        )
++        self.assertGreater(v_flip["relative_winding_flips"], 0)
++
++        # Collapse one packed triangle to zero area -> detected immediately.
++        uv_zero = list(res["uv_b"])
++        uv_zero[2 * i1] = uv_zero[2 * i0]
++        uv_zero[2 * i1 + 1] = uv_zero[2 * i0 + 1]
++        v_zero = verify_candidate_b(
++            dom, uv_zero, res["member_statuses"],
++            packed_tri_indices=res["packed_tri_indices"],
++            expected_scale=res["atlas"]["scale_uv_per_m"],
++            check_a_overlaps=False,
++        )
++        self.assertGreater(v_zero["zero_area_b_packed"], 0)
++
++        # Split a known continuous same-role edge in B -> detected immediately.
++        pos = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0]
++        nor = [0.0, 0.0, 1.0] * 6
++        idx = [0, 1, 2, 3, 4, 5]
++        uv_a = [0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0]
++        uv_split = list(uv_a)
++        uv_split[6] += 0.25  # tear shared diagonal endpoint
++        ec = check_continuous_edges(pos, nor, ["cladding", "cladding"], ["m0", "m1"], idx, uv_a, uv_split)
++        self.assertEqual(ec["continuous_in_a"], 1)
++        self.assertEqual(ec["broken_in_b"], 1)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/vw_lscm_395/__init__.py b/tools/vw_lscm_395/__init__.py
+new file mode 100644
+index 0000000..d1093f6
+--- /dev/null
++++ b/tools/vw_lscm_395/__init__.py
+@@ -0,0 +1 @@
++"""VW-395: Clean-room offline LSCM UV continuity & cost benchmark prototype."""
+diff --git a/tools/vw_lscm_395/capture.mjs b/tools/vw_lscm_395/capture.mjs
+new file mode 100644
+index 0000000..668d83c
+--- /dev/null
++++ b/tools/vw_lscm_395/capture.mjs
+@@ -0,0 +1,396 @@
++// Offline-only CPU Three.js real geometry/UV capture for VW-395 (Node >=22.15 / >=24).
++// Never modifies production files, never launches WebGL/browser, never substitutes default boxes.
++import assert from 'node:assert/strict';
++import { createHash, randomBytes } from 'node:crypto';
++import { readFileSync, writeFileSync } from 'node:fs';
++import { registerHooks } from 'node:module';
++import { resolve, dirname } from 'node:path';
++import { performance } from 'node:perf_hooks';
++import { fileURLToPath, pathToFileURL } from 'node:url';
++
++const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
++const PINS_PATH = resolve(SCRIPT_DIR, 'source_pins.json');
++
++function parseArgs(argv) {
++  let root = resolve(SCRIPT_DIR, '../..');
++  let outPath = null;
++  let seed = 11;
++  let domains = ['city_5arch', 'streetscape', 'finish_gable_inn_2f', 'finish_lakeside_cottage'];
++  for (let i = 0; i < argv.length; i++) {
++    const a = argv[i];
++    if (a === '--root') root = resolve(argv[++i]);
++    else if (a === '--out') outPath = resolve(argv[++i]);
++    else if (a === '--seed') seed = Number(argv[++i]);
++    else if (a === '--domains') domains = argv[++i].split(',').map(s => s.trim()).filter(Boolean);
++    else if (!a.startsWith('-')) root = resolve(a);
++    else throw new Error(`Unknown flag: ${a}`);
++  }
++  if (!Number.isSafeInteger(seed)) throw new Error(`Invalid seed: ${seed}`);
++  return { root, outPath, seed, domains };
++}
++
++function sha256Hex(buf) {
++  return createHash('sha256').update(buf).digest('hex');
++}
++
++function gitBlobSha1(buf) {
++  return createHash('sha1').update(`blob ${buf.length}\0`).update(buf).digest('hex');
++}
++
++function verifySourcePins(root) {
++  const pins = JSON.parse(readFileSync(PINS_PATH, 'utf8'));
++  const manifest = [];
++  const treeHasher = createHash('sha256');
++  const sortedPaths = Object.keys(pins.files).sort();
++  for (const rel of sortedPaths) {
++    const spec = pins.files[rel];
++    const buf = readFileSync(resolve(root, rel));
++    const actualSha256 = sha256Hex(buf);
++    const actualBlob = gitBlobSha1(buf);
++    if (buf.length !== spec.bytes || actualSha256 !== spec.sha256 || actualBlob !== spec.git_blob_sha1) {
++      throw new Error(
++        `Source pin mismatch for ${rel}: bytes ${buf.length}/${spec.bytes}, sha256 ${actualSha256}/${spec.sha256}, blob ${actualBlob}/${spec.git_blob_sha1}`
++      );
++    }
++    manifest.push({ path: rel, bytes: buf.length, sha256: actualSha256, git_blob_sha1: actualBlob });
++    treeHasher.update(`${rel}\0${buf.length}\0${actualSha256}\0${actualBlob}\n`);
++  }
++  return {
++    baseline_commit: pins.baseline_commit,
++    baseline_tree: pins.baseline_tree,
++    source_tree_hash: treeHasher.digest('hex'),
++    source_manifest: manifest,
++  };
++}
++
++function digestTypedArray(arr) {
++  if (arr instanceof Float32Array) {
++    const canon = new Float32Array(arr.length);
++    for (let i = 0; i < arr.length; i++) {
++      canon[i] = arr[i] === 0 ? 0 : arr[i];
++    }
++    return sha256Hex(Buffer.from(canon.buffer, canon.byteOffset, canon.byteLength));
++  }
++  return sha256Hex(Buffer.from(arr.buffer, arr.byteOffset, arr.byteLength));
++}
++
++function assertAllFinite(arr, label) {
++  for (let i = 0; i < arr.length; i++) {
++    if (!Number.isFinite(arr[i])) {
++      throw new Error(`Non-finite value in ${label} at index ${i}: ${arr[i]}`);
++    }
++  }
++}
++
++function extractDomain({ name, bakerName, parts, partMetaById, baked, tierOrder, applyAllArgs, verifyLodSubset }) {
++  const geom = baked.geometry;
++  const attrs = geom.attributes;
++  const attrNames = ['position', 'normal', 'aCol', 'aUv', 'aSem'];
++  for (const k of attrNames) {
++    assert(attrs[k], `${name}: missing attribute ${k}`);
++    assertAllFinite(attrs[k].array, `${name}.${k}`);
++  }
++  const idx = geom.index.array;
++  const vcount = attrs.position.count;
++  assert(vcount > 0 && idx.length > 0 && idx.length % 3 === 0, `${name}: empty or non-triangle geometry`);
++
++  // Compute tier bases from actual tier list lengths (fixes Round-2 tier-local vs combined index bug).
++  const tierLengths = {};
++  const tierBases = {};
++  let running = 0;
++  for (const t of tierOrder) {
++    const arr = baked.lists[t] ?? [];
++    tierLengths[t] = arr.length;
++    tierBases[t] = running;
++    running += arr.length;
++  }
++  assert.equal(running, idx.length, `${name}: sum(tier lengths)=${running} != index.length=${idx.length}`);
++
++  if (verifyLodSubset) {
++    baked.apply(verifyLodSubset.args);
++    assert.equal(
++      geom.drawRange.count,
++      verifyLodSubset.expectedCount,
++      `${name}: LOD subset drawRange mismatch ${geom.drawRange.count} != ${verifyLodSubset.expectedCount}`
++    );
++  }
++  baked.apply(applyAllArgs);
++  assert.equal(geom.drawRange.start, 0, `${name}: unexpected drawRange.start`);
++  assert.equal(geom.drawRange.count, idx.length, `${name}: full drawRange.count mismatch`);
++
++  // Verify every single triangle 0 .. totalTris-1 is owned exactly once.
++  const totalTris = idx.length / 3;
++  const visited = new Uint8Array(totalTris);
++  const members = [];
++  const seenIds = new Set();
++  const seenVerts = new Uint8Array(vcount);
++  let missedTris = 0;
++  let duplicateTris = 0;
++
++  for (const r of baked.ranges) {
++    assert(!seenIds.has(r.id), `${name}: duplicate member id ${r.id}`);
++    seenIds.add(r.id);
++    const tier = r.tier ?? r.cat;
++    assert(tier in tierBases, `${name}: unknown tier/cat "${tier}" for ${r.id}`);
++    const base = tierBases[tier];
++    const localStart = r.start;
++    const localEnd = r.end;
++    const combinedStart = base + localStart;
++    const combinedEnd = base + localEnd;
++    assert(localStart >= 0 && localEnd >= localStart && localEnd <= tierLengths[tier], `${name}: local range OOB for ${r.id}`);
++    assert((combinedEnd - combinedStart) % 3 === 0, `${name}: non-triangle range for ${r.id}`);
++    const listArr = baked.lists[tier];
++    let minV = vcount;
++    let maxV = -1;
++    for (let k = 0; k < combinedEnd - combinedStart; k++) {
++      const ivCombined = idx[combinedStart + k];
++      const ivLocal = listArr[localStart + k];
++      assert.equal(ivCombined, ivLocal, `${name}: combined[${combinedStart + k}] != lists[${tier}][${localStart + k}] for ${r.id}`);
++      assert(ivCombined >= 0 && ivCombined < vcount, `${name}: vertex index OOB ${ivCombined}`);
++      if (ivCombined < minV) minV = ivCombined;
++      if (ivCombined > maxV) maxV = ivCombined;
++      seenVerts[ivCombined] = 1;
++    }
++    for (let j = combinedStart; j < combinedEnd; j += 3) {
++      const triIdx = j / 3;
++      if (visited[triIdx] !== 0) duplicateTris++;
++      visited[triIdx] = 1;
++      const picked = baked.memberAt({ faceIndex: triIdx });
++      assert.equal(picked, r.id, `${name}: memberAt(${triIdx})=${picked} != ${r.id}`);
++    }
++    const meta = partMetaById.get(r.id);
++    assert(meta, `${name}: missing part metadata for ${r.id}`);
++    members.push({
++      id: r.id,
++      owner: meta.owner,
++      archetype: meta.archetype,
++      role: meta.role,
++      sem: r.sem,
++      tier,
++      local_start: localStart,
++      local_end: localEnd,
++      combined_start: combinedStart,
++      combined_end: combinedEnd,
++      tri_count: (combinedEnd - combinedStart) / 3,
++      vertex_start: combinedEnd > combinedStart ? minV : 0,
++      vertex_count: combinedEnd > combinedStart ? maxV - minV + 1 : 0,
++      color_hex: meta.color_hex,
++    });
++  }
++  for (let t = 0; t < totalTris; t++) {
++    if (visited[t] === 0) missedTris++;
++  }
++  assert.equal(missedTris, 0, `${name}: missed triangles=${missedTris}`);
++  assert.equal(duplicateTris, 0, `${name}: duplicate triangles=${duplicateTris}`);
++  let unreferencedVerts = 0;
++  for (let v = 0; v < vcount; v++) {
++    if (seenVerts[v] === 0) unreferencedVerts++;
++  }
++  assert.equal(unreferencedVerts, 0, `${name}: unreferenced vertices=${unreferencedVerts}`);
++
++  // Exact byte accounting including aCol (fixes Round-2 omitted 518976B aCol).
++  const attrBytes = {};
++  let attrByteSum = 0;
++  for (const k of attrNames) {
++    const b = attrs[k].array.byteLength;
++    attrBytes[k] = b;
++    attrByteSum += b;
++  }
++  const indexBytes = idx.byteLength;
++  assert.equal(attrByteSum, baked.vertexBytes, `${name}: attrByteSum ${attrByteSum} != baked.vertexBytes ${baked.vertexBytes}`);
++  assert.equal(indexBytes, baked.indexBytes, `${name}: indexBytes ${indexBytes} != baked.indexBytes ${baked.indexBytes}`);
++
++  const digests = {
++    position: digestTypedArray(attrs.position.array),
++    normal: digestTypedArray(attrs.normal.array),
++    aCol: digestTypedArray(attrs.aCol.array),
++    aUv: digestTypedArray(attrs.aUv.array),
++    aSem: digestTypedArray(attrs.aSem.array),
++    index: digestTypedArray(idx),
++  };
++  const bufferDigest = sha256Hex(Buffer.from(JSON.stringify(digests)));
++  const memberDigest = sha256Hex(Buffer.from(JSON.stringify(members)));
++
++  geom.dispose();
++  return {
++    name,
++    baker: bakerName,
++    authority: 'DISPLAY_ONLY',
++    presented_pixels: 'UNKNOWN',
++    tier_order: tierOrder,
++    tier_index_lengths: tierLengths,
++    tier_index_bases: tierBases,
++    vertex_count: vcount,
++    triangle_count: totalTris,
++    member_count: members.length,
++    missed_triangles: missedTris,
++    duplicate_triangles: duplicateTris,
++    attr_bytes: attrBytes,
++    vertex_bytes: attrByteSum,
++    index_bytes: indexBytes,
++    total_geometry_bytes: attrByteSum + indexBytes,
++    digests,
++    buffer_digest: bufferDigest,
++    member_digest: memberDigest,
++    members,
++    positions: Array.from(attrs.position.array),
++    normals: Array.from(attrs.normal.array),
++    colors: Array.from(attrs.aCol.array),
++    uvs: Array.from(attrs.aUv.array),
++    semantics: Array.from(attrs.aSem.array),
++    indices: Array.from(idx),
++  };
++}
++
++async function main() {
++  const args = parseArgs(process.argv.slice(2));
++  const pinInfo = verifySourcePins(args.root);
++
++  registerHooks({
++    resolve(specifier, context, next) {
++      if (specifier === 'three') {
++        return {
++          url: pathToFileURL(resolve(args.root, 'web/vendor/three/build/three.module.min.js')).href,
++          format: 'module',
++          shortCircuit: true,
++        };
++      }
++      return next(specifier, context);
++    },
++  });
++
++  const { planDistrict } = await import(pathToFileURL(resolve(args.root, 'web/tw-buildings/city/district.mjs')).href);
++  const { generateBuilding } = await import(pathToFileURL(resolve(args.root, 'web/tw-buildings/city/grammar.mjs')).href);
++  const { bakeSector } = await import(pathToFileURL(resolve(args.root, 'web/tw-buildings/city/bake.mjs')).href);
++  const { buildStreetscape } = await import(pathToFileURL(resolve(args.root, 'web/tw-buildings/city/streetscape.mjs')).href);
++  const { compose } = await import(pathToFileURL(resolve(args.root, 'web/tw-buildings/form/layout.mjs')).href);
++  const { deriveOpenings, finishMembers } = await import(pathToFileURL(resolve(args.root, 'web/tw-buildings/finish/geometry.mjs')).href);
++  const { bakeFinish } = await import(pathToFileURL(resolve(args.root, 'web/tw-buildings/finish/bake.mjs')).href);
++
++  const startedNs = process.hrtime.bigint().toString();
++  const wall0 = performance.now();
++  const cpu0 = process.cpuUsage();
++
++  const outDomains = {};
++  const requested = new Set(args.domains);
++  const district = planDistrict(args.seed, 30);
++
++  if (requested.has('city_5arch')) {
++    const allB = district.lots.map(l => generateBuilding(l, args.seed));
++    // Deterministic first building of each of the 5 real urban archetypes.
++    const archOrder = ['department', 'curtain_wall', 'office', 'shopfront', 'mansion'];
++    const selected = archOrder.map(arch => {
++      const b = allB.find(x => x.archetype === arch);
++      if (!b) throw new Error(`Missing archetype ${arch} in district seed=${args.seed}`);
++      return b;
++    });
++    const parts = [];
++    const keyColors = [];
++    const meta = new Map();
++    for (const b of selected) {
++      keyColors.push(...b.paletteColors);
++      for (const p of b.parts) {
++        parts.push(p);
++        meta.set(p.id, { owner: b.id, archetype: b.archetype, role: p.role, color_hex: p.color });
++      }
++    }
++    const baked = bakeSector(parts, { keyColors, owner: 'city_5arch' });
++    outDomains.city_5arch = extractDomain({
++      name: 'city_5arch',
++      bakerName: 'web/tw-buildings/city/bake.mjs:bakeSector',
++      parts,
++      partMetaById: meta,
++      baked,
++      tierOrder: ['macro', 'detail'],
++      applyAllArgs: { macro: true, detail: true },
++      verifyLodSubset: { args: { macro: true, detail: false }, expectedCount: baked.lists.macro.length },
++    });
++  }
++
++  if (requested.has('streetscape')) {
++    const street = buildStreetscape(district, args.seed);
++    const meta = new Map();
++    for (const p of street.parts) {
++      meta.set(p.id, { owner: 'streetscape', archetype: 'streetscape', role: p.role, color_hex: p.color });
++    }
++    const baked = bakeSector(street.parts, { owner: 'streetscape' });
++    outDomains.streetscape = extractDomain({
++      name: 'streetscape',
++      bakerName: 'web/tw-buildings/city/bake.mjs:bakeSector',
++      parts: street.parts,
++      partMetaById: meta,
++      baked,
++      tierOrder: ['macro', 'detail'],
++      applyAllArgs: { macro: true, detail: true },
++      verifyLodSubset: { args: { macro: true, detail: false }, expectedCount: baked.lists.macro.length },
++    });
++  }
++
++  const formSources = JSON.parse(readFileSync(resolve(args.root, 'web/tw-buildings/form/sources.json'), 'utf8'));
++  for (const src of formSources) {
++    const domName = `finish_${src.id}`;
++    if (!requested.has(domName)) continue;
++    const comp = compose(src, args.seed);
++    const openings = deriveOpenings(comp.parts, src);
++    const fin = finishMembers(src, comp, openings);
++    const allParts = [
++      ...comp.parts.map(p => ({ ...p, cat: 'base' })),
++      ...fin.geo.map(p => ({ ...p, cat: 'geo' })),
++    ];
++    const meta = new Map();
++    for (const p of allParts) {
++      meta.set(p.id, { owner: comp.owner, archetype: `finish_${src.id}`, role: p.role, color_hex: p.color });
++    }
++    const baked = bakeFinish(allParts, { owner: comp.owner });
++    outDomains[domName] = extractDomain({
++      name: domName,
++      bakerName: 'web/tw-buildings/finish/bake.mjs:bakeFinish',
++      parts: allParts,
++      partMetaById: meta,
++      baked,
++      tierOrder: ['base', 'geo', 'props'],
++      applyAllArgs: { base: true, geo: true, props: true },
++      verifyLodSubset: { args: { base: true, geo: false, props: false }, expectedCount: baked.lists.base.length },
++    });
++  }
++
++  for (const d of args.domains) {
++    if (!outDomains[d]) throw new Error(`Unknown or uncaptured domain: ${d}`);
++  }
++
++  const cpuDiff = process.cpuUsage(cpu0);
++  const wallMs = performance.now() - wall0;
++  const finishedNs = process.hrtime.bigint().toString();
++
++  const payload = {
++    schema: 'vw395-lscm-capture-v1',
++    baseline_commit: pinInfo.baseline_commit,
++    baseline_tree: pinInfo.baseline_tree,
++    source_tree_hash: pinInfo.source_tree_hash,
++    source_manifest: pinInfo.source_manifest,
++    seed: args.seed,
++    run_meta: {
++      pid: process.pid,
++      node_version: process.version,
++      started_ns: startedNs,
++      finished_ns: finishedNs,
++      capture_wall_ms: wallMs,
++      capture_cpu_ms: (cpuDiff.user + cpuDiff.system) / 1000.0,
++      run_nonce: randomBytes(16).toString('hex'),
++    },
++    domain_order: args.domains,
++    domains: outDomains,
++  };
++
++  const jsonText = JSON.stringify(payload);
++  if (args.outPath) {
++    writeFileSync(args.outPath, jsonText, 'utf8');
++  } else {
++    process.stdout.write(jsonText);
++  }
++}
++
++main().catch(err => {
++  console.error(err?.stack ?? String(err));
++  process.exit(1);
++});
+diff --git a/tools/vw_lscm_395/furniture_source.py b/tools/vw_lscm_395/furniture_source.py
+new file mode 100644
+index 0000000..dc52247
+--- /dev/null
++++ b/tools/vw_lscm_395/furniture_source.py
+@@ -0,0 +1,186 @@
++"""Real interior furniture geometry loader for VW-395 (pure Python stdlib).
++
++Reads the pinned 10a9fb3 interior layout profiles and compiles the exact deterministic
++0.4m cell geometry predicates from engine/ward_interiors.py (lines 146-202) into
++exposed-boundary triangulated shells.
++
++Important honesty boundary:
++  - engine/ward_interiors.py compiles furniture into VEC1 voxel cells with NO source aUv
++    buffer and uses numpy RNG solely for color tinting (never for geometry).
++  - Therefore source_uv is explicitly None here; furniture is ALWAYS classified as
++    fallback_unsupported_no_source_uv in the strict A->B UV-rewrite adoption table,
++    never given fabricated source UVs.
++"""
++from __future__ import annotations
++
++import hashlib
++import json
++import pathlib
++from typing import Any
++
++CELL = 0.4  # Exact VEC1 scale step from engine/ward_interiors.py
++
++INTERIOR_PROFILE_PATHS = (
++    "engine/data/interiors/qfront_lobby.json",
++    "engine/data/interiors/magnet_street_shop.json",
++    "engine/data/interiors/koen_dori_arcade.json",
++)
++WARD_INTERIORS_PATH = "engine/ward_interiors.py"
++
++
++def _sha256(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def _git_blob_sha1(data: bytes) -> str:
++    return hashlib.sha1(f"blob {len(data)}\0".encode("ascii") + data).hexdigest()
++
++
++def _verify_pin(root: pathlib.Path, pins: dict[str, Any], rel: str) -> bytes:
++    spec = pins["files"][rel]
++    raw = (root / rel).read_bytes()
++    actual_sha = _sha256(raw)
++    actual_blob = _git_blob_sha1(raw)
++    if len(raw) != spec["bytes"] or actual_sha != spec["sha256"] or actual_blob != spec["git_blob_sha1"]:
++        raise ValueError(
++            f"Source pin mismatch for {rel}: bytes {len(raw)}/{spec['bytes']}, "
++            f"sha256 {actual_sha}/{spec['sha256']}, blob {actual_blob}/{spec['git_blob_sha1']}"
++        )
++    return raw
++
++
++def _cell_occupied(shape: str, x: int, y: int, z: int, w: int, d: int) -> bool:
++    """Exact occupancy predicate mirroring engine/ward_interiors.py:_compile_furniture_part."""
++    if shape == "bench" and not (y == 1 or (y == 2 and z == d - 1) or (y == 0 and x in (0, w - 1))):
++        return False
++    if shape == "shelf" and not (y in (0, 2) or x in (0, w - 1)):
++        return False
++    if shape == "desk" and not (y == 2 or (y in (0, 1) and x in (0, w - 1))):
++        return False
++    if shape == "chair" and not ((y == 1) or (y == 0 and x in (0, w - 1) and z in (0, d - 1)) or (y == 2 and z == d - 1)):
++        return False
++    if shape == "cabinet" and not (y in (0, 1, 2)):
++        return False
++    if shape == "table_chair":
++        if z < max(1, d - 2):
++            if not (y == 2 or (y in (0, 1) and x in (0, w - 1) and z == 0)):
++                return False
++        elif z == d - 1 and 1 <= x <= max(1, w - 2):
++            if not (y == 1 or (y == 0 and x in (1, max(1, w - 2))) or (y == 2 and x in (1, max(1, w - 2)))):
++                return False
++        else:
++            return False
++    if shape == "office_desk":
++        if z < max(1, d - 2):
++            if not (y == 2 or (y in (0, 1) and (x == 0 or x == w - 1 or x == w - 2))):
++                return False
++        elif z == d - 1 and 1 <= x <= max(1, w - 3):
++            if not (y == 1 or (y == 0 and x in (1, max(1, w - 3))) or (y == 2 and x == 1)):
++                return False
++        else:
++            return False
++    return True
++
++
++# Six axis-aligned cube face definitions (CCW outward winding in right-handed Y-up frame).
++_FACE_DEFS = (
++    ((1, 0, 0), ((1, 0, 1), (1, 0, 0), (1, 1, 0), (1, 1, 1))),
++    ((-1, 0, 0), ((0, 0, 0), (0, 0, 1), (0, 1, 1), (0, 1, 0))),
++    ((0, 1, 0), ((0, 1, 1), (1, 1, 1), (1, 1, 0), (0, 1, 0))),
++    ((0, -1, 0), ((0, 0, 0), (1, 0, 0), (1, 0, 1), (0, 0, 1))),
++    ((0, 0, 1), ((0, 0, 1), (1, 0, 1), (1, 1, 1), (0, 1, 1))),
++    ((0, 0, -1), ((1, 0, 0), (0, 0, 0), (0, 1, 0), (1, 1, 0))),
++)
++
++
++def load_real_furniture(root: pathlib.Path, pins_path: pathlib.Path) -> dict[str, Any]:
++    """Load real interior furniture definitions and build exposed boundary meshes."""
++    pins = json.loads(pins_path.read_text(encoding="utf-8"))
++    _verify_pin(root, pins, WARD_INTERIORS_PATH)
++
++    items: list[dict[str, Any]] = []
++    positions: list[float] = []
++    normals: list[float] = []
++    indices: list[int] = []
++    vcount = 0
++
++    for rel in INTERIOR_PROFILE_PATHS:
++        raw = _verify_pin(root, pins, rel)
++        profile = json.loads(raw.decode("utf-8"))
++        if float(profile.get("cell", 0.0)) != CELL:
++            raise ValueError(f"Unexpected furniture cell size in {rel}: {profile.get('cell')}")
++        building_id = str(profile["building_id"])
++        room_name = str(profile.get("room_name", ""))
++        for spec in profile.get("furniture", ()):
++            fid = str(spec["id"])
++            kind = str(spec["kind"])
++            w = int(spec["width_cells"])
++            d = int(spec.get("depth_cells", 2))
++            cx = float(spec["x"])
++            cz = float(spec["z"])
++            occupied: set[tuple[int, int, int]] = set()
++            for x in range(w):
++                for z in range(d):
++                    for y in range(3):
++                        if _cell_occupied(kind, x, y, z, w, d):
++                            occupied.add((x, y, z))
++            if not occupied:
++                raise ValueError(f"Furniture item {fid} produced 0 occupied cells")
++
++            tri_start = len(indices)
++            vert_start = vcount
++            exposed_quads = 0
++            for x, y, z in sorted(occupied):
++                px0 = cx + (x - (w - 1) / 2.0) * CELL - 0.5 * CELL
++                py0 = (y + 0.5) * CELL - 0.5 * CELL
++                pz0 = cz + (z - (d - 1) / 2.0) * CELL - 0.5 * CELL
++                for (nx, ny, nz), corners in _FACE_DEFS:
++                    if (x + nx, y + ny, z + nz) in occupied:
++                        continue
++                    base = vcount
++                    for dx, dy, dz in corners:
++                        positions.extend((px0 + dx * CELL, py0 + dy * CELL, pz0 + dz * CELL))
++                        normals.extend((float(nx), float(ny), float(nz)))
++                        vcount += 1
++                    indices.extend((base, base + 1, base + 2, base, base + 2, base + 3))
++                    exposed_quads += 1
++
++            items.append({
++                "id": f"{building_id}/furniture/{fid}",
++                "owner": building_id,
++                "room_name": room_name,
++                "source_file": rel,
++                "kind": kind,
++                "role": "interior-wood",
++                "width_cells": w,
++                "depth_cells": d,
++                "occupied_cells": len(occupied),
++                "exposed_quads": exposed_quads,
++                "combined_start": tri_start,
++                "combined_end": len(indices),
++                "tri_count": (len(indices) - tri_start) // 3,
++                "vertex_start": vert_start,
++                "vertex_count": vcount - vert_start,
++                "source_uv": None,
++                "status": "fallback_unsupported_no_source_uv",
++            })
++
++    return {
++        "schema": "vw395-real-furniture-v1",
++        "source_profiles": list(INTERIOR_PROFILE_PATHS),
++        "geometry_rules_source": WARD_INTERIORS_PATH,
++        "cell_m": CELL,
++        "item_count": len(items),
++        "vertex_count": vcount,
++        "triangle_count": len(indices) // 3,
++        "source_uv_present": False,
++        "note": (
++            "VEC1 voxel furniture cells carry no source aUv attribute; color tint RNG from "
++            "engine/ward_interiors.py is omitted as geometry-irrelevant. Included strictly as "
++            "real fallback inventory plus separate read-only developable-face LSCM feasibility probe."
++        ),
++        "items": items,
++        "positions": positions,
++        "normals": normals,
++        "indices": indices,
++    }
+diff --git a/tools/vw_lscm_395/lscm.py b/tools/vw_lscm_395/lscm.py
+new file mode 100644
+index 0000000..ec6ff0c
+--- /dev/null
++++ b/tools/vw_lscm_395/lscm.py
+@@ -0,0 +1,483 @@
++"""Clean-room pure-Python Least Squares Conformal Maps (LSCM) solver & atlas packer.
++
++Mathematical reference (original implementation, zero copied code or assets):
++  Bruno Lévy, Sylvain Petitjean, Nicolas Ray, Jérôme Maillot (2002),
++  "Least Squares Conformal Maps for Automatic Texture Atlas Generation",
++  ACM Transactions on Graphics 21(3):362-371, doi:10.1145/566654.566590.
++
++For each 3D triangle T = (p0, p1, p2) in a disk-topology / open chart:
++  - Build a right-handed local orthonormal frame (e1, e2) in the triangle plane with e1 x e2 = +n.
++  - Local 2D triangle coordinates are (0, 0), (x1, 0), (x2, y2) with 2*A_T = x1 * y2 > 0.
++  - Scale-invariant Cauchy-Riemann residual (divided by sqrt(2*A_T)):
++      w0*z0 + w1*z1 + w2*z2 = 0
++      w0 = ((x2 - x1) + i*(y2 - y1)) / d
++      w1 = (-x2 - i*y2) / d
++      w2 = (x1 + 0i) / d,   d = sqrt(x1 * y2).
++  - Separating real/imag with z_k = u_k + i*v_k and w_k = a_k + i*b_k yields 2 linear rows per tri.
++  - Pin two farthest non-coincident chart vertices to eliminate translation/rotation/scale nullspace.
++  - Solve normal equations (M_f^T M_f) x = -M_f^T c using Gaussian elimination with partial pivoting
++    (small charts) or Jacobi-preconditioned Conjugate Gradient (larger sparse charts).
++"""
++from __future__ import annotations
++
++import math
++from typing import Sequence
++
++Vec3 = tuple[float, float, float]
++Vec2 = tuple[float, float]
++
++
++def _sub3(a: Vec3, b: Vec3) -> Vec3:
++    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
++
++
++def _dot3(a: Vec3, b: Vec3) -> float:
++    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
++
++
++def _cross3(a: Vec3, b: Vec3) -> Vec3:
++    return (
++        a[1] * b[2] - a[2] * b[1],
++        a[2] * b[0] - a[0] * b[2],
++        a[0] * b[1] - a[1] * b[0],
++    )
++
++
++def _norm3(a: Vec3) -> tuple[Vec3, float]:
++    ln = math.sqrt(_dot3(a, a))
++    if ln <= 0.0:
++        return (0.0, 0.0, 0.0), 0.0
++    return (a[0] / ln, a[1] / ln, a[2] / ln), ln
++
++
++def triangle_lscm_weights(p0: Vec3, p1: Vec3, p2: Vec3) -> tuple[list[tuple[float, float]], float]:
++    """Return complex weights [(a0,b0),(a1,b1),(a2,b2)] and triangle 3D area."""
++    e1_raw = _sub3(p1, p0)
++    e2_raw = _sub3(p2, p0)
++    n_raw = _cross3(e1_raw, e2_raw)
++    n, twice_area = _norm3(n_raw)
++    if twice_area <= 1e-18:
++        raise ValueError("Degenerate 3D triangle passed to LSCM")
++    e1, x1 = _norm3(e1_raw)
++    e2 = _cross3(n, e1)
++    x2 = _dot3(e2_raw, e1)
++    y2 = _dot3(e2_raw, e2)
++    if x1 * y2 <= 1e-18:
++        raise ValueError("Non-positive local 2D triangle area in LSCM")
++    d = math.sqrt(x1 * y2)
++    w0 = ((x2 - x1) / d, y2 / d)
++    w1 = (-x2 / d, -y2 / d)
++    w2 = (x1 / d, 0.0)
++    return [w0, w1, w2], 0.5 * twice_area
++
++
++def _solve_dense_gaussian(ata: list[list[float]], rhs: list[float]) -> list[float]:
++    n = len(rhs)
++    mat = [row[:] + [rhs[i]] for i, row in enumerate(ata)]
++    for col in range(n):
++        piv_row = max(range(col, n), key=lambda r: abs(mat[r][col]))
++        piv = mat[piv_row][col]
++        if abs(piv) < 1e-18:
++            raise ValueError("Singular LSCM normal matrix")
++        if piv_row != col:
++            mat[col], mat[piv_row] = mat[piv_row], mat[col]
++        inv_p = 1.0 / mat[col][col]
++        row_c = mat[col]
++        for j in range(col, n + 1):
++            row_c[j] *= inv_p
++        for r in range(n):
++            if r == col:
++                continue
++            factor = mat[r][col]
++            if factor == 0.0:
++                continue
++            row_r = mat[r]
++            for j in range(col, n + 1):
++                row_r[j] -= factor * row_c[j]
++    return [mat[i][n] for i in range(n)]
++
++
++def _solve_normal_pcg(
++    rows: list[list[tuple[int, float]]],
++    rhs_rows: list[float],
++    n_free: int,
++    *,
++    tol: float = 1e-12,
++    max_iter: int = 2000,
++) -> list[float]:
++    """Jacobi-preconditioned CG on (M^T M) x = M^T rhs_rows without forming dense M^T M."""
++    # Transpose sparse structure for fast M^T y.
++    cols: list[list[tuple[int, float]]] = [[] for _ in range(n_free)]
++    diag = [0.0] * n_free
++    for r_idx, row in enumerate(rows):
++        for c_idx, val in row:
++            cols[c_idx].append((r_idx, val))
++            diag[c_idx] += val * val
++    for c_idx, dval in enumerate(diag):
++        if dval <= 1e-18:
++            raise ValueError(f"Disconnected free variable {c_idx} in LSCM system")
++    inv_diag = [1.0 / d for d in diag]
++
++    # b = M^T rhs_rows
++    b = [0.0] * n_free
++    for c_idx, col in enumerate(cols):
++        s = 0.0
++        for r_idx, val in col:
++            s += val * rhs_rows[r_idx]
++        b[c_idx] = s
++
++    def matvec(vec: list[float]) -> list[float]:
++        y = [0.0] * len(rows)
++        for r_idx, row in enumerate(rows):
++            s = 0.0
++            for c_idx, val in row:
++                s += val * vec[c_idx]
++            y[r_idx] = s
++        out = [0.0] * n_free
++        for c_idx, col in enumerate(cols):
++            s = 0.0
++            for r_idx, val in col:
++                s += val * y[r_idx]
++            out[c_idx] = s
++        return out
++
++    x = [0.0] * n_free
++    r = b[:]
++    z = [r[i] * inv_diag[i] for i in range(n_free)]
++    p = z[:]
++    rz = sum(r[i] * z[i] for i in range(n_free))
++    b_norm = math.sqrt(sum(v * v for v in b))
++    target = max(1e-14, tol * max(1.0, b_norm))
++
++    if math.sqrt(sum(v * v for v in r)) <= target:
++        return x
++
++    for _ in range(max_iter):
++        ap = matvec(p)
++        pap = sum(p[i] * ap[i] for i in range(n_free))
++        if pap <= 1e-30:
++            break
++        alpha = rz / pap
++        for i in range(n_free):
++            x[i] += alpha * p[i]
++            r[i] -= alpha * ap[i]
++        r_norm = math.sqrt(sum(v * v for v in r))
++        if r_norm <= target:
++            return x
++        for i in range(n_free):
++            z[i] = r[i] * inv_diag[i]
++        rz_new = sum(r[i] * z[i] for i in range(n_free))
++        beta = rz_new / rz
++        for i in range(n_free):
++            p[i] = z[i] + beta * p[i]
++        rz = rz_new
++
++    raise ValueError("LSCM PCG solver failed to converge within max_iter")
++
++
++def choose_pin_pair(
++    vertices: Sequence[Vec3],
++    triangles: Sequence[tuple[int, int, int]],
++    prefer_boundary: bool = True,
++) -> tuple[int, int]:
++    """Select farthest vertex pair (preferring boundary vertices) to anchor LSCM cleanly."""
++    if len(vertices) < 2:
++        raise ValueError("Chart needs at least 2 vertices")
++    if prefer_boundary and triangles:
++        edge_count: dict[tuple[int, int], int] = {}
++        for i0, i1, i2 in triangles:
++            for a, b in ((i0, i1), (i1, i2), (i2, i0)):
++                k = (a, b) if a < b else (b, a)
++                edge_count[k] = edge_count.get(k, 0) + 1
++        b_verts: set[int] = set()
++        for (a, b), cnt in edge_count.items():
++            if cnt == 1:
++                b_verts.add(a)
++                b_verts.add(b)
++        candidates = sorted(b_verts) if len(b_verts) >= 2 else list(range(len(vertices)))
++    else:
++        candidates = list(range(len(vertices)))
++
++    # 2-pass diameter heuristic (exact O(n^2) for <=128 candidates, linear far-pair otherwise).
++    if len(candidates) <= 128:
++        best_d2 = -1.0
++        best_pair = (candidates[0], candidates[1])
++        for ii in range(len(candidates)):
++            ia = candidates[ii]
++            pa = vertices[ia]
++            for jj in range(ii + 1, len(candidates)):
++                ib = candidates[jj]
++                pb = vertices[ib]
++                dx, dy, dz = pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]
++                d2 = dx * dx + dy * dy + dz * dz
++                if d2 > best_d2:
++                    best_d2 = d2
++                    best_pair = (ia, ib)
++    else:
++        p_seed = vertices[candidates[0]]
++        ia = max(candidates, key=lambda idx: _dot3(_sub3(vertices[idx], p_seed), _sub3(vertices[idx], p_seed)))
++        pa = vertices[ia]
++        ib = max(candidates, key=lambda idx: _dot3(_sub3(vertices[idx], pa), _sub3(vertices[idx], pa)))
++        best_pair = (ia, ib)
++        pb = vertices[ib]
++        best_d2 = _dot3(_sub3(pb, pa), _sub3(pb, pa))
++    if best_d2 <= 1e-18:
++        raise ValueError("All chart vertices are coincident")
++    return best_pair
++
++
++def solve_lscm_chart(
++    vertices: Sequence[Vec3],
++    triangles: Sequence[tuple[int, int, int]],
++    *,
++    pin_uvs: dict[int, Vec2] | None = None,
++    ref_tangent: Vec3 | None = None,
++    ref_bitangent: Vec3 | None = None,
++    ref_normal: Vec3 | None = None,
++) -> dict[str, object]:
++    """Solve LSCM parameterization for one connected open chart.
++
++    Returns dict with:
++      - uvs: list[(u, v)] of length len(vertices)
++      - conformal_energy: sum_T |w0*z0 + w1*z1 + w2*z2|^2 (0 for exact conformal maps)
++      - pins: (p0, p1)
++      - free_vertex_count: int
++      - solver: 'direct_gauss' | 'sparse_pcg' | 'pinned_only'
++      - max_normal_residual: float
++    """
++    n_verts = len(vertices)
++    if n_verts < 3 or not triangles:
++        raise ValueError("LSCM chart requires >=3 vertices and >=1 triangle")
++
++    # Build sparse complex Cauchy-Riemann equations (2 real rows per triangle).
++    tri_weights: list[list[tuple[float, float]]] = []
++    total_area = 0.0
++    avg_n = [0.0, 0.0, 0.0]
++    for i0, i1, i2 in triangles:
++        p0, p1, p2 = vertices[i0], vertices[i1], vertices[i2]
++        ws, area = triangle_lscm_weights(p0, p1, p2)
++        tri_weights.append(ws)
++        total_area += area
++        cn = _cross3(_sub3(p1, p0), _sub3(p2, p0))
++        avg_n[0] += cn[0]
++        avg_n[1] += cn[1]
++        avg_n[2] += cn[2]
++
++    # Choose pins and their 2D coordinates preserving real metric scale & tangent direction.
++    if pin_uvs is None:
++        p_a, p_b = choose_pin_pair(vertices, triangles)
++        if ref_tangent is not None and ref_bitangent is not None:
++            t_axis, lt = _norm3(ref_tangent)
++            b_axis, lb = _norm3(ref_bitangent)
++            if lt <= 1e-12 or lb <= 1e-12:
++                raise ValueError("Invalid reference tangent frame for LSCM pinning")
++        else:
++            n_unit, ln = _norm3((avg_n[0], avg_n[1], avg_n[2]) if ref_normal is None else ref_normal)
++            if ln <= 1e-12:
++                d_ab, ld = _norm3(_sub3(vertices[p_b], vertices[p_a]))
++                if ld <= 1e-12:
++                    raise ValueError("Invalid chart orientation")
++                t_axis = d_ab
++                b_axis = _cross3((0.0, 1.0, 0.0) if abs(t_axis[1]) < 0.9 else (1.0, 0.0, 0.0), t_axis)
++                b_axis, _ = _norm3(b_axis)
++            else:
++                if abs(n_unit[1]) > 0.9:
++                    # Right-handed frame with t x b = +n_unit.
++                    t_axis = (1.0, 0.0, 0.0)
++                    b_axis = _cross3(n_unit, t_axis)
++                else:
++                    h = math.hypot(n_unit[0], n_unit[2])
++                    t_axis = (n_unit[2] / h, 0.0, -n_unit[0] / h)
++                    b_axis = _cross3(n_unit, t_axis)
++                    if b_axis[1] < 0.0:
++                        b_axis = (-b_axis[0], -b_axis[1], -b_axis[2])
++        # Compute geodesic-free Euclidean metric span between pins projected on (t, b),
++        # or fall back to 3D chord length along pin direction when curved surface folds back.
++        du = _dot3(_sub3(vertices[p_b], vertices[p_a]), t_axis)
++        dv = _dot3(_sub3(vertices[p_b], vertices[p_a]), b_axis)
++        if math.hypot(du, dv) <= 1e-9:
++            chord = math.sqrt(_dot3(_sub3(vertices[p_b], vertices[p_a]), _sub3(vertices[p_b], vertices[p_a])))
++            uv_a = (0.0, 0.0)
++            uv_b = (chord, 0.0)
++        else:
++            uv_a = (_dot3(vertices[p_a], t_axis), _dot3(vertices[p_a], b_axis))
++            uv_b = (_dot3(vertices[p_b], t_axis), _dot3(vertices[p_b], b_axis))
++        pin_map: dict[int, Vec2] = {p_a: uv_a, p_b: uv_b}
++    else:
++        if len(pin_uvs) < 2:
++            raise ValueError("pin_uvs must pin at least 2 distinct vertices")
++        pin_map = dict(pin_uvs)
++        pin_keys = list(pin_map.keys())
++        p_a, p_b = pin_keys[0], pin_keys[1]
++
++    # Map free vertices to contiguous unknown indices [2*k, 2*k+1].
++    free_verts = [i for i in range(n_verts) if i not in pin_map]
++    free_slot = {v_idx: k for k, v_idx in enumerate(free_verts)}
++    n_free = 2 * len(free_verts)
++
++    rows: list[list[tuple[int, float]]] = []
++    rhs_rows: list[float] = []
++    for (i0, i1, i2), ws in zip(triangles, tri_weights):
++        re_entries: list[tuple[int, float]] = []
++        im_entries: list[tuple[int, float]] = []
++        re_rhs = 0.0
++        im_rhs = 0.0
++        for v_idx, (ak, bk) in zip((i0, i1, i2), ws):
++            if v_idx in pin_map:
++                uk, vk = pin_map[v_idx]
++                re_rhs -= ak * uk - bk * vk
++                im_rhs -= bk * uk + ak * vk
++            else:
++                slot = free_slot[v_idx]
++                u_col = 2 * slot
++                v_col = u_col + 1
++                re_entries.append((u_col, ak))
++                re_entries.append((v_col, -bk))
++                im_entries.append((u_col, bk))
++                im_entries.append((v_col, ak))
++        rows.append(re_entries)
++        rhs_rows.append(re_rhs)
++        rows.append(im_entries)
++        rhs_rows.append(im_rhs)
++
++    if n_free == 0:
++        x_free: list[float] = []
++        solver = "pinned_only"
++        max_res = 0.0
++    elif n_free <= 36:
++        ata = [[0.0] * n_free for _ in range(n_free)]
++        atb = [0.0] * n_free
++        for row, rval in zip(rows, rhs_rows):
++            for c1, v1 in row:
++                atb[c1] += v1 * rval
++                for c2, v2 in row:
++                    ata[c1][c2] += v1 * v2
++        x_free = _solve_dense_gaussian(ata, atb)
++        solver = "direct_gauss"
++        # Compute normal-equation infinity residual.
++        mt_r = [0.0] * n_free
++        for row, rval in zip(rows, rhs_rows):
++            pred = sum(v * x_free[c] for c, v in row)
++            err = pred - rval
++            for c, v in row:
++                mt_r[c] += v * err
++        max_res = max((abs(v) for v in mt_r), default=0.0)
++    else:
++        x_free = _solve_normal_pcg(rows, rhs_rows, n_free)
++        solver = "sparse_pcg"
++        mt_r = [0.0] * n_free
++        for row, rval in zip(rows, rhs_rows):
++            pred = sum(v * x_free[c] for c, v in row)
++            err = pred - rval
++            for c, v in row:
++                mt_r[c] += v * err
++        max_res = max((abs(v) for v in mt_r), default=0.0)
++
++    uvs: list[Vec2] = [(0.0, 0.0)] * n_verts
++    for v_idx, uv in pin_map.items():
++        uvs[v_idx] = uv
++    for v_idx, slot in free_slot.items():
++        uvs[v_idx] = (x_free[2 * slot], x_free[2 * slot + 1])
++
++    # Evaluate exact LSCM conformal energy sum_T |w0*z0 + w1*z1 + w2*z2|^2.
++    energy = 0.0
++    for (i0, i1, i2), ws in zip(triangles, tri_weights):
++        re = 0.0
++        im = 0.0
++        for v_idx, (ak, bk) in zip((i0, i1, i2), ws):
++            uk, vk = uvs[v_idx]
++            re += ak * uk - bk * vk
++            im += bk * uk + ak * vk
++        energy += re * re + im * im
++
++    # Guard against NaN/Inf.
++    for u, v in uvs:
++        if not (math.isfinite(u) and math.isfinite(v)):
++            raise ValueError("LSCM solver produced non-finite UV coordinates")
++
++    return {
++        "uvs": uvs,
++        "conformal_energy": energy,
++        "total_area_3d": total_area,
++        "pins": (p_a, p_b),
++        "free_vertex_count": len(free_verts),
++        "solver": solver,
++        "max_normal_residual": max_res,
++    }
++
++
++def shelf_pack_charts(
++    chart_bounds: list[tuple[int, float, float, float, float]],
++    *,
++    gutter_world: float = 0.05,
++    min_norm_gutter: float = 2.0e-4,
++) -> dict[str, object]:
++    """Deterministically shelf-pack axis-aligned chart rects into [0, 1]^2 with uniform scale.
++
++    Each entry in chart_bounds is (chart_id, min_u, min_v, max_u, max_v) in metric UV space.
++    NO rotation or anisotropic scaling is performed so brick/tile courses and texel density stay exact.
++    """
++    if not chart_bounds:
++        raise ValueError("No charts to pack")
++
++    # Estimate target square strip width from total padded area.
++    items = []
++    total_area = 0.0
++    max_w = 0.0
++    for cid, u0, v0, u1, v1 in chart_bounds:
++        w = max(0.0, u1 - u0)
++        h = max(0.0, v1 - v0)
++        items.append((cid, u0, v0, w, h))
++        total_area += (w + gutter_world) * (h + gutter_world)
++        if w > max_w:
++            max_w = w
++
++    items.sort(key=lambda it: (-it[4], -it[3], it[0]))
++
++    def _layout(pad: float) -> tuple[dict[int, tuple[float, float]], float, float]:
++        est_area = sum((w + pad) * (h + pad) for _, _, _, w, h in items)
++        target_w = max(max_w + 2.0 * pad, math.sqrt(est_area) * 1.06)
++        x = pad
++        y = pad
++        shelf_h = 0.0
++        used_w = 0.0
++        placements: dict[int, tuple[float, float]] = {}
++        for cid, u0, v0, w, h in items:
++            if x + w + pad > target_w and x > pad:
++                x = pad
++                y += shelf_h + pad
++                shelf_h = 0.0
++            placements[cid] = (x - u0, y - v0)
++            x += w + pad
++            if x > used_w:
++                used_w = x
++            if h > shelf_h:
++                shelf_h = h
++        used_h = y + shelf_h + pad
++        return placements, used_w, used_h
++
++    pad = gutter_world
++    placements, used_w, used_h = _layout(pad)
++    atlas_side = max(used_w, used_h, 1e-9)
++    # Ensure normalized gutter safely exceeds IEEE-754 float32 quantization noise (~1e-7).
++    if pad / atlas_side < min_norm_gutter:
++        # Solve iteratively (at most 3 rounds) so pad / atlas_side >= min_norm_gutter.
++        for _ in range(4):
++            pad = max(pad, min_norm_gutter * atlas_side * 1.15)
++            placements, used_w, used_h = _layout(pad)
++            atlas_side = max(used_w, used_h, 1e-9)
++            if pad / atlas_side >= min_norm_gutter:
++                break
++
++    scale = 1.0 / atlas_side
++    rect_area = sum(w * h for _, _, _, w, h in items)
++    return {
++        "placements": placements,
++        "scale": scale,
++        "atlas_w": used_w,
++        "atlas_h": used_h,
++        "atlas_side": atlas_side,
++        "gutter_world": pad,
++        "gutter_norm": pad * scale,
++        "rect_efficiency": rect_area / (atlas_side * atlas_side),
++    }
+diff --git a/tools/vw_lscm_395/pipeline.py b/tools/vw_lscm_395/pipeline.py
+new file mode 100644
+index 0000000..6c4010c
+--- /dev/null
++++ b/tools/vw_lscm_395/pipeline.py
+@@ -0,0 +1,642 @@
++"""End-to-end offline A1 -> B (LSCM) -> A2 benchmark pipeline for VW-395.
++
++Stages:
++  A1: Fresh Node.js subprocess executing real 10a9fb3 Three.js builders (bakeSector / bakeFinish).
++  B : Clean-room Lévy et al. (2002) LSCM chart unwrap + uniform-texel-density shelf atlas pack
++      with IEEE-754 Float32 quantization, strict per-chart & domain-wide post-gates, automatic
++      fallback to A1 for unsupported roles, up-faces with negative A winding, or gate failures.
++      Also loads real Ward interior furniture (no source aUv) strictly as fallback + standalone
++      read-only developable-face LSCM feasibility probe.
++  A2: SECOND independent Node.js subprocess executing the real builders from scratch (different PID,
++      run_nonce, and timestamps) to prove bit-for-bit reversible baseline rollback.
++
++Visual pixel comparisons, native GPU timings, and live playtest are strictly marked WAIT_INPUT.
++"""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import math
++import pathlib
++import subprocess
++import tempfile
++import time
++import tracemalloc
++from collections import defaultdict
++from typing import Any
++
++from .furniture_source import load_real_furniture
++from .lscm import shelf_pack_charts, solve_lscm_chart
++from .verify import (
++    UV_CHANGE_EPS,
++    _signed_area_2d,
++    compute_triangle_metrics,
++    count_positive_area_overlaps,
++    f32,
++    quantize_array_f32,
++    sha256_f32_array,
++    verify_candidate_b,
++    verify_capture_domain,
++    verify_independent_a1_a2,
++)
++
++SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
++PINS_PATH = SCRIPT_DIR / "source_pins.json"
++CAPTURE_MJS = SCRIPT_DIR / "capture.mjs"
++
++# Strict role allowlists reflecting city/shaders.mjs & finish/shaders.mjs UV usage.
++# Anisotropic long-axis (wood/trim/metal/mullion/frame/railing/hvac/bark), emissive (lamp/sign/beacon/vending_face),
++# glazing (glass/storefront/spandrel), world-XZ projected (asphalt/sidewalk/curb/tactile/paint/earth/pave/water),
++# shutters/awnings/vehicles/lanterns are explicitly preserved in fallback A.
++ELIGIBLE_ROLES: dict[str, frozenset[str]] = {
++    "city_5arch": frozenset({"concrete", "precast", "parapet", "cladding", "tile", "stone"}),
++    "streetscape": frozenset(),  # asphalt/sidewalk/curb/tactile/paint/metal use wp.xz or anisotropic long-axis
++    "finish_gable_inn_2f": frozenset({"plaster", "stone", "roof", "tile", "sill", "base", "cap"}),
++    "finish_lakeside_cottage": frozenset({"plaster", "stone", "roof", "tile", "sill", "base", "cap"}),
++}
++
++
++def run_node_capture(repo_root: pathlib.Path, out_path: pathlib.Path, seed: int = 11, domains: list[str] | None = None) -> dict[str, Any]:
++    cmd = ["node", str(CAPTURE_MJS), "--root", str(repo_root), "--out", str(out_path), "--seed", str(seed)]
++    if domains:
++        cmd.extend(["--domains", ",".join(domains)])
++    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
++    if proc.returncode != 0:
++        raise RuntimeError(f"capture.mjs failed (rc={proc.returncode}):\nstdout: {proc.stdout}\nstderr: {proc.stderr}")
++    return json.loads(out_path.read_text(encoding="utf-8"))
++
++
++def _qpos(pos: list[float], vi: int, eps: float = 1.0e-4) -> tuple[int, int, int]:
++    return (round(pos[3 * vi] / eps), round(pos[3 * vi + 1] / eps), round(pos[3 * vi + 2] / eps))
++
++
++def _quv(uv: list[float], vi: int, eps: float = 1.0e-4) -> tuple[int, int]:
++    return (round(uv[2 * vi] / eps), round(uv[2 * vi + 1] / eps))
++
++
++def _canonical_chart_frame(normal: tuple[float, float, float]) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
++    """Build right-handed metric frame (T, B) with T x B = +normal keeping brick/tile horizontal."""
++    nx, ny, nz = normal
++    ln = math.sqrt(nx * nx + ny * ny + nz * nz)
++    nx, ny, nz = nx / ln, ny / ln, nz / ln
++    if abs(ny) > 0.9:
++        t = (1.0, 0.0, 0.0)
++        b = (ny * t[2] - nz * t[1], nz * t[0] - nx * t[2], nx * t[1] - ny * t[0])
++    else:
++        h = math.hypot(nx, nz)
++        t = (nz / h, 0.0, -nx / h)
++        b = (ny * t[2] - nz * t[1], nz * t[0] - nx * t[2], nx * t[1] - ny * t[0])
++        if b[1] < 0.0:
++            b = (-b[0], -b[1], -b[2])
++    return t, b
++
++
++def _build_charts_for_domain(domain: dict[str, Any], eligible_roles: frozenset[str]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
++    """Group eligible non-'up' triangles into edge-connected coplanar continuous charts."""
++    pos = domain["positions"]
++    nor = domain["normals"]
++    uv_a = domain["uvs"]
++    idx = domain["indices"]
++
++    # Map every eligible triangle with positive A winding.
++    elig_tris: list[dict[str, Any]] = []
++    preserved_up_tris: list[int] = []
++    unsupported_role_tris = 0
++    for m in domain["members"]:
++        role = m["role"]
++        if role not in eligible_roles:
++            unsupported_role_tris += m["tri_count"]
++            continue
++        for j in range(m["combined_start"], m["combined_end"], 3):
++            ti = j // 3
++            i0, i1, i2 = idx[j], idx[j + 1], idx[j + 2]
++            ny = nor[3 * i0 + 1]
++            # Preserve 'up' faces whose baseline A winding is negative (ny > 0.9) so we never flip winding vs A.
++            area_a = _signed_area_2d(
++                (uv_a[2 * i0], uv_a[2 * i0 + 1]),
++                (uv_a[2 * i1], uv_a[2 * i1 + 1]),
++                (uv_a[2 * i2], uv_a[2 * i2 + 1]),
++            )
++            if ny > 0.9 or area_a <= 1.0e-12:
++                preserved_up_tris.append(ti)
++                continue
++            elig_tris.append({
++                "ti": ti,
++                "member_id": m["id"],
++                "owner": m["owner"],
++                "role": role,
++                "sem": m["sem"],
++                "v": (i0, i1, i2),
++                "n": (nor[3 * i0], nor[3 * i0 + 1], nor[3 * i0 + 2]),
++                "area_a": area_a,
++            })
++
++    skipped_info = {
++        "unsupported_role_tris": unsupported_role_tris,
++        "preserved_negative_or_up_face_tris": len(preserved_up_tris),
++        "preserved_up_tri_indices": preserved_up_tris,
++    }
++    if not elig_tris:
++        return [], skipped_info
++
++    # Union-find across shared 3D edges with same (role, sem, normal) and continuous A UV.
++    parent = list(range(len(elig_tris)))
++
++    def find(x: int) -> int:
++        while parent[x] != x:
++            parent[x] = parent[parent[x]]
++            x = parent[x]
++        return x
++
++    def union(a: int, b: int) -> None:
++        ra, rb = find(a), find(b)
++        if ra != rb:
++            parent[rb] = ra
++
++    edge_map: dict[tuple[tuple[int, int, int], tuple[int, int, int]], list[tuple[int, int, int]]] = defaultdict(list)
++    for local_i, tr in enumerate(elig_tris):
++        i0, i1, i2 = tr["v"]
++        for va, vb in ((i0, i1), (i1, i2), (i2, i0)):
++            ka, kb = _qpos(pos, va), _qpos(pos, vb)
++            if ka == kb:
++                continue
++            if ka < kb:
++                edge_map[(ka, kb)].append((local_i, va, vb))
++            else:
++                edge_map[(kb, ka)].append((local_i, vb, va))
++
++    for recs in edge_map.values():
++        if len(recs) < 2:
++            continue
++        for p in range(len(recs)):
++            li1, a1, b1 = recs[p]
++            t1 = elig_tris[li1]
++            for q in range(p + 1, len(recs)):
++                li2, a2, b2 = recs[q]
++                t2 = elig_tris[li2]
++                if t1["role"] != t2["role"] or t1["sem"] != t2["sem"]:
++                    continue
++                if t1["n"][0] * t2["n"][0] + t1["n"][1] * t2["n"][1] + t1["n"][2] * t2["n"][2] < 0.999:
++                    continue
++                du = max(
++                    math.hypot(uv_a[2 * a1] - uv_a[2 * a2], uv_a[2 * a1 + 1] - uv_a[2 * a2 + 1]),
++                    math.hypot(uv_a[2 * b1] - uv_a[2 * b2], uv_a[2 * b1 + 1] - uv_a[2 * b2 + 1]),
++                )
++                if du <= 1.0e-4:
++                    union(li1, li2)
++
++    groups: dict[int, list[dict[str, Any]]] = defaultdict(list)
++    for local_i, tr in enumerate(elig_tris):
++        groups[find(local_i)].append(tr)
++
++    charts: list[dict[str, Any]] = []
++    for cid, (root_id, gtris) in enumerate(sorted(groups.items(), key=lambda kv: kv[1][0]["ti"])):
++        # Weld vertices within this continuous chart by quantized (3D pos, A UV).
++        vkey_to_local: dict[tuple[tuple[int, int, int], tuple[int, int]], int] = {}
++        local_verts: list[tuple[float, float, float]] = []
++        local_tris: list[tuple[int, int, int]] = []
++        orig_v_to_local: dict[int, int] = {}
++        for tr in gtris:
++            tri_l = []
++            for vi in tr["v"]:
++                key = (_qpos(pos, vi), _quv(uv_a, vi))
++                lv = vkey_to_local.get(key)
++                if lv is None:
++                    lv = len(local_verts)
++                    vkey_to_local[key] = lv
++                    local_verts.append((pos[3 * vi], pos[3 * vi + 1], pos[3 * vi + 2]))
++                orig_v_to_local[vi] = lv
++                tri_l.append(lv)
++            local_tris.append((tri_l[0], tri_l[1], tri_l[2]))
++
++        charts.append({
++            "chart_id": cid,
++            "tris": gtris,
++            "local_verts": local_verts,
++            "local_tris": local_tris,
++            "orig_v_to_local": orig_v_to_local,
++            "normal": gtris[0]["n"],
++            "role": gtris[0]["role"],
++            "owner": gtris[0]["owner"],
++            "member_ids": sorted({t["member_id"] for t in gtris}),
++        })
++    return charts, skipped_info
++
++
++def run_lscm_on_domain(domain: dict[str, Any], eligible_roles: frozenset[str]) -> dict[str, Any]:
++    """Run LSCM unwrap + uniform-scale atlas pack on one real baked domain with strict gates & fallback."""
++    t_wall0 = time.perf_counter()
++    t_cpu0 = time.process_time()
++    tracemalloc.start()
++
++    uv_a = domain["uvs"]
++    pos = domain["positions"]
++    idx = domain["indices"]
++    uv_b = list(uv_a)  # Start from baseline A; only accepted LSCM charts are overwritten.
++
++    charts, skipped_info = _build_charts_for_domain(domain, eligible_roles)
++    preserved_up_tri_indices = list(skipped_info["preserved_up_tri_indices"])
++    skipped_tris = {
++        "unsupported_role_tris": skipped_info["unsupported_role_tris"],
++        "preserved_negative_or_up_face_tris": skipped_info["preserved_negative_or_up_face_tris"],
++    }
++    solved_charts: list[dict[str, Any]] = []
++    rejected_charts: list[dict[str, Any]] = []
++    rejected_member_ids: set[str] = set()
++    gate_rejected_tri_indices: list[int] = []
++    rejected_reason_counts: dict[str, int] = defaultdict(int)
++    solver_counts = defaultdict(int)
++    max_normal_res = 0.0
++    total_free_verts = 0
++
++    for ch in charts:
++        try:
++            t_axis, b_axis = _canonical_chart_frame(ch["normal"])
++            res = solve_lscm_chart(
++                ch["local_verts"],
++                ch["local_tris"],
++                ref_tangent=t_axis,
++                ref_bitangent=b_axis,
++                ref_normal=ch["normal"],
++            )
++            uvs_chart = res["uvs"]
++            solver_counts[res["solver"]] += 1
++            max_normal_res = max(max_normal_res, float(res["max_normal_residual"]))
++            total_free_verts += int(res["free_vertex_count"])
++
++            # Pre-pack chart gate: zero-area, positive winding, conformal/angle bounds, no self-overlap.
++            ok = True
++            reason = ""
++            chart_uv_tris = []
++            for lv0, lv1, lv2 in ch["local_tris"]:
++                p0, p1, p2 = ch["local_verts"][lv0], ch["local_verts"][lv1], ch["local_verts"][lv2]
++                u0, u1, u2 = uvs_chart[lv0], uvs_chart[lv1], uvs_chart[lv2]
++                met = compute_triangle_metrics(p0, p1, p2, u0, u1, u2, expected_scale=1.0)
++                if met["area_uv"] <= 1.0e-10:
++                    ok = False
++                    reason = "degenerate_or_negative_uv_area"
++                    break
++                if met["conformal_ratio"] > 1.05 or met["angle_err_deg"] > 0.25:
++                    ok = False
++                    reason = "distortion_exceeded"
++                    break
++                chart_uv_tris.append((u0, u1, u2))
++            if ok and len(chart_uv_tris) > 1:
++                ov = count_positive_area_overlaps(chart_uv_tris, eps=1.0e-10)
++                if ov["overlap_pairs"] > 0:
++                    ok = False
++                    reason = f"intra_chart_overlap:{ov['overlap_pairs']}"
++            if not ok:
++                rejected_charts.append({"chart_id": ch["chart_id"], "reason": reason, "tri_count": len(ch["tris"]), "members": ch["member_ids"]})
++                rejected_reason_counts[reason.split(":")[0]] += 1
++                rejected_member_ids.update(ch["member_ids"])
++                gate_rejected_tri_indices.extend(tr["ti"] for tr in ch["tris"])
++                continue
++
++            min_u = min(u for u, _ in uvs_chart)
++            max_u = max(u for u, _ in uvs_chart)
++            min_v = min(v for _, v in uvs_chart)
++            max_v = max(v for _, v in uvs_chart)
++            solved_charts.append({**ch, "uvs_metric": uvs_chart, "bounds": (min_u, min_v, max_u, max_v), "lscm_res": res})
++        except Exception as exc:
++            reason = str(exc)
++            rejected_charts.append({"chart_id": ch["chart_id"], "reason": reason, "tri_count": len(ch["tris"]), "members": ch["member_ids"]})
++            rejected_reason_counts[reason.split(":")[0]] += 1
++            rejected_member_ids.update(ch["member_ids"])
++            gate_rejected_tri_indices.extend(tr["ti"] for tr in ch["tris"])
++
++    # Shelf-pack all passing charts uniformly into [0, 1]^2 with float32-safe gutter.
++    expected_scale = 1.0
++    atlas_info: dict[str, Any] = {}
++    packed_tri_indices: list[int] = []
++    if solved_charts:
++        pack_in = [(ch["chart_id"], *ch["bounds"]) for ch in solved_charts]
++        pack = shelf_pack_charts(pack_in, gutter_world=0.05, min_norm_gutter=2.0e-4)
++        expected_scale = float(pack["scale"])
++        placements = pack["placements"]
++
++        # Write float32-quantized packed UVs into uv_b.
++        for ch in solved_charts:
++            ox, oy = placements[ch["chart_id"]]
++            uvs_m = ch["uvs_metric"]
++            for vi, lv in ch["orig_v_to_local"].items():
++                u, v = uvs_m[lv]
++                uv_b[2 * vi] = f32((u + ox) * expected_scale)
++                uv_b[2 * vi + 1] = f32((v + oy) * expected_scale)
++
++        # Post-quantization per-chart gate: verify float32 rounding did not create zero-area, flips, or excess distortion.
++        kept_charts: list[dict[str, Any]] = []
++        for ch in solved_charts:
++            ok = True
++            reason = ""
++            for tr in ch["tris"]:
++                i0, i1, i2 = tr["v"]
++                p0 = (pos[3 * i0], pos[3 * i0 + 1], pos[3 * i0 + 2])
++                p1 = (pos[3 * i1], pos[3 * i1 + 1], pos[3 * i1 + 2])
++                p2 = (pos[3 * i2], pos[3 * i2 + 1], pos[3 * i2 + 2])
++                u0 = (uv_b[2 * i0], uv_b[2 * i0 + 1])
++                u1 = (uv_b[2 * i1], uv_b[2 * i1 + 1])
++                u2 = (uv_b[2 * i2], uv_b[2 * i2 + 1])
++                met = compute_triangle_metrics(p0, p1, p2, u0, u1, u2, expected_scale=expected_scale)
++                if met["area_uv"] <= 1.0e-12:
++                    ok = False
++                    reason = "f32_quantized_zero_or_neg_area"
++                    break
++                if met["conformal_ratio"] > 1.25 or met["angle_err_deg"] > 2.5:
++                    ok = False
++                    reason = f"f32_distortion:{met['conformal_ratio']:.3f}/{met['angle_err_deg']:.2f}deg"
++                    break
++            if ok:
++                kept_charts.append(ch)
++                for tr in ch["tris"]:
++                    packed_tri_indices.append(tr["ti"])
++            else:
++                # Revert entire chart cleanly to A1 so zero continuous edges break.
++                for vi in ch["orig_v_to_local"].keys():
++                    uv_b[2 * vi] = uv_a[2 * vi]
++                    uv_b[2 * vi + 1] = uv_a[2 * vi + 1]
++                rejected_charts.append({"chart_id": ch["chart_id"], "reason": reason, "tri_count": len(ch["tris"]), "members": ch["member_ids"]})
++                rejected_reason_counts[reason.split(":")[0]] += 1
++                rejected_member_ids.update(ch["member_ids"])
++                gate_rejected_tri_indices.extend(tr["ti"] for tr in ch["tris"])
++
++        solved_charts = kept_charts
++        atlas_info = {
++            "scale_uv_per_m": expected_scale,
++            "atlas_w_m": pack["atlas_w"],
++            "atlas_h_m": pack["atlas_h"],
++            "atlas_side_m": pack["atlas_side"],
++            "gutter_world_m": pack["gutter_world"],
++            "gutter_norm_uv": pack["gutter_norm"],
++            "rect_efficiency": pack["rect_efficiency"],
++            "accepted_charts": len(solved_charts),
++            "rejected_charts": len(rejected_charts),
++            "rejected_chart_tris_total": len(gate_rejected_tri_indices),
++            "rejected_reason_counts": dict(sorted(rejected_reason_counts.items())),
++            "multi_tri_charts_gt2": sum(1 for ch in solved_charts if len(ch["tris"]) > 2),
++            "max_chart_tris": max((len(ch["tris"]) for ch in solved_charts), default=0),
++            "solver_counts": dict(sorted(solver_counts.items())),
++            "total_free_vertices": total_free_verts,
++            "max_normal_residual": max_normal_res,
++        }
++    else:
++        atlas_info = {
++            "scale_uv_per_m": 1.0,
++            "accepted_charts": 0,
++            "rejected_charts": len(rejected_charts),
++            "rejected_chart_tris_total": len(gate_rejected_tri_indices),
++            "rejected_reason_counts": dict(sorted(rejected_reason_counts.items())),
++            "rect_efficiency": 0.0,
++            "multi_tri_charts_gt2": 0,
++            "max_chart_tris": 0,
++            "solver_counts": {},
++            "total_free_vertices": 0,
++            "max_normal_residual": 0.0,
++        }
++
++    uv_b = quantize_array_f32(uv_b)
++
++    # Exact per-member mutually exclusive status assignment derived strictly from actual UV deltas.
++    member_statuses: dict[str, str] = {}
++    for m in domain["members"]:
++        mid = m["id"]
++        if m["role"] not in eligible_roles:
++            member_statuses[mid] = "fallback_unsupported_role"
++            continue
++        changed = False
++        for j in range(m["combined_start"], m["combined_end"], 3):
++            for k in (j, j + 1, j + 2):
++                vi = idx[k]
++                if math.hypot(uv_b[2 * vi] - uv_a[2 * vi], uv_b[2 * vi + 1] - uv_a[2 * vi + 1]) > UV_CHANGE_EPS:
++                    changed = True
++                    break
++            if changed:
++                break
++        if changed:
++            member_statuses[mid] = "adopted"
++        elif mid in rejected_member_ids:
++            member_statuses[mid] = "fallback_gate_rejected"
++        else:
++            member_statuses[mid] = "fallback_unchanged"
++
++    # CPU metadata bytes if storing chart transform table (for reference alongside raw UV array bytes).
++    chart_meta_json = json.dumps(
++        [{"id": ch["chart_id"], "role": ch["role"], "tris": len(ch["tris"]), "bounds": ch["bounds"]} for ch in solved_charts],
++        separators=(",", ":"),
++    ).encode("utf-8")
++
++    _, peak_alloc = tracemalloc.get_traced_memory()
++    tracemalloc.stop()
++    wall_ms = (time.perf_counter() - t_wall0) * 1000.0
++    cpu_ms = (time.process_time() - t_cpu0) * 1000.0
++
++    # Verify source immutability digests directly from original domain arrays.
++    source_digests_after = {
++        "position": sha256_f32_array(domain["positions"]),
++        "normal": sha256_f32_array(domain["normals"]),
++        "aCol": sha256_f32_array(domain["colors"]),
++        "aSem": sha256_f32_array(domain["semantics"]),
++        "index": hashlib.sha256(bytes().join(int(v).to_bytes(4, "little") for v in domain["indices"])).hexdigest(),
++    }
++
++    verify_res = verify_candidate_b(
++        domain,
++        uv_b,
++        member_statuses,
++        packed_tri_indices=packed_tri_indices,
++        preserved_up_tri_indices=preserved_up_tri_indices,
++        gate_rejected_tri_indices=gate_rejected_tri_indices,
++        expected_scale=expected_scale,
++        check_a_overlaps=True,
++        source_digests_after=source_digests_after,
++    )
++
++    return {
++        "uv_b_digest": sha256_f32_array(uv_b),
++        "uv_a_digest": domain["digests"]["aUv"],
++        "uv_b_differs_from_a": sha256_f32_array(uv_b) != domain["digests"]["aUv"],
++        "timing": {"b_wall_ms": wall_ms, "b_cpu_ms": cpu_ms, "python_tracemalloc_peak_bytes": peak_alloc},
++        "cpu_chart_metadata_bytes": len(chart_meta_json),
++        "atlas": atlas_info,
++        "skipped_tris_before_pack": skipped_tris,
++        "rejected_chart_samples": rejected_charts[:10],
++        "verification": verify_res,
++        "uv_b": uv_b,
++        "member_statuses": member_statuses,
++        "packed_tri_indices": packed_tri_indices,
++        "preserved_up_tri_indices": preserved_up_tri_indices,
++        "gate_rejected_tri_indices": gate_rejected_tri_indices,
++    }
++
++
++def _probe_furniture_standalone(furn: dict[str, Any]) -> dict[str, Any]:
++    """Read-only LSCM feasibility probe on real VEC1 furniture exposed faces (NOT mixed into A->B aUv adoption)."""
++    pos = furn["positions"]
++    nor = furn["normals"]
++    idx = furn["indices"]
++    charts_tested = 0
++    charts_passed = 0
++    max_angle_err = 0.0
++    max_energy = 0.0
++    for item in furn["items"]:
++        for j in range(item["combined_start"], item["combined_end"], 6):
++            # Each exposed voxel quad = 2 coplanar triangles (4 vertices).
++            v0, v1, v2 = idx[j], idx[j + 1], idx[j + 2]
++            v3 = idx[j + 5]
++            verts = [(pos[3 * v], pos[3 * v + 1], pos[3 * v + 2]) for v in (v0, v1, v2, v3)]
++            n = (nor[3 * v0], nor[3 * v0 + 1], nor[3 * v0 + 2])
++            t_ax, b_ax = _canonical_chart_frame(n)
++            res = solve_lscm_chart(verts, [(0, 1, 2), (0, 2, 3)], ref_tangent=t_ax, ref_bitangent=b_ax, ref_normal=n)
++            charts_tested += 1
++            m0 = compute_triangle_metrics(verts[0], verts[1], verts[2], res["uvs"][0], res["uvs"][1], res["uvs"][2])
++            m1 = compute_triangle_metrics(verts[0], verts[2], verts[3], res["uvs"][0], res["uvs"][2], res["uvs"][3])
++            max_angle_err = max(max_angle_err, m0["angle_err_deg"], m1["angle_err_deg"])
++            max_energy = max(max_energy, float(res["conformal_energy"]))
++            if m0["area_uv"] > 1e-6 and m1["area_uv"] > 1e-6 and max(m0["angle_err_deg"], m1["angle_err_deg"]) < 1e-3:
++                charts_passed += 1
++    return {
++        "schema": furn["schema"],
++        "item_count": furn["item_count"],
++        "vertex_count": furn["vertex_count"],
++        "triangle_count": furn["triangle_count"],
++        "source_uv_present": False,
++        "strict_ab_adoption_status": "fallback_unsupported_no_source_uv",
++        "adopted_in_ab_table": 0,
++        "fallback_in_ab_table": furn["item_count"],
++        "standalone_exposed_quad_lscm_probe": {
++            "quads_tested": charts_tested,
++            "quads_passed": charts_passed,
++            "max_angle_err_deg": max_angle_err,
++            "max_conformal_energy": max_energy,
++        },
++        "items": furn["items"],
++    }
++
++
++def run_benchmark(repo_root: pathlib.Path, *, seed: int = 11, domains: list[str] | None = None, include_arrays: bool = False) -> dict[str, Any]:
++    """Run full independent A1 -> B -> A2 offline benchmark."""
++    if domains is None:
++        domains = ["city_5arch", "streetscape", "finish_gable_inn_2f", "finish_lakeside_cottage"]
++    with tempfile.TemporaryDirectory() as td:
++        td_path = pathlib.Path(td)
++        a1 = run_node_capture(repo_root, td_path / "a1.json", seed=seed, domains=domains)
++        b_results: dict[str, Any] = {}
++        for dname in domains:
++            dom = a1["domains"][dname]
++            verify_capture_domain(dom)
++            res = run_lscm_on_domain(dom, ELIGIBLE_ROLES.get(dname, frozenset()))
++            if not include_arrays:
++                res = {
++                    k: v
++                    for k, v in res.items()
++                    if k not in ("uv_b", "member_statuses", "packed_tri_indices", "preserved_up_tri_indices", "gate_rejected_tri_indices")
++                }
++            b_results[dname] = res
++        a2 = run_node_capture(repo_root, td_path / "a2.json", seed=seed, domains=domains)
++        a1_a2 = verify_independent_a1_a2(a1, a2, repo_root, PINS_PATH)
++
++    furn = load_real_furniture(repo_root, PINS_PATH)
++    furn_report = _probe_furniture_standalone(furn)
++
++    # Aggregate totals across all real Three.js baked domains.
++    totals = {
++        "member_count": 0,
++        "vertex_count": 0,
++        "triangle_count": 0,
++        "vertex_bytes_total": 0,
++        "acol_bytes_total": 0,
++        "index_bytes_total": 0,
++        "uv_a_bytes_total": 0,
++        "extra_uv_bytes_if_coexisting": 0,
++        "extra_uv_bytes_if_replacing": 0,
++        "cpu_chart_metadata_bytes": 0,
++        "b_wall_ms": 0.0,
++        "b_cpu_ms": 0.0,
++        "adopted_members": 0,
++        "adopted_members_clean_all_non_up": 0,
++        "adopted_members_with_partial_chart_fallback": 0,
++        "fallback_unsupported_role_members": 0,
++        "fallback_unchanged_members": 0,
++        "fallback_gate_rejected_members": 0,
++        "packed_tris": 0,
++        "fallback_preserved_up_face_tris": 0,
++        "fallback_gate_rejected_tris": 0,
++        "fallback_unsupported_role_tris": 0,
++        "introduced_zero_area": 0,
++        "relative_winding_flips": 0,
++        "atlas_overlap_pairs_b": 0,
++        "broken_continuous_edges": 0,
++    }
++    for dname in domains:
++        v = b_results[dname]["verification"]
++        totals["member_count"] += v["member_count"]
++        totals["vertex_count"] += a1["domains"][dname]["vertex_count"]
++        totals["triangle_count"] += v["triangle_count"]
++        totals["vertex_bytes_total"] += v["bytes"]["vertex_bytes_total"]
++        totals["acol_bytes_total"] += v["bytes"]["attr_bytes"]["aCol"]
++        totals["index_bytes_total"] += v["bytes"]["index_bytes"]
++        totals["uv_a_bytes_total"] += v["bytes"]["uv_a_bytes"]
++        totals["extra_uv_bytes_if_coexisting"] += v["bytes"]["extra_uv_bytes_if_coexisting_with_a"]
++        totals["extra_uv_bytes_if_replacing"] += v["bytes"]["extra_uv_bytes_if_replacing_a"]
++        totals["cpu_chart_metadata_bytes"] += b_results[dname]["cpu_chart_metadata_bytes"]
++        totals["b_wall_ms"] += b_results[dname]["timing"]["b_wall_ms"]
++        totals["b_cpu_ms"] += b_results[dname]["timing"]["b_cpu_ms"]
++        st = v["status_counts"]
++        ts = v["tri_exact_status_counts"]
++        totals["adopted_members"] += st.get("adopted", 0)
++        totals["adopted_members_clean_all_non_up"] += v["adopted_members_clean_all_non_up"]
++        totals["adopted_members_with_partial_chart_fallback"] += v["adopted_members_with_partial_chart_fallback"]
++        totals["fallback_unsupported_role_members"] += st.get("fallback_unsupported_role", 0)
++        totals["fallback_unchanged_members"] += st.get("fallback_unchanged", 0)
++        totals["fallback_gate_rejected_members"] += st.get("fallback_gate_rejected", 0)
++        totals["packed_tris"] += ts.get("adopted_lscm_packed", 0)
++        totals["fallback_preserved_up_face_tris"] += ts.get("fallback_preserved_up_face_winding", 0)
++        totals["fallback_gate_rejected_tris"] += ts.get("fallback_gate_rejected", 0)
++        totals["fallback_unsupported_role_tris"] += ts.get("fallback_unsupported_role", 0)
++        totals["introduced_zero_area"] += v["introduced_zero_area"]
++        totals["relative_winding_flips"] += v["relative_winding_flips"]
++        totals["atlas_overlap_pairs_b"] += v["atlas_overlap_check_b"]["overlap_pairs"]
++        totals["broken_continuous_edges"] += v["continuous_edges"]["broken_in_b"]
++
++    return {
++        "schema": "vw395-lscm-benchmark-report-v1",
++        "baseline_commit": a1["baseline_commit"],
++        "baseline_tree": a1["baseline_tree"],
++        "source_tree_hash": a1["source_tree_hash"],
++        "seed": seed,
++        "prior_patch_note": (
++            "Prior email .patch attachments were not present in this rework environment; "
++            "this is a clean, self-contained replacement offline patch from baseline 10a9fb36c11c9680e0d15a9a3065eeae7227d437."
++        ),
++        "external_gates": {
++            "browser_pixel_ab_visual": "WAIT_INPUT",
++            "native_gpu_timers_and_vram": "WAIT_INPUT",
++            "live_deathmatch_playtest": "WAIT_INPUT",
++            "production_integration": "NOT_MODIFIED",
++        },
++        "a1_a2_independence": a1_a2,
++        "totals_three_js_domains": totals,
++        "domains": b_results,
++        "real_interior_furniture": furn_report,
++    }
++
++
++def main() -> int:
++    ap = argparse.ArgumentParser(description="Run VW-395 real offline A1 -> B (LSCM) -> A2 benchmark.")
++    ap.add_argument("--root", default=str(SCRIPT_DIR.parent.parent))
++    ap.add_argument("--seed", type=int, default=11)
++    ap.add_argument("--out", default=None)
++    args = ap.parse_args()
++
++    report = run_benchmark(pathlib.Path(args.root).resolve(), seed=args.seed, include_arrays=False)
++    text = json.dumps(report, indent=2, ensure_ascii=False) + "\n"
++    if args.out:
++        pathlib.Path(args.out).write_text(text, encoding="utf-8")
++    else:
++        print(text, end="")
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/vw_lscm_395/source_pins.json b/tools/vw_lscm_395/source_pins.json
+new file mode 100644
+index 0000000..8db735c
+--- /dev/null
++++ b/tools/vw_lscm_395/source_pins.json
+@@ -0,0 +1,101 @@
++{
++  "baseline_commit": "10a9fb36c11c9680e0d15a9a3065eeae7227d437",
++  "baseline_tree": "77e8153db50ebd29e1e8df15560552b031bc1dcd",
++  "files": {
++    "web/vendor/three/build/three.module.min.js": {
++      "bytes": 338908,
++      "sha256": "e2b5ee6bccd38fd6d8a2428546b83c5f2426d84b152ef82be8055556e3b40eb6",
++      "git_blob_sha1": "20d3c112761a519c7780a5ccc9f72a40937fa83b"
++    },
++    "web/vendor/three/build/three.core.min.js": {
++      "bytes": 381124,
++      "sha256": "61ba0df005b05991361d040d8ff670e1aadfd0ce7aeebd1fdb0725957a8957de",
++      "git_blob_sha1": "70c40977daa0f6e1e312c6b58e9bfe49cb5a87a4"
++    },
++    "web/tw-buildings/city/district.mjs": {
++      "bytes": 11707,
++      "sha256": "fa773f56c3b01a8238d0ec62a96495f675eb2024253fb522bdc325456fc3b56d",
++      "git_blob_sha1": "ddd7ed231efb6a1d12bfd3e8899e80552be68612"
++    },
++    "web/tw-buildings/city/grammar.mjs": {
++      "bytes": 40184,
++      "sha256": "7dbf45b76f875f3e8fa5768120f39d9265b8b483b97b69594f2cd662760107fd",
++      "git_blob_sha1": "a8f231227b1c4b67efc72ab22436382ed85f3807"
++    },
++    "web/tw-buildings/city/palette.mjs": {
++      "bytes": 5935,
++      "sha256": "5f85f9d266f2af1412486e9090f408dd0d470ef4269aead41ba77050bd43a693",
++      "git_blob_sha1": "57e7f1b6201a138795c04d344ab9ca950e5b674d"
++    },
++    "web/tw-buildings/city/bake.mjs": {
++      "bytes": 11886,
++      "sha256": "5d13ca2def918ee7951048d3e3ecb5a2432212daddc71a434ec523d11911e729",
++      "git_blob_sha1": "88c72dbd63438fd17412c57f30dc124673f04b04"
++    },
++    "web/tw-buildings/city/streetscape.mjs": {
++      "bytes": 15432,
++      "sha256": "994f8a14202d7b930351059421cc3e9ba4a564737bd46dcfb6f43af7829b1a5b",
++      "git_blob_sha1": "d45c6615390a07bffcd01ed2f79fed45273c8385"
++    },
++    "web/tw-buildings/city/shaders.mjs": {
++      "bytes": 17542,
++      "sha256": "db1f5d6035757fd4a8b89bc9f71c1177390301655e6a5a49729dd864c6ab6723",
++      "git_blob_sha1": "b68317701aedfbd6e87749d090e3ba51a9d30751"
++    },
++    "web/tw-buildings/form/layout.mjs": {
++      "bytes": 7783,
++      "sha256": "b0207b3305473a4dd960647274b0a3d482507f6327ee00102d06bb85f771b090",
++      "git_blob_sha1": "7c1f46c68a91344e2020a42b5684d110c2d0f354"
++    },
++    "web/tw-buildings/form/sources.json": {
++      "bytes": 6531,
++      "sha256": "1e6a2f83d9655e8f198ab974fe26894872ae37f417ee436a6f2653968fe79446",
++      "git_blob_sha1": "1ee855e3b56661f088b680caccd17a441945b734"
++    },
++    "web/tw-buildings/finish/geometry.mjs": {
++      "bytes": 11359,
++      "sha256": "6abd0b4899659e116b5e0850acc6748345afc76c1631bd9233801d87b501d18d",
++      "git_blob_sha1": "d19c3477f9b3c8814b8ed71a65fe56e7168b8573"
++    },
++    "web/tw-buildings/finish/palette.mjs": {
++      "bytes": 3025,
++      "sha256": "b69238f447708abd66a4f62aaa19dc913233c4aa203d19b1813923a7ff2cea51",
++      "git_blob_sha1": "223a86398f24cde7964c10bef7667a9164da1176"
++    },
++    "web/tw-buildings/finish/bake.mjs": {
++      "bytes": 5054,
++      "sha256": "902bb77d69afbf46bdad3f19c5d96827a6b05b5e686122a5fe734ef28b309fce",
++      "git_blob_sha1": "837471d4cc99f1e0cf4912723ce876b4e34ab32e"
++    },
++    "web/tw-buildings/finish/rng.mjs": {
++      "bytes": 1493,
++      "sha256": "b1d49972b18d059168288c1a5e97265fabe778bce3b518a1e0ea746438372151",
++      "git_blob_sha1": "77ffef2c75f202b3064db7d530de55dc28292cd2"
++    },
++    "web/tw-buildings/finish/shaders.mjs": {
++      "bytes": 24224,
++      "sha256": "f65632a24b1bc44d2a5c815cc8853f6988932f296fa6a14f6757b2e20b93c238",
++      "git_blob_sha1": "8384e106df49d7ff317ad1e490f31db7a7aad383"
++    },
++    "engine/ward_interiors.py": {
++      "bytes": 18009,
++      "sha256": "ef9acc7ed8d8026548e275fda0374635f63ac0ebb69d5d7382b2ba95e0767a2b",
++      "git_blob_sha1": "9d1cd8c6f6bfec55156ad5e5c2d4991575cb1934"
++    },
++    "engine/data/interiors/qfront_lobby.json": {
++      "bytes": 1419,
++      "sha256": "fbcdd824f17c7e13648114ebba75b015b7d5175b8e7d711a8452bd9599763e87",
++      "git_blob_sha1": "62438d1bec2611fce78701fac979608d85de06de"
++    },
++    "engine/data/interiors/magnet_street_shop.json": {
++      "bytes": 2690,
++      "sha256": "87cc0a2ab33c1d66bd0b2b0230a658cee631224255ff945da7983f075ae64837",
++      "git_blob_sha1": "0350ceaa39c995ed33c858ad647760661c1f67ac"
++    },
++    "engine/data/interiors/koen_dori_arcade.json": {
++      "bytes": 2601,
++      "sha256": "813acf2bef3a7aba47aaec6df491777b53c67630e4157f573f799a291f82145b",
++      "git_blob_sha1": "0e3d3c7d8faaff8f1b70b18c4794aa1f08098fa0"
++    }
++  }
++}
+diff --git a/tools/vw_lscm_395/verify.py b/tools/vw_lscm_395/verify.py
+new file mode 100644
+index 0000000..1bcd833
+--- /dev/null
++++ b/tools/vw_lscm_395/verify.py
+@@ -0,0 +1,888 @@
++"""Independent verification & geometry/UV audit kernels for VW-395."""
++from __future__ import annotations
++
++import hashlib
++import json
++import math
++import pathlib
++import struct
++from collections import defaultdict
++from typing import Any, Sequence
++
++from .lscm import triangle_lscm_weights
++
++REQUIRED_ATTRS = ("position", "normal", "aCol", "aUv", "aSem")
++ATTR_COMPONENTS = {"position": 3, "normal": 3, "aCol": 3, "aUv": 2, "aSem": 4}
++UV_CHANGE_EPS = 1.0e-6
++
++
++def f32(val: float) -> float:
++    return struct.unpack("<f", struct.pack("<f", float(val)))[0]
++
++
++def quantize_array_f32(values: Sequence[float]) -> list[float]:
++    n = len(values)
++    packed = struct.pack(f"<{n}f", *(float(v) for v in values))
++    return list(struct.unpack(f"<{n}f", packed))
++
++
++def sha256_f32_array(values: Sequence[float]) -> str:
++    packed = struct.pack(f"<{len(values)}f", *(0.0 if v == 0.0 else float(v) for v in values))
++    return hashlib.sha256(packed).hexdigest()
++
++
++def sha256_u32_array(values: Sequence[int]) -> str:
++    packed = struct.pack(f"<{len(values)}I", *(int(v) for v in values))
++    return hashlib.sha256(packed).hexdigest()
++
++
++def _sha256_bytes(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def _git_blob_sha1(data: bytes) -> str:
++    return hashlib.sha1(f"blob {len(data)}\0".encode("ascii") + data).hexdigest()
++
++
++def _assert_all_finite(arr: Sequence[float], label: str) -> None:
++    for i, x in enumerate(arr):
++        if not isinstance(x, (int, float)) or isinstance(x, bool) or not math.isfinite(x):
++            raise ValueError(f"Non-finite or invalid number in {label}[{i}]: {x!r}")
++
++
++def verify_source_pins_py(root: pathlib.Path, pins_path: pathlib.Path, payload: dict[str, Any]) -> dict[str, Any]:
++    """Re-verify every source file on disk against source_pins.json and capture payload."""
++    pins = json.loads(pins_path.read_text(encoding="utf-8"))
++    if payload.get("baseline_commit") != pins["baseline_commit"]:
++        raise ValueError(f"baseline_commit mismatch: {payload.get('baseline_commit')} != {pins['baseline_commit']}")
++    if payload.get("baseline_tree") != pins["baseline_tree"]:
++        raise ValueError(f"baseline_tree mismatch: {payload.get('baseline_tree')} != {pins['baseline_tree']}")
++
++    tree_hasher = hashlib.sha256()
++    expected_manifest = []
++    for rel in sorted(pins["files"].keys()):
++        spec = pins["files"][rel]
++        raw = (root / rel).read_bytes()
++        sha = _sha256_bytes(raw)
++        blob = _git_blob_sha1(raw)
++        if len(raw) != spec["bytes"] or sha != spec["sha256"] or blob != spec["git_blob_sha1"]:
++            raise ValueError(f"Disk source drift for {rel}")
++        expected_manifest.append({"path": rel, "bytes": len(raw), "sha256": sha, "git_blob_sha1": blob})
++        tree_hasher.update(f"{rel}\0{len(raw)}\0{sha}\0{blob}\n".encode("utf-8"))
++
++    expected_tree_hash = tree_hasher.digest().hex()
++    if payload.get("source_tree_hash") != expected_tree_hash:
++        raise ValueError(
++            f"source_tree_hash mismatch: {payload.get('source_tree_hash')} != {expected_tree_hash}"
++        )
++
++    got_manifest = {m["path"]: m for m in payload.get("source_manifest", ())}
++    for exp in expected_manifest:
++        if exp["path"] not in got_manifest:
++            raise ValueError(f"Capture source_manifest missing {exp['path']}")
++        if got_manifest[exp["path"]] != exp:
++            raise ValueError(f"Capture source_manifest entry mismatch for {exp['path']}")
++    return {"verified_files": len(expected_manifest), "source_tree_hash": expected_tree_hash}
++
++
++def verify_capture_domain(domain: dict[str, Any]) -> dict[str, Any]:
++    """Independently verify one captured Three.js domain (ranges, LOD offsets, bytes, digests, finiteness)."""
++    name = str(domain.get("name", "<unnamed>"))
++    vcount = int(domain.get("vertex_count", 0))
++    tcount = int(domain.get("triangle_count", 0))
++    members = domain.get("members")
++    if vcount <= 0 or tcount <= 0 or not members:
++        raise ValueError(f"{name}: empty sample rejected (v={vcount}, t={tcount}, m={len(members or ())})")
++
++    pos = domain["positions"]
++    nor = domain["normals"]
++    col = domain["colors"]
++    uv = domain["uvs"]
++    sem = domain["semantics"]
++    idx = domain["indices"]
++
++    for arr, key in ((pos, "position"), (nor, "normal"), (col, "aCol"), (uv, "aUv"), (sem, "aSem")):
++        if len(arr) != vcount * ATTR_COMPONENTS[key]:
++            raise ValueError(f"{name}: {key} length {len(arr)} != {vcount * ATTR_COMPONENTS[key]}")
++        _assert_all_finite(arr, f"{name}.{key}")
++    if len(idx) != tcount * 3:
++        raise ValueError(f"{name}: index length {len(idx)} != {tcount * 3}")
++
++    # Complete byte accounting (explicitly requires aCol and all 5 attributes).
++    attr_bytes = domain.get("attr_bytes", {})
++    for key in REQUIRED_ATTRS:
++        if key not in attr_bytes:
++            raise ValueError(f"{name}: attr_bytes missing required attribute '{key}'")
++        exp_b = vcount * ATTR_COMPONENTS[key] * 4
++        if int(attr_bytes[key]) != exp_b:
++            raise ValueError(f"{name}: attr_bytes[{key}]={attr_bytes[key]} != {exp_b}")
++    if sum(int(attr_bytes[k]) for k in REQUIRED_ATTRS) != int(domain.get("vertex_bytes", -1)):
++        raise ValueError(f"{name}: vertex_bytes mismatch against sum(attr_bytes)")
++    if int(domain.get("index_bytes", -1)) != len(idx) * 4:
++        raise ValueError(f"{name}: index_bytes mismatch")
++    if int(domain.get("total_geometry_bytes", -1)) != int(domain["vertex_bytes"]) + int(domain["index_bytes"]):
++        raise ValueError(f"{name}: total_geometry_bytes mismatch")
++
++    # Verify attribute & buffer digests against actual IEEE-754 Float32/Uint32 binary data.
++    actual_digests = {
++        "position": sha256_f32_array(pos),
++        "normal": sha256_f32_array(nor),
++        "aCol": sha256_f32_array(col),
++        "aUv": sha256_f32_array(uv),
++        "aSem": sha256_f32_array(sem),
++        "index": sha256_u32_array(idx),
++    }
++    claimed_digests = domain.get("digests", {})
++    for k, exp_d in actual_digests.items():
++        if claimed_digests.get(k) != exp_d:
++            raise ValueError(f"{name}: digest mismatch for {k} (fake or corrupted hash)")
++    exp_buf_digest = _sha256_bytes(json.dumps(actual_digests, separators=(",", ":")).encode("utf-8"))
++    if domain.get("buffer_digest") != exp_buf_digest:
++        raise ValueError(f"{name}: buffer_digest mismatch")
++    exp_mem_digest = _sha256_bytes(json.dumps(members, separators=(",", ":")).encode("utf-8"))
++    if domain.get("member_digest") != exp_mem_digest:
++        raise ValueError(f"{name}: member_digest mismatch")
++
++    # Recompute LOD tier bases independently and verify EVERY triangle visited EXACTLY once.
++    tier_order = list(domain["tier_order"])
++    tier_lengths = domain["tier_index_lengths"]
++    tier_bases: dict[str, int] = {}
++    running = 0
++    for t in tier_order:
++        ln = int(tier_lengths[t])
++        if ln < 0 or ln % 3 != 0:
++            raise ValueError(f"{name}: invalid tier length {ln} for {t}")
++        tier_bases[t] = running
++        running += ln
++    if running != len(idx):
++        raise ValueError(f"{name}: sum(tier_index_lengths)={running} != index length={len(idx)}")
++
++    visited = [0] * tcount
++    seen_ids: set[str] = set()
++    dim_sigs: set[tuple[int, int, int]] = set()
++    sem_mismatches = 0
++
++    for m in members:
++        mid = str(m["id"])
++        if not mid or mid in seen_ids:
++            raise ValueError(f"{name}: duplicate or empty member id {mid!r}")
++        seen_ids.add(mid)
++        tier = m["tier"]
++        if tier not in tier_bases:
++            raise ValueError(f"{name}: unknown tier {tier!r} in {mid}")
++        base = tier_bases[tier]
++        ls, le = int(m["local_start"]), int(m["local_end"])
++        cs, ce = int(m["combined_start"]), int(m["combined_end"])
++        if cs != base + ls or ce != base + le:
++            raise ValueError(
++                f"{name}: LOD tier offset mismatch for {mid} (tier={tier}): "
++                f"combined=[{cs},{ce}) != base({base})+local([{ls},{le}))"
++            )
++        if ls < 0 or le < ls or le > int(tier_lengths[tier]) or (le - ls) % 3 != 0:
++            raise ValueError(f"{name}: invalid range [{ls},{le}) for {mid}")
++        if (ce - cs) // 3 != int(m["tri_count"]):
++            raise ValueError(f"{name}: tri_count mismatch for {mid}")
++
++        xs, ys, zs = [], [], []
++        for j in range(cs, ce, 3):
++            tri_idx = j // 3
++            visited[tri_idx] += 1
++            for k in (j, j + 1, j + 2):
++                vi = int(idx[k])
++                if vi < 0 or vi >= vcount:
++                    raise ValueError(f"{name}: vertex index {vi} OOB in {mid}")
++                if round(sem[4 * vi]) != int(m["sem"]):
++                    sem_mismatches += 1
++                xs.append(pos[3 * vi])
++                ys.append(pos[3 * vi + 1])
++                zs.append(pos[3 * vi + 2])
++        if xs:
++            dx = round((max(xs) - min(xs)) * 1000)
++            dy = round((max(ys) - min(ys)) * 1000)
++            dz = round((max(zs) - min(zs)) * 1000)
++            dim_sigs.add((dx, dy, dz))
++
++    missed = sum(1 for c in visited if c == 0)
++    duplicated = sum(1 for c in visited if c > 1)
++    if missed != 0 or duplicated != 0:
++        raise ValueError(f"{name}: triangle coverage error (missed={missed}, duplicated={duplicated})")
++    if sem_mismatches != 0:
++        raise ValueError(f"{name}: semantic mismatch on {sem_mismatches} triangle corners (wrong index range)")
++
++    # Guard against Round-1 defect (default 1x1x1 box substitution).
++    if len(members) >= 10 and len(dim_sigs) <= 1:
++        raise ValueError(f"{name}: all {len(members)} members share identical bounding dimensions {dim_sigs}")
++
++    return {
++        "member_count": len(members),
++        "vertex_count": vcount,
++        "triangle_count": tcount,
++        "missed_triangles": missed,
++        "duplicate_triangles": duplicated,
++        "sem_mismatches": sem_mismatches,
++        "unique_bbox_dimensions": len(dim_sigs),
++        "vertex_bytes": int(domain["vertex_bytes"]),
++        "index_bytes": int(domain["index_bytes"]),
++        "acol_bytes": int(attr_bytes["aCol"]),
++        "auv_bytes": int(attr_bytes["aUv"]),
++    }
++
++
++def verify_independent_a1_a2(a1: dict[str, Any], a2: dict[str, Any], root: pathlib.Path, pins_path: pathlib.Path) -> dict[str, Any]:
++    """Verify A1 and A2 are genuinely independent executions with bit-for-bit identical geometry/UVs."""
++    verify_source_pins_py(root, pins_path, a1)
++    verify_source_pins_py(root, pins_path, a2)
++
++    m1 = a1.get("run_meta", {})
++    m2 = a2.get("run_meta", {})
++    if not m1 or not m2:
++        raise ValueError("Missing run_meta in A1 or A2 capture")
++    if m1.get("run_nonce") == m2.get("run_nonce"):
++        raise ValueError("Non-independent A2 rejected: identical run_nonce to A1 (reused capture string)")
++    if m1.get("pid") == m2.get("pid") and m1.get("started_ns") == m2.get("started_ns"):
++        raise ValueError("Non-independent A2 rejected: identical pid and started_ns to A1")
++    if a1.get("domain_order") != a2.get("domain_order"):
++        raise ValueError("A1 and A2 domain_order mismatch")
++
++    domain_checks = {}
++    for dname in a1["domain_order"]:
++        d1 = a1["domains"][dname]
++        d2 = a2["domains"][dname]
++        verify_capture_domain(d1)
++        verify_capture_domain(d2)
++        if d1["buffer_digest"] != d2["buffer_digest"]:
++            raise ValueError(f"{dname}: A1 vs A2 buffer_digest mismatch")
++        if d1["member_digest"] != d2["member_digest"]:
++            raise ValueError(f"{dname}: A1 vs A2 member_digest mismatch")
++        domain_checks[dname] = {
++            "digests_exact_match": True,
++            "buffer_digest": d1["buffer_digest"],
++            "a1_uv_digest": d1["digests"]["aUv"],
++            "a2_uv_digest": d2["digests"]["aUv"],
++        }
++    return {
++        "a1_pid": m1["pid"],
++        "a2_pid": m2["pid"],
++        "a1_run_nonce": m1["run_nonce"],
++        "a2_run_nonce": m2["run_nonce"],
++        "a1_capture_wall_ms": m1["capture_wall_ms"],
++        "a2_capture_wall_ms": m2["capture_wall_ms"],
++        "a1_capture_cpu_ms": m1["capture_cpu_ms"],
++        "a2_capture_cpu_ms": m2["capture_cpu_ms"],
++        "distinct_process_and_nonce": True,
++        "domains": domain_checks,
++    }
++
++
++def _signed_area_2d(u0: tuple[float, float], u1: tuple[float, float], u2: tuple[float, float]) -> float:
++    return 0.5 * ((u1[0] - u0[0]) * (u2[1] - u0[1]) - (u1[1] - u0[1]) * (u2[0] - u0[0]))
++
++
++def _angles_3d_deg(p0: tuple[float, float, float], p1: tuple[float, float, float], p2: tuple[float, float, float]) -> tuple[float, float, float]:
++    def ang(a, b, c):
++        ux, uy, uz = b[0] - a[0], b[1] - a[1], b[2] - a[2]
++        vx, vy, vz = c[0] - a[0], c[1] - a[1], c[2] - a[2]
++        lu = math.sqrt(ux * ux + uy * uy + uz * uz)
++        lv = math.sqrt(vx * vx + vy * vy + vz * vz)
++        if lu <= 1e-18 or lv <= 1e-18:
++            return 0.0
++        cs = max(-1.0, min(1.0, (ux * vx + uy * vy + uz * vz) / (lu * lv)))
++        return math.degrees(math.acos(cs))
++    return (ang(p0, p1, p2), ang(p1, p2, p0), ang(p2, p0, p1))
++
++
++def _angles_2d_deg(u0: tuple[float, float], u1: tuple[float, float], u2: tuple[float, float]) -> tuple[float, float, float]:
++    def ang(a, b, c):
++        ux, uy = b[0] - a[0], b[1] - a[1]
++        vx, vy = c[0] - a[0], c[1] - a[1]
++        lu = math.hypot(ux, uy)
++        lv = math.hypot(vx, vy)
++        if lu <= 1e-18 or lv <= 1e-18:
++            return 0.0
++        cs = max(-1.0, min(1.0, (ux * vx + uy * vy) / (lu * lv)))
++        return math.degrees(math.acos(cs))
++    return (ang(u0, u1, u2), ang(u1, u2, u0), ang(u2, u0, u1))
++
++
++def compute_triangle_metrics(
++    p0: tuple[float, float, float],
++    p1: tuple[float, float, float],
++    p2: tuple[float, float, float],
++    u0: tuple[float, float],
++    u1: tuple[float, float],
++    u2: tuple[float, float],
++    *,
++    expected_scale: float = 1.0,
++) -> dict[str, float]:
++    """Compute signed area, angle error, Jacobian SVD singular values, conformal ratio, L2 stretch, and LSCM energy."""
++    e1 = (p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2])
++    e2 = (p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2])
++    nx = e1[1] * e2[2] - e1[2] * e2[1]
++    ny = e1[2] * e2[0] - e1[0] * e2[2]
++    nz = e1[0] * e2[1] - e1[1] * e2[0]
++    twice_a3 = math.sqrt(nx * nx + ny * ny + nz * nz)
++    area_3d = 0.5 * twice_a3
++    area_uv = _signed_area_2d(u0, u1, u2)
++    if twice_a3 <= 1e-18:
++        return {"area_3d": 0.0, "area_uv": area_uv, "angle_err_deg": 0.0, "conformal_ratio": math.inf, "l2_stretch": math.inf, "linf_stretch": math.inf, "lscm_energy": 0.0}
++
++    l1 = math.sqrt(e1[0] * e1[0] + e1[1] * e1[1] + e1[2] * e1[2])
++    t1 = (e1[0] / l1, e1[1] / l1, e1[2] / l1)
++    nu = (nx / twice_a3, ny / twice_a3, nz / twice_a3)
++    t2 = (
++        nu[1] * t1[2] - nu[2] * t1[1],
++        nu[2] * t1[0] - nu[0] * t1[2],
++        nu[0] * t1[1] - nu[1] * t1[0],
++    )
++    x1 = l1
++    x2 = e2[0] * t1[0] + e2[1] * t1[1] + e2[2] * t1[2]
++    y2 = e2[0] * t2[0] + e2[1] * t2[1] + e2[2] * t2[2]
++
++    # Map local 2D -> scaled UV (divide by expected_scale so atlas normalization matches world meters).
++    inv_s = 1.0 / max(expected_scale, 1e-12)
++    du1, dv1 = (u1[0] - u0[0]) * inv_s, (u1[1] - u0[1]) * inv_s
++    du2, dv2 = (u2[0] - u0[0]) * inv_s, (u2[1] - u0[1]) * inv_s
++    # Columns of Jacobian J (2x2): j1 = duv/dx, j2 = duv/dy.
++    j11 = du1 / x1
++    j21 = dv1 / x1
++    j12 = (du2 - x2 * j11) / y2
++    j22 = (dv2 - x2 * j21) / y2
++    # Analytic 2x2 singular values via J^T J trace & determinant.
++    a = j11 * j11 + j21 * j21
++    c = j12 * j12 + j22 * j22
++    b = j11 * j12 + j21 * j22
++    tr = a + c
++    disc = math.sqrt(max(0.0, (a - c) * (a - c) + 4.0 * b * b))
++    s_max = math.sqrt(max(0.0, 0.5 * (tr + disc)))
++    s_min = math.sqrt(max(0.0, 0.5 * (tr - disc)))
++    conformal = (s_max / s_min) if s_min > 1e-12 else math.inf
++    l2_stretch = math.sqrt(0.5 * (s_max * s_max + s_min * s_min))
++    linf_stretch = s_max
++
++    a3 = _angles_3d_deg(p0, p1, p2)
++    a2 = _angles_2d_deg(u0, u1, u2)
++    max_ang_err = max(abs(x - y) for x, y in zip(a3, a2))
++
++    # Scale-normalized LSCM conformal energy contribution.
++    ws, _ = triangle_lscm_weights(p0, p1, p2)
++    re = 0.0
++    im = 0.0
++    for (uk, vk), (ak, bk) in zip((u0, u1, u2), ws):
++        us, vs = uk * inv_s, vk * inv_s
++        re += ak * us - bk * vs
++        im += bk * us + ak * vs
++    lscm_energy = re * re + im * im
++
++    return {
++        "area_3d": area_3d,
++        "area_uv": area_uv,
++        "angle_err_deg": max_ang_err,
++        "conformal_ratio": conformal,
++        "l2_stretch": l2_stretch,
++        "linf_stretch": linf_stretch,
++        "lscm_energy": lscm_energy,
++    }
++
++
++def _ccw_tri(tri: tuple[tuple[float, float], tuple[float, float], tuple[float, float]]) -> list[tuple[float, float]]:
++    if _signed_area_2d(tri[0], tri[1], tri[2]) < 0.0:
++        return [tri[0], tri[2], tri[1]]
++    return [tri[0], tri[1], tri[2]]
++
++
++def _poly_area(poly: list[tuple[float, float]]) -> float:
++    if len(poly) < 3:
++        return 0.0
++    s = 0.0
++    for i in range(len(poly)):
++        x1, y1 = poly[i]
++        x2, y2 = poly[(i + 1) % len(poly)]
++        s += x1 * y2 - x2 * y1
++    return 0.5 * abs(s)
++
++
++def triangle_intersection_area_2d(
++    t1: tuple[tuple[float, float], tuple[float, float], tuple[float, float]],
++    t2: tuple[tuple[float, float], tuple[float, float], tuple[float, float]],
++) -> float:
++    """Exact positive-area overlap between two 2D triangles via Sutherland-Hodgman clipping."""
++    subject = _ccw_tri(t1)
++    clip = _ccw_tri(t2)
++    if _poly_area(subject) <= 0.0 or _poly_area(clip) <= 0.0:
++        return 0.0
++    for i in range(3):
++        a = clip[i]
++        b = clip[(i + 1) % 3]
++        ex, ey = b[0] - a[0], b[1] - a[1]
++        out: list[tuple[float, float]] = []
++        if not subject:
++            return 0.0
++        prev = subject[-1]
++        prev_d = ex * (prev[1] - a[1]) - ey * (prev[0] - a[0])
++        for curr in subject:
++            curr_d = ex * (curr[1] - a[1]) - ey * (curr[0] - a[0])
++            if curr_d >= 0.0:
++                if prev_d < 0.0:
++                    denom = prev_d - curr_d
++                    if abs(denom) > 1e-30:
++                        t = prev_d / denom
++                        out.append((prev[0] + t * (curr[0] - prev[0]), prev[1] + t * (curr[1] - prev[1])))
++                out.append(curr)
++            elif prev_d >= 0.0:
++                denom = prev_d - curr_d
++                if abs(denom) > 1e-30:
++                    t = prev_d / denom
++                    out.append((prev[0] + t * (curr[0] - prev[0]), prev[1] + t * (curr[1] - prev[1])))
++            prev = curr
++            prev_d = curr_d
++        subject = out
++    return _poly_area(subject)
++
++
++def count_positive_area_overlaps(
++    tris: Sequence[tuple[tuple[float, float], tuple[float, float], tuple[float, float]]],
++    *,
++    eps: float = 1.0e-10,
++    max_pairs: int = 50000,
++    grid_res: int = 96,
++) -> dict[str, Any]:
++    """Spatial-grid exact positive-area 2D triangle-triangle overlap detector."""
++    if len(tris) < 2:
++        return {"overlap_pairs": 0, "truncated": False, "checked_pairs": 0}
++
++    aabbs = []
++    gmin_u = math.inf
++    gmin_v = math.inf
++    gmax_u = -math.inf
++    gmax_v = -math.inf
++    for t in tris:
++        u0, u1, u2 = t[0][0], t[1][0], t[2][0]
++        v0, v1, v2 = t[0][1], t[1][1], t[2][1]
++        lo_u, hi_u = min(u0, u1, u2), max(u0, u1, u2)
++        lo_v, hi_v = min(v0, v1, v2), max(v0, v1, v2)
++        aabbs.append((lo_u, lo_v, hi_u, hi_v))
++        if lo_u < gmin_u:
++            gmin_u = lo_u
++        if lo_v < gmin_v:
++            gmin_v = lo_v
++        if hi_u > gmax_u:
++            gmax_u = hi_u
++        if hi_v > gmax_v:
++            gmax_v = hi_v
++
++    span_u = max(gmax_u - gmin_u, 1e-9)
++    span_v = max(gmax_v - gmin_v, 1e-9)
++    inv_cu = grid_res / span_u
++    inv_cv = grid_res / span_v
++
++    grid: dict[tuple[int, int], list[int]] = defaultdict(list)
++    large: list[int] = []
++    for i, (lu, lv, hu, hv) in enumerate(aabbs):
++        ix0 = max(0, min(grid_res - 1, int((lu - gmin_u) * inv_cu)))
++        ix1 = max(0, min(grid_res - 1, int((hu - gmin_u) * inv_cu)))
++        iy0 = max(0, min(grid_res - 1, int((lv - gmin_v) * inv_cv)))
++        iy1 = max(0, min(grid_res - 1, int((hv - gmin_v) * inv_cv)))
++        if (ix1 - ix0 + 1) * (iy1 - iy0 + 1) > 64:
++            large.append(i)
++        else:
++            for ix in range(ix0, ix1 + 1):
++                for iy in range(iy0, iy1 + 1):
++                    grid[(ix, iy)].append(i)
++
++    seen_pairs: set[tuple[int, int]] = set()
++    overlaps = 0
++    checked = 0
++    truncated = False
++
++    def _test_pair(a: int, b: int) -> bool:
++        nonlocal overlaps, checked, truncated
++        if a == b:
++            return False
++        key = (a, b) if a < b else (b, a)
++        if key in seen_pairs:
++            return False
++        seen_pairs.add(key)
++        la, lva, ha, hva = aabbs[a]
++        lb, lvb, hb, hvb = aabbs[b]
++        if ha <= lb or hb <= la or hva <= lvb or hvb <= lva:
++            return False
++        checked += 1
++        if triangle_intersection_area_2d(tris[a], tris[b]) > eps:
++            overlaps += 1
++            if overlaps >= max_pairs:
++                truncated = True
++                return True
++        return False
++
++    for cell in grid.values():
++        m = len(cell)
++        for p in range(m):
++            a = cell[p]
++            for q in range(p + 1, m):
++                if _test_pair(a, cell[q]):
++                    return {"overlap_pairs": overlaps, "truncated": truncated, "checked_pairs": checked}
++
++    if large:
++        n_all = len(tris)
++        for a in large:
++            for b in range(n_all):
++                if _test_pair(a, b):
++                    return {"overlap_pairs": overlaps, "truncated": truncated, "checked_pairs": checked}
++
++    return {"overlap_pairs": overlaps, "truncated": truncated, "checked_pairs": checked}
++
++
++def check_continuous_edges(
++    positions: Sequence[float],
++    normals: Sequence[float],
++    tri_roles: Sequence[str],
++    tri_member_ids: Sequence[str],
++    indices: Sequence[int],
++    uv_a: Sequence[float],
++    uv_b: Sequence[float],
++    *,
++    pos_eps: float = 1.0e-4,
++    uv_eps: float = 1.0e-4,
++    normal_dot_min: float = 0.999,
++) -> dict[str, Any]:
++    """Check every shared 3D edge between same-role/same-normal triangles for UV continuity preservation."""
++    def qpt(vi: int) -> tuple[int, int, int]:
++        return (
++            round(positions[3 * vi] / pos_eps),
++            round(positions[3 * vi + 1] / pos_eps),
++            round(positions[3 * vi + 2] / pos_eps),
++        )
++
++    tcount = len(indices) // 3
++    edge_map: dict[tuple[tuple[int, int, int], tuple[int, int, int]], list[tuple[int, int, int]]] = defaultdict(list)
++    for ti in range(tcount):
++        v0, v1, v2 = indices[3 * ti], indices[3 * ti + 1], indices[3 * ti + 2]
++        for va, vb in ((v0, v1), (v1, v2), (v2, v0)):
++            ka, kb = qpt(va), qpt(vb)
++            if ka == kb:
++                continue
++            if ka < kb:
++                edge_map[(ka, kb)].append((ti, va, vb))
++            else:
++                edge_map[(kb, ka)].append((ti, vb, va))
++
++    shared_same_role_norm = 0
++    continuous_in_a = 0
++    broken_in_b = 0
++    discontinuous_in_a = 0
++    repaired_in_b = 0
++    max_jump_a = 0.0
++    max_jump_b = 0.0
++    broken_examples: list[dict[str, Any]] = []
++
++    for recs in edge_map.values():
++        if len(recs) < 2:
++            continue
++        for p in range(len(recs)):
++            t1, a1, b1 = recs[p]
++            n1x, n1y, n1z = normals[3 * a1], normals[3 * a1 + 1], normals[3 * a1 + 2]
++            r1 = tri_roles[t1]
++            for q in range(p + 1, len(recs)):
++                t2, a2, b2 = recs[q]
++                if t1 == t2 or r1 != tri_roles[t2]:
++                    continue
++                n2x, n2y, n2z = normals[3 * a2], normals[3 * a2 + 1], normals[3 * a2 + 2]
++                if n1x * n2x + n1y * n2y + n1z * n2z < normal_dot_min:
++                    continue
++                shared_same_role_norm += 1
++                dua = max(
++                    math.hypot(uv_a[2 * a1] - uv_a[2 * a2], uv_a[2 * a1 + 1] - uv_a[2 * a2 + 1]),
++                    math.hypot(uv_a[2 * b1] - uv_a[2 * b2], uv_a[2 * b1 + 1] - uv_a[2 * b2 + 1]),
++                )
++                dub = max(
++                    math.hypot(uv_b[2 * a1] - uv_b[2 * a2], uv_b[2 * a1 + 1] - uv_b[2 * a2 + 1]),
++                    math.hypot(uv_b[2 * b1] - uv_b[2 * b2], uv_b[2 * b1 + 1] - uv_b[2 * b2 + 1]),
++                )
++                if dua <= uv_eps:
++                    continuous_in_a += 1
++                    if dub > max_jump_b:
++                        max_jump_b = dub
++                    if dub > uv_eps:
++                        broken_in_b += 1
++                        if len(broken_examples) < 5:
++                            broken_examples.append({
++                                "m1": tri_member_ids[t1],
++                                "m2": tri_member_ids[t2],
++                                "role": r1,
++                                "du_a": dua,
++                                "du_b": dub,
++                            })
++                else:
++                    discontinuous_in_a += 1
++                    if dua > max_jump_a:
++                        max_jump_a = dua
++                    if dub <= uv_eps:
++                        repaired_in_b += 1
++
++    return {
++        "shared_same_role_normal_edges": shared_same_role_norm,
++        "continuous_in_a": continuous_in_a,
++        "broken_in_b": broken_in_b,
++        "discontinuous_in_a": discontinuous_in_a,
++        "repaired_in_b": repaired_in_b,
++        "max_continuous_jump_b": max_jump_b,
++        "max_discontinuous_jump_a": max_jump_a,
++        "broken_examples": broken_examples,
++    }
++
++
++def verify_candidate_b(
++    domain: dict[str, Any],
++    uv_b: Sequence[float],
++    member_statuses: dict[str, str],
++    *,
++    packed_tri_indices: Sequence[int],
++    preserved_up_tri_indices: Sequence[int] = (),
++    gate_rejected_tri_indices: Sequence[int] = (),
++    expected_scale: float,
++    zero_area_eps: float = 1.0e-10,
++    overlap_eps: float = 1.0e-10,
++    uv_change_eps: float = UV_CHANGE_EPS,
++    require_changed_adoption: bool = True,
++    check_a_overlaps: bool = True,
++    source_digests_after: dict[str, str] | None = None,
++) -> dict[str, Any]:
++    """Independent end-to-end verification of candidate B UVs against baseline A."""
++    verify_capture_domain(domain)
++    vcount = domain["vertex_count"]
++    tcount = domain["triangle_count"]
++    if len(uv_b) != vcount * 2:
++        raise ValueError(f"{domain['name']}: uv_b length {len(uv_b)} != {vcount * 2}")
++    _assert_all_finite(uv_b, f"{domain['name']}.uv_b")
++
++    # Source immutability check.
++    if source_digests_after is not None:
++        for attr_key in ("position", "normal", "aCol", "aSem", "index"):
++            if source_digests_after.get(attr_key) != domain["digests"][attr_key]:
++                raise ValueError(f"{domain['name']}: source attribute {attr_key} mutated during B!")
++
++    pos = domain["positions"]
++    nor = domain["normals"]
++    idx = domain["indices"]
++    uv_a = domain["uvs"]
++
++    # Reject all-zero UV map on any claimed adoption.
++    all_zero_b = all(abs(x) == 0.0 for x in uv_b)
++    identical_ab = all(abs(uv_b[i] - uv_a[i]) == 0.0 for i in range(len(uv_a)))
++
++    tri_roles = [""] * tcount
++    tri_member_ids = [""] * tcount
++    member_by_id = {m["id"]: m for m in domain["members"]}
++    if set(member_statuses.keys()) != set(member_by_id.keys()):
++        raise ValueError(f"{domain['name']}: member_statuses keys do not match exact member set")
++
++    for m in domain["members"]:
++        for j in range(m["combined_start"], m["combined_end"], 3):
++            ti = j // 3
++            tri_roles[ti] = m["role"]
++            tri_member_ids[ti] = m["id"]
++
++    # Per-triangle metrics (A vs B).
++    packed_set = set(packed_tri_indices)
++    preserved_up_set = set(preserved_up_tri_indices)
++    gate_rejected_set = set(gate_rejected_tri_indices)
++    zero_a = 0
++    zero_b = 0
++    zero_b_packed = 0
++    neg_a = 0
++    neg_b = 0
++    neg_b_packed = 0
++    rel_flips = 0
++    max_angle_err_a = 0.0
++    max_angle_err_b = 0.0
++    max_conformal_a = 1.0
++    max_conformal_b = 1.0
++    sum_l2_a = 0.0
++    sum_l2_b = 0.0
++    sum_area_3d_packed = 0.0
++    energy_a = 0.0
++    energy_b = 0.0
++    changed_tris = 0
++    changed_members_set: set[str] = set()
++    partial_fallback_members: set[str] = set()
++    packed_uv_tris_b = []
++    packed_uv_tris_a = []
++    out_of_unit_bounds_packed = 0
++    area_3d_total = 0.0
++    area_uv_a_packed = 0.0
++    area_uv_b_packed = 0.0
++    tri_exact_counts: dict[str, int] = defaultdict(int)
++
++    for ti in range(tcount):
++        i0, i1, i2 = idx[3 * ti], idx[3 * ti + 1], idx[3 * ti + 2]
++        p0 = (pos[3 * i0], pos[3 * i0 + 1], pos[3 * i0 + 2])
++        p1 = (pos[3 * i1], pos[3 * i1 + 1], pos[3 * i1 + 2])
++        p2 = (pos[3 * i2], pos[3 * i2 + 1], pos[3 * i2 + 2])
++        ua = ((uv_a[2 * i0], uv_a[2 * i0 + 1]), (uv_a[2 * i1], uv_a[2 * i1 + 1]), (uv_a[2 * i2], uv_a[2 * i2 + 1]))
++        ub = ((uv_b[2 * i0], uv_b[2 * i0 + 1]), (uv_b[2 * i1], uv_b[2 * i1 + 1]), (uv_b[2 * i2], uv_b[2 * i2 + 1]))
++
++        delta_t = max(
++            math.hypot(ub[k][0] - ua[k][0], ub[k][1] - ua[k][1]) for k in range(3)
++        )
++        if delta_t > uv_change_eps:
++            changed_tris += 1
++            changed_members_set.add(tri_member_ids[ti])
++
++        ma = compute_triangle_metrics(p0, p1, p2, ua[0], ua[1], ua[2], expected_scale=1.0)
++        area_3d_total += ma["area_3d"]
++        if abs(ma["area_uv"]) <= zero_area_eps:
++            zero_a += 1
++        elif ma["area_uv"] < 0.0:
++            neg_a += 1
++
++        is_packed = ti in packed_set
++        if is_packed:
++            tri_exact_counts["adopted_lscm_packed"] += 1
++        elif ti in gate_rejected_set:
++            tri_exact_counts["fallback_gate_rejected"] += 1
++            partial_fallback_members.add(tri_member_ids[ti])
++        elif ti in preserved_up_set:
++            tri_exact_counts["fallback_preserved_up_face_winding"] += 1
++        elif member_statuses[tri_member_ids[ti]] == "fallback_unsupported_role":
++            tri_exact_counts["fallback_unsupported_role"] += 1
++        else:
++            tri_exact_counts["fallback_unchanged"] += 1
++
++        mb = compute_triangle_metrics(
++            p0, p1, p2, ub[0], ub[1], ub[2],
++            expected_scale=(expected_scale if is_packed else 1.0),
++        )
++        eff_zero_eps = zero_area_eps * (expected_scale * expected_scale) if is_packed else zero_area_eps
++        # Also catch literal near-zero float32 area in packed atlas.
++        if abs(mb["area_uv"]) <= min(eff_zero_eps, 1e-13) or (is_packed and abs(mb["area_uv"]) <= 1e-12):
++            zero_b += 1
++            if is_packed:
++                zero_b_packed += 1
++        elif mb["area_uv"] < 0.0:
++            neg_b += 1
++            if is_packed:
++                neg_b_packed += 1
++
++        if abs(ma["area_uv"]) > zero_area_eps and abs(mb["area_uv"]) > 1e-13:
++            if (ma["area_uv"] > 0.0) != (mb["area_uv"] > 0.0):
++                rel_flips += 1
++
++        if is_packed:
++            packed_uv_tris_a.append(ua)
++            packed_uv_tris_b.append(ub)
++            sum_area_3d_packed += ma["area_3d"]
++            area_uv_a_packed += abs(ma["area_uv"])
++            area_uv_b_packed += abs(mb["area_uv"])
++            sum_l2_a += ma["area_3d"] * (ma["l2_stretch"] ** 2)
++            sum_l2_b += mb["area_3d"] * (mb["l2_stretch"] ** 2)
++            energy_a += ma["lscm_energy"]
++            energy_b += mb["lscm_energy"]
++            max_angle_err_a = max(max_angle_err_a, ma["angle_err_deg"])
++            max_angle_err_b = max(max_angle_err_b, mb["angle_err_deg"])
++            max_conformal_a = max(max_conformal_a, ma["conformal_ratio"])
++            max_conformal_b = max(max_conformal_b, mb["conformal_ratio"])
++            for u, v in ub:
++                if u < -1e-6 or u > 1.0 + 1e-6 or v < -1e-6 or v > 1.0 + 1e-6:
++                    out_of_unit_bounds_packed += 1
++
++    # Strict adoption status reconciliation (unchanged members MUST NOT be marked adopted!).
++    status_counts: dict[str, int] = defaultdict(int)
++    tri_status_counts: dict[str, int] = defaultdict(int)
++    adopted_but_unchanged = []
++    changed_but_not_adopted = []
++    for mid, st in member_statuses.items():
++        status_counts[st] += 1
++        tri_status_counts[st] += member_by_id[mid]["tri_count"]
++        if st == "adopted" and mid not in changed_members_set:
++            adopted_but_unchanged.append(mid)
++        if st != "adopted" and mid in changed_members_set:
++            changed_but_not_adopted.append(mid)
++
++    if require_changed_adoption:
++        if all_zero_b and status_counts.get("adopted", 0) > 0:
++            raise ValueError(f"{domain['name']}: all-zero UV map cannot claim adopted members")
++        if identical_ab and status_counts.get("adopted", 0) > 0:
++            raise ValueError(f"{domain['name']}: identical A==B UV map cannot claim adopted members")
++        if adopted_but_unchanged:
++            raise ValueError(
++                f"{domain['name']}: {len(adopted_but_unchanged)} unchanged members falsely marked adopted (e.g. {adopted_but_unchanged[:3]})"
++            )
++        if changed_but_not_adopted:
++            raise ValueError(
++                f"{domain['name']}: {len(changed_but_not_adopted)} changed members not marked adopted (e.g. {changed_but_not_adopted[:3]})"
++            )
++
++    if sum(status_counts.values()) != len(member_by_id):
++        raise ValueError(f"{domain['name']}: status count sum mismatch")
++    if sum(tri_status_counts.values()) != tcount:
++        raise ValueError(f"{domain['name']}: triangle status count sum mismatch")
++    if sum(tri_exact_counts.values()) != tcount:
++        raise ValueError(f"{domain['name']}: exact triangle status sum mismatch")
++
++    # Continuous edge preservation across ALL triangles.
++    edge_check = check_continuous_edges(pos, nor, tri_roles, tri_member_ids, idx, uv_a, uv_b)
++
++    # Exact positive-area overlap checks.
++    b_overlaps = count_positive_area_overlaps(packed_uv_tris_b, eps=overlap_eps) if packed_uv_tris_b else {"overlap_pairs": 0, "truncated": False, "checked_pairs": 0}
++    a_overlaps = count_positive_area_overlaps(packed_uv_tris_a, eps=1e-8) if (check_a_overlaps and packed_uv_tris_a) else None
++
++    norm_l2_a = math.sqrt(sum_l2_a / sum_area_3d_packed) if sum_area_3d_packed > 0 else 1.0
++    norm_l2_b = math.sqrt(sum_l2_b / sum_area_3d_packed) if sum_area_3d_packed > 0 else 1.0
++
++    uv_b_bytes = len(uv_b) * 4
++    uv_a_bytes = len(uv_a) * 4
++    partial_adopted = len(partial_fallback_members & changed_members_set)
++
++    return {
++        "domain": domain["name"],
++        "member_count": len(member_by_id),
++        "triangle_count": tcount,
++        "status_counts": dict(sorted(status_counts.items())),
++        "adopted_members_clean_all_non_up": status_counts.get("adopted", 0) - partial_adopted,
++        "adopted_members_with_partial_chart_fallback": partial_adopted,
++        "tri_status_counts_by_member": dict(sorted(tri_status_counts.items())),
++        "tri_exact_status_counts": dict(sorted(tri_exact_counts.items())),
++        "adopted_ratio_members": status_counts.get("adopted", 0) / len(member_by_id),
++        "adopted_ratio_tris_changed": changed_tris / tcount,
++        "adopted_ratio_tris_packed": len(packed_tri_indices) / tcount,
++        "changed_members": len(changed_members_set),
++        "changed_tris": changed_tris,
++        "adopted_but_unchanged": len(adopted_but_unchanged),
++        "all_zero_b": all_zero_b,
++        "identical_ab": identical_ab,
++        "zero_area_a": zero_a,
++        "zero_area_b": zero_b,
++        "zero_area_b_packed": zero_b_packed,
++        "introduced_zero_area": max(0, zero_b - zero_a),
++        "negative_area_a": neg_a,
++        "negative_area_b": neg_b,
++        "negative_area_b_packed": neg_b_packed,
++        "relative_winding_flips": rel_flips,
++        "out_of_unit_bounds_packed_verts": out_of_unit_bounds_packed,
++        "packed_tris": len(packed_uv_tris_b),
++        "packed_area_3d_m2": sum_area_3d_packed,
++        "total_area_3d_m2": area_3d_total,
++        "area_uv_a_packed": area_uv_a_packed,
++        "area_uv_b_packed": area_uv_b_packed,
++        "max_angle_err_deg_a": max_angle_err_a,
++        "max_angle_err_deg_b": max_angle_err_b,
++        "max_conformal_ratio_a": max_conformal_a,
++        "max_conformal_ratio_b": max_conformal_b,
++        "l2_stretch_area_weighted_a": norm_l2_a,
++        "l2_stretch_area_weighted_b": norm_l2_b,
++        "lscm_energy_a_packed": energy_a,
++        "lscm_energy_b_packed": energy_b,
++        "atlas_overlap_check_b": b_overlaps,
++        "atlas_overlap_check_a_same_subset": a_overlaps,
++        "continuous_edges": edge_check,
++        "bytes": {
++            "vertex_bytes_total": domain["vertex_bytes"],
++            "attr_bytes": domain["attr_bytes"],
++            "index_bytes": domain["index_bytes"],
++            "uv_a_bytes": uv_a_bytes,
++            "uv_b_bytes": uv_b_bytes,
++            "extra_uv_bytes_if_coexisting_with_a": uv_b_bytes,
++            "extra_uv_bytes_if_replacing_a": 0,
++        },
++        "source_immutable_verified": source_digests_after is not None,
++    }

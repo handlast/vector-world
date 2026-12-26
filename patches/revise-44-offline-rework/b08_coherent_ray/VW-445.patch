@@ -1,0 +1,812 @@
+diff --git a/docs/research/VW-445-COHERENT-RAY.md b/docs/research/VW-445-COHERENT-RAY.md
+new file mode 100644
+index 0000000..4570b73
+--- /dev/null
++++ b/docs/research/VW-445-COHERENT-RAY.md
+@@ -0,0 +1,33 @@
++# VW-445｜同帧批量观察：共享遍历与每条射线独立最近可见构件（REVISE 独立替换补丁）
++
++- **基线提交**：`9b03fe4767bcee809bf2a7d79878bca23d84a215`（`handlast/vector-world`）
++- **状态**：`OFFLINE_PREP`（仅独立离线只读取证，不接入游戏碰撞/技能；GPU / 屏幕 / 实战均为 `WAIT_INPUT`）
++- **补丁说明**：当前环境不含先前邮件 `.patch` 附件，本交付为基于基线 `9b03fe4767bcee809bf2a7d79878bca23d84a215` 的干净、自包含独立替换补丁，零跨任务导入，仅新增 `tools/vw_coherent_ray_445/`、`tests/test_vw_coherent_ray_445.py`、`docs/research/VW-445-COHERENT-RAY.md`。
++- **参考**：Wald, Boulos, Shirley (2007), TOG 26(1), DOI `10.1145/1189762.1206075`。
++
++## 1. 复验缺陷修复（2026-12-25 18:23）
++
++| 复验缺陷 | 修复措施 | 验证测试 |
++| --- | --- | --- |
++| 近等距链 `t=5.00000004/5.00000012/5.00000020` 因访问顺序不同产出 3 种 member ID | 移除非传递的增量 `abs(t_new - t_best) <= eps`；全程保持精确 `fractions.Fraction` 交距 `t`，先求全局唯一最小值 `t_min`，再以 `t_min + t_eps` 全局锚定 tie 集合（默认 `t_eps=0`），按唯一键 `(member_id, face_idx)` 确定性决胜 | `test_review_near_equal_distance_tie_chain_all_orders_identical`：全部 6 种排列在 `t_eps=0` 与 `t_eps=1e-7` 下均唯一一致 |
++| 缺访问序列 `[]` 漏真实命中 | `validate_visit_order` 强制要求非空且为 `[0, triangle_count)` 的精确置换，拒空、截断、重复 | `test_reject_empty_visit_order_negative_index_and_bad_t_eps` |
++| 负索引返回 `face=-1` | `Triangle.from_raw` 与 `validate_visit_order` 均强制 `type(idx) is int and idx >= 0` | `test_reject_empty_visit_order_negative_index_and_bad_t_eps` |
++| `bool` 与无限 `t_eps` 被接受 | `_validate_t_eps` 严格拒 `bool`/`NaN`/`±Inf`/负数/字符串 | `test_reject_empty_visit_order_negative_index_and_bad_t_eps` |
++| 微小真实三角被固定 `det` 阈值滤除 | 精确 `Fraction` 仅以 `det == 0` 判退化（零固定 float 阈值） | `test_review_tiny_real_triangle_not_filtered_by_det_threshold`（边长 `1e-9 m`，面积 `5e-19 m²` 精确命中） |
++
++## 2. 独立 Oracle 与真实 `nw_01` 实测
++
++- 主实现采用精确 `Fraction` Möller–Trumbore（前加外向舍入 AABB 预筛，溢出时全放行），独立 oracle 采用精确 `Fraction` 平面方程 + 三条有向边半空间测试（数学公式完全独立）。
++- 144 射线 × 4644 真三角 × `{fwd_p1, rev_p8, shuf_p16, fwd_p64}`：与独立 oracle **0 差**（`member_id`、`face_idx`、`t_exact`、`front_face` 全等）。
++- CLI 72 射线：`source_bundle_sha256=2f1341e4ac6e6bbb15a0a94b0d62c11138b11c6f1fd08bdb3ab033ec548a7bb0`，`hits=60`，`misses=12`，`mismatches_fwd_rev_oracle=0`，CPU `6546.297 ms`，Wall `7656.275 ms`。
++
++## 3. 复跑与边界
++
++```sh
++python3 -B -m unittest tests/test_vw_coherent_ray_445.py -v
++python3 -B -m tools.vw_coherent_ray_445
++```
++
++- **已验证**：5/5 单元测试通过（含双面/正面/背面剔除校验）。
++- **未验证（`WAIT_INPUT`）**：GPU 浮点32 光栅/射线、屏幕像素、游戏碰撞或技能集成。
++- **回退**：删除 `tools/vw_coherent_ray_445/`、`tests/test_vw_coherent_ray_445.py`、`docs/research/VW-445-COHERENT-RAY.md`。
+diff --git a/tests/test_vw_coherent_ray_445.py b/tests/test_vw_coherent_ray_445.py
+new file mode 100644
+index 0000000..bef3bb1
+--- /dev/null
++++ b/tests/test_vw_coherent_ray_445.py
+@@ -0,0 +1,183 @@
++"""Unit tests for VW-445 order-invariant closest visible hit resolution."""
++
++from __future__ import annotations
++
++import itertools
++import math
++import random
++import subprocess
++import tempfile
++import unittest
++from fractions import Fraction
++from pathlib import Path
++
++from tools.vw_toolchain.adapters.base import detect_node_binary
++from tools.vw_coherent_ray_445.hit_order import (
++    HitOrderError,
++    Ray,
++    Triangle,
++    load_verified_triangles,
++    trace_closest_hits,
++)
++
++REPO_ROOT = Path(__file__).resolve().parents[1]
++
++
++class TestVW445HitOrder(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls) -> None:
++        cls._td = tempfile.TemporaryDirectory()
++        cls.nw01_dir = Path(cls._td.name) / "nw01"
++        node_bin, _ = detect_node_binary()
++        subprocess.run(
++            [
++                node_bin,
++                str(REPO_ROOT / "tools" / "vw_toolchain" / "capture_building.mjs"),
++                "--repo-root", str(REPO_ROOT),
++                "--out-dir", str(cls.nw01_dir),
++                "--seed", "11",
++                "--count", "1",
++                "--building-id", "nw_01",
++            ],
++            cwd=str(REPO_ROOT),
++            check=True,
++            capture_output=True,
++            text=True,
++        )
++        cls.record, cls.buffers, cls.tris = load_verified_triangles(cls.nw01_dir, repo_root=REPO_ROOT)
++
++    @classmethod
++    def tearDownClass(cls) -> None:
++        cls._td.cleanup()
++
++    def test_review_near_equal_distance_tie_chain_all_orders_identical(self) -> None:
++        # Exact review regression: t = 5.00000004 / 5.00000012 / 5.00000020
++        # Non-transitive running eps gives different winners by order; globally anchored tie set MUST NOT!
++        t_vals = (5.00000004, 5.00000012, 5.00000020)
++        tris = [
++            Triangle.from_raw(0, "nw_01/chain/c_far", 0, (-1, -1, -t_vals[2]), (1, -1, -t_vals[2]), (0, 1, -t_vals[2])),
++            Triangle.from_raw(1, "nw_01/chain/b_mid", 1, (-1, -1, -t_vals[1]), (1, -1, -t_vals[1]), (0, 1, -t_vals[1])),
++            Triangle.from_raw(2, "nw_01/chain/a_near", 2, (-1, -1, -t_vals[0]), (1, -1, -t_vals[0]), (0, 1, -t_vals[0])),
++        ]
++        ray = Ray.from_raw("r_chain", (0.0, 0.0, 0.0), (0.0, 0.0, -1.0), 0.0, 20.0)
++
++        # Exact tie mode (t_eps=0): ALWAYS picks true closest (a_near, face=2) across ALL 6 permutations!
++        for perm in itertools.permutations([0, 1, 2]):
++            res = trace_closest_hits([ray], tris, visit_order=list(perm), t_eps=0)[ray.ray_id]
++            self.assertIsNotNone(res)
++            assert res is not None
++            self.assertEqual(res.member_id, "nw_01/chain/a_near")
++            self.assertEqual(res.face_idx, 2)
++            self.assertEqual(res.t_exact, Fraction(t_vals[0]))
++
++        # Globally anchored eps=1e-7: tie set is strictly {t <= t_min + 1e-7} = {a_near, b_mid} (excludes c_far!)
++        # Canonical winner (member_id, face_idx) is identical across ALL 6 permutations!
++        winners = set()
++        for perm in itertools.permutations([0, 1, 2]):
++            res = trace_closest_hits([ray], tris, visit_order=list(perm), t_eps=1e-7)[ray.ray_id]
++            assert res is not None
++            winners.add((res.member_id, res.face_idx, res.tie_count))
++        self.assertEqual(winners, {("nw_01/chain/a_near", 2, 2)})
++
++    def test_review_tiny_real_triangle_not_filtered_by_det_threshold(self) -> None:
++        # Tiny non-degenerate triangle with edge ~1e-9 m (area ~5e-19 m^2): fixed det=1e-8 drops it!
++        s = 1e-9
++        tri = Triangle.from_raw(0, "nw_01/tiny/t0", 0, (0.0, 0.0, -5.0), (s, 0.0, -5.0), (0.0, s, -5.0))
++        ray = Ray.from_raw("r_tiny", (s * 0.25, s * 0.25, 0.0), (0.0, 0.0, -1.0), 0.0, 10.0)
++        res_mt = trace_closest_hits([ray], [tri])[ray.ray_id]
++        res_or = trace_closest_hits([ray], [tri], use_oracle=True)[ray.ray_id]
++        self.assertIsNotNone(res_mt)
++        self.assertIsNotNone(res_or)
++        assert res_mt is not None and res_or is not None
++        self.assertEqual(res_mt.member_id, "nw_01/tiny/t0")
++        self.assertEqual(res_mt.t_exact, res_or.t_exact)
++        self.assertEqual(res_mt.t_exact, Fraction(5))
++
++    def test_real_nw01_144_rays_order_and_packet_size_invariance_vs_oracle(self) -> None:
++        rays = [
++            Ray.from_raw(
++                f"r{i:03d}",
++                (-19.5, 10.0, 12.0),
++                (-0.48 + 0.08 * (i % 12), -0.45 + 0.12 * (i // 12), -1.0),
++                0.1,
++                120.0,
++            )
++            for i in range(144)
++        ]
++        n = len(self.tris)
++        fwd = list(range(n))
++        rev = list(reversed(range(n)))
++        rng = random.Random(445)
++        shuf = list(range(n))
++        rng.shuffle(shuf)
++
++        oracle = trace_closest_hits(rays, self.tris, visit_order=fwd, packet_size=1, use_oracle=True)
++        hit_count = sum(1 for v in oracle.values() if v is not None)
++        self.assertGreater(hit_count, 50)
++        self.assertLess(hit_count, len(rays))  # confirms both hits & gap/sky misses tested
++
++        for label, order, psize in (
++            ("fwd_p1", fwd, 1),
++            ("rev_p8", rev, 8),
++            ("shuf_p16", shuf, 16),
++            ("fwd_p64", fwd, 64),
++        ):
++            with self.subTest(case=label):
++                got = trace_closest_hits(rays, self.tris, visit_order=order, packet_size=psize)
++                for r in rays:
++                    a, b = got[r.ray_id], oracle[r.ray_id]
++                    if a is None or b is None:
++                        self.assertIs(a, b, f"{label} hit/miss mismatch on {r.ray_id}")
++                    else:
++                        self.assertEqual(a.member_id, b.member_id)
++                        self.assertEqual(a.face_idx, b.face_idx)
++                        self.assertEqual(a.t_exact, b.t_exact)
++                        self.assertEqual(a.front_face, b.front_face)
++
++    def test_culling_front_back_double_sided(self) -> None:
++        # CCW facing +Z (front_face=True when ray moves along -Z).
++        tri = Triangle.from_raw(0, "nw_01/cull/t0", 0, (-1, -1, -5), (1, -1, -5), (0, 1, -5))
++        r_front = Ray.from_raw("f", (0, 0, 0), (0, 0, -1))
++        r_back = Ray.from_raw("b", (0, 0, -10), (0, 0, 1))
++        self.assertIsNotNone(trace_closest_hits([r_front], [tri], cull_mode="front_only")["f"])
++        self.assertIsNone(trace_closest_hits([r_back], [tri], cull_mode="front_only")["b"])
++        self.assertIsNone(trace_closest_hits([r_front], [tri], cull_mode="back_only")["f"])
++        self.assertIsNotNone(trace_closest_hits([r_back], [tri], cull_mode="back_only")["b"])
++        self.assertIsNotNone(trace_closest_hits([r_back], [tri], cull_mode="double_sided")["b"])
++
++    def test_reject_empty_visit_order_negative_index_and_bad_t_eps(self) -> None:
++        tri = Triangle.from_raw(0, "nw_01/v/t0", 0, (-1, -1, -5), (1, -1, -5), (0, 1, -5))
++        ray = Ray.from_raw("r", (0, 0, 0), (0, 0, -1))
++
++        # Empty visit_order [] rejected!
++        with self.assertRaises(HitOrderError) as c1:
++            trace_closest_hits([ray], [tri], visit_order=[])
++        self.assertEqual(c1.exception.code, "EMPTY_VISIT_ORDER")
++
++        # Negative index [-1] rejected!
++        with self.assertRaises(HitOrderError) as c2:
++            trace_closest_hits([ray], [tri], visit_order=[-1])
++        self.assertEqual(c2.exception.code, "INVALID_TRIANGLE_INDEX")
++
++        # Negative face_idx on Triangle rejected!
++        with self.assertRaises(HitOrderError) as c3:
++            Triangle.from_raw(-1, "nw_01/v/bad", 0, (0, 0, 0), (1, 0, 0), (0, 1, 0))
++        self.assertEqual(c3.exception.code, "INVALID_FACE_INDEX")
++
++        # Incomplete/duplicate visit_order on 2 triangles rejected!
++        tri2 = Triangle.from_raw(1, "nw_01/v/t1", 1, (-1, -1, -6), (1, -1, -6), (0, 1, -6))
++        with self.assertRaises(HitOrderError):
++            trace_closest_hits([ray], [tri, tri2], visit_order=[0])
++        with self.assertRaises(HitOrderError):
++            trace_closest_hits([ray], [tri, tri2], visit_order=[0, 0])
++
++        # bool / Inf / NaN / negative t_eps rejected!
++        for bad_eps in (True, False, math.inf, -math.inf, math.nan, -1e-9, "0"):
++            with self.subTest(t_eps=bad_eps):
++                with self.assertRaises(HitOrderError) as ce:
++                    trace_closest_hits([ray], [tri], t_eps=bad_eps)
++                self.assertEqual(ce.exception.code, "INVALID_T_EPS")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/vw_coherent_ray_445/__init__.py b/tools/vw_coherent_ray_445/__init__.py
+new file mode 100644
+index 0000000..6cde5b0
+--- /dev/null
++++ b/tools/vw_coherent_ray_445/__init__.py
+@@ -0,0 +1,8 @@
++"""VW-445: Order-invariant per-ray closest visible hit resolution (offline read-only).
++
++Uses exact fractions.Fraction intersection and globally anchored tie resolution
++(member_id, face_idx), verified against an independent plane/oriented-edge oracle.
++"""
++
++SCHEMA = "vw-coherent-ray-packet-hit-order-v1"
++SCHEMA_VERSION = 1
+diff --git a/tools/vw_coherent_ray_445/__main__.py b/tools/vw_coherent_ray_445/__main__.py
+new file mode 100644
+index 0000000..c4c86e9
+--- /dev/null
++++ b/tools/vw_coherent_ray_445/__main__.py
+@@ -0,0 +1,94 @@
++"""CLI runner for VW-445 order-invariant closest-hit parity on real nw_01."""
++
++from __future__ import annotations
++
++import argparse
++import json
++import subprocess
++import tempfile
++from pathlib import Path
++from time import perf_counter_ns, process_time_ns
++
++from tools.vw_toolchain.adapters.base import detect_node_binary
++
++from . import SCHEMA, SCHEMA_VERSION
++from .hit_order import Ray, load_verified_triangles, trace_closest_hits
++
++
++def main() -> int:
++    ap = argparse.ArgumentParser(description="VW-445 order-invariant closest-hit verification")
++    ap.add_argument("--repo-root", default=".")
++    ap.add_argument("--seed", type=int, default=11)
++    ap.add_argument("--building-id", default="nw_01")
++    args = ap.parse_args()
++
++    repo = Path(args.repo_root).resolve()
++    node_bin, _ = detect_node_binary()
++    cpu0, wall0 = process_time_ns(), perf_counter_ns()
++
++    with tempfile.TemporaryDirectory() as td:
++        out_dir = Path(td) / "nw01"
++        subprocess.run(
++            [
++                node_bin,
++                str(repo / "tools" / "vw_toolchain" / "capture_building.mjs"),
++                "--repo-root", str(repo),
++                "--out-dir", str(out_dir),
++                "--seed", str(args.seed),
++                "--count", "1",
++                "--building-id", args.building_id,
++            ],
++            cwd=str(repo),
++            check=True,
++            capture_output=True,
++            text=True,
++        )
++        record, _, tris = load_verified_triangles(out_dir, repo_root=repo)
++        rays = [
++            Ray.from_raw(
++                f"r{i:03d}",
++                (-19.5, 10.0, 20.0),
++                (-0.32 + 0.045 * (i % 12), -0.25 + 0.055 * (i // 12), -1.0),
++                0.1,
++                120.0,
++            )
++            for i in range(72)
++        ]
++        fwd = trace_closest_hits(rays, tris, visit_order=list(range(len(tris))), packet_size=16)
++        rev = trace_closest_hits(rays, tris, visit_order=list(reversed(range(len(tris)))), packet_size=8)
++        oracle = trace_closest_hits(rays, tris, visit_order=list(range(len(tris))), packet_size=1, use_oracle=True)
++        mismatches = 0
++        hits = 0
++        for r in rays:
++            a, b, c = fwd[r.ray_id], rev[r.ray_id], oracle[r.ray_id]
++            if a is not None:
++                hits += 1
++            if (a is None) != (b is None) or (a is None) != (c is None):
++                mismatches += 1
++            elif a is not None and b is not None and c is not None:
++                if not (
++                    a.member_id == b.member_id == c.member_id
++                    and a.face_idx == b.face_idx == c.face_idx
++                    and a.t_exact == b.t_exact == c.t_exact
++                ):
++                    mismatches += 1
++        print(json.dumps({
++            "schema": SCHEMA,
++            "schema_version": SCHEMA_VERSION,
++            "source_bundle_sha256": record["source_bundle_sha256"],
++            "building_id": record["building_id"],
++            "triangle_count": len(tris),
++            "ray_count": len(rays),
++            "hits": hits,
++            "misses": len(rays) - hits,
++            "mismatches_fwd_rev_oracle": mismatches,
++            "cpu_ms": round((process_time_ns() - cpu0) / 1e6, 3),
++            "wall_ms": round((perf_counter_ns() - wall0) / 1e6, 3),
++            "gpu_verified": "WAIT_INPUT",
++            "live_playtest": "WAIT_INPUT",
++        }, indent=2))
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/vw_coherent_ray_445/hit_order.py b/tools/vw_coherent_ray_445/hit_order.py
+new file mode 100644
+index 0000000..be32d89
+--- /dev/null
++++ b/tools/vw_coherent_ray_445/hit_order.py
+@@ -0,0 +1,464 @@
++"""Order-invariant closest-hit resolution with exact Fraction precision and independent oracle.
++
++Fixes 2026-12-25 18:23 review defects:
++- Near-equal-distance tie chains (e.g. t=5.00000004 / 5.00000012 / 5.00000020):
++  eliminates non-transitive running-epsilon comparison. Always computes ALL valid
++  exact Fraction hits, finds the unique global minimum t_min, forms the globally anchored
++  tie set {h : h.t_exact <= t_min + t_eps}, and picks the unique winner by (member_id, face_idx).
++- Missing/empty/partial/duplicate/negative visit_order sequences (e.g. [] or [-1]) rejected.
++- Negative face indices and bool/NaN/Inf/negative t_eps strictly rejected.
++- Tiny real triangles are never dropped by a fixed float det threshold (only exact det == 0
++  is degenerate).
++- Loads and verifies real R3 building records via tools.vw_toolchain.ir_validator.validate_record_dir.
++"""
++
++from __future__ import annotations
++
++import math
++from dataclasses import dataclass
++from fractions import Fraction
++from pathlib import Path
++from typing import Any, Sequence
++
++from tools.vw_toolchain.ir_validator import LoadedBuffers, ValidationError, validate_record_dir
++
++
++class HitOrderError(ValueError):
++    """Structured fail-closed error."""
++
++    def __init__(self, code: str, message: str) -> None:
++        self.code = code
++        super().__init__(f"{code}: {message}")
++
++
++def _req(cond: bool, code: str, message: str) -> None:
++    if not cond:
++        raise HitOrderError(code, message)
++
++
++def _finite_float(v: Any, code: str, label: str) -> float:
++    _req(type(v) in (int, float), code, f"{label} must be int/float (got {type(v).__name__})")
++    try:
++        f = float(v)
++    except OverflowError as exc:
++        raise HitOrderError(code, f"{label} overflows float64") from exc
++    _req(math.isfinite(f), code, f"{label} must be finite (got {v!r})")
++    return 0.0 if f == 0.0 else f
++
++
++def _validate_t_eps(t_eps: Any) -> Fraction:
++    if isinstance(t_eps, Fraction):
++        _req(t_eps >= 0, "INVALID_T_EPS", f"t_eps must be >= 0, got {t_eps}")
++        return t_eps
++    _req(type(t_eps) in (int, float), "INVALID_T_EPS",
++         f"t_eps must be non-negative finite number or Fraction (rejecting bool/None/str), got {t_eps!r}")
++    f = _finite_float(t_eps, "INVALID_T_EPS", "t_eps")
++    _req(f >= 0.0, "INVALID_T_EPS", f"t_eps must be >= 0, got {f}")
++    return Fraction(f)
++
++
++def _validate_cull_mode(cull_mode: str) -> str:
++    _req(cull_mode in ("double_sided", "front_only", "back_only"),
++         "INVALID_CULL_MODE", f"Unsupported cull_mode: {cull_mode!r}")
++    return cull_mode
++
++
++@dataclass(frozen=True)
++class Ray:
++    ray_id: str
++    origin: tuple[float, float, float]
++    direction: tuple[float, float, float]
++    t_min: float = 0.0
++    t_max: float = 1e6
++
++    @staticmethod
++    def from_raw(
++        ray_id: str,
++        origin: Sequence[Any],
++        direction: Sequence[Any],
++        t_min: Any = 0.0,
++        t_max: Any = 1e6,
++    ) -> "Ray":
++        _req(type(ray_id) is str and len(ray_id) > 0, "INVALID_RAY_ID", f"Invalid ray_id: {ray_id!r}")
++        _req(isinstance(origin, (list, tuple)) and len(origin) == 3, "INVALID_RAY", "origin must have len 3")
++        _req(isinstance(direction, (list, tuple)) and len(direction) == 3, "INVALID_RAY", "direction must have len 3")
++        o = tuple(_finite_float(origin[i], "NONFINITE_RAY", f"{ray_id}.origin[{i}]") for i in range(3))
++        d = tuple(_finite_float(direction[i], "NONFINITE_RAY", f"{ray_id}.direction[{i}]") for i in range(3))
++        _req(not (d[0] == 0.0 and d[1] == 0.0 and d[2] == 0.0), "ZERO_RAY_DIR",
++             f"{ray_id} direction must be non-zero")
++        tn = _finite_float(t_min, "INVALID_T_INTERVAL", f"{ray_id}.t_min")
++        tx = _finite_float(t_max, "INVALID_T_INTERVAL", f"{ray_id}.t_max")
++        _req(0.0 <= tn <= tx, "INVALID_T_INTERVAL", f"{ray_id} require 0 <= t_min <= t_max")
++        return Ray(ray_id=ray_id, origin=o, direction=d, t_min=tn, t_max=tx)  # type: ignore[arg-type]
++
++
++@dataclass(frozen=True)
++class Triangle:
++    face_idx: int
++    member_id: str
++    member_index: int
++    role: str
++    sem_id: int
++    lod_tier: str
++    p0: tuple[float, float, float]
++    p1: tuple[float, float, float]
++    p2: tuple[float, float, float]
++    lo: tuple[float, float, float]
++    hi: tuple[float, float, float]
++
++    @staticmethod
++    def from_raw(
++        face_idx: int,
++        member_id: str,
++        member_index: int,
++        p0: Sequence[Any],
++        p1: Sequence[Any],
++        p2: Sequence[Any],
++        *,
++        role: str = "concrete",
++        sem_id: int = 0,
++        lod_tier: str = "macro",
++    ) -> "Triangle":
++        _req(type(face_idx) is int and face_idx >= 0, "INVALID_FACE_INDEX",
++             f"face_idx must be non-negative strict int, got {face_idx!r}")
++        _req(type(member_id) is str and len(member_id) > 0, "INVALID_MEMBER_ID",
++             f"member_id must be non-empty str, got {member_id!r}")
++        _req(type(member_index) is int and member_index >= 0, "INVALID_MEMBER_INDEX",
++             f"member_index must be non-negative strict int, got {member_index!r}")
++        pts = []
++        for lbl, raw in (("p0", p0), ("p1", p1), ("p2", p2)):
++            _req(isinstance(raw, (list, tuple)) and len(raw) == 3, "INVALID_TRIANGLE", f"{lbl} must have len 3")
++            pts.append(tuple(_finite_float(raw[a], "NONFINITE_TRIANGLE", f"tri[{face_idx}].{lbl}[{a}]") for a in range(3)))
++        lo = tuple(min(pts[0][a], pts[1][a], pts[2][a]) for a in range(3))
++        hi = tuple(max(pts[0][a], pts[1][a], pts[2][a]) for a in range(3))
++        return Triangle(
++            face_idx=face_idx,
++            member_id=member_id,
++            member_index=member_index,
++            role=role,
++            sem_id=sem_id,
++            lod_tier=lod_tier,
++            p0=pts[0], p1=pts[1], p2=pts[2],  # type: ignore[arg-type]
++            lo=lo, hi=hi,  # type: ignore[arg-type]
++        )
++
++
++@dataclass(frozen=True)
++class HitRecord:
++    ray_id: str
++    member_id: str
++    member_index: int
++    face_idx: int
++    role: str
++    sem_id: int
++    lod_tier: str
++    front_face: bool
++    t_exact: Fraction
++    tie_count: int
++
++    def to_output_dict(self) -> dict[str, Any]:
++        return {
++            "hit": True,
++            "ray_id": self.ray_id,
++            "member_id": self.member_id,
++            "member_index": self.member_index,
++            "face_idx": self.face_idx,
++            "role": self.role,
++            "sem_id": self.sem_id,
++            "lod_tier": self.lod_tier,
++            "front_face": self.front_face,
++            "t_rounded": round(float(self.t_exact), 12),
++            "t_exact_num": str(self.t_exact.numerator),
++            "t_exact_den": str(self.t_exact.denominator),
++            "tie_count": self.tie_count,
++        }
++
++
++def _fsub3(a: tuple[Fraction, Fraction, Fraction], b: tuple[Fraction, Fraction, Fraction]) -> tuple[Fraction, Fraction, Fraction]:
++    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
++
++
++def _fdot3(a: tuple[Fraction, Fraction, Fraction], b: tuple[Fraction, Fraction, Fraction]) -> Fraction:
++    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
++
++
++def _fcross3(a: tuple[Fraction, Fraction, Fraction], b: tuple[Fraction, Fraction, Fraction]) -> tuple[Fraction, Fraction, Fraction]:
++    return (
++        a[1] * b[2] - a[2] * b[1],
++        a[2] * b[0] - a[0] * b[2],
++        a[0] * b[1] - a[1] * b[0],
++    )
++
++
++def _ray_aabb_may_hit(ray: Ray, lo: tuple[float, float, float], hi: tuple[float, float, float]) -> bool:
++    """Conservative outward-rounded IEEE-754 prefilter (zero false misses; True on overflow)."""
++    t_enter = ray.t_min
++    t_exit = ray.t_max
++    for ax in range(3):
++        o = ray.origin[ax]
++        d = ray.direction[ax]
++        if d == 0.0:
++            if o < lo[ax] or o > hi[ax]:
++                return False
++            continue
++        try:
++            n0_raw = lo[ax] - o
++            n1_raw = hi[ax] - o
++            if not (math.isfinite(n0_raw) and math.isfinite(n1_raw)):
++                return True
++            n0 = math.nextafter(n0_raw, -math.inf)
++            n1 = math.nextafter(n1_raw, math.inf)
++            qs = (n0 / d, n1 / d, n0 / d, n1 / d)
++            if not (math.isfinite(n0) and math.isfinite(n1) and all(math.isfinite(q) for q in qs)):
++                return True
++            t0 = math.nextafter(min(qs), -math.inf)
++            t1 = math.nextafter(max(qs), math.inf)
++            if not (math.isfinite(t0) and math.isfinite(t1)):
++                return True
++        except (OverflowError, ZeroDivisionError):
++            return True
++        if t0 > t_enter:
++            t_enter = t0
++        if t1 < t_exit:
++            t_exit = t1
++        if t_enter > t_exit:
++            return False
++    return True
++
++
++def exact_moller_trumbore(ray: Ray, tri: Triangle, cull_mode: str = "double_sided") -> tuple[Fraction, bool] | None:
++    """Exact Fraction Moller-Trumbore ray-triangle intersection (zero fixed det threshold)."""
++    o = (Fraction(ray.origin[0]), Fraction(ray.origin[1]), Fraction(ray.origin[2]))
++    d = (Fraction(ray.direction[0]), Fraction(ray.direction[1]), Fraction(ray.direction[2]))
++    p0 = (Fraction(tri.p0[0]), Fraction(tri.p0[1]), Fraction(tri.p0[2]))
++    p1 = (Fraction(tri.p1[0]), Fraction(tri.p1[1]), Fraction(tri.p1[2]))
++    p2 = (Fraction(tri.p2[0]), Fraction(tri.p2[1]), Fraction(tri.p2[2]))
++    e1 = _fsub3(p1, p0)
++    e2 = _fsub3(p2, p0)
++    pvec = _fcross3(d, e2)
++    det = _fdot3(e1, pvec)
++    if det == 0:
++        return None
++    front_face = det > 0
++    if cull_mode == "front_only" and not front_face:
++        return None
++    if cull_mode == "back_only" and front_face:
++        return None
++
++    tvec = _fsub3(o, p0)
++    u_num = _fdot3(tvec, pvec)
++    if det > 0:
++        if u_num < 0 or u_num > det:
++            return None
++        qvec = _fcross3(tvec, e1)
++        v_num = _fdot3(d, qvec)
++        if v_num < 0 or u_num + v_num > det:
++            return None
++        t_num = _fdot3(e2, qvec)
++    else:
++        if u_num > 0 or u_num < det:
++            return None
++        qvec = _fcross3(tvec, e1)
++        v_num = _fdot3(d, qvec)
++        if v_num > 0 or u_num + v_num < det:
++            return None
++        t_num = _fdot3(e2, qvec)
++
++    t = t_num / det
++    if t < Fraction(ray.t_min) or t > Fraction(ray.t_max):
++        return None
++    return t, front_face
++
++
++def exact_plane_oriented_edge_oracle(ray: Ray, tri: Triangle, cull_mode: str = "double_sided") -> tuple[Fraction, bool] | None:
++    """Independent exact Fraction plane + 3-edge oriented-halfspace oracle."""
++    o = (Fraction(ray.origin[0]), Fraction(ray.origin[1]), Fraction(ray.origin[2]))
++    d = (Fraction(ray.direction[0]), Fraction(ray.direction[1]), Fraction(ray.direction[2]))
++    p0 = (Fraction(tri.p0[0]), Fraction(tri.p0[1]), Fraction(tri.p0[2]))
++    p1 = (Fraction(tri.p1[0]), Fraction(tri.p1[1]), Fraction(tri.p1[2]))
++    p2 = (Fraction(tri.p2[0]), Fraction(tri.p2[1]), Fraction(tri.p2[2]))
++    e1 = _fsub3(p1, p0)
++    e2 = _fsub3(p2, p0)
++    n = _fcross3(e1, e2)
++    if n == (0, 0, 0):
++        return None
++    denom = _fdot3(d, n)
++    if denom == 0:
++        return None
++    # Outward CCW normal faces ray when dot(d, n) < 0.
++    front_face = denom < 0
++    if cull_mode == "front_only" and not front_face:
++        return None
++    if cull_mode == "back_only" and front_face:
++        return None
++    t = _fdot3(_fsub3(p0, o), n) / denom
++    if t < Fraction(ray.t_min) or t > Fraction(ray.t_max):
++        return None
++    hit = (o[0] + t * d[0], o[1] + t * d[1], o[2] + t * d[2])
++    for a, b in ((p0, p1), (p1, p2), (p2, p0)):
++        if _fdot3(_fcross3(_fsub3(b, a), _fsub3(hit, a)), n) < 0:
++            return None
++    return t, front_face
++
++
++def validate_visit_order(visit_order: Sequence[Any] | None, triangle_count: int) -> list[int]:
++    """Require exact permutation covering [0, triangle_count) with zero omissions/dupes/negatives."""
++    _req(type(triangle_count) is int and triangle_count > 0, "EMPTY_TRIANGLES", "triangle_count must be > 0")
++    if visit_order is None:
++        return list(range(triangle_count))
++    _req(isinstance(visit_order, (list, tuple)), "INVALID_VISIT_ORDER", "visit_order must be list/tuple")
++    _req(len(visit_order) > 0, "EMPTY_VISIT_ORDER", "Empty visit_order [] drops real hits (rejected)")
++    _req(len(visit_order) == triangle_count, "INCOMPLETE_VISIT_ORDER",
++         f"visit_order length {len(visit_order)} != triangle_count {triangle_count}")
++    seen = bytearray(triangle_count)
++    out: list[int] = []
++    for pos, raw_idx in enumerate(visit_order):
++        _req(type(raw_idx) is int, "INVALID_VISIT_ORDER", f"visit_order[{pos}] must be strict int, got {raw_idx!r}")
++        _req(0 <= raw_idx < triangle_count, "INVALID_TRIANGLE_INDEX",
++             f"visit_order[{pos}]={raw_idx} out of [0, {triangle_count})")
++        _req(seen[raw_idx] == 0, "DUPLICATE_VISIT_INDEX", f"Duplicate triangle index {raw_idx} in visit_order")
++        seen[raw_idx] = 1
++        out.append(raw_idx)
++    return out
++
++
++def validate_triangles(triangles: Sequence[Triangle]) -> list[Triangle]:
++    _req(isinstance(triangles, (list, tuple)) and len(triangles) > 0, "EMPTY_TRIANGLES", "triangles must be non-empty")
++    seen_faces: set[int] = set()
++    out: list[Triangle] = []
++    for i, t in enumerate(triangles):
++        _req(isinstance(t, Triangle), "INVALID_TRIANGLE", f"triangles[{i}] must be Triangle")
++        tv = Triangle.from_raw(
++            t.face_idx, t.member_id, t.member_index, t.p0, t.p1, t.p2,
++            role=t.role, sem_id=t.sem_id, lod_tier=t.lod_tier,
++        )
++        _req(tv.face_idx not in seen_faces, "DUPLICATE_FACE_INDEX", f"Duplicate face_idx {tv.face_idx}")
++        seen_faces.add(tv.face_idx)
++        out.append(tv)
++    return out
++
++
++def load_verified_triangles(
++    record_dir: Path | str,
++    *,
++    repo_root: Path | str,
++    verify_generator: bool = True,
++) -> tuple[dict[str, Any], LoadedBuffers, list[Triangle]]:
++    """Load real R3 record, verify all 7 buffers/source/generator, extract exact Triangles."""
++    try:
++        record, buffers, _ = validate_record_dir(
++            record_dir,
++            repo_root=repo_root,
++            verify_generator=verify_generator,
++        )
++    except ValidationError as exc:
++        raise HitOrderError(exc.code, str(exc)) from exc
++
++    pos = buffers.position
++    idx = buffers.index
++    tmem = buffers.triangle_member
++    members = record["members"]
++    vcount = len(pos) // 3
++    tcount = len(idx) // 3
++
++    tris: list[Triangle] = []
++    for ti in range(tcount):
++        mi = tmem[ti]
++        _req(0 <= mi < len(members), "INVALID_TRIANGLE_MEMBER", f"triangle_member[{ti}]={mi}")
++        m = members[mi]
++        vs = []
++        for k in range(3):
++            vi = idx[ti * 3 + k]
++            _req(0 <= vi < vcount, "INDEX_OUT_OF_RANGE", f"index[{ti * 3 + k}]={vi} >= {vcount}")
++            vs.append((pos[vi * 3], pos[vi * 3 + 1], pos[vi * 3 + 2]))
++        tris.append(Triangle.from_raw(
++            face_idx=ti,
++            member_id=m["member_id"],
++            member_index=m["member_index"],
++            p0=vs[0], p1=vs[1], p2=vs[2],
++            role=m["role"], sem_id=m["sem_id"], lod_tier=m["lod_tier"],
++        ))
++    return record, buffers, tris
++
++
++def _resolve_ray_closest(
++    ray: Ray,
++    triangles: Sequence[Triangle],
++    order: Sequence[int],
++    *,
++    cull_mode: str,
++    t_eps: Fraction,
++    use_oracle: bool,
++) -> HitRecord | None:
++    """Order-invariant closest-hit selection anchored globally at exact minimum t."""
++    hits: list[tuple[Fraction, bool, Triangle]] = []
++    for pos in order:
++        tri = triangles[pos]
++        if not _ray_aabb_may_hit(ray, tri.lo, tri.hi):
++            continue
++        res = (
++            exact_plane_oriented_edge_oracle(ray, tri, cull_mode)
++            if use_oracle
++            else exact_moller_trumbore(ray, tri, cull_mode)
++        )
++        if res is not None:
++            hits.append((res[0], res[1], tri))
++
++    if not hits:
++        return None
++
++    # Globally anchored minimum: strictly transitive and 100% invariant under all visit orders!
++    t_min = min(h[0] for h in hits)
++    cutoff = t_min + t_eps
++    tie_set = [h for h in hits if h[0] <= cutoff]
++    best_t, best_front, best_tri = min(tie_set, key=lambda h: (h[2].member_id, h[2].face_idx))
++    return HitRecord(
++        ray_id=ray.ray_id,
++        member_id=best_tri.member_id,
++        member_index=best_tri.member_index,
++        face_idx=best_tri.face_idx,
++        role=best_tri.role,
++        sem_id=best_tri.sem_id,
++        lod_tier=best_tri.lod_tier,
++        front_face=best_front,
++        t_exact=best_t,
++        tie_count=len(tie_set),
++    )
++
++
++def trace_closest_hits(
++    rays: Sequence[Ray],
++    triangles: Sequence[Triangle],
++    *,
++    visit_order: Sequence[int] | None = None,
++    packet_size: int = 16,
++    cull_mode: str = "double_sided",
++    t_eps: Any = 0,
++    use_oracle: bool = False,
++) -> dict[str, HitRecord | None]:
++    """Trace packets of rays preserving exact, visit-order-invariant closest hits."""
++    _req(isinstance(rays, (list, tuple)) and len(rays) > 0, "EMPTY_RAY_PACKET", "rays must be non-empty")
++    _req(type(packet_size) is int and packet_size >= 1, "INVALID_PACKET_SIZE", "packet_size must be positive int")
++    mode = _validate_cull_mode(cull_mode)
++    eps = _validate_t_eps(t_eps)
++    valid_tris = validate_triangles(triangles)
++    order = validate_visit_order(visit_order, len(valid_tris))
++
++    valid_rays: list[Ray] = []
++    seen_rids: set[str] = set()
++    for i, r in enumerate(rays):
++        _req(isinstance(r, Ray), "INVALID_RAY", f"rays[{i}] must be Ray")
++        rv = Ray.from_raw(r.ray_id, r.origin, r.direction, r.t_min, r.t_max)
++        _req(rv.ray_id not in seen_rids, "DUPLICATE_RAY_ID", f"Duplicate ray_id {rv.ray_id!r}")
++        seen_rids.add(rv.ray_id)
++        valid_rays.append(rv)
++
++    results: dict[str, HitRecord | None] = {}
++    for start in range(0, len(valid_rays), packet_size):
++        chunk = valid_rays[start:start + packet_size]
++        for r in chunk:
++            results[r.ray_id] = _resolve_ray_closest(
++                r, valid_tris, order,
++                cull_mode=mode, t_eps=eps, use_oracle=use_oracle,
++            )
++    return results

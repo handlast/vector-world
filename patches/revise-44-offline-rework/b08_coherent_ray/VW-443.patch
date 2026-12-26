@@ -1,0 +1,741 @@
+diff --git a/docs/research/VW-443-COHERENT-RAY.md b/docs/research/VW-443-COHERENT-RAY.md
+new file mode 100644
+index 0000000..028f994
+--- /dev/null
++++ b/docs/research/VW-443-COHERENT-RAY.md
+@@ -0,0 +1,36 @@
++# VW-443｜同帧批量观察：多射线包与空间盒保守全未命中判定（REVISE 独立替换补丁）
++
++- **基线提交**：`9b03fe4767bcee809bf2a7d79878bca23d84a215`（`handlast/vector-world`）
++- **状态**：`OFFLINE_PREP`（仅独立离线只读补丁；GPU float32 / 屏幕像素 / 实战运行均为 `WAIT_INPUT`）
++- **补丁说明**：当前环境不含先前邮件 `.patch` 附件，本交付为基于基线 `9b03fe4767bcee809bf2a7d79878bca23d84a215` 的干净、自包含独立替换补丁，零跨任务导入，仅新增 `tools/vw_coherent_ray_443/`、`tests/test_vw_coherent_ray_443.py`、`docs/research/VW-443-COHERENT-RAY.md`。
++- **参考**：Wald, Boulos, Shirley (2007), TOG 26(1), DOI `10.1145/1189762.1206075`。
++
++## 1. 复验缺陷修复（2026-12-25 18:24）
++
++| 复验缺陷 | 修复方案 | 验证结果 |
++| --- | --- | --- |
++| 近零非零方向 `(5e-16, 1, 0)` 从边界外 1 ULP 起 77 个命中漏掉 | 严格区分**真零**（`-0.0` 归一化为 `+0.0` 后 `d == 0.0`）与**任意非零小方向**（`5e-16`、`1e-300`、`5e-324` 绝不当平行零轴裁剪） | `test_review_near_zero_nonzero_direction_1ulp_outside`：77/77 精确命中且零漏剪 |
++| 精确切点 `t=3/5`（盒 `[6,0,-1]..[7,9,1]`）因 `0.6` vs `0.6000000000000001` 误剪 | 每次减法与除法采用 `math.nextafter(..., ±inf)` 外向舍入区间（直除 `(b-o)/d`，不乘 `1/d`），避免舍入收缩区间 | `test_review_exact_grazing_t_three_fifths`：`[3/5, 4/5]` 擦边与 `[3/5, 3/5]` 单点切角均 `MAYBE_HIT` |
++| 有限 `1e308` 溢出及次正规数吹爆 | 中间结果一旦非有限或溢出，自动无缝升级至任意精度 `fractions.Fraction` 精确逐射线回退 | `test_review_extreme_1e308_and_subnormal_no_overflow`：`1e308` 与 `5e-324` 零溢出零漏检 |
++| 空包/混符号/负零/NaN/Inf/反向盒 | 严格 fail-closed 拒绝空包、非有限值、`bool`/`None`、零方向、反向盒、负/反向 `[t_min, t_max]`；混符号或异起点包绝不走包络剪枝，走逐射线精确回退或标 `FALLBACK_PER_RAY` | `test_mixed_sign_and_divergent_origin_fallback_flag`、`test_reject_invalid_inputs_empty_nan_inf_bool_inverted` |
++
++## 2. 实测数据与适用域
++
++- **适用域定理**：对任意有限 IEEE-754 binary64 输入，精确真值由 `Fraction(float)` 定义；快路径外向舍入 + 溢出自动升级 `Fraction` 保证 **0 漏检**（允许保守多查）。不宣称 GPU float32 等价。
++- **1,500 合成对抗反例**：擦边/切角、真零与负零、近零非零方向、盒内端点 `t_min==t_max`、混符号包、非单位方向包，**0 漏检**。
++- **真实 `nw_01` CLI（seed 11, 387 构件 AABB × 16 射线包）**：
++  - `oracle_any_hits=9`，`definite_miss=378`，`maybe_hit=9`，`conservative_false_positive=0`，`false_miss=0`，`exact_escalations=0`
++  - `source_bundle_sha256=2f1341e4ac6e6bbb15a0a94b0d62c11138b11c6f1fd08bdb3ab033ec548a7bb0`
++  - CPU `2153.608 ms`，Wall `2596.61 ms`（含节点采集与 R3 全校验）。
++- 另有真实 `nw_01` 抽样三角 AABB 验证，**0 漏检**。
++
++## 3. 复跑与边界
++
++```sh
++python3 -B -m unittest tests/test_vw_coherent_ray_443.py -v
++python3 -B -m tools.vw_coherent_ray_443
++```
++
++- **已验证**：7/7 单元测试通过。
++- **未验证（`WAIT_INPUT`）**：GPU float32 硬件舍入语义、屏幕渲染、实战运行。
++- **回退**：删除 `tools/vw_coherent_ray_443/`、`tests/test_vw_coherent_ray_443.py`、`docs/research/VW-443-COHERENT-RAY.md`。
+diff --git a/tests/test_vw_coherent_ray_443.py b/tests/test_vw_coherent_ray_443.py
+new file mode 100644
+index 0000000..b7e363e
+--- /dev/null
++++ b/tests/test_vw_coherent_ray_443.py
+@@ -0,0 +1,221 @@
++"""Unit tests for VW-443 conservative ray-packet AABB miss判定."""
++
++from __future__ import annotations
++
++import math
++import random
++import subprocess
++import tempfile
++import unittest
++from fractions import Fraction
++from pathlib import Path
++
++from tools.vw_toolchain.adapters.base import detect_node_binary
++from tools.vw_toolchain.ir_validator import validate_record_dir
++from tools.vw_coherent_ray_443.interval_slab import (
++    AABB,
++    IntervalSlabError,
++    Ray,
++    classify_packet_box,
++    evaluate_packet_vs_boxes,
++    exact_ray_box_intersect,
++)
++
++REPO_ROOT = Path(__file__).resolve().parents[1]
++
++
++class TestVW443IntervalSlab(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls) -> None:
++        cls._td = tempfile.TemporaryDirectory()
++        cls.nw01_dir = Path(cls._td.name) / "nw01"
++        node_bin, _ = detect_node_binary()
++        subprocess.run(
++            [
++                node_bin,
++                str(REPO_ROOT / "tools" / "vw_toolchain" / "capture_building.mjs"),
++                "--repo-root", str(REPO_ROOT),
++                "--out-dir", str(cls.nw01_dir),
++                "--seed", "11",
++                "--count", "1",
++                "--building-id", "nw_01",
++            ],
++            cwd=str(REPO_ROOT),
++            check=True,
++            capture_output=True,
++            text=True,
++        )
++        cls.record, cls.buffers, _ = validate_record_dir(cls.nw01_dir, repo_root=REPO_ROOT)
++
++    @classmethod
++    def tearDownClass(cls) -> None:
++        cls._td.cleanup()
++
++    def test_review_exact_grazing_t_three_fifths(self) -> None:
++        # Exact review regression: box [6, 0, -1] to [7, 9, 1], ray (10, 15, 0) dir (-5, -10, 0)
++        # x = 10 - 5*(3/5) = 7, y = 15 - 10*(3/5) = 9, z = 0 => exact corner tangent at t=3/5!
++        box = AABB.from_raw([6.0, 0.0, -1.0], [7.0, 9.0, 1.0])
++        ray = Ray.from_raw("grazing_3_5", [10.0, 15.0, 0.0], [-5.0, -10.0, 0.0], 0.0, 100.0)
++        hit, t0, t1 = exact_ray_box_intersect(ray, box)
++        self.assertTrue(hit)
++        self.assertEqual(t0, Fraction(3, 5))
++        self.assertEqual(t1, Fraction(4, 5))
++        res = classify_packet_box([ray], box)
++        self.assertEqual(res["verdict"], "MAYBE_HIT")
++        self.assertFalse(res["can_skip_box"])
++
++        # Exact single-point corner tangent: t_enter == t_exit == 3/5 at (7, 9, 0)!
++        ray_pt = Ray.from_raw("tangent_pt_3_5", [10.0, 3.0, 0.0], [-5.0, 10.0, 0.0], 0.0, 100.0)
++        hp, tp0, tp1 = exact_ray_box_intersect(ray_pt, box)
++        self.assertTrue(hp)
++        self.assertEqual(tp0, Fraction(3, 5))
++        self.assertEqual(tp1, Fraction(3, 5))
++        resp = classify_packet_box([ray_pt], box)
++        self.assertEqual(resp["verdict"], "MAYBE_HIT")
++        self.assertFalse(resp["can_skip_box"])
++
++    def test_review_near_zero_nonzero_direction_1ulp_outside(self) -> None:
++        # Exact review regression: direction (5e-16, 1, 0) starting 1 ULP outside x=b_lo.
++        hits_verified = 0
++        for b_lo_x in (1.0, 2.0, 5.0, 6.0, 10.0, -3.0, -12.5):
++            o_x = math.nextafter(b_lo_x, -math.inf)
++            box = AABB.from_raw([b_lo_x, 0.0, -1.0], [b_lo_x + 2.0, 10.0, 1.0])
++            for y_step in range(11):
++                ray = Ray.from_raw(
++                    f"nz_{b_lo_x}_{y_step}",
++                    [o_x, -1.0 + y_step * 0.5, 0.0],
++                    [5e-16, 1.0, 0.0],
++                    0.0,
++                    20.0,
++                )
++                hit, _, _ = exact_ray_box_intersect(ray, box)
++                self.assertTrue(hit, f"Expected exact hit for {ray}")
++                cls_res = classify_packet_box([ray], box)
++                self.assertEqual(cls_res["verdict"], "MAYBE_HIT", f"False miss for near-zero ray {ray}")
++                hits_verified += 1
++        self.assertEqual(hits_verified, 77)
++
++    def test_review_extreme_1e308_and_subnormal_no_overflow(self) -> None:
++        box = AABB.from_raw([1e308, -1e308, -1.0], [1.1e308, 1e308, 1.0])
++        ray_hit = Ray.from_raw("huge", [-1e308, 0.0, 0.0], [1e308, 0.0, 0.0], 0.0, 10.0)
++        hit, _, _ = exact_ray_box_intersect(ray_hit, box)
++        self.assertTrue(hit)
++        res = classify_packet_box([ray_hit], box)
++        self.assertEqual(res["verdict"], "MAYBE_HIT")
++        self.assertTrue(res.get("used_exact_escalation"))
++
++        # Subnormal direction 5e-324 starting 1e-323 outside x=0.0
++        s_box = AABB.from_raw([0.0, 0.0, 0.0], [1.0, 1.0, 1.0])
++        s_ray = Ray.from_raw("subn", [-5e-324, 0.5, 0.5], [5e-324, 0.0, 0.0], 0.0, 10.0)
++        self.assertTrue(exact_ray_box_intersect(s_ray, s_box)[0])
++        self.assertEqual(classify_packet_box([s_ray], s_box)["verdict"], "MAYBE_HIT")
++
++    def test_synthetic_1500_adversarial_counterexamples_zero_false_misses(self) -> None:
++        rng = random.Random(20261225)
++        false_misses = 0
++        oracle_hits = 0
++        for i in range(1500):
++            mode = i % 6
++            if mode == 0:  # grazing edges/corners
++                bx, by, bz = rng.randint(-10, 10), rng.randint(-10, 10), rng.randint(-10, 10)
++                box = AABB.from_raw([bx, by, bz], [bx + 1, by + 2, bz + 3])
++                ox, oy, oz = bx + 4, by + 4, bz + 1
++                dx, dy, dz = -3.0, -2.0, 0.0
++                pkt = [Ray.from_raw(f"g{i}_{j}", [ox, oy, oz], [dx, dy, dz - 0.01 * j], 0.0, 10.0) for j in range(4)]
++            elif mode == 1:  # true zero & negative zero parallel rays
++                box = AABB.from_raw([-1.0, -1.0, -1.0], [1.0, 1.0, 1.0])
++                ox = rng.choice([-1.0, 0.0, 1.0, -1.0001, 1.0001, math.nextafter(-1.0, -math.inf)])
++                pkt = [Ray.from_raw(f"z{i}", [ox, -5.0, -0.0], [-0.0, 1.0, 0.0], 0.0, 20.0)]
++            elif mode == 2:  # near-zero non-zero directions
++                box = AABB.from_raw([0.0, 0.0, 0.0], [2.0, 2.0, 2.0])
++                ox = math.nextafter(0.0, -math.inf) if i % 2 else -1e-15
++                eps = rng.choice([5e-16, 1e-15, 1e-12, 1e-30, 1e-200])
++                pkt = [Ray.from_raw(f"nz{i}_{j}", [ox, -1.0, 1.0], [eps * (j + 1), 1.0, 0.0], 0.0, 100.0) for j in range(3)]
++            elif mode == 3:  # inside box + endpoint t_min == t_max
++                box = AABB.from_raw([-5.0, -5.0, -5.0], [5.0, 5.0, 5.0])
++                pkt = [Ray.from_raw(f"in{i}", [0.0, 0.0, 0.0], [rng.uniform(0.1, 2.0), rng.uniform(0.1, 2.0), 0.0], 0.0, 0.0)]
++            elif mode == 4:  # mixed-sign rays (must never falsely prune!)
++                box = AABB.from_raw([1.0, -1.0, -1.0], [3.0, 1.0, 1.0])
++                pkt = [
++                    Ray.from_raw(f"m{i}_a", [0.0, 0.0, 0.0], [-1.0, 0.0, 0.0], 0.0, 10.0),
++                    Ray.from_raw(f"m{i}_b", [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 0.0, 10.0),
++                ]
++            else:  # non-unit random same-sign bundle
++                box = AABB.from_raw([rng.uniform(-4, 4), rng.uniform(-4, 4), rng.uniform(-4, 4)], [6.0, 6.0, 6.0])
++                pkt = [
++                    Ray.from_raw(
++                        f"u{i}_{j}",
++                        [-5.0, -5.0, -5.0],
++                        [rng.uniform(0.01, 5.0), rng.uniform(0.01, 5.0), rng.uniform(0.01, 5.0)],
++                        0.0,
++                        30.0,
++                    )
++                    for j in range(4)
++                ]
++            res = classify_packet_box(pkt, box)
++            exact_hit = any(exact_ray_box_intersect(r, box)[0] for r in pkt)
++            if exact_hit:
++                oracle_hits += 1
++            if res["verdict"] == "DEFINITE_MISS" and exact_hit:
++                false_misses += 1
++        self.assertGreater(oracle_hits, 500)
++        self.assertEqual(false_misses, 0)
++
++    def test_mixed_sign_and_divergent_origin_fallback_flag(self) -> None:
++        box = AABB.from_raw([1.0, -1.0, -1.0], [3.0, 1.0, 1.0])
++        mixed = [
++            Ray.from_raw("a", [0.0, 0.0, 0.0], [-1.0, 0.0, 0.0], 0.0, 10.0),
++            Ray.from_raw("b", [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 0.0, 10.0),
++        ]
++        res = classify_packet_box(mixed, box, allow_fallback_exact=False)
++        self.assertEqual(res["verdict"], "FALLBACK_PER_RAY")
++        self.assertFalse(res["can_skip_box"])
++
++    def test_real_nw01_member_and_triangle_aabbs_zero_false_misses(self) -> None:
++        member_boxes = [AABB.from_raw(m["baked_aabb"]["lo"], m["baked_aabb"]["hi"]) for m in self.record["members"]]
++        pos = self.buffers.position
++        idx = self.buffers.index
++        tri_boxes = []
++        for ti in range(len(idx) // 3):
++            xs = [pos[idx[ti * 3 + k] * 3] for k in range(3)]
++            ys = [pos[idx[ti * 3 + k] * 3 + 1] for k in range(3)]
++            zs = [pos[idx[ti * 3 + k] * 3 + 2] for k in range(3)]
++            tri_boxes.append(AABB.from_raw((min(xs), min(ys), min(zs)), (max(xs), max(ys), max(zs))))
++
++        pkt_front = [
++            Ray.from_raw(f"f{i}", (-19.5, 10.0, 20.0), (0.01 * (i - 3), 0.005 * (i % 4), -1.0), 0.1, 100.0)
++            for i in range(16)
++        ]
++        res_m = evaluate_packet_vs_boxes(pkt_front, member_boxes)
++        self.assertEqual(res_m["false_miss"], 0)
++        self.assertGreater(res_m["oracle_any_hits"], 0)
++        self.assertGreater(res_m["definite_miss"], 0)
++
++        # Sample triangle AABBs across nw_01 (macro + detail)
++        res_t = evaluate_packet_vs_boxes(pkt_front, tri_boxes[::10])
++        self.assertEqual(res_t["false_miss"], 0)
++
++    def test_reject_invalid_inputs_empty_nan_inf_bool_inverted(self) -> None:
++        box = AABB.from_raw([0.0, 0.0, 0.0], [1.0, 1.0, 1.0])
++        with self.assertRaises(IntervalSlabError) as c1:
++            classify_packet_box([], box)
++        self.assertEqual(c1.exception.code, "EMPTY_PACKET")
++
++        for bad in (math.nan, math.inf, -math.inf, True, None, "0"):
++            with self.assertRaises(IntervalSlabError):
++                Ray.from_raw("bad", [bad, 0.0, 0.0], [1.0, 0.0, 0.0])
++            with self.assertRaises(IntervalSlabError):
++                AABB.from_raw([bad, 0.0, 0.0], [1.0, 1.0, 1.0])
++
++        with self.assertRaises(IntervalSlabError):
++            AABB.from_raw([2.0, 0.0, 0.0], [1.0, 1.0, 1.0])
++        with self.assertRaises(IntervalSlabError):
++            Ray.from_raw("zero", [0.0, 0.0, 0.0], [-0.0, 0.0, -0.0])
++        with self.assertRaises(IntervalSlabError):
++            Ray.from_raw("badt", [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 5.0, 1.0)
++        with self.assertRaises(IntervalSlabError):
++            Ray.from_raw("negt", [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], -1.0, 1.0)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/vw_coherent_ray_443/__init__.py b/tools/vw_coherent_ray_443/__init__.py
+new file mode 100644
+index 0000000..235538b
+--- /dev/null
++++ b/tools/vw_coherent_ray_443/__init__.py
+@@ -0,0 +1,12 @@
++"""VW-443: Conservative ray-packet vs AABB miss testing (offline read-only).
++
++Two-stage mathematically conservative design:
++1. Outward-rounded IEEE-754 interval slab using math.nextafter(..., +-inf).
++2. Automatic exact fractions.Fraction escalation on overflow/underflow/extreme
++   regimes and independent exact Fraction per-ray slab oracle.
++
++Zero false misses on finite IEEE-754 binary64 inputs. GPU float32: WAIT_INPUT.
++"""
++
++SCHEMA = "vw-coherent-ray-interval-packet-miss-v1"
++SCHEMA_VERSION = 1
+diff --git a/tools/vw_coherent_ray_443/__main__.py b/tools/vw_coherent_ray_443/__main__.py
+new file mode 100644
+index 0000000..ee32328
+--- /dev/null
++++ b/tools/vw_coherent_ray_443/__main__.py
+@@ -0,0 +1,71 @@
++"""CLI runner for VW-443 conservative packet-box miss verification on real nw_01."""
++
++from __future__ import annotations
++
++import argparse
++import json
++import subprocess
++import tempfile
++from pathlib import Path
++from time import perf_counter_ns, process_time_ns
++
++from tools.vw_toolchain.adapters.base import detect_node_binary
++from tools.vw_toolchain.ir_validator import validate_record_dir
++
++from . import SCHEMA, SCHEMA_VERSION
++from .interval_slab import AABB, Ray, evaluate_packet_vs_boxes
++
++
++def main() -> int:
++    ap = argparse.ArgumentParser(description="VW-443 conservative interval packet-box miss check")
++    ap.add_argument("--repo-root", default=".")
++    ap.add_argument("--seed", type=int, default=11)
++    ap.add_argument("--building-id", default="nw_01")
++    args = ap.parse_args()
++
++    repo = Path(args.repo_root).resolve()
++    node_bin, _ = detect_node_binary()
++    cpu0, wall0 = process_time_ns(), perf_counter_ns()
++
++    with tempfile.TemporaryDirectory() as td:
++        out_dir = Path(td) / "nw01"
++        subprocess.run(
++            [
++                node_bin,
++                str(repo / "tools" / "vw_toolchain" / "capture_building.mjs"),
++                "--repo-root", str(repo),
++                "--out-dir", str(out_dir),
++                "--seed", str(args.seed),
++                "--count", "1",
++                "--building-id", args.building_id,
++            ],
++            cwd=str(repo),
++            check=True,
++            capture_output=True,
++            text=True,
++        )
++        record, _, r3 = validate_record_dir(out_dir, repo_root=repo)
++        boxes = [AABB.from_raw(m["baked_aabb"]["lo"], m["baked_aabb"]["hi"]) for m in record["members"]]
++        packet = [
++            Ray.from_raw(f"r{i}", (-19.5, 10.0, 20.0), (0.01 * (i - 3), 0.005 * (i % 4), -1.0), 0.1, 100.0)
++            for i in range(16)
++        ]
++        res = evaluate_packet_vs_boxes(packet, boxes)
++        out = {
++            "schema": SCHEMA,
++            "schema_version": SCHEMA_VERSION,
++            "source_bundle_sha256": record["source_bundle_sha256"],
++            "building_id": record["building_id"],
++            "member_count": r3["member_count"],
++            "evaluation": res,
++            "cpu_ms": round((process_time_ns() - cpu0) / 1e6, 3),
++            "wall_ms": round((perf_counter_ns() - wall0) / 1e6, 3),
++            "gpu_verified": "WAIT_INPUT",
++            "live_playtest": "WAIT_INPUT",
++        }
++        print(json.dumps(out, indent=2))
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/vw_coherent_ray_443/interval_slab.py b/tools/vw_coherent_ray_443/interval_slab.py
+new file mode 100644
+index 0000000..346c677
+--- /dev/null
++++ b/tools/vw_coherent_ray_443/interval_slab.py
+@@ -0,0 +1,371 @@
++"""Conservative ray-packet AABB miss test with outward-rounded intervals and exact Fraction oracle.
++
++Key invariants (fixing 2026-12-25 18:24 review defects):
++- True zero (d == 0.0, after normalizing -0.0 -> +0.0) is strictly distinguished from
++  near-zero non-zero directions (e.g. 5e-16, 1e-300, 5e-324). Non-zero tiny directions
++  are NEVER treated as parallel!
++- Every IEEE-754 fast-path subtraction and division is outward-rounded with math.nextafter
++  to +-inf, preventing false misses on exact grazing hits (e.g. t=3/5, 0.6 vs 0.6000000000000001).
++- Any non-finite intermediate (e.g. 1e308 overflow or subnormal division overflow) escalates
++  transparently to exact arbitrary-precision fractions.Fraction arithmetic.
++- Non-finite inputs (NaN/Inf), bools, None, inverted boxes, inverted/negative t intervals,
++  and empty packets are rejected fail-closed.
++- Mixed-sign packets and divergent-origin packets never use unsafe envelope pruning; they
++  report FALLBACK_PER_RAY (and can run the exact per-ray oracle directly).
++"""
++
++from __future__ import annotations
++
++import math
++from dataclasses import dataclass
++from fractions import Fraction
++from typing import Any, Sequence
++
++
++class IntervalSlabError(ValueError):
++    """Structured fail-closed input error."""
++
++    def __init__(self, code: str, message: str) -> None:
++        self.code = code
++        super().__init__(f"{code}: {message}")
++
++
++def _req(cond: bool, code: str, message: str) -> None:
++    if not cond:
++        raise IntervalSlabError(code, message)
++
++
++def _norm_finite_float(v: Any, code: str, label: str) -> float:
++    _req(type(v) in (int, float), code, f"{label} must be int/float (got {type(v).__name__}: {v!r})")
++    f = float(v)
++    _req(math.isfinite(f), code, f"{label} must be finite (got {v!r})")
++    # Normalize -0.0 to +0.0 so sign classification cannot diverge on signed zero.
++    return 0.0 if f == 0.0 else f
++
++
++def _check_exact_int_not_lost(v: Any, code: str, label: str) -> float:
++    """Reject ints that silently overflow float64."""
++    _req(type(v) in (int, float), code, f"{label} must be int/float (got {type(v).__name__})")
++    if type(v) is int:
++        try:
++            f = float(v)
++        except OverflowError as exc:
++            raise IntervalSlabError(code, f"{label} overflows binary64") from exc
++        _req(math.isfinite(f), code, f"{label} overflows binary64")
++        return 0.0 if f == 0.0 else f
++    return _norm_finite_float(v, code, label)
++
++
++@dataclass(frozen=True)
++class Ray:
++    ray_id: str
++    origin: tuple[float, float, float]
++    direction: tuple[float, float, float]
++    t_min: float = 0.0
++    t_max: float = 1e6
++
++    @staticmethod
++    def from_raw(
++        ray_id: str,
++        origin: Sequence[Any],
++        direction: Sequence[Any],
++        t_min: Any = 0.0,
++        t_max: Any = 1e6,
++    ) -> "Ray":
++        _req(type(ray_id) is str and len(ray_id) > 0, "INVALID_RAY_ID", f"Invalid ray_id: {ray_id!r}")
++        _req(isinstance(origin, (list, tuple)) and len(origin) == 3, "INVALID_ORIGIN", "origin must have length 3")
++        _req(isinstance(direction, (list, tuple)) and len(direction) == 3, "INVALID_DIR", "direction must have length 3")
++        o = tuple(_check_exact_int_not_lost(origin[i], "NONFINITE_ORIGIN", f"origin[{i}]") for i in range(3))
++        d = tuple(_check_exact_int_not_lost(direction[i], "NONFINITE_DIR", f"direction[{i}]") for i in range(3))
++        _req(not (d[0] == 0.0 and d[1] == 0.0 and d[2] == 0.0), "ZERO_RAY_DIR", "direction cannot be zero vector")
++        tn = _check_exact_int_not_lost(t_min, "INVALID_T_INTERVAL", "t_min")
++        tx = _check_exact_int_not_lost(t_max, "INVALID_T_INTERVAL", "t_max")
++        _req(0.0 <= tn <= tx, "INVALID_T_INTERVAL", f"Require 0 <= t_min <= t_max, got [{tn}, {tx}]")
++        return Ray(ray_id=ray_id, origin=o, direction=d, t_min=tn, t_max=tx)  # type: ignore[arg-type]
++
++
++@dataclass(frozen=True)
++class AABB:
++    lo: tuple[float, float, float]
++    hi: tuple[float, float, float]
++
++    @staticmethod
++    def from_raw(lo: Sequence[Any], hi: Sequence[Any]) -> "AABB":
++        _req(isinstance(lo, (list, tuple)) and len(lo) == 3, "INVALID_BOX", "lo must have length 3")
++        _req(isinstance(hi, (list, tuple)) and len(hi) == 3, "INVALID_BOX", "hi must have length 3")
++        l = tuple(_check_exact_int_not_lost(lo[i], "NONFINITE_BOX", f"lo[{i}]") for i in range(3))
++        h = tuple(_check_exact_int_not_lost(hi[i], "NONFINITE_BOX", f"hi[{i}]") for i in range(3))
++        for ax in range(3):
++            _req(l[ax] <= h[ax], "INVERTED_BOX", f"Box lo[{ax}]={l[ax]} > hi[{ax}]={h[ax]}")
++        return AABB(lo=l, hi=h)  # type: ignore[arg-type]
++
++
++def validate_packet(rays: Sequence[Ray]) -> list[Ray]:
++    _req(isinstance(rays, (list, tuple)) and len(rays) > 0, "EMPTY_PACKET", "Ray packet must be non-empty")
++    out: list[Ray] = []
++    seen: set[str] = set()
++    for i, r in enumerate(rays):
++        _req(isinstance(r, Ray), "INVALID_RAY", f"rays[{i}] must be Ray instance")
++        # Re-validate raw attributes defensively in case object was constructed bypassing from_raw.
++        rv = Ray.from_raw(r.ray_id, r.origin, r.direction, r.t_min, r.t_max)
++        _req(rv.ray_id not in seen, "DUPLICATE_RAY_ID", f"Duplicate ray_id {rv.ray_id!r}")
++        seen.add(rv.ray_id)
++        out.append(rv)
++    return out
++
++
++def validate_box(box: AABB) -> AABB:
++    _req(isinstance(box, AABB), "INVALID_BOX", "box must be AABB instance")
++    return AABB.from_raw(box.lo, box.hi)
++
++
++def _outward_sub(a_lo: float, a_hi: float, b_lo: float, b_hi: float) -> tuple[float, float] | None:
++    """Compute outward-rounded interval [a_lo, a_hi] - [b_lo, b_hi], or None on overflow."""
++    try:
++        lo_raw = a_lo - b_hi
++        hi_raw = a_hi - b_lo
++    except OverflowError:
++        return None
++    if not (math.isfinite(lo_raw) and math.isfinite(hi_raw)):
++        return None
++    lo = math.nextafter(lo_raw, -math.inf)
++    hi = math.nextafter(hi_raw, math.inf)
++    if not (math.isfinite(lo) and math.isfinite(hi)):
++        return None
++    return (0.0 if lo == 0.0 else lo, 0.0 if hi == 0.0 else hi)
++
++
++def _outward_div_nonzero(num_lo: float, num_hi: float, d_lo: float, d_hi: float) -> tuple[float, float] | None:
++    """Compute outward-rounded interval [num_lo, num_hi] / [d_lo, d_hi] when 0 not in [d_lo, d_hi]."""
++    assert d_lo > 0.0 or d_hi < 0.0
++    try:
++        qs = (num_lo / d_lo, num_lo / d_hi, num_hi / d_lo, num_hi / d_hi)
++    except (OverflowError, ZeroDivisionError):
++        return None
++    if not all(math.isfinite(q) for q in qs):
++        return None
++    qmin = math.nextafter(min(qs), -math.inf)
++    qmax = math.nextafter(max(qs), math.inf)
++    if not (math.isfinite(qmin) and math.isfinite(qmax)):
++        return None
++    return (qmin, qmax)
++
++
++def exact_ray_box_intersect(ray: Ray, box: AABB) -> tuple[bool, Fraction | None, Fraction | None]:
++    """Independent exact rational (fractions.Fraction) slab oracle for finite IEEE-754 binary64.
++
++    Returns (hit, t_enter, t_exit) clipped to [ray.t_min, ray.t_max].
++    Zero approximations: handles 5e-16 near-zero directions, 1e308 extreme coords,
++    subnormal directions, exact grazing edge/corner touches (e.g. t=3/5), inside-box rays,
++    and non-unit directions identically.
++    """
++    r = Ray.from_raw(ray.ray_id, ray.origin, ray.direction, ray.t_min, ray.t_max)
++    b = validate_box(box)
++
++    t_enter = Fraction(r.t_min)
++    t_exit = Fraction(r.t_max)
++
++    for ax in range(3):
++        o = Fraction(r.origin[ax])
++        d = Fraction(r.direction[ax])
++        lo = Fraction(b.lo[ax])
++        hi = Fraction(b.hi[ax])
++
++        if d == 0:
++            # Exact true zero: ray never moves along this axis.
++            if o < lo or o > hi:
++                return False, None, None
++            continue
++
++        t0 = (lo - o) / d
++        t1 = (hi - o) / d
++        if t0 > t1:
++            t0, t1 = t1, t0
++        if t0 > t_enter:
++            t_enter = t0
++        if t1 < t_exit:
++            t_exit = t1
++        if t_enter > t_exit:
++            return False, None, None
++
++    return True, t_enter, t_exit
++
++
++def _exact_packet_box_fallback(rays: list[Ray], box: AABB) -> dict[str, Any]:
++    """Exact rational per-ray fallback when packet envelope overflows or is non-homogeneous."""
++    any_hit = False
++    hits: list[bool] = []
++    for r in rays:
++        h, _, _ = exact_ray_box_intersect(r, box)
++        hits.append(h)
++        if h:
++            any_hit = True
++    return {
++        "verdict": "MAYBE_HIT" if any_hit else "DEFINITE_MISS",
++        "path": "EXACT_FRACTION_FALLBACK",
++        "can_skip_box": not any_hit,
++        "any_hit_exact": any_hit,
++        "per_ray_hits": hits,
++    }
++
++
++def classify_packet_box(
++    rays: Sequence[Ray],
++    box: AABB,
++    *,
++    allow_fallback_exact: bool = True,
++) -> dict[str, Any]:
++    """Conservatively classify a ray packet against an AABB.
++
++    Verdicts:
++    - "DEFINITE_MISS": provably NO ray in the packet intersects the box over its [t_min, t_max].
++    - "MAYBE_HIT": at least one ray MAY intersect (never claimed as a true hit!).
++    - "FALLBACK_PER_RAY": packet is heterogeneous (mixed signs or divergent origins) and
++      allow_fallback_exact=False; caller MUST evaluate per ray.
++
++    Guarantee: 0 false misses across all finite IEEE-754 binary64 inputs.
++    """
++    valid_rays = validate_packet(rays)
++    valid_box = validate_box(box)
++
++    o0 = valid_rays[0].origin
++    same_origin = all(r.origin == o0 for r in valid_rays)
++
++    # Check per-axis direction intervals & sign uniformity.
++    d_lo = [min(r.direction[ax] for r in valid_rays) for ax in range(3)]
++    d_hi = [max(r.direction[ax] for r in valid_rays) for ax in range(3)]
++    # Mixed sign means strictly opposite signs OR mixing zero with non-zero.
++    # For zero-only axis (d_lo == d_hi == 0.0) we have exact parallel slab test.
++    mixed_sign = any(
++        (d_lo[ax] < 0.0 and d_hi[ax] > 0.0)
++        or (d_lo[ax] == 0.0 and d_hi[ax] > 0.0)
++        or (d_lo[ax] < 0.0 and d_hi[ax] == 0.0)
++        for ax in range(3)
++    )
++
++    if not same_origin or mixed_sign:
++        if allow_fallback_exact:
++            res = _exact_packet_box_fallback(valid_rays, valid_box)
++            res["fallback_reason"] = (
++                "divergent_origins" if not same_origin else ""
++            ) + ("," if (not same_origin and mixed_sign) else "") + (
++                "mixed_direction_signs" if mixed_sign else ""
++            )
++            return res
++        return {
++            "verdict": "FALLBACK_PER_RAY",
++            "path": "NON_HOMOGENEOUS_PACKET",
++            "can_skip_box": False,
++            "fallback_reason": (
++                ("divergent_origins" if not same_origin else "")
++                + ("," if (not same_origin and mixed_sign) else "")
++                + ("mixed_direction_signs" if mixed_sign else "")
++            ),
++        }
++
++    # Homogeneous origin & uniform per-axis sign: outward-rounded IEEE-754 interval slab!
++    t_enter_lo = min(r.t_min for r in valid_rays)
++    t_exit_hi = max(r.t_max for r in valid_rays)
++    used_exact_escalation = False
++
++    for ax in range(3):
++        ox = o0[ax]
++        blo = valid_box.lo[ax]
++        bhi = valid_box.hi[ax]
++
++        if d_lo[ax] == 0.0 and d_hi[ax] == 0.0:
++            # EXACT true zero on ALL rays in packet: zero approximation.
++            if ox < blo or ox > bhi:
++                return {
++                    "verdict": "DEFINITE_MISS",
++                    "path": "FAST_INTERVAL_EXACT_ZERO_AXIS",
++                    "can_skip_box": True,
++                    "prune_axis": ax,
++                    "used_exact_escalation": False,
++                }
++            continue
++
++        # Non-zero uniform sign (either d_lo > 0 or d_hi < 0). Tiny non-zero like 5e-16 stays here!
++        num = _outward_sub(blo, bhi, ox, ox)
++        if num is None:
++            used_exact_escalation = True
++            break
++        ti = _outward_div_nonzero(num[0], num[1], d_lo[ax], d_hi[ax])
++        if ti is None:
++            used_exact_escalation = True
++            break
++
++        if ti[0] > t_enter_lo:
++            t_enter_lo = ti[0]
++        if ti[1] < t_exit_hi:
++            t_exit_hi = ti[1]
++
++        if t_enter_lo > t_exit_hi:
++            return {
++                "verdict": "DEFINITE_MISS",
++                "path": "FAST_INTERVAL_OUTWARD_ROUNDED",
++                "can_skip_box": True,
++                "prune_axis": ax,
++                "t_enter_lo": t_enter_lo,
++                "t_exit_hi": t_exit_hi,
++                "used_exact_escalation": False,
++            }
++
++    if used_exact_escalation:
++        # Overflow or subnormal blowup (e.g. 1e308 coords or 5e-324 dir): exact Fraction per-ray!
++        res = _exact_packet_box_fallback(valid_rays, valid_box)
++        res["fallback_reason"] = "interval_overflow_or_subnormal"
++        res["used_exact_escalation"] = True
++        return res
++
++    return {
++        "verdict": "MAYBE_HIT",
++        "path": "FAST_INTERVAL_OUTWARD_ROUNDED",
++        "can_skip_box": False,
++        "t_enter_lo": t_enter_lo,
++        "t_exit_hi": t_exit_hi,
++        "used_exact_escalation": False,
++    }
++
++
++def evaluate_packet_vs_boxes(
++    rays: Sequence[Ray],
++    boxes: Sequence[AABB],
++) -> dict[str, Any]:
++    """Compare conservative packet classifier against independent exact Fraction oracle."""
++    valid_rays = validate_packet(rays)
++    valid_boxes = [validate_box(b) for b in boxes]
++
++    definite_miss = 0
++    maybe_hit = 0
++    conservative_false_positive = 0
++    false_miss = 0
++    exact_escalations = 0
++    oracle_any_hits = 0
++
++    for b in valid_boxes:
++        pred = classify_packet_box(valid_rays, b, allow_fallback_exact=True)
++        if pred.get("used_exact_escalation"):
++            exact_escalations += 1
++        oracle_hit = any(exact_ray_box_intersect(r, b)[0] for r in valid_rays)
++        if oracle_hit:
++            oracle_any_hits += 1
++        if pred["verdict"] == "DEFINITE_MISS":
++            definite_miss += 1
++            if oracle_hit:
++                false_miss += 1
++        else:
++            maybe_hit += 1
++            if not oracle_hit:
++                conservative_false_positive += 1
++
++    return {
++        "box_count": len(valid_boxes),
++        "ray_count": len(valid_rays),
++        "oracle_any_hits": oracle_any_hits,
++        "definite_miss": definite_miss,
++        "maybe_hit": maybe_hit,
++        "conservative_false_positive": conservative_false_positive,
++        "false_miss": false_miss,
++        "exact_escalations": exact_escalations,
++    }

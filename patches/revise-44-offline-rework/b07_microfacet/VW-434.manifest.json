@@ -1,0 +1,44 @@
+{
+  "task": "VW-434",
+  "baseline_commit": "10a9fb36c11c9680e0d15a9a3065eeae7227d437",
+  "baseline_tree": "77e8153db50ebd29e1e8df15560552b031bc1dcd",
+  "candidate_tree": "96b5bc1029009e1a62c0b3fa181d24704f4fd25c",
+  "patch_file": "VW-434.patch",
+  "patch_bytes": 82943,
+  "patch_sha256": "b79cc638e60ecee5271030b18a3d7c819417b247e12c5efcdf5929edf8caf947",
+  "apply_check": "PASS",
+  "applied_tree_match": true,
+  "existing_files_modified": 0,
+  "files": [
+    {
+      "path": "docs/research/VW-434-MICROFACET.md",
+      "bytes": 5900,
+      "sha256": "1cd9e64647f3c6ad7ac6c15325140434e6f6c33b8ba897fb780f427b321c4c8a"
+    },
+    {
+      "path": "tests/test_vw_microfacet_434.py",
+      "bytes": 9100,
+      "sha256": "9341747a07b9914d5f38b8f75f04048078a35b3d2213d2062f78e9565222a199"
+    },
+    {
+      "path": "tools/vw_microfacet_434/__init__.py",
+      "bytes": 865,
+      "sha256": "d5d62ff6ccbd9dcbae6af5051de741af468798dd8cb7339b0fa2e946d8d714f9"
+    },
+    {
+      "path": "tools/vw_microfacet_434/__main__.py",
+      "bytes": 1268,
+      "sha256": "a1c64cf7f85c5f478f3de50f884a2265687fe7897979f2161bede9a316214108"
+    },
+    {
+      "path": "tools/vw_microfacet_434/audit.py",
+      "bytes": 42964,
+      "sha256": "81f5ae8575d136281907e047e1b516a714bbfd5241f08a440a85dba97703c3a7"
+    },
+    {
+      "path": "tools/vw_microfacet_434/capture.mjs",
+      "bytes": 19941,
+      "sha256": "d9eebf0ff1b20e99dbd84e79ba23963bfbea494f1800ecb2f552d33530f33328"
+    }
+  ]
+}

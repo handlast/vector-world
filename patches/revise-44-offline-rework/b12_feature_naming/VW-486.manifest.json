@@ -1,0 +1,49 @@
+{
+  "task": "VW-486",
+  "baseline_commit": "9b03fe4767bcee809bf2a7d79878bca23d84a215",
+  "baseline_tree": "0738805e6b949020a3b9575502c6ccff714609ed",
+  "candidate_tree": "e2c5851178319d319d9e1f543af27c21d549147e",
+  "patch_file": "VW-486.patch",
+  "patch_bytes": 97372,
+  "patch_sha256": "32998c030219cc51a6fd1e7bbb2630ce0cc1cdef84688c51da08e69230d2edc7",
+  "apply_check": "PASS",
+  "applied_tree_match": true,
+  "existing_files_modified": 0,
+  "files": [
+    {
+      "path": "docs/research/VW-486-FEATURE-NAMING.md",
+      "bytes": 11011,
+      "sha256": "9ac3c86add55844a391ee364b6cb631dcb247612dbc4a25198ce0cd0374f2552"
+    },
+    {
+      "path": "tests/test_vw_feature_naming_486.py",
+      "bytes": 13319,
+      "sha256": "bb47d3ad75c1f357ae71a2dd037b1ad50067ad810b683a3b0b32d57855fb8480"
+    },
+    {
+      "path": "tools/vw_feature_naming_486/__init__.py",
+      "bytes": 1214,
+      "sha256": "9fa08b2093afa5b6a01f8b31ea4303603cee5847942cd138e2258fdd51e4b6a8"
+    },
+    {
+      "path": "tools/vw_feature_naming_486/__main__.py",
+      "bytes": 157,
+      "sha256": "78aa1230ae0d287ec2bc802fd092793825dd2c1beae4e9600a9bbcbdde3e20a3"
+    },
+    {
+      "path": "tools/vw_feature_naming_486/face_model.py",
+      "bytes": 41852,
+      "sha256": "454e0dbbf75507dbdc750acca55c8c315846a8869a2b3eda22a0ef0638d7e7b4"
+    },
+    {
+      "path": "tools/vw_feature_naming_486/runner.py",
+      "bytes": 18985,
+      "sha256": "b798d94d559a6182590d763baa633f90b9a6d6ab2f56a88df91336547c9c0ac5"
+    },
+    {
+      "path": "tools/vw_feature_naming_486/tessellation.py",
+      "bytes": 7311,
+      "sha256": "b96243dfcd974f1f39537c5cccd38889b1297d46f4aa8158fc2dc7027c734e60"
+    }
+  ]
+}

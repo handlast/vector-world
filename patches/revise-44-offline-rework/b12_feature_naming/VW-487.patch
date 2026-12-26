@@ -1,0 +1,1655 @@
+diff --git a/docs/research/VW-487-FEATURE-NAMING.md b/docs/research/VW-487-FEATURE-NAMING.md
+new file mode 100644
+index 0000000..818f025
+--- /dev/null
++++ b/docs/research/VW-487-FEATURE-NAMING.md
+@@ -0,0 +1,85 @@
++# VW-487｜持久参数特征身份与向量编译：眼睛观察与编译器编辑的两类身份消费合同（离线复工候选）
++
++状态：`OFFLINE_PREP_PASS`（仅离线候选补丁，禁止直接合入生产；GPU/浏览器/实机/联机均为 `WAIT_INPUT`）。
++固定产品基线：`9b03fe4767bcee809bf2a7d79878bca23d84a215`（`handlast/vector-world`），tree `0738805e6b949020a3b9575502c6ccff714609ed`。
++
++> **附件说明**：本环境未提供先前邮件中的 `.patch` 附件。本交付为基于上述固定基线 `9b03fe4767bcee809bf2a7d79878bca23d84a215` 独立重建的纯文本离线替代补丁（仅新增 `tools/vw_feature_naming_487/`、`tests/test_vw_feature_naming_487.py`、`docs/research/VW-487-FEATURE-NAMING.md`，零改动现有文件，零跨包引用）。
++
++## 1. 文献来源与范围边界
++
++- 借鉴来源：Rafael Bidarra, Paulos J. Nyirenda, Willem F. Bronsvoort (2005), *A Feature-Based Solution to the Persistent Naming Problem*, Computer-Aided Design and Applications 2(1–4):517–526，DOI `10.1080/16864360.2005.10738401`。借鉴区分瞬时边界引用与参数特征名称、显式处理多义性；不复制论文代码图，不宣称引擎实现 CAD 内核。
++- 两类合同严格隔离：
++  1. `ExactFrameReference`（`EyeObservationConsumer`）：瞬时帧本地只读引用（`identity_scope="frame-local"`、`may_write_authoritative=False`），绑定 `world_id`/`building_id`/`scene_revision`/`capture_serial`/`source_bundle_sha256`/`member_id`/`member_index`/`face_name`/`triangle_index`/`anchor_point`/`anchor_normal`/`material_role`/`sem_id`。返回不可变 `MappingProxyType`，明确标注 `pixels`/`occlusion`/`walkability = "unknown"`；同散列不同 `capture_serial` 判为不同观测事件。
++  2. `ParametricFeatureReference`（`CompilerEditConsumer`）：仅离线 dry-run 解析（`may_write_production=False`），要求 `origin_kind` 非观测来源（拒绝 `eye`/`display`/`observation`/`render_batch`/`typed_shape_eye`）、严格 `author_authorized is True`、合法 `authorization_token`、精确 `authored_revision`/`authored_seed`/`source_bundle_sha256`，且 `expected_anchor_point`/`expected_anchor_normal` 必填并有限。
++
++## 2. 2026-12-25 REVISE 复验问题与修复
++
++原复验指出：“真实 `cap:z0` 搭最后一三角即错面仍 read-only 成功；`bool` serial/index、缺 anchor/NaN、旧 rev ID、`expected_member_id` 强制绕过歧义均通过。”
++
++本次在 [contracts.py](../../tools/vw_feature_naming_487/contracts.py) 与 [eye_bridge.py](../../tools/vw_feature_naming_487/eye_bridge.py) 修复并验证：
++
++1. **逐三角真实关联**：`FeatureSceneRegistry` 直接从 7 原始缓冲构建 `triangle_index → (member_index, member_id, face_name, p0/p1/p2, geom_normal, vertex_normal, role, sem_id)`；实测真实 `nw_01/main/f1/front/win0` 末三角 203 属于 `side:3` 而非 `cap:z0`，混配立即报 `FACE_TRIANGLE_MISMATCH`。
++2. **严格类型与锚点卫生**：`_strict_int` 拒绝 `bool`（`INVALID_TYPE_BOOL`）；`_strict_vec3` 拒绝缺失（`MISSING_ANCHOR`）与 `NaN`/`Inf`/`bool`/非长度 3（`INVALID_ANCHOR`）；`ExactFrameReference` 锚点须在目标三角重心坐标范围内（`ANCHOR_NOT_ON_TRIANGLE`）且法向与几何及顶点法向一致（`ANCHOR_NORMAL_MISMATCH`）；`selector.plane_tol` 也先校验为有限正数再转 `float`。
++3. **版本、序列号、种子与跨界**：旧 `scene_revision` 报 `STALE_REVISION`；过期 `capture_serial` 报 `EXPIRED_CAPTURE_SERIAL`；换 seed 报 `SEED_MISMATCH`；跨世界/跨建筑报 `CROSS_WORLD_REF`/`CROSS_OWNER_REF`；注册表或批内重复 ID 报 `DUPLICATE_ID`。
++4. **禁止 `expected_member_id` 绕过歧义**：`CompilerEditConsumer.resolve_edit_target` 仅以 `selector` 过滤候选集，命中 >1 候选（如 50 个 `glass` 的 `cap:z0` 或 129 个共面异身份面）立即抛 `AMBIGUOUS_FEATURE` 并标注 `bypass_blocked=True`，绝不使用 `expected_member_id` 预过滤。
++5. **真实眼睛桥接修复**（`eye_bridge.py`）：实调基线 [typed_shape_eye.js](../../web/arena/typed_shape_eye.js) 时，`instancePos` 按 Three.js `Float32BufferAttribute` 语义施加 `Math.fround`（修正先前 4 盒全被判 invalid 的 harness 误差），实测篡改 1 盒宽度后 `mismatch_invalid_count == 1`、旧 capture ID 立即失效、碎裂三角 `owner=null`/`member=null`/`identity="frame-local"`、`fracture` 列查询被拒。
++
++## 3. 真实调用链与基线源文件摘要
++
++调用链：`tools/vw_feature_naming_487/runner.py` → `tools/vw_toolchain/capture_building.mjs`（三次真实抓包：`nw_01` seed=11 rev=1、seed=11 rev=2、seed=17 rev=1）→ `tools/vw_toolchain/ir_validator.py:validate_record_dir(..., verify_generator=True)` → `FeatureSceneRegistry` / `EyeObservationConsumer` / `CompilerEditConsumer` → `eye_bridge.py`（Node.js 直接导入 `web/arena/typed_shape_eye.js` 校验 `makeShapeEye` 与 `readBatch`）。
++
++`source_bundle_sha256`：`2f1341e4ac6e6bbb15a0a94b0d62c11138b11c6f1fd08bdb3ab033ec548a7bb0`（与 VW-486 同基线 8 份源文件）。额外调用基线文件：
++
++| 基线文件 | 字节 | SHA-256 | Git Blob SHA-1 |
++| --- | ---: | --- | --- |
++| `web/arena/typed_shape_eye.js` | 7864 | `cb2ad218c42ba828389378cd23ce047aaf92ddb9d21c62ac1ce2d1f3b162e070` | `7f91a2e89487514b737835b402871db4d24e740c` |
++| `tools/vw_toolchain/capture_building.mjs` | 17359 | `ea57cb88fc0f9b878740fe38c08e13c2c154a60d4a552bbc3e519d41429d565b` | `c0fb3b5471ba95c5463b1e72898302d7279fe123` |
++| `tools/vw_toolchain/ir_validator.py` | 64501 | `ef784d5a52b27ef01aadf52bbbdfa78e2289f3f0e03ab878f1d4875f47cd2683` | `f18339ead40741724ddaad227269b9c6b1fd0942` |
++
++## 4. 真实样本摘要与正反例结果
++
++运行环境：`Linux 6.18.65 x86_64`，`Intel(R) Xeon(R) CPU @ 2.30GHz`，`Python 3.12.16`，`Node v22.23.5`。
++
++- `rev1_seed11`：`record.json` 697,900 B，SHA-256 `3bb9c72c22e633b39abfba5e4626b2fdffb0bf48bab9dfd6eb56386a08991b0c`，7 缓冲总字节 631,584 B，抓包 CPU 164.047 ms。
++- `rev2_seed11`：`record.json` 697,900 B，SHA-256 `c6ca25786060ad0f73263e4516ec70120b58e207c3998a0af9f6d7bc9d2a6768`，抓包 CPU 162.009 ms。
++- `rev1_seed17`：`record.json` 1,041,319 B，SHA-256 `c4de17d0e8e51fbad7f1da771a8acc64611fca6b77ad0d8af3d4489d72b4f410`，抓包 CPU 189.228 ms。
++
++CLI 整包实测（`vw487_report.json`：12,325 B，SHA-256 `9eb613c18e884e514d38bdb679bfb531734d11d9ff8061e4375129ce15fd245d`）：
++- 正向观测：`tw-city-tokyo:nw_01:rev1:ser1:tri192:cap:z0`（真实窗 `glass` 构件中心，非浏览器用户点击捕获）；同几何哈希不同 `capture_serial` 明确区分（`same_hash_different_serial_distinct=true`）。
++- 正向编辑 dry-run：`nw_01/main/f1/front/win0#cap:z0` 唯一解析（`may_write_production=false`）。
++- 真实 `typed_shape_eye.js` 桥接：`ok=true`，`batch="submitted"`，`matched=4`，`pixels="unknown"`，`occlusion="unknown"`，`walkability="unknown"`，`roomLayout="unknown"`，`mismatch_invalid_count=1`，`expired_old_capture_rejected=true`，`fracture_record` 为 `owner=null`/`member=null`/`identity="frame-local"`，`fracture_column_rejected=true`。
++- 反例矩阵：**32 / 32 全部拒绝**（均真实经由消费者入口执行）：
++  - `cap_z0_on_last_triangle_wrong_face` → `FACE_TRIANGLE_MISMATCH`（tri 203 实为 `side:3`）
++  - `wrong_member_triangle` → `TRIANGLE_MEMBER_MISMATCH`（tri 72 实属 `gf/front/glass0`）
++  - `bool_capture_serial` / `bool_triangle_index` / `bool_scene_revision` / `bool_member_index` → `INVALID_TYPE_BOOL`
++  - `missing_anchor_point` / `missing_anchor_normal` → `MISSING_ANCHOR`
++  - `nan_anchor_point` / `inf_anchor_normal` / `bool_anchor_point` → `INVALID_ANCHOR`
++  - `off_triangle_anchor`（偏离 0.5 m） → `ANCHOR_NOT_ON_TRIANGLE`
++  - `wrong_anchor_normal`（反向法向） → `ANCHOR_NORMAL_MISMATCH`
++  - `stale_revision_exact` / `stale_revision_feature` → `STALE_REVISION`
++  - `expired_capture_serial` → `EXPIRED_CAPTURE_SERIAL`
++  - `expected_member_id_bypass_ambiguity`（50 候选） → `AMBIGUOUS_FEATURE`（`bypass_blocked=true`）
++  - `coplanar_different_identities`（129 候选） → `AMBIGUOUS_FEATURE`
++  - `same_name_position_changed`（位移 0.25 m） → `ANCHOR_POSITION_MISMATCH`
++  - `seed_mismatch_edit` → `SEED_MISMATCH`
++  - `cross_world_edit` → `CROSS_WORLD_REF`；`cross_owner_exact` → `CROSS_OWNER_REF`
++  - `duplicate_member_id_in_registry` / `duplicate_ref_id_in_eye_batch` / `duplicate_ref_id_in_edit_batch` → `DUPLICATE_ID`
++  - `forged_source_bundle_sha256` → `SOURCE_HASH_MISMATCH`
++  - `exact_ref_to_compiler_edit` / `eye_writeback_payload` / `exact_ref_writeback_flag_true` / `edit_from_eye_origin` → `OBSERVATION_WRITEBACK_FORBIDDEN`
++  - `param_ref_to_eye` → `WRONG_REF_CLASS_FOR_EYE`
++  - `edit_without_author_auth` → `UNAUTHORIZED_EDIT`
++- 耗时：`wall_ms = 4365.264`，`cpu_ms = 3273.876`。
++
++## 5. 复跑命令
++
++```sh
++python3 -B -m unittest -v tests/test_vw_feature_naming_487.py
++python3 -B -m tools.vw_feature_naming_487 --out-dir /tmp/vw487_out
++```
++
++## 6. 未完成门槛（WAIT_INPUT）
++
++- `live_browser_eye_capture`: `WAIT_INPUT`（未在浏览器实际捕获用户点击窗中心帧）
++- `native_gpu_and_pixels`: `WAIT_INPUT`（无 GPU、无像素与遮挡真值）
++- `production_editor_integration`: `WAIT_INPUT`（未接入生产编辑与编译管线）
++- `live_gameplay_and_multiplayer`: `WAIT_INPUT`（未执行实战跑图与联机）
+diff --git a/tests/test_vw_feature_naming_487.py b/tests/test_vw_feature_naming_487.py
+new file mode 100644
+index 0000000..5e0f38e
+--- /dev/null
++++ b/tests/test_vw_feature_naming_487.py
+@@ -0,0 +1,205 @@
++"""Unit and integration tests for VW-487 exact vs parametric feature consumer contract."""
++
++from __future__ import annotations
++
++import copy
++import math
++import tempfile
++import unittest
++from pathlib import Path
++
++from tools.vw_feature_naming_487.contracts import (
++    CompilerEditConsumer,
++    ContractError,
++    EyeObservationConsumer,
++    FeatureSceneRegistry,
++    ParametricFeatureReference,
++    build_exact_ref_from_triangle,
++)
++from tools.vw_feature_naming_487.eye_bridge import run_typed_shape_eye_probe
++from tools.vw_feature_naming_487.runner import REPO_ROOT_DEFAULT, _capture_real, run_suite
++
++
++class TestVW487FeatureNaming(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls) -> None:
++        cls._td = tempfile.TemporaryDirectory(prefix="test_vw487_")
++        cls.tmp = Path(cls._td.name)
++        cls.rec1, cls.buf1, _v1, _m1 = _capture_real(REPO_ROOT_DEFAULT, cls.tmp / "s11_r1", seed=11, count=1, building_id="nw_01", scene_revision=1)
++        cls.rec2, cls.buf2, _v2, _m2 = _capture_real(REPO_ROOT_DEFAULT, cls.tmp / "s11_r2", seed=11, count=1, building_id="nw_01", scene_revision=2)
++        cls.rec17, cls.buf17, _v17, _m17 = _capture_real(REPO_ROOT_DEFAULT, cls.tmp / "s17_r1", seed=17, count=1, building_id="nw_01", scene_revision=1)
++        cls.reg1 = FeatureSceneRegistry(cls.rec1, cls.buf1)
++        cls.reg2 = FeatureSceneRegistry(cls.rec2, cls.buf2)
++        cls.reg17 = FeatureSceneRegistry(cls.rec17, cls.buf17)
++        cls.win_idx = next(i for i, m in enumerate(cls.rec1["members"]) if m["role"] == "glass")
++        cls.door_idx = next(i for i, m in enumerate(cls.rec1["members"]) if m["role"] == "storefront")
++        cls.roof_idx = next(i for i, m in enumerate(cls.rec1["members"]) if m["role"] == "roof")
++        cls.wall_idx = next(i for i, m in enumerate(cls.rec1["members"]) if m["role"] == "cladding")
++        cls.win_id = cls.rec1["members"][cls.win_idx]["member_id"]
++        cls.win_cap = cls.reg1.faces_by_key[(cls.win_id, "cap:z0")]
++
++    @classmethod
++    def tearDownClass(cls) -> None:
++        cls._td.cleanup()
++
++    def _valid_exact(self, serial: int = 1) -> dict:
++        return build_exact_ref_from_triangle(
++            self.reg1,
++            ref_id=f"obs:win:{serial}",
++            capture_serial=serial,
++            triangle_index=self.win_cap.triangle_indices[0],
++        )
++
++    def _valid_param(self) -> dict:
++        return ParametricFeatureReference(
++            ref_id="edit:win0:capz0",
++            world_id=self.reg1.world_id,
++            building_id=self.reg1.building_id,
++            source_bundle_sha256=self.reg1.source_bundle_sha256,
++            authored_revision=1,
++            authored_seed=11,
++            author_authorized=True,
++            authorization_token="author:session:vw487",
++            origin_kind="author_compiler",
++            selector={"member_id": self.win_id, "face_name": "cap:z0", "role": "glass"},
++            expected_member_id=self.win_id,
++            expected_anchor_point=self.win_cap.centroid,
++            expected_anchor_normal=self.win_cap.normal,
++        ).to_dict()
++
++    def test_positive_eye_readonly_and_compiler_edit_unique(self) -> None:
++        eye = EyeObservationConsumer(self.reg1, initial_capture_serial=1)
++        obs = eye.observe(self._valid_exact(1))
++        self.assertTrue(obs["ok"])
++        self.assertFalse(obs["may_write_authoritative"])
++        self.assertEqual(obs["pixels"], "unknown")
++        self.assertEqual(obs["walkability"], "unknown")
++        with self.assertRaises(TypeError):
++            obs["may_write_authoritative"] = True  # immutable MappingProxyType
++
++        # Same geometry hash across different capture_serials must NOT be conflated
++        eye2 = EyeObservationConsumer(self.reg1, initial_capture_serial=2)
++        obs2 = eye2.observe(self._valid_exact(2))
++        self.assertFalse(EyeObservationConsumer.is_same_observation_event(obs, obs2))
++
++        res = CompilerEditConsumer(self.reg1).resolve_edit_target(self._valid_param())
++        self.assertTrue(res["ok"])
++        self.assertEqual(res["resolution_status"], "UNIQUE_RESOLVED")
++        self.assertEqual(res["member_id"], self.win_id)
++        self.assertFalse(res["may_write_production"])
++
++    def test_reject_cap_z0_on_last_triangle_wrong_face(self) -> None:
++        last_tri = max(
++            t for fn in ("cap:z0", "cap:z1", "side:0", "side:1", "side:2", "side:3")
++            for t in self.reg1.faces_by_key[(self.win_id, fn)].triangle_indices
++        )
++        t_rec = self.reg1.triangle_info(last_tri)
++        self.assertNotEqual(t_rec.face_name, "cap:z0")
++        bad = self._valid_exact(1)
++        bad["triangle_index"] = last_tri
++        bad["anchor_point"] = list(t_rec.centroid)
++        bad["anchor_normal"] = list(t_rec.geom_normal)
++        with self.assertRaises(ContractError) as ctx:
++            EyeObservationConsumer(self.reg1, initial_capture_serial=1).observe(bad)
++        self.assertEqual(ctx.exception.code, "FACE_TRIANGLE_MISMATCH")
++
++    def test_reject_bool_missing_nan_inf_anchors_and_off_triangle(self) -> None:
++        eye = EyeObservationConsumer(self.reg1, initial_capture_serial=1)
++        for name, mut, code in (
++            ("bool_serial", lambda d: d.__setitem__("capture_serial", True), "INVALID_TYPE_BOOL"),
++            ("bool_tri", lambda d: d.__setitem__("triangle_index", False), "INVALID_TYPE_BOOL"),
++            ("bool_rev", lambda d: d.__setitem__("scene_revision", True), "INVALID_TYPE_BOOL"),
++            ("bool_midx", lambda d: d.__setitem__("member_index", False), "INVALID_TYPE_BOOL"),
++            ("missing_ap", lambda d: d.__setitem__("anchor_point", None), "MISSING_ANCHOR"),
++            ("missing_an", lambda d: d.__setitem__("anchor_normal", None), "MISSING_ANCHOR"),
++            ("nan_ap", lambda d: d["anchor_point"].__setitem__(0, math.nan), "INVALID_ANCHOR"),
++            ("inf_an", lambda d: d["anchor_normal"].__setitem__(1, math.inf), "INVALID_ANCHOR"),
++            ("bool_ap", lambda d: d["anchor_point"].__setitem__(1, True), "INVALID_ANCHOR"),
++            ("off_tri", lambda d: d["anchor_point"].__setitem__(0, d["anchor_point"][0] + 0.5), "ANCHOR_NOT_ON_TRIANGLE"),
++            ("bad_normal", lambda d: d.__setitem__("anchor_normal", [-x for x in d["anchor_normal"]]), "ANCHOR_NORMAL_MISMATCH"),
++            ("cross_owner", lambda d: d.__setitem__("building_id", "ne_01"), "CROSS_OWNER_REF"),
++            ("cross_world", lambda d: d.__setitem__("world_id", "bad-world"), "CROSS_WORLD_REF"),
++            ("forged_src", lambda d: d.__setitem__("source_bundle_sha256", "0" * 64), "SOURCE_HASH_MISMATCH"),
++            ("write_true", lambda d: d.__setitem__("may_write_authoritative", True), "OBSERVATION_WRITEBACK_FORBIDDEN"),
++        ):
++            with self.subTest(case=name):
++                bad = self._valid_exact(1)
++                mut(bad)
++                with self.assertRaises(ContractError) as ctx:
++                    eye.observe(bad)
++                self.assertEqual(ctx.exception.code, code)
++
++    def test_reject_expected_member_id_bypassing_ambiguity(self) -> None:
++        amb = self._valid_param()
++        amb["selector"] = {"role": "glass", "face_name": "cap:z0"}
++        amb["expected_member_id"] = self.win_id
++        with self.assertRaises(ContractError) as ctx:
++            CompilerEditConsumer(self.reg1).resolve_edit_target(amb)
++        self.assertEqual(ctx.exception.code, "AMBIGUOUS_FEATURE")
++        self.assertTrue(ctx.exception.details["bypass_blocked"])
++        self.assertGreater(ctx.exception.details["candidate_count"], 1)
++
++    def test_reject_stale_revision_seed_change_missing_anchor_and_writeback(self) -> None:
++        edit_r1 = CompilerEditConsumer(self.reg1)
++        edit_r2 = CompilerEditConsumer(self.reg2)
++        edit_s17 = CompilerEditConsumer(self.reg17)
++
++        with self.assertRaises(ContractError) as ctx:
++            edit_r2.resolve_edit_target(self._valid_param())
++        self.assertEqual(ctx.exception.code, "STALE_REVISION")
++
++        with self.assertRaises(ContractError) as ctx:
++            edit_s17.resolve_edit_target(self._valid_param())
++        self.assertEqual(ctx.exception.code, "SEED_MISMATCH")
++
++        no_anchor = self._valid_param()
++        no_anchor["expected_anchor_point"] = None
++        with self.assertRaises(ContractError) as ctx:
++            edit_r1.resolve_edit_target(no_anchor)
++        self.assertEqual(ctx.exception.code, "MISSING_ANCHOR")
++
++        moved = self._valid_param()
++        moved["expected_anchor_point"][0] += 0.25
++        with self.assertRaises(ContractError) as ctx:
++            edit_r1.resolve_edit_target(moved)
++        self.assertEqual(ctx.exception.code, "ANCHOR_POSITION_MISMATCH")
++
++        with self.assertRaises(ContractError) as ctx:
++            edit_r1.resolve_edit_target(self._valid_exact(1))
++        self.assertEqual(ctx.exception.code, "OBSERVATION_WRITEBACK_FORBIDDEN")
++
++        with self.assertRaises(ContractError) as ctx:
++            EyeObservationConsumer(self.reg1, initial_capture_serial=1).observe(self._valid_param())
++        self.assertEqual(ctx.exception.code, "WRONG_REF_CLASS_FOR_EYE")
++
++        # Duplicate member_id in registry rejected
++        dup = copy.deepcopy(self.rec1)
++        dup["members"][1] = copy.deepcopy(dup["members"][0])
++        dup["members"][1]["member_index"] = 1
++        with self.assertRaises(ContractError) as ctx:
++            FeatureSceneRegistry(dup, self.buf1)
++        self.assertEqual(ctx.exception.code, "DUPLICATE_ID")
++
++    def test_real_typed_shape_eye_bridge(self) -> None:
++        out = run_typed_shape_eye_probe(REPO_ROOT_DEFAULT, self.rec1, [self.win_idx, self.door_idx, self.roof_idx, self.wall_idx])
++        self.assertTrue(out["ok"])
++        self.assertEqual(out["batch"], "submitted")
++        self.assertEqual(out["pixels"], "unknown")
++        self.assertEqual(out["occlusion"], "unknown")
++        self.assertEqual(out["walkability"], "unknown")
++        self.assertEqual(out["mismatch_invalid_count"], 1)
++        self.assertTrue(out["expired_old_capture_rejected"])
++        self.assertIsNone(out["fracture_record"]["owner"])
++        self.assertIsNone(out["fracture_record"]["member"])
++        self.assertEqual(out["fracture_record"]["identity"], "frame-local")
++        self.assertTrue(out["fracture_column_rejected"])
++
++    def test_full_runner_passes(self) -> None:
++        rep = run_suite(repo_root=REPO_ROOT_DEFAULT, out_dir=self.tmp / "runner_out")
++        self.assertEqual(rep["status"], "OFFLINE_PREP_PASS")
++        self.assertEqual(rep["negative_cases_rejected"], rep["negative_cases_total"])
++        self.assertGreaterEqual(rep["negative_cases_total"], 25)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/vw_feature_naming_487/__init__.py b/tools/vw_feature_naming_487/__init__.py
+new file mode 100644
+index 0000000..7873069
+--- /dev/null
++++ b/tools/vw_feature_naming_487/__init__.py
+@@ -0,0 +1,27 @@
++"""VW-487: Strict two-class identity consumer contract (ExactFrameReference vs ParametricFeatureReference).
++
++Separates read-only frame-local eye observations from author-authorized compiler edit references.
++Reuses baseline tools/vw_toolchain/ and web/arena/typed_shape_eye.js without modifying production.
++"""
++
++from .contracts import (
++    CompilerEditConsumer,
++    ContractError,
++    ExactFrameReference,
++    EyeObservationConsumer,
++    FeatureSceneRegistry,
++    ParametricFeatureReference,
++    build_exact_ref_from_triangle,
++)
++from .eye_bridge import run_typed_shape_eye_probe
++
++__all__ = [
++    "CompilerEditConsumer",
++    "ContractError",
++    "ExactFrameReference",
++    "EyeObservationConsumer",
++    "FeatureSceneRegistry",
++    "ParametricFeatureReference",
++    "build_exact_ref_from_triangle",
++    "run_typed_shape_eye_probe",
++]
+diff --git a/tools/vw_feature_naming_487/__main__.py b/tools/vw_feature_naming_487/__main__.py
+new file mode 100644
+index 0000000..860579e
+--- /dev/null
++++ b/tools/vw_feature_naming_487/__main__.py
+@@ -0,0 +1,6 @@
++"""Module entry point for `python3 -B -m tools.vw_feature_naming_487`."""
++
++from .runner import main
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/vw_feature_naming_487/contracts.py b/tools/vw_feature_naming_487/contracts.py
+new file mode 100644
+index 0000000..ed34f15
+--- /dev/null
++++ b/tools/vw_feature_naming_487/contracts.py
+@@ -0,0 +1,770 @@
++"""Strict two-class identity consumer contract for Vector World (VW-487, offline read-only).
++
++Enforces the boundary between:
++  1. ExactFrameReference (eye / observation class):
++     - Frame-local, read-only (`may_write_authoritative=False`).
++     - Must bind EVERY triangle index to its ACTUAL member_index, parametric face_name,
++       material role/sem_id, scene_revision, capture_serial, and a finite 3D anchor_point
++       + anchor_normal lying ON that exact triangle!
++     - Rejects bool serial/index, NaN/Inf/missing anchors, stale revisions, expired
++       capture_serial, cross-world/cross-owner refs, and duplicate IDs.
++  2. ParametricFeatureReference (compiler edit class):
++     - Author-authorized only (`author_authorized=True`, non-display authorization token).
++     - Resolves by semantic/parametric selector WITHOUT letting `expected_member_id`
++       filter away or bypass ambiguity!
++     - Strictly rejects ambiguous matches (>1 candidate), stale revisions, seed changes,
++       cross-world/cross-owner refs, moved anchors (same-name position change), duplicate IDs,
++       and any ExactFrameReference / eye writeback attempt.
++"""
++
++from __future__ import annotations
++
++import math
++from dataclasses import dataclass
++from types import MappingProxyType
++from typing import Any
++
++from tools.vw_toolchain.ir_validator import (
++    CITY_ROLE_SEM,
++    LoadedBuffers,
++    _cross,
++    _dot,
++    _expected_member_corners,
++)
++
++Vec3 = tuple[float, float, float]
++
++
++class ContractError(ValueError):
++    """Fail-closed contract violation carrying a machine-readable code."""
++
++    def __init__(self, code: str, message: str, *, details: dict[str, Any] | None = None):
++        self.code = code
++        self.details = details or {}
++        super().__init__(f"{code}: {message}")
++
++
++def _req(cond: bool, code: str, message: str, *, details: dict[str, Any] | None = None) -> None:
++    if not cond:
++        raise ContractError(code, message, details=details)
++
++
++def _strict_int(v: Any, field_name: str, *, min_value: int = 0) -> int:
++    if isinstance(v, bool):
++        raise ContractError("INVALID_TYPE_BOOL", f"{field_name} must be int, not bool ({v!r})")
++    if type(v) is not int:
++        raise ContractError("INVALID_TYPE_INT", f"{field_name} must be strict int, got {type(v).__name__}")
++    if v < min_value:
++        raise ContractError("INT_OUT_OF_RANGE", f"{field_name}={v} < {min_value}")
++    return v
++
++
++def _strict_str(v: Any, field_name: str) -> str:
++    if type(v) is not str or not v or v != v.strip():
++        raise ContractError("INVALID_STRING", f"{field_name} must be non-empty trimmed string, got {v!r}")
++    return v
++
++
++def _strict_sha256(v: Any, field_name: str) -> str:
++    s = _strict_str(v, field_name)
++    if len(s) != 64 or not all(c in "0123456789abcdef" for c in s):
++        raise ContractError("INVALID_SHA256", f"{field_name} must be 64-char lowercase hex sha256")
++    return s
++
++
++def _strict_vec3(v: Any, field_name: str, *, missing_code: str = "MISSING_ANCHOR") -> Vec3:
++    if v is None:
++        raise ContractError(missing_code, f"Missing required {field_name}")
++    if not isinstance(v, (list, tuple)) or len(v) != 3:
++        raise ContractError("INVALID_ANCHOR", f"{field_name} must be length-3 numeric vector, got {v!r}")
++    out: list[float] = []
++    for i, x in enumerate(v):
++        if isinstance(x, bool) or type(x) not in (int, float):
++            raise ContractError("INVALID_ANCHOR", f"{field_name}[{i}] must be finite number (not bool/str), got {x!r}")
++        fx = float(x)
++        if not math.isfinite(fx):
++            raise ContractError("INVALID_ANCHOR", f"{field_name}[{i}] is non-finite ({x!r})")
++        out.append(fx)
++    return (out[0], out[1], out[2])
++
++
++def _sub(a: Vec3, b: Vec3) -> Vec3:
++    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
++
++
++def _norm(v: Vec3) -> Vec3:
++    length = math.hypot(v[0], v[1], v[2])
++    if length <= 1e-12:
++        raise ContractError("INVALID_ANCHOR", f"Zero-length normal vector {v}")
++    return (v[0] / length, v[1] / length, v[2] / length)
++
++
++def _point_in_poly_2d(p: tuple[float, float], poly: list[tuple[float, float]], tol: float = 5e-4) -> bool:
++    n = len(poly)
++    for i in range(n):
++        a, b = poly[i], poly[(i + 1) % n]
++        abx, aby = b[0] - a[0], b[1] - a[1]
++        apx, apy = p[0] - a[0], p[1] - a[1]
++        l2 = abx * abx + aby * aby
++        if l2 <= tol * tol:
++            if math.hypot(apx, apy) <= tol:
++                return True
++            continue
++        t = (apx * abx + apy * aby) / l2
++        if -tol / math.sqrt(l2) <= t <= 1.0 + tol / math.sqrt(l2):
++            if abs(abx * apy - aby * apx) / math.sqrt(l2) <= tol:
++                return True
++    inside = False
++    px, py = p
++    for i in range(n):
++        x1, y1 = poly[i]
++        x2, y2 = poly[(i + 1) % n]
++        if (y1 > py) != (y2 > py):
++            if px < x1 + (py - y1) * (x2 - x1) / (y2 - y1):
++                inside = not inside
++    return inside
++
++
++def _barycentric_on_triangle(pt: Vec3, p0: Vec3, p1: Vec3, p2: Vec3, tol: float = 5e-4) -> tuple[bool, float]:
++    """Return (is_on_triangle, plane_dist_m) using exact 3D plane + barycentric check."""
++    v0 = _sub(p1, p0)
++    v1 = _sub(p2, p0)
++    cn = _cross(v0, v1)
++    cn_len = math.hypot(*cn)
++    if cn_len <= 1e-12:
++        return False, math.inf
++    fn = (cn[0] / cn_len, cn[1] / cn_len, cn[2] / cn_len)
++    plane_dist = abs(_dot(_sub(pt, p0), fn))
++    if plane_dist > tol:
++        return False, plane_dist
++
++    v2 = _sub(pt, p0)
++    d00 = _dot(v0, v0)
++    d01 = _dot(v0, v1)
++    d11 = _dot(v1, v1)
++    d20 = _dot(v2, v0)
++    d21 = _dot(v2, v1)
++    denom = d00 * d11 - d01 * d01
++    if abs(denom) <= 1e-18:
++        return False, plane_dist
++    bv = (d11 * d20 - d01 * d21) / denom
++    bw = (d00 * d21 - d01 * d20) / denom
++    bu = 1.0 - bv - bw
++    # Allow tiny tol relative to triangle edge length
++    edge_scale = max(math.sqrt(d00), math.sqrt(d11), 1e-6)
++    b_tol = max(1e-4, tol / edge_scale)
++    return (bu >= -b_tol and bv >= -b_tol and bw >= -b_tol), plane_dist
++
++
++@dataclass(frozen=True)
++class TriangleRecord:
++    triangle_index: int
++    member_index: int
++    member_id: str
++    face_name: str
++    p0: Vec3
++    p1: Vec3
++    p2: Vec3
++    geom_normal: Vec3
++    vertex_normal: Vec3
++    centroid: Vec3
++    role: str
++    sem_id: int
++
++
++@dataclass(frozen=True)
++class FaceSummary:
++    world_id: str
++    building_id: str
++    member_id: str
++    member_index: int
++    face_name: str
++    role: str
++    sem_id: int
++    normal: Vec3
++    centroid: Vec3
++    triangle_indices: tuple[int, ...]
++
++
++class FeatureSceneRegistry:
++    """Validated read-only registry of one real R3 building snapshot (version + seed + world bound)."""
++
++    def __init__(self, record: dict[str, Any], buffers: LoadedBuffers):
++        _req(isinstance(record, dict), "INVALID_RECORD", "record must be dict")
++        self.world_id = _strict_str(record.get("world_id"), "world_id")
++        self.building_id = _strict_str(record.get("building_id"), "building_id")
++        self.scene_revision = _strict_int(record.get("scene_revision"), "scene_revision", min_value=1)
++        self.seed = _strict_int(record.get("seed"), "seed", min_value=0)
++        self.source_bundle_sha256 = _strict_sha256(record.get("source_bundle_sha256"), "source_bundle_sha256")
++        self.record = record
++        self.buffers = buffers
++
++        members = record.get("members")
++        _req(isinstance(members, list) and len(members) > 0, "INVALID_MEMBERS", "members must be non-empty list")
++
++        # Duplicate member_id / member_index check (fail closed!)
++        self.members_by_id: dict[str, dict[str, Any]] = {}
++        self.member_index_by_id: dict[str, int] = {}
++        for i, m in enumerate(members):
++            _req(isinstance(m, dict), "INVALID_MEMBER", f"member[{i}] must be dict")
++            mid = _strict_str(m.get("member_id"), f"members[{i}].member_id")
++            m_idx = _strict_int(m.get("member_index"), f"members[{i}].member_index", min_value=0)
++            _req(m_idx == i, "MEMBER_INDEX_MISMATCH", f"member_index {m_idx} != {i}")
++            _req(mid not in self.members_by_id, "DUPLICATE_ID", f"Duplicate member_id in registry: {mid}")
++            _req(m.get("world_id") == self.world_id, "CROSS_WORLD_REF",
++                 f"Member {mid} world_id mismatch: {m.get('world_id')!r} != {self.world_id!r}")
++            _req(m.get("building_id") == self.building_id and mid.startswith(f"{self.building_id}/"),
++                 "CROSS_OWNER_REF", f"Member {mid} does not belong to building {self.building_id}")
++            self.members_by_id[mid] = m
++            self.member_index_by_id[mid] = i
++
++        # Build exact per-triangle -> (member_id, face_name) mapping directly from 7 binary buffers!
++        pos = buffers.position
++        nor = buffers.normal
++        sem = buffers.aSem
++        idx = buffers.index
++        tmem = buffers.triangle_member
++
++        tri_count = len(idx) // 3
++        _req(len(tmem) == tri_count, "TRIANGLE_MEMBER_MISMATCH", "triangle_member length != triangle count")
++
++        self.triangles: dict[int, TriangleRecord] = {}
++        self.faces_by_key: dict[tuple[str, str], FaceSummary] = {}
++        self.faces_list: list[FaceSummary] = []
++
++        for m_idx, m in enumerate(members):
++            mid = m["member_id"]
++            role = _strict_str(m.get("role"), f"{mid}.role")
++            sem_id = _strict_int(m.get("sem_id"), f"{mid}.sem_id", min_value=0)
++            _req(sem_id == CITY_ROLE_SEM.get(role), "ROLE_SEM_MISMATCH", f"sem_id mismatch for {mid}")
++
++            corners, _aabb, n, _cycles = _expected_member_corners(m["source_geometry"], mid)
++            face_defs: list[tuple[str, tuple[int, ...]]] = [
++                ("cap:z0", tuple(range(n - 1, -1, -1))),
++                ("cap:z1", tuple(range(n, 2 * n))),
++            ]
++            for side_i in range(n):
++                k = (side_i + 1) % n
++                face_defs.append((f"side:{side_i}", (side_i, k, n + k, n + side_i)))
++
++            face_geom = []
++            face_tris: dict[str, list[int]] = {fn: [] for fn, _ in face_defs}
++            face_normals: dict[str, Vec3] = {}
++            face_centroids: dict[str, Vec3] = {}
++            for fn, c_ids in face_defs:
++                fc = [corners[ci] for ci in c_ids]
++                fn_vec = _norm(_cross(_sub(fc[1], fc[0]), _sub(fc[2], fc[0])))
++                u_ax = _norm(_sub(fc[1], fc[0]))
++                v_ax = _norm(_cross(fn_vec, u_ax))
++                poly2 = [(_dot(_sub(p, fc[0]), u_ax), _dot(_sub(p, fc[0]), v_ax)) for p in fc]
++                face_geom.append((fn, fc[0], fn_vec, u_ax, v_ax, poly2))
++                face_normals[fn] = fn_vec
++                face_centroids[fn] = (
++                    sum(p[0] for p in fc) / len(fc),
++                    sum(p[1] for p in fc) / len(fc),
++                    sum(p[2] for p in fc) / len(fc),
++                )
++
++            tr0, tr1 = m["triangle_range"]
++            for tri in range(tr0, tr1):
++                _req(tmem[tri] == m_idx, "TRIANGLE_MEMBER_MISMATCH",
++                     f"triangle_member[{tri}]={tmem[tri]} != {m_idx}")
++                i0, i1, i2 = int(idx[tri * 3]), int(idx[tri * 3 + 1]), int(idx[tri * 3 + 2])
++                p0 = (float(pos[i0 * 3]), float(pos[i0 * 3 + 1]), float(pos[i0 * 3 + 2]))
++                p1 = (float(pos[i1 * 3]), float(pos[i1 * 3 + 1]), float(pos[i1 * 3 + 2]))
++                p2 = (float(pos[i2 * 3]), float(pos[i2 * 3 + 1]), float(pos[i2 * 3 + 2]))
++                gn = _norm(_cross(_sub(p1, p0), _sub(p2, p0)))
++                vn = (float(nor[i0 * 3]), float(nor[i0 * 3 + 1]), float(nor[i0 * 3 + 2]))
++                tri_sem = int(round(sem[i0 * 4]))
++                _req(tri_sem == sem_id, "MATERIAL_SEM_MISMATCH",
++                     f"aSem.x={sem[i0 * 4]} != {sem_id} on tri {tri}")
++
++                matched = []
++                for fn, o_pt, f_n, u_ax, v_ax, poly2 in face_geom:
++                    if _dot(gn, f_n) < 1.0 - 1e-4:
++                        continue
++                    if all(abs(_dot(_sub(p, o_pt), f_n)) <= 3e-4 for p in (p0, p1, p2)):
++                        if all(_point_in_poly_2d((_dot(_sub(p, o_pt), u_ax), _dot(_sub(p, o_pt), v_ax)), poly2, tol=5e-4) for p in (p0, p1, p2)):
++                            matched.append(fn)
++                _req(len(matched) == 1, "FACE_MAPPING_AMBIGUOUS",
++                     f"Triangle {tri} of {mid} matched {matched} faces")
++                fname = matched[0]
++                face_tris[fname].append(tri)
++                centroid = (
++                    (p0[0] + p1[0] + p2[0]) / 3.0,
++                    (p0[1] + p1[1] + p2[1]) / 3.0,
++                    (p0[2] + p1[2] + p2[2]) / 3.0,
++                )
++                self.triangles[tri] = TriangleRecord(
++                    triangle_index=tri,
++                    member_index=m_idx,
++                    member_id=mid,
++                    face_name=fname,
++                    p0=p0,
++                    p1=p1,
++                    p2=p2,
++                    geom_normal=gn,
++                    vertex_normal=vn,
++                    centroid=centroid,
++                    role=role,
++                    sem_id=sem_id,
++                )
++
++            for fn, tris in face_tris.items():
++                key = (mid, fn)
++                _req(key not in self.faces_by_key, "DUPLICATE_ID", f"Duplicate face key {key}")
++                fs = FaceSummary(
++                    world_id=self.world_id,
++                    building_id=self.building_id,
++                    member_id=mid,
++                    member_index=m_idx,
++                    face_name=fn,
++                    role=role,
++                    sem_id=sem_id,
++                    normal=face_normals[fn],
++                    centroid=face_centroids[fn],
++                    triangle_indices=tuple(tris),
++                )
++                self.faces_by_key[key] = fs
++                self.faces_list.append(fs)
++
++        _req(len(self.triangles) == tri_count, "INCOMPLETE_TRIANGLE_MAP",
++             f"Mapped {len(self.triangles)}/{tri_count} triangles")
++
++    def triangle_info(self, tri_idx: int) -> TriangleRecord:
++        t = _strict_int(tri_idx, "triangle_index", min_value=0)
++        _req(t in self.triangles, "TRIANGLE_OUT_OF_RANGE", f"triangle_index {t} not in registry")
++        return self.triangles[t]
++
++
++@dataclass(frozen=True)
++class ExactFrameReference:
++    """Class 1: Ephemeral, read-only frame observation reference (eye)."""
++
++    ref_id: str
++    world_id: str
++    building_id: str
++    scene_revision: int
++    capture_serial: int
++    source_bundle_sha256: str
++    member_id: str
++    member_index: int
++    face_name: str
++    triangle_index: int
++    anchor_point: Vec3
++    anchor_normal: Vec3
++    material_role: str
++    sem_id: int
++    ref_kind: str = "exact_frame_ref"
++    identity_scope: str = "frame-local"
++    may_write_authoritative: bool = False
++
++    def to_dict(self) -> dict[str, Any]:
++        return {
++            "ref_id": self.ref_id,
++            "ref_kind": self.ref_kind,
++            "identity_scope": self.identity_scope,
++            "may_write_authoritative": self.may_write_authoritative,
++            "world_id": self.world_id,
++            "building_id": self.building_id,
++            "scene_revision": self.scene_revision,
++            "capture_serial": self.capture_serial,
++            "source_bundle_sha256": self.source_bundle_sha256,
++            "member_id": self.member_id,
++            "member_index": self.member_index,
++            "face_name": self.face_name,
++            "triangle_index": self.triangle_index,
++            "anchor_point": list(self.anchor_point),
++            "anchor_normal": list(self.anchor_normal),
++            "material_role": self.material_role,
++            "sem_id": self.sem_id,
++        }
++
++
++@dataclass(frozen=True)
++class ParametricFeatureReference:
++    """Class 2: Persistent, author-authorized compiler edit reference."""
++
++    ref_id: str
++    world_id: str
++    building_id: str
++    source_bundle_sha256: str
++    authored_revision: int
++    authored_seed: int
++    author_authorized: bool
++    authorization_token: str
++    origin_kind: str  # must be "author_compiler", NEVER "eye"/"display"/"observation"
++    selector: dict[str, Any]
++    expected_member_id: str | None = None
++    expected_anchor_point: Vec3 | None = None
++    expected_anchor_normal: Vec3 | None = None
++    max_anchor_drift_m: float = 1e-3
++    ref_kind: str = "parametric_feature_ref"
++
++    def to_dict(self) -> dict[str, Any]:
++        return {
++            "ref_id": self.ref_id,
++            "ref_kind": self.ref_kind,
++            "world_id": self.world_id,
++            "building_id": self.building_id,
++            "source_bundle_sha256": self.source_bundle_sha256,
++            "authored_revision": self.authored_revision,
++            "authored_seed": self.authored_seed,
++            "author_authorized": self.author_authorized,
++            "authorization_token": self.authorization_token,
++            "origin_kind": self.origin_kind,
++            "selector": dict(self.selector),
++            "expected_member_id": self.expected_member_id,
++            "expected_anchor_point": list(self.expected_anchor_point) if self.expected_anchor_point is not None else None,
++            "expected_anchor_normal": list(self.expected_anchor_normal) if self.expected_anchor_normal is not None else None,
++            "max_anchor_drift_m": self.max_anchor_drift_m,
++        }
++
++
++def build_exact_ref_from_triangle(
++    registry: FeatureSceneRegistry,
++    *,
++    ref_id: str,
++    capture_serial: int,
++    triangle_index: int,
++    anchor_point: Vec3 | None = None,
++) -> dict[str, Any]:
++    """Construct a valid ExactFrameReference dict bound directly to a real triangle."""
++    t = registry.triangle_info(triangle_index)
++    ap = t.centroid if anchor_point is None else anchor_point
++    return ExactFrameReference(
++        ref_id=ref_id,
++        world_id=registry.world_id,
++        building_id=registry.building_id,
++        scene_revision=registry.scene_revision,
++        capture_serial=capture_serial,
++        source_bundle_sha256=registry.source_bundle_sha256,
++        member_id=t.member_id,
++        member_index=t.member_index,
++        face_name=t.face_name,
++        triangle_index=t.triangle_index,
++        anchor_point=ap,
++        anchor_normal=t.geom_normal,
++        material_role=t.role,
++        sem_id=t.sem_id,
++    ).to_dict()
++
++
++def _validate_exact_ref_payload(ref: Any, registry: FeatureSceneRegistry, *, active_serial: int | None) -> dict[str, Any]:
++    _req(isinstance(ref, dict), "INVALID_REF", "ExactFrameReference must be dict")
++    _req(ref.get("ref_kind") == "exact_frame_ref", "WRONG_REF_CLASS_FOR_EYE",
++         f"Eye consumer accepts only 'exact_frame_ref', got {ref.get('ref_kind')!r}")
++    _req(ref.get("identity_scope") == "frame-local", "INVALID_IDENTITY_SCOPE",
++         f"ExactFrameReference identity_scope must be 'frame-local', got {ref.get('identity_scope')!r}")
++    _req(ref.get("may_write_authoritative") is False, "OBSERVATION_WRITEBACK_FORBIDDEN",
++         "ExactFrameReference must have may_write_authoritative=False")
++
++    ref_id = _strict_str(ref.get("ref_id"), "ref_id")
++    world_id = _strict_str(ref.get("world_id"), "world_id")
++    building_id = _strict_str(ref.get("building_id"), "building_id")
++    scene_rev = _strict_int(ref.get("scene_revision"), "scene_revision", min_value=1)
++    cap_serial = _strict_int(ref.get("capture_serial"), "capture_serial", min_value=1)
++    src_hash = _strict_sha256(ref.get("source_bundle_sha256"), "source_bundle_sha256")
++    member_id = _strict_str(ref.get("member_id"), "member_id")
++    member_index = _strict_int(ref.get("member_index"), "member_index", min_value=0)
++    face_name = _strict_str(ref.get("face_name"), "face_name")
++    tri_idx = _strict_int(ref.get("triangle_index"), "triangle_index", min_value=0)
++    anchor_pt = _strict_vec3(ref.get("anchor_point"), "anchor_point", missing_code="MISSING_ANCHOR")
++    anchor_n_raw = _strict_vec3(ref.get("anchor_normal"), "anchor_normal", missing_code="MISSING_ANCHOR")
++    anchor_n = _norm(anchor_n_raw)
++    mat_role = _strict_str(ref.get("material_role"), "material_role")
++    sem_id = _strict_int(ref.get("sem_id"), "sem_id", min_value=0)
++
++    _req(world_id == registry.world_id, "CROSS_WORLD_REF",
++         f"world_id {world_id!r} != registry {registry.world_id!r}")
++    _req(building_id == registry.building_id, "CROSS_OWNER_REF",
++         f"building_id {building_id!r} != registry {registry.building_id!r}")
++    _req(scene_rev == registry.scene_revision, "STALE_REVISION",
++         f"scene_revision {scene_rev} != current {registry.scene_revision}")
++    _req(src_hash == registry.source_bundle_sha256, "SOURCE_HASH_MISMATCH",
++         "source_bundle_sha256 disagrees with active scene snapshot")
++    if active_serial is not None:
++        _req(cap_serial == active_serial, "EXPIRED_CAPTURE_SERIAL",
++             f"capture_serial {cap_serial} != active {active_serial}")
++
++    # Verify EXACT per-triangle ownership, face name, material, and anchor!
++    tri = registry.triangle_info(tri_idx)
++    _req(member_index == tri.member_index and member_id == tri.member_id, "TRIANGLE_MEMBER_MISMATCH",
++         f"triangle {tri_idx} belongs to {tri.member_id} (idx={tri.member_index}), not {member_id} (idx={member_index})")
++    _req(face_name == tri.face_name, "FACE_TRIANGLE_MISMATCH",
++         f"triangle {tri_idx} of {tri.member_id} lies on face {tri.face_name!r}, not {face_name!r}")
++    _req(mat_role == tri.role and sem_id == tri.sem_id, "MATERIAL_MISMATCH",
++         f"triangle {tri_idx} material is ({tri.role}, sem={tri.sem_id}), not ({mat_role}, sem={sem_id})")
++
++    on_tri, plane_dist = _barycentric_on_triangle(anchor_pt, tri.p0, tri.p1, tri.p2, tol=5e-4)
++    _req(on_tri, "ANCHOR_NOT_ON_TRIANGLE",
++         f"anchor_point {anchor_pt} does not lie on triangle {tri_idx} (plane_dist={plane_dist:.6g}m)")
++
++    n_dot = _dot(anchor_n, tri.geom_normal)
++    vn_dot = _dot(anchor_n, _norm(tri.vertex_normal))
++    _req(n_dot >= 1.0 - 1e-4 and vn_dot >= 1.0 - 1e-4, "ANCHOR_NORMAL_MISMATCH",
++         f"anchor_normal {anchor_n} disagrees with triangle {tri_idx} normal {tri.geom_normal} (dot={n_dot:.6f})")
++
++    return {
++        "ref_id": ref_id,
++        "world_id": world_id,
++        "building_id": building_id,
++        "scene_revision": scene_rev,
++        "capture_serial": cap_serial,
++        "member_id": member_id,
++        "member_index": member_index,
++        "face_name": face_name,
++        "triangle_index": tri_idx,
++        "anchor_point": list(anchor_pt),
++        "anchor_normal": list(anchor_n),
++        "plane_dist_m": plane_dist,
++        "material_role": mat_role,
++        "sem_id": sem_id,
++        "triangle_centroid": list(tri.centroid),
++    }
++
++
++class EyeObservationConsumer:
++    """Read-only observation consumer accepting ONLY valid ExactFrameReference records."""
++
++    def __init__(self, registry: FeatureSceneRegistry, *, initial_capture_serial: int = 1):
++        self.registry = registry
++        self.active_capture_serial = _strict_int(initial_capture_serial, "initial_capture_serial", min_value=1)
++        self._seen_serials: set[int] = {self.active_capture_serial}
++
++    def advance_capture_serial(self, new_serial: int) -> None:
++        s = _strict_int(new_serial, "new_serial", min_value=1)
++        _req(s > self.active_capture_serial, "NON_MONOTONIC_SERIAL",
++             f"new_serial {s} must exceed active {self.active_capture_serial}")
++        self.active_capture_serial = s
++        self._seen_serials.add(s)
++
++    def observe(self, ref: dict[str, Any], *, write_back_payload: Any = None) -> MappingProxyType:
++        _req(write_back_payload is None, "OBSERVATION_WRITEBACK_FORBIDDEN",
++             "EyeObservationConsumer is strictly read-only and refuses write_back_payload")
++        verified = _validate_exact_ref_payload(ref, self.registry, active_serial=self.active_capture_serial)
++        return MappingProxyType({
++            "ok": True,
++            "consumer": "eye_read_only",
++            "may_write_authoritative": False,
++            "write_capability": False,
++            "identity_scope": "frame-local",
++            "observation_fingerprint": (
++                f"{verified['world_id']}:{verified['building_id']}:rev{verified['scene_revision']}:"
++                f"ser{verified['capture_serial']}:tri{verified['triangle_index']}:{verified['face_name']}"
++            ),
++            "verified": MappingProxyType(verified),
++            "pixels": "unknown",
++            "occlusion": "unknown",
++            "walkability": "unknown",
++        })
++
++    def observe_batch(self, refs: list[dict[str, Any]]) -> list[MappingProxyType]:
++        _req(isinstance(refs, list) and len(refs) > 0, "EMPTY_BATCH", "refs must be non-empty list")
++        seen_ids: set[str] = set()
++        out = []
++        for r in refs:
++            obs = self.observe(r)
++            rid = obs["verified"]["ref_id"]
++            _req(rid not in seen_ids, "DUPLICATE_ID", f"Duplicate ref_id in eye batch: {rid}")
++            seen_ids.add(rid)
++            out.append(obs)
++        return out
++
++    @staticmethod
++    def is_same_observation_event(obs_a: MappingProxyType, obs_b: MappingProxyType) -> bool:
++        """Two observations are the same event ONLY if world, building, rev, capture_serial, and tri match."""
++        va, vb = obs_a["verified"], obs_b["verified"]
++        return (
++            va["world_id"] == vb["world_id"]
++            and va["building_id"] == vb["building_id"]
++            and va["scene_revision"] == vb["scene_revision"]
++            and va["capture_serial"] == vb["capture_serial"]
++            and va["triangle_index"] == vb["triangle_index"]
++            and va["member_id"] == vb["member_id"]
++            and va["face_name"] == vb["face_name"]
++        )
++
++
++class CompilerEditConsumer:
++    """Author-authorized offline edit-target resolver accepting ONLY ParametricFeatureReference records.
++
++    Never executes production writes; returns a dry-run resolution plan or fails closed.
++    Strictly forbids `expected_member_id` from bypassing ambiguity!
++    """
++
++    FORBIDDEN_ORIGINS = {"eye", "display", "observation", "render_batch", "typed_shape_eye"}
++
++    def __init__(self, registry: FeatureSceneRegistry):
++        self.registry = registry
++
++    def resolve_edit_target(self, ref: dict[str, Any]) -> dict[str, Any]:
++        _req(isinstance(ref, dict), "INVALID_REF", "ParametricFeatureReference must be dict")
++        rk = ref.get("ref_kind")
++        if rk == "exact_frame_ref":
++            raise ContractError(
++                "OBSERVATION_WRITEBACK_FORBIDDEN",
++                "ExactFrameReference (eye observation) cannot be consumed by CompilerEditConsumer",
++            )
++        _req(rk == "parametric_feature_ref", "WRONG_REF_CLASS_FOR_EDIT",
++             f"CompilerEditConsumer accepts only 'parametric_feature_ref', got {rk!r}")
++
++        ref_id = _strict_str(ref.get("ref_id"), "ref_id")
++        origin = _strict_str(ref.get("origin_kind"), "origin_kind")
++        _req(origin.lower() not in self.FORBIDDEN_ORIGINS, "OBSERVATION_WRITEBACK_FORBIDDEN",
++             f"Disallowed reference origin_kind for compiler edit: {origin!r}")
++        _req(ref.get("author_authorized") is True, "UNAUTHORIZED_EDIT",
++             "CompilerEditConsumer requires strict author_authorized=True")
++        token = _strict_str(ref.get("authorization_token"), "authorization_token")
++        _req(token.lower() not in ("display", "eye", "readonly", "none"), "UNAUTHORIZED_EDIT",
++             f"Invalid authorization_token for edit: {token!r}")
++
++        world_id = _strict_str(ref.get("world_id"), "world_id")
++        building_id = _strict_str(ref.get("building_id"), "building_id")
++        authored_rev = _strict_int(ref.get("authored_revision"), "authored_revision", min_value=1)
++        authored_seed = _strict_int(ref.get("authored_seed"), "authored_seed", min_value=0)
++        src_hash = _strict_sha256(ref.get("source_bundle_sha256"), "source_bundle_sha256")
++
++        _req(world_id == self.registry.world_id, "CROSS_WORLD_REF",
++             f"world_id {world_id!r} != registry {self.registry.world_id!r}")
++        _req(building_id == self.registry.building_id, "CROSS_OWNER_REF",
++             f"building_id {building_id!r} != registry {self.registry.building_id!r}")
++        _req(src_hash == self.registry.source_bundle_sha256, "SOURCE_HASH_MISMATCH",
++             "source_bundle_sha256 disagrees with active scene snapshot")
++        _req(authored_rev == self.registry.scene_revision, "STALE_REVISION",
++             f"authored_revision {authored_rev} != active {self.registry.scene_revision}")
++        _req(authored_seed == self.registry.seed, "SEED_MISMATCH",
++             f"authored_seed {authored_seed} != active seed {self.registry.seed}")
++
++        selector = ref.get("selector")
++        _req(isinstance(selector, dict) and len(selector) > 0, "INVALID_SELECTOR",
++             "selector must be a non-empty dict")
++
++        expected_mid_raw = ref.get("expected_member_id")
++        expected_mid = _strict_str(expected_mid_raw, "expected_member_id") if expected_mid_raw is not None else None
++
++        # Anchor validation (strict and required — blocks missing/bool/NaN/Inf anchors and position drift!)
++        exp_ap = _strict_vec3(ref.get("expected_anchor_point"), "expected_anchor_point", missing_code="MISSING_ANCHOR")
++        exp_an = _norm(_strict_vec3(ref.get("expected_anchor_normal"), "expected_anchor_normal", missing_code="MISSING_ANCHOR"))
++        max_drift = ref.get("max_anchor_drift_m", 1e-3)
++        _req(not isinstance(max_drift, bool) and type(max_drift) in (int, float) and math.isfinite(float(max_drift)) and float(max_drift) > 0.0,
++             "INVALID_DRIFT_TOL", f"max_anchor_drift_m must be positive finite number, got {max_drift!r}")
++        max_drift = float(max_drift)
++
++        # Match candidates strictly from `selector` ONLY — NEVER pre-filter by `expected_member_id`!
++        sel_member_id = selector.get("member_id")
++        sel_member_prefix = selector.get("member_prefix")
++        sel_role = selector.get("role")
++        sel_sem_id = selector.get("sem_id")
++        sel_face_name = selector.get("face_name")
++        sel_plane_origin = selector.get("plane_origin")
++        sel_plane_normal = selector.get("plane_normal")
++        raw_plane_tol = selector.get("plane_tol", 5e-4)
++        _req(not isinstance(raw_plane_tol, bool) and type(raw_plane_tol) in (int, float) and math.isfinite(float(raw_plane_tol)) and float(raw_plane_tol) > 0.0,
++             "INVALID_SELECTOR", "plane_tol must be positive finite number")
++        sel_plane_tol = float(raw_plane_tol)
++
++        if sel_member_id is not None:
++            sel_member_id = _strict_str(sel_member_id, "selector.member_id")
++        if sel_member_prefix is not None:
++            sel_member_prefix = _strict_str(sel_member_prefix, "selector.member_prefix")
++        if sel_role is not None:
++            sel_role = _strict_str(sel_role, "selector.role")
++        if sel_sem_id is not None:
++            sel_sem_id = _strict_int(sel_sem_id, "selector.sem_id", min_value=0)
++        if sel_face_name is not None:
++            sel_face_name = _strict_str(sel_face_name, "selector.face_name")
++        p_orig = _strict_vec3(sel_plane_origin, "selector.plane_origin") if sel_plane_origin is not None else None
++        p_norm = _norm(_strict_vec3(sel_plane_normal, "selector.plane_normal")) if sel_plane_normal is not None else None
++
++        _req(
++            any(x is not None for x in (sel_member_id, sel_member_prefix, sel_role, sel_sem_id, sel_face_name, p_orig, p_norm)),
++            "INVALID_SELECTOR",
++            "selector must constrain at least one member/role/sem/face/plane attribute",
++        )
++
++        candidates: list[FaceSummary] = []
++        for fs in self.registry.faces_list:
++            if sel_member_id is not None and fs.member_id != sel_member_id:
++                continue
++            if sel_member_prefix is not None and not fs.member_id.startswith(sel_member_prefix):
++                continue
++            if sel_role is not None and fs.role != sel_role:
++                continue
++            if sel_sem_id is not None and fs.sem_id != sel_sem_id:
++                continue
++            if sel_face_name is not None and fs.face_name != sel_face_name:
++                continue
++            if p_norm is not None and _dot(fs.normal, p_norm) < 1.0 - 1e-3:
++                continue
++            if p_orig is not None:
++                n_use = p_norm if p_norm is not None else fs.normal
++                if abs(_dot(_sub(fs.centroid, p_orig), n_use)) > sel_plane_tol:
++                    continue
++            candidates.append(fs)
++
++        if len(candidates) == 0:
++            raise ContractError("UNRESOLVED_FEATURE", f"No parametric face matched selector {selector}")
++
++        if len(candidates) > 1:
++            # CRITICAL (21:28 review): expected_member_id MUST NEVER bypass ambiguity!
++            raise ContractError(
++                "AMBIGUOUS_FEATURE",
++                f"Selector matched {len(candidates)} candidate faces; ambiguity cannot be bypassed by expected_member_id",
++                details={
++                    "candidate_count": len(candidates),
++                    "candidates": [f"{c.member_id}#{c.face_name}" for c in candidates[:12]],
++                    "expected_member_id_supplied": expected_mid,
++                    "bypass_blocked": expected_mid is not None,
++                },
++            )
++
++        target = candidates[0]
++        if expected_mid is not None and target.member_id != expected_mid:
++            raise ContractError(
++                "EXPECTED_ID_MISMATCH",
++                f"Unique match {target.member_id} != expected_member_id {expected_mid}",
++            )
++
++        # Require complete anchor check when supplied (detects same-name moved position & rotated face!)
++        if exp_ap is not None:
++            drift = math.dist(target.centroid, exp_ap)
++            _req(drift <= max_drift, "ANCHOR_POSITION_MISMATCH",
++                 f"Feature {target.member_id}#{target.face_name} centroid drifted {drift:.6g}m > {max_drift}m",
++                 details={"drift_m": drift})
++        if exp_an is not None:
++            nd = _dot(target.normal, exp_an)
++            _req(nd >= 1.0 - 1e-4, "ANCHOR_NORMAL_MISMATCH",
++                 f"Feature {target.member_id}#{target.face_name} normal rotated (dot={nd:.6f})")
++
++        return {
++            "ok": True,
++            "consumer": "compiler_edit_dry_run",
++            "ref_id": ref_id,
++            "resolution_status": "UNIQUE_RESOLVED",
++            "world_id": target.world_id,
++            "building_id": target.building_id,
++            "scene_revision": self.registry.scene_revision,
++            "seed": self.registry.seed,
++            "member_id": target.member_id,
++            "member_index": target.member_index,
++            "face_name": target.face_name,
++            "role": target.role,
++            "sem_id": target.sem_id,
++            "normal": list(target.normal),
++            "centroid": list(target.centroid),
++            "triangle_indices": list(target.triangle_indices),
++            "may_write_production": False,
++        }
++
++    def resolve_batch(self, refs: list[dict[str, Any]]) -> list[dict[str, Any]]:
++        _req(isinstance(refs, list) and len(refs) > 0, "EMPTY_BATCH", "refs must be non-empty list")
++        seen_ids: set[str] = set()
++        out = []
++        for r in refs:
++            res = self.resolve_edit_target(r)
++            rid = res["ref_id"]
++            _req(rid not in seen_ids, "DUPLICATE_ID", f"Duplicate ref_id in edit batch: {rid}")
++            seen_ids.add(rid)
++            out.append(res)
++        return out
+diff --git a/tools/vw_feature_naming_487/eye_bridge.py b/tools/vw_feature_naming_487/eye_bridge.py
+new file mode 100644
+index 0000000..10c3b0d
+--- /dev/null
++++ b/tools/vw_feature_naming_487/eye_bridge.py
+@@ -0,0 +1,151 @@
++"""Read-only bridge probing the real baseline `web/arena/typed_shape_eye.js` in Node.js."""
++
++from __future__ import annotations
++
++import json
++import subprocess
++from pathlib import Path
++from typing import Any
++
++from tools.vw_toolchain.adapters.base import detect_node_binary
++
++_EYE_PROBE_JS = r"""
++import { resolve } from 'node:path';
++import { pathToFileURL } from 'node:url';
++
++const [repoRoot, sampleJson] = process.argv.slice(1);
++const sample = JSON.parse(sampleJson);
++const { makeShapeEye, readBatch } = await import(pathToFileURL(resolve(repoRoot, 'web/arena/typed_shape_eye.js')).href);
++
++const attr = (rows) => Object.fromEntries(['getX', 'getY', 'getZ', 'getW'].map((k, j) => [k, (i) => rows[i][j]]));
++
++// Build upright box rows directly from REAL nw_01 R3 window/storefront/wall member bounds.
++const rows = sample.boxes.map((b) => [
++  b.building_id,
++  b.member_id,
++  b.cx, b.cy, b.cz,
++  b.sx, b.sy, b.sz,
++  b.yaw,
++  b.sem_id,
++  1,
++]);
++
++const geo = {
++  instanceCount: rows.length,
++  attributes: {
++    instancePos: attr(rows.map((r) => r.slice(2, 5).map(Math.fround))),
++    instanceBox: attr(rows.map((r) => r.slice(5, 9).map(Math.fround))),
++    instanceMaterial: attr(rows.map((r) => [r[9]])),
++  },
++};
++const mesh = { geometry: geo, material: { uniforms: {} }, onAfterRender() {} };
++const eng = { boxBatch: { meshes: [{ mesh }] }, boxRows: rows, envLayer: {}, boxSequence: 1, boxRevision: sample.scene_revision };
++
++const eye = makeShapeEye(eng);
++const cam = { position: { toArray: () => sample.camera_pos }, quaternion: { toArray: () => [0, 0, 0, 1] }, fov: 50, aspect: 16 / 9 };
++
++// 1) Observe window box capture
++let p1 = eye.capture({ kind: 'box', maxItems: 64 });
++eye.begin('nw_01_scene', cam);
++mesh.onAfterRender(null, null, cam);
++eye.end(true);
++const id1 = await p1;
++const page1 = eye.read(id1, { cursor: 0, maxBytes: 4096 });
++
++// 2) Mutate one row to verify attribute disagreement is counted under invalid (fail-honest)
++eng.boxRows[0] = [...eng.boxRows[0]];
++eng.boxRows[0][5] = eng.boxRows[0][5] + 2.5;
++const mismatchCheck = readBatch(mesh, 'box', eng, {});
++
++// 3) Advance capture to verify id1 expires immediately
++let p2 = eye.capture({ kind: 'box', maxItems: 64 });
++eye.begin('nw_01_scene', cam);
++mesh.onAfterRender(null, null, cam);
++eye.end(true);
++const id2 = await p2;
++let expiredOk = false;
++try { eye.read(id1); } catch { expiredOk = true; }
++
++// 4) Real fracture honesty probe (must return owner:null, member:null, identity:'frame-local')
++const triVerts = sample.fracture_tri;
++const fMesh = {
++  material: { uniforms: { uMaxScale: { value: 1 } } },
++  geometry: {
++    drawRange: { start: 0, count: 3 },
++    attributes: {
++      position: { ...attr(triVerts.local), count: 3 },
++      instancePos: attr([triVerts.center, triVerts.center, triVerts.center]),
++      instanceColorScale: attr([[0, 0, 0, 1], [0, 0, 0, 1], [0, 0, 0, 1]]),
++    },
++  },
++};
++const frac = readBatch(fMesh, 'fracture', {}, {});
++
++// 5) Column query must reject fracture kind
++let fractureColumnRejected = false;
++try { await eye.capture({ kind: 'fracture', column: [0, 0] }); } catch { fractureColumnRejected = true; }
++
++process.stdout.write(JSON.stringify({
++  ok: true,
++  capture_id_1: id1,
++  capture_id_2: id2,
++  batch: page1.batch,
++  matched: page1.matched,
++  record_count: page1.records.length,
++  pixels: page1.pixels,
++  occlusion: page1.occlusion,
++  walkability: page1.walkability,
++  roomLayout: page1.roomLayout,
++  first_record_member: page1.records[0]?.member ?? null,
++  mismatch_invalid_count: mismatchCheck.unknown,
++  expired_old_capture_rejected: expiredOk,
++  fracture_record: frac.records[0] ?? null,
++  fracture_column_rejected: fractureColumnRejected,
++}));
++"""
++
++
++def run_typed_shape_eye_probe(repo_root: Path, record: dict[str, Any], member_indices: list[int]) -> dict[str, Any]:
++    """Run baseline `web/arena/typed_shape_eye.js` read-only on real R3 member geometry."""
++    node_bin, node_ver = detect_node_binary()
++    boxes = []
++    for idx in member_indices:
++        m = record["members"][idx]
++        lo = m["baked_aabb"]["lo"]
++        hi = m["baked_aabb"]["hi"]
++        boxes.append({
++            "building_id": m["building_id"],
++            "member_id": m["member_id"],
++            "cx": 0.5 * (lo[0] + hi[0]),
++            "cy": 0.5 * (lo[1] + hi[1]),
++            "cz": 0.5 * (lo[2] + hi[2]),
++            "sx": max(0.01, hi[0] - lo[0]),
++            "sy": max(0.01, hi[1] - lo[1]),
++            "sz": max(0.01, hi[2] - lo[2]),
++            "yaw": 0.0,
++            "sem_id": m["sem_id"],
++        })
++
++    first = boxes[0]
++    sample_payload = {
++        "scene_revision": record["scene_revision"],
++        "camera_pos": [first["cx"] + 15.0, first["cy"] + 5.0, first["cz"] + 15.0],
++        "boxes": boxes,
++        "fracture_tri": {
++            "center": [first["cx"], first["cy"], first["cz"]],
++            "local": [[0.0, 0.0, 0.0], [0.5, 0.0, 0.0], [0.0, 0.5, 0.0]],
++        },
++    }
++
++    proc = subprocess.run(
++        [node_bin, "--input-type=module", "-e", _EYE_PROBE_JS, str(repo_root.resolve()), json.dumps(sample_payload)],
++        cwd=repo_root,
++        capture_output=True,
++        text=True,
++        timeout=30,
++    )
++    if proc.returncode != 0:
++        raise RuntimeError(f"typed_shape_eye probe failed: {proc.stderr or proc.stdout}")
++    out = json.loads(proc.stdout)
++    out["node_version"] = node_ver
++    return out
+diff --git a/tools/vw_feature_naming_487/runner.py b/tools/vw_feature_naming_487/runner.py
+new file mode 100644
+index 0000000..85fcb0a
+--- /dev/null
++++ b/tools/vw_feature_naming_487/runner.py
+@@ -0,0 +1,369 @@
++"""CLI runner for VW-487 two-class identity consumer contract verification."""
++
++from __future__ import annotations
++
++import argparse
++import copy
++import json
++import math
++import subprocess
++import tempfile
++from pathlib import Path
++from time import perf_counter_ns, process_time_ns
++from typing import Any
++
++from tools.vw_toolchain.adapters.base import detect_node_binary, sha256_bytes
++from tools.vw_toolchain.ir_validator import validate_record_dir
++
++from .contracts import (
++    CompilerEditConsumer,
++    ContractError,
++    EyeObservationConsumer,
++    FeatureSceneRegistry,
++    ParametricFeatureReference,
++    build_exact_ref_from_triangle,
++)
++from .eye_bridge import run_typed_shape_eye_probe
++
++REPO_ROOT_DEFAULT = Path(__file__).resolve().parents[2]
++
++
++def _capture_real(
++    repo_root: Path,
++    out_dir: Path,
++    *,
++    seed: int,
++    count: int,
++    building_id: str,
++    scene_revision: int,
++) -> tuple[dict[str, Any], Any, dict[str, Any], dict[str, Any]]:
++    node_bin, node_ver = detect_node_binary()
++    out_dir.mkdir(parents=True, exist_ok=True)
++    cap_script = repo_root / "tools" / "vw_toolchain" / "capture_building.mjs"
++    t0 = perf_counter_ns()
++    proc = subprocess.run(
++        [
++            node_bin,
++            str(cap_script),
++            "--repo-root", str(repo_root),
++            "--out-dir", str(out_dir),
++            "--seed", str(seed),
++            "--count", str(count),
++            "--building-id", building_id,
++            "--scene-revision", str(scene_revision),
++            "--world-id", "tw-city-tokyo",
++        ],
++        cwd=repo_root,
++        capture_output=True,
++        text=True,
++        timeout=60,
++    )
++    if proc.returncode != 0:
++        raise RuntimeError(f"capture_building.mjs failed: {proc.stderr or proc.stdout}")
++    cap_meta = json.loads(proc.stdout)
++    record, buffers, val_summary = validate_record_dir(out_dir, repo_root=repo_root, node_bin=node_bin, verify_generator=True)
++    cap_meta["node_version"] = node_ver
++    cap_meta["capture_wall_ms"] = round((perf_counter_ns() - t0) / 1e6, 3)
++    return record, buffers, val_summary, cap_meta
++
++
++def _expect_reject(name: str, fn) -> dict[str, Any]:
++    try:
++        fn()
++    except ContractError as exc:
++        return {"case": name, "rejected": True, "error_code": exc.code, "reason": str(exc), "details": exc.details}
++    except Exception as exc:
++        return {"case": name, "rejected": False, "unexpected_error": f"{type(exc).__name__}: {exc}"}
++    return {"case": name, "rejected": False, "error_code": None, "reason": "UNEXPECTED_ACCEPT"}
++
++
++def run_suite(*, repo_root: Path = REPO_ROOT_DEFAULT, out_dir: Path) -> dict[str, Any]:
++    wall0 = perf_counter_ns()
++    cpu0 = process_time_ns()
++    out_dir = out_dir.resolve()
++    out_dir.mkdir(parents=True, exist_ok=True)
++
++    rec1, buf1, val1, meta1 = _capture_real(repo_root, out_dir / "captures" / "nw_01_s11_rev1", seed=11, count=1, building_id="nw_01", scene_revision=1)
++    rec2, buf2, _val2, meta2 = _capture_real(repo_root, out_dir / "captures" / "nw_01_s11_rev2", seed=11, count=1, building_id="nw_01", scene_revision=2)
++    rec_s17, buf_s17, _val17, meta17 = _capture_real(repo_root, out_dir / "captures" / "nw_01_s17_rev1", seed=17, count=1, building_id="nw_01", scene_revision=1)
++
++    reg1 = FeatureSceneRegistry(rec1, buf1)
++    reg2 = FeatureSceneRegistry(rec2, buf2)
++    reg_s17 = FeatureSceneRegistry(rec_s17, buf_s17)
++
++    # Pick real window (glass), storefront door, wall, and roof members
++    def find_member(role: str) -> int:
++        return next(i for i, m in enumerate(rec1["members"]) if m["role"] == role)
++
++    win_idx = find_member("glass")
++    door_idx = find_member("storefront")
++    roof_idx = find_member("roof")
++    wall_idx = find_member("cladding")
++
++    win_id = rec1["members"][win_idx]["member_id"]
++    win_face_cap = reg1.faces_by_key[(win_id, "cap:z0")]
++    win_face_last_tri = max(
++        t for fn in ("cap:z0", "cap:z1", "side:0", "side:1", "side:2", "side:3")
++        for t in reg1.faces_by_key[(win_id, fn)].triangle_indices
++    )
++    # Confirm last tri is NOT cap:z0 (real 21:28 counterexample!)
++    last_tri_rec = reg1.triangle_info(win_face_last_tri)
++    assert last_tri_rec.face_name != "cap:z0"
++
++    # Positive eye observation on real window center, storefront, roof, wall
++    eye1 = EyeObservationConsumer(reg1, initial_capture_serial=1)
++    valid_win_tri = win_face_cap.triangle_indices[0]
++    valid_exact = build_exact_ref_from_triangle(reg1, ref_id="obs:win0", capture_serial=1, triangle_index=valid_win_tri)
++    obs_win = eye1.observe(valid_exact)
++
++    # Same scene hash at serial=2 is NOT the same observation event!
++    eye1_s2 = EyeObservationConsumer(reg1, initial_capture_serial=2)
++    valid_exact_s2 = build_exact_ref_from_triangle(reg1, ref_id="obs:win0_s2", capture_serial=2, triangle_index=valid_win_tri)
++    obs_win_s2 = eye1_s2.observe(valid_exact_s2)
++    same_event_different_serial = EyeObservationConsumer.is_same_observation_event(obs_win, obs_win_s2)
++    assert same_event_different_serial is False
++
++    # Positive compiler edit dry-run (unique window face with complete anchor!)
++    edit1 = CompilerEditConsumer(reg1)
++    valid_param = ParametricFeatureReference(
++        ref_id="edit:win0:capz0",
++        world_id=reg1.world_id,
++        building_id=reg1.building_id,
++        source_bundle_sha256=reg1.source_bundle_sha256,
++        authored_revision=1,
++        authored_seed=11,
++        author_authorized=True,
++        authorization_token="author:session:vw487",
++        origin_kind="author_compiler",
++        selector={"member_id": win_id, "face_name": "cap:z0", "role": "glass"},
++        expected_member_id=win_id,
++        expected_anchor_point=win_face_cap.centroid,
++        expected_anchor_normal=win_face_cap.normal,
++    ).to_dict()
++    edit_ok = edit1.resolve_edit_target(valid_param)
++
++    # Run real baseline web/arena/typed_shape_eye.js read-only bridge!
++    eye_bridge = run_typed_shape_eye_probe(repo_root, rec1, [win_idx, door_idx, roof_idx, wall_idx])
++    assert eye_bridge["ok"] is True
++    assert eye_bridge["batch"] == "submitted"
++    assert eye_bridge["pixels"] == "unknown"
++    assert eye_bridge["walkability"] == "unknown"
++    assert eye_bridge["expired_old_capture_rejected"] is True
++    assert eye_bridge["mismatch_invalid_count"] == 1
++    assert eye_bridge["fracture_record"]["owner"] is None
++    assert eye_bridge["fracture_record"]["member"] is None
++    assert eye_bridge["fracture_record"]["identity"] == "frame-local"
++
++    # Build negative counterexamples (ZERO hardcoded rejects — all run through real consumers!)
++    neg_cases: list[dict[str, Any]] = []
++
++    # 1. Exact 21:28 counterexample: cap:z0 paired with member's LAST triangle (wrong face!)
++    def c_cap_z0_wrong_last_tri():
++        bad = copy.deepcopy(valid_exact)
++        bad["triangle_index"] = win_face_last_tri
++        bad["anchor_point"] = list(last_tri_rec.centroid)
++        bad["anchor_normal"] = list(last_tri_rec.geom_normal)
++        eye1.observe(bad)
++    neg_cases.append(_expect_reject("cap_z0_on_last_triangle_wrong_face", c_cap_z0_wrong_last_tri))
++
++    # 2. Wrong member owning the triangle
++    def c_wrong_member_tri():
++        other_tri = reg1.faces_by_key[(rec1["members"][door_idx]["member_id"], "cap:z0")].triangle_indices[0]
++        bad = copy.deepcopy(valid_exact)
++        bad["triangle_index"] = other_tri
++        eye1.observe(bad)
++    neg_cases.append(_expect_reject("wrong_member_triangle", c_wrong_member_tri))
++
++    # 3. Bool serial / index / revision
++    for field_name, val in (("capture_serial", True), ("triangle_index", False), ("scene_revision", True), ("member_index", True)):
++        def _run(fn=field_name, fv=val):
++            bad = copy.deepcopy(valid_exact)
++            bad[fn] = fv
++            eye1.observe(bad)
++        neg_cases.append(_expect_reject(f"bool_{field_name}", _run))
++
++    # 4. Missing / NaN / Inf / bool anchor
++    for cname, mut in (
++        ("missing_anchor_point", lambda d: d.__setitem__("anchor_point", None)),
++        ("missing_anchor_normal", lambda d: d.__setitem__("anchor_normal", None)),
++        ("nan_anchor_point", lambda d: d["anchor_point"].__setitem__(0, math.nan)),
++        ("inf_anchor_normal", lambda d: d["anchor_normal"].__setitem__(1, math.inf)),
++        ("bool_anchor_point", lambda d: d["anchor_point"].__setitem__(2, True)),
++    ):
++        def _run(m=mut):
++            bad = copy.deepcopy(valid_exact)
++            m(bad)
++            eye1.observe(bad)
++        neg_cases.append(_expect_reject(cname, _run))
++
++    # 5. Off-triangle anchor & flipped normal
++    def c_off_tri():
++        bad = copy.deepcopy(valid_exact)
++        bad["anchor_point"] = [bad["anchor_point"][0] + 0.5, bad["anchor_point"][1], bad["anchor_point"][2]]
++        eye1.observe(bad)
++    neg_cases.append(_expect_reject("off_triangle_anchor", c_off_tri))
++
++    def c_wrong_normal():
++        bad = copy.deepcopy(valid_exact)
++        bad["anchor_normal"] = [-x for x in bad["anchor_normal"]]
++        eye1.observe(bad)
++    neg_cases.append(_expect_reject("wrong_anchor_normal", c_wrong_normal))
++
++    # 6. Stale revision (rev=1 ref against rev=2 registry) — both exact & feature refs!
++    neg_cases.append(_expect_reject("stale_revision_exact", lambda: EyeObservationConsumer(reg2, initial_capture_serial=1).observe(valid_exact)))
++    neg_cases.append(_expect_reject("stale_revision_feature", lambda: CompilerEditConsumer(reg2).resolve_edit_target(valid_param)))
++
++    # 7. Expired capture serial
++    eye_adv = EyeObservationConsumer(reg1, initial_capture_serial=1)
++    eye_adv.advance_capture_serial(2)
++    neg_cases.append(_expect_reject("expired_capture_serial", lambda: eye_adv.observe(valid_exact)))
++
++    # 8. CRITICAL 21:28 counterexample: expected_member_id attempting to bypass ambiguity!
++    def c_bypass_ambiguity():
++        amb = copy.deepcopy(valid_param)
++        amb["ref_id"] = "edit:ambiguous_glass"
++        amb["selector"] = {"role": "glass", "face_name": "cap:z0"}
++        amb["expected_member_id"] = win_id
++        edit1.resolve_edit_target(amb)
++    neg_cases.append(_expect_reject("expected_member_id_bypass_ambiguity", c_bypass_ambiguity))
++
++    # 9. Coplanar different identities (match by plane normal + face_name across multiple glass/wall members)
++    def c_coplanar_diff_id():
++        amb = copy.deepcopy(valid_param)
++        amb["ref_id"] = "edit:coplanar_diff_id"
++        amb["selector"] = {"plane_origin": list(win_face_cap.centroid), "plane_normal": list(win_face_cap.normal), "plane_tol": 1.0}
++        amb["expected_member_id"] = None
++        edit1.resolve_edit_target(amb)
++    neg_cases.append(_expect_reject("coplanar_different_identities", c_coplanar_diff_id))
++
++    # 10. Same-name position changed (displaced anchor on unique member)
++    def c_pos_changed():
++        bad = copy.deepcopy(valid_param)
++        bad["expected_anchor_point"] = [bad["expected_anchor_point"][0] + 0.25, bad["expected_anchor_point"][1], bad["expected_anchor_point"][2]]
++        edit1.resolve_edit_target(bad)
++    neg_cases.append(_expect_reject("same_name_position_changed", c_pos_changed))
++
++    # 11. Seed changed (seed=11 authored ref evaluated against seed=17 building)
++    neg_cases.append(_expect_reject("seed_mismatch_edit", lambda: CompilerEditConsumer(reg_s17).resolve_edit_target(valid_param)))
++
++    # 12. Cross-world & cross-owner
++    def c_cross_world():
++        bad = copy.deepcopy(valid_param)
++        bad["world_id"] = "foreign-world"
++        edit1.resolve_edit_target(bad)
++    neg_cases.append(_expect_reject("cross_world_edit", c_cross_world))
++
++    def c_cross_owner():
++        bad = copy.deepcopy(valid_exact)
++        bad["building_id"] = "ne_01"
++        eye1.observe(bad)
++    neg_cases.append(_expect_reject("cross_owner_exact", c_cross_owner))
++
++    # 13. Duplicate IDs (in registry and in batch)
++    def c_dup_member_registry():
++        dup_rec = copy.deepcopy(rec1)
++        dup_rec["members"][1] = copy.deepcopy(dup_rec["members"][0])
++        dup_rec["members"][1]["member_index"] = 1
++        FeatureSceneRegistry(dup_rec, buf1)
++    neg_cases.append(_expect_reject("duplicate_member_id_in_registry", c_dup_member_registry))
++
++    neg_cases.append(_expect_reject("duplicate_ref_id_in_eye_batch", lambda: eye1.observe_batch([valid_exact, copy.deepcopy(valid_exact)])))
++    neg_cases.append(_expect_reject("duplicate_ref_id_in_edit_batch", lambda: edit1.resolve_batch([valid_param, copy.deepcopy(valid_param)])))
++
++    # 14. Forged source hash
++    def c_forged_src():
++        bad = copy.deepcopy(valid_param)
++        bad["source_bundle_sha256"] = "f" * 64
++        edit1.resolve_edit_target(bad)
++    neg_cases.append(_expect_reject("forged_source_bundle_sha256", c_forged_src))
++
++    # 15. Eye -> Authoritative writeback attempts & class swaps
++    neg_cases.append(_expect_reject("exact_ref_to_compiler_edit", lambda: edit1.resolve_edit_target(valid_exact)))
++    neg_cases.append(_expect_reject("param_ref_to_eye", lambda: eye1.observe(valid_param)))
++    neg_cases.append(_expect_reject("eye_writeback_payload", lambda: eye1.observe(valid_exact, write_back_payload={"move": [1, 0, 0]})))
++
++    def c_exact_write_true():
++        bad = copy.deepcopy(valid_exact)
++        bad["may_write_authoritative"] = True
++        eye1.observe(bad)
++    neg_cases.append(_expect_reject("exact_ref_writeback_flag_true", c_exact_write_true))
++
++    def c_edit_unauthorized():
++        bad = copy.deepcopy(valid_param)
++        bad["author_authorized"] = False
++        edit1.resolve_edit_target(bad)
++    neg_cases.append(_expect_reject("edit_without_author_auth", c_edit_unauthorized))
++
++    def c_edit_from_eye_origin():
++        bad = copy.deepcopy(valid_param)
++        bad["origin_kind"] = "eye"
++        edit1.resolve_edit_target(bad)
++    neg_cases.append(_expect_reject("edit_from_eye_origin", c_edit_from_eye_origin))
++
++    rejected = sum(1 for c in neg_cases if c["rejected"])
++    wall_ms = round((perf_counter_ns() - wall0) / 1e6, 3)
++    cpu_ms = round((process_time_ns() - cpu0) / 1e6, 3)
++
++    report = {
++        "schema": "vw-487-feature-naming-report-v1",
++        "task": "VW-487",
++        "status": "OFFLINE_PREP_PASS" if rejected == len(neg_cases) else "FAIL",
++        "may_write_authoritative": False,
++        "captures": {
++            "rev1_seed11": {"record_sha256": meta1["record_sha256"], "record_bytes": meta1["record_bytes"], "source_bundle_sha256": rec1["source_bundle_sha256"], "buffer_digests": val1["buffer_digests"], "total_binary_bytes": val1["total_binary_bytes"], "capture_cpu_ms": meta1["cpu_ms"]},
++            "rev2_seed11": {"record_sha256": meta2["record_sha256"], "record_bytes": meta2["record_bytes"], "source_bundle_sha256": rec2["source_bundle_sha256"], "capture_cpu_ms": meta2["cpu_ms"]},
++            "rev1_seed17": {"record_sha256": meta17["record_sha256"], "record_bytes": meta17["record_bytes"], "source_bundle_sha256": rec_s17["source_bundle_sha256"], "capture_cpu_ms": meta17["cpu_ms"]},
++        },
++        "positive_checks": {
++            "eye_window_observation_fingerprint": obs_win["observation_fingerprint"],
++            "same_hash_different_serial_distinct": not same_event_different_serial,
++            "compiler_edit_unique_resolved": edit_ok["member_id"] + "#" + edit_ok["face_name"],
++            "typed_shape_eye_bridge": eye_bridge,
++        },
++        "negative_cases_total": len(neg_cases),
++        "negative_cases_rejected": rejected,
++        "negative_cases": neg_cases,
++        "wall_ms": wall_ms,
++        "cpu_ms": cpu_ms,
++        "wait_input_boundaries": {
++            "live_browser_eye_capture": "WAIT_INPUT",
++            "native_gpu_and_pixels": "WAIT_INPUT",
++            "production_editor_integration": "WAIT_INPUT",
++            "live_gameplay_and_multiplayer": "WAIT_INPUT",
++        },
++    }
++    report_bytes = (json.dumps(report, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
++    rpath = out_dir / "vw487_report.json"
++    rpath.write_bytes(report_bytes)
++    report["report_path"] = str(rpath)
++    report["report_bytes"] = len(report_bytes)
++    report["report_sha256"] = sha256_bytes(report_bytes)
++    return report
++
++
++def main(argv: list[str] | None = None) -> int:
++    ap = argparse.ArgumentParser(description="Run VW-487 two-class identity consumer contract suite")
++    ap.add_argument("--repo-root", default=str(REPO_ROOT_DEFAULT))
++    ap.add_argument("--out-dir", default="")
++    args = ap.parse_args(argv)
++    if args.out_dir:
++        rep = run_suite(repo_root=Path(args.repo_root), out_dir=Path(args.out_dir))
++    else:
++        with tempfile.TemporaryDirectory(prefix="vw487_") as td:
++            rep = run_suite(repo_root=Path(args.repo_root), out_dir=Path(td))
++    print(json.dumps({
++        "task": rep["task"],
++        "status": rep["status"],
++        "negative_cases_total": rep["negative_cases_total"],
++        "negative_cases_rejected": rep["negative_cases_rejected"],
++        "eye_bridge_ok": rep["positive_checks"]["typed_shape_eye_bridge"]["ok"],
++        "wall_ms": rep["wall_ms"],
++        "cpu_ms": rep["cpu_ms"],
++        "report_bytes": rep["report_bytes"],
++        "report_sha256": rep["report_sha256"],
++    }, ensure_ascii=False))
++    return 0 if rep["status"] == "OFFLINE_PREP_PASS" else 1
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())

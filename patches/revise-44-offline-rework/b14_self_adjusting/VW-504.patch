@@ -1,0 +1,951 @@
+diff --git a/docs/research/VW-504-SELF-ADJUSTING.md b/docs/research/VW-504-SELF-ADJUSTING.md
+new file mode 100644
+index 0000000..2dd81e1
+--- /dev/null
++++ b/docs/research/VW-504-SELF-ADJUSTING.md
+@@ -0,0 +1,55 @@
++# VW-504 — Self-Adjusting Computation: Independent Edit-Sequence vs Fresh Full-Run Equivalence Gate
++
++- **Baseline commit**: `9b03fe4767bcee809bf2a7d79878bca23d84a215` (tree `0738805e6b949020a3b9575502c6ccff714609ed`)
++- **Runtime**: Node `v22.23.5` + Python `3.12.16` (offline CPU only)
++- **Loader**: repository's own `tools/vw138_three_loader.mjs` (zero hardcoded external paths)
++- **Prior email `.patch` attachments**: NOT present in this workspace; this deliverable is a clean standalone replacement offline patch built directly from baseline `9b03fe4767bcee809bf2a7d79878bca23d84a215`.
++- **Cross-imports**: Zero imports from sibling `tools/vw_self_adjusting_*` packages.
++- **Source bundle SHA-256**: `2f1341e4ac6e6bbb15a0a94b0d62c11138b11c6f1fd08bdb3ab033ec548a7bb0`
++
++## Scope & Review Fixes (2026-12-25 REVISE)
++
++Addresses every defect cited in the 2026-12-25 independent review:
++1. **True independent fresh-run oracle**: `tools/vw_self_adjusting_504/fresh_oracle.mjs` runs as a separate Node.js OS subprocess per revision (`A1`, `B`, `C`, `A2`) with distinct OS PIDs, distinct `run_nonce` UUIDs, zero shared memory, and zero cached traces/objects.
++2. **Full 7-buffer + geometry + member + lot verification**: `tools/vw_self_adjusting_504/gate.py` checks every lot ID (blocking ghost/missing lots), `member_count > 0`, `vertex_count > 0`, `triangle_count > 0`, `member_sha256`, `aabb`, `emitters_sha256`, `instances_sha256`, `occluders_sha256`, and all 7 binary buffers (`position`, `normal`, `aCol`, `aUv`, `aSem`, `index`, `triangle_member`) for exact positive byte lengths and SHA-256 hashes.
++3. **Never trusts self-reported tokens or hashes**: `gate.py` recomputes `source_bundle_sha256` directly from disk and recomputes `district_sha256` from raw per-building digests.
++4. **All negative counterexamples blocked**:
++   - `stale_cache_leak`
++   - `missing_invalidation`
++   - `skipped_dependency`
++   - `order_mismatch`
++   - `fake_hash`
++   - `reuse_a1_as_a2`
++   - `wrong_source_bundle`
++   - `ghost_lot`
++   - `wrong_seed`
++   - `zero_member_count`
++   - `negative_buffer_bytes`
++
++## Verification Results (seed `101`, 30-building district)
++
++| Revision | Edit | Oracle PID | Cand PID | Rebuilt / Reused | Members | Vertices | Triangles | 7-Buffer Bytes | District SHA-256 (prefix) |
++| --- | --- | ---: | ---: | :---: | ---: | ---: | ---: | ---: | --- |
++| `A1` | Unmodified baseline | `92087` | `92146` | 30 / 0 | 12,454 | 298,896 | 149,448 | 20,324,928 | `e302afcbc7d325b3` |
++| `B` | `ne_01`: `cx+3, baseY+1` | `92099` | `92146` | 1 / 29 | 12,454 | 298,896 | 149,448 | 20,324,928 | `1aafce0666a4696a` |
++| `C` | `ne_01`: `frontageW+1.5, cornerYaw=0`; `nw_01`: `lotDepth+2.0` | `92111` | `92146` | 2 / 28 | 12,580 | 301,920 | 150,960 | 20,530,560 | `1777d11545ae8afb` |
++| `A2` | Restore to `A1` | `92134` | `92146` | 2 / 28 | 12,454 | 298,896 | 149,448 | 20,324,928 | `e302afcbc7d325b3` |
++
++- `A1 != B`, `B != C`, `A1 != C`, `A1 == A2`, `A1.oracle_pid != A2.oracle_pid`, `oracle_pid != candidate_pid` for all 4 revisions.
++- Unit test suite: `python3 -m unittest -v tests/test_vw_self_adjusting_504.py` -> **12/12 OK** (56.397s).
++
++## Files Added (VW-504 only)
++
++- `tools/vw_self_adjusting_504/__init__.py`
++- `tools/vw_self_adjusting_504/fresh_oracle.mjs`
++- `tools/vw_self_adjusting_504/candidate_runner.mjs`
++- `tools/vw_self_adjusting_504/gate.py`
++- `tests/test_vw_self_adjusting_504.py`
++- `docs/research/VW-504-SELF-ADJUSTING.md`
++
++## Explicit `WAIT_INPUT` Boundaries
++
++- **Browser runtime**: `WAIT_INPUT` (offline CPU only; not tested in browser)
++- **Native GPU / WebGL**: `WAIT_INPUT`
++- **Live game playtest**: `WAIT_INPUT`
++- **Multiplayer sync**: `WAIT_INPUT`
+diff --git a/tests/test_vw_self_adjusting_504.py b/tests/test_vw_self_adjusting_504.py
+new file mode 100644
+index 0000000..cad7175
+--- /dev/null
++++ b/tests/test_vw_self_adjusting_504.py
+@@ -0,0 +1,102 @@
++"""Tests for VW-504 independent edit-sequence vs fresh full-run equivalence gate."""
++
++from __future__ import annotations
++
++import pathlib
++import sys
++import unittest
++
++REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
++if str(REPO_ROOT) not in sys.path:
++    sys.path.insert(0, str(REPO_ROOT))
++
++from tools.vw_self_adjusting_504 import REPORT_SCHEMA
++from tools.vw_self_adjusting_504.gate import run_gate
++
++
++class TestVWSelfAdjusting504(unittest.TestCase):
++    def test_clean_sequence_passes_independent_gate(self) -> None:
++        res = run_gate(REPO_ROOT, seed=101, fault="none")
++        self.assertEqual(res["schema"], REPORT_SCHEMA)
++        self.assertTrue(res["passed"], msg=f"Unexpected gate errors: {res['errors']}")
++        self.assertEqual(res["error_count"], 0)
++        revs = {r["revision"]: r for r in res["revisions"]}
++        self.assertEqual(list(revs.keys()), ["A1", "B", "C", "A2"])
++        # Distinct OS PIDs between A1 and A2 oracles, and between oracle and candidate
++        self.assertNotEqual(revs["A1"]["oracle_pid"], revs["A2"]["oracle_pid"])
++        for rev in ("A1", "B", "C", "A2"):
++            self.assertNotEqual(revs[rev]["oracle_pid"], revs[rev]["candidate_pid"])
++        # Non-zero diffs across A1 -> B -> C and exact restore A1 == A2
++        self.assertNotEqual(revs["A1"]["oracle_district_sha256"], revs["B"]["oracle_district_sha256"])
++        self.assertNotEqual(revs["B"]["oracle_district_sha256"], revs["C"]["oracle_district_sha256"])
++        self.assertEqual(revs["A1"]["oracle_district_sha256"], revs["A2"]["oracle_district_sha256"])
++        # Incremental candidate only rebuilt edited buildings on B, C, and A2
++        self.assertEqual(revs["A1"]["rebuilt_count"], 30)
++        self.assertEqual(revs["B"]["rebuilt_count"], 1)
++        self.assertEqual(revs["B"]["reused_count"], 29)
++        self.assertEqual(revs["C"]["rebuilt_count"], 2)
++        self.assertEqual(revs["C"]["reused_count"], 28)
++        self.assertEqual(revs["A2"]["rebuilt_count"], 2)
++        self.assertEqual(revs["A2"]["reused_count"], 28)
++        # WAIT_INPUT runtime boundaries
++        self.assertEqual(res["runtime_scope"]["browser_verified"], "WAIT_INPUT")
++        self.assertEqual(res["runtime_scope"]["native_gpu_verified"], "WAIT_INPUT")
++
++    def test_block_stale_cache_leak(self) -> None:
++        res = run_gate(REPO_ROOT, seed=101, fault="stale_cache_leak")
++        self.assertFalse(res["passed"])
++        self.assertTrue(any("B/ne_01:member_sha256_mismatch" in e for e in res["errors"]), res["errors"])
++
++    def test_block_missing_invalidation(self) -> None:
++        res = run_gate(REPO_ROOT, seed=101, fault="missing_invalidation")
++        self.assertFalse(res["passed"])
++        self.assertTrue(any("C/ne_01:" in e for e in res["errors"]), res["errors"])
++
++    def test_block_skipped_dependency(self) -> None:
++        res = run_gate(REPO_ROOT, seed=101, fault="skipped_dependency")
++        self.assertFalse(res["passed"])
++        self.assertTrue(any("B/ne_01:buffer_sha256_mismatch_position" in e for e in res["errors"]), res["errors"])
++
++    def test_block_order_mismatch(self) -> None:
++        res = run_gate(REPO_ROOT, seed=101, fault="order_mismatch")
++        self.assertFalse(res["passed"])
++        self.assertTrue(any("B/ne_01:member_sha256_mismatch" in e for e in res["errors"]), res["errors"])
++
++    def test_block_fake_hash(self) -> None:
++        res = run_gate(REPO_ROOT, seed=101, fault="fake_hash")
++        self.assertFalse(res["passed"])
++        self.assertTrue(any("B/ne_01:buffer_sha256_mismatch_position" in e for e in res["errors"]), res["errors"])
++
++    def test_block_reuse_a1_as_a2(self) -> None:
++        res = run_gate(REPO_ROOT, seed=101, fault="reuse_a1_as_a2")
++        self.assertFalse(res["passed"])
++        self.assertTrue(any("A2:reused_A1_without_rebuilding_from_C" in e for e in res["errors"]), res["errors"])
++
++    def test_block_wrong_source_bundle(self) -> None:
++        res = run_gate(REPO_ROOT, seed=101, fault="wrong_source_bundle")
++        self.assertFalse(res["passed"])
++        self.assertTrue(any("candidate_wrong_source_bundle" in e for e in res["errors"]), res["errors"])
++
++    def test_block_ghost_lot(self) -> None:
++        res = run_gate(REPO_ROOT, seed=101, fault="ghost_lot")
++        self.assertFalse(res["passed"])
++        self.assertTrue(any("ghost_lots" in e for e in res["errors"]), res["errors"])
++
++    def test_block_wrong_seed(self) -> None:
++        res = run_gate(REPO_ROOT, seed=101, fault="wrong_seed")
++        self.assertFalse(res["passed"])
++        self.assertTrue(any("member_sha256_mismatch" in e for e in res["errors"]), res["errors"])
++
++    def test_block_zero_member_count(self) -> None:
++        res = run_gate(REPO_ROOT, seed=101, fault="zero_member_count")
++        self.assertFalse(res["passed"])
++        self.assertTrue(any("invalid_member_count:0" in e for e in res["errors"]), res["errors"])
++
++    def test_block_negative_buffer_bytes(self) -> None:
++        res = run_gate(REPO_ROOT, seed=101, fault="negative_buffer_bytes")
++        self.assertFalse(res["passed"])
++        self.assertTrue(any("invalid_buffer_bytes_position:-1" in e for e in res["errors"]), res["errors"])
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/vw_self_adjusting_504/__init__.py b/tools/vw_self_adjusting_504/__init__.py
+new file mode 100644
+index 0000000..7030b97
+--- /dev/null
++++ b/tools/vw_self_adjusting_504/__init__.py
+@@ -0,0 +1,22 @@
++"""VW-504: Independent edit-sequence vs fresh full-run equivalence gate.
++
++Compares A1 -> B -> C -> A2 incremental edit sequence against completely
++independent fresh Node.js subprocess full runs using the repository's own
++tools/vw138_three_loader.mjs and unmodified web/tw-buildings/city modules.
++
++Strictly standalone offline research prototype; zero cross-imports from sibling
++task packages, zero hardcoded external paths.
++"""
++
++SCHEMA_VERSION = 1
++REPORT_SCHEMA = "vw-504-independent-fresh-run-gate-v1"
++BASELINE_COMMIT = "9b03fe4767bcee809bf2a7d79878bca23d84a215"
++SEVEN_BUFFERS = (
++    "position",
++    "normal",
++    "aCol",
++    "aUv",
++    "aSem",
++    "index",
++    "triangle_member",
++)
+diff --git a/tools/vw_self_adjusting_504/candidate_runner.mjs b/tools/vw_self_adjusting_504/candidate_runner.mjs
+new file mode 100644
+index 0000000..4299dc1
+--- /dev/null
++++ b/tools/vw_self_adjusting_504/candidate_runner.mjs
+@@ -0,0 +1,251 @@
++#!/usr/bin/env node
++// VW-504: Incremental edit-sequence candidate runner (A1 -> B -> C -> A2).
++// Runs in a separate OS process from fresh_oracle.mjs with zero cross-imports
++// from sibling VW-503 package. Supports fault-injection flags for negative
++// counterexample testing of the independent gate.
++
++import { createHash, randomUUID } from 'node:crypto';
++import { readFileSync } from 'node:fs';
++import { register } from 'node:module';
++import { resolve } from 'node:path';
++import { pathToFileURL } from 'node:url';
++
++const SOURCE_FILES = [
++  'web/tw-buildings/city/district.mjs',
++  'web/tw-buildings/city/grammar.mjs',
++  'web/tw-buildings/city/bake.mjs',
++  'web/tw-buildings/city/palette.mjs',
++  'web/tw-buildings/finish/rng.mjs',
++  'web/tw-buildings/finish/palette.mjs',
++  'web/vendor/three/build/three.module.min.js',
++  'web/vendor/three/build/three.core.min.js',
++];
++
++function sha256Bytes(viewOrBuf) {
++  const u8 = ArrayBuffer.isView(viewOrBuf)
++    ? new Uint8Array(viewOrBuf.buffer, viewOrBuf.byteOffset, viewOrBuf.byteLength)
++    : new Uint8Array(viewOrBuf);
++  return createHash('sha256').update(u8).digest('hex');
++}
++
++function sha256Json(obj) {
++  return createHash('sha256').update(JSON.stringify(obj)).digest('hex');
++}
++
++function hashSourceBundle(repoRoot) {
++  const absRoot = resolve(repoRoot);
++  const bundle = createHash('sha256');
++  for (const rel of SOURCE_FILES) {
++    const buf = readFileSync(resolve(absRoot, rel));
++    const sha256 = createHash('sha256').update(buf).digest('hex');
++    bundle.update(`${rel}\0${buf.byteLength}\0${sha256}\n`);
++  }
++  return bundle.digest('hex');
++}
++
++function applyLotEdit(baseLot, edit, fault) {
++  if (!edit) return { ...baseLot };
++  const lot = { ...baseLot };
++  if (edit.cx_delta !== undefined) lot.cx = baseLot.cx + edit.cx_delta;
++  if (edit.cz_delta !== undefined) lot.cz = baseLot.cz + edit.cz_delta;
++  if (edit.baseY_delta !== undefined && fault !== 'skipped_dependency') {
++    lot.baseY = baseLot.baseY + edit.baseY_delta;
++  }
++  if (edit.frontageW_delta !== undefined) lot.frontageW = baseLot.frontageW + edit.frontageW_delta;
++  if (edit.lotDepth_delta !== undefined) lot.lotDepth = baseLot.lotDepth + edit.lotDepth_delta;
++  if ('cornerYaw_set' in edit) lot.cornerYaw = edit.cornerYaw_set;
++  if (edit.archetype_set !== undefined) lot.archetype = edit.archetype_set;
++  return lot;
++}
++
++function buildTriMemberArray(baked, partCount) {
++  const macroCount = baked.lists.macro.length;
++  const totalTriangles = baked.geometry.getIndex().array.length / 3;
++  const triMember = new Uint32Array(totalTriangles);
++  for (let i = 0; i < partCount; i++) {
++    const r = baked.ranges[i];
++    const off = r.tier === 'macro' ? 0 : macroCount;
++    const gs = off + r.start;
++    const ge = off + r.end;
++    for (let j = gs; j < ge; j += 3) {
++      triMember[j / 3] = i;
++    }
++  }
++  return triMember;
++}
++
++function digestBuilding(building, baked) {
++  const g = baked.geometry;
++  const triMember = buildTriMemberArray(baked, building.parts.length);
++  const buffers = {
++    position: { bytes: g.getAttribute('position').array.byteLength, sha256: sha256Bytes(g.getAttribute('position').array) },
++    normal: { bytes: g.getAttribute('normal').array.byteLength, sha256: sha256Bytes(g.getAttribute('normal').array) },
++    aCol: { bytes: g.getAttribute('aCol').array.byteLength, sha256: sha256Bytes(g.getAttribute('aCol').array) },
++    aUv: { bytes: g.getAttribute('aUv').array.byteLength, sha256: sha256Bytes(g.getAttribute('aUv').array) },
++    aSem: { bytes: g.getAttribute('aSem').array.byteLength, sha256: sha256Bytes(g.getAttribute('aSem').array) },
++    index: { bytes: g.getIndex().array.byteLength, sha256: sha256Bytes(g.getIndex().array) },
++    triangle_member: { bytes: triMember.byteLength, sha256: sha256Bytes(triMember) },
++  };
++  const totalBufferBytes = Object.values(buffers).reduce((acc, b) => acc + b.bytes, 0);
++  const memberDigest = sha256Json(building.parts);
++  const combined = sha256Json({
++    id: building.id,
++    memberDigest,
++    aabb: baked.aabb,
++    buffers,
++    emitters: building.emitters,
++    instances: building.instances,
++    occluders: building.occluders,
++  });
++  return {
++    id: building.id,
++    archetype: building.archetype,
++    member_count: building.parts.length,
++    vertex_count: g.getAttribute('position').count,
++    triangle_count: g.getIndex().array.length / 3,
++    total_buffer_bytes: totalBufferBytes,
++    aabb: baked.aabb,
++    member_sha256: memberDigest,
++    buffers,
++    emitters_sha256: sha256Json(building.emitters),
++    instances_sha256: sha256Json(building.instances),
++    occluders_sha256: sha256Json(building.occluders),
++    combined_sha256: combined,
++  };
++}
++
++function parseArgs(argv) {
++  const args = { repo: process.cwd(), seed: 101, sequenceJson: '[]', fault: 'none' };
++  for (let i = 0; i < argv.length; i++) {
++    const a = argv[i];
++    if (a === '--repo' && argv[i + 1]) args.repo = resolve(argv[++i]);
++    else if (a === '--seed' && argv[i + 1]) args.seed = Number(argv[++i]);
++    else if (a === '--sequence' && argv[i + 1]) args.sequenceJson = argv[++i];
++    else if (a === '--fault' && argv[i + 1]) args.fault = argv[++i];
++  }
++  return args;
++}
++
++async function main() {
++  const args = parseArgs(process.argv.slice(2));
++  const loaderPath = resolve(args.repo, 'tools/vw138_three_loader.mjs');
++  register(pathToFileURL(loaderPath).href);
++
++  const imp = (rel) => import(pathToFileURL(resolve(args.repo, rel)).href);
++  const [districtMod, grammarMod, bakeMod] = await Promise.all([
++    imp('web/tw-buildings/city/district.mjs'),
++    imp('web/tw-buildings/city/grammar.mjs'),
++    imp('web/tw-buildings/city/bake.mjs'),
++    import('three'),
++  ]);
++
++  const effectiveSeed = args.fault === 'wrong_seed' ? args.seed + 1 : args.seed;
++  const sequence = JSON.parse(args.sequenceJson);
++  const plan = districtMod.planDistrict(effectiveSeed);
++  const srcBundleSha = args.fault === 'wrong_source_bundle'
++    ? '0'.repeat(64)
++    : hashSourceBundle(args.repo);
++
++  const cache = new Map(); // id -> { lotSig, digest }
++  const snapshots = [];
++
++  for (const step of sequence) {
++    const rev = step.revision;
++    const edits = step.edits || {};
++
++    if (rev === 'A2' && args.fault === 'reuse_a1_as_a2' && snapshots.length > 0) {
++      // Fault: illegally copy A1 output and only change revision label/nonce.
++      const copyA1 = JSON.parse(JSON.stringify(snapshots[0]));
++      copyA1.revision = 'A2';
++      copyA1.run_nonce = randomUUID();
++      copyA1.rebuilt_count = 0;
++      copyA1.reused_count = copyA1.building_count;
++      snapshots.push(copyA1);
++      continue;
++    }
++
++    const results = [];
++    let rebuiltCount = 0;
++    let reusedCount = 0;
++
++    for (const baseLot of plan.lots) {
++      const edit = Object.prototype.hasOwnProperty.call(edits, baseLot.id) ? edits[baseLot.id] : null;
++      const lot = applyLotEdit(baseLot, edit, args.fault);
++      const lotSig = JSON.stringify(lot);
++      const prev = cache.get(baseLot.id);
++
++      const suppressInvalidation = (
++        (args.fault === 'stale_cache_leak' && rev === 'B' && edit !== null) ||
++        (args.fault === 'missing_invalidation' && rev === 'C' && edit !== null)
++      );
++
++      if (prev && (prev.lotSig === lotSig || suppressInvalidation)) {
++        results.push(JSON.parse(JSON.stringify(prev.digest)));
++        reusedCount += 1;
++        continue;
++      }
++
++      const bld = grammarMod.generateBuilding(lot, effectiveSeed);
++      let parts = bld.parts;
++      if (args.fault === 'order_mismatch' && rev === 'B' && edit !== null && parts.length > 2) {
++        parts = [parts[1], parts[0], ...parts.slice(2)];
++      }
++      const baked = bakeMod.bakeSector(parts, { keyColors: bld.paletteColors, owner: lot.id });
++      const dg = digestBuilding({ ...bld, parts }, baked);
++      baked.geometry.dispose();
++
++      cache.set(baseLot.id, { lotSig, digest: dg });
++      results.push(JSON.parse(JSON.stringify(dg)));
++      rebuiltCount += 1;
++    }
++
++    if (args.fault === 'fake_hash' && rev === 'B' && results.length > 0 && snapshots.length > 0) {
++      // Fault: corrupt position buffer while claiming A1's combined_sha256.
++      const tgt = results.find((r) => Object.prototype.hasOwnProperty.call(edits, r.id)) || results[0];
++      tgt.buffers.position.sha256 = 'f'.repeat(64);
++    }
++
++    if (args.fault === 'ghost_lot' && rev === 'B') {
++      const fake = JSON.parse(JSON.stringify(results[0]));
++      fake.id = 'ghost_99';
++      results.push(fake);
++    }
++
++    if (args.fault === 'zero_member_count' && rev === 'B') {
++      results[0].member_count = 0;
++    }
++
++    if (args.fault === 'negative_buffer_bytes' && rev === 'B') {
++      results[0].buffers.position.bytes = -1;
++    }
++
++    results.sort((a, b) => a.id.localeCompare(b.id));
++    snapshots.push({
++      role: 'incremental_candidate',
++      revision: rev,
++      seed: args.seed,
++      pid: process.pid,
++      run_nonce: randomUUID(),
++      node_version: process.version,
++      loader_path: loaderPath,
++      source_bundle_sha256: srcBundleSha,
++      rebuilt_count: rebuiltCount,
++      reused_count: reusedCount,
++      building_count: results.length,
++      lot_ids: results.map((r) => r.id),
++      total_members: results.reduce((s, r) => s + r.member_count, 0),
++      total_vertices: results.reduce((s, r) => s + r.vertex_count, 0),
++      total_triangles: results.reduce((s, r) => s + r.triangle_count, 0),
++      total_buffer_bytes: results.reduce((s, r) => s + r.total_buffer_bytes, 0),
++      district_sha256: sha256Json(results.map((r) => [r.id, r.combined_sha256])),
++      buildings: Object.fromEntries(results.map((r) => [r.id, r])),
++    });
++  }
++
++  process.stdout.write(`${JSON.stringify({ fault: args.fault, pid: process.pid, snapshots })}\n`);
++}
++
++main().catch((err) => {
++  console.error(err?.stack || String(err));
++  process.exit(1);
++});
+diff --git a/tools/vw_self_adjusting_504/fresh_oracle.mjs b/tools/vw_self_adjusting_504/fresh_oracle.mjs
+new file mode 100644
+index 0000000..6c8d81b
+--- /dev/null
++++ b/tools/vw_self_adjusting_504/fresh_oracle.mjs
+@@ -0,0 +1,182 @@
++#!/usr/bin/env node
++// VW-504: Completely independent fresh full-run oracle.
++// Each invocation executes in its own fresh Node.js subprocess with zero shared
++// cache or trace state, loading unmodified web/tw-buildings/city modules via
++// the repository's own tools/vw138_three_loader.mjs.
++
++import { createHash, randomUUID } from 'node:crypto';
++import { readFileSync } from 'node:fs';
++import { register } from 'node:module';
++import { resolve } from 'node:path';
++import { pathToFileURL } from 'node:url';
++
++const SOURCE_FILES = [
++  'web/tw-buildings/city/district.mjs',
++  'web/tw-buildings/city/grammar.mjs',
++  'web/tw-buildings/city/bake.mjs',
++  'web/tw-buildings/city/palette.mjs',
++  'web/tw-buildings/finish/rng.mjs',
++  'web/tw-buildings/finish/palette.mjs',
++  'web/vendor/three/build/three.module.min.js',
++  'web/vendor/three/build/three.core.min.js',
++];
++
++function sha256Bytes(viewOrBuf) {
++  const u8 = ArrayBuffer.isView(viewOrBuf)
++    ? new Uint8Array(viewOrBuf.buffer, viewOrBuf.byteOffset, viewOrBuf.byteLength)
++    : new Uint8Array(viewOrBuf);
++  return createHash('sha256').update(u8).digest('hex');
++}
++
++function sha256Json(obj) {
++  return createHash('sha256').update(JSON.stringify(obj)).digest('hex');
++}
++
++function hashSourceBundle(repoRoot) {
++  const absRoot = resolve(repoRoot);
++  const files = [];
++  const bundle = createHash('sha256');
++  for (const rel of SOURCE_FILES) {
++    const buf = readFileSync(resolve(absRoot, rel));
++    const sha256 = createHash('sha256').update(buf).digest('hex');
++    files.push({ path: rel, bytes: buf.byteLength, sha256 });
++    bundle.update(`${rel}\0${buf.byteLength}\0${sha256}\n`);
++  }
++  return { source_files: files, source_bundle_sha256: bundle.digest('hex') };
++}
++
++function applyLotEdit(baseLot, edit) {
++  if (!edit) return { ...baseLot };
++  const lot = { ...baseLot };
++  if (edit.cx_delta !== undefined) lot.cx = baseLot.cx + edit.cx_delta;
++  if (edit.cz_delta !== undefined) lot.cz = baseLot.cz + edit.cz_delta;
++  if (edit.baseY_delta !== undefined) lot.baseY = baseLot.baseY + edit.baseY_delta;
++  if (edit.frontageW_delta !== undefined) lot.frontageW = baseLot.frontageW + edit.frontageW_delta;
++  if (edit.lotDepth_delta !== undefined) lot.lotDepth = baseLot.lotDepth + edit.lotDepth_delta;
++  if ('cornerYaw_set' in edit) lot.cornerYaw = edit.cornerYaw_set;
++  if (edit.archetype_set !== undefined) lot.archetype = edit.archetype_set;
++  return lot;
++}
++
++function buildTriMemberArray(baked, partCount) {
++  const macroCount = baked.lists.macro.length;
++  const totalTriangles = baked.geometry.getIndex().array.length / 3;
++  const triMember = new Uint32Array(totalTriangles);
++  for (let i = 0; i < partCount; i++) {
++    const r = baked.ranges[i];
++    const off = r.tier === 'macro' ? 0 : macroCount;
++    const gs = off + r.start;
++    const ge = off + r.end;
++    for (let j = gs; j < ge; j += 3) {
++      triMember[j / 3] = i;
++    }
++  }
++  return triMember;
++}
++
++function digestBuilding(building, baked) {
++  const g = baked.geometry;
++  const triMember = buildTriMemberArray(baked, building.parts.length);
++  const buffers = {
++    position: { bytes: g.getAttribute('position').array.byteLength, sha256: sha256Bytes(g.getAttribute('position').array) },
++    normal: { bytes: g.getAttribute('normal').array.byteLength, sha256: sha256Bytes(g.getAttribute('normal').array) },
++    aCol: { bytes: g.getAttribute('aCol').array.byteLength, sha256: sha256Bytes(g.getAttribute('aCol').array) },
++    aUv: { bytes: g.getAttribute('aUv').array.byteLength, sha256: sha256Bytes(g.getAttribute('aUv').array) },
++    aSem: { bytes: g.getAttribute('aSem').array.byteLength, sha256: sha256Bytes(g.getAttribute('aSem').array) },
++    index: { bytes: g.getIndex().array.byteLength, sha256: sha256Bytes(g.getIndex().array) },
++    triangle_member: { bytes: triMember.byteLength, sha256: sha256Bytes(triMember) },
++  };
++  const totalBufferBytes = Object.values(buffers).reduce((acc, b) => acc + b.bytes, 0);
++  const memberDigest = sha256Json(building.parts);
++  const combined = sha256Json({
++    id: building.id,
++    memberDigest,
++    aabb: baked.aabb,
++    buffers,
++    emitters: building.emitters,
++    instances: building.instances,
++    occluders: building.occluders,
++  });
++  return {
++    id: building.id,
++    archetype: building.archetype,
++    member_count: building.parts.length,
++    vertex_count: g.getAttribute('position').count,
++    triangle_count: g.getIndex().array.length / 3,
++    total_buffer_bytes: totalBufferBytes,
++    aabb: baked.aabb,
++    member_sha256: memberDigest,
++    buffers,
++    emitters_sha256: sha256Json(building.emitters),
++    instances_sha256: sha256Json(building.instances),
++    occluders_sha256: sha256Json(building.occluders),
++    combined_sha256: combined,
++  };
++}
++
++function parseArgs(argv) {
++  const args = { repo: process.cwd(), seed: 101, revision: 'A1', editsJson: '{}' };
++  for (let i = 0; i < argv.length; i++) {
++    const a = argv[i];
++    if (a === '--repo' && argv[i + 1]) args.repo = resolve(argv[++i]);
++    else if (a === '--seed' && argv[i + 1]) args.seed = Number(argv[++i]);
++    else if (a === '--revision' && argv[i + 1]) args.revision = argv[++i];
++    else if (a === '--edits' && argv[i + 1]) args.editsJson = argv[++i];
++  }
++  return args;
++}
++
++async function main() {
++  const args = parseArgs(process.argv.slice(2));
++  const loaderPath = resolve(args.repo, 'tools/vw138_three_loader.mjs');
++  register(pathToFileURL(loaderPath).href);
++
++  const imp = (rel) => import(pathToFileURL(resolve(args.repo, rel)).href);
++  const [districtMod, grammarMod, bakeMod] = await Promise.all([
++    imp('web/tw-buildings/city/district.mjs'),
++    imp('web/tw-buildings/city/grammar.mjs'),
++    imp('web/tw-buildings/city/bake.mjs'),
++    import('three'),
++  ]);
++
++  const edits = JSON.parse(args.editsJson);
++  const plan = districtMod.planDistrict(args.seed);
++  const results = [];
++
++  for (const baseLot of plan.lots) {
++    const edit = Object.prototype.hasOwnProperty.call(edits, baseLot.id) ? edits[baseLot.id] : null;
++    const lot = applyLotEdit(baseLot, edit);
++    const bld = grammarMod.generateBuilding(lot, args.seed);
++    const baked = bakeMod.bakeSector(bld.parts, { keyColors: bld.paletteColors, owner: lot.id });
++    const dg = digestBuilding(bld, baked);
++    baked.geometry.dispose();
++    results.push(dg);
++  }
++
++  results.sort((a, b) => a.id.localeCompare(b.id));
++  const srcBundle = hashSourceBundle(args.repo);
++  const payload = {
++    role: 'fresh_oracle',
++    revision: args.revision,
++    seed: args.seed,
++    pid: process.pid,
++    run_nonce: randomUUID(),
++    node_version: process.version,
++    loader_path: loaderPath,
++    source_bundle_sha256: srcBundle.source_bundle_sha256,
++    building_count: results.length,
++    lot_ids: results.map((r) => r.id),
++    total_members: results.reduce((s, r) => s + r.member_count, 0),
++    total_vertices: results.reduce((s, r) => s + r.vertex_count, 0),
++    total_triangles: results.reduce((s, r) => s + r.triangle_count, 0),
++    total_buffer_bytes: results.reduce((s, r) => s + r.total_buffer_bytes, 0),
++    district_sha256: sha256Json(results.map((r) => [r.id, r.combined_sha256])),
++    buildings: Object.fromEntries(results.map((r) => [r.id, r])),
++  };
++  process.stdout.write(`${JSON.stringify(payload)}\n`);
++}
++
++main().catch((err) => {
++  console.error(err?.stack || String(err));
++  process.exit(1);
++});
+diff --git a/tools/vw_self_adjusting_504/gate.py b/tools/vw_self_adjusting_504/gate.py
+new file mode 100644
+index 0000000..8843420
+--- /dev/null
++++ b/tools/vw_self_adjusting_504/gate.py
+@@ -0,0 +1,303 @@
++"""Independent edit-sequence vs fresh full-run equivalence gate for VW-504."""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import pathlib
++import subprocess
++from typing import Any
++
++from . import REPORT_SCHEMA, SEVEN_BUFFERS
++
++SOURCE_FILES = (
++    "web/tw-buildings/city/district.mjs",
++    "web/tw-buildings/city/grammar.mjs",
++    "web/tw-buildings/city/bake.mjs",
++    "web/tw-buildings/city/palette.mjs",
++    "web/tw-buildings/finish/rng.mjs",
++    "web/tw-buildings/finish/palette.mjs",
++    "web/vendor/three/build/three.module.min.js",
++    "web/vendor/three/build/three.core.min.js",
++)
++
++
++def compute_source_bundle_sha256(repo_root: pathlib.Path) -> str:
++    h = hashlib.sha256()
++    for rel in SOURCE_FILES:
++        data = (repo_root / rel).read_bytes()
++        f_sha = hashlib.sha256(data).hexdigest()
++        h.update(f"{rel}\0{len(data)}\0{f_sha}\n".encode("utf-8"))
++    return h.hexdigest()
++
++
++def _recompute_district_sha(buildings: dict[str, Any]) -> str:
++    pairs = [[bid, buildings[bid]["combined_sha256"]] for bid in sorted(buildings.keys())]
++    payload = json.dumps(pairs, separators=(",", ":")).encode("utf-8")
++    return hashlib.sha256(payload).hexdigest()
++
++
++def _is_pos_int(v: Any) -> bool:
++    return not isinstance(v, bool) and isinstance(v, int) and v > 0
++
++
++def _is_sha256(v: Any) -> bool:
++    return isinstance(v, str) and len(v) == 64 and all(c in "0123456789abcdef" for c in v)
++
++
++def default_sequence() -> list[dict[str, Any]]:
++    return [
++        {"revision": "A1", "edits": {}, "description": "Initial unmodified 30-building district."},
++        {
++            "revision": "B",
++            "edits": {"ne_01": {"cx_delta": 3, "baseY_delta": 1}},
++            "description": "Single-parameter world translation + elevation edit on ne_01.",
++        },
++        {
++            "revision": "C",
++            "edits": {
++                "ne_01": {"frontageW_delta": 1.5, "cornerYaw_set": 0.0},
++                "nw_01": {"lotDepth_delta": 2.0},
++            },
++            "description": "Branch & topology change on ne_01 and nw_01 (member/triangle count change).",
++        },
++        {"revision": "A2", "edits": {}, "description": "Restore back to initial A1 district inputs."},
++    ]
++
++
++def run_fresh_oracle_subprocess(
++    repo_root: pathlib.Path, seed: int, revision: str, edits: dict[str, Any]
++) -> dict[str, Any]:
++    script = repo_root / "tools" / "vw_self_adjusting_504" / "fresh_oracle.mjs"
++    cmd = [
++        "node",
++        str(script),
++        "--repo",
++        str(repo_root),
++        "--seed",
++        str(seed),
++        "--revision",
++        revision,
++        "--edits",
++        json.dumps(edits),
++    ]
++    proc = subprocess.run(cmd, cwd=str(repo_root), capture_output=True, text=True, check=False)
++    if proc.returncode != 0:
++        raise RuntimeError(f"Fresh oracle failed for {revision} (rc={proc.returncode}):\n{proc.stderr}")
++    return json.loads(proc.stdout)
++
++
++def run_candidate_subprocess(
++    repo_root: pathlib.Path, seed: int, sequence: list[dict[str, Any]], fault: str = "none"
++) -> dict[str, Any]:
++    script = repo_root / "tools" / "vw_self_adjusting_504" / "candidate_runner.mjs"
++    cmd = [
++        "node",
++        str(script),
++        "--repo",
++        str(repo_root),
++        "--seed",
++        str(seed),
++        "--sequence",
++        json.dumps(sequence),
++        "--fault",
++        fault,
++    ]
++    proc = subprocess.run(cmd, cwd=str(repo_root), capture_output=True, text=True, check=False)
++    if proc.returncode != 0:
++        raise RuntimeError(f"Candidate runner failed (fault={fault}, rc={proc.returncode}):\n{proc.stderr}")
++    return json.loads(proc.stdout)
++
++
++def verify_snapshot_against_oracle(
++    cand: dict[str, Any], oracle: dict[str, Any], expected_source_sha: str, expected_seed: int
++) -> list[str]:
++    """Compare EVERY lot, member, geometry field, and 7 binary buffers against independent oracle."""
++    errors: list[str] = []
++    rev = oracle["revision"]
++
++    if cand.get("revision") != rev:
++        errors.append(f"{rev}:revision_mismatch:{cand.get('revision')}")
++    if cand.get("seed") != expected_seed or oracle.get("seed") != expected_seed:
++        errors.append(f"{rev}:seed_mismatch")
++    if cand.get("pid") == oracle.get("pid"):
++        errors.append(f"{rev}:oracle_not_separate_process:{cand.get('pid')}")
++    if cand.get("source_bundle_sha256") != expected_source_sha:
++        errors.append(f"{rev}:candidate_wrong_source_bundle")
++    if oracle.get("source_bundle_sha256") != expected_source_sha:
++        errors.append(f"{rev}:oracle_wrong_source_bundle")
++
++    c_blds = cand.get("buildings")
++    o_blds = oracle.get("buildings")
++    if not isinstance(c_blds, dict) or not isinstance(o_blds, dict):
++        return [f"{rev}:missing_buildings_dict"]
++
++    c_ids = sorted(c_blds.keys())
++    o_ids = sorted(o_blds.keys())
++    if c_ids != o_ids:
++        ghost = sorted(set(c_ids) - set(o_ids))
++        missing = sorted(set(o_ids) - set(c_ids))
++        if ghost:
++            errors.append(f"{rev}:ghost_lots:{ghost}")
++        if missing:
++            errors.append(f"{rev}:missing_lots:{missing}")
++    if cand.get("building_count") != oracle.get("building_count"):
++        errors.append(f"{rev}:building_count_mismatch:{cand.get('building_count')}!={oracle.get('building_count')}")
++    if cand.get("lot_ids") != o_ids:
++        errors.append(f"{rev}:lot_ids_order_or_membership_mismatch")
++
++    for bid in o_ids:
++        ob = o_blds[bid]
++        cb = c_blds.get(bid)
++        if not isinstance(cb, dict):
++            errors.append(f"{rev}/{bid}:missing")
++            continue
++
++        if not _is_pos_int(cb.get("member_count")):
++            errors.append(f"{rev}/{bid}:invalid_member_count:{cb.get('member_count')}")
++        elif cb["member_count"] != ob["member_count"]:
++            errors.append(f"{rev}/{bid}:member_count_mismatch:{cb['member_count']}!={ob['member_count']}")
++
++        if not _is_pos_int(cb.get("vertex_count")) or cb.get("vertex_count") != ob["vertex_count"]:
++            errors.append(f"{rev}/{bid}:vertex_count_mismatch:{cb.get('vertex_count')}!={ob['vertex_count']}")
++
++        if not _is_pos_int(cb.get("triangle_count")) or cb.get("triangle_count") != ob["triangle_count"]:
++            errors.append(f"{rev}/{bid}:triangle_count_mismatch:{cb.get('triangle_count')}!={ob['triangle_count']}")
++
++        if cb.get("member_sha256") != ob["member_sha256"]:
++            errors.append(f"{rev}/{bid}:member_sha256_mismatch")
++        if cb.get("aabb") != ob["aabb"]:
++            errors.append(f"{rev}/{bid}:aabb_mismatch")
++        if cb.get("emitters_sha256") != ob["emitters_sha256"]:
++            errors.append(f"{rev}/{bid}:emitters_mismatch")
++        if cb.get("instances_sha256") != ob["instances_sha256"]:
++            errors.append(f"{rev}/{bid}:instances_mismatch")
++        if cb.get("occluders_sha256") != ob["occluders_sha256"]:
++            errors.append(f"{rev}/{bid}:occluders_mismatch")
++
++        c_bufs = cb.get("buffers")
++        o_bufs = ob["buffers"]
++        if not isinstance(c_bufs, dict):
++            errors.append(f"{rev}/{bid}:missing_buffers")
++            continue
++        if set(c_bufs.keys()) != set(SEVEN_BUFFERS):
++            errors.append(f"{rev}/{bid}:wrong_buffer_set:{sorted(c_bufs.keys())}")
++        for buf_name in SEVEN_BUFFERS:
++            cbuf = c_bufs.get(buf_name)
++            obuf = o_bufs[buf_name]
++            if not isinstance(cbuf, dict):
++                errors.append(f"{rev}/{bid}:missing_buffer_{buf_name}")
++                continue
++            if not _is_pos_int(cbuf.get("bytes")):
++                errors.append(f"{rev}/{bid}:invalid_buffer_bytes_{buf_name}:{cbuf.get('bytes')}")
++            elif cbuf["bytes"] != obuf["bytes"]:
++                errors.append(f"{rev}/{bid}:buffer_bytes_mismatch_{buf_name}:{cbuf['bytes']}!={obuf['bytes']}")
++            if not _is_sha256(cbuf.get("sha256")):
++                errors.append(f"{rev}/{bid}:invalid_buffer_sha256_{buf_name}")
++            elif cbuf["sha256"] != obuf["sha256"]:
++                errors.append(f"{rev}/{bid}:buffer_sha256_mismatch_{buf_name}")
++
++        if cb.get("combined_sha256") != ob["combined_sha256"]:
++            errors.append(f"{rev}/{bid}:combined_sha256_mismatch")
++
++    # Never trust self-reported district_sha256; recompute directly from per-building digests!
++    recomputed_cand = _recompute_district_sha(c_blds) if c_blds else ""
++    recomputed_oracle = _recompute_district_sha(o_blds)
++    if cand.get("district_sha256") != recomputed_cand:
++        errors.append(f"{rev}:candidate_forged_district_sha256")
++    if recomputed_cand != recomputed_oracle:
++        errors.append(f"{rev}:district_sha256_mismatch")
++
++    return errors
++
++
++def run_gate(
++    repo_root: pathlib.Path,
++    seed: int = 101,
++    sequence: list[dict[str, Any]] | None = None,
++    fault: str = "none",
++) -> dict[str, Any]:
++    repo_root = repo_root.resolve()
++    seq = sequence if sequence is not None else default_sequence()
++    expected_source_sha = compute_source_bundle_sha256(repo_root)
++
++    # Run each oracle revision in its own completely fresh Node.js subprocess
++    oracles: dict[str, dict[str, Any]] = {}
++    for step in seq:
++        oracles[step["revision"]] = run_fresh_oracle_subprocess(
++            repo_root, seed, step["revision"], step.get("edits", {})
++        )
++
++    # Run candidate sequence in a separate OS process
++    cand_run = run_candidate_subprocess(repo_root, seed, seq, fault=fault)
++    cands = {s["revision"]: s for s in cand_run["snapshots"]}
++
++    errors: list[str] = []
++    # Oracle A1 and A2 must be independent subprocesses (distinct PIDs and nonces)
++    if "A1" in oracles and "A2" in oracles:
++        if oracles["A1"]["pid"] == oracles["A2"]["pid"]:
++            errors.append("oracle_A1_A2_shared_pid")
++        if oracles["A1"]["run_nonce"] == oracles["A2"]["run_nonce"]:
++            errors.append("oracle_A1_A2_shared_nonce")
++
++    revision_reports: list[dict[str, Any]] = []
++    for step in seq:
++        rev = step["revision"]
++        o = oracles[rev]
++        c = cands.get(rev)
++        if c is None:
++            errors.append(f"{rev}:missing_candidate_snapshot")
++            continue
++        rev_errs = verify_snapshot_against_oracle(c, o, expected_source_sha, seed)
++        errors.extend(rev_errs)
++        revision_reports.append({
++            "revision": rev,
++            "oracle_pid": o["pid"],
++            "candidate_pid": c["pid"],
++            "rebuilt_count": c.get("rebuilt_count"),
++            "reused_count": c.get("reused_count"),
++            "building_count": o["building_count"],
++            "total_members": o["total_members"],
++            "total_vertices": o["total_vertices"],
++            "total_triangles": o["total_triangles"],
++            "total_buffer_bytes": o["total_buffer_bytes"],
++            "oracle_district_sha256": o["district_sha256"],
++            "candidate_district_sha256": c.get("district_sha256"),
++            "equivalent": len(rev_errs) == 0,
++            "error_count": len(rev_errs),
++            "errors": rev_errs,
++        })
++
++    # Verify non-zero real differences between A1 -> B -> C and exact A1 == A2 restore
++    if all(k in oracles for k in ("A1", "B", "C", "A2")):
++        if oracles["A1"]["district_sha256"] == oracles["B"]["district_sha256"]:
++            errors.append("sequence_invalid_B_equals_A1")
++        if oracles["B"]["district_sha256"] == oracles["C"]["district_sha256"]:
++            errors.append("sequence_invalid_C_equals_B")
++        if oracles["A1"]["district_sha256"] == oracles["C"]["district_sha256"]:
++            errors.append("sequence_invalid_C_equals_A1")
++        if oracles["A1"]["district_sha256"] != oracles["A2"]["district_sha256"]:
++            errors.append("oracle_A2_failed_to_restore_A1")
++
++    # Block reused A1-as-A2 in candidate: restoring from C to A2 must genuinely rebuild edited lots
++    if "C" in cands and "A2" in cands:
++        if cands["A2"].get("rebuilt_count", 0) <= 0:
++            errors.append("A2:reused_A1_without_rebuilding_from_C")
++
++    return {
++        "schema": REPORT_SCHEMA,
++        "seed": seed,
++        "fault": fault,
++        "source_bundle_sha256": expected_source_sha,
++        "passed": len(errors) == 0,
++        "error_count": len(errors),
++        "errors": errors,
++        "revisions": revision_reports,
++        "runtime_scope": {
++            "offline_cpu_only": True,
++            "browser_verified": "WAIT_INPUT",
++            "native_gpu_verified": "WAIT_INPUT",
++            "live_game_verified": "WAIT_INPUT",
++            "multiplayer_verified": "WAIT_INPUT",
++        },
++    }

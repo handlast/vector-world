@@ -1,0 +1,840 @@
+diff --git a/docs/research/VW-447-COHERENT-RAY.md b/docs/research/VW-447-COHERENT-RAY.md
+new file mode 100644
+index 0000000..fc0cd4f
+--- /dev/null
++++ b/docs/research/VW-447-COHERENT-RAY.md
+@@ -0,0 +1,35 @@
++# VW-447｜同帧批量观察：相邻帧观察索引身份边界和失效策略（REVISE 独立替换补丁）
++
++- **基线提交**：`9b03fe4767bcee809bf2a7d79878bca23d84a215`（`handlast/vector-world`）
++- **状态**：`OFFLINE_PREP`（仅独立离线只读策略验证；引用 VW-369 refit 概念而不另造 BVH 更新算法；GPU / 屏幕 / 实战均为 `WAIT_INPUT`）
++- **补丁说明**：当前环境不含先前邮件 `.patch` 附件，本交付为基于基线 `9b03fe4767bcee809bf2a7d79878bca23d84a215` 的干净、自包含独立替换补丁，零跨任务导入，仅新增 `tools/vw_coherent_ray_447/`、`tests/test_vw_coherent_ray_447.py`、`docs/research/VW-447-COHERENT-RAY.md`。
++- **参考**：Wald, Boulos, Shirley (2007), TOG 26(1), DOI `10.1145/1189762.1206075`。
++
++## 1. 复验缺陷修复（2026-12-25 18:23）
++
++| 复验缺陷 | 修复措施 | 验证测试 |
++| --- | --- | --- |
++| `rev2 -> rev1` 仅 soft `invalidate` | 强制单调 `epoch`、`scene_revision`、`frame_seq`；`curr.scene_revision < prev.scene_revision` 直接抛 `NON_MONOTONIC_REVISION` fail-closed | `test_rev1_to_rev2_rebuilds_and_rev2_to_rev1_rejected_fail_closed` |
++| `index` 绕序、`triangle_member` 归属、`role`/`sem`/`source_geometry`、成员 `world`/`building`/`rev` 改动仍 `reuse` | 调用 R3 `validate_record_dir(..., verify_generator=True)` 并以加密指纹全量绑定 `source_bundle_sha256`、全部 7 缓冲 SHA256 与所有成员完整字段摘要；任一变化强制 `REBUILD_REQUIRED` | `test_buffer_winding_ownership_role_sem_source_mutations_never_reuse` |
++| `camera`/`frame` 改动仍 `reuse` | 相机或帧号变化时返回 `INVALIDATE_PACKET_STATE`（`same_frame_reuse=False`、`active_state_carried=False`）；帧推进却复用旧 `capture_id` 拒 `STALE_CAPTURE_ID` | `test_camera_frame_transform_and_stale_capture_never_reuse` |
++| `NaN` bounds refit、unknown mode、空 members、同假源 `reuse` | 全检有限且 `lo<=hi` 的 bounds、严格 mode 白名单、非空 members、真实 R3 校验；未观测动态几何与 `frame-local` fracture 强制 `WAIT_INPUT`（禁止伪造 owner） | `test_nan_bounds_unknown_mode_empty_members_fracture_and_unobserved` |
++
++## 2. 真实重采集与基线 JS 门禁结果
++
++- 基线 JS 探针（`probe_gate_js.mjs`，Node `v22.23.5`）：`web/arena/vec1_scene_snapshot_gate.js` tick 回滚与切场景 reset 为 `true`；`web/arena/typed_shape_eye.js` capture ID 单调递增且过期 ID 拒绝为 `true`。
++- 真实 CLI 迁移判定：
++  - `seed11 rev1` 独立重采集同帧同机位：`REUSE_ALLOWED`（`same_frame_reuse=true`, `may_write_authoritative=false`）
++  - `seed11 rev1 -> rev2`：`REBUILD_REQUIRED`（`diffs=[scene_revision_changed, members_binding_changed]`）
++  - `seed11 -> seed17` 同名 `nw_01`：`REBUILD_REQUIRED`（全部 7 缓冲、`seed`、`member_count`、`triangle_count` 均变动）
++  - `nw_01 -> ne_01` 跨建筑：单元测试验证 `REBUILD_REQUIRED`。
++
++## 3. 复跑与边界
++
++```sh
++python3 -B -m unittest tests/test_vw_coherent_ray_447.py -v
++python3 -B -m tools.vw_coherent_ray_447
++```
++
++- **已验证**：7/7 单元测试通过。
++- **未验证（`WAIT_INPUT`）**：实时 WebSocket 房间流压测、真实动态破坏碎片 owner、GPU 渲染与实战。
++- **回退**：删除 `tools/vw_coherent_ray_447/`、`tests/test_vw_coherent_ray_447.py`、`docs/research/VW-447-COHERENT-RAY.md`。
+diff --git a/tests/test_vw_coherent_ray_447.py b/tests/test_vw_coherent_ray_447.py
+new file mode 100644
+index 0000000..2bf894c
+--- /dev/null
++++ b/tests/test_vw_coherent_ray_447.py
+@@ -0,0 +1,194 @@
++"""Unit tests for VW-447 adjacent-frame moving-capture lifecycle & invalidation policy."""
++
++from __future__ import annotations
++
++import copy
++import dataclasses
++import hashlib
++import json
++import math
++import shutil
++import subprocess
++import tempfile
++import unittest
++from pathlib import Path
++
++from tools.vw_toolchain.adapters.base import detect_node_binary
++from tools.vw_coherent_ray_447.lifecycle import (
++    LifecycleError,
++    build_fingerprint_from_record_dir,
++    evaluate_transition,
++    run_baseline_gate_probe,
++)
++
++REPO_ROOT = Path(__file__).resolve().parents[1]
++
++
++def _capture(out_dir: Path, seed: int = 11, count: int = 1, building_id: str = "nw_01", rev: int = 1, world_id: str = "tw-city-tokyo") -> None:
++    node_bin, _ = detect_node_binary()
++    subprocess.run(
++        [
++            node_bin,
++            str(REPO_ROOT / "tools" / "vw_toolchain" / "capture_building.mjs"),
++            "--repo-root", str(REPO_ROOT),
++            "--out-dir", str(out_dir),
++            "--seed", str(seed),
++            "--count", str(count),
++            "--building-id", building_id,
++            "--scene-revision", str(rev),
++            "--world-id", world_id,
++        ],
++        cwd=str(REPO_ROOT),
++        check=True,
++        capture_output=True,
++        text=True,
++    )
++
++
++class TestVW447Lifecycle(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls) -> None:
++        cls._td = tempfile.TemporaryDirectory()
++        cls.base = Path(cls._td.name)
++        cls.d_s11_r1_a = cls.base / "s11_r1_a"
++        cls.d_s11_r1_b = cls.base / "s11_r1_b"
++        cls.d_s11_r2 = cls.base / "s11_r2"
++        cls.d_s17_r1 = cls.base / "s17_r1"
++        cls.d_ne01_r1 = cls.base / "ne01_r1"
++        _capture(cls.d_s11_r1_a, seed=11, count=1, building_id="nw_01", rev=1)
++        _capture(cls.d_s11_r1_b, seed=11, count=1, building_id="nw_01", rev=1)
++        _capture(cls.d_s11_r2, seed=11, count=1, building_id="nw_01", rev=2)
++        _capture(cls.d_s17_r1, seed=17, count=1, building_id="nw_01", rev=1)
++        _capture(cls.d_ne01_r1, seed=11, count=3, building_id="ne_01", rev=1)
++        cls.cam1 = {"pos": [-19.5, 10.0, 20.0], "quat": [0.0, 0.0, 0.0, 1.0], "fov": 60.0, "aspect": 1.7777778}
++        cls.cam2 = {"pos": [-18.5, 10.0, 20.0], "quat": [0.0, 0.0, 0.0, 1.0], "fov": 60.0, "aspect": 1.7777778}
++
++    @classmethod
++    def tearDownClass(cls) -> None:
++        cls._td.cleanup()
++
++    def test_baseline_js_gate_probe(self) -> None:
++        res = run_baseline_gate_probe(REPO_ROOT)
++        self.assertTrue(res["ok"])
++        self.assertTrue(res["tick_rollback_resets"])
++        self.assertTrue(res["scene_switch_resets"])
++        self.assertTrue(res["stale_capture_id_rejected"])
++
++    def test_same_frame_independent_recapture_allows_reuse(self) -> None:
++        fp1 = build_fingerprint_from_record_dir(self.d_s11_r1_a, repo_root=REPO_ROOT, epoch=1, frame_seq=10, capture_id=10, camera=self.cam1)
++        fp2 = build_fingerprint_from_record_dir(self.d_s11_r1_b, repo_root=REPO_ROOT, epoch=1, frame_seq=10, capture_id=10, camera=self.cam1)
++        res = evaluate_transition(fp1, fp2, mode="static_same_frame")
++        self.assertEqual(res["decision"], "REUSE_ALLOWED")
++        self.assertTrue(res["same_frame_reuse"])
++        self.assertFalse(res["may_write_authoritative"])
++
++    def test_rev1_to_rev2_rebuilds_and_rev2_to_rev1_rejected_fail_closed(self) -> None:
++        fp_r1 = build_fingerprint_from_record_dir(self.d_s11_r1_a, repo_root=REPO_ROOT, epoch=1, frame_seq=1, capture_id=1, camera=self.cam1)
++        fp_r2 = build_fingerprint_from_record_dir(self.d_s11_r2, repo_root=REPO_ROOT, epoch=1, frame_seq=2, capture_id=2, camera=self.cam1)
++        up = evaluate_transition(fp_r1, fp_r2, mode="static_same_frame")
++        self.assertEqual(up["decision"], "REBUILD_REQUIRED")
++        self.assertFalse(up["same_frame_reuse"])
++        self.assertFalse(up["active_state_carried"])
++
++        # rev2 -> rev1 rollback MUST raise NON_MONOTONIC_REVISION (never soft-invalidate or reuse!).
++        fp_r1_later = build_fingerprint_from_record_dir(self.d_s11_r1_b, repo_root=REPO_ROOT, epoch=1, frame_seq=3, capture_id=3, camera=self.cam1)
++        with self.assertRaises(LifecycleError) as ctx:
++            evaluate_transition(fp_r2, fp_r1_later, mode="static_same_frame")
++        self.assertEqual(ctx.exception.code, "NON_MONOTONIC_REVISION")
++
++    def test_same_name_different_seed_and_cross_building_rebuild(self) -> None:
++        fp_11 = build_fingerprint_from_record_dir(self.d_s11_r1_a, repo_root=REPO_ROOT, epoch=1, frame_seq=1, capture_id=1, camera=self.cam1)
++        fp_17 = build_fingerprint_from_record_dir(self.d_s17_r1, repo_root=REPO_ROOT, epoch=1, frame_seq=2, capture_id=2, camera=self.cam1)
++        fp_ne = build_fingerprint_from_record_dir(self.d_ne01_r1, repo_root=REPO_ROOT, epoch=1, frame_seq=3, capture_id=3, camera=self.cam1)
++        self.assertEqual(evaluate_transition(fp_11, fp_17, mode="static_same_frame")["decision"], "REBUILD_REQUIRED")
++        self.assertEqual(evaluate_transition(fp_11, fp_ne, mode="static_same_frame")["decision"], "REBUILD_REQUIRED")
++
++    def test_camera_frame_transform_and_stale_capture_never_reuse(self) -> None:
++        fp1 = build_fingerprint_from_record_dir(self.d_s11_r1_a, repo_root=REPO_ROOT, epoch=1, frame_seq=10, capture_id=10, camera=self.cam1)
++        # Camera change => INVALIDATE_PACKET_STATE (never REUSE_ALLOWED)
++        fp_cam = build_fingerprint_from_record_dir(self.d_s11_r1_b, repo_root=REPO_ROOT, epoch=1, frame_seq=10, capture_id=10, camera=self.cam2)
++        rc = evaluate_transition(fp1, fp_cam, mode="static_same_frame")
++        self.assertEqual(rc["decision"], "INVALIDATE_PACKET_STATE")
++        self.assertFalse(rc["same_frame_reuse"])
++        self.assertFalse(rc["active_state_carried"])
++
++        # Frame advance with new capture_id => INVALIDATE_PACKET_STATE
++        fp_fr = build_fingerprint_from_record_dir(self.d_s11_r1_b, repo_root=REPO_ROOT, epoch=1, frame_seq=11, capture_id=11, camera=self.cam1)
++        rf = evaluate_transition(fp1, fp_fr, mode="static_same_frame")
++        self.assertEqual(rf["decision"], "INVALIDATE_PACKET_STATE")
++        self.assertFalse(rf["same_frame_reuse"])
++
++        # Frame advance reusing stale capture_id => REJECT STALE_CAPTURE_ID
++        fp_stale = build_fingerprint_from_record_dir(self.d_s11_r1_b, repo_root=REPO_ROOT, epoch=1, frame_seq=11, capture_id=10, camera=self.cam1)
++        with self.assertRaises(LifecycleError) as ctx_s:
++            evaluate_transition(fp1, fp_stale, mode="static_same_frame")
++        self.assertEqual(ctx_s.exception.code, "STALE_CAPTURE_ID")
++
++        # Moving transform without rebuild/refit declaration => REBUILD_OR_REFIT_REQUIRED
++        moved = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 2.0, 0, 0, 1]
++        fp_mv = build_fingerprint_from_record_dir(
++            self.d_s11_r1_b, repo_root=REPO_ROOT, epoch=1, frame_seq=11, capture_id=11, camera=self.cam1, display_transform=moved
++        )
++        rm = evaluate_transition(fp1, fp_mv, mode="static_same_frame")
++        self.assertEqual(rm["decision"], "REBUILD_OR_REFIT_REQUIRED")
++        self.assertFalse(rm["same_frame_reuse"])
++
++    def test_buffer_winding_ownership_role_sem_source_mutations_never_reuse(self) -> None:
++        fp1 = build_fingerprint_from_record_dir(self.d_s11_r1_a, repo_root=REPO_ROOT, epoch=1, frame_seq=1, capture_id=1, camera=self.cam1)
++        fake_sha = "a" * 64
++        # Direct fingerprint mutation checks (index winding, triangle_member ownership, members binding, world_id, source_bundle)
++        for label, mut in (
++            ("index_winding", dict(buffer_digests={**fp1.buffer_digests, "index": fake_sha})),
++            ("triangle_member", dict(buffer_digests={**fp1.buffer_digests, "triangle_member": fake_sha})),
++            ("role_sem_source_geometry", dict(members_binding_sha256=fake_sha)),
++            ("world_id", dict(world_id="other-world")),
++            ("source_bundle", dict(source_bundle_sha256=fake_sha)),
++        ):
++            with self.subTest(mutation=label):
++                fp_mut = dataclasses.replace(fp1, **mut)
++                res = evaluate_transition(fp1, fp_mut, mode="static_same_frame")
++                self.assertEqual(res["decision"], "REBUILD_REQUIRED")
++                self.assertFalse(res["same_frame_reuse"])
++
++        # Real tampered record on disk (role mutation) rejected immediately by R3 validator!
++        tampered = self.base / "tampered_role"
++        shutil.copytree(self.d_s11_r1_a, tampered)
++        rec = json.loads((tampered / "record.json").read_text(encoding="utf-8"))
++        rec["members"][0]["role"] = "glass"
++        (tampered / "record.json").write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
++        with self.assertRaises(LifecycleError):
++            build_fingerprint_from_record_dir(tampered, repo_root=REPO_ROOT, epoch=1, frame_seq=1, capture_id=1, camera=self.cam1)
++
++    def test_nan_bounds_unknown_mode_empty_members_fracture_and_unobserved(self) -> None:
++        fp1 = build_fingerprint_from_record_dir(self.d_s11_r1_a, repo_root=REPO_ROOT, epoch=1, frame_seq=1, capture_id=1, camera=self.cam1)
++        # NaN bounds rejected fail-closed
++        with self.assertRaises(LifecycleError) as c1:
++            build_fingerprint_from_record_dir(
++                self.d_s11_r1_a, repo_root=REPO_ROOT, epoch=1, frame_seq=1, capture_id=1, camera=self.cam1,
++                bounds_override={"lo": [math.nan, 0, 0], "hi": [1, 1, 1]},
++            )
++        self.assertEqual(c1.exception.code, "NONFINITE_BOUNDS")
++
++        # Unknown mode rejected fail-closed
++        with self.assertRaises(LifecycleError) as c2:
++            evaluate_transition(fp1, fp1, mode="magical_reuse")
++        self.assertEqual(c2.exception.code, "UNKNOWN_LIFECYCLE_MODE")
++
++        # Empty members rejected
++        with self.assertRaises(LifecycleError) as c3:
++            evaluate_transition(fp1, dataclasses.replace(fp1, member_count=0), mode="static_same_frame")
++        self.assertEqual(c3.exception.code, "EMPTY_MEMBERS")
++
++        # Fracture frame-local => WAIT_INPUT (never fabricates owner)
++        res_frac = evaluate_transition(fp1, dataclasses.replace(fp1, has_unowned_fracture=True), mode="fracture_frame_local")
++        self.assertEqual(res_frac["decision"], "WAIT_INPUT_FRACTURE_UNOWNED")
++        self.assertFalse(res_frac["same_frame_reuse"])
++
++        # Unobserved dynamic geometry => WAIT_INPUT
++        res_unobs = evaluate_transition(fp1, dataclasses.replace(fp1, observed_dynamic=False), mode="rigid_display_offset")
++        self.assertEqual(res_unobs["decision"], "WAIT_INPUT_UNOBSERVED_DYNAMIC")
++        self.assertFalse(res_unobs["same_frame_reuse"])
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/vw_coherent_ray_447/__init__.py b/tools/vw_coherent_ray_447/__init__.py
+new file mode 100644
+index 0000000..6e79b26
+--- /dev/null
++++ b/tools/vw_coherent_ray_447/__init__.py
+@@ -0,0 +1,8 @@
++"""VW-447: Adjacent-frame observation index identity boundaries & invalidation policy.
++
++Offline read-only study. References VW-369 refit concept without reimplementing BVH refit.
++Reuses baseline tools/vw_toolchain/ (R3 capture + ir_validator) and web/arena/ JS gates.
++"""
++
++SCHEMA = "vw-coherent-ray-moving-capture-lifecycle-v1"
++SCHEMA_VERSION = 1
+diff --git a/tools/vw_coherent_ray_447/__main__.py b/tools/vw_coherent_ray_447/__main__.py
+new file mode 100644
+index 0000000..a5517f1
+--- /dev/null
++++ b/tools/vw_coherent_ray_447/__main__.py
+@@ -0,0 +1,82 @@
++"""CLI runner for VW-447 moving-capture lifecycle verification on real captures."""
++
++from __future__ import annotations
++
++import argparse
++import json
++import subprocess
++import tempfile
++from pathlib import Path
++
++from tools.vw_toolchain.adapters.base import detect_node_binary
++
++from . import SCHEMA, SCHEMA_VERSION
++from .lifecycle import (
++    build_fingerprint_from_record_dir,
++    evaluate_transition,
++    run_baseline_gate_probe,
++)
++
++
++def _cap(node_bin: str, repo: Path, out_dir: Path, seed: int, count: int, bid: str, rev: int) -> None:
++    subprocess.run(
++        [
++            node_bin,
++            str(repo / "tools" / "vw_toolchain" / "capture_building.mjs"),
++            "--repo-root", str(repo),
++            "--out-dir", str(out_dir),
++            "--seed", str(seed),
++            "--count", str(count),
++            "--building-id", bid,
++            "--scene-revision", str(rev),
++        ],
++        cwd=str(repo),
++        check=True,
++        capture_output=True,
++        text=True,
++    )
++
++
++def main() -> int:
++    ap = argparse.ArgumentParser(description="VW-447 moving-capture lifecycle verification")
++    ap.add_argument("--repo-root", default=".")
++    args = ap.parse_args()
++
++    repo = Path(args.repo_root).resolve()
++    node_bin, _ = detect_node_binary()
++    js_gate = run_baseline_gate_probe(repo)
++    cam = {"pos": [-19.5, 10.0, 20.0], "quat": [0.0, 0.0, 0.0, 1.0], "fov": 60.0, "aspect": 1.7777778}
++
++    with tempfile.TemporaryDirectory() as td:
++        base = Path(td)
++        d1 = base / "s11_r1_a"
++        d2 = base / "s11_r1_b"
++        d3 = base / "s11_r2"
++        d4 = base / "s17_r1"
++        _cap(node_bin, repo, d1, 11, 1, "nw_01", 1)
++        _cap(node_bin, repo, d2, 11, 1, "nw_01", 1)
++        _cap(node_bin, repo, d3, 11, 1, "nw_01", 2)
++        _cap(node_bin, repo, d4, 17, 1, "nw_01", 1)
++
++        fp1 = build_fingerprint_from_record_dir(d1, repo_root=repo, epoch=1, frame_seq=1, capture_id=1, camera=cam)
++        fp2 = build_fingerprint_from_record_dir(d2, repo_root=repo, epoch=1, frame_seq=1, capture_id=1, camera=cam)
++        fp3 = build_fingerprint_from_record_dir(d3, repo_root=repo, epoch=1, frame_seq=2, capture_id=2, camera=cam)
++        fp4 = build_fingerprint_from_record_dir(d4, repo_root=repo, epoch=1, frame_seq=3, capture_id=3, camera=cam)
++
++        print(json.dumps({
++            "schema": SCHEMA,
++            "schema_version": SCHEMA_VERSION,
++            "js_gate_probe": js_gate,
++            "transitions": {
++                "same_frame_recapture": evaluate_transition(fp1, fp2, mode="static_same_frame"),
++                "rev1_to_rev2": evaluate_transition(fp1, fp3, mode="static_same_frame"),
++                "seed11_to_seed17": evaluate_transition(fp1, fp4, mode="reloaded_new_seed"),
++            },
++            "gpu_verified": "WAIT_INPUT",
++            "live_playtest": "WAIT_INPUT",
++        }, indent=2))
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/vw_coherent_ray_447/lifecycle.py b/tools/vw_coherent_ray_447/lifecycle.py
+new file mode 100644
+index 0000000..80e317e
+--- /dev/null
++++ b/tools/vw_coherent_ray_447/lifecycle.py
+@@ -0,0 +1,437 @@
++"""Strict moving-capture lifecycle & cross-frame invalidation policy for VW-447.
++
++Fixes 2026-12-25 18:23 review defects:
++- Enforces strictly monotonic scene_revision (rev2 -> rev1 is REJECTED fail-closed, never
++  soft-invalidated or reused) and strictly monotonic frame_seq / epoch.
++- Cryptographically binds source_bundle_sha256, ALL 7 binary buffer SHA256 digests
++  (catching index winding and triangle_member ownership changes), and every member's
++  identity/role/sem/color/lod/range/source_geometry/world/building/revision.
++- Rejects camera/frame changes from returning same-frame REUSE_ALLOWED; never carries
++  old packet active state across frames (active_state_carried=False on any transition).
++- Rejects NaN/Inf bounds on refit/rigid offsets, unknown modes, empty members, fake
++  sources, stale capture IDs, and unobserved dynamic geometry fail-closed.
++- Never fabricates owners for fracture frame-local triangles (returns WAIT_INPUT).
++"""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import math
++import subprocess
++from dataclasses import dataclass
++from pathlib import Path
++from typing import Any
++
++from tools.vw_toolchain.adapters.base import detect_node_binary
++from tools.vw_toolchain.ir_validator import EXPECTED_BUFFERS, ValidationError, validate_record_dir
++
++VALID_MODES = frozenset({
++    "static_same_frame",
++    "rigid_display_offset",
++    "member_deleted",
++    "lod_switch",
++    "fracture_frame_local",
++    "reloaded_new_seed",
++    "topology_changed",
++})
++
++
++class LifecycleError(ValueError):
++    """Structured fail-closed lifecycle error."""
++
++    def __init__(self, code: str, message: str) -> None:
++        self.code = code
++        super().__init__(f"{code}: {message}")
++
++
++def _req(cond: bool, code: str, message: str) -> None:
++    if not cond:
++        raise LifecycleError(code, message)
++
++
++def _is_nonneg_int(v: Any) -> bool:
++    return type(v) is int and v >= 0
++
++
++def _is_pos_int(v: Any) -> bool:
++    return type(v) is int and v >= 1
++
++
++def _is_finite_num(v: Any) -> bool:
++    return type(v) in (int, float) and math.isfinite(v)
++
++
++def _is_nonempty_str(v: Any) -> bool:
++    return type(v) is str and len(v) > 0 and v == v.strip()
++
++
++def _is_sha256(v: Any) -> bool:
++    return type(v) is str and len(v) == 64 and all(c in "0123456789abcdef" for c in v)
++
++
++def _canonical_bytes(obj: Any) -> bytes:
++    return json.dumps(obj, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
++
++
++def _sha256_obj(obj: Any) -> str:
++    return hashlib.sha256(_canonical_bytes(obj)).hexdigest()
++
++
++def _validate_camera(cam: Any) -> dict[str, Any]:
++    _req(isinstance(cam, dict), "INVALID_CAMERA", "camera must be dict")
++    pos = cam.get("pos")
++    quat = cam.get("quat")
++    _req(isinstance(pos, (list, tuple)) and len(pos) == 3 and all(_is_finite_num(x) for x in pos),
++         "INVALID_CAMERA", "camera.pos must be 3 finite numbers")
++    _req(isinstance(quat, (list, tuple)) and len(quat) == 4 and all(_is_finite_num(x) for x in quat),
++         "INVALID_CAMERA", "camera.quat must be 4 finite numbers")
++    qnorm = math.sqrt(sum(float(x) * float(x) for x in quat))
++    _req(abs(qnorm - 1.0) <= 1e-4, "INVALID_CAMERA", "camera.quat must be unit length")
++    fov = cam.get("fov")
++    aspect = cam.get("aspect")
++    _req(_is_finite_num(fov) and 0.0 < float(fov) < 180.0, "INVALID_CAMERA", "camera.fov invalid")
++    _req(_is_finite_num(aspect) and float(aspect) > 0.0, "INVALID_CAMERA", "camera.aspect invalid")
++    return {
++        "pos": [float(x) for x in pos],
++        "quat": [float(x) for x in quat],
++        "fov": float(fov),
++        "aspect": float(aspect),
++    }
++
++
++def _validate_bounds(bounds: Any, label: str = "bounds") -> dict[str, list[float]]:
++    _req(isinstance(bounds, dict), "INVALID_BOUNDS", f"{label} must be dict with lo/hi")
++    lo = bounds.get("lo")
++    hi = bounds.get("hi")
++    _req(isinstance(lo, (list, tuple)) and len(lo) == 3 and all(_is_finite_num(x) for x in lo),
++         "NONFINITE_BOUNDS", f"{label}.lo must be 3 finite numbers")
++    _req(isinstance(hi, (list, tuple)) and len(hi) == 3 and all(_is_finite_num(x) for x in hi),
++         "NONFINITE_BOUNDS", f"{label}.hi must be 3 finite numbers")
++    for ax in range(3):
++        _req(float(lo[ax]) <= float(hi[ax]), "INVERTED_BOUNDS", f"{label} lo[{ax}] > hi[{ax}]")
++    return {"lo": [float(x) for x in lo], "hi": [float(x) for x in hi]}
++
++
++@dataclass(frozen=True)
++class SnapshotFingerprint:
++    world_id: str
++    building_id: str
++    seed: int
++    district_count: int
++    scene_revision: int
++    epoch: int
++    frame_seq: int
++    capture_id: int
++    source_bundle_sha256: str
++    buffer_digests: dict[str, str]
++    members_binding_sha256: str
++    member_count: int
++    triangle_count: int
++    camera: dict[str, Any]
++    camera_sha256: str
++    bounds: dict[str, list[float]]
++    transform_sha256: str
++    observed_dynamic: bool = True
++    has_unowned_fracture: bool = False
++    r3_verified: bool = True
++
++
++def _compute_members_binding_sha256(members: list[dict[str, Any]]) -> str:
++    _req(isinstance(members, list) and len(members) > 0, "EMPTY_MEMBERS", "members must be non-empty list")
++    canonical_rows = []
++    for m in members:
++        _req(isinstance(m, dict), "INVALID_MEMBER", "member must be dict")
++        canonical_rows.append({
++            "member_index": m.get("member_index"),
++            "member_id": m.get("member_id"),
++            "world_id": m.get("world_id"),
++            "building_id": m.get("building_id"),
++            "scene_revision": m.get("scene_revision"),
++            "role": m.get("role"),
++            "sem_id": m.get("sem_id"),
++            "color_hex": m.get("color_hex"),
++            "lod_tier": m.get("lod_tier"),
++            "tier_local_index_range": m.get("tier_local_index_range"),
++            "global_index_range": m.get("global_index_range"),
++            "triangle_range": m.get("triangle_range"),
++            "source_geometry": m.get("source_geometry"),
++            "baked_aabb": m.get("baked_aabb"),
++        })
++    return _sha256_obj(canonical_rows)
++
++
++def build_fingerprint_from_record_dir(
++    record_dir: Path | str,
++    *,
++    repo_root: Path | str,
++    epoch: int,
++    frame_seq: int,
++    capture_id: int,
++    camera: dict[str, Any],
++    display_transform: list[float] | None = None,
++    bounds_override: dict[str, Any] | None = None,
++    observed_dynamic: bool = True,
++    has_unowned_fracture: bool = False,
++    verify_generator: bool = True,
++) -> SnapshotFingerprint:
++    """Validate record_dir with full R3 validator and build a cryptographically bound fingerprint."""
++    _req(_is_nonneg_int(epoch), "INVALID_EPOCH", f"epoch must be non-negative int, got {epoch!r}")
++    _req(_is_nonneg_int(frame_seq), "INVALID_FRAME_SEQ", f"frame_seq must be non-negative int, got {frame_seq!r}")
++    _req(_is_pos_int(capture_id), "INVALID_CAPTURE_ID", f"capture_id must be positive int, got {capture_id!r}")
++    _req(type(observed_dynamic) is bool, "INVALID_FLAG", "observed_dynamic must be bool")
++    _req(type(has_unowned_fracture) is bool, "INVALID_FLAG", "has_unowned_fracture must be bool")
++    cam = _validate_camera(camera)
++
++    if display_transform is None:
++        t_list = [1.0, 0.0, 0.0, 0.0,
++                  0.0, 1.0, 0.0, 0.0,
++                  0.0, 0.0, 1.0, 0.0,
++                  0.0, 0.0, 0.0, 1.0]
++    else:
++        _req(isinstance(display_transform, (list, tuple)) and len(display_transform) == 16
++             and all(_is_finite_num(x) for x in display_transform),
++             "INVALID_TRANSFORM", "display_transform must be 16 finite numbers")
++        t_list = [float(x) for x in display_transform]
++
++    try:
++        record, buffers, summary = validate_record_dir(
++            record_dir,
++            repo_root=repo_root,
++            verify_generator=verify_generator,
++        )
++    except ValidationError as exc:
++        raise LifecycleError(exc.code, str(exc)) from exc
++
++    gs = record["geometry_summary"]
++    raw_bounds = bounds_override if bounds_override is not None else {"lo": gs["aabb_lo"], "hi": gs["aabb_hi"]}
++    bounds = _validate_bounds(raw_bounds, label="snapshot.bounds")
++    mem_sha = _compute_members_binding_sha256(record["members"])
++
++    return SnapshotFingerprint(
++        world_id=record["world_id"],
++        building_id=record["building_id"],
++        seed=record["seed"],
++        district_count=record["district_count"],
++        scene_revision=record["scene_revision"],
++        epoch=epoch,
++        frame_seq=frame_seq,
++        capture_id=capture_id,
++        source_bundle_sha256=record["source_bundle_sha256"],
++        buffer_digests=dict(buffers.digests),
++        members_binding_sha256=mem_sha,
++        member_count=summary["member_count"],
++        triangle_count=summary["triangle_count"],
++        camera=cam,
++        camera_sha256=_sha256_obj(cam),
++        bounds=bounds,
++        transform_sha256=_sha256_obj(t_list),
++        observed_dynamic=observed_dynamic,
++        has_unowned_fracture=has_unowned_fracture,
++        r3_verified=True,
++    )
++
++
++def _validate_fingerprint_fields(fp: SnapshotFingerprint, label: str) -> None:
++    _req(isinstance(fp, SnapshotFingerprint), "INVALID_FINGERPRINT", f"{label} must be SnapshotFingerprint")
++    _req(fp.r3_verified is True, "UNVERIFIED_SOURCE", f"{label} is not R3-verified")
++    _req(_is_nonempty_str(fp.world_id), "INVALID_WORLD_ID", f"{label}.world_id invalid")
++    _req(_is_nonempty_str(fp.building_id), "INVALID_BUILDING_ID", f"{label}.building_id invalid")
++    _req(_is_nonneg_int(fp.seed), "INVALID_SEED", f"{label}.seed invalid")
++    _req(_is_pos_int(fp.district_count), "INVALID_DISTRICT_COUNT", f"{label}.district_count invalid")
++    _req(_is_pos_int(fp.scene_revision), "INVALID_SCENE_REVISION", f"{label}.scene_revision invalid")
++    _req(_is_nonneg_int(fp.epoch), "INVALID_EPOCH", f"{label}.epoch invalid")
++    _req(_is_nonneg_int(fp.frame_seq), "INVALID_FRAME_SEQ", f"{label}.frame_seq invalid")
++    _req(_is_pos_int(fp.capture_id), "INVALID_CAPTURE_ID", f"{label}.capture_id invalid")
++    _req(_is_sha256(fp.source_bundle_sha256), "INVALID_SOURCE_HASH", f"{label}.source_bundle_sha256 invalid")
++    _req(set(fp.buffer_digests.keys()) == set(EXPECTED_BUFFERS.keys())
++         and all(_is_sha256(v) for v in fp.buffer_digests.values()),
++         "INVALID_BUFFER_DIGESTS", f"{label}.buffer_digests incomplete or malformed")
++    _req(_is_sha256(fp.members_binding_sha256), "INVALID_MEMBER_BINDING", f"{label}.members_binding_sha256 invalid")
++    _req(_is_pos_int(fp.member_count), "EMPTY_MEMBERS", f"{label}.member_count must be > 0")
++    _req(_is_pos_int(fp.triangle_count), "EMPTY_TRIANGLES", f"{label}.triangle_count must be > 0")
++    _validate_camera(fp.camera)
++    _req(fp.camera_sha256 == _sha256_obj(fp.camera), "CAMERA_HASH_MISMATCH", f"{label}.camera_sha256 mismatch")
++    _validate_bounds(fp.bounds, label=f"{label}.bounds")
++    _req(_is_sha256(fp.transform_sha256), "INVALID_TRANSFORM_HASH", f"{label}.transform_sha256 invalid")
++
++
++def evaluate_transition(
++    prev: SnapshotFingerprint,
++    curr: SnapshotFingerprint,
++    *,
++    mode: str,
++) -> dict[str, Any]:
++    """Fail-closed adjacent-frame lifecycle classifier.
++
++    Returns exact decision with:
++    - decision: REUSE_ALLOWED | INVALIDATE_PACKET_STATE | REBUILD_OR_REFIT_REQUIRED |
++                REBUILD_REQUIRED | WAIT_INPUT_FRACTURE_UNOWNED | WAIT_INPUT_UNOBSERVED_DYNAMIC
++    - same_frame_reuse: bool
++    - active_state_carried: bool (ALWAYS False unless exact identical same-frame snapshot)
++    - index_action: REUSE_STATIC_INDEX | REFIT_CONCEPT_VW369 | REBUILD_REQUIRED | WAIT_INPUT
++    - may_write_authoritative: False
++    """
++    _req(type(mode) is str and mode in VALID_MODES, "UNKNOWN_LIFECYCLE_MODE",
++         f"Unsupported lifecycle mode {mode!r}; allowed={sorted(VALID_MODES)}")
++    _validate_fingerprint_fields(prev, "prev")
++    _validate_fingerprint_fields(curr, "curr")
++
++    # 1. Fail-closed monotonicity & cross-world/building/epoch guards (ZERO soft reuse/invalidate!).
++    _req(curr.epoch >= prev.epoch, "NON_MONOTONIC_EPOCH",
++         f"Epoch rollback {prev.epoch} -> {curr.epoch} rejected fail-closed")
++    _req(curr.scene_revision >= prev.scene_revision, "NON_MONOTONIC_REVISION",
++         f"Revision rollback {prev.scene_revision} -> {curr.scene_revision} rejected fail-closed (never reuse/soft-invalidate)")
++    _req(curr.frame_seq >= prev.frame_seq, "NON_MONOTONIC_FRAME",
++         f"Frame rollback {prev.frame_seq} -> {curr.frame_seq} rejected fail-closed")
++
++    # If frame_seq advanced, capture_id must not regress or reuse an older expired capture.
++    if curr.frame_seq > prev.frame_seq:
++        _req(curr.capture_id > prev.capture_id, "STALE_CAPTURE_ID",
++             f"Advanced frame {prev.frame_seq}->{curr.frame_seq} reused stale capture_id {curr.capture_id} <= {prev.capture_id}")
++
++    # 2. Unowned fracture triangles can NEVER fabricate ownership.
++    if mode == "fracture_frame_local" or curr.has_unowned_fracture:
++        return {
++            "decision": "WAIT_INPUT_FRACTURE_UNOWNED",
++            "mode": mode,
++            "reason": "frame-local fracture triangles have no stable owner/member identity",
++            "same_frame_reuse": False,
++            "active_state_carried": False,
++            "index_action": "WAIT_INPUT",
++            "may_write_authoritative": False,
++        }
++
++    # 3. Unobserved dynamic geometry fails closed.
++    if not curr.observed_dynamic:
++        return {
++            "decision": "WAIT_INPUT_UNOBSERVED_DYNAMIC",
++            "mode": mode,
++            "reason": "dynamic geometry unobserved; cannot claim reuse or extrapolate physics",
++            "same_frame_reuse": False,
++            "active_state_carried": False,
++            "index_action": "WAIT_INPUT",
++            "may_write_authoritative": False,
++        }
++
++    # 4. Detect identity / source / topology / buffer / member mutations.
++    diffs: list[str] = []
++    if curr.world_id != prev.world_id:
++        diffs.append("world_id_changed")
++    if curr.building_id != prev.building_id:
++        diffs.append("building_id_changed")
++    if curr.seed != prev.seed:
++        diffs.append("seed_changed")
++    if curr.district_count != prev.district_count:
++        diffs.append("district_count_changed")
++    if curr.source_bundle_sha256 != prev.source_bundle_sha256:
++        diffs.append("source_bundle_sha256_changed")
++    if curr.epoch != prev.epoch:
++        diffs.append("epoch_changed")
++    if curr.scene_revision != prev.scene_revision:
++        diffs.append("scene_revision_changed")
++    if curr.members_binding_sha256 != prev.members_binding_sha256:
++        diffs.append("members_binding_changed")
++    if curr.member_count != prev.member_count:
++        diffs.append("member_count_changed")
++    if curr.triangle_count != prev.triangle_count:
++        diffs.append("triangle_count_changed")
++    for bname in sorted(EXPECTED_BUFFERS):
++        if curr.buffer_digests[bname] != prev.buffer_digests[bname]:
++            diffs.append(f"buffer_{bname}_changed")
++
++    transform_changed = curr.transform_sha256 != prev.transform_sha256
++    frame_changed = curr.frame_seq != prev.frame_seq or curr.capture_id != prev.capture_id
++    camera_changed = curr.camera_sha256 != prev.camera_sha256
++
++    if mode in ("member_deleted", "lod_switch", "reloaded_new_seed", "topology_changed"):
++        return {
++            "decision": "REBUILD_REQUIRED",
++            "mode": mode,
++            "diffs": diffs or [mode],
++            "same_frame_reuse": False,
++            "active_state_carried": False,
++            "index_action": "REBUILD_REQUIRED",
++            "may_write_authoritative": False,
++        }
++
++    # Any identity, source, revision, buffer (incl. index winding & triangle_member), or member change => REBUILD_REQUIRED.
++    if diffs:
++        return {
++            "decision": "REBUILD_REQUIRED",
++            "mode": mode,
++            "diffs": diffs,
++            "same_frame_reuse": False,
++            "active_state_carried": False,
++            "index_action": "REBUILD_REQUIRED",
++            "may_write_authoritative": False,
++        }
++
++    if mode == "rigid_display_offset":
++        # Fixed topology with rigid display offset: never reuse stale packet or silently skip refit!
++        # References VW-369 refit concept without reimplementing BVH refit.
++        return {
++            "decision": "REBUILD_OR_REFIT_REQUIRED",
++            "mode": mode,
++            "diffs": ["transform_changed"] if transform_changed else ["rigid_offset_declared"],
++            "same_frame_reuse": False,
++            "active_state_carried": False,
++            "index_action": "REFIT_CONCEPT_VW369",
++            "may_write_authoritative": False,
++        }
++
++    # mode == "static_same_frame":
++    if transform_changed:
++        return {
++            "decision": "REBUILD_OR_REFIT_REQUIRED",
++            "mode": mode,
++            "diffs": ["unexpected_transform_change_without_refit"],
++            "same_frame_reuse": False,
++            "active_state_carried": False,
++            "index_action": "REBUILD_REQUIRED",
++            "may_write_authoritative": False,
++        }
++
++    if frame_changed or camera_changed:
++        c_diffs = []
++        if frame_changed:
++            c_diffs.append("frame_or_capture_changed")
++        if camera_changed:
++            c_diffs.append("camera_changed")
++        return {
++            "decision": "INVALIDATE_PACKET_STATE",
++            "mode": mode,
++            "diffs": c_diffs,
++            "same_frame_reuse": False,
++            "active_state_carried": False,
++            "index_action": "REUSE_STATIC_INDEX",
++            "may_write_authoritative": False,
++        }
++
++    # Exact identical same-frame snapshot: only case where reuse is allowed.
++    return {
++        "decision": "REUSE_ALLOWED",
++        "mode": mode,
++        "diffs": [],
++        "same_frame_reuse": True,
++        "active_state_carried": True,
++        "index_action": "REUSE_STATIC_INDEX",
++        "may_write_authoritative": False,
++    }
++
++
++def run_baseline_gate_probe(repo_root: Path | str) -> dict[str, Any]:
++    """Run Node probe verifying web/arena/vec1_scene_snapshot_gate.js and typed_shape_eye.js."""
++    node_bin, node_version = detect_node_binary()
++    probe = Path(__file__).with_name("probe_gate_js.mjs")
++    proc = subprocess.run(
++        [node_bin, str(probe), str(Path(repo_root).resolve())],
++        cwd=str(Path(repo_root).resolve()),
++        capture_output=True,
++        text=True,
++        timeout=30.0,
++    )
++    _req(proc.returncode == 0, "JS_PROBE_FAILED", f"probe_gate_js.mjs failed: {proc.stderr.strip() or proc.stdout}")
++    out = json.loads(proc.stdout)
++    out["node_version"] = node_version
++    return out
+diff --git a/tools/vw_coherent_ray_447/probe_gate_js.mjs b/tools/vw_coherent_ray_447/probe_gate_js.mjs
+new file mode 100644
+index 0000000..740ca65
+--- /dev/null
++++ b/tools/vw_coherent_ray_447/probe_gate_js.mjs
+@@ -0,0 +1,48 @@
++// Read-only probe verifying baseline web/arena/vec1_scene_snapshot_gate.js
++// and typed_shape_eye.js reset / expiry / fracture frame-local semantics.
++import { resolve } from 'node:path';
++import { pathToFileURL } from 'node:url';
++
++const repoRoot = resolve(process.argv[2] || '.');
++const imp = (rel) => import(pathToFileURL(resolve(repoRoot, rel)).href);
++
++const gateMod = await imp('web/arena/vec1_scene_snapshot_gate.js');
++const eyeMod = await imp('web/arena/typed_shape_eye.js');
++
++const frames = new gateMod.ArenaSceneFrames();
++frames.stage({ scene_id: 'nw_01', tick: 5 }, null, true);
++frames.take();
++const tickRollback = frames.stage({ scene_id: 'nw_01', tick: 4 }, { scene_id: 'nw_01', tick: 5 }, true);
++const takenRollback = frames.take();
++const sceneSwitch = frames.stage({ scene_id: 'ne_01', tick: 6 }, { scene_id: 'nw_01', tick: 5 }, true);
++const takenSwitch = frames.take();
++
++const eye = eyeMod.makeShapeEye({ boxBatch: { meshes: [] }, envLayer: {} });
++const cam = { position: { toArray: () => [0, 2, 10] }, quaternion: { toArray: () => [0, 0, 0, 1] }, fov: 60, aspect: 1.5 };
++const p1 = eye.capture({ kind: 'box', maxItems: 4 });
++eye.begin('nw_01', cam); eye.end(true);
++const id1 = await p1;
++
++const p2 = eye.capture({ kind: 'box', maxItems: 4 });
++eye.begin('nw_01', cam); eye.end(true);
++const id2 = await p2;
++
++let id1Expired = false;
++try { eye.read(id1); } catch { id1Expired = true; }
++const id2Ok = eye.read(id2).id === id2;
++
++const ok = (
++  tickRollback === null && takenRollback?.reset === true &&
++  sceneSwitch === null && takenSwitch?.reset === true &&
++  id1 !== id2 && id1Expired && id2Ok
++);
++
++process.stdout.write(JSON.stringify({
++  ok,
++  tick_rollback_resets: takenRollback?.reset === true,
++  scene_switch_resets: takenSwitch?.reset === true,
++  capture_id_monotonic: id2 > id1,
++  stale_capture_id_rejected: id1Expired,
++}) + '\n');
++
++if (!ok) process.exit(1);

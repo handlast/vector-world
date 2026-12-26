@@ -1,0 +1,39 @@
+{
+  "task": "VW-453",
+  "baseline_commit": "9b03fe4767bcee809bf2a7d79878bca23d84a215",
+  "baseline_tree": "0738805e6b949020a3b9575502c6ccff714609ed",
+  "candidate_tree": "e9e54a5274a78a2e16b51092a049866976dee88f",
+  "patch_file": "VW-453.patch",
+  "patch_bytes": 74747,
+  "patch_sha256": "2a0d3f9be464d059822c09e66a2d3e9ee7bac2b00a9496612e05c3c5a74cb503",
+  "apply_check": "PASS",
+  "applied_tree_match": true,
+  "existing_files_modified": 0,
+  "files": [
+    {
+      "path": "docs/research/VW-453-URBAN-COMPONENTS.md",
+      "bytes": 5149,
+      "sha256": "3d35c6666fa936d2dc84abf6fa6928abc9c70aa55d4430339fb08cf8c2c033d2"
+    },
+    {
+      "path": "tests/test_vw_urban_components_453.py",
+      "bytes": 12441,
+      "sha256": "4da44e983b10c9040713bbfa785c143f883d28cdd53448210d8325637b639fb6"
+    },
+    {
+      "path": "tools/vw_urban_components_453/__init__.py",
+      "bytes": 848,
+      "sha256": "95bf85a0baf2540f16c3d72ded9acbc38eb3e290cdd422d1ccbba2b2935df4db"
+    },
+    {
+      "path": "tools/vw_urban_components_453/__main__.py",
+      "bytes": 356,
+      "sha256": "d46cf5c1ebdfdc6315b4046a3db12f7a200954fd12ada6584fa37e15d1f19067"
+    },
+    {
+      "path": "tools/vw_urban_components_453/kernels.py",
+      "bytes": 53223,
+      "sha256": "614c61924cafdd78145805be81612ac0ca66fbd89693a14775729230a6ecde4c"
+    }
+  ]
+}

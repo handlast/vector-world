@@ -1,0 +1,44 @@
+{
+  "task": "VW-178",
+  "baseline_commit": "7a505ccd74d3570e982eacd9a4bc7ee198f22bf1",
+  "baseline_tree": "7a696376d99f1b9769154c491538d8d9df3795bc",
+  "candidate_tree": "78633271572ff317212dfd25098e6e60a2bb381c",
+  "patch_file": "VW-178.patch",
+  "patch_bytes": 100923,
+  "patch_sha256": "e46d5fd2192f15cf5094381d845e097fa93b64b220a6382b849ca722f4aa82a2",
+  "apply_check": "PASS",
+  "applied_tree_match": true,
+  "existing_files_modified": 0,
+  "files": [
+    {
+      "path": "docs/research/VW-178-INTERIOR-CIRCULATION.md",
+      "bytes": 6946,
+      "sha256": "348acf83fc3375776b29d9b183a0819348d88338339c593aebe524812b9b738c"
+    },
+    {
+      "path": "tests/test_vw_interior_circulation_178.py",
+      "bytes": 6941,
+      "sha256": "347c4989996df23240e1cdcbc858bd5d0a8481e40d966669ab8735d27d72dd3e"
+    },
+    {
+      "path": "tools/vw_interior_circulation_178/__init__.py",
+      "bytes": 408,
+      "sha256": "8b5a8179c0d5c0964971e788a8090c90186e6d73a50e25f93441a7b0c00f9afb"
+    },
+    {
+      "path": "tools/vw_interior_circulation_178/__main__.py",
+      "bytes": 1581,
+      "sha256": "151075be0bc3e5bf085b6a34dc15c0ee87e37da41f122e9f8e86fea2f89360a1"
+    },
+    {
+      "path": "tools/vw_interior_circulation_178/fixtures.py",
+      "bytes": 21086,
+      "sha256": "74b0c20a9c77ca0df5188726524733655de4a8f59521fbd41ba0ded3a3813e5e"
+    },
+    {
+      "path": "tools/vw_interior_circulation_178/validator.py",
+      "bytes": 60616,
+      "sha256": "f45ff88a89917740ad66e6bc473ff800dda62890038d390f46ad41e43087e886"
+    }
+  ]
+}

@@ -1,0 +1,1110 @@
+diff --git a/docs/research/VW-428-SURFACE-GRADIENT.md b/docs/research/VW-428-SURFACE-GRADIENT.md
+new file mode 100644
+index 0000000..cd81125
+--- /dev/null
++++ b/docs/research/VW-428-SURFACE-GRADIENT.md
+@@ -0,0 +1,46 @@
++# VW-428｜不同 UV 与法线贴图到统一表面梯度的转换一致性
++
++- **任务编号**：`VW-428`
++- **产品固定基线**：`10a9fb36c11c9680e0d15a9a3065eeae7227d437`（`handlast/vector-world`）
++- **状态**：离线数学与真实 Three.js 烘焙基矢验证（`OFFLINE_PREP`）；原生硬件 GPU、屏幕最终像素与实战试玩为 **`WAIT_INPUT`**。
++- **说明（前序补丁附件）**：本环境未附带历史邮件 `.patch` 附件；本交付为直接基于基线 `10a9fb36c11c9680e0d15a9a3065eeae7227d437` 重新构建的独立、自包含纯文本离线补丁（不修改生产文件、不依赖任何未合入候选）。
++
++## 1. 复验问题与本次修复
++
++上一轮复验指出：原验证仅在固定 XY 平面上做同角度正逆自证，缺少从真实 `aUv`/`normal`/`position` 独立导出的 TBN，且未验证镜像 UV（U 翻转不调整斜率偏差 `0.6`）与斜面。本次实现（`tools/vw_surface_gradient_428/`）修复为：
++
++1. **从真实烘焙顶点独立导出 TBN 与互逆基矢**：`derive_triangle_tbn` 直接读取 `position`、`normal`、`aUv`、`index` 推导 `dp/du`、`dp/dv`、`r1 = dp/dv × N`、`r2 = N × dp/du`、`det_p = dp/du · r1` 与手性 `handedness = sign(det_p)`；绝不将缺失切线默认填世界轴。
++2. **明确处理镜像手性、斜率翻转与木纹转轴**：
++   - `uv_slopes_to_surface_gradient`：`g = (dh_du * r1 + dh_dv * r2) / det_p`（Mikkelsen 2020）。
++   - `tangent_normal_to_surface_gradient`：显式区分 `uv_derivative_handed`、`mikktspace_ortho` 与仅作反例复现的 `naive_unadjusted_diagnostic`。在 U 翻转镜像面上，未调整模式复现精确偏差 **`0.6`**（`|+0.3 - (-0.3)| = 0.6`），修正后偏差 **`0.0`**。
++   - `transform_uv_slopes`：任意可逆 2×2 UV 变换 `u_B = M u_A` 下使用 `M^{-T}` 转换局部斜率（含 `U'=V, V'=-U` 木纹转轴、U/V 镜像）。
++3. **非均匀缩放、旋转与多帧叠加**：`object_normal_to_world_normal` / `transform_surface_gradient_linear` 使用 `M^{-T}` 逆转置矩阵并与真实 `CITY_INST_VS:315-316` 对齐；同时严格区分推前微几何法线 `normalize(M^{-T}(N - g))` 与等高米制 UV 梯度 `proj_{T_{N'}}(M^{-T} g)`（非均匀缩放/错切下两者相差 `λ = ||M^{-T}N||` 及切面投影项，单测分别校验至 `< 1e-12`）；SO(3) 旋转采用独立世界线性高度场 `w_rot = R w` 验证，不做正逆自证。
++4. **严格拒绝非法输入**：拒绝 `bool`、`NaN`/`Inf`、退化面积三角形、退化/共线 UV、非单位法线、绕向/法线冲突、掠射/负 `z` 切空间法线（`nz < min_nz`）、奇异矩阵、伪造基矢对象与超限梯度。
++
++## 2. 真实 `seed=11` 烘焙几何统计与实测误差
++
++> 说明：仓内 `10a9fb3` 实际烘焙结果如下（独立于历史邮件不同子集口径，全部由 `capture_basis.mjs` 当场从真实 `Three.BufferGeometry` 计算）。
++
++| 真实几何来源 | 三角形总数 | 正手性 | 镜像 UV (`det<0`) | `+Y` 顶面镜像 | 斜面（正手性 / 镜像） | 退化 UV |
++| --- | ---: | ---: | ---: | ---: | ---: | ---: |
++| `city+street` (`seed=11`, 30 栋+街道) | 153,336 | 127,780 | 25,556 | 25,556 | 0 / 0 | 0 |
++| `finish: lakeside_cottage` (`seed=11`) | 2,456 | 2,104 | 352 | 338 | 266 / 14 | 0 |
++| `finish: gable_inn_2f` (`seed=11`) | 3,764 | 3,214 | 550 | 528 | 374 / 22 | 0 |
++
++### 独立基矢与转换核验指标（40 个真实三角形样本 + 8 个真实实例变换）
++- 覆盖 10 类真实面：`city_vert_pos`、`city_bottom_pos`、`city_top_mirrored`、`city_wood_vert`、`finish_vert_pos`、`finish_bottom_pos`、`finish_top_mirrored`、`finish_wood_vert`、`finish_sloped_pos`、`finish_sloped_mirrored`（每类 4 个样本，含 12 个镜像面与 8 个斜面）。
++- `max_world_grad_err`：`3.86e-7`（Float32 顶点精度范围内与独立世界梯度 `w - (w·N)N` 一致）
++- `max_uv_swap_err`：`3.86e-7`（木纹 90° 转轴、U 翻转、V 翻转）
++- `max_mirror_adjusted_err`：`0.0`（U 翻转未修正复现 `0.6`，修正后为 `0.0`）
++- `max_inst_normal_err`：`1.92e-16`（与 `CITY_INST_VS` 非均匀缩放+yaw 法线一致）
++- 整批 CPU 审计耗时：`~16.63 ms`
++
++## 3. 复跑命令与未完成门槛
++
++```bash
++python3 -B -m tools.vw_surface_gradient_428 --repo .
++python3 -B -m unittest tests/test_vw_surface_gradient_428.py -v
++```
++
++- **离线预验收**：已通过。
++- **硬件 GPU / 着色像素 / 真实实战**：均为 **`WAIT_INPUT`**。
+diff --git a/tests/test_vw_surface_gradient_428.py b/tests/test_vw_surface_gradient_428.py
+new file mode 100644
+index 0000000..95afa21
+--- /dev/null
++++ b/tests/test_vw_surface_gradient_428.py
+@@ -0,0 +1,237 @@
++"""Unit & counterexample tests for VW-428 independent TBN and surface-gradient conversions."""
++from __future__ import annotations
++
++import json
++import math
++import pathlib
++import subprocess
++import unittest
++
++from tools.vw_surface_gradient_428.basis import (
++    EXPECTED_BASELINE,
++    BasisError,
++    audit_basis_capture,
++    combine_surface_gradients,
++    derive_triangle_tbn,
++    object_normal_to_surface_gradient,
++    object_normal_to_world_normal,
++    perturb_normal,
++    tangent_normal_to_surface_gradient,
++    transform_surface_gradient_linear,
++    transform_uv_slopes,
++    uv_slopes_to_surface_gradient,
++)
++
++REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
++
++
++def _dist(a: tuple[float, float, float], b: tuple[float, float, float]) -> float:
++    return math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2)
++
++
++def _rot_from_axis_angle(axis: tuple[float, float, float], angle: float) -> tuple[tuple[float, float, float], ...]:
++    ln = math.sqrt(sum(c * c for c in axis))
++    x, y, z = (c / ln for c in axis)
++    c, s = math.cos(angle), math.sin(angle)
++    t = 1.0 - c
++    return (
++        (t * x * x + c, t * x * y - s * z, t * x * z + s * y),
++        (t * x * y + s * z, t * y * y + c, t * y * z - s * x),
++        (t * x * z - s * y, t * y * z + s * x, t * z * z + c),
++    )
++
++
++def _mv(m: tuple[tuple[float, float, float], ...], v: tuple[float, float, float]) -> tuple[float, float, float]:
++    return (
++        m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2],
++        m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2],
++        m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2],
++    )
++
++
++class TestVwSurfaceGradient428(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls) -> None:
++        script = REPO_ROOT / "tools" / "vw_surface_gradient_428" / "capture_basis.mjs"
++        proc = subprocess.run(
++            ["node", str(script), str(REPO_ROOT), "11"],
++            capture_output=True,
++            text=True,
++            check=True,
++        )
++        cls.capture = json.loads(proc.stdout)
++
++    def test_real_city_and_finish_basis_audit_passes(self) -> None:
++        report = audit_basis_capture(self.capture)
++        self.assertEqual(report["status"], "PASS")
++        self.assertEqual(report["baseline_commit"], EXPECTED_BASELINE)
++        self.assertEqual(report["samples_verified"], 40)
++        self.assertEqual(report["mirrored_samples_verified"], 12)
++        self.assertEqual(report["sloped_samples_verified"], 8)
++        self.assertEqual(report["instanced_transforms_verified"], 8)
++        self.assertLess(report["max_world_grad_err"], 1e-6)
++        self.assertLess(report["max_uv_swap_err"], 1e-6)
++        self.assertEqual(report["max_mirror_adjusted_err"], 0.0)
++        self.assertLess(report["max_inst_normal_err"], 1e-12)
++        totals = report["real_geometry_totals"]
++        self.assertEqual(totals["city_plus_street"]["horiz_top_neg"], 25556)
++        self.assertEqual(totals["finish"]["lakeside_cottage"]["sloped_neg"], 14)
++        self.assertEqual(totals["finish"]["gable_inn_2f"]["sloped_neg"], 22)
++
++    def test_u_flip_reproduces_exact_0_6_naive_bias_and_zero_corrected_bias(self) -> None:
++        # Canonical +Y face with right-handed UV (u = +x, v = -z)
++        n = (0.0, 1.0, 0.0)
++        p0, p1, p2 = (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, -1.0)
++        tbn_pos = derive_triangle_tbn(p0, p1, p2, n, n, n, (0.0, 0.0), (1.0, 0.0), (0.0, 1.0))
++        self.assertEqual(tbn_pos.handedness, 1)
++        # U-mirrored UV (u = -x, v = -z) matching mirrored UV charts
++        tbn_mir = derive_triangle_tbn(p0, p1, p2, n, n, n, (0.0, 0.0), (-1.0, 0.0), (0.0, 1.0))
++        self.assertEqual(tbn_mir.handedness, -1)
++        self.assertTrue(tbn_mir.is_mirrored)
++
++        su = 0.3
++        inv_l = 1.0 / math.sqrt(su * su + 1.0)
++        n_ts = (-su * inv_l, 0.0, inv_l)
++        g_ref = tangent_normal_to_surface_gradient(tbn_pos, n_ts, mode="uv_derivative_handed", flip_u=False)
++        g_naive = tangent_normal_to_surface_gradient(tbn_mir, n_ts, mode="naive_unadjusted_diagnostic")
++        g_fixed = tangent_normal_to_surface_gradient(tbn_mir, n_ts, mode="uv_derivative_handed", flip_u=True)
++        # Unadjusted U-flip causes exact 0.6 deviation (|+0.3 - (-0.3)| = 0.6)!
++        self.assertAlmostEqual(_dist(g_ref, g_naive), 0.6, places=12)
++        self.assertAlmostEqual(_dist(g_ref, g_fixed), 0.0, places=12)
++        # MikkTSpace ortho mode matches reference too when handedness is passed via B = h * (N x T)
++        g_mikk = tangent_normal_to_surface_gradient(tbn_mir, n_ts, mode="mikktspace_ortho", flip_u=True)
++        self.assertAlmostEqual(_dist(g_ref, g_mikk), 0.0, places=12)
++
++    def test_independent_so3_and_non_uniform_scale_covariance(self) -> None:
++        # Build a real sloped face with non-orthogonal UV coordinates
++        p0, p1, p2 = (0.0, 0.0, 0.0), (2.0, 0.5, 0.3), (0.4, 1.2, -1.7)
++        uv0, uv1, uv2 = (0.0, 0.0), (1.3, 0.2), (-0.4, 1.1)
++        e1 = (p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2])
++        e2 = (p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2])
++        cx = (e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0])
++        cl = math.sqrt(sum(c * c for c in cx))
++        n0 = (cx[0] / cl, cx[1] / cl, cx[2] / cl)
++        tbn0 = derive_triangle_tbn(p0, p1, p2, n0, n0, n0, uv0, uv1, uv2)
++        # Independent 3D linear height field gradient (not derived from inverse rotation)
++        w0 = (0.27, -0.19, 0.41)
++        dh_du = sum(w0[i] * tbn0.dp_du[i] for i in range(3))
++        dh_dv = sum(w0[i] * tbn0.dp_dv[i] for i in range(3))
++        g0 = uv_slopes_to_surface_gradient(tbn0, dh_du, dh_dv)
++
++        # Arbitrary 3D rigid rotation R (axis not aligned with XYZ)
++        r_mat = _rot_from_axis_angle((1.0, 2.0, -3.0), 0.73)
++        rp0, rp1, rp2 = _mv(r_mat, p0), _mv(r_mat, p1), _mv(r_mat, p2)
++        rn0 = _mv(r_mat, n0)
++        tbn_r = derive_triangle_tbn(rp0, rp1, rp2, rn0, rn0, rn0, uv0, uv1, uv2)
++        # Independent rotated field gradient evaluated directly on rotated triangle
++        wr = _mv(r_mat, w0)
++        gr_direct = uv_slopes_to_surface_gradient(
++            tbn_r,
++            sum(wr[i] * tbn_r.dp_du[i] for i in range(3)),
++            sum(wr[i] * tbn_r.dp_dv[i] for i in range(3)),
++        )
++        gr_expected = _mv(r_mat, g0)
++        self.assertLess(_dist(gr_direct, gr_expected), 1e-12)
++
++        # Non-uniform scale + shear linear transform M
++        m_lin = ((2.4, 0.3, -0.1), (0.0, 0.7, 0.25), (0.15, -0.2, 1.6))
++        mp0, mp1, mp2 = _mv(m_lin, p0), _mv(m_lin, p1), _mv(m_lin, p2)
++        n_prime, g_prime = transform_surface_gradient_linear(g0, n0, m_lin)
++        # Identity 1: pushed micro-geometry normal matches M^{-T}(N - g)
++        np_obj = perturb_normal(n0, g0)
++        n_pushed_ref = object_normal_to_world_normal(np_obj, m_lin)
++        self.assertLess(_dist(perturb_normal(n_prime, g_prime), n_pushed_ref), 1e-12)
++        # Identity 2: object-space normal round-trip consistency
++        n_obj_to_g = object_normal_to_surface_gradient(np_obj, n_prime, m_lin)
++        self.assertLess(_dist(n_obj_to_g, g_prime), 1e-12)
++        # Identity 3: height-invariant UV gradient (Mp + h*N') equals tangent projection of M^{-T} g0
++        tbn_m = derive_triangle_tbn(mp0, mp1, mp2, n_prime, n_prime, n_prime, uv0, uv1, uv2)
++        g_m_geom = uv_slopes_to_surface_gradient(tbn_m, dh_du, dh_dv)
++        # Compute M^{-T} g0 via cofactor/det independently
++        c0 = (m_lin[1][1]*m_lin[2][2]-m_lin[1][2]*m_lin[2][1], m_lin[1][2]*m_lin[2][0]-m_lin[1][0]*m_lin[2][2], m_lin[1][0]*m_lin[2][1]-m_lin[1][1]*m_lin[2][0])
++        c1 = (m_lin[2][1]*m_lin[0][2]-m_lin[2][2]*m_lin[0][1], m_lin[2][2]*m_lin[0][0]-m_lin[2][0]*m_lin[0][2], m_lin[2][0]*m_lin[0][1]-m_lin[2][1]*m_lin[0][0])
++        c2 = (m_lin[0][1]*m_lin[1][2]-m_lin[0][2]*m_lin[1][1], m_lin[0][2]*m_lin[1][0]-m_lin[0][0]*m_lin[1][2], m_lin[0][0]*m_lin[1][1]-m_lin[0][1]*m_lin[1][0])
++        det_m = m_lin[0][0]*c0[0] + m_lin[0][1]*c0[1] + m_lin[0][2]*c0[2]
++        inv_t = (tuple(x/det_m for x in c0), tuple(x/det_m for x in c1), tuple(x/det_m for x in c2))
++        mt_g = _mv(inv_t, g0)
++        d_gn = sum(mt_g[i]*n_prime[i] for i in range(3))
++        mt_g_tan = tuple(mt_g[i] - d_gn*n_prime[i] for i in range(3))
++        self.assertLess(_dist(g_m_geom, mt_g_tan), 1e-12)
++
++    def test_multi_frame_gradient_composition_is_additive_and_commutative(self) -> None:
++        n = (0.0, 1.0, 0.0)
++        g1 = (0.18, 0.0, -0.07)
++        g2 = (-0.05, 0.25, 0.14)  # includes spurious normal component to be projected out
++        sum_12 = combine_surface_gradients(n, [g1, g2])
++        sum_21 = combine_surface_gradients(n, [g2, g1])
++        self.assertLess(_dist(sum_12, sum_21), 1e-15)
++        self.assertAlmostEqual(sum_12[1], 0.0, places=15)
++        self.assertAlmostEqual(sum_12[0], 0.13, places=15)
++        self.assertAlmostEqual(sum_12[2], 0.07, places=15)
++
++    def test_real_wood_swap_and_mirrored_sloped_roof_geometry_present(self) -> None:
++        # Verify real sloped roof triangles with negative UV handedness are present and valid
++        sloped_mir = [s for s in self.capture["samples"] if s["category"] == "finish_sloped_mirrored"]
++        self.assertGreaterEqual(len(sloped_mir), 4)
++        for s in sloped_mir:
++            tbn = derive_triangle_tbn(
++                s["positions"][0], s["positions"][1], s["positions"][2],
++                s["normals"][0], s["normals"][1], s["normals"][2],
++                s["uvs"][0], s["uvs"][1], s["uvs"][2],
++            )
++            self.assertTrue(tbn.is_sloped)
++            self.assertTrue(tbn.is_mirrored)
++            self.assertEqual(tbn.handedness, -1)
++
++    def test_strict_rejections_of_degenerate_nan_bool_grazing_and_forged_inputs(self) -> None:
++        n = (0.0, 1.0, 0.0)
++        p0, p1, p2 = (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, -1.0)
++        uv0, uv1, uv2 = (0.0, 0.0), (1.0, 0.0), (0.0, 1.0)
++        tbn = derive_triangle_tbn(p0, p1, p2, n, n, n, uv0, uv1, uv2)
++
++        # Bool rejected
++        with self.assertRaises(BasisError):
++            uv_slopes_to_surface_gradient(tbn, True, 0.0)
++        with self.assertRaises(BasisError):
++            derive_triangle_tbn((False, 0.0, 0.0), p1, p2, n, n, n, uv0, uv1, uv2)
++        # NaN / Inf rejected
++        with self.assertRaises(BasisError):
++            uv_slopes_to_surface_gradient(tbn, float("nan"), 0.0)
++        with self.assertRaises(BasisError):
++            tangent_normal_to_surface_gradient(tbn, (0.0, float("inf"), 1.0))
++        # Degenerate zero-area triangle
++        with self.assertRaises(BasisError):
++            derive_triangle_tbn(p0, (1.0, 0.0, 0.0), (2.0, 0.0, 0.0), n, n, n, uv0, uv1, uv2)
++        # Degenerate collinear UV triangle
++        with self.assertRaises(BasisError):
++            derive_triangle_tbn(p0, p1, p2, n, n, n, (0.0, 0.0), (1.0, 0.0), (2.0, 0.0))
++        # Non-unit normal
++        with self.assertRaises(BasisError):
++            derive_triangle_tbn(p0, p1, p2, (0.0, 2.0, 0.0), n, n, uv0, uv1, uv2)
++        # Winding mismatch
++        with self.assertRaises(BasisError):
++            derive_triangle_tbn(p0, p1, p2, (0.0, -1.0, 0.0), (0.0, -1.0, 0.0), (0.0, -1.0, 0.0), uv0, uv1, uv2)
++        # Grazing / negative z tangent-space normal
++        g_norm = math.sqrt(0.9995**2 + 0.03**2)
++        with self.assertRaisesRegex(BasisError, "grazing limit"):
++            tangent_normal_to_surface_gradient(tbn, (0.9995 / g_norm, 0.0, 0.03 / g_norm), min_nz=0.05)
++        with self.assertRaisesRegex(BasisError, "grazing limit"):
++            tangent_normal_to_surface_gradient(tbn, (0.0, 0.0, -1.0))
++        # Unnormalized tangent-space normal
++        with self.assertRaisesRegex(BasisError, "not normalized"):
++            tangent_normal_to_surface_gradient(tbn, (0.0, 0.0, 0.5))
++        # Singular 2x2 UV transform & singular 3x3 linear matrix
++        with self.assertRaises(BasisError):
++            transform_uv_slopes(0.1, 0.2, ((1.0, 2.0), (2.0, 4.0)))
++        with self.assertRaises(BasisError):
++            object_normal_to_world_normal((0.0, 1.0, 0.0), ((1.0, 0.0, 0.0), (0.0, 0.0, 0.0), (0.0, 0.0, 1.0)))
++        # Forged non-TriangleTBN basis
++        with self.assertRaises(BasisError):
++            uv_slopes_to_surface_gradient({"dp_du": (1, 0, 0)}, 0.1, 0.2)  # type: ignore[arg-type]
++        # Excessive gradient magnitude
++        with self.assertRaises(BasisError):
++            perturb_normal(n, (25.0, 0.0, 0.0), max_grad_len=16.0)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/vw_surface_gradient_428/__init__.py b/tools/vw_surface_gradient_428/__init__.py
+new file mode 100644
+index 0000000..e9b2bb4
+--- /dev/null
++++ b/tools/vw_surface_gradient_428/__init__.py
+@@ -0,0 +1,33 @@
++"""Standalone surface-gradient & TBN basis consistency engine for VW-428."""
++
++from .basis import (
++    EXPECTED_BASELINE,
++    BasisError,
++    TriangleTBN,
++    derive_triangle_tbn,
++    uv_slopes_to_surface_gradient,
++    tangent_normal_to_surface_gradient,
++    object_normal_to_world_normal,
++    object_normal_to_surface_gradient,
++    transform_uv_slopes,
++    transform_surface_gradient_linear,
++    combine_surface_gradients,
++    perturb_normal,
++    audit_basis_capture,
++)
++
++__all__ = [
++    "EXPECTED_BASELINE",
++    "BasisError",
++    "TriangleTBN",
++    "derive_triangle_tbn",
++    "uv_slopes_to_surface_gradient",
++    "tangent_normal_to_surface_gradient",
++    "object_normal_to_world_normal",
++    "object_normal_to_surface_gradient",
++    "transform_uv_slopes",
++    "transform_surface_gradient_linear",
++    "combine_surface_gradients",
++    "perturb_normal",
++    "audit_basis_capture",
++]
+diff --git a/tools/vw_surface_gradient_428/__main__.py b/tools/vw_surface_gradient_428/__main__.py
+new file mode 100644
+index 0000000..5f2b9ce
+--- /dev/null
++++ b/tools/vw_surface_gradient_428/__main__.py
+@@ -0,0 +1,39 @@
++"""CLI entry point for VW-428 independent TBN and surface-gradient verification."""
++from __future__ import annotations
++
++import argparse
++import json
++import pathlib
++import subprocess
++import sys
++
++from .basis import audit_basis_capture
++
++
++def main() -> int:
++    ap = argparse.ArgumentParser(description="VW-428 real TBN/UV/slope/instance basis verification")
++    ap.add_argument("--repo", default=".")
++    ap.add_argument("--seed", type=int, default=11)
++    ap.add_argument("--out", default=None)
++    args = ap.parse_args()
++
++    repo = pathlib.Path(args.repo).resolve()
++    script = pathlib.Path(__file__).resolve().parent / "capture_basis.mjs"
++    proc = subprocess.run(
++        ["node", str(script), str(repo), str(args.seed)],
++        capture_output=True,
++        text=True,
++        check=True,
++    )
++    capture = json.loads(proc.stdout)
++    report = audit_basis_capture(capture)
++    text = json.dumps(report, indent=2, ensure_ascii=False) + "\n"
++    if args.out:
++        pathlib.Path(args.out).write_text(text, encoding="utf-8")
++    else:
++        sys.stdout.write(text)
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/vw_surface_gradient_428/basis.py b/tools/vw_surface_gradient_428/basis.py
+new file mode 100644
+index 0000000..9547cbb
+--- /dev/null
++++ b/tools/vw_surface_gradient_428/basis.py
+@@ -0,0 +1,533 @@
++"""Independent TBN derivation and surface-gradient conversions (Mikkelsen 2020) for VW-428.
++
++All tangent bases are derived strictly from actual triangle vertex buffers
++(position, normal, aUv, index). Missing tangents are never defaulted to world
++axes, and all numeric checks strictly reject booleans, NaN, Inf, degenerate
++UV Jacobians, near-grazing normal-map z values, and mismatched frame bindings.
++"""
++from __future__ import annotations
++
++import math
++import time
++from dataclasses import dataclass
++from typing import Any, Sequence
++
++EXPECTED_BASELINE = "10a9fb36c11c9680e0d15a9a3065eeae7227d437"
++
++Vec2 = tuple[float, float]
++Vec3 = tuple[float, float, float]
++Mat3 = tuple[Vec3, Vec3, Vec3]
++
++
++class BasisError(ValueError):
++    """Raised on invalid, degenerate, non-finite, bool, or inconsistent basis inputs."""
++
++
++def _num(x: Any, name: str) -> float:
++    if isinstance(x, bool) or not isinstance(x, (int, float)):
++        raise BasisError(f"{name} must be a finite real number (got {type(x).__name__})")
++    v = float(x)
++    if not math.isfinite(v):
++        raise BasisError(f"{name} must be finite (got {x!r})")
++    return v
++
++
++def _vec2(v: Sequence[Any], name: str) -> Vec2:
++    if not isinstance(v, (list, tuple)) or len(v) != 2:
++        raise BasisError(f"{name} must be a length-2 sequence")
++    return (_num(v[0], f"{name}[0]"), _num(v[1], f"{name}[1]"))
++
++
++def _vec3(v: Sequence[Any], name: str) -> Vec3:
++    if not isinstance(v, (list, tuple)) or len(v) != 3:
++        raise BasisError(f"{name} must be a length-3 sequence")
++    return (_num(v[0], f"{name}[0]"), _num(v[1], f"{name}[1]"), _num(v[2], f"{name}[2]"))
++
++
++def _dot(a: Vec3, b: Vec3) -> float:
++    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
++
++
++def _cross(a: Vec3, b: Vec3) -> Vec3:
++    return (
++        a[1] * b[2] - a[2] * b[1],
++        a[2] * b[0] - a[0] * b[2],
++        a[0] * b[1] - a[1] * b[0],
++    )
++
++
++def _sub(a: Vec3, b: Vec3) -> Vec3:
++    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
++
++
++def _add(a: Vec3, b: Vec3) -> Vec3:
++    return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
++
++
++def _scale(a: Vec3, s: float) -> Vec3:
++    return (a[0] * s, a[1] * s, a[2] * s)
++
++
++def _norm(a: Vec3) -> float:
++    return math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2])
++
++
++def _normalize(a: Vec3, name: str, eps: float = 1e-12) -> Vec3:
++    ln = _norm(a)
++    if not math.isfinite(ln) or ln < eps:
++        raise BasisError(f"Degenerate zero-length vector for {name} (|v|={ln})")
++    return (a[0] / ln, a[1] / ln, a[2] / ln)
++
++
++def _mat3(m: Any, name: str) -> Mat3:
++    if not isinstance(m, (list, tuple)) or len(m) != 3:
++        raise BasisError(f"{name} must be a 3x3 row-major matrix")
++    return (_vec3(m[0], f"{name}[0]"), _vec3(m[1], f"{name}[1]"), _vec3(m[2], f"{name}[2]"))
++
++
++def _mat3_mul_vec(m: Mat3, v: Vec3) -> Vec3:
++    return (_dot(m[0], v), _dot(m[1], v), _dot(m[2], v))
++
++
++def _mat3_det(m: Mat3) -> float:
++    return _dot(m[0], _cross(m[1], m[2]))
++
++
++def _mat3_inv_transpose(m: Mat3, eps: float = 1e-10) -> Mat3:
++    """Cofactor/det gives the inverse-transpose directly: row_i(M^{-T}) = cofactor_row_i / det(M)."""
++    c0 = _cross(m[1], m[2])
++    c1 = _cross(m[2], m[0])
++    c2 = _cross(m[0], m[1])
++    det = _dot(m[0], c0)
++    if not math.isfinite(det) or abs(det) < eps:
++        raise BasisError(f"Singular linear transform (det={det})")
++    inv = 1.0 / det
++    return (_scale(c0, inv), _scale(c1, inv), _scale(c2, inv))
++
++
++@dataclass(frozen=True)
++class TriangleTBN:
++    dp_du: Vec3
++    dp_dv: Vec3
++    n_geom: Vec3
++    n_attr: Vec3
++    t_unit: Vec3
++    b_unit: Vec3
++    b_ortho: Vec3
++    r1: Vec3
++    r2: Vec3
++    det_uv: float
++    det_p: float
++    handedness: int  # +1 right-handed, -1 mirrored UV
++    is_mirrored: bool
++    is_sloped: bool
++    t_len: float
++    b_len: float
++    tb_cos: float
++    area: float
++    normal_alignment: float
++
++
++def derive_triangle_tbn(
++    p0: Sequence[Any],
++    p1: Sequence[Any],
++    p2: Sequence[Any],
++    n0: Sequence[Any],
++    n1: Sequence[Any],
++    n2: Sequence[Any],
++    uv0: Sequence[Any],
++    uv1: Sequence[Any],
++    uv2: Sequence[Any],
++    *,
++    area_eps: float = 1e-9,
++    uv_det_eps: float = 1e-10,
++    normal_tol: float = 1e-3,
++    min_normal_align: float = 0.25,
++) -> TriangleTBN:
++    """Independently derive world/object-space TBN and reciprocal basis from vertex attributes."""
++    vp0, vp1, vp2 = _vec3(p0, "p0"), _vec3(p1, "p1"), _vec3(p2, "p2")
++    vn0, vn1, vn2 = _vec3(n0, "n0"), _vec3(n1, "n1"), _vec3(n2, "n2")
++    vu0, vu1, vu2 = _vec2(uv0, "uv0"), _vec2(uv1, "uv1"), _vec2(uv2, "uv2")
++
++    for i, vn in enumerate((vn0, vn1, vn2)):
++        ln = _norm(vn)
++        if abs(ln - 1.0) > normal_tol:
++            raise BasisError(f"Vertex normal n{i} is not unit length (|n|={ln})")
++
++    e1 = _sub(vp1, vp0)
++    e2 = _sub(vp2, vp0)
++    tri_cross = _cross(e1, e2)
++    area2 = _norm(tri_cross)
++    if area2 < 2.0 * area_eps:
++        raise BasisError(f"Degenerate triangle area (2*area={area2})")
++    n_geom = _scale(tri_cross, 1.0 / area2)
++
++    n_sum = (vn0[0] + vn1[0] + vn2[0], vn0[1] + vn1[1] + vn2[1], vn0[2] + vn1[2] + vn2[2])
++    n_attr = _normalize(n_sum, "n_attr")
++    align = _dot(n_geom, n_attr)
++    if align < min_normal_align:
++        raise BasisError(f"Vertex normal conflicts with triangle winding (dot={align})")
++
++    du1, dv1 = vu1[0] - vu0[0], vu1[1] - vu0[1]
++    du2, dv2 = vu2[0] - vu0[0], vu2[1] - vu0[1]
++    det_uv = du1 * dv2 - du2 * dv1
++    if not math.isfinite(det_uv) or abs(det_uv) < uv_det_eps:
++        raise BasisError(f"Degenerate UV triangle (det_uv={det_uv})")
++
++    inv_det = 1.0 / det_uv
++    dp_du = (
++        (dv2 * e1[0] - dv1 * e2[0]) * inv_det,
++        (dv2 * e1[1] - dv1 * e2[1]) * inv_det,
++        (dv2 * e1[2] - dv1 * e2[2]) * inv_det,
++    )
++    dp_dv = (
++        (-du2 * e1[0] + du1 * e2[0]) * inv_det,
++        (-du2 * e1[1] + du1 * e2[1]) * inv_det,
++        (-du2 * e1[2] + du1 * e2[2]) * inv_det,
++    )
++    t_len = _norm(dp_du)
++    b_len = _norm(dp_dv)
++    if t_len < 1e-10 or b_len < 1e-10:
++        raise BasisError("Degenerate derivative basis vector length")
++
++    # Mikkelsen (2020) reciprocal basis vectors in tangent plane of n_attr
++    r1 = _cross(dp_dv, n_attr)
++    r2 = _cross(n_attr, dp_du)
++    det_p = _dot(dp_du, r1)
++    if not math.isfinite(det_p) or abs(det_p) < uv_det_eps:
++        raise BasisError(f"Degenerate surface-gradient determinant (det_p={det_p})")
++
++    handedness = 1 if det_p > 0.0 else -1
++    t_unit = _scale(dp_du, 1.0 / t_len)
++    b_unit = _scale(dp_dv, 1.0 / b_len)
++    # Gram-Schmidt tangent projection for MikkTSpace-compatible orthogonal frame
++    t_proj = _sub(dp_du, _scale(n_attr, _dot(dp_du, n_attr)))
++    t_ortho = _normalize(t_proj, "t_ortho")
++    b_ortho = _cross(n_attr, t_ortho)
++    tb_cos = _dot(t_unit, b_unit)
++    is_sloped = 0.001 < abs(n_attr[1]) < 0.999
++
++    return TriangleTBN(
++        dp_du=dp_du,
++        dp_dv=dp_dv,
++        n_geom=n_geom,
++        n_attr=n_attr,
++        t_unit=t_ortho,
++        b_unit=b_unit,
++        b_ortho=b_ortho,
++        r1=r1,
++        r2=r2,
++        det_uv=det_uv,
++        det_p=det_p,
++        handedness=handedness,
++        is_mirrored=(handedness < 0),
++        is_sloped=is_sloped,
++        t_len=t_len,
++        b_len=b_len,
++        tb_cos=tb_cos,
++        area=0.5 * area2,
++        normal_alignment=align,
++    )
++
++
++def uv_slopes_to_surface_gradient(tbn: TriangleTBN, dh_du: Any, dh_dv: Any) -> Vec3:
++    """Exact Mikkelsen (2020) surface gradient from UV-parameterized height derivatives.
++
++    Satisfies dot(g, dp_du) == dh_du, dot(g, dp_dv) == dh_dv, dot(g, N) == 0 for
++    ANY invertible UV Jacobian (including mirrored U/V, wood-grain swaps, skew,
++    non-uniform scale, and sloped roofs).
++    """
++    if not isinstance(tbn, TriangleTBN):
++        raise BasisError("tbn must be a TriangleTBN derived from real geometry")
++    su = _num(dh_du, "dh_du")
++    sv = _num(dh_dv, "dh_dv")
++    inv = 1.0 / tbn.det_p
++    return (
++        (su * tbn.r1[0] + sv * tbn.r2[0]) * inv,
++        (su * tbn.r1[1] + sv * tbn.r2[1]) * inv,
++        (su * tbn.r1[2] + sv * tbn.r2[2]) * inv,
++    )
++
++
++def tangent_normal_to_surface_gradient(
++    tbn: TriangleTBN,
++    n_ts: Sequence[Any],
++    *,
++    mode: str = "uv_derivative_handed",
++    flip_u: bool = False,
++    flip_v: bool = False,
++    min_nz: float = 0.05,
++    normal_tol: float = 1e-2,
++) -> Vec3:
++    """Convert a tangent-space normal sample to a world/object surface gradient.
++
++    Modes:
++      - "uv_derivative_handed": adjusts canonical map slopes (-nx/nz, -ny/nz) by
++        explicit flip_u/flip_v signs and maps via reciprocal basis (r1, r2) / det_p.
++      - "mikktspace_ortho": uses orthonormalized (T, handedness * (N x T), N).
++      - "naive_unadjusted_diagnostic": intentionally ignores U/V flip flags (for
++        counterexample regression tests showing the 0.6 mirrored-UV error).
++    """
++    if not isinstance(tbn, TriangleTBN):
++        raise BasisError("tbn must be a TriangleTBN")
++    if not isinstance(flip_u, bool) or not isinstance(flip_v, bool):
++        raise BasisError("flip_u and flip_v must be booleans")
++    min_z = _num(min_nz, "min_nz")
++    if min_z <= 0.0 or min_z >= 1.0:
++        raise BasisError("min_nz must lie in (0, 1)")
++
++    nx, ny, nz = _vec3(n_ts, "n_ts")
++    ln = math.sqrt(nx * nx + ny * ny + nz * nz)
++    if abs(ln - 1.0) > normal_tol:
++        raise BasisError(f"Tangent-space normal sample is not normalized (|n_ts|={ln})")
++    if nz < min_z:
++        raise BasisError(f"Tangent-space normal z below grazing limit (nz={nz} < {min_z})")
++
++    # For heightfield z = h(u, v), n_ts ~ (-dh/du, -dh/dv, 1), so dh/du = -nx/nz.
++    su = -nx / nz
++    sv = -ny / nz
++
++    if mode == "uv_derivative_handed":
++        if flip_u:
++            su = -su
++        if flip_v:
++            sv = -sv
++        return uv_slopes_to_surface_gradient(tbn, su, sv)
++    if mode == "mikktspace_ortho":
++        if flip_u:
++            su = -su
++        if flip_v:
++            sv = -sv
++        h = float(tbn.handedness)
++        return (
++            su * tbn.t_unit[0] + sv * h * tbn.b_ortho[0],
++            su * tbn.t_unit[1] + sv * h * tbn.b_ortho[1],
++            su * tbn.t_unit[2] + sv * h * tbn.b_ortho[2],
++        )
++    if mode == "naive_unadjusted_diagnostic":
++        # Deliberately omit flip_u / flip_v adjustment to quantify unadjusted error.
++        return uv_slopes_to_surface_gradient(tbn, su, sv)
++    raise BasisError(f"Unsupported tangent normal conversion mode: {mode!r}")
++
++
++def transform_uv_slopes(dh_du: Any, dh_dv: Any, uv_jacobian_2x2: Sequence[Sequence[Any]]) -> Vec2:
++    """Transform height slopes from UV frame A to UV frame B where u_B = M * u_A.
++
++    Since dh/du_A = M^T * (dh/du_B), we have (dh/du_B) = M^{-T} * (dh/du_A).
++    """
++    su = _num(dh_du, "dh_du")
++    sv = _num(dh_dv, "dh_dv")
++    if not isinstance(uv_jacobian_2x2, (list, tuple)) or len(uv_jacobian_2x2) != 2:
++        raise BasisError("uv_jacobian_2x2 must be a 2x2 matrix")
++    a, b = _vec2(uv_jacobian_2x2[0], "M[0]")
++    c, d = _vec2(uv_jacobian_2x2[1], "M[1]")
++    det = a * d - b * c
++    if abs(det) < 1e-10:
++        raise BasisError(f"Singular UV frame transform (det={det})")
++    inv = 1.0 / det
++    # M^{-T} = (1/det) * [[d, -c], [-b, a]]
++    return ((d * su - c * sv) * inv, (-b * su + a * sv) * inv)
++
++
++def object_normal_to_world_normal(n_obj: Sequence[Any], linear_3x3: Any) -> Vec3:
++    """Transform object-space normal by inverse transpose M^{-T} (handles non-uniform scale & rotation)."""
++    no = _normalize(_vec3(n_obj, "n_obj"), "n_obj")
++    m = _mat3(linear_3x3, "linear_3x3")
++    inv_t = _mat3_inv_transpose(m)
++    return _normalize(_mat3_mul_vec(inv_t, no), "world_normal")
++
++
++def object_normal_to_surface_gradient(n_obj: Sequence[Any], base_normal_world: Sequence[Any], linear_3x3: Any, *, min_cos: float = 0.05) -> Vec3:
++    """Convert an object-space perturbed normal into a world-space surface gradient relative to N_world."""
++    nw = object_normal_to_world_normal(n_obj, linear_3x3)
++    nb = _normalize(_vec3(base_normal_world, "base_normal_world"), "base_normal_world")
++    mc = _num(min_cos, "min_cos")
++    if mc <= 0.0 or mc >= 1.0:
++        raise BasisError("min_cos must lie in (0, 1)")
++    denom = _dot(nw, nb)
++    if denom < mc:
++        raise BasisError(f"Object-space normal exceeds hemisphere/grazing bound (dot={denom} < {mc})")
++    # Resolve unnormalized vector nw/denom = nb - g  =>  g = nb - nw/denom
++    return _sub(nb, _scale(nw, 1.0 / denom))
++
++
++def transform_surface_gradient_linear(
++    g_obj: Sequence[Any],
++    n_obj: Sequence[Any],
++    linear_3x3: Any,
++    *,
++    min_cos: float = 0.05,
++) -> tuple[Vec3, Vec3]:
++    """Exact covariant transformation of (N, g) under any invertible 3x3 linear map M.
++
++    Because perturbed normal satisfies N_p ~ N - g, applying M^{-T} gives
++    N_p' ~ M^{-T} N - M^{-T} g. Projecting out the component along unit N'
++    yields the exact transformed surface gradient g' tangent to N'.
++    """
++    go = _vec3(g_obj, "g_obj")
++    no = _normalize(_vec3(n_obj, "n_obj"), "n_obj")
++    m = _mat3(linear_3x3, "linear_3x3")
++    inv_t = _mat3_inv_transpose(m)
++    np_obj = _sub(no, go)
++    n_prime = _normalize(_mat3_mul_vec(inv_t, no), "n_prime")
++    np_prime = _normalize(_mat3_mul_vec(inv_t, np_obj), "np_prime")
++    mc = _num(min_cos, "min_cos")
++    denom = _dot(np_prime, n_prime)
++    if denom < mc:
++        raise BasisError(f"Transformed gradient exceeds grazing bound (dot={denom})")
++    g_prime = _sub(n_prime, _scale(np_prime, 1.0 / denom))
++    return n_prime, g_prime
++
++
++def combine_surface_gradients(n_base: Sequence[Any], gradients: Sequence[Sequence[Any]]) -> Vec3:
++    """Linearly sum multiple world-space surface gradients from independent frames (Mikkelsen 2020)."""
++    nb = _normalize(_vec3(n_base, "n_base"), "n_base")
++    gx, gy, gz = 0.0, 0.0, 0.0
++    for idx, g_raw in enumerate(gradients):
++        g = _vec3(g_raw, f"gradients[{idx}]")
++        # Project out any tiny numerical normal component so sums remain purely tangent-plane.
++        dn = _dot(g, nb)
++        gx += g[0] - dn * nb[0]
++        gy += g[1] - dn * nb[1]
++        gz += g[2] - dn * nb[2]
++    return (gx, gy, gz)
++
++
++def perturb_normal(n_base: Sequence[Any], surface_gradient: Sequence[Any], *, max_grad_len: float = 16.0) -> Vec3:
++    """Apply Mikkelsen's N' = normalize(N - g) with finite and slope-magnitude guards."""
++    nb = _normalize(_vec3(n_base, "n_base"), "n_base")
++    g = _vec3(surface_gradient, "surface_gradient")
++    mg = _num(max_grad_len, "max_grad_len")
++    if mg <= 0.0:
++        raise BasisError("max_grad_len must be > 0")
++    gl = _norm(g)
++    if gl > mg:
++        raise BasisError(f"Surface gradient magnitude exceeds bound ({gl} > {mg})")
++    return _normalize(_sub(nb, g), "perturbed_normal")
++
++
++def audit_basis_capture(capture: dict[str, Any]) -> dict[str, Any]:
++    """Independently verify real baked city/finish triangles, mirrored UVs, slopes, wood swaps, and instancing."""
++    t0 = time.perf_counter()
++    if not isinstance(capture, dict) or capture.get("schema") != "vw-428-basis-capture-v2":
++        raise BasisError("Invalid capture schema")
++    if capture.get("baseline_commit") != EXPECTED_BASELINE:
++        raise BasisError("Baseline commit mismatch")
++
++    samples = capture.get("samples")
++    if not isinstance(samples, list) or len(samples) < 6:
++        raise BasisError("Need real samples covering vertical, mirrored top, bottom, sloped+, sloped-, and wood-swap")
++
++    # Fixed independent physical world-space linear heightfield (independent of UV!).
++    w_world: Vec3 = (0.31, 0.17, -0.23)
++    max_world_grad_err = 0.0
++    max_uv_swap_err = 0.0
++    max_mirror_adjusted_err = 0.0
++    categories_seen: dict[str, int] = {}
++    mirrored_verified = 0
++    sloped_verified = 0
++
++    for idx, s in enumerate(samples):
++        cat = s.get("category")
++        if not isinstance(cat, str) or not cat:
++            raise BasisError(f"Missing category at sample {idx}")
++        p = s["positions"]
++        n = s["normals"]
++        uv = s["uvs"]
++        tbn = derive_triangle_tbn(p[0], p[1], p[2], n[0], n[1], n[2], uv[0], uv[1], uv[2])
++        if "expected_mirrored" in s and tbn.is_mirrored != s["expected_mirrored"]:
++            raise BasisError(f"Mirrored handedness mismatch on {cat} ({s.get('member_id')})")
++        if "expected_sloped" in s and tbn.is_sloped != s["expected_sloped"]:
++            raise BasisError(f"Sloped flag mismatch on {cat} ({s.get('member_id')})")
++
++        # True world tangent-plane gradient of h(x) = w · x
++        wn = _dot(w_world, tbn.n_attr)
++        g_true = _sub(w_world, _scale(tbn.n_attr, wn))
++        # Exact directional derivatives along vertex-derived dp/du, dp/dv
++        dh_du = _dot(w_world, tbn.dp_du)
++        dh_dv = _dot(w_world, tbn.dp_dv)
++        g_rec = uv_slopes_to_surface_gradient(tbn, dh_du, dh_dv)
++        err = _norm(_sub(g_rec, g_true))
++        max_world_grad_err = max(max_world_grad_err, err)
++        if err > 1e-6:
++            raise BasisError(f"Surface gradient reconstruction error {err} on {cat} ({s.get('member_id')})")
++
++        # Verify UV frame swap / U-mirror transformation covariance: u' = M * u
++        for m2 in (((0.0, 1.0), (-1.0, 0.0)), ((-1.0, 0.0), (0.0, 1.0)), ((1.0, 0.0), (0.0, -1.0))):
++            # Build swapped UV triangle
++            uv_p = [
++                (m2[0][0] * u[0] + m2[0][1] * u[1], m2[1][0] * u[0] + m2[1][1] * u[1])
++                for u in uv
++            ]
++            tbn_p = derive_triangle_tbn(p[0], p[1], p[2], n[0], n[1], n[2], uv_p[0], uv_p[1], uv_p[2])
++            su_p, sv_p = transform_uv_slopes(dh_du, dh_dv, m2)
++            g_p = uv_slopes_to_surface_gradient(tbn_p, su_p, sv_p)
++            sw_err = _norm(_sub(g_p, g_true))
++            max_uv_swap_err = max(max_uv_swap_err, sw_err)
++            if sw_err > 1e-6:
++                raise BasisError(f"UV frame transform mismatch {sw_err} on {cat}")
++
++        # Verify canonical tangent-space normal map U-flip handling on the real face
++        s_u_canon = 0.3
++        norm_len = math.sqrt(s_u_canon * s_u_canon + 1.0)
++        n_ts_canon = (-s_u_canon / norm_len, 0.0, 1.0 / norm_len)
++        g_ref = tangent_normal_to_surface_gradient(tbn, n_ts_canon, mode="uv_derivative_handed", flip_u=False)
++        uv_uflip = [(-u[0], u[1]) for u in uv]
++        tbn_uflip = derive_triangle_tbn(p[0], p[1], p[2], n[0], n[1], n[2], uv_uflip[0], uv_uflip[1], uv_uflip[2])
++        g_flip_fixed = tangent_normal_to_surface_gradient(tbn_uflip, n_ts_canon, mode="uv_derivative_handed", flip_u=True)
++        err_fix = _norm(_sub(g_flip_fixed, g_ref))
++        max_mirror_adjusted_err = max(max_mirror_adjusted_err, err_fix)
++        if err_fix > 1e-6:
++            raise BasisError(f"Mirrored U-flip correction failed ({err_fix})")
++
++        categories_seen[cat] = categories_seen.get(cat, 0) + 1
++        if tbn.is_mirrored:
++            mirrored_verified += 1
++        if tbn.is_sloped:
++            sloped_verified += 1
++
++    # Verify real instanced prop non-uniform scale + yaw transform matches CITY_INST_VS L315-316
++    inst_samples = capture.get("instanced_transforms", [])
++    max_inst_err = 0.0
++    for it in inst_samples:
++        yaw = _num(it["yaw"], "yaw")
++        sx, sy, sz = _vec3(it["scale"], "scale")
++        if sx <= 0 or sy <= 0 or sz <= 0:
++            raise BasisError("Instance scale must be positive")
++        c, s = math.cos(yaw), math.sin(yaw)
++        # Linear 3x3 matching CITY_INST_VS:
++        # sp = pos * scale; rp = (c*sp.x + s*sp.z, sp.y, -s*sp.x + c*sp.z)
++        m: Mat3 = (
++            (c * sx, 0.0, s * sz),
++            (0.0, sy, 0.0),
++            (-s * sx, 0.0, c * sz),
++        )
++        n_obj = _normalize(_vec3(it["n_obj"], "n_obj"), "n_obj")
++        n_shader = _normalize(_vec3(it["n_world_shader"], "n_world_shader"), "n_world_shader")
++        n_invt = object_normal_to_world_normal(n_obj, m)
++        max_inst_err = max(max_inst_err, _norm(_sub(n_invt, n_shader)))
++        if max_inst_err > 1e-5:
++            raise BasisError(f"Instance inverse-transpose mismatch vs CITY_INST_VS ({max_inst_err})")
++
++    totals = capture.get("totals", {})
++    return {
++        "schema": "vw-428-basis-audit-v2",
++        "baseline_commit": EXPECTED_BASELINE,
++        "status": "PASS",
++        "samples_verified": len(samples),
++        "categories_seen": categories_seen,
++        "mirrored_samples_verified": mirrored_verified,
++        "sloped_samples_verified": sloped_verified,
++        "instanced_transforms_verified": len(inst_samples),
++        "max_world_grad_err": max_world_grad_err,
++        "max_uv_swap_err": max_uv_swap_err,
++        "max_mirror_adjusted_err": max_mirror_adjusted_err,
++        "max_inst_normal_err": max_inst_err,
++        "real_geometry_totals": totals,
++        "audit_cpu_ms": round((time.perf_counter() - t0) * 1000.0, 3),
++        "wait_input_boundaries": {
++            "native_hardware_gpu": "WAIT_INPUT",
++            "presented_screen_pixels": "WAIT_INPUT",
++            "live_shibuya_playtest": "WAIT_INPUT",
++        },
++    }
+diff --git a/tools/vw_surface_gradient_428/capture_basis.mjs b/tools/vw_surface_gradient_428/capture_basis.mjs
+new file mode 100644
+index 0000000..e3a008c
+--- /dev/null
++++ b/tools/vw_surface_gradient_428/capture_basis.mjs
+@@ -0,0 +1,186 @@
++// Offline real Three.js baked TBN/UV/slope/mirrored/wood-swap/instance capture for VW-428.
++import { createHash } from 'node:crypto';
++import { readFileSync } from 'node:fs';
++import { resolve } from 'node:path';
++import { pathToFileURL } from 'node:url';
++import { registerHooks } from 'node:module';
++
++const root = resolve(process.argv[2] ?? '.');
++const seed = Number.parseInt(process.argv[3] ?? '11', 10);
++if (!Number.isSafeInteger(seed)) throw new Error('Invalid seed');
++
++const THREE_ANCHORS = {
++  'web/vendor/three/build/three.core.min.js': '70c40977daa0f6e1e312c6b58e9bfe49cb5a87a4',
++  'web/vendor/three/build/three.module.min.js': '20d3c112761a519c7780a5ccc9f72a40937fa83b',
++};
++for (const [rel, expectedBlob] of Object.entries(THREE_ANCHORS)) {
++  const b = readFileSync(resolve(root, rel));
++  const actual = createHash('sha1').update(`blob ${b.length}\0`).update(b).digest('hex');
++  if (actual !== expectedBlob) throw new Error(`Three.js anchor changed: ${rel}`);
++}
++
++registerHooks({
++  resolve(specifier, context, next) {
++    if (specifier === 'three') {
++      return {
++        url: pathToFileURL(resolve(root, 'web/vendor/three/build/three.module.min.js')).href,
++        format: 'module',
++        shortCircuit: true,
++      };
++    }
++    return next(specifier, context);
++  },
++});
++
++const imp = (p) => import(pathToFileURL(resolve(root, p)).href);
++const { planDistrict } = await imp('web/tw-buildings/city/district.mjs');
++const { generateBuilding } = await imp('web/tw-buildings/city/grammar.mjs');
++const { buildStreetscape } = await imp('web/tw-buildings/city/streetscape.mjs');
++const { bakeSector } = await imp('web/tw-buildings/city/bake.mjs');
++const { CITY_SEM } = await imp('web/tw-buildings/city/palette.mjs');
++const { compose } = await imp('web/tw-buildings/form/layout.mjs');
++const { deriveOpenings, finishMembers } = await imp('web/tw-buildings/finish/geometry.mjs');
++const { buildEnv } = await imp('web/tw-buildings/finish/env.mjs');
++const { bakeFinish } = await imp('web/tw-buildings/finish/bake.mjs');
++const { SEM } = await imp('web/tw-buildings/finish/palette.mjs');
++
++function classifyAndCount(label, g, idxArr, samplesOut, targetQuota, maxPerCat = 4) {
++  const pos = g.getAttribute('position');
++  const nor = g.getAttribute('normal');
++  const uv = g.getAttribute('aUv');
++  const sem = g.getAttribute('aSem');
++  const counts = { total_tris: idxArr.length / 3, pos_det: 0, neg_det_mirrored: 0, degen_uv: 0, horiz_top_neg: 0, horiz_bot_pos: 0, vert_pos: 0, vert_neg: 0, sloped_pos: 0, sloped_neg: 0 };
++
++  for (let t = 0; t < idxArr.length; t += 3) {
++    const i0 = idxArr[t], i1 = idxArr[t + 1], i2 = idxArr[t + 2];
++    const p0 = [pos.getX(i0), pos.getY(i0), pos.getZ(i0)];
++    const p1 = [pos.getX(i1), pos.getY(i1), pos.getZ(i1)];
++    const p2 = [pos.getX(i2), pos.getY(i2), pos.getZ(i2)];
++    const n0 = [nor.getX(i0), nor.getY(i0), nor.getZ(i0)];
++    const n1 = [nor.getX(i1), nor.getY(i1), nor.getZ(i1)];
++    const n2 = [nor.getX(i2), nor.getY(i2), nor.getZ(i2)];
++    const u0 = [uv.getX(i0), uv.getY(i0)];
++    const u1 = [uv.getX(i1), uv.getY(i1)];
++    const u2 = [uv.getX(i2), uv.getY(i2)];
++    const s = Math.round(sem.getX(i0));
++    const e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
++    const e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
++    const du1 = u1[0] - u0[0], dv1 = u1[1] - u0[1];
++    const du2 = u2[0] - u0[0], dv2 = u2[1] - u0[1];
++    const det = du1 * dv2 - du2 * dv1;
++    if (Math.abs(det) < 1e-10) { counts.degen_uv++; continue; }
++    const inv = 1 / det;
++    const T = [(dv2 * e1[0] - dv1 * e2[0]) * inv, (dv2 * e1[1] - dv1 * e2[1]) * inv, (dv2 * e1[2] - dv1 * e2[2]) * inv];
++    const B = [(-du2 * e1[0] + du1 * e2[0]) * inv, (-du2 * e1[1] + du1 * e2[1]) * inv, (-du2 * e1[2] + du1 * e2[2]) * inv];
++    const cx = [T[1] * B[2] - T[2] * B[1], T[2] * B[0] - T[0] * B[2], T[0] * B[1] - T[1] * B[0]];
++    const handed = cx[0] * n0[0] + cx[1] * n0[1] + cx[2] * n0[2];
++    const mirrored = handed < 0;
++    const sloped = Math.abs(n0[1]) > 0.001 && Math.abs(n0[1]) < 0.999;
++
++    if (mirrored) counts.neg_det_mirrored++;
++    else counts.pos_det++;
++
++    let cat = null;
++    if (n0[1] > 0.999) { if (mirrored) counts.horiz_top_neg++; cat = `${label}_top_mirrored`; }
++    else if (n0[1] < -0.999) { if (!mirrored) counts.horiz_bot_pos++; cat = `${label}_bottom_pos`; }
++    else if (sloped) {
++      if (mirrored) { counts.sloped_neg++; cat = `${label}_sloped_mirrored`; }
++      else { counts.sloped_pos++; cat = `${label}_sloped_pos`; }
++    } else {
++      if (mirrored) { counts.vert_neg++; cat = `${label}_vert_mirrored`; }
++      else { counts.vert_pos++; cat = `${label}_vert_pos`; }
++      if (label === 'city' && s === CITY_SEM.WOOD_ACCENT) cat = 'city_wood_vert';
++      if (label === 'finish' && s === SEM.WOOD) cat = 'finish_wood_vert';
++    }
++
++    if (cat && (targetQuota[cat] ?? 0) < maxPerCat) {
++      targetQuota[cat] = (targetQuota[cat] ?? 0) + 1;
++      samplesOut.push({
++        source: label,
++        category: cat,
++        tri_index: t / 3,
++        sem: s,
++        expected_mirrored: mirrored,
++        expected_sloped: sloped,
++        positions: [p0, p1, p2],
++        normals: [n0, n1, n2],
++        uvs: [u0, u1, u2],
++        det_uv_js: det,
++        handedness_dot_js: handed,
++      });
++    }
++  }
++  return counts;
++}
++
++const t0 = performance.now();
++const district = planDistrict(seed, 30);
++const buildings = district.lots.map((l) => generateBuilding(l, seed));
++const street = buildStreetscape(district, seed);
++const bakedCity = bakeSector([...buildings.flatMap((b) => b.parts), ...street.parts], { owner: 'city-plus-street' });
++const samples = [];
++const quota = {};
++const cityCounts = classifyAndCount('city', bakedCity.geometry, bakedCity.geometry.getIndex().array, samples, quota, 4);
++bakedCity.geometry.dispose();
++
++const sources = JSON.parse(readFileSync(resolve(root, 'web/tw-buildings/form/sources.json'), 'utf8'));
++const finishCounts = {};
++for (const src of sources) {
++  const c = compose(src, seed);
++  const op = deriveOpenings(c.parts, src);
++  const fin = finishMembers(src, c, op);
++  const env = buildEnv({ src, composed: c, openings: op, fin, voxels: [], seed });
++  const parts = [
++    ...c.parts.map((p) => ({ ...p, cat: 'base' })),
++    ...fin.geo.map((p) => ({ ...p, cat: 'geo' })),
++    ...[...fin.props, ...env.propParts].map((p) => ({ ...p, cat: 'props' })),
++  ];
++  const bk = bakeFinish(parts, { owner: c.owner });
++  finishCounts[src.id] = classifyAndCount('finish', bk.geometry, bk.allIndex, samples, quota, 4);
++  bk.geometry.dispose();
++}
++
++// Also export real instanced prop yaw + non-uniform scale transforms matching CITY_INST_VS L312-316.
++const instancedTransforms = [];
++const realInstances = [
++  ...street.instances.vehicles.slice(0, 3),
++  ...street.instances.treeCanopies.slice(0, 3),
++  ...street.instances.streetlights.slice(0, 2),
++];
++const testNormals = [
++  [0.6, 0.8, 0.0],
++  [0.0, 0.6, 0.8],
++  [0.577350269, 0.577350269, 0.577350269],
++  [-0.8, 0.2, 0.565685425],
++];
++for (let i = 0; i < realInstances.length; i++) {
++  const it = realInstances[i];
++  const yaw = it.yaw ?? 0;
++  const sc = it.scale ?? [1, 1, 1];
++  const nObj = testNormals[i % testNormals.length];
++  const c = Math.cos(yaw), s = Math.sin(yaw);
++  const sx = Math.max(sc[0], 0.01), sy = Math.max(sc[1], 0.01), sz = Math.max(sc[2], 0.01);
++  // Exact CITY_INST_VS lines 315-316:
++  const sn0 = [nObj[0] / sx, nObj[1] / sy, nObj[2] / sz];
++  const sl = Math.hypot(sn0[0], sn0[1], sn0[2]);
++  const sn = [sn0[0] / sl, sn0[1] / sl, sn0[2] / sl];
++  const rn0 = [c * sn[0] + s * sn[2], sn[1], -s * sn[0] + c * sn[2]];
++  const rl = Math.hypot(rn0[0], rn0[1], rn0[2]);
++  instancedTransforms.push({
++    yaw,
++    scale: [sx, sy, sz],
++    n_obj: nObj,
++    n_world_shader: [rn0[0] / rl, rn0[1] / rl, rn0[2] / rl],
++  });
++}
++
++const payload = {
++  schema: 'vw-428-basis-capture-v2',
++  baseline_commit: '10a9fb36c11c9680e0d15a9a3065eeae7227d437',
++  seed,
++  totals: { city_plus_street: cityCounts, finish: finishCounts },
++  samples,
++  instanced_transforms: instancedTransforms,
++  capture_cpu_ms: Math.round((performance.now() - t0) * 100) / 100,
++};
++process.stdout.write(JSON.stringify(payload, null, 2) + '\n');

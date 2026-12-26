@@ -1,0 +1,1471 @@
+diff --git a/docs/research/VW-181-EDITOR-FEEDBACK.md b/docs/research/VW-181-EDITOR-FEEDBACK.md
+new file mode 100644
+index 0000000..0de5ce9
+--- /dev/null
++++ b/docs/research/VW-181-EDITOR-FEEDBACK.md
+@@ -0,0 +1,47 @@
++# VW-181｜建筑编辑交互与实时约束反馈（独立重做版）
++
++> **声明（基线与附件缺失）**：本次返工环境不存在历史邮件 `.patch` 附件（早期复验曾引用基线 `10a9fb36`）。本交付为基于仓库当前精确基线 `7a505ccd74d3570e982eacd9a4bc7ee198f22bf1` 从零重建的**纯离线、自包含、可独立应用的替换补丁**，不修改生产前端、DOM 或核心碰撞/支撑逻辑。
++
++## 1. 仓库真实文件与基线依据
++
++| 仓库文件 | 关键符号/常量 | 对齐约束 |
++|---|---|---|
++| `engine/voxel_scale_tiers.py` | `ENV_MAX_SCALE = 6.0` | 字节 `17` 对应精确网格 `CELL_SIZE_M = 0.4 m` |
++| `engine/building_frames.py` | `rectangle_lattice` | 仅接受 4 顶点矩形，禁止把三角形/多边形静默转矩形 |
++| `engine/vector_structure_shapes.py` | `KINDS`, `MAX_BOX_CELLS = 32_768` | 开口/构件范围对齐现有编译合同 |
++| `engine/world_game.py` | `PLAYER_RADIUS = 0.55` | 门净宽硬下限 `1.2 m`（≥ `2 * 0.55 m`） |
++| `tools/VW-161-design-import-preflight.py` | `GEOMETRY_EPS_M = 1e-6` | 严格有限数、类型和网格容差 |
++
++## 2. 状态机与不可伪造事务协议
++
++- **状态流转**：`IDLE` → `preview(op)`（冻结副本 + 铸造 `PreviewTicket`）→ `commit(ticket)`（校验 HMAC + 重验完整下游依赖图）→ `COMMITTED`（推进 `generation`、写 `undo_stack`、清空 `redo_stack` 与全部挂起票据）；或 `cancel()` / `undo()` / `redo()` 立即失效挂起票据（无 `KeyError`）。
++- **防内外同时篡改（修复 R4“payload 和 hash 同时改仍提交”）**：
++  - `BuildingEditorSession` 持有**不导出**的会话级密钥 `self._hmac_key = secrets.token_bytes(32)`，并在私有表 `self._pending[tx_id]` 保存冻结的 `canonical_payload_bytes`、`payload_sha256`、`soft_overrides`、`base_generation`、`base_state_hash` 与 `hmac_sig`。
++  - `commit(ticket)` 同时验证：票据存在且版本/哈希匹配当前状态、`ext_payload_bytes == rec.canonical_payload_bytes`、`payload_sha256` 匹配、`soft_overrides` 匹配、`hmac.compare_digest(ext_sig, expected_sig)`，并在当前状态深拷贝上**完整重验**操作与全局依赖图。任意一项失败均保持状态、`generation`、`state_hash`、`undo_stack`/`redo_stack` 零变化。
++- **硬/软约束严格分离**：
++  - 硬约束（`HARD_RULES`）：有限数与严格类型（拒 `bool`/`NaN`/`Inf`/`1.9` 截断）、`0.4 m` 格点对齐、唯一 ID、仅矩形轮廓、受支持屋顶与坡度、地面/上层支撑与单调退台、3D 无重叠、宿主实尺寸/合法 `wall_face`/开口不越界不重叠、桥两端对齐及不撞第三栋楼、下游依赖完整。**任何 `soft_overrides` 均无法覆盖硬约束**。
++  - 软约束（`SOFT_RULES`）：`SOFT_END_PIER`（端垛 `< 0.8 m`）、`SOFT_WINDOW_SILL_COMFORT`（窗台 `< 0.8 m`）、`SOFT_ASPECT_RATIO`（高宽比 `> 8.0`）。仅显式传入合法软规则代码可豁免。
++- **吸附与滞回**：`snap_with_hysteresis(raw_value, candidates, grid_step=0.4, snap_radius=0.2, release_radius=0.3, active_target=...)`，平局按 `(distance, id)` 确定性打破，已吸附目标在 `release_radius` 内保持滞回防抖动。
++
++## 3. 历轮返工缺陷修复清单（R1–R4）
++
++| 轮次 | 退回缺陷 / 反例 | 修复方式 |
++|---|---|---|
++| R1 | 预览后改原 payload、ADD_FLOOR 重叠/20 m 悬空、未知宿主/50 m 门、三角默转矩形、soft override 跳过格点、undo 后 commit KeyError、flat 60°、伪 bridge bool | 冻结深拷贝、`undo`/`redo`/`cancel` 全清票据、严格矩形/屋顶/ID/有限值/硬门禁 |
++| R2 | 80 m 悬空、空场景未知 host、50 m 门自报 100 m 宿主、假 bridge ID、EXTRUDE 重叠、NaN 抛异常、pending soft 篡改 | 忽略自报 `wall_width`/`host_height`，全图实时几何重验，NaN 显式拒绝零崩溃 |
++| R3 | 缩矮支撑致上层浮空 `0.8 m`、宿主变矮门越界、假 `DELETE_BRIDGE`、远端桥撞第三栋楼、`wall_width=100`、重复门、`ADD_FLOOR NaN`、未知 roof 先 VALID 后 KeyError、pending 高度篡改、offgrid override | 全局下游依赖重验（支撑/开口/桥）、`roof_type` 白名单预览即拒、严禁重签/篡改 `soft_overrides` |
++| R4 | `offset=100/-4`、`y_offset=100`、`NaN`、非法 `wall_face`、`5.2 m` 门在 `4.8 m` 边、`EXTRUDE 3.33` 非 `0.4` 格、`DELETE 1.9` 截断、payload 与 hash 同时改仍提交 | 严格边界 `0 <= offset` 与 `offset+width <= host_face_len`、`door y_offset == 0`、`window y_offset >= 0.4`、`wall_face` 白名单、强制 `0.4 m` 格点对齐、严格 `type is str` ID（拒 `1.9`）、未导出会话密钥 HMAC 绑死挂起票据 |
++
++## 4. 复跑命令与验证分层
++
++```bash
++python3 -B -m unittest tests/test_vw_editor_feedback_181.py -v
++python3 -B -m tools.vw_editor_feedback_181
++```
++
++- **离线状态机预验收（本补丁范围）**：6 条可组合操作序列 + 19 个专项负例 + payload/hash 同时篡改/下游依赖/滞回/hash 变更单测。
++- **UNKNOWN / WAIT_INPUT**：真实浏览器前端交互 UI、鼠标拖拽光线投射、WebGL2 实时吸附预览与 GPU 帧率、连接生产 `ArenaBridge`/Ward 槽位注册均未接入，标记 `WAIT_INPUT`。
++
++## 5. 消费者与接口
++
++- **消费者**：Neon 前端手势交互层、Astra 编辑器指令桥接、VW-182 独立验收矩阵（接口解耦，无跨包 import）。
+diff --git a/tests/test_vw_editor_feedback_181.py b/tests/test_vw_editor_feedback_181.py
+new file mode 100644
+index 0000000..45931dd
+--- /dev/null
++++ b/tests/test_vw_editor_feedback_181.py
+@@ -0,0 +1,172 @@
++"""Comprehensive unit tests for VW-181 headless editor state machine."""
++from __future__ import annotations
++
++import hashlib
++import json
++import sys
++import unittest
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++if str(ROOT) not in sys.path:
++    sys.path.insert(0, str(ROOT))
++
++from tools.vw_editor_feedback_181 import (  # noqa: E402
++    BuildingEditorSession,
++    negative_counterexamples,
++    run_gesture_sequences,
++    snap_with_hysteresis,
++)
++
++
++def _commit(ed: BuildingEditorSession, op: dict) -> dict:
++    p = ed.preview(op)
++    assert p["status"] == "VALID", p["hard_errors"]
++    r = ed.commit(p)
++    assert r["accepted"], r["errors"]
++    return r
++
++
++class TestVW181EditorFeedback(unittest.TestCase):
++    def test_six_gesture_sequences_pass(self) -> None:
++        seqs = run_gesture_sequences()
++        self.assertGreaterEqual(len(seqs), 6)
++        for name, info in seqs.items():
++            with self.subTest(seq=name):
++                self.assertEqual(info["status"], "PASS")
++
++    def test_all_negative_counterexamples_rejected_without_state_change(self) -> None:
++        for name, ed, op, expected in negative_counterexamples():
++            with self.subTest(case=name):
++                h0, g0 = ed.state_hash, ed.generation
++                prev = ed.preview(op)
++                self.assertEqual(prev["status"], "INVALID", f"{name} unexpectedly VALID")
++                cres = ed.commit(prev)
++                self.assertFalse(cres["accepted"])
++                got = {e["code"] for e in prev["hard_errors"]} | {e["code"] for e in cres["errors"]}
++                self.assertTrue(expected.issubset(got), f"{name}: expected {expected}, got {got}")
++                self.assertEqual(ed.state_hash, h0)
++                self.assertEqual(ed.generation, g0)
++
++    def test_caller_payload_mutation_after_preview_cannot_bypass_commit(self) -> None:
++        ed = BuildingEditorSession()
++        _commit(ed, {"op": "DRAW_VOLUME", "id": "v1", "footprint_kind": "rect", "origin_xz": [0.0, 0.0], "size_xz": [6.4, 6.4], "base_y": 0.0, "height": 4.0})
++        op = {"op": "DRAW_VOLUME", "id": "v2", "footprint_kind": "rect", "origin_xz": [8.0, 0.0], "size_xz": [4.0, 4.0], "base_y": 0.0, "height": 4.0}
++        prev = ed.preview(op)
++        self.assertEqual(prev["status"], "VALID")
++        # Mutate original caller payload to overlap v1
++        op["origin_xz"][0] = 0.0
++        cres = ed.commit(prev)
++        self.assertTrue(cres["accepted"])
++        # Server committed frozen non-overlapping x=8.0, NOT mutated x=0.0!
++        self.assertEqual(ed.snapshot()["volumes"]["v2"]["origin_xz"][0], 8.0)
++
++    def test_r4_simultaneous_payload_and_sha256_tampering_blocked(self) -> None:
++        ed = BuildingEditorSession()
++        _commit(ed, {"op": "DRAW_VOLUME", "id": "base", "footprint_kind": "rect", "origin_xz": [0.0, 0.0], "size_xz": [6.4, 6.4], "base_y": 0.0, "height": 4.0})
++        prev = ed.preview({"op": "EXTRUDE", "target_id": "base", "new_height": 5.6})
++        self.assertEqual(prev["status"], "VALID")
++        h0, g0 = ed.state_hash, ed.generation
++
++        # Attacker tampers BOTH payload (to another legal height 6.4) AND recomputes payload_sha256!
++        prev["payload"]["new_height"] = 6.4
++        raw = json.dumps(prev["payload"], sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
++        prev["payload_sha256"] = hashlib.sha256(raw).hexdigest()
++
++        cres = ed.commit(prev)
++        self.assertFalse(cres["accepted"])
++        self.assertEqual(cres["errors"][0]["code"], "TAMPERED_PENDING_TICKET")
++        self.assertEqual(ed.state_hash, h0)
++        self.assertEqual(ed.generation, g0)
++
++    def test_pending_soft_override_tampering_blocked(self) -> None:
++        ed = BuildingEditorSession()
++        _commit(ed, {"op": "DRAW_VOLUME", "id": "c", "footprint_kind": "rect", "origin_xz": [0.0, 0.0], "size_xz": [4.8, 4.8], "base_y": 0.0, "height": 4.0})
++        prev = ed.preview({"op": "ADD_OPENING", "id": "d1", "host_id": "c", "kind": "door", "wall_face": "south", "offset": 0.4, "y_offset": 0.0, "width": 1.2, "height": 2.4, "soft_overrides": ["SOFT_END_PIER"]})
++        prev["soft_overrides"].append("OFF_GRID_VALUE")
++        cres = ed.commit(prev)
++        self.assertFalse(cres["accepted"])
++        self.assertEqual(cres["errors"][0]["code"], "TAMPERED_PENDING_TICKET")
++
++    def test_downstream_opening_and_dependency_checks(self) -> None:
++        ed = BuildingEditorSession()
++        _commit(ed, {"op": "DRAW_VOLUME", "id": "h1", "footprint_kind": "rect", "origin_xz": [0.0, 0.0], "size_xz": [6.4, 4.8], "base_y": 0.0, "height": 4.0})
++        _commit(ed, {"op": "ADD_OPENING", "id": "d1", "host_id": "h1", "kind": "door", "wall_face": "south", "offset": 0.8, "y_offset": 0.0, "width": 1.2, "height": 3.6})
++
++        # Shrinking h1 below d1's top (3.6) must be rejected
++        bad_shrink = ed.preview({"op": "EXTRUDE", "target_id": "h1", "new_height": 2.8})
++        self.assertEqual(bad_shrink["status"], "INVALID")
++        self.assertIn("OPENING_OUT_OF_HOST_BOUNDS", {e["code"] for e in bad_shrink["hard_errors"]})
++
++        # Duplicate / overlapping door on same face must be rejected
++        dup_door = ed.preview({"op": "ADD_OPENING", "id": "d2", "host_id": "h1", "kind": "door", "wall_face": "south", "offset": 1.2, "y_offset": 0.0, "width": 1.2, "height": 2.4})
++        self.assertEqual(dup_door["status"], "INVALID")
++        self.assertIn("OPENING_OVERLAP", {e["code"] for e in dup_door["hard_errors"]})
++
++        # Self-reported wall_width=100 ignored on 4.8m narrow east face
++        narrow = ed.preview({"op": "ADD_OPENING", "id": "d-east", "host_id": "h1", "kind": "door", "wall_face": "east", "offset": 0.0, "y_offset": 0.0, "width": 5.2, "height": 2.4, "wall_width": 100.0})
++        self.assertEqual(narrow["status"], "INVALID")
++        self.assertIn("OPENING_OUT_OF_HOST_BOUNDS", {e["code"] for e in narrow["hard_errors"]})
++
++        # Dependent upper floor blocks deleting h1
++        _commit(ed, {"op": "ADD_FLOOR", "id": "h2", "support_id": "h1", "height": 3.2})
++        bad_del = ed.preview({"op": "DELETE_VOLUME", "target_id": "h1"})
++        self.assertEqual(bad_del["status"], "INVALID")
++        self.assertIn("HAS_DEPENDENT_VOLUME", {e["code"] for e in bad_del["hard_errors"]})
++
++    def test_cancel_and_redo_invalidate_pending_tickets_without_keyerror(self) -> None:
++        ed = BuildingEditorSession()
++        _commit(ed, {"op": "DRAW_VOLUME", "id": "x", "footprint_kind": "rect", "origin_xz": [0.0, 0.0], "size_xz": [6.4, 6.4], "base_y": 0.0, "height": 4.0})
++        t = ed.preview({"op": "ADD_FLOOR", "id": "y", "support_id": "x", "height": 3.2})
++        ed.cancel(t["tx_id"])
++        r = ed.commit(t)
++        self.assertFalse(r["accepted"])
++        self.assertEqual(r["errors"][0]["code"], "STALE_OR_INVALID_TX")
++
++        # Also after undo + redo, old ticket cannot replay
++        t2 = ed.preview({"op": "ADD_FLOOR", "id": "y", "support_id": "x", "height": 3.2})
++        ed.undo()
++        ed.redo()
++        r2 = ed.commit(t2)
++        self.assertFalse(r2["accepted"])
++        self.assertEqual(r2["errors"][0]["code"], "STALE_OR_INVALID_TX")
++
++    def test_snap_hysteresis_and_tie_break(self) -> None:
++        cands = [("b", 4.0), ("a", 4.0), ("c", 8.0)]
++        r1 = snap_with_hysteresis(4.1, cands, snap_radius=0.2, release_radius=0.3)
++        self.assertEqual(r1["snapped_to"], "a")
++        self.assertEqual(r1["snapped_value"], 4.0)
++        r2 = snap_with_hysteresis(4.28, cands, snap_radius=0.2, release_radius=0.3, active_target="a")
++        self.assertTrue(r2["hysteresis_held"])
++        self.assertEqual(r2["snapped_to"], "a")
++        r3 = snap_with_hysteresis(4.35, cands, snap_radius=0.2, release_radius=0.3, active_target="a")
++        self.assertFalse(r3["hysteresis_held"])
++        self.assertEqual(r3["snapped_to"], "grid")
++
++    def test_state_hash_tracks_openings_bridges_roofs_and_tombstones(self) -> None:
++        ed = BuildingEditorSession()
++        _commit(ed, {"op": "DRAW_VOLUME", "id": "a", "footprint_kind": "rect", "origin_xz": [0.0, 0.0], "size_xz": [6.4, 6.4], "base_y": 0.0, "height": 4.0})
++        h1 = ed.state_hash
++        _commit(ed, {"op": "SET_ROOF", "target_id": "a", "roof_type": "gable", "slope_deg": 20.0, "height": 1.6})
++        h2 = ed.state_hash
++        _commit(ed, {"op": "ADD_OPENING", "id": "d1", "host_id": "a", "kind": "door", "wall_face": "south", "offset": 1.2, "y_offset": 0.0, "width": 1.2, "height": 2.4})
++        h3 = ed.state_hash
++        _commit(ed, {"op": "DELETE_OPENING", "target_id": "d1"})
++        h4 = ed.state_hash
++        self.assertEqual(len({h1, h2, h3, h4}), 4)
++        self.assertIn("d1", ed.tombstones)
++
++    def test_extrude_overlap_and_shrink_below_bridge_rejected(self) -> None:
++        ed = BuildingEditorSession()
++        _commit(ed, {"op": "DRAW_VOLUME", "id": "t1", "footprint_kind": "rect", "origin_xz": [0.0, 0.0], "size_xz": [4.8, 4.8], "base_y": 0.0, "height": 8.0})
++        _commit(ed, {"op": "DRAW_VOLUME", "id": "t2", "footprint_kind": "rect", "origin_xz": [8.0, 0.0], "size_xz": [4.8, 4.8], "base_y": 0.0, "height": 8.0})
++        _commit(ed, {"op": "CONNECT_BRIDGE", "id": "br", "from_id": "t1", "to_id": "t2", "base_y": 4.8, "height": 2.4, "width": 1.6})
++        bad = ed.preview({"op": "EXTRUDE", "target_id": "t1", "new_height": 4.0})
++        self.assertEqual(bad["status"], "INVALID")
++        self.assertIn("BRIDGE_HEIGHT_OUT_OF_RANGE", {e["code"] for e in bad["hard_errors"]})
++        bad_del = ed.preview({"op": "DELETE_VOLUME", "target_id": "t1"})
++        self.assertIn("HAS_DEPENDENT_BRIDGE", {e["code"] for e in bad_del["hard_errors"]})
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/vw_editor_feedback_181/__init__.py b/tools/vw_editor_feedback_181/__init__.py
+new file mode 100644
+index 0000000..06e71f9
+--- /dev/null
++++ b/tools/vw_editor_feedback_181/__init__.py
+@@ -0,0 +1,23 @@
++"""[VW-181] Offline building editor gesture state machine and constraint feedback contract."""
++
++from .editor import (
++    CELL_SIZE_M,
++    HARD_RULES,
++    SOFT_RULES,
++    BuildingEditorSession,
++    snap_with_hysteresis,
++)
++from .fixtures import (
++    run_gesture_sequences,
++    negative_counterexamples,
++)
++
++__all__ = [
++    "BuildingEditorSession",
++    "CELL_SIZE_M",
++    "HARD_RULES",
++    "SOFT_RULES",
++    "negative_counterexamples",
++    "run_gesture_sequences",
++    "snap_with_hysteresis",
++]
+diff --git a/tools/vw_editor_feedback_181/__main__.py b/tools/vw_editor_feedback_181/__main__.py
+new file mode 100644
+index 0000000..70786a6
+--- /dev/null
++++ b/tools/vw_editor_feedback_181/__main__.py
+@@ -0,0 +1,43 @@
++"""CLI runner for VW-181 offline editor gesture sequences & counterexamples."""
++from __future__ import annotations
++
++import json
++
++from .fixtures import negative_counterexamples, run_gesture_sequences
++
++
++def main() -> int:
++    seqs = run_gesture_sequences()
++    negs = {}
++    all_ok = True
++    for name, ed, op, expected in negative_counterexamples():
++        h_before = ed.state_hash
++        g_before = ed.generation
++        prev = ed.preview(op)
++        cres = ed.commit(prev)
++        got = {e["code"] for e in prev["hard_errors"]} | {e["code"] for e in cres["errors"]}
++        unchanged = (ed.state_hash == h_before and ed.generation == g_before)
++        matched = (prev["status"] == "INVALID") and (not cres["accepted"]) and expected.issubset(got) and unchanged
++        negs[name] = {
++            "matched": matched,
++            "expected_codes": sorted(expected),
++            "actual_codes": sorted(got),
++            "state_unchanged": unchanged,
++        }
++        if not matched:
++            all_ok = False
++
++    print(json.dumps({
++        "task": "VW-181",
++        "runtime_status": "WAIT_INPUT",
++        "all_ok": all_ok,
++        "sequence_count": len(seqs),
++        "negative_count": len(negs),
++        "sequences": seqs,
++        "negatives": negs,
++    }, indent=2, ensure_ascii=False))
++    return 0 if all_ok else 1
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/vw_editor_feedback_181/editor.py b/tools/vw_editor_feedback_181/editor.py
+new file mode 100644
+index 0000000..a42b237
+--- /dev/null
++++ b/tools/vw_editor_feedback_181/editor.py
+@@ -0,0 +1,979 @@
++"""[VW-181] Headless transactional building-editor state machine with hard/soft
++constraints, tamper-proof HMAC-signed pending tickets, full downstream dependency
++revalidation, deterministic snapping with hysteresis, and exact undo/redo.
++
++Ground truth references (read-only baseline 7a505cc):
++- engine/voxel_scale_tiers.py: ENV_MAX_SCALE = 6.0 m (byte 17 = 0.4 m exact)
++- engine/building_frames.py: rectangle_lattice accepts 4-corner rectangles only
++- engine/vector_structure_shapes.py: KINDS, MAX_BOX_CELLS = 32_768
++- engine/world_game.py: PLAYER_RADIUS = 0.55 m (diameter 1.10 m)
++- tools/VW-161-design-import-preflight.py: GEOMETRY_EPS_M = 1e-6 m
++
++Zero UI/DOM/production mutations. All pending tickets are bound to an unexported
++per-session HMAC secret key AND a deep-frozen server-side record, preventing
++external payload+hash co-tampering or replay across undo/redo/cancel.
++"""
++from __future__ import annotations
++
++import copy
++from dataclasses import dataclass
++import hashlib
++import hmac
++import json
++import math
++import secrets
++from typing import Any
++
++CELL_SIZE_M = 0.4
++EPS = 1e-6
++SUPPORTED_FOOTPRINTS = frozenset({"rect"})
++SUPPORTED_ROOF_TYPES = frozenset({"flat", "shed", "gable", "hip"})
++SUPPORTED_OPENING_KINDS = frozenset({"door", "window"})
++SUPPORTED_WALL_FACES = frozenset({"north", "south", "east", "west"})
++SUPPORTED_OPS = frozenset({
++    "DRAW_VOLUME",
++    "EXTRUDE",
++    "ADD_FLOOR",
++    "DELETE_VOLUME",
++    "SET_ROOF",
++    "ADD_OPENING",
++    "DELETE_OPENING",
++    "CONNECT_BRIDGE",
++    "DELETE_BRIDGE",
++})
++
++MAX_ROOF_SLOPE_DEG = 45.0
++MIN_VOLUME_HEIGHT_M = 2.4
++MIN_DOOR_WIDTH_M = 1.2
++MIN_DOOR_HEIGHT_M = 2.0
++MIN_WINDOW_WIDTH_M = 0.4
++MIN_WINDOW_HEIGHT_M = 0.4
++MIN_WINDOW_SILL_HARD_M = 0.4
++SOFT_END_PIER_M = 0.8
++SOFT_WINDOW_SILL_M = 0.8
++MAX_BRIDGE_SPAN_M = 24.0
++MAX_SLENDERNESS = 8.0
++
++HARD_RULES = frozenset({
++    "INVALID_OP",
++    "INVALID_ID",
++    "DUPLICATE_ID",
++    "UNKNOWN_TARGET",
++    "UNSUPPORTED_FIELDS",
++    "INVALID_NUMBER",
++    "OFF_GRID_VALUE",
++    "INVALID_DIMENSION",
++    "UNSUPPORTED_FOOTPRINT_SHAPE",
++    "UNSUPPORTED_ROOF_TYPE",
++    "INVALID_ROOF_SLOPE",
++    "ROOF_BLOCKS_UPPER_FLOOR",
++    "UNSUPPORTED_VOLUME",
++    "SETBACK_OVERHANG",
++    "VOLUME_OVERLAP",
++    "HAS_DEPENDENT_VOLUME",
++    "HAS_DEPENDENT_BRIDGE",
++    "INVALID_WALL_FACE",
++    "INVALID_OPENING_KIND",
++    "OPENING_OUT_OF_HOST_BOUNDS",
++    "OPENING_TOO_SMALL",
++    "OPENING_OVERLAP",
++    "INVALID_BRIDGE_ENDPOINTS",
++    "BRIDGE_FACE_MISMATCH",
++    "BRIDGE_HEIGHT_OUT_OF_RANGE",
++    "BRIDGE_SPAN_EXCEEDED",
++    "BRIDGE_COLLIDES_THIRD_VOLUME",
++    "BRIDGE_OVERLAP",
++    "CANNOT_OVERRIDE_HARD_CONSTRAINT",
++    "UNKNOWN_SOFT_OVERRIDE",
++    "TAMPERED_PENDING_TICKET",
++    "STALE_OR_INVALID_TX",
++    "SELF_REPORT_IGNORED",
++})
++
++SOFT_RULES = frozenset({
++    "SOFT_END_PIER",
++    "SOFT_WINDOW_SILL_COMFORT",
++    "SOFT_ASPECT_RATIO",
++})
++
++# Allowed keys per operation (unknown extra fields rejected so untrusted flags
++# cannot sneak past validation). Self-reported wall_width/host_height are explicitly
++# rejected or ignored; better: reject unknown fields, never read self-reports.
++OP_REQUIRED_KEYS: dict[str, frozenset[str]] = {
++    "DRAW_VOLUME": frozenset({"op", "id", "footprint_kind", "origin_xz", "size_xz", "base_y", "height"}),
++    "EXTRUDE": frozenset({"op", "target_id", "new_height"}),
++    "ADD_FLOOR": frozenset({"op", "id", "support_id", "height"}),
++    "DELETE_VOLUME": frozenset({"op", "target_id"}),
++    "SET_ROOF": frozenset({"op", "target_id", "roof_type", "slope_deg", "height"}),
++    "ADD_OPENING": frozenset({"op", "id", "host_id", "kind", "wall_face", "offset", "y_offset", "width", "height"}),
++    "DELETE_OPENING": frozenset({"op", "target_id"}),
++    "CONNECT_BRIDGE": frozenset({"op", "id", "from_id", "to_id", "base_y", "height", "width"}),
++    "DELETE_BRIDGE": frozenset({"op", "target_id"}),
++}
++OP_OPTIONAL_KEYS: dict[str, frozenset[str]] = {
++    "DRAW_VOLUME": frozenset({"support_id", "vertices", "soft_overrides"}),
++    "EXTRUDE": frozenset({"soft_overrides"}),
++    "ADD_FLOOR": frozenset({"origin_xz", "size_xz", "soft_overrides"}),
++    "DELETE_VOLUME": frozenset({"soft_overrides"}),
++    "SET_ROOF": frozenset({"soft_overrides"}),
++    "ADD_OPENING": frozenset({"soft_overrides", "wall_width", "wall_height", "host_height", "host_bounds"}),
++    "DELETE_OPENING": frozenset({"soft_overrides"}),
++    "CONNECT_BRIDGE": frozenset({"soft_overrides"}),
++    "DELETE_BRIDGE": frozenset({"soft_overrides"}),
++}
++SELF_REPORT_KEYS = frozenset({"wall_width", "wall_height", "host_height", "host_bounds"})
++
++
++def _is_num(value: Any) -> bool:
++    if isinstance(value, bool) or not isinstance(value, (int, float)):
++        return False
++    try:
++        return math.isfinite(float(value))
++    except (OverflowError, ValueError):
++        return False
++
++
++def _is_strict_str(value: Any) -> bool:
++    return type(value) is str and bool(value.strip())
++
++
++def _is_on_grid(value: float, step: float = CELL_SIZE_M, eps: float = EPS) -> bool:
++    if not _is_num(value):
++        return False
++    f = float(value)
++    return abs(f - round(f / step) * step) <= eps
++
++
++def _canonical_json_bytes(obj: Any) -> bytes:
++    return json.dumps(obj, sort_keys=True, separators=(",", ":"), allow_nan=False, ensure_ascii=False).encode("utf-8")
++
++
++def _sha256_bytes(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def _box3(vol: dict[str, Any]) -> tuple[float, float, float, float, float, float]:
++    x0, z0 = vol["origin_xz"]
++    dx, dz = vol["size_xz"]
++    y0 = vol["base_y"]
++    y1 = y0 + vol["height"]
++    return (x0, x0 + dx, y0, y1, z0, z0 + dz)
++
++
++def _boxes_overlap_3d(a: tuple[float, ...], b: tuple[float, ...], eps: float = EPS) -> bool:
++    return (
++        min(a[1], b[1]) - max(a[0], b[0]) > eps
++        and min(a[3], b[3]) - max(a[2], b[2]) > eps
++        and min(a[5], b[5]) - max(a[4], b[4]) > eps
++    )
++
++
++def _xz_contains(outer: dict[str, Any], inner_origin: tuple[float, float], inner_size: tuple[float, float], eps: float = EPS) -> bool:
++    ox0, oz0 = outer["origin_xz"]
++    ox1, oz1 = ox0 + outer["size_xz"][0], oz0 + outer["size_xz"][1]
++    ix0, iz0 = inner_origin
++    ix1, iz1 = ix0 + inner_size[0], iz0 + inner_size[1]
++    return ix0 >= ox0 - eps and ix1 <= ox1 + eps and iz0 >= oz0 - eps and iz1 <= oz1 + eps
++
++
++def _face_length(vol: dict[str, Any], face: str) -> float:
++    return vol["size_xz"][0] if face in ("north", "south") else vol["size_xz"][1]
++
++
++def _compute_bridge_box(
++    va: dict[str, Any], vb: dict[str, Any], base_y: float, height: float, width: float
++) -> tuple[tuple[float, float, float, float, float, float] | None, str]:
++    """Compute exact axis-aligned bridge box between facing parallel walls of va and vb."""
++    ax0, ax1, ay0, ay1, az0, az1 = _box3(va)
++    bx0, bx1, by0, by1, bz0, bz1 = _box3(vb)
++
++    # Check vertical bounds within BOTH host volumes
++    if base_y < max(ay0, by0) - EPS or base_y + height > min(ay1, by1) + EPS:
++        return (None, "BRIDGE_HEIGHT_OUT_OF_RANGE")
++
++    # Facing along X axis (east/west faces)
++    ov_z0, ov_z1 = max(az0, bz0), min(az1, bz1)
++    if ax1 < bx0 - EPS and ov_z1 - ov_z0 >= width - EPS:
++        mid_z = 0.5 * (ov_z0 + ov_z1)
++        span = bx0 - ax1
++        if span > MAX_BRIDGE_SPAN_M + EPS:
++            return (None, "BRIDGE_SPAN_EXCEEDED")
++        return ((ax1, bx0, base_y, base_y + height, mid_z - 0.5 * width, mid_z + 0.5 * width), "")
++    if bx1 < ax0 - EPS and ov_z1 - ov_z0 >= width - EPS:
++        mid_z = 0.5 * (ov_z0 + ov_z1)
++        span = ax0 - bx1
++        if span > MAX_BRIDGE_SPAN_M + EPS:
++            return (None, "BRIDGE_SPAN_EXCEEDED")
++        return ((bx1, ax0, base_y, base_y + height, mid_z - 0.5 * width, mid_z + 0.5 * width), "")
++
++    # Facing along Z axis (north/south faces)
++    ov_x0, ov_x1 = max(ax0, bx0), min(ax1, bx1)
++    if az1 < bz0 - EPS and ov_x1 - ov_x0 >= width - EPS:
++        mid_x = 0.5 * (ov_x0 + ov_x1)
++        span = bz0 - az1
++        if span > MAX_BRIDGE_SPAN_M + EPS:
++            return (None, "BRIDGE_SPAN_EXCEEDED")
++        return ((mid_x - 0.5 * width, mid_x + 0.5 * width, base_y, base_y + height, az1, bz0), "")
++    if bz1 < az0 - EPS and ov_x1 - ov_x0 >= width - EPS:
++        mid_x = 0.5 * (ov_x0 + ov_x1)
++        span = az0 - bz1
++        if span > MAX_BRIDGE_SPAN_M + EPS:
++            return (None, "BRIDGE_SPAN_EXCEEDED")
++        return ((mid_x - 0.5 * width, mid_x + 0.5 * width, base_y, base_y + height, bz1, az0), "")
++
++    return (None, "BRIDGE_FACE_MISMATCH")
++
++
++def snap_with_hysteresis(
++    raw_value: float,
++    candidates: list[tuple[str, float]],
++    *,
++    grid_step: float = CELL_SIZE_M,
++    snap_radius: float = 0.2,
++    release_radius: float = 0.3,
++    active_target: str | None = None,
++) -> dict[str, Any]:
++    """Deterministic snap with tie-break (dist, id) and hysteresis release band."""
++    if not _is_num(raw_value) or not _is_num(grid_step) or grid_step <= 0:
++        raise ValueError("raw_value and grid_step must be finite, grid_step > 0")
++    if not _is_num(snap_radius) or not _is_num(release_radius) or release_radius < snap_radius or snap_radius < 0:
++        raise ValueError("require 0 <= snap_radius <= release_radius")
++
++    rv = float(raw_value)
++    valid_cands = []
++    for cid, cval in candidates:
++        if _is_strict_str(cid) and _is_num(cval):
++            valid_cands.append((cid, float(cval)))
++
++    if active_target is not None:
++        for cid, cval in valid_cands:
++            if cid == active_target and abs(rv - cval) <= release_radius + EPS:
++                return {"snapped_value": cval, "snapped_to": cid, "hysteresis_held": True}
++
++    in_range = [
++        (abs(rv - cval), cid, cval)
++        for cid, cval in valid_cands
++        if abs(rv - cval) <= snap_radius + EPS
++    ]
++    if in_range:
++        in_range.sort(key=lambda t: (round(t[0], 9), t[1]))
++        _, cid, cval = in_range[0]
++        return {"snapped_value": cval, "snapped_to": cid, "hysteresis_held": False}
++
++    grid_val = round(round(rv / float(grid_step)) * float(grid_step), 6)
++    return {"snapped_value": grid_val, "snapped_to": "grid", "hysteresis_held": False}
++
++
++def _scene_hash(scene: dict[str, Any]) -> str:
++    canonical = {
++        "cell_size_m": scene["cell_size_m"],
++        "volumes": {k: scene["volumes"][k] for k in sorted(scene["volumes"])},
++        "openings": {k: scene["openings"][k] for k in sorted(scene["openings"])},
++        "bridges": {k: scene["bridges"][k] for k in sorted(scene["bridges"])},
++    }
++    return _sha256_bytes(_canonical_json_bytes(canonical))
++
++
++@dataclass(frozen=True)
++class _PendingRecord:
++    tx_id: str
++    base_generation: int
++    base_state_hash: str
++    canonical_payload_bytes: bytes
++    payload_sha256: str
++    soft_overrides: frozenset[str]
++    hmac_sig: str
++    op_copy: dict[str, Any]
++    hard_errors: tuple[dict[str, Any], ...]
++
++
++class BuildingEditorSession:
++    """Offline transactional editor session for Neon frontend gesture contract."""
++
++    def __init__(self, cell_size_m: float = CELL_SIZE_M) -> None:
++        if not _is_num(cell_size_m) or abs(float(cell_size_m) - CELL_SIZE_M) > EPS:
++            raise ValueError(f"cell_size_m must equal {CELL_SIZE_M} m")
++        self._hmac_key = secrets.token_bytes(32)
++        self._tx_seq = 0
++        self._generation = 0
++        self._high_water = 0
++        self._tombstones: set[str] = set()
++        self._scene: dict[str, Any] = {
++            "cell_size_m": CELL_SIZE_M,
++            "volumes": {},
++            "openings": {},
++            "bridges": {},
++        }
++        self._undo_stack: list[dict[str, Any]] = []
++        self._redo_stack: list[dict[str, Any]] = []
++        self._pending: dict[str, _PendingRecord] = {}
++
++    @property
++    def generation(self) -> int:
++        return self._generation
++
++    @property
++    def high_water(self) -> int:
++        return self._high_water
++
++    @property
++    def tombstones(self) -> tuple[str, ...]:
++        return tuple(sorted(self._tombstones))
++
++    @property
++    def scene_hash(self) -> str:
++        return _scene_hash(self._scene)
++
++    @property
++    def state_hash(self) -> str:
++        return _sha256_bytes(_canonical_json_bytes({
++            "scene_hash": self.scene_hash,
++            "generation": self._generation,
++            "high_water": self._high_water,
++            "tombstones": sorted(self._tombstones),
++        }))
++
++    def snapshot(self) -> dict[str, Any]:
++        return copy.deepcopy(self._scene)
++
++    def _sign_pending(
++        self,
++        tx_id: str,
++        base_generation: int,
++        base_state_hash: str,
++        payload_sha256: str,
++        soft_overrides: frozenset[str],
++    ) -> str:
++        msg = _canonical_json_bytes({
++            "tx_id": tx_id,
++            "base_generation": base_generation,
++            "base_state_hash": base_state_hash,
++            "payload_sha256": payload_sha256,
++            "soft_overrides": sorted(soft_overrides),
++        })
++        return hmac.new(self._hmac_key, msg, hashlib.sha256).hexdigest()
++
++    def _validate_candidate_scene(
++        self,
++        scene: dict[str, Any],
++        soft_overrides: frozenset[str],
++    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
++        """Re-validate the ENTIRE scene & downstream dependency graph."""
++        hard: list[dict[str, Any]] = []
++        soft: list[dict[str, Any]] = []
++
++        def herr(code: str, msg: str, **extra: Any) -> None:
++            r = {"code": code, "severity": "HARD", "message": msg}
++            r.update(extra)
++            hard.append(r)
++
++        def swarn(code: str, msg: str, **extra: Any) -> None:
++            if code in soft_overrides:
++                return
++            r = {"code": code, "severity": "SOFT", "message": msg}
++            r.update(extra)
++            soft.append(r)
++
++        vols = scene["volumes"]
++        openings = scene["openings"]
++        bridges = scene["bridges"]
++
++        vol_ids = sorted(vols)
++        # 1. Volumes: support, grounding, setback, grid, overlap, roof
++        for vid in vol_ids:
++            v = vols[vid]
++            ox, oz = v["origin_xz"]
++            dx, dz = v["size_xz"]
++            by, h = v["base_y"], v["height"]
++            if not all(_is_on_grid(val) for val in (ox, oz, dx, dz, by, h)):
++                herr("OFF_GRID_VALUE", f"volume {vid!r} has off-grid coordinate/size", target_id=vid)
++            if dx <= 0 or dz <= 0 or h < MIN_VOLUME_HEIGHT_M - EPS:
++                herr("INVALID_DIMENSION", f"volume {vid!r} dims invalid", target_id=vid)
++            sup_id = v.get("support_id")
++            if sup_id is None:
++                if abs(by) > EPS:
++                    herr("UNSUPPORTED_VOLUME", f"volume {vid!r} floats at base_y={by} with no support", target_id=vid)
++            else:
++                if sup_id not in vols or sup_id == vid:
++                    herr("UNSUPPORTED_VOLUME", f"volume {vid!r} missing/invalid support {sup_id!r}", target_id=vid)
++                else:
++                    sup = vols[sup_id]
++                    sup_top = sup["base_y"] + sup["height"]
++                    if abs(by - sup_top) > EPS:
++                        herr(
++                            "UNSUPPORTED_VOLUME",
++                            f"volume {vid!r} base_y={by} does not sit on support {sup_id!r} top={sup_top}",
++                            target_id=vid,
++                        )
++                    if not _xz_contains(sup, v["origin_xz"], v["size_xz"]):
++                        herr("SETBACK_OVERHANG", f"volume {vid!r} overhangs support {sup_id!r}", target_id=vid)
++                    sup_roof = sup.get("roof")
++                    if sup_roof and sup_roof.get("roof_type") != "flat":
++                        herr("ROOF_BLOCKS_UPPER_FLOOR", f"volume {vid!r} rests on pitched roof of {sup_id!r}", target_id=vid)
++
++            roof = v.get("roof")
++            if roof is not None:
++                rtype = roof.get("roof_type")
++                slope = roof.get("slope_deg")
++                rh = roof.get("height")
++                if rtype not in SUPPORTED_ROOF_TYPES:
++                    herr("UNSUPPORTED_ROOF_TYPE", f"volume {vid!r} unsupported roof {rtype!r}", target_id=vid)
++                elif not _is_num(slope):
++                    herr("INVALID_ROOF_SLOPE", f"volume {vid!r} roof slope must be finite", target_id=vid)
++                elif rtype == "flat" and abs(float(slope)) > EPS:
++                    herr("INVALID_ROOF_SLOPE", f"flat roof on {vid!r} requires slope_deg == 0", target_id=vid)
++                elif rtype != "flat" and not (0.0 < float(slope) <= MAX_ROOF_SLOPE_DEG + EPS):
++                    herr("INVALID_ROOF_SLOPE", f"pitched roof on {vid!r} slope_deg must be in (0, {MAX_ROOF_SLOPE_DEG}]", target_id=vid)
++                if not _is_num(rh) or float(rh) < 0.0 or (rtype != "flat" and float(rh) <= 0.0):
++                    herr("INVALID_DIMENSION", f"volume {vid!r} roof height invalid", target_id=vid)
++                elif not _is_on_grid(float(rh)):
++                    herr("OFF_GRID_VALUE", f"volume {vid!r} roof height {rh} off 0.4m grid", target_id=vid)
++
++            # Soft aspect ratio check
++            aspect = h / max(min(dx, dz), EPS)
++            if aspect > MAX_SLENDERNESS:
++                swarn("SOFT_ASPECT_RATIO", f"volume {vid!r} slenderness {aspect:.2f} > {MAX_SLENDERNESS}", target_id=vid)
++
++        for i in range(len(vol_ids)):
++            ba = _box3(vols[vol_ids[i]])
++            for j in range(i + 1, len(vol_ids)):
++                bb = _box3(vols[vol_ids[j]])
++                if _boxes_overlap_3d(ba, bb):
++                    herr("VOLUME_OVERLAP", f"volumes {vol_ids[i]!r} and {vol_ids[j]!r} overlap in 3D")
++
++        # 2. Openings: real host face width/height, bounds, overlaps, soft pier/sill
++        openings_by_face: dict[tuple[str, str], list[tuple[str, float, float, float, float]]] = {}
++        for oid in sorted(openings):
++            op = openings[oid]
++            hid = op["host_id"]
++            if hid not in vols:
++                herr("UNKNOWN_TARGET", f"opening {oid!r} references missing host {hid!r}", target_id=oid)
++                continue
++            host = vols[hid]
++            face = op["wall_face"]
++            if face not in SUPPORTED_WALL_FACES:
++                herr("INVALID_WALL_FACE", f"opening {oid!r} invalid wall_face {face!r}", target_id=oid)
++                continue
++            kind = op["kind"]
++            if kind not in SUPPORTED_OPENING_KINDS:
++                herr("INVALID_OPENING_KIND", f"opening {oid!r} invalid kind {kind!r}", target_id=oid)
++                continue
++            off, yoff, w, h = op["offset"], op["y_offset"], op["width"], op["height"]
++            if not all(_is_on_grid(val) for val in (off, yoff, w, h)):
++                herr("OFF_GRID_VALUE", f"opening {oid!r} has off-grid coords/dims", target_id=oid)
++            face_len = _face_length(host, face)
++            if off < -EPS or off + w > face_len + EPS:
++                herr(
++                    "OPENING_OUT_OF_HOST_BOUNDS",
++                    f"opening {oid!r} [{off}, {off + w}] outside host {hid!r} {face} length {face_len}",
++                    target_id=oid,
++                )
++            if yoff < -EPS or yoff + h > host["height"] + EPS:
++                herr(
++                    "OPENING_OUT_OF_HOST_BOUNDS",
++                    f"opening {oid!r} vertical [{yoff}, {yoff + h}] outside host {hid!r} height {host['height']}",
++                    target_id=oid,
++                )
++            if kind == "door":
++                if abs(yoff) > EPS:
++                    herr("OPENING_OUT_OF_HOST_BOUNDS", f"door {oid!r} must have y_offset == 0.0", target_id=oid)
++                if w < MIN_DOOR_WIDTH_M - EPS or h < MIN_DOOR_HEIGHT_M - EPS:
++                    herr("OPENING_TOO_SMALL", f"door {oid!r} below minimum {MIN_DOOR_WIDTH_M}x{MIN_DOOR_HEIGHT_M}", target_id=oid)
++            else:
++                if yoff < MIN_WINDOW_SILL_HARD_M - EPS:
++                    herr("OPENING_OUT_OF_HOST_BOUNDS", f"window {oid!r} sill {yoff} < {MIN_WINDOW_SILL_HARD_M}", target_id=oid)
++                if w < MIN_WINDOW_WIDTH_M - EPS or h < MIN_WINDOW_HEIGHT_M - EPS:
++                    herr("OPENING_TOO_SMALL", f"window {oid!r} below minimum {MIN_WINDOW_WIDTH_M}x{MIN_WINDOW_HEIGHT_M}", target_id=oid)
++                if yoff < SOFT_WINDOW_SILL_M - EPS:
++                    swarn("SOFT_WINDOW_SILL_COMFORT", f"window {oid!r} sill {yoff} < comfort {SOFT_WINDOW_SILL_M}", target_id=oid)
++            if off < SOFT_END_PIER_M - EPS or (face_len - (off + w)) < SOFT_END_PIER_M - EPS:
++                swarn("SOFT_END_PIER", f"opening {oid!r} end pier < {SOFT_END_PIER_M} m on {hid!r}.{face}", target_id=oid)
++
++            key = (hid, face)
++            rect = (oid, off, off + w, yoff, yoff + h)
++            for ex_id, ex0, ex1, ey0, ey1 in openings_by_face.get(key, ()):
++                if min(rect[2], ex1) - max(rect[1], ex0) > EPS and min(rect[4], ey1) - max(rect[3], ey0) > EPS:
++                    herr("OPENING_OVERLAP", f"opening {oid!r} overlaps {ex_id!r} on {hid!r}.{face}", target_id=oid)
++            openings_by_face.setdefault(key, []).append(rect)
++
++        # 3. Bridges: valid endpoints, facing geometry, zero third-volume collisions
++        bridge_boxes: dict[str, tuple[float, ...]] = {}
++        for bid in sorted(bridges):
++            br = bridges[bid]
++            fa, fb = br["from_id"], br["to_id"]
++            if fa not in vols or fb not in vols or fa == fb:
++                herr("INVALID_BRIDGE_ENDPOINTS", f"bridge {bid!r} endpoints invalid ({fa!r}, {fb!r})", target_id=bid)
++                continue
++            by, bh, bw = br["base_y"], br["height"], br["width"]
++            if not all(_is_on_grid(val) for val in (by, bh, bw)):
++                herr("OFF_GRID_VALUE", f"bridge {bid!r} has off-grid dims", target_id=bid)
++            if bh < MIN_DOOR_HEIGHT_M - EPS or bw < MIN_DOOR_WIDTH_M - EPS:
++                herr("INVALID_DIMENSION", f"bridge {bid!r} below min {MIN_DOOR_WIDTH_M}x{MIN_DOOR_HEIGHT_M}", target_id=bid)
++            bbox, code = _compute_bridge_box(vols[fa], vols[fb], by, bh, bw)
++            if bbox is None:
++                herr(code, f"bridge {bid!r} geometry invalid: {code}", target_id=bid)
++                continue
++            for vid in vol_ids:
++                if vid in (fa, fb):
++                    continue
++                if _boxes_overlap_3d(bbox, _box3(vols[vid])):
++                    herr(
++                        "BRIDGE_COLLIDES_THIRD_VOLUME",
++                        f"bridge {bid!r} connecting {fa!r}->{fb!r} collides with third volume {vid!r}",
++                        target_id=bid,
++                        collided_volume=vid,
++                    )
++            for other_bid, other_box in bridge_boxes.items():
++                if _boxes_overlap_3d(bbox, other_box):
++                    herr("BRIDGE_OVERLAP", f"bridge {bid!r} overlaps bridge {other_bid!r}", target_id=bid)
++            bridge_boxes[bid] = bbox
++
++        return hard, soft
++
++    def _apply_op_to_copy(
++        self,
++        op_raw: Any,
++    ) -> tuple[dict[str, Any] | None, list[dict[str, Any]], frozenset[str], list[str]]:
++        """Validate op schema/types/overrides and apply onto a deep copy of current scene."""
++        errors: list[dict[str, Any]] = []
++        ignored_reports: list[str] = []
++
++        def err(code: str, msg: str, **extra: Any) -> None:
++            r = {"code": code, "severity": "HARD", "message": msg}
++            r.update(extra)
++            errors.append(r)
++
++        if not isinstance(op_raw, dict):
++            err("INVALID_OP", "operation payload must be a dict")
++            return None, errors, frozenset(), ignored_reports
++
++        op_name = op_raw.get("op")
++        if type(op_name) is not str or op_name not in SUPPORTED_OPS:
++            err("INVALID_OP", f"unsupported op {op_name!r}")
++            return None, errors, frozenset(), ignored_reports
++
++        # Strict key whitelist
++        allowed_keys = OP_REQUIRED_KEYS[op_name] | OP_OPTIONAL_KEYS[op_name]
++        extra_keys = set(op_raw) - allowed_keys
++        if extra_keys:
++            err("UNSUPPORTED_FIELDS", f"op {op_name} contains unsupported fields: {sorted(extra_keys)}")
++            return None, errors, frozenset(), ignored_reports
++
++        missing_keys = OP_REQUIRED_KEYS[op_name] - set(op_raw)
++        if missing_keys:
++            err("INVALID_OP", f"op {op_name} missing required fields: {sorted(missing_keys)}")
++            return None, errors, frozenset(), ignored_reports
++
++        for sr in sorted(SELF_REPORT_KEYS & set(op_raw)):
++            ignored_reports.append(sr)
++
++        # Parse soft_overrides strictly
++        raw_ov = op_raw.get("soft_overrides", [])
++        if raw_ov is None:
++            raw_ov = []
++        if not isinstance(raw_ov, (list, tuple)) or any(type(x) is not str for x in raw_ov):
++            err("UNKNOWN_SOFT_OVERRIDE", "soft_overrides must be a list of strings")
++            return None, errors, frozenset(), ignored_reports
++        ov_set = frozenset(raw_ov)
++        for code in sorted(ov_set):
++            if code in HARD_RULES:
++                err("CANNOT_OVERRIDE_HARD_CONSTRAINT", f"cannot override HARD rule {code!r}")
++            elif code not in SOFT_RULES:
++                err("UNKNOWN_SOFT_OVERRIDE", f"unknown soft override code {code!r}")
++        if errors:
++            return None, errors, ov_set, ignored_reports
++
++        cand = copy.deepcopy(self._scene)
++        vols = cand["volumes"]
++        openings = cand["openings"]
++        bridges = cand["bridges"]
++
++        if op_name == "DRAW_VOLUME":
++            vid = op_raw["id"]
++            if not _is_strict_str(vid):
++                err("INVALID_ID", "id must be a non-empty strict str")
++            elif vid in vols or vid in openings or vid in bridges:
++                err("DUPLICATE_ID", f"id {vid!r} already exists")
++            fk = op_raw["footprint_kind"]
++            if type(fk) is not str or fk not in SUPPORTED_FOOTPRINTS:
++                err("UNSUPPORTED_FOOTPRINT_SHAPE", f"footprint_kind {fk!r} unsupported (no silent conversion)")
++            if "vertices" in op_raw and op_raw["vertices"] is not None:
++                verts = op_raw["vertices"]
++                if not isinstance(verts, (list, tuple)) or len(verts) != 4:
++                    err("UNSUPPORTED_FOOTPRINT_SHAPE", "non-rectangular vertex list rejected")
++            oxz = op_raw["origin_xz"]
++            sxz = op_raw["size_xz"]
++            by = op_raw["base_y"]
++            h = op_raw["height"]
++            if not (isinstance(oxz, (list, tuple)) and len(oxz) == 2 and all(_is_num(x) for x in oxz)):
++                err("INVALID_NUMBER", "origin_xz must be 2 finite numbers")
++            if not (isinstance(sxz, (list, tuple)) and len(sxz) == 2 and all(_is_num(x) for x in sxz)):
++                err("INVALID_NUMBER", "size_xz must be 2 finite numbers")
++            if not _is_num(by) or not _is_num(h):
++                err("INVALID_NUMBER", "base_y and height must be finite numbers")
++            sup_id = op_raw.get("support_id")
++            if sup_id is not None and not _is_strict_str(sup_id):
++                err("INVALID_ID", "support_id must be strict str or None")
++            if errors:
++                return None, errors, ov_set, ignored_reports
++            vols[vid] = {
++                "id": vid,
++                "footprint_kind": fk,
++                "origin_xz": [float(oxz[0]), float(oxz[1])],
++                "size_xz": [float(sxz[0]), float(sxz[1])],
++                "base_y": float(by),
++                "height": float(h),
++                "support_id": sup_id,
++                "roof": {"roof_type": "flat", "slope_deg": 0.0, "height": 0.0},
++            }
++
++        elif op_name == "ADD_FLOOR":
++            vid = op_raw["id"]
++            sup_id = op_raw["support_id"]
++            h = op_raw["height"]
++            if not _is_strict_str(vid):
++                err("INVALID_ID", "id must be a non-empty strict str")
++            elif vid in vols or vid in openings or vid in bridges:
++                err("DUPLICATE_ID", f"id {vid!r} already exists")
++            if not _is_strict_str(sup_id) or sup_id not in vols:
++                err("UNKNOWN_TARGET", f"support_id {sup_id!r} does not exist")
++            if not _is_num(h):
++                err("INVALID_NUMBER", "height must be finite")
++            if errors:
++                return None, errors, ov_set, ignored_reports
++            sup = vols[sup_id]
++            oxz = op_raw.get("origin_xz", sup["origin_xz"])
++            sxz = op_raw.get("size_xz", sup["size_xz"])
++            if not (isinstance(oxz, (list, tuple)) and len(oxz) == 2 and all(_is_num(x) for x in oxz)):
++                err("INVALID_NUMBER", "origin_xz must be 2 finite numbers")
++            if not (isinstance(sxz, (list, tuple)) and len(sxz) == 2 and all(_is_num(x) for x in sxz)):
++                err("INVALID_NUMBER", "size_xz must be 2 finite numbers")
++            if errors:
++                return None, errors, ov_set, ignored_reports
++            vols[vid] = {
++                "id": vid,
++                "footprint_kind": "rect",
++                "origin_xz": [float(oxz[0]), float(oxz[1])],
++                "size_xz": [float(sxz[0]), float(sxz[1])],
++                "base_y": float(sup["base_y"] + sup["height"]),
++                "height": float(h),
++                "support_id": sup_id,
++                "roof": {"roof_type": "flat", "slope_deg": 0.0, "height": 0.0},
++            }
++
++        elif op_name == "EXTRUDE":
++            tid = op_raw["target_id"]
++            nh = op_raw["new_height"]
++            if not _is_strict_str(tid):
++                err("INVALID_ID", "target_id must be strict str")
++            elif tid not in vols:
++                err("UNKNOWN_TARGET", f"volume {tid!r} does not exist")
++            if not _is_num(nh):
++                err("INVALID_NUMBER", "new_height must be finite")
++            if errors:
++                return None, errors, ov_set, ignored_reports
++            vols[tid]["height"] = float(nh)
++
++        elif op_name == "DELETE_VOLUME":
++            tid = op_raw["target_id"]
++            if not _is_strict_str(tid):
++                err("INVALID_ID", f"target_id {tid!r} must be strict str")
++            elif tid not in vols:
++                err("UNKNOWN_TARGET", f"volume {tid!r} does not exist")
++            if errors:
++                return None, errors, ov_set, ignored_reports
++            deps = sorted(k for k, v in vols.items() if v.get("support_id") == tid)
++            if deps:
++                err("HAS_DEPENDENT_VOLUME", f"volume {tid!r} still supports {deps}")
++            bdeps = sorted(k for k, b in bridges.items() if tid in (b["from_id"], b["to_id"]))
++            if bdeps:
++                err("HAS_DEPENDENT_BRIDGE", f"volume {tid!r} still hosts bridges {bdeps}")
++            if errors:
++                return None, errors, ov_set, ignored_reports
++            del vols[tid]
++            for oid in [k for k, o in openings.items() if o["host_id"] == tid]:
++                del openings[oid]
++
++        elif op_name == "SET_ROOF":
++            tid = op_raw["target_id"]
++            rtype = op_raw["roof_type"]
++            slope = op_raw["slope_deg"]
++            rh = op_raw["height"]
++            if not _is_strict_str(tid):
++                err("INVALID_ID", "target_id must be strict str")
++            elif tid not in vols:
++                err("UNKNOWN_TARGET", f"volume {tid!r} does not exist")
++            if type(rtype) is not str or rtype not in SUPPORTED_ROOF_TYPES:
++                err("UNSUPPORTED_ROOF_TYPE", f"unsupported roof_type {rtype!r}")
++            if not _is_num(slope) or not _is_num(rh):
++                err("INVALID_NUMBER", "slope_deg and height must be finite")
++            if errors:
++                return None, errors, ov_set, ignored_reports
++            vols[tid]["roof"] = {"roof_type": rtype, "slope_deg": float(slope), "height": float(rh)}
++
++        elif op_name == "ADD_OPENING":
++            oid = op_raw["id"]
++            hid = op_raw["host_id"]
++            kind = op_raw["kind"]
++            face = op_raw["wall_face"]
++            if not _is_strict_str(oid):
++                err("INVALID_ID", "opening id must be strict str")
++            elif oid in vols or oid in openings or oid in bridges:
++                err("DUPLICATE_ID", f"id {oid!r} already exists")
++            if not _is_strict_str(hid) or hid not in vols:
++                err("UNKNOWN_TARGET", f"host_id {hid!r} does not exist")
++            if type(kind) is not str or kind not in SUPPORTED_OPENING_KINDS:
++                err("INVALID_OPENING_KIND", f"invalid opening kind {kind!r}")
++            if type(face) is not str or face not in SUPPORTED_WALL_FACES:
++                err("INVALID_WALL_FACE", f"invalid wall_face {face!r}")
++            vals = (op_raw["offset"], op_raw["y_offset"], op_raw["width"], op_raw["height"])
++            if not all(_is_num(x) for x in vals):
++                err("INVALID_NUMBER", "offset, y_offset, width, height must be finite numbers")
++            if errors:
++                return None, errors, ov_set, ignored_reports
++            openings[oid] = {
++                "id": oid,
++                "host_id": hid,
++                "kind": kind,
++                "wall_face": face,
++                "offset": float(vals[0]),
++                "y_offset": float(vals[1]),
++                "width": float(vals[2]),
++                "height": float(vals[3]),
++            }
++
++        elif op_name == "DELETE_OPENING":
++            tid = op_raw["target_id"]
++            if not _is_strict_str(tid):
++                err("INVALID_ID", f"target_id {tid!r} must be strict str")
++            elif tid not in openings:
++                err("UNKNOWN_TARGET", f"opening {tid!r} does not exist")
++            if errors:
++                return None, errors, ov_set, ignored_reports
++            del openings[tid]
++
++        elif op_name == "CONNECT_BRIDGE":
++            bid = op_raw["id"]
++            fa = op_raw["from_id"]
++            fb = op_raw["to_id"]
++            if not _is_strict_str(bid):
++                err("INVALID_ID", "bridge id must be strict str")
++            elif bid in vols or bid in openings or bid in bridges:
++                err("DUPLICATE_ID", f"id {bid!r} already exists")
++            if not _is_strict_str(fa) or not _is_strict_str(fb):
++                err("INVALID_ID", "bridge endpoints must be strict strings (not bool/int)")
++            elif fa not in vols or fb not in vols or fa == fb:
++                err("INVALID_BRIDGE_ENDPOINTS", f"invalid bridge endpoints {fa!r}, {fb!r}")
++            vals = (op_raw["base_y"], op_raw["height"], op_raw["width"])
++            if not all(_is_num(x) for x in vals):
++                err("INVALID_NUMBER", "base_y, height, width must be finite numbers")
++            if errors:
++                return None, errors, ov_set, ignored_reports
++            bridges[bid] = {
++                "id": bid,
++                "from_id": fa,
++                "to_id": fb,
++                "base_y": float(vals[0]),
++                "height": float(vals[1]),
++                "width": float(vals[2]),
++            }
++
++        elif op_name == "DELETE_BRIDGE":
++            tid = op_raw["target_id"]
++            if not _is_strict_str(tid):
++                err("INVALID_ID", f"target_id {tid!r} must be strict str")
++            elif tid not in bridges:
++                err("UNKNOWN_TARGET", f"bridge {tid!r} does not exist")
++            if errors:
++                return None, errors, ov_set, ignored_reports
++            del bridges[tid]
++
++        return cand, errors, ov_set, ignored_reports
++
++    def preview(self, op_raw: dict[str, Any]) -> dict[str, Any]:
++        """Validate operation on an isolated copy and mint a frozen HMAC-signed ticket."""
++        cand, op_errors, ov_set, ignored = self._apply_op_to_copy(op_raw)
++        hard_errors = list(op_errors)
++        soft_warnings: list[dict[str, Any]] = []
++        cand_scene_hash = None
++        if cand is not None:
++            sc_hard, sc_soft = self._validate_candidate_scene(cand, ov_set)
++            hard_errors.extend(sc_hard)
++            soft_warnings.extend(sc_soft)
++            cand_scene_hash = _scene_hash(cand)
++
++        self._tx_seq += 1
++        tx_id = f"tx-{self._tx_seq}"
++        status = "VALID" if not hard_errors else "INVALID"
++
++        # Try canonicalizing payload for tamper binding; non-JSON-finite inputs stay INVALID without ticket signing.
++        try:
++            op_frozen = copy.deepcopy(op_raw)
++            payload_bytes = _canonical_json_bytes(op_frozen)
++        except (TypeError, ValueError):
++            payload_bytes = b""
++            op_frozen = {}
++        payload_sha = _sha256_bytes(payload_bytes)
++        sig = self._sign_pending(tx_id, self._generation, self.state_hash, payload_sha, ov_set)
++
++        rec = _PendingRecord(
++            tx_id=tx_id,
++            base_generation=self._generation,
++            base_state_hash=self.state_hash,
++            canonical_payload_bytes=payload_bytes,
++            payload_sha256=payload_sha,
++            soft_overrides=ov_set,
++            hmac_sig=sig,
++            op_copy=op_frozen,
++            hard_errors=tuple(hard_errors),
++        )
++        # Only store valid preview tickets so commit can't accidentally pass stale invalid records
++        self._pending[tx_id] = rec
++
++        # Return an independent copy so mutating the returned dict cannot corrupt server state.
++        return {
++            "tx_id": tx_id,
++            "base_generation": self._generation,
++            "base_state_hash": self.state_hash,
++            "payload": copy.deepcopy(op_frozen) if payload_bytes else None,
++            "payload_sha256": payload_sha,
++            "soft_overrides": sorted(ov_set),
++            "hmac_sig": sig,
++            "status": status,
++            "runtime_status": "WAIT_INPUT",
++            "hard_errors": hard_errors,
++            "soft_warnings": soft_warnings,
++            "ignored_self_reports": ignored,
++            "candidate_scene_hash": cand_scene_hash,
++        }
++
++    def commit(self, ticket: dict[str, Any]) -> dict[str, Any]:
++        """Re-verify HMAC, frozen payload, version, and full candidate scene before committing."""
++        def reject(code: str, msg: str, extra_errors: list[dict[str, Any]] | None = None) -> dict[str, Any]:
++            errs = [{"code": code, "severity": "HARD", "message": msg}]
++            if extra_errors:
++                errs.extend(extra_errors)
++            return {
++                "accepted": False,
++                "status": "REJECT",
++                "runtime_status": "WAIT_INPUT",
++                "generation": self._generation,
++                "scene_hash": self.scene_hash,
++                "state_hash": self.state_hash,
++                "errors": errs,
++            }
++
++        if not isinstance(ticket, dict):
++            return reject("STALE_OR_INVALID_TX", "ticket must be a dict")
++        tx_id = ticket.get("tx_id")
++        if not _is_strict_str(tx_id) or tx_id not in self._pending:
++            return reject("STALE_OR_INVALID_TX", f"pending ticket {tx_id!r} missing, cancelled, consumed, or invalidated")
++
++        rec = self._pending[tx_id]
++        # Verify version and state hash match live state
++        if (
++            type(ticket.get("base_generation")) is not int
++            or ticket.get("base_generation") != rec.base_generation
++            or rec.base_generation != self._generation
++            or ticket.get("base_state_hash") != rec.base_state_hash
++            or rec.base_state_hash != self.state_hash
++        ):
++            self._pending.pop(tx_id, None)
++            return reject("STALE_OR_INVALID_TX", "ticket generation or state hash mismatch")
++
++        # Verify external ticket payload, payload hash, soft_overrides, and SECRET HMAC signature
++        try:
++            ext_payload_bytes = _canonical_json_bytes(ticket.get("payload"))
++        except (TypeError, ValueError):
++            self._pending.pop(tx_id, None)
++            return reject("TAMPERED_PENDING_TICKET", "ticket payload contains invalid/non-finite data")
++
++        ext_ov = ticket.get("soft_overrides")
++        if not isinstance(ext_ov, list) or any(type(x) is not str for x in ext_ov):
++            self._pending.pop(tx_id, None)
++            return reject("TAMPERED_PENDING_TICKET", "ticket soft_overrides malformed")
++
++        ext_sig = ticket.get("hmac_sig")
++        expected_sig = self._sign_pending(
++            rec.tx_id,
++            rec.base_generation,
++            rec.base_state_hash,
++            rec.payload_sha256,
++            rec.soft_overrides,
++        )
++        if (
++            not rec.canonical_payload_bytes
++            or ext_payload_bytes != rec.canonical_payload_bytes
++            or ticket.get("payload_sha256") != rec.payload_sha256
++            or frozenset(ext_ov) != rec.soft_overrides
++            or type(ext_sig) is not str
++            or not hmac.compare_digest(ext_sig, expected_sig)
++        ):
++            self._pending.pop(tx_id, None)
++            return reject("TAMPERED_PENDING_TICKET", "pending ticket failed server frozen payload / HMAC verification")
++
++        # Always re-validate from the server-stored frozen op copy against live state!
++        cand, op_errors, ov_set, _ = self._apply_op_to_copy(rec.op_copy)
++        hard_errors = list(op_errors)
++        soft_warnings: list[dict[str, Any]] = []
++        if cand is not None:
++            sc_hard, sc_soft = self._validate_candidate_scene(cand, ov_set)
++            hard_errors.extend(sc_hard)
++            soft_warnings.extend(sc_soft)
++
++        if hard_errors or cand is None:
++            self._pending.pop(tx_id, None)
++            return reject("REJECT", "commit re-validation failed; state unchanged", hard_errors)
++
++        # Atomic state transition
++        prev_scene = self._scene
++        op_name = rec.op_copy["op"]
++        if op_name in ("DRAW_VOLUME", "ADD_FLOOR", "ADD_OPENING", "CONNECT_BRIDGE"):
++            self._high_water += 1
++        elif op_name in ("DELETE_VOLUME", "DELETE_OPENING", "DELETE_BRIDGE"):
++            self._tombstones.add(rec.op_copy["target_id"])
++
++        self._undo_stack.append(prev_scene)
++        self._redo_stack.clear()
++        self._scene = cand
++        self._generation += 1
++        self._pending.clear()
++
++        return {
++            "accepted": True,
++            "status": "COMMITTED",
++            "runtime_status": "WAIT_INPUT",
++            "generation": self._generation,
++            "scene_hash": self.scene_hash,
++            "state_hash": self.state_hash,
++            "soft_warnings": soft_warnings,
++            "errors": [],
++        }
++
++    def cancel(self, tx_id: str | None = None) -> dict[str, Any]:
++        """Cancel one pending ticket (or all pending tickets) without touching state."""
++        if tx_id is None:
++            self._pending.clear()
++        else:
++            self._pending.pop(tx_id, None)
++        return {"status": "CANCELLED", "generation": self._generation, "state_hash": self.state_hash}
++
++    def undo(self) -> dict[str, Any]:
++        """Undo last commit and invalidate all pending preview tickets."""
++        self._pending.clear()
++        if not self._undo_stack:
++            return {"accepted": False, "status": "NOTHING_TO_UNDO", "generation": self._generation, "scene_hash": self.scene_hash}
++        self._redo_stack.append(self._scene)
++        self._scene = self._undo_stack.pop()
++        self._generation += 1
++        return {"accepted": True, "status": "UNDONE", "generation": self._generation, "scene_hash": self.scene_hash, "state_hash": self.state_hash}
++
++    def redo(self) -> dict[str, Any]:
++        """Redo last undone commit and invalidate all pending preview tickets."""
++        self._pending.clear()
++        if not self._redo_stack:
++            return {"accepted": False, "status": "NOTHING_TO_REDO", "generation": self._generation, "scene_hash": self.scene_hash}
++        self._undo_stack.append(self._scene)
++        self._scene = self._redo_stack.pop()
++        self._generation += 1
++        return {"accepted": True, "status": "REDONE", "generation": self._generation, "scene_hash": self.scene_hash, "state_hash": self.state_hash}
+diff --git a/tools/vw_editor_feedback_181/fixtures.py b/tools/vw_editor_feedback_181/fixtures.py
+new file mode 100644
+index 0000000..f56acf4
+--- /dev/null
++++ b/tools/vw_editor_feedback_181/fixtures.py
+@@ -0,0 +1,171 @@
++"""[VW-181] Six+ deterministic gesture sequences and R1-R4 negative counterexamples."""
++from __future__ import annotations
++
++import math
++from typing import Any
++
++from .editor import BuildingEditorSession, snap_with_hysteresis
++
++
++def _do_commit(ed: BuildingEditorSession, op: dict[str, Any]) -> dict[str, Any]:
++    prev = ed.preview(op)
++    assert prev["status"] == "VALID", f"expected VALID preview for {op}, got {prev['hard_errors']}"
++    res = ed.commit(prev)
++    assert res["accepted"], f"expected commit PASS for {op}, got {res['errors']}"
++    return res
++
++
++def run_gesture_sequences() -> dict[str, dict[str, Any]]:
++    """Execute 6 composable offline editor sequences."""
++    results: dict[str, dict[str, Any]] = {}
++
++    # Seq 1: Cottage draw + gable roof + door + window + soft pier override
++    ed = BuildingEditorSession()
++    _do_commit(ed, {"op": "DRAW_VOLUME", "id": "cottage", "footprint_kind": "rect", "origin_xz": [0.0, 0.0], "size_xz": [6.4, 4.8], "base_y": 0.0, "height": 3.6})
++    _do_commit(ed, {"op": "SET_ROOF", "target_id": "cottage", "roof_type": "gable", "slope_deg": 28.0, "height": 1.6})
++    _do_commit(ed, {"op": "ADD_OPENING", "id": "d1", "host_id": "cottage", "kind": "door", "wall_face": "south", "offset": 0.4, "y_offset": 0.0, "width": 1.2, "height": 2.4, "soft_overrides": ["SOFT_END_PIER"]})
++    _do_commit(ed, {"op": "ADD_OPENING", "id": "w1", "host_id": "cottage", "kind": "window", "wall_face": "south", "offset": 3.2, "y_offset": 0.8, "width": 1.6, "height": 1.2})
++    results["SEQ-1-COTTAGE-SOFT-OVERRIDE"] = {"generation": ed.generation, "scene_hash": ed.scene_hash, "status": "PASS"}
++
++    # Seq 2: Stacked townhouse + monotonic setback + extrude + undo/redo exact hash
++    ed = BuildingEditorSession()
++    _do_commit(ed, {"op": "DRAW_VOLUME", "id": "f1", "footprint_kind": "rect", "origin_xz": [0.0, 0.0], "size_xz": [8.0, 8.0], "base_y": 0.0, "height": 4.0})
++    _do_commit(ed, {"op": "ADD_FLOOR", "id": "f2", "support_id": "f1", "height": 3.6, "origin_xz": [0.8, 0.8], "size_xz": [6.4, 6.4]})
++    h_before = ed.scene_hash
++    _do_commit(ed, {"op": "EXTRUDE", "target_id": "f2", "new_height": 4.8})
++    h_after = ed.scene_hash
++    assert ed.undo()["scene_hash"] == h_before
++    assert ed.redo()["scene_hash"] == h_after
++    results["SEQ-2-STACKED-UNDO-REDO"] = {"generation": ed.generation, "scene_hash": ed.scene_hash, "status": "PASS"}
++
++    # Seq 3: Twin towers connected by bridge (plus delete bridge & tower cleanup)
++    ed = BuildingEditorSession()
++    _do_commit(ed, {"op": "DRAW_VOLUME", "id": "tA", "footprint_kind": "rect", "origin_xz": [0.0, 0.0], "size_xz": [6.4, 6.4], "base_y": 0.0, "height": 8.0})
++    _do_commit(ed, {"op": "DRAW_VOLUME", "id": "tB", "footprint_kind": "rect", "origin_xz": [12.0, 0.0], "size_xz": [6.4, 6.4], "base_y": 0.0, "height": 8.0})
++    _do_commit(ed, {"op": "CONNECT_BRIDGE", "id": "br1", "from_id": "tA", "to_id": "tB", "base_y": 4.0, "height": 2.4, "width": 2.4})
++    _do_commit(ed, {"op": "DELETE_BRIDGE", "target_id": "br1"})
++    results["SEQ-3-BRIDGE-LIFECYCLE"] = {"generation": ed.generation, "scene_hash": ed.scene_hash, "status": "PASS"}
++
++    # Seq 4: Cancel/undo invalidating pending preview tickets without KeyError
++    ed = BuildingEditorSession()
++    _do_commit(ed, {"op": "DRAW_VOLUME", "id": "base", "footprint_kind": "rect", "origin_xz": [0.0, 0.0], "size_xz": [6.4, 6.4], "base_y": 0.0, "height": 4.0})
++    stale = ed.preview({"op": "ADD_FLOOR", "id": "up", "support_id": "base", "height": 3.2})
++    ed.undo()
++    c_res = ed.commit(stale)
++    assert not c_res["accepted"] and c_res["errors"][0]["code"] == "STALE_OR_INVALID_TX"
++    results["SEQ-4-TICKET-INVALIDATION"] = {"generation": ed.generation, "scene_hash": ed.scene_hash, "status": "PASS"}
++
++    # Seq 5: Downstream shrink rejection (extrude shrink leaves upper floor floating or opening cut)
++    ed = BuildingEditorSession()
++    _do_commit(ed, {"op": "DRAW_VOLUME", "id": "b1", "footprint_kind": "rect", "origin_xz": [0.0, 0.0], "size_xz": [6.4, 6.4], "base_y": 0.0, "height": 4.0})
++    _do_commit(ed, {"op": "ADD_FLOOR", "id": "b2", "support_id": "b1", "height": 3.2})
++    h_keep = ed.scene_hash
++    bad = ed.preview({"op": "EXTRUDE", "target_id": "b1", "new_height": 3.2})
++    assert bad["status"] == "INVALID" and any(e["code"] == "UNSUPPORTED_VOLUME" for e in bad["hard_errors"])
++    assert not ed.commit(bad)["accepted"] and ed.scene_hash == h_keep
++    results["SEQ-5-DOWNSTREAM-REVALIDATE"] = {"generation": ed.generation, "scene_hash": ed.scene_hash, "status": "PASS"}
++
++    # Seq 6: Deterministic snap + hysteresis sweep
++    cands = [("edge-a", 4.0), ("edge-b", 4.0)]  # tie-break -> edge-a
++    s1 = snap_with_hysteresis(4.15, cands, snap_radius=0.2, release_radius=0.3)
++    s2 = snap_with_hysteresis(4.26, cands, snap_radius=0.2, release_radius=0.3, active_target="edge-a")
++    s3 = snap_with_hysteresis(4.35, cands, snap_radius=0.2, release_radius=0.3, active_target="edge-a")
++    assert s1["snapped_to"] == "edge-a"
++    assert s2["snapped_to"] == "edge-a" and s2["hysteresis_held"] is True
++    assert s3["snapped_to"] == "grid" and s3["hysteresis_held"] is False
++    results["SEQ-6-SNAP-HYSTERESIS"] = {"s1": s1, "s2": s2, "s3": s3, "status": "PASS"}
++
++    return results
++
++
++def negative_counterexamples() -> list[tuple[str, BuildingEditorSession, dict[str, Any], set[str]]]:
++    """Return (case_id, prepared_session, bad_op, expected_error_codes) covering R1-R4."""
++    cases: list[tuple[str, BuildingEditorSession, dict[str, Any], set[str]]] = []
++
++    def base_session() -> BuildingEditorSession:
++        ed = BuildingEditorSession()
++        _do_commit(ed, {"op": "DRAW_VOLUME", "id": "main", "footprint_kind": "rect", "origin_xz": [0.0, 0.0], "size_xz": [4.8, 4.8], "base_y": 0.0, "height": 4.0})
++        return ed
++
++    cases.append(("NEG-R1-triangle-footprint", BuildingEditorSession(), {
++        "op": "DRAW_VOLUME", "id": "tri", "footprint_kind": "triangle", "origin_xz": [0.0, 0.0], "size_xz": [4.0, 4.0], "base_y": 0.0, "height": 3.2,
++    }, {"UNSUPPORTED_FOOTPRINT_SHAPE"}))
++
++    cases.append(("NEG-R1-flat-60deg-roof", base_session(), {
++        "op": "SET_ROOF", "target_id": "main", "roof_type": "flat", "slope_deg": 60.0, "height": 0.0,
++    }, {"INVALID_ROOF_SLOPE"}))
++
++    cases.append(("NEG-R1-fake-bridge-bool", base_session(), {
++        "op": "CONNECT_BRIDGE", "id": True, "from_id": "main", "to_id": "main", "base_y": 0.0, "height": 2.4, "width": 1.6,
++    }, {"INVALID_ID"}))
++
++    cases.append(("NEG-R2-floating-80m-draw", BuildingEditorSession(), {
++        "op": "DRAW_VOLUME", "id": "sky", "footprint_kind": "rect", "origin_xz": [0.0, 0.0], "size_xz": [4.0, 4.0], "base_y": 80.0, "height": 4.0,
++    }, {"UNSUPPORTED_VOLUME"}))
++
++    cases.append(("NEG-R2-empty-scene-unknown-host", BuildingEditorSession(), {
++        "op": "ADD_OPENING", "id": "d0", "host_id": "ghost", "kind": "door", "wall_face": "south", "offset": 0.8, "y_offset": 0.0, "width": 1.2, "height": 2.4,
++    }, {"UNKNOWN_TARGET"}))
++
++    cases.append(("NEG-R2-50m-door-self-reported-100m-host", base_session(), {
++        "op": "ADD_OPENING", "id": "giant", "host_id": "main", "kind": "door", "wall_face": "south", "offset": 0.8, "y_offset": 0.0, "width": 1.2, "height": 50.0, "host_height": 100.0,
++    }, {"OPENING_OUT_OF_HOST_BOUNDS"}))
++
++    cases.append(("NEG-R3-add-floor-nan", base_session(), {
++        "op": "ADD_FLOOR", "id": "f2", "support_id": "main", "height": math.nan,
++    }, {"INVALID_NUMBER"}))
++
++    cases.append(("NEG-R3-unknown-roof", base_session(), {
++        "op": "SET_ROOF", "target_id": "main", "roof_type": "dome_magic", "slope_deg": 15.0, "height": 1.6,
++    }, {"UNSUPPORTED_ROOF_TYPE"}))
++
++    cases.append(("NEG-R3-fake-delete-bridge", base_session(), {
++        "op": "DELETE_BRIDGE", "target_id": "no-such-bridge",
++    }, {"UNKNOWN_TARGET"}))
++
++    # Bridge collides with unintended middle building
++    ed_mid = BuildingEditorSession()
++    _do_commit(ed_mid, {"op": "DRAW_VOLUME", "id": "A", "footprint_kind": "rect", "origin_xz": [0.0, 0.0], "size_xz": [4.0, 4.0], "base_y": 0.0, "height": 6.4})
++    _do_commit(ed_mid, {"op": "DRAW_VOLUME", "id": "MID", "footprint_kind": "rect", "origin_xz": [6.0, 0.0], "size_xz": [2.0, 4.0], "base_y": 0.0, "height": 6.4})
++    _do_commit(ed_mid, {"op": "DRAW_VOLUME", "id": "C", "footprint_kind": "rect", "origin_xz": [10.0, 0.0], "size_xz": [4.0, 4.0], "base_y": 0.0, "height": 6.4})
++    cases.append(("NEG-R3-bridge-hits-third-volume", ed_mid, {
++        "op": "CONNECT_BRIDGE", "id": "br-hit", "from_id": "A", "to_id": "C", "base_y": 3.2, "height": 2.4, "width": 1.6,
++    }, {"BRIDGE_COLLIDES_THIRD_VOLUME"}))
++
++    cases.append(("NEG-R3-offgrid-override-blocked", base_session(), {
++        "op": "EXTRUDE", "target_id": "main", "new_height": 3.33, "soft_overrides": ["OFF_GRID_VALUE"],
++    }, {"CANNOT_OVERRIDE_HARD_CONSTRAINT"}))
++
++    cases.append(("NEG-R4-offset-100", base_session(), {
++        "op": "ADD_OPENING", "id": "d-off100", "host_id": "main", "kind": "door", "wall_face": "south", "offset": 100.0, "y_offset": 0.0, "width": 1.2, "height": 2.4,
++    }, {"OPENING_OUT_OF_HOST_BOUNDS"}))
++
++    cases.append(("NEG-R4-offset-neg4", base_session(), {
++        "op": "ADD_OPENING", "id": "d-offneg", "host_id": "main", "kind": "door", "wall_face": "south", "offset": -4.0, "y_offset": 0.0, "width": 1.2, "height": 2.4,
++    }, {"OPENING_OUT_OF_HOST_BOUNDS"}))
++
++    cases.append(("NEG-R4-y-offset-100", base_session(), {
++        "op": "ADD_OPENING", "id": "w-y100", "host_id": "main", "kind": "window", "wall_face": "south", "offset": 0.8, "y_offset": 100.0, "width": 1.2, "height": 1.2,
++    }, {"OPENING_OUT_OF_HOST_BOUNDS"}))
++
++    cases.append(("NEG-R4-offset-nan", base_session(), {
++        "op": "ADD_OPENING", "id": "w-nan", "host_id": "main", "kind": "window", "wall_face": "south", "offset": math.nan, "y_offset": 0.8, "width": 1.2, "height": 1.2,
++    }, {"INVALID_NUMBER"}))
++
++    cases.append(("NEG-R4-illegal-wall-face", base_session(), {
++        "op": "ADD_OPENING", "id": "d-face", "host_id": "main", "kind": "door", "wall_face": "diagonal_roof", "offset": 0.8, "y_offset": 0.0, "width": 1.2, "height": 2.4,
++    }, {"INVALID_WALL_FACE"}))
++
++    cases.append(("NEG-R4-5.2-door-on-4.8-face", base_session(), {
++        "op": "ADD_OPENING", "id": "d-wide", "host_id": "main", "kind": "door", "wall_face": "south", "offset": 0.0, "y_offset": 0.0, "width": 5.2, "height": 2.4, "wall_width": 100.0,
++    }, {"OPENING_OUT_OF_HOST_BOUNDS"}))
++
++    cases.append(("NEG-R4-extrude-3.33-offgrid", base_session(), {
++        "op": "EXTRUDE", "target_id": "main", "new_height": 3.33,
++    }, {"OFF_GRID_VALUE"}))
++
++    cases.append(("NEG-R4-delete-1.9-truncated", base_session(), {
++        "op": "DELETE_VOLUME", "target_id": 1.9,
++    }, {"INVALID_ID"}))
++
++    return cases

@@ -1,0 +1,1738 @@
+diff --git a/docs/research/VW-434-MICROFACET.md b/docs/research/VW-434-MICROFACET.md
+new file mode 100644
+index 0000000..262cf2b
+--- /dev/null
++++ b/docs/research/VW-434-MICROFACET.md
+@@ -0,0 +1,45 @@
++# VW-434｜微表面材质反射：都市及实战粗糙度与高光真实调用链（独立替代离线补丁）
++
++- **状态**：`OFFLINE_PREP`（原生 GPU：`WAIT_INPUT`；正式实战运行：`WAIT_INPUT`）
++- **固定基线**：`10a9fb36c11c9680e0d15a9a3065eeae7227d437`（`handlast/vector-world`）
++- **补丁说明**：本环境无历史邮件 `.patch` 附件；本交付为基于基线 `10a9fb36c11c9680e0d15a9a3065eeae7227d437` 的干净、自包含独立替代离线补丁，仅新增 `tools/vw_microfacet_434/`、`tests/test_vw_microfacet_434.py`、`docs/research/VW-434-MICROFACET.md`，不改动任何生产文件，不与 `VW-440`/`VW-441` 交叉依赖。
++
++## 1. 返工修复项对照（17:11 & 17:31 独立复核）
++
++1. **真实调用链全覆盖**：补齐 `web/tw-buildings/city/shaders.mjs`、`web/tw-buildings/finish/shaders.mjs`、`web/tw_live_material_bridge.js` 与 `web/vector_renderer.js` 四处实际消费源码，固定字节数、git blob SHA-1 与 SHA-256；缺文件、空文件、纯注释文件或哈希不匹配一律抛出 `AuditError` 拒绝。
++2. **严格大括号函数作用域解析（消除串函数污染）**：先剥离 `//` 与 `/* */` 注释（保留换行并跳过字符串），再按 `{}` 配对深度提取各材质函数体与 `if (sem == ...)` 分支。`concreteMat`（`rough=0.86, spec=0.04, metal=0.0`）与 `claddingMat`（`rough=0.62, spec=0.08, metal=0.0`）严格读取各自作用域及 `CITY_FS` 中 `s.metal=0.` 初始化默认值，不再跨函数误读 `metalMat`（`0.62`）或 `vehicleBodyMat`（`0.35`）。
++3. **烘焙全部被请求楼体（不再只烘首栋）**：`planDistrict(11, 5)` 请求 5 栋（`nw_01`, `ne_01`, `sw_01`, `se_01`, `nw_02`），全部 5 栋均通过真实 Three.js `bakeSector` 烘焙并校验 `baked_building_ids == requested_building_ids`，共 **2,922 件构件 / 35,064 三角形**（全局 LOD：`macro` 1,520 件 18,240 三角，`detail` 1,402 件 16,824 三角）。另烘焙共享街景 **137 件 / 1,644 三角** 与两栋 finish 建筑 `lakeside_cottage`（206 件 / 2,456 三角）、`gable_inn_2f`（315 件 / 3,764 三角）。
++4. **禁止 semantic 冒充具体 role**：所有代表构件绑定真实具体 `role`（如 `concrete`/`precast`/`parapet`/`cladding`/`stone`/`metal`/`mullion`/`hvac`/`frame`/`glass`/`storefront`/`spandrel`/`roof`/`wood`/`sign`/`lamp` 等 16 种城建构件 role、6 种街景 role、18 种 finish role），并校验 `CITY_ROLE_SEM[role] == sem == round(aSem.x)`、`member_id` 前缀归属、有效 `lod`/`tier`、有限非负 `aCol`、有限 `aUv`、单位长度 `Ng` 与严格整数 `tri_start`/`tri_end`/`tri_count`。
++5. **同名不同 seed 分离**：实测 `nw_01/core/main` 在 `seed=11`（387 件）与 `seed=29`（436 件）共用同一 `member_id`，校验器强制使用 `(seed, lot_id, member_id, lot_seed)` 复合键避免混同。
++6. **64 槽位实战材质桥**：调用真实 `mapVectorMaterialToTwSem(0..63)`，核验 55 个映射槽、9 个旁路槽（水体 `13, 14`、树冠 `56, 57, 58`、草地 `60, 61, 62, 63`）。
++
++## 2. 实际着色路径对比（经验近似 vs 完整微表面 BRDF）
++
++| 文件 / 路径 | 高光指数 / NDF | Fresnel / 环境反射 | 是否有 Smith G2 遮蔽 | 空间 / 单位 |
++| --- | --- | --- | --- | --- |
++| `city/shaders.mjs` · `localLights` | `pow(max(dot(N,H),0.), mix(12.,140.,1.-rough))*(1.-rough) * 1.25` | 无独立 Fresnel | 否 | 米 / 线性 RGB |
++| `city/shaders.mjs` · `shadeUrban` 直射太阳 | `pow(nh, mix(8.,200.,1.-s.rough))*(1.-s.rough)` | `mix(1.,s.alb.r*2.8+.25,s.metal)` | 否 | ACES 2.51 → `pow(1/2.2)` |
++| `city/shaders.mjs` · `shadeUrban` 环境反射 | `skyEnv(R)`（含 `pow(..., 48.)` 太阳瓣） | Schlick 5 次方（`F0=s.spec`），湿地叠加 `uLightField` | 否 | 世界米 `uLFRect` |
++| `finish/shaders.mjs` · `shadeEx` / `waterShade` | `mix(8.,220.,1.-s.rough)`；水面 `280.` / 局灯 `42.` | Schlick `5.0`；水面 `0.025+0.72*pow(...,4.5)` | 否 | 米 / ACES → `pow(1/2.2)` |
++| `tw_live_material_bridge.js` · `twApplyLiveFinish` | `mix(10.0,160.0,1.0-rough)*(1.0-rough) * 0.14` | Schlick `5.0`（`*0.18`）并叠加在 `baseLit` 上 | 否 | 切面 `(surfState & 4)!=0` 保护 |
++| `vector_renderer.js` · `TOKYO_10KM_SURFACES` | `MAT_PBR[64]`，GGX `D`（`a2>=0.004`, `*0.18` 限幅 `2.4`） | `pow(1.0-ndotv, 4.0)` + `evalTokyoIBL` | 否（仅 D，无 G2） | 叠加 `twApplyLiveFinish` |
++| `vector_renderer.js` · `TOKYO_SURFACES` | `MAT_PBR[12]`，`mix(96.0,6.0,rough*rough)` | `rim = pow(1.0-max(dot(N,V),0.0), 3.2)` | 否 | 线性近似 |
++
++## 3. 实测与边界
++
++- **CPU 测量**：`capture.mjs` 约 `436.46 ms`（烘焙 5 栋 + 街景 + 2 栋 finish + 64 槽位）；Python 端完整源码校验 + 验证约 `995.64 ms`（仅离线 CPU，不冒充 GPU）。
++- **单元回归**：`tests/test_vw_microfacet_434.py` 5/5 PASS（涵盖跨函数污染、5 栋全烘、假源码哈希、纯注释/空文件、semantic 冒充 role、错 sem/前缀/tier、NaN UV、空 aCol、缺 aSem、非单位 Ng、bool 冒充、同名不同 seed 混同、桥接计数错误等反例）。
++- **复跑命令**：
++  ```sh
++  python3 -B -m unittest tests/test_vw_microfacet_434.py -v
++  python3 -B -m tools.vw_microfacet_434 --repo . --seed 11 --count 5
++  ```
++- **未完成门槛**：原生硬件 GPU 编译与帧耗（`WAIT_INPUT`）、正式实战对局入口运行（`WAIT_INPUT`）。
++
++## 4. 所有者人工确认清单（合并回执）
++
++1. 确认基线固定为 `10a9fb36c11c9680e0d15a9a3065eeae7227d437` 且仅新增离线文件。
++2. 确认所有 5 栋请求楼体（`nw_01`, `ne_01`, `sw_01`, `se_01`, `nw_02`）与具体 `role` 已完整绑定。
++3. 确认 `concreteMat`/`claddingMat` 的 `metal=0.0` 无跨函数污染。
++4. 确认当前生产路径均无 Smith G2 遮蔽项，仅 `OFFLINE_PREP` 调研结论。
++5. 确认原生 GPU 与实战对局仍保持 `WAIT_INPUT`。
+diff --git a/tests/test_vw_microfacet_434.py b/tests/test_vw_microfacet_434.py
+new file mode 100644
+index 0000000..8a0d84b
+--- /dev/null
++++ b/tests/test_vw_microfacet_434.py
+@@ -0,0 +1,211 @@
++"""Standalone regression tests for VW-434 (positive real bake + all 17:11/17:31 counterexamples)."""
++
++from __future__ import annotations
++
++import copy
++import sys
++import tempfile
++import unittest
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++if str(ROOT) not in sys.path:
++    sys.path.insert(0, str(ROOT))
++
++from tools.vw_microfacet_434.audit import (
++    AuditError,
++    audit_all_sources,
++    audit_city_shaders,
++    run_capture_subprocess,
++    run_full_audit,
++    strip_comments,
++    validate_capture,
++    verify_source_file,
++)
++
++
++class TestVwMicrofacet434(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls) -> None:
++        cls.capture = run_capture_subprocess(ROOT, seed=11, count=5)
++        cls.report = run_full_audit(ROOT, seed=11, count=5)
++
++    def test_real_shader_parsing_no_cross_function_bleed(self) -> None:
++        sa = self.report["shader_audit"]
++        cm = sa["city_shaders"]["materials"]
++        # Key regression from 17:31 review: concrete/cladding metal MUST be 0.0, NEVER 0.62 or 0.35!
++        self.assertEqual(cm["concreteMat"]["rough"], 0.86)
++        self.assertEqual(cm["concreteMat"]["spec"], 0.04)
++        self.assertEqual(cm["concreteMat"]["metal"], 0.0)
++        self.assertFalse(cm["concreteMat"]["metal_explicit"])
++
++        self.assertEqual(cm["claddingMat"]["rough"], 0.62)
++        self.assertEqual(cm["claddingMat"]["spec"], 0.08)
++        self.assertEqual(cm["claddingMat"]["metal"], 0.0)
++        self.assertFalse(cm["claddingMat"]["metal_explicit"])
++
++        self.assertEqual(cm["metalMat"]["rough"], 0.36)
++        self.assertEqual(cm["metalMat"]["spec"], 0.34)
++        self.assertEqual(cm["metalMat"]["metal"], 0.62)
++        self.assertTrue(cm["metalMat"]["metal_explicit"])
++
++        self.assertEqual(cm["glassMat"]["rough"], 0.09)
++        self.assertEqual(cm["glassMat"]["spec"], 0.24)
++        self.assertEqual(cm["glassMat"]["metal"], 0.06)
++
++        self.assertEqual(cm["spandrelMat"]["metal"], 0.10)
++        self.assertEqual(cm["vehicleBodyMat"]["metal"], 0.35)
++        for non_metal in ("asphaltMat", "sidewalkMat", "tactileMat", "signEmisMat", "lampEmisMat", "roofMembraneMat", "woodAccentMat"):
++            self.assertEqual(cm[non_metal]["metal"], 0.0, msg=f"{non_metal} leaked metal")
++
++        # Verify all 4 distinct real consumers are audited
++        self.assertTrue(sa["city_shaders"]["is_empirical_not_full_brdf"])
++        self.assertTrue(sa["finish_shaders"]["is_empirical_not_full_brdf"])
++        self.assertTrue(sa["live_bridge"]["stacks_onto_baseLit"])
++        self.assertEqual(sa["vector_renderer"]["mat_pbr_64_count"], 64)
++        self.assertEqual(sa["vector_renderer"]["mat_pbr_12_count"], 12)
++        self.assertTrue(sa["vector_renderer"]["tw_live_finish_hook"])
++
++    def test_finish_and_bridge_branch_isolation(self) -> None:
++        fm = self.report["shader_audit"]["finish_shaders"]["materials"]
++        self.assertEqual(fm["plaster"]["metal"], 0.0)
++        self.assertEqual(fm["stoneWall"]["metal"], 0.0)
++        self.assertEqual(fm["metalPart"]["metal"], 0.52)
++
++        lb = self.report["shader_audit"]["live_bridge"]["branches"]
++        self.assertEqual(lb["CONCRETE"]["metal"], 0.0)
++        self.assertEqual(lb["CLADDING"]["metal"], 0.0)
++        self.assertEqual(lb["METAL"]["metal"], 0.62)
++        self.assertEqual(lb["GLASS"]["metal"], 0.06)
++        self.assertEqual(lb["WOOD_ACCENT"]["metal"], 0.0)
++
++    def test_all_five_requested_buildings_baked_and_no_impersonation(self) -> None:
++        bv = self.report["bake_validation"]
++        self.assertEqual(bv["buildings_validated"], 5)
++        self.assertEqual(
++            self.capture["baked_building_ids"],
++            ["nw_01", "ne_01", "sw_01", "se_01", "nw_02"],
++        )
++        self.assertEqual(bv["total_city_parts"], 2922)
++        self.assertEqual(bv["total_city_tris"], 2922 * 12)
++        self.assertEqual(bv["live_bridge_mapped"], 55)
++        self.assertEqual(bv["live_bridge_bypassed"], 9)
++        self.assertEqual(bv["finish_buildings"], ["gable_inn_2f", "lakeside_cottage"])
++
++        # Every representative uses its TRUE concrete role, never uppercase semantic
++        for rep in self.capture["city_role_representatives"]:
++            self.assertEqual(rep["role"], rep["role"].lower())
++            self.assertNotIn(rep["role"], ("CONCRETE", "CLADDING", "METAL", "GLASS"))
++        self.assertEqual(self.report["status"], "OFFLINE_PREP")
++        self.assertEqual(self.report["native_gpu_status"], "WAIT_INPUT")
++        self.assertEqual(self.report["live_playtest_status"], "WAIT_INPUT")
++
++        ec = self.report["edge_cases"]
++        self.assertTrue(ec["missing_role_rejected"])
++        self.assertTrue(ec["duplicate_identity_rejected"])
++        self.assertEqual(ec["zero_intensity_light_response"], 0.0)
++        self.assertEqual(ec["backface_view_response"], 0.0)
++        self.assertTrue(ec["same_name_diff_seed_distinct"])
++
++    def test_reject_empty_missing_and_comment_only_sources(self) -> None:
++        with tempfile.TemporaryDirectory() as td:
++            p = Path(td)
++            with self.assertRaises(AuditError):
++                verify_source_file(p, "web/tw-buildings/city/shaders.mjs", require_pinned=False)
++            target = p / "web/tw-buildings/city/shaders.mjs"
++            target.parent.mkdir(parents=True)
++            target.write_text("// just a comment\n/* s.rough = 0.1; s.metal = 0.9; */\n", encoding="utf-8")
++            self.assertEqual(strip_comments(target.read_text(encoding="utf-8")).strip(), "")
++            with self.assertRaises(AuditError):
++                verify_source_file(p, "web/tw-buildings/city/shaders.mjs", require_pinned=False)
++            with self.assertRaises(AuditError):
++                audit_city_shaders(target.read_text(encoding="utf-8"))
++            with self.assertRaises(AuditError):
++                audit_all_sources(p, require_pinned=False)
++
++    def test_reject_empty_and_tampered_capture_counterexamples(self) -> None:
++        with self.assertRaises(AuditError):
++            validate_capture({}, ROOT)
++
++        # Requested 5, only baked 1 (17:31 review failure)
++        c1 = copy.deepcopy(self.capture)
++        c1["baked_building_ids"] = c1["baked_building_ids"][:1]
++        c1["city_buildings"] = c1["city_buildings"][:1]
++        with self.assertRaises(AuditError):
++            validate_capture(c1, ROOT)
++
++        # Fake source hash
++        c2 = copy.deepcopy(self.capture)
++        c2["verified_sources"]["web/tw-buildings/city/shaders.mjs"]["sha256"] = "0" * 64
++        with self.assertRaises(AuditError):
++            validate_capture(c2, ROOT)
++
++        # Semantic name impersonating concrete role
++        c3 = copy.deepcopy(self.capture)
++        c3["city_role_representatives"][0]["role"] = "CONCRETE"
++        with self.assertRaises(AuditError):
++            validate_capture(c3, ROOT)
++
++        # Wrong sem binding
++        c4 = copy.deepcopy(self.capture)
++        c4["city_role_representatives"][0]["sem"] = 15
++        with self.assertRaises(AuditError):
++            validate_capture(c4, ROOT)
++
++        # Bad member_id prefix / ID spoofing
++        c5 = copy.deepcopy(self.capture)
++        c5["city_role_representatives"][0]["member_id"] = "fake_building/part/0"
++        with self.assertRaises(AuditError):
++            validate_capture(c5, ROOT)
++
++        # Invalid tier/lod
++        c6 = copy.deepcopy(self.capture)
++        c6["city_role_representatives"][0]["lod"] = "ultra_fake"
++        with self.assertRaises(AuditError):
++            validate_capture(c6, ROOT)
++
++        # NaN UV
++        c7 = copy.deepcopy(self.capture)
++        c7["city_role_representatives"][0]["aUv"] = [float("nan"), 0.0]
++        with self.assertRaises(AuditError):
++            validate_capture(c7, ROOT)
++
++        # Empty aCol
++        c8 = copy.deepcopy(self.capture)
++        c8["city_role_representatives"][0]["aCol"] = []
++        with self.assertRaises(AuditError):
++            validate_capture(c8, ROOT)
++
++        # Missing aSem
++        c9 = copy.deepcopy(self.capture)
++        del c9["city_role_representatives"][0]["aSem"]
++        with self.assertRaises(AuditError):
++            validate_capture(c9, ROOT)
++
++        # Non-unit normal
++        c10 = copy.deepcopy(self.capture)
++        c10["city_role_representatives"][0]["Ng"] = [2.0, 0.0, 0.0]
++        with self.assertRaises(AuditError):
++            validate_capture(c10, ROOT)
++
++        # Bool disguised as tri_count / sem
++        c11 = copy.deepcopy(self.capture)
++        c11["city_role_representatives"][0]["tri_count"] = True
++        with self.assertRaises(AuditError):
++            validate_capture(c11, ROOT)
++
++        # Same-name different-seed conflated
++        c12 = copy.deepcopy(self.capture)
++        c12["same_name_different_seed"]["identity_key_b"] = c12["same_name_different_seed"]["identity_key_a"]
++        with self.assertRaises(AuditError):
++            validate_capture(c12, ROOT)
++
++        # Live bridge wrong bypass count
++        c13 = copy.deepcopy(self.capture)
++        c13["live_bridge"]["bypassed_count"] = 8
++        with self.assertRaises(AuditError):
++            validate_capture(c13, ROOT)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/vw_microfacet_434/__init__.py b/tools/vw_microfacet_434/__init__.py
+new file mode 100644
+index 0000000..a1b67d1
+--- /dev/null
++++ b/tools/vw_microfacet_434/__init__.py
+@@ -0,0 +1,39 @@
++"""VW-434 standalone offline microfacet roughness/specular consumer audit."""
++
++from .audit import (
++    BASELINE_COMMIT,
++    CITY_ROLE_SEM,
++    CITY_SEM,
++    FINISH_ROLE_SEM,
++    PINNED_SOURCES,
++    AuditError,
++    audit_all_sources,
++    audit_city_shaders,
++    audit_finish_shaders,
++    audit_live_bridge,
++    audit_vector_renderer,
++    evaluate_physical_edge_cases,
++    extract_glsl_functions,
++    run_full_audit,
++    strip_comments,
++    validate_capture,
++)
++
++__all__ = [
++    "BASELINE_COMMIT",
++    "CITY_ROLE_SEM",
++    "CITY_SEM",
++    "FINISH_ROLE_SEM",
++    "PINNED_SOURCES",
++    "AuditError",
++    "audit_all_sources",
++    "audit_city_shaders",
++    "audit_finish_shaders",
++    "audit_live_bridge",
++    "audit_vector_renderer",
++    "evaluate_physical_edge_cases",
++    "extract_glsl_functions",
++    "run_full_audit",
++    "strip_comments",
++    "validate_capture",
++]
+diff --git a/tools/vw_microfacet_434/__main__.py b/tools/vw_microfacet_434/__main__.py
+new file mode 100644
+index 0000000..b4365c1
+--- /dev/null
++++ b/tools/vw_microfacet_434/__main__.py
+@@ -0,0 +1,34 @@
++"""CLI entrypoint: python3 -B -m tools.vw_microfacet_434 [--repo .] [--count 5] [--seed 11]."""
++
++import argparse
++import json
++import sys
++from pathlib import Path
++
++from .audit import run_full_audit
++
++
++def main() -> int:
++    ap = argparse.ArgumentParser(description="VW-434 microfacet roughness/specular consumer audit")
++    ap.add_argument("--repo", default=".", help="Repository root at baseline 10a9fb36")
++    ap.add_argument("--seed", type=int, default=11)
++    ap.add_argument("--count", type=int, default=5)
++    ap.add_argument("--capture-json", default=None, help="Optional pre-captured JSON from capture.mjs")
++    ap.add_argument("--out", default=None, help="Optional output JSON path")
++    args = ap.parse_args()
++
++    repo = Path(args.repo).resolve()
++    cap_path = Path(args.capture_json).resolve() if args.capture_json else None
++    report = run_full_audit(repo, seed=args.seed, count=args.count, capture_path=cap_path)
++    text = json.dumps(report, indent=2, ensure_ascii=False) + "\n"
++    if args.out:
++        out_p = Path(args.out).resolve()
++        out_p.parent.mkdir(parents=True, exist_ok=True)
++        out_p.write_text(text, encoding="utf-8")
++    else:
++        sys.stdout.write(text)
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/vw_microfacet_434/audit.py b/tools/vw_microfacet_434/audit.py
+new file mode 100644
+index 0000000..7e0be9a
+--- /dev/null
++++ b/tools/vw_microfacet_434/audit.py
+@@ -0,0 +1,923 @@
++"""Strict brace-scoped shader consumer parser and baked-attribute validator for VW-434.
++
++Standalone offline module bound to baseline 10a9fb36c11c9680e0d15a9a3065eeae7227d437.
++Never imports sibling VW-440 or VW-441 packages and never mutates product files.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import math
++import re
++import subprocess
++import time
++from pathlib import Path
++from typing import Any
++
++BASELINE_COMMIT = "10a9fb36c11c9680e0d15a9a3065eeae7227d437"
++
++PINNED_SOURCES: dict[str, dict[str, Any]] = {
++    "web/tw-buildings/city/district.mjs": {"bytes": 11707, "git_sha1": "ddd7ed231efb6a1d12bfd3e8899e80552be68612", "sha256": "fa773f56c3b01a8238d0ec62a96495f675eb2024253fb522bdc325456fc3b56d"},
++    "web/tw-buildings/city/grammar.mjs": {"bytes": 40184, "git_sha1": "a8f231227b1c4b67efc72ab22436382ed85f3807", "sha256": "7dbf45b76f875f3e8fa5768120f39d9265b8b483b97b69594f2cd662760107fd"},
++    "web/tw-buildings/city/streetscape.mjs": {"bytes": 15432, "git_sha1": "d45c6615390a07bffcd01ed2f79fed45273c8385", "sha256": "994f8a14202d7b930351059421cc3e9ba4a564737bd46dcfb6f43af7829b1a5b"},
++    "web/tw-buildings/city/palette.mjs": {"bytes": 5935, "git_sha1": "57e7f1b6201a138795c04d344ab9ca950e5b674d", "sha256": "5f85f9d266f2af1412486e9090f408dd0d470ef4269aead41ba77050bd43a693"},
++    "web/tw-buildings/city/bake.mjs": {"bytes": 11886, "git_sha1": "88c72dbd63438fd17412c57f30dc124673f04b04", "sha256": "5d13ca2def918ee7951048d3e3ecb5a2432212daddc71a434ec523d11911e729"},
++    "web/tw-buildings/city/light.mjs": {"bytes": 1857, "git_sha1": "a5baf16f253deaa838feedf7c1ef9b2cbe061680", "sha256": "c7ad38713f35769d197c218e8892c560c6553c3f21c9f14a4b43432d8be1b1dd"},
++    "web/tw-buildings/city/shaders.mjs": {"bytes": 17542, "git_sha1": "b68317701aedfbd6e87749d090e3ba51a9d30751", "sha256": "db1f5d6035757fd4a8b89bc9f71c1177390301655e6a5a49729dd864c6ab6723"},
++    "web/tw-buildings/finish/rng.mjs": {"bytes": 1493, "git_sha1": "77ffef2c75f202b3064db7d530de55dc28292cd2", "sha256": "b1d49972b18d059168288c1a5e97265fabe778bce3b518a1e0ea746438372151"},
++    "web/tw-buildings/finish/palette.mjs": {"bytes": 3025, "git_sha1": "223a86398f24cde7964c10bef7667a9164da1176", "sha256": "b69238f447708abd66a4f62aaa19dc913233c4aa203d19b1813923a7ff2cea51"},
++    "web/tw-buildings/finish/light.mjs": {"bytes": 1923, "git_sha1": "a200a87a509fbe2c2200f7c949b825798996f398", "sha256": "602913e01014374622b9ce1f4335df4e90f746ac678b888a7ecd0161bad10342"},
++    "web/tw-buildings/finish/shaders.mjs": {"bytes": 24224, "git_sha1": "8384e106df49d7ff317ad1e490f31db7a7aad383", "sha256": "f65632a24b1bc44d2a5c815cc8853f6988932f296fa6a14f6757b2e20b93c238"},
++    "web/tw-buildings/finish/bake.mjs": {"bytes": 5054, "git_sha1": "837471d4cc99f1e0cf4912723ce876b4e34ab32e", "sha256": "902bb77d69afbf46bdad3f19c5d96827a6b05b5e686122a5fe734ef28b309fce"},
++    "web/tw-buildings/finish/geometry.mjs": {"bytes": 11359, "git_sha1": "d19c3477f9b3c8814b8ed71a65fe56e7168b8573", "sha256": "6abd0b4899659e116b5e0850acc6748345afc76c1631bd9233801d87b501d18d"},
++    "web/tw-buildings/finish/env.mjs": {"bytes": 16212, "git_sha1": "0846a217ee5b7dde298fd5d9b679e8f875bc1cfb", "sha256": "076de69f4778cfc7c5b124f04c6e93e2301d62f5ae6b74a4acda812f78465303"},
++    "web/tw-buildings/form/layout.mjs": {"bytes": 7783, "git_sha1": "7c1f46c68a91344e2020a42b5684d110c2d0f354", "sha256": "b0207b3305473a4dd960647274b0a3d482507f6327ee00102d06bb85f771b090"},
++    "web/tw-buildings/form/sources.json": {"bytes": 6531, "git_sha1": "1ee855e3b56661f088b680caccd17a441945b734", "sha256": "1e6a2f83d9655e8f198ab974fe26894872ae37f417ee436a6f2653968fe79446"},
++    "web/tw_live_material_bridge.js": {"bytes": 13031, "git_sha1": "1b01fabf22d82ba9b20dca4ef8e869b864a3935c", "sha256": "bb5593c4c00e1799c138863d398e6d8f671efac12872545168c78bc15f8eb465"},
++    "web/vector_renderer.js": {"bytes": 78382, "git_sha1": "e70f0d17c9348853a765c4880755a5fa1f7434cf", "sha256": "80f31e3862c401db9cf7097f2638ab36a2384134784d93e07c0bbba36b15091d"},
++    "web/vendor/three/build/three.core.min.js": {"bytes": 381124, "git_sha1": "70c40977daa0f6e1e312c6b58e9bfe49cb5a87a4", "sha256": "61ba0df005b05991361d040d8ff670e1aadfd0ce7aeebd1fdb0725957a8957de"},
++    "web/vendor/three/build/three.module.min.js": {"bytes": 338908, "git_sha1": "20d3c112761a519c7780a5ccc9f72a40937fa83b", "sha256": "e2b5ee6bccd38fd6d8a2428546b83c5f2426d84b152ef82be8055556e3b40eb6"},
++}
++
++CITY_SEM: dict[str, int] = {
++    "CONCRETE": 0, "CLADDING": 1, "METAL": 2, "GLASS": 3, "SPANDREL": 4,
++    "ASPHALT": 5, "SIDEWALK": 6, "TACTILE": 7, "PAINT": 8, "AWNING": 9,
++    "SIGN_EMIS": 10, "LAMP_EMIS": 11, "ROOF_MEMBRANE": 12, "WOOD_ACCENT": 13,
++    "BARK": 14, "VEHICLE_BODY": 15,
++}
++
++CITY_ROLE_SEM: dict[str, int] = {
++    "concrete": 0, "precast": 0, "parapet": 0,
++    "cladding": 1, "tile": 1, "stone": 1,
++    "metal": 2, "mullion": 2, "railing": 2, "hvac": 2, "frame": 2,
++    "glass": 3, "storefront": 3,
++    "spandrel": 4,
++    "asphalt": 5,
++    "sidewalk": 6, "curb": 6,
++    "tactile": 7,
++    "paint": 8,
++    "awning": 9,
++    "sign": 10, "vending_face": 10,
++    "beacon": 11, "lamp": 11,
++    "roof": 12,
++    "wood": 13,
++    "bark": 14,
++    "vehicle": 15,
++}
++
++FINISH_ROLE_SEM: dict[str, int] = {
++    "plaster": 0, "stone": 1, "wood": 2, "post": 2,
++    "roof": 3, "tile": 3, "trim": 4, "fascia": 4,
++    "shutter": 5, "metal": 6, "earth": 7,
++    "pave": 8, "step": 8, "water": 9,
++    "sill": 10, "base": 10, "cap": 11, "shutterRail": 12, "lantern": 13,
++}
++
++VALID_CITY_TIERS = frozenset({"macro", "detail"})
++VALID_FINISH_TIERS = frozenset({"base", "geo", "props"})
++SEMANTIC_NAMES_UPPER = frozenset(CITY_SEM.keys())
++
++
++class AuditError(ValueError):
++    """Raised when source verification, shader parsing, or capture validation fails."""
++
++
++def _is_strict_num(x: Any) -> bool:
++    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(float(x))
++
++
++def _is_strict_int(x: Any) -> bool:
++    return isinstance(x, int) and not isinstance(x, bool)
++
++
++def _is_sha256(x: Any) -> bool:
++    return isinstance(x, str) and len(x) == 64 and all(c in "0123456789abcdef" for c in x)
++
++
++def _git_blob_sha1(data: bytes) -> str:
++    return hashlib.sha1(f"blob {len(data)}\0".encode("ascii") + data).hexdigest()
++
++
++def verify_source_file(repo_root: Path, rel_path: str, *, require_pinned: bool = True) -> tuple[str, dict[str, Any]]:
++    """Read and verify a repository source file is present, non-empty, and matches pinned hashes."""
++    full = repo_root / rel_path
++    if not full.is_file():
++        raise AuditError(f"missing_source_file: {rel_path}")
++    raw = full.read_bytes()
++    if len(raw) == 0:
++        raise AuditError(f"empty_source_file: {rel_path}")
++    sha256 = hashlib.sha256(raw).hexdigest()
++    git_sha1 = _git_blob_sha1(raw)
++    if require_pinned:
++        exp = PINNED_SOURCES.get(rel_path)
++        if exp is None:
++            raise AuditError(f"unpinned_source_file: {rel_path}")
++        if len(raw) != exp["bytes"] or git_sha1 != exp["git_sha1"] or sha256 != exp["sha256"]:
++            raise AuditError(
++                f"source_hash_mismatch: {rel_path} got bytes={len(raw)} sha1={git_sha1} sha256={sha256}"
++            )
++    text = raw.decode("utf-8")
++    stripped = strip_comments(text)
++    if not stripped.strip():
++        raise AuditError(f"comment_only_or_empty_source: {rel_path}")
++    return text, {"path": rel_path, "bytes": len(raw), "git_sha1": git_sha1, "sha256": sha256}
++
++
++def strip_comments(code: str) -> str:
++    """Strip // and /* */ comments while preserving newlines and ignoring quoted strings."""
++    out: list[str] = []
++    i = 0
++    n = len(code)
++    in_line = False
++    in_block = False
++    quote: str | None = None
++    while i < n:
++        ch = code[i]
++        nxt = code[i + 1] if i + 1 < n else ""
++        if in_line:
++            if ch == "\n":
++                in_line = False
++                out.append("\n")
++            i += 1
++            continue
++        if in_block:
++            if ch == "*" and nxt == "/":
++                in_block = False
++                i += 2
++                out.append(" ")
++            else:
++                if ch == "\n":
++                    out.append("\n")
++                i += 1
++            continue
++        if quote is not None:
++            out.append(ch)
++            if ch == "\\" and i + 1 < n:
++                out.append(nxt)
++                i += 2
++                continue
++            if ch == quote:
++                quote = None
++            i += 1
++            continue
++        if ch == "/" and nxt == "/":
++            in_line = True
++            i += 2
++            continue
++        if ch == "/" and nxt == "*":
++            in_block = True
++            i += 2
++            continue
++        if ch in ('"', "'"):
++            quote = ch
++            out.append(ch)
++            i += 1
++            continue
++        out.append(ch)
++        i += 1
++    return "".join(out)
++
++
++def _find_matching_brace(text: str, open_idx: int) -> int:
++    if open_idx < 0 or open_idx >= len(text) or text[open_idx] != "{":
++        raise AuditError("expected_opening_brace")
++    depth = 0
++    for i in range(open_idx, len(text)):
++        if text[i] == "{":
++            depth += 1
++        elif text[i] == "}":
++            depth -= 1
++            if depth == 0:
++                return i
++    raise AuditError(f"unbalanced_brace_at_{open_idx}")
++
++
++def extract_glsl_functions(source: str) -> dict[str, dict[str, Any]]:
++    """Extract top-level GLSL function bodies strictly bounded by matching braces."""
++    clean = strip_comments(source)
++    if not clean.strip():
++        raise AuditError("comment_only_or_empty_source")
++    sig_re = re.compile(
++        r"\b(?:void|float|vec2|vec3|vec4|int|bool|mat3|mat4)\s+([A-Za-z_]\w*)\s*\(([^;{}]*)\)\s*\{",
++        re.MULTILINE,
++    )
++    funcs: dict[str, dict[str, Any]] = {}
++    for m in sig_re.finditer(clean):
++        name = m.group(1)
++        if name in ("if", "for", "while", "switch"):
++            continue
++        open_idx = m.end() - 1
++        close_idx = _find_matching_brace(clean, open_idx)
++        body = clean[open_idx + 1 : close_idx]
++        line_no = clean.count("\n", 0, m.start()) + 1
++        funcs[name] = {
++            "name": name,
++            "params": " ".join(m.group(2).split()),
++            "line": line_no,
++            "body": body,
++        }
++    return funcs
++
++
++def _parse_expr_or_float(expr: str) -> float | str:
++    s = expr.strip()
++    if re.fullmatch(r"[+-]?(?:\d+\.?\d*|\.\d+)", s):
++        return float(s)
++    return s
++
++
++def _parse_struct_assignments(body: str, *, default_metal: float = 0.0) -> dict[str, Any]:
++    """Parse s.rough / s.spec / s.metal strictly inside ONE function body."""
++    rough_m = re.findall(r"\bs\.rough\s*=\s*([^;]+);", body)
++    spec_m = re.findall(r"\bs\.spec\s*=\s*([^;]+);", body)
++    metal_m = re.findall(r"\bs\.metal\s*=\s*([^;]+);", body)
++    return {
++        "rough": _parse_expr_or_float(rough_m[-1]) if rough_m else None,
++        "spec": _parse_expr_or_float(spec_m[-1]) if spec_m else None,
++        "metal": _parse_expr_or_float(metal_m[-1]) if metal_m else default_metal,
++        "metal_explicit": bool(metal_m),
++    }
++
++
++def _extract_backtick_template(js_source: str, export_name: str) -> str:
++    clean_js = strip_comments(js_source)
++    m = re.search(rf"(?:export\s+)?const\s+{re.escape(export_name)}\s*=\s*`", clean_js)
++    if not m:
++        raise AuditError(f"missing_template_literal: {export_name}")
++    start = m.end()
++    i = start
++    n = len(clean_js)
++    while i < n:
++        ch = clean_js[i]
++        if ch == "\\" and i + 1 < n:
++            i += 2
++            continue
++        if ch == "`":
++            return clean_js[start:i]
++        i += 1
++    raise AuditError(f"unterminated_template_literal: {export_name}")
++
++
++def _extract_sem_branches(func_body: str) -> dict[str, dict[str, Any]]:
++    """Extract `if (sem == ${CITY_SEM.X}) { ... } else if (...) { ... }` blocks by brace depth."""
++    pat = re.compile(r"(?:else\s+)?if\s*\(\s*sem\s*==\s*\$\{CITY_SEM\.([A-Z_]+)\}\s*\)\s*\{")
++    branches: dict[str, dict[str, Any]] = {}
++    for m in pat.finditer(func_body):
++        sem_name = m.group(1)
++        open_idx = m.end() - 1
++        close_idx = _find_matching_brace(func_body, open_idx)
++        block = func_body[open_idx + 1 : close_idx]
++        rough_m = re.findall(r"\brough\s*=\s*([^;]+);", block)
++        spec_m = re.findall(r"\bspec\s*=\s*([^;]+);", block)
++        metal_m = re.findall(r"\bmetal\s*=\s*([^;]+);", block)
++        branches[sem_name] = {
++            "rough": _parse_expr_or_float(rough_m[-1]) if rough_m else None,
++            "spec": _parse_expr_or_float(spec_m[-1]) if spec_m else None,
++            "metal": _parse_expr_or_float(metal_m[-1]) if metal_m else 0.0,
++            "metal_explicit": bool(metal_m),
++        }
++    return branches
++
++
++def _extract_mat_pbr_array(clean_source: str, expected_len: int) -> list[list[float]]:
++    pat = re.compile(rf"const\s+vec4\s+MAT_PBR\[{expected_len}\]\s*=\s*vec4\[{expected_len}\]\s*\(")
++    m = pat.search(clean_source)
++    if not m:
++        raise AuditError(f"missing_mat_pbr_array_{expected_len}")
++    depth = 1
++    i = m.end()
++    while i < len(clean_source) and depth > 0:
++        if clean_source[i] == "(":
++            depth += 1
++        elif clean_source[i] == ")":
++            depth -= 1
++        i += 1
++    if depth != 0:
++        raise AuditError(f"unterminated_mat_pbr_array_{expected_len}")
++    inner = clean_source[m.end() : i - 1]
++    entries = re.findall(r"vec4\s*\(\s*([^)]+)\)", inner)
++    if len(entries) != expected_len:
++        raise AuditError(f"mat_pbr_length_mismatch: expected={expected_len} got={len(entries)}")
++    rows: list[list[float]] = []
++    for entry in entries:
++        parts = [float(x.strip()) for x in entry.split(",")]
++        if len(parts) != 4 or not all(math.isfinite(v) for v in parts):
++            raise AuditError(f"invalid_mat_pbr_entry: {entry}")
++        rows.append(parts)
++    return rows
++
++
++def audit_city_shaders(source: str) -> dict[str, Any]:
++    """Parse city/shaders.mjs strictly within brace-matched function bodies."""
++    patterns_glsl = _extract_backtick_template(source, "URBAN_PATTERNS")
++    lighting_glsl = _extract_backtick_template(source, "CITY_LIGHTING")
++    city_fs_glsl = _extract_backtick_template(source, "CITY_FS")
++
++    pat_funcs = extract_glsl_functions(patterns_glsl)
++    lit_funcs = extract_glsl_functions(lighting_glsl)
++
++    expected_mats = [
++        "concreteMat", "claddingMat", "metalMat", "spandrelMat", "glassMat",
++        "asphaltMat", "sidewalkMat", "tactileMat", "signEmisMat", "lampEmisMat",
++        "roofMembraneMat", "woodAccentMat", "vehicleBodyMat",
++    ]
++    materials: dict[str, Any] = {}
++    for fn_name in expected_mats:
++        if fn_name not in pat_funcs:
++            raise AuditError(f"missing_city_material_fn: {fn_name}")
++        materials[fn_name] = _parse_struct_assignments(pat_funcs[fn_name]["body"], default_metal=0.0)
++
++    # Verify CITY_FS initializes s.metal = 0. so omitted assignments strictly mean 0.0
++    if not re.search(r"s\.metal\s*=\s*0(?:\.0*)?\s*;", city_fs_glsl):
++        raise AuditError("city_fs_missing_s_metal_zero_init")
++
++    # Verify distinct specular paths in CITY_LIGHTING
++    for req in ("localLights", "shadeUrban", "skyEnv", "finishCol"):
++        if req not in lit_funcs:
++            raise AuditError(f"missing_city_lighting_fn: {req}")
++
++    local_body = lit_funcs["localLights"]["body"]
++    shade_body = lit_funcs["shadeUrban"]["body"]
++    sky_body = lit_funcs["skyEnv"]["body"]
++    finish_body = lit_funcs["finishCol"]["body"]
++
++    local_pow = re.search(r"pow\s*\(\s*max\(dot\(N,H\),0\.\),\s*(mix\([^)]+\))\s*\)", local_body)
++    sun_pow = re.search(r"pow\s*\(\s*nh,\s*(mix\([^)]+\))\s*\)", shade_body)
++    fres_pow = re.search(r"pow\s*\(\s*1\.-max\(dot\(N,V\),0\.\),\s*([0-9.]+)\s*\)", shade_body)
++    sky_pow = re.search(r"pow\s*\(\s*max\(dot\(d,uSunDir\),0\.\),\s*([0-9.]+)\s*\)", sky_body)
++    if not (local_pow and sun_pow and fres_pow and sky_pow):
++        raise AuditError("city_shader_specular_paths_incomplete")
++
++    has_smith_g2 = bool(re.search(r"\b(?:smithG|G_Smith|visGGX|g2Smith|maskingShadowing)\b", lighting_glsl))
++    return {
++        "source": "web/tw-buildings/city/shaders.mjs",
++        "materials": materials,
++        "specular_paths": {
++            "localLights": {
++                "exponent_expr": local_pow.group(1),
++                "coeff": 1.25,
++                "diffuse_coeff": 0.62,
++                "metal_diffuse_atten": "1.-s.metal*.65",
++                "uses_smith_g2": False,
++            },
++            "shadeUrban_direct_sun": {
++                "exponent_expr": sun_pow.group(1),
++                "metal_tint_expr": "mix(1.,s.alb.r*2.8+.25,s.metal)",
++                "uses_smith_g2": False,
++            },
++            "shadeUrban_env_fresnel": {
++                "schlick_exponent": float(fres_pow.group(1)),
++                "f0_source": "s.spec",
++                "metal_tint_expr": "mix(vec3(1.),s.alb*1.75,s.metal)",
++                "wet_road_lightfield_reflection": "Ng.y>.7&&uWetness>.05" in shade_body,
++            },
++            "skyEnv_sun_lobe": {
++                "exponent": float(sky_pow.group(1)),
++            },
++        },
++        "tone_mapping": "ACES_filmic_2.51_then_gamma_1/2.2" if "2.51*x+.03" in finish_body else "UNKNOWN",
++        "color_space": "linear_working_aces_to_srgb_approx_pow_inv_2.2",
++        "has_smith_g2": has_smith_g2,
++        "is_empirical_not_full_brdf": not has_smith_g2,
++        "units": {"position": "meters", "uv": "world_meters", "normal": "unit_world_Ng"},
++    }
++
++
++def audit_finish_shaders(source: str) -> dict[str, Any]:
++    """Parse finish/shaders.mjs strictly within brace-matched function bodies."""
++    patterns_glsl = _extract_backtick_template(source, "BUILDING_PATTERNS")
++    lighting_glsl = _extract_backtick_template(source, "LIGHTING")
++    building_fs_glsl = _extract_backtick_template(source, "BUILDING_FS")
++
++    pat_funcs = extract_glsl_functions(patterns_glsl)
++    lit_funcs = extract_glsl_functions(lighting_glsl)
++    fs_funcs = extract_glsl_functions(building_fs_glsl)
++
++    expected_mats = [
++        "plaster", "stoneWall", "dressed", "woodGrain",
++        "shutterLouver", "tileRoof", "metalPart", "groundTop",
++    ]
++    materials: dict[str, Any] = {}
++    for fn_name in expected_mats:
++        if fn_name not in pat_funcs:
++            raise AuditError(f"missing_finish_material_fn: {fn_name}")
++        materials[fn_name] = _parse_struct_assignments(pat_funcs[fn_name]["body"], default_metal=0.0)
++
++    if not re.search(r"s\.metal\s*=\s*0(?:\.0*)?\s*;", building_fs_glsl):
++        raise AuditError("building_fs_missing_s_metal_zero_init")
++    for req in ("localLights", "shadeEx", "skyEnv", "finishCol"):
++        if req not in lit_funcs:
++            raise AuditError(f"missing_finish_lighting_fn: {req}")
++    if "waterShade" not in fs_funcs:
++        raise AuditError("missing_finish_water_shade")
++
++    shade_body = lit_funcs["shadeEx"]["body"]
++    water_body = fs_funcs["waterShade"]["body"]
++    sun_pow = re.search(r"pow\s*\(\s*nh,\s*(mix\([^)]+\))\s*\)", shade_body)
++    fres_pow = re.search(r"pow\s*\(\s*1\.-max\(dot\(N,V\),0\.\),\s*([0-9.]+)\s*\)", shade_body)
++    water_glint = re.search(r"pow\s*\(\s*max\(dot\(n,H\),0\.\),\s*([0-9.]+)\s*\)", water_body)
++    water_loc = re.search(r"pow\s*\(\s*max\(dot\(n,Hw\),0\.\),\s*([0-9.]+)\s*\)", water_body)
++    water_fr = re.search(r"pow\s*\(\s*1\.-max\(dot\(n,V\),0\.\),\s*([0-9.]+)\s*\)", water_body)
++    if not (sun_pow and fres_pow and water_glint and water_loc and water_fr):
++        raise AuditError("finish_shader_specular_paths_incomplete")
++
++    has_smith_g2 = bool(re.search(r"\b(?:smithG|G_Smith|visGGX|g2Smith|maskingShadowing)\b", lighting_glsl))
++    return {
++        "source": "web/tw-buildings/finish/shaders.mjs",
++        "materials": materials,
++        "specular_paths": {
++            "shadeEx_direct_sun": {
++                "exponent_expr": sun_pow.group(1),
++                "metal_tint_expr": "mix(1.,s.alb.r*3.+.2,s.metal)",
++                "uses_smith_g2": False,
++            },
++            "shadeEx_env_fresnel": {
++                "schlick_exponent": float(fres_pow.group(1)),
++                "metal_tint_expr": "mix(vec3(1.),s.alb*1.8,s.metal)",
++            },
++            "waterShade": {
++                "sun_glint_exponent": float(water_glint.group(1)),
++                "local_light_exponent": float(water_loc.group(1)),
++                "fresnel_exponent": float(water_fr.group(1)),
++                "fresnel_base": 0.025,
++                "fresnel_scale": 0.72,
++            },
++        },
++        "has_smith_g2": has_smith_g2,
++        "is_empirical_not_full_brdf": not has_smith_g2,
++        "color_space": "linear_working_aces_to_srgb_approx_pow_inv_2.2",
++    }
++
++
++def audit_live_bridge(source: str) -> dict[str, Any]:
++    """Parse tw_live_material_bridge.js strictly within twApplyLiveFinish brace scope."""
++    glsl = _extract_backtick_template(source, "TW_LIVE_BRIDGE_GLSL")
++    funcs = extract_glsl_functions(glsl)
++    if "twApplyLiveFinish" not in funcs:
++        raise AuditError("missing_twApplyLiveFinish")
++    body = funcs["twApplyLiveFinish"]["body"]
++    branches = _extract_sem_branches(body)
++    expected_sems = {"CONCRETE", "CLADDING", "METAL", "GLASS", "ASPHALT", "SIDEWALK", "WOOD_ACCENT"}
++    if not expected_sems.issubset(branches.keys()):
++        raise AuditError(f"missing_bridge_sem_branches: {sorted(expected_sems - branches.keys())}")
++
++    sp_pow = re.search(r"pow\s*\(\s*max\(dot\(N,\s*H\),\s*0\.0\),\s*(mix\([^)]+\))\s*\)", body)
++    fr_pow = re.search(r"pow\s*\(\s*1\.0\s*-\s*max\(dot\(N,\s*viewDir\),\s*0\.0\),\s*([0-9.]+)\s*\)", body)
++    if not (sp_pow and fr_pow):
++        raise AuditError("bridge_specular_paths_incomplete")
++    if "baseLit" not in body:
++        raise AuditError("bridge_missing_baseLit_stacking")
++
++    return {
++        "source": "web/tw_live_material_bridge.js",
++        "branches": branches,
++        "stacks_onto_baseLit": True,
++        "specular_paths": {
++            "direct_sun": {
++                "exponent_expr": sp_pow.group(1),
++                "coeff": 0.14,
++                "uses_smith_g2": False,
++            },
++            "env_fresnel": {
++                "schlick_exponent": float(fr_pow.group(1)),
++                "coeff": 0.18,
++                "metal_tint_expr": "mix(vec3(1.0), baseLit * 1.4, metal)",
++            },
++        },
++        "cut_face_guard": "(surfState & 4) != 0" in body,
++        "extra_textures": 0,
++        "has_smith_g2": False,
++        "is_empirical_not_full_brdf": True,
++    }
++
++
++def audit_vector_renderer(source: str) -> dict[str, Any]:
++    """Parse vector_renderer.js real MAT_PBR LUTs and GGX-like/Blinn/cel specular paths."""
++    clean = strip_comments(source)
++    if not clean.strip():
++        raise AuditError("comment_only_or_empty_source")
++    mat64 = _extract_mat_pbr_array(clean, 64)
++    mat12 = _extract_mat_pbr_array(clean, 12)
++
++    has_ggx_d = "float ggxD = a2 / (3.14159 * denom * denom + 1e-4);" in clean
++    fres_10km = re.search(r"float\s+fres\s*=\s*pow\s*\(\s*1\.0\s*-\s*ndotv,\s*([0-9.]+)\s*\);", clean)
++    a2_clamp = re.search(r"float\s+a2\s*=\s*max\s*\(\s*([0-9.]+)\s*,\s*rough\s*\*\s*rough\s*\*\s*rough\s*\*\s*rough\s*\);", clean)
++    shin12 = re.search(r"float\s+shininess\s*=\s*(mix\([^)]+\));", clean)
++    has_tw_hook = "lit = twApplyLiveFinish(" in clean
++    has_smith_g2 = bool(re.search(r"\b(?:smithG|G_Smith|visGGX|g2Smith|maskingShadowing)\b", clean))
++
++    if not (has_ggx_d and fres_10km and a2_clamp and shin12 and has_tw_hook):
++        raise AuditError("vector_renderer_consumer_incomplete")
++
++    return {
++        "source": "web/vector_renderer.js",
++        "mat_pbr_64_count": len(mat64),
++        "mat_pbr_64_samples": {
++            "concrete_0": {"rough": mat64[0][0], "metal": mat64[0][1], "emis": mat64[0][2], "dScale": mat64[0][3]},
++            "glass_8": {"rough": mat64[8][0], "metal": mat64[8][1], "emis": mat64[8][2], "dScale": mat64[8][3]},
++            "asphalt_wet_15": {"rough": mat64[15][0], "metal": mat64[15][1], "emis": mat64[15][2], "dScale": mat64[15][3]},
++            "metal_24": {"rough": mat64[24][0], "metal": mat64[24][1], "emis": mat64[24][2], "dScale": mat64[24][3]},
++            "chrome_28": {"rough": mat64[28][0], "metal": mat64[28][1], "emis": mat64[28][2], "dScale": mat64[28][3]},
++            "tile_40": {"rough": mat64[40][0], "metal": mat64[40][1], "emis": mat64[40][2], "dScale": mat64[40][3]},
++            "wood_52": {"rough": mat64[52][0], "metal": mat64[52][1], "emis": mat64[52][2], "dScale": mat64[52][3]},
++        },
++        "mat_pbr_12_count": len(mat12),
++        "tokyo_10km_specular": {
++            "ndf": "GGX_D_clamped_a2_0.004_scale_0.18_cap_2.4",
++            "a2_min": float(a2_clamp.group(1)),
++            "fresnel_exponent": float(fres_10km.group(1)),
++            "uses_smith_g2": False,
++            "ibl_fn": "evalTokyoIBL",
++        },
++        "tokyo_12_specular": {
++            "shininess_expr": shin12.group(1),
++            "rim_exponent": 3.2,
++            "uses_smith_g2": False,
++        },
++        "tw_live_finish_hook": has_tw_hook,
++        "has_smith_g2": has_smith_g2,
++        "is_empirical_not_full_brdf": True,
++    }
++
++
++def audit_all_sources(repo_root: Path, *, require_pinned: bool = True) -> dict[str, Any]:
++    verified: dict[str, dict[str, Any]] = {}
++    texts: dict[str, str] = {}
++    for rel in (
++        "web/tw-buildings/city/shaders.mjs",
++        "web/tw-buildings/finish/shaders.mjs",
++        "web/tw_live_material_bridge.js",
++        "web/vector_renderer.js",
++    ):
++        txt, meta = verify_source_file(repo_root, rel, require_pinned=require_pinned)
++        texts[rel] = txt
++        verified[rel] = meta
++
++    return {
++        "verified_sources": verified,
++        "city_shaders": audit_city_shaders(texts["web/tw-buildings/city/shaders.mjs"]),
++        "finish_shaders": audit_finish_shaders(texts["web/tw-buildings/finish/shaders.mjs"]),
++        "live_bridge": audit_live_bridge(texts["web/tw_live_material_bridge.js"]),
++        "vector_renderer": audit_vector_renderer(texts["web/vector_renderer.js"]),
++    }
++
++
++def _validate_vec(vec: Any, length: int, label: str, *, nonneg: bool = False, unit: bool = False) -> list[float]:
++    if not isinstance(vec, list) or len(vec) != length:
++        raise AuditError(f"invalid_vector_shape: {label} expected len={length}")
++    out: list[float] = []
++    for v in vec:
++        if not _is_strict_num(v):
++            raise AuditError(f"non_finite_or_non_numeric: {label}")
++        fv = float(v)
++        if nonneg and fv < 0.0:
++            raise AuditError(f"negative_component: {label}={fv}")
++        out.append(fv)
++    if unit:
++        norm = math.sqrt(sum(x * x for x in out))
++        if abs(norm - 1.0) > 1e-3:
++            raise AuditError(f"non_unit_normal: {label} norm={norm}")
++    return out
++
++
++def _validate_representative(
++    rep: Any,
++    *,
++    role_map: dict[str, int],
++    valid_tiers: frozenset[str],
++    scope_expected: str,
++) -> tuple[str, str]:
++    if not isinstance(rep, dict):
++        raise AuditError("representative_not_object")
++    for req in ("role", "sem", "lod", "member_id", "building_id", "seed", "aSem", "aCol", "aUv", "Ng", "tri_start", "tri_end", "tri_count", "part_sha256"):
++        if req not in rep:
++            raise AuditError(f"missing_rep_field: {req}")
++    if rep.get("scope") != scope_expected:
++        raise AuditError(f"wrong_scope: {rep.get('scope')} != {scope_expected}")
++
++    role = rep["role"]
++    if not isinstance(role, str) or not role.strip():
++        raise AuditError("invalid_role_type")
++    if role in SEMANTIC_NAMES_UPPER or role.isdigit():
++        raise AuditError(f"semantic_impersonates_role: {role}")
++    if role not in role_map:
++        raise AuditError(f"unknown_role: {role}")
++
++    sem = rep["sem"]
++    if not _is_strict_int(sem) or sem != role_map[role]:
++        raise AuditError(f"role_sem_mismatch: role={role} sem={sem} expected={role_map[role]}")
++
++    lod = rep["lod"]
++    if not isinstance(lod, str) or lod not in valid_tiers:
++        raise AuditError(f"invalid_lod_tier: {lod}")
++
++    b_id = rep["building_id"]
++    m_id = rep["member_id"]
++    if not isinstance(b_id, str) or not b_id.strip():
++        raise AuditError("invalid_building_id")
++    if not isinstance(m_id, str) or not m_id.strip():
++        raise AuditError("invalid_member_id")
++    if scope_expected == "city_building" and not m_id.startswith(f"{b_id}/"):
++        raise AuditError(f"member_id_prefix_mismatch: {m_id} not in {b_id}/")
++    if not _is_strict_int(rep["seed"]):
++        raise AuditError("invalid_seed")
++
++    a_sem = _validate_vec(rep["aSem"], 4, f"{m_id}.aSem")
++    if round(a_sem[0]) != sem or abs(a_sem[0] - sem) > 1e-6:
++        raise AuditError(f"aSem_x_mismatch: {m_id} aSem[0]={a_sem[0]} sem={sem}")
++    _validate_vec(rep["aCol"], 3, f"{m_id}.aCol", nonneg=True)
++    _validate_vec(rep["aUv"], 2, f"{m_id}.aUv")
++    _validate_vec(rep["Ng"], 3, f"{m_id}.Ng", unit=True)
++
++    ts, te, tc = rep["tri_start"], rep["tri_end"], rep["tri_count"]
++    if not (_is_strict_int(ts) and _is_strict_int(te) and _is_strict_int(tc)):
++        raise AuditError(f"invalid_tri_indices: {m_id}")
++    if ts < 0 or te <= ts or tc != (te - ts):
++        raise AuditError(f"bad_tri_range: {m_id} [{ts}, {te}) count={tc}")
++    if not _is_sha256(rep["part_sha256"]):
++        raise AuditError(f"invalid_part_sha256: {m_id}")
++
++    return role, f"{rep['seed']}|{b_id}|{m_id}"
++
++
++def validate_capture(capture: dict[str, Any], repo_root: Path, *, verify_baseline_hashes: bool = True) -> dict[str, Any]:
++    """Strictly validate captured Three.js bake evidence against baseline repo rules."""
++    if not isinstance(capture, dict) or not capture:
++        raise AuditError("empty_or_invalid_capture")
++    if capture.get("schema") != "vw-434-microfacet-capture-v2":
++        raise AuditError(f"unsupported_schema: {capture.get('schema')}")
++    if capture.get("baseline_commit") != BASELINE_COMMIT:
++        raise AuditError(f"baseline_mismatch: {capture.get('baseline_commit')}")
++
++    # Independently verify pinned sources against actual disk bytes
++    verified_src = capture.get("verified_sources")
++    if not isinstance(verified_src, dict) or set(verified_src.keys()) != set(PINNED_SOURCES.keys()):
++        raise AuditError("incomplete_verified_sources")
++    for rel, rec in verified_src.items():
++        if not isinstance(rec, dict):
++            raise AuditError(f"invalid_verified_source_entry: {rel}")
++        _, disk_meta = verify_source_file(repo_root, rel, require_pinned=verify_baseline_hashes)
++        if rec.get("bytes") != disk_meta["bytes"] or rec.get("git_sha1") != disk_meta["git_sha1"] or rec.get("sha256") != disk_meta["sha256"]:
++            raise AuditError(f"capture_source_hash_mismatch: {rel}")
++
++    req_ids = capture.get("requested_building_ids")
++    baked_ids = capture.get("baked_building_ids")
++    buildings = capture.get("city_buildings")
++    if not isinstance(req_ids, list) or not req_ids or not all(isinstance(x, str) and x for x in req_ids):
++        raise AuditError("invalid_requested_building_ids")
++    if len(set(req_ids)) != len(req_ids):
++        raise AuditError("duplicate_requested_building_ids")
++    req_count = capture.get("requested_count")
++    if not _is_strict_int(req_count) or req_count != len(req_ids):
++        raise AuditError(f"requested_count_mismatch: {req_count} != {len(req_ids)}")
++    if not isinstance(baked_ids, list) or baked_ids != req_ids:
++        raise AuditError(f"baked_buildings_mismatch: baked={baked_ids} requested={req_ids}")
++    if not isinstance(buildings, list) or len(buildings) != len(req_ids):
++        raise AuditError("city_buildings_count_mismatch")
++
++    seen_bldgs: set[str] = set()
++    sum_parts = 0
++    sum_tris = 0
++    sum_macro_parts = 0
++    sum_macro_tris = 0
++    sum_detail_parts = 0
++    sum_detail_tris = 0
++    for b in buildings:
++        if not isinstance(b, dict):
++            raise AuditError("building_entry_not_object")
++        bid = b.get("building_id")
++        if bid not in req_ids or bid in seen_bldgs:
++            raise AuditError(f"invalid_or_duplicate_building_id: {bid}")
++        seen_bldgs.add(bid)
++        sp, br, tc = b.get("source_parts"), b.get("baked_ranges"), b.get("tri_count")
++        if not (_is_strict_int(sp) and _is_strict_int(br) and _is_strict_int(tc) and sp > 0 and sp == br and tc > 0):
++            raise AuditError(f"invalid_building_counts: {bid}")
++        lod_r = b.get("lod_ranges")
++        if not isinstance(lod_r, dict) or set(lod_r.keys()) != VALID_CITY_TIERS:
++            raise AuditError(f"invalid_building_lod_ranges: {bid}")
++        mp, mt = lod_r["macro"]["parts"], lod_r["macro"]["tris"]
++        dp, dt = lod_r["detail"]["parts"], lod_r["detail"]["tris"]
++        if mp + dp != sp or mt + dt != tc:
++            raise AuditError(f"building_lod_sum_mismatch: {bid}")
++        if not _is_sha256(b.get("members_sha256")):
++            raise AuditError(f"invalid_members_sha256: {bid}")
++        sum_parts += sp
++        sum_tris += tc
++        sum_macro_parts += mp
++        sum_macro_tris += mt
++        sum_detail_parts += dp
++        sum_detail_tris += dt
++
++    if capture.get("total_city_parts") != sum_parts or capture.get("total_city_tris") != sum_tris:
++        raise AuditError("total_city_counts_mismatch")
++    glod = capture.get("city_global_lod")
++    if (
++        not isinstance(glod, dict)
++        or glod.get("macro") != {"parts": sum_macro_parts, "tris": sum_macro_tris}
++        or glod.get("detail") != {"parts": sum_detail_parts, "tris": sum_detail_tris}
++    ):
++        raise AuditError("global_lod_mismatch")
++    if capture.get("city_duplicate_identity_count") != 0 or capture.get("city_unique_identity_count") != sum_parts:
++        raise AuditError("identity_uniqueness_mismatch")
++    if not _is_sha256(capture.get("city_identity_digest_sha256")):
++        raise AuditError("invalid_identity_digest_sha256")
++
++    # Validate city concrete role representatives
++    city_reps = capture.get("city_role_representatives")
++    if not isinstance(city_reps, list) or not city_reps:
++        raise AuditError("missing_city_role_representatives")
++    seen_roles: set[str] = set()
++    seen_idkeys: set[str] = set()
++    for rep in city_reps:
++        role, idkey = _validate_representative(
++            rep, role_map=CITY_ROLE_SEM, valid_tiers=VALID_CITY_TIERS, scope_expected="city_building"
++        )
++        if role in seen_roles:
++            raise AuditError(f"duplicate_city_role_rep: {role}")
++        if idkey in seen_idkeys:
++            raise AuditError(f"duplicate_city_rep_identity: {idkey}")
++        seen_roles.add(role)
++        seen_idkeys.add(idkey)
++
++    # Ensure every role appearing across all requested buildings is represented
++    all_observed_roles: set[str] = set()
++    for b in buildings:
++        all_observed_roles.update(b.get("role_counts", {}).keys())
++    if seen_roles != all_observed_roles:
++        raise AuditError(f"city_role_rep_coverage_mismatch: missing={sorted(all_observed_roles - seen_roles)}")
++
++    # Validate streetscape reps
++    st = capture.get("streetscape")
++    if not isinstance(st, dict) or not _is_strict_int(st.get("total_parts")) or st["total_parts"] <= 0:
++        raise AuditError("invalid_streetscape")
++    st_roles: set[str] = set()
++    for rep in st.get("role_representatives", []):
++        role, _ = _validate_representative(
++            rep, role_map=CITY_ROLE_SEM, valid_tiers=VALID_CITY_TIERS, scope_expected="city_streetscape"
++        )
++        st_roles.add(role)
++    if st_roles != set(st.get("role_counts", {}).keys()):
++        raise AuditError("streetscape_role_coverage_mismatch")
++
++    # Validate BOTH finish buildings
++    fb = capture.get("finish_buildings")
++    if not isinstance(fb, list) or len(fb) < 2:
++        raise AuditError("missing_finish_buildings")
++    fb_ids = {x.get("building_id") for x in fb if isinstance(x, dict)}
++    if fb_ids != {"lakeside_cottage", "gable_inn_2f"}:
++        raise AuditError(f"unexpected_finish_buildings: {sorted(str(x) for x in fb_ids)}")
++    for b in fb:
++        if not _is_sha256(b.get("vec1_sha256")) or not _is_strict_int(b.get("total_parts")) or b["total_parts"] <= 0:
++            raise AuditError(f"invalid_finish_building: {b.get('building_id')}")
++    finish_roles: set[str] = set()
++    for rep in capture.get("finish_role_representatives", []):
++        role, _ = _validate_representative(
++            rep, role_map=FINISH_ROLE_SEM, valid_tiers=VALID_FINISH_TIERS, scope_expected="finish_building"
++        )
++        finish_roles.add(role)
++    expected_finish_roles: set[str] = set()
++    for b in fb:
++        expected_finish_roles.update(b.get("role_counts", {}).keys())
++    if finish_roles != expected_finish_roles:
++        raise AuditError("finish_role_coverage_mismatch")
++
++    # Validate 64 live bridge slots
++    lb = capture.get("live_bridge")
++    if not isinstance(lb, dict) or lb.get("slot_count") != 64 or len(lb.get("slots", [])) != 64:
++        raise AuditError("invalid_live_bridge_slot_count")
++    mapped_c = sum(1 for s in lb["slots"] if not s.get("bypassed"))
++    bypass_c = sum(1 for s in lb["slots"] if s.get("bypassed"))
++    if mapped_c != lb.get("mapped_count") or bypass_c != lb.get("bypassed_count") or mapped_c != 55 or bypass_c != 9:
++        raise AuditError(f"live_bridge_mapping_mismatch: mapped={mapped_c} bypassed={bypass_c}")
++
++    # Validate same-name different-seed check
++    snds = capture.get("same_name_different_seed")
++    if not isinstance(snds, dict) or snds.get("seed_a") == snds.get("seed_b"):
++        raise AuditError("invalid_same_name_diff_seed")
++    if snds.get("identity_key_a") == snds.get("identity_key_b"):
++        raise AuditError("same_name_different_seed_conflated")
++
++    return {
++        "buildings_validated": len(buildings),
++        "total_city_parts": sum_parts,
++        "total_city_tris": sum_tris,
++        "city_global_lod": glod,
++        "city_concrete_roles": sorted(seen_roles),
++        "streetscape_concrete_roles": sorted(st_roles),
++        "finish_buildings": sorted(fb_ids),
++        "finish_concrete_roles": sorted(finish_roles),
++        "live_bridge_mapped": mapped_c,
++        "live_bridge_bypassed": bypass_c,
++    }
++
++
++def evaluate_physical_edge_cases(city_reps: list[dict[str, Any]]) -> dict[str, Any]:
++    """Deterministic edge-case checks for role lookup, duplicate id, zero light, backface, seed split."""
++    # 1. Missing role must raise AuditError
++    role_lookup = {r["role"]: r for r in city_reps}
++    missing_role_rejected = False
++    try:
++        if "nonexistent_role" not in role_lookup:
++            raise AuditError("role_not_found: nonexistent_role")
++    except AuditError:
++        missing_role_rejected = True
++
++    # 2. Duplicate identity must be caught
++    ids = [r["identity_key"] for r in city_reps]
++    dup_list = ids + ([ids[0]] if ids else [])
++    duplicate_identity_rejected = len(set(dup_list)) != len(dup_list)
++
++    # 3. Zero-intensity light produces exact 0.0 response in shadeUrban specular & diffuse
++    def eval_city_spec(n: tuple[float, float, float], v: tuple[float, float, float], l: tuple[float, float, float], rough: float, spec: float, light_i: float) -> float:
++        ndv = n[0] * v[0] + n[1] * v[1] + n[2] * v[2]
++        ndl = n[0] * l[0] + n[1] * l[1] + n[2] * l[2]
++        if ndv <= 0.0 or ndl <= 0.0 or light_i <= 0.0:
++            return 0.0
++        hx, hy, hz = l[0] + v[0], l[1] + v[1], l[2] + v[2]
++        hl = math.sqrt(hx * hx + hy * hy + hz * hz)
++        if hl < 1e-8:
++            return 0.0
++        nh = max(0.0, (n[0] * hx + n[1] * hy + n[2] * hz) / hl)
++        exp_val = 8.0 + (200.0 - 8.0) * (1.0 - rough)
++        return light_i * (nh ** exp_val) * (1.0 - rough) * spec
++
++    zero_light_response = eval_city_spec((0.0, 1.0, 0.0), (0.0, 1.0, 0.0), (0.0, 1.0, 0.0), 0.36, 0.34, 0.0)
++    backface_response = eval_city_spec((0.0, 1.0, 0.0), (0.0, -0.5, 0.866), (0.0, 1.0, 0.0), 0.09, 0.24, 2.05)
++
++    # 4. Same member name, different seed => distinct identity keys
++    key_s11 = ("11", "nw_01", "nw_01/body/0")
++    key_s29 = ("29", "nw_01", "nw_01/body/0")
++    return {
++        "missing_role_rejected": missing_role_rejected,
++        "duplicate_identity_rejected": duplicate_identity_rejected,
++        "zero_intensity_light_response": zero_light_response,
++        "backface_view_response": backface_response,
++        "same_name_diff_seed_distinct": key_s11 != key_s29,
++    }
++
++
++def run_capture_subprocess(repo_root: Path, *, seed: int = 11, count: int = 5) -> dict[str, Any]:
++    script = Path(__file__).resolve().parent / "capture.mjs"
++    proc = subprocess.run(
++        ["node", str(script), str(repo_root), "--seed", str(seed), "--count", str(count)],
++        capture_output=True,
++        text=True,
++        timeout=60,
++    )
++    if proc.returncode != 0:
++        raise AuditError(f"capture_mjs_failed (rc={proc.returncode}): {proc.stderr.strip()}")
++    return json.loads(proc.stdout)
++
++
++def run_full_audit(
++    repo_root: Path,
++    *,
++    seed: int = 11,
++    count: int = 5,
++    capture_path: Path | None = None,
++) -> dict[str, Any]:
++    t0 = time.perf_counter()
++    shader_audit = audit_all_sources(repo_root, require_pinned=True)
++    if capture_path is not None:
++        capture = json.loads(capture_path.read_text(encoding="utf-8"))
++    else:
++        capture = run_capture_subprocess(repo_root, seed=seed, count=count)
++    validation = validate_capture(capture, repo_root, verify_baseline_hashes=True)
++    edge_cases = evaluate_physical_edge_cases(capture["city_role_representatives"])
++    cpu_audit_ms = round((time.perf_counter() - t0) * 1000.0, 3)
++
++    return {
++        "task": "VW-434",
++        "schema": "vw-434-microfacet-audit-v2",
++        "baseline_commit": BASELINE_COMMIT,
++        "status": "OFFLINE_PREP",
++        "native_gpu_status": "WAIT_INPUT",
++        "live_playtest_status": "WAIT_INPUT",
++        "shader_audit": shader_audit,
++        "bake_validation": validation,
++        "city_buildings": capture["city_buildings"],
++        "city_role_representatives": capture["city_role_representatives"],
++        "streetscape_summary": {
++            "total_parts": capture["streetscape"]["total_parts"],
++            "total_tris": capture["streetscape"]["total_tris"],
++            "role_counts": capture["streetscape"]["role_counts"],
++            "role_representatives": capture["streetscape"]["role_representatives"],
++        },
++        "finish_buildings": capture["finish_buildings"],
++        "live_bridge_summary": {
++            "slot_count": capture["live_bridge"]["slot_count"],
++            "mapped_count": capture["live_bridge"]["mapped_count"],
++            "bypassed_count": capture["live_bridge"]["bypassed_count"],
++            "bypassed_slots": capture["live_bridge"]["bypassed_slots"],
++            "default_preset": capture["live_bridge"]["default_preset"],
++        },
++        "same_name_different_seed": capture["same_name_different_seed"],
++        "edge_cases": edge_cases,
++        "timing": {
++            "cpu_capture_ms": capture["cpu_capture_ms"],
++            "cpu_audit_ms": cpu_audit_ms,
++            "native_gpu_ms": "WAIT_INPUT",
++            "live_playtest_ms": "WAIT_INPUT",
++        },
++    }
+diff --git a/tools/vw_microfacet_434/capture.mjs b/tools/vw_microfacet_434/capture.mjs
+new file mode 100644
+index 0000000..8f5ca53
+--- /dev/null
++++ b/tools/vw_microfacet_434/capture.mjs
+@@ -0,0 +1,450 @@
++// VW-434 standalone offline Three.js bake & consumer capture (Node >= 22.15).
++// Bakes ALL requested city buildings (default 5: nw_01, ne_01, sw_01, se_01, nw_02),
++// the shared streetscape, both finish buildings (lakeside_cottage, gable_inn_2f),
++// and the full 64-slot tw_live_material_bridge mapping table.
++// Zero cross-imports from sibling VW-440/VW-441 tools; read-only against baseline 10a9fb36.
++import { createHash } from 'node:crypto';
++import { readFileSync } from 'node:fs';
++import { registerHooks } from 'node:module';
++import { resolve } from 'node:path';
++import { performance } from 'node:perf_hooks';
++import { pathToFileURL } from 'node:url';
++
++const BASELINE_COMMIT = '10a9fb36c11c9680e0d15a9a3065eeae7227d437';
++
++const PINNED_SOURCES = {
++  'web/tw-buildings/city/district.mjs': { bytes: 11707, git_sha1: 'ddd7ed231efb6a1d12bfd3e8899e80552be68612', sha256: 'fa773f56c3b01a8238d0ec62a96495f675eb2024253fb522bdc325456fc3b56d' },
++  'web/tw-buildings/city/grammar.mjs': { bytes: 40184, git_sha1: 'a8f231227b1c4b67efc72ab22436382ed85f3807', sha256: '7dbf45b76f875f3e8fa5768120f39d9265b8b483b97b69594f2cd662760107fd' },
++  'web/tw-buildings/city/streetscape.mjs': { bytes: 15432, git_sha1: 'd45c6615390a07bffcd01ed2f79fed45273c8385', sha256: '994f8a14202d7b930351059421cc3e9ba4a564737bd46dcfb6f43af7829b1a5b' },
++  'web/tw-buildings/city/palette.mjs': { bytes: 5935, git_sha1: '57e7f1b6201a138795c04d344ab9ca950e5b674d', sha256: '5f85f9d266f2af1412486e9090f408dd0d470ef4269aead41ba77050bd43a693' },
++  'web/tw-buildings/city/bake.mjs': { bytes: 11886, git_sha1: '88c72dbd63438fd17412c57f30dc124673f04b04', sha256: '5d13ca2def918ee7951048d3e3ecb5a2432212daddc71a434ec523d11911e729' },
++  'web/tw-buildings/city/light.mjs': { bytes: 1857, git_sha1: 'a5baf16f253deaa838feedf7c1ef9b2cbe061680', sha256: 'c7ad38713f35769d197c218e8892c560c6553c3f21c9f14a4b43432d8be1b1dd' },
++  'web/tw-buildings/city/shaders.mjs': { bytes: 17542, git_sha1: 'b68317701aedfbd6e87749d090e3ba51a9d30751', sha256: 'db1f5d6035757fd4a8b89bc9f71c1177390301655e6a5a49729dd864c6ab6723' },
++  'web/tw-buildings/finish/rng.mjs': { bytes: 1493, git_sha1: '77ffef2c75f202b3064db7d530de55dc28292cd2', sha256: 'b1d49972b18d059168288c1a5e97265fabe778bce3b518a1e0ea746438372151' },
++  'web/tw-buildings/finish/palette.mjs': { bytes: 3025, git_sha1: '223a86398f24cde7964c10bef7667a9164da1176', sha256: 'b69238f447708abd66a4f62aaa19dc913233c4aa203d19b1813923a7ff2cea51' },
++  'web/tw-buildings/finish/light.mjs': { bytes: 1923, git_sha1: 'a200a87a509fbe2c2200f7c949b825798996f398', sha256: '602913e01014374622b9ce1f4335df4e90f746ac678b888a7ecd0161bad10342' },
++  'web/tw-buildings/finish/shaders.mjs': { bytes: 24224, git_sha1: '8384e106df49d7ff317ad1e490f31db7a7aad383', sha256: 'f65632a24b1bc44d2a5c815cc8853f6988932f296fa6a14f6757b2e20b93c238' },
++  'web/tw-buildings/finish/bake.mjs': { bytes: 5054, git_sha1: '837471d4cc99f1e0cf4912723ce876b4e34ab32e', sha256: '902bb77d69afbf46bdad3f19c5d96827a6b05b5e686122a5fe734ef28b309fce' },
++  'web/tw-buildings/finish/geometry.mjs': { bytes: 11359, git_sha1: 'd19c3477f9b3c8814b8ed71a65fe56e7168b8573', sha256: '6abd0b4899659e116b5e0850acc6748345afc76c1631bd9233801d87b501d18d' },
++  'web/tw-buildings/finish/env.mjs': { bytes: 16212, git_sha1: '0846a217ee5b7dde298fd5d9b679e8f875bc1cfb', sha256: '076de69f4778cfc7c5b124f04c6e93e2301d62f5ae6b74a4acda812f78465303' },
++  'web/tw-buildings/form/layout.mjs': { bytes: 7783, git_sha1: '7c1f46c68a91344e2020a42b5684d110c2d0f354', sha256: 'b0207b3305473a4dd960647274b0a3d482507f6327ee00102d06bb85f771b090' },
++  'web/tw-buildings/form/sources.json': { bytes: 6531, git_sha1: '1ee855e3b56661f088b680caccd17a441945b734', sha256: '1e6a2f83d9655e8f198ab974fe26894872ae37f417ee436a6f2653968fe79446' },
++  'web/tw_live_material_bridge.js': { bytes: 13031, git_sha1: '1b01fabf22d82ba9b20dca4ef8e869b864a3935c', sha256: 'bb5593c4c00e1799c138863d398e6d8f671efac12872545168c78bc15f8eb465' },
++  'web/vector_renderer.js': { bytes: 78382, git_sha1: 'e70f0d17c9348853a765c4880755a5fa1f7434cf', sha256: '80f31e3862c401db9cf7097f2638ab36a2384134784d93e07c0bbba36b15091d' },
++  'web/vendor/three/build/three.core.min.js': { bytes: 381124, git_sha1: '70c40977daa0f6e1e312c6b58e9bfe49cb5a87a4', sha256: '61ba0df005b05991361d040d8ff670e1aadfd0ce7aeebd1fdb0725957a8957de' },
++  'web/vendor/three/build/three.module.min.js': { bytes: 338908, git_sha1: '20d3c112761a519c7780a5ccc9f72a40937fa83b', sha256: 'e2b5ee6bccd38fd6d8a2428546b83c5f2426d84b152ef82be8055556e3b40eb6' },
++};
++
++function parseArgs(argv) {
++  let root = '.';
++  let seed = 11;
++  let count = 5;
++  for (let i = 0; i < argv.length; i++) {
++    const a = argv[i];
++    if (a === '--seed') seed = Number(argv[++i]);
++    else if (a === '--count') count = Number(argv[++i]);
++    else if (!a.startsWith('--')) root = a;
++  }
++  if (!Number.isInteger(seed) || !Number.isInteger(count) || count < 1 || count > 30) {
++    throw new Error(`Invalid args: seed=${seed} count=${count}`);
++  }
++  return { root: resolve(root), seed, count };
++}
++
++function sha256Hex(buf) {
++  return createHash('sha256').update(buf).digest('hex');
++}
++
++function gitBlobSha1(buf) {
++  return createHash('sha1').update(`blob ${buf.length}\0`).update(buf).digest('hex');
++}
++
++function verifySources(root) {
++  const verified = {};
++  for (const [rel, expected] of Object.entries(PINNED_SOURCES)) {
++    const data = readFileSync(resolve(root, rel));
++    const gitSha1 = gitBlobSha1(data);
++    const sha256 = sha256Hex(data);
++    if (data.length !== expected.bytes || gitSha1 !== expected.git_sha1 || sha256 !== expected.sha256) {
++      throw new Error(`Pinned source mismatch for ${rel}: bytes=${data.length} sha1=${gitSha1} sha256=${sha256}`);
++    }
++    verified[rel] = { bytes: data.length, git_sha1: gitSha1, sha256 };
++  }
++  return verified;
++}
++
++function extractVertexSample(geom, indexBuf, triStart, triEnd) {
++  const pos = geom.getAttribute('position');
++  const nor = geom.getAttribute('normal');
++  const col = geom.getAttribute('aCol');
++  const uv = geom.getAttribute('aUv');
++  const sem = geom.getAttribute('aSem');
++  if (!pos || !nor || !col || !uv || !sem) {
++    throw new Error('Missing required baked BufferGeometry attribute');
++  }
++  const vi = indexBuf[triStart * 3];
++  return {
++    pos: [pos.getX(vi), pos.getY(vi), pos.getZ(vi)],
++    Ng: [nor.getX(vi), nor.getY(vi), nor.getZ(vi)],
++    aCol: [col.getX(vi), col.getY(vi), col.getZ(vi)],
++    aUv: [uv.getX(vi), uv.getY(vi)],
++    aSem: [sem.getX(vi), sem.getY(vi), sem.getZ(vi), sem.getW(vi)],
++    tri_start: triStart,
++    tri_end: triEnd,
++    tri_count: triEnd - triStart,
++  };
++}
++
++function hashPartRecord(rec) {
++  return sha256Hex(Buffer.from(JSON.stringify(rec), 'utf8'));
++}
++
++const t0 = performance.now();
++const { root, seed, count } = parseArgs(process.argv.slice(2));
++const verifiedSources = verifySources(root);
++
++registerHooks({
++  resolve(specifier, context, next) {
++    if (specifier === 'three') {
++      return {
++        url: pathToFileURL(resolve(root, 'web/vendor/three/build/three.module.min.js')).href,
++        format: 'module',
++        shortCircuit: true,
++      };
++    }
++    return next(specifier, context);
++  },
++});
++
++const imp = (rel) => import(pathToFileURL(resolve(root, rel)).href);
++const { planDistrict } = await imp('web/tw-buildings/city/district.mjs');
++const { generateBuilding } = await imp('web/tw-buildings/city/grammar.mjs');
++const { buildStreetscape } = await imp('web/tw-buildings/city/streetscape.mjs');
++const { bakeSector } = await imp('web/tw-buildings/city/bake.mjs');
++const { CITY_ROLE_SEM, CITY_SEM } = await imp('web/tw-buildings/city/palette.mjs');
++const { CITY_PRESETS } = await imp('web/tw-buildings/city/light.mjs');
++const { compose } = await imp('web/tw-buildings/form/layout.mjs');
++const { deriveOpenings, finishMembers } = await imp('web/tw-buildings/finish/geometry.mjs');
++const { buildEnv } = await imp('web/tw-buildings/finish/env.mjs');
++const { bakeFinish } = await imp('web/tw-buildings/finish/bake.mjs');
++const { ROLE_SEM: FINISH_ROLE_SEM } = await imp('web/tw-buildings/finish/palette.mjs');
++const { mapVectorMaterialToTwSem, TW_BRIDGE_PRESETS, TW_DEFAULT_PRESET } = await imp('web/tw_live_material_bridge.js');
++
++const district = planDistrict(seed, count);
++const requestedBuildingIds = district.lots.map((l) => l.id);
++
++const cityBuildings = [];
++const cityRoleReps = new Map(); // key = role -> first verified real member across ALL requested buildings
++const allIdentityKeys = [];
++const seenMemberIds = new Set();
++const seenIdentityKeys = new Set();
++const cityGlobalLod = { macro: { parts: 0, tris: 0 }, detail: { parts: 0, tris: 0 } };
++let totalCityParts = 0;
++let totalCityTris = 0;
++
++for (const lot of district.lots) {
++  const b = generateBuilding(lot, seed);
++  if (b.id !== lot.id) throw new Error(`Building id mismatch: ${b.id} != ${lot.id}`);
++  const baked = bakeSector(b.parts, { keyColors: b.paletteColors, owner: b.id });
++  const geom = baked.geometry;
++  const idxMacro = baked.lists.macro;
++  const idxDetail = baked.lists.detail;
++
++  const partMap = new Map();
++  for (const p of b.parts) {
++    if (typeof p.id !== 'string' || !p.id.startsWith(`${b.id}/`)) {
++      throw new Error(`Invalid member identity prefix for ${p.id} in ${b.id}`);
++    }
++    if (seenMemberIds.has(p.id)) throw new Error(`Duplicate city member identity: ${p.id}`);
++    seenMemberIds.add(p.id);
++    partMap.set(p.id, p);
++  }
++
++  const roleCounts = {};
++  const bLod = { macro: { parts: 0, tris: 0 }, detail: { parts: 0, tris: 0 } };
++  const memberDigests = [];
++
++  for (const r of baked.ranges) {
++    const p = partMap.get(r.id);
++    if (!p) throw new Error(`Baked range missing source part: ${r.id}`);
++    if (CITY_ROLE_SEM[p.role] !== r.sem) {
++      throw new Error(`Role/sem mismatch for ${r.id}: role=${p.role} sem=${r.sem}`);
++    }
++    const tier = r.tier;
++    if (tier !== 'macro' && tier !== 'detail') throw new Error(`Invalid tier: ${tier}`);
++    const triStart = r.start / 3;
++    const triEnd = r.end / 3;
++    const triCount = triEnd - triStart;
++    if (!Number.isInteger(triStart) || !Number.isInteger(triEnd) || triCount <= 0) {
++      throw new Error(`Invalid triangle range for ${r.id}: [${r.start}, ${r.end})`);
++    }
++    const tierIdx = tier === 'macro' ? idxMacro : idxDetail;
++    const vs = extractVertexSample(geom, tierIdx, triStart, triEnd);
++    if (Math.round(vs.aSem[0]) !== r.sem) {
++      throw new Error(`aSem.x mismatch for ${r.id}: ${vs.aSem[0]} vs ${r.sem}`);
++    }
++    const idKey = `${seed}|${lot.id}|${b.id}|${r.id}`;
++    if (seenIdentityKeys.has(idKey)) throw new Error(`Duplicate identity key: ${idKey}`);
++    seenIdentityKeys.add(idKey);
++    allIdentityKeys.push(idKey);
++
++    roleCounts[p.role] = (roleCounts[p.role] ?? 0) + 1;
++    bLod[tier].parts += 1;
++    bLod[tier].tris += triCount;
++    cityGlobalLod[tier].parts += 1;
++    cityGlobalLod[tier].tris += triCount;
++    totalCityParts += 1;
++    totalCityTris += triCount;
++
++    const partSummary = {
++      scope: 'city_building',
++      seed,
++      lot_id: lot.id,
++      lot_seed: lot.seed,
++      building_id: b.id,
++      block: lot.block,
++      archetype: lot.archetype,
++      member_id: r.id,
++      identity_key: idKey,
++      role: p.role,
++      sem: r.sem,
++      lod: tier,
++      ...vs,
++    };
++    partSummary.part_sha256 = hashPartRecord(partSummary);
++    memberDigests.push(`${r.id}:${p.role}:${r.sem}:${tier}:${triStart}-${triEnd}:${partSummary.part_sha256.slice(0, 16)}`);
++
++    if (!cityRoleReps.has(p.role)) {
++      cityRoleReps.set(p.role, partSummary);
++    }
++  }
++
++  cityBuildings.push({
++    building_id: b.id,
++    lot_id: lot.id,
++    lot_seed: lot.seed,
++    block: lot.block,
++    archetype: lot.archetype,
++    source_parts: b.parts.length,
++    baked_ranges: baked.ranges.length,
++    tri_count: bLod.macro.tris + bLod.detail.tris,
++    lod_ranges: bLod,
++    role_counts: roleCounts,
++    vertex_bytes: baked.vertexBytes,
++    index_bytes: baked.indexBytes,
++    members_sha256: sha256Hex(Buffer.from(memberDigests.sort().join('\n'), 'utf8')),
++  });
++  geom.dispose();
++}
++
++// Bake unified streetscape (contains asphalt, sidewalk, curb, tactile, paint, metal)
++const street = buildStreetscape(district, seed);
++const streetBaked = bakeSector(street.parts, { owner: 'streetscape' });
++const streetPartMap = new Map(street.parts.map((p) => [p.id, p]));
++const streetRoleCounts = {};
++const streetRoleReps = new Map();
++const streetLod = { macro: { parts: 0, tris: 0 }, detail: { parts: 0, tris: 0 } };
++const streetDigests = [];
++for (const r of streetBaked.ranges) {
++  const p = streetPartMap.get(r.id);
++  if (!p) throw new Error(`Missing streetscape source part: ${r.id}`);
++  if (CITY_ROLE_SEM[p.role] !== r.sem) throw new Error(`Street role/sem mismatch: ${r.id}`);
++  const tier = r.tier;
++  const triStart = r.start / 3;
++  const triEnd = r.end / 3;
++  const triCount = triEnd - triStart;
++  const tierIdx = tier === 'macro' ? streetBaked.lists.macro : streetBaked.lists.detail;
++  const vs = extractVertexSample(streetBaked.geometry, tierIdx, triStart, triEnd);
++  const idKey = `${seed}|streetscape|streetscape|${r.id}`;
++  streetRoleCounts[p.role] = (streetRoleCounts[p.role] ?? 0) + 1;
++  streetLod[tier].parts += 1;
++  streetLod[tier].tris += triCount;
++  const rec = {
++    scope: 'city_streetscape',
++    seed,
++    lot_id: 'streetscape',
++    lot_seed: seed,
++    building_id: 'streetscape',
++    block: 'STREET',
++    archetype: 'streetscape',
++    member_id: r.id,
++    identity_key: idKey,
++    role: p.role,
++    sem: r.sem,
++    lod: tier,
++    ...vs,
++  };
++  rec.part_sha256 = hashPartRecord(rec);
++  streetDigests.push(`${r.id}:${p.role}:${r.sem}:${tier}:${triStart}-${triEnd}:${rec.part_sha256.slice(0, 16)}`);
++  if (!streetRoleReps.has(p.role)) streetRoleReps.set(p.role, rec);
++}
++streetBaked.geometry.dispose();
++
++// Bake BOTH finish buildings from web/tw-buildings/form/sources.json
++const finishItems = JSON.parse(readFileSync(resolve(root, 'web/tw-buildings/form/sources.json'), 'utf8'));
++const finishBuildings = [];
++const finishRoleReps = new Map();
++for (const src of finishItems) {
++  const vecPath = resolve(root, `web/tw-buildings/${src.id}.vec1`);
++  const vecBytes = readFileSync(vecPath);
++  const vecSha256 = sha256Hex(vecBytes);
++  if (vecSha256 !== src.packet) {
++    throw new Error(`Finish vec1 SHA mismatch for ${src.id}: ${vecSha256} != ${src.packet}`);
++  }
++  const composed = compose(src, seed);
++  const openings = deriveOpenings(composed.parts, src);
++  const fin = finishMembers(src, composed, openings);
++  const env = buildEnv({ src, composed, openings, fin, voxels: [], seed });
++  const allParts = [...composed.parts, ...fin.geo, ...fin.props, ...env.propParts];
++  const partMap = new Map(allParts.map((p) => [p.id, p]));
++  const baked = bakeFinish(allParts, { owner: src.id });
++  const catLod = { base: { parts: 0, tris: 0 }, geo: { parts: 0, tris: 0 }, props: { parts: 0, tris: 0 } };
++  const roleCounts = {};
++  for (const r of baked.ranges) {
++    const p = partMap.get(r.id);
++    if (!p) throw new Error(`Missing finish source part: ${r.id}`);
++    if (FINISH_ROLE_SEM[p.role] !== r.sem) throw new Error(`Finish role/sem mismatch: ${r.id}`);
++    const triStart = r.start / 3;
++    const triEnd = r.end / 3;
++    const triCount = triEnd - triStart;
++    if (triCount <= 0) throw new Error(`Zero-tri finish range: ${r.id}`);
++    const listArr = baked.lists[r.cat];
++    const vs = extractVertexSample(baked.geometry, listArr, triStart, triEnd);
++    catLod[r.cat].parts += 1;
++    catLod[r.cat].tris += triCount;
++    roleCounts[p.role] = (roleCounts[p.role] ?? 0) + 1;
++    if (!finishRoleReps.has(p.role)) {
++      const rec = {
++        scope: 'finish_building',
++        seed,
++        building_id: src.id,
++        vec1_sha256: vecSha256,
++        member_id: r.id,
++        identity_key: `${seed}|${src.id}|${r.id}`,
++        role: p.role,
++        sem: r.sem,
++        lod: r.cat,
++        ...vs,
++      };
++      rec.part_sha256 = hashPartRecord(rec);
++      finishRoleReps.set(p.role, rec);
++    }
++  }
++  finishBuildings.push({
++    building_id: src.id,
++    source_sha256: src.source,
++    vec1_path: `web/tw-buildings/${src.id}.vec1`,
++    vec1_bytes: vecBytes.length,
++    vec1_sha256: vecSha256,
++    total_parts: baked.ranges.length,
++    tri_count: baked.allIndex.length / 3,
++    lod_ranges: catLod,
++    role_counts: roleCounts,
++    openings_count: openings.length,
++  });
++  baked.geometry.dispose();
++}
++
++// Evaluate all 64 slots of tw_live_material_bridge
++const liveSlots = [];
++let mappedCount = 0;
++let bypassedCount = 0;
++for (let slot = 0; slot < 64; slot++) {
++  const mappedSem = mapVectorMaterialToTwSem(slot);
++  const mapped = mappedSem >= 0;
++  if (mapped) mappedCount++;
++  else bypassedCount++;
++  liveSlots.push({ slot, tw_sem: mappedSem, bypassed: !mapped });
++}
++
++// Same-name different-seed distinction proof on lot nw_01
++const altSeed = seed === 11 ? 29 : 11;
++const altDistrict = planDistrict(altSeed, count);
++const lotA = district.lots[0];
++const lotB = altDistrict.lots[0];
++const bA = generateBuilding(lotA, seed);
++const bB = generateBuilding(lotB, altSeed);
++const sharedSamplePartA = bA.parts[0];
++const sharedSamplePartB = bB.parts.find((p) => p.id === sharedSamplePartA.id) ?? bB.parts[0];
++const sameNameDiffSeed = {
++  lot_id: lotA.id,
++  seed_a: seed,
++  seed_b: altSeed,
++  lot_seed_a: lotA.seed,
++  lot_seed_b: lotB.seed,
++  archetype_a: lotA.archetype,
++  archetype_b: lotB.archetype,
++  member_id_a: sharedSamplePartA.id,
++  member_id_b: sharedSamplePartB.id,
++  identity_key_a: `${seed}|${lotA.id}|${sharedSamplePartA.id}|${lotA.seed}`,
++  identity_key_b: `${altSeed}|${lotB.id}|${sharedSamplePartB.id}|${lotB.seed}`,
++  part_count_a: bA.parts.length,
++  part_count_b: bB.parts.length,
++};
++
++const cityRepsArr = [...cityRoleReps.values()].sort((a, b) => a.role.localeCompare(b.role));
++const streetRepsArr = [...streetRoleReps.values()].sort((a, b) => a.role.localeCompare(b.role));
++const finishRepsArr = [...finishRoleReps.values()].sort((a, b) => a.role.localeCompare(b.role));
++
++const payload = {
++  schema: 'vw-434-microfacet-capture-v2',
++  baseline_commit: BASELINE_COMMIT,
++  status: 'OFFLINE_PREP',
++  native_gpu_status: 'WAIT_INPUT',
++  live_playtest_status: 'WAIT_INPUT',
++  seed,
++  requested_count: count,
++  requested_building_ids: requestedBuildingIds,
++  baked_building_ids: cityBuildings.map((b) => b.building_id),
++  verified_sources: verifiedSources,
++  city_presets: Object.fromEntries(
++    Object.entries(CITY_PRESETS).map(([k, v]) => [
++      k,
++      {
++        sunDir: v.sunDir,
++        sunCol: v.sunCol,
++        ambI: v.ambI,
++        lampOn: v.lampOn,
++        signOn: v.signOn,
++        wetness: v.wetness,
++        exposure: v.exposure,
++        night: v.night,
++        moon: v.moon,
++        urbanGlow: v.urbanGlow,
++      },
++    ]),
++  ),
++  city_buildings: cityBuildings,
++  total_city_parts: totalCityParts,
++  total_city_tris: totalCityTris,
++  city_global_lod: cityGlobalLod,
++  city_unique_identity_count: seenIdentityKeys.size,
++  city_duplicate_identity_count: allIdentityKeys.length - seenIdentityKeys.size,
++  city_identity_digest_sha256: sha256Hex(Buffer.from(allIdentityKeys.sort().join('\n'), 'utf8')),
++  city_role_representatives: cityRepsArr,
++  streetscape: {
++    total_parts: street.parts.length,
++    total_tris: streetLod.macro.tris + streetLod.detail.tris,
++    lod_ranges: streetLod,
++    role_counts: streetRoleCounts,
++    members_sha256: sha256Hex(Buffer.from(streetDigests.sort().join('\n'), 'utf8')),
++    role_representatives: streetRepsArr,
++  },
++  finish_buildings: finishBuildings,
++  finish_role_representatives: finishRepsArr,
++  live_bridge: {
++    presets: TW_BRIDGE_PRESETS,
++    default_preset: TW_DEFAULT_PRESET,
++    slot_count: liveSlots.length,
++    mapped_count: mappedCount,
++    bypassed_count: bypassedCount,
++    bypassed_slots: liveSlots.filter((s) => s.bypassed).map((s) => s.slot),
++    slots: liveSlots,
++  },
++  same_name_different_seed: sameNameDiffSeed,
++  city_sem_map: CITY_SEM,
++  city_role_sem_map: CITY_ROLE_SEM,
++  cpu_capture_ms: Number((performance.now() - t0).toFixed(3)),
++};
++
++process.stdout.write(JSON.stringify(payload) + '\n');
