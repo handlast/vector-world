@@ -32,6 +32,8 @@
 
 | [DISPLAY-RESOURCE-1](DISPLAY-RESOURCE-1/GUIDE.md) | PREVIEW 84424abe 或 c24d267累计二选一 | 5bb9fa940834264d341befb75a952fcafba3a29e | 37项独立/联合、根三seed真实借阅/释放；同步城市配置正常替换，异常关闭仍待修；585未核验数值、GPU/生产WAIT |
 
+| [ENGINE-CONTRACT-1](ENGINE-CONTRACT-1/GUIDE.md) | DISPLAY 5bb9fa94 或 c24d267累计二选一 | 943f3d09e1e45a46eebb113e2cfe85c4b5927335 | 563/564/567真实共用活动范围/颜色、3seed错写24→0；仅可信独占静态副本，外部几何更改不获持续来源验证；GPU/生产WAIT |
+
 各包内 SHA256SUMS 为本归档实际文件的校验清单；文档提供真实复跑、边界、原结论与回退步骤。原始内部日志不公开。所有文件仅为虚构游戏通用建筑显示/编辑用途。
 
 ## 冷启动快速说明（2026-12-28 00:41）
