@@ -1,0 +1,707 @@
+diff --git b/research/preview/appearance_history/README.md a/research/preview/appearance_history/README.md
+deleted file mode 100644
+index 51428199fb3577f05aedf35c1f96a8bbf521c854..0000000000000000000000000000000000000000
+--- b/research/preview/appearance_history/README.md
++++ /dev/null
+@@ -1,32 +0,0 @@
+-# PREVIEW 同楼外观历史
+-
+-使用 Node 24 和仓内 Three r180，在仓根执行下方命令。example.mjs 从真实配方和 HOST 进入，按当前楼与活动面取两个不同构件，对比改色、撤销和重做后的七缓冲及 Three Mesh。
+-
+-```bash
+-node --no-warnings --loader ./tools/vw138_three_loader.mjs research/preview/appearance_history/example.mjs 11 all
+-node --no-warnings --loader ./tools/vw138_three_loader.mjs research/preview/appearance_history/test.mjs
+-```
+-
+-在已有的全新 HOST_CURRENT 桥上，使用当前楼的两次真实命中。每个请求在用户发起操作时捕获 base。异步到达后直接提交原请求，拒绝后需要重新确认选择和版本。
+-
+-```js
+-const history = bridge.appearanceHistory(id,bridge.getHost(id).current);
+-const base = history.state();
+-const ops = [faceA,faceB].map((face,i)=>({
+-  target:history.source.memberAt(face),field:'color',
+-  value:i ? [0.9,0.23,0.4] : [0.1,0.7,0.3]
+-}));
+-const result = history.apply({groupId:'paint-1',base,ops});
+-if (!result.ok) throw Error(result.code);
+-const back = history.undo(result.state,'paint-1');
+-if (!back.ok) throw Error(back.code);
+-const again = history.redo(back.state,'paint-1');
+-if (!again.ok) throw Error(again.code);
+-```
+-
+-- 每楼每烘焙视图只可选 appearanceHistory 或 localEdits 一种模式，重复打开同模式返回同一对象。开启后裸写、整楼恢复及另一模式锁定至桥释放。曾被裸写的存储不可打开。确需独立新视图由原桥 previewCurrent 创建并明确重选，该视图从源重新烘焙，不继承编辑或容量。撤销无法跨视图。
+-- 字段仅 color，线性 RGB 三个有限数，闭区间 0 到 1，拒绝负零、洞、额外字段、代理容器、访问器。每组 2 至 32 个不同活动构件，每个目标必须通过 A1 的精确 key 和地址解析。相同 key 重复、跨楼、跨代、隐藏项、复制的 key、非法值会使整组失败。HOST 更新或桥失效后旧会话只保留历史摘要，无法再写。不能把显示副本或字符串当作可写引用。
+-- state() 是冻结的原引用，包括从 1 开始的 rev、Three colorVersion、cursor（初始 -1）、length、undoId、redoId、limit、used、remaining、maxMembers。apply 和 undo/redo 需要本会话当前 state 的对象身份。undo/redo 还要求确切的栈顶或下一组名。过期回执不能触发撤销，即使回到同样颜色也不行。应保存新返回的 state。只支持顺序操作，包括不相交的组。
+-- 组名为去掉首尾空白后不变的非空合法字符串，最多 128 个 UTF-16 单元。每会话 64 个成功组 ID，各视图各楼独立。成功的新组删除游标右侧记录，仍保留被截断的 ID。重复 ID 拒绝。全部目标按 Float32 不变时返回 UNCHANGED，整组拒绝且无记录。部分相同时保留完整组，仅计算实际改色顶点。取消只需丢弃尚未提交的请求，不预占资源。成功撤销、重做增加版本，复用已有条目，满额也可恢复。新组满额返回 HISTORY_FULL，不自动淘汰、不清空。既有 A2 的 256 成功 ID 规则保持独立。
+-- 成功返回 ok、status（APPLIED、UNDONE、REDONE）、groupId、baseRev、state、updatedVertices、stagedBytes、receipt。每项目回执给出地址、成员、活动索引半开区间和本次真实 before、after，均为线性 Float32。常见拒绝码为 STALE_SOURCE、STALE_REVISION、INVALID_TARGET、WRONG_GROUP、EMPTY_HISTORY、NOTHING_TO_REDO、DUPLICATE_GROUP_ID。开会话失败会抛错，普通编辑拒绝返回 {ok:false,code}。
+-- 仅同步 CPU 显示存储。发布是快照，更新显示需要再次发布。没有屏幕渲染、GPU 上传、存盘、选择性撤销或协作同步承诺。
+diff --git b/research/preview/appearance_history/atomic_group.mjs a/research/preview/appearance_history/atomic_group.mjs
+deleted file mode 100644
+index bb98f85aa6b138c96610fe9aed251f7a58438f93..0000000000000000000000000000000000000000
+--- b/research/preview/appearance_history/atomic_group.mjs
++++ /dev/null
+@@ -1,106 +0,0 @@
+-// VW-561 group checks, previous values and stale-undo protection on the
+-// bridge's own live members. No hex color store or independent member map.
+-import {types} from 'node:util';
+-import {shape,validateCommand} from '../local_edit_command/command_ledger.mjs';
+-import {readColor,paintMember} from '../local_edit_command/local_overrides.mjs';
+-import {createEditHistoryCursor} from './history_cursor.mjs';
+-
+-const limit = 64, maxMembers = 32;
+-const reject = code => ({ok:false,code});
+-const same = (a,b) => a.every((v,i)=>v===b[i]);
+-
+-function stateOf(line,used,version) {
+-  return Object.freeze({rev:version+1,colorVersion:version,cursor:line.cursor,length:line.length,
+-    undoId:line.previous?.groupId??null,redoId:line.next?.groupId??null,
+-    limit,used,remaining:limit-used,maxMembers});
+-}
+-
+-// Only the bridge can supply its storage. No caller objects are retained.
+-// A frozen current state reference binds requests to one session and revision.
+-export function bindAppearanceHistory(source,current) {
+-  let line = createEditHistoryCursor(), seen = new Set(), state = stateOf(line,0,0);
+-
+-  function apply(request) {
+-    const storage = current();
+-    if (!storage) return reject('STALE_SOURCE');
+-    if (arguments.length!==1 || !shape(request,['groupId','base','ops'])) return reject('INVALID_GROUP');
+-    const {groupId,base,ops} = request;
+-    if (base!==state) return reject('STALE_REVISION');
+-    if (seen.has(groupId)) return reject('DUPLICATE_GROUP_ID');
+-    if (seen.size>=limit) return reject('HISTORY_FULL');
+-    if (types.isProxy(ops) || !Array.isArray(ops) || ops.length<2 || ops.length>maxMembers ||
+-        !shape(ops,[...Array.from({length:ops.length},(_,i)=>String(i)),'length'],Array.prototype)) {
+-      return reject('INVALID_OPS');
+-    }
+-    const recorded = [], members = new Set();
+-    for (const op of ops) {
+-      if (!shape(op,['target','field','value'])) return reject('INVALID_OP');
+-      const {target,field,value} = op;
+-      const error = validateCommand({cmdId:groupId,baseRev:base.rev,intent:'exact',target,field,value});
+-      if (error) return reject(error==='INVALID_CMD_ID'?'INVALID_GROUP_ID':error);
+-      let member;
+-      try { member = source.resolve(target); }
+-      catch { return reject('INVALID_TARGET'); }
+-      if (members.has(member.key)) return reject('DUPLICATE_MEMBER');
+-      members.add(member.key);
+-      const before = readColor(storage.arrays,member);
+-      if (!before) return reject('UNSUPPORTED_BASE_COLOR');
+-      recorded.push({target:Object.freeze({key:member.key,address:target.address}),
+-        before,after:Object.freeze(value.map(Math.fround))});
+-    }
+-    if (recorded.every(r=>same(r.before,r.after))) return reject('UNCHANGED');
+-    const entry = {groupId,recorded};
+-    return commit(storage,entry,'APPLIED',line.apply(entry),new Set(seen).add(groupId));
+-  }
+-
+-  function step(args,back) {
+-    const storage = current();
+-    if (!storage) return reject('STALE_SOURCE');
+-    if (args.length!==2 || args[0]!==state) return reject('STALE_REVISION');
+-    const entry = back ? line.previous : line.next;
+-    if (!entry) return reject(back?'EMPTY_HISTORY':'NOTHING_TO_REDO');
+-    if (args[1]!==entry.groupId) return reject('WRONG_GROUP');
+-    return commit(storage,entry,back?'UNDONE':'REDONE',back?line.undo():line.redo(),seen);
+-  }
+-
+-  function commit(storage,entry,status,next,ids) {
+-    const {arrays,baked} = storage, attr = baked.geometry.attributes.aCol;
+-    if (attr.version!==state.colorVersion || attr.array!==arrays.color) return reject('STALE_STORAGE');
+-    if (!Number.isSafeInteger(state.rev+1)) return reject('REVISION_FULL');
+-    const plan = [];
+-    for (const r of entry.recorded) {
+-      let member;
+-      try { member = source.resolve(r.target); }
+-      catch { return reject('INVALID_TARGET'); }
+-      const before = readColor(arrays,member);
+-      const expected = status==='UNDONE' ? r.after : r.before;
+-      if (!before || !same(before,expected)) return reject('COLOR_CONFLICT');
+-      const after = status==='UNDONE' ? r.before : r.after;
+-      plan.push({member,before,after,address:r.target.address});
+-    }
+-    const staged = {index:arrays.index,color:arrays.color.slice()};
+-    let updatedVertices = 0;
+-    for (const {member,before,after} of plan) {
+-      if (!same(before,after)) updatedVertices += paintMember(staged,member,after);
+-    }
+-    if (!updatedVertices) return reject('UNCHANGED');
+-    const proposed = stateOf(next,ids.size,state.colorVersion+1);
+-    const receipt = Object.freeze(plan.map(({member,before,after,address})=>Object.freeze({
+-      memberId:member.memberId,start:member.start,end:member.end,address,before,after})));
+-    const result = Object.freeze({ok:true,status,groupId:entry.groupId,baseRev:state.rev,
+-      state:proposed,updatedVertices,stagedBytes:staged.color.byteLength,receipt});
+-
+-    // Synchronous, private Float32 storage. All allocation, validation and
+-    // planning precede this one copy. Three r180 needsUpdate increments version.
+-    arrays.color.set(staged.color);
+-    attr.needsUpdate = true;
+-    line = next;
+-    seen = ids;
+-    state = proposed;
+-    return result;
+-  }
+-
+-  return Object.freeze({source,state:()=>state,apply,
+-    undo(...args) { return step(args,true); },
+-    redo(...args) { return step(args,false); }});
+-}
+diff --git b/research/preview/appearance_history/example.mjs a/research/preview/appearance_history/example.mjs
+deleted file mode 100644
+index 8f2328f86cdd8382d62944cad0faf226e58de6d5..0000000000000000000000000000000000000000
+--- b/research/preview/appearance_history/example.mjs
++++ /dev/null
+@@ -1,36 +0,0 @@
+-import assert from 'node:assert/strict';
+-import {createPreview,plannedRecipe} from '../preview.mjs';
+-import {reference,read,difference} from '../editability_aba/readback.mjs';
+-
+-const seed = Number(process.argv[2]??11), lod = process.argv[3]??'all';
+-const preview = createPreview();
+-try {
+-  const loaded = preview.load(plannedRecipe(seed).json,lod);
+-  if (!loaded.ok) throw Error(loaded.code);
+-  const {bridge,recipe:{lotId:id}} = loaded;
+-  const record = bridge.getHost(id).current;
+-  const history = bridge.appearanceHistory(id,record), {source} = history;
+-  const rows = source.select({floor:1,facade:'front'}).slice(0,2);
+-  const ops = rows.map((row,i)=>({field:'color',target:source.memberAt(row.start/3),
+-    value:i ? [0.9,0.23,0.4] : [0.1,0.7,0.3]}));
+-  const base = reference(record,lod,source.audit().members);
+-  const before = read(bridge,record,base,'before');
+-  const expected = structuredClone(base);
+-  rows.forEach(({start,end},i)=>{
+-    for (const v of base.index.subarray(start,end)) expected.color.set(ops[i].value,3*v);
+-  });
+-  const clock = process.cpuUsage(), start = performance.now();
+-  const applied = history.apply({base:history.state(),groupId:'front',ops});
+-  const wallMs = performance.now()-start, cpu = process.cpuUsage(clock);
+-  assert.equal(applied.status,'APPLIED',applied.code);
+-  const after = read(bridge,record,expected,'after');
+-  const undone = history.undo(applied.state,'front');
+-  assert.equal(undone.status,'UNDONE',undone.code);
+-  const restored = read(bridge,record,base,'undo');
+-  const redone = history.redo(undone.state,'front');
+-  assert.equal(redone.status,'REDONE',redone.code);
+-  const again = read(bridge,record,expected,'redo');
+-  console.log(JSON.stringify({seed,lod,id,applied,wallMs,cpuUs:cpu.user+cpu.system,
+-    undo:undone.state,redo:redone.state,changedBytes:difference(before.arrays,after.arrays),
+-    before:before.summary,after:after.summary,restored:restored.summary,again:again.summary}));
+-} finally { preview.dispose(); }
+diff --git b/research/preview/appearance_history/history_cursor.mjs a/research/preview/appearance_history/history_cursor.mjs
+deleted file mode 100644
+index 43d5959e2d442ac17fcd40cce1016cb889aa90e7..0000000000000000000000000000000000000000
+--- b/research/preview/appearance_history/history_cursor.mjs
++++ /dev/null
+@@ -1,22 +0,0 @@
+-// VW-562, extracted from createEditHistoryCursor. An entry is now an entire
+-// transaction. Return the proposed next cursor without mutating the current
+-// one, so a failed write cannot move the cursor or discard its redo tail.
+-export function createEditHistoryCursor(history = [], cursor = -1) {
+-  return {
+-    cursor, length:history.length,
+-    previous:history[cursor], next:history[cursor+1],
+-    apply(entry) {
+-      const kept = history.slice(0,cursor+1);
+-      kept.push(entry);
+-      return createEditHistoryCursor(kept,kept.length-1);
+-    },
+-    undo() {
+-      if (cursor < 0) return null;
+-      return createEditHistoryCursor(history,cursor-1);
+-    },
+-    redo() {
+-      if (cursor+1 >= history.length) return null;
+-      return createEditHistoryCursor(history,cursor+1);
+-    },
+-  };
+-}
+diff --git b/research/preview/appearance_history/test.mjs a/research/preview/appearance_history/test.mjs
+deleted file mode 100644
+index a7568c0e9fc2b4078e05d14a01bf1432565debd2..0000000000000000000000000000000000000000
+--- b/research/preview/appearance_history/test.mjs
++++ /dev/null
+@@ -1,370 +0,0 @@
+-import assert from 'node:assert/strict';
+-import {REVISION} from 'three';
+-import {createPreview,plannedRecipe} from '../preview.mjs';
+-import {createMemberBridge} from '../vw573_member_bridge/member_bridge.mjs';
+-import {reference,read} from '../editability_aba/readback.mjs';
+-import {bakeSector} from '../../../web/tw-buildings/city/bake.mjs';
+-
+-assert.equal(REVISION,'180');
+-const cases = {P:new Set(),N:new Set(),JP:new Set(),JN:new Set()};
+-function test(group,name,fn) {
+-  fn();
+-  if (!cases[group].has(name)) console.log(group,name);
+-  cases[group].add(name);
+-}
+-const open = (b,id)=>b.appearanceHistory(id,b.getHost(id).current);
+-const snapshot = (b,id,h)=>[b.readBuffers(id),b.getColorVersion(id),h.state()];
+-const refuse = (result,code)=>assert.deepEqual(result,{ok:false,code});
+-const op = (target,value=[0.8,0,1])=>({target,value,field:'color'});
+-const request = (h,groupId,ops)=>({base:h.state(),groupId,ops});
+-const picks = s=>s.select({floor:1,facade:'front'}).slice(0,4).map(row=>s.memberAt(row.start/3));
+-const paint = (targets,rgb)=>targets.map(target=>op(target,[...rgb]));
+-const red = [1,0,0], blue = [0,0,1], green = [0,1,0], amber = [0.8,0.3,0.1];
+-
+-for (const seed of [11,17,23]) for (const lod of ['macro','detail','all']) {
+-  const b = createMemberBridge({seed,lod,districtCount:2});
+-  const [id,other] = b.buildingIds;
+-  const h = open(b,id), s = h.source, h2 = open(b,other);
+-  const host = b.getHost(id), record = host.current, copy = structuredClone(record);
+-  const [x,y,z,w] = picks(s), [foreign,q] = picks(h2.source);
+-  const A = [op(x,red),op(y,amber)], B = paint([y,z],blue), C = paint([x,z,w],green);
+-  const D = paint([x,y],blue);
+-  const base = reference(record,lod,s.audit().members);
+-  const ref = bakeSector(record.building.parts,{owner:id,keyColors:record.building.paletteColors});
+-  const second = snapshot(b,other,h2);
+-  const unchanged = (group,name,fn,extra=()=>null)=>test(group,name,()=>{
+-    const snap = ()=>[snapshot(b,id,h),snapshot(b,other,h2),extra()];
+-    const before = snap(), state = h.state();
+-    fn();
+-    assert.equal(h.state(),state);
+-    assert.deepEqual(snap(),before);
+-  });
+-  function bad(name,ops,code,groupId='A') {
+-    unchanged('N',name,()=>refuse(h.apply(request(h,groupId,ops)),code));
+-  }
+-  // Independent tier-list ranges, including unselected and hidden vertex bytes.
+-  function expected(previous,ops) {
+-    const arrays = structuredClone(previous);
+-    let count = 0;
+-    for (const {target,value} of ops) {
+-      const m = s.resolve(target), r = ref.ranges[m.sourceIndex];
+-      const vertices = new Set(ref.lists[r.tier].slice(r.start,r.end));
+-      assert.equal(r.id,m.memberId);
+-      assert.deepEqual(vertices,new Set(base.index.slice(m.start,m.end)));
+-      for (const v of vertices) {
+-        if (value.some((c,i)=>Math.fround(c)!==arrays.color[3*v+i])) count++;
+-        arrays.color.set(value,3*v);
+-      }
+-    }
+-    return {arrays,count};
+-  }
+-  const apply = (groupId,ops,previous,cursor,used)=>{
+-    const e = expected(previous,ops), before = h.state();
+-    const result = h.apply(request(h,groupId,ops));
+-    assert.equal(result.status,'APPLIED',result.code);
+-    assert.equal(result.updatedVertices,e.count);
+-    assert.equal(result.baseRev,before.rev);
+-    assert.equal(result.stagedBytes,base.color.byteLength);
+-    assert.equal(result.state,h.state());
+-    assert.equal(result.receipt.length,ops.length);
+-    result.receipt.forEach(({before,after,address},i)=>{
+-      const {target,value} = ops[i], off = 3*base.index[s.resolve(target).start];
+-      assert.equal(address,target.address);
+-      assert.deepEqual(before,[...previous.color.slice(off,off+3)]);
+-      assert.deepEqual(after,value.map(Math.fround));
+-    });
+-    check(e.arrays,cursor,cursor+1,used,before.rev);
+-    return e.arrays;
+-  };
+-  function check(arrays,cursor,length,used,version) {
+-    const st = h.state();
+-    assert.deepEqual([st.cursor,st.length,st.used,st.rev,st.colorVersion,b.getColorVersion(id)],
+-      [cursor,length,used,version+1,version,version]);
+-    read(b,record,arrays,'transition');
+-    assert.deepEqual(snapshot(b,other,h2),second);
+-    assert.equal(host.current,record);
+-    assert.deepEqual(record,copy);
+-  }
+-  function step(method,groupId,arrays,cursor,length,used) {
+-    const before = h.state();
+-    const r = h[method](before,groupId);
+-    assert.equal(r.status,method==='undo'?'UNDONE':'REDONE',r.code);
+-    assert.equal(r.state,h.state());
+-    check(arrays,cursor,length,used,before.rev);
+-  }
+-  try {
+-    test('JP','HOST, active face, tag, exact part and anchors agree',()=>{
+-      assert.equal(open(b,id),h);
+-      const m = s.resolve(x);
+-      assert.equal(s.anchors(x).member,record.building.parts[m.sourceIndex]);
+-      assert.equal(m.tag,record.tags[m.sourceIndex]);
+-      assert.equal(s.locate(m.sourcePart).key,x.key);
+-      check(base,-1,0,0,0);
+-    });
+-    unchanged('JN','foreign record and caller-supplied options rejected',()=>{
+-      assert.throws(()=>b.appearanceHistory(id,copy),/FOREIGN_RECORD/);
+-      assert.throws(()=>b.appearanceHistory(id,record,{}),/EXPECTED_ID_AND_RECORD/);
+-    });
+-    unchanged('JN','exclusive raw write and restore lock',()=>{
+-      refuse(b.setMemberColor(x.key,red),'EDIT_SESSION_ACTIVE');
+-      refuse(b.restoreBuildingColors(id),'EDIT_SESSION_ACTIVE');
+-    });
+-    unchanged('JN','history excludes A2 even before first write',()=>{
+-      assert.throws(()=>b.localEdits(id,record),/EDIT_SESSION_ACTIVE/);
+-    });
+-    unchanged('N','empty history',()=>refuse(h.undo(h.state(),'A'),'EMPTY_HISTORY'));
+-    bad('minimum group',[A[0]],'INVALID_OPS');
+-    bad('maximum group',Array(33).fill(A[0]),'INVALID_OPS');
+-    bad('invalid group ID',A,'INVALID_GROUP_ID',' ');
+-    bad('duplicate member by re-pick',[A[0],op(s.locate(s.resolve(x).sourcePart))],'DUPLICATE_MEMBER');
+-    bad('unknown field on final op',[A[0],{...A[1],field:'position'}],'DISALLOWED_FIELD');
+-    bad('hex color',[A[0],op(y,0x112233)],'INVALID_RGB');
+-    bad('nonfinite final color',[A[0],op(y,[0,NaN,1])],'INVALID_RGB');
+-    bad('outside linear range',[A[0],op(y,[1.1,0,0])],'INVALID_RGB');
+-    bad('copied key',[A[0],op(structuredClone(y))],'INVALID_TARGET');
+-    bad('swapped address',[A[0],op({...y,address:z.address})],'INVALID_TARGET');
+-    bad('extra field',[A[0],{...A[1],visible:true}],'INVALID_OP');
+-    bad('sparse ops',[A[0],,A[1]],'INVALID_OPS');
+-    unchanged('N','getter and proxy rejected without callbacks',()=>{
+-      let calls = 0;
+-      const bomb = ()=>{calls++; return red;};
+-      refuse(h.apply(request(h,'A',[A[0],{...A[1],get value(){return bomb();}}])),'INVALID_OP');
+-      refuse(h.apply(request(h,'A',new Proxy(A,{get:bomb}))),'INVALID_OPS');
+-      refuse(h.apply(request(h,'A',[A[0],op(y,new Proxy(red,{get:bomb}))])),'INVALID_RGB');
+-      assert.equal(calls,0);
+-    });
+-    unchanged('N','copied state is not live',()=>{
+-      refuse(h.apply({...request(h,'A',A),base:{...h.state()}}),'STALE_REVISION');
+-    });
+-    unchanged('JN','other building mixed with valid first op',()=>{
+-      refuse(h.apply(request(h,'A',[A[0],op(foreign)])),'INVALID_TARGET');
+-      refuse(h2.apply(request(h,'A',paint([foreign,q],red))),'STALE_REVISION');
+-    });
+-    let a,ab,abc,ad,old;
+-    test('P','two targets commit together after failed ID reuse',()=>{
+-      a = apply('A',A,base,0,1);
+-      old = h.state();
+-      assert.ok(Object.isFrozen(old));
+-    });
+-    test('P','partial overlap captures current float32 values',()=>{ab = apply('B',B,a,1,2);});
+-    unchanged('N','old A undo after B',()=>{
+-      refuse(h.undo(old,'A'),'STALE_REVISION');
+-      refuse(h.undo(h.state(),'A'),'WRONG_GROUP');
+-    });
+-    bad('successful ID cannot be reused',C,'DUPLICATE_GROUP_ID','B');
+-    test('P','undo B preserves A',()=>step('undo','B',a,0,2,2));
+-    test('P','undo A restores all original bytes',()=>step('undo','A',base,-1,2,2));
+-    test('P','redo both restores overlap and ordering',()=>{
+-      step('redo','A',a,0,2,2);
+-      step('redo','B',ab,1,2,2);
+-    });
+-    test('P','three-member group',()=>{abc = apply('C',C,ab,2,3);});
+-    test('P','undo twice then redo one',()=>{
+-      step('undo','C',ab,1,3,3);
+-      step('undo','B',a,0,3,3);
+-      step('redo','B',ab,1,3,3);
+-      assert.equal(h.state().redoId,'C');
+-    });
+-    bad('equal float32 values preserve redo tail',B,'UNCHANGED','D');
+-    bad('invalid sibling preserves redo tail',[D[0],op(y,[0,,0])],'INVALID_RGB','D');
+-    test('P','redo survives failures and returns to exact C',()=>{
+-      step('redo','C',abc,2,3,3);
+-      step('undo','C',ab,1,3,3);
+-    });
+-    test('P','new D truncates C and skips unchanged y',()=>{
+-      ad = apply('D',D,ab,2,4);
+-      assert.equal(h.state().redoId,null);
+-    });
+-    unchanged('N','discarded tail cannot redo',()=>refuse(h.redo(h.state(),'C'),'NOTHING_TO_REDO'));
+-    bad('discarded group ID remains reserved',C,'DUPLICATE_GROUP_ID','C');
+-    test('JP','Three Mesh publication after undo and redo of branch',()=>{
+-      step('undo','D',ab,1,3,4);
+-      step('redo','D',ad,2,3,4);
+-    });
+-    const sibling = b.previewCurrent(id,record), single = sibling.localEdits(id,record);
+-    const same = picks(single.source)[0];
+-    unchanged('JN','same address, real key from separate storage',()=>{
+-      assert.equal(same.address,x.address);
+-      refuse(h.apply(request(h,'E',[op(y),op(same)])),'INVALID_TARGET');
+-    },()=>snapshot(sibling,id,single));
+-    unchanged('JN','A2 reserves storage even if ledger empty',()=>{
+-      assert.throws(()=>open(sibling,id),/EDIT_SESSION_ACTIVE/);
+-    },()=>snapshot(sibling,id,single));
+-    test('JP','A2 writes and replays in independent current view',()=>{
+-      const first = snapshot(b,id,h);
+-      const cmd = {cmdId:'single',intent:'exact',baseRev:1,...op(same,blue)};
+-      assert.equal(single.submit(cmd).status,'APPLIED');
+-      assert.equal(single.submit(cmd).status,'REPLAY');
+-      read(sibling,record,expected(base,[op(x,blue)]).arrays,'A2');
+-      assert.deepEqual(snapshot(b,id,h),first);
+-    });
+-    const dirty = b.previewCurrent(id,record);
+-    assert.ok(dirty.setMemberColor(dirty.getMemberKey(id,x.key.memberId),green).ok);
+-    unchanged('JN','previous raw edit cannot be adopted',()=>{
+-      assert.throws(()=>open(dirty,id),/fresh storage/);
+-    },()=>[dirty.readBuffers(id),dirty.getColorVersion(id)]);
+-    if (lod!=='all') {
+-      const opposite = b.previewCurrent(id,record,lod==='macro'?'detail':'macro');
+-      const otherLod = open(opposite,id), hidden = picks(otherLod.source)[0];
+-      unchanged('JN','hidden tier cannot be rebound',()=>{
+-        assert.throws(()=>s.locate(otherLod.source.resolve(hidden).sourcePart),/HIDDEN_MEMBER/);
+-        refuse(h.apply(request(h,'E',[op(y),op(hidden)])),'INVALID_TARGET');
+-      },()=>snapshot(opposite,id,otherLod));
+-    }
+-    test('JP','second lot edits independently and restores',()=>{
+-      const before = snapshot(b,id,h);
+-      const r = h2.apply(request(h2,'other',paint([foreign,q],green)));
+-      assert.equal(r.status,'APPLIED');
+-      assert.notEqual(b.readBuffers(other).hashes.color,second[0].hashes.color);
+-      assert.equal(h2.undo(r.state,'other').status,'UNDONE');
+-      assert.deepEqual(b.readBuffers(other),second[0]);
+-      assert.deepEqual(snapshot(b,id,h),before);
+-    });
+-    // Reissue identical content through the existing HOST fixture. No patch to HOST.
+-    const next = host.edit(null), rebound = b.previewCurrent(id,next), fresh = open(rebound,id);
+-    const [u,v] = picks(fresh.source);
+-    unchanged('JN','revoked session cannot undo, redo or submit',()=>{
+-      assert.equal(b.readBuffers(id),null);
+-      assert.notEqual(record.objectRev,next.objectRev);
+-      assert.equal(next.geomRev,record.geomRev);
+-      refuse(h.undo(h.state(),'D'),'STALE_SOURCE');
+-      refuse(h.redo(h.state(),'C'),'STALE_SOURCE');
+-      refuse(h.apply(request(h,'E',C)),'STALE_SOURCE');
+-    },()=>snapshot(rebound,id,fresh));
+-    unchanged('JN','same content new generation rejects old key with fresh address',()=>{
+-      refuse(fresh.apply(request(fresh,'E',[op(u),op({...y,address:v.address})])),'INVALID_TARGET');
+-      refuse(fresh.apply(request(fresh,'E',[op(u),op(y)])),'INVALID_TARGET');
+-    },()=>snapshot(rebound,id,fresh));
+-    test('JP','new generation picks fresh active targets',()=>{
+-      assert.deepEqual(rebound.readBuffers(id).arrays,base);
+-      const nextOps = paint([u,v],blue);
+-      assert.equal(fresh.apply(request(fresh,'E',nextOps)).status,'APPLIED');
+-      const wanted = structuredClone(base);
+-      for (const {target} of nextOps) {
+-        const {start,end} = fresh.source.resolve(target);
+-        for (const vertex of wanted.index.slice(start,end)) wanted.color.set(blue,3*vertex);
+-      }
+-      read(rebound,next,wanted,'fresh');
+-    });
+-    b.dispose();
+-    unchanged('JN','parent disposal revokes child writer',()=>{
+-      refuse(fresh.undo(fresh.state(),'E'),'STALE_SOURCE');
+-      assert.equal(rebound.readBuffers(id),null);
+-    },()=>fresh.state());
+-    console.log('MATRIX',seed,lod,id,other,x.key.memberId,y.key.memberId,base.color.byteLength);
+-  } finally { ref.geometry.dispose(); b.dispose(); }
+-}
+-
+-const preview = createPreview();
+-try {
+-  const {bridge:b,recipe:{lotId:id}} = preview.load(plannedRecipe(11).json,'all');
+-  const h = open(b,id), s = h.source, [x,y] = picks(s), base = b.readBuffers(id);
+-  const both = paint([x,y],amber);
+-  test('JP','PREVIEW capture sees display hashes while retaining original baseline',()=>{
+-    const r = h.apply(request(h,'first',both));
+-    assert.equal(r.status,'APPLIED');
+-    const requestB = preview.requestCapture('B');
+-    assert.equal(requestB.status,'WAIT_INPUT');
+-    assert.deepEqual(requestB.baseHashes,base.hashes);
+-    assert.deepEqual(requestB.displayHashes,b.readBuffers(id).hashes);
+-    assert.notEqual(requestB.displayHashes.color,base.hashes.color);
+-  });
+-  test('P','float32 no-op does not reserve ID',()=>{
+-    const before = snapshot(b,id,h);
+-    refuse(h.apply(request(h,'same',both)),'UNCHANGED');
+-    assert.deepEqual(snapshot(b,id,h),before);
+-  });
+-  test('P','receipt and history isolated from caller mutation',()=>{
+-    both[0].value.fill(1);
+-    both[1].target = x;
+-    const result = h.undo(h.state(),'first');
+-    assert.equal(result.status,'UNDONE');
+-    assert.deepEqual(result.receipt[0].before,amber.map(Math.fround));
+-    assert.throws(()=>{result.receipt[0].before[0] = 0;},TypeError);
+-    assert.deepEqual(b.readBuffers(id),base);
+-  });
+-  test('P','32 active members share one slot, detached request costs none',()=>{
+-    const targets = s.audit().members.slice(0,32).map(row=>s.locate(row.member));
+-    const before = snapshot(b,id,h);
+-    const discarded = request(h,'same',paint(targets,green));
+-    assert.equal(discarded.ops.length,32);
+-    assert.deepEqual(snapshot(b,id,h),before);
+-    const r = h.apply(request(h,'same',paint(targets,blue)));
+-    assert.equal(r.status,'APPLIED');
+-    assert.equal(r.state.used,2);
+-    assert.equal(r.receipt.length,32);
+-    const wanted = structuredClone(base.arrays);
+-    for (const target of targets) {
+-      const {start,end} = s.resolve(target);
+-      for (const v of wanted.index.slice(start,end)) wanted.color.set(blue,3*v);
+-    }
+-    read(b,b.getRecord(id),wanted,'32 members');
+-    assert.equal(h.undo(h.state(),'same').status,'UNDONE');
+-    assert.deepEqual(b.readBuffers(id),base);
+-  });
+-} finally { preview.dispose(); }
+-
+-const b = createMemberBridge({seed:11,lod:'macro',districtCount:2});
+-try {
+-  const [id,other] = b.buildingIds, h = open(b,id), h2 = open(b,other);
+-  const base = b.readBuffers(id), otherStart = snapshot(b,other,h2);
+-  const [x,y] = picks(h.source);
+-  const batch = i=>request(h,String(i),paint([x,y],i%2 ? blue : red));
+-  const snapshots = [base];
+-  const still = fn=>{
+-    const before = snapshot(b,id,h);
+-    fn();
+-    assert.deepEqual(snapshot(b,id,h),before);
+-    assert.deepEqual(snapshot(b,other,h2),otherStart);
+-  };
+-  test('P','wide capacity to one remaining',()=>{
+-    assert.equal(h.state().limit,64);
+-    for (let i=1;i<64;i++) {
+-      const r = h.apply(batch(i));
+-      assert.equal(r.status,'APPLIED');
+-      assert.equal(r.state.remaining,64-i);
+-      assert.equal(b.getColorVersion(id),i);
+-      if (i<=2) snapshots.push(b.readBuffers(id));
+-      else assert.deepEqual(b.readBuffers(id),snapshots[2-i%2]);
+-    }
+-  });
+-  test('N','one left, duplicate and failed sibling do not spend it',()=>still(()=>{
+-    refuse(h.apply(batch(1)),'DUPLICATE_GROUP_ID');
+-    refuse(h.apply(request(h,'64',[op(x),op(y,[0,0,2])])),'INVALID_RGB');
+-    refuse(h.apply(request(h,'64',paint([x,y],blue))),'UNCHANGED');
+-  }));
+-  test('P','last slot accepts full group',()=>{
+-    const r = h.apply(batch(64));
+-    assert.equal(r.status,'APPLIED');
+-    assert.equal(r.state.remaining,0);
+-    assert.deepEqual(b.readBuffers(id),snapshots[2]);
+-  });
+-  test('N','zero slots rejects 65th before any write',()=>still(()=>{
+-    refuse(h.apply(batch(65)),'HISTORY_FULL');
+-  }));
+-  test('P','full ledger undo and redo all entries without eviction',()=>{
+-    for (let i=64;i>=1;i--) {
+-      const r = h.undo(h.state(),String(i));
+-      assert.equal(r.status,'UNDONE');
+-      assert.equal(r.state.remaining,0);
+-      assert.equal(r.state.cursor,i-2);
+-      assert.equal(b.getColorVersion(id),129-i);
+-      assert.deepEqual(b.readBuffers(id),snapshots[i===1?0:1+i%2]);
+-    }
+-    still(()=>refuse(h.apply(batch(65)),'HISTORY_FULL'));
+-    for (let i=1;i<=64;i++) {
+-      const r = h.redo(h.state(),String(i));
+-      assert.equal(r.status,'REDONE');
+-      assert.equal(r.state.remaining,0);
+-      assert.equal(r.state.cursor,i-1);
+-      assert.equal(b.getColorVersion(id),128+i);
+-      assert.deepEqual(b.readBuffers(id),snapshots[2-i%2]);
+-    }
+-    assert.deepEqual(snapshot(b,other,h2),otherStart);
+-    console.log('CAPACITY',JSON.stringify(h.state()));
+-  });
+-} finally { b.dispose(); }
+-
+-const counts = Object.fromEntries(Object.entries(cases).map(([k,v])=>[k,v.size]));
+-for (const [k,min] of Object.entries({P:8,N:12,JP:6,JN:8})) assert.ok(counts[k]>=min);
+-console.log(JSON.stringify({status:'PASS',three:REVISION,...counts}));
+diff --git b/research/preview/local_edit_command/command_ledger.mjs a/research/preview/local_edit_command/command_ledger.mjs
+index 35e32828f079dcc2bfe3f3c2693de10d1d349c9b..16d4ab97e475fb790a798f9ae7c99345f9d27a59 100644
+--- b/research/preview/local_edit_command/command_ledger.mjs
++++ a/research/preview/local_edit_command/command_ledger.mjs
+@@ -4,7 +4,7 @@ import {types} from 'node:util';
+ 
+ const limit = 256;
+ const fields = ['cmdId','baseRev','target','intent','field','value'];
+-export function shape(obj, names, proto = Object.prototype) {
++function shape(obj, names, proto = Object.prototype) {
+   if (!obj || typeof obj !== 'object' || types.isProxy(obj) ||
+       Object.getPrototypeOf(obj) !== proto || Reflect.ownKeys(obj).length !== names.length) return false;
+   return names.every(k => {
+diff --git b/research/preview/local_edit_command/local_overrides.mjs a/research/preview/local_edit_command/local_overrides.mjs
+index 338d20c1faf5887cd5b96a598c1c2b6bbcdf7a0f..f2734f848a628df8e140158b714e91c144b8999d 100644
+--- b/research/preview/local_edit_command/local_overrides.mjs
++++ a/research/preview/local_edit_command/local_overrides.mjs
+@@ -21,10 +21,3 @@ export function readColor({index,color},{start,end}) {
+   }
+   return Object.freeze(rgb);
+ }
+-
+-// Both the single writer and private transaction staging use the same offsets.
+-export function paintMember({index,color},{start,end},rgb) {
+-  const vertices = new Set(index.subarray(start,end));
+-  for (const v of vertices) color.set(rgb,v*3);
+-  return vertices.size;
+-}
+diff --git b/research/preview/vw573_member_bridge/member_bridge.mjs a/research/preview/vw573_member_bridge/member_bridge.mjs
+index 63dff6009767b6dad081db40aeec8a552ad761a7..ef468863bd0ff56fc960b677de744c147b378a96 100644
+--- b/research/preview/vw573_member_bridge/member_bridge.mjs
++++ a/research/preview/vw573_member_bridge/member_bridge.mjs
+@@ -1,7 +1,6 @@
+ // An issued key is a live object reference, never a serialized capability.
+ import {createLedger,validateCommand} from '../local_edit_command/command_ledger.mjs';
+-import {bindAppearanceHistory} from '../appearance_history/atomic_group.mjs';
+-import {checkOwnership,readColor,paintMember} from '../local_edit_command/local_overrides.mjs';
++import {checkOwnership,readColor} from '../local_edit_command/local_overrides.mjs';
+ import {auditBuildingHierarchy} from '../semantic_source/hierarchy_audit.mjs';
+ import {compileQuery} from '../semantic_source/semantic_selector.mjs';
+ import {encodeExactLocator, decodeExactLocator} from '../semantic_source/exact_locator.mjs';
+@@ -108,25 +107,18 @@ function consume(sources,context,parentLive=()=>true,onDispose=()=>{}) {
+     return {ok:true,member,provenance:b.provenance};
+   }
+ 
+-  // The first editor reserves fresh, audited storage for its lifetime.
+-  function openEditor(id,record,mode) {
++  // One exclusive ledger per baked building, bounded by bridge lifetime.
++  // Check real target liveness even on retries. No caller-supplied writer.
++  function localEdits(id,record) {
++    if (arguments.length!==2) throw Error('EXPECTED_ID_AND_RECORD');
+     const b = active(id);
+     if (!b) throw Error('STALE_OR_UNKNOWN_PREVIEW');
+     if (b.source.record!==record) throw Error('FOREIGN_RECORD');
+-    if (b[mode]) return {existing:b[mode]};
+-    if (b.owner) throw Error('EDIT_SESSION_ACTIVE');
++    if (b.edits) return b.edits;
+     const source = bridge.semanticSource(id,record);
+     if (b.baked.geometry.attributes.aCol.version!==0) throw Error('WAIT_INPUT: fresh storage required');
+     checkOwnership(b.arrays,source.audit().members);
+-    return {b,source,owner:Symbol()};
+-  }
+-
+-  // Check real target liveness even on retries. No caller-supplied writer.
+-  function localEdits(id,record) {
+-    if (arguments.length!==2) throw Error('EXPECTED_ID_AND_RECORD');
+-    const {existing,b,source,owner} = openEditor(id,record,'edits');
+-    if (existing) return existing;
+-    const ledger = createLedger();
++    const ledger = createLedger(), owner = Symbol();
+     function submit(cmd) {
+       const storage = active(id);
+       if (!storage || storage.owner!==owner) return reject('STALE_SOURCE');
+@@ -154,22 +146,8 @@ function consume(sources,context,parentLive=()=>true,onDispose=()=>{}) {
+     return b.edits;
+   }
+ 
+-  // One mode per private baked storage. Neither mode can reset the other.
+-  function appearanceHistory(id,record) {
+-    if (arguments.length!==2) throw Error('EXPECTED_ID_AND_RECORD');
+-    const {existing,b,source,owner} = openEditor(id,record,'history');
+-    if (existing) return existing;
+-    const history = bindAppearanceHistory(source,()=>{
+-      const current = active(id);
+-      return current?.owner===owner ? current : null;
+-    });
+-    b.owner = owner;
+-    b.history = history;
+-    return history;
+-  }
+-
+   const bridge = Object.freeze({...context,buildingIds:Object.freeze([...buildings.keys()]),dispose,
+-    lookupMemberByKey,localEdits,appearanceHistory,
++    lookupMemberByKey,localEdits,
+     getColorVersion:id=>active(id)?.baked.geometry.attributes.aCol.version??null,
+     semanticSource(id,record) {
+       if (arguments.length!==2) throw Error('EXPECTED_ID_AND_RECORD');
+@@ -229,9 +207,11 @@ function consume(sources,context,parentLive=()=>true,onDispose=()=>{}) {
+       const b = active(key.buildingId);
+       if (!b) return reject('STALE_CONTEXT');
+       if (b.owner && b.owner!==arguments[2]) return reject('EDIT_SESSION_ACTIVE');
+-      const updatedVertices = paintMember(b.arrays,res.member,color);
++      const {start,end} = res.member;
++      const verts = new Set(b.arrays.index.subarray(start,end));
++      for (const v of verts) b.arrays.color.set(color,v*3);
+       b.baked.geometry.attributes.aCol.needsUpdate = true;
+-      return {ok:true,updatedVertices,colorSha256:digest(b.arrays.color)};
++      return {ok:true,updatedVertices:verts.size,colorSha256:digest(b.arrays.color)};
+     },
+     restoreBuildingColors(id) {
+       const b = active(id);

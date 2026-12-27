@@ -42,6 +42,8 @@
 
 | [EDITABILITY-ABA-1](EDITABILITY-ABA-1/GUIDE.md) | LOCAL-EDIT-COMMAND 4e423b2d | 29e35e7258e3f2b3fe878f2bdddf49dfe2ee3078 | VW-464限定静态PARTIAL，46+60+58项、22前置脚本根验，额外seed37双LOD真独立A/B/A、A2七缓冲恢复；宽深高度/跨进程/旧425/GPU/生产WAIT |
 
+| [APPEARANCE-HISTORY-1](APPEARANCE-HISTORY-1/GUIDE.md) | EDITABILITY-ABA 29e35e72 | 0799b8bc7948c305b430c7e15830f8384c49e511 | VW-561/562 静态PARTIAL，55项根复验，seed41/43每组48顶点、七数组撤销重做一致；2–32件同楼原子组、64组；旧425/GPU/生产WAIT |
+
 各包内 SHA256SUMS 为本归档实际文件的校验清单；文档提供真实复跑、边界、原结论与回退步骤。原始内部日志不公开。所有文件仅为虚构游戏通用建筑显示/编辑用途。
 
 ## 冷启动快速说明（2026-12-28 00:41）
