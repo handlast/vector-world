@@ -18,4 +18,6 @@
 
 | [EDITOR-GESTURE-1](EDITOR-GESTURE-1/GUIDE.md) | c24d267 | 9731d18792a7de5854c3ac6cb8c0bbd26fa9fe6d | 76/76＋真实软件WebGL程序鼠标、DPR2额外3项，矩形构件宽高厚度水平编辑与撤销；包含前置，真人/触控/原生GPU/生产未验 |
 
+| [STYLE-SOURCE-1](STYLE-SOURCE-1/GUIDE.md) | review/art-grammar-1 60b086bf | 18df90a273de93c3f9812e845d6bdb617b9b12fc | 34/34＋真实额外6楼12独立分叉；645/648同源不可变调色与昼夜、恢复新材质源；静态属性，屏幕/生产待验 |
+
 各包内 SHA256SUMS 为本归档实际文件的校验清单；文档提供真实复跑、边界、原结论与回退步骤。原始内部日志不公开。所有文件仅为虚构游戏通用建筑显示/编辑用途。

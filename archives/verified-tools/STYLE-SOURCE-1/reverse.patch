@@ -1,0 +1,621 @@
+diff --git b/research/vw_art_v2/districtToneKeyConsumer.mjs a/research/vw_art_v2/districtToneKeyConsumer.mjs
+deleted file mode 100644
+index 2c035b74da02274827c5e47fe4c6aa09a5738178..0000000000000000000000000000000000000000
+--- b/research/vw_art_v2/districtToneKeyConsumer.mjs
++++ /dev/null
+@@ -1,70 +0,0 @@
+-// VW-645. Keep the original entry point, but only a generated frame can be switched.
+-export { applyDistrictToneKey } from './styleSource.mjs';
+-import { CITY_ROLE_SEM } from '../../web/tw-buildings/city/palette.mjs';
+-
+-export const TONE_KEYS = Object.freeze({
+-  cool_slate: Object.freeze({
+-    label: 'cool_slate',
+-    tint: Object.freeze([0.92, 0.96, 1.04]),
+-    roles: Object.freeze({ precast: 0.96, metal: 1.02, spandrel: 0.94 }),
+-    curtainContrast: 1.08,
+-  }),
+-  warm_sand: Object.freeze({
+-    label: 'warm_sand',
+-    tint: Object.freeze([1.05, 0.98, 0.89]),
+-    roles: Object.freeze({ precast: 1.02, metal: 0.96, spandrel: 1.04 }),
+-    curtainContrast: 1.06,
+-  }),
+-  neutral_stone: Object.freeze({
+-    label: 'neutral_stone',
+-    tint: Object.freeze([1.0, 1.0, 0.98]),
+-    roles: Object.freeze({ precast: 1.0, metal: 1.0, spandrel: 1.0 }),
+-    curtainContrast: 1.02,
+-  }),
+-});
+-
+-const TARGET_ROLES = new Set(['precast', 'metal', 'spandrel']);
+-
+-function validateTint(tint) {
+-  if (!Array.isArray(tint) || tint.length !== 3) {
+-    throw new RangeError('INVALID_TINT_VECTOR');
+-  }
+-  for (const c of tint) {
+-    if (typeof c !== 'number' || !Number.isFinite(c) || c <= 0 || c > 2.0) {
+-      throw new RangeError(`OUT_OF_GAMUT_OR_NON_FINITE_TINT:${String(c)}`);
+-    }
+-  }
+-}
+-
+-function scaleHexColor(hex, tint, mult) {
+-  if (typeof hex !== 'number' || !Number.isFinite(hex) || hex < 0 || hex > 0xffffff) {
+-    throw new RangeError(`INVALID_HEX_COLOR:${String(hex)}`);
+-  }
+-  const r = Math.max(0, Math.min(255, Math.round(((hex >> 16) & 0xff) * tint[0] * mult)));
+-  const g = Math.max(0, Math.min(255, Math.round(((hex >> 8) & 0xff) * tint[1] * mult)));
+-  const b = Math.max(0, Math.min(255, Math.round((hex & 0xff) * tint[2] * mult)));
+-  return (r << 16) | (g << 8) | b;
+-}
+-
+-// Pure color math. Never accept, store or issue a source here.
+-export function districtTone(spec, toneKey, customTint) {
+-  if (toneKey === 'stock') return { pal: spec.pal, color: p => p.color };
+-  if (typeof toneKey !== 'string' || !Object.hasOwn(TONE_KEYS, toneKey))
+-    throw new RangeError('UNKNOWN_TONE_KEY');
+-  const preset = TONE_KEYS[toneKey];
+-  const tint = customTint === undefined ? preset.tint : structuredClone(customTint);
+-  validateTint(tint);
+-  const factor = role => spec.archetype === 'curtain_wall' && role === 'metal'
+-    ? preset.roles.metal * preset.curtainContrast : preset.roles[role];
+-  const pal = { ...spec.pal };
+-  for (const role of TARGET_ROLES) {
+-    const key = role === 'precast' ? 'wall' : role;
+-    pal[key] = scaleHexColor(pal[key], tint, factor(role));
+-  }
+-  function color(p) {
+-    if (!TARGET_ROLES.has(p.role)) return p.color;
+-    if (!Object.hasOwn(CITY_ROLE_SEM, p.role)) throw new RangeError('UNKNOWN_CITY_ROLE');
+-    return scaleHexColor(p.color, tint, factor(p.role));
+-  }
+-  return { pal, tint, color };
+-}
+diff --git b/research/vw_art_v2/example.mjs a/research/vw_art_v2/example.mjs
+deleted file mode 100644
+index 10a2c6f716578c759a575aa5dba9e7be5ee6b228..0000000000000000000000000000000000000000
+--- b/research/vw_art_v2/example.mjs
++++ /dev/null
+@@ -1,24 +0,0 @@
+-// node --loader ./tools/vw138_three_loader.mjs research/vw_art_v2/example.mjs
+-import { bakeSector } from '../../web/tw-buildings/city/bake.mjs';
+-import { createStyleSource, applyStyle, editStyleSource } from './styleSource.mjs';
+-
+-const original = createStyleSource({ seed: 11, count: 30, art: 'terrace', lotId: 'nw_02' });
+-const cool = applyStyle(original, { toneKey: 'cool_slate' });
+-const night = applyStyle(cool, { preset: 'night' });
+-const warm = applyStyle(night, { toneKey: 'warm_sand' });
+-const dusk = applyStyle(warm, { preset: 'dusk' });
+-const restored = applyStyle(dusk, { toneKey: 'stock', preset: 'day' });
+-const partId = original.parts.find(p => p.role === 'precast').id;
+-const edited = editStyleSource(dusk, { expectedSource: original.identity, partId, color: 0x123456 });
+-const replay = applyStyle(applyStyle(edited, { toneKey: 'warm_sand', preset: 'night' }),
+-  { toneKey: 'stock', preset: 'day' });
+-
+-for (const b of [original, cool, night, warm, dusk, restored, edited, replay]) {
+-  const { geometry } = bakeSector(b.parts, { owner: b.id, keyColors: b.paletteColors });
+-  try {
+-    const paint = b.parts.find(p => p.id === partId).color.toString(16).padStart(6, '0');
+-    const lit = b.parts.find(p => p.emis > 0);
+-    console.log(b.id, b.identity.revision, b.toneMeta.toneKey, b.nightBandMeta.preset,
+-      '#' + paint, lit.id, lit.emis, geometry.index.count, b.nightBandMeta.pixelQuantification);
+-  } finally { geometry.dispose(); }
+-}
+diff --git b/research/vw_art_v2/nightHeightBandConsumer.mjs a/research/vw_art_v2/nightHeightBandConsumer.mjs
+deleted file mode 100644
+index 8ee586c6ccfcb351629bd1efc3f27f7ca3ab6d5e..0000000000000000000000000000000000000000
+--- b/research/vw_art_v2/nightHeightBandConsumer.mjs
++++ /dev/null
+@@ -1,44 +0,0 @@
+-// VW-648. A caller-supplied buffer cannot establish independent capture provenance.
+-export { applyNightHeightBands } from './styleSource.mjs';
+-import { CITY_PRESETS } from '../../web/tw-buildings/city/light.mjs';
+-
+-export const DEFAULT_BAND_WEIGHTS = Object.freeze({
+-  ground: 1.0,
+-  body: 0.35,
+-  crown: 0.6,
+-});
+-
+-function partMidY(part) {
+-  if (!part || !Array.isArray(part.poly) || part.poly.length === 0) return 0;
+-  let lo = Infinity, hi = -Infinity;
+-  for (const pt of part.poly) {
+-    if (pt[1] < lo) lo = pt[1];
+-    if (pt[1] > hi) hi = pt[1];
+-  }
+-  return (lo + hi) * 0.5;
+-}
+-
+-export function isValidSemanticMask() {
+-  return false;
+-}
+-
+-export function nightBands(spec, preset, bandWeights) {
+-  if (!['day', 'dusk', 'night'].includes(preset)) throw new RangeError('UNKNOWN_LIGHT_PRESET');
+-  const { ground, body, crown } = bandWeights ?? DEFAULT_BAND_WEIGHTS;
+-  const weights = { ground, body, crown };
+-  for (const [k, v] of Object.entries(weights)) {
+-    if (!Number.isFinite(v) || v < 0 || v > 3) throw new RangeError('INVALID_BAND_WEIGHT:' + k);
+-  }
+-  const scale = CITY_PRESETS[preset].signOn;
+-  const groundTop = spec.groundH;
+-  const crownStart = Math.max(groundTop + 1, spec.totalH - spec.floorH * 2);
+-  const bands = { ground: 0, body: 0, crown: 0 };
+-  function emission(p) {
+-    if (preset === 'day' || !(p.emis > 0)) return p.emis;
+-    const y = partMidY(p);
+-    const band = y <= groundTop + 0.5 ? 'ground' : y >= crownStart ? 'crown' : 'body';
+-    bands[band]++;
+-    return Number((p.emis * weights[band] * scale).toFixed(4));
+-  }
+-  return { weights, bands, emission };
+-}
+diff --git b/research/vw_art_v2/styleSource.mjs a/research/vw_art_v2/styleSource.mjs
+deleted file mode 100644
+index d74b7ac5d08ae117de6491b966bd83d5c54a4b29..0000000000000000000000000000000000000000
+--- b/research/vw_art_v2/styleSource.mjs
++++ /dev/null
+@@ -1,125 +0,0 @@
+-// STYLE-SOURCE-1. Local display data only. The version denotes the source tree
+-// for the unchanged planner and generator, never a value read from a caller's spec.
+-import { MAX_BUILDINGS, planDistrict } from '../../web/tw-buildings/city/district.mjs';
+-import { generateBuilding } from '../../web/tw-buildings/city/grammar.mjs';
+-import { CITY_ROLE_SEM } from '../../web/tw-buildings/city/palette.mjs';
+-import { districtTone } from './districtToneKeyConsumer.mjs';
+-import { nightBands } from './nightHeightBandConsumer.mjs';
+-
+-const version = '9c7ac29492ce8518ccd5242b0c2521561c07c578';
+-const issue = Symbol();
+-
+-function freeze(value) {
+-  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+-    Object.freeze(value);
+-    for (const child of Object.values(value)) freeze(child);
+-  }
+-  return value;
+-}
+-
+-function checkKeys(options, keys) {
+-  for (const key of Object.keys(options))
+-    if (!keys.includes(key)) throw new TypeError('UNEXPECTED_FIELD:' + key);
+-}
+-
+-// No shared registry. Frames share only the immutable source of their own lineage.
+-class Frame {
+-  #source;
+-  constructor(token, source, toneKey = 'stock', preset = 'day', tint, weights) {
+-    if (token !== issue) throw new TypeError('UNBOUND_SOURCE');
+-    this.#source = source;
+-    const { spec, parts } = source;
+-    const tone = districtTone(spec, toneKey, tint);
+-    const light = nightBands(spec, preset, weights);
+-    let changedParts = 0, modifiedEmitters = 0;
+-    Object.assign(this, source);
+-    this.spec = { ...spec, pal: tone.pal };
+-    // Preserve the block's original paletteColors so the building key doesn't
+-    // recolor unrelated roles or neighboring buildings in render.mjs.
+-    this.parts = parts.map(p => {
+-      const color = tone.color(p), emis = light.emission(p);
+-      if (color !== p.color) changedParts++;
+-      if (emis !== p.emis) modifiedEmitters++;
+-      return color === p.color && emis === p.emis ? p : { ...p, color, emis };
+-    });
+-    this.toneMeta = { toneKey, tint: tone.tint, changedParts, archetype: spec.archetype,
+-      floors: spec.floors, displayOnly: true, restoredFromBase: toneKey === 'stock' };
+-    this.nightBandMeta = { preset, modifiedEmitters, bands: light.bands, targetRatios: light.weights,
+-      displayOnly: true, restoredFromBase: preset === 'day', pixelQuantification: 'WAIT_INPUT' };
+-    freeze(this);
+-  }
+-
+-  static read(frame) {
+-    if (!frame || typeof frame !== 'object' || !(#source in frame)) throw new TypeError('UNBOUND_SOURCE');
+-    return frame.#source;
+-  }
+-}
+-Object.freeze(Frame);
+-Object.freeze(Frame.prototype);
+-
+-export function createStyleSource(options) {
+-  checkKeys(options, ['seed', 'count', 'art', 'lotId']);
+-  const { seed, count = MAX_BUILDINGS, art = 'stock', lotId } = options;
+-  if (!Number.isSafeInteger(seed) || !Number.isInteger(count) || count < 1 || count > MAX_BUILDINGS)
+-    throw new RangeError('INVALID_DISTRICT');
+-  const lot = planDistrict(seed, count, art).lots.find(l => l.id === lotId);
+-  if (!lot) throw new RangeError('UNKNOWN_LOT');
+-  const identity = { seed, count, art, lot, version, revision: 0 };
+-  // Stock spec.pal can alias a shared generator palette. Never freeze that object.
+-  const source = freeze({ ...structuredClone(generateBuilding(lot, seed)), identity });
+-  return new Frame(issue, source);
+-}
+-
+-export function applyStyle(frame, options = {}) {
+-  const source = Frame.read(frame);
+-  checkKeys(options, ['toneKey', 'preset', 'customTint', 'bandWeights', 'expectedSeed',
+-    'expectedVersion', 'expectedLotId', 'expectedSource', 'semanticMask', 'requirePixelQuantification']);
+-  const { expectedSource, expectedSeed, expectedVersion, expectedLotId, requirePixelQuantification,
+-    toneKey, preset, customTint, bandWeights } = options;
+-  if (expectedSource !== undefined && expectedSource !== source.identity) throw new Error('SOURCE_MISMATCH');
+-  if (expectedSeed !== undefined && expectedSeed !== source.identity.seed) throw new Error('SEED_MISMATCH');
+-  if (expectedVersion !== undefined && expectedVersion !== version) throw new Error('VERSION_MISMATCH');
+-  if (expectedLotId !== undefined && expectedLotId !== source.id) throw new Error('HOST_IDENTITY_MISMATCH');
+-  if (requirePixelQuantification) throw new Error('PIXEL_QUANTIFICATION_REQUIRES_SEMANTIC_MASK:WAIT_INPUT');
+-  return new Frame(issue, source,
+-    toneKey === undefined ? frame.toneMeta.toneKey : toneKey,
+-    preset === undefined ? frame.nightBandMeta.preset : preset,
+-    customTint ?? (toneKey === undefined ? frame.toneMeta.tint : undefined),
+-    bandWeights ?? (preset === undefined ? frame.nightBandMeta.targetRatios : undefined));
+-}
+-
+-// Explicit player edits always fork the original, even when made from a night preview.
+-export function editStyleSource(frame, edit) {
+-  const source = Frame.read(frame);
+-  checkKeys(edit, ['expectedSource', 'partId', 'color', 'role', 'emis']);
+-  const { expectedSource, partId, color, role, emis } = edit;
+-  if (expectedSource !== source.identity) throw new Error('SOURCE_MISMATCH');
+-  const matches = source.parts.filter(p => p.id === partId);
+-  if (matches.length !== 1) throw new RangeError('INVALID_PART');
+-  const part = { ...matches[0] };
+-  if (color !== undefined) {
+-    if (!Number.isInteger(color) || color < 0 || color > 0xffffff) throw new RangeError('INVALID_COLOR');
+-    part.color = color;
+-  }
+-  if (role !== undefined) {
+-    if (typeof role !== 'string' || !Object.hasOwn(CITY_ROLE_SEM, role)) throw new RangeError('INVALID_ROLE');
+-    part.role = role;
+-  }
+-  if (emis !== undefined) {
+-    if (!Number.isFinite(emis) || emis < 0 || !Number.isFinite(Math.fround(emis * 3)))
+-      throw new RangeError('INVALID_EMISSION');
+-    part.emis = emis;
+-  }
+-  if (color === undefined && role === undefined && emis === undefined) throw new RangeError('EMPTY_EDIT');
+-  const parts = source.parts.map(p => p === matches[0] ? part : p);
+-  const identity = { ...source.identity, revision: source.identity.revision + 1 };
+-  return new Frame(issue, freeze({ ...source, parts, identity }));
+-}
+-
+-export function applyDistrictToneKey(frame, options = {}) {
+-  return applyStyle(frame, { toneKey: 'neutral_stone', ...options });
+-}
+-
+-export function applyNightHeightBands(frame, options = {}) {
+-  return applyStyle(frame, { preset: 'night', ...options });
+-}
+diff --git b/research/vw_art_v2/test_styleSource.mjs a/research/vw_art_v2/test_styleSource.mjs
+deleted file mode 100644
+index fc55ec86881b3a4530c42b093ea04ff62e681944..0000000000000000000000000000000000000000
+--- b/research/vw_art_v2/test_styleSource.mjs
++++ /dev/null
+@@ -1,132 +0,0 @@
+-import test from 'node:test';
+-import assert from 'node:assert/strict';
+-import { planDistrict } from '../../web/tw-buildings/city/district.mjs';
+-import { deriveBuildingSpec, generateBuilding } from '../../web/tw-buildings/city/grammar.mjs';
+-import { bakeSector } from '../../web/tw-buildings/city/bake.mjs';
+-import { applyDistrictToneKey } from './districtToneKeyConsumer.mjs';
+-import { applyNightHeightBands } from './nightHeightBandConsumer.mjs';
+-import { createStyleSource, applyStyle, editStyleSource } from './styleSource.mjs';
+-
+-const cold = { toneKey: 'cool_slate' }, warm = { toneKey: 'warm_sand' };
+-const night = { preset: 'night' }, dusk = { preset: 'dusk' };
+-const stock = { toneKey: 'stock' }, day = { preset: 'day' };
+-const reset = { ...stock, ...day };
+-
+-function bake(b) {
+-  const { geometry: g } = bakeSector(b.parts, { owner: b.id, keyColors: b.paletteColors });
+-  try {
+-    const bytes = attr => Buffer.from(attr.array.buffer, attr.array.byteOffset, attr.array.byteLength);
+-    return { index: bytes(g.index), ...Object.fromEntries(
+-      Object.entries(g.attributes).map(([k, attr]) => [k, bytes(attr)])) };
+-  } finally { g.dispose(); }
+-}
+-
+-function compare(a, b, changed = []) {
+-  for (const key of ['position', 'normal', 'aUv', 'index', 'aCol', 'aSem'])
+-    assert.equal(a[key].equals(b[key]), !changed.includes(key), key);
+-}
+-
+-for (const seed of [11, 23, 31]) {
+-  const lots = planDistrict(seed, 30, 'terrace').lots;
+-  for (const variant of ['office', 'department', 'house', 'mansion']) {
+-    const lot = lots.find(l => deriveBuildingSpec(l, seed).variant === variant);
+-    test(seed + ' ' + variant + ' ' + lot.id, () => {
+-      const raw = generateBuilding(lot, seed);
+-      const start = createStyleSource({ seed, lotId: lot.id, art: 'terrace' });
+-      assert.deepEqual(start.identity.lot, lot);
+-      assert.equal(start.identity.seed, seed);
+-      const cool = applyDistrictToneKey(start, cold);
+-      const both = applyNightHeightBands(cool, night);
+-      assert.deepEqual(both, applyStyle(applyStyle(start, night), cold));
+-      assert.deepEqual(both, applyStyle(both, { ...cold, ...night }));
+-      const warmNight = applyStyle(both, warm);
+-      const warmDusk = applyStyle(warmNight, dusk);
+-      assert.deepEqual(warmDusk, applyStyle(start, { ...warm, ...dusk }));
+-      assert.deepEqual(applyStyle(warmDusk, stock), applyStyle(start, dusk));
+-      assert.deepEqual(applyStyle(warmDusk, day), applyStyle(start, warm));
+-      const restored = applyStyle(applyStyle(warmDusk, day), stock);
+-      assert.deepEqual(restored, applyStyle(applyStyle(warmDusk, stock), day));
+-      for (const key of Object.keys(raw)) {
+-        assert.deepEqual(restored[key], raw[key]);
+-        if (!['parts', 'spec'].includes(key)) assert.deepEqual(both[key], raw[key]);
+-      }
+-      assert.deepEqual({ ...both.spec, pal: raw.spec.pal }, raw.spec);
+-      both.parts.forEach((p, i) => {
+-        const q = raw.parts[i];
+-        assert.deepEqual({ ...p, color: q.color, emis: q.emis }, q);
+-        if (!['metal', 'precast', 'spandrel'].includes(q.role)) assert.equal(p.color, q.color);
+-        if (!(q.emis > 0)) assert.equal(p.emis, q.emis);
+-      });
+-      const orig = bake(raw), blue = bake(cool), lit = bake(both), gold = bake(warmNight);
+-      compare(orig, blue, ['aCol']);
+-      compare(blue, lit, ['aSem']);
+-      compare(lit, gold, ['aCol']);
+-      compare(gold, bake(warmDusk), ['aSem']);
+-      compare(orig, bake(restored));
+-      for (let offset = 0; offset < orig.aSem.length; offset += 4)
+-        if (offset % 16 !== 8) assert.equal(lit.aSem.readUInt32LE(offset), orig.aSem.readUInt32LE(offset));
+-
+-      const i = raw.parts.findIndex(p => ['metal', 'precast', 'spandrel'].includes(p.role));
+-      const edit = { expectedSource: start.identity, partId: raw.parts[i].id, color: 0x123456 };
+-      const painted = editStyleSource(both, edit);
+-      const back = applyStyle(applyStyle(painted, { ...warm, ...night }), reset);
+-      assert.deepEqual(back.parts, raw.parts.map((p, j) => j === i ? { ...p, color: edit.color } : p));
+-      compare(orig, bake(back), ['aCol']);
+-      assert.throws(() => editStyleSource(painted, edit), /SOURCE_MISMATCH/);
+-      assert.deepEqual(start.parts, raw.parts);
+-    });
+-  }
+-}
+-
+-test('same lot across seeds, same seed across lots, stock art, stale version and unbound data', () => {
+-  const options = { seed: 11, lotId: 'nw_01', art: 'terrace' };
+-  const a = createStyleSource(options);
+-  const raw = generateBuilding(a.identity.lot, 11);
+-  for (const other of [{ seed: 31 }, { lotId: 'nw_02' }, { art: 'stock' }, { count: 10 }, {}]) {
+-    const b = createStyleSource({ ...options, ...other });
+-    assert.throws(() => applyStyle(b, { expectedSource: a.identity }), /SOURCE_MISMATCH/);
+-    assert.deepEqual(applyStyle(applyStyle(b, night), reset).parts, generateBuilding(b.identity.lot, b.identity.seed).parts);
+-  }
+-  assert.throws(() => createStyleSource({ lotId: a.id }), /INVALID_DISTRICT/);
+-  assert.throws(() => createStyleSource({ ...options, lotId: 'fake' }), /UNKNOWN_LOT/);
+-  assert.throws(() => createStyleSource({ ...options, lot: { ...a.identity.lot, seed: 0 } }), /UNEXPECTED_FIELD/);
+-  assert.throws(() => applyStyle(a, { expectedVersion: 'old' }), /VERSION_MISMATCH/);
+-  assert.throws(() => applyStyle(a, { nightBase: {} }), /UNEXPECTED_FIELD/);
+-  for (const fake of [raw, structuredClone(a), { ...a, identity: { ...a.identity, version: 'old' } },
+-    { ...a, parts: a.parts.slice(1) }, Object.create(a), new Proxy(a, {})])
+-    assert.throws(() => applyStyle(fake, reset), /UNBOUND_SOURCE/);
+-  assert.throws(() => new a.constructor({}, raw), /UNBOUND_SOURCE/);
+-  assert.throws(() => { a.parts[0].color = 0; }, TypeError);
+-  assert.throws(() => { a.parts[0].poly[0][1]++; }, TypeError);
+-  assert.throws(() => { a.spec.pal.wall = 0; }, TypeError);
+-  assert.throws(() => { a.identity.lot.seed = 31; }, TypeError);
+-});
+-
+-test('player role and original emission become a new baseline, custom settings stay independent', () => {
+-  const a = createStyleSource({ seed: 23, lotId: 'nw_06', art: 'terrace' });
+-  const part = a.parts.find(p => p.role === 'precast');
+-  const edit = { expectedSource: a.identity, partId: part.id, role: 'metal', color: 0xff00ff, emis: 0.795678 };
+-  const b = editStyleSource(applyStyle(a, cold), edit);
+-  const customTint = [1.2, 1, 0.8], bandWeights = { ground: 0.3, body: 0.4, crown: 0.5 };
+-  const c = applyStyle(b, { ...warm, ...night, customTint, bandWeights });
+-  customTint[0] = 0;
+-  bandWeights.ground = 0;
+-  assert.deepEqual(applyStyle(c, day).parts.map(p => p.color), c.parts.map(p => p.color));
+-  assert.deepEqual(applyStyle(c, stock).parts.map(p => p.emis), c.parts.map(p => p.emis));
+-  const back = applyStyle(c, reset);
+-  const expected = { ...a, parts: a.parts.map(p => p === part ? { ...p, role: 'metal', color: edit.color, emis: edit.emis } : p) };
+-  assert.deepEqual(back.parts, expected.parts);
+-  compare(bake(expected), bake(back));
+-  for (const bad of [{ role: 'bogus' }, { color: 0x1000000 }, { emis: NaN }, { partId: 'other' }, { poly: [] }])
+-    assert.throws(() => editStyleSource(a, { ...edit, ...bad }), /INVALID|UNEXPECTED/);
+-});
+-
+-test('unverified pixels stay WAIT even with plausible text and matching ID', () => {
+-  const a = createStyleSource({ seed: 31, lotId: 'nw_01' });
+-  const named = { width: 2, height: 2, source: 'webgl2-readpixels-capture', frameId: 42,
+-    cameraId: 'not-real', semanticMap: { 1: 'glass' }, pixels: [1, 1, 1, 1] };
+-  for (const semanticMask of [named, { ...named, buildingId: a.id }, { ...named, buildingId: 'wrong' }]) {
+-    assert.equal(applyStyle(a, { ...night, semanticMask }).nightBandMeta.pixelQuantification, 'WAIT_INPUT');
+-    assert.throws(() => applyStyle(a, { semanticMask, requirePixelQuantification: true }), /WAIT_INPUT/);
+-  }
+-});
+diff --git b/research/vw_art_v2/test_vw645.mjs a/research/vw_art_v2/test_vw645.mjs
+deleted file mode 100644
+index 935eb8b9be4a84437ad7420b78fb8ba696ff668c..0000000000000000000000000000000000000000
+--- b/research/vw_art_v2/test_vw645.mjs
++++ /dev/null
+@@ -1,92 +0,0 @@
+-import assert from 'node:assert/strict';
+-import crypto from 'node:crypto';
+-import { performance } from 'node:perf_hooks';
+-import { planDistrict } from '../../web/tw-buildings/city/district.mjs';
+-import { createStyleSource } from './styleSource.mjs';
+-import { bakeSector } from '../../web/tw-buildings/city/bake.mjs';
+-import { applyDistrictToneKey } from './districtToneKeyConsumer.mjs';
+-
+-const t0 = performance.now();
+-
+-function hashAttr(b, attrName) {
+-  const baked = bakeSector(b.parts, { keyColors: b.paletteColors, owner: 'vw645' });
+-  const arr = baked.geometry.getAttribute(attrName).array;
+-  baked.geometry.dispose();
+-  return crypto.createHash('sha256').update(Buffer.from(arr.buffer, arr.byteOffset, arr.byteLength)).digest('hex').slice(0, 12);
+-}
+-
+-const d11 = planDistrict(11, 30, 'terrace');
+-const officeLot = d11.lots.find(l => l.archetype === 'office');
+-const houseLot = d11.lots.find(l => l.id === 'nw_06');
+-const office = createStyleSource({ seed: 11, art: 'terrace', lotId: officeLot.id });
+-const house = createStyleSource({ seed: 11, art: 'terrace', lotId: houseLot.id });
+-
+-const posOrig = hashAttr(office, 'position');
+-const colOrig = hashAttr(office, 'aCol');
+-const housePosOrig = hashAttr(house, 'position');
+-const houseColOrig = hashAttr(house, 'aCol');
+-
+-// Positive 1: cross-district tone keys change aCol while keeping position & floors invariant
+-const cool = applyDistrictToneKey(office, { toneKey: 'cool_slate' });
+-const warm = applyDistrictToneKey(office, { toneKey: 'warm_sand' });
+-assert.equal(hashAttr(cool, 'position'), posOrig);
+-assert.equal(hashAttr(warm, 'position'), posOrig);
+-assert.equal(cool.toneMeta.floors, office.spec.floors);
+-assert.notEqual(hashAttr(cool, 'aCol'), colOrig);
+-assert.notEqual(hashAttr(warm, 'aCol'), hashAttr(cool, 'aCol'));
+-
+-// Positive 2: unedited neighbor lot (house) remains bit-exact unchanged
+-assert.equal(hashAttr(house, 'position'), housePosOrig);
+-assert.equal(hashAttr(house, 'aCol'), houseColOrig);
+-
+-// Positive 3: same district tone across different archetypes keeps distinct identity
+-const coolHouse = applyDistrictToneKey(house, { toneKey: 'cool_slate' });
+-assert.equal(hashAttr(coolHouse, 'position'), housePosOrig);
+-assert.notEqual(hashAttr(coolHouse, 'aCol'), hashAttr(cool, 'aCol'));
+-
+-// Positive 4: stock passthrough returns exact original
+-assert.equal(hashAttr(applyDistrictToneKey(office, { toneKey: 'stock' }), 'aCol'), colOrig);
+-
+-// Positive 5: idempotence (cool->cool === cool), A->B === B, cool->stock restores exact orig aCol & pal
+-const cool2 = applyDistrictToneKey(cool, { toneKey: 'cool_slate' });
+-assert.equal(hashAttr(cool2, 'aCol'), hashAttr(cool, 'aCol'));
+-const coolThenWarm = applyDistrictToneKey(cool, { toneKey: 'warm_sand' });
+-assert.equal(hashAttr(coolThenWarm, 'aCol'), hashAttr(warm, 'aCol'));
+-const restored = applyDistrictToneKey(cool, { toneKey: 'stock' });
+-assert.equal(hashAttr(restored, 'aCol'), colOrig);
+-assert.deepEqual(restored.spec.pal, office.spec.pal);
+-
+-// Positive 6: check the actual pinned grammar version and district seed
+-const version = '9c7ac29492ce8518ccd5242b0c2521561c07c578';
+-const vRes = applyDistrictToneKey(office, { toneKey: 'cool_slate', expectedVersion: version, expectedSeed: 11 });
+-assert.equal(hashAttr(vRes, 'position'), posOrig);
+-
+-// Negatives (8) including R3 tamper-proof toneBase checks
+-assert.throws(() => applyDistrictToneKey(office, { toneKey: 'neon_cyberpunk_bogus' }), /UNKNOWN_TONE_KEY/);
+-assert.throws(() => applyDistrictToneKey(office, { toneKey: 'warm_sand', expectedSeed: 999999 }), /SEED_MISMATCH/);
+-assert.throws(() => applyDistrictToneKey(office, { toneKey: 'warm_sand', customTint: [1, Number.NaN, 1] }), /OUT_OF_GAMUT_OR_NON_FINITE_TINT/);
+-assert.throws(() => applyDistrictToneKey(office, { toneKey: 'warm_sand', expectedLotId: 'wrong_lot' }), /HOST_IDENTITY_MISMATCH/);
+-assert.throws(() => applyDistrictToneKey({ ...office, spec: { ...office.spec, version } }, { expectedVersion: version }), /UNBOUND_SOURCE/);
+-assert.throws(() => applyDistrictToneKey(office, { toneKey: 'cool_slate', expectedVersion: 'art-v9.9' }), /VERSION_MISMATCH/);
+-
+-// R3 (22:25): Forged/tampered toneBase.partColors set to black must be rejected
+-const firstPartId = office.parts[0].id;
+-const tampered = {
+-  ...cool,
+-  toneBase: {
+-    pal: { ...office.spec.pal },
+-    partColors: { ...Object.fromEntries(office.parts.map(p => [p.id, p.color])), [firstPartId]: 0x000000 },
+-  },
+-};
+-assert.throws(() => applyDistrictToneKey(tampered, { toneKey: 'stock' }), /UNBOUND_SOURCE/);
+-
+-// R3 (22:25): Untrusted caller-minted toneBase on a fresh version key must be rejected
+-const spoofed = {
+-  ...office,
+-  spec: { ...office.spec, version: 'spoofed-v999' },
+-  toneBase: { pal: { ...office.spec.pal }, partColors: { [firstPartId]: 0x000000 } },
+-};
+-assert.throws(() => applyDistrictToneKey(spoofed, { toneKey: 'stock' }), /UNBOUND_SOURCE/);
+-
+-const elapsedMs = (performance.now() - t0).toFixed(3);
+-console.log(`VW-645 STYLE-SOURCE-1 posHash=${posOrig} coolCol=${hashAttr(cool, 'aCol')} cool2Col=${hashAttr(cool2, 'aCol')} warmCol=${hashAttr(warm, 'aCol')} restoredCol=${hashAttr(restored, 'aCol')} time_ms=${elapsedMs}`);
+diff --git b/research/vw_art_v2/test_vw648.mjs a/research/vw_art_v2/test_vw648.mjs
+deleted file mode 100644
+index 5471b4a759108b5bb41f172bee9af49f2a00da68..0000000000000000000000000000000000000000
+--- b/research/vw_art_v2/test_vw648.mjs
++++ /dev/null
+@@ -1,92 +0,0 @@
+-import assert from 'node:assert/strict';
+-import crypto from 'node:crypto';
+-import { performance } from 'node:perf_hooks';
+-import { planDistrict } from '../../web/tw-buildings/city/district.mjs';
+-import { createStyleSource } from './styleSource.mjs';
+-import { bakeSector } from '../../web/tw-buildings/city/bake.mjs';
+-import { applyNightHeightBands, isValidSemanticMask } from './nightHeightBandConsumer.mjs';
+-
+-const t0 = performance.now();
+-
+-function hashAttr(b, attr) {
+-  const baked = bakeSector(b.parts, { keyColors: b.paletteColors, owner: 'vw648' });
+-  const arr = baked.geometry.getAttribute(attr).array;
+-  baked.geometry.dispose();
+-  return crypto.createHash('sha256').update(Buffer.from(arr.buffer, arr.byteOffset, arr.byteLength)).digest('hex').slice(0, 12);
+-}
+-
+-const d11 = planDistrict(11, 30, 'terrace');
+-const dept = createStyleSource({ seed: 11, art: 'terrace', lotId: d11.lots.find(l => l.archetype === 'department').id });
+-const posOrig = hashAttr(dept, 'position');
+-const semOrig = hashAttr(dept, 'aSem');
+-const origEmisSum = dept.parts.reduce((s, p) => s + (p.emis > 0 ? p.emis : 0), 0);
+-
+-// Positive 1: day preset leaves emissive and geometry completely unchanged
+-const dayRes = applyNightHeightBands(dept, { preset: 'day' });
+-assert.equal(hashAttr(dayRes, 'position'), posOrig);
+-assert.equal(hashAttr(dayRes, 'aSem'), semOrig);
+-assert.equal(dayRes.nightBandMeta.modifiedEmitters, 0);
+-assert.equal(dayRes.nightBandMeta.pixelQuantification, 'WAIT_INPUT');
+-assert.equal(dayRes.parts.reduce((s, p) => s + (p.emis > 0 ? p.emis : 0), 0), origEmisSum);
+-
+-// Positive 2: night preset modulates emissive values across height bands without changing position geometry
+-const nightRes = applyNightHeightBands(dept, { preset: 'night' });
+-assert.equal(hashAttr(nightRes, 'position'), posOrig);
+-assert.ok(nightRes.nightBandMeta.modifiedEmitters > 0);
+-const nightSem = hashAttr(nightRes, 'aSem');
+-const nightEmisSum = nightRes.parts.reduce((s, p) => s + (p.emis > 0 ? p.emis : 0), 0);
+-assert.notEqual(nightEmisSum, origEmisSum);
+-
+-// Positive 3: dusk preset scales cleanly by CITY_PRESETS.dusk.signOn (< night)
+-const duskRes = applyNightHeightBands(dept, { preset: 'dusk' });
+-assert.equal(hashAttr(duskRes, 'position'), posOrig);
+-const duskEmisSum = duskRes.parts.reduce((s, p) => s + (p.emis > 0 ? p.emis : 0), 0);
+-assert.ok(duskEmisSum < nightEmisSum);
+-
+-// Positive 4: night->night is idempotent, night->dusk == dusk, night->day restores exact orig aSem
+-const night2 = applyNightHeightBands(nightRes, { preset: 'night' });
+-assert.equal(hashAttr(night2, 'aSem'), nightSem);
+-const nightThenDusk = applyNightHeightBands(nightRes, { preset: 'dusk' });
+-assert.equal(hashAttr(nightThenDusk, 'aSem'), hashAttr(duskRes, 'aSem'));
+-const nightThenDay = applyNightHeightBands(nightRes, { preset: 'day' });
+-assert.equal(hashAttr(nightThenDay, 'aSem'), semOrig);
+-
+-// Positive 5 (R3 22:25): Fake/mismatched-length mask stays WAIT_INPUT passively (never PROVIDED)
+-const fakeMask = { width: 1280, height: 720, source: 'fake', pixels: [0] };
+-assert.equal(isValidSemanticMask(fakeMask, dept.id), false);
+-assert.equal(applyNightHeightBands(dept, { preset: 'night', semanticMask: fakeMask }).nightBandMeta.pixelQuantification, 'WAIT_INPUT');
+-
+-// Self-described metadata and matching dimensions still provide no independent provenance.
+-const boundMask = {
+-  width: 2,
+-  height: 2,
+-  source: 'webgl2-readpixels-capture',
+-  cameraId: 'street-cam-01',
+-  frameId: 42,
+-  buildingId: dept.id,
+-  semanticMap: { 1: 'glass', 2: 'wall' },
+-  pixels: new Uint8Array([1, 1, 2, 2]),
+-};
+-assert.equal(isValidSemanticMask(boundMask, dept.id), false);
+-assert.equal(applyNightHeightBands(dept, { preset: 'night', semanticMask: boundMask }).nightBandMeta.pixelQuantification, 'WAIT_INPUT');
+-assert.throws(() => applyNightHeightBands(dept, { requirePixelQuantification: true, semanticMask: boundMask }), /WAIT_INPUT/);
+-
+-// Negatives (9) including R3 fake mask & tampered nightBase rejections
+-assert.throws(() => applyNightHeightBands(dept, { preset: 'midnight_bogus' }), /UNKNOWN_LIGHT_PRESET/);
+-assert.throws(() => applyNightHeightBands(dept, { preset: 'night', requirePixelQuantification: true }), /PIXEL_QUANTIFICATION_REQUIRES_SEMANTIC_MASK/);
+-assert.throws(() => applyNightHeightBands(dept, { preset: 'night', requirePixelQuantification: true, semanticMask: {} }), /PIXEL_QUANTIFICATION_REQUIRES_SEMANTIC_MASK/);
+-assert.throws(() => applyNightHeightBands(dept, { preset: 'night', requirePixelQuantification: true, semanticMask: fakeMask }), /PIXEL_QUANTIFICATION_REQUIRES_SEMANTIC_MASK/);
+-assert.throws(() => applyNightHeightBands(dept, { preset: 'night', requirePixelQuantification: true, semanticMask: { ...boundMask, pixels: [1, 2] } }), /PIXEL_QUANTIFICATION_REQUIRES_SEMANTIC_MASK/);
+-assert.throws(() => applyNightHeightBands(dept, { preset: 'night', requirePixelQuantification: true, semanticMask: { ...boundMask, cameraId: '' } }), /PIXEL_QUANTIFICATION_REQUIRES_SEMANTIC_MASK/);
+-assert.throws(() => applyNightHeightBands(dept, { preset: 'night', bandWeights: { ground: -1, body: 0.35, crown: 0.6 } }), /INVALID_BAND_WEIGHT/);
+-assert.throws(() => applyNightHeightBands(dept, { preset: 'night', bandWeights: { ground: 1, body: Number.NaN, crown: 0.6 } }), /INVALID_BAND_WEIGHT/);
+-const tamperedNight = {
+-  ...nightRes,
+-  nightBase: {
+-    emisById: { ...Object.fromEntries(dept.parts.map(p => [p.id, p.emis])), [dept.parts[0].id]: 999 },
+-  },
+-};
+-assert.throws(() => applyNightHeightBands(tamperedNight, { preset: 'day' }), /UNBOUND_SOURCE/);
+-
+-const elapsedMs = (performance.now() - t0).toFixed(3);
+-console.log(`VW-648 STYLE-SOURCE-1 posHash=${posOrig} semOrig=${semOrig} nightSem=${nightSem} night2Sem=${hashAttr(night2, 'aSem')} restoredSem=${hashAttr(nightThenDay, 'aSem')} mod=${nightRes.nightBandMeta.modifiedEmitters} time_ms=${elapsedMs}`);
