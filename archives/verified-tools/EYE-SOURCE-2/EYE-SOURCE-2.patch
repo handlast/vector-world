@@ -1,0 +1,1411 @@
+diff --git a/docs/RESEARCH_TOOL_INDEX.md b/docs/RESEARCH_TOOL_INDEX.md
+index 53d28637204c316156d50a5dfdbe0ff00d84c27a..2be15b1ffce6614830acf13f6c6c3e81ffe2a4ff 100644
+--- a/docs/RESEARCH_TOOL_INDEX.md
++++ b/docs/RESEARCH_TOOL_INDEX.md
+@@ -16,6 +16,8 @@
+ 
+ | 需求 | 可复用入口 | 边界 |
+ | --- | --- | --- |
++| 单栋静态三角标签与顶点 | [EYE-STATIC-1](research/EYE-STATIC-1.md) · [capture](../tools/eye_static.py) | OFFLINE_PREP，VW-425 新采集 + VW-349 / 357。无屏幕可见性或生产权限。 |
++| 两栋静态建筑属性与来源绑定 | [EYE-SOURCE-2](research/EYE-SOURCE-2.md) · [capture](../tools/eye_source.py) · [端到端复验](../tests/test_eye_source.py) | OFFLINE_PREP，限定 VW-425 两地块 A1/B/A2，350/351 R4 部分复用。无历史来源注册、屏幕或运行时结论。 |
+ | 读取真实当前帧的向量几何、尺寸、方向、形状身份 | [TYPED_SHAPE_EYE.md](TYPED_SHAPE_EYE.md)、[typed_shape_eye.js](../web/arena/typed_shape_eye.js)、[实际试玩文本探针](../tools/probe_typed_shape_eye.py) | RUNTIME 观察接口；box/scalar/fracture 各有不同支持范围。捕获 ID 对应不可变页集合，超时/未观测不是空场景。禁止推断像素可见性、墙体接触、空间是否可通行。 |
+ | Windows 指定候选的眼睛复验 | [verify_eye_windows.py](../tools/verify_eye_windows.py) | OFFLINE/浏览器 QA；固定旧候选基线与树，独立 worktree，不是当前任意 main 通用验收。运行前读脚本 CLI 和现有依赖；不要另外下载脚本。 |
+ | 向量建筑输入合同、形状、量化、稳定身份 | [中性工程合同](VW-159-161-neutral-engine-contract.zh.md)、[构件目录](VW-159-urban-parametric-structure-catalog.md)、[真实形状编译器](../engine/vector_structure_shapes.py)、[预检工具](../tools/VW-161-design-import-preflight.py) | 预检回用真实 compile_shape，非生产导入，不支持的任意曲面/多边形明示拒绝，不能填随机方块；门窗开口与角色、材质声明须独立查验。 |
+diff --git a/docs/research/EYE-SOURCE-2.md b/docs/research/EYE-SOURCE-2.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..b9c6b4816e87311d67e45aea618277c538091a49
+--- /dev/null
++++ b/docs/research/EYE-SOURCE-2.md
+@@ -0,0 +1,53 @@
++# EYE-SOURCE-2 · 两栋静态建筑的构件属性
++
++适合编辑器离线复查给定面序号与面内重心权重。输出只读，修改返回的字典不会改动采集或下次查询。新入口一次启动 [VW-425](VW-425-STATIC-REFERENCE.md) 默认两栋、三阶段采集，经 [EYE-STATIC-1](EYE-STATIC-1.md) 提取 R3 记录和顶点数据。没有文件注册接口。不要把索引、摘要或导出的 JSON 当作下次可用的来源对象。
++
++## 应用与调用
++
++需要 Python 3.12、Node 24、Git 以及仓库内 VW-425 固定树对象。以下命令从 handlast/vector-world 根目录运行。把 dir 设为解压目录的绝对路径。补丁已含 EYE-STATIC-1 和 350/351 所采用部分，仅从指定基线应用一次。
++
++```bash
++dir=/absolute/path/to/unpacked
++git worktree add --detach ../try-eye-source c24d267347167d932f0bc8b84139ff7ddfd53852
++cd ../try-eye-source
++git cat-file -t 0738805e6b949020a3b9575502c6ccff714609ed
++git apply --check --index "$dir/EYE-SOURCE-2.patch"
++git apply --index "$dir/EYE-SOURCE-2.patch"
++git write-tree
++unset NODE_OPTIONS
++python3 -B - <<'PY'
++from pathlib import Path
++from tempfile import TemporaryDirectory
++from tools.eye_source import capture
++import json
++
++with TemporaryDirectory() as folder:
++    pair = capture(Path(folder) / "new")
++    for lot, stages in pair.items():
++        for stage, bound in stages.items():
++            result = bound.read([0, 12], expected_source=bound.source, weights=(.25, .125, .625))
++            print(json.dumps(result, allow_nan=False))
++PY
++```
++
++每次需要未占用的新目录，外层由调用者管理。任一步异常即停止，保留 WAIT_INPUT，不能回退到旧目录或手填摘要。运行信任本机代码、解释器、Git 和独占目录。读取器持有本次核过的内存快照，不监看磁盘后续变化。返回的来源对象限定本次、本栋、本阶段。用原对象传参，即使逐字段复制也会被拒绝。
++
++- count 固定 10，地块 nw_01 和 ne_01。阶段与 seed/revision 为 A1 11/1、B 17/2、A2 11/3。跨阶段不得用相同的 word、构件名或数值相等的坐标替代绑定。
++- 传入非空列表或元组，三角序号从 0 起，不能重复。权重按原 index 的三个顶点排序，各在 [0,1]，和距 1 至多 1e-9，通过后再归一化。默认重心。位置为 R3 世界米，UV 为 aUv，geom_normal 来自绕序，shading_normal 为归一化顶点法线的加权单位向量。
++- 构件 role、sem_id、lod 和线性反照率直接取自已核验记录，不插值。没有独立材质资产 ID。调用结果可序列化，保留 source、stage、count、tri_id 和 member_id。每个 read 只接收同一组权重。
++- 仅测静态显示几何的编辑数据。生产写入、其他地块与种子、动态编辑、屏幕、遮挡和 GPU 都未验证。
++
++## 复验与回退
++
++在上面的独立工作树中运行。若有后续编辑先保留，避免覆盖。
++
++```bash
++for suite in vw_visibility_349 vw_watertight_357 eye_static eye_source vw_static_reference
++do
++    python3 -B -m unittest discover -s tests -p "test_${suite}.py" -v || exit 1
++done
++git apply --check --index "$dir/EYE-SOURCE-2.rollback.patch"
++git apply --index "$dir/EYE-SOURCE-2.rollback.patch"
++test "$(git write-tree)" = 031f1e56c44b5c59385326641c1f3e8a7841e388
++git status --short
++```
+diff --git a/docs/research/EYE-STATIC-1.md b/docs/research/EYE-STATIC-1.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..710846df8bdc0495e4ef058bb5994d4538ea5489
+--- /dev/null
++++ b/docs/research/EYE-STATIC-1.md
+@@ -0,0 +1,42 @@
++# EYE-STATIC-1 · 离线建筑三角标签
++
++只读消费 VW-425 本次独立采集。默认内置样本是 count 10 的两栋，接口选其中一栋 nw_01 或 ne_01。一次调用会启动三个阶段的真实采集与复核，完成后可反复查同一批数据。需要 Python 3.12、Node 24 和 [VW-425](VW-425-STATIC-REFERENCE.md) 指定的 Git 树对象。清空 NODE_OPTIONS，使用独占且尚不存在的子目录。
++
++在 handlast/vector-world 仓库根目录，从 c24d267347167d932f0bc8b84139ff7ddfd53852 建立干净的 detached 工作树。两个补丁放在仓库外。
++
++```bash
++dir=/absolute/path/to/downloads
++git worktree add --detach ../eye-try c24d267347167d932f0bc8b84139ff7ddfd53852
++cd ../eye-try
++git apply --check --index "$dir/EYE-STATIC-1.patch"
++git apply --index "$dir/EYE-STATIC-1.patch"
++unset NODE_OPTIONS
++python3 -B - <<'PY'
++from tempfile import TemporaryDirectory
++from pathlib import Path
++from tools.eye_static import capture
++with TemporaryDirectory() as tmp:
++    stages = capture(Path(tmp) / "pair", "nw_01")
++    a = stages["A1"]([0, 12, 4643], expected_seed=11, expected_revision=1)
++    print(a["members"], a["triangles"], a["packed_bytes"])
++    print(a["rows"][0])
++    b = stages["B"]([0], expected_seed=17, expected_revision=2)
++    restored = stages["A2"]([0], expected_seed=11, expected_revision=3)
++    assert a["rows"][0] == restored["rows"][0] != b["rows"][0]
++PY
++```
++
++- 结果可直接转 JSON。三角序号从 0 起，输入非空且不重复。word 是 VW-349 小端 32 位编码，instance_id 槽放单栋 member_index。跨楼、跨阶段不能单凭该值复用身份。应保留返回的世界、来源、地块、种子、阶段、修订号与记录摘要。
++- world_m 是 R3 的 Y 向上右手系三个顶点，单位米。normal 取首顶点。shear_xyz 是以首顶点为原点、按该法线定向的 VW-357 置换与剪切坐标，第三分量为参数。它不表示屏幕深度、欧氏距离或实际可见性。
++- 例中输出 387、4644、18576，首项为 nw_01/core/main，角色 cladding。只有 capture 发起的本次结果可作观察依据。没有导入历史报告的入口。原始目录由调用者管理。
++- 反例和复跑见 tests/test_eye_static.py。未验证屏幕、遮挡、GPU、生产与实战。未继续修改候选时，直接应用反向文件回退。
++
++```bash
++python3 -B -m unittest discover -s tests -p test_vw_visibility_349.py -v
++python3 -B -m unittest discover -s tests -p test_vw_watertight_357.py -v
++python3 -B -m unittest discover -s tests -p test_eye_static.py -v
++git apply --check --index "$dir/EYE-STATIC-1.rollback.patch"
++git apply --index "$dir/EYE-STATIC-1.rollback.patch"
++test "$(git write-tree)" = 031f1e56c44b5c59385326641c1f3e8a7841e388
++git status --short
++```
+diff --git a/docs/research/VW-349-VISIBILITY.md b/docs/research/VW-349-VISIBILITY.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..867cd3cf313d00e2b822a57d07e031f7650405a5
+--- /dev/null
++++ b/docs/research/VW-349-VISIBILITY.md
+@@ -0,0 +1,23 @@
++# VW-349｜紧凑可见身份编码与完整代价
++
++- Baseline: `c24d267347167d932f0bc8b84139ff7ddfd53852`
++- Reference: Burns & Hunt (2013), *The Visibility Buffer: A Cache-Friendly Approach to Deferred Shading*, JCGT 2(2):55–69.
++- Scope: Offline pure Python 3.11 codec (`tools/vw_visibility_349/__init__.py`) for frame-local 32-bit and 64-bit visibility IDs. No GPU/WebGL2/runtime integration claimed.
++
++## Contract
++- **32-bit layout (little-endian uint32)**: bit 0 valid flag, bits 1..12 `instance_id` (0..4,095), bits 13..31 `triangle_id` (0..524,287).
++- **64-bit layout (little-endian uint64)**: bit 0 valid flag, bits 1..24 `instance_id` (0..16,777,215), bits 25..63 `triangle_id` (0..549,755,813,887).
++- **Sentinels**: `0` = `background`, `2` = `unknown`. All other words with bit 0 = 0 are rejected as reserved on decode and pack/unpack.
++- **Byteorder**: Little-endian only; `'big'` is explicitly rejected.
++- **Historical fix**: Both 32-bit and 64-bit `pack`/`unpack` APIs are implemented and reserved sentinel bits are rejected prior to decode.
++
++## Payload Budget (Raw Local Buffer)
++- `32×18` (576 samples): 2,304 B (32-bit) / 4,608 B (64-bit)
++- `128×72` (9,216 samples): 36,864 B (32-bit) / 73,728 B (64-bit)
++- `1280×720` (921,600 samples): 3,686,400 B (32-bit) / 7,372,800 B (64-bit)
++
++## Verification
++```bash
++python3 -m unittest tests/test_vw_visibility_349.py -v
++```
++- Live GPU/WebGL2/network wire cost: `WAIT_INPUT`.
+diff --git a/docs/research/VW-357-WATERTIGHT.md b/docs/research/VW-357-WATERTIGHT.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..62a1f2d1bbd478da5222741b215a5938e714caae
+--- /dev/null
++++ b/docs/research/VW-357-WATERTIGHT.md
+@@ -0,0 +1,16 @@
++# VW-357｜射线坐标变换与极端输入合同
++
++- Baseline: `c24d267347167d932f0bc8b84139ff7ddfd53852`
++- Reference: Woop, Benthin & Wald (2013), *Watertight Ray/Triangle Intersection*, JCGT 2(1):65–82.
++- Scope: Offline ray-space coordinate transform (`tools/vw_watertight_357/__init__.py`). No production collision/physics edits.
++
++## Historical Fix
++- Explicitly detects subnormal directions (`< 1e-290`), extreme overflow scale (`> 1e140`), and catastrophic cancellation (`> 1e12` ratio) and returns `status='fallback_exact'` with exact `Fraction` coordinates instead of silently trusting float64.
++- Normalizes signed zeros and enforces deterministic tie-breaking on equal largest-magnitude axes.
++
++## Verification
++```bash
++python3 -m unittest tests/test_vw_watertight_357.py -v
++```
++- Verified 2,500+ random & axis-tie cases against exact rational transform.
++- Real GPU / live browser ray queries: `WAIT_INPUT`.
+diff --git a/tests/test_eye_source.py b/tests/test_eye_source.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..1d6d1aad23e523dadad493622e13a3e948384dff
+--- /dev/null
++++ b/tests/test_eye_source.py
+@@ -0,0 +1,138 @@
++"""End-to-end offline checks against independent reads of this invocation's R3 bytes."""
++import hashlib
++import json
++import math
++import struct
++import unittest
++from dataclasses import replace
++from pathlib import Path
++from tempfile import TemporaryDirectory
++
++from tools.eye_source import capture
++
++
++def sha(data):
++    return hashlib.sha256(data).hexdigest()
++
++
++def files(root):
++    return {p.relative_to(root).as_posix(): sha(p.read_bytes())
++            for p in sorted(root.rglob("*")) if p.is_file()}
++
++
++def unit(v):
++    return tuple(x / math.hypot(*v) for x in v)
++
++
++def weighted(vectors, weights):
++    return tuple(math.fsum(w * x for w, x in zip(weights, axis)) for axis in zip(*vectors))
++
++
++class EyeSource(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls):
++        tmp = TemporaryDirectory()
++        cls.addClassCleanup(tmp.cleanup)
++        cls.root = Path(tmp.name) / "fresh"
++        cls.pair = capture(cls.root)
++        cls.initial = files(cls.root)
++
++    @classmethod
++    def tearDownClass(cls):
++        if len(cls.initial) != 48 or files(cls.root) != cls.initial:
++            raise AssertionError("evidence changed")
++        print("48 files unchanged", sha(json.dumps(cls.initial, sort_keys=True).encode()))
++
++    def test_all_faces_against_raw_buffers(self):
++        weights = (.25, .125, .625)
++        for lot, stages in self.pair.items():
++            for stage, bound in stages.items():
++                path = self.root / stage / lot
++                data = (path / "record.json").read_bytes()
++                record = json.loads(data)
++                self.assertEqual(bound.source.key(), (record["world_id"], record["building_id"],
++                    record["seed"], record["scene_revision"], record["source_bundle_sha256"], sha(data)))
++
++                def channel(name, fmt):
++                    return list(struct.iter_unpack("<" + fmt, (path / "buffers" / name).read_bytes()))
++
++                pos, uv, norm = (channel("position.f32", "3f"), channel("aUv.f32", "2f"),
++                                 channel("normal.f32", "3f"))
++                owner = channel("triangle_member.u32", "I")
++                index = channel("index.u32", "3I")
++                result = bound.read(list(range(len(index))), expected_source=bound.source, weights=weights)
++                self.assertEqual(len(index), len(result["rows"]))
++                self.assertEqual(result["stage"], stage)
++                for i, row in enumerate(result["rows"]):
++                    tri = index[i]
++                    member = record["members"][owner[i][0]]
++                    self.assertEqual((row["tri_id"], row["word"]), (i, 1 + 2*owner[i][0] + 8192*i))
++                    for key in ("member_id", "role", "member_index", "sem_id"):
++                        self.assertEqual(row[key], member[key])
++                    self.assertEqual(row["lod"], member["lod_tier"])
++                    self.assertEqual(row["albedo_linear"], tuple(member["albedo_linear"]))
++                    p = [pos[j] for j in tri]
++                    # Newell's polygon formula, independent of the core's edge cross product.
++                    face = unit(tuple(math.fsum((p[k][a] - p[k-1][a]) * (p[k][b] + p[k-1][b])
++                                               for k in range(3))
++                                      for a, b in ((2, 1), (0, 2), (1, 0))))
++                    expected = dict(world_pos=weighted(p, weights),
++                                    uv=weighted([uv[j] for j in tri], weights), geom_normal=face,
++                                    shading_normal=unit(weighted([unit(norm[j]) for j in tri], weights)))
++                    for name, value in expected.items():
++                        self.assertLess(math.dist(row[name], value), 1e-9, (lot, stage, i, name))
++                print("raw checks", lot, stage, result["members"], len(index), bound.source.record_hash)
++
++    def test_restoration_and_collision(self):
++        first = []
++        for lot, stages in self.pair.items():
++            a, b, restored = [stages[s].read([0, 12], expected_source=stages[s].source)["rows"]
++                              for s in ("A1", "B", "A2")]
++            self.assertEqual(a, restored)
++            self.assertNotEqual(a[0]["world_pos"], b[0]["world_pos"])
++            self.assertEqual(a[0]["word"], 1)
++            self.assertEqual(a[0]["member_id"], lot + "/core/main")
++            first.append(a[0]["member_id"])
++        self.assertNotEqual(*first)
++
++    def test_source_is_local_and_exact(self):
++        a = self.pair["nw_01"]["A1"]
++        for src in (self.pair["ne_01"]["A1"].source, self.pair["nw_01"]["B"].source,
++                    self.pair["nw_01"]["A2"].source, replace(a.source), replace(a.source, revision=2),
++                    replace(a.source, seed=17), replace(a.source, source_bundle="e"*64),
++                    replace(a.source, record_hash="a"*64), None):
++            with self.subTest(src=src), self.assertRaisesRegex(ValueError, "UNVERIFIED_SOURCE_RECORD"):
++                a.read([0], expected_source=src)
++
++    def test_rejects_old_or_resigned_directory(self):
++        with self.assertRaises(FileExistsError):
++            capture(self.root)
++        with TemporaryDirectory() as tmp:
++            path = Path(tmp)
++            buffers = {}
++            for name in ("position", "normal", "aCol", "aUv", "aSem", "index", "triangle_member"):
++                f = path / (name + ".bin")
++                f.write_bytes(b"not real geometry")
++                buffers[name] = dict(file=f.name, sha256=sha(f.read_bytes()))
++            a = self.pair["nw_01"]["A1"]
++            data = json.dumps(dict(world=a.source.world, lot=a.source.lot, seed=11, revision="1",
++                                   source_bundle=a.source.source_bundle, buffers=buffers), sort_keys=True).encode()
++            (path / "record.json").write_bytes(data)
++            with self.assertRaises(FileExistsError):
++                capture(path)
++            with self.assertRaisesRegex(ValueError, "UNVERIFIED_SOURCE_RECORD"):
++                a.read([0], expected_source=replace(a.source, record_hash=sha(data)))
++
++    def test_bad_edits_and_detached_results(self):
++        a = self.pair["nw_01"]["A1"]
++        for weights in ((1, 1, 0), (-1, 1, 1), (0, 1), (0, 0, 1, 0), (True, 0, 0),
++                        (math.nan, 0, 1), (math.inf, 0, 0), (-1e-12, 1, 1e-12)):
++            with self.subTest(weights=weights), self.assertRaises(ValueError):
++                a.read([0], expected_source=a.source, weights=weights)
++        for ids in ([False], [0, 0], [-1], [], [4644]):
++            with self.assertRaises(ValueError):
++                a.read(ids, expected_source=a.source)
++        row = a.read([0], expected_source=a.source, weights=(1, 0, 0))["rows"][0]
++        self.assertEqual(row["world_pos"], (-27.145692825317383, 20.38169288635254, -10.285202026367188))
++        row["member_id"] = "modified"
++        self.assertEqual(a.read([0], expected_source=a.source)["rows"][0]["member_id"], "nw_01/core/main")
+diff --git a/tests/test_eye_static.py b/tests/test_eye_static.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..07534dae57d4255b317740ed6b4c90a09735006b
+--- /dev/null
++++ b/tests/test_eye_static.py
+@@ -0,0 +1,42 @@
++import json
++import struct
++import tempfile
++import unittest
++from pathlib import Path
++
++from tools.eye_static import capture, _checked, _decode
++
++
++class TestEyeStatic(unittest.TestCase):
++    def test_fresh_readers(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            root = Path(tmp) / "pair"
++            readers = capture(root)
++            a = readers["A1"]([0, 12, 4643], expected_seed=11, expected_revision=1)
++            b = readers["B"]([0], expected_seed=17, expected_revision=2)
++            restored = readers["A2"]([0, 12, 4643], expected_seed=11, expected_revision=3)
++            self.assertEqual((a["members"], a["triangles"], a["packed_bytes"]), (387, 4644, 18576))
++            self.assertEqual(b["members"], 578)
++            self.assertNotEqual(a["rows"][0]["world_m"], b["rows"][0]["world_m"])
++            self.assertEqual(a["rows"], restored["rows"])
++            self.assertEqual(a["packed_sha256"], restored["packed_sha256"])
++            r = a["rows"][0]
++            self.assertEqual(r["member_id"], "nw_01/core/main")
++            self.assertEqual(r["vertices"], (0, 1, 2))
++            self.assertEqual(r["world_m"][0], (-27.145692825317383, 20.38169288635254, -10.285202026367188))
++            self.assertEqual(r["normal"], (-1, 0, 0))
++            for p, t in zip(r["world_m"], r["shear_xyz"]):
++                x, y, z = (s - o for s, o in zip(p, r["world_m"][0]))
++                self.assertEqual(t, (z, y, -x))
++            print(json.dumps({**a, "rows": [r]}))
++            for nums, seed, revision in [([0],17,1),([0],11,3),([0],11,True),([],11,1),
++                                         ([1,1],11,1),([False],11,1),([4644],11,1),([-1],11,1)]:
++                with self.assertRaises(ValueError):
++                    readers["A1"](nums, expected_seed=seed, expected_revision=revision)
++            for blob in [b'bad', bytes(8), struct.pack("<II", r["word"], r["word"])]:
++                with self.assertRaises(ValueError):
++                    list(_decode(blob, [0,0]))
++            path = root / "copy"
++            path.write_bytes(b'X' + (root / 'A1/nw_01/record.json').read_bytes()[1:])
++            with self.assertRaisesRegex(ValueError, 'changed capture'):
++                _checked(path, dict(bytes=path.stat().st_size,sha256=a["record_sha256"]))
+diff --git a/tests/test_vw_visibility_349.py b/tests/test_vw_visibility_349.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..2430120429acc62b30f3a90f413e41e7917a6cf5
+--- /dev/null
++++ b/tests/test_vw_visibility_349.py
+@@ -0,0 +1,155 @@
++"""Tests for VW-349 compact visibility identity codec (>= 25,000 encode/decode checks)."""
++
++import math
++import struct
++import time
++import unittest
++
++from tools.vw_visibility_349 import (
++    RESOLUTIONS,
++    SENTINEL_BACKGROUND,
++    SENTINEL_UNKNOWN,
++    U32_MAX_INSTANCE,
++    U32_MAX_TRIANGLE,
++    U32_SENTINEL_BACKGROUND,
++    U32_SENTINEL_UNKNOWN,
++    U64_MAX_INSTANCE,
++    U64_MAX_TRIANGLE,
++    U64_SENTINEL_BACKGROUND,
++    U64_SENTINEL_UNKNOWN,
++    ExternalIdentityMap,
++    VisibilityCodecError,
++    decode_id_32,
++    decode_id_64,
++    encode_id_32,
++    encode_id_64,
++    encode_id_auto,
++    pack_buffer_32,
++    pack_buffer_64,
++    payload_cost_report,
++    unpack_buffer_32,
++    unpack_buffer_64,
++)
++
++
++class TestVW349VisibilityCodec(unittest.TestCase):
++    def test_roundtrip_32_and_64_over_25000_pairs(self):
++        t0 = time.perf_counter()
++        count = 0
++        # Boundary pairs
++        boundaries_32 = [
++            (0, 0),
++            (0, U32_MAX_TRIANGLE),
++            (U32_MAX_INSTANCE, 0),
++            (U32_MAX_INSTANCE, U32_MAX_TRIANGLE),
++            (1, 1),
++            (2047, 262143),
++        ]
++        boundaries_64 = [
++            (0, 0),
++            (0, U64_MAX_TRIANGLE),
++            (U64_MAX_INSTANCE, 0),
++            (U64_MAX_INSTANCE, U64_MAX_TRIANGLE),
++            (U32_MAX_INSTANCE + 1, U32_MAX_TRIANGLE + 1),
++        ]
++        for inst, tri in boundaries_32:
++            w = encode_id_32(inst, tri)
++            d = decode_id_32(w)
++            self.assertEqual(d, {"kind": "sample", "instance_id": inst, "triangle_id": tri})
++            self.assertEqual(unpack_buffer_32(pack_buffer_32([w])), [w])
++            count += 1
++        for inst, tri in boundaries_64:
++            w = encode_id_64(inst, tri)
++            d = decode_id_64(w)
++            self.assertEqual(d, {"kind": "sample", "instance_id": inst, "triangle_id": tri})
++            self.assertEqual(unpack_buffer_64(pack_buffer_64([w])), [w])
++            count += 1
++        # Deterministic sweep of 25,000+ legal pairs
++        for i in range(25000):
++            inst32 = (i * 197 + 13) & U32_MAX_INSTANCE
++            tri32 = (i * 7919 + 31) & U32_MAX_TRIANGLE
++            w32 = encode_id_32(inst32, tri32)
++            self.assertEqual(decode_id_32(w32), {"kind": "sample", "instance_id": inst32, "triangle_id": tri32})
++
++            inst64 = (i * 100003 + 7) & U64_MAX_INSTANCE
++            tri64 = (i * 1000003 + 19) & U64_MAX_TRIANGLE
++            w64 = encode_id_64(inst64, tri64)
++            self.assertEqual(decode_id_64(w64), {"kind": "sample", "instance_id": inst64, "triangle_id": tri64})
++            count += 1
++        elapsed_ms = (time.perf_counter() - t0) * 1000.0
++        self.assertGreaterEqual(count, 25011)
++        self.assertGreaterEqual(elapsed_ms, 0.0)
++
++    def test_pack_unpack_little_endian_bytes(self):
++        words32 = [U32_SENTINEL_BACKGROUND, U32_SENTINEL_UNKNOWN, encode_id_32(5, 19), encode_id_32(U32_MAX_INSTANCE, U32_MAX_TRIANGLE)]
++        raw32 = pack_buffer_32(words32)
++        self.assertEqual(len(raw32), 16)
++        self.assertEqual(struct.unpack("<4I", raw32), tuple(words32))
++        self.assertEqual(unpack_buffer_32(raw32), words32)
++
++        words64 = [U64_SENTINEL_BACKGROUND, U64_SENTINEL_UNKNOWN, encode_id_64(U32_MAX_INSTANCE + 9, U32_MAX_TRIANGLE + 17)]
++        raw64 = pack_buffer_64(words64)
++        self.assertEqual(len(raw64), 24)
++        self.assertEqual(struct.unpack("<3Q", raw64), tuple(words64))
++        self.assertEqual(unpack_buffer_64(raw64), words64)
++
++    def test_sentinels_and_auto_upgrade(self):
++        self.assertEqual(decode_id_32(U32_SENTINEL_BACKGROUND)["kind"], SENTINEL_BACKGROUND)
++        self.assertEqual(decode_id_32(U32_SENTINEL_UNKNOWN)["kind"], SENTINEL_UNKNOWN)
++        self.assertEqual(decode_id_64(U64_SENTINEL_BACKGROUND)["kind"], SENTINEL_BACKGROUND)
++        self.assertEqual(decode_id_64(U64_SENTINEL_UNKNOWN)["kind"], SENTINEL_UNKNOWN)
++        bw, word = encode_id_auto(10, 20)
++        self.assertEqual(bw, 32)
++        self.assertEqual(decode_id_32(word)["triangle_id"], 20)
++        bw2, word2 = encode_id_auto(U32_MAX_INSTANCE + 1, 20)
++        self.assertEqual(bw2, 64)
++        self.assertEqual(decode_id_64(word2)["instance_id"], U32_MAX_INSTANCE + 1)
++
++    def test_negative_reserved_and_malformed_inputs(self):
++        # Historical counterexample: reserved sentinel bits on decode MUST raise
++        for bad32 in (0x00000004, 0x00000006, 0xFFFFFFFE, -1, 1 << 32):
++            with self.assertRaises(VisibilityCodecError):
++                decode_id_32(bad32)
++        for bad64 in (0x0000000000000004, 0x0000000000000010, -1, 1 << 64):
++            with self.assertRaises(VisibilityCodecError):
++                decode_id_64(bad64)
++        # Out-of-range, negative, bool, float, NaN, Inf
++        for bad_val in (-1, 1.5, float("nan"), float("inf"), True, "1", None):
++            with self.assertRaises(VisibilityCodecError):
++                encode_id_32(bad_val, 0)  # type: ignore[arg-type]
++            with self.assertRaises(VisibilityCodecError):
++                encode_id_64(0, bad_val)  # type: ignore[arg-type]
++        with self.assertRaises(VisibilityCodecError):
++            encode_id_32(U32_MAX_INSTANCE + 1, 0)
++        with self.assertRaises(VisibilityCodecError):
++            encode_id_32(0, U32_MAX_TRIANGLE + 1)
++        # Truncated buffers & wrong byteorder
++        with self.assertRaises(VisibilityCodecError):
++            unpack_buffer_32(b"\x00\x00\x00")
++        with self.assertRaises(VisibilityCodecError):
++            unpack_buffer_64(b"\x00\x00\x00\x00\x00\x00\x00")
++        with self.assertRaises(VisibilityCodecError):
++            pack_buffer_32([U32_SENTINEL_BACKGROUND], byteorder="big")
++        with self.assertRaises(VisibilityCodecError):
++            unpack_buffer_64(b"\x00" * 8, byteorder="big")
++
++    def test_external_mapping_and_resolution_cost_reports(self):
++        ext = ExternalIdentityMap(max_entries=16)
++        id_a = ext.register("building_a/wall_north_0")
++        id_b = ext.register("building_b/cornice_3")
++        self.assertEqual(ext.register("building_a/wall_north_0"), id_a)  # idempotent
++        self.assertNotEqual(id_a, id_b)
++        self.assertEqual(ext.resolve(id_a), "building_a/wall_north_0")
++        with self.assertRaises(VisibilityCodecError):
++            ext.resolve(99)
++        for name, (w, h) in RESOLUTIONS.items():
++            r32 = payload_cost_report(w, h, 32, ext)
++            r64 = payload_cost_report(w, h, 64, ext)
++            self.assertEqual(r32["buffer_bytes"], w * h * 4)
++            self.assertEqual(r64["buffer_bytes"], w * h * 8)
++            self.assertEqual(r32["external_map_bytes"], ext.table_bytes_estimate())
++            self.assertEqual(r32["total_local_bytes"], w * h * 4 + ext.table_bytes_estimate())
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tests/test_vw_watertight_357.py b/tests/test_vw_watertight_357.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..71a1158d62b253add0407a995d64d447fafb7be7
+--- /dev/null
++++ b/tests/test_vw_watertight_357.py
+@@ -0,0 +1,99 @@
++"""Tests for VW-357 ray coordinate transform (>= 2,000 cases)."""
++
++import math
++import random
++import time
++import unittest
++from fractions import Fraction
++
++from tools.vw_watertight_357 import (
++    STATUS_FALLBACK_EXACT,
++    STATUS_OK,
++    RayTransformError,
++    build_ray_transform,
++)
++
++
++class TestVW357RayTransform(unittest.TestCase):
++    def test_2500_random_and_axis_tie_cases_match_exact_reference(self):
++        t0 = time.perf_counter()
++        rng = random.Random(357)
++        max_xy_err = 0.0
++        max_t_err = 0.0
++        count = 0
++        # Axis-tie, reverse, signed-zero directions
++        special_dirs = [
++            (1.0, 1.0, 1.0),
++            (-1.0, -1.0, -1.0),
++            (1.0, -1.0, 0.0),
++            (0.0, 1.0, -1.0),
++            (-0.0, -0.0, 2.5),
++            (0.0, 0.0, -3.0),
++        ]
++        for d in special_dirs:
++            rt = build_ray_transform((0.0, 0.0, 0.0), d)
++            res = rt.transform_point(d)
++            self.assertEqual(res["status"], STATUS_OK)
++            x, y, z = res["xyz"]
++            max_xy_err = max(max_xy_err, abs(x), abs(y))
++            max_t_err = max(max_t_err, abs(z - 1.0))
++            count += 1
++
++        for _ in range(2500):
++            o = (rng.uniform(-50.0, 50.0), rng.uniform(-50.0, 50.0), rng.uniform(-50.0, 50.0))
++            d = (rng.uniform(-10.0, 10.0), rng.uniform(-10.0, 10.0), rng.uniform(-10.0, 10.0))
++            if d == (0.0, 0.0, 0.0):
++                continue
++            rt = build_ray_transform(o, d)
++            t_true = rng.uniform(0.5, 25.0)
++            p = (o[0] + t_true * d[0], o[1] + t_true * d[1], o[2] + t_true * d[2])
++            res = rt.transform_point(p)
++            ex = rt.transform_point_exact(p)
++            if res["status"] == STATUS_OK:
++                x, y, z = res["xyz"]
++                max_xy_err = max(max_xy_err, abs(x - float(ex[0])), abs(y - float(ex[1])))
++                max_t_err = max(max_t_err, abs(z - float(ex[2])))
++            count += 1
++        elapsed_ms = (time.perf_counter() - t0) * 1000.0
++        self.assertGreaterEqual(count, 2500)
++        self.assertLess(max_xy_err, 1e-12)
++        self.assertLess(max_t_err, 1e-12)
++        self.assertGreaterEqual(elapsed_ms, 0.0)
++
++    def test_shared_vertex_equality_is_bit_identical(self):
++        rt = build_ray_transform((1.2, -3.4, 5.6), (0.3, -0.7, 0.9))
++        v = (4.5, 6.7, 8.9)
++        r1 = rt.transform_point(v)
++        r2 = rt.transform_point(v)
++        self.assertEqual(r1, r2)
++
++    def test_extreme_subnormal_overflow_and_cancellation_fallback_exact(self):
++        # Subnormal direction triggers explicit FALLBACK_EXACT
++        rt_sub = build_ray_transform((0.0, 0.0, 0.0), (1e-310, 0.0, 0.0))
++        self.assertTrue(rt_sub.exact_required)
++        res_sub = rt_sub.transform_point((1e-310, 0.0, 0.0))
++        self.assertEqual(res_sub["status"], STATUS_FALLBACK_EXACT)
++        self.assertIsNone(res_sub["xyz"])
++        self.assertEqual(res_sub["exact_xyz"][2], Fraction(1, 1))
++
++        # Huge origin cancellation triggers explicit FALLBACK_EXACT
++        rt_big = build_ray_transform((1e14, 0.0, 0.0), (1.0, 0.0, 1.0))
++        res_big = rt_big.transform_point((1e14 + 1.0, 0.0, 1.0))
++        self.assertEqual(res_big["status"], STATUS_FALLBACK_EXACT)
++        self.assertEqual(res_big["exact_xyz"], (Fraction(0), Fraction(0), Fraction(1)))
++
++        # Huge scale overflow risk triggers explicit FALLBACK_EXACT
++        rt_ov = build_ray_transform((0.0, 0.0, 0.0), (1e150, 0.0, 0.0))
++        self.assertTrue(rt_ov.exact_required)
++
++    def test_negative_invalid_inputs_rejected(self):
++        for bad_d in ((0.0, 0.0, 0.0), (-0.0, 0.0, -0.0), (float("nan"), 1.0, 0.0), (float("inf"), 0.0, 0.0)):
++            with self.assertRaises(RayTransformError):
++                build_ray_transform((0.0, 0.0, 0.0), bad_d)
++        rt = build_ray_transform((0.0, 0.0, 0.0), (0.0, 0.0, 1.0))
++        with self.assertRaises(RayTransformError):
++            rt.recover_world_point(float("nan"))
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/_eye_attributes.py b/tools/_eye_attributes.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..abbc78518c6f86eae9b783f699310fd50454629a
+--- /dev/null
++++ b/tools/_eye_attributes.py
+@@ -0,0 +1,133 @@
++"""Offline subset of VW-350/351 R4. Only eye_source issues bound readers."""
++from __future__ import annotations
++
++import math
++import re
++from dataclasses import dataclass
++from typing import Callable, Dict, Mapping, Tuple
++
++HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
++
++
++@dataclass(frozen=True, slots=True)
++class SourceIdentity:
++    world: str
++    lot: str
++    seed: int
++    revision: int
++    source_bundle: str
++    record_hash: str
++
++    def key(self) -> Tuple[str, str, int, int, str, str]:
++        return (self.world, self.lot, self.seed, self.revision, self.source_bundle, self.record_hash)
++
++    def validate_format(self) -> None:
++        for name in ("world", "lot", "source_bundle"):
++            val = getattr(self, name)
++            if not isinstance(val, str) or not val.strip():
++                raise ValueError(f"EMPTY_SOURCE_FIELD:{name}")
++        if type(self.revision) is not int:
++            raise ValueError("INVALID_REVISION")
++        if not isinstance(self.seed, int) or isinstance(self.seed, bool):
++            raise ValueError(f"INVALID_SEED:{self.seed!r}")
++        if not isinstance(self.record_hash, str) or not HEX64_RE.fullmatch(self.record_hash):
++            raise ValueError(f"INVALID_RECORD_HASH:{self.record_hash!r}")
++
++
++def validate_word32(word32: int) -> None:
++    if isinstance(word32, bool) or not isinstance(word32, int) or word32 < 0 or word32 > 0xFFFFFFFF:
++        raise ValueError(f"INVALID_WORD32:{word32!r}")
++
++
++SourceBinding = SourceIdentity  # single source of truth shared with VW-350
++Vec3 = Tuple[float, float, float]
++Vec2 = Tuple[float, float]
++
++
++def _assert_finite_vec(v: Tuple[float, ...], label: str) -> None:
++    for i, x in enumerate(v):
++        if type(x) not in (int, float) or (type(x) is float and not math.isfinite(x)):
++            raise ValueError(f"NON_FINITE_VALUE:{label}[{i}]={x!r}")
++
++
++def _norm3(v: Vec3) -> Vec3:
++    _assert_finite_vec(v, "normal")
++    n = math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
++    if n <= 1e-12 or not math.isfinite(n):
++        raise ValueError("DEGENERATE_NORMAL")
++    return (v[0] / n, v[1] / n, v[2] / n)
++
++
++def _interpolate(
++    weights: Vec3,
++    positions: Tuple[Vec3, Vec3, Vec3],
++    uvs: Tuple[Vec2, Vec2, Vec2],
++    vertex_normals: Tuple[Vec3, Vec3, Vec3],
++) -> Dict[str, object]:
++    # VW-351 R4 specialized to affine weights on the stored face.
++    if type(weights) not in (list, tuple) or len(weights) != 3:
++        raise ValueError("EXPECTED_THREE_WEIGHTS")
++    weights = tuple(weights)
++    _assert_finite_vec(weights, "weights")
++    for idx, p in enumerate(positions):
++        _assert_finite_vec(p, f"positions[{idx}]")
++    if any(b < 0 or b > 1 for b in weights):
++        raise ValueError("BARY_EXTRAPOLATION_REJECTED")
++    denom = sum(weights)
++    if abs(denom - 1.0) > 1e-9:
++        raise ValueError("BARY_SUM_INVALID")
++    l0, l1, l2 = (b / denom for b in weights)
++    p0, p1, p2 = positions
++    pos = (
++        l0 * p0[0] + l1 * p1[0] + l2 * p2[0],
++        l0 * p0[1] + l1 * p1[1] + l2 * p2[1],
++        l0 * p0[2] + l1 * p1[2] + l2 * p2[2],
++    )
++    _assert_finite_vec(pos, "world_pos")
++    e1 = (p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2])
++    e2 = (p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2])
++    gn = (e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0])
++    gnorm = _norm3(gn)
++    for idx, u in enumerate(uvs):
++        _assert_finite_vec(u, f"uvs[{idx}]")
++    uv = (l0 * uvs[0][0] + l1 * uvs[1][0] + l2 * uvs[2][0], l0 * uvs[0][1] + l1 * uvs[1][1] + l2 * uvs[2][1])
++    _assert_finite_vec(uv, "uv")
++    n0, n1, n2 = (_norm3(n) for n in vertex_normals)
++    shading_normal = _norm3((
++        l0 * n0[0] + l1 * n1[0] + l2 * n2[0],
++        l0 * n0[1] + l1 * n1[1] + l2 * n2[1],
++        l0 * n0[2] + l1 * n1[2] + l2 * n2[2],
++    ))
++    return {
++        "world_pos": pos, "geom_normal": gnorm, "shading_normal": shading_normal,
++        "normal_domain": "vertex_interpolated", "uv": uv,
++    }
++
++
++def reconstruct_attributes(
++    snapshot_map: Mapping[int, Mapping[str, object]],
++    map_key: int,
++    expected_source: SourceBinding,
++    assert_verified: Callable[[SourceBinding], None],
++    weights: Vec3,
++) -> Dict[str, object]:
++    if isinstance(map_key, bool) or not isinstance(map_key, int) or map_key < 0:
++        raise ValueError(f"INVALID_MAP_KEY:{map_key!r}")
++    assert_verified(expected_source)
++    if map_key not in snapshot_map:
++        raise KeyError(f"UNKNOWN_TRI_KEY:{map_key}")
++    entry = snapshot_map[map_key]
++    entry_tri_id = entry.get("tri_id")
++    if isinstance(entry_tri_id, bool) or not isinstance(entry_tri_id, int) or entry_tri_id != map_key:
++        raise ValueError(f"TRI_ID_MAP_KEY_MISMATCH:map_key={map_key} != entry.tri_id={entry_tri_id!r}")
++    entry_src = entry.get("source")
++    if not isinstance(entry_src, SourceBinding):
++        raise ValueError("SOURCE_BINDING_MISMATCH")
++    assert_verified(entry_src)
++    if entry_src != expected_source:
++        raise ValueError("SOURCE_BINDING_MISMATCH")
++    res = _interpolate(weights, entry["positions"], entry["uvs"], entry["vertex_normals"])
++    res["tri_id"] = entry_tri_id
++    res["member_id"] = entry["member_id"]
++    res["label_domain"] = "uniform_constant_no_interp"
++    return res
+diff --git a/tools/eye_source.py b/tools/eye_source.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..13dbf3d3afd64b73c17875c80737a5ed82262a74
+--- /dev/null
++++ b/tools/eye_source.py
+@@ -0,0 +1,57 @@
++"""Fresh, read-only R3 building attributes for offline editing. See docs/research/EYE-SOURCE-2.md."""
++from dataclasses import asdict
++from typing import Callable, NamedTuple
++
++from . import eye_static
++from . import _eye_attributes as _core
++
++
++class BuildingStage(NamedTuple):
++    source: _core.SourceBinding
++    read: Callable
++
++
++def _bind(reader, lot, stage, seed, revision):
++    def load(indices):
++        return reader(indices, expected_seed=seed, expected_revision=revision, attributes=True)
++
++    meta = load([0])
++    if (meta["lot"], meta["stage"]) != (lot, stage):
++        raise ValueError("wrong building or stage")
++    source = _core.SourceBinding(meta["world"], lot, seed, revision, meta["source"], meta["record_sha256"])
++    source.validate_format()
++    key = source.key()
++
++    def assert_verified(candidate):
++        if candidate is not source or candidate.key() != key:
++            raise ValueError("UNVERIFIED_SOURCE_RECORD")
++
++    def read(triangles, *, expected_source, weights=(1/3, 1/3, 1/3)):
++        """Evaluate the same local barycentric weights on each selected face."""
++        assert_verified(expected_source)
++        rows = load(triangles)["rows"]
++        entries = {r["triangle"]: dict(tri_id=r["triangle"], source=source, member_id=r["member_id"],
++                                      positions=r["world_m"], uvs=r["uvs"],
++                                      vertex_normals=r["vertex_normals"]) for r in rows}
++        results = []
++        for r in rows:
++            _core.validate_word32(r["word"])
++            attrs = _core.reconstruct_attributes(
++                entries, r["triangle"], expected_source, assert_verified, weights
++            )
++            results.append(dict(**attrs, word=r["word"], member_index=r["member_index"],
++                                role=r["role"], sem_id=r["sem_id"], lod=r["lod"],
++                                albedo_linear=r["albedo_linear"]))
++        return dict(source=asdict(source), stage=stage, count=meta["count"], members=meta["members"],
++                    triangles=meta["triangles"], rows=results)
++
++    return BuildingStage(source, read)
++
++
++def capture(out_dir):
++    """Start one new VW-425 pair. No record/manifest import or registration API."""
++    fresh = eye_static.capture(out_dir, lot=None)
++    plan = (("A1", 11, 1), ("B", 17, 2), ("A2", 11, 3))
++    return {lot: {stage: _bind(fresh[lot][stage], lot, stage, seed, revision)
++                  for stage, seed, revision in plan}
++            for lot in ("nw_01", "ne_01")}
+diff --git a/tools/eye_static.py b/tools/eye_static.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..ed1513bf347d2e3a6275655bc633abc47dc56299
+--- /dev/null
++++ b/tools/eye_static.py
+@@ -0,0 +1,108 @@
++"""Offline R3 triangle labels. No stored-report import or screen visibility inference."""
++import hashlib
++import json
++import struct
++from pathlib import Path
++
++from .vw_toolchain.acceptance import run_acceptance
++from .vw_visibility_349 import decode_id_32, encode_id_32, pack_buffer_32, unpack_buffer_32
++from .vw_watertight_357 import build_ray_transform
++
++
++def _checked(path, expected):
++    data = path.read_bytes()
++    if len(data) != expected["bytes"] or hashlib.sha256(data).hexdigest() != expected["sha256"]:
++        raise ValueError(f"changed capture: {path.name}")
++    return data
++
++
++def _decode(payload, owners):
++    if type(payload) is not bytes or len(payload) != 4 * len(owners):
++        raise ValueError("incomplete triangle stream")
++    for i, word in enumerate(unpack_buffer_32(payload)):
++        tag = decode_id_32(word)
++        if tag["triangle_id"] != i or tag["instance_id"] != owners[i]:
++            raise ValueError("wrong ordinal or member")
++        yield word, tag["instance_id"]
++
++
++def _reader(directory, evidence, stage, seed, revision, lot):
++    files = evidence["files"]
++
++    def load(name):
++        return _checked(directory / name, files[name])
++
++    record = json.loads(load("record.json"))
++    if (record["seed"], record["scene_revision"], record["building_id"]) != (seed, revision, lot):
++        raise ValueError("capture identity mismatch")
++    positions = load("buffers/position.f32")
++    normals = load("buffers/normal.f32")
++    uvs = load("buffers/aUv.f32")
++    indices = load("buffers/index.u32")
++    owners = [v for v, in struct.iter_unpack("<I", load("buffers/triangle_member.u32"))]
++    if len(owners) != evidence["triangles"] or len(indices) != 12 * len(owners):
++        raise ValueError("incomplete geometry")
++    packed = pack_buffer_32(encode_id_32(owner, i) for i, owner in enumerate(owners))
++    members = record["members"]
++    for i, (_, owner) in enumerate(_decode(packed, owners)):
++        m = members[owner]
++        start, end = m["triangle_range"]
++        if m["member_index"] != owner or not start <= i < end:
++            raise ValueError("member range mismatch")
++
++    def read(triangles, *, expected_seed, expected_revision, attributes=False):
++        if (type(expected_seed) is not int or type(expected_revision) is not int
++                or (expected_seed, expected_revision) != (seed, revision)):
++            raise ValueError("wrong seed or revision")
++        if (type(triangles) not in (list, tuple) or not triangles
++                or any(type(i) is not int or not 0 <= i < len(owners) for i in triangles)
++                or len(set(triangles)) != len(triangles)):
++            raise ValueError("expected distinct, in-range triangle ordinals")
++        rows = []
++        for i in triangles:
++            word, = struct.unpack_from("<I", packed, i * 4)
++            m = members[decode_id_32(word)["instance_id"]]
++            vertices = struct.unpack_from("<3I", indices, i * 12)
++            xyz = [struct.unpack_from("<3f", positions, v * 12) for v in vertices]
++            normal = struct.unpack_from("<3f", normals, vertices[0] * 12)
++            rows.append(dict(triangle=i, word=word, member_index=m["member_index"],
++                             member_id=m["member_id"], role=m["role"], lod=m["lod_tier"],
++                             vertices=vertices, world_m=xyz))
++            if attributes:
++                rows[-1].update(
++                    uvs=tuple(struct.unpack_from("<2f", uvs, v * 8) for v in vertices),
++                    vertex_normals=tuple(struct.unpack_from("<3f", normals, v * 12) for v in vertices),
++                    sem_id=m["sem_id"], albedo_linear=tuple(m["albedo_linear"]),
++                )
++            else:
++                frame = build_ray_transform(xyz[0], normal)
++                offsets = []
++                for point in xyz:
++                    t = frame.transform_point(point)
++                    offsets.append(t["xyz"] if t["xyz"] is not None else tuple(map(float, t["exact_xyz"])))
++                rows[-1].update(normal=normal, shear_xyz=offsets)
++        return dict(world=record["world_id"], stage=stage, seed=seed, revision=revision,
++                    lot=lot, count=record["district_count"], source=record["source_bundle_sha256"],
++                    record_sha256=files["record.json"]["sha256"], members=len(set(owners)),
++                    triangles=len(owners), packed_bytes=len(packed),
++                    packed_sha256=hashlib.sha256(packed).hexdigest(), rows=rows)
++    return read
++
++
++def capture(out_dir, lot="nw_01"):
++    """Fresh VW-425 pair. One lot by default. Pass None for both lots in one session."""
++    if lot is not None and lot not in ("nw_01", "ne_01"):
++        raise ValueError("unsupported reference lot")
++    root = Path(out_dir).resolve()
++    report = run_acceptance(root)
++    if report["status"] != "STATIC_REFERENCE_PASS":
++        raise ValueError("no fresh static reference")
++    lots = ("nw_01", "ne_01") if lot is None else (lot,)
++    result = {key: {} for key in lots}
++    for stage in report["stages"]:
++        name = stage["stage"]
++        for key in lots:
++            evidence = next(b for b in stage["buildings"] if b["building_id"] == key)
++            result[key][name] = _reader(root / name / key, evidence, name, stage["seed"],
++                                         stage["revision"], key)
++    return result if lot is None else result[lot]
+diff --git a/tools/vw_visibility_349/__init__.py b/tools/vw_visibility_349/__init__.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..8ea22188f461afebcbcea6664c59f59a08dde0e5
+--- /dev/null
++++ b/tools/vw_visibility_349/__init__.py
+@@ -0,0 +1,249 @@
++"""VW-349: Compact lossless frame-local visibility identity codec (32-bit / 64-bit).
++
++Pure offline diagnostic utility inspired by Burns & Hunt (2013), JCGT 2(2):55-69.
++No GPU/WebGL2 claims, no runtime rendering changes, zero silent fallbacks.
++
++Bit layout (little-endian unsigned integer):
++- 32-bit layout:
++    bit 0      : valid flag (0 = sentinel, 1 = geometry sample)
++    bits 1..12 : instance_id (12 bits, 0..4095)
++    bits 13..31: triangle_id (19 bits, 0..524287)
++  Sentinels (valid bit = 0):
++    0x00000000 : BACKGROUND
++    0x00000002 : UNKNOWN
++    All other values with bit 0 == 0 are RESERVED and rejected on decode.
++
++- 64-bit layout:
++    bit 0      : valid flag (0 = sentinel, 1 = geometry sample)
++    bits 1..24 : instance_id (24 bits, 0..16777215)
++    bits 25..63: triangle_id (39 bits, 0..549755813887)
++  Sentinels (valid bit = 0):
++    0x0000000000000000 : BACKGROUND
++    0x0000000000000002 : UNKNOWN
++    All other values with bit 0 == 0 are RESERVED and rejected on decode.
++"""
++
++from __future__ import annotations
++
++import struct
++from dataclasses import dataclass
++from typing import Dict, Iterable, List, Optional, Tuple
++
++SENTINEL_BACKGROUND = "background"
++SENTINEL_UNKNOWN = "unknown"
++
++U32_SENTINEL_BACKGROUND = 0x00000000
++U32_SENTINEL_UNKNOWN = 0x00000002
++U32_INSTANCE_BITS = 12
++U32_TRIANGLE_BITS = 19
++U32_MAX_INSTANCE = (1 << U32_INSTANCE_BITS) - 1
++U32_MAX_TRIANGLE = (1 << U32_TRIANGLE_BITS) - 1
++U32_MASK = 0xFFFFFFFF
++
++U64_SENTINEL_BACKGROUND = 0x0000000000000000
++U64_SENTINEL_UNKNOWN = 0x0000000000000002
++U64_INSTANCE_BITS = 24
++U64_TRIANGLE_BITS = 39
++U64_MAX_INSTANCE = (1 << U64_INSTANCE_BITS) - 1
++U64_MAX_TRIANGLE = (1 << U64_TRIANGLE_BITS) - 1
++U64_MASK = 0xFFFFFFFFFFFFFFFF
++
++RESOLUTIONS: Dict[str, Tuple[int, int]] = {
++    "32x18": (32, 18),
++    "128x72": (128, 72),
++    "720p": (1280, 720),
++}
++
++
++class VisibilityCodecError(ValueError):
++    """Raised on any invalid, out-of-range, reserved, truncated, or malformed visibility ID."""
++
++
++def _require_strict_int(value: object, name: str) -> int:
++    if isinstance(value, bool) or type(value) is not int:
++        raise VisibilityCodecError(f"{name} must be a strict int (got {type(value).__name__})")
++    return value
++
++
++def _require_endianness(byteorder: str) -> None:
++    if byteorder != "little":
++        raise VisibilityCodecError(f"unsupported byteorder {byteorder!r}; contract requires 'little'")
++
++
++def encode_id_32(instance_id: int, triangle_id: int) -> int:
++    """Encode (instance_id, triangle_id) into a lossless 32-bit unsigned integer."""
++    inst = _require_strict_int(instance_id, "instance_id")
++    tri = _require_strict_int(triangle_id, "triangle_id")
++    if inst < 0 or inst > U32_MAX_INSTANCE:
++        raise VisibilityCodecError(f"instance_id {inst} out of 32-bit range [0, {U32_MAX_INSTANCE}]")
++    if tri < 0 or tri > U32_MAX_TRIANGLE:
++        raise VisibilityCodecError(f"triangle_id {tri} out of 32-bit range [0, {U32_MAX_TRIANGLE}]")
++    return 1 | (inst << 1) | (tri << (1 + U32_INSTANCE_BITS))
++
++
++def decode_id_32(word: int) -> Dict[str, object]:
++    """Decode a 32-bit unsigned integer into sentinel or (instance_id, triangle_id)."""
++    w = _require_strict_int(word, "word")
++    if w < 0 or w > U32_MASK:
++        raise VisibilityCodecError(f"word {w} out of uint32 range [0, {U32_MASK}]")
++    if (w & 1) == 0:
++        if w == U32_SENTINEL_BACKGROUND:
++            return {"kind": SENTINEL_BACKGROUND, "instance_id": None, "triangle_id": None}
++        if w == U32_SENTINEL_UNKNOWN:
++            return {"kind": SENTINEL_UNKNOWN, "instance_id": None, "triangle_id": None}
++        raise VisibilityCodecError(f"reserved 32-bit sentinel word 0x{w:08x} rejected")
++    inst = (w >> 1) & U32_MAX_INSTANCE
++    tri = (w >> (1 + U32_INSTANCE_BITS)) & U32_MAX_TRIANGLE
++    return {"kind": "sample", "instance_id": inst, "triangle_id": tri}
++
++
++def encode_id_64(instance_id: int, triangle_id: int) -> int:
++    """Encode (instance_id, triangle_id) into a lossless 64-bit unsigned integer."""
++    inst = _require_strict_int(instance_id, "instance_id")
++    tri = _require_strict_int(triangle_id, "triangle_id")
++    if inst < 0 or inst > U64_MAX_INSTANCE:
++        raise VisibilityCodecError(f"instance_id {inst} out of 64-bit range [0, {U64_MAX_INSTANCE}]")
++    if tri < 0 or tri > U64_MAX_TRIANGLE:
++        raise VisibilityCodecError(f"triangle_id {tri} out of 64-bit range [0, {U64_MAX_TRIANGLE}]")
++    return 1 | (inst << 1) | (tri << (1 + U64_INSTANCE_BITS))
++
++
++def decode_id_64(word: int) -> Dict[str, object]:
++    """Decode a 64-bit unsigned integer into sentinel or (instance_id, triangle_id)."""
++    w = _require_strict_int(word, "word")
++    if w < 0 or w > U64_MASK:
++        raise VisibilityCodecError(f"word {w} out of uint64 range [0, {U64_MASK}]")
++    if (w & 1) == 0:
++        if w == U64_SENTINEL_BACKGROUND:
++            return {"kind": SENTINEL_BACKGROUND, "instance_id": None, "triangle_id": None}
++        if w == U64_SENTINEL_UNKNOWN:
++            return {"kind": SENTINEL_UNKNOWN, "instance_id": None, "triangle_id": None}
++        raise VisibilityCodecError(f"reserved 64-bit sentinel word 0x{w:016x} rejected")
++    inst = (w >> 1) & U64_MAX_INSTANCE
++    tri = (w >> (1 + U64_INSTANCE_BITS)) & U64_MAX_TRIANGLE
++    return {"kind": "sample", "instance_id": inst, "triangle_id": tri}
++
++
++def encode_id_auto(instance_id: int, triangle_id: int) -> Tuple[int, int]:
++    """Encode with automatic upgrade from 32-bit to 64-bit when 32-bit capacity is exceeded.
++
++    Returns (bit_width, word).
++    """
++    inst = _require_strict_int(instance_id, "instance_id")
++    tri = _require_strict_int(triangle_id, "triangle_id")
++    if 0 <= inst <= U32_MAX_INSTANCE and 0 <= tri <= U32_MAX_TRIANGLE:
++        return (32, encode_id_32(inst, tri))
++    return (64, encode_id_64(inst, tri))
++
++
++def pack_buffer_32(words: Iterable[int], *, byteorder: str = "little") -> bytes:
++    """Pack uint32 visibility words into little-endian bytes."""
++    _require_endianness(byteorder)
++    vals = [_require_strict_int(w, "word") for w in words]
++    for w in vals:
++        decode_id_32(w)  # reject reserved / out-of-range before packing
++    return struct.pack(f"<{len(vals)}I", *vals)
++
++
++def unpack_buffer_32(data: bytes | bytearray | memoryview, *, byteorder: str = "little") -> List[int]:
++    """Unpack little-endian uint32 bytes and reject truncated buffers or reserved words."""
++    _require_endianness(byteorder)
++    if not isinstance(data, (bytes, bytearray, memoryview)):
++        raise VisibilityCodecError(f"data must be bytes-like (got {type(data).__name__})")
++    raw = bytes(data)
++    if len(raw) % 4 != 0:
++        raise VisibilityCodecError(f"truncated uint32 buffer: {len(raw)} bytes not divisible by 4")
++    count = len(raw) // 4
++    words = list(struct.unpack(f"<{count}I", raw))
++    for w in words:
++        decode_id_32(w)
++    return words
++
++
++def pack_buffer_64(words: Iterable[int], *, byteorder: str = "little") -> bytes:
++    """Pack uint64 visibility words into little-endian bytes."""
++    _require_endianness(byteorder)
++    vals = [_require_strict_int(w, "word") for w in words]
++    for w in vals:
++        decode_id_64(w)
++    return struct.pack(f"<{len(vals)}Q", *vals)
++
++
++def unpack_buffer_64(data: bytes | bytearray | memoryview, *, byteorder: str = "little") -> List[int]:
++    """Unpack little-endian uint64 bytes and reject truncated buffers or reserved words."""
++    _require_endianness(byteorder)
++    if not isinstance(data, (bytes, bytearray, memoryview)):
++        raise VisibilityCodecError(f"data must be bytes-like (got {type(data).__name__})")
++    raw = bytes(data)
++    if len(raw) % 8 != 0:
++        raise VisibilityCodecError(f"truncated uint64 buffer: {len(raw)} bytes not divisible by 8")
++    count = len(raw) // 8
++    words = list(struct.unpack(f"<{count}Q", raw))
++    for w in words:
++        decode_id_64(w)
++    return words
++
++
++@dataclass
++class ExternalIdentityMap:
++    """Explicit bijective mapping between external member strings and compact frame-local IDs.
++
++    Never relies on hashing to equate distinct strings.
++    """
++
++    max_entries: int = U32_MAX_INSTANCE + 1
++
++    def __post_init__(self) -> None:
++        self._key_to_id: Dict[str, int] = {}
++        self._id_to_key: List[str] = []
++
++    def register(self, key: str) -> int:
++        if type(key) is not str or not key:
++            raise VisibilityCodecError("external identity key must be a non-empty str")
++        existing = self._key_to_id.get(key)
++        if existing is not None:
++            return existing
++        next_id = len(self._id_to_key)
++        if next_id >= self.max_entries:
++            raise VisibilityCodecError(f"external identity table capacity {self.max_entries} exceeded")
++        self._key_to_id[key] = next_id
++        self._id_to_key.append(key)
++        return next_id
++
++    def resolve(self, compact_id: int) -> str:
++        cid = _require_strict_int(compact_id, "compact_id")
++        if cid < 0 or cid >= len(self._id_to_key):
++            raise VisibilityCodecError(f"compact_id {cid} not present in external mapping")
++        return self._id_to_key[cid]
++
++    def table_bytes_estimate(self) -> int:
++        """Estimate serialized UTF-8 key bytes + 4-byte offset index per entry (excludes runtime dict overhead)."""
++        utf8_bytes = sum(len(k.encode("utf-8")) for k in self._id_to_key)
++        index_bytes = 4 * len(self._id_to_key)
++        return utf8_bytes + index_bytes
++
++
++def payload_cost_report(width: int, height: int, bit_width: int, external_map: Optional[ExternalIdentityMap] = None) -> Dict[str, object]:
++    """Compute per-sample and total raw buffer bytes (plus optional external table bytes)."""
++    w = _require_strict_int(width, "width")
++    h = _require_strict_int(height, "height")
++    bw = _require_strict_int(bit_width, "bit_width")
++    if w <= 0 or h <= 0:
++        raise VisibilityCodecError("width and height must be positive integers")
++    if bw not in (32, 64):
++        raise VisibilityCodecError("bit_width must be 32 or 64")
++    samples = w * h
++    bytes_per_sample = bw // 8
++    buffer_bytes = samples * bytes_per_sample
++    table_bytes = external_map.table_bytes_estimate() if external_map is not None else 0
++    return {
++        "width": w,
++        "height": h,
++        "samples": samples,
++        "bit_width": bw,
++        "bytes_per_sample": bytes_per_sample,
++        "buffer_bytes": buffer_bytes,
++        "external_map_bytes": table_bytes,
++        "total_local_bytes": buffer_bytes + table_bytes,
++        "note": "local buffer estimate only; does not claim network wire transmission cost",
++    }
+diff --git a/tools/vw_watertight_357/__init__.py b/tools/vw_watertight_357/__init__.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..8fa9b892e0a5743c6a859dcee90dd8f85325c9c1
+--- /dev/null
++++ b/tools/vw_watertight_357/__init__.py
+@@ -0,0 +1,205 @@
++"""VW-357: Watertight ray-space coordinate transform and extreme-input contract.
++
++Pure offline diagnostic utility inspired by Woop, Benthin & Wald (2013), JCGT 2(1):65-82.
++- Aligns non-zero finite ray direction onto +Z via deterministic axis permutation + shear.
++- Guarantees identical transformed coordinates for any shared vertex transformed under the same ray.
++- Normalizes signed zeros (-0.0 -> +0.0) in ray direction/axis metadata.
++- Flags subnormal, extreme-scale, overflow, and catastrophic-cancellation cases explicitly
++  with status='fallback_exact' and provides exact rational Fraction transform.
++- Never silently treats float64 as exact arithmetic.
++"""
++
++from __future__ import annotations
++
++import math
++from dataclasses import dataclass
++from fractions import Fraction
++from typing import Dict, Sequence, Tuple
++
++Vec3 = Tuple[float, float, float]
++STATUS_OK = "ok"
++STATUS_FALLBACK_EXACT = "fallback_exact"
++
++# Thresholds beyond which binary64 shear/subtraction risks underflow/overflow/severe cancellation
++SUBNORMAL_THRESHOLD = 1e-290
++OVERFLOW_THRESHOLD = 1e140
++CANCELLATION_RATIO = 1e12
++
++
++class RayTransformError(ValueError):
++    """Raised on invalid, non-finite, or zero ray inputs."""
++
++
++def _clean_zero(x: float) -> float:
++    return 0.0 if x == 0.0 else x
++
++
++def _finite_vec3(v: Sequence[float], name: str) -> Vec3:
++    if not isinstance(v, (tuple, list)) or len(v) != 3:
++        raise RayTransformError(f"{name} must be a 3-element sequence")
++    out = []
++    for c in v:
++        if isinstance(c, bool) or not isinstance(c, (int, float)) or not math.isfinite(float(c)):
++            raise RayTransformError(f"{name} contains non-finite or invalid coordinate: {c!r}")
++        out.append(_clean_zero(float(c)))
++    return (out[0], out[1], out[2])
++
++
++@dataclass(frozen=True)
++class RayTransform:
++    """Woop et al. (2013) unit-shear coordinate transform aligning ray direction to +Z."""
++
++    origin: Vec3
++    direction: Vec3
++    kx: int
++    ky: int
++    kz: int
++    sx: float
++    sy: float
++    sz: float
++    handedness_flipped: bool
++    exact_required: bool
++    exact_reason: str
++
++    def transform_point(self, point: Vec3) -> Dict[str, object]:
++        """Transform a world point into ray space with shared-vertex consistency.
++
++        Returns {'status': 'ok'|'fallback_exact', 'xyz': (x, y, z) or None,
++                 'exact_xyz': (Fraction, Fraction, Fraction) when fallback needed,
++                 'reason': str}.
++        """
++        p = _finite_vec3(point, "point")
++        ax, ay, az = p[0] - self.origin[0], p[1] - self.origin[1], p[2] - self.origin[2]
++        perm = (ax, ay, az)
++        px, py, pz = perm[self.kx], perm[self.ky], perm[self.kz]
++
++        # Check cancellation or overflow/subnormal conditions
++        max_abs_p = max(abs(p[0]), abs(p[1]), abs(p[2]), abs(self.origin[0]), abs(self.origin[1]), abs(self.origin[2]))
++        min_nonzero_abs = min((abs(c) for c in (px, py, pz) if c != 0.0), default=0.0)
++        needs_exact = self.exact_required
++        reason = self.exact_reason
++        if not needs_exact and (not all(math.isfinite(c) for c in (px, py, pz))):
++            needs_exact = True
++            reason = "non_finite_shifted_point"
++        if not needs_exact and max_abs_p > OVERFLOW_THRESHOLD:
++            needs_exact = True
++            reason = "extreme_point_scale_overflow_risk"
++        if not needs_exact and min_nonzero_abs > 0.0 and min_nonzero_abs < SUBNORMAL_THRESHOLD:
++            needs_exact = True
++            reason = "subnormal_shifted_coordinate"
++        if not needs_exact and min_nonzero_abs > 0.0 and max_abs_p / min_nonzero_abs > CANCELLATION_RATIO:
++            needs_exact = True
++            reason = "catastrophic_cancellation_risk"
++
++        # Compute float64 shear
++        if not needs_exact:
++            rx = px + self.sx * pz
++            ry = py + self.sy * pz
++            rz = self.sz * pz
++            if not all(math.isfinite(c) for c in (rx, ry, rz)):
++                needs_exact = True
++                reason = "non_finite_sheared_point"
++            else:
++                return {
++                    "status": STATUS_OK,
++                    "xyz": (_clean_zero(rx), _clean_zero(ry), _clean_zero(rz)),
++                    "exact_xyz": None,
++                    "reason": "ok",
++                }
++
++        exact_xyz = self.transform_point_exact(p)
++        return {
++            "status": STATUS_FALLBACK_EXACT,
++            "xyz": None,
++            "exact_xyz": exact_xyz,
++            "reason": reason,
++        }
++
++    def transform_point_exact(self, point: Vec3) -> Tuple[Fraction, Fraction, Fraction]:
++        """Exact rational Woop transform derived directly from raw IEEE-754 float64 bit values."""
++        p = _finite_vec3(point, "point")
++        ox, oy, oz = Fraction(self.origin[0]), Fraction(self.origin[1]), Fraction(self.origin[2])
++        dx, dy, dz = Fraction(self.direction[0]), Fraction(self.direction[1]), Fraction(self.direction[2])
++        ax, ay, az = Fraction(p[0]) - ox, Fraction(p[1]) - oy, Fraction(p[2]) - oz
++        perm_p = (ax, ay, az)
++        perm_d = (dx, dy, dz)
++        px, py, pz = perm_p[self.kx], perm_p[self.ky], perm_p[self.kz]
++        d_x, d_y, d_z = perm_d[self.kx], perm_d[self.ky], perm_d[self.kz]
++        sx_q = -d_x / d_z
++        sy_q = -d_y / d_z
++        sz_q = Fraction(1, 1) / d_z
++        return (px + sx_q * pz, py + sy_q * pz, sz_q * pz)
++
++    def recover_world_point(self, t: float) -> Vec3:
++        """Recover world point P(t) = origin + t * direction using non-unit direction t units."""
++        if isinstance(t, bool) or not isinstance(t, (int, float)) or not math.isfinite(float(t)):
++            raise RayTransformError(f"t must be finite (got {t!r})")
++        tf = float(t)
++        return (
++            _clean_zero(self.origin[0] + tf * self.direction[0]),
++            _clean_zero(self.origin[1] + tf * self.direction[1]),
++            _clean_zero(self.origin[2] + tf * self.direction[2]),
++        )
++
++
++def build_ray_transform(origin: Sequence[float], direction: Sequence[float]) -> RayTransform:
++    """Build deterministic Woop ray-space transform; reject zero or non-finite ray inputs."""
++    o = _finite_vec3(origin, "origin")
++    d = _finite_vec3(direction, "direction")
++    if d[0] == 0.0 and d[1] == 0.0 and d[2] == 0.0:
++        raise RayTransformError("ray direction cannot be zero vector")
++
++    # Deterministic largest-magnitude axis selection (ties broken by highest index z > y > x)
++    ad = (abs(d[0]), abs(d[1]), abs(d[2]))
++    if ad[2] >= ad[1] and ad[2] >= ad[0]:
++        kz = 2
++    elif ad[1] >= ad[0]:
++        kz = 1
++    else:
++        kz = 0
++    kx = kz + 1
++    if kx == 3:
++        kx = 0
++    ky = kx + 1
++    if ky == 3:
++        ky = 0
++
++    dz = d[kz]
++    dx = d[kx]
++    dy = d[ky]
++    # Woop orientation swap if dz < 0 preserves right-handed winding in ray space
++    flipped = False
++    if dz < 0.0:
++        kx, ky = ky, kx
++        dx, dy = dy, dx
++        flipped = True
++
++    exact_required = False
++    exact_reason = "ok"
++    if abs(dz) < SUBNORMAL_THRESHOLD:
++        exact_required = True
++        exact_reason = "subnormal_or_tiny_dominant_direction"
++    elif abs(dz) > OVERFLOW_THRESHOLD or max(abs(o[0]), abs(o[1]), abs(o[2])) > OVERFLOW_THRESHOLD:
++        exact_required = True
++        exact_reason = "overflow_scale_origin_or_direction"
++
++    sx = -dx / dz if not exact_required else 0.0
++    sy = -dy / dz if not exact_required else 0.0
++    sz = 1.0 / dz if not exact_required else 0.0
++    if not exact_required and not all(math.isfinite(c) for c in (sx, sy, sz)):
++        exact_required = True
++        exact_reason = "non_finite_shear_constants"
++
++    return RayTransform(
++        origin=o,
++        direction=d,
++        kx=kx,
++        ky=ky,
++        kz=kz,
++        sx=_clean_zero(sx),
++        sy=_clean_zero(sy),
++        sz=_clean_zero(sz),
++        handedness_flipped=flipped,
++        exact_required=exact_required,
++        exact_reason=exact_reason,
++    )

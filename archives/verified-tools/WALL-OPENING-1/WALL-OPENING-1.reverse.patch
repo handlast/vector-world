@@ -1,0 +1,1284 @@
+diff --git b/docs/RESEARCH_TOOL_INDEX.md a/docs/RESEARCH_TOOL_INDEX.md
+index 7d1274a1a3032fc0896b3c4e3b35d8026a90e2a5..53d28637204c316156d50a5dfdbe0ff00d84c27a 100644
+--- b/docs/RESEARCH_TOOL_INDEX.md
++++ a/docs/RESEARCH_TOOL_INDEX.md
+@@ -28,7 +28,6 @@
+ 
+ | 工具/编号 | 入口与来源 | 验证边界 |
+ | --- | --- | --- |
+-| WALL-OPENING-1 墙片矩形洞与内外层 | [调用、复跑与回退](WALL-OPENING-1.md)、[统一入口](../web/tw-buildings/city/profile-opening/layeredWallOpening.mjs)、[测试](../tests/profile-opening/test_layered_wall_opening.mjs) | OFFLINE_PREP，基线 c24d267，复用 617R2 与 621R2，限独立矩形墙片或生成的首层后墙单件，材质与总厚度独立。内部共享面保留。UI、真实像素、GPU、通行与生产 WAIT_INPUT。 |
+ | 建筑挤出 VW-183–188 | [复跑说明](EXTRUSION_PREP_R4.md)、[capture.mjs](../tools/extrusion_prep/capture.mjs)、[compose.py](../tools/extrusion_prep/compose.py)、[测试](../tests/test_extrusion_prep.py)；归档提交 `b93a871` | OFFLINE_PREP，有限正交剖面、轴对齐局部盒体、小批事件、预验证稳定身份、整数纹理周期。30实际构件原形通过、26拆层通过、4薄带退化拒绝；角柱重叠和真实最终立面材质策略仍阻断产品接入。 |
+ | 遮挡 VW-189–195 | [复跑说明](CHC_OFFLINE_R3.md)、[tools/chc_offline](../tools/chc_offline/)、[测试](../tests/test_chc_offline.py)；归档提交 `2891b6b` | OFFLINE_PREP，静态正交 CPU 几何/模拟票据诊断，387实际构件、4644三角形、768独立射线对照。draw始终保留所有源 ID；真实查询0。独立CPU额外约12.18ms，未证实提速。长期模拟票据饥饿、真实查询/像素/GPU仍待验，不得启用跳绘。 |
+ 
+diff --git b/docs/WALL-OPENING-1.md a/docs/WALL-OPENING-1.md
+deleted file mode 100644
+index ee7cbfa2cc3bb2d28fc8daf2d90669fc78db78db..0000000000000000000000000000000000000000
+--- b/docs/WALL-OPENING-1.md
++++ /dev/null
+@@ -1,82 +0,0 @@
+-# WALL-OPENING-1 调用指南
+-
+-限定于虚构游戏中的静态墙片显示。Node 24 使用仓内 Three r180 和现成 loader。直接从干净的 handlast/vector-world 基线应用正向补丁。两份 R2 原模块与原测已随补丁完整带入，无需另装。先在独立工作区使用，勿在已应用其它候选的目录叠加。
+-
+-```bash
+-# 在基线仓库根目录运行。将 PKG 换成解压后的绝对目录。
+-PKG=/absolute/path/to/WALL-OPENING-1
+-git rev-parse HEAD HEAD^{tree}
+-# 期望 c24d267347167d932f0bc8b84139ff7ddfd53852 和 031f1e56c44b5c59385326641c1f3e8a7841e388
+-git apply --check --index "$PKG/WALL-OPENING-1.patch"
+-git apply --index "$PKG/WALL-OPENING-1.patch"
+-git write-tree
+-node --no-warnings --loader ./tools/vw138_three_loader.mjs --input-type=module < "$PKG/example.mjs"
+-node --no-warnings --loader ./tools/vw138_three_loader.mjs --test tests/profile-opening/*.mjs
+-node --test --test-concurrency=1 web/tests/tw-city.test.mjs web/tests/tw-city-perf.test.mjs tools/vw138143_city_adapter.test.mjs
+-```
+-
+-## 一次调用
+-
+-下面例子使用真实生成的墙片。修改厚度或角色时，从同一份源重新调用。一个结果只包含被选墙片的剩余分层。示例结束后释放几何。实际显示使用期间应保留几何。
+-
+-```js
+-import { planDistrict } from './web/tw-buildings/city/district.mjs';
+-import { generateBuilding } from './web/tw-buildings/city/grammar.mjs';
+-import { bakeLayeredWall } from './web/tw-buildings/city/profile-opening/layeredWallOpening.mjs';
+-
+-const seed = 11, count = 10, lotId = 'nw_01';
+-const lot = planDistrict(seed, count).lots.find(l => l.id === lotId);
+-const hostId = lotId + '/gf/back/wall0';
+-const member = generateBuilding(lot, seed).parts.find(p => p.id === hostId);
+-const edit = {
+-  source: { kind: 'city', seed, count, lotId, member },
+-  hostId, thickness: 0.02,
+-  openings: [{ id: 'w', u0: 1.5, u1: 2.5, v0: 1, v1: 2 }],
+-  inner: { role: 'wood', color: 0xbb895c },
+-  outer: { role: 'concrete', color: 0xb6b6b2 },
+-  core: { role: 'wood' },
+-};
+-for (const thickness of [0.02, 0.6]) {
+-  const wall = bakeLayeredWall({ ...edit, thickness });
+-  console.log(wall.hostId, thickness, wall.parts.length, wall.baked.tris(),
+-    wall.openingArea, wall.solidVolume, wall.sharedInterfaces.length);
+-  wall.baked.geometry.dispose();
+-}
+-```
+-
+-如需复现 4 × 3 的 617 局部墙片，可以在同一模块中使用以下输入。
+-
+-```js
+-const result = bakeLayeredWall({
+-  source: { kind: 'panel', hostId: 'probe', width: 4, height: 3, origin: [0,0], yaw: 0, baseY: 0 },
+-  hostId: 'probe', thickness: 0.4,
+-  openings: [{ id: 'window', u0: 1.5, u1: 2.5, v0: 1, v1: 2 }],
+-  inner: { role: 'wood', thickness: 0.05 },
+-  outer: { role: 'concrete', thickness: 0.05 }
+-});
+-console.log(result.solidArea, result.openingArea, result.parts.length); // 11 1 12
+-result.baked.geometry.dispose();
+-```
+-
+-## 输入边界
+-
+-- `city` 模式限固定版本 `planDistrict(seed,count)` 返回的地块、`generateBuilding(lot,seed)` 产出的原始 `<lot>/gf/back/wallN`。逐字段比对重建源。以原墙内侧中心为局部基准，沿原建筑 −Z 向外增厚，u 沿原建筑 −X。侧面和任意其它构件不接受。其它表面可在已知且确认坐标的情况下按下面的独立墙片合同提供，不自动推定外侧。
+-- `panel` 是调用方自行声明的 617 墙域，仅核对 hostId、有效输入和浮点表达，不认证城市来源。局部 x = u − width/2，y = baseY + v，z 从 0 到玩家总厚度，origin 为内表面中线的世界 [x,z]，yaw 用弧度。默认 [0,0]、0、baseY=0、lod=macro。无自动中心锚定或原手动墙基准换算。
+-- 开口必须显式传数组，空数组表示完整分层墙。每个矩形有唯一非空 id，宽高为正，边界位于墙域内。可触边和共边，拒绝重叠、整墙切空和会被 617 合并的不同切线。长度单位为米。仅限有限小批量输入，沿用 617/621 的 1e−7 阈值及 stock bake 的退化面限制。检查烘焙属性、三角方向与开口边界的 Float32 折叠，极端坐标与任意精度未验。
+-- inner、outer 必填。role 采用 CITY_ROLE_SEM 自身的键。color 可选，为 0 到 0xffffff 的整数。两侧未指定的厚度分别取总厚度的 1/8，与 role 无关。显式厚度原值保留，超预算直接报错。余量大于 1e−7 才能生成一个 core，默认沿用 621 的内层角色与默认芯色，也可指定 core 的 role、color。厚度和按 JS Number 计算，恰好用尽时须省略 core，微小正余量明确拒绝。无独立 core 厚度或 top。颜色默认值与长轴 UV 规则均来自原工具。
+-- `parts` 是实际烘焙输入。不要再附加原整片、617 原实片或 621 整面层。合批时用 `parts.flatMap(p => p.id === hostId ? wall.parts : [p])` 替换唯一已验证的原成员，再按原方式 bakeSector。整栋其它构件（包括楼体核心）仍存在。撤销时丢弃临时结果，使用未改源重烘焙。工具不写回、不保管历史。
+-- `baked.geometry` 为 THREE.BufferGeometry，`baked.memberAt(hit)` 用当前索引内的 faceIndex 返回层 ID。按 `parts` 的 id 查回 hostId、pieceId、layer。片 ID 为含来源、墙框架、u/v 边界的确定性 JSON 数组字符串，层 ID 追加 621 后缀。同框架、同矩形改颜色/厚度不改片 ID。partitionIndex 仅供本次查 rects，旧序号可能指向另一块。跨修订持久引用、拆并映射未实现。
+-- `sharedInterfaces` 按局部相邻棱柱对给出正面积接触，含部分重合的分片边界。每对计一次，实际两侧闭面均保留。该数值不等于重复三角形数。zeroCoincidentFaces=false。未做真实像素、GPU、UI、通行、物理或生产验证，均 WAIT_INPUT。
+-
+-## 回退补丁
+-
+-在同一未再编辑的候选工作区执行。若检查报冲突，先保留自己的改动。
+-
+-```bash
+-git apply --check --index "$PKG/WALL-OPENING-1.reverse.patch"
+-git apply --index "$PKG/WALL-OPENING-1.reverse.patch"
+-git write-tree
+-git status --short
+-```
+-
+-期望返回基线树且工作区干净。
+diff --git b/tests/profile-opening/test_layered_wall_opening.mjs a/tests/profile-opening/test_layered_wall_opening.mjs
+deleted file mode 100644
+index e0da08233673c7ceed64fd4d1c1eaac2fa9b65c6..0000000000000000000000000000000000000000
+--- b/tests/profile-opening/test_layered_wall_opening.mjs
++++ /dev/null
+@@ -1,280 +0,0 @@
+-import test from 'node:test';
+-import assert from 'node:assert/strict';
+-import { createHash } from 'node:crypto';
+-import * as T from 'three';
+-import { planDistrict } from '../../web/tw-buildings/city/district.mjs';
+-import { generateBuilding, localToWorld } from '../../web/tw-buildings/city/grammar.mjs';
+-import { CITY_ROLE_SEM, urbanAlbedoFor } from '../../web/tw-buildings/city/palette.mjs';
+-import { bakeSector } from '../../web/tw-buildings/city/bake.mjs';
+-import { bakeWallWithOpenings } from '../../web/tw-buildings/city/profile-opening/wallRectOpeningPartition.mjs';
+-import { buildWallFinishLayers } from '../../web/tw-buildings/city/profile-opening/wallFinishLayers.mjs';
+-import { bakeLayeredWall } from '../../web/tw-buildings/city/profile-opening/layeredWallOpening.mjs';
+-
+-const source = { kind:'panel', hostId:'probe', width:4, height:3 };
+-const win = { id:'window', u0:1.5, u1:2.5, v0:1, v1:2 };
+-const base = { source, hostId:source.hostId, thickness:0.4, openings:[win],
+-  inner:{ role:'wood', thickness:0.05 }, outer:{ role:'concrete', thickness:0.05 } };
+-const attrs = ['position','normal','aCol','aUv','aSem'];
+-const bytes = a => Buffer.from(a.buffer, a.byteOffset, a.byteLength);
+-const arrays = b => [...attrs.map(k => b.geometry.attributes[k].array), b.geometry.index.array].map(bytes);
+-const digest = b => arrays(b).map(a => createHash('sha256').update(a).digest('hex'));
+-const near = (a,b,eps=1e-5) => assert.ok(Math.abs(a-b) < eps, a + ' vs ' + b);
+-const vertex = (attr,i) => new T.Vector3().fromBufferAttribute(attr,i);
+-
+-function cast(b, point, outward, side=1) {
+-  const material = new T.MeshBasicMaterial({ side:T.DoubleSide });
+-  const mesh = new T.Mesh(b.geometry, material);
+-  const ray = new T.Raycaster(point.clone().addScaledVector(outward, side*3), outward.clone().multiplyScalar(-side));
+-  const hits = ray.intersectObject(mesh,false).map(h => b.memberAt(h));
+-  material.dispose();
+-  return hits;
+-}
+-
+-function ownership(b, parts) {
+-  const expected = parts.filter(p => p.lod !== 'detail').concat(parts.filter(p => p.lod === 'detail'));
+-  assert.equal(new Set(parts.map(p => p.id)).size, parts.length);
+-  assert.equal(b.geometry.drawRange.count, parts.length*36);
+-  const ids = Array.from({length:b.tris()}, (_,faceIndex) => b.memberAt({faceIndex}));
+-  assert.deepEqual(ids, expected.flatMap(p => Array(12).fill(p.id)));
+-  return ids;
+-}
+-
+-// Integrate actual indexed triangle caps and oriented tetrahedra. Check
+-// every sampled channel against the stock palette and every triangle ID.
+-function audit(w, point, outward, area, t) {
+-  const b = w.baked, g = b.geometry, { position, normal, aSem, aCol } = g.attributes;
+-  const ids = ownership(b, w.parts);
+-  const depths = [];
+-  let volume = 0, front = 0, back = 0;
+-  for (const [f,id] of ids.entries()) {
+-    const part = w.parts[Math.floor(f/12)];
+-    assert.equal(id, part.pieceId + '__layer_' + part.layer);
+-    const [a,c,d] = [0,1,2].map(j => {
+-      const i = g.index.getX(f*3+j);
+-      assert.equal(aSem.getX(i), CITY_ROLE_SEM[part.role]);
+-      assert.deepEqual(vertex(aCol,i).toArray(), urbanAlbedoFor(part.role,part.color).map(Math.fround));
+-      const v = vertex(position,i).sub(point);
+-      const z = v.dot(outward);
+-      near(z, part.z[(Math.abs(z-part.z[0]) < Math.abs(z-part.z[1]) ? 0 : 1)]);
+-      depths.push(z);
+-      return v;
+-    });
+-    const cross = c.clone().sub(a).cross(d.clone().sub(a));
+-    assert.ok(cross.dot(vertex(normal,g.index.getX(f*3))) > 0);
+-    volume += a.dot(c.clone().cross(d))/6;
+-    const projected = cross.dot(outward)/2;
+-    if (part.layer === 'outer' && projected > 0) front += projected;
+-    if (part.layer === 'inner' && projected < 0) back -= projected;
+-  }
+-  near(Math.min(...depths),0);
+-  near(Math.max(...depths),t);
+-  near(front,area,3e-5); near(back,area,3e-5);
+-  near(volume,area*t,3e-5);
+-  near(w.solidArea,area); near(w.solidVolume,area*t);
+-  return { front,back,volume,z:[Math.min(...depths),Math.max(...depths)],tris:ids.length,
+-    bytes:b.vertexBytes+b.indexBytes, interfaces:w.sharedInterfaces.length };
+-}
+-
+-const axis = new T.Vector3(0,0,1);
+-const center = new T.Vector3(0,1.5,0);
+-const solid = new T.Vector3(-1.1,1.5,0);
+-test('stock 617 → naive +621 → one shared domain', () => {
+-  const panel = { ...source, thickness:0.4 };
+-  const a = bakeWallWithOpenings(panel,[win]);
+-  const naive = bakeSector([...a.parts,...buildWallFinishLayers(panel,base).parts]);
+-  const w = bakeLayeredWall(base);
+-  const stages = [a.baked,naive,w.baked];
+-  const hits = stages.map(b => cast(b,center,axis));
+-  assert.deepEqual(hits.map(h => h.length),[0,12,0]);
+-  for (const layer of ['inner','core','outer']) assert.equal(hits[1].filter(id => id.endsWith(layer)).length,4);
+-  const nonWindow = stages.map(b => cast(b,solid,axis).length);
+-  assert.deepEqual(nonWindow,[2,8,6]);
+-  assert.equal(w.openingArea,1);
+-  assert.equal(w.parts.length,12);
+-  assert.equal(w.zeroCoincidentFaces,false);
+-  assert.equal(w.sharedInterfaces.length,20);
+-  assert.equal(w.sharedInterfaces.filter(i => i.axis === 'z').length,8);
+-  near(w.sharedInterfaces.reduce((s,i) => s+i.area,0),22 + 6*0.4);
+-  console.log({hits,nonWindow,...audit(w,center,axis,11,0.4)});
+-  for (const b of stages) b.geometry.dispose();
+-});
+-
+-function real(lotId) {
+-  const seed = 11, count = 10;
+-  const lot = planDistrict(seed,count).lots.find(l => l.id === lotId);
+-  const { parts } = generateBuilding(lot,seed);
+-  const hostId = lotId + '/gf/back/wall0';
+-  const member = parts.find(p => p.id === hostId);
+-  const [[left,y],[right], [,top]] = member.poly;
+-  const world = (u,v) => new T.Vector3(...localToWorld(member.origin,member.yaw,right-u,y+v,member.z[1]));
+-  const outward = new T.Vector3(-Math.sin(member.yaw),0,-Math.cos(member.yaw));
+-  const opening = lotId === 'nw_01' ? win : {id:'door',u0:0.6,u1:1.9,v0:0,v1:2.2};
+-  const hole = (opening.u1-opening.u0)*(opening.v1-opening.v0);
+-  return { parts, member, world, outward, area:(right-left)*(top-y)-hole,
+-    input:{ source:{kind:'city',seed,count,lotId,member}, hostId, openings:[opening] } };
+-}
+-
+-function edit(lotId,t,role) {
+-  const ctx = real(lotId);
+-  const { world,outward,area,input } = ctx;
+-  const outer = role === 'wood' ? 'concrete' : 'wood';
+-  const args = { ...input, thickness:t, inner:{role}, outer:{role:outer}, core:{role} };
+-  const before = structuredClone(args);
+-  const w = bakeLayeredWall(args);
+-  assert.deepEqual(args,before);
+-  const o = input.openings[0];
+-  for (const s of [-1,1]) {
+-    for (const u of [o.u0+0.01,(o.u0+o.u1)/2,o.u1-0.01]) {
+-      for (const v of [o.v0+0.01,(o.v0+o.v1)/2,o.v1-0.01])
+-        assert.deepEqual(cast(w.baked,world(u,v),outward,s),[]);
+-    }
+-    const hits = cast(w.baked,world(0.31,1.37),outward,s);
+-    assert.equal(hits.length,6);
+-    assert.ok(hits[0].endsWith(s === 1 ? '__layer_outer' : '__layer_inner'));
+-  }
+-  for (const part of w.parts) assert.equal(part.role,part.layer === 'outer' ? outer : role);
+-  const metrics = audit(w,world(0,0),outward,area,t);
+-  console.log(JSON.stringify({host:input.hostId, yaw:w.panel.yaw, t, role, ...metrics, sha256:digest(w.baked)}));
+-  return w;
+-}
+-
+-function full(lotId, replacement) {
+-  const { parts,member } = real(lotId);
+-  const list = replacement ? parts.flatMap(p => p === member ? replacement : [p]) : parts;
+-  const b = bakeSector(list);
+-  const ids = ownership(b,list);
+-  return { b, ids, list };
+-}
+-
+-// Compare individual members across reindexing. The global index is
+-// compared byte-for-byte separately on rollback and same-layout edits.
+-function byMember({ b,list }) {
+-  const g = b.geometry, byId = new Map();
+-  for (const [i,p] of list.entries()) {
+-    const range = b.ranges[i];
+-    const offset = range.tier === 'macro' ? 0 : b.lists.macro.length;
+-    const idx = g.index.array.slice(offset+range.start,offset+range.end);
+-    const start = Math.min(...idx);
+-    assert.equal(start,i*24);
+-    byId.set(p.id,[...attrs.map(key => {
+-      const { array,itemSize:n } = g.attributes[key];
+-      return bytes(array.subarray(start*n,(start+24)*n));
+-    }),bytes(idx.map(v => v-start))]);
+-  }
+-  return byId;
+-}
+-
+-for (const lotId of ['nw_01','nw_03']) {
+-  test(lotId + ' source, layer swap, thickness, independent A1/B/A2', () => {
+-    const first = full(lotId);
+-    const a = edit(lotId,0.02,'wood');
+-    const b = edit(lotId,0.02,'concrete');
+-    const c = edit(lotId,0.6,'wood');
+-    const d = edit(lotId,0.6,'concrete');
+-    for (const [l,r] of [[a,b],[c,d]]) {
+-      const x = arrays(l.baked), y = arrays(r.baked);
+-      for (const i of [0,1,5]) assert.deepEqual(x[i],y[i]);
+-      for (const i of [2,3,4]) assert.notDeepEqual(x[i],y[i]); // wood uses stock LONG_AXIS
+-      const sem = l.baked.geometry.attributes.aSem.array;
+-      const next = r.baked.geometry.attributes.aSem.array;
+-      for (let i=0; i<sem.length; i++) if (i%4) assert.equal(sem[i],next[i]);
+-    }
+-    for (const [l,r] of [[a,c],[b,d]]) {
+-      assert.notDeepEqual(arrays(l.baked)[0],arrays(r.baked)[0]);
+-      assert.deepEqual(l.parts.map(p => [p.id,p.role,p.poly]),r.parts.map(p => [p.id,p.role,p.poly]));
+-    }
+-    const changed = full(lotId,d.parts);
+-    const original = byMember(first), edited = byMember(changed);
+-    assert.equal(edited.has(d.hostId),false);
+-    original.delete(d.hostId);
+-    for (const [id,data] of original) assert.deepEqual(edited.get(id),data,id);
+-    assert.notDeepEqual(digest(first.b),digest(changed.b));
+-    const again = edit(lotId,0.02,'wood');
+-    assert.deepEqual(arrays(a.baked),arrays(again.baked));
+-    assert.deepEqual(a.parts,again.parts);
+-    const restored = full(lotId);
+-    assert.deepEqual(arrays(first.b), arrays(restored.b));
+-    assert.deepEqual(first.ids,restored.ids);
+-    assert.deepEqual(first.list,restored.list);
+-    console.log(JSON.stringify({lotId, untouched:original.size,
+-      tris:[first,changed,restored].map(v => v.ids.length), fullSHA:[first,changed,restored].map(v => digest(v.b))}));
+-    for (const w of [a,b,c,d,again]) w.baked.geometry.dispose();
+-    for (const v of [first,changed,restored]) v.b.geometry.dispose();
+-  });
+-}
+-
+-test('touching openings, input order, no core, uncut panel, rotated local frame', () => {
+-  const two = { ...base, thickness:0.1, source:{...source, origin:[8,-6], yaw:0.47, baseY:2},
+-    openings:[win,{id:'adjacent',u0:2.5,u1:3,v0:0,v1:2}] };
+-  const x = bakeLayeredWall(two), y = bakeLayeredWall({...two, openings:two.openings.toReversed()});
+-  assert.deepEqual(arrays(x.baked),arrays(y.baked));
+-  assert.ok(x.parts.every(p => p.layer !== 'core'));
+-  const dir = new T.Vector3(Math.sin(0.47),0,Math.cos(0.47));
+-  const point = new T.Vector3(8,3.5,-6);
+-  assert.deepEqual(cast(x.baked,point,dir),[]);
+-  audit(x,point,dir,10,0.1);
+-  const z = bakeLayeredWall({...base, openings:[]});
+-  assert.equal(z.parts.length,3);
+-  assert.ok(cast(z.baked,center,axis).length > 0);
+-  for (const w of [x,y,z]) w.baked.geometry.dispose();
+-});
+-
+-test('reject invalid, stale, ambiguous or unrepresentable edits', () => {
+-  const {input} = real('nw_01');
+-  const stale = real('nw_03').input.source.member;
+-  const cases = [
+-    [{thickness:0}, /total thickness/], [{thickness:-1}, /total thickness/],
+-    [{thickness:NaN}, /total thickness/], [{thickness:Infinity}, /total thickness/],
+-    [{thickness:0.02}, /budget/], [{thickness:0.10000001}, /remainder/],
+-    [{thickness:0.1,core:{role:'wood'}}, /room for core/],
+-    [{core:{role:'wood',thickness:0.3}}, /unsupported core/],
+-    [{inner:{role:'bad'}}, /role/], [{outer:{role:'constructor'}}, /role/],
+-    [{core:{role:'toString'}}, /role/], [{outer:{role:'wood',side:'inner'}}, /swapped/],
+-    [{outer:{role:'wood',thickness:NaN}}, /finish thickness/],
+-    [{inner:{role:'wood',thickness:-1}}, /finish thickness/],
+-    [{core:{role:'wood',color:NaN}}, /color/], [{top:{}}, /unsupported/],
+-    [{source:{...source,origin:[NaN,0]}}, /non-finite/],
+-    [{source:{...source,origin:[0,1e9]}}, /degenerate/],
+-    [{source:{...source,width:0}}, /bounds|positive/],
+-    [{source:{...source,yaw:Infinity}}, /non-finite/],
+-    [{hostId:'wrong'}, /source mismatch/],
+-    [{...input,source:{...input.source,seed:17}}, /source/],
+-    [{...input,source:{...input.source,member:stale}}, /source/],
+-    [{...input,source:{...input.source,count:0}}, /source/],
+-    [{...input,source:{...input.source,member:{...input.source.member,yaw:NaN}}}, /source/],
+-    [{openings:[{...win,u0:-1e-9}]}, /bounds/],
+-    [{openings:[{...win,v0:NaN}]}, /non-finite/],
+-    [{openings:[{...win,u1:1.5}]}, /zero or negative/],
+-    [{openings:[{...win,u0:0,u1:4,v0:0,v1:3}]}, /empty/],
+-    [{openings:[win,{...win,id:'w2',u0:2.5-1e-9,u1:3}]}, /overlap/],
+-    [{openings:[win,{...win,u0:3,u1:4}]}, /duplicate/],
+-    [{source:{...source,origin:[1e6,0]},openings:[{...win,u0:2,u1:2.001}]}, /Float32 opening/],
+-  ];
+-  for (const [change,pattern] of cases) assert.throws(() => bakeLayeredWall({...base,...change}),pattern);
+-  console.log('rejected edits',cases.length);
+-});
+-
+-test('617 ordinals are local to one partition, even when adding a distant door', () => {
+-  const panel = { ...source, width:6 };
+-  const windowA = { ...win, id:'windowA', u0:3.5, u1:4.5 };
+-  const doorB = { id:'doorB', u0:0.5, u1:1.5, v0:0, v1:2.2 };
+-  const run = openings => bakeLayeredWall({ ...base, source:panel, openings });
+-  const a = run([windowA]), b = run([windowA,doorB]), rev = run([doorB,windowA]), restored = run([windowA]);
+-  const inner = w => w.parts.filter(p => p.layer === 'inner');
+-  assert.equal(inner(a).length,4);
+-  for (const [i,p] of inner(a).entries()) {
+-    assert.notDeepEqual(p.poly,inner(b)[i].poly);
+-    assert.notEqual(p.id,inner(b)[i].id);
+-  }
+-  assert.deepEqual(inner(a)[2].poly,inner(b)[3].poly);
+-  assert.equal(inner(a)[2].id,inner(b)[3].id);
+-  assert.deepEqual(b.parts,rev.parts);
+-  assert.deepEqual(arrays(b.baked),arrays(rev.baked));
+-  assert.deepEqual(a.parts,restored.parts);
+-  assert.deepEqual(arrays(a.baked),arrays(restored.baked));
+-  console.log('617 shifted rectangle',inner(a)[2].id,inner(a)[2].partitionIndex,inner(b)[3].partitionIndex);
+-  for (const w of [a,b,rev,restored]) {
+-    ownership(w.baked,w.parts);
+-    w.baked.geometry.dispose();
+-  }
+-});
+diff --git b/tests/profile-opening/test_vw_617_wall_opening.mjs a/tests/profile-opening/test_vw_617_wall_opening.mjs
+deleted file mode 100644
+index c51f35dd0d10246b0a4d671c317de2ae453cb2ae..0000000000000000000000000000000000000000
+--- b/tests/profile-opening/test_vw_617_wall_opening.mjs
++++ /dev/null
+@@ -1,117 +0,0 @@
+-// Standalone verification for VW-617 (city-wall-rect-opening-partition)
+-import assert from 'node:assert/strict';
+-import { createHash } from 'node:crypto';
+-import * as THREE from 'three';
+-import { planDistrict } from '../../web/tw-buildings/city/district.mjs';
+-import { deriveBuildingSpec } from '../../web/tw-buildings/city/grammar.mjs';
+-import { partitionWallRectOpenings, bakeWallWithOpenings } from '../../web/tw-buildings/city/profile-opening/wallRectOpeningPartition.mjs';
+-
+-function isRectCCW(poly) {
+-  if (!Array.isArray(poly) || poly.length !== 4) return false;
+-  let s = 0;
+-  for (let i = 0; i < 4; i++) { const a = poly[i], b = poly[(i + 1) % 4]; s += a[0] * b[1] - b[0] * a[1]; }
+-  return s > 0;
+-}
+-
+-const t0 = performance.now();
+-
+-function hashGeom(geo) {
+-  const h = createHash('sha256');
+-  for (const name of ['position', 'normal', 'aCol', 'aUv', 'aSem']) {
+-    const arr = geo.getAttribute(name).array;
+-    h.update(Buffer.from(arr.buffer, arr.byteOffset, arr.byteLength));
+-  }
+-  const idx = geo.getIndex().array;
+-  h.update(Buffer.from(idx.buffer, idx.byteOffset, idx.byteLength));
+-  return h.digest('hex');
+-}
+-
+-// Positive 1: seed 11 nw_01 front panel with 1 edge-touching door + 2 interior windows.
+-const lot11 = planDistrict(10, 11).lots.find(l => l.id === 'nw_01');
+-const spec11 = deriveBuildingSpec(lot11, 11);
+-const panel11 = {
+-  hostId: 'nw_01/gf/front/panel',
+-  width: spec11.w,
+-  height: spec11.groundH,
+-  thickness: 0.32,
+-  role: spec11.wallRole,
+-  color: spec11.pal.wall,
+-  origin: [0, 0],
+-  yaw: 0,
+-  baseY: 0,
+-};
+-const baseline = bakeWallWithOpenings(panel11, []);
+-const baseHash = hashGeom(baseline.baked.geometry);
+-
+-const ops = [
+-  { id: 'door_0', u0: 1.5, u1: 3.1, v0: 0, v1: 2.6 },
+-  { id: 'win_0', u0: 5.0, u1: 7.2, v0: 1.2, v1: 3.4 },
+-  { id: 'win_1', u0: 9.0, u1: 11.4, v0: 1.2, v1: 3.4 },
+-];
+-const res11 = bakeWallWithOpenings(panel11, ops);
+-assert.ok(res11.areaDelta < 1e-6, `Area delta ${res11.areaDelta} too large`);
+-assert.ok(Math.abs(res11.solidVolume - res11.expectedSolidArea * panel11.thickness) < 1e-6);
+-for (const part of res11.parts) {
+-  assert.ok(isRectCCW(part.poly), 'Partitioned piece must be CCW convex rect');
+-}
+-
+-// Raycast verification: every opening center passes through (0 hits); solid region hits 2 faces (front + back).
+-const mesh = new THREE.Mesh(res11.baked.geometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+-mesh.updateMatrixWorld();
+-for (const op of ops) {
+-  const ux = (op.u0 + op.u1) * 0.5 - panel11.width * 0.5;
+-  const vy = (op.v0 + op.v1) * 0.5;
+-  const hits = new THREE.Raycaster(new THREE.Vector3(ux, vy, 5), new THREE.Vector3(0, 0, -1)).intersectObject(mesh, false);
+-  assert.equal(hits.length, 0, `Opening ${op.id} center must have 0 hits, got ${hits.length}`);
+-}
+-const solidHits = new THREE.Raycaster(new THREE.Vector3(-panel11.width * 0.5 + 0.5, 2.5, 5), new THREE.Vector3(0, 0, -1)).intersectObject(mesh, false);
+-assert.equal(solidHits.length, 2, `Solid panel point must hit front+back (2), got ${solidHits.length}`);
+-
+-// Cancel/restore restores exact original 7-buffer hash.
+-const restored = bakeWallWithOpenings(panel11, []);
+-assert.equal(hashGeom(restored.baked.geometry), baseHash, 'Restored panel must match exact original buffer hash');
+-
+-baseline.baked.geometry.dispose();
+-res11.baked.geometry.dispose();
+-restored.baked.geometry.dispose();
+-
+-// Positive 2: seed 17 nw_01 panel with 1 interior window.
+-const lot17 = planDistrict(10, 17).lots.find(l => l.id === 'nw_01');
+-const spec17 = deriveBuildingSpec(lot17, 17);
+-const res17 = partitionWallRectOpenings(
+-  { hostId: 'nw_01_s17/f1/panel', width: spec17.w, height: spec17.floorH, thickness: 0.28 },
+-  [{ id: 'w1', u0: 2.0, u1: 5.5, v0: 0.8, v1: 2.8 }]
+-);
+-assert.ok(res17.areaDelta < 1e-6);
+-
+-// Independent negative cases (>= 5):
+-assert.throws(() => partitionWallRectOpenings(panel11, [{ id: 'oob', u0: -0.5, u1: 2, v0: 0, v1: 2 }]), /exceeds wall bounds/);
+-assert.throws(() => partitionWallRectOpenings(panel11, [{ id: 'zero', u0: 2, u1: 2, v0: 1, v1: 2 }]), /zero or negative/);
+-assert.throws(() => partitionWallRectOpenings(panel11, [
+-  { id: 'a', u0: 1, u1: 3, v0: 1, v1: 3 },
+-  { id: 'b', u0: 2.5, u1: 4, v0: 2, v1: 3.5 },
+-]), /overlap/);
+-assert.throws(() => partitionWallRectOpenings(panel11, [
+-  { id: 'dup', u0: 1, u1: 2, v0: 1, v1: 2 },
+-  { id: 'dup', u0: 4, u1: 5, v0: 1, v1: 2 },
+-]), /duplicate/);
+-assert.throws(() => partitionWallRectOpenings(panel11, [{ id: 'nan', u0: NaN, u1: 2, v0: 0, v1: 2 }]), /non-finite/);
+-// (f) R2 counterexample: valid 4x3x0.4 wall with origin=[NaN, 0] must throw before baking
+-assert.throws(() => bakeWallWithOpenings({ hostId: 'w_nan', width: 4, height: 3, thickness: 0.4, origin: [NaN, 0] }, [{ id: 'd1', u0: 1, u1: 2, v0: 0, v1: 2 }]), /non-finite number for origin/);
+-// (g) Unknown role / invalid color / invalid lod
+-assert.throws(() => partitionWallRectOpenings({ hostId: 'w_role', width: 4, height: 3, thickness: 0.4, role: 'fake_role' }, []), /invalid or unknown role/);
+-assert.throws(() => partitionWallRectOpenings({ hostId: 'w_col', width: 4, height: 3, thickness: 0.4, color: NaN }, []), /color must be a finite/);
+-assert.throws(() => partitionWallRectOpenings({ hostId: 'w_lod', width: 4, height: 3, thickness: 0.4, lod: 'ultra' }, []), /invalid lod/);
+-
+-const elapsedMs = Number((performance.now() - t0).toFixed(3));
+-console.log(JSON.stringify({
+-  task: 'VW-617',
+-  status: 'SELF_CHECK_PASS',
+-  seed11Pieces: res11.parts.length,
+-  seed11AreaDelta: res11.areaDelta,
+-  seed11SolidVolume: Number(res11.solidVolume.toFixed(6)),
+-  seed17Pieces: res17.parts.length,
+-  restoreHashMatch: true,
+-  negativeCasesPassed: 9,
+-  elapsed_ms: elapsedMs,
+-}, null, 2));
+diff --git b/tests/profile-opening/test_vw_621_wall_finish_layers.mjs a/tests/profile-opening/test_vw_621_wall_finish_layers.mjs
+deleted file mode 100644
+index 6296a318a60df5ab3074d69057f9e1dbc8f3389b..0000000000000000000000000000000000000000
+--- b/tests/profile-opening/test_vw_621_wall_finish_layers.mjs
++++ /dev/null
+@@ -1,112 +0,0 @@
+-// Standalone verification for VW-621 (city-wall-inner-outer-finish-layers)
+-import assert from 'node:assert/strict';
+-import { buildWallFinishLayers } from '../../web/tw-buildings/city/profile-opening/wallFinishLayers.mjs';
+-import { CITY_ROLE_SEM } from '../../web/tw-buildings/city/palette.mjs';
+-
+-const t0 = performance.now();
+-
+-const panel = {
+-  hostId: 'nw_01/f1/front_wall',
+-  width: 6.0,
+-  height: 3.2,
+-  thickness: 0.36,
+-  origin: [0, 0],
+-  yaw: 0,
+-  baseY: 5.0,
+-  role: 'concrete',
+-  color: 0x8f8a82,
+-};
+-
+-const layered = buildWallFinishLayers(panel, {
+-  outer: { role: 'tile', color: 0xb8a99a, thickness: 0.06, side: 'outer' },
+-  inner: { role: 'precast', color: 0xd8d3c8, thickness: 0.05, side: 'inner' },
+-  top: { role: 'parapet', color: 0x5c5b57, thickness: 0.08 },
+-});
+-
+-assert.equal(layered.hasCore, true);
+-assert.equal(layered.parts.length, 4);
+-
+-const baked = layered.bake();
+-const aCol = baked.geometry.getAttribute('aCol');
+-const aSem = baked.geometry.getAttribute('aSem');
+-const pos = baked.geometry.getAttribute('position');
+-
+-const rangeOf = (id) => baked.ranges.find(r => r.id === id);
+-const checkRangeSem = (suffix, expectedSem, expectedAlb) => {
+-  const r = rangeOf(`${panel.hostId}__layer_${suffix}`);
+-  assert.ok(r, `Missing range for ${suffix}`);
+-  const idx = baked.geometry.getIndex();
+-  const vIdx = idx.getX(r.start);
+-  assert.equal(aSem.getX(vIdx), expectedSem, `${suffix} semantic mismatch`);
+-  for (let c = 0; c < 3; c++) {
+-    const val = [aCol.getX(vIdx), aCol.getY(vIdx), aCol.getZ(vIdx)][c];
+-    assert.ok(Math.abs(val - expectedAlb[c]) < 1e-5, `${suffix} color channel ${c} mismatch`);
+-  }
+-  return pos.getZ(vIdx);
+-};
+-
+-checkRangeSem('inner', CITY_ROLE_SEM.precast, layered.expectedAlbedos.inner);
+-checkRangeSem('outer', CITY_ROLE_SEM.tile, layered.expectedAlbedos.outer);
+-checkRangeSem('top', CITY_ROLE_SEM.parapet, layered.expectedAlbedos.top);
+-
+-// Verify zero overlapping z-intervals between inner, core, and outer.
+-const [pIn, pCore, pOut] = layered.parts;
+-assert.ok(Math.abs(pIn.z[1] - pCore.z[0]) < 1e-9);
+-assert.ok(Math.abs(pCore.z[1] - pOut.z[0]) < 1e-9);
+-assert.ok(Math.abs(pOut.z[1] - panel.thickness) < 1e-9);
+-
+-// Rollback restores original single-role part.
+-const rb = layered.rollback();
+-assert.equal(rb.length, 1);
+-assert.equal(rb[0].id, panel.hostId);
+-assert.equal(rb[0].role, 'concrete');
+-
+-baked.geometry.dispose();
+-
+-// Independent negative cases (>= 5):
+-assert.throws(() => buildWallFinishLayers(panel, {
+-  outer: { role: 'fake_role', thickness: 0.05 },
+-  inner: { role: 'precast', thickness: 0.05 },
+-}), /unknown or invalid/);
+-assert.throws(() => buildWallFinishLayers(panel, {
+-  outer: { role: 'tile', thickness: 0.25 },
+-  inner: { role: 'precast', thickness: 0.20 },
+-}), /exceeds total wall thickness/);
+-assert.throws(() => buildWallFinishLayers(panel, {
+-  outer: { role: 'tile', thickness: 0.05, side: 'inner' },
+-  inner: { role: 'precast', thickness: 0.05 },
+-}), /swapped side/);
+-assert.throws(() => buildWallFinishLayers(panel, {
+-  outer: { role: 'tile', thickness: 0.05 },
+-  inner: { role: 'precast', thickness: 0.05 },
+-  top: { role: 'parapet', thickness: 4.0 },
+-}), /must be less than wall height/);
+-assert.throws(() => buildWallFinishLayers(panel, {
+-  outer: { role: 'tile', thickness: NaN },
+-  inner: { role: 'precast', thickness: 0.05 },
+-}), /non-finite/);
+-// (f) R2 counterexample: origin=[NaN, 0] must be rejected before producing non-finite parts
+-assert.throws(() => buildWallFinishLayers({ ...panel, origin: [NaN, 0] }, {
+-  outer: { role: 'tile', thickness: 0.05 },
+-  inner: { role: 'precast', thickness: 0.05 },
+-}), /origin must be a finite/);
+-// (g) Shared internal coplanar boundary audit: closed prisms are volume-disjoint, NOT zero-coincident-face
+-assert.equal(layered.volumeDisjoint, true);
+-assert.equal(layered.zeroCoincidentFaces, false);
+-assert.ok(Array.isArray(layered.sharedInterfaces) && layered.sharedInterfaces.length >= 2);
+-assert.ok(layered.sharedInterfaces.every(i => i.kind === 'internal_coplanar_shared_face' && i.area > 0));
+-// (h) Invalid color must be rejected
+-assert.throws(() => buildWallFinishLayers(panel, {
+-  outer: { role: 'tile', thickness: 0.05, color: NaN },
+-  inner: { role: 'precast', thickness: 0.05 },
+-}), /outer\.color must be a finite/);
+-
+-const elapsedMs = Number((performance.now() - t0).toFixed(3));
+-console.log(JSON.stringify({
+-  task: 'VW-621',
+-  status: 'SELF_CHECK_PASS',
+-  layerCount: layered.parts.length,
+-  layerOrder: layered.layerOrder,
+-  negativeCasesPassed: 7,
+-  elapsed_ms: elapsedMs,
+-}, null, 2));
+diff --git b/web/tw-buildings/city/profile-opening/layeredWallOpening.mjs a/web/tw-buildings/city/profile-opening/layeredWallOpening.mjs
+deleted file mode 100644
+index cb202358a215110d8a8ba9bf3e543683f444999f..0000000000000000000000000000000000000000
+--- b/web/tw-buildings/city/profile-opening/layeredWallOpening.mjs
++++ /dev/null
+@@ -1,193 +0,0 @@
+-// WALL-OPENING-1. Offline display only. Local +z points from inner to outer.
+-import { bakeSector } from '../bake.mjs';
+-import { MAX_BUILDINGS, planDistrict } from '../district.mjs';
+-import { generateBuilding, localToWorld } from '../grammar.mjs';
+-import { CITY_ROLE_SEM } from '../palette.mjs';
+-import { partitionWallRectOpenings } from './wallRectOpeningPartition.mjs';
+-import { buildWallFinishLayers } from './wallFinishLayers.mjs';
+-
+-const EPS = 1e-7; // 617 cut merge tolerance, 621 core threshold
+-function requireWall(ok, why) {
+-  if (!ok) throw new Error('WALL-OPENING-1: ' + why);
+-}
+-
+-function fields(obj, keys, label) {
+-  requireWall(obj && typeof obj === 'object' && !Array.isArray(obj) &&
+-    [Object.prototype, null].includes(Object.getPrototypeOf(obj)), 'invalid ' + label);
+-  for (const k of Object.keys(obj)) requireWall(keys.includes(k), 'unsupported ' + label + '.' + k);
+-}
+-
+-// Rebuild the named ground-floor rear member. Its poly x and z both run
+-// opposite the outward-facing panel frame. Never treat a side box as a rear wall.
+-function panelFor(source, hostId, thickness) {
+-  requireWall(typeof hostId === 'string' && hostId.trim(), 'missing hostId');
+-  if (source?.kind === 'panel') {
+-    fields(source, ['kind','hostId','width','height','origin','yaw','baseY','lod'], 'panel');
+-    requireWall(source.hostId === hostId, 'panel source mismatch');
+-    return { ...source, thickness };
+-  }
+-  fields(source, ['kind','seed','count','lotId','member'], 'source');
+-  const { kind, seed, count, lotId, member } = source;
+-  requireWall(kind === 'city' && Number.isSafeInteger(seed) && Number.isInteger(count) &&
+-    count >= 1 && count <= MAX_BUILDINGS, 'invalid city source');
+-  const lot = planDistrict(seed, count).lots.find(l => l.id === lotId);
+-  requireWall(lot && member?.id === hostId && hostId.startsWith(lotId + '/') &&
+-    /\/gf\/back\/wall\d+$/.test(hostId), 'wrong source or unsupported city host');
+-  const matches = generateBuilding(lot, seed).parts.filter(p => p.id === hostId);
+-  requireWall(matches.length === 1, 'missing or ambiguous source');
+-  const p = matches[0];
+-  fields(member, Object.keys(p), 'member');
+-  const same = (a, b) => Array.isArray(a)
+-    ? Array.isArray(b) && a.length === b.length && a.every((v,i) => same(v, b[i]))
+-    : a === b;
+-  requireWall(Object.keys(p).every(k => Object.hasOwn(member, k) && same(p[k], member[k])),
+-    'stale or mismatched source member');
+-  const [[left, baseY], [right], [, top]] = p.poly;
+-  const [x,,z] = localToWorld(p.origin, p.yaw, (left + right) / 2, baseY, p.z[1]);
+-  return { hostId, width: right - left, height: top - baseY, origin: [x,z],
+-    yaw: p.yaw + Math.PI, baseY, lod: p.lod, thickness };
+-}
+-
+-function checkCuts(panel, openings) {
+-  requireWall(Array.isArray(openings), 'openings array required');
+-  const { width, height } = panel;
+-  requireWall(Number.isFinite(width) && Number.isFinite(height), 'non-finite wall dimensions');
+-  const us = [0, width], vs = [0, height];
+-  for (const [i,o] of openings.entries()) {
+-    fields(o, ['id','u0','u1','v0','v1'], 'opening');
+-    const { u0,u1,v0,v1 } = o;
+-    requireWall([u0,u1,v0,v1].every(Number.isFinite), 'non-finite opening');
+-    requireWall(u0 >= 0 && v0 >= 0 && u1 <= width && v1 <= height, 'opening out of bounds');
+-    for (let j = 0; j < i; j++) {
+-      const q = openings[j];
+-      requireWall(u0 >= q.u1 || q.u0 >= u1 || v0 >= q.v1 || q.v0 >= v1, 'openings overlap');
+-    }
+-    us.push(u0,u1);
+-    vs.push(v0,v1);
+-  }
+-  // 617 accepts very near cuts by merging them. Never silently resize this edit.
+-  for (const cuts of [us,vs]) {
+-    const sorted = [...new Set(cuts)].sort((a,b) => a-b);
+-    for (let i = 1; i < sorted.length; i++) {
+-      requireWall(sorted[i] - sorted[i-1] > EPS, 'degenerate wall or opening cut');
+-    }
+-  }
+-}
+-
+-function finishes({ inner, outer, core, thickness }) {
+-  requireWall(Number.isFinite(thickness) && thickness > EPS, 'invalid total thickness');
+-  for (const [name, conf] of Object.entries({ inner, outer, core })) {
+-    if (name === 'core' && conf === undefined) continue;
+-    fields(conf, name === 'core' ? ['role','color'] : ['role','color','side','thickness'], name);
+-    requireWall(typeof conf.role === 'string' && Object.hasOwn(CITY_ROLE_SEM, conf.role), 'unknown ' + name + ' role');
+-    if (conf.color !== undefined) requireWall(Number.isInteger(conf.color) &&
+-      conf.color >= 0 && conf.color <= 0xffffff, 'invalid ' + name + ' color');
+-  }
+-  const layer = conf => ({ ...conf, thickness: conf.thickness === undefined ? thickness / 8 : conf.thickness });
+-  const layers = { inner: layer(inner), outer: layer(outer), core };
+-  for (const s of [layers.inner, layers.outer]) {
+-    requireWall(Number.isFinite(s.thickness) && s.thickness > EPS, 'invalid finish thickness');
+-  }
+-  const remaining = thickness - (layers.inner.thickness + layers.outer.thickness);
+-  requireWall(remaining >= 0, 'finish budget exceeds total thickness');
+-  requireWall(remaining > EPS || (remaining === 0 && !core), 'no room for core or degenerate remainder');
+-  return layers;
+-}
+-
+-// A hole itself has no triangles to check. Ensure its opposite edges
+-// still separate along the local axes after rounding at every layer.
+-function checkGaps(panel, openings, depths) {
+-  const { origin = [0,0], baseY = 0, yaw = 0, width } = panel;
+-  const co = Math.cos(yaw), si = Math.sin(yaw);
+-  const project = (u,d) => {
+-    const [x,,z] = localToWorld(origin, yaw, u - width/2, 0, d);
+-    return (Math.fround(x)-origin[0])*co - (Math.fround(z)-origin[1])*si;
+-  };
+-  for (const o of openings) {
+-    requireWall(Math.fround(baseY+o.v1) > Math.fround(baseY+o.v0) &&
+-      Math.min(...depths.map(d => project(o.u1,d))) > Math.max(...depths.map(d => project(o.u0,d))),
+-      'degenerate Float32 opening');
+-  }
+-}
+-
+-// Count each pairwise contact once, including partial strip edges at T junctions.
+-function interfaces(parts) {
+-  const result = [];
+-  const bounds = parts.map(p => [[p.poly[0][0], p.poly[1][0]], [p.poly[0][1], p.poly[2][1]], p.z]);
+-  for (const [i,a] of bounds.entries()) {
+-    for (let j = 0; j < i; j++) {
+-      const b = bounds[j];
+-      const span = a.map(([lo,hi],k) => Math.min(hi,b[k][1]) - Math.max(lo,b[k][0]));
+-      if (span.some(d => d < 0)) continue;
+-      const k = span.indexOf(0);
+-      requireWall(k >= 0, 'overlapping prisms');
+-      const area = span[(k+1)%3] * span[(k+2)%3];
+-      if (area > 0) result.push({ kind: 'internal_coplanar_shared_face',
+-        between: [parts[j].id, parts[i].id], axis: 'xyz'[k], coord: Math.max(a[k][0],b[k][0]), area });
+-    }
+-  }
+-  return result;
+-}
+-
+-function checkBake({ geometry, ranges }) {
+-  for (const attr of Object.values(geometry.attributes)) {
+-    requireWall(attr.array.every(Number.isFinite), 'non-finite Float32 attribute');
+-  }
+-  requireWall(ranges.every(r => r.end - r.start === 36), 'degenerate prism dropped faces');
+-  const { position, normal } = geometry.attributes;
+-  const { array: index } = geometry.index;
+-  for (let i = 0; i < index.length; i += 3) {
+-    const a = index[i], b = index[i+1], c = index[i+2];
+-    const edge = v => [position.getX(v)-position.getX(a), position.getY(v)-position.getY(a),
+-      position.getZ(v)-position.getZ(a)];
+-    const [x,y,z] = edge(b), [u,v,w] = edge(c);
+-    const area2 = (y*w-z*v)*normal.getX(a) + (z*u-x*w)*normal.getY(a) + (x*v-y*u)*normal.getZ(a);
+-    requireWall(area2 > 0, 'degenerate or reversed Float32 triangle');
+-  }
+-}
+-
+-export function bakeLayeredWall(input) {
+-  fields(input, ['source','hostId','thickness','openings','inner','outer','core'], 'input');
+-  const { source, hostId, thickness, openings } = input;
+-  const layers = finishes(input);
+-  const panel = panelFor(source, hostId, thickness);
+-  checkCuts(panel, openings);
+-  const cut = partitionWallRectOpenings(panel, openings);
+-  requireWall(cut.parts.length && Number.isFinite(cut.solidVolume) &&
+-    cut.areaDelta <= 1e-10 * cut.wallArea, 'empty wall or invalid area/volume');
+-
+-  // The 617 ordinal can point to a different rectangle after an edit.
+-  // Scope identity to the source frame and actual UV extent. Thickness
+-  // and appearance are editable values, not part of the piece key.
+-  const frame = source.kind === 'city'
+-    ? ['city', source.seed, source.count, source.lotId, hostId]
+-    : ['panel', hostId, panel.origin ?? [0,0], panel.yaw ?? 0, panel.baseY ?? 0];
+-  const parts = [];
+-  for (const [i,piece] of cut.parts.entries()) {
+-    const r = cut.rects[i];
+-    const pieceId = JSON.stringify([...frame, panel.width, panel.height, r.u0, r.v0, r.u1, r.v1]);
+-    const split = buildWallFinishLayers({ ...panel, hostId: pieceId,
+-      width: r.u1-r.u0, height: r.v1-r.v0, baseY: piece.poly[0][1] }, layers);
+-    // 621 centers each rectangle. Use 617's original corners to preserve
+-    // identical shared boundaries without recomputing a world translation.
+-    let start = 0;
+-    for (const part of split.parts) {
+-      const end = part.z[1];
+-      requireWall(end - start > EPS, 'degenerate layer');
+-      parts.push({ ...part, poly: piece.poly.map(pt => [...pt]), z: [start,end],
+-        hostId, pieceId, partitionIndex: i, layer: part.id.slice((pieceId + '__layer_').length) });
+-      start = end;
+-    }
+-    requireWall(start === thickness, 'incomplete layer budget');
+-  }
+-  checkGaps(panel, openings, [0, ...parts.filter(p => p.pieceId === parts[0].pieceId).map(p => p.z[1])]);
+-  const sharedInterfaces = interfaces(parts);
+-  const baked = bakeSector(parts, { owner: hostId });
+-  try {
+-    checkBake(baked);
+-  } catch (err) {
+-    baked.geometry.dispose();
+-    throw err;
+-  }
+-  return { ...cut, panel, parts, sharedInterfaces, zeroCoincidentFaces: false, baked };
+-}
+diff --git b/web/tw-buildings/city/profile-opening/wallFinishLayers.mjs a/web/tw-buildings/city/profile-opening/wallFinishLayers.mjs
+deleted file mode 100644
+index 181ba3ac076662a91e008c9732412d42b801bcc0..0000000000000000000000000000000000000000
+--- b/web/tw-buildings/city/profile-opening/wallFinishLayers.mjs
++++ /dev/null
+@@ -1,241 +0,0 @@
+-// VW-621: Layered inner/outer/top display finish splitting for a single finite wall panel.
+-// Reuses real CITY_ROLE_SEM & urbanAlbedoFor from city/palette.mjs and stock bakeSector.
+-// Produces volume-disjoint closed prism layers (overlapVolume = 0) with explicit
+-// shared internal coplanar boundary metadata (sharedInterfaces). Does NOT claim
+-// zero-coincident-face between abutting closed prisms, and does NOT mutate source.
+-import { CITY_ROLE_SEM, urbanAlbedoFor, buildingKey } from '../palette.mjs';
+-import { bakeSector } from '../bake.mjs';
+-
+-const EPS = 1e-7;
+-
+-function requireValidRole(role, label) {
+-  if (typeof role !== 'string' || CITY_ROLE_SEM[role] === undefined) {
+-    throw new Error(`VW-621 unknown or invalid ${label} role "${role}"`);
+-  }
+-}
+-
+-function assertFiniteBakedBuffers(baked) {
+-  const geo = baked?.geometry;
+-  if (!geo || typeof geo.getAttribute !== 'function') {
+-    throw new Error('VW-621 baked geometry missing');
+-  }
+-  for (const name of ['position', 'normal']) {
+-    const attr = geo.getAttribute(name);
+-    if (!attr || !attr.array) continue;
+-    for (let i = 0; i < attr.array.length; i++) {
+-      if (!Number.isFinite(attr.array[i])) {
+-        throw new Error(`VW-621 baked geometry contains non-finite ${name} at index ${i}`);
+-      }
+-    }
+-  }
+-}
+-
+-export function buildWallFinishLayers(panel, layers, { keyColors = null } = {}) {
+-  if (!panel || typeof panel !== 'object') throw new Error('VW-621 panel object required');
+-  const {
+-    hostId,
+-    width,
+-    height,
+-    thickness,
+-    origin = [0, 0],
+-    yaw = 0,
+-    baseY = 0,
+-    lod = 'macro',
+-  } = panel;
+-
+-  if (typeof hostId !== 'string' || !hostId.trim()) throw new Error('VW-621 non-empty hostId required');
+-  if (lod !== 'macro' && lod !== 'detail') throw new Error(`VW-621 invalid lod "${lod}"`);
+-  if (!Array.isArray(origin) || origin.length !== 2 ||
+-      typeof origin[0] !== 'number' || !Number.isFinite(origin[0]) ||
+-      typeof origin[1] !== 'number' || !Number.isFinite(origin[1])) {
+-    throw new Error('VW-621 origin must be a finite [x, z] pair');
+-  }
+-  for (const [k, v] of [['width', width], ['height', height], ['thickness', thickness], ['yaw', yaw], ['baseY', baseY]]) {
+-    if (typeof v !== 'number' || !Number.isFinite(v)) throw new Error(`VW-621 non-finite ${k}`);
+-  }
+-  if (width <= EPS || height <= EPS || thickness <= EPS) {
+-    throw new Error('VW-621 panel dimensions must be positive');
+-  }
+-  if (!layers || typeof layers !== 'object') throw new Error('VW-621 layers config required');
+-
+-  const { outer, inner, top = null } = layers;
+-  if (!outer || !inner) throw new Error('VW-621 both outer and inner layer configs required');
+-  requireValidRole(outer.role, 'outer');
+-  requireValidRole(inner.role, 'inner');
+-  if (top) requireValidRole(top.role, 'top');
+-
+-  if (outer.color !== undefined && (typeof outer.color !== 'number' || !Number.isFinite(outer.color))) {
+-    throw new Error('VW-621 outer.color must be a finite number');
+-  }
+-  if (inner.color !== undefined && (typeof inner.color !== 'number' || !Number.isFinite(inner.color))) {
+-    throw new Error('VW-621 inner.color must be a finite number');
+-  }
+-  if (top && top.color !== undefined && (typeof top.color !== 'number' || !Number.isFinite(top.color))) {
+-    throw new Error('VW-621 top.color must be a finite number');
+-  }
+-
+-  const tOut = outer.thickness;
+-  const tIn = inner.thickness;
+-  const tTop = top ? top.thickness : 0;
+-  for (const [k, v] of [['outer.thickness', tOut], ['inner.thickness', tIn], ['top.thickness', tTop]]) {
+-    if (typeof v !== 'number' || !Number.isFinite(v)) throw new Error(`VW-621 non-finite ${k}`);
+-  }
+-  if (tOut <= EPS || tIn <= EPS) throw new Error('VW-621 outer and inner thickness must be positive');
+-  if (top && tTop <= EPS) throw new Error('VW-621 top cap thickness must be positive');
+-  if (tOut + tIn > thickness + EPS) {
+-    throw new Error(`VW-621 layer thickness sum (${tOut} + ${tIn}) exceeds total wall thickness (${thickness})`);
+-  }
+-  if (tTop >= height - EPS) {
+-    throw new Error(`VW-621 top cap thickness (${tTop}) must be less than wall height (${height})`);
+-  }
+-
+-  // Enforce non-reversed z order: inner occupies [0, tIn], optional core [tIn, thickness-tOut], outer [thickness-tOut, thickness].
+-  if (outer.side !== undefined && outer.side !== 'outer') {
+-    throw new Error(`VW-621 swapped side for outer layer: got "${outer.side}"`);
+-  }
+-  if (inner.side !== undefined && inner.side !== 'inner') {
+-    throw new Error(`VW-621 swapped side for inner layer: got "${inner.side}"`);
+-  }
+-
+-  const key = keyColors ? buildingKey(keyColors) : [1, 1, 1];
+-  const halfW = width * 0.5;
+-  const bodyH = height - tTop;
+-  const bodyTopY = baseY + bodyH;
+-  const makePart = (suffix, role, color, y0, y1, z0, z1) => ({
+-    id: `${hostId}__layer_${suffix}`,
+-    role,
+-    color,
+-    lod,
+-    origin: [origin[0], origin[1]],
+-    yaw,
+-    z: [z0, z1],
+-    poly: [
+-      [-halfW, y0],
+-      [halfW, y0],
+-      [halfW, y1],
+-      [-halfW, y1],
+-    ],
+-  });
+-
+-  const parts = [];
+-  const sharedInterfaces = [];
+-  const innerPart = makePart('inner', inner.role, inner.color ?? 0xd6cfc2, baseY, bodyTopY, 0, tIn);
+-  parts.push(innerPart);
+-
+-  const coreT = thickness - tIn - tOut;
+-  let corePart = null;
+-  if (coreT > EPS) {
+-    const coreRole = layers.core?.role ?? inner.role;
+-    requireValidRole(coreRole, 'core');
+-    if (layers.core?.color !== undefined && (typeof layers.core.color !== 'number' || !Number.isFinite(layers.core.color))) {
+-      throw new Error('VW-621 core.color must be a finite number');
+-    }
+-    corePart = makePart('core', coreRole, layers.core?.color ?? 0x77736d, baseY, bodyTopY, tIn, thickness - tOut);
+-    parts.push(corePart);
+-    sharedInterfaces.push({
+-      between: [innerPart.id, corePart.id],
+-      axis: 'z',
+-      coord: tIn,
+-      area: width * bodyH,
+-      kind: 'internal_coplanar_shared_face',
+-    });
+-  }
+-
+-  const outerPart = makePart('outer', outer.role, outer.color ?? 0x8f8a82, baseY, bodyTopY, thickness - tOut, thickness);
+-  parts.push(outerPart);
+-  if (corePart) {
+-    sharedInterfaces.push({
+-      between: [corePart.id, outerPart.id],
+-      axis: 'z',
+-      coord: thickness - tOut,
+-      area: width * bodyH,
+-      kind: 'internal_coplanar_shared_face',
+-    });
+-  } else {
+-    sharedInterfaces.push({
+-      between: [innerPart.id, outerPart.id],
+-      axis: 'z',
+-      coord: tIn,
+-      area: width * bodyH,
+-      kind: 'internal_coplanar_shared_face',
+-    });
+-  }
+-
+-  let topPart = null;
+-  if (top) {
+-    topPart = makePart('top', top.role, top.color ?? 0x5c5b57, bodyTopY, baseY + height, 0, thickness);
+-    parts.push(topPart);
+-    sharedInterfaces.push({
+-      between: [innerPart.id, topPart.id],
+-      axis: 'y',
+-      coord: bodyTopY,
+-      area: width * tIn,
+-      kind: 'internal_coplanar_shared_face',
+-    });
+-    if (corePart) {
+-      sharedInterfaces.push({
+-        between: [corePart.id, topPart.id],
+-        axis: 'y',
+-        coord: bodyTopY,
+-        area: width * coreT,
+-        kind: 'internal_coplanar_shared_face',
+-      });
+-    }
+-    sharedInterfaces.push({
+-      between: [outerPart.id, topPart.id],
+-      axis: 'y',
+-      coord: bodyTopY,
+-      area: width * tOut,
+-      kind: 'internal_coplanar_shared_face',
+-    });
+-  }
+-
+-  const expectedAlbedos = {
+-    inner: urbanAlbedoFor(innerPart.role, innerPart.color, key),
+-    outer: urbanAlbedoFor(outerPart.role, outerPart.color, key),
+-    ...(topPart ? { top: urbanAlbedoFor(topPart.role, topPart.color, key) } : {}),
+-  };
+-
+-  const committedIds = new Set(parts.map(p => p.id));
+-  if (committedIds.size !== parts.length) {
+-    throw new Error('VW-621 duplicate layer ID detected');
+-  }
+-
+-  return {
+-    hostId,
+-    totalThickness: thickness,
+-    totalHeight: height,
+-    parts,
+-    sharedInterfaces,
+-    volumeDisjoint: true,
+-    zeroCoincidentFaces: false,
+-    expectedAlbedos,
+-    expectedSems: {
+-      inner: CITY_ROLE_SEM[innerPart.role],
+-      outer: CITY_ROLE_SEM[outerPart.role],
+-      ...(topPart ? { top: CITY_ROLE_SEM[topPart.role] } : {}),
+-    },
+-    layerOrder: parts.map(p => p.id),
+-    hasCore: corePart !== null,
+-    bake: (bakeOptions = {}) => {
+-      const baked = bakeSector(parts, { keyColors, ...bakeOptions });
+-      assertFiniteBakedBuffers(baked);
+-      return baked;
+-    },
+-    rollback: () => [{
+-      id: hostId,
+-      role: panel.role ?? outer.role,
+-      color: panel.color ?? outer.color ?? 0x8f8a82,
+-      lod,
+-      origin: [origin[0], origin[1]],
+-      yaw,
+-      z: [0, thickness],
+-      poly: [
+-        [-halfW, baseY],
+-        [halfW, baseY],
+-        [halfW, baseY + height],
+-        [-halfW, baseY + height],
+-      ],
+-    }],
+-  };
+-}
+diff --git b/web/tw-buildings/city/profile-opening/wallRectOpeningPartition.mjs a/web/tw-buildings/city/profile-opening/wallRectOpeningPartition.mjs
+deleted file mode 100644
+index 17c310a3bae634ae92c51e9c210dc68a1a62dc6d..0000000000000000000000000000000000000000
+--- b/web/tw-buildings/city/profile-opening/wallRectOpeningPartition.mjs
++++ /dev/null
+@@ -1,205 +0,0 @@
+-// VW-617: Partition a single metric wall panel minus arbitrary rectangular openings
+-// (edge-touching doors or interior windows) into non-overlapping convex rectangular
+-// parts directly consumable by stock city/bake.mjs (bakeSector).
+-import { bakeSector } from '../bake.mjs';
+-import { CITY_ROLE_SEM } from '../palette.mjs';
+-
+-const EPS = 1e-7;
+-
+-function checkFinite(v, name) {
+-  if (typeof v !== 'number' || !Number.isFinite(v)) {
+-    throw new Error(`VW-617 invalid non-finite number for ${name}`);
+-  }
+-}
+-
+-function rectsOverlapArea(a, b) {
+-  const ox = Math.min(a.u1, b.u1) - Math.max(a.u0, b.u0);
+-  const oy = Math.min(a.v1, b.v1) - Math.max(a.v0, b.v0);
+-  return (ox > EPS && oy > EPS) ? ox * oy : 0;
+-}
+-
+-function assertFiniteBakedBuffers(baked) {
+-  const geo = baked?.geometry;
+-  if (!geo || typeof geo.getAttribute !== 'function') {
+-    throw new Error('VW-617 baked geometry missing');
+-  }
+-  for (const name of ['position', 'normal']) {
+-    const attr = geo.getAttribute(name);
+-    if (!attr || !attr.array) continue;
+-    for (let i = 0; i < attr.array.length; i++) {
+-      if (!Number.isFinite(attr.array[i])) {
+-        throw new Error(`VW-617 baked geometry contains non-finite ${name} at index ${i}`);
+-      }
+-    }
+-  }
+-}
+-
+-export function partitionWallRectOpenings(panel, openings = []) {
+-  if (!panel || typeof panel !== 'object') throw new Error('VW-617 panel object required');
+-  if (!Array.isArray(openings)) throw new Error('VW-617 openings must be an array');
+-  const {
+-    hostId,
+-    width,
+-    height,
+-    thickness,
+-    role = 'concrete',
+-    color = 0x8f8a82,
+-    lod = 'macro',
+-    origin = [0, 0],
+-    yaw = 0,
+-    baseY = 0,
+-  } = panel;
+-
+-  if (typeof hostId !== 'string' || !hostId.trim()) throw new Error('VW-617 non-empty hostId required');
+-  if (typeof role !== 'string' || CITY_ROLE_SEM[role] === undefined) {
+-    throw new Error(`VW-617 invalid or unknown role "${role}"`);
+-  }
+-  if (typeof color !== 'number' || !Number.isFinite(color)) {
+-    throw new Error(`VW-617 color must be a finite number`);
+-  }
+-  if (lod !== 'macro' && lod !== 'detail') {
+-    throw new Error(`VW-617 invalid lod "${lod}"`);
+-  }
+-  if (!Array.isArray(origin) || origin.length !== 2) {
+-    throw new Error('VW-617 origin must be a [x, z] pair');
+-  }
+-  checkFinite(origin[0], 'origin[0]');
+-  checkFinite(origin[1], 'origin[1]');
+-  checkFinite(width, 'width');
+-  checkFinite(height, 'height');
+-  checkFinite(thickness, 'thickness');
+-  checkFinite(yaw, 'yaw');
+-  checkFinite(baseY, 'baseY');
+-  if (width <= EPS || height <= EPS || thickness <= EPS) {
+-    throw new Error('VW-617 panel width, height, and thickness must be positive');
+-  }
+-
+-  const seenIds = new Set();
+-  const validOpenings = [];
+-  for (const op of openings) {
+-    if (!op || typeof op.id !== 'string' || !op.id.trim()) {
+-      throw new Error('VW-617 opening requires non-empty id');
+-    }
+-    if (seenIds.has(op.id)) {
+-      throw new Error(`VW-617 duplicate opening id "${op.id}"`);
+-    }
+-    seenIds.add(op.id);
+-    checkFinite(op.u0, `${op.id}.u0`);
+-    checkFinite(op.u1, `${op.id}.u1`);
+-    checkFinite(op.v0, `${op.id}.v0`);
+-    checkFinite(op.v1, `${op.id}.v1`);
+-    if (op.u1 - op.u0 <= EPS || op.v1 - op.v0 <= EPS) {
+-      throw new Error(`VW-617 opening "${op.id}" has zero or negative area`);
+-    }
+-    if (op.u0 < -EPS || op.v0 < -EPS || op.u1 > width + EPS || op.v1 > height + EPS) {
+-      throw new Error(`VW-617 opening "${op.id}" exceeds wall bounds [0,${width}]x[0,${height}]`);
+-    }
+-    const norm = {
+-      id: op.id,
+-      u0: Math.max(0, op.u0),
+-      u1: Math.min(width, op.u1),
+-      v0: Math.max(0, op.v0),
+-      v1: Math.min(height, op.v1),
+-    };
+-    for (const prev of validOpenings) {
+-      if (rectsOverlapArea(prev, norm) > 0) {
+-        throw new Error(`VW-617 openings "${prev.id}" and "${norm.id}" overlap`);
+-      }
+-    }
+-    validOpenings.push(norm);
+-  }
+-
+-  // Coordinate-line grid decomposition with unique sorted cuts.
+-  const uniq = (arr) => {
+-    const s = [...arr].sort((a, b) => a - b);
+-    const out = [s[0]];
+-    for (let i = 1; i < s.length; i++) {
+-      if (s[i] - out[out.length - 1] > EPS) out.push(s[i]);
+-    }
+-    return out;
+-  };
+-  const xs = uniq([0, width, ...validOpenings.flatMap(o => [o.u0, o.u1])]);
+-  const ys = uniq([0, height, ...validOpenings.flatMap(o => [o.v0, o.v1])]);
+-
+-  const nx = xs.length - 1;
+-  const ny = ys.length - 1;
+-  const solid = Array.from({ length: ny }, () => new Array(nx).fill(true));
+-  for (let iy = 0; iy < ny; iy++) {
+-    const cy = 0.5 * (ys[iy] + ys[iy + 1]);
+-    for (let ix = 0; ix < nx; ix++) {
+-      const cx = 0.5 * (xs[ix] + xs[ix + 1]);
+-      for (const o of validOpenings) {
+-        if (cx > o.u0 && cx < o.u1 && cy > o.v0 && cy < o.v1) {
+-          solid[iy][ix] = false;
+-          break;
+-        }
+-      }
+-    }
+-  }
+-
+-  // Merge adjacent solid cells horizontally, then vertically across matching spans.
+-  const strips = [];
+-  for (let iy = 0; iy < ny; iy++) {
+-    let ix = 0;
+-    while (ix < nx) {
+-      if (!solid[iy][ix]) { ix++; continue; }
+-      const startX = ix;
+-      while (ix < nx && solid[iy][ix]) ix++;
+-      strips.push({ u0: xs[startX], u1: xs[ix], v0: ys[iy], v1: ys[iy + 1] });
+-    }
+-  }
+-
+-  const rects = [];
+-  for (const st of strips) {
+-    const match = rects.find(r =>
+-      Math.abs(r.u0 - st.u0) <= EPS &&
+-      Math.abs(r.u1 - st.u1) <= EPS &&
+-      Math.abs(r.v1 - st.v0) <= EPS
+-    );
+-    if (match) match.v1 = st.v1;
+-    else rects.push({ ...st });
+-  }
+-
+-  const wallArea = width * height;
+-  const openingArea = validOpenings.reduce((acc, o) => acc + (o.u1 - o.u0) * (o.v1 - o.v0), 0);
+-  const solidArea = rects.reduce((acc, r) => acc + (r.u1 - r.u0) * (r.v1 - r.v0), 0);
+-  const expectedSolidArea = wallArea - openingArea;
+-
+-  // Center u around 0 so panel lies in local [-width/2, +width/2], y in [baseY, baseY+height], z in [0, thickness].
+-  const halfW = width * 0.5;
+-  const parts = rects.map((r, i) => ({
+-    id: `${hostId}__wall_p${i}`,
+-    role,
+-    color,
+-    lod,
+-    origin: [origin[0], origin[1]],
+-    yaw,
+-    z: [0, thickness],
+-    poly: [
+-      [r.u0 - halfW, baseY + r.v0],
+-      [r.u1 - halfW, baseY + r.v0],
+-      [r.u1 - halfW, baseY + r.v1],
+-      [r.u0 - halfW, baseY + r.v1],
+-    ],
+-  }));
+-
+-  return {
+-    hostId,
+-    rects,
+-    parts,
+-    openings: validOpenings,
+-    wallArea,
+-    openingArea,
+-    solidArea,
+-    expectedSolidArea,
+-    areaDelta: Math.abs(solidArea - expectedSolidArea),
+-    solidVolume: solidArea * thickness,
+-  };
+-}
+-
+-export function bakeWallWithOpenings(panel, openings = [], bakeOptions = {}) {
+-  const partitioned = partitionWallRectOpenings(panel, openings);
+-  const baked = bakeSector(partitioned.parts, bakeOptions);
+-  assertFiniteBakedBuffers(baked);
+-  return { ...partitioned, baked };
+-}
