@@ -1,0 +1,1084 @@
+diff --git a/docs/RESEARCH_TOOL_INDEX.md b/docs/RESEARCH_TOOL_INDEX.md
+index 371e9cab7eb59877322fb0384a1c3ade93190dfb..19aaa072a43f26b893ef822a5cd33ec94e20da33 100644
+--- a/docs/RESEARCH_TOOL_INDEX.md
++++ b/docs/RESEARCH_TOOL_INDEX.md
+@@ -100,7 +100,6 @@ node --test tools/tests/VW-162-art-acceptance.test.mjs
+ 
+ | 需求 | 当前入口/资料 | 避免误用 |
+ | --- | --- | --- |
+-| FACADE-TRIM-JOINT-1 · VW-653/654/655 | [联合入口](../research/vw_art_batch_d/facadeTrimJoint.mjs) · [复验](../research/vw_art_batch_d/test_facadeTrimJoint.mjs) | OFFLINE_PREP，基于 ART-GRAMMAR-1 树 `9c7ac29` 的 terrace 静态宿主。Node 24 在仓根执行 `node --experimental-loader ./tools/vw138_three_loader.mjs --test research/vw_art_batch_d/test*.mjs`。按真实窗槽联动饰件，每组弧饰最多 64 片。用 checker 和各组 remove 回退，GPU、屏幕与产品接入均 WAIT。 |
+ | ART-GRAMMAR-1 · 可选站前街楼型规则 | [调用与回滚](ART-GRAMMAR-1.md) · [规则](../web/tw-buildings/city/art.mjs) · [联合测试](../web/tests/tw-city-art.test.mjs) | DISPLAY_ONLY，city/?art=terrace，默认 stock。保留五类，低层住宅是公寓子型。无真实室内、碰撞或生产接入。 |
+ | 建筑造型、finish 与连续都市街景 | [TW预览](../web/tw-buildings/README.md)、[真实构件预览](../web/tw-buildings/form/README.md)、[finish](../web/tw-buildings/finish/README.md)、[city](../web/tw-buildings/city/README.md) | DISPLAY_ONLY，分别对应 /tw-buildings/、/tw-buildings/form/、/tw-buildings/finish/、/tw-buildings/city/，不是实战入口。 |
+ | 都市展示构件ID与移除证据 | [VW-138/143 显示适配](VW-138-143-DISPLAY-ADAPTER.md)、[适配工具](../tools/vw138143_city_adapter.mjs)、[测试](../tools/vw138143_city_adapter.test.mjs) | DISPLAY_ONLY，CPU射线不证明实际像素、碰撞或破口。 |
+diff --git a/research/vw_art_batch_d/backFacadeBayPatternConsumer.mjs b/research/vw_art_batch_d/backFacadeBayPatternConsumer.mjs
+deleted file mode 100644
+index 9d4d32f06a6bebb986eb3a23897eefaa7c35b6ba..0000000000000000000000000000000000000000
+--- a/research/vw_art_batch_d/backFacadeBayPatternConsumer.mjs
++++ /dev/null
+@@ -1,104 +0,0 @@
+-// VW-654 (REVISE): Constrained back-facade slot role recipe consumer over real generated back-face parts.
+-// Targeted rework per 20:50 review:
+-// - Strictly rejects duplicate part IDs and duplicate back-slot keys instead of silently overwriting in Map.
+-// - Checks expectedLotId ownership and never swallows input or invents unique identities.
+-// Supports explicit recipes: 'checker' (default), 'columns', 'floors', 'solid_all', 'window_all',
+-// plus per-slot explicit locks. Never invents interior rooms or traversable openings.
+-
+-import { checkHost } from './facadeChecks.mjs';
+-import { withWindowSources } from './secondaryWindowTrimConsumer.mjs';
+-
+-const BACK_SLOT_RE = /^[^/]+\/(main|setback)\/f(\d+)\/back\/(win|solid)(\d+)$/;
+-
+-function parseBackSlot(part) {
+-  const m = String(part?.id ?? '').match(BACK_SLOT_RE);
+-  if (!m) return null;
+-  return { tier: m[1], floor: Number(m[2]), kind: m[3], bay: Number(m[4]), part };
+-}
+-
+-export function applyBackFacadePattern(building, opts = {}) {
+-  checkHost(building, opts);
+-  return withWindowSources(building, base => resolveSlots(base, opts));
+-}
+-
+-function resolveSlots(building, opts) {
+-  const recipe = opts.recipe ?? 'checker';
+-  const validRecipes = ['checker', 'columns', 'floors', 'solid_all', 'window_all'];
+-  if (!validRecipes.includes(recipe)) {
+-    throw new RangeError(`UNKNOWN_RECIPE:${String(recipe)}`);
+-  }
+-
+-  const parsedSlots = building.parts.map(parseBackSlot).filter(Boolean);
+-  if (parsedSlots.length === 0) {
+-    throw new Error('NO_BACK_FACADE_SLOTS');
+-  }
+-  const validTiers = new Set(parsedSlots.map(s => s.tier));
+-  const slotMap = new Map();
+-  for (const s of parsedSlots) {
+-    const key = `${s.tier}:f${s.floor}:b${s.bay}`;
+-    if (slotMap.has(key)) {
+-      throw new Error(`DUPLICATE_SLOT_ID:${key}`);
+-    }
+-    slotMap.set(key, s);
+-  }
+-
+-  const locks = opts.locks ?? [];
+-  if (!Array.isArray(locks)) throw RangeError('INVALID_LOCKS');
+-  const lockMap = new Map();
+-  for (const lk of locks) {
+-    if (!lk || !validTiers.has(lk.tier)) {
+-      throw new RangeError(`UNKNOWN_TIER:${String(lk?.tier)}`);
+-    }
+-    if (!Number.isSafeInteger(lk.floor) || !Number.isSafeInteger(lk.bay)) throw RangeError('INVALID_SLOT_KEY');
+-    const key = `${lk.tier}:f${lk.floor}:b${lk.bay}`;
+-    if (lockMap.has(key)) throw new Error(`DUPLICATE_SLOT_LOCK:${key}`);
+-    if (!slotMap.has(key)) throw new RangeError(`SLOT_OUT_OF_RANGE:${key}`);
+-    if (lk.kind !== 'win' && lk.kind !== 'solid') {
+-      throw new RangeError(`INVALID_SLOT_ROLE:${String(lk.kind)}`);
+-    }
+-    lockMap.set(key, lk.kind);
+-  }
+-
+-  const wallCol = building.spec.pal.wall;
+-  const glassCol = building.spec.pal.glass;
+-  const wallRole = building.spec.wallRole ?? 'precast';
+-  let changed = 0;
+-
+-  const parts = building.parts.map(p => {
+-    const s = parseBackSlot(p);
+-    if (!s) return p;
+-    const key = `${s.tier}:f${s.floor}:b${s.bay}`;
+-    let want;
+-    if (lockMap.has(key)) want = lockMap.get(key);
+-    else if (recipe === 'checker') want = ((s.bay + s.floor) % 2 === 0) ? 'win' : 'solid';
+-    else if (recipe === 'columns') want = (s.bay % 2 === 0) ? 'win' : 'solid';
+-    else if (recipe === 'floors') want = (s.floor % 2 === 0) ? 'win' : 'solid';
+-    else if (recipe === 'solid_all') want = 'solid';
+-    else want = 'win';
+-
+-    // Always derive from the original slot, even after A/B/A edits.
+-    // Restore the entire original pane including its seed, room and depth.
+-    const orig = p._origBack ?? p;
+-    const original = parseBackSlot(orig);
+-    if (original?.tier !== s.tier || original.floor !== s.floor || original.bay !== s.bay)
+-      throw Error('BACK_SLOT_SOURCE_MISMATCH');
+-    if (want === original.kind) return orig;
+-    changed++;
+-    const id = orig.id.replace(/\/back\/(win|solid)(\d+)$/, `/back/${want}$2`);
+-    // Match makeFaceBox and the real tier's pilaster. A solid and a
+-    // recessed glass pane have different extrusion intervals.
+-    const corner = building.parts.find(q => q.id === `${building.id}/${s.tier}/back/cornerL`);
+-    if (!corner) throw Error('MISSING_BACK_CORNER');
+-    const z0 = corner.z[0] + Math.min(0.20, building.spec.recessD);
+-    const next = { ...orig, id, emis: 0, room: 0, seedVal: null, _origBack: orig };
+-    return want === 'solid'
+-      ? { ...next, role: wallRole, color: wallCol, z: [...corner.z] }
+-      : { ...next, role: 'glass', color: glassCol, z: [z0, z0+0.05] };
+-  });
+-
+-  const { backPatternMeta, ...base } = building;
+-  if (recipe === 'checker' && !locks.length) return { ...base, parts };
+-  return { ...base, parts, backPatternMeta: {
+-    recipe, changed, totalSlots: parsedSlots.length, locks: structuredClone(locks),
+-  } };
+-}
+diff --git a/research/vw_art_batch_d/curvedTrimConsumer.mjs b/research/vw_art_batch_d/curvedTrimConsumer.mjs
+deleted file mode 100644
+index fd0dca771b4855b04147406c0a581e7c14cd0160..0000000000000000000000000000000000000000
+--- a/research/vw_art_batch_d/curvedTrimConsumer.mjs
++++ /dev/null
+@@ -1,199 +0,0 @@
+-// VW-653 (REVISE): Bounded curved trim / arch contour consumer producing valid convex quad prisms for bakeSector.
+-// Display only. Group ownership uses the exact face and trimId plus a replayed source.
+-import { isDeepStrictEqual } from 'node:util';
+-import { checkHost, checkFinish, checkPrism } from './facadeChecks.mjs';
+-
+-const MAX_SEGMENTS = 64;
+-const MAX_THICKNESS_M = 1.5;
+-
+-function assertFinitePos(v, label) {
+-  if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) {
+-    throw new RangeError(`INVALID_${label}:${String(v)}`);
+-  }
+-}
+-
+-const turn = {front: 0, back: Math.PI, left: -Math.PI/2, right: Math.PI/2};
+-
+-function arcBounds(a, b, ri, ro, x, y) {
+-  const angles = [a, b];
+-  // Each component is monotone between adjacent multiples of pi/2.
+-  // Limit the loop independently of the magnitude of the input angles.
+-  const step = Math.PI / 2, first = Math.ceil(a / step);
+-  for (let i = 0; i < 5; i++) {
+-    const angle = (first + i) * step;
+-    if (angle >= a && angle <= b) angles.push(angle);
+-  }
+-  const xs = [], ys = [];
+-  for (const angle of angles) for (const r of [ri, ro]) {
+-    xs.push(x + r * Math.cos(angle));
+-    ys.push(y + r * Math.sin(angle));
+-  }
+-  return { span: Math.max(...xs.map(Math.abs)), lo: Math.min(...ys), hi: Math.max(...ys) };
+-}
+-
+-export function attachCurvedTrim(building, opts = {}) {
+-  if (!opts || typeof opts !== 'object') throw new TypeError('INVALID_OPTIONS');
+-  checkHost(building, opts);
+-  if (Object.keys(opts).length === 0) return building;
+-  const face = opts.face ?? 'front';
+-  if (typeof face !== 'string' || !Object.hasOwn(turn, face)) throw Error('UNKNOWN_OR_MISSING_HOST_FACE');
+-
+-  const mode = opts.mode ?? 'idempotent';
+-  if (mode !== 'idempotent' && mode !== 'replace' && mode !== 'reject' && mode !== 'remove') {
+-    throw new RangeError(`INVALID_MODE:${String(mode)}`);
+-  }
+-
+-  const trimId = opts.trimId ?? 'arc';
+-  if (typeof trimId !== 'string' || trimId.trim() === '' || trimId.includes('/')) {
+-    throw new RangeError(`INVALID_TRIM_ID:${String(trimId)}`);
+-  }
+-  const prefix = `${building.id}/trim/${face}/${trimId}_`;
+-  const owns = p => p.id.startsWith(prefix) && /^\d+$/.test(p.id.slice(prefix.length));
+-  const existing = building.parts.filter(owns);
+-  const groups = building.curvedTrimMeta?.groups ?? [];
+-  const old = groups.find(g => g.face === face && g.trimId === trimId);
+-  const baseParts = building.parts.filter(p => !owns(p));
+-  if (old || existing.length) {
+-    if (!old) throw Error('UNOWNED_TRIM_ID');
+-    const clean = { ...building, parts: baseParts, curvedTrimMeta: undefined };
+-    const expected = attachCurvedTrim(clean, old).parts.slice(baseParts.length);
+-    if (!isDeepStrictEqual(expected, existing)) throw Error('CURVE_SOURCE_MISMATCH');
+-    if (mode === 'reject') throw Error('DUPLICATE_TRIM_ID');
+-  }
+-  // Keep the original group position across A/B/A, including its index range.
+-  if (mode === 'remove') {
+-    if (!old) return building;
+-    const rest = groups.filter(g => g !== old);
+-    const { curvedTrimMeta, ...base } = building;
+-    const stripped = { ...base, parts: baseParts };
+-    if (!rest.length) return stripped;
+-    let replay = { ...stripped, parts: baseParts.filter(p => !p.curvedTrimSig) };
+-    for (const plan of rest) replay = attachCurvedTrim(replay, plan);
+-    return { ...stripped, curvedTrimMeta: replay.curvedTrimMeta };
+-  }
+-
+-  const innerR = opts.innerRadiusM;
+-  const outerR = opts.outerRadiusM;
+-  assertFinitePos(innerR, 'INNER_RADIUS');
+-  assertFinitePos(outerR, 'OUTER_RADIUS');
+-  if (!(outerR > innerR)) throw new RangeError(`OUTER_RADIUS_LE_INNER:${outerR}<=${innerR}`);
+-
+-  const thicknessM = opts.thicknessM ?? 0.18;
+-  assertFinitePos(thicknessM, 'THICKNESS');
+-  if (thicknessM > MAX_THICKNESS_M) throw new RangeError(`THICKNESS_EXCEEDS_MAX:${thicknessM}`);
+-
+-  const startRad = opts.startRad ?? 0;
+-  const endRad = opts.endRad ?? Math.PI;
+-  if (!Number.isFinite(startRad) || !Number.isFinite(endRad) || !(endRad > startRad) || (endRad - startRad) > Math.PI * 2 ||
+-      Math.max(Math.abs(startRad), Math.abs(endRad)) > 1e6) {
+-    throw new RangeError(`INVALID_ANGLE_RANGE:[${startRad},${endRad}]`);
+-  }
+-
+-  const maxSagM = opts.maxChordSagM ?? 0.05;
+-  assertFinitePos(maxSagM, 'MAX_CHORD_SAG');
+-  const maxSegments = opts.maxSegments ?? 32;
+-  if (!Number.isInteger(maxSegments) || maxSegments < 1 || maxSegments > MAX_SEGMENTS) {
+-    throw new RangeError(`INVALID_SEGMENT_BUDGET:${String(maxSegments)}`);
+-  }
+-
+-  const span = endRad - startRad;
+-  const ratio = Math.max(0, 1 - maxSagM / outerR);
+-  const maxDTheta = ratio <= 0 ? Math.PI : 2 * Math.acos(Math.min(1, ratio));
+-  const segCount = Math.max(1, Math.ceil(span / maxDTheta), Math.floor(span / Math.PI) + 1);
+-  if (segCount > maxSegments) {
+-    throw new RangeError(`SEGMENT_BUDGET_EXCEEDED:need=${segCount}>budget=${maxSegments}`);
+-  }
+-
+-  const centerY = opts.centerY ?? 3.2;
+-  const centerX = opts.centerX ?? 0;
+-  if (!Number.isFinite(centerX) || !Number.isFinite(centerY)) {
+-    throw new RangeError('NON_FINITE_CENTER');
+-  }
+-  const bounds = arcBounds(startRad, endRad, innerR, outerR, centerX, centerY);
+-  const corner = tier => building.parts.find(p => p.id === `${building.id}/${tier}/${face}/cornerL`);
+-  const main = corner('main'), upper = corner('setback');
+-  if (!main) throw Error('UNKNOWN_OR_MISSING_HOST_FACE');
+-  const eps = 1e-10;
+-  const host = upper && bounds.lo >= upper.poly[0][1] - eps ? upper : main;
+-  const inset = host === upper ? building.spec.setbackInset : 0;
+-  const across = face === 'front' || face === 'back';
+-  const halfHostSpan = (across ? building.spec.w : building.spec.d) / 2 - inset;
+-  const zOffset = (across ? building.spec.d : building.spec.w) / 2 - inset;
+-  if (!(bounds.span <= halfHostSpan + eps)) throw RangeError('CURVE_EXCEEDS_HOST_SPAN');
+-  if (!(bounds.lo >= host.poly[0][1] - eps)) throw RangeError('CURVE_BELOW_HOST_BASE');
+-  if (!(bounds.hi <= host.poly[2][1] + eps)) throw RangeError('CURVE_EXCEEDS_HOST_HEIGHT');
+-
+-  const role = opts.role ?? 'metal';
+-  const color = opts.color ?? building.spec.pal.metal;
+-  checkFinish(role, color);
+-  const plan = {face, trimId, innerRadiusM: innerR, outerRadiusM: outerR, thicknessM,
+-    startRad, endRad, maxChordSagM: maxSagM, maxSegments, centerX, centerY, role, color};
+-  if (old && isDeepStrictEqual(old, plan)) return building;
+-  if (old && mode === 'idempotent') throw Error('TRIM_CONFLICT_DIFFERENT_PARAMS');
+-  const sig = JSON.stringify(plan);
+-  const occupiedIds = new Set(baseParts.map(p => p.id));
+-  const pieces = [];
+-  const dTheta = span / segCount;
+-  const actualSagM = outerR * (1 - Math.cos(dTheta / 2));
+-
+-  for (let i = 0; i < segCount; i++) {
+-    const a0 = startRad + i * dTheta;
+-    const a1 = i + 1 === segCount ? endRad : startRad + (i + 1) * dTheta;
+-    const p0 = [centerX + innerR * Math.cos(a0), centerY + innerR * Math.sin(a0)];
+-    const p1 = [centerX + outerR * Math.cos(a0), centerY + outerR * Math.sin(a0)];
+-    const p2 = [centerX + outerR * Math.cos(a1), centerY + outerR * Math.sin(a1)];
+-    const p3 = [centerX + innerR * Math.cos(a1), centerY + innerR * Math.sin(a1)];
+-    const poly = [p0, p1, p2, p3];
+-    if (poly.some(([x,y]) => Math.abs(x) > halfHostSpan + eps ||
+-        y < host.poly[0][1]-eps || y > host.poly[2][1]+eps)) throw Error('CURVE_VERTEX_OUTSIDE_HOST');
+-    let area2 = 0;
+-    for (let k = 0; k < 4; k++) {
+-      const [x1, y1] = poly[k], [x2, y2] = poly[(k + 1) % 4];
+-      const [x3, y3] = poly[(k + 2) % 4];
+-      if (!((x2-x1)*(y3-y2) > (y2-y1)*(x3-x2))) throw Error('NON_CONVEX_OR_DEGENERATE_SEGMENT');
+-      area2 += x1 * y2 - x2 * y1;
+-    }
+-    if (!(area2 > 1e-9)) throw new Error(`NON_CONVEX_OR_DEGENERATE_SEGMENT:${i}`);
+-    const id = `${prefix}${i}`;
+-    if (occupiedIds.has(id)) throw new Error(`DUPLICATE_TRIM_ID:${id}`);
+-    occupiedIds.add(id);
+-    pieces.push({
+-      id,
+-      origin: [...host.origin],
+-      yaw: host.yaw + turn[face],
+-      role,
+-      color,
+-      poly,
+-      z: [zOffset, zOffset + thicknessM],
+-      lod: 'detail',
+-      emis: 0,
+-      room: 0,
+-      seedVal: null,
+-      curvedTrimSig: sig,
+-    });
+-    checkPrism(pieces.at(-1));
+-  }
+-
+-  const nextGroups = old ? groups.map(g => g === old ? plan : g) : [...groups, plan];
+-  const nextParts = [...baseParts];
+-  nextParts.splice(old ? building.parts.findIndex(owns) : baseParts.length, 0, ...pieces);
+-  if (old && old !== groups.at(-1)) {
+-    return { ...building, parts: nextParts, curvedTrimMeta: { ...building.curvedTrimMeta, groups: nextGroups } };
+-  }
+-  return {
+-    ...building,
+-    parts: nextParts,
+-    curvedTrimMeta: {
+-      face,
+-      trimId,
+-      segCount,
+-      actualSagM,
+-      maxSagM,
+-      innerR,
+-      outerR,
+-      thicknessM,
+-      displayOnly: true,
+-      groups: nextGroups,
+-    },
+-  };
+-}
+diff --git a/research/vw_art_batch_d/facadeChecks.mjs b/research/vw_art_batch_d/facadeChecks.mjs
+deleted file mode 100644
+index 2802018c5c1c6bf34a4477afdc15e01f30590b44..0000000000000000000000000000000000000000
+--- a/research/vw_art_batch_d/facadeChecks.mjs
++++ /dev/null
+@@ -1,49 +0,0 @@
+-// Common validation for the three offline consumers. The joint entry also
+-// checks the actual generated source, including the complete part sequence.
+-import { CITY_ROLE_SEM } from '../../web/tw-buildings/city/palette.mjs';
+-
+-export function checkHost(b, opts, duplicate = 'DUPLICATE_PART_ID') {
+-  if (!b?.spec || !Array.isArray(b.parts) || !b.id) throw new TypeError('INVALID_BUILDING');
+-  if (opts.expectedLotId !== undefined && opts.expectedLotId !== b.id) throw Error('HOST_IDENTITY_MISMATCH');
+-  if (opts.expectedVersion !== undefined && opts.expectedVersion !== (b.spec.version ?? b.version)) throw Error('HOST_VERSION_MISMATCH');
+-  if (opts.expectedArchetype !== undefined && opts.expectedArchetype !== b.spec.archetype) throw Error('HOST_ROLE_MISMATCH');
+-  const seen = new Set();
+-  for (const p of b.parts) {
+-    if (typeof p?.id !== 'string' || !p.id.startsWith(b.id + '/') ||
+-        p.id.split('/').some(s => !s.trim() || s !== s.trim())) throw Error('MISSING_OR_INVALID_PART_ID');
+-    if (seen.has(p.id)) throw Error(duplicate + ':' + p.id);
+-    seen.add(p.id);
+-  }
+-}
+-
+-export function checkFinish(role, color) {
+-  if (typeof role !== 'string' || !Object.hasOwn(CITY_ROLE_SEM, role) ||
+-      !Number.isInteger(color) || color < 0 || color > 0xffffff) throw RangeError('INVALID_FINISH');
+-}
+-
+-// A double-precision prism can collapse when the baker stores world Float32s.
+-// Check each actual fan triangle, including side walls, in both precisions.
+-export function checkPrism(p) {
+-  const [ox, oz] = p.origin, c = Math.cos(p.yaw), s = Math.sin(p.yaw);
+-  const points = p.z.map(z => p.poly.map(([x,y]) => [ox+c*x+s*z, y, oz-s*x+c*z]));
+-  const [a,b] = points;
+-  const cross = ([x,y,z], [u,v,w]) => [y*w-z*v, z*u-x*w, x*v-y*u];
+-  const sub = (v,u) => v.map((x,i) => x-u[i]);
+-  const normal = ([u,v,w]) => cross(sub(v,u),sub(w,u));
+-  function face(q) {
+-    const [x,y,z] = normal(q);
+-    for (let i=1; i<q.length-1; i++) {
+-      const t = [q[0], q[i], q[i+1]];
+-      const [u,v,w] = normal(t.map(pt => pt.map(Math.fround)));
+-      if (!(Math.hypot(...normal(t)) >= 1e-8 && x*u+y*v+z*w > 0)) throw Error('DEGENERATE_PRISM:' + p.id);
+-    }
+-  }
+-  if (p.z.length !== 2 || !(p.z[1] > p.z[0]) || p.poly.length < 3 ||
+-      points.some(face => face.some(pt => pt.some(x => !Number.isFinite(Math.fround(x)))))) throw Error('DEGENERATE_PRISM:' + p.id);
+-  face([...a].reverse());
+-  face(b);
+-  for (let i=0; i<a.length; i++) {
+-    const k = (i+1)%a.length;
+-    face([a[i], a[k], b[k], b[i]]);
+-  }
+-}
+diff --git a/research/vw_art_batch_d/facadeTrimJoint.mjs b/research/vw_art_batch_d/facadeTrimJoint.mjs
+deleted file mode 100644
+index 6aa16cb4b1e3164ec5c66ffaaab801c4fa96311c..0000000000000000000000000000000000000000
+--- a/research/vw_art_batch_d/facadeTrimJoint.mjs
++++ /dev/null
+@@ -1,90 +0,0 @@
+-// FACADE-TRIM-JOINT-1. Pure Node 24 entry for one generated terrace host.
+-import { isDeepStrictEqual } from 'node:util';
+-import { planDistrict } from '../../web/tw-buildings/city/district.mjs';
+-import { generateBuilding } from '../../web/tw-buildings/city/grammar.mjs';
+-import { attachCurvedTrim } from './curvedTrimConsumer.mjs';
+-import { applyBackFacadePattern } from './backFacadeBayPatternConsumer.mjs';
+-import { addSecondaryWindowTrim, withWindowSources } from './secondaryWindowTrimConsumer.mjs';
+-import { checkHost, checkFinish, checkPrism } from './facadeChecks.mjs';
+-
+-function fields(obj, allowed) {
+-  if (!obj || Object.getPrototypeOf(obj) !== Object.prototype) throw TypeError('INVALID_OPTIONS');
+-  for (const k of Object.keys(obj)) {
+-    if (!allowed.includes(k) || obj[k] == null) throw TypeError('INVALID_OPTION:' + k);
+-  }
+-}
+-
+-// Reconstruct the active slots and owned decorations from a fresh generator
+-// result. Verify the input geometry itself before trusting any edit recipe.
+-function verify(building, source) {
+-  const { seed, count, lotId } = source;
+-  if (Object.hasOwn(building, 'facadeSource') && !isDeepStrictEqual(building.facadeSource, source)) throw Error('SOURCE_MISMATCH');
+-  const lot = planDistrict(seed, count, 'terrace').lots.find(l => l.id === lotId);
+-  if (!lot) throw Error('UNKNOWN_LOT');
+-  let expected = generateBuilding(lot, seed);
+-  const { facadeSource, parts, backPatternMeta, curvedTrimMeta, trimMeta, ...host } = building;
+-  const { parts: originals, ...reference } = expected;
+-  if (!isDeepStrictEqual(host, reference)) throw Error('HOST_SOURCE_MISMATCH');
+-  if (backPatternMeta) expected = applyBackFacadePattern(expected, backPatternMeta);
+-  if (!isDeepStrictEqual(parts.slice(0, originals.length), expected.parts) ||
+-      !isDeepStrictEqual(expected.backPatternMeta, backPatternMeta)) throw Error('SLOT_SOURCE_MISMATCH');
+-
+-  for (const plan of curvedTrimMeta?.groups ?? []) expected = attachCurvedTrim(expected, plan);
+-  for (const plan of trimMeta?.groups ?? []) expected = addSecondaryWindowTrim(expected, plan);
+-  const owned = new Map(expected.parts.slice(originals.length).map(p => [p.id,p]));
+-  for (const p of parts.slice(originals.length)) {
+-    if (owned.has(p.id)) {
+-      if (!isDeepStrictEqual(owned.get(p.id), p)) throw Error('TRIM_SOURCE_MISMATCH');
+-      owned.delete(p.id);
+-    } else {
+-      // Caller decorations may coexist but cannot introduce another slot,
+-      // impersonate our output or be used as a window source.
+-      if (/\/(win|solid)\d+$/.test(p.id) || p.secondaryTrimSig || p.curvedTrimSig || p._origBack ||
+-          p.lod !== 'detail' || !isDeepStrictEqual(p.origin, originals[0].origin) ||
+-          p.yaw !== originals[0].yaw) throw Error('FOREIGN_MEMBER:' + p.id);
+-      checkFinish(p.role, p.color);
+-      checkPrism(p);
+-    }
+-  }
+-  if (owned.size || !isDeepStrictEqual(expected.trimMeta, trimMeta) ||
+-      !isDeepStrictEqual(expected.curvedTrimMeta, curvedTrimMeta)) throw Error('TRIM_SOURCE_MISMATCH');
+-}
+-
+-export function applyFacadeTrim(building, edit) {
+-  fields(edit, ['version','seed','count','lotId','back','trim','arc','cancel']);
+-  const { version, seed, count, lotId, back, trim, arc, cancel = false } = edit;
+-  if (version !== 1) throw RangeError('UNSUPPORTED_VERSION');
+-  if (!Number.isSafeInteger(seed) || !Number.isInteger(count) || typeof lotId !== 'string' ||
+-      typeof cancel !== 'boolean') throw TypeError('INVALID_SOURCE');
+-  checkHost(building, { expectedLotId: lotId });
+-  const source = { version, seed, count, lotId };
+-  verify(building, source);
+-  if (cancel || (back === undefined && trim === undefined && arc === undefined)) return building;
+-
+-  let next = building;
+-  if (back !== undefined) {
+-    fields(back, ['recipe','locks']);
+-    for (const lock of back.locks ?? []) fields(lock, ['tier','floor','bay','kind']);
+-    next = applyBackFacadePattern(next, back);
+-  }
+-  if (arc !== undefined) {
+-    fields(arc, ['face','trimId','innerRadiusM','outerRadiusM','thicknessM','centerX','centerY',
+-      'startRad','endRad','maxChordSagM','maxSegments','role','color','mode']);
+-    if (!Object.keys(arc).length) throw TypeError('EMPTY_ARC');
+-    next = withWindowSources(next, base => attachCurvedTrim(base, {mode:'replace', ...arc}));
+-  }
+-  if (trim !== undefined) {
+-    fields(trim, ['faces','trimTag','depthM','trimHeightM','includeMullion','role','color','mode']);
+-    next = addSecondaryWindowTrim(next, {mode:'replace', ...trim});
+-  }
+-  checkHost(next, {});
+-  // Never leave a foreign attachment orphaned. Its owner must resolve it.
+-  const panes = new Set(next.parts.filter(p => p.role === 'glass' && /\/win\d+$/.test(p.id)).map(p => p.id));
+-  for (const p of next.parts) {
+-    const parent = p.sourceWindowId ?? p.id.match(/^(.*\/win\d+)\//)?.[1];
+-    if (parent !== undefined && !panes.has(parent)) throw Error('ORPHAN_WINDOW_ATTACHMENT:' + p.id);
+-  }
+-  const { facadeSource, ...output } = next;
+-  if (next.backPatternMeta || next.trimMeta || next.curvedTrimMeta) output.facadeSource = source;
+-  return structuredClone(output);
+-}
+diff --git a/research/vw_art_batch_d/secondaryWindowTrimConsumer.mjs b/research/vw_art_batch_d/secondaryWindowTrimConsumer.mjs
+deleted file mode 100644
+index 2c78c2ea7dab9a5f40336d25dec353ef6b2a3d62..0000000000000000000000000000000000000000
+--- a/research/vw_art_batch_d/secondaryWindowTrimConsumer.mjs
++++ /dev/null
+@@ -1,96 +0,0 @@
+-// VW-655. Sill, head and optional mullion on actual secondary glazing.
+-// The group recipe survives an empty result. Only a full replay against
+-// the input windows can establish ownership before a replacement.
+-import { isDeepStrictEqual } from 'node:util';
+-import { checkHost, checkFinish, checkPrism } from './facadeChecks.mjs';
+-
+-const WIN_RE = /^[^/]+\/(main|setback)\/f\d+\/(back|left|right)\/win\d+$/;
+-const PIECE_RE = /^[^/]+\/(main|setback)\/f\d+\/(back|left|right)\/win\d+\/trim_[^/]+\/(sill|head|vmul)$/;
+-const owned = p => PIECE_RE.test(p.id) || Object.hasOwn(p, 'secondaryTrimSig');
+-
+-function normalize(building, opts) {
+-  const { faces = ['back'], trimTag = 'std', depthM = 0.09, trimHeightM = 0.08,
+-    includeMullion = false, role = 'metal', color = building.spec.pal.metal } = opts;
+-  if (!Array.isArray(faces) || !faces.length || new Set(faces).size !== faces.length ||
+-      !faces.every(f => ['back', 'left', 'right'].includes(f))) throw RangeError('INVALID_SECONDARY_FACE');
+-  if (typeof trimTag !== 'string' || !trimTag.trim() || trimTag.includes('/')) throw RangeError('INVALID_TRIM_TAG');
+-  if (!Number.isFinite(depthM) || depthM <= 0 || depthM > 0.35) throw RangeError('INVALID_TRIM_DEPTH');
+-  if (!Number.isFinite(trimHeightM) || trimHeightM <= 0 || trimHeightM > 0.25) throw RangeError('INVALID_TRIM_HEIGHT');
+-  if (typeof includeMullion !== 'boolean') throw RangeError('INVALID_MULLION');
+-  checkFinish(role, color);
+-  return { faces: [...faces].sort(), trimTag, depthM, trimHeightM, includeMullion, role, color };
+-}
+-
+-function pieces(building, plan) {
+-  const { faces, trimTag, depthM, trimHeightM: trimH, includeMullion, role, color } = plan;
+-  const sig = JSON.stringify(plan);
+-  const added = [];
+-  for (const p of building.parts) {
+-    const face = p.id.match(WIN_RE)?.[2];
+-    if (!faces.includes(face)) continue;
+-    if (p.role !== 'glass' || p.lod !== 'macro') throw Error('INVALID_WINDOW_SOURCE:' + p.id);
+-    const [[x0,y0], , [x1,y1]] = p.poly;
+-    // The grammar stores boxes in building coordinates, even on side walls.
+-    const rear = face === 'back';
+-    const [u0,u1] = rear ? [x0,x1] : p.z;
+-    const depth = rear ? [p.z[0]-depthM, p.z[0]]
+-      : face === 'left' ? [x0-depthM, x0] : [x1, x1+depthM];
+-    function pushTrim(suffix, left, right, bottom, top) {
+-      const [a,b] = rear ? [left,right] : depth;
+-      const id = `${p.id}/trim_${trimTag}/${suffix}`;
+-      const item = { id, origin: p.origin, yaw: p.yaw, role, color, lod: 'detail',
+-        poly: [[a,bottom],[b,bottom],[b,top],[a,top]], z: rear ? depth : [left,right],
+-        emis: 0, room: 0, seedVal: p.seedVal, secondaryTrimSig: sig, sourceWindowId: p.id };
+-      checkPrism(item);
+-      added.push(item);
+-    }
+-    pushTrim('sill', u0, u1, y0-trimH, y0);
+-    pushTrim('head', u0, u1, y1, y1+trimH);
+-    if (includeMullion) {
+-      const xc = (u0 + u1) * 0.5;
+-      const mw = Math.min(0.04, (u1 - u0) * 0.08);
+-      pushTrim('vmul', xc-mw, xc+mw, y0, y1);
+-    }
+-  }
+-  return added;
+-}
+-
+-function render(building, groups) {
+-  if (!groups.length) return building;
+-  const added = groups.flatMap(plan => pieces(building, plan));
+-  const result = { ...building, parts: [...building.parts, ...added],
+-    trimMeta: { groups, addedCount: added.length } };
+-  checkHost(result, {});
+-  return result;
+-}
+-
+-// Preserve unrelated decorations, including IDs that merely contain "/trim_std/".
+-export function withWindowSources(building, edit) {
+-  const { trimMeta, ...base } = building;
+-  const groups = (trimMeta?.groups ?? []).map(g => normalize(building, g));
+-  const existing = building.parts.filter(owned);
+-  base.parts = building.parts.filter(p => !owned(p));
+-  const expected = groups.flatMap(plan => pieces(base, plan));
+-  if (!isDeepStrictEqual(existing, expected) || new Set(groups.map(g => g.trimTag)).size !== groups.length)
+-    throw Error('WINDOW_TRIM_SOURCE_MISMATCH');
+-  const next = edit(base, groups);
+-  return render(next, groups);
+-}
+-
+-export function addSecondaryWindowTrim(building, opts = {}) {
+-  checkHost(building, opts, 'DUPLICATE_HOST_PART_ID');
+-  const mode = opts.mode ?? 'idempotent';
+-  if (!['idempotent','reject','replace','remove'].includes(mode)) throw RangeError('INVALID_MODE');
+-  const plan = normalize(building, opts);
+-  if (opts.enabled === false) return building;
+-  return withWindowSources(building, (base, groups) => {
+-    const i = groups.findIndex(g => g.trimTag === plan.trimTag);
+-    if (mode === 'remove') {
+-      if (i >= 0) groups.splice(i,1);
+-    } else if (i < 0) groups.push(plan);
+-    else if (mode === 'reject') throw Error('DUPLICATE_TRIM_ID');
+-    else if (mode === 'replace') groups[i] = plan;
+-    else if (!isDeepStrictEqual(groups[i], plan)) throw Error('TRIM_CONFLICT_DIFFERENT_PARAMS');
+-    return base;
+-  });
+-}
+diff --git a/research/vw_art_batch_d/test_facadeTrimJoint.mjs b/research/vw_art_batch_d/test_facadeTrimJoint.mjs
+deleted file mode 100644
+index 22da062598385cd86c2605e75629cca9bac18dc1..0000000000000000000000000000000000000000
+--- a/research/vw_art_batch_d/test_facadeTrimJoint.mjs
++++ /dev/null
+@@ -1,293 +0,0 @@
+-import assert from 'node:assert/strict';
+-import { test } from 'node:test';
+-import { createHash } from 'node:crypto';
+-import { REVISION } from 'three';
+-import { planDistrict } from '../../web/tw-buildings/city/district.mjs';
+-import { generateBuilding } from '../../web/tw-buildings/city/grammar.mjs';
+-import { bakeSector } from '../../web/tw-buildings/city/bake.mjs';
+-import { applyFacadeTrim } from './facadeTrimJoint.mjs';
+-import { attachCurvedTrim } from './curvedTrimConsumer.mjs';
+-import { applyBackFacadePattern } from './backFacadeBayPatternConsumer.mjs';
+-import { addSecondaryWindowTrim } from './secondaryWindowTrimConsumer.mjs';
+-
+-const arc = { face: 'front', innerRadiusM: 1.2, outerRadiusM: 1.45, centerY: 3.2 };
+-const trim = { faces: ['back'], depthM: 0.08, includeMullion: true };
+-const solid = { recipe: 'solid_all' };
+-const checker = { recipe: 'checker' };
+-const slots = /\/(main|setback)\/f(\d+)\/back\/(win|solid)(\d+)$/;
+-const windows = /\/(main|setback)\/f\d+\/(back|left|right)\/win\d+$/;
+-const hash = a => createHash('sha256').update(a).digest('hex');
+-const config = (seed, lotId) => ({ version:1, seed, count:30, lotId });
+-const get = (seed,id) => generateBuilding(planDistrict(seed,30,'terrace').lots.find(l => l.id === id), seed);
+-const office = get(11,'nw_02'), house = get(11,'nw_06');
+-const edit = (b, options) => applyFacadeTrim(b, {...config(11,b.id), ...options});
+-const attributes = { position:3, normal:3, aCol:3, aUv:2, aSem:4 };
+-
+-// Independent per-member bakes pin the vertex and index spans. Neither
+-// ranges nor a consumer count supplies the expected face owner.
+-function audit(b) {
+-  const options = {keyColors:b.paletteColors, owner:b.id};
+-  const sector = bakeSector(b.parts, options);
+-  const {geometry:g} = sector;
+-  try {
+-    const pos = g.getAttribute('position'), index = g.index.array;
+-    assert.deepEqual(Object.keys(g.attributes).sort(), Object.keys(attributes).sort());
+-    assert.ok(index instanceof Uint32Array);
+-    const hashes = { index:hash(index) };
+-    for (const [name,size] of Object.entries(attributes)) {
+-      const a = g.getAttribute(name);
+-      assert.equal(a.itemSize,size);
+-      assert.equal(a.count,pos.count);
+-      assert.ok(a.array instanceof Float32Array && a.array.every(Number.isFinite));
+-      hashes[name] = hash(a.array);
+-    }
+-    let offset = 0, cursor = 0;
+-    const byTier = {macro:[],detail:[]};
+-    for (const p of b.parts) {
+-      const one = bakeSector([p], options).geometry;
+-      try {
+-        assert.equal(one.index.count, (4*p.poly.length-4)*3);
+-        for (const [name,size] of Object.entries(attributes)) {
+-          const raw = one.getAttribute(name).array;
+-          assert.deepEqual(g.getAttribute(name).array.subarray(offset*size, offset*size+raw.length), raw);
+-        }
+-        byTier[p.lod].push({id:p.id, offset, indices:one.index.array.slice()});
+-        offset += one.getAttribute('position').count;
+-      } finally { one.dispose(); }
+-    }
+-    assert.equal(offset,pos.count);
+-    const owners = createHash('sha256');
+-    for (const {id,offset,indices} of [...byTier.macro, ...byTier.detail]) {
+-      for (let i=0; i<indices.length; i+=3) {
+-        assert.equal(sector.memberAt({faceIndex:cursor/3}), id);
+-        owners.update(id+'\n');
+-        for (let k=0; k<3; k++) {
+-          assert.equal(index[cursor], offset+indices[i+k]);
+-          assert.ok(index[cursor++] < pos.count);
+-        }
+-      }
+-    }
+-    assert.equal(cursor,index.length);
+-    assert.equal(cursor,g.drawRange.count);
+-    return { ...hashes, owners:owners.digest('hex'), triangles:cursor/3, parts:b.parts.length };
+-  } finally { g.dispose(); }
+-}
+-
+-function checkSlots(original, b, recipe) {
+-  const ids = new Set(b.parts.map(p => p.id));
+-  assert.equal(ids.size,b.parts.length);
+-  let n = 0;
+-  original.parts.forEach((p,i) => {
+-    const m = p.id.match(slots), q = b.parts[i];
+-    if (!m) return assert.deepEqual(q,p);
+-    const [,tier,f,kind,bay] = m;
+-    const win = {columns:+bay%2===0, floors:+f%2===0, checker:kind==='win',
+-      solid_all:false, window_all:true}[recipe];
+-    const corner = original.parts.find(x => x.id === original.id+'/'+tier+'/back/cornerL');
+-    assert.equal(q.id,p.id.replace(/(win|solid)\d+$/, (win?'win':'solid')+bay));
+-    assert.deepEqual(q.poly,p.poly);
+-    assert.deepEqual(q.origin,p.origin);
+-    assert.equal(q.yaw,p.yaw);
+-    assert.equal(q.role,win?'glass':original.spec.wallRole);
+-    if (win) {
+-      n++;
+-      assert.ok(Math.abs(q.z[0]-corner.z[0]-Math.min(.2,b.spec.recessD)) < 1e-10);
+-      assert.ok(Math.abs(q.z[1]-q.z[0]-.05) < 1e-10);
+-    } else assert.deepEqual(q.z,corner.z);
+-  });
+-  return n;
+-}
+-
+-function checkTrim(b, opts) {
+-  const tag = '/trim_'+(opts.trimTag ?? 'std')+'/';
+-  const pieces = new Map(b.parts.filter(p => p.id.includes(tag) &&
+-    windows.test(p.id.split(tag)[0])).map(p => [p.id,p]));
+-  const initial = pieces.size;
+-  for (const w of b.parts) {
+-    const face = w.id.match(windows)?.[2];
+-    if (!opts.faces.includes(face)) continue;
+-    assert.equal(w.role,'glass');
+-    const [[x,y],,[X,Y]] = w.poly;
+-    const [u,U] = face==='back' ? [x,X] : w.z;
+-    const h = opts.trimHeightM ?? .08, d = opts.depthM ?? .09;
+-    for (const suffix of opts.includeMullion ? ['head','sill','vmul'] : ['head','sill']) {
+-      const id = w.id+tag+suffix, p = pieces.get(id);
+-      assert.ok(p && pieces.delete(id));
+-      assert.equal(p.sourceWindowId,w.id);
+-      assert.equal(p.yaw,w.yaw);
+-      assert.deepEqual(p.origin,w.origin);
+-      const [[a,bottom],,[A,top]] = p.poly;
+-      const [l,r] = face==='back' ? [a,A] : p.z;
+-      if (face==='back') assert.deepEqual(p.z,[w.z[0]-d,w.z[0]]);
+-      if (face==='left') assert.deepEqual([a,A],[x-d,x]);
+-      if (face==='right') assert.deepEqual([a,A],[X,X+d]);
+-      if (suffix==='vmul') {
+-        assert.deepEqual([bottom,top],[y,Y]);
+-        assert.ok(l>u && r<U && Math.abs(l+r-u-U)<1e-10);
+-      } else {
+-        assert.deepEqual([l,r],[u,U]);
+-        assert.deepEqual([bottom,top],suffix==='head' ? [Y,Y+h] : [y-h,y]);
+-      }
+-    }
+-  }
+-  assert.equal(pieces.size,0);
+-  return initial;
+-}
+-
+-test('real terrace lots, both orders, all buffers, index and every triangle', () => {
+-  assert.equal(REVISION,'180');
+-  for (const seed of [11,17]) {
+-    const types = new Set();
+-    for (const lot of planDistrict(seed,30,'terrace').lots) {
+-      const src = generateBuilding(lot,seed);
+-      if (types.has(src.spec.variant)) continue;
+-      types.add(src.spec.variant);
+-      const run = (b, changes) => applyFacadeTrim(b, {...config(seed,src.id), ...changes});
+-      const before = structuredClone(src);
+-      const back = {recipe:'columns'};
+-      const a = run(src,{arc,back,trim});
+-      assert.deepEqual(run(run(src,{trim}),{back,arc}),a);
+-      assert.deepEqual(run(run(src,{arc,back}),{trim}),a);
+-      assert.deepEqual(run(a,{arc,back,trim}),a);
+-      const count = checkSlots(src,a,'columns');
+-      assert.equal(checkTrim(a,trim),3*count);
+-      assert.equal(a.parts.length,src.parts.length+6+3*count);
+-      const b = run(a,{back:solid});
+-      assert.equal(checkSlots(src,b,'solid_all'),0);
+-      assert.equal(checkTrim(b,trim),0);
+-      assert.equal(b.trimMeta.addedCount,0);
+-      assert.deepEqual(run(run(src,{back:solid,arc}),{trim}),b);
+-      const again = run(b,{back});
+-      assert.deepEqual(again,a);
+-      const reverted = run(b,{back:checker,trim:{mode:'remove'},arc:{mode:'remove'}});
+-      assert.deepEqual(reverted,before);
+-      assert.deepEqual(src,before);
+-      const first = audit(a), empty = audit(b);
+-      assert.deepEqual(audit(again),first);
+-      const original = audit(src);
+-      assert.deepEqual(audit(reverted),original);
+-      console.log(JSON.stringify({seed,id:src.id,type:src.spec.variant,windows:count,
+-        parts:[original.parts,first.parts,empty.parts],triangles:[original.triangles,first.triangles,empty.triangles],
+-        a:first}));
+-    }
+-    assert.equal(types.size,6);
+-  }
+-});
+-
+-test('original 653/654/655 counterexamples and empty-result recovery', () => {
+-  const low = {...arc,centerY:.2,startRad:Math.PI,endRad:2*Math.PI};
+-  const duplicate = {...house,parts:[...house.parts,house.parts[0]]};
+-  assert.throws(() => attachCurvedTrim(house,low),/BELOW_HOST_BASE/);
+-  assert.throws(() => attachCurvedTrim(duplicate,arc),/DUPLICATE_PART_ID/);
+-  const decorated = addSecondaryWindowTrim(office,trim);
+-  assert.equal(checkTrim(decorated,trim),42);
+-  const blocked = applyBackFacadePattern(decorated,solid);
+-  assert.equal(checkTrim(blocked,trim),0);
+-  assert.deepEqual(addSecondaryWindowTrim(applyBackFacadePattern(office,solid),trim),blocked);
+-  assert.deepEqual(applyBackFacadePattern(blocked,checker),decorated);
+-  const a = edit(office,{trim});
+-  const b = edit(a,{back:solid});
+-  assert.deepEqual(edit(edit(office,{back:solid}),{trim}),b);
+-  assert.equal(checkTrim(b,trim),0);
+-  assert.deepEqual(edit(b,{back:checker}),a);
+-  const lock = {tier:'main',floor:1,bay:0,kind:'win'};
+-  const one = edit(b,{back:{...solid,locks:[lock]}});
+-  assert.equal(checkTrim(one,trim),3);
+-  assert.equal(one.parts.find(p => p.id.endsWith('/main/f1/back/win0')).role,'glass');
+-  for (const recipe of ['window_all','floors','columns','checker']) {
+-    const next = edit(one,{back:{recipe}});
+-    assert.equal(checkTrim(next,trim),3*checkSlots(office,next,recipe));
+-  }
+-  assert.throws(() => edit(one,{back:{locks:[lock,lock]}}),/DUPLICATE_SLOT_LOCK/);
+-  assert.throws(() => edit(one,{back:{locks:[{...lock,floor:'1'}]}}),/INVALID_SLOT_KEY/);
+-});
+-
+-test('selective updates, side windows, scoped removal and foreign decorations', () => {
+-  const side = {trimTag:'other',faces:['left','right'],depthM:.12};
+-  const extra = {...office.parts.find(p => p.lod==='detail'),id:office.id+'/sign/trim_std/bracket'};
+-  const source = {...office,parts:[...office.parts,extra]};
+-  const other = edit(source,{trim:side,arc:{...arc,trimId:'arc_long'}});
+-  assert.ok(checkTrim(other,side)>0);
+-  const a = edit(other,{trim,arc});
+-  assert.equal(checkTrim(a,trim),42);
+-  const alt = {...trim,depthM:.14,trimHeightM:.11,includeMullion:false};
+-  const b = edit(a,{trim:alt,arc:{...arc,outerRadiusM:1.64}});
+-  assert.equal(checkTrim(b,alt),28);
+-  assert.notDeepEqual(a.parts,b.parts);
+-  assert.deepEqual(edit(b,{trim,arc}),a);
+-  const c = edit(a,{back:solid});
+-  assert.equal(checkTrim(c,side),checkTrim(other,side));
+-  assert.deepEqual(c.parts.find(p => p.id === extra.id),extra);
+-  const moved = edit(a,{arc:{...arc,trimId:'arc_long',centerY:4}});
+-  assert.deepEqual(edit(moved,{arc:{...arc,trimId:'arc_long'}}),a);
+-  assert.deepEqual(edit(c,{back:checker,arc:{mode:'remove'},trim:{mode:'remove'}}),other);
+-  assert.deepEqual(edit(a,{arc:{mode:'remove'},trim:{mode:'remove'}}),other);
+-  assert.deepEqual(edit(other,{trim:{trimTag:'other',mode:'remove'},arc:{trimId:'arc_long',mode:'remove'}}),source);
+-  const parent = office.parts.find(p => /\/back\/win\d+$/.test(p.id));
+-  const foreign = {...extra,sourceWindowId:parent.id};
+-  const protectedHost = {...office,parts:[...office.parts,foreign]};
+-  assert.throws(() => edit(protectedHost,{back:solid}),/ORPHAN_WINDOW_ATTACHMENT/);
+-  assert.equal(protectedHost.parts.at(-1),foreign);
+-});
+-
+-test('continuous extrema, real base and setback, segment and precision bounds', () => {
+-  const base = house.parts[0].poly[0][1], top = house.parts[0].poly[2][1];
+-  const down = {...arc,startRad:-Math.PI,endRad:0,centerY:base+arc.outerRadiusM};
+-  const legal = edit(house,{arc:down});
+-  const pieces = legal.parts.slice(house.parts.length);
+-  assert.equal(pieces.length,6);
+-  assert.ok(Math.abs(Math.min(...pieces.flatMap(p=>p.poly.map(q=>q[1])))-base)<1e-10);
+-  const up = {...arc,centerY:top-arc.outerRadiusM};
+-  assert.equal(edit(house,{arc:up}).parts.length,house.parts.length+6);
+-  // With five pieces no sampled node reaches the continuous minimum.
+-  const odd = {...down,maxChordSagM:.08,centerY:down.centerY-.01};
+-  for (const bad of [odd,{...up,centerY:up.centerY+.01},{...arc,centerY:1000},
+-    {...arc,centerY:.2,startRad:Math.PI,endRad:2*Math.PI},{...arc,centerX:house.spec.w/2},
+-    {...arc,thicknessM:1e-9},{...arc,maxSegments:65},{...arc,maxSegments:5},
+-    {...arc,maxChordSagM:1e-12},{...arc,role:'bogus'},{...arc,face:'roof'},
+-    {...arc,innerRadiusM:NaN},{...arc,endRad:Infinity}]) assert.throws(() => edit(house,{arc:bad}));
+-  const split = office.parts[0].poly[2][1];
+-  assert.throws(() => edit(office,{arc:{...arc,centerY:split-1}}),/HEIGHT/);
+-  const upper = edit(office,{arc:{...arc,face:'back',centerY:split+.5}});
+-  assert.equal(upper.parts.at(-1).z[0],office.spec.d/2-office.spec.setbackInset);
+-  assert.equal(upper.parts.at(-1).yaw,office.parts[0].yaw+Math.PI);
+-  assert.throws(() => attachCurvedTrim(house,{...arc,expectedVersion:1}),/VERSION_MISMATCH/);
+-});
+-
+-test('version, lot, seed, ids, actual slot and trim integrity, atomic cancel and failure', () => {
+-  const original = structuredClone(office), neighbour = structuredClone(house);
+-  const a = edit(office,{arc,trim,back:{recipe:'columns'}});
+-  const before = structuredClone(a);
+-  assert.equal(edit(a,{cancel:true,back:solid}),a);
+-  for (const bad of [{version:2},{count:29},{lotId:house.id},{seed:17},{back:{recipe:'bad'}},
+-    {arc:{...arc,mode:'reject'}},{back:solid,arc,trim:{depthM:NaN}},{trim:{faces:['front']}},
+-    {trim:{depthM:1e-10}},{trim:{trimTag:'bad/tag'}},{back:{recipe:'floors'},arc:{...arc,centerY:-100}},
+-    {trim:{faces:[]}},{trim:{unknown:true}},{trim:{includeMullion:1}}]) assert.throws(() => edit(a,bad));
+-  const otherSeed = get(17,office.id);
+-  assert.throws(() => edit(otherSeed,{trim}),/SOURCE_MISMATCH/);
+-  const pane = office.parts.find(p => /\/back\/win\d+$/.test(p.id));
+-  for (const extra of [office.parts[0],house.parts[0],{...pane,id:''},{...pane,id:'  '},
+-    {...pane,id:pane.id.replace('/win','/solid')},{...pane,id:office.id+'/main/f99/back/win99'}])
+-    assert.throws(() => edit({...office,parts:[...office.parts,extra]},{trim}));
+-  for (const mutate of [
+-    b => { b.parts.find(p => p.id.match(slots)).poly[0][0] += .1; },
+-    b => { b.parts.find(p => p._origBack)._origBack.color = 3; },
+-    b => { b.parts.find(p => p.sourceWindowId).sourceWindowId = pane.id+'x'; },
+-    b => { b.parts.find(p => p.curvedTrimSig).poly[0][0] += .1; },
+-    b => { b.parts.pop(); }, b => { b.spec.w += 1; },
+-    b => { b.trimMeta.groups[0].depthM += .01; },
+-    b => { b.parts.find(p => p.id.match(windows)).role = 'metal'; }
+-  ]) {
+-    const forged = structuredClone(a);
+-    mutate(forged);
+-    const untouched = structuredClone(forged);
+-    assert.throws(() => edit(forged,{back:solid}));
+-    assert.deepEqual(forged,untouched);
+-  }
+-  assert.deepEqual(a,before);
+-  const saved = edit(a,{back:solid});
+-  saved.parts[0].poly[0][0] += 1;
+-  assert.deepEqual(a,before);
+-  assert.deepEqual(office,original);
+-  assert.deepEqual(house,neighbour);
+-});
+diff --git a/research/vw_art_batch_d/test_vw653.mjs b/research/vw_art_batch_d/test_vw653.mjs
+deleted file mode 100644
+index a8637d3fb1ca53f7019f2a1dafa9d758521a4dc7..0000000000000000000000000000000000000000
+--- a/research/vw_art_batch_d/test_vw653.mjs
++++ /dev/null
+@@ -1,69 +0,0 @@
+-import assert from 'node:assert/strict';
+-import crypto from 'node:crypto';
+-import { performance } from 'node:perf_hooks';
+-import { planDistrict } from '../../web/tw-buildings/city/district.mjs';
+-import { generateBuilding } from '../../web/tw-buildings/city/grammar.mjs';
+-import { bakeSector } from '../../web/tw-buildings/city/bake.mjs';
+-import { attachCurvedTrim } from './curvedTrimConsumer.mjs';
+-
+-const t0 = performance.now();
+-
+-function hashPos(b) {
+-  const baked = bakeSector(b.parts, { keyColors: b.paletteColors, owner: 'vw653' });
+-  const arr = baked.geometry.getAttribute('position').array;
+-  return crypto.createHash('sha256').update(Buffer.from(arr.buffer, arr.byteOffset, arr.byteLength)).digest('hex').slice(0, 12);
+-}
+-
+-function uniqueIdCount(b) {
+-  return new Set(b.parts.map(p => p.id)).size;
+-}
+-
+-const d11 = planDistrict(11, 30, 'terrace');
+-const nw06 = generateBuilding(d11.lots.find(l => l.id === 'nw_06'), 11);
+-const hOrig = hashPos(nw06);
+-assert.equal(hashPos(attachCurvedTrim(nw06, {})), hOrig);
+-
+-// Positive 1: legal semicircular arch trim with sagitta error <= 0.05m
+-const opts1 = { face: 'front', innerRadiusM: 1.2, outerRadiusM: 1.45, maxChordSagM: 0.05, maxSegments: 24, centerY: 3.2 };
+-const arch1 = attachCurvedTrim(nw06, opts1);
+-assert.ok(arch1.curvedTrimMeta.actualSagM <= 0.05);
+-assert.equal(arch1.curvedTrimMeta.displayOnly, true);
+-assert.equal(arch1.parts.length, uniqueIdCount(arch1));
+-assert.notEqual(hashPos(arch1), hOrig);
+-assert.deepEqual(arch1.parts.slice(0, nw06.parts.length), nw06.parts);
+-
+-// Positive 2 (REVISE regression): identical repeat call is idempotent (0 duplicate IDs)
+-const arch1Replay = attachCurvedTrim(arch1, opts1);
+-assert.equal(arch1Replay.parts.length, arch1.parts.length);
+-assert.equal(uniqueIdCount(arch1Replay), arch1Replay.parts.length);
+-assert.equal(hashPos(arch1Replay), hashPos(arch1));
+-
+-// Positive 3: distinct explicit trimId adds second legal trim keeping first intact
+-const archSecond = attachCurvedTrim(arch1, { ...opts1, trimId: 'arc2', centerY: 4.5 });
+-assert.equal(archSecond.parts.length, arch1.parts.length + arch1.curvedTrimMeta.segCount);
+-assert.equal(uniqueIdCount(archSecond), archSecond.parts.length);
+-
+-// Positive 4: replace mode updates params atomically; remove restores original hash
+-const archReplaced = attachCurvedTrim(arch1, { ...opts1, innerRadiusM: 1.5, outerRadiusM: 1.85, mode: 'replace' });
+-assert.notEqual(hashPos(archReplaced), hashPos(arch1));
+-assert.equal(uniqueIdCount(archReplaced), archReplaced.parts.length);
+-const archRemoved = attachCurvedTrim(archReplaced, { face: 'front', trimId: 'arc', mode: 'remove' });
+-assert.equal(hashPos(archRemoved), hOrig);
+-
+-// Positive 5: second real building host
+-const ne06 = generateBuilding(d11.lots.find(l => l.id === 'ne_06'), 11);
+-const archNe = attachCurvedTrim(ne06, { face: 'front', innerRadiusM: 1.0, outerRadiusM: 1.3 });
+-assert.notEqual(hashPos(archNe), hashPos(ne06));
+-
+-// Negatives (8, including historical regressions)
+-assert.throws(() => attachCurvedTrim(nw06, { face: 'front', innerRadiusM: 1.2, outerRadiusM: 1.45, centerY: 1000 }), /CURVE_EXCEEDS_HOST_HEIGHT/);
+-assert.throws(() => attachCurvedTrim(arch1, { ...opts1, mode: 'reject' }), /DUPLICATE_TRIM_ID/);
+-assert.throws(() => attachCurvedTrim(arch1, { ...opts1, outerRadiusM: 1.6 }), /TRIM_CONFLICT_DIFFERENT_PARAMS/);
+-assert.throws(() => attachCurvedTrim(nw06, { face: 'front', innerRadiusM: 1, outerRadiusM: 1.5, expectedArchetype: 'department' }), /HOST_ROLE_MISMATCH/);
+-assert.throws(() => attachCurvedTrim(nw06, { face: 'front', innerRadiusM: -1, outerRadiusM: 1.5 }), /INVALID_INNER_RADIUS/);
+-assert.throws(() => attachCurvedTrim(nw06, { face: 'front', innerRadiusM: 1, outerRadiusM: 2, thicknessM: 0 }), /INVALID_THICKNESS/);
+-assert.throws(() => attachCurvedTrim(nw06, { face: 'front', innerRadiusM: 1, outerRadiusM: 2, startRad: 2, endRad: 1 }), /INVALID_ANGLE_RANGE/);
+-assert.throws(() => attachCurvedTrim(nw06, { face: 'front', innerRadiusM: 1, outerRadiusM: 9.0 }), /CURVE_EXCEEDS_HOST_SPAN/);
+-
+-const elapsedMs = (performance.now() - t0).toFixed(3);
+-console.log(`VW-653-REVISE PASS pos=5 neg=8 orig=${hOrig} segs=${arch1.curvedTrimMeta.segCount} sag=${arch1.curvedTrimMeta.actualSagM.toFixed(4)}m time_ms=${elapsedMs}`);
+diff --git a/research/vw_art_batch_d/test_vw654.mjs b/research/vw_art_batch_d/test_vw654.mjs
+deleted file mode 100644
+index f0993a551319609036c9333c0942b887b186d09c..0000000000000000000000000000000000000000
+--- a/research/vw_art_batch_d/test_vw654.mjs
++++ /dev/null
+@@ -1,56 +0,0 @@
+-import assert from 'node:assert/strict';
+-import crypto from 'node:crypto';
+-import { performance } from 'node:perf_hooks';
+-import { planDistrict } from '../../web/tw-buildings/city/district.mjs';
+-import { generateBuilding } from '../../web/tw-buildings/city/grammar.mjs';
+-import { bakeSector } from '../../web/tw-buildings/city/bake.mjs';
+-import { applyBackFacadePattern } from './backFacadeBayPatternConsumer.mjs';
+-
+-const t0 = performance.now();
+-
+-function hashSem(b) {
+-  const baked = bakeSector(b.parts, { keyColors: b.paletteColors, owner: 'vw654' });
+-  const arr = baked.geometry.getAttribute('aSem').array;
+-  return crypto.createHash('sha256').update(Buffer.from(arr.buffer, arr.byteOffset, arr.byteLength)).digest('hex').slice(0, 12);
+-}
+-
+-const d11 = planDistrict(11, 30, 'terrace');
+-const office = generateBuilding(d11.lots.find(l => l.archetype === 'office'), 11);
+-const hOrig = hashSem(office);
+-
+-// Positive 1: default 'checker' is exact passthrough
+-assert.equal(hashSem(applyBackFacadePattern(office, { recipe: 'checker' })), hOrig);
+-
+-// Positive 2: 'columns' and 'floors' produce distinct semantic buffers & A1->B->A2 restores cleanly
+-const cols = applyBackFacadePattern(office, { recipe: 'columns' });
+-const flrs = applyBackFacadePattern(office, { recipe: 'floors' });
+-const restored = applyBackFacadePattern(cols, { recipe: 'checker' });
+-assert.ok(cols.backPatternMeta.changed > 0);
+-assert.ok(flrs.backPatternMeta.changed > 0);
+-assert.notEqual(hashSem(cols), hOrig);
+-assert.notEqual(hashSem(flrs), hashSem(cols));
+-assert.equal(hashSem(restored), hOrig);
+-
+-// Positive 3: second building archetype (shopfront / house)
+-const shop = generateBuilding(d11.lots.find(l => l.id === 'sw_05'), 11);
+-const shopSolid = applyBackFacadePattern(shop, { recipe: 'solid_all' });
+-assert.notEqual(hashSem(shopSolid), hashSem(shop));
+-
+-// Historical REVISE regression 1: duplicate real slot ID (same part id pushed twice)
+-const dupPartOffice = { ...office, parts: [...office.parts, { ...office.parts.find(p => /\/back\/(win|solid)\d+$/.test(p.id)) }] };
+-assert.throws(() => applyBackFacadePattern(dupPartOffice, { recipe: 'columns' }), /DUPLICATE_PART_ID/);
+-
+-// Historical REVISE regression 2: distinct part IDs mapping to same logical back slot (win vs solid at same tier/floor/bay)
+-const firstWin = office.parts.find(p => /\/back\/win\d+$/.test(p.id));
+-const collidingSlot = { ...firstWin, id: firstWin.id.replace(/\/back\/win(\d+)$/, '/back/solid$1') };
+-const dupSlotOffice = { ...office, parts: [...office.parts, collidingSlot] };
+-assert.throws(() => applyBackFacadePattern(dupSlotOffice, { recipe: 'columns' }), /DUPLICATE_SLOT_ID/);
+-
+-// Standard negatives
+-assert.throws(() => applyBackFacadePattern(office, { recipe: 'diagonal_bogus' }), /UNKNOWN_RECIPE/);
+-assert.throws(() => applyBackFacadePattern(office, { recipe: 'columns', locks: [{ tier: 'bogus', floor: 1, bay: 0, kind: 'win' }] }), /UNKNOWN_TIER/);
+-assert.throws(() => applyBackFacadePattern(office, { recipe: 'columns', locks: [{ tier: 'main', floor: 99, bay: 0, kind: 'win' }] }), /SLOT_OUT_OF_RANGE/);
+-assert.throws(() => applyBackFacadePattern(office, { recipe: 'columns', locks: [{ tier: 'main', floor: 1, bay: 0, kind: 'door' }] }), /INVALID_SLOT_ROLE/);
+-
+-const elapsedMs = (performance.now() - t0).toFixed(3);
+-console.log(`VW-654-REVISE PASS pos=3 neg=6 orig=${hOrig} cols=${hashSem(cols)} flrs=${hashSem(flrs)} changed=${cols.backPatternMeta.changed} time_ms=${elapsedMs}`);
+diff --git a/research/vw_art_batch_d/test_vw655.mjs b/research/vw_art_batch_d/test_vw655.mjs
+deleted file mode 100644
+index 6fa63c58fd368bdc80db8b63980ec0367bb2b912..0000000000000000000000000000000000000000
+--- a/research/vw_art_batch_d/test_vw655.mjs
++++ /dev/null
+@@ -1,62 +0,0 @@
+-import assert from 'node:assert/strict';
+-import crypto from 'node:crypto';
+-import { performance } from 'node:perf_hooks';
+-import { planDistrict } from '../../web/tw-buildings/city/district.mjs';
+-import { generateBuilding } from '../../web/tw-buildings/city/grammar.mjs';
+-import { bakeSector } from '../../web/tw-buildings/city/bake.mjs';
+-import { addSecondaryWindowTrim } from './secondaryWindowTrimConsumer.mjs';
+-
+-const t0 = performance.now();
+-
+-function hashPos(b) {
+-  const baked = bakeSector(b.parts, { keyColors: b.paletteColors, owner: 'vw655' });
+-  const arr = baked.geometry.getAttribute('position').array;
+-  return crypto.createHash('sha256').update(Buffer.from(arr.buffer, arr.byteOffset, arr.byteLength)).digest('hex').slice(0, 12);
+-}
+-
+-function uniqueIdCount(b) {
+-  return new Set(b.parts.map(p => p.id)).size;
+-}
+-
+-const d11 = planDistrict(11, 30, 'terrace');
+-const office = generateBuilding(d11.lots.find(l => l.archetype === 'office'), 11);
+-const hOrig = hashPos(office);
+-assert.equal(hashPos(addSecondaryWindowTrim(office, { enabled: false })), hOrig);
+-
+-// Positive 1: back-face sill/head trim + optional mullion
+-const opts = { faces: ['back'], depthM: 0.08, includeMullion: true };
+-const tBack = addSecondaryWindowTrim(office, opts);
+-assert.ok(tBack.trimMeta.addedCount > 0);
+-assert.equal(uniqueIdCount(tBack), tBack.parts.length);
+-assert.notEqual(hashPos(tBack), hOrig);
+-assert.deepEqual(tBack.parts.slice(0, office.parts.length), office.parts);
+-
+-// Positive 2 (REVISE regression): repeat identical call produces 0 duplicate IDs
+-const tBackReplay = addSecondaryWindowTrim(tBack, opts);
+-assert.equal(tBackReplay.parts.length, tBack.parts.length);
+-assert.equal(uniqueIdCount(tBackReplay), tBackReplay.parts.length);
+-assert.equal(hashPos(tBackReplay), hashPos(tBack));
+-
+-// Positive 3: replace mode updates trim cleanly; remove restores exact original geometry hash
+-const tReplaced = addSecondaryWindowTrim(tBack, { faces: ['back'], depthM: 0.14, includeMullion: false, mode: 'replace' });
+-assert.notEqual(hashPos(tReplaced), hashPos(tBack));
+-assert.equal(uniqueIdCount(tReplaced), tReplaced.parts.length);
+-const tRemoved = addSecondaryWindowTrim(tReplaced, { faces: ['back'], mode: 'remove' });
+-assert.equal(hashPos(tRemoved), hOrig);
+-
+-// Positive 4: second building (house nw_06) back trim
+-const nw06 = generateBuilding(d11.lots.find(l => l.id === 'nw_06'), 11);
+-const tHouse = addSecondaryWindowTrim(nw06, { faces: ['back'], depthM: 0.06 });
+-assert.notEqual(hashPos(tHouse), hashPos(nw06));
+-
+-// Negatives (7, including historical repeat/conflict regressions)
+-assert.throws(() => addSecondaryWindowTrim(tBack, { ...opts, mode: 'reject' }), /DUPLICATE_TRIM_ID/);
+-assert.throws(() => addSecondaryWindowTrim(tBack, { ...opts, depthM: 0.12 }), /TRIM_CONFLICT_DIFFERENT_PARAMS/);
+-assert.throws(() => addSecondaryWindowTrim({ ...office, parts: [...office.parts, { ...office.parts[0] }] }, opts), /DUPLICATE_HOST_PART_ID/);
+-assert.throws(() => addSecondaryWindowTrim(office, { faces: ['front'] }), /INVALID_SECONDARY_FACE/);
+-assert.throws(() => addSecondaryWindowTrim(office, { faces: ['back'], depthM: 0 }), /INVALID_TRIM_DEPTH/);
+-assert.throws(() => addSecondaryWindowTrim(office, { faces: ['back'], depthM: Number.NaN }), /INVALID_TRIM_DEPTH/);
+-assert.throws(() => addSecondaryWindowTrim(office, { faces: ['back'], depthM: 0.9 }), /INVALID_TRIM_DEPTH/);
+-
+-const elapsedMs = (performance.now() - t0).toFixed(3);
+-console.log(`VW-655-REVISE PASS pos=4 neg=7 officeOrig=${hOrig} added=${tBack.trimMeta.addedCount} houseAdded=${tHouse.trimMeta.addedCount} time_ms=${elapsedMs}`);

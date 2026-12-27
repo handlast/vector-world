@@ -12,4 +12,6 @@
 
 | [FREE-BUILD-CLOSURE-1](FREE-BUILD-CLOSURE-1/GUIDE.md) | c24d267 | eabd017d425408570cd2c011bacb3e9488bb3985 | 28/28原测与独立6/6交错编辑；636/657同事务，覆盖前两包相关功能；659可开发，UI/GPU/生产仍待验 |
 
+| [FACADE-TRIM-JOINT-1](FACADE-TRIM-JOINT-1/GUIDE.md) | review/art-grammar-1 60b086bf | 4300e615152c8a123ea1a45777921ca48fdb063d | 8/8＋10/10额外真实楼，653–655共同立面与饰件工具；静态显示，屏幕/GPU/生产未验 |
+
 各包内 SHA256SUMS 为本归档实际文件的校验清单；文档提供真实复跑、边界、原结论与回退步骤。原始内部日志不公开。所有文件仅为虚构游戏通用建筑显示/编辑用途。
