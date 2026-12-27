@@ -1,0 +1,448 @@
+diff --git b/research/vw_659/manualMaterialThicknessConsumer.mjs a/research/vw_659/manualMaterialThicknessConsumer.mjs
+deleted file mode 100644
+index a4177a7..0000000
+--- b/research/vw_659/manualMaterialThicknessConsumer.mjs
++++ /dev/null
+@@ -1,189 +0,0 @@
+-// VW-659: Independent material role and geometric thickness consumer.
+-// Reuses FREE-BUILD-CLOSURE-1's ManualPartTransactionPort (previewControlledEdit /
+-// applyControlledEdit) without modifying ledger, shared transactions, or wall openings.
+-import { CITY_ROLE_SEM } from '../../web/tw-buildings/city/palette.mjs';
+-import { MAX_DIM_M } from '../vw_633_635_r5/manualVectorPartPort.mjs';
+-import { resizeManualMemberAxis } from '../vw_633_635_r5/manualMemberAxisResize.mjs';
+-
+-// Interaction-only defaults used ONLY when a caller omits explicit depthM / color.
+-// Never overwrites an explicit player thickness or an existing member's z range.
+-export const DEFAULT_ROLE_THICKNESS_M = Object.freeze({
+-  concrete: 0.2,
+-  precast: 0.2,
+-  parapet: 0.2,
+-  cladding: 0.08,
+-  tile: 0.03,
+-  stone: 0.25,
+-  metal: 0.02,
+-  mullion: 0.04,
+-  railing: 0.04,
+-  frame: 0.05,
+-  glass: 0.02,
+-  storefront: 0.03,
+-  spandrel: 0.1,
+-  roof: 0.15,
+-  wood: 0.04,
+-});
+-
+-export const DEFAULT_ROLE_COLOR = Object.freeze({
+-  concrete: 0x9aa2aa,
+-  precast: 0xaab0b6,
+-  parapet: 0x969da4,
+-  cladding: 0xb9b1a5,
+-  tile: 0xc2b9ac,
+-  stone: 0x9c968d,
+-  metal: 0x6f7780,
+-  mullion: 0x4f565e,
+-  railing: 0x525a62,
+-  frame: 0x4c5259,
+-  glass: 0x7ca2bd,
+-  storefront: 0x7499b5,
+-  spandrel: 0x5b646d,
+-  roof: 0x6d7074,
+-  wood: 0x9c7248,
+-});
+-
+-const VALID_ANCHORS = new Set(['min', 'center']);
+-const MATERIAL_CHANGE_FIELDS = new Set(['role', 'color']);
+-const THICKNESS_CHANGE_FIELDS = new Set(['depthM', 'anchor']);
+-
+-function assertAllowedFields(obj, allowlist, errPrefix) {
+-  for (const key of Object.keys(obj)) {
+-    if (!allowlist.has(key)) {
+-      throw new Error(`${errPrefix}:${key}`);
+-    }
+-  }
+-}
+-
+-function assertRole(role) {
+-  if (typeof role !== 'string' || !Object.prototype.hasOwnProperty.call(CITY_ROLE_SEM, role)) {
+-    throw new Error(`UNKNOWN_ROLE:${String(role)}`);
+-  }
+-}
+-
+-function assertColor(color) {
+-  if (typeof color !== 'number' || !Number.isFinite(color) || !Number.isInteger(color) ||
+-      color < 0 || color > 0xffffff) {
+-    throw new Error(`INVALID_COLOR:${String(color)}`);
+-  }
+-}
+-
+-function assertDepthM(depthM) {
+-  if (typeof depthM !== 'number' || !Number.isFinite(depthM)) {
+-    throw new Error(`NON_FINITE_INPUT:depthM=${String(depthM)}`);
+-  }
+-  if (depthM <= 0 || depthM > MAX_DIM_M) {
+-    throw new Error(`INVALID_THICKNESS:depthM=${depthM}`);
+-  }
+-}
+-
+-function assertAnchor(anchor) {
+-  if (!VALID_ANCHORS.has(anchor)) {
+-    throw new Error(`INVALID_ANCHOR:${String(anchor)}`);
+-  }
+-}
+-
+-function assertTxPort(board) {
+-  if (!board || typeof board.previewControlledEdit !== 'function') {
+-    throw new Error('INVALID_TRANSACTION_PORT');
+-  }
+-}
+-
+-/**
+- * Create a manual part using interaction defaults ONLY when depthM/color are omitted.
+- * Explicit player values are never overwritten by material defaults.
+- */
+-export function createPartWithOptionalDefaults(board, rawSpec, opts = {}) {
+-  assertTxPort(board);
+-  if (!rawSpec || typeof rawSpec !== 'object' || Array.isArray(rawSpec)) {
+-    throw new Error('INVALID_SPEC');
+-  }
+-  const role = rawSpec.role ?? 'concrete';
+-  assertRole(role);
+-  const spec = { ...rawSpec, role };
+-  if (spec.depthM === undefined) {
+-    spec.depthM = DEFAULT_ROLE_THICKNESS_M[role] ?? 0.2;
+-  }
+-  if (spec.color === undefined) {
+-    spec.color = DEFAULT_ROLE_COLOR[role] ?? 0x9aa2aa;
+-  }
+-  assertDepthM(spec.depthM);
+-  assertColor(spec.color);
+-  return board.create(spec, opts);
+-}
+-
+-/**
+- * Preview a material role/color change on an existing member without changing geometry.
+- * Position, poly, z, origin, yaw, lod, seedVal, and id remain bit-for-bit identical.
+- */
+-export function previewMaterialChange(board, id, change = {}, opts = {}) {
+-  assertTxPort(board);
+-  if (!change || typeof change !== 'object' || Array.isArray(change)) {
+-    throw new Error('INVALID_MATERIAL_CHANGE');
+-  }
+-  assertAllowedFields(change, MATERIAL_CHANGE_FIELDS, 'UNKNOWN_MATERIAL_FIELD');
+-  const { role, color } = change;
+-  if (role === undefined && color === undefined) {
+-    throw new Error('EMPTY_MATERIAL_CHANGE');
+-  }
+-  if (role !== undefined) assertRole(role);
+-  if (color !== undefined) assertColor(color);
+-  const { expectedRevision, expectedVersion } = opts;
+-  return board.previewControlledEdit(id, {
+-    op: 'set_material',
+-    expectedRevision,
+-    expectedVersion,
+-    transform: (part) => {
+-      const nextRole = role ?? part.role;
+-      const nextColor = color !== undefined
+-        ? color
+-        : (role !== undefined && role !== part.role && DEFAULT_ROLE_COLOR[role] !== undefined
+-          ? DEFAULT_ROLE_COLOR[role]
+-          : part.color);
+-      return {
+-        ...part,
+-        role: nextRole,
+-        color: nextColor,
+-      };
+-    },
+-  });
+-}
+-
+-export function applyMaterialChange(board, id, change, opts) {
+-  return previewMaterialChange(board, id, change, opts).commit();
+-}
+-
+-/**
+- * Preview an independent geometric thickness change on an existing member.
+- * Preserves role, color, lod, seedVal, and id bit-for-bit.
+- */
+-export function previewThicknessChange(board, id, change = {}, opts = {}) {
+-  assertTxPort(board);
+-  if (!change || typeof change !== 'object' || Array.isArray(change)) {
+-    throw new Error('INVALID_THICKNESS_CHANGE');
+-  }
+-  assertAllowedFields(change, THICKNESS_CHANGE_FIELDS, 'UNKNOWN_THICKNESS_FIELD');
+-  const { depthM, anchor = 'center' } = change;
+-  assertDepthM(depthM);
+-  assertAnchor(anchor);
+-  const { expectedRevision, expectedVersion } = opts;
+-  return board.previewControlledEdit(id, {
+-    op: 'set_thickness',
+-    expectedRevision,
+-    expectedVersion,
+-    transform: (part) => {
+-      const curDepth = part.z[1] - part.z[0];
+-      const deltaM = depthM - curDepth;
+-      const resized = resizeManualMemberAxis(part, { axis: 'z', deltaM, anchor });
+-      return {
+-        ...resized,
+-        role: part.role,
+-        color: part.color,
+-      };
+-    },
+-  });
+-}
+-
+-export function applyThicknessChange(board, id, change, opts) {
+-  return previewThicknessChange(board, id, change, opts).commit();
+-}
+diff --git b/research/vw_659/test_vw659.mjs a/research/vw_659/test_vw659.mjs
+deleted file mode 100644
+index bca36fa..0000000
+--- b/research/vw_659/test_vw659.mjs
++++ /dev/null
+@@ -1,247 +0,0 @@
+-// VW-659 standalone verification test suite.
+-// Uses real ManualPartTransactionPort, bakeSector, and CITY_ROLE_SEM.
+-import test from 'node:test';
+-import assert from 'node:assert/strict';
+-import { CITY_ROLE_SEM } from '../../web/tw-buildings/city/palette.mjs';
+-import { ManualPartTransactionPort } from '../vw_636/manualPartTransaction.mjs';
+-import {
+-  DEFAULT_ROLE_COLOR,
+-  DEFAULT_ROLE_THICKNESS_M,
+-  createPartWithOptionalDefaults,
+-  previewMaterialChange,
+-  applyMaterialChange,
+-  previewThicknessChange,
+-  applyThicknessChange,
+-} from './manualMaterialThicknessConsumer.mjs';
+-
+-function snapshotBuffers(board) {
+-  const baked = board.bake();
+-  try {
+-    const out = {};
+-    for (const name of ['position', 'normal', 'aCol', 'aUv', 'aSem']) {
+-      out[name] = new Float32Array(baked.geometry.getAttribute(name).array);
+-    }
+-    const idx = baked.geometry.getIndex();
+-    out.index = new Uint32Array(idx.array);
+-    out.memberMetaCount = baked.memberMeta?.length ?? 0;
+-    return out;
+-  } finally {
+-    baked.geometry.dispose();
+-  }
+-}
+-
+-function assertTypedEqual(a, b, label) {
+-  assert.equal(a.length, b.length, `${label} length mismatch`);
+-  for (let i = 0; i < a.length; i++) {
+-    assert.equal(a[i], b[i], `${label}[${i}] mismatch: ${a[i]} !== ${b[i]}`);
+-  }
+-}
+-
+-function assertTypedDiffers(a, b, label) {
+-  assert.equal(a.length, b.length, `${label} length mismatch`);
+-  let diffs = 0;
+-  for (let i = 0; i < a.length; i++) {
+-    if (a[i] !== b[i]) diffs++;
+-  }
+-  assert.ok(diffs > 0, `${label} expected to differ`);
+-  return diffs;
+-}
+-
+-test('VW-659: explicit thickness overrides defaults; defaults only apply when omitted', () => {
+-  const board = new ManualPartTransactionPort('m');
+-  // Explicit 0.60m wood and 0.02m concrete (both rotated 30 deg, 2m x 3m)
+-  const yaw = Math.PI / 6;
+-  const rWood = createPartWithOptionalDefaults(board, {
+-    id: 'm/wood_thick', role: 'wood', widthM: 2, height: 3, depthM: 0.6, yawRad: yaw, origin: [0, 0],
+-  });
+-  const rConc = createPartWithOptionalDefaults(board, {
+-    id: 'm/conc_thin', role: 'concrete', widthM: 2, height: 3, depthM: 0.02, yawRad: yaw, origin: [5, 0],
+-  });
+-  const rDef = createPartWithOptionalDefaults(board, {
+-    id: 'm/wood_def', role: 'wood', widthM: 2, height: 3, yawRad: 0, origin: [10, 0],
+-  });
+-  assert.ok(Math.abs((rWood.part.z[1] - rWood.part.z[0]) - 0.6) < 1e-12);
+-  assert.ok(Math.abs((rConc.part.z[1] - rConc.part.z[0]) - 0.02) < 1e-12);
+-  assert.ok(Math.abs((rDef.part.z[1] - rDef.part.z[0]) - DEFAULT_ROLE_THICKNESS_M.wood) < 1e-12);
+-  assert.equal(rDef.part.color, DEFAULT_ROLE_COLOR.wood);
+-});
+-
+-test('VW-659: material change updates aCol/aSem only; position/normal/index invariant', () => {
+-  const board = new ManualPartTransactionPort('m');
+-  const yaw = Math.PI / 6;
+-  const rA = createPartWithOptionalDefaults(board, {
+-    id: 'm/wall', role: 'wood', widthM: 2, height: 3, depthM: 0.02, yawRad: yaw, origin: [1, 2],
+-  });
+-  const rNeighbor = createPartWithOptionalDefaults(board, {
+-    id: 'm/keep', role: 'metal', widthM: 1, height: 2, depthM: 0.1, yawRad: 0, origin: [8, 0],
+-  });
+-  const before = snapshotBuffers(board);
+-  const neighborBefore = board.get('m/keep').part.z;
+-  const updated = applyMaterialChange(
+-    board,
+-    'm/wall',
+-    { role: 'concrete', color: 0x8a929a },
+-    { expectedRevision: board.revision, expectedVersion: rA.version },
+-  );
+-  const after = snapshotBuffers(board);
+-  assert.equal(updated.id, rA.id);
+-  assert.equal(updated.sourceId, rA.sourceId);
+-  assert.equal(updated.generation, rA.generation);
+-  assert.equal(updated.part.role, 'concrete');
+-  assert.ok(Math.abs((updated.part.z[1] - updated.part.z[0]) - 0.02) < 1e-12);
+-  assertTypedEqual(before.position, after.position, 'position');
+-  assertTypedEqual(before.normal, after.normal, 'normal');
+-  assertTypedEqual(before.index, after.index, 'index');
+-  assertTypedDiffers(before.aCol, after.aCol, 'aCol');
+-  assertTypedDiffers(before.aSem, after.aSem, 'aSem');
+-  assert.deepEqual(board.get('m/keep').part.z, neighborBefore);
+-  assert.equal(board.get('m/keep').version, rNeighbor.version);
+-});
+-
+-test('VW-659: thickness change updates position/z only; preserves role/color and anchors', () => {
+-  const board = new ManualPartTransactionPort('m');
+-  const r0 = createPartWithOptionalDefaults(board, {
+-    id: 'm/panel', role: 'wood', color: 0x7a5533, widthM: 2, height: 3, depthM: 0.02,
+-    yawRad: Math.PI / 6, origin: [0, 0],
+-  });
+-  const z0Before = r0.part.z[0];
+-  const before = snapshotBuffers(board);
+-
+-  // Min anchor keeps z[0] fixed
+-  const rMin = applyThicknessChange(
+-    board, 'm/panel', { depthM: 0.6, anchor: 'min' },
+-    { expectedRevision: board.revision, expectedVersion: r0.version },
+-  );
+-  assert.equal(rMin.part.role, 'wood');
+-  assert.equal(rMin.part.color, 0x7a5533);
+-  assert.ok(Math.abs(rMin.part.z[0] - z0Before) < 1e-12);
+-  assert.ok(Math.abs((rMin.part.z[1] - rMin.part.z[0]) - 0.6) < 1e-12);
+-  const afterMin = snapshotBuffers(board);
+-  assertTypedDiffers(before.position, afterMin.position, 'position');
+-  assertTypedEqual(before.aSem, afterMin.aSem, 'aSem');
+-
+-  // Undo restores exact 6 buffers
+-  const entry = board.undo();
+-  assert.ok(entry);
+-  const restored = snapshotBuffers(board);
+-  assertTypedEqual(before.position, restored.position, 'undo position');
+-  assertTypedEqual(before.normal, restored.normal, 'undo normal');
+-  assertTypedEqual(before.aCol, restored.aCol, 'undo aCol');
+-  assertTypedEqual(before.aUv, restored.aUv, 'undo aUv');
+-  assertTypedEqual(before.aSem, restored.aSem, 'undo aSem');
+-  assertTypedEqual(before.index, restored.index, 'undo index');
+-});
+-
+-test('VW-659: order commutativity (material then thickness === thickness then material)', () => {
+-  const b1 = new ManualPartTransactionPort('m');
+-  const b2 = new ManualPartTransactionPort('m');
+-  const spec = { id: 'm/p', role: 'wood', widthM: 2, height: 3, depthM: 0.02, yawRad: Math.PI / 6, origin: [2, 3] };
+-  const r1 = createPartWithOptionalDefaults(b1, spec);
+-  const r2 = createPartWithOptionalDefaults(b2, spec);
+-
+-  // Order 1: material -> thickness
+-  const r1a = applyMaterialChange(b1, 'm/p', { role: 'concrete', color: 0x99a0a8 },
+-    { expectedRevision: b1.revision, expectedVersion: r1.version });
+-  const r1b = applyThicknessChange(b1, 'm/p', { depthM: 0.6, anchor: 'center' },
+-    { expectedRevision: b1.revision, expectedVersion: r1a.version });
+-
+-  // Order 2: thickness -> material
+-  const r2a = applyThicknessChange(b2, 'm/p', { depthM: 0.6, anchor: 'center' },
+-    { expectedRevision: b2.revision, expectedVersion: r2.version });
+-  const r2b = applyMaterialChange(b2, 'm/p', { role: 'concrete', color: 0x99a0a8 },
+-    { expectedRevision: b2.revision, expectedVersion: r2a.version });
+-
+-  assert.equal(r1b.part.role, r2b.part.role);
+-  assert.equal(r1b.part.color, r2b.part.color);
+-  assert.deepEqual(r1b.part.z, r2b.part.z);
+-  const s1 = snapshotBuffers(b1);
+-  const s2 = snapshotBuffers(b2);
+-  for (const k of ['position', 'normal', 'aCol', 'aUv', 'aSem', 'index']) {
+-    assertTypedEqual(s1[k], s2[k], `commute ${k}`);
+-  }
+-});
+-
+-test('VW-659: negative cases, preview cancel, stale revision/epoch, and rollback', () => {
+-  const board = new ManualPartTransactionPort('m');
+-  const r0 = createPartWithOptionalDefaults(board, {
+-    id: 'm/p', role: 'concrete', widthM: 2, height: 3, depthM: 0.2, yawRad: 0, origin: [0, 0],
+-  });
+-  const rev0 = board.revision;
+-  const buf0 = snapshotBuffers(board);
+-
+-  // Negative 1: invalid role
+-  assert.throws(() => applyMaterialChange(board, 'm/p', { role: 'unobtanium' }, { expectedRevision: rev0 }), /UNKNOWN_ROLE/);
+-  // Negative 2: zero / negative / NaN / excessive thickness
+-  assert.throws(() => applyThicknessChange(board, 'm/p', { depthM: 0 }, { expectedRevision: rev0 }), /INVALID_THICKNESS/);
+-  assert.throws(() => applyThicknessChange(board, 'm/p', { depthM: -0.1 }, { expectedRevision: rev0 }), /INVALID_THICKNESS/);
+-  assert.throws(() => applyThicknessChange(board, 'm/p', { depthM: NaN }, { expectedRevision: rev0 }), /NON_FINITE_INPUT/);
+-  assert.throws(() => applyThicknessChange(board, 'm/p', { depthM: 5000 }, { expectedRevision: rev0 }), /INVALID_THICKNESS/);
+-  // Negative 3: invalid color / anchor / empty material change
+-  assert.throws(() => applyMaterialChange(board, 'm/p', { color: -1 }, { expectedRevision: rev0 }), /INVALID_COLOR/);
+-  assert.throws(() => applyMaterialChange(board, 'm/p', {}, { expectedRevision: rev0 }), /EMPTY_MATERIAL_CHANGE/);
+-  assert.throws(() => applyThicknessChange(board, 'm/p', { depthM: 0.3, anchor: 'max' }, { expectedRevision: rev0 }), /INVALID_ANCHOR/);
+-
+-  // Preview cancel does not mutate board
+-  const draft = previewThicknessChange(board, 'm/p', { depthM: 0.5, anchor: 'min' }, { expectedRevision: rev0 });
+-  draft.cancel();
+-  assert.throws(() => draft.commit(), /STALE_PREVIEW/);
+-  assert.equal(board.revision, rev0);
+-
+-  // Stale revision rejected
+-  const r1 = applyMaterialChange(board, 'm/p', { role: 'wood' },
+-    { expectedRevision: rev0, expectedVersion: r0.version });
+-  assert.throws(() => applyThicknessChange(board, 'm/p', { depthM: 0.4 },
+-    { expectedRevision: rev0, expectedVersion: r1.version }), /STALE_REVISION/);
+-
+-  // Stale restored version without expectedRevision rejected
+-  board.undo();
+-  assert.throws(() => applyThicknessChange(board, 'm/p', { depthM: 0.4 },
+-    { expectedVersion: r0.version }), /STALE_VERSION:EXPECTED_REVISION_REQUIRED/);
+-
+-  // Buffers match original after undo
+-  const bufFinal = snapshotBuffers(board);
+-  for (const k of ['position', 'normal', 'aCol', 'aUv', 'aSem', 'index']) {
+-    assertTypedEqual(buf0[k], bufFinal[k], `rollback ${k}`);
+-  }
+-  // Confirm semantic value matches CITY_ROLE_SEM
+-  assert.equal(CITY_ROLE_SEM.wood, 13);
+-  assert.equal(CITY_ROLE_SEM.concrete, 0);
+-});
+-
+-test('VW-659-R2: reject cross-domain and unknown fields without mutating state or history', () => {
+-  const board = new ManualPartTransactionPort('m');
+-  const r0 = createPartWithOptionalDefaults(board, {
+-    id: 'm/panel', role: 'wood', widthM: 2, height: 3, depthM: 0.02, yawRad: 0, origin: [0, 0],
+-  });
+-  const rev0 = board.revision;
+-  const depth0 = board.historyDepth;
+-  const buf0 = snapshotBuffers(board);
+-
+-  // Dot's exact two mixed-field regressions:
+-  assert.throws(
+-    () => applyMaterialChange(board, 'm/panel', { role: 'concrete', depthM: 0.6 }, { expectedRevision: rev0, expectedVersion: r0.version }),
+-    /UNKNOWN_MATERIAL_FIELD:depthM/,
+-  );
+-  assert.throws(
+-    () => applyThicknessChange(board, 'm/panel', { depthM: 0.6, role: 'metal' }, { expectedRevision: rev0, expectedVersion: r0.version }),
+-    /UNKNOWN_THICKNESS_FIELD:role/,
+-  );
+-  assert.throws(
+-    () => previewMaterialChange(board, 'm/panel', { color: 0x112233, anchor: 'min' }, { expectedRevision: rev0 }),
+-    /UNKNOWN_MATERIAL_FIELD:anchor/,
+-  );
+-  assert.throws(
+-    () => previewThicknessChange(board, 'm/panel', { depthM: 0.3, bogus: 1 }, { expectedRevision: rev0 }),
+-    /UNKNOWN_THICKNESS_FIELD:bogus/,
+-  );
+-
+-  assert.equal(board.revision, rev0);
+-  assert.equal(board.historyDepth, depth0);
+-  assert.equal(board.get('m/panel').version, r0.version);
+-  assert.equal(board.get('m/panel').part.role, 'wood');
+-  assert.ok(Math.abs((board.get('m/panel').part.z[1] - board.get('m/panel').part.z[0]) - 0.02) < 1e-12);
+-  const bufAfter = snapshotBuffers(board);
+-  for (const k of ['position', 'normal', 'aCol', 'aUv', 'aSem', 'index']) {
+-    assertTypedEqual(buf0[k], bufAfter[k], `rejected ${k}`);
+-  }
+-});
