@@ -1,0 +1,671 @@
+diff --git b/docs/RESEARCH_TOOL_INDEX.md a/docs/RESEARCH_TOOL_INDEX.md
+index b1f4aceb6699c09aca4787d8b3f195c5caed1cba..98916719de3863c82053e1662491ea1c685daf5b 100644
+--- b/docs/RESEARCH_TOOL_INDEX.md
++++ a/docs/RESEARCH_TOOL_INDEX.md
+@@ -108,7 +108,6 @@ node --test tools/tests/VW-162-art-acceptance.test.mjs
+ | 需求 | 当前入口/资料 | 避免误用 |
+ | --- | --- | --- |
+ | 建筑造型、finish 与连续都市街景 | [TW预览](../web/tw-buildings/README.md)、[真实构件预览](../web/tw-buildings/form/README.md)、[finish](../web/tw-buildings/finish/README.md)、[city](../web/tw-buildings/city/README.md) | DISPLAY_ONLY，分别对应 /tw-buildings/、/tw-buildings/form/、/tw-buildings/finish/、/tw-buildings/city/，不是实战入口。 |
+-| VW-576/577 主立面开间规划 | [规划](../research/preview/layout_edit/layout.mjs) · [会话](../research/preview/layout_edit/session.mjs) · [示例](../research/preview/layout_edit/example.mjs) | OFFLINE_PREP 候选，前置索引树 `1c5cb7d9`。仓根执行 `node --no-warnings --loader ./tools/vw138_three_loader.mjs research/preview/layout_edit/test.mjs`。HOST_CURRENT 正面角柱外缘定宽，定数等距，软偏好按序试配，锁定与历史仅限规划。生成器写回、像素、GPU、实战和旧 425/R3 WAIT。整片逆补丁回退。 |
+ | VW-568 同源静态配色对照 | [独立实例](../research/preview/instance_appearance/instance.mjs) · [离线复验](../research/preview/instance_appearance/test.mjs) | DISPLAY_ONLY 候选，前置索引树 `5eeaca23`。仓根执行 `node --no-warnings --loader ./tools/vw138_three_loader.mjs research/preview/instance_appearance/test.mjs`。HOST_CURRENT 子视图用 B 组编辑，独立 CPU Mesh 快照与七缓冲，关闭实例后仍须归还借阅。底模共享、同帧像素、GPU、实战 WAIT。整片逆补丁回退。 |
+ | 都市展示构件ID与移除证据 | [VW-138/143 显示适配](VW-138-143-DISPLAY-ADAPTER.md)、[适配工具](../tools/vw138143_city_adapter.mjs)、[测试](../tools/vw138143_city_adapter.test.mjs) | DISPLAY_ONLY，CPU射线不证明实际像素、碰撞或破口。 |
+ | 建筑样板与后端兼容、破碎及支撑 | [VW-140 几何QA](VW-140-independent-geometry-qa.md)、[VW-141独立审查](VW-141-independent-review.md)、[VW-142支撑缓存](VW-142-independent-review.md) | PARTIAL/研究，具体否决和边界见文档。不得把原型变成正式物理合同。 |
+diff --git b/research/preview/layout_edit/example.mjs a/research/preview/layout_edit/example.mjs
+deleted file mode 100644
+index 65e5506671cfe22b5deb3f440fc1bf4b77d8ee39..0000000000000000000000000000000000000000
+--- b/research/preview/layout_edit/example.mjs
++++ /dev/null
+@@ -1,50 +0,0 @@
+-// Text guide only. No draw, buffer writes or generation overrides.
+-import { createPreview, plannedRecipe } from '../preview.mjs';
+-import { openLayout } from './session.mjs';
+-
+-const [seed=11,count=5,left=1.25,right=.5] = process.argv.slice(2).map(Number);
+-const preview = createPreview();
+-function take(result) {
+-  if (!result.ok) throw Error(result.reason);
+-  return result.state;
+-}
+-function show(label,s) {
+-  const {frame,values:v,bays} = s.pending?.plan??s.plan;
+-  const ruler = Array(72).fill('·');
+-  for (const {index,start,end} of bays) {
+-    const col = x=>Math.round(72*(x-frame.x0)/v.totalWidth);
+-    ruler.fill(index%2?'░':'▓',col(start),col(end));
+-  }
+-  const f = n=>n.toFixed(4);
+-  console.log(label,'v'+s.version,frame.buildingId,frame.face,'PLAN_ONLY');
+-  console.log('|'+ruler.join('')+'|');
+-  console.log(f(v.leftMargin),' + ',v.bayCount,'×',f(v.bayWidth),' + ',f(v.rightMargin),' = ',f(v.totalWidth));
+-  console.log('Local X [start, center, end]',bays.map(b=>[b.start,b.center,b.end].map(f).join(' / ')).join('   '));
+-}
+-try {
+-  const loaded = preview.load(plannedRecipe(seed).json,'all');
+-  if (!loaded.ok) throw Error(loaded.code);
+-  const {bridge,recipe:{lotId:id}} = loaded;
+-  const session = openLayout(bridge,id,bridge.getRecord(id));
+-  const request = {bayCount:count,required:[
+-    {key:'leftMargin',op:'==',value:left},{key:'rightMargin',op:'==',value:right}
+-  ],soft:[{key:'rightMargin',value:left,weight:1}]};
+-  const initial = session.read();
+-  show('Initial',initial);
+-  const candidate = take(session.preview(initial,request));
+-  show('Preview',candidate);
+-  console.log('Dropped',candidate.pending.droppedSoft);
+-  const back = take(session.cancel(candidate));
+-  show('Canceled',back);
+-  const next = take(session.preview(back,request));
+-  if (Object.keys(next.plan.values).some(k=>next.plan.values[k]!==next.pending.plan.values[k])) {
+-    const saved = take(session.confirm(next));
+-    show('Confirmed',saved);
+-    const locked = take(session.lock(saved,'leftMargin'));
+-    console.log('Left margin locked',locked.locks);
+-    const unlocked = take(session.unlock(locked,'leftMargin'));
+-    const undo = take(session.undo(unlocked));
+-    show('Undone',undo);
+-    show('Redone',take(session.redo(undo)));
+-  } else take(session.cancel(next));
+-} finally { preview.dispose(); }
+diff --git b/research/preview/layout_edit/layout.mjs a/research/preview/layout_edit/layout.mjs
+deleted file mode 100644
+index 5da8ce34baf45e1d208986bbba5e8278809af6a4..0000000000000000000000000000000000000000
+--- b/research/preview/layout_edit/layout.mjs
++++ /dev/null
+@@ -1,95 +0,0 @@
+-// VW-576. One equal-pitch row, fixed envelope and count. No geometry writes.
+-const fields = ['leftMargin','rightMargin','bayWidth'];
+-const keys = ['totalWidth','bayCount',...fields];
+-const freeze = Object.freeze;
+-const fail = reason => ({ok:false,reason});
+-const eq = (key,value) => ({key,value,op:'=='});
+-const clamp = (x,[lo,hi]) => Math.max(lo,Math.min(hi,x));
+-const match = (x,op,y) => op==='==' ? x===y : op==='>=' ? x>=y : x<=y;
+-
+-export function plain(o,allowed) {
+-  return !!o && typeof o==='object' && Object.getPrototypeOf(o)===Object.prototype &&
+-    Reflect.ownKeys(o).every(k=>allowed.includes(k) && Object.prototype.propertyIsEnumerable.call(o,k) && Object.hasOwn(Object.getOwnPropertyDescriptor(o,k),'value'));
+-}
+-
+-// A proposal may have free variables. Imported states must already be complete.
+-export function validateLayout(v) {
+-  if (!plain(v,keys) || !keys.every(k=>Object.hasOwn(v,k) && Number.isFinite(v[k]))) return fail('INVALID_LAYOUT');
+-  const {totalWidth:w,bayCount:n,leftMargin:l,rightMargin:r,bayWidth:b} = v;
+-  if (!(w>0 && Number.isSafeInteger(n) && n>0 && l>=0 && r>=0 && b>0)) return fail('INVALID_DOMAIN');
+-  if (n>4096) return fail('PLAN_LIMIT');
+-  const error = l+r+n*b-w;
+-  if (!(l+r<w && Math.abs(error)<=8*Number.EPSILON*w)) return fail('WIDTH_CONFLICT');
+-  // Check the actual displayed coordinate system too. Reject a collapsed pitch.
+-  let x = l-w/2;
+-  for (let i=1;i<=n;i++) {
+-    const next = i===n ? w/2-r : l-w/2+i*b;
+-    if (!(next>x) || !(x+b/2>x && x+b/2<next)) return fail('INSUFFICIENT_PRECISION');
+-    x = next;
+-  }
+-  return {ok:true};
+-}
+-
+-// Intersect scalar intervals first. Fill with pitch up to its ceiling, then
+-// right margin, then left. There is just one coupled equation, all signs +.
+-function fit(w,n,rules) {
+-  const bounds = Object.fromEntries(fields.map(k=>[k,[0,w]]));
+-  for (const {key,op,value} of rules) {
+-    if (key==='totalWidth' || key==='bayCount') {
+-      if (!match(key==='totalWidth'?w:n,op,value)) return fail('FIXED_CONFLICT:'+key);
+-      continue;
+-    }
+-    const range = bounds[key];
+-    if (op!=='<=') range[0] = Math.max(range[0],value);
+-    if (op!=='>=') range[1] = Math.min(range[1],value);
+-    if (range[0]>range[1]) return fail('REQUIRED_CONFLICT:'+key);
+-  }
+-  const {leftMargin:L,rightMargin:R,bayWidth:B} = bounds;
+-  if (L[0]+R[0]>=w || B[1]<=0) return fail('WIDTH_CONFLICT');
+-  const b = clamp((w-L[0]-R[0])/n,B);
+-  const r = b===B[1] ? clamp(w-L[0]-n*b,R) : R[0];
+-  const l = r===R[1] ? clamp(w-r-n*b,L) : L[0];
+-  if (b>0 && l+r>=w) return fail('INSUFFICIENT_PRECISION');
+-  const values = freeze({totalWidth:w,bayCount:n,leftMargin:l,rightMargin:r,bayWidth:b});
+-  const check = validateLayout(values);
+-  return check.ok ? {ok:true,values} : check;
+-}
+-
+-export function solveLinearLayout(totalWidth,request) {
+-  if (!plain(request,['bayCount','required','soft'])) return fail('INVALID_REQUEST');
+-  const {bayCount,required=[],soft=[]} = request;
+-  if (!Number.isFinite(totalWidth) || totalWidth<=0) return fail('INVALID_WIDTH');
+-  if (!Number.isSafeInteger(bayCount) || bayCount<=0) return fail('INVALID_COUNT');
+-  if (bayCount>4096) return fail('PLAN_LIMIT');
+-  if (!Array.isArray(required) || !Array.isArray(soft)) return fail('INVALID_CONSTRAINT_LIST');
+-  const valid = (c,extra) => plain(c,['key','value',extra]) && keys.includes(c.key) && Number.isFinite(c.value);
+-  const hard = [];
+-  for (const c of required) {
+-    if (!valid(c,'op') || !['==','>=','<='].includes(c.op)) return fail('INVALID_REQUIRED');
+-    hard.push({key:c.key,value:c.value,op:c.op});
+-  }
+-  const prefs = [];
+-  for (const s of soft) {
+-    if (!valid(s,'weight') || (Object.hasOwn(s,'weight') && (!Number.isFinite(s.weight) || s.weight<0))) {
+-      return fail('INVALID_SOFT');
+-    }
+-    prefs.push(freeze({key:s.key,value:s.value,weight:s.weight??1,index:prefs.length}));
+-  }
+-  const fitRow = rules => fit(totalWidth,bayCount,rules);
+-  let result = fitRow(hard);
+-  if (!result.ok) return result;
+-  const accepted = [...hard], appliedSoft = [], droppedSoft = [];
+-  for (const pref of prefs.sort((a,b)=>b.weight-a.weight || a.index-b.index)) {
+-    const rule = eq(pref.key,pref.value);
+-    const next = fitRow([...accepted,rule]);
+-    if (!next.ok) {
+-      const alone = fitRow([...hard,rule]);
+-      droppedSoft.push(freeze({...pref,reason:alone.ok?'SUPERSEDED_BY_SOFT':'VIOLATES_REQUIRED',detail:next.reason}));
+-      continue;
+-    }
+-    accepted.push(rule);
+-    appliedSoft.push(pref);
+-    result = next;
+-  }
+-  return freeze({...result,appliedSoft:freeze(appliedSoft),droppedSoft:freeze(droppedSoft)});
+-}
+diff --git b/research/preview/layout_edit/session.mjs a/research/preview/layout_edit/session.mjs
+deleted file mode 100644
+index 1269a4b8dee223af40a2b73db1b05e990d861790..0000000000000000000000000000000000000000
+--- b/research/preview/layout_edit/session.mjs
++++ /dev/null
+@@ -1,141 +0,0 @@
+-// VW-577. A planning session owns its history only. The host stays read-only.
+-import { isMemberBridge } from '../vw573_member_bridge/member_bridge.mjs';
+-import { createEditHistoryCursor } from '../appearance_history/history_cursor.mjs';
+-import { localToWorld } from '../../../web/tw-buildings/city/grammar.mjs';
+-import { plain, solveLinearLayout, validateLayout } from './layout.mjs';
+-
+-const freeze = Object.freeze;
+-const fields = ['bayCount','leftMargin','rightMargin','bayWidth'];
+-const eq = (key,value) => ({key,op:'==',value});
+-const same = (a,b) => fields.every(k=>a[k]===b[k]);
+-
+-// See grammar.buildFacade('front', ..., 'main'). Read tagged source parts
+-// even if the draw LOD hides the macro pilasters. Never infer from a lot.
+-function front(a,record) {
+-  const {parts} = record.building, id = a.lotId;
+-  const main = parts.filter((p,i)=>{
+-    const tag = record.tags[i];
+-    return tag.tier==='main' && tag.facadeName==='front' && tag.memberId===p.id;
+-  });
+-  const corner = side => main.find(p=>p.id===id+'/main/front/corner'+side);
+-  const left = corner('L'), right = corner('R');
+-  if (!left || !right) throw Error('UNSUPPORTED_FRONT');
+-  const x0 = left.poly[0][0], x1 = right.poly[1][0], z = left.z[1];
+-  const w = x1-x0, y = left.poly[0][1], {origin,yaw} = left;
+-  if (w!==a.width || x0!==-w/2 || z!==a.depth/2 || right.z[1]!==z ||
+-      right.yaw!==yaw || right.origin.some((v,i)=>v!==origin[i])) throw Error('FRONT_MISMATCH');
+-  const panes = main.filter(p=>p.id.startsWith(id+'/gf/front/glass'));
+-  if (!panes.length || panes.some((p,i)=>p.id!==id+'/gf/front/glass'+i)) throw Error('UNSUPPORTED_ROW');
+-  const leftMargin = left.poly[1][0]-x0, rightMargin = x1-right.poly[0][0];
+-  const initial = {totalWidth:w,leftMargin,rightMargin,bayCount:panes.length,
+-    bayWidth:(w-leftMargin-rightMargin)/panes.length};
+-  const frame = freeze({buildingId:id,seed:a.seed,lod:a.lod,objectRev:a.objectRev,geomRev:a.geomRev,
+-    sourceVersion:a.sourceVersion,face:'main/front',left:left.id,right:right.id,
+-    x0,x1,y,z,origin:freeze([...origin]),yaw});
+-  return {initial,frame};
+-}
+-
+-function plan(frame,values) {
+-  const {leftMargin:l,rightMargin:r,bayCount:n,bayWidth:b} = values;
+-  const edge = i => i===n ? frame.x1-r : frame.x0+l+i*b;
+-  const bays = Array.from({length:n},(_,i)=>{
+-    const start = edge(i), end = edge(i+1), center = start+b/2;
+-    return freeze({index:i,start,end,center,width:b,
+-      worldBase:freeze(localToWorld(frame.origin,frame.yaw,center,frame.y,frame.z))});
+-  });
+-  return freeze({kind:'PLAN_ONLY',writeback:'UNSUPPORTED',frame,values,bays:freeze(bays)});
+-}
+-
+-export function openLayout(bridge,id,record,initial) {
+-  if (!isMemberBridge(bridge)) throw Error('FOREIGN_BRIDGE');
+-  const source = bridge.semanticSource(id,record);
+-  const row = front(source.audit(),record);
+-  const v = initial===undefined ? row.initial : initial;
+-  const check = validateLayout(v);
+-  if (!check.ok) throw Error(check.reason);
+-  if (v.totalWidth!==row.initial.totalWidth) throw Error('FOREIGN_WIDTH');
+-  const start = plan(row.frame,freeze({...v}));
+-  let history = createEditHistoryCursor(), version = 0, state, busy = false;
+-  const locks = new Set();
+-  function publish(pending=null) {
+-    state = freeze({version:version++,plan:history.previous??start,pending,locks:freeze([...locks]),
+-      cursor:history.cursor,length:history.length});
+-    return {ok:true,state};
+-  }
+-  publish();
+-  function reject(reason) { return {ok:false,reason,state}; }
+-  function run(expected,action) {
+-    source.audit();
+-    if (busy) return reject('BUSY');
+-    if (state!==expected) return reject('STALE_VERSION');
+-    busy = true;
+-    try { return action(); } finally { busy = false; }
+-  }
+-  function preview(expected,request) {
+-    return run(expected,()=>{
+-      // A fresh invalid drag withdraws its predecessor, never an older client's command.
+-      function invalid(reason) {
+-        if (state.pending) publish();
+-        return reject(reason);
+-      }
+-      if (!plain(request,['bayCount','required','soft'])) return invalid('INVALID_REQUEST');
+-      const {bayCount,required=[],soft=[]} = request;
+-      if (!Array.isArray(required)) return invalid('INVALID_CONSTRAINT_LIST');
+-      const v = state.plan.values;
+-      const hard = [...required,...Array.from(locks,k=>eq(k,v[k]))];
+-      let solved = solveLinearLayout(v.totalWidth,{bayCount,required:hard,soft});
+-      source.audit();
+-      if (!solved.ok) return invalid(solved.reason);
+-      // Keep existing margins when possible, below every explicit preference.
+-      const pins = [...hard,...solved.appliedSoft.map(c=>eq(c.key,c.value))];
+-      for (const k of ['leftMargin','rightMargin']) {
+-        const stay = eq(k,v[k]);
+-        const next = solveLinearLayout(v.totalWidth,{bayCount,required:[...pins,stay]});
+-        if (next.ok) {
+-          pins.push(stay);
+-          solved = {...solved,values:next.values};
+-        }
+-      }
+-      const {values,appliedSoft,droppedSoft} = solved;
+-      return publish(freeze({plan:plan(row.frame,values),appliedSoft,droppedSoft}));
+-    });
+-  }
+-  function move(expected,op) {
+-    return run(expected,()=>{
+-      if (state.pending) return reject('PENDING');
+-      const next = history[op]();
+-      if (!next) return reject(op==='undo'?'EMPTY_UNDO':'EMPTY_REDO');
+-      const target = next.previous??start;
+-      for (const k of locks) {
+-        if (target.values[k]!==state.plan.values[k]) return reject('LOCKED_HISTORY_CONFLICT:'+k);
+-      }
+-      history = next;
+-      return publish();
+-    });
+-  }
+-  function setLock(expected,k,on) {
+-    return run(expected,()=>{
+-      if (!fields.includes(k)) return reject('UNKNOWN_FIELD');
+-      if (on===locks.has(k)) return reject('UNCHANGED_LOCK');
+-      if (on) locks.add(k); else locks.delete(k);
+-      return publish();
+-    });
+-  }
+-  return freeze({
+-    read() { source.audit(); return state; },
+-    preview,
+-    confirm:expected=>run(expected,()=>{
+-      if (!state.pending) return reject('NO_PENDING');
+-      const target = state.pending.plan;
+-      if (same(target.values,state.plan.values)) return reject('NO_CHANGE');
+-      if (history.cursor>=63) return reject('HISTORY_LIMIT');
+-      history = history.apply(target);
+-      return publish();
+-    }),
+-    cancel:expected=>run(expected,()=>state.pending ? publish() : reject('NO_PENDING')),
+-    lock:(expected,k)=>setLock(expected,k,true),
+-    unlock:(expected,k)=>setLock(expected,k,false),
+-    undo:expected=>move(expected,'undo'),
+-    redo:expected=>move(expected,'redo'),
+-  });
+-}
+diff --git b/research/preview/layout_edit/test.mjs a/research/preview/layout_edit/test.mjs
+deleted file mode 100644
+index 90e407128394c4d7372f7ff94a2422a1d53e6918..0000000000000000000000000000000000000000
+--- b/research/preview/layout_edit/test.mjs
++++ /dev/null
+@@ -1,349 +0,0 @@
+-import assert from 'node:assert/strict';
+-import { REVISION } from 'three';
+-import { createMemberBridge } from '../vw573_member_bridge/member_bridge.mjs';
+-import { createPreview, plannedRecipe } from '../preview.mjs';
+-import { generateBuilding } from '../../../web/tw-buildings/city/grammar.mjs';
+-import { solveLinearLayout as solve, validateLayout } from './layout.mjs';
+-import { openLayout } from './session.mjs';
+-
+-assert.equal(REVISION,'180');
+-const counts = {P:0,N:0,SP:0,SN:0,JP:0,JN:0};
+-function test(group,name,check) {
+-  check();
+-  counts[group]++;
+-  console.log(group,name);
+-}
+-function ok(r) { assert.equal(r.ok,true,r.reason); return r.state??r.values; }
+-function no(r,reason) { assert.equal(r.ok,false); assert.equal(r.reason,reason); }
+-function close(x,y,w) { assert.ok(Math.abs(x-y)<=16*Number.EPSILON*w,[x,y].join(' != ')); }
+-const rule = (key,value,op='==')=>({key,value,op});
+-const L='leftMargin', R='rightMargin', B='bayWidth', N='bayCount', W='totalWidth';
+-const request = (bayCount,...required)=>({bayCount,required});
+-const row = (...rules)=>solve(10,request(2,...rules));
+-const pref = (key,value,weight=1)=>({key,value,weight});
+-const style = (...soft)=>solve(10,{bayCount:2,soft});
+-test('P','zero margins',()=>assert.equal(ok(row()).bayWidth,5));
+-test('P','single bay',()=>assert.equal(ok(solve(10,request(1))).bayWidth,10));
+-test('P','pitch ceiling spills to right then left',()=>{
+-  assert.deepEqual(ok(row(rule(B,2,'<='),rule(R,3,'<='))),{totalWidth:10,bayCount:2,bayWidth:2,leftMargin:3,rightMargin:3});
+-});
+-test('P','bounds plus equality',()=>assert.equal(ok(row(rule(L,2,'>='),rule(R,1))).bayWidth,3.5));
+-test('P','redundant required equations',()=>assert.equal(ok(row(rule(B,3),rule(B,3),rule(W,10),rule(N,2))).rightMargin,4));
+-test('P','scale and decimal roundoff',()=>{
+-  for(const w of [.3,1e-100,1e100]) {
+-    const b = w===.3?.1:w/3;
+-    assert.equal(ok(solve(w,request(3,rule(B,b),rule(L,0),rule(R,0)))).bayWidth,b);
+-  }
+-});
+-test('P','priority across distinct variables',()=>{
+-  const r=style(pref(R,6),pref(L,5,2),pref(B,2,3));
+-  assert.equal(ok(r).leftMargin,5);
+-  assert.deepEqual(r.appliedSoft.map(s=>s.index),[2,1]);
+-  assert.equal(r.droppedSoft[0].reason,'SUPERSEDED_BY_SOFT');
+-});
+-test('P','stable ties',()=>assert.equal(ok(style(pref(L,3),pref(L,1))).leftMargin,3));
+-test('P','hard wins over style',()=>{
+-  const r=solve(10,{...request(2,rule(L,4,'>=')),soft:[pref(B,4,100)]});
+-  assert.equal(ok(r).leftMargin,4);
+-  assert.equal(r.droppedSoft[0].reason,'VIOLATES_REQUIRED');
+-});
+-test('P','integer interval sweep against independent existence inequalities',()=>{
+-  let trials=0;
+-  for(let w=1;w<=12;w++) for(let n=1;n<=5;n++) for(let l=0;l<5;l++)
+-    for(let r=0;r<5;r++) for(let b=1;b<=4;b++) {
+-      const rules = [[L,l],[R,r],[B,b]].flatMap(([key,x])=>[rule(key,x,'>='),rule(key,x+1,'<=')]);
+-      const result=solve(w,request(n,...rules));
+-      assert.equal(result.ok,l+r+n*b<=w && w<=l+r+2+n*(b+1));
+-      if (result.ok) {
+-        const v=result.values;
+-        close(v.leftMargin+v.rightMargin+n*v.bayWidth,w,w);
+-        for(const c of rules) assert.ok(c.op==='>='?v[c.key]>=c.value:v[c.key]<=c.value);
+-      }
+-      trials++;
+-    }
+-  console.log('interval trials',trials);
+-});
+-for (const [name,call,reason] of [
+-  ['missing count',()=>solve(10,{}),'INVALID_COUNT'],
+-  ['fractional count',()=>solve(10,request(2.5)),'INVALID_COUNT'],
+-  ['zero count',()=>solve(10,request(0)),'INVALID_COUNT'],
+-  ['over output limit',()=>solve(10,request(4097)),'PLAN_LIMIT'],
+-  ['infinite width',()=>solve(Infinity,request(1)),'INVALID_WIDTH'],
+-  ['negative margin',()=>row(rule(L,-1)),'REQUIRED_CONFLICT:'+L],
+-  ['zero pitch',()=>row(rule(B,0)),'WIDTH_CONFLICT'],
+-  ['overfull row',()=>row(rule(B,4),rule(R,3)),'WIDTH_CONFLICT'],
+-  ['underfull fixed row',()=>row(rule(B,1),rule(L,2),rule(R,3)),'WIDTH_CONFLICT'],
+-  ['margins exhaust span',()=>row(rule(L,6),rule(R,4)),'WIDTH_CONFLICT'],
+-  ['inconsistent interval',()=>row(rule(L,4,'>='),rule(L,3,'<=')),'REQUIRED_CONFLICT:'+L],
+-  ['tiny contradictory equalities',()=>row(rule(L,1),rule(L,1+Number.EPSILON)),'REQUIRED_CONFLICT:'+L],
+-  ['wrong count equation',()=>row(rule(N,1)),'FIXED_CONFLICT:'+N],
+-  ['unrepresentable coordinates',()=>row(rule(B,1e-30)),'INSUFFICIENT_PRECISION'],
+-  ['unknown key',()=>row(rule('depth',1)),'INVALID_REQUIRED'],
+-  ['invalid operator',()=>row(rule(B,1,'!=')),'INVALID_REQUIRED'],
+-  ['NaN',()=>row(rule(L,NaN)),'INVALID_REQUIRED'],
+-  ['missing value',()=>row({key:R,op:'==' }),'INVALID_REQUIRED'],
+-  ['bad priority',()=>style(pref(B,1,NaN)),'INVALID_SOFT'],
+-  ['sparse preference list',()=>solve(10,{bayCount:1,soft:Array(1)}),'INVALID_SOFT'],
+-  ['wrong list',()=>solve(10,{bayCount:1,required:null}),'INVALID_CONSTRAINT_LIST'],
+-]) test('N',name,()=>no(call(),reason));
+-
+-const loaded = createPreview(), recipe = plannedRecipe(11).json;
+-const {bridge,recipe:{lotId:id}} = loaded.load(recipe);
+-const rec=bridge.getRecord(id), open = initial=>openLayout(bridge,id,rec,initial);
+-const s=open(), a=s.read(), v=a.plan.values;
+-const change=request(5,rule(L,1.25),rule(R,.5));
+-const proposed=ok(s.preview(a,change));
+-test('SP','preview is separate',()=>{
+-  assert.equal(proposed.plan,a.plan);
+-  assert.equal(proposed.pending.plan.values.leftMargin,1.25);
+-  assert.equal(proposed.length,0);
+-});
+-test('SN','copied versions rejected',()=>no(s.confirm({...proposed}),'STALE_VERSION'));
+-test('SN','undo during preview',()=>no(s.undo(proposed),'PENDING'));
+-test('SN','cannot mutate plan',()=>assert.throws(()=>{proposed.pending.plan.bays[0].center=6;},TypeError));
+-const back=ok(s.cancel(proposed));
+-test('SP','cancel preserves exact plan',()=>assert.equal(back.plan,a.plan));
+-test('SN','canceled preview cannot commit',()=>no(s.confirm(proposed),'STALE_VERSION'));
+-test('SN','empty undo after cancel',()=>no(s.undo(back),'EMPTY_UNDO'));
+-const p=ok(s.preview(back,change));
+-const bad=s.preview(p,request(5,rule(L,-1)));
+-test('SN','invalid drag withdraws pending',()=>{
+-  no(bad,'REQUIRED_CONFLICT:'+L);
+-  assert.equal(s.read().pending,null);
+-  assert.equal(s.read().plan,a.plan);
+-  no(s.confirm(p),'STALE_VERSION');
+-});
+-const p2=ok(s.preview(s.read(),change)), lock=ok(s.lock(p2,L));
+-test('SN','lock expires preview',()=>{
+-  assert.equal(lock.pending,null);
+-  no(s.confirm(p2),'STALE_VERSION');
+-  no(s.preview(lock,change),'REQUIRED_CONFLICT:'+L);
+-});
+-test('SP','soft preference cannot force locked edit',()=>{
+-  const q=ok(s.preview(lock,{bayCount:5,soft:[pref(L,7)]}));
+-  assert.equal(q.pending.plan.values.leftMargin,v.leftMargin);
+-  assert.equal(q.pending.droppedSoft[0].reason,'VIOLATES_REQUIRED');
+-});
+-const unlocked=ok(s.unlock(s.read(),L));
+-test('SP','unlock clears pending',()=>assert.equal(unlocked.pending,null));
+-const fresh=ok(s.preview(unlocked,change)), saved=ok(s.confirm(fresh));
+-test('SP','confirm publishes exact preview',()=>assert.equal(saved.plan,fresh.pending.plan));
+-test('SN','repeated confirm',()=>no(s.confirm(fresh),'STALE_VERSION'));
+-test('SN','unknown lock',()=>no(s.lock(saved,'yaw'),'UNKNOWN_FIELD'));
+-const guarded=ok(s.lock(saved,L));
+-test('SN','locked undo stays put',()=>{
+-  no(s.undo(guarded),'LOCKED_HISTORY_CONFLICT:'+L);
+-  assert.equal(s.read(),guarded);
+-});
+-const undone=ok(s.undo(ok(s.unlock(guarded,L))));
+-test('SP','undo restores original plan',()=>assert.equal(undone.plan,a.plan));
+-const guard2=ok(s.lock(undone,B));
+-test('SN','locked redo stays put',()=>{
+-  no(s.redo(guard2),'LOCKED_HISTORY_CONFLICT:'+B);
+-  assert.equal(s.read(),guard2);
+-});
+-const redone=ok(s.redo(ok(s.unlock(guard2,B))));
+-test('SP','redo restores exact saved plan',()=>assert.equal(redone.plan,saved.plan));
+-test('SN','same values do not revive old version',()=>no(s.undo(saved),'STALE_VERSION'));
+-test('SP','new branch discards redo',()=>{
+-  const branch=ok(s.confirm(ok(s.preview(ok(s.undo(redone)),request(7)))));
+-  assert.equal(branch.length,1);
+-  no(s.redo(branch),'EMPTY_REDO');
+-});
+-test('SP','custom complete state has no aesthetic minimum',()=>{
+-  const custom={totalWidth:v.totalWidth,bayCount:1,bayWidth:v.totalWidth,leftMargin:0,rightMargin:0};
+-  assert.deepEqual(open(custom).read().plan.values,custom);
+-});
+-test('SN','missing rightMargin',()=>{
+-  const partial={...v}; delete partial.rightMargin;
+-  assert.throws(()=>open(partial),/INVALID_LAYOUT/);
+-});
+-test('SN','invalid initial geometry',()=>assert.throws(()=>open({...v,bayWidth:1}),/WIDTH_CONFLICT/));
+-test('SN','self consistent wrong building width',()=>assert.throws(()=>open({
+-  totalWidth:10,leftMargin:1,rightMargin:1,bayCount:2,bayWidth:4
+-}),/FOREIGN_WIDTH/));
+-test('SN','nonfinite or missing initial fields',()=>{
+-  for(const k of Object.keys(v)) {
+-    assert.throws(()=>open({...v,[k]:NaN}),/INVALID_LAYOUT/);
+-    const copy={...v}; delete copy[k];
+-    no(validateLayout(copy),'INVALID_LAYOUT');
+-  }
+-});
+-test('SN','count lock blocks change',()=>{
+-  const t=open();
+-  no(t.preview(ok(t.lock(t.read(),N)),change),'FIXED_CONFLICT:'+N);
+-});
+-test('SN','full history rejects without eviction',()=>{
+-  const t=open();
+-  for(let i=0;i<64;i++) ok(t.confirm(ok(t.preview(t.read(),request(5+i%2)))));
+-  const full=ok(t.preview(t.read(),request(9)));
+-  no(t.confirm(full),'HISTORY_LIMIT');
+-  assert.equal(t.read(),full);
+-  assert.equal(ok(t.undo(ok(t.cancel(full)))).cursor,62);
+-});
+-test('JN','reload invalidates session',()=>{
+-  loaded.load(recipe);
+-  assert.throws(()=>s.read(),/STALE_SOURCE/);
+-  loaded.dispose();
+-});
+-
+-function verify(plan,b) {
+-  const {frame:f,bays,values:v}=plan, w=b.spec.w;
+-  assert.equal(plan.writeback,'UNSUPPORTED');
+-  assert.equal(f.buildingId,b.id);
+-  assert.equal(v.totalWidth,w);
+-  close(v.leftMargin+v.rightMargin+v.bayCount*v.bayWidth,w,w);
+-  assert.equal(bays.length,v.bayCount);
+-  const left=b.parts.find(p=>p.id===b.id+'/main/front/cornerL');
+-  const right=b.parts.find(p=>p.id===b.id+'/main/front/cornerR');
+-  assert.equal(f.x0,left.poly[0][0]);
+-  assert.equal(f.x1,right.poly[1][0]);
+-  assert.equal(f.z,left.z[1]);
+-  assert.equal(f.y,left.poly[0][1]);
+-  const [ox,oz]=left.origin, co=Math.cos(left.yaw), si=Math.sin(left.yaw);
+-  for(const [i,bay] of bays.entries()) {
+-    const {start,end,center,worldBase:[x,y,z]}=bay;
+-    assert.ok(start<center && center<end);
+-    if(i) assert.equal(start,bays[i-1].end);
+-    close(start,-w/2+v.leftMargin+i*v.bayWidth,w);
+-    close(end-start,v.bayWidth,w);
+-    close(center,(start+end)/2,w);
+-    close((x-ox)*co-(z-oz)*si,center,w);
+-    close((x-ox)*si+(z-oz)*co,b.spec.d/2,w);
+-    assert.equal(y,f.y);
+-  }
+-  close(bays.at(-1).end,w/2-v.rightMargin,w);
+-}
+-const groups={JP:new Set(),JN:new Set()};
+-function joint(kind,name,fn) {
+-  fn();
+-  if(!groups[kind].has(name)) test(kind,name,()=>groups[kind].add(name));
+-}
+-const yes=(name,fn)=>joint('JP',name,fn), reject=(name,fn)=>joint('JN',name,fn);
+-for (const seed of [11,17,23]) {
+-  const root=createMemberBridge({seed,districtCount:2,lod:'macro'});
+-  const [first,second]=root.buildingIds;
+-  const peer=createMemberBridge({seed,districtCount:2,lod:'macro'});
+-  try {
+-    const firstRecord=root.getRecord(first), otherRecord=root.getRecord(second);
+-    reject('other building record',()=>assert.throws(()=>openLayout(root,first,otherRecord),/FOREIGN_RECORD/));
+-    reject('counterfeit bridge',()=>assert.throws(()=>openLayout({...root},first,firstRecord),/FOREIGN_BRIDGE/));
+-    reject('same seed independent host',()=>{
+-      const foreign=peer.getRecord(first);
+-      assert.equal(foreign.geomRev,firstRecord.geomRev);
+-      assert.throws(()=>openLayout(root,first,foreign),/FOREIGN_RECORD/);
+-    });
+-    reject('display-only replacement',()=>{
+-      const h=root.getHost(first), view=h.preview(firstRecord,firstRecord.building.parts.find(p=>p.id.endsWith('/lintel')));
+-      const display=root.consumeDisplay(view);
+-      try { assert.throws(()=>openLayout(display,view.display.id,firstRecord),/WAIT_INPUT/); }
+-      finally { display.dispose(); h.rollback(view); }
+-    });
+-    const t1=openLayout(root,first,firstRecord), t2=openLayout(root,second,otherRecord);
+-    const one=ok(t1.preview(t1.read(),change)), two=ok(t2.preview(t2.read(),change));
+-    reject('cross-building confirm',()=>{
+-      no(t2.confirm(one),'STALE_VERSION');
+-      assert.equal(t2.read(),two);
+-    });
+-    yes('second building pending survives first commit',()=>{
+-      ok(t1.confirm(one));
+-      assert.equal(t2.read(),two);
+-    });
+-    for(const id of root.buildingIds) {
+-      const host=root.getHost(id), r=host.current;
+-      const detail=root.previewCurrent(id,r,'detail');
+-      const independent=generateBuilding(r.lot,seed);
+-      const w=independent.spec.w;
+-      let reference;
+-      for(const b of [root,detail]) {
+-        const t=openLayout(b,id,r), start=t.read(), before=b.readBuffers(id).hashes;
+-        const semantic=b.semanticSource(id,r).audit();
+-        yes('initial frame and pitch from independent grammar',()=>{
+-          verify(start.plan,independent);
+-          const inner=w-2*Math.max(.42,Math.min(.85,.055*w));
+-          assert.equal(start.plan.values.bayCount,Math.max(2,Math.round(inner/independent.spec.bayW)));
+-          close(start.plan.values.bayWidth,inner/start.plan.bays.length,w);
+-          assert.equal(start.plan.frame.objectRev,r.objectRev);
+-          assert.equal(start.plan.frame.lod,b.lod);
+-          assert.equal(semantic.members.some(m=>m.memberId===start.plan.frame.left),b===root);
+-        });
+-        const bad=request(start.plan.values.bayCount,rule(W,w),rule(L,.6*w),rule(R,.6*w));
+-        reject('original width counterexample plus explicit count',()=>{
+-          no(t.preview(start,bad),'WIDTH_CONFLICT');
+-          assert.equal(t.read(),start);
+-        });
+-        const edit={...request(5,rule(L,1.25)),soft:[pref(R,.5,9),pref(B,3,1)]};
+-        const candidate=ok(t.preview(start,edit));
+-        yes('new candidate without publication',()=>{
+-          assert.equal(t.read().plan,start.plan);
+-          assert.equal(candidate.pending.appliedSoft[0].key,R);
+-          assert.equal(candidate.pending.droppedSoft[0].key,B);
+-          verify(candidate.pending.plan,independent);
+-        });
+-        reject('invalid drag then stale commit',()=>{
+-          no(t.preview(candidate,bad),'WIDTH_CONFLICT');
+-          no(t.confirm(candidate),'STALE_VERSION');
+-          assert.equal(t.read().plan,start.plan);
+-          assert.equal(t.read().length,0);
+-        });
+-        const recovered=ok(t.preview(t.read(),edit)), cancel=ok(t.cancel(recovered));
+-        yes('recovered preview and cancel',()=>{
+-          assert.deepEqual(recovered.pending,candidate.pending);
+-          assert.equal(cancel.plan,start.plan);
+-          assert.equal(cancel.pending,null);
+-        });
+-        const confirmed=ok(t.confirm(ok(t.preview(cancel,edit))));
+-        const restored=ok(t.undo(confirmed)), replayed=ok(t.redo(restored));
+-        yes('confirmed undo redo positions',()=>{
+-          assert.equal(restored.plan,start.plan);
+-          assert.equal(replayed.plan,confirmed.plan);
+-          verify(replayed.plan,independent);
+-          assert.equal(replayed.plan.values.leftMargin,1.25);
+-          assert.equal(replayed.plan.values.rightMargin,.5);
+-        });
+-        yes('same row in different draw lods',()=>{
+-          if (reference) assert.deepEqual(reference,replayed.plan.bays);
+-          reference=replayed.plan.bays;
+-        });
+-        const after=b.readBuffers(id).hashes;
+-        yes('source and all buffer hashes unchanged',()=>{
+-          assert.equal(host.current,r);
+-          assert.deepEqual(after,before);
+-          assert.deepEqual(generateBuilding(r.lot,seed),independent);
+-        });
+-        console.log('MATRIX',JSON.stringify({seed,id,lod:b.lod,active:semantic.members.length,
+-          initial:start.plan,edit,result:replayed.plan,dropped:recovered.pending.droppedSoft,
+-          versions:[start,candidate,recovered,cancel,confirmed,restored,replayed].map(s=>s.version),before,after}));
+-      }
+-      const past=openLayout(detail,id,r), old=ok(past.preview(past.read(),change));
+-      const high=host.edit({mode:'fixed_floors_floor_h',groundH:8});
+-      const elevated=root.previewCurrent(id,high);
+-      const raised=openLayout(elevated,id,high);
+-      yes('new height generation opens on current child',()=>{
+-        assert.notEqual(high.geomRev,r.geomRev);
+-        assert.equal(raised.read().plan.frame.objectRev,high.objectRev);
+-      });
+-      reject('previous generation operations',()=>{
+-        for(const op of ['confirm','cancel','undo','redo','preview','lock','unlock','read']) {
+-          assert.throws(()=>past[op](old,L),/STALE_SOURCE/);
+-        }
+-      });
+-      const back=host.edit(null), fresh=root.previewCurrent(id,back);
+-      const now=openLayout(fresh,id,back);
+-      yes('same geometry fresh identity',()=>{
+-        assert.equal(back.geomRev,r.geomRev);
+-        assert.notEqual(back.objectRev,r.objectRev);
+-        assert.deepEqual(now.read().plan.bays,old.plan.bays);
+-      });
+-      reject('ABA stale record and preview',()=>{
+-        assert.throws(()=>openLayout(fresh,id,r),/FOREIGN_RECORD/);
+-        assert.throws(()=>raised.read(),/STALE_SOURCE/);
+-        assert.throws(()=>past.confirm(old),/STALE_SOURCE/);
+-        no(now.confirm(old),'STALE_VERSION');
+-      });
+-      detail.dispose(); elevated.dispose(); fresh.dispose();
+-      reject('disposed child',()=>assert.throws(()=>now.read(),/STALE_SOURCE/));
+-    }
+-  } finally { peer.dispose(); root.dispose(); }
+-}
+-console.log(JSON.stringify({node:process.version,three:REVISION,counts}));

@@ -48,6 +48,8 @@
 
 | [INSTANCE-APPEARANCE-1](INSTANCE-APPEARANCE-1/GUIDE.md) | VARIANT-ROLE 5eeaca23 | 1c5cb7d9acb1dc7d21d66915d8c6ef119fec450f | 568 静态PARTIAL，51项根验、seed59/61两真实视图改色/七数组/释放隔离；独立快照共享0B，真实共享/GPU/生产WAIT |
 
+| [LAYOUT-EDIT-1](LAYOUT-EDIT-1/GUIDE.md) | INSTANCE-APPEARANCE 1c5cb7d9 | e0772e7d32e22e784743c3cb3f2dce0249c51dbf | 576/577 PLAN_ONLY，78项根验、seed67/71实际开间位置、取消锁定正反与七数组不动；当前规划提交，生成器写回/GPU/生产WAIT |
+
 各包内 SHA256SUMS 为本归档实际文件的校验清单；文档提供真实复跑、边界、原结论与回退步骤。原始内部日志不公开。所有文件仅为虚构游戏通用建筑显示/编辑用途。
 
 ## 冷启动快速说明（2026-12-28 00:41）
