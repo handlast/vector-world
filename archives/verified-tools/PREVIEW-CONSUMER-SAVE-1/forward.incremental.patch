@@ -1,0 +1,1643 @@
+diff --git a/docs/RESEARCH_TOOL_INDEX.md b/docs/RESEARCH_TOOL_INDEX.md
+index bfa52e560d053948be10b5857eeb4dc49db05065..16b75a8130aad19b524bca3440a38ad71b9e0c2b 100644
+--- a/docs/RESEARCH_TOOL_INDEX.md
++++ b/docs/RESEARCH_TOOL_INDEX.md
+@@ -40,6 +40,7 @@
+ | VW-425 工作包 A 公共静态参考 | [复跑与回退说明](research/VW-425-STATIC-REFERENCE.md)、[R3 实采入口](../tools/vw_toolchain/acceptance.py)、[回归](../tests/test_vw_static_reference.py) | PARTIAL，基线 9b03fe4。两栋或完整 30 地块，逐栋独立 A/B/A 和可选四阶段、七缓冲及构件身份校验。只认本次采集，旧观察器、真实编辑、GPU 与实战 WAIT_INPUT。 |
+ | VW-605 GENERATOR-HEIGHT-TAGS-1，基于 c24d267 | [高度](../tools/vw_588_height_port/height_port.mjs)、[生成及校验](../tools/vw_590_source_tags/source_tags.mjs)、[回归](../tools/vw_590_source_tags/test_vw_605.mjs) | OFFLINE_PREP。Node 24 运行 `node tools/vw_590_source_tags/test_vw_605.mjs`。用 `generateTaggedBuilding(lot, seed, height)` 取得同次静态楼体与标签。只认进程内原件，按旧高度重生成可撤回编辑。固定旧 grammar 源码的验收仍会拒绝候选，动态、像素、GPU、触摸、实战均 WAIT。 |
+ | HOST-PORT-SHELL-1，VW-619/620/538，依赖 VW-605 | [离线入口](../tools/host_port_shell/host.mjs)、[独立回归](../tools/host_port_shell/test.mjs) | OFFLINE_PREP / DISPLAY_ONLY。Node 24 执行 `node --no-warnings --loader ./tools/vw138_three_loader.mjs tools/host_port_shell/test.mjs`。当前生成原件与静态成员引用绑定。仅主段壳，rollback 丢弃派生预览。旧接口 UNVERIFIED。固定源码门禁、真实显示、物理、设备、生产均 WAIT。 |
++| PREVIEW-CONSUMER-SAVE-1，VW-572/573/612，575 仅申请 | [静态入口](../research/preview/preview.mjs)、[联合测试](../research/preview/test.mjs) | OFFLINE_PREP / DISPLAY_ONLY。Node 24 执行 `node --no-warnings --loader ./tools/vw138_three_loader.mjs research/preview/test.mjs`。用 `createPreview().load(plannedRecipe(11).json,'all')` 取得 bridge。按实际 LOD 选择成员并读取七缓冲。原尺寸重建 host，改宽深 UNVERIFIED。房间限仓内三份未测绘数据。截图、GPU、R3/VW-425 固定源码门禁和实战 WAIT。 |
+ 
+ **从仓库根目录复跑（Node 24、Python 3.12；输出为本地临时文件）**：
+ 
+diff --git a/research/preview/buffers.mjs b/research/preview/buffers.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..33017e177f81602dae314620cbdd1e1895ee6485
+--- /dev/null
++++ b/research/preview/buffers.mjs
+@@ -0,0 +1,66 @@
++// bakeSector stores offsets relative to each tier. Draw order is macro then detail.
++import {createHash} from 'node:crypto';
++import {bakeSector} from '../../web/tw-buildings/city/bake.mjs';
++
++export const digest = bytes => createHash('sha256').update(bytes).digest('hex');
++export function hashes(arrays) {
++  return Object.freeze(Object.fromEntries(Object.entries(arrays).map(([k,a]) => [k,digest(a)])));
++}
++
++export function activeBuffers(baked) {
++  const {geometry:g, ranges, lists} = baked;
++  const {start,count} = g.drawRange;
++  const index = g.index.array.subarray(0,count);
++  if (start !== 0 || !count || count !== index.length || count % 3) throw Error('invalid draw range');
++  const arrays = {index, triangle_member:new Uint32Array(count/3)};
++  for (const [field,name,n] of [['position','position',3],['normal','normal',3],['color','aCol',3],
++    ['uv','aUv',2],['aSem','aSem',4]]) {
++    const attr = g.getAttribute(name);
++    if (attr.itemSize !== n || attr.count !== g.attributes.position.count) throw Error('invalid attribute');
++    arrays[field] = attr.array;
++  }
++  const members = new Map();
++  let offset = 0;
++  const first = baked.memberAt({faceIndex:0});
++  const firstTier = ranges.find(r=>r.id===first)?.tier;
++  for (const tier of ['macro','detail']) {
++    if ((tier==='macro' && firstTier==='detail') || offset===count) continue;
++    const base = offset;
++    for (const [partIndex,r] of ranges.entries()) {
++      if (r.tier !== tier) continue;
++      const start = base + r.start, end = base + r.end;
++      if (members.has(r.id) || start !== offset || end<=start || end>count || end%3 ||
++          baked.memberAt({faceIndex:start/3})!==r.id || baked.memberAt({faceIndex:end/3-1})!==r.id) {
++        throw Error('invalid active member range');
++      }
++      for (let i=start; i<end; ++i) {
++        const v = index[i];
++        if (v !== lists[tier][i-base] || v>=g.attributes.position.count || arrays.aSem[v*4]!==r.sem) {
++          throw Error('invalid vertex binding');
++        }
++      }
++      arrays.triangle_member.fill(partIndex,start/3,end/3);
++      members.set(r.id,Object.freeze({...r,partIndex,start,end,count:end-start}));
++      offset = end;
++    }
++    if (offset-base !== lists[tier].length) throw Error('tier length mismatch');
++  }
++  if (offset !== count) throw Error('incomplete draw');
++  return {arrays,members};
++}
++
++export function bakePreview(building, paletteOverride, lod) {
++  if (!['macro','detail','all'].includes(lod)) throw Error('invalid lod');
++  // Only the two roles colored by spec.pal.glass in grammar.mjs.
++  const parts = paletteOverride ? building.parts.map(p =>
++    p.role==='glass'||p.role==='storefront' ? {...p,color:paletteOverride.glass} : p) : building.parts;
++  const baked = bakeSector(parts,{owner:building.id,keyColors:building.paletteColors});
++  try {
++    baked.apply({macro:lod!=='detail',detail:lod!=='macro'});
++    const {arrays,members} = activeBuffers(baked);
++    return {baked,arrays,members,base:hashes(arrays)};
++  } catch (error) {
++    baked.geometry.dispose();
++    throw error;
++  }
++}
+diff --git a/research/preview/preview.mjs b/research/preview/preview.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..0b77caf22e5c3231eb2f6a8702e22bb67d8ed809
+--- /dev/null
++++ b/research/preview/preview.mjs
+@@ -0,0 +1,54 @@
++// One static building per load. On successful replacement, withdraw the entire previous bridge.
++import {planDistrict} from '../../web/tw-buildings/city/district.mjs';
++import {consumeRecipe} from './vw573_member_bridge/member_bridge.mjs';
++import {saveRecipe} from './vw612_recipe_roundtrip/recipe_roundtrip.mjs';
++import {loadRoomJsonFromRepo} from './vw572_room_adapter/node_loader.mjs';
++import {buildCaptureCommandManifest} from './vw575_capture_handoff/capture_handoff.mjs';
++import path from 'node:path';
++
++export {saveRecipe};
++export {ALLOWED_REPO_ROOMS} from './vw572_room_adapter/room_adapter.mjs';
++export const readRoom = rel => loadRoomJsonFromRepo(path.resolve(import.meta.dirname,'../..'),rel);
++
++export function plannedRecipe(seed, districtCount=1, index=0) {
++  if (!Number.isSafeInteger(seed)||!Number.isInteger(districtCount)||!Number.isInteger(index)) {
++    return {ok:false,code:'INVALID_PLAN'};
++  }
++  const lot = planDistrict(seed,districtCount).lots[index];
++  if (!lot) return {ok:false,code:'LOT_NOT_FOUND'};
++  return saveRecipe({seed,districtCount,lotId:lot.id,frontageW:lot.frontageW,lotDepth:lot.lotDepth});
++}
++
++export function createPreview() {
++  let current;
++  function load(json,lod='all') {
++    if (!['macro','detail','all'].includes(lod)) return {ok:false,code:'INVALID_LOD'};
++    if (typeof json!=='string') return {ok:false,code:'JSON_REQUIRED'};
++    let recipe;
++    try { recipe = JSON.parse(json); } catch { return {ok:false,code:'INVALID_JSON'}; }
++    const next = consumeRecipe(recipe,lod);
++    if (!next.ok) return next;
++    current?.bridge.dispose();
++    current = Object.freeze(next);
++    return current;
++  }
++  function requestCapture(stage,settings={}) {
++    if (!current) throw Error('load a recipe first');
++    if (!['A1','B','A2'].includes(stage) || !settings || Object.getPrototypeOf(settings)!==Object.prototype ||
++        Reflect.ownKeys(settings).some(k=>!['camName','presetKey','width','height'].includes(k))) {
++      throw Error('invalid stage or settings');
++    }
++    const {recipe,bridge,sourceStatus} = current;
++    const {lotId,seed,districtCount} = recipe;
++    const manifest = buildCaptureCommandManifest({...settings,seed,count:districtCount});
++    const snapshot = bridge.readBuffers(lotId);
++    if (!snapshot) throw Error('stale preview');
++    const provenance = bridge.getBuildingProvenance(lotId);
++    // index.html is the camera reference only. It does not load these buffers.
++    return Object.freeze({...manifest,status:'WAIT_INPUT',stage,sourceStatus,recipe,lod:bridge.lod,
++      target:'STATIC_SINGLE_LOT',lotId,sourceVersion:recipe.sourceVersion,objectRev:provenance.objectRev,
++      partIdsSha256:provenance.partIdsSha256,baseHashes:provenance.buffers,displayHashes:snapshot.hashes,
++      reason:'No connected renderer or independent capture provenance'});
++  }
++  return Object.freeze({load,requestCapture,dispose(){ current?.bridge.dispose(); current=undefined; }});
++}
+diff --git a/research/preview/test.mjs b/research/preview/test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..759a77e57d7ed7c74f184495f011bf7bf348c6a5
+--- /dev/null
++++ b/research/preview/test.mjs
+@@ -0,0 +1,233 @@
++// Independent generator, draw and membership oracle for the public JSON entry.
++import assert from 'node:assert/strict';
++import {createHash} from 'node:crypto';
++import {readFileSync} from 'node:fs';
++import {createPreview,plannedRecipe,saveRecipe,readRoom,ALLOWED_REPO_ROOMS} from './preview.mjs';
++import {parseRoomJson,adaptRoomForBrowser} from './vw572_room_adapter/room_adapter.mjs';
++import {validateTagsAgainstBuilding} from '../../tools/vw_590_source_tags/source_tags.mjs';
++import {generateBuilding} from '../../web/tw-buildings/city/grammar.mjs';
++import {planDistrict} from '../../web/tw-buildings/city/district.mjs';
++import {bakeSector} from '../../web/tw-buildings/city/bake.mjs';
++import {Mesh,MeshBasicMaterial,Raycaster,Vector3} from 'three';
++const sha = bytes => createHash('sha256').update(bytes).digest('hex');
++let pos=0,neg=0;
++function ok(name,fn) { fn(); console.log('POS',++pos,name); }
++function no(name,fn) { fn(); console.log('NEG',++neg,name); }
++const t0=performance.now();
++function oracle(recipe,lod,snapshot,bridge) {
++  const {seed,districtCount,lotId,frontageW,lotDepth,paletteOverride} = recipe;
++  const lot = planDistrict(seed,districtCount).lots.find(l=>l.id===lotId);
++  const b = generateBuilding({...lot,frontageW,lotDepth},seed);
++  if (paletteOverride) for (const p of b.parts) {
++    if (['storefront','glass'].includes(p.role)) p.color=paletteOverride.glass;
++  }
++  const ref = bakeSector(b.parts,{owner:lotId,keyColors:b.paletteColors});
++  try {
++    ref.apply({macro:lod!=='detail',detail:lod!=='macro'});
++    const g = ref.geometry, triCount=g.drawRange.count/3;
++    const expected = {index:g.index.array.slice(0,g.drawRange.count),triangle_member:new Uint32Array(triCount)};
++    for (const [field,name] of Object.entries({position:'position',normal:'normal',uv:'aUv',color:'aCol',aSem:'aSem'})) {
++      expected[field]=g.attributes[name].array;
++    }
++    const ids=b.parts.map(p=>p.id), byId=new Map(ids.map((id,i)=>[id,i]));
++    assert.deepEqual(snapshot.partIds,ids);
++    assert.equal(bridge.getBuildingProvenance(lotId).partIdsSha256,sha(JSON.stringify(ids)));
++    const owners = new Map();
++    for (let faceIndex=0;faceIndex<triCount;faceIndex++) {
++      const id = ref.memberAt({faceIndex});
++      assert.equal(bridge.memberAt(lotId,{faceIndex}),id);
++      assert.ok(byId.has(id));
++      expected.triangle_member[faceIndex]=byId.get(id);
++      if (!owners.has(id)) owners.set(id,{start:faceIndex*3,count:0});
++      owners.get(id).count+=3;
++    }
++    assert.deepEqual(bridge.listMembers(lotId),[...owners.keys()]);
++    assert.deepEqual(snapshot.arrays,expected);
++    for (const [k,a] of Object.entries(expected)) assert.equal(snapshot.hashes[k],sha(a));
++    for (const [id,{start,count}] of owners) {
++      const {member:m}=bridge.lookupMemberByKey(bridge.getMemberKey(lotId,id));
++      const p=b.parts[byId.get(id)];
++      assert.deepEqual([m.start,m.count,m.tier,m.partIndex],[start,count,p.lod,byId.get(id)]);
++      if (lod!=='all') assert.equal(p.lod,lod);
++      if (m.tag) assert.equal(m.tag.memberId,id);
++      for (const v of expected.index.subarray(start,start+count)) {
++        assert.ok(v<g.attributes.position.count);
++        assert.equal(expected.aSem[4*v],m.sem);
++      }
++    }
++    console.log(JSON.stringify({seed,lod,frontageW,lotDepth,glass:paletteOverride?.glass,
++      members:owners.size,triangles:triCount,vertices:g.attributes.position.count,hashes:snapshot.hashes}));
++  } finally { ref.geometry.dispose(); }
++}
++
++for (const seed of [11,17,23]) {
++  const session=createPreview(), a=plannedRecipe(seed), id=a.recipe.lotId;
++  const sets={};
++  let last,record;
++  for (const lod of ['macro','detail','all']) {
++    const {bridge:b,sourceStatus}=session.load(a.json,lod);
++    const r=b.getRecord(id);
++    const snapshot=b.readBuffers(id);
++    ok(seed+' '+lod+' every triangle and all seven arrays',()=>{
++      assert.equal(sourceStatus,'HOST_CURRENT');
++      assert.equal(r,b.getHost(id).current);
++      assert.equal(validateTagsAgainstBuilding(r.lot,r.building,r.tags,seed),true);
++      assert.notEqual(record,r);
++      oracle(a.recipe,lod,snapshot,b);
++      sets[lod]=b.listMembers(id);
++    });
++    no(seed+' '+lod+' invalid hit, copy, mutation and expired context',()=>{
++      for (const faceIndex of [-1,NaN,0.5,snapshot.arrays.triangle_member.length]) assert.equal(b.memberAt(id,{faceIndex}),null);
++      const key=b.getMemberKey(id,sets[lod][0]);
++      assert.equal(b.lookupMemberByKey({...key}).code,'FOREIGN_KEY');
++      assert.throws(()=>{ b.getBuildingProvenance(id).positionSha256='a'.repeat(64); });
++      assert.throws(()=>{ b.lookupMemberByKey(key).member.start=-1; });
++      if (last) {
++        assert.equal(last.b.lookupMemberByKey(last.key).ok,false);
++        assert.equal(b.lookupMemberByKey(last.key).ok,false);
++      }
++      last={b,key};
++    });
++    record=r;
++    const key=b.getMemberKey(id,sets[lod].at(-1)), m=b.lookupMemberByKey(key).member;
++    ok(seed+' '+lod+' isolated overlay on actual '+m.part.role,()=>{
++      const {index,color}=snapshot.arrays;
++      const expected=color.slice();
++      const vertices=new Set(index.slice(m.start,m.end));
++      for (const v of vertices) expected.set([1,0,1],3*v);
++      assert.equal(b.setMemberColor(key,[1,0,1]).updatedVertices,vertices.size);
++      const after=b.readBuffers(id);
++      assert.notEqual(after.hashes.color,snapshot.hashes.color);
++      assert.deepEqual(after.arrays,{...snapshot.arrays,color:expected});
++      assert.equal(b.getBuildingProvenance(id).buffers.color,snapshot.hashes.color);
++      assert.equal(b.lookupMemberByKey(key).member.sourcePart,r.building.parts[m.sourceIndex]);
++      after.arrays.index.fill(0);
++      assert.equal(b.restoreBuildingColors(id).ok,true);
++      assert.deepEqual(b.readBuffers(id),snapshot);
++    });
++  }
++  assert.deepEqual(sets.all,[...sets.macro,...sets.detail]);
++  const {b}=last,host=b.getHost(id);
++  const part=record.building.parts.find(p=>p.id.endsWith('/left/doorTransom'));
++  const view=host.preview(record,part,'left'), display=b.consumeDisplay(view);
++  const did=view.display.id, dk=display.getMemberKey(did,part.id);
++  ok(seed+' actual display ray and host mapping',()=>{
++    const ref=bakeSector(view.display.parts,{owner:did,keyColors:view.display.paletteColors});
++    const material=new MeshBasicMaterial();
++    try {
++      const n=new Vector3(...view.outward.normal);
++      const origin=new Vector3(...view.outward.center).addScaledVector(n,0.001);
++      const ray=new Raycaster(origin,n.negate(),0,0.002);
++      const [hit]=ray.intersectObject(new Mesh(ref.geometry,material),false);
++      assert.equal(display.memberAt(did,hit),part.id);
++      assert.equal(display.lookupMemberByKey(dk).member.sourcePart,part);
++      const derived=display.getMemberKey(did,view.display.shellParts[0].id);
++      assert.equal(display.lookupMemberByKey(derived).member.tag,null);
++      assert.equal(display.lookupMemberByKey(derived).member.sourcePart,null);
++    } finally { material.dispose(); ref.geometry.dispose(); }
++  });
++  no(seed+' wrong building, detached view and withdrawn key',()=>{
++    assert.equal(b.lookupMemberByKey(dk).ok,false);
++    assert.throws(()=>b.consumeDisplay({...view}));
++    host.rollback(view);
++    assert.equal(display.lookupMemberByKey(dk).ok,false);
++    assert.equal(display.setMemberColor(dk,[0,0,0]).ok,false);
++    assert.throws(()=>b.consumeDisplay(view));
++  });
++  no(seed+' old generation after edit',()=>{
++    const view=host.preview(record,part);
++    const child=b.consumeDisplay(view);
++    host.edit({mode:'fixed_floors_floor_h',groundH:8});
++    assert.equal(b.lookupMemberByKey(last.key).ok,false);
++    assert.equal(child.readBuffers(view.display.id),null);
++    assert.throws(()=>session.requestCapture('B'));
++  });
++
++  const black=saveRecipe({...a.recipe,paletteOverride:{glass:0}});
++  const white=saveRecipe({...a.recipe,paletteOverride:{glass:0xffffff}});
++  const requests=[],stages=[];
++  ok(seed+' independent A/B/A regeneration and capture requests',()=>{
++    for (const [stage,saved] of [['A1',black],['B',white],['A2',black]]) {
++      const {bridge}=session.load(saved.json);
++      const data=bridge.readBuffers(id);
++      oracle(saved.recipe,'all',data,bridge);
++      const req=session.requestCapture(stage,{camName:'avenue',width:960,height:540});
++      assert.deepEqual(req.displayHashes,data.hashes);
++      assert.deepEqual([req.stage,req.seed,req.lotId,req.viewport.width,req.viewport.height,req.status],
++        [stage,seed,id,960,540,'WAIT_INPUT']);
++      assert.deepEqual(req.cameraPos,[2.2,5.4,44]);
++      assert.equal(req.objectRev,bridge.getRecord(id).objectRev);
++      assert.equal(req.sourceVersion,a.recipe.sourceVersion);
++      assert.equal(bridge.getRecord(id).building.spec.pal.glass,record.building.spec.pal.glass);
++      requests.push(req); stages.push(data);
++    }
++    assert.notEqual(requests[0].objectRev,requests[2].objectRev);
++    assert.deepEqual(stages[0],stages[2]);
++    assert.notEqual(stages[0].hashes.color,stages[1].hashes.color);
++    assert.deepEqual({...stages[0].hashes,color:stages[1].hashes.color},stages[1].hashes);
++  });
++  ok(seed+' planned height and detached width/depth',()=>{
++    const height=saveRecipe({...a.recipe,height:{mode:'fixed_floors_floor_h',groundH:8}});
++    const h=session.load(height.json).bridge;
++    assert.equal(h.getRecord(id).building.spec.groundH,8);
++    assert.notEqual(h.readBuffers(id).hashes.position,stages[0].hashes.position);
++    const resized=saveRecipe({...white.recipe,frontageW:10.125,lotDepth:15.25});
++    const result=session.load(resized.json);
++    assert.equal(result.sourceStatus,'UNVERIFIED');
++    assert.equal(result.bridge.getRecord(id),null);
++    assert.equal(result.bridge.getHost(id),null);
++    oracle(resized.recipe,'all',result.bridge.readBuffers(id),result.bridge);
++    const k=result.bridge.getMemberKey(id,result.bridge.listMembers(id)[0]);
++    const m=result.bridge.lookupMemberByKey(k).member;
++    m.part.id='patched';
++    assert.equal(result.bridge.lookupMemberByKey(k).member.part.id,k.memberId);
++    assert.equal(m.tag,null);
++    assert.deepEqual(session.load(black.json).bridge.readBuffers(id),stages[0]);
++  });
++  session.dispose();
++}
++
++const a=plannedRecipe(11),s=createPreview(),id=a.recipe.lotId;
++const active=s.load(a.json).bridge,key=active.getMemberKey(id,active.listMembers(id)[0]);
++for (const delta of [{schema:'v1'},{sourceVersion:'a'.repeat(64)},{districtCount:31},{lotId:'not-a-lot'},
++  {paletteOverride:{glass:-1}},{paletteOverride:{wall:12}},{paletteOverride:null},{height:{mode:'set_floors',floors:3.5}},
++  {frontageW:12,height:{mode:'set_floors',floors:4}},{unknown:true},{frontageW:80,lotDepth:4}]) {
++  no('reject without invalidating active preview '+JSON.stringify(delta),()=>{
++    const input={...a.recipe,...delta};
++    assert.equal(saveRecipe(input).ok,false);
++    assert.equal(s.load(JSON.stringify(input)).ok,false);
++    assert.equal(active.lookupMemberByKey(key).ok,true);
++  });
++}
++no('foreign same seed/version, bad JSON and forged capture parameters',()=>{
++  const foreign=createPreview();
++  assert.equal(foreign.load(a.json).bridge.lookupMemberByKey(key).ok,false);
++  foreign.dispose();
++  assert.equal(s.load('{').ok,false);
++  assert.equal(s.load(a.json,'other').ok,false);
++  for (const input of [{seed:17},{width:-1},{camName:'constructor'},{sourceVersion:'a'},{presetKey:'fake'}]) {
++    assert.throws(()=>s.requestCapture('B',input));
++  }
++  assert.throws(()=>s.requestCapture('fake'));
++  s.dispose();
++  assert.equal(active.lookupMemberByKey(key).ok,false);
++});
++for (const path of ALLOWED_REPO_ROOMS) {
++  const raw=readFileSync(path), obj=JSON.parse(raw);
++  ok('fixed room '+path,()=>{
++    const room=readRoom(path);
++    assert.equal(room.source.sha256,sha(raw));
++    assert.equal(room.building_id,obj.building_id);
++    assert.equal(room.is_surveyed_interior,false);
++    assert.equal(room.furniture_count,obj.furniture.length);
++    assert.ok(Object.isFrozen(room.portals[0].bounds_xz));
++    console.log(path,room.building_id,room.portal_count,room.furniture_count,room.source.sha256);
++  });
++  no('room spoof '+path,()=>{
++    assert.equal(parseRoomJson({...obj,is_surveyed_interior:true}).ok,false);
++    assert.equal(parseRoomJson({...obj,building_id:'fake'},{sourcePath:path,sourceSha256:sha(raw),requireSource:true}).ok,false);
++    assert.equal(adaptRoomForBrowser({...parseRoomJson(obj),survey_label:'已测绘'}).ok,false);
++    assert.equal(readRoom(path+'.bak').ok,false);
++  });
++}
++console.log({pos,neg,ms:performance.now()-t0});
+diff --git a/research/preview/vw572_room_adapter/node_loader.mjs b/research/preview/vw572_room_adapter/node_loader.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..282dead9d8ecbe9011df1464cc4fe3eea5310402
+--- /dev/null
++++ b/research/preview/vw572_room_adapter/node_loader.mjs
+@@ -0,0 +1,37 @@
++// Only these bytes at these module-relative locations describe repo rooms.
++import fs from 'node:fs';
++import path from 'node:path';
++import {createHash} from 'node:crypto';
++import {isSafeRoomPath, parseRoomJson, adaptRoomForBrowser} from './room_adapter.mjs';
++
++const root = path.resolve(import.meta.dirname, '../../..');
++const pins = new Map([
++  ['engine/data/interiors/magnet_street_shop.json',
++    ['87cc0a2ab33c1d66bd0b2b0230a658cee631224255ff945da7983f075ae64837', 'shibuya2025-layout-v1:7f2b5a232aed']],
++  ['engine/data/interiors/koen_dori_arcade.json',
++    ['813acf2bef3a7aba47aaec6df491777b53c67630e4157f573f799a291f82145b', 'bldg_840056c1-4ff3-45cb-9401-4973f8fd5ed1']],
++  ['engine/data/interiors/qfront_lobby.json',
++    ['fbcdd824f17c7e13648114ebba75b015b7d5175b8e7d711a8452bd9599763e87', 'shibuya2025-layout-v1:557eda346632']],
++]);
++const reject = code => ({ok:false, status:'REJECTED', code});
++
++export function loadRoomJsonFromRepo(repoRoot, relPath) {
++  if (!isSafeRoomPath(relPath)) return reject('PATH_TRAVERSAL_OR_UNALLOWLISTED');
++  if (typeof repoRoot !== 'string' || path.resolve(repoRoot) !== root) return reject('FOREIGN_ROOT');
++  const file = path.join(root, relPath);
++  try {
++    if (fs.realpathSync.native(file) !== file || !fs.statSync(file).isFile()) return reject('PATH_ESCAPE');
++    const raw = fs.readFileSync(file);
++    const sha256 = createHash('sha256').update(raw).digest('hex');
++    const [expected, id] = pins.get(relPath);
++    if (sha256 !== expected) return reject('ROOM_BYTES_MISMATCH');
++    const data = JSON.parse(raw);
++    if (data.building_id !== id || data.is_surveyed_interior !== false) return reject('ROOM_IDENTITY');
++    const out = adaptRoomForBrowser(parseRoomJson(data));
++    if (!out.ok) return out;
++    return Object.freeze({...out, status:'REPO_STATIC', source:Object.freeze({path:relPath, sha256})});
++  } catch (e) {
++    if (e.code === 'ENOENT') return {ok:false, status:'WAIT_INPUT', code:'MISSING_FILE'};
++    return reject('ROOM_READ_ERROR');
++  }
++}
+diff --git a/research/preview/vw572_room_adapter/room_adapter.mjs b/research/preview/vw572_room_adapter/room_adapter.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..3b920ff1e2b74d71897b8bb77f4ae2231248a447
+--- /dev/null
++++ b/research/preview/vw572_room_adapter/room_adapter.mjs
+@@ -0,0 +1,254 @@
++// VW-572: Browser-safe room JSON adapter separating Node fs reading from pure JSON validation.
++// Preserves source SHA-256, room/building ID, and explicit unsurveyed interior labels.
++export const ALLOWED_REPO_ROOMS = Object.freeze([
++  'engine/data/interiors/magnet_street_shop.json',
++  'engine/data/interiors/koen_dori_arcade.json',
++  'engine/data/interiors/qfront_lobby.json',
++]);
++
++const parsedRooms = new WeakSet();
++function immutable(value) {
++  if (value && typeof value === 'object') {
++    for (const item of Object.values(value)) immutable(item);
++    Object.freeze(value);
++  }
++  return value;
++}
++const SHA256_RE = /^[0-9a-f]{64}$/;
++
++function isFiniteNum(v) {
++  return typeof v === 'number' && Number.isFinite(v);
++}
++
++function validateBoundsXz(bounds, label) {
++  if (!Array.isArray(bounds) || bounds.length !== 4) {
++    return { ok: false, code: 'MISSING_OR_INVALID_BOUNDS', message: `${label}.bounds_xz must be a 4-element numeric array [x0, x1, z0, z1]` };
++  }
++  const [x0, x1, z0, z1] = bounds;
++  if (!isFiniteNum(x0) || !isFiniteNum(x1) || !isFiniteNum(z0) || !isFiniteNum(z1)) {
++    return { ok: false, code: 'NON_FINITE_BOUNDS', message: `${label}.bounds_xz contains non-finite value(s)` };
++  }
++  if (x1 <= x0 || z1 <= z0) {
++    return { ok: false, code: 'REVERSED_BOUNDS', message: `${label}.bounds_xz must satisfy x1 > x0 and z1 > z0` };
++  }
++  return { ok: true, value: [x0, x1, z0, z1] };
++}
++
++export function isSafeRoomPath(relPath) {
++  if (typeof relPath !== 'string' || relPath.length === 0) return false;
++  if (relPath.startsWith('/') || relPath.startsWith('\\') || /^[A-Za-z]:/.test(relPath)) return false;
++  if (relPath.includes('\0') || relPath.includes('\\')) return false;
++  const parts = relPath.split('/');
++  if (parts.some((p) => p === '' || p === '.' || p === '..')) return false;
++  return ALLOWED_REPO_ROOMS.includes(relPath);
++}
++
++/**
++ * Pure browser-safe parser & validator for room JSON payloads.
++ * Returns structured { ok: true/false, ... } and never throws TypeError on malformed fields.
++ */
++export function parseRoomJson(rawInput, opts = {}) {
++  let obj = rawInput;
++  if (typeof rawInput === 'string') {
++    try {
++      obj = JSON.parse(rawInput);
++    } catch (err) {
++      return { ok: false, status: 'REJECTED', code: 'INVALID_JSON', message: `JSON parse failed: ${err.message}` };
++    }
++  }
++  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
++    return { ok: false, status: 'REJECTED', code: 'INVALID_ROOT', message: 'Room payload must be a non-null JSON object' };
++  }
++
++  const buildingId = typeof obj.building_id === 'string' && obj.building_id.trim().length > 0
++    ? obj.building_id.trim() : null;
++  if (!buildingId) {
++    return { ok: false, status: 'REJECTED', code: 'MISSING_BUILDING_ID', message: 'building_id is required' };
++  }
++
++  if (!isFiniteNum(obj.cell) || obj.cell <= 0) {
++    return { ok: false, status: 'REJECTED', code: 'INVALID_CELL_SIZE', message: 'cell must be a positive finite number' };
++  }
++
++  // Legacy strict-mode diagnostics. Source verification requires the Node loader.
++  const sourcePath = opts.sourcePath ?? obj.source_path ?? null;
++  const sourceSha256 = opts.sourceSha256 ?? obj.source_sha256 ?? null;
++  if (opts.requireSource) {
++    if (!sourcePath || !isSafeRoomPath(sourcePath)) {
++      return { ok: false, status: 'REJECTED', code: 'INVALID_SOURCE_PATH', message: `sourcePath rejected: ${String(sourcePath)}` };
++    }
++    if (!sourceSha256 || typeof sourceSha256 !== 'string' || !SHA256_RE.test(sourceSha256)) {
++      return { ok: false, status: 'REJECTED', code: 'MISSING_SOURCE_HASH', message: '64-hex sourceSha256 is required in strict source mode' };
++    }
++  } else if (sourcePath !== null && !isSafeRoomPath(sourcePath)) {
++    return { ok: false, status: 'REJECTED', code: 'INVALID_SOURCE_PATH', message: `sourcePath rejected: ${String(sourcePath)}` };
++  }
++
++  // A JSON object cannot authenticate either its bytes or its location.
++  if (sourcePath !== null || sourceSha256 !== null || opts.requireSource) {
++    return { ok: false, status: 'REJECTED', code: 'REPO_LOADER_REQUIRED' };
++  }
++  if ((obj.is_surveyed_interior !== undefined && obj.is_surveyed_interior !== false) ||
++      (obj.survey_label !== undefined && obj.survey_label !== '未测绘') || obj.source !== undefined) {
++    return { ok: false, status: 'REJECTED', code: 'UNSUPPORTED_ROOM_CLAIM' };
++  }
++
++  // Validate portals strictly (reproduces historical VW-572 failure: missing/NaN/reversed bounds_xz)
++  if (!Array.isArray(obj.portals) || obj.portals.length === 0) {
++    return { ok: false, status: 'REJECTED', code: 'MISSING_PORTALS', message: 'portals must be a non-empty array' };
++  }
++  const seenIds = new Set();
++  const portals = [];
++  for (let i = 0; i < obj.portals.length; i++) {
++    const p = obj.portals[i];
++    if (!p || typeof p !== 'object' || Array.isArray(p)) {
++      return { ok: false, status: 'REJECTED', code: 'INVALID_PORTAL', message: `portals[${i}] must be an object` };
++    }
++    if (typeof p.id !== 'string' || p.id.trim().length === 0) {
++      return { ok: false, status: 'REJECTED', code: 'MISSING_PORTAL_ID', message: `portals[${i}].id is required` };
++    }
++    const id = p.id.trim();
++    if (seenIds.has(`portal:${id}`)) {
++      return { ok: false, status: 'REJECTED', code: 'DUPLICATE_ID', message: `Duplicate portal id: ${id}` };
++    }
++    seenIds.add(`portal:${id}`);
++    const b = validateBoundsXz(p.bounds_xz, `portals[${i}]`);
++    if (!b.ok) {
++      return { ok: false, status: 'REJECTED', code: b.code, message: b.message };
++    }
++    if (p.clear_height !== undefined && (!isFiniteNum(p.clear_height) || p.clear_height <= 0)) {
++      return { ok: false, status: 'REJECTED', code: 'INVALID_CLEAR_HEIGHT', message: `portals[${i}].clear_height must be > 0` };
++    }
++    portals.push({
++      id,
++      bounds_xz: b.value,
++      clear_height: p.clear_height ?? null,
++    });
++  }
++
++  // Optional walk_lanes validation
++  const walkLanes = [];
++  if (obj.walk_lanes !== undefined) {
++    if (!Array.isArray(obj.walk_lanes)) {
++      return { ok: false, status: 'REJECTED', code: 'INVALID_WALK_LANES', message: 'walk_lanes must be an array' };
++    }
++    for (let i = 0; i < obj.walk_lanes.length; i++) {
++      const wl = obj.walk_lanes[i];
++      if (!wl || typeof wl !== 'object' || Array.isArray(wl)) {
++        return { ok: false, status: 'REJECTED', code: 'INVALID_WALK_LANE', message: `walk_lanes[${i}] must be an object` };
++      }
++      if (typeof wl.id !== 'string' || wl.id.trim().length === 0) {
++        return { ok: false, status: 'REJECTED', code: 'MISSING_WALK_LANE_ID', message: `walk_lanes[${i}].id is required` };
++      }
++      const id = wl.id.trim();
++      if (seenIds.has(`lane:${id}`)) {
++        return { ok: false, status: 'REJECTED', code: 'DUPLICATE_ID', message: `Duplicate walk_lane id: ${id}` };
++      }
++      seenIds.add(`lane:${id}`);
++      const b = validateBoundsXz(wl.bounds_xz, `walk_lanes[${i}]`);
++      if (!b.ok) {
++        return { ok: false, status: 'REJECTED', code: b.code, message: b.message };
++      }
++      walkLanes.push({ id, bounds_xz: b.value });
++    }
++  }
++
++  // Furniture validation (empty furniture array -> explicit WAIT_INPUT, not fake ok)
++  if (!Array.isArray(obj.furniture)) {
++    return { ok: false, status: 'REJECTED', code: 'INVALID_FURNITURE', message: 'furniture must be an array' };
++  }
++  const furniture = [];
++  for (let i = 0; i < obj.furniture.length; i++) {
++    const f = obj.furniture[i];
++    if (!f || typeof f !== 'object' || Array.isArray(f)) {
++      return { ok: false, status: 'REJECTED', code: 'INVALID_FURNITURE_ITEM', message: `furniture[${i}] must be an object` };
++    }
++    if (typeof f.id !== 'string' || f.id.trim().length === 0) {
++      return { ok: false, status: 'REJECTED', code: 'MISSING_FURNITURE_ID', message: `furniture[${i}].id is required` };
++    }
++    const id = f.id.trim();
++    if (seenIds.has(`furniture:${id}`)) {
++      return { ok: false, status: 'REJECTED', code: 'DUPLICATE_ID', message: `Duplicate furniture id: ${id}` };
++    }
++    seenIds.add(`furniture:${id}`);
++    // Repo interior files use bounds_xz or x/z point; support both cleanly without fabricating coords
++    let boundsXz = null;
++    if (f.bounds_xz !== undefined) {
++      const b = validateBoundsXz(f.bounds_xz, `furniture[${i}]`);
++      if (!b.ok) return { ok: false, status: 'REJECTED', code: b.code, message: b.message };
++      boundsXz = b.value;
++    } else if (f.x !== undefined || f.z !== undefined) {
++      if (!isFiniteNum(f.x) || !isFiniteNum(f.z)) {
++        return { ok: false, status: 'REJECTED', code: 'NON_FINITE_COORDS', message: `furniture[${i}] x/z must be finite numbers` };
++      }
++      boundsXz = [f.x, f.x, f.z, f.z];
++    } else {
++      return { ok: false, status: 'REJECTED', code: 'MISSING_FURNITURE_GEOM', message: `furniture[${i}] requires bounds_xz or finite x/z` };
++    }
++    furniture.push({
++      id,
++      kind: typeof f.kind === 'string' ? f.kind : (typeof f.type === 'string' ? f.type : 'unspecified'),
++      bounds_xz: boundsXz,
++      height_m: isFiniteNum(f.height_m) ? f.height_m : (isFiniteNum(f.h) ? f.h : null),
++    });
++  }
++
++  const surveyLabel = '未测绘';
++
++  if (furniture.length === 0) {
++    return {
++      ok: false,
++      status: 'WAIT_INPUT',
++      code: 'EMPTY_FURNITURE',
++      message: 'Room has zero furniture entries; preview helper displays WAIT_INPUT',
++      building_id: buildingId,
++      survey_label: surveyLabel,
++    };
++  }
++
++  const result = immutable({
++    ok: true,
++    status: 'UNVERIFIED',
++    schema: 'vw572.room_preview.v1',
++    building_id: buildingId,
++    room_name: typeof obj.room_name === 'string' ? obj.room_name : buildingId,
++    is_surveyed_interior: false,
++    survey_label: surveyLabel,
++    cell: obj.cell,
++    portals,
++    walk_lanes: walkLanes,
++    furniture,
++    source: {
++      path: sourcePath,
++      sha256: sourceSha256,
++    },
++  });
++  parsedRooms.add(result);
++  return result;
++}
++
++/**
++ * Browser-safe export adapter: normalizes a validated room into a read-only preview payload.
++ */
++export function adaptRoomForBrowser(parsed) {
++  if (!parsed || parsed.ok !== true) {
++    return {ok:false, status:parsed?.status==='WAIT_INPUT'?'WAIT_INPUT':'REJECTED', code:parsed?.code??'INVALID_PARSED_ROOM'};
++  }
++  if (!parsedRooms.has(parsed)) return {ok:false, status:'REJECTED', code:'UNKNOWN_PARSE'};
++  return immutable({
++    ok: true,
++    status: 'UNVERIFIED',
++    schema: parsed.schema,
++    building_id: parsed.building_id,
++    room_name: parsed.room_name,
++    is_surveyed_interior: parsed.is_surveyed_interior,
++    survey_label: parsed.survey_label,
++    cell: parsed.cell,
++    portal_count: parsed.portals.length,
++    furniture_count: parsed.furniture.length,
++    portals: parsed.portals,
++    walk_lanes: parsed.walk_lanes,
++    furniture: parsed.furniture,
++    source: parsed.source,
++  });
++}
+diff --git a/research/preview/vw572_room_adapter/test_vw572.mjs b/research/preview/vw572_room_adapter/test_vw572.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..5f505c0493f4ac5df2c220807c63614e96ae0226
+--- /dev/null
++++ b/research/preview/vw572_room_adapter/test_vw572.mjs
+@@ -0,0 +1,134 @@
++// VW-572 test suite: 8+ positive, 12+ negative, historical failure reproduction, timing in ms.
++import assert from 'node:assert/strict';
++import path from 'node:path';
++import { fileURLToPath } from 'node:url';
++import { ALLOWED_REPO_ROOMS, isSafeRoomPath, parseRoomJson, adaptRoomForBrowser } from './room_adapter.mjs';
++import { loadRoomJsonFromRepo } from './node_loader.mjs';
++
++const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
++const t0 = performance.now();
++let pos = 0, neg = 0;
++function ok(name, fn) { fn(); pos++; console.log(`PASS [POS ${pos}] ${name}`); }
++function ng(name, fn) { fn(); neg++; console.log(`PASS [NEG ${neg}] ${name}`); }
++
++const baseValid = () => ({
++  building_id: 'test-bldg',
++  room_name: 'Test Room',
++  is_surveyed_interior: false,
++  cell: 0.4,
++  portals: [{ id: 'p1', bounds_xz: [0, 2, 0, 1], clear_height: 2.5 }],
++  walk_lanes: [{ id: 'l1', bounds_xz: [0, 2, 1, 3] }],
++  furniture: [{ id: 'f1', x: 1, z: 2 }],
++});
++
++// === POSITIVE (8 distinct) ===
++ok('load real repo magnet_street_shop.json preserves 未测绘 & SHA', () => {
++  const r = loadRoomJsonFromRepo(REPO, ALLOWED_REPO_ROOMS[0]);
++  assert.equal(r.ok, true);
++  assert.equal(r.is_surveyed_interior, false);
++  assert.equal(r.survey_label, '未测绘');
++  assert.match(r.source.sha256, /^[0-9a-f]{64}$/);
++  assert.ok(r.furniture_count > 0 && r.portal_count > 0);
++});
++ok('load real repo koen_dori_arcade.json', () => {
++  const r = loadRoomJsonFromRepo(REPO, ALLOWED_REPO_ROOMS[1]);
++  assert.equal(r.ok, true);
++  assert.equal(r.survey_label, '未测绘');
++  assert.equal(r.source.path, ALLOWED_REPO_ROOMS[1]);
++});
++ok('load real repo qfront_lobby.json', () => {
++  const r = loadRoomJsonFromRepo(REPO, ALLOWED_REPO_ROOMS[2]);
++  assert.equal(r.ok, true);
++  assert.equal(r.survey_label, '未测绘');
++  assert.equal(r.source.path, ALLOWED_REPO_ROOMS[2]);
++});
++ok('browser parseRoomJson from JSON string matches object result', () => {
++  const a = parseRoomJson(baseValid());
++  const b = parseRoomJson(JSON.stringify(baseValid()));
++  assert.deepEqual(a, b);
++});
++ok('adaptRoomForBrowser freezes returned payload', () => {
++  const out = adaptRoomForBrowser(parseRoomJson(baseValid()));
++  assert.equal(Object.isFrozen(out), true);
++  assert.equal(Object.isFrozen(out.portals[0].bounds_xz), true);
++});
++ok('supports furniture with bounds_xz box', () => {
++  const d = baseValid();
++  d.furniture = [{ id: 'counter', kind: 'table', bounds_xz: [1, 3, 2, 4], height_m: 1.0 }];
++  const r = parseRoomJson(d);
++  assert.equal(r.ok, true);
++  assert.deepEqual(r.furniture[0].bounds_xz, [1, 3, 2, 4]);
++});
++ok('isSafeRoomPath allows exact allowlisted relative repo paths', () => {
++  for (const p of ALLOWED_REPO_ROOMS) assert.equal(isSafeRoomPath(p), true);
++});
++ng('strict source mode rejects self-reported path + 64-hex sha', () => {
++  const r = parseRoomJson(baseValid(), {
++    requireSource: true,
++    sourcePath: ALLOWED_REPO_ROOMS[0],
++    sourceSha256: 'a'.repeat(64),
++  });
++  assert.equal(r.code, 'REPO_LOADER_REQUIRED');
++});
++ok('raw preview carries no repo identity', () => {
++  const out = adaptRoomForBrowser(parseRoomJson(baseValid()));
++  assert.equal(out.status, 'UNVERIFIED');
++  assert.equal(out.source.sha256, null);
++  assert.ok(Object.isFrozen(out.furniture));
++});
++
++// === NEGATIVE (12 distinct, incl. exact historical VW-572 failures) ===
++ng('HISTORICAL: portal with NaN bounds_xz rejected structurally', () => {
++  const r = parseRoomJson({ building_id: 'b', cell: 0.4, furniture: [{ id: 'f', x: 0, z: 0 }], portals: [{ id: 'p', bounds_xz: [1, 0, NaN, 4] }] });
++  assert.equal(r.ok, false);
++  assert.equal(r.status, 'REJECTED');
++  assert.equal(r.code, 'NON_FINITE_BOUNDS');
++});
++ng('HISTORICAL: portal missing bounds_xz returns structured error (no TypeError)', () => {
++  const r = parseRoomJson({ building_id: 'b', cell: 0.4, furniture: [{ id: 'f', x: 0, z: 0 }], portals: [{ id: 'p' }] });
++  assert.equal(r.ok, false);
++  assert.equal(r.code, 'MISSING_OR_INVALID_BOUNDS');
++});
++ng('reversed portal bounds_xz rejected', () => {
++  const d = baseValid(); d.portals[0].bounds_xz = [5, 2, 0, 1];
++  assert.equal(parseRoomJson(d).code, 'REVERSED_BOUNDS');
++});
++ng('Infinity in walk_lane bounds_xz rejected', () => {
++  const d = baseValid(); d.walk_lanes[0].bounds_xz = [0, Infinity, 0, 1];
++  assert.equal(parseRoomJson(d).code, 'NON_FINITE_BOUNDS');
++});
++ng('empty portals rejected', () => {
++  const d = baseValid(); d.portals = [];
++  assert.equal(parseRoomJson(d).code, 'MISSING_PORTALS');
++});
++ng('empty furniture returns WAIT_INPUT honestly', () => {
++  const d = baseValid(); d.furniture = [];
++  const r = parseRoomJson(d);
++  assert.equal(r.ok, false);
++  assert.equal(r.status, 'WAIT_INPUT');
++  assert.equal(r.code, 'EMPTY_FURNITURE');
++});
++ng('duplicate portal id rejected', () => {
++  const d = baseValid(); d.portals.push({ id: 'p1', bounds_xz: [3, 4, 0, 1] });
++  assert.equal(parseRoomJson(d).code, 'DUPLICATE_ID');
++});
++ng('duplicate furniture id rejected', () => {
++  const d = baseValid(); d.furniture.push({ id: 'f1', x: 2, z: 2 });
++  assert.equal(parseRoomJson(d).code, 'DUPLICATE_ID');
++});
++ng('path traversal rejected', () => {
++  assert.equal(loadRoomJsonFromRepo(REPO, '../secret.json').code, 'PATH_TRAVERSAL_OR_UNALLOWLISTED');
++});
++ng('unallowlisted repo path rejected', () => {
++  assert.equal(loadRoomJsonFromRepo(REPO, 'engine/world_game.py').code, 'PATH_TRAVERSAL_OR_UNALLOWLISTED');
++});
++ng('missing source hash in strict mode rejected', () => {
++  const r = parseRoomJson(baseValid(), { requireSource: true, sourcePath: ALLOWED_REPO_ROOMS[0] });
++  assert.equal(r.code, 'MISSING_SOURCE_HASH');
++});
++ng('malformed JSON string rejected structurally', () => {
++  assert.equal(parseRoomJson('{broken').code, 'INVALID_JSON');
++});
++
++const elapsedMs = (performance.now() - t0).toFixed(2);
++console.log(`VW-572 SUMMARY: ${pos} POS / ${neg} NEG PASSED in ${elapsedMs} ms`);
+diff --git a/research/preview/vw573_member_bridge/member_bridge.mjs b/research/preview/vw573_member_bridge/member_bridge.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..81edc3a343e10f873ca3b2715086ed104e898ef5
+--- /dev/null
++++ b/research/preview/vw573_member_bridge/member_bridge.mjs
+@@ -0,0 +1,156 @@
++// An issued key is a live object reference, never a serialized capability.
++import {planDistrict,MAX_BUILDINGS} from '../../../web/tw-buildings/city/district.mjs';
++import {createHost} from '../../../tools/host_port_shell/host.mjs';
++import {regenerate} from '../vw612_recipe_roundtrip/recipe_roundtrip.mjs';
++import {bakePreview,digest,hashes} from '../buffers.mjs';
++
++export function buildGeometryProvenance(g) {
++  return Object.freeze({positionSha256:digest(g.attributes.position.array),
++    colorSha256:digest(g.attributes.aCol.array),
++    indexSha256:digest(g.index.array.subarray(0,g.drawRange.count)),vertexCount:g.attributes.position.count});
++}
++const reject = code => ({ok:false,code});
++
++export function createMemberBridge(options={}) {
++  const {seed,districtCount=12,worldId='shibuya-preview',revision='r1',lod='macro'} = options;
++  if (Object.keys(options).some(k=>!['seed','districtCount','worldId','revision','lod'].includes(k))) {
++    throw Error('unknown bridge option');
++  }
++  if (!Number.isSafeInteger(seed)||seed<1||!Number.isInteger(districtCount)||districtCount<1||
++      districtCount>MAX_BUILDINGS||[worldId,revision].some(v=>typeof v!=='string'||!v.trim())) {
++    throw Error('invalid district or context');
++  }
++  const sources = planDistrict(seed,districtCount).lots.map(lot=>{
++    const host = createHost(lot,seed), record = host.current;
++    return {host,record,building:record.building,sourceStatus:'HOST_CURRENT'};
++  });
++  return consume(sources,{worldId,revision,seed,lod});
++}
++
++// Only regenerate() supplies a host. Caller-provided records or views are never roots.
++export function consumeRecipe(input,lod='all',options) {
++  const source = regenerate(input,options);
++  if (!source.ok) return source;
++  const {recipe,sourceStatus} = source;
++  const bridge = consume([source],{worldId:'static',revision:recipe.sourceVersion,seed:recipe.seed,lod});
++  return {ok:true,recipe,sourceStatus,bridge};
++}
++
++function consume(sources,context,parentLive=()=>true,onDispose=()=>{}) {
++  const {worldId,revision,seed,lod} = context;
++  const buildings = new Map(), children = new Set();
++  let disposed = false;
++  function dispose() {
++    if (disposed) return;
++    disposed = true;
++    onDispose();
++    for (const child of children) child.dispose();
++    children.clear();
++    for (const b of buildings.values()) b.baked.geometry.dispose();
++    buildings.clear();
++  }
++  try {
++    for (const source of sources) {
++      const {building,recipe,view,record} = source;
++      const b = bakePreview(building,recipe?.paletteOverride,lod);
++      const buildingId = building.id;
++      buildings.set(buildingId,b);
++      const partIdsSha256 = digest(JSON.stringify(building.parts.map(p=>p.id)));
++      const geometrySha256 = digest(JSON.stringify([partIdsSha256,b.base]));
++      const keys = new Map();
++      for (const [memberId,r] of b.members) {
++        const part = building.parts[r.partIndex];
++        const sourceIndex = view ? view.display.sourceIndices[r.partIndex] : r.partIndex;
++        if (part.id!==memberId || part.lod!==r.tier ||
++            (record && sourceIndex!==null && record.tags[sourceIndex].memberId!==memberId)) {
++          throw Error('member binding mismatch');
++        }
++        keys.set(memberId,Object.freeze({...context,buildingId,memberId,geometrySha256}));
++      }
++      Object.assign(b,{source,keys,geometrySha256,original:b.arrays.color.slice(),
++        provenance:Object.freeze({...buildGeometryProvenance(b.baked.geometry),geometrySha256,
++          partIdsSha256,buffers:b.base,sourceStatus:source.sourceStatus,objectRev:record?.objectRev??null})});
++    }
++  } catch (e) { dispose(); throw e; }
++
++  function active(id) {
++    const b = buildings.get(id);
++    if (!b || !parentLive()) return null;
++    const {record,host,view} = b.source;
++    if (host && host.current!==record) return null;
++    if (view) {
++      try { host.validate(view); } catch { return null; }
++    }
++    return b;
++  }
++  function lookupMemberByKey(key) {
++    if (!key || typeof key!=='object') return reject('INVALID_KEY');
++    const {buildingId,memberId,geometrySha256} = key;
++    if (!key.worldId||!key.revision||!Number.isInteger(key.seed)||!key.lod||
++        !buildingId||!memberId||!geometrySha256) return reject('INCOMPLETE_KEY');
++    if (key.worldId!==worldId||key.revision!==revision||key.seed!==seed||key.lod!==lod) return reject('STALE_CONTEXT');
++    const b = active(buildingId);
++    if (!b) return reject(disposed||buildings.has(buildingId)?'STALE_CONTEXT':'UNKNOWN_BUILDING');
++    if (b.geometrySha256!==geometrySha256) return reject('GEOMETRY_HASH_MISMATCH');
++    const r = b.members.get(memberId);
++    if (!r) return reject('UNKNOWN_MEMBER');
++    if (b.keys.get(memberId)!==key) return reject('FOREIGN_KEY');
++    const {view,record,building} = b.source;
++    const sourceIndex = view ? view.display.sourceIndices[r.partIndex] : r.partIndex;
++    const member = Object.freeze({...key,...r,key,sourceIndex,part:record ? building.parts[r.partIndex] : structuredClone(building.parts[r.partIndex]),
++      tag:record?.tags[sourceIndex]??null,sourcePart:record?.building.parts[sourceIndex]??null});
++    return {ok:true,member,provenance:b.provenance};
++  }
++
++  return Object.freeze({...context,buildingIds:Object.freeze([...buildings.keys()]),dispose,
++    lookupMemberByKey,
++    getMemberKey:(id,name)=>active(id)?.keys.get(name)??null,
++    listMembers:id=>[...(active(id)?.keys.keys()??[])],
++    getBuildingProvenance:id=>active(id)?.provenance??null,
++    getHost:id=>active(id)?.source.host??null,
++    getRecord:id=>active(id)?.source.record??null,
++    memberAt(id,hit) {
++      const b = active(id);
++      if (!b || !Number.isSafeInteger(hit?.faceIndex) || hit.faceIndex<0 ||
++          hit.faceIndex>=b.arrays.triangle_member.length) return null;
++      return b.baked.memberAt(hit);
++    },
++    readBuffers(id) {
++      const b = active(id);
++      if (!b) return null;
++      const arrays = Object.fromEntries(Object.entries(b.arrays).map(([k,a])=>[k,a.slice()]));
++      return {arrays,hashes:hashes(arrays),partIds:b.source.building.parts.map(p=>p.id)};
++    },
++    consumeDisplay(view,displayLod=lod) {
++      const id = view?.record?.building?.id;
++      const b = active(id);
++      if (!b?.source.host || b.source.view || b.source.record!==view.record) throw Error('foreign or stale display');
++      b.source.host.validate(view);
++      const child = consume([{...b.source,view,building:view.display,sourceStatus:'DISPLAY_ONLY'}],
++        {...context,lod:displayLod},()=>!!active(id),()=>children.delete(child));
++      children.add(child);
++      return child;
++    },
++    setMemberColor(key,rgb) {
++      const res = lookupMemberByKey(key);
++      if (!res.ok) return res;
++      if (!Array.isArray(rgb)||rgb.length!==3) return reject('INVALID_COLOR');
++      const color = [rgb[0],rgb[1],rgb[2]];
++      if (!color.every(c=>Number.isFinite(c)&&c>=0&&c<=1)) return reject('INVALID_COLOR');
++      const b = active(key.buildingId);
++      if (!b) return reject('STALE_CONTEXT');
++      const {start,end} = res.member;
++      const verts = new Set(b.arrays.index.subarray(start,end));
++      for (const v of verts) b.arrays.color.set(color,v*3);
++      b.baked.geometry.attributes.aCol.needsUpdate = true;
++      return {ok:true,updatedVertices:verts.size,colorSha256:digest(b.arrays.color)};
++    },
++    restoreBuildingColors(id) {
++      const b = active(id);
++      if (!b) return reject('STALE_CONTEXT');
++      b.arrays.color.set(b.original);
++      b.baked.geometry.attributes.aCol.needsUpdate = true;
++      return {ok:true,colorSha256:digest(b.arrays.color)};
++    },
++  });
++}
+diff --git a/research/preview/vw573_member_bridge/test_vw573.mjs b/research/preview/vw573_member_bridge/test_vw573.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..dbe059fb0786d7745e8f4fefd85f6a500844f50e
+--- /dev/null
++++ b/research/preview/vw573_member_bridge/test_vw573.mjs
+@@ -0,0 +1,106 @@
++// VW-573 test suite: real planDistrict + generateBuilding + bakeSector + Three.js r180.
++import assert from 'node:assert/strict';
++import { createMemberBridge } from './member_bridge.mjs';
++
++const t0 = performance.now();
++let pos = 0, neg = 0;
++function ok(name, fn) { fn(); pos++; console.log(`PASS [POS ${pos}] ${name}`); }
++function ng(name, fn) { fn(); neg++; console.log(`PASS [NEG ${neg}] ${name}`); }
++
++const b11a = createMemberBridge({ seed: 11, districtCount: 6, worldId: 'w1', revision: 'r1', lod: 'macro' });
++const b11b = createMemberBridge({ seed: 11, districtCount: 6, worldId: 'w1', revision: 'r1', lod: 'macro' });
++const b17 = createMemberBridge({ seed: 17, districtCount: 6, worldId: 'w1', revision: 'r1', lod: 'macro' });
++const b11Detail = createMemberBridge({ seed: 11, districtCount: 6, worldId: 'w1', revision: 'r1', lod: 'detail' });
++const b11r2 = createMemberBridge({ seed: 11, districtCount: 6, worldId: 'w1', revision: 'r2', lod: 'macro' });
++
++const id0 = b11a.buildingIds[0];
++const id1 = b11a.buildingIds[1];
++const members0 = b11a.listMembers(id0);
++const m0 = members0[0];
++const key0 = b11a.getMemberKey(id0, m0);
++
++// === POSITIVE (8 distinct) ===
++ok('real seed 11 buildings & members generated', () => {
++  assert.ok(b11a.buildingIds.length >= 2 && members0.length >= 1);
++});
++ok('exact lookup succeeds for active member key', () => {
++  const res = b11a.lookupMemberByKey(key0);
++  assert.equal(res.ok, true);
++  assert.equal(res.member.memberId, m0);
++});
++ok('independent seed 11 build produces identical geometry SHA', () => {
++  assert.equal(b11a.getBuildingProvenance(id0).positionSha256, b11b.getBuildingProvenance(id0).positionSha256);
++});
++ok('second building has distinct provenance and valid lookup', () => {
++  const m1 = b11a.listMembers(id1)[0];
++  const k1 = b11a.getMemberKey(id1, m1);
++  assert.equal(b11a.lookupMemberByKey(k1).ok, true);
++  assert.notEqual(k1.geometrySha256, key0.geometrySha256);
++});
++ok('A1 -> B color override mutates target member only', () => {
++  const before = b11a.getBuildingProvenance(id0).colorSha256;
++  const r = b11a.setMemberColor(key0, [0.9, 0.2, 0.1]);
++  assert.equal(r.ok, true);
++  assert.ok(r.updatedVertices > 0);
++  assert.notEqual(r.colorSha256, before);
++});
++ok('A2 restore returns building color buffer to exact original SHA', () => {
++  const orig = b11b.getBuildingProvenance(id0).colorSha256;
++  const restored = b11a.restoreBuildingColors(id0);
++  assert.equal(restored.ok, true);
++  assert.equal(restored.colorSha256, orig);
++});
++ok('unselected building color buffer stays byte-identical after edit', () => {
++  assert.equal(b11a.getBuildingProvenance(id1).colorSha256, b11b.getBuildingProvenance(id1).colorSha256);
++});
++ok('seed 11 vs seed 17 real geometry SHAs differ on shared lot id', () => {
++  assert.notEqual(b11a.getBuildingProvenance(id0).positionSha256, b17.getBuildingProvenance(id0).positionSha256);
++});
++
++// === NEGATIVE (12 distinct, incl. exact historical VW-573 failure) ===
++ng('HISTORICAL: seed 11 key rejected on seed 17 geometry (same world/rev/building)', () => {
++  const res = b17.lookupMemberByKey(key0);
++  assert.equal(res.ok, false);
++  assert.equal(res.code, 'STALE_CONTEXT');
++});
++ng('seed 11 key with spoofed seed=17 but old position SHA rejected', () => {
++  const res = b17.lookupMemberByKey({ ...key0, seed: 17 });
++  assert.equal(res.ok, false);
++  assert.equal(res.code, 'GEOMETRY_HASH_MISMATCH');
++});
++ng('macro key rejected in detail LOD context', () => {
++  assert.equal(b11Detail.lookupMemberByKey(key0).code, 'STALE_CONTEXT');
++});
++ng('r1 key rejected in r2 revision context', () => {
++  assert.equal(b11r2.lookupMemberByKey(key0).code, 'STALE_CONTEXT');
++});
++ng('worldId mismatch rejected', () => {
++  assert.equal(b11a.lookupMemberByKey({ ...key0, worldId: 'other' }).code, 'STALE_CONTEXT');
++});
++ng('missing geometrySha256 rejected', () => {
++  const { geometrySha256, ...partial } = key0;
++  assert.equal(b11a.lookupMemberByKey(partial).code, 'INCOMPLETE_KEY');
++});
++ng('missing revision rejected', () => {
++  const { revision, ...partial } = key0;
++  assert.equal(b11a.lookupMemberByKey(partial).code, 'INCOMPLETE_KEY');
++});
++ng('unknown buildingId rejected', () => {
++  assert.equal(b11a.lookupMemberByKey({ ...key0, buildingId: 'ghost_99' }).code, 'UNKNOWN_BUILDING');
++});
++ng('unknown memberId rejected', () => {
++  assert.equal(b11a.lookupMemberByKey({ ...key0, memberId: 'ghost_part' }).code, 'UNKNOWN_MEMBER');
++});
++ng('NaN rgb in setMemberColor rejected', () => {
++  assert.equal(b11a.setMemberColor(key0, [NaN, 0.2, 0.1]).code, 'INVALID_COLOR');
++});
++ng('out-of-range rgb in setMemberColor rejected', () => {
++  assert.equal(b11a.setMemberColor(key0, [1.5, 0.2, 0.1]).code, 'INVALID_COLOR');
++});
++ng('null key rejected cleanly', () => {
++  assert.equal(b11a.lookupMemberByKey(null).code, 'INVALID_KEY');
++});
++
++b11a.dispose(); b11b.dispose(); b17.dispose(); b11Detail.dispose(); b11r2.dispose();
++const elapsedMs = (performance.now() - t0).toFixed(2);
++console.log(`VW-573 SUMMARY: ${pos} POS / ${neg} NEG PASSED in ${elapsedMs} ms`);
+diff --git a/research/preview/vw575_capture_handoff/capture_handoff.mjs b/research/preview/vw575_capture_handoff/capture_handoff.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..2dd7338278d3b4a55daf80ec57069b9b20fc9c11
+--- /dev/null
++++ b/research/preview/vw575_capture_handoff/capture_handoff.mjs
+@@ -0,0 +1,153 @@
++// Request only. No capture backend, no renderer attestation, no success receipt.
++import {isDeepStrictEqual} from 'node:util';
++import {crc32} from 'node:zlib';
++import {CITY_PRESET_KEYS} from '../../../web/tw-buildings/city/light.mjs';
++import {MAX_BUILDINGS} from '../../../web/tw-buildings/city/district.mjs';
++import fs from 'node:fs';
++import path from 'node:path';
++import { fileURLToPath } from 'node:url';
++
++const APP_MJS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../web/tw-buildings/city/app.mjs');
++
++/**
++ * Reads authoritative CAM_PRESETS directly from web/tw-buildings/city/app.mjs without executing DOM/WebGL2 top-level hooks.
++ */
++export function loadCamPresetsFromApp(appPath = APP_MJS) {
++  const src = fs.readFileSync(appPath, 'utf8');
++  const m = src.match(/export const CAM_PRESETS\s*=\s*\{([\s\S]*?)\n\};/);
++  if (!m) throw new Error('CAM_PRESETS block not found in app.mjs');
++  const presets = {};
++  const rowRe = /(\w+):\s*\{\s*pos:\s*\[([^\]]+)\],\s*target:\s*\[([^\]]+)\]\s*\}/g;
++  let r;
++  while ((r = rowRe.exec(m[1])) !== null) {
++    presets[r[1]] = {
++      pos: r[2].split(',').map((n) => Number(n.trim())),
++      target: r[3].split(',').map((n) => Number(n.trim())),
++    };
++  }
++  return Object.freeze(presets);
++}
++
++const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
++const FAKE_RENDERER_RE = /\b(fake|mock|stub|dummy|placeholder|simulated|headless-fake)\b/i;
++
++export function buildCaptureCommandManifest({ seed = 11, count = 30, presetKey = 'night', camName = 'hero', width = 1280, height = 720 } = {}) {
++  if (!Number.isSafeInteger(seed)||seed<1||!Number.isInteger(count)||count<1||count>MAX_BUILDINGS||
++      !CITY_PRESET_KEYS.includes(presetKey)||![width,height].every(n=>Number.isSafeInteger(n)&&n>0&&n<=16384)) {
++    throw Error('invalid capture settings');
++  }
++  const presets = loadCamPresetsFromApp();
++  const cam = presets[camName];
++  if (typeof camName!=='string' || !Object.hasOwn(presets,camName)) {
++    throw new Error(`Invalid camName: ${camName} (available: ${Object.keys(presets).join(', ')})`);
++  }
++  if (![cam.pos,cam.target].every(a=>a.length===3 && a.every(Number.isFinite))) {
++    throw Error('invalid camera preset');
++  }
++  return Object.freeze({
++    schema: 'vw575.capture_manifest.v1',
++    entryHtml: 'web/tw-buildings/city/index.html',
++    seed,
++    count,
++    presetKey,
++    camName,
++    cameraPos: Object.freeze(cam.pos),
++    cameraTarget: Object.freeze(cam.target),
++    viewport: Object.freeze({ width, height }),
++    shots: Object.freeze(['A1_baseline', 'B_selected_edited', 'A2_reverted_independent']),
++    browserStatus: 'WAIT_INPUT',
++  });
++}
++
++function inspectPngFile(pngPath) {
++  if (typeof pngPath !== 'string' || pngPath.trim().length === 0) {
++    return { ok: false, status: 'REJECTED', code: 'MISSING_PNG_PATH', message: 'pngPath is required' };
++  }
++  if (!fs.existsSync(pngPath)) {
++    return { ok: false, status: 'WAIT_INPUT', code: 'PNG_NOT_FOUND', message: `PNG file does not exist: ${pngPath}` };
++  }
++  const stat = fs.statSync(pngPath);
++  if (!stat.isFile() || stat.size < 24) {
++    return { ok: false, status: 'REJECTED', code: 'INVALID_PNG_SIZE', message: `PNG file is too small or not a file (${stat.size} B)` };
++  }
++  if (stat.size > 64*1024*1024) return reject('INVALID_PNG_SIZE');
++  const header = fs.readFileSync(pngPath);
++  if (!header.subarray(0, 8).equals(PNG_MAGIC)) {
++    return { ok: false, status: 'REJECTED', code: 'INVALID_PNG_MAGIC', message: 'File does not have valid PNG magic bytes' };
++  }
++  const width = header.readUInt32BE(16);
++  const height = header.readUInt32BE(20);
++  if (width === 0 || height === 0) {
++    return { ok: false, status: 'REJECTED', code: 'ZERO_DIMENSION_PNG', message: 'PNG has zero width or height' };
++  }
++  if (header.readUInt32BE(8)!==13 || header.toString('latin1',12,16)!=='IHDR') return reject('INVALID_IHDR');
++  return {ok:true, width, height, bytes:header};
++}
++
++const reject = code => ({ok:false,status:'REJECTED',code});
++function checkReceipt(receipt) {
++  if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) {
++    return { ok: false, status: 'REJECTED', code: 'INVALID_RECEIPT', message: 'Receipt must be an object' };
++  }
++  const renderer = receipt.rendererString;
++  if (typeof renderer !== 'string' || renderer.trim().length === 0) {
++    return { ok: false, status: 'WAIT_INPUT', code: 'MISSING_RENDERER_STRING', message: 'Real WebGL rendererString is required' };
++  }
++  if (FAKE_RENDERER_RE.test(renderer)) {
++    return { ok: false, status: 'REJECTED', code: 'FAKE_RENDERER', message: `Rejected fake renderer string: ${renderer}` };
++  }
++  if (!Number.isInteger(receipt.seed) || receipt.seed <= 0) {
++    return { ok: false, status: 'REJECTED', code: 'MISSING_SEED', message: 'Positive integer seed is required' };
++  }
++  if (!Array.isArray(receipt.cameraPos) || receipt.cameraPos.length !== 3 || !receipt.cameraPos.every(Number.isFinite)) {
++    return { ok: false, status: 'REJECTED', code: 'MISSING_CAMERA_POS', message: 'Finite 3D cameraPos is required' };
++  }
++  if (typeof receipt.presetKey !== 'string' || receipt.presetKey.trim().length === 0) {
++    return { ok: false, status: 'REJECTED', code: 'MISSING_PRESET', message: 'presetKey is required' };
++  }
++
++  const fileCheck = inspectPngFile(receipt.pngPath);
++  if (!fileCheck.ok) return fileCheck;
++
++  if (receipt.expectedWidth && fileCheck.width !== receipt.expectedWidth) {
++    return { ok: false, status: 'REJECTED', code: 'WIDTH_MISMATCH', message: `PNG width ${fileCheck.width} != ${receipt.expectedWidth}` };
++  }
++  if (receipt.expectedHeight && fileCheck.height !== receipt.expectedHeight) {
++    return { ok: false, status: 'REJECTED', code: 'HEIGHT_MISMATCH', message: `PNG height ${fileCheck.height} != ${receipt.expectedHeight}` };
++  }
++
++  const {bytes} = fileCheck;
++  // Cheap negative screen only. Even complete chunks do not prove pixels or origin.
++  let data = false;
++  for (let i=8; i+12<=bytes.length;) {
++    const size = bytes.readUInt32BE(i), end = i+8+size;
++    if (end+4>bytes.length || crc32(bytes.subarray(i+4,end))!==bytes.readUInt32BE(end)) break;
++    const type = bytes.toString('latin1',i+4,i+8);
++    if (type==='IDAT' && size) data = true;
++    if (type==='IEND' && size===0 && data && end+4===bytes.length) return reject('UNVERIFIED_CAPTURE_ORIGIN');
++    i = end+4;
++  }
++  return reject('INVALID_PNG_CHUNKS');
++}
++export function validateCaptureReceipt(receipt) {
++  try { return checkReceipt(receipt); } catch { return reject('PNG_READ_ERROR'); }
++}
++export function validateCaptureTriple(input) {
++  const {a1,b,a2}=input??{};
++  if (!a1||!b||!a2) return reject('INVALID_RECEIPT');
++  for (const [stage,r] of [['A1',a1],['B',b],['A2',a2]]) {
++    if (r.stage!==undefined && r.stage!==stage) return {...reject('WRONG_STAGE'),stage};
++    for (const k of ['seed','cameraPos','cameraTarget','presetKey','camName','expectedWidth','expectedHeight','viewport','count','lod','lotId','sourceVersion']) {
++      if (!isDeepStrictEqual(r[k],a1[k])) return {...reject('CONTEXT_MISMATCH'),stage,field:k};
++    }
++  }
++  // A restored shot may have identical pixels. Reusing a path cannot establish independence.
++  if (a1.pngPath && a1.pngPath===a2.pngPath) return reject('COPIED_A1_AS_A2');
++  if (a1.pngPath && a1.pngPath===b.pngPath) return reject('UNCHANGED_B_SHOT');
++  if (b.pngPath && b.pngPath===a2.pngPath) return reject('REUSED_PATH');
++  for (const [stage,r] of [['A1',a1],['B',b],['A2',a2]]) {
++    const result = validateCaptureReceipt(r);
++    if (!result.ok) return {...result,stage};
++  }
++  return reject('UNVERIFIED_CAPTURE_ORIGIN');
++}
+diff --git a/research/preview/vw575_capture_handoff/test_vw575.mjs b/research/preview/vw575_capture_handoff/test_vw575.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..fbb48776774dcc5949da49db166fdf66d66f431a
+--- /dev/null
++++ b/research/preview/vw575_capture_handoff/test_vw575.mjs
+@@ -0,0 +1,131 @@
++// VW-575 test suite: capture manifest + strict receipt validation (no fake PNG claims).
++import assert from 'node:assert/strict';
++import fs from 'node:fs';
++import os from 'node:os';
++import path from 'node:path';
++import { buildCaptureCommandManifest, validateCaptureReceipt, validateCaptureTriple } from './capture_handoff.mjs';
++
++const t0 = performance.now();
++let pos = 0, neg = 0;
++function ok(name, fn) { fn(); pos++; console.log(`PASS [POS ${pos}] ${name}`); }
++function ng(name, fn) { fn(); neg++; console.log(`PASS [NEG ${neg}] ${name}`); }
++
++const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vw575-'));
++function writeSyntheticHeaderPng(name, w, h, tagByte) {
++  // Minimal valid PNG header structure solely to unit-test validator magic/dim/hash checks (NOT a browser screenshot).
++  const p = path.join(tmpDir, name);
++  const buf = Buffer.alloc(32);
++  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(buf, 0);
++  buf.writeUInt32BE(13, 8);
++  buf.write('IHDR', 12);
++  buf.writeUInt32BE(w, 16);
++  buf.writeUInt32BE(h, 20);
++  buf[24] = tagByte;
++  fs.writeFileSync(p, buf);
++  return p;
++}
++
++const pA1 = writeSyntheticHeaderPng('a1.png', 1280, 720, 1);
++const pB = writeSyntheticHeaderPng('b.png', 1280, 720, 2);
++const pA2 = writeSyntheticHeaderPng('a2.png', 1280, 720, 3);
++const pZero = writeSyntheticHeaderPng('zero.png', 0, 720, 4);
++const pBadMagic = path.join(tmpDir, 'bad.png');
++fs.writeFileSync(pBadMagic, Buffer.from('not a png file at all, padded bytes 1234567890'));
++const pTiny = path.join(tmpDir, 'tiny.png');
++fs.writeFileSync(pTiny, Buffer.alloc(4));
++
++const mk = (pngPath, extra = {}) => ({
++  pngPath,
++  rendererString: 'ANGLE (NVIDIA GeForce RTX 3060 Direct3D11)',
++  seed: 11,
++  presetKey: 'night',
++  cameraPos: [10, 20, 30],
++  expectedWidth: 1280,
++  expectedHeight: 720,
++  ...extra,
++});
++
++// === POSITIVE (8 distinct) ===
++ok('buildCaptureCommandManifest uses real CAM_PRESETS.hero from app.mjs', () => {
++  const m = buildCaptureCommandManifest({ seed: 11, count: 30, camName: 'hero' });
++  assert.equal(m.browserStatus, 'WAIT_INPUT');
++  assert.equal(m.entryHtml, 'web/tw-buildings/city/index.html');
++  assert.equal(m.cameraPos.length, 3);
++});
++ok('manifest supports second cam preset', () => {
++  const m = buildCaptureCommandManifest({ seed: 17, count: 10, presetKey: 'dusk', camName: 'avenue' });
++  assert.equal(m.seed, 17);
++  assert.equal(m.presetKey, 'dusk');
++});
++ok('manifest explicitly lists A1/B/A2 shots', () => {
++  const m = buildCaptureCommandManifest();
++  assert.equal(m.shots.length, 3);
++});
++// Same synthetic fixtures. Never count headers or a renderer string as captures.
++for (const rendererString of [mk(pA1).rendererString,'Google Inc. (SwiftShader)','llvmpipe (LLVM 15)']) {
++  ng('reject synthetic header for '+rendererString, () => {
++    assert.equal(validateCaptureReceipt(mk(pA1,{rendererString})).code,'INVALID_PNG_CHUNKS');
++  });
++}
++ng('three distinct header hashes are not captures', () => {
++  assert.equal(validateCaptureTriple({a1:mk(pA1),b:mk(pB),a2:mk(pA2)}).code,'INVALID_PNG_CHUNKS');
++});
++ng('no screenshot digest from header', () => {
++  assert.equal(validateCaptureReceipt(mk(pB)).sha256,undefined);
++});
++ok('target copied from hero',()=>assert.deepEqual(buildCaptureCommandManifest().cameraTarget,[-6.5,13.5,-15]));
++ok('day preset',()=>assert.equal(buildCaptureCommandManifest({presetKey:'day'}).presetKey,'day'));
++ok('custom viewport',()=>assert.deepEqual(buildCaptureCommandManifest({width:960,height:540}).viewport,{width:960,height:540}));
++ok('immutable camera',()=>assert.ok(Object.isFrozen(buildCaptureCommandManifest().cameraPos)));
++ok('single lot',()=>assert.equal(buildCaptureCommandManifest({count:1}).count,1));
++
++// === NEGATIVE (12 distinct, incl. exact historical VW-575 failure) ===
++ng('HISTORICAL: nonexistent.png + WebGL fake rejected', () => {
++  const r = validateCaptureReceipt({ pngPath: 'nonexistent.png', rendererString: 'WebGL fake' });
++  assert.equal(r.ok, false);
++  assert.equal(r.code, 'FAKE_RENDERER');
++});
++ng('nonexistent PNG with valid renderer returns WAIT_INPUT', () => {
++  const r = validateCaptureReceipt(mk(path.join(tmpDir, 'does_not_exist.png')));
++  assert.equal(r.ok, false);
++  assert.equal(r.status, 'WAIT_INPUT');
++  assert.equal(r.code, 'PNG_NOT_FOUND');
++});
++ng('empty rendererString returns WAIT_INPUT', () => {
++  assert.equal(validateCaptureReceipt(mk(pA1, { rendererString: '' })).code, 'MISSING_RENDERER_STRING');
++});
++ng('mock rendererString rejected', () => {
++  assert.equal(validateCaptureReceipt(mk(pA1, { rendererString: 'mock WebGL2' })).code, 'FAKE_RENDERER');
++});
++ng('invalid PNG magic bytes rejected', () => {
++  assert.equal(validateCaptureReceipt(mk(pBadMagic)).code, 'INVALID_PNG_MAGIC');
++});
++ng('tiny truncated file rejected', () => {
++  assert.equal(validateCaptureReceipt(mk(pTiny)).code, 'INVALID_PNG_SIZE');
++});
++ng('zero-width PNG rejected', () => {
++  assert.equal(validateCaptureReceipt(mk(pZero)).code, 'ZERO_DIMENSION_PNG');
++});
++ng('dimension mismatch rejected', () => {
++  assert.equal(validateCaptureReceipt(mk(pA1, { expectedWidth: 800 })).code, 'WIDTH_MISMATCH');
++});
++ng('missing cameraPos rejected', () => {
++  assert.equal(validateCaptureReceipt(mk(pA1, { cameraPos: null })).code, 'MISSING_CAMERA_POS');
++});
++ng('missing seed rejected', () => {
++  assert.equal(validateCaptureReceipt(mk(pA1, { seed: 0 })).code, 'MISSING_SEED');
++});
++ng('copied A1 used as A2 rejected in triple check', () => {
++  const r = validateCaptureTriple({ a1: mk(pA1), b: mk(pB), a2: mk(pA1) });
++  assert.equal(r.ok, false);
++  assert.equal(r.code, 'COPIED_A1_AS_A2');
++});
++ng('identical A1 and B rejected in triple check', () => {
++  const r = validateCaptureTriple({ a1: mk(pA1), b: mk(pA1), a2: mk(pA2) });
++  assert.equal(r.ok, false);
++  assert.equal(r.code, 'UNCHANGED_B_SHOT');
++});
++
++fs.rmSync(tmpDir, { recursive: true, force: true });
++const elapsedMs = (performance.now() - t0).toFixed(2);
++console.log(`VW-575 SUMMARY: ${pos} POS / ${neg} NEG PASSED in ${elapsedMs} ms`);
+diff --git a/research/preview/vw612_recipe_roundtrip/recipe_roundtrip.mjs b/research/preview/vw612_recipe_roundtrip/recipe_roundtrip.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..e0fcfd95acd483fda981321845d7d05258a6ced4
+--- /dev/null
++++ b/research/preview/vw612_recipe_roundtrip/recipe_roundtrip.mjs
+@@ -0,0 +1,116 @@
++// Offline recipe data only. Regenerate on every load. Never deserialize a host or a ticket.
++import fs from 'node:fs';
++import path from 'node:path';
++import {createHash} from 'node:crypto';
++import {planDistrict, MAX_BUILDINGS} from '../../../web/tw-buildings/city/district.mjs';
++import {deriveBuildingSpec, generateBuilding} from '../../../web/tw-buildings/city/grammar.mjs';
++import {validateHeightOverride} from '../../../tools/vw_588_height_port/height_port.mjs';
++import {createHost} from '../../../tools/host_port_shell/host.mjs';
++import {activeBuffers,bakePreview,hashes} from '../buffers.mjs';
++
++export const RECIPE_SCHEMA = 'vw612.building_recipe.v2';
++export const WIDTH_DEPTH_MIN = 6, WIDTH_DEPTH_MAX = 40;
++const root = path.resolve(import.meta.dirname,'../../..');
++const files = [
++  'web/tw-buildings/city/district.mjs','web/tw-buildings/city/grammar.mjs',
++  'web/tw-buildings/city/bake.mjs','web/tw-buildings/city/palette.mjs',
++  'web/tw-buildings/finish/palette.mjs','web/tw-buildings/finish/rng.mjs',
++  'web/vendor/three/build/three.core.min.js','web/vendor/three/build/three.module.min.js',
++  'tools/vw138_three_loader.mjs','tools/vw_588_height_port/height_port.mjs',
++  'tools/vw_590_source_tags/source_tags.mjs','tools/host_port_shell/host.mjs',
++  'research/preview/buffers.mjs','research/preview/vw612_recipe_roundtrip/recipe_roundtrip.mjs',
++];
++function diskVersion() {
++  const h = createHash('sha256');
++  for (const rel of files) {
++    const file = path.join(root,rel);
++    if (fs.realpathSync.native(file)!==file) throw Error('unexpected source path');
++    h.update(rel).update('\0').update(fs.readFileSync(file)).update('\0');
++  }
++  return h.digest('hex');
++}
++const importedVersion = diskVersion();
++export function computeRepoSourceVersion(repoRoot=root) {
++  if (path.resolve(repoRoot)!==root || diskVersion()!==importedVersion) throw Error('source root or version changed');
++  return importedVersion;
++}
++export const computeSevenBufferHashes = baked => hashes(activeBuffers(baked).arrays);
++
++const keys = ['schema','sourceVersion','seed','districtCount','lotId','frontageW','lotDepth','paletteOverride','height'];
++const fail = code => ({ok:false,code});
++function plain(obj) {
++  return obj && typeof obj==='object' && Object.getPrototypeOf(obj)===Object.prototype &&
++    Reflect.ownKeys(obj).every(k=>{
++      const d = Object.getOwnPropertyDescriptor(obj,k);
++      return typeof k==='string' && d.enumerable && Object.hasOwn(d,'value') && d.value!==undefined;
++    });
++}
++function normalize(input, {repoRoot,expectedSourceVersion}={}, saving=false) {
++  if (!plain(input)) return fail('INVALID_RECIPE');
++  if (Object.keys(input).some(k=>!keys.includes(k))) return fail('UNKNOWN_FIELD');
++  const {seed,lotId,paletteOverride,frontageW,lotDepth,height} = input;
++  const districtCount = saving && input.districtCount===undefined ? 12 : input.districtCount;
++  if ((!saving || 'schema' in input) && input.schema!==RECIPE_SCHEMA) return fail('UNKNOWN_SCHEMA');
++  if (!Number.isSafeInteger(seed)||seed<=0) return fail('INVALID_SEED');
++  if (!Number.isInteger(districtCount)||districtCount<1||districtCount>MAX_BUILDINGS) return fail('INVALID_DISTRICT_COUNT');
++  if (typeof lotId!=='string'||!lotId) return fail('INVALID_LOT_ID');
++  const valid = n => Number.isFinite(n) && n>=WIDTH_DEPTH_MIN && n<=WIDTH_DEPTH_MAX;
++  if (!valid(frontageW)) return fail('WIDTH_OUT_OF_RANGE');
++  if (!valid(lotDepth)) return fail('DEPTH_OUT_OF_RANGE');
++  let sourceVersion;
++  try { sourceVersion = computeRepoSourceVersion(repoRoot); }
++  catch { return fail('SOURCE_UNAVAILABLE'); }
++  if ((!saving || 'sourceVersion' in input) && input.sourceVersion!==sourceVersion) return fail('SOURCE_VERSION_MISMATCH');
++  if (expectedSourceVersion!==undefined && expectedSourceVersion!==sourceVersion) return fail('EXPECTED_SOURCE_MISMATCH');
++  const lot = planDistrict(seed,districtCount).lots.find(l=>l.id===lotId);
++  if (!lot) return fail('LOT_NOT_FOUND');
++  const planned = lot.frontageW===frontageW && lot.lotDepth===lotDepth;
++  const recipe = {schema:RECIPE_SCHEMA,sourceVersion,seed,districtCount,lotId,frontageW,lotDepth};
++  if (paletteOverride!==undefined) {
++    if (!plain(paletteOverride) || Object.keys(paletteOverride).join()!=='glass' ||
++        !Number.isInteger(paletteOverride.glass) || paletteOverride.glass<0 || paletteOverride.glass>0xffffff) {
++      return fail('UNSUPPORTED_PALETTE');
++    }
++    recipe.paletteOverride = Object.freeze({glass:paletteOverride.glass});
++  }
++  if (height!==undefined) {
++    if (!planned) return fail('HEIGHT_REQUIRES_PLANNED_LOT');
++    if (!plain(height)) return fail('INVALID_HEIGHT');
++    try {
++      const h = validateHeightOverride(deriveBuildingSpec(lot,seed),height);
++      recipe.height = Object.freeze(h.mode==='set_floors' ? {mode:h.mode,floors:h.floors} :
++        {mode:h.mode,groundH:h.groundH,floorH:h.floorH});
++    } catch { return fail('INVALID_HEIGHT'); }
++  }
++  return {ok:true,recipe:Object.freeze(recipe),actualSourceVersion:sourceVersion,lot,planned};
++}
++
++export function validateRecipe(recipe,options) {
++  const v = normalize(recipe,options);
++  return v.ok ? {ok:true,actualSourceVersion:v.actualSourceVersion} : v;
++}
++export function saveRecipe(input,options) {
++  const v = normalize(input,options,true);
++  return v.ok ? {ok:true,recipe:v.recipe,json:JSON.stringify(v.recipe)} : v;
++}
++export function regenerate(input,options) {
++  const v = normalize(input,options);
++  if (!v.ok) return v;
++  const {recipe,planned,lot} = v;
++  const {seed,height,frontageW,lotDepth} = recipe;
++  const host = planned ? createHost(lot,seed,height) : null;
++  const record = host?.current ?? null;
++  const building = record?.building ?? generateBuilding({...lot,frontageW,lotDepth},seed);
++  if (building.spec.w!==frontageW || building.spec.d!==lotDepth) throw Error('dimension mismatch');
++  return {ok:true,recipe,host,record,building,sourceStatus:planned?'HOST_CURRENT':'UNVERIFIED'};
++}
++export function materializeRecipe(recipe,options) {
++  const source = regenerate(recipe,options);
++  if (!source.ok) return source;
++  const {building,sourceStatus,host} = source;
++  const {baked,base,members} = bakePreview(building,source.recipe.paletteOverride,'all');
++  baked.geometry.dispose();
++  return {ok:true,status:host?'HOST_CURRENT':'PARTIAL_HEIGHT_WAIT_INPUT',sourceStatus,
++    heightStatus:host?'SUPPORTED':'WAIT_INPUT',sourceVersion:source.recipe.sourceVersion,
++    partCount:building.parts.length,rangeCount:members.size,buffers:base};
++}
+diff --git a/research/preview/vw612_recipe_roundtrip/test_vw612.mjs b/research/preview/vw612_recipe_roundtrip/test_vw612.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..c65944ca66a65e56d381a584b510c5a7068b6785
+--- /dev/null
++++ b/research/preview/vw612_recipe_roundtrip/test_vw612.mjs
+@@ -0,0 +1,119 @@
++// VW-612 test suite: real repo sourceVersion SHA-256 + 7-buffer triangle_member + [6,40] domain.
++import assert from 'node:assert/strict';
++import path from 'node:path';
++import { fileURLToPath } from 'node:url';
++import { planDistrict } from '../../../web/tw-buildings/city/district.mjs';
++import {
++  RECIPE_SCHEMA,
++  computeRepoSourceVersion,
++  saveRecipe,
++  materializeRecipe,
++  validateRecipe,
++} from './recipe_roundtrip.mjs';
++
++const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
++const t0 = performance.now();
++let pos = 0, neg = 0;
++function ok(name, fn) { fn(); pos++; console.log(`PASS [POS ${pos}] ${name}`); }
++function ng(name, fn) { fn(); neg++; console.log(`PASS [NEG ${neg}] ${name}`); }
++
++const realVer = computeRepoSourceVersion(REPO);
++const plan11 = planDistrict(11, 8);
++const lot0 = plan11.lots[0].id;
++const lot1 = plan11.lots[1].id;
++
++// === POSITIVE (8 distinct) ===
++ok('computeRepoSourceVersion returns 64-hex SHA256', () => {
++  assert.match(realVer, /^[0-9a-f]{64}$/);
++});
++ok('saveRecipe binds actual repo sourceVersion', () => {
++  const s = saveRecipe({ seed: 11, districtCount: 8, lotId: lot0, frontageW: 12, lotDepth: 14 }, { repoRoot: REPO });
++  assert.equal(s.ok, true);
++  assert.equal(s.recipe.sourceVersion, realVer);
++});
++ok('materializeRecipe produces all 7 buffers incl. triangle_member', () => {
++  const s = saveRecipe({ seed: 11, districtCount: 8, lotId: lot0, frontageW: 12, lotDepth: 14 }, { repoRoot: REPO });
++  const m = materializeRecipe(s.recipe, { repoRoot: REPO });
++  assert.equal(m.ok, true);
++  assert.equal(m.status, 'PARTIAL_HEIGHT_WAIT_INPUT');
++  for (const k of ['position', 'normal', 'color', 'uv', 'aSem', 'index', 'triangle_member']) {
++    assert.match(m.buffers[k], /^[0-9a-f]{64}$/);
++  }
++});
++ok('A1 -> B -> A2 width/depth roundtrip matches identically', () => {
++  const sA1 = saveRecipe({ seed: 11, districtCount: 8, lotId: lot0, frontageW: 12, lotDepth: 14 }, { repoRoot: REPO });
++  const sB = saveRecipe({ seed: 11, districtCount: 8, lotId: lot0, frontageW: 20, lotDepth: 18 }, { repoRoot: REPO });
++  const sA2 = saveRecipe({ seed: 11, districtCount: 8, lotId: lot0, frontageW: 12, lotDepth: 14 }, { repoRoot: REPO });
++  const mA1 = materializeRecipe(sA1.recipe, { repoRoot: REPO });
++  const mB = materializeRecipe(sB.recipe, { repoRoot: REPO });
++  const mA2 = materializeRecipe(sA2.recipe, { repoRoot: REPO });
++  assert.notEqual(mA1.buffers.position, mB.buffers.position);
++  assert.deepEqual(mA1.buffers, mA2.buffers);
++});
++ok('min boundary 6x6 succeeds', () => {
++  const s = saveRecipe({ seed: 11, districtCount: 8, lotId: lot0, frontageW: 6, lotDepth: 6 }, { repoRoot: REPO });
++  assert.equal(materializeRecipe(s.recipe, { repoRoot: REPO }).ok, true);
++});
++ok('max boundary 40x40 succeeds', () => {
++  const s = saveRecipe({ seed: 11, districtCount: 8, lotId: lot0, frontageW: 40, lotDepth: 40 }, { repoRoot: REPO });
++  assert.equal(materializeRecipe(s.recipe, { repoRoot: REPO }).ok, true);
++});
++ok('second distinct lot materializes independently', () => {
++  const s = saveRecipe({ seed: 11, districtCount: 8, lotId: lot1, frontageW: 10, lotDepth: 12 }, { repoRoot: REPO });
++  assert.equal(materializeRecipe(s.recipe, { repoRoot: REPO }).ok, true);
++});
++ok('triangle_member hash changes when building dimensions change', () => {
++  const s1 = saveRecipe({ seed: 11, districtCount: 8, lotId: lot0, frontageW: 10, lotDepth: 10 }, { repoRoot: REPO });
++  const s2 = saveRecipe({ seed: 11, districtCount: 8, lotId: lot0, frontageW: 24, lotDepth: 22 }, { repoRoot: REPO });
++  assert.notEqual(
++    materializeRecipe(s1.recipe, { repoRoot: REPO }).buffers.triangle_member,
++    materializeRecipe(s2.recipe, { repoRoot: REPO }).buffers.triangle_member
++  );
++});
++
++// === NEGATIVE (12 distinct, incl. historical VW-612 'deadbee' & 80x4) ===
++ng('HISTORICAL: caller-declared deadbee == deadbee rejected', () => {
++  const r = { schema: RECIPE_SCHEMA, seed: 11, districtCount: 8, lotId: lot0, sourceVersion: 'deadbee', frontageW: 12, lotDepth: 14 };
++  assert.equal(materializeRecipe(r, { repoRoot: REPO, expectedSourceVersion: 'deadbee' }).code, 'SOURCE_VERSION_MISMATCH');
++});
++ng('HISTORICAL: 80x4 out-of-domain dimensions rejected', () => {
++  assert.equal(saveRecipe({ seed: 11, districtCount: 8, lotId: lot0, frontageW: 80, lotDepth: 4 }, { repoRoot: REPO }).code, 'WIDTH_OUT_OF_RANGE');
++});
++ng('frontageW < 6 rejected', () => {
++  assert.equal(saveRecipe({ seed: 11, districtCount: 8, lotId: lot0, frontageW: 5.9, lotDepth: 10 }, { repoRoot: REPO }).code, 'WIDTH_OUT_OF_RANGE');
++});
++ng('lotDepth > 40 rejected', () => {
++  assert.equal(saveRecipe({ seed: 11, districtCount: 8, lotId: lot0, frontageW: 10, lotDepth: 40.5 }, { repoRoot: REPO }).code, 'DEPTH_OUT_OF_RANGE');
++});
++ng('NaN frontageW rejected', () => {
++  assert.equal(saveRecipe({ seed: 11, districtCount: 8, lotId: lot0, frontageW: NaN, lotDepth: 10 }, { repoRoot: REPO }).code, 'WIDTH_OUT_OF_RANGE');
++});
++ng('unknown recipe field rejected', () => {
++  const s = saveRecipe({ seed: 11, districtCount: 8, lotId: lot0, frontageW: 12, lotDepth: 14 }, { repoRoot: REPO });
++  assert.equal(validateRecipe({ ...s.recipe, sneakyHeight: 99 }, { repoRoot: REPO }).code, 'UNKNOWN_FIELD');
++});
++ng('unknown schema rejected', () => {
++  const s = saveRecipe({ seed: 11, districtCount: 8, lotId: lot0, frontageW: 12, lotDepth: 14 }, { repoRoot: REPO });
++  assert.equal(validateRecipe({ ...s.recipe, schema: 'wrong.v9' }, { repoRoot: REPO }).code, 'UNKNOWN_SCHEMA');
++});
++ng('missing sourceVersion rejected', () => {
++  const s = saveRecipe({ seed: 11, districtCount: 8, lotId: lot0, frontageW: 12, lotDepth: 14 }, { repoRoot: REPO });
++  const { sourceVersion, ...noVer } = s.recipe;
++  assert.equal(materializeRecipe(noVer, { repoRoot: REPO }).code, 'SOURCE_VERSION_MISMATCH');
++});
++ng('mismatched expectedSourceVersion rejected', () => {
++  const s = saveRecipe({ seed: 11, districtCount: 8, lotId: lot0, frontageW: 12, lotDepth: 14 }, { repoRoot: REPO });
++  assert.equal(materializeRecipe(s.recipe, { repoRoot: REPO, expectedSourceVersion: '0'.repeat(64) }).code, 'EXPECTED_SOURCE_MISMATCH');
++});
++ng('unknown lotId rejected on save', () => {
++  assert.equal(saveRecipe({ seed: 11, districtCount: 8, lotId: 'nonexistent_99', frontageW: 12, lotDepth: 14 }, { repoRoot: REPO }).code, 'LOT_NOT_FOUND');
++});
++ng('non-positive seed rejected', () => {
++  assert.equal(saveRecipe({ seed: 0, districtCount: 8, lotId: lot0, frontageW: 12, lotDepth: 14 }, { repoRoot: REPO }).code, 'INVALID_SEED');
++});
++ng('null recipe rejected cleanly', () => {
++  assert.equal(validateRecipe(null, { repoRoot: REPO }).code, 'INVALID_RECIPE');
++});
++
++const elapsedMs = (performance.now() - t0).toFixed(2);
++console.log(`VW-612 SUMMARY: ${pos} POS / ${neg} NEG PASSED in ${elapsedMs} ms`);

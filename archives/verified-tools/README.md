@@ -28,6 +28,8 @@
 
 | [HOST-PORT-SHELL-1](HOST-PORT-SHELL-1/GUIDE.md) | 605 tree8064656a 或 c24d267累计二选一 | db261d17bf00e2586c19060ae95f1e4494afbc10 | 9正34反联合、根额外27反，3真实seed及正逆精确；静态当前源、局部构件锚点及显示壳。不可视为通行或物理，旧固定源/生产WAIT |
 
+| [PREVIEW-CONSUMER-SAVE-1](PREVIEW-CONSUMER-SAVE-1/GUIDE.md) | HOST db261d17 或 c24d267累计二选一 | 84424abe0a1a79d41cc5a0cb53055e58fe87f0ad | 30正30反、17故障，真实3seed活动LOD/配方颜色及恢复；房间未测绘、改宽深UNVERIFIED，575真实像素/GPU/生产WAIT |
+
 各包内 SHA256SUMS 为本归档实际文件的校验清单；文档提供真实复跑、边界、原结论与回退步骤。原始内部日志不公开。所有文件仅为虚构游戏通用建筑显示/编辑用途。
 
 ## 冷启动快速说明（2026-12-28 00:41）
