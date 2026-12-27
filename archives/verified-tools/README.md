@@ -36,6 +36,8 @@
 
 | [RESOURCE-CLOSE-1](RESOURCE-CLOSE-1/GUIDE.md) | ENGINE 943f3d09 | b3042908ef8816c93415c98ad47976e81ab35191 | VW-606关闭前后异常真实专项3/3、原20/20、资源联合37/37；根独立seed17复现修复、精确正逆；回收自身异常/外部重挂/GPU/生产未验 |
 
+| [SEMANTIC-SOURCE-1](SEMANTIC-SOURCE-1/GUIDE.md) | RESOURCE-CLOSE b3042908 或 c24d267累计二选一 | 2f3891cb807c142bbf6e3f28dbca3c50e3dbba2d | VW-457/458/459 静态PARTIAL，58项新测＋22前置脚本、根额外seed29同源选择/过期键拒绝/七数组恢复；宽深真源、旧R3/GPU/生产WAIT |
+
 各包内 SHA256SUMS 为本归档实际文件的校验清单；文档提供真实复跑、边界、原结论与回退步骤。原始内部日志不公开。所有文件仅为虚构游戏通用建筑显示/编辑用途。
 
 ## 冷启动快速说明（2026-12-28 00:41）

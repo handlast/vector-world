@@ -1,0 +1,659 @@
+diff --git b/docs/RESEARCH_TOOL_INDEX.md a/docs/RESEARCH_TOOL_INDEX.md
+index fdd8d00369acc821a97671d81a837fe2b327071a..fa370cace92f51b085e8b443c7ff2d4c7289c7f4 100644
+--- b/docs/RESEARCH_TOOL_INDEX.md
++++ a/docs/RESEARCH_TOOL_INDEX.md
+@@ -43,7 +43,6 @@
+ | PREVIEW-CONSUMER-SAVE-1，VW-572/573/612，575 仅申请 | [静态入口](../research/preview/preview.mjs)、[联合测试](../research/preview/test.mjs) | OFFLINE_PREP / DISPLAY_ONLY。Node 24 执行 `node --no-warnings --loader ./tools/vw138_three_loader.mjs research/preview/test.mjs`。用 `createPreview().load(plannedRecipe(11).json,'all')` 取得 bridge。按实际 LOD 选择成员并读取七缓冲。原尺寸重建 host，改宽深 UNVERIFIED。房间限仓内三份未测绘数据。截图、GPU、R3/VW-425 固定源码门禁和实战 WAIT。 |
+ | DISPLAY-RESOURCE-1，VW-582/565/606，585 限离线计数 | [调用](../research/preview/display_resource.mjs)、[使用范围](../web/tw-buildings/research/vw-565/README.md)、[联合测试](../research/preview/test_display_resource.mjs) | OFFLINE_PREP / DISPLAY_ONLY。PREVIEW 树 84424abe 上执行 `node --no-warnings --loader ./tools/vw138_three_loader.mjs research/preview/test_display_resource.mjs`。单栋快照跨代借阅、真实 Three 释放事件及独立城市静态配置。renderer.info 离线值 UNVERIFIED。固定源 R3/VW-425、真实渲染、GPU 及生产 WAIT。 |
+ | ENGINE-CONTRACT-1，VW-563/564/567 | [范围](../web/tw-buildings/research/vw-563/member_spans.mjs)、[颜色](../web/tw-buildings/research/vw-564/README.md)、[回归](../research/preview/test_member_colors.mjs) | OFFLINE_PREP / DISPLAY_ONLY。在 DISPLAY 树 5bb9fa94 叠加增量。运行 `node --no-warnings --loader ./tools/vw138_three_loader.mjs research/preview/test_member_colors.mjs`。当前 LOD 单栋独占副本，受限 hex 写入及复原。GPU、旧固定源和生产 WAIT。 |
+-| SEMANTIC-SOURCE-1（VW-457/458/459） | [同源入口](../research/preview/vw573_member_bridge/member_bridge.mjs)、[调用与回退](../research/preview/semantic_source/README.md)、[示例](../research/preview/semantic_source/example.mjs) | OFFLINE_PREP，接在 RESOURCE-CLOSE-1 树 b3042908。运行 `node --no-warnings --loader ./tools/vw138_three_loader.mjs research/preview/semantic_source/test.mjs`。当前 HOST 原件、活动 LOD、语义筛选、拾取与锚点。父路径、改宽深、旧固定源验收、原生 GPU 和生产 WAIT_INPUT。 |
+ 
+ **从仓库根目录复跑（Node 24、Python 3.12；输出为本地临时文件）**：
+ 
+diff --git b/research/preview/semantic_source/README.md a/research/preview/semantic_source/README.md
+deleted file mode 100644
+index 616a843c5bc74eee793d817bbbd92f8e64305b24..0000000000000000000000000000000000000000
+--- b/research/preview/semantic_source/README.md
++++ /dev/null
+@@ -1,30 +0,0 @@
+-# SEMANTIC-SOURCE-1 · A1 只读语义选择
+-
+-适用于 Node 24、仓内 Three r180，基于 RESOURCE-CLOSE-1 树 b3042908。仓根执行以下命令。
+-
+-```sh
+-node --no-warnings --loader ./tools/vw138_three_loader.mjs research/preview/semantic_source/example.mjs 11 all
+-node --no-warnings --loader ./tools/vw138_three_loader.mjs research/preview/semantic_source/test.mjs
+-```
+-
+-真实入口见 [example.mjs](example.mjs)。参数为正整数 seed 和 all、macro 或 detail。也可从 VW-573 的 createMemberBridge 获取多楼桥。以下调用在持有本次 load 返回的 bridge 和 recipe 期间进行。
+-
+-```js
+-const id = recipe.lotId;
+-const host = bridge.getHost(id);
+-if (!host) throw Error('WAIT_INPUT');
+-const source = bridge.semanticSource(id,host.current);
+-const [row] = source.select({floor:1,facade:'front'});
+-const hit = source.memberAt(row.start/3);
+-const exact = source.locate(row.member);
+-const m = source.resolve(exact);
+-const ports = source.anchors(hit);
+-if (m.sourcePart !== ports.member || ports.member !== row.member) throw Error('mismatch');
+-```
+-
+-- 只从活桥调用 semanticSource(id,record)。它按引用要求该桥和 HOST 当前的同一份 605 记录。内部 auditBuildingHierarchy 用 605 验证、投影，读取 PREVIEW 的活动七数组副本与实际键。内部的投影和编码函数不签发身份。桥之外的自报 sector、parent、版本、ID 和角色均不能绑定。
+-- audit() 返回冻结快照。sourceCounts 和 tierCounts 统计全体真实成员的 LOD 和生成段，activeCounts、rangeCount、members 对应当前绘制。start 含、end 不含，单位为活动 index 元素。faceIndex 使用三角形编号。sourceIndex 指向原 parts 和 tags，不是地址。缺原生父级时 parentStatus 为 UNKNOWN_MISSING。width、depth 是原 spec 的 w、d。
+-- select(query) 按源顺序返回交集。仅接受非空普通对象的可枚举数据属性。只支持 floor（从 0 起的安全整数、multi 或 NOT_APPLICABLE）、facade（front/back/left/right 或实际作用域）、role、lod（macro 或 detail）和 memberId。属性值严格相等，multi 不匹配具体层。房间、材质、列、父级和额外屋面标签缺源时抛 WAIT_INPUT。未知字段、非法值、无活动匹配分别抛 UNKNOWN_FIELD、INVALID_VALUE、NO_ACTIVE_MATCH。重复构件来源不予绑定。输入是 JS 对象，重复 JSON 键必须在解析上游处理。
+-- locate(member) 只接收实际原件，返回冻结的 {key,address}。key 为本桥已签发的 VW-573 活键。exact_locator.mjs 的 encodeExactLocator 和 decodeExactLocator 处理规范的 UTF-8 长度前缀文本。文本可逆，仅描述地址。resolve 要求当次活键、地址和当前对象三者对应，返回 VW-573 member。单独文本、复制键、同内容新代均不能充当凭据。memberAt(faceIndex) 由 PREVIEW 拾取后返回定位结果。anchors(locator) 解析到同一原件再调用 HOST 并核验。
+-- 如需另一 LOD 或外部已有合法 host.edit 后的新显示，保留原根和 host，调用 const next = bridge.previewCurrent(id,host.current,'detail')，再用 next.semanticSource(id,host.current)。它按同一原件独立烘焙，沿用初始配色选项，不继承 573 后续改色。并行视图的键互不通用。它不更新父 recipe 或截图请求。结束时 next.dispose()。编辑后所有旧视图查询抛 STALE_SOURCE，旧快照只可作历史数据。恢复相同几何仍需重新取键。根释放或重新 load 会回收全部子视图。请在 finally 内释放 session 或多楼桥。
+-- 仅支持可信进程内的静态源。改宽深无可信 HOST、派生壳仅供显示，均 WAIT_INPUT。无持久地址迁移、父路径推断、写色会话、生产、物理、破坏、网络、原生 GPU、真实玩家验证。R3 和 VW-425 仍按固定源拒绝。回退时在同一未变候选树使用 SEMANTIC-SOURCE-1 的 reverse.incremental.patch，保留 ENGINE 和 RESOURCE 前置。
+diff --git b/research/preview/semantic_source/exact_locator.mjs a/research/preview/semantic_source/exact_locator.mjs
+deleted file mode 100644
+index 8037eb65d0b51764dae0da183691ab644460cd14..0000000000000000000000000000000000000000
+--- b/research/preview/semantic_source/exact_locator.mjs
++++ /dev/null
+@@ -1,47 +0,0 @@
+-// VW-458. UTF-8 byte counts, not JS string lengths. Text is a description only.
+-import { types } from 'node:util';
+-
+-const prefix = 'vwloc2|';
+-const fields = ['worldId', 'revision', 'seed', 'buildingId', 'sourceVersion', 'generation',
+-  'geomRev', 'drawLod', 'geometrySha256', 'memberId', 'role', 'lod'];
+-const numeric = new Set(['seed', 'generation']);
+-
+-export function encodeExactLocator(data) {
+-  if (!data || typeof data !== 'object' || types.isProxy(data) ||
+-      Object.getPrototypeOf(data) !== Object.prototype || Reflect.ownKeys(data).length !== fields.length) {
+-    throw Error('INVALID_ADDRESS');
+-  }
+-  const encoded = fields.map(name => {
+-    const field = Object.getOwnPropertyDescriptor(data, name);
+-    const value = field?.value;
+-    if (!field?.enumerable || (numeric.has(name) ? !Number.isSafeInteger(value) || value < 1 :
+-        typeof value !== 'string' || !value || value.trim() !== value || !value.isWellFormed())) {
+-      throw Error('INVALID_ADDRESS_FIELD');
+-    }
+-    const text = String(value);
+-    return Buffer.byteLength(text, 'utf8') + ':' + text;
+-  });
+-  if (!['macro','detail'].includes(data.lod) || ![data.lod,'all'].includes(data.drawLod)) {
+-    throw Error('INVALID_ADDRESS_LOD');
+-  }
+-  return prefix + encoded.join('|');
+-}
+-
+-export function decodeExactLocator(text) {
+-  if (typeof text !== 'string' || !text.startsWith(prefix)) throw Error('INVALID_ADDRESS');
+-  const bytes = Buffer.from(text);
+-  let offset = prefix.length;
+-  const data = {};
+-  for (const name of fields) {
+-    const colon = bytes.indexOf(58, offset);
+-    const length = bytes.toString('utf8', offset, colon);
+-    if (colon <= offset || !/^[1-9][0-9]*$/.test(length)) throw Error('INVALID_LENGTH');
+-    const end = colon + 1 + Number(length);
+-    if (end > bytes.length || (end < bytes.length && bytes[end] !== 124)) throw Error('INVALID_BOUNDARY');
+-    const value = bytes.toString('utf8', colon + 1, end);
+-    data[name] = numeric.has(name) ? Number(value) : value;
+-    offset = end + 1;
+-  }
+-  if (encodeExactLocator(data) !== text) throw Error('NONCANONICAL_ADDRESS');
+-  return Object.freeze(data);
+-}
+diff --git b/research/preview/semantic_source/example.mjs a/research/preview/semantic_source/example.mjs
+deleted file mode 100644
+index 31650296423387976157d20a591250469e62fb1f..0000000000000000000000000000000000000000
+--- b/research/preview/semantic_source/example.mjs
++++ /dev/null
+@@ -1,28 +0,0 @@
+-// Run with the repository's Three loader. No regeneration between consumers.
+-import {createPreview, plannedRecipe} from '../preview.mjs';
+-import {decodeExactLocator} from './exact_locator.mjs';
+-
+-const seed = Number(process.argv[2] ?? 11);
+-const lod = process.argv[3] ?? 'all';
+-const session = createPreview();
+-try {
+-  const load = session.load(plannedRecipe(seed).json,lod);
+-  if (!load.ok) throw Error(load.code);
+-  const {bridge,recipe:{lotId}} = load;
+-  const host = bridge.getHost(lotId);
+-  const source = bridge.semanticSource(lotId,host.current);
+-  const {rangeCount,indexCount,sourceCount,parentStatus} = source.audit();
+-  const windows = source.select({floor:1,facade:'front'});
+-  const row = windows[0];
+-  const locator = source.locate(row.member);
+-  const picked = source.memberAt(row.start/3);
+-  const anchors = source.anchors(picked);
+-  const {memberId,generation} = decodeExactLocator(locator.address);
+-  if (picked.key !== locator.key || source.resolve(locator).sourcePart !== anchors.member ||
+-      anchors.member !== row.member) throw Error('consumer mismatch');
+-  console.log(JSON.stringify({seed,lod,lotId,generation,sourceCount,rangeCount,indexCount,parentStatus,
+-    matches:windows.length,memberId,start:row.start,end:row.end,anchorFaces:anchors.faces.length,
+-    sameMember:true}));
+-} finally {
+-  session.dispose();
+-}
+diff --git b/research/preview/semantic_source/hierarchy_audit.mjs a/research/preview/semantic_source/hierarchy_audit.mjs
+deleted file mode 100644
+index 46aed6ff675f7b2e02afc934fd2b1f77b7ea8a18..0000000000000000000000000000000000000000
+--- b/research/preview/semantic_source/hierarchy_audit.mjs
++++ /dev/null
+@@ -1,62 +0,0 @@
+-// VW-457. Project only the paired 605 stream. PREVIEW already established
+-// compact draw offsets via activeBuffers. Do not add a second tier offset.
+-import { validateTagsAgainstBuilding, toSelectorMetadata } from '../../../tools/vw_590_source_tags/source_tags.mjs';
+-import { CITY_ROLE_SEM } from '../../../web/tw-buildings/city/palette.mjs';
+-
+-export function auditBuildingHierarchy(bridge, record) {
+-  const {building, lot, seed, tags, objectRev, sourceVersion, geomRev} = record;
+-  const {id, parts, archetype} = building;
+-  if (bridge.getRecord(id) !== record || bridge.getHost(id)?.current !== record ||
+-      bridge.getBuildingProvenance(id)?.sourceStatus !== 'HOST_CURRENT' ||
+-      bridge.seed !== seed) throw Error('FOREIGN_RECORD');
+-  validateTagsAgainstBuilding(lot, building, tags, seed);
+-  const tierCounts = {};
+-  const metadata = toSelectorMetadata(tags);
+-  const {arrays:{index, triangle_member:owners}, partIds} = bridge.readBuffers(id);
+-  const members = [], seen = new Set();
+-  const sourceCounts = {macro:0, detail:0}, activeCounts = {macro:0, detail:0};
+-  let nativeParentCount = 0;
+-  for (const [i, part] of parts.entries()) {
+-    const {id:memberId, role, lod, floor, facade} = metadata[i];
+-    if (!memberId || memberId.trim() !== memberId || seen.has(memberId) ||
+-        partIds[i] !== memberId || !Object.hasOwn(CITY_ROLE_SEM,role) ||
+-        !Object.hasOwn(sourceCounts,lod)) throw Error('INVALID_MEMBER');
+-    seen.add(memberId);
+-    sourceCounts[lod]++;
+-    const tier = tags[i].tier;
+-    tierCounts[tier] = (tierCounts[tier] ?? 0) + 1;
+-    if (Object.hasOwn(part,'parent') && part.parent != null) nativeParentCount++;
+-    const key = bridge.getMemberKey(id, memberId);
+-    if (bridge.lod !== 'all' && lod !== bridge.lod) {
+-      if (key) throw Error('HIDDEN_MEMBER');
+-      continue;
+-    }
+-    const {member:m} = bridge.lookupMemberByKey(key);
+-    if (!m || m.sourceIndex !== i || m.partIndex !== i || m.sourcePart !== part ||
+-        m.part !== part || m.tag !== tags[i] || m.tier !== lod) throw Error('SOURCE_MISMATCH');
+-    const {start,end} = m;
+-    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 ||
+-        start % 3 || end % 3 || start >= end || end > index.length ||
+-        bridge.memberAt(id,{faceIndex:start/3}) !== memberId ||
+-        bridge.memberAt(id,{faceIndex:end/3-1}) !== memberId) throw Error('INVALID_RANGE');
+-    for (let face = start/3; face < end/3; face++) {
+-      if (owners[face] !== i) throw Error('OWNER_MISMATCH');
+-    }
+-    activeCounts[lod]++;
+-    members.push(Object.freeze({memberId,role,lod,floor,facade,tier,
+-      sourceIndex:i,start,end,member:part,tag:tags[i]}));
+-  }
+-  let cursor = 0;
+-  for (const {start,end} of members.toSorted((a,b) => a.start-b.start)) {
+-    if (start !== cursor) throw Error('RANGE_GAP_OR_OVERLAP');
+-    cursor = end;
+-  }
+-  if (cursor !== index.length || cursor !== owners.length*3 || partIds.length !== parts.length ||
+-      members.length !== bridge.listMembers(id).length) throw Error('INCOMPLETE_DRAW');
+-  return Object.freeze({seed,lotId:id,archetype,sourceVersion,objectRev,geomRev,lod:bridge.lod,
+-    tierCounts:Object.freeze(tierCounts),width:building.spec.w,depth:building.spec.d,
+-    sourceCount:parts.length,sourceCounts:Object.freeze(sourceCounts),nativeParentCount,
+-    parentStatus:nativeParentCount ? 'UNVERIFIED' : 'UNKNOWN_MISSING',
+-    activeCounts:Object.freeze(activeCounts),indexCount:cursor,rangeCount:members.length,
+-    members:Object.freeze(members)});
+-}
+diff --git b/research/preview/semantic_source/semantic_selector.mjs a/research/preview/semantic_source/semantic_selector.mjs
+deleted file mode 100644
+index 15045887eb305a037d4b9bdecdd1fb20f8e53b5e..0000000000000000000000000000000000000000
+--- b/research/preview/semantic_source/semantic_selector.mjs
++++ /dev/null
+@@ -1,23 +0,0 @@
+-// VW-459. Predicates over the 605 projection. Check every field before filtering.
+-import { types } from 'node:util';
+-const supported = ['floor','facade','role','lod','memberId'];
+-const missing = ['bay','column','material','roomTag','parent','roof'];
+-
+-export function compileQuery(query) {
+-  if (!query || typeof query !== 'object' || types.isProxy(query) ||
+-      Object.getPrototypeOf(query) !== Object.prototype) throw Error('INVALID_QUERY');
+-  const keys = Reflect.ownKeys(query);
+-  if (!keys.length) throw Error('EMPTY_QUERY');
+-  const filters = keys.map(k => {
+-    if (missing.includes(k)) throw Error('WAIT_INPUT: ' + k);
+-    if (!supported.includes(k)) throw Error('UNKNOWN_FIELD');
+-    const field = Object.getOwnPropertyDescriptor(query, k);
+-    const v = field.value;
+-    const valid = k === 'floor'
+-      ? ['multi','NOT_APPLICABLE'].includes(v) || (Number.isSafeInteger(v) && v >= 0 && !Object.is(v, -0))
+-      : typeof v === 'string' && v.length > 0 && v === v.trim();
+-    if (!field.enumerable || !valid) throw Error('INVALID_VALUE: ' + k);
+-    return row => row[k] === v;
+-  });
+-  return row => filters.every(test => test(row));
+-}
+diff --git b/research/preview/semantic_source/test.mjs a/research/preview/semantic_source/test.mjs
+deleted file mode 100644
+index 227b66c2e02901a0ff5102104a34b26356ec3bc1..0000000000000000000000000000000000000000
+--- b/research/preview/semantic_source/test.mjs
++++ /dev/null
+@@ -1,306 +0,0 @@
+-// Node 24, offline. Case names (not seed/LOD repetitions) are the coverage units.
+-import assert from 'node:assert/strict';
+-import { REVISION } from 'three';
+-import { plannedRecipe, createPreview, saveRecipe } from '../preview.mjs';
+-import { createMemberBridge } from '../vw573_member_bridge/member_bridge.mjs';
+-import { generateTaggedBuilding, validateTagsAgainstBuilding } from '../../../tools/vw_590_source_tags/source_tags.mjs';
+-import { planDistrict } from '../../../web/tw-buildings/city/district.mjs';
+-import { generateBuilding } from '../../../web/tw-buildings/city/grammar.mjs';
+-import { bakeSector } from '../../../web/tw-buildings/city/bake.mjs';
+-import { buildMemberAttributeSpans } from '../../../web/tw-buildings/research/vw-563/member_spans.mjs';
+-import { decodeExactLocator as decode, encodeExactLocator as encode } from './exact_locator.mjs';
+-
+-assert.equal(REVISION,'180');
+-const cases = {P:new Set(), N:new Set(), JP:new Set(), JN:new Set()};
+-const run = (kind,name,fn) => {
+-  fn();
+-  if (!cases[kind].has(name)) console.log(kind,name);
+-  cases[kind].add(name);
+-};
+-const no = (name,fn,pattern) => run('N',name,()=>assert.throws(fn,pattern));
+-const ids = a => a.map(x=>x.memberId);
+-const validate = r => validateTagsAgainstBuilding(r.lot,r.building,r.tags,r.seed);
+-const startTime = performance.now();
+-for (const seed of [11,17,23]) {
+-  const session = createPreview(), saved = plannedRecipe(seed);
+-  const {bridge:root,recipe:{lotId:id}} = session.load(saved.json,'all');
+-  const host = root.getHost(id), r = host.current, b = r.building;
+-  const source = root.semanticSource(id,r);
+-  const p = b.parts.find(p=>p.id.endsWith('/lintel'));
+-  const loc = source.locate(p), data = decode(loc.address);
+-  const detail = root.previewCurrent(id,r,'detail'), macro = root.previewCurrent(id,r,'macro');
+-  const d = detail.semanticSource(id,r), m = macro.semanticSource(id,r);
+-  const original = root.readBuffers(id);
+-  const peer = createPreview(), other = peer.load(saved.json).bridge;
+-  const independent = generateTaggedBuilding(r.lot,seed);
+-  const lot = planDistrict(seed,1).lots[0];
+-  const wrong = generateBuilding(lot,seed+6);
+-  const sector = bakeSector(wrong.parts,{owner:wrong.id,keyColors:wrong.paletteColors});
+-  const ref = bakeSector(b.parts,{owner:b.id,keyColors:b.paletteColors});
+-  try {
+-    run('P','source hierarchy and explicit unknown parent',()=>{
+-      const a = source.audit();
+-      assert.equal(a.sourceCount,b.parts.length);
+-      assert.equal(a.archetype,b.archetype);
+-      assert.equal(a.width,r.lot.frontageW);
+-      assert.equal(a.depth,r.lot.lotDepth);
+-      for (const tier of new Set(r.tags.map(t=>t.tier))) {
+-        assert.equal(a.tierCounts[tier],r.tags.filter(t=>t.tier===tier).length);
+-      }
+-      assert.equal(a.nativeParentCount,0);
+-      assert.equal(a.parentStatus,'UNKNOWN_MISSING');
+-      assert.deepEqual(a.sourceCounts,a.activeCounts);
+-      assert.equal(a.rangeCount,a.sourceCounts.macro+a.sourceCounts.detail);
+-      assert.equal(a.objectRev,r.objectRev);
+-    });
+-    run('P','independent 605 generation valid in its own context',()=>{
+-      assert.ok(validate(independent));
+-      assert.notEqual(independent.objectRev,r.objectRev);
+-      assert.equal(independent.geomRev,r.geomRev);
+-    });
+-    run('P','single floor, facade and role conjunction in source order',()=>{
+-      const q = {floor:1,facade:'front',role:'glass'};
+-      const expected = r.tags.filter(t=>t.floorIndex===1 && t.facadeName==='front' && t.role==='glass');
+-      assert.ok(expected.length>1);
+-      assert.deepEqual(ids(source.select(q)),ids(expected));
+-    });
+-    run('P','multi and not-applicable are distinct scopes',()=>{
+-      assert.deepEqual(ids(source.select({floor:'multi'})),ids(r.tags.filter(t=>t.floorScope==='multi')));
+-      assert.deepEqual(ids(source.select({floor:'NOT_APPLICABLE',facade:'NOT_APPLICABLE'})),
+-        ids(r.tags.filter(t=>t.floorScope==='NOT_APPLICABLE' && t.facadeScope==='NOT_APPLICABLE')));
+-    });
+-    run('P','ground-floor identity with all five predicates',()=>{
+-      assert.equal(source.select({memberId:p.id,floor:0,facade:'front',role:p.role,lod:p.lod})[0].member,p);
+-    });
+-    run('P','unambiguous Unicode and delimiter byte lengths',()=>{
+-      const a = {...data,worldId:'城🚪|:北',revision:'r:|7'}, z = {...a,worldId:'城🚪',revision:':北|r:|7'};
+-      assert.deepEqual(decode(encode(a)),a);
+-      assert.deepEqual(decode(encode(z)),z);
+-      assert.notEqual(encode(a),encode(z));
+-    });
+-    run('P','address round trip with live key',()=>{
+-      assert.equal(source.resolve({address:encode(data),key:loc.key}).sourcePart,p);
+-      assert.equal(data.generation,r.objectRev.serial);
+-      assert.equal(data.sourceVersion,r.sourceVersion);
+-    });
+-    run('P','active LOD partitions and identical tag references',()=>{
+-      for (const [s,lod] of [[d,'detail'],[m,'macro']]) {
+-        const rows = s.select({lod});
+-        assert.deepEqual(ids(rows),ids(r.tags.filter(t=>t.lod===lod)));
+-        for (const row of rows) assert.equal(row.tag,r.tags[row.sourceIndex]);
+-      }
+-    });
+-    run('P','immutable results and detached buffer copies',()=>{
+-      const row = source.audit().members[0];
+-      assert.ok(Object.isFrozen(row) && Object.isFrozen(row.member) && Object.isFrozen(loc));
+-      const copy = root.readBuffers(id);
+-      copy.arrays.index[0] += 3;
+-      assert.deepEqual(root.readBuffers(id),original);
+-    });
+-    // Same wrong generator, sector, claimed seed, lintel and forged name as review-probe.
+-    no('457 real wrong seed and sector',()=>{
+-      assert.equal(sector.owner,id);
+-      root.semanticSource(id,{lot,building:wrong,sector,seed,claimedSource:{lotId:id,seed,archetype:wrong.archetype}});
+-    },/FOREIGN_RECORD/);
+-    no('458 real same-name member from wrong generation',()=>{
+-      const w = wrong.parts.find(x=>x.id===p.id);
+-      assert.ok(w);
+-      source.locate(w);
+-    },/FOREIGN_MEMBER/);
+-    const victim = {...p,id:lot.id+'/f999/front/win0'};
+-    no('459 renamed real part cannot create floor',()=>source.locate(victim),/FOREIGN_MEMBER/);
+-    no('459 substituted building',()=>root.semanticSource(id,{...r,building:{...b,parts:[victim]}}),/FOREIGN_RECORD/);
+-    no('459 forged compound query',()=>source.select({floor:999,facade:'front'}),/NO_ACTIVE_MATCH/);
+-    no('duplicate member array',()=>root.semanticSource(id,{...r,building:{...b,parts:[...b.parts,p]}}),/FOREIGN_RECORD/);
+-    no('claimed seed with real registered tags',()=>validate({...r,seed:seed+6}),/seed/);
+-    no('real tags mixed with wrong building',()=>validate({...r,building:wrong}),/generation/);
+-    no('duplicate tags',()=>validate({...r,tags:r.tags.with(1,r.tags[0])}),/memberId/);
+-    no('standalone generation cannot replace HOST current',()=>root.semanticSource(id,independent),/FOREIGN_RECORD/);
+-    no('invalid semantic types',()=>source.select({floor:true}),/INVALID_VALUE/);
+-    no('empty query',()=>source.select({}),/EMPTY_QUERY/);
+-    no('hidden unknown predicate',()=>source.select({floor:999,bogus:null}),/UNKNOWN_FIELD/);
+-    no('unknown LOD',()=>source.select({lod:'far'}),/NO_ACTIVE_MATCH/);
+-    no('unavailable roof label',()=>source.select({roof:'deck'}),/WAIT_INPUT/);
+-    no('unknown role',()=>source.select({role:'unknown'}),/NO_ACTIVE_MATCH/);
+-    no('unavailable column',()=>source.select({column:0}),/WAIT_INPUT/);
+-    no('invented parent',()=>source.select({parent:p.id}),/WAIT_INPUT/);
+-    no('invented member',()=>source.select({memberId:victim.id}),/NO_ACTIVE_MATCH/);
+-    no('inherited query',()=>source.select(Object.create({role:p.role})),/INVALID_QUERY/);
+-    no('accessor query',()=>source.select({get role(){ throw Error('getter ran'); }}),/INVALID_VALUE/);
+-    no('hidden symbol',()=>source.select({role:p.role,[Symbol()]:true}),/UNKNOWN_FIELD/);
+-    no('noncanonical byte count',()=>decode(loc.address.replace('|','|0')),/INVALID_LENGTH/);
+-    no('trailing separator',()=>decode(loc.address+'|'),/NONCANONICAL/);
+-    no('truncated field',()=>decode(loc.address.slice(0,-1)),/INVALID_BOUNDARY/);
+-    no('ill-formed Unicode',()=>encode({...data,worldId:'\ud800'}),/INVALID_ADDRESS_FIELD/);
+-    no('role text cannot redirect',()=>source.resolve({...loc,address:encode({...data,role:'glass'})}),/ADDRESS_MISMATCH/);
+-    no('forged revision',()=>source.resolve({...loc,address:encode({...data,revision:'other'})}),/ADDRESS_MISMATCH/);
+-    no('copied key',()=>source.resolve({...loc,key:{...loc.key}}),/FOREIGN_KEY/);
+-    no('text alone',()=>source.resolve({address:loc.address}),/FOREIGN_KEY/);
+-
+-    for (const [bridge,s] of [[root,source],[macro,m],[detail,d]]) {
+-      const {lod} = bridge, a = s.audit(), snap = bridge.readBuffers(id);
+-      ref.apply({macro:lod!=='detail',detail:lod!=='macro'});
+-      const spans = buildMemberAttributeSpans(ref);
+-      run('JP','same host, original record and real active keys',()=>{
+-        assert.equal(bridge.getHost(id),host);
+-        assert.equal(bridge.getRecord(id),r);
+-        assert.equal(a.rangeCount,spans.memberCount);
+-        for (const row of a.members) {
+-          const k = s.locate(row.member);
+-          assert.equal(k.key,bridge.getMemberKey(id,row.memberId));
+-          const hit = s.resolve(k);
+-          assert.equal(hit.sourcePart,b.parts[row.sourceIndex]);
+-          assert.equal(hit.tag,r.tags[row.sourceIndex]);
+-          assert.equal(decode(k.address).memberId,row.memberId);
+-          assert.equal(hit.sourcePart,row.member);
+-        }
+-      });
+-      run('JP','563 global spans, seven arrays and every triangle',()=>{
+-        const g = ref.geometry;
+-        assert.deepEqual(snap.arrays.index,g.index.array.slice(0,g.drawRange.count));
+-        for (const [field,name] of Object.entries({position:'position',normal:'normal',color:'aCol',uv:'aUv',aSem:'aSem'})) {
+-          assert.deepEqual(snap.arrays[field],g.attributes[name].array);
+-        }
+-        assert.equal(a.indexCount,snap.arrays.triangle_member.length*3);
+-        for (const row of a.members) {
+-          const span = spans.getSpan(row.memberId);
+-          assert.deepEqual([row.start,row.end],[span.indexStart,span.indexEnd]);
+-          for (let faceIndex=row.start/3;faceIndex<row.end/3;faceIndex++) {
+-            assert.equal(ref.memberAt({faceIndex}),row.memberId);
+-            assert.equal(bridge.memberAt(id,{faceIndex}),row.memberId);
+-            assert.equal(snap.arrays.triangle_member[faceIndex],row.sourceIndex);
+-          }
+-        }
+-      });
+-      run('JP','semantic selection through pick and HOST anchors',()=>{
+-        const row = s.select({floor:1,facade:'front'})[0];
+-        const pick = s.memberAt(row.end/3-1), anchors = s.anchors(pick);
+-        assert.equal(anchors.member,row.member);
+-        assert.equal(anchors.tag,row.tag);
+-        assert.ok(host.validateAnchors(r,anchors));
+-        assert.equal(s.resolve(pick).sourcePart,anchors.member);
+-      });
+-      run('JP','no consumer buffer writes',()=>assert.deepEqual(bridge.readBuffers(id),snap));
+-      run('JN','past last face',()=>assert.throws(()=>s.memberAt(a.indexCount/3),/INVALID_FACE/));
+-      console.log(JSON.stringify({seed,lod,members:a.rangeCount,indices:a.indexCount,archetype:a.archetype,
+-        bytes:Object.values(snap.arrays).reduce((n,v)=>n+v.byteLength,0),hashes:snap.hashes}));
+-    }
+-    run('JN','hidden LOD cannot be located or selected',()=>{
+-      assert.throws(()=>d.locate(p),/HIDDEN_MEMBER/);
+-      assert.throws(()=>d.select({memberId:p.id}),/NO_ACTIVE_MATCH/);
+-      assert.throws(()=>m.locate(d.audit().members[0].member),/HIDDEN_MEMBER/);
+-    });
+-    run('JN','same generation, other bridge key',()=>{
+-      assert.throws(()=>m.resolve(loc),/FOREIGN_KEY/);
+-      const second = root.previewCurrent(id,r,'all');
+-      assert.throws(()=>second.semanticSource(id,r).resolve(loc),/FOREIGN_KEY/);
+-      second.dispose();
+-    });
+-    run('JN','independent same seed session',()=>{
+-      const foreign = other.getRecord(id);
+-      assert.equal(foreign.geomRev,r.geomRev);
+-      assert.throws(()=>other.semanticSource(id,foreign).resolve(loc),/FOREIGN_KEY/);
+-      assert.throws(()=>root.previewCurrent(id,foreign),/FOREIGN_RECORD/);
+-      assert.throws(()=>source.locate(foreign.building.parts[0]),/FOREIGN_MEMBER/);
+-    });
+-    run('JN','wrong seed with forged key context',()=>{
+-      const o = peer.load(plannedRecipe(seed+6).json).bridge, f = o.getRecord(id);
+-      const key = o.getMemberKey(id,p.id);
+-      assert.ok(key);
+-      assert.throws(()=>source.resolve({key:{...key,seed},address:loc.address}),/FOREIGN_KEY/);
+-      assert.throws(()=>o.semanticSource(id,f).resolve(loc),/FOREIGN_KEY/);
+-    });
+-    run('JN','resized recipe unavailable',()=>{
+-      const resize = saveRecipe({...saved.recipe,frontageW:saved.recipe.frontageW+1});
+-      const unverified = peer.load(resize.json).bridge;
+-      assert.equal(unverified.getHost(id),null);
+-      assert.throws(()=>unverified.semanticSource(id,r),/WAIT_INPUT/);
+-      assert.throws(()=>unverified.previewCurrent(id,r),/WAIT_INPUT/);
+-    });
+-    run('JP','original palette option survives LOD rebake without a write session',()=>{
+-      const tinted = saveRecipe({...saved.recipe,paletteOverride:{glass:0}});
+-      const parent = peer.load(tinted.json).bridge, rec = parent.getRecord(id);
+-      const child = parent.previewCurrent(id,rec);
+-      assert.deepEqual(child.readBuffers(id),parent.readBuffers(id));
+-      assert.equal(child.semanticSource(id,rec).audit().objectRev,rec.objectRev);
+-      assert.notDeepEqual(child.readBuffers(id).arrays.color,original.arrays.color);
+-      child.dispose();
+-    });
+-    run('JN','synthetic display cannot supply semantic origin',()=>{
+-      const view = host.preview(r,p);
+-      const display = root.consumeDisplay(view);
+-      assert.throws(()=>display.semanticSource(id,r),/STALE_OR_UNKNOWN_PREVIEW/);
+-      assert.throws(()=>display.semanticSource(view.display.id,r),/WAIT_INPUT/);
+-      display.dispose();
+-      host.rollback(view);
+-    });
+-    const high = host.edit({mode:'fixed_floors_floor_h',groundH:8});
+-    const edited = root.previewCurrent(id,high), e = edited.semanticSource(id,high);
+-    const next = e.locate(e.select({memberId:p.id})[0].member);
+-    run('JP','rebind height through current objects',()=>{
+-      assert.notEqual(high.geomRev,r.geomRev);
+-      assert.equal(edited.getHost(id),host);
+-      assert.equal(e.anchors(next).member,e.resolve(next).sourcePart);
+-      assert.equal(e.audit().objectRev,high.objectRev);
+-      assert.notDeepEqual(edited.readBuffers(id).arrays.position,original.arrays.position);
+-    });
+-    run('JN','edit revokes old sources, keys and query',()=>{
+-      assert.ok(validate(r));
+-      assert.throws(()=>source.resolve(loc),/STALE_SOURCE/);
+-      assert.throws(()=>m.audit(),/STALE_SOURCE/);
+-      assert.throws(()=>d.select({floor:1}),/STALE_SOURCE/);
+-      assert.throws(()=>root.previewCurrent(id,r),/FOREIGN_RECORD/);
+-      assert.throws(()=>e.resolve(loc),/FOREIGN_KEY/);
+-      assert.equal(root.lookupMemberByKey(loc.key).ok,false);
+-    });
+-    const back = host.edit(null), restored = root.previewCurrent(id,back);
+-    const a2 = restored.semanticSource(id,back);
+-    run('JP','restored content, fresh identity and valid current anchor',()=>{
+-      assert.equal(back.geomRev,r.geomRev);
+-      assert.notEqual(back.objectRev,r.objectRev);
+-      assert.deepEqual(restored.readBuffers(id),original);
+-      const fresh = a2.locate(a2.select({memberId:p.id})[0].member);
+-      assert.notEqual(fresh.address,loc.address);
+-      assert.equal(a2.anchors(fresh).objectRev,back.objectRev);
+-    });
+-    run('JN','ABA stale address with fresh key, stale key and old part',()=>{
+-      assert.throws(()=>a2.resolve(loc),/FOREIGN_KEY/);
+-      assert.throws(()=>a2.resolve({...loc,key:restored.getMemberKey(id,p.id)}),/ADDRESS_MISMATCH/);
+-      assert.throws(()=>a2.locate(p),/FOREIGN_MEMBER/);
+-      assert.throws(()=>e.resolve(next),/STALE_SOURCE/);
+-      assert.throws(()=>source.audit(),/STALE_SOURCE/);
+-    });
+-    run('JN','session reload releases child',()=>{
+-      assert.ok(session.load(saved.json).ok);
+-      assert.throws(()=>a2.audit(),/STALE_SOURCE/);
+-      assert.equal(restored.readBuffers(id),null);
+-    });
+-  } finally {
+-    sector.geometry.dispose();
+-    ref.geometry.dispose();
+-    session.dispose();
+-    peer.dispose();
+-  }
+-}
+-const district = createMemberBridge({seed:11,districtCount:6,worldId:'城|东:1',revision:'r:1|二',lod:'all'});
+-try {
+-  const homes = district.buildingIds.map(id=>district.semanticSource(id,district.getRecord(id)));
+-  run('JP','district lots and non-ASCII world identity',()=>{
+-    const counts = homes.map(s=>s.select({floor:1,facade:'front',role:'glass'}).length);
+-    console.log('district',counts,homes.map(s=>s.audit().archetype));
+-    assert.ok(new Set(homes.map(s=>s.audit().archetype)).size>=3);
+-    for (const s of homes) {
+-      const r = s.audit().members[0], locator = s.locate(r.member);
+-      assert.equal(decode(locator.address).worldId,district.worldId);
+-      assert.equal(s.resolve(locator).sourcePart,r.member);
+-    }
+-  });
+-  run('JN','different lot in the same bridge',()=>{
+-    const foreign = homes[1].audit().members[0].member;
+-    assert.throws(()=>homes[0].locate(foreign),/FOREIGN_MEMBER/);
+-    assert.throws(()=>homes[0].resolve(homes[1].locate(foreign)),/FOREIGN_KEY/);
+-  });
+-} finally { district.dispose(); }
+-const counts = Object.fromEntries(Object.entries(cases).map(([k,v])=>[k,v.size]));
+-assert.ok(counts.P>=8 && counts.N>=12 && counts.JP>=6 && counts.JN>=8);
+-console.log('PASS',JSON.stringify({node:process.version,three:REVISION,counts,elapsedMs:performance.now()-startTime}));
+diff --git b/research/preview/vw573_member_bridge/member_bridge.mjs a/research/preview/vw573_member_bridge/member_bridge.mjs
+index 8c4f4a4284f5ec2f68f0d064f79aaf9affc0344c..81edc3a343e10f873ca3b2715086ed104e898ef5 100644
+--- b/research/preview/vw573_member_bridge/member_bridge.mjs
++++ a/research/preview/vw573_member_bridge/member_bridge.mjs
+@@ -1,7 +1,4 @@
+ // An issued key is a live object reference, never a serialized capability.
+-import {auditBuildingHierarchy} from '../semantic_source/hierarchy_audit.mjs';
+-import {compileQuery} from '../semantic_source/semantic_selector.mjs';
+-import {encodeExactLocator, decodeExactLocator} from '../semantic_source/exact_locator.mjs';
+ import {planDistrict,MAX_BUILDINGS} from '../../../web/tw-buildings/city/district.mjs';
+ import {createHost} from '../../../tools/host_port_shell/host.mjs';
+ import {regenerate} from '../vw612_recipe_roundtrip/recipe_roundtrip.mjs';
+@@ -55,7 +52,7 @@ function consume(sources,context,parentLive=()=>true,onDispose=()=>{}) {
+   try {
+     for (const source of sources) {
+       const {building,recipe,view,record} = source;
+-      const b = bakePreview(building,recipe?.paletteOverride ?? source.paletteOverride,lod);
++      const b = bakePreview(building,recipe?.paletteOverride,lod);
+       const buildingId = building.id;
+       buildings.set(buildingId,b);
+       const partIdsSha256 = digest(JSON.stringify(building.parts.map(p=>p.id)));
+@@ -105,30 +102,8 @@ function consume(sources,context,parentLive=()=>true,onDispose=()=>{}) {
+     return {ok:true,member,provenance:b.provenance};
+   }
+ 
+-  const bridge = Object.freeze({...context,buildingIds:Object.freeze([...buildings.keys()]),dispose,
++  return Object.freeze({...context,buildingIds:Object.freeze([...buildings.keys()]),dispose,
+     lookupMemberByKey,
+-    semanticSource(id,record) {
+-      if (arguments.length!==2) throw Error('EXPECTED_ID_AND_RECORD');
+-      const source = active(id)?.source;
+-      if (!source) throw Error('STALE_OR_UNKNOWN_PREVIEW');
+-      if (!source.host || source.view) throw Error('WAIT_INPUT: HOST_CURRENT required');
+-      if (source.record!==record) throw Error('FOREIGN_RECORD');
+-      return bindSemantics(bridge,id,source.host,record);
+-    },
+-    // Only the original root can bake another LOD or a newly edited generation.
+-    // Its old keys stay withdrawn. Parent disposal still releases every child.
+-    previewCurrent(id,record,nextLod=lod) {
+-      if (arguments.length>3) throw Error('UNEXPECTED_OPTIONS');
+-      const source = buildings.get(id)?.source;
+-      if (!source) throw Error('STALE_OR_UNKNOWN_PREVIEW');
+-      if (!source.host || source.view || source.rebound) throw Error('WAIT_INPUT: root HOST required');
+-      if (source.host.current!==record) throw Error('FOREIGN_RECORD');
+-      const next = {host:source.host,record,building:record.building,rebound:true,
+-        sourceStatus:'HOST_CURRENT',paletteOverride:source.recipe?.paletteOverride};
+-      const child = consume([next],{...context,lod:nextLod},()=>!disposed,()=>children.delete(child));
+-      children.add(child);
+-      return child;
+-    },
+     getMemberKey:(id,name)=>active(id)?.keys.get(name)??null,
+     listMembers:id=>[...(active(id)?.keys.keys()??[])],
+     getBuildingProvenance:id=>active(id)?.provenance??null,
+@@ -178,61 +153,4 @@ function consume(sources,context,parentLive=()=>true,onDispose=()=>{}) {
+       return {ok:true,colorSha256:digest(b.arrays.color)};
+     },
+   });
+-  return bridge;
+-}
+-
+-// The entry above captures the real bridge. This private adapter never accepts
+-// a caller's host, bridge facade, sector, identity map or claimed revision.
+-function bindSemantics(bridge,id,host,record) {
+-  const audit = auditBuildingHierarchy(bridge,record);
+-  function current() {
+-    if (host.current!==record || bridge.getRecord(id)!==record) throw Error('STALE_SOURCE');
+-  }
+-  function describe(key,part) {
+-    return encodeExactLocator({worldId:key.worldId,revision:key.revision,seed:record.seed,
+-      sourceVersion:record.sourceVersion,generation:record.objectRev.serial,geomRev:record.geomRev,
+-      drawLod:key.lod,geometrySha256:key.geometrySha256,buildingId:id,memberId:part.id,
+-      role:part.role,lod:part.lod});
+-  }
+-  function locate(part) {
+-    current();
+-    if (!record.building.parts.includes(part)) throw Error('FOREIGN_MEMBER');
+-    const key = bridge.getMemberKey(id,part.id);
+-    if (!key) throw Error('HIDDEN_MEMBER');
+-    return Object.freeze({key,address:describe(key,part)});
+-  }
+-  function resolve(locator) {
+-    const key = locator?.key, address = locator?.address;
+-    current();
+-    const decoded = decodeExactLocator(address);
+-    if (!key || key!==bridge.getMemberKey(id,decoded.memberId)) throw Error('FOREIGN_KEY');
+-    const {member:m} = bridge.lookupMemberByKey(key);
+-    if (!m || m.sourcePart!==record.building.parts[m.sourceIndex] || m.tag!==record.tags[m.sourceIndex] ||
+-        address!==describe(key,m.sourcePart)) throw Error('ADDRESS_MISMATCH');
+-    return m;
+-  }
+-  return Object.freeze({
+-    audit() { current(); return audit; },
+-    select(query) {
+-      if (arguments.length!==1) throw Error('EXPECTED_QUERY');
+-      current();
+-      const matches = audit.members.filter(compileQuery(query));
+-      if (!matches.length) throw Error('NO_ACTIVE_MATCH');
+-      return Object.freeze(matches);
+-    },
+-    locate,resolve,
+-    memberAt(faceIndex) {
+-      current();
+-      const name = bridge.memberAt(id,{faceIndex});
+-      if (!name) throw Error('INVALID_FACE');
+-      const {member} = bridge.lookupMemberByKey(bridge.getMemberKey(id,name));
+-      return locate(member.sourcePart);
+-    },
+-    anchors(locator) {
+-      const {sourcePart} = resolve(locator);
+-      const anchors = host.anchors(record,sourcePart);
+-      host.validateAnchors(record,anchors);
+-      return anchors;
+-    },
+-  });
+ }
