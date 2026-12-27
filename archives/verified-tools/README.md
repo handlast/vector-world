@@ -24,6 +24,8 @@
 
 | [STREET-FOCUS-1](STREET-FOCUS-1/GUIDE.md) | review/art-grammar-1 60b086bf | d8a3e544671963509e07fcd2218f75c0c0b12202 | 647 R5真实三seed混合灯3/3及额外9组，原子招牌、未知绑定WAIT；静态显示，真实屏幕/生产未验 |
 
+| [GENERATOR-HEIGHT-TAGS-1](GENERATOR-HEIGHT-TAGS-1/GUIDE.md) | c24d267 | 8064656a152d41581a032f381af24a2d52bcbd14 | 52/52＋原2/2＋城市16/16、根额外三seed18反例；真实高度、标签共源同进程可用。旧固定源R3整套与VW425 WAIT（未改哈希）；非生产 |
+
 各包内 SHA256SUMS 为本归档实际文件的校验清单；文档提供真实复跑、边界、原结论与回退步骤。原始内部日志不公开。所有文件仅为虚构游戏通用建筑显示/编辑用途。
 
 ## 冷启动快速说明（2026-12-28 00:41）
