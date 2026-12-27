@@ -22,4 +22,6 @@
 
 | [DISTRICT-DATUM-1](DISTRICT-DATUM-1/GUIDE.md) | review/art-grammar-1 60b086bf | 8f56cf0b55d2e331491e45d41a1b12b26ae02b42 | 90/90 stock、0压扁、464实例197发光233遮挡同步；静态CPU数据，真实屏幕/生产待验；647未含 |
 
+| [STREET-FOCUS-1](STREET-FOCUS-1/GUIDE.md) | review/art-grammar-1 60b086bf | d8a3e544671963509e07fcd2218f75c0c0b12202 | 647 R5真实三seed混合灯3/3及额外9组，原子招牌、未知绑定WAIT；静态显示，真实屏幕/生产未验 |
+
 各包内 SHA256SUMS 为本归档实际文件的校验清单；文档提供真实复跑、边界、原结论与回退步骤。原始内部日志不公开。所有文件仅为虚构游戏通用建筑显示/编辑用途。

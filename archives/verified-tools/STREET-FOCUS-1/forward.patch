@@ -1,0 +1,552 @@
+diff --git a/research/vw_art_v2/streetFocusSignalBudgetConsumer.mjs b/research/vw_art_v2/streetFocusSignalBudgetConsumer.mjs
+new file mode 100644
+index 0000000..b7cf68e
+--- /dev/null
++++ b/research/vw_art_v2/streetFocusSignalBudgetConsumer.mjs
+@@ -0,0 +1,332 @@
++// VW-647: Art Grammar V2 one-hero-per-street focus & visible sign budget consumer (R5).
++// Uses real building.block (falling back to building.lot?.block only if absent) so cross-block
++// mixing and expectedBlock mismatches are reliably caught on real generateBuilding outputs.
++// Keeps sign parts as ATOMIC GROUPS (signBox + signFace together) with deterministic tie-break.
++// R5 mixed-binding honesty: only removes emitters with validated explicit ownerPartId / signGroupKey
++// bindings to demoted parts/groups on THIS building. Marks signEmitterBinding as BOUND only when
++// EVERY sign-kind emitter (kind===2 or 'sign') on demoted buildings has a verified binding; any
++// unbound, conflicting, wrong-building, wrong-group, or missing-source binding keeps the emitter
++// and conservatively reports WAIT_INPUT with explicit bindingIssues (never guesses by proximity/ID).
++
++const SIGN_RE = /(signBox|signFace|bbSign|bbFrame|\/blade\/)/;
++const WINDOW_RE = /\/(win|glass)(\d+)?$/;
++const FACE_RE = /\/(front|back|left|right)\//;
++const SIGN_LEAF_RE = /\/(signBox|signFace|bbSign|bbFrame|panel|face|back)$/;
++
++function partFace(id) {
++  if (typeof id !== 'string') return null;
++  const m = id.match(FACE_RE);
++  return m ? m[1] : null;
++}
++
++export function signAssemblyKey(id) {
++  if (typeof id !== 'string') return null;
++  const bladeMatch = id.match(/^(.*\/blade\/\d+)(?:\/.*)?$/);
++  if (bladeMatch) return bladeMatch[1];
++  return id.replace(SIGN_LEAF_RE, '');
++}
++
++function isSignEmitter(em) {
++  return Boolean(em) && (em.kind === 2 || em.kind === 'sign');
++}
++
++function polyBox(poly) {
++  if (!Array.isArray(poly) || poly.length < 3) return null;
++  const xs = poly.map(p => p[0]);
++  const ys = poly.map(p => p[1]);
++  return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
++}
++
++function boxesOverlap(a, b) {
++  return a && b && a.x0 < b.x1 - 1e-4 && a.x1 > b.x0 + 1e-4 && a.y0 < b.y1 - 1e-4 && a.y1 > b.y0 + 1e-4;
++}
++
++function signAreaM2(part) {
++  const b = polyBox(part.poly);
++  if (!b) return 0;
++  return (b.x1 - b.x0) * (b.y1 - b.y0);
++}
++
++export function resolveBuildingBlock(b) {
++  const blk = b?.block ?? b?.lot?.block;
++  return typeof blk === 'string' && blk.trim().length > 0 ? blk.trim() : null;
++}
++
++function validateExplicitEmitterBinding(em, buildingId, allPartIds, allSignGroups) {
++  const hasOwner = em.ownerPartId !== undefined && em.ownerPartId !== null;
++  const hasGroup = em.signGroupKey !== undefined && em.signGroupKey !== null;
++
++  if (hasOwner) {
++    if (typeof em.ownerPartId !== 'string' || em.ownerPartId.length === 0) {
++      return { valid: false, issue: 'EMITTER_OWNER_INVALID' };
++    }
++    if (!em.ownerPartId.startsWith(`${buildingId}/`)) {
++      return { valid: false, issue: `EMITTER_BUILDING_MISMATCH:${em.ownerPartId}!=${buildingId}` };
++    }
++    if (!allPartIds.has(em.ownerPartId)) {
++      return { valid: false, issue: `EMITTER_SOURCE_NOT_FOUND:${em.ownerPartId}` };
++    }
++    if (!SIGN_RE.test(em.ownerPartId)) {
++      return { valid: false, issue: `EMITTER_SOURCE_NOT_SIGN:${em.ownerPartId}` };
++    }
++  }
++
++  if (hasGroup) {
++    if (typeof em.signGroupKey !== 'string' || em.signGroupKey.length === 0) {
++      return { valid: false, issue: 'EMITTER_GROUP_INVALID' };
++    }
++    if (!em.signGroupKey.startsWith(`${buildingId}/`)) {
++      return { valid: false, issue: `EMITTER_GROUP_BUILDING_MISMATCH:${em.signGroupKey}!=${buildingId}` };
++    }
++    if (!allSignGroups.has(em.signGroupKey)) {
++      return { valid: false, issue: `EMITTER_GROUP_NOT_FOUND:${em.signGroupKey}` };
++    }
++  }
++
++  if (hasOwner && hasGroup && signAssemblyKey(em.ownerPartId) !== em.signGroupKey) {
++    return { valid: false, issue: `EMITTER_BINDING_CONFLICT:${em.ownerPartId}<->${em.signGroupKey}` };
++  }
++
++  return { valid: true, hasOwner, hasGroup };
++}
++
++export function applyStreetFocusBudget(buildings, opts = {}) {
++  if (!Array.isArray(buildings) || buildings.length === 0) {
++    throw new TypeError('INVALID_BUILDINGS_LIST');
++  }
++  const maxVisibleSigns = opts.maxVisibleSigns ?? 1;
++  if (!Number.isInteger(maxVisibleSigns) || maxVisibleSigns < 0) {
++    throw new RangeError(`INVALID_SIGN_BUDGET:${String(maxVisibleSigns)}`);
++  }
++
++  // Enforce unique building identity & real block membership (b.block from generateBuilding)
++  const seenIds = new Set();
++  const blocks = new Set();
++  const requireBlock = opts.expectedBlock !== undefined || opts.allowCrossBlock === false;
++  for (const b of buildings) {
++    if (!b || !Array.isArray(b.parts) || !b.spec) throw new TypeError('INVALID_BUILDING');
++    const id = b.id ?? b.spec.id;
++    if (typeof id !== 'string' || id.length === 0) {
++      throw new TypeError('MISSING_BUILDING_ID');
++    }
++    if (seenIds.has(id)) {
++      throw new Error(`DUPLICATE_BUILDING_ID:${id}`);
++    }
++    seenIds.add(id);
++
++    const block = resolveBuildingBlock(b);
++    if (requireBlock && !block) {
++      throw new Error(`MISSING_BLOCK_BINDING:${id}`);
++    }
++    if (block) {
++      blocks.add(block);
++      if (opts.expectedBlock !== undefined && block !== opts.expectedBlock) {
++        throw new Error(`BLOCK_MISMATCH:${id}:${block}!=${String(opts.expectedBlock)}`);
++      }
++    }
++  }
++  if (opts.allowCrossBlock === false && blocks.size > 1) {
++    throw new Error(`CROSS_BLOCK_STREET_MIX:${[...blocks].join(',')}`);
++  }
++
++  // Validate explicit heroIds against real host lots (reject competing heroes unless arbitrated)
++  const explicitHeroes = opts.heroLotIds ?? null;
++  if (explicitHeroes !== null) {
++    if (!Array.isArray(explicitHeroes)) throw new TypeError('INVALID_HERO_IDS');
++    for (const hid of explicitHeroes) {
++      if (!seenIds.has(hid)) throw new Error(`UNKNOWN_HERO_LOT_ID:${String(hid)}`);
++    }
++    if (explicitHeroes.length > 1 && opts.allowMultiHero !== true) {
++      throw new Error(`MULTIPLE_UNARBITRATED_HEROES:${explicitHeroes.join(',')}`);
++    }
++  }
++
++  // Score by semantic role + corner prominence + total real sign area; deterministic tie-break by id
++  const ranked = buildings.map(b => {
++    const id = b.id ?? b.spec.id;
++    const signs = b.parts.filter(p => typeof p.id === 'string' && SIGN_RE.test(p.id));
++    for (const sp of signs) {
++      if (!sp.id.startsWith(`${id}/`)) {
++        throw new Error(`SIGN_OWNERSHIP_MISMATCH:${sp.id}!=${id}`);
++      }
++    }
++    const totalSignArea = signs.reduce((s, p) => s + signAreaM2(p), 0);
++    const roleWeight = b.spec.archetype === 'department' ? 3 : b.spec.archetype === 'shopfront' ? 2 : 1;
++    const cornerBonus = (b.zone ?? b.lot?.zone) === 'corner' ? 1 : 0;
++    return { b, id, signs, totalSignArea, score: roleWeight * 100 + cornerBonus * 50 + totalSignArea };
++  }).sort((x, y) => (y.score - x.score) || x.id.localeCompare(y.id));
++
++  const heroId = explicitHeroes?.length === 1 ? explicitHeroes[0] : ranked[0].id;
++  let removedPartCount = 0;
++  let keptPartCount = 0;
++  let removedGroupCount = 0;
++  let keptGroupCount = 0;
++  let removedEmitterCount = 0;
++  let anyUnboundOrInvalidEmitter = false;
++  let anyBoundEmitterRemoved = false;
++
++  const updated = buildings.map(b => {
++    const id = b.id ?? b.spec.id;
++    const isHero = id === heroId;
++    const windowParts = b.parts.filter(p => typeof p.id === 'string' && WINDOW_RE.test(p.id));
++    const winBoxes = windowParts.map(p => ({ id: p.id, face: partFace(p.id), box: polyBox(p.poly) }));
++
++    // Detect sign overlapping any real window opening on the SAME real host face
++    if (opts.checkWindowOverlap !== false) {
++      for (const sp of b.parts) {
++        if (typeof sp.id !== 'string' || !SIGN_RE.test(sp.id)) continue;
++        const sFace = partFace(sp.id);
++        const sBox = polyBox(sp.poly);
++        for (const wb of winBoxes) {
++          if (sFace && wb.face && sFace === wb.face && boxesOverlap(sBox, wb.box)) {
++            throw new Error(`SIGN_OVERLAPS_WINDOW:${sp.id}<->${wb.id}`);
++          }
++        }
++      }
++    }
++
++    // Collect atomic sign assembly keys in deterministic document order
++    const allPartIds = new Set();
++    const groupOrder = [];
++    const seenGroups = new Set();
++    for (const p of b.parts) {
++      if (typeof p.id !== 'string') continue;
++      allPartIds.add(p.id);
++      if (!SIGN_RE.test(p.id)) continue;
++      const gk = signAssemblyKey(p.id);
++      if (!seenGroups.has(gk)) {
++        seenGroups.add(gk);
++        groupOrder.push(gk);
++      }
++    }
++
++    if (isHero) {
++      keptGroupCount += groupOrder.length;
++      keptPartCount += b.parts.filter(p => typeof p.id === 'string' && SIGN_RE.test(p.id)).length;
++      return {
++        ...b,
++        focusMeta: {
++          role: 'hero',
++          heroId,
++          block: resolveBuildingBlock(b),
++          keptSignGroups: groupOrder.length,
++          demotedSignGroups: 0,
++          removedEmitters: 0,
++          signEmitterBinding: 'NOT_APPLICABLE',
++          pixelLuminanceRatio: 'WAIT_INPUT',
++        },
++      };
++    }
++
++    // Background building: keep or remove WHOLE atomic sign assemblies per budget
++    const keptGroups = new Set(groupOrder.slice(0, maxVisibleSigns));
++    const demotedGroups = new Set(groupOrder.slice(maxVisibleSigns));
++    keptGroupCount += keptGroups.size;
++    removedGroupCount += demotedGroups.size;
++
++    const removedPartIds = new Set();
++    const nextParts = b.parts.filter(p => {
++      if (typeof p.id !== 'string' || !SIGN_RE.test(p.id)) return true;
++      const gk = signAssemblyKey(p.id);
++      if (keptGroups.has(gk)) {
++        keptPartCount++;
++        return true;
++      }
++      removedPartIds.add(p.id);
++      removedPartCount++;
++      return false;
++    });
++
++    // R5 strict per-emitter binding check:
++    // - Valid explicit binding to a demoted part/group -> remove emitter
++    // - Invalid/conflicting/wrong-building/missing-source explicit binding -> KEEP emitter, WAIT_INPUT
++    // - Unbound sign-kind emitter (kind===2 or 'sign') -> KEEP emitter, WAIT_INPUT
++    // - Non-sign emitters with no binding fields -> KEEP untouched
++    let localRemovedEmitters = 0;
++    let hasUnknownOrInvalidBinding = false;
++    let hasBoundRemoved = false;
++    let unboundSignEmitters = 0;
++    const bindingIssues = [];
++    let nextEmitters = b.emitters;
++    if (demotedGroups.size > 0 && Array.isArray(b.emitters) && b.emitters.length > 0) {
++      nextEmitters = b.emitters.filter(em => {
++        const hasOwner = em?.ownerPartId !== undefined && em?.ownerPartId !== null;
++        const hasGroup = em?.signGroupKey !== undefined && em?.signGroupKey !== null;
++
++        if (!hasOwner && !hasGroup) {
++          if (isSignEmitter(em)) {
++            hasUnknownOrInvalidBinding = true;
++            unboundSignEmitters++;
++            bindingIssues.push(`UNBOUND_SIGN_EMITTER:${em?.id ?? 'unknown'}`);
++          }
++          return true;
++        }
++
++        const check = validateExplicitEmitterBinding(em, id, allPartIds, seenGroups);
++        if (!check.valid) {
++          hasUnknownOrInvalidBinding = true;
++          bindingIssues.push(check.issue);
++          return true;
++        }
++
++        const boundRemoved =
++          (check.hasOwner && removedPartIds.has(em.ownerPartId)) ||
++          (check.hasGroup && demotedGroups.has(em.signGroupKey));
++        if (boundRemoved) {
++          localRemovedEmitters++;
++          removedEmitterCount++;
++          hasBoundRemoved = true;
++          return false;
++        }
++        return true;
++      });
++    }
++
++    let emitterBinding = 'NONE_REMOVED';
++    if (hasUnknownOrInvalidBinding) {
++      emitterBinding = 'WAIT_INPUT';
++      anyUnboundOrInvalidEmitter = true;
++    } else if (hasBoundRemoved) {
++      emitterBinding = 'BOUND';
++      anyBoundEmitterRemoved = true;
++    }
++
++    return {
++      ...b,
++      parts: nextParts,
++      emitters: nextEmitters,
++      focusMeta: {
++        role: 'background',
++        heroId,
++        block: resolveBuildingBlock(b),
++        keptSignGroups: keptGroups.size,
++        demotedSignGroups: demotedGroups.size,
++        removedEmitters: localRemovedEmitters,
++        unboundSignEmitters,
++        signEmitterBinding: emitterBinding,
++        ...(bindingIssues.length > 0 ? { bindingIssues } : {}),
++        pixelLuminanceRatio: 'WAIT_INPUT',
++      },
++    };
++  });
++
++  return {
++    heroId,
++    blocks: [...blocks],
++    buildings: updated,
++    budgetMeta: {
++      maxVisibleSigns,
++      keptSignCount: keptPartCount,
++      removedCount: removedPartCount,
++      keptSignGroups: keptGroupCount,
++      removedSignGroups: removedGroupCount,
++      removedEmitters: removedEmitterCount,
++      signEmitterBinding: anyUnboundOrInvalidEmitter
++        ? 'WAIT_INPUT'
++        : anyBoundEmitterRemoved
++          ? 'BOUND'
++          : 'NONE_REMOVED',
++      pixelLuminanceRatio: 'WAIT_INPUT',
++    },
++  };
++}
+diff --git a/research/vw_art_v2/test_vw647.mjs b/research/vw_art_v2/test_vw647.mjs
+new file mode 100644
+index 0000000..6cb8fd2
+--- /dev/null
++++ b/research/vw_art_v2/test_vw647.mjs
+@@ -0,0 +1,208 @@
++import assert from 'node:assert/strict';
++import crypto from 'node:crypto';
++import { performance } from 'node:perf_hooks';
++import { planDistrict } from '../../web/tw-buildings/city/district.mjs';
++import { generateBuilding } from '../../web/tw-buildings/city/grammar.mjs';
++import { bakeSector } from '../../web/tw-buildings/city/bake.mjs';
++import { applyStreetFocusBudget, signAssemblyKey } from './streetFocusSignalBudgetConsumer.mjs';
++
++const t0 = performance.now();
++
++function hashPos(b) {
++  const baked = bakeSector(b.parts, { keyColors: b.paletteColors, owner: 'vw647' });
++  const arr = baked.geometry.getAttribute('position').array;
++  return crypto.createHash('sha256').update(Buffer.from(arr.buffer, arr.byteOffset, arr.byteLength)).digest('hex').slice(0, 12);
++}
++
++const d11 = planDistrict(11, 10, 'terrace');
++const buildings = d11.lots.map(l => generateBuilding(l, 11));
++
++// Positive 1: deterministic single hero chosen across real 10-building street; pixel ratio honestly WAIT_INPUT
++const res1 = applyStreetFocusBudget(buildings, { maxVisibleSigns: 0 });
++assert.ok(typeof res1.heroId === 'string' && res1.heroId.length > 0);
++assert.equal(res1.budgetMeta.pixelLuminanceRatio, 'WAIT_INPUT');
++assert.equal(res1.buildings.filter(b => b.focusMeta.role === 'hero').length, 1);
++
++// Positive 2: hero position buffer untouched
++const heroOrig = buildings.find(b => b.id === res1.heroId);
++const heroAfter = res1.buildings.find(b => b.id === res1.heroId);
++assert.equal(hashPos(heroAfter), hashPos(heroOrig));
++
++// Positive 3: explicit single hero override changes focus target
++const altId = buildings.find(b => b.id !== res1.heroId).id;
++const resAlt = applyStreetFocusBudget(buildings, { heroLotIds: [altId], maxVisibleSigns: 1 });
++assert.equal(resAlt.heroId, altId);
++
++// Positive 4: Across 3 seeds (11, 23, 31), maxVisibleSigns=1 NEVER splits signBox from signFace
++let orphanedTotal = 0;
++let checkedGroups = 0;
++for (const seed of [11, 23, 31]) {
++  const d = planDistrict(seed, 30, 'terrace');
++  const bs = d.lots.map(l => generateBuilding(l, seed));
++  const res = applyStreetFocusBudget(bs, { maxVisibleSigns: 1 });
++  for (const b of res.buildings) {
++    const signParts = b.parts.filter(p => /(signBox|signFace)$/.test(String(p.id)));
++    const byGroup = new Map();
++    for (const sp of signParts) {
++      const k = signAssemblyKey(sp.id);
++      if (!byGroup.has(k)) byGroup.set(k, new Set());
++      byGroup.get(k).add(sp.id.endsWith('/signBox') ? 'box' : 'face');
++    }
++    for (const [k, set] of byGroup.entries()) {
++      checkedGroups++;
++      if (set.has('box') !== set.has('face')) {
++        orphanedTotal++;
++        assert.fail(`Orphaned sign assembly on seed=${seed} ${b.id} group=${k}`);
++      }
++    }
++  }
++}
++assert.equal(orphanedTotal, 0);
++
++// Positive 5 (R4 22:50): Same-block NW subset passes expectedBlock='NW' + allowCrossBlock=false
++const nwOnly = buildings.filter(b => b.block === 'NW');
++assert.ok(nwOnly.length >= 2);
++const nwRes = applyStreetFocusBudget(nwOnly, { expectedBlock: 'NW', allowCrossBlock: false, maxVisibleSigns: 1 });
++assert.deepEqual(nwRes.blocks, ['NW']);
++
++// R5 Emitter binding matrix across 3 REAL seeds (11, 23, 31):
++// (A) All sign-kind emitters explicitly bound -> BOUND, all bound emitters removed, non-sign emitters kept
++// (B) Mixed (1 bound + 1 unbound sign-kind emitter) -> bound removed, unbound KEPT, building & budgetMeta = WAIT_INPUT
++// (C) Wrong/conflicting/missing-source explicit binding -> emitter KEPT, WAIT_INPUT with explicit bindingIssues
++// (D) Unbound real generated sign-kind emitters -> KEPT, WAIT_INPUT
++let r5SeedsChecked = 0;
++let r5AllBound = 0;
++let r5MixedWait = 0;
++let r5InvalidWait = 0;
++let r5UnboundWait = 0;
++
++for (const seed of [11, 23, 31]) {
++  const d = planDistrict(seed, 30, 'terrace');
++  const bs = d.lots.map(l => generateBuilding(l, seed));
++  const baseRes = applyStreetFocusBudget(bs, { maxVisibleSigns: 0 });
++  const hero = bs.find(b => b.id === baseRes.heroId);
++  const bg = bs.find(b =>
++    b.id !== baseRes.heroId &&
++    b.parts.some(p => /(signBox|signFace)$/.test(String(p.id))) &&
++    Array.isArray(b.emitters) &&
++    b.emitters.some(e => e.kind === 2)
++  );
++  assert.ok(bg, `Expected a background building with sign parts and sign emitter on seed=${seed}`);
++
++  const signPart = bg.parts.find(p => /(signBox|signFace)$/.test(String(p.id)));
++  const signGroup = signAssemblyKey(signPart.id);
++  const nonSignEmitters = bg.emitters.filter(e => e.kind !== 2);
++  const twoSignEmitters = [
++    ...nonSignEmitters,
++    { id: `${bg.id}/emit/diag/s0`, pos: [0, 3, 0], out: [0, 0, 1], color: 0xffaa00, intensity: 1, radius: 10, kind: 2 },
++    { id: `${bg.id}/emit/diag/s1`, pos: [1, 3, 0], out: [0, 0, 1], color: 0xffaa00, intensity: 1, radius: 10, kind: 2 },
++  ];
++
++  // (A) All sign-kind emitters validly bound -> BOUND
++  const bgAllBound = {
++    ...bg,
++    emitters: twoSignEmitters.map(e =>
++      e.kind === 2 ? { ...e, ownerPartId: signPart.id, signGroupKey: signGroup } : e
++    ),
++  };
++  const resA = applyStreetFocusBudget([hero, bgAllBound], { heroLotIds: [hero.id], maxVisibleSigns: 0, checkWindowOverlap: false });
++  const outA = resA.buildings.find(b => b.id === bg.id);
++  assert.equal(outA.focusMeta.signEmitterBinding, 'BOUND');
++  assert.equal(outA.focusMeta.removedEmitters, 2);
++  assert.equal(outA.emitters.length, nonSignEmitters.length);
++  assert.equal(resA.budgetMeta.signEmitterBinding, 'BOUND');
++  r5AllBound++;
++
++  // (B) Mixed: 1 bound + 1 unbound sign-kind emitter -> bound removed, unbound KEPT, WAIT_INPUT!
++  const bgMixed = {
++    ...bg,
++    emitters: twoSignEmitters.map(e =>
++      e.id.endsWith('/s0') ? { ...e, ownerPartId: signPart.id } : e
++    ),
++  };
++  const resB = applyStreetFocusBudget([hero, bgMixed], { heroLotIds: [hero.id], maxVisibleSigns: 0, checkWindowOverlap: false });
++  const outB = resB.buildings.find(b => b.id === bg.id);
++  assert.equal(outB.focusMeta.removedEmitters, 1);
++  assert.equal(outB.focusMeta.unboundSignEmitters, 1);
++  assert.equal(outB.emitters.length, nonSignEmitters.length + 1);
++  assert.equal(outB.focusMeta.signEmitterBinding, 'WAIT_INPUT');
++  assert.equal(resB.budgetMeta.signEmitterBinding, 'WAIT_INPUT');
++  assert.ok(outB.emitters.some(e => e.id.endsWith('/s1')));
++  r5MixedWait++;
++
++  // (C) Wrong-building / conflict / missing-source explicit bindings -> kept, WAIT_INPUT
++  const bgConflict = {
++    ...bg,
++    emitters: [
++      ...nonSignEmitters,
++      { id: `${bg.id}/emit/diag/c0`, pos: [0, 3, 0], out: [0, 0, 1], color: 0xffaa00, intensity: 1, radius: 10, kind: 2, ownerPartId: signPart.id, signGroupKey: `${bg.id}/gf/left/nonexistent` },
++      { id: `${bg.id}/emit/diag/c1`, pos: [1, 3, 0], out: [0, 0, 1], color: 0xffaa00, intensity: 1, radius: 10, kind: 2, ownerPartId: `${hero.id}/gf/front/signFace` },
++      { id: `${bg.id}/emit/diag/c2`, pos: [2, 3, 0], out: [0, 0, 1], color: 0xffaa00, intensity: 1, radius: 10, kind: 2, ownerPartId: `${bg.id}/gf/front/missingSignPart` },
++    ],
++  };
++  const resC = applyStreetFocusBudget([hero, bgConflict], { heroLotIds: [hero.id], maxVisibleSigns: 0, checkWindowOverlap: false });
++  const outC = resC.buildings.find(b => b.id === bg.id);
++  assert.equal(outC.focusMeta.removedEmitters, 0);
++  assert.equal(outC.emitters.length, bgConflict.emitters.length);
++  assert.equal(outC.focusMeta.signEmitterBinding, 'WAIT_INPUT');
++  assert.equal(resC.budgetMeta.signEmitterBinding, 'WAIT_INPUT');
++  assert.ok(outC.focusMeta.bindingIssues.some(x => x.startsWith('EMITTER_GROUP_NOT_FOUND') || x.startsWith('EMITTER_BINDING_CONFLICT')));
++  assert.ok(outC.focusMeta.bindingIssues.some(x => x.startsWith('EMITTER_BUILDING_MISMATCH')));
++  assert.ok(outC.focusMeta.bindingIssues.some(x => x.startsWith('EMITTER_SOURCE_NOT_FOUND')));
++  r5InvalidWait++;
++
++  // (D) Real generated unbound sign-kind emitter -> kept, WAIT_INPUT
++  const resD = applyStreetFocusBudget([hero, bg], { heroLotIds: [hero.id], maxVisibleSigns: 0, checkWindowOverlap: false });
++  const outD = resD.buildings.find(b => b.id === bg.id);
++  assert.equal(outD.focusMeta.removedEmitters, 0);
++  assert.equal(outD.emitters.length, bg.emitters.length);
++  assert.equal(outD.focusMeta.signEmitterBinding, 'WAIT_INPUT');
++  assert.equal(resD.budgetMeta.signEmitterBinding, 'WAIT_INPUT');
++  r5UnboundWait++;
++
++  r5SeedsChecked++;
++}
++assert.equal(r5SeedsChecked, 3);
++
++// Negatives (14 original + 9 R5 diagnostic assertions above)
++assert.throws(() => applyStreetFocusBudget(buildings, { maxVisibleSigns: -1 }), /INVALID_SIGN_BUDGET/);
++assert.throws(() => applyStreetFocusBudget(buildings, { heroLotIds: [buildings[0].id, buildings[1].id] }), /MULTIPLE_UNARBITRATED_HEROES/);
++assert.throws(() => applyStreetFocusBudget(buildings, { heroLotIds: ['forged_lot_999'] }), /UNKNOWN_HERO_LOT_ID/);
++assert.throws(() => applyStreetFocusBudget([buildings[0], buildings[0]], { maxVisibleSigns: 0 }), /DUPLICATE_BUILDING_ID/);
++const noId = { ...buildings[0], id: undefined, spec: { ...buildings[0].spec, id: undefined } };
++assert.throws(() => applyStreetFocusBudget([noId, ...buildings.slice(1)], { maxVisibleSigns: 0 }), /MISSING_BUILDING_ID/);
++const noBlock = { ...buildings[0], block: undefined, lot: undefined };
++assert.throws(() => applyStreetFocusBudget([noBlock], { expectedBlock: 'NW' }), /MISSING_BLOCK_BINDING/);
++const b0 = buildings[0];
++const forged = { ...b0, parts: [...b0.parts, { ...b0.parts[0], id: 'other_lot/gf/front/signFace' }] };
++assert.throws(() => applyStreetFocusBudget([forged, ...buildings.slice(1)], { maxVisibleSigns: 0 }), /SIGN_OWNERSHIP_MISMATCH/);
++
++// R4 (22:40/22:50): Real NW + NE buildings rejected across all 3 seeds (11, 23, 31)
++let crossBlockRejected = 0;
++for (const seed of [11, 23, 31]) {
++  const d = planDistrict(seed, 30, 'terrace');
++  const nwLot = d.lots.find(l => l.block === 'NW');
++  const neLot = d.lots.find(l => l.block === 'NE');
++  const nwB = generateBuilding(nwLot, seed);
++  const neB = generateBuilding(neLot, seed);
++  assert.throws(
++    () => applyStreetFocusBudget([nwB, neB], { expectedBlock: 'NW', allowCrossBlock: false, checkWindowOverlap: false }),
++    /BLOCK_MISMATCH/,
++  );
++  assert.throws(
++    () => applyStreetFocusBudget([nwB, neB], { allowCrossBlock: false, checkWindowOverlap: false }),
++    /CROSS_BLOCK_STREET_MIX/,
++  );
++  crossBlockRejected++;
++}
++assert.equal(crossBlockRejected, 3);
++
++const win = b0.parts.find(p => /\/(front|back|left|right)\/win\d+$/.test(p.id));
++if (win) {
++  const face = win.id.match(/\/(front|back|left|right)\//)[1];
++  const overlapping = { ...b0, parts: [...b0.parts, { ...win, id: `${b0.id}/gf/${face}/signFace` }] };
++  assert.throws(() => applyStreetFocusBudget([overlapping, ...buildings.slice(1)], { maxVisibleSigns: 0 }), /SIGN_OVERLAPS_WINDOW/);
++}
++
++const elapsedMs = (performance.now() - t0).toFixed(3);
++console.log(`VW-647-R5 PASS pos=5 neg=${win ? 14 : 13} r5Matrix=${r5AllBound}/${r5MixedWait}/${r5InvalidWait}/${r5UnboundWait} crossBlockRejected=${crossBlockRejected}/3 checkedGroups=${checkedGroups} orphaned=${orphanedTotal} hero=${res1.heroId} time_ms=${elapsedMs}`);
