@@ -1,0 +1,2809 @@
+diff --git a/docs/RESEARCH_TOOL_INDEX.md b/docs/RESEARCH_TOOL_INDEX.md
+index 53d28637204c316156d50a5dfdbe0ff00d84c27a..4ccce5444991fdc275af93ead4512323fb81ab87 100644
+--- a/docs/RESEARCH_TOOL_INDEX.md
++++ b/docs/RESEARCH_TOOL_INDEX.md
+@@ -100,6 +100,8 @@ node --test tools/tests/VW-162-art-acceptance.test.mjs
+ 
+ | 需求 | 当前入口/资料 | 避免误用 |
+ | --- | --- | --- |
++| 单地块宽深拖动、正面饰面、取消与撤销 | [FREEDRAW-1 使用说明](../web/tw-buildings/research/vw-181/README.md)、[真实调用例](../web/tw-buildings/research/vw-181/example.mjs) | OFFLINE_PREP / PARTIAL，VW-181 + VW-459，Node 24 加载仓库 Three；仅独立地块、单处覆盖，中心窗冲突拒绝。高度派生，无真实开洞、GPU 或生产验收。 |
++| EDIT-INPUT-1 · 单轴与数字宽深 | [调用、复跑与回滚](../tools/edit_input/README.md) · [createEditInput](../tools/edit_input/index.mjs) · [联合测试](../tools/tests/edit_input.test.mjs) | OFFLINE_PREP，c24d267 + FREEDRAW-1 + VW-593/595/596/600/602 R2。仅指定两栋、显式宿主、单轴宽深。平面只作候选，无拾取、生产 UI、GPU 或实战验收。 |
+ | 建筑造型、finish 与连续都市街景 | [TW预览](../web/tw-buildings/README.md)、[真实构件预览](../web/tw-buildings/form/README.md)、[finish](../web/tw-buildings/finish/README.md)、[city](../web/tw-buildings/city/README.md) | DISPLAY_ONLY，分别对应 /tw-buildings/、/tw-buildings/form/、/tw-buildings/finish/、/tw-buildings/city/，不是实战入口。 |
+ | 都市展示构件ID与移除证据 | [VW-138/143 显示适配](VW-138-143-DISPLAY-ADAPTER.md)、[适配工具](../tools/vw138143_city_adapter.mjs)、[测试](../tools/vw138143_city_adapter.test.mjs) | DISPLAY_ONLY，CPU射线不证明实际像素、碰撞或破口。 |
+ | 建筑样板与后端兼容、破碎及支撑 | [VW-140 几何QA](VW-140-independent-geometry-qa.md)、[VW-141独立审查](VW-141-independent-review.md)、[VW-142支撑缓存](VW-142-independent-review.md) | PARTIAL/研究，具体否决和边界见文档。不得把原型变成正式物理合同。 |
+diff --git a/tools/edit_input/README.md b/tools/edit_input/README.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..45f8b8131761e6a42427b0b491421933aac4a5e7
+--- /dev/null
++++ b/tools/edit_input/README.md
+@@ -0,0 +1,61 @@
++# EDIT-INPUT-1 · 宽深编辑输入
++
++用于已明确选定宿主的离线预览。宽、深沿真实地块的局部正 X、正 Z 轴，手柄每移动一米，目标总尺寸改变一米，中心不动。数字是绝对尺寸。未接管原生事件、拾取或生产入口。
++
++## 试用与回滚
++
++在 handlast/vector-world 仓库根目录用 Bash 操作。需 Git、Node 24、随仓 Three r180。把两个补丁放在仓库外，先修改路径。已应用候选直接运行下方两条 Node 命令。
++
++```sh
++dir=/absolute/path/to/downloads
++set -eu
++git worktree add --detach ../edit-try c24d267347167d932f0bc8b84139ff7ddfd53852
++cd ../edit-try
++git apply --check --index "$dir/EDIT-INPUT-1.patch"
++git apply --index "$dir/EDIT-INPUT-1.patch"
++git diff --cached --check
++git write-tree
++node --experimental-loader ./tools/vw138_three_loader.mjs tools/edit_input/example.mjs
++node --experimental-loader ./tools/vw138_three_loader.mjs --test tools/tests/edit_input.test.mjs
++```
++
++预期 nw_01 宽 16.125 米、ne_01 深 14.5 米，屏幕与数字输出相同。示例用相机投影生成可复现的客户端坐标。示例与实测范围限 count 10 下 seed 11 / lotIndex 0 / nw_01 和 seed 17 / lotIndex 1 / ne_01。FREEDRAW-1 已包含，勿叠加独立补丁。
++
++## 接入自己的预览调用者
++
++在根目录 ESM 脚本使用同一 loader。下例展示拖动和数字分别进入原编辑器。view 由调用者从当前画布和相机读取。from、to 传画布内客户端 CSS 像素 clientX、clientY，另传与采样时一致的 cameraRevision 和 viewportRevision。版本为非负安全整数。按钮字段可省略，传入时按主键拖动处理。完整可执行输入见同目录 example.mjs。
++
++```js
++import {createEditInput} from './tools/edit_input/index.mjs';
++import {exampleView,measured,selections} from './tools/edit_input/example.mjs';
++const input=createEditInput(selections[0]);
++const {view,pointer}=exampleView(input,measured[0]);
++const from=pointer('width',0), to=pointer('width',16.125-input.host.frontageW);
++const drag=input.begin(input.host,'width',view,from);
++const r=input.move(drag,view,to);
++try {
++  console.log(r.frame.baked.tris(),r.delta,r.ground);
++  input.commit(r.ticket,view);
++} finally { r.frame.baked.geometry.dispose(); }
++input.undo(input.host);
++const n=input.numeric(input.host,'width','1612.5cm');
++try { input.commit(n.ticket); }
++finally { n.frame.baked.geometry.dispose(); }
++const frame=input.render();
++try { console.log(frame.snapshot.params,frame.baked.tris()); }
++finally { frame.baked.geometry.dispose(); }
++```
++
++- view 为 {camera, cameraRevision, rect}。camera 应为同一份 Three 的普通 PerspectiveCamera。rect 从 canvas.getBoundingClientRect() 取 left、top、width、height，附 dpr 和 revision。布局、DPR、相机对象或矩阵变化时更新对应版本。相机 aspect 与 CSS 矩形须一致。每次调用传当前值。调用端负责版本真实性。
++- 仅使用当前 input.host 原对象。begin 后可多次 move，每次由按下时的原值和当前净位移计算，只有最后返回的 ticket 可提交一次。取消用 input.cancel(drag) 或 input.cancel(ticket)。有效拖动更新失败会清除待提交值。过期操作抛错，不覆盖其他会话。commit 或 undo 后重新读取 host。每个返回帧都由调用者单独释放。
++- 可选吸附只接受 input.snapPoints(input.host) 返回的当前端点原对象，作为 begin 第五参数。端点取当前 core/main 实际索引和顶点。轴穿过选定端点，仅同轴端点参与，12 px 进入、18 px 保持上限。r.snap 是候选信息，遮挡未知。默认不吸附，轴穿过地块中心基点。r.ground 是原始射线的有界水平面候选，绝不提交平移。
++- 宽深 6–40 米。numeric 仅接受显式 m 或 cm 文本，最多毫米精度。屏幕先校验原始目标，再舍入至毫米，仅为端点浮点误差保留 1e-10 米。零位移拒绝。超界、失效视图或非法字段均抛错。无高度、饰面输入、UI 事件调度、拖动拾取、触摸、GPU 或实战承诺。
++
++仅对未继续修改的候选执行以下回滚。反向文件直接应用。
++
++```sh
++git apply --check --index "$dir/EDIT-INPUT-1.rollback.patch"
++git apply --index "$dir/EDIT-INPUT-1.rollback.patch"
++test "$(git write-tree)" = 031f1e56c44b5c59385326641c1f3e8a7841e388
++git status --short
++```
+diff --git a/tools/edit_input/example.mjs b/tools/edit_input/example.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..d4fc7c435516b16822c0947f63621483aefeeaa6
+--- /dev/null
++++ b/tools/edit_input/example.mjs
+@@ -0,0 +1,56 @@
++import { PerspectiveCamera, Vector3 } from 'three';
++import { createEditInput } from './index.mjs';
++
++export const selections=[
++  {seed:11,count:10,lotIndex:0,buildingId:'nw_01'},
++  {seed:17,count:10,lotIndex:1,buildingId:'ne_01'},
++];
++// CSS rectangles measured on two offline Chromium canvases. No native event handling.
++export const measured=[
++  {left:27,top:51,width:960,height:640,dpr:1.25,revision:1},
++  {left:116,top:68,width:820,height:600,dpr:2,revision:1},
++];
++
++export function exampleView(input,rect) {
++  const f=input.render();
++  const {cx,baseY,cz,frontYaw}=f.lot;
++  f.baked.geometry.dispose();
++  const center=new Vector3(cx,baseY,cz);
++  const camera=new PerspectiveCamera(46,rect.width/rect.height,.25,650);
++  camera.position.copy(center).add(new Vector3(32,30,38));
++  camera.lookAt(center);
++  camera.updateMatrixWorld();
++  const view={camera,rect,cameraRevision:1};
++  function project(point) {
++    const v=point.clone().project(camera);
++    return {clientX:rect.left+(1+v.x)*rect.width/2,clientY:rect.top+(1-v.y)*rect.height/2,
++      viewportRevision:rect.revision,cameraRevision:view.cameraRevision,buttons:1};
++  }
++  function pointer(axis,metres) {
++    const d=axis==='width'?new Vector3(1,0,0):new Vector3(0,0,1);
++    return project(d.applyAxisAngle(new Vector3(0,1,0),frontYaw).multiplyScalar(metres).add(center));
++  }
++  return {view,pointer,project};
++}
++
++export function runExample(i,rect=measured[i]) {
++  const input=createEditInput(selections[i]), {view,pointer}=exampleView(input,rect);
++  const axis=i===0?'width':'depth', field=i===0?'frontageW':'lotDepth';
++  const target=i===0?16.125:14.5, start=input.host[field];
++  const drag=input.begin(input.host,axis,view,pointer(axis,0));
++  const preview=input.move(drag,view,pointer(axis,target-start));
++  const inspect=r=>{
++    try {
++      const s=input.commit(r.ticket,view);
++      return {value:s.params[field],parts:s.partCount,triangles:r.frame.baked.tris()};
++    } finally { r.frame.baked.geometry.dispose(); }
++  };
++  const screen=inspect(preview);
++  input.undo(input.host);
++  const numeric=inspect(input.numeric(input.host,axis,target*100+'cm'));
++  if(screen.value!==target || JSON.stringify(screen)!==JSON.stringify(numeric)) throw Error('input mismatch');
++  return {id:input.host.buildingId,axis,start,delta:preview.delta,screen,numeric};
++}
++
++if(typeof process!=='undefined' && process.argv[1]?.endsWith('example.mjs'))
++  for(const i of [0,1]) console.log(JSON.stringify(runExample(i)));
+diff --git a/tools/edit_input/index.mjs b/tools/edit_input/index.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..4dac0e22b894335e6d283d7a0a5fe31204925236
+--- /dev/null
++++ b/tools/edit_input/index.mjs
+@@ -0,0 +1,185 @@
++// EDIT-INPUT-1. Explicit selection only. The existing editor owns all geometry state.
++import { PerspectiveCamera, Vector3 } from 'three';
++import { createDimensionEditor, PARAM_LIMITS } from '../../web/tw-buildings/research/vw-181/editor.mjs';
++import { pointerToCameraRay, validateViewport } from '../../web/tw-buildings/city/editor/pointer_viewport_ray.mjs';
++import { createAxisDragSession, updateAxisDragMetric, localAxisWorldDirection } from '../../web/tw-buildings/city/editor/axis_drag_metric.mjs';
++import { createPlaneDragSession, updatePlaneDragMetric } from '../../web/tw-buildings/city/editor/plane_drag_metric.mjs';
++import { selectScreenSnap } from '../../web/tw-buildings/city/editor/snap_screen_distance.mjs';
++import { parseDimensionInput } from '../../web/tw-buildings/city/editor/dimension_numeric_input.mjs';
++
++function check(ok, reason) { if (!ok) throw new Error(reason); }
++function need(r) { check(r.ok, r.reason || 'invalid candidate'); return r; }
++const revision = r => Number.isSafeInteger(r) && r >= 0;
++const fields = Object.freeze({width:'frontageW',depth:'lotDepth'});
++
++function signatures({camera, rect, cameraRevision}) {
++  check(camera instanceof PerspectiveCamera && revision(cameraRevision), 'camera/revision');
++  need(validateViewport(rect));
++  check(revision(rect.revision) && Number.isFinite(rect.dpr) && rect.dpr>0, 'viewport/revision');
++  camera.updateProjectionMatrix();
++  camera.updateWorldMatrix(true,false);
++  const matrices=[...camera.matrixWorld.elements,...camera.projectionMatrix.elements];
++  check(matrices.every(Number.isFinite), 'invalid camera');
++  return {cam:cameraRevision, vp:rect.revision,
++    pose:JSON.stringify([camera.uuid,...matrices]),
++    canvas:JSON.stringify([rect.left,rect.top,rect.width,rect.height,rect.dpr])};
++}
++
++function ray(view,p,sig) {
++  check(p?.cameraRevision===sig.cam,'stale camera');
++  check((p.pointerType===undefined || p.pointerType==='mouse') &&
++    (p.buttons===undefined || p.buttons===1),'primary mouse only');
++  return need(pointerToCameraRay({clientX:p.clientX,clientY:p.clientY,
++    camera:view.camera,rect:view.rect,expectedRevision:sig.vp,viewportRevision:p.viewportRevision}));
++}
++
++// Use only indexed vertices owned by the current core. No caller-supplied snap geometry.
++function endpoints(frame,rev) {
++  const {building,baked}=frame, g=baked.geometry;
++  const member=building.id+'/core/main', pos=g.attributes.position;
++  const points=new Map();
++  for(let i=0;i<g.drawRange.count;i+=3) {
++    if(baked.memberAt({faceIndex:i/3})!==member) continue;
++    for(let j=i;j<i+3;j++) {
++      const k=g.index.getX(j), worldPoint=[pos.getX(k),pos.getY(k),pos.getZ(k)];
++      const key=worldPoint.join(',');
++      if(!points.has(key)) points.set(key,{id:member+'@'+k,index:k,worldPoint,rev});
++    }
++  }
++  check(points.size>0,'missing core endpoints');
++  return Object.freeze([...points.values()].map(pt=>{
++    Object.freeze(pt.worldPoint);
++    return Object.freeze(pt);
++  }));
++}
++
++export function createEditInput(config) {
++  check(config && Object.keys(config).length===4,'selection');
++  const {seed,count,lotIndex,buildingId}=config;
++  check(count===10 && ((seed===11 && lotIndex===0) || (seed===17 && lotIndex===1)), 'unsupported lot');
++  const editor=createDimensionEditor({seed,count,lotIndex});
++  const snapshot=()=>editor.getState().committed;
++  check(buildingId===snapshot().buildingId,'wrong building');
++  let host, active, lastView, corners, serial=0;
++  function refresh() {
++    corners=null;
++    host=Object.freeze({seed,count,lotIndex,buildingId,revision:++serial,...snapshot().params});
++  }
++  refresh();
++  function snapPoints(h) {
++    check(h===host && !active,'stale host or busy');
++    if(!corners) {
++      const f=editor.render();
++      try { corners=endpoints(f,h.revision); }
++      finally { f.baked.geometry.dispose(); }
++    }
++    return corners;
++  }
++  function ready(h,axis) {
++    check(h===host && !active,'stale host or busy');
++    check(typeof axis==='string' && Object.hasOwn(fields,axis),'unsupported axis');
++    return fields[axis];
++  }
++  function clear() { active=null; editor.cancel(); }
++  function current(view) {
++    const s=signatures(view), prev=active.sig;
++    check(s.cam===prev.cam && s.vp===prev.vp && s.pose===prev.pose && s.canvas===prev.canvas,'view changed');
++  }
++  function stage(field,value) {
++    const r=editor.stage({[field]:value});
++    check(r.ok,'stage rejected');
++    active.ticket=Object.freeze({host,field,value});
++    return {ticket:active.ticket,frame:r.frame};
++  }
++  function begin(h,axis,view,p,snapVertex=null) {
++    const field=ready(h,axis), sig=signatures(view);
++    check(p && (p.button===undefined || p.button===0),'primary mouse only');
++    check(snapVertex===null || corners?.includes(snapVertex),'invalid snap vertex');
++    if(lastView) {
++      check(sig.cam>lastView.cam || (sig.cam===lastView.cam && sig.pose===lastView.pose),'old camera');
++      check(sig.vp>lastView.vp || (sig.vp===lastView.vp && sig.canvas===lastView.canvas),'old viewport');
++    }
++    const startRay=ray(view,p,sig), frame=editor.render();
++    try {
++      const {cx,cz,baseY,frontYaw,x0,x1,z0,z1}=frame.lot;
++      const center=[cx,baseY,cz], axisDir=localAxisWorldDirection(frontYaw,axis);
++      let anchor=center, candidates=null;
++      if(snapVertex!==null) {
++        const points=endpoints(frame,host.revision);
++        const origin=points.find(pt=>pt.index===snapVertex.index);
++        check(origin && origin.id===snapVertex.id && origin.worldPoint.every((x,i)=>x===snapVertex.worldPoint[i]),'not a current core vertex');
++        anchor=origin.worldPoint;
++        const dir=new Vector3(...axisDir), start=new Vector3(...anchor);
++        candidates=points.filter(pt=>new Vector3(...pt.worldPoint).sub(start).cross(dir).length()<1e-5);
++      }
++      // VW-595 needs positive maxDelta even at 40 m. Check absolute limits before rounding.
++      const {min,max}=PARAM_LIMITS[field];
++      const drag=need(createAxisDragSession({anchor,axisDir,startRay,axisName:axis,
++        cameraSignature:sig.pose,minDelta:min-max-1e-10,maxDelta:max-min+1e-10})).session;
++      const plane=createPlaneDragSession({objectOrigin:center,planePoint:center,
++        planeNormal:[0,1,0],startRay,bounds:{minX:x0,maxX:x1,minZ:z0,maxZ:z1}});
++      const token=Object.freeze({host,axis});
++      active={token,sig,field,drag,plane,candidates};
++      lastView=sig;
++      return token;
++    } finally { frame.baked.geometry.dispose(); }
++  }
++  function move(token,view,p) {
++    check(token && active?.token===token,'stale drag');
++    try {
++      current(view);
++      const {field,sig,drag,plane,candidates}=active;
++      const raw=ray(view,p,sig);
++      let effective=raw, snap=null;
++      if(candidates) {
++        const r=need(selectScreenSnap({pointerPx:{x:raw.localX,y:raw.localY},candidates,
++          camera:view.camera,viewport:view.rect,lockedId:active.lock,
++          expectedRev:host.revision,rev:token.host.revision}));
++        active.lock=r.selected?.id ?? null;
++        if(r.selected) {
++          const [x,y]=r.selected.screenPx;
++          snap={...r.selected,worldPoint:[...r.selected.worldPoint]};
++          effective=ray(view,{clientX:x+view.rect.left,clientY:y+view.rect.top,
++            viewportRevision:sig.vp,cameraRevision:sig.cam},sig);
++        }
++      }
++      const m=need(updateAxisDragMetric(drag,effective,{cameraSignature:sig.pose}));
++      const {min,max}=PARAM_LIMITS[field], value=host[field]+m.deltaMeters;
++      // Allow only ray-solve roundoff at the endpoints, not a half-millimetre overrun.
++      check(value>=min-1e-10 && value<=max+1e-10,'dimension out of bounds');
++      check(Math.abs(m.deltaMeters)>1e-9,'no displacement');
++      const ground=plane.ok?updatePlaneDragMetric(plane.session,raw):plane;
++      return {...stage(field,Math.round(value*1000)/1000),delta:m.deltaMeters,ground,snap};
++    } catch(e) { clear(); throw e; }
++  }
++  function numeric(h,axis,text) {
++    const field=ready(h,axis), {min,max}=PARAM_LIMITS[field];
++    check(typeof text==='string' && /m$/i.test(text.trim()),'explicit m or cm required');
++    const parsed=need(parseDimensionInput(text,{field:axis,minMeters:min,maxMeters:max,maxDecimals:3}));
++    active={};
++    try { return stage(field,Math.round(parsed.meters*1000)/1000); }
++    catch(e) { clear(); throw e; }
++  }
++  function commit(ticket,view) {
++    check(ticket && active?.ticket===ticket,'stale preview');
++    try {
++      if(active.sig) current(view);
++      const result=need(editor.commit());
++      active=null;
++      refresh();
++      return result.committed;
++    } catch(e) { clear(); throw e; }
++  }
++  return Object.freeze({get host(){return host;},render:editor.render,snapPoints,begin,move,numeric,commit,
++    cancel(key) {
++      check(key && (active?.token===key || active?.ticket===key),'stale cancel');
++      clear();
++    },
++    undo(h) {
++      check(h===host && !active,'stale host or busy');
++      const r=need(editor.undo());
++      refresh();
++      return r.committed;
++    },
++  });
++}
+diff --git a/tools/tests/edit_input.test.mjs b/tools/tests/edit_input.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..f8eb92d101a60efebc8ea67879a8e5cce7885037
+--- /dev/null
++++ b/tools/tests/edit_input.test.mjs
+@@ -0,0 +1,205 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {createHash} from 'node:crypto';
++import {REVISION, Vector3} from 'three';
++import {createEditInput} from '../edit_input/index.mjs';
++import {selections,measured,exampleView} from '../edit_input/example.mjs';
++import {createDimensionEditor} from '../../web/tw-buildings/research/vw-181/editor.mjs';
++
++const direct=({seed,count,lotIndex})=>createDimensionEditor({seed,count,lotIndex});
++const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
++
++// The seventh channel is derived from real active face ownership, as in the R3 record.
++// Check it separately against the two native tier ranges, including the detail offset.
++function take({building,baked,snapshot}) {
++  const g=baked.geometry;
++  try {
++    assert.equal(REVISION,'180');
++    assert.equal(g.drawRange.count,g.index.count);
++    const ids=building.parts.map(p=>p.id);
++    const lookup=new Map(ids.map((id,i)=>[id,i]));
++    assert.equal(lookup.size,ids.length);
++    const owner=new Uint32Array(g.index.count/3);
++    const seen=new Set();
++    for(const r of baked.ranges) {
++      const offset=r.tier==='macro'?0:baked.lists.macro.length;
++      for(let k=r.start;k<r.end;k+=3) {
++        const faceIndex=(offset+k)/3, id=baked.memberAt({faceIndex});
++        assert.equal(id,r.id);
++        assert(lookup.has(id) && !seen.has(faceIndex));
++        owner[faceIndex]=lookup.get(id);
++        seen.add(faceIndex);
++      }
++    }
++    assert.equal(seen.size,owner.length);
++    const arrays=[...['position','normal','aCol','aUv','aSem'].map(k=>g.attributes[k].array),
++      g.index.array,owner];
++    const buffers=arrays.map(a=>Buffer.from(new Uint8Array(a.buffer,a.byteOffset,a.byteLength)));
++    return {buffers,ids,params:snapshot.params,buildingId:building.id};
++  } finally {g.dispose();}
++}
++function report(x) {
++  return {members:x.ids.length,bytes:x.buffers.reduce((sum,b)=>sum+b.length,0),
++    sha:x.buffers.map(sha),ids:sha(JSON.stringify(x.ids))};
++}
++function timed(fn) {
++  const start=process.cpuUsage(), result=fn(), t=process.cpuUsage(start);
++  return [result,t.user+t.system];
++}
++
++for(const [i,cfg] of selections.entries()) for(const axis of ['width','depth']) {
++  test(cfg.buildingId+' '+axis+' screen, numeric, original, restore',()=>{
++    const field=axis==='width'?'frontageW':'lotDepth', other=axis==='width'?'lotDepth':'frontageW';
++    const target=axis==='width'?16.125:14.5;
++    const e=createEditInput(cfg), untouched=createEditInput(selections[1-i]);
++    const control=take(untouched.render()), a1=take(e.render()), start=e.host;
++    assert.deepEqual(a1,take(direct(cfg).render()));
++    const {view,pointer}=exampleView(e,measured[i]);
++    const delta=target-start[field];
++    const [r,screenUs]=timed(()=>{
++      const d=e.begin(start,axis,view,pointer(axis,0));
++      return e.move(d,view,pointer(axis,delta));
++    });
++    assert(Math.abs(r.delta-delta)<1e-9 && r.ground.ok);
++    const preview=take(r.frame);
++    assert.equal(e.host,start);
++    assert.equal(e.commit(r.ticket,view).params[field],target);
++    const b=take(e.render());
++    assert.deepEqual(b,preview);
++    assert.equal(b.params[other],a1.params[other]);
++    assert.equal(b.buildingId,start.buildingId);
++    assert.notEqual(sha(a1.buffers[0]),sha(b.buffers[0]));
++    assert.throws(()=>e.commit(r.ticket,view));
++    e.undo(e.host);
++    assert.deepEqual(take(e.render()),a1);
++    assert.throws(()=>e.numeric(start,axis,'12m'));
++    const [n,numericUs]=timed(()=>e.numeric(e.host,axis,target*100+'cm'));
++    assert.deepEqual(take(n.frame),b);
++    e.commit(n.ticket);
++    assert.deepEqual(take(e.render()),b);
++    const original=direct(cfg), staged=original.stage({[field]:target});
++    assert.deepEqual(take(staged.frame),b);
++    assert(original.commit().ok);
++    assert.deepEqual(take(original.render()),b);
++    e.undo(e.host);
++    const a2=take(createEditInput(cfg).render());
++    assert.deepEqual(a1,a2);
++    assert.deepEqual(take(e.render()),a2);
++    assert.deepEqual(take(untouched.render()),control);
++    console.log('EVIDENCE',JSON.stringify({seed:cfg.seed,axis,target,delta:r.delta,
++      screenUs,numericUs,A1:report(a1),B:report(b),A2:report(a2)}));
++  });
++}
++
++test('host, field, metric syntax, bounds and busy state',()=>{
++  const cfg=selections[0], e=createEditInput(cfg), h=e.host, a=take(e.render());
++  assert.throws(()=>createEditInput({...cfg,buildingId:'ne_01'}));
++  assert.throws(()=>createEditInput({...cfg,seed:17}));
++  for(const other of [{...h},createEditInput(cfg).host,createEditInput(selections[1]).host])
++    assert.throws(()=>e.numeric(other,'width','12m'));
++  for(const axis of ['',null,'height','x','frontageW','__proto__'])
++    assert.throws(()=>e.numeric(h,axis,'14m'));
++  for(const v of ['','2','12','-7m','5.999m','40.001m','15.0001m','1e1m','12ft',true,NaN])
++    assert.throws(()=>e.numeric(h,'width',v));
++  const n=e.numeric(h,'width','600cm');
++  take(n.frame);
++  assert.throws(()=>e.numeric(h,'depth','12m'));
++  e.cancel(n.ticket);
++  assert.throws(()=>e.commit(n.ticket));
++  assert.deepEqual(take(e.render()),a);
++  const top=e.numeric(h,'depth','40m');
++  take(top.frame); e.commit(top.ticket);
++  const {view,pointer}=exampleView(e,measured[0]);
++  const d=e.begin(e.host,'depth',view,pointer('depth',0));
++  const result=e.move(d,view,pointer('depth',-1));
++  assert.equal(take(result.frame).params.lotDepth,39);
++  e.cancel(d);
++  assert.equal(e.host.lotDepth,40);
++});
++
++test('stale view, invalid input, failed preview and cancelled tickets',()=>{
++  const e=createEditInput(selections[0]), a=take(e.render());
++  const {view,pointer}=exampleView(e,{...measured[0]});
++  const p=pointer('width',0), q=pointer('width',1);
++  const begin=(v=view,pt=p)=>e.begin(e.host,'width',v,pt);
++  for(const v of [{...view,cameraRevision:undefined},{...view,rect:null},
++    {...view,rect:{...view.rect,revision:undefined}},{...view,rect:{...view.rect,width:600}}])
++    assert.throws(()=>begin(v));
++  for(const bad of [{clientX:NaN},{clientY:Infinity},{clientX:1},{button:2},{buttons:0},
++    {viewportRevision:0},{cameraRevision:0},{viewportRevision:undefined},{cameraRevision:undefined}])
++    assert.throws(()=>begin(view,{...p,...bad}));
++  for(const axis of ['','height','y',null]) assert.throws(()=>e.begin(e.host,axis,view,p));
++  for(const invalid of [{...q,clientY:NaN},{...q,viewportRevision:2},{...q,cameraRevision:2},
++    pointer('width',-10)]) {
++    const d=begin(), r=e.move(d,view,q); take(r.frame);
++    assert.throws(()=>e.move(d,view,invalid));
++    assert.throws(()=>e.commit(r.ticket,view));
++  }
++  const d=begin(), r=e.move(d,view,q); take(r.frame);
++  const newer=e.move(d,view,pointer('width',2)); take(newer.frame);
++  assert.throws(()=>e.commit(r.ticket,view));
++  e.cancel(d);
++  assert.throws(()=>e.commit(newer.ticket,view));
++  const current=begin();
++  assert.throws(()=>e.move(d,view,q));
++  const latest=e.move(current,view,q); take(latest.frame);
++  view.rect.left++;
++  assert.throws(()=>e.commit(latest.ticket,view));
++  view.rect.left--;
++  const next=begin();
++  view.camera.position.x++;
++  assert.throws(()=>e.move(next,view,q));
++  assert.throws(()=>begin());
++  view.cameraRevision++;
++  view.rect.revision++;
++  const updated=begin(view,pointer('width',0));
++  const result=e.move(updated,view,pointer('width',1)); take(result.frame);
++  assert.throws(()=>e.commit(result.ticket,{...view,cameraRevision:3}));
++  assert.throws(()=>begin({...view,rect:{...view.rect,revision:1}},{...p,cameraRevision:2}));
++  assert.deepEqual(take(e.render()),a);
++  assert.throws(()=>e.undo(e.host));
++});
++
++test('only indexed core endpoint can snap, displayed candidate never writes placement',()=>{
++  const e=createEditInput(selections[0]), a=take(e.render());
++  const {view,project}=exampleView(e,measured[0]);
++  const f=e.render(),g=f.baked.geometry,k=g.index.getX(0);
++  assert.equal(f.baked.memberAt({faceIndex:0}),'nw_01/core/main');
++  const corner=new Vector3().fromBufferAttribute(g.attributes.position,k);
++  g.dispose();
++  const end=project(corner), start=project(corner.clone().add(new Vector3(0,0,1)));
++  for(const bad of [-1,1e9,true,NaN]) assert.throws(()=>e.begin(e.host,'width',view,start,bad));
++  const endpoint=e.snapPoints(e.host).find(pt=>pt.index===k);
++  assert(endpoint);
++  assert.throws(()=>e.begin(e.host,'width',view,start,{...endpoint}));
++  const d=e.begin(e.host,'width',view,start,endpoint);
++  const r=e.move(d,view,{...end,clientX:end.clientX+2});
++  assert.equal(r.snap.id,'nw_01/core/main@'+k);
++  assert.equal(r.snap.occlusionStatus,'unknown');
++  assert(Math.abs(r.delta-1)<1e-8);
++  assert.deepEqual(r.snap.worldPoint,corner.toArray());
++  assert.equal(take(r.frame).params.frontageW,15.743);
++  e.commit(r.ticket,view);
++  e.undo(e.host);
++  assert.throws(()=>e.begin(e.host,'width',view,start,endpoint));
++  assert.deepEqual(take(e.render()),a);
++});
++
++test('screen limits accept exact 6/40 and reject pre-rounding overruns',()=>{
++  for(const [i,cfg] of selections.entries()) for(const axis of ['width','depth']) {
++    const e=createEditInput(cfg), {view,pointer}=exampleView(e,measured[i]);
++    view.camera.position.multiplyScalar(2);
++    view.camera.lookAt(0,0,0);
++    view.camera.updateMatrixWorld();
++    const field=axis==='width'?'frontageW':'lotDepth';
++    for(const target of [6,40,5.9999,40.0001]) {
++      const d=e.begin(e.host,axis,view,pointer(axis,0));
++      const stage=()=>e.move(d,view,pointer(axis,target-e.host[field]));
++      if(target===6 || target===40) {
++        const r=stage();
++        assert.equal(take(r.frame).params[field],target);
++        e.cancel(d);
++      } else assert.throws(stage,/bounds/);
++    }
++  }
++});
+diff --git a/tools/tests/vw593_pointer_viewport_ray.test.mjs b/tools/tests/vw593_pointer_viewport_ray.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..2c889e2f982c9c09bf5affc5f9a4ac281b096be4
+--- /dev/null
++++ b/tools/tests/vw593_pointer_viewport_ray.test.mjs
+@@ -0,0 +1,157 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import * as THREE from 'three';
++import { planDistrict } from '../../web/tw-buildings/city/district.mjs';
++import { generateBuilding } from '../../web/tw-buildings/city/grammar.mjs';
++import { bakeSector } from '../../web/tw-buildings/city/bake.mjs';
++import { createViewportState, clientToNdc, pointerToCameraRay } from '../../web/tw-buildings/city/editor/pointer_viewport_ray.mjs';
++
++function makeBuildingScene() {
++  const { lots } = planDistrict(11, 2);
++  const b0 = generateBuilding(lots[0], 11);
++  const baked0 = bakeSector(b0.parts, { keyColors: b0.paletteColors, owner: b0.id });
++  const mesh0 = new THREE.Mesh(baked0.geometry, new THREE.MeshBasicMaterial());
++  mesh0.updateMatrixWorld();
++  return { b0, baked0, mesh0 };
++}
++
++test('VW-593 positive: offset canvas, different aspects/DPR map same projected world point consistently', () => {
++  const t0 = performance.now();
++  const { baked0, mesh0 } = makeBuildingScene();
++  const targetWorld = new THREE.Vector3(...baked0.center);
++
++  const configs = [
++    { left: 0, top: 0, width: 1280, height: 720, dpr: 1, revision: 1 },
++    { left: 240, top: 80, width: 800, height: 600, dpr: 2, revision: 2 },
++    { left: 40, top: 120, width: 1024, height: 768, dpr: 1.25, revision: 3 },
++  ];
++
++  const hitPoints = [];
++  for (const cfg of configs) {
++    const vp = createViewportState(cfg);
++    const cam = new THREE.PerspectiveCamera(46, vp.aspect, 0.25, 650);
++    cam.position.set(targetWorld.x + 28, targetWorld.y + 12, targetWorld.z + 32);
++    cam.lookAt(targetWorld);
++    cam.updateProjectionMatrix();
++    cam.updateMatrixWorld();
++
++    const projected = targetWorld.clone().project(cam);
++    const clientX = vp.left + ((projected.x + 1) * 0.5) * vp.width;
++    const clientY = vp.top + ((1 - projected.y) * 0.5) * vp.height;
++
++    const res = pointerToCameraRay({
++      clientX,
++      clientY,
++      rect: vp,
++      camera: cam,
++      expectedRevision: vp.revision,
++      viewportRevision: vp.revision,
++    });
++    assert.equal(res.ok, true);
++    assert.ok(Math.abs(res.ndc.x - projected.x) < 1e-6);
++    assert.ok(Math.abs(res.ndc.y - projected.y) < 1e-6);
++
++    const hits = res.raycaster.intersectObject(mesh0, false);
++    assert.ok(hits.length > 0, `expected real building hit for cfg ${cfg.width}x${cfg.height}`);
++    hitPoints.push(hits[0].point.toArray());
++  }
++
++  for (let i = 1; i < hitPoints.length; i++) {
++    const dist = Math.hypot(
++      hitPoints[i][0] - hitPoints[0][0],
++      hitPoints[i][1] - hitPoints[0][1],
++      hitPoints[i][2] - hitPoints[0][2],
++    );
++    assert.ok(dist < 1e-4, `world hit drifted across viewports: ${dist}`);
++  }
++  const elapsedMs = performance.now() - t0;
++  console.log(`VW-593 positive elapsed: ${elapsedMs.toFixed(2)} ms`);
++});
++
++test('VW-593 negative: empty rect, NaN pointer, outside canvas, stale revision, aspect mismatch rejected', () => {
++  const cam = new THREE.PerspectiveCamera(46, 16 / 9, 0.25, 650);
++  cam.position.set(10, 10, 30);
++  cam.lookAt(0, 0, 0);
++  cam.updateMatrixWorld();
++
++  assert.equal(clientToNdc(10, 10, { left: 0, top: 0, width: 0, height: 100 }).reason, 'empty_rect');
++  assert.equal(clientToNdc(NaN, 50, { left: 0, top: 0, width: 100, height: 100 }).reason, 'non_finite_pointer');
++  assert.equal(clientToNdc(150, 50, { left: 0, top: 0, width: 100, height: 100 }).reason, 'outside_canvas');
++
++  const stale = pointerToCameraRay({
++    clientX: 160,
++    clientY: 90,
++    rect: createViewportState({ width: 320, height: 180, revision: 2 }),
++    camera: cam,
++    expectedRevision: 1,
++    viewportRevision: 2,
++  });
++  assert.equal(stale.ok, false);
++  assert.equal(stale.reason, 'stale_viewport_revision');
++
++  const mismatch = pointerToCameraRay({
++    clientX: 100,
++    clientY: 100,
++    rect: createViewportState({ width: 200, height: 200, revision: 1 }),
++    camera: cam,
++  });
++  assert.equal(mismatch.ok, false);
++  assert.equal(mismatch.reason, 'camera_aspect_mismatch');
++});
++
++test('VW-593 tooth check: invalid negative DPR must be caught', () => {
++  const res = clientToNdc(50, 50, { left: 0, top: 0, width: 100, height: 100, dpr: -1 });
++  assert.equal(res.ok, false);
++  assert.equal(res.reason, 'invalid_dpr');
++});
++
++
++test('VW-593 rework: missing/mismatched viewportRevision and rect.revision strictly rejected', () => {
++  const cam = new THREE.PerspectiveCamera(60, 1, 0.1, 100);
++  cam.position.set(0, 0, 10);
++  cam.lookAt(0, 0, 0);
++  cam.updateMatrixWorld();
++
++  // Original counterexample: expectedRevision=3, rect.revision=2, omitted viewportRevision
++  const orig = pointerToCameraRay({
++    clientX: 50, clientY: 50,
++    rect: { left: 0, top: 0, width: 100, height: 100, dpr: 1, revision: 2 },
++    camera: cam,
++    expectedRevision: 3,
++  });
++  assert.equal(orig.ok, false);
++  assert.equal(orig.reason, 'missing_viewport_revision');
++
++  // New counterexample 1: viewportRevision matches expectedRevision but conflicts with rect.revision
++  const rectMismatch = pointerToCameraRay({
++    clientX: 50, clientY: 50,
++    rect: { left: 0, top: 0, width: 100, height: 100, dpr: 1, revision: 2 },
++    camera: cam,
++    expectedRevision: 3,
++    viewportRevision: 3,
++  });
++  assert.equal(rectMismatch.ok, false);
++  assert.equal(rectMismatch.reason, 'rect_revision_mismatch');
++
++  // New counterexample 2: non-integer viewportRevision
++  const badRev = pointerToCameraRay({
++    clientX: 50, clientY: 50,
++    rect: { left: 0, top: 0, width: 100, height: 100, dpr: 1, revision: 3 },
++    camera: cam,
++    expectedRevision: 3,
++    viewportRevision: NaN,
++  });
++  assert.equal(badRev.ok, false);
++  assert.equal(badRev.reason, 'invalid_viewport_revision');
++
++  // New counterexample 3: matching explicit viewportRevision + rect.revision succeeds
++  const ok = pointerToCameraRay({
++    clientX: 50, clientY: 50,
++    rect: { left: 0, top: 0, width: 100, height: 100, dpr: 1, revision: 3 },
++    camera: cam,
++    expectedRevision: 3,
++    viewportRevision: 3,
++  });
++  assert.equal(ok.ok, true);
++  assert.equal(ok.viewportRevision, 3);
++});
+diff --git a/tools/tests/vw595_axis_drag_metric.test.mjs b/tools/tests/vw595_axis_drag_metric.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..7fabb512b2af543d1502b9f6f051c1363eb0cb73
+--- /dev/null
++++ b/tools/tests/vw595_axis_drag_metric.test.mjs
+@@ -0,0 +1,171 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import * as THREE from 'three';
++import { planDistrict } from '../../web/tw-buildings/city/district.mjs';
++import { generateBuilding } from '../../web/tw-buildings/city/grammar.mjs';
++import {
++  localAxisWorldDirection,
++  createAxisDragSession,
++  updateAxisDragMetric,
++} from '../../web/tw-buildings/city/editor/axis_drag_metric.mjs';
++
++function rayThrough(cam, worldPoint) {
++  const p = worldPoint.clone().project(cam);
++  const rc = new THREE.Raycaster();
++  rc.setFromCamera(new THREE.Vector2(p.x, p.y), cam);
++  return { origin: rc.ray.origin.toArray(), direction: rc.ray.direction.toArray() };
++}
++
++test('VW-595 positive: signed metric deltas along yaw-rotated width/depth/height match ground truth', () => {
++  const t0 = performance.now();
++  const { lots } = planDistrict(11, 2);
++  const b0 = generateBuilding(lots[0], 11);
++  const b1 = generateBuilding(lots[1], 11);
++
++  for (const [lot, b] of [[lots[0], b0], [lots[1], b1]]) {
++    const anchor = [lot.cx, 5.0, lot.cz];
++    const cam = new THREE.PerspectiveCamera(46, 16 / 9, 0.25, 650);
++    cam.position.set(lot.cx + 30, 22, lot.cz + 30);
++    cam.lookAt(lot.cx, 5.0, lot.cz);
++    cam.updateMatrixWorld();
++
++    for (const [axisName, expectedDelta] of [['width', 2.5], ['depth', -1.75], ['height', 4.0]]) {
++      const axisDir = localAxisWorldDirection(lot.frontYaw, axisName);
++      const startRay = rayThrough(cam, new THREE.Vector3(...anchor));
++      const created = createAxisDragSession({
++        anchor,
++        axisDir,
++        startRay,
++        axisName,
++        cameraSignature: 'cam-v1',
++        minDelta: -10,
++        maxDelta: 10,
++      });
++      assert.equal(created.ok, true, `${b.id} ${axisName} session failed`);
++      if (axisName === 'height') {
++        assert.equal(created.session.heightCommitStatus, 'WAIT_INPUT_VW588');
++      }
++
++      const movedPt = new THREE.Vector3(
++        anchor[0] + axisDir[0] * expectedDelta,
++        anchor[1] + axisDir[1] * expectedDelta,
++        anchor[2] + axisDir[2] * expectedDelta,
++      );
++      const upd = updateAxisDragMetric(created.session, rayThrough(cam, movedPt), { cameraSignature: 'cam-v1' });
++      assert.equal(upd.ok, true);
++      assert.ok(Math.abs(upd.deltaMeters - expectedDelta) < 1e-4, `${axisName}: ${upd.deltaMeters} vs ${expectedDelta}`);
++      assert.equal(upd.unit, 'meters');
++    }
++  }
++  console.log(`VW-595 positive elapsed: ${(performance.now() - t0).toFixed(2)} ms`);
++});
++
++test('VW-595 negative: near-parallel ray, zero axis, camera change mid-drag, out-of-bounds, NaN rejected', () => {
++  // Zero axis
++  const zero = createAxisDragSession({
++    anchor: [0, 0, 0],
++    axisDir: [0, 0, 0],
++    startRay: { origin: [0, 0, 10], direction: [0, 0, -1] },
++    cameraSignature: 'c1',
++  });
++  assert.equal(zero.ok, false);
++  assert.equal(zero.reason, 'zero_axis');
++
++  // Near-parallel ray
++  const parallel = createAxisDragSession({
++    anchor: [0, 0, 0],
++    axisDir: [0, 0, 1],
++    startRay: { origin: [0, 0, 10], direction: [0.01, 0, -0.9999] },
++    cameraSignature: 'c1',
++  });
++  assert.equal(parallel.ok, false);
++  assert.equal(parallel.reason, 'ray_parallel_to_axis');
++
++  const okSession = createAxisDragSession({
++    anchor: [0, 0, 0],
++    axisDir: [1, 0, 0],
++    startRay: { origin: [0, 0, 20], direction: [0, 0, -1] },
++    cameraSignature: 'c1',
++    minDelta: -5,
++    maxDelta: 5,
++  }).session;
++
++  // Camera changed mid-drag
++  const camChanged = updateAxisDragMetric(okSession, { origin: [1, 0, 20], direction: [0, 0, -1] }, { cameraSignature: 'c2' });
++  assert.equal(camChanged.ok, false);
++  assert.equal(camChanged.reason, 'camera_changed_mid_drag');
++  assert.equal(camChanged.frozen, true);
++
++  // Out of bounds
++  const oob = updateAxisDragMetric(okSession, { origin: [9, 0, 20], direction: [0, 0, -1] }, { cameraSignature: 'c1' });
++  assert.equal(oob.ok, false);
++  assert.equal(oob.reason, 'out_of_bounds');
++
++  // NaN ray
++  const nanRay = updateAxisDragMetric(okSession, { origin: [NaN, 0, 20], direction: [0, 0, -1] }, { cameraSignature: 'c1' });
++  assert.equal(nanRay.ok, false);
++  assert.equal(nanRay.reason, 'invalid_ray');
++});
++
++
++test('VW-595 rework: required cameraSignature and finite positive maxDelta strictly enforced', () => {
++  const s1 = createAxisDragSession({
++    anchor: [0, 0, 0],
++    axisDir: [1, 0, 0],
++    startRay: { origin: [0, 0, 10], direction: [0, 0, -1] },
++    cameraSignature: 'a',
++  });
++  assert.equal(s1.ok, true);
++
++  // Original counterexample 1: update omits cameraSignature
++  const uNoSig = updateAxisDragMetric(s1.session, { origin: [0.5, 0, 10], direction: [0, 0, -1] });
++  assert.equal(uNoSig.ok, false);
++  assert.equal(uNoSig.reason, 'missing_camera_signature');
++  assert.equal(uNoSig.frozen, true);
++
++  // Original counterexample 2: maxDelta=NaN rejected on create
++  const sNan = createAxisDragSession({
++    anchor: [0, 0, 0],
++    axisDir: [1, 0, 0],
++    startRay: { origin: [0, 0, 10], direction: [0, 0, -1] },
++    cameraSignature: 'a',
++    maxDelta: NaN,
++  });
++  assert.equal(sNan.ok, false);
++  assert.equal(sNan.reason, 'invalid_max_delta');
++
++  // New counterexample 1: empty cameraSignature rejected on create
++  const sEmptySig = createAxisDragSession({
++    anchor: [0, 0, 0],
++    axisDir: [1, 0, 0],
++    startRay: { origin: [0, 0, 10], direction: [0, 0, -1] },
++    cameraSignature: '   ',
++  });
++  assert.equal(sEmptySig.ok, false);
++  assert.equal(sEmptySig.reason, 'missing_camera_signature');
++
++  // New counterexample 2: non-positive maxDelta (0 / -1) and Infinity rejected
++  for (const bad of [0, -1, Infinity]) {
++    const res = createAxisDragSession({
++      anchor: [0, 0, 0],
++      axisDir: [1, 0, 0],
++      startRay: { origin: [0, 0, 10], direction: [0, 0, -1] },
++      cameraSignature: 'a',
++      maxDelta: bad,
++    });
++    assert.equal(res.ok, false);
++    assert.equal(res.reason, 'invalid_max_delta');
++  }
++
++  // New counterexample 3: inverted minDelta > maxDelta rejected
++  const inv = createAxisDragSession({
++    anchor: [0, 0, 0],
++    axisDir: [1, 0, 0],
++    startRay: { origin: [0, 0, 10], direction: [0, 0, -1] },
++    cameraSignature: 'a',
++    minDelta: 5,
++    maxDelta: 2,
++  });
++  assert.equal(inv.ok, false);
++  assert.equal(inv.reason, 'inverted_delta_bounds');
++});
+diff --git a/tools/tests/vw596_plane_drag_metric.test.mjs b/tools/tests/vw596_plane_drag_metric.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..8ba1f41c63379c36211a5b22fac215d284e3c301
+--- /dev/null
++++ b/tools/tests/vw596_plane_drag_metric.test.mjs
+@@ -0,0 +1,140 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import * as THREE from 'three';
++import { planDistrict } from '../../web/tw-buildings/city/district.mjs';
++import { createPlaneDragSession, updatePlaneDragMetric } from '../../web/tw-buildings/city/editor/plane_drag_metric.mjs';
++
++function rayThrough(cam, pt) {
++  const p = pt.clone().project(cam);
++  const rc = new THREE.Raycaster();
++  rc.setFromCamera(new THREE.Vector2(p.x, p.y), cam);
++  return { origin: rc.ray.origin.toArray(), direction: rc.ray.direction.toArray() };
++}
++
++test('VW-596 positive: oblique ground plane & rotated facade plane preserve initial grab offset', () => {
++  const t0 = performance.now();
++  const { lots } = planDistrict(11, 2);
++  const lot0 = lots[0];
++
++  const cam = new THREE.PerspectiveCamera(46, 16 / 9, 0.25, 650);
++  cam.position.set(lot0.cx + 25, 28, lot0.cz + 25);
++  cam.lookAt(lot0.cx, 0.16, lot0.cz);
++  cam.updateMatrixWorld();
++
++  // Grab offset: click is 1.5m east and 0.8m south of object origin
++  const objOrigin = [lot0.cx, 0.16, lot0.cz];
++  const grabPoint = new THREE.Vector3(lot0.cx + 1.5, 0.16, lot0.cz + 0.8);
++  const created = createPlaneDragSession({
++    objectOrigin: objOrigin,
++    planePoint: objOrigin,
++    planeNormal: [0, 1, 0],
++    startRay: rayThrough(cam, grabPoint),
++    bounds: { minX: lot0.x0 - 10, maxX: lot0.x1 + 10, minZ: lot0.z0 - 10, maxZ: lot0.z1 + 10 },
++  });
++  assert.equal(created.ok, true);
++
++  const moveTarget = grabPoint.clone().add(new THREE.Vector3(-2.0, 0, 1.25));
++  const upd = updatePlaneDragMetric(created.session, rayThrough(cam, moveTarget));
++  assert.equal(upd.ok, true);
++  assert.ok(Math.abs(upd.deltaMeters[0] - (-2.0)) < 1e-4);
++  assert.ok(Math.abs(upd.deltaMeters[2] - 1.25) < 1e-4);
++  assert.ok(Math.abs(upd.candidatePosition[0] - (lot0.cx - 2.0)) < 1e-4);
++  assert.ok(Math.abs(upd.candidatePosition[2] - (lot0.cz + 1.25)) < 1e-4);
++  console.log(`VW-596 positive elapsed: ${(performance.now() - t0).toFixed(2)} ms`);
++});
++
++test('VW-596 negative: behind camera, near-parallel ray, zero normal, host bounds violation rejected', () => {
++  // Behind camera
++  const behind = createPlaneDragSession({
++    objectOrigin: [0, 0, 0],
++    planePoint: [0, 0, 0],
++    planeNormal: [0, 1, 0],
++    startRay: { origin: [0, 10, 0], direction: [0, 1, 0] },
++  });
++  assert.equal(behind.ok, false);
++  assert.equal(behind.reason, 'plane_behind_camera');
++
++  // Near parallel
++  const parallel = createPlaneDragSession({
++    objectOrigin: [0, 0, 0],
++    planePoint: [0, 0, 0],
++    planeNormal: [0, 1, 0],
++    startRay: { origin: [0, 10, 10], direction: [0, 0.01, -0.9999] },
++  });
++  assert.equal(parallel.ok, false);
++  assert.equal(parallel.reason, 'ray_parallel_to_plane');
++
++  // Zero normal
++  const zeroN = createPlaneDragSession({
++    objectOrigin: [0, 0, 0],
++    planePoint: [0, 0, 0],
++    planeNormal: [0, 0, 0],
++    startRay: { origin: [0, 10, 0], direction: [0, -1, 0] },
++  });
++  assert.equal(zeroN.ok, false);
++  assert.equal(zeroN.reason, 'zero_plane_normal');
++
++  // Out of host bounds
++  const s = createPlaneDragSession({
++    objectOrigin: [0, 0, 0],
++    planePoint: [0, 0, 0],
++    planeNormal: [0, 1, 0],
++    startRay: { origin: [0, 10, 0], direction: [0, -1, 0] },
++    bounds: { minX: -5, maxX: 5, minZ: -5, maxZ: 5 },
++  }).session;
++  const oob = updatePlaneDragMetric(s, { origin: [12, 10, 0], direction: [0, -1, 0] });
++  assert.equal(oob.ok, false);
++  assert.equal(oob.reason, 'out_of_host_bounds');
++});
++
++
++test('VW-596 rework: non-finite/inverted bounds rejected and bounds snapshot is frozen', () => {
++  // Original counterexample: bounds.maxX = NaN rejected
++  const orig = createPlaneDragSession({
++    objectOrigin: [0, 0, 0],
++    planePoint: [0, 0, 0],
++    planeNormal: [0, 1, 0],
++    startRay: { origin: [0, 10, 0], direction: [0, -1, 0] },
++    bounds: { minX: -1, maxX: NaN, minZ: -1, maxZ: 1 },
++  });
++  assert.equal(orig.ok, false);
++  assert.equal(orig.reason, 'non_finite_bounds');
++
++  // New counterexample 1: Infinity bound rejected
++  const inf = createPlaneDragSession({
++    objectOrigin: [0, 0, 0],
++    planePoint: [0, 0, 0],
++    planeNormal: [0, 1, 0],
++    startRay: { origin: [0, 10, 0], direction: [0, -1, 0] },
++    bounds: { minX: -1, maxX: Infinity },
++  });
++  assert.equal(inf.ok, false);
++  assert.equal(inf.reason, 'non_finite_bounds');
++
++  // New counterexample 2: inverted bounds minZ > maxZ rejected
++  const inv = createPlaneDragSession({
++    objectOrigin: [0, 0, 0],
++    planePoint: [0, 0, 0],
++    planeNormal: [0, 1, 0],
++    startRay: { origin: [0, 10, 0], direction: [0, -1, 0] },
++    bounds: { minZ: 10, maxZ: -10 },
++  });
++  assert.equal(inv.ok, false);
++  assert.equal(inv.reason, 'inverted_bounds');
++
++  // New counterexample 3: external mutation of caller bounds cannot bypass snapshot
++  const callerBounds = { minX: -2, maxX: 2, minZ: -2, maxZ: 2 };
++  const s = createPlaneDragSession({
++    objectOrigin: [0, 0, 0],
++    planePoint: [0, 0, 0],
++    planeNormal: [0, 1, 0],
++    startRay: { origin: [0, 10, 0], direction: [0, -1, 0] },
++    bounds: callerBounds,
++  });
++  assert.equal(s.ok, true);
++  assert.equal(Object.isFrozen(s.session.bounds), true);
++  callerBounds.maxX = 9999;
++  const u = updatePlaneDragMetric(s.session, { origin: [50, 10, 0], direction: [0, -1, 0] });
++  assert.equal(u.ok, false);
++  assert.equal(u.reason, 'out_of_host_bounds');
++});
+diff --git a/tools/tests/vw600_snap_screen_distance.test.mjs b/tools/tests/vw600_snap_screen_distance.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..0ccc23e6f569c9fe59200fa6038b94590cecf58e
+--- /dev/null
++++ b/tools/tests/vw600_snap_screen_distance.test.mjs
+@@ -0,0 +1,170 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import * as THREE from 'three';
++import { planDistrict } from '../../web/tw-buildings/city/district.mjs';
++import { generateBuilding } from '../../web/tw-buildings/city/grammar.mjs';
++import { bakeSector } from '../../web/tw-buildings/city/bake.mjs';
++import { projectToScreenPx, selectScreenSnap } from '../../web/tw-buildings/city/editor/snap_screen_distance.mjs';
++
++test('VW-600 positive: consistent pixel snap threshold & hysteresis hold across two real buildings and distances', () => {
++  const t0 = performance.now();
++  const { lots } = planDistrict(11, 2);
++  const b0 = generateBuilding(lots[0], 11);
++  const b1 = generateBuilding(lots[1], 11);
++  const baked0 = bakeSector(b0.parts, { keyColors: b0.paletteColors, owner: b0.id });
++  const baked1 = bakeSector(b1.parts, { keyColors: b1.paletteColors, owner: b1.id });
++  const vp = { width: 1280, height: 720 };
++
++  for (const dist of [25, 90]) {
++    const cam = new THREE.PerspectiveCamera(46, vp.width / vp.height, 0.25, 650);
++    cam.position.set(0, 18, dist);
++    cam.lookAt(0, 12, -16);
++    cam.updateMatrixWorld();
++
++    const p0 = projectToScreenPx(baked0.center, cam, vp);
++    assert.equal(p0.ok, true);
++    const candidates = [
++      { id: `${b0.id}/center`, worldPoint: baked0.center, rev: 1 },
++      { id: `${b1.id}/center`, worldPoint: baked1.center, rev: 1 },
++    ];
++
++    // Inside enterPx (10 px offset <= 12)
++    const snap = selectScreenSnap({
++      pointerPx: { x: p0.x + 10, y: p0.y },
++      candidates,
++      camera: cam,
++      viewport: vp,
++      enterPx: 12,
++      exitPx: 18,
++      expectedRev: 1,
++      rev: 1,
++    });
++    assert.equal(snap.reason, 'snapped');
++    assert.equal(snap.selected.id, `${b0.id}/center`);
++
++    // Hysteresis hold (15 px offset: outside enterPx 12, inside exitPx 18)
++    const hold = selectScreenSnap({
++      pointerPx: { x: p0.x + 15, y: p0.y },
++      candidates,
++      camera: cam,
++      viewport: vp,
++      enterPx: 12,
++      exitPx: 18,
++      lockedId: `${b0.id}/center`,
++      expectedRev: 1,
++      rev: 1,
++    });
++    assert.equal(hold.reason, 'hysteresis_hold');
++    assert.equal(hold.selected.id, `${b0.id}/center`);
++  }
++  console.log(`VW-600 positive elapsed: ${(performance.now() - t0).toFixed(2)} ms`);
++});
++
++test('VW-600 negative: ambiguous tie, behind-camera/off-screen, stale rev, non-finite pointer rejected', () => {
++  const vp = { width: 800, height: 600 };
++  const cam = new THREE.PerspectiveCamera(46, vp.width / vp.height, 0.25, 650);
++  cam.position.set(0, 0, 20);
++  cam.lookAt(0, 0, 0);
++  cam.updateMatrixWorld();
++
++  // Ambiguous tie
++  const tie = selectScreenSnap({
++    pointerPx: { x: 400, y: 300 },
++    candidates: [
++      { id: 'a', worldPoint: [0, 0, 0], rev: 1 },
++      { id: 'b', worldPoint: [0, 0, 0], rev: 1 },
++    ],
++    camera: cam,
++    viewport: vp,
++    expectedRev: 1,
++    rev: 1,
++  });
++  assert.equal(tie.reason, 'ambiguous_tie');
++  assert.equal(tie.selected, null);
++  assert.equal(tie.ambiguous.length, 2);
++
++  // Behind camera & off screen
++  assert.equal(projectToScreenPx([0, 0, 100], cam, vp).ok, false);
++  assert.equal(projectToScreenPx([500, 0, 0], cam, vp).reason, 'off_screen');
++
++  // Stale rev
++  const stale = selectScreenSnap({
++    pointerPx: { x: 400, y: 300 },
++    candidates: [{ id: 'a', worldPoint: [0, 0, 0], rev: 1 }],
++    camera: cam,
++    viewport: vp,
++    expectedRev: 2,
++    rev: 1,
++  });
++  assert.equal(stale.ok, false);
++  assert.equal(stale.reason, 'stale_rev');
++
++  // Non-finite pointer
++  assert.equal(selectScreenSnap({ pointerPx: { x: NaN, y: 0 }, candidates: [], camera: cam, viewport: vp }).reason, 'non_finite_pointer');
++});
++
++
++test('VW-600 rework: infinite thresholds, missing rev/candidate rev, and duplicate IDs rejected', () => {
++  const cam = new THREE.PerspectiveCamera(60, 1, 0.1, 100);
++  cam.position.set(0, 0, 10);
++  cam.lookAt(0, 0, 0);
++  cam.updateMatrixWorld();
++
++  // Original counterexample: missing rev & candidate rev + Infinity enterPx/exitPx
++  const orig = selectScreenSnap({
++    pointerPx: { x: 50, y: 50 },
++    candidates: [{ id: 'a', worldPoint: [0, 0, 0] }],
++    camera: cam,
++    viewport: { width: 100, height: 100 },
++    enterPx: Infinity,
++    exitPx: Infinity,
++    expectedRev: 12,
++  });
++  assert.equal(orig.ok, false);
++  assert.equal(orig.reason, 'invalid_hysteresis_thresholds');
++
++  // New counterexample 1: missing top-level rev when expectedRev is set
++  const noRev = selectScreenSnap({
++    pointerPx: { x: 50, y: 50 },
++    candidates: [{ id: 'a', worldPoint: [0, 0, 0], rev: 12 }],
++    camera: cam,
++    viewport: { width: 100, height: 100 },
++    enterPx: 12,
++    exitPx: 18,
++    expectedRev: 12,
++  });
++  assert.equal(noRev.ok, false);
++  assert.equal(noRev.reason, 'missing_rev');
++
++  // New counterexample 2: candidate missing rev is rejected
++  const noCandRev = selectScreenSnap({
++    pointerPx: { x: 50, y: 50 },
++    candidates: [{ id: 'a', worldPoint: [0, 0, 0] }],
++    camera: cam,
++    viewport: { width: 100, height: 100 },
++    enterPx: 12,
++    exitPx: 18,
++    expectedRev: 12,
++    rev: 12,
++  });
++  assert.equal(noCandRev.ok, true);
++  assert.equal(noCandRev.selected, null);
++  assert.equal(noCandRev.rejected[0].reason, 'missing_candidate_rev');
++
++  // New counterexample 3: duplicate candidate IDs flagged as ambiguous_duplicate_id
++  const dup = selectScreenSnap({
++    pointerPx: { x: 50, y: 50 },
++    candidates: [
++      { id: 'dup1', worldPoint: [0, 0, 0], rev: 12 },
++      { id: 'dup1', worldPoint: [0.1, 0, 0], rev: 12 },
++    ],
++    camera: cam,
++    viewport: { width: 100, height: 100 },
++    enterPx: 12,
++    exitPx: 18,
++    expectedRev: 12,
++    rev: 12,
++  });
++  assert.equal(dup.ok, false);
++  assert.equal(dup.reason, 'ambiguous_duplicate_id');
++});
+diff --git a/tools/tests/vw602_dimension_numeric_input.test.mjs b/tools/tests/vw602_dimension_numeric_input.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..d683cc1830f2d86df0890b0d7e54057faf485bc8
+--- /dev/null
++++ b/tools/tests/vw602_dimension_numeric_input.test.mjs
+@@ -0,0 +1,59 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { parseDimensionInput } from '../../web/tw-buildings/city/editor/dimension_numeric_input.mjs';
++
++test('VW-602 positive: valid meters and cm convert accurately without silent rounding; height flags VW-588 WAIT', () => {
++  const t0 = performance.now();
++  const m = parseDimensionInput('12.5m', { field: 'width' });
++  assert.equal(m.ok, true);
++  assert.equal(m.meters, 12.5);
++  assert.equal(m.commitStatus, 'VALID_CANDIDATE');
++
++  const cm = parseDimensionInput('250 cm', { field: 'depth' });
++  assert.equal(cm.ok, true);
++  assert.equal(cm.meters, 2.5);
++
++  const h = parseDimensionInput('18.25', { field: 'height' });
++  assert.equal(h.ok, true);
++  assert.equal(h.meters, 18.25);
++  assert.equal(h.commitStatus, 'WAIT_INPUT_VW588');
++  console.log(`VW-602 positive elapsed: ${(performance.now() - t0).toFixed(2)} ms`);
++});
++
++test('VW-602 negative: empty-as-0, excess decimals, negative, scientific, NaN/Infinity, out-of-bounds, cancel rejected', () => {
++  assert.equal(parseDimensionInput('   ').reason, 'empty_input');
++  assert.equal(parseDimensionInput('1.2345', { maxDecimals: 3 }).reason, 'precision_exceeded');
++  assert.equal(parseDimensionInput('-3.5').reason, 'negative_not_allowed');
++  assert.equal(parseDimensionInput('1e2').reason, 'unsupported_unit_or_syntax');
++  assert.equal(parseDimensionInput('NaN').reason, 'unsupported_unit_or_syntax');
++  assert.equal(parseDimensionInput('Infinity').reason, 'unsupported_unit_or_syntax');
++  assert.equal(parseDimensionInput('999', { maxMeters: 200 }).reason, 'out_of_bounds');
++  assert.equal(parseDimensionInput('5.0', { cancelled: true }).reason, 'cancelled_no_write');
++  assert.equal(parseDimensionInput('50cm', { allowCm: false }).reason, 'unit_not_allowed');
++});
++
++
++test('VW-602 rework: invalid field allowlist and invalid maxDecimals/bounds rejected', () => {
++  // Original counterexample 1: nonsense field
++  const badField = parseDimensionInput('5', { field: 'nonsense' });
++  assert.equal(badField.ok, false);
++  assert.equal(badField.reason, 'invalid_field');
++
++  // Original counterexample 2: maxDecimals = NaN
++  const nanDec = parseDimensionInput('5.1234', { field: 'width', maxDecimals: NaN });
++  assert.equal(nanDec.ok, false);
++  assert.equal(nanDec.reason, 'invalid_max_decimals');
++
++  // New counterexample 1: negative or fractional maxDecimals
++  assert.equal(parseDimensionInput('5', { field: 'width', maxDecimals: -1 }).reason, 'invalid_max_decimals');
++  assert.equal(parseDimensionInput('5', { field: 'width', maxDecimals: 1.5 }).reason, 'invalid_max_decimals');
++
++  // New counterexample 2: inverted/non-finite bounds
++  assert.equal(parseDimensionInput('5', { field: 'width', minMeters: 10, maxMeters: 2 }).reason, 'invalid_bounds');
++  assert.equal(parseDimensionInput('5', { field: 'width', maxMeters: Infinity }).reason, 'invalid_bounds');
++
++  // New counterexample 3: height remains WAIT_INPUT_VW588
++  const h = parseDimensionInput('3.5', { field: 'height' });
++  assert.equal(h.ok, true);
++  assert.equal(h.commitStatus, 'WAIT_INPUT_VW588');
++});
+diff --git a/web/tw-buildings/city/editor/axis_drag_metric.mjs b/web/tw-buildings/city/editor/axis_drag_metric.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..140b84548c9608929b60d9af3ec26178fec1e009
+--- /dev/null
++++ b/web/tw-buildings/city/editor/axis_drag_metric.mjs
+@@ -0,0 +1,187 @@
++import * as THREE from 'three';
++
++/**
++ * VW-595: Signed metric delta along a building member's local axis from a screen ray.
++ * Preserves the initial anchor and world units (meters) without scaling meshes.
++ * Note: VW-588 height commit integration remains WAIT_INPUT; this module returns
++ * validated candidate deltas only.
++ */
++
++const EPS = 1e-6;
++
++function toVec3(a) {
++  if (!Array.isArray(a) || a.length !== 3 || !a.every(v => typeof v === 'number' && Number.isFinite(v))) {
++    return null;
++  }
++  return new THREE.Vector3(a[0], a[1], a[2]);
++}
++
++function isNonEmptyString(v) {
++  return typeof v === 'string' && v.trim().length > 0;
++}
++
++function closestParamOnAxis(axisOrigin, axisDir, rayOrigin, rayDir, parallelSinThreshold = 0.08) {
++  // Closest point parameter t on line P(t) = axisOrigin + t * axisDir to ray R(s) = rayOrigin + s * rayDir
++  const cross = new THREE.Vector3().crossVectors(axisDir, rayDir);
++  const sinAngle = cross.length(); // both unit vectors
++  if (!Number.isFinite(sinAngle) || sinAngle < parallelSinThreshold) {
++    return { ok: false, reason: 'ray_parallel_to_axis', sinAngle };
++  }
++  const w0 = new THREE.Vector3().subVectors(axisOrigin, rayOrigin);
++  const a = axisDir.dot(axisDir); // 1
++  const b = axisDir.dot(rayDir);
++  const c = rayDir.dot(rayDir); // 1
++  const d = axisDir.dot(w0);
++  const e = rayDir.dot(w0);
++  const denom = a * c - b * b;
++  if (!Number.isFinite(denom) || Math.abs(denom) < EPS) {
++    return { ok: false, reason: 'degenerate_solve' };
++  }
++  const t = (b * e - c * d) / denom;
++  const s = (a * e - b * d) / denom;
++  if (!Number.isFinite(t) || !Number.isFinite(s)) {
++    return { ok: false, reason: 'non_finite_solution' };
++  }
++  if (s < 0) {
++    return { ok: false, reason: 'behind_camera_ray' };
++  }
++  return { ok: true, t, s, sinAngle };
++}
++
++export function localAxisWorldDirection(yaw, axisName) {
++  if (typeof yaw !== 'number' || !Number.isFinite(yaw)) return null;
++  const c = Math.cos(yaw);
++  const s = Math.sin(yaw);
++  // Matches web/tw-buildings/city/grammar.mjs localToWorld(origin, yaw, lx, ly, lz)
++  switch (axisName) {
++    case 'width':
++    case 'x':
++      return [c, 0, -s];
++    case 'height':
++    case 'y':
++      return [0, 1, 0];
++    case 'depth':
++    case 'z':
++      return [s, 0, c];
++    default:
++      return null;
++  }
++}
++
++export function createAxisDragSession({
++  anchor,
++  axisDir,
++  startRay,
++  cameraSignature = null,
++  axisName = null,
++  minDelta = -1000,
++  maxDelta = 1000,
++  parallelSinThreshold = 0.08,
++} = {}) {
++  if (!isNonEmptyString(cameraSignature)) {
++    return { ok: false, reason: 'missing_camera_signature' };
++  }
++  if (typeof maxDelta !== 'number' || !Number.isFinite(maxDelta) || maxDelta <= 0) {
++    return { ok: false, reason: 'invalid_max_delta' };
++  }
++  if (typeof minDelta !== 'number' || !Number.isFinite(minDelta)) {
++    return { ok: false, reason: 'invalid_min_delta' };
++  }
++  if (minDelta > maxDelta) {
++    return { ok: false, reason: 'inverted_delta_bounds' };
++  }
++  if (typeof parallelSinThreshold !== 'number' || !Number.isFinite(parallelSinThreshold) || parallelSinThreshold <= 0 || parallelSinThreshold >= 1) {
++    return { ok: false, reason: 'invalid_parallel_threshold' };
++  }
++
++  const p0 = toVec3(anchor);
++  const axRaw = toVec3(axisDir);
++  if (!p0 || !axRaw) return { ok: false, reason: 'invalid_anchor_or_axis' };
++  const axLen = axRaw.length();
++  if (!Number.isFinite(axLen) || axLen < EPS) return { ok: false, reason: 'zero_axis' };
++  const ax = axRaw.clone().divideScalar(axLen);
++
++  const ro = toVec3(startRay?.origin);
++  const rdRaw = toVec3(startRay?.direction);
++  if (!ro || !rdRaw || rdRaw.length() < EPS) return { ok: false, reason: 'invalid_start_ray' };
++  const rd = rdRaw.clone().normalize();
++
++  const solved = closestParamOnAxis(p0, ax, ro, rd, parallelSinThreshold);
++  if (!solved.ok) return solved;
++
++  return {
++    ok: true,
++    session: {
++      anchor: [p0.x, p0.y, p0.z],
++      axisDir: [ax.x, ax.y, ax.z],
++      axisName,
++      startT: solved.t,
++      cameraSignature,
++      minDelta,
++      maxDelta,
++      parallelSinThreshold,
++      unit: 'meters',
++      heightCommitStatus: axisName === 'height' || axisName === 'y' ? 'WAIT_INPUT_VW588' : 'CANDIDATE_ONLY',
++    },
++  };
++}
++
++export function updateAxisDragMetric(session, ray, { cameraSignature = null } = {}) {
++  if (!session || typeof session !== 'object') {
++    return { ok: false, reason: 'invalid_session', frozen: true };
++  }
++  if (!isNonEmptyString(session.cameraSignature)) {
++    return { ok: false, reason: 'missing_session_camera_signature', frozen: true };
++  }
++  if (!isNonEmptyString(cameraSignature)) {
++    return { ok: false, reason: 'missing_camera_signature', frozen: true };
++  }
++  if (session.cameraSignature !== cameraSignature) {
++    return { ok: false, reason: 'camera_changed_mid_drag', frozen: true };
++  }
++  if (typeof session.minDelta !== 'number' || !Number.isFinite(session.minDelta) ||
++      typeof session.maxDelta !== 'number' || !Number.isFinite(session.maxDelta) ||
++      session.maxDelta <= 0 || session.minDelta > session.maxDelta) {
++    return { ok: false, reason: 'invalid_delta_bounds', frozen: true };
++  }
++
++  const p0 = toVec3(session.anchor);
++  const ax = toVec3(session.axisDir);
++  const ro = toVec3(ray?.origin);
++  const rdRaw = toVec3(ray?.direction);
++  if (!p0 || !ax || !ro || !rdRaw || rdRaw.length() < EPS) {
++    return { ok: false, reason: 'invalid_ray', frozen: true };
++  }
++  const rd = rdRaw.clone().normalize();
++  const solved = closestParamOnAxis(p0, ax, ro, rd, session.parallelSinThreshold ?? 0.08);
++  if (!solved.ok) return { ...solved, frozen: true };
++
++  const rawDelta = solved.t - session.startT;
++  if (!Number.isFinite(rawDelta)) {
++    return { ok: false, reason: 'non_finite_delta', frozen: true };
++  }
++  if (rawDelta < session.minDelta || rawDelta > session.maxDelta) {
++    return {
++      ok: false,
++      reason: 'out_of_bounds',
++      rawDelta,
++      minDelta: session.minDelta,
++      maxDelta: session.maxDelta,
++      frozen: true,
++    };
++  }
++  const point = [
++    p0.x + ax.x * solved.t,
++    p0.y + ax.y * solved.t,
++    p0.z + ax.z * solved.t,
++  ];
++  return {
++    ok: true,
++    deltaMeters: rawDelta,
++    anchor: session.anchor,
++    point,
++    unit: 'meters',
++    heightCommitStatus: session.heightCommitStatus,
++    frozen: false,
++  };
++}
+diff --git a/web/tw-buildings/city/editor/dimension_numeric_input.mjs b/web/tw-buildings/city/editor/dimension_numeric_input.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..38ed85d8c40d2b4bcf240ab1f3188bdf7576790e
+--- /dev/null
++++ b/web/tw-buildings/city/editor/dimension_numeric_input.mjs
+@@ -0,0 +1,112 @@
++/**
++ * VW-602: Strict metric numeric dimension input parser & validator.
++ * - Canonical unit: meters (m). Optional explicit "m" or "cm" suffix.
++ * - Rejects unknown fields, invalid maxDecimals/bounds, empty/whitespace-as-0, silent rounding
++ *   beyond maxDecimals, scientific notation (unless explicitly enabled), negatives (unless allowed),
++ *   NaN/Infinity, and out-of-bounds values.
++ * - Cancelling input produces no mutation.
++ * - Height field submission explicitly reports WAIT_INPUT_VW588 until VW-588 is verified.
++ */
++
++const SIMPLE_NUM = /^[+-]?\d+(?:\.\d+)?$/;
++const SCI_NUM = /^[+-]?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i;
++const ALLOWED_FIELDS = new Set(['width', 'depth', 'height', 'length', 'thickness', 'offset', 'radius', 'span']);
++
++export function parseDimensionInput(raw, {
++  field = 'width',
++  minMeters = 0.05,
++  maxMeters = 200,
++  maxDecimals = 3,
++  allowNegative = false,
++  allowCm = true,
++  allowScientific = false,
++  cancelled = false,
++} = {}) {
++  if (cancelled) {
++    return { ok: false, reason: 'cancelled_no_write', mutated: false };
++  }
++  if (typeof field !== 'string' || !ALLOWED_FIELDS.has(field)) {
++    return { ok: false, reason: 'invalid_field', field, mutated: false };
++  }
++  if (typeof maxDecimals !== 'number' || !Number.isInteger(maxDecimals) || maxDecimals < 0 || maxDecimals > 9) {
++    return { ok: false, reason: 'invalid_max_decimals', maxDecimals, mutated: false };
++  }
++  if (typeof minMeters !== 'number' || !Number.isFinite(minMeters) ||
++      typeof maxMeters !== 'number' || !Number.isFinite(maxMeters) ||
++      minMeters > maxMeters) {
++    return { ok: false, reason: 'invalid_bounds', minMeters, maxMeters, mutated: false };
++  }
++  if (typeof raw !== 'string') {
++    return { ok: false, reason: 'invalid_type', mutated: false };
++  }
++  const trimmed = raw.trim();
++  if (trimmed.length === 0) {
++    return { ok: false, reason: 'empty_input', mutated: false };
++  }
++
++  let unit = 'm';
++  let numStr = trimmed;
++  if (/cm$/i.test(trimmed)) {
++    if (!allowCm) {
++      return { ok: false, reason: 'unit_not_allowed', unit: 'cm', mutated: false };
++    }
++    unit = 'cm';
++    numStr = trimmed.slice(0, -2).trim();
++  } else if (/m$/i.test(trimmed)) {
++    unit = 'm';
++    numStr = trimmed.slice(0, -1).trim();
++  } else if (/[a-zA-Z]/.test(trimmed) && !allowScientific) {
++    return { ok: false, reason: 'unsupported_unit_or_syntax', mutated: false };
++  }
++
++  const pattern = allowScientific ? SCI_NUM : SIMPLE_NUM;
++  if (!pattern.test(numStr)) {
++    return { ok: false, reason: 'invalid_number_syntax', mutated: false };
++  }
++
++  const rawValue = Number(numStr);
++  if (!Number.isFinite(rawValue)) {
++    return { ok: false, reason: 'non_finite', mutated: false };
++  }
++  if (!allowNegative && rawValue < 0) {
++    return { ok: false, reason: 'negative_not_allowed', mutated: false };
++  }
++
++  const meters = unit === 'cm' ? rawValue / 100 : rawValue;
++  if (!Number.isFinite(meters)) {
++    return { ok: false, reason: 'non_finite', mutated: false };
++  }
++
++  // Enforce explicit decimal precision without silent rounding
++  const scale = 10 ** maxDecimals;
++  const scaled = meters * scale;
++  if (!Number.isFinite(scaled) || Math.abs(scaled - Math.round(scaled)) > 1e-7) {
++    return {
++      ok: false,
++      reason: 'precision_exceeded',
++      maxDecimals,
++      meters,
++      mutated: false,
++    };
++  }
++
++  if (meters < minMeters || meters > maxMeters) {
++    return {
++      ok: false,
++      reason: 'out_of_bounds',
++      meters,
++      minMeters,
++      maxMeters,
++      mutated: false,
++    };
++  }
++
++  return {
++    ok: true,
++    field,
++    meters,
++    inputUnit: unit,
++    commitStatus: field === 'height' ? 'WAIT_INPUT_VW588' : 'VALID_CANDIDATE',
++    mutated: false,
++  };
++}
+diff --git a/web/tw-buildings/city/editor/plane_drag_metric.mjs b/web/tw-buildings/city/editor/plane_drag_metric.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..e1b0b29f490b8d740012e41c98d6f02f2f41c4b9
+--- /dev/null
++++ b/web/tw-buildings/city/editor/plane_drag_metric.mjs
+@@ -0,0 +1,168 @@
++import * as THREE from 'three';
++
++/**
++ * VW-596: 2D constraint-plane drag coordinate calculator.
++ * Computes pointer ray intersection with a ground or member-local plane while preserving
++ * the initial click offset. Returns candidate coordinates only (no geometry mutation).
++ */
++
++const EPS = 1e-6;
++const BOUND_AXES = [
++  ['minX', 'maxX'],
++  ['minY', 'maxY'],
++  ['minZ', 'maxZ'],
++];
++
++function toVec3(a) {
++  if (!Array.isArray(a) || a.length !== 3 || !a.every(v => typeof v === 'number' && Number.isFinite(v))) {
++    return null;
++  }
++  return new THREE.Vector3(a[0], a[1], a[2]);
++}
++
++function validateAndFreezeBounds(bounds) {
++  if (bounds === null || bounds === undefined) {
++    return { ok: true, bounds: null };
++  }
++  if (typeof bounds !== 'object' || Array.isArray(bounds)) {
++    return { ok: false, reason: 'invalid_bounds' };
++  }
++  const snapshot = {};
++  for (const [minKey, maxKey] of BOUND_AXES) {
++    const hasMin = bounds[minKey] !== undefined;
++    const hasMax = bounds[maxKey] !== undefined;
++    if (hasMin) {
++      if (typeof bounds[minKey] !== 'number' || !Number.isFinite(bounds[minKey])) {
++        return { ok: false, reason: 'non_finite_bounds', field: minKey };
++      }
++      snapshot[minKey] = bounds[minKey];
++    }
++    if (hasMax) {
++      if (typeof bounds[maxKey] !== 'number' || !Number.isFinite(bounds[maxKey])) {
++        return { ok: false, reason: 'non_finite_bounds', field: maxKey };
++      }
++      snapshot[maxKey] = bounds[maxKey];
++    }
++    if (hasMin && hasMax && bounds[minKey] > bounds[maxKey]) {
++      return { ok: false, reason: 'inverted_bounds', axis: `${minKey}/${maxKey}` };
++    }
++  }
++  return { ok: true, bounds: Object.freeze(snapshot) };
++}
++
++function intersectRayPlane(planePoint, planeNormal, rayOrigin, rayDir, parallelAbsDot = 0.05) {
++  const denom = planeNormal.dot(rayDir);
++  if (!Number.isFinite(denom) || Math.abs(denom) < parallelAbsDot) {
++    return { ok: false, reason: 'ray_parallel_to_plane', absDot: Math.abs(denom) };
++  }
++  const diff = new THREE.Vector3().subVectors(planePoint, rayOrigin);
++  const t = diff.dot(planeNormal) / denom;
++  if (!Number.isFinite(t)) {
++    return { ok: false, reason: 'non_finite_intersection' };
++  }
++  if (t < 0) {
++    return { ok: false, reason: 'plane_behind_camera', t };
++  }
++  const hit = new THREE.Vector3().copy(rayOrigin).addScaledVector(rayDir, t);
++  if (![hit.x, hit.y, hit.z].every(Number.isFinite)) {
++    return { ok: false, reason: 'non_finite_hit' };
++  }
++  return { ok: true, t, hit };
++}
++
++export function createPlaneDragSession({
++  objectOrigin,
++  planePoint,
++  planeNormal,
++  startRay,
++  bounds = null,
++  parallelAbsDot = 0.05,
++} = {}) {
++  const bCheck = validateAndFreezeBounds(bounds);
++  if (!bCheck.ok) return bCheck;
++  if (typeof parallelAbsDot !== 'number' || !Number.isFinite(parallelAbsDot) || parallelAbsDot <= 0 || parallelAbsDot >= 1) {
++    return { ok: false, reason: 'invalid_parallel_threshold' };
++  }
++
++  const objP = toVec3(objectOrigin);
++  const pp = toVec3(planePoint);
++  const pnRaw = toVec3(planeNormal);
++  if (!objP || !pp || !pnRaw) return { ok: false, reason: 'invalid_plane_input' };
++  const nLen = pnRaw.length();
++  if (!Number.isFinite(nLen) || nLen < EPS) return { ok: false, reason: 'zero_plane_normal' };
++  const pn = pnRaw.clone().divideScalar(nLen);
++
++  const ro = toVec3(startRay?.origin);
++  const rdRaw = toVec3(startRay?.direction);
++  if (!ro || !rdRaw || rdRaw.length() < EPS) return { ok: false, reason: 'invalid_start_ray' };
++  const rd = rdRaw.clone().normalize();
++
++  const res = intersectRayPlane(pp, pn, ro, rd, parallelAbsDot);
++  if (!res.ok) return res;
++
++  // Offset from initial pointer hit on plane to object origin
++  const grabOffset = new THREE.Vector3().subVectors(objP, res.hit);
++  return {
++    ok: true,
++    session: {
++      objectOrigin: [objP.x, objP.y, objP.z],
++      planePoint: [pp.x, pp.y, pp.z],
++      planeNormal: [pn.x, pn.y, pn.z],
++      startHit: [res.hit.x, res.hit.y, res.hit.z],
++      grabOffset: [grabOffset.x, grabOffset.y, grabOffset.z],
++      bounds: bCheck.bounds,
++      parallelAbsDot,
++      unit: 'meters',
++    },
++  };
++}
++
++export function updatePlaneDragMetric(session, ray) {
++  if (!session || typeof session !== 'object') {
++    return { ok: false, reason: 'invalid_session' };
++  }
++  const bCheck = validateAndFreezeBounds(session.bounds);
++  if (!bCheck.ok) return bCheck;
++
++  const pp = toVec3(session.planePoint);
++  const pn = toVec3(session.planeNormal);
++  const startHit = toVec3(session.startHit);
++  const grabOffset = toVec3(session.grabOffset);
++  const ro = toVec3(ray?.origin);
++  const rdRaw = toVec3(ray?.direction);
++  if (!pp || !pn || !startHit || !grabOffset || !ro || !rdRaw || rdRaw.length() < EPS) {
++    return { ok: false, reason: 'invalid_ray' };
++  }
++  const rd = rdRaw.clone().normalize();
++  const res = intersectRayPlane(pp, pn, ro, rd, session.parallelAbsDot ?? 0.05);
++  if (!res.ok) return res;
++
++  const candidatePos = new THREE.Vector3().copy(res.hit).add(grabOffset);
++  const delta = new THREE.Vector3().subVectors(res.hit, startHit);
++
++  if (bCheck.bounds) {
++    const b = bCheck.bounds;
++    if (
++      (b.minX !== undefined && candidatePos.x < b.minX) ||
++      (b.maxX !== undefined && candidatePos.x > b.maxX) ||
++      (b.minY !== undefined && candidatePos.y < b.minY) ||
++      (b.maxY !== undefined && candidatePos.y > b.maxY) ||
++      (b.minZ !== undefined && candidatePos.z < b.minZ) ||
++      (b.maxZ !== undefined && candidatePos.z > b.maxZ)
++    ) {
++      return {
++        ok: false,
++        reason: 'out_of_host_bounds',
++        candidatePosition: [candidatePos.x, candidatePos.y, candidatePos.z],
++      };
++    }
++  }
++
++  return {
++    ok: true,
++    hit: [res.hit.x, res.hit.y, res.hit.z],
++    deltaMeters: [delta.x, delta.y, delta.z],
++    candidatePosition: [candidatePos.x, candidatePos.y, candidatePos.z],
++    unit: 'meters',
++  };
++}
+diff --git a/web/tw-buildings/city/editor/pointer_viewport_ray.mjs b/web/tw-buildings/city/editor/pointer_viewport_ray.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..818d1839005d439baa48f4f569a54dc105c39c95
+--- /dev/null
++++ b/web/tw-buildings/city/editor/pointer_viewport_ray.mjs
+@@ -0,0 +1,169 @@
++import * as THREE from 'three';
++
++/**
++ * VW-593: Unified finite canvas-coordinate -> NDC -> real Three.js camera ray entry.
++ * Extracted from the inline dblclick math in web/tw-buildings/city/app.mjs (lines 241-243)
++ * and resize/DPR tracking (lines 71, 119-135) without creating a new renderer.
++ */
++
++const EPS = 1e-9;
++
++export function createViewportState({ width, height, left = 0, top = 0, dpr = 1, revision = 1 } = {}) {
++  return {
++    left,
++    top,
++    width,
++    height,
++    dpr,
++    revision,
++    aspect: (Number.isFinite(width) && Number.isFinite(height) && height > 0) ? width / height : NaN,
++  };
++}
++
++function isFiniteNumber(v) {
++  return typeof v === 'number' && Number.isFinite(v);
++}
++
++function isValidRevision(v) {
++  return (typeof v === 'number' && Number.isInteger(v)) || (typeof v === 'string' && v.length > 0);
++}
++
++export function validateViewport(rect) {
++  if (!rect || typeof rect !== 'object') {
++    return { ok: false, reason: 'missing_rect' };
++  }
++  const { left, top, width, height } = rect;
++  if (!isFiniteNumber(left) || !isFiniteNumber(top) || !isFiniteNumber(width) || !isFiniteNumber(height)) {
++    return { ok: false, reason: 'non_finite_rect' };
++  }
++  if (width <= 0 || height <= 0) {
++    return { ok: false, reason: 'empty_rect' };
++  }
++  if (rect.dpr !== undefined && (!isFiniteNumber(rect.dpr) || rect.dpr <= 0)) {
++    return { ok: false, reason: 'invalid_dpr' };
++  }
++  return { ok: true, aspect: width / height };
++}
++
++export function clientToNdc(clientX, clientY, rect, { requireInside = true } = {}) {
++  if (!isFiniteNumber(clientX) || !isFiniteNumber(clientY)) {
++    return { ok: false, reason: 'non_finite_pointer' };
++  }
++  const vp = validateViewport(rect);
++  if (!vp.ok) return vp;
++
++  const localX = clientX - rect.left;
++  const localY = clientY - rect.top;
++  if (requireInside && (localX < 0 || localX > rect.width || localY < 0 || localY > rect.height)) {
++    return {
++      ok: false,
++      reason: 'outside_canvas',
++      localX,
++      localY,
++    };
++  }
++
++  const ndcX = (localX / rect.width) * 2 - 1;
++  const ndcY = 1 - (localY / rect.height) * 2;
++  if (!Number.isFinite(ndcX) || !Number.isFinite(ndcY)) {
++    return { ok: false, reason: 'non_finite_ndc' };
++  }
++  return { ok: true, ndc: { x: ndcX, y: ndcY }, localX, localY, aspect: vp.aspect };
++}
++
++export function pointerToCameraRay({
++  clientX,
++  clientY,
++  rect,
++  camera,
++  expectedRevision = null,
++  viewportRevision = null,
++  requireInside = true,
++  aspectTolerance = 1e-3,
++} = {}) {
++  if (!camera || !camera.isCamera) {
++    return { ok: false, reason: 'invalid_camera' };
++  }
++  const vp = validateViewport(rect);
++  if (!vp.ok) return vp;
++
++  const hasRectRev = rect.revision !== undefined && rect.revision !== null;
++  const hasViewportRev = viewportRevision !== null && viewportRevision !== undefined;
++
++  if (expectedRevision !== null && expectedRevision !== undefined) {
++    if (!isValidRevision(expectedRevision)) {
++      return { ok: false, reason: 'invalid_expected_revision', expectedRevision };
++    }
++    if (!hasViewportRev) {
++      return {
++        ok: false,
++        reason: 'missing_viewport_revision',
++        expectedRevision,
++        rectRevision: hasRectRev ? rect.revision : null,
++      };
++    }
++    if (!isValidRevision(viewportRevision)) {
++      return { ok: false, reason: 'invalid_viewport_revision', viewportRevision };
++    }
++    if (hasRectRev && rect.revision !== viewportRevision) {
++      return {
++        ok: false,
++        reason: 'rect_revision_mismatch',
++        viewportRevision,
++        rectRevision: rect.revision,
++      };
++    }
++    if (expectedRevision !== viewportRevision) {
++      return { ok: false, reason: 'stale_viewport_revision', expectedRevision, viewportRevision };
++    }
++  } else if (hasViewportRev && hasRectRev && rect.revision !== viewportRevision) {
++    return {
++      ok: false,
++      reason: 'rect_revision_mismatch',
++      viewportRevision,
++      rectRevision: rect.revision,
++    };
++  }
++
++  const effectiveRevision = hasViewportRev ? viewportRevision : (hasRectRev ? rect.revision : null);
++
++  if (camera.isPerspectiveCamera) {
++    if (!isFiniteNumber(camera.aspect) || camera.aspect <= 0) {
++      return { ok: false, reason: 'invalid_camera_aspect' };
++    }
++    if (Math.abs(camera.aspect - vp.aspect) > Math.max(EPS, aspectTolerance)) {
++      return {
++        ok: false,
++        reason: 'camera_aspect_mismatch',
++        cameraAspect: camera.aspect,
++        viewportAspect: vp.aspect,
++      };
++    }
++  }
++
++  const conv = clientToNdc(clientX, clientY, rect, { requireInside });
++  if (!conv.ok) return conv;
++
++  camera.updateMatrixWorld();
++  const raycaster = new THREE.Raycaster();
++  raycaster.setFromCamera(conv.ndc, camera);
++
++  const o = raycaster.ray.origin;
++  const d = raycaster.ray.direction;
++  if (![o.x, o.y, o.z, d.x, d.y, d.z].every(Number.isFinite) || d.lengthSq() <= EPS) {
++    return { ok: false, reason: 'degenerate_ray' };
++  }
++
++  return {
++    ok: true,
++    ndc: conv.ndc,
++    localX: conv.localX,
++    localY: conv.localY,
++    dpr: rect.dpr ?? 1,
++    aspect: vp.aspect,
++    viewportRevision: effectiveRevision,
++    raycaster,
++    origin: [o.x, o.y, o.z],
++    direction: [d.x, d.y, d.z],
++  };
++}
+diff --git a/web/tw-buildings/city/editor/snap_screen_distance.mjs b/web/tw-buildings/city/editor/snap_screen_distance.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..1ed3155b6698f060a3fcc81ef189009c6c8a9493
+--- /dev/null
++++ b/web/tw-buildings/city/editor/snap_screen_distance.mjs
+@@ -0,0 +1,177 @@
++import * as THREE from 'three';
++
++/**
++ * VW-600: Camera-projected screen-pixel snap threshold & hysteresis lock.
++ * Keeps snap feel consistent across camera distances using real camera projection.
++ * Does not claim occlusion visibility (occlusionStatus is explicitly reported).
++ */
++
++function toVec3(a) {
++  if (!Array.isArray(a) || a.length !== 3 || !a.every(v => typeof v === 'number' && Number.isFinite(v))) {
++    return null;
++  }
++  return new THREE.Vector3(a[0], a[1], a[2]);
++}
++
++function isValidRev(v) {
++  return (typeof v === 'number' && Number.isInteger(v)) || (typeof v === 'string' && v.length > 0);
++}
++
++export function projectToScreenPx(worldPoint, camera, viewport) {
++  const p = toVec3(worldPoint);
++  if (!p) return { ok: false, reason: 'non_finite_point' };
++  if (!camera || !camera.isCamera) return { ok: false, reason: 'invalid_camera' };
++  if (!viewport || !Number.isFinite(viewport.width) || !Number.isFinite(viewport.height) || !(viewport.width > 0) || !(viewport.height > 0)) {
++    return { ok: false, reason: 'invalid_viewport' };
++  }
++  camera.updateMatrixWorld();
++  const ndc = p.clone().project(camera);
++  if (![ndc.x, ndc.y, ndc.z].every(Number.isFinite)) {
++    return { ok: false, reason: 'non_finite_projection' };
++  }
++  if (ndc.z < -1 || ndc.z > 1) {
++    return { ok: false, reason: 'behind_or_clipped', ndcZ: ndc.z };
++  }
++  if (ndc.x < -1 || ndc.x > 1 || ndc.y < -1 || ndc.y > 1) {
++    return { ok: false, reason: 'off_screen', ndcX: ndc.x, ndcY: ndc.y };
++  }
++  return {
++    ok: true,
++    x: (ndc.x * 0.5 + 0.5) * viewport.width,
++    y: (0.5 - ndc.y * 0.5) * viewport.height,
++    ndcZ: ndc.z,
++  };
++}
++
++export function selectScreenSnap({
++  pointerPx,
++  candidates,
++  camera,
++  viewport,
++  enterPx = 12,
++  exitPx = 18,
++  lockedId = null,
++  expectedRev = null,
++  rev = null,
++  tieEpsilonPx = 1e-4,
++} = {}) {
++  if (!pointerPx || typeof pointerPx.x !== 'number' || typeof pointerPx.y !== 'number' ||
++      !Number.isFinite(pointerPx.x) || !Number.isFinite(pointerPx.y)) {
++    return { ok: false, reason: 'non_finite_pointer', selected: null };
++  }
++  if (typeof enterPx !== 'number' || typeof exitPx !== 'number' ||
++      !Number.isFinite(enterPx) || !Number.isFinite(exitPx) ||
++      enterPx < 0 || exitPx < enterPx) {
++    return { ok: false, reason: 'invalid_hysteresis_thresholds', selected: null };
++  }
++  if (typeof tieEpsilonPx !== 'number' || !Number.isFinite(tieEpsilonPx) || tieEpsilonPx < 0) {
++    return { ok: false, reason: 'invalid_tie_epsilon', selected: null };
++  }
++  if (expectedRev !== null && expectedRev !== undefined) {
++    if (!isValidRev(expectedRev)) {
++      return { ok: false, reason: 'invalid_expected_rev', expectedRev, selected: null };
++    }
++    if (rev === null || rev === undefined) {
++      return { ok: false, reason: 'missing_rev', expectedRev, selected: null };
++    }
++    if (!isValidRev(rev) || expectedRev !== rev) {
++      return { ok: false, reason: 'stale_rev', expectedRev, rev, selected: null };
++    }
++  }
++  if (!Array.isArray(candidates) || candidates.length === 0) {
++    return { ok: true, reason: 'no_candidates', selected: null, ambiguous: [] };
++  }
++
++  const scored = [];
++  const rejected = [];
++  const seenIds = new Set();
++  const duplicateIds = new Set();
++
++  for (const c of candidates) {
++    if (!c || typeof c.id !== 'string' || !c.id) {
++      rejected.push({ id: c?.id ?? null, reason: 'invalid_candidate_id' });
++      continue;
++    }
++    if (seenIds.has(c.id)) {
++      duplicateIds.add(c.id);
++      rejected.push({ id: c.id, reason: 'duplicate_candidate_id' });
++      continue;
++    }
++    seenIds.add(c.id);
++
++    if (expectedRev !== null && expectedRev !== undefined) {
++      if (c.rev === undefined || c.rev === null) {
++        rejected.push({ id: c.id, reason: 'missing_candidate_rev' });
++        continue;
++      }
++      if (!isValidRev(c.rev) || c.rev !== expectedRev) {
++        rejected.push({ id: c.id, reason: 'stale_candidate_rev' });
++        continue;
++      }
++    }
++
++    const proj = projectToScreenPx(c.worldPoint, camera, viewport);
++    if (!proj.ok) {
++      rejected.push({ id: c.id, reason: proj.reason });
++      continue;
++    }
++    const distPx = Math.hypot(proj.x - pointerPx.x, proj.y - pointerPx.y);
++    scored.push({
++      id: c.id,
++      worldPoint: c.worldPoint,
++      screenPx: [proj.x, proj.y],
++      distPx,
++      occlusionStatus: c.occlusionStatus ?? 'unknown',
++    });
++  }
++
++  if (duplicateIds.size > 0) {
++    return {
++      ok: false,
++      reason: 'ambiguous_duplicate_id',
++      duplicateIds: [...duplicateIds],
++      selected: null,
++      ambiguous: [],
++      rejected,
++    };
++  }
++
++  // Hysteresis: keep currently locked candidate while still within exitPx
++  if (lockedId !== null) {
++    const locked = scored.find(s => s.id === lockedId);
++    if (locked && locked.distPx <= exitPx) {
++      return {
++        ok: true,
++        reason: 'hysteresis_hold',
++        selected: locked,
++        ambiguous: [],
++        rejected,
++      };
++    }
++  }
++
++  const within = scored.filter(s => s.distPx <= enterPx).sort((a, b) => a.distPx - b.distPx);
++  if (within.length === 0) {
++    return { ok: true, reason: 'outside_threshold', selected: null, ambiguous: [], rejected };
++  }
++
++  const bestDist = within[0].distPx;
++  const tied = within.filter(s => Math.abs(s.distPx - bestDist) <= tieEpsilonPx);
++  if (tied.length > 1) {
++    return {
++      ok: true,
++      reason: 'ambiguous_tie',
++      selected: null,
++      ambiguous: tied,
++      rejected,
++    };
++  }
++
++  return {
++    ok: true,
++    reason: 'snapped',
++    selected: within[0],
++    ambiguous: [],
++    rejected,
++  };
++}
+diff --git a/web/tw-buildings/research/vw-181/README.md b/web/tw-buildings/research/vw-181/README.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..4a5466eaf24eced87eb98c0e5f425345f21fab6a
+--- /dev/null
++++ b/web/tw-buildings/research/vw-181/README.md
+@@ -0,0 +1,25 @@
++# FREEDRAW-1 | 单地块拖动和正面饰面
++
++当前可用于离线编辑或独立显示原型。入口 [createDimensionEditor](editor.mjs) 复用 VW-181 状态机、[VW-459](../vw-459/selector.mjs) 筛选和仓库真实生成、烘焙模块。接手时从 [调用例](example.mjs) 开始，勿直接调用内部 finish.mjs。基线 c24d267347167d932f0bc8b84139ff7ddfd53852。
++
++在仓库根目录使用 Node 24 和随仓 Three.js r180，无需安装依赖。
++
++```sh
++node --experimental-loader ./tools/vw138_three_loader.mjs web/tw-buildings/research/vw-181/example.mjs
++node --experimental-loader ./tools/vw138_three_loader.mjs --test web/tw-buildings/research/vw-181/drag.test.mjs web/tw-buildings/research/vw-181/test.mjs web/tw-buildings/research/vw-459/test.mjs
++node --test web/tests/tw-city.test.mjs
++```
++
++## 调用约定
++
++1. 用 createDimensionEditor({seed:11,count:10,lotIndex:0}) 建会话。输入来自 planDistrict。固定地块中心、朝向、建筑类型和种子。getState() 返回 committed、pendingFrozen、undoDepth、lastError 和 capabilities。render() 每次重建已提交状态。
++2. 从 committed.walls 选一个当前会话的墙带对象。候选限定在主立面窗下的完整水平墙带，取生成构件的角色、LOD、局部深度、标高与实际窗列交集。没有候选时仅能改尺寸。请传原对象，提交或撤销后重新取。不能传外部伪造的 ID 或克隆对象。
++3. 调用 stage({finish:{wall,role:'wood',color:0x95573e,centerTint:0x287672}})。只支持一处覆盖。role 可取 wood、stone、metal。颜色是 0 至 0xffffff 的整数。finish:null 清除。省略 centerTint 时仅改墙带。显式设置才允许随同排唯一中心窗迁移，输出 snapshot.centerId。等距或无中心时返回 center_conflict 或 center_unresolved，不写候选。此时可重新提交完整尺寸和去掉 centerTint 的饰面。
++4. 连续调用 stage({frontageW:16})、stage({lotDepth:14})，数值是局部绝对米数，各为 6 至 40 米，沿用 VW-181 示例范围。一次拖动用多次 stage，松手仅调用一次 commit()。成功时用 result.frame.baked.geometry 和 result.frame.building 消费真实结果。frame.lot 给出有效尺寸。替换、取消或结束显示时，调用方对每份返回帧执行 frame.baked.geometry.dispose()。内部历史只保存快照。
++5. 新采样继承本次拖动中未提交的其他字段。任一非法输入清空整个待提交动作，返回 ok:false 和 errors；已提交状态不变。取消用 cancel()，撤销用 undo()，两者都清空待提交动作，之后用 render()。无待提交动作时 commit() 返回 nothing_pending。会话不跨进程持久化。
++
++## 适用范围
++
++- 本地矩形尺寸变化驱动 generateBuilding 内部 deriveBuildingSpec，屋顶、玻璃、窗框按原规则重建。对生成后的一处饰面使用真实材质角色和颜色，再用原 paletteColors 执行 bakeSector。保留源调色板，不整体染色。输出为 parts 的批次，独立 instances 和 emitters 仍放在 building 内。
++- 高度和层数仅可读，入口拒绝 height、floors。窗后仍有实心内核。无任意墙切洞、单独屋顶参数、地块相邻避让、动态锁、任意轮廓、约束求解、网络同步。尺寸上界不保证放回原街区后无重叠。局部窗色仅支持唯一中心语义，未实现通用引用迁移。
++- 全量重算。没有拖拽 UI、GPU 或帧率验收。产品默认入口未引用本模块。候选包含 VW-181 与 VW-459 的适配源码，不与同路径原补丁叠加。撤回时对整包执行 git apply -R FREEDRAW-1.patch。
+diff --git a/web/tw-buildings/research/vw-181/drag.test.mjs b/web/tw-buildings/research/vw-181/drag.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..4fbecf1e89c93ba1d5669dda5c7580c2fcfc136e
+--- /dev/null
++++ b/web/tw-buildings/research/vw-181/drag.test.mjs
+@@ -0,0 +1,157 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { createHash } from 'node:crypto';
++import { REVISION } from 'three';
++import { planDistrict } from '../../city/district.mjs';
++import { generateBuilding, deriveBuildingSpec } from '../../city/grammar.mjs';
++import { bakeSector } from '../../city/bake.mjs';
++import { createDimensionEditor } from './editor.mjs';
++import { prepareFinish } from './finish.mjs';
++
++const seed = 11;
++const lots = planDistrict(seed, 10).lots;
++function take({ building, baked }) {
++  try {
++    const g = baked.geometry;
++    assert.ok(g.isBufferGeometry && g.drawRange.count === baked.tris()*3);
++    assert.equal(baked.ranges.length, building.parts.length);
++    const hash = createHash('sha256');
++    const data = [g.index, ...Object.values(g.attributes)];
++    for (const attribute of data) {
++      assert.ok(attribute.array.every(Number.isFinite));
++      hash.update(attribute.array);
++    }
++    return { id: building.id, type: building.archetype,
++      members: building.parts.length, triangles: baked.tris(),
++      bytes: data.reduce((n,a) => n + a.array.byteLength,0), sha256:hash.digest('hex') };
++  } finally { baked.geometry.dispose(); }
++}
++
++function raw(lot) {
++  const building = generateBuilding(lot,seed);
++  return take({ building, baked:bakeSector(building.parts,{keyColors:building.paletteColors,owner:lot.id}) });
++}
++function sample(editor, change) {
++  const result = editor.stage(change);
++  assert.ok(result.ok, JSON.stringify(result.errors));
++  return result.frame;
++}
++
++for (const [lotIndex,role] of [[0,'wood'], [5,'metal']]) {
++  test('real drag, commit, cancel, undo and independent replay '+lots[lotIndex].id, () => {
++    assert.equal(REVISION,'180');
++    const lot = lots[lotIndex];
++    const a = raw(lot);
++    const editor = createDimensionEditor({lotIndex});
++    const original = editor.getState().committed;
++    const wall = original.walls[0];
++    const finish = { wall, role, color:0x95573e, centerTint:0x287672 };
++    const w = lot.frontageW, d = lot.lotDepth;
++    assert.deepEqual(take(editor.render()),a);
++    assert.equal(original.params.frontageW,w);
++    assert.equal(original.height,deriveBuildingSpec(lot,seed).totalH);
++    assert.deepEqual(raw({...lot,height:80,floors:1}),a);
++    const area = sample(editor,{finish});
++    assert.equal(area.snapshot.centerId,lot.id+'/main/f1/front/win1');
++    assert.notEqual(take(area).sha256,a.sha256);
++    finish.color = 0;
++    const s1 = sample(editor,{frontageW:w+1});
++    assert.equal(s1.snapshot.centerId,area.snapshot.centerId);
++    take(s1);
++    take(sample(editor,{lotDepth:d+1}));
++    const s2 = sample(editor,{frontageW:w+6});
++    assert.equal(s2.snapshot.params.lotDepth,d+1);
++    assert.equal(s2.snapshot.centerId,lot.id+'/main/f1/front/win2');
++    const geometryOnly = generateBuilding({...lot,frontageW:w+6,lotDepth:d+1},seed);
++    const changes = [];
++    for (const [i,part] of s2.building.parts.entries()) {
++      const p = geometryOnly.parts[i];
++      if (p.id===wall.id) {
++        assert.deepEqual(part,{...p, role, color:0x95573e});
++        changes.push(part.id);
++      } else if (p.id===s2.snapshot.centerId) {
++        assert.deepEqual(part,{...p,color:0x287672});
++        changes.push(part.id);
++      } else assert.deepEqual(part,p);
++    }
++    assert.equal(changes.length,2);
++    const b = take(s2);
++    assert.notEqual(b.sha256,raw({...lot,frontageW:w+6,lotDepth:d+1}).sha256);
++    assert.notEqual(b.members,a.members);
++    assert.equal(editor.getState().undoDepth,0);
++    s2.building.parts.length=0;
++    assert.ok(editor.commit().ok);
++    assert.deepEqual(take(editor.render()),b);
++    assert.equal(editor.getState().undoDepth,1);
++    take(sample(editor,{lotDepth:d+2}));
++    editor.cancel();
++    assert.equal(editor.commit().ok,false);
++    assert.deepEqual(take(editor.render()),b);
++    take(sample(editor,{finish:null}));
++    editor.commit();
++    assert.equal(editor.getState().undoDepth,2);
++    editor.undo();
++    assert.deepEqual(take(editor.render()),b);
++    assert.equal(editor.undo().committed,original);
++    assert.deepEqual(take(editor.render()),a);
++    const replay = createDimensionEditor({lotIndex});
++    const again = sample(replay,{frontageW:w+6,lotDepth:d+1,
++      finish:{ ...finish, wall:replay.getState().committed.walls[0],color:0x95573e }});
++    assert.deepEqual(take(again),b);
++    assert.deepEqual(raw(lot),a);
++    console.log(JSON.stringify({lotIndex,w,d,role,a,b,changes}));
++  });
++}
++
++test('center conflict is independent of traversal and cannot leak a stale commit', () => {
++  const editor = createDimensionEditor();
++  const {walls,params} = editor.getState().committed;
++  const finish = {wall:walls[0],role:'stone',color:0x926444,centerTint:0x659c59};
++  const baseline = take(sample(editor,{finish}));
++  editor.commit();
++  const w = params.frontageW;
++  take(sample(editor,{frontageW:w+1}));
++  const bad = editor.stage({frontageW:w+2});
++  assert.equal(bad.errors[0].reason,'center_conflict');
++  assert.equal(editor.commit().ok,false);
++  assert.deepEqual(take(editor.render()),baseline);
++  for(const reverse of [false,true]){
++    const building = generateBuilding({...lots[0],frontageW:w+2},seed);
++    if(reverse) building.parts.reverse();
++    const before = structuredClone(building.parts);
++    const result = prepareFinish(building,seed,finish);
++    assert.equal(result.reason,'center_conflict');
++    assert.equal(result.candidates.length,2);
++    for(const c of result.candidates) assert.ok(Math.abs(Math.abs(c.x)-1.880425778)<1e-8);
++    assert.deepEqual(building.parts,before);
++  }
++  const next = sample(editor,{frontageW:w+6});
++  assert.equal(next.snapshot.centerId,'nw_01/main/f1/front/win2');
++  take(next);
++  editor.commit();
++  editor.undo();
++  assert.deepEqual(take(editor.render()),baseline);
++});
++
++test('reject invalid dimensions, unknown parameters and foreign handles after valid input', () => {
++  const editor = createDimensionEditor({lotIndex:5});
++  const original = editor.getState().committed;
++  const foreign = createDimensionEditor({lotIndex:5}).getState().committed.walls[0];
++  const finish = {wall:original.walls[0], role:'wood',color:0x815636};
++  for (const bad of [{lotDepth:-1},{frontageW:NaN},{height:8},{floors:2},{lock:true},
++    {frontageW:null},{frontageW:41},{lotDepth:Infinity},{lotDepth:true},null,{},[],
++    {finish:{...finish,wall:foreign}},{finish:{...finish,wall:{...finish.wall}}},
++    {finish:{...finish,depth:-1}},{finish:{...finish,role:'glass'}},
++    {constraints:[{id:'x',min:8},{id:'x',max:7}]}]) {
++    take(sample(editor,{frontageW:12}));
++    assert.equal(editor.stage(bad).ok,false);
++    assert.equal(editor.commit().reason,'nothing_pending');
++    assert.equal(editor.getState().committed,original);
++    assert.equal(editor.getState().undoDepth,0);
++  }
++  take(sample(editor,{lotDepth:12}));
++  editor.undo();
++  assert.equal(editor.commit().ok,false);
++  assert.throws(()=>createDimensionEditor({lotIndex:true}));
++  assert.throws(()=>createDimensionEditor({seed:11,locks:[]}));
++});
+diff --git a/web/tw-buildings/research/vw-181/editor.mjs b/web/tw-buildings/research/vw-181/editor.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..7ee18c837271a92fca9f87e7be2fc7f890d68e0a
+--- /dev/null
++++ b/web/tw-buildings/research/vw-181/editor.mjs
+@@ -0,0 +1,168 @@
++// VW-181: Interactive dimension editing state machine over real generateBuilding / bakeSector.
++// Supports 2 real parameters on lot: frontageW [6.0, 40.0]m and lotDepth [6.0, 40.0]m.
++import { prepareFinish } from './finish.mjs';
++import { planDistrict, MAX_BUILDINGS } from '../../city/district.mjs';
++import { generateBuilding } from '../../city/grammar.mjs';
++import { bakeSector } from '../../city/bake.mjs';
++
++export const PARAM_LIMITS = Object.freeze({
++  frontageW: Object.freeze({ min: 6.0, max: 40.0, unit: 'm' }),
++  lotDepth: Object.freeze({ min: 6.0, max: 40.0, unit: 'm' }),
++});
++
++export const CAPABILITIES = Object.freeze({
++  ...PARAM_LIMITS,
++  finishes: Object.freeze(['wood', 'metal', 'stone']),
++  height: 'derived from archetype, zone and seed; no input port',
++  floors: 'derived; no input port',
++  openings: 'recessed panes with solid core; no cut port',
++  roof: 'regenerated, not independently editable',
++});
++
++function buildFrame(baseLot, seed, params) {
++  const { frontageW, lotDepth, finish } = params;
++  const rotated = Math.abs(Math.sin(baseLot.frontYaw)) > 0.5;
++  const worldW = rotated ? lotDepth : frontageW;
++  const worldD = rotated ? frontageW : lotDepth;
++  const { cx, cz } = baseLot;
++  const lot = { ...baseLot, frontageW, lotDepth, worldW, worldD,
++    x0: cx-worldW/2, x1: cx+worldW/2, z0: cz-worldD/2, z1: cz+worldD/2 };
++  const building = generateBuilding(lot, seed);
++  // Do not expose the global palette object through a caller-owned frame.
++  building.spec.pal = { ...building.spec.pal };
++  const binding = prepareFinish(building, seed, finish);
++  if (binding.reason) return { ok:false, errors:[binding] };
++  const baked = bakeSector(building.parts, {
++    keyColors: building.paletteColors,
++    owner: building.id,
++  });
++  if (finish) {
++    const wall = binding.walls.find(item => item.id === finish.wall.id);
++    params = Object.freeze({ frontageW, lotDepth, finish:Object.freeze({ ...finish, wall }) });
++  }
++  const snapshot = Object.freeze({
++    params, seed, buildingId: building.id, archetype: building.archetype,
++    height: building.spec.totalH, floors: building.spec.floors,
++    ...binding, partCount: building.parts.length,
++    rangeCount: baked.ranges.length, triCount: baked.tris(),
++    aabb: Object.freeze({ lo:Object.freeze([...baked.aabb.lo]), hi:Object.freeze([...baked.aabb.hi]) }),
++  });
++  return { ok:true, snapshot, lot, building, baked };
++}
++
++function record(value, allowed, allowEmpty = false) {
++  if (!value || typeof value !== 'object' || Object.getPrototypeOf(value) !== Object.prototype) return false;
++  const keys = Reflect.ownKeys(value);
++  return (allowEmpty || keys.length > 0) && keys.every(k => allowed.includes(k) &&
++    Object.hasOwn(Object.getOwnPropertyDescriptor(value,k), 'value') &&
++    Object.prototype.propertyIsEnumerable.call(value,k));
++}
++const rgb = n => Number.isInteger(n) && n >= 0 && n <= 0xffffff;
++
++export function validateParams(input) {
++  if (!record(input, Object.keys(PARAM_LIMITS))) return { ok:false, errors:[{reason:'invalid_dimensions'}] };
++  const errors = [];
++  const next = {};
++  for (const [key, lim] of Object.entries(PARAM_LIMITS)) {
++    const raw = input[key];
++    if (typeof raw !== 'number' || !Number.isFinite(raw)) {
++      errors.push({ param: key, reason: 'not_finite_number', value: raw });
++    } else if (raw < lim.min || raw > lim.max) {
++      errors.push({ param: key, reason: 'out_of_range', min: lim.min, max: lim.max, value: raw });
++    } else {
++      next[key] = raw;
++    }
++  }
++  return errors.length === 0 ? { ok: true, params: next } : { ok: false, errors };
++}
++
++export function createDimensionEditor(options = {}) {
++  if (!record(options, ['seed','count','lotIndex'], true)) {
++    throw new TypeError('Unsupported editor options');
++  }
++  const { seed=11, count=10, lotIndex=0 } = options;
++  if (!Number.isSafeInteger(seed) || !Number.isInteger(count) || count<1 || count>MAX_BUILDINGS ||
++      !Number.isInteger(lotIndex) || lotIndex<0 || lotIndex>=count) throw new RangeError('Invalid district selection');
++  const baseLot = planDistrict(seed, count).lots[lotIndex];
++  const { frontageW, lotDepth } = baseLot;
++  if (!validateParams({ frontageW, lotDepth }).ok) throw new RangeError('Lot outside editor domain');
++  const initial = buildFrame(baseLot, seed, Object.freeze({ frontageW, lotDepth, finish:null }));
++  const initialSnap = initial.snapshot;
++  initial.baked.geometry.dispose();
++
++  const state = {
++    committed: initialSnap,
++    history: [],
++    pending: null,
++    lastError: null,
++  };
++
++  return {
++    getState: () => ({
++      committed: state.committed,
++      pendingFrozen: state.pending?.params ?? null,
++      capabilities: CAPABILITIES,
++      undoDepth: state.history.length,
++      lastError: state.lastError,
++      limits: PARAM_LIMITS,
++    }),
++    // Fresh geometry for the committed value. The caller owns each returned frame.
++    render: () => buildFrame(baseLot, seed, state.committed.params),
++    stage(draft) {
++      const previous = state.pending ?? state.committed;
++      state.pending = null; // Every bad gesture invalidates the whole pending action.
++      function reject(errors) {
++        state.lastError = errors;
++        return { ok:false, errors, committedUnchanged:true };
++      }
++      if (!record(draft, ['frontageW','lotDepth','finish'])) return reject([{reason:'invalid_or_unknown_input'}]);
++      const { frontageW, lotDepth, finish } = { ...previous.params, ...draft };
++      const check = validateParams({ frontageW, lotDepth });
++      if (!check.ok) return reject(check.errors);
++      let override = previous.params.finish;
++      if (Object.hasOwn(draft, 'finish')) {
++        if (finish === null) override = null;
++        else {
++          if (!record(finish,['wall','role','color','centerTint']) ||
++              !CAPABILITIES.finishes.includes(finish.role) || !rgb(finish.color) ||
++              (Object.hasOwn(finish,'centerTint') && !rgb(finish.centerTint))) {
++            return reject([{reason:'invalid_finish'}]);
++          }
++          if (!state.committed.walls.includes(finish.wall)) return reject([{reason:'unknown_wall'}]);
++          override = Object.freeze({ ...finish });
++        }
++      }
++      const params = Object.freeze({ ...check.params, finish:override });
++      const frame = buildFrame(baseLot, seed, params);
++      if (!frame.ok) return reject(frame.errors);
++      state.pending = frame.snapshot;
++      state.lastError = null;
++      return { ok:true, pendingFrozen:frame.snapshot.params, frame };
++    },
++    cancel() {
++      const hadPending = state.pending !== null;
++      state.pending = null;
++      state.lastError = null;
++      return { ok: true, cleared: hadPending, committed: state.committed };
++    },
++    commit() {
++      if (!state.pending) {
++        return { ok: false, reason: 'nothing_pending', committed: state.committed };
++      }
++      state.history.push(state.committed);
++      state.committed = state.pending;
++      state.pending = null;
++      state.lastError = null;
++      return { ok: true, committed: state.committed };
++    },
++    undo() {
++      state.pending = null;
++      if (state.history.length === 0) {
++        return { ok: false, reason: 'nothing_to_undo', committed: state.committed };
++      }
++      state.committed = state.history.pop();
++      state.lastError = null;
++      return { ok: true, committed: state.committed };
++    },
++  };
++}
+diff --git a/web/tw-buildings/research/vw-181/example.mjs b/web/tw-buildings/research/vw-181/example.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..63bc4aa3d9aa989fdf0a200f126189d3e663bfef
+--- /dev/null
++++ b/web/tw-buildings/research/vw-181/example.mjs
+@@ -0,0 +1,27 @@
++// Run from repository root with node --experimental-loader ./tools/vw138_three_loader.mjs ...
++import { createDimensionEditor } from './editor.mjs';
++
++for (const [lotIndex,role] of [[0,'wood'], [5,'metal']]) {
++  const editor = createDimensionEditor({ seed:11, count:10, lotIndex });
++  const { params, walls } = editor.getState().committed;
++  const finish = { wall:walls[0], role, color:0x95573e, centerTint:0x287672 };
++  const consume = (step, { snapshot, baked }) => {
++    // A viewer can attach baked.geometry here and dispose it when replaced.
++    baked.geometry.computeBoundingBox();
++    const bounds = baked.geometry.boundingBox;
++    console.log(snapshot.buildingId, step, snapshot.partCount, baked.tris(),
++      bounds.min.toArray(), bounds.max.toArray(), snapshot.centerId);
++    baked.geometry.dispose();
++  };
++  consume('base', editor.render());
++  for (const change of [{finish},{frontageW:params.frontageW+1},
++    {lotDepth:params.lotDepth+1},{frontageW:params.frontageW+6}]) {
++    const result = editor.stage(change);
++    if (!result.ok) throw Error(JSON.stringify(result.errors));
++    consume('preview', result.frame);
++  }
++  if (!editor.commit().ok) throw Error('No pending gesture');
++  consume('committed', editor.render());
++  editor.undo();
++  consume('undo', editor.render());
++}
+diff --git a/web/tw-buildings/research/vw-181/finish.mjs b/web/tw-buildings/research/vw-181/finish.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..18ffc26993526a5f454406d8078f44a952ee30b3
+--- /dev/null
++++ b/web/tw-buildings/research/vw-181/finish.mjs
+@@ -0,0 +1,53 @@
++// Narrow adapter for VW-459. No floor/facade tags inferred from member names.
++// The baseline grammar emits boxes in lot-local coordinates before applying yaw.
++import { indexGenerated, applySemanticSelection } from '../vw-459/selector.mjs';
++
++const near = (a,b) => Math.abs(a-b) <= 1e-7;
++const middle = p => (p.poly[0][0] + p.poly[1][0]) / 2;
++
++export function prepareFinish(building, seed, finish) {
++  const { parts, spec } = building;
++  const index = indexGenerated(building, seed);
++  const byId = new Map(parts.map(p => [p.id, p]));
++  if (byId.size !== parts.length) throw new Error('Duplicate generator member');
++  function select(roles) {
++    const result = applySemanticSelection(index, { role: roles, lod: ['macro'] });
++    if (!result.ok) throw new Error(result.reason);
++    return result.matchedIds.map(id => byId.get(id));
++  }
++
++  // Only full-width, front-facing sill bands immediately under a real pane row.
++  const front = spec.d / 2;
++  const panes = select(['glass']).filter(p => near(p.z[1], front-spec.recessD));
++  const rows = new Map();
++  for (const band of select([spec.wallRole, 'spandrel'])) {
++    if (!near(band.z[1], front) || !near(middle(band), 0)) continue;
++    const y = band.poly[2][1];
++    const row = panes.filter(p => near(p.poly[0][1], y) &&
++      p.poly[0][0] >= band.poly[0][0] && p.poly[1][0] <= band.poly[1][0]);
++    if (row.length) rows.set(band.id, row);
++  }
++  const walls = Object.freeze([...rows.keys()].map(id => Object.freeze({
++    id, role: byId.get(id).role, y: byId.get(id).poly[2][1],
++  })));
++  if (!finish) return { walls, centerId: null };
++  const { wall, role, color, centerTint } = finish;
++  const current = walls.find(w => w.id === wall.id && w.role === wall.role && near(w.y, wall.y));
++  if (!current) return { reason: 'wall_unresolved', wall: wall.id };
++
++  let center = null;
++  if (centerTint !== undefined) {
++    const row = rows.get(current.id);
++    const distance = Math.min(...row.map(p => Math.abs(middle(p))));
++    const nearest = row.filter(p => near(Math.abs(middle(p)), distance));
++    if (nearest.length !== 1 || !near(distance, 0)) {
++      return { reason: nearest.length > 1 ? 'center_conflict' : 'center_unresolved',
++        wall: wall.id, candidates: nearest.map(p => ({ id:p.id, x:middle(p) })) };
++    }
++    center = nearest[0];
++  }
++  // Operate only on newly generated display members after all bindings resolve.
++  Object.assign(byId.get(current.id), { role, color });
++  if (center) center.color = centerTint;
++  return { walls, centerId: center?.id ?? null };
++}
+diff --git a/web/tw-buildings/research/vw-181/test.mjs b/web/tw-buildings/research/vw-181/test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..3bb4985d3c13d5ed1bd5192fc11b0dd36b712556
+--- /dev/null
++++ b/web/tw-buildings/research/vw-181/test.mjs
+@@ -0,0 +1,59 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { createDimensionEditor } from './editor.mjs';
++
++const t0 = performance.now();
++const editor = createDimensionEditor({ seed: 11, count: 10, lotIndex: 0 });
++const init = editor.getState().committed;
++assert.ok(init.partCount > 0 && init.triCount > 0);
++
++// Positive 1: stage valid change, verify pending value is frozen
++const staged = editor.stage({ frontageW: 24.0, lotDepth: 20.0 });
++assert.equal(staged.ok, true);
++assert.equal(Object.isFrozen(staged.pendingFrozen), true);
++assert.throws(() => { staged.pendingFrozen.frontageW = 999; }, TypeError);
++
++// Positive 2: commit updates real generated geometry
++const committed = editor.commit();
++assert.equal(committed.ok, true);
++assert.equal(committed.committed.params.frontageW, 24.0);
++assert.equal(committed.committed.params.lotDepth, 20.0);
++
++// Positive 3: cancel clears pending without altering committed
++editor.stage({ frontageW: 12.0 });
++editor.cancel();
++assert.equal(editor.getState().pendingFrozen, null);
++assert.equal(editor.getState().committed.params.frontageW, 24.0);
++
++// Positive 4: undo restores exact initial snapshot
++const undone = editor.undo();
++assert.equal(undone.ok, true);
++assert.equal(undone.committed.params.frontageW, init.params.frontageW);
++assert.equal(undone.committed.partCount, init.partCount);
++
++// Negative 1: out-of-range rejected, last committed untouched
++const badLow = editor.stage({ frontageW: 2.0 });
++assert.equal(badLow.ok, false);
++assert.equal(badLow.errors[0].reason, 'out_of_range');
++assert.equal(editor.getState().committed.params.frontageW, init.params.frontageW);
++
++// Negative 2: NaN / Infinity rejected
++const badNan = editor.stage({ lotDepth: Number.NaN });
++assert.equal(badNan.ok, false);
++assert.equal(badNan.errors[0].reason, 'not_finite_number');
++
++// Negative 3: commit with nothing pending & undo empty history rejected
++assert.equal(editor.commit().reason, 'nothing_pending');
++assert.equal(editor.undo().reason, 'nothing_to_undo');
++
++const elapsedMs = (performance.now() - t0).toFixed(2);
++console.log(JSON.stringify({
++  patch: 'VW-181',
++  status: 'PASS',
++  elapsed_ms: Number(elapsedMs),
++  buildingId: init.buildingId,
++  initialParams: init.params,
++  initialParts: init.partCount,
++  editedParts: committed.committed.partCount,
++  gpuPreview: 'WAIT_INPUT (no WebGL2 GPU browser in sandbox)',
++}, null, 2));
+diff --git a/web/tw-buildings/research/vw-459/selector.mjs b/web/tw-buildings/research/vw-459/selector.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..c97a377efd55b44860ce0b79e226676264a25955
+--- /dev/null
++++ b/web/tw-buildings/research/vw-459/selector.mjs
+@@ -0,0 +1,100 @@
++// VW-459: Semantic multi-selector & highlight over real generator member lists.
++// Authoritative tags: role (part.role), material (CITY_ROLE_SEM[part.role]), lod (part.lod).
++// Unavailable tags: floor, facade (NOT present on generateBuilding parts; NEVER guess from id!).
++import { planDistrict } from '../../city/district.mjs';
++import { generateBuilding } from '../../city/grammar.mjs';
++import { bakeSector } from '../../city/bake.mjs';
++import { CITY_ROLE_SEM, CITY_SEM } from '../../city/palette.mjs';
++
++const SEM_NAME_BY_CODE = Object.fromEntries(Object.entries(CITY_SEM).map(([k, v]) => [v, k]));
++
++export const AUTHORITATIVE_AXES = ['role', 'material', 'lod'];
++export const UNAVAILABLE_AXES = ['floor', 'facade'];
++
++export function buildMemberIndex({ seed = 11, count = 10, lotIndex = 0 } = {}) {
++  const plan = planDistrict(seed, count);
++  const lot = plan.lots[lotIndex];
++  if (!lot) throw new Error(`Missing lot index ${lotIndex}`);
++  const building = generateBuilding(lot, seed);
++  const baked = bakeSector(building.parts, {
++    keyColors: building.paletteColors,
++    owner: building.id,
++  });
++
++  const index = indexGenerated(building, seed);
++  index.bakedRanges = baked.ranges.length;
++  baked.geometry.dispose();
++  return index;
++}
++
++// Allow the editor to query the exact regenerated lot before baking.
++export function indexGenerated(building, seed) {
++  const members = building.parts.map(p => {
++    const semCode = CITY_ROLE_SEM[p.role];
++    if (semCode === undefined) {
++      throw new Error(`Unmapped role "${p.role}" in member ${p.id}`);
++    }
++    return {
++      id: p.id,
++      role: p.role,
++      material: SEM_NAME_BY_CODE[semCode] ?? `SEM_${semCode}`,
++      materialCode: semCode,
++      lod: p.lod,
++      hasAuthoritativeFloor: Object.prototype.hasOwnProperty.call(p, 'floor'),
++      hasAuthoritativeFacade: Object.prototype.hasOwnProperty.call(p, 'facade'),
++      highlighted: false,
++    };
++  });
++
++  return {
++    buildingId: building.id,
++    archetype: building.archetype,
++    seed,
++    members,
++    axes: {
++      role: { available: true, values: [...new Set(members.map(m => m.role))].sort() },
++      material: { available: true, values: [...new Set(members.map(m => m.material))].sort() },
++      lod: { available: true, values: [...new Set(members.map(m => m.lod))].sort() },
++      floor: { available: members.every(m => m.hasAuthoritativeFloor), reason: 'missing_authoritative_tag' },
++      facade: { available: members.every(m => m.hasAuthoritativeFacade), reason: 'missing_authoritative_tag' },
++    },
++  };
++}
++
++export function applySemanticSelection(index, criteria = {}) {
++  for (const key of Object.keys(criteria)) {
++    if (UNAVAILABLE_AXES.includes(key)) {
++      return {
++        ok: false,
++        available: false,
++        axis: key,
++        reason: 'missing_authoritative_tag',
++        message: `Axis "${key}" is unavailable on real generator output; refusing to guess from member ID strings.`,
++      };
++    }
++    if (!AUTHORITATIVE_AXES.includes(key)) {
++      return { ok: false, axis: key, reason: 'unsupported_axis' };
++    }
++    const vals = criteria[key];
++    if (!Array.isArray(vals) || vals.length === 0) {
++      return { ok: false, axis: key, reason: 'empty_filter_values' };
++    }
++  }
++
++  const matchedIds = [];
++  const nextMembers = index.members.map(m => {
++    const match = Object.entries(criteria).every(([axis, values]) => values.includes(m[axis]));
++    if (match) matchedIds.push(m.id);
++    return { ...m, highlighted: match };
++  });
++
++  return {
++    ok: true,
++    buildingId: index.buildingId,
++    criteria,
++    matchedCount: matchedIds.length,
++    totalCount: index.members.length,
++    matchedIds,
++    members: nextMembers,
++  };
++}
+diff --git a/web/tw-buildings/research/vw-459/test.mjs b/web/tw-buildings/research/vw-459/test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..e0c92e631c865110f556f660ae0735dc1b3898b1
+--- /dev/null
++++ b/web/tw-buildings/research/vw-459/test.mjs
+@@ -0,0 +1,58 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { buildMemberIndex, applySemanticSelection } from './selector.mjs';
++
++const t0 = performance.now();
++const idx = buildMemberIndex({ seed: 11, count: 10, lotIndex: 0 });
++assert.ok(idx.members.length > 0);
++assert.equal(idx.axes.role.available, true);
++assert.equal(idx.axes.material.available, true);
++assert.equal(idx.axes.lod.available, true);
++assert.equal(idx.axes.floor.available, false);
++assert.equal(idx.axes.facade.available, false);
++
++// Positive 1: filter by real role
++const firstRole = idx.axes.role.values[0];
++const byRole = applySemanticSelection(idx, { role: [firstRole] });
++assert.equal(byRole.ok, true);
++assert.ok(byRole.matchedCount > 0);
++assert.equal(byRole.members.filter(m => m.highlighted).length, byRole.matchedCount);
++
++// Positive 2: filter by authoritative material + lod intersection
++const byMatLod = applySemanticSelection(idx, { material: [idx.axes.material.values[0]], lod: ['macro'] });
++assert.equal(byMatLod.ok, true);
++assert.ok(byMatLod.matchedCount <= byMatLod.totalCount);
++
++// Positive 3: multi-value role selection
++const multiRole = applySemanticSelection(idx, { role: idx.axes.role.values.slice(0, 2) });
++assert.equal(multiRole.ok, true);
++assert.ok(multiRole.matchedCount >= byRole.matchedCount);
++
++// Negative 1: refuse floor guess from ID string
++const floorAttempt = applySemanticSelection(idx, { floor: [2] });
++assert.equal(floorAttempt.ok, false);
++assert.equal(floorAttempt.available, false);
++assert.equal(floorAttempt.reason, 'missing_authoritative_tag');
++
++// Negative 2: refuse facade guess from ID string
++const facadeAttempt = applySemanticSelection(idx, { facade: ['front'] });
++assert.equal(facadeAttempt.ok, false);
++assert.equal(facadeAttempt.reason, 'missing_authoritative_tag');
++
++// Negative 3: unsupported axis & empty filter rejected
++assert.equal(applySemanticSelection(idx, { unknownAxis: ['x'] }).reason, 'unsupported_axis');
++assert.equal(applySemanticSelection(idx, { role: [] }).reason, 'empty_filter_values');
++
++const elapsedMs = (performance.now() - t0).toFixed(2);
++console.log(JSON.stringify({
++  patch: 'VW-459',
++  status: 'PASS',
++  elapsed_ms: Number(elapsedMs),
++  buildingId: idx.buildingId,
++  archetype: idx.archetype,
++  totalMembers: idx.members.length,
++  availableAxes: ['role', 'material', 'lod'],
++  unavailableAxes: ['floor', 'facade'],
++  sampleRoleMatch: byRole.matchedCount,
++  gpuPreview: 'WAIT_INPUT (no WebGL2 GPU browser in sandbox)',
++}, null, 2));
