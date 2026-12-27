@@ -30,6 +30,8 @@
 
 | [PREVIEW-CONSUMER-SAVE-1](PREVIEW-CONSUMER-SAVE-1/GUIDE.md) | HOST db261d17 或 c24d267累计二选一 | 84424abe0a1a79d41cc5a0cb53055e58fe87f0ad | 30正30反、17故障，真实3seed活动LOD/配方颜色及恢复；房间未测绘、改宽深UNVERIFIED，575真实像素/GPU/生产WAIT |
 
+| [DISPLAY-RESOURCE-1](DISPLAY-RESOURCE-1/GUIDE.md) | PREVIEW 84424abe 或 c24d267累计二选一 | 5bb9fa940834264d341befb75a952fcafba3a29e | 37项独立/联合、根三seed真实借阅/释放；同步城市配置正常替换，异常关闭仍待修；585未核验数值、GPU/生产WAIT |
+
 各包内 SHA256SUMS 为本归档实际文件的校验清单；文档提供真实复跑、边界、原结论与回退步骤。原始内部日志不公开。所有文件仅为虚构游戏通用建筑显示/编辑用途。
 
 ## 冷启动快速说明（2026-12-28 00:41）
