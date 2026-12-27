@@ -1,0 +1,106 @@
+diff --git b/research/preview/vw606_config_publication/config_publisher.mjs a/research/preview/vw606_config_publication/config_publisher.mjs
+index 7f210b7c30c30980444a3db3faa623dd5676b802..2ac720e950a56cd2fe204b95d4e4c89c5f70c723 100644
+--- b/research/preview/vw606_config_publication/config_publisher.mjs
++++ a/research/preview/vw606_config_publication/config_publisher.mjs
+@@ -168,21 +168,9 @@ export function createConfigPublisher({
+       busy = true;
+       try {
+         const old = city;
+-        let failure = null;
+-        if (old) {
+-          try {
+-            scene.remove(old.group);
+-            if (old.group.parent === scene) throw Error('STILL_ATTACHED');
+-          } catch (error) {
+-            // Three fires removed after detaching. Only a still-attached city can be retried.
+-            const preservedPrevious = old.group.parent === scene;
+-            failure = {ok:false,code:'SCENE_REMOVE_FAILED',message:String(error),preservedPrevious};
+-            if (preservedPrevious) return {...failure,cleanupError:null};
+-          }
+-        }
++        if (old) scene.remove(old.group);
+         city = state = null;
+-        const cleanupError = retire(old);
+-        return failure ? {...failure,cleanupError} : {ok:true,cleanupError};
++        return {ok:true,cleanupError:retire(old)};
+       } finally { busy = false; }
+     },
+   });
+diff --git b/research/preview/vw606_config_publication/test_close.mjs a/research/preview/vw606_config_publication/test_close.mjs
+deleted file mode 100644
+index e0a614c94d7ac6de9fbb00474e29de1afb6cad99..0000000000000000000000000000000000000000
+--- b/research/preview/vw606_config_publication/test_close.mjs
++++ /dev/null
+@@ -1,72 +0,0 @@
+-import assert from 'node:assert/strict';
+-import test from 'node:test';
+-import { Scene, Group } from 'three';
+-import { createConfigPublisher } from '../display_resource.mjs';
+-
+-const config = { seed: 11, count: 1, shadowSize: 128 };
+-const closed = { ok: true, cleanupError: null };
+-
+-function watch(city) {
+-  const mesh = city.group.children.find(child => child.isMesh);
+-  const resources = [mesh.geometry, mesh.material, city.uniforms.uShadow.value];
+-  const counts = resources.map(() => 0);
+-  resources.forEach((resource, i) => resource.addEventListener('dispose', () => counts[i]++));
+-  return n => assert.deepEqual(counts, [n, n, n]);
+-}
+-
+-for (const mode of ['normal', 'before', 'after']) {
+-  test('real city close and republish: ' + mode, () => {
+-    const scene = new Scene(), other = new Group();
+-    scene.add(other);
+-    const pub = createConfigPublisher({ scene });
+-    const first = pub.publish(config);
+-    assert.equal(first.ok, true);
+-    const old = pub.getCity(), checkOld = watch(old);
+-    const fail = () => { throw Error(mode); };
+-    if (mode === 'before') scene.remove = fail;
+-    if (mode === 'after') old.group.addEventListener('removed', fail);
+-
+-    const result = pub.dispose();
+-    if (mode === 'normal') assert.deepEqual(result, closed);
+-    else assert.deepEqual(result, {
+-      ok: false, code: 'SCENE_REMOVE_FAILED', message: 'Error: ' + mode,
+-      preservedPrevious: mode === 'before', cleanupError: null,
+-    });
+-    if (mode === 'before') {
+-      delete scene.remove;
+-      assert.equal(pub.getCity(), old);
+-      assert.equal(pub.getState(), first.state);
+-      assert.equal(old.group.parent, scene);
+-      assert.deepEqual(scene.children, [other, old.group]);
+-      assert.equal(pub.getDisposedCount(), 0);
+-      assert.equal(pub.publish(config).deduplicated, true);
+-      checkOld(0);
+-      assert.deepEqual(pub.dispose(), closed);
+-    }
+-    assert.equal(pub.getCity(), null);
+-    assert.equal(pub.getState(), null);
+-    assert.equal(old.group.parent, null);
+-    assert.deepEqual(scene.children, [other]);
+-    assert.equal(pub.getDisposedCount(), 1);
+-    checkOld(1);
+-
+-    const next = pub.publish(config);
+-    assert.equal(next.ok, true);
+-    assert.equal(next.deduplicated, false);
+-    const fresh = pub.getCity(), checkFresh = watch(fresh);
+-    assert.notEqual(fresh, old);
+-    assert.equal(pub.getState(), next.state);
+-    assert.deepEqual(next.state, first.state);
+-    assert.equal(fresh.group.parent, scene);
+-    assert.deepEqual(scene.children, [other, fresh.group]);
+-    checkFresh(0);
+-    assert.deepEqual(pub.dispose(), closed);
+-    assert.deepEqual(pub.dispose(), closed);
+-    assert.equal(pub.getDisposedCount(), 2);
+-    assert.equal(pub.getCity(), null);
+-    assert.equal(pub.getState(), null);
+-    assert.deepEqual(scene.children, [other]);
+-    checkOld(1);
+-    checkFresh(1);
+-  });
+-}
