@@ -25,3 +25,7 @@
 | [STREET-FOCUS-1](STREET-FOCUS-1/GUIDE.md) | review/art-grammar-1 60b086bf | d8a3e544671963509e07fcd2218f75c0c0b12202 | 647 R5真实三seed混合灯3/3及额外9组，原子招牌、未知绑定WAIT；静态显示，真实屏幕/生产未验 |
 
 各包内 SHA256SUMS 为本归档实际文件的校验清单；文档提供真实复跑、边界、原结论与回退步骤。原始内部日志不公开。所有文件仅为虚构游戏通用建筑显示/编辑用途。
+
+## 冷启动快速说明（2026-12-28 00:41）
+建议 Node 24、Python 3.12、Git，先检查实际版本及每包 GUIDE。三个旧包命名不同：EDIT-INPUT-1 与 EYE-SOURCE-2 使用包名前缀的 guide/patch/rollback，WALL-OPENING-1 使用 WALL-OPENING-1.patch / WALL-OPENING-1.reverse.patch 与 GUIDE.md；不要猜统一名字或改旧文件引用。STYLE-SOURCE-1 示例使用仓内 research/vw_art_v2/example.mjs 相对路径，按 GUIDE 从配好基线的独立工作区运行。EDITOR-GESTURE-1 是累计包，包含旧依赖；禁止重复叠加 closure/659/EDIT-INPUT 或 WALL-OPENING 的重叠前置。艺术四包仅代码合接成功，索引文档冲突须显式处理，这不是跨工具共同调用通过。
+冷启动提交方Node18/Python3.11为三包WAIT；根按指定支持环境复验 WALL-OPENING-1（8/8 profile opening +16/16回归），FREE-BUILD-CLOSURE-1（28/28），EYE-SOURCE-2（两栋A1/B/A2共六次真实读取）；均独立回到精确基线。见 [冷启动报告根复验](https://github.com/handlast/agent-briefs/blob/main/batches/cold-start-and-batch-a-review-20261228-0041.md)。仅有限静态域，不代表全栈实际组合或生产通过。无真实硬件/屏幕则仍标WAIT。
