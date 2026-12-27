@@ -1,0 +1,567 @@
+diff --git b/research/preview/editability_aba/README.md a/research/preview/editability_aba/README.md
+deleted file mode 100644
+index 1a33d8ed59500762950c1a79711a7dc36e561e35..0000000000000000000000000000000000000000
+--- b/research/preview/editability_aba/README.md
++++ /dev/null
+@@ -1,21 +0,0 @@
+-# VW-464 · 同源单件静态改色复跑
+-
+-在 LOCAL-EDIT-COMMAND-1 树 4e423b2db17ef83df09dbc643a1fa841e654099d 上安装本增量。使用 Node 24 和仓内 Three r180。仓根命令如下。
+-
+-```bash
+-set -eu
+-A=research/preview/editability_aba
+-run_vw464() { node --no-warnings --loader ./tools/vw138_three_loader.mjs "$A/cli.mjs" "$@"; }
+-pick=$(run_vw464 pick 11 1 0 all 171)
+-echo "$pick"
+-run_vw464 run 11 1 0 all "$pick" '[0.1,0.7,0.3]' '[0.9,0.23,0.4]'
+-node --no-warnings --loader ./tools/vw138_three_loader.mjs "$A/test.mjs"
+-```
+-
+-函数入口在 editability_aba.mjs。describeFace(seed,count,index,lod,face) 从真实预览拾取三角形，返回规范 JSON 数组字符串。字段依次是正整数 seed、规划数量、从零开始的地块序号、绘制 LOD、从零开始的活动 faceIndex、楼 ID、构件 ID、role、构件 LOD、源序号、活动 index 起点与不含的终点。绘制 LOD 支持 all、macro、detail。先查看所选件，确认后原样传入 runABA(seed,count,index,lod,pick,a,b)。选择只描述本次规划和命中条件，无授权作用。换规划或 LOD 需另选。不要跨代码版本复用。
+-
+-a 和 b 是两组三个分量的普通 JS 数组，CLI 传 JSON 数组。固定 exact 和 color。每个分量为 [0,1] 的有限线性 RGB，拒绝负零。两色按 Float32 舍入后须彼此不同，且都要区别于真实原色。目标应为独占顶点、可恢复均匀原色的可见构件。失败抛异常，CLI 报 REJECTED 并退出 1。没有候选快照、键、SHA 或旧回执输入。
+-
+-pick 只帮助选择。每次 run 另开三份同进程独立会话，各自规划、保存、加载，按本代真实面与语义重新选择，用当次活键各提交一条命令，依次写 a、b、a。旧键拒绝试验不会推进版本。每代在退出时释放。A2 重建并重新应用 a，无撤销栈和自动迁移。工具核对全楼、标签、当前代与活动范围，独立重烘同一真实源，逐面检查 memberAt，逐字节比较整份属性、活动 index 与 triangle_member，并通过 DISPLAY-RESOURCE 和 Three Mesh 读回。faults.mjs 仅用于测试进程模拟读回损坏。
+-
+-输出 STATIC_COLOR_ABA_OK 只表示本次受信任进程的 CPU 实跑通过。各 stage 的 before 和 after 含七项字节长度及摘要，changedBytes 是逐字节差异数。time 为进程 CPU 微秒及墙钟毫秒。报告可复制，无签名和身份效力。跨进程证明、改宽深、高度路径、持久编辑、真实屏幕、原生 GPU、玩家和生产均 WAIT。旧固定源校验仍拒绝 grammar.mjs。
+diff --git b/research/preview/editability_aba/cli.mjs a/research/preview/editability_aba/cli.mjs
+deleted file mode 100644
+index abe3c039ad0dece092fab8a348c5bac69c84e01e..0000000000000000000000000000000000000000
+--- b/research/preview/editability_aba/cli.mjs
++++ /dev/null
+@@ -1,18 +0,0 @@
+-import {describeFace,runABA} from './editability_aba.mjs';
+-
+-try {
+-  const [mode,seed,count,index,lod,pick,a,b] = process.argv.slice(2);
+-  function integer(text) {
+-    if (!/^(0|[1-9][0-9]*)$/.test(text)) throw Error('INVALID_INTEGER');
+-    return Number(text);
+-  }
+-  const plan = [integer(seed),integer(count),integer(index),lod];
+-  if (mode==='pick' && process.argv.length===8) {
+-    console.log(describeFace(...plan,integer(pick)));
+-  } else if (mode==='run' && process.argv.length===10) {
+-    console.log(JSON.stringify(runABA(...plan,pick,JSON.parse(a),JSON.parse(b))));
+-  } else throw Error('pick SEED COUNT INDEX LOD FACE | run SEED COUNT INDEX LOD PICK RGB_A RGB_B');
+-} catch (error) {
+-  console.error(JSON.stringify({status:'REJECTED',reason:error.message}));
+-  process.exitCode = 1;
+-}
+diff --git b/research/preview/editability_aba/editability_aba.mjs a/research/preview/editability_aba/editability_aba.mjs
+deleted file mode 100644
+index 6af911d93e2ceef5b466247cf04fab17d09650be..0000000000000000000000000000000000000000
+--- b/research/preview/editability_aba/editability_aba.mjs
++++ /dev/null
+@@ -1,132 +0,0 @@
+-// VW-464. A plan and an explicit face selection are requests, never captures.
+-// No stored snapshots, tokens, records, keys or writer callbacks as inputs.
+-import {isDeepStrictEqual as equal} from 'node:util';
+-import {REVISION} from 'three';
+-import {createPreview,plannedRecipe,saveRecipe} from '../preview.mjs';
+-import {decodeExactLocator} from '../semantic_source/exact_locator.mjs';
+-import {readColor} from '../local_edit_command/local_overrides.mjs';
+-import {check,reference,read,difference} from './readback.mjs';
+-
+-function withFace(seed,count,index,lod,face,fn) {
+-  check([seed,count,index,face].every(v=>Number.isSafeInteger(v) && v>=0 && !Object.is(v,-0)) &&
+-    seed>0 && index<count,'INVALID_PLAN_OR_FACE');
+-  const plan = plannedRecipe(seed,count,index);
+-  check(plan.ok,plan.code);
+-  const saved = saveRecipe(plan.recipe);
+-  check(saved.ok && saved.json===plan.json,'SAVE_MISMATCH');
+-  const session = createPreview();
+-  try {
+-    const {ok,code,bridge,recipe,sourceStatus} = session.load(saved.json,lod);
+-    check(ok,code);
+-    const id = recipe.lotId;
+-    const host = bridge.getHost(id), record = host?.current;
+-    check(sourceStatus==='HOST_CURRENT' && equal(recipe,saved.recipe) && record &&
+-      record===bridge.getRecord(id) && record.seed===seed && record.lot.index===index &&
+-      record.lot.id===id && record.lot.frontageW===recipe.frontageW &&
+-      record.lot.lotDepth===recipe.lotDepth && bridge.lod===lod,'SOURCE_MISMATCH');
+-    const edits = bridge.localEdits(id,record), source = edits.source;
+-    const hit = source.resolve(source.memberAt(face));
+-    const {memberId,sourcePart:part,sourceIndex,start,end} = hit;
+-    const {role,lod:tier} = part;
+-    const rows = source.select({memberId,role,lod:tier});
+-    check(rows.length===1 && rows[0].member===part && rows[0].sourceIndex===sourceIndex &&
+-      start===rows[0].start && end===rows[0].end && start<=face*3 && face*3<end,'PICK_MISMATCH');
+-    const target = source.locate(rows[0].member);
+-    check(target.key===hit.key && source.resolve(target).sourcePart===part,'KEY_MISMATCH');
+-    const selection = JSON.stringify([seed,count,index,lod,face,id,memberId,role,tier,sourceIndex,start,end]);
+-    return fn({session,recipe,bridge,host,record,edits,source,part,target,selection,row:rows[0]});
+-  } finally { session.dispose(); }
+-}
+-
+-export function describeFace(seed,count,index,lod,face) {
+-  check(arguments.length===5,'EXPECTED_PLAN_AND_FACE');
+-  return withFace(seed,count,index,lod,face,view=>view.selection);
+-}
+-
+-function elapsed(start) {
+-  const {user,system} = process.cpuUsage(start.cpu);
+-  return {cpuUs:user+system,wallMs:performance.now()-start.wall};
+-}
+-const clock = () => ({cpu:process.cpuUsage(),wall:performance.now()});
+-
+-function execute(view,stage,value,previous) {
+-  const {session,recipe,bridge,host,record,edits,source,part,target,row} = view;
+-  const {lotId:id} = recipe;
+-  const {members} = source.audit();
+-  const {generation,...location} = decodeExactLocator(target.address);
+-  check(generation===record.objectRev.serial,'GENERATION_MISMATCH');
+-  // Compare all source parts and tags, excluding only per-generation identity.
+-  const description = {recipe,location,building:record.building,lot:record.lot,edit:record.edit,
+-    tags:record.tags.map(({objectRev,...tag})=>tag),
+-    ranges:members.map(({member,tag,...range})=>range)};
+-  const identities = {session,bridge,host,record,building:record.building,part,key:target.key,edits};
+-  for (const old of previous) {
+-    check(old.report.generation!==generation &&
+-      Object.keys(identities).every(k=>old.identities[k]!==identities[k]),'REUSED_GENERATION');
+-    check(equal(description,old.description),'SOURCE_DRIFT');
+-  }
+-
+-  const expected = reference(record,bridge.lod,members);
+-  const before = read(bridge,record,expected,stage+'.before');
+-  if (previous.length) {
+-    const delta = difference(previous[0].base,before.arrays);
+-    check(Object.values(delta).every(n=>n===0),'BASE_DRIFT');
+-  }
+-  const command = {cmdId:'paint',baseRev:edits.state().rev,target,intent:'exact',field:'color',value};
+-  check(command.baseRev===1 && bridge.getColorVersion(id)===0,'DIRTY_SESSION');
+-  const rejected = {};
+-  for (const old of previous) {
+-    const lookup = bridge.lookupMemberByKey(old.target.key);
+-    const denied = edits.submit({...command,target:old.target,value:old.report.receipt.value});
+-    check(lookup.code==='FOREIGN_KEY' && denied.code==='INVALID_TARGET' &&
+-      edits.state().receipts.length===0 && edits.state().rev===1 && bridge.getColorVersion(id)===0,
+-      'OLD_KEY_ACCEPTED');
+-    rejected[old.report.stage] = [lookup.code,denied.code];
+-  }
+-  if (previous.length) read(bridge,record,expected,stage+'.rejected');
+-  const result = edits.submit(command);
+-  check(result.ok,result.code);
+-  check(result.status==='APPLIED','NO_WRITE:'+stage);
+-  const vertices = new Set(expected.index.subarray(row.start,row.end));
+-  for (const v of vertices) expected.color.set(value,v*3);
+-  const after = read(bridge,record,expected,stage+'.after');
+-  const version = bridge.getColorVersion(id);
+-  const actual = readColor(after.arrays,row);
+-  const {receipt,rev,updatedVertices} = result;
+-  check(updatedVertices===vertices.size && version===1 && rev===2 && edits.state().rev===rev &&
+-    edits.state().receipts.length===1 && receipt.address===target.address &&
+-    equal(receipt.before,readColor(before.arrays,row)) && equal(receipt.value,value) &&
+-    equal(actual,value.map(Math.fround)) && host.current===record,'WRITE_MISMATCH');
+-  const changedBytes = difference(before.arrays,after.arrays);
+-  check(changedBytes.color>0,'UNCHANGED_DISPLAY');
+-  return {identities,description,target,base:before.arrays,arrays:after.arrays,
+-    report:{stage,generation,location,sourceIndex:row.sourceIndex,start:row.start,end:row.end,
+-      rangeCount:members.length,triangles:after.arrays.triangle_member.length,
+-      rejected,receipt,rev,updatedVertices,version,actual,changedBytes,
+-      before:before.summary,after:after.summary}};
+-}
+-
+-export function runABA(seed,count,index,lod,selection,a,b) {
+-  check(arguments.length===7 && typeof selection==='string' && typeof lod==='string','EXPECTED_PLAN_PICK_AND_COLORS');
+-  const start = clock();
+-  const pick = JSON.parse(selection);
+-  check(Array.isArray(pick) && pick.length===12,'INVALID_SELECTION');
+-  const runs = [];
+-  for (const [stage,value] of [['A1',a],['B',b],['A2',a]]) {
+-    const t = clock();
+-    const run = withFace(seed,count,index,lod,pick[4],view=>{
+-      check(view.selection===selection,'SELECTION_MISMATCH');
+-      return execute(view,stage,value,runs);
+-    });
+-    run.report.time = elapsed(t);
+-    runs.push(run);
+-  }
+-  const [first,middle,last] = runs;
+-  const changed = difference(first.arrays,middle.arrays);
+-  const restored = difference(first.arrays,last.arrays);
+-  check(changed.color>0 && Object.keys(changed).every(k=>k==='color'||!changed[k]),'INVALID_B_DELTA');
+-  check(Object.values(restored).every(n=>n===0),'A2_DRIFT');
+-  return {status:'STATIC_COLOR_ABA_OK',scope:'same-process fresh sessions',three:REVISION,
+-    recipe:first.description.recipe,selection,stages:runs.map(r=>r.report),
+-    changedBytesA1B:changed,changedBytesA1A2:restored,time:elapsed(start)};
+-}
+diff --git b/research/preview/editability_aba/faults.mjs a/research/preview/editability_aba/faults.mjs
+deleted file mode 100644
+index aef69bb2360e02c8ca2c8481dadfe4b007683ca8..0000000000000000000000000000000000000000
+--- b/research/preview/editability_aba/faults.mjs
++++ /dev/null
+@@ -1,57 +0,0 @@
+-// Test-only ESM routing. Load the real preview, then damage a returned copy
+-// after the real write. Recompute even its advertised hashes. No runner hook.
+-import {registerHooks} from 'node:module';
+-import {createPreview as fresh} from '../preview.mjs';
+-import {hashes} from '../buffers.mjs';
+-export {plannedRecipe,saveRecipe} from '../preview.mjs';
+-
+-let fault, loads;
+-export function createPreview() {
+-  const preview = fresh();
+-  return {...preview,load(...args) {
+-    const result = preview.load(...args);
+-    const b = result.bridge, stage = ++loads;
+-    let reads = 0;
+-    const edited = () => b.getColorVersion(result.recipe.lotId)===1;
+-    return {...result,bridge:{...b,
+-      readBuffers(id) {
+-        const copy = b.readBuffers(id);
+-        if (!edited()) return copy;
+-        reads++;
+-        const {arrays:a} = copy;
+-        if (fault==='display') {
+-          if (stage===3 && reads===2) a.color[0] += 1;
+-        } else if (fault==='unselected') {
+-          if (stage===2) a.color[3*a.index.at(-1)] = 0.981;
+-        } else if (stage===3 && Object.hasOwn(a,fault)) {
+-          // Damage one interior component. Keep lengths, layout and types valid.
+-          const arr = a[fault];
+-          arr[5] += 1;
+-        }
+-        return {...copy,hashes:hashes(a)};
+-      },
+-      memberAt(id,hit) {
+-        const actual = b.memberAt(id,hit);
+-        return fault==='face' && edited() && hit.faceIndex===4 ? 'other' : actual;
+-      },
+-    }};
+-  }};
+-}
+-
+-export async function faultRunner() {
+-  const url = new URL('./editability_aba.mjs?fault-test',import.meta.url);
+-  const hook = registerHooks({resolve(name,context,next) {
+-    if (context.parentURL===url.href && name==='../preview.mjs') {
+-      return {url:import.meta.url,shortCircuit:true};
+-    }
+-    return next(name,context);
+-  }});
+-  try {
+-    const {runABA} = await import(url);
+-    return (name,...args) => {
+-      loads = 0;
+-      fault = name;
+-      return runABA(...args);
+-    };
+-  } finally { hook.deregister(); }
+-}
+diff --git b/research/preview/editability_aba/readback.mjs a/research/preview/editability_aba/readback.mjs
+deleted file mode 100644
+index a738c617947d5bd53a3213089d5f5d19da0edecf..0000000000000000000000000000000000000000
+--- b/research/preview/editability_aba/readback.mjs
++++ /dev/null
+@@ -1,85 +0,0 @@
+-// VW-464. Compare actual active draw bytes, including the complete vertex storage.
+-// All references are built locally from the current 605 building.
+-import {Mesh,MeshBasicMaterial} from 'three';
+-import {isDeepStrictEqual as equal} from 'node:util';
+-import {bakeSector} from '../../../web/tw-buildings/city/bake.mjs';
+-import {activeBuffers,hashes} from '../buffers.mjs';
+-import {createDisplayResources} from '../display_resource.mjs';
+-
+-export function check(condition,reason) {
+-  if (!condition) throw Error(reason);
+-}
+-
+-const names = ['position','normal','color','uv','aSem','index','triangle_member'];
+-const bytes = a => Buffer.from(a.buffer,a.byteOffset,a.byteLength);
+-function compare(actual,expected,label) {
+-  check(Object.keys(actual).length===names.length,'BUFFER_COUNT');
+-  for (const name of names) {
+-    const a = actual[name], b = expected[name];
+-    const Type = name==='index'||name==='triangle_member' ? Uint32Array : Float32Array;
+-    check(a instanceof Type && b instanceof Type && a.length && bytes(a).equals(bytes(b)),
+-      label + ':' + name);
+-  }
+-}
+-
+-export function reference({building},lod,rows) {
+-  const baked = bakeSector(building.parts,{owner:building.id,keyColors:building.paletteColors});
+-  try {
+-    baked.apply({macro:lod!=='detail',detail:lod!=='macro'});
+-    const {arrays,members} = activeBuffers(baked);
+-    check(rows.length===members.size,'MEMBER_COUNT');
+-    for (const row of rows) {
+-      const r = members.get(row.memberId);
+-      check(r?.partIndex===row.sourceIndex && r.tier===row.lod &&
+-        r.start===row.start && r.end===row.end,'RANGE_MISMATCH');
+-    }
+-    for (const a of Object.values(arrays)) check(a.every(Number.isFinite),'NON_FINITE');
+-    return arrays;
+-  } finally { baked.geometry.dispose(); }
+-}
+-
+-function display(bridge,id,arrays,ids) {
+-  const resources = createDisplayResources();
+-  try {
+-    const publication = resources.swap({bridge,id,material:new MeshBasicMaterial({vertexColors:true})});
+-    check(publication.ok,publication.reason);
+-    const reader = resources.acquireReader(publication.id);
+-    check(reader.ok,reader.reason);
+-    try {
+-      const sector = reader.read().sector;
+-      const {geometry:g,material} = new Mesh(sector.geometry,sector.material);
+-      const {position,normal,color,uv,aSem,aUv,aCol} = g.attributes;
+-      check(g.drawRange.start===0 && g.drawRange.count===arrays.index.length &&
+-        material.vertexColors && g.index.itemSize===1 &&
+-        [position,normal,color,uv,aSem].every((attr,i)=>attr.itemSize===[3,3,3,2,4][i] && !attr.normalized) &&
+-        color===aCol && uv===aUv && equal(sector.partIds,ids),'DISPLAY_MAPPING');
+-      const draw = {position:position.array,normal:normal.array,color:color.array,uv:uv.array,
+-        aSem:aSem.array,index:g.index.array,triangle_member:sector.triangle_member};
+-      compare(draw,arrays,'DISPLAY');
+-      return hashes(draw);
+-    } finally { reader.release(); }
+-  } finally { resources.dispose(); }
+-}
+-
+-export function read(bridge,record,expected,stage) {
+-  const {id,parts} = record.building;
+-  const {arrays,partIds,hashes:reported} = bridge.readBuffers(id);
+-  compare(arrays,expected,stage);
+-  const computed = hashes(arrays);
+-  check(equal(reported,computed) && equal(partIds,parts.map(p=>p.id)),'READBACK_METADATA');
+-  for (const [faceIndex,owner] of arrays.triangle_member.entries()) {
+-    check(bridge.memberAt(id,{faceIndex})===parts[owner].id,'FACE_OWNER');
+-  }
+-  const sizes = Object.fromEntries(names.map(k=>[k,arrays[k].byteLength]));
+-  return {arrays,summary:{bytes:sizes,sha256:computed,displaySha256:display(bridge,id,arrays,partIds)}};
+-}
+-
+-export function difference(left,right) {
+-  return Object.fromEntries(names.map(k=>{
+-    const a = bytes(left[k]), b = bytes(right[k]);
+-    check(a.length===b.length,'SIZE_DRIFT');
+-    let count = 0;
+-    for (let i=0;i<a.length;i++) if (a[i]!==b[i]) count++;
+-    return [k,count];
+-  }));
+-}
+diff --git b/research/preview/editability_aba/test.mjs a/research/preview/editability_aba/test.mjs
+deleted file mode 100644
+index 4541226e7dc012b6746a20c84e1138df7183423a..0000000000000000000000000000000000000000
+--- b/research/preview/editability_aba/test.mjs
++++ /dev/null
+@@ -1,218 +0,0 @@
+-import assert from 'node:assert/strict';
+-import {createHash} from 'node:crypto';
+-import {REVISION} from 'three';
+-import {bakeSector} from '../../../web/tw-buildings/city/bake.mjs';
+-import {createPreview,plannedRecipe} from '../preview.mjs';
+-import {describeFace,runABA} from './editability_aba.mjs';
+-import {faultRunner} from './faults.mjs';
+-
+-const clock = performance.now(), cpu = process.cpuUsage();
+-const cases = {P:new Set(),N:new Set(),JP:new Set(),JN:new Set()};
+-function test(group,name,fn) {
+-  fn();
+-  if (!cases[group].has(name)) console.log(group,name);
+-  cases[group].add(name);
+-}
+-const sha = a => createHash('sha256').update(a).digest('hex');
+-const colors = [[0.1,0.7,0.3],[0.9,0.23,0.4]];
+-const plan = [11,1,0,'all'], choice = describeFace(...plan,3);
+-const args = [...plan,choice,...colors];
+-
+-function exercise(seed,count,index,lod,face,rgb) {
+-  const input = [seed,count,index,lod];
+-  const selection = describeFace(...input,face);
+-  const result = runABA(...input,selection,...rgb);
+-  const {recipe,stages,changedBytesA1B:delta,changedBytesA1A2:restored} = result;
+-  assert.equal(result.status,'STATIC_COLOR_ABA_OK');
+-  const [a,b,c] = stages;
+-  test('P','ordered three stages with distinct generations',()=>{
+-    assert.deepEqual(stages.map(x=>x.stage),['A1','B','A2']);
+-    assert.equal(new Set(stages.map(x=>x.generation)).size,3);
+-  });
+-  test('P','each stage writes from the same pristine base',()=>{
+-    for (const s of stages) {
+-      assert.deepEqual(s.before,a.before);
+-      assert.deepEqual(s.receipt.before,a.receipt.before);
+-      assert.equal(s.receipt.status,'APPLIED');
+-      assert.equal(s.rev,2);
+-      assert.equal(s.version,1);
+-    }
+-  });
+-  test('P','B changes display color only',()=>{
+-    assert.ok(delta.color>0);
+-    assert.deepEqual(Object.keys(delta).filter(k=>delta[k]),['color']);
+-    assert.notEqual(a.after.sha256.color,b.after.sha256.color);
+-  });
+-  test('P','A2 reproduces all seven outputs',()=>{
+-    assert.equal(Object.keys(restored).length,7);
+-    assert.ok(Object.values(restored).every(n=>n===0));
+-    assert.deepEqual(c.after,a.after);
+-  });
+-  test('P','explicit selection retains source index, role, range and tier',()=>{
+-    for (const s of stages) {
+-      assert.deepEqual(s.location,a.location);
+-      assert.deepEqual(JSON.parse(selection),[...input,face,recipe.lotId,s.location.memberId,
+-        s.location.role,s.location.lod,s.sourceIndex,s.start,s.end]);
+-    }
+-  });
+-  test('P','exact requested RGB rounded once to Float32',()=>{
+-    for (const [i,s] of stages.entries()) {
+-      assert.deepEqual(s.actual,rgb[i%2].map(Math.fround));
+-      assert.deepEqual(s.receipt.value,rgb[i%2]);
+-    }
+-  });
+-  test('JP','Three publication reads back all arrays before and after',()=>{
+-    assert.equal(result.three,'180');
+-    for (const s of stages) for (const copy of [s.before,s.after]) {
+-      assert.deepEqual(copy.displaySha256,copy.sha256);
+-    }
+-  });
+-  test('JP','new local command ledger binds a distinct live address',()=>{
+-    assert.equal(new Set(stages.map(s=>s.receipt.address)).size,3);
+-    for (const s of stages) assert.equal(s.receipt.baseRev,1);
+-  });
+-  test('JN','previous live keys rejected by lookup and submit',()=>{
+-    for (const s of [b,c]) assert.deepEqual(s.rejected.A1,['FOREIGN_KEY','INVALID_TARGET']);
+-    assert.deepEqual(c.rejected.B,c.rejected.A1);
+-  });
+-
+-  // Independent oracle using direct tier lists, no runner comparison helpers.
+-  const preview = createPreview();
+-  const saved = plannedRecipe(...input.slice(0,3));
+-  const {bridge} = preview.load(saved.json,lod), id = recipe.lotId;
+-  const record = bridge.getHost(id).current;
+-  const {building} = record;
+-  const ref = bakeSector(building.parts,{owner:id,keyColors:building.paletteColors});
+-  try {
+-    const tiers = lod==='all' ? ['macro','detail'] : [lod];
+-    const indices = new Uint32Array(tiers.flatMap(t=>ref.lists[t]));
+-    const owner = new Uint32Array(indices.length/3);
+-    let base = 0;
+-    for (const tier of tiers) {
+-      for (const [i,r] of ref.ranges.entries()) if (r.tier===tier) owner.fill(i,(base+r.start)/3,(base+r.end)/3);
+-      base += ref.lists[tier].length;
+-    }
+-    const r = ref.ranges[owner[face]];
+-    const vertices = new Set(ref.lists[r.tier].slice(r.start,r.end));
+-    const before = bridge.readBuffers(id).arrays;
+-    test('JP','saved recipe and real HOST tags identify the selected hit',()=>{
+-      assert.deepEqual(recipe,saved.recipe);
+-      const tag = record.tags[owner[face]];
+-      assert.equal(tag.owner,id);
+-      assert.equal(tag.memberId,bridge.memberAt(id,{faceIndex:face}));
+-      assert.equal(tag.memberId,a.location.memberId);
+-      assert.equal(tag.role,a.location.role);
+-      assert.equal(tag.lod,a.location.lod);
+-    });
+-    test('JP','direct tier lists reconstruct active index and every triangle owner',()=>{
+-      assert.equal(sha(indices),a.after.sha256.index);
+-      assert.equal(sha(owner),a.after.sha256.triangle_member);
+-      assert.equal(a.triangles,owner.length);
+-    });
+-    test('P','full attribute lengths including vertices hidden by LOD',()=>{
+-      for (const [k,v] of Object.entries(before)) {
+-        assert.equal(a.before.bytes[k],v.byteLength);
+-        assert.equal(a.before.sha256[k],sha(v));
+-        for (const s of stages) assert.equal(s.after.bytes[k],v.byteLength);
+-      }
+-      assert.equal(a.after.bytes.color,ref.geometry.attributes.aCol.array.byteLength);
+-    });
+-    test('JP','non-color attributes match independent bakeSector storage',()=>{
+-      const g = ref.geometry.attributes;
+-      for (const [k,attr] of Object.entries({position:g.position,normal:g.normal,uv:g.aUv,aSem:g.aSem})) {
+-        for (const s of stages) assert.equal(sha(attr.array),s.after.sha256[k]);
+-      }
+-    });
+-    test('JP','actual tier vertex set and preservation of every unselected component',()=>{
+-      for (const [i,s] of stages.entries()) {
+-        const expected = ref.geometry.attributes.aCol.array.slice();
+-        for (const v of vertices) expected.set(rgb[i%2],v*3);
+-        assert.equal(s.updatedVertices,vertices.size);
+-        assert.equal(sha(expected),s.after.sha256.color);
+-      }
+-    });
+-    test('P','changed byte counts from independent typed views',()=>{
+-      const raw = rgb.map(value=>new Uint8Array(new Float32Array(value).buffer));
+-      assert.equal(delta.color,vertices.size*raw[0].filter((v,i)=>v!==raw[1][i]).length);
+-    });
+-    test('JP','LOD-local offsets exclude hidden tiers and offset combined detail once',()=>{
+-      const offset = lod==='all' && r.tier==='detail' ? ref.lists.macro.length : 0;
+-      assert.deepEqual([a.start,a.end],[offset+r.start,offset+r.end]);
+-      assert.equal(a.rangeCount,ref.ranges.filter(r=>tiers.includes(r.tier)).length);
+-    });
+-    if (index>0) test('P','non-first district lot and endpoint RGB',()=>{
+-      assert.notEqual(id,plannedRecipe(seed,count).recipe.lotId);
+-      assert.deepEqual(a.actual,[0,1,0]);
+-    });
+-  } finally { ref.geometry.dispose(); preview.dispose(); }
+-  console.log(JSON.stringify(result));
+-}
+-
+-assert.equal(REVISION,'180');
+-for (const seed of [11,17,23]) for (const lod of ['all','macro','detail']) {
+-  exercise(seed,1,0,lod,lod==='all'?171:11,colors);
+-}
+-exercise(31,2,1,'all',0,[[0,1,0],[1,0,1]]);
+-exercise(11,1,0,'all',2461,colors);
+-
+-function reject(group,name,fn,reason) {
+-  test(group,name,()=>assert.throws(fn,{message:reason}));
+-}
+-const bad = (name,params,reason)=>reject('N',name,()=>runABA(...params),reason);
+-bad('extra capture token',[...args,'second'],'EXPECTED_PLAN_PICK_AND_COLORS');
+-bad('hash object instead of pick',[...plan,{sha256:'abc'},...colors],'EXPECTED_PLAN_PICK_AND_COLORS');
+-bad('unsupported view',[11,1,0,'hidden',choice,...colors],'INVALID_LOD');
+-bad('invalid lot index',[11,1,1,'all',choice,...colors],'INVALID_PLAN_OR_FACE');
+-bad('invalid seed',[0,1,0,'all',choice,...colors],'INVALID_PLAN_OR_FACE');
+-bad('unselected face',[...plan,choice.replace(',3,',',9999999,'),...colors],'INVALID_FACE');
+-bad('fake role',[...plan,choice.replace('cladding','glass'),...colors],'SELECTION_MISMATCH');
+-bad('same-name wrong tier',[...plan,choice.replace('macro','detail'),...colors],'SELECTION_MISMATCH');
+-bad('range relabelled',[...plan,choice.replace(',36]',',33]'),...colors],'SELECTION_MISMATCH');
+-bad('extra field in RGB',[...args.slice(0,5),Object.assign([...colors[0]],{field:'height'}),colors[1]],'INVALID_RGB');
+-bad('negative zero',[...args.slice(0,5),[0,-0,0],colors[1]],'INVALID_RGB');
+-bad('NaN in B',[...args.slice(0,6),[1,NaN,1]],'INVALID_RGB');
+-bad('out of gamut',[...args.slice(0,5),[2,0,0],colors[1]],'INVALID_RGB');
+-bad('no B difference after Float32 rounding',[...args.slice(0,6),[0.1+1e-12,0.7,0.3]],'INVALID_B_DELTA');
+-const getter = [0,0,0];
+-Object.defineProperty(getter,1,{get(){throw Error('getter executed');}});
+-bad('accessor not invoked',[...args.slice(0,5),getter,colors[1]],'INVALID_RGB');
+-
+-const p = createPreview(), other = createPreview();
+-try {
+-  const {bridge,recipe:{lotId:id}} = p.load(plannedRecipe(11).json);
+-  const b = other.load(plannedRecipe(17).json).bridge;
+-  const host = bridge.getHost(id), record = host.current;
+-  const old = bridge.localEdits(id,record), target = old.source.memberAt(3);
+-  const copy = {building:structuredClone(record.building),arrays:structuredClone(bridge.readBuffers(id)),
+-    captureId:'second',captureToken:'different'};
+-  reject('JN','real copied A2 and changed token are not inputs',()=>runABA({
+-    A1:record,B:b.getRecord(id),A2:copy}),'EXPECTED_PLAN_PICK_AND_COLORS');
+-  assert.equal(bridge.memberAt(id,{faceIndex:3}),b.memberAt(id,{faceIndex:3}));
+-  reject('JN','different real seed with same named hit',()=>runABA(17,...args.slice(1)),'SELECTION_MISMATCH');
+-  const original = [...bridge.readBuffers(id).arrays.color.slice(0,3)];
+-  reject('JN','B command equals original color',()=>runABA(...args.slice(0,6),original),'NO_WRITE:B');
+-  const cmd = {cmdId:'test',target,field:'color',intent:'exact',baseRev:1,value:colors[0]};
+-  host.edit({mode:'set_floors',floors:3});
+-  const restored = host.edit(null);
+-  const next = bridge.previewCurrent(id,restored);
+-  const edits = next.localEdits(id,restored);
+-  test('JN','wrong generation on a live HOST after restore',()=>{
+-    assert.equal(old.submit(cmd).code,'STALE_SOURCE');
+-    assert.equal(edits.submit(cmd).code,'INVALID_TARGET');
+-    assert.equal(edits.submit({...cmd,target:{...edits.source.memberAt(3),address:target.address}}).code,'INVALID_TARGET');
+-    assert.equal(edits.state().receipts.length,0);
+-  });
+-} finally { p.dispose(); other.dispose(); }
+-
+-const inject = await faultRunner();
+-assert.equal(inject('control',...args).status,'STATIC_COLOR_ABA_OK');
+-for (const k of ['index','position','normal','color','uv','aSem','triangle_member']) {
+-  reject('JN','damaged real A2 readback with recomputed digest '+k,()=>inject(k,...args),'A2.after:'+k);
+-}
+-reject('JN','interior face lies about its owner',()=>inject('face',...args),'FACE_OWNER');
+-reject('JN','additional unselected B vertex',()=>inject('unselected',...args),'B.after:color');
+-reject('JN','publication differs from bridge',()=>inject('display',...args),'DISPLAY:color');
+-const counts = Object.fromEntries(Object.entries(cases).map(([k,v])=>[k,v.size]));
+-assert.ok(counts.P>=8 && counts.N>=12 && counts.JP>=6 && counts.JN>=8);
+-console.log('PASS',JSON.stringify({counts,node:process.version,three:REVISION,
+-  cpuUs:process.cpuUsage(cpu),wallMs:performance.now()-clock}));
