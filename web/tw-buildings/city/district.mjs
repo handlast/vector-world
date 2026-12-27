@@ -3,6 +3,7 @@
 // Lots are ordered outward from the central intersection so count=1 / 10 / 30 slices are
 // strictly nested from the same camera viewpoint.
 import { hash32, mulberry32 } from '../finish/rng.mjs';
+import { checkArt } from './art.mjs';
 
 export const ROAD_Y = 0.0;
 export const SIDEWALK_H = 0.16;
@@ -98,7 +99,14 @@ export const MAX_BUILDINGS = RAW_LOTS.length; // 30
 
 // Build deterministic district plan for `seed` and active building `count` (1..30).
 // Classify the full plan once per seed, then slice; all 5 archetypes are present at count 10 and above.
-export function planDistrict(seed = 11, count = 30) {
+export function checkDistrictArt(art, seed, count) {
+  checkArt(art);
+  if (art !== 'stock' && (!Number.isSafeInteger(seed) || !Number.isInteger(count) || count < 1 || count > MAX_BUILDINGS))
+    throw new RangeError('terrace needs a safe integer seed and 1..30 lots');
+}
+
+export function planDistrict(seed = 11, count = 30, art = 'stock') {
+  checkDistrictArt(art, seed, count);
   const clamped = Math.max(1, Math.min(MAX_BUILDINGS, Math.round(count)));
   const rnd = mulberry32(hash32(`tokyo-district:${seed}`));
   const sorted = [...RAW_LOTS].sort((a, b) => a.priority - b.priority);
@@ -125,6 +133,7 @@ export function planDistrict(seed = 11, count = 30) {
     const lotDepth = rot90 ? worldW : worldD;
 
     return {
+      ...(art === 'stock' ? {} : { art }),
       index: idx,
       id: raw.id,
       block: raw.block,
@@ -176,6 +185,7 @@ export function planDistrict(seed = 11, count = 30) {
 
   return {
     seed,
+    ...(art === 'stock' ? {} : { art }),
     count: clamped,
     maxCount: MAX_BUILDINGS,
     lots: activeLots,

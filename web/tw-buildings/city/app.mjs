@@ -7,6 +7,7 @@ import { CityFramePerf } from './perf.mjs';
 import { sha256Hex } from '../finish/rng.mjs';
 import { FEATURES, parseOff, flagString, parseDistrictParams } from './flags.mjs';
 import { CITY_PRESETS, CITY_PRESET_KEYS } from './light.mjs';
+import { checkDistrictArt } from './district.mjs';
 import { createCity } from './render.mjs';
 
 // Install WebGL2 upload meter + GL object lifecycle tracker BEFORE creating the WebGL context.
@@ -66,6 +67,9 @@ export const CAM_PRESETS = {
 };
 
 async function start() {
+  const { count: initCount, seed: initSeed } = parseDistrictParams(params);
+  const art = params.get('art') ?? 'stock';
+  checkDistrictArt(art, initSeed, initCount);
   const canvas = document.querySelector('canvas');
   const gpu = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   gpu.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
@@ -76,13 +80,13 @@ async function start() {
   orb.enableDamping = false;
   const perf = new CityFramePerf(gpu);
 
-  const { count: initCount, seed: initSeed } = parseDistrictParams(params);
   const initPreset = CITY_PRESET_KEYS.includes(params.get('preset')) ? params.get('preset') : 'night';
   const initCam = Object.hasOwn(CAM_PRESETS, params.get('cam')) ? params.get('cam') : 'hero';
 
   const S = {
     count: initCount,
     seed: initSeed,
+    art,
     preset: initPreset,
     camName: initCam,
     on: parseOff(location.search),
@@ -156,7 +160,7 @@ async function start() {
       city = null;
     }
     meter.mark();
-    city = createCity({ seed: S.seed, count: S.count, on: S.on, presetKey: S.preset });
+    city = createCity({ art: S.art, seed: S.seed, count: S.count, on: S.on, presetKey: S.preset });
     scene.add(city.group);
     const buildMs = performance.now() - t0;
     // First-draw CPU wall time includes city.update, submission and any synchronous driver work.
@@ -360,12 +364,15 @@ async function start() {
   window.__city = {
     S, THREE, gpu, cam, orb, perf, meter, resMeter,
     state: () => ({
-      count: S.count, seed: S.seed, preset: S.preset, cam: S.camName,
+      art: S.art, count: S.count, seed: S.seed, preset: S.preset, cam: S.camName,
       off: flagString(S.on), size, camera: cam.position.toArray(), target: orb.target.toArray(),
       frozenT: S.frozenT,
     }),
     async set(o = {}) {
-      let needRebuild = false;
+      const nextArt = o.art === undefined ? S.art : o.art;
+      checkDistrictArt(nextArt, o.seed === undefined ? S.seed : o.seed, o.count === undefined ? S.count : o.count);
+      let needRebuild = nextArt !== S.art;
+      S.art = nextArt;
       if (o.size) { params.set('fixed', `${o.size[0]}x${o.size[1]}`); resize(); }
       if (o.frozenT !== undefined) S.frozenT = o.frozenT;
       if (o.animate !== undefined) { S.animate = o.animate; el('anim').checked = o.animate; }

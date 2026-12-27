@@ -4,6 +4,7 @@
 //   - Shared instanced prop transforms (streetlights, traffic signals, street trees, left-hand Tokyo vehicles/taxis,
 //     vending machines, corner bollards/guardrails)
 //   - Semantic street emitters (streetlight pools, vehicle headlights/taillights, vending machine glow)
+import { crossTreeX } from './art.mjs';
 import { hash32, mulberry32 } from '../finish/rng.mjs';
 import { DISTRICT, ROAD_Y, SIDEWALK_H } from './district.mjs';
 
@@ -219,8 +220,8 @@ export function buildStreetscape(district, seed = 11) {
     addTree(D.aveRoadHalfW + 1.55, z);
   }
   for (const x of [-34, -19.5, 19.5, 34]) {
-    addTree(x, -D.crossRoadHalfW - 1.35);
-    addTree(x, D.crossRoadHalfW + 1.35);
+    for (const z of [-D.crossRoadHalfW - 1.35, D.crossRoadHalfW + 1.35])
+      addTree(crossTreeX(district, x, z), z);
   }
 
   // ---- 7. CORNER PEDESTRIAN GUARDRAILS / BOLLARDS ----

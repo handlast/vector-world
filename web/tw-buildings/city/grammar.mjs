@@ -2,6 +2,7 @@
 // Generates 5 distinct urban archetypes (office, curtain_wall, mansion, shopfront, department)
 // strictly from real 3D vector members, lot dimensions, and deterministic seeds — zero per-building
 // special cases and zero texture-faked windows/doors.
+import { checkArt, terraceBays, terraceSpec } from './art.mjs';
 import { hash32, mulberry32 } from '../finish/rng.mjs';
 import { TOKYO_PALETTES, TOKYO_SIGN_ACCENTS } from './palette.mjs';
 
@@ -184,7 +185,7 @@ export function deriveBuildingSpec(lot, seed) {
     pick(TOKYO_SIGN_ACCENTS, rnd),
   ];
 
-  return {
+  const source = {
     archetype: arch,
     floors,
     groundH,
@@ -219,6 +220,7 @@ export function deriveBuildingSpec(lot, seed) {
     coolingCount: arch === 'office' || arch === 'curtain_wall' || arch === 'department' ? rint(1, 2, rnd) : 0,
     awningColor: pal.awning ?? pick([0x8c2e28, 0x244c63, 0x32523d, 0x5c4232], rnd),
   };
+  return checkArt(lot.art) === 'terrace' ? terraceSpec(lot, source) : source;
 }
 
 // Generate all real 3D vector parts, shared instance anchors, massing occluders, and semantic light emitters for ONE building.
@@ -234,6 +236,8 @@ export function generateBuilding(lot, seed) {
   const occluders = [];
   const push = (p) => { if (p) parts.push(p); };
 
+  const { variant } = spec;
+  const gallery = variant === 'department';
   const sideCorner = cornerSideFace(yaw, lot.cornerYaw);
   const halfW = spec.w * 0.5;
   const halfD = spec.d * 0.5;
@@ -328,12 +332,14 @@ export function generateBuilding(lot, seed) {
     const isPrimary = face === 'front' || face === sideCorner;
     const isRear = face === 'back';
     const span = (face === 'front' || face === 'back') ? hw * 2 : hd * 2;
-    const cornerPierW = Math.max(0.42, Math.min(0.85, span * 0.055));
-    const innerSpan = Math.max(1.2, span - cornerPierW * 2);
     const bayTarget = isPrimary ? spec.bayW : spec.bayW * 1.25;
-    const nBays = Math.max(isPrimary ? 2 : 1, Math.round(innerSpan / bayTarget));
-    const bayStep = innerSpan / nBays;
-    const pierW = clamp(bayStep * spec.pierFrac, 0.24, 0.95);
+    const layout = variant && terraceBays(span, bayTarget, gallery || variant === 'office');
+    const cornerPierW = layout ? layout.end : Math.max(0.42, Math.min(0.85, span * 0.055));
+    const innerSpan = Math.max(1.2, span - cornerPierW * 2);
+    const nBays = layout ? layout.count : Math.max(isPrimary ? 2 : 1, Math.round(innerSpan / bayTarget));
+    const bayStep = layout ? layout.step : innerSpan / nBays;
+    const pierW = layout ? layout.pier : clamp(bayStep * spec.pierFrac, 0.24, 0.95);
+    const edgeGap = layout ? 0 : .04;
     const tierY0 = floorY0(fStart);
     const tierY1 = floorY0(fEnd);
 
@@ -344,6 +350,36 @@ export function generateBuilding(lot, seed) {
       -span * 0.5, -span * 0.5 + cornerPierW, tierY0, tierY1, -coreInset, 0, 'macro'));
     push(makeFaceBox(origin, yaw, hw, hd, face, `${lot.id}/${tierName}/${face}/cornerR`, cpRole, cpCol,
       span * 0.5 - cornerPierW, span * 0.5, tierY0, tierY1, -coreInset, 0, 'macro'));
+
+    // Carry full-height paired stone piers across the office spandrels.
+    // Main members stay visible at distance, brass insets are near detail.
+    const belt = (id, y, thickness, reach, color, lod = 'macro') => {
+      const edge = span / 2;
+      push(makeFaceBox(origin, yaw, hw, hd, face, lot.id + '/' + tierName + '/' + face + '/' + id,
+        'metal', color, -edge, edge, y, y + thickness, 0, reach, lod));
+    };
+    if (isPrimary && variant === 'office') {
+      const startY = tierName === 'main' ? floorY0(1) : tierY0;
+      for (let i = 1; i < nBays; i++) {
+        const u = -innerSpan / 2 + i * bayStep;
+        for (const side of [-1, 1]) {
+          const axis = u + side * pierW * .265;
+          const radius = pierW * .165;
+          push(makeFaceBox(origin, yaw, hw, hd, face,
+            lot.id + '/' + tierName + '/' + face + '/rib' + i + '/' + side,
+            'precast', spec.pal.wall, axis - radius, axis + radius, startY, tierY1,
+            0, i % 2 ? .49 : .34, 'macro'));
+        }
+      }
+    }
+    if (isPrimary && variant === 'shopfront') {
+      belt('eave', tierY1 - .18, .18, .62, spec.pal.metal);
+      belt('eaveLip', tierY1, .065, .67, spec.pal.lobby, 'detail');
+    }
+    if (gallery && isPrimary) {
+      belt('cornice', tierY1 - .3, .3, .68, spec.pal.spandrel);
+      belt('drip', tierY1, .09, .73, spec.pal.metal, 'detail');
+    }
 
     for (let f = fStart; f < fEnd; f++) {
       const y0 = floorY0(f);
@@ -371,7 +407,7 @@ export function generateBuilding(lot, seed) {
           const uL = -innerSpan * 0.5 + b * bayStep;
           const uR = uL + bayStep;
           const uC = (uL + uR) * 0.5;
-          const colW = Math.max(0.28, pierW * 0.92);
+          const colW = layout ? pierW : Math.max(0.28, pierW * 0.92);
 
           // Structural ground-floor column between bays
           if (b > 0) {
@@ -379,8 +415,8 @@ export function generateBuilding(lot, seed) {
               uL - colW * 0.5, uL + colW * 0.5, y0, y1 - lintelH, -coreInset, 0.02, 'macro'));
           }
 
-          const gL = uL + (b === 0 ? 0.04 : colW * 0.5);
-          const gR = uR - (b === nBays - 1 ? 0.04 : colW * 0.5);
+          const gL = uL + (b === 0 ? edgeGap : colW * 0.5);
+          const gR = uR - (b === nBays - 1 ? edgeGap : colW * 0.5);
           if (gR - gL < 0.5) continue;
 
           if (isPrimary) {
@@ -417,7 +453,8 @@ export function generateBuilding(lot, seed) {
               const canopyD = spec.archetype === 'department' || spec.archetype === 'curtain_wall' ? 1.45 : 1.05;
               const canopyY = y1 - lintelH + 0.05;
               push(makeFaceBox(origin, yaw, hw, hd, face, `${lot.id}/gf/${face}/canopy`, 'metal', spec.pal.metal,
-                Math.max(-innerSpan * 0.5, gL - 0.35), Math.min(innerSpan * 0.5, gR + 0.35),
+                gallery ? -innerSpan / 2 : Math.max(-innerSpan * 0.5, gL - 0.35),
+                gallery ? innerSpan / 2 : Math.min(innerSpan * 0.5, gR + 0.35),
                 canopyY, canopyY + 0.16, -0.05, canopyD, 'macro'));
 
               // Warm cedar wood soffit underside for mansion / department / boutique entries
@@ -457,10 +494,11 @@ export function generateBuilding(lot, seed) {
         // Illuminated horizontal fascia signboard above ground floor on commercial/office facades
         if (isPrimary && spec.fasciaSign) {
           const signH = spec.archetype === 'department' ? 0.72 : 0.52;
-          const signW = Math.min(innerSpan * 0.86, Math.max(2.6, innerSpan - 0.8));
+          const signW = variant ? innerSpan * (gallery ? .37 : .54) : Math.min(innerSpan * 0.86, Math.max(2.6, innerSpan - 0.8));
           const signCol = spec.signColors[0];
-          const sY0 = y1 - lintelH + 0.14;
-          const sY1 = Math.min(y1 + 0.18, sY0 + signH);
+          const sY0 = y1 - lintelH + (variant ? .29 : .14);
+          // Reserve the 4 cm housing lip on the solid header, including short shops.
+          const sY1 = Math.min(variant ? y1 - .04 : y1 + .18, sY0 + signH);
           // Real 3D dark metal signboard housing + recessed emissive sign face
           push(makeFaceBox(origin, yaw, hw, hd, face, `${lot.id}/gf/${face}/signBox`, 'frame', 0x262b32,
             -signW * 0.5, signW * 0.5, sY0 - 0.04, sY1 + 0.04, -0.02, 0.18, 'macro'));
@@ -478,8 +516,9 @@ export function generateBuilding(lot, seed) {
       const winY0 = y0 + sillH;
       const winY1 = y1 - headH;
 
-      const spRole = spec.archetype === 'curtain_wall' ? 'spandrel' : spec.wallRole;
-      const spCol = spec.archetype === 'curtain_wall' ? spec.pal.spandrel : spec.pal.wall;
+      const darkBand = variant === 'office' || spec.archetype === 'curtain_wall';
+      const spRole = darkBand ? 'spandrel' : spec.wallRole;
+      const spCol = darkBand ? spec.pal.spandrel : spec.pal.wall;
 
       // Continuous horizontal spandrel bands (bottom sill band + top lintel band)
       push(makeFaceBox(origin, yaw, hw, hd, face, `${lot.id}/${tierName}/f${f}/${face}/spB`, spRole, spCol,
@@ -487,8 +526,14 @@ export function generateBuilding(lot, seed) {
       push(makeFaceBox(origin, yaw, hw, hd, face, `${lot.id}/${tierName}/f${f}/${face}/spT`, spRole, spCol,
         -innerSpan * 0.5, innerSpan * 0.5, winY1, y1, -coreInset, 0, 'macro'));
 
+      if (gallery && isPrimary) {
+        // Alternating deep porcelain shelves over a finer bronze reveal.
+        const reach = f % 2 ? .72 : .46;
+        belt('shelf' + f, y0 + .15, .22, reach, spec.pal.spandrel);
+        belt('reveal' + f, y0 + .37, .06, reach + .025, spec.pal.metal, 'detail');
+      }
       // Horizontal projecting slab eyebrow / transom band on curtain_wall & department
-      if (isPrimary && (spec.archetype === 'curtain_wall' || spec.archetype === 'department')) {
+      if (!gallery && isPrimary && (spec.archetype === 'curtain_wall' || spec.archetype === 'department')) {
         push(makeFaceBox(origin, yaw, hw, hd, face, `${lot.id}/${tierName}/f${f}/${face}/band`, 'metal', spec.pal.metal,
           -span * 0.5, span * 0.5, y0 - 0.06, y0 + 0.14, -0.02, spec.finDepth * 0.72, 'detail'));
       }
@@ -508,8 +553,8 @@ export function generateBuilding(lot, seed) {
             uL - pierW * 0.5, uL + pierW * 0.5, winY0, winY1, -coreInset, 0, 'macro'));
         }
 
-        const wL = uL + (b === 0 ? 0.04 : pierW * 0.5);
-        const wR = uR - (b === nBays - 1 ? 0.04 : pierW * 0.5);
+        const wL = uL + (b === 0 ? edgeGap : pierW * 0.5);
+        const wR = uR - (b === nBays - 1 ? edgeGap : pierW * 0.5);
         if (wR - wL < 0.45) continue;
 
         // Rear non-street faces have fewer, smaller service windows (authentic urban infill!)
@@ -523,7 +568,11 @@ export function generateBuilding(lot, seed) {
         const cellHash = hash32(`${seed}:${lot.id}:${face}:${f}:${b}`) / 4294967296;
         const cellHash2 = hash32(`${seed}:${lot.id}:${face}:${f}:${b}:t`) / 4294967296;
         const litProb = clamp(spec.baseLitProb * floorAct * (isPrimary ? 1.0 : 0.55), 0.05, 0.92);
-        const isLit = cellHash < litProb;
+        // Share occupancy, not pane grain, within a household or a floor.
+        const group = spec.archetype === 'mansion' ? face + '/' + Math.floor(b / 2) : 'storey';
+        const isLit = variant
+          ? hash32([seed, lot.id, f, group].join(':')) / 4294967296 < spec.baseLitProb
+          : cellHash < litProb;
         const litIntensity = isLit ? (0.45 + 0.55 * cellHash2) : 0.0;
         const warmFactor = clamp(spec.warmBias + (cellHash2 - 0.5) * 0.35, 0.05, 0.98);
 
@@ -556,9 +605,19 @@ export function generateBuilding(lot, seed) {
               uL - 0.05, uL + 0.05, y0, y1, -0.02, spec.finDepth, 'detail'));
           }
 
+          // A narrow timber screen on the outer bay leaves a clear shop window.
+          if ((variant === 'shopfront' || variant === 'house') && b === 0) {
+            const width = Math.min(.92, (wR - wL) * .38);
+            for (let i = 0; i < 5; i++) {
+              const u = wL + i * width / 5;
+              push(makeFaceBox(origin, yaw, hw, hd, face,
+                lot.id + '/' + tierName + '/f' + f + '/' + face + '/screen' + i,
+                'wood', 0x995533, u, u + width * .085, winY0, winY1, -.11, .13, 'detail'));
+            }
+          }
           // Real 3D cantilevered balcony for residential mansion & select mixed shopfronts
           if (spec.hasBalcony && (!isRear) && (spec.archetype === 'mansion' || (f >= 2 && b % 2 === 0))) {
-            const bD = spec.balconyD;
+            const bD = spec.balconyD - (variant === 'mansion' && b % 3 === 1 ? .32 : 0);
             const bL = wL - 0.06;
             const bR = wR + 0.06;
             const railH = 1.02;
@@ -650,6 +709,38 @@ export function generateBuilding(lot, seed) {
     for (const face of ['front', 'right', 'left', 'back']) {
       buildFacade(face, topHW, topHD, mainFloors, spec.floors, 'setback');
     }
+  }
+
+  const result = {
+    id: lot.id,
+    block: lot.block,
+    archetype: spec.archetype,
+    spec,
+    parts,
+    instances,
+    emitters,
+    occluders,
+    paletteColors: [spec.pal.wall, spec.pal.spandrel, spec.pal.lobby, spec.pal.metal],
+  };
+
+  // The low residential subtype uses the existing convex-prism baker.
+  // A solid gable plus two overhanging, sloped sheets replaces flat-roof props.
+  if (variant === 'house') {
+    const peak = roofY + spec.gableRise;
+    const prism = (id, role, color, poly, depth) => push({
+      id: lot.id + '/roof/' + id, origin, yaw, role, color, poly, z: [-depth, depth],
+      lod: 'macro', emis: 0, room: 0, seedVal: null,
+    });
+    prism('gable', spec.wallRole, spec.pal.wall,
+      [[-halfW, roofY], [halfW, roofY], [0, peak]], halfD);
+    for (const side of [-1, 1]) {
+      const x = side * (halfW + .32), y = roofY - .32 * spec.gableRise / halfW;
+      const poly = [[0, peak], [x, y], [x, y + .16], [0, peak + .16]];
+      prism(side < 0 ? 'westSlope' : 'eastSlope', 'metal', spec.pal.metal,
+        side < 0 ? poly.reverse() : poly, halfD + .44);
+    }
+    addOccluder(-halfW / 2, halfW / 2, roofY, peak, -halfD, halfD);
+    return result;
   }
 
   // ---- TOP ROOF DECK, PARAPET, ARCHITECTURAL CROWN & ROOFTOP EQUIPMENT ----
@@ -764,15 +855,5 @@ export function generateBuilding(lot, seed) {
     instances.beacons.push({ pos: bPos, yaw: 0, scale: [1, 1, 1], seed: rnd() });
   }
 
-  return {
-    id: lot.id,
-    block: lot.block,
-    archetype: spec.archetype,
-    spec,
-    parts,
-    instances,
-    emitters,
-    occluders,
-    paletteColors: [spec.pal.wall, spec.pal.spandrel, spec.pal.lobby, spec.pal.metal],
-  };
+  return result;
 }

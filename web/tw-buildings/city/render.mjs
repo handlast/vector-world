@@ -40,14 +40,14 @@ function buildCanopyGeometry(canopies) {
   return { geometry: g, instanceCount: n, trisPerInstance, bytes };
 }
 
-export function createCity({ seed = 11, count = 30, on, presetKey = 'night', shadowSize = 1024, aoCell = 1.6, lightFieldSize = 128 } = {}) {
+export function createCity({ seed = 11, count = 30, art = 'stock', on, presetKey = 'night', shadowSize = 1024, aoCell = 1.6, lightFieldSize = 128 } = {}) {
   const tStart = performance.now();
   const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
   const V4 = (x = 0, y = 0, z = 0, w = 0) => new THREE.Vector4(x, y, z, w);
 
   // 1. District lot plan
   let t0 = performance.now();
-  const district = planDistrict(seed, count);
+  const district = planDistrict(seed, count, art);
   const districtMs = performance.now() - t0;
 
   // 2. Parametric building generation (zero single-building special cases)

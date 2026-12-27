@@ -100,6 +100,7 @@ node --test tools/tests/VW-162-art-acceptance.test.mjs
 
 | 需求 | 当前入口/资料 | 避免误用 |
 | --- | --- | --- |
+| ART-GRAMMAR-1 · 可选站前街楼型规则 | [调用与回滚](ART-GRAMMAR-1.md) · [规则](../web/tw-buildings/city/art.mjs) · [联合测试](../web/tests/tw-city-art.test.mjs) | DISPLAY_ONLY，city/?art=terrace，默认 stock。保留五类，低层住宅是公寓子型。无真实室内、碰撞或生产接入。 |
 | 建筑造型、finish 与连续都市街景 | [TW预览](../web/tw-buildings/README.md)、[真实构件预览](../web/tw-buildings/form/README.md)、[finish](../web/tw-buildings/finish/README.md)、[city](../web/tw-buildings/city/README.md) | DISPLAY_ONLY，分别对应 /tw-buildings/、/tw-buildings/form/、/tw-buildings/finish/、/tw-buildings/city/，不是实战入口。 |
 | 都市展示构件ID与移除证据 | [VW-138/143 显示适配](VW-138-143-DISPLAY-ADAPTER.md)、[适配工具](../tools/vw138143_city_adapter.mjs)、[测试](../tools/vw138143_city_adapter.test.mjs) | DISPLAY_ONLY，CPU射线不证明实际像素、碰撞或破口。 |
 | 建筑样板与后端兼容、破碎及支撑 | [VW-140 几何QA](VW-140-independent-geometry-qa.md)、[VW-141独立审查](VW-141-independent-review.md)、[VW-142支撑缓存](VW-142-independent-review.md) | PARTIAL/研究，具体否决和边界见文档。不得把原型变成正式物理合同。 |
