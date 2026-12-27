@@ -16,4 +16,6 @@
 
 | [MANUAL-MATERIAL-1](MANUAL-MATERIAL-1/GUIDE.md) | FREE-BUILD-CLOSURE-1 eabd017d | 7e02c24b48376f7598e14915a367cdd7053a0d01 | 34/34＋12/12真材质厚度、659输入白名单修复；静态工具，UI/GPU/生产待验 |
 
+| [EDITOR-GESTURE-1](EDITOR-GESTURE-1/GUIDE.md) | c24d267 | 9731d18792a7de5854c3ac6cb8c0bbd26fa9fe6d | 76/76＋真实软件WebGL程序鼠标、DPR2额外3项，矩形构件宽高厚度水平编辑与撤销；包含前置，真人/触控/原生GPU/生产未验 |
+
 各包内 SHA256SUMS 为本归档实际文件的校验清单；文档提供真实复跑、边界、原结论与回退步骤。原始内部日志不公开。所有文件仅为虚构游戏通用建筑显示/编辑用途。
