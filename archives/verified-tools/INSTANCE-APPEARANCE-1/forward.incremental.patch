@@ -1,0 +1,526 @@
+diff --git a/docs/RESEARCH_TOOL_INDEX.md b/docs/RESEARCH_TOOL_INDEX.md
+index 3707a22272e494338d9264c755c32be552a1e4e9..98916719de3863c82053e1662491ea1c685daf5b 100644
+--- a/docs/RESEARCH_TOOL_INDEX.md
++++ b/docs/RESEARCH_TOOL_INDEX.md
+@@ -108,6 +108,7 @@ node --test tools/tests/VW-162-art-acceptance.test.mjs
+ | 需求 | 当前入口/资料 | 避免误用 |
+ | --- | --- | --- |
+ | 建筑造型、finish 与连续都市街景 | [TW预览](../web/tw-buildings/README.md)、[真实构件预览](../web/tw-buildings/form/README.md)、[finish](../web/tw-buildings/finish/README.md)、[city](../web/tw-buildings/city/README.md) | DISPLAY_ONLY，分别对应 /tw-buildings/、/tw-buildings/form/、/tw-buildings/finish/、/tw-buildings/city/，不是实战入口。 |
++| VW-568 同源静态配色对照 | [独立实例](../research/preview/instance_appearance/instance.mjs) · [离线复验](../research/preview/instance_appearance/test.mjs) | DISPLAY_ONLY 候选，前置索引树 `5eeaca23`。仓根执行 `node --no-warnings --loader ./tools/vw138_three_loader.mjs research/preview/instance_appearance/test.mjs`。HOST_CURRENT 子视图用 B 组编辑，独立 CPU Mesh 快照与七缓冲，关闭实例后仍须归还借阅。底模共享、同帧像素、GPU、实战 WAIT。整片逆补丁回退。 |
+ | 都市展示构件ID与移除证据 | [VW-138/143 显示适配](VW-138-143-DISPLAY-ADAPTER.md)、[适配工具](../tools/vw138143_city_adapter.mjs)、[测试](../tools/vw138143_city_adapter.test.mjs) | DISPLAY_ONLY，CPU射线不证明实际像素、碰撞或破口。 |
+ | 建筑样板与后端兼容、破碎及支撑 | [VW-140 几何QA](VW-140-independent-geometry-qa.md)、[VW-141独立审查](VW-141-independent-review.md)、[VW-142支撑缓存](VW-142-independent-review.md) | PARTIAL/研究，具体否决和边界见文档。不得把原型变成正式物理合同。 |
+ | 实战正式房间与家具 | [Ward室内构建](../engine/ward_interiors.py)、[家具规划](../engine/room_furniture_planner.py)、[空间索引](../engine/spatial_cells.py)、[VW-144试用说明](VW-144-live-furniture.md) | RUNTIME；家具试验由独立服务器环境变量控制，读说明核实当下默认状态。预览房子不等于房间可进入。 |
+diff --git a/research/preview/instance_appearance/instance.mjs b/research/preview/instance_appearance/instance.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..15352f99a6586ef7f9d114e2919f53cbc34984cf
+--- /dev/null
++++ b/research/preview/instance_appearance/instance.mjs
+@@ -0,0 +1,110 @@
++// VW-568. Each instance uses a fresh HOST child. Each loan owns an independent
++// display copy. The mutable Mesh is never an input to a color command.
++import {Mesh,MeshBasicMaterial} from 'three';
++import {isDeepStrictEqual} from 'node:util';
++import {isMemberBridge} from '../vw573_member_bridge/member_bridge.mjs';
++import {createDisplayResources} from '../display_resource.mjs';
++import {hashes} from '../buffers.mjs';
++import {openVariants} from '../variant_role/variants.mjs';
++
++function inspect(sector,state,expected) {
++  const {geometry:g,material,triangle_member,partIds} = sector;
++  const mesh = new Mesh(g,material);
++  const {position,normal,color,uv,aSem} = g.attributes;
++  const attributes = [position,normal,color,uv,aSem,g.index];
++  const arrays = {position:position.array,normal:normal.array,color:color.array,
++    uv:uv.array,aSem:aSem.array,index:g.index.array,triangle_member};
++  const storage = Object.values(arrays);
++  const view = Object.freeze({mesh,state,triangle_member,partIds:Object.freeze(partIds)});
++  let invalid = false;
++  const invalidate = ()=>{ invalid = true; };
++  g.addEventListener('dispose',invalidate);
++  material.addEventListener('dispose',invalidate);
++
++  function read() {
++    const a = g.attributes;
++    const live = [a.position,a.normal,a.color,a.uv,a.aSem,g.index];
++    if (invalid || mesh.geometry!==g || mesh.material!==material ||
++        !material.vertexColors || material.version!==0 || material.map!==null ||
++        !material.color.toArray().every(v=>v===1) ||
++        a.aCol!==color || a.aUv!==uv || Object.keys(a).length!==7 ||
++        g.drawRange.start!==0 || g.drawRange.count!==arrays.index.length ||
++        live.some((attr,i)=>attr!==attributes[i] || attr.array!==storage[i] ||
++          attr.version!==0 || attr.normalized || attr.itemSize!==[3,3,3,2,4,1][i] ||
++          attr.count!==attr.array.length/attr.itemSize) ||
++        !isDeepStrictEqual(partIds,expected.partIds) ||
++        !isDeepStrictEqual(hashes(arrays),expected.hashes)) {
++      invalid = true;
++      throw Error('INVALID_DISPLAY');
++    }
++    return view;
++  }
++  return read;
++}
++
++export function openInstance(root,id,record) {
++  if (arguments.length!==3 || !isMemberBridge(root)) throw Error('EXPECTED_ROOT_ID_RECORD');
++  const child = root.previewCurrent(id,record);
++  let editor;
++  try { editor = openVariants(child,id,record); }
++  catch (error) { child.dispose(); throw error; }
++  const {history} = editor;
++  let current = null, closed = false;
++
++  function check() {
++    if (closed) throw Error('CLOSED');
++    if (child.getRecord(id)!==record) throw Error('STALE_SOURCE');
++    current?.read();
++  }
++  function edit(fn,args) {
++    check();
++    const result = fn(...args);
++    if (result.ok) current = null; // withdraw, but the borrower still holds the old resources
++    return result;
++  }
++  function borrow() {
++    check();
++    if (current) throw Error('ALREADY_BORROWED');
++    const state = history.state();
++    const {hashes:expected,partIds} = child.readBuffers(id);
++    const resources = createDisplayResources();
++    const material = new MeshBasicMaterial({vertexColors:true});
++    const publication = resources.swap({bridge:child,id,material});
++    if (!publication.ok) {
++      material.dispose();
++      throw Error(publication.reason);
++    }
++    const reader = resources.acquireReader(publication.id);
++    // Retire immediately. VW-565 / VW-582 keep geometry and material until release.
++    resources.dispose();
++    if (!reader.ok) throw Error(reader.reason);
++    try {
++      let read = inspect(reader.read().sector,state,{hashes:expected,partIds});
++      read();
++      const loan = Object.freeze({
++        read() {
++          if (!reader.read() || current!==loan || state!==history.state()) throw Error('STALE_LOAN');
++          if (child.getRecord(id)!==record) throw Error('STALE_SOURCE');
++          return read();
++        },
++        release() {
++          if (current===loan) current = null;
++          const result = reader.release();
++          read = null;
++          if (result.ok && resources.getStats().cleanupErrors) throw Error('DISPOSE_FAILED');
++          return result;
++        },
++      });
++      current = loan;
++      return loan;
++    } catch (error) { reader.release(); throw error; }
++  }
++  return Object.freeze({
++    preview(...args) { check(); return editor.preview(...args); },
++    apply(...args) { return edit(editor.apply,args); },
++    undo(...args) { return edit(history.undo,args); },
++    redo(...args) { return edit(history.redo,args); },
++    borrow,
++    close() { closed = true; current = null; child.dispose(); },
++  });
++}
+diff --git a/research/preview/instance_appearance/test.mjs b/research/preview/instance_appearance/test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..974dc3f950d58e63e088f9d46eb1d698457e5987
+--- /dev/null
++++ b/research/preview/instance_appearance/test.mjs
+@@ -0,0 +1,369 @@
++import assert from 'node:assert/strict';
++import {REVISION,Mesh,Scene,Box3,BufferAttribute} from 'three';
++import {createMemberBridge} from '../vw573_member_bridge/member_bridge.mjs';
++import {createPreview,plannedRecipe} from '../preview.mjs';
++import {createSharedResourceRegistry} from '../display_resource.mjs';
++import {hashes} from '../buffers.mjs';
++import {reference,difference} from '../editability_aba/readback.mjs';
++import {openInstance} from './instance.mjs';
++
++assert.equal(REVISION,'180');
++const cases = {P:new Set(),N:new Set(),JP:new Set(),JN:new Set()};
++function test(group,name,fn) {
++  fn();
++  if (!cases[group].has(name)) console.log(group,name);
++  cases[group].add(name);
++}
++const warm = 'warm_terracotta', cool = 'cool_slate';
++const colors = {
++  [warm]:{cladding:0xc28a6b,mullion:0x5c3e32,frame:0x3b2a24},
++  [cool]:{cladding:0x7b8b9c,mullion:0x41505e,frame:0x26323d},
++};
++function draw({mesh,triangle_member}) {
++  const g = mesh.geometry;
++  const {position,normal,aCol,aUv,aSem,color,uv} = g.attributes;
++  assert.ok(mesh instanceof Mesh && g.isBufferGeometry && mesh.material.vertexColors);
++  assert.equal(aCol,color);
++  assert.equal(aUv,uv);
++  const attrs = [position,normal,color,uv,aSem,g.index];
++  assert.ok(attrs.every(a=>a instanceof BufferAttribute && !a.normalized));
++  assert.deepEqual(attrs.map(a=>a.itemSize),[3,3,3,2,4,1]);
++  assert.deepEqual(g.drawRange,{start:0,count:triangle_member.length*3});
++  return {position:position.array,normal:normal.array,color:color.array,uv:uv.array,
++    aSem:aSem.array,index:g.index.array,triangle_member};
++}
++function verify(loan,expected,root,id) {
++  const v = loan.read(), actual = draw(v);
++  assert.deepEqual(actual,expected);
++  assert.deepEqual(hashes(actual),hashes(expected));
++  assert.deepEqual(v.partIds,root.getRecord(id).building.parts.map(p=>p.id));
++  for (const [faceIndex,index] of actual.triangle_member.entries()) {
++    assert.equal(root.memberAt(id,{faceIndex}),v.partIds[index]);
++  }
++  return actual;
++}
++function watch(loan) {
++  const {mesh} = loan.read();
++  const counts = [0,0];
++  [mesh.geometry,mesh.material].forEach((r,i)=>{
++    r.addEventListener('dispose',e=>{ if (e.target===r) counts[i]++; });
++  });
++  return n=>{ assert.deepEqual(counts,[n,n]); return [...counts]; };
++}
++function cost(va,vb) {
++  const a = draw(va), b = draw(vb);
++  const bytes = Object.fromEntries(Object.entries(a).map(([k,v])=>[k,v.byteLength]));
++  const total = Object.values(bytes).reduce((x,y)=>x+y);
++  const buffers = new Set(), attrs = new Set();
++  for (const view of [va,vb]) {
++    const g = view.mesh.geometry;
++    for (const attr of [...Object.values(g.attributes),g.index]) attrs.add(attr);
++    for (const x of Object.values(draw(view))) buffers.add(x.buffer);
++  }
++  assert.equal(buffers.size,14);
++  assert.equal(attrs.size,12);
++  for (const k of Object.keys(a)) assert.equal(bytes[k],b[k].byteLength);
++  const unique = [...buffers].reduce((s,b)=>s+b.byteLength,0);
++  assert.equal(unique,2*total);
++  return {bytes,perMesh:total,uniqueBytes:unique,sharedBytes:2*total-unique,
++    buffers:buffers.size,attributes:attrs.size};
++}
++const pair = plan=>plan.candidates.slice(0,2);
++const no = (result,code)=>assert.deepEqual(result,{ok:false,code});
++function matrix(seed,lod,firstA) {
++  const root = createMemberBridge({seed,lod,districtCount:2});
++  const [id,other] = root.buildingIds;
++  const record = root.getRecord(id), {building} = record;
++  const initial = root.readBuffers(id), neighbor = root.readBuffers(other);
++  const copy = structuredClone(record);
++  const rows = root.semanticSource(id,record).audit().members;
++  const base = reference(record,lod,rows);
++  const A = openInstance(root,id,record), B = openInstance(root,id,record);
++  const pa = A.preview(warm), pb = B.preview(cool);
++  const selected = pair(pa), ids = selected.map(m=>m.memberId);
++  function rebake(name) {
++    const parts = building.parts.map(p=>ids.includes(p.id)?{...p,color:colors[name][p.role]}:p);
++    return reference({building:{...building,parts}},lod,rows);
++  }
++  const hot = rebake(warm), cold = rebake(cool);
++  const a0 = A.borrow(), b0 = B.borrow(), old = watch(a0);
++  test('P','independent Mesh geometry material and seven buffers',()=>{
++    const a = a0.read().mesh, b = b0.read().mesh;
++    assert.ok(a!==b && a.geometry!==b.geometry && a.material!==b.material);
++    cost(a0.read(),b0.read());
++  });
++  test('JP','unchanged current source and every active triangle owner',()=>{
++    assert.equal(pa.active,pb.active);
++    assert.equal(selected.length,2);
++    assert.deepEqual(pair(pb).map(m=>m.memberId),ids);
++    assert.deepEqual(base,initial.arrays);
++    verify(a0,base,root,id);
++    verify(b0,base,root,id);
++  });
++  test('N','one current borrower per instance',()=>assert.throws(A.borrow,/ALREADY_BORROWED/));
++  test('JN','peer plan',()=>no(A.apply(pb,'x',pair(pb)),'INVALID_PLAN'));
++  test('JN','peer locator with equal member address',()=>{
++    assert.equal(selected[0].target.address,pair(pb)[0].target.address);
++    no(A.apply(pa,'x',pair(pb)),'NOT_IN_ACTIVE_PLAN');
++  });
++  test('JN','group too small',()=>no(A.apply(pa,'x',selected.slice(0,1)),'TOO_FEW_MEMBERS'));
++  test('JN','duplicate member',()=>no(A.apply(pa,'x',[selected[0],selected[0]]),'DUPLICATE_MEMBER'));
++  test('P','failed edits preserve both versions and displays',()=>{
++    assert.equal(a0.read().state,pa.base);
++    assert.equal(b0.read().state,pb.base);
++    verify(a0,base,root,id);
++    verify(b0,base,root,id);
++  });
++  const applied = A.apply(pa,'same',selected);
++  assert.equal(applied.status,'APPLIED');
++  test('N','withdraw old publication on commit',()=>assert.throws(a0.read,/STALE_LOAN/));
++  const a1 = A.borrow();
++  test('P','old loan drains without retiring replacement',()=>{
++    old(0);
++    assert.ok(a0.release().ok);
++    old(1);
++    assert.equal(a1.read().state,applied.state);
++  });
++  test('N','double return cannot release replacement',()=>{
++    assert.equal(a0.release().reason,'READER_NOT_HELD');
++    old(1);
++  });
++  const delta = difference(base,hot);
++  let observed;
++  test('JP','warm A changes exactly selected vertices while B remains original',()=>{
++    const actual = verify(a1,hot,root,id);
++    const unedited = verify(b0,base,root,id);
++    const i = base.index[selected[0].start]*3;
++    const sample = a=>[...a.color.subarray(i,i+3)];
++    observed = {vertex:i/3,before:sample(base),a:sample(actual),b:sample(unedited),
++      aColor:hashes(actual).color,bColor:hashes(unedited).color};
++    assert.deepEqual(Object.keys(delta).filter(k=>delta[k]),['color']);
++    const changed = new Set(), wanted = new Set();
++    for (const item of selected) {
++      const r = rows.find(row=>row.memberId===item.memberId);
++      assert.deepEqual([item.start,item.end],[r.start,r.end]);
++      for (const v of base.index.subarray(r.start,r.end)) {
++        wanted.add(v);
++        assert.deepEqual([...actual.color.subarray(3*v,3*v+3)],item.linear);
++      }
++    }
++    actual.color.forEach((n,i)=>{ if (n!==base.color[i]) changed.add(Math.floor(i/3)); });
++    assert.deepEqual(changed,wanted);
++    assert.equal(applied.updatedVertices,changed.size);
++  });
++  const second = B.apply(pb,'same',pair(pb));
++  assert.equal(second.status,'APPLIED');
++  assert.ok(b0.release().ok);
++  const b1 = B.borrow();
++  test('JP','cool B and warm A match separate city reference bakes',()=>{
++    verify(b1,cold,root,id);
++    verify(a1,hot,root,id);
++    assert.notEqual(hashes(hot).color,hashes(cold).color);
++    assert.deepEqual(second.state,applied.state);
++    assert.notEqual(second.state,applied.state);
++  });
++  test('JN','foreign history state at equal revision',()=>no(A.undo(second.state,'same'),'STALE_REVISION'));
++  test('JN','replayed stale plan',()=>no(A.apply(pa,'x',selected),'STALE_REVISION'));
++  const undo = A.undo(applied.state,'same');
++  assert.equal(undo.status,'UNDONE');
++  assert.ok(a1.release().ok);
++  const a2 = A.borrow();
++  test('JP','A undo full seven with B still cool',()=>{
++    verify(a2,base,root,id);
++    verify(b1,cold,root,id);
++  });
++  const redo = A.redo(undo.state,'same');
++  assert.equal(redo.status,'REDONE');
++  assert.ok(a2.release().ok);
++  const a3 = A.borrow();
++  test('JP','A redo with B intact and source unchanged',()=>{
++    verify(a3,hot,root,id);
++    verify(b1,cold,root,id);
++    assert.deepEqual(root.getRecord(id),copy);
++    assert.deepEqual(root.readBuffers(id),initial);
++    assert.deepEqual(root.readBuffers(other),neighbor);
++    assert.equal(root.getColorVersion(id),0);
++  });
++  const va = a3.read(), vb = b1.read();
++  test('P','two distinct nonoverlapping CPU scene objects',()=>{
++    const scene = new Scene(), a = va.mesh, b = vb.mesh;
++    const box = new Box3().setFromObject(a);
++    b.position.x = box.max.x-box.min.x+2;
++    scene.add(a,b);
++    scene.updateMatrixWorld(true);
++    assert.equal(scene.children.length,2);
++    assert.ok(a.visible && b.visible && !box.intersectsBox(new Box3().setFromObject(b)));
++    scene.remove(a,b);
++  });
++  const log = {seed,id,lod,first:firstA?'A':'B',active:pa.active,ids,
++    observed,actual:[initial.hashes,hashes(draw(va)),hashes(draw(vb))],delta,
++    updatedVertices:applied.updatedVertices,stagedBytes:applied.stagedBytes,
++    versions:[va.state.colorVersion,vb.state.colorVersion],display:cost(va,vb)};
++  const [first,last,l1,l2,left] = firstA?[A,B,a3,b1,cold]:[B,A,b1,a3,hot];
++  const f = watch(l1), s = watch(l2);
++  test('P','close twice retains outstanding geometry and material',()=>{
++    first.close(); first.close();
++    f(0); s(0);
++  });
++  test('N','read after close',()=>assert.throws(l1.read,/STALE_LOAN/));
++  test('N','borrow after close',()=>assert.throws(first.borrow,/CLOSED/));
++  test('P','release first after close and edit survivor',()=>{
++    assert.ok(l1.release().ok);
++    f(1); s(0);
++    verify(l2,left,root,id);
++    assert.equal(last.undo(l2.read().state,'same').status,'UNDONE');
++  });
++  test('P','release withdrawn loan before closing survivor',()=>{
++    assert.ok(l2.release().ok);
++    s(1);
++    const fresh = last.borrow(), count = watch(fresh);
++    verify(fresh,base,root,id);
++    assert.ok(fresh.release().ok);
++    count(1);
++    last.close();
++    f(1); s(1); count(1);
++  });
++  test('P','root outlives both children',()=>{
++    assert.equal(root.getRecord(id),record);
++    assert.deepEqual(root.readBuffers(id),initial);
++  });
++  log.disposeEvents = {first:f(1),last:s(1)};
++  root.dispose();
++  console.log('MATRIX',JSON.stringify(log));
++}
++for (const seed of [11,17,23]) for (const lod of ['macro','detail','all']) {
++  for (const first of [true,false]) matrix(seed,lod,first);
++}
++
++const root = createMemberBridge({seed:11,districtCount:2,lod:'all'});
++const [id,other] = root.buildingIds, record = root.getRecord(id);
++const A = openInstance(root,id,record), B = openInstance(root,id,record);
++const before = root.readBuffers(id), peer = B.borrow(), plan = A.preview(warm);
++function tamper(name,mutate) {
++  test('N',name,()=>{
++    const loan = A.borrow(), v = loan.read(), count = watch(loan);
++    mutate(v);
++    assert.throws(()=>A.apply(plan,'blocked',pair(plan)),/INVALID_DISPLAY/);
++    assert.throws(loan.read,/INVALID_DISPLAY/);
++    assert.ok(loan.release().ok);
++    count(1);
++    assert.equal(A.preview(warm).base,plan.base);
++    verify(peer,before.arrays,root,id);
++    assert.deepEqual(root.readBuffers(id),before);
++    const again = A.borrow();
++    verify(again,before.arrays,root,id);
++    assert.ok(again.release().ok);
++  });
++}
++for (const name of ['position','normal','color','uv','aSem','index','triangle_member']) {
++  tamper('raw array edit '+name,v=>{ draw(v)[name][0]+=1; });
++}
++tamper('replaced normal with byte-equal copy',v=>{
++  const a = v.mesh.geometry.attributes.normal;
++  a.array = a.array.slice();
++});
++tamper('changed version only',v=>{ v.mesh.geometry.attributes.aCol.needsUpdate=true; });
++tamper('broken UV alias',v=>{ v.mesh.geometry.attributes.aUv=v.mesh.geometry.attributes.uv.clone(); });
++tamper('redirected geometry to peer',v=>{ v.mesh.geometry=peer.read().mesh.geometry; });
++tamper('wrong index span',v=>{ v.mesh.geometry.drawRange.count-=3; });
++tamper('normalization',v=>{ v.mesh.geometry.attributes.position.normalized=true; });
++tamper('disabled material colors',v=>{ v.mesh.material.vertexColors=false; });
++tamper('external material disposal',v=>{ v.mesh.material.dispose(); });
++tamper('external geometry disposal',v=>{ v.mesh.geometry.dispose(); });
++test('N','frozen member directory',()=>{
++  assert.throws(()=>{ peer.read().partIds[0]='unknown'; },TypeError);
++});
++test('N','no resurrected loan even at identical state',()=>{
++  const x = A.borrow(), data = draw(x.read());
++  assert.ok(x.release().ok);
++  const y = A.borrow();
++  data.color[0]++;
++  assert.throws(x.read,/STALE_LOAN/);
++  assert.equal(x.release().reason,'READER_NOT_HELD');
++  verify(y,before.arrays,root,id);
++  y.release();
++});
++test('JP','additional legitimate VW-582 owners defer each dispose separately',()=>{
++  const loan = A.borrow(), {mesh} = loan.read();
++  const reg = createSharedResourceRegistry();
++  const events = [];
++  for (const kind of ['material','geometry']) {
++    mesh[kind].addEventListener('dispose',()=>events.push(kind));
++    assert.equal(reg.register(kind,mesh[kind],kind).refCount,1);
++    assert.equal(reg.acquire('observer',kind).refCount,2);
++    assert.equal(reg.release('stranger',kind).code,'OWNER_NOT_HOLDER');
++  }
++  assert.ok(loan.release().ok);
++  assert.deepEqual(events,[]);
++  assert.equal(reg.release('observer','geometry').disposedNow,true);
++  assert.deepEqual(events,['geometry']);
++  assert.equal(reg.release('observer','material').disposedNow,true);
++  assert.deepEqual(events,['geometry','material']);
++  assert.equal(reg.acquire('observer','geometry').code,'ALREADY_DISPOSED');
++  verify(peer,before.arrays,root,id);
++});
++test('JN','false bridge facade and extra options',()=>{
++  assert.throws(()=>openInstance({...root},id,record),/EXPECTED_ROOT_ID_RECORD/);
++  assert.throws(()=>openInstance(root,id,record,'macro'),/EXPECTED_ROOT_ID_RECORD/);
++});
++test('JN','other real building',()=>{
++  assert.throws(()=>openInstance(root,id,root.getRecord(other)),/FOREIGN_RECORD/);
++});
++for (const seed of [11,17]) test('JN','foreign HOST record seed '+seed,()=>{
++  const foreign = createMemberBridge({seed,districtCount:2,lod:'all'});
++  assert.throws(()=>openInstance(root,id,foreign.getRecord(id)),/FOREIGN_RECORD/);
++  foreign.dispose();
++});
++test('JN','hidden tier and different LOD plan',()=>{
++  const macro = createMemberBridge({seed:11,districtCount:2,lod:'macro'});
++  const instance = openInstance(macro,id,macro.getRecord(id));
++  const p = instance.preview(warm);
++  const hidden = plan.candidates.find(c=>record.building.parts.find(m=>m.id===c.memberId).lod==='detail');
++  assert.ok(hidden);
++  no(instance.apply(plan,'x',pair(plan)),'INVALID_PLAN');
++  no(instance.apply(p,'x',[hidden,p.candidates[0]]),'NOT_IN_ACTIVE_PLAN');
++  instance.close(); macro.dispose();
++});
++test('JN','ABA withdraws loan and edits despite same geometry',()=>{
++  const current = root.getHost(id).edit(null);
++  assert.equal(current.geomRev,record.geomRev);
++  assert.notEqual(current.objectRev,record.objectRev);
++  assert.throws(peer.read,/STALE_SOURCE/);
++  assert.throws(()=>A.apply(plan,'x',pair(plan)),/STALE_SOURCE/);
++  assert.throws(()=>openInstance(root,id,record),/FOREIGN_RECORD/);
++  const fresh = openInstance(root,id,current);
++  no(fresh.apply(plan,'x',pair(plan)),'INVALID_PLAN');
++  const p = fresh.preview(warm);
++  assert.ok(fresh.apply(p,'x',pair(p)).ok);
++  fresh.close();
++});
++assert.ok(peer.release().ok);
++A.close(); B.close(); root.dispose();
++
++const preview = createPreview();
++const recipe = JSON.parse(plannedRecipe(11).json);
++recipe.paletteOverride = {glass:0x123456};
++const json = JSON.stringify(recipe);
++const {bridge} = preview.load(json);
++const inst = openInstance(bridge,id,bridge.getRecord(id));
++const pending = inst.borrow(), held = watch(pending);
++test('JP','real PREVIEW recipe palette preserved in child',()=>{
++  const input = bridge.readBuffers(id).arrays;
++  assert.notEqual(hashes(input).color,before.hashes.color);
++  verify(pending,input,bridge,id);
++});
++test('JN','PREVIEW reload withdraws child without early dispose',()=>{
++  const p = inst.preview(warm);
++  assert.ok(preview.load(json).ok);
++  assert.throws(pending.read,/STALE_SOURCE/);
++  assert.throws(inst.borrow,/STALE_SOURCE/);
++  assert.throws(()=>inst.apply(p,'x',pair(p)),/STALE_SOURCE/);
++  held(0);
++  assert.ok(pending.release().ok);
++  held(1);
++});
++inst.close(); preview.dispose();
++
++const counts = Object.fromEntries(Object.entries(cases).map(([k,v])=>[k,v.size]));
++for (const [k,min] of Object.entries({P:8,N:12,JP:6,JN:8})) assert.ok(counts[k]>=min);
++console.log(JSON.stringify({status:'PASS',node:process.version,three:REVISION,...counts}));
+diff --git a/research/preview/vw573_member_bridge/member_bridge.mjs b/research/preview/vw573_member_bridge/member_bridge.mjs
+index 63dff6009767b6dad081db40aeec8a552ad761a7..225907e86433cb5ae2083ba136d74f82ddc7dc17 100644
+--- a/research/preview/vw573_member_bridge/member_bridge.mjs
++++ b/research/preview/vw573_member_bridge/member_bridge.mjs
+@@ -17,6 +17,10 @@ export function buildGeometryProvenance(g) {
+ }
+ const reject = code => ({ok:false,code});
+ 
++// Consumers that fork private editable children must not accept a bridge facade.
++const issuedBridges = new WeakSet();
++export const isMemberBridge = value => issuedBridges.has(value);
++
+ export function createMemberBridge(options={}) {
+   const {seed,districtCount=12,worldId='shibuya-preview',revision='r1',lod='macro'} = options;
+   if (Object.keys(options).some(k=>!['seed','districtCount','worldId','revision','lod'].includes(k))) {
+@@ -242,6 +246,7 @@ function consume(sources,context,parentLive=()=>true,onDispose=()=>{}) {
+       return {ok:true,colorSha256:digest(b.arrays.color)};
+     },
+   });
++  issuedBridges.add(bridge);
+   return bridge;
+ }
+ 

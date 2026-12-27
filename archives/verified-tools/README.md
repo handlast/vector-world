@@ -46,6 +46,8 @@
 
 | [VARIANT-ROLE-1](VARIANT-ROLE-1/GUIDE.md) | APPEARANCE-HISTORY 0799b8bc | 5eeaca2346a91b9d3747977cb64c4f1995ef6d3c | 566 静态PARTIAL，47项根验及seed47/53实际72/48顶点、七数组撤销重做一致；角色配色真实当前源、整楼超限WAIT，GPU/生产未验 |
 
+| [INSTANCE-APPEARANCE-1](INSTANCE-APPEARANCE-1/GUIDE.md) | VARIANT-ROLE 5eeaca23 | 1c5cb7d9acb1dc7d21d66915d8c6ef119fec450f | 568 静态PARTIAL，51项根验、seed59/61两真实视图改色/七数组/释放隔离；独立快照共享0B，真实共享/GPU/生产WAIT |
+
 各包内 SHA256SUMS 为本归档实际文件的校验清单；文档提供真实复跑、边界、原结论与回退步骤。原始内部日志不公开。所有文件仅为虚构游戏通用建筑显示/编辑用途。
 
 ## 冷启动快速说明（2026-12-28 00:41）
