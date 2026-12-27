@@ -44,6 +44,8 @@
 
 | [APPEARANCE-HISTORY-1](APPEARANCE-HISTORY-1/GUIDE.md) | EDITABILITY-ABA 29e35e72 | 0799b8bc7948c305b430c7e15830f8384c49e511 | VW-561/562 静态PARTIAL，55项根复验，seed41/43每组48顶点、七数组撤销重做一致；2–32件同楼原子组、64组；旧425/GPU/生产WAIT |
 
+| [VARIANT-ROLE-1](VARIANT-ROLE-1/GUIDE.md) | APPEARANCE-HISTORY 0799b8bc | 5eeaca2346a91b9d3747977cb64c4f1995ef6d3c | 566 静态PARTIAL，47项根验及seed47/53实际72/48顶点、七数组撤销重做一致；角色配色真实当前源、整楼超限WAIT，GPU/生产未验 |
+
 各包内 SHA256SUMS 为本归档实际文件的校验清单；文档提供真实复跑、边界、原结论与回退步骤。原始内部日志不公开。所有文件仅为虚构游戏通用建筑显示/编辑用途。
 
 ## 冷启动快速说明（2026-12-28 00:41）

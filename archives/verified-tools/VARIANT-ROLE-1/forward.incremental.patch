@@ -1,0 +1,466 @@
+diff --git a/research/preview/variant_role/example.mjs b/research/preview/variant_role/example.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..86018bfe98dd8daeb699aeb0e7e10266e5a6f39f
+--- /dev/null
++++ b/research/preview/variant_role/example.mjs
+@@ -0,0 +1,36 @@
++// No ids means inspect only. Supply the complete, explicit list for one group.
++import {createMemberBridge} from '../vw573_member_bridge/member_bridge.mjs';
++import {openVariants} from './variants.mjs';
++
++const [seed='11',lod='all',name='warm_terracotta',lot='nw_01',...ids] = process.argv.slice(2);
++const bridge = createMemberBridge({seed:Number(seed),lod,districtCount:2});
++try {
++  const record = bridge.getHost(lot)?.current;
++  if (!record) throw Error('UNKNOWN_BUILDING');
++  const editor = openVariants(bridge,lot,record);
++  const plan = editor.preview(name);
++  if (!plan.ok) throw Error(plan.code);
++  const {candidates,...scope} = plan;
++  const output = {seed:Number(seed),...scope,mode:'PLAN_ONLY'};
++  if (!ids.length) {
++    output.choices = candidates.map(({memberId,role,hex,linear})=>({memberId,role,hex,linear}));
++  } else {
++    const before = bridge.readBuffers(lot).hashes;
++    const selection = ids.map(id=>candidates.find(item=>item.memberId===id));
++    const result = editor.apply(plan,'selection',selection);
++    const after = bridge.readBuffers(lot).hashes;
++    Object.assign(output,{mode:result.ok?'SELECTED_GROUP':'REJECTED',ids,result,before,after});
++    if (!result.ok) process.exitCode = 1;
++    else {
++      const undo = editor.history.undo(result.state,'selection');
++      if (!undo.ok) throw Error(undo.code);
++      output.undo = undo.state;
++      output.restored = bridge.readBuffers(lot).hashes;
++      const redo = editor.history.redo(undo.state,'selection');
++      if (!redo.ok) throw Error(redo.code);
++      output.redo = redo.state;
++      output.again = bridge.readBuffers(lot).hashes;
++    }
++  }
++  console.log(JSON.stringify(output));
++} finally { bridge.dispose(); }
+diff --git a/research/preview/variant_role/test.mjs b/research/preview/variant_role/test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..6bde172172eed6801b1d32ab961baae95e7ad3b4
+--- /dev/null
++++ b/research/preview/variant_role/test.mjs
+@@ -0,0 +1,338 @@
++import assert from 'node:assert/strict';
++import {REVISION} from 'three';
++import {buildingKey,urbanAlbedoFor} from '../../../web/tw-buildings/city/palette.mjs';
++import {createMemberBridge} from '../vw573_member_bridge/member_bridge.mjs';
++import {createPreview,plannedRecipe} from '../preview.mjs';
++import {reference,read,difference} from '../editability_aba/readback.mjs';
++import {openVariants} from './variants.mjs';
++
++assert.equal(REVISION,'180');
++const cases = {P:new Set(),N:new Set(),JP:new Set(),JN:new Set()};
++function test(group,name,fn) {
++  fn();
++  if (!cases[group].has(name)) console.log(group,name);
++  cases[group].add(name);
++}
++const warm = 'warm_terracotta', cool = 'cool_slate';
++const expected = {
++  [warm]:{cladding:0xc28a6b,mullion:0x5c3e32,frame:0x3b2a24},
++  [cool]:{cladding:0x7b8b9c,mullion:0x41505e,frame:0x26323d},
++};
++const open = (b,id)=>openVariants(b,id,b.getHost(id).current);
++const snapshot = (b,id)=>[b.readBuffers(id),b.getColorVersion(id)];
++const reject = (r,code)=>assert.deepEqual(r,{ok:false,code});
++const coverage = new Set();
++
++function matrix(b,id,other) {
++  const {seed,lod} = b;
++  const record = b.getRecord(id), {building} = record, copy = structuredClone(record);
++  const otherStart = snapshot(b,other), otherHistory = open(b,other).history;
++  const otherState = otherHistory.state();
++  const editor = open(b,id), h = editor.history, source = h.source;
++  const rows = source.audit().members, key = buildingKey(building.paletteColors);
++  const base = reference(record,lod,rows);
++  const before = read(b,record,base,'before');
++  const initial = h.state();
++  const verify = (arrays,label)=>{
++    const result = read(b,record,arrays,label); // includes a fresh Three Mesh and every face
++    assert.deepEqual(snapshot(b,other),otherStart);
++    assert.equal(otherHistory.state(),otherState);
++    assert.equal(b.getHost(id).current,record);
++    assert.deepEqual(record,copy);
++    assert.equal(b.getColorVersion(id),h.state().colorVersion);
++    return result;
++  };
++  test('P','three original names and empty original map',()=>{
++    assert.deepEqual(editor.names,['original',warm,cool]);
++    const original = editor.preview('original');
++    assert.equal(original.total,0);
++    assert.equal(original.activeBlock,'NO_APPLICABLE_MEMBERS');
++  });
++  for (const [name,map] of Object.entries(expected)) {
++    const p = editor.preview(name);
++    const eligible = building.parts.filter(part=>Object.hasOwn(map,part.role));
++    const visible = eligible.filter(part=>lod==='all'||part.lod===lod);
++    test('P','full building counts per role, explicit hidden and over-limit scope',()=>{
++      assert.equal(p.total,eligible.length);
++      assert.equal(p.hidden,p.total-visible.length);
++      assert.equal(p.active,visible.length);
++      assert.equal(p.wholeBlock,'OVER_GROUP_LIMIT');
++      assert.ok(p.total>32);
++      assert.equal(p.activeBlock,!visible.length?'NO_APPLICABLE_MEMBERS':
++        visible.length>32?'OVER_GROUP_LIMIT':null);
++      for (const r in map) assert.equal(p.totals[r],eligible.filter(x=>x.role===r).length);
++      assert.deepEqual(p.candidates.map(x=>x.memberId),visible.map(x=>x.id));
++    });
++    test('JP','real A1 roles, keys, locators and active face ranges',()=>{
++      assert.equal(h,b.appearanceHistory(id,record));
++      for (const [i,item] of p.candidates.entries()) {
++        const m = source.resolve(item.target);
++        assert.equal(m.sourcePart,visible[i]);
++        assert.equal(m.tag.role,item.role);
++        assert.equal(m.key,b.getMemberKey(id,item.memberId));
++        assert.deepEqual([m.start,m.end],[item.start,item.end]);
++      }
++    });
++    test('P',name+' exact hex and float32 albedo for every candidate',()=>{
++      p.candidates.forEach(({hex,linear},i)=>{
++        const role = visible[i].role;
++        assert.equal(hex,map[role]);
++        assert.deepEqual(linear,urbanAlbedoFor(role,map[role],key).map(Math.fround));
++      });
++    });
++    test('P','planning preserves source, two buildings, state and all seven arrays',()=>{
++      assert.equal(h.state(),initial);
++      verify(base,'preview');
++    });
++  }
++  const scope = editor.preview(warm);
++  const {total,active,hidden,activeBlock,wholeBlock} = scope;
++  const log = {seed,lod,id,total,active,hidden,activeBlock,wholeBlock,groups:[]};
++  if (!active) {
++    test('JN','no applicable active members on real macro view',()=>{
++      reject(editor.apply(scope,'none',scope.candidates),'NO_APPLICABLE_MEMBERS');
++      assert.equal(h.state(),initial);
++      verify(base,'no matches');
++    });
++  } else {
++    for (const name of [warm,cool]) {
++      const p = editor.preview(name);
++      // Test picks one per applicable role, then a second distinct hit if necessary.
++      const selected = Object.keys(expected[name]).map(role=>p.candidates.find(c=>c.role===role)).filter(Boolean);
++      if (selected.length===1) selected.push(p.candidates.find(c=>c!==selected[0]));
++      const ids = new Set(selected.map(x=>x.memberId));
++      // Independent target: rebake the same current record with only selected part hex
++      // changed using the original catalog constants. No planner RGB or offsets as oracle.
++      const parts = building.parts.map(part=>ids.has(part.id)?
++        {...part,color:expected[name][part.role]}:part);
++      const wanted = reference({building:{...building,parts}},lod,rows);
++      const {used,colorVersion} = h.state();
++      const applied = editor.apply(p,name,selected);
++      test('P','one explicit group consumes one slot and one version',()=>{
++        assert.equal(applied.status,'APPLIED',applied.code);
++        assert.equal(applied.state.used,used+1);
++        assert.equal(applied.state.colorVersion,colorVersion+1);
++        assert.equal(applied.receipt.length,ids.size);
++      });
++      const after = verify(wanted,'apply'), delta = difference(before.arrays,after.arrays);
++      test('JP','independent city bake, exact selected vertices, all other bytes unchanged',()=>{
++        const vertices = new Set();
++        for (const row of rows.filter(r=>ids.has(r.memberId))) {
++          const item = applied.receipt.find(r=>r.memberId===row.memberId);
++          assert.deepEqual([item.start,item.end],[row.start,row.end]);
++          coverage.add(name+'/'+row.role);
++          for (const v of base.index.subarray(row.start,row.end)) {
++            vertices.add(v);
++            assert.deepEqual(item.before,[...base.color.slice(v*3,v*3+3)]);
++            assert.deepEqual(item.after,[...wanted.color.slice(v*3,v*3+3)]);
++          }
++        }
++        const changed = new Set();
++        wanted.color.forEach((value,i)=>{if (value!==base.color[i]) changed.add(Math.floor(i/3));});
++        assert.deepEqual(changed,vertices);
++        assert.equal(applied.updatedVertices,vertices.size);
++        assert.deepEqual(Object.keys(delta).filter(k=>delta[k]),['color']);
++      });
++      test('JP','undo restores full draw and published Mesh',()=>{
++        assert.equal(h.undo(applied.state,name).status,'UNDONE');
++        verify(base,'undo');
++      });
++      test('JP','redo restores selected group and leaves peer intact',()=>{
++        assert.equal(h.redo(h.state(),name).status,'REDONE');
++        verify(wanted,'redo');
++        assert.equal(h.state().used,used+1);
++        assert.equal(h.state().colorVersion,colorVersion+3);
++      });
++      log.groups.push({name,ids:[...ids],delta,updatedVertices:applied.updatedVertices,
++        before:before.summary.sha256.color,after:after.summary.sha256.color,
++        redoVersion:h.state().colorVersion});
++      assert.equal(h.undo(h.state(),name).status,'UNDONE');
++      verify(base,'reset');
++    }
++  }
++  console.log('MATRIX',JSON.stringify(log));
++}
++
++for (const seed of [11,17,23]) for (const lod of ['macro','detail','all']) {
++  const b = createMemberBridge({seed,lod,districtCount:2});
++  try {
++    const [a,c] = b.buildingIds;
++    matrix(b,a,c);
++    matrix(b,c,a);
++  } finally { b.dispose(); }
++}
++assert.equal(coverage.size,6);
++console.log('COVERED',...coverage);
++
++
++// Every refusal checks state identity and bytes, including the peer and live children.
++const b = createMemberBridge({seed:11,lod:'all',districtCount:2});
++try {
++  const [id,other] = b.buildingIds;
++  const host = b.getHost(id), record = host.current;
++  const e = open(b,id), h = e.history, peer = open(b,other);
++  const p = e.preview(warm), q = e.preview(cool);
++  const [x,y] = p.candidates;
++  const pair = [x,y];
++  const views = [[b,id,h],[b,other,peer.history]];
++  function still(group,name,fn) {
++    test(group,name,()=>{
++      const snap = ()=>views.map(([bridge,lot,history])=>[snapshot(bridge,lot),history.state()]);
++      const before = snap();
++      fn();
++      const after = snap();
++      after.forEach((v,i)=>{ if (views[i][2].apply) assert.equal(v[1],before[i][1]); });
++      assert.deepEqual(after,before);
++    });
++  }
++  function bad(name,selection,code,plan=p) {
++    still('N',name,()=>reject(e.apply(plan,'paint',selection),code));
++  }
++  test('P','independent immutable preview snapshots',()=>{
++    const second = e.preview(warm);
++    assert.deepEqual(second,p);
++    assert.notEqual(x.linear,second.candidates[0].linear);
++    assert.throws(()=>{x.linear[0] = 0;},TypeError);
++    assert.throws(()=>{p.candidates.pop();},TypeError);
++    assert.notEqual(x.hex,q.candidates[0].hex);
++  });
++  still('N','prototype and unknown preset',()=>{
++    for (const key of ['__proto__','constructor','missing',null]) reject(e.preview(key),'UNKNOWN_VARIANT');
++  });
++  bad('empty',[],'NO_APPLICABLE_MEMBERS');
++  bad('one',[x],'TOO_FEW_MEMBERS');
++  bad('duplicate',[x,x],'DUPLICATE_MEMBER');
++  bad('33 distinct',p.candidates.slice(0,33),'OVER_GROUP_LIMIT');
++  bad('whole plan never batches',p.candidates,'OVER_GROUP_LIMIT');
++  bad('non-array',null,'INVALID_SELECTION');
++  bad('hole',[x,,y],'INVALID_SELECTION');
++  bad('proxy',new Proxy(pair,{get(){throw Error('unexpected read');}}),'INVALID_SELECTION');
++  bad('accessor',Object.defineProperty([x,y],1,{get(){throw Error('unexpected read');}}),'INVALID_SELECTION');
++  bad('forged role',[x,{...y,role:'not_a_role'}],'NOT_IN_ACTIVE_PLAN');
++  bad('forged color',[x,{...y,linear:[1,1,1]}],'NOT_IN_ACTIVE_PLAN');
++  bad('wrong palette',[x,q.candidates[1]],'NOT_IN_ACTIVE_PLAN');
++  bad('original has no substitutions',pair,'NOT_IN_ACTIVE_PLAN',e.preview('original'));
++  bad('copy of plan',pair,'INVALID_PLAN',{...p});
++  bad('cloned key',[x,structuredClone(y)],'NOT_IN_ACTIVE_PLAN');
++  const glass = h.source.select({role:'glass'})[0];
++  bad('unmapped genuine role',[x,h.source.locate(glass.member)],'NOT_IN_ACTIVE_PLAN');
++  still('JN','foreign record',()=>{
++    assert.throws(()=>openVariants(b,id,structuredClone(record)),/FOREIGN_RECORD/);
++  });
++  still('JN','other building in group',()=>{
++    reject(e.apply(p,'paint',[x,peer.preview(warm).candidates[0]]),'NOT_IN_ACTIVE_PLAN');
++  });
++  const macro = b.previewCurrent(id,record,'macro'), limited = open(macro,id);
++  views.push([macro,id,limited.history]);
++  still('JN','hidden detail candidate',()=>{
++    const hidden = p.candidates.find(row=>row.role==='mullion');
++    const active = limited.preview(warm);
++    assert.throws(()=>limited.history.source.locate(h.source.resolve(hidden.target).sourcePart),/HIDDEN_MEMBER/);
++    reject(limited.apply(active,'paint',[active.candidates[0],hidden]),'NOT_IN_ACTIVE_PLAN');
++  });
++  const same = b.previewCurrent(id,record), sibling = open(same,id);
++  views.push([same,id,sibling.history]);
++  still('JN','same generation and version, different session',()=>{
++    const fresh = sibling.preview(warm);
++    assert.deepEqual(fresh.base,p.base);
++    assert.notEqual(fresh.base,p.base);
++    reject(sibling.apply(p,'paint',pair),'INVALID_PLAN');
++    reject(sibling.apply(fresh,'paint',pair),'NOT_IN_ACTIVE_PLAN');
++  });
++  const single = b.previewCurrent(id,record), a2 = single.localEdits(id,record);
++  views.push([single,id,a2]);
++  still('JN','A2 and variant session exclude one another',()=>{
++    assert.throws(()=>open(single,id),/EDIT_SESSION_ACTIVE/);
++    assert.throws(()=>b.localEdits(id,record),/EDIT_SESSION_ACTIVE/);
++    reject(b.setMemberColor(x.target.key,[1,0,0]),'EDIT_SESSION_ACTIVE');
++  });
++  test('P','maximum 32 with previously rejected group id',()=>{
++    const r = e.apply(p,'paint',p.candidates.slice(0,32));
++    assert.equal(r.status,'APPLIED');
++    assert.equal(r.receipt.length,32);
++    assert.equal(r.state.used,1);
++  });
++  bad('stale version',pair,'STALE_REVISION');
++  const again = e.preview(warm);
++  still('N','unchanged selection',()=>reject(e.apply(again,'repeat',again.candidates.slice(0,2)),'UNCHANGED'));
++  still('N','duplicate group id',()=>reject(e.apply(again,'paint',again.candidates.slice(2,4)),'DUPLICATE_GROUP_ID'));
++  assert.equal(h.undo(h.state(),'paint').status,'UNDONE');
++  bad('old snapshot after byte restoration',pair,'STALE_REVISION');
++  const last = e.preview(cool);
++  const next = host.edit(null), rebound = b.previewCurrent(id,next), current = open(rebound,id);
++  views.push([rebound,id,current.history]);
++  still('JN','old source after HOST generation change',()=>{
++    assert.equal(next.geomRev,record.geomRev);
++    assert.notEqual(next.objectRev,record.objectRev);
++    assert.throws(()=>e.preview(warm),/STALE_SOURCE/);
++    reject(e.apply(last,'old',last.candidates.slice(0,2)),'STALE_SOURCE');
++    reject(h.redo(h.state(),'paint'),'STALE_SOURCE');
++    assert.throws(()=>openVariants(rebound,id,record),/FOREIGN_RECORD/);
++  });
++  const fresh = current.preview(warm);
++  still('JN','new generation rejects prior plan and old keys',()=>{
++    reject(current.apply(p,'new',pair),'INVALID_PLAN');
++    reject(current.apply(fresh,'new',pair),'NOT_IN_ACTIVE_PLAN');
++  });
++  test('JP','current HOST can reselect after ABA',()=>{
++    const r = current.apply(fresh,'new',fresh.candidates.slice(0,2));
++    assert.equal(r.status,'APPLIED');
++    assert.equal(r.state.used,1);
++  });
++  test('P','64 independent group slots',()=>{
++    for (let i=2;i<=64;i++) {
++      const nextPlan = current.preview(i%2?warm:cool);
++      const r = current.apply(nextPlan,String(i),nextPlan.candidates.slice(0,2));
++      assert.equal(r.status,'APPLIED');
++      assert.equal(r.state.remaining,64-i);
++    }
++  });
++  still('JN','65th refused without bypass or eviction',()=>{
++    const full = current.preview(warm);
++    assert.ok(full.historyFull);
++    reject(current.apply(full,'65',full.candidates.slice(0,2)),'HISTORY_FULL');
++  });
++  test('JP','full ledger still supports undo and redo',()=>{
++    const history = current.history, before = rebound.readBuffers(id);
++    const back = history.undo(history.state(),'64');
++    assert.equal(back.status,'UNDONE');
++    assert.equal(history.redo(back.state,'64').status,'REDONE');
++    assert.deepEqual(rebound.readBuffers(id),before);
++  });
++} finally { b.dispose(); }
++
++const preview = createPreview();
++try {
++  const recipe = JSON.parse(plannedRecipe(11).json);
++  recipe.paletteOverride = {glass:0x123456};
++  const json = JSON.stringify(recipe);
++  const {bridge,recipe:{lotId:id}} = preview.load(json,'all');
++  const e = open(bridge,id), plan = e.preview(cool);
++  const selection = plan.candidates.slice(0,2), before = bridge.readBuffers(id);
++  test('JP','recipe glass override preserved, capture uses actual edited colors',()=>{
++    const r = e.apply(plan,'recipe',selection);
++    assert.equal(r.status,'APPLIED');
++    const after = bridge.readBuffers(id);
++    const capture = preview.requestCapture('B');
++    assert.equal(capture.status,'WAIT_INPUT');
++    assert.deepEqual(capture.displayHashes,after.hashes);
++    assert.notEqual(after.hashes.color,before.hashes.color);
++    for (const row of e.history.source.select({role:'glass'})) {
++      for (const v of before.arrays.index.subarray(row.start,row.end)) {
++        assert.deepEqual(after.arrays.color.subarray(3*v,3*v+3),before.arrays.color.subarray(3*v,3*v+3));
++      }
++    }
++  });
++  const pending = e.preview(warm), replacement = preview.load(json,'all').bridge;
++  test('JN','recipe reload withdraws previous plan',()=>{
++    const old = e.history.state();
++    reject(e.apply(pending,'old',pending.candidates.slice(0,2)),'STALE_SOURCE');
++    assert.equal(e.history.state(),old);
++    assert.deepEqual(replacement.readBuffers(id),before);
++    assert.equal(replacement.getColorVersion(id),0);
++  });
++} finally { preview.dispose(); }
++
++const counts = Object.fromEntries(Object.entries(cases).map(([k,v])=>[k,v.size]));
++for (const [k,min] of Object.entries({P:8,N:12,JP:6,JN:8})) assert.ok(counts[k]>=min);
++console.log(JSON.stringify({status:'PASS',node:process.version,three:REVISION,...counts}));
+diff --git a/research/preview/variant_role/variants.mjs b/research/preview/variant_role/variants.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..ee7950c729777d459631a8a274394ac389f95ff1
+--- /dev/null
++++ b/research/preview/variant_role/variants.mjs
+@@ -0,0 +1,74 @@
++// VW-566 display presets. Hex is an input to the city baker, never a stored override.
++import {types} from 'node:util';
++import {buildingKey,urbanAlbedoFor} from '../../../web/tw-buildings/city/palette.mjs';
++import {shape} from '../local_edit_command/command_ledger.mjs';
++
++const presets = Object.freeze({
++  original: Object.freeze({}),
++  warm_terracotta: Object.freeze({cladding:0xc28a6b,mullion:0x5c3e32,frame:0x3b2a24}),
++  cool_slate: Object.freeze({cladding:0x7b8b9c,mullion:0x41505e,frame:0x26323d}),
++});
++const reject = code=>({ok:false,code});
++
++function sizeCode(n,max) {
++  if (!n) return 'NO_APPLICABLE_MEMBERS';
++  if (n===1) return 'TOO_FEW_MEMBERS';
++  return n>max ? 'OVER_GROUP_LIMIT' : null;
++}
++
++// Open explicitly: like appearanceHistory this reserves the view against A2.
++// The plan belongs to one B state. No color cache, fallback key or implicit rebase.
++export function openVariants(bridge,id,record) {
++  if (arguments.length!==3) throw Error('EXPECTED_BRIDGE_ID_RECORD');
++  const history = bridge.appearanceHistory(id,record);
++  const issued = new WeakSet();
++  const {source} = history;
++  const {parts,paletteColors} = record.building;
++  const key = buildingKey(paletteColors);
++
++  function preview(name) {
++    if (arguments.length!==1 || typeof name!=='string' || !Object.hasOwn(presets,name)) {
++      return reject('UNKNOWN_VARIANT');
++    }
++    const {members,lod} = source.audit(); // verifies HOST currency even for an empty map
++    const base = history.state(), colors = presets[name];
++    const roles = Object.keys(colors);
++    const totals = Object.fromEntries(roles.map(role=>[role,0]));
++    for (const part of parts) if (Object.hasOwn(colors,part.role)) totals[part.role]++;
++    const total = Object.values(totals).reduce((n,v)=>n+v,0);
++    const candidates = [];
++    for (const {role,member,memberId,start,end,floor,facade} of members) {
++      if (!Object.hasOwn(colors,role)) continue;
++      const target = source.locate(member);
++      const hex = colors[role];
++      const linear = Object.freeze(urbanAlbedoFor(role,hex,key).map(Math.fround));
++      candidates.push(Object.freeze({target,memberId,role,start,end,floor,facade,hex,linear}));
++    }
++    const active = candidates.length, hidden = total-active;
++    const plan = Object.freeze({ok:true,name,id,lod,base,totals:Object.freeze(totals),
++      total,active,hidden,candidates:Object.freeze(candidates),
++      wholeBlock:sizeCode(total,base.maxMembers) ?? (hidden ? 'HIDDEN_MEMBERS' : null),
++      activeBlock:sizeCode(active,base.maxMembers),historyFull:base.remaining===0});
++    issued.add(plan);
++    return plan;
++  }
++
++  function apply(plan,groupId,selection) {
++    if (arguments.length!==3 || !issued.has(plan)) return reject('INVALID_PLAN');
++    if (bridge.getRecord(id)!==record) return reject('STALE_SOURCE');
++    if (plan.base!==history.state()) return reject('STALE_REVISION');
++    if (types.isProxy(selection) || !Array.isArray(selection)) return reject('INVALID_SELECTION');
++    const code = sizeCode(selection.length,plan.base.maxMembers);
++    if (code) return reject(code);
++    const fields = Array.from({length:selection.length},(_,i)=>String(i));
++    if (!shape(selection,[...fields,'length'],Array.prototype)) return reject('INVALID_SELECTION');
++    const ops = [];
++    for (const item of selection) {
++      // Require the exact frozen row, including its A1 locator and derived RGB.
++      if (!plan.candidates.includes(item)) return reject('NOT_IN_ACTIVE_PLAN');
++      ops.push({field:'color',target:item.target,value:item.linear});
++    }
++    return history.apply({base:plan.base,groupId,ops});
++  }
++  return Object.freeze({names:Object.freeze(Object.keys(presets)),history,preview,apply});
++}
