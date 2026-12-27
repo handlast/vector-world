@@ -38,6 +38,8 @@
 
 | [SEMANTIC-SOURCE-1](SEMANTIC-SOURCE-1/GUIDE.md) | RESOURCE-CLOSE b3042908 或 c24d267累计二选一 | 2f3891cb807c142bbf6e3f28dbca3c50e3dbba2d | VW-457/458/459 静态PARTIAL，58项新测＋22前置脚本、根额外seed29同源选择/过期键拒绝/七数组恢复；宽深真源、旧R3/GPU/生产WAIT |
 
+| [LOCAL-EDIT-COMMAND-1](LOCAL-EDIT-COMMAND-1/GUIDE.md) | SEMANTIC-SOURCE 2f3891cb 或 c24d267累计二选一 | 4e423b2db17ef83df09dbc643a1fa841e654099d | VW-461/463静态PARTIAL，60项＋A1 58项＋22回归脚本根验，额外seed31两楼真实旧重放不覆盖新色/七数组恢复；完整历史/GPU/生产WAIT |
+
 各包内 SHA256SUMS 为本归档实际文件的校验清单；文档提供真实复跑、边界、原结论与回退步骤。原始内部日志不公开。所有文件仅为虚构游戏通用建筑显示/编辑用途。
 
 ## 冷启动快速说明（2026-12-28 00:41）

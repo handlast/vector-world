@@ -1,0 +1,742 @@
+diff --git a/docs/RESEARCH_TOOL_INDEX.md b/docs/RESEARCH_TOOL_INDEX.md
+index 3707a22272e494338d9264c755c32be552a1e4e9..fdd8d00369acc821a97671d81a837fe2b327071a 100644
+--- a/docs/RESEARCH_TOOL_INDEX.md
++++ b/docs/RESEARCH_TOOL_INDEX.md
+@@ -44,7 +44,6 @@
+ | DISPLAY-RESOURCE-1，VW-582/565/606，585 限离线计数 | [调用](../research/preview/display_resource.mjs)、[使用范围](../web/tw-buildings/research/vw-565/README.md)、[联合测试](../research/preview/test_display_resource.mjs) | OFFLINE_PREP / DISPLAY_ONLY。PREVIEW 树 84424abe 上执行 `node --no-warnings --loader ./tools/vw138_three_loader.mjs research/preview/test_display_resource.mjs`。单栋快照跨代借阅、真实 Three 释放事件及独立城市静态配置。renderer.info 离线值 UNVERIFIED。固定源 R3/VW-425、真实渲染、GPU 及生产 WAIT。 |
+ | ENGINE-CONTRACT-1，VW-563/564/567 | [范围](../web/tw-buildings/research/vw-563/member_spans.mjs)、[颜色](../web/tw-buildings/research/vw-564/README.md)、[回归](../research/preview/test_member_colors.mjs) | OFFLINE_PREP / DISPLAY_ONLY。在 DISPLAY 树 5bb9fa94 叠加增量。运行 `node --no-warnings --loader ./tools/vw138_three_loader.mjs research/preview/test_member_colors.mjs`。当前 LOD 单栋独占副本，受限 hex 写入及复原。GPU、旧固定源和生产 WAIT。 |
+ | SEMANTIC-SOURCE-1（VW-457/458/459） | [同源入口](../research/preview/vw573_member_bridge/member_bridge.mjs)、[调用与回退](../research/preview/semantic_source/README.md)、[示例](../research/preview/semantic_source/example.mjs) | OFFLINE_PREP，接在 RESOURCE-CLOSE-1 树 b3042908。运行 `node --no-warnings --loader ./tools/vw138_three_loader.mjs research/preview/semantic_source/test.mjs`。当前 HOST 原件、活动 LOD、语义筛选、拾取与锚点。父路径、改宽深、旧固定源验收、原生 GPU 和生产 WAIT_INPUT。 |
+-| LOCAL-EDIT-COMMAND-1（VW-461/463） | [调用与边界](../research/preview/local_edit_command/README.md)、[示例](../research/preview/local_edit_command/example.mjs) | OFFLINE_PREP / DISPLAY_ONLY，接在 A1 树 2f3891cb。Node 24 执行 `node --no-warnings --loader ./tools/vw138_three_loader.mjs research/preview/local_edit_command/test.mjs`。当前 HOST 单件线性 RGB、PREVIEW 独占写入、有限回执与显式原色恢复。无自动重绑或完整历史。固定源、渲染、GPU、联机与实战 WAIT。 |
+ 
+ **从仓库根目录复跑（Node 24、Python 3.12；输出为本地临时文件）**：
+ 
+diff --git a/research/preview/local_edit_command/README.md b/research/preview/local_edit_command/README.md
+deleted file mode 100644
+index 6a143375a8e8adaa795db6f70e14624953e7ee07..0000000000000000000000000000000000000000
+--- a/research/preview/local_edit_command/README.md
++++ /dev/null
+@@ -1,40 +0,0 @@
+-# LOCAL-EDIT-COMMAND-1 · VW-461 / VW-463
+-
+-离线静态显示。适用于 SEMANTIC-SOURCE-1 树 2f3891cb807c142bbf6e3f28dbca3c50e3dbba2d，Node 24，仓内 Three r180。仓根执行以下命令。
+-
+-```sh
+-node --no-warnings --loader ./tools/vw138_three_loader.mjs research/preview/local_edit_command/example.mjs 11 all
+-node --no-warnings --loader ./tools/vw138_three_loader.mjs research/preview/local_edit_command/test.mjs
+-```
+-
+-[完整示例](example.mjs) 从 createPreview().load 开始，选中一个实际三角形对应的构件，写色后发布独立 DISPLAY-RESOURCE 快照并用 Three Mesh 读回，最后恢复原色。参数为正整数 seed 和 all、macro 或 detail。已有桥时，使用当前 lotId 和实际拾取的 faceIndex。
+-
+-```js
+-const host = bridge.getHost(lotId);
+-if (!host) throw Error('WAIT_INPUT');
+-const edit = bridge.localEdits(lotId,host.current);
+-const {source} = edit;
+-const hit = source.memberAt(faceIndex);
+-const part = source.resolve(hit).sourcePart;
+-const target = source.locate(part);
+-const cmd = {cmdId:'paint-1',target,baseRev:edit.state().rev,
+-  intent:'exact',field:'color',value:[0.12,0.44,0.73]};
+-const result = edit.submit(cmd);
+-if (!result.ok) throw Error(result.code);
+-const retry = edit.submit(cmd);
+-if (retry.status !== 'REPLAY') throw Error('retry failed');
+-// 在没有其他变更时立即恢复这一件。若期间有新编辑，原 baseRev 会失效。
+-if (result.status === 'APPLIED') {
+-  const restore = edit.submit({...cmd,cmdId:'restore-1',baseRev:result.rev,value:result.receipt.before});
+-  if (!restore.ok) throw Error(restore.code);
+-}
+-```
+-
+-## 契约
+-
+-- 唯一绑定入口为真实 bridge.localEdits(id,host.current)。每栋每份烘焙一次，重复取回同一会话。多栋可用 createMemberBridge。先前已调用裸写者的存储拒绝打开，需从根桥 previewCurrent(id,host.current,lod) 建立全新视图。开启后仅本会话能调同一份 PREVIEW setMemberColor。裸写和整栋 restoreBuildingColors 返回 EDIT_SESSION_ACTIVE。未开启的楼保持原有接口。无跨写者同步，不在同一存储使用 ENGINE 写者。结束在 finally 释放所属 preview 或 bridge。已有快照保持独立，展示新状态须重新 swap。
+-- source 为 [A1](../semantic_source/README.md) 活来源。可先 select 查询，由调用者明确选定实际 member 后 locate。拒绝自动取中心、多目标、数组和额外字段。target 只含 key 和 address。每次提交含重试都经 A1 resolve，核对 HOST 当前记录、版本、实际原件、标签和活动键。对活动索引另检顶点独占。源变更后重开视图，恢复同一内容也须重选。地址、ID、复制键、旧回执和自报 revision 都不能授权。
+-- submit 仅接受一个包含示例中全部六字段的普通 JS 数据对象。cmdId 为无首尾空白的非空有效字符串，最多 128 个 UTF-16 码元。baseRev 为正安全整数。intent 和 field 仅支持 exact 和 color。value 只接收三个有限的 0 到 1 线性 RGB 分量，含端点，拒绝负零、hex、稀疏或附加属性数组、代理和访问器。无 JSON 命令入口。解析 JSON 后已被上游覆盖的重复键无法辨认，外部解析必须先拒绝重复键。
+-- state() 返回冻结的 {rev,limit,receipts}。楼内编辑版本从 1 开始，独立于 HOST 代次、颜色属性版本 getColorVersion(id) 和回执数量。每栋最多 256 个成功 ID，满额拒绝新 ID，旧回执仍可重试。同桥各楼禁止复用已成功 ID，各独立桥可用同一 ID 加当前新选择。回执仅存描述、原色、请求值和版本，不能用作活键。底层两个模块只处理数据，不能签发身份或写桥。
+-- 成功返回 {ok:true,status,rev,updatedVertices,receipt}。APPLIED 仅写一件并推进一次版本。与实际 Float32 颜色相等时 UNCHANGED 记录新 ID，版本与缓冲不动。同 ID、目标、原 baseRev 和原数值完全相同返回 REPLAY，携带当前 rev 与当时的 receipt，永远不重写。即使两个合法值舍入后相同，换请求值仍为 CMD_ID_PAYLOAD_CONFLICT。失败返回 {ok:false,code}，例如 STALE_REVISION、STALE_SOURCE、INVALID_TARGET、UNSUPPORTED_INTENT、LEDGER_FULL。失败不占 ID。绑定和 A1 查询错误抛异常。
+-- 仅支持可信进程内、单线程、当前可见且原色均匀可恢复的静态构件。恢复是一次新命令，需留有回执容量。也可释放视图并从原配方重建，从而放弃整份改动。无完整撤销栈、持久键、跨代迁移、批量原子操作、任意材质或几何编辑。改宽深、派生显示壳、固定源 R3/VW-425、屏幕、GPU、实战与网络均 WAIT。回退代码用同包 reverse.incremental.patch 回到 A1，或在累计路径用 reverse.patch 回到 c24d267 的索引树。
+diff --git a/research/preview/local_edit_command/command_ledger.mjs b/research/preview/local_edit_command/command_ledger.mjs
+deleted file mode 100644
+index 16d4ab97e475fb790a798f9ae7c99345f9d27a59..0000000000000000000000000000000000000000
+--- a/research/preview/local_edit_command/command_ledger.mjs
++++ /dev/null
+@@ -1,59 +0,0 @@
+-// Data only. No host, member lookup, scope declarations or write capability.
+-// Only VW-573 can bind a ledger to the current audited source and storage.
+-import {types} from 'node:util';
+-
+-const limit = 256;
+-const fields = ['cmdId','baseRev','target','intent','field','value'];
+-function shape(obj, names, proto = Object.prototype) {
+-  if (!obj || typeof obj !== 'object' || types.isProxy(obj) ||
+-      Object.getPrototypeOf(obj) !== proto || Reflect.ownKeys(obj).length !== names.length) return false;
+-  return names.every(k => {
+-    const d = Object.getOwnPropertyDescriptor(obj,k);
+-    return d && Object.hasOwn(d,'value') && d.enumerable === (k !== 'length');
+-  });
+-}
+-
+-export function validateCommand(cmd) {
+-  if (!shape(cmd,fields)) return 'INVALID_COMMAND';
+-  const {cmdId,baseRev,intent,field,target,value} = cmd;
+-  if (typeof cmdId !== 'string' || !cmdId || cmdId.length > 128 ||
+-      cmdId.trim() !== cmdId || !cmdId.isWellFormed()) return 'INVALID_CMD_ID';
+-  if (!Number.isSafeInteger(baseRev) || baseRev < 1) return 'INVALID_BASE_REV';
+-  if (intent !== 'exact') return 'UNSUPPORTED_INTENT';
+-  if (field !== 'color') return 'DISALLOWED_FIELD';
+-  if (!shape(target,['key','address'])) return 'INVALID_TARGET';
+-  if (types.isProxy(value) || !Array.isArray(value) || value.length !== 3 ||
+-      !shape(value,['0','1','2','length'],Array.prototype) ||
+-      !value.every(c => Number.isFinite(c) && c >= 0 && c <= 1 && !Object.is(c,-0))) return 'INVALID_RGB';
+-  return null;
+-}
+-
+-// Keep exact input precision for conflicts, even for two values rounding to
+-// the same display Float32. Never evict a successful ID behind the caller.
+-export function createLedger() {
+-  let rev = 1;
+-  const seen = new Map();
+-  return {
+-    has: id => seen.has(id),
+-    state: () => Object.freeze({rev,limit,receipts:Object.freeze([...seen.values()])}),
+-    check({cmdId,target,baseRev,value}) {
+-      const prior = seen.get(cmdId);
+-      if (prior) {
+-        if (prior.address !== target.address || prior.baseRev !== baseRev ||
+-            !prior.value.every((v,i) => v === value[i])) return {ok:false,code:'CMD_ID_PAYLOAD_CONFLICT'};
+-        return {ok:true,status:'REPLAY',rev,updatedVertices:0,receipt:prior};
+-      }
+-      if (baseRev !== rev) return {ok:false,code:'STALE_REVISION'};
+-      if (seen.size >= limit) return {ok:false,code:'LEDGER_FULL'};
+-      return null;
+-    },
+-    record({cmdId,target,baseRev,intent,field,value},before,updatedVertices) {
+-      const status = updatedVertices ? 'APPLIED' : 'UNCHANGED';
+-      if (updatedVertices) rev++;
+-      const receipt = Object.freeze({cmdId,address:target.address,baseRev,intent,field,
+-        value:Object.freeze(value.slice()),before,rev,status});
+-      seen.set(cmdId,receipt);
+-      return {ok:true,status,rev,updatedVertices,receipt};
+-    },
+-  };
+-}
+diff --git a/research/preview/local_edit_command/example.mjs b/research/preview/local_edit_command/example.mjs
+deleted file mode 100644
+index 0c1d5fa8ecc201bb13d1123638679f751ff668e8..0000000000000000000000000000000000000000
+--- a/research/preview/local_edit_command/example.mjs
++++ /dev/null
+@@ -1,42 +0,0 @@
+-import {Mesh,MeshBasicMaterial} from 'three';
+-import {createDisplayResources} from '../display_resource.mjs';
+-import {digest} from '../buffers.mjs';
+-import {createPreview,plannedRecipe} from '../preview.mjs';
+-
+-const seed = Number(process.argv[2] ?? 11), lod = process.argv[3] ?? 'all';
+-const session = createPreview(), resources = createDisplayResources();
+-try {
+-  const load = session.load(plannedRecipe(seed).json,lod);
+-  if (!load.ok) throw Error(load.code);
+-  const {bridge,recipe:{lotId:id}} = load;
+-  const edits = bridge.localEdits(id,bridge.getHost(id).current);
+-  const {source} = edits;
+-  const choices = source.select({floor:1,facade:'front'});
+-  // Explicit selection by hit. A query returning many results is never a command.
+-  const hit = source.memberAt(choices[0].start/3);
+-  const member = source.resolve(hit);
+-  const target = source.locate(member.sourcePart);
+-  const cmd = {cmdId:'paint',baseRev:edits.state().rev,intent:'exact',target,field:'color',value:[0.1,0.7,0.3]};
+-  const before = bridge.readBuffers(id).hashes;
+-  const result = edits.submit(cmd);
+-  if (!result.ok) throw Error(result.code);
+-  const after = bridge.readBuffers(id).hashes;
+-  const publication = resources.swap({bridge,id,material:new MeshBasicMaterial({vertexColors:true})});
+-  if (!publication.ok) throw Error(publication.reason);
+-  const reader = resources.acquireReader(publication.id);
+-  if (!reader.ok) throw Error(reader.reason);
+-  try {
+-    const {geometry,material} = reader.read().sector;
+-    const mesh = new Mesh(geometry,material);
+-    if (digest(mesh.geometry.attributes.color.array)!==after.color) throw Error('display mismatch');
+-  } finally { reader.release(); }
+-  const retry = edits.submit(cmd);
+-  if (!retry.ok || retry.updatedVertices) throw Error('retry failed');
+-  const restore = edits.submit({...cmd,cmdId:'restore',baseRev:result.rev,value:result.receipt.before});
+-  if (!restore.ok) throw Error(restore.code);
+-  const restored = bridge.readBuffers(id).hashes;
+-  if (Object.keys(before).some(k=>before[k]!==restored[k])) throw Error('restore failed');
+-  console.log(JSON.stringify({seed,lod,id,memberId:member.memberId,start:member.start,end:member.end,
+-    before,after,restored,updatedVertices:result.updatedVertices,retry:retry.status,
+-    restore:restore.status,rev:edits.state().rev,colorVersion:bridge.getColorVersion(id)}));
+-} finally { resources.dispose(); session.dispose(); }
+diff --git a/research/preview/local_edit_command/local_overrides.mjs b/research/preview/local_edit_command/local_overrides.mjs
+deleted file mode 100644
+index f2734f848a628df8e140158b714e91c144b8999d..0000000000000000000000000000000000000000
+--- a/research/preview/local_edit_command/local_overrides.mjs
++++ /dev/null
+@@ -1,23 +0,0 @@
+-// VW-461. Only support uniform, exclusive RGB on one active member.
+-// Reject shared vertices even if two parts have identical positions or roles.
+-export function checkOwnership({index,triangle_member},members) {
+-  const owners = new Map();
+-  for (const {start,end,sourceIndex} of members) {
+-    for (let i=start; i<end; i++) {
+-      const v = index[i];
+-      if (triangle_member[Math.floor(i/3)] !== sourceIndex ||
+-          (owners.has(v) && owners.get(v) !== sourceIndex)) throw Error('UNSAFE_VERTEX_OWNERSHIP');
+-      owners.set(v,sourceIndex);
+-    }
+-  }
+-}
+-
+-export function readColor({index,color},{start,end}) {
+-  const offset = 3*index[start];
+-  const rgb = [color[offset],color[offset+1],color[offset+2]];
+-  if (!rgb.every(c => Number.isFinite(c) && c >= 0 && c <= 1 && !Object.is(c,-0))) return null;
+-  for (let i=start; i<end; i++) {
+-    if (!rgb.every((c,k) => Object.is(c,color[3*index[i]+k]))) return null;
+-  }
+-  return Object.freeze(rgb);
+-}
+diff --git a/research/preview/local_edit_command/test.mjs b/research/preview/local_edit_command/test.mjs
+deleted file mode 100644
+index 6e635b503522ee596a23827b63de8198f41b6399..0000000000000000000000000000000000000000
+--- a/research/preview/local_edit_command/test.mjs
++++ /dev/null
+@@ -1,459 +0,0 @@
+-// Exercise only the public bridge. Count a property once across all seeds and views.
+-import assert from 'node:assert/strict';
+-import {REVISION,Mesh,MeshBasicMaterial} from 'three';
+-import {createDisplayResources} from '../display_resource.mjs';
+-import {createPreview,plannedRecipe,saveRecipe} from '../preview.mjs';
+-import {createMemberBridge} from '../vw573_member_bridge/member_bridge.mjs';
+-import {bakeSector} from '../../../web/tw-buildings/city/bake.mjs';
+-import {generateBuilding} from '../../../web/tw-buildings/city/grammar.mjs';
+-import {hashes} from '../buffers.mjs';
+-
+-assert.equal(REVISION,'180');
+-const start = performance.now(), cpu = process.cpuUsage();
+-const groups = {P:new Set(),N:new Set(),JP:new Set(),JN:new Set()};
+-function test(group,name,fn) {
+-  fn();
+-  if (!groups[group].has(name)) console.log(group,name);
+-  groups[group].add(name);
+-}
+-const rgb = [0.11,0.32,0.87];
+-const command = (target,cmdId='paint',baseRev=1,value=rgb) =>
+-  ({cmdId,baseRev,target,field:'color',intent:'exact',value});
+-const refused = (result,code) => assert.deepEqual(result,{ok:false,code});
+-const locate = (s,row) => s.locate(row.member);
+-const open = (bridge,id) => bridge.localEdits(id,bridge.getHost(id).current);
+-function snapshot(b,id,e) {
+-  return {buffers:b.readBuffers(id),version:b.getColorVersion(id),ledger:e.state()};
+-}
+-function apply(e,cmd) {
+-  const r = e.submit(cmd);
+-  assert.equal(r.status,'APPLIED',JSON.stringify(r));
+-  assert.equal(r.rev,cmd.baseRev+1);
+-  return r;
+-}
+-
+-// Independent tier-list oracle. Check all color bytes (including hidden and
+-// unselected vertices) and every other array, not just the first triangle.
+-function verify(b,id,before,row,value,result) {
+-  const building = b.getRecord(id).building;
+-  const ref = bakeSector(building.parts,{owner:id,keyColors:building.paletteColors});
+-  try {
+-    const range = ref.ranges[row.sourceIndex];
+-    assert.equal(range.id,row.memberId);
+-    const vertices = new Set(ref.lists[range.tier].slice(range.start,range.end));
+-    assert.deepEqual(vertices,new Set(before.arrays.index.slice(row.start,row.end)));
+-    assert.equal(result.updatedVertices,vertices.size);
+-    const expected = structuredClone(before.arrays);
+-    for (const v of vertices) expected.color.set(value,3*v);
+-    const after = b.readBuffers(id);
+-    assert.equal(Object.keys(after.arrays).length,7);
+-    assert.deepEqual(after,{arrays:expected,hashes:hashes(expected),partIds:before.partIds});
+-    assert.notEqual(after.hashes.color,before.hashes.color);
+-    return after;
+-  } finally { ref.geometry.dispose(); }
+-}
+-
+-for (const seed of [11,17,23]) for (const lod of ['all','macro','detail']) {
+-  const session = createPreview(), saved = plannedRecipe(seed);
+-  const {bridge:b,recipe:{lotId:id}} = session.load(saved.json,lod);
+-  try {
+-    const host = b.getHost(id), record = host.current, src = structuredClone(record);
+-    const e = open(b,id), s = e.source, original = b.readBuffers(id);
+-    const rows = s.select({floor:1,facade:'front'});
+-    assert.ok(rows.length>1);
+-    const row = lod==='all' ? s.audit().members.find(m=>m.memberId.endsWith('/lintel')) : rows[0];
+-    const target = locate(s,row), alternative = locate(s,rows.find(m=>m!==row));
+-    const cmd = command(target);
+-    const version = () => b.getColorVersion(id);
+-    function unchanged(group,name,fn) {
+-      test(group,name,()=>{
+-        const pre = snapshot(b,id,e);
+-        fn();
+-        assert.deepEqual(snapshot(b,id,e),pre);
+-      });
+-    }
+-    function bad(name,patch,code) {
+-      unchanged('N',name,()=>refused(e.submit({...cmd,...patch}),code));
+-    }
+-    test('JP','public load, HOST, pick and resolve identify one part',()=>{
+-      assert.equal(s.memberAt(row.end/3-1).key,target.key);
+-      assert.equal(s.resolve(target).tag,record.tags[row.sourceIndex]);
+-      assert.equal(s.anchors(target).member,row.member);
+-      assert.equal(e,open(b,id));
+-      assert.equal(version(),0);
+-    });
+-    unchanged('N','unknown intent on first submission',()=>{
+-      refused(e.submit({...cmd,intent:'unknown_intent'}),'UNSUPPORTED_INTENT');
+-    });
+-    const t = process.cpuUsage();
+-    const first = apply(e,cmd);
+-    const used = process.cpuUsage(t);
+-    const after = verify(b,id,original,row,rgb,first);
+-    test('P','uniform linear color on exact active vertices',()=>{
+-      assert.equal(first.updatedVertices,24);
+-      assert.equal(version(),1);
+-      assert.equal(first.receipt.address,target.address);
+-      const i = 3*original.arrays.index[row.start];
+-      assert.deepEqual(first.receipt.before,[...original.arrays.color.slice(i,i+3)]);
+-    });
+-    test('JP','capture request reads the edited PREVIEW and retains original provenance',()=>{
+-      const request = session.requestCapture('B');
+-      assert.equal(request.status,'WAIT_INPUT');
+-      assert.deepEqual(request.baseHashes,original.hashes);
+-      assert.deepEqual(request.displayHashes,after.hashes);
+-    });
+-    unchanged('P','same command with a new locator wrapper replays without upload',()=>{
+-      const r = e.submit({...cmd,target:s.memberAt(row.start/3),value:[...rgb]});
+-      assert.equal(r.status,'REPLAY');
+-      assert.equal(r.updatedVertices,0);
+-      assert.equal(r.receipt,first.receipt);
+-    });
+-    test('P','new ID with equal float32 color reserves ID but no edit',()=>{
+-      const value = rgb.map(Math.fround);
+-      const r = e.submit(command(target,'same',2,value));
+-      assert.equal(r.status,'UNCHANGED');
+-      assert.equal(r.updatedVertices,0);
+-      assert.equal(r.rev,2);
+-      assert.equal(version(),1);
+-      value[1] = 0;
+-      assert.deepEqual(r.receipt.value,rgb.map(Math.fround));
+-      assert.deepEqual(b.readBuffers(id),after);
+-    });
+-    unchanged('P','immutable detached receipt, no live key persisted',()=>{
+-      assert.throws(()=>e.state().receipts.pop(),TypeError);
+-      assert.throws(()=>{first.receipt.value[0] = 1;},TypeError);
+-      assert.throws(()=>{first.receipt.before[0] = 1;},TypeError);
+-      assert.ok(!JSON.stringify(e.state()).includes('"key"'));
+-    });
+-    bad('same ID other legal RGB',{value:[0,1,0]},'CMD_ID_PAYLOAD_CONFLICT');
+-    bad('different doubles with same float32 bytes conflict',{value:rgb.map(Math.fround)},'CMD_ID_PAYLOAD_CONFLICT');
+-    bad('same ID other current member',{target:alternative},'CMD_ID_PAYLOAD_CONFLICT');
+-    bad('same ID changed revision',{baseRev:2},'CMD_ID_PAYLOAD_CONFLICT');
+-    bad('other ID from competing base revision',{cmdId:'race'},'STALE_REVISION');
+-    bad('unknown intent on real member before replay',{intent:'unknown_intent'},'UNSUPPORTED_INTENT');
+-    bad('unimplemented center',{intent:'semantic_center'},'UNSUPPORTED_INTENT');
+-    bad('multi selection',{target:rows},'INVALID_TARGET');
+-    bad('duplicate override list',{value:[rgb,rgb]},'INVALID_RGB');
+-    bad('extra payload field',{scope:id},'INVALID_COMMAND');
+-    bad('fake tag in locator',{target:{...target,tag:{...row.tag}}},'INVALID_TARGET');
+-    bad('copied key',{target:{...target,key:{...target.key}}},'INVALID_TARGET');
+-    bad('address swapped',{target:{...target,address:alternative.address}},'INVALID_TARGET');
+-    bad('address text alone',{target:target.address},'INVALID_TARGET');
+-    bad('key wrapped by proxy',{target:{...target,key:new Proxy(target.key,{})}},'INVALID_TARGET');
+-    bad('hidden command field',{value:Object.defineProperty([...rgb],'x',{value:2})},'INVALID_RGB');
+-    const trailingHole = [...rgb];
+-    trailingHole.length = 4;
+-    bad('trailing hole on an otherwise equal color',{cmdId:'invalid',baseRev:2,value:trailingHole},'INVALID_RGB');
+-    bad('sparse RGB',{value:[1,,0]},'INVALID_RGB');
+-    bad('hex is not linear RGB',{value:0x123456},'INVALID_RGB');
+-    unchanged('N','wrong field including geometry and additional appearance fields',()=>{
+-      for (const field of ['','id','role','lod','poly','visible','emis','material','member_id']) {
+-        refused(e.submit({...cmd,field}),'DISALLOWED_FIELD');
+-      }
+-    });
+-    unchanged('N','nonfinite, out of range and wrong channel types',()=>{
+-      for (const c of [NaN,Infinity,-Infinity,-1,1.01,'0',false,null,-0]) {
+-        refused(e.submit({...cmd,value:[0,c,1]}),'INVALID_RGB');
+-      }
+-    });
+-    unchanged('N','unsafe or invalid version',()=>{
+-      for (const baseRev of [true,0,-1,NaN,0.5,2**53]) refused(e.submit({...cmd,baseRev}),'INVALID_BASE_REV');
+-    });
+-    unchanged('N','blank or oversized ID',()=>{
+-      for (const cmdId of ['',' ','a'.repeat(129)]) refused(e.submit({...cmd,cmdId}),'INVALID_CMD_ID');
+-    });
+-    unchanged('N','empty, duplicate arguments and serialized commands',()=>{
+-      for (const input of [null,{},[cmd,cmd],JSON.stringify(cmd)]) refused(e.submit(input),'INVALID_COMMAND');
+-      refused(e.submit(cmd,cmd),'INVALID_COMMAND');
+-      refused(e.submit(structuredClone(cmd)),'INVALID_TARGET');
+-    });
+-    unchanged('N','accessor, symbol or non-data command',()=>{
+-      let calls = 0;
+-      const getter = {...cmd,get target(){ calls++; return target; }};
+-      for (const item of [getter,{...cmd,[Symbol()]:1},new Proxy(cmd,{}),Object.create(cmd)]) {
+-        refused(e.submit(item),'INVALID_COMMAND');
+-      }
+-      assert.equal(calls,0);
+-    });
+-    unchanged('JN','duplicate source member and forged tag stream',()=>{
+-      const duplicate = {...record.building,parts:[...record.building.parts,row.member]};
+-      const tags = record.tags.slice();
+-      tags[row.sourceIndex] = {...row.tag};
+-      for (const fake of [{...record,building:duplicate},{...record,tags}]) {
+-        assert.throws(()=>b.localEdits(id,fake),/FOREIGN_RECORD/);
+-      }
+-      assert.throws(()=>b.localEdits(id,record,{validTargets:true}),/EXPECTED_ID_AND_RECORD/);
+-    });
+-    unchanged('JN','raw PREVIEW write and whole-building restore are locked',()=>{
+-      refused(b.setMemberColor(target.key,[1,0,0]),'EDIT_SESSION_ACTIVE');
+-      refused(b.restoreBuildingColors(id),'EDIT_SESSION_ACTIVE');
+-    });
+-    test('P','corrected rejected ID can set boundary RGB',()=>{
+-      const r = apply(e,command(target,'race',2,[0,1,0]));
+-      verify(b,id,after,row,[0,1,0],r);
+-      assert.deepEqual(r.receipt.before,rgb.map(Math.fround));
+-    });
+-    unchanged('P','delayed retry cannot revert intervening work',()=>{
+-      const r = e.submit(cmd);
+-      assert.equal(r.status,'REPLAY');
+-      assert.equal(r.rev,3);
+-      assert.equal(r.receipt.rev,2);
+-    });
+-    test('P','explicit compensating color command restores all seven buffers',()=>{
+-      apply(e,command(target,'restore',3,first.receipt.before));
+-      assert.deepEqual(b.readBuffers(id),original);
+-      assert.equal(version(),3);
+-      assert.deepEqual(e.state().receipts.map(r=>r.cmdId),['paint','same','race','restore']);
+-    });
+-    test('JP','source, generation, ownership and tags unchanged',()=>{
+-      assert.equal(host.current,record);
+-      assert.deepEqual(record,src);
+-      assert.equal(s.resolve(target).sourcePart,row.member);
+-      assert.equal(s.locate(row.member).key,target.key);
+-    });
+-    test('P','second target edit and individual restoration preserve the first',()=>{
+-      const other = rows.find(m=>m!==row);
+-      verify(b,id,original,row,rgb,apply(e,command(target,'one',4)));
+-      const blue = [0,0,1];
+-      const second = apply(e,command(alternative,'two',5,blue));
+-      verify(b,id,after,other,blue,second);
+-      apply(e,command(alternative,'restore-two',6,second.receipt.before));
+-      assert.deepEqual(b.readBuffers(id),after);
+-      apply(e,command(target,'restore-one',7,first.receipt.before));
+-      assert.deepEqual(b.readBuffers(id),original);
+-    });
+-    console.log(JSON.stringify({seed,lod,id,member:row.memberId,start:row.start,end:row.end,
+-      bytes:Object.values(original.arrays).reduce((n,a)=>n+a.byteLength,0),vertices:first.updatedVertices,
+-      before:original.hashes,after:after.hashes,submitCpuUs:used.user+used.system}));
+-  } finally { session.dispose(); }
+-}
+-
+-function intact(group,name,contexts,fn) {
+-  const read = () => contexts.map(args=>snapshot(...args));
+-  test(group,name,()=>{
+-    const before = read();
+-    fn();
+-    assert.deepEqual(read(),before);
+-  });
+-}
+-for (const seed of [11,17,23,29]) {
+-  const b = createMemberBridge({seed,lod:'all',districtCount:2});
+-  const [id,other] = b.buildingIds;
+-  const e = open(b,id), f = open(b,other), s = e.source;
+-  const base = b.readBuffers(id), second = snapshot(b,other,f);
+-  const row = s.audit().members.find(m=>m.memberId.endsWith('/lintel'));
+-  const target = locate(s,row), cmd = command(target);
+-  const otherRow = f.source.select({floor:1,facade:'front'})[0];
+-  const otherTarget = locate(f.source,otherRow);
+-  const both = [[b,id,e],[b,other,f]];
+-  try {
+-    test('JP','district edit preserves other storage and ledger',()=>{
+-      verify(b,id,base,row,rgb,apply(e,cmd));
+-      assert.deepEqual(snapshot(b,other,f),second);
+-    });
+-    intact('JN','cross-lot target even with correct local revision',both,()=>{
+-      refused(f.submit(command(target,'independent')),'INVALID_TARGET');
+-      refused(e.submit(command(otherTarget,'second',2)),'INVALID_TARGET');
+-    });
+-    intact('JN','same command ID other legal lot in one bridge',both,()=>{
+-      refused(f.submit(command(otherTarget)),'CMD_ID_CROSS_SCOPE_CONFLICT');
+-    });
+-    test('JP','second building has its own version and selection',()=>{
+-      const before = snapshot(b,id,e);
+-      verify(b,other,second.buffers,otherRow,rgb,apply(f,command(otherTarget,'second')));
+-      assert.deepEqual(snapshot(b,id,e),before);
+-      console.log('district',seed,id,other,row.memberId,otherRow.memberId);
+-    });
+-    const host = b.getHost(id), rec = host.current;
+-    const parallel = b.previewCurrent(id,rec), same = open(parallel,id);
+-    const hidden = b.previewCurrent(id,rec,'detail'), detail = open(hidden,id);
+-    intact('JN','identical generation and address, different storage',[[parallel,id,same],...both],()=>{
+-      const local = same.source.locate(row.member);
+-      assert.equal(local.address,target.address);
+-      assert.notEqual(local.key,target.key);
+-      refused(same.submit(cmd),'INVALID_TARGET');
+-    });
+-    intact('JN','hidden LOD with a real current part',[[hidden,id,detail],...both],()=>{
+-      assert.throws(()=>detail.source.locate(row.member),/HIDDEN_MEMBER/);
+-      refused(detail.submit(cmd),'INVALID_TARGET');
+-    });
+-    test('JP','same ID in independent session with explicit pick',()=>{
+-      const here = same.source.memberAt(row.start/3);
+-      assert.deepEqual(parallel.readBuffers(id),base);
+-      verify(parallel,id,base,row,rgb,apply(same,command(here)));
+-      assert.deepEqual(parallel.readBuffers(id),b.readBuffers(id));
+-    });
+-    const dirty = b.previewCurrent(id,rec);
+-    assert.ok(dirty.setMemberColor(dirty.getMemberKey(id,row.memberId),rgb).ok);
+-    test('JN','raw writer already used storage',()=>{
+-      const before = dirty.readBuffers(id);
+-      assert.throws(()=>open(dirty,id),/fresh storage/);
+-      assert.deepEqual(dirty.readBuffers(id),before);
+-    });
+-    const h = host.edit({mode:'fixed_floors_floor_h',groundH:8});
+-    const high = b.previewCurrent(id,h), g = open(high,id);
+-    const highRow = g.source.select({memberId:row.memberId})[0];
+-    const highCmd = command(locate(g.source,highRow));
+-    intact('JN','height edit revokes root, child and their successful retries',
+-      [...both,[high,id,g],[parallel,id,same]],()=>{
+-        refused(e.submit(cmd),'STALE_SOURCE');
+-        refused(same.submit(cmd),'STALE_SOURCE');
+-        refused(g.submit(cmd),'INVALID_TARGET');
+-        assert.equal(b.readBuffers(id),null);
+-      });
+-    test('JP','new generation explicit pick writes only new range',()=>{
+-      assert.notEqual(h.geomRev,rec.geomRev);
+-      verify(high,id,high.readBuffers(id),highRow,rgb,apply(g,highCmd));
+-    });
+-    const back = host.edit(null), restored = b.previewCurrent(id,back), fresh = open(restored,id);
+-    const current = fresh.source.select({memberId:row.memberId})[0];
+-    const next = locate(fresh.source,current);
+-    intact('JN','restored content rejects previous commands and patched address',
+-      [...both,[restored,id,fresh],[high,id,g]],()=>{
+-        assert.equal(back.geomRev,rec.geomRev);
+-        assert.notEqual(back.objectRev,rec.objectRev);
+-        assert.deepEqual(restored.readBuffers(id),base);
+-        assert.throws(()=>fresh.source.locate(row.member),/FOREIGN_MEMBER/);
+-        refused(e.submit(cmd),'STALE_SOURCE');
+-        refused(g.submit(highCmd),'STALE_SOURCE');
+-        refused(fresh.submit(cmd),'INVALID_TARGET');
+-        refused(fresh.submit(highCmd),'INVALID_TARGET');
+-        refused(fresh.submit(command({...next,address:target.address})),'INVALID_TARGET');
+-        refused(fresh.submit(command({...target,address:next.address})),'INVALID_TARGET');
+-      });
+-    test('JP','reselect after restoring source and reuse detached color data',()=>{
+-      const saved = JSON.parse(JSON.stringify(e.state().receipts[0]));
+-      verify(restored,id,base,current,saved.value,apply(fresh,command(next,'reselected',1,saved.value)));
+-    });
+-    b.dispose();
+-    intact('JN','disposal withdraws all write and replay permissions',[[restored,id,fresh],[b,other,f]],()=>{
+-      refused(fresh.submit(command(next,'reselected')),'STALE_SOURCE');
+-      refused(f.submit(command(otherTarget,'second')),'STALE_SOURCE');
+-      assert.equal(restored.readBuffers(id),null);
+-    });
+-  } finally { b.dispose(); }
+-}
+-
+-for (const seed of [11,17,23]) {
+-  const session = createPreview(), peer = createPreview(), saved = plannedRecipe(seed);
+-  try {
+-    const {bridge:b,recipe:{lotId:id}} = session.load(saved.json);
+-    const e = open(b,id), s = e.source, base = b.readBuffers(id);
+-    const row = s.audit().members.find(m=>m.memberId.endsWith('/lintel'));
+-    const cmd = command(locate(s,row));
+-    const p = peer.load(plannedRecipe(seed+6).json).bridge, wrong = open(p,id);
+-    intact('JN','same named lintel across seeds',[[b,id,e],[p,id,wrong]],()=>{
+-      assert.equal(wrong.source.select({memberId:row.memberId}).length,1);
+-      refused(wrong.submit(cmd),'INVALID_TARGET');
+-      assert.throws(()=>wrong.source.locate(row.member),/FOREIGN_MEMBER/);
+-    });
+-    const win = s.audit().members.find(m=>m.memberId.endsWith('/f1/front/win1'));
+-    const oldWindow = command(locate(s,win),'window');
+-    for (const delta of [2,6]) {
+-      const wide = saveRecipe({...saved.recipe,frontageW:saved.recipe.frontageW+delta});
+-      const load = peer.load(wide.json), w = load.bridge;
+-      const generated = generateBuilding({...b.getRecord(id).lot,frontageW:wide.recipe.frontageW},seed);
+-      const center = m=>m.poly.reduce((n,[x])=>n+x,0)/m.poly.length;
+-      const moved = generated.parts.find(m=>m.id===win.memberId);
+-      test('JN','resized recipe has no current HOST even with same window ID',()=>{
+-        const before = w.readBuffers(id), old = snapshot(b,id,e);
+-        assert.ok(Math.abs(center(win.member)-center(moved))>0.05);
+-        assert.equal(load.sourceStatus,'UNVERIFIED');
+-        assert.equal(w.getHost(id),null);
+-        assert.throws(()=>w.localEdits(id,null),/WAIT_INPUT/);
+-        assert.throws(()=>w.localEdits(id,b.getRecord(id)),/FOREIGN_RECORD/);
+-        const key = w.getMemberKey(id,win.memberId);
+-        assert.ok(key);
+-        refused(e.submit({...oldWindow,target:{...oldWindow.target,key},baseRev:2}),'INVALID_TARGET');
+-        if (seed===11 && delta===2) {
+-          const xs = generated.parts.filter(m=>/\/main\/f1\/front\/win\d+$/.test(m.id)).map(center);
+-          const dist = Math.min(...xs.map(Math.abs));
+-          assert.equal(xs.filter(x=>Math.abs(Math.abs(x)-dist)<1e-4).length,2);
+-          refused(e.submit({...oldWindow,intent:'semantic_center'}),'UNSUPPORTED_INTENT');
+-        }
+-        assert.deepEqual(w.readBuffers(id),before);
+-        assert.deepEqual(snapshot(b,id,e),old);
+-        console.log('shift',seed,delta,win.memberId,center(win.member),center(moved),load.sourceStatus);
+-      });
+-    }
+-    apply(e,cmd);
+-    const reload = session.load(saved.json).bridge, n = open(reload,id);
+-    intact('JN','same recipe reload invalidates successful command',[[b,id,e],[reload,id,n]],()=>{
+-      assert.deepEqual(reload.readBuffers(id),base);
+-      refused(e.submit(cmd),'STALE_SOURCE');
+-      refused(n.submit(cmd),'INVALID_TARGET');
+-      assert.throws(()=>n.source.locate(row.member),/FOREIGN_MEMBER/);
+-    });
+-    test('JP','explicit fresh selection after reload',()=>{
+-      const current = n.source.select({memberId:row.memberId})[0];
+-      verify(reload,id,base,current,rgb,apply(n,command(locate(n.source,current))));
+-    });
+-    if (seed===11) {
+-      const target = n.source.memberAt(row.start/3);
+-      test('P','bounded no-op ledger keeps first receipt',()=>{
+-        const {limit} = n.state();
+-        assert.equal(limit,256);
+-        for (let i=1;i<limit;i++) {
+-          assert.equal(n.submit(command(target,'same-'+i,2)).status,'UNCHANGED');
+-        }
+-        assert.equal(n.state().receipts.length,limit);
+-        assert.equal(n.state().rev,2);
+-        assert.equal(reload.getColorVersion(id),1);
+-        assert.equal(n.submit(command(target)).status,'REPLAY');
+-      });
+-      intact('N','overflow fails before mutation and never evicts',[[reload,id,n]],()=>{
+-        refused(n.submit(command(target,'overflow',2,[0,1,0])),'LEDGER_FULL');
+-        refused(n.submit(command(target,'same-1',2,[0,1,0])),'CMD_ID_PAYLOAD_CONFLICT');
+-      });
+-    }
+-  } finally { session.dispose(); peer.dispose(); }
+-}
+-
+-// Consume an edited palette-backed window through real DISPLAY-RESOURCE loans.
+-for (const seed of [11,17,23]) {
+-  const session = createPreview(), manager = createDisplayResources();
+-  const saved = saveRecipe({...plannedRecipe(seed).recipe,paletteOverride:{glass:0}});
+-  const {bridge,recipe:{lotId:id}} = session.load(saved.json);
+-  const edits = open(bridge,id), s = edits.source;
+-  const row = s.select({floor:1,facade:'front',role:'glass'})[0], target = locate(s,row);
+-  const cfg = {bridge,id,material:new MeshBasicMaterial({vertexColors:true})};
+-  const readers = [];
+-  function publish() {
+-    const published = manager.swap(cfg);
+-    assert.ok(published.ok);
+-    const reader = manager.acquireReader(published.id);
+-    assert.ok(reader.ok);
+-    readers.push(reader);
+-    const {geometry,material,triangle_member} = reader.read().sector;
+-    const mesh = new Mesh(geometry,material), a = mesh.geometry.attributes;
+-    assert.equal(mesh.material.vertexColors,true);
+-    assert.equal(a.aCol,a.color);
+-    return {index:geometry.index.array,position:a.position.array,normal:a.normal.array,
+-      uv:a.uv.array,aSem:a.aSem.array,color:a.color.array,triangle_member};
+-  }
+-  try {
+-    const base = bridge.readBuffers(id), prior = publish();
+-    assert.deepEqual(prior,base.arrays);
+-    const paint = apply(edits,command(target));
+-    const after = verify(bridge,id,base,row,rgb,paint), edited = publish();
+-    test('JP','published Three mesh consumes exact edited seven buffers',()=>{
+-      assert.deepEqual(edited,after.arrays);
+-      assert.deepEqual(prior,base.arrays);
+-      assert.notEqual(edited.color,prior.color);
+-    });
+-    test('P','restore recipe palette color while existing readers keep snapshots',()=>{
+-      apply(edits,command(target,'rollback',2,paint.receipt.before));
+-      assert.deepEqual(publish(),base.arrays);
+-      assert.deepEqual(edited,after.arrays);
+-    });
+-  } finally {
+-    for (const reader of readers) assert.ok(reader.release().ok);
+-    manager.dispose();
+-    session.dispose();
+-  }
+-}
+-
+-const counts = Object.fromEntries(Object.entries(groups).map(([k,v])=>[k,v.size]));
+-assert.ok(counts.P>=8 && counts.N>=12 && counts.JP>=6 && counts.JN>=8);
+-console.log('PASS',JSON.stringify({counts,node:process.version,three:REVISION,
+-  elapsedMs:performance.now()-start,cpuUs:process.cpuUsage(cpu)}));
+diff --git a/research/preview/vw573_member_bridge/member_bridge.mjs b/research/preview/vw573_member_bridge/member_bridge.mjs
+index ef468863bd0ff56fc960b677de744c147b378a96..8c4f4a4284f5ec2f68f0d064f79aaf9affc0344c 100644
+--- a/research/preview/vw573_member_bridge/member_bridge.mjs
++++ b/research/preview/vw573_member_bridge/member_bridge.mjs
+@@ -1,6 +1,4 @@
+ // An issued key is a live object reference, never a serialized capability.
+-import {createLedger,validateCommand} from '../local_edit_command/command_ledger.mjs';
+-import {checkOwnership,readColor} from '../local_edit_command/local_overrides.mjs';
+ import {auditBuildingHierarchy} from '../semantic_source/hierarchy_audit.mjs';
+ import {compileQuery} from '../semantic_source/semantic_selector.mjs';
+ import {encodeExactLocator, decodeExactLocator} from '../semantic_source/exact_locator.mjs';
+@@ -107,48 +105,8 @@ function consume(sources,context,parentLive=()=>true,onDispose=()=>{}) {
+     return {ok:true,member,provenance:b.provenance};
+   }
+ 
+-  // One exclusive ledger per baked building, bounded by bridge lifetime.
+-  // Check real target liveness even on retries. No caller-supplied writer.
+-  function localEdits(id,record) {
+-    if (arguments.length!==2) throw Error('EXPECTED_ID_AND_RECORD');
+-    const b = active(id);
+-    if (!b) throw Error('STALE_OR_UNKNOWN_PREVIEW');
+-    if (b.source.record!==record) throw Error('FOREIGN_RECORD');
+-    if (b.edits) return b.edits;
+-    const source = bridge.semanticSource(id,record);
+-    if (b.baked.geometry.attributes.aCol.version!==0) throw Error('WAIT_INPUT: fresh storage required');
+-    checkOwnership(b.arrays,source.audit().members);
+-    const ledger = createLedger(), owner = Symbol();
+-    function submit(cmd) {
+-      const storage = active(id);
+-      if (!storage || storage.owner!==owner) return reject('STALE_SOURCE');
+-      if (arguments.length!==1) return reject('INVALID_COMMAND');
+-      const error = validateCommand(cmd);
+-      if (error) return reject(error);
+-      let member;
+-      try { member = source.resolve(cmd.target); }
+-      catch { return reject('INVALID_TARGET'); }
+-      for (const other of buildings.values()) {
+-        if (other!==storage && other.ledger?.has(cmd.cmdId)) return reject('CMD_ID_CROSS_SCOPE_CONFLICT');
+-      }
+-      const prior = ledger.check(cmd);
+-      if (prior) return prior;
+-      const before = readColor(storage.arrays,member);
+-      if (!before) return reject('UNSUPPORTED_BASE_COLOR');
+-      if (before.every((v,i)=>v===Math.fround(cmd.value[i]))) return ledger.record(cmd,before,0);
+-      const write = bridge.setMemberColor(member.key,cmd.value,owner);
+-      if (!write.ok) return write;
+-      return ledger.record(cmd,before,write.updatedVertices);
+-    }
+-    b.owner = owner;
+-    b.ledger = ledger;
+-    b.edits = Object.freeze({source,submit,state:ledger.state});
+-    return b.edits;
+-  }
+-
+   const bridge = Object.freeze({...context,buildingIds:Object.freeze([...buildings.keys()]),dispose,
+-    lookupMemberByKey,localEdits,
+-    getColorVersion:id=>active(id)?.baked.geometry.attributes.aCol.version??null,
++    lookupMemberByKey,
+     semanticSource(id,record) {
+       if (arguments.length!==2) throw Error('EXPECTED_ID_AND_RECORD');
+       const source = active(id)?.source;
+@@ -206,7 +164,6 @@ function consume(sources,context,parentLive=()=>true,onDispose=()=>{}) {
+       if (!color.every(c=>Number.isFinite(c)&&c>=0&&c<=1)) return reject('INVALID_COLOR');
+       const b = active(key.buildingId);
+       if (!b) return reject('STALE_CONTEXT');
+-      if (b.owner && b.owner!==arguments[2]) return reject('EDIT_SESSION_ACTIVE');
+       const {start,end} = res.member;
+       const verts = new Set(b.arrays.index.subarray(start,end));
+       for (const v of verts) b.arrays.color.set(color,v*3);
+@@ -216,7 +173,6 @@ function consume(sources,context,parentLive=()=>true,onDispose=()=>{}) {
+     restoreBuildingColors(id) {
+       const b = active(id);
+       if (!b) return reject('STALE_CONTEXT');
+-      if (b.owner) return reject('EDIT_SESSION_ACTIVE');
+       b.arrays.color.set(b.original);
+       b.baked.geometry.attributes.aCol.needsUpdate = true;
+       return {ok:true,colorSha256:digest(b.arrays.color)};
