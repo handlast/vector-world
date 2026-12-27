@@ -20,4 +20,6 @@
 
 | [STYLE-SOURCE-1](STYLE-SOURCE-1/GUIDE.md) | review/art-grammar-1 60b086bf | 18df90a273de93c3f9812e845d6bdb617b9b12fc | 34/34＋真实额外6楼12独立分叉；645/648同源不可变调色与昼夜、恢复新材质源；静态属性，屏幕/生产待验 |
 
+| [DISTRICT-DATUM-1](DISTRICT-DATUM-1/GUIDE.md) | review/art-grammar-1 60b086bf | 8f56cf0b55d2e331491e45d41a1b12b26ae02b42 | 90/90 stock、0压扁、464实例197发光233遮挡同步；静态CPU数据，真实屏幕/生产待验；647未含 |
+
 各包内 SHA256SUMS 为本归档实际文件的校验清单；文档提供真实复跑、边界、原结论与回退步骤。原始内部日志不公开。所有文件仅为虚构游戏通用建筑显示/编辑用途。

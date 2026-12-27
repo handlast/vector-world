@@ -1,0 +1,10 @@
+import { planDistrict } from './web/tw-buildings/city/district.mjs';
+import { planDistrictWithDatumRhythm } from './research/vw_art_v2/streetDatumHeightRhythmConsumer.mjs';
+import { bakeDistrictAO, bakeUrbanLightField, selectLocalLights } from './web/tw-buildings/city/volumes.mjs';
+const seed=11,count=10,art='terrace';
+const d=planDistrict(seed,count,art);
+const {alignedBuildings,movedInstances,movedEmitters,movedOccluders}=planDistrictWithDatumRhythm(seed,count,{art,baseDatumM:7.2});
+const occluders=alignedBuildings.flatMap(b=>b.occluders),emitters=alignedBuildings.flatMap(b=>b.emitters);
+const ao=bakeDistrictAO(occluders,d.bounds,1.6),light=bakeUrbanLightField(emitters,d.bounds,64),local=selectLocalLights(emitters);
+console.log({buildings:alignedBuildings.length,movedInstances,movedEmitters,movedOccluders,aoBytes:ao.tex.image.data.byteLength,lightBytes:light.tex.image.data.byteLength,local:local.length});
+ao.tex.dispose();light.tex.dispose();

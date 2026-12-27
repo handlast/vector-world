@@ -1,0 +1,440 @@
+diff --git b/research/vw_art_v2/streetDatumHeightRhythmConsumer.mjs a/research/vw_art_v2/streetDatumHeightRhythmConsumer.mjs
+deleted file mode 100644
+index c9d2efe483c06eb3241a29969bf5e9eb172b227b..0000000000000000000000000000000000000000
+--- b/research/vw_art_v2/streetDatumHeightRhythmConsumer.mjs
++++ /dev/null
+@@ -1,322 +0,0 @@
+-// VW-646: Art Grammar V2 full-district datum line & height-rhythm candidate (R4).
+-// Computes base/crown alignment across the FULL 30-lot plan BEFORE slicing count.
+-// Leaves 'stock' mode 100% untouched (bit-exact parts, instances, emitters, occluders).
+-// In 'terrace' mode, applies the SAME strictly monotonic, ZERO-CLAMP piecewise Y rule to:
+-//   - parts (poly[i][1])
+-//   - instances (acUnits/hvacUnits/beacons pos[1]; yaw, scale, XZ, seed unchanged)
+-//   - emitters (pos[1]; out, color, intensity, radius, kind, XZ unchanged)
+-//   - occluders (min[1], max[1] ordered; XZ unchanged)
+-// Pure-Y transform leaves all 2D XZ coordinates byte-identical.
+-import crypto from 'node:crypto';
+-import { planDistrict, MAX_BUILDINGS } from '../../web/tw-buildings/city/district.mjs';
+-import { terraceSpec } from '../../web/tw-buildings/city/art.mjs';
+-import { generateBuilding } from '../../web/tw-buildings/city/grammar.mjs';
+-import { bakeSector } from '../../web/tw-buildings/city/bake.mjs';
+-
+-function assertFiniteRange(v, lo, hi, label) {
+-  if (typeof v !== 'number' || !Number.isFinite(v) || v < lo || v > hi) {
+-    throw new RangeError(`INVALID_${label}:${String(v)}`);
+-  }
+-}
+-
+-export function remapPartYPreservingThickness(y, baseY, rawGroundH, alignedGroundH) {
+-  const rel = y - baseY;
+-  if (rawGroundH <= 1e-9) return y;
+-  if (rel <= rawGroundH) {
+-    return baseY + (rel / rawGroundH) * alignedGroundH;
+-  }
+-  // Pure rigid translation above the ground floor: preserves exact thickness of every upper story,
+-  // parapet, roof cap (capF/capB/capL), gable, and rooftop equipment with zero clamping.
+-  return y + (alignedGroundH - rawGroundH);
+-}
+-
+-export function applyDatumToParts(parts, baseY, rawGroundH, alignedGroundH) {
+-  if (Math.abs(alignedGroundH - rawGroundH) < 1e-9) {
+-    return parts;
+-  }
+-  return parts.map(p => {
+-    if (!p || !Array.isArray(p.poly)) return p;
+-    const nextPoly = p.poly.map(pt => [
+-      pt[0],
+-      remapPartYPreservingThickness(pt[1], baseY, rawGroundH, alignedGroundH),
+-    ]);
+-    return { ...p, poly: nextPoly };
+-  });
+-}
+-
+-export function applyDatumToInstances(instances, baseY, rawGroundH, alignedGroundH) {
+-  if (!instances || typeof instances !== 'object' || Math.abs(alignedGroundH - rawGroundH) < 1e-9) {
+-    return instances;
+-  }
+-  const out = {};
+-  for (const key of Object.keys(instances)) {
+-    const list = instances[key];
+-    if (!Array.isArray(list)) {
+-      out[key] = list;
+-      continue;
+-    }
+-    out[key] = list.map(inst => {
+-      if (!inst || !Array.isArray(inst.pos) || inst.pos.length < 3) return inst;
+-      const nextY = remapPartYPreservingThickness(inst.pos[1], baseY, rawGroundH, alignedGroundH);
+-      return { ...inst, pos: [inst.pos[0], nextY, inst.pos[2]] };
+-    });
+-  }
+-  return out;
+-}
+-
+-export function applyDatumToEmitters(emitters, baseY, rawGroundH, alignedGroundH) {
+-  if (!Array.isArray(emitters) || Math.abs(alignedGroundH - rawGroundH) < 1e-9) {
+-    return emitters;
+-  }
+-  return emitters.map(em => {
+-    if (!em || !Array.isArray(em.pos) || em.pos.length < 3) return em;
+-    const nextY = remapPartYPreservingThickness(em.pos[1], baseY, rawGroundH, alignedGroundH);
+-    // Keep out, color, intensity, radius, kind, and XZ strictly independent of Y datum shift
+-    return { ...em, pos: [em.pos[0], nextY, em.pos[2]] };
+-  });
+-}
+-
+-export function applyDatumToOccluders(occluders, baseY, rawGroundH, alignedGroundH) {
+-  if (!Array.isArray(occluders) || Math.abs(alignedGroundH - rawGroundH) < 1e-9) {
+-    return occluders;
+-  }
+-  return occluders.map(oc => {
+-    if (!oc || !Array.isArray(oc.min) || !Array.isArray(oc.max)) return oc;
+-    const y0 = remapPartYPreservingThickness(oc.min[1], baseY, rawGroundH, alignedGroundH);
+-    const y1 = remapPartYPreservingThickness(oc.max[1], baseY, rawGroundH, alignedGroundH);
+-    const minY = Math.min(y0, y1);
+-    const maxY = Math.max(y0, y1);
+-    return {
+-      ...oc,
+-      min: [oc.min[0], minY, oc.min[2]],
+-      max: [oc.max[0], maxY, oc.max[2]],
+-    };
+-  });
+-}
+-
+-function bakeMetrics(parts, keyColors, owner) {
+-  const baked = bakeSector(parts, { keyColors, owner });
+-  const posAttr = baked.geometry.getAttribute('position');
+-  const arr = posAttr.array;
+-  const posHash = crypto
+-    .createHash('sha256')
+-    .update(Buffer.from(arr.buffer, arr.byteOffset, arr.byteLength))
+-    .digest('hex')
+-    .slice(0, 12);
+-  let bboxMaxY = -Infinity;
+-  for (let i = 1; i < arr.length; i += 3) {
+-    if (arr[i] > bboxMaxY) bboxMaxY = arr[i];
+-  }
+-  return {
+-    posHash,
+-    vertexCount: posAttr.count,
+-    bboxMaxY: Number(bboxMaxY.toFixed(4)),
+-    geometry: baked.geometry,
+-  };
+-}
+-
+-export function countFlattenedParts(origParts, nextParts, epsOrig = 1e-5, epsNext = 1e-9) {
+-  let flattened = 0;
+-  const n = Math.min(origParts.length, nextParts.length);
+-  for (let i = 0; i < n; i++) {
+-    const a = origParts[i], b = nextParts[i];
+-    if (!a?.poly?.length || !b?.poly?.length) continue;
+-    let aMin = Infinity, aMax = -Infinity, bMin = Infinity, bMax = -Infinity;
+-    for (const pt of a.poly) { if (pt[1] < aMin) aMin = pt[1]; if (pt[1] > aMax) aMax = pt[1]; }
+-    for (const pt of b.poly) { if (pt[1] < bMin) bMin = pt[1]; if (pt[1] > bMax) bMax = pt[1]; }
+-    if ((aMax - aMin) > epsOrig && (bMax - bMin) < epsNext) {
+-      flattened++;
+-    }
+-  }
+-  return flattened;
+-}
+-
+-export function planDistrictWithDatumRhythm(seed = 11, count = 30, opts = {}) {
+-  if (!Number.isSafeInteger(seed)) throw new RangeError(`INVALID_SEED:${String(seed)}`);
+-  if (!Number.isInteger(count) || count < 1 || count > MAX_BUILDINGS) {
+-    throw new RangeError(`INVALID_COUNT:${String(count)}`);
+-  }
+-  const snapModM = opts.snapModM ?? 0.4;
+-  assertFiniteRange(snapModM, 0.05, 4.0, 'SNAP_MOD_M');
+-
+-  const baseDatumM = opts.baseDatumM ?? 3.2;
+-  assertFiniteRange(baseDatumM, 2.0, 8.0, 'BASE_DATUM_M');
+-
+-  const art = opts.art ?? 'terrace';
+-  if (art !== 'terrace' && art !== 'stock') {
+-    throw new RangeError(`INVALID_ART:${String(art)}`);
+-  }
+-
+-  // Always compute full 30-lot plan BEFORE slicing count
+-  const full = planDistrict(seed, MAX_BUILDINGS, art);
+-  const fullDecisions = full.lots.map(lot => {
+-    const rawBuilding = generateBuilding(lot, seed);
+-    const spec = art === 'terrace' ? terraceSpec(lot, rawBuilding.spec) : rawBuilding.spec;
+-    const isHouse = spec.variant === 'house';
+-    const rawGroundH = spec.groundH;
+-    // Stock mode MUST remain 100% unchanged regardless of baseDatumM / snapModM
+-    const alignedGroundH = (art === 'stock' || isHouse)
+-      ? rawGroundH
+-      : Math.max(baseDatumM, Math.round(rawGroundH / snapModM) * snapModM);
+-    const bodyTopH = alignedGroundH + (spec.floors - 1) * spec.floorH;
+-    const parapetTopH = bodyTopH + (spec.parapetH ?? 0);
+-    const crownBandM = art === 'stock' ? parapetTopH : Math.round(parapetTopH / snapModM) * snapModM;
+-    return {
+-      lotId: lot.id,
+-      block: lot.block,
+-      zone: lot.zone,
+-      archetype: lot.archetype,
+-      variant: spec.variant ?? spec.archetype,
+-      floors: spec.floors,
+-      baseY: lot.baseY,
+-      rawGroundH,
+-      alignedGroundH,
+-      bodyTopH,
+-      parapetTopH,
+-      totalH: bodyTopH,
+-      crownBandM,
+-      footprint: { x0: lot.x0, x1: lot.x1, z0: lot.z0, z1: lot.z1 },
+-      _rawBuilding: rawBuilding,
+-    };
+-  });
+-
+-  // Compute per-block height summary on the FULL district plan
+-  const blockStats = {};
+-  for (const bId of full.blockIds) {
+-    const items = fullDecisions.filter(d => d.block === bId);
+-    const hs = items.map(d => d.totalH);
+-    blockStats[bId] = {
+-      count: items.length,
+-      minH: Math.min(...hs),
+-      maxH: Math.max(...hs),
+-      spanH: Number((Math.max(...hs) - Math.min(...hs)).toFixed(3)),
+-    };
+-  }
+-
+-  let totalFlattened = 0;
+-  let movedInstances = 0;
+-  let movedEmitters = 0;
+-  let movedOccluders = 0;
+-  const alignedBuildings = [];
+-  const activeDecisions = fullDecisions.slice(0, count).map(entry => {
+-    const rawB = entry._rawBuilding;
+-    const isStock = art === 'stock';
+-    const alignedParts = isStock
+-      ? rawB.parts
+-      : applyDatumToParts(rawB.parts, entry.baseY, entry.rawGroundH, entry.alignedGroundH);
+-    const alignedInstances = isStock
+-      ? rawB.instances
+-      : applyDatumToInstances(rawB.instances, entry.baseY, entry.rawGroundH, entry.alignedGroundH);
+-    const alignedEmitters = isStock
+-      ? rawB.emitters
+-      : applyDatumToEmitters(rawB.emitters, entry.baseY, entry.rawGroundH, entry.alignedGroundH);
+-    const alignedOccluders = isStock
+-      ? rawB.occluders
+-      : applyDatumToOccluders(rawB.occluders, entry.baseY, entry.rawGroundH, entry.alignedGroundH);
+-
+-    // Count actually shifted auxiliary records
+-    if (!isStock && Math.abs(entry.alignedGroundH - entry.rawGroundH) >= 1e-9) {
+-      for (const k of Object.keys(rawB.instances || {})) {
+-        const a = rawB.instances[k] || [], b = alignedInstances[k] || [];
+-        for (let i = 0; i < a.length; i++) {
+-          if (a[i]?.pos && b[i]?.pos && a[i].pos[1] !== b[i].pos[1]) movedInstances++;
+-        }
+-      }
+-      for (let i = 0; i < (rawB.emitters || []).length; i++) {
+-        if (rawB.emitters[i]?.pos?.[1] !== alignedEmitters[i]?.pos?.[1]) movedEmitters++;
+-      }
+-      for (let i = 0; i < (rawB.occluders || []).length; i++) {
+-        if (
+-          rawB.occluders[i]?.min?.[1] !== alignedOccluders[i]?.min?.[1] ||
+-          rawB.occluders[i]?.max?.[1] !== alignedOccluders[i]?.max?.[1]
+-        ) {
+-          movedOccluders++;
+-        }
+-      }
+-    }
+-
+-    const flattenedParts = isStock ? 0 : countFlattenedParts(rawB.parts, alignedParts);
+-    totalFlattened += flattenedParts;
+-    const baked = bakeMetrics(alignedParts, rawB.paletteColors, entry.lotId);
+-    const alignedBuilding = {
+-      ...rawB,
+-      parts: alignedParts,
+-      instances: alignedInstances,
+-      emitters: alignedEmitters,
+-      occluders: alignedOccluders,
+-      spec: isStock ? rawB.spec : {
+-        ...rawB.spec,
+-        groundH: entry.alignedGroundH,
+-        totalH: entry.bodyTopH,
+-      },
+-      datumMeta: {
+-        art,
+-        baseY: entry.baseY,
+-        rawGroundH: entry.rawGroundH,
+-        alignedGroundH: entry.alignedGroundH,
+-        bodyTopH: entry.bodyTopH,
+-        parapetTopH: entry.parapetTopH,
+-        flattenedParts,
+-        stockUnchanged: isStock,
+-      },
+-    };
+-    alignedBuildings.push(alignedBuilding);
+-    const { _rawBuilding, ...publicEntry } = entry;
+-    return {
+-      ...publicEntry,
+-      geometryBaked: true,
+-      flattenedParts,
+-      posHash: baked.posHash,
+-      vertexCount: baked.vertexCount,
+-      bboxMaxY: baked.bboxMaxY,
+-    };
+-  });
+-
+-  return {
+-    seed,
+-    art,
+-    count,
+-    snapModM,
+-    baseDatumM,
+-    decisions: activeDecisions,
+-    alignedBuildings,
+-    blockStats,
+-    fullPlanSize: fullDecisions.length,
+-    totalFlattenedParts: totalFlattened,
+-    movedInstances,
+-    movedEmitters,
+-    movedOccluders,
+-  };
+-}
+-
+-export function verifyCountInvariance(planA, planB) {
+-  if (!planA || !planB || planA.seed !== planB.seed || planA.art !== planB.art) {
+-    throw new Error('DISTRICT_SEED_OR_ART_MISMATCH');
+-  }
+-  if (
+-    !Array.isArray(planA.decisions) || planA.decisions.length === 0 ||
+-    !Array.isArray(planB.decisions) || planB.decisions.length === 0
+-  ) {
+-    throw new Error('EMPTY_PLAN_DECISIONS');
+-  }
+-  if (planA.fullPlanSize !== planB.fullPlanSize) {
+-    throw new Error(`FULL_PLAN_SIZE_MISMATCH:${planA.fullPlanSize}!=${planB.fullPlanSize}`);
+-  }
+-  const n = Math.min(planA.decisions.length, planB.decisions.length);
+-  for (let i = 0; i < n; i++) {
+-    const a = planA.decisions[i], b = planB.decisions[i];
+-    if (
+-      a.lotId !== b.lotId ||
+-      a.totalH !== b.totalH ||
+-      a.crownBandM !== b.crownBandM ||
+-      a.alignedGroundH !== b.alignedGroundH ||
+-      a.posHash !== b.posHash ||
+-      a.bboxMaxY !== b.bboxMaxY ||
+-      a.flattenedParts !== 0 ||
+-      b.flattenedParts !== 0
+-    ) {
+-      throw new Error(`COUNT_DRIFT_DETECTED:${a.lotId}`);
+-    }
+-  }
+-  return { checked: n, invariant: true, flattened: 0 };
+-}
+diff --git b/research/vw_art_v2/test_vw646.mjs a/research/vw_art_v2/test_vw646.mjs
+deleted file mode 100644
+index 928cfdadb2ecdc0835141544398c87a8d0ea6432..0000000000000000000000000000000000000000
+--- b/research/vw_art_v2/test_vw646.mjs
++++ /dev/null
+@@ -1,106 +0,0 @@
+-import assert from 'node:assert/strict';
+-import crypto from 'node:crypto';
+-import { performance } from 'node:perf_hooks';
+-import { planDistrict } from '../../web/tw-buildings/city/district.mjs';
+-import { generateBuilding } from '../../web/tw-buildings/city/grammar.mjs';
+-import { bakeSector } from '../../web/tw-buildings/city/bake.mjs';
+-import { planDistrictWithDatumRhythm, verifyCountInvariance } from './streetDatumHeightRhythmConsumer.mjs';
+-
+-const t0 = performance.now();
+-
+-function hashPos(parts, keyColors, owner) {
+-  const arr = bakeSector(parts, { keyColors, owner }).geometry.getAttribute('position').array;
+-  return crypto.createHash('sha256').update(Buffer.from(arr.buffer, arr.byteOffset, arr.byteLength)).digest('hex').slice(0, 12);
+-}
+-
+-// Positive 1: count=1, count=10, and count=30 share identical per-lot decisions & baked geometry hashes
+-const p1 = planDistrictWithDatumRhythm(11, 1, { snapModM: 0.4, baseDatumM: 3.2 });
+-const p10 = planDistrictWithDatumRhythm(11, 10, { snapModM: 0.4, baseDatumM: 3.2 });
+-const p30 = planDistrictWithDatumRhythm(11, 30, { snapModM: 0.4, baseDatumM: 3.2 });
+-assert.equal(verifyCountInvariance(p1, p10).checked, 1);
+-const inv = verifyCountInvariance(p10, p30);
+-assert.equal(inv.checked, 10);
+-assert.equal(inv.invariant, true);
+-assert.equal(inv.flattened, 0);
+-assert.deepEqual(p10.blockStats, p30.blockStats);
+-
+-// Positive 2 (R4 22:40/22:50): stock mode leaves ALL 30 lots across 3 seeds (90 buildings) bit-exact UNCHANGED
+-let stockDrift = 0;
+-for (const seed of [11, 23, 31]) {
+-  const rawLots = planDistrict(seed, 30, 'stock').lots;
+-  const stockPlan = planDistrictWithDatumRhythm(seed, 30, { art: 'stock', baseDatumM: 7.2, snapModM: 0.8 });
+-  for (let i = 0; i < 30; i++) {
+-    const rawB = generateBuilding(rawLots[i], seed);
+-    const rawHash = hashPos(rawB.parts, rawB.paletteColors, rawB.id);
+-    if (stockPlan.decisions[i].posHash !== rawHash) stockDrift++;
+-    assert.deepEqual(stockPlan.alignedBuildings[i].instances, rawB.instances);
+-    assert.deepEqual(stockPlan.alignedBuildings[i].emitters, rawB.emitters);
+-    assert.deepEqual(stockPlan.alignedBuildings[i].occluders, rawB.occluders);
+-  }
+-}
+-assert.equal(stockDrift, 0, 'stock mode must not alter any building geometry');
+-
+-// Positive 3 (R4 22:40/22:50): 3 seeds x 30 lots = 90 buildings at baseDatumM=7.2
+-// - ZERO flattened parts
+-// - Auxiliary instances, emitters, occluders move in Y identically to parts
+-// - Pure-Y transform keeps ALL 2D XZ coordinates, intensity, radius, color, yaw, scale byte-identical
+-let totalFlattened90 = 0;
+-let geomChangedTotal = 0;
+-let totalMovedInst = 0;
+-let totalMovedEmit = 0;
+-let totalMovedOcc = 0;
+-for (const seed of [11, 23, 31]) {
+-  const rawLots = planDistrict(seed, 30, 'terrace').lots;
+-  const raised72 = planDistrictWithDatumRhythm(seed, 30, { art: 'terrace', snapModM: 0.4, baseDatumM: 7.2 });
+-  totalFlattened90 += raised72.totalFlattenedParts;
+-  totalMovedInst += raised72.movedInstances;
+-  totalMovedEmit += raised72.movedEmitters;
+-  totalMovedOcc += raised72.movedOccluders;
+-  for (let i = 0; i < 30; i++) {
+-    const rawB = generateBuilding(rawLots[i], seed);
+-    const alB = raised72.alignedBuildings[i];
+-    const rawHash = hashPos(rawB.parts, rawB.paletteColors, rawB.id);
+-    if (raised72.decisions[i].posHash !== rawHash) geomChangedTotal++;
+-    assert.equal(raised72.decisions[i].flattenedParts, 0);
+-    // Verify pure-Y emitter invariants (XZ, intensity, radius, color, out untouched)
+-    for (let j = 0; j < rawB.emitters.length; j++) {
+-      assert.equal(alB.emitters[j].pos[0], rawB.emitters[j].pos[0]);
+-      assert.equal(alB.emitters[j].pos[2], rawB.emitters[j].pos[2]);
+-      assert.equal(alB.emitters[j].intensity, rawB.emitters[j].intensity);
+-      assert.equal(alB.emitters[j].radius, rawB.emitters[j].radius);
+-      assert.equal(alB.emitters[j].color, rawB.emitters[j].color);
+-      assert.deepEqual(alB.emitters[j].out, rawB.emitters[j].out);
+-    }
+-    // Verify occluder min/max Y ordered and XZ untouched
+-    for (let j = 0; j < rawB.occluders.length; j++) {
+-      assert.equal(alB.occluders[j].min[0], rawB.occluders[j].min[0]);
+-      assert.equal(alB.occluders[j].min[2], rawB.occluders[j].min[2]);
+-      assert.equal(alB.occluders[j].max[0], rawB.occluders[j].max[0]);
+-      assert.equal(alB.occluders[j].max[2], rawB.occluders[j].max[2]);
+-      assert.ok(alB.occluders[j].min[1] <= alB.occluders[j].max[1]);
+-    }
+-    // Verify instance yaw/scale/XZ untouched
+-    for (const k of Object.keys(rawB.instances)) {
+-      for (let j = 0; j < rawB.instances[k].length; j++) {
+-        assert.equal(alB.instances[k][j].pos[0], rawB.instances[k][j].pos[0]);
+-        assert.equal(alB.instances[k][j].pos[2], rawB.instances[k][j].pos[2]);
+-        assert.equal(alB.instances[k][j].yaw, rawB.instances[k][j].yaw);
+-        assert.deepEqual(alB.instances[k][j].scale, rawB.instances[k][j].scale);
+-      }
+-    }
+-  }
+-}
+-assert.equal(totalFlattened90, 0);
+-assert.ok(totalMovedInst > 0 && totalMovedEmit > 0 && totalMovedOcc > 0);
+-assert.ok(geomChangedTotal >= 80);
+-
+-// Negatives (6)
+-assert.throws(() => planDistrictWithDatumRhythm(11, 30, { snapModM: -0.4 }), /INVALID_SNAP_MOD_M/);
+-assert.throws(() => planDistrictWithDatumRhythm(11, 30, { snapModM: Number.NaN }), /INVALID_SNAP_MOD_M/);
+-assert.throws(() => planDistrictWithDatumRhythm(11, 99), /INVALID_COUNT/);
+-assert.throws(() => verifyCountInvariance(p10, planDistrictWithDatumRhythm(22, 10)), /DISTRICT_SEED_OR_ART_MISMATCH/);
+-assert.throws(() => verifyCountInvariance({ seed: 11, art: 'terrace', fullPlanSize: 30, decisions: [] }, p10), /EMPTY_PLAN_DECISIONS/);
+-assert.throws(() => verifyCountInvariance(p10, { ...p30, fullPlanSize: 10 }), /FULL_PLAN_SIZE_MISMATCH/);
+-
+-const elapsedMs = (performance.now() - t0).toFixed(3);
+-console.log(`VW-646-R4 PASS pos=3 neg=6 stockDrift=${stockDrift}/90 flattened90=${totalFlattened90} geomChanged=${geomChangedTotal}/90 movedInst=${totalMovedInst} movedEmit=${totalMovedEmit} movedOcc=${totalMovedOcc} time_ms=${elapsedMs}`);

@@ -1,0 +1,7 @@
+# DISTRICT-DATUM-1 独立验收
+
+R4 646 原件19380B SHA c82fb61be2417fbea1b29e0e1c37f96961df528193fd210d544f139736abf423，基线ART9c7ac29492ce8518ccd5242b0c2521561c07c578，候选8f56cf0b55d2e331491e45d41a1b12b26ae02b42。R4两原件及报告39091B逐SHA吻合，两真实patch联合tree b04fde2fd3919707f6ce8167e63bf94d958b1e80，原2/2脚本；647不进入本包。646经根独立生成标准普通正反patch，forward18929B SHA146f9d1c88783fe46fee4342e71bd82cf44b3a6e53589c6d3dedd513cfe35a0e；reverse18937B SHAad35e37562a7df3e3dabc040762336397a30b1f44bb62ac5c49048340e3ddbb8，实际正反树精确。
+
+真实seed11/23/31各30栋stock逐原始所有原字段精确90/90；terrace 90栋0压扁；根逐原生成数据与同高规则比较464实例、197发光、233遮挡全部同步，0偏差；真实count10/30共享楼组3组10/10一致。保留非目标属性、同楼位置其余坐标。真实CPU下游消费者（3seed×前10楼）AO改变4298/4454/4458B，二维光场逐字节相同，16/16局部灯Y变化，实例buffer改变。此为静态真实几何/显示数据，不是实际GPU或屏幕。原R3问题已限定修复，实际下游API可调用。产品main不变。三包（本646、STYLE-SOURCE-1、FACADE-TRIM-JOINT-1）在同艺术基线真实顺序git apply与逆向均通过，树c35aeb848756a7853b322b2bd3a1a463d836a690；仅路径组合预检，未证实际工具互相消费或同一整楼UI，无联合PASS冒称。
+
+647 R4真实三组跨block均拒、原子招牌箱面保留，但混合绑定压力测试三组中有一真实灯显式绑定、另一真实 sign-kind 灯无绑定，仍返回BOUND：缺口必须明确WAIT或验证全部关联，不合入本包。等待Helium精准修订后再触发冷启动综合验收。646 LIMITED PARTIAL，真实屏幕/生产仍WAIT。
