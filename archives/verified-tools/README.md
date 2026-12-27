@@ -10,4 +10,6 @@
 | [MANUAL-PART-1](MANUAL-PART-1/GUIDE.md) | c24d267 | ed96c4384e08ee049f480ff61d5dd29c7892e837 | 18/18，创建、复制、尺寸、撤销；同ID换材/移动与真实UI待接 |
 | [EDIT-INPUT-1](EDIT-INPUT-1/EDIT-INPUT-1.guide.md) | c24d267 | 400ad98081aafa410427925793c37716356cdade | 30/30，有限宽深输入/吸附/撤销；完整实际玩家输入未验 |
 
+| [FREE-BUILD-CLOSURE-1](FREE-BUILD-CLOSURE-1/GUIDE.md) | c24d267 | eabd017d425408570cd2c011bacb3e9488bb3985 | 28/28原测与独立6/6交错编辑；636/657同事务，覆盖前两包相关功能；659可开发，UI/GPU/生产仍待验 |
+
 各包内 SHA256SUMS 为本归档实际文件的校验清单；文档提供真实复跑、边界、原结论与回退步骤。原始内部日志不公开。所有文件仅为虚构游戏通用建筑显示/编辑用途。
