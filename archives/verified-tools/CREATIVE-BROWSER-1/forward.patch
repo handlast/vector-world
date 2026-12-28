@@ -1,0 +1,716 @@
+diff --git a/tools/creative_corner/README.md b/tools/creative_corner/README.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..eaa3838870d88b54058e4a26ea0062189c79ce7f
+--- /dev/null
++++ b/tools/creative_corner/README.md
+@@ -0,0 +1,33 @@
++# 街角工坊
++
++打开交付目录中的 **Vector-World-Corner.html** 即可试玩，无需联网、安装 npm 包或启动服务。使用支持 WebGL 2 和 import maps 的新版桌面浏览器。若本地 HTML 受浏览器限制，已应用候选的仓库也可离线运行。在仓根执行以下命令后打开 [街角工坊](http://127.0.0.1:8618/tools/creative_corner/)。
++
++```bash
++python -m http.server 8618 --bind 127.0.0.1
++```
++
++## 第一次玩
++
++1. 点小店屋顶、柜台或任意手建件，右侧显示实际选中构件。也可以从下拉框选取。
++2. 点「放置墙板」，把鼠标移到柜台旁边的浅色网格。看到半透明预览后单击空地。Esc 取消。初始墙板为 1.8 × 1.8 × 0.18 米。
++3. 点「金属」给新墙板换材质。把厚度改成 0.72，按 Enter 或点该行「应用」。宽度和厚度以中心为锚，高度固定下沿。一次提交一行，其他未提交输入会重置。
++4. 点「撤销」或让焦点离开输入框后按 Ctrl / ⌘ + Z。一次退一步，退到开场小店为止。没有重做或保存，刷新会重置。
++5. 输入种子 17，点「生成」，再改回 11。街景独立生成，手建不会被重新配色。正整数种子采用十进制，不带前导零，最大为 9007199254740991。
++6. 拖动画面旋转，滚轮缩放。「街面视角」把相机降至 1.68 米，「回到全景」恢复初始机位。两者均为绕点观察。
++
++## 范围与后续接入
++
++只读街景采用原 city/render.mjs 的 createCity，固定日间六栋。真实生成链为 planDistrict → generateBuilding → bakeSector。构件使用原 636 单一事务板、633/635 尺寸与 659 材质和厚度。公共 Node 入口依赖文件系统，浏览器直接导入同一批原模块。面拾取来自原 bake 的 memberAt。网格为 10 米见方的放置表面，允许重叠，未做碰撞检测。尺寸遵守原接口的正数、上界 1000 米及浮点几何校验。极大构件可超出机位，极小构件可能不可见。
++
++网页不接实战、物理或网络。未引入 ART、LOOKDEV、镜面、新材质、坡地候选。没有第一人称移动、角色、爪、指针锁、保存、其他风格或联机。后续控制模块可替换 app.mjs 中独占画布的 OrbitControls，并对接现有 camera、canvas 与 draw。角色交给同一 scene 的独立显示节点。建造适配继续使用 board 和 refresh，街景继续使用 loadDistrict 的替换与释放边界。现阶段不加载在途代码。
++
++## 复核
++
++Python Playwright、Pillow 与本地 Chromium 仅用于复验。以下命令由仓根运行。若浏览器路径不在 PATH 中，先设置 CHROME 为实际可执行文件绝对路径。测试会自行启动和关闭回环 HTTP 服务，结果目录由 EVIDENCE 指定。
++
++```bash
++EVIDENCE=/tmp/corner-http python -B tools/creative_corner/browser_check.py
++EVIDENCE=/tmp/corner-file CORNER_HTML=/absolute/path/to/Vector-World-Corner.html python -B tools/creative_corner/browser_check.py
++```
++
++检查使用真实鼠标和键盘输入。非法角色、旧草稿和跨宿主等无法由常规按钮表达的反例直接调用同一页面的原事务 API。原始页面截图保留界面，另取隐藏 HTML 层后的全尺寸画布截图来比较渲染像素。固定 1280 × 800、DPR 1，测试使用软件 WebGL 2，不代表原生 GPU 或真人体验。
+diff --git a/tools/creative_corner/app.mjs b/tools/creative_corner/app.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..6506649c6f3d116e880c1af07f9face78d6b6cb3
+--- /dev/null
++++ b/tools/creative_corner/app.mjs
+@@ -0,0 +1,299 @@
++import * as T from 'three';
++import {OrbitControls} from '../../web/vendor/three/examples/jsm/controls/OrbitControls.js';
++import {createCity} from '../../web/tw-buildings/city/render.mjs';
++import {parseOff} from '../../web/tw-buildings/city/flags.mjs';
++import {ManualPartTransactionPort} from '../../research/vw_636/manualPartTransaction.mjs';
++import {MAX_DIM_M} from '../../research/vw_633_635_r5/manualVectorPartPort.mjs';
++import {createPartWithOptionalDefaults, applyMaterialChange, applyThicknessChange}
++  from '../../research/vw_659/manualMaterialThicknessConsumer.mjs';
++
++const $ = id => document.getElementById(id);
++const canvas = document.querySelector('canvas'), status = document.querySelector('footer');
++function tell(text, error=false) {
++  status.textContent = text;
++  status.dataset.level = error ? 'error' : 'info';
++}
++if (!canvas.getContext('webgl2',{antialias:true})) {
++  tell('无法启动，请使用支持 WebGL 2 的浏览器并开启图形加速。',true);
++  throw Error('WebGL2 unavailable');
++}
++const renderer = new T.WebGLRenderer({canvas,antialias:true});
++renderer.shadowMap.enabled = true;
++renderer.shadowMap.type = T.PCFSoftShadowMap;
++const scene = new T.Scene();
++const camera = new T.PerspectiveCamera(52,1,.045,480);
++// Only this view owns camera input. Replace the OrbitControls binding when VW-680 is ready.
++const controls = new OrbitControls(camera,canvas);
++controls.enablePan = false;
++controls.minDistance = 2.8;
++controls.maxDistance = 11;
++controls.minPolarAngle = .12;
++controls.maxPolarAngle = Math.PI/2-.035;
++const light = new T.DirectionalLight(0xfff2d9,2.15);
++light.position.set(5,9,4);
++light.castShadow = true;
++Object.assign(light.shadow.camera,{left:-8,right:8,top:8,bottom:-8,near:.1,far:32});
++light.shadow.camera.updateProjectionMatrix();
++light.shadow.normalBias = .015;
++light.shadow.mapSize.set(1024,1024);
++scene.add(light,new T.HemisphereLight(0xe6f6ff,0xffe8d0,1.55));
++const floorY=.18;
++const platform = new T.Mesh(new T.BoxGeometry(10,floorY,10),new T.MeshStandardMaterial({color:0xe9e3d2}));
++platform.position.y = floorY/2;
++platform.receiveShadow = true;
++const grid = new T.GridHelper(10,20,0x79918b,0x97a89f);
++grid.position.y = floorY+.002;
++grid.material.transparent = true;
++grid.material.opacity = .5;
++scene.add(platform,grid);
++let city,seed;
++function loadDistrict(value) {
++  if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(+value)) {
++    tell('请输入不带前导零的正整数种子。街景未变。',true);
++    return;
++  }
++  if (+value === seed) return tell('已是当前街区');
++  // Existing city pipeline owns planDistrict, generateBuilding, bakeSector and all its resources.
++  const next = createCity({seed:+value,count:6,presetKey:'day',on:parseOff(''),shadowSize:512});
++  if (city) { scene.remove(city.group); city.dispose(); }
++  city = next;
++  scene.add(city.group);
++  seed=+value;
++  tell('已生成街区 '+seed+' · 手建构件已保留');
++}
++const finishes = new Map([
++  ['wood',['原木',0xd28a49]],['tile',['陶砖',0xdc6041]],
++  ['metal',['金属',0x287c7a]],['concrete',['水泥',0xe0ddd2]]
++]);
++const dimensions = [['widthM','宽度','x'],['height','高度','y'],['depthM','厚度','z']];
++const board = new ManualPartTransactionPort('corner');
++function add(name,x,z,w,h,d,base,role,rev) {
++  return createPartWithOptionalDefaults(board,{
++    id:'corner/'+name,origin:[x,z],baseY:floorY+base,widthM:w,height:h,depthM:d,
++    role,color:finishes.get(role)[1]
++  },{expectedRevision:rev});
++}
++// A small editable street stall. All starter parts belong to the very same real board.
++add('背板',0,-.95,3.2,2.45,.16,0,'metal',board.revision);
++for (const x of [-1.51,1.51]) add(x<0?'左柱':'右柱',x,.68,.18,2.45,.18,0,'wood',board.revision);
++add('顶棚',0,-.1,3.84,.16,2.42,2.45,'concrete',board.revision);
++add('檐板',0,1.07,3.84,.27,.12,2.23,'tile',board.revision);
++add('台面',0,.56,3.46,.12,.84,.93,'wood',board.revision);
++add('柜台',0,.56,2.84,.93,.52,0,'wood',board.revision);
++const initialHead=board.historyHead;
++let selected='corner/柜台', baked, revision, head, placing=false, pointer, closed=false;
++const manual = new T.Mesh(new T.BufferGeometry(),new T.MeshStandardMaterial({vertexColors:true}));
++manual.castShadow=manual.receiveShadow=true;
++const outline = new T.Box3Helper(new T.Box3(),0xffe552);
++const marker = new T.Mesh(new T.BoxGeometry(1.8,1.8,.18),
++  new T.MeshBasicMaterial({color:0x45b593,transparent:true,opacity:.45,depthWrite:false}));
++marker.visible=false;
++scene.add(manual,outline,marker);
++const ray = new T.Raycaster();
++const subscription = new AbortController();
++function on(el,type,fn) { el.addEventListener(type,fn,{signal:subscription.signal}); }
++function draw() {
++  if (closed || !city) return;
++  camera.updateMatrixWorld();
++  city.update(camera,0);
++  renderer.render(scene,camera);
++}
++function size() {
++  const w=canvas.clientWidth, h=canvas.clientHeight;
++  renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
++  renderer.setSize(w,h,false);
++  camera.aspect=w/h;
++  camera.setViewOffset(w,h,w>760?140:0,0,w,h);
++  camera.updateProjectionMatrix();
++  pointer=null;
++  draw();
++}
++function view(low=false) {
++  camera.position.set(...(low?[2.6,1.68,5.5]:[5.2,4.15,6.45]));
++  controls.target.set(0,1.25,0);
++  controls.update();
++  draw();
++}
++function cancel() {
++  pointer=null;
++  placing=false;
++  marker.visible=false;
++  canvas.style.cursor='grab';
++  $('add').setAttribute('aria-pressed','false');
++  $('add').textContent='＋ 放置墙板';
++}
++function sync() {
++  const record=board.get(selected), p=record.part;
++  $('parts').replaceChildren(...board.list().map(r=>new Option(r.id.split('/')[1],r.id,false,r.id===selected)));
++  $('count').textContent=board.list().length+' 件';
++  $('undo').disabled=head===initialHead;
++  $('info').textContent='街区 '+seed+'　·　'+city.buildings.length+' 栋　·　编辑版本 '+revision;
++  for (const el of $('finish').children) el.setAttribute('aria-pressed',String(el.dataset.role===p.role));
++  for (const [key] of dimensions) $(key).value=String(+p.meta[key].toPrecision(13));
++  // Manual pieces are axis aligned. Read their actual vertices, not nominal dimensions.
++  outline.box.makeEmpty();
++  const g=baked.geometry, pos=g.attributes.position, v=new T.Vector3();
++  for (let i=0;i<g.drawRange.count;i+=3) {
++    if (baked.memberAt({faceIndex:i/3})!==selected) continue;
++    for (let j=i;j<i+3;j++) outline.box.expandByPoint(v.fromBufferAttribute(pos,g.index.getX(j)));
++  }
++  outline.box.expandByScalar(.009);
++  draw();
++}
++function refresh() {
++  baked=board.bake();
++  baked.geometry.setAttribute('color',baked.geometry.attributes.aCol);
++  manual.geometry.dispose();
++  manual.geometry=baked.geometry;
++  revision=board.revision;
++  head=board.historyHead;
++  sync();
++}
++function perform(fn) {
++  cancel();
++  if (revision!==board.revision || head!==board.historyHead) {
++    tell('构件已变化，请刷新后重新选择。',true);
++    draw();
++    return;
++  }
++  const record=board.get(selected);
++  try {
++    const msg=fn(record,{expectedRevision:revision,expectedVersion:record.version});
++    if (revision!==board.revision) refresh();
++    else sync();
++    tell(msg);
++  } catch (err) {
++    tell('未应用，请检查尺寸、材质或版本。',true);
++    draw();
++  }
++}
++for (const [role,[name,color]] of finishes) {
++  const button=document.createElement('button'), sample=document.createElement('i');
++  sample.style.background='#'+color.toString(16).padStart(6,'0');
++  button.append(sample,name);
++  button.dataset.role=role;
++  on(button,'click',()=>perform(({part},opts)=>{
++    if (part.role===role) return '已是该材质';
++    applyMaterialChange(board,selected,{role,color},opts);
++    return '已换为'+name+' · 尺寸保留';
++  }));
++  $('finish').append(button);
++}
++for (const [key,label,axis] of dimensions) {
++  const form=document.createElement('form');
++  form.innerHTML='<label for="'+key+'">'+label+'</label><input id="'+key+
++    '" inputmode="decimal" autocomplete="off"><button>应用</button>';
++  $('sizes').append(form);
++  on(form,'submit',event=>{
++    event.preventDefault();
++    const raw=$(key).value.trim(), n=Number(raw);
++    if (!/^(?:\d+\.?\d*|\.\d+)$/.test(raw) || !(n>0 && n<=MAX_DIM_M)) {
++      tell('请输入大于 0 且不超过 '+MAX_DIM_M+' 米的十进制数。',true);
++      return;
++    }
++    perform(({part},opts)=>{
++      const deltaM=n-part.meta[key];
++      if (n===+part.meta[key].toPrecision(13)) return '尺寸未变';
++      if (axis==='z') applyThicknessChange(board,selected,{depthM:n,anchor:'center'},opts);
++      else board.resize(selected,{axis,deltaM,anchor:axis==='x'?'center':'min'},opts);
++      return label+'已更新 · '+$(key).value+' 米';
++    });
++  });
++}
++function undo() {
++  if (head===initialHead) return;
++  perform(()=>{
++    const entry=board.undo({expectedRevision:revision,expectedHead:head});
++    selected=board.has(entry.instanceId)?entry.instanceId:board.list().at(-1).id;
++    return '已撤销上一步';
++  });
++}
++on($('undo'),'click',undo);
++on($('parts'),'change',()=>{cancel(); selected=$('parts').value; sync(); tell('');});
++on($('district'),'submit',event=>{
++  event.preventDefault();
++  cancel();
++  try { loadDistrict($('seed').value); }
++  catch { tell('无法生成该街区，请换一个种子。',true); }
++  sync();
++});
++on($('street'),'click',()=>{cancel(); view(true); tell('街面观察 · 拖动旋转');});
++on($('home'),'click',()=>{cancel(); view(); tell('');});
++on($('add'),'click',()=>{
++  if (placing) { cancel(); tell('已取消放置'); draw(); return; }
++  placing=true;
++  canvas.style.cursor='crosshair';
++  $('add').setAttribute('aria-pressed','true');
++  $('add').textContent='取消放置 · Esc';
++  tell('在网格空地点击放置墙板');
++});
++function hit(e) {
++  const r=canvas.getBoundingClientRect();
++  ray.setFromCamera({x:(e.clientX-r.left)*2/r.width-1,y:1-(e.clientY-r.top)*2/r.height},camera);
++  return ray.intersectObjects([manual,platform,...city.blockBatches.map(b=>b.mesh)],false)[0];
++}
++const ground=h=>h?.object===platform && h.face.normal.y===1;
++on(canvas,'pointerdown',e=>{
++  pointer=e.button===0 && e.isPrimary?{id:e.pointerId,x:e.clientX,y:e.clientY,revision}:null;
++});
++on(canvas,'pointermove',e=>{
++  if (pointer && Math.hypot(e.clientX-pointer.x,e.clientY-pointer.y)>4) pointer=null;
++  if (!placing || e.buttons) return;
++  const h=hit(e);
++  marker.visible=ground(h);
++  if (marker.visible) marker.position.set(h.point.x,floorY+.9,h.point.z);
++  draw();
++});
++on(canvas,'pointerleave',()=>{marker.visible=false; draw();});
++on(canvas,'pointercancel',()=>{pointer=null;});
++on(canvas,'pointerup',e=>{
++  const down=pointer;
++  pointer=null;
++  if (!down || down.id!==e.pointerId || down.revision!==board.revision || e.button!==0 ||
++      Math.hypot(e.clientX-down.x,e.clientY-down.y)>4) return;
++  const h=hit(e);
++  if (placing) {
++    if (!ground(h)) { tell('请点网格空地，避开已有构件。',true); return; }
++    perform(()=>{
++      const r=add('墙板 '+(revision+1),h.point.x,h.point.z,1.8,1.8,.18,0,'tile',revision);
++      selected=r.id;
++      return '墙板已放置 · 可换材质或改尺寸';
++    });
++  } else if (h?.object===manual) {
++    selected=baked.memberAt(h);
++    sync();
++    tell('已选中'+selected.split('/')[1]);
++  } else tell('点击手建构件选中，或先点「放置墙板」');
++});
++on(window,'keydown',e=>{
++  if (e.key==='Escape') { cancel(); sync(); tell('已取消'); return; }
++  if (e.target.matches('input,select,textarea') || e.repeat) return;
++  if ((e.ctrlKey||e.metaKey) && !e.shiftKey && e.key.toLowerCase()==='z') {e.preventDefault();undo();}
++});
++on(window,'blur',()=>{cancel(); tell(''); draw();});
++controls.addEventListener('change',draw);
++const observer=new ResizeObserver(size);
++observer.observe(canvas);
++export function close() {
++  if (closed) return;
++  closed=true;
++  subscription.abort();
++  observer.disconnect();
++  controls.removeEventListener('change',draw);
++  controls.dispose();
++  city.dispose();
++  for (const obj of [platform,grid,manual,marker,outline]) {
++    obj.geometry.dispose();
++    obj.material.dispose();
++  }
++  light.shadow.dispose();
++  renderer.dispose();
++}
++on(window,'pagehide',e=>{if (!e.persisted) close();});
++export {board,baked,city,camera,manual,renderer,selected,platform};
++loadDistrict('11');
++cancel();
++size();
++view();
++refresh();
++tell('点选小店的构件，或在网格上加一块墙板');
+diff --git a/tools/creative_corner/browser_check.py b/tools/creative_corner/browser_check.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..014449b1eaced38a621b43fabb98d0e0098c0919
+--- /dev/null
++++ b/tools/creative_corner/browser_check.py
+@@ -0,0 +1,263 @@
++"""Run from repo root. CHROME, EVIDENCE and optional CORNER_HTML select local paths."""
++import hashlib
++import io
++import json
++import os
++import shutil
++from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
++from pathlib import Path
++from threading import Thread
++
++from PIL import Image, ImageChops
++from playwright.sync_api import sync_playwright
++
++out = Path(os.environ.get("EVIDENCE", "corner-evidence"))
++out.mkdir(parents=True, exist_ok=True)
++offline = os.getenv("CORNER_HTML")
++
++class Quiet(SimpleHTTPRequestHandler):
++    def log_message(self, *args):
++        pass
++
++def run(page, url):
++    errors, requests, results = [], [], []
++    page.on("pageerror", lambda e: errors.append(str(e)[:300]))
++    page.on("console", lambda m: errors.append(m.text[:300]) if m.type == "error" else None)
++    page.on("request", lambda req: requests.append(req.url[:90]) if not req.url.startswith('data:') else None)
++    page.set_default_timeout(45000)
++    page.goto(url)
++    page.wait_for_function("document.querySelector('#parts').length===7")
++    page.evaluate("""async offline=>{
++      const name=offline?'corner/tools/creative_corner/app.mjs':'./app.mjs';
++      window.demo=await import(name);
++      window.tx=await import(offline?'corner/research/vw_659/manualMaterialThicknessConsumer.mjs':
++          '../../research/vw_659/manualMaterialThicknessConsumer.mjs');
++      window.three=await import(offline?'corner/web/vendor/three/build/three.module.min.js':'three');
++      window.events=[];
++      for (const type of ['pointerdown','pointerup','click','keydown','change','submit','blur'])
++        document.addEventListener(type,e=>events.push([type,e.target.id||e.target.tagName,e.key,
++          e.clientX,e.clientY,e.timeStamp,e.isTrusted]),true);
++      window.releases=[];
++      window.watch=(obj,key)=>obj.addEventListener('dispose',()=>releases.push(key));
++    }""", bool(offline))
++    # Independently read actual rendered geometry, every face owner and the hidden city batches.
++    def state():
++        return page.evaluate("""async()=>{
++          const {camera,manual,baked,board,city,renderer,selected}=demo;
++          const digest=async a=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',a)),
++              x=>x.toString(16).padStart(2,'0')).join('');
++          async function inspect(b,split=false){
++            const g=b.geometry, index=g.index.array.subarray(0,g.drawRange.count);
++            const attrs=['position','normal','aCol','aUv','aSem'].map(k=>g.attributes[k]);
++            const owners=new Uint32Array(index.length/3), byId={};
++            const map=new Map(b.ranges.map((r,i)=>[r.id,i]));
++            for(const faceIndex of owners.keys()){
++              const id=b.memberAt({faceIndex});
++              if(!map.has(id))throw Error('orphan face');
++              owners[faceIndex]=map.get(id);
++              if(split){
++                const part=byId[id]??=[];
++                for(const v of index.subarray(3*faceIndex,3*faceIndex+3)){
++                  part.push(v);
++                  for(const a of attrs)part.push(...a.array.subarray(v*a.itemSize,(v+1)*a.itemSize));
++                }
++              }
++            }
++            for(const id in byId)byId[id]=await digest(new Float32Array(byId[id]));
++            return {hash:await Promise.all([...attrs.map(a=>a.array),index,owners].map(digest)),byId};
++          }
++          if(manual.geometry!==baked.geometry || manual.geometry.attributes.color!==manual.geometry.attributes.aCol ||
++             !renderer.getContext().getParameter(renderer.getContext().VERSION).includes('WebGL 2'))throw Error('display');
++          const ids=board.list().map(r=>r.id), live=await inspect(baked,true);
++          if(ids.some(id=>!live.byId[id]) || ids.length!==Object.keys(live.byId).length) throw Error('binding');
++          const p=board.get(selected).part;
++          return {ids,selected,revision:board.revision,role:p.role,color:p.color,z:p.z,meta:p.meta,
++            pose:[...camera.matrixWorld.elements,...camera.projectionMatrix.elements],...live,
++            city:await Promise.all(city.blockBatches.map(async b=>{
++              if(b.mesh.geometry!==b.baked.geometry)throw Error('city mesh');
++              return (await inspect(b.baked)).hash;
++            })),seed:city.district.seed,lots:city.buildings.map(b=>b.id),
++            triangles:renderer.info.render.triangles};
++        }""")
++    def check(name,condition):
++        if not condition:
++            raise AssertionError(name)
++        results.append(name)
++        print("PASS", name, flush=True)
++    def shot(name):
++        raw=page.screenshot(path=out/(name+'.png'))
++        snap=state()
++        (out/(name+'.json')).write_text(json.dumps(snap,ensure_ascii=False,indent=2))
++        # Keep unmodified UI screenshots above. Compare a second, full-size canvas-only capture
++        # at the same pose, without the changing toast, button, text or CSS shadows.
++        if name in ('A1','B','A2','thickness'):
++            raw=page.screenshot(path=out/(name+'-canvas.png'),
++              style='header,aside,.help,footer {visibility:hidden!important}')
++            return Image.open(io.BytesIO(raw)).convert('RGB')
++    def delta(a,b):
++        diff=ImageChops.difference(a,b)
++        r,g,b=diff.split()
++        return sum(ImageChops.lighter(ImageChops.lighter(r,g),b).histogram()[1:])
++    def enter(key,value):
++        el=page.locator('#'+key)
++        el.fill(value)
++        el.press('Enter')
++    def click(selector):
++        page.locator(selector).click()
++    def trusted():
++        return page.evaluate("events")
++    def same_other(a,b):
++        return all(a['byId'][k]==b['byId'][k] for k in a['ids'] if k!=a['selected'])
++    def unchanged(a,b):
++        return all(a[k]==b[k] for k in ('revision','ids','byId','hash','city','pose','seed'))
++    info=page.evaluate("""()=>{
++      const gl=demo.renderer.getContext(), ext=gl.getExtension('WEBGL_debug_renderer_info');
++      return [three.REVISION,gl.getParameter(gl.VERSION),ext&&gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)];
++    }""")
++    print(info,flush=True)
++    start=state()
++    check('P01 real district and editable stall',info[0]=='180' and len(start['lots'])==6 and
++          start['seed']==11 and start['triangles']>1000 and len(start['ids'])==7)
++    shot('start')
++    check('N01 starter history guarded',page.locator('#undo').is_disabled())
++    page.mouse.click(505,260)
++    check('P02 ray selects actual roof',state()['selected']=='corner/顶棚')
++    click('#add')
++    page.mouse.click(505,260)
++    check('N02 obstructed ground rejected',unchanged(start,state()) and
++          page.locator('footer').get_attribute('data-level')=='error')
++    page.keyboard.press('Escape')
++    page.mouse.click(770,575)
++    check('N03 Escape disarms placement',unchanged(start,state()) and
++          page.locator('#add').get_attribute('aria-pressed')=='false')
++    click('#add')
++    page.mouse.click(770,575,button='right')
++    check('N04 secondary button cannot place',unchanged(start,state()))
++    page.mouse.click(770,575)
++    a=state()
++    check('P03 real placement',len(a['ids'])==8 and a['revision']==start['revision']+1 and
++          a['selected']==a['ids'][-1] and a['role']=='tile')
++    check('J+01 add preserves old faces and district',a['city']==start['city'] and
++          all(a['byId'][k]==v for k,v in start['byId'].items()))
++    page.mouse.click(505,260)
++    page.mouse.click(770,530)
++    check('P04 repick new wall',state()['selected']==a['selected'])
++    image1=shot('A1')
++    page.evaluate("""()=>{
++      window.old=tx.previewThicknessChange(demo.board,demo.selected,{depthM:.6});
++      window.prevRev=demo.board.revision;
++      watch(demo.manual.geometry,'manual');
++    }""")
++    click('[data-role=metal]')
++    b=state()
++    image2=shot('B')
++    check('P05 metal changes baked color and semantic',b['role']=='metal' and
++          b['hash'][2]!=a['hash'][2] and b['hash'][4]!=a['hash'][4])
++    check('J+02 isolated material edit',b['z']==a['z'] and b['hash'][:2]==a['hash'][:2] and
++          b['hash'][5:]==a['hash'][5:] and same_other(a,b) and a['city']==b['city'])
++    check('J-01 stale draft refused',page.evaluate("""()=>{
++      try{old.commit()}catch(e){return e.message==='STALE_PREVIEW'}return false}""") and unchanged(b,state()))
++    click('[data-role=metal]')
++    check('N05 repeated material no write',unchanged(b,state()))
++    click('#undo')
++    c=state()
++    image3=shot('A2')
++    ab,aa=delta(image1,image2),delta(image1,image3)
++    print('pixel changes A1/B, A1/A2',ab,aa,flush=True)
++    check('P06 undo restores all seven channels',a['hash']==c['hash'] and c['revision']==b['revision']+1)
++    check('J+03 same camera pixel ABA',ab>1000 and aa==0 and a['pose']==b['pose']==c['pose'])
++    check('J-02 old revision not revived',page.evaluate("""()=>{
++      try{tx.applyMaterialChange(demo.board,demo.selected,{role:'metal'},{expectedRevision:prevRev})}
++      catch(e){return e.message==='STALE_REVISION'}return false}""") and unchanged(c,state()))
++    for name,command,message in [
++        ('J-03 invalid material',"tx.applyMaterialChange(demo.board,demo.selected,{role:'unknown'})",'UNKNOWN_ROLE'),
++        ('J-04 mixed fields',"tx.applyMaterialChange(demo.board,demo.selected,{role:'wood',depthM:1})",'UNKNOWN_MATERIAL_FIELD'),
++        ('J-05 foreign owner',"demo.board.create({id:'other/outside'})",'SCOPE'),
++        ('J-06 stale head',"demo.board.undo({expectedHead:Symbol()})",'STALE_HISTORY_HEAD'),
++        ('J-07 invalid thickness anchor',"tx.applyThicknessChange(demo.board,demo.selected,{depthM:.5,anchor:'bad'})",'INVALID_ANCHOR'),
++        ('J-08 unknown part field',"demo.board.create({id:'corner/ex',extra:1})",'UNKNOWN_FIELD')]:
++        result=page.evaluate('()=>{try{'+command+'}catch(e){return e.message}return "unexpected success"}')
++        print(name,result,flush=True)
++        check(name,message in result and unchanged(c,state()))
++    enter('depthM','.72')
++    d=state()
++    thick=shot('thickness')
++    check('P07 numerical thickness',abs(d['z'][1]-d['z'][0]-.72)<1e-9 and d['hash'][0]!=a['hash'][0])
++    check('J+04 thickness preserves finish and neighbor bytes',d['role']==a['role'] and
++          d['color']==a['color'] and d['hash'][2]==a['hash'][2] and d['hash'][4:]==a['hash'][4:] and
++          same_other(a,d) and d['city']==a['city'] and delta(image1,thick)>100)
++    enter('height','2.25')
++    enter('widthM','2.50')
++    e=state()
++    print('measured',e['meta'],flush=True)
++    check('P08 size updates',abs(e['meta']['widthM']-2.5)<1e-12 and abs(e['meta']['height']-2.25)<1e-12 and
++          e['revision']==d['revision']+2 and e['hash'][0]!=d['hash'][0] and same_other(d,e))
++    for name,key,raw in [('N06 zero','height','0'),('N07 negative','widthM','-1'),('N08 too big','depthM','1001'),
++                         ('N09 blank','depthM',''),('N10 nonfinite','height','Infinity'),
++                         ('N11 float collapse','depthM','0.00000000000000001'),('N12 trailing garbage','widthM','2m'),
++                         ('N13 fractional seed','seed','11.5'),('N14 unsafe seed','seed','9007199254740992')]:
++        enter(key,raw)
++        check(name,page.locator('footer').get_attribute('data-level')=='error' and unchanged(e,state()))
++    page.evaluate("watch(demo.city.blockBatches[0].mesh.geometry,'city')")
++    enter('seed','17')
++    f=state()
++    shot('seed17')
++    check('P09 seed regenerates real buildings',e['city']!=f['city'] and f['seed']==17)
++    check('J+05 seed leaves edits intact',e['hash']==f['hash'] and e['byId']==f['byId'] and e['revision']==f['revision'])
++    enter('seed','11')
++    check('J+06 seed back to 11 regenerates exact street',unchanged(e,state()))
++    check('J+07 old geometries disposed once',page.evaluate("releases.join(',')")== 'manual,city')
++    click('#street')
++    low=state()
++    shot('street')
++    check('P10 street observation changes real pose',low['pose']!=a['pose'] and abs(low['pose'][13]-1.68)<1e-6)
++    page.mouse.move(450,450)
++    page.mouse.down()
++    page.mouse.move(526,473,steps=3)
++    page.mouse.up()
++    rotated=state()
++    check('P11 drag changes view',rotated['pose']!=low['pose'])
++    check('N15 drag does not edit',rotated['revision']==low['revision'] and rotated['hash']==low['hash'])
++    click('#home')
++    page.keyboard.press('Control+z')
++    check('P12 keyboard undo',state()['meta']['widthM']==1.8)
++    for i in range(3):
++        click('#undo')
++    restored=state()
++    check('J+08 undo stack returns starter',restored['ids']==start['ids'] and restored['hash']==start['hash']
++          and page.locator('#undo').is_disabled())
++    check('J-09 retired id rejected',page.evaluate("""id=>{
++      try {demo.board.create({id})} catch(e){return e.message.includes('RETIRED')}return false}""",a['selected']))
++    click('[data-role=metal]')
++    check('P13 real edit before closing',state()['role']=='metal' and not page.locator('#undo').is_disabled())
++    page.locator('#seed').focus()
++    page.keyboard.press('Control+z')
++    check('N17 form shortcuts cannot undo scene',state()['role']=='metal' and not page.locator('#undo').is_disabled())
++    events=trusted()
++    check('J+09 trusted mouse and keyboard',all(any(e[0]==key and e[-1] for e in events)
++          for key in ['keydown','click','pointerdown','pointerup']))
++    page.evaluate("""()=>{
++      watch(demo.manual.geometry,'end-manual');
++      watch(demo.city.blockBatches[0].mesh.geometry,'end-city');
++      demo.close();demo.close();
++    }""")
++    check('J+10 idempotent shutdown',page.evaluate("releases.join(',')")=='manual,city,end-city,end-manual')
++    page.reload()
++    page.wait_for_function("document.querySelector('#parts').length===7")
++    check('N16 reload has no implicit persistence',page.locator('#undo').is_disabled() and
++          page.locator('#parts option').count()==7 and
++          page.locator('[data-role=wood]').get_attribute('aria-pressed')=='true')
++    check('J-10 no remote requests or runtime errors',not errors and
++          all(r.startswith(('file:','http://127.0.0.1:')) for r in requests))
++    (out/'evidence.json').write_text(json.dumps(dict(engine=info,events=events,checks=results,
++      pixelDelta=[ab,aa],clip=[0,0,1280,800],requests=requests,errors=errors),indent=2,ensure_ascii=False))
++
++with ThreadingHTTPServer(('127.0.0.1',0),Quiet) as server, sync_playwright() as pw:
++    Thread(target=server.serve_forever,daemon=True).start()
++    browser=pw.chromium.launch(executable_path=os.getenv("CHROME") or shutil.which('chromium'),headless=True,
++      args=['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader'])
++    print(browser.version)
++    run(browser.new_page(viewport={'width':1280,'height':800},device_scale_factor=1),
++        Path(offline).resolve().as_uri() if offline else f'http://127.0.0.1:{server.server_port}/tools/creative_corner/')
++    browser.close()
++    server.shutdown()
+diff --git a/tools/creative_corner/index.html b/tools/creative_corner/index.html
+new file mode 100644
+index 0000000000000000000000000000000000000000..19e2fa59f9ccf143d13d66a8a1641bf4ac5ead3a
+--- /dev/null
++++ b/tools/creative_corner/index.html
+@@ -0,0 +1,97 @@
++<!doctype html>
++<html lang="zh-CN">
++<head>
++<meta charset="utf-8">
++<meta name="viewport" content="width=device-width,initial-scale=1">
++<title>街角工坊 · 向量世界</title>
++<link rel="icon" href="data:,">
++<style>
++*{box-sizing:border-box}
++:root{color:#182e30;font:14px/1.5 system-ui,"Noto Sans CJK SC",sans-serif;--green:#146253;--paper:#fcfcf6;--edge:#dae1db}
++body{margin:0;background:#a7c6d3;overflow:hidden}
++canvas{display:block;width:100%;height:100dvh;touch-action:none;outline:none}
++button,input,select{font:inherit;color:inherit;background:white;border:1px solid var(--edge);border-radius:10px;height:38px;padding:0 12px;min-width:0}
++button,select{cursor:pointer;font-weight:600}
++button:hover:enabled,select:hover{background:#e6f4e9}
++button:disabled{opacity:.42;cursor:default}
++:focus-visible{outline:3px solid #f4a854;outline-offset:2px}
++input{width:100%;font-variant-numeric:tabular-nums}
++header,nav,form,.row,.brand,.help{display:flex;align-items:center;gap:8px}
++header,aside,footer,.help{position:fixed;z-index:1}
++header{top:20px;left:22px;right:22px;justify-content:space-between;pointer-events:none}
++header>*{pointer-events:auto}
++.brand,nav,aside,.help,footer{border:1px solid #ffffff43;box-shadow:0 4px 24px #122f3826}
++.brand,.help,footer{background:#102d2eed;color:#fff;border-radius:16px;padding:10px 16px}
++.brand{font-weight:750;font-size:18px;gap:11px}
++.brand svg{width:31px;height:34px}
++.brand small{display:block;color:#abe7c4;font:700 9px/1.4 system-ui;letter-spacing:2.2px}
++nav,aside{background:var(--paper);border-radius:16px}
++nav{padding:7px 10px;gap:6px}
++nav button{border:none;background:none;padding:0 10px}
++nav input{width:96px}
++nav label{padding:0 4px}
++nav form{gap:3px;border-right:1px solid var(--edge);padding-right:6px}
++aside{right:22px;top:94px;width:266px;padding:18px;max-height:calc(100dvh - 120px);overflow:auto}
++.row{justify-content:space-between}
++h1{font-size:19px;letter-spacing:.4px;margin:0}
++#add{font-size:15px;font-weight:700;background:var(--green);color:white;border:none;height:46px;width:100%;margin:14px 0 10px}
++#add:hover{background:#0d493e}
++#add[aria-pressed=true]{background:#a04924}
++#undo{height:32px;padding:0 9px}
++select{width:100%;margin-top:5px}
++section{padding-top:12px;margin-top:12px;border-top:1px solid var(--edge)}
++legend,label,.hint,.meta{font-size:12px;color:#506864;font-weight:500}
++.meta{font-variant-numeric:tabular-nums}
++#finish{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin:6px 0 14px}
++#finish button{height:62px;font-size:12px;padding:5px 4px;border:2px solid transparent;background:#edf1eb}
++#finish i{display:block;border-radius:6px;height:25px;margin-bottom:4px;box-shadow:inset 0 0 0 1px #0001}
++#finish button[aria-pressed=true]{border-color:var(--green);background:#d7efe3}
++#sizes form{margin-top:8px}
++#sizes label{width:55px;flex-shrink:0}
++#sizes button{flex:none;white-space:nowrap;font-size:13px;padding:0 10px}
++#sizes input{flex:1;padding:0 8px}
++.hint{margin:12px 0 0;line-height:1.7}
++.help{left:22px;bottom:20px;font-size:13px;pointer-events:none}
++.help span{color:#b9dacd}
++footer{left:22px;bottom:80px;pointer-events:none;color:#153630;background:#e0f8df;font-weight:600;max-width:calc(100vw - 340px)}
++footer[data-level=error]{background:#ffdecf;color:#742812}
++footer:empty{display:none}
++@media(max-width:760px){
++ header{top:8px;left:8px;right:8px;gap:4px}
++ .brand{font-size:14px;padding:8px;gap:5px}.brand small,.brand svg,nav label{display:none}
++ nav{padding:3px;gap:1px}nav input{width:60px;padding:4px}nav button{font-size:12px;padding:0 6px}
++ canvas{height:58dvh}
++ aside{top:58dvh;left:0;right:0;bottom:0;width:100%;padding:10px 14px;border-radius:0;max-height:none}
++ #add{margin:6px 0;height:38px}section{margin-top:8px;padding-top:6px}
++ .help{display:none}footer{bottom:43dvh;left:8px;max-width:94vw;font-size:12px;padding:7px 10px}
++ h1{font-size:16px}
++}
++</style>
++<script type="importmap">{"imports":{"three":"../../web/vendor/three/build/three.module.min.js"}}</script>
++</head>
++<body>
++<canvas aria-label="街角建造区，拖动旋转，滚轮缩放，点击构件选中"></canvas>
++<header>
++ <div class="brand"><svg viewBox="0 0 32 34" aria-hidden="true"><path fill="#b9f487" d="M1 8 16 0 31 8 16 16Z"/><path fill="#60c7aa" d="M1 11 14.5 18.5V34L1 26Z"/><path fill="#effbe0" d="M31 11 17.5 18.5V34L31 26Z"/></svg><div>街角工坊<small>VECTOR WORLD</small></div></div>
++ <nav aria-label="街景与视角">
++  <form id="district" novalidate><label for="seed">街区种子</label><input id="seed" aria-label="街区种子" inputmode="numeric" value="11"><button>生成</button></form>
++  <button id="street">街面视角</button><button id="home">回到全景</button>
++ </nav>
++</header>
++<aside>
++ <div class="row"><h1>自由搭建</h1><button id="undo" disabled>↶ 撤销</button></div>
++ <button id="add" aria-pressed="false">＋ 放置墙板</button>
++ <div class="row"><label for="parts">当前构件</label><span id="count" class="meta"></span></div>
++ <select id="parts" aria-label="选中构件"></select>
++ <section>
++  <label>材质</label><div id="finish"></div>
++  <label>尺寸 · 米</label><div id="sizes"></div>
++ </section>
++ <p class="hint" id="info"></p>
++ <p class="hint">换街景会保留搭建。刷新后重置。<br>拖动观察 · 第一人称和角色待接入</p>
++</aside>
++<footer role="status" aria-live="polite">正在生成街景…</footer>
++<div class="help">点击构件 <span>选中</span>　拖动 <span>旋转</span>　滚轮 <span>缩放</span>　Esc <span>取消放置</span></div>
++<script type="module" src="./app.mjs"></script>
++</body>
++</html>
