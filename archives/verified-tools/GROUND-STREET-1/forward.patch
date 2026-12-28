@@ -1,0 +1,502 @@
+diff --git a/docs/GROUND-STREET-1.md b/docs/GROUND-STREET-1.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..071f8eb0c963466df19b5ce933c5c0564ef481fe
+--- /dev/null
++++ b/docs/GROUND-STREET-1.md
+@@ -0,0 +1,25 @@
++# GROUND-STREET-1 共源街面切片
++
++在项目根目录用 Node 24.24.0 和仓内 Three.js 即可复跑。先运行
++`node --test web/tests/tw-city.test.mjs`，再按需调用以下入口。
++
++```sh
++node --no-warnings --experimental-loader ./tools/vw138_three_loader.mjs --input-type=module <<'JS'
++import {createStreetSource, bakeGroundStreet} from './web/tw-buildings/city/ground-street.mjs';
++const source = createStreetSource({world:'orchard', seed:11, profile:'hills'});
++const {line,baked} = bakeGroundStreet([
++  {source, from:[8,0], to:[16,0]},
++  {source, from:[16,0], to:[24,0]},
++]);
++try {
++  console.log(source.recipe, line.sampledHeights, baked.tris(), baked.ranges);
++  // 这里可用原有 geometry、apply、memberAt 或合装预览链 activeBuffers(baked)。
++} finally { baked.geometry.dispose(); }
++JS
++```
++
++- `source.recipe` 是可 JSON 往返的 vw.ground.street.v1 配方。world 为非空世界名，revision 为数据修订 r1、r2 等，默认 r1。profile 取 flat（默认）、hills、valley，单位 m，baseY 默认 0，本地显示范围 ±512。高度查询坐标范围为 [-512,512]²。
++- 数值种子支持非负安全整数、uint64 BigInt、规范十进制字符串。文字用 `{world:'orchard', seedMode:'text', seed:'风铃', profile:'hills'}`。保留 660 R3 s1 对 UTF-16 单元的散列及 673 R3 的数值采样。文字在旧街景中带 text: 前缀。散列不能保证任意两种子高度不同，身份始终保留原文、模式、世界、版本、单位、高度参数和边界。
++- 持久化只存 recipe，恢复调用 `createStreetSource(JSON.parse(json))`。每段只给 source、from、to。同一模块实例签发且完整配方相同才可连接，共用首个源采样。外部 ID、回调、复制对象或匿名高度都不能授权。单独复核区块时，从同一配方创建两份独立源，调用 `verifyIndependentChunkSeam(a,b,0,0,'east-west',4,32)`。也支持 north-south。整数步长须整除块长，区块由坐标和块长区分，输入两侧由接口自行采样。
++- 仅支持东南侧横街，中心线 z=0，x 为 [7,54] 内严格递增的整数米，端点完全相接。原有 planDistrict → buildStreetscape 生成的 street/asphalt/base、street/sidewalk/SE 经 bakeSector 的可选 emitSurface 接口裁切和细分。保留真实构件材质、ID、LOD、UV、法线和索引范围。每格至多 1 m，各三角形分算法线。路面沿 z 从 0 到 5.5，立面下缘等高，顶面保持 0.16 m 台阶至 z=9。输出是开放表面，接缝为相同 Float32 坐标，法线分面故不共享顶点编号。采样点之间按三角形线性插值。
++- 这是独立静态切片，勿与整幅平地重叠绘制。默认 buildStreetscape、bakeSector 和 createCity 保留原路径。未处理标线、花岗岩装饰条、其余道路、交口、实例和建筑。完整预览仍需按区域替换原街面、统一其他构件的高程，再做屏幕和设备验证。本接口没有地块变更、碰撞、破坏、联网或生产接入。
+diff --git a/docs/RESEARCH_TOOL_INDEX.md b/docs/RESEARCH_TOOL_INDEX.md
+index 53d28637204c316156d50a5dfdbe0ff00d84c27a..02fde890105665d6ccc1464946896be517975785 100644
+--- a/docs/RESEARCH_TOOL_INDEX.md
++++ b/docs/RESEARCH_TOOL_INDEX.md
+@@ -104,6 +104,7 @@ node --test tools/tests/VW-162-art-acceptance.test.mjs
+ | 都市展示构件ID与移除证据 | [VW-138/143 显示适配](VW-138-143-DISPLAY-ADAPTER.md)、[适配工具](../tools/vw138143_city_adapter.mjs)、[测试](../tools/vw138143_city_adapter.test.mjs) | DISPLAY_ONLY，CPU射线不证明实际像素、碰撞或破口。 |
+ | 建筑样板与后端兼容、破碎及支撑 | [VW-140 几何QA](VW-140-independent-geometry-qa.md)、[VW-141独立审查](VW-141-independent-review.md)、[VW-142支撑缓存](VW-142-independent-review.md) | PARTIAL/研究，具体否决和边界见文档。不得把原型变成正式物理合同。 |
+ | 实战正式房间与家具 | [Ward室内构建](../engine/ward_interiors.py)、[家具规划](../engine/room_furniture_planner.py)、[空间索引](../engine/spatial_cells.py)、[VW-144试用说明](VW-144-live-furniture.md) | RUNTIME；家具试验由独立服务器环境变量控制，读说明核实当下默认状态。预览房子不等于房间可进入。 |
++| GROUND-STREET-1 共源坡面切片 | [配方与使用](GROUND-STREET-1.md) · [现有街景烘焙](../web/tw-buildings/city/ground-street.mjs) · [回归](../web/tests/tw-city.test.mjs) | OFFLINE_PREP。仅东南街沿的沥青、台阶与人行道表面。默认预览不变，整街、浏览器、GPU、生产 WAIT。 |
+ | 实战材质/光照 | [现有材质桥](../web/tw_live_material_bridge.js)、[真实入口参数说明](VW-160-urban-frontend-style-parameter-starter.md)、[夜景工具](../tools/verify_ward_night_light.py) | RUNTIME；已有 bridge 的支持字段不等同任意实时材质 JSON、GL 真实阴影。 |
+ | 游戏联调 | [README试玩](../README.md#试玩)、[仓库路径导航](REPOSITORY_PATHS_AND_NAMING.md)、[浏览器回归](../tools/verify_standalone_browser.py) | 选择页 /playtest 不等于进入真实对局。按当前真实路由选择角色，测试前后状态和真实 WebSocket。 |
+ 
+diff --git a/web/tests/tw-city.test.mjs b/web/tests/tw-city.test.mjs
+index d8fb2671c5174b17464f50d07f66821019f7101b..2ebf9237f285606fa7e0e2d430b76c80e850fd4a 100644
+--- a/web/tests/tw-city.test.mjs
++++ b/web/tests/tw-city.test.mjs
+@@ -15,7 +15,7 @@ registerHooks({
+ const THREE = await import('three');
+ const { FEATURES, FEATURE_KEYS, parseOff, flagString, parseDistrictParams } = await import(new URL('flags.mjs', cityDir));
+ const { CITY_ROLE_SEM, urbanAlbedoFor, isEmissiveRole } = await import(new URL('palette.mjs', cityDir));
+-const { ARCHETYPES, MAX_BUILDINGS, planDistrict } = await import(new URL('district.mjs', cityDir));
++const { ARCHETYPES, MAX_BUILDINGS, planDistrict, SIDEWALK_H, DISTRICT } = await import(new URL('district.mjs', cityDir));
+ const { generateBuilding } = await import(new URL('grammar.mjs', cityDir));
+ const { buildStreetscape } = await import(new URL('streetscape.mjs', cityDir));
+ const { bakeSector } = await import(new URL('bake.mjs', cityDir));
+@@ -256,3 +256,128 @@ test('a real ray at the intersection does not pick hidden street geometry', () =
+     assert.equal(c.pickMember(ray), 'street/asphalt/base');
+   } finally { c.dispose(); }
+ });
++
++const {createStreetSource, bakeGroundStreet, verifyIndependentChunkSeam: seam} =
++  await import(new URL('ground-street.mjs', cityDir));
++const terrain = (opts = {}) => createStreetSource({world: 'orchard', seed: 11, profile: 'hills', ...opts});
++const span = (source, start = 8, end = 16) => ({source, from: [start, 0], to: [end, 0]});
++
++test('ground street: actual indexed triangles weld across stations and sidewalk step', () => {
++  const snapshots = [];
++  for (const opts of [{}, {seed: 4294967307}, {seed: '风铃', seedMode: 'text'},
++    {seed: 37868}, {seed: 45357}, {profile: 'valley', baseY: 5}, {profile: 'flat'}]) {
++    const source = terrain(opts);
++    const other = createStreetSource(JSON.parse(JSON.stringify(source.recipe)));
++    assert.notEqual(source, other);
++    assert.equal(source.sourceId, other.sourceId);
++    const {line, baked} = bakeGroundStreet([span(source), span(other, 16, 24)]);
++    const {geometry: g} = baked;
++    try {
++      assert.deepEqual(line.points, [[8, 0], [16, 0], [24, 0]]);
++      assert.equal(line.totalLength, 16);
++      assert.deepEqual(line.sampledHeights, line.points.map(p => source.sampleHeight(...p)));
++      const positions = g.attributes.position, normals = g.attributes.normal;
++      assert.equal(g.drawRange.count, 352 * 3);
++      const edges = new Map(), heights = new Set();
++      const vertices = new Set();
++      let area = 0, roadWalk = 0, split = 0, outer = 0;
++      for (let i = 0; i < g.drawRange.count; i += 3) {
++        const id = baked.memberAt({faceIndex: i / 3});
++        const road = id === 'street/asphalt/base';
++        if (!road) assert.equal(id, 'street/sidewalk/SE');
++        const indices = Array.from(g.index.array.subarray(i, i + 3));
++        const pts = indices.map(k => new THREE.Vector3().fromBufferAttribute(positions, k));
++        const triangle = new THREE.Triangle(...pts);
++        const n = triangle.getNormal(new THREE.Vector3());
++        assert.ok(triangle.getArea() > 0 && (n.y > 0 || (!road && n.z === -1)));
++        area += triangle.getArea() * n.y;
++        for (let j = 0; j < 3; j++) {
++          assert.ok(n.distanceTo(new THREE.Vector3().fromBufferAttribute(normals, indices[j])) < 1e-6);
++          const a = pts[j], b = pts[(j+1)%3];
++          const {x, y, z} = a;
++          const h = source.sampleHeight(x, z);
++          if (road) {
++            assert.equal(y, Math.fround(h));
++            heights.add(y);
++            vertices.add([x,y,z].join());
++          } else {
++            const base = z === DISTRICT.crossRoadHalfW && y === Math.fround(h);
++            if (!base) assert.equal(y, Math.fround(h + SIDEWALK_H));
++          }
++          const key = [a.toArray().join(), b.toArray().join()].sort().join('|');
++          if (!edges.has(key)) edges.set(key, []);
++          edges.get(key).push({id, a, b});
++        }
++      }
++      assert.ok(Math.abs(area - 16 * DISTRICT.crossOuterZ) < 1e-8);
++      for (const [i, [x,z]] of line.points.entries())
++        assert.ok(vertices.has([x,Math.fround(line.sampledHeights[i]),z].join()));
++      for (const group of edges.values()) {
++        const [{id,a,b}, mate] = group;
++        if (!mate) {
++          assert.ok((a.x === b.x && [8,24].includes(a.x)) ||
++            (a.z === b.z && [0,DISTRICT.crossOuterZ].includes(a.z)), 'interior crack');
++          outer++;
++        } else {
++          assert.equal(group.length, 2);
++          assert.ok(a.equals(mate.b) && b.equals(mate.a));
++          if (id !== mate.id) roadWalk++;
++          if (a.x === 16 && b.x === 16) split++;
++        }
++      }
++      assert.deepEqual([roadWalk, split, outer], [16,11,54]);
++      assert.equal(heights.size === 1, opts.profile === 'flat');
++      console.log('terrain', source.recipe.seed, source.recipe.profile, line.sampledHeights,
++        'road heights', heights.size, 'triangles', baked.tris(), 'edge pairs', roadWalk, split);
++      snapshots.push(positions.array.slice());
++    } finally { g.dispose(); }
++  }
++  assert.notDeepEqual(snapshots[0], snapshots[1]);
++  assert.notDeepEqual(snapshots[3], snapshots[4]);
++});
++
++test('ground street: original R3 samples, versioned text seed and independent borders', () => {
++  const a = terrain(), b = terrain({seed: '11'});
++  assert.equal(a.sampleHeight(0, 0), -1.2062084987525807);
++  assert.equal(terrain({seed: '4294967307'}).sampleHeight(0, 0), -1.8117077639021588);
++  const text = terrain({seedMode: 'text', seed: '风铃'});
++  assert.equal(text.seed64, 9703340505893680159n);
++  assert.notEqual(text.sourceId, terrain({seed: text.seed64}).sourceId);
++  assert.notEqual(terrain({seed: '11', seedMode: 'text'}).sourceId, a.sourceId);
++  assert.ok(Object.isFrozen(a) && Object.isFrozen(a.recipe));
++  for (const axis of ['east-west','north-south']) {
++    const r = seam(a,b,-1,0,axis);
++    assert.ok(r.ok && r.samples === 9 && r.maxDelta === 0);
++    assert.notDeepEqual(...r.chunks);
++  }
++});
++
++test('ground street: old ATTACHED pair, foreign sources and malformed inputs fail before bake', () => {
++  const a = terrain(), b = terrain({seed: 17});
++  const delta = Math.abs(a.sampleHeight(2,0) - b.sampleHeight(2,0));
++  assert.ok(Math.abs(delta - 0.584553745683) < 1e-10);
++  assert.throws(() => bakeGroundStreet([span(a,0,2), {source:b, from:[2,0], to:[2,2]}]), /source mismatch/);
++  assert.equal(seam(a,a,0,0).ok, false);
++  for (const opts of [{world:'other'}, {revision:'r2'}, {profile:'valley'}, {baseY:5}, {seed:4294967307}]) {
++    const foreign = terrain(opts);
++    assert.notEqual(a.sourceId, foreign.sourceId);
++    assert.equal(seam(a,foreign,0,0).ok, false);
++    assert.throws(() => bakeGroundStreet([span(a), span(foreign,16,24)]), /source mismatch/);
++  }
++  assert.equal(seam(terrain({profile:'flat'}), terrain({profile:'flat',world:'other'}),0,0).ok,false);
++  for (const fake of [{...a}, {...a,sampleHeight:()=>99}, {...a,sampleChunkBorder:()=>[{x:0,z:0,y:NaN}]}]) {
++    assert.equal(seam(a,fake,0,0).ok, false);
++    assert.throws(() => bakeGroundStreet([span(fake)]), /source mismatch/);
++  }
++  for (const bad of [{schema:'v999'}, {baseY: NaN}, {baseY:Infinity}, {seed:2**53}, {seed:'0011'},
++    {seed:2n**64n}, {seed:'',seedMode:'text'}, {sourceId:a.sourceId}, {options:{a:[NaN]}}])
++    assert.throws(() => terrain(bad));
++  assert.throws(() => seam(a,terrain(),0,0,'invalid'));
++  assert.throws(() => seam(a,terrain(),0,0,'east-west',3));
++  assert.throws(() => bakeGroundStreet([span(a),span(a,17,24)]), /disconnected/);
++  assert.throws(() => bakeGroundStreet([span(a),span(a,16,10)]), /reversed/);
++  assert.throws(() => bakeGroundStreet([span(a,8,8)]), /zero length/);
++  assert.throws(() => bakeGroundStreet([span(a,8,NaN)]), /invalid point/);
++  assert.throws(() => bakeGroundStreet([span(a,8,55)]), /outside/);
++  assert.throws(() => bakeGroundStreet([{...span(a),to:[16,1]}]), /outside/);
++});
+diff --git a/web/tw-buildings/city/bake.mjs b/web/tw-buildings/city/bake.mjs
+index 88c72dbd63438fd17412c57f30dc124673f04b04..db63f7f5543f08c804fe3a9a411a6af4b0db7b27 100644
+--- a/web/tw-buildings/city/bake.mjs
++++ b/web/tw-buildings/city/bake.mjs
+@@ -31,7 +31,7 @@ function faceBasis(n, sem, pts) {
+ 
+ // Bake an array of real 3D vector parts (e.g., one spatial city block or the streetscape) into ONE indexed
+ // THREE.BufferGeometry with two LOD index tiers ('macro' and 'detail').
+-export function bakeSector(parts, { keyColors = null, owner = 'sector' } = {}) {
++export function bakeSector(parts, { keyColors = null, owner = 'sector', emitSurface = null } = {}) {
+   const key = keyColors ? buildingKey(keyColors) : [1, 1, 1];
+   const pos = [], nor = [], col = [], uv = [], sem = [];
+   const lists = { macro: [], detail: [] };
+@@ -81,11 +81,17 @@ export function bakeSector(parts, { keyColors = null, owner = 'sector' } = {}) {
+       }
+     };
+ 
+-    face([...A].reverse());
+-    face(B);
+-    for (let i = 0; i < n; i++) {
+-      const k = (i + 1) % n;
+-      face([A[i], A[k], B[k], B[i]]);
++    // A clipped street surface reuses these world-space ends and the same
++    // material, normal, UV, member and LOD path as the original extrusion.
++    if (emitSurface) {
++      emitSurface(p, A, B, face);
++    } else {
++      face([...A].reverse());
++      face(B);
++      for (let i = 0; i < n; i++) {
++        const k = (i + 1) % n;
++        face([A[i], A[k], B[k], B[i]]);
++      }
+     }
+     ranges.push({ id: p.id, tier, start, end: list.length, sem: s });
+   }
+diff --git a/web/tw-buildings/city/ground-street.mjs b/web/tw-buildings/city/ground-street.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..2650b195906391c5817573f42b74cf8460f306e8
+--- /dev/null
++++ b/web/tw-buildings/city/ground-street.mjs
+@@ -0,0 +1,100 @@
++// Static cross-street surface cut. No buildings, instances or simulation.
++import { DISTRICT, planDistrict } from './district.mjs';
++import { buildStreetscape } from './streetscape.mjs';
++import { bakeSector } from './bake.mjs';
++import { sameStreetSource } from './street-source.mjs';
++
++export { createStreetSource, verifyIndependentChunkSeam } from './street-source.mjs';
++
++// VW-223 R2: sample the actual joined line. No anonymous height callbacks.
++// Use only increasing whole-metre stations on the SE cross-street frontage.
++function trace(segments) {
++  if (!Array.isArray(segments) || !segments.length ||
++      segments.length > DISTRICT.blockOuterX - DISTRICT.aveRoadHalfW) throw RangeError('invalid segment count');
++  const source = segments[0]?.source;
++  const points = [], sampledHeights = [];
++  let totalLength = 0;
++  // Adapt the 12:20 road connector's adjacent-pair check to an exact grid.
++  // Authenticate the complete chain before considering the supported cut.
++  for (const segment of segments) {
++    if (!sameStreetSource(source, segment?.source)) throw RangeError('street source mismatch');
++    if (Object.keys(segment).some(k => !['from', 'to', 'source'].includes(k)))
++      throw TypeError('unexpected segment data');
++    const ends = [segment.from, segment.to].map(p => {
++      if (!Array.isArray(p) || p.length !== 2) throw TypeError('expected [x,z]');
++      const [x, z] = p;
++      if (!Number.isFinite(x) || !Number.isFinite(z)) throw RangeError('invalid point');
++      return [x, z];
++    });
++    const prev = points.at(-1);
++    if (prev && (prev[0] !== ends[0][0] || prev[1] !== ends[0][1]))
++      throw RangeError('disconnected endpoint');
++    if (!prev) points.push(ends[0]);
++    points.push(ends[1]);
++  }
++  for (let i = 0; i < points.length; i++) {
++    const [x, z] = points[i];
++    if (!Number.isInteger(x) || x < DISTRICT.aveRoadHalfW || x > DISTRICT.blockOuterX || z !== 0)
++      throw RangeError('outside cross-street slice');
++    const h = source.sampleHeight(x, z);
++    if (!Number.isFinite(h)) throw RangeError('non-finite height sample');
++    sampledHeights.push(h);
++    if (i > 0) {
++      const dx = x - points[i - 1][0], dz = z - points[i - 1][1];
++      const segLen = Math.hypot(dx, dz);
++      if (!Number.isFinite(segLen) || dx <= 0) throw RangeError('reversed or zero length');
++      totalLength += segLen;
++    }
++  }
++  return {source, points, sampledHeights, totalLength};
++}
++
++export function bakeGroundStreet(segments) {
++  const line = trace(segments);
++  const {source, points} = line;
++  const {seedMode, seed} = source.recipe;
++  const districtSeed = seedMode === 'text' ? 'text:' + seed : seed;
++  const district = planDistrict(districtSeed);
++  const street = buildStreetscape(district, districtSeed);
++  const asphalt = street.parts.find(p => p.id === 'street/asphalt/base');
++  const walk = street.parts.find(p => p.id === 'street/sidewalk/SE');
++  const block = street.blocks.find(b => b.id === 'SE');
++  if (asphalt?.role !== 'asphalt' || walk?.role !== 'sidewalk' || !block ||
++      !district.blockIds.includes(block.id)) throw Error('missing street substrate');
++
++  // Clip the real worldBox tops at the sidewalk front and the SE block line.
++  // The intervening step is the sidewalk's original front face.
++  const edge = walk.origin[1] + walk.z[0];
++  function emitSurface(part, A, B, face) {
++    const road = part === asphalt;
++    const z0 = road ? 0 : edge, z1 = road ? edge : block.z0;
++    const low = A[0][1], top = A[3][1];
++    if (part.yaw !== 0 || A.length !== 4 || points[0][0] < A[3][0] || points.at(-1)[0] > A[2][0] ||
++        z0 < A[0][2] || z1 > B[0][2] || !(z1 > z0) || !(top > low) ||
++        (road && top !== walk.poly[0][1])) throw Error('unsupported street extrusion');
++
++    const columnAt = x => {
++      const column = [];
++      if (!road) column.push([x, Math.fround(source.sampleHeight(x, z0) + low), z0]);
++      for (let z = z0; ; z = Math.min(z + 1, z1)) {
++        column.push([x, Math.fround(source.sampleHeight(x, z) + top), z]);
++        if (z === z1) return column;
++      }
++    };
++    for (let i = 1; i < points.length; i++) {
++      let left = columnAt(points[i - 1][0]);
++      for (let x = points[i - 1][0] + 1; x <= points[i][0]; x++) {
++        const right = columnAt(x);
++        // Non-planar cells need one normal per triangle. Winding is +Y on
++        // top and -Z on the sidewalk riser, both sharing the asphalt edge.
++        for (let j = 1; j < left.length; j++) {
++          face([left[j - 1], left[j], right[j]]);
++          face([left[j - 1], right[j], right[j - 1]]);
++        }
++        left = right;
++      }
++    }
++  }
++  const baked = bakeSector([asphalt, walk], {owner: 'ground-street', emitSurface});
++  return {baked, line};
++}
+diff --git a/web/tw-buildings/city/street-source.mjs b/web/tw-buildings/city/street-source.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..c74471f90dc8db2cd39d7f76e66a16ba77627d5c
+--- /dev/null
++++ b/web/tw-buildings/city/street-source.mjs
+@@ -0,0 +1,169 @@
++// GROUND-STREET-1. VW-660 R3 seed core (UTF-16 code units, s1).
++// A street recipe has no style, building, arbitrary options or user callbacks.
++const SCHEMA = 'vw.ground.street.v1';
++const sources = new WeakSet();
++function fnv1a64(str) {
++  let h = 0xcbf29ce484222325n;
++  const prime = 0x100000001b3n;
++  for (let i = 0; i < str.length; i++) {
++    h ^= BigInt(str.charCodeAt(i));
++    h = (h * prime) & 0xffffffffffffffffn;
++  }
++  return h.toString(16).padStart(16, '0');
++}
++
++function canonicalizeSeed(input, opts = {}) {
++  const explicitText = opts.seedMode === 'text';
++  if (typeof input === 'string') {
++    if (input.length === 0) throw new RangeError('seed string must be non-empty');
++    if (explicitText) {
++      const hash = fnv1a64(`text:${input}`);
++      return Object.freeze({ mode: 'text', raw: input, canonical: input, version: 's1', hash });
++    }
++    if (/^0[0-9]+$/.test(input)) {
++      throw new RangeError('leading-zero numeric string is ambiguous; pass { seedMode: "text" } explicitly');
++    }
++    if (/^(0|[1-9][0-9]*)$/.test(input)) {
++      const u = BigInt(input);
++      if (u > 0xffffffffffffffffn) throw new RangeError('uint64 seed overflow');
++      const canonical = u.toString(10);
++      return Object.freeze({ mode: 'uint64', raw: input, canonical, version: 's1', hash: fnv1a64(`uint64:${canonical}`) });
++    }
++    throw new RangeError('non-numeric string seed requires explicit { seedMode: "text" }');
++  }
++  if (typeof input === 'bigint') {
++    if (input < 0n || input > 0xffffffffffffffffn) throw new RangeError('bigint seed out of uint64 range');
++    const canonical = input.toString(10);
++    return Object.freeze({ mode: 'uint64', raw: canonical, canonical, version: 's1', hash: fnv1a64(`uint64:${canonical}`) });
++  }
++  if (typeof input === 'number') {
++    if (!Number.isFinite(input) || !Number.isInteger(input) || input < 0 || !Number.isSafeInteger(input)) {
++      throw new RangeError('numeric seed must be safe non-negative integer');
++    }
++    const canonical = String(input);
++    return Object.freeze({ mode: 'uint64', raw: canonical, canonical, version: 's1', hash: fnv1a64(`uint64:${canonical}`) });
++  }
++  throw new TypeError('unsupported seed type');
++}
++
++// VW-673 R3. Preserve the mixer and the sampling functions for numeric seeds.
++const SUPPORTED_PROFILES = Object.freeze(['flat', 'hills', 'valley']);
++const DEFAULT_BOUNDS = Object.freeze({ minX: -512, maxX: 512, minZ: -512, maxZ: 512 });
++
++function splitMix64(seedBigInt) {
++  let z = (BigInt.asUintN(64, seedBigInt) + 0x9e3779b97f4a7c15n) & 0xffffffffffffffffn;
++  z = ((z ^ (z >> 30n)) * 0xbf58476d1ce4e5b9n) & 0xffffffffffffffffn;
++  z = ((z ^ (z >> 27n)) * 0x94d049bb133111ebn) & 0xffffffffffffffffn;
++  return (z ^ (z >> 31n)) & 0xffffffffffffffffn;
++}
++
++function phaseFromSeed(seed64, salt) {
++  const h = splitMix64(seed64 ^ BigInt(salt));
++  return Number(h & 0xffffffffn) / 0x100000000 * Math.PI * 2;
++}
++
++// Input and persisted recipes share a closed, JSON-safe scalar shape.
++// Canonicalize everything again on restore. Never accept a saved sourceId.
++export function createStreetSource(input) {
++  const fields = ['schema', 'world', 'revision', 'profile', 'units', 'baseY', 'seedMode', 'seed'];
++  if (!input || Object.getPrototypeOf(input) !== Object.prototype ||
++      Reflect.ownKeys(input).some(k => !fields.includes(k))) throw TypeError('invalid street recipe');
++  const {schema = SCHEMA, world, revision = 'r1', profile = 'flat', units = 'm',
++    baseY = 0, seedMode = 'uint64', seed} = input;
++  if (schema !== SCHEMA || units !== 'm' || !SUPPORTED_PROFILES.includes(profile) ||
++      typeof revision !== 'string' || !/^r[1-9][0-9]*$/.test(revision)) throw RangeError('invalid source version or profile');
++  if (typeof world !== 'string' || !world.trim()) throw RangeError('world required');
++  // Stay inside the local display volume and keep the step resolvable in Float32.
++  if (!Number.isFinite(baseY) || Math.abs(baseY) > 512) throw RangeError('invalid baseY');
++  if (!['uint64', 'text'].includes(seedMode) || (seedMode === 'text' && typeof seed !== 'string'))
++    throw RangeError('invalid seed mode');
++  const key = canonicalizeSeed(seed, {seedMode});
++  const seed64 = seedMode === 'text' ? BigInt('0x' + key.hash) : BigInt(key.canonical);
++  const recipe = Object.freeze({schema, world, revision, profile, units, baseY: baseY || 0, seedMode, seed: key.canonical});
++  const bounds = DEFAULT_BOUNDS;
++  // Keep raw text and mode even when the numeric sampler key is identical.
++  const sourceId = JSON.stringify(['vw.terrain.height.v1', key.version, recipe, bounds]);
++  const p1 = phaseFromSeed(seed64, 0x11a3);
++  const p2 = phaseFromSeed(seed64, 0x29f7);
++  const p3 = phaseFromSeed(seed64, 0x47d1);
++  const ampScale = 0.85 + Number(splitMix64(seed64 ^ 0x55aa55aan) & 0xffn) / 255 * 0.35;
++
++  function sampleHeight(x, z) {
++    if (typeof x !== 'number' || typeof z !== 'number' || !Number.isFinite(x) || !Number.isFinite(z)) {
++      throw new RangeError('sample coordinates (x, z) must be finite numbers');
++    }
++    if (x < bounds.minX || x > bounds.maxX || z < bounds.minZ || z > bounds.maxZ) {
++      throw new RangeError('sample coordinates out of source bounds');
++    }
++    let h = 0;
++    if (profile === 'flat') {
++      h = 0;
++    } else if (profile === 'hills') {
++      const n1 = Math.sin(x * 0.045 + p1) * Math.cos(z * 0.041 + p2);
++      const n2 = 0.45 * Math.sin((x * 0.09 + z * 0.07) + p3);
++      h = (n1 * 3.2 + n2 * 1.4) * ampScale;
++    } else if (profile === 'valley') {
++      const riverCenter = Math.sin(z * 0.03 + p1) * 14;
++      const dist = Math.abs(x - riverCenter);
++      const bank = Math.min(1, dist / 28);
++      h = -2.0 + bank * bank * 6.5 * ampScale + 0.4 * Math.sin(z * 0.08 + p2);
++    }
++    const y = baseY + h;
++    if (!Number.isFinite(y)) throw new RangeError('computed height is non-finite');
++    return Object.is(y, -0) ? 0 : y;
++  }
++
++  function sampleChunkBorder(chunkX, chunkZ, side, step = 4, chunkSize = 32) {
++    if (!Number.isInteger(chunkX) || !Number.isInteger(chunkZ)) {
++      throw new RangeError('chunk indices must be integers');
++    }
++    if (!['north', 'south', 'west', 'east'].includes(side)) {
++      throw new RangeError('side must be north|south|west|east');
++    }
++    if (!Number.isSafeInteger(step) || !Number.isSafeInteger(chunkSize) || step < 1 ||
++        chunkSize < 1 || chunkSize > bounds.maxX - bounds.minX || chunkSize % step)
++      throw RangeError('integer step must divide bounded chunk');
++    const x0 = chunkX * chunkSize;
++    const z0 = chunkZ * chunkSize;
++    const pts = [];
++    for (let t = 0; t <= chunkSize; t += step) {
++      const x = side === 'west' ? x0 : side === 'east' ? x0 + chunkSize : x0 + t;
++      const z = side === 'north' ? z0 : side === 'south' ? z0 + chunkSize : z0 + t;
++      pts.push({ x, z, y: sampleHeight(x, z) });
++    }
++    return pts;
++  }
++
++  const source = Object.freeze({recipe, sourceId, seed64, bounds, sampleHeight, sampleChunkBorder});
++  sources.add(source);
++  return source;
++}
++
++export function sameStreetSource(a, b) {
++  return sources.has(a) && sources.has(b) && a.sourceId === b.sourceId;
++}
++
++export function verifyIndependentChunkSeam(sourceA, sourceB, chunkX, chunkZ, axis = 'east-west', step = 4, chunkSize = 32) {
++  if (sourceA === sourceB || !sameStreetSource(sourceA, sourceB))
++    return {ok: false, reason: 'independent_matching_sources_required'};
++  if (axis !== 'east-west' && axis !== 'north-south') throw RangeError('unknown axis');
++  const sideA = axis === 'east-west' ? 'east' : 'south';
++  const sideB = axis === 'east-west' ? 'west' : 'north';
++  const nx = axis === 'east-west' ? chunkX + 1 : chunkX;
++  const nz = axis === 'east-west' ? chunkZ : chunkZ + 1;
++  const a = sourceA.sampleChunkBorder(chunkX, chunkZ, sideA, step, chunkSize);
++  const b = sourceB.sampleChunkBorder(nx, nz, sideB, step, chunkSize);
++  const chunks = [[chunkX, chunkZ, chunkSize], [nx, nz, chunkSize]];
++  if (a.length !== b.length || a.length !== chunkSize / step + 1)
++    return {ok: false, reason: 'incomplete_border'};
++  let maxDelta = 0;
++  for (let i = 0; i < a.length; i++) {
++    if (a[i].x !== b[i].x || a[i].z !== b[i].z) {
++      return { ok: false, reason: 'coordinate_mismatch', maxDelta: Infinity };
++    }
++    const d = Math.abs(a[i].y - b[i].y);
++    if (!Number.isFinite(d)) return {ok: false, reason: "invalid_height"};
++    if (d > maxDelta) maxDelta = d;
++  }
++  return { ok: maxDelta === 0, reason: maxDelta === 0 ? null : 'height_discontinuity', maxDelta, samples: a.length, chunks };
++}
