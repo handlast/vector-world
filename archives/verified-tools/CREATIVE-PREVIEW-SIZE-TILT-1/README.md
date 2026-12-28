@@ -1,0 +1,2 @@
+# CREATIVE-PREVIEW-SIZE-TILT-1
+Real pending width/height/depth plus horizontal yaw and one actual local vertical tilt axis. Apply forward.patch to exact tree 2e765715a8374dad915da1013450cc52818ac246, producing TREE; reverse.patch restores exact base. Rebuild via pack.mjs. Explicit real phone feedback: thin selected roof handle overlap and selected rotation interaction require follow-up; the candidate is not final mobile UX. See REPORT.md. No main change.

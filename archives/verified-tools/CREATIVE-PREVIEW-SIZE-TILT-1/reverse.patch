@@ -1,0 +1,1071 @@
+diff --git b/research/vw_636/manualPartTransaction.mjs a/research/vw_636/manualPartTransaction.mjs
+index 63002bd..3df29ab 100644
+--- b/research/vw_636/manualPartTransaction.mjs
++++ a/research/vw_636/manualPartTransaction.mjs
+@@ -31,28 +31,6 @@ function assertPlainObject(val, err) {
+   if (!val || typeof val !== 'object' || Array.isArray(val)) throw new Error(err);
+ }
+ 
+-// Canonical, non-writing creation preview used by both board.create and editor ghosts.
+-export function buildManualPartFromSpec(rawSpec) {
+-  assertPlainObject(rawSpec, 'INVALID_SPEC');
+-  for (const key of Object.keys(rawSpec)) {
+-    if (!CREATE_FIELDS.has(key)) throw new Error(`UNKNOWN_FIELD:${key}`);
+-  }
+-  const { tiltRad = 0, ...spec } = rawSpec;
+-  if (!Object.hasOwn(spec, 'id') || !spec.id) throw new Error('INVALID_ID');
+-  if (typeof tiltRad !== 'number' || !Number.isFinite(tiltRad)) {
+-    throw new Error(`NON_FINITE_INPUT:tiltRad=${String(tiltRad)}`);
+-  }
+-  const { part } = createManualVectorPart(spec);
+-  if (tiltRad !== 0) {
+-    const [u, v] = part.poly[0];
+-    const c = Math.cos(tiltRad), s = Math.sin(tiltRad);
+-    part.poly = part.poly.map(([x, y]) => [
+-      u + (x - u) * c - (y - v) * s, v + (x - u) * s + (y - v) * c,
+-    ]);
+-  }
+-  return resizeManualMemberAxis(part);
+-}
+-
+ export class ManualPartTransactionPort {
+   #ledger;
+   #busy = false;
+@@ -141,8 +119,24 @@ export class ManualPartTransactionPort {
+   }
+ 
+   #createRecord(rawSpec) {
+-    const part = buildManualPartFromSpec(rawSpec);
+-    return { id: part.id, sourceId: part.id, part };
++    assertPlainObject(rawSpec, 'INVALID_SPEC');
++    for (const key of Object.keys(rawSpec)) {
++      if (!CREATE_FIELDS.has(key)) throw new Error(`UNKNOWN_FIELD:${key}`);
++    }
++    const { tiltRad = 0, ...spec } = rawSpec;
++    if (!Object.hasOwn(spec, 'id') || !spec.id) throw new Error('INVALID_ID');
++    if (typeof tiltRad !== 'number' || !Number.isFinite(tiltRad)) {
++      throw new Error(`NON_FINITE_INPUT:tiltRad=${String(tiltRad)}`);
++    }
++    const { part } = createManualVectorPart(spec);
++    if (tiltRad !== 0) {
++      const [u, v] = part.poly[0];
++      const c = Math.cos(tiltRad), s = Math.sin(tiltRad);
++      part.poly = part.poly.map(([x, y]) => [
++        u + (x - u) * c - (y - v) * s, v + (x - u) * s + (y - v) * c,
++      ]);
++    }
++    return { id: part.id, sourceId: part.id, part: resizeManualMemberAxis(part) };
+   }
+ 
+   copy(id, newId, offset = [0, 0], opts = {}) {
+diff --git b/tools/creative_corner/README.md a/tools/creative_corner/README.md
+index 6a8a4e3..b23dfb0 100644
+--- b/tools/creative_corner/README.md
++++ a/tools/creative_corner/README.md
+@@ -81,25 +81,3 @@ hardware GPU and audible speaker output remain unverified.
+ 
+ 复验：`placement_suggestion.test.mjs` 为独立纯模块与真实烘焙 ray 检查；
+ `browser_check_preview_handle.py` 为独立 HTML 实际桌面与触屏操作。
+-
+-### 虚影大小、水平旋转与局部纵面倾斜
+-
+-虚影旁的「宽 ↔／高 ↕／厚 ↔」分别拖动源构件局部宽高厚，手指或
+-鼠标松开仅保留虚影；轻点任一尺寸控制打开三个精确米制输入，可独立
+-输入，取消恢复此前完整虚影，零/无效尺寸不能保留。尺寸与材质完全
+-独立，当前工具下一件继承尺寸；切新构件类型重置为其默认尺寸。
+-拖动局部方向按当前真实局部轴投影求屏幕比例，宽/厚左右拖、高上下拖，
+-不改变本次真实支承点、宿主版本或账本。精确输入用原构件校验，
+-不添加外部尺寸特例。建议在尺寸变更后失效或重新计算，从不强制。
+-
+-虚影旁另有两个独立角度拖动：水平旋转（左右拖）和局部纵面倾斜
+-（上下拖），均可轻点精确角度。实际 XY 源矩形倾斜后沿本地 Z 拉伸，
+-不是只转显示模型；水平 yaw 与倾斜可以组合。板面锚点取真实最低边/
+-面的中心，调整宽高厚后重新求 canonical source spec；虚影与最终
+-board.create 使用统一真实源工厂。已放构件也可用「倾斜」预览事务，
+-应用一次、撤销恢复；保持最低世界高度，但不新增子件跟随/承重逻辑。
+-非零倾斜时暂停仅支持平面矩形的几何建议，回到零角恢复。另一绕宽轴
+-翻滚当前 Z 拉伸契约不能表达，未实现、未冒充完整三轴旋转。
+-
+-复跑：`browser_check_preview_size.py`、`browser_check_preview_tilt.py`，
+-核心真实倾斜单测 `manual_tilt.test.mjs`。浏览器试验只用普通创作入口。
+diff --git b/tools/creative_corner/app.mjs a/tools/creative_corner/app.mjs
+index ea7ccd0..c632ff4 100644
+--- b/tools/creative_corner/app.mjs
++++ a/tools/creative_corner/app.mjs
+@@ -5,9 +5,9 @@ import {createCity} from '../../web/tw-buildings/city/render.mjs';
+ import {parseOff} from '../../web/tw-buildings/city/flags.mjs';
+ import {catalog,mountCatalog} from './catalog.mjs';
+ import {suggestPlacement} from './placement_suggestion.mjs';
+-import {ManualPartTransactionPort,buildManualPartFromSpec} from '../../research/vw_636/manualPartTransaction.mjs';
+-import {prepareTiltPlacement,manualTiltFrame,tiltExistingPart} from './manual_tilt.mjs';
+-import {MAX_DIM_M} from '../../research/vw_633_635_r5/manualVectorPartPort.mjs';
++import {ManualPartTransactionPort} from '../../research/vw_636/manualPartTransaction.mjs';
++import {resizeManualMemberAxis} from '../../research/vw_633_635_r5/manualMemberAxisResize.mjs';
++import {MAX_DIM_M,createManualVectorPart} from '../../research/vw_633_635_r5/manualVectorPartPort.mjs';
+ import {createPartWithOptionalDefaults, applyMaterialChange, applyThicknessChange, previewThicknessChange}
+   from '../../research/vw_659/manualMaterialThicknessConsumer.mjs';
+ 
+@@ -103,8 +103,6 @@ const outline = new T.Box3Helper(new T.Box3(),0xffdaad);
+ // Placement shows the exact canonical vector part that would be committed, in world coordinates.
+ // No temporary transaction board; only a transient immutable candidate and its baked geometry.
+ let blueprint=catalog[0];
+-const dimsFrom=item=>({widthM:item.widthM,height:item.height,depthM:item.depthM});
+-let blueprintDims=dimsFrom(blueprint);
+ const previewGood=new T.MeshBasicMaterial({color:0xffffff,vertexColors:true,transparent:true,opacity:.65,depthWrite:false,depthTest:false});
+ const previewBad=new T.MeshBasicMaterial({color:0xe24c49,transparent:true,opacity:.56,depthWrite:false,depthTest:false});
+ const marker = new T.Mesh(new T.BufferGeometry(),previewGood);
+@@ -119,16 +117,12 @@ scene.add(strongOutline);
+ const edgeGeometry=new T.CylinderGeometry(1,1,1,8);
+ for(let i=0;i<12;i++)for(const [mat,order] of [[edgeDark,12],[edgeBright,13]]){const mesh=new T.Mesh(edgeGeometry,mat);mesh.renderOrder=order;strongOutline.add(mesh);}
+ function clearEdges(){strongOutline.visible=false;}
+-function frameVector(v){return new T.Vector3(...v);}
+-function yawExistingPart(part,yaw){
+-  const center=manualTiltFrame(part).center,x=(part.poly[0][0]+part.poly[2][0])/2,z=(part.z[0]+part.z[1])/2,c=Math.cos(yaw),sn=Math.sin(yaw);
+-  const origin=x===0&&z===0?[...part.origin]:[center[0]-c*x-sn*z,center[2]+sn*x-c*z];
+-  return {...part,origin,yaw,meta:{...part.meta,origin:[...origin],yawRad:yaw}};
+-}
++function partPoint(part,x,y,z){const c=Math.cos(part.yaw),n=Math.sin(part.yaw);return new T.Vector3(part.origin[0]+c*x+n*z,y,part.origin[1]-n*x+c*z);}
++function partLimits(part){return {x0:Math.min(...part.poly.map(p=>p[0])),x1:Math.max(...part.poly.map(p=>p[0])),y0:Math.min(...part.poly.map(p=>p[1])),y1:Math.max(...part.poly.map(p=>p[1])),z0:part.z[0],z1:part.z[1]};}
+ function drawEdges(part,valid){
+   clearEdges();
+   edgeBright.color.setHex(valid?0xffe15b:0xff4844);
+-  const points=manualTiltFrame(part).corners.map(frameVector);
++  const b=partLimits(part);const points=[];for(let i=0;i<8;i++)points.push(partPoint(part,i&1?b.x1:b.x0,i&2?b.y1:b.y0,i&4?b.z1:b.z0));
+   let index=0;
+   for(let i=0;i<8;i++)for(const bit of [1,2,4]){const j=i^bit;if(j<i)continue;
+     const a=points[i],b=points[j],axis=b.clone().sub(a),len=axis.length();
+@@ -139,11 +133,10 @@ function drawEdges(part,valid){
+   }strongOutline.visible=true;
+ }
+ markerOutline.material.depthTest=false; markerOutline.renderOrder=9;
+-let blueprintRole='tile', blueprintAngle=0, blueprintTilt=0, placement=null, lastPlacement=null, hover=null, touchPlacement=false, touchId=null, cameraMode=false;
+-let rotationOpen=false,rotationDraft=null,rotationOriginal=0,rotationKind='yaw';
++let blueprintRole='tile', blueprintAngle=0, placement=null, lastPlacement=null, hover=null, touchPlacement=false, touchId=null, cameraMode=false;
++let rotationOpen=false,rotationDraft=null,rotationOriginal=0;
+ let lastScreenPointer=null,overlayExitGuard=null;
+-let directRotation=null,directReset=null,tiltReset=null,ghostToolPosition=null,approachingGhostTools=false,lastGhostMotion=0;
+-let directSize=null,sizeReset=null,sizePanelState=null;
++let directRotation=null,directReset=null,ghostToolPosition=null,approachingGhostTools=false,lastGhostMotion=0;
+ let suggestionEnabled=true,suggestion=null,adoptedSuggestion=null;
+ const suggestionProvider=suggestPlacement;
+ const suggestionLabels={NEIGHBOR_EDGE_ALIGNMENT:'贴齐邻近构件边',NEIGHBOR_ENDPOINT_ALIGNMENT:'对齐邻近构件端部',NEIGHBOR_CORNER_CONTINUATION:'延续邻近构件转角',HOST_EDGE_ALIGNMENT:'贴齐宿主板边',HOST_CORNER_ALIGNMENT:'对齐宿主板角'};
+@@ -152,48 +145,39 @@ function overlayPointer(e){if(!overlayExitGuard)return false;if(Math.hypot(e.cli
+ const wrapAngle=n=>((n+180)%360+360)%360-180;
+ const deg=rad=>wrapAngle(rad*180/Math.PI);
+ const rad=angle=>angle*Math.PI/180;
+-const blueprintRotation=kind=>kind==='tilt'?blueprintTilt:blueprintAngle;
+-function setBlueprintRotation(kind,angle){if(kind==='tilt')blueprintTilt=angle;else blueprintAngle=angle;}
+-const partRotation=(part,kind)=>deg(kind==='tilt'?manualTiltFrame(part).angleRad:part.yaw);
+-const resetRotation=kind=>kind==='tilt'?tiltReset:directReset;
+-function setResetRotation(kind,value){if(kind==='tilt')tiltReset=value;else directReset=value;}
+-const rotationName=kind=>kind==='tilt'?'倾斜':'水平旋转';
+ function rotationUi(){
+-  $('rotate').setAttribute('aria-pressed',String(rotationOpen&&rotationKind==='yaw'));$('tilt').setAttribute('aria-pressed',String(rotationOpen&&rotationKind==='tilt'));$('rotation-panel').hidden=!rotationOpen;
++  $('rotate').setAttribute('aria-pressed',String(rotationOpen));$('rotation-panel').hidden=!rotationOpen;
+   $('camera-tool').hidden=!placing;$('camera-tool').setAttribute('aria-pressed',String(cameraMode));
+   $('camera-tool').querySelector('small').textContent=cameraMode?'回建造':'转视角';
+-  if(rotationOpen){const angle=placing?blueprintRotation(rotationKind):rotationDraft?partRotation(rotationDraft.part,rotationKind):rotationOriginal;
+-    $('rotation-kind-label').textContent=rotationKind==='tilt'?'局部纵面倾斜':'水平旋转';$('tilt-limit-note').hidden=rotationKind!=='tilt';
++  if(rotationOpen){const angle=placing?blueprintAngle:rotationDraft?deg(rotationDraft.part.yaw):rotationOriginal;
+     $('rotation-angle').value=String(angle);$('angle-readout').textContent=Number(angle.toFixed(1))+'°';
+     $('rotation-apply').textContent=placing?'完成':'应用旋转';
+     $('rotation-apply').disabled=!placing&&!rotationDraft;
+   }
+-  $('touch-actions').hidden=!(placing&&(touchPlacement||adoptedSuggestion));$('confirm-placement').disabled=cameraMode||!placement?.valid||!!directRotation||!!directSize||!!sizePanelState;
+-  $('preview-size-panel').hidden=!sizePanelState;
+-  $('suggest-mode').hidden=!placing;$('suggest-mode').setAttribute('aria-pressed',String(suggestionEnabled));$('suggest-mode').querySelector('small').textContent=!suggestionEnabled?'建议关':Math.abs(blueprintTilt)>1e-9?'建议暂停':'建议开';
++  $('touch-actions').hidden=!(placing&&(touchPlacement||adoptedSuggestion));$('confirm-placement').disabled=cameraMode||!placement?.valid||!!directRotation;
++  $('suggest-mode').hidden=!placing;$('suggest-mode').setAttribute('aria-pressed',String(suggestionEnabled));$('suggest-mode').querySelector('small').textContent=suggestionEnabled?'建议开':'建议关';
+ }
+ function closeRotation(commit=false){
+   if(!rotationOpen)return;
+-  if(placing){if(!commit){setBlueprintRotation(rotationKind,rotationOriginal);restorePlacementAnchor();}overlayExitGuard=lastScreenPointer;rotationOpen=false;refreshSuggestion();rotationUi();return;}
++  if(placing){if(!commit){blueprintAngle=rotationOriginal;restorePlacementAnchor();}overlayExitGuard=lastScreenPointer;rotationOpen=false;refreshSuggestion();rotationUi();return;}
+   const draft=rotationDraft;rotationDraft=null;rotationOpen=false;ghost.visible=ghostOutline.visible=false;clearEdges();
+   ghost.geometry.dispose();ghost.geometry=new T.BufferGeometry();outline.visible=true;
+-  try{if(draft){if(commit){draft.commit();refresh();tell('已'+rotationName(rotationKind)+'构件 · 可撤销');}else draft.cancel();}}catch{tell('旋转未应用；构件未变。',true);}
++  try{if(draft){if(commit){draft.commit();refresh();tell('已旋转构件 · 可撤销');}else draft.cancel();}}catch{tell('旋转未应用；构件未变。',true);}
+   rotationUi();draw();
+ }
+ function rotatePreview(angle){
+   if(!rotationOpen||!Number.isFinite(angle))return;angle=wrapAngle(angle);
+-  if(placing){releaseSuggestion();setBlueprintRotation(rotationKind,angle);restorePlacementAnchor();rotationUi();draw();return;}
++  if(placing){releaseSuggestion();blueprintAngle=angle;restorePlacementAnchor();rotationUi();draw();return;}
+   if(rotationDraft){rotationDraft.cancel();rotationDraft=null;}
+   ghost.visible=ghostOutline.visible=false;clearEdges();
+   if(Math.abs(wrapAngle(angle-rotationOriginal))<1e-8){rotationUi();draw();return;}
+   const record=board.get(selected);
+-  try{const a=rad(angle);rotationDraft=board.previewControlledEdit(selected,{op:rotationKind==='tilt'?'tilt':'rotate',expectedRevision:revision,expectedVersion:record.version,transform:p=>rotationKind==='tilt'?tiltExistingPart(p,a):yawExistingPart(p,a)});
++  try{const yaw=rad(angle);rotationDraft=board.previewControlledEdit(selected,{op:'rotate',expectedRevision:revision,expectedVersion:record.version,transform:p=>({...p,yaw,meta:{...p.meta,yawRad:yaw}})});
+     const result=bakeSector([rotationDraft.part],{owner:'creative_rotate_preview'});ghost.geometry.dispose();ghost.geometry=result.geometry;ghost.visible=true;drawEdges(rotationDraft.part,true);
+   }catch{if(rotationDraft)rotationDraft.cancel();rotationDraft=null;tell('无法旋转该构件；原件未变。',true);}
+   rotationUi();draw();
+ }
+-export function getRotationPreview(){return {open:rotationOpen,cameraMode,blueprintAngle,blueprintTilt,kind:rotationKind,direct:!!directRotation,draft:rotationDraft?JSON.parse(JSON.stringify(rotationDraft.part)):null};}
+-export function getPlacementSize(){return {dimensions:{...blueprintDims},activeAxis:directSize?.axis??null,panelOpen:!!sizePanelState};}
++export function getRotationPreview(){return {open:rotationOpen,cameraMode,blueprintAngle,direct:!!directRotation,draft:rotationDraft?JSON.parse(JSON.stringify(rotationDraft.part)):null};}
+ export function getPlacementSuggestion(){return JSON.parse(JSON.stringify({enabled:suggestionEnabled,suggestion,adopted:!!adoptedSuggestion}));}
+ let appearance=null, appearanceFrame=0;
+ let audioContext=null,audioMuted=false,audioPlays=0;
+@@ -211,7 +195,7 @@ function startAppearance(id){
+   const result=bakeSector([piece],{owner:'corner'});
+   appearanceMesh.geometry.dispose();appearanceMesh.geometry=result.geometry;appearanceMesh.material=manual.material;appearanceMesh.visible=true;
+   const attr=result.geometry.attributes.position;const original=attr.array.slice();attr.setUsage(T.DynamicDrawUsage);
+-  appearance={id,original,base:manualTiltFrame(piece).lowestY,time:0,last:performance.now(),progress:0};
++  appearance={id,original,base:piece.meta.baseY,time:0,last:performance.now(),progress:0};
+   const tick=ts=>{if(!appearance||closed)return;const a=appearance;
+     // Bounded step permits visible intermediate frames even on a slow software renderer.
+     a.time+=Math.min(65,Math.max(0,ts-a.last));a.last=ts;const p=Math.min(1,a.time/250);a.progress=p;
+@@ -265,7 +249,7 @@ function size() {
+   controls.maxDistance=camera.aspect<.8?14:11;
+   camera.clearViewOffset();
+   camera.updateProjectionMatrix();
+-  stopDirectSize(false);closeSizePanel(false);stopDirectRotation(false);pointer=null;
++  stopDirectRotation(false);pointer=null;
+   hover=null; clearPlacement();
+   stopResize(false);
+   draw();
+@@ -286,8 +270,16 @@ function projection(point) {
+   if(!Number.isFinite(v.x+v.y+v.z))return null;
+   return {x:r.left+(v.x+1)*r.width/2,y:r.top+(1-v.y)*r.height/2,z:v.z};
+ }
+-function handlePoint(part,axis){return frameVector(manualTiltFrame(part).handles[axis]);}
+-function localDirection(part,axis){return frameVector(manualTiltFrame(part).axis[axis]);}
++function handlePoint(part,axis){
++  const b=partLimits(part),x=(b.x0+b.x1)/2,y=(b.y0+b.y1)/2;
++  if(axis==='x')return partPoint(part,b.x1,y,b.z1);
++  if(axis==='y')return partPoint(part,x,b.y1,b.z1);
++  return partPoint(part,x,b.y0,b.z1);
++}
++function localDirection(part,axis){
++  if(axis==='y')return new T.Vector3(0,1,0);
++  return axis==='x'?new T.Vector3(Math.cos(part.yaw),0,-Math.sin(part.yaw)):new T.Vector3(Math.sin(part.yaw),0,Math.cos(part.yaw));
++}
+ function updateHandles(){
+   if(!baked)return;
+   const part=resizing?.draft?.part??board.get(selected).part;
+@@ -309,27 +301,23 @@ function updateHandles(){
+ // projection, never cover the pointer's placement point or the fixed toolbar.
+ function updateGhostTools(){
+   const ui=$('ghost-tools'),angle=$('preview-rotate');
+-  if(!placing||cameraMode||!placement?.valid||!marker.visible||rotationOpen||sizePanelState){ui.hidden=true;ghostToolPosition=null;return;}
++  if(!placing||cameraMode||!placement?.valid||!marker.visible||rotationOpen){ui.hidden=true;ghostToolPosition=null;return;}
+   ui.hidden=false;
+   angle.querySelector('output').textContent=Number(blueprintAngle.toFixed(1))+'°';
+-  angle.dataset.active=String(directRotation?.kind==='yaw');
+-  $('preview-tilt').querySelector('output').textContent=Number(blueprintTilt.toFixed(1))+'°';$('preview-tilt').dataset.active=String(directRotation?.kind==='tilt');
+-  $('preview-angle-reset').hidden=directReset===null||!!directRotation||!!directSize;$('preview-tilt-reset').hidden=tiltReset===null||!!directRotation||!!directSize;
+-  for(const [key,label,axis] of dimensions){const el=$('preview-size-'+axis);el.querySelector('output').textContent=Number(blueprintDims[key].toFixed(3))+'m';el.dataset.active=String(directSize?.axis===axis);}
+-  $('preview-size-reset').hidden=!sizeReset||!!directSize||!!directRotation;
++  angle.dataset.active=String(!!directRotation);
++  $('preview-angle-reset').hidden=directReset===null||!!directRotation;
+   const suggest=$('preview-suggestion');suggest.hidden=!suggestion&&!adoptedSuggestion;
+   suggest.textContent=adoptedSuggestion?'取消建议':'采纳建议';
+   suggest.title=suggestionLabel(suggestion)||'取消已采纳的位置与角度建议';
+   $('suggest-reason').hidden=!suggestion||!!adoptedSuggestion;
+   $('suggest-reason').textContent=suggestionLabel(suggestion);
+-  if((directRotation||directSize)&&ghostToolPosition)return;
+-  const frame=manualTiltFrame(placement.part);
+-  const base=projection(frameVector(frame.lowestCenter)),top=projection(frameVector(frame.topCenter));
++  if(directRotation&&ghostToolPosition)return;
++  const p=placement.part,b=partLimits(p),x=(b.x0+b.x1)/2,z=(b.z0+b.z1)/2;
++  const base=projection(partPoint(p,x,b.y0,z)),top=projection(partPoint(p,x,b.y1,z));
+   if(!base||!top){ui.hidden=true;ghostToolPosition=null;return;}
+   const width=ui.offsetWidth,height=ui.offsetHeight,hw=width/2,hh=height/2;
+   const fixed=['tools','touch-actions','rotation-panel','menu','advanced'].map(id=>$(id)).filter(el=>!el.hidden&&el.offsetWidth).map(el=>el.getBoundingClientRect());
+-  const mid={x:(base.x+top.x)/2,y:(base.y+top.y)/2};
+-  const options=[[base.x+hw+14,base.y-hh-5],[base.x-hw-14,base.y-hh-5],[top.x+hw+14,top.y-hh-6],[top.x-hw-14,top.y-hh-6],[top.x,top.y-hh-18],[mid.x+hw+15,mid.y],[mid.x-hw-15,mid.y],[base.x,base.y+hh+16]];
++  const options=[[base.x+hw+14,base.y-hh-5],[base.x-hw-14,base.y-hh-5],[top.x+hw+14,top.y-hh-6],[top.x-hw-14,top.y-hh-6],[top.x,top.y-hh-18],[base.x,base.y+hh+16]];
+   const pos=options.find(([px,py])=>px-hw>=5&&px+hw<=innerWidth-5&&py-hh>=5&&py+hh<=innerHeight-5&&!fixed.some(r=>px+hw>r.left-5&&px-hw<r.right+5&&py+hh>r.top-5&&py-hh<r.bottom+5));
+   if(!pos){ui.hidden=true;ghostToolPosition=null;return;}
+   ui.style.left=pos[0]+'px';ui.style.top=pos[1]+'px';ghostToolPosition={x:pos[0],y:pos[1],base};
+@@ -338,12 +326,11 @@ function towardGhostTools(e){
+   // For a mouse, allow reaching the nearby handle after a deliberate pause;
+   // without a short pause ordinary pointer-following remains continuous.
+   if(e.pointerType!=='mouse'||!ghostToolPosition||!placement?.valid||e.buttons)return false;
+-  const {x,y,base}=ghostToolPosition;
+-  const targets=[[x,y],...[...$('ghost-tools').querySelectorAll('button')].filter(el=>!el.hidden&&el.offsetWidth).map(el=>{const r=el.getBoundingClientRect();return [(r.left+r.right)/2,(r.top+r.bottom)/2];})];
+-  const toward=targets.some(([tx,ty])=>{const dx=tx-base.x,dy=ty-base.y,len=dx*dx+dy*dy;if(len<1)return false;
+-    const t=((e.clientX-base.x)*dx+(e.clientY-base.y)*dy)/len;
+-    return t>.06&&t<1.4&&Math.hypot(e.clientX-(base.x+t*dx),e.clientY-(base.y+t*dy))<19;});
+-  if(toward&&(approachingGhostTools||performance.now()-lastGhostMotion>140)){approachingGhostTools=true;return true;}
++  const {x,y,base}=ghostToolPosition,dx=x-base.x,dy=y-base.y,len=dx*dx+dy*dy;
++  if(len<1)return false;
++  const t=((e.clientX-base.x)*dx+(e.clientY-base.y)*dy)/len;
++  const perpendicular=Math.hypot(e.clientX-(base.x+t*dx),e.clientY-(base.y+t*dy));
++  if(t>.06&&t<1.4&&perpendicular<19&&(approachingGhostTools||performance.now()-lastGhostMotion>140)){approachingGhostTools=true;return true;}
+   approachingGhostTools=false;return false;
+ }
+ function stopDirectRotation(keep,openFine=false){
+@@ -351,17 +338,16 @@ function stopDirectRotation(keep,openFine=false){
+   const r=directRotation;directRotation=null;controls.enabled=r.controls;pointer=null;hover=null;
+   overlayExitGuard=lastScreenPointer;
+   try{if(r.el.hasPointerCapture(r.id))r.el.releasePointerCapture(r.id);}catch{}
+-  if(!keep&&placing&&board.revision===r.revision){setBlueprintRotation(r.kind,r.original);setResetRotation(r.kind,r.previousReset);lastPlacement=r.anchor;restorePlacementAnchor();}
+-  if(keep&&r.moved){setResetRotation(r.kind,r.original);lastPlacement=placement;refreshSuggestion();tell('预览已'+rotationName(r.kind)+' '+Number(blueprintRotation(r.kind).toFixed(1))+'° · 建造才提交，复原可撤销角度');}
+-  if(openFine&&!r.moved&&placing){rotationOpen=true;rotationKind=r.kind;rotationOriginal=r.original;rotationUi();tell('精确角度 · 完成仅保留预览，不会建造');}
++  if(!keep&&placing&&board.revision===r.revision){blueprintAngle=r.original;directReset=r.previousReset;lastPlacement=r.anchor;restorePlacementAnchor();}
++  if(keep&&r.moved){directReset=r.original;lastPlacement=placement;refreshSuggestion();tell('预览已旋转 '+Number(blueprintAngle.toFixed(1))+'° · 建造才提交，复原可撤销角度');}
++  if(openFine&&!r.moved&&placing){rotationOpen=true;rotationOriginal=r.original;rotationUi();tell('精确角度 · 完成仅保留预览，不会建造');}
+   rotationUi();draw();return r.moved;
+ }
+ function beginDirectRotation(e){
+-  if(!e.isPrimary||!placing||cameraMode||rotationOpen||directRotation||directSize||sizePanelState||!placement?.valid||board.revision!==placement.revision)return;
++  if(!e.isPrimary||!placing||cameraMode||rotationOpen||directRotation||!placement?.valid||board.revision!==placement.revision)return;
+   e.preventDefault();e.stopPropagation();if(e.pointerType!=='touch'&&e.button!==0)return;
+   releaseSuggestion();suggestion=null;pointer=null;hover=null;
+-  const kind=e.currentTarget.id==='preview-tilt'?'tilt':'yaw';
+-  directRotation={el:e.currentTarget,id:e.pointerId,x:e.clientX,y:e.clientY,kind,original:blueprintRotation(kind),previousReset:resetRotation(kind),revision:board.revision,anchor:placement,controls:controls.enabled,moved:false};
++  directRotation={el:e.currentTarget,id:e.pointerId,x:e.clientX,y:e.clientY,original:blueprintAngle,previousReset:directReset,revision:board.revision,anchor:placement,controls:controls.enabled,moved:false};
+   controls.enabled=false;e.currentTarget.setPointerCapture(e.pointerId);rotationUi();draw();
+ }
+ function moveDirectRotation(e){
+@@ -373,112 +359,16 @@ function moveDirectRotation(e){
+   r.moved=true;
+   // One degree per CSS horizontal pixel, tenth-degree rounding. The precise
+   // slider remains available by tapping this same on-object control.
+-  setBlueprintRotation(r.kind,wrapAngle(Math.round((r.original+(r.kind==='tilt'?-dy:dx))*10)/10));
++  blueprintAngle=wrapAngle(Math.round((r.original+dx)*10)/10);
+   lastPlacement=r.anchor;restorePlacementAnchor();rotationUi();draw();
+ }
+-for(const [id,kind] of [['preview-rotate','yaw'],['preview-tilt','tilt']]){
+-  const el=$(id);
+-  on(el,'pointerdown',beginDirectRotation);
+-  on(el,'pointermove',moveDirectRotation);
+-  on(el,'pointerup',e=>{if(directRotation?.id===e.pointerId){moveDirectRotation(e);stopDirectRotation(true,true);}});
+-  on(el,'pointercancel',()=>stopDirectRotation(false));
+-  on(el,'lostpointercapture',()=>{if(directRotation)stopDirectRotation(false);});
+-  on(el,'click',e=>{if(e.detail===0&&placing&&placement?.valid&&!rotationOpen){rotationOpen=true;rotationKind=kind;rotationOriginal=blueprintRotation(kind);rotationUi();draw();}});
+-}
+-function resetPreviewRotation(kind){const prior=resetRotation(kind);if(placing&&prior!==null){overlayExitGuard=lastScreenPointer;releaseSuggestion();setBlueprintRotation(kind,prior);setResetRotation(kind,null);restorePlacementAnchor();rotationUi();draw();tell('已复原本次预览'+rotationName(kind));}}
+-on($('preview-angle-reset'),'click',()=>resetPreviewRotation('yaw'));
+-on($('preview-tilt-reset'),'click',()=>resetPreviewRotation('tilt'));
+-// Mutable blueprint dimensions are separate from immutable catalog defaults,
+-// material, yaw and the authoritative board. Every accepted pointer/numeric
+-// edit renders through the SAME constructor and host revalidation as placement.
+-function applyPreviewDims(next,anchor){
+-  if(!placing||!anchor||anchor.revision!==board.revision)return false;
+-  if(!['widthM','height','depthM'].every(k=>Number.isFinite(next[k])&&next[k]>0&&next[k]<=MAX_DIM_M))return false;
+-  const prior=blueprintDims,priorPlacement=placement;
+-  blueprintDims={...next};lastPlacement=anchor;
+-  const rendered=restorePlacementAnchor();
+-  if(!rendered?.valid){
+-    blueprintDims=prior;lastPlacement=priorPlacement??anchor;restorePlacementAnchor();return false;
+-  }
+-  updateToolUi();return true;
+-}
+-function resetPreviewSize(){
+-  if(!placing||!sizeReset||!placement?.valid)return;
+-  overlayExitGuard=lastScreenPointer;releaseSuggestion();
+-  if(applyPreviewDims(sizeReset,placement)){sizeReset=null;refreshSuggestion();tell('已复原本次预览尺寸');}
+-  draw();
+-}
+-function openSizePanel(anchor=placement){
+-  if(!placing||!anchor?.valid||cameraMode)return;
+-  releaseSuggestion();suggestion=null;
+-  sizePanelState={anchor,original:{...blueprintDims},oldReset:sizeReset,revision:board.revision,valid:true};
+-  for(const [key] of dimensions)$('preview-input-'+key).value=String(Number(blueprintDims[key].toPrecision(13)));
+-  $('preview-size-apply').disabled=false;rotationUi();draw();
+-  tell('输入任意合法尺寸 · 应用只保留虚影，不会建造');
+-}
+-function moveSizePanel(){
+-  const state=sizePanelState;if(!state)return;
+-  const proposed={};
+-  for(const [key] of dimensions){const raw=$('preview-input-'+key).value.trim();proposed[key]=/^(?:\d+\.?\d*|\.\d+)$/.test(raw)?Number(raw):NaN;}
+-  state.valid=applyPreviewDims(proposed,state.anchor);
+-  $('preview-size-apply').disabled=!state.valid;
+-  tell(state.valid?'预览尺寸已更新 · 应用才保留':'请输入大于 0 且不超过 '+MAX_DIM_M+' 米的合法尺寸',!state.valid);draw();
+-}
+-function closeSizePanel(keep){
+-  const state=sizePanelState;if(!state)return;
+-  if(keep&&!state.valid)return;
+-  sizePanelState=null;overlayExitGuard=lastScreenPointer;
+-  if(!keep&&placing&&board.revision===state.revision){applyPreviewDims(state.original,state.anchor);sizeReset=state.oldReset;}
+-  else if(keep&&dimensions.some(([key])=>blueprintDims[key]!==state.original[key]))sizeReset=state.original;
+-  refreshSuggestion();rotationUi();draw();
+-}
+-function stopDirectSize(keep,openFine=false){
+-  const r=directSize;if(!r)return false;
+-  directSize=null;controls.enabled=r.controls;pointer=null;hover=null;overlayExitGuard=lastScreenPointer;
+-  try{if(r.el.hasPointerCapture(r.id))r.el.releasePointerCapture(r.id);}catch{}
+-  if(!keep&&placing&&board.revision===r.revision){applyPreviewDims(r.original,r.anchor);sizeReset=r.oldReset;}
+-  if(keep&&r.moved){sizeReset=r.original;lastPlacement=placement;refreshSuggestion();tell('预览'+r.label+' '+Number(blueprintDims[r.key].toFixed(3))+'m · 建造才提交');}
+-  if(openFine&&!r.moved&&placing)openSizePanel();
+-  rotationUi();draw();return r.moved;
+-}
+-function beginDirectSize(e){
+-  if(!e.isPrimary||!placing||cameraMode||rotationOpen||directRotation||directSize||sizePanelState||!placement?.valid||board.revision!==placement.revision)return;
+-  if(e.pointerType!=='touch'&&e.button!==0)return;e.preventDefault();e.stopPropagation();
+-  const axis=e.currentTarget.dataset.axis,[key,label]=dimensions.find(d=>d[2]===axis),part=placement.part;
+-  const start=handlePoint(part,axis),end=start.clone().add(localDirection(part,axis)),a=projection(start),b=projection(end);
+-  // Use the real local-axis projected scale; labelled width/depth handles
+-  // respond to horizontal drag, height to vertical drag, independent of yaw.
+-  const px=a&&b?Math.max(20,Math.hypot(b.x-a.x,b.y-a.y)):60;
+-  releaseSuggestion();pointer=null;hover=null;
+-  directSize={el:e.currentTarget,id:e.pointerId,x:e.clientX,y:e.clientY,axis,key,label,px,original:{...blueprintDims},oldReset:sizeReset,revision:board.revision,anchor:placement,controls:controls.enabled,moved:false};
+-  controls.enabled=false;e.currentTarget.setPointerCapture(e.pointerId);rotationUi();draw();
+-}
+-function moveDirectSize(e){
+-  const r=directSize;if(!r||e.pointerId!==r.id)return;
+-  e.preventDefault();e.stopPropagation();
+-  if(board.revision!==r.revision){stopDirectSize(false);return;}
+-  const dx=e.clientX-r.x,dy=e.clientY-r.y;
+-  if(!r.moved&&Math.hypot(dx,dy)<=3)return;
+-  r.moved=true;
+-  const v=r.original[r.key]+(r.axis==='y'?-dy:dx)/r.px;
+-  const value=Math.max(.02,Math.min(MAX_DIM_M,Math.round(v*1000)/1000));
+-  if(value===blueprintDims[r.key])return;
+-  if(applyPreviewDims({...r.original,[r.key]:value},r.anchor)){
+-    tell(r.label+' '+value+'m · 松开保留虚影，未建造');
+-  }else tell('尺寸不可用 · 已保留上一个合法虚影',true);
+-  draw();
+-}
+-for(const [key,label,axis] of dimensions){
+-  const el=$('preview-size-'+axis);
+-  on(el,'pointerdown',beginDirectSize);on(el,'pointermove',moveDirectSize);
+-  on(el,'pointerup',e=>{if(directSize?.id===e.pointerId){moveDirectSize(e);stopDirectSize(true,true);}});
+-  on(el,'pointercancel',()=>stopDirectSize(false));on(el,'lostpointercapture',()=>{if(directSize)stopDirectSize(false);});
+-  on(el,'click',e=>{if(e.detail===0&&placing&&placement?.valid&&!sizePanelState)openSizePanel();});
+-  on($('preview-input-'+key),'input',moveSizePanel);
+-}
+-on($('preview-size-reset'),'click',resetPreviewSize);
+-on($('preview-size-apply'),'click',()=>closeSizePanel(true));
+-on($('preview-size-cancel'),'click',()=>closeSizePanel(false));
++on($('preview-rotate'),'pointerdown',beginDirectRotation);
++on($('preview-rotate'),'pointermove',moveDirectRotation);
++on($('preview-rotate'),'pointerup',e=>{if(directRotation?.id===e.pointerId){moveDirectRotation(e);stopDirectRotation(true,true);}});
++on($('preview-rotate'),'pointercancel',()=>stopDirectRotation(false));
++on($('preview-rotate'),'lostpointercapture',()=>{if(directRotation)stopDirectRotation(false);});
++on($('preview-rotate'),'click',e=>{if(e.detail===0&&placing&&placement?.valid&&!rotationOpen){rotationOpen=true;rotationOriginal=blueprintAngle;rotationUi();draw();}});
++on($('preview-angle-reset'),'click',()=>{if(placing&&directReset!==null){overlayExitGuard=lastScreenPointer;releaseSuggestion();blueprintAngle=directReset;directReset=null;restorePlacementAnchor();rotationUi();draw();tell('已复原本次预览角度');}});
+ function stopResize(commit){
+   if(!resizing)return false;
+   const r=resizing; resizing=null;
+@@ -547,7 +437,7 @@ for(const handle of handleEls){
+   on(handle,'lostpointercapture',()=>{if(resizing){stopResize(false);draw();}});
+ }
+ function cancel() {
+-  stopDirectSize(false);closeSizePanel(false);stopDirectRotation(false);closeRotation(false);cameraMode=false;lastPlacement=null;directReset=null;tiltReset=null;sizeReset=null;suggestion=null;adoptedSuggestion=null;approachingGhostTools=false;
++  stopDirectRotation(false);closeRotation(false);cameraMode=false;lastPlacement=null;directReset=null;suggestion=null;adoptedSuggestion=null;approachingGhostTools=false;
+   finishAppearance();
+   if(touchId!==null){try{if(canvas.hasPointerCapture(touchId))canvas.releasePointerCapture(touchId);}catch{}touchId=null;}
+   touchPlacement=false; overlayExitGuard=null; controls.enabled=true;
+@@ -563,7 +453,7 @@ function cancel() {
+ }
+ function updateToolUi(){
+   const p=board.get(selected).part;
+-  const n=placing?blueprintDims:p.meta;
++  const n=placing?blueprint:p.meta;
+   const role=placing?blueprintRole:p.role;
+   $('selection').textContent=(placing?blueprint.label+'预览 · '+finishes.get(role)[0]:selected.split('/')[1])+
+     ' · '+[n.widthM,n.height,n.depthM].map(v=>+v.toFixed(2)).join(' × ')+' m';
+@@ -684,11 +574,11 @@ on($('home'),'click',()=>{cancel(); view(); tell('');});
+ on($('select-mode'),'click',()=>{cancel();tell('');draw();});
+ function chooseBlueprint(item){
+   if (placing && blueprint.id===item.id) { cancel(); tell('已取消放置'); draw(); return; }
+-  stopDirectSize(false);closeSizePanel(false);stopDirectRotation(false);closeRotation(false);stopResize(false);cameraMode=false;controls.enabled=true;directReset=null;tiltReset=null;sizeReset=null;suggestion=null;adoptedSuggestion=null;approachingGhostTools=false;
+-  blueprint=item;blueprintDims=dimsFrom(item);
++  stopDirectRotation(false);closeRotation(false);stopResize(false);cameraMode=false;controls.enabled=true;directReset=null;suggestion=null;adoptedSuggestion=null;approachingGhostTools=false;
++  blueprint=item;
+   placing=true; touchPlacement=matchMedia('(hover: none) and (pointer: coarse)').matches;
+   outline.visible=false;
+-  blueprintRole=item.role;blueprintAngle=0;blueprintTilt=0;lastPlacement=null;
++  blueprintRole=item.role;blueprintAngle=0;lastPlacement=null;
+   // Continuous placement: never show or snap to a grid by default.
+   grid.visible=false;
+   canvas.style.cursor='crosshair';
+@@ -727,7 +617,7 @@ function surfaceFromHit(h){
+   if(h.object!==manual||!baked)return null;
+   const id=baked.memberAt(h);
+   if(!id||!board.has(id))return null;
+-  const record=board.get(id), topY=manualTiltFrame(record.part).topY;
++  const record=board.get(id), topY=Math.max(...record.part.poly.map(v=>v[1]));
+   // Confirm the hit triangle itself is a horizontal upper face of that
+   // member. Positions are baked Float32; use source Y for the new base so
+   // adjacent surfaces share the same exact authoritative coordinate.
+@@ -739,7 +629,7 @@ function sameSurface(a,b){
+   return !!a&&!!b&&a.kind===b.kind&&a.id===b.id&&a.version===b.version&&a.generation===b.generation&&a.topY===b.topY;
+ }
+ function makePlacementSpec(x,z,baseY){
+-  return {...partSpec(blueprint.label.replace('/','／')+' '+(board.revision+1),x,z,blueprintDims.widthM,blueprintDims.height,blueprintDims.depthM,0,blueprintRole,rad(blueprintAngle)),baseY};
++  return {...partSpec(blueprint.label.replace('/','／')+' '+(board.revision+1),x,z,blueprint.widthM,blueprint.height,blueprint.depthM,0,blueprintRole,rad(blueprintAngle)),baseY};
+ }
+ function blockedReason(h){
+   return h?.object===manual?'请瞄准构件的水平顶面（侧面不可放置）':'须瞄准平台或手建构件的真实水平顶面';
+@@ -747,9 +637,9 @@ function blockedReason(h){
+ function releaseSuggestion(){if(adoptedSuggestion){adoptedSuggestion=null;rotationUi();}suggestion=null;}
+ function refreshSuggestion(){
+   suggestion=null;const raw=placement;
+-  if(!suggestionEnabled||Math.abs(blueprintTilt)>1e-9||!suggestionProvider||!raw?.valid||adoptedSuggestion||directRotation||directSize||sizePanelState||cameraMode)return;
++  if(!suggestionEnabled||!suggestionProvider||!raw?.valid||adoptedSuggestion||directRotation||cameraMode)return;
+   try{
+-    const next=suggestionProvider({records:board.list(),revision:board.revision,expectedRevision:raw.revision,spec:raw.spec,support:raw.support,isAnchorLegal:spec=>anchoredSupport(raw,spec).valid});
++    const next=suggestionProvider({records:board.list(),revision:board.revision,expectedRevision:raw.revision,spec:raw.spec,support:raw.support,isAnchorLegal:spec=>anchoredSupport({...raw,spec}).valid});
+     // The suggestion is advisory only. Fail closed on any changed identity,
+     // shape/material/elevation or revision; no alternate geometry authority.
+     if(!next?.spec||!Number.isFinite(next.spec.yawRad)||!Array.isArray(next.spec.origin)||next.spec.origin.length!==2||!next.spec.origin.every(Number.isFinite))return;
+@@ -765,11 +655,11 @@ function acceptSuggestion(){
+   const source=board.get(next.sourceId);
+   if(source.version!==next.sourceVersion||source.generation!==next.sourceGeneration){suggestion=null;draw();tell('建议来源已改变，请重新瞄准。',true);return;}
+   if(!anchoredSupport(raw).valid){suggestion=null;draw();return;}
+-  const checked=anchoredSupport(raw,next.spec);
++  const checked=anchoredSupport({...raw,spec:next.spec});
+   if(!checked.valid||!sameSurface(checked.support,raw.support)){suggestion=null;draw();tell('建议位置已不可见，请重新瞄准。',true);return;}
+   adoptedSuggestion={raw,sourceId:next.sourceId,sourceVersion:next.sourceVersion};
+   suggestion=null;hover=null;blueprintAngle=deg(next.spec.yawRad);
+-  renderPlacement({spec:next.spec,rawSpec:next.spec,valid:true,support:checked.support,reason:'',revision:raw.revision});
++  renderPlacement({spec:next.spec,valid:true,support:checked.support,reason:'',revision:raw.revision});
+   rotationUi();draw();tell('已采纳建议 · 仍是虚影，点「建造」才提交');
+ }
+ function cancelSuggestion(){
+@@ -806,26 +696,24 @@ function placementHint(candidate){
+ function showPlacement(e){return renderPlacement(placementAt(e));}
+ function renderPlacement(candidate){
+   if(!candidate){clearPlacement();return null;}
+-  const rawSpec=candidate.rawSpec??candidate.spec,tiltRad=rad(blueprintTilt);
+-  const priorRaw=placement?.rawSpec??placement?.spec;
++  // An identical current pointer/role/revision/host reuses exact baked preview.
+   if(placement&&candidate.valid===placement.valid&&candidate.revision===placement.revision&&
+       candidate.reason===placement.reason&&(sameSurface(candidate.support,placement.support)||!candidate.support&&!placement.support)&&
+-      placement.tiltRad===tiltRad&&rawSpec.baseY===priorRaw.baseY&&rawSpec.id===priorRaw.id&&rawSpec.role===priorRaw.role&&rawSpec.yawRad===priorRaw.yawRad&&rawSpec.widthM===priorRaw.widthM&&rawSpec.height===priorRaw.height&&rawSpec.depthM===priorRaw.depthM&&rawSpec.origin.every((v,i)=>v===priorRaw.origin[i])){placementHint(placement);return placement;}
++      candidate.spec.baseY===placement.spec.baseY&&candidate.spec.id===placement.spec.id&&candidate.spec.role===placement.spec.role&&candidate.spec.yawRad===placement.spec.yawRad&&candidate.spec.widthM===placement.spec.widthM&&candidate.spec.height===placement.spec.height&&candidate.spec.depthM===placement.spec.depthM&&candidate.spec.origin.every((v,i)=>v===placement.spec.origin[i])){placementHint(placement);return placement;}
+   clearPlacement();
+   try{
+-    // This helper and board.create now share the canonical builder. Keep
+-    // zero-tilt spec bytes unchanged, with no display-only transform.
+-    const prep=tiltRad===0?{spec:rawSpec,part:buildManualPartFromSpec(rawSpec),anchor:[rawSpec.origin[0],rawSpec.baseY,rawSpec.origin[1]]}:prepareTiltPlacement(rawSpec,tiltRad,rawSpec.baseY);
+-    const part=prep.part,frame=manualTiltFrame(part);
++    const part=resizeManualMemberAxis(createManualVectorPart(candidate.spec).part);
+     const bakedPreview=bakeSector([part],{owner:'corner'});
+     bakedPreview.geometry.setAttribute('color',bakedPreview.geometry.attributes.aCol);
+-    marker.geometry.dispose();marker.geometry=bakedPreview.geometry;
++    marker.geometry.dispose();
++    marker.geometry=bakedPreview.geometry;
+     marker.material=candidate.valid?previewGood:previewBad;
+     markerOutline.box.setFromBufferAttribute(marker.geometry.attributes.position);
+     markerOutline.material.color.setHex(candidate.valid?0x78b494:0xf65c55);
+     marker.visible=true; markerOutline.visible=false;drawEdges(part,candidate.valid);
+-    placement={...candidate,spec:prep.spec,rawSpec,part,anchor:prep.anchor,tiltRad,lowestY:frame.lowestY,topY:frame.topY};lastPlacement=placement;
+-    refreshSuggestion();placementHint(placement);return placement;
++    placement={...candidate,part};lastPlacement=placement;
++    refreshSuggestion();placementHint(placement);
++    return placement;
+   }catch{clearPlacement();return null;}
+ }
+ // Re-rasterize the same world anchor at its actual elevation, not floorY.
+@@ -835,8 +723,8 @@ function hitAnchor(x,z,y){
+   if(!at||at.z>1||at.x<r.left||at.x>=r.right||at.y<r.top||at.y>=r.bottom)return null;
+   return hit({clientX:at.x,clientY:at.y});
+ }
+-function anchoredSupport(candidate,rawOverride=null){
+-  const raw=rawOverride??candidate.rawSpec??candidate.spec;const [x,z]=raw.origin,y=raw.baseY;
++function anchoredSupport(candidate){
++  const [x,z]=candidate.spec.origin,y=candidate.spec.baseY;
+   const h=hitAnchor(x,z,y),actual=surfaceFromHit(h);
+   const samePoint=!!actual&&Math.hypot(h.point.x-x,h.point.z-z)<.001&&closeY(y,actual.topY);
+   // A pre-existing valid anchor may never silently migrate to another member.
+@@ -845,14 +733,14 @@ function anchoredSupport(candidate,rawOverride=null){
+ }
+ function restorePlacementAnchor(){
+   if(!placing||!lastPlacement||lastPlacement.revision!==board.revision)return null;
+-  const raw=lastPlacement.rawSpec??lastPlacement.spec;const [x,z]=raw.origin,y=raw.baseY;
++  const [x,z]=lastPlacement.spec.origin,y=lastPlacement.spec.baseY;
+   const verified=anchoredSupport(lastPlacement);
+   const spec=makePlacementSpec(x,z,y);
+   return renderPlacement({spec,...verified,revision:board.revision});
+ }
+ function refreshPlacement(){
+   if(!placing)return null;
+-  if(cameraMode||adoptedSuggestion||directRotation||directSize||sizePanelState)return placement;
++  if(cameraMode||adoptedSuggestion||directRotation)return placement;
+   if(!hover||(!touchPlacement&&hover.buttons)||!mouseOnCanvas(hover)){if(rotationOpen||touchPlacement&&lastPlacement)return restorePlacementAnchor();clearPlacement();return null;}
+   return showPlacement(hover);
+ }
+@@ -863,26 +751,22 @@ export function getPlacementPreview(){
+ function updateHover(e){
+   hover=mouseOnCanvas(e)?{clientX:e.clientX,clientY:e.clientY,buttons:e.buttons}:null;
+ }
+-function openRotationKind(kind){
+-  if(rotationOpen){if(rotationKind===kind){closeRotation(true);draw();return;}closeRotation(true);}
+-  if(directSize||directRotation)return;if(sizePanelState)closeSizePanel(sizePanelState.valid);
++on($('rotate'),'click',()=>{
++  if(rotationOpen){closeRotation(true);draw();return;}
+   if(cameraMode){cameraMode=false;restorePlacementAnchor();}
+-  finishAppearance();stopResize(false);rotationOpen=true;rotationKind=kind;
+-  rotationOriginal=placing?blueprintRotation(kind):partRotation(board.get(selected).part,kind);
++  finishAppearance();stopResize(false);rotationOpen=true;
++  rotationOriginal=placing?blueprintAngle:deg(board.get(selected).part.yaw);
+   if(placing)restorePlacementAnchor();else outline.visible=false;
+   rotationUi();draw();
+-  tell(placing?'拖动角度条预览'+rotationName(kind)+'；不会自动放置':'预览'+rotationName(kind)+'；点应用旋转确认一次');
+-}
+-on($('rotate'),'click',()=>openRotationKind('yaw'));
+-on($('tilt'),'click',()=>openRotationKind('tilt'));
++  tell(placing?'拖动角度条旋转构件虚影；不会自动放置':'拖动角度条预览旋转；点应用旋转确认一次');
++});
+ on($('rotation-angle'),'input',e=>rotatePreview(Number(e.target.value)));
+ on($('rotate-minus'),'click',()=>rotatePreview(Number($('rotation-angle').value)-15));
+ on($('rotate-plus'),'click',()=>rotatePreview(Number($('rotation-angle').value)+15));
+ on($('rotation-apply'),'click',()=>{closeRotation(true);draw();});
+ on($('rotation-cancel'),'click',()=>{closeRotation(false);draw();tell('已取消旋转');});
+ function toggleCameraMode(){
+-  if(!placing||directRotation||directSize)return;
+-  if(sizePanelState)closeSizePanel(sizePanelState.valid);
++  if(!placing||directRotation)return;
+   if(rotationOpen)closeRotation(true);
+   cameraMode=!cameraMode;pointer=null;hover=null;controls.enabled=true;
+   if(cameraMode){restorePlacementAnchor();tell('视角模式 · 拖动转视角，点「回建造」继续放置');}
+@@ -896,17 +780,17 @@ on($('camera-tool'),'click',e=>{if(e.pointerType==='touch'||performance.now()-ca
+ // DOM-induced pointerenter is not an intent to move the world anchor.
+ on(document,'pointermove',e=>{if(e.pointerType!=='touch')lastScreenPointer={x:e.clientX,y:e.clientY};},true);
+ on(document,'pointerdown',e=>{if(e.pointerType!=='touch')lastScreenPointer={x:e.clientX,y:e.clientY};},true);
+-on(canvas,'pointerenter',e=>{if(e.pointerType==='touch'||cameraMode||directRotation||directSize||sizePanelState||adoptedSuggestion||overlayPointer(e))return;updateHover(e);if(placing){refreshPlacement();draw();}});
++on(canvas,'pointerenter',e=>{if(e.pointerType==='touch'||cameraMode||directRotation||adoptedSuggestion||overlayPointer(e))return;updateHover(e);if(placing){refreshPlacement();draw();}});
+ on(canvas,'pointerdown',e=>{
+   overlayExitGuard=null;
+-  if(cameraMode||directRotation||directSize||sizePanelState){pointer=null;return;}
++  if(cameraMode||directRotation){pointer=null;return;}
+   if(adoptedSuggestion){releaseSuggestion();updateHover(e);refreshPlacement();draw();if(e.pointerType!=='touch'){pointer=null;return;}}
+   if(placing&&e.pointerType==='touch'){e.preventDefault();e.stopImmediatePropagation();if(touchId!==null)return;touchPlacement=true;touchId=e.pointerId;controls.enabled=false;canvas.setPointerCapture(e.pointerId);updateHover(e);updateToolUi();refreshPlacement();draw();return;}
+   updateHover(e);
+   pointer=(e.button===0 || !placing&&e.button===2) && e.isPrimary?{id:e.pointerId,x:e.clientX,y:e.clientY,button:e.button,revision}:null;
+ },true);
+ on(canvas,'pointermove',e=>{
+-  if(cameraMode||directRotation||directSize||sizePanelState||adoptedSuggestion||e.pointerType!=='touch'&&(overlayPointer(e)||towardGhostTools(e)))return;
++  if(cameraMode||directRotation||adoptedSuggestion||e.pointerType!=='touch'&&(overlayPointer(e)||towardGhostTools(e)))return;
+   if(placing&&e.pointerType==='touch'){e.preventDefault();e.stopImmediatePropagation();if(touchId===e.pointerId){updateHover(e);refreshPlacement();draw();}return;}
+   updateHover(e);lastGhostMotion=performance.now();
+   if (pointer && Math.hypot(e.clientX-pointer.x,e.clientY-pointer.y)>4) pointer=null;
+@@ -914,11 +798,11 @@ on(canvas,'pointermove',e=>{
+   if(e.buttons){clearPlacement();draw();return;}
+   refreshPlacement();draw();
+ },true);
+-on(canvas,'pointerleave',e=>{if(cameraMode||rotationOpen||directRotation||directSize||sizePanelState||adoptedSuggestion||e.relatedTarget?.closest?.('#ghost-tools,#suggest-mode'))return;if(placing&&touchPlacement&&e.pointerType==='touch')return;hover=null;clearPlacement();draw();});
++on(canvas,'pointerleave',e=>{if(cameraMode||rotationOpen||directRotation||adoptedSuggestion||e.relatedTarget?.closest?.('#ghost-tools,#suggest-mode'))return;if(placing&&touchPlacement&&e.pointerType==='touch')return;hover=null;clearPlacement();draw();});
+ on(canvas,'pointercancel',e=>{if(cameraMode)return;if(placing&&touchPlacement&&e.pointerType==='touch'){touchId=null;controls.enabled=true;}hover=null;pointer=null;clearPlacement();draw();});
+ on(canvas,'contextmenu',e=>e.preventDefault());
+ function commitPlacement(next){
+-  if(cameraMode||directRotation||directSize||sizePanelState||!next?.valid||revision!==board.revision||head!==board.historyHead||next.revision!==board.revision){tell('红色预览不可放置；请点真实水平顶面。',true);draw();return;}
++  if(cameraMode||directRotation||!next?.valid||revision!==board.revision||head!==board.historyHead||next.revision!==board.revision){tell('红色预览不可放置；请点真实水平顶面。',true);draw();return;}
+   const verified=anchoredSupport(next);
+   if(!verified.valid||!sameSurface(next.support,verified.support)){renderPlacement({...next,valid:false,reason:'原顶面已被遮挡或改变，请重新瞄准'});draw();return;}
+   try{
+@@ -926,14 +810,11 @@ function commitPlacement(next){
+     finishAppearance();
+     const r=createPartWithOptionalDefaults(board,next.spec,{expectedRevision:next.revision});selected=r.id;
+     clearPlacement();refresh(r.id);placementSound();
+-    hover=null;lastPlacement=null;directReset=null;tiltReset=null;sizeReset=null;suggestion=null;adoptedSuggestion=null;updateToolUi();
++    hover=null;lastPlacement=null;directReset=null;suggestion=null;adoptedSuggestion=null;updateToolUi();
+     draw();tell(blueprint.label+(touchPlacement?'已建造 · 触摸地面或构件顶面预览下一块':'已放置 · 继续移动预览下一块，Esc 退出'));
+   }catch{clearPlacement();refreshPlacement();draw();tell('无法放置；请检查当前构件。',true);}
+ }
+-let confirmTouchAt=-Infinity;
+-function confirmCurrentPlacement(){if(placing&&(touchPlacement||adoptedSuggestion))commitPlacement(placement);}
+-on($('confirm-placement'),'pointerup',e=>{if(e.pointerType==='touch'&&e.isPrimary){e.preventDefault();e.stopPropagation();confirmCurrentPlacement();confirmTouchAt=performance.now();}});
+-on($('confirm-placement'),'click',e=>{if(e.pointerType==='touch'||performance.now()-confirmTouchAt<400)return;confirmCurrentPlacement();});
++on($('confirm-placement'),'click',()=>{if(placing&&(touchPlacement||adoptedSuggestion))commitPlacement(placement);});
+ on($('cancel-placement'),'click',()=>{cancel();tell('已取消');draw();});
+ on($('sound'),'click',()=>{audioMuted=!audioMuted;$('sound').textContent=audioMuted?'声音：关闭':'声音：开启';$('sound').setAttribute('aria-pressed',String(audioMuted));});
+ on(canvas,'pointerup',e=>{
+@@ -955,7 +836,7 @@ on(canvas,'pointerup',e=>{
+   }else tell('点击手建构件选中，或先选下方建造工具');
+ },true);
+ on(window,'keydown',e=>{
+-  if (e.key==='Escape') { if(directSize){stopDirectSize(false);tell('已取消预览尺寸');return;} if(sizePanelState){closeSizePanel(false);tell('已取消精确尺寸');return;} if(directRotation){stopDirectRotation(false);tell('已取消预览旋转');return;} if(adoptedSuggestion){cancelSuggestion();return;} if(rotationOpen){closeRotation(false);tell('已取消旋转');draw();return;} cancel(); sync(); tell('已取消'); return; }
++  if (e.key==='Escape') { if(directRotation){stopDirectRotation(false);tell('已取消预览旋转');return;} if(adoptedSuggestion){cancelSuggestion();return;} if(rotationOpen){closeRotation(false);tell('已取消旋转');draw();return;} cancel(); sync(); tell('已取消'); return; }
+   if (e.target.matches('input,select,textarea') || e.repeat) return;
+   if ((e.ctrlKey||e.metaKey) && !e.shiftKey && e.key.toLowerCase()==='z') {e.preventDefault();undo();}
+ });
+@@ -966,7 +847,7 @@ const observer=new ResizeObserver(size);
+ observer.observe(canvas);
+ export function close() {
+   if (closed) return;
+-  stopDirectSize(false);closeSizePanel(false);stopDirectRotation(false);closeRotation(false);finishAppearance();
++  stopDirectRotation(false);closeRotation(false);finishAppearance();
+   closed=true;
+   if(audioContext)audioContext.close().catch(()=>{});
+   subscription.abort();
+diff --git b/tools/creative_corner/browser_check_preview_size.py a/tools/creative_corner/browser_check_preview_size.py
+deleted file mode 100644
+index df343c0..0000000
+--- b/tools/creative_corner/browser_check_preview_size.py
++++ /dev/null
+@@ -1,84 +0,0 @@
+-"""Actual offline desktop + touch pre-placement local dimensions, exact canonical commit."""
+-from pathlib import Path
+-from playwright.sync_api import sync_playwright
+-import os,json,shutil,math
+-exe=Path(os.environ.get('CHROME') or shutil.which('chromium') or '/usr/bin/chromium')
+-html=Path(os.environ['CORNER_HTML']).resolve();out=Path(os.environ.get('EVIDENCE','/tmp/preview-size')).resolve();out.mkdir(parents=True,exist_ok=True)
+-results=[]
+-def check(name,ok,detail=None):
+- print(name,bool(ok),detail,flush=True);results.append([name,bool(ok),detail]);assert ok,name
+-def near(a,b):return abs(a-b)<1e-6
+-def top(part):return max(v[1] for v in part['poly'])
+-def world(part,x,y,z):return [part['origin'][0]+math.cos(part['yaw'])*x+math.sin(part['yaw'])*z,y,part['origin'][1]-math.sin(part['yaw'])*x+math.cos(part['yaw'])*z]
+-def same_anchor(a,b):
+- return a['q']['support']==b['q']['support'] and a['q']['part']['origin']==b['q']['part']['origin'] and a['q']['spec']['baseY']==b['q']['spec']['baseY'] and a['rev']==b['rev'] and a['audio']==b['audio'] and a['camera']==b['camera'] and a['q']['part']['role']==b['q']['part']['role'] and a['q']['part']['yaw']==b['q']['part']['yaw']
+-with sync_playwright() as w:
+- b=w.chromium.launch(executable_path=str(exe),headless=True,env={**os.environ,'LD_LIBRARY_PATH':str(exe.parent)},args=['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-background-networking'])
+- def init(touch=False):
+-  p=b.new_page(viewport={'width':430 if touch else 1280,'height':900 if touch else 800},device_scale_factor=1,has_touch=touch,is_mobile=touch)
+-  errors=[];net=[]
+-  p.on('pageerror',lambda e:errors.append(str(e)));p.on('request',lambda r:net.append(r.url[:90]) if not r.url.startswith(('file:','data:')) else None)
+-  p.route('**/*',lambda r:r.continue_() if r.request.url.startswith(('file:','data:')) else r.abort())
+-  p.goto(html.as_uri());p.wait_for_function("document.querySelector('#parts').length===7")
+-  p.evaluate("""async()=>{window.m=await import('corner/tools/creative_corner/app.mjs');window.T=await import('corner/web/vendor/three/build/three.module.min.js');window.bake=await import('corner/web/tw-buildings/city/bake.mjs');
+-  window.digest=a=>{let h=2166136261;for(const x of new Uint8Array(a.buffer,a.byteOffset,a.byteLength))h=Math.imul(h^x,16777619);return(h>>>0).toString(16)};
+-  window.geo=g=>[...['position','normal','aCol','aUv','aSem'].map(k=>digest(g.attributes[k].array)),digest(g.index.array)];
+-  window.state=()=>{const q=m.getPlacementPreview(),g=m.placementGhost;return{rev:m.board.revision,count:m.board.list().length,q,size:m.getPlacementSize(),rotation:m.getRotationPreview(),suggestion:m.getPlacementSuggestion(),visible:g.visible,hash:g.visible?geo(g.geometry):null,selected:m.board.get(m.selected).part,material:m.manual.material===m.city.blockBatches[0].mesh.material,audio:m.getAppearanceFeedback().audioPlays,confirm:!document.querySelector('#confirm-placement').disabled,anim:m.getAppearanceFeedback().active,camera:m.camera.position.toArray(),handle:!document.querySelector('#ghost-tools').hidden}};
+-  window.pt=(x,y,z)=>{let q=new T.Vector3(x,y,z).project(m.camera);return[(q.x+1)*innerWidth/2,(1-q.y)*innerHeight/2]};
+-  window.selectedHash=()=>{const r=bake.bakeSector([m.board.get(m.selected).part],{owner:'corner'});try{return geo(r.geometry)}finally{r.geometry.dispose();}};
+-  }""")
+-  return p,errors,net
+- def st(p):return p.evaluate('state()')
+- def pt(p,xyz):return p.evaluate('p=>pt(...p)',xyz)
+- def settle(p,rev):p.wait_for_function(f'!m.getAppearanceFeedback().active && m.board.revision==={rev}');return st(p)
+- def center(p,sel):
+-  r=p.locator(sel).bounding_box();assert r,sel
+-  return [r['x']+r['width']/2,r['y']+r['height']/2]
+- def drag(p,axis,dx,dy,touch=False,cancel=False):
+-  a=st(p);x,y=center(p,'#preview-size-'+axis)
+-  if touch:
+-   cdp=p.context.new_cdp_session(p)
+-   def ev(k,xy=None):cdp.send('Input.dispatchTouchEvent',{'type':k,'touchPoints':[] if xy is None else [{'x':xy[0],'y':xy[1],'id':1}]})
+-   ev('touchStart',(x,y));ev('touchMove',(x+dx,y+dy));d=st(p);ev('touchCancel' if cancel else 'touchEnd')
+-  else:
+-   p.mouse.move(x,y);p.mouse.down();p.mouse.move(x+dx,y+dy,steps=4);d=st(p)
+-   if cancel:p.keyboard.press('Escape')
+-   p.mouse.up()
+-  r=st(p);key={'x':'widthM','y':'height','z':'depthM'}[axis]
+-  check(('touch' if touch else 'desktop')+' drag '+axis+' live exact local axis/no commit',d['size']['activeAxis']==axis and same_anchor(a,d) and d['q']['valid'] and d['size']['dimensions'][key]!=a['size']['dimensions'][key] and all(near(d['size']['dimensions'][k],a['size']['dimensions'][k]) for k in ['widthM','height','depthM'] if k!=key) and d['hash'][0]!=a['hash'][0],d['size'])
+-  check(('touch' if touch else 'desktop')+' '+axis+(' cancel restores exact prior ghost' if cancel else ' release retains pending dimensions'),r['size']['activeAxis'] is None and r['rev']==a['rev'] and r['q']['part']==(a if cancel else d)['q']['part'] and r['hash']==(a if cancel else d)['hash'])
+-  return r
+- p,errors,net=init();p.locator('#add-slab').click();xyz=[3.3,.18,-1.4];p.mouse.move(*pt(p,xyz));q=st(p);check('desktop true platform preview size handles present',q['q']['valid'] and q['q']['support']['kind']=='platform' and q['handle'])
+- q=drag(p,'x',28,0);p.mouse.move(*pt(p,xyz));q=st(p);p.mouse.click(*pt(p,xyz));base=settle(p,8);slab=base['selected'];check('resized platform slab canonical exact commit once',slab==q['q']['part'] and p.evaluate('selectedHash()')==q['hash'] and base['count']==8)
+- p.locator('#add').click();xyz=world(slab,.15,top(slab),.05);p.mouse.move(*pt(p,xyz));raw=st(p)
+- check('desktop elevated wall preview local handles',raw['q']['valid'] and raw['q']['support']['id']==slab['id'] and raw['handle'])
+- if os.environ.get('CAPTURE')=='1':p.screenshot(path=str(out/'desktop-size-handles.png'),timeout=90000)
+- drag(p,'x',31,0);drag(p,'y',0,-31);drag(p,'z',12,0);prior=st(p);drag(p,'x',20,0,cancel=True)
+- # Click any dimension control for exact numerical live preview, then cancel.
+- p.locator('#preview-size-x').click();panel=st(p);check('desktop size tap opens precision no commit',panel['size']['panelOpen'] and panel['rev']==8 and panel['q']['part']==prior['q']['part'])
+- p.locator('#preview-input-widthM').fill('2.45');p.locator('#preview-input-height').fill('2.12');p.locator('#preview-input-depthM').fill('0.061');v=st(p)
+- check('desktop exact input live and independently sized',v['size']['dimensions']=={'widthM':2.45,'height':2.12,'depthM':.061} and v['rev']==8 and same_anchor(prior,v))
+- p.locator('#preview-size-cancel').click();c=st(p);check('desktop precision cancel exact prior ghost',c['q']['part']==prior['q']['part'] and c['hash']==prior['hash'] and not c['size']['panelOpen'])
+- p.locator('#preview-size-x').click();p.locator('#preview-input-widthM').fill('0');check('invalid zero pre-size cannot retain',p.locator('#preview-size-apply').is_disabled())
+- p.locator('#preview-input-widthM').fill('2.45');p.locator('#preview-input-height').fill('2.12');p.locator('#preview-input-depthM').fill('0.061');p.locator('#preview-size-apply').click();v=st(p)
+- check('desktop exact dimensions retained before placement',v['size']['dimensions']=={'widthM':2.45,'height':2.12,'depthM':.061} and not v['size']['panelOpen'] and v['rev']==8)
+- p.mouse.move(*pt(p,xyz));v=st(p);p.mouse.click(*pt(p,xyz));c=settle(p,9);check('desktop true elevated sized commit exact six buffers one edit and audio',c['selected']==v['q']['part'] and p.evaluate('selectedHash()')==v['hash'] and c['audio']==base['audio']+1 and c['material'])
+- check('desktop no page errors/network',not errors and not net,[errors,net]);p.close()
+- p,errors,net=init(True);p.locator('#add-slab').tap()
+- for pos in [(3,.18,1.1),(3.3,.18,-1.4),(2.7,.18,1.9)]:
+-  xy=pt(p,pos)
+-  if 0<xy[0]<430 and 150<xy[1]<650:
+-   p.touchscreen.tap(*xy);q=st(p)
+-   if q['q'] and q['q']['valid']:break
+- check('touch platform preview size handles visible',q['q']['valid'] and q['handle'])
+- drag(p,'x',-16,0,touch=True);q=st(p);p.locator('#confirm-placement').tap();base=settle(p,8);slab=base['selected'];check('touch resized real slab exact commit',slab==q['q']['part'] and p.evaluate('selectedHash()')==q['hash'])
+- p.locator('#add').tap();xyz=world(slab,0,top(slab),.1);p.touchscreen.tap(*pt(p,xyz));raw=st(p);check('touch elevated wall size handles visible',raw['q']['valid'] and raw['q']['support']['id']==slab['id'] and raw['handle'])
+- if os.environ.get('CAPTURE')=='1':p.screenshot(path=str(out/'touch-size-handles.png'),timeout=90000)
+- drag(p,'x',20,0,touch=True);drag(p,'y',0,-19,touch=True);drag(p,'z',10,0,touch=True);prior=st(p);drag(p,'z',13,0,touch=True,cancel=True)
+- p.locator('#preview-size-y').tap();check('touch tap precision opens',st(p)['size']['panelOpen'])
+- p.locator('#preview-input-height').fill('2.4');p.locator('#preview-input-depthM').fill('0.044');p.locator('#preview-size-cancel').tap();v=st(p);check('touch numerical cancel restores exactly',v['q']['part']==prior['q']['part'] and v['hash']==prior['hash'])
+- p.locator('[data-role=wood]').tap();v=st(p);check('touch material change retains custom dimensions',v['size']['dimensions']==prior['size']['dimensions'] and v['q']['part']['role']=='wood' and v['q']['support']==prior['q']['support'])
+- if os.environ.get('CAPTURE')=='1':p.screenshot(path=str(out/'touch-size-adjusted.png'),timeout=90000)
+- p.locator('#confirm-placement').tap();c=settle(p,9);check('touch explicit final commit exact elevated custom dims all six buffers',c['selected']==v['q']['part'] and p.evaluate('selectedHash()')==v['hash'] and c['audio']==base['audio']+1 and c['material'])
+- check('touch no page errors/network',not errors and not net,[errors,net]);p.close();b.close()
+-(out/'evidence.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))
+diff --git b/tools/creative_corner/browser_check_preview_tilt.py a/tools/creative_corner/browser_check_preview_tilt.py
+deleted file mode 100644
+index fe2d4d2..0000000
+--- b/tools/creative_corner/browser_check_preview_tilt.py
++++ /dev/null
+@@ -1,69 +0,0 @@
+-"""Real offline UI, source-geometry vertical tilt and lowest-edge anchoring."""
+-from pathlib import Path
+-from playwright.sync_api import sync_playwright
+-import os,json,shutil,math
+-exe=Path(os.environ.get('CHROME') or shutil.which('chromium') or '/usr/bin/chromium')
+-html=Path(os.environ['CORNER_HTML']).resolve();out=Path(os.environ.get('EVIDENCE','/tmp/preview-tilt')).resolve();out.mkdir(parents=True,exist_ok=True)
+-results=[]
+-def check(name,ok,detail=None):
+- print(name,bool(ok),detail,flush=True);results.append([name,bool(ok),detail]);assert ok,name
+-def near(a,b):return abs(a-b)<1e-6
+-def vecnear(a,b):return len(a)==len(b) and all(near(x,y) for x,y in zip(a,b))
+-def contact(q,frame):return vecnear(q['anchor'],frame['lowestCenter']) and near(frame['lowestY'],q['support']['topY'])
+-with sync_playwright() as w:
+- b=w.chromium.launch(executable_path=str(exe),headless=True,env={**os.environ,'LD_LIBRARY_PATH':str(exe.parent)},args=['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-background-networking'])
+- def init(touch=False):
+-  p=b.new_page(viewport={'width':430 if touch else 1280,'height':900 if touch else 800},device_scale_factor=1,has_touch=touch,is_mobile=touch)
+-  errors=[];net=[]
+-  p.on('pageerror',lambda e:errors.append(str(e)));p.on('request',lambda r:net.append(r.url[:90]) if not r.url.startswith(('file:','data:')) else None)
+-  p.route('**/*',lambda r:r.continue_() if r.request.url.startswith(('file:','data:')) else r.abort())
+-  p.goto(html.as_uri());p.wait_for_function("document.querySelector('#parts').length===7")
+-  p.evaluate("""async()=>{window.m=await import('corner/tools/creative_corner/app.mjs');window.T=await import('corner/web/vendor/three/build/three.module.min.js');window.bake=await import('corner/web/tw-buildings/city/bake.mjs');window.mt=await import('corner/tools/creative_corner/manual_tilt.mjs');
+-  window.digest=a=>{let h=2166136261;for(const x of new Uint8Array(a.buffer,a.byteOffset,a.byteLength))h=Math.imul(h^x,16777619);return(h>>>0).toString(16)};
+-  window.geo=g=>[...['position','normal','aCol','aUv','aSem'].map(k=>digest(g.attributes[k].array)),digest(g.index.array)];
+-  window.state=()=>{const q=m.getPlacementPreview(),g=m.placementGhost;return{rev:m.board.revision,count:m.board.list().length,q,frame:q?mt.manualTiltFrame(q.part):null,size:m.getPlacementSize(),rotation:m.getRotationPreview(),suggestion:m.getPlacementSuggestion(),visible:g.visible,hash:g.visible?geo(g.geometry):null,selected:m.board.get(m.selected).part,selectedFrame:mt.manualTiltFrame(m.board.get(m.selected).part),material:m.manual.material===m.city.blockBatches[0].mesh.material,audio:m.getAppearanceFeedback().audioPlays,confirm:!document.querySelector('#confirm-placement').disabled,anim:m.getAppearanceFeedback().active,camera:m.camera.position.toArray(),handle:!document.querySelector('#ghost-tools').hidden}};
+-  window.pt=(x,y,z)=>{let q=new T.Vector3(x,y,z).project(m.camera);return[(q.x+1)*innerWidth/2,(1-q.y)*innerHeight/2]};
+-  window.selectedHash=()=>{const r=bake.bakeSector([m.board.get(m.selected).part],{owner:'corner'});try{return geo(r.geometry)}finally{r.geometry.dispose();}};
+-  }""")
+-  return p,errors,net
+- def st(p):return p.evaluate('state()')
+- def pt(p,xyz):return p.evaluate('p=>pt(...p)',xyz)
+- def settle(p,rev):p.wait_for_function(f'!m.getAppearanceFeedback().active && m.board.revision==={rev}');return st(p)
+- def center(p,sel):
+-  r=p.locator(sel).bounding_box();assert r,sel
+-  return [r['x']+r['width']/2,r['y']+r['height']/2]
+- def gesture(p,sel,dx,dy,touch=False):
+-  x,y=center(p,sel)
+-  if touch:
+-   cdp=p.context.new_cdp_session(p)
+-   def ev(k,xy=None):cdp.send('Input.dispatchTouchEvent',{'type':k,'touchPoints':[] if xy is None else [{'x':xy[0],'y':xy[1],'id':1}]})
+-   ev('touchStart',(x,y));ev('touchMove',(x+dx,y+dy));d=st(p);ev('touchEnd')
+-  else:p.mouse.move(x,y);p.mouse.down();p.mouse.move(x+dx,y+dy,steps=4);d=st(p);p.mouse.up()
+-  return d,st(p)
+- p,errors,net=init();p.locator('#add-slab').click();xyz=[3.3,.18,-1.4];p.mouse.move(*pt(p,xyz));q=st(p);p.mouse.click(*pt(p,xyz));base=settle(p,8);slab=base['selected'];xyz=[*slab['origin'][:1],base['selectedFrame']['topY'],slab['origin'][1]]
+- p.locator('#add-beam').click();p.mouse.move(*pt(p,xyz));raw=st(p);check('desktop beam on true elevated host with tilt handle',raw['q']['valid'] and raw['q']['support']['id']==slab['id'] and raw['handle'] and near(raw['frame']['angleRad'],0))
+- d,r=gesture(p,'#preview-tilt',0,30)
+- check('actual negative tilt preview source differs, anchor/host fixed and no write',d['rotation']['direct'] and near(d['frame']['angleRad'],-math.pi/6) and contact(d['q'],d['frame']) and d['q']['anchor']==raw['q']['anchor'] and d['q']['support']==raw['q']['support'] and d['q']['spec']['origin']!=raw['q']['spec']['origin'] and d['hash'][0]!=raw['hash'][0] and d['hash'][1]!=raw['hash'][1] and d['rev']==8 and d['audio']==base['audio'],d['frame'])
+- check('tilt release no commit, suggestion paused',r['rev']==8 and r['q']['part']==d['q']['part'] and not r['rotation']['direct'] and r['suggestion']['suggestion'] is None)
+- d,s=gesture(p,'#preview-rotate',25,0);check('true yaw combines with real inclination, same lowest contact',near(s['q']['part']['yaw'],math.radians(25)) and near(s['frame']['angleRad'],-math.pi/6) and s['q']['anchor']==r['q']['anchor'] and contact(s['q'],s['frame']))
+- d,z=gesture(p,'#preview-size-x',25,0);check('true tilted local width resized in virtual stage without losing support',z['size']['dimensions']['widthM']>s['size']['dimensions']['widthM'] and z['q']['anchor']==s['q']['anchor'] and contact(z['q'],z['frame']) and near(z['frame']['angleRad'],-math.pi/6) and z['rev']==8)
+- if os.environ.get('CAPTURE')=='1':p.screenshot(path=str(out/'desktop-tilted-resized-beam.png'),timeout=90000)
+- p.mouse.move(*pt(p,xyz));z=st(p);p.mouse.click(*pt(p,xyz));c=settle(p,9);check('actual tilted resized beam exact source spec and six buffers one commit',c['selected']==z['q']['part'] and p.evaluate('selectedHash()')==z['hash'] and contact(z['q'],c['selectedFrame']) and c['audio']==base['audio']+1 and c['material'])
+- p.keyboard.press('Escape');p.locator('#tilt').click();p.locator('#rotate-plus').click();draft=st(p);check('selected tilt preview no commit',draft['rotation']['draft'] is not None and draft['rev']==9)
+- p.locator('#rotation-apply').click();changed=st(p);check('selected tilt one transaction and lowest contact retained',changed['rev']==10 and near(changed['selectedFrame']['angleRad'],-math.pi/12) and near(changed['selectedFrame']['lowestY'],c['selectedFrame']['lowestY']) and changed['selected']['id']==c['selected']['id'])
+- p.locator('#undo').click();u=st(p);check('selected tilt undo exact source geometry',u['selected']==c['selected'] and p.evaluate('selectedHash()')==z['hash'])
+- check('desktop no page errors/network',not errors and not net,[errors,net]);p.close()
+- p,errors,net=init(True);p.locator('#add-slab').tap()
+- for pos in [(3,.18,1.1),(3.3,.18,-1.4),(2.7,.18,1.9)]:
+-  xy=pt(p,pos)
+-  if 0<xy[0]<430 and 150<xy[1]<650:
+-   p.touchscreen.tap(*xy);q=st(p)
+-   if q['q'] and q['q']['valid']:break
+- p.locator('#confirm-placement').tap();base=settle(p,8);slab=base['selected'];xyz=[slab['origin'][0],base['selectedFrame']['topY'],slab['origin'][1]]
+- p.locator('#add-beam').tap();p.touchscreen.tap(*pt(p,xyz));raw=st(p);check('touch true elevated beam tilt handle visible',raw['q']['valid'] and raw['q']['support']['id']==slab['id'] and raw['handle'])
+- d,r=gesture(p,'#preview-tilt',0,-32,touch=True);check('touch upward drag actual nonhorizontal tilt only ghost',d['rev']==8 and near(d['frame']['angleRad'],math.radians(32)) and contact(d['q'],d['frame']) and d['q']['anchor']==raw['q']['anchor'] and d['camera']==raw['camera'] and r['q']['part']==d['q']['part'])
+- d,z=gesture(p,'#preview-size-x',17,0,touch=True);check('touch local size on actual tilted source same lowest anchor',z['size']['dimensions']['widthM']>r['size']['dimensions']['widthM'] and contact(z['q'],z['frame']) and z['q']['anchor']==r['q']['anchor'] and near(z['frame']['angleRad'],r['frame']['angleRad']) and z['rev']==8)
+- if os.environ.get('CAPTURE')=='1':p.screenshot(path=str(out/'touch-tilted-resized-beam.png'),timeout=90000)
+- p.locator('#confirm-placement').tap();c=settle(p,9);check('touch explicit tilted resized commit exact six buffers',c['selected']==z['q']['part'] and contact(z['q'],c['selectedFrame']) and p.evaluate('selectedHash()')==z['hash'] and c['audio']==base['audio']+1)
+- check('touch no page errors/network',not errors and not net,[errors,net]);p.close();b.close()
+-(out/'evidence.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))
+diff --git b/tools/creative_corner/index.html a/tools/creative_corner/index.html
+index 96aadbe..9b4e9f5 100644
+--- b/tools/creative_corner/index.html
++++ a/tools/creative_corner/index.html
+@@ -79,22 +79,11 @@ body:has(#material-note:not([hidden])) #selection{bottom:181px}body:has(#materia
+ #ghost-tools{position:absolute;transform:translate(-50%,-50%);display:grid;grid-template-columns:auto auto;gap:4px;align-items:center;pointer-events:none;background:#fffbedeb;border:1px solid #b4a477;border-radius:13px;padding:4px;box-shadow:0 4px 15px #261b1650}
+ #ghost-tools[hidden],#ghost-tools [hidden]{display:none}
+ #ghost-tools button{pointer-events:auto;min-height:39px;padding:5px 8px;border-radius:9px;white-space:nowrap;font-size:12px}
+-#preview-rotate{display:flex;align-items:center;gap:4px;touch-action:none;cursor:ew-resize;background:#f7df92;border-color:#a78231;color:#624317;min-width:102px}#preview-rotate span{font-size:11px}#preview-tilt{display:flex;align-items:center;gap:4px;touch-action:none;cursor:ns-resize;background:#e9e2f6;border-color:#9a84c0;color:#60467d;min-width:90px}#preview-tilt[data-active=true]{background:#d7c6ef;outline:2px solid #fff9}#preview-tilt svg{width:22px;height:22px}#preview-tilt output{font-variant-numeric:tabular-nums;min-width:30px}#preview-tilt span{font-size:11px}#tilt-limit-note{font-size:11px;color:#74654b;grid-column:1/-1}#tilt-limit-note[hidden]{display:none}
++#preview-rotate{display:flex;align-items:center;gap:4px;touch-action:none;cursor:ew-resize;background:#f7df92;border-color:#a78231;color:#624317;min-width:102px}#preview-rotate span{font-size:11px}
+ #preview-rotate[data-active=true]{background:#e5b867;outline:2px solid #fff8}
+ #preview-rotate svg{width:23px;height:23px}#preview-rotate output{font-variant-numeric:tabular-nums;min-width:31px}
+ #preview-suggestion{grid-column:1/-1;background:#e6f1ec;border-color:#91b6a1;color:#315f4c}
+ #suggest-reason{grid-column:1/-1;max-width:190px;font-size:10px;color:#456556;overflow-wrap:anywhere;pointer-events:none;padding:1px 4px}
+-#preview-size-controls{grid-column:1/-1;display:grid;grid-template-columns:repeat(3,minmax(51px,1fr));gap:3px}
+-#ghost-tools .preview-size{display:grid;gap:0;padding:3px 5px;min-height:38px;touch-action:none;background:#fff7dc;border-color:#beaa70;color:#5d4e29;cursor:ew-resize;text-align:center}
+-#ghost-tools .preview-size[data-axis=y]{cursor:ns-resize}
+-#ghost-tools .preview-size[data-active=true]{background:#f0d181;outline:2px solid #fff9}
+-.preview-size strong{font-size:10px;line-height:1.1}.preview-size output{font-size:11px;line-height:1.2;font-variant-numeric:tabular-nums}
+-#preview-size-reset{grid-column:1/-1;min-height:32px!important}
+-#preview-size-panel{position:fixed;z-index:3;left:50%;bottom:294px;transform:translateX(-50%);display:grid;gap:7px;min-width:252px;max-width:95vw;padding:12px;background:#fffbed;border:1px solid var(--stroke);border-radius:15px;box-shadow:0 4px 18px #3335}
+-#preview-size-panel[hidden]{display:none}#preview-size-panel label{display:flex;align-items:center;justify-content:space-between;gap:8px}
+-#preview-size-panel input{width:100px;min-height:34px;padding:4px 8px;text-align:right;font-variant-numeric:tabular-nums}
+-#preview-size-panel .rotation-actions{display:flex;justify-content:space-between;gap:8px}#preview-size-apply{background:#537340;color:white;border-color:#435e34}
+-@media(max-width:560px){#preview-size-panel{top:96px;bottom:auto}}
+ </style>
+ <script type="importmap">{"imports":{"three":"../../web/vendor/three/build/three.module.min.js"}}</script>
+ </head>
+@@ -112,7 +101,7 @@ body:has(#material-note:not([hidden])) #selection{bottom:181px}body:has(#materia
+ <button class="handle" id="handle-x" data-axis="x" title="拖动改变宽度" aria-label="拖动改变宽度"><svg viewBox="0 0 24 24"><path d="M3 12h18m-18 0 4-4m-4 4 4 4m14-4-4-4m4 4-4 4"/></svg></button>
+ <button class="handle" id="handle-y" data-axis="y" title="拖动改变高度" aria-label="拖动改变高度"><svg viewBox="0 0 24 24"><path d="M12 3v18m0-18-4 4m4-4 4 4m-4 14-4-4m4 4 4-4"/></svg></button>
+ <button class="handle" id="handle-z" data-axis="z" title="拖动改变厚度" aria-label="拖动改变厚度"><svg viewBox="0 0 24 24"><path d="M5 19 19 5m-14 8v6h6m8-8V5h-6"/></svg></button>
+-<div id="measure" hidden></div><div id="ghost-tools" hidden aria-label="虚影直接操作"><button id="preview-rotate" aria-label="左右拖动旋转虚影，轻点精确角度" title="左右拖动旋转虚影，轻点精确角度"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11a7 7 0 1 1 2 6M3 6v5h5"/></svg><span>水平</span><output>0°</output></button><button id="preview-tilt" aria-label="上下拖动局部倾斜虚影，轻点精确角度" title="上下拖动倾斜（局部纵面），另一旋转轴暂不支持"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20 20 8M6 16 3 19 6 22M18 12l3-3-3-3M12 3v6"/></svg><span>倾斜</span><output>0°</output></button><button id="preview-angle-reset" hidden aria-label="复原此次预览旋转">复原水平</button><button id="preview-tilt-reset" hidden aria-label="复原此次预览倾斜">复原倾斜</button><div id="preview-size-controls" aria-label="虚影尺寸拖动"><button id="preview-size-x" class="preview-size" data-axis="x" aria-label="左右拖动虚影宽度，轻点精确尺寸"><strong>宽 ↔</strong><output>1.8m</output></button><button id="preview-size-y" class="preview-size" data-axis="y" aria-label="上下拖动虚影高度，轻点精确尺寸"><strong>高 ↕</strong><output>1.8m</output></button><button id="preview-size-z" class="preview-size" data-axis="z" aria-label="左右拖动虚影厚度，轻点精确尺寸"><strong>厚 ↔</strong><output>0.18m</output></button></div><button id="preview-size-reset" hidden>复原尺寸</button><button id="preview-suggestion" hidden>采纳建议</button><div id="suggest-reason" hidden></div></div>
++<div id="measure" hidden></div><div id="ghost-tools" hidden aria-label="虚影直接操作"><button id="preview-rotate" aria-label="左右拖动旋转虚影，轻点精确角度" title="左右拖动旋转虚影，轻点精确角度"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11a7 7 0 1 1 2 6M3 6v5h5"/></svg><span>拖转</span><output>0°</output></button><button id="preview-angle-reset" hidden aria-label="复原此次预览旋转">复原</button><button id="preview-suggestion" hidden>采纳建议</button><div id="suggest-reason" hidden></div></div>
+ </div>
+ <div id="selection"></div>
+ <div id="tools" role="toolbar" aria-label="建造工具">
+@@ -122,11 +111,11 @@ body:has(#material-note:not([hidden])) #selection{bottom:181px}body:has(#materia
+ <div class="sep"></div><button id="undo" class="tool" disabled title="撤销" aria-label="撤销"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5-5 5 5 5M4 10h10a6 6 0 0 1 6 6v2"/></svg><span>撤销</span></button>
+ </div>
+ <div class="tool-row"><span class="row-label">材质</span><div id="finish" role="group" aria-label="构件材质"></div></div>
+-<div class="tool-row utility-row"><button id="rotate" class="tool label-tool" aria-pressed="false" title="旋转构件" aria-label="旋转构件"><svg viewBox="0 0 24 24"><path d="M5 11a7 7 0 1 1 2 6M3 6v5h5M11 12h4v4h-4z"/></svg><small>水平</small></button><button id="tilt" class="tool label-tool" aria-pressed="false" title="局部纵面倾斜" aria-label="局部纵面倾斜"><svg viewBox="0 0 24 24"><path d="M4 20 20 8M6 16 3 19 6 22M18 12l3-3-3-3M12 3v6"/></svg><small>倾斜</small></button><button id="camera-tool" hidden class="tool label-tool" aria-pressed="false" title="转动视角" aria-label="转动视角"><svg viewBox="0 0 24 24"><path d="M3 7h4l2-2h6l2 2h4v12H3z"/><circle cx="12" cy="13" r="4"/></svg><small>转视角</small></button><button id="suggest-mode" class="tool label-tool" hidden aria-pressed="true" aria-label="切换几何建议"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z"/></svg><small>建议开</small></button></div>
++<div class="tool-row utility-row"><button id="rotate" class="tool label-tool" aria-pressed="false" title="旋转构件" aria-label="旋转构件"><svg viewBox="0 0 24 24"><path d="M5 11a7 7 0 1 1 2 6M3 6v5h5M11 12h4v4h-4z"/></svg><small>转构件</small></button><button id="camera-tool" hidden class="tool label-tool" aria-pressed="false" title="转动视角" aria-label="转动视角"><svg viewBox="0 0 24 24"><path d="M3 7h4l2-2h6l2 2h4v12H3z"/><circle cx="12" cy="13" r="4"/></svg><small>转视角</small></button><button id="suggest-mode" class="tool label-tool" hidden aria-pressed="true" aria-label="切换几何建议"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z"/></svg><small>建议开</small></button></div>
+ <div id="material-note" hidden>玻璃：当前仅表面效果，不透视</div>
+ </div>
+ <div id="touch-actions" hidden><button id="cancel-placement">取消</button><button id="confirm-placement" disabled>✓ 建造</button></div>
+-<div id="rotation-panel" hidden><div class="rotation-header"><strong id="rotation-kind-label">水平旋转</strong><output id="angle-readout">0°</output></div><div id="tilt-limit-note" hidden>局部纵面倾斜；另一轴翻滚暂不支持</div><button id="rotate-minus" aria-label="向左旋转15度">−15°</button><input id="rotation-angle" type="range" min="-180" max="180" step="1" value="0" aria-label="旋转角度"><button id="rotate-plus" aria-label="向右旋转15度">+15°</button><div class="rotation-actions"><button id="rotation-cancel">取消</button><button id="rotation-apply">应用旋转</button></div></div><div id="preview-size-panel" hidden><strong>虚影尺寸（米）</strong><label>宽度 <input id="preview-input-widthM" inputmode="decimal" autocomplete="off"></label><label>高度 <input id="preview-input-height" inputmode="decimal" autocomplete="off"></label><label>厚度 <input id="preview-input-depthM" inputmode="decimal" autocomplete="off"></label><div class="rotation-actions"><button id="preview-size-cancel">取消</button><button id="preview-size-apply">保留尺寸</button></div></div><footer role="status" aria-live="polite">正在生成街景…</footer>
++<div id="rotation-panel" hidden><div class="rotation-header"><strong>构件旋转</strong><output id="angle-readout">0°</output></div><button id="rotate-minus" aria-label="向左旋转15度">−15°</button><input id="rotation-angle" type="range" min="-180" max="180" step="1" value="0" aria-label="旋转角度"><button id="rotate-plus" aria-label="向右旋转15度">+15°</button><div class="rotation-actions"><button id="rotation-cancel">取消</button><button id="rotation-apply">应用旋转</button></div></div><footer role="status" aria-live="polite">正在生成街景…</footer>
+ <script type="module" src="./app.mjs"></script>
+ </body>
+ </html>
+diff --git b/tools/creative_corner/manual_tilt.mjs a/tools/creative_corner/manual_tilt.mjs
+deleted file mode 100644
+index 4072369..0000000
+--- b/tools/creative_corner/manual_tilt.mjs
++++ /dev/null
+@@ -1,74 +0,0 @@
+-// Creative-only true source tilt. Existing VectorPart contract = XY convex
+-// polygon extruded on local Z, then world yaw. No display-mesh transform.
+-import {buildManualPartFromSpec,validateManualPartState} from '../../research/vw_636/manualPartTransaction.mjs';
+-
+-const TAU=Math.PI*2, EPS=1e-7;
+-const finite=v=>typeof v==='number'&&Number.isFinite(v);
+-const same=(a,b)=>Math.abs(a-b)<=EPS*Math.max(1,Math.abs(a),Math.abs(b));
+-const wrap=a=>((a+Math.PI)%TAU+TAU)%TAU-Math.PI;
+-const sum=(a,b)=>a.map((v,i)=>v+b[i]);
+-const mul=(a,s)=>a.map(v=>v*s);
+-const diff=(a,b)=>a.map((v,i)=>v-b[i]);
+-const mag=a=>Math.hypot(...a);
+-const unit=a=>mul(a,1/mag(a));
+-const midpoint=(a,b)=>mul(sum(a,b),.5);
+-function world(part,x,y,z){const c=Math.cos(part.yaw),s=Math.sin(part.yaw);return [part.origin[0]+c*x+s*z,y,part.origin[1]-s*x+c*z];}
+-const validPair=p=>Array.isArray(p)&&p.length===2&&p.every(finite);
+-
+-/** Exact actual source rectangle, no axis-aligned bounding-box fiction.
+- * corners indexed by x/y/z bits (0=poly[0], x=poly[1], y=poly[3], xy=poly[2]).
+- * axis.x/y/z are world unit vectors along source rectangle dimensions.
+- * base/top are actual extrema; meta.baseY remains polygon corner 0 by contract.
+- */
+-export function manualTiltFrame(part){
+-  if(!part||!validPair(part.origin)||!finite(part.yaw)||!Array.isArray(part.poly)||part.poly.length!==4||!part.poly.every(validPair)||!validPair(part.z)||!(part.z[1]>part.z[0]))throw Error('INVALID_TILT_SOURCE');
+-  const [p0,p1,p2,p3]=part.poly,u=diff(p1,p0),v=diff(p3,p0),width=mag(u),height=mag(v),depth=part.z[1]-part.z[0];
+-  if(!(width>0&&height>0)||!same(p0[0]+u[0]+v[0],p2[0])||!same(p0[1]+u[1]+v[1],p2[1])||Math.abs(u[0]*v[0]+u[1]*v[1])>EPS*width*height||u[0]*v[1]-u[1]*v[0]<=0)throw Error('NON_RECTANGULAR_TILT_SOURCE');
+-  const corners=Array.from({length:8},(_,i)=>{const p=part.poly[[0,1,3,2][i&3]];return world(part,p[0],p[1],part.z[(i&4)?1:0]);});
+-  const lowY=Math.min(...corners.map(p=>p[1])),highY=Math.max(...corners.map(p=>p[1]));
+-  // For exact quarter turns, trigonometric roundoff must not select only one
+-  // of two coplanar lowest points. Tolerance is small relative to part extent.
+-  const yTol=Math.max(1e-9,Math.max(width,height)*1e-12);
+-  const centerAtY=y=>{const points=corners.filter(p=>Math.abs(p[1]-y)<=yTol);return mul(points.reduce(sum,[0,0,0]),1/points.length);};
+-  const axis={x:unit(diff(corners[1],corners[0])),y:unit(diff(corners[2],corners[0])),z:unit(diff(corners[4],corners[0]))};
+-  return {angleRad:Math.atan2(u[1],u[0]),corners,axis,dimensions:{widthM:width,height,depthM:depth},lowestY:lowY,topY:highY,lowestCenter:centerAtY(lowY),topCenter:centerAtY(highY),center:midpoint(corners[0],corners[7]),
+-    // Same handle locations as current UI at zero tilt, but at true source
+-    // edge/face centers for inclined parts.
+-    handles:{x:midpoint(corners[5],corners[7]),y:midpoint(corners[6],corners[7]),z:midpoint(corners[4],corners[5])}};
+-}
+-
+-/** Prepare source spec + exact canonical part for a future board.create.
+- * The center of the actual lowest edge/face is held at the player's raw
+- * horizontal pointing location and actual supporting surface topY.
+- * Board spec origin/baseY may differ from that contact anchor at nonzero tilt.
+- */
+-export function prepareTiltPlacement(rawSpec,tiltRad=0,hostTopY=rawSpec?.baseY){
+-  if(!rawSpec||!validPair(rawSpec.origin)||!finite(tiltRad)||!finite(hostTopY))throw Error('INVALID_TILT_PLACEMENT');
+-  const t=wrap(tiltRad),anchor=[rawSpec.origin[0],hostTopY,rawSpec.origin[1]];
+-  const spec={...rawSpec,baseY:hostTopY,tiltRad:t};
+-  let part=buildManualPartFromSpec(spec),frame=manualTiltFrame(part);
+-  if(t!==0){
+-    const delta=diff(anchor,frame.lowestCenter);
+-    spec.origin=[spec.origin[0]+delta[0],spec.origin[1]+delta[2]];
+-    spec.baseY+=delta[1];
+-    part=buildManualPartFromSpec(spec);frame=manualTiltFrame(part);
+-  }
+-  if(!frame.lowestCenter.every((v,i)=>same(v,anchor[i])))throw Error('TILT_ANCHOR_DRIFT');
+-  return {spec,part,anchor,lowestY:frame.lowestY,topY:frame.topY};
+-}
+-
+-/** Absolute local vertical inclination for existing part. Preserves true
+- * world center XZ, and lowest world Y; takes no custom support/physics claim.
+- * Pass as previewControlledEdit transform; original remains untouched.
+- */
+-export function tiltExistingPart(part,absoluteTiltRad){
+-  if(!finite(absoluteTiltRad))throw Error('INVALID_TILT_ANGLE');
+-  const old=manualTiltFrame(part),t=wrap(absoluteTiltRad),d=wrap(t-old.angleRad);
+-  if(Math.abs(d)<1e-12)return part;
+-  const center=midpoint(part.poly[0],part.poly[2]),c=Math.cos(d),s=Math.sin(d);
+-  let poly=part.poly.map(p=>{const [x,y]=diff(p,center);return [center[0]+c*x-s*y,center[1]+s*x+c*y];});
+-  const dy=old.lowestY-Math.min(...poly.map(p=>p[1]));
+-  poly=poly.map(([x,y])=>[x,y+dy]);
+-  const next={...part,poly,meta:{...part.meta,...old.dimensions,baseY:poly[0][1],yawRad:part.yaw,origin:[...part.origin]}};
+-  return validateManualPartState(next,{owner:'creative_tilt'});
+-}
+diff --git b/tools/creative_corner/manual_tilt.test.mjs a/tools/creative_corner/manual_tilt.test.mjs
+deleted file mode 100644
+index 82040f1..0000000
+--- b/tools/creative_corner/manual_tilt.test.mjs
++++ /dev/null
+@@ -1,82 +0,0 @@
+-import assert from 'node:assert/strict';
+-import {test} from 'node:test';
+-import {registerHooks} from 'node:module';
+-const three=new URL('../../web/vendor/three/build/three.module.min.js',import.meta.url).href;
+-registerHooks({resolve(specifier,context,next){if(specifier==='three')return {url:three,shortCircuit:true};return next(specifier,context);}});
+-const {ManualPartTransactionPort,buildManualPartFromSpec,createManualVectorPart,resizeManualMemberAxis}=await import('../../research/vw_636/manualPartTransaction.mjs');
+-const {bakeSector}=await import('../../web/tw-buildings/city/bake.mjs');
+-const {prepareTiltPlacement,manualTiltFrame,tiltExistingPart}=await import('./manual_tilt.mjs');
+-const board=()=>new ManualPartTransactionPort('test');
+-const raw=(id,opts={})=>({id:'test/'+id,origin:[2.4,-1.8],widthM:2.7,height:.28,depthM:.55,baseY:.18,yawRad:0,role:'wood',color:0xb58c58,...opts});
+-const eq=(a,b,tol=2e-6)=>assert.ok(Math.abs(a-b)<=tol* Math.max(1,Math.abs(a),Math.abs(b)),JSON.stringify([a,b]));
+-const vec=(a,b)=>a.forEach((x,i)=>eq(x,b[i]));
+-function buffers(part){
+- const result=bakeSector([part],{owner:'test'});
+- try{
+- const g=result.geometry;
+- return Object.fromEntries(['position','normal','aCol','aUv','aSem','index'].map(k=>[k,Array.from(k==='index'?g.index.array:g.attributes[k].array)]));
+- }finally{result.geometry.dispose();}
+-}
+-function independentlyTiltLegacy(spec){
+- const {tiltRad=0,...old}=spec,{part}=createManualVectorPart(old);
+- if(tiltRad!==0){const [u,v]=part.poly[0],c=Math.cos(tiltRad),s=Math.sin(tiltRad);
+- part.poly=part.poly.map(([x,y])=>[u+(x-u)*c-(y-v)*s,v+(x-u)*s+(y-v)*c]);}
+- return resizeManualMemberAxis(part);
+-}
+-test('zero tilt exact canonical legacy six buffers and original spec values across different real sizes/yaw',()=>{
+- for(const opts of [{},{widthM:.08,height:2.2,depthM:.18,yawRad:Math.PI/6,baseY:1.43},{widthM:3,height:1.9,depthM:.04,yawRad:-1.07}]){
+- const b=board(),s=raw('a',opts),p=prepareTiltPlacement(s,0,s.baseY);
+- assert.deepEqual(p.spec.origin,s.origin);assert.equal(p.spec.baseY,s.baseY);
+- const legacy=independentlyTiltLegacy(s),actual=b.create(p.spec,{expectedRevision:0}).part;
+- assert.deepEqual(p.part,legacy);assert.deepEqual(actual,legacy);assert.deepEqual(buffers(actual),buffers(legacy));
+- }
+-});
+-test('positive/negative incline, quarter-turn and side-flip, varying width/height/depth and yaw, exact preview→canonical commit six buffers',()=>{
+- let i=0;
+- for(const angle of [Math.PI/6,-Math.PI/6,Math.PI/2,-Math.PI/2,Math.PI*.67,-Math.PI*.9,Math.PI,0.001,-0.001]){
+- const width=2.7+i*.2,height=.28+i*.06,depth=.55+i*.08,yaw=.5235987756+i*.13;
+- const b=board(),s=raw('tilt'+i++,{widthM:width,height,depthM:depth,yawRad:yaw,baseY:.18+i*.21});
+- const original=JSON.stringify(s),p=prepareTiltPlacement(s,angle,s.baseY),frame=manualTiltFrame(p.part);
+- vec(frame.lowestCenter,[s.origin[0],s.baseY,s.origin[1]]);eq(frame.lowestY,s.baseY);eq(frame.dimensions.widthM,width);eq(frame.dimensions.height,height);eq(frame.dimensions.depthM,depth);
+- eq(frame.topY-frame.lowestY,Math.abs(width*Math.sin(angle))+Math.abs(height*Math.cos(angle)));
+- assert.equal(JSON.stringify(s),original);assert.equal(b.revision,0);
+- const actual=b.create(p.spec,{expectedRevision:0}).part;
+- assert.deepEqual(actual,p.part);assert.deepEqual(buffers(actual),buffers(p.part));assert.deepEqual(actual,independentlyTiltLegacy(p.spec));
+- const baked=buffers(actual),ys=baked.position.filter((_,j)=>j%3===1);eq(Math.min(...ys),s.baseY);eq(Math.max(...ys),frame.topY);
+- assert.equal(baked.index.length,36);assert.equal(baked.position.length,72);
+- const {axis}=frame;eq(axis.x[0]*axis.y[0]+axis.x[1]*axis.y[1]+axis.x[2]*axis.y[2],0);eq(axis.z[1],0);
+- // Top/bottom edge points and local handles genuinely lie on transformed geometry.
+- for(const k of ['x','y','z'])eq(Math.hypot(...axis[k]),1);
+- }
+-});
+-test('true selected-part controlled edit tilt, preview exact buffers, preserved lowest Y and center XZ, undo original exact',()=>{
+- const b=board(),s=raw('a',{yawRad:.42}),r=b.create(s),before=buffers(r.part),base=manualTiltFrame(r.part);
+- const draft=b.previewControlledEdit(r.id,{op:'tilt',expectedRevision:b.revision,expectedVersion:r.version,transform:p=>tiltExistingPart(p,-.7)});
+- const f=manualTiltFrame(draft.part);
+- assert.equal(b.revision,1);eq(f.lowestY,base.lowestY);vec([f.center[0],f.center[2]],[base.center[0],base.center[2]]);eq(f.angleRad,-.7);
+- const committed=draft.commit(),actual=buffers(committed.part);
+- assert.deepEqual(actual,buffers(draft.part));assert.notDeepEqual(actual.position,before.position);
+- b.undo({expectedRevision:b.revision,expectedHead:b.historyHead});assert.deepEqual(buffers(b.get(r.id).part),before);
+-});
+-test('tilted true local dimension resize preserves source orientation and re-bakes actual vectors',()=>{
+- const b=board(),p=prepareTiltPlacement(raw('a'),Math.PI/6),r=b.create(p.spec),old=manualTiltFrame(r.part);
+- const d=b.previewResize(r.id,{axis:'x',deltaM:.6,anchor:'center'},{expectedRevision:b.revision,expectedVersion:r.version});
+- const f=manualTiltFrame(d.part);eq(f.dimensions.widthM,old.dimensions.widthM+.6);eq(f.dimensions.height,old.dimensions.height);vec(f.axis.x,old.axis.x);
+- assert.deepEqual(buffers(d.commit().part),buffers(d.part));
+-});
+-test('invalid angle/source/host and cancelled or stale draft leave board untouched',()=>{
+- const b=board(),r=b.create(raw('a')),s=raw('b');
+- for(const a of [NaN,Infinity,'30',null])assert.throws(()=>prepareTiltPlacement(s,a,s.baseY),/INVALID_TILT/);
+- assert.throws(()=>prepareTiltPlacement(s,.3,NaN));assert.throws(()=>prepareTiltPlacement({...s,widthM:0},.3,s.baseY));
+- assert.throws(()=>manualTiltFrame({...r.part,poly:[[0,0],[1,0],[2,1],[0,1]]}),/NON_RECTANGULAR/);
+- assert.throws(()=>tiltExistingPart(r.part,NaN),/INVALID_TILT_ANGLE/);
+- const make=()=>b.previewControlledEdit(r.id,{op:'tilt',expectedRevision:b.revision,expectedVersion:b.get(r.id).version,transform:p=>tiltExistingPart(p,.2)});
+- const d=make();d.cancel();assert.throws(()=>d.commit(),/STALE/);assert.equal(b.revision,1);
+- const stale=make();b.create(s);assert.throws(()=>stale.commit(),/STALE/);assert.equal(b.revision,2);
+- assert.deepEqual(b.get(r.id).part,r.part);
+-});
+-test('z extrusion still horizontal: do not pretend arbitrary local roll is supported',()=>{
+- const p=prepareTiltPlacement(raw('a',{yawRad:1}),.61);
+- assert.equal(manualTiltFrame(p.part).axis.z[1],0);
+- assert.throws(()=>buildManualPartFromSpec({...p.spec,rollRad:.4}),/UNKNOWN_FIELD:rollRad/);
+-});
