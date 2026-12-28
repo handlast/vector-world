@@ -1,0 +1,5 @@
+aim [984.6061185719503, 533.3449860170945] [943.3952756579154, 638.9485660682479]
+trusted inputs [['SUMMARY', True, 'mouse', 6208], ['material-sound', True, 'mouse', 6304.79999999702], ['SUMMARY', True, 'mouse', 6436.70000000298], ['path', True, 'touch', 6517.0999999940395], ['CANVAS', True, 'touch', 6724.9000000059605], ['confirm-placement', True, 'touch', 6801.4000000059605], ['CANVAS', True, 'mouse', 6838.5]] starts [[8, 'corner/立柱 8', 'wood', 'triangle', 'running', 6813.5999999940395], [9, 'corner/立柱 9', 'wood', 'triangle', 'running', 6861.20000000298]] revision 9 {'active': True, 'id': 'corner/立柱 9', 'progress': 0.13359999999999855, 'audioPlays': 2, 'audioState': 'running'}
+gap ms 37.099999994039536
+width 500 未应用，请检查尺寸、材质或版本。 10 10
+errors/network []

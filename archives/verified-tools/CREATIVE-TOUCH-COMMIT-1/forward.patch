@@ -1,0 +1,146 @@
+diff --git a/tools/creative_corner/app.mjs b/tools/creative_corner/app.mjs
+index 92723a2f3ac1b20b0ddbba894982630cc19df836..53402ccce0b58a1d4fbcb648e73d8578a7ca03ae 100644
+--- a/tools/creative_corner/app.mjs
++++ b/tools/creative_corner/app.mjs
+@@ -1,4 +1,5 @@
+ import * as T from 'three';
++import {bindButtonActions} from './button_action.mjs';
+ import {createPlacementSound} from './placement_sound.mjs';
+ import {OrbitControls} from '../../web/vendor/three/examples/jsm/controls/OrbitControls.js';
+ import {bakeCreativeParts,validateCreativeCandidate,constructionOf,defaultConstruction,CONSTRUCTION_LABELS,MAX_BOARD_CHILDREN} from './creative_material_consumer.mjs';
+@@ -1036,13 +1037,6 @@ on($('tilt'),'click',()=>openRotationKind('tilt'));
+ on($('rotation-angle'),'input',e=>rotatePreview(Number(e.target.value)));
+ on($('rotate-minus'),'click',()=>rotatePreview(Number($('rotation-angle').value)-15));
+ on($('rotate-plus'),'click',()=>rotatePreview(Number($('rotation-angle').value)+15));
+-function rotationAction(el,fn){
+-  let touchAt=-Infinity;
+-  on(el,'pointerup',e=>{if(e.pointerType==='touch'&&e.isPrimary&&!el.disabled){e.preventDefault();e.stopPropagation();fn();touchAt=performance.now();}});
+-  on(el,'click',e=>{if(e.pointerType==='touch'||performance.now()-touchAt<400||el.disabled)return;fn();});
+-}
+-rotationAction($('rotation-apply'),()=>{closeRotation(true);draw();});
+-rotationAction($('rotation-cancel'),()=>{closeRotation(false);draw();tell('已取消旋转');});
+ function toggleCameraMode(){
+   if(!placing||directRotation||directSize)return;
+   if(sizePanelState)closeSizePanel(sizePanelState.valid);
+@@ -1052,9 +1046,6 @@ function toggleCameraMode(){
+   else{restorePlacementAnchor();tell('建造模式 · 继续移动构件虚影');}
+   rotationUi();draw();
+ }
+-let cameraTouchAt=-Infinity;
+-on($('camera-tool'),'pointerup',e=>{if(e.pointerType==='touch'&&e.isPrimary){e.preventDefault();e.stopPropagation();toggleCameraMode();cameraTouchAt=performance.now();}});
+-on($('camera-tool'),'click',e=>{if(e.pointerType==='touch'||performance.now()-cameraTouchAt<400)return;toggleCameraMode();});
+ // Hiding the rotation panel exposes canvas under a stationary cursor. That
+ // DOM-induced pointerenter is not an intent to move the world anchor.
+ on(document,'pointermove',e=>{if(e.pointerType!=='touch')lastScreenPointer={x:e.clientX,y:e.clientY};},true);
+@@ -1096,9 +1087,19 @@ function commitPlacement(next){
+   }catch{clearPlacement();refreshPlacement();draw();tell('无法放置；请检查当前构件。',true);}
+ }
+ 
+-function confirmCurrentPlacement(){if(placing&&(touchPlacement||adoptedSuggestion))commitPlacement(placement);}
+-on($('confirm-placement'),'pointerup',e=>{if(e.pointerType==='touch'&&e.isPrimary){e.preventDefault();e.stopPropagation();confirmCurrentPlacement();}});
+-on($('confirm-placement'),'click',e=>{if(e.pointerType==='touch'||e.sourceCapabilities?.firesTouchEvents)return;confirmCurrentPlacement();});
++bindButtonActions({
++  on,signal:subscription.signal,board,
++  readSource:()=>[revision,head,selected,placing,placement,adoptedSuggestion,cameraMode,
++    rotationOpen,rotationKind,rotationDraft,blueprintAngle,blueprintTilt,sizePanelState],
++  actions:new Map([
++    [$('confirm-placement'),()=>{
++      if(placing&&(touchPlacement||adoptedSuggestion)&&touchId===null)commitPlacement(placement);
++    }],
++    [$('rotation-apply'),()=>{if(rotationOpen){closeRotation(true);draw();}}],
++    [$('rotation-cancel'),()=>{if(rotationOpen){closeRotation(false);draw();tell('已取消旋转');}}],
++    [$('camera-tool'),toggleCameraMode]
++  ])
++});
+ on($('cancel-placement'),'click',()=>{cancel();tell('已取消');draw();});
+ on($('sound'),'click',sound.toggle);
+ on($('material-sound'),'click',()=>{
+diff --git a/tools/creative_corner/button_action.mjs b/tools/creative_corner/button_action.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..11db067c09523f2b18a8649f3f5efde13b4388f5
+--- /dev/null
++++ b/tools/creative_corner/button_action.mjs
+@@ -0,0 +1,83 @@
++import {createPointerTransactionController} from '../../web/tw-buildings/city/editor/pointer_transaction_events.mjs';
++
++// One pending press across the discrete actions. Canvas and drag handles retain
++// their own input. Capture routes events but says nothing about the up hit.
++export function bindButtonActions({on,signal,board,readSource,actions}) {
++  let owner=null, space=null, dispatching=false;
++  function live(el) {
++    return !signal.aborted && el.isConnected && !el.disabled && el.getClientRects().length>0;
++  }
++  function hit(el,e) {
++    return live(el) && el.contains(document.elementFromPoint(e.clientX,e.clientY));
++  }
++  function snapshot(el) {
++    const {x,y,width,height}=el.getBoundingClientRect();
++    return [board.revision,board.historyHead,...readSource(),x,y,width,height,innerWidth,innerHeight];
++  }
++  function current({el,values}) {
++    return live(el) && snapshot(el).every((value,i)=>value===values[i]);
++  }
++  function invoke(el) {
++    if(dispatching || !live(el))return;
++    dispatching=true;
++    try { actions.get(el)(); } finally { dispatching=false; }
++  }
++  const tx=createPointerTransactionController({
++    onCapture(id){owner.setPointerCapture(id);},
++    onRelease(id){
++      const el=owner;owner=null;
++      if(el.hasPointerCapture(id))el.releasePointerCapture(id);
++    },
++    onCommit({source}){if(current(source))invoke(source.el);}
++  });
++  const cancel=()=>{space=null;tx.detach();};
++  signal.addEventListener('abort',cancel,{once:true});
++  on(window,'blur',cancel); // Moving focus between buttons must not cancel a mouse press.
++  on(window,'pagehide',cancel,true);
++  on(window,'resize',cancel,true);
++  if(window.visualViewport)on(window.visualViewport,'resize',cancel);
++  on(document,'visibilitychange',cancel);
++  on(window,'keydown',e=>{if(e.key==='Escape'){space=null;tx.keyDown(e);}},true);
++  on(window,'pointerdown',e=>{
++    space=null;
++    if(owner){cancel();return;} // A second contact invalidates the first.
++    const el=e.target.closest?.('button');
++    if(!actions.has(el)||dispatching||!e.isTrusted||!e.isPrimary||e.button!==0||!hit(el,e))return;
++    const source={el,type:e.pointerType,values:snapshot(el)};
++    owner=el;
++    try {
++      if(!tx.pointerDown(e,{source,rev:board.revision}).ok)owner=null;
++    } catch {cancel();}
++  },true);
++  on(window,'pointercancel',e=>tx.pointerCancel(e),true);
++  on(window,'lostpointercapture',e=>tx.lostPointerCapture(e),true);
++  function release(e){
++    if(!owner)return;
++    const {pointerId,source}=tx.getState().active;
++    if(e.pointerId!==pointerId)return;
++    if(!e.isTrusted||!e.isPrimary||e.button!==0||e.pointerType!==source.type||
++        owner!==e.currentTarget||!owner.hasPointerCapture(pointerId)||!hit(owner,e)||!current(source))return cancel();
++    tx.pointerUp(e,{currentRev:board.revision});
++  }
++  for(const el of actions.keys()){
++    on(el,'pointerup',release);
++    on(el,'blur',()=>{if(owner===el||space?.el===el)cancel();});
++    // Space activates on keyup. Keep the browser's native click unless
++    // the preview changed while the key was held.
++    on(el,'keydown',e=>{
++      if(e.key===' '&&!e.repeat)space={el,values:snapshot(el)};
++    });
++    on(el,'keyup',e=>{
++      if(e.key!==' ')return;
++      if(space?.el!==el||!current(space))e.preventDefault();
++      space=null;
++    });
++    // Pointer actions already had their one opportunity. Leave native
++    // keyboard and accessible activation independent of pointer timing.
++    on(el,'click',e=>{
++      if(e.isTrusted && e.detail===0 && !e.pointerType && !e.sourceCapabilities?.firesTouchEvents){
++        cancel();invoke(el);
++      }
++    });
++  }
++}

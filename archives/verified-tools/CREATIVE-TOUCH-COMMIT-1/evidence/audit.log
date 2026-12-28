@@ -1,0 +1,13 @@
+inline only, 33 unchanged modules, 1 modified app, 2 added imports incl exact VW597
+A1 8 outside releases, actual commits 8 clicks 0
+B 8 outside releases, actual commits 0 clicks 8
+B valid 11 ['center', 'inside-0', 'inside-1', 'inside-2', 'inside-3', 'mouse', 'Space', 'Enter', 'mute', 'edge-recover', 'edge-recover']
+B rejected 24 ['held-space-new-preview', 'blur', 'cancel', 'capture-lost', 'second-touch', 'mouse-out', 'mixed-contact', 'right-click', 'touch-outside-start', 'long-out', 'new-material', 'same-material-again', 'resize', 'escape', 'invalid', 'undo-under-press', 'outside-0', 'outside-1', 'outside-2', 'outside-3', 'outside-0', 'outside-1', 'outside-2', 'outside-3']
+B actual starts / nonzero PCM / appearance 10 10 11
+A2 8 outside releases, actual commits 8 clicks 0
+A1=B=A2 true preview & placed, RGBA and source/geometry [('preview', 'b3dc8afbc189ef652bf56db6c3b16a3b7171cd8c76525918e35523710e4875d8', '04e7e211442ed2f975f7569fa1c34add45e34ed7402ff6939149c7eeb696fd42'), ('placed', 'b4c5daa585467abe790eb644271637a29c75eb981ecbdbf8a8e63ebee2527cf6', '7d211ec906775bb74a909ca7a1cf3275e2b23b2aa6acea0c34c1641ff5c3678e')]
+five materials same scene, board, buffers, RGBA 7a1d85bfdd8c7411bb36378c20cdbec9820c64ea86c4cfa915573a26d83aa749
+tilt, rotation, size, undo 15 checks
+Node 107 + 5 passed
+Rapid gap ms 37.099999994039536
+PASS

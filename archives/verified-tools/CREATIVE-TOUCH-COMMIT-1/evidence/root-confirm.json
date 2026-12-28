@@ -1,0 +1,770 @@
+[
+  {
+    "viewport": [
+      430,
+      900
+    ],
+    "scenario": "tap",
+    "center": [
+      246.5,
+      650.5
+    ],
+    "outside": [
+      30,
+      80
+    ],
+    "before": {
+      "rev": 7,
+      "n": 7,
+      "head": 7,
+      "preview": true,
+      "ghost": true,
+      "feedback": {
+        "active": false,
+        "id": null,
+        "progress": 1,
+        "audioPlays": 0,
+        "audioState": "running"
+      },
+      "gl": 0,
+      "footer": "虚影已就绪 · 点「建造」确认"
+    },
+    "after": {
+      "rev": 8,
+      "n": 8,
+      "head": 8,
+      "preview": null,
+      "ghost": false,
+      "feedback": {
+        "active": false,
+        "id": null,
+        "progress": 1,
+        "audioPlays": 1,
+        "audioState": "running"
+      },
+      "gl": 0,
+      "footer": "墙板已建造 · 触摸地面或构件顶面预览下一块"
+    },
+    "events": [
+      {
+        "type": "pointerdown",
+        "id": 4,
+        "primary": true,
+        "pt": "touch",
+        "target": "confirm-placement",
+        "x": 246.5,
+        "y": 650.5,
+        "actual": "confirm-placement"
+      },
+      {
+        "type": "gotpointercapture",
+        "id": 4,
+        "primary": true,
+        "pt": "touch",
+        "target": "confirm-placement",
+        "x": 246.5,
+        "y": 650.5,
+        "actual": "confirm-placement"
+      },
+      {
+        "type": "pointerup",
+        "id": 4,
+        "primary": true,
+        "pt": "touch",
+        "target": "confirm-placement",
+        "x": 246.5,
+        "y": 650.5,
+        "actual": "confirm-placement"
+      },
+      {
+        "type": "lostpointercapture",
+        "id": 4,
+        "primary": true,
+        "pt": "touch",
+        "target": "confirm-placement",
+        "x": 246.5,
+        "y": 650.5,
+        "actual": "confirm-placement"
+      }
+    ],
+    "errors": [],
+    "external": []
+  },
+  {
+    "viewport": [
+      430,
+      900
+    ],
+    "scenario": "drag_out",
+    "center": [
+      246.5,
+      650.5
+    ],
+    "outside": [
+      30,
+      80
+    ],
+    "before": {
+      "rev": 7,
+      "n": 7,
+      "head": 7,
+      "preview": true,
+      "ghost": true,
+      "feedback": {
+        "active": false,
+        "id": null,
+        "progress": 1,
+        "audioPlays": 0,
+        "audioState": "running"
+      },
+      "gl": 0,
+      "footer": "虚影已就绪 · 点「建造」确认"
+    },
+    "after": {
+      "rev": 7,
+      "n": 7,
+      "head": 7,
+      "preview": true,
+      "ghost": true,
+      "feedback": {
+        "active": false,
+        "id": null,
+        "progress": 1,
+        "audioPlays": 0,
+        "audioState": "running"
+      },
+      "gl": 0,
+      "footer": "虚影已就绪 · 点「建造」确认"
+    },
+    "events": [
+      {
+        "type": "pointerdown",
+        "id": 4,
+        "primary": true,
+        "pt": "touch",
+        "target": "confirm-placement",
+        "x": 246.5,
+        "y": 650.5,
+        "actual": "confirm-placement"
+      },
+      {
+        "type": "gotpointercapture",
+        "id": 4,
+        "primary": true,
+        "pt": "touch",
+        "target": "confirm-placement",
+        "x": 30,
+        "y": 80,
+        "actual": "CANVAS"
+      },
+      {
+        "type": "pointermove",
+        "id": 4,
+        "primary": true,
+        "pt": "touch",
+        "target": "confirm-placement",
+        "x": 30,
+        "y": 80,
+        "actual": "CANVAS"
+      },
+      {
+        "type": "pointercancel",
+        "id": 4,
+        "primary": true,
+        "pt": "touch",
+        "target": "confirm-placement",
+        "x": 0,
+        "y": 0,
+        "actual": "CANVAS"
+      },
+      {
+        "type": "lostpointercapture",
+        "id": 4,
+        "primary": true,
+        "pt": "touch",
+        "target": "confirm-placement",
+        "x": 0,
+        "y": 0,
+        "actual": "CANVAS"
+      }
+    ],
+    "errors": [],
+    "external": []
+  },
+  {
+    "viewport": [
+      430,
+      900
+    ],
+    "scenario": "cancel",
+    "center": [
+      246.5,
+      650.5
+    ],
+    "outside": [
+      30,
+      80
+    ],
+    "before": {
+      "rev": 7,
+      "n": 7,
+      "head": 7,
+      "preview": true,
+      "ghost": true,
+      "feedback": {
+        "active": false,
+        "id": null,
+        "progress": 1,
+        "audioPlays": 0,
+        "audioState": "running"
+      },
+      "gl": 0,
+      "footer": "虚影已就绪 · 点「建造」确认"
+    },
+    "after": {
+      "rev": 7,
+      "n": 7,
+      "head": 7,
+      "preview": true,
+      "ghost": true,
+      "feedback": {
+        "active": false,
+        "id": null,
+        "progress": 1,
+        "audioPlays": 0,
+        "audioState": "running"
+      },
+      "gl": 0,
+      "footer": "虚影已就绪 · 点「建造」确认"
+    },
+    "events": [
+      {
+        "type": "pointerdown",
+        "id": 4,
+        "primary": true,
+        "pt": "touch",
+        "target": "confirm-placement",
+        "x": 246.5,
+        "y": 650.5,
+        "actual": "confirm-placement"
+      },
+      {
+        "type": "gotpointercapture",
+        "id": 4,
+        "primary": true,
+        "pt": "touch",
+        "target": "confirm-placement",
+        "x": 246.5,
+        "y": 650.5,
+        "actual": "confirm-placement"
+      },
+      {
+        "type": "pointercancel",
+        "id": 4,
+        "primary": true,
+        "pt": "touch",
+        "target": "confirm-placement",
+        "x": 246.5,
+        "y": 650.5,
+        "actual": "confirm-placement"
+      },
+      {
+        "type": "lostpointercapture",
+        "id": 4,
+        "primary": true,
+        "pt": "touch",
+        "target": "confirm-placement",
+        "x": 246.5,
+        "y": 650.5,
+        "actual": "confirm-placement"
+      }
+    ],
+    "errors": [],
+    "external": []
+  },
+  {
+    "viewport": [
+      430,
+      900
+    ],
+    "scenario": "start_outside_end_button",
+    "center": [
+      246.5,
+      650.5
+    ],
+    "outside": [
+      30,
+      80
+    ],
+    "before": {
+      "rev": 7,
+      "n": 7,
+      "head": 7,
+      "preview": true,
+      "ghost": true,
+      "feedback": {
+        "active": false,
+        "id": null,
+        "progress": 1,
+        "audioPlays": 0,
+        "audioState": "running"
+      },
+      "gl": 0,
+      "footer": "虚影已就绪 · 点「建造」确认"
+    },
+    "after": {
+      "rev": 7,
+      "n": 7,
+      "head": 7,
+      "preview": true,
+      "ghost": true,
+      "feedback": {
+        "active": false,
+        "id": null,
+        "progress": 1,
+        "audioPlays": 0,
+        "audioState": "running"
+      },
+      "gl": 0,
+      "footer": "虚影已就绪 · 点「建造」确认"
+    },
+    "events": [
+      {
+        "type": "pointerdown",
+        "id": 4,
+        "primary": true,
+        "pt": "touch",
+        "target": "SUMMARY",
+        "x": 30,
+        "y": 80,
+        "actual": "CANVAS"
+      },
+      {
+        "type": "gotpointercapture",
+        "id": 4,
+        "primary": true,
+        "pt": "touch",
+        "target": "SUMMARY",
+        "x": 246.5,
+        "y": 650.5,
+        "actual": "confirm-placement"
+      },
+      {
+        "type": "pointermove",
+        "id": 4,
+        "primary": true,
+        "pt": "touch",
+        "target": "SUMMARY",
+        "x": 246.5,
+        "y": 650.5,
+        "actual": "confirm-placement"
+      },
+      {
+        "type": "pointercancel",
+        "id": 4,
+        "primary": true,
+        "pt": "touch",
+        "target": "SUMMARY",
+        "x": 0,
+        "y": 0,
+        "actual": "CANVAS"
+      },
+      {
+        "type": "lostpointercapture",
+        "id": 4,
+        "primary": true,
+        "pt": "touch",
+        "target": "SUMMARY",
+        "x": 0,
+        "y": 0,
+        "actual": "CANVAS"
+      }
+    ],
+    "errors": [],
+    "external": []
+  },
+  {
+    "viewport": [
+      360,
+      740
+    ],
+    "scenario": "tap",
+    "center": [
+      211.5,
+      490.5
+    ],
+    "outside": [
+      30,
+      80
+    ],
+    "before": {
+      "rev": 7,
+      "n": 7,
+      "head": 7,
+      "preview": true,
+      "ghost": true,
+      "feedback": {
+        "active": false,
+        "id": null,
+        "progress": 1,
+        "audioPlays": 0,
+        "audioState": "running"
+      },
+      "gl": 0,
+      "footer": "虚影已就绪 · 点「建造」确认"
+    },
+    "after": {
+      "rev": 8,
+      "n": 8,
+      "head": 8,
+      "preview": null,
+      "ghost": false,
+      "feedback": {
+        "active": false,
+        "id": null,
+        "progress": 1,
+        "audioPlays": 1,
+        "audioState": "running"
+      },
+      "gl": 0,
+      "footer": "墙板已建造 · 触摸地面或构件顶面预览下一块"
+    },
+    "events": [
+      {
+        "type": "pointerdown",
+        "id": 4,
+        "primary": true,
+        "pt": "touch",
+        "target": "confirm-placement",
+        "x": 211.5,
+        "y": 490.5,
+        "actual": "confirm-placement"
+      },
+      {
+        "type": "gotpointercapture",
+        "id": 4,
+        "primary": true,
+        "pt": "touch",
+        "target": "confirm-placement",
+        "x": 211.5,
+        "y": 490.5,
+        "actual": "confirm-placement"
+      },
+      {
+        "type": "pointerup",
+        "id": 4,
+        "primary": true,
+        "pt": "touch",
+        "target": "confirm-placement",
+        "x": 211.5,
+        "y": 490.5,
+        "actual": "confirm-placement"
+      },
+      {
+        "type": "lostpointercapture",
+        "id": 4,
+        "primary": true,
+        "pt": "touch",
+        "target": "confirm-placement",
+        "x": 211.5,
+        "y": 490.5,
+        "actual": "confirm-placement"
+      }
+    ],
+    "errors": [],
+    "external": []
+  },
+  {
+    "viewport": [
+      360,
+      740
+    ],
+    "scenario": "drag_out",
+    "center": [
+      211.5,
+      490.5
+    ],
+    "outside": [
+      30,
+      80
+    ],
+    "before": {
+      "rev": 7,
+      "n": 7,
+      "head": 7,
+      "preview": true,
+      "ghost": true,
+      "feedback": {
+        "active": false,
+        "id": null,
+        "progress": 1,
+        "audioPlays": 0,
+        "audioState": "running"
+      },
+      "gl": 0,
+      "footer": "虚影已就绪 · 点「建造」确认"
+    },
+    "after": {
+      "rev": 7,
+      "n": 7,
+      "head": 7,
+      "preview": true,
+      "ghost": true,
+      "feedback": {
+        "active": false,
+        "id": null,
+        "progress": 1,
+        "audioPlays": 0,
+        "audioState": "running"
+      },
+      "gl": 0,
+      "footer": "虚影已就绪 · 点「建造」确认"
+    },
+    "events": [
+      {
+        "type": "pointerdown",
+        "id": 4,
+        "primary": true,
+        "pt": "touch",
+        "target": "confirm-placement",
+        "x": 211.5,
+        "y": 490.5,
+        "actual": "confirm-placement"
+      },
+      {
+        "type": "gotpointercapture",
+        "id": 4,
+        "primary": true,
+        "pt": "touch",
+        "target": "confirm-placement",
+        "x": 30,
+        "y": 80,
+        "actual": "CANVAS"
+      },
+      {
+        "type": "pointermove",
+        "id": 4,
+        "primary": true,
+        "pt": "touch",
+        "target": "confirm-placement",
+        "x": 30,
+        "y": 80,
+        "actual": "CANVAS"
+      },
+      {
+        "type": "pointercancel",
+        "id": 4,
+        "primary": true,
+        "pt": "touch",
+        "target": "confirm-placement",
+        "x": 0,
+        "y": 0,
+        "actual": "CANVAS"
+      },
+      {
+        "type": "lostpointercapture",
+        "id": 4,
+        "primary": true,
+        "pt": "touch",
+        "target": "confirm-placement",
+        "x": 0,
+        "y": 0,
+        "actual": "CANVAS"
+      }
+    ],
+    "errors": [],
+    "external": []
+  },
+  {
+    "viewport": [
+      360,
+      740
+    ],
+    "scenario": "cancel",
+    "center": [
+      211.5,
+      490.5
+    ],
+    "outside": [
+      30,
+      80
+    ],
+    "before": {
+      "rev": 7,
+      "n": 7,
+      "head": 7,
+      "preview": true,
+      "ghost": true,
+      "feedback": {
+        "active": false,
+        "id": null,
+        "progress": 1,
+        "audioPlays": 0,
+        "audioState": "running"
+      },
+      "gl": 0,
+      "footer": "虚影已就绪 · 点「建造」确认"
+    },
+    "after": {
+      "rev": 7,
+      "n": 7,
+      "head": 7,
+      "preview": true,
+      "ghost": true,
+      "feedback": {
+        "active": false,
+        "id": null,
+        "progress": 1,
+        "audioPlays": 0,
+        "audioState": "running"
+      },
+      "gl": 0,
+      "footer": "虚影已就绪 · 点「建造」确认"
+    },
+    "events": [
+      {
+        "type": "pointerdown",
+        "id": 4,
+        "primary": true,
+        "pt": "touch",
+        "target": "confirm-placement",
+        "x": 211.5,
+        "y": 490.5,
+        "actual": "confirm-placement"
+      },
+      {
+        "type": "gotpointercapture",
+        "id": 4,
+        "primary": true,
+        "pt": "touch",
+        "target": "confirm-placement",
+        "x": 211.5,
+        "y": 490.5,
+        "actual": "confirm-placement"
+      },
+      {
+        "type": "pointercancel",
+        "id": 4,
+        "primary": true,
+        "pt": "touch",
+        "target": "confirm-placement",
+        "x": 211.5,
+        "y": 490.5,
+        "actual": "confirm-placement"
+      },
+      {
+        "type": "lostpointercapture",
+        "id": 4,
+        "primary": true,
+        "pt": "touch",
+        "target": "confirm-placement",
+        "x": 211.5,
+        "y": 490.5,
+        "actual": "confirm-placement"
+      }
+    ],
+    "errors": [],
+    "external": []
+  },
+  {
+    "viewport": [
+      360,
+      740
+    ],
+    "scenario": "start_outside_end_button",
+    "center": [
+      211.5,
+      490.5
+    ],
+    "outside": [
+      30,
+      80
+    ],
+    "before": {
+      "rev": 7,
+      "n": 7,
+      "head": 7,
+      "preview": true,
+      "ghost": true,
+      "feedback": {
+        "active": false,
+        "id": null,
+        "progress": 1,
+        "audioPlays": 0,
+        "audioState": "running"
+      },
+      "gl": 0,
+      "footer": "虚影已就绪 · 点「建造」确认"
+    },
+    "after": {
+      "rev": 7,
+      "n": 7,
+      "head": 7,
+      "preview": true,
+      "ghost": true,
+      "feedback": {
+        "active": false,
+        "id": null,
+        "progress": 1,
+        "audioPlays": 0,
+        "audioState": "running"
+      },
+      "gl": 0,
+      "footer": "虚影已就绪 · 点「建造」确认"
+    },
+    "events": [
+      {
+        "type": "pointerdown",
+        "id": 4,
+        "primary": true,
+        "pt": "touch",
+        "target": "SUMMARY",
+        "x": 30,
+        "y": 80,
+        "actual": "CANVAS"
+      },
+      {
+        "type": "gotpointercapture",
+        "id": 4,
+        "primary": true,
+        "pt": "touch",
+        "target": "SUMMARY",
+        "x": 211.5,
+        "y": 490.5,
+        "actual": "confirm-placement"
+      },
+      {
+        "type": "pointermove",
+        "id": 4,
+        "primary": true,
+        "pt": "touch",
+        "target": "SUMMARY",
+        "x": 211.5,
+        "y": 490.5,
+        "actual": "confirm-placement"
+      },
+      {
+        "type": "pointercancel",
+        "id": 4,
+        "primary": true,
+        "pt": "touch",
+        "target": "SUMMARY",
+        "x": 0,
+        "y": 0,
+        "actual": "CANVAS"
+      },
+      {
+        "type": "lostpointercapture",
+        "id": 4,
+        "primary": true,
+        "pt": "touch",
+        "target": "SUMMARY",
+        "x": 0,
+        "y": 0,
+        "actual": "CANVAS"
+      }
+    ],
+    "errors": [],
+    "external": []
+  }
+]
