@@ -1,0 +1,18 @@
+# CREATIVE-MATERIAL-FAMILY-1
+Exact base 9fff17eee346d4f671d82edab9cf3527b3d6677b; candidate f6a50e4c91b6f959eb414496e367111cb13fc8f6; independently reverse and reapply index trees exact. Only tools/creative_corner/material_panel_family.mjs and material_panel_family.test.mjs; no UI/main, no remote, no generator or transaction rewrite.
+
+## Interface
+derivePanelFamily(sourcePart, recipe, {maxChildren=512}) takes a genuine upright canonical rectangular VectorPart. The role, color, world yaw, arbitrary local rectangle coordinates, and thickness z range are inherited. Unit widths/heights in positive metres (or "span" for full remaining dimension), gapXM/YM >=0, odd-row staggerFraction in [0,1). Example wood bars: unitWidthM=.12, unitHeightM="span", gapXM=.18, gapYM=0, staggerFraction=0. Brick running bond: unitWidthM=.4, unitHeightM=.2, gapXM=.015, gapYM=.015, staggerFraction=.5. Role is independent from recipe; wood may be masonry-style and metal may be bars. Zero gap is valid contiguous unit assembly, not a claim of an open fence; unit dimension zero/negative rejected. The optional local rectangle opening {x0,x1,y0,y1}, entirely inside source, is clipped generically into disjoint fragments, not a Boolean solids engine or production door/window tool.
+
+Returns immutable family sourceId/source/recipe/children/budget. Child IDs are deterministic derived source+row+column+fragment identities for the same source+recipe snapshot; a changed recipe/source revision must invalidate prior cached mappings, not treat child ID alone as permanent transaction identity. Each child uses existing true canonical rectangle source validation. No board write, no extra ledger. bakePanelFamily uses actual existing bakeSector for one combined indexed mesh with child triangle→source lookup (memberAt(hit)), caller owns geometry disposal. Budget is bounded (512 default, 4096 hard maximum), fail closed before child baking if exceeded or empty. All child triangles are actual rectangular prism triangles; no geometry skin/image pretending holes.
+
+## Evidence
+6/6 Node test groups, vendored Three.js and actual canonical transactions/bake:
+- wood 7 real slats / 84 triangles at world yaw 0 and 30 degrees, real Raycaster through gaps whereas same-size solid obstructs; every triangle child→source.
+- actual brick joints, alternate row offset/cut ends and top partial pieces; ray crosses mortar and next row covers earlier vertical gap, every child exactly 12 tris.
+- arbitrary material and shape recipe, varying dimensions and thickness, min-anchored offset local shape and horizontal bars; source immutable and deterministic.
+- optional rectangle hole clipped generically, ray misses hole and hits remaining clipped child.
+- malformed/negative/zero unit/nonfinite gaps/stagger/opening/count/collapsed float/tilted source rejects.
+
+Actual self-contained file:// proof Material-Family-Evidence.html, software WebGL2 same scene old vs new, 1400×850 screenshot panel-family.png and thumb. Source left wood/brick 1 solid prism (12 triangles), right same tint/outer dimensions 15 open bars (180 triangles) and 80 running-bond bricks (960 triangles), ordinary lighting using aCol so true gaps are obvious. GL0, no external network/page errors; four geometry meshes. Capture fixture and bundler in this package directory, not product patch. This is a geometry experiment and static surface visualization, not the production editor's collision/movement/physical support/destruction/LOD integration. Tilted source geometry/true Boolean openings/later far-distance proxy LOD are explicitly outside the tested contract.
+Root independently applied forward and reverse exact source trees, inspected true image and delivered native image. Source and steps archived, no main.

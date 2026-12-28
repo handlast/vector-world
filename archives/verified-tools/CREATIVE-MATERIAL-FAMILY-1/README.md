@@ -1,0 +1,2 @@
+# CREATIVE-MATERIAL-FAMILY-1
+Separate geometry experiment; exact base 9fff17eee346d4f671d82edab9cf3527b3d6677b, candidate TREE. Apply forward.patch and reverse.patch for exact reversible source. To reproduce the comparison, copy material_family_evidence.mjs and .html to tools/creative_corner in the candidate checkout, run pack.mjs from checkout with O set to an output directory, and run capture.py beside the standalone file with CHROME pointing to a runnable Chromium. The fixture is not production or authority/collision. See REPORT.md.

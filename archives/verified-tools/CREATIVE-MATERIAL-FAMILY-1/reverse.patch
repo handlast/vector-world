@@ -1,0 +1,218 @@
+diff --git b/tools/creative_corner/material_panel_family.mjs a/tools/creative_corner/material_panel_family.mjs
+deleted file mode 100644
+index 56da313..0000000
+--- b/tools/creative_corner/material_panel_family.mjs
++++ /dev/null
+@@ -1,111 +0,0 @@
+-// Material-driven geometry experiment: canonical source rectangle -> independently
+-// baked rectangular components. Pure derivative, not a transaction, collider, or LOD.
+-import {bakeSector} from '../../web/tw-buildings/city/bake.mjs';
+-import {validateManualPartState} from '../../research/vw_636/manualPartTransaction.mjs';
+-import {deepFreezeClone} from '../../research/vw_633_635_r5/manualVectorPartPort.mjs';
+-
+-const MAX_CHILDREN=4096, EPS=1e-9;
+-const finite=v=>typeof v==='number'&&Number.isFinite(v);
+-const pair=v=>Array.isArray(v)&&v.length===2&&v.every(finite);
+-const equal=(a,b)=>Math.abs(a-b)<=EPS*Math.max(1,Math.abs(a),Math.abs(b));
+-const rectangle=(x0,x1,y0,y1)=>[[x0,y0],[x1,y0],[x1,y1],[x0,y1]];
+-function sourceRect(source){
+-  if(!source||typeof source.id!=='string'||!source.id||!Array.isArray(source.poly)||source.poly.length!==4||!source.poly.every(pair)||!pair(source.z)||!(source.z[1]>source.z[0]))throw Error('INVALID_PANEL_SOURCE');
+-  const [x0,y0]=source.poly[0],[x1,y1]=source.poly[2],shape=rectangle(x0,x1,y0,y1);
+-  if(!(x1>x0&&y1>y0)||!source.poly.every((p,i)=>p.every((v,k)=>equal(v,shape[i][k]))))throw Error('PANEL_REQUIRES_UPRIGHT_RECTANGLE');
+-  // Reuse actual source/geometry validation: rejects nonfinite world data,
+-  // unrecognized role, invalid volume and Float32 collapsed coordinates.
+-  const panel=validateManualPartState(source,{owner:'material_panel_source'});
+-  return {source:panel,x0,x1,y0,y1,width:x1-x0,height:y1-y0,depth:panel.z[1]-panel.z[0]};
+-}
+-function unit(value,extent,label){
+-  if(value==='span')return extent;
+-  if(!finite(value)||value<=0||value>500)throw Error('INVALID_PANEL_UNIT:'+label);
+-  return value;
+-}
+-function gap(value,label){
+-  if(!finite(value)||value<0||value>500)throw Error('INVALID_PANEL_GAP:'+label);
+-  return value;
+-}
+-function openingRect(value,r){
+-  if(value===undefined||value===null)return null;
+-  if(!value||!['x0','x1','y0','y1'].every(k=>finite(value[k]))||!(value.x1>value.x0&&value.y1>value.y0)||value.x0<r.x0||value.x1>r.x1||value.y0<r.y0||value.y1>r.y1)throw Error('INVALID_PANEL_OPENING');
+-  return {x0:value.x0,x1:value.x1,y0:value.y0,y1:value.y1};
+-}
+-// Subtract an optional genuine local rectangle from each unit (not a Boolean
+-// solids engine): left/right strips across full height; then bottom/top in
+-// intersecting width. Pieces are disjoint and boundary clipping deterministic.
+-function clipOpening(r,o){
+-  if(!o||o.x0>=r.x1||o.x1<=r.x0||o.y0>=r.y1||o.y1<=r.y0)return [{...r,fragment:'whole'}];
+-  const x0=Math.max(r.x0,o.x0),x1=Math.min(r.x1,o.x1),y0=Math.max(r.y0,o.y0),y1=Math.min(r.y1,o.y1);
+-  return [
+-    {...r,x1:x0,fragment:'left'}, {...r,x0:x1,fragment:'right'},
+-    {...r,x0,x1,y1:y0,fragment:'bottom'}, {...r,x0,x1,y0:y1,fragment:'top'}
+-  ].filter(k=>k.x1-k.x0>EPS&&k.y1-k.y0>EPS);
+-}
+-/**
+- * Pure family derivation from a real upright canonical rectangle. World yaw
+- * and arbitrary local bounds respected; material and thickness inherited.
+- * Options are shape recipes, not implicit role rules:
+- * - unitWidthM/HeightM: positive metres or 'span' (full panel dimension)
+- * - gapXM/YM: nonnegative metre gaps
+- * - staggerFraction: [0,1), alternating odd rows offset by fraction of x pitch
+- * - opening: optional local rectangle fully contained within source bounds
+- * All IDs are derived locally and stable for the same record/recipe. Budget
+- * applies before child baking. No new identity authority or board writes.
+- */
+-export function derivePanelFamily(source,recipe,{maxChildren=512}={}){
+-  if(!recipe||typeof recipe!=='object'||Array.isArray(recipe)||!Number.isInteger(maxChildren)||maxChildren<1||maxChildren>MAX_CHILDREN)throw Error('INVALID_PANEL_BUDGET');
+-  const allowed=['unitWidthM','unitHeightM','gapXM','gapYM','staggerFraction','opening'];
+-  if(Object.keys(recipe).some(k=>!allowed.includes(k)))throw Error('UNKNOWN_PANEL_RECIPE_FIELD');
+-  const r=sourceRect(source),w=unit(recipe.unitWidthM,r.width,'width'),h=unit(recipe.unitHeightM,r.height,'height');
+-  const gx=gap(recipe.gapXM??0,'x'),gy=gap(recipe.gapYM??0,'y'),stagger=recipe.staggerFraction??0;
+-  if(!finite(stagger)||stagger<0||stagger>=1)throw Error('INVALID_PANEL_STAGGER');
+-  const px=w+gx,py=h+gy,opening=openingRect(recipe.opening,r);
+-  if(!(px>0&&py>0&&finite(px)&&finite(py)))throw Error('INVALID_PANEL_PITCH');
+-  const rows=Math.ceil(r.height/py),cols=Math.ceil(r.width/px)+1;
+-  if(!Number.isSafeInteger(rows)||!Number.isSafeInteger(cols)||rows>maxChildren||cols>maxChildren+1||rows*cols>maxChildren*2+2)throw Error('PANEL_CHILD_BUDGET_EXCEEDED');
+-  const pieces=[];
+-  for(let row=0;row<rows;row++){
+-    const y0=r.y0+row*py,y1=Math.min(r.y1,y0+h);
+-    if(y1-y0<=EPS)continue;
+-    const shift=row%2?stagger*px:0;
+-    const count=Math.ceil((r.width+shift)/px);
+-    for(let col=0;col<count;col++){
+-      const rawX=r.x0-shift+col*px,x0=Math.max(r.x0,rawX),x1=Math.min(r.x1,rawX+w);
+-      if(x1-x0<=EPS)continue;
+-      for(const piece of clipOpening({x0,x1,y0,y1},opening)){
+-        if(pieces.length>=maxChildren)throw Error('PANEL_CHILD_BUDGET_EXCEEDED');
+-        pieces.push({...piece,row,col,leftClipped:x0>rawX+EPS,rightClipped:x1<rawX+w-EPS,topClipped:y1<y0+h-EPS});
+-      }
+-    }
+-  }
+-  // An empty result can be an intentionally empty permitted opening/large
+-  // gaps, but must not masquerade as valid visible/colliding geometry.
+-  if(!pieces.length)throw Error('EMPTY_PANEL_FAMILY');
+-  const children=pieces.map(p=>{
+-    const id=r.source.id+'/derived/panel/r'+p.row+'c'+p.col+'/'+p.fragment;
+-    const part={...r.source,id,poly:rectangle(p.x0,p.x1,p.y0,p.y1),z:[...r.source.z],
+-      meta:{...r.source.meta,widthM:p.x1-p.x0,height:p.y1-p.y0,depthM:r.depth,baseY:p.y0,yawRad:r.source.yaw,origin:[...r.source.origin]}};
+-    // Existing source validator also proves nondegenerate baked Float32 12
+-    // triangles; no silently collapsed sliver or invented min wall size.
+-    const child=validateManualPartState(part,{owner:'material_panel_child'});
+-    return {sourceId:r.source.id,childId:id,...p,part:child};
+-  });
+-  return deepFreezeClone({sourceId:r.source.id,source:r.source,recipe:{unitWidthM:w,unitHeightM:h,gapXM:gx,gapYM:gy,staggerFraction:stagger,opening},children,budget:{maxChildren,childCount:children.length,triangleCount:children.length*12}});
+-}
+-
+-/** Actual existing city baker, not a fake render path. Caller owns geometry
+- * disposal. Per triangle preserves true child ownership + parent source ID.
+- */
+-export function bakePanelFamily(source,recipe,options={}){
+-  const family=derivePanelFamily(source,recipe,options);
+-  const baked=bakeSector(family.children.map(c=>c.part),{owner:'creative_material_panel'});
+-  const lookup=new Map(family.children.map(c=>[c.childId,c]));
+-  if(baked.geometry.index.count!==family.budget.triangleCount*3){baked.geometry.dispose();throw Error('PANEL_TRIANGLE_MISMATCH');}
+-  function memberAt(hit){
+-    const childId=baked.memberAt(hit),child=lookup.get(childId);
+-    return child?{sourceId:family.sourceId,childId,row:child.row,col:child.col,fragment:child.fragment}:null;
+-  }
+-  return {family,baked,geometry:baked.geometry,memberAt};
+-}
+diff --git b/tools/creative_corner/material_panel_family.test.mjs a/tools/creative_corner/material_panel_family.test.mjs
+deleted file mode 100644
+index ee3d62b..0000000
+--- b/tools/creative_corner/material_panel_family.test.mjs
++++ /dev/null
+@@ -1,95 +0,0 @@
+-import assert from 'node:assert/strict';
+-import {test} from 'node:test';
+-import {registerHooks} from 'node:module';
+-const three=new URL('../../web/vendor/three/build/three.module.min.js',import.meta.url).href;
+-registerHooks({resolve(specifier,context,next){if(specifier==='three')return {url:three,shortCircuit:true};return next(specifier,context);}});
+-const T=await import('three');
+-const {ManualPartTransactionPort}=await import('../../research/vw_636/manualPartTransaction.mjs');
+-const {bakeSector}=await import('../../web/tw-buildings/city/bake.mjs');
+-const {derivePanelFamily,bakePanelFamily}=await import('./material_panel_family.mjs');
+-const board=()=>new ManualPartTransactionPort('test');
+-const spec=(id,extra={})=>({id:'test/'+id,origin:[1.3,-2.2],baseY:.18,widthM:2.1,height:1.37,depthM:.18,yawRad:0,role:'wood',color:0xbe8957,...extra});
+-const bars={unitWidthM:.12,unitHeightM:'span',gapXM:.18,gapYM:0,staggerFraction:0};
+-const bricks={unitWidthM:.4,unitHeightM:.2,gapXM:.015,gapYM:.015,staggerFraction:.5};
+-const eq=(a,b,tol=1e-6)=>assert.ok(Math.abs(a-b)<tol,JSON.stringify([a,b]));
+-function world(p,x,y,z){const c=Math.cos(p.yaw),s=Math.sin(p.yaw);return new T.Vector3(p.origin[0]+c*x+s*z,y,p.origin[1]-s*x+c*z);}
+-function rayHit(mesh,p,x,y){
+- const a=world(p,x,y,p.z[1]+2),b=world(p,x,y,p.z[1]),r=new T.Raycaster(a,b.sub(a).normalize());
+- return r.intersectObject(mesh,false)[0]??null;
+-}
+-function checkFamily(source,family){
+- const ids=new Set(family.children.map(c=>c.childId));assert.equal(ids.size,family.children.length);
+- for(const c of family.children){assert.equal(c.part.id,c.childId);assert.equal(c.sourceId,source.id);assert.equal(c.part.role,source.role);assert.deepEqual(c.part.origin,source.origin);assert.equal(c.part.yaw,source.yaw);assert.deepEqual(c.part.z,source.z);
+- assert.ok(c.x0>=source.poly[0][0]-1e-9&&c.x1<=source.poly[2][0]+1e-9&&c.y0>=source.poly[0][1]-1e-9&&c.y1<=source.poly[2][1]+1e-9);}
+- assert.equal(family.budget.triangleCount,family.children.length*12);
+- for(let i=0;i<family.children.length;i++)for(let j=i+1;j<family.children.length;j++){const a=family.children[i],b=family.children[j];assert.ok(Math.min(a.x1,b.x1)-Math.max(a.x0,b.x0)<=1e-9||Math.min(a.y1,b.y1)-Math.max(a.y0,b.y0)<=1e-9,'overlap');}
+-}
+-test('real visible wood slats with ray-through gaps, yaw 0 and 30°, source stays exact',()=>{
+- for(const yaw of [0,Math.PI/6]){
+- const b=board(),record=b.create(spec('wood',{yawRad:yaw})),p=record.part,snapshot=JSON.stringify(b.list());
+- const result=bakePanelFamily(p,bars);checkFamily(p,result.family);
+- assert.equal(result.family.children.length,7);assert.equal(result.geometry.index.count,7*36);
+- assert.equal(JSON.stringify(b.list()),snapshot);assert.equal(b.revision,1);
+- const mat=new T.MeshBasicMaterial(),mesh=new T.Mesh(result.geometry,mat);
+- const x=p.poly[0][0],y=p.poly[0][1]+.5;
+- const bar=rayHit(mesh,p,x+.06,y),empty=rayHit(mesh,p,x+.20,y);
+- assert.ok(bar);assert.equal(empty,null);
+- assert.equal(result.memberAt(bar).sourceId,p.id);assert.equal(result.memberAt(bar).childId,result.family.children[0].childId);
+- for(let i=0;i<result.geometry.index.count/3;i++){const owner=result.memberAt({faceIndex:i});assert.ok(owner&&owner.sourceId===p.id);}
+- // A conventional solid source has no such gap; this is truly different geometry.
+- const solid=bakeSector([p]),solidMesh=new T.Mesh(solid.geometry,mat);assert.ok(rayHit(solidMesh,p,x+.20,y));
+- solid.geometry.dispose();result.geometry.dispose();mat.dispose();
+- }
+-});
+-test('running-bond independent bricks with half-pitch offset, mortar-gap ray, edge-clipped units',()=>{
+- const b=board(),p=b.create(spec('brick',{role:'tile',color:0xa95c44,widthM:1.31,height:.73,depthM:.28,yawRad:.39})).part;
+- const result=bakePanelFamily(p,bricks),f=result.family;checkFamily(p,f);
+- const rows=Object.groupBy(f.children,c=>c.row),start=p.poly[0][0];
+- eq(rows[0][0].x0,start);eq(rows[0][0].x1,start+.4);
+- eq(rows[1][0].x1,start+.4-(.4+.015)/2);eq(rows[1][1].x0,start+(.4+.015)/2);
+- assert.ok(rows[1][0].leftClipped);assert.ok(rows[0].at(-1).rightClipped);
+- assert.ok(f.children.some(c=>c.topClipped));assert.equal(f.budget.triangleCount,f.children.length*12);
+- const mat=new T.MeshBasicMaterial(),mesh=new T.Mesh(result.geometry,mat),y=p.poly[0][1];
+- assert.ok(rayHit(mesh,p,start+.1,y+.1));assert.equal(rayHit(mesh,p,start+.4075,y+.1),null);
+- assert.equal(rayHit(mesh,p,start+.10,y+.2075),null);
+- assert.ok(rayHit(mesh,p,start+.4075,y+.3)); // odd row occupies former vertical gap
+- const byId=new Map();for(let i=0;i<result.geometry.index.count/3;i++){const owner=result.memberAt({faceIndex:i});assert.ok(owner);byId.set(owner.childId,(byId.get(owner.childId)??0)+1);}
+- assert.equal(byId.size,f.children.length);assert.ok([...byId.values()].every(n=>n===12));
+- mat.dispose();result.geometry.dispose();
+-});
+-test('recipe independent of material, width/depth/height, horizontal bar span and offset local source',()=>{
+- const b=board(),a=b.create(spec('a',{role:'metal',widthM:1.7,height:.8,depthM:.035,yawRad:-.5}));
+- b.resize(a.id,{axis:'x',deltaM:.2,anchor:'min'},{expectedRevision:b.revision,expectedVersion:a.version});
+- const p=b.get(a.id).part,rec={unitWidthM:'span',unitHeightM:.11,gapXM:0,gapYM:.09,staggerFraction:0};
+- const f=derivePanelFamily(p,rec);checkFamily(p,f);assert.equal(f.children.length,4);
+- assert.ok(f.children.every(c=>Math.abs(c.part.meta.widthM-p.meta.widthM)<1e-6&&c.part.role==='metal'));
+- const p2=b.create(spec('b',{role:'wood',widthM:1.7,height:.8,depthM:.61,yawRad:.32})).part;
+- const f2=derivePanelFamily(p2,bricks);checkFamily(p2,f2);assert.ok(f2.children.every(c=>c.part.role==='wood'));
+- assert.deepEqual(f,derivePanelFamily(p,rec));assert.ok(Object.isFrozen(f.children[0].part));
+-});
+-test('generic optional rectangular opening splits intersecting units; no geometry in hole',()=>{
+- const b=board(),p=b.create(spec('cut',{role:'tile',widthM:2.1,height:1.37,yawRad:.28})).part;
+- const opening={x0:-.32,x1:.27,y0:.46,y1:.92},recipe={...bricks,opening},result=bakePanelFamily(p,recipe),f=result.family;
+- checkFamily(p,f);assert.ok(f.children.some(c=>c.fragment!=='whole'));
+- for(const c of f.children)assert.ok(Math.min(c.x1,opening.x1)-Math.max(c.x0,opening.x0)<=1e-9||Math.min(c.y1,opening.y1)-Math.max(c.y0,opening.y0)<=1e-9);
+- const mat=new T.MeshBasicMaterial(),mesh=new T.Mesh(result.geometry,mat);
+- for(const [x,y] of [[0,.65],[-.2,.6],[.2,.85]])assert.equal(rayHit(mesh,p,x,y),null);
+- const child=f.children.find(c=>c.fragment!=='whole');assert.ok(rayHit(mesh,p,(child.x0+child.x1)/2,(child.y0+child.y1)/2));
+- result.geometry.dispose();mat.dispose();
+-});
+-test('bounded illegal inputs/units/gaps/offset/openings/extreme counts reject; no source writes',()=>{
+- const b=board(),p=b.create(spec('a')).part,old=JSON.stringify(b.list());
+- for(const invalid of [{...bars,unitWidthM:0},{...bars,unitHeightM:-.1},{...bars,gapXM:-.01},{...bars,gapYM:NaN},{...bars,staggerFraction:1},{...bars,staggerFraction:-.5},{...bars,unitWidthM:Infinity},{...bars,unitWidthM:'bogus'},{...bars,opening:{x0:-2,x1:.2,y0:.18,y1:.8}},{...bars,opening:{x0:.3,x1:.2,y0:.18,y1:.8}},{...bars,unsupported:1}])assert.throws(()=>derivePanelFamily(p,invalid));
+- assert.throws(()=>derivePanelFamily(p,{...bricks,unitWidthM:.00001,unitHeightM:.00001},{maxChildren:32}),/BUDGET/);
+- assert.throws(()=>derivePanelFamily(p,bars,{maxChildren:0}),/BUDGET/);
+- assert.throws(()=>derivePanelFamily(p,bars,{maxChildren:5000}),/BUDGET/);
+- assert.throws(()=>derivePanelFamily(p,bars,{maxChildren:6}),/BUDGET/);
+- assert.throws(()=>derivePanelFamily(p,{...bars,opening:{x0:p.poly[0][0],x1:p.poly[2][0],y0:p.poly[0][1],y1:p.poly[2][1]}}),/EMPTY/);
+- assert.equal(JSON.stringify(b.list()),old);assert.equal(b.revision,1);
+-});
+-test('upright only rejects true tilted rectangles; canonical Float32 collapse fails rather than fake geometry',()=>{
+- const b=board(),p=b.create(spec('tilted',{tiltRad:.3})).part;
+- assert.throws(()=>derivePanelFamily(p,bars),/UPRIGHT/);
+- const q=b.create(spec('tiny',{origin:[9999,9999],widthM:1,height:1,depthM:.2})).part;
+- assert.throws(()=>derivePanelFamily(q,{unitWidthM:.00001,unitHeightM:'span',gapXM:.3,gapYM:0,staggerFraction:0}),/COLLAPSE|DEGENERATE/);
+-});
