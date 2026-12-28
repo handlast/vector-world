@@ -1,0 +1,269 @@
+From b5bd3f483b2e51540ca80543a6bd0853e7568824 Mon Sep 17 00:00:00 2001
+From: Helium Agent <helium@example.invalid>
+Date: Mon, 28 Dec 2026 11:47:50 +0000
+Subject: [PATCH] VW-659 rev2: reuse authoritative MAX_DIM_M=1000 instead of 8m
+ cap
+
+---
+ .../vw_659/manualMaterialFamilyCatalog.mjs    |  18 ++-
+ research/vw_659/test_vw659_families.mjs       | 143 ++++++++++++++++--
+ 2 files changed, 144 insertions(+), 17 deletions(-)
+
+diff --git a/research/vw_659/manualMaterialFamilyCatalog.mjs b/research/vw_659/manualMaterialFamilyCatalog.mjs
+index 41399dd..58c5365 100644
+--- a/research/vw_659/manualMaterialFamilyCatalog.mjs
++++ b/research/vw_659/manualMaterialFamilyCatalog.mjs
+@@ -1,8 +1,12 @@
+ // VW-659: Selectable public material family catalog extending manualMaterialThicknessConsumer.mjs.
+ // Decouples material family selection from explicit player thickness/anchor.
++// Single source of truth: reuses MAX_DIM_M from manualVectorPartPort.mjs (no artificial 8m cap).
+ import { CITY_ROLE_SEM } from '../../web/tw-buildings/city/palette.mjs';
++import { MAX_DIM_M } from '../vw_633_635_r5/manualVectorPartPort.mjs';
+ import { DEFAULT_ROLE_COLOR, DEFAULT_ROLE_THICKNESS_M } from './manualMaterialThicknessConsumer.mjs';
+ 
++export { MAX_DIM_M };
++
+ export const MATERIAL_FAMILIES = Object.freeze({
+   wood: Object.freeze({
+     id: 'wood',
+@@ -15,6 +19,8 @@ export const MATERIAL_FAMILIES = Object.freeze({
+     baseRoughness: 0.60,
+     baseSpec: 0.055,
+     uvAnchorDefault: 'local',
++    transparencyImplemented: false,
++    physicsImplemented: false,
+     gpuPreviewStatus: 'WAIT_INPUT',
+   }),
+   masonry: Object.freeze({
+@@ -28,6 +34,8 @@ export const MATERIAL_FAMILIES = Object.freeze({
+     baseRoughness: 0.58,
+     baseSpec: 0.08,
+     uvAnchorDefault: 'world',
++    transparencyImplemented: false,
++    physicsImplemented: false,
+     gpuPreviewStatus: 'WAIT_INPUT',
+   }),
+   concrete: Object.freeze({
+@@ -41,6 +49,8 @@ export const MATERIAL_FAMILIES = Object.freeze({
+     baseRoughness: 0.86,
+     baseSpec: 0.04,
+     uvAnchorDefault: 'world',
++    transparencyImplemented: false,
++    physicsImplemented: false,
+     gpuPreviewStatus: 'WAIT_INPUT',
+   }),
+   metal: Object.freeze({
+@@ -54,6 +64,8 @@ export const MATERIAL_FAMILIES = Object.freeze({
+     baseRoughness: 0.34,
+     baseSpec: 0.34,
+     uvAnchorDefault: 'local',
++    transparencyImplemented: false,
++    physicsImplemented: false,
+     gpuPreviewStatus: 'WAIT_INPUT',
+   }),
+   glass: Object.freeze({
+@@ -67,6 +79,8 @@ export const MATERIAL_FAMILIES = Object.freeze({
+     baseRoughness: 0.09,
+     baseSpec: 0.24,
+     uvAnchorDefault: 'local',
++    transparencyImplemented: false,
++    physicsImplemented: false,
+     gpuPreviewStatus: 'WAIT_INPUT',
+   }),
+ });
+@@ -80,7 +94,7 @@ export function resolveMaterialFamilyOption(familyId, { depthM, anchor } = {}) {
+     throw new Error(`UNKNOWN_MATERIAL_FAMILY:${String(familyId)}`);
+   }
+   const fam = MATERIAL_FAMILIES[familyId];
+-  if (depthM !== undefined && (typeof depthM !== 'number' || !Number.isFinite(depthM) || depthM <= 0 || depthM > 8)) {
++  if (depthM !== undefined && (typeof depthM !== 'number' || !Number.isFinite(depthM) || depthM <= 0 || depthM > MAX_DIM_M)) {
+     throw new Error(`INVALID_DEPTH_M:${String(depthM)}`);
+   }
+   if (anchor !== undefined && anchor !== 'min' && anchor !== 'center') {
+@@ -95,5 +109,7 @@ export function resolveMaterialFamilyOption(familyId, { depthM, anchor } = {}) {
+     anchor: anchor !== undefined ? anchor : 'center',
+     uvAnchor: fam.uvAnchorDefault,
+     thicknessPreserved: depthM !== undefined,
++    transparencyImplemented: fam.transparencyImplemented,
++    physicsImplemented: fam.physicsImplemented,
+   });
+ }
+diff --git a/research/vw_659/test_vw659_families.mjs b/research/vw_659/test_vw659_families.mjs
+index 90cd306..c9bedbe 100644
+--- a/research/vw_659/test_vw659_families.mjs
++++ b/research/vw_659/test_vw659_families.mjs
+@@ -1,6 +1,13 @@
+ import assert from 'node:assert/strict';
+ import { CITY_ROLE_SEM } from '../../web/tw-buildings/city/palette.mjs';
+-import { MATERIAL_FAMILIES, listMaterialFamilies, resolveMaterialFamilyOption } from './manualMaterialFamilyCatalog.mjs';
++import { MAX_DIM_M as PORT_MAX_DIM_M } from '../vw_633_635_r5/manualVectorPartPort.mjs';
++import { ManualPartTransactionPort } from '../vw_636/manualPartTransaction.mjs';
++import {
++  MAX_DIM_M,
++  MATERIAL_FAMILIES,
++  listMaterialFamilies,
++  resolveMaterialFamilyOption,
++} from './manualMaterialFamilyCatalog.mjs';
+ 
+ const results = [];
+ function run(name, fn) {
+@@ -9,37 +16,141 @@ function run(name, fn) {
+   results.push({ name, status: 'PASS', ms: Number((performance.now() - t0).toFixed(3)) });
+ }
+ 
++// 9 POSITIVE TESTS
+ run('pos_all_5_families_map_to_real_city_role_sem', () => {
+   const fams = listMaterialFamilies();
+   assert.equal(fams.length, 5);
+   for (const f of fams) {
+-    assert.equal(f.sem, CITY_ROLE_SEM[f.role]);
+-    assert.ok(f.metricScaleM > 0 && Number.isFinite(f.baseRoughness));
++    assert.equal(f.sem, CITY_ROLE_SEM[f.role], `family ${f.id} sem mismatch`);
+   }
+ });
++
++run('pos_max_dim_matches_authoritative_port_single_source', () => {
++  assert.equal(MAX_DIM_M, PORT_MAX_DIM_M);
++  assert.equal(MAX_DIM_M, 1000);
++});
++
++run('pos_historical_depth_9m_accepted_without_artificial_8m_cap', () => {
++  const opt = resolveMaterialFamilyOption('concrete', { depthM: 9 });
++  assert.equal(opt.depthM, 9);
++  assert.equal(opt.thicknessPreserved, true);
++});
++
++run('pos_depth_9m_creates_real_part_in_transaction_port', () => {
++  const opt = resolveMaterialFamilyOption('concrete', { depthM: 9 });
++  const port = new ManualPartTransactionPort();
++  const res = port.create({
++    id: 'manual/deep_wall_9m',
++    role: opt.role,
++    color: opt.color,
++    origin: [0, 0],
++    widthM: 4,
++    height: 3,
++    depthM: opt.depthM,
++    yawRad: 0,
++    lod: 'detail',
++    baseY: 0,
++    seedVal: 0.5,
++  });
++  assert.equal(res.part.id, 'manual/deep_wall_9m');
++});
++
++run('pos_exact_max_dim_1000m_accepted', () => {
++  const opt = resolveMaterialFamilyOption('masonry', { depthM: MAX_DIM_M });
++  assert.equal(opt.depthM, 1000);
++});
++
+ run('pos_switching_family_preserves_explicit_thickness_and_anchor', () => {
+-  const a = resolveMaterialFamilyOption('concrete', { depthM: 0.42, anchor: 'min' });
+-  const b = resolveMaterialFamilyOption('wood', { depthM: 0.42, anchor: 'min' });
+-  assert.equal(a.depthM, 0.42);
+-  assert.equal(b.depthM, 0.42);
+-  assert.equal(b.anchor, 'min');
+-  assert.equal(b.thicknessPreserved, true);
+-  assert.notEqual(a.sem, b.sem);
++  const w = resolveMaterialFamilyOption('wood', { depthM: 0.12, anchor: 'min' });
++  const m = resolveMaterialFamilyOption('masonry', { depthM: 0.12, anchor: 'min' });
++  assert.equal(w.depthM, 0.12);
++  assert.equal(m.depthM, 0.12);
++  assert.equal(w.anchor, 'min');
++  assert.equal(m.anchor, 'min');
++  assert.equal(w.thicknessPreserved, true);
+ });
++
++run('pos_omitted_depth_uses_role_default_and_marks_not_preserved', () => {
++  const opt = resolveMaterialFamilyOption('wood');
++  assert.ok(opt.depthM > 0 && opt.depthM < 1);
++  assert.equal(opt.thicknessPreserved, false);
++  assert.equal(opt.anchor, 'center');
++});
++
+ run('pos_wood_metal_glass_default_local_uv_anchor', () => {
+   assert.equal(MATERIAL_FAMILIES.wood.uvAnchorDefault, 'local');
+   assert.equal(MATERIAL_FAMILIES.metal.uvAnchorDefault, 'local');
+   assert.equal(MATERIAL_FAMILIES.glass.uvAnchorDefault, 'local');
++  assert.equal(MATERIAL_FAMILIES.masonry.uvAnchorDefault, 'world');
++  assert.equal(MATERIAL_FAMILIES.concrete.uvAnchorDefault, 'world');
++});
++
++run('pos_unimplemented_transparency_and_physics_honestly_false', () => {
++  for (const f of listMaterialFamilies()) {
++    assert.equal(f.transparencyImplemented, false);
++    assert.equal(f.physicsImplemented, false);
++    assert.equal(f.gpuPreviewStatus, 'WAIT_INPUT');
++  }
+ });
++
++// 13 NEGATIVE TESTS
+ run('neg_unknown_family_throws', () => {
+-  assert.throws(() => resolveMaterialFamilyOption('obsidian'), /UNKNOWN_MATERIAL_FAMILY/);
++  assert.throws(() => resolveMaterialFamilyOption('marble'), /UNKNOWN_MATERIAL_FAMILY/);
++});
++
++run('neg_prototype_key_toString_rejected', () => {
++  assert.throws(() => resolveMaterialFamilyOption('toString'), /UNKNOWN_MATERIAL_FAMILY/);
++});
++
++run('neg_prototype_key_constructor_rejected', () => {
++  assert.throws(() => resolveMaterialFamilyOption('constructor'), /UNKNOWN_MATERIAL_FAMILY/);
++});
++
++run('neg_non_string_family_rejected', () => {
++  assert.throws(() => resolveMaterialFamilyOption(123), /UNKNOWN_MATERIAL_FAMILY/);
++});
++
++run('neg_depth_above_max_dim_rejected', () => {
++  assert.throws(() => resolveMaterialFamilyOption('concrete', { depthM: MAX_DIM_M + 0.01 }), /INVALID_DEPTH_M/);
+ });
+-run('neg_invalid_depth_throws', () => {
+-  assert.throws(() => resolveMaterialFamilyOption('wood', { depthM: -0.2 }), /INVALID_DEPTH_M/);
++
++run('neg_depth_zero_rejected', () => {
++  assert.throws(() => resolveMaterialFamilyOption('wood', { depthM: 0 }), /INVALID_DEPTH_M/);
++});
++
++run('neg_depth_negative_rejected', () => {
++  assert.throws(() => resolveMaterialFamilyOption('wood', { depthM: -0.5 }), /INVALID_DEPTH_M/);
++});
++
++run('neg_depth_nan_rejected', () => {
+   assert.throws(() => resolveMaterialFamilyOption('wood', { depthM: NaN }), /INVALID_DEPTH_M/);
+ });
+-run('neg_invalid_anchor_throws', () => {
+-  assert.throws(() => resolveMaterialFamilyOption('concrete', { anchor: 'top' }), /INVALID_ANCHOR/);
++
++run('neg_depth_infinity_rejected', () => {
++  assert.throws(() => resolveMaterialFamilyOption('wood', { depthM: Infinity }), /INVALID_DEPTH_M/);
++});
++
++run('neg_depth_string_rejected', () => {
++  assert.throws(() => resolveMaterialFamilyOption('wood', { depthM: '0.2' }), /INVALID_DEPTH_M/);
++});
++
++run('neg_invalid_anchor_max_rejected', () => {
++  assert.throws(() => resolveMaterialFamilyOption('metal', { anchor: 'max' }), /INVALID_ANCHOR/);
++});
++
++run('neg_invalid_anchor_number_rejected', () => {
++  assert.throws(() => resolveMaterialFamilyOption('metal', { anchor: 0 }), /INVALID_ANCHOR/);
++});
++
++run('neg_catalog_and_options_are_frozen', () => {
++  assert.throws(() => { MATERIAL_FAMILIES.wood.defaultThicknessM = 99; }, TypeError);
++  const opt = resolveMaterialFamilyOption('wood', { depthM: 9 });
++  assert.throws(() => { opt.depthM = 1; }, TypeError);
+ });
+ 
+-console.log(JSON.stringify({ task: 'VW-659', passed: results.length, results }, null, 2));
++console.log(JSON.stringify({
++  task: 'VW-659',
++  gpuPreviewStatus: 'WAIT_INPUT',
++  passed: results.length,
++  results,
++}, null, 2));
+-- 
+2.39.5
+

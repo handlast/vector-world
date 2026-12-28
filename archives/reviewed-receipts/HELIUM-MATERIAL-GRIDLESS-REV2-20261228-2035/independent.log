@@ -1,0 +1,12 @@
+B real port move and undo localUV {"moveDiff":0,"directBoardDiff":3.749850131571293,"sameRestoredRecord":true,"anchorAfterUndo":null,"anchorShouldBe":"local","uvAfterUndoDiff":0,"historyDepth":1}
+B anchor mutation bypasses authority/revision and stale preview {"rev0":1,"rev1":1,"ver0":1,"ver1":1,"staleDraftCommitted":[1,0],"undoUndo":{"undone":"anchorOnly","id":"manual/a","uvAnchor":"world"},"boardOriginAfterAdapterUndo":[1,0],"anchorAfterUndo":"world"}
+B restore disconnected archive / actual valid role coverage {"archived":"world","newAdapterAnchor":null,"unknownRoleCount":13,"error":"UNKNOWN_ROLE_FOR_UV_ANCHOR:bark"}
+C effective materials actual UV on all+interior+exterior faces {"world_all":0,"world_interior":0,"world_exterior":0,"local_all":0,"local_interior":0,"local_exterior":0}
+C real road albedo and sem guard ["FORBIDDEN_ROAD_PAINT_OVERRIDE","FORBIDDEN_ROAD_PAINT_OVERRIDE","FORBIDDEN_ROAD_PAINT_OVERRIDE"]
+C actual rotated opening stock partition with meshes {"hole":0,"wall":2,"parts":4}
+D family cap and real geometery [[9,"accepted",9,[-4.5,4.5]],[1000,"catalog accepted, actual port rejected","INVALID_SOURCE_SPAN"],[1000.01,"catalog rejected","INVALID_DEPTH_M:1000.01"],[0,"catalog rejected","INVALID_DEPTH_M:0"],[1e-12,"catalog accepted, actual port rejected","FLOAT32_DEGENERATE_TRIANGLES:manual/d nonZeroTris=4/4"]]
+E previous pathological finite input guard {"hit":false,"reason":"NON_FINITE_DISTANCE"}
+E rotated host false positive vs real geometry; forged provenance {"boundCandidate":{"hit":true,"origin":[2,2],"baseY":0.2,"yawRad":0,"snapped":false,"hostId":"manual/slab","hostVersion":1},"actualHits":0,"forged":{"hit":true,"origin":[0,0],"baseY":6,"yawRad":0,"snapped":false,"hostId":"absent","hostVersion":77}}
+B explicit non-default anchor lost after unrelated genuine move + adapter undo {"revision":3,"historyDepth":1,"anchorAfterUndo":null,"effective":"local","actualRestoredUvDiff":0.397312231361866}
+B copy unsupported true source mutates board then throws {"error":"UNKNOWN_ROLE_FOR_UV_ANCHOR:bark","before":1,"after":2,"copyNowExists":true}
+D exact real transaction cap [[499.99,499.99],[500,500],[500.01,"INVALID_SOURCE_SPAN"]]

@@ -1,0 +1,117 @@
+{
+  "task": "VW-659",
+  "gpuPreviewStatus": "WAIT_INPUT",
+  "passed": 22,
+  "results": [
+    {
+      "name": "pos_all_5_families_map_to_real_city_role_sem",
+      "status": "PASS",
+      "ms": 0.098
+    },
+    {
+      "name": "pos_max_dim_matches_authoritative_port_single_source",
+      "status": "PASS",
+      "ms": 0.019
+    },
+    {
+      "name": "pos_historical_depth_9m_accepted_without_artificial_8m_cap",
+      "status": "PASS",
+      "ms": 11.988
+    },
+    {
+      "name": "pos_depth_9m_creates_real_part_in_transaction_port",
+      "status": "PASS",
+      "ms": 8.491
+    },
+    {
+      "name": "pos_exact_max_dim_1000m_accepted",
+      "status": "PASS",
+      "ms": 0.042
+    },
+    {
+      "name": "pos_switching_family_preserves_explicit_thickness_and_anchor",
+      "status": "PASS",
+      "ms": 0.056
+    },
+    {
+      "name": "pos_omitted_depth_uses_role_default_and_marks_not_preserved",
+      "status": "PASS",
+      "ms": 0.087
+    },
+    {
+      "name": "pos_wood_metal_glass_default_local_uv_anchor",
+      "status": "PASS",
+      "ms": 0.025
+    },
+    {
+      "name": "pos_unimplemented_transparency_and_physics_honestly_false",
+      "status": "PASS",
+      "ms": 0.031
+    },
+    {
+      "name": "neg_unknown_family_throws",
+      "status": "PASS",
+      "ms": 0.348
+    },
+    {
+      "name": "neg_prototype_key_toString_rejected",
+      "status": "PASS",
+      "ms": 0.049
+    },
+    {
+      "name": "neg_prototype_key_constructor_rejected",
+      "status": "PASS",
+      "ms": 0.069
+    },
+    {
+      "name": "neg_non_string_family_rejected",
+      "status": "PASS",
+      "ms": 0.038
+    },
+    {
+      "name": "neg_depth_above_max_dim_rejected",
+      "status": "PASS",
+      "ms": 0.056
+    },
+    {
+      "name": "neg_depth_zero_rejected",
+      "status": "PASS",
+      "ms": 0.04
+    },
+    {
+      "name": "neg_depth_negative_rejected",
+      "status": "PASS",
+      "ms": 0.035
+    },
+    {
+      "name": "neg_depth_nan_rejected",
+      "status": "PASS",
+      "ms": 0.035
+    },
+    {
+      "name": "neg_depth_infinity_rejected",
+      "status": "PASS",
+      "ms": 0.034
+    },
+    {
+      "name": "neg_depth_string_rejected",
+      "status": "PASS",
+      "ms": 0.063
+    },
+    {
+      "name": "neg_invalid_anchor_max_rejected",
+      "status": "PASS",
+      "ms": 0.045
+    },
+    {
+      "name": "neg_invalid_anchor_number_rejected",
+      "status": "PASS",
+      "ms": 0.04
+    },
+    {
+      "name": "neg_catalog_and_options_are_frozen",
+      "status": "PASS",
+      "ms": 0.089
+    }
+  ]
+}

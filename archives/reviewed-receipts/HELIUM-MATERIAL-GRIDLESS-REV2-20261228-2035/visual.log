@@ -1,0 +1,4 @@
+base {'gl': 0, 'webgl2': True, 'draw': 18, 'programs': 8, 'camera': [5.2, 4.150000000000001, 6.449999999999999], 'cityTris': 37476} [] []
+candidate {'gl': 0, 'webgl2': True, 'draw': 18, 'programs': 8, 'camera': [5.2, 4.150000000000001, 6.449999999999999], 'cityTris': 37476} [] []
+base {'gl': 0, 'webgl2': True, 'draw': 18, 'programs': 8, 'camera': [5.2, 4.150000000000001, 6.449999999999999], 'cityTris': 37476} [] []
+DIFF_CANDIDATE None BASE_REPEAT None

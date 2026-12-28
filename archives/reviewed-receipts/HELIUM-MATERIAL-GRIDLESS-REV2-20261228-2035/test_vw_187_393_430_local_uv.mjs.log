@@ -1,0 +1,36 @@
+{
+  "task": "VW-187-393-430",
+  "passed": 6,
+  "results": [
+    {
+      "name": "pos_seed_11_local_anchor_invariant_under_horizontal_vertical_yaw_move",
+      "status": "PASS",
+      "ms": 23.86
+    },
+    {
+      "name": "pos_seed_17_local_anchor_invariant_under_horizontal_vertical_yaw_move",
+      "status": "PASS",
+      "ms": 14.034
+    },
+    {
+      "name": "pos_seed_23_local_anchor_invariant_under_horizontal_vertical_yaw_move",
+      "status": "PASS",
+      "ms": 22.114
+    },
+    {
+      "name": "pos_default_world_anchor_preserves_legacy_uv_shift",
+      "status": "PASS",
+      "ms": 3.517
+    },
+    {
+      "name": "neg_invalid_uv_anchor_throws",
+      "status": "PASS",
+      "ms": 7.977
+    },
+    {
+      "name": "neg_numeric_uv_anchor_throws",
+      "status": "PASS",
+      "ms": 6.028
+    }
+  ]
+}

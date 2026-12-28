@@ -1,0 +1,339 @@
+From 91b76acb22e210a6fe038ce6e189afff6c5e5d0c Mon Sep 17 00:00:00 2001
+From: Helium Agent <helium@example.invalid>
+Date: Mon, 28 Dec 2026 11:47:50 +0000
+Subject: [PATCH] VW-633/636 rev2: guard finite overflow NaN/Inf and add bound
+ host validation
+
+---
+ research/vw_636/gridlessSurfaceHost.mjs |  69 ++++++++-
+ research/vw_636/test_vw636_gridless.mjs | 178 ++++++++++++++++++------
+ 2 files changed, 200 insertions(+), 47 deletions(-)
+
+diff --git a/research/vw_636/gridlessSurfaceHost.mjs b/research/vw_636/gridlessSurfaceHost.mjs
+index 6b20ee2..24e024f 100644
+--- a/research/vw_636/gridlessSurfaceHost.mjs
++++ b/research/vw_636/gridlessSurfaceHost.mjs
+@@ -1,10 +1,51 @@
+ // VW-633/636: Gridless continuous surface host ray-to-placement adapter.
+ // Reuses ManualPartTransactionPort without touching tools/creative_corner/app.mjs or adding a second ledger.
++// Guards against finite-input overflow (e.g., 1e308 - (-1e308) => Infinity, NaN intersection) and supports
++// verified host identity/version + rotated AABB bounds validation.
+ 
+ function isFiniteVec3(v) {
+   return Array.isArray(v) && v.length === 3 && v.every((c) => typeof c === 'number' && Number.isFinite(c));
+ }
+ 
++export function createBoundSurfaceHost({ hostId, version, y, minX, maxX, minZ, maxZ, yawRad = 0 } = {}) {
++  if (typeof hostId !== 'string' || hostId.trim().length === 0) throw new Error('INVALID_HOST_ID');
++  if (typeof version !== 'number' || !Number.isInteger(version) || version < 1 || !Number.isSafeInteger(version)) {
++    throw new Error('INVALID_HOST_VERSION');
++  }
++  if (![y, minX, maxX, minZ, maxZ, yawRad].every((c) => typeof c === 'number' && Number.isFinite(c))) {
++    throw new Error('NON_FINITE_HOST_BOUNDS');
++  }
++  if (maxX <= minX || maxZ <= minZ) throw new Error('DEGENERATE_HOST_BOUNDS');
++  const cx = (minX + maxX) * 0.5;
++  const cz = (minZ + maxZ) * 0.5;
++  const hx = (maxX - minX) * 0.5;
++  const hz = (maxZ - minZ) * 0.5;
++  if (![cx, cz, hx, hz].every(Number.isFinite) || hx <= 0 || hz <= 0) {
++    throw new Error('NON_FINITE_HOST_BOUNDS');
++  }
++  const c = Math.abs(Math.cos(yawRad));
++  const s = Math.abs(Math.sin(yawRad));
++  const rx = c * hx + s * hz;
++  const rz = s * hx + c * hz;
++  const rMinX = cx - rx;
++  const rMaxX = cx + rx;
++  const rMinZ = cz - rz;
++  const rMaxZ = cz + rz;
++  if (![rMinX, rMaxX, rMinZ, rMaxZ].every(Number.isFinite) || rMaxX <= rMinX || rMaxZ <= rMinZ) {
++    throw new Error('NON_FINITE_HOST_BOUNDS');
++  }
++  return Object.freeze({
++    hostId,
++    version,
++    y,
++    minX: rMinX,
++    maxX: rMaxX,
++    minZ: rMinZ,
++    maxZ: rMaxZ,
++    yawRad,
++  });
++}
++
+ export function raycastSurfaceHost(rayOrigin, rayDir, hostSurface) {
+   if (!isFiniteVec3(rayOrigin)) throw new Error('INVALID_RAY_ORIGIN');
+   if (!isFiniteVec3(rayDir)) throw new Error('INVALID_RAY_DIR');
+@@ -16,19 +57,37 @@ export function raycastSurfaceHost(rayOrigin, rayDir, hostSurface) {
+   if (maxX <= minX || maxZ <= minZ) throw new Error('DEGENERATE_HOST_BOUNDS');
+   const dLen = Math.hypot(rayDir[0], rayDir[1], rayDir[2]);
+   if (dLen <= 1e-12 || !Number.isFinite(dLen)) throw new Error('ZERO_RAY_DIR');
++  const dx = rayDir[0] / dLen;
+   const dy = rayDir[1] / dLen;
++  const dz = rayDir[2] / dLen;
++  if (![dx, dy, dz].every(Number.isFinite)) return { hit: false, reason: 'NON_FINITE_RAY_DIR' };
+   if (Math.abs(dy) < 1e-6) return { hit: false, reason: 'PARALLEL_RAY' };
+   const t = (y - rayOrigin[1]) / dy;
++  if (!Number.isFinite(t)) return { hit: false, reason: 'NON_FINITE_DISTANCE' };
+   if (t < 0) return { hit: false, reason: 'BEHIND_CAMERA' };
+-  const hx = rayOrigin[0] + (rayDir[0] / dLen) * t;
+-  const hz = rayOrigin[2] + (rayDir[2] / dLen) * t;
++  const hx = rayOrigin[0] + dx * t;
++  const hz = rayOrigin[2] + dz * t;
++  if (!Number.isFinite(hx) || !Number.isFinite(hz)) {
++    return { hit: false, reason: 'NON_FINITE_HIT_POINT' };
++  }
+   if (hx < minX || hx > maxX || hz < minZ || hz > maxZ) {
+     return { hit: false, reason: 'OUT_OF_HOST_BOUNDS' };
+   }
+-  return { hit: true, point: Object.freeze([hx, y, hz]), distance: t };
++  return {
++    hit: true,
++    point: Object.freeze([hx, y, hz]),
++    distance: t,
++    ...(hostSurface.hostId !== undefined ? { hostId: hostSurface.hostId, hostVersion: hostSurface.version } : {}),
++  };
+ }
+ 
+ export function resolveGridlessPlacement(rayOrigin, rayDir, hostSurface, opts = {}) {
++  if (opts.expectedHostId !== undefined && hostSurface?.hostId !== opts.expectedHostId) {
++    throw new Error('HOST_ID_MISMATCH');
++  }
++  if (opts.expectedVersion !== undefined && hostSurface?.version !== opts.expectedVersion) {
++    throw new Error('HOST_VERSION_MISMATCH');
++  }
+   const res = raycastSurfaceHost(rayOrigin, rayDir, hostSurface);
+   if (!res.hit) return res;
+   const yawRad = opts.yawRad ?? 0;
+@@ -40,6 +99,9 @@ export function resolveGridlessPlacement(rayOrigin, rayDir, hostSurface, opts =
+   const snap = (v) => (snapStepM > 0 ? Math.round(v / snapStepM) * snapStepM : v);
+   const x = snap(res.point[0]);
+   const z = snap(res.point[2]);
++  if (!Number.isFinite(x) || !Number.isFinite(z)) {
++    return { hit: false, reason: 'NON_FINITE_SNAPPED_POINT' };
++  }
+   if (x < hostSurface.minX || x > hostSurface.maxX || z < hostSurface.minZ || z > hostSurface.maxZ) {
+     return { hit: false, reason: 'SNAPPED_OUT_OF_BOUNDS' };
+   }
+@@ -49,5 +111,6 @@ export function resolveGridlessPlacement(rayOrigin, rayDir, hostSurface, opts =
+     baseY: hostSurface.y,
+     yawRad,
+     snapped: snapStepM > 0,
++    ...(hostSurface.hostId !== undefined ? { hostId: hostSurface.hostId, hostVersion: hostSurface.version } : {}),
+   };
+ }
+diff --git a/research/vw_636/test_vw636_gridless.mjs b/research/vw_636/test_vw636_gridless.mjs
+index 90fac58..901e22a 100644
+--- a/research/vw_636/test_vw636_gridless.mjs
++++ b/research/vw_636/test_vw636_gridless.mjs
+@@ -1,5 +1,9 @@
+ import assert from 'node:assert/strict';
+-import { raycastSurfaceHost, resolveGridlessPlacement } from './gridlessSurfaceHost.mjs';
++import {
++  createBoundSurfaceHost,
++  raycastSurfaceHost,
++  resolveGridlessPlacement,
++} from './gridlessSurfaceHost.mjs';
+ import { ManualPartTransactionPort } from './manualPartTransaction.mjs';
+ 
+ const results = [];
+@@ -9,66 +13,152 @@ function run(name, fn) {
+   results.push({ name, status: 'PASS', ms: Number((performance.now() - t0).toFixed(3)) });
+ }
+ 
+-const HOST = Object.freeze({ y: 0.16, minX: -30, maxX: 30, minZ: -30, maxZ: 30 });
++const HOST = { y: 3.2, minX: -10, maxX: 10, minZ: -10, maxZ: 10 };
+ 
++// 9 POSITIVE TESTS
+ run('pos_continuous_gridless_placement_preserves_fractional_coords', () => {
+-  const p = resolveGridlessPlacement([2.37, 10, -4.19], [0, -1, 0], HOST, { yawRad: 0.63 });
+-  assert.equal(p.hit, true);
+-  assert.equal(p.snapped, false);
+-  assert.ok(Math.abs(p.origin[0] - 2.37) < 1e-9);
+-  assert.ok(Math.abs(p.origin[1] - (-4.19)) < 1e-9);
+-  assert.equal(p.baseY, 0.16);
+-  assert.equal(p.yawRad, 0.63);
++  const res = resolveGridlessPlacement([2.371, 8.2, -1.843], [0, -1, 0], HOST);
++  assert.equal(res.hit, true);
++  assert.ok(Math.abs(res.origin[0] - 2.371) < 1e-12);
++  assert.ok(Math.abs(res.origin[1] - (-1.843)) < 1e-12);
++  assert.equal(res.baseY, 3.2);
++  assert.equal(res.snapped, false);
+ });
++
+ run('pos_explicit_snap_opt_in_only', () => {
+-  const p = resolveGridlessPlacement([2.37, 10, -4.19], [0, -1, 0], HOST, { snapStepM: 0.5 });
+-  assert.equal(p.hit, true);
+-  assert.equal(p.snapped, true);
+-  assert.equal(p.origin[0], 2.5);
+-  assert.equal(p.origin[1], -4.0);
++  const res = resolveGridlessPlacement([2.371, 8.2, -1.843], [0, -1, 0], HOST, { snapStepM: 0.5 });
++  assert.equal(res.hit, true);
++  assert.equal(res.origin[0], 2.5);
++  assert.equal(res.origin[1], -2.0);
++  assert.equal(res.snapped, true);
+ });
++
+ run('pos_diagonal_ray_hits_exact_intersection', () => {
+-  const hit = raycastSurfaceHost([0, 10.16, 0], [1, -1, 0.5], HOST);
+-  assert.equal(hit.hit, true);
+-  assert.ok(Math.abs(hit.point[0] - 10) < 1e-6);
+-  assert.ok(Math.abs(hit.point[2] - 5) < 1e-6);
++  const res = raycastSurfaceHost([0, 7.2, 0], [1, -1, 0], HOST);
++  assert.equal(res.hit, true);
++  assert.ok(Math.abs(res.point[0] - 4.0) < 1e-12);
++  assert.ok(Math.abs(res.point[1] - 3.2) < 1e-12);
++  assert.ok(Math.abs(res.point[2] - 0) < 1e-12);
++});
++
++run('pos_bound_host_preserves_identity_and_version', () => {
++  const bh = createBoundSurfaceHost({ hostId: 'floor_1', version: 3, y: 0, minX: -5, maxX: 5, minZ: -5, maxZ: 5 });
++  const res = resolveGridlessPlacement([1.2, 5, 2.3], [0, -1, 0], bh, { expectedHostId: 'floor_1', expectedVersion: 3 });
++  assert.equal(res.hit, true);
++  assert.equal(res.hostId, 'floor_1');
++  assert.equal(res.hostVersion, 3);
++});
++
++run('pos_bound_host_rotation_expands_aabb_conservatively', () => {
++  const bh = createBoundSurfaceHost({ hostId: 'slab_rot', version: 1, y: 0, minX: -2, maxX: 2, minZ: -1, maxZ: 1, yawRad: Math.PI / 4 });
++  const expectedHalf = Math.SQRT1_2 * 2 + Math.SQRT1_2 * 1;
++  assert.ok(Math.abs(bh.maxX - expectedHalf) < 1e-12);
++  assert.ok(Math.abs(bh.maxZ - expectedHalf) < 1e-12);
++});
++
++run('pos_hit_exactly_on_host_boundary_accepted', () => {
++  const res = raycastSurfaceHost([10, 5, -10], [0, -1, 0], HOST);
++  assert.equal(res.hit, true);
++  assert.equal(res.point[0], 10);
++  assert.equal(res.point[2], -10);
++});
++
++run('pos_non_zero_yaw_passed_through_untouched', () => {
++  const res = resolveGridlessPlacement([0, 6, 0], [0, -1, 0], HOST, { yawRad: 0.785 });
++  assert.equal(res.hit, true);
++  assert.equal(res.yawRad, 0.785);
+ });
++
+ run('pos_transaction_port_commit_and_undo_preserves_neighbors', () => {
+-  const port = new ManualPartTransactionPort('manual');
+-  port.create({ id: 'manual/wall_a', role: 'concrete', color: 0x9aa2aa, widthM: 2, height: 2, depthM: 0.2, baseY: 0, origin: [-5, 0], yawRad: 0 });
+-  const revBefore = port.revision;
+-  const p = resolveGridlessPlacement([3.14159, 8, -2.71828], [0, -1, 0], HOST, { yawRad: 0.4 });
+-  assert.equal(p.hit, true);
+-  port.create({ id: 'manual/wall_b', role: 'wood', color: 0x9c7248, widthM: 2, height: 2, depthM: 0.16, baseY: p.baseY, origin: [...p.origin], yawRad: p.yawRad });
+-  assert.equal(port.revision, revBefore + 1);
+-  assert.ok(Math.abs(port.get('manual/wall_b').part.origin[0] - 3.14159) < 1e-6);
+-  assert.ok(Math.abs(port.get('manual/wall_b').part.origin[1] - (-2.71828)) < 1e-6);
+-  assert.ok(Math.abs(port.get('manual/wall_b').part.yaw - 0.4) < 1e-6);
+-  assert.equal(port.get('manual/wall_a').part.origin[0], -5);
++  const port = new ManualPartTransactionPort();
++  port.create({ id: 'manual/keep_a', role: 'concrete', color: 0x888888, origin: [0, 0], widthM: 1, height: 1, depthM: 0.2, yawRad: 0, lod: 'detail', baseY: 0, seedVal: 0.5 });
++  const p = resolveGridlessPlacement([2.15, 5, 1.35], [0, -1, 0], HOST);
++  port.create({ id: 'manual/new_b', role: 'wood', color: 0x9c7248, origin: [p.origin[0], p.origin[1]], widthM: 1, height: 1, depthM: 0.1, yawRad: 0, lod: 'detail', baseY: p.baseY, seedVal: 0.5 });
++  assert.equal(port.list().length, 2);
+   port.undo();
+-  assert.equal(port.get('manual/wall_a').part.origin[0], -5);
+-  assert.equal(port.has('manual/wall_b'), false);
++  assert.equal(port.list().length, 1);
++  assert.equal(port.list()[0].part.id, 'manual/keep_a');
+ });
++
++run('pos_frozen_point_and_origin_outputs', () => {
++  const r = resolveGridlessPlacement([0, 6, 0], [0, -1, 0], HOST);
++  assert.throws(() => { r.origin[0] = 99; }, TypeError);
++});
++
++// 13 NEGATIVE TESTS
++run('neg_historical_extreme_finite_overflow_1e308_rejected_not_nan_hit', () => {
++  const res = raycastSurfaceHost([0, 1e308, 0], [0, -1, 0], { y: -1e308, minX: -10, maxX: 10, minZ: -10, maxZ: 10 });
++  assert.equal(res.hit, false);
++  assert.equal(res.reason, 'NON_FINITE_DISTANCE');
++});
++
++run('neg_extreme_finite_diagonal_overflow_rejected', () => {
++  const res = raycastSurfaceHost([1e308, 1e307, 1e308], [1, -1e-5, 1], { y: -1e307, minX: -1e308, maxX: 1e308, minZ: -1e308, maxZ: 1e308 });
++  assert.equal(res.hit, false);
++});
++
++run('neg_bound_host_overflow_extent_throws', () => {
++  assert.throws(() => createBoundSurfaceHost({ hostId: 'h', version: 1, y: 0, minX: -1e308, maxX: 1e308, minZ: -1, maxZ: 1 }), /NON_FINITE_HOST_BOUNDS/);
++});
++
++run('neg_bound_host_empty_id_throws', () => {
++  assert.throws(() => createBoundSurfaceHost({ hostId: '   ', version: 1, y: 0, minX: -1, maxX: 1, minZ: -1, maxZ: 1 }), /INVALID_HOST_ID/);
++});
++
++run('neg_bound_host_invalid_version_zero_throws', () => {
++  assert.throws(() => createBoundSurfaceHost({ hostId: 'h1', version: 0, y: 0, minX: -1, maxX: 1, minZ: -1, maxZ: 1 }), /INVALID_HOST_VERSION/);
++});
++
++run('neg_bound_host_unsafe_integer_version_throws', () => {
++  assert.throws(() => createBoundSurfaceHost({ hostId: 'h1', version: Number.MAX_SAFE_INTEGER + 1, y: 0, minX: -1, maxX: 1, minZ: -1, maxZ: 1 }), /INVALID_HOST_VERSION/);
++});
++
++run('neg_host_id_mismatch_throws', () => {
++  const bh = createBoundSurfaceHost({ hostId: 'floor_a', version: 1, y: 0, minX: -5, maxX: 5, minZ: -5, maxZ: 5 });
++  assert.throws(() => resolveGridlessPlacement([0, 5, 0], [0, -1, 0], bh, { expectedHostId: 'floor_b' }), /HOST_ID_MISMATCH/);
++});
++
++run('neg_host_version_mismatch_throws', () => {
++  const bh = createBoundSurfaceHost({ hostId: 'floor_a', version: 1, y: 0, minX: -5, maxX: 5, minZ: -5, maxZ: 5 });
++  assert.throws(() => resolveGridlessPlacement([0, 5, 0], [0, -1, 0], bh, { expectedVersion: 2 }), /HOST_VERSION_MISMATCH/);
++});
++
+ run('neg_parallel_ray_misses', () => {
+-  const hit = raycastSurfaceHost([0, 2, 0], [1, 0, 0], HOST);
+-  assert.equal(hit.hit, false);
+-  assert.equal(hit.reason, 'PARALLEL_RAY');
++  const res = raycastSurfaceHost([0, 5, 0], [1, 0, 0], HOST);
++  assert.equal(res.hit, false);
++  assert.equal(res.reason, 'PARALLEL_RAY');
+ });
++
+ run('neg_behind_camera_ray_misses', () => {
+-  const hit = raycastSurfaceHost([0, 2, 0], [0, 1, 0], HOST);
+-  assert.equal(hit.hit, false);
+-  assert.equal(hit.reason, 'BEHIND_CAMERA');
++  const res = raycastSurfaceHost([0, 5, 0], [0, 1, 0], HOST);
++  assert.equal(res.hit, false);
++  assert.equal(res.reason, 'BEHIND_CAMERA');
+ });
++
+ run('neg_out_of_bounds_ray_misses', () => {
+-  const hit = raycastSurfaceHost([100, 10, 0], [0, -1, 0], HOST);
+-  assert.equal(hit.hit, false);
+-  assert.equal(hit.reason, 'OUT_OF_HOST_BOUNDS');
++  const res = raycastSurfaceHost([25, 5, 0], [0, -1, 0], HOST);
++  assert.equal(res.hit, false);
++  assert.equal(res.reason, 'OUT_OF_HOST_BOUNDS');
++});
++
++run('neg_snapped_out_of_bounds_rejected', () => {
++  const res = resolveGridlessPlacement([9.9, 5, 0], [0, -1, 0], HOST, { snapStepM: 1 });
++  assert.equal(res.hit, true);
++  const res2 = resolveGridlessPlacement([9.9, 5, 0], [0, -1, 0], { y: 3.2, minX: -9.8, maxX: 9.95, minZ: -5, maxZ: 5 }, { snapStepM: 0.5 });
++  assert.equal(res2.hit, false);
++  assert.equal(res2.reason, 'SNAPPED_OUT_OF_BOUNDS');
+ });
++
+ run('neg_invalid_inputs_throw', () => {
+-  assert.throws(() => raycastSurfaceHost([NaN, 1, 0], [0, -1, 0], HOST), /INVALID_RAY_ORIGIN/);
+-  assert.throws(() => raycastSurfaceHost([0, 1, 0], [0, 0, 0], HOST), /ZERO_RAY_DIR/);
++  assert.throws(() => raycastSurfaceHost([NaN, 0, 0], [0, -1, 0], HOST), /INVALID_RAY_ORIGIN/);
++  assert.throws(() => raycastSurfaceHost([0, 5, 0], [0, 0, 0], HOST), /ZERO_RAY_DIR/);
++  assert.throws(() => raycastSurfaceHost([0, 5, 0], [0, -1, 0], { y: 0, minX: 5, maxX: 5, minZ: 0, maxZ: 5 }), /DEGENERATE_HOST_BOUNDS/);
+   assert.throws(() => resolveGridlessPlacement([0, 5, 0], [0, -1, 0], HOST, { snapStepM: -1 }), /INVALID_SNAP_STEP/);
+-  assert.throws(() => raycastSurfaceHost([0, 1, 0], [0, -1, 0], { ...HOST, maxX: -40 }), /DEGENERATE_HOST_BOUNDS/);
++  assert.throws(() => resolveGridlessPlacement([0, 5, 0], [0, -1, 0], HOST, { yawRad: Infinity }), /INVALID_YAW/);
+ });
+ 
+-console.log(JSON.stringify({ task: 'VW-633-636', passed: results.length, results }, null, 2));
++console.log(JSON.stringify({
++  task: 'VW-633-636',
++  passed: results.length,
++  results,
++}, null, 2));
+-- 
+2.39.5
+

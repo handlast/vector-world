@@ -1,0 +1,72 @@
+VW-431/434/187/393/430/621/671/659/633/636 Helium 19:37 返修批次（5独立补丁）
+================================================================================
+
+一、基线与范围
+- handlast/agent-briefs main HEAD: b1f9f8dfde788d36214b3e17697d87545b653889
+  (新指令: batches/helium-player-building-priority-20261228-1937.md)
+  (独验记录: batches/helium-gridless-material-independent-review-20261228-1937.md)
+- handlast/vector-world main: c24d267347167d932f0bc8b84139ff7ddfd53852 (tree 031f1e56c44b5c59385326641c1f3e8a7841e388)
+- archive/verified-tools: 7fa68ba4444ebfb577a427d144d523cc20c3535a
+- 19:32 前序基础树 (CONSOLIDATED-MAIN-CHAINS-1 + CREATIVE-BROWSER-1 + CREATIVE-DIRECT-1 + 19:00五补丁):
+  base tree = c560a1b99efd3212130c1c57ef1efb36ca8a0305
+- 本批联合干净 git am --3way 后树 SHA:
+  joint tree = 5fa38e6bc429306aa5d4eacd6826ed771dc1f2db (MATCH=YES)
+- 全部 5 份补丁均已通过 git apply -R --check 精确逆向校验。
+- 红线检查：未修改 main、review/art-grammar-1、archive/verified-tools、engine/world_game.py、tools/creative_corner/app.mjs、index.html；未推送远端分支/PR；未重复 Sol 地板顶面 UI 修复；未重复 18:50 VW-299/306/676/677 或 19:00 在途 673/643/613/657。
+
+二、反例原状复现（修复前，实测于 c560a1b9）
+1. A (VW-431/434): web/tw-buildings/city/shaders.mjs 含非法反序 smoothstep(.05,.018,length(f-vec2(.5,.5)))。
+2. C1 (VW-621/671): road paint 传入 albedoOverride=[1,0,0] 绕过校验，aCol[0..2] 实际变为 [1, 0, 0]。
+3. C2 (VW-621/671): concrete 棱柱设置 semOverride=CITY_SEM.WOOD_ACCENT，因 faceBasis 仍使用旧 sem，aUv 与原生 wood 最大差达 5。
+4. D (VW-659): resolveMaterialFamilyOption('concrete', { depthM: 9 }) 被旧 8m 限制错误拒绝 (INVALID_DEPTH_M:9)，与权威端口 MAX_DIM_M=1000 不一致。
+5. E (VW-633/636): raycastSurfaceHost([0,1e308,0], [0,-1,0], { y:-1e308, minX:-10, maxX:10, minZ:-10, maxZ:10 }) 返回 hit=true, distance=Infinity, point=[NaN, -1e+308, NaN]。
+
+三、补丁清单与 SHA256（5 份独立增量补丁，文件互不重叠）
+1. VW-431-434-shader-smoothstep-rev2.patch
+   - 文件: web/tw-buildings/city/shaders.mjs, tests/test_vw_431_434_material_quality.mjs
+   - 大小: 10971 B
+   - SHA256: ff9f4cc3c96f358d781fb2b3577053f7879f7059a7e73db8b824c06700e046fc
+   - 测试: 22/22 PASS (9 正 + 13 反, 216.4 ms)
+   - 修复: 将非法反序 smoothstep(.05,.018,...) 改为定义明确的 (1.-smoothstep(.018,.05,...))；补充近/中/远 footprint 尺度 CPU 响应断言。
+   - 说明: 既有基线 smoothstep(2.2,.2,wp.y) 非本补丁引入，保持不动以免影响无关基线像素。
+   - GPU/WebGL2 像素验证: WAIT_INPUT。
+
+2. VW-187-393-430-uv-anchor-adapter-rev2.patch
+   - 文件: research/vw_187/uvAnchorTransactionAdapter.mjs, tests/test_vw_187_393_430_uv_tx.mjs
+   - 大小: 13894 B
+   - SHA256: 253ac661a238eb2056b6499d1d7f486b1bb8ef22c835932f0fc5aa19a25da11c
+   - 测试: 22/22 PASS (9 正 + 13 反, 265.8 ms) + 既有局部 UV 回归 6/6 PASS (275.5 ms)
+   - 修复: 新增轻量 UvAnchorTransactionAdapter，不重写 bake、不改 CREATE_FIELDS；支持角色默认 (wood/metal/glass=local, concrete/tile/cladding=world)、copy/undo 一致、序列化往返与局部 UV 不变性。
+   - 真实 UI 接入: WAIT_INPUT。
+
+3. VW-621-671-face-domain-override-rev2.patch
+   - 文件: web/tw-buildings/city/bake.mjs, tests/test_vw_621_671_face_domain.mjs
+   - 大小: 13716 B
+   - SHA256: 12e1e8fa730ccb4a5a42a73109dd0c37ed78e226f7d827e329384d3f881dbd67
+   - 测试: 22/22 PASS (9 正 + 13 反, 269.8 ms)
+   - 修复: 先按 faceDomain 计算有效 fSem 与 fAlb，再传入 faceBasis(nv, fSem, pts) 与 faceBasis(lN, fSem, localPts)，与原生 wood aUv 误差 = 0；禁止 road paint 上任何 albedoOverride 与非 PAINT semOverride；真实开洞中心在饰面覆盖后仍 0 三角相交。
+
+4. VW-659-material-family-maxdim-rev2.patch
+   - 文件: research/vw_659/manualMaterialFamilyCatalog.mjs, research/vw_659/test_vw659_families.mjs
+   - 大小: 10591 B
+   - SHA256: 768505bc784bce77232bdb3bed5f74be04d50219783286ac8cfa73acff5b10bf
+   - 测试: 22/22 PASS (9 正 + 13 反, 247.5 ms)
+   - 修复: 移除人工 8m 限制，直接复用权威端口 manualVectorPartPort.mjs 的 MAX_DIM_M=1000；depthM=9 可通过目录与真实 ManualPartTransactionPort；明确标注 transparencyImplemented=false、physicsImplemented=false。
+   - GPU 预览: WAIT_INPUT。
+
+5. VW-633-636-gridless-overflow-rev2.patch
+   - 文件: research/vw_636/gridlessSurfaceHost.mjs, research/vw_636/test_vw636_gridless.mjs
+   - 大小: 16041 B
+   - SHA256: a9eff3cd4fdcadeb3ea8115dfc85dee42c64684c458409505385f4e2286e336d
+   - 测试: 22/22 PASS (9 正 + 13 反, 243.1 ms)
+   - 修复: 增加 NON_FINITE_RAY_DIR / NON_FINITE_DISTANCE / NON_FINITE_HIT_POINT / NON_FINITE_SNAPPED_POINT 保护，拒绝 1e308 / -1e308 溢出；新增 createBoundSurfaceHost 校验 hostId/version/旋转后有限 AABB 边界。
+
+四、汇总与测试命令
+- 总计: 116/116 PASS (1518.2 ms total)，所有包均满足高风险 >= 8 正 / 12 反门槛。
+- 实测环境: Node v18.20.4 (`node --experimental-loader ./tools/vw138_three_loader.mjs <test>`) + 仓库真实 Three.js r180。
+- WAIT_INPUT 项:
+  - Node 22/24 `registerHooks` 兼容复跑
+  - 软件 Chromium WebGL2 同机位 A/B/A 像素对比 (VW-431/434/659)
+  - 原生 GPU / 真机触屏 / 音频 / 真实玩家 UI 接线 (VW-187/393/430/633/636)
+  - 可选依赖包 F (VW-634/639/640)、G (VW-569/575)、H (VW-618/658) 留待本批 A-E 独验通过及对应依赖明确后推进。
+- SELF_CHECK_PASS（待 Dot 独立复验）。

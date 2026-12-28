@@ -1,0 +1,117 @@
+{
+  "task": "VW-187-393-430",
+  "uiIntegrationStatus": "WAIT_INPUT",
+  "passed": 22,
+  "results": [
+    {
+      "name": "pos_role_defaults_assign_local_to_directional_and_world_to_masonry",
+      "status": "PASS",
+      "ms": 0.087
+    },
+    {
+      "name": "pos_create_strips_uvAnchor_before_port_and_tracks_default",
+      "status": "PASS",
+      "ms": 22.493
+    },
+    {
+      "name": "pos_create_honors_explicit_world_override_on_wood",
+      "status": "PASS",
+      "ms": 1.474
+    },
+    {
+      "name": "pos_copy_preserves_uvAnchor_from_source",
+      "status": "PASS",
+      "ms": 10.884
+    },
+    {
+      "name": "pos_local_wood_uv_invariant_under_horizontal_vertical_and_yaw_move",
+      "status": "PASS",
+      "ms": 12.257
+    },
+    {
+      "name": "pos_world_concrete_seam_continuity_across_adjacent_parts",
+      "status": "PASS",
+      "ms": 1.176
+    },
+    {
+      "name": "pos_set_uv_anchor_and_undo_restores_previous_value",
+      "status": "PASS",
+      "ms": 1.408
+    },
+    {
+      "name": "pos_undo_after_create_removes_anchor_metadata",
+      "status": "PASS",
+      "ms": 1.57
+    },
+    {
+      "name": "pos_serialize_and_restore_roundtrip_exact",
+      "status": "PASS",
+      "ms": 31.237
+    },
+    {
+      "name": "neg_invalid_port_constructor_rejected",
+      "status": "PASS",
+      "ms": 1.06
+    },
+    {
+      "name": "neg_unknown_role_default_rejected",
+      "status": "PASS",
+      "ms": 0.174
+    },
+    {
+      "name": "neg_invalid_uv_anchor_string_rejected",
+      "status": "PASS",
+      "ms": 0.126
+    },
+    {
+      "name": "neg_numeric_uv_anchor_rejected",
+      "status": "PASS",
+      "ms": 0.093
+    },
+    {
+      "name": "neg_null_uv_anchor_rejected",
+      "status": "PASS",
+      "ms": 0.119
+    },
+    {
+      "name": "neg_create_unknown_extra_field_rejected_by_port",
+      "status": "PASS",
+      "ms": 8.392
+    },
+    {
+      "name": "neg_create_non_object_spec_rejected",
+      "status": "PASS",
+      "ms": 0.203
+    },
+    {
+      "name": "neg_set_uv_anchor_missing_part_rejected",
+      "status": "PASS",
+      "ms": 0.118
+    },
+    {
+      "name": "neg_set_uv_anchor_invalid_value_rejected",
+      "status": "PASS",
+      "ms": 1.141
+    },
+    {
+      "name": "neg_get_uv_anchor_empty_id_rejected",
+      "status": "PASS",
+      "ms": 0.06
+    },
+    {
+      "name": "neg_restore_wrong_schema_rejected",
+      "status": "PASS",
+      "ms": 0.075
+    },
+    {
+      "name": "neg_restore_duplicate_id_rejected",
+      "status": "PASS",
+      "ms": 0.074
+    },
+    {
+      "name": "neg_restore_invalid_anchor_entry_rejected",
+      "status": "PASS",
+      "ms": 0.108
+    }
+  ]
+}

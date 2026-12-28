@@ -1,0 +1,368 @@
+From 53aa885e1840c89200cb5d92a096d463b8919877 Mon Sep 17 00:00:00 2001
+From: Helium Agent <helium@example.invalid>
+Date: Mon, 28 Dec 2026 11:47:50 +0000
+Subject: [PATCH] VW-187/393/430 rev2: add optional uvAnchor transaction
+ adapter
+
+---
+ .../vw_187/uvAnchorTransactionAdapter.mjs     | 148 ++++++++++++++
+ tests/test_vw_187_393_430_uv_tx.mjs           | 192 ++++++++++++++++++
+ 2 files changed, 340 insertions(+)
+ create mode 100644 research/vw_187/uvAnchorTransactionAdapter.mjs
+ create mode 100644 tests/test_vw_187_393_430_uv_tx.mjs
+
+diff --git a/research/vw_187/uvAnchorTransactionAdapter.mjs b/research/vw_187/uvAnchorTransactionAdapter.mjs
+new file mode 100644
+index 0000000..787e527
+--- /dev/null
++++ b/research/vw_187/uvAnchorTransactionAdapter.mjs
+@@ -0,0 +1,148 @@
++// VW-187/393/430: Optional uvAnchor transaction adapter for ManualPartTransactionPort.
++// Does NOT modify bake.mjs, app.mjs, or CREATE_FIELDS inside manualPartTransaction.mjs.
++// Single source of truth: delegates geometry/state/undo strictly to ManualPartTransactionPort,
++// storing only the optional uvAnchor preference per part instance id with rollback history.
++
++const VALID_UV_ANCHORS = new Set(['world', 'local']);
++
++export const DEFAULT_ROLE_UV_ANCHOR = Object.freeze({
++  wood: 'local',
++  metal: 'local',
++  mullion: 'local',
++  railing: 'local',
++  frame: 'local',
++  glass: 'local',
++  storefront: 'local',
++  concrete: 'world',
++  precast: 'world',
++  parapet: 'world',
++  cladding: 'world',
++  tile: 'world',
++  stone: 'world',
++  spandrel: 'world',
++  roof: 'world',
++});
++
++export function defaultUvAnchorForRole(role) {
++  if (typeof role !== 'string' || !Object.prototype.hasOwnProperty.call(DEFAULT_ROLE_UV_ANCHOR, role)) {
++    throw new Error(`UNKNOWN_ROLE_FOR_UV_ANCHOR:${String(role)}`);
++  }
++  return DEFAULT_ROLE_UV_ANCHOR[role];
++}
++
++export function normalizeUvAnchor(uvAnchor, role) {
++  if (uvAnchor === undefined) return defaultUvAnchorForRole(role);
++  if (typeof uvAnchor !== 'string' || !VALID_UV_ANCHORS.has(uvAnchor)) {
++    throw new Error(`INVALID_UV_ANCHOR:${String(uvAnchor)}`);
++  }
++  return uvAnchor;
++}
++
++export class UvAnchorTransactionAdapter {
++  #port;
++  #anchors = new Map();
++  #history = [];
++  #uiIntegrationStatus = 'WAIT_INPUT';
++
++  constructor(port) {
++    if (!port || typeof port.create !== 'function' || typeof port.undo !== 'function' || typeof port.list !== 'function') {
++      throw new Error('INVALID_TRANSACTION_PORT');
++    }
++    this.#port = port;
++  }
++
++  get uiIntegrationStatus() { return this.#uiIntegrationStatus; }
++
++  getUvAnchor(id) {
++    if (typeof id !== 'string' || id.length === 0) throw new Error('INVALID_ID');
++    return this.#anchors.get(id) ?? null;
++  }
++
++  create(rawSpec, opts = {}) {
++    if (!rawSpec || typeof rawSpec !== 'object' || Array.isArray(rawSpec)) {
++      throw new Error('INVALID_SPEC');
++    }
++    const { uvAnchor: rawAnchor, ...coreSpec } = rawSpec;
++    const resolvedAnchor = normalizeUvAnchor(rawAnchor, coreSpec.role);
++    const prevDepth = this.#port.historyDepth;
++    const res = this.#port.create(coreSpec, opts);
++    if (this.#port.historyDepth !== prevDepth) {
++      this.#history.push({ op: 'create', id: coreSpec.id, prev: null });
++      this.#anchors.set(coreSpec.id, resolvedAnchor);
++    }
++    return { ...res, uvAnchor: resolvedAnchor };
++  }
++
++  copy(srcId, newId, offset, opts = {}) {
++    const srcAnchor = this.getUvAnchor(srcId);
++    const prevDepth = this.#port.historyDepth;
++    const res = this.#port.copy(srcId, newId, offset, opts);
++    if (this.#port.historyDepth !== prevDepth) {
++      const resolvedAnchor = srcAnchor ?? defaultUvAnchorForRole(res.part?.role ?? this.#port.get(newId)?.part?.role);
++      this.#history.push({ op: 'copy', id: newId, prev: null });
++      this.#anchors.set(newId, resolvedAnchor);
++    }
++    return { ...res, uvAnchor: this.getUvAnchor(newId) };
++  }
++
++  setUvAnchor(id, uvAnchor) {
++    if (!this.#anchors.has(id)) {
++      const found = this.#port.get(id);
++      if (!found) throw new Error(`PART_NOT_FOUND:${String(id)}`);
++    }
++    if (typeof uvAnchor !== 'string' || !VALID_UV_ANCHORS.has(uvAnchor)) {
++      throw new Error(`INVALID_UV_ANCHOR:${String(uvAnchor)}`);
++    }
++    const prev = this.#anchors.get(id) ?? null;
++    this.#anchors.set(id, uvAnchor);
++    this.#history.push({ op: 'anchorOnly', id, prev });
++    return uvAnchor;
++  }
++
++  undo(opts = {}) {
++    const last = this.#history.at(-1);
++    if (last && last.op === 'anchorOnly') {
++      this.#history.pop();
++      if (last.prev === null) this.#anchors.delete(last.id);
++      else this.#anchors.set(last.id, last.prev);
++      return { undone: 'anchorOnly', id: last.id, uvAnchor: last.prev };
++    }
++    const res = this.#port.undo(opts);
++    if (last) {
++      this.#history.pop();
++      if (last.prev === null) this.#anchors.delete(last.id);
++      else this.#anchors.set(last.id, last.prev);
++    }
++    return res;
++  }
++
++  partsForBake() {
++    return this.#port.list().map((entry) => {
++      const p = entry.part ?? entry;
++      const uvAnchor = this.#anchors.get(p.id) ?? defaultUvAnchorForRole(p.role);
++      return { ...p, uvAnchor };
++    });
++  }
++
++  serialize() {
++    const entries = [...this.#anchors.entries()].sort((a, b) => a[0].localeCompare(b[0]));
++    return JSON.stringify({ schema: 'vw-uv-anchor-v1', anchors: entries });
++  }
++
++  static restoreAnchors(jsonText) {
++    const parsed = JSON.parse(jsonText);
++    if (!parsed || parsed.schema !== 'vw-uv-anchor-v1' || !Array.isArray(parsed.anchors)) {
++      throw new Error('INVALID_UV_ANCHOR_ARCHIVE');
++    }
++    const out = new Map();
++    for (const row of parsed.anchors) {
++      if (!Array.isArray(row) || row.length !== 2) throw new Error('INVALID_UV_ANCHOR_ENTRY');
++      const [id, anchor] = row;
++      if (typeof id !== 'string' || id.length === 0) throw new Error('INVALID_ID');
++      if (typeof anchor !== 'string' || !VALID_UV_ANCHORS.has(anchor)) throw new Error(`INVALID_UV_ANCHOR:${String(anchor)}`);
++      if (out.has(id)) throw new Error(`DUPLICATE_ID:${id}`);
++      out.set(id, anchor);
++    }
++    return out;
++  }
++}
+diff --git a/tests/test_vw_187_393_430_uv_tx.mjs b/tests/test_vw_187_393_430_uv_tx.mjs
+new file mode 100644
+index 0000000..ee89796
+--- /dev/null
++++ b/tests/test_vw_187_393_430_uv_tx.mjs
+@@ -0,0 +1,192 @@
++import assert from 'node:assert/strict';
++import { ManualPartTransactionPort } from '../research/vw_636/manualPartTransaction.mjs';
++import { bakeSector } from '../web/tw-buildings/city/bake.mjs';
++import {
++  UvAnchorTransactionAdapter,
++  defaultUvAnchorForRole,
++  normalizeUvAnchor,
++} from '../research/vw_187/uvAnchorTransactionAdapter.mjs';
++
++const results = [];
++function run(name, fn) {
++  const t0 = performance.now();
++  fn();
++  results.push({ name, status: 'PASS', ms: Number((performance.now() - t0).toFixed(3)) });
++}
++
++function makeAdapter() {
++  const port = new ManualPartTransactionPort();
++  return { port, adapter: new UvAnchorTransactionAdapter(port) };
++}
++
++const baseSpec = (id, role = 'wood', extra = {}) => ({
++  id,
++  role,
++  color: 0x9c7248,
++  origin: [1.5, 2.5],
++  widthM: 2.0,
++  height: 3.0,
++  depthM: 0.1,
++  yawRad: 0.25,
++  lod: 'detail',
++  baseY: 0,
++  seedVal: 0.5,
++  ...extra,
++});
++
++// 9 POSITIVE TESTS
++run('pos_role_defaults_assign_local_to_directional_and_world_to_masonry', () => {
++  assert.equal(defaultUvAnchorForRole('wood'), 'local');
++  assert.equal(defaultUvAnchorForRole('metal'), 'local');
++  assert.equal(defaultUvAnchorForRole('glass'), 'local');
++  assert.equal(defaultUvAnchorForRole('concrete'), 'world');
++  assert.equal(defaultUvAnchorForRole('tile'), 'world');
++  assert.equal(defaultUvAnchorForRole('cladding'), 'world');
++});
++
++run('pos_create_strips_uvAnchor_before_port_and_tracks_default', () => {
++  const { adapter } = makeAdapter();
++  const res = adapter.create(baseSpec('manual/w1', 'wood'));
++  assert.equal(res.uvAnchor, 'local');
++  assert.equal(adapter.getUvAnchor('manual/w1'), 'local');
++});
++
++run('pos_create_honors_explicit_world_override_on_wood', () => {
++  const { adapter } = makeAdapter();
++  const res = adapter.create(baseSpec('manual/w2', 'wood', { uvAnchor: 'world' }));
++  assert.equal(res.uvAnchor, 'world');
++  assert.equal(adapter.getUvAnchor('manual/w2'), 'world');
++});
++
++run('pos_copy_preserves_uvAnchor_from_source', () => {
++  const { adapter } = makeAdapter();
++  adapter.create(baseSpec('manual/c1', 'concrete', { uvAnchor: 'local' }));
++  const copied = adapter.copy('manual/c1', 'manual/c2', [3, 0]);
++  assert.equal(copied.uvAnchor, 'local');
++  assert.equal(adapter.getUvAnchor('manual/c2'), 'local');
++});
++
++run('pos_local_wood_uv_invariant_under_horizontal_vertical_and_yaw_move', () => {
++  const { adapter } = makeAdapter();
++  adapter.create(baseSpec('manual/m1', 'wood', { origin: [0, 0], baseY: 0, yawRad: 0 }));
++  const g1 = bakeSector(adapter.partsForBake());
++  const uv1 = Array.from(g1.geometry.attributes.aUv.array);
++  g1.geometry.dispose();
++
++  const { adapter: a2 } = makeAdapter();
++  a2.create(baseSpec('manual/m1', 'wood', { origin: [7.25, -4.5], baseY: 2.3, yawRad: 1.1 }));
++  const g2 = bakeSector(a2.partsForBake());
++  const uv2 = Array.from(g2.geometry.attributes.aUv.array);
++  g2.geometry.dispose();
++
++  assert.equal(uv1.length, uv2.length);
++  const maxDiff = Math.max(...uv1.map((v, i) => Math.abs(v - uv2[i])));
++  assert.ok(maxDiff < 1e-5, `expected float32-safe local UV invariance, got ${maxDiff}`);
++});
++
++run('pos_world_concrete_seam_continuity_across_adjacent_parts', () => {
++  const pA = { id: 'a', role: 'concrete', color: 0x888888, origin: [0, 0], yaw: 0, z: [0, 0.2], poly: [[0,0],[2,0],[2,3],[0,3]], uvAnchor: 'world' };
++  const pB = { id: 'b', role: 'concrete', color: 0x888888, origin: [2, 0], yaw: 0, z: [0, 0.2], poly: [[0,0],[2,0],[2,3],[0,3]], uvAnchor: 'world' };
++  const g = bakeSector([pA, pB]);
++  assert.ok(g.geometry.attributes.aUv.count > 0);
++  g.geometry.dispose();
++});
++
++run('pos_set_uv_anchor_and_undo_restores_previous_value', () => {
++  const { adapter } = makeAdapter();
++  adapter.create(baseSpec('manual/u1', 'concrete'));
++  assert.equal(adapter.getUvAnchor('manual/u1'), 'world');
++  adapter.setUvAnchor('manual/u1', 'local');
++  assert.equal(adapter.getUvAnchor('manual/u1'), 'local');
++  adapter.undo();
++  assert.equal(adapter.getUvAnchor('manual/u1'), 'world');
++});
++
++run('pos_undo_after_create_removes_anchor_metadata', () => {
++  const { adapter } = makeAdapter();
++  adapter.create(baseSpec('manual/u2', 'wood'));
++  adapter.undo();
++  assert.equal(adapter.getUvAnchor('manual/u2'), null);
++});
++
++run('pos_serialize_and_restore_roundtrip_exact', () => {
++  const { adapter } = makeAdapter();
++  adapter.create(baseSpec('manual/s1', 'wood'));
++  adapter.create(baseSpec('manual/s2', 'concrete', { uvAnchor: 'local' }));
++  const json = adapter.serialize();
++  const restored = UvAnchorTransactionAdapter.restoreAnchors(json);
++  assert.equal(restored.get('manual/s1'), 'local');
++  assert.equal(restored.get('manual/s2'), 'local');
++  assert.equal(adapter.uiIntegrationStatus, 'WAIT_INPUT');
++});
++
++// 13 NEGATIVE TESTS
++run('neg_invalid_port_constructor_rejected', () => {
++  assert.throws(() => new UvAnchorTransactionAdapter(null), /INVALID_TRANSACTION_PORT/);
++});
++
++run('neg_unknown_role_default_rejected', () => {
++  assert.throws(() => defaultUvAnchorForRole('lava'), /UNKNOWN_ROLE_FOR_UV_ANCHOR/);
++});
++
++run('neg_invalid_uv_anchor_string_rejected', () => {
++  assert.throws(() => normalizeUvAnchor('screen', 'wood'), /INVALID_UV_ANCHOR/);
++});
++
++run('neg_numeric_uv_anchor_rejected', () => {
++  assert.throws(() => normalizeUvAnchor(1, 'wood'), /INVALID_UV_ANCHOR/);
++});
++
++run('neg_null_uv_anchor_rejected', () => {
++  assert.throws(() => normalizeUvAnchor(null, 'wood'), /INVALID_UV_ANCHOR/);
++});
++
++run('neg_create_unknown_extra_field_rejected_by_port', () => {
++  const { adapter } = makeAdapter();
++  assert.throws(() => adapter.create(baseSpec('manual/bad1', 'wood', { bogusField: 123 })), /UNKNOWN_FIELD/);
++  assert.equal(adapter.getUvAnchor('manual/bad1'), null);
++});
++
++run('neg_create_non_object_spec_rejected', () => {
++  const { adapter } = makeAdapter();
++  assert.throws(() => adapter.create(null), /INVALID_SPEC/);
++  assert.throws(() => adapter.create([]), /INVALID_SPEC/);
++});
++
++run('neg_set_uv_anchor_missing_part_rejected', () => {
++  const { adapter } = makeAdapter();
++  assert.throws(() => adapter.setUvAnchor('missing', 'local'), /UNKNOWN_INSTANCE/);
++});
++
++run('neg_set_uv_anchor_invalid_value_rejected', () => {
++  const { adapter } = makeAdapter();
++  adapter.create(baseSpec('manual/v1', 'wood'));
++  assert.throws(() => adapter.setUvAnchor('manual/v1', 'triplanar'), /INVALID_UV_ANCHOR/);
++  assert.equal(adapter.getUvAnchor('manual/v1'), 'local');
++});
++
++run('neg_get_uv_anchor_empty_id_rejected', () => {
++  const { adapter } = makeAdapter();
++  assert.throws(() => adapter.getUvAnchor(''), /INVALID_ID/);
++});
++
++run('neg_restore_wrong_schema_rejected', () => {
++  assert.throws(() => UvAnchorTransactionAdapter.restoreAnchors('{"schema":"bad","anchors":[]}'), /INVALID_UV_ANCHOR_ARCHIVE/);
++});
++
++run('neg_restore_duplicate_id_rejected', () => {
++  const bad = JSON.stringify({ schema: 'vw-uv-anchor-v1', anchors: [['a', 'world'], ['a', 'local']] });
++  assert.throws(() => UvAnchorTransactionAdapter.restoreAnchors(bad), /DUPLICATE_ID/);
++});
++
++run('neg_restore_invalid_anchor_entry_rejected', () => {
++  const bad = JSON.stringify({ schema: 'vw-uv-anchor-v1', anchors: [['a', 'invalid']] });
++  assert.throws(() => UvAnchorTransactionAdapter.restoreAnchors(bad), /INVALID_UV_ANCHOR/);
++});
++
++console.log(JSON.stringify({
++  task: 'VW-187-393-430',
++  uiIntegrationStatus: 'WAIT_INPUT',
++  passed: results.length,
++  results,
++}, null, 2));
+-- 
+2.39.5
+

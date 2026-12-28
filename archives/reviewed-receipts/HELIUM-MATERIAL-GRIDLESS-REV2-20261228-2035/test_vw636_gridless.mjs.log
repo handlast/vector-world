@@ -1,0 +1,116 @@
+{
+  "task": "VW-633-636",
+  "passed": 22,
+  "results": [
+    {
+      "name": "pos_continuous_gridless_placement_preserves_fractional_coords",
+      "status": "PASS",
+      "ms": 0.738
+    },
+    {
+      "name": "pos_explicit_snap_opt_in_only",
+      "status": "PASS",
+      "ms": 0.092
+    },
+    {
+      "name": "pos_diagonal_ray_hits_exact_intersection",
+      "status": "PASS",
+      "ms": 0.074
+    },
+    {
+      "name": "pos_bound_host_preserves_identity_and_version",
+      "status": "PASS",
+      "ms": 0.384
+    },
+    {
+      "name": "pos_bound_host_rotation_expands_aabb_conservatively",
+      "status": "PASS",
+      "ms": 0.122
+    },
+    {
+      "name": "pos_hit_exactly_on_host_boundary_accepted",
+      "status": "PASS",
+      "ms": 0.071
+    },
+    {
+      "name": "pos_non_zero_yaw_passed_through_untouched",
+      "status": "PASS",
+      "ms": 0.069
+    },
+    {
+      "name": "pos_transaction_port_commit_and_undo_preserves_neighbors",
+      "status": "PASS",
+      "ms": 10.225
+    },
+    {
+      "name": "pos_frozen_point_and_origin_outputs",
+      "status": "PASS",
+      "ms": 0.616
+    },
+    {
+      "name": "neg_historical_extreme_finite_overflow_1e308_rejected_not_nan_hit",
+      "status": "PASS",
+      "ms": 0.094
+    },
+    {
+      "name": "neg_extreme_finite_diagonal_overflow_rejected",
+      "status": "PASS",
+      "ms": 0.072
+    },
+    {
+      "name": "neg_bound_host_overflow_extent_throws",
+      "status": "PASS",
+      "ms": 0.119
+    },
+    {
+      "name": "neg_bound_host_empty_id_throws",
+      "status": "PASS",
+      "ms": 0.066
+    },
+    {
+      "name": "neg_bound_host_invalid_version_zero_throws",
+      "status": "PASS",
+      "ms": 0.056
+    },
+    {
+      "name": "neg_bound_host_unsafe_integer_version_throws",
+      "status": "PASS",
+      "ms": 0.067
+    },
+    {
+      "name": "neg_host_id_mismatch_throws",
+      "status": "PASS",
+      "ms": 0.187
+    },
+    {
+      "name": "neg_host_version_mismatch_throws",
+      "status": "PASS",
+      "ms": 0.335
+    },
+    {
+      "name": "neg_parallel_ray_misses",
+      "status": "PASS",
+      "ms": 0.052
+    },
+    {
+      "name": "neg_behind_camera_ray_misses",
+      "status": "PASS",
+      "ms": 0.029
+    },
+    {
+      "name": "neg_out_of_bounds_ray_misses",
+      "status": "PASS",
+      "ms": 0.025
+    },
+    {
+      "name": "neg_snapped_out_of_bounds_rejected",
+      "status": "PASS",
+      "ms": 0.281
+    },
+    {
+      "name": "neg_invalid_inputs_throw",
+      "status": "PASS",
+      "ms": 0.366
+    }
+  ]
+}

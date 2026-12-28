@@ -1,0 +1,1013 @@
+diff --git b/research/vw_636/manualPartTransaction.mjs a/research/vw_636/manualPartTransaction.mjs
+index ddfc231..63002bd 100644
+--- b/research/vw_636/manualPartTransaction.mjs
++++ a/research/vw_636/manualPartTransaction.mjs
+@@ -15,7 +15,7 @@ export { createManualVectorPart, resizeManualMemberAxis, moveManualMember, valid
+ 
+ const CREATE_FIELDS = new Set([
+   'id', 'role', 'color', 'origin', 'widthM', 'height', 'depthM',
+-  'yawRad', 'lod', 'baseY', 'seedVal', 'tiltRad', 'construction',
++  'yawRad', 'lod', 'baseY', 'seedVal', 'tiltRad',
+ ]);
+ const DISPATCH_OPS = new Set(['add', 'move', 'resize', 'remove', 'copy', 'undo']);
+ const DISPATCH_FIELDS = {
+@@ -37,9 +37,7 @@ export function buildManualPartFromSpec(rawSpec) {
+   for (const key of Object.keys(rawSpec)) {
+     if (!CREATE_FIELDS.has(key)) throw new Error(`UNKNOWN_FIELD:${key}`);
+   }
+-  const { tiltRad = 0, construction, ...spec } = rawSpec;
+-  // Optional declarative creative shape ID only; source remains one vector rectangle.
+-  if(construction!==undefined && (typeof construction!=='string'||!/^[a-zA-Z][a-zA-Z0-9]{0,31}$/.test(construction)))throw Error('INVALID_CONSTRUCTION_ID');
++  const { tiltRad = 0, ...spec } = rawSpec;
+   if (!Object.hasOwn(spec, 'id') || !spec.id) throw new Error('INVALID_ID');
+   if (typeof tiltRad !== 'number' || !Number.isFinite(tiltRad)) {
+     throw new Error(`NON_FINITE_INPUT:tiltRad=${String(tiltRad)}`);
+@@ -52,7 +50,6 @@ export function buildManualPartFromSpec(rawSpec) {
+       u + (x - u) * c - (y - v) * s, v + (x - u) * s + (y - v) * c,
+     ]);
+   }
+-  if(construction!==undefined)part.meta={...part.meta,construction};
+   return resizeManualMemberAxis(part);
+ }
+ 
+diff --git b/tools/creative_corner/README.md a/tools/creative_corner/README.md
+index be89d46..ea9ca24 100644
+--- b/tools/creative_corner/README.md
++++ a/tools/creative_corner/README.md
+@@ -112,12 +112,3 @@ board.create 使用统一真实源工厂。已放构件也可用「倾斜」预
+ 事务且不播放放置声，撤销恢复原六缓冲。点击角度柄亦可精确输入。
+ 当前保持实际最低世界高度，不支持第三轴或自动移动其上子件。
+ 用 `browser_check_selected_controls.py` 验证真实桌面与模拟触屏入口。
+-
+-### Creative material constructions
+-The compact 构法 selector is separate from material and blueprint. Newly selected wall-panel tools offer a material-specific *default suggestion* (wood bars, staggered brick, concrete panels, open metal frame, framed glazing); choosing another recipe explicitly keeps it when changing the blueprint material. Other blueprint shapes default to an exact solid prism. Existing solid parts stay solid until the player chooses otherwise. All recipes can be used with all legal materials; no forced style or hidden geometry correction.
+-
+-One canonical authored parent remains in the existing transaction ledger, including optional declarative recipe ID in its metadata. Preview, committed render, rotation/tilt/resize previews and appearance animation use the same real derivative geometry path. Each rectangular child has actual baked triangles and parent/source mapping; nearest visible triangle selects the authored parent, and placing onto another part revalidates the actual child's horizontal top/identity. Geometry uses true local vertical tilt basis; unrelated third-axis roll remains unsupported. Invalid/too-large derivations reject before edit commit; explicit solid shape always remains available. Child limits: 256 per parent, 1024 total. Existing parent dimensions, role, stable identity, transaction revision, undo and seed changes govern the derived geometry.
+-
+-Opaque pieces borrow the existing city material shader. Actual glass pane triangles use a separate creative-only alpha-blended material in the same mesh; panes can be visible through, with opaque frame strips. This is not optical refraction/transmission or production shader support. Rendering/selection only: no change to world physics, gameplay collision, damage, load-bearing claims or production generator. Reversible offline candidate only.
+-
+-Run standalone acceptance with local Chromium: CORNER_HTML=/path/to/HTML CHROME=/path/to/chromium EVIDENCE=/tmp/material-editor python tools/creative_corner/browser_check_material_editor.py. Node geometry tests in material_panel_family.test.mjs, framed_panel_family.test.mjs and creative_material_consumer.test.mjs use repository Three.js with no external downloads.
+diff --git b/tools/creative_corner/app.mjs a/tools/creative_corner/app.mjs
+index 1cff4a4..c6031bc 100644
+--- b/tools/creative_corner/app.mjs
++++ a/tools/creative_corner/app.mjs
+@@ -1,6 +1,6 @@
+ import * as T from 'three';
+ import {OrbitControls} from '../../web/vendor/three/examples/jsm/controls/OrbitControls.js';
+-import {bakeCreativeParts,validateCreativeCandidate,constructionOf,defaultConstruction,CONSTRUCTION_LABELS,MAX_BOARD_CHILDREN} from './creative_material_consumer.mjs';
++import {bakeSector} from '../../web/tw-buildings/city/bake.mjs';
+ import {createCity} from '../../web/tw-buildings/city/render.mjs';
+ import {parseOff} from '../../web/tw-buildings/city/flags.mjs';
+ import {catalog,mountCatalog} from './catalog.mjs';
+@@ -8,7 +8,7 @@ import {suggestPlacement} from './placement_suggestion.mjs';
+ import {ManualPartTransactionPort,buildManualPartFromSpec} from '../../research/vw_636/manualPartTransaction.mjs';
+ import {prepareTiltPlacement,manualTiltFrame,tiltExistingPart} from './manual_tilt.mjs';
+ import {MAX_DIM_M} from '../../research/vw_633_635_r5/manualVectorPartPort.mjs';
+-import {createPartWithOptionalDefaults, previewMaterialChange, previewThicknessChange}
++import {createPartWithOptionalDefaults, applyMaterialChange, applyThicknessChange, previewThicknessChange}
+   from '../../research/vw_659/manualMaterialThicknessConsumer.mjs';
+ 
+ const $ = id => document.getElementById(id);
+@@ -67,7 +67,7 @@ function loadDistrict(value) {
+     next.dispose();
+     throw Error('City static surface unavailable');
+   }
+-  manual.material = baked?.hasGlass?[surface,creativeGlass]:surface; // detach before old city disposal
++  manual.material = surface; // detach old borrowed material before its owner disposes it
+   if (city) { scene.remove(city.group); city.dispose(); }
+   city = next;
+   scene.add(city.group);
+@@ -98,11 +98,6 @@ add('柜台',0,.56,2.84,.93,.52,0,'wood',board.revision);
+ const initialHead=board.historyHead;
+ let selected='corner/柜台', baked, revision, head, placing=false, pointer, closed=false;
+ const manual = new T.Mesh(new T.BufferGeometry(),null); // bound by loadDistrict before first draw
+-// Creative-only alpha preview of actual glass pane geometry, independent of production shader.
+-const creativeGlass=new T.MeshStandardMaterial({vertexColors:true,transparent:true,opacity:.30,depthWrite:false,roughness:.24,metalness:.02});
+-function materialFor(result){const cityMaterial=city.blockBatches[0].mesh.material;return result.hasGlass?[cityMaterial,creativeGlass]:cityMaterial;}
+-function bakeCandidate(part,owner='corner'){const result=bakeCreativeParts([part],{owner});if(baked&&baked.totalChildren-(baked.counts.get(part.id)??0)+result.totalChildren>MAX_BOARD_CHILDREN){result.geometry.dispose();throw Error('CREATIVE_BOARD_CHILD_BUDGET');}return result;}
+-function commitChecked(draft){try{validateCreativeCandidate(draft.part,baked);return draft.commit();}catch(err){draft.cancel();throw err;}}
+ manual.castShadow=manual.receiveShadow=true;
+ const outline = new T.Box3Helper(new T.Box3(),0xffdaad);
+ // Placement shows the exact canonical vector part that would be committed, in world coordinates.
+@@ -110,7 +105,6 @@ const outline = new T.Box3Helper(new T.Box3(),0xffdaad);
+ let blueprint=catalog[0];
+ const dimsFrom=item=>({widthM:item.widthM,height:item.height,depthM:item.depthM});
+ let blueprintDims=dimsFrom(blueprint);
+-let blueprintConstruction=defaultConstruction(blueprint.id,blueprint.role),blueprintConstructionExplicit=false;
+ const previewGood=new T.MeshBasicMaterial({color:0xffffff,vertexColors:true,transparent:true,opacity:.65,depthWrite:false,depthTest:false});
+ const previewBad=new T.MeshBasicMaterial({color:0xe24c49,transparent:true,opacity:.56,depthWrite:false,depthTest:false});
+ const marker = new T.Mesh(new T.BufferGeometry(),previewGood);
+@@ -185,7 +179,7 @@ function closeRotation(commit=false){
+   if(placing){if(!commit){setBlueprintRotation(rotationKind,rotationOriginal);restorePlacementAnchor();}overlayExitGuard=lastScreenPointer;rotationOpen=false;refreshSuggestion();rotationUi();return;}
+   const draft=rotationDraft;rotationDraft=null;rotationOpen=false;ghost.visible=ghostOutline.visible=false;clearEdges();
+   ghost.geometry.dispose();ghost.geometry=new T.BufferGeometry();outline.visible=true;
+-  try{if(draft){if(commit){commitChecked(draft);refresh();tell('已'+rotationName(rotationKind)+'构件 · 可撤销');}else draft.cancel();}}catch{tell('旋转未应用；构件未变。',true);}
++  try{if(draft){if(commit){draft.commit();refresh();tell('已'+rotationName(rotationKind)+'构件 · 可撤销');}else draft.cancel();}}catch{tell('旋转未应用；构件未变。',true);}
+   rotationUi();draw();
+ }
+ function rotatePreview(angle){
+@@ -197,7 +191,7 @@ function rotatePreview(angle){
+   outline.visible=false;
+   const record=board.get(selected);
+   try{const a=rad(angle);rotationDraft=board.previewControlledEdit(selected,{op:rotationKind==='tilt'?'tilt':'rotate',expectedRevision:revision,expectedVersion:record.version,transform:p=>rotationKind==='tilt'?tiltExistingPart(p,a):yawExistingPart(p,a)});
+-    const result=bakeCandidate(rotationDraft.part,'creative_rotate_preview');ghost.geometry.dispose();ghost.geometry=result.geometry;ghost.visible=true;drawEdges(rotationDraft.part,true);
++    const result=bakeSector([rotationDraft.part],{owner:'creative_rotate_preview'});ghost.geometry.dispose();ghost.geometry=result.geometry;ghost.visible=true;drawEdges(rotationDraft.part,true);
+   }catch{if(rotationDraft)rotationDraft.cancel();rotationDraft=null;outline.visible=true;tell('无法旋转该构件；原件未变。',true);}
+   rotationUi();draw();
+ }
+@@ -211,14 +205,14 @@ appearanceMesh.name='construction_appearance';appearanceMesh.visible=false;appea
+ function finishAppearance(){
+   if(!appearance)return;
+   cancelAnimationFrame(appearanceFrame);appearanceFrame=0;
+-  manual.geometry.dispose();manual.geometry=baked.geometry;manual.material=materialFor(baked);
++  manual.geometry.dispose();manual.geometry=baked.geometry;
+   appearanceMesh.geometry.dispose();appearanceMesh.geometry=new T.BufferGeometry();appearanceMesh.visible=false;appearanceMesh.material=null;
+   appearance=null;
+ }
+ function startAppearance(id){
+   const piece=board.get(id).part;
+-  const result=bakeCreativeParts([piece],{owner:'corner'});
+-  appearanceMesh.geometry.dispose();appearanceMesh.geometry=result.geometry;appearanceMesh.material=materialFor(result);appearanceMesh.visible=true;
++  const result=bakeSector([piece],{owner:'corner'});
++  appearanceMesh.geometry.dispose();appearanceMesh.geometry=result.geometry;appearanceMesh.material=manual.material;appearanceMesh.visible=true;
+   const attr=result.geometry.attributes.position;const original=attr.array.slice();attr.setUsage(T.DynamicDrawUsage);
+   appearance={id,original,base:manualTiltFrame(piece).lowestY,time:0,last:performance.now(),progress:0};
+   const tick=ts=>{if(!appearance||closed)return;const a=appearance;
+@@ -595,7 +589,7 @@ function stopResize(commit){
+   try{if(r.el.hasPointerCapture(r.pointerId))r.el.releasePointerCapture(r.pointerId);}catch{}
+   if(draft){
+     if(commit&&!r.invalid&&Math.abs(r.target-r.original)>1e-8){
+-      try{commitChecked(draft); refresh(); tell(r.label+' '+r.target.toFixed(2)+' m · 已应用');return true;}
++      try{draft.commit(); refresh(); tell(r.label+' '+r.target.toFixed(2)+' m · 已应用');return true;}
+       catch{tell('调整失败；构件未变。',true);}
+     }else{draft.cancel();}
+   }
+@@ -637,7 +631,7 @@ function moveResize(e){
+     const draft=r.axis==='z'?previewThicknessChange(board,r.id,{depthM:target,anchor:'center'},opts):
+       board.previewResize(r.id,{axis:r.axis,deltaM:target-r.original,anchor:r.axis==='y'?'min':'center'},opts);
+     r.draft=draft;
+-    const result=bakeCandidate(draft.part,'creative_resize_preview');
++    const result=bakeSector([draft.part],{owner:'creative_resize_preview'});
+     ghost.geometry.dispose();ghost.geometry=result.geometry;
+     const b=new T.Box3().setFromBufferAttribute(ghost.geometry.attributes.position);
+     ghostOutline.box.copy(b);ghost.visible=ghostOutline.visible=true;r.invalid=false;
+@@ -674,7 +668,6 @@ function updateToolUi(){
+     ' · '+[n.widthM,n.height,n.depthM].map(v=>+v.toFixed(2)).join(' × ')+' m';
+   for(const el of $('finish').children)el.setAttribute('aria-pressed',String(el.dataset.role===role));
+   for(const el of $('catalog').children)el.setAttribute('aria-pressed',String(placing&&el.dataset.toolId===blueprint.id));
+-  $('construction-select').value=placing?blueprintConstruction:constructionOf(p);
+   $('material-note').hidden=role!=='glass';
+   rotationUi();
+ }
+@@ -698,9 +691,10 @@ function sync() {
+ }
+ function refresh(animateId=null) {
+   finishAppearance();
+-  baked=bakeCreativeParts(board.list().map(r=>r.part));
++  baked=board.bake();
++  baked.geometry.setAttribute('color',baked.geometry.attributes.aCol);
+   if(animateId){startAppearance(animateId);}
+-  else{manual.geometry.dispose();manual.geometry=baked.geometry;manual.material=materialFor(baked);}
++  else{manual.geometry.dispose();manual.geometry=baked.geometry;}
+   revision=board.revision;
+   head=board.historyHead;
+   sync();
+@@ -727,42 +721,25 @@ function perform(fn) {
+ for (const [role,[name,color]] of finishes) {
+   const button=document.createElement('button'), sample=document.createElement('i');
+   sample.style.background='#'+color.toString(16).padStart(6,'0');
+-  button.append(sample,name); button.title=role==='glass'?'玻璃（创作预览可透视）':name; button.setAttribute('aria-label',name);
++  button.append(sample,name); button.title=role==='glass'?'玻璃（当前仅显示玻璃表面，非透明体）':name; button.setAttribute('aria-label',name);
+   button.dataset.role=role;
+   on(button,'click',()=>{
+     if(placing){
+       releaseSuggestion();blueprintRole=role;
+-      if(!blueprintConstructionExplicit)blueprintConstruction=defaultConstruction(blueprint.id,role);
+       updateToolUi();
+-      const hadAnchor=!!lastPlacement;if(hadAnchor)restorePlacementAnchor();else refreshPlacement();
+-      if(!placement&&!hadAnchor)tell('预览材质：'+name+' · '+(touchPlacement?'触摸真实顶面移动预览':'点击真实顶面放置，Esc 取消'));
++      refreshPlacement();
++      if(!placement)tell('预览材质：'+name+' · '+(touchPlacement?'触摸真实顶面移动预览':'点击真实顶面放置，Esc 取消'));
+       draw();
+       return;
+     }
+     perform(({part},opts)=>{
+       if (part.role===role) return '已是该材质';
+-      commitChecked(previewMaterialChange(board,selected,{role,color},opts));
++      applyMaterialChange(board,selected,{role,color},opts);
+       return '已换为'+name+' · 尺寸保留';
+     });
+   });
+   $('finish').append(button);
+ }
+-// Compact, named construction choices; recipes are not bound to one role.
+-for(const [id,label] of Object.entries(CONSTRUCTION_LABELS))$('construction-select').append(new Option(label,id));
+-on($('construction-select'),'change',()=>{
+-  const id=$('construction-select').value;
+-  if(!Object.hasOwn(CONSTRUCTION_LABELS,id)){updateToolUi();return;}
+-  if(placing){
+-    releaseSuggestion();blueprintConstruction=id;blueprintConstructionExplicit=true;
+-    updateToolUi();const hadAnchor=!!lastPlacement;if(hadAnchor)restorePlacementAnchor();else refreshPlacement();draw();
+-    if(placement||!hadAnchor)tell('构法：'+CONSTRUCTION_LABELS[id]+' · 继续预览');return;
+-  }
+-  perform(({part},opts)=>{
+-    if(constructionOf(part)===id)return '构法未变';
+-    const draft=board.previewControlledEdit(selected,{...opts,op:'construction',transform:p=>({...p,meta:{...p.meta,construction:id}})});
+-    commitChecked(draft);return '构法已更新 · 保留材质、尺寸和构件身份';
+-  });
+-});
+ for (const [key,label,axis] of dimensions) {
+   const form=document.createElement('form');
+   form.innerHTML='<label for="'+key+'">'+label+'</label><input id="'+key+
+@@ -778,8 +755,8 @@ for (const [key,label,axis] of dimensions) {
+     perform(({part},opts)=>{
+       const deltaM=n-part.meta[key];
+       if (n===+part.meta[key].toPrecision(13)) return '尺寸未变';
+-      const draft=axis==='z'?previewThicknessChange(board,selected,{depthM:n,anchor:'center'},opts):board.previewResize(selected,{axis,deltaM,anchor:axis==='x'?'center':'min'},opts);
+-      commitChecked(draft);
++      if (axis==='z') applyThicknessChange(board,selected,{depthM:n,anchor:'center'},opts);
++      else board.resize(selected,{axis,deltaM,anchor:axis==='x'?'center':'min'},opts);
+       return label+'已更新 · '+$(key).value+' 米';
+     });
+   });
+@@ -810,7 +787,7 @@ function chooseBlueprint(item){
+   blueprint=item;blueprintDims=dimsFrom(item);
+   placing=true; touchPlacement=matchMedia('(hover: none) and (pointer: coarse)').matches;
+   outline.visible=false;
+-  blueprintRole=item.role;blueprintConstruction=defaultConstruction(item.id,item.role);blueprintConstructionExplicit=false;blueprintAngle=0;blueprintTilt=0;lastPlacement=null;
++  blueprintRole=item.role;blueprintAngle=0;blueprintTilt=0;lastPlacement=null;
+   // Continuous placement: never show or snap to a grid by default.
+   grid.visible=false;
+   canvas.style.cursor='crosshair';
+@@ -834,10 +811,10 @@ function rayAt(e){
+ }
+ function hit(e) {
+   rayAt(e);
+-  const visibleGeometry=manual.geometry,visibleMaterial=manual.material;
+-  if(appearance){manual.geometry=baked.geometry;manual.material=materialFor(baked);}
++  const visibleGeometry=manual.geometry;
++  if(appearance)manual.geometry=baked.geometry;
+   try{return ray.intersectObjects([manual,platform,...city.blockBatches.map(b=>b.mesh)],false)[0];}
+-  finally{manual.geometry=visibleGeometry;manual.material=visibleMaterial;}
++  finally{manual.geometry=visibleGeometry;}
+ }
+ // Derive support exclusively from the foremost real ray hit, its baked
+ // triangle ownership, and the current authoritative VectorPart. No role/label
+@@ -849,21 +826,19 @@ function surfaceFromHit(h){
+   if(h.object!==manual||!baked)return null;
+   const id=baked.memberAt(h);
+   if(!id||!board.has(id))return null;
+-  const record=board.get(id),child=baked.childAt(h);if(!child)return null;
+-  const topY=manualTiltFrame(child.part).topY;
++  const record=board.get(id), topY=manualTiltFrame(record.part).topY;
+   // Confirm the hit triangle itself is a horizontal upper face of that
+   // member. Positions are baked Float32; use source Y for the new base so
+   // adjacent surfaces share the same exact authoritative coordinate.
+   const pos=baked.geometry.attributes.position;
+   if(!closeY(h.point.y,topY)||![h.face.a,h.face.b,h.face.c].every(i=>Number.isInteger(i)&&i>=0&&i<pos.count&&closeY(pos.getY(i),topY)))return null;
+-  return {kind:'member',id,childId:child.childId,version:record.version,generation:record.generation,topY};
++  return {kind:'member',id,version:record.version,generation:record.generation,topY};
+ }
+ function sameSurface(a,b){
+-  return !!a&&!!b&&a.kind===b.kind&&a.id===b.id&&a.childId===b.childId&&a.version===b.version&&a.generation===b.generation&&a.topY===b.topY;
++  return !!a&&!!b&&a.kind===b.kind&&a.id===b.id&&a.version===b.version&&a.generation===b.generation&&a.topY===b.topY;
+ }
+ function makePlacementSpec(x,z,baseY){
+-  const spec={...partSpec(blueprint.label.replace('/','／')+' '+(board.revision+1),x,z,blueprintDims.widthM,blueprintDims.height,blueprintDims.depthM,0,blueprintRole,rad(blueprintAngle)),baseY};
+-  if(blueprintConstruction!=='solid')spec.construction=blueprintConstruction;return spec;
++  return {...partSpec(blueprint.label.replace('/','／')+' '+(board.revision+1),x,z,blueprintDims.widthM,blueprintDims.height,blueprintDims.depthM,0,blueprintRole,rad(blueprintAngle)),baseY};
+ }
+ function blockedReason(h){
+   return h?.object===manual?'请瞄准构件的水平顶面（侧面不可放置）':'须瞄准平台或手建构件的真实水平顶面';
+@@ -877,7 +852,7 @@ function refreshSuggestion(){
+     // The suggestion is advisory only. Fail closed on any changed identity,
+     // shape/material/elevation or revision; no alternate geometry authority.
+     if(!next?.spec||!Number.isFinite(next.spec.yawRad)||!Array.isArray(next.spec.origin)||next.spec.origin.length!==2||!next.spec.origin.every(Number.isFinite))return;
+-    if(['id','role','color','baseY','widthM','height','depthM','construction'].some(k=>next.spec[k]!==raw.spec[k]))return;
++    if(['id','role','color','baseY','widthM','height','depthM'].some(k=>next.spec[k]!==raw.spec[k]))return;
+     if(Math.abs(wrapAngle(deg(next.spec.yawRad)-deg(raw.spec.yawRad)))<1e-7&&Math.hypot(next.spec.origin[0]-raw.spec.origin[0],next.spec.origin[1]-raw.spec.origin[1])<1e-7)return;
+     suggestion=next;
+   }catch{suggestion=null;}
+@@ -934,23 +909,23 @@ function renderPlacement(candidate){
+   const priorRaw=placement?.rawSpec??placement?.spec;
+   if(placement&&candidate.valid===placement.valid&&candidate.revision===placement.revision&&
+       candidate.reason===placement.reason&&(sameSurface(candidate.support,placement.support)||!candidate.support&&!placement.support)&&
+-      placement.tiltRad===tiltRad&&rawSpec.baseY===priorRaw.baseY&&rawSpec.id===priorRaw.id&&rawSpec.role===priorRaw.role&&rawSpec.construction===priorRaw.construction&&rawSpec.yawRad===priorRaw.yawRad&&rawSpec.widthM===priorRaw.widthM&&rawSpec.height===priorRaw.height&&rawSpec.depthM===priorRaw.depthM&&rawSpec.origin.every((v,i)=>v===priorRaw.origin[i])){placementHint(placement);return placement;}
++      placement.tiltRad===tiltRad&&rawSpec.baseY===priorRaw.baseY&&rawSpec.id===priorRaw.id&&rawSpec.role===priorRaw.role&&rawSpec.yawRad===priorRaw.yawRad&&rawSpec.widthM===priorRaw.widthM&&rawSpec.height===priorRaw.height&&rawSpec.depthM===priorRaw.depthM&&rawSpec.origin.every((v,i)=>v===priorRaw.origin[i])){placementHint(placement);return placement;}
+   clearPlacement();
+   try{
+     // This helper and board.create now share the canonical builder. Keep
+     // zero-tilt spec bytes unchanged, with no display-only transform.
+     const prep=tiltRad===0?{spec:rawSpec,part:buildManualPartFromSpec(rawSpec),anchor:[rawSpec.origin[0],rawSpec.baseY,rawSpec.origin[1]]}:prepareTiltPlacement(rawSpec,tiltRad,rawSpec.baseY);
+     const part=prep.part,frame=manualTiltFrame(part);
+-    const bakedPreview=bakeCandidate(part);
++    const bakedPreview=bakeSector([part],{owner:'corner'});
+     bakedPreview.geometry.setAttribute('color',bakedPreview.geometry.attributes.aCol);
+     marker.geometry.dispose();marker.geometry=bakedPreview.geometry;
+     marker.material=candidate.valid?previewGood:previewBad;
+     markerOutline.box.setFromBufferAttribute(marker.geometry.attributes.position);
+     markerOutline.material.color.setHex(candidate.valid?0x78b494:0xf65c55);
+     marker.visible=true; markerOutline.visible=false;drawEdges(part,candidate.valid);
+-    placement={...candidate,spec:prep.spec,rawSpec,part,anchor:prep.anchor,tiltRad,lowestY:frame.lowestY,topY:frame.topY,childCount:bakedPreview.totalChildren};lastPlacement=placement;
++    placement={...candidate,spec:prep.spec,rawSpec,part,anchor:prep.anchor,tiltRad,lowestY:frame.lowestY,topY:frame.topY};lastPlacement=placement;
+     refreshSuggestion();placementHint(placement);return placement;
+-  }catch{clearPlacement();tell('此构法在当前尺寸无法生成，缩小尺寸或选择实体。原件未变。',true);return null;}
++  }catch{clearPlacement();return null;}
+ }
+ // Re-rasterize the same world anchor at its actual elevation, not floorY.
+ // Used by camera/angle/palette changes and the final touch confirmation.
+@@ -1048,13 +1023,12 @@ on(canvas,'pointerleave',e=>{if(cameraMode||rotationOpen||directRotation||direct
+ on(canvas,'pointercancel',e=>{if(cameraMode)return;if(placing&&touchPlacement&&e.pointerType==='touch'){touchId=null;controls.enabled=true;}hover=null;pointer=null;clearPlacement();draw();});
+ on(canvas,'contextmenu',e=>e.preventDefault());
+ function commitPlacement(next){
+-  if(cameraMode||directRotation||directSize||sizePanelState||!next?.valid||revision!==board.revision||head!==board.historyHead||next.revision!==board.revision||constructionOf(next.part)!==blueprintConstruction){tell('红色预览不可放置；请点真实水平顶面。',true);draw();return;}
++  if(cameraMode||directRotation||directSize||sizePanelState||!next?.valid||revision!==board.revision||head!==board.historyHead||next.revision!==board.revision){tell('红色预览不可放置；请点真实水平顶面。',true);draw();return;}
+   const verified=anchoredSupport(next);
+   if(!verified.valid||!sameSurface(next.support,verified.support)){renderPlacement({...next,valid:false,reason:'原顶面已被遮挡或改变，请重新瞄准'});draw();return;}
+   try{
+     if(rotationOpen)closeRotation(true);
+     finishAppearance();
+-    validateCreativeCandidate(next.part,baked);
+     const r=createPartWithOptionalDefaults(board,next.spec,{expectedRevision:next.revision});selected=r.id;
+     clearPlacement();refresh(r.id);placementSound();
+     hover=null;lastPlacement=null;directReset=null;tiltReset=null;sizeReset=null;suggestion=null;adoptedSuggestion=null;updateToolUi();
+@@ -1114,12 +1088,12 @@ export function close() {
+     obj.geometry.dispose();
+     if (obj !== manual) obj.material.dispose(); // manual shares the city-owned static shader
+   }
+-  marker.geometry.dispose(); previewGood.dispose(); previewBad.dispose();creativeGlass.dispose();clearEdges();edgeGeometry.dispose();edgeDark.dispose();edgeBright.dispose();appearanceMesh.geometry.dispose();
++  marker.geometry.dispose(); previewGood.dispose(); previewBad.dispose();clearEdges();edgeGeometry.dispose();edgeDark.dispose();edgeBright.dispose();appearanceMesh.geometry.dispose();
+   light.shadow.dispose();
+   renderer.dispose();
+ }
+ on(window,'pagehide',e=>{if (!e.persisted) close();});
+-export {board,baked,city,camera,manual,renderer,selected,platform,marker as placementGhost,creativeGlass};
++export {board,baked,city,camera,manual,renderer,selected,platform,marker as placementGhost};
+ loadDistrict('11');
+ cancel();
+ size();
+diff --git b/tools/creative_corner/browser_check_material_editor.py a/tools/creative_corner/browser_check_material_editor.py
+deleted file mode 100644
+index 56673ca..0000000
+--- b/tools/creative_corner/browser_check_material_editor.py
++++ /dev/null
+@@ -1,95 +0,0 @@
+-"""Actual standalone browser material family flow. Supply CORNER_HTML, CHROME."""
+-from pathlib import Path
+-from playwright.sync_api import sync_playwright
+-import os, math, json
+-exe=Path(os.environ['CHROME']);html=Path(os.environ['CORNER_HTML']).resolve()
+-out=Path(os.environ.get('EVIDENCE','/tmp/material-editor'));out.mkdir(parents=True,exist_ok=True)
+-cases=[('wood','slats'),('tile','runningBond'),('concrete','precast'),('metal','openFrame'),('glass','glazedFrame')]
+-def near(a,b):return abs(a-b)<1e-6
+-def st(p):return p.evaluate('state()')
+-def click(p,sel,touch=False):
+- if touch:p.locator(sel).tap()
+- else:p.locator(sel).click()
+-def init(b,touch):
+- p=b.new_page(viewport={'width':430 if touch else 1280,'height':900 if touch else 800},device_scale_factor=1,is_mobile=touch,has_touch=touch)
+- errors=[];net=[];p.on('pageerror',lambda e:errors.append(str(e)));p.on('request',lambda r:net.append(r.url) if not r.url.startswith(('file:','data:')) else None)
+- p.route('**/*',lambda r:r.continue_() if r.request.url.startswith(('file:','data:')) else r.abort())
+- p.goto(html.as_uri());p.wait_for_function("document.querySelector('#parts').length===7")
+- p.evaluate("""async()=>{window.m=await import('corner/tools/creative_corner/app.mjs');window.C=await import('corner/tools/creative_corner/creative_material_consumer.mjs');window.T=await import('corner/web/vendor/three/build/three.module.min.js');window.mt=await import('corner/tools/creative_corner/manual_tilt.mjs');
+- window.digest=a=>{let h=2166136261;for(const x of new Uint8Array(a.buffer,a.byteOffset,a.byteLength))h=Math.imul(h^x,16777619);return(h>>>0).toString(16)};
+- window.geo=g=>[...['position','normal','aCol','aUv','aSem'].map(k=>digest(g.attributes[k].array)),digest(g.index.array)];
+- window.single=p=>{let q=C.bakeCreativeParts([p]);try{return{hash:geo(q.geometry),n:q.totalChildren,hasGlass:q.hasGlass}}finally{q.geometry.dispose()}};
+- window.state=()=>{let r=m.board.get(m.selected).part,v=m.getPlacementPreview(),g=m.placementGhost,rot=m.getRotationPreview(),rg=g.parent.getObjectByName('resize_preview');let m0=m.manual.material;return{rev:m.board.revision,n:m.board.list().length,selected:r,construction:C.constructionOf(r),actual:single(r),preview:v,ghost:g.visible?geo(g.geometry):null,rotation:rot,rotGhost:rg.visible?geo(rg.geometry):null,renderChildren:m.baked.counts.get(r.id),renderIdentity:m.manual.geometry===m.baked.geometry,hasGlass:m.baked.hasGlass,glassMaterial:Array.isArray(m0)&&m0[1]===m.creativeGlass&&m0[1].transparent,gl:m.renderer.getContext().getError()}};
+- window.pt=(x,y,z)=>{let q=new T.Vector3(x,y,z).project(m.camera);return[(q.x+1)*innerWidth/2,(1-q.y)*innerHeight/2]};
+- window.ownerOK=()=>{for(let i=0;i<m.baked.geometry.index.count/3;i++){let h={faceIndex:i},p=m.baked.memberAt(h),c=m.baked.childAt(h);if(!p||!c||!m.board.has(p)||c.sourceId!==p)return false;}return true};
+- }""")
+- return p,errors,net
+-def place(p,role,recipe,touch):
+- click(p,'#add',touch);click(p,'[data-role='+role+']',touch)
+- assert p.locator('#construction-select').input_value()==recipe
+- for xyz in [(3.3,.18,-1.4),(3.0,.18,2.2),(2.7,.18,1.9),(-3.0,.18,1.7),(0,.18,3.0)]:
+-  xy=p.evaluate('p=>pt(...p)',xyz)
+-  if not p.evaluate("xy=>document.elementFromPoint(...xy)===document.querySelector('canvas')",xy):continue
+-  (p.touchscreen.tap if touch else p.mouse.move)(*xy)
+-  v=st(p)
+-  if v['preview'] and v['preview']['valid']:break
+- assert v['preview']['valid'] and v['preview']['childCount']>1 and v['preview']['part']['role']==role and v['preview']['part']['meta']['construction']==recipe
+- assert v['ghost']==p.evaluate('single(m.getPlacementPreview().part).hash')
+- if touch:click(p,'#confirm-placement',True)
+- else:p.mouse.click(*xy)
+- # Explicit select tool safely finishes decorative appearance; underlying commit already occurred.
+- click(p,'#select-mode',touch);s=st(p)
+- assert s['n']==v['n']+1 and s['rev']==v['rev']+1 and s['selected']==v['preview']['part'] and s['actual']['hash']==v['ghost'] and s['renderChildren']==v['preview']['childCount'] and s['renderIdentity'] and p.evaluate('ownerOK()') and s['gl']==0
+- if role=='glass':assert s['hasGlass'] and s['glassMaterial']
+- print('PASS',role,'touch' if touch else 'desktop','placement exact',s['renderChildren'],'children',flush=True)
+- return s
+-def resize_rotate_undo(p,orig,touch):
+- if p.locator('#advanced').get_attribute('open') is None:click(p,'#advanced summary',touch)
+- old=orig['selected']['meta']['widthM'];p.locator('#widthM').fill(str(old+.31));p.locator('#widthM').press('Enter')
+- s=st(p);assert s['rev']==orig['rev']+1 and s['selected']['id']==orig['selected']['id'] and near(s['selected']['meta']['widthM'],old+.31) and s['construction']==orig['construction'] and s['renderChildren']>1
+- # Close menu overlay before angle controls.
+- if p.locator('#advanced').get_attribute('open') is not None:click(p,'#advanced summary',touch)
+- click(p,'#rotate',touch);p.locator('#rotation-angle').evaluate("(e)=>{e.value='30';e.dispatchEvent(new Event('input',{bubbles:true}));}")
+- d=st(p);assert d['rotation']['draft'] and d['rotGhost']==p.evaluate('single(m.getRotationPreview().draft).hash') and d['rev']==s['rev']
+- click(p,'#rotation-apply',touch);a=st(p);assert a['rev']==s['rev']+1 and near(a['selected']['yaw'],math.pi/6) and a['actual']['hash']==d['rotGhost']
+- click(p,'#tilt',touch);p.locator('#rotation-angle').evaluate("(e)=>{e.value='-25';e.dispatchEvent(new Event('input',{bubbles:true}));}")
+- d=st(p);assert d['rotation']['draft'] and d['rotGhost']==p.evaluate('single(m.getRotationPreview().draft).hash')
+- click(p,'#rotation-apply',touch);t=st(p);assert t['rev']==a['rev']+1 and t['actual']['hash']==d['rotGhost'] and t['construction']==orig['construction']
+- for expect in [a,s,orig]:
+-  click(p,'#undo',touch);u=st(p);assert u['selected']==expect['selected'] and u['actual']['hash']==expect['actual']['hash']
+- print('PASS',orig['selected']['role'],'touch' if touch else 'desktop','resize/yaw/tilt exact and undo',flush=True)
+-with sync_playwright() as w:
+- b=w.chromium.launch(executable_path=str(exe),headless=True,env={**os.environ,'LD_LIBRARY_PATH':str(exe.parent)},args=['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-background-networking'])
+- for touch in [False,True]:
+-  if os.environ.get('MODE')=='desktop' and touch or os.environ.get('MODE')=='touch' and not touch:continue
+-  p,errors,net=init(b,touch)
+-  if touch:assert p.evaluate("()=>[...document.querySelectorAll('#construction-select,#finish button,#catalog button')].every(e=>{let r=e.getBoundingClientRect();return r.x>=0&&r.right<=innerWidth})")
+-  for role,rec in cases:
+-   if os.environ.get('ONLY') and role!=os.environ['ONLY']:continue
+-   s=place(p,role,rec,touch)
+-   if os.environ.get('CAPTURE')=='1':p.screenshot(path=str(out/(('touch-' if touch else 'desktop-')+role+'.png')),timeout=90000)
+-   if not touch or role in ['metal','glass']:resize_rotate_undo(p,s,touch)
+-   click(p,'#undo',touch);assert st(p)['n']==7
+-  if os.environ.get('EXTRA')=='1':
+-   s=place(p,'metal','openFrame',touch);target=s['selected']['id']
+-   # Find a genuine visible child front center, then select a different parent
+-   # via real editor list and pick the emitted child on the canvas.
+-   xy=p.evaluate('''id=>{const ray=new T.Raycaster();for(const c of m.baked.children.filter(c=>c.sourceId===id)){const f=mt.manualTiltFrame(c.part),q=new T.Vector3(...f.center).addScaledVector(new T.Vector3(...f.axis.z),f.dimensions.depthM/2),xy=pt(...q.toArray());if(document.elementFromPoint(...xy)!==document.querySelector('canvas'))continue;ray.setFromCamera({x:xy[0]*2/innerWidth-1,y:1-xy[1]*2/innerHeight},m.camera);const hit=ray.intersectObjects([m.manual,m.platform,...m.city.blockBatches.map(b=>b.mesh)],false)[0];if(hit?.object===m.manual&&m.baked.memberAt(hit)===id)return xy;}return null;}''',target)
+-   assert xy
+-   if p.locator('#advanced').get_attribute('open') is None:click(p,'#advanced summary',touch)
+-   p.locator('#parts').select_option('corner/柜台');assert st(p)['selected']['id']!='' and st(p)['selected']['id']!=target
+-   click(p,'#advanced summary',touch)
+-   (p.touchscreen.tap if touch else p.mouse.click)(*xy);assert st(p)['selected']['id']==target
+-   # Explicit non-destructive change to solid and undo.
+-   p.locator('#construction-select').select_option('solid');u=st(p);assert u['construction']=='solid' and u['renderChildren']==1 and u['rev']==s['rev']+1
+-   click(p,'#undo',touch);assert st(p)['selected']==s['selected'] and st(p)['actual']['hash']==s['actual']['hash']
+-   # Large running bond is rejected by genuine budget prior to commit.
+-   p.locator('#construction-select').select_option('runningBond');brick=st(p);assert brick['construction']=='runningBond'
+-   click(p,'#advanced summary',touch);p.locator('#widthM').fill('500');p.locator('#widthM').press('Enter');bad=st(p)
+-   assert bad['rev']==brick['rev'] and bad['selected']==brick['selected'] and bad['actual']['hash']==brick['actual']['hash']
+-   assert p.locator('footer').get_attribute('data-level')=='error';click(p,'#advanced summary',touch)
+-   click(p,'#undo',touch);click(p,'#undo',touch);assert st(p)['n']==7
+-   print('PASS actual child click parent selection, explicit variant/undo, oversized no commit',flush=True)
+-  assert not errors and not net,(errors,net)
+-  print('PASS no errors/network', 'touch' if touch else 'desktop',flush=True);p.close()
+- b.close()
+diff --git b/tools/creative_corner/creative_material_consumer.mjs a/tools/creative_corner/creative_material_consumer.mjs
+deleted file mode 100644
+index 332eea3..0000000
+--- b/tools/creative_corner/creative_material_consumer.mjs
++++ /dev/null
+@@ -1,76 +0,0 @@
+-// Editor-only derivative of one canonical source record. No additional ledger
+-// or production collision changes. Parent identity remains the selectable item.
+-import {derivePanelFamily} from './material_panel_family.mjs';
+-import {deriveFramedPanelFamily,MATERIAL_CONSTRUCTION_PRESETS as P} from './framed_panel_family.mjs';
+-import {manualTiltFrame} from './manual_tilt.mjs';
+-import {validateManualPartState} from '../../research/vw_636/manualPartTransaction.mjs';
+-import {bakeSector} from '../../web/tw-buildings/city/bake.mjs';
+-
+-export const CONSTRUCTION_LABELS=Object.freeze({solid:'实体／整板',slats:'木条／竖栏',runningBond:'错缝砌块',precast:'预制板',thinRibs:'薄肋条',openFrame:'透空框架',glazedFrame:'边框＋面板'});
+-export const MAX_PARENT_CHILDREN=256,MAX_BOARD_CHILDREN=1024;
+-export function constructionOf(part){const id=part.meta?.construction??'solid';if(!Object.hasOwn(CONSTRUCTION_LABELS,id))throw Error('UNKNOWN_CONSTRUCTION');return id;}
+-export function defaultConstruction(tool,role){
+-  if(tool!=='wall')return 'solid';
+-  return ({wood:'slats',tile:'runningBond',concrete:'precast',metal:'openFrame',glass:'glazedFrame'})[role]??'solid';
+-}
+-function configFor(part,id){
+-  if(id==='openFrame'||id==='glazedFrame'){
+-    const w=part.meta.widthM,h=part.meta.height,d=part.z[1]-part.z[0],columns=Math.max(1,Math.min(4,Math.round(w/.65))),rows=Math.max(1,Math.min(3,Math.round(h/.75)));
+-    const cell=Math.min(w/columns,h/rows),frameWidthM=Math.min(.055,cell*.19);
+-    const frame=id==='glazedFrame'?{role:'metal',color:0x535c61,depthM:d}:{depthM:Math.min(d,.08)};
+-    const infill=id==='glazedFrame'?{role:part.role,color:part.color,depthM:Math.min(.025,d*.45)}:null;
+-    return {kind:'frame',recipe:{columns,rows,frameWidthM,frame,infill,infillClearanceM:infill?Math.min(.006,cell*.03):0}};
+-  }
+-  return P[id];
+-}
+-// Existing family modules work on upright rectangles. For non-upright source
+-// local XY, derive in its true rectangular basis, then map each real child
+-// polygon back into source-local XY. Z/yaw/origin are unchanged. All children
+-// independently validated/rebaked, never an object transform.
+-export function deriveCreativeParts(part){
+-  const id=constructionOf(part);
+-  if(id==='solid')return [{sourceId:part.id,childId:part.id,part}];
+-  const frame=manualTiltFrame(part),w=frame.dimensions.widthM,h=frame.dimensions.height;
+-  const [a,b,,d]=part.poly,u=[(b[0]-a[0])/w,(b[1]-a[1])/w],v=[(d[0]-a[0])/h,(d[1]-a[1])/h];
+-  const tilted=Math.abs(u[0]-1)>1e-10||Math.abs(u[1])>1e-10||Math.abs(v[0])>1e-10||Math.abs(v[1]-1)>1e-10;
+-  const src=tilted?{...part,poly:[[0,0],[w,0],[w,h],[0,h]],meta:{...part.meta,widthM:w,height:h,baseY:0}}:part;
+-  const config=configFor(part,id);
+-  if(!config)throw Error('UNKNOWN_CONSTRUCTION');
+-  const opts={maxChildren:MAX_PARENT_CHILDREN};
+-  const family=config.kind==='frame'?deriveFramedPanelFamily(src,config.recipe,opts):derivePanelFamily(src,config.recipe,opts);
+-  return family.children.map(c=>{
+-    if(!tilted)return c;
+-    const poly=c.part.poly.map(([x,y])=>[a[0]+x*u[0]+y*v[0],a[1]+x*u[1]+y*v[1]]);
+-    const next={...c.part,poly,meta:{...c.part.meta,baseY:poly[0][1]}};
+-    return {...c,part:validateManualPartState(next,{owner:'creative_tilted_material_child'})};
+-  });
+-}
+-/** Actual geometry and ownership map. Caller owns geometry disposal.
+- * memberAt() returns authored parent ID; childAt() gives exact child and role.
+- * Geometry groups cover every index (no gaps) and use 0=city opaque shader,
+- * 1=creative-only glass alpha material. Only set groups if glass present, to
+- * keep old single-material meshes exact for existing solid geometry.
+- */
+-export function bakeCreativeParts(parts,{owner='corner'}={}){
+-  const children=[],counts=new Map();
+-  for(const part of parts){const c=deriveCreativeParts(part);if(children.length+c.length>MAX_BOARD_CHILDREN)throw Error('CREATIVE_BOARD_CHILD_BUDGET');counts.set(part.id,c.length);children.push(...c);}
+-  const baked=bakeSector(children.map(c=>c.part),{owner}),lookup=new Map(children.map(c=>[c.childId,c]));
+-  const childAt=hit=>lookup.get(baked.memberAt(hit))??null;
+-  const memberAt=hit=>childAt(hit)?.sourceId??null;
+-  const hasGlass=children.some(c=>c.part.role==='glass');
+-  if(hasGlass){
+-    const g=baked.geometry;g.clearGroups();let start=0,last=-1;
+-    for(let t=0;t<g.drawRange.count/3;t++){
+-      const group=childAt({faceIndex:t})?.part.role==='glass'?1:0;
+-      if(group!==last){if(last!==-1)g.addGroup(start,t*3-start,last);start=t*3;last=group;}
+-    }
+-    if(last!==-1)g.addGroup(start,g.drawRange.count-start,last);
+-  }
+-  baked.geometry.setAttribute('color',baked.geometry.attributes.aCol);
+-  return {...baked,memberAt,childAt,children,counts,hasGlass,totalChildren:children.length};
+-}
+-export function validateCreativeCandidate(part,currentBake){
+-  const count=deriveCreativeParts(part).length;
+-  if(currentBake&&currentBake.totalChildren-(currentBake.counts.get(part.id)??0)+count>MAX_BOARD_CHILDREN)throw Error('CREATIVE_BOARD_CHILD_BUDGET');
+-  return count;
+-}
+diff --git b/tools/creative_corner/creative_material_consumer.test.mjs a/tools/creative_corner/creative_material_consumer.test.mjs
+deleted file mode 100644
+index f49de7e..0000000
+--- b/tools/creative_corner/creative_material_consumer.test.mjs
++++ /dev/null
+@@ -1,54 +0,0 @@
+-import assert from 'node:assert/strict';
+-import {test} from 'node:test';
+-import {registerHooks} from 'node:module';
+-const three=new URL('../../web/vendor/three/build/three.module.min.js',import.meta.url).href;
+-registerHooks({resolve(specifier,context,next){if(specifier==='three')return {url:three,shortCircuit:true};return next(specifier,context);}});
+-const T=await import('three');
+-const {ManualPartTransactionPort,buildManualPartFromSpec}=await import('../../research/vw_636/manualPartTransaction.mjs');
+-const {manualTiltFrame,prepareTiltPlacement,tiltExistingPart}=await import('./manual_tilt.mjs');
+-const {deriveCreativeParts,bakeCreativeParts,validateCreativeCandidate,constructionOf,defaultConstruction}=await import('./creative_material_consumer.mjs');
+-const {bakeSector}=await import('../../web/tw-buildings/city/bake.mjs');
+-const inputs=[['wood','slats'],['tile','runningBond'],['concrete','precast'],['metal','openFrame'],['glass','glazedFrame']];
+-const spec=(id,role,construction,extra={})=>({id:'test/'+id,origin:[1.2,-.8],baseY:.18,widthM:2.3,height:1.7,depthM:.19,yawRad:.43,role,color:0xa09c90,...(construction==='solid'?{}:{construction}),...extra});
+-function buf(g){return ['position','normal','aCol','aUv','aSem','index'].map(k=>Array.from(k==='index'?g.index.array:g.attributes[k].array));}
+-function near(a,b){assert.ok(Math.abs(a-b)<1e-6,JSON.stringify([a,b]));}
+-test('all five real construction recipes share preview/commit geometry and parent/child ownership; alternating material independently selected',()=>{
+- const b=new ManualPartTransactionPort('test');
+- for(const [role,id] of inputs){
+-  const s=spec(role,role,id),part=buildManualPartFromSpec(s),a=bakeCreativeParts([part]);
+-  assert.ok(a.totalChildren>1);assert.equal(b.revision,b.list().length);assert.equal(defaultConstruction('wall',role),id);assert.equal(defaultConstruction('post',role),'solid');
+-  const rec=b.create(s,{expectedRevision:b.revision}),c=bakeCreativeParts([rec.part]);assert.deepEqual(rec.part,part);assert.deepEqual(buf(a.geometry),buf(c.geometry));
+-  for(let i=0;i<c.geometry.index.count/3;i++){assert.equal(c.memberAt({faceIndex:i}),rec.id);assert.ok(c.childAt({faceIndex:i}).childId);}
+-  assert.equal(c.hasGlass,role==='glass');if(c.hasGlass){assert.equal(c.geometry.groups.reduce((n,g)=>n+g.count,0),c.geometry.drawRange.count);assert.ok(c.geometry.groups.some(g=>g.materialIndex===1));}
+-  a.geometry.dispose();c.geometry.dispose();
+- }
+- const all=bakeCreativeParts(b.list().map(r=>r.part));assert.equal(all.counts.size,5);assert.ok(all.hasGlass);all.geometry.dispose();
+-});
+-test('true tilted children stay within parent local source basis: yaw+±tilt, source and dimensions preserved, resize and undo',()=>{
+- for(const [role,id] of inputs)for(const tilt of [Math.PI/6,-Math.PI/2]){
+- const b=new ManualPartTransactionPort('test'),p=prepareTiltPlacement(spec('a',role,id),tilt,.18),before=bakeCreativeParts([p.part]);
+- const rec=b.create(p.spec,{expectedRevision:0}),f=manualTiltFrame(rec.part),a=rec.part.poly[0],raw=rec.part.poly;
+- const ux=[(raw[1][0]-a[0])/f.dimensions.widthM,(raw[1][1]-a[1])/f.dimensions.widthM],uy=[(raw[3][0]-a[0])/f.dimensions.height,(raw[3][1]-a[1])/f.dimensions.height];
+- for(const child of before.children)for(const [x,y] of child.part.poly){const dx=x-a[0],dy=y-a[1],u=dx*ux[0]+dy*ux[1],v=dx*uy[0]+dy*uy[1];assert.ok(u>=-1e-6&&u<=f.dimensions.widthM+1e-6&&v>=-1e-6&&v<=f.dimensions.height+1e-6);}
+- const actual=bakeCreativeParts([rec.part]);assert.deepEqual(buf(actual.geometry),buf(before.geometry));
+- const d=b.previewResize(rec.id,{axis:'x',deltaM:.3,anchor:'center'},{expectedRevision:b.revision,expectedVersion:rec.version});validateCreativeCandidate(d.part,actual);
+- const edit=d.commit();near(edit.part.meta.widthM,rec.part.meta.widthM+.3);assert.equal(constructionOf(edit.part),id);
+- b.undo({expectedRevision:b.revision,expectedHead:b.historyHead});assert.deepEqual(b.get(rec.id).part,rec.part);
+- before.geometry.dispose();actual.geometry.dispose();
+- }
+-});
+-test('one explicit recipe edit is one revision and undo; legacy solid six buffers exact; glass group child picking',()=>{
+- const b=new ManualPartTransactionPort('test'),rec=b.create(spec('a','wood','solid')),x=bakeCreativeParts([rec.part]),y=bakeSector([rec.part]);
+- assert.deepEqual(buf(x.geometry),buf(y.geometry));assert.equal(x.hasGlass,false);
+- const d=b.previewControlledEdit(rec.id,{op:'construction',expectedRevision:b.revision,expectedVersion:rec.version,transform:p=>({...p,meta:{...p.meta,construction:'slats'}})});
+- validateCreativeCandidate(d.part,x);d.commit();assert.equal(b.revision,2);assert.equal(constructionOf(b.get(rec.id).part),'slats');b.undo({expectedRevision:b.revision,expectedHead:b.historyHead});assert.deepEqual(b.get(rec.id).part,rec.part);
+- x.geometry.dispose();y.geometry.dispose();
+- const glass=buildManualPartFromSpec(spec('g','glass','glazedFrame')),g=bakeCreativeParts([glass]),opaque=new T.MeshBasicMaterial(),alpha=new T.MeshBasicMaterial({transparent:true,opacity:.3}),mesh=new T.Mesh(g.geometry,[opaque,alpha]);
+- const child=g.children.find(c=>c.fragment==='infill'),p=child.part;const lx=(p.poly[0][0]+p.poly[2][0])/2,ly=(p.poly[0][1]+p.poly[2][1])/2,c=Math.cos(p.yaw),s=Math.sin(p.yaw),front=p.z[1];
+- const start=new T.Vector3(p.origin[0]+c*lx+s*(front+2),ly,p.origin[1]-s*lx+c*(front+2)),ray=new T.Raycaster(start,new T.Vector3(-s,0,-c)),hit=ray.intersectObject(mesh)[0];assert.ok(hit);assert.equal(g.memberAt(hit),glass.id);assert.equal(g.childAt(hit).part.role,'glass');g.geometry.dispose();opaque.dispose();alpha.dispose();
+-});
+-test('invalid recipes/oversized geometry fail before transaction, source no mutation',()=>{
+- const b=new ManualPartTransactionPort('test');assert.throws(()=>buildManualPartFromSpec({...spec('a','wood','solid'),construction:'invalid id'}));
+- assert.throws(()=>deriveCreativeParts(buildManualPartFromSpec(spec('a','wood','mystery'))),/UNKNOWN/);
+- const p=buildManualPartFromSpec(spec('b','tile','runningBond',{widthM:100,height:100}));assert.throws(()=>validateCreativeCandidate(p,null),/BUDGET/);assert.equal(b.revision,0);
+-});
+diff --git b/tools/creative_corner/framed_panel_family.mjs a/tools/creative_corner/framed_panel_family.mjs
+deleted file mode 100644
+index f99608e..0000000
+--- b/tools/creative_corner/framed_panel_family.mjs
++++ /dev/null
+@@ -1,92 +0,0 @@
+-// Generic segmented panel + optional infill. Not a role-specific constructor.
+-// Every child is a genuine rectangle prism through the existing canonical
+-// vector validator and city bakeSector. Board/source remain immutable.
+-import {derivePanelFamily,bakePanelFamily} from './material_panel_family.mjs';
+-import {bakeSector} from '../../web/tw-buildings/city/bake.mjs';
+-import {validateManualPartState} from '../../research/vw_636/manualPartTransaction.mjs';
+-import {deepFreezeClone} from '../../research/vw_633_635_r5/manualVectorPartPort.mjs';
+-
+-const MAX_CHILDREN=4096,EPS=1e-9;
+-const finite=n=>typeof n==='number'&&Number.isFinite(n);
+-const rectangle=(x0,x1,y0,y1)=>[[x0,y0],[x1,y0],[x1,y1],[x0,y1]];
+-function object(v,allowed,label){
+-  if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).some(k=>!allowed.includes(k)))throw Error('INVALID_FRAME_'+label);
+-}
+-function finish(v,source,defaultDepth,label){
+-  object(v,['role','color','depthM'],label);
+-  const role=v.role??source.role,color=v.color??source.color,depthM=v.depthM??defaultDepth;
+-  const depth=source.z[1]-source.z[0];
+-  if(typeof role!=='string'||!role||!Number.isInteger(color)||color<0||color>0xffffff||!finite(depthM)||!(depthM>0&&depthM<=depth+EPS))throw Error('INVALID_FRAME_'+label);
+-  return {role,color,depthM:Math.min(depthM,depth)};
+-}
+-/**
+- * Frame/cell geometry is independent of material:
+- * rows/columns fit the real source rectangle exactly; optional gaps separate
+- * cells. Four disjoint strips lie within each cell. Infill, if supplied, is
+- * independently colored/role-tagged/thick, inset from the strips by clearance.
+- * Local z is centered within source thickness; no volume overlap or overhang.
+- * This supports open metal frames, glazing, wooden lattice, framed opaque
+- * infill, etc. Does not imply transparency in production shader.
+- */
+-export function deriveFramedPanelFamily(source,recipe,{maxChildren=512}={}){
+-  object(recipe,['columns','rows','frameWidthM','gapXM','gapYM','frame','infill','infillClearanceM'],'RECIPE');
+-  const {columns,rows,frameWidthM}=recipe;
+-  if(!Number.isInteger(maxChildren)||maxChildren<1||maxChildren>MAX_CHILDREN||!Number.isInteger(columns)||columns<1||!Number.isInteger(rows)||rows<1)throw Error('INVALID_FRAME_BUDGET');
+-  if(columns>maxChildren||rows>maxChildren||columns*rows*(recipe.infill==null?4:5)>maxChildren)throw Error('FRAME_CHILD_BUDGET_EXCEEDED');
+-  const gx=recipe.gapXM??0,gy=recipe.gapYM??0,clearance=recipe.infillClearanceM??0;
+-  if(!finite(frameWidthM)||!(frameWidthM>0)||![gx,gy,clearance].every(v=>finite(v)&&v>=0)||recipe.infill==null&&clearance!==0)throw Error('INVALID_FRAME_DIMENSIONS');
+-  // Reuse base module's actual rectangle boundaries and canonical validation.
+-  const initial=derivePanelFamily(source,{unitWidthM:'span',unitHeightM:'span',gapXM:0,gapYM:0,staggerFraction:0},{maxChildren:1});
+-  const src=initial.source,whole=initial.children[0];
+-  const width=whole.x1-whole.x0,height=whole.y1-whole.y0,depth=src.z[1]-src.z[0];
+-  const w=(width-(columns-1)*gx)/columns,h=(height-(rows-1)*gy)/rows;
+-  if(!(w>2*frameWidthM&&h>2*frameWidthM)||recipe.infill!=null&&(!(w>2*(frameWidthM+clearance))||!(h>2*(frameWidthM+clearance))))throw Error('FRAME_APERTURE_COLLAPSE');
+-  const frame=finish(recipe.frame??{},src,depth,'FRAME_FINISH');
+-  const infill=recipe.infill==null?null:finish(recipe.infill,src,depth,'INFILL_FINISH');
+-  const cells=derivePanelFamily(src,{unitWidthM:w,unitHeightM:h,gapXM:gx,gapYM:gy,staggerFraction:0},{maxChildren:Math.max(columns*rows,1)});
+-  if(cells.children.length!==columns*rows)throw Error('FRAME_CELL_COUNT_MISMATCH');
+-  const zCenter=(src.z[0]+src.z[1])/2,children=[];
+-  function emit(cell,fragment,bounds,surface){
+-    const [x0,x1,y0,y1]=bounds;
+-    if(!(x1-x0>EPS&&y1-y0>EPS))throw Error('FRAME_COMPONENT_COLLAPSE');
+-    const id=src.id+'/derived/framed/r'+cell.row+'c'+cell.col+'/'+fragment;
+-    const part={...src,id,role:surface.role,color:surface.color,poly:rectangle(x0,x1,y0,y1),
+-      z:[zCenter-surface.depthM/2,zCenter+surface.depthM/2],
+-      meta:{...src.meta,widthM:x1-x0,height:y1-y0,depthM:surface.depthM,baseY:y0,yawRad:src.yaw,origin:[...src.origin]}};
+-    const validated=validateManualPartState(part,{owner:'material_framed_component'});
+-    children.push({sourceId:src.id,childId:id,fragment,row:cell.row,col:cell.col,x0,x1,y0,y1,part:validated});
+-  }
+-  for(const c of cells.children){
+-    const {x0,x1,y0,y1}=c,m=frameWidthM,l=x0+m,r=x1-m,b=y0+m,t=y1-m;
+-    emit(c,'left',[x0,l,y0,y1],frame);emit(c,'right',[r,x1,y0,y1],frame);
+-    emit(c,'bottom',[l,r,y0,b],frame);emit(c,'top',[l,r,t,y1],frame);
+-    if(infill)emit(c,'infill',[l+clearance,r-clearance,b+clearance,t-clearance],infill);
+-  }
+-  return deepFreezeClone({sourceId:src.id,source:src,recipe:{columns,rows,frameWidthM,gapXM:gx,gapYM:gy,frame,infill,infillClearanceM:clearance},children,
+-    budget:{maxChildren,childCount:children.length,triangleCount:children.length*12}});
+-}
+-export function bakeFramedPanelFamily(source,recipe,options={}){
+-  const family=deriveFramedPanelFamily(source,recipe,options);
+-  const baked=bakeSector(family.children.map(c=>c.part),{owner:'creative_framed_panel'});
+-  const map=new Map(family.children.map(c=>[c.childId,c]));
+-  if(baked.geometry.index.count!==family.budget.triangleCount*3){baked.geometry.dispose();throw Error('FRAME_TRIANGLE_MISMATCH');}
+-  function memberAt(hit){const child=map.get(baked.memberAt(hit));return child?{sourceId:family.sourceId,childId:child.childId,row:child.row,col:child.col,fragment:child.fragment}:null;}
+-  return {family,baked,geometry:baked.geometry,memberAt};
+-}
+-// Optional presets are only parameters. Any canonical role can use any
+-// recipe. A metal/wood/glass selection does NOT automatically pick shape.
+-export const MATERIAL_CONSTRUCTION_PRESETS=deepFreezeClone({
+-  slats:{kind:'panel',recipe:{unitWidthM:.14,unitHeightM:'span',gapXM:.16,gapYM:0,staggerFraction:0}},
+-  runningBond:{kind:'panel',recipe:{unitWidthM:.45,unitHeightM:.22,gapXM:.025,gapYM:.02,staggerFraction:.5}},
+-  precast:{kind:'panel',recipe:{unitWidthM:1.1,unitHeightM:.8,gapXM:.025,gapYM:.02,staggerFraction:0}},
+-  solid:{kind:'panel',recipe:{unitWidthM:'span',unitHeightM:'span',gapXM:0,gapYM:0,staggerFraction:0}},
+-  thinRibs:{kind:'panel',recipe:{unitWidthM:.07,unitHeightM:'span',gapXM:.2,gapYM:0,staggerFraction:0}},
+-  openFrame:{kind:'frame',recipe:{columns:4,rows:2,frameWidthM:.05,frame:{},infill:null}},
+-  glazedFrame:{kind:'frame',recipe:{columns:4,rows:2,frameWidthM:.055,frame:{role:'metal',color:0x535c61},infill:{role:'glass',color:0x90bfd2,depthM:.025},infillClearanceM:.006}},
+-});
+-export function bakeMaterialConstruction(source,config,options={}){
+-  object(config,['kind','recipe'],'CONSTRUCTION_CONFIG');
+-  if(config.kind==='panel')return bakePanelFamily(source,config.recipe,options);
+-  if(config.kind==='frame')return bakeFramedPanelFamily(source,config.recipe,options);
+-  throw Error('UNKNOWN_MATERIAL_CONSTRUCTION_KIND');
+-}
+diff --git b/tools/creative_corner/framed_panel_family.test.mjs a/tools/creative_corner/framed_panel_family.test.mjs
+deleted file mode 100644
+index b3036b4..0000000
+--- b/tools/creative_corner/framed_panel_family.test.mjs
++++ /dev/null
+@@ -1,76 +0,0 @@
+-import assert from 'node:assert/strict';
+-import {test} from 'node:test';
+-import {registerHooks} from 'node:module';
+-const three=new URL('../../web/vendor/three/build/three.module.min.js',import.meta.url).href;
+-registerHooks({resolve(specifier,context,next){if(specifier==='three')return {url:three,shortCircuit:true};return next(specifier,context);}});
+-const T=await import('three');
+-const {ManualPartTransactionPort}=await import('../../research/vw_636/manualPartTransaction.mjs');
+-const {deriveFramedPanelFamily,bakeFramedPanelFamily,bakeMaterialConstruction,MATERIAL_CONSTRUCTION_PRESETS:P}=await import('./framed_panel_family.mjs');
+-const board=()=>new ManualPartTransactionPort('test');
+-const spec=(id,extra={})=>({id:'test/'+id,origin:[3.1,-1.3],baseY:.42,widthM:3.7,height:1.62,depthM:.16,yawRad:Math.PI/6,role:'metal',color:0x626b70,...extra});
+-const equal=(a,b)=>assert.ok(Math.abs(a-b)<1e-6,JSON.stringify([a,b]));
+-function world(p,x,y,z){const c=Math.cos(p.yaw),s=Math.sin(p.yaw);return new T.Vector3(p.origin[0]+c*x+s*z,y,p.origin[1]-s*x+c*z);}
+-function rayHit(mesh,p,x,y){
+- const a=world(p,x,y,p.z[1]+2),b=world(p,x,y,p.z[1]),r=new T.Raycaster(a,b.sub(a).normalize());return r.intersectObject(mesh,false)[0]??null;
+-}
+-function verify(result,source,count){
+- const f=result.family;assert.equal(f.children.length,count);assert.equal(f.budget.triangleCount,count*12);assert.equal(result.geometry.index.count,count*36);
+- assert.equal(new Set(f.children.map(c=>c.childId)).size,count);
+- for(const c of f.children){assert.equal(c.sourceId,source.id);assert.equal(c.part.id,c.childId);assert.equal(c.part.yaw,source.yaw);assert.deepEqual(c.part.origin,source.origin);assert.ok(c.part.z[0]>=source.z[0]-1e-9&&c.part.z[1]<=source.z[1]+1e-9);}
+- for(let i=0;i<count;i++)for(let j=i+1;j<count;j++){const a=f.children[i],b=f.children[j];assert.ok(Math.min(a.x1,b.x1)-Math.max(a.x0,b.x0)<=1e-9||Math.min(a.y1,b.y1)-Math.max(a.y0,b.y0)<=1e-9,'positive XY overlap');}
+- const owned=new Map();for(let i=0;i<result.geometry.index.count/3;i++){const owner=result.memberAt({faceIndex:i});assert.ok(owner);assert.equal(owner.sourceId,source.id);owned.set(owner.childId,(owned.get(owner.childId)??0)+1);}
+- assert.equal(owned.size,count);assert.ok([...owned.values()].every(v=>v===12));
+-}
+-test('open metal cross frames: rotated real holes, disjoint true strips, variable source/strip depth',()=>{
+- const b=board(),source=b.create(spec('frame')).part,original=JSON.stringify(b.list());
+- const rec={columns:3,rows:2,frameWidthM:.085,gapXM:.02,gapYM:.012,frame:{depthM:.07},infill:null},r=bakeFramedPanelFamily(source,rec);verify(r,source,24);
+- const mat=new T.MeshBasicMaterial(),mesh=new T.Mesh(r.geometry,mat),first=r.family.children[0];
+- const x0=source.poly[0][0],y0=source.poly[0][1],w=(source.meta.widthM-2*.02)/3,h=(source.meta.height-.012)/2;
+- assert.ok(rayHit(mesh,source,x0+.04,y0+h/2));assert.equal(rayHit(mesh,source,x0+w/2,y0+h/2),null);
+- equal(first.part.meta.depthM,.07);equal(first.part.z[0],-.035);equal(first.part.z[1],.035);
+- equal(Math.min(...r.family.children.map(c=>c.x0)),source.poly[0][0]);equal(Math.max(...r.family.children.map(c=>c.x1)),source.poly[2][0]);
+- equal(Math.min(...r.family.children.map(c=>c.y0)),source.poly[0][1]);equal(Math.max(...r.family.children.map(c=>c.y1)),source.poly[2][1]);
+- assert.equal(JSON.stringify(b.list()),original);assert.equal(b.revision,1);assert.deepEqual(r.family,deriveFramedPanelFamily(source,rec));
+- mat.dispose();r.geometry.dispose();
+-});
+-test('glass: separate metal and glass children, independent thickness and actual clearance gap rays',()=>{
+- const b=board(),source=b.create(spec('window',{role:'glass',color:0x9bc6d2,widthM:2.75,height:1.73,depthM:.22,yawRad:-.42})).part;
+- const rec={columns:2,rows:2,frameWidthM:.08,frame:{role:'metal',color:0x4c595e,depthM:.18},infill:{role:'glass',color:0x9bc6d2,depthM:.025},infillClearanceM:.01},r=bakeFramedPanelFamily(source,rec);verify(r,source,20);
+- const panes=r.family.children.filter(c=>c.fragment==='infill'),frames=r.family.children.filter(c=>c.fragment!=='infill');
+- assert.equal(panes.length,4);assert.equal(frames.length,16);assert.ok(panes.every(c=>c.part.role==='glass'));assert.ok(frames.every(c=>c.part.role==='metal'));
+- panes.forEach(c=>equal(c.part.meta.depthM,.025));frames.forEach(c=>equal(c.part.meta.depthM,.18));
+- const mat=new T.MeshBasicMaterial(),mesh=new T.Mesh(r.geometry,mat),p=panes[0],left=frames[0];
+- const y=(p.y0+p.y1)/2;
+- assert.equal(r.memberAt(rayHit(mesh,source,(p.x0+p.x1)/2,y)).fragment,'infill');
+- assert.equal(r.memberAt(rayHit(mesh,source,(left.x0+left.x1)/2,y)).fragment,'left');
+- assert.equal(rayHit(mesh,source,left.x1+.005,y),null);
+- // The renderer can alpha-blend the panes; geometric ray ownership remains
+- // solid pane geometry and NO physical/transparency claim is made here.
+- mat.dispose();r.geometry.dispose();
+-});
+-test('concrete precast/solid, metal solid/ribs and wood/brick still chosen by data, not role',()=>{
+- const b=board();
+- for(const [id,role,preset,expected] of [
+- ['concrete','concrete',P.precast,null],['solid','concrete',P.solid,1],['metal','metal',P.solid,1],['ribs','metal',P.thinRibs,null],
+- ['wood','wood',P.slats,null],['brick','tile',P.runningBond,null],['wood-brick','wood',P.runningBond,null]
+- ]){
+- const source=b.create(spec(id,{role,depthM:.34,widthM:3.1,height:1.66,yawRad:.23})).part,r=bakeMaterialConstruction(source,preset);
+- verify(r,source,expected??r.family.children.length);
+- assert.ok(r.family.children.every(c=>c.part.role===role));assert.ok(expected===1||r.family.children.length>1);
+- r.geometry.dispose();
+- }
+-});
+-test('negative bounds, unknown fields, excessive budget, illegal thickness, invalid cell and aperture',()=>{
+- const b=board(),source=b.create(spec('bad')).part,base={columns:2,rows:2,frameWidthM:.07,frame:{},infill:null};
+- for(const rec of [{...base,columns:0},{...base,rows:1.5},{...base,columns:10000,rows:10000},{...base,frameWidthM:0},{...base,frameWidthM:NaN},{...base,frameWidthM:1},{...base,gapXM:-.1},{...base,gapYM:100},{...base,frame:{depthM:1}},{...base,frame:{role:'wrong'}},{...base,infill:{depthM:0}},{...base,infill:{color:Infinity}},{...base,infillClearanceM:.1},{...base,infill:{},infillClearanceM:1},{...base,unknown:1}])assert.throws(()=>deriveFramedPanelFamily(source,rec));
+- assert.throws(()=>deriveFramedPanelFamily(source,base,{maxChildren:15}),/BUDGET/);
+- assert.throws(()=>deriveFramedPanelFamily(source,base,{maxChildren:5000}),/BUDGET/);
+- assert.throws(()=>bakeMaterialConstruction(source,{kind:'unknown',recipe:{}},{}),/UNKNOWN/);
+- assert.equal(b.boardRevision??b.revision,1);
+-});
+-test('min-anchored actual local bounds, different width/height/thickness, yaw, and recipe same frame for any role',()=>{
+- const b=board(),r=b.create(spec('woodframe',{role:'wood',widthM:1.11,height:2.13,depthM:.04,yawRad:1.09}));
+- b.resize(r.id,{axis:'x',deltaM:.2,anchor:'min'},{expectedRevision:b.revision,expectedVersion:r.version});
+- const p=b.get(r.id).part,result=bakeFramedPanelFamily(p,{columns:2,rows:3,frameWidthM:.04,frame:{depthM:.02},infill:{role:'tile',depthM:.01},infillClearanceM:0});
+- verify(result,p,30);equal(Math.min(...result.family.children.map(c=>c.x0)),p.poly[0][0]);equal(Math.max(...result.family.children.map(c=>c.x1)),p.poly[2][0]);assert.ok(result.family.children.some(c=>c.part.role==='wood')&&result.family.children.some(c=>c.part.role==='tile'));result.geometry.dispose();
+-});
+diff --git b/tools/creative_corner/index.html a/tools/creative_corner/index.html
+index c7113e6..cff4368 100644
+--- b/tools/creative_corner/index.html
++++ a/tools/creative_corner/index.html
+@@ -112,8 +112,6 @@ body:has(#material-note:not([hidden])) #selection{bottom:181px}body:has(#materia
+ #selected-rotation-tools svg{width:19px;height:19px}
+ #selected-rotation-tools output{min-width:22px;font-variant-numeric:tabular-nums}
+ @media(max-width:380px){#selected-rotation-tools button{gap:3px;padding:4px 6px;font-size:10px}}
+-#construction-select{height:33px;padding:3px 5px;max-width:112px;font-size:11px;background:#fffdf5}.construction-label{font-size:10px;white-space:nowrap;color:#625e50}
+-@media(max-width:560px){#tools .utility-row{gap:3px;flex-wrap:nowrap}#construction-select{max-width:94px;padding:2px;font-size:10px}.construction-label{display:none}#tools .label-tool{min-width:35px;padding:2px 3px}}
+ </style>
+ <script type="importmap">{"imports":{"three":"../../web/vendor/three/build/three.module.min.js"}}</script>
+ </head>
+@@ -141,8 +139,8 @@ body:has(#material-note:not([hidden])) #selection{bottom:181px}body:has(#materia
+ <div class="sep"></div><button id="undo" class="tool" disabled title="撤销" aria-label="撤销"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5-5 5 5 5M4 10h10a6 6 0 0 1 6 6v2"/></svg><span>撤销</span></button>
+ </div>
+ <div class="tool-row"><span class="row-label">材质</span><div id="finish" role="group" aria-label="构件材质"></div></div>
+-<div class="tool-row utility-row"><label class="construction-label" for="construction-select">构法</label><select id="construction-select" aria-label="构法"></select><button id="rotate" class="tool label-tool" aria-pressed="false" title="旋转构件" aria-label="旋转构件"><svg viewBox="0 0 24 24"><path d="M5 11a7 7 0 1 1 2 6M3 6v5h5M11 12h4v4h-4z"/></svg><small>水平</small></button><button id="tilt" class="tool label-tool" aria-pressed="false" title="局部纵面倾斜" aria-label="局部纵面倾斜"><svg viewBox="0 0 24 24"><path d="M4 20 20 8M6 16 3 19 6 22M18 12l3-3-3-3M12 3v6"/></svg><small>倾斜</small></button><button id="camera-tool" hidden class="tool label-tool" aria-pressed="false" title="转动视角" aria-label="转动视角"><svg viewBox="0 0 24 24"><path d="M3 7h4l2-2h6l2 2h4v12H3z"/><circle cx="12" cy="13" r="4"/></svg><small>转视角</small></button><button id="suggest-mode" class="tool label-tool" hidden aria-pressed="true" aria-label="切换几何建议"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z"/></svg><small>建议开</small></button></div>
+-<div id="material-note" hidden>玻璃：创作透视预览，非物理折射</div>
++<div class="tool-row utility-row"><button id="rotate" class="tool label-tool" aria-pressed="false" title="旋转构件" aria-label="旋转构件"><svg viewBox="0 0 24 24"><path d="M5 11a7 7 0 1 1 2 6M3 6v5h5M11 12h4v4h-4z"/></svg><small>水平</small></button><button id="tilt" class="tool label-tool" aria-pressed="false" title="局部纵面倾斜" aria-label="局部纵面倾斜"><svg viewBox="0 0 24 24"><path d="M4 20 20 8M6 16 3 19 6 22M18 12l3-3-3-3M12 3v6"/></svg><small>倾斜</small></button><button id="camera-tool" hidden class="tool label-tool" aria-pressed="false" title="转动视角" aria-label="转动视角"><svg viewBox="0 0 24 24"><path d="M3 7h4l2-2h6l2 2h4v12H3z"/><circle cx="12" cy="13" r="4"/></svg><small>转视角</small></button><button id="suggest-mode" class="tool label-tool" hidden aria-pressed="true" aria-label="切换几何建议"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z"/></svg><small>建议开</small></button></div>
++<div id="material-note" hidden>玻璃：当前仅表面效果，不透视</div>
+ </div>
+ <div id="touch-actions" hidden><button id="cancel-placement">取消</button><button id="confirm-placement" disabled>✓ 建造</button></div>
+ <div id="rotation-panel" hidden><div class="rotation-header"><strong id="rotation-kind-label">水平旋转</strong><output id="angle-readout">0°</output></div><div id="tilt-limit-note" hidden>局部纵面倾斜；另一轴翻滚暂不支持</div><button id="rotate-minus" aria-label="向左旋转15度">−15°</button><input id="rotation-angle" type="range" min="-180" max="180" step="1" value="0" aria-label="旋转角度"><button id="rotate-plus" aria-label="向右旋转15度">+15°</button><div class="rotation-actions"><button id="rotation-cancel">取消</button><button id="rotation-apply">应用旋转</button></div></div><div id="preview-size-panel" hidden><strong>虚影尺寸（米）</strong><label>宽度 <input id="preview-input-widthM" inputmode="decimal" autocomplete="off"></label><label>高度 <input id="preview-input-height" inputmode="decimal" autocomplete="off"></label><label>厚度 <input id="preview-input-depthM" inputmode="decimal" autocomplete="off"></label><div class="rotation-actions"><button id="preview-size-cancel">取消</button><button id="preview-size-apply">保留尺寸</button></div></div><footer role="status" aria-live="polite">正在生成街景…</footer>
+diff --git b/tools/creative_corner/material_panel_family.mjs a/tools/creative_corner/material_panel_family.mjs
+deleted file mode 100644
+index 56da313..0000000
+--- b/tools/creative_corner/material_panel_family.mjs
++++ /dev/null
+@@ -1,111 +0,0 @@
+-// Material-driven geometry experiment: canonical source rectangle -> independently
+-// baked rectangular components. Pure derivative, not a transaction, collider, or LOD.
+-import {bakeSector} from '../../web/tw-buildings/city/bake.mjs';
+-import {validateManualPartState} from '../../research/vw_636/manualPartTransaction.mjs';
+-import {deepFreezeClone} from '../../research/vw_633_635_r5/manualVectorPartPort.mjs';
+-
+-const MAX_CHILDREN=4096, EPS=1e-9;
+-const finite=v=>typeof v==='number'&&Number.isFinite(v);
+-const pair=v=>Array.isArray(v)&&v.length===2&&v.every(finite);
+-const equal=(a,b)=>Math.abs(a-b)<=EPS*Math.max(1,Math.abs(a),Math.abs(b));
+-const rectangle=(x0,x1,y0,y1)=>[[x0,y0],[x1,y0],[x1,y1],[x0,y1]];
+-function sourceRect(source){
+-  if(!source||typeof source.id!=='string'||!source.id||!Array.isArray(source.poly)||source.poly.length!==4||!source.poly.every(pair)||!pair(source.z)||!(source.z[1]>source.z[0]))throw Error('INVALID_PANEL_SOURCE');
+-  const [x0,y0]=source.poly[0],[x1,y1]=source.poly[2],shape=rectangle(x0,x1,y0,y1);
+-  if(!(x1>x0&&y1>y0)||!source.poly.every((p,i)=>p.every((v,k)=>equal(v,shape[i][k]))))throw Error('PANEL_REQUIRES_UPRIGHT_RECTANGLE');
+-  // Reuse actual source/geometry validation: rejects nonfinite world data,
+-  // unrecognized role, invalid volume and Float32 collapsed coordinates.
+-  const panel=validateManualPartState(source,{owner:'material_panel_source'});
+-  return {source:panel,x0,x1,y0,y1,width:x1-x0,height:y1-y0,depth:panel.z[1]-panel.z[0]};
+-}
+-function unit(value,extent,label){
+-  if(value==='span')return extent;
+-  if(!finite(value)||value<=0||value>500)throw Error('INVALID_PANEL_UNIT:'+label);
+-  return value;
+-}
+-function gap(value,label){
+-  if(!finite(value)||value<0||value>500)throw Error('INVALID_PANEL_GAP:'+label);
+-  return value;
+-}
+-function openingRect(value,r){
+-  if(value===undefined||value===null)return null;
+-  if(!value||!['x0','x1','y0','y1'].every(k=>finite(value[k]))||!(value.x1>value.x0&&value.y1>value.y0)||value.x0<r.x0||value.x1>r.x1||value.y0<r.y0||value.y1>r.y1)throw Error('INVALID_PANEL_OPENING');
+-  return {x0:value.x0,x1:value.x1,y0:value.y0,y1:value.y1};
+-}
+-// Subtract an optional genuine local rectangle from each unit (not a Boolean
+-// solids engine): left/right strips across full height; then bottom/top in
+-// intersecting width. Pieces are disjoint and boundary clipping deterministic.
+-function clipOpening(r,o){
+-  if(!o||o.x0>=r.x1||o.x1<=r.x0||o.y0>=r.y1||o.y1<=r.y0)return [{...r,fragment:'whole'}];
+-  const x0=Math.max(r.x0,o.x0),x1=Math.min(r.x1,o.x1),y0=Math.max(r.y0,o.y0),y1=Math.min(r.y1,o.y1);
+-  return [
+-    {...r,x1:x0,fragment:'left'}, {...r,x0:x1,fragment:'right'},
+-    {...r,x0,x1,y1:y0,fragment:'bottom'}, {...r,x0,x1,y0:y1,fragment:'top'}
+-  ].filter(k=>k.x1-k.x0>EPS&&k.y1-k.y0>EPS);
+-}
+-/**
+- * Pure family derivation from a real upright canonical rectangle. World yaw
+- * and arbitrary local bounds respected; material and thickness inherited.
+- * Options are shape recipes, not implicit role rules:
+- * - unitWidthM/HeightM: positive metres or 'span' (full panel dimension)
+- * - gapXM/YM: nonnegative metre gaps
+- * - staggerFraction: [0,1), alternating odd rows offset by fraction of x pitch
+- * - opening: optional local rectangle fully contained within source bounds
+- * All IDs are derived locally and stable for the same record/recipe. Budget
+- * applies before child baking. No new identity authority or board writes.
+- */
+-export function derivePanelFamily(source,recipe,{maxChildren=512}={}){
+-  if(!recipe||typeof recipe!=='object'||Array.isArray(recipe)||!Number.isInteger(maxChildren)||maxChildren<1||maxChildren>MAX_CHILDREN)throw Error('INVALID_PANEL_BUDGET');
+-  const allowed=['unitWidthM','unitHeightM','gapXM','gapYM','staggerFraction','opening'];
+-  if(Object.keys(recipe).some(k=>!allowed.includes(k)))throw Error('UNKNOWN_PANEL_RECIPE_FIELD');
+-  const r=sourceRect(source),w=unit(recipe.unitWidthM,r.width,'width'),h=unit(recipe.unitHeightM,r.height,'height');
+-  const gx=gap(recipe.gapXM??0,'x'),gy=gap(recipe.gapYM??0,'y'),stagger=recipe.staggerFraction??0;
+-  if(!finite(stagger)||stagger<0||stagger>=1)throw Error('INVALID_PANEL_STAGGER');
+-  const px=w+gx,py=h+gy,opening=openingRect(recipe.opening,r);
+-  if(!(px>0&&py>0&&finite(px)&&finite(py)))throw Error('INVALID_PANEL_PITCH');
+-  const rows=Math.ceil(r.height/py),cols=Math.ceil(r.width/px)+1;
+-  if(!Number.isSafeInteger(rows)||!Number.isSafeInteger(cols)||rows>maxChildren||cols>maxChildren+1||rows*cols>maxChildren*2+2)throw Error('PANEL_CHILD_BUDGET_EXCEEDED');
+-  const pieces=[];
+-  for(let row=0;row<rows;row++){
+-    const y0=r.y0+row*py,y1=Math.min(r.y1,y0+h);
+-    if(y1-y0<=EPS)continue;
+-    const shift=row%2?stagger*px:0;
+-    const count=Math.ceil((r.width+shift)/px);
+-    for(let col=0;col<count;col++){
+-      const rawX=r.x0-shift+col*px,x0=Math.max(r.x0,rawX),x1=Math.min(r.x1,rawX+w);
+-      if(x1-x0<=EPS)continue;
+-      for(const piece of clipOpening({x0,x1,y0,y1},opening)){
+-        if(pieces.length>=maxChildren)throw Error('PANEL_CHILD_BUDGET_EXCEEDED');
+-        pieces.push({...piece,row,col,leftClipped:x0>rawX+EPS,rightClipped:x1<rawX+w-EPS,topClipped:y1<y0+h-EPS});
+-      }
+-    }
+-  }
+-  // An empty result can be an intentionally empty permitted opening/large
+-  // gaps, but must not masquerade as valid visible/colliding geometry.
+-  if(!pieces.length)throw Error('EMPTY_PANEL_FAMILY');
+-  const children=pieces.map(p=>{
+-    const id=r.source.id+'/derived/panel/r'+p.row+'c'+p.col+'/'+p.fragment;
+-    const part={...r.source,id,poly:rectangle(p.x0,p.x1,p.y0,p.y1),z:[...r.source.z],
+-      meta:{...r.source.meta,widthM:p.x1-p.x0,height:p.y1-p.y0,depthM:r.depth,baseY:p.y0,yawRad:r.source.yaw,origin:[...r.source.origin]}};
+-    // Existing source validator also proves nondegenerate baked Float32 12
+-    // triangles; no silently collapsed sliver or invented min wall size.
+-    const child=validateManualPartState(part,{owner:'material_panel_child'});
+-    return {sourceId:r.source.id,childId:id,...p,part:child};
+-  });
+-  return deepFreezeClone({sourceId:r.source.id,source:r.source,recipe:{unitWidthM:w,unitHeightM:h,gapXM:gx,gapYM:gy,staggerFraction:stagger,opening},children,budget:{maxChildren,childCount:children.length,triangleCount:children.length*12}});
+-}
+-
+-/** Actual existing city baker, not a fake render path. Caller owns geometry
+- * disposal. Per triangle preserves true child ownership + parent source ID.
+- */
+-export function bakePanelFamily(source,recipe,options={}){
+-  const family=derivePanelFamily(source,recipe,options);
+-  const baked=bakeSector(family.children.map(c=>c.part),{owner:'creative_material_panel'});
+-  const lookup=new Map(family.children.map(c=>[c.childId,c]));
+-  if(baked.geometry.index.count!==family.budget.triangleCount*3){baked.geometry.dispose();throw Error('PANEL_TRIANGLE_MISMATCH');}
+-  function memberAt(hit){
+-    const childId=baked.memberAt(hit),child=lookup.get(childId);
+-    return child?{sourceId:family.sourceId,childId,row:child.row,col:child.col,fragment:child.fragment}:null;
+-  }
+-  return {family,baked,geometry:baked.geometry,memberAt};
+-}
+diff --git b/tools/creative_corner/material_panel_family.test.mjs a/tools/creative_corner/material_panel_family.test.mjs
+deleted file mode 100644
+index ee3d62b..0000000
+--- b/tools/creative_corner/material_panel_family.test.mjs
++++ /dev/null
+@@ -1,95 +0,0 @@
+-import assert from 'node:assert/strict';
+-import {test} from 'node:test';
+-import {registerHooks} from 'node:module';
+-const three=new URL('../../web/vendor/three/build/three.module.min.js',import.meta.url).href;
+-registerHooks({resolve(specifier,context,next){if(specifier==='three')return {url:three,shortCircuit:true};return next(specifier,context);}});
+-const T=await import('three');
+-const {ManualPartTransactionPort}=await import('../../research/vw_636/manualPartTransaction.mjs');
+-const {bakeSector}=await import('../../web/tw-buildings/city/bake.mjs');
+-const {derivePanelFamily,bakePanelFamily}=await import('./material_panel_family.mjs');
+-const board=()=>new ManualPartTransactionPort('test');
+-const spec=(id,extra={})=>({id:'test/'+id,origin:[1.3,-2.2],baseY:.18,widthM:2.1,height:1.37,depthM:.18,yawRad:0,role:'wood',color:0xbe8957,...extra});
+-const bars={unitWidthM:.12,unitHeightM:'span',gapXM:.18,gapYM:0,staggerFraction:0};
+-const bricks={unitWidthM:.4,unitHeightM:.2,gapXM:.015,gapYM:.015,staggerFraction:.5};
+-const eq=(a,b,tol=1e-6)=>assert.ok(Math.abs(a-b)<tol,JSON.stringify([a,b]));
+-function world(p,x,y,z){const c=Math.cos(p.yaw),s=Math.sin(p.yaw);return new T.Vector3(p.origin[0]+c*x+s*z,y,p.origin[1]-s*x+c*z);}
+-function rayHit(mesh,p,x,y){
+- const a=world(p,x,y,p.z[1]+2),b=world(p,x,y,p.z[1]),r=new T.Raycaster(a,b.sub(a).normalize());
+- return r.intersectObject(mesh,false)[0]??null;
+-}
+-function checkFamily(source,family){
+- const ids=new Set(family.children.map(c=>c.childId));assert.equal(ids.size,family.children.length);
+- for(const c of family.children){assert.equal(c.part.id,c.childId);assert.equal(c.sourceId,source.id);assert.equal(c.part.role,source.role);assert.deepEqual(c.part.origin,source.origin);assert.equal(c.part.yaw,source.yaw);assert.deepEqual(c.part.z,source.z);
+- assert.ok(c.x0>=source.poly[0][0]-1e-9&&c.x1<=source.poly[2][0]+1e-9&&c.y0>=source.poly[0][1]-1e-9&&c.y1<=source.poly[2][1]+1e-9);}
+- assert.equal(family.budget.triangleCount,family.children.length*12);
+- for(let i=0;i<family.children.length;i++)for(let j=i+1;j<family.children.length;j++){const a=family.children[i],b=family.children[j];assert.ok(Math.min(a.x1,b.x1)-Math.max(a.x0,b.x0)<=1e-9||Math.min(a.y1,b.y1)-Math.max(a.y0,b.y0)<=1e-9,'overlap');}
+-}
+-test('real visible wood slats with ray-through gaps, yaw 0 and 30°, source stays exact',()=>{
+- for(const yaw of [0,Math.PI/6]){
+- const b=board(),record=b.create(spec('wood',{yawRad:yaw})),p=record.part,snapshot=JSON.stringify(b.list());
+- const result=bakePanelFamily(p,bars);checkFamily(p,result.family);
+- assert.equal(result.family.children.length,7);assert.equal(result.geometry.index.count,7*36);
+- assert.equal(JSON.stringify(b.list()),snapshot);assert.equal(b.revision,1);
+- const mat=new T.MeshBasicMaterial(),mesh=new T.Mesh(result.geometry,mat);
+- const x=p.poly[0][0],y=p.poly[0][1]+.5;
+- const bar=rayHit(mesh,p,x+.06,y),empty=rayHit(mesh,p,x+.20,y);
+- assert.ok(bar);assert.equal(empty,null);
+- assert.equal(result.memberAt(bar).sourceId,p.id);assert.equal(result.memberAt(bar).childId,result.family.children[0].childId);
+- for(let i=0;i<result.geometry.index.count/3;i++){const owner=result.memberAt({faceIndex:i});assert.ok(owner&&owner.sourceId===p.id);}
+- // A conventional solid source has no such gap; this is truly different geometry.
+- const solid=bakeSector([p]),solidMesh=new T.Mesh(solid.geometry,mat);assert.ok(rayHit(solidMesh,p,x+.20,y));
+- solid.geometry.dispose();result.geometry.dispose();mat.dispose();
+- }
+-});
+-test('running-bond independent bricks with half-pitch offset, mortar-gap ray, edge-clipped units',()=>{
+- const b=board(),p=b.create(spec('brick',{role:'tile',color:0xa95c44,widthM:1.31,height:.73,depthM:.28,yawRad:.39})).part;
+- const result=bakePanelFamily(p,bricks),f=result.family;checkFamily(p,f);
+- const rows=Object.groupBy(f.children,c=>c.row),start=p.poly[0][0];
+- eq(rows[0][0].x0,start);eq(rows[0][0].x1,start+.4);
+- eq(rows[1][0].x1,start+.4-(.4+.015)/2);eq(rows[1][1].x0,start+(.4+.015)/2);
+- assert.ok(rows[1][0].leftClipped);assert.ok(rows[0].at(-1).rightClipped);
+- assert.ok(f.children.some(c=>c.topClipped));assert.equal(f.budget.triangleCount,f.children.length*12);
+- const mat=new T.MeshBasicMaterial(),mesh=new T.Mesh(result.geometry,mat),y=p.poly[0][1];
+- assert.ok(rayHit(mesh,p,start+.1,y+.1));assert.equal(rayHit(mesh,p,start+.4075,y+.1),null);
+- assert.equal(rayHit(mesh,p,start+.10,y+.2075),null);
+- assert.ok(rayHit(mesh,p,start+.4075,y+.3)); // odd row occupies former vertical gap
+- const byId=new Map();for(let i=0;i<result.geometry.index.count/3;i++){const owner=result.memberAt({faceIndex:i});assert.ok(owner);byId.set(owner.childId,(byId.get(owner.childId)??0)+1);}
+- assert.equal(byId.size,f.children.length);assert.ok([...byId.values()].every(n=>n===12));
+- mat.dispose();result.geometry.dispose();
+-});
+-test('recipe independent of material, width/depth/height, horizontal bar span and offset local source',()=>{
+- const b=board(),a=b.create(spec('a',{role:'metal',widthM:1.7,height:.8,depthM:.035,yawRad:-.5}));
+- b.resize(a.id,{axis:'x',deltaM:.2,anchor:'min'},{expectedRevision:b.revision,expectedVersion:a.version});
+- const p=b.get(a.id).part,rec={unitWidthM:'span',unitHeightM:.11,gapXM:0,gapYM:.09,staggerFraction:0};
+- const f=derivePanelFamily(p,rec);checkFamily(p,f);assert.equal(f.children.length,4);
+- assert.ok(f.children.every(c=>Math.abs(c.part.meta.widthM-p.meta.widthM)<1e-6&&c.part.role==='metal'));
+- const p2=b.create(spec('b',{role:'wood',widthM:1.7,height:.8,depthM:.61,yawRad:.32})).part;
+- const f2=derivePanelFamily(p2,bricks);checkFamily(p2,f2);assert.ok(f2.children.every(c=>c.part.role==='wood'));
+- assert.deepEqual(f,derivePanelFamily(p,rec));assert.ok(Object.isFrozen(f.children[0].part));
+-});
+-test('generic optional rectangular opening splits intersecting units; no geometry in hole',()=>{
+- const b=board(),p=b.create(spec('cut',{role:'tile',widthM:2.1,height:1.37,yawRad:.28})).part;
+- const opening={x0:-.32,x1:.27,y0:.46,y1:.92},recipe={...bricks,opening},result=bakePanelFamily(p,recipe),f=result.family;
+- checkFamily(p,f);assert.ok(f.children.some(c=>c.fragment!=='whole'));
+- for(const c of f.children)assert.ok(Math.min(c.x1,opening.x1)-Math.max(c.x0,opening.x0)<=1e-9||Math.min(c.y1,opening.y1)-Math.max(c.y0,opening.y0)<=1e-9);
+- const mat=new T.MeshBasicMaterial(),mesh=new T.Mesh(result.geometry,mat);
+- for(const [x,y] of [[0,.65],[-.2,.6],[.2,.85]])assert.equal(rayHit(mesh,p,x,y),null);
+- const child=f.children.find(c=>c.fragment!=='whole');assert.ok(rayHit(mesh,p,(child.x0+child.x1)/2,(child.y0+child.y1)/2));
+- result.geometry.dispose();mat.dispose();
+-});
+-test('bounded illegal inputs/units/gaps/offset/openings/extreme counts reject; no source writes',()=>{
+- const b=board(),p=b.create(spec('a')).part,old=JSON.stringify(b.list());
+- for(const invalid of [{...bars,unitWidthM:0},{...bars,unitHeightM:-.1},{...bars,gapXM:-.01},{...bars,gapYM:NaN},{...bars,staggerFraction:1},{...bars,staggerFraction:-.5},{...bars,unitWidthM:Infinity},{...bars,unitWidthM:'bogus'},{...bars,opening:{x0:-2,x1:.2,y0:.18,y1:.8}},{...bars,opening:{x0:.3,x1:.2,y0:.18,y1:.8}},{...bars,unsupported:1}])assert.throws(()=>derivePanelFamily(p,invalid));
+- assert.throws(()=>derivePanelFamily(p,{...bricks,unitWidthM:.00001,unitHeightM:.00001},{maxChildren:32}),/BUDGET/);
+- assert.throws(()=>derivePanelFamily(p,bars,{maxChildren:0}),/BUDGET/);
+- assert.throws(()=>derivePanelFamily(p,bars,{maxChildren:5000}),/BUDGET/);
+- assert.throws(()=>derivePanelFamily(p,bars,{maxChildren:6}),/BUDGET/);
+- assert.throws(()=>derivePanelFamily(p,{...bars,opening:{x0:p.poly[0][0],x1:p.poly[2][0],y0:p.poly[0][1],y1:p.poly[2][1]}}),/EMPTY/);
+- assert.equal(JSON.stringify(b.list()),old);assert.equal(b.revision,1);
+-});
+-test('upright only rejects true tilted rectangles; canonical Float32 collapse fails rather than fake geometry',()=>{
+- const b=board(),p=b.create(spec('tilted',{tiltRad:.3})).part;
+- assert.throws(()=>derivePanelFamily(p,bars),/UPRIGHT/);
+- const q=b.create(spec('tiny',{origin:[9999,9999],widthM:1,height:1,depthM:.2})).part;
+- assert.throws(()=>derivePanelFamily(q,{unitWidthM:.00001,unitHeightM:'span',gapXM:.3,gapYM:0,staggerFraction:0}),/COLLAPSE|DEGENERATE/);
+-});

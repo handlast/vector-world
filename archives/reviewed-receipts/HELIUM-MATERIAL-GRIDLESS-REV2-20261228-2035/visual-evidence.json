@@ -1,0 +1,53 @@
+[
+  [
+    "/tmp/vw-he-rev2-sol/base-0.png",
+    {
+      "gl": 0,
+      "webgl2": true,
+      "draw": 18,
+      "programs": 8,
+      "camera": [
+        5.2,
+        4.150000000000001,
+        6.449999999999999
+      ],
+      "cityTris": 37476
+    },
+    [],
+    []
+  ],
+  [
+    "/tmp/vw-he-rev2-sol/candidate-1.png",
+    {
+      "gl": 0,
+      "webgl2": true,
+      "draw": 18,
+      "programs": 8,
+      "camera": [
+        5.2,
+        4.150000000000001,
+        6.449999999999999
+      ],
+      "cityTris": 37476
+    },
+    [],
+    []
+  ],
+  [
+    "/tmp/vw-he-rev2-sol/base-2.png",
+    {
+      "gl": 0,
+      "webgl2": true,
+      "draw": 18,
+      "programs": 8,
+      "camera": [
+        5.2,
+        4.150000000000001,
+        6.449999999999999
+      ],
+      "cityTris": 37476
+    },
+    [],
+    []
+  ]
+]

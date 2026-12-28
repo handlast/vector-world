@@ -1,0 +1,249 @@
+From cb18168baa3bf5faceb3b0e9b746195754e2c334 Mon Sep 17 00:00:00 2001
+From: Helium Agent <helium@example.invalid>
+Date: Mon, 28 Dec 2026 11:47:50 +0000
+Subject: [PATCH] VW-621/671 rev2: use effective fSem for faceBasis and block
+ paint albedoOverride
+
+---
+ tests/test_vw_621_671_face_domain.mjs | 148 ++++++++++++++++++++++++--
+ web/tw-buildings/city/bake.mjs        |  13 ++-
+ 2 files changed, 148 insertions(+), 13 deletions(-)
+
+diff --git a/tests/test_vw_621_671_face_domain.mjs b/tests/test_vw_621_671_face_domain.mjs
+index f0a0f83..26119f0 100644
+--- a/tests/test_vw_621_671_face_domain.mjs
++++ b/tests/test_vw_621_671_face_domain.mjs
+@@ -16,6 +16,7 @@ const b = generateBuilding(dist.lots[0], 11);
+ const wall = b.parts.find((p) => p.role === 'concrete' || p.role === 'cladding');
+ assert.ok(wall, 'expected real wall part');
+ 
++// 9 POSITIVE TESTS
+ run('pos_interior_vs_exterior_produce_distinct_buffers_same_geometry', () => {
+   const gInt = bakeSector([{ ...wall, faceDomain: 'interior', semOverride: CITY_SEM.WOOD_ACCENT, albedoOverride: [0.55, 0.35, 0.18] }], { keyColors: b.paletteColors });
+   const gExt = bakeSector([{ ...wall, faceDomain: 'exterior', semOverride: CITY_SEM.WOOD_ACCENT, albedoOverride: [0.55, 0.35, 0.18] }], { keyColors: b.paletteColors });
+@@ -31,35 +32,166 @@ run('pos_interior_vs_exterior_produce_distinct_buffers_same_geometry', () => {
+   }
+   assert.equal(woodVertsInt, wall.poly.length);
+   assert.equal(woodVertsExt, wall.poly.length);
+-  assert.ok(woodVertsInt < sInt.length / 4, 'override must NOT paint all 6 faces');
++  assert.ok(woodVertsInt < sInt.length / 4);
+   gInt.geometry.dispose(); gExt.geometry.dispose();
+ });
+ 
++run('pos_sem_override_wood_matches_native_wood_uv_exact', () => {
++  const base = { id: 'w_uv', role: 'concrete', color: 0x999999, origin: [0, 0], yaw: 0, z: [0, 0.2], poly: [[0, 0], [2, 0], [2, 3], [0, 3]] };
++  const bWood = bakeSector([{ ...base, id: 'w_nat', role: 'wood' }]);
++  const bOv = bakeSector([{ ...base, id: 'w_ov', semOverride: CITY_SEM.WOOD_ACCENT }]);
++  const uvW = Array.from(bWood.geometry.attributes.aUv.array);
++  const uvO = Array.from(bOv.geometry.attributes.aUv.array);
++  assert.equal(uvW.length, uvO.length);
++  const maxDiff = Math.max(...uvW.map((v, i) => Math.abs(v - uvO[i])));
++  assert.equal(maxDiff, 0, `expected exact UV parity, got ${maxDiff}`);
++  bWood.geometry.dispose(); bOv.geometry.dispose();
++});
++
++run('pos_local_uv_sem_override_wood_matches_native_wood_uv_exact', () => {
++  const base = { id: 'wl_uv', role: 'concrete', color: 0x999999, origin: [3.2, -1.5], yaw: 0.4, z: [0, 0.2], poly: [[0, 0], [2, 0], [2, 3], [0, 3]], uvAnchor: 'local' };
++  const bWood = bakeSector([{ ...base, id: 'wl_nat', role: 'wood' }]);
++  const bOv = bakeSector([{ ...base, id: 'wl_ov', semOverride: CITY_SEM.WOOD_ACCENT }]);
++  const uvW = Array.from(bWood.geometry.attributes.aUv.array);
++  const uvO = Array.from(bOv.geometry.attributes.aUv.array);
++  const maxDiff = Math.max(...uvW.map((v, i) => Math.abs(v - uvO[i])));
++  assert.equal(maxDiff, 0);
++  bWood.geometry.dispose(); bOv.geometry.dispose();
++});
++
++run('pos_edge_faces_remain_unmodified_for_interior_only_override', () => {
++  const base = { id: 'e_iso', role: 'concrete', color: 0x999999, origin: [0, 0], yaw: 0, z: [0, 0.2], poly: [[0, 0], [2, 0], [2, 3], [0, 3]] };
++  const gBase = bakeSector([base]);
++  const gInt = bakeSector([{ ...base, faceDomain: 'interior', albedoOverride: [0.2, 0.4, 0.6] }]);
++  const n = gBase.geometry.attributes.normal.array;
++  const cB = gBase.geometry.attributes.aCol.array;
++  const cI = gInt.geometry.attributes.aCol.array;
++  let edgeChecked = 0;
++  for (let i = 0; i < n.length; i += 3) {
++    if (Math.abs(n[i + 2]) < 0.5) {
++      assert.equal(cI[i], cB[i]);
++      assert.equal(cI[i + 1], cB[i + 1]);
++      assert.equal(cI[i + 2], cB[i + 2]);
++      edgeChecked++;
++    }
++  }
++  assert.ok(edgeChecked > 0);
++  gBase.geometry.dispose(); gInt.geometry.dispose();
++});
++
+ run('pos_road_paint_unchanged_without_override', () => {
+   const paintPart = { id: 'cw_test', role: 'paint', color: 0xffffff, poly: [[0,0],[1,0],[1,1],[0,1]], z: [0, 0.02], origin: [0, 0], yaw: 0 };
+   const g = bakeSector([paintPart]);
++  assert.ok(g.geometry.attributes.position.count > 0);
++  g.geometry.dispose();
++});
++
++run('pos_road_paint_same_sem_override_allowed', () => {
++  const paintPart = { id: 'cw_same', role: 'paint', color: 0xffffff, poly: [[0,0],[1,0],[1,1],[0,1]], z: [0, 0.02], origin: [0, 0], yaw: 0, semOverride: CITY_SEM.PAINT };
++  const g = bakeSector([paintPart]);
+   assert.equal(g.geometry.attributes.aSem.array[0], CITY_SEM.PAINT);
+   g.geometry.dispose();
+ });
+ 
++run('pos_real_opening_center_has_zero_triangles_after_finish_override', () => {
++  // Wall [0..4] x [0..3] with opening [1.5..2.5] x [0.8..2.2] represented as 4 non-overlapping strips
++  const strips = [
++    { id: 's_l', role: 'concrete', color: 0x999999, origin: [0,0], yaw: 0, z: [0, 0.2], poly: [[0,0],[1.5,0],[1.5,3],[0,3]], faceDomain: 'exterior', semOverride: CITY_SEM.WOOD_ACCENT },
++    { id: 's_r', role: 'concrete', color: 0x999999, origin: [0,0], yaw: 0, z: [0, 0.2], poly: [[2.5,0],[4,0],[4,3],[2.5,3]], faceDomain: 'exterior', semOverride: CITY_SEM.WOOD_ACCENT },
++    { id: 's_b', role: 'concrete', color: 0x999999, origin: [0,0], yaw: 0, z: [0, 0.2], poly: [[1.5,0],[2.5,0],[2.5,0.8],[1.5,0.8]], faceDomain: 'exterior', semOverride: CITY_SEM.WOOD_ACCENT },
++    { id: 's_t', role: 'concrete', color: 0x999999, origin: [0,0], yaw: 0, z: [0, 0.2], poly: [[1.5,2.2],[2.5,2.2],[2.5,3],[1.5,3]], faceDomain: 'exterior', semOverride: CITY_SEM.WOOD_ACCENT },
++  ];
++  const g = bakeSector(strips);
++  const pos = g.geometry.attributes.position.array;
++  const idx = g.geometry.index.array;
++  const px = 2.0, py = 1.5;
++  let hits = 0;
++  for (let i = 0; i < idx.length; i += 3) {
++    const i0 = idx[i]*3, i1 = idx[i+1]*3, i2 = idx[i+2]*3;
++    const minX = Math.min(pos[i0], pos[i1], pos[i2]);
++    const maxX = Math.max(pos[i0], pos[i1], pos[i2]);
++    const minY = Math.min(pos[i0+1], pos[i1+1], pos[i2+1]);
++    const maxY = Math.max(pos[i0+1], pos[i1+1], pos[i2+1]);
++    if (px > minX + 1e-6 && px < maxX - 1e-6 && py > minY + 1e-6 && py < maxY - 1e-6) hits++;
++  }
++  assert.equal(hits, 0, 'opening center must remain unobstructed after finish override');
++  g.geometry.dispose();
++});
++
++run('pos_all_domain_applies_override_to_every_vertex', () => {
++  const base = { id: 'all_d', role: 'concrete', color: 0x999999, origin: [0,0], yaw: 0, z: [0, 0.2], poly: [[0,0],[2,0],[2,3],[0,3]], faceDomain: 'all', albedoOverride: [0.3, 0.3, 0.3] };
++  const g = bakeSector([base]);
++  const col = g.geometry.attributes.aCol.array;
++  for (let i = 0; i < col.length; i++) assert.ok(Math.abs(col[i] - 0.3) < 1e-6);
++  g.geometry.dispose();
++});
++
++run('pos_valid_albedo_boundaries_zero_and_one_accepted', () => {
++  const p0 = { id: 'z0', role: 'concrete', color: 0x999999, origin: [0,0], yaw: 0, z: [0, 0.2], poly: [[0,0],[1,0],[1,1],[0,1]], albedoOverride: [0, 0, 0] };
++  const p1 = { ...p0, id: 'z1', albedoOverride: [1, 1, 1] };
++  const g = bakeSector([p0, p1]);
++  assert.ok(g.geometry.attributes.aCol.count > 0);
++  g.geometry.dispose();
++});
++
++// 13 NEGATIVE TESTS
++run('neg_historical_road_paint_albedo_override_forbidden', () => {
++  const paintPart = { id: 'cw_bad_alb', role: 'paint', color: 0xffffff, poly: [[0,0],[1,0],[1,1],[0,1]], z: [0, 0.02], origin: [0, 0], yaw: 0, albedoOverride: [1, 0, 0] };
++  assert.throws(() => bakeSector([paintPart]), /FORBIDDEN_ROAD_PAINT_OVERRIDE/);
++});
++
++run('neg_historical_road_paint_albedo_override_white_still_forbidden', () => {
++  const paintPart = { id: 'cw_bad_alb2', role: 'paint', color: 0xffffff, poly: [[0,0],[1,0],[1,1],[0,1]], z: [0, 0.02], origin: [0, 0], yaw: 0, albedoOverride: [1, 1, 1] };
++  assert.throws(() => bakeSector([paintPart]), /FORBIDDEN_ROAD_PAINT_OVERRIDE/);
++});
++
++run('neg_road_paint_sem_override_forbidden', () => {
++  const paintPart = { id: 'cw_bad_sem', role: 'paint', color: 0xffffff, poly: [[0,0],[1,0],[1,1],[0,1]], z: [0, 0.02], origin: [0, 0], yaw: 0, semOverride: CITY_SEM.WOOD_ACCENT };
++  assert.throws(() => bakeSector([paintPart]), /FORBIDDEN_ROAD_PAINT_OVERRIDE/);
++});
++
+ run('neg_sem_override_999_rejected', () => {
+   assert.throws(() => bakeSector([{ ...wall, semOverride: 999 }], { keyColors: b.paletteColors }), /INVALID_SEM_OVERRIDE/);
+ });
++
+ run('neg_sem_override_float_rejected', () => {
+   assert.throws(() => bakeSector([{ ...wall, semOverride: 1.5 }], { keyColors: b.paletteColors }), /INVALID_SEM_OVERRIDE/);
+ });
++
++run('neg_sem_override_negative_rejected', () => {
++  assert.throws(() => bakeSector([{ ...wall, semOverride: -1 }], { keyColors: b.paletteColors }), /INVALID_SEM_OVERRIDE/);
++});
++
++run('neg_sem_override_nan_rejected', () => {
++  assert.throws(() => bakeSector([{ ...wall, semOverride: NaN }], { keyColors: b.paletteColors }), /INVALID_SEM_OVERRIDE/);
++});
++
+ run('neg_albedo_override_out_of_range_rejected', () => {
+-  assert.throws(() => bakeSector([{ ...wall, albedoOverride: [-2, 2, 999] }], { keyColors: b.paletteColors }), /INVALID_ALBEDO_OVERRIDE/);
++  assert.throws(() => bakeSector([{ ...wall, albedoOverride: [1.5, 0.2, 0.2] }], { keyColors: b.paletteColors }), /INVALID_ALBEDO_OVERRIDE/);
+ });
++
++run('neg_albedo_override_negative_rejected', () => {
++  assert.throws(() => bakeSector([{ ...wall, albedoOverride: [-0.01, 0.2, 0.2] }], { keyColors: b.paletteColors }), /INVALID_ALBEDO_OVERRIDE/);
++});
++
+ run('neg_albedo_override_nan_rejected', () => {
+-  assert.throws(() => bakeSector([{ ...wall, albedoOverride: [NaN, 0.5, 0.5] }], { keyColors: b.paletteColors }), /INVALID_ALBEDO_OVERRIDE/);
++  assert.throws(() => bakeSector([{ ...wall, albedoOverride: [NaN, 0.2, 0.2] }], { keyColors: b.paletteColors }), /INVALID_ALBEDO_OVERRIDE/);
+ });
++
++run('neg_albedo_override_wrong_length_rejected', () => {
++  assert.throws(() => bakeSector([{ ...wall, albedoOverride: [0.2, 0.2] }], { keyColors: b.paletteColors }), /INVALID_ALBEDO_OVERRIDE/);
++});
++
+ run('neg_invalid_face_domain_rejected', () => {
+-  assert.throws(() => bakeSector([{ ...wall, faceDomain: 'middle' }], { keyColors: b.paletteColors }), /INVALID_FACE_DOMAIN/);
++  assert.throws(() => bakeSector([{ ...wall, faceDomain: 'roof' }], { keyColors: b.paletteColors }), /INVALID_FACE_DOMAIN/);
+ });
+-run('neg_road_paint_override_forbidden', () => {
+-  const paintPart = { id: 'cw_test', role: 'paint', color: 0xffffff, poly: [[0,0],[1,0],[1,1],[0,1]], z: [0, 0.02], origin: [0, 0], yaw: 0, semOverride: CITY_SEM.CONCRETE };
+-  assert.throws(() => bakeSector([paintPart]), /FORBIDDEN_ROAD_PAINT_OVERRIDE/);
++
++run('neg_invalid_face_domain_case_rejected', () => {
++  assert.throws(() => bakeSector([{ ...wall, faceDomain: 'INTERIOR' }], { keyColors: b.paletteColors }), /INVALID_FACE_DOMAIN/);
+ });
+ 
+-console.log(JSON.stringify({ task: 'VW-621-671', passed: results.length, results }, null, 2));
++console.log(JSON.stringify({
++  task: 'VW-621-671',
++  passed: results.length,
++  results,
++}, null, 2));
+diff --git a/web/tw-buildings/city/bake.mjs b/web/tw-buildings/city/bake.mjs
+index 05a5579..8a6d40d 100644
+--- a/web/tw-buildings/city/bake.mjs
++++ b/web/tw-buildings/city/bake.mjs
+@@ -79,6 +79,9 @@ export function bakeSector(parts, { keyColors = null, owner = 'sector' } = {}) {
+       if (!Array.isArray(p.albedoOverride) || p.albedoOverride.length !== 3 || !p.albedoOverride.every((c) => typeof c === 'number' && Number.isFinite(c) && c >= 0 && c <= 1)) {
+         throw new Error('INVALID_ALBEDO_OVERRIDE');
+       }
++      if (p.role === 'paint') {
++        throw new Error('FORBIDDEN_ROAD_PAINT_OVERRIDE');
++      }
+     }
+     const alb = urbanAlbedoFor(p.role, p.color, key);
+     const seed01 = p.seedVal !== null && p.seedVal !== undefined ? p.seedVal : unit(p.id);
+@@ -93,7 +96,10 @@ export function bakeSector(parts, { keyColors = null, owner = 'sector' } = {}) {
+       const nn = cross(e, f), len = Math.hypot(nn[0], nn[1], nn[2]);
+       if (len < 1e-8) return;
+       const nv = [nn[0] / len, nn[1] / len, nn[2] / len];
+-      const [U, V] = faceBasis(nv, s, pts);
++      const applyOv = faceDomain === 'all' || faceDomain === domainTag;
++      const fSem = (applyOv && hasSemOv) ? p.semOverride : s;
++      const fAlb = (applyOv && hasAlbOv) ? p.albedoOverride : alb;
++      const [U, V] = faceBasis(nv, fSem, pts);
+       const base = vcount;
+       const lN = [co * nv[0] - si * nv[2], nv[1], si * nv[0] + co * nv[2]];
+       const localPts = uvAnchor === 'local'
+@@ -102,20 +108,17 @@ export function bakeSector(parts, { keyColors = null, owner = 'sector' } = {}) {
+             return [co * dx - si * dz, dy, si * dx + co * dz];
+           })
+         : null;
+-      const [lU, lV] = uvAnchor === 'local' ? faceBasis(lN, s, localPts) : [U, V];
++      const [lU, lV] = uvAnchor === 'local' ? faceBasis(lN, fSem, localPts) : [U, V];
+       for (let pi = 0; pi < pts.length; pi++) {
+         const pt = pts[pi];
+         pos.push(pt[0], pt[1], pt[2]);
+         nor.push(nv[0], nv[1], nv[2]);
+-        const applyOv = faceDomain === 'all' || faceDomain === domainTag;
+-        const fAlb = (applyOv && hasAlbOv) ? p.albedoOverride : alb;
+         col.push(fAlb[0], fAlb[1], fAlb[2]);
+         if (uvAnchor === 'local') {
+           uv.push(dot(localPts[pi], lU), dot(localPts[pi], lV));
+         } else {
+           uv.push(dot(pt, U), dot(pt, V));
+         }
+-        const fSem = ((faceDomain === 'all' || faceDomain === domainTag) && hasSemOv) ? p.semOverride : s;
+         sem.push(fSem, seed01, emis, room);
+         for (let i = 0; i < 3; i++) {
+           if (pt[i] < aabb.lo[i]) aabb.lo[i] = pt[i];
+-- 
+2.39.5
+

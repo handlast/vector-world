@@ -1,0 +1,118 @@
+{
+  "task": "VW-431-434",
+  "gpuStatus": "WAIT_INPUT",
+  "note": "Pre-existing smoothstep(2.2,.2,wp.y) untouched outside this patch scope; tie smoothstep fixed.",
+  "passed": 22,
+  "results": [
+    {
+      "name": "pos_all_four_material_fns_present_in_compiled_fs",
+      "status": "PASS",
+      "ms": 15.45
+    },
+    {
+      "name": "pos_concrete_tie_uses_valid_ascending_smoothstep_and_inverted_weight",
+      "status": "PASS",
+      "ms": 0.055
+    },
+    {
+      "name": "pos_tie_falloff_curve_monotonically_decreases_from_center",
+      "status": "PASS",
+      "ms": 0.132
+    },
+    {
+      "name": "pos_wood_has_directional_ring_board_and_footprint_fade",
+      "status": "PASS",
+      "ms": 0.028
+    },
+    {
+      "name": "pos_cladding_separates_mortar_vs_tile_roughness_and_spec",
+      "status": "PASS",
+      "ms": 0.023
+    },
+    {
+      "name": "pos_metal_adds_brushed_rough_spec_variance",
+      "status": "PASS",
+      "ms": 0.016
+    },
+    {
+      "name": "pos_uniform_albedo_cpu_rough_spec_divergence_near_mid_far",
+      "status": "PASS",
+      "ms": 0.079
+    },
+    {
+      "name": "pos_road_paint_and_glass_shader_sections_preserved",
+      "status": "PASS",
+      "ms": 0.031
+    },
+    {
+      "name": "pos_glsl_brace_balance_in_compiled_fs",
+      "status": "PASS",
+      "ms": 6.85
+    },
+    {
+      "name": "neg_historical_reversed_smoothstep_removed_from_disk_source",
+      "status": "PASS",
+      "ms": 0.06
+    },
+    {
+      "name": "neg_concrete_contains_no_reversed_smoothstep_tie_pattern",
+      "status": "PASS",
+      "ms": 0.077
+    },
+    {
+      "name": "neg_wood_contains_no_reversed_smoothstep_args",
+      "status": "PASS",
+      "ms": 0.145
+    },
+    {
+      "name": "neg_cladding_contains_no_reversed_smoothstep_args",
+      "status": "PASS",
+      "ms": 0.045
+    },
+    {
+      "name": "neg_metal_contains_no_reversed_smoothstep_args",
+      "status": "PASS",
+      "ms": 0.091
+    },
+    {
+      "name": "neg_reversed_smoothstep_oracle_throws_on_invalid_edge_order",
+      "status": "PASS",
+      "ms": 0.426
+    },
+    {
+      "name": "neg_equal_edge_smoothstep_oracle_throws",
+      "status": "PASS",
+      "ms": 0.043
+    },
+    {
+      "name": "neg_no_external_texture_fetch_introduced",
+      "status": "PASS",
+      "ms": 0.054
+    },
+    {
+      "name": "neg_no_hardcoded_flat_roughness_left_on_four_core_mats",
+      "status": "PASS",
+      "ms": 0.032
+    },
+    {
+      "name": "neg_no_unclamped_roughness_outside_unit_interval_in_cpu_eval",
+      "status": "PASS",
+      "ms": 0.039
+    },
+    {
+      "name": "neg_unknown_material_fn_rejected",
+      "status": "PASS",
+      "ms": 0.1
+    },
+    {
+      "name": "neg_no_negative_tie_weight_beyond_radius",
+      "status": "PASS",
+      "ms": 0.069
+    },
+    {
+      "name": "neg_gpu_pixel_verification_not_falsely_claimed",
+      "status": "PASS",
+      "ms": 0.013
+    }
+  ]
+}

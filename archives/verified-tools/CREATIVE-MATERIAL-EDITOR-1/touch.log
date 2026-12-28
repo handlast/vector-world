@@ -1,0 +1,10 @@
+PASS wood touch placement exact 6 children
+PASS tile touch placement exact 36 children
+PASS concrete touch placement exact 6 children
+PASS metal touch placement exact 24 children
+PASS metal touch resize/yaw/tilt exact and undo
+PASS glass touch placement exact 30 children
+PASS glass touch resize/yaw/tilt exact and undo
+PASS metal touch placement exact 24 children
+PASS actual child click parent selection, explicit variant/undo, oversized no commit
+PASS no errors/network touch

@@ -1,0 +1,116 @@
+{
+  "task": "VW-621-671",
+  "passed": 22,
+  "results": [
+    {
+      "name": "pos_interior_vs_exterior_produce_distinct_buffers_same_geometry",
+      "status": "PASS",
+      "ms": 11.988
+    },
+    {
+      "name": "pos_sem_override_wood_matches_native_wood_uv_exact",
+      "status": "PASS",
+      "ms": 1.007
+    },
+    {
+      "name": "pos_local_uv_sem_override_wood_matches_native_wood_uv_exact",
+      "status": "PASS",
+      "ms": 1.067
+    },
+    {
+      "name": "pos_edge_faces_remain_unmodified_for_interior_only_override",
+      "status": "PASS",
+      "ms": 4.009
+    },
+    {
+      "name": "pos_road_paint_unchanged_without_override",
+      "status": "PASS",
+      "ms": 0.404
+    },
+    {
+      "name": "pos_road_paint_same_sem_override_allowed",
+      "status": "PASS",
+      "ms": 0.298
+    },
+    {
+      "name": "pos_real_opening_center_has_zero_triangles_after_finish_override",
+      "status": "PASS",
+      "ms": 0.791
+    },
+    {
+      "name": "pos_all_domain_applies_override_to_every_vertex",
+      "status": "PASS",
+      "ms": 0.296
+    },
+    {
+      "name": "pos_valid_albedo_boundaries_zero_and_one_accepted",
+      "status": "PASS",
+      "ms": 0.316
+    },
+    {
+      "name": "neg_historical_road_paint_albedo_override_forbidden",
+      "status": "PASS",
+      "ms": 0.701
+    },
+    {
+      "name": "neg_historical_road_paint_albedo_override_white_still_forbidden",
+      "status": "PASS",
+      "ms": 0.123
+    },
+    {
+      "name": "neg_road_paint_sem_override_forbidden",
+      "status": "PASS",
+      "ms": 0.108
+    },
+    {
+      "name": "neg_sem_override_999_rejected",
+      "status": "PASS",
+      "ms": 0.151
+    },
+    {
+      "name": "neg_sem_override_float_rejected",
+      "status": "PASS",
+      "ms": 0.235
+    },
+    {
+      "name": "neg_sem_override_negative_rejected",
+      "status": "PASS",
+      "ms": 0.111
+    },
+    {
+      "name": "neg_sem_override_nan_rejected",
+      "status": "PASS",
+      "ms": 0.105
+    },
+    {
+      "name": "neg_albedo_override_out_of_range_rejected",
+      "status": "PASS",
+      "ms": 0.134
+    },
+    {
+      "name": "neg_albedo_override_negative_rejected",
+      "status": "PASS",
+      "ms": 0.119
+    },
+    {
+      "name": "neg_albedo_override_nan_rejected",
+      "status": "PASS",
+      "ms": 0.127
+    },
+    {
+      "name": "neg_albedo_override_wrong_length_rejected",
+      "status": "PASS",
+      "ms": 5.593
+    },
+    {
+      "name": "neg_invalid_face_domain_rejected",
+      "status": "PASS",
+      "ms": 0.121
+    },
+    {
+      "name": "neg_invalid_face_domain_case_rejected",
+      "status": "PASS",
+      "ms": 0.104
+    }
+  ]
+}

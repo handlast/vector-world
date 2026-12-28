@@ -1,0 +1,11 @@
+PASS wood desktop placement exact 6 children
+PASS wood desktop resize/yaw/tilt exact and undo
+PASS tile desktop placement exact 36 children
+PASS tile desktop resize/yaw/tilt exact and undo
+PASS concrete desktop placement exact 6 children
+PASS concrete desktop resize/yaw/tilt exact and undo
+PASS metal desktop placement exact 24 children
+PASS metal desktop resize/yaw/tilt exact and undo
+PASS glass desktop placement exact 30 children
+PASS glass desktop resize/yaw/tilt exact and undo
+PASS no errors/network desktop
