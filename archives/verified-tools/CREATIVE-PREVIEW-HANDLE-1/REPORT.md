@@ -1,0 +1,18 @@
+# CREATIVE-PREVIEW-HANDLE-1
+
+Independent ordinary creative-only demo, exact base `deae8b3fc2fe26dbdd7392d348855868fee9db7a`, final candidate `2e765715a8374dad915da1013450cc52818ac246`; exact reverse and forward applied. Six changed files under tools/creative_corner only; no main or remote push. Suggestion module and all nine tests copied from reviewed separate module tree `57ceefc7281634208a92f521b832afe7f2c2250b` unchanged.
+
+## Behavior
+- Valid real gold wall/part preview now has a local labeled 拖转 angle control. Actual mouse or touch pointer capture: drag left/right at 1°/CSS px (0.1° resolution), no camera movement, no board revision or sound. Release retains real canonical rotated ghost, tap opens precise angle picker, cancel restores original; direct 复原 affordance restores pre-drag angle. True host ID/version/generation and source topY remain unchanged. Desktop pointer can approach the control gradually after a brief dwell rather than chasing the moving preview. DOM visibility transitions cannot displace stationary pointer anchor.
+- Optional pure suggestion module reads actual board records plus raw pointer spec/support. It computes local neighboring edge/endpoint/corner and host edge/corner alignments from source rectangles, bounded world distance and angle. Up to four real-anchor callbacks; no UI snap/auto changes to ordinary raw preview. Chinese description with distance/angle, explicit 采纳建议 accepts proposed preview only. Revalidates raw and proposed real anchor, source ID/version/generation, revision, exact dimensions/material/baseY; no commit. 取消建议 restores exact raw geometry; 建造 explicitly commits adopted preview. Suggestions can be switched off at any time. Independent direct drag exits adoption and retains chosen world point, allowing arbitrary angle.
+- Original five catalog tools, real surface hosts, single canonical board, real city shader, undo, placement feedback animation/audio preserved. No collision, structural support, global aesthetic/quality guarantee, no forced layout. Actual Android hardware/touch latency/native GPU/speaker audibility remain WAIT_INPUT.
+
+## Evidence
+- Pure module 9/9 (including real baked ray host and occluder negative).
+- Final exact file:// Chromium desktop: suggested host edge 5cm, raw point unchanged; adopt/cancel restores exact six baked buffers, switch off leaves raw untouched; direct mouse drag 37°, same real .36 elevated host, no revision/sound/camera; reset exact, 24.5° free angle placement commits once and all six buffers match. Additional gradual actual mouse approach after pause reached stationary on-object handle (passed). Zero errors/network.
+- Final exact file:// touch viewport 430×900: 9/9 in `fast-touch/evidence.json`. Tap opens precision without commit, cancel restores, suggestion adopt remains preview, direct drag 33° exits suggestion without changing supported anchor or board/audio/camera, canceled second drag restores previous exact ghost, explicit 建造 one exact canonical commit with sound and material, no external requests/errors.
+- Screenshots `final-evidence/desktop-raw-handle.png`, `desktop-rotated-handle.png` show actual gold preview, labeled drag handle, proposal reason/offset; mobile equivalent screenshot logs in final-evidence. Earlier mobile touch screenshots in final-touch inspected. Actual rendered screenshots are SwiftShader software WebGL, not native GPU acceptance.
+
+HTML `Vector-World-Preview-Handle.html` = 1,400,834 bytes, SHA256 `bbee3f81a188c792d4526305e8a1148505a80d5e7474e14899025dad06ee90fb`.
+Root independently verified exact forward/reverse from base, SHA256 and visible mobile screenshot.
+Final exact desktop total 12/12 including gradual mouse path; touch 9/9; pure geometry 9/9.

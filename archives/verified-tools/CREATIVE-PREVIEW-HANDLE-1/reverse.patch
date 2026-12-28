@@ -1,0 +1,674 @@
+diff --git b/tools/creative_corner/README.md a/tools/creative_corner/README.md
+index b23dfb0..3e70c30 100644
+--- b/tools/creative_corner/README.md
++++ a/tools/creative_corner/README.md
+@@ -61,23 +61,3 @@ hardware GPU and audible speaker output remain unverified.
+ 真实离线浏览器复验：`browser_check_surface.py` 验证平台→地板→柱、
+ 撤销、多高度、旋转后新角落、阻挡侧面和手机显式确认；旧测试的屋顶
+ 已变为可用真实顶面，负例须选垂直侧面而非旧屋顶。
+-
+-### 虚影本体拖转与局部几何建议
+-
+-选构件并出现合法黄色虚影后，虚影旁边直接出现「拖转」角度手柄，不必
+-先建造或切去工具栏。鼠标/手指左右拖动，以 1°/CSS 像素变更真实 yaw，
+-精度到 0.1°；松开只保留虚影角度，不提交构件。点击手柄可打开备用精确
+-角度条；「复原」撤销此次虚影拖转，拖动被取消则恢复原角，Esc 退出。
+-拖动期间锁住同一真实宿主、版本、高度与世界锚点，不抢相机指针。
+-桌面普通鼠标移动仍为自由预览；短暂停顿后向附近手柄移动可进入手柄，
+-不会一直追着鼠标跑。
+-
+-「建议开」展示真实附近矩形边、端部、转角或宿主板边的可选对齐提案，
+-给出偏移厘米与角度，原黄色虚影完全不自动吸附。「采纳建议」会重新
+-检查来源身份、版本、代际、当前宿主和真实射线，只改变虚影，仍要点
+-建造；取消建议恢复原自由虚影。自由拖转会退出已采纳建议，保留当前
+-世界点，角度完全由玩家控制。「建议关」随时停用。建议是局部几何关系，
+-不是完整审美评分、全局风格判定、碰撞或结构保证。
+-
+-复验：`placement_suggestion.test.mjs` 为独立纯模块与真实烘焙 ray 检查；
+-`browser_check_preview_handle.py` 为独立 HTML 实际桌面与触屏操作。
+diff --git b/tools/creative_corner/app.mjs a/tools/creative_corner/app.mjs
+index c632ff4..0dfa6ca 100644
+--- b/tools/creative_corner/app.mjs
++++ a/tools/creative_corner/app.mjs
+@@ -4,7 +4,6 @@ import {bakeSector} from '../../web/tw-buildings/city/bake.mjs';
+ import {createCity} from '../../web/tw-buildings/city/render.mjs';
+ import {parseOff} from '../../web/tw-buildings/city/flags.mjs';
+ import {catalog,mountCatalog} from './catalog.mjs';
+-import {suggestPlacement} from './placement_suggestion.mjs';
+ import {ManualPartTransactionPort} from '../../research/vw_636/manualPartTransaction.mjs';
+ import {resizeManualMemberAxis} from '../../research/vw_633_635_r5/manualMemberAxisResize.mjs';
+ import {MAX_DIM_M,createManualVectorPart} from '../../research/vw_633_635_r5/manualVectorPartPort.mjs';
+@@ -136,11 +135,6 @@ markerOutline.material.depthTest=false; markerOutline.renderOrder=9;
+ let blueprintRole='tile', blueprintAngle=0, placement=null, lastPlacement=null, hover=null, touchPlacement=false, touchId=null, cameraMode=false;
+ let rotationOpen=false,rotationDraft=null,rotationOriginal=0;
+ let lastScreenPointer=null,overlayExitGuard=null;
+-let directRotation=null,directReset=null,ghostToolPosition=null,approachingGhostTools=false,lastGhostMotion=0;
+-let suggestionEnabled=true,suggestion=null,adoptedSuggestion=null;
+-const suggestionProvider=suggestPlacement;
+-const suggestionLabels={NEIGHBOR_EDGE_ALIGNMENT:'贴齐邻近构件边',NEIGHBOR_ENDPOINT_ALIGNMENT:'对齐邻近构件端部',NEIGHBOR_CORNER_CONTINUATION:'延续邻近构件转角',HOST_EDGE_ALIGNMENT:'贴齐宿主板边',HOST_CORNER_ALIGNMENT:'对齐宿主板角'};
+-const suggestionLabel=s=>{if(!s)return '';const d=Math.round(s.distanceM*100),a=Math.abs(s.angleDeltaRad*180/Math.PI).toFixed(1);return (suggestionLabels[s.reason]??'附近几何对齐')+' · '+d+' cm / '+a+'°';};
+ function overlayPointer(e){if(!overlayExitGuard)return false;if(Math.hypot(e.clientX-overlayExitGuard.x,e.clientY-overlayExitGuard.y)<1)return true;overlayExitGuard=null;return false;}
+ const wrapAngle=n=>((n+180)%360+360)%360-180;
+ const deg=rad=>wrapAngle(rad*180/Math.PI);
+@@ -154,12 +148,11 @@ function rotationUi(){
+     $('rotation-apply').textContent=placing?'完成':'应用旋转';
+     $('rotation-apply').disabled=!placing&&!rotationDraft;
+   }
+-  $('touch-actions').hidden=!(placing&&(touchPlacement||adoptedSuggestion));$('confirm-placement').disabled=cameraMode||!placement?.valid||!!directRotation;
+-  $('suggest-mode').hidden=!placing;$('suggest-mode').setAttribute('aria-pressed',String(suggestionEnabled));$('suggest-mode').querySelector('small').textContent=suggestionEnabled?'建议开':'建议关';
++  $('touch-actions').hidden=!(placing&&touchPlacement);$('confirm-placement').disabled=cameraMode||!placement?.valid;
+ }
+ function closeRotation(commit=false){
+   if(!rotationOpen)return;
+-  if(placing){if(!commit){blueprintAngle=rotationOriginal;restorePlacementAnchor();}overlayExitGuard=lastScreenPointer;rotationOpen=false;refreshSuggestion();rotationUi();return;}
++  if(placing){if(!commit){blueprintAngle=rotationOriginal;restorePlacementAnchor();}overlayExitGuard=lastScreenPointer;rotationOpen=false;rotationUi();return;}
+   const draft=rotationDraft;rotationDraft=null;rotationOpen=false;ghost.visible=ghostOutline.visible=false;clearEdges();
+   ghost.geometry.dispose();ghost.geometry=new T.BufferGeometry();outline.visible=true;
+   try{if(draft){if(commit){draft.commit();refresh();tell('已旋转构件 · 可撤销');}else draft.cancel();}}catch{tell('旋转未应用；构件未变。',true);}
+@@ -167,7 +160,7 @@ function closeRotation(commit=false){
+ }
+ function rotatePreview(angle){
+   if(!rotationOpen||!Number.isFinite(angle))return;angle=wrapAngle(angle);
+-  if(placing){releaseSuggestion();blueprintAngle=angle;restorePlacementAnchor();rotationUi();draw();return;}
++  if(placing){blueprintAngle=angle;restorePlacementAnchor();rotationUi();draw();return;}
+   if(rotationDraft){rotationDraft.cancel();rotationDraft=null;}
+   ghost.visible=ghostOutline.visible=false;clearEdges();
+   if(Math.abs(wrapAngle(angle-rotationOriginal))<1e-8){rotationUi();draw();return;}
+@@ -177,8 +170,7 @@ function rotatePreview(angle){
+   }catch{if(rotationDraft)rotationDraft.cancel();rotationDraft=null;tell('无法旋转该构件；原件未变。',true);}
+   rotationUi();draw();
+ }
+-export function getRotationPreview(){return {open:rotationOpen,cameraMode,blueprintAngle,direct:!!directRotation,draft:rotationDraft?JSON.parse(JSON.stringify(rotationDraft.part)):null};}
+-export function getPlacementSuggestion(){return JSON.parse(JSON.stringify({enabled:suggestionEnabled,suggestion,adopted:!!adoptedSuggestion}));}
++export function getRotationPreview(){return {open:rotationOpen,cameraMode,blueprintAngle,draft:rotationDraft?JSON.parse(JSON.stringify(rotationDraft.part)):null};}
+ let appearance=null, appearanceFrame=0;
+ let audioContext=null,audioMuted=false,audioPlays=0;
+ const appearanceMesh=new T.Mesh(new T.BufferGeometry(),null);
+@@ -237,7 +229,7 @@ function draw() {
+   camera.updateMatrixWorld();
+   city.update(camera,0);
+   renderer.render(scene,camera);
+-  updateHandles();updateGhostTools();
++  updateHandles();
+ }
+ function size() {
+   const w=canvas.clientWidth, h=canvas.clientHeight;
+@@ -249,7 +241,7 @@ function size() {
+   controls.maxDistance=camera.aspect<.8?14:11;
+   camera.clearViewOffset();
+   camera.updateProjectionMatrix();
+-  stopDirectRotation(false);pointer=null;
++  pointer=null;
+   hover=null; clearPlacement();
+   stopResize(false);
+   draw();
+@@ -297,78 +289,6 @@ function updateHandles(){
+     el.textContent=resizing.invalid?'超出可用尺寸':resizing.label+' '+resizing.target.toFixed(2)+' m';
+   }else el.hidden=true;
+ }
+-// On-object preview angle control. Keep it close to the actual base or top
+-// projection, never cover the pointer's placement point or the fixed toolbar.
+-function updateGhostTools(){
+-  const ui=$('ghost-tools'),angle=$('preview-rotate');
+-  if(!placing||cameraMode||!placement?.valid||!marker.visible||rotationOpen){ui.hidden=true;ghostToolPosition=null;return;}
+-  ui.hidden=false;
+-  angle.querySelector('output').textContent=Number(blueprintAngle.toFixed(1))+'°';
+-  angle.dataset.active=String(!!directRotation);
+-  $('preview-angle-reset').hidden=directReset===null||!!directRotation;
+-  const suggest=$('preview-suggestion');suggest.hidden=!suggestion&&!adoptedSuggestion;
+-  suggest.textContent=adoptedSuggestion?'取消建议':'采纳建议';
+-  suggest.title=suggestionLabel(suggestion)||'取消已采纳的位置与角度建议';
+-  $('suggest-reason').hidden=!suggestion||!!adoptedSuggestion;
+-  $('suggest-reason').textContent=suggestionLabel(suggestion);
+-  if(directRotation&&ghostToolPosition)return;
+-  const p=placement.part,b=partLimits(p),x=(b.x0+b.x1)/2,z=(b.z0+b.z1)/2;
+-  const base=projection(partPoint(p,x,b.y0,z)),top=projection(partPoint(p,x,b.y1,z));
+-  if(!base||!top){ui.hidden=true;ghostToolPosition=null;return;}
+-  const width=ui.offsetWidth,height=ui.offsetHeight,hw=width/2,hh=height/2;
+-  const fixed=['tools','touch-actions','rotation-panel','menu','advanced'].map(id=>$(id)).filter(el=>!el.hidden&&el.offsetWidth).map(el=>el.getBoundingClientRect());
+-  const options=[[base.x+hw+14,base.y-hh-5],[base.x-hw-14,base.y-hh-5],[top.x+hw+14,top.y-hh-6],[top.x-hw-14,top.y-hh-6],[top.x,top.y-hh-18],[base.x,base.y+hh+16]];
+-  const pos=options.find(([px,py])=>px-hw>=5&&px+hw<=innerWidth-5&&py-hh>=5&&py+hh<=innerHeight-5&&!fixed.some(r=>px+hw>r.left-5&&px-hw<r.right+5&&py+hh>r.top-5&&py-hh<r.bottom+5));
+-  if(!pos){ui.hidden=true;ghostToolPosition=null;return;}
+-  ui.style.left=pos[0]+'px';ui.style.top=pos[1]+'px';ghostToolPosition={x:pos[0],y:pos[1],base};
+-}
+-function towardGhostTools(e){
+-  // For a mouse, allow reaching the nearby handle after a deliberate pause;
+-  // without a short pause ordinary pointer-following remains continuous.
+-  if(e.pointerType!=='mouse'||!ghostToolPosition||!placement?.valid||e.buttons)return false;
+-  const {x,y,base}=ghostToolPosition,dx=x-base.x,dy=y-base.y,len=dx*dx+dy*dy;
+-  if(len<1)return false;
+-  const t=((e.clientX-base.x)*dx+(e.clientY-base.y)*dy)/len;
+-  const perpendicular=Math.hypot(e.clientX-(base.x+t*dx),e.clientY-(base.y+t*dy));
+-  if(t>.06&&t<1.4&&perpendicular<19&&(approachingGhostTools||performance.now()-lastGhostMotion>140)){approachingGhostTools=true;return true;}
+-  approachingGhostTools=false;return false;
+-}
+-function stopDirectRotation(keep,openFine=false){
+-  if(!directRotation)return false;
+-  const r=directRotation;directRotation=null;controls.enabled=r.controls;pointer=null;hover=null;
+-  overlayExitGuard=lastScreenPointer;
+-  try{if(r.el.hasPointerCapture(r.id))r.el.releasePointerCapture(r.id);}catch{}
+-  if(!keep&&placing&&board.revision===r.revision){blueprintAngle=r.original;directReset=r.previousReset;lastPlacement=r.anchor;restorePlacementAnchor();}
+-  if(keep&&r.moved){directReset=r.original;lastPlacement=placement;refreshSuggestion();tell('预览已旋转 '+Number(blueprintAngle.toFixed(1))+'° · 建造才提交，复原可撤销角度');}
+-  if(openFine&&!r.moved&&placing){rotationOpen=true;rotationOriginal=r.original;rotationUi();tell('精确角度 · 完成仅保留预览，不会建造');}
+-  rotationUi();draw();return r.moved;
+-}
+-function beginDirectRotation(e){
+-  if(!e.isPrimary||!placing||cameraMode||rotationOpen||directRotation||!placement?.valid||board.revision!==placement.revision)return;
+-  e.preventDefault();e.stopPropagation();if(e.pointerType!=='touch'&&e.button!==0)return;
+-  releaseSuggestion();suggestion=null;pointer=null;hover=null;
+-  directRotation={el:e.currentTarget,id:e.pointerId,x:e.clientX,y:e.clientY,original:blueprintAngle,previousReset:directReset,revision:board.revision,anchor:placement,controls:controls.enabled,moved:false};
+-  controls.enabled=false;e.currentTarget.setPointerCapture(e.pointerId);rotationUi();draw();
+-}
+-function moveDirectRotation(e){
+-  const r=directRotation;if(!r||e.pointerId!==r.id)return;
+-  e.preventDefault();e.stopPropagation();
+-  if(board.revision!==r.revision){stopDirectRotation(false);return;}
+-  const dx=e.clientX-r.x,dy=e.clientY-r.y;
+-  if(!r.moved&&Math.hypot(dx,dy)<=3)return;
+-  r.moved=true;
+-  // One degree per CSS horizontal pixel, tenth-degree rounding. The precise
+-  // slider remains available by tapping this same on-object control.
+-  blueprintAngle=wrapAngle(Math.round((r.original+dx)*10)/10);
+-  lastPlacement=r.anchor;restorePlacementAnchor();rotationUi();draw();
+-}
+-on($('preview-rotate'),'pointerdown',beginDirectRotation);
+-on($('preview-rotate'),'pointermove',moveDirectRotation);
+-on($('preview-rotate'),'pointerup',e=>{if(directRotation?.id===e.pointerId){moveDirectRotation(e);stopDirectRotation(true,true);}});
+-on($('preview-rotate'),'pointercancel',()=>stopDirectRotation(false));
+-on($('preview-rotate'),'lostpointercapture',()=>{if(directRotation)stopDirectRotation(false);});
+-on($('preview-rotate'),'click',e=>{if(e.detail===0&&placing&&placement?.valid&&!rotationOpen){rotationOpen=true;rotationOriginal=blueprintAngle;rotationUi();draw();}});
+-on($('preview-angle-reset'),'click',()=>{if(placing&&directReset!==null){overlayExitGuard=lastScreenPointer;releaseSuggestion();blueprintAngle=directReset;directReset=null;restorePlacementAnchor();rotationUi();draw();tell('已复原本次预览角度');}});
+ function stopResize(commit){
+   if(!resizing)return false;
+   const r=resizing; resizing=null;
+@@ -437,7 +357,7 @@ for(const handle of handleEls){
+   on(handle,'lostpointercapture',()=>{if(resizing){stopResize(false);draw();}});
+ }
+ function cancel() {
+-  stopDirectRotation(false);closeRotation(false);cameraMode=false;lastPlacement=null;directReset=null;suggestion=null;adoptedSuggestion=null;approachingGhostTools=false;
++  closeRotation(false);cameraMode=false;lastPlacement=null;
+   finishAppearance();
+   if(touchId!==null){try{if(canvas.hasPointerCapture(touchId))canvas.releasePointerCapture(touchId);}catch{}touchId=null;}
+   touchPlacement=false; overlayExitGuard=null; controls.enabled=true;
+@@ -516,7 +436,7 @@ for (const [role,[name,color]] of finishes) {
+   button.dataset.role=role;
+   on(button,'click',()=>{
+     if(placing){
+-      releaseSuggestion();blueprintRole=role;
++      blueprintRole=role;
+       updateToolUi();
+       refreshPlacement();
+       if(!placement)tell('预览材质：'+name+' · '+(touchPlacement?'触摸真实顶面移动预览':'点击真实顶面放置，Esc 取消'));
+@@ -574,7 +494,7 @@ on($('home'),'click',()=>{cancel(); view(); tell('');});
+ on($('select-mode'),'click',()=>{cancel();tell('');draw();});
+ function chooseBlueprint(item){
+   if (placing && blueprint.id===item.id) { cancel(); tell('已取消放置'); draw(); return; }
+-  stopDirectRotation(false);closeRotation(false);stopResize(false);cameraMode=false;controls.enabled=true;directReset=null;suggestion=null;adoptedSuggestion=null;approachingGhostTools=false;
++  closeRotation(false);stopResize(false);cameraMode=false;controls.enabled=true;
+   blueprint=item;
+   placing=true; touchPlacement=matchMedia('(hover: none) and (pointer: coarse)').matches;
+   outline.visible=false;
+@@ -634,48 +554,11 @@ function makePlacementSpec(x,z,baseY){
+ function blockedReason(h){
+   return h?.object===manual?'请瞄准构件的水平顶面（侧面不可放置）':'须瞄准平台或手建构件的真实水平顶面';
+ }
+-function releaseSuggestion(){if(adoptedSuggestion){adoptedSuggestion=null;rotationUi();}suggestion=null;}
+-function refreshSuggestion(){
+-  suggestion=null;const raw=placement;
+-  if(!suggestionEnabled||!suggestionProvider||!raw?.valid||adoptedSuggestion||directRotation||cameraMode)return;
+-  try{
+-    const next=suggestionProvider({records:board.list(),revision:board.revision,expectedRevision:raw.revision,spec:raw.spec,support:raw.support,isAnchorLegal:spec=>anchoredSupport({...raw,spec}).valid});
+-    // The suggestion is advisory only. Fail closed on any changed identity,
+-    // shape/material/elevation or revision; no alternate geometry authority.
+-    if(!next?.spec||!Number.isFinite(next.spec.yawRad)||!Array.isArray(next.spec.origin)||next.spec.origin.length!==2||!next.spec.origin.every(Number.isFinite))return;
+-    if(['id','role','color','baseY','widthM','height','depthM'].some(k=>next.spec[k]!==raw.spec[k]))return;
+-    if(Math.abs(wrapAngle(deg(next.spec.yawRad)-deg(raw.spec.yawRad)))<1e-7&&Math.hypot(next.spec.origin[0]-raw.spec.origin[0],next.spec.origin[1]-raw.spec.origin[1])<1e-7)return;
+-    suggestion=next;
+-  }catch{suggestion=null;}
+-}
+-function acceptSuggestion(){
+-  const raw=placement,next=suggestion;
+-  if(!raw?.valid||!next?.spec||raw.revision!==board.revision||next.revision!==raw.revision||head!==board.historyHead)return;
+-  if(!board.has(next.sourceId)){suggestion=null;draw();return;}
+-  const source=board.get(next.sourceId);
+-  if(source.version!==next.sourceVersion||source.generation!==next.sourceGeneration){suggestion=null;draw();tell('建议来源已改变，请重新瞄准。',true);return;}
+-  if(!anchoredSupport(raw).valid){suggestion=null;draw();return;}
+-  const checked=anchoredSupport({...raw,spec:next.spec});
+-  if(!checked.valid||!sameSurface(checked.support,raw.support)){suggestion=null;draw();tell('建议位置已不可见，请重新瞄准。',true);return;}
+-  adoptedSuggestion={raw,sourceId:next.sourceId,sourceVersion:next.sourceVersion};
+-  suggestion=null;hover=null;blueprintAngle=deg(next.spec.yawRad);
+-  renderPlacement({spec:next.spec,valid:true,support:checked.support,reason:'',revision:raw.revision});
+-  rotationUi();draw();tell('已采纳建议 · 仍是虚影，点「建造」才提交');
+-}
+-function cancelSuggestion(){
+-  if(!adoptedSuggestion)return;
+-  overlayExitGuard=lastScreenPointer;
+-  const raw=adoptedSuggestion.raw;adoptedSuggestion=null;blueprintAngle=deg(raw.spec.yawRad);hover=null;
+-  const verified=anchoredSupport(raw);
+-  renderPlacement({...raw,...verified});rotationUi();draw();tell('已恢复自由摆放');
+-}
+-on($('preview-suggestion'),'click',()=>{if(adoptedSuggestion)cancelSuggestion();else acceptSuggestion();});
+-on($('suggest-mode'),'click',()=>{overlayExitGuard=lastScreenPointer;suggestionEnabled=!suggestionEnabled;if(!suggestionEnabled&&adoptedSuggestion)cancelSuggestion();if(!placement&&lastPlacement&&placing)restorePlacementAnchor();refreshSuggestion();rotationUi();draw();});
+ function clearPlacement(){
+   if(placement||marker.visible){
+     marker.geometry.dispose(); marker.geometry=new T.BufferGeometry();
+   }
+-  placement=null;suggestion=null; marker.visible=markerOutline.visible=false;clearEdges();
++  placement=null; marker.visible=markerOutline.visible=false;clearEdges();
+   $('confirm-placement').disabled=true;
+ }
+ function placementAt(e){
+@@ -712,7 +595,7 @@ function renderPlacement(candidate){
+     markerOutline.material.color.setHex(candidate.valid?0x78b494:0xf65c55);
+     marker.visible=true; markerOutline.visible=false;drawEdges(part,candidate.valid);
+     placement={...candidate,part};lastPlacement=placement;
+-    refreshSuggestion();placementHint(placement);
++    placementHint(placement);
+     return placement;
+   }catch{clearPlacement();return null;}
+ }
+@@ -740,7 +623,7 @@ function restorePlacementAnchor(){
+ }
+ function refreshPlacement(){
+   if(!placing)return null;
+-  if(cameraMode||adoptedSuggestion||directRotation)return placement;
++  if(cameraMode)return placement;
+   if(!hover||(!touchPlacement&&hover.buttons)||!mouseOnCanvas(hover)){if(rotationOpen||touchPlacement&&lastPlacement)return restorePlacementAnchor();clearPlacement();return null;}
+   return showPlacement(hover);
+ }
+@@ -766,7 +649,7 @@ on($('rotate-plus'),'click',()=>rotatePreview(Number($('rotation-angle').value)+
+ on($('rotation-apply'),'click',()=>{closeRotation(true);draw();});
+ on($('rotation-cancel'),'click',()=>{closeRotation(false);draw();tell('已取消旋转');});
+ function toggleCameraMode(){
+-  if(!placing||directRotation)return;
++  if(!placing)return;
+   if(rotationOpen)closeRotation(true);
+   cameraMode=!cameraMode;pointer=null;hover=null;controls.enabled=true;
+   if(cameraMode){restorePlacementAnchor();tell('视角模式 · 拖动转视角，点「回建造」继续放置');}
+@@ -780,29 +663,28 @@ on($('camera-tool'),'click',e=>{if(e.pointerType==='touch'||performance.now()-ca
+ // DOM-induced pointerenter is not an intent to move the world anchor.
+ on(document,'pointermove',e=>{if(e.pointerType!=='touch')lastScreenPointer={x:e.clientX,y:e.clientY};},true);
+ on(document,'pointerdown',e=>{if(e.pointerType!=='touch')lastScreenPointer={x:e.clientX,y:e.clientY};},true);
+-on(canvas,'pointerenter',e=>{if(e.pointerType==='touch'||cameraMode||directRotation||adoptedSuggestion||overlayPointer(e))return;updateHover(e);if(placing){refreshPlacement();draw();}});
++on(canvas,'pointerenter',e=>{if(e.pointerType==='touch'||cameraMode||overlayPointer(e))return;updateHover(e);if(placing){refreshPlacement();draw();}});
+ on(canvas,'pointerdown',e=>{
+   overlayExitGuard=null;
+-  if(cameraMode||directRotation){pointer=null;return;}
+-  if(adoptedSuggestion){releaseSuggestion();updateHover(e);refreshPlacement();draw();if(e.pointerType!=='touch'){pointer=null;return;}}
++  if(cameraMode){pointer=null;return;}
+   if(placing&&e.pointerType==='touch'){e.preventDefault();e.stopImmediatePropagation();if(touchId!==null)return;touchPlacement=true;touchId=e.pointerId;controls.enabled=false;canvas.setPointerCapture(e.pointerId);updateHover(e);updateToolUi();refreshPlacement();draw();return;}
+   updateHover(e);
+   pointer=(e.button===0 || !placing&&e.button===2) && e.isPrimary?{id:e.pointerId,x:e.clientX,y:e.clientY,button:e.button,revision}:null;
+ },true);
+ on(canvas,'pointermove',e=>{
+-  if(cameraMode||directRotation||adoptedSuggestion||e.pointerType!=='touch'&&(overlayPointer(e)||towardGhostTools(e)))return;
++  if(cameraMode||e.pointerType!=='touch'&&overlayPointer(e))return;
+   if(placing&&e.pointerType==='touch'){e.preventDefault();e.stopImmediatePropagation();if(touchId===e.pointerId){updateHover(e);refreshPlacement();draw();}return;}
+-  updateHover(e);lastGhostMotion=performance.now();
++  updateHover(e);
+   if (pointer && Math.hypot(e.clientX-pointer.x,e.clientY-pointer.y)>4) pointer=null;
+   if(!placing)return;
+   if(e.buttons){clearPlacement();draw();return;}
+   refreshPlacement();draw();
+ },true);
+-on(canvas,'pointerleave',e=>{if(cameraMode||rotationOpen||directRotation||adoptedSuggestion||e.relatedTarget?.closest?.('#ghost-tools,#suggest-mode'))return;if(placing&&touchPlacement&&e.pointerType==='touch')return;hover=null;clearPlacement();draw();});
++on(canvas,'pointerleave',e=>{if(cameraMode||rotationOpen)return;if(placing&&touchPlacement&&e.pointerType==='touch')return;hover=null;clearPlacement();draw();});
+ on(canvas,'pointercancel',e=>{if(cameraMode)return;if(placing&&touchPlacement&&e.pointerType==='touch'){touchId=null;controls.enabled=true;}hover=null;pointer=null;clearPlacement();draw();});
+ on(canvas,'contextmenu',e=>e.preventDefault());
+ function commitPlacement(next){
+-  if(cameraMode||directRotation||!next?.valid||revision!==board.revision||head!==board.historyHead||next.revision!==board.revision){tell('红色预览不可放置；请点真实水平顶面。',true);draw();return;}
++  if(cameraMode||!next?.valid||revision!==board.revision||head!==board.historyHead||next.revision!==board.revision){tell('红色预览不可放置；请点真实水平顶面。',true);draw();return;}
+   const verified=anchoredSupport(next);
+   if(!verified.valid||!sameSurface(next.support,verified.support)){renderPlacement({...next,valid:false,reason:'原顶面已被遮挡或改变，请重新瞄准'});draw();return;}
+   try{
+@@ -810,11 +692,11 @@ function commitPlacement(next){
+     finishAppearance();
+     const r=createPartWithOptionalDefaults(board,next.spec,{expectedRevision:next.revision});selected=r.id;
+     clearPlacement();refresh(r.id);placementSound();
+-    hover=null;lastPlacement=null;directReset=null;suggestion=null;adoptedSuggestion=null;updateToolUi();
++    hover=null;lastPlacement=null;updateToolUi();
+     draw();tell(blueprint.label+(touchPlacement?'已建造 · 触摸地面或构件顶面预览下一块':'已放置 · 继续移动预览下一块，Esc 退出'));
+   }catch{clearPlacement();refreshPlacement();draw();tell('无法放置；请检查当前构件。',true);}
+ }
+-on($('confirm-placement'),'click',()=>{if(placing&&(touchPlacement||adoptedSuggestion))commitPlacement(placement);});
++on($('confirm-placement'),'click',()=>{if(placing&&touchPlacement)commitPlacement(placement);});
+ on($('cancel-placement'),'click',()=>{cancel();tell('已取消');draw();});
+ on($('sound'),'click',()=>{audioMuted=!audioMuted;$('sound').textContent=audioMuted?'声音：关闭':'声音：开启';$('sound').setAttribute('aria-pressed',String(audioMuted));});
+ on(canvas,'pointerup',e=>{
+@@ -836,7 +718,7 @@ on(canvas,'pointerup',e=>{
+   }else tell('点击手建构件选中，或先选下方建造工具');
+ },true);
+ on(window,'keydown',e=>{
+-  if (e.key==='Escape') { if(directRotation){stopDirectRotation(false);tell('已取消预览旋转');return;} if(adoptedSuggestion){cancelSuggestion();return;} if(rotationOpen){closeRotation(false);tell('已取消旋转');draw();return;} cancel(); sync(); tell('已取消'); return; }
++  if (e.key==='Escape') { if(rotationOpen){closeRotation(false);tell('已取消旋转');draw();return;} cancel(); sync(); tell('已取消'); return; }
+   if (e.target.matches('input,select,textarea') || e.repeat) return;
+   if ((e.ctrlKey||e.metaKey) && !e.shiftKey && e.key.toLowerCase()==='z') {e.preventDefault();undo();}
+ });
+@@ -847,7 +729,7 @@ const observer=new ResizeObserver(size);
+ observer.observe(canvas);
+ export function close() {
+   if (closed) return;
+-  stopDirectRotation(false);closeRotation(false);finishAppearance();
++  closeRotation(false);finishAppearance();
+   closed=true;
+   if(audioContext)audioContext.close().catch(()=>{});
+   subscription.abort();
+diff --git b/tools/creative_corner/browser_check_preview_handle.py a/tools/creative_corner/browser_check_preview_handle.py
+deleted file mode 100644
+index 30fb98d..0000000
+--- b/tools/creative_corner/browser_check_preview_handle.py
++++ /dev/null
+@@ -1,81 +0,0 @@
+-"""Actual file:// desktop/touch UI, direct rotation and optional geometry suggestion."""
+-from pathlib import Path
+-from playwright.sync_api import sync_playwright
+-import os,json,shutil,math
+-exe=Path(os.environ.get('CHROME') or shutil.which('chromium') or '/usr/bin/chromium')
+-html=Path(os.environ['CORNER_HTML']).resolve();out=Path(os.environ.get('EVIDENCE','/tmp/preview-handle')).resolve();out.mkdir(parents=True,exist_ok=True)
+-results=[]
+-def check(name,ok,detail=None):
+- print(name,bool(ok),detail,flush=True);results.append([name,bool(ok),detail]);assert ok,name
+-def near(a,b):return abs(a-b)<1e-6
+-def top(part):return max(v[1] for v in part['poly'])
+-def world(part,x,y,z):return [part['origin'][0]+math.cos(part['yaw'])*x+math.sin(part['yaw'])*z,y,part['origin'][1]-math.sin(part['yaw'])*x+math.cos(part['yaw'])*z]
+-with sync_playwright() as w:
+- b=w.chromium.launch(executable_path=str(exe),headless=True,env={**os.environ,'LD_LIBRARY_PATH':str(exe.parent)},args=['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-background-networking'])
+- def init(touch=False):
+-  p=b.new_page(viewport={'width':430 if touch else 1280,'height':900 if touch else 800},device_scale_factor=1,has_touch=touch,is_mobile=touch)
+-  errors=[];net=[]
+-  p.on('pageerror',lambda e:errors.append(str(e)));p.on('request',lambda r:net.append(r.url[:90]) if not r.url.startswith(('file:','data:')) else None)
+-  p.route('**/*',lambda r:r.continue_() if r.request.url.startswith(('file:','data:')) else r.abort())
+-  p.goto(html.as_uri());p.wait_for_function("document.querySelector('#parts').length===7")
+-  p.evaluate("""async()=>{window.m=await import('corner/tools/creative_corner/app.mjs');window.T=await import('corner/web/vendor/three/build/three.module.min.js');window.bake=await import('corner/web/tw-buildings/city/bake.mjs');
+-  window.digest=a=>{let h=2166136261;for(const x of new Uint8Array(a.buffer,a.byteOffset,a.byteLength))h=Math.imul(h^x,16777619);return(h>>>0).toString(16)};
+-  window.geo=g=>[...['position','normal','aCol','aUv','aSem'].map(k=>digest(g.attributes[k].array)),digest(g.index.array)];
+-  window.state=()=>{const q=m.getPlacementPreview(),g=m.placementGhost,e=g.parent.getObjectByName('placement_high_contrast_outline');return{rev:m.board.revision,count:m.board.list().length,q,rotation:m.getRotationPreview(),suggestion:m.getPlacementSuggestion(),visible:g.visible,edges:e.visible,grid:g.parent.children.some(o=>o.type==='GridHelper'&&o.visible),hash:g.visible?geo(g.geometry):null,selected:m.board.get(m.selected).part,material:m.manual.material===m.city.blockBatches[0].mesh.material,audio:m.getAppearanceFeedback().audioPlays,confirm:!document.querySelector('#confirm-placement').disabled,anim:m.getAppearanceFeedback().active,camera:m.camera.position.toArray(),handle:!document.querySelector('#ghost-tools').hidden}};
+-  window.pt=(x,y,z)=>{let q=new T.Vector3(x,y,z).project(m.camera);return[(q.x+1)*innerWidth/2,(1-q.y)*innerHeight/2]};
+-  window.selectedHash=()=>{const r=bake.bakeSector([m.board.get(m.selected).part],{owner:'corner'});try{return geo(r.geometry)}finally{r.geometry.dispose();}};
+-  }""")
+-  return p,errors,net
+- def st(p):return p.evaluate('state()')
+- def pt(p,xyz):return p.evaluate('p=>pt(...p)',xyz)
+- def settle(p,rev):p.wait_for_function(f'!m.getAppearanceFeedback().active && m.board.revision==={rev}');return st(p)
+- def rect_center(p,sel):
+-  r=p.locator(sel).bounding_box();assert r,sel
+-  return [r['x']+r['width']/2,r['y']+r['height']/2]
+- p,errors,net=init();p.locator('#add-slab').click();xyz=[3.3,.18,-1.4];p.mouse.move(*pt(p,xyz));q=st(p);p.mouse.click(*pt(p,xyz));base=settle(p,8);slab=base['selected']
+- check('desktop initial slab unchanged canonical',slab==q['q']['part'])
+- p.locator('#add').click();xyz=world(slab,.25,top(slab),.1);p.mouse.move(*pt(p,xyz));raw=st(p)
+- check('nearby real host suggestion visible but raw remains untouched',raw['q']['valid'] and raw['q']['support']['id']==slab['id'] and raw['handle'] and raw['suggestion']['suggestion'] is not None and raw['q']['spec']!=raw['suggestion']['suggestion']['spec'] and raw['rev']==8 and raw['audio']==base['audio'],raw['suggestion'])
+- if os.environ.get('CAPTURE')=='1':p.screenshot(path=str(out/'desktop-raw-handle.png'),timeout=90000)
+- p.locator('#preview-suggestion').click();a=st(p);check('adopt suggestion previews proposed exact spec without board edit',a['q']['spec']==raw['suggestion']['suggestion']['spec'] and a['suggestion']['adopted'] and a['rev']==raw['rev'] and a['audio']==raw['audio'] and a['q']['support']==raw['q']['support'])
+- p.locator('#preview-suggestion').click();c=st(p);check('cancel suggestion restores exact raw candidate',c['q']['part']==raw['q']['part'] and c['hash']==raw['hash'] and not c['suggestion']['adopted'] and c['rev']==raw['rev'])
+- p.locator('#suggest-mode').click();off=st(p);check('suggestion disabled retains raw candidate',not off['suggestion']['enabled'] and off['suggestion']['suggestion'] is None and off['q']['part']==raw['q']['part'])
+- # A real ordinary mouse drag directly on the visible on-object control.
+- p.mouse.move(*pt(p,xyz));p.wait_for_timeout(200);x,y=rect_center(p,'#preview-rotate');p.mouse.move(x,y,steps=8)
+- check('human gradual mouse approach reaches stationary object handle',p.evaluate('xy=>!!document.elementFromPoint(...xy)?.closest("#preview-rotate")',[x,y]) and st(p)['q']['part']==raw['q']['part'])
+- p.mouse.down();p.mouse.move(x+37,y,steps=4);d=st(p)
+- check('desktop direct drag rotates live and same anchor without edit/camera',d['rotation']['direct'] and near(d['rotation']['blueprintAngle'],37) and d['q']['part']['origin']==raw['q']['part']['origin'] and d['q']['support']==raw['q']['support'] and d['hash'][0]!=raw['hash'][0] and d['hash'][1]!=raw['hash'][1] and d['rev']==raw['rev'] and d['camera']==raw['camera'])
+- p.mouse.up();r=st(p);check('desktop release retains rotated noncommitting preview',not r['rotation']['direct'] and near(r['rotation']['blueprintAngle'],37) and r['rev']==8 and r['audio']==base['audio'] and r['q']['part']==d['q']['part'])
+- if os.environ.get('CAPTURE')=='1':p.screenshot(path=str(out/'desktop-rotated-handle.png'),timeout=90000)
+- p.locator('#preview-angle-reset').click();reset=st(p);check('direct angle reset preserves host and raw six buffers',reset['q']['part']==raw['q']['part'] and reset['hash']==raw['hash'])
+- x,y=rect_center(p,'#preview-rotate');p.mouse.move(x,y);p.mouse.down();p.mouse.move(x+24.5,y,steps=3);p.mouse.up();r=st(p)
+- check('desktop noncardinal freedom retained',near(r['rotation']['blueprintAngle'],24.5) and r['q']['valid'] and r['rev']==8 and r['audio']==base['audio'])
+- p.mouse.move(*pt(p,xyz));r=st(p);p.mouse.click(*pt(p,xyz));commit=settle(p,9)
+- check('desktop final real geometry matches exact rotated ghost one commit',commit['selected']==r['q']['part'] and p.evaluate('selectedHash()')==r['hash'] and commit['audio']==base['audio']+1 and commit['material'])
+- check('desktop no page errors or network',not errors and not net,[errors,net]);p.close()
+- p,errors,net=init(True);p.locator('#add-slab').tap()
+- for xz in [(3,.18,1.1),(3.3,.18,-1.4),(2.7,.18,1.9)]:
+-  xy=pt(p,xz)
+-  if 0<xy[0]<430 and 150<xy[1]<650:
+-   p.touchscreen.tap(*xy);q=st(p)
+-   if q['q'] and q['q']['valid']:break
+- p.locator('#confirm-placement').tap();base=settle(p,8);slab=base['selected'];p.locator('#add').tap();xyz=world(slab,.25,top(slab),.1);p.touchscreen.tap(*pt(p,xyz));raw=st(p)
+- check('touch real elevated raw ghost has optional suggestion and visible direct handle',raw['q']['valid'] and raw['q']['support']['id']==slab['id'] and raw['handle'] and raw['suggestion']['suggestion'] and raw['rev']==8)
+- if os.environ.get('CAPTURE')=='1':p.screenshot(path=str(out/'touch-raw-suggestion.png'),timeout=90000)
+- # Tap the object-local handle, not the lower toolbar, to open precision.
+- p.locator('#preview-rotate').tap();s=st(p);check('touch handle tap opens precision without building',s['rotation']['open'] and s['rev']==8 and s['q']['part']==raw['q']['part'])
+- p.locator('#rotation-cancel').tap();s=st(p);check('touch precision cancel preserves original ghost',not s['rotation']['open'] and s['q']['part']==raw['q']['part'])
+- p.locator('#preview-suggestion').tap();a=st(p);check('touch explicit suggestion acceptance no commit',a['suggestion']['adopted'] and a['q']['spec']==raw['suggestion']['suggestion']['spec'] and a['rev']==8 and a['q']['support']==raw['q']['support'])
+- if os.environ.get('CAPTURE')=='1':p.screenshot(path=str(out/'touch-adopted.png'),timeout=90000)
+- x,y=rect_center(p,'#preview-rotate');cdp=p.context.new_cdp_session(p)
+- def touch(kind,xy=None):cdp.send('Input.dispatchTouchEvent',{'type':kind,'touchPoints':[] if xy is None else [{'x':xy[0],'y':xy[1],'id':1}]})
+- touch('touchStart',(x,y));touch('touchMove',(x+33,y));d=st(p)
+- check('touch direct rotation leaves suggestion, preserves elevated anchor, no commit',d['rotation']['direct'] and not d['suggestion']['adopted'] and d['q']['part']['origin']==a['q']['part']['origin'] and d['q']['support']==a['q']['support'] and near(d['rotation']['blueprintAngle'],33) and d['rev']==8 and d['camera']==a['camera'])
+- touch('touchEnd');r=st(p);check('touch release holds exact free angle and pending preview',not r['rotation']['direct'] and r['q']['part']==d['q']['part'] and r['rev']==8 and r['confirm'] and r['audio']==base['audio'])
+- if os.environ.get('CAPTURE')=='1':p.screenshot(path=str(out/'touch-rotated-handle.png'),timeout=90000)
+- # Factual abort of a second drag restores prior rotation, not original board.
+- x,y=rect_center(p,'#preview-rotate');touch('touchStart',(x,y));touch('touchMove',(x-18,y));touch('touchCancel');z=st(p)
+- check('touch canceled drag restores exact prior ghost without board edit',z['q']['part']==r['q']['part'] and z['rev']==r['rev'] and not z['rotation']['direct'])
+- p.locator('#confirm-placement').tap();c=settle(p,9);check('touch explicit placement uses exact final free rotated canonical geometry',c['selected']==z['q']['part'] and p.evaluate('selectedHash()')==z['hash'] and c['audio']==base['audio']+1 and c['material'])
+- check('touch no page errors or network',not errors and not net,[errors,net]);p.close();b.close()
+-(out/'evidence.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))
+diff --git b/tools/creative_corner/index.html a/tools/creative_corner/index.html
+index 9b4e9f5..9656aaf 100644
+--- b/tools/creative_corner/index.html
++++ a/tools/creative_corner/index.html
+@@ -76,14 +76,6 @@ body:has(#material-note:not([hidden])) #selection{bottom:137px}body:has(#materia
+ body:has(#material-note:not([hidden])) #selection{bottom:181px}body:has(#material-note:not([hidden])) footer{bottom:212px}body:has(#material-note:not([hidden])) #touch-actions{bottom:254px}body:has(#material-note:not([hidden])) #rotation-panel{bottom:312px}
+ @media(max-width:560px){#selection{bottom:150px}footer{bottom:181px}#touch-actions{bottom:223px}#rotation-panel{bottom:280px}body:has(#material-note:not([hidden])) #selection{bottom:168px}body:has(#material-note:not([hidden])) footer{bottom:199px}body:has(#material-note:not([hidden])) #touch-actions{bottom:241px}body:has(#material-note:not([hidden])) #rotation-panel{bottom:298px}}
+ @media(max-width:560px){#rotation-panel{top:96px;bottom:auto}body:has(#material-note:not([hidden])) #rotation-panel{top:96px;bottom:auto}}
+-#ghost-tools{position:absolute;transform:translate(-50%,-50%);display:grid;grid-template-columns:auto auto;gap:4px;align-items:center;pointer-events:none;background:#fffbedeb;border:1px solid #b4a477;border-radius:13px;padding:4px;box-shadow:0 4px 15px #261b1650}
+-#ghost-tools[hidden],#ghost-tools [hidden]{display:none}
+-#ghost-tools button{pointer-events:auto;min-height:39px;padding:5px 8px;border-radius:9px;white-space:nowrap;font-size:12px}
+-#preview-rotate{display:flex;align-items:center;gap:4px;touch-action:none;cursor:ew-resize;background:#f7df92;border-color:#a78231;color:#624317;min-width:102px}#preview-rotate span{font-size:11px}
+-#preview-rotate[data-active=true]{background:#e5b867;outline:2px solid #fff8}
+-#preview-rotate svg{width:23px;height:23px}#preview-rotate output{font-variant-numeric:tabular-nums;min-width:31px}
+-#preview-suggestion{grid-column:1/-1;background:#e6f1ec;border-color:#91b6a1;color:#315f4c}
+-#suggest-reason{grid-column:1/-1;max-width:190px;font-size:10px;color:#456556;overflow-wrap:anywhere;pointer-events:none;padding:1px 4px}
+ </style>
+ <script type="importmap">{"imports":{"three":"../../web/vendor/three/build/three.module.min.js"}}</script>
+ </head>
+@@ -101,7 +93,7 @@ body:has(#material-note:not([hidden])) #selection{bottom:181px}body:has(#materia
+ <button class="handle" id="handle-x" data-axis="x" title="拖动改变宽度" aria-label="拖动改变宽度"><svg viewBox="0 0 24 24"><path d="M3 12h18m-18 0 4-4m-4 4 4 4m14-4-4-4m4 4-4 4"/></svg></button>
+ <button class="handle" id="handle-y" data-axis="y" title="拖动改变高度" aria-label="拖动改变高度"><svg viewBox="0 0 24 24"><path d="M12 3v18m0-18-4 4m4-4 4 4m-4 14-4-4m4 4 4-4"/></svg></button>
+ <button class="handle" id="handle-z" data-axis="z" title="拖动改变厚度" aria-label="拖动改变厚度"><svg viewBox="0 0 24 24"><path d="M5 19 19 5m-14 8v6h6m8-8V5h-6"/></svg></button>
+-<div id="measure" hidden></div><div id="ghost-tools" hidden aria-label="虚影直接操作"><button id="preview-rotate" aria-label="左右拖动旋转虚影，轻点精确角度" title="左右拖动旋转虚影，轻点精确角度"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11a7 7 0 1 1 2 6M3 6v5h5"/></svg><span>拖转</span><output>0°</output></button><button id="preview-angle-reset" hidden aria-label="复原此次预览旋转">复原</button><button id="preview-suggestion" hidden>采纳建议</button><div id="suggest-reason" hidden></div></div>
++<div id="measure" hidden></div>
+ </div>
+ <div id="selection"></div>
+ <div id="tools" role="toolbar" aria-label="建造工具">
+@@ -111,7 +103,7 @@ body:has(#material-note:not([hidden])) #selection{bottom:181px}body:has(#materia
+ <div class="sep"></div><button id="undo" class="tool" disabled title="撤销" aria-label="撤销"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5-5 5 5 5M4 10h10a6 6 0 0 1 6 6v2"/></svg><span>撤销</span></button>
+ </div>
+ <div class="tool-row"><span class="row-label">材质</span><div id="finish" role="group" aria-label="构件材质"></div></div>
+-<div class="tool-row utility-row"><button id="rotate" class="tool label-tool" aria-pressed="false" title="旋转构件" aria-label="旋转构件"><svg viewBox="0 0 24 24"><path d="M5 11a7 7 0 1 1 2 6M3 6v5h5M11 12h4v4h-4z"/></svg><small>转构件</small></button><button id="camera-tool" hidden class="tool label-tool" aria-pressed="false" title="转动视角" aria-label="转动视角"><svg viewBox="0 0 24 24"><path d="M3 7h4l2-2h6l2 2h4v12H3z"/><circle cx="12" cy="13" r="4"/></svg><small>转视角</small></button><button id="suggest-mode" class="tool label-tool" hidden aria-pressed="true" aria-label="切换几何建议"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z"/></svg><small>建议开</small></button></div>
++<div class="tool-row utility-row"><button id="rotate" class="tool label-tool" aria-pressed="false" title="旋转构件" aria-label="旋转构件"><svg viewBox="0 0 24 24"><path d="M5 11a7 7 0 1 1 2 6M3 6v5h5M11 12h4v4h-4z"/></svg><small>转构件</small></button><button id="camera-tool" hidden class="tool label-tool" aria-pressed="false" title="转动视角" aria-label="转动视角"><svg viewBox="0 0 24 24"><path d="M3 7h4l2-2h6l2 2h4v12H3z"/><circle cx="12" cy="13" r="4"/></svg><small>转视角</small></button></div>
+ <div id="material-note" hidden>玻璃：当前仅表面效果，不透视</div>
+ </div>
+ <div id="touch-actions" hidden><button id="cancel-placement">取消</button><button id="confirm-placement" disabled>✓ 建造</button></div>
+diff --git b/tools/creative_corner/placement_suggestion.mjs a/tools/creative_corner/placement_suggestion.mjs
+deleted file mode 100644
+index 7a26f00..0000000
+--- b/tools/creative_corner/placement_suggestion.mjs
++++ /dev/null
+@@ -1,97 +0,0 @@
+-// Contextual suggestions only. They never mutate a board, original spec, or host.
+-// Source rectangles use the same local x/z extrusion and yaw as bakeSector.
+-const EPS=1e-7, HALF_PI=Math.PI/2, MAX_ANGLE=Math.PI/12;
+-const finite=x=>typeof x==='number'&&Number.isFinite(x);
+-const equal=(x,y)=>finite(x)&&finite(y)&&Math.abs(x-y)<=EPS;
+-const vec=p=>Array.isArray(p)&&p.length===2&&p.every(finite);
+-const dot=(a,b)=>a[0]*b[0]+a[1]*b[1];
+-const local=(point,origin,axes)=>axes.map(axis=>dot([point[0]-origin[0],point[1]-origin[1]],axis));
+-const world=(p,origin,a)=>[origin[0]+a[0][0]*p[0]+a[1][0]*p[1],origin[1]+a[0][1]*p[0]+a[1][1]*p[1]];
+-const axes=yaw=>[[Math.cos(yaw),-Math.sin(yaw)],[Math.sin(yaw),Math.cos(yaw)]];
+-const dims=x=>[x.widthM,x.depthM,x.height].every(v=>finite(v)&&v>0&&v<=500);
+-const nearY=(a,b)=>Math.abs(a-b)<=Math.max(2e-6,Math.abs(b)*2**-22);
+-const within=(p,origin,half,a)=>local(p,origin,a).every((v,i)=>Math.abs(v)<=half[i]+EPS);
+-function sourceRect(rec){
+-  const p=rec?.part,m=p?.meta;
+-  if(!p||typeof rec.id!=='string'||rec.id!==p.id||!Number.isInteger(rec.version)||!Number.isInteger(rec.generation)||!m||!dims(m)||!finite(m.baseY)||!vec(m.origin)||!vec(p.origin)||!equal(m.origin[0],p.origin[0])||!equal(m.origin[1],p.origin[1])||!equal(m.yawRad,p.yaw))return null;
+-  if(!Array.isArray(p.poly)||p.poly.length!==4||!p.poly.every(vec)||!vec(p.z))return null;
+-  const [x,b]=p.poly[0],w=p.poly[1][0]-x,t=p.poly[2][1],d=p.z[1]-p.z[0];
+-  const want=[[x,b],[x+w,b],[x+w,t],[x,t]];
+-  if(!equal(w,m.widthM)||!equal(d,m.depthM)||!equal(b,m.baseY)||!equal(t-b,m.height)||!p.poly.every((v,i)=>v.every((n,k)=>equal(n,want[i][k]))))return null;
+-  const a=axes(p.yaw),origin=world([x+w/2,p.z[0]+d/2],p.origin,a);
+-  return {id:rec.id,version:rec.version,generation:rec.generation,origin,half:[w/2,d/2],baseY:b,topY:t,yaw:p.yaw,axes:a};
+-}
+-function snapYaw(yaw,ref){
+-  const delta=ref+Math.round((yaw-ref)/HALF_PI)*HALF_PI-yaw;
+-  return Math.abs(delta)<=MAX_ANGLE+EPS?yaw+delta:null;
+-}
+-/**
+- * records: current board.list(); revision and expectedRevision must match.
+- * spec: current legal raw placement spec. support: current real ray-derived host.
+- * isAnchorLegal(nextSpec, support): caller revalidates the offered anchor through
+- * the real current host/ray path. Mandatory, must return true; no synthetic host.
+- * Returns at most one optional candidate, or null. Lower score = smaller edit.
+- * Does not imply collision checks, support coverage, structural validity or a
+- * global aesthetic grammar. Caller retains raw placement until explicit opt-in.
+- */
+-export function suggestPlacement({records,revision,expectedRevision,spec,support,isAnchorLegal}={}){
+-  if(!Number.isInteger(revision)||revision<0||revision!==expectedRevision||!Array.isArray(records)||!spec||!dims(spec)||!vec(spec.origin)||!finite(spec.baseY)||!finite(spec.yawRad)||!support||typeof isAnchorLegal!=='function'||!finite(support.topY)||!nearY(spec.baseY,support.topY))return null;
+-  if(!['platform','member'].includes(support.kind)||typeof support.id!=='string'||(support.kind==='platform'&&support.id!=='platform'))return null;
+-  const rects=records.map(sourceRect).filter(Boolean),seen=new Set();
+-  for(const r of rects){if(seen.has(r.id))return null;seen.add(r.id);}
+-  const host=support.kind==='member'?rects.find(r=>r.id===support.id):null;
+-  if(support.kind==='member'&&(!host||host.version!==support.version||host.generation!==support.generation||!nearY(host.topY,support.topY)||!within(spec.origin,host.origin,host.half,host.axes)))return null;
+-  // A world-metre proximity limit rather than grid spacing; larger parts remain
+-  // editable but cannot attract a pointer from the other side of the platform.
+-  const radius=Math.min(.42,Math.max(.14,Math.min(spec.widthM,spec.depthM)*.18));
+-  const out=[];
+-  function push(r,q,yaw,reason,rank){
+-    const origin=world(q,r.origin,r.axes),distance=Math.hypot(origin[0]-spec.origin[0],origin[1]-spec.origin[1]);
+-    const turn=Math.abs(yaw-spec.yawRad);
+-    if(!finite(distance)||distance>radius+EPS||(distance<EPS&&turn<EPS))return;
+-    if(host&&!within(origin,host.origin,host.half,host.axes))return;
+-    const score=distance/radius+.25*turn/MAX_ANGLE+rank;
+-    out.push({spec:{...spec,origin,yawRad:yaw},reason,score,sourceId:r.id,sourceVersion:r.version,sourceGeneration:r.generation,revision,distanceM:distance,angleDeltaRad:yaw-spec.yawRad});
+-  }
+-  for(const r of rects){
+-    const isHost=host?.id===r.id;
+-    // Only bordering rectangles on the same base plane, plus the actual host
+-    // underneath an elevated part. Unrelated floors don't attract a suggestion.
+-    if(!isHost&&!nearY(r.baseY,spec.baseY))continue;
+-    const yaw=snapYaw(spec.yawRad,r.yaw);
+-    if(yaw===null)continue; // unrelated arbitrary rotations remain untouched.
+-    const a=axes(yaw),h=[spec.widthM/2,spec.depthM/2],q=local(spec.origin,r.origin,r.axes);
+-    const c=r.axes.map(axis=>Math.abs(dot(a[0],axis))*h[0]+Math.abs(dot(a[1],axis))*h[1]);
+-    if(isHost){
+-      // Offset the candidate center from the host's real outer edge by its
+-      // projected half extent. Corner means two simultaneously aligned edges.
+-      const edges=[[-r.half[0]+c[0],r.half[0]-c[0]],[-r.half[1]+c[1],r.half[1]-c[1]]];
+-      for(let i=0;i<2;i++)for(const v of edges[i]){
+-        if(c[i]>r.half[i]+EPS || Math.abs(q[1-i])>r.half[1-i]+EPS)continue;
+-        const p=q.slice();p[i]=v;push(r,p,yaw,'HOST_EDGE_ALIGNMENT',.08);
+-      }
+-      if(c.every((v,i)=>v<=r.half[i]+EPS))for(const x of edges[0])for(const z of edges[1])push(r,[x,z],yaw,'HOST_CORNER_ALIGNMENT',.02);
+-    }else{
+-      for(let i=0;i<2;i++){
+-        const j=1-i,limit=r.half[j]+c[j];
+-        for(const side of [-1,1]){
+-          const p=q.slice();p[i]=side*(r.half[i]+c[i]);
+-          if(Math.abs(q[j])<=limit+EPS)push(r,p,yaw,'NEIGHBOR_EDGE_ALIGNMENT',.12);
+-          // Flush ends and end-to-end / perpendicular corner contact, derived
+-          // solely from the two real extents, never a role or named-wall rule.
+-          for(const t of [0,r.half[j]-c[j],-r.half[j]+c[j],limit,-limit]){
+-            const at=p.slice();at[j]=t;
+-            push(r,at,yaw,Math.abs(t)===limit?'NEIGHBOR_CORNER_CONTINUATION':'NEIGHBOR_ENDPOINT_ALIGNMENT',Math.abs(t)===limit?.04:.06);
+-          }
+-        }
+-      }
+-    }
+-  }
+-  out.sort((a,b)=>a.score-b.score||a.sourceId.localeCompare(b.sourceId)||a.reason.localeCompare(b.reason)||a.spec.origin[0]-b.spec.origin[0]||a.spec.origin[1]-b.spec.origin[1]);
+-  // Keep ray work bounded; no repeated search or synthetic geometry tests.
+-  for(const item of out.slice(0,4)){
+-    try{if(isAnchorLegal(item.spec,support)===true)return Object.freeze({...item,spec:Object.freeze({...item.spec,origin:Object.freeze(item.spec.origin)})});}
+-    catch{return null;}
+-  }
+-  return null;
+-}
+diff --git b/tools/creative_corner/placement_suggestion.test.mjs a/tools/creative_corner/placement_suggestion.test.mjs
+deleted file mode 100644
+index 91d15bc..0000000
+--- b/tools/creative_corner/placement_suggestion.test.mjs
++++ /dev/null
+@@ -1,86 +0,0 @@
+-import assert from 'node:assert/strict';
+-import {test} from 'node:test';
+-import {registerHooks} from 'node:module';
+-import {suggestPlacement} from './placement_suggestion.mjs';
+-// Use the repository's actual vendored Three, no npm or network dependency.
+-const three=new URL('../../web/vendor/three/build/three.module.min.js',import.meta.url).href;
+-registerHooks({resolve(specifier,context,next){if(specifier==='three')return {url:three,shortCircuit:true};return next(specifier,context);}});
+-const {ManualPartTransactionPort}=await import('../../research/vw_636/manualPartTransaction.mjs');
+-const {bakeSector}=await import('../../web/tw-buildings/city/bake.mjs');
+-const baseY=.18,platform={kind:'platform',id:'platform',topY:baseY};
+-const spec=(id,origin,extra={})=>({id:'test/'+id,origin,widthM:2,height:2,depthM:.2,baseY,yawRad:0,role:'wood',color:0x954c20,...extra});
+-const board=()=>new ManualPartTransactionPort('test');
+-const eq=(a,b)=>assert.ok(Math.abs(a-b)<1e-6,JSON.stringify([a,b]));
+-const hostFor=rec=>({kind:'member',id:rec.id,version:rec.version,generation:rec.generation,topY:Math.max(...rec.part.poly.map(p=>p[1]))});
+-const hint=(b,s,support=platform,legal=()=>true,over={})=>suggestPlacement({records:b.list(),revision:b.revision,expectedRevision:b.revision,spec:s,support,isAnchorLegal:legal,...over});
+-function accepted(b,h){
+- assert.ok(h);const snapshot=b.revision;
+- const rec=b.create(h.spec,{expectedRevision:snapshot});const baked=bakeSector([rec.part],{owner:'test'});
+- try{assert.equal(baked.geometry.index.count,36);assert.equal(rec.part.meta.widthM,h.spec.widthM);assert.equal(rec.part.meta.depthM,h.spec.depthM);assert.deepEqual(rec.part.origin,h.spec.origin);eq(rec.part.yaw,h.spec.yawRad);}
+- finally{baked.geometry.dispose();}
+-}
+-test('endpoint continuation on true rectangular original, no mutation before explicit accept',()=>{
+- const b=board(),r=b.create(spec('a',[0,0]));const s=spec('b',[2.08,.02]),raw=JSON.stringify(s),snap=JSON.stringify(b.list());
+- const h=hint(b,s);assert.equal(h.sourceId,r.id);eq(h.spec.origin[0],2);eq(h.spec.origin[1],0);assert.equal(h.reason,'NEIGHBOR_ENDPOINT_ALIGNMENT');assert.equal(b.revision,1);assert.equal(JSON.stringify(s),raw);assert.equal(JSON.stringify(b.list()),snap);accepted(b,h);
+-});
+-test('30° real yaw, perpendicular continuation from rotated real endpoint',()=>{
+- const b=board(),yaw=Math.PI/6,r=b.create(spec('a',[1,-2],{yawRad:yaw,widthM:3,depthM:.3}));
+- const u=[Math.cos(yaw),-Math.sin(yaw)],v=[Math.sin(yaw),Math.cos(yaw)];
+- const q=[1.65,1.0],center=[1+q[0]*u[0]+q[1]*v[0],-2+q[0]*u[1]+q[1]*v[1]];
+- const s=spec('b',[center[0]+.065*u[0],center[1]+.065*u[1]],{yawRad:yaw+Math.PI/2-.03,widthM:1.7,depthM:.3});
+- const h=hint(b,s);assert.ok(h);eq(h.spec.yawRad,yaw+Math.PI/2);eq(h.spec.origin[0],center[0]);eq(h.spec.origin[1],center[1]);assert.equal(h.sourceId,r.id);accepted(b,h);
+-});
+-test('different size slab neighbor side edge, material not relevant',()=>{
+- const b=board();b.create(spec('a',[0,0],{widthM:3.2,depthM:2.4,height:.2,role:'concrete'}));
+- const h=hint(b,spec('b',[.15,2.14],{widthM:1.3,depthM:1.8,height:.13,role:'glass'}));assert.ok(h);eq(h.spec.origin[1],2.1);assert.equal(h.spec.role,'glass');accepted(b,h);
+-});
+-test('actual member top edge and corner, current version and anchor validity',()=>{
+- const b=board(),r=b.create(spec('a',[0,0],{widthM:4,depthM:3,height:.3})),host=hostFor(r);
+- const h=hint(b,spec('b',[1.51,1.10],{widthM:1,depthM:.8,height:.6,baseY:host.topY}),host,(next,provided)=>provided===host&&next.origin[0]<=2&&next.origin[1]<=1.5);
+- assert.ok(h);eq(h.spec.origin[0],1.5);eq(h.spec.origin[1],1.1);eq(h.spec.baseY,host.topY);assert.equal(h.sourceId,r.id);accepted(b,h);
+-});
+-test('actual locally offset part from min-width resize; align true edge not nominal centered metadata',()=>{
+- const b=board();let r=b.create(spec('a',[0,0]));
+- b.resize(r.id,{axis:'x',deltaM:1,anchor:'min'},{expectedRevision:b.revision,expectedVersion:r.version});
+- const h=hint(b,spec('b',[3.08,0]));assert.ok(h);eq(h.spec.origin[0],3);accepted(b,h);
+-});
+-test('no distant magnet, unrelated floor, angle, NaN, or stale revision',()=>{
+- const b=board();b.create(spec('a',[0,0]));
+- for(const s of [spec('far',[9,9]),spec('angle',[2.08,0],{yawRad:.47}),spec('nan',[NaN,0]),spec('dims',[2.08,0],{depthM:-.1})])assert.equal(hint(b,s),null);
+- assert.equal(hint(b,spec('late',[2.08,0]),platform,()=>true,{expectedRevision:0}),null);
+- assert.equal(hint(b,spec('badfloor',[2.08,0],{baseY:2}),platform),null);
+-});
+-test('actual host mismatch, stale host identity, invalid candidate ray, missing callback, malformed geometry',()=>{
+- const b=board(),r=b.create(spec('a',[0,0],{widthM:4,depthM:3,height:.3})),host=hostFor(r);
+- const s=spec('b',[1.51,1.10],{widthM:1,depthM:.8,height:.6,baseY:host.topY});
+- assert.equal(hint(b,s,{...host,version:0}),null);assert.equal(hint(b,s,{...host,generation:0}),null);
+- assert.equal(hint(b,s,host,()=>false),null);assert.equal(hint(b,s,host,()=>{throw Error('failed live ray')}),null);
+- assert.equal(hint(b,s,host,()=>true,{isAnchorLegal:null}),null);
+- assert.equal(hint(b,s,host,()=>true,{records:[{...r,part:{...r.part,poly:[[0,0],[1,0],[2,1],[0,1]]}}]}),null);
+- assert.equal(hint(b,{...s,origin:[9,9]},host),null);
+-});
+-test('no-op exact alignment not forced, deterministic under record order, result frozen',()=>{
+- const b=board();b.create(spec('a',[0,0]));
+- const s=spec('b',[2,0]);assert.equal(hint(b,s),null);
+- b.create(spec('other',[4,0]));const q=spec('c',[2.08,0]);const a=hint(b,q),c=hint(b,q,platform,()=>true,{records:[...b.list()].reverse()});
+- assert.deepEqual(a,c);assert.ok(Object.isFrozen(a.spec.origin));assert.ok(Number.isFinite(a.score));
+-});
+-test('live-style real baked ray identifies same upper face; a raised occluder invalidates an offered anchor',async()=>{
+- const T=await import('three'), b=board();
+- let r=b.create(spec('a',[0,0],{widthM:4,depthM:3,height:.3})),host=hostFor(r);
+- // First offer is the true edge x=1.5, reached by a real ray into the baked mesh.
+- const s=spec('b',[1.58,1.02],{widthM:1,depthM:.8,height:.6,baseY:host.topY});
+- function withRay(check){
+-   const baked=b.bake(),mat=new T.MeshBasicMaterial(),mesh=new T.Mesh(baked.geometry,mat),ray=new T.Raycaster();
+-   try{return check((next,provided)=>{
+-     ray.set(new T.Vector3(next.origin[0],20,next.origin[1]),new T.Vector3(0,-1,0));
+-     const hit=ray.intersectObject(mesh,false)[0];
+-     return !!hit&&hit.face.normal.y>1-1e-6&&baked.memberAt(hit)===provided.id&&Math.abs(hit.point.y-provided.topY)<1e-6;
+-   });}finally{baked.geometry.dispose();mat.dispose();}
+- }
+- const h=withRay(legal=>hint(b,s,host,legal));assert.ok(h);eq(h.spec.origin[0],1.5);
+- // Add a narrow real part exactly on the suggested center, not on raw pointer.
+- b.create(spec('cover',[h.spec.origin[0],h.spec.origin[1]],{widthM:.09,depthM:.09,height:.4,baseY:host.topY}));
+- const h2=withRay(legal=>hint(b,s,host,legal));
+- assert.ok(!h2 || Math.hypot(h2.spec.origin[0]-h.spec.origin[0],h2.spec.origin[1]-h.spec.origin[1])>.031);
+-});
