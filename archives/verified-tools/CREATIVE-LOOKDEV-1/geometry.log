@@ -1,0 +1,42 @@
+(node:453) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./baseline/tools/vw138_three_loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+{"ok":true,"out_dir":"<isolated-checkout>
+{"ok":true,"out_dir":"<isolated-checkout>
+{"ok":true,"out_dir":"<isolated-checkout>
+(node:490) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./checkout/tools/vw138_three_loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+{"ok":true,"out_dir":"<isolated-checkout>
+{"ok":true,"out_dir":"<isolated-checkout>
+{"ok":true,"out_dir":"<isolated-checkout>
+c99c7be38e05d056302dc0a3d4f9c899bb58984303c6dd5b32339eef0f132a14  captures/look-11/buffers/aCol.f32
+84e099ceff91415c9d4799fecf38a52c7c1a8d4bfcdf0e31ce1ec137f45cb2be  captures/look-11/buffers/aSem.f32
+dbfdd07d894abba74c5a5dc80a7e6490a7c0b6b4614826ba47aac75b6426bb07  captures/look-11/buffers/aUv.f32
+10a055963f18c390184056e5703701c8e95f7f44c00f86906026ff9c9332dbb8  captures/look-11/buffers/index.u32
+c291db5acbe6018e3d7466ad46a59de99b2f82e88bd7dafceac9ef4c08745e3b  captures/look-11/buffers/normal.f32
+72c2a4664aa303f1c704fe167d9bc90f3ffd3b8cac238c3584ef9c92e266e0fe  captures/look-11/buffers/position.f32
+f19cf1f13ed39cf4fe5328f9fc0f9b8768981852dac946edcfe7ef22be0fc79b  captures/look-11/buffers/triangle_member.u32
+bda4336a3c4e2f75ca5366b1e318033253f4bf944a535b0a9131bb90963e385f  captures/look-17/buffers/aCol.f32
+4a146fbc81b0df3c8c37df7bc1d7fc7ad32fffaa952425ab97d4b3ff3d2de8e3  captures/look-17/buffers/aSem.f32
+b39c2f802d106cb12140da507ebd37b35ae65a06836a548c5a419785113e33d6  captures/look-17/buffers/aUv.f32
+6ddbcb90b49df4d352105d227192ed52d404b107ef2f232513d08acc56f40022  captures/look-17/buffers/index.u32
+c2e5ee60cfbb12016364c5b91be0804edec0e5537feba5082a7c2e6aa01aa103  captures/look-17/buffers/normal.f32
+3008613b0d8ce46c9dbbfd49cfa692fcbfecf948e4db64eebbd558492c964120  captures/look-17/buffers/position.f32
+afde720a02f1b0a968c9fede5c1fc2d6afb3fb709fce7bcd36a8e92477fc1825  captures/look-17/buffers/triangle_member.u32
+84fd80a52948faebfca9b5a1b0f5030ca0e58cea7cb39ac0a1ef5d9a898a53fd  captures/look-23/buffers/aCol.f32
+7188ecc5be941a7c3f0dfe2f0286a26a094e9b62ae8655a444e92109a87035fe  captures/look-23/buffers/aSem.f32
+121eb416793091df848dc359d18927dc8b4c8c911d1ce5581af12a41517a7d3a  captures/look-23/buffers/aUv.f32
+85cba40279e209e09e69e3fed5e6a40a77112e9c01f61d1022d9f5eb0b6f4d17  captures/look-23/buffers/index.u32
+354877d393bea2ef754610d9391612d6b838e111ef66eb02854a359764878300  captures/look-23/buffers/normal.f32
+c2aa9892d441ec1eb6ce44082887cd39e81b261315fa0fa63f51bba9d6518bbc  captures/look-23/buffers/position.f32
+602d6beef7001c93df8e0b503ff812398b8005f4140738b0b49da7072831925d  captures/look-23/buffers/triangle_member.u32
+11 neutral_clear_day [0.5607856502510358, 0.7009820628137946, 0.4406172966258138] 1 0.0018 472094 cda3e0c4df8de50cb64bdcc63180c6eb1585efb97cee320022a09536fda14b0a
+11 warm_oblique_dusk [0.8196721966688918, 0.2798880671552314, 0.49980011992005596] 1.02 0.0028 394346 d4415a23c01dd97ff68989ca8d89a7f6d3b9f83e3b479119920723e0ed130378
+MATCH original source, ranges, all seven buffers x 4 blocks, stock lighting & depth: 11 12641
+17 neutral_clear_day [0.5607856502510358, 0.7009820628137946, 0.4406172966258138] 1 0.0018 468418 8fe5a2e55d330a5e015eea6d8ec83afef0e096da259f2024bd8a755a9d6b106a
+17 warm_oblique_dusk [0.8196721966688918, 0.2798880671552314, 0.49980011992005596] 1.02 0.0028 396074 982d2875987237433c0c1958392e3b444ecf77925258511a7310b5654273821c
+MATCH original source, ranges, all seven buffers x 4 blocks, stock lighting & depth: 17 13311
+23 neutral_clear_day [0.5607856502510358, 0.7009820628137946, 0.4406172966258138] 1 0.0018 491196 f95d68aab50198ec46dad8d45c03b826b0a33cc1a831fa5459f2594165785500
+23 warm_oblique_dusk [0.8196721966688918, 0.2798880671552314, 0.49980011992005596] 1.02 0.0028 419761 2c77f6709a63f2ac671602f177c570786912de66ae248ed3b594ed617df733e8
+MATCH original source, ranges, all seven buffers x 4 blocks, stock lighting & depth: 23 12798

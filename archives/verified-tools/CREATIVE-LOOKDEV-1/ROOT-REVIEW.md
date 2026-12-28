@@ -1,0 +1,10 @@
+# CREATIVE-LOOKDEV-1 ｜ 独立有限显示验收（2026-12-29 01:13 北京）
+限定普通虚构创作编辑器显示层，**DISPLAY_ONLY / LIMITED_PASS**。不称生产、GPU、真手机、Neon ABC 合装通过。产品 main c24d267347167d932f0bc8b84139ff7ddfd53852 未动。
+- 来源：已验材料树 920122362fa9f41b30566ab04b8d01d2e365eba9；LOOKDEV 树 7d4d30569a7fb7013b6dd93dbc3868e212107feb。维护候选树 0c3258dc727c1f79c6e97f7f3dff9bdc7b9bbce4。
+- 根核 118 条 SHA256SUMS 全匹配，原交付包 38691351 B / c8e8f66128aa30a549a18563adfac6aa24569fd1b4ba57e739d6dae3f11981d1（原包含二进制与截图，不重复放公开仓）。正补丁 29227 B bfa3b17936dfd1c8aa03cf716c9ae92af759632551c6e9a2d42e371094e6c704，逆 29236 B 36ab6dea5e369dc31ac6f1e41f41ced9df8c8ce2bb9df4ee931dfde45dbff537。HTML 1481776 B b836d641168ffa42a458c20539c16276c9bb0b9c8d5ee4c58f31c1071bbc605e。
+- 根另从 Git 对象冷重放，两输入精确树，原 LOOKDEV 正逆，材料原版与候选 HTML 按字节重包一致；正逆再正精确，旧光照 68/68，新可用城市 63/63、原材料15/15、原编辑26/26。三种子各30栋（12641/13311/12798件）四块七缓冲与旧三档深度同源。根 Node 24.24。
+- 根实际 Chromium158/SwiftShader 渲染：原版全景与街面逐像素精确；原版、旧白天、晴日、斜阳、黄昏、夜景真实切换，晴日A1/独立A2/返回帧完全同 SHA cd2506f625b8b0088c17bfee35ea0b85e571f59ec527a6f1604e304741bea6d2；斜阳 B 为 243996fee0a6932eacd60ff7ee4a098066c0aa53c0611e21958b6f01679ef0c5；拒绝注入非法键、空值及真实提交故障不改画面。关闭两次资源观察均只释放一次，零外联/页面异常。
+- Sol 独立实际 430x900 模拟触屏与 1120x740 桌面，分别原材料与候选原版精确，斜阳亮度/方向实际变化，真实放置木墙6子件，晴暖切换父件/选择/修订/六缓冲完全不变，撤销只撤新增件，回原版逐像素还原；菜单选择盒未超屏。原测试脚本未充当 Sol 独立证据。见 sol-probe.log。
+- 额外独立反例：对旧城 sun.tex 设置抛错的 dispose 监听器，再真实换 seed 11→17。旧材料版和此候选都出现 city.group 脱离且手建材质不再指向当前 city、台账保留原 11，显示“换个种子”。**既有资源切换故障，不是本次光照新增回归；606/565 等同类已有任务限定实际创作入口返工，不称异常路径合格。** 保留复现 sol-seed-fault.*。普通光切换事务内旧纹理释放异常正确报告，不等于整个换街区事务具备原子性。
+- 视觉判断：斜阳的空气色、楼面和平台投影统一，原木/砖/水泥/金属/玻璃可辨且摆放原形保留；仍较 Tiny Glade 平整、硬边、标准重复，平台与城市不能互投、背景街道断崖、木纹砖缝加工微差与地表层次不足。光照改善不是完成美术。原生 GPU、真实 Android、长期性能、ABC八返工及新件299/306、431/434/671仍 WAIT，勿重新造工具或重复认领。
+- 复跑：在精确材料树应用 forward，再应用 reverse 恢复；用 pack.mjs 从候选生成离线 HTML（O=输出目录 node --experimental-vm-modules）。在证据目录保存原版 baseline.html 与候选 out/Vector-World-Corner.html，CHROME 指向实际 Chromium；python common.py、python lighting.py；Sol脚本可用 LOOKDEV_EVIDENCE_ROOT 指向证据目录。此归档保留纯文本原补丁、核心作者报告及独立根/Sol复跑证据，完整原档清单由作者 REPORT 记录。

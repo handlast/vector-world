@@ -1,0 +1,31 @@
+<isolated-checkout>
+base 920122362fa9f41b30566ab04b8d01d2e365eba9
+git apply --check --index forward OK
+forward 0c3258dc727c1f79c6e97f7f3dff9bdc7b9bbce4
+git apply --check --index reverse OK
+reverse 920122362fa9f41b30566ab04b8d01d2e365eba9
+git apply --check --index forward OK
+forward 0c3258dc727c1f79c6e97f7f3dff9bdc7b9bbce4
+33 1481776
+(node:214) ExperimentalWarning: VM Modules is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+independent HTML cmp OK
+✔ createCity and material uniforms: night (82.335901ms)
+✔ createCity and material uniforms: day (90.753195ms)
+✔ createCity and material uniforms: dusk (121.157386ms)
+✔ createCity and material uniforms: neutral_clear_day (77.670224ms)
+✔ createCity and material uniforms: warm_oblique_dusk (60.841236ms)
+✔ A/B/A on the same city restores depth bytes and keeps geometry and material identities (364.089661ms)
+✔ unknown, prototype, empty and coercible keys fail without changing the city (116.233497ms)
+✔ frozen, disjoint vectors including inherited day and dusk colours (0.646608ms)
+✔ reject invalid preset authoring inputs at publication (0.577177ms)
+✔ failed bake, malformed payload and commit failure keep the live light and release candidates (51.295455ms)
+✔ throwing retired texture listener is separate from commit (54.830383ms)
+ℹ tests 11
+ℹ suites 0
+ℹ pass 11
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1411.301755

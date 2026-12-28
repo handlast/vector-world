@@ -1,0 +1,15 @@
+version 158.0.8127.0
+default-home 11 day 923c61aa0bdbe0dee7d01c197b46d9519bde715266d4b77c80853fbcdc7b3bf8
+default-street 11 day bb36c2793b5064a3fa4fc151726c37f3364d42b962093908b575b735b772e71a
+PASS original versus day share city bake, platform direction synchronized only on opt-in
+street-A1 11 neutral_clear_day cd2506f625b8b0088c17bfee35ea0b85e571f59ec527a6f1604e304741bea6d2
+street-rejected 11 neutral_clear_day cd2506f625b8b0088c17bfee35ea0b85e571f59ec527a6f1604e304741bea6d2
+PASS rejected injected prototype, empty selector and failed actual commit
+street-B 11 warm_oblique_dusk 243996fee0a6932eacd60ff7ee4a098066c0aa53c0611e21958b6f01679ef0c5
+street-return 11 neutral_clear_day cd2506f625b8b0088c17bfee35ea0b85e571f59ec527a6f1604e304741bea6d2
+street-dusk 11 dusk 7af84a4912f09d11d3c6c99e395e1f24f995d852c971cc7883798ba9734f9edd
+street-night 11 night 66e392c03ff354a59b0b9c93d69ac4f7d1803fdf621daabe5656d54e24f4315b
+street-original 11 day bb36c2793b5064a3fa4fc151726c37f3364d42b962093908b575b735b772e71a
+PASS close twice + inert events [{'block': 1, 'mat': 1, 'shadow': 1, 'ao': 1, 'lf': 1, 'platform': 1, 'manual': 1, 'glass': 1, 'map': 1}, True, True] network and console []
+street-A2 11 neutral_clear_day cd2506f625b8b0088c17bfee35ea0b85e571f59ec527a6f1604e304741bea6d2
+PASS close twice + inert events [{'block': 1, 'mat': 1, 'shadow': 1, 'ao': 1, 'lf': 1, 'platform': 1, 'manual': 1, 'glass': 1, 'map': 1}, True, True] network and console []
