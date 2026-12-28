@@ -50,6 +50,8 @@
 
 | [LAYOUT-EDIT-1](LAYOUT-EDIT-1/GUIDE.md) | INSTANCE-APPEARANCE 1c5cb7d9 | e0772e7d32e22e784743c3cb3f2dce0249c51dbf | 576/577 PLAN_ONLY，78项根验、seed67/71实际开间位置、取消锁定正反与七数组不动；当前规划提交，生成器写回/GPU/生产WAIT |
 
+| [ORNAMENT-PLAN-1](ORNAMENT-PLAN-1/GUIDE.md) | LAYOUT-EDIT e0772e7d | a5fce9734d0dcbfbe28141cf295e5a861d74c38d | 578/579/581 PLAN_ONLY，107项根验、seed73/79真实招牌/饰框、7项CPU线层和释放，双楼七缓冲不动；写回/580/GPU/生产WAIT |
+
 各包内 SHA256SUMS 为本归档实际文件的校验清单；文档提供真实复跑、边界、原结论与回退步骤。原始内部日志不公开。所有文件仅为虚构游戏通用建筑显示/编辑用途。
 
 ## 冷启动快速说明（2026-12-28 00:41）
