@@ -1,0 +1,19 @@
+✔ open metal cross frames: rotated real holes, disjoint true strips, variable source/strip depth (74.868065ms)
+✔ glass: separate metal and glass children, independent thickness and actual clearance gap rays (5.60074ms)
+✔ concrete precast/solid, metal solid/ribs and wood/brick still chosen by data, not role (28.36119ms)
+✔ negative bounds, unknown fields, excessive budget, illegal thickness, invalid cell and aperture (7.475441ms)
+✔ min-anchored actual local bounds, different width/height/thickness, yaw, and recipe same frame for any role (19.676414ms)
+✔ real visible wood slats with ray-through gaps, yaw 0 and 30°, source stays exact (53.505707ms)
+✔ running-bond independent bricks with half-pitch offset, mortar-gap ray, edge-clipped units (14.82747ms)
+✔ recipe independent of material, width/depth/height, horizontal bar span and offset local source (17.199848ms)
+✔ generic optional rectangular opening splits intersecting units; no geometry in hole (9.828083ms)
+✔ bounded illegal inputs/units/gaps/offset/openings/extreme counts reject; no source writes (2.807228ms)
+✔ upright only rejects true tilted rectangles; canonical Float32 collapse fails rather than fake geometry (2.112619ms)
+ℹ tests 11
+ℹ suites 0
+ℹ pass 11
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 506.030486

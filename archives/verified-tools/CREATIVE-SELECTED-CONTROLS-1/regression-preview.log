@@ -1,0 +1,21 @@
+desktop initial slab unchanged canonical True None
+nearby real host suggestion visible but raw remains untouched True {'enabled': True, 'suggestion': {'spec': {'id': 'corner/墙板 9', 'origin': [3.6000000686983156, -1.3000005377477413], 'baseY': 0.36, 'widthM': 1.8, 'height': 1.8, 'depthM': 0.18, 'role': 'tile', 'color': 14442561, 'yawRad': 0}, 'reason': 'HOST_EDGE_ALIGNMENT', 'score': 0.4371438693791411, 'sourceId': 'corner/地／顶板 8', 'sourceVersion': 8, 'sourceGeneration': 8, 'revision': 8, 'distanceM': 0.05000014171307976, 'angleDeltaRad': 0}, 'adopted': False}
+adopt suggestion previews proposed exact spec without board edit True None
+cancel suggestion restores exact raw candidate True None
+suggestion disabled retains raw candidate True None
+human gradual mouse approach reaches stationary object handle True None
+desktop direct drag rotates live and same anchor without edit/camera True None
+desktop release retains rotated noncommitting preview True None
+direct angle reset preserves host and raw six buffers True None
+desktop noncardinal freedom retained True None
+desktop final real geometry matches exact rotated ghost one commit True None
+desktop no page errors or network True [[], []]
+touch real elevated raw ghost has optional suggestion and visible direct handle True None
+touch handle tap opens precision without building True None
+touch precision cancel preserves original ghost True None
+touch explicit suggestion acceptance no commit True None
+touch direct rotation leaves suggestion, preserves elevated anchor, no commit True None
+touch release holds exact free angle and pending preview True None
+touch canceled drag restores exact prior ghost without board edit True None
+touch explicit placement uses exact final free rotated canonical geometry True None
+touch no page errors or network True [[], []]

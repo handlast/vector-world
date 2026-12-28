@@ -1,0 +1,180 @@
+diff --git a/tools/creative_corner/framed_panel_family.mjs b/tools/creative_corner/framed_panel_family.mjs
+new file mode 100644
+index 0000000..f99608e
+--- /dev/null
++++ b/tools/creative_corner/framed_panel_family.mjs
+@@ -0,0 +1,92 @@
++// Generic segmented panel + optional infill. Not a role-specific constructor.
++// Every child is a genuine rectangle prism through the existing canonical
++// vector validator and city bakeSector. Board/source remain immutable.
++import {derivePanelFamily,bakePanelFamily} from './material_panel_family.mjs';
++import {bakeSector} from '../../web/tw-buildings/city/bake.mjs';
++import {validateManualPartState} from '../../research/vw_636/manualPartTransaction.mjs';
++import {deepFreezeClone} from '../../research/vw_633_635_r5/manualVectorPartPort.mjs';
++
++const MAX_CHILDREN=4096,EPS=1e-9;
++const finite=n=>typeof n==='number'&&Number.isFinite(n);
++const rectangle=(x0,x1,y0,y1)=>[[x0,y0],[x1,y0],[x1,y1],[x0,y1]];
++function object(v,allowed,label){
++  if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).some(k=>!allowed.includes(k)))throw Error('INVALID_FRAME_'+label);
++}
++function finish(v,source,defaultDepth,label){
++  object(v,['role','color','depthM'],label);
++  const role=v.role??source.role,color=v.color??source.color,depthM=v.depthM??defaultDepth;
++  const depth=source.z[1]-source.z[0];
++  if(typeof role!=='string'||!role||!Number.isInteger(color)||color<0||color>0xffffff||!finite(depthM)||!(depthM>0&&depthM<=depth+EPS))throw Error('INVALID_FRAME_'+label);
++  return {role,color,depthM:Math.min(depthM,depth)};
++}
++/**
++ * Frame/cell geometry is independent of material:
++ * rows/columns fit the real source rectangle exactly; optional gaps separate
++ * cells. Four disjoint strips lie within each cell. Infill, if supplied, is
++ * independently colored/role-tagged/thick, inset from the strips by clearance.
++ * Local z is centered within source thickness; no volume overlap or overhang.
++ * This supports open metal frames, glazing, wooden lattice, framed opaque
++ * infill, etc. Does not imply transparency in production shader.
++ */
++export function deriveFramedPanelFamily(source,recipe,{maxChildren=512}={}){
++  object(recipe,['columns','rows','frameWidthM','gapXM','gapYM','frame','infill','infillClearanceM'],'RECIPE');
++  const {columns,rows,frameWidthM}=recipe;
++  if(!Number.isInteger(maxChildren)||maxChildren<1||maxChildren>MAX_CHILDREN||!Number.isInteger(columns)||columns<1||!Number.isInteger(rows)||rows<1)throw Error('INVALID_FRAME_BUDGET');
++  if(columns>maxChildren||rows>maxChildren||columns*rows*(recipe.infill==null?4:5)>maxChildren)throw Error('FRAME_CHILD_BUDGET_EXCEEDED');
++  const gx=recipe.gapXM??0,gy=recipe.gapYM??0,clearance=recipe.infillClearanceM??0;
++  if(!finite(frameWidthM)||!(frameWidthM>0)||![gx,gy,clearance].every(v=>finite(v)&&v>=0)||recipe.infill==null&&clearance!==0)throw Error('INVALID_FRAME_DIMENSIONS');
++  // Reuse base module's actual rectangle boundaries and canonical validation.
++  const initial=derivePanelFamily(source,{unitWidthM:'span',unitHeightM:'span',gapXM:0,gapYM:0,staggerFraction:0},{maxChildren:1});
++  const src=initial.source,whole=initial.children[0];
++  const width=whole.x1-whole.x0,height=whole.y1-whole.y0,depth=src.z[1]-src.z[0];
++  const w=(width-(columns-1)*gx)/columns,h=(height-(rows-1)*gy)/rows;
++  if(!(w>2*frameWidthM&&h>2*frameWidthM)||recipe.infill!=null&&(!(w>2*(frameWidthM+clearance))||!(h>2*(frameWidthM+clearance))))throw Error('FRAME_APERTURE_COLLAPSE');
++  const frame=finish(recipe.frame??{},src,depth,'FRAME_FINISH');
++  const infill=recipe.infill==null?null:finish(recipe.infill,src,depth,'INFILL_FINISH');
++  const cells=derivePanelFamily(src,{unitWidthM:w,unitHeightM:h,gapXM:gx,gapYM:gy,staggerFraction:0},{maxChildren:Math.max(columns*rows,1)});
++  if(cells.children.length!==columns*rows)throw Error('FRAME_CELL_COUNT_MISMATCH');
++  const zCenter=(src.z[0]+src.z[1])/2,children=[];
++  function emit(cell,fragment,bounds,surface){
++    const [x0,x1,y0,y1]=bounds;
++    if(!(x1-x0>EPS&&y1-y0>EPS))throw Error('FRAME_COMPONENT_COLLAPSE');
++    const id=src.id+'/derived/framed/r'+cell.row+'c'+cell.col+'/'+fragment;
++    const part={...src,id,role:surface.role,color:surface.color,poly:rectangle(x0,x1,y0,y1),
++      z:[zCenter-surface.depthM/2,zCenter+surface.depthM/2],
++      meta:{...src.meta,widthM:x1-x0,height:y1-y0,depthM:surface.depthM,baseY:y0,yawRad:src.yaw,origin:[...src.origin]}};
++    const validated=validateManualPartState(part,{owner:'material_framed_component'});
++    children.push({sourceId:src.id,childId:id,fragment,row:cell.row,col:cell.col,x0,x1,y0,y1,part:validated});
++  }
++  for(const c of cells.children){
++    const {x0,x1,y0,y1}=c,m=frameWidthM,l=x0+m,r=x1-m,b=y0+m,t=y1-m;
++    emit(c,'left',[x0,l,y0,y1],frame);emit(c,'right',[r,x1,y0,y1],frame);
++    emit(c,'bottom',[l,r,y0,b],frame);emit(c,'top',[l,r,t,y1],frame);
++    if(infill)emit(c,'infill',[l+clearance,r-clearance,b+clearance,t-clearance],infill);
++  }
++  return deepFreezeClone({sourceId:src.id,source:src,recipe:{columns,rows,frameWidthM,gapXM:gx,gapYM:gy,frame,infill,infillClearanceM:clearance},children,
++    budget:{maxChildren,childCount:children.length,triangleCount:children.length*12}});
++}
++export function bakeFramedPanelFamily(source,recipe,options={}){
++  const family=deriveFramedPanelFamily(source,recipe,options);
++  const baked=bakeSector(family.children.map(c=>c.part),{owner:'creative_framed_panel'});
++  const map=new Map(family.children.map(c=>[c.childId,c]));
++  if(baked.geometry.index.count!==family.budget.triangleCount*3){baked.geometry.dispose();throw Error('FRAME_TRIANGLE_MISMATCH');}
++  function memberAt(hit){const child=map.get(baked.memberAt(hit));return child?{sourceId:family.sourceId,childId:child.childId,row:child.row,col:child.col,fragment:child.fragment}:null;}
++  return {family,baked,geometry:baked.geometry,memberAt};
++}
++// Optional presets are only parameters. Any canonical role can use any
++// recipe. A metal/wood/glass selection does NOT automatically pick shape.
++export const MATERIAL_CONSTRUCTION_PRESETS=deepFreezeClone({
++  slats:{kind:'panel',recipe:{unitWidthM:.14,unitHeightM:'span',gapXM:.16,gapYM:0,staggerFraction:0}},
++  runningBond:{kind:'panel',recipe:{unitWidthM:.45,unitHeightM:.22,gapXM:.025,gapYM:.02,staggerFraction:.5}},
++  precast:{kind:'panel',recipe:{unitWidthM:1.1,unitHeightM:.8,gapXM:.025,gapYM:.02,staggerFraction:0}},
++  solid:{kind:'panel',recipe:{unitWidthM:'span',unitHeightM:'span',gapXM:0,gapYM:0,staggerFraction:0}},
++  thinRibs:{kind:'panel',recipe:{unitWidthM:.07,unitHeightM:'span',gapXM:.2,gapYM:0,staggerFraction:0}},
++  openFrame:{kind:'frame',recipe:{columns:4,rows:2,frameWidthM:.05,frame:{},infill:null}},
++  glazedFrame:{kind:'frame',recipe:{columns:4,rows:2,frameWidthM:.055,frame:{role:'metal',color:0x535c61},infill:{role:'glass',color:0x90bfd2,depthM:.025},infillClearanceM:.006}},
++});
++export function bakeMaterialConstruction(source,config,options={}){
++  object(config,['kind','recipe'],'CONSTRUCTION_CONFIG');
++  if(config.kind==='panel')return bakePanelFamily(source,config.recipe,options);
++  if(config.kind==='frame')return bakeFramedPanelFamily(source,config.recipe,options);
++  throw Error('UNKNOWN_MATERIAL_CONSTRUCTION_KIND');
++}
+diff --git a/tools/creative_corner/framed_panel_family.test.mjs b/tools/creative_corner/framed_panel_family.test.mjs
+new file mode 100644
+index 0000000..b3036b4
+--- /dev/null
++++ b/tools/creative_corner/framed_panel_family.test.mjs
+@@ -0,0 +1,76 @@
++import assert from 'node:assert/strict';
++import {test} from 'node:test';
++import {registerHooks} from 'node:module';
++const three=new URL('../../web/vendor/three/build/three.module.min.js',import.meta.url).href;
++registerHooks({resolve(specifier,context,next){if(specifier==='three')return {url:three,shortCircuit:true};return next(specifier,context);}});
++const T=await import('three');
++const {ManualPartTransactionPort}=await import('../../research/vw_636/manualPartTransaction.mjs');
++const {deriveFramedPanelFamily,bakeFramedPanelFamily,bakeMaterialConstruction,MATERIAL_CONSTRUCTION_PRESETS:P}=await import('./framed_panel_family.mjs');
++const board=()=>new ManualPartTransactionPort('test');
++const spec=(id,extra={})=>({id:'test/'+id,origin:[3.1,-1.3],baseY:.42,widthM:3.7,height:1.62,depthM:.16,yawRad:Math.PI/6,role:'metal',color:0x626b70,...extra});
++const equal=(a,b)=>assert.ok(Math.abs(a-b)<1e-6,JSON.stringify([a,b]));
++function world(p,x,y,z){const c=Math.cos(p.yaw),s=Math.sin(p.yaw);return new T.Vector3(p.origin[0]+c*x+s*z,y,p.origin[1]-s*x+c*z);}
++function rayHit(mesh,p,x,y){
++ const a=world(p,x,y,p.z[1]+2),b=world(p,x,y,p.z[1]),r=new T.Raycaster(a,b.sub(a).normalize());return r.intersectObject(mesh,false)[0]??null;
++}
++function verify(result,source,count){
++ const f=result.family;assert.equal(f.children.length,count);assert.equal(f.budget.triangleCount,count*12);assert.equal(result.geometry.index.count,count*36);
++ assert.equal(new Set(f.children.map(c=>c.childId)).size,count);
++ for(const c of f.children){assert.equal(c.sourceId,source.id);assert.equal(c.part.id,c.childId);assert.equal(c.part.yaw,source.yaw);assert.deepEqual(c.part.origin,source.origin);assert.ok(c.part.z[0]>=source.z[0]-1e-9&&c.part.z[1]<=source.z[1]+1e-9);}
++ for(let i=0;i<count;i++)for(let j=i+1;j<count;j++){const a=f.children[i],b=f.children[j];assert.ok(Math.min(a.x1,b.x1)-Math.max(a.x0,b.x0)<=1e-9||Math.min(a.y1,b.y1)-Math.max(a.y0,b.y0)<=1e-9,'positive XY overlap');}
++ const owned=new Map();for(let i=0;i<result.geometry.index.count/3;i++){const owner=result.memberAt({faceIndex:i});assert.ok(owner);assert.equal(owner.sourceId,source.id);owned.set(owner.childId,(owned.get(owner.childId)??0)+1);}
++ assert.equal(owned.size,count);assert.ok([...owned.values()].every(v=>v===12));
++}
++test('open metal cross frames: rotated real holes, disjoint true strips, variable source/strip depth',()=>{
++ const b=board(),source=b.create(spec('frame')).part,original=JSON.stringify(b.list());
++ const rec={columns:3,rows:2,frameWidthM:.085,gapXM:.02,gapYM:.012,frame:{depthM:.07},infill:null},r=bakeFramedPanelFamily(source,rec);verify(r,source,24);
++ const mat=new T.MeshBasicMaterial(),mesh=new T.Mesh(r.geometry,mat),first=r.family.children[0];
++ const x0=source.poly[0][0],y0=source.poly[0][1],w=(source.meta.widthM-2*.02)/3,h=(source.meta.height-.012)/2;
++ assert.ok(rayHit(mesh,source,x0+.04,y0+h/2));assert.equal(rayHit(mesh,source,x0+w/2,y0+h/2),null);
++ equal(first.part.meta.depthM,.07);equal(first.part.z[0],-.035);equal(first.part.z[1],.035);
++ equal(Math.min(...r.family.children.map(c=>c.x0)),source.poly[0][0]);equal(Math.max(...r.family.children.map(c=>c.x1)),source.poly[2][0]);
++ equal(Math.min(...r.family.children.map(c=>c.y0)),source.poly[0][1]);equal(Math.max(...r.family.children.map(c=>c.y1)),source.poly[2][1]);
++ assert.equal(JSON.stringify(b.list()),original);assert.equal(b.revision,1);assert.deepEqual(r.family,deriveFramedPanelFamily(source,rec));
++ mat.dispose();r.geometry.dispose();
++});
++test('glass: separate metal and glass children, independent thickness and actual clearance gap rays',()=>{
++ const b=board(),source=b.create(spec('window',{role:'glass',color:0x9bc6d2,widthM:2.75,height:1.73,depthM:.22,yawRad:-.42})).part;
++ const rec={columns:2,rows:2,frameWidthM:.08,frame:{role:'metal',color:0x4c595e,depthM:.18},infill:{role:'glass',color:0x9bc6d2,depthM:.025},infillClearanceM:.01},r=bakeFramedPanelFamily(source,rec);verify(r,source,20);
++ const panes=r.family.children.filter(c=>c.fragment==='infill'),frames=r.family.children.filter(c=>c.fragment!=='infill');
++ assert.equal(panes.length,4);assert.equal(frames.length,16);assert.ok(panes.every(c=>c.part.role==='glass'));assert.ok(frames.every(c=>c.part.role==='metal'));
++ panes.forEach(c=>equal(c.part.meta.depthM,.025));frames.forEach(c=>equal(c.part.meta.depthM,.18));
++ const mat=new T.MeshBasicMaterial(),mesh=new T.Mesh(r.geometry,mat),p=panes[0],left=frames[0];
++ const y=(p.y0+p.y1)/2;
++ assert.equal(r.memberAt(rayHit(mesh,source,(p.x0+p.x1)/2,y)).fragment,'infill');
++ assert.equal(r.memberAt(rayHit(mesh,source,(left.x0+left.x1)/2,y)).fragment,'left');
++ assert.equal(rayHit(mesh,source,left.x1+.005,y),null);
++ // The renderer can alpha-blend the panes; geometric ray ownership remains
++ // solid pane geometry and NO physical/transparency claim is made here.
++ mat.dispose();r.geometry.dispose();
++});
++test('concrete precast/solid, metal solid/ribs and wood/brick still chosen by data, not role',()=>{
++ const b=board();
++ for(const [id,role,preset,expected] of [
++ ['concrete','concrete',P.precast,null],['solid','concrete',P.solid,1],['metal','metal',P.solid,1],['ribs','metal',P.thinRibs,null],
++ ['wood','wood',P.slats,null],['brick','tile',P.runningBond,null],['wood-brick','wood',P.runningBond,null]
++ ]){
++ const source=b.create(spec(id,{role,depthM:.34,widthM:3.1,height:1.66,yawRad:.23})).part,r=bakeMaterialConstruction(source,preset);
++ verify(r,source,expected??r.family.children.length);
++ assert.ok(r.family.children.every(c=>c.part.role===role));assert.ok(expected===1||r.family.children.length>1);
++ r.geometry.dispose();
++ }
++});
++test('negative bounds, unknown fields, excessive budget, illegal thickness, invalid cell and aperture',()=>{
++ const b=board(),source=b.create(spec('bad')).part,base={columns:2,rows:2,frameWidthM:.07,frame:{},infill:null};
++ for(const rec of [{...base,columns:0},{...base,rows:1.5},{...base,columns:10000,rows:10000},{...base,frameWidthM:0},{...base,frameWidthM:NaN},{...base,frameWidthM:1},{...base,gapXM:-.1},{...base,gapYM:100},{...base,frame:{depthM:1}},{...base,frame:{role:'wrong'}},{...base,infill:{depthM:0}},{...base,infill:{color:Infinity}},{...base,infillClearanceM:.1},{...base,infill:{},infillClearanceM:1},{...base,unknown:1}])assert.throws(()=>deriveFramedPanelFamily(source,rec));
++ assert.throws(()=>deriveFramedPanelFamily(source,base,{maxChildren:15}),/BUDGET/);
++ assert.throws(()=>deriveFramedPanelFamily(source,base,{maxChildren:5000}),/BUDGET/);
++ assert.throws(()=>bakeMaterialConstruction(source,{kind:'unknown',recipe:{}},{}),/UNKNOWN/);
++ assert.equal(b.boardRevision??b.revision,1);
++});
++test('min-anchored actual local bounds, different width/height/thickness, yaw, and recipe same frame for any role',()=>{
++ const b=board(),r=b.create(spec('woodframe',{role:'wood',widthM:1.11,height:2.13,depthM:.04,yawRad:1.09}));
++ b.resize(r.id,{axis:'x',deltaM:.2,anchor:'min'},{expectedRevision:b.revision,expectedVersion:r.version});
++ const p=b.get(r.id).part,result=bakeFramedPanelFamily(p,{columns:2,rows:3,frameWidthM:.04,frame:{depthM:.02},infill:{role:'tile',depthM:.01},infillClearanceM:0});
++ verify(result,p,30);equal(Math.min(...result.family.children.map(c=>c.x0)),p.poly[0][0]);equal(Math.max(...result.family.children.map(c=>c.x1)),p.poly[2][0]);assert.ok(result.family.children.some(c=>c.part.role==='wood')&&result.family.children.some(c=>c.part.role==='tile'));result.geometry.dispose();
++});

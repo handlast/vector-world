@@ -1,0 +1,448 @@
+diff --git a/tools/creative_corner/README.md b/tools/creative_corner/README.md
+index 6a8a4e3..ea9ca24 100644
+--- a/tools/creative_corner/README.md
++++ b/tools/creative_corner/README.md
+@@ -103,3 +103,12 @@ board.create 使用统一真实源工厂。已放构件也可用「倾斜」预
+ 
+ 复跑：`browser_check_preview_size.py`、`browser_check_preview_tilt.py`，
+ 核心真实倾斜单测 `manual_tilt.test.mjs`。浏览器试验只用普通创作入口。
++
++### 已放构件直接控制（CREATIVE-SELECTED-CONTROLS-1）
++选择真实构件后，画面上显示宽、高、厚三个独立米制拖柄，以及单独的
++水平旋转、局部纵面倾斜。窄/薄构件的重叠屏幕投影自动分开并以引线
++指向真实局部轴，不改变几何；屏幕端视时沿明确标识的方向拖动。
++旋转/倾斜拖动只预览，释放后明确应用或取消，应用产生一次同成员
++事务且不播放放置声，撤销恢复原六缓冲。点击角度柄亦可精确输入。
++当前保持实际最低世界高度，不支持第三轴或自动移动其上子件。
++用 `browser_check_selected_controls.py` 验证真实桌面与模拟触屏入口。
+diff --git a/tools/creative_corner/app.mjs b/tools/creative_corner/app.mjs
+index ea7ccd0..c6031bc 100644
+--- a/tools/creative_corner/app.mjs
++++ b/tools/creative_corner/app.mjs
+@@ -141,6 +141,7 @@ function drawEdges(part,valid){
+ markerOutline.material.depthTest=false; markerOutline.renderOrder=9;
+ let blueprintRole='tile', blueprintAngle=0, blueprintTilt=0, placement=null, lastPlacement=null, hover=null, touchPlacement=false, touchId=null, cameraMode=false;
+ let rotationOpen=false,rotationDraft=null,rotationOriginal=0,rotationKind='yaw';
++let selectedGesture=null,selectedLayout=null;
+ let lastScreenPointer=null,overlayExitGuard=null;
+ let directRotation=null,directReset=null,tiltReset=null,ghostToolPosition=null,approachingGhostTools=false,lastGhostMotion=0;
+ let directSize=null,sizeReset=null,sizePanelState=null;
+@@ -159,7 +160,7 @@ const resetRotation=kind=>kind==='tilt'?tiltReset:directReset;
+ function setResetRotation(kind,value){if(kind==='tilt')tiltReset=value;else directReset=value;}
+ const rotationName=kind=>kind==='tilt'?'倾斜':'水平旋转';
+ function rotationUi(){
+-  $('rotate').setAttribute('aria-pressed',String(rotationOpen&&rotationKind==='yaw'));$('tilt').setAttribute('aria-pressed',String(rotationOpen&&rotationKind==='tilt'));$('rotation-panel').hidden=!rotationOpen;
++  $('rotate').setAttribute('aria-pressed',String(rotationOpen&&rotationKind==='yaw'));$('tilt').setAttribute('aria-pressed',String(rotationOpen&&rotationKind==='tilt'));$('rotation-panel').hidden=!rotationOpen||!!selectedGesture;
+   $('camera-tool').hidden=!placing;$('camera-tool').setAttribute('aria-pressed',String(cameraMode));
+   $('camera-tool').querySelector('small').textContent=cameraMode?'回建造':'转视角';
+   if(rotationOpen){const angle=placing?blueprintRotation(rotationKind):rotationDraft?partRotation(rotationDraft.part,rotationKind):rotationOriginal;
+@@ -173,6 +174,7 @@ function rotationUi(){
+   $('suggest-mode').hidden=!placing;$('suggest-mode').setAttribute('aria-pressed',String(suggestionEnabled));$('suggest-mode').querySelector('small').textContent=!suggestionEnabled?'建议关':Math.abs(blueprintTilt)>1e-9?'建议暂停':'建议开';
+ }
+ function closeRotation(commit=false){
++  if(selectedGesture)releaseSelectedGesture();
+   if(!rotationOpen)return;
+   if(placing){if(!commit){setBlueprintRotation(rotationKind,rotationOriginal);restorePlacementAnchor();}overlayExitGuard=lastScreenPointer;rotationOpen=false;refreshSuggestion();rotationUi();return;}
+   const draft=rotationDraft;rotationDraft=null;rotationOpen=false;ghost.visible=ghostOutline.visible=false;clearEdges();
+@@ -185,14 +187,15 @@ function rotatePreview(angle){
+   if(placing){releaseSuggestion();setBlueprintRotation(rotationKind,angle);restorePlacementAnchor();rotationUi();draw();return;}
+   if(rotationDraft){rotationDraft.cancel();rotationDraft=null;}
+   ghost.visible=ghostOutline.visible=false;clearEdges();
+-  if(Math.abs(wrapAngle(angle-rotationOriginal))<1e-8){rotationUi();draw();return;}
++  if(Math.abs(wrapAngle(angle-rotationOriginal))<1e-8){outline.visible=true;rotationUi();draw();return;}
++  outline.visible=false;
+   const record=board.get(selected);
+   try{const a=rad(angle);rotationDraft=board.previewControlledEdit(selected,{op:rotationKind==='tilt'?'tilt':'rotate',expectedRevision:revision,expectedVersion:record.version,transform:p=>rotationKind==='tilt'?tiltExistingPart(p,a):yawExistingPart(p,a)});
+     const result=bakeSector([rotationDraft.part],{owner:'creative_rotate_preview'});ghost.geometry.dispose();ghost.geometry=result.geometry;ghost.visible=true;drawEdges(rotationDraft.part,true);
+-  }catch{if(rotationDraft)rotationDraft.cancel();rotationDraft=null;tell('无法旋转该构件；原件未变。',true);}
++  }catch{if(rotationDraft)rotationDraft.cancel();rotationDraft=null;outline.visible=true;tell('无法旋转该构件；原件未变。',true);}
+   rotationUi();draw();
+ }
+-export function getRotationPreview(){return {open:rotationOpen,cameraMode,blueprintAngle,blueprintTilt,kind:rotationKind,direct:!!directRotation,draft:rotationDraft?JSON.parse(JSON.stringify(rotationDraft.part)):null};}
++export function getRotationPreview(){return {open:rotationOpen,cameraMode,blueprintAngle,blueprintTilt,kind:rotationKind,direct:!!directRotation,selectedDirect:!!selectedGesture,draft:rotationDraft?JSON.parse(JSON.stringify(rotationDraft.part)):null};}
+ export function getPlacementSize(){return {dimensions:{...blueprintDims},activeAxis:directSize?.axis??null,panelOpen:!!sizePanelState};}
+ export function getPlacementSuggestion(){return JSON.parse(JSON.stringify({enabled:suggestionEnabled,suggestion,adopted:!!adoptedSuggestion}));}
+ let appearance=null, appearanceFrame=0;
+@@ -252,8 +255,8 @@ function draw() {
+   if (closed || !city) return;
+   camera.updateMatrixWorld();
+   city.update(camera,0);
+-  renderer.render(scene,camera);
+   updateHandles();updateGhostTools();
++  renderer.render(scene,camera);
+ }
+ function size() {
+   const w=canvas.clientWidth, h=canvas.clientHeight;
+@@ -265,7 +268,7 @@ function size() {
+   controls.maxDistance=camera.aspect<.8?14:11;
+   camera.clearViewOffset();
+   camera.updateProjectionMatrix();
+-  stopDirectSize(false);closeSizePanel(false);stopDirectRotation(false);pointer=null;
++  if(selectedGesture)closeRotation(false);selectedLayout=null;stopDirectSize(false);closeSizePanel(false);stopDirectRotation(false);pointer=null;
+   hover=null; clearPlacement();
+   stopResize(false);
+   draw();
+@@ -288,23 +291,119 @@ function projection(point) {
+ }
+ function handlePoint(part,axis){return frameVector(manualTiltFrame(part).handles[axis]);}
+ function localDirection(part,axis){return frameVector(manualTiltFrame(part).axis[axis]);}
++const overlaps=(a,b,pad=6)=>a.left<b.right+pad&&a.right>b.left-pad&&a.top<b.bottom+pad&&a.bottom>b.top-pad;
++function rectAt(x,y,w,h){return {left:x-w/2,right:x+w/2,top:y-h/2,bottom:y+h/2};}
++function buttonFootprint(el){return {w:el.offsetWidth,h:el.offsetHeight};}
++function visibleRect(id){const el=$(id);if(!el||el.hidden||!el.offsetWidth||!el.offsetHeight)return null;return el.getBoundingClientRect();}
++function freeScreenSlot(preferred,w,h,occupied,optional=[]){
++  const minX=w/2+7,maxX=innerWidth-w/2-7,minY=h/2+7,maxY=innerHeight-h/2-7;
++  const clamp=([x,y])=>[Math.max(minX,Math.min(maxX,x)),Math.max(minY,Math.min(maxY,y))];
++  const candidates=preferred.map(clamp);
++  const [ox,oy]=preferred[0];
++  for(const radius of [22,38,54,72,94,120,152,190,240,300])for(let k=0;k<16;k++){
++    const theta=k*Math.PI/8;candidates.push(clamp([ox+radius*Math.cos(theta),oy+radius*Math.sin(theta)]));
++  }
++  // Fallback search across the actual visible viewport, not magic mobile offsets.
++  // Sort by nearest displacement to the actual projected geometry anchor.
++  const grid=[];
++  for(let y=minY;y<=maxY;y+=12)for(let x=minX;x<=maxX;x+=12)grid.push([x,y]);
++  grid.sort((a,b)=>Math.hypot(a[0]-ox,a[1]-oy)-Math.hypot(b[0]-ox,b[1]-oy));candidates.push(...grid);
++  function find(blockers){return candidates.find(([x,y])=>{const r=rectAt(x,y,w,h);return x>=minX&&x<=maxX&&y>=minY&&y<=maxY&&!blockers.some(b=>overlaps(r,b));});}
++  // If viewport is constrained by text, preserve access to interactive controls;
++  // noninteractive selection text may be covered only on a cramped viewport.
++  return find([...occupied,...optional])??find(occupied)??clamp([ox,oy]);
++}
++function placeElement(el,xy){el.style.left=xy[0]+'px';el.style.top=xy[1]+'px';}
++function setLeader(axis,projected,xy){
++  const group=$('leader-'+axis);
++  if(!projected||projected.z>1||projected.x<0||projected.x>innerWidth||projected.y<0||projected.y>innerHeight||Math.hypot(projected.x-xy[0],projected.y-xy[1])<12){group.style.display='none';return;}
++  group.style.display='';
++  const line=group.querySelector('line'),dot=group.querySelector('circle');
++  line.setAttribute('x1',projected.x);line.setAttribute('y1',projected.y);line.setAttribute('x2',xy[0]);line.setAttribute('y2',xy[1]);dot.setAttribute('cx',projected.x);dot.setAttribute('cy',projected.y);
++}
+ function updateHandles(){
+   if(!baked)return;
+-  const part=resizing?.draft?.part??board.get(selected).part;
++  const controlsBox=$('selected-rotation-tools'),leaders=$('selected-leaders');
++  const visible=!placing&&board.has(selected);
++  controlsBox.hidden=!visible;leaders.style.display=visible?'':'none';
++  for(const el of handleEls)el.hidden=!visible;
++  if(!visible){selectedLayout=null;$('measure').hidden=true;return;}
++  const part=resizing?.draft?.part??rotationDraft?.part??board.get(selected).part;
++  const frame=manualTiltFrame(part),center=projection(frameVector(frame.center)),top=projection(frameVector(frame.topCenter));
++  const fallback=[innerWidth/2,Math.max(100,innerHeight*.32)];
++  const c=center?[center.x,center.y]:fallback,t=top?[top.x,top.y]:c;
++  const fixed=['tools','menu','advanced','touch-actions','rotation-panel','preview-size-panel'].map(visibleRect).filter(Boolean);
++  const optional=['title','selection'].map(visibleRect).filter(Boolean);
++  const size=buttonFootprint(controlsBox);
++  const projected={};for(const el of handleEls)projected[el.dataset.axis]=projection(handlePoint(part,el.dataset.axis));
++  // Preserve spatial stability under a captured gesture. Recompute true lines
++  // to the draft, but keep the actual DOM targets fixed until release/cancel.
++  const frozen=!!(resizing||selectedGesture)&&selectedLayout?.width===innerWidth&&selectedLayout?.height===innerHeight;
++  let positions=frozen?selectedLayout.positions:{};
++  if(!frozen){
++    const occupied=[...fixed];
++    const rotatePos=freeScreenSlot([[t[0]+size.w/2+24,t[1]-size.h/2-16],[t[0]-size.w/2-24,t[1]-size.h/2-16],[t[0],t[1]-size.h-12],[c[0],c[1]-size.h-15]],size.w,size.h,occupied,optional);
++    positions.rotation=rotatePos;occupied.push(rectAt(...rotatePos,size.w,size.h));
++    for(const el of handleEls){
++      const axis=el.dataset.axis,pt=projected[axis],origin=pt?[pt.x,pt.y]:c,sz=buttonFootprint(el);
++      const xy=freeScreenSlot([origin],sz.w,sz.h,occupied,optional);
++      positions[axis]=xy;occupied.push(rectAt(...xy,sz.w,sz.h));
++    }
++    selectedLayout={width:innerWidth,height:innerHeight,positions};
++  }
++  placeElement(controlsBox,positions.rotation);
++  setLeader('rotation',top??center,positions.rotation);
+   for(const el of handleEls){
+-    const pt=projection(handlePoint(part,el.dataset.axis));
+-    el.hidden=placing||rotationOpen||!pt||pt.z>1||pt.x<17||pt.x>innerWidth-17||pt.y<22||pt.y>innerHeight-85;
+-    if(!el.hidden){el.style.left=pt.x+'px';el.style.top=pt.y+'px';}
+-    el.dataset.active=String(resizing?.axis===el.dataset.axis);
++    const axis=el.dataset.axis;placeElement(el,positions[axis]);setLeader(axis,projected[axis],positions[axis]);
++    el.disabled=rotationOpen||!!(resizing&&resizing.axis!==axis)||!!selectedGesture;
++    el.dataset.active=String(resizing?.axis===axis);
++    const entry=dimensions.find(d=>d[2]===axis);el.title=entry[1]+' '+Number(part.meta[entry[0]].toFixed(3))+'m · 拖动调整';
++  }
++  for(const [id,kind] of [['selected-rotate','yaw'],['selected-tilt','tilt']]){
++    const el=$(id);el.querySelector('output').textContent=Number(partRotation(part,kind).toFixed(1))+'°';
++    el.disabled=!!resizing||rotationOpen&&!selectedGesture||!!selectedGesture&&selectedGesture.kind!==kind;
++    el.dataset.active=String(rotationOpen&&rotationKind===kind);
+   }
+   const el=$('measure');
+   if(resizing){
+-    el.hidden=false;
+-    el.style.left=Math.max(70,Math.min(innerWidth-70,resizing.lastX))+'px';
+-    el.style.top=Math.max(40,resizing.lastY-24)+'px';
++    el.hidden=false;el.style.left=Math.max(70,Math.min(innerWidth-70,resizing.lastX))+'px';el.style.top=Math.max(40,resizing.lastY-24)+'px';
+     el.textContent=resizing.invalid?'超出可用尺寸':resizing.label+' '+resizing.target.toFixed(2)+' m';
+   }else el.hidden=true;
+ }
++// Directly manipulate the existing part's real controlled rotation draft.
++// Releasing the handle reveals explicit Apply/Cancel; only Apply writes.
++export function getSelectedControlsLayout(){return selectedLayout?JSON.parse(JSON.stringify(selectedLayout)):null;}
++function releaseSelectedGesture(){
++  const g=selectedGesture;if(!g)return null;
++  selectedGesture=null;controls.enabled=g.controls;pointer=null;
++  try{if(g.el.hasPointerCapture(g.id))g.el.releasePointerCapture(g.id);}catch{}
++  return g;
++}
++function beginSelectedGesture(e){
++  if(!e.isPrimary||placing||rotationOpen||resizing||selectedGesture||closed)return;
++  if(e.pointerType!=='touch'&&e.button!==0)return;
++  e.preventDefault();e.stopPropagation();finishAppearance();pointer=null;
++  const kind=e.currentTarget.id==='selected-tilt'?'tilt':'yaw',rec=board.get(selected);
++  rotationKind=kind;rotationOriginal=partRotation(rec.part,kind);rotationOpen=true;
++  selectedGesture={el:e.currentTarget,id:e.pointerId,x:e.clientX,y:e.clientY,kind,original:rotationOriginal,revision:board.revision,memberId:selected,controls:controls.enabled,moved:false};
++  controls.enabled=false;e.currentTarget.setPointerCapture(e.pointerId);outline.visible=true;rotationUi();draw();
++  tell(kind==='tilt'?'上下拖动预览倾斜 · 松开后应用或取消':'左右拖动预览水平旋转 · 松开后应用或取消');
++}
++function moveSelectedGesture(e){
++  const g=selectedGesture;if(!g||e.pointerId!==g.id)return;
++  e.preventDefault();e.stopPropagation();
++  if(board.revision!==g.revision||selected!==g.memberId){releaseSelectedGesture();closeRotation(false);return;}
++  const dx=e.clientX-g.x,dy=e.clientY-g.y;
++  if(!g.moved&&Math.hypot(dx,dy)<=3)return;g.moved=true;
++  rotatePreview(wrapAngle(Math.round((g.original+(g.kind==='tilt'?-dy:dx))*10)/10));
++}
++for(const [id,kind] of [['selected-rotate','yaw'],['selected-tilt','tilt']]){
++  const el=$(id);on(el,'pointerdown',beginSelectedGesture);on(el,'pointermove',moveSelectedGesture);
++  on(el,'pointerup',e=>{if(selectedGesture?.id===e.pointerId){moveSelectedGesture(e);const g=releaseSelectedGesture();rotationUi();draw();if(g)tell(g.moved?'预览完成 · 点应用旋转确认一次，或取消':'精确角度 · 点应用旋转确认一次');}});
++  on(el,'pointercancel',()=>{if(selectedGesture){releaseSelectedGesture();closeRotation(false);tell('已取消旋转');}});
++  on(el,'lostpointercapture',()=>{if(selectedGesture){releaseSelectedGesture();closeRotation(false);}});
++  on(el,'click',e=>{if(e.detail===0&&!placing&&!rotationOpen)openRotationKind(kind);});
++}
+ // On-object preview angle control. Keep it close to the actual base or top
+ // projection, never cover the pointer's placement point or the fixed toolbar.
+ function updateGhostTools(){
+@@ -505,14 +604,14 @@ function beginResize(e){
+   const other=face.clone().add(localDirection(part,axis));
+   const a=projection(face),b=projection(other);
+   if(!a||!b){tell('请转动视角后再调整。',true);return;}
+-  const dx=b.x-a.x,dy=b.y-a.y,den=dx*dx+dy*dy;
+-  if(den<5){tell('该方向近乎正对镜头，请稍微转动。',true);return;}
++  let dx=b.x-a.x,dy=b.y-a.y,den=dx*dx+dy*dy;const endOn=den<5;
++  if(endOn){dx=axis==='y'?0:60;dy=axis==='y'?-60:0;den=3600;}
+   e.preventDefault();e.stopPropagation();
+   pointer=null; marker.visible=false; controls.enabled=false;
+   const rec=board.get(selected),[key,label]=dimensions.find(d=>d[2]===axis);
+   resizing={el,axis,key,label,pointerId:e.pointerId,x:e.clientX,y:e.clientY,lastX:e.clientX,lastY:e.clientY,
+     dx,dy,den,original:rec.part.meta[key],target:rec.part.meta[key],id:selected,rev:revision,version:rec.version,draft:null,invalid:false};
+-  el.setPointerCapture(e.pointerId); tell('拖动调整；松开一次提交 · Esc 取消'); draw();
++  el.setPointerCapture(e.pointerId); tell(endOn?(axis==='y'?'近乎正对镜头：上下拖动真实局部高度':'近乎正对镜头：左右拖动真实局部尺寸')+' · 松开提交':'拖动调整；松开一次提交 · Esc 取消'); draw();
+ }
+ function moveResize(e){
+   const r=resizing;
+@@ -864,6 +963,7 @@ function updateHover(e){
+   hover=mouseOnCanvas(e)?{clientX:e.clientX,clientY:e.clientY,buttons:e.buttons}:null;
+ }
+ function openRotationKind(kind){
++  if(selectedGesture)return;
+   if(rotationOpen){if(rotationKind===kind){closeRotation(true);draw();return;}closeRotation(true);}
+   if(directSize||directRotation)return;if(sizePanelState)closeSizePanel(sizePanelState.valid);
+   if(cameraMode){cameraMode=false;restorePlacementAnchor();}
+@@ -878,8 +978,13 @@ on($('tilt'),'click',()=>openRotationKind('tilt'));
+ on($('rotation-angle'),'input',e=>rotatePreview(Number(e.target.value)));
+ on($('rotate-minus'),'click',()=>rotatePreview(Number($('rotation-angle').value)-15));
+ on($('rotate-plus'),'click',()=>rotatePreview(Number($('rotation-angle').value)+15));
+-on($('rotation-apply'),'click',()=>{closeRotation(true);draw();});
+-on($('rotation-cancel'),'click',()=>{closeRotation(false);draw();tell('已取消旋转');});
++function rotationAction(el,fn){
++  let touchAt=-Infinity;
++  on(el,'pointerup',e=>{if(e.pointerType==='touch'&&e.isPrimary&&!el.disabled){e.preventDefault();e.stopPropagation();fn();touchAt=performance.now();}});
++  on(el,'click',e=>{if(e.pointerType==='touch'||performance.now()-touchAt<400||el.disabled)return;fn();});
++}
++rotationAction($('rotation-apply'),()=>{closeRotation(true);draw();});
++rotationAction($('rotation-cancel'),()=>{closeRotation(false);draw();tell('已取消旋转');});
+ function toggleCameraMode(){
+   if(!placing||directRotation||directSize)return;
+   if(sizePanelState)closeSizePanel(sizePanelState.valid);
+@@ -899,14 +1004,14 @@ on(document,'pointerdown',e=>{if(e.pointerType!=='touch')lastScreenPointer={x:e.
+ on(canvas,'pointerenter',e=>{if(e.pointerType==='touch'||cameraMode||directRotation||directSize||sizePanelState||adoptedSuggestion||overlayPointer(e))return;updateHover(e);if(placing){refreshPlacement();draw();}});
+ on(canvas,'pointerdown',e=>{
+   overlayExitGuard=null;
+-  if(cameraMode||directRotation||directSize||sizePanelState){pointer=null;return;}
++  if(cameraMode||selectedGesture||directRotation||directSize||sizePanelState){pointer=null;return;}
+   if(adoptedSuggestion){releaseSuggestion();updateHover(e);refreshPlacement();draw();if(e.pointerType!=='touch'){pointer=null;return;}}
+   if(placing&&e.pointerType==='touch'){e.preventDefault();e.stopImmediatePropagation();if(touchId!==null)return;touchPlacement=true;touchId=e.pointerId;controls.enabled=false;canvas.setPointerCapture(e.pointerId);updateHover(e);updateToolUi();refreshPlacement();draw();return;}
+   updateHover(e);
+   pointer=(e.button===0 || !placing&&e.button===2) && e.isPrimary?{id:e.pointerId,x:e.clientX,y:e.clientY,button:e.button,revision}:null;
+ },true);
+ on(canvas,'pointermove',e=>{
+-  if(cameraMode||directRotation||directSize||sizePanelState||adoptedSuggestion||e.pointerType!=='touch'&&(overlayPointer(e)||towardGhostTools(e)))return;
++  if(cameraMode||selectedGesture||directRotation||directSize||sizePanelState||adoptedSuggestion||e.pointerType!=='touch'&&(overlayPointer(e)||towardGhostTools(e)))return;
+   if(placing&&e.pointerType==='touch'){e.preventDefault();e.stopImmediatePropagation();if(touchId===e.pointerId){updateHover(e);refreshPlacement();draw();}return;}
+   updateHover(e);lastGhostMotion=performance.now();
+   if (pointer && Math.hypot(e.clientX-pointer.x,e.clientY-pointer.y)>4) pointer=null;
+@@ -962,6 +1067,9 @@ on(window,'keydown',e=>{
+ on(window,'blur',()=>{cancel(); tell(''); draw();});
+ function viewChanged(){if(placing&&!cameraMode){refreshPlacement();}draw();}
+ controls.addEventListener('change',viewChanged);
++// Window resize precedes the expensive WebGL resize/render in some mobile
++// browsers; update screen layout immediately so no stale offscreen target.
++on(window,'resize',()=>{selectedLayout=null;updateHandles();});
+ const observer=new ResizeObserver(size);
+ observer.observe(canvas);
+ export function close() {
+diff --git a/tools/creative_corner/browser_check_selected_controls.py b/tools/creative_corner/browser_check_selected_controls.py
+new file mode 100644
+index 0000000..fb44d90
+--- /dev/null
++++ b/tools/creative_corner/browser_check_selected_controls.py
+@@ -0,0 +1,118 @@
++"""Actual standalone selected thin roof UI: non-overlap, real drag rotation and touch input."""
++from pathlib import Path
++from playwright.sync_api import sync_playwright
++import os,json,shutil,math
++exe=Path(os.environ.get('CHROME') or shutil.which('chromium') or '/usr/bin/chromium')
++html=Path(os.environ['CORNER_HTML']).resolve();out=Path(os.environ.get('EVIDENCE','/tmp/selected-controls')).resolve();out.mkdir(parents=True,exist_ok=True)
++results=[]
++def check(name,ok,detail=None):
++ print(name,bool(ok),detail,flush=True);results.append([name,bool(ok),detail]);assert ok,name
++def near(a,b):return abs(a-b)<1e-6
++def overlap(a,b,gap=0):return a['x']<b['x']+b['w']+gap and a['x']+a['w']>b['x']-gap and a['y']<b['y']+b['h']+gap and a['y']+a['h']>b['y']-gap
++def dim(part,k):return part['meta'][k]
++def intrinsic(p):return [p['id'],p['role'],p['color'],p['meta']['widthM'],p['meta']['height'],p['meta']['depthM']]
++with sync_playwright() as w:
++ b=w.chromium.launch(executable_path=str(exe),headless=True,env={**os.environ,'LD_LIBRARY_PATH':str(exe.parent)},args=['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-background-networking'])
++ def init(touch=False,width=430,height=900):
++  p=b.new_page(viewport={'width':width if touch else 1280,'height':height if touch else 800},device_scale_factor=1,has_touch=touch,is_mobile=touch)
++  errors=[];net=[]
++  p.on('pageerror',lambda e:errors.append(str(e)));p.on('request',lambda r:net.append(r.url[:90]) if not r.url.startswith(('file:','data:')) else None)
++  p.route('**/*',lambda r:r.continue_() if r.request.url.startswith(('file:','data:')) else r.abort())
++  p.goto(html.as_uri());p.wait_for_function("document.querySelector('#parts').length===7")
++  p.evaluate("""async()=>{window.m=await import('corner/tools/creative_corner/app.mjs');window.T=await import('corner/web/vendor/three/build/three.module.min.js');window.bake=await import('corner/web/tw-buildings/city/bake.mjs');window.mt=await import('corner/tools/creative_corner/manual_tilt.mjs');
++  window.digest=a=>{let h=2166136261;for(const x of new Uint8Array(a.buffer,a.byteOffset,a.byteLength))h=Math.imul(h^x,16777619);return(h>>>0).toString(16)};
++  window.geo=g=>[...['position','normal','aCol','aUv','aSem'].map(k=>digest(g.attributes[k].array)),digest(g.index.array)];
++  window.hashPart=p=>{const r=bake.bakeSector([p],{owner:'corner'});try{return geo(r.geometry)}finally{r.geometry.dispose();}};
++  window.state=()=>{const selected=m.board.get(m.selected).part,r=m.getRotationPreview(),k=m.placementGhost.parent.getObjectByName('resize_preview');return{rev:m.board.revision,count:m.board.list().length,selected,selectedFrame:mt.manualTiltFrame(selected),rotation:r,actualHash:hashPart(selected),draftHash:r.draft&&hashPart(r.draft),previewHash:k.visible?geo(k.geometry):null,audio:m.getAppearanceFeedback().audioPlays,camera:m.camera.position.toArray(),material:m.manual.material===m.city.blockBatches[0].mesh.material,anim:m.getAppearanceFeedback().active}};
++  window.pt=(x,y,z)=>{let q=new T.Vector3(x,y,z).project(m.camera);return[(q.x+1)*innerWidth/2,(1-q.y)*innerHeight/2]};
++  window.layout=()=>{let rect=e=>{let r=e.getBoundingClientRect();return{x:r.x,y:r.y,w:r.width,h:r.height,hidden:e.hidden,disabled:e.disabled}};return{handles:['handle-x','handle-y','handle-z'].map(id=>rect(document.getElementById(id))),rotation:rect(document.querySelector('#selected-rotation-tools')),fixed:['tools','menu','advanced','rotation-panel'].map(id=>rect(document.getElementById(id))).filter(r=>!r.hidden&&r.w&&r.h),leaders:[...document.querySelectorAll('#selected-leaders g')].map(g=>g.style.display!=='none'),width:innerWidth,height:innerHeight}};
++  window.dir=axis=>{const f=mt.manualTiltFrame(m.board.get(m.selected).part),a=f.handles[axis],b=a.map((n,i)=>n+f.axis[axis][i]),x=pt(...a),y=pt(...b);const v=[y[0]-x[0],y[1]-x[1]],n=Math.hypot(...v);return n>2?v.map(x=>x/n):axis==='y'?[0,-1]:[1,0]};
++  window.nearest=xy=>{const r=new T.Raycaster();r.setFromCamera({x:xy[0]*2/innerWidth-1,y:1-xy[1]*2/innerHeight},m.camera);const h=r.intersectObjects([m.manual,m.platform,...m.city.blockBatches.map(b=>b.mesh)],false)[0];return h?.object===m.manual?m.baked.memberAt(h):null};
++  }""")
++  return p,errors,net
++ def st(p):return p.evaluate('state()')
++ def pt(p,xyz):return p.evaluate('p=>pt(...p)',xyz)
++ def center(p,sel):
++  r=p.locator(sel).bounding_box();assert r,sel
++  return [r['x']+r['width']/2,r['y']+r['height']/2]
++ def hit_test(p,xyz,touch=False):
++  xy=pt(p,xyz)
++  if not p.evaluate("xy=>document.elementFromPoint(...xy)===document.querySelector('canvas')",xy):return False
++  expected=p.evaluate('xy=>nearest(xy)',xy);before=st(p)['selected']['id']
++  (p.touchscreen.tap if touch else p.mouse.click)(*xy)
++  return st(p)['selected']['id']==(expected or before)
++ def select_roof(p,touch=False):
++  for xyz in [(0,2.79,-.1),(-1,2.79,-.3),(1,2.79,-.3),(0,2.79,.5)]:
++   xy=pt(p,xyz)
++   if p.evaluate("xy=>document.elementFromPoint(...xy)===document.querySelector('canvas')",xy):
++    (p.touchscreen.tap if touch else p.mouse.click)(*xy)
++    if st(p)['selected']['id']=='corner/顶棚':return
++  raise AssertionError('real roof unselectable at visible points')
++ def layout(p,name):
++  q=p.evaluate('layout()');r=q['handles']+[q['rotation']]
++  good=all(not a['hidden'] and a['w']>=42 and a['h']>=42 and 0<=a['x'] and a['x']+a['w']<=q['width'] and 0<=a['y'] and a['y']+a['h']<=q['height'] for a in r) and all(not overlap(a,b,2) for i,a in enumerate(r) for b in r[i+1:]) and all(not overlap(a,b,1) for a in r for b in q['fixed'])
++  check(name,good,q);return q
++ def gesture(p,sel,dx,dy,touch=False,cancel=False):
++  x,y=center(p,sel)
++  if touch:
++   cdp=p.context.new_cdp_session(p)
++   def ev(k,xy=None):cdp.send('Input.dispatchTouchEvent',{'type':k,'touchPoints':[] if xy is None else [{'x':xy[0],'y':xy[1],'id':1}]})
++   ev('touchStart',(x,y));ev('touchMove',(x+dx,y+dy));d=st(p);ev('touchCancel' if cancel else 'touchEnd')
++  else:
++   p.mouse.move(x,y);p.mouse.down();p.mouse.move(x+dx,y+dy,steps=4);d=st(p)
++   if cancel:p.keyboard.press('Escape')
++   p.mouse.up()
++  return d,st(p)
++ # Phone: actual nearest-ray thin initial roof selection and real layout.
++ p,errors,net=init(True);select_roof(p,True);initial=st(p);check('actual touch selected starter thin roof',initial['selected']['id']=='corner/顶棚' and near(dim(initial['selected'],'height'),.16))
++ q=layout(p,'430x900 roof three handles+rotation cluster nonoverlap');check('offset true leader visible for coincident projections',sum(q['leaders'][:3])>=1)
++ if os.environ.get('CAPTURE')=='1':p.screenshot(path=str(out/'touch-roof-handles.png'),timeout=90000)
++ # Rotate actual roof directly, explicit confirm (no placement sound).
++ d,r=gesture(p,'#selected-rotate',27,0,touch=True)
++ check('touch actual roof yaw pending single real draft',d['rotation']['selectedDirect'] and d['rev']==initial['rev'] and d['selected']==initial['selected'] and near(d['rotation']['draft']['yaw'],math.radians(27)) and d['draftHash']==d['previewHash'] and d['audio']==initial['audio'] and d['camera']==initial['camera'])
++ check('touch release waits explicit angle apply',not r['rotation']['selectedDirect'] and r['rotation']['open'] and r['rev']==initial['rev'] and r['rotation']['draft']==d['rotation']['draft'])
++ p.locator('#rotation-apply').tap();c=st(p);check('touch actual roof horizontal rotation commits one identical real geometry',c['rev']==initial['rev']+1 and c['selected']==r['rotation']['draft'] and c['actualHash']==r['draftHash'] and c['audio']==initial['audio'] and intrinsic(c['selected'])==intrinsic(initial['selected']) and c['material'])
++ p.locator('#undo').tap();u=st(p);check('touch roof rotation undo exact six buffers',u['selected']==initial['selected'] and u['actualHash']==initial['actualHash'])
++ d,r=gesture(p,'#selected-tilt',0,-24,touch=True)
++ check('touch roof actual tilt pending source draft',d['rotation']['selectedDirect'] and d['rotation']['kind']=='tilt' and d['rev']==u['rev'] and d['audio']==u['audio'] and d['draftHash']==d['previewHash'] and d['draftHash']!=u['actualHash'])
++ p.locator('#rotation-cancel').tap();c=st(p);check('touch tilt cancel leaves exact original roof',c['selected']==u['selected'] and c['actualHash']==u['actualHash'] and c['rev']==u['rev'] and c['audio']==u['audio'])
++ d,r=gesture(p,'#selected-tilt',0,20,touch=True);p.locator('#rotation-apply').tap();c=st(p);check('touch actual selected roof tilt commits once',c['rev']==u['rev']+1 and near(c['selectedFrame']['angleRad'],math.radians(-20)) and near(c['selectedFrame']['lowestY'],u['selectedFrame']['lowestY']) and c['actualHash']==r['draftHash'] and c['selected']['id']==u['selected']['id'] and c['audio']==u['audio'])
++ p.locator('#undo').tap();u=st(p);layout(p,'roof layout still nonoverlap after tilt undo')
++ # Each actual offset local-axis control on roof independently edits width/height/depth.
++ for axis,key in [('x','widthM'),('y','height'),('z','depthM')]:
++  q=st(p);vx,vy=p.evaluate('axis=>dir(axis)',axis);d,r=gesture(p,'#handle-'+axis,vx*15,vy*15,touch=True)
++  check('touch roof '+axis+' direct resize one local dimension',d['rev']==q['rev'] and r['rev']==q['rev']+1 and r['selected']['id']==q['selected']['id'] and dim(r['selected'],key)>dim(q['selected'],key) and all(near(dim(r['selected'],k),dim(q['selected'],k)) for k in ['widthM','height','depthM'] if k!=key) and r['audio']==q['audio'])
++  p.locator('#undo').tap();check('roof '+axis+' undo exact',st(p)['actualHash']==q['actualHash'])
++ # Actual two-finger zoom while selected, then narrower view.
++ before=st(p)['camera'];cdp=p.context.new_cdp_session(p)
++ def multi(kind,points):cdp.send('Input.dispatchTouchEvent',{'type':kind,'touchPoints':[{'x':x,'y':y,'id':i+1} for i,(x,y) in enumerate(points)]})
++ multi('touchStart',[(112,210),(310,210)]);multi('touchMove',[(94,210),(328,210)]);multi('touchEnd',[])
++ check('touch real pinch changed camera with selection unchanged',st(p)['camera']!=before and st(p)['selected']['id']=='corner/顶棚')
++ layout(p,'zoomed 430px roof control disjoint')
++ for width,height in [(360,800),(320,640)]:
++  p.set_viewport_size({'width':width,'height':height});p.wait_for_function('m.getSelectedControlsLayout()?.width===innerWidth && m.getSelectedControlsLayout()?.height===innerHeight');layout(p,f'{width}x{height} roof control disjoint')
++ # Actual touch newly placed column, then selected rotation (not placement mode).
++ p.set_viewport_size({'width':430,'height':900});p.wait_for_timeout(100);p.locator('#home').count()
++ p.locator('#menu summary').tap();p.locator('#home').tap();p.locator('#menu summary').tap()
++ p.locator('#add-post').tap()
++ for xyz in [(3,.18,1.1),(3.3,.18,-1.4),(2.7,.18,1.9)]:
++  xy=pt(p,xyz)
++  if 0<xy[0]<430 and 140<xy[1]<650:
++   p.touchscreen.tap(*xy);q=p.evaluate('m.getPlacementPreview()')
++   if q and q['valid']:break
++ before=st(p);p.locator('#confirm-placement').tap();p.wait_for_function(f'm.board.revision==={before["rev"]+1} && !m.getAppearanceFeedback().active')
++ p.locator('#cancel-placement').tap();post=st(p);check('touch actual newly placed column selected',post['selected']['id'].startswith('corner/立柱'))
++ layout(p,'new column touch selected controls disjoint')
++ d,r=gesture(p,'#selected-rotate',31,0,touch=True);p.locator('#rotation-apply').tap();c=st(p);check('touch newly placed column actual yaw commit once',c['rev']==post['rev']+1 and c['selected']==r['rotation']['draft'] and c['actualHash']==r['draftHash'] and c['audio']==post['audio'])
++ # Nearest ray/occlusion selection is not a fake selected projection.
++ check('touch selection uses nearest actual visible member',hit_test(p,[0,1.6,-.95],True))
++ check('touch no errors/network',not errors and not net,[errors,net]);p.close()
++ # Desktop actual newly placed wall and direct drag/cancel; selected roof layout too.
++ p,errors,net=init();select_roof(p);layout(p,'desktop roof local axes disjoint')
++ p.locator('#add').click();xyz=[3.3,.18,-1.4];p.mouse.move(*pt(p,xyz));p.mouse.click(*pt(p,xyz));p.wait_for_function('m.board.revision===8 && !m.getAppearanceFeedback().active');p.keyboard.press('Escape');wall=st(p)
++ check('new actual wall selected desktop',wall['selected']['id'].startswith('corner/墙板'))
++ layout(p,'desktop new wall controls disjoint')
++ d,r=gesture(p,'#selected-rotate',29,0);p.locator('#rotation-apply').click();c=st(p);check('desktop wall honest one yaw commit exact draft',c['rev']==wall['rev']+1 and c['selected']==r['rotation']['draft'] and c['actualHash']==r['draftHash'] and c['audio']==wall['audio'])
++ d,r=gesture(p,'#selected-tilt',0,-30,cancel=True);check('desktop Escape cancels captured direct tilt exact geometry',r['rev']==c['rev'] and r['selected']==c['selected'] and r['actualHash']==c['actualHash'] and not r['rotation']['open'])
++ check('desktop no errors/network',not errors and not net,[errors,net]);p.close();b.close()
++(out/'evidence.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))
+diff --git a/tools/creative_corner/index.html b/tools/creative_corner/index.html
+index 96aadbe..cff4368 100644
+--- a/tools/creative_corner/index.html
++++ b/tools/creative_corner/index.html
+@@ -95,6 +95,23 @@ body:has(#material-note:not([hidden])) #selection{bottom:181px}body:has(#materia
+ #preview-size-panel input{width:100px;min-height:34px;padding:4px 8px;text-align:right;font-variant-numeric:tabular-nums}
+ #preview-size-panel .rotation-actions{display:flex;justify-content:space-between;gap:8px}#preview-size-apply{background:#537340;color:white;border-color:#435e34}
+ @media(max-width:560px){#preview-size-panel{top:96px;bottom:auto}}
++/* Selected controls stay distinct even when a thin part's true projection
++   coincides. Lines preserve the real projected local-axis anchor. */
++#selected-leaders{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:hidden;stroke-width:1.7;stroke-dasharray:4 3}
++#selected-leaders circle{stroke-dasharray:none;fill:#fff8}
++#leader-x{stroke:#cf9340}#leader-y{stroke:#6a9a68}#leader-z{stroke:#6795b1}#leader-rotation{stroke:#8c74af}
++.handle{width:47px;height:44px;border-radius:11px;grid-template-rows:20px 12px;gap:1px;padding:4px;background:#fff8e8}
++.handle small{font-size:10px;line-height:1;white-space:nowrap}
++#handle-x{border-color:#cf9340}#handle-y{border-color:#6a9a68}#handle-z{border-color:#6795b1}
++#selected-rotation-tools{position:absolute;transform:translate(-50%,-50%);display:flex;align-items:center;gap:5px;padding:5px;pointer-events:none;background:#fffbedee;border:1px solid #c3b296;border-radius:13px;box-shadow:0 4px 15px #3327}
++#selected-rotation-tools[hidden]{display:none}
++#selected-rotation-tools button{display:flex;align-items:center;gap:4px;padding:5px 8px;min-height:42px;border-radius:9px;pointer-events:auto;touch-action:none;font-size:11px;white-space:nowrap}
++#selected-rotate{cursor:ew-resize;background:#f7df92;border-color:#a78231;color:#624317}
++#selected-tilt{cursor:ns-resize;background:#e9e2f6;border-color:#9a84c0;color:#60467d}
++#selected-rotation-tools button[data-active=true]{outline:2px solid #fff9}
++#selected-rotation-tools svg{width:19px;height:19px}
++#selected-rotation-tools output{min-width:22px;font-variant-numeric:tabular-nums}
++@media(max-width:380px){#selected-rotation-tools button{gap:3px;padding:4px 6px;font-size:10px}}
+ </style>
+ <script type="importmap">{"imports":{"three":"../../web/vendor/three/build/three.module.min.js"}}</script>
+ </head>
+@@ -108,10 +125,10 @@ body:has(#material-note:not([hidden])) #selection{bottom:181px}body:has(#materia
+ <details id="advanced"><summary>精确尺寸</summary><div class="surface">
+ <label for="parts">选中构件 <span id="count"></span></label><select id="parts" aria-label="选中构件"></select>
+ <div id="sizes"></div></div></details>
+-<div id="handles" aria-label="直接建造尺寸工具">
+-<button class="handle" id="handle-x" data-axis="x" title="拖动改变宽度" aria-label="拖动改变宽度"><svg viewBox="0 0 24 24"><path d="M3 12h18m-18 0 4-4m-4 4 4 4m14-4-4-4m4 4-4 4"/></svg></button>
+-<button class="handle" id="handle-y" data-axis="y" title="拖动改变高度" aria-label="拖动改变高度"><svg viewBox="0 0 24 24"><path d="M12 3v18m0-18-4 4m4-4 4 4m-4 14-4-4m4 4 4-4"/></svg></button>
+-<button class="handle" id="handle-z" data-axis="z" title="拖动改变厚度" aria-label="拖动改变厚度"><svg viewBox="0 0 24 24"><path d="M5 19 19 5m-14 8v6h6m8-8V5h-6"/></svg></button>
++<div id="handles" aria-label="直接建造尺寸工具"><svg id="selected-leaders" aria-hidden="true"><g id="leader-x"><line/><circle r="3"/></g><g id="leader-y"><line/><circle r="3"/></g><g id="leader-z"><line/><circle r="3"/></g><g id="leader-rotation"><line/><circle r="3"/></g></svg><div id="selected-rotation-tools" hidden aria-label="选中构件直接旋转"><button id="selected-rotate" aria-label="左右拖转已放置构件" title="左右拖动预览水平旋转；轻点精确角度"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11a7 7 0 1 1 2 6M3 6v5h5"/></svg><span>水平拖转</span><output>0°</output></button><button id="selected-tilt" aria-label="上下倾斜已放置构件" title="上下拖动局部纵面倾斜；另一轴暂不支持"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20 20 8M6 16 3 19 6 22M18 12l3-3-3-3M12 3v6"/></svg><span>倾斜</span><output>0°</output></button></div>
++<button class="handle" id="handle-x" data-axis="x" title="拖动改变宽度" aria-label="拖动改变宽度"><svg viewBox="0 0 24 24"><path d="M3 12h18m-18 0 4-4m-4 4 4 4m14-4-4-4m4 4-4 4"/></svg><small>宽</small></button>
++<button class="handle" id="handle-y" data-axis="y" title="拖动改变高度" aria-label="拖动改变高度"><svg viewBox="0 0 24 24"><path d="M12 3v18m0-18-4 4m4-4 4 4m-4 14-4-4m4 4 4-4"/></svg><small>高</small></button>
++<button class="handle" id="handle-z" data-axis="z" title="拖动改变厚度" aria-label="拖动改变厚度"><svg viewBox="0 0 24 24"><path d="M5 19 19 5m-14 8v6h6m8-8V5h-6"/></svg><small>厚</small></button>
+ <div id="measure" hidden></div><div id="ghost-tools" hidden aria-label="虚影直接操作"><button id="preview-rotate" aria-label="左右拖动旋转虚影，轻点精确角度" title="左右拖动旋转虚影，轻点精确角度"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11a7 7 0 1 1 2 6M3 6v5h5"/></svg><span>水平</span><output>0°</output></button><button id="preview-tilt" aria-label="上下拖动局部倾斜虚影，轻点精确角度" title="上下拖动倾斜（局部纵面），另一旋转轴暂不支持"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20 20 8M6 16 3 19 6 22M18 12l3-3-3-3M12 3v6"/></svg><span>倾斜</span><output>0°</output></button><button id="preview-angle-reset" hidden aria-label="复原此次预览旋转">复原水平</button><button id="preview-tilt-reset" hidden aria-label="复原此次预览倾斜">复原倾斜</button><div id="preview-size-controls" aria-label="虚影尺寸拖动"><button id="preview-size-x" class="preview-size" data-axis="x" aria-label="左右拖动虚影宽度，轻点精确尺寸"><strong>宽 ↔</strong><output>1.8m</output></button><button id="preview-size-y" class="preview-size" data-axis="y" aria-label="上下拖动虚影高度，轻点精确尺寸"><strong>高 ↕</strong><output>1.8m</output></button><button id="preview-size-z" class="preview-size" data-axis="z" aria-label="左右拖动虚影厚度，轻点精确尺寸"><strong>厚 ↔</strong><output>0.18m</output></button></div><button id="preview-size-reset" hidden>复原尺寸</button><button id="preview-suggestion" hidden>采纳建议</button><div id="suggest-reason" hidden></div></div>
+ </div>
+ <div id="selection"></div>
