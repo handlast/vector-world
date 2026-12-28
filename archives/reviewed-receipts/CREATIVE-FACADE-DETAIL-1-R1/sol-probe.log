@@ -1,0 +1,12 @@
+(node:6) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./creative-facade-detail-joint-1/checkout/tools/vw138_three_loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+{"seed":5,"added":200,"center":100,"edge":100,"edgeOld":100,"clash":0,"originals":2660}
+{"seed":19,"added":188,"center":94,"edge":94,"edgeOld":94,"clash":0,"originals":3561}
+{"seed":71,"added":196,"center":98,"edge":98,"edgeOld":98,"clash":0,"originals":3281}
+{"seed":222,"added":194,"center":97,"edge":97,"edgeOld":97,"clash":0,"originals":3361}
+{"seed":9007199254740991,"added":190,"center":95,"edge":95,"edgeOld":95,"clash":0,"originals":3486}
+createCity preview getter read 1 PREVIEW_FIELD_READ
+rejected forged source id TRIM_SOURCE_MISMATCH
+old createCity preview getter ignored 0
+inherited facade enables visual mode 188

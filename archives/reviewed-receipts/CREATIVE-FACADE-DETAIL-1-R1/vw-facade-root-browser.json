@@ -1,0 +1,66 @@
+[
+  {
+    "seed": 8,
+    "tails": [
+      0,
+      198,
+      0
+    ],
+    "sourceEqual": true,
+    "manualEqual": true,
+    "homeABA": true,
+    "nearABA": true,
+    "homeDiff": 46,
+    "nearDiff": 6631,
+    "actualOverlap": [
+      0.014979446530342333,
+      0.10500000000000043,
+      0.15500000000000025
+    ],
+    "gl": [
+      0,
+      0,
+      0
+    ],
+    "errors": [
+      [],
+      [],
+      []
+    ],
+    "net": [
+      [],
+      [],
+      []
+    ]
+  },
+  {
+    "seed": 11,
+    "tails": [
+      0,
+      188,
+      0
+    ],
+    "sourceEqual": true,
+    "manualEqual": true,
+    "homeABA": true,
+    "nearABA": true,
+    "homeDiff": 54,
+    "nearDiff": 6964,
+    "actualOverlap": null,
+    "gl": [
+      0,
+      0,
+      0
+    ],
+    "errors": [
+      [],
+      [],
+      []
+    ],
+    "net": [
+      [],
+      [],
+      []
+    ]
+  }
+]

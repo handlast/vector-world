@@ -1,0 +1,7 @@
+# CREATIVE-FACADE-DETAIL-1 R1 — REVISE （仅隔离候选，非通用可用）
+原 SOUND tree e9d931ef2ff372e4e31962b8e93dd3af870d41ff → 8662dc51a95ac8324283e5e7bd5167821c8e117c；正向 41199B SHA 87e6fd92ce25aa7ebb39076ea0c34bf787e27cf9a5daa9e3511c4fa0059b9992，逆向 41230B SHA e519151cf3206a58c432cbe4a61468972ee9a1bfc1133c27578c9e1a6bc941ed。原HTML 1488623B SHA 6e85bc6623a4f79e8f0553c64d447147a09ad98178477c257dfe79dd1a19bc08；Trim HTML 1503286B SHA 2c1fdd05359fce8141fa1bf291832587fce94504c1609955a701726150c08aab。原提交68文件 SHA 全验，根另外独立精确正逆再正、两HTML逐字节重包通过；Node24 68/68新验收、63城市/47创作（含14新增联合）/11手建实际复跑。保留默认、现有光影/声音和原数据，仅可选侧背窗显示。
+## 真反例
+根另外56 seeds（1..50、97、128、2026、4294967295、4294967307、9007199254740991）×6栋，336/336真源移除恢复；10898新增实体均绑定真实glass。独立世界AABB（这些实正交矩形的yaw0或四分之一转）检测16例真实正体积相交：seed8/44/47分别6/6/4，Sol另用独立SAT全部确认。例seed8 nw_03/main/f1/back/win1/trim_reveal/sill 对 nw_03/main/left/cornerL，原件局部与世界同正交方向，交叠0.014979446530342333×0.10500000000000043×0.15500000000000025 m，约0.000243790492281323 m³。原玻璃净宽不能代表实际无柱净空。必须在生成/回放时按确定的真实几何跳过或合法缩短，不能按seed写特例。原始合法楼和窗不改。
+实际独立Chromium软件WebGL2六次播放：seed8/11分别用原/Trim/Trim?facade=off，原场景源与手建数据相同，A1/A2 home/near像素精确；B初始正常家园视角只差46/54像素，自定义背面镜头6631/6964像素，seed8 B实际198饰件且上例交叠仍在实际页面。0GL、0异常、0外联不能覆盖实体错误。普通编辑镜头效果很弱，不默认启用。原生GPU、真实手机、生产仍WAIT。
+Sol另发现非preview createCity原来忽略 facade getter，R1参数解构触发getter，继承facade字段也能启用；限定preview自有合法数据属性，保持原API。
+R1已交同一候选一次定向返修，未合产品main。不改旧已验655离线合同。这里保留可逆补丁和根查证数据，完整68原件与可复现HTML保留于原交付目录，不上传大量重复图/HTML。脚本：在独立真实R1 checkout仓根运行 vw-facade-root-seeds.mjs（使用仓内Three loader），给 browser.py 两份原/Trim HTML目录及本地Chromium执行文件。
