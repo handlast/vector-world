@@ -1,0 +1,2 @@
+# CREATIVE-FEEDBACK-1
+独立普通创作反馈增量。基础 [CREATIVE-GHOST-MATERIAL-1](../CREATIVE-GHOST-MATERIAL-1/) tree 70e690264984830cf64da055c8046659e4e2646b，候选 18a26a7f1fa3d691bf7bf50b905aa91403e684e3，根实际正逆精确。HTML 1,354,797 B SHA256 39d255d67dac543ca26c65ae1c7e08dc9794d853eee1831cce77f41f4c199a86，已给用户直接体验，公开归档仅保留源码补丁与可复建脚本。实际显眼双轮廓、动态预览、触摸拖动后明确确认、合法单次事务及原创非音乐短放置音效，实际RAF时序生长、最终原真实几何和shader恢复。Sol最终精确HTML桌面9/9、模拟触摸7/7，独立之前ghost17项非最终树全量复跑；实际Android/硬件GPU/真实扬声器听感未验。完整说明[REPORT.md](REPORT.md)。用户可以离线打开用浏览器，原main未改。

@@ -1,0 +1,468 @@
+diff --git b/tools/creative_corner/README.md a/tools/creative_corner/README.md
+index 22ccc63..50eac87 100644
+--- b/tools/creative_corner/README.md
++++ a/tools/creative_corner/README.md
+@@ -18,26 +18,3 @@
+ ```sh
+ CHROME=/path/to/chromium CORNER_HTML=/path/to/Vector-World-Ghost.html EVIDENCE=/tmp/corner-ghost python tools/creative_corner/browser_check_ghost.py
+ ```
+-
+-### Feedback iteration: visible cursor, touch confirmation, placement sound
+-
+-Placement remains a real, continuous wall piece, not grid snapping. The translucent
+-body uses the canonical baked color; 12 edges with dark backing and bright yellow
+-tubes mark allowable placement, while red marks the existing platform-top hit
+-rejection. The outline is screen-overlay-style and intentionally not hidden by
+-other surfaces. It is not evidence of collision testing.
+-
+-On touch devices, touch/drag the platform to move the wall preview, then use
+-**建造** to commit one piece or **取消** to leave. Touch release never adds a piece.
+-Desktop mouse motion/left click still previews/places. Escape exits both modes.
+-Portrait uses wider view so playable ground isn't cropped to the stall.
+-
+-A valid placement plays a short original synthesized non-musical thump through
+-Web Audio (browser-gesture activated, sound switch in 街区). Unsupported audio is
+-indicated; muted or invalid placement makes no sound. A decorative affine vertical
+-growth of the isolated newly committed piece uses the same city shader; the old
+-manual mesh stays displayed until the animation finishes and is then replaced by
+-the exact canonical board bake. No extra board, no duplicated part after settle.
+-Undo, seed change, selection and new placement finalize any in-flight visual.
+-Browser checks are in `browser_check_feedback.py`; true Android performance,
+-hardware GPU and audible speaker output remain unverified.
+diff --git b/tools/creative_corner/app.mjs a/tools/creative_corner/app.mjs
+index 97513a2..dabd9e1 100644
+--- b/tools/creative_corner/app.mjs
++++ a/tools/creative_corner/app.mjs
+@@ -100,75 +100,14 @@ const outline = new T.Box3Helper(new T.Box3(),0xffdaad);
+ // Placement shows the exact canonical vector part that would be committed, in world coordinates.
+ // No temporary transaction board; only a transient immutable candidate and its baked geometry.
+ const wall={widthM:1.8,height:1.8,depthM:.18};
+-const previewGood=new T.MeshBasicMaterial({color:0xffffff,vertexColors:true,transparent:true,opacity:.65,depthWrite:false,depthTest:false});
+-const previewBad=new T.MeshBasicMaterial({color:0xe24c49,transparent:true,opacity:.56,depthWrite:false,depthTest:false});
++const previewGood=new T.MeshStandardMaterial({vertexColors:true,transparent:true,opacity:.55,depthWrite:false});
++const previewBad=new T.MeshBasicMaterial({color:0xe24c49,transparent:true,opacity:.34,depthWrite:false,depthTest:false});
+ const marker = new T.Mesh(new T.BufferGeometry(),previewGood);
+ marker.name='placement_preview'; marker.visible=false; marker.renderOrder=8;
+ const markerOutline=new T.Box3Helper(new T.Box3(),0x77b08b);
+ markerOutline.name='placement_preview_outline'; markerOutline.visible=false;
+-// Dark tube underlay and luminous edge tubes remain legible on sky, glass and ground.
+-const edgeDark=new T.MeshBasicMaterial({color:0x241d19,transparent:true,depthTest:false,depthWrite:false});
+-const edgeBright=new T.MeshBasicMaterial({color:0xffdf49,transparent:true,depthTest:false,depthWrite:false});
+-const strongOutline=new T.Group(); strongOutline.name='placement_high_contrast_outline'; strongOutline.visible=false;
+-scene.add(strongOutline);
+-const edgeGeometry=new T.CylinderGeometry(1,1,1,8);
+-for(let i=0;i<12;i++)for(const [mat,order] of [[edgeDark,12],[edgeBright,13]]){const mesh=new T.Mesh(edgeGeometry,mat);mesh.renderOrder=order;strongOutline.add(mesh);}
+-function clearEdges(){strongOutline.visible=false;}
+-function drawEdges(box,valid){
+-  clearEdges();
+-  edgeBright.color.setHex(valid?0xffe15b:0xff4844);
+-  const points=[];for(let i=0;i<8;i++)points.push(new T.Vector3(i&1?box.max.x:box.min.x,i&2?box.max.y:box.min.y,i&4?box.max.z:box.min.z));
+-  let index=0;
+-  for(let i=0;i<8;i++)for(const bit of [1,2,4]){const j=i^bit;if(j<i)continue;
+-    const a=points[i],b=points[j],axis=b.clone().sub(a),len=axis.length();
+-    for(const radius of [.032,.017]){
+-      const mesh=strongOutline.children[index++];mesh.scale.set(radius,len+.025,radius);
+-      mesh.position.copy(a).lerp(b,.5);mesh.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),axis.normalize());
+-    }
+-  }strongOutline.visible=true;
+-}
+ markerOutline.material.depthTest=false; markerOutline.renderOrder=9;
+-let blueprintRole='tile', placement=null, hover=null, touchPlacement=false, touchId=null;
+-let appearance=null, appearanceFrame=0;
+-let audioContext=null,audioMuted=false,audioPlays=0;
+-const appearanceMesh=new T.Mesh(new T.BufferGeometry(),null);
+-appearanceMesh.name='construction_appearance';appearanceMesh.visible=false;appearanceMesh.castShadow=appearanceMesh.receiveShadow=true;appearanceMesh.frustumCulled=false;scene.add(appearanceMesh);
+-function finishAppearance(){
+-  if(!appearance)return;
+-  cancelAnimationFrame(appearanceFrame);appearanceFrame=0;
+-  manual.geometry.dispose();manual.geometry=baked.geometry;
+-  appearanceMesh.geometry.dispose();appearanceMesh.geometry=new T.BufferGeometry();appearanceMesh.visible=false;appearanceMesh.material=null;
+-  appearance=null;
+-}
+-function startAppearance(id){
+-  const piece=board.get(id).part;
+-  const result=bakeSector([piece],{owner:'corner'});
+-  appearanceMesh.geometry.dispose();appearanceMesh.geometry=result.geometry;appearanceMesh.material=manual.material;appearanceMesh.visible=true;
+-  const attr=result.geometry.attributes.position;const original=attr.array.slice();attr.setUsage(T.DynamicDrawUsage);
+-  appearance={id,original,base:piece.meta.baseY,time:0,last:performance.now(),progress:0};
+-  const tick=ts=>{if(!appearance||closed)return;const a=appearance;
+-    // Bounded step permits visible intermediate frames even on a slow software renderer.
+-    a.time+=Math.min(65,Math.max(0,ts-a.last));a.last=ts;const p=Math.min(1,a.time/250);a.progress=p;
+-    const scale=.08+.92*(1-Math.pow(1-p,3));
+-    for(let i=1;i<original.length;i+=3)attr.array[i]=a.base+(original[i]-a.base)*scale;attr.needsUpdate=true;
+-    if(p>=1){finishAppearance();draw();return;}draw();appearanceFrame=requestAnimationFrame(tick);
+-  };
+-  for(let i=1;i<original.length;i+=3)attr.array[i]=appearance.base+(original[i]-appearance.base)*.08;attr.needsUpdate=true;
+-  appearanceFrame=requestAnimationFrame(tick);
+-}
+-export function getAppearanceFeedback(){return{active:!!appearance,id:appearance?.id??null,progress:appearance?.progress??1,audioPlays,audioState:audioMuted?'muted':audioContext?.state??'not-started'};}
+-function placementSound(){
+-  if(audioMuted)return;
+-  const C=window.AudioContext||window.webkitAudioContext;
+-  if(!C){$('sound').textContent='声音不可用';$('sound').disabled=true;return;}
+-  try{audioContext??=new C();const c=audioContext;
+-    const play=()=>{if(closed||audioMuted||c.state!=='running'){if(!closed&&!audioMuted)$('sound').textContent='声音不可用';return;}
+-      const now=c.currentTime;const o=c.createOscillator(),g=c.createGain();o.type='triangle';o.frequency.setValueAtTime(140,now);o.frequency.exponentialRampToValueAtTime(42,now+.08);
+-      g.gain.setValueAtTime(.001,now);g.gain.linearRampToValueAtTime(.13,now+.007);g.gain.exponentialRampToValueAtTime(.0001,now+.115);o.connect(g);g.connect(c.destination);o.start(now);o.stop(now+.12);o.onended=()=>{o.disconnect();g.disconnect();};audioPlays++;
+-    };
+-    if(c.state==='running')play();else c.resume().then(play,()=>{$('sound').textContent='声音不可用';});
+-  }catch{$('sound').textContent='声音不可用';}
+-}
++let blueprintRole='tile', placement=null, hover=null;
+ const floorPlane=new T.Plane(new T.Vector3(0,1,0),-floorY);
+ 
+ // Preview is baked from the real immutable transaction draft, never from scaling manual.geometry.
+@@ -181,7 +120,7 @@ const handleEls=[...document.querySelectorAll('.handle')];
+ scene.add(manual,outline,marker,markerOutline,ghost,ghostOutline);
+ const ray = new T.Raycaster();
+ const subscription = new AbortController();
+-function on(el,type,fn,capture=false) { el.addEventListener(type,fn,{signal:subscription.signal,capture}); }
++function on(el,type,fn) { el.addEventListener(type,fn,{signal:subscription.signal}); }
+ function draw() {
+   if (closed || !city) return;
+   camera.updateMatrixWorld();
+@@ -194,9 +133,6 @@ function size() {
+   renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
+   renderer.setSize(w,h,false);
+   camera.aspect=w/h;
+-  // Preserve usable lateral ground in portrait rather than cropping to the stall.
+-  camera.fov=camera.aspect<.8?72:52;
+-  controls.maxDistance=camera.aspect<.8?14:11;
+   camera.clearViewOffset();
+   camera.updateProjectionMatrix();
+   pointer=null;
+@@ -206,7 +142,6 @@ function size() {
+ }
+ function view(low=false) {
+   camera.position.set(...(low?[2.6,1.68,5.5]:[5.2,4.15,6.45]));
+-  if(camera.aspect<.8&&!low)camera.position.sub(new T.Vector3(0,1.25,0)).multiplyScalar(1.13).add(new T.Vector3(0,1.25,0));
+   controls.target.set(0,1.25,0);
+   controls.update();
+   draw();
+@@ -310,9 +245,6 @@ for(const handle of handleEls){
+   on(handle,'lostpointercapture',()=>{if(resizing){stopResize(false);draw();}});
+ }
+ function cancel() {
+-  finishAppearance();
+-  if(touchId!==null){try{if(canvas.hasPointerCapture(touchId))canvas.releasePointerCapture(touchId);}catch{}touchId=null;}
+-  touchPlacement=false; controls.enabled=true;
+   stopResize(false);
+   pointer=null;
+   placing=false;
+@@ -331,8 +263,6 @@ function updateToolUi(){
+   $('selection').textContent=(placing?'墙板预览 · '+finishes.get(role)[0]:selected.split('/')[1])+
+     ' · '+[n.widthM,n.height,n.depthM].map(v=>+v.toFixed(2)).join(' × ')+' m';
+   for(const el of $('finish').children)el.setAttribute('aria-pressed',String(el.dataset.role===role));
+-  $('touch-actions').hidden=!(placing&&touchPlacement);
+-  $('confirm-placement').disabled=!placement?.valid;
+ }
+ function sync() {
+   const record=board.get(selected), p=record.part;
+@@ -352,18 +282,16 @@ function sync() {
+   outline.box.expandByScalar(.009);
+   draw();
+ }
+-function refresh(animateId=null) {
+-  finishAppearance();
++function refresh() {
+   baked=board.bake();
+   baked.geometry.setAttribute('color',baked.geometry.attributes.aCol);
+-  if(animateId){startAppearance(animateId);}
+-  else{manual.geometry.dispose();manual.geometry=baked.geometry;}
++  manual.geometry.dispose();
++  manual.geometry=baked.geometry;
+   revision=board.revision;
+   head=board.historyHead;
+   sync();
+ }
+ function perform(fn) {
+-  finishAppearance();
+   cancel();
+   if (revision!==board.revision || head!==board.historyHead) {
+     tell('构件已变化，请刷新后重新选择。',true);
+@@ -391,7 +319,7 @@ for (const [role,[name,color]] of finishes) {
+       blueprintRole=role;
+       updateToolUi();
+       refreshPlacement();
+-      if(!placement)tell('预览材质：'+name+' · '+(touchPlacement?'触摸空地移动预览':'点击空地放置，Esc 取消'));
++      tell('预览材质：'+name+' · 点击空地放置，Esc 取消');
+       draw();
+       return;
+     }
+@@ -436,7 +364,7 @@ on($('undo'),'click',undo);
+ on($('parts'),'change',()=>{cancel(); selected=$('parts').value; sync(); tell('');});
+ on($('district'),'submit',event=>{
+   event.preventDefault();
+-  finishAppearance();cancel();
++  cancel();
+   try { loadDistrict($('seed').value); }
+   catch { tell('无法生成该街区，请换一个种子。',true); }
+   sync();
+@@ -447,7 +375,7 @@ on($('select-mode'),'click',()=>{cancel();tell('');draw();});
+ on($('add'),'click',()=>{
+   if (placing) { cancel(); tell('已取消放置'); draw(); return; }
+   stopResize(false);
+-  placing=true; touchPlacement=matchMedia('(hover: none) and (pointer: coarse)').matches;
++  placing=true;
+   outline.visible=false;
+   blueprintRole='tile';
+   // Continuous placement: never show or snap to a grid by default.
+@@ -458,7 +386,7 @@ on($('add'),'click',()=>{
+   updateToolUi();
+   refreshPlacement();
+   draw();
+-  tell(touchPlacement?'触摸或拖动空地显示虚影，再点「建造」确认':'移动鼠标预览墙板 · 选择色板 · 点击放置 · Esc 退出');
++  tell('移动鼠标预览墙板 · 选择色板 · 点击放置 · Esc 退出');
+ });
+ function mouseOnCanvas(e){
+   const r=canvas.getBoundingClientRect();
+@@ -473,18 +401,14 @@ function rayAt(e){
+ }
+ function hit(e) {
+   rayAt(e);
+-  const visibleGeometry=manual.geometry;
+-  if(appearance)manual.geometry=baked.geometry;
+-  try{return ray.intersectObjects([manual,platform,...city.blockBatches.map(b=>b.mesh)],false)[0];}
+-  finally{manual.geometry=visibleGeometry;}
++  return ray.intersectObjects([manual,platform,...city.blockBatches.map(b=>b.mesh)],false)[0];
+ }
+ const ground=h=>h?.object===platform && h.face.normal.y===1;
+ function clearPlacement(){
+   if(placement||marker.visible){
+     marker.geometry.dispose(); marker.geometry=new T.BufferGeometry();
+   }
+-  placement=null; marker.visible=markerOutline.visible=false;clearEdges();
+-  $('confirm-placement').disabled=true;
++  placement=null; marker.visible=markerOutline.visible=false;
+ }
+ function placementAt(e){
+   if(!mouseOnCanvas(e))return null;
+@@ -498,8 +422,7 @@ function placementAt(e){
+   return {spec,valid,reason,revision:board.revision};
+ }
+ function placementHint(valid){
+-  $('confirm-placement').disabled=!valid;
+-  const text=valid?(touchPlacement?'虚影已就绪 · 拖动预览，点「建造」确认':'点击放置墙板 · 移动继续预览 · Esc 退出'):'红色虚影：此处不可放置，请移到平台顶面空地';
++  const text=valid?'点击放置墙板 · 移动继续预览 · Esc 退出':'红色虚影：此处不可放置，请移到平台顶面空地';
+   if(status.textContent!==text||status.dataset.level!==(valid?'info':'error'))tell(text,!valid);
+ }
+ function showPlacement(e){
+@@ -519,14 +442,14 @@ function showPlacement(e){
+     marker.material=candidate.valid?previewGood:previewBad;
+     markerOutline.box.setFromBufferAttribute(marker.geometry.attributes.position);
+     markerOutline.material.color.setHex(candidate.valid?0x78b494:0xf65c55);
+-    marker.visible=true; markerOutline.visible=false;drawEdges(markerOutline.box,candidate.valid);
++    marker.visible=markerOutline.visible=true;
+     placement={...candidate,part};
+     placementHint(placement.valid);
+     return placement;
+   }catch{clearPlacement();return null;}
+ }
+ function refreshPlacement(){
+-  if(!placing||!hover||(!touchPlacement&&hover.buttons)||!mouseOnCanvas(hover)){clearPlacement();return null;}
++  if(!placing||!hover||hover.buttons||!mouseOnCanvas(hover)){clearPlacement();return null;}
+   return showPlacement(hover);
+ }
+ // Read-only snapshot for verification; no external mutation of pending construction.
+@@ -536,52 +459,46 @@ export function getPlacementPreview(){
+ function updateHover(e){
+   hover=mouseOnCanvas(e)?{clientX:e.clientX,clientY:e.clientY,buttons:e.buttons}:null;
+ }
+-on(canvas,'pointerenter',e=>{if(e.pointerType==='touch')return;updateHover(e);if(placing){refreshPlacement();draw();}});
++on(canvas,'pointerenter',e=>{updateHover(e);if(placing){refreshPlacement();draw();}});
+ on(canvas,'pointerdown',e=>{
+-  if(placing&&e.pointerType==='touch'){e.preventDefault();e.stopImmediatePropagation();if(touchId!==null)return;touchPlacement=true;touchId=e.pointerId;controls.enabled=false;canvas.setPointerCapture(e.pointerId);updateHover(e);updateToolUi();refreshPlacement();draw();return;}
+   updateHover(e);
+   pointer=(e.button===0 || !placing&&e.button===2) && e.isPrimary?{id:e.pointerId,x:e.clientX,y:e.clientY,button:e.button,revision}:null;
+-},true);
++});
+ on(canvas,'pointermove',e=>{
+-  if(placing&&e.pointerType==='touch'){e.preventDefault();e.stopImmediatePropagation();if(touchId===e.pointerId){updateHover(e);refreshPlacement();draw();}return;}
+   updateHover(e);
+   if (pointer && Math.hypot(e.clientX-pointer.x,e.clientY-pointer.y)>4) pointer=null;
+   if(!placing)return;
+   if(e.buttons){clearPlacement();draw();return;}
+   refreshPlacement();draw();
+-},true);
+-on(canvas,'pointerleave',e=>{if(placing&&touchPlacement&&e.pointerType==='touch')return;hover=null;clearPlacement();draw();});
+-on(canvas,'pointercancel',e=>{if(placing&&touchPlacement&&e.pointerType==='touch'){touchId=null;controls.enabled=true;}hover=null;pointer=null;clearPlacement();draw();});
++});
++on(canvas,'pointerleave',()=>{hover=null;clearPlacement();draw();});
++on(canvas,'pointercancel',()=>{hover=null;pointer=null;clearPlacement();draw();});
+ on(canvas,'contextmenu',e=>e.preventDefault());
+-function commitPlacement(next){
+-  if(!next?.valid||revision!==board.revision||head!==board.historyHead||next.revision!==board.revision){tell('红色预览不可放置；请点平台顶面空地。',true);draw();return;}
+-  try{
+-    finishAppearance();
+-    const r=createPartWithOptionalDefaults(board,next.spec,{expectedRevision:next.revision});selected=r.id;
+-    clearPlacement();refresh(r.id);placementSound();
+-    hover=null;updateToolUi();
+-    draw();tell(touchPlacement?'墙板已建造 · 触摸空地预览下一块':'墙板已放置 · 继续移动预览下一块，Esc 退出');
+-  }catch{clearPlacement();refreshPlacement();draw();tell('无法放置；请检查当前构件。',true);}
+-}
+-on($('confirm-placement'),'click',()=>{if(placing&&touchPlacement)commitPlacement(placement);});
+-on($('cancel-placement'),'click',()=>{cancel();tell('已取消');draw();});
+-on($('sound'),'click',()=>{audioMuted=!audioMuted;$('sound').textContent=audioMuted?'声音：关闭':'声音：开启';$('sound').setAttribute('aria-pressed',String(audioMuted));});
+ on(canvas,'pointerup',e=>{
+-  if(placing&&e.pointerType==='touch'){e.preventDefault();e.stopImmediatePropagation();if(touchId===e.pointerId){touchId=null;controls.enabled=true;updateHover(e);refreshPlacement();draw();}return;}
+   const down=pointer;
+   pointer=null; updateHover(e);
+   const click=down&&down.id===e.pointerId&&down.revision===board.revision&&down.button===e.button&&
+     Math.hypot(e.clientX-down.x,e.clientY-down.y)<=4&&mouseOnCanvas(e);
+   if(!click){if(placing){refreshPlacement();draw();}return;}
+   if(placing){
+-    commitPlacement(showPlacement(e));
++    const next=showPlacement(e);
++    if(!next?.valid||revision!==board.revision||head!==board.historyHead){
++      tell('红色预览不可放置；请点平台顶面空地。',true);draw();return;
++    }
++    try{
++      // Commit the exact preview spec, not a separate guess about cursor position.
++      const r=createPartWithOptionalDefaults(board,next.spec,{expectedRevision:next.revision});
++      selected=r.id;
++      clearPlacement();refresh();refreshPlacement();draw();
++      tell('墙板已放置 · 继续移动预览下一块，Esc 退出');
++    }catch{clearPlacement();refreshPlacement();draw();tell('无法放置；构件未变。',true);}
+     return;
+   }
+   const h=hit(e);
+   if(h?.object===manual){
+     selected=baked.memberAt(h);sync();tell('已选中'+selected.split('/')[1]);
+   }else tell('点击手建构件选中，或先点「放置墙板」');
+-},true);
++});
+ on(window,'keydown',e=>{
+   if (e.key==='Escape') { cancel(); sync(); tell('已取消'); return; }
+   if (e.target.matches('input,select,textarea') || e.repeat) return;
+@@ -594,9 +511,7 @@ const observer=new ResizeObserver(size);
+ observer.observe(canvas);
+ export function close() {
+   if (closed) return;
+-  finishAppearance();
+   closed=true;
+-  if(audioContext)audioContext.close().catch(()=>{});
+   subscription.abort();
+   observer.disconnect();
+   controls.removeEventListener('change',viewChanged);
+@@ -608,7 +523,7 @@ export function close() {
+     obj.geometry.dispose();
+     if (obj !== manual) obj.material.dispose(); // manual shares the city-owned static shader
+   }
+-  marker.geometry.dispose(); previewGood.dispose(); previewBad.dispose();clearEdges();edgeGeometry.dispose();edgeDark.dispose();edgeBright.dispose();appearanceMesh.geometry.dispose();
++  marker.geometry.dispose(); previewGood.dispose(); previewBad.dispose();
+   light.shadow.dispose();
+   renderer.dispose();
+ }
+diff --git b/tools/creative_corner/browser_check_feedback.py a/tools/creative_corner/browser_check_feedback.py
+deleted file mode 100644
+index 0616502..0000000
+--- b/tools/creative_corner/browser_check_feedback.py
++++ /dev/null
+@@ -1,69 +0,0 @@
+-from pathlib import Path
+-from playwright.sync_api import sync_playwright
+-import os,json,shutil
+-exe=Path(os.environ.get('CHROME') or shutil.which('chromium') or '/usr/bin/chromium')
+-html=Path(os.environ['CORNER_HTML']).resolve()
+-out=Path(os.environ.get('EVIDENCE','/tmp/feedback')).resolve();out.mkdir(parents=True,exist_ok=True)
+-results=[]
+-def check(name,ok,detail=None):
+- print(name,bool(ok),detail,flush=True);results.append([name,bool(ok),detail]);assert ok,name
+-with sync_playwright() as w:
+- b=w.chromium.launch(executable_path=str(exe),headless=True,env={**os.environ,'LD_LIBRARY_PATH':str(exe.parent)},args=['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-background-networking'])
+- def init(touch=False):
+-  p=b.new_page(viewport={'width':430 if touch else 1280,'height':900 if touch else 800},device_scale_factor=1,has_touch=touch,is_mobile=touch)
+-  errors=[];net=[]
+-  p.on('pageerror',lambda e:errors.append(str(e)))
+-  p.on('request',lambda r:net.append(r.url[:90]) if not r.url.startswith(('file:','data:')) else None)
+-  p.route('**/*',lambda r:r.continue_() if r.request.url.startswith(('file:','data:')) else r.abort())
+-  p.goto(html.as_uri());p.wait_for_function("document.querySelector('#parts').length===7")
+-  p.evaluate("""async()=>{window.m=await import('corner/tools/creative_corner/app.mjs');window.T=await import('corner/web/vendor/three/build/three.module.min.js');window.bake=await import('corner/web/tw-buildings/city/bake.mjs');
+-  window.digest=a=>{let h=2166136261;for(const x of new Uint8Array(a.buffer,a.byteOffset,a.byteLength))h=Math.imul(h^x,16777619);return(h>>>0).toString(16)};
+-  window.geo=g=>[...['position','normal','aCol','aUv','aSem'].map(k=>digest(g.attributes[k].array)),digest(g.index.array)];
+-  window.state=()=>{const v=m.getPlacementPreview(), g=m.placementGhost, e=g.parent.getObjectByName('placement_high_contrast_outline'), a=g.parent.getObjectByName('construction_appearance');return{rev:m.board.revision,count:m.board.list().length,part:v?.part??null,valid:v?.valid??null,visible:g.visible,edges:e.visible?e.children.length:0,bright:e.children[1]?.material.color.getHexString()??null,grid:g.parent.children.some(o=>o.type==='GridHelper'&&o.visible),ghostHash:g.visible?geo(g.geometry):null,anim:m.getAppearanceFeedback(),tempVisible:a.visible,oldCount:m.manual.geometry.index.count,fullCount:m.baked.geometry.index.count,material:m.manual.material===m.city.blockBatches[0].mesh.material,tempMaterial:a.visible?a.material===m.manual.material:null, final:m.manual.geometry===m.baked.geometry, confirm:!document.querySelector('#confirm-placement').disabled, buttonsVisible:!document.querySelector('#touch-actions').hidden}};
+-  window.watch=()=>{window.samples=[];let f=()=>{let s=state();if(s.anim.active){const a=m.placementGhost.parent.getObjectByName('construction_appearance'),box=new T.Box3().setFromBufferAttribute(a.geometry.attributes.position);s.height=box.max.y-box.min.y;window.samples.push(s);} if(window.samples.length<25 && (!window.samples.length || s.anim.active))requestAnimationFrame(f);};requestAnimationFrame(f);};
+-  window.pt=(x,y,z)=>{let q=new T.Vector3(x,y,z).project(m.camera);return[(q.x+1)*innerWidth/2,(1-q.y)*innerHeight/2]};
+-  }""")
+-  return p, errors, net
+- def stat(p):return p.evaluate('state()')
+- def pt(p,x,y,z):return p.evaluate('p=>pt(...p)',[x,y,z])
+- p,errors,net=init();initial=stat(p)
+- p.locator('#add').click();p.mouse.move(*pt(p,3.3,.18,-1.4));v=stat(p)
+- check('desktop strong gold outline & canonical preview',v['valid'] and v['visible'] and v['edges']==24 and v['bright']=='ffe15b' and v['rev']==initial['rev'] and not v['grid'],v);p.screenshot(path=str(out/'desktop-ghost.png'))
+- p.mouse.move(*pt(p,0,2.79,-.1));v=stat(p);check('blocked red outline & no audio',not v['valid'] and v['bright']=='ff4844' and not v['anim']['audioPlays']);p.screenshot(path=str(out/'desktop-blocked.png'))
+- p.mouse.click(*pt(p,0,2.79,-.1));check('invalid click no commit/audio',stat(p)['rev']==initial['rev'] and stat(p)['anim']['audioPlays']==0)
+- p.mouse.move(*pt(p,3.3,.18,-1.4));v=stat(p);p.evaluate('watch()');p.mouse.click(*pt(p,3.3,.18,-1.4))
+- p.wait_for_function('!state().anim.active && state().rev===8');s=stat(p);samples=p.evaluate('samples')
+- check('desktop placement once exact board +1',s['count']==8 and s['rev']==8 and p.evaluate('m.board.get(m.selected).part')==v['part'])
+- check('animation multiple intermediate real geometry states',len(samples)>=2 and len(set(round(x['height'],3) for x in samples))>=2 and all(x['tempVisible'] and x['oldCount']<x['fullCount'] and x['tempMaterial'] for x in samples),[(x['anim']['progress'],x['height']) for x in samples])
+- check('animation restores full canonical material mesh',s['final'] and s['material'] and not s['tempVisible'] and p.evaluate("()=>{const b=bake.bakeSector([m.board.get(m.selected).part],{owner:'corner'});try{return geo(b.geometry)}finally{b.geometry.dispose();}}")==v['ghostHash'])
+- check('one audio initiated or explicitly unavailable',s['anim']['audioPlays']==1 and s['anim']['audioState']=='running' or p.locator('#sound').text_content()=='声音不可用',s['anim'])
+- p.screenshot(path=str(out/'desktop-done.png'))
+- # Two quickly confirmed legal positions; animation cannot leave stale content.
+- p.mouse.move(*pt(p,3.6,.18,2.4));p.mouse.click(*pt(p,3.6,.18,2.4));p.mouse.move(*pt(p,-3.6,.18,-1.4));v2=stat(p)
+- if v2['valid']:p.mouse.click(*pt(p,-3.6,.18,-1.4))
+- p.locator('#undo').click();p.wait_for_function('!state().anim.active');s=stat(p);check('fast placement + undo restores exact board draw without visible temp',s['final'] and not s['tempVisible'] and s['material'])
+- check('desktop no page errors/network',not errors and not net,[errors,net]);p.close()
+- p,errors,net=init(True);i=stat(p);p.locator('#add').tap();check('touch tool has explicit confirmation',stat(p)['buttonsVisible'] and not stat(p)['confirm'])
+- # Find a visible valid target (portrait camera crops the outer platform).
+- cdp=p.context.new_cdp_session(p)
+- def touch(t,xy=None):
+-  cdp.send('Input.dispatchTouchEvent',{'type':t,'touchPoints':[] if xy is None else [{'x':xy[0],'y':xy[1],'id':1}]})
+- def tap_world(pos):p.touchscreen.tap(*pt(p,*pos))
+- v=None;start=None
+- for pos in [(3.0,.18,2.2),(2.7,.18,1.9),(0,.18,3.0),(-3.0,.18,1.7),(3.2,.18,-1.5),(2.2,.18,-1),(2.5,.18,.4),(-2,.18,-1)]:
+-  xy=pt(p,*pos)
+-  if not (5<xy[0]<425 and 70<xy[1]<730):continue
+-  p.touchscreen.tap(*xy);v=stat(p)
+-  if v['valid']:start=xy;break
+- check('first touch shows good ghost not commit',v and v['valid'] and v['visible'] and v['confirm'] and v['rev']==i['rev'] and v['edges']==24,v)
+- p.screenshot(path=str(out/'touch-ghost.png'))
+- touch('touchStart',start);touch('touchMove',(start[0]+12,start[1]-5));touch('touchEnd');d=stat(p)
+- check('touch drag moves ghost without committing',d['part'] and d['part']['meta']['origin']!=v['part']['meta']['origin'] and d['rev']==i['rev'] and d['visible'],d)
+- if not d['valid']:p.touchscreen.tap(*start);d=stat(p)
+- p.locator('[data-role=wood]').tap();pal=stat(p);check('touch palette preserves selected preview position & old board',pal['valid'] and pal['part']['role']=='wood' and pal['part']['meta']['origin']==d['part']['meta']['origin'] and pal['rev']==i['rev'])
+- p.evaluate('watch()');p.locator('#confirm-placement').tap();p.wait_for_function('!state().anim.active && state().rev===8');s=stat(p);samples=p.evaluate('samples')
+- check('touch explicit confirm exactly once, restores real material mesh',s['count']==8 and s['rev']==i['rev']+1 and s['final'] and s['material'] and p.evaluate('m.board.get(m.selected).part')==pal['part'] and len(samples)>=2)
+- p.screenshot(path=str(out/'touch-done.png'))
+- p.touchscreen.tap(*start);p.locator('#cancel-placement').tap();check('touch cancel clears ghost no commit',not stat(p)['visible'] and not stat(p)['buttonsVisible'] and stat(p)['rev']==s['rev'])
+- check('touch no page errors/network',not errors and not net,[errors,net]);p.close();b.close()
+-(out/'evidence.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))
+diff --git b/tools/creative_corner/index.html a/tools/creative_corner/index.html
+index 9a9a566..9621b59 100644
+--- b/tools/creative_corner/index.html
++++ a/tools/creative_corner/index.html
+@@ -14,7 +14,7 @@ button,input,select{font:inherit;color:var(--ink);background:#fffdf5;border:1px
+ button,select{cursor:pointer;font-weight:600}button:hover:enabled,select:hover{background:#eee9d7}button:disabled{opacity:.35;cursor:default}
+ :focus-visible{outline:3px solid #d29945;outline-offset:2px}
+ svg{width:23px;height:23px;stroke:currentColor;stroke-width:1.7;fill:none;stroke-linecap:round;stroke-linejoin:round}
+-#title,#tools,#menu,#advanced,footer,#selection,#handles,#touch-actions{position:fixed;z-index:2}
++#title,#tools,#menu,#advanced,footer,#selection,#handles{position:fixed;z-index:2}
+ #title{left:20px;top:18px;color:#354743;text-shadow:0 1px 3px #fff8;font-weight:650;letter-spacing:.12em;font-size:15px;pointer-events:none}
+ #title small{display:block;font-size:10px;letter-spacing:.24em;opacity:.7;margin-top:3px}
+ #tools{left:50%;bottom:23px;transform:translateX(-50%);display:flex;align-items:center;gap:5px;padding:7px;background:var(--paper);border:1px solid #d9d1ba;border-radius:17px;box-shadow:0 8px 22px #423a342b}
+@@ -45,7 +45,6 @@ footer[data-level=error]{background:#ffdfce;color:#793e2f}footer:empty{display:n
+ .handle[hidden]{display:none}
+ .handle svg{width:20px;height:20px}
+ #measure{position:absolute;transform:translate(-50%,-100%);background:#554c35ed;color:#fff9e5;padding:5px 10px;border-radius:8px;font-variant-numeric:tabular-nums;font-size:12px;white-space:nowrap;pointer-events:none}
+-#touch-actions{left:50%;bottom:164px;transform:translateX(-50%);display:flex;gap:9px;background:#fffbed;padding:6px;border-radius:15px;box-shadow:0 4px 18px #3335}#touch-actions[hidden]{display:none}#confirm-placement{color:#fff;background:#537340;border-color:#435e34;min-width:94px}#confirm-placement:disabled{opacity:.4}#touch-actions button{min-height:41px}
+ @media(max-width:560px){#title{left:10px;top:12px;font-size:12px}#title small{display:none}#menu{top:9px;right:9px}#menu summary,#advanced summary{padding:7px 10px}#advanced{left:8px;top:43px}#tools{padding:4px;bottom:13px;gap:2px}.sep{margin:0 1px}#tools .tool{min-width:37px;height:37px}#finish{gap:1px}#finish button{width:25px;height:25px}#selection{bottom:67px}footer{bottom:97px;width:max-content;max-width:95vw}.handle{width:33px;height:33px}}
+ </style>
+ <script type="importmap">{"imports":{"three":"../../web/vendor/three/build/three.module.min.js"}}</script>
+@@ -55,7 +54,7 @@ footer[data-level=error]{background:#ffdfce;color:#793e2f}footer:empty{display:n
+ <div id="title">街角工坊<small>VECTOR WORLD</small></div>
+ <details id="menu"><summary title="街景与视角">⚙ 街区</summary><div class="surface">
+ <form id="district" novalidate><label for="seed">种子</label><input id="seed" aria-label="街区种子" inputmode="numeric" value="11"><button>生成</button></form>
+-<button id="sound" aria-pressed="false">声音：开启</button><button id="street">街面视角</button><button id="home">回到全景</button><p id="info"></p>
++<button id="street">街面视角</button><button id="home">回到全景</button><p id="info"></p>
+ </div></details>
+ <details id="advanced"><summary>精确尺寸</summary><div class="surface">
+ <label for="parts">选中构件 <span id="count"></span></label><select id="parts" aria-label="选中构件"></select>
+@@ -73,7 +72,6 @@ footer[data-level=error]{background:#ffdfce;color:#793e2f}footer:empty{display:n
+ <div class="sep"></div><div id="finish" aria-label="材质色板"></div><div class="sep"></div>
+ <button id="undo" class="tool" disabled title="撤销" aria-label="撤销"><svg viewBox="0 0 24 24"><path d="m9 5-5 5 5 5M4 10h10a6 6 0 0 1 6 6v2"/></svg></button>
+ </div>
+-<div id="touch-actions" hidden><button id="cancel-placement">取消</button><button id="confirm-placement" disabled>✓ 建造</button></div>
+ <footer role="status" aria-live="polite">正在生成街景…</footer>
+ <script type="module" src="./app.mjs"></script>
+ </body>
