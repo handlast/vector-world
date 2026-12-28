@@ -1,0 +1,526 @@
+diff --git a/tools/creative_corner/README.md b/tools/creative_corner/README.md
+index eaa3838..af85861 100644
+--- a/tools/creative_corner/README.md
++++ b/tools/creative_corner/README.md
+@@ -1,33 +1,14 @@
+-# 街角工坊
++# 街角工坊 · 直接搭建
++双击独立 HTML 即可离线试玩（新版桌面浏览器，WebGL 2 + import maps）。仓内运行另可在仓根执行 `python -m http.server 8618 --bind 127.0.0.1`，打开 http://127.0.0.1:8618/tools/creative_corner/。
+ 
+-打开交付目录中的 **Vector-World-Corner.html** 即可试玩，无需联网、安装 npm 包或启动服务。使用支持 WebGL 2 和 import maps 的新版桌面浏览器。若本地 HTML 受浏览器限制，已应用候选的仓库也可离线运行。在仓根执行以下命令后打开 [街角工坊](http://127.0.0.1:8618/tools/creative_corner/)。
++## 操作
++- 鼠标点选手建构件；右键也可选。拖动空白处旋转视角，滚轮缩放。
++- 构件旁的三个圆形手柄分别控制宽、高、厚。沿对应方向拖动可预览真实构件的金色轮廓；松开才提交一次事务（宽和厚居中、高固定下沿）。Esc 或失焦取消。正对镜头的方向需稍转视角。手柄的 screen Jacobian 用开始拖动时的 1 米投影测量，拖动方向是近似投影映射；实时预览是原事务 draft.part 的真实烘焙。
++- 底部是选择、放置墙板、材质圆色色板与撤销。放置时才显示淡网格作为引导，位置不吸附网格。Esc 取消放置。可自由换材质；角色及颜色、几何尺寸独立。
++- 顶部右侧「街区」收起种子/生成与街面、全景；左侧「精确尺寸」打开备用构件选择和三项精确输入。按按钮或 Ctrl/⌘+Z 撤销，刷新重置。
++- 种子只更新既有城市生成器的街景，不改手建板。可以任意合法组合材质，不套审美强制规则。当前四种渲染色使用 aCol，不是完整 PBR。
+ 
+-```bash
+-python -m http.server 8618 --bind 127.0.0.1
+-```
++## 已知范围与复验
++原合装基线和旧街角工坊真实数据接口保留：ManualPartTransactionPort、previewResize、previewThicknessChange、bakeSector、原城市 createCity，未引入新的账本、未改变部件几何函数。直接拖动只限现有轴对齐矩形柱体构件、0.02–500 米；超出范围拒绝并保留旧构件。实际精确输入继续由原接口校验。未实现任意轮廓、碰撞、开洞、保存、重做、角色或第一人称自由移动；允许重叠。未做原生 GPU、触屏与真人体验验收。
+ 
+-## 第一次玩
+-
+-1. 点小店屋顶、柜台或任意手建件，右侧显示实际选中构件。也可以从下拉框选取。
+-2. 点「放置墙板」，把鼠标移到柜台旁边的浅色网格。看到半透明预览后单击空地。Esc 取消。初始墙板为 1.8 × 1.8 × 0.18 米。
+-3. 点「金属」给新墙板换材质。把厚度改成 0.72，按 Enter 或点该行「应用」。宽度和厚度以中心为锚，高度固定下沿。一次提交一行，其他未提交输入会重置。
+-4. 点「撤销」或让焦点离开输入框后按 Ctrl / ⌘ + Z。一次退一步，退到开场小店为止。没有重做或保存，刷新会重置。
+-5. 输入种子 17，点「生成」，再改回 11。街景独立生成，手建不会被重新配色。正整数种子采用十进制，不带前导零，最大为 9007199254740991。
+-6. 拖动画面旋转，滚轮缩放。「街面视角」把相机降至 1.68 米，「回到全景」恢复初始机位。两者均为绕点观察。
+-
+-## 范围与后续接入
+-
+-只读街景采用原 city/render.mjs 的 createCity，固定日间六栋。真实生成链为 planDistrict → generateBuilding → bakeSector。构件使用原 636 单一事务板、633/635 尺寸与 659 材质和厚度。公共 Node 入口依赖文件系统，浏览器直接导入同一批原模块。面拾取来自原 bake 的 memberAt。网格为 10 米见方的放置表面，允许重叠，未做碰撞检测。尺寸遵守原接口的正数、上界 1000 米及浮点几何校验。极大构件可超出机位，极小构件可能不可见。
+-
+-网页不接实战、物理或网络。未引入 ART、LOOKDEV、镜面、新材质、坡地候选。没有第一人称移动、角色、爪、指针锁、保存、其他风格或联机。后续控制模块可替换 app.mjs 中独占画布的 OrbitControls，并对接现有 camera、canvas 与 draw。角色交给同一 scene 的独立显示节点。建造适配继续使用 board 和 refresh，街景继续使用 loadDistrict 的替换与释放边界。现阶段不加载在途代码。
+-
+-## 复核
+-
+-Python Playwright、Pillow 与本地 Chromium 仅用于复验。以下命令由仓根运行。若浏览器路径不在 PATH 中，先设置 CHROME 为实际可执行文件绝对路径。测试会自行启动和关闭回环 HTTP 服务，结果目录由 EVIDENCE 指定。
+-
+-```bash
+-EVIDENCE=/tmp/corner-http python -B tools/creative_corner/browser_check.py
+-EVIDENCE=/tmp/corner-file CORNER_HTML=/absolute/path/to/Vector-World-Corner.html python -B tools/creative_corner/browser_check.py
+-```
+-
+-检查使用真实鼠标和键盘输入。非法角色、旧草稿和跨宿主等无法由常规按钮表达的反例直接调用同一页面的原事务 API。原始页面截图保留界面，另取隐藏 HTML 层后的全尺寸画布截图来比较渲染像素。固定 1280 × 800、DPR 1，测试使用软件 WebGL 2，不代表原生 GPU 或真人体验。
++独立 Chromium 验收脚本 `browser_check_direct.py` 需要本机 Playwright、Pillow（截图可选）与 Chromium：``CHROME=/path/to/chromium CORNER_HTML=/path/to/Vector-World-Corner.html EVIDENCE=/tmp/corner-direct python tools/creative_corner/browser_check_direct.py``。打开独立文件，不依赖本地 HTTP 服务；此轮不宣称旧验收中的硬编码页面坐标仍适用。
+diff --git a/tools/creative_corner/app.mjs b/tools/creative_corner/app.mjs
+index 6506649..6c28e84 100644
+--- a/tools/creative_corner/app.mjs
++++ b/tools/creative_corner/app.mjs
+@@ -1,10 +1,11 @@
+ import * as T from 'three';
+ import {OrbitControls} from '../../web/vendor/three/examples/jsm/controls/OrbitControls.js';
++import {bakeSector} from '../../web/tw-buildings/city/bake.mjs';
+ import {createCity} from '../../web/tw-buildings/city/render.mjs';
+ import {parseOff} from '../../web/tw-buildings/city/flags.mjs';
+ import {ManualPartTransactionPort} from '../../research/vw_636/manualPartTransaction.mjs';
+ import {MAX_DIM_M} from '../../research/vw_633_635_r5/manualVectorPartPort.mjs';
+-import {createPartWithOptionalDefaults, applyMaterialChange, applyThicknessChange}
++import {createPartWithOptionalDefaults, applyMaterialChange, applyThicknessChange, previewThicknessChange}
+   from '../../research/vw_659/manualMaterialThicknessConsumer.mjs';
+ 
+ const $ = id => document.getElementById(id);
+@@ -44,7 +45,8 @@ platform.receiveShadow = true;
+ const grid = new T.GridHelper(10,20,0x79918b,0x97a89f);
+ grid.position.y = floorY+.002;
+ grid.material.transparent = true;
+-grid.material.opacity = .5;
++grid.material.opacity = .28;
++grid.visible=false;
+ scene.add(platform,grid);
+ let city,seed;
+ function loadDistrict(value) {
+@@ -84,11 +86,18 @@ const initialHead=board.historyHead;
+ let selected='corner/柜台', baked, revision, head, placing=false, pointer, closed=false;
+ const manual = new T.Mesh(new T.BufferGeometry(),new T.MeshStandardMaterial({vertexColors:true}));
+ manual.castShadow=manual.receiveShadow=true;
+-const outline = new T.Box3Helper(new T.Box3(),0xffe552);
++const outline = new T.Box3Helper(new T.Box3(),0xffdaad);
+ const marker = new T.Mesh(new T.BoxGeometry(1.8,1.8,.18),
+   new T.MeshBasicMaterial({color:0x45b593,transparent:true,opacity:.45,depthWrite:false}));
+ marker.visible=false;
+-scene.add(manual,outline,marker);
++// Preview is baked from the real immutable transaction draft, never from scaling manual.geometry.
++const ghost=new T.Mesh(new T.BufferGeometry(),new T.MeshBasicMaterial({color:0xd9a34d,transparent:true,opacity:.30,depthWrite:false,depthTest:false}));
++ghost.name='resize_preview'; ghost.visible=false; ghost.renderOrder=10;
++const ghostOutline=new T.Box3Helper(new T.Box3(),0xf8be59);
++ghostOutline.visible=false; ghostOutline.material.depthTest=false; ghostOutline.renderOrder=11;
++let resizing=null;
++const handleEls=[...document.querySelectorAll('.handle')];
++scene.add(manual,outline,marker,ghost,ghostOutline);
+ const ray = new T.Raycaster();
+ const subscription = new AbortController();
+ function on(el,type,fn) { el.addEventListener(type,fn,{signal:subscription.signal}); }
+@@ -97,15 +106,17 @@ function draw() {
+   camera.updateMatrixWorld();
+   city.update(camera,0);
+   renderer.render(scene,camera);
++  updateHandles();
+ }
+ function size() {
+   const w=canvas.clientWidth, h=canvas.clientHeight;
+   renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
+   renderer.setSize(w,h,false);
+   camera.aspect=w/h;
+-  camera.setViewOffset(w,h,w>760?140:0,0,w,h);
++  camera.clearViewOffset();
+   camera.updateProjectionMatrix();
+   pointer=null;
++  stopResize(false);
+   draw();
+ }
+ function view(low=false) {
+@@ -114,20 +125,122 @@ function view(low=false) {
+   controls.update();
+   draw();
+ }
++// The new UI handles operate on the real transaction board. A fixed screen-space
++// axis Jacobian is measured at the original handle for each pointer gesture.
++function projection(point) {
++  const local=point.clone().applyMatrix4(camera.matrixWorldInverse);
++  if(local.z>=-.046)return null;
++  const v=point.clone().project(camera),r=canvas.getBoundingClientRect();
++  if(!Number.isFinite(v.x+v.y+v.z))return null;
++  return {x:r.left+(v.x+1)*r.width/2,y:r.top+(1-v.y)*r.height/2,z:v.z};
++}
++function handlePoint(box,axis){
++  const c=box.getCenter(new T.Vector3());
++  if(axis==='x')return new T.Vector3(box.max.x,c.y,box.max.z);
++  if(axis==='y')return new T.Vector3(c.x,box.max.y,box.max.z);
++  return new T.Vector3(c.x,box.min.y,box.max.z);
++}
++function updateHandles(){
++  if(!baked)return;
++  const box=resizing && ghost.visible?ghostOutline.box:outline.box;
++  for(const el of handleEls){
++    const pt=projection(handlePoint(box,el.dataset.axis));
++    el.hidden=placing||!pt||pt.z>1||pt.x<17||pt.x>innerWidth-17||pt.y<22||pt.y>innerHeight-85;
++    if(!el.hidden){el.style.left=pt.x+'px';el.style.top=pt.y+'px';}
++    el.dataset.active=String(resizing?.axis===el.dataset.axis);
++  }
++  const el=$('measure');
++  if(resizing){
++    el.hidden=false;
++    el.style.left=Math.max(70,Math.min(innerWidth-70,resizing.lastX))+'px';
++    el.style.top=Math.max(40,resizing.lastY-24)+'px';
++    el.textContent=resizing.invalid?'超出可用尺寸':resizing.label+' '+resizing.target.toFixed(2)+' m';
++  }else el.hidden=true;
++}
++function stopResize(commit){
++  if(!resizing)return false;
++  const r=resizing; resizing=null;
++  controls.enabled=true;
++  const draft=r.draft;
++  r.draft=null;
++  ghost.visible=ghostOutline.visible=false;
++  ghost.geometry.dispose(); ghost.geometry=new T.BufferGeometry();
++  try{if(r.el.hasPointerCapture(r.pointerId))r.el.releasePointerCapture(r.pointerId);}catch{}
++  if(draft){
++    if(commit&&!r.invalid&&Math.abs(r.target-r.original)>1e-8){
++      try{draft.commit(); refresh(); tell(r.label+' '+r.target.toFixed(2)+' m · 已应用');return true;}
++      catch{tell('调整失败；构件未变。',true);}
++    }else{draft.cancel();}
++  }
++  updateHandles();
++  return false;
++}
++function beginResize(e){
++  const el=e.currentTarget,axis=el.dataset.axis;
++  if(!e.isPrimary||e.button!==0||placing||closed||resizing)return;
++  const face=handlePoint(outline.box,axis);
++  const other=face.clone(); other[axis]+=1;
++  const a=projection(face),b=projection(other);
++  if(!a||!b){tell('请转动视角后再调整。',true);return;}
++  const dx=b.x-a.x,dy=b.y-a.y,den=dx*dx+dy*dy;
++  if(den<5){tell('该方向近乎正对镜头，请稍微转动。',true);return;}
++  e.preventDefault();e.stopPropagation();
++  pointer=null; marker.visible=false; controls.enabled=false;
++  const rec=board.get(selected),[key,label]=dimensions.find(d=>d[2]===axis);
++  resizing={el,axis,key,label,pointerId:e.pointerId,x:e.clientX,y:e.clientY,lastX:e.clientX,lastY:e.clientY,
++    dx,dy,den,original:rec.part.meta[key],target:rec.part.meta[key],id:selected,rev:revision,version:rec.version,draft:null,invalid:false};
++  el.setPointerCapture(e.pointerId); tell('拖动调整；松开一次提交 · Esc 取消'); draw();
++}
++function moveResize(e){
++  const r=resizing;
++  if(!r||e.pointerId!==r.pointerId)return;
++  e.preventDefault();
++  r.lastX=e.clientX;r.lastY=e.clientY;
++  const delta=((e.clientX-r.x)*r.dx+(e.clientY-r.y)*r.dy)/r.den*(r.axis==='y'?1:2);
++  const raw=r.original+delta;
++  const target=Math.round(raw*100)/100;
++  if(Math.abs(delta)<.004){if(r.draft){r.draft.cancel();r.draft=null;}r.invalid=false;r.target=r.original;ghost.visible=ghostOutline.visible=false;draw();return;}
++  if(r.target===target&&r.draft&&!r.invalid){updateHandles();return;}
++  if(r.draft){r.draft.cancel(); r.draft=null;}
++  r.target=target;r.invalid=true;ghost.visible=ghostOutline.visible=false;
++  try{
++    if(!(target>=.02&&target<=500))throw Error('out of range');
++    const opts={expectedRevision:r.rev,expectedVersion:r.version};
++    const draft=r.axis==='z'?previewThicknessChange(board,r.id,{depthM:target,anchor:'center'},opts):
++      board.previewResize(r.id,{axis:r.axis,deltaM:target-r.original,anchor:r.axis==='y'?'min':'center'},opts);
++    r.draft=draft;
++    const result=bakeSector([draft.part],{owner:'creative_resize_preview'});
++    ghost.geometry.dispose();ghost.geometry=result.geometry;
++    const b=new T.Box3().setFromBufferAttribute(ghost.geometry.attributes.position);
++    ghostOutline.box.copy(b);ghost.visible=ghostOutline.visible=true;r.invalid=false;
++  }catch{if(r.draft){r.draft.cancel();r.draft=null;}}
++  draw();
++}
++for(const handle of handleEls){
++  on(handle,'pointerdown',beginResize);
++  on(handle,'pointermove',moveResize);
++  on(handle,'pointerup',e=>{if(resizing&&e.pointerId===resizing.pointerId){moveResize(e);if(!stopResize(true))tell('没有应用尺寸调整');draw();}});
++  on(handle,'pointercancel',()=>{stopResize(false); draw();});
++  on(handle,'lostpointercapture',()=>{if(resizing){stopResize(false);draw();}});
++}
+ function cancel() {
++  stopResize(false);
+   pointer=null;
+   placing=false;
++  grid.visible=false;
+   marker.visible=false;
+   canvas.style.cursor='grab';
+   $('add').setAttribute('aria-pressed','false');
+-  $('add').textContent='＋ 放置墙板';
++  $('select-mode').setAttribute('aria-pressed','true');
+ }
+ function sync() {
+   const record=board.get(selected), p=record.part;
+   $('parts').replaceChildren(...board.list().map(r=>new Option(r.id.split('/')[1],r.id,false,r.id===selected)));
+   $('count').textContent=board.list().length+' 件';
+   $('undo').disabled=head===initialHead;
+-  $('info').textContent='街区 '+seed+'　·　'+city.buildings.length+' 栋　·　编辑版本 '+revision;
++  $('info').textContent='街区 '+seed+' · '+city.buildings.length+' 栋 · 编辑 '+revision;
++  const n=p.meta;
++  $('selection').textContent=selected.split('/')[1]+' · '+[n.widthM,n.height,n.depthM].map(v=>+v.toFixed(2)).join(' × ')+' m';
+   for (const el of $('finish').children) el.setAttribute('aria-pressed',String(el.dataset.role===p.role));
+   for (const [key] of dimensions) $(key).value=String(+p.meta[key].toPrecision(13));
+   // Manual pieces are axis aligned. Read their actual vertices, not nominal dimensions.
+@@ -170,7 +283,7 @@ function perform(fn) {
+ for (const [role,[name,color]] of finishes) {
+   const button=document.createElement('button'), sample=document.createElement('i');
+   sample.style.background='#'+color.toString(16).padStart(6,'0');
+-  button.append(sample,name);
++  button.append(sample,name); button.title=name; button.setAttribute('aria-label',name);
+   button.dataset.role=role;
+   on(button,'click',()=>perform(({part},opts)=>{
+     if (part.role===role) return '已是该材质';
+@@ -219,12 +332,16 @@ on($('district'),'submit',event=>{
+ });
+ on($('street'),'click',()=>{cancel(); view(true); tell('街面观察 · 拖动旋转');});
+ on($('home'),'click',()=>{cancel(); view(); tell('');});
++on($('select-mode'),'click',()=>{cancel();tell('');draw();});
+ on($('add'),'click',()=>{
+   if (placing) { cancel(); tell('已取消放置'); draw(); return; }
++  stopResize(false);
+   placing=true;
++  grid.visible=true;
+   canvas.style.cursor='crosshair';
+   $('add').setAttribute('aria-pressed','true');
+-  $('add').textContent='取消放置 · Esc';
++  $('select-mode').setAttribute('aria-pressed','false');
++  draw();
+   tell('在网格空地点击放置墙板');
+ });
+ function hit(e) {
+@@ -234,7 +351,7 @@ function hit(e) {
+ }
+ const ground=h=>h?.object===platform && h.face.normal.y===1;
+ on(canvas,'pointerdown',e=>{
+-  pointer=e.button===0 && e.isPrimary?{id:e.pointerId,x:e.clientX,y:e.clientY,revision}:null;
++  pointer=(e.button===0 || !placing&&e.button===2) && e.isPrimary?{id:e.pointerId,x:e.clientX,y:e.clientY,button:e.button,revision}:null;
+ });
+ on(canvas,'pointermove',e=>{
+   if (pointer && Math.hypot(e.clientX-pointer.x,e.clientY-pointer.y)>4) pointer=null;
+@@ -246,10 +363,11 @@ on(canvas,'pointermove',e=>{
+ });
+ on(canvas,'pointerleave',()=>{marker.visible=false; draw();});
+ on(canvas,'pointercancel',()=>{pointer=null;});
++on(canvas,'contextmenu',e=>e.preventDefault());
+ on(canvas,'pointerup',e=>{
+   const down=pointer;
+   pointer=null;
+-  if (!down || down.id!==e.pointerId || down.revision!==board.revision || e.button!==0 ||
++  if (!down || down.id!==e.pointerId || down.revision!==board.revision || down.button!==e.button ||
+       Math.hypot(e.clientX-down.x,e.clientY-down.y)>4) return;
+   const h=hit(e);
+   if (placing) {
+@@ -281,8 +399,9 @@ export function close() {
+   observer.disconnect();
+   controls.removeEventListener('change',draw);
+   controls.dispose();
++  stopResize(false);
+   city.dispose();
+-  for (const obj of [platform,grid,manual,marker,outline]) {
++  for (const obj of [platform,grid,manual,marker,outline,ghost,ghostOutline]) {
+     obj.geometry.dispose();
+     obj.material.dispose();
+   }
+@@ -296,4 +415,5 @@ cancel();
+ size();
+ view();
+ refresh();
+-tell('点选小店的构件，或在网格上加一块墙板');
++tell('点选构件，拖动圆形手柄直接调整。左键旋转 · 右键选中');
++setTimeout(()=>{if(status.dataset.level==='info')tell('');},6500);
+diff --git a/tools/creative_corner/browser_check_direct.py b/tools/creative_corner/browser_check_direct.py
+new file mode 100644
+index 0000000..ce59e71
+--- /dev/null
++++ b/tools/creative_corner/browser_check_direct.py
+@@ -0,0 +1,55 @@
++from playwright.sync_api import sync_playwright
++from pathlib import Path
++import os, json, time
++import shutil
++exe=Path(os.environ.get('CHROME') or shutil.which('chromium') or '/usr/bin/chromium')
++html=Path(os.environ['CORNER_HTML']).resolve()
++out=Path(os.environ.get('EVIDENCE','/tmp/corner-direct-evidence')).resolve()
++out.mkdir(parents=True,exist_ok=True)
++report=[]
++with sync_playwright() as w:
++ b=w.chromium.launch(executable_path=str(exe),headless=True,env={**os.environ,'LD_LIBRARY_PATH':str(exe.parent)},args=['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-background-networking'])
++ p=b.new_page(viewport={'width':1280,'height':800},device_scale_factor=1)
++ errors=[];network=[];p.on('pageerror',lambda e:errors.append(str(e)))
++ p.on('request',lambda r:network.append(r.url[:90]) if not r.url.startswith(('data:','file:')) else None)
++ p.route('**/*',lambda r:r.continue_() if r.request.url.startswith(('file:','data:')) else r.abort())
++ p.goto(html.as_uri())
++ p.wait_for_function("document.querySelector('#parts').length===7")
++ def state():
++  return p.evaluate("""async()=>{const m=await import('corner/tools/creative_corner/app.mjs');const r=m.board.get(m.selected); const g=m.manual.geometry; const ghost=m.manual.parent.getObjectByName('resize_preview'); return {rev:m.board.revision,ids:m.board.list().map(x=>x.id),id:m.selected,role:r.part.role,meta:r.part.meta,z:r.part.z,color:!!g.attributes.color,preview:ghost.visible,previewVertices:ghost.geometry.attributes.position?.count||0}}""")
++ def check(name,condition,detail=None):
++  print(name,condition,detail,flush=True);report.append([name,bool(condition),detail]);assert condition,name
++ def drag(axis,dx,dy,cancel=False):
++  loc=p.locator('#handle-'+axis);box=loc.bounding_box();assert box and loc.is_visible(),axis
++  x=box['x']+box['width']/2;y=box['y']+box['height']/2
++  p.mouse.move(x,y);p.mouse.down();p.mouse.move(x+dx,y+dy,steps=3)
++  interim=state(); p.screenshot(path=str(out/('preview-'+axis+'.png')))
++  if cancel: p.keyboard.press('Escape')
++  p.mouse.up()
++  return interim,state()
++ a=state();p.screenshot(path=str(out/'start.png'))
++ check('default canvas and initial board',len(a['ids'])==7 and a['color'] and not p.locator('#advanced').get_attribute('open') and not p.locator('#menu').get_attribute('open'),a)
++ print(p.evaluate("Array.from(document.querySelectorAll('.handle')).map(e=>[e.id,e.hidden,e.getBoundingClientRect().toJSON()])"),flush=True)
++ for axis,dx,dy,key in [('x',55,-20,'widthM'),('y',0,-55,'height'),('z',-40,20,'depthM')]:
++  old=state();mid,new=drag(axis,dx,dy)
++  check(axis+' real preview without commit',mid['preview'] and mid['previewVertices']>0 and mid['rev']==old['rev'],mid)
++  check(axis+' release one real transaction',new['rev']==old['rev']+1 and abs(new['meta'][key]-old['meta'][key])>.01 and new['role']==old['role'] and not new['preview'],new)
++ old=state();mid,new=drag('y',0,-55,True)
++ check('Escape cancels entire draft',mid['preview'] and new==old,new)
++ p.locator('[data-role=metal]').click(); m=state()
++ check('material only',m['role']=='metal' and m['meta']==old['meta'] and m['rev']==old['rev']+1,m)
++ p.locator('#undo').click();u=state()
++ check('undo returns previous part',u['role']==old['role'] and u['meta']==old['meta'] and u['rev']==m['rev']+1,u)
++ p.locator('#add').click()
++ # choose empty visible ground using actual camera projection for target point inside platform, rather than magic co-ordinate
++ point=p.evaluate("""async()=>{const m=await import('corner/tools/creative_corner/app.mjs');const T=await import('corner/web/vendor/three/build/three.module.min.js'); const a=new T.Vector3(3.6,.18,-1.4).project(m.camera);return [(a.x+1)*innerWidth/2,(1-a.y)*innerHeight/2]}""")
++ print('place point',point,flush=True)
++ p.mouse.move(*point);p.mouse.click(*point); v=state()
++ check('normal user click adds wall',len(v['ids'])==8 and v['rev']==u['rev']+1,v)
++ p.locator('#menu summary').click();p.locator('#seed').fill('17');p.locator('#seed').press('Enter');sv=state()
++ check('seed 17 preserves board',sv==v and '街区 17' in p.locator('#info').text_content(),sv)
++ p.locator('#seed').fill('11');p.locator('#seed').press('Enter');p.locator('#menu summary').click()
++ p.screenshot(path=str(out/'final.png'))
++ check('no browser errors/no external calls',not errors and not network,[errors,network])
++ b.close()
++(out/'evidence.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+diff --git a/tools/creative_corner/index.html b/tools/creative_corner/index.html
+index 19e2fa5..9621b59 100644
+--- a/tools/creative_corner/index.html
++++ b/tools/creative_corner/index.html
+@@ -7,91 +7,72 @@
+ <link rel="icon" href="data:,">
+ <style>
+ *{box-sizing:border-box}
+-:root{color:#182e30;font:14px/1.5 system-ui,"Noto Sans CJK SC",sans-serif;--green:#146253;--paper:#fcfcf6;--edge:#dae1db}
+-body{margin:0;background:#a7c6d3;overflow:hidden}
+-canvas{display:block;width:100%;height:100dvh;touch-action:none;outline:none}
+-button,input,select{font:inherit;color:inherit;background:white;border:1px solid var(--edge);border-radius:10px;height:38px;padding:0 12px;min-width:0}
+-button,select{cursor:pointer;font-weight:600}
+-button:hover:enabled,select:hover{background:#e6f4e9}
+-button:disabled{opacity:.42;cursor:default}
+-:focus-visible{outline:3px solid #f4a854;outline-offset:2px}
+-input{width:100%;font-variant-numeric:tabular-nums}
+-header,nav,form,.row,.brand,.help{display:flex;align-items:center;gap:8px}
+-header,aside,footer,.help{position:fixed;z-index:1}
+-header{top:20px;left:22px;right:22px;justify-content:space-between;pointer-events:none}
+-header>*{pointer-events:auto}
+-.brand,nav,aside,.help,footer{border:1px solid #ffffff43;box-shadow:0 4px 24px #122f3826}
+-.brand,.help,footer{background:#102d2eed;color:#fff;border-radius:16px;padding:10px 16px}
+-.brand{font-weight:750;font-size:18px;gap:11px}
+-.brand svg{width:31px;height:34px}
+-.brand small{display:block;color:#abe7c4;font:700 9px/1.4 system-ui;letter-spacing:2.2px}
+-nav,aside{background:var(--paper);border-radius:16px}
+-nav{padding:7px 10px;gap:6px}
+-nav button{border:none;background:none;padding:0 10px}
+-nav input{width:96px}
+-nav label{padding:0 4px}
+-nav form{gap:3px;border-right:1px solid var(--edge);padding-right:6px}
+-aside{right:22px;top:94px;width:266px;padding:18px;max-height:calc(100dvh - 120px);overflow:auto}
+-.row{justify-content:space-between}
+-h1{font-size:19px;letter-spacing:.4px;margin:0}
+-#add{font-size:15px;font-weight:700;background:var(--green);color:white;border:none;height:46px;width:100%;margin:14px 0 10px}
+-#add:hover{background:#0d493e}
+-#add[aria-pressed=true]{background:#a04924}
+-#undo{height:32px;padding:0 9px}
+-select{width:100%;margin-top:5px}
+-section{padding-top:12px;margin-top:12px;border-top:1px solid var(--edge)}
+-legend,label,.hint,.meta{font-size:12px;color:#506864;font-weight:500}
+-.meta{font-variant-numeric:tabular-nums}
+-#finish{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin:6px 0 14px}
+-#finish button{height:62px;font-size:12px;padding:5px 4px;border:2px solid transparent;background:#edf1eb}
+-#finish i{display:block;border-radius:6px;height:25px;margin-bottom:4px;box-shadow:inset 0 0 0 1px #0001}
+-#finish button[aria-pressed=true]{border-color:var(--green);background:#d7efe3}
+-#sizes form{margin-top:8px}
+-#sizes label{width:55px;flex-shrink:0}
+-#sizes button{flex:none;white-space:nowrap;font-size:13px;padding:0 10px}
+-#sizes input{flex:1;padding:0 8px}
+-.hint{margin:12px 0 0;line-height:1.7}
+-.help{left:22px;bottom:20px;font-size:13px;pointer-events:none}
+-.help span{color:#b9dacd}
+-footer{left:22px;bottom:80px;pointer-events:none;color:#153630;background:#e0f8df;font-weight:600;max-width:calc(100vw - 340px)}
+-footer[data-level=error]{background:#ffdecf;color:#742812}
+-footer:empty{display:none}
+-@media(max-width:760px){
+- header{top:8px;left:8px;right:8px;gap:4px}
+- .brand{font-size:14px;padding:8px;gap:5px}.brand small,.brand svg,nav label{display:none}
+- nav{padding:3px;gap:1px}nav input{width:60px;padding:4px}nav button{font-size:12px;padding:0 6px}
+- canvas{height:58dvh}
+- aside{top:58dvh;left:0;right:0;bottom:0;width:100%;padding:10px 14px;border-radius:0;max-height:none}
+- #add{margin:6px 0;height:38px}section{margin-top:8px;padding-top:6px}
+- .help{display:none}footer{bottom:43dvh;left:8px;max-width:94vw;font-size:12px;padding:7px 10px}
+- h1{font-size:16px}
+-}
++:root{font:14px/1.4 system-ui,"Noto Sans CJK SC",sans-serif;color:#3d4140;--paper:#fffbef;--ink:#525146;--stroke:#ded8c6;--accent:#687c58}
++body{margin:0;background:#c3dbe2;overflow:hidden}
++canvas{width:100%;height:100dvh;display:block;touch-action:none;outline:none}
++button,input,select{font:inherit;color:var(--ink);background:#fffdf5;border:1px solid var(--stroke);border-radius:12px;padding:8px 12px;min-width:0}
++button,select{cursor:pointer;font-weight:600}button:hover:enabled,select:hover{background:#eee9d7}button:disabled{opacity:.35;cursor:default}
++:focus-visible{outline:3px solid #d29945;outline-offset:2px}
++svg{width:23px;height:23px;stroke:currentColor;stroke-width:1.7;fill:none;stroke-linecap:round;stroke-linejoin:round}
++#title,#tools,#menu,#advanced,footer,#selection,#handles{position:fixed;z-index:2}
++#title{left:20px;top:18px;color:#354743;text-shadow:0 1px 3px #fff8;font-weight:650;letter-spacing:.12em;font-size:15px;pointer-events:none}
++#title small{display:block;font-size:10px;letter-spacing:.24em;opacity:.7;margin-top:3px}
++#tools{left:50%;bottom:23px;transform:translateX(-50%);display:flex;align-items:center;gap:5px;padding:7px;background:var(--paper);border:1px solid #d9d1ba;border-radius:17px;box-shadow:0 8px 22px #423a342b}
++#tools .tool{display:grid;place-items:center;min-width:45px;height:45px;padding:5px;border:1px solid transparent;border-radius:11px;background:none}
++#tools .tool[aria-pressed=true]{background:#dce3cf;border-color:#b7c2a2;color:#42573a}
++#tools .tool:hover:enabled{background:#eee9d7}
++#tools .tool svg{width:25px;height:25px}
++.sep{width:1px;height:29px;background:var(--stroke);margin:0 3px}
++#finish{display:flex;gap:6px;align-items:center}
++#finish button{font-size:0;width:29px;height:29px;padding:3px;border:2px solid transparent;border-radius:50%;background:none}
++#finish i{display:block;width:100%;height:100%;border-radius:50%;box-shadow:inset 0 0 0 1px #0002,0 1px 2px #0001}
++#finish button[aria-pressed=true]{border-color:#687c58}
++#menu{top:16px;right:18px}#menu summary,#advanced summary{list-style:none;cursor:pointer;font-weight:650;background:var(--paper);box-shadow:0 3px 14px #3332;border:1px solid var(--stroke);border-radius:13px;padding:10px 14px}
++summary::-webkit-details-marker{display:none}
++#menu .surface,#advanced .surface{margin-top:8px;background:var(--paper);padding:12px;border:1px solid var(--stroke);border-radius:14px;box-shadow:0 8px 24px #3332;display:grid;gap:9px}
++#menu input{width:86px}#menu form{display:flex;gap:5px;align-items:center}
++#advanced{left:16px;top:77px;font-size:12px}
++#advanced form{display:flex;align-items:center;gap:5px;margin-top:6px}
++#advanced label{width:38px}#advanced input{width:82px}#advanced form button{padding:7px}
++#parts{max-width:214px}
++#info{font-size:11px;color:#777;margin:0}
++#selection{left:50%;bottom:88px;transform:translateX(-50%);background:#fffbedb8;color:#555548;padding:4px 11px;border-radius:999px;font-size:12px;pointer-events:none;white-space:nowrap}
++footer{left:50%;bottom:121px;transform:translateX(-50%);color:#414e37;background:#f3f5e5dd;z-index:3;font-size:12px;padding:7px 13px;border-radius:10px;max-width:85vw;text-align:center;pointer-events:none;box-shadow:0 2px 10px #3331}
++footer[data-level=error]{background:#ffdfce;color:#793e2f}footer:empty{display:none}
++#handles{inset:0;pointer-events:none;z-index:1}
++.handle{position:absolute;transform:translate(-50%,-50%);pointer-events:auto;background:#fff6df;border:1px solid #b5a581;color:#655b41;width:37px;height:37px;padding:6px;display:grid;place-items:center;border-radius:50%;box-shadow:0 2px 9px #21291b42;touch-action:none}
++.handle:hover,.handle[data-active=true]{background:#f7d992;color:#784c27;outline:2px solid #fff9;z-index:2}
++.handle[hidden]{display:none}
++.handle svg{width:20px;height:20px}
++#measure{position:absolute;transform:translate(-50%,-100%);background:#554c35ed;color:#fff9e5;padding:5px 10px;border-radius:8px;font-variant-numeric:tabular-nums;font-size:12px;white-space:nowrap;pointer-events:none}
++@media(max-width:560px){#title{left:10px;top:12px;font-size:12px}#title small{display:none}#menu{top:9px;right:9px}#menu summary,#advanced summary{padding:7px 10px}#advanced{left:8px;top:43px}#tools{padding:4px;bottom:13px;gap:2px}.sep{margin:0 1px}#tools .tool{min-width:37px;height:37px}#finish{gap:1px}#finish button{width:25px;height:25px}#selection{bottom:67px}footer{bottom:97px;width:max-content;max-width:95vw}.handle{width:33px;height:33px}}
+ </style>
+ <script type="importmap">{"imports":{"three":"../../web/vendor/three/build/three.module.min.js"}}</script>
+ </head>
+ <body>
+-<canvas aria-label="街角建造区，拖动旋转，滚轮缩放，点击构件选中"></canvas>
+-<header>
+- <div class="brand"><svg viewBox="0 0 32 34" aria-hidden="true"><path fill="#b9f487" d="M1 8 16 0 31 8 16 16Z"/><path fill="#60c7aa" d="M1 11 14.5 18.5V34L1 26Z"/><path fill="#effbe0" d="M31 11 17.5 18.5V34L31 26Z"/></svg><div>街角工坊<small>VECTOR WORLD</small></div></div>
+- <nav aria-label="街景与视角">
+-  <form id="district" novalidate><label for="seed">街区种子</label><input id="seed" aria-label="街区种子" inputmode="numeric" value="11"><button>生成</button></form>
+-  <button id="street">街面视角</button><button id="home">回到全景</button>
+- </nav>
+-</header>
+-<aside>
+- <div class="row"><h1>自由搭建</h1><button id="undo" disabled>↶ 撤销</button></div>
+- <button id="add" aria-pressed="false">＋ 放置墙板</button>
+- <div class="row"><label for="parts">当前构件</label><span id="count" class="meta"></span></div>
+- <select id="parts" aria-label="选中构件"></select>
+- <section>
+-  <label>材质</label><div id="finish"></div>
+-  <label>尺寸 · 米</label><div id="sizes"></div>
+- </section>
+- <p class="hint" id="info"></p>
+- <p class="hint">换街景会保留搭建。刷新后重置。<br>拖动观察 · 第一人称和角色待接入</p>
+-</aside>
++<canvas aria-label="街角建造区，拖动观察，点击构件选中"></canvas>
++<div id="title">街角工坊<small>VECTOR WORLD</small></div>
++<details id="menu"><summary title="街景与视角">⚙ 街区</summary><div class="surface">
++<form id="district" novalidate><label for="seed">种子</label><input id="seed" aria-label="街区种子" inputmode="numeric" value="11"><button>生成</button></form>
++<button id="street">街面视角</button><button id="home">回到全景</button><p id="info"></p>
++</div></details>
++<details id="advanced"><summary>精确尺寸</summary><div class="surface">
++<label for="parts">选中构件 <span id="count"></span></label><select id="parts" aria-label="选中构件"></select>
++<div id="sizes"></div></div></details>
++<div id="handles" aria-label="直接建造尺寸工具">
++<button class="handle" id="handle-x" data-axis="x" title="拖动改变宽度" aria-label="拖动改变宽度"><svg viewBox="0 0 24 24"><path d="M3 12h18m-18 0 4-4m-4 4 4 4m14-4-4-4m4 4-4 4"/></svg></button>
++<button class="handle" id="handle-y" data-axis="y" title="拖动改变高度" aria-label="拖动改变高度"><svg viewBox="0 0 24 24"><path d="M12 3v18m0-18-4 4m4-4 4 4m-4 14-4-4m4 4 4-4"/></svg></button>
++<button class="handle" id="handle-z" data-axis="z" title="拖动改变厚度" aria-label="拖动改变厚度"><svg viewBox="0 0 24 24"><path d="M5 19 19 5m-14 8v6h6m8-8V5h-6"/></svg></button>
++<div id="measure" hidden></div>
++</div>
++<div id="selection"></div>
++<div id="tools" role="toolbar" aria-label="建造工具">
++<button id="select-mode" class="tool" aria-pressed="true" title="选择与调整" aria-label="选择与调整"><svg viewBox="0 0 24 24"><path d="m5 4 13 10-7 1-3 6Z"/></svg></button>
++<button id="add" class="tool" aria-pressed="false" title="放置墙板" aria-label="放置墙板"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 12h16M12 5v7M9 12v7"/></svg></button>
++<div class="sep"></div><div id="finish" aria-label="材质色板"></div><div class="sep"></div>
++<button id="undo" class="tool" disabled title="撤销" aria-label="撤销"><svg viewBox="0 0 24 24"><path d="m9 5-5 5 5 5M4 10h10a6 6 0 0 1 6 6v2"/></svg></button>
++</div>
+ <footer role="status" aria-live="polite">正在生成街景…</footer>
+-<div class="help">点击构件 <span>选中</span>　拖动 <span>旋转</span>　滚轮 <span>缩放</span>　Esc <span>取消放置</span></div>
+ <script type="module" src="./app.mjs"></script>
+ </body>
+ </html>
