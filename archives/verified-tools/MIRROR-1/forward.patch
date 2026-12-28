@@ -1,0 +1,450 @@
+diff --git a/docs/RESEARCH_TOOL_INDEX.md b/docs/RESEARCH_TOOL_INDEX.md
+index 19aaa072a43f26b893ef822a5cd33ec94e20da33..3d44e4716e7e169748c2e5d558072810a1e1de78 100644
+--- a/docs/RESEARCH_TOOL_INDEX.md
++++ b/docs/RESEARCH_TOOL_INDEX.md
+@@ -117,3 +117,5 @@ node --test tools/tests/VW-162-art-acceptance.test.mjs
+ 5. 每次落库时更新本索引，标明新增工具、相对路径、测试入口、适用范围、尚未验证内容、真实版本及可回退方式；确保未来接手无需查看以前聊天。未合入者保存在任务账本中，不冒称 main 已具备。
+ 
+ 所有离线准备不是正式玩法或画面升级。用户批准新的生产接入后才进入实际入口验收。
++
++- MIRROR-1 · DISPLAY_ONLY · [办公近景单平面玻璃反射与回退](../web/tw-buildings/city/README.md) · [测试](../web/tests/tw-city-mirror.test.mjs)。仅静态都市预览，默认关闭。原生 GPU 和实战未验证。
+diff --git a/web/tests/tw-city-mirror.test.mjs b/web/tests/tw-city-mirror.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..035ed75d5829d5516404d62f7c040b3b49b1cac2
+--- /dev/null
++++ b/web/tests/tw-city-mirror.test.mjs
+@@ -0,0 +1,107 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { registerHooks } from 'node:module';
++
++const cityDir = new URL('../tw-buildings/city/', import.meta.url);
++
++registerHooks({
++  resolve(s, c, next) {
++    return s === 'three'
++      ? { url: new URL('../vendor/three/build/three.module.min.js', import.meta.url).href, shortCircuit: true }
++      : next(s, c);
++  },
++});
++
++const THREE = await import('three');
++const { createMirror, findPane, reflectedView } = await import(new URL('mirror.mjs', cityDir));
++
++function setup(sem = 3) {
++  const camera = new THREE.PerspectiveCamera(46, 16 / 9, .25, 650);
++  camera.position.set(1, 0, 10);
++  camera.lookAt(0,0,0);
++  camera.updateMatrixWorld();
++  const geometry = new THREE.PlaneGeometry(8, 8);
++  geometry.setAttribute('aSem', new THREE.Float32BufferAttribute(Array(16).fill(sem), 4));
++  const blocks = [new THREE.Mesh(geometry)];
++  const u = { uMirrorPlane: { value: new THREE.Vector4() }, uMirrorVP: { value: new THREE.Matrix4() },
++    uMirrorMode: { value: 0 }, uMirrorMap: { value: null } };
++  const views = [], targets = [];
++  const mirror = createMirror(blocks, u, v => views.push(v));
++  const gl = { FRAMEBUFFER_COMPLETE: 1, checkFramebufferStatus: () => 1, getError: () => 0, NO_ERROR: 0 };
++  const gpu = { getRenderTarget: () => null, setRenderTarget: t => targets.push(t), getContext: () => gl,
++    extensions: { has: () => true }, render() {} };
++  const draw = (key = 'day') => mirror.prepare(gpu, {}, camera, key);
++  return { camera, blocks, u, views, targets, mirror, draw, gpu, gl };
++}
++
++test('virtual eye mirrors signed distance and projects the same pane with horizontal parity reversed', () => {
++  const { blocks, camera } = setup();
++  const plane = findPane(blocks, camera);
++  const view = reflectedView(camera, plane);
++  assert.equal(plane.distanceToPoint(view.position), -10);
++  assert.equal(camera.position.z, 10);
++  const p = new THREE.Vector3(2,1,0);
++  const a = p.clone().project(camera), b = p.clone().project(view);
++  assert.ok(Math.abs(a.x + b.x) < 1e-6 && Math.abs(a.y - b.y) < 1e-6);
++});
++test('opaque cladding never nominates a reflection plane', () => {
++  const { draw, mirror, targets } = setup(1);
++  draw();
++  assert.equal(mirror.info().status, 'no-pane');
++  assert.equal(targets.length, 0);
++});
++test('distant glazing is excluded', () => {
++  const { camera, blocks } = setup();
++  camera.position.z = 60;
++  camera.updateMatrixWorld();
++  assert.equal(findPane(blocks, camera), null);
++});
++test('one capture for repeated static frames, with read target detached during writes', () => {
++  const { draw, gpu, u, mirror, targets, camera, views } = setup();
++  const during = [];
++  gpu.render = () => during.push([u.uMirrorMode.value, u.uMirrorMap.value]);
++  draw(); draw();
++  assert.deepEqual(during, [[1,null]]);
++  assert.deepEqual(mirror.info().size, [512,288]);
++  assert.equal(u.uMirrorMap.value, targets[0].texture);
++  assert.equal(u.uMirrorMode.value, 2);
++  assert.equal(views.at(-1), camera);
++  assert.equal(targets.at(-1), null);
++  draw('dusk');
++  camera.position.x += .1;
++  camera.updateMatrixWorld();
++  draw('dusk');
++  assert.equal(mirror.info().captures, 3);
++  assert.equal(targets[0], targets[4]);
++});
++test('disable frees the target once and removes sampler reference', () => {
++  const { draw, targets, u, mirror } = setup();
++  draw();
++  let disposed = 0;
++  targets[0].addEventListener('dispose', () => disposed++);
++  draw(null); mirror.release();
++  assert.equal(disposed, 1);
++  assert.equal(u.uMirrorMap.value, null);
++  assert.equal(u.uMirrorMode.value, 0);
++});
++test('no float colour support stays on sky without allocation', () => {
++  const { draw, gpu, targets, mirror } = setup();
++  gpu.extensions.has = () => false;
++  draw();
++  assert.equal(mirror.info().status, 'unsupported');
++  assert.equal(targets.length, 0);
++});
++for (const reason of ['framebuffer','submission','gl-error']) test(reason + ' failure restores camera, target and sky', t => {
++  const { draw, gpu, gl, targets, mirror, u, views, camera } = setup();
++  t.mock.method(console, 'warn', () => {});
++  if (reason === 'framebuffer') gl.checkFramebufferStatus = () => 0;
++  if (reason === 'submission') gpu.render = () => { throw Error('test'); };
++  if (reason === 'gl-error') gl.getError = () => 1282;
++  draw();
++  assert.equal(mirror.info().status, 'failed');
++  assert.equal(mirror.info().size, null);
++  assert.equal(targets.at(-1), null);
++  assert.equal(views.at(-1), camera);
++  assert.equal(u.uMirrorMap.value, null);
++  assert.equal(u.uMirrorMode.value, 0);
++});
+diff --git a/web/tw-buildings/city/README.md b/web/tw-buildings/city/README.md
+index 70ff55254d9ae32f7afbb47803f4752560ad8b59..64fc7e77d7078ff7bce423d3ad292f1a2c21d126 100644
+--- a/web/tw-buildings/city/README.md
++++ b/web/tw-buildings/city/README.md
+@@ -62,3 +62,13 @@ choices retain their original lighting. Omit preset for night. Unknown keys fail
+ keys. A failed shadow bake throws before switching. On success check
+ `result.committed` and any `result.cleanupError` separately. The latter concerns
+ the retired texture only. Use `city.dispose()` when finished.
++
++### MIRROR-1 · 办公近景玻璃（DISPLAY_ONLY）
++
++沿用本页启动方式，打开 `/tw-buildings/city/?count=30&seed=11&cam=closeup_office&t=2.5&animate=0&preset=neutral_clear_day&mirror=1`。
++在「功能开关」内切换「办公近景镜面」。缺省关闭。固定取图可追加 `&fixed=1280x720&capture=1`。
++仅办公近景且语义材质、天空开启时，取中心附近一块可见玻璃所在的平面。其余窗、墙面沿用旧路径。
++视图或光照设置改变时重拍，静止时复用一张 512×288 半浮点纹理，动画时间本身不会刷新倒影。
++不支持浮点色缓冲、未找到合适窗面或捕获失败时保留天空反射。关闭或切出机位释放目标。
++`__city.info().mirror` 给出状态、目标尺寸、成功次数和最近一次捕获的 CPU 墙钟毫秒数（含同步驱动工作）。
++运行 `node --test web/tests/tw-city{,-lookdev,-mirror}.test.mjs`。只验收上述固定近景，不含原生硬件性能或实战路径。
+diff --git a/web/tw-buildings/city/app.mjs b/web/tw-buildings/city/app.mjs
+index 91610e0919cf15e282b817bea24a85a26ee39037..4abfbc77ee4f04bacb31fc06650dbf57b76d313a 100644
+--- a/web/tw-buildings/city/app.mjs
++++ b/web/tw-buildings/city/app.mjs
+@@ -109,6 +109,10 @@ async function start() {
+   presetSel.value = S.preset;
+   camSel.value = S.camName;
+ 
++  const mirror = el('mirror');
++  mirror.checked = params.get('mirror') === '1';
++  mirror.onchange = () => { dirty = true; };
++
+   const featBox = el('features');
+   for (const [k, label, tip] of FEATURES) {
+     const l = document.createElement('label');
+@@ -153,6 +157,14 @@ async function start() {
+     return { name: S.camName, pos: cam.position.toArray(), target: orb.target.toArray() };
+   }
+ 
++  function renderView() {
++    const enabled = mirror.checked && S.on.mat && S.on.sky && S.camName === 'closeup_office';
++    const key = enabled ? [S.preset, flagString(S.on), S.frozenT].join('|') : null;
++    if (enabled) cam.updateMatrixWorld();
++    city.mirror.prepare(gpu, scene, cam, key);
++    gpu.render(scene, cam);
++  }
++
+   function buildCity() {
+     const t0 = performance.now();
+     if (city) {
+@@ -168,7 +180,7 @@ async function start() {
+     // This does not wait for the GPU and is not isolated upload or shader compilation time.
+     const tFirst0 = performance.now();
+     city.update(cam, S.frozenT ?? 0);
+-    gpu.render(scene, cam);
++    renderView();
+     const firstRenderMs = performance.now() - tFirst0;
+     const uploadAfterFirst = meter.mark();
+ 
+@@ -207,7 +219,7 @@ async function start() {
+     const t = S.frozenT !== null ? S.frozenT : now / 1000;
+     city.update(cam, t);
+     perf.beginRender();
+-    gpu.render(scene, cam);
++    renderView();
+     perf.endRender();
+     perf.endFrame();
+     if (!benching && perf.cpuRender.length > 1500) perf.reset();
+@@ -401,7 +413,7 @@ async function start() {
+       if (o.off !== undefined) {
+         for (const k of Object.keys(S.on)) S.on[k] = true;
+         for (const k of o.off) S.on[k] = false;
+-        featBox.querySelectorAll('input').forEach(c => c.checked = S.on[c.dataset.k]);
++        featBox.querySelectorAll('input[data-k]').forEach(c => c.checked = S.on[c.dataset.k]);
+       }
+       if (o.cam) setCam(o.cam);
+       if (needRebuild) {
+@@ -421,7 +433,7 @@ async function start() {
+     bench,
+     runLifecycleTest,
+     pixelHash,
+-    info: () => ({ cold: coldLog, city: city.info(), memory: { ...gpu.info.memory }, gl_live: resMeter.live() }),
++    info: () => ({ mirror: city.mirror.info(), cold: coldLog, city: city.info(), memory: { ...gpu.info.memory }, gl_live: resMeter.live() }),
+     gl: () => {
+       const g = gpu.getContext(), e = g.getExtension('WEBGL_debug_renderer_info');
+       return {
+diff --git a/web/tw-buildings/city/index.html b/web/tw-buildings/city/index.html
+index 20b9cef64efdfd6b471edec1fd72d51119d677c2..5db0a35ab95f9f7c4fa4078700c268ec0b23bed1 100644
+--- a/web/tw-buildings/city/index.html
++++ b/web/tw-buildings/city/index.html
+@@ -25,6 +25,6 @@ body.capture header,body.capture footer,body.capture #perf{display:none}body.cap
+ <button id="seedBtn">切换种子</button>
+ <button id="reset">还原视角</button>
+ <label><input id="anim" type="checkbox" checked> 动画</label>
+-<details><summary>功能开关</summary><div id="features"></div></details></header>
++<details><summary>功能开关</summary><div id="features"><label title="近景·办公与幕墙，取画面中心附近一面玻璃"><input id="mirror" type="checkbox"> 办公近景镜面</label></div></details></header>
+ <main><canvas></canvas><div id="perf">…</div></main><footer id="status">正在生成都市街区…</footer>
+ <script type="module" src="app.mjs"></script></html>
+diff --git a/web/tw-buildings/city/mirror.mjs b/web/tw-buildings/city/mirror.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..91e6b893b1b4ffcb948a2eb0a2a026937f80ced8
+--- /dev/null
++++ b/web/tw-buildings/city/mirror.mjs
+@@ -0,0 +1,80 @@
++// One optional planar reflection for the static city preview. Baked blocks use world coordinates.
++import * as THREE from 'three';
++import { CITY_SEM } from './palette.mjs';
++
++export function findPane(blocks, camera) {
++  const ray = new THREE.Raycaster();
++  // Only the first visible block surface on each near-centre ray can nominate a pane.
++  for (const [x,y] of [[0,0],[.16,.2],[-.16,.2],[.16,-.2],[-.16,-.2]]) {
++    ray.setFromCamera({ x, y }, camera);
++    const hit = ray.intersectObjects(blocks, false)[0];
++    if (!hit || hit.distance > 40 || Math.abs(hit.face.normal.y) > .001) continue;
++    if (hit.object.geometry.attributes.aSem.getX(hit.face.a) !== CITY_SEM.GLASS) continue;
++    return new THREE.Plane().setFromNormalAndCoplanarPoint(hit.face.normal, hit.point);
++  }
++  return null;
++}
++
++export function reflectedView(camera, plane) {
++  const view = camera.clone();
++  view.position.addScaledVector(plane.normal, -2 * plane.distanceToPoint(camera.position));
++  view.up.setFromMatrixColumn(camera.matrixWorld, 1).reflect(plane.normal);
++  view.lookAt(camera.getWorldDirection(new THREE.Vector3()).reflect(plane.normal).add(view.position));
++  view.updateMatrixWorld();
++  return view;
++}
++
++export function createMirror(blocks, u, syncView) {
++  let target = null, last = null;
++  const stats = { captures: 0, submit_ms: 0, status: 'off' };
++  function release(status = 'off') {
++    u.uMirrorMode.value = 0;
++    u.uMirrorMap.value = null;
++    target?.dispose();
++    target = null;
++    if (status === 'off') last = null;
++    stats.status = status;
++  }
++  function prepare(gpu, scene, camera, key) {
++    if (key === null) return release();
++    const signature = [key, ...camera.matrixWorld.elements, ...camera.projectionMatrix.elements].join(',');
++    if (signature === last) return;
++    last = signature;
++    const start = performance.now();
++    try {
++      if (!gpu.extensions.has('EXT_color_buffer_float')) return release('unsupported');
++      const plane = findPane(blocks, camera);
++      if (!plane) return release('no-pane');
++      const view = reflectedView(camera, plane);
++      const { x,y,z } = plane.normal;
++      u.uMirrorPlane.value.set(x,y,z,plane.constant);
++      u.uMirrorVP.value.multiplyMatrices(view.projectionMatrix, view.matrixWorldInverse);
++      target ??= new THREE.WebGLRenderTarget(512, 288, {
++        type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter,
++      });
++      const saved = gpu.getRenderTarget();
++      u.uMirrorMap.value = null;
++      u.uMirrorMode.value = 1;
++      try {
++        syncView(view);
++        gpu.setRenderTarget(target);
++        const gl = gpu.getContext();
++        if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw Error('mirror framebuffer');
++        gpu.render(scene, view);
++        if (gl.getError() !== gl.NO_ERROR) throw Error('mirror render');
++      } finally {
++        gpu.setRenderTarget(saved);
++        syncView(camera);
++      }
++      u.uMirrorMap.value = target.texture;
++      u.uMirrorMode.value = 2;
++      stats.status = 'ready';
++      stats.captures++;
++      stats.submit_ms = Math.round((performance.now() - start) * 100) / 100;
++    } catch (error) {
++      release('failed');
++      console.warn('玻璃反射已退回天空', error);
++    }
++  }
++  return { prepare, release, info: () => ({ ...stats, size: target && [target.width, target.height] }) };
++}
+diff --git a/web/tw-buildings/city/render.mjs b/web/tw-buildings/city/render.mjs
+index 6013a722828922aea1ad20fcf2a15cd32c3d6923..9279cbadcaa8c99cced12aa2e3bfc3394e12e7bd 100644
+--- a/web/tw-buildings/city/render.mjs
++++ b/web/tw-buildings/city/render.mjs
+@@ -8,6 +8,7 @@
+ //     + 1 HDR 2D urban light field + top-16 local lights
+ //   - 1 shared sky dome
+ import * as THREE from 'three';
++import { createMirror } from './mirror.mjs';
+ import { planDistrict } from './district.mjs';
+ import { generateBuilding } from './grammar.mjs';
+ import { buildStreetscape } from './streetscape.mjs';
+@@ -111,6 +112,8 @@ export function createCity({ seed = 11, count = 30, art = 'stock', on, presetKey
+ 
+   // 5. Shared uniform dictionary across all city shaders
+   const U = {
++    uMirrorMap: { value: null }, uMirrorMode: { value: 0 },
++    uMirrorPlane: { value: V4() }, uMirrorVP: { value: new THREE.Matrix4() },
+     uCam: { value: V3() }, uTime: { value: 0 },
+     uSunDir: { value: V3(0, 1, 0) }, uSunCol: { value: V3() }, uSkyCol: { value: V3() }, uHorCol: { value: V3() },
+     uGndCol: { value: V3() }, uFogCol: { value: V3() }, uUrbanGlow: { value: V3() },
+@@ -239,17 +242,21 @@ export function createCity({ seed = 11, count = 30, art = 'stock', on, presetKey
+     applyBlockIndices();
+   }
+ 
+-  // Per-block bounded geometry LOD with hysteresis (76m / 84m) — zero vertex re-upload!
+-  function update(cam, time) {
++  function syncView(cam) {
+     U.uCam.value.copy(cam.position);
+-    U.uTime.value = time;
+     const e = cam.matrixWorld.elements;
+     U.uCamR.value.set(e[0], e[1], e[2]);
+     U.uCamU.value.set(e[4], e[5], e[6]);
+     U.uCamF.value.set(-e[8], -e[9], -e[10]);
+     const ty = Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2);
+     U.uTan.value.set(ty * cam.aspect, ty);
++  }
++  const mirror = createMirror(blockMeshes, U, syncView);
+ 
++  // Per-block bounded geometry LOD with hysteresis (76m / 84m) — zero vertex re-upload!
++  function update(cam, time) {
++    syncView(cam);
++    U.uTime.value = time;
+     let lodChanged = false;
+     for (const bb of blockBatches) {
+       const c = bb.baked.center;
+@@ -276,6 +283,7 @@ export function createCity({ seed = 11, count = 30, art = 'stock', on, presetKey
+   }
+ 
+   function dispose() {
++    mirror.release();
+     for (const bb of blockBatches) bb.baked.geometry.dispose();
+     streetBaked.geometry.dispose();
+     for (const ib of instBuilt) ib.geometry.dispose();
+@@ -359,6 +367,7 @@ export function createCity({ seed = 11, count = 30, art = 'stock', on, presetKey
+     street,
+     blockBatches,
+     uniforms: U,
++    mirror,
+     setPreset,
+     setFlags,
+     update,
+diff --git a/web/tw-buildings/city/shaders.mjs b/web/tw-buildings/city/shaders.mjs
+index c237b813e113b42852413c55a17f985db0e6fd1a..4dc6397f8d215fb06394840fb1c6cda551e28840 100644
+--- a/web/tw-buildings/city/shaders.mjs
++++ b/web/tw-buildings/city/shaders.mjs
+@@ -3,6 +3,10 @@
+ import { NOISE, SKY_VS } from '../finish/shaders.mjs';
+ 
+ export const CITY_UNIFORMS = /* glsl */`
++uniform int uMirrorMode; // 0 original, 1 linear capture, 2 glass sampling
++uniform sampler2D uMirrorMap;
++uniform vec4 uMirrorPlane;
++uniform mat4 uMirrorVP;
+ uniform vec3 uCam; uniform float uTime;
+ uniform vec3 uSunDir,uSunCol,uSkyCol,uHorCol,uGndCol,uFogCol,uUrbanGlow;
+ uniform float uSharedSky;
+@@ -104,7 +108,7 @@ vec3 localLights(vec3 wp,vec3 N,vec3 V,float rough,float spec){
+   acc+=col*sp*spec*1.25;
+  }
+  return acc;}
+-vec3 shadeUrban(S s,vec3 Ng,vec3 N,vec3 wp){
++vec3 shadeUrban(S s,vec3 Ng,vec3 N,vec3 wp,bool glass){
+  vec3 V=normalize(uCam-wp);
+  float ndl=dot(N,uSunDir),ndg=dot(Ng,uSunDir);
+  float sh=1.;
+@@ -125,6 +129,18 @@ vec3 shadeUrban(S s,vec3 Ng,vec3 N,vec3 wp){
+  vec3 R=reflect(-V,N);
+  float fr=s.spec+(1.-s.spec)*pow(1.-max(dot(N,V),0.),5.);
+  vec3 envR=skyEnv(R);
++ if(uMirrorMode==2 && glass && dot(Ng,uMirrorPlane.xyz)>.9999 &&
++    abs(dot(vec4(wp,1.),uMirrorPlane))<.002){
++  vec4 q=uMirrorVP*vec4(wp,1.);
++  vec2 uv=.5+.5*q.xy/q.w;
++  if(q.w>0. && all(greaterThanEqual(uv,vec2(0.))) && all(lessThanEqual(uv,vec2(1.)))){
++   // Reflective coating retains the glass Fresnel term. Visibility is already resolved
++   // by the reflected depth buffer, so do not occlude the same path again with volume AO.
++   fr=mix(fr,1.,.64);
++   aov=1.;
++   envR=textureLod(uMirrorMap,uv,s.rough*s.rough*8.).rgb;
++  }
++ }
+  // Ground & wet road reflections pick up nearby urban light field softly
+  if(uFb.z>.5&&uLampOn>.01&&Ng.y>.7&&uWetness>.05){
+   vec2 ruv=(wp.xz+R.xz*2.8-uLFRect.xy)/uLFRect.zw;
+@@ -135,11 +151,13 @@ vec3 shadeUrban(S s,vec3 Ng,vec3 N,vec3 wp){
+  col+=envR*fr*(1.-s.rough)*aov*mix(vec3(1.),s.alb*1.75,s.metal);
+  return col+s.emis;}
+ vec3 finishCol(vec3 col,vec3 wp){
++ if(uMirrorMode==1 && dot(vec4(wp,1.),uMirrorPlane)<.003)discard;
+  if(uFc.z>.5){
+   float d=max(0.,length(uCam-wp)-26.);
+   float f=1.-exp(-d*uFogDen*exp(-max(wp.y,0.)*.018));
+   col=mix(col,uFogCol,clamp(f,0.,.78));
+  }
++ if(uMirrorMode==1)return col;
+  vec3 x=col*uExposure;
+  x=clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);
+  return pow(x,vec3(1./2.2));}
+@@ -381,7 +399,7 @@ void main(){
+  }
+  float bf=uFa.z>.5?1.-smoothstep(.008,.045,fp):1.;
+  if(uFa.y>.5&&abs(s.h)>1e-6)N=bumpN(Ng,wp,s.h*bf);
+- vec3 col=shadeUrban(s,Ng,N,wp);
++ vec3 col=shadeUrban(s,Ng,N,wp,sem==3. && uFa.x>.5);
+  gl_FragColor=vec4(finishCol(col,wp),1.);
+ }
+ `;
+@@ -419,7 +437,7 @@ void main(){
+  S s;
+  s.alb=vCol*(.62+.58*sp);
+  s.rough=.84;s.spec=.025;s.h=0.;s.ao=mix(.42,1.,smoothstep(-1.,.6,vLy));s.emis=vec3(0.);s.metal=0.;
+- vec3 col=shadeUrban(s,Ng,N,vW);
++ vec3 col=shadeUrban(s,Ng,N,vW,false);
+  gl_FragColor=vec4(finishCol(col,vW),1.);
+ }
+ `;
+@@ -453,6 +471,7 @@ void main(){
+    c=mix(c,cc,cl*.44*smoothstep(.02,.28,t)*(1.-uNight));
+   }
+  }
++ if(uMirrorMode==1){gl_FragColor=vec4(c,1.);return;}
+  float vig=1.-dot(vNdc,vNdc)*.07;
+  vec3 x=c*vig*uExposure;
+  x=clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);
