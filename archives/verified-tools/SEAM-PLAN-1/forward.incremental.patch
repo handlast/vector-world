@@ -1,0 +1,870 @@
+diff --git a/docs/RESEARCH_TOOL_INDEX.md b/docs/RESEARCH_TOOL_INDEX.md
+index ef4f21d754c1d83f1556bc3217bf88a313f3bd84..d0b3307b91782dea873a405f7f41cb8fb1a2e083 100644
+--- a/docs/RESEARCH_TOOL_INDEX.md
++++ b/docs/RESEARCH_TOOL_INDEX.md
+@@ -109,6 +109,7 @@ node --test tools/tests/VW-162-art-acceptance.test.mjs
+ | --- | --- | --- |
+ | 建筑造型、finish 与连续都市街景 | [TW预览](../web/tw-buildings/README.md)、[真实构件预览](../web/tw-buildings/form/README.md)、[finish](../web/tw-buildings/finish/README.md)、[city](../web/tw-buildings/city/README.md) | DISPLAY_ONLY，分别对应 /tw-buildings/、/tw-buildings/form/、/tw-buildings/finish/、/tw-buildings/city/，不是实战入口。 |
+ | VW-578/579/581 当前单饰件轮廓规划 | [入口](../research/preview/ornament_plan/session.mjs) · [CPU 示例](../research/preview/ornament_plan/example.mjs) · [回归](../research/preview/ornament_plan/test.mjs) | OFFLINE_PREP，前置索引树 `e0772e7d`。仓根执行 `node --no-warnings --loader ./tools/vw138_three_loader.mjs research/preview/ornament_plan/test.mjs`。仅限 HOST_CURRENT 活动正面招牌和店面饰框的 +Z 四角，绑定当前布局，锁点投影、圆弧或矩形、分项距离和可丢弃 Three 线框。无写回。像素、GPU、实战、接缝与旧 425/R3 WAIT。整片逆补丁回退。 |
++| VW-580 双边对齐预览 | [入口](../research/preview/seam_plan/session.mjs) · [示例](../research/preview/seam_plan/example.mjs) · [回归](../research/preview/seam_plan/test.mjs) | OFFLINE_PREP，前置树 `a5fce973`。显式两件两边，核对同楼、局部前缘和反向端点。仅对已几何对应的整边预览可逆平移复位。可比较当前矩形饰件，部分重合只诊断。拓扑、写回、GPU、屏幕和 425/R3 WAIT。 |
+ | VW-576/577 主立面开间规划 | [规划](../research/preview/layout_edit/layout.mjs) · [会话](../research/preview/layout_edit/session.mjs) · [示例](../research/preview/layout_edit/example.mjs) | OFFLINE_PREP 候选，前置索引树 `1c5cb7d9`。仓根执行 `node --no-warnings --loader ./tools/vw138_three_loader.mjs research/preview/layout_edit/test.mjs`。HOST_CURRENT 正面角柱外缘定宽，定数等距，软偏好按序试配，锁定与历史仅限规划。生成器写回、像素、GPU、实战和旧 425/R3 WAIT。整片逆补丁回退。 |
+ | VW-568 同源静态配色对照 | [独立实例](../research/preview/instance_appearance/instance.mjs) · [离线复验](../research/preview/instance_appearance/test.mjs) | DISPLAY_ONLY 候选，前置索引树 `5eeaca23`。仓根执行 `node --no-warnings --loader ./tools/vw138_three_loader.mjs research/preview/instance_appearance/test.mjs`。HOST_CURRENT 子视图用 B 组编辑，独立 CPU Mesh 快照与七缓冲，关闭实例后仍须归还借阅。底模共享、同帧像素、GPU、实战 WAIT。整片逆补丁回退。 |
+ | 都市展示构件ID与移除证据 | [VW-138/143 显示适配](VW-138-143-DISPLAY-ADAPTER.md)、[适配工具](../tools/vw138143_city_adapter.mjs)、[测试](../tools/vw138143_city_adapter.test.mjs) | DISPLAY_ONLY，CPU射线不证明实际像素、碰撞或破口。 |
+diff --git a/research/preview/ornament_plan/residual.mjs b/research/preview/ornament_plan/residual.mjs
+index d238e737de2ff1ad6c32fd5bb0dfbdc8e9a950ad..53ab7d9baeb7cc6655832d84cb1c3fbf0be04df9 100644
+--- a/research/preview/ornament_plan/residual.mjs
++++ b/research/preview/ornament_plan/residual.mjs
+@@ -4,7 +4,7 @@ import {plain} from '../layout_edit/layout.mjs';
+ import {projectRegularOrnament} from './shape.mjs';
+ import {vec,sub,fail,point,dense,locks} from './plane.mjs';
+ 
+-function series(residuals,tol) {
++export function series(residuals,tol) {
+   const maxResidual=Math.max(...residuals), violations=residuals.filter(r=>r>tol).length;
+   const status=violations?'EXCEEDS_TOLERANCE':maxResidual===0?'UNCHANGED':'WITHIN_TOLERANCE';
+   return {residuals,maxResidual,violations,status};
+diff --git a/research/preview/ornament_plan/session.mjs b/research/preview/ornament_plan/session.mjs
+index c2020cdf22a3e146093ca5cb7ad8aeea6fa9b3a8..4c7f81332e16e231d53befc9ff07a63278709f94 100644
+--- a/research/preview/ornament_plan/session.mjs
++++ b/research/preview/ornament_plan/session.mjs
+@@ -6,7 +6,7 @@ import {requireLayoutState} from '../layout_edit/session.mjs';
+ import {plain} from '../layout_edit/layout.mjs';
+ import {planContour} from './residual.mjs';
+ 
+-function freeze(o) {
++export function freeze(o) {
+   if(o && typeof o==='object' && !Object.isFrozen(o)) {
+     Object.values(o).forEach(freeze);
+     Object.freeze(o);
+@@ -14,13 +14,18 @@ function freeze(o) {
+   return o;
+ }
+ 
+-function frontContour(source,locator,id) {
+-  const {sourcePart:part,sourceIndex,start,end,tag}=source.resolve(locator);
+-  const {role,poly,z,origin,yaw}=part;
++export function ornamentRole(part,id) {
++  const {role}=part;
+   const suffix=part.id.slice(id.length);
+   const sign=role==='sign' && ['/gf/front/signFace','/media/front/panel','/roof/crownF'].includes(suffix);
+   const trim=role==='frame' && /^\/gf\/front\/frame[TLR]\d+$/.test(suffix);
+-  if(!(sign || trim) || poly.length!==4 || !(z[1]>z[0])) throw Error('UNSUPPORTED_ORNAMENT');
++  return sign || trim;
++}
++
++export function frontContour(source,locator,id,allowed=ornamentRole) {
++  const {sourcePart:part,sourceIndex,start,end,tag}=source.resolve(locator);
++  const {poly,z,origin,yaw}=part;
++  if(!allowed(part,id,tag) || poly.length!==4 || !(z[1]>z[0])) throw Error('UNSUPPORTED_ORNAMENT');
+   const [[x0,y0],[x1,yb],[xr,y1],[xl,yt]]=poly;
+   if(!(x0===xl && x1===xr && y0===yb && y1===yt && x0<x1 && y0<y1)) throw Error('UNSUPPORTED_CONTOUR');
+   const local=poly.map(([x,y])=>[x,y,z[1]]);
+@@ -33,9 +38,9 @@ function frontContour(source,locator,id) {
+     maxDelta:.2*Math.min(x1-x0,y1-y0)}),transform};
+ }
+ 
+-function guides(frame,plan) {
++export function lineLayers(name,draw) {
+   const group=new Group();
+-  group.name='Ornament CPU preview';
++  group.name=name;
+   function add(name,color,points,Type=LineLoop) {
+     const geometry=new BufferGeometry();
+     geometry.setAttribute('position',new Float32BufferAttribute(points.flat(),3));
+@@ -43,15 +48,7 @@ function guides(frame,plan) {
+     line.name=name;
+     group.add(line);
+   }
+-  const {input,projected,candidate,boundary}=plan.world;
+-  const segments=(a,b)=>a.flatMap((p,i)=>[p,b[i]]);
+-  add('source',0xb4bdcb,frame.world);
+-  add('input',0x589cff,input);
+-  add('projected',0x55a095,projected);
+-  add('candidate',0xffcf4f,boundary);
+-  add('plane distances',0xe178f0,segments(input,projected),LineSegments);
+-  add('shape corrections',0xff9658,segments(projected,candidate),LineSegments);
+-  add('source movement',0xff5068,segments(frame.world,candidate),LineSegments);
++  draw(add,(a,b)=>a.flatMap((p,i)=>[p,b[i]]),LineSegments);
+   const owned=[...group.children];
+   return {group,dispose() {
+     group.removeFromParent();
+@@ -63,6 +60,29 @@ function guides(frame,plan) {
+   }};
+ }
+ 
++function guides(frame,plan) {
++  return lineLayers('Ornament CPU preview',(add,segments,Edges)=>{
++    const {input,projected,candidate,boundary}=plan.world;
++    add('source',0xb4bdcb,frame.world);
++    add('input',0x589cff,input);
++    add('projected',0x55a095,projected);
++    add('candidate',0xffcf4f,boundary);
++    add('plane distances',0xe178f0,segments(input,projected),Edges);
++    add('shape corrections',0xff9658,segments(projected,candidate),Edges);
++    add('source movement',0xff5068,segments(frame.world,candidate),Edges);
++  });
++}
++
++// Dependent tools may compare a live proposal, never a serialized lookalike.
++const owners=new WeakMap();
++export function requireOrnamentState(layout,locator,session,expected) {
++  if(!owners.has(session) || owners.get(session)!==layout) throw Error('FOREIGN_ORNAMENT');
++  if(session.read()!==expected) throw Error('STALE_ORNAMENT');
++  if(expected.frame.locator.key!==locator.key) throw Error('FOREIGN_SELECTION');
++  if(!expected.pending) throw Error('NO_ORNAMENT_PLAN');
++  return expected.pending;
++}
++
+ export function openOrnament(bridge,id,record,selection,layout,layoutState) {
+   if(arguments.length!==6 || !isMemberBridge(bridge)) throw Error('EXPECTED_CURRENT_BRIDGE_AND_LAYOUT');
+   const source=bridge.semanticSource(id,record);
+@@ -101,7 +121,7 @@ export function openOrnament(bridge,id,record,selection,layout,layoutState) {
+     const world=Object.fromEntries(Object.entries(local).map(([k,pts])=>[k,pts.map(transform)]));
+     return publish({...plan,local,world,kind:'PLAN_ONLY',writeback:'UNSUPPORTED'});
+   }
+-  return Object.freeze({
++  const session=Object.freeze({
+     read() { current(); return state; },
+     preview,
+     cancel(expected) {
+@@ -116,4 +136,6 @@ export function openOrnament(bridge,id,record,selection,layout,layoutState) {
+       return guides(frame,state.pending);
+     },
+   });
++  owners.set(session,layout);
++  return session;
+ }
+diff --git a/research/preview/seam_plan/edges.mjs b/research/preview/seam_plan/edges.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..4559fb83d5e62d75dc9b8227f14f5a837d7ea1ec
+--- /dev/null
++++ b/research/preview/seam_plan/edges.mjs
+@@ -0,0 +1,70 @@
++// VW-580. Numeric helpers only. No member identity or standalone seam claims.
++import {dense,point,locks} from '../ornament_plan/plane.mjs';
++import {series} from '../ornament_plan/residual.mjs';
++
++export const validIndex=i=>Number.isInteger(i) && i>=0 && i<4;
++export const edge=(points,i)=>[points[i],points[(i+1)%4]];
++const subtract=(a,b)=>a.map((x,j)=>x-b[j]);
++const length=d=>Math.hypot(...d);
++export function distances(a,b,tol) {
++  if(!Number.isFinite(tol) || tol<0 || ![2,4].includes(a?.length) ||
++     ![a,b].every(v=>dense(v,a.length) && v.every(p=>point(p,3)))) throw Error('INVALID_CORRESPONDENCE');
++  return series(a.map((p,i)=>length(subtract(p,b[i]))),tol);
++}
++
++function segment(v) {
++  if(!dense(v,2) || !v.every(p=>point(p,3))) return false;
++  const [x,y,z]=subtract(...v);
++  return z===0 && (x===0 || y===0) && Math.max(Math.abs(x),Math.abs(y))>1e-8;
++}
++
++// Strict ordered boxes imply four distinct vertices, positive area, no crossing.
++// Match the minimum supported length of the ornament shape pipeline.
++export function supported(points) {
++  if(!dense(points,4) || !points.every(p=>point(p,3))) return false;
++  const [[x,y,z],[r,b],[s,t],[l,h]]=points;
++  return x===l && y===b && r===s && t===h && r-x>1e-8 && t-y>1e-8 &&
++    points.every(p=>p[2]===z);
++}
++
++// Each supported finite segment varies on just one axis. The closest pair
++// therefore minimizes each interval gap independently, including at corners.
++// B is already reversed into A's correspondence order.
++export function measure(a,b,tol) {
++  if(!segment(a) || !segment(b)) throw Error('WAIT_UNSUPPORTED_SEGMENT');
++  const nearest=[[],[]];
++  let overlap=0;
++  for(let k=0;k<3;k++) {
++    const [x,y]=a.map(p=>p[k]), [u,v]=b.map(p=>p[k]);
++    const lo=Math.max(Math.min(x,y),Math.min(u,v));
++    const hi=Math.min(Math.max(x,y),Math.max(u,v));
++    nearest[0].push(Math.min(Math.max(x,y),lo));
++    nearest[1].push(Math.min(Math.max(u,v),lo));
++    overlap=Math.max(overlap,hi-lo);
++  }
++  const distance=length(subtract(...nearest));
++  const endpoint=distances(a,b,tol);
++  const relation=endpoint.maxResidual===0?'REVERSED_FULL_EDGE':
++    distance>0?'SEPARATED':overlap>0?'COLLINEAR_OVERLAP':'POINT_CONTACT';
++  return {nearest,distance,overlap:distance===0?overlap:0,endpoint,relation};
++}
++
++// Helium's one common translation, narrowed to a proposed displacement
++// of an already matched pair. Pins are hard. Never move the rest around a pin.
++// Require both reverse endpoint constraints and the other corners to agree.
++// Restrict to reversible double arithmetic, without an epsilon lock bypass.
++export function correction(input,source,index,target,fixed,offset) {
++  if(!supported(input) || !supported(source)) return {reason:'WAIT_UNSUPPORTED_CONTOUR'};
++  if(input[0][2]!==source[0][2] || !validIndex(index) || !segment(target) || !locks(fixed,4) ||
++      (offset!=null && (!point(offset,3) || offset[2]!==0))) return {reason:'INVALID_CONSTRAINTS'};
++  // For a recorded drag, undo the same translation. Inferring it from one
++  // rounded endpoint loses bits when the other corners have a different ulp.
++  const delta=offset?offset.map(x=>x===0?0:-x):subtract(target[0],input[index]);
++  if(fixed.some(i=>input[i].some((x,j)=>x!==source[i][j]))) return {reason:'FIXED_ENDPOINT_CONFLICT'};
++  const candidate=input.map(p=>p.map((x,j)=>x+delta[j]));
++  if(!supported(candidate) || !candidate.every((p,i)=>p.every((x,j)=>
++      x===source[i][j] && x-delta[j]===input[i][j]))) return {reason:'WAIT_RIGID_TRANSLATION'};
++  for(const i of fixed) candidate[i]=[...input[i]];
++  if(distances(edge(candidate,index),target,0).maxResidual!==0) return {reason:'WAIT_ENDPOINTS'};
++  return {candidate,delta};
++}
+diff --git a/research/preview/seam_plan/example.mjs b/research/preview/seam_plan/example.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..4804f3f02a79a84f283ba4e97fc3465fbff2513d
+--- /dev/null
++++ b/research/preview/seam_plan/example.mjs
+@@ -0,0 +1,28 @@
++import {createPreview,plannedRecipe} from '../preview.mjs';
++import {openLayout} from '../layout_edit/session.mjs';
++import {openSeam} from './session.mjs';
++
++const preview=createPreview();
++try {
++  const {bridge,recipe:{lotId:id}}=preview.load(plannedRecipe(11).json,'macro');
++  const record=bridge.getHost(id).current, source=bridge.semanticSource(id,record);
++  const layout=openLayout(bridge,id,record);
++  const select=(name,edge)=>({locator:source.locate(record.building.parts.find(p=>p.id===id+name)),edge});
++  for(const [from,to,request] of [
++    [select('/main/f1/front/spT',2),select('/main/f2/front/spB',0),{offset:[0,1e-8,0],tol:1e-9}],
++    [select('/gf/front/lintel',2),select('/main/f1/front/spB',0),{}],
++  ]) {
++    const tool=openSeam(bridge,id,record,from,to,layout,layout.read());
++    const result=tool.preview(tool.read(),request);
++    console.log(from.locator.key.memberId,to.locator.key.memberId,result.reason??'PLAN_ONLY');
++    const {state}=result, data=state.pending??state.diagnostic;
++    if(!data) throw Error(result.reason);
++    console.log(JSON.stringify({pairs:data.pairs,proposal:data.world.inputEdge,
++      reference:data.world.targetEdge,closest:data.before.distance,residual:data.residual}));
++    const snapshot=tool.lines(state);
++    try {
++      console.table(snapshot.group.children.map(l=>({layer:l.name,vertices:l.geometry.attributes.position.count})));
++    } finally { snapshot.dispose(); }
++    console.log('cancel',tool.cancel(state).ok);
++  }
++} finally { preview.dispose(); }
+diff --git a/research/preview/seam_plan/legacy.sh b/research/preview/seam_plan/legacy.sh
+new file mode 100644
+index 0000000000000000000000000000000000000000..01c3869487fb39c5f8c6b8f1c877d79dc0beb099
+--- /dev/null
++++ b/research/preview/seam_plan/legacy.sh
+@@ -0,0 +1,25 @@
++#!/usr/bin/env bash
++set -euo pipefail
++cd "${ORIGINAL_DIR:-/tmp/vw-r0040/E}"
++patch=receipt/0005-VW-580-Seam-alignment-rejecting-non-finite-targets.patch
++echo "1fdaffeb514bd7ef19d820771ca4b8698cc49d3a3d4d3805dec225df29752e0e  $patch" | sha256sum -c -
++cd repo
++tree=a52c3dfa1a7163814270286746a5d35be5eabc16
++git diff --quiet "$tree" --
++git diff --cached --quiet "$tree" --
++git apply --check -R "../$patch"
++echo "E actual and index match $tree, original reverse check OK"
++node web/tw-buildings/research/vw-580/self_check.mjs
++node --input-type=module <<'JS'
++import assert from 'node:assert/strict';
++import {alignDecorationSeam as old} from './web/tw-buildings/research/vw-580/locked_detail_alignment.mjs';
++const q=[[0,0],[1,0],[1,1],[0,1]];
++assert.equal(old(q,[0,[NaN,0]]).ok,false);
++const huge=old([[-1e308,0],[1,1]],[0,[1e308,0]]);
++assert.ok(huge.ok && huge.delta[0]===Infinity);
++const flat=old(q,[1,[0,0]],{fixedIndices:[0,3]});
++assert.ok(flat.ok && new Set(flat.aligned.map(String)).size===2);
++const pin=old(q,[0,[1e-10,0]],{fixedIndices:[0]});
++assert.ok(pin.ok && pin.aligned[0][0]===0 && pin.aligned[1][0]!==1);
++console.log('NaN rejected. Old accepted delta',huge.delta,'collapse',flat.aligned,'pin leak',pin.aligned);
++JS
+diff --git a/research/preview/seam_plan/session.mjs b/research/preview/seam_plan/session.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..82156b41acd9f5b34c7b8ec89e1d71086cfbd33b
+--- /dev/null
++++ b/research/preview/seam_plan/session.mjs
+@@ -0,0 +1,150 @@
++// VW-580. Two active real front edges, one disposable comparison slot.
++import {isMemberBridge} from '../vw573_member_bridge/member_bridge.mjs';
++import {requireLayoutState} from '../layout_edit/session.mjs';
++import {plain} from '../layout_edit/layout.mjs';
++import {point,locks,fail} from '../ornament_plan/plane.mjs';
++import {freeze,frontContour,ornamentRole,lineLayers,requireOrnamentState} from '../ornament_plan/session.mjs';
++import {edge,measure,distances,supported,validIndex,correction} from './edges.mjs';
++
++// Only this reader can additionally inspect front bands and headers.
++function readable(part,id,tag) {
++  if(tag.owner!==id || tag.role!==part.role || tag.lod!==part.lod) return false;
++  if(ornamentRole(part,id)) return true;
++  if(tag.facadeName!=='front' || tag.tier!=='main' || part.lod!=='macro') return false;
++  const name=part.id.slice(id.length);
++  if(name==='/gf/front/lintel') return ['stone','metal','concrete'].includes(part.role);
++  return /^\/main\/f[1-9]\d*\/front\/sp[TB]$/.test(name) &&
++    ['spandrel','precast','cladding','metal','tile','concrete'].includes(part.role);
++}
++
++function bind(source,id,pick) {
++  if(!plain(pick,['locator','edge']) || !validIndex(pick.edge) ||
++     !plain(pick.locator,['key','address'])) throw Error('INVALID_EDGE_SELECTION');
++  const locator=Object.freeze({...pick.locator});
++  const {frame,transform}=frontContour(source,locator,id,readable);
++  if(!supported(frame.local)) throw Error('WAIT_UNSUPPORTED_SOURCE');
++  return {frame:freeze({...frame,edge:pick.edge}),transform};
++}
++
++function guides({world:w}) {
++  return lineLayers('VW-580 CPU preview',(add,segments,Edges)=>{
++    add('source',0xb4bdcb,w.source);
++    add('target',0x55a095,w.target);
++    add('proposal',0x589cff,w.input);
++    add('source edge',0x3388ff,w.sourceEdge,Edges);
++    add('proposal edge',0x78c4ff,w.inputEdge,Edges);
++    add('target edge',0x60eaa0,w.targetEdge,Edges);
++    add('before',0xff5068,segments(w.inputEdge,w.targetEdge),Edges);
++    add('closest',0xb36afc,w.nearest,Edges);
++    if(w.candidate) {
++      add('candidate',0xffcf4f,w.candidate);
++      add('after',0xf4f6fa,segments(w.alignedEdge,w.targetEdge),Edges);
++      add('movement',0xff9658,segments(w.input,w.candidate),Edges);
++    }
++  });
++}
++
++function compare(a,b,transform,ornament,request) {
++  if(!plain(request,['offset','fixedIndices','tol']) || Object.values(request).includes(undefined)) {
++    return fail('INVALID_REQUEST');
++  }
++  const {offset=[0,0,0],fixedIndices=[],tol=1e-3}=request;
++  if(!Number.isFinite(tol) || tol<0) return fail('INVALID_TOLERANCE');
++  if(!locks(fixedIndices,4)) return fail('INVALID_FIXED_INDEX');
++  if(ornament && Object.hasOwn(request,'offset')) return fail('AMBIGUOUS_PROPOSAL');
++  if(!point(offset,3) || offset[2]!==0 || Math.hypot(...offset)>a.maxDelta) return fail('INVALID_OFFSET');
++  const fixed=[...new Set([...fixedIndices,...(ornament?.fixedIndices??[])])];
++  const source=a.local, target=b.local;
++  const input=ornament?.local.candidate ?? source.map(p=>p.map((x,j)=>x+offset[j]));
++  if(!supported(input) || input[0][2]!==source[0][2]) return fail('WAIT_UNSUPPORTED_PROPOSAL');
++  if(input.some((p,i)=>p.some((x,j)=>offset[j]!==0 && x===source[i][j]))) return fail('WAIT_OFFSET_PRECISION');
++
++  const sourceEdge=edge(source,a.edge), inputEdge=edge(input,a.edge), targetEdge=edge(target,b.edge).reverse();
++  const actual=measure(sourceEdge,targetEdge,tol), before=measure(inputEdge,targetEdge,tol);
++  const local={source,target,input,sourceEdge,inputEdge,targetEdge,nearest:before.nearest};
++  const residual={actual:actual.endpoint,before:before.endpoint,proposalMovement:distances(input,source,tol)};
++  const report={actual,before,local,residual,tol,fixedIndices:fixed,writeback:'UNSUPPORTED',
++    proposal:ornament?'ORNAMENT_RECT':'LOCAL_OFFSET',topology:'UNVERIFIED',
++    pairs:[[a.edge,(b.edge+1)%4],[(a.edge+1)%4,b.edge]]};
++  function finish(reason) {
++    const world=Object.fromEntries(Object.entries(local).map(([key,pts])=>[key,pts.map(transform)]));
++    if(Object.values(world).some(pts=>pts.some(p=>p.some(x=>!Number.isFinite(Math.fround(x)))))) {
++      return fail('WAIT_WORLD_PRECISION');
++    }
++    const review=Object.values(residual).some(r=>r.violations)?'EXCEEDS_TOLERANCE':'WITHIN_TOLERANCE';
++    const data={...report,world,review};
++    return reason?{...fail(reason),diagnostic:{...data,kind:'DIAGNOSTIC_ONLY',reason}}:
++      {ok:true,pending:{...data,kind:'PLAN_ONLY'}};
++  }
++  // Tolerance controls review only. A gap, overlap, point contact or same
++  // winding can never supply the missing geometric correspondence.
++  if(source[0][2]!==target[0][2]) return finish('WAIT_DIFFERENT_DEPTH');
++  if(actual.relation!=='REVERSED_FULL_EDGE') return finish('WAIT_NO_FULL_EDGE');
++  const result=correction(input,source,a.edge,targetEdge,fixed,ornament?null:offset);
++  if(result.reason) return finish(result.reason);
++  const {candidate,delta}=result;
++  local.candidate=candidate;
++  local.alignedEdge=edge(candidate,a.edge);
++  report.delta=delta;
++  report.after=measure(local.alignedEdge,targetEdge,tol);
++  residual.after=report.after.endpoint;
++  residual.movement=distances(candidate,input,tol);
++  residual.sourceMovement=distances(candidate,source,tol);
++  return finish();
++}
++
++export function openSeam(bridge,id,record,from,to,layout,layoutState,proposal) {
++  if(![7,8].includes(arguments.length) || !isMemberBridge(bridge)) throw Error('EXPECTED_CURRENT_BRIDGE');
++  if(!['macro','detail','all'].includes(bridge.lod)) throw Error('UNSUPPORTED_LOD');
++  const source=bridge.semanticSource(id,record);
++  requireLayoutState(bridge,id,record,layout,layoutState);
++  const {frame:a,transform}=bind(source,id,from), {frame:b}=bind(source,id,to);
++  if(a.locator.key===b.locator.key) throw Error('SAME_MEMBER');
++  if(a.yaw!==b.yaw || a.origin.some((x,k)=>x!==b.origin[k])) throw Error('WAIT_DIFFERENT_FRAME');
++  if(arguments.length===8 && !plain(proposal,['session','state'])) throw Error('INVALID_ORNAMENT');
++  const editor=proposal?.session, pinned=proposal?.state;
++  function current() {
++    source.resolve(a.locator);
++    source.resolve(b.locator);
++    requireLayoutState(bridge,id,record,layout,layoutState);
++    if(proposal) {
++      const plan=requireOrnamentState(layout,a.locator,editor,pinned);
++      if(plan.fit.style!=='rect') throw Error('WAIT_ARC_BOUNDARY');
++      return plan;
++    }
++  }
++  current();
++  let state,version=0;
++  function publish(pending=null,diagnostic=null) {
++    state=freeze({version:version++,from:a,to:b,layoutVersion:layoutState.version,
++      ornamentVersion:pinned?.version,pending,diagnostic});
++  }
++  publish();
++  const reject=reason=>({ok:false,reason,state});
++  function preview(expected,request) {
++    const ornament=current();
++    if(state!==expected) return reject('STALE_VERSION');
++    const result=arguments.length===2?compare(a,b,transform,ornament,request):fail('INVALID_REQUEST');
++    current();
++    if(state!==expected) return reject('STALE_VERSION');
++    publish(result.pending,result.diagnostic);
++    return result.ok?{ok:true,state}:reject(result.reason);
++  }
++  return Object.freeze({
++    read() { current(); return state; },
++    preview,
++    cancel(expected) {
++      current();
++      if(state!==expected) return reject('STALE_VERSION');
++      if(!state.pending && !state.diagnostic) return reject('NO_PENDING');
++      publish();
++      return {ok:true,state};
++    },
++    lines(expected) {
++      current();
++      if(state!==expected) throw Error('STALE_VERSION');
++      if(!state.pending && !state.diagnostic) throw Error('NO_PENDING');
++      return guides(state.pending??state.diagnostic);
++    },
++  });
++}
+diff --git a/research/preview/seam_plan/test.mjs b/research/preview/seam_plan/test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..0804edea5067fb87966b6723bc650324a7ef16dd
+--- /dev/null
++++ b/research/preview/seam_plan/test.mjs
+@@ -0,0 +1,431 @@
++import assert from 'node:assert/strict';
++import {REVISION,Group,LineSegments,LineLoop} from 'three';
++import {createMemberBridge} from '../vw573_member_bridge/member_bridge.mjs';
++import {createPreview,plannedRecipe} from '../preview.mjs';
++import {openLayout} from '../layout_edit/session.mjs';
++import {openOrnament} from '../ornament_plan/session.mjs';
++import {planDistrict} from '../../../web/tw-buildings/city/district.mjs';
++import {generateBuilding} from '../../../web/tw-buildings/city/grammar.mjs';
++import {supported,measure,correction} from './edges.mjs';
++import {openSeam} from './session.mjs';
++
++assert.equal(REVISION,'180');
++const cases=new Map();
++function test(group,name,run) {
++  run();
++  if(!cases.has(group)) cases.set(group,new Set());
++  const names=cases.get(group);
++  if(!names.has(name)) console.log(group,name);
++  names.add(name);
++}
++const yes=(name,f)=>test('580+',name,f), no=(name,f)=>test('580-',name,f);
++const joint=(name,f)=>test('joint+',name,f), reject=(name,f)=>test('joint-',name,f);
++const ok=r=>{assert.equal(r.ok,true,r.reason); return r.state;};
++function wait(r,reason) {
++  assert.equal(r.ok,false);
++  assert.equal(r.reason,reason);
++  assert.equal(r.state.pending,null);
++  assert.ok(!r.state.diagnostic?.local.candidate);
++  return r.state.diagnostic;
++}
++const dist=(a,b)=>Math.hypot(...a.map((x,i)=>x-b[i]));
++const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-12,[a,b].join(' vs '));
++const box=[[0,0,0],[1,0,0],[1,1,0],[0,1,0]];
++yes('small and large supported scales',()=>{
++  for(const side of [2e-8,1e-4,1,1e4,1e5]) assert.ok(supported(box.map(p=>p.map(x=>x*side))));
++});
++yes('nearest finite endpoints for separated parallel spans',()=>{
++  const r=measure([[0,0,0],[1,0,0]],[[4,0,4],[6,0,4]],0);
++  assert.deepEqual(r.nearest,[[1,0,0],[4,0,4]]);
++  assert.equal(r.distance,5);
++});
++no('finite overflow pair outside domain',()=>{
++  assert.ok(!supported(box.map(([x,y])=>[x?1e308:-1e308,y,0])));
++});
++no('unsupported finite segment, diagonal, degenerate and wrong-depth correction',()=>{
++  for(const seg of [[[-1e308,0,0],[1e308,0,0]],[box[0],box[2]],[box[0],box[0]]]) {
++    assert.throws(()=>measure(seg,box.slice(0,2),0),/WAIT_UNSUPPORTED_SEGMENT/);
++  }
++  const shifted=box.map(([x,y])=>[x,y,.02]);
++  assert.equal(correction(shifted,box,0,box.slice(0,2),[],null).reason,'INVALID_CONSTRAINTS');
++});
++no('old collapse and coincident corners',()=>{
++  const flat=[box[0],box[0],box[3],box[3]];
++  assert.ok(!supported(flat));
++  assert.ok(!correction(flat,box,0,box.slice(0,2),[0,3],null).candidate);
++});
++no('crossing, inverted or sub-resolution ring',()=>{
++  for(const q of [[0,2,1,3],[3,2,1,0]]) assert.ok(!supported(q.map(i=>box[i])));
++  assert.ok(!supported(box.map(p=>p.map(x=>x*1e-15))));
++});
++no('one endpoint matches but the other would stretch',()=>{
++  const longer=box.map(([x,y,z])=>[2*x,y,z]);
++  assert.equal(correction(longer,box,0,box.slice(0,2),[],null).reason,'WAIT_RIGID_TRANSLATION');
++});
++no('exact hard lock with 1e-10 conflict',()=>{
++  const moved=box.map(([x,y,z])=>[x+1e-10,y,z]);
++  assert.equal(correction(moved,box,0,box.slice(0,2),[0],null).reason,'FIXED_ENDPOINT_CONFLICT');
++});
++
++const top='/main/f1/front/spT',bottom='/main/f2/front/spB',lintel='/gf/front/lintel',first='/main/f1/front/spB';
++const trim='/gf/front/frameT0',left='/gf/front/frameL0';
++function context(b,id) {
++  const r=b.getHost(id).current, src=b.semanticSource(id,r), l=openLayout(b,id,r), ls=l.read();
++  const pick=(suffix,edge)=>({locator:src.locate(r.building.parts.find(p=>p.id===id+suffix)),edge});
++  const open=(a,c,...extra)=>openSeam(b,id,r,a,c,l,ls,...extra);
++  return {b,id,r,src,l,ls,pick,open};
++}
++function verify(frame,arrays,building) {
++  const part=building.parts[frame.sourceIndex];
++  assert.equal(part.id,frame.locator.key.memberId);
++  assert.equal(part.role,frame.tag.role);
++  assert.equal(part.lod,frame.tag.lod);
++  assert.equal(frame.locator.key.lod,part.lod);
++  const {yaw,origin:[ox,oz]}=part;
++  const world=([x,y,z])=>[ox+Math.cos(yaw)*x+Math.sin(yaw)*z,y,oz-Math.sin(yaw)*x+Math.cos(yaw)*z];
++  const local=part.poly.map(([x,y])=>[x,y,part.z[1]]);
++  assert.deepEqual(frame.local,local);
++  assert.deepEqual(frame.world,local.map(world));
++  for(const [k,corner] of [0,1,2,0,2,3].entries()) {
++    const j=frame.start+6+k, v=arrays.index[j];
++    assert.equal(arrays.triangle_member[Math.floor(j/3)],frame.sourceIndex);
++    assert.deepEqual([...arrays.position.slice(3*v,3*v+3)],world(local[corner]).map(Math.fround));
++  }
++  return world;
++}
++function checkLines(tool,state) {
++  const snap=tool.lines(state), group=snap.group, parent=new Group();
++  const data=state.pending??state.diagnostic;
++  parent.add(group);
++  const count=state.pending?11:8;
++  assert.equal(group.children.length,count);
++  let released=0;
++  for(const line of group.children) {
++    assert.ok(line instanceof LineLoop || line instanceof LineSegments);
++    for(const obj of [line.geometry,line.material]) obj.addEventListener('dispose',()=>released++);
++  }
++  const check=(name,v)=>assert.deepEqual([...group.getObjectByName(name).geometry.attributes.position.array],
++    v.flat().map(Math.fround));
++  const w=data.world;
++  check('source edge',w.sourceEdge);
++  check('target edge',w.targetEdge);
++  check('before',[w.inputEdge[0],w.targetEdge[0],w.inputEdge[1],w.targetEdge[1]]);
++  check('closest',w.nearest);
++  if(state.pending) check('movement',w.input.flatMap((p,i)=>[p,w.candidate[i]]));
++  else assert.equal(group.getObjectByName('candidate'),undefined);
++  group.children[0].geometry.attributes.position.setXYZ(0,0,0,0);
++  assert.notDeepEqual(w.source[0],[0,0,0]);
++  snap.dispose(); snap.dispose();
++  assert.equal(released,2*count);
++  assert.equal(parent.children.length+group.children.length,0);
++}
++function macro(c) {
++  const {b,id,r,src,l,ls,open,pick}=c;
++  const a=pick(top,2), z=pick(bottom,0), t=open(a,z), start=t.read();
++  const pinned={fixedIndices:[0,1,2,3]};
++  const exact=ok(t.preview(start,pinned));
++  yes('two reversed 3D endpoints with all locks',()=>{
++    const {pending:p}=exact;
++    assert.deepEqual(p.pairs,[[2,1],[3,0]]);
++    assert.deepEqual(p.world.sourceEdge,p.world.targetEdge);
++    assert.equal(p.actual.relation,'REVERSED_FULL_EDGE');
++    assert.deepEqual(p.local.candidate,p.local.source);
++    assert.equal(p.topology,'UNVERIFIED');
++    assert.equal(p.writeback,'UNSUPPORTED');
++    assert.equal(p.residual.movement.maxResidual,0);
++  });
++  yes('explicit opposite source via face hits',()=>{
++    const flip=open({locator:src.memberAt(exact.to.start/3+2),edge:0},
++      {locator:src.memberAt(exact.from.start/3+2),edge:2});
++    assert.deepEqual(ok(flip.preview(flip.read(),{})).pending.pairs,[[0,3],[1,2]]);
++  });
++  yes('diagonal proposal and unrounded movement',()=>{
++    const {pending:p}=ok(t.preview(t.read(),{offset:[.001,-.001,0]}));
++    assert.deepEqual(p.delta,[-.001,.001,0]);
++    p.residual.movement.residuals.forEach(x=>near(x,Math.SQRT2*.001));
++  });
++  yes('horizontal partial overlap is corrected only from verified full pair',()=>{
++    const {pending:p}=ok(t.preview(t.read(),{offset:[.002,0,0]}));
++    assert.equal(p.before.relation,'COLLINEAR_OVERLAP');
++    assert.equal(p.before.distance,0);
++    assert.equal(p.before.endpoint.violations,2);
++    assert.equal(p.after.relation,'REVERSED_FULL_EDGE');
++  });
++  const request={offset:[0,1e-8,0],tol:1e-9}, micro=ok(t.preview(t.read(),request));
++  yes('sub-Float32 displacement has two endpoint and four control residuals',()=>{
++    const p=micro.pending, q=p.residual;
++    assert.equal(q.before.violations,2);
++    assert.equal(q.movement.violations,4);
++    assert.equal(q.sourceMovement.maxResidual,0);
++    assert.equal(q.after.maxResidual,0);
++    assert.equal(p.review,'EXCEEDS_TOLERANCE');
++    assert.deepEqual(p.local.alignedEdge,p.local.targetEdge);
++    assert.deepEqual(p.world.alignedEdge,p.world.targetEdge);
++    assert.deepEqual(q.movement.residuals,p.local.input.map((v,i)=>dist(v,p.local.candidate[i])));
++    near(p.before.distance,1e-8);
++    assert.deepEqual(request,{offset:[0,1e-8,0],tol:1e-9});
++  });
++  joint('detachable aligned layers release once',()=>checkLines(t,micro));
++  reject('stale callbacks and copies',()=>{
++    assert.equal(t.preview(exact,{}).reason,'STALE_VERSION');
++    assert.equal(t.cancel({...micro}).reason,'STALE_VERSION');
++    assert.throws(()=>t.lines(start),/STALE_VERSION/);
++    assert.equal(t.read(),micro);
++    assert.throws(()=>{ micro.pending.local.input[0][1]=1; },TypeError);
++  });
++  yes('strict tolerance boundary',()=>{
++    const q=ok(t.preview(micro,{...request,tol:micro.pending.before.endpoint.maxResidual})).pending;
++    assert.equal(q.before.endpoint.violations,0);
++  });
++  no('tiny locked endpoint and off-edge pin veto whole translation',()=>{
++    for(const i of [2,3,0,1]) {
++      const d=wait(t.preview(t.read(),{fixedIndices:[i],tol:1e3,offset:[0,1e-10,0]}),'FIXED_ENDPOINT_CONFLICT');
++      assert.ok(d.before.endpoint.maxResidual>0);
++    }
++  });
++  joint('cancel clears result without touching layout',()=>{
++    const prev=t.read();
++    assert.equal(ok(t.cancel(prev)).diagnostic,null);
++    assert.throws(()=>t.lines(prev),/STALE_VERSION/);
++    assert.throws(()=>t.lines(t.read()),/NO_PENDING/);
++    assert.equal(l.read(),ls);
++  });
++  for(const [name,opts,reason] of [
++    ['NaN input',{offset:[NaN,0,0]},'INVALID_OFFSET'],
++    ['unbounded opposite finite input',{offset:[1e308,-1e308,0]},'INVALID_OFFSET'],
++    ['hidden displacement under rounding',{offset:[1e-300,0,0]},'WAIT_OFFSET_PRECISION'],
++    ['out-of-plane offset',{offset:[0,0,1e-10]},'INVALID_OFFSET'],
++    ['over local drag cap',{offset:[0,1,0]},'INVALID_OFFSET'],
++    ['sparse sequence',{offset:Array(3)},'INVALID_OFFSET'],
++    ['infinite tolerance',{tol:Infinity},'INVALID_TOLERANCE'],
++    ['repeated lock',{fixedIndices:[2,2]},'INVALID_FIXED_INDEX'],
++    ['fractional lock',{fixedIndices:[1.1]},'INVALID_FIXED_INDEX'],
++    ['forged edge coordinates',{target:box},'INVALID_REQUEST'],
++    ['old collapse request',{moveTarget:[1,[0,0]],fixedIndices:[0,3]},'INVALID_REQUEST'],
++  ]) no(name,()=>{
++    const active=ok(t.preview(t.read(),{}));
++    assert.equal(wait(t.preview(active,opts),reason),null);
++    assert.throws(()=>t.lines(active),/STALE_VERSION/);
++  });
++  yes('nonzero motion within tolerance remains visible',()=>{
++    const q=ok(t.preview(t.read(),{offset:[1e-10,0,0],tol:1e-8})).pending;
++    assert.equal(q.residual.before.status,'WITHIN_TOLERANCE');
++    assert.ok(q.residual.before.maxResidual>0);
++    assert.equal(q.residual.after.maxResidual,0);
++    assert.equal(q.residual.movement.residuals.length,4);
++  });
++  const gap=open(pick(lintel,2),pick(first,0));
++  const d=wait(gap.preview(gap.read(),{tol:1e6}),'WAIT_DIFFERENT_DEPTH');
++  no('projected full pair cannot bridge 0.02 depth even with huge tolerance',()=>{
++    for(let i=0;i<2;i++) {
++      assert.deepEqual(d.local.sourceEdge[i].slice(0,2),d.local.targetEdge[i].slice(0,2));
++      near(dist(d.world.sourceEdge[i],d.world.targetEdge[i]),.02);
++      near(d.residual.actual.residuals[i],.02);
++    }
++    near(d.actual.distance,.02);
++  });
++  reject('ornament whitelist unchanged',()=>assert.throws(()=>openOrnament(b,id,r,a.locator,l,ls),/UNSUPPORTED_ORNAMENT/));
++  no('opposite parallel non-neighbor',()=>{
++    const w=open(pick(first,2),z);
++    assert.ok(wait(w.preview(w.read(),{}),'WAIT_NO_FULL_EDGE').actual.distance>1);
++  });
++  return {state:micro,gap:d};
++}
++
++function detail(c) {
++  const {b,id,r,l,ls,pick,open}=c, a=pick(trim,2), z=pick(left,2);
++  const frames=r.building.parts.filter(p=>p.role==='frame' && /\/gf\/front\/frame[TLR]\d+$/.test(p.id));
++  no('no complete reversed pair among actual active ground-floor frames',()=>{
++    const segments=frames.flatMap(p=>{
++      const anchors=c.src.anchors(c.src.locate(p)).endpoints.filter(e=>e.face==='front');
++      assert.equal(anchors.length,4);
++      return anchors.map((e,i)=>({id:p.id,a:e.point,b:anchors[(i+1)%4].point}));
++    });
++    assert.ok(frames.length>=3);
++    for(const x of segments) for(const y of segments) {
++      if(x.id!==y.id) assert.ok(dist(x.a,y.b)>0 || dist(x.b,y.a)>0);
++    }
++    console.log('FRAME_SCAN',b.seed,id,frames.length,segments.length,'reversed pairs 0');
++  });
++  const editor=openOrnament(b,id,r,a.locator,l,ls);
++  const initial=ok(editor.preview(editor.read(),{style:'rect',fixedIndices:[0,3]}));
++  const t=open(a,z,{session:editor,state:initial});
++  const d=wait(t.preview(t.read(),{}),'WAIT_NO_FULL_EDGE'), state=t.read();
++  joint('read live rectangle and inherited locks',()=>{
++    assert.equal(d.proposal,'ORNAMENT_RECT');
++    assert.deepEqual(d.fixedIndices,[0,3]);
++    assert.equal(d.local.input,initial.pending.local.candidate);
++    assert.equal(state.ornamentVersion,initial.version);
++  });
++  no('real trim overlap stays diagnostic',()=>{
++    assert.equal(d.before.relation,'COLLINEAR_OVERLAP');
++    near(d.before.overlap,.08);
++    assert.equal(d.before.distance,0);
++    assert.ok(d.before.endpoint.maxResidual>1);
++    assert.equal(d.kind,'DIAGNOSTIC_ONLY');
++  });
++  joint('diagnostic lines without candidate release once',()=>checkLines(t,state));
++  no('real crossing inside finite segments',()=>{
++    const cross=open(pick(trim,0),pick(left,1));
++    const result=wait(cross.preview(cross.read(),{}),'WAIT_NO_FULL_EDGE');
++    assert.equal(result.actual.relation,'POINT_CONTACT');
++    assert.equal(result.actual.distance,0);
++    assert.deepEqual(result.actual.nearest[0],result.actual.nearest[1]);
++  });
++  reject('unissued, wrong member, copied or mixed proposal',()=>{
++    assert.throws(()=>open(a,z,{session:{...editor},state:initial}),/FOREIGN_ORNAMENT/);
++    assert.throws(()=>open(z,a,{session:editor,state:initial}),/FOREIGN_SELECTION/);
++    assert.throws(()=>open(a,z,{session:editor,state:{...initial}}),/STALE_ORNAMENT/);
++    wait(t.preview(state,{offset:[.001,0,0]}),'AMBIGUOUS_PROPOSAL');
++  });
++  const shifted=ok(editor.preview(initial,{style:'rect',deltas:box.map(()=>[0,-.001,0])}));
++  reject('replaced proposal invalidates dependent operations',()=>{
++    for(const method of ['read','lines','preview','cancel']) assert.throws(()=>t[method](state,{}),/STALE_ORNAMENT/);
++  });
++  const x=open(a,z,{session:editor,state:shifted});
++  const gap=wait(x.preview(x.read(),{}),'WAIT_NO_FULL_EDGE');
++  joint('shifted ornament candidate compared to real target',()=>{
++    assert.equal(gap.actual.distance,0);
++    near(gap.before.distance,.001);
++    assert.equal(gap.local.input,shifted.pending.local.candidate);
++    assert.equal(gap.before.relation,'SEPARATED');
++    assert.equal(editor.read(),shifted);
++  });
++  const cancelled=ok(editor.cancel(shifted));
++  reject('cancelled ornament',()=>{
++    assert.throws(()=>x.read(),/STALE_ORNAMENT/);
++    assert.throws(()=>open(a,z,{session:editor,state:cancelled}),/NO_ORNAMENT_PLAN/);
++  });
++  const circle=ok(editor.preview(cancelled,{style:'circle'}));
++  reject('no arc reduced to a chord',()=>assert.throws(()=>open(a,z,{session:editor,state:circle}),/WAIT_ARC_BOUNDARY/));
++  const tilted=ok(editor.preview(circle,{style:'rect',deltas:box.map(()=>[0,0,.001])}));
++  const out=open(a,z,{session:editor,state:tilted});
++  reject('ornament leaves support plane',()=>wait(out.preview(out.read(),{}),'WAIT_UNSUPPORTED_PROPOSAL'));
++  return {state,gap};
++}
++
++let rows=0;
++for(const seed of [11,17,23]) for(const lod of ['macro','detail']) {
++  const root=createMemberBridge({seed,districtCount:2,lod});
++  try {
++    const ids=root.buildingIds;
++    assert.deepEqual(ids,['nw_01','ne_01']);
++    const baseline=ids.map(id=>root.readBuffers(id));
++    for(const [i,id] of ids.entries()) {
++      const c=context(root,id), before=baseline[i];
++      const regenerated=generateBuilding(planDistrict(seed,2).lots[i],seed);
++      const {state,gap}=lod==='macro'?macro(c):detail(c);
++      const report=state.pending??state.diagnostic;
++      joint('independent generation, world transform and both active triangle fans',()=>{
++        const world=verify(state.from,before.arrays,regenerated);
++        verify(state.to,before.arrays,regenerated);
++        if(!i) assert.deepEqual(regenerated.parts,generateBuilding(planDistrict(seed,1).lots[0],seed).parts);
++        for(const [k,pts] of Object.entries(report.local)) assert.deepEqual(report.world[k],pts.map(world));
++        for(const [j,[a,b]] of report.pairs.entries()) {
++          assert.equal(report.before.endpoint.residuals[j],dist(report.local.input[a],report.local.target[b]));
++        }
++        if(lod==='macro') {
++          for(const [key,name] of [['source',lintel],['target',first]]) {
++            const part=regenerated.parts.find(p=>p.id===id+name);
++            assert.deepEqual(gap.local[key],part.poly.map(([x,y])=>[x,y,part.z[1]]));
++          }
++        }
++      });
++      joint('untouched record, seven buffers per lot and unselected peer',()=>{
++        assert.equal(root.getRecord(id),c.r);
++        assert.deepEqual(c.r.building.parts,regenerated.parts);
++        assert.equal(Object.keys(before.arrays).length,7);
++        assert.equal(root.getColorVersion(id),0);
++        assert.deepEqual(ids.map(lot=>root.readBuffers(lot)),baseline);
++      });
++      const hashes=ids.map(lot=>root.readBuffers(lot).hashes);
++      console.log('MATRIX',JSON.stringify({seed,id,lod,active:root.listMembers(id).length,
++        state,gap,ids,before:baseline.map(b=>b.hashes),after:hashes}));
++      rows++;
++    }
++  } finally { root.dispose(); }
++}
++
++const preview=createPreview(), recipe=plannedRecipe(11,2).json;
++const {bridge:b,recipe:{lotId:id}}=preview.load(recipe,'all');
++const {r,src,l,ls,pick,open}=context(b,id), a=pick(top,2), z=pick(bottom,0);
++const tool=open(a,z), active=ok(tool.preview(tool.read(),{}));
++joint('PREVIEW all LOD and actual cancellation',()=>{
++  assert.equal(ok(tool.cancel(active)).pending,null);
++  assert.equal(tool.preview(active,{}).reason,'STALE_VERSION');
++});
++reject('same member or missing peer',()=>{
++  assert.throws(()=>open(a,{...a,edge:1}),/SAME_MEMBER/);
++  assert.throws(()=>open(a),/INVALID_EDGE_SELECTION/);
++});
++reject('invalid edge and hidden extra fields',()=>{
++  for(const edge of [-1,4,.5,NaN,'2',undefined]) assert.throws(()=>open({...a,edge},z),/INVALID_EDGE_SELECTION/);
++  assert.throws(()=>open(a,{...z,role:'frame'}),/INVALID_EDGE_SELECTION/);
++});
++reject('copied key, mismatched address and wrong role',()=>{
++  assert.throws(()=>open(structuredClone(a),z),/FOREIGN_KEY/);
++  assert.throws(()=>open(a,{...z,locator:{...z.locator,address:a.locator.address}}),/FOREIGN_KEY/);
++  assert.throws(()=>open(a,pick('/gf/front/glass0',2)),/UNSUPPORTED_ORNAMENT/);
++});
++reject('fake bridge, layout and record',()=>{
++  assert.throws(()=>openSeam({...b},id,r,a,z,l,ls),/EXPECTED_CURRENT_BRIDGE/);
++  assert.throws(()=>openSeam(b,id,r,a,z,{...l},ls),/FOREIGN_LAYOUT/);
++  assert.throws(()=>openSeam(b,id,{...r},a,z,l,ls),/FOREIGN_RECORD/);
++});
++const peer=createMemberBridge({seed:11,districtCount:2,lod:'all'});
++try {
++  const p=context(peer,id), other=context(peer,peer.buildingIds[1]);
++  reject('peer bridge and cross-building target',()=>{
++    assert.throws(()=>open(a,p.pick(bottom,0)),/FOREIGN_KEY/);
++    assert.throws(()=>p.open(p.pick(top,2),other.pick(bottom,0)),/FOREIGN_KEY/);
++    assert.throws(()=>openSeam(b,id,r,a,z,p.l,p.ls),/FOREIGN_LAYOUT/);
++  });
++} finally { peer.dispose(); }
++const h=b.getHost(id), detailBridge=b.previewCurrent(id,r,'detail'), child=context(detailBridge,id);
++const dt=child.open(child.pick(trim,2),child.pick(left,2));
++reject('hidden LOD and borrowed locator',()=>{
++  assert.throws(()=>child.pick(top,2),/HIDDEN_MEMBER/);
++  assert.throws(()=>child.open(child.pick(left,2),z),/FOREIGN_KEY/);
++});
++detailBridge.dispose();
++reject('disposed child',()=>assert.throws(()=>dt.read(),/STALE_SOURCE/));
++const view=h.preview(r,src.resolve(pick(trim,2).locator).sourcePart);
++const display=b.consumeDisplay(view);
++reject('replacement view cannot bind source',()=>assert.throws(()=>openSeam(display,display.buildingIds[0],r,a,z,l,ls),/HOST_CURRENT/));
++const row=ok(l.preview(ls,{bayCount:5}));
++reject('pending layout',()=>{
++  assert.throws(()=>tool.read(),/STALE_LAYOUT/);
++  assert.throws(()=>openSeam(b,id,r,a,z,l,row),/PENDING_LAYOUT/);
++});
++const back=ok(l.cancel(row)), next=openSeam(b,id,r,a,z,l,back);
++reject('layout returns to same values',()=>{
++  assert.equal(ls.plan,back.plan);
++  assert.throws(()=>tool.lines(active),/STALE_LAYOUT/);
++  assert.throws(()=>openSeam(b,id,r,a,z,l,{...back}),/STALE_LAYOUT/);
++});
++const prev=ok(next.preview(next.read(),{})), higher=h.edit({mode:'fixed_floors_floor_h',groundH:8});
++const hi=context(b.previewCurrent(id,higher),id), ht=hi.open(hi.pick(top,2),hi.pick(bottom,0));
++joint('new genuine generation reselected',()=>{
++  const changed=ok(ht.preview(ht.read(),{}));
++  assert.notEqual(changed.from.local[0][1],prev.from.local[0][1]);
++});
++reject('superseded host generation',()=>{
++  for(const key of ['read','lines','preview','cancel']) assert.throws(()=>next[key](prev,{}),/STALE_SOURCE/);
++});
++const again=h.edit(null), fresh=context(b.previewCurrent(id,again),id);
++const rebound=fresh.open(fresh.pick(top,2),fresh.pick(bottom,0));
++reject('same geometry ABA',()=>{
++  assert.equal(again.geomRev,r.geomRev);
++  assert.notEqual(again.objectRev,r.objectRev);
++  assert.throws(()=>fresh.open(a,z),/FOREIGN_KEY/);
++  assert.throws(()=>ht.read(),/STALE_SOURCE/);
++  assert.equal(rebound.preview(prev,{}).reason,'STALE_VERSION');
++});
++preview.load(recipe);
++reject('preview reloaded',()=>assert.throws(()=>rebound.read(),/STALE_SOURCE/));
++preview.dispose();
++const counts=Object.fromEntries([...cases].map(([k,v])=>[k,v.size]));
++for(const [key,min] of Object.entries({'580+':8,'580-':12,'joint+':6,'joint-':8})) assert.ok(counts[key]>=min);
++assert.equal(rows,12);
++console.log(JSON.stringify({status:'PASS',node:process.version,three:REVISION,counts,rows,
++  topology:'WAIT',writeback:'WAIT',gpu:'WAIT',screen:'WAIT'}));

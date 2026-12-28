@@ -52,6 +52,8 @@
 
 | [ORNAMENT-PLAN-1](ORNAMENT-PLAN-1/GUIDE.md) | LAYOUT-EDIT e0772e7d | a5fce9734d0dcbfbe28141cf295e5a861d74c38d | 578/579/581 PLAN_ONLY，107项根验、seed73/79真实招牌/饰框、7项CPU线层和释放，双楼七缓冲不动；写回/580/GPU/生产WAIT |
 
+| [SEAM-PLAN-1](SEAM-PLAN-1/GUIDE.md) | ORNAMENT-PLAN a5fce973 | b636c68dfae332e889c43d84bde83a1f0163923c | VW-580 PLAN_ONLY，61项根验，seed83/89两真实楼体零残差/拒绝异深/22释放，双楼七缓冲不动；拓扑/写回/GPU/生产WAIT |
+
 各包内 SHA256SUMS 为本归档实际文件的校验清单；文档提供真实复跑、边界、原结论与回退步骤。原始内部日志不公开。所有文件仅为虚构游戏通用建筑显示/编辑用途。
 
 ## 冷启动快速说明（2026-12-28 00:41）
