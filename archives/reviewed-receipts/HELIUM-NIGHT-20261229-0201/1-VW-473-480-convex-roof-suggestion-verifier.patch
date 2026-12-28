@@ -1,0 +1,593 @@
+From 6727f3d816b5d089af9015e5324e2e48eea9297f Mon Sep 17 00:00:00 2001
+From: Builder <builder@local>
+Date: Mon, 28 Dec 2026 13:01:45 +0000
+Subject: [PATCH] VW-473/474/477/478/479/480: add convex roof suggestions &
+ VW-479/480 verifier
+
+---
+ .../convexRoofSuggestion.mjs                  | 373 ++++++++++++++++++
+ .../test_vw473_roof_suggestion.mjs            | 192 +++++++++
+ 2 files changed, 565 insertions(+)
+ create mode 100644 research/vw_473_roof_suggestion/convexRoofSuggestion.mjs
+ create mode 100644 research/vw_473_roof_suggestion/test_vw473_roof_suggestion.mjs
+
+diff --git a/research/vw_473_roof_suggestion/convexRoofSuggestion.mjs b/research/vw_473_roof_suggestion/convexRoofSuggestion.mjs
+new file mode 100644
+index 0000000..97a76cc
+--- /dev/null
++++ b/research/vw_473_roof_suggestion/convexRoofSuggestion.mjs
+@@ -0,0 +1,373 @@
++// VW-473/474/477/478/479/480: Closed coplanar convex wall-outline -> adjustable roof suggestions.
++// Reuses VW-174 extractWallWorldSegment for live ManualPartTransactionPort wall edges.
++// Honest WAIT_INPUT boundaries: concave, non-closed, and multi-ring outlines.
++// Historical VW-479 fix: longitudinal ridge for non-square rectangles + real vertex-derived SHA-256 hash.
++// Historical VW-480 fix: independent face union, duplicate-triangle, source-ID uniqueness, and normal checks.
++import crypto from 'node:crypto';
++import { extractWallWorldSegment } from '../vw_174_contextual/relationEntry.mjs';
++
++const EPS = 1e-5;
++
++function dist2(a, b) {
++  return Math.hypot(a[0] - b[0], a[1] - b[1]);
++}
++
++function cross2(o, a, b) {
++  return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
++}
++
++function signedAreaXZ(poly) {
++  let s = 0;
++  for (let i = 0; i < poly.length; i++) {
++    const a = poly[i];
++    const b = poly[(i + 1) % poly.length];
++    s += a[0] * b[1] - b[0] * a[1];
++  }
++  return s * 0.5;
++}
++
++function triNormal(a, b, c) {
++  const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
++  const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
++  const nx = uy * vz - uz * vy;
++  const ny = uz * vx - ux * vz;
++  const nz = ux * vy - uy * vx;
++  const len = Math.hypot(nx, ny, nz);
++  if (len <= 1e-12) return [0, 0, 0];
++  return [nx / len, ny / len, nz / len];
++}
++
++function triAreaXZ(a, b, c) {
++  return Math.abs((b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2])) * 0.5;
++}
++
++export function computeFaceGeomHash(face) {
++  const quant = (n) => Math.round(n * 1e5);
++  const verts = face.vertices.map((v) => `${quant(v[0])},${quant(v[1])},${quant(v[2])}`).join('|');
++  return crypto.createHash('sha256').update(verts).digest('hex');
++}
++
++export function computeRoofStateHash(faces) {
++  const hashes = faces.map((f) => computeFaceGeomHash(f)).sort().join(';');
++  return crypto.createHash('sha256').update(hashes).digest('hex');
++}
++
++function checkPolygonConvexAndCCW(poly) {
++  if (poly.length < 3) return { ok: false, reason: 'DEGENERATE_OUTLINE' };
++  const area = signedAreaXZ(poly);
++  if (Math.abs(area) <= EPS) return { ok: false, reason: 'ZERO_AREA_OUTLINE' };
++  const ccw = area > 0 ? poly.slice() : poly.slice().reverse();
++  for (let i = 0; i < ccw.length; i++) {
++    const a = ccw[i];
++    const b = ccw[(i + 1) % ccw.length];
++    const c = ccw[(i + 2) % ccw.length];
++    if (cross2(a, b, c) < -EPS) {
++      return { ok: false, reason: 'CONCAVE_OUTLINE_UNSUPPORTED', ccw };
++    }
++  }
++  return { ok: true, ccw, area: Math.abs(area) };
++}
++
++function isAxisAlignedRect(ccw) {
++  if (ccw.length !== 4) return null;
++  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
++  for (const [x, z] of ccw) {
++    if (x < minX) minX = x;
++    if (x > maxX) maxX = x;
++    if (z < minZ) minZ = z;
++    if (z > maxZ) maxZ = z;
++  }
++  const boxArea = (maxX - minX) * (maxZ - minZ);
++  const polyArea = Math.abs(signedAreaXZ(ccw));
++  if (Math.abs(boxArea - polyArea) <= 1e-3 * Math.max(1, boxArea)) {
++    return { minX, maxX, minZ, maxZ, width: maxX - minX, depth: maxZ - minZ };
++  }
++  return null;
++}
++
++function ensureUpwardWinding(a, b, c) {
++  const n = triNormal(a, b, c);
++  return n[1] >= 0 ? [a, b, c] : [a, c, b];
++}
++
++/**
++ * Suggest an adjustable hip/ridge roof from a closed coplanar convex outline (XZ polygon).
++ * Multi-ring (holes), concave, or non-closed outlines explicitly return WAIT_INPUT.
++ */
++export function suggestConvexRoof(outlineSpec, opts = {}) {
++  if (!outlineSpec || typeof outlineSpec !== 'object') throw new Error('INVALID_OUTLINE_SPEC');
++  if (Array.isArray(outlineSpec.holes) && outlineSpec.holes.length > 0) {
++    return Object.freeze({ status: 'WAIT_INPUT', reason: 'MULTI_RING_UNSUPPORTED', faces: Object.freeze([]) });
++  }
++  if (Array.isArray(outlineSpec.rings) && outlineSpec.rings.length > 1) {
++    return Object.freeze({ status: 'WAIT_INPUT', reason: 'MULTI_RING_UNSUPPORTED', faces: Object.freeze([]) });
++  }
++  const pts = outlineSpec.points;
++  const eaveY = outlineSpec.eaveY ?? 3.0;
++  const slope = opts.slope ?? 0.5;
++  const overhangM = opts.overhangM ?? 0.0;
++  if (typeof eaveY !== 'number' || !Number.isFinite(eaveY)) throw new Error('INVALID_EAVE_Y');
++  if (typeof slope !== 'number' || !Number.isFinite(slope) || slope <= 0 || slope > 3.0) {
++    throw new Error('INVALID_ROOF_SLOPE');
++  }
++  if (typeof overhangM !== 'number' || !Number.isFinite(overhangM) || overhangM < 0) {
++    throw new Error('INVALID_OVERHANG');
++  }
++  if (!Array.isArray(pts) || pts.length < 3) {
++    throw new Error('INVALID_OUTLINE_POINTS');
++  }
++  for (let i = 0; i < pts.length; i++) {
++    const p = pts[i];
++    if (!Array.isArray(p) || p.length !== 2 || !Number.isFinite(p[0]) || !Number.isFinite(p[1])) {
++      throw new Error(`INVALID_OUTLINE_VERTEX:${i}`);
++    }
++  }
++  if (outlineSpec.closed === false) {
++    return Object.freeze({ status: 'WAIT_INPUT', reason: 'NON_CLOSED_OUTLINE', faces: Object.freeze([]) });
++  }
++
++  const conv = checkPolygonConvexAndCCW(pts);
++  if (!conv.ok) {
++    if (conv.reason === 'CONCAVE_OUTLINE_UNSUPPORTED') {
++      return Object.freeze({ status: 'WAIT_INPUT', reason: conv.reason, faces: Object.freeze([]) });
++    }
++    throw new Error(conv.reason);
++  }
++
++  const ccw = conv.ccw;
++  const rect = isAxisAlignedRect(ccw);
++  const rawFaces = [];
++  let ridgeKind = 'hip_apex';
++  let ridgePoints = [];
++
++  if (rect) {
++    const x0 = rect.minX - overhangM, x1 = rect.maxX + overhangM;
++    const z0 = rect.minZ - overhangM, z1 = rect.maxZ + overhangM;
++    const w = x1 - x0;
++    const d = z1 - z0;
++    const c00 = [x0, eaveY, z0];
++    const c10 = [x1, eaveY, z0];
++    const c11 = [x1, eaveY, z1];
++    const c01 = [x0, eaveY, z1];
++
++    if (Math.abs(w - d) <= 1e-4) {
++      // Square pyramid: single true apex at center
++      const apex = [(x0 + x1) * 0.5, eaveY + (w * 0.5) * slope, (z0 + z1) * 0.5];
++      ridgeKind = 'pyramid_apex';
++      ridgePoints = [apex];
++      const tris = [
++        [c00, c10, apex],
++        [c10, c11, apex],
++        [c11, c01, apex],
++        [c01, c00, apex],
++      ];
++      tris.forEach((v, idx) => rawFaces.push({ id: `roof_f${idx + 1}`, vertices: ensureUpwardWinding(...v) }));
++    } else if (d > w) {
++      // Longitudinal ridge along Z axis (fixes historical VW-479 6x12 single-point collapse!)
++      const halfShort = w * 0.5;
++      const ridgeY = eaveY + halfShort * slope;
++      const midX = (x0 + x1) * 0.5;
++      const r0 = [midX, ridgeY, z0 + halfShort];
++      const r1 = [midX, ridgeY, z1 - halfShort];
++      ridgeKind = 'longitudinal_ridge_z';
++      ridgePoints = [r0, r1];
++      const tris = [
++        [c00, c10, r0],          // south hip
++        [c10, c11, r1],          // east slope tri 1
++        [c10, r1, r0],           // east slope tri 2
++        [c11, c01, r1],          // north hip
++        [c01, c00, r0],          // west slope tri 1
++        [c01, r0, r1],           // west slope tri 2
++      ];
++      tris.forEach((v, idx) => rawFaces.push({ id: `roof_f${idx + 1}`, vertices: ensureUpwardWinding(...v) }));
++    } else {
++      // Longitudinal ridge along X axis
++      const halfShort = d * 0.5;
++      const ridgeY = eaveY + halfShort * slope;
++      const midZ = (z0 + z1) * 0.5;
++      const r0 = [x0 + halfShort, ridgeY, midZ];
++      const r1 = [x1 - halfShort, ridgeY, midZ];
++      ridgeKind = 'longitudinal_ridge_x';
++      ridgePoints = [r0, r1];
++      const tris = [
++        [c00, c01, r0],          // west hip
++        [c00, r0, r1],           // south slope tri 1
++        [c00, r1, c10],          // south slope tri 2
++        [c10, r1, c11],          // east hip
++        [c11, r1, r0],           // north slope tri 1
++        [c11, r0, c01],          // north slope tri 2
++      ];
++      tris.forEach((v, idx) => rawFaces.push({ id: `roof_f${idx + 1}`, vertices: ensureUpwardWinding(...v) }));
++    }
++  } else {
++    // General convex polygon fan from centroid elevated proportionally to inradius estimate
++    let cx = 0, cz = 0;
++    for (const [x, z] of ccw) { cx += x; cz += z; }
++    cx /= ccw.length; cz /= ccw.length;
++    let minEdgeDist = Infinity;
++    for (let i = 0; i < ccw.length; i++) {
++      const a = ccw[i], b = ccw[(i + 1) % ccw.length];
++      const ex = b[0] - a[0], ez = b[1] - a[1];
++      const el = Math.hypot(ex, ez);
++      if (el > 1e-9) {
++        const d = Math.abs((cx - a[0]) * ez - (cz - a[1]) * ex) / el;
++        if (d < minEdgeDist) minEdgeDist = d;
++      }
++    }
++    const apex = [cx, eaveY + minEdgeDist * slope, cz];
++    ridgePoints = [apex];
++    for (let i = 0; i < ccw.length; i++) {
++      const a = [ccw[i][0], eaveY, ccw[i][1]];
++      const b = [ccw[(i + 1) % ccw.length][0], eaveY, ccw[(i + 1) % ccw.length][1]];
++      rawFaces.push({ id: `roof_f${i + 1}`, vertices: ensureUpwardWinding(a, b, apex) });
++    }
++  }
++
++  const faces = rawFaces.map((f) => {
++    const normal = triNormal(...f.vertices);
++    const geom_hash = computeFaceGeomHash(f);
++    return Object.freeze({
++      id: f.id,
++      vertices: Object.freeze(f.vertices.map((v) => Object.freeze(v))),
++      normal: Object.freeze(normal),
++      areaXZ: Number(triAreaXZ(...f.vertices).toFixed(6)),
++      geom_hash,
++    });
++  });
++
++  const expectedFootprintArea = rect
++    ? (rect.width + 2 * overhangM) * (rect.depth + 2 * overhangM)
++    : conv.area;
++
++  return Object.freeze({
++    status: 'OK',
++    ridgeKind,
++    ridgePoints: Object.freeze(ridgePoints.map((p) => Object.freeze(p))),
++    slope,
++    eaveY,
++    overhangM,
++    expectedFootprintArea: Number(expectedFootprintArea.toFixed(6)),
++    sourceWallIds: Object.freeze(outlineSpec.sourceWallIds ? [...outlineSpec.sourceWallIds] : []),
++    state_hash: computeRoofStateHash(faces),
++    faces: Object.freeze(faces),
++  });
++}
++
++/**
++ * Extract closed coplanar wall outline from live ManualPartTransactionPort wall records
++ * and compute an adjustable roof suggestion without mutating any walls.
++ */
++export function suggestConvexRoofFromWalls(board, wallIds, opts = {}) {
++  if (!board || typeof board.get !== 'function') throw new Error('INVALID_BOARD_PORT');
++  if (!Array.isArray(wallIds) || wallIds.length < 3) {
++    return Object.freeze({ status: 'WAIT_INPUT', reason: 'NON_CLOSED_OUTLINE', faces: Object.freeze([]) });
++  }
++  const segs = wallIds.map((id) => extractWallWorldSegment(board.get(id)));
++  const eaveY = segs[0].topY;
++  for (const s of segs) {
++    if (Math.abs(s.topY - eaveY) > (opts.coplanarTolM ?? 0.02)) {
++      return Object.freeze({
++        status: 'WAIT_INPUT',
++        reason: 'NON_COPLANAR_WALL_TOPS',
++        wallId: s.id,
++        expectedTopY: eaveY,
++        gotTopY: s.topY,
++        faces: Object.freeze([]),
++      });
++    }
++  }
++  // Chain endpoints into a closed loop
++  const tol = opts.closeTolM ?? 0.25;
++  const remaining = segs.slice(1);
++  const loop = [segs[0].p0, segs[0].p1];
++  while (remaining.length > 0) {
++    const tail = loop[loop.length - 1];
++    let foundIdx = -1;
++    let nextPt = null;
++    for (let i = 0; i < remaining.length; i++) {
++      const s = remaining[i];
++      if (dist2(tail, s.p0) <= tol) { foundIdx = i; nextPt = s.p1; break; }
++      if (dist2(tail, s.p1) <= tol) { foundIdx = i; nextPt = s.p0; break; }
++    }
++    if (foundIdx === -1) {
++      return Object.freeze({ status: 'WAIT_INPUT', reason: 'NON_CLOSED_OUTLINE', faces: Object.freeze([]) });
++    }
++    remaining.splice(foundIdx, 1);
++    if (remaining.length > 0) loop.push(nextPt);
++    else if (dist2(nextPt, loop[0]) > tol) {
++      return Object.freeze({ status: 'WAIT_INPUT', reason: 'NON_CLOSED_OUTLINE', faces: Object.freeze([]) });
++    }
++  }
++
++  return suggestConvexRoof(
++    { points: loop, eaveY, closed: true, sourceWallIds: wallIds },
++    opts,
++  );
++}
++
++/**
++ * Independent verifier catching historical VW-479 (tampered/stale geom_hash & state_hash)
++ * and VW-480 (duplicate equal-area triangles & duplicate face IDs).
++ */
++export function verifyRoofGeometry(roof) {
++  const issues = [];
++  if (!roof || roof.status !== 'OK' || !Array.isArray(roof.faces) || roof.faces.length < 3) {
++    return Object.freeze({ valid: false, issues: Object.freeze(['INVALID_ROOF_OBJECT']) });
++  }
++
++  const seenIds = new Set();
++  const seenTriKeys = new Set();
++  let sumAreaXZ = 0;
++
++  for (const face of roof.faces) {
++    if (!face || !Array.isArray(face.vertices) || face.vertices.length !== 3) {
++      issues.push(`INVALID_FACE_VERTICES:${face?.id}`);
++      continue;
++    }
++    if (seenIds.has(face.id)) {
++      issues.push(`DUPLICATE_FACE_ID:${face.id}`);
++    }
++    seenIds.add(face.id);
++
++    const n = triNormal(...face.vertices);
++    if (!Number.isFinite(n[1]) || n[1] <= 1e-4) {
++      issues.push(`NON_UPWARD_NORMAL:${face.id}`);
++    }
++
++    const actualHash = computeFaceGeomHash(face);
++    if (face.geom_hash !== actualHash) {
++      issues.push(`HASH_MISMATCH:${face.id}`);
++    }
++
++    const triKey = face.vertices
++      .map((v) => `${Math.round(v[0] * 1e4)},${Math.round(v[1] * 1e4)},${Math.round(v[2] * 1e4)}`)
++      .sort()
++      .join('|');
++    if (seenTriKeys.has(triKey)) {
++      issues.push(`DUPLICATE_TRIANGLE:${face.id}`);
++    }
++    seenTriKeys.add(triKey);
++
++    const area = triAreaXZ(...face.vertices);
++    if (area <= EPS) {
++      issues.push(`DEGENERATE_TRIANGLE:${face.id}`);
++    }
++    sumAreaXZ += area;
++  }
++
++  const actualStateHash = computeRoofStateHash(roof.faces);
++  if (roof.state_hash !== actualStateHash) {
++    issues.push('STATE_HASH_MISMATCH');
++  }
++
++  if (Math.abs(sumAreaXZ - roof.expectedFootprintArea) > 1e-2 * Math.max(1, roof.expectedFootprintArea)) {
++    issues.push(`FOOTPRINT_AREA_MISMATCH:sum=${sumAreaXZ.toFixed(4)} expected=${roof.expectedFootprintArea}`);
++  }
++
++  return Object.freeze({
++    valid: issues.length === 0,
++    actualStateHash,
++    sumAreaXZ: Number(sumAreaXZ.toFixed(6)),
++    issues: Object.freeze(issues),
++  });
++}
+diff --git a/research/vw_473_roof_suggestion/test_vw473_roof_suggestion.mjs b/research/vw_473_roof_suggestion/test_vw473_roof_suggestion.mjs
+new file mode 100644
+index 0000000..bac1727
+--- /dev/null
++++ b/research/vw_473_roof_suggestion/test_vw473_roof_suggestion.mjs
+@@ -0,0 +1,192 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { ManualPartTransactionPort } from '../vw_636/manualPartTransaction.mjs';
++import {
++  suggestConvexRoof,
++  suggestConvexRoofFromWalls,
++  verifyRoofGeometry,
++  computeFaceGeomHash,
++} from './convexRoofSuggestion.mjs';
++
++const t0 = performance.now();
++const results = [];
++
++function runCase(kind, id, fn) {
++  const s = performance.now();
++  fn();
++  results.push({ kind, id, pass: true, ms: Number((performance.now() - s).toFixed(3)) });
++}
++
++function makeClosedRectBoard(w = 6, d = 12, h = 3.2) {
++  const b = new ManualPartTransactionPort('manual');
++  const hw = w * 0.5, hd = d * 0.5;
++  b.create({ id: 'manual/ws', role: 'concrete', color: 0xc2b280, widthM: w, depthM: 0.3, height: h, baseY: 0, origin: [0, -hd], yawRad: 0 });
++  b.create({ id: 'manual/we', role: 'concrete', color: 0xc2b280, widthM: d, depthM: 0.3, height: h, baseY: 0, origin: [hw, 0], yawRad: Math.PI / 2 });
++  b.create({ id: 'manual/wn', role: 'concrete', color: 0xc2b280, widthM: w, depthM: 0.3, height: h, baseY: 0, origin: [0, hd], yawRad: 0 });
++  b.create({ id: 'manual/ww', role: 'concrete', color: 0xc2b280, widthM: d, depthM: 0.3, height: h, baseY: 0, origin: [-hw, 0], yawRad: Math.PI / 2 });
++  return b;
++}
++
++// --- 8 POSITIVE CASES ---
++runCase('POS', 'E-P1-6x12-longitudinal-ridge-fixes-vw479', () => {
++  const b = makeClosedRectBoard(6, 12, 3.2);
++  const roof = suggestConvexRoofFromWalls(b, ['manual/ws', 'manual/we', 'manual/wn', 'manual/ww'], { slope: 0.5 });
++  assert.equal(roof.status, 'OK');
++  assert.equal(roof.ridgeKind, 'longitudinal_ridge_z');
++  assert.equal(roof.ridgePoints.length, 2);
++  assert.ok(Math.abs(roof.ridgePoints[1][2] - roof.ridgePoints[0][2] - 6) < 1e-4);
++  assert.equal(verifyRoofGeometry(roof).valid, true);
++});
++
++runCase('POS', 'E-P2-square-pyramid-roof', () => {
++  const roof = suggestConvexRoof({ points: [[0, 0], [6, 0], [6, 6], [0, 6]], eaveY: 3.0 }, { slope: 0.6 });
++  assert.equal(roof.status, 'OK');
++  assert.equal(roof.ridgeKind, 'pyramid_apex');
++  assert.equal(roof.faces.length, 4);
++  assert.equal(verifyRoofGeometry(roof).valid, true);
++});
++
++runCase('POS', 'E-P3-slope-change-05-to-08-updates-real-hash', () => {
++  const r1 = suggestConvexRoof({ points: [[0, 0], [6, 0], [6, 12], [0, 12]], eaveY: 3.0 }, { slope: 0.5 });
++  const r2 = suggestConvexRoof({ points: [[0, 0], [6, 0], [6, 12], [0, 12]], eaveY: 3.0 }, { slope: 0.8 });
++  assert.notEqual(r1.state_hash, r2.state_hash);
++  assert.notEqual(r1.faces[0].geom_hash, r2.faces[0].geom_hash);
++  assert.ok(r2.ridgePoints[0][1] > r1.ridgePoints[0][1]);
++  assert.equal(verifyRoofGeometry(r2).valid, true);
++});
++
++runCase('POS', 'E-P4-pentagon-convex-outline', () => {
++  const pts = [0, 1, 2, 3, 4].map((i) => [Math.cos((i * 2 * Math.PI) / 5) * 4, Math.sin((i * 2 * Math.PI) / 5) * 4]);
++  const roof = suggestConvexRoof({ points: pts, eaveY: 3.0 }, { slope: 0.5 });
++  assert.equal(roof.status, 'OK');
++  assert.equal(roof.faces.length, 5);
++  assert.equal(verifyRoofGeometry(roof).valid, true);
++});
++
++runCase('POS', 'E-P5-wide-rect-ridge-along-x', () => {
++  const roof = suggestConvexRoof({ points: [[0, 0], [12, 0], [12, 6], [0, 6]], eaveY: 3.0 }, { slope: 0.5 });
++  assert.equal(roof.ridgeKind, 'longitudinal_ridge_x');
++  assert.equal(verifyRoofGeometry(roof).valid, true);
++});
++
++runCase('POS', 'E-P6-overhang-expands-footprint-cleanly', () => {
++  const roof = suggestConvexRoof({ points: [[0, 0], [6, 0], [6, 8], [0, 8]], eaveY: 3.0 }, { slope: 0.5, overhangM: 0.4 });
++  assert.ok(Math.abs(roof.expectedFootprintArea - 6.8 * 8.8) < 1e-4);
++  assert.equal(verifyRoofGeometry(roof).valid, true);
++});
++
++runCase('POS', 'E-P7-walls-untouched-after-suggestion', () => {
++  const b = makeClosedRectBoard(6, 12, 3.2);
++  const revBefore = b.revision;
++  const roof = suggestConvexRoofFromWalls(b, ['manual/ws', 'manual/we', 'manual/wn', 'manual/ww'], { slope: 0.5 });
++  assert.equal(b.revision, revBefore);
++  assert.deepEqual(roof.sourceWallIds, ['manual/ws', 'manual/we', 'manual/wn', 'manual/ww']);
++});
++
++runCase('POS', 'E-P8-cw-input-normalized-to-ccw-upward-normals', () => {
++  const cw = [[0, 0], [0, 6], [6, 6], [6, 0]];
++  const roof = suggestConvexRoof({ points: cw, eaveY: 3.0 }, { slope: 0.5 });
++  assert.equal(verifyRoofGeometry(roof).valid, true);
++  for (const f of roof.faces) assert.ok(f.normal[1] > 0);
++});
++
++// --- 12 NEGATIVE CASES ---
++runCase('NEG', 'E-N1-vw479-tampered-stale-face-hash-caught', () => {
++  const r1 = suggestConvexRoof({ points: [[0, 0], [6, 0], [6, 12], [0, 12]], eaveY: 3.0 }, { slope: 0.5 });
++  const r2 = suggestConvexRoof({ points: [[0, 0], [6, 0], [6, 12], [0, 12]], eaveY: 3.0 }, { slope: 0.8 });
++  const tampered = {
++    ...r2,
++    state_hash: r1.state_hash,
++    faces: r2.faces.map((f, i) => (i === 0 ? { ...f, geom_hash: r1.faces[0].geom_hash } : f)),
++  };
++  const v = verifyRoofGeometry(tampered);
++  assert.equal(v.valid, false);
++  assert.ok(v.issues.some((x) => x.startsWith('HASH_MISMATCH')));
++  assert.ok(v.issues.includes('STATE_HASH_MISMATCH'));
++});
++
++runCase('NEG', 'E-N2-vw480-duplicate-equal-area-triangle-caught', () => {
++  const r = suggestConvexRoof({ points: [[0, 0], [6, 0], [6, 12], [0, 12]], eaveY: 3.0 }, { slope: 0.5 });
++  const faces = r.faces.slice();
++  faces[5] = { ...faces[4], geom_hash: computeFaceGeomHash(faces[4]) };
++  const tampered = { ...r, faces };
++  const v = verifyRoofGeometry(tampered);
++  assert.equal(v.valid, false);
++  assert.ok(v.issues.some((x) => x.startsWith('DUPLICATE_FACE_ID')));
++  assert.ok(v.issues.some((x) => x.startsWith('DUPLICATE_TRIANGLE')));
++});
++
++runCase('NEG', 'E-N3-concave-l-shape-returns-wait-input', () => {
++  const lShape = [[0, 0], [6, 0], [6, 3], [3, 3], [3, 6], [0, 6]];
++  const out = suggestConvexRoof({ points: lShape, eaveY: 3.0 }, { slope: 0.5 });
++  assert.equal(out.status, 'WAIT_INPUT');
++  assert.equal(out.reason, 'CONCAVE_OUTLINE_UNSUPPORTED');
++});
++
++runCase('NEG', 'E-N4-non-closed-outline-returns-wait-input', () => {
++  const out = suggestConvexRoof({ points: [[0, 0], [6, 0], [6, 6]], closed: false, eaveY: 3.0 });
++  assert.equal(out.status, 'WAIT_INPUT');
++  assert.equal(out.reason, 'NON_CLOSED_OUTLINE');
++});
++
++runCase('NEG', 'E-N5-multi-ring-hole-returns-wait-input', () => {
++  const out = suggestConvexRoof({
++    points: [[0, 0], [10, 0], [10, 10], [0, 10]],
++    holes: [[[3, 3], [7, 3], [7, 7], [3, 7]]],
++    eaveY: 3.0,
++  });
++  assert.equal(out.status, 'WAIT_INPUT');
++  assert.equal(out.reason, 'MULTI_RING_UNSUPPORTED');
++});
++
++runCase('NEG', 'E-N6-non-coplanar-wall-tops-returns-wait-input', () => {
++  const b = makeClosedRectBoard(6, 12, 3.2);
++  b.resize('manual/wn', { axis: 'y', deltaM: 1.0, anchor: 'min' });
++  const out = suggestConvexRoofFromWalls(b, ['manual/ws', 'manual/we', 'manual/wn', 'manual/ww']);
++  assert.equal(out.status, 'WAIT_INPUT');
++  assert.equal(out.reason, 'NON_COPLANAR_WALL_TOPS');
++});
++
++runCase('NEG', 'E-N7-open-wall-chain-returns-wait-input', () => {
++  const b = makeClosedRectBoard(6, 12, 3.2);
++  const out = suggestConvexRoofFromWalls(b, ['manual/ws', 'manual/we', 'manual/wn']);
++  assert.equal(out.status, 'WAIT_INPUT');
++  assert.equal(out.reason, 'NON_CLOSED_OUTLINE');
++});
++
++runCase('NEG', 'E-N8-zero-area-collinear-rejected', () => {
++  assert.throws(() => suggestConvexRoof({ points: [[0, 0], [2, 0], [4, 0]], eaveY: 3.0 }), /ZERO_AREA_OUTLINE/);
++});
++
++runCase('NEG', 'E-N9-invalid-slope-rejected', () => {
++  assert.throws(() => suggestConvexRoof({ points: [[0, 0], [4, 0], [4, 4], [0, 4]], eaveY: 3.0 }, { slope: -0.5 }), /INVALID_ROOF_SLOPE/);
++  assert.throws(() => suggestConvexRoof({ points: [[0, 0], [4, 0], [4, 4], [0, 4]], eaveY: 3.0 }, { slope: NaN }), /INVALID_ROOF_SLOPE/);
++});
++
++runCase('NEG', 'E-N10-negative-overhang-rejected', () => {
++  assert.throws(() => suggestConvexRoof({ points: [[0, 0], [4, 0], [4, 4], [0, 4]], eaveY: 3.0 }, { overhangM: -0.2 }), /INVALID_OVERHANG/);
++});
++
++runCase('NEG', 'E-N11-nan-vertex-rejected', () => {
++  assert.throws(() => suggestConvexRoof({ points: [[0, 0], [NaN, 0], [4, 4]], eaveY: 3.0 }), /INVALID_OUTLINE_VERTEX/);
++});
++
++runCase('NEG', 'E-N12-inverted-normal-caught-by-verifier', () => {
++  const r = suggestConvexRoof({ points: [[0, 0], [6, 0], [6, 6], [0, 6]], eaveY: 3.0 }, { slope: 0.5 });
++  const f0 = r.faces[0];
++  const flipped = { ...f0, vertices: [f0.vertices[0], f0.vertices[2], f0.vertices[1]] };
++  flipped.geom_hash = computeFaceGeomHash(flipped);
++  const v = verifyRoofGeometry({ ...r, faces: [flipped, ...r.faces.slice(1)] });
++  assert.equal(v.valid, false);
++  assert.ok(v.issues.some((x) => x.startsWith('NON_UPWARD_NORMAL')));
++});
++
++const pos = results.filter((r) => r.kind === 'POS').length;
++const neg = results.filter((r) => r.kind === 'NEG').length;
++console.log(JSON.stringify({
++  package: 'E-VW-473-480',
++  pass: results.length,
++  pos,
++  neg,
++  totalMs: Number((performance.now() - t0).toFixed(3)),
++}));
+-- 
+2.39.5
+

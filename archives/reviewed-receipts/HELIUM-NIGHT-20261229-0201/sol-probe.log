@@ -1,0 +1,26 @@
+(node:7) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./creative-lookdev-joint-1/checkout/tools/vw138_three_loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+three "180"
+lighting existing-v-new {"key":"neutral_clear_day","oldDir":[0.5607856502510358,0.7009820628137946,0.4406172966258138],"newDir":[0.43929896105918576,0.7009983421408813,0.5617986713477134],"sunError":0.171592370154687,"oldColor":[2,1.92,1.76],"newColor":[2.1,1.9175071687620933,1.6292266584565567],"castShadow":false,"shadowActual":[512,512],"shadowClaim":1024,"shadowBasis":{"u":[0.7877564439115062,0,-0.6159868383950243],"v":[-0.43180575249551495,0.7131629016681504,-0.5522159611927621],"n":[0.4392989610591857,0.7009983421408813,0.5617986713477134]}}
+lighting existing-v-new {"key":"warm_oblique_dusk","oldDir":[0.8196721966688918,0.2798880671552314,0.49980011992005596],"newDir":[0.8901749686318182,0.27979213235585565,0.35958988847450213],"sunError":0.15693807396536352,"oldColor":[2.35,1.28,0.62],"newColor":[1.65,0.6460945882699971,0.20587349895988305],"castShadow":false,"shadowActual":[512,512],"shadowClaim":1024,"shadowBasis":{"u":[0.3745491556565918,0,-0.9272070588584483],"v":[-0.2594252401334067,0.9600606036452926,-0.10479590693324314],"n":[0.8901749686318181,0.27979213235585565,0.3595898884745021]}}
+elevation semantic mismatch {"asked":15,"actual":14.542102372322695,"reportedFactor":3.7320508075688776,"actualHorizontalOverVertical":3.855024764144548}
+elevation semantic mismatch {"asked":45,"actual":43.31385665828306,"reportedFactor":1.0000000000000002,"actualHorizontalOverVertical":1.0606601717798212}
+elevation semantic mismatch {"asked":75,"actual":69.56775908160331,"reportedFactor":0.2679491924311227,"actualHorizontalOverVertical":0.3725373375009161}
+elevation semantic mismatch {"asked":90,"actual":75.96375653207352,"reportedFactor":0,"actualHorizontalOverVertical":0.25}
+no renderer claimed native mode {"presetId":"neutral_clear_day","mode":"native_gpu_shadow","isSoftwareWebGL":false,"supportsShadows":true,"silentGlobalDowngrade":false,"interiorAmbientFloor":0.28,"ghostContrast":4.923576898936545,"handleContrast":14.2285113394301,"touchpointContrast":5.233558056454562,"controlsVisible":true,"gpuPixelVerification":"WAIT_INPUT"}
+real role interface {"role":"wood","lighting":"accepted","audio":"accepted","material":"accepted"}
+real role interface {"role":"tile","lighting":"UNKNOWN_PART_ROLE:tile","audio":"INVALID_SFX_MATERIAL:tile","material":"UNKNOWN_MATERIAL_ID: tile"}
+real role interface {"role":"concrete","lighting":"accepted","audio":"accepted","material":"UNKNOWN_MATERIAL_ID: concrete"}
+real role interface {"role":"metal","lighting":"accepted","audio":"accepted","material":"accepted"}
+real role interface {"role":"glass","lighting":"accepted","audio":"accepted","material":"accepted"}
+actual material consumer {"parentId":"corner/test","sameIdentityAfterMove":"corner/test","uv1":[0.5357038974761963,1.9800000190734863,-1.264296054840088,1.9800000190734863,-1.264296054840088,0.18000000715255737,0.5357038974761963,0.18000000715255737],"uv2":[-0.4884084463119507,1.9800000190734863,-2.2884085178375244,1.9800000190734863,-2.2884085178375244,0.18000000715255737,-0.4884084463119507,0.18000000715255737],"hasStandardUV":false,"hasShaderUV":true,"feature":"grain_along_local_axis","normalMap":null,"bumpMap":null,"map":null,"roughnessMap":null,"materialType":"MeshStandardMaterial","bevel":{"ok":true,"mode":"real_micro_bevel","bevelMm":3,"subpartCost":4,"reason":"SAFE_GEOMETRIC_BEVEL","preservesOriginal":true,"mutatesStructure":false},"trianglesBefore":12,"trianglesAfterApplyingOnlyDescriptor":12}
+material axis overflow [0,0,0]
+material seed delimiter collision {"seed1":145205896,"seed2":145205896}
+real board create receipt {"recordKeys":["id","sourceId","part","generation","version"],"id":"corner/real","revision":1,"depth":1,"sourceRole":"tile"}
+feel negative counts/dims {"ok":true,"code":"LEGAL","iconToken":"check","label":"可放置","historyDelta":1,"soundEvents":1,"animEvents":1}
+feel empty fake host {"ok":true,"code":"LEGAL","iconToken":"check","label":"可放置","historyDelta":1,"soundEvents":1,"animEvents":1}
+gesture abstract history vs actual board {"claimed":{"mode":"idle","committed":true,"historyDelta":1},"actualRevision":1}
+suggestion false identity {"actualSuggest":null,"ghost":{"selectedId":"corner/nonexistent","distanceM":0.05,"reason":"ENTERED_THRESHOLD","historyDelta":0}}
+audio distinct second commit wrongly suppressed {"bogus":{"fired":false,"reason":"unavailable","count":0,"record":{"atMs":1000,"id":"wood_dull_thud","material":"wood","durationMs":123.03,"peakGain":0.16,"status":"unavailable","audibleHardware":"WAIT_INPUT"},"buildAllowed":true},"dedup":{"fired":false,"reason":"deduplicated_synthetic_click","count":0,"buildAllowed":true}}
+actual tile sound throws "INVALID_SFX_MATERIAL:tile"

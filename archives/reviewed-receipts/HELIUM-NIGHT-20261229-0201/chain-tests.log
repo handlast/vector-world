@@ -1,0 +1,1079 @@
+(node:18) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tools/vw138_three_loader.mjs", pathToFileURL("./")); register("./tools/vw138_three_loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+{
+  "task": "VW-174-179-457",
+  "passed": 20,
+  "results": [
+    {
+      "name": "pos1_extract_wall_world_segment_preserves_identity_and_geometry",
+      "status": "PASS",
+      "ms": 6.128
+    },
+    {
+      "name": "pos2_corner_walls_produce_non_binding_candidate",
+      "status": "PASS",
+      "ms": 2.09
+    },
+    {
+      "name": "pos3_player_mode_does_not_apply_aesthetic_scoring",
+      "status": "PASS",
+      "ms": 1.478
+    },
+    {
+      "name": "pos4_auto_seed_mode_ranks_closer_same_height_pair_first",
+      "status": "PASS",
+      "ms": 3.822
+    },
+    {
+      "name": "pos5_t_junction_wall_detected",
+      "status": "PASS",
+      "ms": 2.006
+    },
+    {
+      "name": "pos6_version_bumps_reflected_in_candidate_receipts",
+      "status": "PASS",
+      "ms": 1.856
+    },
+    {
+      "name": "pos7_diagonal_30deg_wall_endpoint_rotated_accurately",
+      "status": "PASS",
+      "ms": 0.286
+    },
+    {
+      "name": "pos8_different_height_overlapping_walls_marked_sameHeight_false",
+      "status": "PASS",
+      "ms": 0.804
+    },
+    {
+      "name": "neg1_distant_walls_produce_no_candidate",
+      "status": "PASS",
+      "ms": 2.794
+    },
+    {
+      "name": "neg2_vertically_disjoint_walls_produce_no_candidate",
+      "status": "PASS",
+      "ms": 0.963
+    },
+    {
+      "name": "neg3_single_wall_produces_no_pair",
+      "status": "PASS",
+      "ms": 0.592
+    },
+    {
+      "name": "neg4_empty_board_produces_empty_list",
+      "status": "PASS",
+      "ms": 0.059
+    },
+    {
+      "name": "neg5_invalid_board_port_throws",
+      "status": "PASS",
+      "ms": 0.588
+    },
+    {
+      "name": "neg6_invalid_mode_throws",
+      "status": "PASS",
+      "ms": 0.121
+    },
+    {
+      "name": "neg7_negative_max_gap_throws",
+      "status": "PASS",
+      "ms": 0.086
+    },
+    {
+      "name": "neg8_nan_max_gap_throws",
+      "status": "PASS",
+      "ms": 0.143
+    },
+    {
+      "name": "neg9_invalid_record_throws",
+      "status": "PASS",
+      "ms": 0.065
+    },
+    {
+      "name": "neg10_missing_record_id_throws",
+      "status": "PASS",
+      "ms": 0.086
+    },
+    {
+      "name": "neg11_invalid_part_geometry_throws",
+      "status": "PASS",
+      "ms": 0.087
+    },
+    {
+      "name": "neg12_non_finite_poly_throws",
+      "status": "PASS",
+      "ms": 0.133
+    }
+  ]
+}
+✔ research/vw_174_contextual/test_vw174_relation_entry.mjs (627.954759ms)
+(node:19) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tools/vw138_three_loader.mjs", pathToFileURL("./")); register("./tools/vw138_three_loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+{
+  "task": "VW-175-176",
+  "passed": 20,
+  "results": [
+    {
+      "name": "pos1_90deg_corner_detected_non_mutating",
+      "status": "PASS",
+      "ms": 9.371
+    },
+    {
+      "name": "pos2_inline_continuation_detected",
+      "status": "PASS",
+      "ms": 3.953
+    },
+    {
+      "name": "pos3_t_junction_detected",
+      "status": "PASS",
+      "ms": 6.888
+    },
+    {
+      "name": "pos4_45deg_oblique_corner_accepted",
+      "status": "PASS",
+      "ms": 1.234
+    },
+    {
+      "name": "pos5_different_thickness_uses_max_thickness_preserves_originals",
+      "status": "PASS",
+      "ms": 1.571
+    },
+    {
+      "name": "pos6_apply_joint_suggestion_commits_and_undo_reverses_cleanly",
+      "status": "PASS",
+      "ms": 1.29
+    },
+    {
+      "name": "pos7_three_wall_u_shape_produces_two_corners",
+      "status": "PASS",
+      "ms": 1.157
+    },
+    {
+      "name": "pos8_different_height_corner_clamps_joint_to_vertical_overlap",
+      "status": "PASS",
+      "ms": 0.896
+    },
+    {
+      "name": "neg1_acute_30deg_angle_rejected",
+      "status": "PASS",
+      "ms": 0.676
+    },
+    {
+      "name": "neg2_distant_walls_not_suggested",
+      "status": "PASS",
+      "ms": 0.762
+    },
+    {
+      "name": "neg3_height_disjoint_walls_not_suggested",
+      "status": "PASS",
+      "ms": 0.78
+    },
+    {
+      "name": "neg4_apply_non_suggestion_throws",
+      "status": "PASS",
+      "ms": 1.118
+    },
+    {
+      "name": "neg5_apply_stale_suggestion_throws_after_wall_move",
+      "status": "PASS",
+      "ms": 3.842
+    },
+    {
+      "name": "neg6_apply_after_wall_removed_throws",
+      "status": "PASS",
+      "ms": 1.151
+    },
+    {
+      "name": "neg7_apply_invalid_board_throws",
+      "status": "PASS",
+      "ms": 0.064
+    },
+    {
+      "name": "neg8_apply_empty_joint_id_throws",
+      "status": "PASS",
+      "ms": 0.07
+    },
+    {
+      "name": "neg9_invalid_max_gap_throws",
+      "status": "PASS",
+      "ms": 3.382
+    },
+    {
+      "name": "neg10_invalid_min_angle_zero_throws",
+      "status": "PASS",
+      "ms": 8.223
+    },
+    {
+      "name": "neg11_invalid_min_angle_90_throws",
+      "status": "PASS",
+      "ms": 0.437
+    },
+    {
+      "name": "neg12_apply_stale_expected_revision_throws",
+      "status": "PASS",
+      "ms": 2.684
+    }
+  ]
+}
+✔ research/vw_175_joint/test_vw175_joint.mjs (626.225396ms)
+(node:20) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tools/vw138_three_loader.mjs", pathToFileURL("./")); register("./tools/vw138_three_loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+{"package":"D-VW-177-653","pass":20,"pos":8,"neg":12,"totalMs":65.74}
+✔ research/vw_177_path_opening/test_vw177_path_opening.mjs (651.972214ms)
+(node:21) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tools/vw138_three_loader.mjs", pathToFileURL("./")); register("./tools/vw138_three_loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+{
+  "package": "VW-424-512-quickcheck-joint-oracle",
+  "passed": 20,
+  "total": 20,
+  "pos": 8,
+  "neg": 12,
+  "faultInjectedCaught": true,
+  "totalMs": 25.259,
+  "results": [
+    {
+      "id": "POS-1_reproduce_45deg_4x2_slab_AABB_empty_corner_false_hit",
+      "ok": true,
+      "ms": 0.822
+    },
+    {
+      "id": "POS-2_seeded_property_exact_obb_never_hits_outside_aabb",
+      "ok": true,
+      "ms": 0.824
+    },
+    {
+      "id": "POS-3_independent_ABA_via_real_vw460_module",
+      "ok": true,
+      "ms": 12.288
+    },
+    {
+      "id": "POS-4_real_vw473_convex_roof_suggestion_integration",
+      "ok": true,
+      "ms": 1.77
+    },
+    {
+      "id": "POS-5_minimal_counterexample_shrinker_reproduces_smallest_case",
+      "ok": true,
+      "ms": 0.146
+    },
+    {
+      "id": "POS-6_save_restore_roundtrip_preserves_parts_and_links",
+      "ok": true,
+      "ms": 1.873
+    },
+    {
+      "id": "POS-7_full_house_lifecycle_wall_roof_edit_undo_save",
+      "ok": true,
+      "ms": 0.447
+    },
+    {
+      "id": "POS-8_obb_center_always_inside_exact_obb",
+      "ok": true,
+      "ms": 0.512
+    },
+    {
+      "id": "NEG-1_unknown_save_rev_rejected_preserves_current_board",
+      "ok": true,
+      "ms": 0.458
+    },
+    {
+      "id": "NEG-2_corrupt_json_rejected_preserves_current_board",
+      "ok": true,
+      "ms": 0.116
+    },
+    {
+      "id": "NEG-3_missing_parts_array_rejected",
+      "ok": true,
+      "ms": 0.11
+    },
+    {
+      "id": "NEG-4_invalid_obb_zero_width_rejected",
+      "ok": true,
+      "ms": 3.106
+    },
+    {
+      "id": "NEG-5_invalid_obb_NaN_yaw_rejected",
+      "ok": true,
+      "ms": 0.092
+    },
+    {
+      "id": "NEG-6_invalid_test_point_Infinity_rejected",
+      "ok": true,
+      "ms": 0.047
+    },
+    {
+      "id": "NEG-7_shrinker_returns_unreproduced_when_input_passes",
+      "ok": true,
+      "ms": 0.073
+    },
+    {
+      "id": "NEG-8_serialize_rejects_invalid_board",
+      "ok": true,
+      "ms": 0.056
+    },
+    {
+      "id": "NEG-9_convex_roof_rejects_concave_outline_with_WAIT_INPUT",
+      "ok": true,
+      "ms": 0.091
+    },
+    {
+      "id": "NEG-10_negative_yaw_still_catches_45deg_empty_corner",
+      "ok": true,
+      "ms": 0.088
+    },
+    {
+      "id": "NEG-11_ABA_throws_when_A2_does_not_recover_A1",
+      "ok": true,
+      "ms": 0.836
+    },
+    {
+      "id": "NEG-12_negative_width_obb_rejected",
+      "ok": true,
+      "ms": 0.059
+    }
+  ]
+}
+✔ research/vw_424_quickcheck_oracle/test_vw424_quickcheck_oracle.mjs (622.104635ms)
+(node:24) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tools/vw138_three_loader.mjs", pathToFileURL("./")); register("./tools/vw138_three_loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+{
+  "package": "VW-431-434-671-material-imperfection-slice",
+  "passed": 20,
+  "total": 20,
+  "pos": 8,
+  "neg": 12,
+  "faultInjectedCaught": true,
+  "totalMs": 10.187,
+  "results": [
+    {
+      "id": "POS-1_stable_seed_all_5_materials_real_three",
+      "ok": true,
+      "ms": 2.372
+    },
+    {
+      "id": "POS-2_ghost_and_commit_share_identical_seed_and_color",
+      "ok": true,
+      "ms": 0.197
+    },
+    {
+      "id": "POS-3_adjacent_brick_course_variance_stable_across_repeats",
+      "ok": true,
+      "ms": 3.747
+    },
+    {
+      "id": "POS-4_wood_grain_follows_local_axis_normalized",
+      "ok": true,
+      "ms": 0.15
+    },
+    {
+      "id": "POS-5_cement_micropore_and_metal_brushed_distinct",
+      "ok": true,
+      "ms": 0.14
+    },
+    {
+      "id": "POS-6_safe_bevel_enabled_for_thick_plain_wood",
+      "ok": true,
+      "ms": 0.074
+    },
+    {
+      "id": "POS-7_opening_and_glass_degrade_explicitly_to_micro_normal",
+      "ok": true,
+      "ms": 0.134
+    },
+    {
+      "id": "POS-8_ABA_and_independent_rerun_exact_parity",
+      "ok": true,
+      "ms": 0.223
+    },
+    {
+      "id": "NEG-1_unknown_material_rejected",
+      "ok": true,
+      "ms": 0.558
+    },
+    {
+      "id": "NEG-2_empty_pieceId_rejected",
+      "ok": true,
+      "ms": 0.094
+    },
+    {
+      "id": "NEG-3_negative_localIndex_rejected",
+      "ok": true,
+      "ms": 0.092
+    },
+    {
+      "id": "NEG-4_float_localIndex_rejected",
+      "ok": true,
+      "ms": 0.152
+    },
+    {
+      "id": "NEG-5_NaN_thickness_rejected",
+      "ok": true,
+      "ms": 0.08
+    },
+    {
+      "id": "NEG-6_Infinity_width_rejected",
+      "ok": true,
+      "ms": 0.063
+    },
+    {
+      "id": "NEG-7_zero_height_rejected",
+      "ok": true,
+      "ms": 0.095
+    },
+    {
+      "id": "NEG-8_over_budget_bevel_rejected_preserving_original",
+      "ok": true,
+      "ms": 0.052
+    },
+    {
+      "id": "NEG-9_thin_piece_never_gets_real_bevel",
+      "ok": true,
+      "ms": 0.038
+    },
+    {
+      "id": "NEG-10_invalid_phase_rejected",
+      "ok": true,
+      "ms": 0.139
+    },
+    {
+      "id": "NEG-11_degenerate_zero_localAxis_rejected",
+      "ok": true,
+      "ms": 0.096
+    },
+    {
+      "id": "NEG-12_glass_never_claims_physical_refraction",
+      "ok": true,
+      "ms": 0.072
+    }
+  ]
+}
+✔ research/vw_431_material_craft/test_vw431_material_craft.mjs (588.793394ms)
+(node:33) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tools/vw138_three_loader.mjs", pathToFileURL("./")); register("./tools/vw138_three_loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+{"suite":"JOINT-ABCDEF","threeRevision":"180","pass":14,"pos":6,"neg":8,"totalMs":127.564}
+✔ research/vw_460_reaction_chain/test_vw460_joint_abcdef.mjs (761.908144ms)
+(node:34) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tools/vw138_three_loader.mjs", pathToFileURL("./")); register("./tools/vw138_three_loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+{"package":"F-VW-460-462-464","pass":20,"pos":8,"neg":12,"totalMs":95.856}
+✔ research/vw_460_reaction_chain/test_vw460_reaction_chain.mjs (798.258557ms)
+(node:40) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tools/vw138_three_loader.mjs", pathToFileURL("./")); register("./tools/vw138_three_loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+{"package":"E-VW-473-480","pass":20,"pos":8,"neg":12,"totalMs":30.258}
+✔ research/vw_473_roof_suggestion/test_vw473_roof_suggestion.mjs (683.820215ms)
+(node:122) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tools/vw138_three_loader.mjs", pathToFileURL("./")); register("./tools/vw138_three_loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+{
+  "package": "VW-497-504-incremental-recompute-bench",
+  "passed": 20,
+  "total": 20,
+  "pos": 8,
+  "neg": 12,
+  "faultInjectedCaught": true,
+  "totalMs": 28.665,
+  "results": [
+    {
+      "id": "POS-1_local_edit_propagates_only_to_dependents",
+      "ok": true,
+      "ms": 3.352
+    },
+    {
+      "id": "POS-2_local_matches_full_rebuild_item_by_item",
+      "ok": true,
+      "ms": 1.252
+    },
+    {
+      "id": "POS-3_isolated_member_untouched_and_counted_as_cache_hit",
+      "ok": true,
+      "ms": 0.34
+    },
+    {
+      "id": "POS-4_undo_restores_exact_prior_state_and_parity",
+      "ok": true,
+      "ms": 0.467
+    },
+    {
+      "id": "POS-5_remove_node_releases_cache_and_updates_dependents",
+      "ok": true,
+      "ms": 0.481
+    },
+    {
+      "id": "BENCH_1_10_100",
+      "ok": true,
+      "bench": [
+        {
+          "size": 1,
+          "iterations": 10,
+          "localP50Ms": 0.0082,
+          "localP95Ms": 0.1283,
+          "fullP50Ms": 0.0057,
+          "fullP95Ms": 0.009,
+          "lastAffectedCount": 1,
+          "parityEqual": true
+        },
+        {
+          "size": 10,
+          "iterations": 10,
+          "localP50Ms": 0.008,
+          "localP95Ms": 0.0157,
+          "fullP50Ms": 0.0534,
+          "fullP95Ms": 0.165,
+          "lastAffectedCount": 1,
+          "parityEqual": true
+        },
+        {
+          "size": 100,
+          "iterations": 10,
+          "localP50Ms": 0.0083,
+          "localP95Ms": 0.0285,
+          "fullP50Ms": 0.3219,
+          "fullP95Ms": 1.3639,
+          "lastAffectedCount": 2,
+          "parityEqual": true
+        }
+      ]
+    },
+    {
+      "id": "POS-6_benchmark_1_10_100_all_parity_equal_ms",
+      "ok": true,
+      "ms": 15.541
+    },
+    {
+      "id": "POS-7_undo_newly_inserted_node_releases_cache",
+      "ok": true,
+      "ms": 0.172
+    },
+    {
+      "id": "POS-8_percentile_computes_exact_p50_p95",
+      "ok": true,
+      "ms": 0.054
+    },
+    {
+      "id": "NEG-1_empty_id_rejected",
+      "ok": true,
+      "ms": 0.756
+    },
+    {
+      "id": "NEG-2_NaN_coord_rejected_without_corrupting_graph",
+      "ok": true,
+      "ms": 0.279
+    },
+    {
+      "id": "NEG-3_Infinity_width_rejected",
+      "ok": true,
+      "ms": 1.637
+    },
+    {
+      "id": "NEG-4_zero_height_rejected",
+      "ok": true,
+      "ms": 0.162
+    },
+    {
+      "id": "NEG-5_negative_rev_rejected",
+      "ok": true,
+      "ms": 0.208
+    },
+    {
+      "id": "NEG-6_float_rev_rejected",
+      "ok": true,
+      "ms": 0.249
+    },
+    {
+      "id": "NEG-7_empty_material_rejected",
+      "ok": true,
+      "ms": 0.151
+    },
+    {
+      "id": "NEG-8_self_cycle_rejected",
+      "ok": true,
+      "ms": 0.168
+    },
+    {
+      "id": "NEG-9_two_node_cycle_rejected",
+      "ok": true,
+      "ms": 0.175
+    },
+    {
+      "id": "NEG-10_remove_nonexistent_is_safe_noop",
+      "ok": true,
+      "ms": 0.107
+    },
+    {
+      "id": "NEG-11_undo_on_empty_stack_is_safe_noop",
+      "ok": true,
+      "ms": 0.202
+    },
+    {
+      "id": "NEG-12_percentile_empty_returns_zero",
+      "ok": true,
+      "ms": 0.062
+    }
+  ]
+}
+✔ research/vw_497_incremental_bench/test_vw497_incremental_bench.mjs (313.328167ms)
+(node:123) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tools/vw138_three_loader.mjs", pathToFileURL("./")); register("./tools/vw138_three_loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+{
+  "task": "VW-633-636-rev3",
+  "passed": 20,
+  "results": [
+    {
+      "name": "pos1_rotated_45deg_empty_corner_matches_three_raycaster_zero_hit",
+      "status": "PASS",
+      "ms": 15.96
+    },
+    {
+      "name": "pos2_rotated_45deg_interior_point_hits_matches_three_raycaster",
+      "status": "PASS",
+      "ms": 4.626
+    },
+    {
+      "name": "pos3_nearest_board_host_picks_higher_overlapping_slab",
+      "status": "PASS",
+      "ms": 11.992
+    },
+    {
+      "name": "pos4_adjacent_slabs_resolve_to_exact_owner_id",
+      "status": "PASS",
+      "ms": 1.215
+    },
+    {
+      "name": "pos5_gridless_fractional_coords_preserved",
+      "status": "PASS",
+      "ms": 0.811
+    },
+    {
+      "name": "pos6_explicit_snap_opt_in_works",
+      "status": "PASS",
+      "ms": 0.779
+    },
+    {
+      "name": "pos7_diagonal_ray_hits_oriented_slab_exact_top_y",
+      "status": "PASS",
+      "ms": 0.657
+    },
+    {
+      "name": "pos8_host_thickness_change_updates_top_y_from_live_board",
+      "status": "PASS",
+      "ms": 2.698
+    },
+    {
+      "name": "neg1_absent_host_id_rejected_by_board_raycast",
+      "status": "PASS",
+      "ms": 0.823
+    },
+    {
+      "name": "neg2_retired_host_id_rejected_after_remove",
+      "status": "PASS",
+      "ms": 0.803
+    },
+    {
+      "name": "neg3_stale_host_version_rejected",
+      "status": "PASS",
+      "ms": 1.491
+    },
+    {
+      "name": "neg4_stale_host_generation_rejected",
+      "status": "PASS",
+      "ms": 0.501
+    },
+    {
+      "name": "neg5_extreme_finite_1e308_overflow_returns_non_finite_distance",
+      "status": "PASS",
+      "ms": 0.043
+    },
+    {
+      "name": "neg6_ray_into_host_opening_misses",
+      "status": "PASS",
+      "ms": 1.472
+    },
+    {
+      "name": "neg7_ray_budget_exceeded_throws",
+      "status": "PASS",
+      "ms": 2.584
+    },
+    {
+      "name": "neg8_parallel_ray_misses",
+      "status": "PASS",
+      "ms": 0.815
+    },
+    {
+      "name": "neg9_behind_camera_ray_misses",
+      "status": "PASS",
+      "ms": 0.679
+    },
+    {
+      "name": "neg10_nan_ray_origin_throws",
+      "status": "PASS",
+      "ms": 0.297
+    },
+    {
+      "name": "neg11_zero_ray_dir_throws",
+      "status": "PASS",
+      "ms": 0.086
+    },
+    {
+      "name": "neg12_invalid_board_port_throws",
+      "status": "PASS",
+      "ms": 0.044
+    }
+  ]
+}
+✔ research/vw_636/test_vw636_rev3.mjs (342.102729ms)
+(node:129) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tools/vw138_three_loader.mjs", pathToFileURL("./")); register("./tools/vw138_three_loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+{
+  "package": "VW-637-638-build-feel-state-slice",
+  "passed": 20,
+  "total": 20,
+  "pos": 8,
+  "neg": 12,
+  "faultInjectedCaught": true,
+  "totalMs": 22.112,
+  "results": [
+    {
+      "id": "POS-1_enter_threshold_selects_closest",
+      "ok": true,
+      "ms": 0.208
+    },
+    {
+      "id": "POS-2_hysteresis_holds_active_across_enter_boundary",
+      "ok": true,
+      "ms": 0.079
+    },
+    {
+      "id": "POS-3_deterministic_tie_break_priority_then_id",
+      "ok": true,
+      "ms": 13.864
+    },
+    {
+      "id": "POS-4_opt_out_disables_suggestions_zero_history",
+      "ok": true,
+      "ms": 0.078
+    },
+    {
+      "id": "POS-5_single_pointer_explicit_commit_succeeds",
+      "ok": true,
+      "ms": 0.265
+    },
+    {
+      "id": "POS-6_two_finger_pinch_blocks_accidental_commit",
+      "ok": true,
+      "ms": 0.065
+    },
+    {
+      "id": "POS-7_narrow_430x900_viewport_clamps_pointer",
+      "ok": true,
+      "ms": 3.399
+    },
+    {
+      "id": "POS-8_legal_placement_returns_non_color_icon_and_label",
+      "ok": true,
+      "ms": 0.902
+    },
+    {
+      "id": "NEG-1_invalid_hysteresis_band_rejected",
+      "ok": true,
+      "ms": 0.921
+    },
+    {
+      "id": "NEG-2_non_array_candidates_rejected",
+      "ok": true,
+      "ms": 0.062
+    },
+    {
+      "id": "NEG-3_active_exits_when_past_exit_radius",
+      "ok": true,
+      "ms": 0.038
+    },
+    {
+      "id": "NEG-4_pointercancel_zero_commit_and_recovers",
+      "ok": true,
+      "ms": 0.052
+    },
+    {
+      "id": "NEG-5_blur_clears_pointers_zero_commit",
+      "ok": true,
+      "ms": 0.044
+    },
+    {
+      "id": "NEG-6_visibilitychange_hidden_cancels",
+      "ok": true,
+      "ms": 0.172
+    },
+    {
+      "id": "NEG-7_NaN_pointer_coord_rejected",
+      "ok": true,
+      "ms": 0.14
+    },
+    {
+      "id": "NEG-8_occluded_placement_zero_side_effects",
+      "ok": true,
+      "ms": 0.137
+    },
+    {
+      "id": "NEG-9_stale_host_rejected_zero_side_effects",
+      "ok": true,
+      "ms": 0.049
+    },
+    {
+      "id": "NEG-10_min_size_violation_rejected",
+      "ok": true,
+      "ms": 0.054
+    },
+    {
+      "id": "NEG-11_part_budget_256_enforced",
+      "ok": true,
+      "ms": 0.058
+    },
+    {
+      "id": "NEG-12_subpart_budget_1024_enforced",
+      "ok": true,
+      "ms": 0.054
+    }
+  ]
+}
+✔ research/vw_637_build_feel/test_vw637_build_feel.mjs (261.186701ms)
+(node:135) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tools/vw138_three_loader.mjs", pathToFileURL("./")); register("./tools/vw138_three_loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+{"package":"C-VW-637-638","pass":20,"pos":8,"neg":12,"atomicGroupStatus":"WAIT_INPUT:NO_NATIVE_ATOMIC_GROUP_TRANSACTION","totalMs":45.838}
+✔ research/vw_637_persistent_link/test_vw637_persistent_link.mjs (368.972761ms)
+(node:147) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tools/vw138_three_loader.mjs", pathToFileURL("./")); register("./tools/vw138_three_loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+{
+  "task": "VW-659-rev3",
+  "passed": 20,
+  "results": [
+    {
+      "name": "pos1_effective_max_span_matches_real_port_500m",
+      "status": "PASS",
+      "ms": 1.095
+    },
+    {
+      "name": "pos2_boundary_499_99_accepted_by_both_catalog_and_real_port",
+      "status": "PASS",
+      "ms": 7.214
+    },
+    {
+      "name": "pos3_boundary_500_00_accepted_by_both_catalog_and_real_port",
+      "status": "PASS",
+      "ms": 1.264
+    },
+    {
+      "name": "pos4_9m_depth_preserves_symmetric_z_span",
+      "status": "PASS",
+      "ms": 1.687
+    },
+    {
+      "name": "pos5_switch_family_preserves_explicit_thickness_and_width",
+      "status": "PASS",
+      "ms": 2.147
+    },
+    {
+      "name": "pos6_switch_family_with_min_anchor_holds_low_z_edge",
+      "status": "PASS",
+      "ms": 2.64
+    },
+    {
+      "name": "pos7_switch_family_undo_restores_exact_prior_role_and_depth",
+      "status": "PASS",
+      "ms": 0.871
+    },
+    {
+      "name": "pos8_min_valid_float32_depth_accepted_by_both_catalog_and_port",
+      "status": "PASS",
+      "ms": 0.403
+    },
+    {
+      "name": "neg1_500_01_rejected_by_catalog",
+      "status": "PASS",
+      "ms": 0.435
+    },
+    {
+      "name": "neg2_1000_rejected_by_catalog",
+      "status": "PASS",
+      "ms": 0.058
+    },
+    {
+      "name": "neg3_1000_01_rejected_by_catalog",
+      "status": "PASS",
+      "ms": 0.041
+    },
+    {
+      "name": "neg4_tiny_1e_12_rejected_before_port",
+      "status": "PASS",
+      "ms": 0.042
+    },
+    {
+      "name": "neg5_zero_depth_rejected",
+      "status": "PASS",
+      "ms": 0.035
+    },
+    {
+      "name": "neg6_negative_depth_rejected",
+      "status": "PASS",
+      "ms": 0.031
+    },
+    {
+      "name": "neg7_nan_depth_rejected",
+      "status": "PASS",
+      "ms": 0.032
+    },
+    {
+      "name": "neg8_inf_depth_rejected",
+      "status": "PASS",
+      "ms": 0.03
+    },
+    {
+      "name": "neg9_unknown_family_rejected",
+      "status": "PASS",
+      "ms": 0.043
+    },
+    {
+      "name": "neg10_invalid_anchor_rejected",
+      "status": "PASS",
+      "ms": 0.042
+    },
+    {
+      "name": "neg11_apply_to_invalid_port_rejected",
+      "status": "PASS",
+      "ms": 0.032
+    },
+    {
+      "name": "neg12_apply_stale_revision_rejected_without_mutation",
+      "status": "PASS",
+      "ms": 1.636
+    }
+  ]
+}
+✔ research/vw_659/test_vw659_rev3.mjs (342.118407ms)
+(node:160) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tools/vw138_three_loader.mjs", pathToFileURL("./")); register("./tools/vw138_three_loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+{
+  "task": "VW-187-393-430-rev3",
+  "passed": 20,
+  "results": [
+    {
+      "name": "pos1_board_move_and_undo_keep_local_uv_zero_diff_canonical",
+      "status": "PASS",
+      "ms": 13.052
+    },
+    {
+      "name": "pos2_set_uv_anchor_bumps_revision_version_and_invalidates_stale_preview",
+      "status": "PASS",
+      "ms": 1.922
+    },
+    {
+      "name": "pos3_explicit_world_on_wood_survives_move_resize_undo",
+      "status": "PASS",
+      "ms": 1.691
+    },
+    {
+      "name": "pos4_copy_preserves_canonical_uv_anchor_single_history_entry",
+      "status": "PASS",
+      "ms": 0.966
+    },
+    {
+      "name": "pos5_restore_into_fresh_port_instance_applies_authoritative_anchors",
+      "status": "PASS",
+      "ms": 1.282
+    },
+    {
+      "name": "pos6_restore_is_idempotent_when_port_already_matches",
+      "status": "PASS",
+      "ms": 0.514
+    },
+    {
+      "name": "pos7_explicit_support_table_reports_15_supported_13_unsupported",
+      "status": "PASS",
+      "ms": 0.136
+    },
+    {
+      "name": "pos8_explicit_uv_anchor_works_on_unsupported_default_role_bark",
+      "status": "PASS",
+      "ms": 0.635
+    },
+    {
+      "name": "neg1_copy_unsupported_bark_without_anchor_leaves_board_untouched",
+      "status": "PASS",
+      "ms": 0.53
+    },
+    {
+      "name": "neg2_create_unsupported_role_without_anchor_throws_before_mutation",
+      "status": "PASS",
+      "ms": 0.503
+    },
+    {
+      "name": "neg3_create_invalid_uv_anchor_throws",
+      "status": "PASS",
+      "ms": 0.086
+    },
+    {
+      "name": "neg4_port_create_invalid_uv_anchor_throws",
+      "status": "PASS",
+      "ms": 0.069
+    },
+    {
+      "name": "neg5_set_uv_anchor_invalid_value_leaves_state_unchanged",
+      "status": "PASS",
+      "ms": 0.377
+    },
+    {
+      "name": "neg6_set_uv_anchor_unknown_id_throws",
+      "status": "PASS",
+      "ms": 0.123
+    },
+    {
+      "name": "neg7_set_uv_anchor_stale_revision_throws",
+      "status": "PASS",
+      "ms": 1.009
+    },
+    {
+      "name": "neg8_restore_missing_target_id_throws_before_any_mutation",
+      "status": "PASS",
+      "ms": 0.286
+    },
+    {
+      "name": "neg9_restore_bad_schema_throws",
+      "status": "PASS",
+      "ms": 0.102
+    },
+    {
+      "name": "neg10_restore_duplicate_id_throws",
+      "status": "PASS",
+      "ms": 0.078
+    },
+    {
+      "name": "neg11_invalid_port_rejected_by_constructor",
+      "status": "PASS",
+      "ms": 0.041
+    },
+    {
+      "name": "neg12_default_uv_anchor_for_nonexistent_role_throws",
+      "status": "PASS",
+      "ms": 0.039
+    }
+  ]
+}
+✔ tests/test_vw_187_393_430_uv_tx_rev3.mjs (351.403239ms)
+ℹ tests 14
+ℹ suites 0
+ℹ pass 14
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1094.29528

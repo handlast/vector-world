@@ -1,0 +1,14 @@
+(node:6) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tools/vw138_three_loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+UV actual canonical move+undo {"adapterVsBoard":0,"undoDiff":0,"anchor":"world"}
+UV stale draft and legacy copy undo {"stale":"STALE_PREVIEW","copyRevisions":2,"copyStillExists":true}
+catalog real far coordinate Float32 [[0,"port accepted"],[50,"port accepted"],[499,"catalog accepted, port rejected","FLOAT32_WORLD_COLLAPSE:manual/p dx=2 dy=3 dz=0"]]
+tilted actual board vs mesh {"candidate":{"hit":true,"point":[0,2.373205080756888,0],"distance":5.626794919243112,"hostId":"manual/s","hostVersion":2,"hostGeneration":1},"actualTop":1.4309401845343048,"forged":{"hit":true,"origin":[0,0],"baseY":6,"yawRad":0,"snapped":false,"hostId":"absent","hostVersion":77}}
+adjacency floor and beam treated as wall {"mode":"player","revision":2,"wallCount":2,"candidates":[{"aId":"manual/floor","aVersion":1,"aGeneration":1,"bId":"manual/beam","bVersion":2,"bGeneration":2,"gapM":0,"verticalOverlapM":0.15,"sameHeight":true,"angleDot":1,"binding":false,"score":null}]}
+elevated path suggestion to actual opening adapter {"suggestions":[{"id":"manual/w_path_open_1","hostId":"manual/w","hostVersion":1,"hostGeneration":1,"kind":"rect","binding":false,"u0":-0.5,"u1":0.5,"v0":2,"v1":4}],"error":"WALL-OPENING-1: opening out of bounds"}
+roof actual short walls close gap + shifted face rehash {"segments":[[[-1.85,-2],[1.85,-2]],[[1.9999999999999998,1.85],[2,-1.85]],[[-1.85,2],[1.85,2]],[[-2,1.85],[-1.9999999999999998,-1.85]]],"roofStatus":"OK","verify":{"valid":true,"actualStateHash":"27b21c719c0faf1fc65591d0bb07e6f14e7e6ca60d8095740ab5607cf1a71d2c","sumAreaXZ":14.8225,"issues":[]},"shiftedFaceVerifier":{"valid":true,"actualStateHash":"610a4fd51c03c201bfd553f6e9e071a24c842f6317f42c8bd424485be7187684","sumAreaXZ":16,"issues":[]}}
+persistent link wrong board same IDs {"applied":true,"otherBoardPositions":[[11,0],[13,0]]}
+P0 false A/B/A and invalid save {"ABA":true,"sourceMetaDiff":true,"invalidSaveAccepted":true,"realPortSerialization":"INVALID_BOARD_FOR_SERIALIZE","negativeBudget":{"shrunk":[8],"steps":0,"reproduced":true}}
+incremental actual diamond {"local":1.1101,"full":1.111}
+wall joint forged other board and idempotence stale args {"actualWrongJoint":[2,0],"actualOtherWalls":[[10,0],[12,2]],"changedArgumentsReportedIdempotent":true}

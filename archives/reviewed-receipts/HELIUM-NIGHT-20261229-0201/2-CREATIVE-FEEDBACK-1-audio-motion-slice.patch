@@ -1,0 +1,703 @@
+From c2c38645606b336dd0cdec2e2674a3136084726b Mon Sep 17 00:00:00 2001
+From: Helium Lane 3 <helium-lane3@local>
+Date: Mon, 28 Dec 2026 13:08:17 +0000
+Subject: [PATCH] CREATIVE-FEEDBACK-1: add creative corner audio & growth
+ motion slice (D1/D2/D3)
+
+---
+ .../creative_audio_motion_slice.mjs           | 431 ++++++++++++++++++
+ .../creative_audio_motion_slice.test.mjs      | 244 ++++++++++
+ 2 files changed, 675 insertions(+)
+ create mode 100644 tools/creative_corner/creative_audio_motion_slice.mjs
+ create mode 100644 tools/creative_corner/creative_audio_motion_slice.test.mjs
+
+diff --git a/tools/creative_corner/creative_audio_motion_slice.mjs b/tools/creative_corner/creative_audio_motion_slice.mjs
+new file mode 100644
+index 0000000..a8eb461
+--- /dev/null
++++ b/tools/creative_corner/creative_audio_motion_slice.mjs
+@@ -0,0 +1,431 @@
++/**
++ * Package D — Creative Corner Audio & Placement Motion Consumer Slice
++ * (Reuses CREATIVE-FEEDBACK-1 contracts: D1, D2, D3)
++ *
++ * Pure ES module slice for Sol integration into creative_corner without touching
++ * app.mjs, index.html, engine/world_game.py, or external audio files.
++ *
++ * Responsibilities:
++ * - D1: Five-material original short non-musical procedural SFX profiles
++ *       (wood dull thud, brick crisp tap, concrete blunt knock, metal light clink,
++ *       glass light chime) with bounded deterministic per-seed micro-variation and
++ *       original CREATIVE-FEEDBACK-1 120ms triangle impulse fallback (140 -> 42 Hz).
++ * - D2: Transaction-gated single-fire dispatcher bound to real commitPlacement outcomes;
++ *       deduplicates touch-followed-by-synthetic-click within a bounded window; 0 sounds
++ *       on failed/invalid/cancelled/undo/drag-preview actions; capped batch queue;
++ *       placement growth motion final frame strictly equals authoritative target height
++ *       (8% -> 100%, nominal 250 ms, bounded frame step).
++ * - D3: Explicit mute toggle, user-gesture unlock flow, graceful AudioContext failure /
++ *       no-device resilience so building ALWAYS succeeds; tracks event counts, durationMs,
++ *       peakGain, and mute path. Real hardware speaker audibility marked WAIT_INPUT.
++ */
++
++const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype', 'toString', 'valueOf']);
++
++export const SAFE_PEAK_GAIN_CEILING = 0.25;
++export const DEFAULT_TOUCH_CLICK_DEDUP_MS = 350;
++export const DEFAULT_MAX_BATCH_SOUNDS = 4;
++export const DEFAULT_GROWTH_START_RATIO = 0.08;
++export const DEFAULT_GROWTH_DURATION_MS = 250;
++export const DEFAULT_GROWTH_MAX_STEP_MS = 50;
++
++export const LEGACY_FALLBACK_SFX = Object.freeze({
++  id: 'legacy_triangle_impulse',
++  waveform: 'triangle',
++  freqStartHz: 140,
++  freqEndHz: 42,
++  durationMs: 120,
++  peakGain: 0.18,
++  musical: false,
++});
++
++export const MATERIAL_SFX_PROFILES = Object.freeze({
++  wood: Object.freeze({
++    id: 'wood_dull_thud',
++    waveform: 'triangle',
++    freqStartHz: 165,
++    freqEndHz: 62,
++    durationMs: 115,
++    peakGain: 0.16,
++    pitchJitterRatio: 0.06,
++    durationJitterRatio: 0.08,
++    musical: false,
++  }),
++  brick: Object.freeze({
++    id: 'brick_crisp_tap',
++    waveform: 'square',
++    freqStartHz: 340,
++    freqEndHz: 120,
++    durationMs: 68,
++    peakGain: 0.11,
++    pitchJitterRatio: 0.05,
++    durationJitterRatio: 0.07,
++    musical: false,
++  }),
++  concrete: Object.freeze({
++    id: 'concrete_blunt_knock',
++    waveform: 'sine',
++    freqStartHz: 118,
++    freqEndHz: 38,
++    durationMs: 135,
++    peakGain: 0.18,
++    pitchJitterRatio: 0.04,
++    durationJitterRatio: 0.06,
++    musical: false,
++  }),
++  metal: Object.freeze({
++    id: 'metal_light_clink',
++    waveform: 'sine',
++    freqStartHz: 880,
++    freqEndHz: 510,
++    durationMs: 95,
++    peakGain: 0.10,
++    pitchJitterRatio: 0.05,
++    durationJitterRatio: 0.05,
++    musical: false,
++  }),
++  glass: Object.freeze({
++    id: 'glass_light_chime',
++    waveform: 'sine',
++    freqStartHz: 1480,
++    freqEndHz: 1120,
++    durationMs: 105,
++    peakGain: 0.09,
++    pitchJitterRatio: 0.04,
++    durationJitterRatio: 0.05,
++    musical: false,
++  }),
++});
++
++function isSafeKey(key) {
++  return typeof key === 'string' && key.length > 0 && !FORBIDDEN_KEYS.has(key);
++}
++
++/**
++ * Deterministic unit hash in [-1, 1] from integer seed and salt.
++ */
++function deterministicUnit(seed, salt = 0) {
++  if (typeof seed !== 'number' || !Number.isFinite(seed) || !Number.isInteger(seed)) {
++    throw new RangeError(`INVALID_SEED:${String(seed)}`);
++  }
++  let h = (Math.imul(seed ^ 0x9e3779b9, 0x85ebca6b) + Math.imul(salt ^ 0xc2b2ae35, 0x27d4eb2f)) | 0;
++  h ^= h >>> 16;
++  h = Math.imul(h, 0x7feb352d) | 0;
++  h ^= h >>> 15;
++  return ((h >>> 0) / 0xffffffff) * 2 - 1;
++}
++
++/**
++ * D1: Resolve a bounded procedural SFX descriptor for one of the five canonical
++ * materials, or explicit fallback to the original CREATIVE-FEEDBACK-1 120ms triangle impulse.
++ */
++export function resolveMaterialSfx(material, seed = 1, options = {}) {
++  if (options.useLegacyFallback === true) {
++    return { ...LEGACY_FALLBACK_SFX, material: 'legacy', seed };
++  }
++  if (!isSafeKey(material) || !Object.prototype.hasOwnProperty.call(MATERIAL_SFX_PROFILES, material)) {
++    throw new RangeError(`INVALID_SFX_MATERIAL:${String(material)}`);
++  }
++  const base = MATERIAL_SFX_PROFILES[material];
++  const pitchFactor = 1 + deterministicUnit(seed, 17) * base.pitchJitterRatio;
++  const durFactor = 1 + deterministicUnit(seed, 31) * base.durationJitterRatio;
++  const freqStartHz = Number((base.freqStartHz * pitchFactor).toFixed(2));
++  const freqEndHz = Number((base.freqEndHz * pitchFactor).toFixed(2));
++  const durationMs = Number((base.durationMs * durFactor).toFixed(2));
++  const peakGain = Math.min(base.peakGain, SAFE_PEAK_GAIN_CEILING);
++
++  return {
++    id: base.id,
++    material,
++    seed,
++    waveform: base.waveform,
++    freqStartHz,
++    freqEndHz,
++    durationMs,
++    peakGain,
++    musical: false,
++    externalRequest: false,
++  };
++}
++
++/**
++ * D2 + D3: Stateful transaction-gated audio feedback dispatcher.
++ * - Fires ONLY on committed placement transactions (`committed === true`).
++ * - Ignores invalid, failed, cancelled, undo, and drag-preview events (0 sounds).
++ * - Deduplicates synthetic `click` arriving right after `touch` within `dedupWindowMs`.
++ * - Caps batch triggers at `maxBatchSounds` so no unbounded queue forms.
++ * - Handles mute, locked gesture state, and AudioContext errors without blocking building.
++ */
++export function createAudioFeedbackDispatcher(options = {}) {
++  const {
++    dedupWindowMs = DEFAULT_TOUCH_CLICK_DEDUP_MS,
++    maxBatchSounds = DEFAULT_MAX_BATCH_SOUNDS,
++    audioContextFactory = null,
++    initialMuted = false,
++  } = options;
++
++  if (typeof dedupWindowMs !== 'number' || !Number.isFinite(dedupWindowMs) || dedupWindowMs < 0) {
++    throw new RangeError('INVALID_DEDUP_WINDOW_MS');
++  }
++  if (!Number.isInteger(maxBatchSounds) || maxBatchSounds < 1 || maxBatchSounds > 16) {
++    throw new RangeError('INVALID_MAX_BATCH_SOUNDS');
++  }
++
++  let muted = Boolean(initialMuted);
++  let unlocked = false;
++  let audioCtx = null;
++  let status = muted ? 'muted' : 'locked';
++  let lastTouchCommitAtMs = -Infinity;
++  const events = [];
++  let droppedCount = 0;
++
++  function ensureContext() {
++    if (muted) {
++      status = 'muted';
++      return null;
++    }
++    if (!unlocked) {
++      status = 'locked';
++      return null;
++    }
++    if (audioCtx) return audioCtx;
++    if (typeof audioContextFactory !== 'function') {
++      status = 'unavailable';
++      return null;
++    }
++    try {
++      const ctx = audioContextFactory();
++      if (!ctx || typeof ctx.createOscillator !== 'function' || typeof ctx.createGain !== 'function') {
++        status = 'unavailable';
++        return null;
++      }
++      audioCtx = ctx;
++      status = 'running';
++      return audioCtx;
++    } catch {
++      status = 'unavailable';
++      return null;
++    }
++  }
++
++  function unlockByGesture() {
++    unlocked = true;
++    if (muted) {
++      status = 'muted';
++      return status;
++    }
++    ensureContext();
++    return status;
++  }
++
++  function setMuted(nextMuted) {
++    muted = Boolean(nextMuted);
++    if (muted) {
++      status = 'muted';
++    } else if (!unlocked) {
++      status = 'locked';
++    } else {
++      status = audioCtx ? 'running' : 'unavailable';
++    }
++    return status;
++  }
++
++  function scheduleOne(desc, nowMs) {
++    const ctx = ensureContext();
++    const record = {
++      atMs: nowMs,
++      id: desc.id,
++      material: desc.material,
++      durationMs: desc.durationMs,
++      peakGain: desc.peakGain,
++      status: ctx ? 'running' : status,
++      audibleHardware: 'WAIT_INPUT',
++    };
++    if (ctx) {
++      try {
++        const osc = ctx.createOscillator();
++        const gain = ctx.createGain();
++        const t0 = typeof ctx.currentTime === 'number' ? ctx.currentTime : 0;
++        const durSec = desc.durationMs / 1000;
++        osc.type = desc.waveform;
++        osc.frequency.setValueAtTime(desc.freqStartHz, t0);
++        osc.frequency.exponentialRampToValueAtTime(Math.max(1, desc.freqEndHz), t0 + durSec);
++        gain.gain.setValueAtTime(0.0001, t0);
++        gain.gain.linearRampToValueAtTime(desc.peakGain, t0 + Math.min(0.008, durSec * 0.25));
++        gain.gain.exponentialRampToValueAtTime(0.0001, t0 + durSec);
++        osc.connect(gain);
++        gain.connect(ctx.destination);
++        osc.start(t0);
++        osc.stop(t0 + durSec);
++        if (typeof osc.onended === 'undefined' || osc.onended === null) {
++          osc.onended = () => {
++            try {
++              osc.disconnect();
++              gain.disconnect();
++            } catch {
++              // ignore disconnect errors on already-closed context
++            }
++          };
++        }
++      } catch {
++        status = 'unavailable';
++        record.status = 'unavailable';
++      }
++    }
++    events.push(record);
++    return record;
++  }
++
++  function onTransaction(tx) {
++    if (!tx || typeof tx !== 'object') {
++      throw new TypeError('INVALID_TRANSACTION_EVENT');
++    }
++    const nowMs = tx.timestampMs ?? 0;
++    if (typeof nowMs !== 'number' || !Number.isFinite(nowMs) || nowMs < 0) {
++      throw new RangeError('INVALID_TIMESTAMP_MS');
++    }
++
++    // Only real committed placement transactions produce sound.
++    if (tx.kind !== 'commitPlacement' || tx.committed !== true) {
++      return { fired: false, reason: 'not_committed_placement', count: 0, buildAllowed: true };
++    }
++
++    // Deduplicate synthetic click arriving shortly after a touch commit.
++    if (tx.source === 'click' && nowMs - lastTouchCommitAtMs <= dedupWindowMs) {
++      return { fired: false, reason: 'deduplicated_synthetic_click', count: 0, buildAllowed: true };
++    }
++    if (tx.source === 'touch') {
++      lastTouchCommitAtMs = nowMs;
++    }
++
++    const desc = resolveMaterialSfx(tx.material, tx.seed ?? 1, {
++      useLegacyFallback: tx.useLegacyFallback === true,
++    });
++    const record = scheduleOne(desc, nowMs);
++    return {
++      fired: record.status === 'running',
++      reason: record.status === 'running' ? 'played' : record.status,
++      count: record.status === 'running' ? 1 : 0,
++      record,
++      buildAllowed: true,
++    };
++  }
++
++  function onBatchCommit(items, nowMs = 0) {
++    if (!Array.isArray(items)) {
++      throw new TypeError('INVALID_BATCH_ITEMS');
++    }
++    const valid = items.filter((it) => it && it.kind === 'commitPlacement' && it.committed === true);
++    const toPlay = valid.slice(0, maxBatchSounds);
++    const dropped = valid.length - toPlay.length;
++    droppedCount += dropped;
++    const results = toPlay.map((it, idx) => onTransaction({ ...it, timestampMs: nowMs + idx }));
++    return {
++      requested: items.length,
++      valid: valid.length,
++      scheduled: toPlay.length,
++      dropped,
++      results,
++      buildAllowed: true,
++    };
++  }
++
++  function getStats() {
++    const played = events.filter((e) => e.status === 'running');
++    const maxPeakGain = events.reduce((m, e) => Math.max(m, e.peakGain), 0);
++    const maxDurationMs = events.reduce((m, e) => Math.max(m, e.durationMs), 0);
++    return {
++      status,
++      muted,
++      unlocked,
++      totalEvents: events.length,
++      playedCount: played.length,
++      droppedBatchCount: droppedCount,
++      maxPeakGain,
++      maxDurationMs,
++      speakerAudibility: 'WAIT_INPUT',
++    };
++  }
++
++  function close() {
++    if (audioCtx && typeof audioCtx.close === 'function') {
++      try {
++        audioCtx.close();
++      } catch {
++        // ignore close error
++      }
++    }
++    audioCtx = null;
++    unlocked = false;
++    status = muted ? 'muted' : 'closed';
++  }
++
++  return {
++    unlockByGesture,
++    setMuted,
++    onTransaction,
++    onBatchCommit,
++    getStats,
++    close,
++  };
++}
++
++/**
++ * D2: Authoritative placement growth animation stepper (reusing CREATIVE-FEEDBACK-1
++ * 8% -> 100% height growth over nominal 250 ms with bounded per-frame step).
++ * Final frame strictly equals the authoritative target height.
++ */
++export function createGrowthAnimation(targetHeight, options = {}) {
++  if (typeof targetHeight !== 'number' || !Number.isFinite(targetHeight) || targetHeight <= 0) {
++    throw new RangeError(`INVALID_TARGET_HEIGHT:${String(targetHeight)}`);
++  }
++  const {
++    startRatio = DEFAULT_GROWTH_START_RATIO,
++    durationMs = DEFAULT_GROWTH_DURATION_MS,
++    maxStepMs = DEFAULT_GROWTH_MAX_STEP_MS,
++  } = options;
++
++  if (typeof startRatio !== 'number' || !Number.isFinite(startRatio) || startRatio <= 0 || startRatio >= 1) {
++    throw new RangeError('INVALID_START_RATIO');
++  }
++  if (typeof durationMs !== 'number' || !Number.isFinite(durationMs) || durationMs <= 0) {
++    throw new RangeError('INVALID_DURATION_MS');
++  }
++  if (typeof maxStepMs !== 'number' || !Number.isFinite(maxStepMs) || maxStepMs <= 0) {
++    throw new RangeError('INVALID_MAX_STEP_MS');
++  }
++
++  let elapsedMs = 0;
++  let done = false;
++
++  function sample() {
++    const t = Math.min(1, elapsedMs / durationMs);
++    const ratio = done || t >= 1 ? 1 : startRatio + (1 - startRatio) * t;
++    return {
++      elapsedMs,
++      progress: t,
++      height: done || t >= 1 ? targetHeight : targetHeight * ratio,
++      done: done || t >= 1,
++    };
++  }
++
++  function step(deltaMs) {
++    if (typeof deltaMs !== 'number' || !Number.isFinite(deltaMs) || deltaMs < 0) {
++      throw new RangeError('INVALID_DELTA_MS');
++    }
++    if (!done) {
++      const clamped = Math.min(deltaMs, maxStepMs);
++      elapsedMs = Math.min(durationMs, elapsedMs + clamped);
++      if (elapsedMs >= durationMs) done = true;
++    }
++    return sample();
++  }
++
++  function finalize() {
++    elapsedMs = durationMs;
++    done = true;
++    return sample();
++  }
++
++  return { sample, step, finalize };
++}
+diff --git a/tools/creative_corner/creative_audio_motion_slice.test.mjs b/tools/creative_corner/creative_audio_motion_slice.test.mjs
+new file mode 100644
+index 0000000..197600c
+--- /dev/null
++++ b/tools/creative_corner/creative_audio_motion_slice.test.mjs
+@@ -0,0 +1,244 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {
++  SAFE_PEAK_GAIN_CEILING,
++  MATERIAL_SFX_PROFILES,
++  LEGACY_FALLBACK_SFX,
++  resolveMaterialSfx,
++  createAudioFeedbackDispatcher,
++  createGrowthAnimation,
++} from './creative_audio_motion_slice.mjs';
++
++function makeMockAudioContext() {
++  const scheduled = [];
++  let closed = false;
++  return {
++    currentTime: 0,
++    destination: { id: 'dest' },
++    createOscillator() {
++      const rec = { type: '', freqStart: null, freqEnd: null, started: false, stopped: false, disconnected: false };
++      scheduled.push(rec);
++      return {
++        set type(v) { rec.type = v; },
++        get type() { return rec.type; },
++        frequency: {
++          setValueAtTime(v) { rec.freqStart = v; },
++          exponentialRampToValueAtTime(v) { rec.freqEnd = v; },
++        },
++        onended: null,
++        connect() {},
++        disconnect() { rec.disconnected = true; },
++        start() { rec.started = true; },
++        stop() { rec.stopped = true; },
++      };
++    },
++    createGain() {
++      return {
++        gain: {
++          setValueAtTime() {},
++          linearRampToValueAtTime() {},
++          exponentialRampToValueAtTime() {},
++        },
++        connect() {},
++        disconnect() {},
++      };
++    },
++    close() { closed = true; },
++    _scheduled: scheduled,
++    _isClosed: () => closed,
++  };
++}
++
++// === 8 Positive Tests ===
++
++test('POS-1 (D1): all 5 canonical materials have distinct non-musical bounded procedural SFX profiles', () => {
++  const materials = Object.keys(MATERIAL_SFX_PROFILES);
++  assert.deepEqual(materials, ['wood', 'brick', 'concrete', 'metal', 'glass']);
++  const ids = new Set();
++  for (const m of materials) {
++    const s = resolveMaterialSfx(m, 42);
++    ids.add(s.id);
++    assert.equal(s.musical, false);
++    assert.equal(s.externalRequest, false);
++    assert.ok(s.peakGain <= SAFE_PEAK_GAIN_CEILING);
++    assert.ok(s.durationMs > 0 && s.durationMs <= 200);
++  }
++  assert.equal(ids.size, 5);
++});
++
++test('POS-2 (D1): seed variation is deterministic and bounded; legacy fallback matches 120ms 140->42Hz triangle', () => {
++  const a1 = resolveMaterialSfx('wood', 11);
++  const a2 = resolveMaterialSfx('wood', 11);
++  const b = resolveMaterialSfx('wood', 99);
++  assert.deepEqual(a1, a2);
++  assert.notEqual(a1.freqStartHz, b.freqStartHz);
++  assert.ok(Math.abs(a1.freqStartHz / MATERIAL_SFX_PROFILES.wood.freqStartHz - 1) <= 0.061);
++
++  const leg = resolveMaterialSfx('wood', 11, { useLegacyFallback: true });
++  assert.equal(leg.id, LEGACY_FALLBACK_SFX.id);
++  assert.equal(leg.waveform, 'triangle');
++  assert.equal(leg.freqStartHz, 140);
++  assert.equal(leg.freqEndHz, 42);
++  assert.equal(leg.durationMs, 120);
++});
++
++test('POS-3 (D2): single-fire on real committed commitPlacement; mock context schedules once', () => {
++  const mock = makeMockAudioContext();
++  const d = createAudioFeedbackDispatcher({ audioContextFactory: () => mock });
++  assert.equal(d.unlockByGesture(), 'running');
++  const res = d.onTransaction({ kind: 'commitPlacement', committed: true, material: 'brick', seed: 7, source: 'pointer', timestampMs: 100 });
++  assert.equal(res.fired, true);
++  assert.equal(res.count, 1);
++  assert.equal(mock._scheduled.length, 1);
++  assert.equal(mock._scheduled[0].started, true);
++  assert.equal(mock._scheduled[0].stopped, true);
++  d.close();
++  assert.equal(mock._isClosed(), true);
++});
++
++test('POS-4 (D2): synthetic click shortly after touch commit is deduplicated (0 duplicate sound)', () => {
++  const mock = makeMockAudioContext();
++  const d = createAudioFeedbackDispatcher({ audioContextFactory: () => mock, dedupWindowMs: 350 });
++  d.unlockByGesture();
++  const t = d.onTransaction({ kind: 'commitPlacement', committed: true, material: 'metal', seed: 3, source: 'touch', timestampMs: 1000 });
++  const c = d.onTransaction({ kind: 'commitPlacement', committed: true, material: 'metal', seed: 3, source: 'click', timestampMs: 1120 });
++  const cLater = d.onTransaction({ kind: 'commitPlacement', committed: true, material: 'metal', seed: 4, source: 'click', timestampMs: 1500 });
++  assert.equal(t.fired, true);
++  assert.equal(c.fired, false);
++  assert.equal(c.reason, 'deduplicated_synthetic_click');
++  assert.equal(cLater.fired, true);
++  assert.equal(mock._scheduled.length, 2);
++});
++
++test('POS-5 (D2): batch commit strictly caps queued sounds and reports dropped count', () => {
++  const mock = makeMockAudioContext();
++  const d = createAudioFeedbackDispatcher({ audioContextFactory: () => mock, maxBatchSounds: 3 });
++  d.unlockByGesture();
++  const batch = Array.from({ length: 10 }, (_, i) => ({
++    kind: 'commitPlacement',
++    committed: true,
++    material: 'concrete',
++    seed: i,
++    source: 'pointer',
++  }));
++  const res = d.onBatchCommit(batch, 500);
++  assert.equal(res.scheduled, 3);
++  assert.equal(res.dropped, 7);
++  assert.equal(res.buildAllowed, true);
++  assert.equal(d.getStats().playedCount, 3);
++  assert.equal(d.getStats().droppedBatchCount, 7);
++});
++
++test('POS-6 (D2): growth motion starts at 8%, clamps large dt step, and final frame equals targetHeight exactly', () => {
++  const anim = createGrowthAnimation(1.8);
++  assert.ok(Math.abs(anim.sample().height - 0.144) < 1e-9);
++  const s1 = anim.step(500); // clamped to 50 ms
++  assert.equal(s1.elapsedMs, 50);
++  assert.equal(s1.done, false);
++  assert.ok(s1.height > 0.144 && s1.height < 1.8);
++  let last = s1;
++  for (let i = 0; i < 10; i++) last = anim.step(50);
++  assert.equal(last.done, true);
++  assert.equal(last.height, 1.8);
++});
++
++test('POS-7 (D3): explicit mute path blocks sound while keeping buildAllowed true and tracking stats', () => {
++  const mock = makeMockAudioContext();
++  const d = createAudioFeedbackDispatcher({ audioContextFactory: () => mock, initialMuted: true });
++  d.unlockByGesture();
++  const r = d.onTransaction({ kind: 'commitPlacement', committed: true, material: 'glass', seed: 5, timestampMs: 10 });
++  assert.equal(r.fired, false);
++  assert.equal(r.buildAllowed, true);
++  assert.equal(mock._scheduled.length, 0);
++  assert.equal(d.getStats().status, 'muted');
++  assert.equal(d.getStats().speakerAudibility, 'WAIT_INPUT');
++});
++
++test('POS-8 (D3): AudioContext constructor failure degrades gracefully to unavailable without blocking building', () => {
++  const d = createAudioFeedbackDispatcher({
++    audioContextFactory: () => { throw new Error('NO_AUDIO_DEVICE'); },
++  });
++  assert.equal(d.unlockByGesture(), 'unavailable');
++  const r = d.onTransaction({ kind: 'commitPlacement', committed: true, material: 'wood', seed: 2, timestampMs: 50 });
++  assert.equal(r.fired, false);
++  assert.equal(r.reason, 'unavailable');
++  assert.equal(r.buildAllowed, true);
++});
++
++// === 12 Negative Tests ===
++
++test('NEG-1: invalid material rejected', () => {
++  assert.throws(() => resolveMaterialSfx('plutonium', 1), RangeError);
++});
++
++test('NEG-2: prototype key __proto__ rejected as SFX material', () => {
++  assert.throws(() => resolveMaterialSfx('__proto__', 1), RangeError);
++});
++
++test('NEG-3: non-integer seed rejected', () => {
++  assert.throws(() => resolveMaterialSfx('wood', 1.5), RangeError);
++});
++
++test('NEG-4: NaN seed rejected', () => {
++  assert.throws(() => resolveMaterialSfx('wood', NaN), RangeError);
++});
++
++test('NEG-5: failed commit (committed: false) produces 0 sounds', () => {
++  const mock = makeMockAudioContext();
++  const d = createAudioFeedbackDispatcher({ audioContextFactory: () => mock });
++  d.unlockByGesture();
++  const r = d.onTransaction({ kind: 'commitPlacement', committed: false, material: 'wood', timestampMs: 10 });
++  assert.equal(r.fired, false);
++  assert.equal(mock._scheduled.length, 0);
++});
++
++test('NEG-6: drag preview produces 0 sounds', () => {
++  const mock = makeMockAudioContext();
++  const d = createAudioFeedbackDispatcher({ audioContextFactory: () => mock });
++  d.unlockByGesture();
++  const r = d.onTransaction({ kind: 'previewDrag', committed: true, material: 'wood', timestampMs: 10 });
++  assert.equal(r.fired, false);
++  assert.equal(mock._scheduled.length, 0);
++});
++
++test('NEG-7: undo produces 0 sounds', () => {
++  const mock = makeMockAudioContext();
++  const d = createAudioFeedbackDispatcher({ audioContextFactory: () => mock });
++  d.unlockByGesture();
++  const r = d.onTransaction({ kind: 'undo', committed: true, material: 'wood', timestampMs: 10 });
++  assert.equal(r.fired, false);
++  assert.equal(mock._scheduled.length, 0);
++});
++
++test('NEG-8: cancel produces 0 sounds', () => {
++  const mock = makeMockAudioContext();
++  const d = createAudioFeedbackDispatcher({ audioContextFactory: () => mock });
++  d.unlockByGesture();
++  const r = d.onTransaction({ kind: 'cancel', committed: false, material: 'wood', timestampMs: 10 });
++  assert.equal(r.fired, false);
++  assert.equal(mock._scheduled.length, 0);
++});
++
++test('NEG-9: locked (pre-gesture) dispatcher does not fire sound', () => {
++  const mock = makeMockAudioContext();
++  const d = createAudioFeedbackDispatcher({ audioContextFactory: () => mock });
++  const r = d.onTransaction({ kind: 'commitPlacement', committed: true, material: 'wood', timestampMs: 10 });
++  assert.equal(r.fired, false);
++  assert.equal(r.reason, 'locked');
++  assert.equal(mock._scheduled.length, 0);
++});
++
++test('NEG-10: invalid maxBatchSounds (0 or 99) rejected', () => {
++  assert.throws(() => createAudioFeedbackDispatcher({ maxBatchSounds: 0 }), RangeError);
++  assert.throws(() => createAudioFeedbackDispatcher({ maxBatchSounds: 99 }), RangeError);
++});
++
++test('NEG-11: non-positive targetHeight rejected for growth animation', () => {
++  assert.throws(() => createGrowthAnimation(0), RangeError);
++  assert.throws(() => createGrowthAnimation(-1.2), RangeError);
++});
++
++test('NEG-12: negative deltaMs rejected for growth animation step', () => {
++  const anim = createGrowthAnimation(1.8);
++  assert.throws(() => anim.step(-5), RangeError);
++});
+-- 
+2.39.5
+

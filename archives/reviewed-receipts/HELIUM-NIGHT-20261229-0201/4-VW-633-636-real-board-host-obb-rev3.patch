@@ -1,0 +1,419 @@
+From f1fae7dda50e161cc00e6c09049ba78460b96899 Mon Sep 17 00:00:00 2001
+From: Verify Bot <verify@vector-world.local>
+Date: Mon, 28 Dec 2026 12:49:36 +0000
+Subject: [PATCH] VW-633/636 rev3: enforce rotated OBB bounds and live board
+ host authority
+
+---
+ research/vw_636/gridlessSurfaceHost.mjs | 130 ++++++++++++--
+ research/vw_636/test_vw636_rev3.mjs     | 223 ++++++++++++++++++++++++
+ 2 files changed, 343 insertions(+), 10 deletions(-)
+ create mode 100644 research/vw_636/test_vw636_rev3.mjs
+
+diff --git a/research/vw_636/gridlessSurfaceHost.mjs b/research/vw_636/gridlessSurfaceHost.mjs
+index 24e024f..b48357e 100644
+--- a/research/vw_636/gridlessSurfaceHost.mjs
++++ b/research/vw_636/gridlessSurfaceHost.mjs
+@@ -1,12 +1,21 @@
+-// VW-633/636: Gridless continuous surface host ray-to-placement adapter.
+-// Reuses ManualPartTransactionPort without touching tools/creative_corner/app.mjs or adding a second ledger.
+-// Guards against finite-input overflow (e.g., 1e308 - (-1e308) => Infinity, NaN intersection) and supports
+-// verified host identity/version + rotated AABB bounds validation.
++// VW-633/636 (rev3): Gridless continuous surface host ray-to-placement adapter.
++// Fixes rotated-slab AABB false positives by testing true oriented local bounds (OBB)
++// matching bake.mjs yaw convention, and adds authoritative board-backed host verification
++// (raycastBoardHostTopFace / raycastNearestBoardHost) rejecting forged/absent/stale hosts.
+ 
+ function isFiniteVec3(v) {
+   return Array.isArray(v) && v.length === 3 && v.every((c) => typeof c === 'number' && Number.isFinite(c));
+ }
+ 
++function worldToLocalXZ(wx, wz, cx, cz, yawRad) {
++  const dx = wx - cx;
++  const dz = wz - cz;
++  const co = Math.cos(yawRad);
++  const si = Math.sin(yawRad);
++  // Matches bake.mjs line 108: local = [co * dx - si * dz, si * dx + co * dz]
++  return [co * dx - si * dz, si * dx + co * dz];
++}
++
+ export function createBoundSurfaceHost({ hostId, version, y, minX, maxX, minZ, maxZ, yawRad = 0 } = {}) {
+   if (typeof hostId !== 'string' || hostId.trim().length === 0) throw new Error('INVALID_HOST_ID');
+   if (typeof version !== 'number' || !Number.isInteger(version) || version < 1 || !Number.isSafeInteger(version)) {
+@@ -42,10 +51,39 @@ export function createBoundSurfaceHost({ hostId, version, y, minX, maxX, minZ, m
+     maxX: rMaxX,
+     minZ: rMinZ,
+     maxZ: rMaxZ,
++    cx,
++    cz,
++    hx,
++    hz,
+     yawRad,
++    obb: Object.freeze({ cx, cz, minU: -hx, maxU: hx, minZ: -hz, maxZ: hz, yawRad }),
+   });
+ }
+ 
++function insideHostBounds(hx, hz, hostSurface) {
++  if (hx < hostSurface.minX || hx > hostSurface.maxX || hz < hostSurface.minZ || hz > hostSurface.maxZ) {
++    return { ok: false, reason: 'OUT_OF_HOST_BOUNDS' };
++  }
++  const obb = hostSurface.obb;
++  if (obb) {
++    const [lu, lz] = worldToLocalXZ(hx, hz, obb.cx, obb.cz, obb.yawRad);
++    if (!Number.isFinite(lu) || !Number.isFinite(lz)) return { ok: false, reason: 'NON_FINITE_HIT_POINT' };
++    const eps = 1e-7;
++    if (lu < obb.minU - eps || lu > obb.maxU + eps || lz < obb.minZ - eps || lz > obb.maxZ + eps) {
++      return { ok: false, reason: 'OUT_OF_ORIENTED_HOST_BOUNDS' };
++    }
++    const openings = hostSurface.openings;
++    if (Array.isArray(openings)) {
++      for (const op of openings) {
++        if (lu >= op.u0 && lu <= op.u1 && lz >= op.z0 && lz <= op.z1) {
++          return { ok: false, reason: 'HIT_HOST_OPENING' };
++        }
++      }
++    }
++  }
++  return { ok: true };
++}
++
+ export function raycastSurfaceHost(rayOrigin, rayDir, hostSurface) {
+   if (!isFiniteVec3(rayOrigin)) throw new Error('INVALID_RAY_ORIGIN');
+   if (!isFiniteVec3(rayDir)) throw new Error('INVALID_RAY_DIR');
+@@ -70,9 +108,8 @@ export function raycastSurfaceHost(rayOrigin, rayDir, hostSurface) {
+   if (!Number.isFinite(hx) || !Number.isFinite(hz)) {
+     return { hit: false, reason: 'NON_FINITE_HIT_POINT' };
+   }
+-  if (hx < minX || hx > maxX || hz < minZ || hz > maxZ) {
+-    return { hit: false, reason: 'OUT_OF_HOST_BOUNDS' };
+-  }
++  const boundCheck = insideHostBounds(hx, hz, hostSurface);
++  if (!boundCheck.ok) return { hit: false, reason: boundCheck.reason };
+   return {
+     hit: true,
+     point: Object.freeze([hx, y, hz]),
+@@ -81,6 +118,80 @@ export function raycastSurfaceHost(rayOrigin, rayDir, hostSurface) {
+   };
+ }
+ 
++// Extracts an authoritative oriented top-face surface directly from a real board record.
++export function hostSurfaceFromBoardRecord(board, hostId, opts = {}) {
++  if (!board || typeof board.get !== 'function') throw new Error('INVALID_BOARD_PORT');
++  if (typeof hostId !== 'string' || hostId.trim().length === 0) throw new Error('INVALID_HOST_ID');
++  const rec = board.get(hostId); // Throws UNKNOWN_INSTANCE / RETIRED_INSTANCE_ID if absent/retired
++  if (opts.expectedVersion !== undefined && rec.version !== opts.expectedVersion) {
++    throw new Error(`STALE_HOST_VERSION:expected=${opts.expectedVersion} got=${rec.version}`);
++  }
++  if (opts.expectedGeneration !== undefined && rec.generation !== opts.expectedGeneration) {
++    throw new Error(`STALE_HOST_GENERATION:expected=${opts.expectedGeneration} got=${rec.generation}`);
++  }
++  const part = rec.part;
++  if (!part || !Array.isArray(part.poly) || part.poly.length < 3 || !Array.isArray(part.z) || !Array.isArray(part.origin)) {
++    throw new Error('INVALID_HOST_PART_GEOMETRY');
++  }
++  let minU = Infinity, maxU = -Infinity, topY = -Infinity;
++  for (const [u, v] of part.poly) {
++    if (u < minU) minU = u;
++    if (u > maxU) maxU = u;
++    if (v > topY) topY = v;
++  }
++  const minZ = Math.min(part.z[0], part.z[1]);
++  const maxZ = Math.max(part.z[0], part.z[1]);
++  if (!(maxU - minU > 1e-6) || !(maxZ - minZ > 1e-6)) {
++    throw new Error('NO_HORIZONTAL_TOP_FACE');
++  }
++  const cx = part.origin[0];
++  const cz = part.origin[1];
++  const yawRad = part.yaw ?? 0;
++  const co = Math.abs(Math.cos(yawRad));
++  const si = Math.abs(Math.sin(yawRad));
++  const uMid = (minU + maxU) * 0.5;
++  const zMid = (minZ + maxZ) * 0.5;
++  const hu = (maxU - minU) * 0.5;
++  const hz = (maxZ - minZ) * 0.5;
++  const worldCx = cx + Math.cos(yawRad) * uMid + Math.sin(yawRad) * zMid;
++  const worldCz = cz - Math.sin(yawRad) * uMid + Math.cos(yawRad) * zMid;
++  const rx = co * hu + si * hz;
++  const rz = si * hu + co * hz;
++  return Object.freeze({
++    hostId: rec.id,
++    version: rec.version,
++    generation: rec.generation,
++    y: topY,
++    minX: worldCx - rx,
++    maxX: worldCx + rx,
++    minZ: worldCz - rz,
++    maxZ: worldCz + rz,
++    yawRad,
++    obb: Object.freeze({ cx, cz, minU, maxU, minZ, maxZ, yawRad }),
++    openings: Array.isArray(part.meta?.openings) ? part.meta.openings : undefined,
++  });
++}
++
++export function raycastBoardHostTopFace(rayOrigin, rayDir, board, hostId, opts = {}) {
++  const hostSurface = hostSurfaceFromBoardRecord(board, hostId, opts);
++  const hit = raycastSurfaceHost(rayOrigin, rayDir, hostSurface);
++  if (!hit.hit) return hit;
++  return { ...hit, hostGeneration: hostSurface.generation };
++}
++
++export function raycastNearestBoardHost(rayOrigin, rayDir, board, hostIds, opts = {}) {
++  if (!Array.isArray(hostIds)) throw new Error('INVALID_HOST_IDS');
++  const maxRayBudget = opts.maxRayBudget ?? 256;
++  if (!Number.isInteger(maxRayBudget) || maxRayBudget < 1) throw new Error('INVALID_RAY_BUDGET');
++  if (hostIds.length > maxRayBudget) throw new Error(`RAY_BUDGET_EXCEEDED:${hostIds.length}>${maxRayBudget}`);
++  let best = null;
++  for (const id of hostIds) {
++    const res = raycastBoardHostTopFace(rayOrigin, rayDir, board, id);
++    if (res.hit && (!best || res.distance < best.distance)) best = res;
++  }
++  return best ?? { hit: false, reason: 'NO_HOST_HIT' };
++}
++
+ export function resolveGridlessPlacement(rayOrigin, rayDir, hostSurface, opts = {}) {
+   if (opts.expectedHostId !== undefined && hostSurface?.hostId !== opts.expectedHostId) {
+     throw new Error('HOST_ID_MISMATCH');
+@@ -102,9 +213,8 @@ export function resolveGridlessPlacement(rayOrigin, rayDir, hostSurface, opts =
+   if (!Number.isFinite(x) || !Number.isFinite(z)) {
+     return { hit: false, reason: 'NON_FINITE_SNAPPED_POINT' };
+   }
+-  if (x < hostSurface.minX || x > hostSurface.maxX || z < hostSurface.minZ || z > hostSurface.maxZ) {
+-    return { hit: false, reason: 'SNAPPED_OUT_OF_BOUNDS' };
+-  }
++  const check = insideHostBounds(x, z, hostSurface);
++  if (!check.ok) return { hit: false, reason: `SNAPPED_${check.reason}` };
+   return {
+     hit: true,
+     origin: Object.freeze([x, z]),
+diff --git a/research/vw_636/test_vw636_rev3.mjs b/research/vw_636/test_vw636_rev3.mjs
+new file mode 100644
+index 0000000..94f289d
+--- /dev/null
++++ b/research/vw_636/test_vw636_rev3.mjs
+@@ -0,0 +1,223 @@
++import assert from 'node:assert/strict';
++import * as THREE from 'three';
++import { bakeSector } from '../../web/tw-buildings/city/bake.mjs';
++import { ManualPartTransactionPort } from './manualPartTransaction.mjs';
++import {
++  createBoundSurfaceHost,
++  raycastSurfaceHost,
++  hostSurfaceFromBoardRecord,
++  raycastBoardHostTopFace,
++  raycastNearestBoardHost,
++  resolveGridlessPlacement,
++} from './gridlessSurfaceHost.mjs';
++
++const results = [];
++function run(name, fn) {
++  const t0 = performance.now();
++  fn();
++  results.push({ name, status: 'PASS', ms: Number((performance.now() - t0).toFixed(3)) });
++}
++
++function makeSlab(board, id, extra = {}) {
++  return board.create({
++    id,
++    role: 'concrete',
++    color: 0x9aa2aa,
++    widthM: 4,
++    height: 0.2,
++    depthM: 2,
++    baseY: 0,
++    origin: [0, 0],
++    yawRad: 0,
++    ...extra,
++  });
++}
++
++// --- 8 POSITIVE ---
++run('pos1_rotated_45deg_empty_corner_matches_three_raycaster_zero_hit', () => {
++  const phi = Math.PI / 4;
++  const board = new ManualPartTransactionPort('manual');
++  const rec = makeSlab(board, 'manual/slab', { yawRad: phi });
++  const host = createBoundSurfaceHost({ hostId: 'manual/slab', version: 1, y: 0.2, minX: -2, maxX: 2, minZ: -1, maxZ: 1, yawRad: phi });
++  const geo = bakeSector([rec.part]).geometry;
++  const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
++  mesh.updateMatrixWorld(true);
++  try {
++    const pt = [2, 8, 2], dir = [0, -1, 0];
++    const boundRes = resolveGridlessPlacement(pt, dir, host, { expectedHostId: rec.id, expectedVersion: 1 });
++    const boardRes = raycastBoardHostTopFace(pt, dir, board, rec.id, { expectedVersion: 1 });
++    const threeHits = new THREE.Raycaster(new THREE.Vector3(...pt), new THREE.Vector3(...dir)).intersectObject(mesh).length;
++    assert.equal(threeHits, 0);
++    assert.equal(boundRes.hit, false);
++    assert.equal(boundRes.reason, 'OUT_OF_ORIENTED_HOST_BOUNDS');
++    assert.equal(boardRes.hit, false);
++    assert.equal(boardRes.reason, 'OUT_OF_ORIENTED_HOST_BOUNDS');
++  } finally {
++    geo.dispose();
++    mesh.material.dispose();
++  }
++});
++
++run('pos2_rotated_45deg_interior_point_hits_matches_three_raycaster', () => {
++  const phi = Math.PI / 4;
++  const board = new ManualPartTransactionPort('manual');
++  const rec = makeSlab(board, 'manual/slab', { yawRad: phi });
++  const geo = bakeSector([rec.part]).geometry;
++  const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
++  mesh.updateMatrixWorld(true);
++  try {
++    const pt = [1.0, 8, -1.0], dir = [0, -1, 0];
++    const boardRes = raycastBoardHostTopFace(pt, dir, board, rec.id);
++    const threeHits = new THREE.Raycaster(new THREE.Vector3(...pt), new THREE.Vector3(...dir)).intersectObject(mesh).length;
++    assert.ok(threeHits >= 1);
++    assert.equal(boardRes.hit, true);
++    assert.equal(boardRes.hostId, rec.id);
++    assert.equal(boardRes.hostVersion, 1);
++    assert.ok(Math.abs(boardRes.point[1] - 0.2) < 1e-9);
++  } finally {
++    geo.dispose();
++    mesh.material.dispose();
++  }
++});
++
++run('pos3_nearest_board_host_picks_higher_overlapping_slab', () => {
++  const board = new ManualPartTransactionPort('manual');
++  makeSlab(board, 'manual/low', { baseY: 0, height: 0.2 });
++  makeSlab(board, 'manual/high', { baseY: 1.0, height: 0.3 });
++  const hit = raycastNearestBoardHost([0, 10, 0], [0, -1, 0], board, ['manual/low', 'manual/high']);
++  assert.equal(hit.hit, true);
++  assert.equal(hit.hostId, 'manual/high');
++  assert.ok(Math.abs(hit.point[1] - 1.3) < 1e-9);
++});
++
++run('pos4_adjacent_slabs_resolve_to_exact_owner_id', () => {
++  const board = new ManualPartTransactionPort('manual');
++  makeSlab(board, 'manual/left', { origin: [-3, 0] });
++  makeSlab(board, 'manual/right', { origin: [3, 0] });
++  const h = raycastNearestBoardHost([3.5, 5, 0.25], [0, -1, 0], board, ['manual/left', 'manual/right']);
++  assert.equal(h.hit, true);
++  assert.equal(h.hostId, 'manual/right');
++});
++
++run('pos5_gridless_fractional_coords_preserved', () => {
++  const board = new ManualPartTransactionPort('manual');
++  makeSlab(board, 'manual/s');
++  const surf = hostSurfaceFromBoardRecord(board, 'manual/s');
++  const p = resolveGridlessPlacement([1.234, 5, -0.567], [0, -1, 0], surf, { yawRad: 0.31 });
++  assert.equal(p.hit, true);
++  assert.equal(p.snapped, false);
++  assert.ok(Math.abs(p.origin[0] - 1.234) < 1e-9);
++  assert.ok(Math.abs(p.origin[1] - (-0.567)) < 1e-9);
++});
++
++run('pos6_explicit_snap_opt_in_works', () => {
++  const board = new ManualPartTransactionPort('manual');
++  makeSlab(board, 'manual/s');
++  const surf = hostSurfaceFromBoardRecord(board, 'manual/s');
++  const p = resolveGridlessPlacement([1.23, 5, -0.56], [0, -1, 0], surf, { snapStepM: 0.5 });
++  assert.equal(p.hit, true);
++  assert.equal(p.snapped, true);
++  assert.equal(p.origin[0], 1.0);
++  assert.equal(p.origin[1], -0.5);
++});
++
++run('pos7_diagonal_ray_hits_oriented_slab_exact_top_y', () => {
++  const board = new ManualPartTransactionPort('manual');
++  makeSlab(board, 'manual/s', { baseY: 0, height: 0.4 });
++  const r = raycastBoardHostTopFace([0, 4.4, 0], [0.25, -1, 0.1], board, 'manual/s');
++  assert.equal(r.hit, true);
++  assert.ok(Math.abs(r.point[0] - 1.0) < 1e-6);
++  assert.ok(Math.abs(r.point[2] - 0.4) < 1e-6);
++});
++
++run('pos8_host_thickness_change_updates_top_y_from_live_board', () => {
++  const board = new ManualPartTransactionPort('manual');
++  makeSlab(board, 'manual/s', { baseY: 0, height: 0.2 });
++  assert.ok(Math.abs(raycastBoardHostTopFace([0, 5, 0], [0, -1, 0], board, 'manual/s').point[1] - 0.2) < 1e-9);
++  board.resize('manual/s', { axis: 'y', deltaM: 0.8, anchor: 'min' });
++  const r2 = raycastBoardHostTopFace([0, 5, 0], [0, -1, 0], board, 'manual/s');
++  assert.equal(r2.hostVersion, 2);
++  assert.ok(Math.abs(r2.point[1] - 1.0) < 1e-9);
++});
++
++// --- 12 NEGATIVE ---
++run('neg1_absent_host_id_rejected_by_board_raycast', () => {
++  const board = new ManualPartTransactionPort('manual');
++  assert.throws(() => raycastBoardHostTopFace([0, 5, 0], [0, -1, 0], board, 'manual/absent'), /UNKNOWN_INSTANCE/);
++});
++
++run('neg2_retired_host_id_rejected_after_remove', () => {
++  const board = new ManualPartTransactionPort('manual');
++  makeSlab(board, 'manual/gone');
++  board.remove('manual/gone');
++  assert.throws(() => raycastBoardHostTopFace([0, 5, 0], [0, -1, 0], board, 'manual/gone'), /RETIRED_INSTANCE_ID/);
++});
++
++run('neg3_stale_host_version_rejected', () => {
++  const board = new ManualPartTransactionPort('manual');
++  makeSlab(board, 'manual/s');
++  board.move('manual/s', { dxM: 1 });
++  assert.throws(() => raycastBoardHostTopFace([1, 5, 0], [0, -1, 0], board, 'manual/s', { expectedVersion: 1 }), /STALE_HOST_VERSION/);
++});
++
++run('neg4_stale_host_generation_rejected', () => {
++  const board = new ManualPartTransactionPort('manual');
++  makeSlab(board, 'manual/s');
++  assert.throws(() => raycastBoardHostTopFace([0, 5, 0], [0, -1, 0], board, 'manual/s', { expectedGeneration: 999 }), /STALE_HOST_GENERATION/);
++});
++
++run('neg5_extreme_finite_1e308_overflow_returns_non_finite_distance', () => {
++  const res = raycastSurfaceHost([0, 1e308, 0], [0, -1, 0], { y: -1e308, minX: -10, maxX: 10, minZ: -10, maxZ: 10 });
++  assert.equal(res.hit, false);
++  assert.equal(res.reason, 'NON_FINITE_DISTANCE');
++});
++
++run('neg6_ray_into_host_opening_misses', () => {
++  const board = new ManualPartTransactionPort('manual');
++  makeSlab(board, 'manual/s');
++  board.applyControlledEdit('manual/s', {
++    op: 'opening',
++    transform: (p) => ({ ...p, meta: { ...p.meta, openings: [{ u0: -0.5, u1: 0.5, z0: -0.5, z1: 0.5 }] } }),
++  });
++  const res = raycastBoardHostTopFace([0, 5, 0], [0, -1, 0], board, 'manual/s');
++  assert.equal(res.hit, false);
++  assert.equal(res.reason, 'HIT_HOST_OPENING');
++});
++
++run('neg7_ray_budget_exceeded_throws', () => {
++  const board = new ManualPartTransactionPort('manual');
++  makeSlab(board, 'manual/a');
++  makeSlab(board, 'manual/b');
++  makeSlab(board, 'manual/c');
++  assert.throws(() => raycastNearestBoardHost([0, 5, 0], [0, -1, 0], board, ['manual/a', 'manual/b', 'manual/c'], { maxRayBudget: 2 }), /RAY_BUDGET_EXCEEDED/);
++});
++
++run('neg8_parallel_ray_misses', () => {
++  const board = new ManualPartTransactionPort('manual');
++  makeSlab(board, 'manual/s');
++  const r = raycastBoardHostTopFace([0, 5, 0], [1, 0, 0], board, 'manual/s');
++  assert.equal(r.hit, false);
++  assert.equal(r.reason, 'PARALLEL_RAY');
++});
++
++run('neg9_behind_camera_ray_misses', () => {
++  const board = new ManualPartTransactionPort('manual');
++  makeSlab(board, 'manual/s');
++  const r = raycastBoardHostTopFace([0, 5, 0], [0, 1, 0], board, 'manual/s');
++  assert.equal(r.hit, false);
++  assert.equal(r.reason, 'BEHIND_CAMERA');
++});
++
++run('neg10_nan_ray_origin_throws', () => {
++  assert.throws(() => raycastSurfaceHost([NaN, 1, 0], [0, -1, 0], { y: 0, minX: -1, maxX: 1, minZ: -1, maxZ: 1 }), /INVALID_RAY_ORIGIN/);
++});
++
++run('neg11_zero_ray_dir_throws', () => {
++  assert.throws(() => raycastSurfaceHost([0, 1, 0], [0, 0, 0], { y: 0, minX: -1, maxX: 1, minZ: -1, maxZ: 1 }), /ZERO_RAY_DIR/);
++});
++
++run('neg12_invalid_board_port_throws', () => {
++  assert.throws(() => hostSurfaceFromBoardRecord({}, 'manual/s'), /INVALID_BOARD_PORT/);
++});
++
++console.log(JSON.stringify({ task: 'VW-633-636-rev3', passed: results.length, results }, null, 2));
+-- 
+2.39.5
+

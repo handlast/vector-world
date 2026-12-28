@@ -1,0 +1,537 @@
+From 1e89e1ede624d97893b17247db56c9c8bd73d8eb Mon Sep 17 00:00:00 2001
+From: Verify Bot <verify@vector-world.local>
+Date: Mon, 28 Dec 2026 12:48:14 +0000
+Subject: [PATCH] VW-187/393/430 rev3: store uvAnchor canonically on
+ ManualPartTransactionPort
+
+---
+ .../vw_187/uvAnchorTransactionAdapter.mjs     | 165 ++++++++----
+ research/vw_636/manualPartTransaction.mjs     |   8 +-
+ tests/test_vw_187_393_430_uv_tx_rev3.mjs      | 241 ++++++++++++++++++
+ 3 files changed, 363 insertions(+), 51 deletions(-)
+ create mode 100644 tests/test_vw_187_393_430_uv_tx_rev3.mjs
+
+diff --git a/research/vw_187/uvAnchorTransactionAdapter.mjs b/research/vw_187/uvAnchorTransactionAdapter.mjs
+index 787e527..503786e 100644
+--- a/research/vw_187/uvAnchorTransactionAdapter.mjs
++++ b/research/vw_187/uvAnchorTransactionAdapter.mjs
+@@ -1,7 +1,8 @@
+-// VW-187/393/430: Optional uvAnchor transaction adapter for ManualPartTransactionPort.
+-// Does NOT modify bake.mjs, app.mjs, or CREATE_FIELDS inside manualPartTransaction.mjs.
+-// Single source of truth: delegates geometry/state/undo strictly to ManualPartTransactionPort,
+-// storing only the optional uvAnchor preference per part instance id with rollback history.
++// VW-187/393/430 (rev3): Single-source-of-truth uvAnchor transaction adapter.
++// Eliminates shadow Map and shadow history: stores uvAnchor strictly on the canonical
++// part record inside ManualPartTransactionPort. Every create/copy/move/resize/setUvAnchor/undo/restore
++// goes through the single authoritative revision/version/history chain.
++import { CITY_ROLE_SEM } from '../../web/tw-buildings/city/palette.mjs';
+ 
+ const VALID_UV_ANCHORS = new Set(['world', 'local']);
+ 
+@@ -23,6 +24,24 @@ export const DEFAULT_ROLE_UV_ANCHOR = Object.freeze({
+   roof: 'world',
+ });
+ 
++export function resolveUvAnchorSupport(role) {
++  if (typeof role !== 'string' || !Object.prototype.hasOwnProperty.call(CITY_ROLE_SEM, role)) {
++    return Object.freeze({ supported: false, role: String(role), defaultAnchor: null, reason: 'UNKNOWN_CITY_ROLE' });
++  }
++  if (!Object.prototype.hasOwnProperty.call(DEFAULT_ROLE_UV_ANCHOR, role)) {
++    return Object.freeze({ supported: false, role, defaultAnchor: null, reason: 'UNSUPPORTED_ROLE_FOR_UV_ANCHOR' });
++  }
++  return Object.freeze({ supported: true, role, defaultAnchor: DEFAULT_ROLE_UV_ANCHOR[role], reason: null });
++}
++
++export function listUnsupportedUvAnchorRoles() {
++  return Object.freeze(
++    Object.keys(CITY_ROLE_SEM).filter(
++      (role) => !Object.prototype.hasOwnProperty.call(DEFAULT_ROLE_UV_ANCHOR, role),
++    ),
++  );
++}
++
+ export function defaultUvAnchorForRole(role) {
+   if (typeof role !== 'string' || !Object.prototype.hasOwnProperty.call(DEFAULT_ROLE_UV_ANCHOR, role)) {
+     throw new Error(`UNKNOWN_ROLE_FOR_UV_ANCHOR:${String(role)}`);
+@@ -40,22 +59,32 @@ export function normalizeUvAnchor(uvAnchor, role) {
+ 
+ export class UvAnchorTransactionAdapter {
+   #port;
+-  #anchors = new Map();
+-  #history = [];
+   #uiIntegrationStatus = 'WAIT_INPUT';
+ 
+   constructor(port) {
+-    if (!port || typeof port.create !== 'function' || typeof port.undo !== 'function' || typeof port.list !== 'function') {
++    if (
++      !port ||
++      typeof port.create !== 'function' ||
++      typeof port.undo !== 'function' ||
++      typeof port.list !== 'function' ||
++      typeof port.get !== 'function' ||
++      typeof port.copy !== 'function' ||
++      typeof port.applyControlledEdit !== 'function'
++    ) {
+       throw new Error('INVALID_TRANSACTION_PORT');
+     }
+     this.#port = port;
+   }
+ 
+   get uiIntegrationStatus() { return this.#uiIntegrationStatus; }
++  get revision() { return this.#port.revision; }
++  get historyDepth() { return this.#port.historyDepth; }
+ 
++  // Reads strictly from the authoritative ManualPartTransactionPort record.
+   getUvAnchor(id) {
+     if (typeof id !== 'string' || id.length === 0) throw new Error('INVALID_ID');
+-    return this.#anchors.get(id) ?? null;
++    const rec = this.#port.get(id);
++    return rec.part.uvAnchor ?? null;
+   }
+ 
+   create(rawSpec, opts = {}) {
+@@ -63,73 +92,81 @@ export class UvAnchorTransactionAdapter {
+       throw new Error('INVALID_SPEC');
+     }
+     const { uvAnchor: rawAnchor, ...coreSpec } = rawSpec;
++    // Pre-validate BEFORE calling port.create so failures leave revision/history untouched.
+     const resolvedAnchor = normalizeUvAnchor(rawAnchor, coreSpec.role);
+-    const prevDepth = this.#port.historyDepth;
+-    const res = this.#port.create(coreSpec, opts);
+-    if (this.#port.historyDepth !== prevDepth) {
+-      this.#history.push({ op: 'create', id: coreSpec.id, prev: null });
+-      this.#anchors.set(coreSpec.id, resolvedAnchor);
+-    }
+-    return { ...res, uvAnchor: resolvedAnchor };
++    const res = this.#port.create({ ...coreSpec, uvAnchor: resolvedAnchor }, opts);
++    return { ...res, uvAnchor: res.part.uvAnchor };
+   }
+ 
+   copy(srcId, newId, offset, opts = {}) {
+-    const srcAnchor = this.getUvAnchor(srcId);
+-    const prevDepth = this.#port.historyDepth;
++    if (typeof srcId !== 'string' || srcId.length === 0) throw new Error('INVALID_ID');
++    const srcRec = this.#port.get(srcId);
++    // Pre-validate BEFORE calling port.copy so unsupported roles (e.g. bark without explicit uvAnchor)
++    // NEVER mutate revision or leave an orphaned copy on the board.
++    const resolvedAnchor = srcRec.part.uvAnchor !== undefined
++      ? normalizeUvAnchor(srcRec.part.uvAnchor, srcRec.part.role)
++      : defaultUvAnchorForRole(srcRec.part.role);
+     const res = this.#port.copy(srcId, newId, offset, opts);
+-    if (this.#port.historyDepth !== prevDepth) {
+-      const resolvedAnchor = srcAnchor ?? defaultUvAnchorForRole(res.part?.role ?? this.#port.get(newId)?.part?.role);
+-      this.#history.push({ op: 'copy', id: newId, prev: null });
+-      this.#anchors.set(newId, resolvedAnchor);
++    if (res.part.uvAnchor === resolvedAnchor) {
++      return { ...res, uvAnchor: resolvedAnchor };
+     }
+-    return { ...res, uvAnchor: this.getUvAnchor(newId) };
++    // Legacy source part created without canonical uvAnchor: bind atomically on the new copy.
++    const updated = this.#port.applyControlledEdit(newId, {
++      op: 'uvAnchor',
++      expectedRevision: this.#port.revision,
++      expectedVersion: res.version,
++      transform: (part) => ({ ...part, uvAnchor: resolvedAnchor }),
++    });
++    return { ...updated, uvAnchor: updated.part.uvAnchor };
+   }
+ 
+-  setUvAnchor(id, uvAnchor) {
+-    if (!this.#anchors.has(id)) {
+-      const found = this.#port.get(id);
+-      if (!found) throw new Error(`PART_NOT_FOUND:${String(id)}`);
+-    }
++  setUvAnchor(id, uvAnchor, opts = {}) {
++    if (typeof id !== 'string' || id.length === 0) throw new Error('INVALID_ID');
+     if (typeof uvAnchor !== 'string' || !VALID_UV_ANCHORS.has(uvAnchor)) {
+       throw new Error(`INVALID_UV_ANCHOR:${String(uvAnchor)}`);
+     }
+-    const prev = this.#anchors.get(id) ?? null;
+-    this.#anchors.set(id, uvAnchor);
+-    this.#history.push({ op: 'anchorOnly', id, prev });
+-    return uvAnchor;
++    // Atomic edit on the real ManualPartTransactionPort: bumps revision & version,
++    // pushes onto the single port history, and invalidates any stale preview token.
++    const updated = this.#port.applyControlledEdit(id, {
++      ...opts,
++      op: 'uvAnchor',
++      transform: (part) => ({ ...part, uvAnchor }),
++    });
++    return {
++      id: updated.id,
++      version: updated.version,
++      revision: this.#port.revision,
++      uvAnchor: updated.part.uvAnchor,
++    };
+   }
+ 
+   undo(opts = {}) {
+-    const last = this.#history.at(-1);
+-    if (last && last.op === 'anchorOnly') {
+-      this.#history.pop();
+-      if (last.prev === null) this.#anchors.delete(last.id);
+-      else this.#anchors.set(last.id, last.prev);
+-      return { undone: 'anchorOnly', id: last.id, uvAnchor: last.prev };
+-    }
+-    const res = this.#port.undo(opts);
+-    if (last) {
+-      this.#history.pop();
+-      if (last.prev === null) this.#anchors.delete(last.id);
+-      else this.#anchors.set(last.id, last.prev);
+-    }
+-    return res;
++    // Strictly delegates to the authoritative port history stack.
++    return this.#port.undo(opts);
+   }
+ 
+   partsForBake() {
+     return this.#port.list().map((entry) => {
+       const p = entry.part ?? entry;
+-      const uvAnchor = this.#anchors.get(p.id) ?? defaultUvAnchorForRole(p.role);
++      const uvAnchor = p.uvAnchor !== undefined ? p.uvAnchor : defaultUvAnchorForRole(p.role);
+       return { ...p, uvAnchor };
+     });
+   }
+ 
+   serialize() {
+-    const entries = [...this.#anchors.entries()].sort((a, b) => a[0].localeCompare(b[0]));
++    const entries = this.#port
++      .list()
++      .map((entry) => {
++        const p = entry.part ?? entry;
++        const anchor = p.uvAnchor ?? null;
++        return anchor === null ? null : [p.id, anchor];
++      })
++      .filter((row) => row !== null)
++      .sort((a, b) => a[0].localeCompare(b[0]));
+     return JSON.stringify({ schema: 'vw-uv-anchor-v1', anchors: entries });
+   }
+ 
+-  static restoreAnchors(jsonText) {
++  static parseAnchors(jsonText) {
+     const parsed = JSON.parse(jsonText);
+     if (!parsed || parsed.schema !== 'vw-uv-anchor-v1' || !Array.isArray(parsed.anchors)) {
+       throw new Error('INVALID_UV_ANCHOR_ARCHIVE');
+@@ -139,10 +176,40 @@ export class UvAnchorTransactionAdapter {
+       if (!Array.isArray(row) || row.length !== 2) throw new Error('INVALID_UV_ANCHOR_ENTRY');
+       const [id, anchor] = row;
+       if (typeof id !== 'string' || id.length === 0) throw new Error('INVALID_ID');
+-      if (typeof anchor !== 'string' || !VALID_UV_ANCHORS.has(anchor)) throw new Error(`INVALID_UV_ANCHOR:${String(anchor)}`);
++      if (typeof anchor !== 'string' || !VALID_UV_ANCHORS.has(anchor)) {
++        throw new Error(`INVALID_UV_ANCHOR:${String(anchor)}`);
++      }
+       if (out.has(id)) throw new Error(`DUPLICATE_ID:${id}`);
+       out.set(id, anchor);
+     }
+     return out;
+   }
++
++  // Restores archived anchors directly onto a real target ManualPartTransactionPort instance.
++  // Pre-validates every entry before committing any change.
++  static restoreIntoPort(jsonText, targetPort) {
++    const archive = UvAnchorTransactionAdapter.parseAnchors(jsonText);
++    const adapter = new UvAnchorTransactionAdapter(targetPort);
++    const plan = [];
++    for (const [id, anchor] of archive.entries()) {
++      const rec = targetPort.get(id);
++      if (rec.part.uvAnchor !== anchor) {
++        plan.push({ id, anchor, expectedVersion: rec.version });
++      }
++    }
++    const restoredIds = [];
++    for (const item of plan) {
++      adapter.setUvAnchor(item.id, item.anchor, {
++        expectedRevision: targetPort.revision,
++        expectedVersion: item.expectedVersion,
++      });
++      restoredIds.push(item.id);
++    }
++    return Object.freeze({
++      adapter,
++      appliedCount: restoredIds.length,
++      restoredIds: Object.freeze(restoredIds),
++      revision: targetPort.revision,
++    });
++  }
+ }
+diff --git a/research/vw_636/manualPartTransaction.mjs b/research/vw_636/manualPartTransaction.mjs
+index 3df29ab..1f2df3d 100644
+--- a/research/vw_636/manualPartTransaction.mjs
++++ b/research/vw_636/manualPartTransaction.mjs
+@@ -15,7 +15,7 @@ export { createManualVectorPart, resizeManualMemberAxis, moveManualMember, valid
+ 
+ const CREATE_FIELDS = new Set([
+   'id', 'role', 'color', 'origin', 'widthM', 'height', 'depthM',
+-  'yawRad', 'lod', 'baseY', 'seedVal', 'tiltRad',
++  'yawRad', 'lod', 'baseY', 'seedVal', 'tiltRad', 'uvAnchor',
+ ]);
+ const DISPATCH_OPS = new Set(['add', 'move', 'resize', 'remove', 'copy', 'undo']);
+ const DISPATCH_FIELDS = {
+@@ -123,12 +123,16 @@ export class ManualPartTransactionPort {
+     for (const key of Object.keys(rawSpec)) {
+       if (!CREATE_FIELDS.has(key)) throw new Error(`UNKNOWN_FIELD:${key}`);
+     }
+-    const { tiltRad = 0, ...spec } = rawSpec;
++    const { tiltRad = 0, uvAnchor, ...spec } = rawSpec;
+     if (!Object.hasOwn(spec, 'id') || !spec.id) throw new Error('INVALID_ID');
+     if (typeof tiltRad !== 'number' || !Number.isFinite(tiltRad)) {
+       throw new Error(`NON_FINITE_INPUT:tiltRad=${String(tiltRad)}`);
+     }
++    if (uvAnchor !== undefined && uvAnchor !== 'world' && uvAnchor !== 'local') {
++      throw new Error(`INVALID_UV_ANCHOR:${String(uvAnchor)}`);
++    }
+     const { part } = createManualVectorPart(spec);
++    if (uvAnchor !== undefined) part.uvAnchor = uvAnchor;
+     if (tiltRad !== 0) {
+       const [u, v] = part.poly[0];
+       const c = Math.cos(tiltRad), s = Math.sin(tiltRad);
+diff --git a/tests/test_vw_187_393_430_uv_tx_rev3.mjs b/tests/test_vw_187_393_430_uv_tx_rev3.mjs
+new file mode 100644
+index 0000000..2fd6e53
+--- /dev/null
++++ b/tests/test_vw_187_393_430_uv_tx_rev3.mjs
+@@ -0,0 +1,241 @@
++import assert from 'node:assert/strict';
++import { bakeSector } from '../web/tw-buildings/city/bake.mjs';
++import { ManualPartTransactionPort } from '../research/vw_636/manualPartTransaction.mjs';
++import {
++  UvAnchorTransactionAdapter,
++  defaultUvAnchorForRole,
++  resolveUvAnchorSupport,
++  listUnsupportedUvAnchorRoles,
++} from '../research/vw_187/uvAnchorTransactionAdapter.mjs';
++
++const results = [];
++function run(name, fn) {
++  const t0 = performance.now();
++  fn();
++  results.push({ name, status: 'PASS', ms: Number((performance.now() - t0).toFixed(3)) });
++}
++
++function maxUvDiff(partA, partB) {
++  const a = bakeSector([partA]);
++  const b = bakeSector([partB]);
++  try {
++    const ua = a.geometry.getAttribute('aUv').array;
++    const ub = b.geometry.getAttribute('aUv').array;
++    assert.equal(ua.length, ub.length);
++    let m = 0;
++    for (let i = 0; i < ua.length; i++) {
++      const d = Math.abs(ua[i] - ub[i]);
++      if (d > m) m = d;
++    }
++    return m;
++  } finally {
++    a.geometry.dispose();
++    b.geometry.dispose();
++  }
++}
++
++function baseSpec(id, role = 'wood', extra = {}) {
++  return {
++    id,
++    role,
++    color: 0x9c7248,
++    widthM: 2.0,
++    height: 1.8,
++    depthM: 0.2,
++    baseY: 0,
++    origin: [0, 0],
++    yawRad: 0,
++    ...extra,
++  };
++}
++
++// --- 8 POSITIVE ---
++run('pos1_board_move_and_undo_keep_local_uv_zero_diff_canonical', () => {
++  const board = new ManualPartTransactionPort('manual');
++  const ad = new UvAnchorTransactionAdapter(board);
++  ad.create(baseSpec('manual/w1', 'wood'));
++  const before = board.get('manual/w1').part;
++  assert.equal(before.uvAnchor, 'local');
++  board.move('manual/w1', { dxM: 3.75, dzM: -1.5 });
++  const moved = board.get('manual/w1').part;
++  assert.equal(moved.uvAnchor, 'local');
++  assert.equal(maxUvDiff(before, moved), 0);
++  assert.equal(maxUvDiff(moved, ad.partsForBake()[0]), 0);
++  ad.undo();
++  assert.equal(ad.getUvAnchor('manual/w1'), 'local');
++  assert.equal(board.get('manual/w1').part.uvAnchor, 'local');
++  assert.equal(maxUvDiff(before, board.get('manual/w1').part), 0);
++});
++
++run('pos2_set_uv_anchor_bumps_revision_version_and_invalidates_stale_preview', () => {
++  const board = new ManualPartTransactionPort('manual');
++  const ad = new UvAnchorTransactionAdapter(board);
++  ad.create(baseSpec('manual/a', 'wood'));
++  const rev0 = board.revision;
++  const ver0 = board.get('manual/a').version;
++  const stale = board.previewMove('manual/a', { dxM: 1 });
++  const upd = ad.setUvAnchor('manual/a', 'world');
++  assert.equal(upd.uvAnchor, 'world');
++  assert.equal(board.revision, rev0 + 1);
++  assert.equal(board.get('manual/a').version, ver0 + 1);
++  assert.throws(() => stale.commit(), /STALE_PREVIEW/);
++  ad.undo();
++  assert.equal(ad.getUvAnchor('manual/a'), 'local');
++  assert.equal(board.get('manual/a').part.uvAnchor, 'local');
++});
++
++run('pos3_explicit_world_on_wood_survives_move_resize_undo', () => {
++  const board = new ManualPartTransactionPort('manual');
++  const ad = new UvAnchorTransactionAdapter(board);
++  ad.create(baseSpec('manual/w_exp', 'wood', { uvAnchor: 'world' }));
++  const orig = board.get('manual/w_exp').part;
++  assert.equal(orig.uvAnchor, 'world');
++  board.move('manual/w_exp', { dxM: 1.25 });
++  assert.equal(board.get('manual/w_exp').part.uvAnchor, 'world');
++  board.resize('manual/w_exp', { axis: 'x', deltaM: 0.5, anchor: 'min' });
++  assert.equal(board.get('manual/w_exp').part.uvAnchor, 'world');
++  ad.undo();
++  ad.undo();
++  assert.equal(ad.getUvAnchor('manual/w_exp'), 'world');
++  assert.equal(maxUvDiff(orig, board.get('manual/w_exp').part), 0);
++});
++
++run('pos4_copy_preserves_canonical_uv_anchor_single_history_entry', () => {
++  const board = new ManualPartTransactionPort('manual');
++  const ad = new UvAnchorTransactionAdapter(board);
++  ad.create(baseSpec('manual/src', 'wood', { uvAnchor: 'world' }));
++  const revBefore = board.revision;
++  const depthBefore = board.historyDepth;
++  const copied = ad.copy('manual/src', 'manual/dst', [2, 0]);
++  assert.equal(copied.uvAnchor, 'world');
++  assert.equal(board.get('manual/dst').part.uvAnchor, 'world');
++  assert.equal(board.revision, revBefore + 1);
++  assert.equal(board.historyDepth, depthBefore + 1);
++});
++
++run('pos5_restore_into_fresh_port_instance_applies_authoritative_anchors', () => {
++  const b1 = new ManualPartTransactionPort('manual');
++  const a1 = new UvAnchorTransactionAdapter(b1);
++  a1.create(baseSpec('manual/p1', 'wood', { uvAnchor: 'world' }));
++  const json = a1.serialize();
++
++  const b2 = new ManualPartTransactionPort('manual');
++  b2.create(baseSpec('manual/p1', 'wood', { uvAnchor: 'local' }));
++  const restored = UvAnchorTransactionAdapter.restoreIntoPort(json, b2);
++  assert.equal(restored.appliedCount, 1);
++  assert.equal(b2.get('manual/p1').part.uvAnchor, 'world');
++  assert.equal(restored.adapter.getUvAnchor('manual/p1'), 'world');
++});
++
++run('pos6_restore_is_idempotent_when_port_already_matches', () => {
++  const b = new ManualPartTransactionPort('manual');
++  const ad = new UvAnchorTransactionAdapter(b);
++  ad.create(baseSpec('manual/p1', 'concrete', { uvAnchor: 'world' }));
++  const rev = b.revision;
++  const json = ad.serialize();
++  const r = UvAnchorTransactionAdapter.restoreIntoPort(json, b);
++  assert.equal(r.appliedCount, 0);
++  assert.equal(b.revision, rev);
++});
++
++run('pos7_explicit_support_table_reports_15_supported_13_unsupported', () => {
++  const unsupported = listUnsupportedUvAnchorRoles();
++  assert.equal(unsupported.length, 13);
++  assert.equal(resolveUvAnchorSupport('wood').supported, true);
++  assert.equal(resolveUvAnchorSupport('wood').defaultAnchor, 'local');
++  assert.equal(resolveUvAnchorSupport('bark').supported, false);
++  assert.equal(resolveUvAnchorSupport('bark').reason, 'UNSUPPORTED_ROLE_FOR_UV_ANCHOR');
++});
++
++run('pos8_explicit_uv_anchor_works_on_unsupported_default_role_bark', () => {
++  const board = new ManualPartTransactionPort('manual');
++  const ad = new UvAnchorTransactionAdapter(board);
++  ad.create(baseSpec('manual/b1', 'bark', { uvAnchor: 'local' }));
++  assert.equal(ad.getUvAnchor('manual/b1'), 'local');
++  const c = ad.copy('manual/b1', 'manual/b2', [1, 0]);
++  assert.equal(c.uvAnchor, 'local');
++});
++
++// --- 12 NEGATIVE ---
++run('neg1_copy_unsupported_bark_without_anchor_leaves_board_untouched', () => {
++  const board = new ManualPartTransactionPort('manual');
++  board.create(baseSpec('manual/bark_raw', 'bark'));
++  const ad = new UvAnchorTransactionAdapter(board);
++  const revBefore = board.revision;
++  assert.throws(() => ad.copy('manual/bark_raw', 'manual/bark_copy', [1, 0]), /UNKNOWN_ROLE_FOR_UV_ANCHOR:bark/);
++  assert.equal(board.revision, revBefore);
++  assert.equal(board.has('manual/bark_copy'), false);
++});
++
++run('neg2_create_unsupported_role_without_anchor_throws_before_mutation', () => {
++  const board = new ManualPartTransactionPort('manual');
++  const ad = new UvAnchorTransactionAdapter(board);
++  assert.throws(() => ad.create(baseSpec('manual/b', 'bark')), /UNKNOWN_ROLE_FOR_UV_ANCHOR:bark/);
++  assert.equal(board.revision, 0);
++});
++
++run('neg3_create_invalid_uv_anchor_throws', () => {
++  const board = new ManualPartTransactionPort('manual');
++  const ad = new UvAnchorTransactionAdapter(board);
++  assert.throws(() => ad.create(baseSpec('manual/x', 'wood', { uvAnchor: 'tangent' })), /INVALID_UV_ANCHOR/);
++  assert.equal(board.revision, 0);
++});
++
++run('neg4_port_create_invalid_uv_anchor_throws', () => {
++  const board = new ManualPartTransactionPort('manual');
++  assert.throws(() => board.create(baseSpec('manual/x', 'wood', { uvAnchor: 'bogus' })), /INVALID_UV_ANCHOR/);
++  assert.equal(board.revision, 0);
++});
++
++run('neg5_set_uv_anchor_invalid_value_leaves_state_unchanged', () => {
++  const board = new ManualPartTransactionPort('manual');
++  const ad = new UvAnchorTransactionAdapter(board);
++  ad.create(baseSpec('manual/w', 'wood'));
++  const rev = board.revision;
++  assert.throws(() => ad.setUvAnchor('manual/w', 'screen'), /INVALID_UV_ANCHOR/);
++  assert.equal(board.revision, rev);
++  assert.equal(ad.getUvAnchor('manual/w'), 'local');
++});
++
++run('neg6_set_uv_anchor_unknown_id_throws', () => {
++  const board = new ManualPartTransactionPort('manual');
++  const ad = new UvAnchorTransactionAdapter(board);
++  assert.throws(() => ad.setUvAnchor('manual/missing', 'world'), /UNKNOWN_INSTANCE/);
++});
++
++run('neg7_set_uv_anchor_stale_revision_throws', () => {
++  const board = new ManualPartTransactionPort('manual');
++  const ad = new UvAnchorTransactionAdapter(board);
++  ad.create(baseSpec('manual/w', 'wood'));
++  const staleRev = board.revision;
++  board.move('manual/w', { dxM: 1 });
++  assert.throws(() => ad.setUvAnchor('manual/w', 'world', { expectedRevision: staleRev }), /STALE_REVISION/);
++});
++
++run('neg8_restore_missing_target_id_throws_before_any_mutation', () => {
++  const b = new ManualPartTransactionPort('manual');
++  const bad = JSON.stringify({ schema: 'vw-uv-anchor-v1', anchors: [['manual/nope', 'world']] });
++  assert.throws(() => UvAnchorTransactionAdapter.restoreIntoPort(bad, b), /UNKNOWN_INSTANCE/);
++  assert.equal(b.revision, 0);
++});
++
++run('neg9_restore_bad_schema_throws', () => {
++  const b = new ManualPartTransactionPort('manual');
++  assert.throws(() => UvAnchorTransactionAdapter.restoreIntoPort('{"schema":"bad","anchors":[]}', b), /INVALID_UV_ANCHOR_ARCHIVE/);
++});
++
++run('neg10_restore_duplicate_id_throws', () => {
++  const b = new ManualPartTransactionPort('manual');
++  const dup = JSON.stringify({ schema: 'vw-uv-anchor-v1', anchors: [['manual/a', 'world'], ['manual/a', 'local']] });
++  assert.throws(() => UvAnchorTransactionAdapter.restoreIntoPort(dup, b), /DUPLICATE_ID/);
++});
++
++run('neg11_invalid_port_rejected_by_constructor', () => {
++  assert.throws(() => new UvAnchorTransactionAdapter({}), /INVALID_TRANSACTION_PORT/);
++});
++
++run('neg12_default_uv_anchor_for_nonexistent_role_throws', () => {
++  assert.throws(() => defaultUvAnchorForRole('plasma'), /UNKNOWN_ROLE_FOR_UV_ANCHOR/);
++});
++
++console.log(JSON.stringify({ task: 'VW-187-393-430-rev3', passed: results.length, results }, null, 2));
+-- 
+2.39.5
+

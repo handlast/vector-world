@@ -1,0 +1,44 @@
+BASE chain 5fa38e6bc429306aa5d4eacd6826ed771dc1f2db
+4-VW-187-393-430-uv-anchor-canonical-tx-rev3.patch 78b4bcd0ce7ab58fd42f5548cf5625cd900e2387
+4-VW-659-material-family-effective-contract-rev3.patch 9954dd6ce97d87c5f046643379658dcb9b4670bf
+4-VW-633-636-real-board-host-obb-rev3.patch df9ca38d2fca15a61dfcc8cd91f203690413b2ef
+4-VW-174-179-457-contextual-relation-entry.patch 7f74b0bcf045e797e7804b1342a684170367d7c4
+4-VW-175-176-wall-corner-joint-reaction.patch d914d25f52b1b40d0125146e5bf9fb835bbc6de9
+1-VW-637-638-persistent-relation-binding.patch 04e7b082230d37db56d37b42598ca4944c3271a0
+1-VW-177-653-path-wall-opening-intervals.patch 1c875f5cd7352702070435377cfce76f15713773
+1-VW-473-480-convex-roof-suggestion-verifier.patch 37fdada801c68e2d5297d63608efa719338411a0
+1-VW-460-462-464-reaction-chain-joint-acceptance.patch 777d562b58dd364a52ec65ba9fcf260ac8f3ad4f
+0-VW-431-434-671-material-imperfection-slice.patch 02e884143a726bdabeb5d7ccbe0ca1fa35906c75
+0-VW-637-638-build-feel-state-slice.patch f9b5c1870c9c1f27a687565c3cd80a5ee0c6e3ed
+0-VW-497-504-incremental-recompute-bench.patch 183971cc3400291927bbeac9a1abdaa1fb648767
+0-VW-424-512-quickcheck-joint-oracle.patch 62a26eec10611d263654953f232463441af819d9
+4-VW-187-393-430-uv-anchor-canonical-tx-rev3.patch 78b4bcd0ce7ab58fd42f5548cf5625cd900e2387
+4-VW-659-material-family-effective-contract-rev3.patch 9954dd6ce97d87c5f046643379658dcb9b4670bf
+4-VW-633-636-real-board-host-obb-rev3.patch df9ca38d2fca15a61dfcc8cd91f203690413b2ef
+4-VW-174-179-457-contextual-relation-entry.patch 7f74b0bcf045e797e7804b1342a684170367d7c4
+4-VW-175-176-wall-corner-joint-reaction.patch d914d25f52b1b40d0125146e5bf9fb835bbc6de9
+1-VW-637-638-persistent-relation-binding.patch 04e7b082230d37db56d37b42598ca4944c3271a0
+1-VW-177-653-path-wall-opening-intervals.patch 1c875f5cd7352702070435377cfce76f15713773
+1-VW-473-480-convex-roof-suggestion-verifier.patch 37fdada801c68e2d5297d63608efa719338411a0
+1-VW-460-462-464-reaction-chain-joint-acceptance.patch 777d562b58dd364a52ec65ba9fcf260ac8f3ad4f
+0-VW-431-434-671-material-imperfection-slice.patch 02e884143a726bdabeb5d7ccbe0ca1fa35906c75
+0-VW-637-638-build-feel-state-slice.patch f9b5c1870c9c1f27a687565c3cd80a5ee0c6e3ed
+0-VW-497-504-incremental-recompute-bench.patch 183971cc3400291927bbeac9a1abdaa1fb648767
+0-VW-424-512-quickcheck-joint-oracle.patch 62a26eec10611d263654953f232463441af819d9
+ROUNDTRIP 62a26eec10611d263654953f232463441af819d9
+BASE lane3 031f1e56c44b5c59385326641c1f3e8a7841e388
+2-VW-299-306-creative-lighting-slice.patch 22f1c9b8556ae016f7d50697468e4afd591f60ed
+2-CREATIVE-FEEDBACK-1-audio-motion-slice.patch 3fb63f243d0c70b4c76ce10dced1fc93ea6e3e3b
+2-VW-299-306-creative-lighting-slice.patch 22f1c9b8556ae016f7d50697468e4afd591f60ed
+2-CREATIVE-FEEDBACK-1-audio-motion-slice.patch 3fb63f243d0c70b4c76ce10dced1fc93ea6e3e3b
+ROUNDTRIP 3fb63f243d0c70b4c76ce10dced1fc93ea6e3e3b
+BASE lane2 031f1e56c44b5c59385326641c1f3e8a7841e388
+3-VW-299-sun-basis-overflow-rev3.patch 8652b76ab2bf6a5b44e41cdbf63b10a21ad10a02
+VW-306-sun-depth-gate-rev2.patch 5ded70930be27a54cc2608e322e5decc81e2f0bb
+3-VW-676-surface-partition-finite-rev3.patch 70a336a07609e4f6678d2767fd19e37a23d01a67
+VW-677-courtyard-occupancy-rev4.patch 284e6988d36a27ada0df7c9b7870ea08e27bfecd
+3-VW-299-sun-basis-overflow-rev3.patch 8652b76ab2bf6a5b44e41cdbf63b10a21ad10a02
+VW-306-sun-depth-gate-rev2.patch 5ded70930be27a54cc2608e322e5decc81e2f0bb
+3-VW-676-surface-partition-finite-rev3.patch 70a336a07609e4f6678d2767fd19e37a23d01a67
+VW-677-courtyard-occupancy-rev4.patch 284e6988d36a27ada0df7c9b7870ea08e27bfecd
+ROUNDTRIP 284e6988d36a27ada0df7c9b7870ea08e27bfecd

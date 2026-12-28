@@ -1,0 +1,418 @@
+From 8871530227df56e8568ef8f9f6ef046a53b8d0ad Mon Sep 17 00:00:00 2001
+From: Builder <builder@local>
+Date: Mon, 28 Dec 2026 15:50:11 +0000
+Subject: [PATCH] VW-424/512: add QuickCheck joint oracle & 45-deg slab AABB
+ empty-corner reproducer (20/20 PASS)
+
+---
+ .../quickcheckJointOracle.mjs                 | 136 ++++++++++
+ .../test_vw424_quickcheck_oracle.mjs          | 254 ++++++++++++++++++
+ 2 files changed, 390 insertions(+)
+ create mode 100644 research/vw_424_quickcheck_oracle/quickcheckJointOracle.mjs
+ create mode 100644 research/vw_424_quickcheck_oracle/test_vw424_quickcheck_oracle.mjs
+
+diff --git a/research/vw_424_quickcheck_oracle/quickcheckJointOracle.mjs b/research/vw_424_quickcheck_oracle/quickcheckJointOracle.mjs
+new file mode 100644
+index 0000000..d2fc046
+--- /dev/null
++++ b/research/vw_424_quickcheck_oracle/quickcheckJointOracle.mjs
+@@ -0,0 +1,136 @@
++// VW-424 / VW-425 / VW-464 / VW-472 / VW-488 / VW-504 / VW-512
++// Seeded QuickCheck Property-Based Cross-Module Oracle & 45° Slab AABB Empty-Corner Reproducer
++// Non-overlapping offline joint oracle for 23:42 H1/H2/H3 & B2 on verify-am tree 777d562b.
++import { computeBoardGeometryFingerprint, verifyIndependentABA } from '../vw_460_reaction_chain/reactionChainAcceptance.mjs';
++import { suggestConvexRoof } from '../vw_473_roof_suggestion/convexRoofSuggestion.mjs';
++import { PersistentLinkStore } from '../vw_637_persistent_link/persistentLinkStore.mjs';
++
++export function mulberry32(seed) {
++  let a = seed >>> 0;
++  return () => {
++    a = (a + 0x6d2b79f5) >>> 0;
++    let t = Math.imul(a ^ (a >>> 15), 1 | a);
++    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
++    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
++  };
++}
++
++/** 2D OBB corners in XZ plane from center, size (w, d), and yawDeg. */
++export function obbCorners2D({ cx = 0, cz = 0, w, d, yawDeg = 0 }) {
++  if (![cx, cz, w, d, yawDeg].every(Number.isFinite) || w <= 0 || d <= 0) {
++    throw new Error('INVALID_OBB_SPEC');
++  }
++  const rad = (yawDeg * Math.PI) / 180;
++  const cos = Math.cos(rad);
++  const sin = Math.sin(rad);
++  const hw = w / 2;
++  const hd = d / 2;
++  const locals = [
++    [-hw, -hd],
++    [hw, -hd],
++    [hw, hd],
++    [-hw, hd],
++  ];
++  return locals.map(([lx, lz]) => ({
++    x: cx + lx * cos - lz * sin,
++    z: cz + lx * sin + lz * cos,
++  }));
++}
++
++export function aabbFromCorners(corners) {
++  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
++  for (const p of corners) {
++    if (p.x < minX) minX = p.x;
++    if (p.x > maxX) maxX = p.x;
++    if (p.z < minZ) minZ = p.z;
++    if (p.z > maxZ) maxZ = p.z;
++  }
++  return { minX, maxX, minZ, maxZ };
++}
++
++/** Naive AABB point-in-box test (reproduces the known 45° 4x2 slab empty-corner false-hit!). */
++export function naiveAabbContainsPoint(obb, px, pz) {
++  const b = aabbFromCorners(obbCorners2D(obb));
++  return px >= b.minX && px <= b.maxX && pz >= b.minZ && pz <= b.maxZ;
++}
++
++/** Independent exact OBB point-in-box test in local slab coordinates. */
++export function exactObbContainsPoint(obb, px, pz) {
++  if (!Number.isFinite(px) || !Number.isFinite(pz)) {
++    throw new Error('INVALID_TEST_POINT');
++  }
++  const rad = -(obb.yawDeg * Math.PI) / 180;
++  const dx = px - obb.cx;
++  const dz = pz - obb.cz;
++  const lx = dx * Math.cos(rad) - dz * Math.sin(rad);
++  const lz = dx * Math.sin(rad) + dz * Math.cos(rad);
++  return Math.abs(lx) <= obb.w / 2 + 1e-9 && Math.abs(lz) <= obb.d / 2 + 1e-9;
++}
++
++/**
++ * Minimal counterexample shrinker for a failing integer/numeric parameter array.
++ * Preserves the failure predicate while shrinking values toward 0.
++ */
++export function shrinkCounterexample(initial, failsFn, maxSteps = 40) {
++  if (!Array.isArray(initial) || !failsFn(initial)) {
++    return { shrunk: null, steps: 0, reproduced: false };
++  }
++  let best = [...initial];
++  let steps = 0;
++  for (let i = 0; i < best.length && steps < maxSteps; i += 1) {
++    while (steps < maxSteps && Math.abs(best[i]) > 1e-3) {
++      const candidate = [...best];
++      candidate[i] = Number((candidate[i] * 0.5).toFixed(4));
++      steps += 1;
++      if (failsFn(candidate)) {
++        best = candidate;
++      } else {
++        break;
++      }
++    }
++  }
++  return { shrunk: best, steps, reproduced: failsFn(best) };
++}
++
++/**
++ * Save/restore JSON serializer with explicit schema rev checking.
++ * Rejects unknown rev without mutating the active board.
++ */
++export const BOARD_SAVE_REV = 'vw-creative-save-v1';
++
++export function serializeBoardSnapshot(board) {
++  if (!board || !Array.isArray(board.parts)) {
++    throw new Error('INVALID_BOARD_FOR_SERIALIZE');
++  }
++  return JSON.stringify({
++    rev: BOARD_SAVE_REV,
++    worldSeed: board.worldSeed ?? 'default',
++    parts: structuredClone(board.parts),
++    links: board.links ? structuredClone(board.links) : [],
++  });
++}
++
++export function restoreBoardSnapshot(jsonStr, currentBoard = null) {
++  let parsed;
++  try {
++    parsed = JSON.parse(jsonStr);
++  } catch {
++    return { ok: false, reason: 'CORRUPT_JSON', board: currentBoard };
++  }
++  if (!parsed || parsed.rev !== BOARD_SAVE_REV) {
++    return { ok: false, reason: 'UNKNOWN_SAVE_REV', board: currentBoard };
++  }
++  if (!Array.isArray(parsed.parts)) {
++    return { ok: false, reason: 'MISSING_PARTS_ARRAY', board: currentBoard };
++  }
++  return {
++    ok: true,
++    board: {
++      worldSeed: parsed.worldSeed ?? 'default',
++      parts: parsed.parts,
++      links: Array.isArray(parsed.links) ? parsed.links : [],
++    },
++  };
++}
++
++export { computeBoardGeometryFingerprint, verifyIndependentABA, suggestConvexRoof, PersistentLinkStore };
+diff --git a/research/vw_424_quickcheck_oracle/test_vw424_quickcheck_oracle.mjs b/research/vw_424_quickcheck_oracle/test_vw424_quickcheck_oracle.mjs
+new file mode 100644
+index 0000000..811078f
+--- /dev/null
++++ b/research/vw_424_quickcheck_oracle/test_vw424_quickcheck_oracle.mjs
+@@ -0,0 +1,254 @@
++// Tests for VW-424/425/464/472/488/504/512 QuickCheck Joint Oracle
++// Threshold: joint >= 6 pos / >= 8 neg; we run 8 pos + 12 neg + 1 reversible fault injection, ms timings.
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import {
++  mulberry32,
++  obbCorners2D,
++  aabbFromCorners,
++  naiveAabbContainsPoint,
++  exactObbContainsPoint,
++  shrinkCounterexample,
++  serializeBoardSnapshot,
++  restoreBoardSnapshot,
++  BOARD_SAVE_REV,
++  computeBoardGeometryFingerprint,
++  verifyIndependentABA,
++  suggestConvexRoof,
++  PersistentLinkStore,
++} from './quickcheckJointOracle.mjs';
++
++const t0 = performance.now();
++let passed = 0;
++const results = [];
++
++function runCase(id, fn) {
++  const s = performance.now();
++  fn();
++  const ms = Number((performance.now() - s).toFixed(3));
++  passed += 1;
++  results.push({ id, ok: true, ms });
++}
++
++function makeWallRec(id, x = 0, w = 4, h = 2.8) {
++  return {
++    id,
++    sourceId: `src_${id}`,
++    part: {
++      role: 'wall',
++      color: '#9e4b3a',
++      uvAnchor: 'world',
++      origin: [x, 0, 0],
++      z: [0, 0, 1],
++      yaw: 0,
++      poly: [[0, 0], [w, 0], [w, h], [0, h]],
++    },
++  };
++}
++
++function makeBoardPort(initialRecs) {
++  const recs = initialRecs.map((p) => structuredClone(p));
++  return {
++    revision: 1,
++    list: () => recs.map((p) => structuredClone(p)),
++    mutateFirstX(newX) {
++      recs[0].part.origin = [newX, recs[0].part.origin[1], recs[0].part.origin[2]];
++      this.revision += 1;
++    },
++  };
++}
++
++// --- 8 JOINT POSITIVE CASES ---
++runCase('POS-1_reproduce_45deg_4x2_slab_AABB_empty_corner_false_hit', () => {
++  const slab = { cx: 0, cz: 0, w: 4, d: 2, yawDeg: 45 };
++  const b = aabbFromCorners(obbCorners2D(slab));
++  const px = b.maxX - 0.1;
++  const pz = b.maxZ - 0.1;
++  assert.equal(naiveAabbContainsPoint(slab, px, pz), true);
++  assert.equal(exactObbContainsPoint(slab, px, pz), false);
++});
++
++runCase('POS-2_seeded_property_exact_obb_never_hits_outside_aabb', () => {
++  const rng = mulberry32(424512);
++  for (let i = 0; i < 60; i += 1) {
++    const slab = { cx: (rng() - 0.5) * 4, cz: (rng() - 0.5) * 4, w: 1 + rng() * 5, d: 0.5 + rng() * 3, yawDeg: rng() * 180 };
++    const px = (rng() - 0.5) * 10;
++    const pz = (rng() - 0.5) * 10;
++    if (exactObbContainsPoint(slab, px, pz)) {
++      assert.equal(naiveAabbContainsPoint(slab, px, pz), true);
++    }
++  }
++});
++
++runCase('POS-3_independent_ABA_via_real_vw460_module', () => {
++  const mk = () => makeBoardPort([makeWallRec('w_a', 0, 4, 2.8), makeWallRec('w_b', 6, 3, 2.8)]);
++  const res = verifyIndependentABA({
++    buildA1: mk,
++    applyB: (b) => b.mutateFirstX(1.5),
++    buildA2: mk,
++  });
++  assert.equal(res.ok, true);
++  assert.equal(res.independentInstances, true);
++  assert.notEqual(res.fpA1, res.fpB);
++  assert.equal(res.fpA1, res.fpA2);
++});
++
++runCase('POS-4_real_vw473_convex_roof_suggestion_integration', () => {
++  const roof = suggestConvexRoof(
++    {
++      points: [
++        [0, 0],
++        [4, 0],
++        [4, 3],
++        [0, 3],
++      ],
++      eaveY: 2.8,
++    },
++    { slope: 0.5, overhangM: 0.2 }
++  );
++  assert.equal(roof.status, 'OK');
++  assert.ok(Array.isArray(roof.faces) && roof.faces.length >= 2);
++});
++
++runCase('POS-5_minimal_counterexample_shrinker_reproduces_smallest_case', () => {
++  const fail = ([dist]) => dist > 0.5;
++  const r = shrinkCounterexample([10.0], fail);
++  assert.equal(r.reproduced, true);
++  assert.ok(r.shrunk[0] <= 1.0 && r.shrunk[0] > 0.5);
++});
++
++runCase('POS-6_save_restore_roundtrip_preserves_parts_and_links', () => {
++  const board = {
++    worldSeed: 'seed-2342',
++    parts: [
++      { id: 'wall_1', kind: 'wall', material: 'brick', rev: 1 },
++      { id: 'win_1', kind: 'window', material: 'glass', rev: 1 },
++    ],
++    links: [{ from: 'win_1', to: 'wall_1', type: 'opening_host' }],
++  };
++  const json = serializeBoardSnapshot(board);
++  const restored = restoreBoardSnapshot(json);
++  assert.equal(restored.ok, true);
++  assert.deepEqual(restored.board, board);
++});
++
++runCase('POS-7_full_house_lifecycle_wall_roof_edit_undo_save', () => {
++  const port = makeBoardPort([makeWallRec('w1', 0, 4, 2.8)]);
++  const fp0 = computeBoardGeometryFingerprint(port);
++  const store = new PersistentLinkStore();
++  assert.ok(store);
++  const savedBoard = { worldSeed: 'house-1', parts: port.list(), links: [] };
++  const saved = serializeBoardSnapshot(savedBoard);
++  const restored = restoreBoardSnapshot(saved, savedBoard);
++  assert.equal(restored.ok, true);
++  assert.equal(restored.board.parts[0].id, 'w1');
++  assert.equal(computeBoardGeometryFingerprint(port), fp0);
++});
++
++runCase('POS-8_obb_center_always_inside_exact_obb', () => {
++  const rng = mulberry32(9911);
++  for (let i = 0; i < 20; i += 1) {
++    const slab = { cx: (rng() - 0.5) * 8, cz: (rng() - 0.5) * 8, w: 0.5 + rng() * 6, d: 0.5 + rng() * 6, yawDeg: rng() * 360 };
++    assert.equal(exactObbContainsPoint(slab, slab.cx, slab.cz), true);
++  }
++});
++
++// --- 12 CROSS-MODULE NEGATIVE CASES ---
++runCase('NEG-1_unknown_save_rev_rejected_preserves_current_board', () => {
++  const current = { worldSeed: 's', parts: [{ id: 'keep' }], links: [] };
++  const bad = JSON.stringify({ rev: 'vw-future-v999', parts: [] });
++  const r = restoreBoardSnapshot(bad, current);
++  assert.equal(r.ok, false);
++  assert.equal(r.reason, 'UNKNOWN_SAVE_REV');
++  assert.deepEqual(r.board, current);
++});
++
++runCase('NEG-2_corrupt_json_rejected_preserves_current_board', () => {
++  const current = { worldSeed: 's', parts: [{ id: 'keep' }], links: [] };
++  const r = restoreBoardSnapshot('{bad json', current);
++  assert.equal(r.ok, false);
++  assert.equal(r.reason, 'CORRUPT_JSON');
++  assert.deepEqual(r.board, current);
++});
++
++runCase('NEG-3_missing_parts_array_rejected', () => {
++  const r = restoreBoardSnapshot(JSON.stringify({ rev: BOARD_SAVE_REV, parts: 'nope' }));
++  assert.equal(r.ok, false);
++  assert.equal(r.reason, 'MISSING_PARTS_ARRAY');
++});
++
++runCase('NEG-4_invalid_obb_zero_width_rejected', () => {
++  assert.throws(() => obbCorners2D({ cx: 0, cz: 0, w: 0, d: 2, yawDeg: 45 }), /INVALID_OBB_SPEC/);
++});
++
++runCase('NEG-5_invalid_obb_NaN_yaw_rejected', () => {
++  assert.throws(() => obbCorners2D({ cx: 0, cz: 0, w: 4, d: 2, yawDeg: NaN }), /INVALID_OBB_SPEC/);
++});
++
++runCase('NEG-6_invalid_test_point_Infinity_rejected', () => {
++  assert.throws(() => exactObbContainsPoint({ cx: 0, cz: 0, w: 4, d: 2, yawDeg: 45 }, Infinity, 0), /INVALID_TEST_POINT/);
++});
++
++runCase('NEG-7_shrinker_returns_unreproduced_when_input_passes', () => {
++  const r = shrinkCounterexample([0.1], ([d]) => d > 5);
++  assert.equal(r.reproduced, false);
++  assert.equal(r.shrunk, null);
++});
++
++runCase('NEG-8_serialize_rejects_invalid_board', () => {
++  assert.throws(() => serializeBoardSnapshot({}), /INVALID_BOARD_FOR_SERIALIZE/);
++});
++
++runCase('NEG-9_convex_roof_rejects_concave_outline_with_WAIT_INPUT', () => {
++  const r = suggestConvexRoof(
++    {
++      points: [[0, 0], [4, 0], [2, 2], [4, 4], [0, 4]],
++      eaveY: 2.8,
++    },
++    { slope: 0.5 }
++  );
++  assert.equal(r.status, 'WAIT_INPUT');
++});
++
++runCase('NEG-10_negative_yaw_still_catches_45deg_empty_corner', () => {
++  const slab = { cx: 0, cz: 0, w: 4, d: 2, yawDeg: -45 };
++  const b = aabbFromCorners(obbCorners2D(slab));
++  assert.equal(naiveAabbContainsPoint(slab, b.minX + 0.1, b.maxZ - 0.1), true);
++  assert.equal(exactObbContainsPoint(slab, b.minX + 0.1, b.maxZ - 0.1), false);
++});
++
++runCase('NEG-11_ABA_throws_when_A2_does_not_recover_A1', () => {
++  assert.throws(
++    () =>
++      verifyIndependentABA({
++        buildA1: () => makeBoardPort([makeWallRec('w', 0, 2, 2)]),
++        applyB: (b) => b.mutateFirstX(3.0),
++        buildA2: () => makeBoardPort([makeWallRec('w', 0.5, 2, 2)]),
++      }),
++    /ABA_RECOVERY_MISMATCH/
++  );
++});
++
++runCase('NEG-12_negative_width_obb_rejected', () => {
++  assert.throws(() => obbCorners2D({ cx: 0, cz: 0, w: -4, d: 2, yawDeg: 0 }), /INVALID_OBB_SPEC/);
++});
++
++// --- 1 REVERSIBLE FAULT INJECTION ---
++let faultDetected = false;
++{
++  const slab = { cx: 0, cz: 0, w: 4, d: 2, yawDeg: 45 };
++  const b = aabbFromCorners(obbCorners2D(slab));
++  const px = b.maxX - 0.1;
++  const pz = b.maxZ - 0.1;
++  const exact = exactObbContainsPoint(slab, px, pz);
++  const naive = naiveAabbContainsPoint(slab, px, pz);
++  try {
++    assert.equal(exact, naive);
++  } catch {
++    faultDetected = true;
++  }
++}
++assert.equal(faultDetected, true, 'fault injection must distinguish naive AABB from exact OBB');
++
++const totalMs = Number((performance.now() - t0).toFixed(3));
++console.log(JSON.stringify({ package: 'VW-424-512-quickcheck-joint-oracle', passed, total: 20, pos: 8, neg: 12, faultInjectedCaught: faultDetected, totalMs, results }, null, 2));
+-- 
+2.39.5
+

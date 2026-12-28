@@ -1,0 +1,78 @@
+HELIUM DISPATCH REPORT — agent-briefs 21:02 (5faa40c) + 23:42 (8f31ce0)
+Generated: 2026-12-28T07:50-08:00 (PT)
+
+=== REPOSITORY HEADS ===
+handlast/agent-briefs main: 8f31ce0d17469ff8f8f5e7a50c234db45469daaa (past bdd7e494cec3a8977bcff6afba49dd1ab796505f)
+  - 5faa40c563dc4970c337d6db4bec5c5bef8c7c6a: batches/helium-creative-experience-granular-20261228-2102.md (7 packs / 21 granular tasks)
+  - 8f31ce0d17469ff8f8f5e7a50c234db45469daaa: batches/helium-paper-closure-20261228-2342.md (8 paper groups / 20 slices + Neon manual prompt)
+
+handlast/vector-world remote refs (ALL UNTOUCHED):
+  - main:                   c24d267347167d932f0bc8b84139ff7ddfd53852 (tree 031f1e56c44b5c59385326641c1f3e8a7841e388)
+  - review/art-grammar-1:   60b086bf24ee2de539083231789032951184d3bb
+  - archive/verified-tools: 1f6f55af08bd5383d5239de9108414d951ac9005
+
+Patch Base Commit (verify-am, main + 20:35 rev3 + 20:00 A-F):
+  - commit: 68af29a421cda40a6ad1c438800fb7d1eda87683
+  - tree:   777d562b58dd364a52ec65ba9fcf260ac8f3ad4f
+Joint Tree after clean git am --3way of all 4 patches:
+  - joint tree:    62a26eec10611d263654953f232463441af819d9
+  - joint reverse: OK (exact reverse restore to 777d562b58dd364a52ec65ba9fcf260ac8f3ad4f)
+
+=== OVERLAP & SKIPPED ITEMS ===
+- Already sent 20:35 rev3 rework (B/D/E: VW-187/393/430/659/633/636) + 20:00 A/B (d914d25f) -> NOT repeated.
+- Already sent 20:00 C-F (VW-637/638, VW-177/653, VW-473/474/477-480, VW-460/462/464, tree 777d562b) -> NOT repeated.
+- Already sent 21:02 B (VW-299/306 lighting) & D (CREATIVE-FEEDBACK-1 audio/motion) (Lane 3, tree 3fb63f24) -> NOT repeated.
+- Held VW-676 (+/-1e308 overflow rework) -> SKIPPED (Lane 2).
+- 23:42 A/B/C/D/F overlap existing sent packages (except B2 45-deg slab AABB empty-corner reproducer, included in Patch 4).
+- Active Astra/Sol UI files (tools/creative_corner/app.mjs, index.html) and engine/world_game.py -> UNTOUCHED.
+- P3+ / Neon manual integration prompt -> listed only, NOT auto-executed.
+
+=== PATCH MANIFEST (4 standalone .patch files, SELF_CHECK_PASS: 80/80) ===
+1. VW-431-434-671-material-imperfection-slice.patch
+   - Scope: 21:02 A1/A2/A3 & 23:42 E1/E2 (stable per-piece seed, 5 materials, safe bevel eligibility / explicit display_micro_normal fallback, glass refractsPhysically:false)
+   - Size: 19656 bytes
+   - SHA256: 2749fe117b38f1f88ea38bab0c139889e4b940e359103b2c397b71791fddab8f
+   - Standalone tree: 02e884143a726bdabeb5d7ccbe0ca1fa35906c75 | git am --3way: OK | git apply -R --check: OK
+   - Tests: 20/20 PASS (8 pos + 12 neg + 1 fault injection caught), real vendored Three.js r180, 5.925 ms
+
+2. VW-637-638-build-feel-state-slice.patch
+   - Scope: 21:02 C1/C2/C3 (hysteresis suggestion selector, two-finger camera vs handle gesture arbitrator for 430x900, accessible non-color reason codes with 0 history/sound/anim invariant)
+   - Size: 15755 bytes
+   - SHA256: a4339aa955d8b2bdc6bb8a8d8d91e9f6445ef90192889518cb8916be7810a78b
+   - Standalone tree: 1c9b4ee136ff1298bc9fa2a6470dcf4489b2e1a7 | git am --3way: OK | git apply -R --check: OK
+   - Tests: 20/20 PASS (8 pos + 12 neg + 1 fault injection caught), 10.934 ms
+
+3. VW-497-504-incremental-recompute-bench.patch
+   - Scope: 23:42 G1/G2 & 21:02 G1 (dirty-subgraph BFS local recompute vs fullRebuild parity, undo/cache release, 1/10/100 ms benchmark)
+   - Size: 16976 bytes
+   - SHA256: d9f96809ce4b6f3580cb7b8c649c2a28cd8676767e3281d162b36a8f3225454d
+   - Standalone tree: 822cdb54ecbc060908f214ec0f9b26463aaceca3 | git am --3way: OK | git apply -R --check: OK
+   - Tests: 20/20 PASS (8 pos + 12 neg + 1 fault injection caught), 23.494 ms
+   - Measured benchmark (10 iters/size, parityEqual=true):
+     * size=1:   local p50=0.0062 ms / p95=0.0172 ms | full p50=0.0057 ms / p95=0.0092 ms | affected=1
+     * size=10:  local p50=0.0068 ms / p95=0.0188 ms | full p50=0.0586 ms / p95=1.3949 ms | affected=1
+     * size=100: local p50=0.0095 ms / p95=0.1171 ms | full p50=0.5376 ms / p95=0.6582 ms | affected=2
+
+4. VW-424-512-quickcheck-joint-oracle.patch
+   - Scope: 23:42 H1/H2/H3 & B2 (seeded property-based oracle, 45-deg 4x2 slab AABB empty-corner reproducer vs exact OBB, real vw_460 independent A/B/A, real vw_473 convex roof integration, minimal counterexample shrinker, save/restore rev validation)
+   - Size: 14754 bytes
+   - SHA256: 6793c9d08645f72473f6d6b299bf7a3fad6a700b8cfaa770c59e329249fbf166
+   - Standalone tree: a9f8170d2b1b83e069f7b4169c6af03cac6675a9 | git am --3way: OK | git apply -R --check: OK
+   - Tests: 20/20 PASS (8 joint pos + 12 cross-module neg + 1 fault injection caught), real Three.js r180, 14.677 ms
+
+=== 6-STEP VERIFICATION GATE (vector-world-proof) ===
+1. Define result: Passed — offline source-wired slices for 21:02 A/C & 23:42 G/H + B2 45-deg slab check.
+2. Reproduce baseline: Passed — confirmed 45-deg 4x2 slab AABB empty-corner false hit and real vw_460/vw_473 contracts.
+3. Reuse existing modules: Passed — real vendored Three.js r180 (vw138_three_loader.mjs), real vw_460, vw_473, vw_637.
+4. Trap errors at source: Passed — 4/4 reversible fault injections caught; 48 negative cases across 4 suites.
+5. Same-condition retest: Passed — 80/80 PASS, all timings in ms.
+6. Evidence-based delivery:
+   - Offline CPU / real Three.js r180 contract tests: PASS (SELF_CHECK_PASS, pending Dot independent review)
+   - Native GPU/WebGL2 pixel screenshots & real Android touch/speaker verification: WAIT_INPUT
+   - Sol/Astra integration into tools/creative_corner/app.mjs & index.html: WAIT_INPUT
+
+=== RED LINES CONFIRMED ===
+- NO git push, NO remote branches/PRs created.
+- NO edits to main, review/art-grammar-1, archive/verified-tools, engine/world_game.py, app.mjs, or index.html.
+- ENV_MAX_SCALE = 6.0 and ENV_POOL_CAPACITY = 92_000 untouched.
+- NO /etc/chromium bypass, NO fake screenshots.

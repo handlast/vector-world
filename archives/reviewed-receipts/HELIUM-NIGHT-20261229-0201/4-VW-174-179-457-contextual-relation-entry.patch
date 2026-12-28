@@ -1,0 +1,319 @@
+From 3bfeffa0c2e741532896ce219ca6655d212fab34 Mon Sep 17 00:00:00 2001
+From: Verify Bot <verify@vector-world.local>
+Date: Mon, 28 Dec 2026 12:50:30 +0000
+Subject: [PATCH] VW-174/179/457: add read-only contextual relation entry over
+ real board records
+
+---
+ research/vw_174_contextual/relationEntry.mjs  | 127 ++++++++++++++
+ .../test_vw174_relation_entry.mjs             | 164 ++++++++++++++++++
+ 2 files changed, 291 insertions(+)
+ create mode 100644 research/vw_174_contextual/relationEntry.mjs
+ create mode 100644 research/vw_174_contextual/test_vw174_relation_entry.mjs
+
+diff --git a/research/vw_174_contextual/relationEntry.mjs b/research/vw_174_contextual/relationEntry.mjs
+new file mode 100644
+index 0000000..3b4ee7d
+--- /dev/null
++++ b/research/vw_174_contextual/relationEntry.mjs
+@@ -0,0 +1,127 @@
++// VW-174/179/457: Unified read-only local relation entry reading authoritative
++// ManualPartTransactionPort records (id, version, generation, real poly/z/origin/yaw/role).
++// Never mutates the board; produces non-binding adjacency candidates for downstream consumers.
++
++function assertFiniteNum(v, label) {
++  if (typeof v !== 'number' || !Number.isFinite(v)) throw new Error(`NON_FINITE:${label}`);
++}
++
++export function extractWallWorldSegment(record) {
++  if (!record || typeof record !== 'object' || !record.part) {
++    throw new Error('INVALID_BOARD_RECORD');
++  }
++  const { id, sourceId, version, generation, part } = record;
++  if (typeof id !== 'string' || !id) throw new Error('INVALID_RECORD_ID');
++  if (!Array.isArray(part.poly) || part.poly.length < 3 || !Array.isArray(part.z) || !Array.isArray(part.origin)) {
++    throw new Error(`INVALID_PART_GEOMETRY:${id}`);
++  }
++  let minU = Infinity, maxU = -Infinity, minY = Infinity, maxY = -Infinity;
++  for (const [u, v] of part.poly) {
++    assertFiniteNum(u, `${id}.u`);
++    assertFiniteNum(v, `${id}.v`);
++    if (u < minU) minU = u;
++    if (u > maxU) maxU = u;
++    if (v < minY) minY = v;
++    if (v > maxY) maxY = v;
++  }
++  const minZ = Math.min(part.z[0], part.z[1]);
++  const maxZ = Math.max(part.z[0], part.z[1]);
++  const thicknessM = maxZ - minZ;
++  const zMid = (minZ + maxZ) * 0.5;
++  const yaw = part.yaw ?? 0;
++  const co = Math.cos(yaw);
++  const si = Math.sin(yaw);
++  const [ox, oz] = part.origin;
++  const toWorld = (u, z) => [ox + co * u + si * z, oz - si * u + co * z];
++  const p0 = toWorld(minU, zMid);
++  const p1 = toWorld(maxU, zMid);
++  const len = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
++  const dir = len > 1e-9 ? [(p1[0] - p0[0]) / len, (p1[1] - p0[1]) / len] : [1, 0];
++  return Object.freeze({
++    id,
++    sourceId: sourceId ?? id,
++    version: version ?? 1,
++    generation: generation ?? 1,
++    role: part.role,
++    uvAnchor: part.uvAnchor ?? 'world',
++    p0: Object.freeze(p0),
++    p1: Object.freeze(p1),
++    dir: Object.freeze(dir),
++    lengthM: len,
++    thicknessM,
++    baseY: minY,
++    topY: maxY,
++    yawRad: yaw,
++  });
++}
++
++function pointToSegDist(pt, a, b) {
++  const vx = b[0] - a[0], vz = b[1] - a[1];
++  const wx = pt[0] - a[0], wz = pt[1] - a[1];
++  const vv = vx * vx + vz * vz;
++  if (vv <= 1e-12) return { dist: Math.hypot(wx, wz), t: 0, closest: [a[0], a[1]] };
++  const t = Math.max(0, Math.min(1, (wx * vx + wz * vz) / vv));
++  const cx = a[0] + t * vx;
++  const cz = a[1] + t * vz;
++  return { dist: Math.hypot(pt[0] - cx, pt[1] - cz), t, closest: [cx, cz] };
++}
++
++function verticalOverlapM(a, b) {
++  return Math.max(0, Math.min(a.topY, b.topY) - Math.max(a.baseY, b.baseY));
++}
++
++export function collectLocalAdjacencyCandidates(board, opts = {}) {
++  if (!board || typeof board.list !== 'function') throw new Error('INVALID_BOARD_PORT');
++  const maxGapM = opts.maxGapM ?? 0.6;
++  const mode = opts.mode ?? 'player';
++  if (typeof maxGapM !== 'number' || !Number.isFinite(maxGapM) || maxGapM < 0) {
++    throw new Error('INVALID_MAX_GAP');
++  }
++  if (mode !== 'player' && mode !== 'autoSeed') {
++    throw new Error(`INVALID_MODE:${String(mode)}`);
++  }
++  const records = board.list();
++  const segs = records.map(extractWallWorldSegment);
++  const candidates = [];
++  for (let i = 0; i < segs.length; i++) {
++    for (let j = i + 1; j < segs.length; j++) {
++      const a = segs[i], b = segs[j];
++      const dA0 = pointToSegDist(a.p0, b.p0, b.p1);
++      const dA1 = pointToSegDist(a.p1, b.p0, b.p1);
++      const dB0 = pointToSegDist(b.p0, a.p0, a.p1);
++      const dB1 = pointToSegDist(b.p1, a.p0, a.p1);
++      const minGap = Math.min(dA0.dist, dA1.dist, dB0.dist, dB1.dist);
++      const vOverlap = verticalOverlapM(a, b);
++      if (minGap <= maxGapM && vOverlap > 0) {
++        const dot = Math.abs(a.dir[0] * b.dir[0] + a.dir[1] * b.dir[1]);
++        const sameHeight = Math.abs(a.topY - b.topY) < 1e-4 && Math.abs(a.baseY - b.baseY) < 1e-4;
++        const score = mode === 'autoSeed'
++          ? Number(((1 - Math.min(1, minGap / Math.max(maxGapM, 1e-6))) * 0.6 + (sameHeight ? 0.25 : 0) + dot * 0.15).toFixed(4))
++          : null;
++        candidates.push(Object.freeze({
++          aId: a.id,
++          aVersion: a.version,
++          aGeneration: a.generation,
++          bId: b.id,
++          bVersion: b.version,
++          bGeneration: b.generation,
++          gapM: Number(minGap.toFixed(6)),
++          verticalOverlapM: Number(vOverlap.toFixed(6)),
++          sameHeight,
++          angleDot: Number(dot.toFixed(6)),
++          binding: false,
++          score,
++        }));
++      }
++    }
++  }
++  if (mode === 'autoSeed') {
++    candidates.sort((x, y) => y.score - x.score);
++  }
++  return Object.freeze({
++    mode,
++    revision: board.revision ?? 0,
++    wallCount: segs.length,
++    candidates: Object.freeze(candidates),
++  });
++}
+diff --git a/research/vw_174_contextual/test_vw174_relation_entry.mjs b/research/vw_174_contextual/test_vw174_relation_entry.mjs
+new file mode 100644
+index 0000000..f9f3b22
+--- /dev/null
++++ b/research/vw_174_contextual/test_vw174_relation_entry.mjs
+@@ -0,0 +1,164 @@
++import assert from 'node:assert/strict';
++import { ManualPartTransactionPort } from '../vw_636/manualPartTransaction.mjs';
++import { extractWallWorldSegment, collectLocalAdjacencyCandidates } from './relationEntry.mjs';
++
++const results = [];
++function run(name, fn) {
++  const t0 = performance.now();
++  fn();
++  results.push({ name, status: 'PASS', ms: Number((performance.now() - t0).toFixed(3)) });
++}
++
++function addWall(board, id, extra = {}) {
++  return board.create({
++    id,
++    role: 'concrete',
++    color: 0x9aa2aa,
++    widthM: 4,
++    height: 2.4,
++    depthM: 0.2,
++    baseY: 0,
++    origin: [0, 0],
++    yawRad: 0,
++    ...extra,
++  });
++}
++
++// --- 8 POSITIVE ---
++run('pos1_extract_wall_world_segment_preserves_identity_and_geometry', () => {
++  const b = new ManualPartTransactionPort('manual');
++  const rec = addWall(b, 'manual/w1', { widthM: 4, height: 2.5, depthM: 0.3, origin: [1, 2], yawRad: 0 });
++  const seg = extractWallWorldSegment(rec);
++  assert.equal(seg.id, 'manual/w1');
++  assert.equal(seg.version, 1);
++  assert.equal(seg.generation, 1);
++  assert.ok(Math.abs(seg.lengthM - 4) < 1e-6);
++  assert.ok(Math.abs(seg.thicknessM - 0.3) < 1e-6);
++  assert.equal(seg.topY, 2.5);
++});
++
++run('pos2_corner_walls_produce_non_binding_candidate', () => {
++  const b = new ManualPartTransactionPort('manual');
++  addWall(b, 'manual/a', { origin: [0, 0], yawRad: 0 });
++  addWall(b, 'manual/b', { origin: [2, 2], yawRad: Math.PI / 2 });
++  const rev = b.revision;
++  const res = collectLocalAdjacencyCandidates(b);
++  assert.equal(b.revision, rev);
++  assert.equal(res.candidates.length, 1);
++  assert.equal(res.candidates[0].binding, false);
++  assert.ok(res.candidates[0].gapM < 1e-5);
++});
++
++run('pos3_player_mode_does_not_apply_aesthetic_scoring', () => {
++  const b = new ManualPartTransactionPort('manual');
++  addWall(b, 'manual/a', { origin: [0, 0] });
++  addWall(b, 'manual/b', { origin: [4.2, 0] });
++  const res = collectLocalAdjacencyCandidates(b, { mode: 'player' });
++  assert.equal(res.candidates.length, 1);
++  assert.equal(res.candidates[0].score, null);
++});
++
++run('pos4_auto_seed_mode_ranks_closer_same_height_pair_first', () => {
++  const b = new ManualPartTransactionPort('manual');
++  addWall(b, 'manual/a', { origin: [0, 0], height: 2.4 });
++  addWall(b, 'manual/b_far', { origin: [4.5, 0], height: 1.5 });
++  addWall(b, 'manual/c_close', { origin: [-4.05, 0], height: 2.4 });
++  const res = collectLocalAdjacencyCandidates(b, { mode: 'autoSeed', maxGapM: 0.6 });
++  assert.equal(res.candidates.length, 2);
++  assert.equal(res.candidates[0].bId, 'manual/c_close');
++  assert.ok(res.candidates[0].score > res.candidates[1].score);
++});
++
++run('pos5_t_junction_wall_detected', () => {
++  const b = new ManualPartTransactionPort('manual');
++  addWall(b, 'manual/main', { widthM: 6, origin: [0, 0], yawRad: 0 });
++  addWall(b, 'manual/stem', { widthM: 3, origin: [0, 1.6], yawRad: Math.PI / 2 });
++  const res = collectLocalAdjacencyCandidates(b, { maxGapM: 0.25 });
++  assert.equal(res.candidates.length, 1);
++  assert.ok(res.candidates[0].angleDot < 1e-5);
++});
++
++run('pos6_version_bumps_reflected_in_candidate_receipts', () => {
++  const b = new ManualPartTransactionPort('manual');
++  addWall(b, 'manual/a', { origin: [0, 0] });
++  addWall(b, 'manual/b', { origin: [4.1, 0] });
++  b.move('manual/b', { dxM: -0.05 });
++  const res = collectLocalAdjacencyCandidates(b);
++  assert.equal(res.candidates[0].bVersion, b.get('manual/b').version);
++  assert.ok(res.candidates[0].bVersion > 1);
++  assert.equal(res.revision, b.revision);
++});
++
++run('pos7_diagonal_30deg_wall_endpoint_rotated_accurately', () => {
++  const b = new ManualPartTransactionPort('manual');
++  const phi = Math.PI / 6;
++  const rec = addWall(b, 'manual/d', { widthM: 2, origin: [0, 0], yawRad: phi });
++  const seg = extractWallWorldSegment(rec);
++  assert.ok(Math.abs(seg.p1[0] - Math.cos(phi)) < 1e-6);
++  assert.ok(Math.abs(seg.p1[1] + Math.sin(phi)) < 1e-6);
++});
++
++run('pos8_different_height_overlapping_walls_marked_sameHeight_false', () => {
++  const b = new ManualPartTransactionPort('manual');
++  addWall(b, 'manual/tall', { origin: [0, 0], height: 3.0 });
++  addWall(b, 'manual/low', { origin: [4.0, 0], height: 1.2 });
++  const res = collectLocalAdjacencyCandidates(b);
++  assert.equal(res.candidates.length, 1);
++  assert.equal(res.candidates[0].sameHeight, false);
++  assert.ok(Math.abs(res.candidates[0].verticalOverlapM - 1.2) < 1e-6);
++});
++
++// --- 12 NEGATIVE ---
++run('neg1_distant_walls_produce_no_candidate', () => {
++  const b = new ManualPartTransactionPort('manual');
++  addWall(b, 'manual/a', { origin: [0, 0] });
++  addWall(b, 'manual/b', { origin: [20, 0] });
++  assert.equal(collectLocalAdjacencyCandidates(b, { maxGapM: 0.6 }).candidates.length, 0);
++});
++run('neg2_vertically_disjoint_walls_produce_no_candidate', () => {
++  const b = new ManualPartTransactionPort('manual');
++  addWall(b, 'manual/low', { baseY: 0, height: 1.0 });
++  addWall(b, 'manual/high', { baseY: 3.0, height: 1.0 });
++  assert.equal(collectLocalAdjacencyCandidates(b).candidates.length, 0);
++});
++run('neg3_single_wall_produces_no_pair', () => {
++  const b = new ManualPartTransactionPort('manual');
++  addWall(b, 'manual/only');
++  assert.equal(collectLocalAdjacencyCandidates(b).candidates.length, 0);
++});
++run('neg4_empty_board_produces_empty_list', () => {
++  const b = new ManualPartTransactionPort('manual');
++  assert.equal(collectLocalAdjacencyCandidates(b).candidates.length, 0);
++});
++run('neg5_invalid_board_port_throws', () => {
++  assert.throws(() => collectLocalAdjacencyCandidates({}), /INVALID_BOARD_PORT/);
++});
++run('neg6_invalid_mode_throws', () => {
++  const b = new ManualPartTransactionPort('manual');
++  assert.throws(() => collectLocalAdjacencyCandidates(b, { mode: 'forceSnap' }), /INVALID_MODE/);
++});
++run('neg7_negative_max_gap_throws', () => {
++  const b = new ManualPartTransactionPort('manual');
++  assert.throws(() => collectLocalAdjacencyCandidates(b, { maxGapM: -0.1 }), /INVALID_MAX_GAP/);
++});
++run('neg8_nan_max_gap_throws', () => {
++  const b = new ManualPartTransactionPort('manual');
++  assert.throws(() => collectLocalAdjacencyCandidates(b, { maxGapM: NaN }), /INVALID_MAX_GAP/);
++});
++run('neg9_invalid_record_throws', () => {
++  assert.throws(() => extractWallWorldSegment(null), /INVALID_BOARD_RECORD/);
++});
++run('neg10_missing_record_id_throws', () => {
++  assert.throws(() => extractWallWorldSegment({ id: '', part: {} }), /INVALID_RECORD_ID/);
++});
++run('neg11_invalid_part_geometry_throws', () => {
++  assert.throws(() => extractWallWorldSegment({ id: 'manual/x', part: { poly: [] } }), /INVALID_PART_GEOMETRY/);
++});
++run('neg12_non_finite_poly_throws', () => {
++  assert.throws(() => extractWallWorldSegment({
++    id: 'manual/x',
++    part: { poly: [[NaN, 0], [1, 0], [1, 1]], z: [0, 1], origin: [0, 0], yaw: 0 },
++  }), /NON_FINITE/);
++});
++
++console.log(JSON.stringify({ task: 'VW-174-179-457', passed: results.length, results }, null, 2));
+-- 
+2.39.5
+

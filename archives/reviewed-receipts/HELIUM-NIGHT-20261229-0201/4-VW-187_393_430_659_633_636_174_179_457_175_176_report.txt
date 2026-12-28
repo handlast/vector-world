@@ -1,0 +1,64 @@
+Vector World Batch Report: 20:35 Rev3 Rework (B/D/E) + 20:00 Contextual Chemistry (A/B)
+Generated: 2026-12-28T04:52:00-08:00
+Task Range: VW-187, VW-393, VW-430, VW-659, VW-633, VW-636, VW-174, VW-179, VW-457, VW-175, VW-176
+Scope Boundary: tools/creative_corner/app.mjs and tools/creative_corner/index.html NOT modified.
+
+1. Baseline & Clean-Apply Verification
+- handlast/agent-briefs main: bdd7e494cec3a8977bcff6afba49dd1ab796505f
+- handlast/vector-world main: c24d267347167d932f0bc8b84139ff7ddfd53852
+- handlast/vector-world archive/verified-tools: 1f6f55af08bd5383d5239de9108414d951ac9005
+- Exact rev2 base tree (5fa38e6bc429306aa5d4eacd6826ed771dc1f2db):
+  reconstructed from CREATIVE-DIRECT-1 tree d140b79c1f61f13a8023a17f59d567f88cdef4aa
+  + 5 original 19:00 patches (tree c560a1b99efd3212130c1c57ef1efb36ca8a0305)
+  + 5 rev2 intake patches from HELIUM-MATERIAL-GRIDLESS-REV2-20261228-2035 (tree 5fa38e6bc429306aa5d4eacd6826ed771dc1f2db)
+- Clean git am replay of all 5 standalone patches onto 5fa38e6bc429306aa5d4eacd6826ed771dc1f2db:
+  PASS (zero conflicts)
+- Joint tree SHA: d914d25f52b1b40d0125146e5bf9fb835bbc6de9
+- Reverse check (git apply --check -R) on all 5 patches: 5/5 REVERSE_OK
+- Post-verification worktree reset: HEAD at c24d267347167d932f0bc8b84139ff7ddfd53852
+- No git push, no remote branch/PR, no modification to main.
+
+2. Standalone Patch Manifest (5 files, 100/100 PASS: 8 pos + 12 neg per package)
+1) VW-187-393-430-uv-anchor-canonical-tx-rev3.patch (22968 bytes)
+   SHA256: dd1344eb311c2c5109a7ce5a1975ab6824d5a2e7abb95fc878e95ecdea87160b
+   Test: tests/test_vw_187_393_430_uv_tx_rev3.mjs — 20/20 PASS (8 pos + 12 neg)
+   Fixes reproduced 20:35 defects:
+   - Eliminated shadow Map and shadow history; uvAnchor stored canonically on ManualPartTransactionPort part record.
+   - board.move + adapter.undo keeps local UV (0 diff vs authoritative board bake, anchor remains 'local').
+   - setUvAnchor commits via applyControlledEdit, bumping revision/version and invalidating stale preview tokens.
+   - Explicit wood/world survives move/resize/undo with 0 UV diff.
+   - copy() pre-validates unsupported bark role before mutating board (zero orphan copy, revision unchanged).
+   - restoreIntoPort() restores directly into a fresh ManualPartTransactionPort instance (idempotent).
+   - listUnsupportedUvAnchorRoles() explicitly reports all 13 roles without default anchor.
+
+2) VW-659-material-family-effective-contract-rev3.patch (12397 bytes)
+   SHA256: 337944eaf5d3d315840eccf7cb4f346378e0685abf9fc0ed6cf99e8f3dfa3574
+   Test: research/vw_659/test_vw659_rev3.mjs — 20/20 PASS (8 pos + 12 neg)
+   Fixes reproduced 20:35 defects:
+   - Aligns EFFECTIVE_MAX_SPAN_M = 500 with real manualMemberAxisResize.mjs / manualPartMove.mjs port cap (499.99/500 pass, 500.01/1000 rejected).
+   - Rejects Float32 underflow depths (e.g. 1e-12) before reaching port.
+   - Adds applyMaterialFamilyToPort() preserving explicit player thickness, width, height, and anchor across family switches and undo.
+
+3) VW-633-636-real-board-host-obb-rev3.patch (18155 bytes)
+   SHA256: 571746a766de932ec6db2347e7071db52e56d1287d10c119bc54173f0355d18b
+   Test: research/vw_636/test_vw636_rev3.mjs — 20/20 PASS (8 pos + 12 neg)
+   Fixes reproduced 20:35 defects:
+   - Replaces AABB-only check with true oriented local bounds (OBB) matching bake.mjs yaw convention.
+   - Rotated 45deg 4x2m slab corner (2, 8, 2) now returns hit:false (OUT_OF_ORIENTED_HOST_BOUNDS), matching Three.js Raycaster (0 hits).
+   - Adds raycastBoardHostTopFace() / raycastNearestBoardHost() verifying live board host id/version/generation, openings, and ray budget.
+   - Rejects absent, retired, stale-version, stale-generation, and 1e308 overflow cases.
+
+4) VW-174-179-457-contextual-relation-entry.patch (13016 bytes)
+   SHA256: 82ac24d8e1836e9734bef482061dde87b397f2cedbc6042c0b861a1a4ac56fa5
+   Test: research/vw_174_contextual/test_vw174_relation_entry.mjs — 20/20 PASS (8 pos + 12 neg)
+   - Read-only local adjacency candidate extractor over live ManualPartTransactionPort records (player vs autoSeed scoring).
+
+5) VW-175-176-wall-corner-joint-reaction.patch (15897 bytes)
+   SHA256: 9c223606457ed91495da36aed3207c4a1097398535c8f7f397bda72c0c3d9893
+   Test: research/vw_175_joint/test_vw175_joint.mjs — 20/20 PASS (8 pos + 12 neg)
+   - Classifies inline, corner (90deg/45deg), and T-junction wall pairs; rejects acute (<35deg, e.g. 30deg) and height-disjoint pairs.
+   - applyWallJointSuggestion() commits explicitly via authoritative port transaction with stale-version/revision guards and clean undo.
+
+3. Environment Notes / WAIT_INPUT
+- GPU/WebGL2 pixel verification, real Android touch/speaker verification, and real player UI integration remain WAIT_INPUT.
+- Remaining 20:00 packages (C/D/E/F) and 20:35 A/C status: A/C retained as limited/offline pass per 20:35; 20:00 C/D/E/F queued for next run.

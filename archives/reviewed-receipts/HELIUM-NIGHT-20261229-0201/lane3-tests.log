@@ -1,0 +1,54 @@
+(node:206) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tools/vw138_three_loader.mjs", pathToFileURL("./")); register("./tools/vw138_three_loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ POS-1 (D1): all 5 canonical materials have distinct non-musical bounded procedural SFX profiles (3.517966ms)
+✔ POS-2 (D1): seed variation is deterministic and bounded; legacy fallback matches 120ms 140->42Hz triangle (0.589791ms)
+✔ POS-3 (D2): single-fire on real committed commitPlacement; mock context schedules once (1.313594ms)
+✔ POS-4 (D2): synthetic click shortly after touch commit is deduplicated (0 duplicate sound) (0.514419ms)
+✔ POS-5 (D2): batch commit strictly caps queued sounds and reports dropped count (0.617173ms)
+✔ POS-6 (D2): growth motion starts at 8%, clamps large dt step, and final frame equals targetHeight exactly (0.344649ms)
+✔ POS-7 (D3): explicit mute path blocks sound while keeping buildAllowed true and tracking stats (0.168247ms)
+✔ POS-8 (D3): AudioContext constructor failure degrades gracefully to unavailable without blocking building (0.211037ms)
+✔ NEG-1: invalid material rejected (0.859169ms)
+✔ NEG-2: prototype key __proto__ rejected as SFX material (0.405864ms)
+✔ NEG-3: non-integer seed rejected (0.296078ms)
+✔ NEG-4: NaN seed rejected (0.201089ms)
+✔ NEG-5: failed commit (committed: false) produces 0 sounds (0.572559ms)
+✔ NEG-6: drag preview produces 0 sounds (0.578249ms)
+✔ NEG-7: undo produces 0 sounds (0.121149ms)
+✔ NEG-8: cancel produces 0 sounds (0.247356ms)
+✔ NEG-9: locked (pre-gesture) dispatcher does not fire sound (0.310965ms)
+✔ NEG-10: invalid maxBatchSounds (0 or 99) rejected (0.388511ms)
+✔ NEG-11: non-positive targetHeight rejected for growth animation (0.260731ms)
+✔ NEG-12: negative deltaMs rejected for growth animation step (0.272674ms)
+(node:207) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tools/vw138_three_loader.mjs", pathToFileURL("./")); register("./tools/vw138_three_loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ POS-1 (B1): neutral_clear_day vs warm_oblique_dusk real Three.js r180 rigs differ in temp and shadow dir (3.28632ms)
+✔ POS-2 (B1): zenith [0,1,0] and nadir [0,-1,0] produce non-degenerate orthonormal shadow basis (0.324982ms)
+✔ POS-3 (B1): A/B/A preset switch leaves source preset object immutable and exact (1.22684ms)
+✔ POS-4 (B2): real opening is never AO-occluded and glass never casts opaque shadow (0.348827ms)
+✔ POS-5 (B2): deterministic render order strictly sequences opaque -> opening -> glass -> ghost -> handle -> touchpoint (0.487008ms)
+✔ POS-6 (B2): low/mid/high sun elevation sweep monotonic eave shadow length and zero opening AO occlusion (9.03158ms)
+✔ POS-7 (B3): all three presets keep ghost/handle/touchpoint visible and distinguish software WebGL fallback (0.665514ms)
+✔ POS-8 (B3): ms-only lighting budget tracker accurately flags within/over budget (0.361081ms)
+✔ NEG-1: unknown preset key rejected (0.514669ms)
+✔ NEG-2: empty preset key rejected (0.302099ms)
+✔ NEG-3: prototype key __proto__ rejected (0.134864ms)
+✔ NEG-4: prototype key constructor rejected (0.097414ms)
+✔ NEG-5: zero sun direction rejected (0.097825ms)
+✔ NEG-6: NaN sun direction rejected (0.092775ms)
+✔ NEG-7: Infinity sun direction rejected (0.086814ms)
+✔ NEG-8: wrong-length sun direction rejected (0.219093ms)
+✔ NEG-9: unknown part role rejected in shadow classification (0.124895ms)
+✔ NEG-10: invalid elevation 0 or 95 deg rejected (0.130856ms)
+✔ NEG-11: negative frameMs rejected in budget tracker (0.10118ms)
+✔ NEG-12: non-integer drawCalls rejected in budget tracker (0.094989ms)
+ℹ tests 40
+ℹ suites 0
+ℹ pass 40
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 311.685123

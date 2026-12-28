@@ -1,0 +1,208 @@
+From 5df39e5aa4d31d27c712711b11021f739ca5e898 Mon Sep 17 00:00:00 2001
+From: Verify Bot <verify@vector-world.local>
+Date: Mon, 28 Dec 2026 13:08:19 +0000
+Subject: [PATCH] VW-299 rev3: reject non-finite vertex, Float32 projection,
+ and depth-bound overflows
+
+---
+ tests/test_vw_sun_basis_299.mjs     | 118 ++++++++++++++++++++++++++++
+ web/tw-buildings/finish/volumes.mjs |  38 +++++++--
+ 2 files changed, 151 insertions(+), 5 deletions(-)
+ create mode 100644 tests/test_vw_sun_basis_299.mjs
+
+diff --git a/tests/test_vw_sun_basis_299.mjs b/tests/test_vw_sun_basis_299.mjs
+new file mode 100644
+index 0000000..902e1cd
+--- /dev/null
++++ b/tests/test_vw_sun_basis_299.mjs
+@@ -0,0 +1,118 @@
++import assert from 'node:assert/strict';
++import { planDistrict } from '../web/tw-buildings/city/district.mjs';
++import { generateBuilding } from '../web/tw-buildings/city/grammar.mjs';
++import { bakeDistrictSunDepth } from '../web/tw-buildings/city/volumes.mjs';
++import { bakeSunDepth } from '../web/tw-buildings/finish/volumes.mjs';
++import { CITY_PRESETS } from '../web/tw-buildings/city/light.mjs';
++
++const results = [];
++function run(name, fn) {
++  const t0 = performance.now();
++  fn();
++  results.push({ name, status: 'PASS', ms: Number((performance.now() - t0).toFixed(3)) });
++}
++
++function assertOrthonormal(b, expectedDir) {
++  const dot = (a, c) => a.x * c.x + a.y * c.y + a.z * c.z;
++  assert.ok(Number.isFinite(b.U.x) && Number.isFinite(b.V.x) && Number.isFinite(b.L.x));
++  assert.ok(Math.abs(b.U.length() - 1) < 1e-6);
++  assert.ok(Math.abs(b.V.length() - 1) < 1e-6);
++  assert.ok(Math.abs(b.L.length() - 1) < 1e-6);
++  assert.ok(Math.abs(dot(b.U, b.V)) < 1e-6);
++  assert.ok(Math.abs(dot(b.U, b.L)) < 1e-6);
++  assert.ok(Math.abs(dot(b.V, b.L)) < 1e-6);
++  const maxAbs = Math.max(Math.abs(expectedDir[0]), Math.abs(expectedDir[1]), Math.abs(expectedDir[2]));
++  const lx = expectedDir[0] / maxAbs, ly = expectedDir[1] / maxAbs, lz = expectedDir[2] / maxAbs;
++  const el = Math.hypot(lx, ly, lz);
++  assert.ok(Math.abs(b.L.x - lx / el) < 1e-6);
++  assert.ok(Math.abs(b.L.y - ly / el) < 1e-6);
++  assert.ok(Math.abs(b.L.z - lz / el) < 1e-6);
++}
++
++const boxes11 = planDistrict(11, 30).lots.flatMap((l) => generateBuilding(l, 11).occluders);
++
++// --- 8 POSITIVE CASES ---
++run('pos_zenith_sun_0_1_0_orthonormal_and_nonzero_depth', () => {
++  const b = bakeDistrictSunDepth(boxes11, [0, 1, 0], 256);
++  assertOrthonormal(b, [0, 1, 0]);
++  const nz = b.tex.image.data.reduce((n, d) => n + (d > 0), 0);
++  assert.ok(nz > 10000, `expected >10000 nonzero depth pixels, got ${nz}`);
++  assert.ok(b.texelWorld > 0.1);
++  b.tex.dispose();
++});
++run('pos_near_zenith_1e7_1_0_orthonormal_and_nonzero_depth', () => {
++  const b = bakeDistrictSunDepth(boxes11, [1e-7, 1, 0], 256);
++  assertOrthonormal(b, [1e-7, 1, 0]);
++  assert.ok(b.tex.image.data.reduce((n, d) => n + (d > 0), 0) > 10000);
++  b.tex.dispose();
++});
++run('pos_nadir_0_neg1_0_orthonormal_and_nonzero_depth', () => {
++  const b = bakeDistrictSunDepth(boxes11, [0, -1, 0], 256);
++  assertOrthonormal(b, [0, -1, 0]);
++  assert.ok(b.tex.image.data.reduce((n, d) => n + (d > 0), 0) > 10000);
++  b.tex.dispose();
++});
++run('pos_max_value_overflow_scaled_orthonormal_and_nonzero', () => {
++  const dir = [Number.MAX_VALUE, Number.MAX_VALUE, Number.MAX_VALUE];
++  const b = bakeDistrictSunDepth(boxes11, dir, 256);
++  assertOrthonormal(b, dir);
++  const nz = b.tex.image.data.reduce((n, d) => n + (d > 0), 0);
++  assert.ok(nz > 10000, `expected >10000 nonzero depth pixels on MAX_VALUE, got ${nz}`);
++  b.tex.dispose();
++});
++run('pos_extreme_signed_dir_neg1e308_1e308_0', () => {
++  const dir = [-1e308, 1e308, 0];
++  const b = bakeDistrictSunDepth(boxes11, dir, 256);
++  assertOrthonormal(b, dir);
++  assert.ok(b.tex.image.data.reduce((n, d) => n + (d > 0), 0) > 10000);
++  b.tex.dispose();
++});
++run('pos_subnormal_1e300_scaled_orthonormal_and_nonzero', () => {
++  const dir = [1e-300, 1e-300, 0];
++  const b = bakeDistrictSunDepth(boxes11, dir, 256);
++  assertOrthonormal(b, dir);
++  assert.ok(b.tex.image.data.reduce((n, d) => n + (d > 0), 0) > 10000);
++  b.tex.dispose();
++});
++run('pos_day_preset_unchanged_and_nonzero', () => {
++  const b = bakeDistrictSunDepth(boxes11, CITY_PRESETS.day.sunDir, 256);
++  assertOrthonormal(b, CITY_PRESETS.day.sunDir);
++  assert.ok(b.tex.image.data.reduce((n, d) => n + (d > 0), 0) > 20000);
++  b.tex.dispose();
++});
++run('pos_finite_large_triangle_1e20_depth_finite', () => {
++  const tris = new Float32Array([-1e20, 0, 0, 1e20, 0, 0, 0, 1e20, 0]);
++  const b = bakeSunDepth(tris, [1, 1, 1], 32);
++  assert.ok(Number.isFinite(b.texelWorld) && b.texelWorld > 0);
++  assert.ok(Number.isFinite(b.rangeZ) && b.rangeZ > 0);
++  assert.ok(b.tex.image.data.reduce((n, d) => n + (d > 0), 0) > 0);
++  b.tex.dispose();
++});
++
++// --- 12 NEGATIVE CASES ---
++run('neg_zero_sun_dir_throws', () => assert.throws(() => bakeDistrictSunDepth(boxes11, [0, 0, 0], 256), /ZERO_SUN_DIR/));
++run('neg_nan_sun_dir_throws', () => assert.throws(() => bakeDistrictSunDepth(boxes11, [NaN, 1, 0], 256), /INVALID_SUN_DIR/));
++run('neg_infinity_sun_dir_throws', () => assert.throws(() => bakeDistrictSunDepth(boxes11, [0, Infinity, 0], 256), /INVALID_SUN_DIR/));
++run('neg_neg_infinity_sun_dir_throws', () => assert.throws(() => bakeDistrictSunDepth(boxes11, [-Infinity, 0, 0], 256), /INVALID_SUN_DIR/));
++run('neg_wrong_arity_2_throws', () => assert.throws(() => bakeDistrictSunDepth(boxes11, [0, 1], 256), /INVALID_SUN_DIR/));
++run('neg_wrong_arity_4_throws', () => assert.throws(() => bakeDistrictSunDepth(boxes11, [0, 1, 0, 1], 256), /INVALID_SUN_DIR/));
++run('neg_non_array_dir_throws', () => assert.throws(() => bakeDistrictSunDepth(boxes11, null, 256), /INVALID_SUN_DIR/));
++run('neg_string_component_dir_throws', () => assert.throws(() => bakeDistrictSunDepth(boxes11, ['0', 1, 0], 256), /INVALID_SUN_DIR/));
++run('neg_extreme_tri_1e308_overflow_rejected', () => {
++  const tris = [-1e308, 0, 0, 1e308, 0, 0, 0, 1e308, 0];
++  assert.throws(() => bakeSunDepth(tris, [1, 1, 1], 32), /NON_FINITE_PROJECTION|NON_FINITE_DEPTH_BOUNDS/);
++});
++run('neg_float32_tri_overflow_1e40_rejected', () => {
++  const tris = [-1e40, 0, 0, 1e40, 0, 0, 0, 1e40, 0];
++  assert.throws(() => bakeSunDepth(tris, [1, 1, 1], 32), /NON_FINITE_PROJECTION/);
++});
++run('neg_nan_vertex_rejected', () => {
++  const tris = [NaN, 0, 0, 1, 0, 0, 0, 1, 0];
++  assert.throws(() => bakeSunDepth(tris, [1, 1, 1], 32), /NON_FINITE_VERTEX/);
++});
++run('neg_inf_vertex_rejected', () => {
++  const tris = [0, 0, Infinity, 1, 0, 0, 0, 1, 0];
++  assert.throws(() => bakeSunDepth(tris, [1, 1, 1], 32), /NON_FINITE_VERTEX/);
++});
++
++console.log(JSON.stringify({ task: 'VW-299', passed: results.length, pos: 8, neg: 12, results }, null, 2));
+diff --git a/web/tw-buildings/finish/volumes.mjs b/web/tw-buildings/finish/volumes.mjs
+index 0a5f0d4..ddb951b 100644
+--- a/web/tw-buildings/finish/volumes.mjs
++++ b/web/tw-buildings/finish/volumes.mjs
+@@ -1,4 +1,4 @@
+-﻿// CPU bakes from the SAME triangles that are drawn (plus low-poly proxies of the real foliage blobs).
++// CPU bakes from the SAME triangles that are drawn (plus low-poly proxies of the real foliage blobs).
+ // Run once per preset / per scene change - never per frame. Each bake reports its own wall time.
+ import * as THREE from 'three';
+ 
+@@ -20,18 +20,46 @@ function flatTris(pos, idx) {
+ 
+ export function bakeSunDepth(tris, L, S = 1024) {
+   const t0 = performance.now();
+-  const Lv = new THREE.Vector3(...L).normalize(), U = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), Lv).normalize(), V = new THREE.Vector3().crossVectors(Lv, U);
++  if (!Array.isArray(L) || L.length !== 3 || !L.every((c) => typeof c === 'number' && Number.isFinite(c))) {
++    throw new Error('INVALID_SUN_DIR');
++  }
++  const maxAbs = Math.max(Math.abs(L[0]), Math.abs(L[1]), Math.abs(L[2]));
++  if (maxAbs === 0 || !Number.isFinite(maxAbs)) throw new Error('ZERO_SUN_DIR');
++  const lx = L[0] / maxAbs, ly = L[1] / maxAbs, lz = L[2] / maxAbs;
++  const lLen = Math.hypot(lx, ly, lz);
++  if (!Number.isFinite(lLen) || lLen <= 1e-12) throw new Error('INVALID_SUN_DIR');
++  const Lv = new THREE.Vector3(lx / lLen, ly / lLen, lz / lLen);
++  if (!Number.isFinite(Lv.x) || !Number.isFinite(Lv.y) || !Number.isFinite(Lv.z)) throw new Error('INVALID_SUN_DIR');
++  const refUp = Math.abs(Lv.y) > 0.99 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0);
++  const U = new THREE.Vector3().crossVectors(refUp, Lv).normalize();
++  const V = new THREE.Vector3().crossVectors(Lv, U).normalize();
+   const n = tris.length / 3, q = new Float32Array(n * 3), lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+   for (let i = 0; i < n; i++) {
+     const x = tris[3 * i], y = tris[3 * i + 1], z = tris[3 * i + 2];
++    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
++      throw new Error('NON_FINITE_VERTEX');
++    }
+     const a = x * U.x + y * U.y + z * U.z, b = x * V.x + y * V.y + z * V.z, c = x * Lv.x + y * Lv.y + z * Lv.z;
++    if (!Number.isFinite(a) || !Number.isFinite(b) || !Number.isFinite(c)) {
++      throw new Error('NON_FINITE_PROJECTION');
++    }
+     q[3 * i] = a; q[3 * i + 1] = b; q[3 * i + 2] = c;
++    if (!Number.isFinite(q[3 * i]) || !Number.isFinite(q[3 * i + 1]) || !Number.isFinite(q[3 * i + 2])) {
++      throw new Error('NON_FINITE_PROJECTION');
++    }
+     lo[0] = Math.min(lo[0], a); hi[0] = Math.max(hi[0], a); lo[1] = Math.min(lo[1], b); hi[1] = Math.max(hi[1], b); lo[2] = Math.min(lo[2], c); hi[2] = Math.max(hi[2], c);
+   }
+   for (let i = 0; i < 3; i++) { lo[i] -= .2; hi[i] += .2; }
+   // square footprint keeps texels isotropic
+-  const sx = hi[0] - lo[0], sy = hi[1] - lo[1], sm = Math.max(sx, sy); hi[0] = lo[0] + sm; hi[1] = lo[1] + sm;
+-  const scale = [1 / sm, 1 / sm, 1 / (hi[2] - lo[2])];
++  const sx = hi[0] - lo[0], sy = hi[1] - lo[1], sz = hi[2] - lo[2], sm = Math.max(sx, sy);
++  if (!Number.isFinite(sx) || !Number.isFinite(sy) || !Number.isFinite(sz) || !Number.isFinite(sm) || sm <= 0 || sz <= 0) {
++    throw new Error('NON_FINITE_DEPTH_BOUNDS');
++  }
++  hi[0] = lo[0] + sm; hi[1] = lo[1] + sm;
++  const scale = [1 / sm, 1 / sm, 1 / sz];
++  if (!Number.isFinite(scale[0]) || !Number.isFinite(scale[1]) || !Number.isFinite(scale[2])) {
++    throw new Error('NON_FINITE_DEPTH_BOUNDS');
++  }
+   const d = new Float32Array(S * S);
+   const cr = (a, b, c, h) => (b[0] - a[0]) * (h - a[1]) - (b[1] - a[1]) * (c - a[0]);
+   for (let t = 0; t < n; t += 3) {
+@@ -47,7 +75,7 @@ export function bakeSunDepth(tris, L, S = 1024) {
+   }
+   const tex = new THREE.DataTexture(d, S, S, THREE.RedFormat, THREE.FloatType);
+   tex.minFilter = tex.magFilter = THREE.NearestFilter; tex.needsUpdate = true;
+-  return { tex, U, V, L: Lv, min: new THREE.Vector3(...lo), scale: new THREE.Vector3(...scale), texelWorld: sm / S, rangeZ: hi[2] - lo[2], ms: performance.now() - t0, bytes: d.byteLength, S };
++  return { tex, U, V, L: Lv, min: new THREE.Vector3(...lo), scale: new THREE.Vector3(...scale), texelWorld: sm / S, rangeZ: sz, ms: performance.now() - t0, bytes: d.byteLength, S };
+ }
+ 
+ // 3D occupancy of the real geometry (cell metres), 1 pass box blur. Sampled 5x per pixel along the normal.
+-- 
+2.39.5
+

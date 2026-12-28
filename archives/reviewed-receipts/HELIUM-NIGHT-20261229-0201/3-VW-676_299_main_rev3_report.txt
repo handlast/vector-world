@@ -1,0 +1,127 @@
+VW-676 & VW-299 Rev3 Overflow Hardening Report (Parallel Lane 2)
+Date: 2026-12-28 05:08 PT
+Source Review: handlast/agent-briefs batches/helium-sun-and-shared-surface-rev2-review-20261228-1943.md (bc54b68)
+Environment: Node v18.20.4 + vendored Three.js r180 loader (tools/vw138_three_loader.mjs), pure CPU verification
+
+=== 1. Baseline & Tree SHAs ===
+Repository: handlast/vector-world
+Main commit: c24d267347167d932f0bc8b84139ff7ddfd53852
+Main base tree: 031f1e56c44b5c59385326641c1f3e8a7841e388
+Prior rev2/rev4 joint tree: 5d8dae3a29f5d90934315d518e0787584f5a6f49
+New joint tree (after clean git am --3way):
+  - After VW-299-sun-basis-overflow-rev3.patch:       8652b76ab2bf6a5b44e41cdbf63b10a21ad10a02
+  - After VW-306-sun-depth-gate-rev2.patch (kept):    5ded70930be27a54cc2608e322e5decc81e2f0bb
+  - After VW-676-surface-partition-finite-rev3.patch: 70a336a07609e4f6678d2767fd19e37a23d01a67
+  - After VW-677-courtyard-occupancy-rev4.patch (kept): 284e6988d36a27ada0df7c9b7870ea08e27bfecd
+Reverse check (git apply -R --check all 4 patches): ALL_REVERSE_OK
+
+=== 2. Delivered Standalone Patches (No zip, no combined patch, no .mjs) ===
+1. VW-299-sun-basis-overflow-rev3.patch
+   Size: 11230 bytes
+   SHA256: 6b4d7edaa8e2945175b2b4ab0627f3aacb16743c77e405ed2568b9164e34fd37
+   Tests: 20/20 PASS (8 pos + 12 neg)
+2. VW-676-surface-partition-finite-rev3.patch
+   Size: 12331 bytes
+   SHA256: e2048600819b577c244606fd55479bd912d538e9a90a018d95fe10c4899caf85
+   Tests: 20/20 PASS (8 pos + 12 neg)
+
+Unchanged Sibling Patches (audited, no overflow bug, verified on joint tree 284e6988):
+- VW-306-sun-depth-gate-rev2.patch (3261 B, SHA256 2aee53ca95a5bc84fbd4eaff00b1ff2ebe157eb8cfe0b722b625215d8d4ed969) — 7/7 PASS
+- VW-677-courtyard-occupancy-rev4.patch (7533 B, SHA256 c50db7e7291d501bf16053cefcc44bbcce25bf02f82ac1024e291f1be052e089) — 7/7 PASS
+
+=== 3. 6-Step Verification Gate (vector-world-proof) ===
+1. Define Result:
+   - Reject extreme-finite rectangle coordinates (e.g. (-1e308, 1e308) or (0, 1e155)) in VW-676 instead of returning Infinity area and coplanarOverlapFree=false, and prevent silently clipping extreme-finite lotRect.
+   - Audit VW-677, VW-299, and VW-306 for matching ±1e308 span/area/projection/cross-product overflow issues; harden only real bugs.
+2. Reproduce Baseline (on 5d8dae3a):
+   - VW-676 sw(-1e308, 1e308) returned remainderAreaM2/totalAreaM2/sidewalkAreaM2 = Infinity (null in JSON) and coplanarOverlapFree=false.
+   - VW-676 sw(0, 1e155) and sw(0, 1e200) had finite spans but Infinity area and coplanarOverlapFree=false.
+   - VW-676 lot(-1e308, 1e308) was silently clipped to SW_SIDEWALK_BOUNDS and returned coplanarOverlapFree=true.
+   - VW-299 bakeSunDepth direction scaling already passed [-1e308,1e308,0], [1e308,1e308,1e308], [0,±1e308,0], [1e-308,1e308,0], [1e-323,0,0]. HOWEVER, extreme-finite triangle vertices [-1e308,0,0, 1e308,0,0, 0,1e308,0] overflowed Float32Array q and depth bounds, returning texelWorld=NaN, rangeZ=Infinity, nz=0.
+   - VW-677 extreme-finite props (w/d=1e308, cx=±1e308, y=1e308, w=1.7e308) all returned { ok: false, reason: 'EXCEEDS_LOT_BOUNDS' } cleanly. No bug found.
+   - VW-306 is a test-only gate with no production math code. No bug found.
+3. Reuse Existing Implementation:
+   - Modified only tools/vw_green_surface_676/index.mjs + tests/test_vw_green_surface_676.mjs and web/tw-buildings/finish/volumes.mjs + tests/test_vw_sun_basis_299.mjs.
+4. Make Errors Catchable (Root-Cause Guards):
+   - VW-676 rev3: assertValidRect checks finite spanX = x1-x0, spanZ = z1-z0 (>0) -> NON_FINITE_RECT_SPAN, finite area = spanX*spanZ -> NON_FINITE_RECT_AREA; rectArea guards finite span/area; partitionSidewalkForLot guards finite remArea, lotArea, swArea, totalArea -> NON_FINITE_PARTITION_AREA.
+   - VW-299 rev3: bakeSunDepth validates finite input vertex coords -> NON_FINITE_VERTEX, finite double and Float32-stored projections -> NON_FINITE_PROJECTION, and finite positive depth spans/scales -> NON_FINITE_DEPTH_BOUNDS.
+5. Re-test & Reversible Fault Injection:
+   - VW-676 fault injection (disabled span finiteness check): caught, rc=1. Restored and re-passed.
+   - VW-299 fault injection (disabled Float32 projection finiteness check): caught, rc=1. Restored and re-passed.
+6. Evidence-Based Delivery (ms timings below).
+
+=== 4. Test Results & Timings (ms) ===
+Total: 54/54 PASS (VW-299: 20/20, VW-306: 7/7, VW-676: 20/20, VW-677: 7/7)
+
+VW-299 (8 pos + 12 neg = 20/20 PASS):
+  pos_zenith_sun_0_1_0_orthonormal_and_nonzero_depth      46.416 ms
+  pos_near_zenith_1e7_1_0_orthonormal_and_nonzero_depth   26.513 ms
+  pos_nadir_0_neg1_0_orthonormal_and_nonzero_depth        71.428 ms
+  pos_max_value_overflow_scaled_orthonormal_and_nonzero   61.849 ms
+  pos_extreme_signed_dir_neg1e308_1e308_0                 31.975 ms
+  pos_subnormal_1e300_scaled_orthonormal_and_nonzero      10.722 ms
+  pos_day_preset_unchanged_and_nonzero                     4.424 ms
+  pos_finite_large_triangle_1e20_depth_finite              0.228 ms
+  neg_zero_sun_dir_throws                                  0.602 ms
+  neg_nan_sun_dir_throws                                   0.132 ms
+  neg_infinity_sun_dir_throws                              0.105 ms
+  neg_neg_infinity_sun_dir_throws                          2.546 ms
+  neg_wrong_arity_2_throws                                 0.165 ms
+  neg_wrong_arity_4_throws                                 0.096 ms
+  neg_non_array_dir_throws                                 0.081 ms
+  neg_string_component_dir_throws                          0.095 ms
+  neg_extreme_tri_1e308_overflow_rejected                  0.154 ms
+  neg_float32_tri_overflow_1e40_rejected                   0.042 ms
+  neg_nan_vertex_rejected                                  0.038 ms
+  neg_inf_vertex_rejected                                  0.030 ms
+
+VW-306 (unchanged rev2, 7/7 PASS):
+  pos_seed_11_day_dusk_zenith_near_zenith_maxval_nonzero 361.352 ms
+  pos_seed_23_day_dusk_zenith_near_zenith_maxval_nonzero  65.725 ms
+  pos_seed_47_day_dusk_zenith_near_zenith_maxval_nonzero  51.756 ms
+  pos_a_b_a_restore_exact_depth_checksum                  40.604 ms
+  neg_wrong_length_dir_rejected                           16.053 ms
+  neg_zero_dir_rejected                                   18.763 ms
+  neg_nonfinite_dir_rejected                              21.547 ms
+
+VW-676 (8 pos + 12 neg = 20/20 PASS):
+  pos_seed11_exact_100pct_overlap_and_partition          296.142 ms
+  pos_seed23_exact_100pct_overlap_and_partition          229.878 ms
+  pos_seed47_exact_100pct_overlap_and_partition          210.362 ms
+  pos_interior_lot_4_remainder_rects                       0.253 ms
+  pos_corner_lot_2_remainder_rects                         0.100 ms
+  pos_exact_match_lot_0_remainder_rects                    0.078 ms
+  pos_large_but_finite_area_1e6_square                     0.088 ms
+  pos_aba_determinism_seed11                             452.143 ms
+  neg_1943_repro_sidewalk_extreme_xz_span_overflow         0.475 ms
+  neg_sidewalk_extreme_x_only_span_overflow                0.055 ms
+  neg_sidewalk_extreme_z_only_span_overflow                0.035 ms
+  neg_sidewalk_finite_span_area_overflow_1e155             0.034 ms
+  neg_lot_extreme_finite_span_overflow_not_clipped         0.073 ms
+  neg_lot_finite_span_area_overflow_1e200                  0.038 ms
+  neg_lot_outside_sidewalk_throws                          0.037 ms
+  neg_sidewalk_nan_y_rejected                              0.044 ms
+  neg_sidewalk_inf_y_rejected                              0.030 ms
+  neg_sidewalk_degenerate_bounds_rejected                  0.090 ms
+  neg_lot_nonfinite_coord_rejected                         0.038 ms
+  neg_invalid_seed_throws                                  0.028 ms
+
+VW-677 (unchanged rev4, 7/7 PASS):
+  pos_real_occupancy_returns_wait_shared_surface_and_rejects_overlap 6.098 ms
+  neg_exclude_building_bypass_forbidden                              0.365 ms
+  neg_tampered_copy_without_core_rejected                            1.082 ms
+  neg_unsupported_component_rejected                                 2.159 ms
+  neg_nan_param_rejected                                             4.091 ms
+  neg_invalid_seed_throws                                            0.105 ms
+  neg_unknown_lot_throws                                             0.150 ms
+
+=== 5. Red-Line Compliance ===
+- Zero git push, zero remote branches/PRs.
+- Zero modifications to main, review/art-grammar-1, archive/verified-tools, engine/world_game.py, app.mjs, index.html.
+- Zero touches to 20:00 C-F files under web/tw-buildings/city/demo/ or contextual-chemistry modules.
+
+=== 6. Status & WAIT_INPUT ===
+Status: SELF_CHECK_PASS (CPU contract & overflow hardening; awaiting Dot independent review).
+WAIT_INPUT:
+- GPU / browser WebGL2 pixel & shadow quality verification (VW-299, VW-306).
+- Real shared ground-surface consumer integration (VW-676 greenRect remains PROPOSAL_ONLY_GROUND_GREEN; VW-677 remains WAIT_SHARED_SURFACE).

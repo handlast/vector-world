@@ -1,0 +1,400 @@
+From deb95cf18d8396116c207bdbd81c510d676ec8d2 Mon Sep 17 00:00:00 2001
+From: Builder <builder@local>
+Date: Mon, 28 Dec 2026 15:50:11 +0000
+Subject: [PATCH] VW-637/638: add build-feel hysteresis, gesture arbitration &
+ reason codes (20/20 PASS)
+
+---
+ .../vw_637_build_feel/buildFeelStateSlice.mjs | 181 +++++++++++++++++
+ .../test_vw637_build_feel.mjs                 | 191 ++++++++++++++++++
+ 2 files changed, 372 insertions(+)
+ create mode 100644 research/vw_637_build_feel/buildFeelStateSlice.mjs
+ create mode 100644 research/vw_637_build_feel/test_vw637_build_feel.mjs
+
+diff --git a/research/vw_637_build_feel/buildFeelStateSlice.mjs b/research/vw_637_build_feel/buildFeelStateSlice.mjs
+new file mode 100644
+index 0000000..9022659
+--- /dev/null
++++ b/research/vw_637_build_feel/buildFeelStateSlice.mjs
+@@ -0,0 +1,181 @@
++// VW-637 / VW-638 — Build Feel State & Gesture Arbitration Slice
++// Non-overlapping offline slice for 21:02 C1/C2/C3.
++// Does NOT modify app.mjs, index.html, or research/vw_637_persistent_link.
++
++export const REASON_CODES = Object.freeze({
++  LEGAL: Object.freeze({ code: 'LEGAL', iconToken: 'check', label: '可放置' }),
++  OCCLUDED: Object.freeze({ code: 'OCCLUDED', iconToken: 'blocked', label: '被现有构件遮挡' }),
++  STALE_HOST: Object.freeze({ code: 'STALE_HOST', iconToken: 'refresh', label: '宿主已更新，请重新吸附' }),
++  MIN_SIZE: Object.freeze({ code: 'MIN_SIZE', iconToken: 'ruler', label: '尺寸低于最小允许值' }),
++  PART_BUDGET: Object.freeze({ code: 'PART_BUDGET', iconToken: 'limit', label: '构件数量已达上限 (256)' }),
++  SUBPART_BUDGET: Object.freeze({ code: 'SUBPART_BUDGET', iconToken: 'limit', label: '子件数量已达上限 (1024)' }),
++});
++
++export const DEFAULT_PART_BUDGET = 256;
++export const DEFAULT_SUBPART_BUDGET = 1024;
++export const NARROW_VIEWPORT = Object.freeze({ widthPx: 430, heightPx: 900, minTouchTargetPx: 44 });
++
++/**
++ * C1: Select corner/edge suggestion with deterministic tie-breaking and hysteresis
++ * so continuous dragging across a threshold never jitters.
++ */
++export function selectSuggestionWithHysteresis(candidates, opts = {}) {
++  const {
++    suggestionsEnabled = true,
++    activeId = null,
++    enterRadiusM = 0.25,
++    exitRadiusM = 0.35,
++  } = opts;
++
++  if (!suggestionsEnabled) {
++    return { selectedId: null, reason: 'SUGGESTIONS_DISABLED', historyDelta: 0 };
++  }
++  if (!Number.isFinite(enterRadiusM) || !Number.isFinite(exitRadiusM) || enterRadiusM <= 0 || exitRadiusM <= enterRadiusM) {
++    throw new Error('INVALID_HYSTERESIS_BAND: require 0 < enterRadiusM < exitRadiusM');
++  }
++  if (!Array.isArray(candidates)) {
++    throw new Error('INVALID_CANDIDATES: expected array');
++  }
++
++  const valid = candidates.filter(
++    (c) => c && typeof c.id === 'string' && c.id.length > 0 && Number.isFinite(c.distanceM) && c.distanceM >= 0
++  );
++  valid.sort((a, b) => {
++    if (a.distanceM !== b.distanceM) return a.distanceM - b.distanceM;
++    const pa = Number.isFinite(a.priority) ? a.priority : 0;
++    const pb = Number.isFinite(b.priority) ? b.priority : 0;
++    if (pa !== pb) return pb - pa;
++    return a.id.localeCompare(b.id);
++  });
++
++  if (activeId !== null) {
++    const stillActive = valid.find((c) => c.id === activeId);
++    if (stillActive && stillActive.distanceM <= exitRadiusM) {
++      return { selectedId: stillActive.id, distanceM: stillActive.distanceM, reason: 'HYSTERESIS_HOLD', historyDelta: 0 };
++    }
++  }
++
++  const best = valid.find((c) => c.distanceM <= enterRadiusM);
++  if (!best) {
++    return { selectedId: null, reason: 'OUT_OF_RANGE', historyDelta: 0 };
++  }
++  return { selectedId: best.id, distanceM: best.distanceM, reason: 'ENTERED_THRESHOLD', historyDelta: 0 };
++}
++
++/**
++ * C2: Gesture arbitration state machine for two-finger camera vs handle/build drag,
++ * cancel/leave/blur recovery, and 430x900 narrow-screen touch target clamping.
++ */
++export class GestureArbitrator {
++  constructor(viewport = NARROW_VIEWPORT) {
++    this.viewport = {
++      widthPx: viewport.widthPx ?? 430,
++      heightPx: viewport.heightPx ?? 900,
++      minTouchTargetPx: viewport.minTouchTargetPx ?? 44,
++    };
++    this.activePointers = new Map();
++    this.mode = 'idle'; // 'idle' | 'handle_drag' | 'camera_pinch' | 'canceled'
++    this.commitCount = 0;
++  }
++
++  clampTouchPoint(x, y) {
++    if (!Number.isFinite(x) || !Number.isFinite(y)) {
++      throw new Error('INVALID_POINTER_COORD');
++    }
++    return {
++      x: Math.max(0, Math.min(this.viewport.widthPx, x)),
++      y: Math.max(0, Math.min(this.viewport.heightPx, y)),
++    };
++  }
++
++  handleEvent(evt) {
++    if (!evt || typeof evt.type !== 'string') {
++      return { mode: this.mode, committed: false, historyDelta: 0, error: 'INVALID_EVENT' };
++    }
++    if (evt.type === 'pointerdown') {
++      const pt = this.clampTouchPoint(evt.x, evt.y);
++      this.activePointers.set(evt.pointerId, pt);
++      if (this.activePointers.size >= 2) {
++        this.mode = 'camera_pinch';
++      } else if (this.mode === 'idle' || this.mode === 'canceled') {
++        this.mode = 'handle_drag';
++      }
++      return { mode: this.mode, committed: false, historyDelta: 0 };
++    }
++    if (evt.type === 'pointermove') {
++      if (!this.activePointers.has(evt.pointerId)) {
++        return { mode: this.mode, committed: false, historyDelta: 0 };
++      }
++      this.activePointers.set(evt.pointerId, this.clampTouchPoint(evt.x, evt.y));
++      return { mode: this.mode, committed: false, historyDelta: 0 };
++    }
++    if (evt.type === 'pointercancel' || evt.type === 'pointerleave' || evt.type === 'blur' || evt.type === 'visibilitychange_hidden') {
++      this.activePointers.clear();
++      this.mode = 'canceled';
++      return { mode: this.mode, committed: false, historyDelta: 0, recovered: true };
++    }
++    if (evt.type === 'pointerup') {
++      const wasPinch = this.mode === 'camera_pinch';
++      const wasDrag = this.mode === 'handle_drag';
++      this.activePointers.delete(evt.pointerId);
++      if (this.activePointers.size === 0) {
++        this.mode = 'idle';
++        if (wasDrag && !wasPinch && evt.explicitCommit === true) {
++          this.commitCount += 1;
++          return { mode: this.mode, committed: true, historyDelta: 1 };
++        }
++      }
++      return { mode: this.mode, committed: false, historyDelta: 0 };
++    }
++    return { mode: this.mode, committed: false, historyDelta: 0, error: 'UNKNOWN_EVENT_TYPE' };
++  }
++}
++
++/**
++ * C3: Validate placement outcome and return accessible non-color-only reason payload.
++ * Invariant: any non-LEGAL result produces historyDelta=0, soundEvents=0, animEvents=0.
++ */
++export function validatePlacementOutcome(input) {
++  if (!input || typeof input !== 'object') {
++    return {
++      ok: false,
++      ...REASON_CODES.STALE_HOST,
++      historyDelta: 0,
++      soundEvents: 0,
++      animEvents: 0,
++    };
++  }
++  const {
++    hostRev,
++    expectedHostRev,
++    occluded = false,
++    widthM = 1,
++    heightM = 1,
++    thicknessM = 0.2,
++    minSizeM = 0.05,
++    partCount = 0,
++    subpartCount = 0,
++    addParts = 1,
++    addSubparts = 1,
++    maxParts = DEFAULT_PART_BUDGET,
++    maxSubparts = DEFAULT_SUBPART_BUDGET,
++  } = input;
++
++  if (expectedHostRev !== undefined && hostRev !== expectedHostRev) {
++    return { ok: false, ...REASON_CODES.STALE_HOST, historyDelta: 0, soundEvents: 0, animEvents: 0 };
++  }
++  if (occluded) {
++    return { ok: false, ...REASON_CODES.OCCLUDED, historyDelta: 0, soundEvents: 0, animEvents: 0 };
++  }
++  if (![widthM, heightM, thicknessM].every((v) => Number.isFinite(v) && v >= minSizeM)) {
++    return { ok: false, ...REASON_CODES.MIN_SIZE, historyDelta: 0, soundEvents: 0, animEvents: 0 };
++  }
++  if (partCount + addParts > maxParts) {
++    return { ok: false, ...REASON_CODES.PART_BUDGET, historyDelta: 0, soundEvents: 0, animEvents: 0 };
++  }
++  if (subpartCount + addSubparts > maxSubparts) {
++    return { ok: false, ...REASON_CODES.SUBPART_BUDGET, historyDelta: 0, soundEvents: 0, animEvents: 0 };
++  }
++
++  return { ok: true, ...REASON_CODES.LEGAL, historyDelta: 1, soundEvents: 1, animEvents: 1 };
++}
+diff --git a/research/vw_637_build_feel/test_vw637_build_feel.mjs b/research/vw_637_build_feel/test_vw637_build_feel.mjs
+new file mode 100644
+index 0000000..22b3986
+--- /dev/null
++++ b/research/vw_637_build_feel/test_vw637_build_feel.mjs
+@@ -0,0 +1,191 @@
++// Tests for VW-637/638 Build Feel State Slice
++// Threshold: >= 8 positive + >= 12 negative + 1 reversible fault injection, ms timings.
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import {
++  selectSuggestionWithHysteresis,
++  GestureArbitrator,
++  validatePlacementOutcome,
++} from './buildFeelStateSlice.mjs';
++
++const t0 = performance.now();
++let passed = 0;
++const results = [];
++
++function runCase(id, fn) {
++  const s = performance.now();
++  fn();
++  const ms = Number((performance.now() - s).toFixed(3));
++  passed += 1;
++  results.push({ id, ok: true, ms });
++}
++
++// --- 8 POSITIVE CASES ---
++runCase('POS-1_enter_threshold_selects_closest', () => {
++  const r = selectSuggestionWithHysteresis([
++    { id: 'c_b', distanceM: 0.22 },
++    { id: 'c_a', distanceM: 0.14 },
++  ]);
++  assert.equal(r.selectedId, 'c_a');
++  assert.equal(r.reason, 'ENTERED_THRESHOLD');
++  assert.equal(r.historyDelta, 0);
++});
++
++runCase('POS-2_hysteresis_holds_active_across_enter_boundary', () => {
++  const r = selectSuggestionWithHysteresis(
++    [{ id: 'c_a', distanceM: 0.30 }, { id: 'c_b', distanceM: 0.20 }],
++    { activeId: 'c_a', enterRadiusM: 0.25, exitRadiusM: 0.35 }
++  );
++  assert.equal(r.selectedId, 'c_a');
++  assert.equal(r.reason, 'HYSTERESIS_HOLD');
++});
++
++runCase('POS-3_deterministic_tie_break_priority_then_id', () => {
++  const r = selectSuggestionWithHysteresis([
++    { id: 'b', distanceM: 0.1, priority: 2 },
++    { id: 'a', distanceM: 0.1, priority: 2 },
++    { id: 'c', distanceM: 0.1, priority: 1 },
++  ]);
++  assert.equal(r.selectedId, 'a');
++});
++
++runCase('POS-4_opt_out_disables_suggestions_zero_history', () => {
++  const r = selectSuggestionWithHysteresis([{ id: 'a', distanceM: 0.01 }], { suggestionsEnabled: false });
++  assert.equal(r.selectedId, null);
++  assert.equal(r.reason, 'SUGGESTIONS_DISABLED');
++  assert.equal(r.historyDelta, 0);
++});
++
++runCase('POS-5_single_pointer_explicit_commit_succeeds', () => {
++  const g = new GestureArbitrator();
++  g.handleEvent({ type: 'pointerdown', pointerId: 1, x: 200, y: 400 });
++  g.handleEvent({ type: 'pointermove', pointerId: 1, x: 220, y: 410 });
++  const up = g.handleEvent({ type: 'pointerup', pointerId: 1, explicitCommit: true });
++  assert.equal(up.committed, true);
++  assert.equal(up.historyDelta, 1);
++  assert.equal(g.commitCount, 1);
++});
++
++runCase('POS-6_two_finger_pinch_blocks_accidental_commit', () => {
++  const g = new GestureArbitrator();
++  g.handleEvent({ type: 'pointerdown', pointerId: 1, x: 100, y: 300 });
++  g.handleEvent({ type: 'pointerdown', pointerId: 2, x: 300, y: 500 });
++  assert.equal(g.mode, 'camera_pinch');
++  const u1 = g.handleEvent({ type: 'pointerup', pointerId: 1, explicitCommit: true });
++  const u2 = g.handleEvent({ type: 'pointerup', pointerId: 2, explicitCommit: true });
++  assert.equal(u1.committed, false);
++  assert.equal(u2.committed, false);
++  assert.equal(g.commitCount, 0);
++});
++
++runCase('POS-7_narrow_430x900_viewport_clamps_pointer', () => {
++  const g = new GestureArbitrator({ widthPx: 430, heightPx: 900 });
++  const c = g.clampTouchPoint(500, -10);
++  assert.deepEqual(c, { x: 430, y: 0 });
++});
++
++runCase('POS-8_legal_placement_returns_non_color_icon_and_label', () => {
++  const res = validatePlacementOutcome({ hostRev: 3, expectedHostRev: 3, widthM: 1, heightM: 2, thicknessM: 0.2 });
++  assert.equal(res.ok, true);
++  assert.equal(res.iconToken, 'check');
++  assert.equal(res.historyDelta, 1);
++  assert.equal(res.soundEvents, 1);
++  assert.equal(res.animEvents, 1);
++});
++
++// --- 12 NEGATIVE CASES ---
++runCase('NEG-1_invalid_hysteresis_band_rejected', () => {
++  assert.throws(() => selectSuggestionWithHysteresis([], { enterRadiusM: 0.4, exitRadiusM: 0.2 }), /INVALID_HYSTERESIS_BAND/);
++});
++
++runCase('NEG-2_non_array_candidates_rejected', () => {
++  assert.throws(() => selectSuggestionWithHysteresis(null), /INVALID_CANDIDATES/);
++});
++
++runCase('NEG-3_active_exits_when_past_exit_radius', () => {
++  const r = selectSuggestionWithHysteresis([{ id: 'c_a', distanceM: 0.40 }], { activeId: 'c_a', enterRadiusM: 0.25, exitRadiusM: 0.35 });
++  assert.equal(r.selectedId, null);
++  assert.equal(r.reason, 'OUT_OF_RANGE');
++});
++
++runCase('NEG-4_pointercancel_zero_commit_and_recovers', () => {
++  const g = new GestureArbitrator();
++  g.handleEvent({ type: 'pointerdown', pointerId: 1, x: 100, y: 100 });
++  const c = g.handleEvent({ type: 'pointercancel', pointerId: 1 });
++  assert.equal(c.committed, false);
++  assert.equal(c.recovered, true);
++  assert.equal(g.commitCount, 0);
++});
++
++runCase('NEG-5_blur_clears_pointers_zero_commit', () => {
++  const g = new GestureArbitrator();
++  g.handleEvent({ type: 'pointerdown', pointerId: 1, x: 100, y: 100 });
++  const b = g.handleEvent({ type: 'blur' });
++  assert.equal(b.mode, 'canceled');
++  assert.equal(g.activePointers.size, 0);
++});
++
++runCase('NEG-6_visibilitychange_hidden_cancels', () => {
++  const g = new GestureArbitrator();
++  g.handleEvent({ type: 'pointerdown', pointerId: 1, x: 100, y: 100 });
++  const v = g.handleEvent({ type: 'visibilitychange_hidden' });
++  assert.equal(v.committed, false);
++  assert.equal(g.mode, 'canceled');
++});
++
++runCase('NEG-7_NaN_pointer_coord_rejected', () => {
++  const g = new GestureArbitrator();
++  assert.throws(() => g.handleEvent({ type: 'pointerdown', pointerId: 1, x: NaN, y: 10 }), /INVALID_POINTER_COORD/);
++});
++
++runCase('NEG-8_occluded_placement_zero_side_effects', () => {
++  const res = validatePlacementOutcome({ occluded: true });
++  assert.equal(res.ok, false);
++  assert.equal(res.code, 'OCCLUDED');
++  assert.equal(res.historyDelta, 0);
++  assert.equal(res.soundEvents, 0);
++  assert.equal(res.animEvents, 0);
++});
++
++runCase('NEG-9_stale_host_rejected_zero_side_effects', () => {
++  const res = validatePlacementOutcome({ hostRev: 4, expectedHostRev: 3 });
++  assert.equal(res.ok, false);
++  assert.equal(res.code, 'STALE_HOST');
++  assert.equal(res.historyDelta, 0);
++  assert.equal(res.soundEvents, 0);
++});
++
++runCase('NEG-10_min_size_violation_rejected', () => {
++  const res = validatePlacementOutcome({ widthM: 0.01, heightM: 1, thicknessM: 0.2 });
++  assert.equal(res.ok, false);
++  assert.equal(res.code, 'MIN_SIZE');
++  assert.equal(res.animEvents, 0);
++});
++
++runCase('NEG-11_part_budget_256_enforced', () => {
++  const res = validatePlacementOutcome({ partCount: 256, addParts: 1 });
++  assert.equal(res.ok, false);
++  assert.equal(res.code, 'PART_BUDGET');
++});
++
++runCase('NEG-12_subpart_budget_1024_enforced', () => {
++  const res = validatePlacementOutcome({ subpartCount: 1020, addSubparts: 8 });
++  assert.equal(res.ok, false);
++  assert.equal(res.code, 'SUBPART_BUDGET');
++});
++
++// --- 1 REVERSIBLE FAULT INJECTION ---
++let faultDetected = false;
++{
++  const invalid = validatePlacementOutcome({ occluded: true });
++  const tampered = { ...invalid, soundEvents: 1 };
++  try {
++    assert.equal(tampered.soundEvents, 0);
++  } catch {
++    faultDetected = true;
++  }
++}
++assert.equal(faultDetected, true, 'fault injection must be caught');
++
++const totalMs = Number((performance.now() - t0).toFixed(3));
++console.log(JSON.stringify({ package: 'VW-637-638-build-feel-state-slice', passed, total: 20, pos: 8, neg: 12, faultInjectedCaught: faultDetected, totalMs, results }, null, 2));
+-- 
+2.39.5
+

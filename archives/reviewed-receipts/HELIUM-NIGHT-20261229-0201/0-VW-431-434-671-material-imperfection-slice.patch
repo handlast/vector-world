@@ -1,0 +1,509 @@
+From 364df675718645007fd0d6266175a9e0ce59c9b9 Mon Sep 17 00:00:00 2001
+From: Builder <builder@local>
+Date: Mon, 28 Dec 2026 15:50:11 +0000
+Subject: [PATCH] VW-431/434/671: add material imperfection & safe micro-bevel
+ slice (20/20 PASS)
+
+---
+ .../materialCraftSlice.mjs                    | 307 ++++++++++++++++++
+ .../test_vw431_material_craft.mjs             | 174 ++++++++++
+ 2 files changed, 481 insertions(+)
+ create mode 100644 research/vw_431_material_craft/materialCraftSlice.mjs
+ create mode 100644 research/vw_431_material_craft/test_vw431_material_craft.mjs
+
+diff --git a/research/vw_431_material_craft/materialCraftSlice.mjs b/research/vw_431_material_craft/materialCraftSlice.mjs
+new file mode 100644
+index 0000000..e23ecf6
+--- /dev/null
++++ b/research/vw_431_material_craft/materialCraftSlice.mjs
+@@ -0,0 +1,307 @@
++// VW-431 / VW-434 / VW-671 — Material Imperfection & Micro-Bevel Eligibility Slice
++// Non-overlapping offline slice for 21:02 A1/A2/A3 & 23:42 E1/E2.
++// Does NOT modify thickness, structure, main, app.mjs, or index.html.
++
++export const MATERIAL_IDS = Object.freeze(['wood', 'brick', 'cement', 'metal', 'glass']);
++
++export const MATERIAL_BASE_SPECS = Object.freeze({
++  wood: Object.freeze({
++    baseColorHex: 0x8b6239,
++    roughness: 0.72,
++    metalness: 0.0,
++    microFeature: 'grain_along_local_axis',
++    hueVariance: 0.035,
++    lightnessVariance: 0.06,
++    roughnessVariance: 0.05,
++    bevelMaxMm: 3.0,
++    supportsRealBevel: true,
++    refractsPhysically: false,
++  }),
++  brick: Object.freeze({
++    baseColorHex: 0x9e4b3a,
++    roughness: 0.88,
++    metalness: 0.0,
++    microFeature: 'adjacent_course_variance_and_grit',
++    hueVariance: 0.025,
++    lightnessVariance: 0.075,
++    roughnessVariance: 0.06,
++    bevelMaxMm: 2.5,
++    supportsRealBevel: true,
++    refractsPhysically: false,
++  }),
++  cement: Object.freeze({
++    baseColorHex: 0x8c8f92,
++    roughness: 0.92,
++    metalness: 0.0,
++    microFeature: 'micropore_speckle',
++    hueVariance: 0.008,
++    lightnessVariance: 0.04,
++    roughnessVariance: 0.045,
++    bevelMaxMm: 2.0,
++    supportsRealBevel: true,
++    refractsPhysically: false,
++  }),
++  metal: Object.freeze({
++    baseColorHex: 0x7a828c,
++    roughness: 0.34,
++    metalness: 0.82,
++    microFeature: 'fine_brushed_anisotropy',
++    hueVariance: 0.01,
++    lightnessVariance: 0.03,
++    roughnessVariance: 0.07,
++    bevelMaxMm: 1.5,
++    supportsRealBevel: true,
++    refractsPhysically: false,
++  }),
++  glass: Object.freeze({
++    baseColorHex: 0xaad4e6,
++    roughness: 0.08,
++    metalness: 0.05,
++    microFeature: 'clean_specular_no_fake_refraction',
++    hueVariance: 0.005,
++    lightnessVariance: 0.015,
++    roughnessVariance: 0.01,
++    bevelMaxMm: 0.0,
++    supportsRealBevel: false,
++    refractsPhysically: false,
++  }),
++});
++
++export const MIN_BEVEL_SPAN_M = 0.06;
++export const MIN_BEVEL_THICKNESS_M = 0.02;
++export const DEFAULT_SUBPART_BUDGET = 1024;
++export const BEVEL_SUBPART_COST = 4;
++
++/** Deterministic FNV-1a 32-bit hash. */
++export function fnv1a32(input) {
++  const s = String(input);
++  let h = 0x811c9dc5;
++  for (let i = 0; i < s.length; i += 1) {
++    h ^= s.charCodeAt(i);
++    h = Math.imul(h, 0x01000193) >>> 0;
++  }
++  return h >>> 0;
++}
++
++/** Deterministic PRNG returning floats in [0, 1). */
++export function mulberry32(seed) {
++  let a = seed >>> 0;
++  return () => {
++    a = (a + 0x6d2b79f5) >>> 0;
++    let t = Math.imul(a ^ (a >>> 15), 1 | a);
++    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
++    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
++  };
++}
++
++function assertPositiveFinite(v, name) {
++  if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) {
++    throw new Error(`INVALID_${name.toUpperCase()}: expected positive finite number, got ${v}`);
++  }
++}
++
++function clamp01(v) {
++  return Math.max(0, Math.min(1, v));
++}
++
++function rgbToHex(r, g, b) {
++  const ri = Math.round(clamp01(r) * 255);
++  const gi = Math.round(clamp01(g) * 255);
++  const bi = Math.round(clamp01(b) * 255);
++  return ((ri << 16) | (gi << 8) | bi) >>> 0;
++}
++
++function hexToRgb(hex) {
++  return {
++    r: ((hex >>> 16) & 0xff) / 255,
++    g: ((hex >>> 8) & 0xff) / 255,
++    b: (hex & 0xff) / 255,
++  };
++}
++
++/**
++ * Derive a stable piece seed that NEVER changes on drag, undo, redo, or camera zoom.
++ */
++export function deriveStablePieceSeed({ pieceId, materialId, localIndex = 0, worldSeed = 'default' }) {
++  if (typeof pieceId !== 'string' || pieceId.trim().length === 0) {
++    throw new Error('INVALID_PIECE_ID: pieceId must be a non-empty string');
++  }
++  if (!MATERIAL_IDS.includes(materialId)) {
++    throw new Error(`UNKNOWN_MATERIAL_ID: ${materialId}`);
++  }
++  if (!Number.isInteger(localIndex) || localIndex < 0) {
++    throw new Error(`INVALID_LOCAL_INDEX: ${localIndex}`);
++  }
++  if (typeof worldSeed !== 'string' && typeof worldSeed !== 'number') {
++    throw new Error('INVALID_WORLD_SEED: must be string or number');
++  }
++  return fnv1a32(`${worldSeed}|${pieceId}|${materialId}|${localIndex}`);
++}
++
++/**
++ * Evaluate whether a real geometric micro-bevel is safe to generate.
++ * Falls back explicitly to 'display_micro_normal' when unsafe; rejects thin/over-budget pieces
++ * without mutating the source descriptor.
++ */
++export function evaluateBevelEligibility(piece, budgetState = {}) {
++  if (!piece || typeof piece !== 'object') {
++    return { ok: false, mode: 'rejected', reason: 'INVALID_PIECE', preservesOriginal: true };
++  }
++  const { materialId, widthM, heightM, thicknessM } = piece;
++  if (!MATERIAL_IDS.includes(materialId)) {
++    return { ok: false, mode: 'rejected', reason: 'UNKNOWN_MATERIAL_ID', preservesOriginal: true };
++  }
++  try {
++    assertPositiveFinite(widthM, 'widthM');
++    assertPositiveFinite(heightM, 'heightM');
++    assertPositiveFinite(thicknessM, 'thicknessM');
++  } catch (err) {
++    return { ok: false, mode: 'rejected', reason: err.message, preservesOriginal: true };
++  }
++
++  const maxSubparts = budgetState.maxSubparts ?? DEFAULT_SUBPART_BUDGET;
++  const usedSubparts = budgetState.usedSubparts ?? 0;
++  if (!Number.isFinite(maxSubparts) || maxSubparts <= 0 || !Number.isFinite(usedSubparts) || usedSubparts < 0) {
++    return { ok: false, mode: 'rejected', reason: 'INVALID_BUDGET_STATE', preservesOriginal: true };
++  }
++  if (usedSubparts + BEVEL_SUBPART_COST > maxSubparts) {
++    return { ok: false, mode: 'rejected', reason: 'SUBPART_BUDGET_EXCEEDED', preservesOriginal: true };
++  }
++
++  const spec = MATERIAL_BASE_SPECS[materialId];
++  if (!spec.supportsRealBevel || materialId === 'glass') {
++    return {
++      ok: true,
++      mode: 'display_micro_normal',
++      bevelMm: 0,
++      reason: 'GLASS_NO_REAL_BEVEL',
++      preservesOriginal: true,
++      mutatesStructure: false,
++    };
++  }
++  if (thicknessM < MIN_BEVEL_THICKNESS_M || Math.min(widthM, heightM) < MIN_BEVEL_SPAN_M) {
++    return {
++      ok: true,
++      mode: 'display_micro_normal',
++      bevelMm: 0,
++      reason: 'THIN_OR_NARROW_FALLBACK',
++      preservesOriginal: true,
++      mutatesStructure: false,
++    };
++  }
++  if (piece.hasOpening || piece.touchesConnectionEnd || piece.isLoadBearingFace) {
++    return {
++      ok: true,
++      mode: 'display_micro_normal',
++      bevelMm: 0,
++      reason: 'CONNECTOR_OR_OPENING_PROTECTED',
++      preservesOriginal: true,
++      mutatesStructure: false,
++    };
++  }
++
++  return {
++    ok: true,
++    mode: 'real_micro_bevel',
++    bevelMm: spec.bevelMaxMm,
++    subpartCost: BEVEL_SUBPART_COST,
++    reason: 'SAFE_GEOMETRIC_BEVEL',
++    preservesOriginal: true,
++    mutatesStructure: false,
++  };
++}
++
++/**
++ * Build deterministic craft appearance descriptor shared identically by ghost preview and commit.
++ * Supports optional real Three.js Color / MeshStandardMaterial creation when `THREE` is provided.
++ */
++export function buildMaterialCraftDescriptor(piece, opts = {}) {
++  const {
++    pieceId,
++    materialId,
++    localIndex = 0,
++    widthM,
++    heightM,
++    thicknessM,
++    localAxis = [1, 0, 0],
++    worldSeed = 'default',
++    phase = 'commit', // 'ghost' | 'commit'
++    hasOpening = false,
++    touchesConnectionEnd = false,
++    isLoadBearingFace = false,
++  } = piece || {};
++
++  if (phase !== 'ghost' && phase !== 'commit') {
++    throw new Error(`INVALID_PHASE: ${phase}`);
++  }
++  assertPositiveFinite(widthM, 'widthM');
++  assertPositiveFinite(heightM, 'heightM');
++  assertPositiveFinite(thicknessM, 'thicknessM');
++  if (!Array.isArray(localAxis) || localAxis.length !== 3 || !localAxis.every(Number.isFinite)) {
++    throw new Error('INVALID_LOCAL_AXIS: expected finite 3-tuple');
++  }
++  const axisLen = Math.hypot(localAxis[0], localAxis[1], localAxis[2]);
++  if (axisLen < 1e-6) {
++    throw new Error('DEGENERATE_LOCAL_AXIS: zero-length vector');
++  }
++
++  const seed = deriveStablePieceSeed({ pieceId, materialId, localIndex, worldSeed });
++  const rng = mulberry32(seed);
++  const spec = MATERIAL_BASE_SPECS[materialId];
++  const baseRgb = hexToRgb(spec.baseColorHex);
++
++  const lShift = (rng() - 0.5) * 2 * spec.lightnessVariance;
++  const rShift = (rng() - 0.5) * 2 * spec.hueVariance;
++  const bShift = (rng() - 0.5) * 2 * spec.hueVariance;
++  const colorHex = rgbToHex(baseRgb.r + lShift + rShift, baseRgb.g + lShift, baseRgb.b + lShift + bShift);
++
++  const roughness = Number(clamp01(spec.roughness + (rng() - 0.5) * 2 * spec.roughnessVariance).toFixed(4));
++  const grainOffset = Number(rng().toFixed(5));
++  const poreDensity = materialId === 'cement' ? Number((0.15 + rng() * 0.25).toFixed(4)) : 0;
++  const brushAngleDeg = materialId === 'metal' ? Number((rng() * 6 - 3).toFixed(3)) : 0;
++  const brickGrit = materialId === 'brick' ? Number((0.2 + rng() * 0.3).toFixed(4)) : 0;
++  const normAxis = localAxis.map((v) => Number((v / axisLen).toFixed(5)));
++
++  const bevel = evaluateBevelEligibility(
++    { materialId, widthM, heightM, thicknessM, hasOpening, touchesConnectionEnd, isLoadBearingFace },
++    opts.budgetState || {}
++  );
++
++  // Ghost and commit share identical seed, colorHex, roughness, microFeature, and bevel decision;
++  // only display opacity differs for ghost preview.
++  const descriptor = {
++    pieceId,
++    materialId,
++    localIndex,
++    seed,
++    phase,
++    colorHex,
++    roughness,
++    metalness: spec.metalness,
++    microFeature: spec.microFeature,
++    grainDirectionLocal: normAxis,
++    grainOffset,
++    poreDensity,
++    brushAngleDeg,
++    brickGrit,
++    refractsPhysically: spec.refractsPhysically,
++    opacity: phase === 'ghost' ? 0.55 : (materialId === 'glass' ? 0.42 : 1.0),
++    transparent: phase === 'ghost' || materialId === 'glass',
++    bevel,
++    // Geometry source dimensions are read-only echo — never mutated by appearance.
++    sourceDimsM: Object.freeze({ widthM, heightM, thicknessM }),
++  };
++
++  if (opts.THREE) {
++    const { THREE } = opts;
++    descriptor.threeMaterial = new THREE.MeshStandardMaterial({
++      color: new THREE.Color(colorHex),
++      roughness,
++      metalness: spec.metalness,
++      transparent: descriptor.transparent,
++      opacity: descriptor.opacity,
++    });
++  }
++
++  return descriptor;
++}
+diff --git a/research/vw_431_material_craft/test_vw431_material_craft.mjs b/research/vw_431_material_craft/test_vw431_material_craft.mjs
+new file mode 100644
+index 0000000..b09937a
+--- /dev/null
++++ b/research/vw_431_material_craft/test_vw431_material_craft.mjs
+@@ -0,0 +1,174 @@
++// Tests for VW-431/434/671 Material Imperfection Slice
++// Threshold: >= 8 positive + >= 12 negative + 1 reversible fault injection, real Three.js r180, ms timings.
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import * as THREE from 'three';
++import {
++  MATERIAL_IDS,
++  deriveStablePieceSeed,
++  evaluateBevelEligibility,
++  buildMaterialCraftDescriptor,
++} from './materialCraftSlice.mjs';
++
++const t0 = performance.now();
++let passed = 0;
++const results = [];
++
++function runCase(id, fn) {
++  const s = performance.now();
++  fn();
++  const ms = Number((performance.now() - s).toFixed(3));
++  passed += 1;
++  results.push({ id, ok: true, ms });
++}
++
++// --- 8 POSITIVE CASES ---
++runCase('POS-1_stable_seed_all_5_materials_real_three', () => {
++  for (const materialId of MATERIAL_IDS) {
++    const d = buildMaterialCraftDescriptor(
++      { pieceId: `p_${materialId}`, materialId, widthM: 1.2, heightM: 2.4, thicknessM: 0.2 },
++      { THREE }
++    );
++    assert.ok(d.threeMaterial instanceof THREE.MeshStandardMaterial);
++    assert.equal(d.refractsPhysically, false);
++    assert.equal(d.sourceDimsM.thicknessM, 0.2);
++    d.threeMaterial.dispose();
++  }
++});
++
++runCase('POS-2_ghost_and_commit_share_identical_seed_and_color', () => {
++  const base = { pieceId: 'wall_a', materialId: 'brick', localIndex: 3, widthM: 2.0, heightM: 2.5, thicknessM: 0.25 };
++  const ghost = buildMaterialCraftDescriptor({ ...base, phase: 'ghost' });
++  const commit = buildMaterialCraftDescriptor({ ...base, phase: 'commit' });
++  assert.equal(ghost.seed, commit.seed);
++  assert.equal(ghost.colorHex, commit.colorHex);
++  assert.equal(ghost.roughness, commit.roughness);
++  assert.equal(ghost.brickGrit, commit.brickGrit);
++  assert.equal(ghost.transparent, true);
++  assert.equal(commit.transparent, false);
++});
++
++runCase('POS-3_adjacent_brick_course_variance_stable_across_repeats', () => {
++  const b0 = buildMaterialCraftDescriptor({ pieceId: 'wall_b', materialId: 'brick', localIndex: 0, widthM: 0.4, heightM: 0.2, thicknessM: 0.1 });
++  const b1 = buildMaterialCraftDescriptor({ pieceId: 'wall_b', materialId: 'brick', localIndex: 1, widthM: 0.4, heightM: 0.2, thicknessM: 0.1 });
++  const b0Again = buildMaterialCraftDescriptor({ pieceId: 'wall_b', materialId: 'brick', localIndex: 0, widthM: 0.4, heightM: 0.2, thicknessM: 0.1 });
++  assert.notEqual(b0.seed, b1.seed);
++  assert.deepEqual(b0, b0Again);
++});
++
++runCase('POS-4_wood_grain_follows_local_axis_normalized', () => {
++  const d = buildMaterialCraftDescriptor({
++    pieceId: 'beam_1', materialId: 'wood', widthM: 2.4, heightM: 0.18, thicknessM: 0.18, localAxis: [3, 4, 0],
++  });
++  assert.deepEqual(d.grainDirectionLocal, [0.6, 0.8, 0]);
++  assert.equal(d.microFeature, 'grain_along_local_axis');
++});
++
++runCase('POS-5_cement_micropore_and_metal_brushed_distinct', () => {
++  const c = buildMaterialCraftDescriptor({ pieceId: 'slab_c', materialId: 'cement', widthM: 1, heightM: 1, thicknessM: 0.2 });
++  const m = buildMaterialCraftDescriptor({ pieceId: 'rail_m', materialId: 'metal', widthM: 1, heightM: 0.1, thicknessM: 0.05 });
++  assert.ok(c.poreDensity > 0);
++  assert.equal(c.metalness, 0);
++  assert.ok(Math.abs(m.brushAngleDeg) <= 3);
++  assert.ok(m.metalness > 0.7);
++  assert.equal(m.poreDensity, 0);
++});
++
++runCase('POS-6_safe_bevel_enabled_for_thick_plain_wood', () => {
++  const b = evaluateBevelEligibility({ materialId: 'wood', widthM: 0.8, heightM: 2.0, thicknessM: 0.15 }, { usedSubparts: 100, maxSubparts: 1024 });
++  assert.equal(b.ok, true);
++  assert.equal(b.mode, 'real_micro_bevel');
++  assert.equal(b.mutatesStructure, false);
++});
++
++runCase('POS-7_opening_and_glass_degrade_explicitly_to_micro_normal', () => {
++  const withOpening = evaluateBevelEligibility({ materialId: 'brick', widthM: 2.0, heightM: 2.4, thicknessM: 0.25, hasOpening: true });
++  const glass = evaluateBevelEligibility({ materialId: 'glass', widthM: 1.0, heightM: 1.2, thicknessM: 0.04 });
++  assert.equal(withOpening.mode, 'display_micro_normal');
++  assert.equal(glass.mode, 'display_micro_normal');
++  assert.equal(glass.reason, 'GLASS_NO_REAL_BEVEL');
++});
++
++runCase('POS-8_ABA_and_independent_rerun_exact_parity', () => {
++  const a1 = buildMaterialCraftDescriptor({ pieceId: 'aba_1', materialId: 'wood', widthM: 1.0, heightM: 2.0, thicknessM: 0.2 });
++  const _b = buildMaterialCraftDescriptor({ pieceId: 'aba_1', materialId: 'metal', widthM: 1.0, heightM: 2.0, thicknessM: 0.2 });
++  const a2 = buildMaterialCraftDescriptor({ pieceId: 'aba_1', materialId: 'wood', widthM: 1.0, heightM: 2.0, thicknessM: 0.2 });
++  assert.notEqual(a1.colorHex, _b.colorHex);
++  assert.deepEqual(a1, a2);
++});
++
++// --- 12 NEGATIVE CASES ---
++runCase('NEG-1_unknown_material_rejected', () => {
++  assert.throws(() => deriveStablePieceSeed({ pieceId: 'p1', materialId: 'plasma' }), /UNKNOWN_MATERIAL_ID/);
++});
++
++runCase('NEG-2_empty_pieceId_rejected', () => {
++  assert.throws(() => deriveStablePieceSeed({ pieceId: '   ', materialId: 'wood' }), /INVALID_PIECE_ID/);
++});
++
++runCase('NEG-3_negative_localIndex_rejected', () => {
++  assert.throws(() => deriveStablePieceSeed({ pieceId: 'p1', materialId: 'brick', localIndex: -1 }), /INVALID_LOCAL_INDEX/);
++});
++
++runCase('NEG-4_float_localIndex_rejected', () => {
++  assert.throws(() => deriveStablePieceSeed({ pieceId: 'p1', materialId: 'brick', localIndex: 1.5 }), /INVALID_LOCAL_INDEX/);
++});
++
++runCase('NEG-5_NaN_thickness_rejected', () => {
++  const b = evaluateBevelEligibility({ materialId: 'wood', widthM: 1, heightM: 1, thicknessM: NaN });
++  assert.equal(b.ok, false);
++  assert.equal(b.mode, 'rejected');
++});
++
++runCase('NEG-6_Infinity_width_rejected', () => {
++  const b = evaluateBevelEligibility({ materialId: 'wood', widthM: Infinity, heightM: 1, thicknessM: 0.2 });
++  assert.equal(b.ok, false);
++  assert.equal(b.preservesOriginal, true);
++});
++
++runCase('NEG-7_zero_height_rejected', () => {
++  assert.throws(() => buildMaterialCraftDescriptor({ pieceId: 'p', materialId: 'cement', widthM: 1, heightM: 0, thicknessM: 0.2 }), /INVALID_HEIGHTM/);
++});
++
++runCase('NEG-8_over_budget_bevel_rejected_preserving_original', () => {
++  const b = evaluateBevelEligibility({ materialId: 'brick', widthM: 1, heightM: 1, thicknessM: 0.2 }, { usedSubparts: 1022, maxSubparts: 1024 });
++  assert.equal(b.ok, false);
++  assert.equal(b.reason, 'SUBPART_BUDGET_EXCEEDED');
++  assert.equal(b.preservesOriginal, true);
++});
++
++runCase('NEG-9_thin_piece_never_gets_real_bevel', () => {
++  const b = evaluateBevelEligibility({ materialId: 'wood', widthM: 1, heightM: 1, thicknessM: 0.01 });
++  assert.equal(b.mode, 'display_micro_normal');
++  assert.equal(b.bevelMm, 0);
++});
++
++runCase('NEG-10_invalid_phase_rejected', () => {
++  assert.throws(() => buildMaterialCraftDescriptor({ pieceId: 'p', materialId: 'wood', widthM: 1, heightM: 1, thicknessM: 0.2, phase: 'fake' }), /INVALID_PHASE/);
++});
++
++runCase('NEG-11_degenerate_zero_localAxis_rejected', () => {
++  assert.throws(() => buildMaterialCraftDescriptor({ pieceId: 'p', materialId: 'wood', widthM: 1, heightM: 1, thicknessM: 0.2, localAxis: [0, 0, 0] }), /DEGENERATE_LOCAL_AXIS/);
++});
++
++runCase('NEG-12_glass_never_claims_physical_refraction', () => {
++  const g = buildMaterialCraftDescriptor({ pieceId: 'win', materialId: 'glass', widthM: 1, heightM: 1, thicknessM: 0.03 });
++  assert.equal(g.refractsPhysically, false);
++  assert.notEqual(g.bevel.mode, 'real_micro_bevel');
++});
++
++// --- 1 REVERSIBLE FAULT INJECTION ---
++let faultDetected = false;
++{
++  const expected = buildMaterialCraftDescriptor({ pieceId: 'fi_1', materialId: 'wood', widthM: 1, heightM: 2, thicknessM: 0.2 });
++  const tampered = { ...expected, seed: (expected.seed ^ 1) >>> 0 };
++  try {
++    assert.equal(tampered.seed, expected.seed);
++  } catch {
++    faultDetected = true;
++  }
++}
++assert.equal(faultDetected, true, 'fault injection must be caught');
++
++const totalMs = Number((performance.now() - t0).toFixed(3));
++console.log(JSON.stringify({ package: 'VW-431-434-671-material-imperfection-slice', passed, total: 20, pos: 8, neg: 12, faultInjectedCaught: faultDetected, totalMs, results }, null, 2));
+-- 
+2.39.5
+

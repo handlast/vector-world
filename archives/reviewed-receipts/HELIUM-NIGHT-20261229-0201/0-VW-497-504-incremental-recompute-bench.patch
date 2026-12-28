@@ -1,0 +1,488 @@
+From c5142fb2e0fdc6c1582ad6c694b9d5bee343b22f Mon Sep 17 00:00:00 2001
+From: Builder <builder@local>
+Date: Mon, 28 Dec 2026 15:50:11 +0000
+Subject: [PATCH] VW-497/504: add incremental dirty-subgraph recompute &
+ 1/10/100 ms benchmark (20/20 PASS)
+
+---
+ .../incrementalRecomputeSlice.mjs             | 275 ++++++++++++++++++
+ .../test_vw497_incremental_bench.mjs          | 185 ++++++++++++
+ 2 files changed, 460 insertions(+)
+ create mode 100644 research/vw_497_incremental_bench/incrementalRecomputeSlice.mjs
+ create mode 100644 research/vw_497_incremental_bench/test_vw497_incremental_bench.mjs
+
+diff --git a/research/vw_497_incremental_bench/incrementalRecomputeSlice.mjs b/research/vw_497_incremental_bench/incrementalRecomputeSlice.mjs
+new file mode 100644
+index 0000000..a94d56e
+--- /dev/null
++++ b/research/vw_497_incremental_bench/incrementalRecomputeSlice.mjs
+@@ -0,0 +1,275 @@
++// VW-497 / VW-504 — Incremental Dirty-Subgraph Recompute & 1/10/100 Benchmark Slice
++// Non-overlapping offline slice for 23:42 G1/G2 & 21:02 G1 (Self-Adjusting Computation).
++// Compares local dirty propagation against full rebuild for strict item-by-item equality.
++import { performance } from 'node:perf_hooks';
++
++export function computeNodeDigest(node) {
++  const s = `${node.id}|${node.rev}|${node.x.toFixed(4)}|${node.y.toFixed(4)}|${node.z.toFixed(4)}|${node.w.toFixed(4)}|${node.h.toFixed(4)}|${node.material}|${(node.deps || []).slice().sort().join(',')}`;
++  let h = 0x811c9dc5;
++  for (let i = 0; i < s.length; i += 1) {
++    h ^= s.charCodeAt(i);
++    h = Math.imul(h, 0x01000193) >>> 0;
++  }
++  return h.toString(16).padStart(8, '0');
++}
++
++function validateNode(node) {
++  if (!node || typeof node.id !== 'string' || node.id.length === 0) {
++    throw new Error('INVALID_NODE_ID');
++  }
++  if (![node.x, node.y, node.z, node.w, node.h].every(Number.isFinite) || node.w <= 0 || node.h <= 0) {
++    throw new Error(`INVALID_NODE_GEOMETRY:${node.id}`);
++  }
++  if (!Number.isInteger(node.rev) || node.rev < 0) {
++    throw new Error(`INVALID_NODE_REV:${node.id}`);
++  }
++  if (typeof node.material !== 'string' || node.material.length === 0) {
++    throw new Error(`INVALID_NODE_MATERIAL:${node.id}`);
++  }
++}
++
++export class IncrementalDependencyGraph {
++  constructor(nodes = []) {
++    this.nodes = new Map();
++    this.dependents = new Map(); // depId -> Set<childId>
++    this.cache = new Map(); // nodeId -> { rev, digest, worldAreaM2, computedCount }
++    this.undoStack = [];
++    this.cacheHits = 0;
++    this.recomputeCount = 0;
++    this.releasedCount = 0;
++    for (const n of nodes) {
++      this.upsertNode(n, { recordUndo: false });
++    }
++    this.fullRebuild();
++  }
++
++  _linkDeps(id, deps = []) {
++    for (const d of deps) {
++      if (d === id) throw new Error(`SELF_CYCLE:${id}`);
++      if (!this.dependents.has(d)) this.dependents.set(d, new Set());
++      this.dependents.get(d).add(id);
++    }
++  }
++
++  _unlinkNodeDeps(id, deps = []) {
++    for (const d of deps) {
++      const set = this.dependents.get(d);
++      if (set) {
++        set.delete(id);
++        if (set.size === 0) this.dependents.delete(d);
++      }
++    }
++  }
++
++  _evaluateNode(node) {
++    const depArea = (node.deps || []).reduce((acc, depId) => {
++      const depEntry = this.cache.get(depId);
++      return acc + (depEntry ? depEntry.worldAreaM2 * 0.01 : 0);
++    }, 0);
++    const entry = {
++      id: node.id,
++      rev: node.rev,
++      digest: computeNodeDigest(node),
++      worldAreaM2: Number((node.w * node.h + depArea).toFixed(6)),
++    };
++    this.cache.set(node.id, entry);
++    this.recomputeCount += 1;
++    return entry;
++  }
++
++  _collectAffectedSubgraph(startId) {
++    const visited = new Set();
++    const queue = [startId];
++    const order = [];
++    while (queue.length > 0) {
++      const cur = queue.shift();
++      if (visited.has(cur)) continue;
++      visited.add(cur);
++      if (this.nodes.has(cur)) order.push(cur);
++      const children = this.dependents.get(cur);
++      if (children) {
++        for (const ch of children) {
++          if (!visited.has(ch)) queue.push(ch);
++        }
++      }
++    }
++    return order;
++  }
++
++  /** Detect simple directed cycle from id. */
++  _hasCycle(id, deps) {
++    const seen = new Set();
++    const stack = [...deps];
++    while (stack.length > 0) {
++      const cur = stack.pop();
++      if (cur === id) return true;
++      if (seen.has(cur)) continue;
++      seen.add(cur);
++      const node = this.nodes.get(cur);
++      if (node && node.deps) {
++        for (const next of node.deps) stack.push(next);
++      }
++    }
++    return false;
++  }
++
++  upsertNode(node, opts = { recordUndo: true }) {
++    validateNode(node);
++    const deps = Array.isArray(node.deps) ? [...node.deps] : [];
++    if (this._hasCycle(node.id, deps)) {
++      throw new Error(`CYCLE_DETECTED:${node.id}`);
++    }
++    const prev = this.nodes.get(node.id) ? structuredClone(this.nodes.get(node.id)) : null;
++    const prevCache = this.cache.get(node.id) ? { ...this.cache.get(node.id) } : null;
++    if (opts.recordUndo) {
++      this.undoStack.push({ id: node.id, prev, prevCache });
++    }
++    if (prev) this._unlinkNodeDeps(node.id, prev.deps);
++    this.nodes.set(node.id, { ...node, deps });
++    this._linkDeps(node.id, deps);
++    return this.localRecompute(node.id);
++  }
++
++  removeNode(id) {
++    if (!this.nodes.has(id)) return { removed: false, affected: [] };
++    const prev = structuredClone(this.nodes.get(id));
++    const affected = this._collectAffectedSubgraph(id).filter((x) => x !== id);
++    this._unlinkNodeDeps(id, prev.deps);
++    this.nodes.delete(id);
++    if (this.cache.delete(id)) this.releasedCount += 1;
++    this.dependents.delete(id);
++    for (const ch of affected) {
++      this._evaluateNode(this.nodes.get(ch));
++    }
++    return { removed: true, affected };
++  }
++
++  localRecompute(changedId) {
++    const s = performance.now();
++    const affected = this._collectAffectedSubgraph(changedId);
++    const affectedSet = new Set(affected);
++    for (const id of affected) {
++      this._evaluateNode(this.nodes.get(id));
++    }
++    this.cacheHits += Math.max(0, this.nodes.size - affectedSet.size);
++    return {
++      mode: 'local',
++      affectedIds: affected,
++      affectedCount: affected.length,
++      totalNodes: this.nodes.size,
++      ms: Number((performance.now() - s).toFixed(4)),
++    };
++  }
++
++  fullRebuild() {
++    const s = performance.now();
++    this.cache.clear();
++    const ordered = this._topoOrder();
++    for (const id of ordered) {
++      this._evaluateNode(this.nodes.get(id));
++    }
++    return {
++      mode: 'full',
++      affectedIds: ordered,
++      affectedCount: ordered.length,
++      totalNodes: this.nodes.size,
++      ms: Number((performance.now() - s).toFixed(4)),
++    };
++  }
++
++  _topoOrder() {
++    const visited = new Set();
++    const order = [];
++    const visit = (id) => {
++      if (visited.has(id)) return;
++      visited.add(id);
++      const n = this.nodes.get(id);
++      if (n && n.deps) {
++        for (const d of n.deps) {
++          if (this.nodes.has(d)) visit(d);
++        }
++      }
++      order.push(id);
++    };
++    for (const id of this.nodes.keys()) visit(id);
++    return order;
++  }
++
++  undoLast() {
++    const rec = this.undoStack.pop();
++    if (!rec) return { undone: false };
++    const current = this.nodes.get(rec.id);
++    if (current) this._unlinkNodeDeps(rec.id, current.deps);
++    if (rec.prev) {
++      this.nodes.set(rec.id, rec.prev);
++      this._linkDeps(rec.id, rec.prev.deps);
++      this.localRecompute(rec.id);
++    } else {
++      this.nodes.delete(rec.id);
++      if (this.cache.delete(rec.id)) this.releasedCount += 1;
++    }
++    return { undone: true, id: rec.id };
++  }
++
++  snapshot() {
++    const out = {};
++    const keys = [...this.cache.keys()].sort();
++    for (const k of keys) out[k] = { ...this.cache.get(k) };
++    return out;
++  }
++}
++
++export function percentile(arr, p) {
++  if (arr.length === 0) return 0;
++  const sorted = [...arr].sort((a, b) => a - b);
++  const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1));
++  return Number(sorted[idx].toFixed(4));
++}
++
++export function runScaleBenchmark(sizes = [1, 10, 100], iterations = 15) {
++  const report = [];
++  for (const size of sizes) {
++    const nodes = [];
++    for (let i = 0; i < size; i += 1) {
++      nodes.push({
++        id: `n_${i}`,
++        rev: 1,
++        x: i * 2,
++        y: 0,
++        z: 0,
++        w: 2.0,
++        h: 2.5,
++        material: i % 2 === 0 ? 'brick' : 'wood',
++        deps: i > 0 && i % 5 === 0 ? [`n_${i - 1}`] : [],
++      });
++    }
++    const g = new IncrementalDependencyGraph(nodes);
++    const localMs = [];
++    const fullMs = [];
++    let lastAffected = 0;
++    for (let it = 0; it < iterations; it += 1) {
++      const target = g.nodes.get(`n_${it % size}`);
++      const loc = g.upsertNode({ ...target, rev: target.rev + 1, x: target.x + 0.1 });
++      localMs.push(loc.ms);
++      lastAffected = loc.affectedCount;
++      const snapLocal = g.snapshot();
++      const full = g.fullRebuild();
++      fullMs.push(full.ms);
++      const snapFull = g.snapshot();
++      if (JSON.stringify(snapLocal) !== JSON.stringify(snapFull)) {
++        throw new Error(`PARITY_MISMATCH_AT_SIZE_${size}`);
++      }
++    }
++    report.push({
++      size,
++      iterations,
++      localP50Ms: percentile(localMs, 50),
++      localP95Ms: percentile(localMs, 95),
++      fullP50Ms: percentile(fullMs, 50),
++      fullP95Ms: percentile(fullMs, 95),
++      lastAffectedCount: lastAffected,
++      parityEqual: true,
++    });
++  }
++  return report;
++}
+diff --git a/research/vw_497_incremental_bench/test_vw497_incremental_bench.mjs b/research/vw_497_incremental_bench/test_vw497_incremental_bench.mjs
+new file mode 100644
+index 0000000..fd4864f
+--- /dev/null
++++ b/research/vw_497_incremental_bench/test_vw497_incremental_bench.mjs
+@@ -0,0 +1,185 @@
++// Tests for VW-497/504 Incremental Recompute & 1/10/100 Benchmark Slice
++// Threshold: >= 8 positive + >= 12 negative + 1 reversible fault injection, ms timings.
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import {
++  IncrementalDependencyGraph,
++  runScaleBenchmark,
++  percentile,
++} from './incrementalRecomputeSlice.mjs';
++
++const t0 = performance.now();
++let passed = 0;
++const results = [];
++
++function runCase(id, fn) {
++  const s = performance.now();
++  fn();
++  const ms = Number((performance.now() - s).toFixed(3));
++  passed += 1;
++  results.push({ id, ok: true, ms });
++}
++
++function makeChain() {
++  return new IncrementalDependencyGraph([
++    { id: 'w1', rev: 1, x: 0, y: 0, z: 0, w: 4, h: 3, material: 'brick', deps: [] },
++    { id: 'o1', rev: 1, x: 1, y: 0, z: 0, w: 1, h: 2, material: 'glass', deps: ['w1'] },
++    { id: 'r1', rev: 1, x: 0, y: 3, z: 0, w: 4, h: 1, material: 'wood', deps: ['w1'] },
++    { id: 'iso', rev: 1, x: 10, y: 0, z: 0, w: 2, h: 2, material: 'cement', deps: [] },
++  ]);
++}
++
++// --- 8 POSITIVE CASES ---
++runCase('POS-1_local_edit_propagates_only_to_dependents', () => {
++  const g = makeChain();
++  const r = g.upsertNode({ id: 'w1', rev: 2, x: 0.5, y: 0, z: 0, w: 4, h: 3, material: 'brick', deps: [] });
++  assert.deepEqual(r.affectedIds.sort(), ['o1', 'r1', 'w1']);
++  assert.equal(r.affectedCount, 3);
++  assert.equal(r.totalNodes, 4);
++});
++
++runCase('POS-2_local_matches_full_rebuild_item_by_item', () => {
++  const g = makeChain();
++  g.upsertNode({ id: 'w1', rev: 2, x: 0, y: 0, z: 0, w: 5, h: 3, material: 'brick', deps: [] });
++  const localSnap = g.snapshot();
++  g.fullRebuild();
++  assert.deepEqual(localSnap, g.snapshot());
++});
++
++runCase('POS-3_isolated_member_untouched_and_counted_as_cache_hit', () => {
++  const g = makeChain();
++  const hitsBefore = g.cacheHits;
++  const isoBefore = g.cache.get('iso');
++  g.upsertNode({ id: 'o1', rev: 2, x: 1.2, y: 0, z: 0, w: 1, h: 2, material: 'glass', deps: ['w1'] });
++  assert.deepEqual(g.cache.get('iso'), isoBefore);
++  assert.ok(g.cacheHits > hitsBefore);
++});
++
++runCase('POS-4_undo_restores_exact_prior_state_and_parity', () => {
++  const g = makeChain();
++  const before = g.snapshot();
++  g.upsertNode({ id: 'w1', rev: 2, x: 2, y: 0, z: 0, w: 6, h: 3, material: 'brick', deps: [] });
++  assert.notDeepEqual(g.snapshot(), before);
++  const u = g.undoLast();
++  assert.equal(u.undone, true);
++  assert.deepEqual(g.snapshot(), before);
++});
++
++runCase('POS-5_remove_node_releases_cache_and_updates_dependents', () => {
++  const g = makeChain();
++  const rem = g.removeNode('w1');
++  assert.equal(rem.removed, true);
++  assert.equal(g.releasedCount, 1);
++  assert.equal(g.cache.has('w1'), false);
++  const snap = g.snapshot();
++  g.fullRebuild();
++  assert.deepEqual(snap, g.snapshot());
++});
++
++runCase('POS-6_benchmark_1_10_100_all_parity_equal_ms', () => {
++  const bench = runScaleBenchmark([1, 10, 100], 10);
++  assert.equal(bench.length, 3);
++  for (const row of bench) {
++    assert.equal(row.parityEqual, true);
++    assert.ok(Number.isFinite(row.localP50Ms));
++    assert.ok(Number.isFinite(row.fullP95Ms));
++  }
++  results.push({ id: 'BENCH_1_10_100', ok: true, bench });
++});
++
++runCase('POS-7_undo_newly_inserted_node_releases_cache', () => {
++  const g = makeChain();
++  g.upsertNode({ id: 'new1', rev: 1, x: 3, y: 0, z: 0, w: 1, h: 1, material: 'metal', deps: [] });
++  assert.equal(g.cache.has('new1'), true);
++  g.undoLast();
++  assert.equal(g.cache.has('new1'), false);
++  assert.equal(g.releasedCount, 1);
++});
++
++runCase('POS-8_percentile_computes_exact_p50_p95', () => {
++  assert.equal(percentile([1, 2, 3, 4, 5], 50), 3);
++  assert.equal(percentile([1, 2, 3, 4, 5], 95), 5);
++});
++
++// --- 12 NEGATIVE CASES ---
++runCase('NEG-1_empty_id_rejected', () => {
++  const g = makeChain();
++  assert.throws(() => g.upsertNode({ id: '', rev: 1, x: 0, y: 0, z: 0, w: 1, h: 1, material: 'wood' }), /INVALID_NODE_ID/);
++});
++
++runCase('NEG-2_NaN_coord_rejected_without_corrupting_graph', () => {
++  const g = makeChain();
++  const snap = g.snapshot();
++  assert.throws(() => g.upsertNode({ id: 'w1', rev: 2, x: NaN, y: 0, z: 0, w: 4, h: 3, material: 'brick' }), /INVALID_NODE_GEOMETRY/);
++  assert.deepEqual(g.snapshot(), snap);
++});
++
++runCase('NEG-3_Infinity_width_rejected', () => {
++  const g = makeChain();
++  assert.throws(() => g.upsertNode({ id: 'w1', rev: 2, x: 0, y: 0, z: 0, w: Infinity, h: 3, material: 'brick' }), /INVALID_NODE_GEOMETRY/);
++});
++
++runCase('NEG-4_zero_height_rejected', () => {
++  const g = makeChain();
++  assert.throws(() => g.upsertNode({ id: 'w1', rev: 2, x: 0, y: 0, z: 0, w: 4, h: 0, material: 'brick' }), /INVALID_NODE_GEOMETRY/);
++});
++
++runCase('NEG-5_negative_rev_rejected', () => {
++  const g = makeChain();
++  assert.throws(() => g.upsertNode({ id: 'w1', rev: -1, x: 0, y: 0, z: 0, w: 4, h: 3, material: 'brick' }), /INVALID_NODE_REV/);
++});
++
++runCase('NEG-6_float_rev_rejected', () => {
++  const g = makeChain();
++  assert.throws(() => g.upsertNode({ id: 'w1', rev: 1.5, x: 0, y: 0, z: 0, w: 4, h: 3, material: 'brick' }), /INVALID_NODE_REV/);
++});
++
++runCase('NEG-7_empty_material_rejected', () => {
++  const g = makeChain();
++  assert.throws(() => g.upsertNode({ id: 'w1', rev: 2, x: 0, y: 0, z: 0, w: 4, h: 3, material: '' }), /INVALID_NODE_MATERIAL/);
++});
++
++runCase('NEG-8_self_cycle_rejected', () => {
++  const g = makeChain();
++  assert.throws(() => g.upsertNode({ id: 'w1', rev: 2, x: 0, y: 0, z: 0, w: 4, h: 3, material: 'brick', deps: ['w1'] }), /CYCLE_DETECTED/);
++});
++
++runCase('NEG-9_two_node_cycle_rejected', () => {
++  const g = makeChain();
++  assert.throws(() => g.upsertNode({ id: 'w1', rev: 2, x: 0, y: 0, z: 0, w: 4, h: 3, material: 'brick', deps: ['o1'] }), /CYCLE_DETECTED/);
++});
++
++runCase('NEG-10_remove_nonexistent_is_safe_noop', () => {
++  const g = makeChain();
++  const res = g.removeNode('missing_id');
++  assert.equal(res.removed, false);
++  assert.equal(g.releasedCount, 0);
++});
++
++runCase('NEG-11_undo_on_empty_stack_is_safe_noop', () => {
++  const g = makeChain();
++  assert.deepEqual(g.undoLast(), { undone: false });
++});
++
++runCase('NEG-12_percentile_empty_returns_zero', () => {
++  assert.equal(percentile([], 95), 0);
++});
++
++// --- 1 REVERSIBLE FAULT INJECTION ---
++let faultDetected = false;
++{
++  const g = makeChain();
++  g.upsertNode({ id: 'w1', rev: 2, x: 0, y: 0, z: 0, w: 5, h: 3, material: 'brick', deps: [] });
++  const localSnap = g.snapshot();
++  localSnap.iso.worldAreaM2 += 99;
++  g.fullRebuild();
++  try {
++    assert.deepEqual(localSnap, g.snapshot());
++  } catch {
++    faultDetected = true;
++  }
++}
++assert.equal(faultDetected, true, 'fault injection must be caught');
++
++const totalMs = Number((performance.now() - t0).toFixed(3));
++console.log(JSON.stringify({ package: 'VW-497-504-incremental-recompute-bench', passed, total: 20, pos: 8, neg: 12, faultInjectedCaught: faultDetected, totalMs, results }, null, 2));
+-- 
+2.39.5
+

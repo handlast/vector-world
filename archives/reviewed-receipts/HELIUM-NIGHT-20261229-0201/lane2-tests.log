@@ -1,0 +1,322 @@
+(node:242) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tools/vw138_three_loader.mjs", pathToFileURL("./")); register("./tools/vw138_three_loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+{
+  "task": "VW-677",
+  "passed": 7,
+  "results": [
+    {
+      "name": "pos_real_occupancy_returns_wait_shared_surface_and_rejects_overlap",
+      "status": "PASS",
+      "ms": 9
+    },
+    {
+      "name": "neg_exclude_building_bypass_forbidden",
+      "status": "PASS",
+      "ms": 0.61
+    },
+    {
+      "name": "neg_tampered_copy_without_core_rejected",
+      "status": "PASS",
+      "ms": 2.944
+    },
+    {
+      "name": "neg_unsupported_component_rejected",
+      "status": "PASS",
+      "ms": 1.108
+    },
+    {
+      "name": "neg_nan_param_rejected",
+      "status": "PASS",
+      "ms": 3.215
+    },
+    {
+      "name": "neg_invalid_seed_throws",
+      "status": "PASS",
+      "ms": 0.094
+    },
+    {
+      "name": "neg_unknown_lot_throws",
+      "status": "PASS",
+      "ms": 1.906
+    }
+  ]
+}
+✔ tests/test_vw_courtyard_occupancy_677.mjs (235.822534ms)
+(node:243) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tools/vw138_three_loader.mjs", pathToFileURL("./")); register("./tools/vw138_three_loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+{
+  "task": "VW-676",
+  "passed": 20,
+  "pos": 8,
+  "neg": 12,
+  "results": [
+    {
+      "name": "pos_seed11_exact_100pct_overlap_and_partition",
+      "status": "PASS",
+      "ms": 173.627
+    },
+    {
+      "name": "pos_seed23_exact_100pct_overlap_and_partition",
+      "status": "PASS",
+      "ms": 165.064
+    },
+    {
+      "name": "pos_seed47_exact_100pct_overlap_and_partition",
+      "status": "PASS",
+      "ms": 198.867
+    },
+    {
+      "name": "pos_interior_lot_4_remainder_rects",
+      "status": "PASS",
+      "ms": 0.285
+    },
+    {
+      "name": "pos_corner_lot_2_remainder_rects",
+      "status": "PASS",
+      "ms": 0.07
+    },
+    {
+      "name": "pos_exact_match_lot_0_remainder_rects",
+      "status": "PASS",
+      "ms": 0.047
+    },
+    {
+      "name": "pos_large_but_finite_area_1e6_square",
+      "status": "PASS",
+      "ms": 0.12
+    },
+    {
+      "name": "pos_aba_determinism_seed11",
+      "status": "PASS",
+      "ms": 517.133
+    },
+    {
+      "name": "neg_1943_repro_sidewalk_extreme_xz_span_overflow",
+      "status": "PASS",
+      "ms": 0.576
+    },
+    {
+      "name": "neg_sidewalk_extreme_x_only_span_overflow",
+      "status": "PASS",
+      "ms": 0.07
+    },
+    {
+      "name": "neg_sidewalk_extreme_z_only_span_overflow",
+      "status": "PASS",
+      "ms": 0.048
+    },
+    {
+      "name": "neg_sidewalk_finite_span_area_overflow_1e155",
+      "status": "PASS",
+      "ms": 0.044
+    },
+    {
+      "name": "neg_lot_extreme_finite_span_overflow_not_clipped",
+      "status": "PASS",
+      "ms": 0.054
+    },
+    {
+      "name": "neg_lot_finite_span_area_overflow_1e200",
+      "status": "PASS",
+      "ms": 0.044
+    },
+    {
+      "name": "neg_lot_outside_sidewalk_throws",
+      "status": "PASS",
+      "ms": 0.067
+    },
+    {
+      "name": "neg_sidewalk_nan_y_rejected",
+      "status": "PASS",
+      "ms": 0.072
+    },
+    {
+      "name": "neg_sidewalk_inf_y_rejected",
+      "status": "PASS",
+      "ms": 0.091
+    },
+    {
+      "name": "neg_sidewalk_degenerate_bounds_rejected",
+      "status": "PASS",
+      "ms": 0.073
+    },
+    {
+      "name": "neg_lot_nonfinite_coord_rejected",
+      "status": "PASS",
+      "ms": 0.048
+    },
+    {
+      "name": "neg_invalid_seed_throws",
+      "status": "PASS",
+      "ms": 0.07
+    }
+  ]
+}
+✔ tests/test_vw_green_surface_676.mjs (1336.757532ms)
+(node:244) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tools/vw138_three_loader.mjs", pathToFileURL("./")); register("./tools/vw138_three_loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+{
+  "task": "VW-299",
+  "passed": 20,
+  "pos": 8,
+  "neg": 12,
+  "results": [
+    {
+      "name": "pos_zenith_sun_0_1_0_orthonormal_and_nonzero_depth",
+      "status": "PASS",
+      "ms": 30.089
+    },
+    {
+      "name": "pos_near_zenith_1e7_1_0_orthonormal_and_nonzero_depth",
+      "status": "PASS",
+      "ms": 23.515
+    },
+    {
+      "name": "pos_nadir_0_neg1_0_orthonormal_and_nonzero_depth",
+      "status": "PASS",
+      "ms": 10.154
+    },
+    {
+      "name": "pos_max_value_overflow_scaled_orthonormal_and_nonzero",
+      "status": "PASS",
+      "ms": 7.359
+    },
+    {
+      "name": "pos_extreme_signed_dir_neg1e308_1e308_0",
+      "status": "PASS",
+      "ms": 5.545
+    },
+    {
+      "name": "pos_subnormal_1e300_scaled_orthonormal_and_nonzero",
+      "status": "PASS",
+      "ms": 8.547
+    },
+    {
+      "name": "pos_day_preset_unchanged_and_nonzero",
+      "status": "PASS",
+      "ms": 5.919
+    },
+    {
+      "name": "pos_finite_large_triangle_1e20_depth_finite",
+      "status": "PASS",
+      "ms": 0.345
+    },
+    {
+      "name": "neg_zero_sun_dir_throws",
+      "status": "PASS",
+      "ms": 0.658
+    },
+    {
+      "name": "neg_nan_sun_dir_throws",
+      "status": "PASS",
+      "ms": 0.146
+    },
+    {
+      "name": "neg_infinity_sun_dir_throws",
+      "status": "PASS",
+      "ms": 0.116
+    },
+    {
+      "name": "neg_neg_infinity_sun_dir_throws",
+      "status": "PASS",
+      "ms": 0.282
+    },
+    {
+      "name": "neg_wrong_arity_2_throws",
+      "status": "PASS",
+      "ms": 0.109
+    },
+    {
+      "name": "neg_wrong_arity_4_throws",
+      "status": "PASS",
+      "ms": 0.089
+    },
+    {
+      "name": "neg_non_array_dir_throws",
+      "status": "PASS",
+      "ms": 0.084
+    },
+    {
+      "name": "neg_string_component_dir_throws",
+      "status": "PASS",
+      "ms": 0.152
+    },
+    {
+      "name": "neg_extreme_tri_1e308_overflow_rejected",
+      "status": "PASS",
+      "ms": 0.149
+    },
+    {
+      "name": "neg_float32_tri_overflow_1e40_rejected",
+      "status": "PASS",
+      "ms": 0.076
+    },
+    {
+      "name": "neg_nan_vertex_rejected",
+      "status": "PASS",
+      "ms": 0.055
+    },
+    {
+      "name": "neg_inf_vertex_rejected",
+      "status": "PASS",
+      "ms": 0.045
+    }
+  ]
+}
+✔ tests/test_vw_sun_basis_299.mjs (413.988644ms)
+(node:245) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tools/vw138_three_loader.mjs", pathToFileURL("./")); register("./tools/vw138_three_loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+{
+  "task": "VW-306",
+  "passed": 7,
+  "results": [
+    {
+      "name": "pos_seed_11_day_dusk_zenith_near_zenith_maxval_nonzero",
+      "status": "PASS",
+      "ms": 119.055
+    },
+    {
+      "name": "pos_seed_23_day_dusk_zenith_near_zenith_maxval_nonzero",
+      "status": "PASS",
+      "ms": 35.855
+    },
+    {
+      "name": "pos_seed_47_day_dusk_zenith_near_zenith_maxval_nonzero",
+      "status": "PASS",
+      "ms": 55.91
+    },
+    {
+      "name": "pos_a_b_a_restore_exact_depth_checksum",
+      "status": "PASS",
+      "ms": 20.791
+    },
+    {
+      "name": "neg_wrong_length_dir_rejected",
+      "status": "PASS",
+      "ms": 7.827
+    },
+    {
+      "name": "neg_zero_dir_rejected",
+      "status": "PASS",
+      "ms": 24.41
+    },
+    {
+      "name": "neg_nonfinite_dir_rejected",
+      "status": "PASS",
+      "ms": 7.14
+    }
+  ]
+}
+✔ tests/test_vw_sun_depth_gate_306.mjs (540.396882ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1354.24874

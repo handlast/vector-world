@@ -1,0 +1,285 @@
+From fa6978290de2ff4c0cfd12e807027cdff62db0b0 Mon Sep 17 00:00:00 2001
+From: Verify Bot <verify@vector-world.local>
+Date: Mon, 28 Dec 2026 12:48:56 +0000
+Subject: [PATCH] VW-659 rev3: align material family catalog with real 500m &
+ Float32 port contract
+
+---
+ .../vw_659/manualMaterialFamilyCatalog.mjs    |  69 ++++++++-
+ research/vw_659/test_vw659_rev3.mjs           | 133 ++++++++++++++++++
+ 2 files changed, 195 insertions(+), 7 deletions(-)
+ create mode 100644 research/vw_659/test_vw659_rev3.mjs
+
+diff --git a/research/vw_659/manualMaterialFamilyCatalog.mjs b/research/vw_659/manualMaterialFamilyCatalog.mjs
+index 58c5365..d28d6ca 100644
+--- a/research/vw_659/manualMaterialFamilyCatalog.mjs
++++ b/research/vw_659/manualMaterialFamilyCatalog.mjs
+@@ -1,11 +1,15 @@
+-// VW-659: Selectable public material family catalog extending manualMaterialThicknessConsumer.mjs.
+-// Decouples material family selection from explicit player thickness/anchor.
+-// Single source of truth: reuses MAX_DIM_M from manualVectorPartPort.mjs (no artificial 8m cap).
++// VW-659 (rev3): Selectable public material family catalog aligned with the REAL
++// effective ManualPartTransactionPort span & Float32 contract.
++// manualMemberAxisResize.mjs and manualPartMove.mjs enforce MAX_SPAN_M = 500 (not 1000),
++// and bakeSector converts positions to Float32 (rejecting degenerate spans like 1e-12).
+ import { CITY_ROLE_SEM } from '../../web/tw-buildings/city/palette.mjs';
+-import { MAX_DIM_M } from '../vw_633_635_r5/manualVectorPartPort.mjs';
++import { MAX_DIM_M as CREATOR_MAX_DIM_M } from '../vw_633_635_r5/manualVectorPartPort.mjs';
+ import { DEFAULT_ROLE_COLOR, DEFAULT_ROLE_THICKNESS_M } from './manualMaterialThicknessConsumer.mjs';
+ 
+-export { MAX_DIM_M };
++export const EFFECTIVE_MAX_SPAN_M = 500;
++export const MAX_DIM_M = EFFECTIVE_MAX_SPAN_M;
++export const MIN_FLOAT32_DEPTH_M = 1e-5;
++export { CREATOR_MAX_DIM_M };
+ 
+ export const MATERIAL_FAMILIES = Object.freeze({
+   wood: Object.freeze({
+@@ -19,6 +23,8 @@ export const MATERIAL_FAMILIES = Object.freeze({
+     baseRoughness: 0.60,
+     baseSpec: 0.055,
+     uvAnchorDefault: 'local',
++    maxSpanM: EFFECTIVE_MAX_SPAN_M,
++    minDepthM: MIN_FLOAT32_DEPTH_M,
+     transparencyImplemented: false,
+     physicsImplemented: false,
+     gpuPreviewStatus: 'WAIT_INPUT',
+@@ -34,6 +40,8 @@ export const MATERIAL_FAMILIES = Object.freeze({
+     baseRoughness: 0.58,
+     baseSpec: 0.08,
+     uvAnchorDefault: 'world',
++    maxSpanM: EFFECTIVE_MAX_SPAN_M,
++    minDepthM: MIN_FLOAT32_DEPTH_M,
+     transparencyImplemented: false,
+     physicsImplemented: false,
+     gpuPreviewStatus: 'WAIT_INPUT',
+@@ -49,6 +57,8 @@ export const MATERIAL_FAMILIES = Object.freeze({
+     baseRoughness: 0.86,
+     baseSpec: 0.04,
+     uvAnchorDefault: 'world',
++    maxSpanM: EFFECTIVE_MAX_SPAN_M,
++    minDepthM: MIN_FLOAT32_DEPTH_M,
+     transparencyImplemented: false,
+     physicsImplemented: false,
+     gpuPreviewStatus: 'WAIT_INPUT',
+@@ -64,6 +74,8 @@ export const MATERIAL_FAMILIES = Object.freeze({
+     baseRoughness: 0.34,
+     baseSpec: 0.34,
+     uvAnchorDefault: 'local',
++    maxSpanM: EFFECTIVE_MAX_SPAN_M,
++    minDepthM: MIN_FLOAT32_DEPTH_M,
+     transparencyImplemented: false,
+     physicsImplemented: false,
+     gpuPreviewStatus: 'WAIT_INPUT',
+@@ -79,6 +91,8 @@ export const MATERIAL_FAMILIES = Object.freeze({
+     baseRoughness: 0.09,
+     baseSpec: 0.24,
+     uvAnchorDefault: 'local',
++    maxSpanM: EFFECTIVE_MAX_SPAN_M,
++    minDepthM: MIN_FLOAT32_DEPTH_M,
+     transparencyImplemented: false,
+     physicsImplemented: false,
+     gpuPreviewStatus: 'WAIT_INPUT',
+@@ -94,8 +108,14 @@ export function resolveMaterialFamilyOption(familyId, { depthM, anchor } = {}) {
+     throw new Error(`UNKNOWN_MATERIAL_FAMILY:${String(familyId)}`);
+   }
+   const fam = MATERIAL_FAMILIES[familyId];
+-  if (depthM !== undefined && (typeof depthM !== 'number' || !Number.isFinite(depthM) || depthM <= 0 || depthM > MAX_DIM_M)) {
+-    throw new Error(`INVALID_DEPTH_M:${String(depthM)}`);
++  if (depthM !== undefined) {
++    if (typeof depthM !== 'number' || !Number.isFinite(depthM) || depthM <= 0 || depthM > EFFECTIVE_MAX_SPAN_M) {
++      throw new Error(`INVALID_DEPTH_M:${String(depthM)}`);
++    }
++    const half = depthM * 0.5;
++    if (depthM < MIN_FLOAT32_DEPTH_M || !(Math.fround(half) > Math.fround(-half))) {
++      throw new Error(`FLOAT32_DEPTH_UNDERFLOW:${String(depthM)}`);
++    }
+   }
+   if (anchor !== undefined && anchor !== 'min' && anchor !== 'center') {
+     throw new Error(`INVALID_ANCHOR:${String(anchor)}`);
+@@ -108,8 +128,43 @@ export function resolveMaterialFamilyOption(familyId, { depthM, anchor } = {}) {
+     depthM: depthM !== undefined ? depthM : fam.defaultThicknessM,
+     anchor: anchor !== undefined ? anchor : 'center',
+     uvAnchor: fam.uvAnchorDefault,
++    effectiveMaxSpanM: EFFECTIVE_MAX_SPAN_M,
+     thicknessPreserved: depthM !== undefined,
+     transparencyImplemented: fam.transparencyImplemented,
+     physicsImplemented: fam.physicsImplemented,
+   });
+ }
++
++// Applies a material family switch atomically on a real ManualPartTransactionPort
++// WITHOUT altering the player's explicit thickness (z span), width, height, or anchor.
++export function applyMaterialFamilyToPort(port, id, familyId, opts = {}) {
++  if (!port || typeof port.applyControlledEdit !== 'function') {
++    throw new Error('INVALID_TRANSACTION_PORT');
++  }
++  const { depthM, anchor, expectedRevision, expectedVersion } = opts;
++  const option = resolveMaterialFamilyOption(familyId, { depthM, anchor });
++  return port.applyControlledEdit(id, {
++    op: 'materialFamily',
++    expectedRevision,
++    expectedVersion,
++    transform: (part) => {
++      const nextDepth = depthM !== undefined ? depthM : part.z[1] - part.z[0];
++      let z = part.z;
++      if (depthM !== undefined) {
++        const effAnchor = anchor ?? 'center';
++        if (effAnchor === 'min') z = [part.z[0], part.z[0] + nextDepth];
++        else {
++          const mid = (part.z[0] + part.z[1]) * 0.5;
++          z = [mid - nextDepth * 0.5, mid + nextDepth * 0.5];
++        }
++      }
++      return {
++        ...part,
++        role: option.role,
++        color: option.color,
++        z,
++        meta: { ...part.meta, depthM: z[1] - z[0], materialFamily: option.familyId },
++      };
++    },
++  });
++}
+diff --git a/research/vw_659/test_vw659_rev3.mjs b/research/vw_659/test_vw659_rev3.mjs
+new file mode 100644
+index 0000000..fe6bab1
+--- /dev/null
++++ b/research/vw_659/test_vw659_rev3.mjs
+@@ -0,0 +1,133 @@
++import assert from 'node:assert/strict';
++import { ManualPartTransactionPort } from '../vw_636/manualPartTransaction.mjs';
++import {
++  EFFECTIVE_MAX_SPAN_M,
++  MIN_FLOAT32_DEPTH_M,
++  listMaterialFamilies,
++  resolveMaterialFamilyOption,
++  applyMaterialFamilyToPort,
++} from './manualMaterialFamilyCatalog.mjs';
++
++const results = [];
++function run(name, fn) {
++  const t0 = performance.now();
++  fn();
++  results.push({ name, status: 'PASS', ms: Number((performance.now() - t0).toFixed(3)) });
++}
++
++function makeSpec(id, role, depthM) {
++  return { id, role, color: 0x9aa2aa, widthM: 2, height: 2, depthM, baseY: 0, origin: [0, 0], yawRad: 0 };
++}
++
++// --- 8 POSITIVE ---
++run('pos1_effective_max_span_matches_real_port_500m', () => {
++  assert.equal(EFFECTIVE_MAX_SPAN_M, 500);
++  for (const f of listMaterialFamilies()) {
++    assert.equal(f.maxSpanM, 500);
++    assert.equal(f.minDepthM, MIN_FLOAT32_DEPTH_M);
++    assert.equal(f.transparencyImplemented, false);
++    assert.equal(f.physicsImplemented, false);
++  }
++});
++
++run('pos2_boundary_499_99_accepted_by_both_catalog_and_real_port', () => {
++  const opt = resolveMaterialFamilyOption('wood', { depthM: 499.99 });
++  const b = new ManualPartTransactionPort('manual');
++  const rec = b.create(makeSpec('manual/d1', opt.role, opt.depthM));
++  assert.ok(Math.abs(rec.part.meta.depthM - 499.99) < 1e-9);
++});
++
++run('pos3_boundary_500_00_accepted_by_both_catalog_and_real_port', () => {
++  const opt = resolveMaterialFamilyOption('concrete', { depthM: 500 });
++  const b = new ManualPartTransactionPort('manual');
++  const rec = b.create(makeSpec('manual/d2', opt.role, opt.depthM));
++  assert.equal(rec.part.meta.depthM, 500);
++});
++
++run('pos4_9m_depth_preserves_symmetric_z_span', () => {
++  const opt = resolveMaterialFamilyOption('concrete', { depthM: 9 });
++  const b = new ManualPartTransactionPort('manual');
++  const rec = b.create(makeSpec('manual/d9', opt.role, opt.depthM));
++  assert.deepEqual(rec.part.z, [-4.5, 4.5]);
++});
++
++run('pos5_switch_family_preserves_explicit_thickness_and_width', () => {
++  const b = new ManualPartTransactionPort('manual');
++  b.create(makeSpec('manual/s1', 'wood', 0.42));
++  const updated = applyMaterialFamilyToPort(b, 'manual/s1', 'metal');
++  assert.equal(updated.part.role, 'metal');
++  assert.ok(Math.abs(updated.part.meta.depthM - 0.42) < 1e-9);
++  assert.equal(updated.part.meta.widthM, 2);
++});
++
++run('pos6_switch_family_with_min_anchor_holds_low_z_edge', () => {
++  const b = new ManualPartTransactionPort('manual');
++  b.create(makeSpec('manual/s2', 'wood', 0.2));
++  const z0 = b.get('manual/s2').part.z[0];
++  const updated = applyMaterialFamilyToPort(b, 'manual/s2', 'masonry', { depthM: 0.6, anchor: 'min' });
++  assert.ok(Math.abs(updated.part.z[0] - z0) < 1e-9);
++  assert.ok(Math.abs(updated.part.z[1] - (z0 + 0.6)) < 1e-9);
++});
++
++run('pos7_switch_family_undo_restores_exact_prior_role_and_depth', () => {
++  const b = new ManualPartTransactionPort('manual');
++  b.create(makeSpec('manual/u1', 'concrete', 0.35));
++  const before = b.get('manual/u1').part;
++  applyMaterialFamilyToPort(b, 'manual/u1', 'glass', { depthM: 0.08 });
++  b.undo();
++  const after = b.get('manual/u1').part;
++  assert.equal(after.role, before.role);
++  assert.deepEqual(after.z, before.z);
++});
++
++run('pos8_min_valid_float32_depth_accepted_by_both_catalog_and_port', () => {
++  const opt = resolveMaterialFamilyOption('glass', { depthM: MIN_FLOAT32_DEPTH_M });
++  const b = new ManualPartTransactionPort('manual');
++  const rec = b.create(makeSpec('manual/min', opt.role, opt.depthM));
++  assert.ok(rec.part.meta.depthM > 0);
++});
++
++// --- 12 NEGATIVE ---
++run('neg1_500_01_rejected_by_catalog', () => {
++  assert.throws(() => resolveMaterialFamilyOption('wood', { depthM: 500.01 }), /INVALID_DEPTH_M/);
++});
++run('neg2_1000_rejected_by_catalog', () => {
++  assert.throws(() => resolveMaterialFamilyOption('concrete', { depthM: 1000 }), /INVALID_DEPTH_M/);
++});
++run('neg3_1000_01_rejected_by_catalog', () => {
++  assert.throws(() => resolveMaterialFamilyOption('concrete', { depthM: 1000.01 }), /INVALID_DEPTH_M/);
++});
++run('neg4_tiny_1e_12_rejected_before_port', () => {
++  assert.throws(() => resolveMaterialFamilyOption('concrete', { depthM: 1e-12 }), /FLOAT32_DEPTH_UNDERFLOW/);
++});
++run('neg5_zero_depth_rejected', () => {
++  assert.throws(() => resolveMaterialFamilyOption('wood', { depthM: 0 }), /INVALID_DEPTH_M/);
++});
++run('neg6_negative_depth_rejected', () => {
++  assert.throws(() => resolveMaterialFamilyOption('wood', { depthM: -0.2 }), /INVALID_DEPTH_M/);
++});
++run('neg7_nan_depth_rejected', () => {
++  assert.throws(() => resolveMaterialFamilyOption('metal', { depthM: NaN }), /INVALID_DEPTH_M/);
++});
++run('neg8_inf_depth_rejected', () => {
++  assert.throws(() => resolveMaterialFamilyOption('metal', { depthM: Infinity }), /INVALID_DEPTH_M/);
++});
++run('neg9_unknown_family_rejected', () => {
++  assert.throws(() => resolveMaterialFamilyOption('obsidian'), /UNKNOWN_MATERIAL_FAMILY/);
++});
++run('neg10_invalid_anchor_rejected', () => {
++  assert.throws(() => resolveMaterialFamilyOption('wood', { anchor: 'top' }), /INVALID_ANCHOR/);
++});
++run('neg11_apply_to_invalid_port_rejected', () => {
++  assert.throws(() => applyMaterialFamilyToPort({}, 'manual/x', 'wood'), /INVALID_TRANSACTION_PORT/);
++});
++run('neg12_apply_stale_revision_rejected_without_mutation', () => {
++  const b = new ManualPartTransactionPort('manual');
++  b.create(makeSpec('manual/st', 'wood', 0.2));
++  const staleRev = b.revision;
++  b.move('manual/st', { dxM: 1 });
++  assert.throws(() => applyMaterialFamilyToPort(b, 'manual/st', 'metal', { expectedRevision: staleRev }), /STALE_REVISION/);
++  assert.equal(b.get('manual/st').part.role, 'wood');
++});
++
++console.log(JSON.stringify({ task: 'VW-659-rev3', passed: results.length, results }, null, 2));
+-- 
+2.39.5
+

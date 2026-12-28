@@ -1,0 +1,50 @@
+Vector World Batch Report: 20:00 Contextual Building Chemistry — Packages C/D/E/F + Joint A-F
+Generated: 2026-12-28T05:02:00-08:00
+Task Range: VW-637, VW-638, VW-177, VW-653, VW-473, VW-474, VW-477, VW-478, VW-479, VW-480, VW-460, VW-462, VW-464
+Red Lines: main, review/art-grammar-1, archive/verified-tools, engine/world_game.py, tools/creative_corner/app.mjs, tools/creative_corner/index.html untouched. ENV_MAX_SCALE = 6.0, ENV_POOL_CAPACITY = 92_000 unchanged. No git push, no remote branch/PR.
+
+1. Baseline & Clean-Apply Verification
+- handlast/agent-briefs main: bdd7e494cec3a8977bcff6afba49dd1ab796505f
+- handlast/vector-world main: c24d267347167d932f0bc8b84139ff7ddfd53852
+- handlast/vector-world archive/verified-tools: 1f6f55af08bd5383d5239de9108414d951ac9005
+- Exact base tree (20:35 rev3 + 20:00 A/B): d914d25f52b1b40d0125146e5bf9fb835bbc6de9
+  (reconstructed via d140b79c -> c560a1b9 -> 5fa38e6b -> d914d25f; verified exact match)
+- Clean git am --3way replay of all 4 standalone patches onto d914d25f52b1b40d0125146e5bf9fb835bbc6de9: PASS (zero conflicts)
+- Joint tree SHA: 777d562b58dd364a52ec65ba9fcf260ac8f3ad4f
+- Reverse check (git apply -R --check): 4/4 REVERSE_OK
+- Runtime: Node v18.20.4 + vendored Three.js r180 (tools/vw138_three_loader.mjs)
+
+2. Standalone Patch Manifest (4 files, 94/94 PASS on clean git am tree)
+1) VW-637-638-persistent-relation-binding.patch (25715 bytes)
+   SHA256: 9935e1a1f99761d048dc8c3ecc692c37e264ce0fe237503ede7987eaa637d46c
+   Files: research/vw_637_persistent_link/persistentLinkStore.mjs, test_vw637_persistent_link.mjs
+   Test: 20/20 PASS (8 pos + 12 neg), 42.952 ms
+   Summary: Explicit confirmed persistent relation binding (source/target/id/version/generation) & unlink lifecycle strictly separate from temporary non-binding snap suggestions (VW-174). Linked move/resize/delete affect only bound pair with monotonic revision rollback on target failure. Explicitly marks atomicGroupSupported: false (WAIT_INPUT:NO_NATIVE_ATOMIC_GROUP_TRANSACTION).
+
+2) VW-177-653-path-wall-opening-intervals.patch (18638 bytes)
+   SHA256: d39cbbf6ca580c8144e4bf9f19988faf7275131b39feb94d5c1fc59d8bca6eac
+   Files: research/vw_177_path_opening/pathWallOpeningIntervals.mjs, test_vw177_path_opening.mjs
+   Test: 20/20 PASS (8 pos + 12 neg), 41.485 ms
+   Summary: Reuses VW-657 extractManualWallFrame directly (no rewrite of 617/618/657/658). Clips world-space path segments to wall-local panel intervals bound to true hostId/version/generation; merges overlaps, splits wide spans by maxOpeningWidthM, rejects tangent/grazing/corner-margin/tilted/stale/retired cases. Arch requests honestly return WAIT_INPUT:ARCH_COMPILER_UNSUPPORTED.
+
+3) VW-473-480-convex-roof-suggestion-verifier.patch (24264 bytes)
+   SHA256: 20c451dedbe3881a315f837d419844199550a979af4e33f5e6cfb9f96e964078
+   Files: research/vw_473_roof_suggestion/convexRoofSuggestion.mjs, test_vw473_roof_suggestion.mjs
+   Test: 20/20 PASS (8 pos + 12 neg), 21.305 ms
+   Summary: Closed coplanar convex wall-outline -> adjustable hip/ridge roof suggestions reusing VW-174 extractWallWorldSegment. Replays historical VW-479 (6x12 rectangle produces longitudinal ridge instead of single-point apex; vertex-derived SHA-256 catches stale/tampered face & state hashes) and VW-480 (independent verifier catches duplicate equal-area triangles, duplicate face IDs, inverted normals, footprint area mismatch). Concave, non-closed, multi-ring, and non-coplanar wall tops return WAIT_INPUT.
+
+4) VW-460-462-464-reaction-chain-joint-acceptance.patch (28975 bytes)
+   SHA256: 2dd9b777f89e97d7669e0596b9ac9f7bec1e1ae2c2cb165026350fbf28c63b54
+   Files: research/vw_460_reaction_chain/reactionChainAcceptance.mjs, test_vw460_reaction_chain.mjs, test_vw460_joint_abcdef.mjs
+   Test (Package F): 20/20 PASS (8 pos + 12 neg), 61.647 ms
+   Test (Joint A-F): 14/14 PASS (6 pos + 8 neg, Three.js r180), 66.370 ms
+   Summary: Integrates A/B/C/D/E on a single live ManualPartTransactionPort. Provides local dirty-scope evaluation (isolating untouched neighbors), idempotent op-keyed joint runner (blocks replay after undo), explicit ambiguity pending guard (VW-462), and independent A1->B->A2 geometry fingerprint verifier rejecting shared board instances (VW-464).
+
+3. 6-Step Verification Gate & Honest WAIT_INPUT
+- Step 1-6 completed for C/D/E/F + Joint A-F: PASS (94/94 total, 233.759 ms sum on clean git am tree).
+- WAIT_INPUT:
+  - Native multi-member atomic group transaction port on ManualPartTransactionPort (Package C)
+  - Real arch opening compiler support (Package D)
+  - Concave / non-closed / multi-ring straight-skeleton roof solver (Package E)
+  - Node 22/24 registerHooks verification
+  - WebGL2/GPU pixel comparison, real Android touch/audio, and real player UI wiring (tools/creative_corner/app.mjs & index.html intentionally untouched)

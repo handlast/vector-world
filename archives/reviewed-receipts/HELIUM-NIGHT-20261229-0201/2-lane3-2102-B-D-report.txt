@@ -1,0 +1,64 @@
+# Parallel Lane 3 — 21:02 Creative Experience Packages B & D (2 Standalone Patches)
+
+Date: 2026-12-28 (05:08 PT / 21:08 CST)
+agent-briefs main HEAD: 5faa40c563dc4970c337d6db4bec5c5bef8c7c6a (NEW past bdd7e49)
+Dispatch source: batches/helium-creative-experience-granular-20261228-2102.md
+vector-world refs checked (read-only, untouched):
+- main: c24d267347167d932f0bc8b84139ff7ddfd53852 (base tree 031f1e56c44b5c59385326641c1f3e8a7841e388)
+- archive/verified-tools: 1f6f55af08bd5383d5239de9108414d951ac9005
+- review/art-grammar-1: 60b086bf24ee2de539083231789032951184d3bb
+
+Overlap check (zero overlap confirmed):
+- Skipped C (637/638) — overlaps Active Lane 1.
+- Skipped E/F (reuse_inflight / existing deps) and G (joint after).
+- Skipped A (431/434/671 conditional — pending check against existing candidates).
+- Skipped VW-676 — Active Lane 2.
+- Zero edits to main, review/art-grammar-1, archive/verified-tools, engine/world_game.py, app.mjs, or index.html.
+- No git push, no remote branches/PRs, no fake screenshots.
+
+## Standalone Patches
+
+1. VW-299-306-creative-lighting-slice.patch
+   - Scope: Package B (B1, B2, B3) — tools/creative_corner/creative_lighting_slice.mjs & .test.mjs
+   - Bytes: 23213
+   - SHA256: c1081f2b718f8646e1449ede16f29f47179b5a1ced716df56da9028ef28c76ba
+   - Base tree: 031f1e56c44b5c59385326641c1f3e8a7841e388
+   - Standalone tree: 22f1c9b8556ae016f7d50697468e4afd591f60ed
+   - Tests: 20/20 PASS (8 pos + 12 neg, real vendored Three.js r180, 289.99 ms)
+   - Key catch fixed during step 4/5: daylight ghost (0xffd100 -> 1.17:1) and touchpoint (0x00e5ff -> 1.23:1) had low contrast on bright horizon 0xd9e8f5; tightened contrast gate to >= 3.0:1 and updated paired daylight/dusk colors (amber-dark 0x8c5500 = 4.92:1, dark-teal 0x006680 = 5.23:1, deep-cyan 0x003c4d = 5.70:1).
+
+2. CREATIVE-FEEDBACK-1-audio-motion-slice.patch
+   - Scope: Package D (D1, D2, D3) — tools/creative_corner/creative_audio_motion_slice.mjs & .test.mjs
+   - Bytes: 25175
+   - SHA256: cc60fde75abb5a688d02a67f707921d4508a9b994a9e5a860a862b4bbe55d39f
+   - Base tree: 031f1e56c44b5c59385326641c1f3e8a7841e388
+   - Standalone tree: 618a4923e380df763d4fb8c4be975e241e6967d0
+   - Tests: 20/20 PASS (8 pos + 12 neg, 201.42 ms)
+
+## Joint Apply / Test / Reverse Proof
+
+Command:
+  git checkout --detach c24d267347167d932f0bc8b84139ff7ddfd53852
+  git apply --check --index VW-299-306-creative-lighting-slice.patch && git apply --index VW-299-306-creative-lighting-slice.patch
+  git apply --check --index CREATIVE-FEEDBACK-1-audio-motion-slice.patch && git apply --index CREATIVE-FEEDBACK-1-audio-motion-slice.patch
+  node --experimental-loader ./tools/vw138_three_loader.mjs --test tools/creative_corner/creative_lighting_slice.test.mjs tools/creative_corner/creative_audio_motion_slice.test.mjs
+  git apply --reverse --check --index CREATIVE-FEEDBACK-1-audio-motion-slice.patch && git apply --reverse --index CREATIVE-FEEDBACK-1-audio-motion-slice.patch
+  git apply --reverse --check --index VW-299-306-creative-lighting-slice.patch && git apply --reverse --index VW-299-306-creative-lighting-slice.patch
+
+Results:
+- BASE_TREE:     031f1e56c44b5c59385326641c1f3e8a7841e388
+- AFTER_P1_TREE: 22f1c9b8556ae016f7d50697468e4afd591f60ed
+- JOINT_TREE:    3fb63f243d0c70b4c76ce10dced1fc93ea6e3e3b
+- Tests:         40/40 PASS (0 fail, 0 skipped, 546.38 ms)
+- RESTORED_TREE: 031f1e56c44b5c59385326641c1f3e8a7841e388 (exact match, git status clean)
+
+## 6-Step Verification Gate (vector-world-proof)
+1. Defined outcome: pure ES consumer slices for B (lighting presets, safe shadow basis, opening/glass shadow rules, readability & ms budget) and D (5-material SFX, single-fire tx gate, touch/click dedup, capped batch, exact growth end height, mute/error resilience).
+2. Reproduced baseline: zenith [0,1,0] / extreme finite sun directions risk basis collapse/overflow; single bright yellow/cyan preview failed readability contrast (< 1.25:1) on bright daylight horizon.
+3. Reused existing authorities: real vendored Three.js r180 (tools/vw138_three_loader.mjs), LOOKDEV-1 presets, and CREATIVE-FEEDBACK-1 120ms 140->42Hz triangle fallback + 8%->100% 250ms growth contract.
+4. Automated gates: 16 positive + 24 negative tests enforcing strict rejection (unknown/proto keys, zero/NaN/Infinity/wrong-len dirs, unknown roles, invalid elevations, invalid materials/seeds, non-commit events, negative deltaMs).
+5. Same-condition retest: 40/40 PASS in 546.38 ms on clean detached base; exact forward + reverse tree restoration.
+6. Evidence boundaries:
+   - PASS: Node CPU/math/Three.js r180 contract tests (40/40) and exact patch roundtrip.
+   - WAIT_INPUT: native GPU/WebGL2 pixel verification, real Android speaker audibility, and Sol integration into app.mjs / index.html.
+   - NOT VERIFIED: browser screenshots / hardware GPU frame timing.

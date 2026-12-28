@@ -1,0 +1,494 @@
+From ba485d8dac2baedc0218daded73fd2a73cc98275 Mon Sep 17 00:00:00 2001
+From: Builder <builder@local>
+Date: Mon, 28 Dec 2026 13:01:45 +0000
+Subject: [PATCH] VW-177/653: add path-to-wall opening intervals with arch
+ WAIT_INPUT
+
+---
+ .../pathWallOpeningIntervals.mjs              | 263 ++++++++++++++++++
+ .../test_vw177_path_opening.mjs               | 203 ++++++++++++++
+ 2 files changed, 466 insertions(+)
+ create mode 100644 research/vw_177_path_opening/pathWallOpeningIntervals.mjs
+ create mode 100644 research/vw_177_path_opening/test_vw177_path_opening.mjs
+
+diff --git a/research/vw_177_path_opening/pathWallOpeningIntervals.mjs b/research/vw_177_path_opening/pathWallOpeningIntervals.mjs
+new file mode 100644
+index 0000000..ef33b56
+--- /dev/null
++++ b/research/vw_177_path_opening/pathWallOpeningIntervals.mjs
+@@ -0,0 +1,263 @@
++// VW-177/653: Upstream path-to-wall intersection intervals -> opening/arch suggestions.
++// Reuses VW-657 extractManualWallFrame directly; never rewrites 617/618/657/658.
++// Rectangular openings only; arch requests explicitly return WAIT_INPUT (no fake arch texture).
++// Never mutates the host wall automatically.
++import { extractManualWallFrame } from '../vw_657/manualWallOpeningAdapter.mjs';
++
++const EPS = 1e-6;
++export const ARCH_COMPILER_STATUS = 'WAIT_INPUT:ARCH_COMPILER_UNSUPPORTED';
++
++function assertFiniteNum(v, code) {
++  if (typeof v !== 'number' || !Number.isFinite(v)) throw new Error(code);
++}
++
++/**
++ * Transform a world XZ point into the wall's panel-local (u, w) coordinates
++ * where u is centered around 0 ([-width/2, +width/2]) and w is depth across [0, thickness].
++ * Matches bake.mjs & extractManualWallFrame exact yaw convention:
++ *   world = panelOrigin + R(yaw) * (u, w)
++ *   => local = R(-yaw) * (world - panelOrigin)
++ */
++function worldToPanelLocal(pt, frame) {
++  const dx = pt[0] - frame.panelOrigin[0];
++  const dz = pt[1] - frame.panelOrigin[1];
++  const co = Math.cos(frame.yaw);
++  const si = Math.sin(frame.yaw);
++  return [co * dx - si * dz, si * dx + co * dz];
++}
++
++/**
++ * Liang-Barsky clip of a 2D segment against expanded wall footprint box
++ * u in [-halfW, +halfW], w in [-halfPathW, thickness + halfPathW].
++ * Returns { u0, u1 } if the segment penetrates the interior (strictly > EPS span), else null.
++ */
++function clipSegmentToExpandedWallBox(a, b, halfW, wMin, wMax) {
++  let t0 = 0;
++  let t1 = 1;
++  const du = b[0] - a[0];
++  const dw = b[1] - a[1];
++
++  const checks = [
++    [-du, a[0] - (-halfW)],
++    [du, halfW - a[0]],
++    [-dw, a[1] - wMin],
++    [dw, wMax - a[1]],
++  ];
++
++  for (const [p, q] of checks) {
++    if (Math.abs(p) <= 1e-12) {
++      if (q < 0) return null;
++      continue;
++    }
++    const r = q / p;
++    if (p < 0) {
++      if (r > t1) return null;
++      if (r > t0) t0 = r;
++    } else {
++      if (r < t0) return null;
++      if (r < t1) t1 = r;
++    }
++  }
++
++  // Require real crossing penetration across the wall thickness band (reject pure tangent/grazing)
++  const midW = a[1] + ((t0 + t1) * 0.5) * dw;
++  if (midW <= wMin + EPS || midW >= wMax - EPS) return null;
++
++  const uA = a[0] + t0 * du;
++  const uB = a[0] + t1 * du;
++  const rawU0 = Math.min(uA, uB);
++  const rawU1 = Math.max(uA, uB);
++
++  // If crossing nearly perpendicular, expand around midpoint by path half-width
++  const uMid = (rawU0 + rawU1) * 0.5;
++  const halfSpan = Math.max((rawU1 - rawU0) * 0.5, 0);
++  if (halfSpan <= EPS && Math.abs(dw) <= EPS) return null;
++  return { uMid, u0: rawU0, u1: rawU1, rawLen: Math.hypot(du * (t1 - t0), dw * (t1 - t0)) };
++}
++
++function mergeIntervals(intervals, mergeEps = 1e-4) {
++  if (!intervals.length) return [];
++  const sorted = [...intervals].sort((x, y) => x.u0 - y.u0);
++  const merged = [{ ...sorted[0] }];
++  for (let i = 1; i < sorted.length; i++) {
++    const cur = sorted[i];
++    const last = merged[merged.length - 1];
++    if (cur.u0 <= last.u1 + mergeEps) {
++      last.u1 = Math.max(last.u1, cur.u1);
++    } else {
++      merged.push({ ...cur });
++    }
++  }
++  return merged;
++}
++
++function splitIntervalByMaxWidth(u0, u1, maxOpeningWidthM, gapBetweenSplitsM = 0.25) {
++  const width = u1 - u0;
++  if (width <= maxOpeningWidthM + EPS) return [[u0, u1]];
++  const count = Math.ceil(width / maxOpeningWidthM);
++  const totalGap = gapBetweenSplitsM * (count - 1);
++  if (width - totalGap <= 0.1 * count) {
++    throw new Error('SPLIT_WIDTH_TOO_NARROW');
++  }
++  const segW = (width - totalGap) / count;
++  const out = [];
++  let cursor = u0;
++  for (let i = 0; i < count; i++) {
++    out.push([cursor, cursor + segW]);
++    cursor += segW + gapBetweenSplitsM;
++  }
++  return out;
++}
++
++/**
++ * Compute non-mutating opening suggestions where a world-space path intersects a live
++ * ManualPartTransactionPort wall record.
++ */
++export function computePathWallOpeningIntervals(board, hostId, pathSpec, opts = {}) {
++  if (!board || typeof board.get !== 'function') throw new Error('INVALID_BOARD_PORT');
++  if (typeof hostId !== 'string' || !hostId.trim()) throw new Error('INVALID_HOST_ID');
++  if (!pathSpec || typeof pathSpec !== 'object' || Array.isArray(pathSpec)) {
++    throw new Error('INVALID_PATH_SPEC');
++  }
++  const rec = board.get(hostId);
++  if (opts.expectedRevision !== undefined && opts.expectedRevision !== board.revision) {
++    throw new Error('STALE_REVISION');
++  }
++  if (opts.expectedVersion !== undefined && opts.expectedVersion !== rec.version) {
++    throw new Error('STALE_VERSION');
++  }
++  if (opts.expectedGeneration !== undefined && opts.expectedGeneration !== rec.generation) {
++    throw new Error('STALE_GENERATION');
++  }
++
++  const kind = pathSpec.kind ?? 'rect';
++  if (kind !== 'rect' && kind !== 'arch') {
++    throw new Error(`UNKNOWN_OPENING_KIND:${String(kind)}`);
++  }
++  const frame = extractManualWallFrame(rec.part);
++
++  if (kind === 'arch') {
++    return Object.freeze({
++      status: 'WAIT_INPUT',
++      reason: 'ARCH_COMPILER_UNSUPPORTED',
++      detail: ARCH_COMPILER_STATUS,
++      supportedKinds: Object.freeze(['rect']),
++      hostId: rec.id,
++      hostVersion: rec.version,
++      hostGeneration: rec.generation,
++      hostScope: board.hostScope,
++      suggestions: Object.freeze([]),
++    });
++  }
++
++  const { points, widthM = 1.2, baseY = frame.baseY, heightM = 2.1 } = pathSpec;
++  if (!Array.isArray(points) || points.length < 2) {
++    throw new Error('INVALID_PATH_POINTS');
++  }
++  for (let i = 0; i < points.length; i++) {
++    const p = points[i];
++    if (!Array.isArray(p) || p.length !== 2) throw new Error(`INVALID_PATH_POINT:${i}`);
++    assertFiniteNum(p[0], `PATH_X:${i}`);
++    assertFiniteNum(p[1], `PATH_Z:${i}`);
++  }
++  assertFiniteNum(widthM, 'INVALID_PATH_WIDTH');
++  assertFiniteNum(baseY, 'INVALID_PATH_BASE_Y');
++  assertFiniteNum(heightM, 'INVALID_PATH_HEIGHT');
++  if (widthM <= 0 || heightM <= 0) throw new Error('NON_POSITIVE_PATH_DIMENSION');
++
++  const maxOpeningWidthM = opts.maxOpeningWidthM ?? 2.4;
++  const minMarginM = opts.minMarginM ?? 0.2;
++  const gapBetweenSplitsM = opts.gapBetweenSplitsM ?? 0.25;
++  assertFiniteNum(maxOpeningWidthM, 'INVALID_MAX_OPENING_WIDTH');
++  assertFiniteNum(minMarginM, 'INVALID_MIN_MARGIN');
++  if (maxOpeningWidthM <= 0 || minMarginM < 0) throw new Error('INVALID_OPENING_BOUNDS');
++
++  // Vertical overlap check against wall frame
++  const v0 = Math.max(baseY, frame.baseY);
++  const v1 = Math.min(baseY + heightM, frame.baseY + frame.height);
++  if (v1 - v0 <= EPS) {
++    return Object.freeze({
++      status: 'OK',
++      reason: 'HEIGHT_DISJOINT',
++      hostId: rec.id,
++      hostVersion: rec.version,
++      hostGeneration: rec.generation,
++      hostScope: board.hostScope,
++      binding: false,
++      suggestions: Object.freeze([]),
++    });
++  }
++
++  const halfW = frame.width * 0.5;
++  const halfPathW = widthM * 0.5;
++  const rawIntervals = [];
++  for (let i = 0; i < points.length - 1; i++) {
++    const a = worldToPanelLocal(points[i], frame);
++    const b = worldToPanelLocal(points[i + 1], frame);
++    if (Math.hypot(b[0] - a[0], b[1] - a[1]) <= EPS) {
++      throw new Error(`DEGENERATE_PATH_SEGMENT:${i}`);
++    }
++    const hit = clipSegmentToExpandedWallBox(a, b, halfW, -halfPathW, frame.thickness + halfPathW);
++    if (!hit) continue;
++    const u0 = Math.max(-halfW, hit.u0 - halfPathW);
++    const u1 = Math.min(halfW, hit.u1 + halfPathW);
++    if (u1 - u0 > EPS) rawIntervals.push({ u0, u1 });
++  }
++
++  const merged = mergeIntervals(rawIntervals);
++  const usableMin = -halfW + minMarginM;
++  const usableMax = halfW - minMarginM;
++  const suggestions = [];
++  let rejectedByMargin = 0;
++  let seq = 0;
++
++  for (const iv of merged) {
++    const c0 = Math.max(iv.u0, usableMin);
++    const c1 = Math.min(iv.u1, usableMax);
++    if (c1 - c0 <= EPS || iv.u0 < usableMin - EPS || iv.u1 > usableMax + EPS) {
++      rejectedByMargin++;
++      continue;
++    }
++    const parts = splitIntervalByMaxWidth(c0, c1, maxOpeningWidthM, gapBetweenSplitsM);
++    for (const [su0, su1] of parts) {
++      seq++;
++      suggestions.push(Object.freeze({
++        id: `${rec.id}_path_open_${seq}`,
++        hostId: rec.id,
++        hostVersion: rec.version,
++        hostGeneration: rec.generation,
++        kind: 'rect',
++        binding: false,
++        u0: Number(su0.toFixed(6)),
++        u1: Number(su1.toFixed(6)),
++        v0: Number(v0.toFixed(6)),
++        v1: Number(v1.toFixed(6)),
++      }));
++    }
++  }
++
++  return Object.freeze({
++    status: 'OK',
++    reason: suggestions.length > 0 ? 'INTERSECTION_FOUND' : (rejectedByMargin > 0 ? 'MARGIN_REJECTED' : 'NO_INTERSECTION'),
++    hostId: rec.id,
++    hostVersion: rec.version,
++    hostGeneration: rec.generation,
++    hostScope: board.hostScope,
++    binding: false,
++    rejectedByMargin,
++    suggestions: Object.freeze(suggestions),
++  });
++}
++
++/**
++ * Multi-wall resolver: returns per-wall suggestions keyed strictly to each wall's true host ID.
++ */
++export function resolvePathAcrossWalls(board, wallIds, pathSpec, opts = {}) {
++  if (!Array.isArray(wallIds)) throw new Error('INVALID_WALL_IDS');
++  const results = wallIds.map((wid) => computePathWallOpeningIntervals(board, wid, pathSpec, opts));
++  return Object.freeze({
++    hostScope: board.hostScope,
++    wallCount: wallIds.length,
++    results: Object.freeze(results),
++  });
++}
+diff --git a/research/vw_177_path_opening/test_vw177_path_opening.mjs b/research/vw_177_path_opening/test_vw177_path_opening.mjs
+new file mode 100644
+index 0000000..ac7679b
+--- /dev/null
++++ b/research/vw_177_path_opening/test_vw177_path_opening.mjs
+@@ -0,0 +1,203 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { ManualPartTransactionPort } from '../vw_636/manualPartTransaction.mjs';
++import { computePathWallOpeningIntervals, resolvePathAcrossWalls } from './pathWallOpeningIntervals.mjs';
++
++const t0 = performance.now();
++const results = [];
++
++function runCase(kind, id, fn) {
++  const s = performance.now();
++  fn();
++  results.push({ kind, id, pass: true, ms: Number((performance.now() - s).toFixed(3)) });
++}
++
++function makeBoard() {
++  const b = new ManualPartTransactionPort('manual');
++  b.create({ id: 'manual/wA', role: 'concrete', color: 0xc2b280, widthM: 8, depthM: 0.3, height: 3.5, baseY: 0, origin: [0, 0], yawRad: 0 });
++  b.create({ id: 'manual/wB', role: 'concrete', color: 0xc2b280, widthM: 8, depthM: 0.3, height: 3.5, baseY: 0, origin: [0, 6], yawRad: 0 });
++  b.create({ id: 'manual/wRot', role: 'concrete', color: 0xc2b280, widthM: 6, depthM: 0.3, height: 3.0, baseY: 0, origin: [10, 0], yawRad: Math.PI / 2 });
++  return b;
++}
++
++// --- 8 POSITIVE CASES ---
++runCase('POS', 'D-P1-perpendicular-crossing', () => {
++  const b = makeBoard();
++  const revBefore = b.revision;
++  const out = computePathWallOpeningIntervals(b, 'manual/wA', { points: [[0, -2], [0, 2]], widthM: 1.4, baseY: 0, heightM: 2.2 });
++  assert.equal(out.status, 'OK');
++  assert.equal(out.suggestions.length, 1);
++  assert.equal(out.suggestions[0].hostId, 'manual/wA');
++  assert.equal(out.suggestions[0].binding, false);
++  assert.ok(out.suggestions[0].u0 < 0 && out.suggestions[0].u1 > 0);
++  assert.equal(b.revision, revBefore); // non-mutating
++});
++
++runCase('POS', 'D-P2-two-disconnected-intervals', () => {
++  const b = makeBoard();
++  const out = computePathWallOpeningIntervals(b, 'manual/wA', {
++    points: [[-2.0, -2], [-2.0, 2], [2.0, 2], [2.0, -2]],
++    widthM: 1.0,
++    baseY: 0,
++    heightM: 2.2,
++  });
++  assert.equal(out.status, 'OK');
++  assert.equal(out.suggestions.length, 2);
++  assert.ok(out.suggestions[0].u1 < out.suggestions[1].u0);
++});
++
++runCase('POS', 'D-P3-split-wide-interval-by-max-width', () => {
++  const b = makeBoard();
++  const out = computePathWallOpeningIntervals(b, 'manual/wA', {
++    points: [[-3.0, 0], [3.0, 0]],
++    widthM: 0.6,
++    baseY: 0,
++    heightM: 2.2,
++  }, { maxOpeningWidthM: 2.4 });
++  assert.equal(out.status, 'OK');
++  assert.ok(out.suggestions.length >= 3);
++  for (const s of out.suggestions) {
++    assert.ok(s.u1 - s.u0 <= 2.4 + 1e-5);
++  }
++});
++
++runCase('POS', 'D-P4-rotated-wall-intersection', () => {
++  const b = makeBoard();
++  const out = computePathWallOpeningIntervals(b, 'manual/wRot', {
++    points: [[8, 0], [12, 0]],
++    widthM: 1.2,
++    baseY: 0,
++    heightM: 2.1,
++  });
++  assert.equal(out.status, 'OK');
++  assert.equal(out.suggestions.length, 1);
++  assert.equal(out.suggestions[0].hostId, 'manual/wRot');
++});
++
++runCase('POS', 'D-P5-multi-wall-resolver-keeps-host-isolation', () => {
++  const b = makeBoard();
++  const out = resolvePathAcrossWalls(b, ['manual/wA', 'manual/wB'], {
++    points: [[0, -2], [0, 2]],
++    widthM: 1.2,
++  });
++  assert.equal(out.results[0].suggestions.length, 1);
++  assert.equal(out.results[0].hostId, 'manual/wA');
++  assert.equal(out.results[1].suggestions.length, 0);
++  assert.equal(out.results[1].hostId, 'manual/wB');
++});
++
++runCase('POS', 'D-P6-shortened-path-yields-empty', () => {
++  const b = makeBoard();
++  const out = computePathWallOpeningIntervals(b, 'manual/wA', {
++    points: [[0, -5], [0, -2]],
++    widthM: 1.2,
++  });
++  assert.equal(out.status, 'OK');
++  assert.equal(out.suggestions.length, 0);
++  assert.equal(out.reason, 'NO_INTERSECTION');
++});
++
++runCase('POS', 'D-P7-overlapping-segments-merged-cleanly', () => {
++  const b = makeBoard();
++  const out = computePathWallOpeningIntervals(b, 'manual/wA', {
++    points: [[0, -2], [0, 2], [0.2, 2], [0.2, -2]],
++    widthM: 1.2,
++  });
++  assert.equal(out.status, 'OK');
++  assert.equal(out.suggestions.length, 1);
++});
++
++runCase('POS', 'D-P8-clamps-vertical-height-to-wall-height', () => {
++  const b = makeBoard();
++  const out = computePathWallOpeningIntervals(b, 'manual/wA', {
++    points: [[0, -2], [0, 2]],
++    widthM: 1.0,
++    baseY: 1.0,
++    heightM: 10.0,
++  });
++  assert.equal(out.status, 'OK');
++  assert.equal(out.suggestions[0].v0, 1.0);
++  assert.equal(out.suggestions[0].v1, 3.5);
++});
++
++// --- 12 NEGATIVE CASES ---
++runCase('NEG', 'D-N1-arch-returns-wait-input', () => {
++  const b = makeBoard();
++  const out = computePathWallOpeningIntervals(b, 'manual/wA', { points: [[0, -2], [0, 2]], widthM: 1.4, kind: 'arch' });
++  assert.equal(out.status, 'WAIT_INPUT');
++  assert.equal(out.reason, 'ARCH_COMPILER_UNSUPPORTED');
++  assert.equal(out.suggestions.length, 0);
++});
++
++runCase('NEG', 'D-N2-height-disjoint-path', () => {
++  const b = makeBoard();
++  const out = computePathWallOpeningIntervals(b, 'manual/wA', { points: [[0, -2], [0, 2]], widthM: 1.2, baseY: 5.0, heightM: 2.0 });
++  assert.equal(out.reason, 'HEIGHT_DISJOINT');
++  assert.equal(out.suggestions.length, 0);
++});
++
++runCase('NEG', 'D-N3-tangent-grazing-contact-rejected', () => {
++  const b = makeBoard();
++  const out = computePathWallOpeningIntervals(b, 'manual/wA', { points: [[-2, -0.75], [2, -0.75]], widthM: 1.2 });
++  assert.equal(out.suggestions.length, 0);
++});
++
++runCase('NEG', 'D-N4-corner-margin-violation-rejected', () => {
++  const b = makeBoard();
++  const out = computePathWallOpeningIntervals(b, 'manual/wA', { points: [[3.95, -2], [3.95, 2]], widthM: 1.0 }, { minMarginM: 0.2 });
++  assert.equal(out.suggestions.length, 0);
++  assert.equal(out.rejectedByMargin, 1);
++});
++
++runCase('NEG', 'D-N5-nan-path-point-rejected', () => {
++  const b = makeBoard();
++  assert.throws(() => computePathWallOpeningIntervals(b, 'manual/wA', { points: [[NaN, 0], [1, 1]], widthM: 1 }), /PATH_X/);
++});
++
++runCase('NEG', 'D-N6-negative-width-rejected', () => {
++  const b = makeBoard();
++  assert.throws(() => computePathWallOpeningIntervals(b, 'manual/wA', { points: [[0, -1], [0, 1]], widthM: -1 }), /NON_POSITIVE_PATH_DIMENSION/);
++});
++
++runCase('NEG', 'D-N7-empty-path-rejected', () => {
++  const b = makeBoard();
++  assert.throws(() => computePathWallOpeningIntervals(b, 'manual/wA', { points: [[0, 0]], widthM: 1 }), /INVALID_PATH_POINTS/);
++});
++
++runCase('NEG', 'D-N8-degenerate-zero-segment-rejected', () => {
++  const b = makeBoard();
++  assert.throws(() => computePathWallOpeningIntervals(b, 'manual/wA', { points: [[0, 0], [0, 0]], widthM: 1 }), /DEGENERATE_PATH_SEGMENT/);
++});
++
++runCase('NEG', 'D-N9-unknown-kind-rejected', () => {
++  const b = makeBoard();
++  assert.throws(() => computePathWallOpeningIntervals(b, 'manual/wA', { points: [[0, -1], [0, 1]], kind: 'portal' }), /UNKNOWN_OPENING_KIND/);
++});
++
++runCase('NEG', 'D-N10-stale-version-rejected', () => {
++  const b = makeBoard();
++  b.move('manual/wA', { dxM: 0.5, dzM: 0 });
++  assert.throws(() => computePathWallOpeningIntervals(b, 'manual/wA', { points: [[0, -1], [0, 1]] }, { expectedVersion: 1 }), /STALE_VERSION/);
++});
++
++runCase('NEG', 'D-N11-retired-host-rejected', () => {
++  const b = makeBoard();
++  b.remove('manual/wA');
++  assert.throws(() => computePathWallOpeningIntervals(b, 'manual/wA', { points: [[0, -1], [0, 1]] }), /RETIRED_INSTANCE_ID/);
++});
++
++runCase('NEG', 'D-N12-tilted-wall-rejected-by-vw657-frame', () => {
++  const b = new ManualPartTransactionPort('manual');
++  b.create({ id: 'manual/wTilt', role: 'concrete', color: 0xc2b280, widthM: 4, depthM: 0.3, height: 3, baseY: 0, origin: [0, 0], yawRad: 0, tiltRad: 0.2 });
++  assert.throws(() => computePathWallOpeningIntervals(b, 'manual/wTilt', { points: [[0, -2], [0, 2]], widthM: 1 }), /TILTED_PART_UNSUPPORTED/);
++});
++
++const pos = results.filter((r) => r.kind === 'POS').length;
++const neg = results.filter((r) => r.kind === 'NEG').length;
++console.log(JSON.stringify({
++  package: 'D-VW-177-653',
++  pass: results.length,
++  pos,
++  neg,
++  totalMs: Number((performance.now() - t0).toFixed(3)),
++}));
+-- 
+2.39.5
+

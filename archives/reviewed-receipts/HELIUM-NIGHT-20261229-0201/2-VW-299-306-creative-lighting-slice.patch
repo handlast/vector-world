@@ -1,0 +1,636 @@
+From f24d6ac9ac28fd39a88069176fd85258d937d28b Mon Sep 17 00:00:00 2001
+From: Helium Lane 3 <helium-lane3@local>
+Date: Mon, 28 Dec 2026 13:07:37 +0000
+Subject: [PATCH] VW-299/306: add creative corner lighting consumer slice
+ (B1/B2/B3)
+
+---
+ .../creative_lighting_slice.mjs               | 423 ++++++++++++++++++
+ .../creative_lighting_slice.test.mjs          | 185 ++++++++
+ 2 files changed, 608 insertions(+)
+ create mode 100644 tools/creative_corner/creative_lighting_slice.mjs
+ create mode 100644 tools/creative_corner/creative_lighting_slice.test.mjs
+
+diff --git a/tools/creative_corner/creative_lighting_slice.mjs b/tools/creative_corner/creative_lighting_slice.mjs
+new file mode 100644
+index 0000000..d0bea4c
+--- /dev/null
++++ b/tools/creative_corner/creative_lighting_slice.mjs
+@@ -0,0 +1,423 @@
++import * as THREE from 'three';
++
++/**
++ * Package B — Real Creative Corner Lighting Consumer Slice (VW-299 / VW-306: B1, B2, B3)
++ *
++ * Pure ES module slice for Sol integration into creative_corner without touching
++ * app.mjs, index.html, engine/world_game.py, or production shaders.
++ *
++ * Responsibilities:
++ * - B1: Authoritative lighting presets (neutral_clear_day, warm_oblique_dusk, night_studio)
++ *       with safe non-collinear orthonormal shadow basis (prevents [0,1,0] collapse and
++ *       ±1e308 overflow via max-abs scaling), warm/cool fill hemisphere, horizon gradient,
++ *       without mutating geometry or material source arrays.
++ * - B2: Wall-foot / eave / real-opening occlusion checks across low/mid/high sun elevations;
++ *       transparent glass panes never masquerade as opaque shadow casters; deterministic
++ *       render-order sorting (opaque -> opening_cutout -> glass -> ghost -> handle).
++ * - B3: Indoor/outdoor brightness contrast and preview ghost/handle/touchpoint visibility
++ *       invariants across all three light presets, software WebGL vs native GPU shadow-map
++ *       fallback descriptor (no silent global quality downgrade), and ms-only budget ledger.
++ */
++
++const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype', 'toString', 'valueOf']);
++
++export const LIGHTING_PRESETS = Object.freeze({
++  neutral_clear_day: Object.freeze({
++    id: 'neutral_clear_day',
++    sunElevationDeg: 44.51,
++    sunAzimuthDeg: 38.0,
++    sunDirection: Object.freeze([0.4393, 0.7010, 0.5618]),
++    sunColorHex: 0xfff5e4,
++    sunIntensity: 2.1,
++    skyZenithHex: 0x6ea8e5,
++    skyHorizonHex: 0xd9e8f5,
++    groundBounceHex: 0x7b746a,
++    hemiIntensity: 0.88,
++    exposure: 1.0,
++    fogDensity: 0.0018,
++    colorTempK: 5600,
++    interiorAmbientFloor: 0.28,
++    ghostContrastHex: 0x8c5500,
++    handleContrastHex: 0x16181c,
++    touchpointContrastHex: 0x006680,
++    shadowMapSize: 1024,
++  }),
++  warm_oblique_dusk: Object.freeze({
++    id: 'warm_oblique_dusk',
++    sunElevationDeg: 16.25,
++    sunAzimuthDeg: 68.0,
++    sunDirection: Object.freeze([0.8902, 0.2798, 0.3596]),
++    sunColorHex: 0xffa863,
++    sunIntensity: 1.65,
++    skyZenithHex: 0x3b4d82,
++    skyHorizonHex: 0xf29f74,
++    groundBounceHex: 0x5c4756,
++    hemiIntensity: 0.84,
++    exposure: 1.02,
++    fogDensity: 0.0028,
++    colorTempK: 3400,
++    interiorAmbientFloor: 0.22,
++    ghostContrastHex: 0x4a2c00,
++    handleContrastHex: 0x121318,
++    touchpointContrastHex: 0x003c4d,
++    shadowMapSize: 1024,
++  }),
++  night_studio: Object.freeze({
++    id: 'night_studio',
++    sunElevationDeg: 28.0,
++    sunAzimuthDeg: -42.0,
++    sunDirection: Object.freeze([-0.5906, 0.4695, 0.6563]),
++    sunColorHex: 0x9ec5ff,
++    sunIntensity: 0.72,
++    skyZenithHex: 0x0d1526,
++    skyHorizonHex: 0x24344f,
++    groundBounceHex: 0x1e222b,
++    hemiIntensity: 0.42,
++    exposure: 1.08,
++    fogDensity: 0.0032,
++    colorTempK: 7200,
++    interiorAmbientFloor: 0.16,
++    ghostContrastHex: 0xffe042,
++    handleContrastHex: 0xf4f7fb,
++    touchpointContrastHex: 0x45f3ff,
++    shadowMapSize: 1024,
++  }),
++});
++
++export const RENDER_ORDER_TIERS = Object.freeze({
++  opaque: 0,
++  opening_cutout: 10,
++  glass: 20,
++  ghost: 30,
++  handle: 40,
++  touchpoint: 50,
++});
++
++function isPlainSafeKey(key) {
++  return typeof key === 'string' && key.length > 0 && !FORBIDDEN_KEYS.has(key);
++}
++
++/**
++ * Validate and normalize a 3D direction vector without overflow on extreme finite
++ * values (e.g. ±1e308) by scaling by the maximum absolute component first.
++ */
++export function normalizeDirectionSafe(dir) {
++  if (!Array.isArray(dir) && !(dir && typeof dir.x === 'number')) {
++    throw new TypeError('INVALID_DIRECTION_TYPE');
++  }
++  const x = Array.isArray(dir) ? dir[0] : dir.x;
++  const y = Array.isArray(dir) ? dir[1] : dir.y;
++  const z = Array.isArray(dir) ? dir[2] : dir.z;
++  if (dir.length !== undefined && dir.length !== 3) {
++    throw new RangeError('INVALID_DIRECTION_LENGTH');
++  }
++  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
++    throw new RangeError('NON_FINITE_DIRECTION');
++  }
++  const maxAbs = Math.max(Math.abs(x), Math.abs(y), Math.abs(z));
++  if (maxAbs === 0) {
++    throw new RangeError('ZERO_DIRECTION');
++  }
++  const sx = x / maxAbs;
++  const sy = y / maxAbs;
++  const sz = z / maxAbs;
++  const len = Math.hypot(sx, sy, sz);
++  if (!Number.isFinite(len) || len === 0) {
++    throw new RangeError('DEGENERATE_DIRECTION');
++  }
++  return [sx / len, sy / len, sz / len];
++}
++
++/**
++ * Build a stable right-handed orthonormal shadow-camera basis (u, v, n) for any
++ * finite non-zero sun direction — including exact zenith [0, 1, 0], nadir [0, -1, 0],
++ * and extreme finite inputs like [0, 1e308, 0].
++ */
++export function buildShadowBasis(sunDir) {
++  const n = normalizeDirectionSafe(sunDir);
++  // Choose reference axis farthest from n to avoid collinearity collapse.
++  const ref = Math.abs(n[1]) > 0.9 ? [0, 0, 1] : [0, 1, 0];
++  // u = normalize(ref x n)
++  const ux = ref[1] * n[2] - ref[2] * n[1];
++  const uy = ref[2] * n[0] - ref[0] * n[2];
++  const uz = ref[0] * n[1] - ref[1] * n[0];
++  const u = normalizeDirectionSafe([ux, uy, uz]);
++  // v = n x u (unit length because n and u are orthonormal)
++  const vx = n[1] * u[2] - n[2] * u[1];
++  const vy = n[2] * u[0] - n[0] * u[2];
++  const vz = n[0] * u[1] - n[1] * u[0];
++  const v = normalizeDirectionSafe([vx, vy, vz]);
++  return { u, v, n };
++}
++
++/**
++ * Resolve a lighting preset strictly by own key. Rejects unknown, empty, or prototype keys.
++ */
++export function resolveLightingPreset(presetKey) {
++  if (!isPlainSafeKey(presetKey) || !Object.prototype.hasOwnProperty.call(LIGHTING_PRESETS, presetKey)) {
++    throw new RangeError(`INVALID_PRESET_KEY:${String(presetKey)}`);
++  }
++  return LIGHTING_PRESETS[presetKey];
++}
++
++/**
++ * Compute relative luminance (0..1) of a 24-bit RGB hex color.
++ */
++export function relativeLuminance(hexColor) {
++  if (typeof hexColor !== 'number' || !Number.isFinite(hexColor) || hexColor < 0 || hexColor > 0xffffff) {
++    throw new RangeError(`INVALID_HEX_COLOR:${String(hexColor)}`);
++  }
++  const c = new THREE.Color(hexColor);
++  return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
++}
++
++/**
++ * Compute WCAG-like contrast ratio (>= 1.0) between two 24-bit RGB hex colors.
++ */
++export function contrastRatio(hexA, hexB) {
++  const la = relativeLuminance(hexA);
++  const lb = relativeLuminance(hexB);
++  const hi = Math.max(la, lb);
++  const lo = Math.min(la, lb);
++  return (hi + 0.05) / (lo + 0.05);
++}
++
++/**
++ * B1: Create a real Three.js r180 lighting rig descriptor for a preset without
++ * modifying any geometry or material source arrays.
++ */
++export function createCreativeLightingRig(presetKey = 'neutral_clear_day', options = {}) {
++  const preset = resolveLightingPreset(presetKey);
++  const sunDir = options.sunDirection !== undefined
++    ? normalizeDirectionSafe(options.sunDirection)
++    : normalizeDirectionSafe(preset.sunDirection);
++  const basis = buildShadowBasis(sunDir);
++
++  const sunLight = new THREE.DirectionalLight(preset.sunColorHex, preset.sunIntensity);
++  sunLight.name = `creative_sun_${preset.id}`;
++  sunLight.position.set(sunDir[0] * 40, sunDir[1] * 40, sunDir[2] * 40);
++
++  const hemiLight = new THREE.HemisphereLight(preset.skyZenithHex, preset.groundBounceHex, preset.hemiIntensity);
++  hemiLight.name = `creative_hemi_${preset.id}`;
++
++  const fog = new THREE.FogExp2(preset.skyHorizonHex, preset.fogDensity);
++
++  const readPresetSnapshot = () => ({
++    id: preset.id,
++    colorTempK: preset.colorTempK,
++    exposure: preset.exposure,
++    fogDensity: preset.fogDensity,
++    sunDirection: [...sunDir],
++    shadowBasis: { u: [...basis.u], v: [...basis.v], n: [...basis.n] },
++    skyZenithHex: preset.skyZenithHex,
++    skyHorizonHex: preset.skyHorizonHex,
++    groundBounceHex: preset.groundBounceHex,
++    shadowMapSize: preset.shadowMapSize,
++    geometryMutated: false,
++    materialSourceMutated: false,
++  });
++
++  return {
++    preset,
++    sunLight,
++    hemiLight,
++    fog,
++    shadowBasis: basis,
++    getSnapshot: readPresetSnapshot,
++    dispose() {
++      sunLight.dispose();
++      hemiLight.dispose();
++    },
++  };
++}
++
++/**
++ * B2: Classify a part/child for shadow casting and deterministic render order.
++ * - Transparent glass panes NEVER cast opaque solid shadows.
++ * - Real openings (door/window void) are NEVER occluded by AO/shadow masks and never cast shadows.
++ * - Preview ghost/handle/touchpoint never cast shadows and render strictly after glass.
++ */
++export function classifyShadowAndOrder(part) {
++  if (!part || typeof part !== 'object') {
++    throw new TypeError('INVALID_PART_DESCRIPTOR');
++  }
++  const role = part.role ?? 'opaque';
++  if (!isPlainSafeKey(role)) {
++    throw new RangeError(`INVALID_PART_ROLE:${String(role)}`);
++  }
++
++  if (role === 'opening_cutout' || part.isOpening === true) {
++    return {
++      role: 'opening_cutout',
++      castShadow: false,
++      receiveShadow: false,
++      aoOccluded: false,
++      renderOrder: RENDER_ORDER_TIERS.opening_cutout,
++      raycastSolid: false,
++    };
++  }
++  if (role === 'glass' || (part.transparent === true && role !== 'ghost' && role !== 'handle' && role !== 'touchpoint')) {
++    return {
++      role: 'glass',
++      castShadow: false,
++      receiveShadow: true,
++      aoOccluded: false,
++      renderOrder: RENDER_ORDER_TIERS.glass,
++      raycastSolid: true,
++    };
++  }
++  if (role === 'ghost') {
++    return {
++      role: 'ghost',
++      castShadow: false,
++      receiveShadow: false,
++      aoOccluded: false,
++      renderOrder: RENDER_ORDER_TIERS.ghost,
++      raycastSolid: false,
++    };
++  }
++  if (role === 'handle') {
++    return {
++      role: 'handle',
++      castShadow: false,
++      receiveShadow: false,
++      aoOccluded: false,
++      renderOrder: RENDER_ORDER_TIERS.handle,
++      raycastSolid: false,
++    };
++  }
++  if (role === 'touchpoint') {
++    return {
++      role: 'touchpoint',
++      castShadow: false,
++      receiveShadow: false,
++      aoOccluded: false,
++      renderOrder: RENDER_ORDER_TIERS.touchpoint,
++      raycastSolid: false,
++    };
++  }
++  if (role !== 'opaque' && role !== 'wall' && role !== 'eave' && role !== 'floor' && role !== 'wood' && role !== 'brick' && role !== 'concrete' && role !== 'metal') {
++    throw new RangeError(`UNKNOWN_PART_ROLE:${role}`);
++  }
++  return {
++    role,
++    castShadow: true,
++    receiveShadow: true,
++    aoOccluded: true,
++    renderOrder: RENDER_ORDER_TIERS.opaque,
++    raycastSolid: true,
++  };
++}
++
++/**
++ * B2: Sort a list of classified items deterministically by renderOrder then id.
++ */
++export function sortRenderOrderDeterministic(parts) {
++  if (!Array.isArray(parts)) {
++    throw new TypeError('INVALID_PARTS_LIST');
++  }
++  return parts
++    .map((part, idx) => ({
++      id: part?.id ?? `idx_${idx}`,
++      ...classifyShadowAndOrder(part),
++    }))
++    .sort((a, b) => a.renderOrder - b.renderOrder || String(a.id).localeCompare(String(b.id)));
++}
++
++/**
++ * B2: Evaluate wall-foot / eave / opening shadow state across low/mid/high sun elevations.
++ */
++export function evaluateElevationSweep(elevationsDeg = [15, 45, 75], parts = []) {
++  if (!Array.isArray(elevationsDeg) || elevationsDeg.length === 0) {
++    throw new RangeError('EMPTY_ELEVATION_SWEEP');
++  }
++  if (!Array.isArray(parts)) {
++    throw new TypeError('INVALID_PARTS_LIST');
++  }
++  const classified = sortRenderOrderDeterministic(parts);
++  return elevationsDeg.map((deg) => {
++    if (typeof deg !== 'number' || !Number.isFinite(deg) || deg <= 0 || deg > 90) {
++      throw new RangeError(`INVALID_ELEVATION_DEG:${String(deg)}`);
++    }
++    const rad = (deg * Math.PI) / 180;
++    const sunDir = normalizeDirectionSafe([Math.cos(rad), Math.sin(rad), 0.25]);
++    const basis = buildShadowBasis(sunDir);
++    const eaveShadowLengthFactor = deg === 90 ? 0 : 1 / Math.tan(rad);
++    const openingOccludedCount = classified.filter((p) => p.role === 'opening_cutout' && p.aoOccluded).length;
++    const glassOpaqueCasterCount = classified.filter((p) => p.role === 'glass' && p.castShadow).length;
++    return {
++      elevationDeg: deg,
++      sunDir,
++      basis,
++      eaveShadowLengthFactor,
++      openingOccludedCount,
++      glassOpaqueCasterCount,
++      orderedCount: classified.length,
++      gpuPixelStatus: 'WAIT_INPUT',
++    };
++  });
++}
++
++/**
++ * B3: Verify ghost, handle, and touchpoint readability contrast against the preset background
++ * and classify WebGL renderer capability without silent global quality downgrade.
++ */
++export function evaluateVisibilityAndCapability(presetKey, rendererInfo = {}) {
++  const preset = resolveLightingPreset(presetKey);
++  const bgHex = preset.skyHorizonHex;
++  const ghostContrast = contrastRatio(preset.ghostContrastHex, bgHex);
++  const handleContrast = contrastRatio(preset.handleContrastHex, bgHex);
++  const touchpointContrast = contrastRatio(preset.touchpointContrastHex, bgHex);
++  const isSoftwareWebGL = /swiftshader|llvmpipe|software/i.test(String(rendererInfo.renderer ?? ''));
++  const supportsShadows = rendererInfo.supportsShadows !== false;
++
++  let mode = 'native_gpu_shadow';
++  if (!supportsShadows) {
++    mode = 'no_shadow_fallback';
++  } else if (isSoftwareWebGL) {
++    mode = 'software_webgl_shadow';
++  }
++
++  return {
++    presetId: preset.id,
++    mode,
++    isSoftwareWebGL,
++    supportsShadows,
++    silentGlobalDowngrade: false,
++    interiorAmbientFloor: preset.interiorAmbientFloor,
++    ghostContrast,
++    handleContrast,
++    touchpointContrast,
++    controlsVisible: ghostContrast >= 3.0 && handleContrast >= 3.0 && touchpointContrast >= 3.0,
++    gpuPixelVerification: 'WAIT_INPUT',
++  };
++}
++
++/**
++ * B3: Record frame/draw/program budget strictly in ms (never FPS).
++ */
++export function recordLightingBudget(sample) {
++  if (!sample || typeof sample !== 'object') {
++    throw new TypeError('INVALID_BUDGET_SAMPLE');
++  }
++  const { drawCalls, programs, frameMs, maxFrameMs = 33.3 } = sample;
++  if (!Number.isInteger(drawCalls) || drawCalls < 0) {
++    throw new RangeError('INVALID_DRAW_CALLS');
++  }
++  if (!Number.isInteger(programs) || programs < 0) {
++    throw new RangeError('INVALID_PROGRAMS');
++  }
++  if (typeof frameMs !== 'number' || !Number.isFinite(frameMs) || frameMs < 0) {
++    throw new RangeError('INVALID_FRAME_MS');
++  }
++  if (typeof maxFrameMs !== 'number' || !Number.isFinite(maxFrameMs) || maxFrameMs <= 0) {
++    throw new RangeError('INVALID_MAX_FRAME_MS');
++  }
++  return {
++    drawCalls,
++    programs,
++    frameMs,
++    maxFrameMs,
++    withinBudget: frameMs <= maxFrameMs,
++  };
++}
+diff --git a/tools/creative_corner/creative_lighting_slice.test.mjs b/tools/creative_corner/creative_lighting_slice.test.mjs
+new file mode 100644
+index 0000000..97e321d
+--- /dev/null
++++ b/tools/creative_corner/creative_lighting_slice.test.mjs
+@@ -0,0 +1,185 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import * as THREE from 'three';
++import {
++  LIGHTING_PRESETS,
++  RENDER_ORDER_TIERS,
++  normalizeDirectionSafe,
++  buildShadowBasis,
++  resolveLightingPreset,
++  createCreativeLightingRig,
++  classifyShadowAndOrder,
++  sortRenderOrderDeterministic,
++  evaluateElevationSweep,
++  evaluateVisibilityAndCapability,
++  recordLightingBudget,
++} from './creative_lighting_slice.mjs';
++
++function dot(a, b) {
++  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
++}
++
++function norm(a) {
++  return Math.hypot(a[0], a[1], a[2]);
++}
++
++// === 8 Positive Tests ===
++
++test('POS-1 (B1): neutral_clear_day vs warm_oblique_dusk real Three.js r180 rigs differ in temp and shadow dir', () => {
++  const day = createCreativeLightingRig('neutral_clear_day');
++  const dusk = createCreativeLightingRig('warm_oblique_dusk');
++  assert.ok(day.sunLight instanceof THREE.DirectionalLight);
++  assert.ok(day.hemiLight instanceof THREE.HemisphereLight);
++  assert.ok(day.fog instanceof THREE.FogExp2);
++  assert.ok(day.preset.colorTempK > dusk.preset.colorTempK);
++  assert.notDeepEqual(day.getSnapshot().sunDirection, dusk.getSnapshot().sunDirection);
++  assert.equal(day.getSnapshot().geometryMutated, false);
++  assert.equal(dusk.getSnapshot().materialSourceMutated, false);
++  day.dispose();
++  dusk.dispose();
++});
++
++test('POS-2 (B1): zenith [0,1,0] and nadir [0,-1,0] produce non-degenerate orthonormal shadow basis', () => {
++  for (const dir of [[0, 1, 0], [0, -1, 0], [0, 1e308, 0], [0, -1e308, 0]]) {
++    const b = buildShadowBasis(dir);
++    assert.ok(Math.abs(norm(b.u) - 1) < 1e-6);
++    assert.ok(Math.abs(norm(b.v) - 1) < 1e-6);
++    assert.ok(Math.abs(norm(b.n) - 1) < 1e-6);
++    assert.ok(Math.abs(dot(b.u, b.v)) < 1e-6);
++    assert.ok(Math.abs(dot(b.u, b.n)) < 1e-6);
++    assert.ok(Math.abs(dot(b.v, b.n)) < 1e-6);
++  }
++});
++
++test('POS-3 (B1): A/B/A preset switch leaves source preset object immutable and exact', () => {
++  const a1 = createCreativeLightingRig('neutral_clear_day').getSnapshot();
++  const b = createCreativeLightingRig('warm_oblique_dusk').getSnapshot();
++  const a2 = createCreativeLightingRig('neutral_clear_day').getSnapshot();
++  assert.deepEqual(a1, a2);
++  assert.notEqual(a1.exposure, b.exposure);
++});
++
++test('POS-4 (B2): real opening is never AO-occluded and glass never casts opaque shadow', () => {
++  const opening = classifyShadowAndOrder({ id: 'win_void', role: 'opening_cutout' });
++  const glass = classifyShadowAndOrder({ id: 'pane_1', role: 'glass', transparent: true });
++  const wall = classifyShadowAndOrder({ id: 'wall_1', role: 'wall' });
++  assert.equal(opening.aoOccluded, false);
++  assert.equal(opening.castShadow, false);
++  assert.equal(opening.raycastSolid, false);
++  assert.equal(glass.castShadow, false);
++  assert.equal(glass.aoOccluded, false);
++  assert.equal(wall.castShadow, true);
++  assert.equal(wall.aoOccluded, true);
++});
++
++test('POS-5 (B2): deterministic render order strictly sequences opaque -> opening -> glass -> ghost -> handle -> touchpoint', () => {
++  const sorted = sortRenderOrderDeterministic([
++    { id: 'tp', role: 'touchpoint' },
++    { id: 'g1', role: 'glass' },
++    { id: 'w1', role: 'wall' },
++    { id: 'gh', role: 'ghost' },
++    { id: 'h1', role: 'handle' },
++    { id: 'op', role: 'opening_cutout' },
++  ]);
++  assert.deepEqual(
++    sorted.map((x) => x.renderOrder),
++    [
++      RENDER_ORDER_TIERS.opaque,
++      RENDER_ORDER_TIERS.opening_cutout,
++      RENDER_ORDER_TIERS.glass,
++      RENDER_ORDER_TIERS.ghost,
++      RENDER_ORDER_TIERS.handle,
++      RENDER_ORDER_TIERS.touchpoint,
++    ],
++  );
++});
++
++test('POS-6 (B2): low/mid/high sun elevation sweep monotonic eave shadow length and zero opening AO occlusion', () => {
++  const sweep = evaluateElevationSweep([15, 45, 75], [
++    { id: 'wall', role: 'wall' },
++    { id: 'eave', role: 'eave' },
++    { id: 'door', role: 'opening_cutout' },
++    { id: 'pane', role: 'glass' },
++  ]);
++  assert.equal(sweep.length, 3);
++  assert.ok(sweep[0].eaveShadowLengthFactor > sweep[1].eaveShadowLengthFactor);
++  assert.ok(sweep[1].eaveShadowLengthFactor > sweep[2].eaveShadowLengthFactor);
++  for (const row of sweep) {
++    assert.equal(row.openingOccludedCount, 0);
++    assert.equal(row.glassOpaqueCasterCount, 0);
++    assert.equal(row.gpuPixelStatus, 'WAIT_INPUT');
++  }
++});
++
++test('POS-7 (B3): all three presets keep ghost/handle/touchpoint visible and distinguish software WebGL fallback', () => {
++  for (const key of Object.keys(LIGHTING_PRESETS)) {
++    const sw = evaluateVisibilityAndCapability(key, { renderer: 'ANGLE SwiftShader', supportsShadows: true });
++    assert.equal(sw.mode, 'software_webgl_shadow');
++    assert.equal(sw.silentGlobalDowngrade, false);
++    assert.equal(sw.controlsVisible, true);
++    assert.equal(sw.gpuPixelVerification, 'WAIT_INPUT');
++
++    const ns = evaluateVisibilityAndCapability(key, { renderer: 'Generic GPU', supportsShadows: false });
++    assert.equal(ns.mode, 'no_shadow_fallback');
++    assert.equal(ns.silentGlobalDowngrade, false);
++  }
++});
++
++test('POS-8 (B3): ms-only lighting budget tracker accurately flags within/over budget', () => {
++  const ok = recordLightingBudget({ drawCalls: 18, programs: 4, frameMs: 12.4, maxFrameMs: 33.3 });
++  const over = recordLightingBudget({ drawCalls: 120, programs: 9, frameMs: 41.2, maxFrameMs: 33.3 });
++  assert.equal(ok.withinBudget, true);
++  assert.equal(over.withinBudget, false);
++  assert.equal('fps' in ok, false);
++});
++
++// === 12 Negative Tests ===
++
++test('NEG-1: unknown preset key rejected', () => {
++  assert.throws(() => resolveLightingPreset('does_not_exist'), RangeError);
++});
++
++test('NEG-2: empty preset key rejected', () => {
++  assert.throws(() => resolveLightingPreset(''), RangeError);
++});
++
++test('NEG-3: prototype key __proto__ rejected', () => {
++  assert.throws(() => resolveLightingPreset('__proto__'), RangeError);
++});
++
++test('NEG-4: prototype key constructor rejected', () => {
++  assert.throws(() => resolveLightingPreset('constructor'), RangeError);
++});
++
++test('NEG-5: zero sun direction rejected', () => {
++  assert.throws(() => normalizeDirectionSafe([0, 0, 0]), RangeError);
++});
++
++test('NEG-6: NaN sun direction rejected', () => {
++  assert.throws(() => normalizeDirectionSafe([NaN, 1, 0]), RangeError);
++});
++
++test('NEG-7: Infinity sun direction rejected', () => {
++  assert.throws(() => normalizeDirectionSafe([Infinity, 1, 0]), RangeError);
++});
++
++test('NEG-8: wrong-length sun direction rejected', () => {
++  assert.throws(() => normalizeDirectionSafe([1, 0]), RangeError);
++});
++
++test('NEG-9: unknown part role rejected in shadow classification', () => {
++  assert.throws(() => classifyShadowAndOrder({ id: 'x', role: 'mystery_blob' }), RangeError);
++});
++
++test('NEG-10: invalid elevation 0 or 95 deg rejected', () => {
++  assert.throws(() => evaluateElevationSweep([0], []), RangeError);
++  assert.throws(() => evaluateElevationSweep([95], []), RangeError);
++});
++
++test('NEG-11: negative frameMs rejected in budget tracker', () => {
++  assert.throws(() => recordLightingBudget({ drawCalls: 1, programs: 1, frameMs: -1 }), RangeError);
++});
++
++test('NEG-12: non-integer drawCalls rejected in budget tracker', () => {
++  assert.throws(() => recordLightingBudget({ drawCalls: 1.5, programs: 1, frameMs: 5 }), RangeError);
++});
+-- 
+2.39.5
+

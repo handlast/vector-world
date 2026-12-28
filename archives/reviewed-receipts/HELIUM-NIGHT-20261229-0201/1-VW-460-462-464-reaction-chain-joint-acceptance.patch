@@ -1,0 +1,658 @@
+From 68af29a421cda40a6ad1c438800fb7d1eda87683 Mon Sep 17 00:00:00 2001
+From: Builder <builder@local>
+Date: Mon, 28 Dec 2026 13:01:45 +0000
+Subject: [PATCH] VW-460/462/464: add reaction-chain recompute, A/B/A & joint
+ A-F acceptance
+
+---
+ .../reactionChainAcceptance.mjs               | 213 +++++++++++++++++
+ .../test_vw460_joint_abcdef.mjs               | 193 ++++++++++++++++
+ .../test_vw460_reaction_chain.mjs             | 216 ++++++++++++++++++
+ 3 files changed, 622 insertions(+)
+ create mode 100644 research/vw_460_reaction_chain/reactionChainAcceptance.mjs
+ create mode 100644 research/vw_460_reaction_chain/test_vw460_joint_abcdef.mjs
+ create mode 100644 research/vw_460_reaction_chain/test_vw460_reaction_chain.mjs
+
+diff --git a/research/vw_460_reaction_chain/reactionChainAcceptance.mjs b/research/vw_460_reaction_chain/reactionChainAcceptance.mjs
+new file mode 100644
+index 0000000..99ca807
+--- /dev/null
++++ b/research/vw_460_reaction_chain/reactionChainAcceptance.mjs
+@@ -0,0 +1,213 @@
++// VW-460/462/464: Local reaction-chain recompute & manual-edit preservation acceptance.
++// Integrates live modules from A (VW-174), B (VW-175), C (VW-637/638), D (VW-177/653),
++// and E (VW-473..480) over a single authoritative ManualPartTransactionPort.
++// Guarantees: idempotent re-apply, undo & independent A2 recovery, explicit ambiguity
++// refusal (no auto-picking symmetric candidates), manual edit preservation, and
++// cross-host/stale/retired negative guards.
++import crypto from 'node:crypto';
++import { collectLocalAdjacencyCandidates } from '../vw_174_contextual/relationEntry.mjs';
++import { classifyWallJoint, applyWallJointSuggestion } from '../vw_175_joint/wallCornerJointReaction.mjs';
++import { computePathWallOpeningIntervals } from '../vw_177_path_opening/pathWallOpeningIntervals.mjs';
++import { suggestConvexRoofFromWalls, verifyRoofGeometry } from '../vw_473_roof_suggestion/convexRoofSuggestion.mjs';
++
++function quantizePartSignature(rec) {
++  const p = rec.part;
++  const q = (v) => Math.round(v * 1e5);
++  return {
++    id: rec.id,
++    sourceId: rec.sourceId,
++    role: p.role,
++    color: p.color,
++    uvAnchor: p.uvAnchor ?? 'world',
++    origin: p.origin.map(q),
++    z: p.z.map(q),
++    yaw: q(p.yaw ?? 0),
++    poly: p.poly.map(([u, v]) => [q(u), q(v)]),
++  };
++}
++
++export function computeBoardGeometryFingerprint(board) {
++  if (!board || typeof board.list !== 'function') throw new Error('INVALID_BOARD_PORT');
++  const sigs = board.list().map(quantizePartSignature).sort((a, b) => a.id.localeCompare(b.id));
++  return crypto.createHash('sha256').update(JSON.stringify(sigs)).digest('hex');
++}
++
++export function computePartSignature(rec) {
++  return JSON.stringify(quantizePartSignature(rec));
++}
++
++/**
++ * Evaluate contextual reaction suggestions (A, B, D, E) for a local scope without mutating
++ * the board. Distinguishes affected vs untouched neighbor IDs.
++ */
++export function evaluateLocalReactionScope(board, scopeSpec = {}) {
++  if (!board || typeof board.list !== 'function') throw new Error('INVALID_BOARD_PORT');
++  const { wallPair, pathHostId, pathSpec, roofWallIds, roofSlope = 0.5 } = scopeSpec;
++  if (scopeSpec.hostScope !== undefined && scopeSpec.hostScope !== board.hostScope) {
++    throw new Error(`CROSS_HOST_SCOPE:got=${String(scopeSpec.hostScope)} expected=${board.hostScope}`);
++  }
++  const affected = new Set();
++  const adj = collectLocalAdjacencyCandidates(board, { maxGapM: scopeSpec.maxGapM ?? 0.6, mode: 'player' });
++
++  let joint = null;
++  if (Array.isArray(wallPair) && wallPair.length === 2) {
++    const recA = board.get(wallPair[0]);
++    const recB = board.get(wallPair[1]);
++    joint = classifyWallJoint(recA, recB);
++    affected.add(recA.id);
++    affected.add(recB.id);
++  }
++
++  let opening = null;
++  if (pathHostId && pathSpec) {
++    opening = computePathWallOpeningIntervals(board, pathHostId, pathSpec);
++    affected.add(pathHostId);
++  }
++
++  let roof = null;
++  let roofVerification = null;
++  if (Array.isArray(roofWallIds) && roofWallIds.length > 0) {
++    roof = suggestConvexRoofFromWalls(board, roofWallIds, { slope: roofSlope });
++    if (roof.status === 'OK') roofVerification = verifyRoofGeometry(roof);
++    for (const id of roofWallIds) affected.add(id);
++  }
++
++  const allIds = board.list().map((r) => r.id);
++  const untouchedIds = allIds.filter((id) => !affected.has(id)).sort();
++
++  return Object.freeze({
++    hostScope: board.hostScope,
++    revision: board.revision,
++    fingerprint: computeBoardGeometryFingerprint(board),
++    affectedIds: Object.freeze([...affected].sort()),
++    untouchedIds: Object.freeze(untouchedIds),
++    adjacency: adj,
++    joint,
++    opening,
++    roof,
++    roofVerification,
++  });
++}
++
++/**
++ * Reject ambiguous symmetric multi-candidate selections (VW-462).
++ * Only commits when the caller explicitly selects one exact candidate ID.
++ */
++export function resolveAmbiguousCandidate(candidates, selectedId = null) {
++  if (!Array.isArray(candidates)) throw new Error('INVALID_CANDIDATES');
++  if (candidates.length === 0) throw new Error('NO_CANDIDATES');
++  if (candidates.length === 1) {
++    const only = candidates[0];
++    if (selectedId !== null && selectedId !== only.id) {
++      throw new Error(`UNKNOWN_CANDIDATE:${selectedId}`);
++    }
++    return Object.freeze({ status: 'RESOLVED_UNIQUE', candidate: only });
++  }
++  if (!selectedId) {
++    return Object.freeze({
++      status: 'AMBIGUOUS_PENDING',
++      reason: 'MULTIPLE_CANDIDATES_REQUIRE_EXPLICIT_SELECTION',
++      candidateIds: Object.freeze(candidates.map((c) => c.id)),
++    });
++  }
++  const match = candidates.find((c) => c.id === selectedId);
++  if (!match) throw new Error(`UNKNOWN_CANDIDATE:${selectedId}`);
++  return Object.freeze({ status: 'RESOLVED_EXPLICIT', candidate: match });
++}
++
++/**
++ * Idempotently apply a wall-joint reaction keyed by `opKey`.
++ * Re-applying the same `opKey` with unchanged inputs returns `idempotentNoop: true`
++ * without creating duplicate joint parts or advancing board revision.
++ */
++export class IdempotentReactionRunner {
++  #applied = new Map();
++  #hostScope;
++
++  constructor(hostScope = 'manual') {
++    if (typeof hostScope !== 'string' || !hostScope.trim()) throw new Error('INVALID_HOST_SCOPE');
++    this.#hostScope = hostScope;
++  }
++
++  get hostScope() { return this.#hostScope; }
++  get appliedCount() { return this.#applied.size; }
++
++  applyJointOnce(board, opKey, suggestion, jointPartId, opts = {}) {
++    if (!board || board.hostScope !== this.#hostScope) {
++      throw new Error(`CROSS_HOST_RUNNER:board=${String(board?.hostScope)} runner=${this.#hostScope}`);
++    }
++    if (typeof opKey !== 'string' || !opKey.trim()) throw new Error('INVALID_OP_KEY');
++    if (this.#applied.has(opKey)) {
++      const prev = this.#applied.get(opKey);
++      if (board.has(prev.jointPartId)) {
++        return Object.freeze({
++          applied: false,
++          idempotentNoop: true,
++          opKey,
++          jointPartId: prev.jointPartId,
++          revision: board.revision,
++        });
++      }
++      // If previously undone/removed, require explicit new opKey rather than silent replay
++      throw new Error(`RETIRED_OR_UNDONE_OP_KEY:${opKey}`);
++    }
++    if (!suggestion || suggestion.suggested !== true) throw new Error('NOT_A_VALID_JOINT_SUGGESTION');
++    const neighborsBefore = new Map();
++    for (const r of board.list()) neighborsBefore.set(r.id, computePartSignature(r));
++
++    applyWallJointSuggestion(board, suggestion, jointPartId, opts);
++
++    for (const [id, sig] of neighborsBefore.entries()) {
++      if (computePartSignature(board.get(id)) !== sig) {
++        throw new Error(`UNEXPECTED_NEIGHBOR_MUTATION:${id}`);
++      }
++    }
++
++    const entry = Object.freeze({ opKey, jointPartId, atRevision: board.revision });
++    this.#applied.set(opKey, entry);
++    return Object.freeze({
++      applied: true,
++      idempotentNoop: false,
++      opKey,
++      jointPartId,
++      revision: board.revision,
++    });
++  }
++}
++
++/**
++ * Independent A1 -> B -> A2 check (VW-464).
++ * Requires `buildA1`, `applyB`, `buildA2` callbacks producing real independent board instances.
++ * Rejects reusing the same board instance for A1 and A2 (no copy-and-resign!).
++ */
++export function verifyIndependentABA({ buildA1, applyB, buildA2 }) {
++  if (typeof buildA1 !== 'function' || typeof applyB !== 'function' || typeof buildA2 !== 'function') {
++    throw new Error('INVALID_ABA_CALLBACKS');
++  }
++  const boardA1 = buildA1();
++  const fpA1 = computeBoardGeometryFingerprint(boardA1);
++  const revA1 = boardA1.revision;
++
++  const boardB = buildA1();
++  if (boardB === boardA1) throw new Error('ABA_SHARED_INSTANCE_FORBIDDEN:B');
++  applyB(boardB);
++  const fpB = computeBoardGeometryFingerprint(boardB);
++  if (fpB === fpA1) throw new Error('ABA_B_DID_NOT_MUTATE_GEOMETRY');
++
++  const boardA2 = buildA2();
++  if (boardA2 === boardA1 || boardA2 === boardB) {
++    throw new Error('ABA_SHARED_INSTANCE_FORBIDDEN:A2');
++  }
++  const fpA2 = computeBoardGeometryFingerprint(boardA2);
++  if (fpA2 !== fpA1) {
++    throw new Error(`ABA_RECOVERY_MISMATCH:A1=${fpA1} A2=${fpA2}`);
++  }
++  return Object.freeze({
++    ok: true,
++    revA1,
++    fpA1,
++    fpB,
++    fpA2,
++    independentInstances: true,
++  });
++}
+diff --git a/research/vw_460_reaction_chain/test_vw460_joint_abcdef.mjs b/research/vw_460_reaction_chain/test_vw460_joint_abcdef.mjs
+new file mode 100644
+index 0000000..113151b
+--- /dev/null
++++ b/research/vw_460_reaction_chain/test_vw460_joint_abcdef.mjs
+@@ -0,0 +1,193 @@
++// Joint A+B+C+D+E+F integration suite (>=6 positive + >=8 negative)
++// Runs on real ManualPartTransactionPort + vendored Three.js r180 loader.
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { REVISION } from 'three';
++import { ManualPartTransactionPort } from '../vw_636/manualPartTransaction.mjs';
++import { collectLocalAdjacencyCandidates } from '../vw_174_contextual/relationEntry.mjs';
++import { classifyWallJoint } from '../vw_175_joint/wallCornerJointReaction.mjs';
++import { PersistentLinkStore, ATOMIC_GROUP_STATUS } from '../vw_637_persistent_link/persistentLinkStore.mjs';
++import { computePathWallOpeningIntervals, ARCH_COMPILER_STATUS } from '../vw_177_path_opening/pathWallOpeningIntervals.mjs';
++import { suggestConvexRoofFromWalls, verifyRoofGeometry } from '../vw_473_roof_suggestion/convexRoofSuggestion.mjs';
++import {
++  computeBoardGeometryFingerprint,
++  evaluateLocalReactionScope,
++  IdempotentReactionRunner,
++  verifyIndependentABA,
++} from './reactionChainAcceptance.mjs';
++
++const t0 = performance.now();
++const results = [];
++
++function runCase(kind, id, fn) {
++  const s = performance.now();
++  fn();
++  results.push({ kind, id, pass: true, ms: Number((performance.now() - s).toFixed(3)) });
++}
++
++function makeFullScene() {
++  const b = new ManualPartTransactionPort('manual');
++  b.create({ id: 'manual/ws', role: 'concrete', color: 0xc2b280, widthM: 6, depthM: 0.3, height: 3.2, baseY: 0, origin: [0, -6], yawRad: 0, uvAnchor: 'local' });
++  b.create({ id: 'manual/we', role: 'concrete', color: 0xc2b280, widthM: 12, depthM: 0.3, height: 3.2, baseY: 0, origin: [3, 0], yawRad: Math.PI / 2, uvAnchor: 'local' });
++  b.create({ id: 'manual/wn', role: 'concrete', color: 0xc2b280, widthM: 6, depthM: 0.3, height: 3.2, baseY: 0, origin: [0, 6], yawRad: 0, uvAnchor: 'local' });
++  b.create({ id: 'manual/ww', role: 'concrete', color: 0xc2b280, widthM: 12, depthM: 0.3, height: 3.2, baseY: 0, origin: [-3, 0], yawRad: Math.PI / 2, uvAnchor: 'local' });
++  b.create({ id: 'manual/shed', role: 'concrete', color: 0x557799, widthM: 3, depthM: 0.25, height: 2.6, baseY: 0, origin: [14, 0], yawRad: 0, uvAnchor: 'local' });
++  return b;
++}
++
++// --- 6 JOINT POSITIVE CASES ---
++runCase('POS', 'J-P1-full-a-b-c-d-e-f-pipeline', () => {
++  assert.equal(String(REVISION), '180');
++  const b = makeFullScene();
++  const adj = collectLocalAdjacencyCandidates(b, { maxGapM: 0.6 });
++  assert.ok(adj.candidates.length >= 4);
++  const joint = classifyWallJoint(b.get('manual/ws'), b.get('manual/we'));
++  assert.equal(joint.kind, 'corner');
++  const store = new PersistentLinkStore('manual');
++  const link = store.bind(b, { linkId: 'lnk-se', sourceId: 'manual/ws', targetId: 'manual/we', confirmed: true });
++  assert.equal(link.atomicGroupStatus, ATOMIC_GROUP_STATUS);
++  const open = computePathWallOpeningIntervals(b, 'manual/ws', { points: [[0, -8], [0, -4]], widthM: 1.2 });
++  assert.equal(open.suggestions.length, 1);
++  const roof = suggestConvexRoofFromWalls(b, ['manual/ws', 'manual/we', 'manual/wn', 'manual/ww'], { slope: 0.5 });
++  assert.equal(roof.ridgeKind, 'longitudinal_ridge_z');
++  assert.equal(verifyRoofGeometry(roof).valid, true);
++  const runner = new IdempotentReactionRunner('manual');
++  assert.equal(runner.applyJointOnce(b, 'j-se', joint, 'manual/post_se').applied, true);
++  assert.equal(runner.applyJointOnce(b, 'j-se', joint, 'manual/post_se').idempotentNoop, true);
++});
++
++runCase('POS', 'J-P2-linked-move-refreshes-opening-and-roof-cleanly', () => {
++  const b = makeFullScene();
++  const store = new PersistentLinkStore('manual');
++  store.bind(b, { linkId: 'lnk-ns', sourceId: 'manual/ws', targetId: 'manual/wn', relationType: 'aligned_span', confirmed: true });
++  const r1 = store.applyLinkedMove(b, 'lnk-ns', { dxM: 0, dzM: 0.5 });
++  assert.equal(r1.applied, true);
++  const scope = evaluateLocalReactionScope(b, {
++    pathHostId: 'manual/ws',
++    pathSpec: { points: [[0, -8], [0, -3]], widthM: 1.2 },
++  });
++  assert.equal(scope.opening.hostVersion, b.get('manual/ws').version);
++  assert.ok(scope.opening.hostVersion > 1);
++});
++
++runCase('POS', 'J-P3-unlink-isolates-neighbor-after-joint', () => {
++  const b = makeFullScene();
++  const store = new PersistentLinkStore('manual');
++  store.bind(b, { linkId: 'lnk-se', sourceId: 'manual/ws', targetId: 'manual/we', confirmed: true });
++  store.unlink(b, 'lnk-se');
++  b.move('manual/ws', { dxM: 0.5, dzM: 0 });
++  assert.deepEqual(b.get('manual/we').part.origin, [3, 0]);
++});
++
++runCase('POS', 'J-P4-independent-aba-on-full-room', () => {
++  const res = verifyIndependentABA({
++    buildA1: () => makeFullScene(),
++    applyB: (b) => {
++      const store = new PersistentLinkStore('manual');
++      store.bind(b, { linkId: 'lnk-shed', sourceId: 'manual/ws', targetId: 'manual/shed', confirmed: true });
++      store.applyLinkedMove(b, 'lnk-shed', { dxM: 1, dzM: 0 });
++    },
++    buildA2: () => makeFullScene(),
++  });
++  assert.equal(res.ok, true);
++  assert.equal(res.fpA1, res.fpA2);
++});
++
++runCase('POS', 'J-P5-real-three-bake-after-joint-commit', () => {
++  const b = makeFullScene();
++  const joint = classifyWallJoint(b.get('manual/ws'), b.get('manual/we'));
++  new IdempotentReactionRunner('manual').applyJointOnce(b, 'j-bake', joint, 'manual/post_se');
++  const baked = b.bake();
++  assert.ok(baked.geometry.attributes.position.count > 0);
++  assert.ok(baked.geometry.attributes.normal.count > 0);
++});
++
++runCase('POS', 'J-P6-slope-recompute-leaves-walls-and-links-intact', () => {
++  const b = makeFullScene();
++  const store = new PersistentLinkStore('manual');
++  store.bind(b, { linkId: 'lnk-ew', sourceId: 'manual/we', targetId: 'manual/ww', relationType: 'aligned_span', confirmed: true });
++  const fp0 = computeBoardGeometryFingerprint(b);
++  const r05 = suggestConvexRoofFromWalls(b, ['manual/ws', 'manual/we', 'manual/wn', 'manual/ww'], { slope: 0.5 });
++  const r08 = suggestConvexRoofFromWalls(b, ['manual/ws', 'manual/we', 'manual/wn', 'manual/ww'], { slope: 0.8 });
++  assert.notEqual(r05.state_hash, r08.state_hash);
++  assert.equal(computeBoardGeometryFingerprint(b), fp0);
++  assert.equal(store.size, 1);
++});
++
++// --- 8 JOINT NEGATIVE CASES ---
++runCase('NEG', 'J-N1-arch-opening-wait-input-in-joint-flow', () => {
++  const b = makeFullScene();
++  const out = computePathWallOpeningIntervals(b, 'manual/ws', { points: [[0, -8], [0, -4]], kind: 'arch' });
++  assert.equal(out.status, 'WAIT_INPUT');
++  assert.equal(out.detail, ARCH_COMPILER_STATUS);
++});
++
++runCase('NEG', 'J-N2-concave-roof-wait-input-does-not-corrupt-board', () => {
++  const b = makeFullScene();
++  const fp0 = computeBoardGeometryFingerprint(b);
++  const out = suggestConvexRoofFromWalls(b, ['manual/ws', 'manual/we', 'manual/wn']);
++  assert.equal(out.status, 'WAIT_INPUT');
++  assert.equal(computeBoardGeometryFingerprint(b), fp0);
++});
++
++runCase('NEG', 'J-N3-non-binding-adj-cannot-be-linked-directly', () => {
++  const b = makeFullScene();
++  const adj = collectLocalAdjacencyCandidates(b);
++  const store = new PersistentLinkStore('manual');
++  assert.throws(() => store.bind(b, {
++    ...adj.candidates[0], linkId: 'bad', sourceId: adj.candidates[0].aId, targetId: adj.candidates[0].bId,
++  }), /NON_BINDING_SUGGESTION_REJECTED/);
++});
++
++runCase('NEG', 'J-N4-linked-resize-rollback-preserves-board-and-roof-validity', () => {
++  const b = makeFullScene();
++  const store = new PersistentLinkStore('manual');
++  store.bind(b, { linkId: 'l-rb', sourceId: 'manual/ws', targetId: 'manual/shed', confirmed: true });
++  const fp0 = computeBoardGeometryFingerprint(b);
++  assert.throws(() => store.applyLinkedResize(b, 'l-rb', { axis: 'y', deltaM: -3.0, anchor: 'min' }), /LINKED_RESIZE_ROLLED_BACK/);
++  assert.equal(computeBoardGeometryFingerprint(b), fp0);
++  const roof = suggestConvexRoofFromWalls(b, ['manual/ws', 'manual/we', 'manual/wn', 'manual/ww']);
++  assert.equal(verifyRoofGeometry(roof).valid, true);
++});
++
++runCase('NEG', 'J-N5-stale-opening-after-wall-move', () => {
++  const b = makeFullScene();
++  b.move('manual/ws', { dxM: 0.3, dzM: 0 });
++  assert.throws(() => computePathWallOpeningIntervals(b, 'manual/ws', { points: [[0, -8], [0, -4]] }, { expectedVersion: 1 }), /STALE_VERSION/);
++});
++
++runCase('NEG', 'J-N6-roof-becomes-wait-input-after-single-wall-height-edit', () => {
++  const b = makeFullScene();
++  b.resize('manual/wn', { axis: 'y', deltaM: 0.8, anchor: 'min' });
++  const roof = suggestConvexRoofFromWalls(b, ['manual/ws', 'manual/we', 'manual/wn', 'manual/ww']);
++  assert.equal(roof.status, 'WAIT_INPUT');
++  assert.equal(roof.reason, 'NON_COPLANAR_WALL_TOPS');
++});
++
++runCase('NEG', 'J-N7-cross-host-link-and-runner-blocked', () => {
++  const b1 = makeFullScene();
++  const b2 = new ManualPartTransactionPort('isolated');
++  const store = new PersistentLinkStore('isolated');
++  assert.throws(() => store.bind(b1, { linkId: 'x', sourceId: 'manual/ws', targetId: 'manual/we', confirmed: true }), /CROSS_HOST_LINK_STORE/);
++  assert.equal(b2.list().length, 0);
++});
++
++runCase('NEG', 'J-N8-deleted-host-blocks-joint-opening-and-link', () => {
++  const b = makeFullScene();
++  const store = new PersistentLinkStore('manual');
++  store.bind(b, { linkId: 'l-del', sourceId: 'manual/ws', targetId: 'manual/we', confirmed: true });
++  b.remove('manual/ws');
++  assert.throws(() => store.applyLinkedMove(b, 'l-del', { dxM: 1, dzM: 0 }), /RETIRED_SOURCE/);
++  assert.throws(() => computePathWallOpeningIntervals(b, 'manual/ws', { points: [[0, -8], [0, -4]] }), /RETIRED_INSTANCE_ID/);
++});
++
++const pos = results.filter((r) => r.kind === 'POS').length;
++const neg = results.filter((r) => r.kind === 'NEG').length;
++console.log(JSON.stringify({
++  suite: 'JOINT-ABCDEF',
++  threeRevision: String(REVISION),
++  pass: results.length,
++  pos,
++  neg,
++  totalMs: Number((performance.now() - t0).toFixed(3)),
++}));
+diff --git a/research/vw_460_reaction_chain/test_vw460_reaction_chain.mjs b/research/vw_460_reaction_chain/test_vw460_reaction_chain.mjs
+new file mode 100644
+index 0000000..c15c226
+--- /dev/null
++++ b/research/vw_460_reaction_chain/test_vw460_reaction_chain.mjs
+@@ -0,0 +1,216 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { ManualPartTransactionPort } from '../vw_636/manualPartTransaction.mjs';
++import { classifyWallJoint } from '../vw_175_joint/wallCornerJointReaction.mjs';
++import {
++  computeBoardGeometryFingerprint,
++  computePartSignature,
++  evaluateLocalReactionScope,
++  resolveAmbiguousCandidate,
++  IdempotentReactionRunner,
++  verifyIndependentABA,
++} from './reactionChainAcceptance.mjs';
++
++const t0 = performance.now();
++const results = [];
++
++function runCase(kind, id, fn) {
++  const s = performance.now();
++  fn();
++  results.push({ kind, id, pass: true, ms: Number((performance.now() - s).toFixed(3)) });
++}
++
++function makeRoomBoard(scope = 'manual') {
++  const b = new ManualPartTransactionPort(scope);
++  b.create({ id: `${scope}/ws`, role: 'concrete', color: 0xc2b280, widthM: 6, depthM: 0.3, height: 3.2, baseY: 0, origin: [0, -3], yawRad: 0, uvAnchor: 'local' });
++  b.create({ id: `${scope}/we`, role: 'concrete', color: 0xc2b280, widthM: 6, depthM: 0.3, height: 3.2, baseY: 0, origin: [3, 0], yawRad: Math.PI / 2 });
++  b.create({ id: `${scope}/wn`, role: 'concrete', color: 0xc2b280, widthM: 6, depthM: 0.3, height: 3.2, baseY: 0, origin: [0, 3], yawRad: 0 });
++  b.create({ id: `${scope}/ww`, role: 'concrete', color: 0xc2b280, widthM: 6, depthM: 0.3, height: 3.2, baseY: 0, origin: [-3, 0], yawRad: Math.PI / 2 });
++  b.create({ id: `${scope}/freeWall`, role: 'concrete', color: 0x336699, widthM: 2, depthM: 0.25, height: 2.5, baseY: 0, origin: [12, 12], yawRad: 0, uvAnchor: 'local' });
++  return b;
++}
++
++// --- 8 POSITIVE CASES ---
++runCase('POS', 'F-P1-evaluate-local-scope-isolates-untouched', () => {
++  const b = makeRoomBoard();
++  const scope = evaluateLocalReactionScope(b, {
++    wallPair: ['manual/ws', 'manual/we'],
++    pathHostId: 'manual/ws',
++    pathSpec: { points: [[0, -5], [0, -1]], widthM: 1.2 },
++    roofWallIds: ['manual/ws', 'manual/we', 'manual/wn', 'manual/ww'],
++    roofSlope: 0.5,
++  });
++  assert.deepEqual(scope.untouchedIds, ['manual/freeWall']);
++  assert.equal(scope.joint.kind, 'corner');
++  assert.equal(scope.opening.suggestions.length, 1);
++  assert.equal(scope.roofVerification.valid, true);
++});
++
++runCase('POS', 'F-P2-idempotent-reapply-noop', () => {
++  const b = makeRoomBoard();
++  const runner = new IdempotentReactionRunner('manual');
++  const sug = classifyWallJoint(b.get(`${b.hostScope}/ws`), b.get(`${b.hostScope}/we`));
++  const r1 = runner.applyJointOnce(b, 'joint-se-1', sug, 'manual/j_se');
++  const revAfterFirst = b.revision;
++  const r2 = runner.applyJointOnce(b, 'joint-se-1', sug, 'manual/j_se_dup');
++  assert.equal(r1.applied, true);
++  assert.equal(r2.applied, false);
++  assert.equal(r2.idempotentNoop, true);
++  assert.equal(b.revision, revAfterFirst);
++  assert.equal(b.has('manual/j_se_dup'), false);
++});
++
++runCase('POS', 'F-P3-manual-edits-preserved-on-neighbor', () => {
++  const b = makeRoomBoard();
++  const freeBefore = computePartSignature(b.get('manual/freeWall'));
++  const wsBefore = b.get('manual/ws').part.uvAnchor;
++  const runner = new IdempotentReactionRunner('manual');
++  const sug = classifyWallJoint(b.get(`${b.hostScope}/ws`), b.get(`${b.hostScope}/we`));
++  runner.applyJointOnce(b, 'joint-se-pres', sug, 'manual/j_se');
++  assert.equal(computePartSignature(b.get('manual/freeWall')), freeBefore);
++  assert.equal(b.get('manual/ws').part.uvAnchor, wsBefore);
++});
++
++runCase('POS', 'F-P4-independent-aba-recovery', () => {
++  const res = verifyIndependentABA({
++    buildA1: () => makeRoomBoard(),
++    applyB: (b) => {
++      const sug = classifyWallJoint(b.get(`${b.hostScope}/ws`), b.get(`${b.hostScope}/we`));
++      new IdempotentReactionRunner('manual').applyJointOnce(b, 'j-b', sug, 'manual/j_se');
++    },
++    buildA2: () => makeRoomBoard(),
++  });
++  assert.equal(res.ok, true);
++  assert.equal(res.independentInstances, true);
++  assert.equal(res.fpA1, res.fpA2);
++  assert.notEqual(res.fpA1, res.fpB);
++});
++
++runCase('POS', 'F-P5-undo-restores-exact-a1-fingerprint', () => {
++  const b = makeRoomBoard();
++  const fp0 = computeBoardGeometryFingerprint(b);
++  const sug = classifyWallJoint(b.get(`${b.hostScope}/ws`), b.get(`${b.hostScope}/we`));
++  new IdempotentReactionRunner('manual').applyJointOnce(b, 'j-undo', sug, 'manual/j_se');
++  assert.notEqual(computeBoardGeometryFingerprint(b), fp0);
++  b.undo();
++  assert.equal(computeBoardGeometryFingerprint(b), fp0);
++});
++
++runCase('POS', 'F-P6-resolve-unique-candidate', () => {
++  const out = resolveAmbiguousCandidate([{ id: 'win_center' }]);
++  assert.equal(out.status, 'RESOLVED_UNIQUE');
++  assert.equal(out.candidate.id, 'win_center');
++});
++
++runCase('POS', 'F-P7-resolve-explicit-symmetric-candidate', () => {
++  const out = resolveAmbiguousCandidate([{ id: 'win_left' }, { id: 'win_right' }], 'win_right');
++  assert.equal(out.status, 'RESOLVED_EXPLICIT');
++  assert.equal(out.candidate.id, 'win_right');
++});
++
++runCase('POS', 'F-P8-fingerprint-changes-on-color-edit', () => {
++  const b = makeRoomBoard();
++  const fp1 = computeBoardGeometryFingerprint(b);
++  b.applyControlledEdit('manual/freeWall', {
++    op: 'paint',
++    transform: (part) => ({ ...part, color: 0xff0000 }),
++  });
++  const fp2 = computeBoardGeometryFingerprint(b);
++  assert.notEqual(fp1, fp2);
++});
++
++// --- 12 NEGATIVE CASES ---
++runCase('NEG', 'F-N1-ambiguous-candidates-stay-pending', () => {
++  const out = resolveAmbiguousCandidate([{ id: 'win_left' }, { id: 'win_right' }]);
++  assert.equal(out.status, 'AMBIGUOUS_PENDING');
++  assert.deepEqual(out.candidateIds, ['win_left', 'win_right']);
++});
++
++runCase('NEG', 'F-N2-unknown-candidate-selection-rejected', () => {
++  assert.throws(() => resolveAmbiguousCandidate([{ id: 'win_left' }, { id: 'win_right' }], 'win_ghost'), /UNKNOWN_CANDIDATE/);
++});
++
++runCase('NEG', 'F-N3-empty-candidates-rejected', () => {
++  assert.throws(() => resolveAmbiguousCandidate([]), /NO_CANDIDATES/);
++});
++
++runCase('NEG', 'F-N4-cross-host-scope-rejected', () => {
++  const b = makeRoomBoard('manual');
++  assert.throws(() => evaluateLocalReactionScope(b, { hostScope: 'foreign' }), /CROSS_HOST_SCOPE/);
++});
++
++runCase('NEG', 'F-N5-cross-host-runner-rejected', () => {
++  const b = makeRoomBoard('other');
++  const runner = new IdempotentReactionRunner('manual');
++  const sug = classifyWallJoint(b.get('other/ws'), b.get('other/we'));
++  assert.throws(() => runner.applyJointOnce(b, 'k1', sug, 'manual/j1'), /CROSS_HOST_RUNNER/);
++});
++
++runCase('NEG', 'F-N6-replaying-undone-op-key-rejected', () => {
++  const b = makeRoomBoard();
++  const runner = new IdempotentReactionRunner('manual');
++  const sug = classifyWallJoint(b.get(`${b.hostScope}/ws`), b.get(`${b.hostScope}/we`));
++  runner.applyJointOnce(b, 'k-undo', sug, 'manual/j1');
++  b.undo();
++  assert.throws(() => runner.applyJointOnce(b, 'k-undo', sug, 'manual/j1'), /RETIRED_OR_UNDONE_OP_KEY/);
++});
++
++runCase('NEG', 'F-N7-stale-joint-suggestion-rejected', () => {
++  const b = makeRoomBoard();
++  const sug = classifyWallJoint(b.get(`${b.hostScope}/ws`), b.get(`${b.hostScope}/we`));
++  b.move('manual/ws', { dxM: 0.2, dzM: 0 });
++  const runner = new IdempotentReactionRunner('manual');
++  assert.throws(() => runner.applyJointOnce(b, 'k-stale', sug, 'manual/j1'), /STALE_JOINT_SUGGESTION/);
++});
++
++runCase('NEG', 'F-N8-aba-rejects-shared-a1-a2-instance', () => {
++  const shared = makeRoomBoard();
++  assert.throws(() => verifyIndependentABA({
++    buildA1: () => shared,
++    applyB: (b) => { b.move('manual/freeWall', { dxM: 1, dzM: 0 }); },
++    buildA2: () => shared,
++  }), /ABA_SHARED_INSTANCE_FORBIDDEN/);
++});
++
++runCase('NEG', 'F-N9-aba-rejects-noop-b-mutation', () => {
++  assert.throws(() => verifyIndependentABA({
++    buildA1: () => makeRoomBoard(),
++    applyB: () => {},
++    buildA2: () => makeRoomBoard(),
++  }), /ABA_B_DID_NOT_MUTATE_GEOMETRY/);
++});
++
++runCase('NEG', 'F-N10-aba-rejects-drift-in-a2', () => {
++  assert.throws(() => verifyIndependentABA({
++    buildA1: () => makeRoomBoard(),
++    applyB: (b) => { b.move('manual/freeWall', { dxM: 2, dzM: 0 }); },
++    buildA2: () => {
++      const b = makeRoomBoard();
++      b.move('manual/freeWall', { dxM: 0.01, dzM: 0 });
++      return b;
++    },
++  }), /ABA_RECOVERY_MISMATCH/);
++});
++
++runCase('NEG', 'F-N11-retired-wall-in-scope-rejected', () => {
++  const b = makeRoomBoard();
++  b.remove('manual/ws');
++  assert.throws(() => evaluateLocalReactionScope(b, { wallPair: ['manual/ws', 'manual/we'] }), /RETIRED_INSTANCE_ID/);
++});
++
++runCase('NEG', 'F-N12-invalid-empty-op-key-rejected', () => {
++  const b = makeRoomBoard();
++  const sug = classifyWallJoint(b.get(`${b.hostScope}/ws`), b.get(`${b.hostScope}/we`));
++  const runner = new IdempotentReactionRunner('manual');
++  assert.throws(() => runner.applyJointOnce(b, '  ', sug, 'manual/j1'), /INVALID_OP_KEY/);
++});
++
++const pos = results.filter((r) => r.kind === 'POS').length;
++const neg = results.filter((r) => r.kind === 'NEG').length;
++console.log(JSON.stringify({
++  package: 'F-VW-460-462-464',
++  pass: results.length,
++  pos,
++  neg,
++  totalMs: Number((performance.now() - t0).toFixed(3)),
++}));
+-- 
+2.39.5
+

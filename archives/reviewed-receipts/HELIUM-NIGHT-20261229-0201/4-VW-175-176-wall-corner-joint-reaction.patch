@@ -1,0 +1,381 @@
+From 8a4159749234c6b9b99d4f1c423dfbb1273b043b Mon Sep 17 00:00:00 2001
+From: Verify Bot <verify@vector-world.local>
+Date: Mon, 28 Dec 2026 12:51:21 +0000
+Subject: [PATCH] VW-175/176: add wall corner/inline/T-junction reaction
+ classifier and reversible opt-in commit
+
+---
+ research/vw_175_joint/test_vw175_joint.mjs    | 218 ++++++++++++++++++
+ .../vw_175_joint/wallCornerJointReaction.mjs  | 135 +++++++++++
+ 2 files changed, 353 insertions(+)
+ create mode 100644 research/vw_175_joint/test_vw175_joint.mjs
+ create mode 100644 research/vw_175_joint/wallCornerJointReaction.mjs
+
+diff --git a/research/vw_175_joint/test_vw175_joint.mjs b/research/vw_175_joint/test_vw175_joint.mjs
+new file mode 100644
+index 0000000..d39b22e
+--- /dev/null
++++ b/research/vw_175_joint/test_vw175_joint.mjs
+@@ -0,0 +1,218 @@
++import assert from 'node:assert/strict';
++import { ManualPartTransactionPort } from '../vw_636/manualPartTransaction.mjs';
++import { classifyWallJoint, applyWallJointSuggestion } from './wallCornerJointReaction.mjs';
++
++const results = [];
++function run(name, fn) {
++  const t0 = performance.now();
++  fn();
++  results.push({ name, status: 'PASS', ms: Number((performance.now() - t0).toFixed(3)) });
++}
++
++function addWall(board, id, extra = {}) {
++  return board.create({
++    id,
++    role: 'concrete',
++    color: 0x9aa2aa,
++    widthM: 4,
++    height: 2.4,
++    depthM: 0.2,
++    baseY: 0,
++    origin: [0, 0],
++    yawRad: 0,
++    ...extra,
++  });
++}
++
++// --- 8 POSITIVE ---
++run('pos1_90deg_corner_detected_non_mutating', () => {
++  const b = new ManualPartTransactionPort('manual');
++  const a = addWall(b, 'manual/a', { origin: [0, 0], yawRad: 0 });
++  const c = addWall(b, 'manual/b', { origin: [2, 2], yawRad: Math.PI / 2 });
++  const rev = b.revision;
++  const s = classifyWallJoint(a, c);
++  assert.equal(b.revision, rev);
++  assert.equal(s.kind, 'corner');
++  assert.equal(s.suggested, true);
++  assert.ok(Math.abs(s.angleDeg - 90) < 1e-4);
++  assert.ok(Math.abs(s.point[0] - 2) < 1e-5);
++  assert.ok(Math.abs(s.point[1] - 0) < 1e-5);
++});
++
++run('pos2_inline_continuation_detected', () => {
++  const b = new ManualPartTransactionPort('manual');
++  const a = addWall(b, 'manual/a', { origin: [0, 0], yawRad: 0 });
++  const c = addWall(b, 'manual/b', { origin: [4.1, 0], yawRad: 0 });
++  const s = classifyWallJoint(a, c);
++  assert.equal(s.kind, 'inline');
++  assert.equal(s.suggested, true);
++  assert.ok(s.angleDeg < 1e-3);
++});
++
++run('pos3_t_junction_detected', () => {
++  const b = new ManualPartTransactionPort('manual');
++  const main = addWall(b, 'manual/main', { widthM: 6, origin: [0, 0], yawRad: 0 });
++  const stem = addWall(b, 'manual/stem', { widthM: 3, origin: [0, 1.6], yawRad: Math.PI / 2 });
++  const s = classifyWallJoint(main, stem);
++  assert.equal(s.kind, 't_junction');
++  assert.equal(s.suggested, true);
++});
++
++run('pos4_45deg_oblique_corner_accepted', () => {
++  const b = new ManualPartTransactionPort('manual');
++  const phi = Math.PI / 4;
++  const a = addWall(b, 'manual/a', { widthM: 4, origin: [0, 0], yawRad: 0 });
++  const c = addWall(b, 'manual/b', {
++    widthM: 4,
++    origin: [2 + 2 * Math.cos(phi), -2 * Math.sin(phi)],
++    yawRad: phi,
++  });
++  const s = classifyWallJoint(a, c);
++  assert.equal(s.kind, 'corner');
++  assert.ok(Math.abs(s.angleDeg - 45) < 1e-3);
++});
++
++run('pos5_different_thickness_uses_max_thickness_preserves_originals', () => {
++  const b = new ManualPartTransactionPort('manual');
++  const a = addWall(b, 'manual/a', { origin: [0, 0], depthM: 0.2 });
++  const c = addWall(b, 'manual/b', { origin: [2, 2], yawRad: Math.PI / 2, depthM: 0.45 });
++  const s = classifyWallJoint(a, c);
++  assert.equal(s.kind, 'corner');
++  assert.ok(Math.abs(s.jointThicknessM - 0.45) < 1e-6);
++  assert.ok(Math.abs(s.thicknessDiffM - 0.25) < 1e-6);
++});
++
++run('pos6_apply_joint_suggestion_commits_and_undo_reverses_cleanly', () => {
++  const b = new ManualPartTransactionPort('manual');
++  const a = addWall(b, 'manual/a', { origin: [0, 0], yawRad: 0 });
++  const c = addWall(b, 'manual/b', { origin: [2, 2], yawRad: Math.PI / 2 });
++  const revBefore = b.revision;
++  const s = classifyWallJoint(a, c);
++  const joint = applyWallJointSuggestion(b, s, 'manual/joint_ab');
++  assert.equal(joint.id, 'manual/joint_ab');
++  assert.equal(b.revision, revBefore + 1);
++  assert.equal(b.get('manual/a').part.meta.widthM, 4);
++  assert.equal(b.get('manual/b').part.meta.widthM, 4);
++  b.undo();
++  assert.equal(b.has('manual/joint_ab'), false);
++  assert.equal(b.has('manual/a'), true);
++  assert.equal(b.has('manual/b'), true);
++});
++
++run('pos7_three_wall_u_shape_produces_two_corners', () => {
++  const b = new ManualPartTransactionPort('manual');
++  const w1 = addWall(b, 'manual/w1', { widthM: 4, origin: [0, 0], yawRad: 0 });
++  const w2 = addWall(b, 'manual/w2', { widthM: 4, origin: [2, 2], yawRad: Math.PI / 2 });
++  const w3 = addWall(b, 'manual/w3', { widthM: 4, origin: [0, 4], yawRad: 0 });
++  assert.equal(classifyWallJoint(w1, w2).kind, 'corner');
++  assert.equal(classifyWallJoint(w2, w3).kind, 'corner');
++  assert.equal(classifyWallJoint(w1, w3).kind, 'none');
++});
++
++run('pos8_different_height_corner_clamps_joint_to_vertical_overlap', () => {
++  const b = new ManualPartTransactionPort('manual');
++  const a = addWall(b, 'manual/a', { origin: [0, 0], baseY: 0, height: 3.0 });
++  const c = addWall(b, 'manual/b', { origin: [2, 2], yawRad: Math.PI / 2, baseY: 0.5, height: 2.0 });
++  const s = classifyWallJoint(a, c);
++  assert.equal(s.kind, 'corner');
++  assert.equal(s.sameHeight, false);
++  assert.equal(s.jointBaseY, 0.5);
++  assert.ok(Math.abs(s.jointHeightM - 2.0) < 1e-6);
++});
++
++// --- 12 NEGATIVE ---
++run('neg1_acute_30deg_angle_rejected', () => {
++  const b = new ManualPartTransactionPort('manual');
++  const phi = Math.PI / 6; // 30°
++  const a = addWall(b, 'manual/a', { widthM: 4, origin: [0, 0], yawRad: 0 });
++  const c = addWall(b, 'manual/b', {
++    widthM: 4,
++    origin: [2 + 2 * Math.cos(phi), -2 * Math.sin(phi)],
++    yawRad: phi,
++  });
++  const s = classifyWallJoint(a, c);
++  assert.equal(s.kind, 'none');
++  assert.equal(s.reason, 'ACUTE_ANGLE_REJECTED');
++  assert.equal(s.suggested, false);
++});
++
++run('neg2_distant_walls_not_suggested', () => {
++  const b = new ManualPartTransactionPort('manual');
++  const a = addWall(b, 'manual/a', { origin: [0, 0] });
++  const c = addWall(b, 'manual/b', { origin: [15, 0] });
++  const s = classifyWallJoint(a, c);
++  assert.equal(s.kind, 'none');
++  assert.equal(s.reason, 'OUT_OF_RANGE');
++});
++
++run('neg3_height_disjoint_walls_not_suggested', () => {
++  const b = new ManualPartTransactionPort('manual');
++  const a = addWall(b, 'manual/a', { baseY: 0, height: 1.0 });
++  const c = addWall(b, 'manual/b', { baseY: 2.0, height: 1.0, origin: [2, 2], yawRad: Math.PI / 2 });
++  const s = classifyWallJoint(a, c);
++  assert.equal(s.kind, 'none');
++  assert.equal(s.reason, 'HEIGHT_DISJOINT');
++});
++
++run('neg4_apply_non_suggestion_throws', () => {
++  const b = new ManualPartTransactionPort('manual');
++  assert.throws(() => applyWallJointSuggestion(b, { suggested: false }, 'manual/j'), /NOT_A_VALID_JOINT_SUGGESTION/);
++});
++
++run('neg5_apply_stale_suggestion_throws_after_wall_move', () => {
++  const b = new ManualPartTransactionPort('manual');
++  const a = addWall(b, 'manual/a', { origin: [0, 0] });
++  const c = addWall(b, 'manual/b', { origin: [2, 2], yawRad: Math.PI / 2 });
++  const s = classifyWallJoint(a, c);
++  b.move('manual/a', { dxM: 1 });
++  assert.throws(() => applyWallJointSuggestion(b, s, 'manual/j'), /STALE_JOINT_SUGGESTION/);
++});
++
++run('neg6_apply_after_wall_removed_throws', () => {
++  const b = new ManualPartTransactionPort('manual');
++  const a = addWall(b, 'manual/a', { origin: [0, 0] });
++  const c = addWall(b, 'manual/b', { origin: [2, 2], yawRad: Math.PI / 2 });
++  const s = classifyWallJoint(a, c);
++  b.remove('manual/b');
++  assert.throws(() => applyWallJointSuggestion(b, s, 'manual/j'), /RETIRED_INSTANCE_ID/);
++});
++
++run('neg7_apply_invalid_board_throws', () => {
++  assert.throws(() => applyWallJointSuggestion({}, { suggested: true }, 'manual/j'), /INVALID_BOARD_PORT/);
++});
++
++run('neg8_apply_empty_joint_id_throws', () => {
++  const b = new ManualPartTransactionPort('manual');
++  assert.throws(() => applyWallJointSuggestion(b, { suggested: true }, ''), /INVALID_JOINT_ID/);
++});
++
++run('neg9_invalid_max_gap_throws', () => {
++  const b = new ManualPartTransactionPort('manual');
++  const a = addWall(b, 'manual/a');
++  const c = addWall(b, 'manual/b', { origin: [5, 0] });
++  assert.throws(() => classifyWallJoint(a, c, { maxGapM: -1 }), /INVALID_MAX_GAP/);
++});
++
++run('neg10_invalid_min_angle_zero_throws', () => {
++  const b = new ManualPartTransactionPort('manual');
++  const a = addWall(b, 'manual/a');
++  const c = addWall(b, 'manual/b', { origin: [5, 0] });
++  assert.throws(() => classifyWallJoint(a, c, { minCornerAngleDeg: 0 }), /INVALID_MIN_ANGLE/);
++});
++
++run('neg11_invalid_min_angle_90_throws', () => {
++  const b = new ManualPartTransactionPort('manual');
++  const a = addWall(b, 'manual/a');
++  const c = addWall(b, 'manual/b', { origin: [5, 0] });
++  assert.throws(() => classifyWallJoint(a, c, { minCornerAngleDeg: 90 }), /INVALID_MIN_ANGLE/);
++});
++
++run('neg12_apply_stale_expected_revision_throws', () => {
++  const b = new ManualPartTransactionPort('manual');
++  const a = addWall(b, 'manual/a', { origin: [0, 0] });
++  const c = addWall(b, 'manual/b', { origin: [2, 2], yawRad: Math.PI / 2 });
++  const s = classifyWallJoint(a, c);
++  assert.throws(() => applyWallJointSuggestion(b, s, 'manual/j', { expectedRevision: 0 }), /STALE_REVISION/);
++});
++
++console.log(JSON.stringify({ task: 'VW-175-176', passed: results.length, results }, null, 2));
+diff --git a/research/vw_175_joint/wallCornerJointReaction.mjs b/research/vw_175_joint/wallCornerJointReaction.mjs
+new file mode 100644
+index 0000000..35c6c8b
+--- /dev/null
++++ b/research/vw_175_joint/wallCornerJointReaction.mjs
+@@ -0,0 +1,135 @@
++// VW-175/176: Wall-to-wall corner / inline / T-junction reaction detector & opt-in commit.
++// Reuses VW-174/179/457 extractWallWorldSegment directly on live ManualPartTransactionPort records.
++// Never mutates original walls automatically; explicit applyWallJointSuggestion commits one corner/joint post
++// via the authoritative port transaction and is fully reversible by board.undo().
++import { extractWallWorldSegment } from '../vw_174_contextual/relationEntry.mjs';
++
++function dist2(a, b) {
++  return Math.hypot(a[0] - b[0], a[1] - b[1]);
++}
++
++function pointOnSegmentInterior(pt, a, b, eps = 0.08) {
++  const vx = b[0] - a[0], vz = b[1] - a[1];
++  const vv = vx * vx + vz * vz;
++  if (vv <= 1e-12) return { hit: false, dist: Infinity, t: 0 };
++  const t = ((pt[0] - a[0]) * vx + (pt[1] - a[1]) * vz) / vv;
++  const cx = a[0] + t * vx;
++  const cz = a[1] + t * vz;
++  const d = Math.hypot(pt[0] - cx, pt[1] - cz);
++  const inside = t > eps && t < 1 - eps;
++  return { hit: inside, dist: d, t, point: [cx, cz] };
++}
++
++function angleBetweenDeg(u, v) {
++  const dot = Math.max(-1, Math.min(1, u[0] * v[0] + u[1] * v[1]));
++  return (Math.acos(dot) * 180) / Math.PI;
++}
++
++export function classifyWallJoint(recA, recB, opts = {}) {
++  const a = extractWallWorldSegment(recA);
++  const b = extractWallWorldSegment(recB);
++  const maxGapM = opts.maxGapM ?? 0.5;
++  const minCornerAngleDeg = opts.minCornerAngleDeg ?? 35;
++  if (typeof maxGapM !== 'number' || !Number.isFinite(maxGapM) || maxGapM < 0) {
++    throw new Error('INVALID_MAX_GAP');
++  }
++  if (typeof minCornerAngleDeg !== 'number' || !Number.isFinite(minCornerAngleDeg) || minCornerAngleDeg <= 0 || minCornerAngleDeg >= 90) {
++    throw new Error('INVALID_MIN_ANGLE');
++  }
++  const vOverlap = Math.max(0, Math.min(a.topY, b.topY) - Math.max(a.baseY, b.baseY));
++  if (vOverlap <= 0) {
++    return Object.freeze({ kind: 'none', reason: 'HEIGHT_DISJOINT', aId: a.id, bId: b.id, suggested: false });
++  }
++  const rawAngle = angleBetweenDeg(a.dir, b.dir);
++  const foldAngle = Math.min(rawAngle, 180 - rawAngle);
++  const sameHeight = Math.abs(a.topY - b.topY) < 1e-4 && Math.abs(a.baseY - b.baseY) < 1e-4;
++  const thicknessDiffM = Math.abs(a.thicknessM - b.thicknessM);
++
++  const endPairs = [
++    { pa: a.p0, pb: b.p0, d: dist2(a.p0, b.p0) },
++    { pa: a.p0, pb: b.p1, d: dist2(a.p0, b.p1) },
++    { pa: a.p1, pb: b.p0, d: dist2(a.p1, b.p0) },
++    { pa: a.p1, pb: b.p1, d: dist2(a.p1, b.p1) },
++  ].sort((x, y) => x.d - y.d);
++  const nearest = endPairs[0];
++
++  if (nearest.d <= maxGapM) {
++    const mid = [(nearest.pa[0] + nearest.pb[0]) * 0.5, (nearest.pa[1] + nearest.pb[1]) * 0.5];
++    if (foldAngle <= 10) {
++      return Object.freeze({
++        kind: 'inline',
++        aId: a.id, aVersion: a.version, bId: b.id, bVersion: b.version,
++        point: Object.freeze(mid), gapM: nearest.d, angleDeg: foldAngle,
++        sameHeight, thicknessDiffM, suggested: true,
++        jointThicknessM: Math.max(a.thicknessM, b.thicknessM),
++        jointBaseY: Math.max(a.baseY, b.baseY),
++        jointHeightM: vOverlap,
++      });
++    }
++    if (foldAngle < minCornerAngleDeg) {
++      return Object.freeze({
++        kind: 'none', reason: 'ACUTE_ANGLE_REJECTED',
++        aId: a.id, bId: b.id, gapM: nearest.d, angleDeg: foldAngle, suggested: false,
++      });
++    }
++    return Object.freeze({
++      kind: 'corner',
++      aId: a.id, aVersion: a.version, bId: b.id, bVersion: b.version,
++      point: Object.freeze(mid), gapM: nearest.d, angleDeg: foldAngle,
++      sameHeight, thicknessDiffM, suggested: true,
++      jointThicknessM: Math.max(a.thicknessM, b.thicknessM),
++      jointBaseY: Math.max(a.baseY, b.baseY),
++      jointHeightM: vOverlap,
++    });
++  }
++
++  // Check T-junction: endpoint of one wall meets the interior of the other
++  const checks = [
++    pointOnSegmentInterior(a.p0, b.p0, b.p1),
++    pointOnSegmentInterior(a.p1, b.p0, b.p1),
++    pointOnSegmentInterior(b.p0, a.p0, a.p1),
++    pointOnSegmentInterior(b.p1, a.p0, a.p1),
++  ].filter((c) => c.hit && c.dist <= maxGapM).sort((x, y) => x.dist - y.dist);
++
++  if (checks.length > 0 && foldAngle >= minCornerAngleDeg) {
++    return Object.freeze({
++      kind: 't_junction',
++      aId: a.id, aVersion: a.version, bId: b.id, bVersion: b.version,
++      point: Object.freeze(checks[0].point), gapM: checks[0].dist, angleDeg: foldAngle,
++      sameHeight, thicknessDiffM, suggested: true,
++      jointThicknessM: Math.max(a.thicknessM, b.thicknessM),
++      jointBaseY: Math.max(a.baseY, b.baseY),
++      jointHeightM: vOverlap,
++    });
++  }
++
++  return Object.freeze({ kind: 'none', reason: 'OUT_OF_RANGE', aId: a.id, bId: b.id, gapM: nearest.d, suggested: false });
++}
++
++export function applyWallJointSuggestion(board, suggestion, newPartId, opts = {}) {
++  if (!board || typeof board.get !== 'function' || typeof board.create !== 'function') {
++    throw new Error('INVALID_BOARD_PORT');
++  }
++  if (!suggestion || suggestion.suggested !== true) throw new Error('NOT_A_VALID_JOINT_SUGGESTION');
++  if (typeof newPartId !== 'string' || !newPartId.trim()) throw new Error('INVALID_JOINT_ID');
++  const recA = board.get(suggestion.aId);
++  const recB = board.get(suggestion.bId);
++  if (recA.version !== suggestion.aVersion || recB.version !== suggestion.bVersion) {
++    throw new Error('STALE_JOINT_SUGGESTION');
++  }
++  const sizeM = suggestion.jointThicknessM;
++  return board.create(
++    {
++      id: newPartId,
++      role: opts.role ?? recA.part.role,
++      color: opts.color ?? recA.part.color,
++      widthM: sizeM,
++      depthM: sizeM,
++      height: suggestion.jointHeightM,
++      baseY: suggestion.jointBaseY,
++      origin: [suggestion.point[0], suggestion.point[1]],
++      yawRad: 0,
++    },
++    opts.expectedRevision !== undefined ? { expectedRevision: opts.expectedRevision } : {},
++  );
++}
+-- 
+2.39.5
+

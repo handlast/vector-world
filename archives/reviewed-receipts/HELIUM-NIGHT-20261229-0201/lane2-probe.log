@@ -1,0 +1,12 @@
+(node:21) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tools/vw138_three_loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+true zenith 11 {"nonzero":27819,"bytes":262144,"hash":"24cb528d93cbcc501ec6e4bdf7240442095a5c24cc6d643432024ad00d6bcdd2","u":[-1,0,0],"l":[0,1,0]}
+true zenith 17 {"nonzero":27950,"bytes":262144,"hash":"b2eaf766f72adbd90c9d9acadd791c99567e31fec70562d3c9d9a41516148a5c","u":[-1,0,0],"l":[0,1,0]}
+true zenith 23 {"nonzero":27753,"bytes":262144,"hash":"6faa460bbf3a3787118ad9aadac651a5c77f37d80d50e896ee3e1a6b1bae86e8","u":[-1,0,0],"l":[0,1,0]}
+empty actual invalid direction bypass [{"dir":[1,0,0],"L":[1,0,0],"dot":1,"S":4},{"dir":[null,1,0],"L":[null,1,0],"dot":null,"S":4},{"dir":[0,0,0],"L":[0,0,0],"dot":0,"S":4}]
+zero texture size and incomplete triangle [{"S":0,"texel":null,"bytes":0},{"S":8,"texel":0.05,"bytes":256}]
+extreme surface overflow finite guard "NON_FINITE_RECT_SPAN:sidewalk"
+actual green candidate 11 {"proposal":"PROPOSAL_ONLY_GROUND_GREEN","actualGreenMembers":0,"actualStreetParts":137,"neighborColorDiff":54888,"greenArea":241.057241}
+actual green candidate 17 {"proposal":"PROPOSAL_ONLY_GROUND_GREEN","actualGreenMembers":0,"actualStreetParts":137,"neighborColorDiff":62856,"greenArea":237.288149}
+actual green candidate 23 {"proposal":"PROPOSAL_ONLY_GROUND_GREEN","actualGreenMembers":0,"actualStreetParts":137,"neighborColorDiff":57624,"greenArea":240.347755}
