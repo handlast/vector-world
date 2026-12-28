@@ -1,0 +1,912 @@
+diff --git a/docs/RESEARCH_TOOL_INDEX.md b/docs/RESEARCH_TOOL_INDEX.md
+index bcce7f1ba12fb49ca692d6757812911e23eac1cf..bdcaa1312785c38319741ab6b123382324a4a756 100644
+--- a/docs/RESEARCH_TOOL_INDEX.md
++++ b/docs/RESEARCH_TOOL_INDEX.md
+@@ -141,3 +141,5 @@ node --test tools/tests/VW-162-art-acceptance.test.mjs
+ [创作入口及复跑](../tools/creative_corner/README.md) · [光照契约](../web/tests/tw-city-lookdev.test.mjs)。DISPLAY_ONLY，createPreviewCity 显式启用 LOOKDEV。适用于已验材料编辑器的独立候选。原生 GPU、真实手机、其他候选合装、生产均待验。
+ 
+ [街角工坊放置音效](../tools/creative_corner/README.md) · [回执回归](../tools/creative_corner/placement_sound.test.mjs)。独立离线创作候选的可选材质短音，默认原声。真实设备、扬声器听感与生产接入待验。
++
++[街角工坊侧背窗饰边](../tools/creative_corner/README.md) · [六栋 stock 消费](../web/tw-buildings/city/stockFacade.mjs) · [联合回归](../tools/creative_corner/facade.test.mjs)。DISPLAY_ONLY，限冷启创作预览。共享 VW-655 的 prism 生成与校验，原生成器和手建板不变。工坊常用视角收益很小，第一人称与原生 GPU 未验。
+diff --git a/research/vw_art_batch_d/facadeChecks.mjs b/research/vw_art_batch_d/facadeChecks.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..2802018c5c1c6bf34a4477afdc15e01f30590b44
+--- /dev/null
++++ b/research/vw_art_batch_d/facadeChecks.mjs
+@@ -0,0 +1,49 @@
++// Common validation for the three offline consumers. The joint entry also
++// checks the actual generated source, including the complete part sequence.
++import { CITY_ROLE_SEM } from '../../web/tw-buildings/city/palette.mjs';
++
++export function checkHost(b, opts, duplicate = 'DUPLICATE_PART_ID') {
++  if (!b?.spec || !Array.isArray(b.parts) || !b.id) throw new TypeError('INVALID_BUILDING');
++  if (opts.expectedLotId !== undefined && opts.expectedLotId !== b.id) throw Error('HOST_IDENTITY_MISMATCH');
++  if (opts.expectedVersion !== undefined && opts.expectedVersion !== (b.spec.version ?? b.version)) throw Error('HOST_VERSION_MISMATCH');
++  if (opts.expectedArchetype !== undefined && opts.expectedArchetype !== b.spec.archetype) throw Error('HOST_ROLE_MISMATCH');
++  const seen = new Set();
++  for (const p of b.parts) {
++    if (typeof p?.id !== 'string' || !p.id.startsWith(b.id + '/') ||
++        p.id.split('/').some(s => !s.trim() || s !== s.trim())) throw Error('MISSING_OR_INVALID_PART_ID');
++    if (seen.has(p.id)) throw Error(duplicate + ':' + p.id);
++    seen.add(p.id);
++  }
++}
++
++export function checkFinish(role, color) {
++  if (typeof role !== 'string' || !Object.hasOwn(CITY_ROLE_SEM, role) ||
++      !Number.isInteger(color) || color < 0 || color > 0xffffff) throw RangeError('INVALID_FINISH');
++}
++
++// A double-precision prism can collapse when the baker stores world Float32s.
++// Check each actual fan triangle, including side walls, in both precisions.
++export function checkPrism(p) {
++  const [ox, oz] = p.origin, c = Math.cos(p.yaw), s = Math.sin(p.yaw);
++  const points = p.z.map(z => p.poly.map(([x,y]) => [ox+c*x+s*z, y, oz-s*x+c*z]));
++  const [a,b] = points;
++  const cross = ([x,y,z], [u,v,w]) => [y*w-z*v, z*u-x*w, x*v-y*u];
++  const sub = (v,u) => v.map((x,i) => x-u[i]);
++  const normal = ([u,v,w]) => cross(sub(v,u),sub(w,u));
++  function face(q) {
++    const [x,y,z] = normal(q);
++    for (let i=1; i<q.length-1; i++) {
++      const t = [q[0], q[i], q[i+1]];
++      const [u,v,w] = normal(t.map(pt => pt.map(Math.fround)));
++      if (!(Math.hypot(...normal(t)) >= 1e-8 && x*u+y*v+z*w > 0)) throw Error('DEGENERATE_PRISM:' + p.id);
++    }
++  }
++  if (p.z.length !== 2 || !(p.z[1] > p.z[0]) || p.poly.length < 3 ||
++      points.some(face => face.some(pt => pt.some(x => !Number.isFinite(Math.fround(x)))))) throw Error('DEGENERATE_PRISM:' + p.id);
++  face([...a].reverse());
++  face(b);
++  for (let i=0; i<a.length; i++) {
++    const k = (i+1)%a.length;
++    face([a[i], a[k], b[k], b[i]]);
++  }
++}
+diff --git a/research/vw_art_batch_d/secondaryWindowTrimConsumer.mjs b/research/vw_art_batch_d/secondaryWindowTrimConsumer.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..e48fa03c83196f46cbd619bb681a1cf77b12d93b
+--- /dev/null
++++ b/research/vw_art_batch_d/secondaryWindowTrimConsumer.mjs
+@@ -0,0 +1,49 @@
++// VW-655. Sill, head and optional mullion on actual secondary glazing.
++// The group recipe survives an empty result. Only a full replay against
++// the input windows can establish ownership before a replacement.
++import { isDeepStrictEqual } from 'node:util';
++import { checkHost } from './facadeChecks.mjs';
++import { normalize, pieces } from './windowTrimPieces.mjs';
++
++const PIECE_RE = /^[^/]+\/(main|setback)\/f\d+\/(back|left|right)\/win\d+\/trim_[^/]+\/(sill|head|vmul)$/;
++const owned = p => PIECE_RE.test(p.id) || Object.hasOwn(p, 'secondaryTrimSig');
++
++function render(building, groups) {
++  if (!groups.length) return building;
++  const added = groups.flatMap(plan => pieces(building, plan));
++  const result = { ...building, parts: [...building.parts, ...added],
++    trimMeta: { groups, addedCount: added.length } };
++  checkHost(result, {});
++  return result;
++}
++
++// Preserve unrelated decorations, including IDs that merely contain "/trim_std/".
++export function withWindowSources(building, edit) {
++  const { trimMeta, ...base } = building;
++  const groups = (trimMeta?.groups ?? []).map(g => normalize(building, g));
++  const existing = building.parts.filter(owned);
++  base.parts = building.parts.filter(p => !owned(p));
++  const expected = groups.flatMap(plan => pieces(base, plan));
++  if (!isDeepStrictEqual(existing, expected) || new Set(groups.map(g => g.trimTag)).size !== groups.length)
++    throw Error('WINDOW_TRIM_SOURCE_MISMATCH');
++  const next = edit(base, groups);
++  return render(next, groups);
++}
++
++export function addSecondaryWindowTrim(building, opts = {}) {
++  checkHost(building, opts, 'DUPLICATE_HOST_PART_ID');
++  const mode = opts.mode ?? 'idempotent';
++  if (!['idempotent','reject','replace','remove'].includes(mode)) throw RangeError('INVALID_MODE');
++  const plan = normalize(building, opts);
++  if (opts.enabled === false) return building;
++  return withWindowSources(building, (base, groups) => {
++    const i = groups.findIndex(g => g.trimTag === plan.trimTag);
++    if (mode === 'remove') {
++      if (i >= 0) groups.splice(i,1);
++    } else if (i < 0) groups.push(plan);
++    else if (mode === 'reject') throw Error('DUPLICATE_TRIM_ID');
++    else if (mode === 'replace') groups[i] = plan;
++    else if (!isDeepStrictEqual(groups[i], plan)) throw Error('TRIM_CONFLICT_DIFFERENT_PARAMS');
++    return base;
++  });
++}
+diff --git a/research/vw_art_batch_d/stockFacade.test.mjs b/research/vw_art_batch_d/stockFacade.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..0a0fcb426e45d5f4c475e6004e78f5e35a3cc64a
+--- /dev/null
++++ b/research/vw_art_batch_d/stockFacade.test.mjs
+@@ -0,0 +1,252 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import { planDistrict } from '../../web/tw-buildings/city/district.mjs';
++import { generateBuilding, localToWorld } from '../../web/tw-buildings/city/grammar.mjs';
++import { generateStockFacades, stockFacade } from '../../web/tw-buildings/city/stockFacade.mjs';
++import { addSecondaryWindowTrim as legacy } from './secondaryWindowTrimConsumer.mjs';
++import { checkPrism } from './facadeChecks.mjs';
++
++import { clearWindowPairs } from '../../web/tw-buildings/city/revealClearance.mjs';
++import { pieces, normalize } from './windowTrimPieces.mjs';
++
++const seed = 11, lots = planDistrict(seed,6).lots;
++const host = generateBuilding(lots.at(-1),seed);
++const trimmed = stockFacade(host,seed);
++const paneId = trimmed.parts.at(-1).sourceWindowId;
++const pane = b => b.parts.find(p=>p.id === paneId);
++const copy = structuredClone;
++const opts = {faces:['back','left','right'],role:'frame'};
++const old = legacy(host,opts);
++const extra = b => b.parts.slice(host.parts.length);
++
++for (const face of opts.faces) test('655 original ' + face, () => {
++  const a = legacy(host,{faces:[face]});
++  const src = host.parts.filter(p=>p.id.includes('/'+face+'/win'));
++  assert.ok(src.length);
++  assert.deepEqual(extra(a).map(p=>p.sourceWindowId),src.flatMap(p=>[p.id,p.id]));
++});
++test('655 original optional mullion', () => {
++  const a = legacy(host,{...opts,includeMullion:true});
++  assert.equal(extra(a).filter(p=>p.id.endsWith('/vmul')).length,extra(old).length/2);
++});
++test('655 original replay order and duplicate ID regression', () => {
++  assert.deepEqual(legacy(old,{...opts,faces:[...opts.faces].reverse()}),old);
++  assert.equal(new Set(old.parts.map(p=>p.id)).size,old.parts.length);
++});
++test('655 original separate tags on disjoint faces, remove one', () => {
++  const a = legacy(host), b = legacy(a,{trimTag:'side',faces:['left']});
++  assert.ok(b.parts.length>a.parts.length);
++  assert.deepEqual(legacy(b,{mode:'remove',trimTag:'side'}),a);
++});
++test('655 original replace by new dimensions', () => {
++  const a = legacy(old,{...opts,mode:'replace',trimHeightM:0.11});
++  assert.equal(extra(a).length,extra(old).length);
++  assert.notDeepEqual(extra(a)[0].poly,extra(old)[0].poly);
++  assert.deepEqual(legacy(a,{mode:'remove'}),host);
++});
++test('655 original disabled preserves identity',()=>assert.equal(legacy(old,{enabled:false}),old));
++test('655 original replay after structured clone',()=>assert.deepEqual(legacy(copy(old),opts),old));
++for(const [name,patch,why] of [
++  ['reject duplicate',{mode:'reject'},/DUPLICATE_TRIM_ID/],
++  ['parameter drift',{depthM:0.1},/CONFLICT/],
++  ['front',{faces:['front']},/SECONDARY_FACE/],
++  ['repeated face',{faces:['back','back']},/SECONDARY_FACE/],
++  ['invalid tag',{trimTag:'fake/tag'},/TRIM_TAG/],
++  ['zero depth',{depthM:0},/TRIM_DEPTH/],
++  ['oversize height',{trimHeightM:.26},/TRIM_HEIGHT/],
++  ['nonfinite depth',{depthM:NaN},/TRIM_DEPTH/],
++  ['nonboolean mullion',{includeMullion:1},/MULLION/],
++  ['role',{role:'invented'},/FINISH/],
++  ['finish',{color:-1},/FINISH/],
++  ['version',{expectedVersion:9},/VERSION/],
++  ['mode',{mode:'drop'},/MODE/],
++  ['host',{expectedLotId:'bogus'},/IDENTITY/]
++]) test('655 reject '+name,()=>assert.throws(()=>legacy(old,{...opts,...patch}),why));
++test('655 rejects orphan after removal of actual window',()=>{
++  const a = copy(old);
++  a.parts = a.parts.filter(p=>p.id!==paneId);
++  assert.throws(()=>legacy(a,{mode:'remove'}),/WINDOW_TRIM_SOURCE_MISMATCH/);
++});
++test('655 rejects float32 collapse',()=>{
++  const t=copy(extra(trimmed)[0]);
++  t.origin=[1e12,1e12];
++  assert.throws(()=>checkPrism(t),/DEGENERATE_PRISM/);
++});
++
++test('stock apply and replay idempotent',()=>{
++  assert.equal(stockFacade(trimmed,seed),trimmed);
++  assert.deepEqual(stockFacade(copy(host),seed),trimmed);
++});
++test('stock cancel active and inactive transactions',()=>{
++  for(const b of [host,trimmed]) assert.equal(stockFacade(b,seed,'cancel'),b);
++});
++test('stock remove, repeat removal and reopen',()=>{
++  const b=stockFacade(copy(trimmed),seed,'remove');
++  assert.deepEqual(b,host);
++  assert.equal(stockFacade(b,seed,'remove'),b);
++  assert.deepEqual(stockFacade(b,seed),trimmed);
++});
++for(const [name,edit,why=/SOURCE_MISMATCH/] of [
++  ['duplicate part',b=>b.parts.push({...b.parts[0]}),/DUPLICATE_PART_ID/],
++  ['duplicate trim',b=>b.parts.push({...b.parts.at(-1)}),/DUPLICATE_PART_ID/],
++  ['window deleted, attachments retained',b=>b.parts=b.parts.filter(p=>p.id!==paneId)],
++  ['false lot',b=>b.id='fake',/PART_ID/],
++  ['host height',b=>b.spec.groundH+=0.1],
++  ['wrong glass role',b=>pane(b).role='metal'],
++  ['wrong window LOD',b=>pane(b).lod='detail'],
++  ['window boundary',b=>pane(b).poly[0][1]-=0.01],
++  ['band boundary',b=>b.parts.find(p=>p.id.endsWith('/spB')).z[1]+=.01],
++  ['swapped source order',b=>b.parts.reverse()],
++  ['wrong parent',b=>b.parts.at(-1).sourceWindowId+='x'],
++  ['missing tail',b=>b.parts.pop()],
++  ['past window edge',b=>b.parts.at(-1).poly[2][1]+=.02],
++  ['foreign window',b=>b.parts.push({...pane(b),id:b.id+'/main/f2/left/win99'})],
++  ['wrong trim role',b=>b.parts.at(-1).role='glass'],
++  ['wrong trim LOD',b=>b.parts.at(-1).lod='macro'],
++  ['floating trim',b=>b.parts.at(-1).origin=[0,0]],
++  ['overwrite seed',b=>b.facadeSource.seed++],
++  ['missing provenance',b=>delete b.facadeSource],
++  ['foreign metadata',b=>b.trimMeta={groups:[]}],
++  ['roof change',b=>b.parts.find(p=>p.id.includes('/roof/')).color++]
++]) test('stock reject '+name,()=>{
++  const b=copy(trimmed); edit(b); const before=copy(b);
++  for(const mode of ['apply','remove','cancel']) assert.throws(()=>stockFacade(b,seed,mode),why);
++  assert.deepEqual(b,before);
++});
++test('stock rejects wrong seed, mode and lot set',()=>{
++  assert.throws(()=>stockFacade(host,17),/SOURCE/);
++  assert.throws(()=>stockFacade(host,0),/SEED/);
++  assert.throws(()=>stockFacade(host,11,'replace'),/MODE/);
++  assert.throws(()=>generateStockFacades(lots.slice(1),11),/LOT_SOURCE/);
++  const forged=copy(lots); forged[0].frontageW++;
++  assert.throws(()=>generateStockFacades(forged,11),/LOT_SOURCE/);
++});
++
++// The stock grammar emits axis-aligned boxes at quarter turns. Independent
++// world-space positive-volume intersection check, allowing shared faces.
++function bounds(p) {
++  const v=p.z.flatMap(z=>p.poly.map(([x,y])=>localToWorld(p.origin,p.yaw,x,y,z)));
++  return [0,1,2].map(i=>[Math.min(...v.map(t=>t[i])),Math.max(...v.map(t=>t[i]))]);
++}
++const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-8);
++for(const s of [11,17,23]) test('stock edges, neighbors and complete source '+s,()=>{
++  const district=planDistrict(s,6);
++  const {stock,buildings}=generateStockFacades(district.lots,s);
++  const boxes=buildings.flatMap(b=>b.parts.map(p=>[p,bounds(p)]));
++  let count=0;
++  const faces=new Set();
++  buildings.forEach((b,i)=>{
++    const base=generateBuilding(district.lots[i],s);
++    assert.deepEqual(stock[i],base);
++    assert.deepEqual(stockFacade(base,s),b);
++    assert.deepEqual(stockFacade(b,s,'remove'),base);
++    assert.deepEqual(b.parts.slice(0,base.parts.length),base.parts);
++    const ids=new Map(base.parts.map(p=>[p.id,p]));
++    const tail=b.parts.slice(base.parts.length);
++    const wanted=base.parts.filter(p=>/\/main\/f[1-3]\/(back|left|right)\/win\d+$/.test(p.id) &&
++      !ids.has(p.id.replace('/win','/sill')) && !ids.has(p.id.replace('/win','/head')));
++    assert.deepEqual(tail.map(t=>t.sourceWindowId),wanted.flatMap(w=>[w.id,w.id]));
++    for(const t of tail){
++      const w=ids.get(t.sourceWindowId),face=w.id.split('/')[3],sill=t.id.endsWith('/sill');
++      assert.equal(w.role,'glass'); assert.equal(w.lod,'macro');
++      assert.equal(t.lod,'detail'); assert.equal(t.role,'frame'); assert.equal(t.color,b.spec.pal.metal);
++      assert.equal(t.id,w.id+'/trim_reveal/'+(sill?'sill':'head'));
++      assert.equal(t.seedVal,w.seedVal); assert.equal(t.yaw,w.yaw); assert.deepEqual(t.origin,w.origin);
++      assert.equal(t.emis,0); assert.equal(t.room,0); checkPrism(t);
++      const x=p=>[p.poly[0][0],p.poly[2][0]], y=p=>[p.poly[0][1],p.poly[2][1]];
++      const along=p=>face==='back'?x(p):p.z, normal=p=>face==='back'?p.z:x(p);
++      const out=face==='right'?1:0;
++      const band=ids.get(w.id.replace(/win\d+$/,sill?'spB':'spT'));
++      assert.deepEqual(along(t),along(w));
++      assert.ok(along(t)[0]>=along(band)[0] && along(t)[1]<=along(band)[1]);
++      assert.equal(normal(t)[1-out],normal(w)[out]);
++      assert.ok(normal(t)[0]>=normal(band)[0] && normal(t)[1]<=normal(band)[1]);
++      close(normal(t)[1]-normal(t)[0],sill?.155:.08);
++      close(y(t)[1]-y(t)[0],sill?.105:.065);
++      assert.equal(y(t)[+!sill],y(w)[+!sill]);
++      assert.equal(y(t)[+!sill],y(band)[+sill]);
++      assert.ok(y(t)[0]>=y(w)[0] && y(t)[1]<=y(w)[1]);
++      const box=bounds(t);
++      for(const [other,q] of boxes){
++        if(other!==t && q.every(([a,b],k)=>Math.min(b,box[k][1])-Math.max(a,box[k][0])>1e-8))
++          assert.fail(t.id+' intersects '+other.id);
++      }
++      faces.add(face); count++;
++    }
++  });
++  assert.equal(faces.size,3);
++  assert.ok(count>0 && count<=240);
++  console.log('stock seed',s,'added',count,'triangles',count*12,'all building part intersections 0');
++});
++
++
++// Exercise the actual paired producer, including the 16 previously embedded
++// parts and six further cases from seed 55. The expected source IDs are fixtures only, never selection criteria.
++for (const [s,floors] of [[8,3],[44,3],[47,2],[55,3]]) {
++  test('stock rejects real corner intersections and stale R1 records '+s,()=>{
++    const {stock,buildings,skipped}=generateStockFacades(planDistrict(s,6).lots,s);
++    const i=stock.findIndex(b=>b.id==='nw_03'), base=stock[i], active=buildings[i];
++    const wanted=[];
++    const stale=copy(active);
++    for(let f=1;f<=floors;f++){
++      const id='nw_03/main/f'+f+'/back/win'+(f%2);
++      const obstacle='nw_03/main/'+(f%2?'left/cornerL':'right/cornerR');
++      const glass=base.parts.find(p=>p.id===id), pillar=base.parts.find(p=>p.id===obstacle);
++      assert.equal(glass.role,'glass');
++      assert.ok(active.parts.some(p=>p.id===id));
++      wanted.push({sourceWindowId:id,reason:'BLOCKED',obstacle});
++      const old=pieces({parts:[glass]}, {...normalize(base,{faces:['back','left','right'],
++        trimTag:'reveal',role:'frame',depthM:.155,trimHeightM:.105}),
++        seat:'reveal',headDepthM:.08,headHeightM:.065});
++      assert.equal(old.length,2);
++      for(const t of old){
++        const a=bounds(t);
++        assert.ok(bounds(pillar).every(([x,y],k)=>Math.min(y,a[k][1])-Math.max(x,a[k][0])>1e-6));
++        assert.ok(!active.parts.some(p=>p.id===t.id));
++        console.log('blocked',s,t.id,obstacle);
++      }
++      stale.parts.push(...old);
++    }
++    assert.deepEqual(skipped,wanted);
++    assert.deepEqual(stockFacade(base,s),active);
++    assert.deepEqual(stockFacade(active,s,'remove'),base);
++    for(const mode of ['apply','cancel','remove'])
++      assert.throws(()=>stockFacade(stale,s,mode),/TRIM_SOURCE_MISMATCH/);
++  });
++}
++const sample=extra(trimmed).slice(0,2);
++function guard(obstacle, pair=sample) {
++  return clearWindowPairs([{parts:[]},{parts:[obstacle]}],[pair,[]]);
++}
++test('one blocked edge in another lot suppresses the entire pair',()=>{
++  for(const edge of sample){
++    const result=guard({...edge,id:'other/pier'});
++    assert.deepEqual(result.parts,[[],[]]);
++    assert.equal(result.skipped[0].obstacle,'other/pier');
++  }
++});
++test('touching neighbor allowed, tiny positive penetration rejected',()=>{
++  const other=copy(sample[0]);
++  const dh=other.poly[2][1]-other.poly[0][1];
++  for(const pt of other.poly)pt[1]-=dh;
++  assert.deepEqual(guard(other).parts[0],sample);
++  for(const pt of other.poly)pt[1]+=1e-9;
++  assert.deepEqual(guard(other).parts[0],[]);
++});
++test('uncertified nonrectangular or rotated original fails closed without overlap claim',()=>{
++  const bevel=copy(sample[0]);bevel.poly[1][1]+=.01;
++  for(const obstacle of [bevel,{...sample[0],yaw:.3}]){
++    const result=guard(obstacle);
++    assert.deepEqual(result.parts,[[],[]]);
++    assert.equal(result.skipped[0].reason,'UNPROVEN_DISTRICT');
++  }
++});
++test('unverified candidate pair, pair intersection and later duplicate geometry skipped',()=>{
++  const remote={...sample[0],origin:[100,100]};
++  const tilted=[{...sample[0],yaw:.01},sample[1]];
++  assert.equal(guard(remote,tilted).skipped[0].reason,'UNPROVEN_PAIR');
++  assert.equal(guard(remote,[sample[0],sample[0]]).skipped[0].reason,'PAIR_INTERSECTION');
++  const repeated=guard(remote,[...sample,...sample]);
++  assert.deepEqual(repeated.parts[0],sample);
++  assert.equal(repeated.skipped[0].reason,'BLOCKED');
++});
+diff --git a/research/vw_art_batch_d/test_vw655.mjs b/research/vw_art_batch_d/test_vw655.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..6fa63c58fd368bdc80db8b63980ec0367bb2b912
+--- /dev/null
++++ b/research/vw_art_batch_d/test_vw655.mjs
+@@ -0,0 +1,62 @@
++import assert from 'node:assert/strict';
++import crypto from 'node:crypto';
++import { performance } from 'node:perf_hooks';
++import { planDistrict } from '../../web/tw-buildings/city/district.mjs';
++import { generateBuilding } from '../../web/tw-buildings/city/grammar.mjs';
++import { bakeSector } from '../../web/tw-buildings/city/bake.mjs';
++import { addSecondaryWindowTrim } from './secondaryWindowTrimConsumer.mjs';
++
++const t0 = performance.now();
++
++function hashPos(b) {
++  const baked = bakeSector(b.parts, { keyColors: b.paletteColors, owner: 'vw655' });
++  const arr = baked.geometry.getAttribute('position').array;
++  return crypto.createHash('sha256').update(Buffer.from(arr.buffer, arr.byteOffset, arr.byteLength)).digest('hex').slice(0, 12);
++}
++
++function uniqueIdCount(b) {
++  return new Set(b.parts.map(p => p.id)).size;
++}
++
++const d11 = planDistrict(11, 30, 'terrace');
++const office = generateBuilding(d11.lots.find(l => l.archetype === 'office'), 11);
++const hOrig = hashPos(office);
++assert.equal(hashPos(addSecondaryWindowTrim(office, { enabled: false })), hOrig);
++
++// Positive 1: back-face sill/head trim + optional mullion
++const opts = { faces: ['back'], depthM: 0.08, includeMullion: true };
++const tBack = addSecondaryWindowTrim(office, opts);
++assert.ok(tBack.trimMeta.addedCount > 0);
++assert.equal(uniqueIdCount(tBack), tBack.parts.length);
++assert.notEqual(hashPos(tBack), hOrig);
++assert.deepEqual(tBack.parts.slice(0, office.parts.length), office.parts);
++
++// Positive 2 (REVISE regression): repeat identical call produces 0 duplicate IDs
++const tBackReplay = addSecondaryWindowTrim(tBack, opts);
++assert.equal(tBackReplay.parts.length, tBack.parts.length);
++assert.equal(uniqueIdCount(tBackReplay), tBackReplay.parts.length);
++assert.equal(hashPos(tBackReplay), hashPos(tBack));
++
++// Positive 3: replace mode updates trim cleanly; remove restores exact original geometry hash
++const tReplaced = addSecondaryWindowTrim(tBack, { faces: ['back'], depthM: 0.14, includeMullion: false, mode: 'replace' });
++assert.notEqual(hashPos(tReplaced), hashPos(tBack));
++assert.equal(uniqueIdCount(tReplaced), tReplaced.parts.length);
++const tRemoved = addSecondaryWindowTrim(tReplaced, { faces: ['back'], mode: 'remove' });
++assert.equal(hashPos(tRemoved), hOrig);
++
++// Positive 4: second building (house nw_06) back trim
++const nw06 = generateBuilding(d11.lots.find(l => l.id === 'nw_06'), 11);
++const tHouse = addSecondaryWindowTrim(nw06, { faces: ['back'], depthM: 0.06 });
++assert.notEqual(hashPos(tHouse), hashPos(nw06));
++
++// Negatives (7, including historical repeat/conflict regressions)
++assert.throws(() => addSecondaryWindowTrim(tBack, { ...opts, mode: 'reject' }), /DUPLICATE_TRIM_ID/);
++assert.throws(() => addSecondaryWindowTrim(tBack, { ...opts, depthM: 0.12 }), /TRIM_CONFLICT_DIFFERENT_PARAMS/);
++assert.throws(() => addSecondaryWindowTrim({ ...office, parts: [...office.parts, { ...office.parts[0] }] }, opts), /DUPLICATE_HOST_PART_ID/);
++assert.throws(() => addSecondaryWindowTrim(office, { faces: ['front'] }), /INVALID_SECONDARY_FACE/);
++assert.throws(() => addSecondaryWindowTrim(office, { faces: ['back'], depthM: 0 }), /INVALID_TRIM_DEPTH/);
++assert.throws(() => addSecondaryWindowTrim(office, { faces: ['back'], depthM: Number.NaN }), /INVALID_TRIM_DEPTH/);
++assert.throws(() => addSecondaryWindowTrim(office, { faces: ['back'], depthM: 0.9 }), /INVALID_TRIM_DEPTH/);
++
++const elapsedMs = (performance.now() - t0).toFixed(3);
++console.log(`VW-655-REVISE PASS pos=4 neg=7 officeOrig=${hOrig} added=${tBack.trimMeta.addedCount} houseAdded=${tHouse.trimMeta.addedCount} time_ms=${elapsedMs}`);
+diff --git a/research/vw_art_batch_d/windowTrimPieces.mjs b/research/vw_art_batch_d/windowTrimPieces.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..21adfdd3d6e3daab89b4aedf3f4cda5d49375f1b
+--- /dev/null
++++ b/research/vw_art_batch_d/windowTrimPieces.mjs
+@@ -0,0 +1,65 @@
++// Shared VW-655 prism producer. Node replay keeps its original placement.
++// Stock preview seats a smaller pair inside the existing reveal.
++import { checkFinish, checkPrism } from './facadeChecks.mjs';
++const WIN_RE = /^[^/]+\/(main|setback)\/f\d+\/(back|left|right)\/win\d+$/;
++
++export function normalize(building, opts) {
++  const { faces = ['back'], trimTag = 'std', depthM = 0.09, trimHeightM = 0.08,
++    includeMullion = false, role = 'metal', color = building.spec.pal.metal } = opts;
++  if (!Array.isArray(faces) || !faces.length || new Set(faces).size !== faces.length ||
++      !faces.every(f => ['back', 'left', 'right'].includes(f))) throw RangeError('INVALID_SECONDARY_FACE');
++  if (typeof trimTag !== 'string' || !trimTag.trim() || trimTag.includes('/')) throw RangeError('INVALID_TRIM_TAG');
++  if (!Number.isFinite(depthM) || depthM <= 0 || depthM > 0.35) throw RangeError('INVALID_TRIM_DEPTH');
++  if (!Number.isFinite(trimHeightM) || trimHeightM <= 0 || trimHeightM > 0.25) throw RangeError('INVALID_TRIM_HEIGHT');
++  if (typeof includeMullion !== 'boolean') throw RangeError('INVALID_MULLION');
++  checkFinish(role, color);
++  return { faces: [...faces].sort(), trimTag, depthM, trimHeightM, includeMullion, role, color };
++}
++
++export function pieces(building, plan) {
++  const { faces, trimTag, depthM, trimHeightM: trimH, includeMullion, role, color } = plan;
++  const sig = JSON.stringify(plan);
++  const added = [];
++  for (const p of building.parts) {
++    const face = p.id.match(WIN_RE)?.[2];
++    if (!faces.includes(face)) continue;
++    if (p.role !== 'glass' || p.lod !== 'macro') throw Error('INVALID_WINDOW_SOURCE:' + p.id);
++    const [[x0,y0], , [x1,y1]] = p.poly;
++    // The grammar stores boxes in building coordinates, even on side walls.
++    const rear = face === 'back';
++    const [u0,u1] = rear ? [x0,x1] : p.z;
++    const inReveal = plan.seat === 'reveal';
++    const depth = rear ? [p.z[0]-depthM, p.z[0]]
++      : face === 'left' ? [x0-depthM, x0] : [x1, x1+depthM];
++    function pushTrim(suffix, left, right, bottom, top) {
++      // A shallower upper return leaves more glass exposed than the sill.
++      const span = inReveal && suffix === 'head'
++        ? (face === 'right' ? [depth[0], depth[0]+plan.headDepthM] : [depth[1]-plan.headDepthM, depth[1]])
++        : depth;
++      const [a,b] = rear ? [left,right] : span;
++      const id = `${p.id}/trim_${trimTag}/${suffix}`;
++      const item = { id, origin: p.origin, yaw: p.yaw, role, color, lod: 'detail',
++        poly: [[a,bottom],[b,bottom],[b,top],[a,top]], z: rear ? span : [left,right],
++        emis: 0, room: 0, seedVal: p.seedVal, secondaryTrimSig: sig, sourceWindowId: p.id };
++      checkPrism(item);
++      added.push(item);
++    }
++    if (inReveal) {
++      if (!(y1-y0 > trimH+plan.headHeightM && u1-u0 > 0 &&
++            plan.headHeightM > 0 && plan.headHeightM <= trimH &&
++            plan.headDepthM > 0 && plan.headDepthM <= depthM && !includeMullion))
++        throw RangeError('INVALID_REVEAL');
++      pushTrim('sill', u0, u1, y0, y0+trimH);
++      pushTrim('head', u0, u1, y1-plan.headHeightM, y1);
++    } else {
++      pushTrim('sill', u0, u1, y0-trimH, y0);
++      pushTrim('head', u0, u1, y1, y1+trimH);
++    }
++    if (includeMullion) {
++      const xc = (u0 + u1) * 0.5;
++      const mw = Math.min(0.04, (u1 - u0) * 0.08);
++      pushTrim('vmul', xc-mw, xc+mw, y0, y1);
++    }
++  }
++  return added;
++}
+diff --git a/tools/creative_corner/README.md b/tools/creative_corner/README.md
+index 27bf207276bdfc09efc74aa57949f54dc3b2e4ba..0125547b671a678dcd454f0656052db9be59306e 100644
+--- a/tools/creative_corner/README.md
++++ b/tools/creative_corner/README.md
+@@ -135,3 +135,17 @@ Run standalone acceptance with local Chromium: CORNER_HTML=/path/to/HTML CHROME=
+ 仅 commitPlacement 创建成功后将账本回执交给 placement_sound.mjs。回执 version 是本次递增修订号，也作为音色微调种子。只有当前回执能触发，预览、撤销及编辑不触发。同一音频上下文共用限幅输出，最多同时保留 16 个短音，满时释放最早的。静音释放上下文，关闭入口后永久停用。浏览器暂停时仅由真实手势尝试恢复，150 ms 超时释放，没有等待播放的事务。未运行期间的建造仍有效。getAppearanceFeedback 的 audioPlays 只计运行中已成功安排的短音，不能据此证明扬声器出声。
+ 
+ 在仓根运行 `node --test tools/creative_corner/placement_sound.test.mjs` 检查实际账本回执、重复触发与故障隔离。此单测使用音频替身。真实 Web Audio 波形和设备听感需分别验收。
++
++### 六栋街区的侧背窗饰边（CREATIVE-FACADE-DETAIL-1）
++
++创作页冷启动使用 `?facade=trim`，没有参数时保持原配置。独立 Trim 包在 HTML 根元素显式标记开启，`?facade=off` 重开即可关闭。不会向现有场景注入第二套城市。重开会像原先一样重置手建板，请先结束当前创作。
++
++仅在主楼 f1 至 f3 无框侧背窗的玻璃外侧放置窗台与上楣，完全位于原凹槽内。窗台沿窗高占 105 mm、从玻璃向外 155 mm，上楣分别为 65 mm 与 80 mm。两者为原建筑金属色的 frame，沿用 detail、geo 与街区 LOD。没有新增开口、灯光、碰撞或影图。普通工坊机位受朝向与遮挡限制，主要变化需在侧后方近看。没有改变相机控制。
++
++`createPreviewCity({seed,count:6,facade:'trim',on:parseOff(''),presetKey:'day'})` 使用建城内的共用入口。对已有完整生成记录，`web/tw-buildings/city/stockFacade.mjs` 的 `stockFacade(building,seed,mode)` 可校验并应用、取消或移除，mode 为 apply、cancel 或 remove。只接收正安全整数种子的六栋原始记录或完整回放记录。保留旧 Node 655 合同供回归，其原外置边位置不适合当前墙带。复跑使用 Node 24。
++
++```sh
++node --experimental-loader ./tools/vw138_three_loader.mjs --test research/vw_art_batch_d/{test_vw655,stockFacade.test}.mjs tools/creative_corner/facade.test.mjs
++```
++
++R2 在建城和全量回放中共同检查六栋楼所有原始棱柱及已接受的饰件。只有直角朝向的矩形棱柱能用世界区间证明净空，任一边受阻就整对跳过。生成接口返回的 skipped 记录受阻来源或不可证明原因。遇到无法证明的原件时整区不加饰边。R1 含穿插的旧记录不接受回放，请从原始 stock 重新生成。仅六栋预览接受自有数据属性 facade='trim'，继承值与访问器不启用。
+diff --git a/tools/creative_corner/app.mjs b/tools/creative_corner/app.mjs
+index 92723a2f3ac1b20b0ddbba894982630cc19df836..33d3c3d5f65fe84a9baefb0d68e67a18dc1574ee 100644
+--- a/tools/creative_corner/app.mjs
++++ b/tools/creative_corner/app.mjs
+@@ -83,6 +83,8 @@ grid.material.transparent = true;
+ grid.material.opacity = .28;
+ grid.visible=false;
+ scene.add(platform,grid);
++// Read once per launch. The standalone review build opts in by HTML attribute.
++const facade = new URLSearchParams(location.search).get('facade') ?? document.documentElement.dataset.facade;
+ let city,seed;
+ function loadDistrict(value) {
+   if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(+value)) {
+@@ -91,7 +93,7 @@ function loadDistrict(value) {
+   }
+   if (+value === seed) return tell('已是当前街区');
+   // Existing city pipeline owns planDistrict, generateBuilding, bakeSector and all its resources.
+-  const next = createPreviewCity({seed:+value,count:6,presetKey:cityKey(look),on:parseOff(''),shadowSize:512});
++  const next = createPreviewCity({facade,seed:+value,count:6,presetKey:cityKey(look),on:parseOff(''),shadowSize:512});
+   // World-space baked manual geometry uses the same aCol/aUv/aSem contract as a city block.
+   // Borrow the exact static ShaderMaterial, including its current city-owned uniforms.
+   const surface = next.blockBatches[0]?.mesh.material;
+diff --git a/tools/creative_corner/facade.test.mjs b/tools/creative_corner/facade.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..0faf7e6466d3414d4304648b681c7b5c69bb23b7
+--- /dev/null
++++ b/tools/creative_corner/facade.test.mjs
+@@ -0,0 +1,128 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { PerspectiveCamera } from 'three';
++import { createPreviewCity, createCity } from '../../web/tw-buildings/city/render.mjs';
++import { parseOff } from '../../web/tw-buildings/city/flags.mjs';
++import { stockFacade } from '../../web/tw-buildings/city/stockFacade.mjs';
++
++const options = {count:6,seed:11,on:parseOff(''),shadowSize:512,presetKey:'day'};
++function withPair(seed, fn) {
++  const a=createPreviewCity({...options,seed});
++  const b=createPreviewCity({...options,seed,facade:'trim'});
++  try { fn(a,b); } finally { a.dispose(); b.dispose(); }
++}
++const bytes = a => Buffer.from(a.buffer,a.byteOffset,a.byteLength);
++function prefix(a,b) {
++  assert.deepEqual(Object.keys(a.attributes),Object.keys(b.attributes));
++  for(const [k,v] of Object.entries(a.attributes)){
++    const y=b.attributes[k];
++    assert.equal(y.itemSize,v.itemSize);
++    assert.deepEqual(bytes(v.array),bytes(y.array).subarray(0,v.array.byteLength));
++  }
++  assert.deepEqual(bytes(a.index.array),bytes(b.index.array).subarray(0,a.index.array.byteLength));
++  assert.deepEqual(a.boundingBox,b.boundingBox);
++  assert.deepEqual(a.boundingSphere,b.boundingSphere);
++}
++for(const seed of [11,17,23]) test('actual preview bake and stable byte prefixes '+seed,()=>withPair(seed,(a,b)=>{
++  assert.deepEqual(a.district,b.district);
++  assert.deepEqual(a.street,b.street);
++  assert.deepEqual(a.info().instances,b.info().instances);
++  b.buildings.forEach((x,i)=>assert.deepEqual(stockFacade(x,seed,'remove'),a.buildings[i]));
++  const original=a.group.getObjectByName('city-streetscape').geometry;
++  const street=b.group.getObjectByName('city-streetscape').geometry;
++  prefix(original,street);
++  assert.equal(original.index.count,street.index.count);
++  let extraCount=0;
++  for(const [i,{baked:x,id}] of a.blockBatches.entries()){
++    const y=b.blockBatches[i].baked;
++    assert.deepEqual(y.center,x.center);
++    assert.deepEqual(y.aabb,x.aabb);
++    assert.deepEqual(y.lists.macro,x.lists.macro);
++    assert.deepEqual(y.lists.detail.slice(0,x.lists.detail.length),x.lists.detail);
++    assert.deepEqual(y.ranges.slice(0,x.ranges.length),x.ranges);
++    prefix(x.geometry,y.geometry);
++    const extra=y.ranges.slice(x.ranges.length);
++    assert.deepEqual(extra.map(r=>r.id),b.buildings.filter(t=>t.block===id).flatMap(t=>t.parts.filter(p=>p.sourceWindowId).map(p=>p.id)));
++    for(const r of extra){
++      assert.equal(r.tier,'detail');assert.equal(r.end-r.start,36);
++      assert.equal(y.memberAt({faceIndex:(y.lists.macro.length+r.start)/3}),r.id);
++    }
++    extraCount+=extra.length;
++  }
++  assert.ok(extraCount>0);
++  assert.equal(b.info().tris.buildings_detail-a.info().tris.buildings_detail,extraCount*12);
++  assert.equal(b.info().bytes.total_cpu_to_gpu-a.info().bytes.total_cpu_to_gpu,extraCount*(24*15*4+36*4));
++}));
++test('LOD exact hysteresis preserves original detail ranges, drops only detail',()=>withPair(11,(a,b)=>{
++  const cam=new PerspectiveCamera();
++  const block=b.blockBatches[0],center=block.baked.center;
++  const n=block.baked.geometry.index.count;
++  for(const [distance,far] of [[50,false],[83.99,false],[84.01,true],[80,true],[75.99,false]]){
++    cam.position.fromArray(center);cam.position.x+=distance;cam.updateMatrixWorld();
++    a.update(cam,0);b.update(cam,0);
++    assert.equal(block.lodFar,far);
++    assert.deepEqual(a.info().lodFarBlocks,b.info().lodFarBlocks);
++    assert.equal(block.baked.geometry.drawRange.count,far?block.baked.lists.macro.length:n);
++  }
++}));
++test('geo off excludes all attachments, restore exact draw index',()=>withPair(17,(a,b)=>{
++  const before=b.blockBatches.map(x=>x.baked.geometry.index.array.slice());
++  for(const city of [a,b])city.setFlags({...options.on,geo:false});
++  b.blockBatches.forEach(({baked:y},i)=>{
++    const x=a.blockBatches[i].baked;
++    assert.equal(y.geometry.drawRange.count,x.geometry.drawRange.count);
++    assert.equal(y.geometry.drawRange.count,y.lists.macro.length);
++    assert.equal(y.memberAt({faceIndex:y.geometry.drawRange.count/3}),null);
++  });
++  b.setFlags(options.on);
++  before.forEach((index,i)=>assert.deepEqual(b.blockBatches[i].baked.geometry.index.array,index));
++}));
++test('day, warm dusk, night, day keep occluder textures and re-use buffers',()=>withPair(23,(a,b)=>{
++  const g=b.blockBatches.map(x=>x.mesh.geometry);
++  for(const key of ['day','warm_oblique_dusk','night','day']){
++    a.setPreset(key);b.setPreset(key);
++    for(const k of ['uShadow','uAO','uLightField'])
++      assert.deepEqual(bytes(a.uniforms[k].value.image.data),bytes(b.uniforms[k].value.image.data));
++    assert.ok(b.blockBatches.every((x,i)=>x.mesh.geometry===g[i]));
++  }
++}));
++for(const [name,patch,build=createPreviewCity] of [
++  ['ordinary UI',{}],['off',{facade:'off'}],['near miss',{facade:'Trim'}],['wrong type',{facade:true}],
++  ['not a six-lot preview',{count:5,facade:'trim'}],['non-preview path',{facade:'trim'},createCity]
++]) test('no trim on '+name,()=>{
++  const c=build({...options,...patch});
++  try{
++    assert.ok(c.buildings.every(b=>!Object.hasOwn(b,'facadeSource')&&b.parts.every(p=>!p.sourceWindowId)));
++    assert.ok(c.blockBatches.every(b=>b.baked.ranges.every(r=>!r.id.includes('/trim_reveal/'))));
++  }finally{ c.dispose(); }
++});
++test('reject invalid preset before allocating preview',()=>{
++  assert.throws(()=>createPreviewCity({...options,facade:'trim',presetKey:'fake'}),/INVALID_PRESET_KEY/);
++});
++test('reject non-stock seed on trim path',()=>{
++  assert.throws(()=>createPreviewCity({...options,facade:'trim',seed:0}),/INVALID_STOCK_SEED/);
++});
++
++for (const create of [createCity, createPreviewCity]) {
++  for (const kind of ['own getter','inherited getter','inherited value']) {
++    test(create.name+' ignores facade '+kind, () => {
++      let calls = 0;
++      const opts = Object.assign(Object.create({}),options);
++      const descriptor = kind === 'inherited value' ? {value:'trim'}
++        : {get(){ calls++; throw Error('unexpected facade getter'); }};
++      Object.defineProperty(kind === 'own getter' ? opts : Object.getPrototypeOf(opts),'facade',descriptor);
++      const city = create(opts);
++      try {
++        assert.equal(calls,0);
++        assert.ok(city.buildings.every(b => !Object.hasOwn(b,'facadeSource')));
++      } finally { city.dispose(); }
++    });
++  }
++}
++test('preview accepts own trim data without invoking inherited accessors', () => {
++  const opts = Object.create({ get facade(){throw Error('inherited');} });
++  Object.assign(opts,options);
++  Object.defineProperty(opts,'facade',{value:'trim'});
++  const c = createPreviewCity(opts);
++  try { assert.ok(c.buildings.every(b=>b.facadeSource)); } finally { c.dispose(); }
++});
+diff --git a/web/tw-buildings/city/render.mjs b/web/tw-buildings/city/render.mjs
+index d232d1923425a5ed8ba8b80801038b812792bf4f..b5ec0a68d4c2642e3fe12ee8314a31c14477e297 100644
+--- a/web/tw-buildings/city/render.mjs
++++ b/web/tw-buildings/city/render.mjs
+@@ -9,6 +9,7 @@
+ //   - 1 shared sky dome
+ import * as THREE from 'three';
+ import { planDistrict } from './district.mjs';
++import { generateStockFacades } from './stockFacade.mjs';
+ import { generateBuilding } from './grammar.mjs';
+ import { buildStreetscape } from './streetscape.mjs';
+ import { bakeSector, buildInstancedPropGeometry, PROP_TEMPLATES } from './bake.mjs';
+@@ -46,7 +47,8 @@ function buildCanopyGeometry(canopies) {
+ export function createCity(options) { return buildCity(options, false); }
+ export function createPreviewCity(options) { return buildCity(options, true); }
+ 
+-function buildCity({ seed = 11, count = 30, on, presetKey = 'night', shadowSize = 1024, aoCell = 1.6, lightFieldSize = 128 } = {}, preview) {
++function buildCity(options = {}, preview) {
++  const { seed = 11, count = 30, on, presetKey = 'night', shadowSize = 1024, aoCell = 1.6, lightFieldSize = 128 } = options;
+   if (preview) previewPreset(presetKey);
+   const tStart = performance.now();
+   const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+@@ -59,7 +61,11 @@ function buildCity({ seed = 11, count = 30, on, presetKey = 'night', shadowSize
+ 
+   // 2. Parametric building generation (zero single-building special cases)
+   t0 = performance.now();
+-  const buildings = district.lots.map(lot => generateBuilding(lot, seed));
++  const facade = preview && count === 6 && Object.getOwnPropertyDescriptor(options, 'facade');
++  const trim = facade && Object.hasOwn(facade, 'value') && facade.value === 'trim'
++    ? generateStockFacades(district.lots, seed) : null;
++  const stock = trim?.stock ?? district.lots.map(lot => generateBuilding(lot, seed));
++  const buildings = trim?.buildings ?? stock;
+   const buildingsMs = performance.now() - t0;
+ 
+   // 3. Unified streetscape
+@@ -74,7 +80,7 @@ function buildCity({ seed = 11, count = 30, on, presetKey = 'night', shadowSize
+   const allEmitters = [...street.emitters];
+   const acInstances = [], hvacInstances = [], beaconInstances = [];
+ 
+-  for (const b of buildings) {
++  for (const b of stock) {
+     blockParts[b.block].push(...b.parts);
+     blockKeyColors[b.block].push(...b.paletteColors);
+     occluders.push(...b.occluders);
+@@ -84,6 +90,12 @@ function buildCity({ seed = 11, count = 30, on, presetKey = 'night', shadowSize
+     beaconInstances.push(...b.instances.beacons);
+   }
+ 
++  // Append only after every original in the block. Both original index
++  // lists and all five vertex streams remain byte-identical prefixes.
++  if (buildings !== stock) buildings.forEach((b,i) => {
++    blockParts[b.block].push(...b.parts.slice(stock[i].parts.length));
++  });
++
+   // 4. Spatial block batching + streetscape batching + shared instanced props
+   t0 = performance.now();
+   const blockBatches = [];
+diff --git a/web/tw-buildings/city/revealClearance.mjs b/web/tw-buildings/city/revealClearance.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..55563b7736fbd5f6199104800eb78a862cc9f7b3
+--- /dev/null
++++ b/web/tw-buildings/city/revealClearance.mjs
+@@ -0,0 +1,58 @@
++// Exact world intervals only for stock rectangular prisms at quarter turns.
++// Do not treat bounds on a general rotated prism as its occupied volume.
++function box(p) {
++  const q = p.yaw / (Math.PI / 2);
++  if (!Number.isInteger(q) || Math.abs(q) > 4 || p.poly.length !== 4 || p.z.length !== 2) return null;
++  const [[x,y],[r,v],[u,t],[w,h]] = p.poly, [a,b] = p.z, [ox,oz] = p.origin;
++  if (!(x < r && y < t && a < b && x === w && r === u && y === v && t === h &&
++      [x,r,y,t,a,b,ox,oz].every(Number.isFinite))) return null;
++  // Signed permutations avoid sin(pi) noise at shared faces.
++  const i = (q+4)%4, c = [1,0,-1,0][i], s = [0,1,0,-1][i];
++  const X = ox+c*x+s*a, R = ox+c*r+s*b, Z = oz-s*x+c*a, B = oz-s*r+c*b;
++  return {id:p.id, x:Math.min(X,R), r:Math.max(X,R), y, t, z:Math.min(Z,B), b:Math.max(Z,B)};
++}
++
++// Adjacent bays compute a common endpoint by different sums. Ignore only
++// sub-picometre arithmetic noise that also coincides in the baked Float32s.
++function overlaps(lo,hi) {
++  return hi > lo && (hi-lo > 1e-12 || Math.fround(hi) > Math.fround(lo));
++}
++function intersects(a,b) {
++  return overlaps(Math.max(a.y,b.y),Math.min(a.t,b.t)) &&
++    overlaps(Math.max(a.x,b.x),Math.min(a.r,b.r)) &&
++    overlaps(Math.max(a.z,b.z),Math.min(a.b,b.b));
++}
++
++// Both edges are one display decision. Check against every original building
++// part, including neighboring lots, and against already accepted additions.
++export function clearWindowPairs(stock, proposed) {
++  const obstacles = [], skipped = [];
++  for (const building of stock) for (const p of building.parts) {
++    const bound = box(p);
++    if (!bound) return {parts:proposed.map(()=>[]),
++      skipped:[{reason:'UNPROVEN_DISTRICT', obstacle:p.id}]};
++    obstacles.push(bound);
++  }
++  const parts = proposed.map(list => {
++    const kept = [];
++    for (let i=0; i<list.length; i+=2) {
++      const sill = list[i], head = list[i+1];
++      if (!head || !sill.sourceWindowId || sill.sourceWindowId !== head.sourceWindowId)
++        throw Error('INVALID_WINDOW_PAIR');
++      const a = box(sill), b = box(head);
++      const hit = !a || !b ? {reason:'UNPROVEN_PAIR'}
++        : intersects(a,b) ? {reason:'PAIR_INTERSECTION'}
++        : null;
++      const blocker = hit ? null : obstacles.find(o => intersects(a,o) || intersects(b,o));
++      if (hit || blocker) {
++        skipped.push({sourceWindowId:sill.sourceWindowId,
++          ...(hit ?? {reason:'BLOCKED', obstacle:blocker.id})});
++        continue;
++      }
++      kept.push(sill,head);
++      obstacles.push(a,b);
++    }
++    return kept;
++  });
++  return {parts,skipped};
++}
+diff --git a/web/tw-buildings/city/stockFacade.mjs b/web/tw-buildings/city/stockFacade.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..e39bed1f5c6cbfaa25db961569edceddf7ff4074
+--- /dev/null
++++ b/web/tw-buildings/city/stockFacade.mjs
+@@ -0,0 +1,90 @@
++// DISPLAY_ONLY, six-lot creative preview. Rebuild the exact stock source
++// before trusting any slot or attachment (FACADE-TRIM-JOINT-1 verify).
++import { clearWindowPairs } from './revealClearance.mjs';
++import { planDistrict } from './district.mjs';
++import { generateBuilding } from './grammar.mjs';
++import { checkHost } from '../../../research/vw_art_batch_d/facadeChecks.mjs';
++import { normalize, pieces } from '../../../research/vw_art_batch_d/windowTrimPieces.mjs';
++
++// The reference is generated here and contains only plain records, arrays
++// and primitives. Compare every own field, including signed zero and order
++// in arrays. Never serialize through JSON or accept partial host records.
++function matches(value, ref) {
++  if (Object.is(value, ref)) return true;
++  if (!value || !ref || typeof value !== 'object' || typeof ref !== 'object' ||
++      Object.getPrototypeOf(value) !== Object.getPrototypeOf(ref) ||
++      Array.isArray(value) !== Array.isArray(ref)) return false;
++  const keys = Reflect.ownKeys(ref);
++  return keys.length === Reflect.ownKeys(value).length &&
++    keys.every(k => Object.hasOwn(value,k) && matches(value[k],ref[k]));
++}
++
++function revealParts(base) {
++  const byId = new Map(base.parts.map(p => [p.id,p]));
++  const panes = base.parts.filter(p => {
++    const m = p.id.match(/^([^/]+\/main\/f[1-3]\/(back|left|right)\/)win(\d+)$/);
++    if (!m) return false;
++    const [,prefix,face,bay] = m;
++    // A corner's secondary street is a primary facade, already framed.
++    if (byId.has(prefix+'sill'+bay) || byId.has(prefix+'head'+bay)) return false;
++    const lower = byId.get(prefix+'spB'), upper = byId.get(prefix+'spT');
++    if (!lower || !upper || lower.poly[2][1] !== p.poly[0][1] ||
++        upper.poly[0][1] !== p.poly[2][1]) throw Error('INVALID_WINDOW_BANDS');
++    // Keep both returns inside the wall envelope and the original LOD bounds.
++    const reveal = face === 'back' ? p.z[0]-lower.z[0] : face === 'left'
++      ? p.poly[0][0]-lower.poly[0][0] : lower.poly[2][0]-p.poly[2][0];
++    return reveal > sillDepth;
++  });
++  const plan = normalize(base, { faces:['back','left','right'], trimTag:'reveal',
++    role:'frame', depthM:sillDepth, trimHeightM:0.105 });
++  return pieces({parts:panes}, {...plan, seat:'reveal', headDepthM:0.08, headHeightM:0.065});
++}
++const sillDepth = 0.155;
++
++function stockLots(seed) {
++  if (!Number.isSafeInteger(seed) || seed < 1) throw RangeError('INVALID_STOCK_SEED');
++  return planDistrict(seed,6).lots;
++}
++
++function attach(base, seed, added) {
++  const facadeSource = { version:1, seed, count:6, lotId:base.id };
++  const result = {...base,parts:[...base.parts,...added],facadeSource};
++  checkHost(result, {});
++  return result;
++}
++
++// Cold launch takes no caller-provided building data. Verify the six lots
++// once, then consume the freshly generated buildings without a second bake.
++export function generateStockFacades(lots, seed) {
++  const verified = stockLots(seed);
++  if (!matches(lots,verified)) throw Error('LOT_SOURCE_MISMATCH');
++  return buildVerified(verified,seed);
++}
++
++function buildVerified(lots,seed) {
++  const stock = lots.map(lot => generateBuilding(lot,seed));
++  const {parts,skipped} = clearWindowPairs(stock,stock.map(revealParts));
++  const buildings = stock.map((b,i) => attach(b,seed,parts[i]));
++  return { stock, buildings, skipped };
++}
++
++// Existing records must replay in full, including the exact attachment tail.
++export function stockFacade(building, seed, mode = 'apply') {
++  if (!['apply','remove','cancel'].includes(mode)) throw RangeError('INVALID_MODE');
++  checkHost(building, {});
++  const lots = stockLots(seed);
++  const index = lots.findIndex(l => l.id === building.id);
++  if (index < 0) throw Error('UNKNOWN_LOT');
++  const {stock,buildings} = buildVerified(lots,seed);
++  const base = stock[index];
++  const n = base.parts.length;
++  const { facadeSource, parts, ...host } = building;
++  if (!matches({...host,parts:parts.slice(0,n)},base)) throw Error('HOST_SOURCE_MISMATCH');
++  const active = Object.hasOwn(building,'facadeSource');
++  const expected = buildings[index];
++  if (active ? !matches(facadeSource,expected.facadeSource) || !matches(parts.slice(n),expected.parts.slice(n))
++             : parts.length !== n) throw Error('TRIM_SOURCE_MISMATCH');
++  if (mode === 'cancel' || (mode === 'apply') === active) return building;
++  if (mode === 'remove') return {...host,parts:parts.slice(0,n)};
++  return expected;
++}

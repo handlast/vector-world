@@ -1,0 +1,7 @@
+ research/vw_art_batch_d/stockFacade.test.mjs | 75 ++++++++++++++++++++++++++++
+ tools/creative_corner/README.md              |  2 +
+ tools/creative_corner/facade.test.mjs        | 24 +++++++++
+ web/tw-buildings/city/render.mjs             |  6 ++-
+ web/tw-buildings/city/revealClearance.mjs    | 58 +++++++++++++++++++++
+ web/tw-buildings/city/stockFacade.mjs        | 23 ++++++---
+ 6 files changed, 179 insertions(+), 9 deletions(-)

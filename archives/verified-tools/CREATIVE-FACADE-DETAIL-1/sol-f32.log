@@ -1,0 +1,14 @@
+(node:6) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./creative-facade-detail-joint-1/r2/checkout/tools/vw138_three_loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+{"seed":8,"stock":3984,"attachments":192,"comparisons":783264,"collisions":[]}
+{"seed":44,"stock":4159,"attachments":196,"comparisons":834274,"collisions":[]}
+{"seed":47,"stock":3561,"attachments":172,"comparisons":627198,"collisions":[]}
+{"seed":5,"stock":2660,"attachments":200,"comparisons":551900,"collisions":[]}
+{"seed":19,"stock":3561,"attachments":188,"comparisons":687046,"collisions":[]}
+{"seed":71,"stock":3281,"attachments":196,"comparisons":662186,"collisions":[]}
+{"seed":222,"stock":3361,"attachments":194,"comparisons":670755,"collisions":[]}
+{"seed":9007199254740991,"stock":3486,"attachments":190,"comparisons":680295,"collisions":[]}
+{"seed":31337,"stock":3363,"attachments":194,"comparisons":671143,"collisions":[]}
+{"seed":99999,"stock":3406,"attachments":202,"comparisons":708313,"collisions":[]}
+{"seed":1099511627791,"stock":3683,"attachments":190,"comparisons":717725,"collisions":[]}

@@ -1,0 +1,23 @@
+(node:7) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./creative-facade-detail-joint-1/r2/checkout/tools/vw138_three_loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+{"seed":8,"added":192,"center":96,"edge":96,"edgeOld":96,"clash":0,"originals":3984,"removed":["nw_03/main/f1/back/win1/trim_reveal/sill","nw_03/main/f1/back/win1/trim_reveal/head","nw_03/main/f2/back/win0/trim_reveal/sill","nw_03/main/f2/back/win0/trim_reveal/head","nw_03/main/f3/back/win1/trim_reveal/sill","nw_03/main/f3/back/win1/trim_reveal/head"],"blocked":[{"sourceWindowId":"nw_03/main/f1/back/win1","reason":"BLOCKED","obstacle":"nw_03/main/left/cornerL"},{"sourceWindowId":"nw_03/main/f2/back/win0","reason":"BLOCKED","obstacle":"nw_03/main/right/cornerR"},{"sourceWindowId":"nw_03/main/f3/back/win1","reason":"BLOCKED","obstacle":"nw_03/main/left/cornerL"}]}
+{"seed":44,"added":196,"center":98,"edge":98,"edgeOld":98,"clash":0,"originals":4159,"removed":["nw_03/main/f1/back/win1/trim_reveal/sill","nw_03/main/f1/back/win1/trim_reveal/head","nw_03/main/f2/back/win0/trim_reveal/sill","nw_03/main/f2/back/win0/trim_reveal/head","nw_03/main/f3/back/win1/trim_reveal/sill","nw_03/main/f3/back/win1/trim_reveal/head"],"blocked":[{"sourceWindowId":"nw_03/main/f1/back/win1","reason":"BLOCKED","obstacle":"nw_03/main/left/cornerL"},{"sourceWindowId":"nw_03/main/f2/back/win0","reason":"BLOCKED","obstacle":"nw_03/main/right/cornerR"},{"sourceWindowId":"nw_03/main/f3/back/win1","reason":"BLOCKED","obstacle":"nw_03/main/left/cornerL"}]}
+{"seed":47,"added":172,"center":86,"edge":86,"edgeOld":86,"clash":0,"originals":3561,"removed":["nw_03/main/f1/back/win1/trim_reveal/sill","nw_03/main/f1/back/win1/trim_reveal/head","nw_03/main/f2/back/win0/trim_reveal/sill","nw_03/main/f2/back/win0/trim_reveal/head"],"blocked":[{"sourceWindowId":"nw_03/main/f1/back/win1","reason":"BLOCKED","obstacle":"nw_03/main/left/cornerL"},{"sourceWindowId":"nw_03/main/f2/back/win0","reason":"BLOCKED","obstacle":"nw_03/main/right/cornerR"}]}
+{"seed":5,"added":200,"center":100,"edge":100,"edgeOld":100,"clash":0,"originals":2660,"removed":[],"blocked":[]}
+{"seed":19,"added":188,"center":94,"edge":94,"edgeOld":94,"clash":0,"originals":3561,"removed":[],"blocked":[]}
+{"seed":71,"added":196,"center":98,"edge":98,"edgeOld":98,"clash":0,"originals":3281,"removed":[],"blocked":[]}
+{"seed":222,"added":194,"center":97,"edge":97,"edgeOld":97,"clash":0,"originals":3361,"removed":[],"blocked":[]}
+{"seed":9007199254740991,"added":190,"center":95,"edge":95,"edgeOld":95,"clash":0,"originals":3486,"removed":[],"blocked":[]}
+{"seed":31337,"added":194,"center":97,"edge":97,"edgeOld":97,"clash":0,"originals":3363,"removed":[],"blocked":[]}
+{"seed":99999,"added":202,"center":101,"edge":101,"edgeOld":101,"clash":0,"originals":3406,"removed":["nw_03/main/f1/back/win1/trim_reveal/sill","nw_03/main/f1/back/win1/trim_reveal/head","nw_03/main/f2/back/win0/trim_reveal/sill","nw_03/main/f2/back/win0/trim_reveal/head","nw_03/main/f3/back/win1/trim_reveal/sill","nw_03/main/f3/back/win1/trim_reveal/head"],"blocked":[{"sourceWindowId":"nw_03/main/f1/back/win1","reason":"BLOCKED","obstacle":"nw_03/main/left/cornerL"},{"sourceWindowId":"nw_03/main/f2/back/win0","reason":"BLOCKED","obstacle":"nw_03/main/right/cornerR"},{"sourceWindowId":"nw_03/main/f3/back/win1","reason":"BLOCKED","obstacle":"nw_03/main/left/cornerL"}]}
+{"seed":1099511627791,"added":190,"center":95,"edge":95,"edgeOld":95,"clash":0,"originals":3683,"removed":[],"blocked":[]}
+PASS option getter prod 0 0
+PASS option getter preview 0 0
+PASS option inherited value 0 0
+PASS option null facade 0 0
+PASS option object spoof 0 0
+PASS option invalid near miss 0 0
+PASS option wrong count getter 0 0
+PASS obsolete R1 overlapping tail rejected all 3 modes
+PASS forged source and wrong district

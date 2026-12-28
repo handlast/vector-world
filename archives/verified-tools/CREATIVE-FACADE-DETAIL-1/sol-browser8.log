@@ -1,0 +1,32 @@
+/workspace/scratch/47c84ac6d5b2/facade-r2-independent-sol/browser.py:25: SyntaxWarning: invalid escape sequence '\/'
+  window.pickSide=()=>{let views={};for(const b of m.city.buildings)for(const p of b.parts){if(!/\/trim_reveal\/sill$/.test(p.id))continue;let win=b.parts.find(q=>q.id===p.sourceWindowId),face=win.id.split('/')[3];if(views[face])continue;
+trim-home {"pixels": "b0e315534b5d9d7fd383f34a6a36e5bda70b03b1b2bc314fb0bc959805dddb9c", "attachments": 192, "revision": 7, "seed": 8}
+actual source-camera {"left": {"id": "ne_01/main/f1/left/win0", "v": [24.172348881656582, 7.967616353013126, -29.615836856234818, 24.172348881656582, 7.367616353013126, -24.115836856234818]}, "back": {"id": "ne_01/main/f1/back/win1", "v": [32.53588049110258, 7.967616353013126, -16.95, 27.03588049110258, 7.367616353013126, -16.95]}, "right": {"id": "se_01/main/f1/right/win0", "v": [14.32680056836794, 7.4657076598677685, 28.85550764942542, 14.32680056836794, 6.865707659867769, 23.35550764942542]}}
+original failing source window, no new baked trim {"missing": 0, "ranges": 0, "corner": "nw_03/main/left/cornerL", "id": "nw_03/main/f1/back/win1", "v": [-35.73149111680175, 6.795872886342736, -26.479180454218294, -34.93149111680175, 6.195872886342737, -21.979180454218294]}
+trim-actual-place "corner/墙板 8"
+trim-placed {"pixels": "de4a9eb91d8d29d68663f850134c43741254593bfc85871e426477c9c4687771", "attachments": 192, "revision": 8, "seed": 8}
+trim-dusk {"pixels": "9e935cd2e380a16723a24928d2794ed747c3ace17234b74cf3ec729b16a86681", "attachments": 192, "revision": 8, "seed": 8}
+trim-undo {"pixels": "b0e315534b5d9d7fd383f34a6a36e5bda70b03b1b2bc314fb0bc959805dddb9c", "attachments": 192, "revision": 9, "seed": 8}
+trim-street {"pixels": "286b2dd4d7e252039d3684f5936abd22c9915da2851be8d256a64dd64559e674", "attachments": 192, "revision": 9, "seed": 8}
+trim-back {"pixels": "b179f8b69cc1d37c433db52770b51c65dc19313e12bc400b64d53f7faeed4d4e", "attachments": 192, "revision": 9, "seed": 8}
+trim-left {"pixels": "19cafafab1982013389a45f65fdc2dadad5b79ae152f1a28d0e6ad3096c6b0b9", "attachments": 192, "revision": 9, "seed": 8}
+trim-former-conflict {"pixels": "69ea62022200edf2c6369b1d96c4a1c0d7c69f9bdb05e12faa01677755b356e0", "attachments": 192, "revision": 9, "seed": 8}
+base-home {"pixels": "15ca6acfbb02c292f0e3b5aa45238bbb03b4850eb9e2f49e4aadf93c740d7401", "attachments": 0, "revision": 7, "seed": 8}
+base-actual-place "corner/墙板 8"
+base-placed {"pixels": "2baf5bbf1c90eb2df91c8389ba264b71e2dafc3dcdf6e08e017020f4e652bed3", "attachments": 0, "revision": 8, "seed": 8}
+base-dusk {"pixels": "757e7f6c399f54094b8a4951d9e6531fca41f046345ed2809ee12975303f3c0e", "attachments": 0, "revision": 8, "seed": 8}
+base-undo {"pixels": "15ca6acfbb02c292f0e3b5aa45238bbb03b4850eb9e2f49e4aadf93c740d7401", "attachments": 0, "revision": 9, "seed": 8}
+base-street {"pixels": "286b2dd4d7e252039d3684f5936abd22c9915da2851be8d256a64dd64559e674", "attachments": 0, "revision": 9, "seed": 8}
+base-back {"pixels": "2ea0d57c06f005f0a13781a5be520dd444c8c2d399946919507139474c8cb7c7", "attachments": 0, "revision": 9, "seed": 8}
+base-left {"pixels": "0db9ceee6786a050fcc126a514e6b18fe5807b2d8b27a9f23d8d20c74eed4977", "attachments": 0, "revision": 9, "seed": 8}
+base-former-conflict {"pixels": "69ea62022200edf2c6369b1d96c4a1c0d7c69f9bdb05e12faa01677755b356e0", "attachments": 0, "revision": 9, "seed": 8}
+off-home {"pixels": "15ca6acfbb02c292f0e3b5aa45238bbb03b4850eb9e2f49e4aadf93c740d7401", "attachments": 0, "revision": 7, "seed": 8}
+off-actual-place "corner/墙板 8"
+off-placed {"pixels": "2baf5bbf1c90eb2df91c8389ba264b71e2dafc3dcdf6e08e017020f4e652bed3", "attachments": 0, "revision": 8, "seed": 8}
+off-dusk {"pixels": "757e7f6c399f54094b8a4951d9e6531fca41f046345ed2809ee12975303f3c0e", "attachments": 0, "revision": 8, "seed": 8}
+off-undo {"pixels": "15ca6acfbb02c292f0e3b5aa45238bbb03b4850eb9e2f49e4aadf93c740d7401", "attachments": 0, "revision": 9, "seed": 8}
+off-street {"pixels": "286b2dd4d7e252039d3684f5936abd22c9915da2851be8d256a64dd64559e674", "attachments": 0, "revision": 9, "seed": 8}
+off-back {"pixels": "2ea0d57c06f005f0a13781a5be520dd444c8c2d399946919507139474c8cb7c7", "attachments": 0, "revision": 9, "seed": 8}
+off-left {"pixels": "0db9ceee6786a050fcc126a514e6b18fe5807b2d8b27a9f23d8d20c74eed4977", "attachments": 0, "revision": 9, "seed": 8}
+off-former-conflict {"pixels": "69ea62022200edf2c6369b1d96c4a1c0d7c69f9bdb05e12faa01677755b356e0", "attachments": 0, "revision": 9, "seed": 8}
+A/B/A exact, all matched except detail and visible pixels {"home": 19, "placed": 19, "dusk": 19, "undo": 19, "street": 0, "back": 4012, "left": 6350, "former-conflict": 0}

@@ -1,0 +1,17 @@
+(node:6) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./creative-facade-detail-joint-1/checkout/tools/vw138_three_loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+clash 99999 nw_03/main/f1/back/win1/trim_reveal/sill nw_03/main/left/cornerL
+clash 99999 nw_03/main/f1/back/win1/trim_reveal/head nw_03/main/left/cornerL
+clash 99999 nw_03/main/f2/back/win0/trim_reveal/sill nw_03/main/right/cornerR
+clash 99999 nw_03/main/f2/back/win0/trim_reveal/head nw_03/main/right/cornerR
+clash 99999 nw_03/main/f3/back/win1/trim_reveal/sill nw_03/main/left/cornerL
+clash 99999 nw_03/main/f3/back/win1/trim_reveal/head nw_03/main/left/cornerL
+EXPECTED BLOCKING GEOMETRY FAILURE 99999 The expression evaluated to a falsy value:
+
+  assert(!clash)
+
+createCity preview getter read 1 PREVIEW_FIELD_READ
+rejected forged source id TRIM_SOURCE_MISMATCH
+old createCity preview getter ignored 0
+inherited facade enables visual mode 188
