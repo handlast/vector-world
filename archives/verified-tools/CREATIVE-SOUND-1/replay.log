@@ -1,0 +1,22 @@
+base 0c3258dc727c1f79c6e97f7f3dff9bdc7b9bbce4
+33 1481776
+(node:51) ExperimentalWarning: VM Modules is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+forward e9d931ef2ff372e4e31962b8e93dd3af870d41ff
+reverse 0c3258dc727c1f79c6e97f7f3dff9bdc7b9bbce4
+forward e9d931ef2ff372e4e31962b8e93dd3af870d41ff
+34 1488623
+(node:80) ExperimentalWarning: VM Modules is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+independent base & candidate HTML cmp OK
+✔ only fresh real receipts, duplicate and rapid commits, undo and new branch (81.421497ms)
+✔ no untrusted unlock, no backlog on mute, suspension or close (15.011147ms)
+✔ missing device, failed oscillator and failed resume leave committed records intact (33.172599ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1140.959701

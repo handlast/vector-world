@@ -1,0 +1,4 @@
+actual board, trusted rapid two receipts, each replayed {"events": [[2000.2999999970198, "touch", true, "corner/rapid1", 1], [2134, "mouse", true, "corner/rapid2", 2]], "starts": [[2013.8999999985099, "running", 1], [2134.2000000029802, "running", 2]], "feedback": {"audioPlays": 2, "audioState": "running"}, "actualBoard": [["corner/rapid1", 1], ["corner/rapid2", 2]]}
+real context released on mute {"feedback": {"audioPlays": 2, "audioState": "muted"}, "starts": 2, "ctxs": ["closed"], "released": true}
+real context close no revive {"feedback": {"audioPlays": 3, "audioState": "closed"}, "starts": 3, "ctxs": ["closed", "closed"], "released": true}
+real offline mix [{"label": "single", "peak": 0.10506713390350342, "tail": 0, "finite": true}, {"label": "32", "peak": 0.23999999463558197, "tail": 0, "finite": true}, {"label": "32silent", "peak": 0, "tail": 0, "finite": true}]

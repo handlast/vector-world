@@ -1,0 +1,16 @@
+orbit [-0.007978448577293426, 4.171030040715253, 10.605070478106091]
+input wood [230.3809323087949, 507.52432023913127] <canvas aria-label="街角建造区，拖动观察，点击构件选中" data-engine="three.js r180" style="touch-action: no
+PASS corner/墙板 8 [-3.9399999305664863, 2.3000000691040015] 6
+input tile [395.28884381967055, 507.4697090562041] <canvas aria-label="街角建造区，拖动观察，点击构件选中" data-engine="three.js r180" style="touch-action: no
+PASS corner/墙板 9 [-1.9700000114693654, 2.2999996542667063] 36
+input concrete [560.1447780417132, 507.4151150861639] <canvas aria-label="街角建造区，拖动观察，点击构件选中" data-engine="three.js r180" style="touch-action: no
+PASS corner/墙板 10 [-3.1311122861144014e-08, 2.299999600456921] 6
+input metal [724.9487595451161, 507.36053832087384] <canvas aria-label="街角建造区，拖动观察，点击构件选中" data-engine="three.js r180" style="touch-action: no
+PASS corner/墙板 11 [1.969999671533284, 2.2999999079829045] 24
+input glass [889.7008128845891, 507.30597875220246] <canvas aria-label="街角建造区，拖动观察，点击构件选中" data-engine="three.js r180" style="touch-action: no
+PASS corner/墙板 12 [3.9400000186370723, 2.299999748977978] 30
+board ray targets {'wood': 485, 'tile': 661, 'concrete': 651, 'metal': 517, 'glass': 385}
+actual seed17 commits [[8, 'wood', 'triangle', 159.51, 'running'], [9, 'tile', 'square', 342.56, 'running'], [10, 'concrete', 'sine', 117.68, 'running'], [11, 'metal', 'sine', 859.96, 'running'], [12, 'glass', 'sine', 1534.43, 'running']]
+actual-on 17 day 144c25a3ac23244e8cb526ff5c47df316d240fbf61b71acb4b01d1abead8b386
+mode-return 17 day 144c25a3ac23244e8cb526ff5c47df316d240fbf61b71acb4b01d1abead8b386
+PASS real seed 17 five commits, mode switch exact geometry/pixels, undo silent

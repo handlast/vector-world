@@ -1,0 +1,26 @@
+✔ all five real construction recipes share preview/commit geometry and parent/child ownership; alternating material independently selected (103.395015ms)
+✔ true tilted children stay within parent local source basis: yaw+±tilt, source and dimensions preserved, resize and undo (109.499398ms)
+✔ one explicit recipe edit is one revision and undo; legacy solid six buffers exact; glass group child picking (15.720708ms)
+✔ invalid recipes/oversized geometry fail before transaction, source no mutation (0.996346ms)
+✔ open metal cross frames: rotated real holes, disjoint true strips, variable source/strip depth (29.899562ms)
+✔ glass: separate metal and glass children, independent thickness and actual clearance gap rays (5.499035ms)
+✔ concrete precast/solid, metal solid/ribs and wood/brick still chosen by data, not role (21.128754ms)
+✔ negative bounds, unknown fields, excessive budget, illegal thickness, invalid cell and aperture (3.437313ms)
+✔ min-anchored actual local bounds, different width/height/thickness, yaw, and recipe same frame for any role (4.336206ms)
+✔ real visible wood slats with ray-through gaps, yaw 0 and 30°, source stays exact (19.224878ms)
+✔ running-bond independent bricks with half-pitch offset, mortar-gap ray, edge-clipped units (5.549281ms)
+✔ recipe independent of material, width/depth/height, horizontal bar span and offset local source (5.512893ms)
+✔ generic optional rectangular opening splits intersecting units; no geometry in hole (12.465676ms)
+✔ bounded illegal inputs/units/gaps/offset/openings/extreme counts reject; no source writes (3.515647ms)
+✔ upright only rejects true tilted rectangles; canonical Float32 collapse fails rather than fake geometry (1.983505ms)
+✔ only fresh real receipts, duplicate and rapid commits, undo and new branch (10.124939ms)
+✔ no untrusted unlock, no backlog on mute, suspension or close (3.278895ms)
+✔ missing device, failed oscillator and failed resume leave committed records intact (4.013759ms)
+ℹ tests 18
+ℹ suites 0
+ℹ pass 18
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 397.582612

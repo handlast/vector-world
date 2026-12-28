@@ -1,0 +1,30 @@
+{
+  "task": "CREATIVE-SOUND-1",
+  "status": "candidate_for_independent_review",
+  "base": "0c3258dc727c1f79c6e97f7f3dff9bdc7b9bbce4",
+  "tree": "e9d931ef2ff372e4e31962b8e93dd3af870d41ff",
+  "files": [
+    {
+      "path": "out/forward.patch",
+      "bytes": 22233,
+      "sha256": "8834da0ea5442dce989620581e9db7f5610dba8d87cdb880c318dceda04edf38"
+    },
+    {
+      "path": "out/reverse.patch",
+      "bytes": 22241,
+      "sha256": "7c439d9947c8faa3d4f7b5ae6cbcafd1d3ae6444d63228460130602c7e764cd8"
+    },
+    {
+      "path": "out/Vector-World-Corner.html",
+      "bytes": 1488623,
+      "sha256": "6e85bc6623a4f79e8f0553c64d447147a09ad98178477c257dfe79dd1a19bc08"
+    }
+  ],
+  "report": {
+    "path": "REPORT.md",
+    "bytes": 9084,
+    "sha256": "f6c9d649a4958c4efe6e41c7cc77fcd6adc51f3dcc5de3fa93c8661cdd258523"
+  },
+  "source": "checkout",
+  "logs": "evidence"
+}

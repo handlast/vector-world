@@ -1,0 +1,392 @@
+diff --git a/docs/RESEARCH_TOOL_INDEX.md b/docs/RESEARCH_TOOL_INDEX.md
+index 6732c87decfe5f18de6796b14255a551daf7a5a1..bcce7f1ba12fb49ca692d6757812911e23eac1cf 100644
+--- a/docs/RESEARCH_TOOL_INDEX.md
++++ b/docs/RESEARCH_TOOL_INDEX.md
+@@ -139,3 +139,5 @@ node --test tools/tests/VW-162-art-acceptance.test.mjs
+ ### 街角工坊光照候选
+ 
+ [创作入口及复跑](../tools/creative_corner/README.md) · [光照契约](../web/tests/tw-city-lookdev.test.mjs)。DISPLAY_ONLY，createPreviewCity 显式启用 LOOKDEV。适用于已验材料编辑器的独立候选。原生 GPU、真实手机、其他候选合装、生产均待验。
++
++[街角工坊放置音效](../tools/creative_corner/README.md) · [回执回归](../tools/creative_corner/placement_sound.test.mjs)。独立离线创作候选的可选材质短音，默认原声。真实设备、扬声器听感与生产接入待验。
+diff --git a/tools/creative_corner/README.md b/tools/creative_corner/README.md
+index d818b4b651e3c7c44d9859f63976b20ed77e0be5..27bf207276bdfc09efc74aa57949f54dc3b2e4ba 100644
+--- a/tools/creative_corner/README.md
++++ b/tools/creative_corner/README.md
+@@ -127,3 +127,11 @@ Run standalone acceptance with local Chromium: CORNER_HTML=/path/to/HTML CHROME=
+ 右上角「街区」→「光照」。默认「原版」保留旧白天和原平台灯位。选择「中性晴日」「温暖斜阳」「白天」「黄昏」「东京夜景」时，平台投影方向和玻璃用光跟随城市。切换种子保留光照与手建，刷新重置。灯光不占撤销记录。
+ 城市与不透明构件共享实际材质，新两档沿用 LOOKDEV 的解析天空反射。玻璃仍为原透明预览，平台阴影和城市体块影图各自独立。无新增物理折射、邻楼镜像或手建写回城市影图。
+ 在仓根用 Node 24 运行 `node --test web/tests/tw-city-lookdev.test.mjs` 复测光照事务。浏览器验收需另用同机位原版与新档对照。
++
++### 放置音效（仅离线创作入口）
++
++「街区」中的「声音」控制总开关。「材质声音」默认关，使用原有 120 ms 三角波。打开后按新件材质播放短促的原木、陶砖、水泥、金属或玻璃音，关闭即恢复原声。刷新重置开关。不加载外部声音文件。
++
++仅 commitPlacement 创建成功后将账本回执交给 placement_sound.mjs。回执 version 是本次递增修订号，也作为音色微调种子。只有当前回执能触发，预览、撤销及编辑不触发。同一音频上下文共用限幅输出，最多同时保留 16 个短音，满时释放最早的。静音释放上下文，关闭入口后永久停用。浏览器暂停时仅由真实手势尝试恢复，150 ms 超时释放，没有等待播放的事务。未运行期间的建造仍有效。getAppearanceFeedback 的 audioPlays 只计运行中已成功安排的短音，不能据此证明扬声器出声。
++
++在仓根运行 `node --test tools/creative_corner/placement_sound.test.mjs` 检查实际账本回执、重复触发与故障隔离。此单测使用音频替身。真实 Web Audio 波形和设备听感需分别验收。
+diff --git a/tools/creative_corner/app.mjs b/tools/creative_corner/app.mjs
+index fe10ca8974184621654ceefd95958881baa1ced4..92723a2f3ac1b20b0ddbba894982630cc19df836 100644
+--- a/tools/creative_corner/app.mjs
++++ b/tools/creative_corner/app.mjs
+@@ -1,4 +1,5 @@
+ import * as T from 'three';
++import {createPlacementSound} from './placement_sound.mjs';
+ import {OrbitControls} from '../../web/vendor/three/examples/jsm/controls/OrbitControls.js';
+ import {bakeCreativeParts,validateCreativeCandidate,constructionOf,defaultConstruction,CONSTRUCTION_LABELS,MAX_BOARD_CHILDREN} from './creative_material_consumer.mjs';
+ import {previewPreset} from '../../web/tw-buildings/city/preview.mjs';
+@@ -236,7 +237,8 @@ export function getRotationPreview(){return {open:rotationOpen,cameraMode,bluepr
+ export function getPlacementSize(){return {dimensions:{...blueprintDims},activeAxis:directSize?.axis??null,panelOpen:!!sizePanelState};}
+ export function getPlacementSuggestion(){return JSON.parse(JSON.stringify({enabled:suggestionEnabled,suggestion,adopted:!!adoptedSuggestion}));}
+ let appearance=null, appearanceFrame=0;
+-let audioContext=null,audioMuted=false,audioPlays=0;
++const sound=createPlacementSound(board,$('sound'));
++let materialSound=false;
+ const appearanceMesh=new T.Mesh(new T.BufferGeometry(),null);
+ appearanceMesh.name='construction_appearance';appearanceMesh.visible=false;appearanceMesh.castShadow=appearanceMesh.receiveShadow=true;appearanceMesh.frustumCulled=false;scene.add(appearanceMesh);
+ function finishAppearance(){
+@@ -262,19 +264,7 @@ function startAppearance(id){
+   for(let i=1;i<original.length;i+=3)attr.array[i]=appearance.base+(original[i]-appearance.base)*.08;attr.needsUpdate=true;
+   appearanceFrame=requestAnimationFrame(tick);
+ }
+-export function getAppearanceFeedback(){return{active:!!appearance,id:appearance?.id??null,progress:appearance?.progress??1,audioPlays,audioState:audioMuted?'muted':audioContext?.state??'not-started'};}
+-function placementSound(){
+-  if(audioMuted)return;
+-  const C=window.AudioContext||window.webkitAudioContext;
+-  if(!C){$('sound').textContent='声音不可用';$('sound').disabled=true;return;}
+-  try{audioContext??=new C();const c=audioContext;
+-    const play=()=>{if(closed||audioMuted||c.state!=='running'){if(!closed&&!audioMuted)$('sound').textContent='声音不可用';return;}
+-      const now=c.currentTime;const o=c.createOscillator(),g=c.createGain();o.type='triangle';o.frequency.setValueAtTime(140,now);o.frequency.exponentialRampToValueAtTime(42,now+.08);
+-      g.gain.setValueAtTime(.001,now);g.gain.linearRampToValueAtTime(.13,now+.007);g.gain.exponentialRampToValueAtTime(.0001,now+.115);o.connect(g);g.connect(c.destination);o.start(now);o.stop(now+.12);o.onended=()=>{o.disconnect();g.disconnect();};audioPlays++;
+-    };
+-    if(c.state==='running')play();else c.resume().then(play,()=>{$('sound').textContent='声音不可用';});
+-  }catch{$('sound').textContent='声音不可用';}
+-}
++export function getAppearanceFeedback(){return{active:!!appearance,id:appearance?.id??null,progress:appearance?.progress??1,...sound.feedback()};}
+ const floorPlane=new T.Plane(new T.Vector3(0,1,0),-floorY);
+ 
+ // Preview is baked from the real immutable transaction draft, never from scaling manual.geometry.
+@@ -1087,7 +1077,8 @@ on(canvas,'pointermove',e=>{
+   if(e.buttons){clearPlacement();draw();return;}
+   refreshPlacement();draw();
+ },true);
+-on(canvas,'pointerleave',e=>{if(cameraMode||rotationOpen||directRotation||directSize||sizePanelState||adoptedSuggestion||e.relatedTarget?.closest?.('#ghost-tools,#suggest-mode'))return;if(placing&&touchPlacement&&e.pointerType==='touch')return;hover=null;clearPlacement();draw();});
++// A mouse may enter the confirm button after a touch preview. Keep its anchor.
++on(canvas,'pointerleave',e=>{if(cameraMode||rotationOpen||directRotation||directSize||sizePanelState||adoptedSuggestion||e.relatedTarget?.closest?.('#ghost-tools,#suggest-mode,#touch-actions'))return;if(placing&&touchPlacement&&e.pointerType==='touch')return;hover=null;clearPlacement();draw();});
+ on(canvas,'pointercancel',e=>{if(cameraMode)return;if(placing&&touchPlacement&&e.pointerType==='touch'){touchId=null;controls.enabled=true;}hover=null;pointer=null;clearPlacement();draw();});
+ on(canvas,'contextmenu',e=>e.preventDefault());
+ function commitPlacement(next){
+@@ -1099,17 +1090,25 @@ function commitPlacement(next){
+     finishAppearance();
+     validateCreativeCandidate(next.part,baked);
+     const r=createPartWithOptionalDefaults(board,next.spec,{expectedRevision:next.revision});selected=r.id;
+-    clearPlacement();refresh(r.id);placementSound();
++    clearPlacement();refresh(r.id);sound.afterPlacement(r,materialSound);
+     hover=null;lastPlacement=null;directReset=null;tiltReset=null;sizeReset=null;suggestion=null;adoptedSuggestion=null;updateToolUi();
+     draw();tell(blueprint.label+(touchPlacement?'已建造 · 触摸地面或构件顶面预览下一块':'已放置 · 继续移动预览下一块，Esc 退出'));
+   }catch{clearPlacement();refreshPlacement();draw();tell('无法放置；请检查当前构件。',true);}
+ }
+-let confirmTouchAt=-Infinity;
++
+ function confirmCurrentPlacement(){if(placing&&(touchPlacement||adoptedSuggestion))commitPlacement(placement);}
+-on($('confirm-placement'),'pointerup',e=>{if(e.pointerType==='touch'&&e.isPrimary){e.preventDefault();e.stopPropagation();confirmCurrentPlacement();confirmTouchAt=performance.now();}});
+-on($('confirm-placement'),'click',e=>{if(e.pointerType==='touch'||performance.now()-confirmTouchAt<400)return;confirmCurrentPlacement();});
++on($('confirm-placement'),'pointerup',e=>{if(e.pointerType==='touch'&&e.isPrimary){e.preventDefault();e.stopPropagation();confirmCurrentPlacement();}});
++on($('confirm-placement'),'click',e=>{if(e.pointerType==='touch'||e.sourceCapabilities?.firesTouchEvents)return;confirmCurrentPlacement();});
+ on($('cancel-placement'),'click',()=>{cancel();tell('已取消');draw();});
+-on($('sound'),'click',()=>{audioMuted=!audioMuted;$('sound').textContent=audioMuted?'声音：关闭':'声音：开启';$('sound').setAttribute('aria-pressed',String(audioMuted));});
++on($('sound'),'click',sound.toggle);
++on($('material-sound'),'click',()=>{
++  materialSound=!materialSound;
++  $('material-sound').textContent=materialSound?'材质声音：开':'材质声音：关';
++  $('material-sound').setAttribute('aria-pressed',String(materialSound));
++});
++on($('catalog'),'click',sound.activate,true);
++on($('confirm-placement'),'pointerdown',sound.activate,true);
++on(canvas,'pointerdown',e=>{if(placing&&e.pointerType!=='touch')sound.activate(e);},true);
+ on(canvas,'pointerup',e=>{
+   if(cameraMode){pointer=null;return;}
+   if(placing&&e.pointerType==='touch'){e.preventDefault();e.stopImmediatePropagation();if(touchId===e.pointerId){touchId=null;controls.enabled=true;updateHover(e);refreshPlacement();draw();}return;}
+@@ -1145,7 +1144,7 @@ export function close() {
+   if (closed) return;
+   stopDirectSize(false);closeSizePanel(false);stopDirectRotation(false);closeRotation(false);finishAppearance();
+   closed=true;
+-  if(audioContext)audioContext.close().catch(()=>{});
++  sound.close();
+   subscription.abort();
+   observer.disconnect();
+   controls.removeEventListener('change',viewChanged);
+diff --git a/tools/creative_corner/index.html b/tools/creative_corner/index.html
+index 2e42303dc18cc533c4168df6869ac46c707b8dc6..9152fb5710f30c4352612b30a7ab124dd6775557 100644
+--- a/tools/creative_corner/index.html
++++ b/tools/creative_corner/index.html
+@@ -124,7 +124,8 @@ body:has(#material-note:not([hidden])) #selection{bottom:181px}body:has(#materia
+ <details id="menu"><summary title="街景与视角">⚙ 街区</summary><div class="surface">
+ <label class="lighting" for="lighting">光照<select id="lighting" autocomplete="off"><option value="original">原版 · 默认</option></select></label>
+ <form id="district" novalidate><label for="seed">种子</label><input id="seed" aria-label="街区种子" inputmode="numeric" value="11"><button>生成</button></form>
+-<button id="sound" aria-pressed="false">声音：开启</button><button id="street">街面视角</button><button id="home">回到全景</button><p id="info"></p>
++<div class="lighting"><button id="sound" aria-pressed="false">声音：开启</button><button id="material-sound" aria-pressed="false">材质声音：关</button></div>
++<button id="street">街面视角</button><button id="home">回到全景</button><p id="info"></p>
+ </div></details>
+ <details id="advanced"><summary>精确尺寸</summary><div class="surface">
+ <label for="parts">选中构件 <span id="count"></span></label><select id="parts" aria-label="选中构件"></select>
+diff --git a/tools/creative_corner/placement_sound.mjs b/tools/creative_corner/placement_sound.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..d8fdcc63a3ec7d21ef5d3af991f971a6d0336434
+--- /dev/null
++++ b/tools/creative_corner/placement_sound.mjs
+@@ -0,0 +1,158 @@
++// Original CREATIVE-FEEDBACK-1 profiles. The board calls brick "tile".
++// waveform, Hz from/to, duration (ms), gain, pitch and duration variation.
++const profiles = new Map([
++  ['wood',     ['triangle',165, 62,115,.16,.06,.08]],
++  ['tile',     ['square',  340,120, 68,.11,.05,.07]],
++  ['concrete', ['sine',    118, 38,135,.18,.04,.06]],
++  ['metal',    ['sine',    880,510, 95,.10,.05,.05]],
++  ['glass',    ['sine',   1480,1120,105,.09,.04,.05]]
++]);
++function jitter(seed,salt) {
++  let h=(Math.imul(seed^0x9e3779b9,0x85ebca6b)+Math.imul(salt^0xc2b2ae35,0x27d4eb2f))|0;
++  h^=h>>>16;
++  h=Math.imul(h,0x7feb352d)|0;
++  h^=h>>>15;
++  return (h>>>0)/0xffffffff*2-1;
++}
++
++// One bus for both modes. Unity through ±0.19, smooth knee, bounded even
++// for coherent voices. An odd table size maps silence to exact zero.
++export function createPlacementMixer(ctx) {
++  const bus=ctx.createWaveShaper(), voices=new Set();
++  bus.curve=Float32Array.from({length:2049},(_,i)=>{
++    const x=i/1024-1;
++    return Math.abs(x)<=.19 ? x : Math.sign(x)*(.19+.05*Math.tanh((Math.abs(x)-.19)/.05));
++  });
++  bus.connect(ctx.destination);
++  function strike(role,seed) {
++    const profile=profiles.get(role);
++    const osc=ctx.createOscillator(), gain=ctx.createGain(), t=ctx.currentTime;
++    function release(){
++      voices.delete(release);
++      osc.onended=null;
++      try { osc.stop(); } catch {}
++      osc.disconnect();
++      gain.disconnect();
++    }
++    try {
++      let duration=.12;
++      if (profile) {
++        const [wave,start,end,ms,peak,pitchVar,timeVar]=profile;
++        const pitch=1+jitter(seed,17)*pitchVar;
++        duration=Number((ms*(1+jitter(seed,31)*timeVar)).toFixed(2))/1000;
++        osc.type=wave;
++        osc.frequency.setValueAtTime(Number((start*pitch).toFixed(2)),t);
++        osc.frequency.exponentialRampToValueAtTime(Number((end*pitch).toFixed(2)),t+duration);
++        gain.gain.setValueAtTime(.0001,t);
++        gain.gain.linearRampToValueAtTime(peak,t+.008);
++        gain.gain.exponentialRampToValueAtTime(.0001,t+duration);
++      } else {
++        osc.type='triangle';
++        osc.frequency.setValueAtTime(140,t);
++        osc.frequency.exponentialRampToValueAtTime(42,t+.08);
++        gain.gain.setValueAtTime(.001,t);
++        gain.gain.linearRampToValueAtTime(.13,t+.007);
++        gain.gain.exponentialRampToValueAtTime(.0001,t+.115);
++      }
++      if (voices.size>=16) voices.values().next().value();
++      osc.connect(gain);
++      gain.connect(bus);
++      osc.onended=release;
++      voices.add(release);
++      osc.start(t);
++      osc.stop(t+duration);
++    } catch (error) {
++      release();
++      throw error;
++    }
++  }
++  function silence(){ for (const release of voices) release(); }
++  return {strike,silence,dispose(){silence();bus.disconnect();}};
++}
++
++export function createPlacementSound(board,button) {
++  let ctx, mixer, pending, closed=false, muted=false, unavailable=false;
++  let lastVersion=board.revision, plays=0;
++  function display(failed=false) {
++    if (closed) return;
++    unavailable=failed;
++    button.textContent=muted?'声音：关闭':failed?'声音不可用':'声音：开启';
++    button.setAttribute('aria-pressed',String(muted));
++  }
++  function cancelResume() {
++    clearTimeout(pending);
++    pending=null;
++  }
++  function dispose() {
++    cancelResume();
++    const old=ctx;
++    ctx=null;
++    try { mixer?.dispose(); } catch {}
++    mixer=null;
++    if (old) {
++      old.onstatechange=null;
++      try { old.close().catch(()=>{}); } catch {}
++    }
++  }
++  // Warm up from the actual interaction. No placement is ever saved for
++  // resume, including when the browser never resolves its promise.
++  function activate(event) {
++    if (closed || muted || !event.isTrusted || pending!=null) return;
++    try {
++      if (!ctx) {
++        const C=window.AudioContext||window.webkitAudioContext;
++        ctx=new C();
++        mixer=createPlacementMixer(ctx);
++        ctx.onstatechange=()=>{
++          if (closed || !ctx) return;
++          if (ctx.state!=='running') mixer.silence();
++          display(ctx.state!=='running');
++        };
++      }
++      if (ctx.state==='running') return display();
++      if (ctx.state==='closed') return display(true);
++      mixer.silence();
++      display(true);
++      const current=ctx;
++      function finish(ok) {
++        if (current!==ctx || closed || pending!==timer) return;
++        cancelResume();
++        if (!ok || ctx.state!=='running') dispose();
++        display(!ctx);
++      }
++      const timer=pending=setTimeout(()=>finish(false),150);
++      ctx.resume().then(()=>finish(true),()=>finish(false));
++    } catch {
++      dispose();
++      display(true);
++    }
++  }
++  function afterPlacement(receipt,material) {
++    // addInstance returns the immutable ledger record, with version equal
++    // to the new board revision. Undo never rewinds this sequence.
++    if (closed || !receipt || receipt.version<=lastVersion ||
++        receipt.version!==board.revision || !board.has(receipt.id) || board.get(receipt.id)!==receipt) return;
++    lastVersion=receipt.version;
++    if (muted || !ctx || ctx.state!=='running') return;
++    try {
++      mixer.strike(material ? receipt.part.role : null,receipt.version);
++      plays++;
++      display();
++    } catch {
++      dispose();
++      display(true);
++    }
++  }
++  function toggle(event) {
++    if (closed) return;
++    muted=!muted;
++    if (muted) dispose();
++    display();
++    if (!muted) activate(event);
++  }
++  function feedback() {
++    return {audioPlays:plays,audioState:closed?'closed':muted?'muted':
++      ctx?.state??(unavailable?'unavailable':'not-started')};
++  }
++  return {activate,afterPlacement,toggle,feedback,close(){closed=true;dispose();}};
++}
+diff --git a/tools/creative_corner/placement_sound.test.mjs b/tools/creative_corner/placement_sound.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..e9300f9a2ec370f273ad3a9dff1c9d90c3fc0e8f
+--- /dev/null
++++ b/tools/creative_corner/placement_sound.test.mjs
+@@ -0,0 +1,91 @@
++import assert from 'node:assert/strict';
++import {test} from 'node:test';
++import {registerHooks} from 'node:module';
++import {createPlacementSound} from './placement_sound.mjs';
++const three=new URL('../../web/vendor/three/build/three.module.min.js',import.meta.url).href;
++registerHooks({resolve(specifier,context,next){if(specifier==='three')return {url:three,shortCircuit:true};return next(specifier,context);}});
++const {ManualPartTransactionPort}=await import('../../research/vw_636/manualPartTransaction.mjs');
++
++const gesture={isTrusted:true};
++function setup(t) {
++  const board=new ManualPartTransactionPort('corner');
++  const create=role=>board.create({id:'corner/'+board.revision,origin:[0,0],baseY:.18,widthM:1,height:1,
++    depthM:.18,yawRad:0,role,color:0xdc6041},{expectedRevision:board.revision});
++  const starts=[],contexts=[];
++  // Only test receipt routing and error paths here. PCM needs real Web Audio.
++  const node={connect(){},disconnect(){}};
++  const param={setValueAtTime(){},linearRampToValueAtTime(){},exponentialRampToValueAtTime(){}};
++  class Context {
++    constructor(){contexts.push(this);this.state='running';this.currentTime=0;}
++    createWaveShaper(){return {...node};}
++    createGain(){return {...node,gain:param};}
++    createOscillator(){return {...node,frequency:param,start(){starts.push(this.type);},stop(){}};}
++    async close(){this.state='closed';}
++  }
++  globalThis.window={AudioContext:Context};
++  const s=createPlacementSound(board,{setAttribute(){}});
++  t.after(()=>{s.close();delete globalThis.window;});
++  return {s,create,board,starts,contexts};
++}
++
++test('only fresh real receipts, duplicate and rapid commits, undo and new branch',t=>{
++  const {s,create,board,starts}=setup(t);
++  s.activate(gesture);
++  const first=create('tile');
++  for(const bad of [null,{}, {...first},{...first,id:'corner/other'}]) s.afterPlacement(bad,true);
++  assert.deepEqual(starts,[]);
++  s.afterPlacement(first,true);
++  s.afterPlacement(first,true);
++  const next=create('wood');
++  s.afterPlacement(next,true);
++  s.afterPlacement(first,true);
++  board.undo({expectedRevision:board.revision});
++  s.afterPlacement(next,true);
++  s.afterPlacement(create('glass'),true);
++  s.afterPlacement(create('tile'),false);
++  assert.deepEqual(starts,['square','triangle','sine','triangle']);
++  assert.equal(s.feedback().audioPlays,4);
++});
++
++test('no untrusted unlock, no backlog on mute, suspension or close',t=>{
++  const {s,create,starts,contexts}=setup(t);
++  s.activate({isTrusted:false});
++  assert.equal(contexts.length,0);
++  s.toggle(gesture);
++  const muted=create('tile');
++  s.afterPlacement(muted,true);
++  s.toggle(gesture);
++  s.afterPlacement(muted,true);
++  contexts[0].state='suspended';
++  const silent=create('glass');
++  s.afterPlacement(silent,true);
++  assert.deepEqual(s.feedback(),{audioState:'suspended',audioPlays:0});
++  contexts[0].state='running';
++  s.afterPlacement(silent,true);
++  s.close();s.close();s.toggle(gesture);s.activate(gesture);
++  s.afterPlacement(create('concrete'),true);
++  assert.deepEqual(starts,[]);
++  assert.equal(contexts.length,1);
++  assert.equal(contexts[0].state,'closed');
++});
++
++test('missing device, failed oscillator and failed resume leave committed records intact',async t=>{
++  const {s,create,board,contexts,starts}=setup(t);
++  const C=window.AudioContext;
++  window.AudioContext=undefined;
++  s.activate(gesture);
++  s.afterPlacement(create('metal'),true);
++  window.AudioContext=C;
++  s.activate(gesture);
++  contexts[0].createOscillator=()=>{throw Error('lost device');};
++  s.afterPlacement(create('wood'),true);
++  s.activate(gesture);
++  contexts[1].state='suspended';
++  contexts[1].resume=()=>Promise.reject(Error('denied'));
++  s.activate(gesture);
++  s.afterPlacement(create('glass'),true);
++  await Promise.resolve();
++  assert.deepEqual(s.feedback(),{audioState:'unavailable',audioPlays:0});
++  assert.equal(board.historyDepth,3);
++  assert.deepEqual(starts,[]);
++});
