@@ -1,0 +1,2 @@
+# CREATIVE-GHOST-MATERIAL-1
+本包须先依次装合装、CREATIVE-BROWSER-1、CREATIVE-DIRECT-1、CREATIVE-GHOST-1四包。见 [REPORT.md](REPORT.md) 及 [SHA256SUMS](SHA256SUMS)，根正逆核验。现有手建和城市材质真实绑定、无网格虚影联合，旧UI/原main不动。使用同一 pack.mjs 从候选仓根 Node24 构建可离线HTML，或 python -m http.server 8618 --bind 127.0.0.1 然后 /tools/creative_corner/。

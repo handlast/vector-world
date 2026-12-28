@@ -1,0 +1,420 @@
+diff --git a/tools/creative_corner/README.md b/tools/creative_corner/README.md
+index af85861..50eac87 100644
+--- a/tools/creative_corner/README.md
++++ b/tools/creative_corner/README.md
+@@ -1,14 +1,20 @@
+-# 街角工坊 · 直接搭建
++# 街角工坊 · 连续虚影搭建
+ 双击独立 HTML 即可离线试玩（新版桌面浏览器，WebGL 2 + import maps）。仓内运行另可在仓根执行 `python -m http.server 8618 --bind 127.0.0.1`，打开 http://127.0.0.1:8618/tools/creative_corner/。
+ 
+ ## 操作
+ - 鼠标点选手建构件；右键也可选。拖动空白处旋转视角，滚轮缩放。
+ - 构件旁的三个圆形手柄分别控制宽、高、厚。沿对应方向拖动可预览真实构件的金色轮廓；松开才提交一次事务（宽和厚居中、高固定下沿）。Esc 或失焦取消。正对镜头的方向需稍转视角。手柄的 screen Jacobian 用开始拖动时的 1 米投影测量，拖动方向是近似投影映射；实时预览是原事务 draft.part 的真实烘焙。
+-- 底部是选择、放置墙板、材质圆色色板与撤销。放置时才显示淡网格作为引导，位置不吸附网格。Esc 取消放置。可自由换材质；角色及颜色、几何尺寸独立。
++- 底部是选择、放置墙板、材质圆色色板与撤销。点放置墙板进入连续建造；鼠标移向画布后，真实半透明墙板虚影跟随连续坐标，无网格、无吸附。色板在该模式只修改下一个墙板的预览材料，不改已选旧构件。有效平台顶面命中可点击提交一件，随后保持工具开启；红色虚影代表不可提交，鼠标离开画布则隐藏。Esc 或选择工具退出。保持原平台中心命中准入，不等于支持地形自由放置或构件碰撞检测。
+ - 顶部右侧「街区」收起种子/生成与街面、全景；左侧「精确尺寸」打开备用构件选择和三项精确输入。按按钮或 Ctrl/⌘+Z 撤销，刷新重置。
+ - 种子只更新既有城市生成器的街景，不改手建板。可以任意合法组合材质，不套审美强制规则。当前四种渲染色使用 aCol，不是完整 PBR。
+ 
+ ## 已知范围与复验
+-原合装基线和旧街角工坊真实数据接口保留：ManualPartTransactionPort、previewResize、previewThicknessChange、bakeSector、原城市 createCity，未引入新的账本、未改变部件几何函数。直接拖动只限现有轴对齐矩形柱体构件、0.02–500 米；超出范围拒绝并保留旧构件。实际精确输入继续由原接口校验。未实现任意轮廓、碰撞、开洞、保存、重做、角色或第一人称自由移动；允许重叠。未做原生 GPU、触屏与真人体验验收。
++虚影由原 createManualVectorPart → resizeManualMemberAxis → bakeSector 构造，跟 board.create 的同一 canonical 路径，指针悬停不写入任何构件或账本。原合装基线和旧街角工坊真实数据接口保留：ManualPartTransactionPort、previewResize、previewThicknessChange、bakeSector、原城市 createCity，未引入新的账本、未改变部件几何函数。直接拖动只限现有轴对齐矩形柱体构件、0.02–500 米；超出范围拒绝并保留旧构件。实际精确输入继续由原接口校验。未实现任意轮廓、碰撞、开洞、保存、重做、角色或第一人称自由移动；允许重叠。未做原生 GPU、触屏与真人体验验收。
+ 
+ 独立 Chromium 验收脚本 `browser_check_direct.py` 需要本机 Playwright、Pillow（截图可选）与 Chromium：``CHROME=/path/to/chromium CORNER_HTML=/path/to/Vector-World-Corner.html EVIDENCE=/tmp/corner-direct python tools/creative_corner/browser_check_direct.py``。打开独立文件，不依赖本地 HTTP 服务；此轮不宣称旧验收中的硬编码页面坐标仍适用。
++
++连续虚影专项复跑：
++
++```sh
++CHROME=/path/to/chromium CORNER_HTML=/path/to/Vector-World-Ghost.html EVIDENCE=/tmp/corner-ghost python tools/creative_corner/browser_check_ghost.py
++```
+diff --git a/tools/creative_corner/app.mjs b/tools/creative_corner/app.mjs
+index 6c28e84..a6d0082 100644
+--- a/tools/creative_corner/app.mjs
++++ b/tools/creative_corner/app.mjs
+@@ -4,7 +4,8 @@ import {bakeSector} from '../../web/tw-buildings/city/bake.mjs';
+ import {createCity} from '../../web/tw-buildings/city/render.mjs';
+ import {parseOff} from '../../web/tw-buildings/city/flags.mjs';
+ import {ManualPartTransactionPort} from '../../research/vw_636/manualPartTransaction.mjs';
+-import {MAX_DIM_M} from '../../research/vw_633_635_r5/manualVectorPartPort.mjs';
++import {resizeManualMemberAxis} from '../../research/vw_633_635_r5/manualMemberAxisResize.mjs';
++import {MAX_DIM_M,createManualVectorPart} from '../../research/vw_633_635_r5/manualVectorPartPort.mjs';
+ import {createPartWithOptionalDefaults, applyMaterialChange, applyThicknessChange, previewThicknessChange}
+   from '../../research/vw_659/manualMaterialThicknessConsumer.mjs';
+ 
+@@ -69,11 +70,12 @@ const finishes = new Map([
+ ]);
+ const dimensions = [['widthM','宽度','x'],['height','高度','y'],['depthM','厚度','z']];
+ const board = new ManualPartTransactionPort('corner');
++function partSpec(name,x,z,w,h,d,base,role) {
++  return {id:'corner/'+name,origin:[x,z],baseY:floorY+base,widthM:w,height:h,depthM:d,
++    role,color:finishes.get(role)[1]};
++}
+ function add(name,x,z,w,h,d,base,role,rev) {
+-  return createPartWithOptionalDefaults(board,{
+-    id:'corner/'+name,origin:[x,z],baseY:floorY+base,widthM:w,height:h,depthM:d,
+-    role,color:finishes.get(role)[1]
+-  },{expectedRevision:rev});
++  return createPartWithOptionalDefaults(board,partSpec(name,x,z,w,h,d,base,role),{expectedRevision:rev});
+ }
+ // A small editable street stall. All starter parts belong to the very same real board.
+ add('背板',0,-.95,3.2,2.45,.16,0,'metal',board.revision);
+@@ -87,9 +89,19 @@ let selected='corner/柜台', baked, revision, head, placing=false, pointer, clo
+ const manual = new T.Mesh(new T.BufferGeometry(),new T.MeshStandardMaterial({vertexColors:true}));
+ manual.castShadow=manual.receiveShadow=true;
+ const outline = new T.Box3Helper(new T.Box3(),0xffdaad);
+-const marker = new T.Mesh(new T.BoxGeometry(1.8,1.8,.18),
+-  new T.MeshBasicMaterial({color:0x45b593,transparent:true,opacity:.45,depthWrite:false}));
+-marker.visible=false;
++// Placement shows the exact canonical vector part that would be committed, in world coordinates.
++// No temporary transaction board; only a transient immutable candidate and its baked geometry.
++const wall={widthM:1.8,height:1.8,depthM:.18};
++const previewGood=new T.MeshStandardMaterial({vertexColors:true,transparent:true,opacity:.55,depthWrite:false});
++const previewBad=new T.MeshBasicMaterial({color:0xe24c49,transparent:true,opacity:.34,depthWrite:false,depthTest:false});
++const marker = new T.Mesh(new T.BufferGeometry(),previewGood);
++marker.name='placement_preview'; marker.visible=false; marker.renderOrder=8;
++const markerOutline=new T.Box3Helper(new T.Box3(),0x77b08b);
++markerOutline.name='placement_preview_outline'; markerOutline.visible=false;
++markerOutline.material.depthTest=false; markerOutline.renderOrder=9;
++let blueprintRole='tile', placement=null, hover=null;
++const floorPlane=new T.Plane(new T.Vector3(0,1,0),-floorY);
++
+ // Preview is baked from the real immutable transaction draft, never from scaling manual.geometry.
+ const ghost=new T.Mesh(new T.BufferGeometry(),new T.MeshBasicMaterial({color:0xd9a34d,transparent:true,opacity:.30,depthWrite:false,depthTest:false}));
+ ghost.name='resize_preview'; ghost.visible=false; ghost.renderOrder=10;
+@@ -97,7 +109,7 @@ const ghostOutline=new T.Box3Helper(new T.Box3(),0xf8be59);
+ ghostOutline.visible=false; ghostOutline.material.depthTest=false; ghostOutline.renderOrder=11;
+ let resizing=null;
+ const handleEls=[...document.querySelectorAll('.handle')];
+-scene.add(manual,outline,marker,ghost,ghostOutline);
++scene.add(manual,outline,marker,markerOutline,ghost,ghostOutline);
+ const ray = new T.Raycaster();
+ const subscription = new AbortController();
+ function on(el,type,fn) { el.addEventListener(type,fn,{signal:subscription.signal}); }
+@@ -116,6 +128,7 @@ function size() {
+   camera.clearViewOffset();
+   camera.updateProjectionMatrix();
+   pointer=null;
++  hover=null; clearPlacement();
+   stopResize(false);
+   draw();
+ }
+@@ -228,10 +241,20 @@ function cancel() {
+   pointer=null;
+   placing=false;
+   grid.visible=false;
+-  marker.visible=false;
++  clearPlacement();
++  outline.visible=true;
+   canvas.style.cursor='grab';
+   $('add').setAttribute('aria-pressed','false');
+   $('select-mode').setAttribute('aria-pressed','true');
++  updateToolUi();
++}
++function updateToolUi(){
++  const p=board.get(selected).part;
++  const n=placing?wall:p.meta;
++  const role=placing?blueprintRole:p.role;
++  $('selection').textContent=(placing?'墙板预览 · '+finishes.get(role)[0]:selected.split('/')[1])+
++    ' · '+[n.widthM,n.height,n.depthM].map(v=>+v.toFixed(2)).join(' × ')+' m';
++  for(const el of $('finish').children)el.setAttribute('aria-pressed',String(el.dataset.role===role));
+ }
+ function sync() {
+   const record=board.get(selected), p=record.part;
+@@ -239,9 +262,7 @@ function sync() {
+   $('count').textContent=board.list().length+' 件';
+   $('undo').disabled=head===initialHead;
+   $('info').textContent='街区 '+seed+' · '+city.buildings.length+' 栋 · 编辑 '+revision;
+-  const n=p.meta;
+-  $('selection').textContent=selected.split('/')[1]+' · '+[n.widthM,n.height,n.depthM].map(v=>+v.toFixed(2)).join(' × ')+' m';
+-  for (const el of $('finish').children) el.setAttribute('aria-pressed',String(el.dataset.role===p.role));
++  updateToolUi();
+   for (const [key] of dimensions) $(key).value=String(+p.meta[key].toPrecision(13));
+   // Manual pieces are axis aligned. Read their actual vertices, not nominal dimensions.
+   outline.box.makeEmpty();
+@@ -285,11 +306,21 @@ for (const [role,[name,color]] of finishes) {
+   sample.style.background='#'+color.toString(16).padStart(6,'0');
+   button.append(sample,name); button.title=name; button.setAttribute('aria-label',name);
+   button.dataset.role=role;
+-  on(button,'click',()=>perform(({part},opts)=>{
+-    if (part.role===role) return '已是该材质';
+-    applyMaterialChange(board,selected,{role,color},opts);
+-    return '已换为'+name+' · 尺寸保留';
+-  }));
++  on(button,'click',()=>{
++    if(placing){
++      blueprintRole=role;
++      updateToolUi();
++      refreshPlacement();
++      tell('预览材质：'+name+' · 点击空地放置，Esc 取消');
++      draw();
++      return;
++    }
++    perform(({part},opts)=>{
++      if (part.role===role) return '已是该材质';
++      applyMaterialChange(board,selected,{role,color},opts);
++      return '已换为'+name+' · 尺寸保留';
++    });
++  });
+   $('finish').append(button);
+ }
+ for (const [key,label,axis] of dimensions) {
+@@ -337,51 +368,128 @@ on($('add'),'click',()=>{
+   if (placing) { cancel(); tell('已取消放置'); draw(); return; }
+   stopResize(false);
+   placing=true;
+-  grid.visible=true;
++  outline.visible=false;
++  blueprintRole='tile';
++  // Continuous placement: never show or snap to a grid by default.
++  grid.visible=false;
+   canvas.style.cursor='crosshair';
+   $('add').setAttribute('aria-pressed','true');
+   $('select-mode').setAttribute('aria-pressed','false');
++  updateToolUi();
++  refreshPlacement();
+   draw();
+-  tell('在网格空地点击放置墙板');
++  tell('移动鼠标预览墙板 · 选择色板 · 点击放置 · Esc 退出');
+ });
+-function hit(e) {
++function mouseOnCanvas(e){
++  const r=canvas.getBoundingClientRect();
++  return e && e.clientX>=r.left && e.clientX<r.right &&
++    e.clientY>=r.top && e.clientY<r.bottom &&
++    document.elementFromPoint(e.clientX,e.clientY)===canvas;
++}
++function rayAt(e){
+   const r=canvas.getBoundingClientRect();
++  camera.updateMatrixWorld();
+   ray.setFromCamera({x:(e.clientX-r.left)*2/r.width-1,y:1-(e.clientY-r.top)*2/r.height},camera);
++}
++function hit(e) {
++  rayAt(e);
+   return ray.intersectObjects([manual,platform,...city.blockBatches.map(b=>b.mesh)],false)[0];
+ }
+ const ground=h=>h?.object===platform && h.face.normal.y===1;
++function clearPlacement(){
++  if(placement||marker.visible){
++    marker.geometry.dispose(); marker.geometry=new T.BufferGeometry();
++  }
++  placement=null; marker.visible=markerOutline.visible=false;
++}
++function placementAt(e){
++  if(!mouseOnCanvas(e))return null;
++  const h=hit(e), valid=ground(h);
++  // On a blocked hit or off-platform ground, show red at the floor position the ray
++  // points toward. Do not pretend obstacle intersection / support analysis occurred.
++  const point=valid?h.point:ray.ray.intersectPlane(floorPlane,new T.Vector3());
++  if(!point)return null;
++  const spec=partSpec('墙板 '+(board.revision+1),point.x,point.z,wall.widthM,wall.height,wall.depthM,0,blueprintRole);
++  const reason=valid?'':'须点击平台顶面空地（不做碰撞检测）';
++  return {spec,valid,reason,revision:board.revision};
++}
++function placementHint(valid){
++  const text=valid?'点击放置墙板 · 移动继续预览 · Esc 退出':'红色虚影：此处不可放置，请移到平台顶面空地';
++  if(status.textContent!==text||status.dataset.level!==(valid?'info':'error'))tell(text,!valid);
++}
++function showPlacement(e){
++  const candidate=placementAt(e);
++  if(!candidate){clearPlacement();return null;}
++  // An identical current pointer/role/revision reuses the exact already-baked preview.
++  if(placement&&candidate.valid===placement.valid&&candidate.revision===placement.revision&&
++      candidate.spec.role===placement.spec.role&&candidate.spec.origin.every((v,i)=>v===placement.spec.origin[i])){placementHint(placement.valid);return placement;}
++  clearPlacement();
++  try{
++    // The board's own #createRecord uses this same constructor and zero-delta resize.
++    const part=resizeManualMemberAxis(createManualVectorPart(candidate.spec).part);
++    const bakedPreview=bakeSector([part],{owner:'corner'});
++    bakedPreview.geometry.setAttribute('color',bakedPreview.geometry.attributes.aCol);
++    marker.geometry.dispose();
++    marker.geometry=bakedPreview.geometry;
++    marker.material=candidate.valid?previewGood:previewBad;
++    markerOutline.box.setFromBufferAttribute(marker.geometry.attributes.position);
++    markerOutline.material.color.setHex(candidate.valid?0x78b494:0xf65c55);
++    marker.visible=markerOutline.visible=true;
++    placement={...candidate,part};
++    placementHint(placement.valid);
++    return placement;
++  }catch{clearPlacement();return null;}
++}
++function refreshPlacement(){
++  if(!placing||!hover||hover.buttons||!mouseOnCanvas(hover)){clearPlacement();return null;}
++  return showPlacement(hover);
++}
++// Read-only snapshot for verification; no external mutation of pending construction.
++export function getPlacementPreview(){
++  return placement?JSON.parse(JSON.stringify(placement)):null;
++}
++function updateHover(e){
++  hover=mouseOnCanvas(e)?{clientX:e.clientX,clientY:e.clientY,buttons:e.buttons}:null;
++}
++on(canvas,'pointerenter',e=>{updateHover(e);if(placing){refreshPlacement();draw();}});
+ on(canvas,'pointerdown',e=>{
++  updateHover(e);
+   pointer=(e.button===0 || !placing&&e.button===2) && e.isPrimary?{id:e.pointerId,x:e.clientX,y:e.clientY,button:e.button,revision}:null;
+ });
+ on(canvas,'pointermove',e=>{
++  updateHover(e);
+   if (pointer && Math.hypot(e.clientX-pointer.x,e.clientY-pointer.y)>4) pointer=null;
+-  if (!placing || e.buttons) return;
+-  const h=hit(e);
+-  marker.visible=ground(h);
+-  if (marker.visible) marker.position.set(h.point.x,floorY+.9,h.point.z);
+-  draw();
++  if(!placing)return;
++  if(e.buttons){clearPlacement();draw();return;}
++  refreshPlacement();draw();
+ });
+-on(canvas,'pointerleave',()=>{marker.visible=false; draw();});
+-on(canvas,'pointercancel',()=>{pointer=null;});
++on(canvas,'pointerleave',()=>{hover=null;clearPlacement();draw();});
++on(canvas,'pointercancel',()=>{hover=null;pointer=null;clearPlacement();draw();});
+ on(canvas,'contextmenu',e=>e.preventDefault());
+ on(canvas,'pointerup',e=>{
+   const down=pointer;
+-  pointer=null;
+-  if (!down || down.id!==e.pointerId || down.revision!==board.revision || down.button!==e.button ||
+-      Math.hypot(e.clientX-down.x,e.clientY-down.y)>4) return;
+-  const h=hit(e);
+-  if (placing) {
+-    if (!ground(h)) { tell('请点网格空地，避开已有构件。',true); return; }
+-    perform(()=>{
+-      const r=add('墙板 '+(revision+1),h.point.x,h.point.z,1.8,1.8,.18,0,'tile',revision);
++  pointer=null; updateHover(e);
++  const click=down&&down.id===e.pointerId&&down.revision===board.revision&&down.button===e.button&&
++    Math.hypot(e.clientX-down.x,e.clientY-down.y)<=4&&mouseOnCanvas(e);
++  if(!click){if(placing){refreshPlacement();draw();}return;}
++  if(placing){
++    const next=showPlacement(e);
++    if(!next?.valid||revision!==board.revision||head!==board.historyHead){
++      tell('红色预览不可放置；请点平台顶面空地。',true);draw();return;
++    }
++    try{
++      // Commit the exact preview spec, not a separate guess about cursor position.
++      const r=createPartWithOptionalDefaults(board,next.spec,{expectedRevision:next.revision});
+       selected=r.id;
+-      return '墙板已放置 · 可换材质或改尺寸';
+-    });
+-  } else if (h?.object===manual) {
+-    selected=baked.memberAt(h);
+-    sync();
+-    tell('已选中'+selected.split('/')[1]);
+-  } else tell('点击手建构件选中，或先点「放置墙板」');
++      clearPlacement();refresh();refreshPlacement();draw();
++      tell('墙板已放置 · 继续移动预览下一块，Esc 退出');
++    }catch{clearPlacement();refreshPlacement();draw();tell('无法放置；构件未变。',true);}
++    return;
++  }
++  const h=hit(e);
++  if(h?.object===manual){
++    selected=baked.memberAt(h);sync();tell('已选中'+selected.split('/')[1]);
++  }else tell('点击手建构件选中，或先点「放置墙板」');
+ });
+ on(window,'keydown',e=>{
+   if (e.key==='Escape') { cancel(); sync(); tell('已取消'); return; }
+@@ -389,7 +497,8 @@ on(window,'keydown',e=>{
+   if ((e.ctrlKey||e.metaKey) && !e.shiftKey && e.key.toLowerCase()==='z') {e.preventDefault();undo();}
+ });
+ on(window,'blur',()=>{cancel(); tell(''); draw();});
+-controls.addEventListener('change',draw);
++function viewChanged(){if(placing){refreshPlacement();}draw();}
++controls.addEventListener('change',viewChanged);
+ const observer=new ResizeObserver(size);
+ observer.observe(canvas);
+ export function close() {
+@@ -397,23 +506,25 @@ export function close() {
+   closed=true;
+   subscription.abort();
+   observer.disconnect();
+-  controls.removeEventListener('change',draw);
++  controls.removeEventListener('change',viewChanged);
+   controls.dispose();
+   stopResize(false);
+   city.dispose();
+-  for (const obj of [platform,grid,manual,marker,outline,ghost,ghostOutline]) {
++  clearPlacement();
++  for (const obj of [platform,grid,manual,outline,ghost,ghostOutline,markerOutline]) {
+     obj.geometry.dispose();
+     obj.material.dispose();
+   }
++  marker.geometry.dispose(); previewGood.dispose(); previewBad.dispose();
+   light.shadow.dispose();
+   renderer.dispose();
+ }
+ on(window,'pagehide',e=>{if (!e.persisted) close();});
+-export {board,baked,city,camera,manual,renderer,selected,platform};
++export {board,baked,city,camera,manual,renderer,selected,platform,marker as placementGhost};
+ loadDistrict('11');
+ cancel();
+ size();
+ view();
+ refresh();
+ tell('点选构件，拖动圆形手柄直接调整。左键旋转 · 右键选中');
+-setTimeout(()=>{if(status.dataset.level==='info')tell('');},6500);
++setTimeout(()=>{if(status.dataset.level==='info'&&!placing&&!resizing)tell('');},6500);
+diff --git a/tools/creative_corner/browser_check_ghost.py b/tools/creative_corner/browser_check_ghost.py
+new file mode 100644
+index 0000000..d6aa958
+--- /dev/null
++++ b/tools/creative_corner/browser_check_ghost.py
+@@ -0,0 +1,61 @@
++from playwright.sync_api import sync_playwright
++from pathlib import Path
++import os,json,shutil
++exe=Path(os.environ.get("CHROME") or shutil.which("chromium") or "/usr/bin/chromium")
++html=Path(os.environ["CORNER_HTML"]).resolve()
++out=Path(os.environ.get("EVIDENCE","/tmp/corner-ghost-evidence")).resolve()
++out.mkdir(parents=True,exist_ok=True)
++results=[]
++def check(name,cond,detail=None):
++    print(name,cond,detail,flush=True);results.append([name,bool(cond),detail]);assert cond,name
++with sync_playwright() as w:
++ b=w.chromium.launch(executable_path=str(exe),headless=True,env={**os.environ,'LD_LIBRARY_PATH':str(exe.parent)},args=['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-background-networking'])
++ p=b.new_page(viewport={'width':1280,'height':800},device_scale_factor=1)
++ errors=[];net=[]
++ p.on('pageerror',lambda e:errors.append(str(e)))
++ p.on('request',lambda r: net.append(r.url[:90]) if not r.url.startswith(('file:','data:')) else None)
++ p.route('**/*',lambda r:r.continue_() if r.request.url.startswith(('file:','data:')) else r.abort())
++ p.goto(html.as_uri());p.wait_for_function("document.querySelector('#parts').length===7")
++ p.evaluate("""async()=>{
++ window.m=await import('corner/tools/creative_corner/app.mjs');
++ window.T=await import('corner/web/vendor/three/build/three.module.min.js');
++ window.bake=await import('corner/web/tw-buildings/city/bake.mjs');
++ window.digest=a=>{let h=2166136261;for(const x of new Uint8Array(a.buffer,a.byteOffset,a.byteLength))h=Math.imul(h^x,16777619);return(h>>>0).toString(16)};
++ window.geo=(g)=>[...['position','normal','aCol','aUv','aSem'].map(k=>digest(g.attributes[k].array)),digest(g.index.array)];
++ }""")
++ def st():
++  return p.evaluate("""()=>{const v=m.getPlacementPreview(),g=m.placementGhost;return {rev:m.board.revision,rows:m.board.list().map(r=>[r.id,r.version,r.part]),active:document.querySelector('#add').getAttribute('aria-pressed'),selected:m.selected,visible:g.visible,grid:g.parent.children.some(o=>o.type==='GridHelper'&&o.visible),valid:v?.valid??null,spec:v?.spec??null,part:v?.part??null,color:g.material.color.getHexString(),opacity:g.material.opacity,alias:g.geometry.attributes.color===g.geometry.attributes.aCol,hash:g.visible?geo(g.geometry):null}}""")
++ def pt(x,y,z):return p.evaluate("""([x,y,z])=>{const q=new T.Vector3(x,y,z).project(m.camera);return[(q.x+1)*innerWidth/2,(1-q.y)*innerHeight/2]}""",[x,y,z])
++ def hover(x,y,z):p.mouse.move(*pt(x,y,z));return st()
++ initial=st()
++ check('starts without ghost',not initial['visible'] and not initial['grid'] and initial['active']=='false')
++ p.locator('#add').click();a=st();check('wall mode active, no stale ghost over tool',a['active']=='true' and not a['visible'] and not a['grid'] and a['rev']==initial['rev'])
++ q1=hover(3.3,.18,-1.4);p.screenshot(path=str(out/'preview-tile.png'))
++ check('hover canonical part no commit',q1['visible'] and q1['valid'] and q1['rev']==initial['rev'] and q1['alias'] and q1['opacity']<1 and not q1['grid'] and abs(q1['part']['meta']['origin'][0]-3.3)<1e-4,q1['part']['meta'])
++ q2=hover(3.6,.18,2.4)
++ check('second hover moves actual geometry',q2['visible'] and q2['valid'] and q2['rev']==initial['rev'] and q2['part']['meta']['origin']!=q1['part']['meta']['origin'] and q2['hash'][0]!=q1['hash'][0],q2['part']['meta'])
++ p.locator('[data-role=metal]').click();c=st()
++ check('palette updates blueprint, old board unchanged',c['rev']==initial['rev'] and c['rows']==initial['rows'] and c['active']=='true' and not c['visible'])
++ h=hover(3.6,.18,2.4);p.screenshot(path=str(out/'preview-metal.png'))
++ check('metal ghost same location different actual aCol/aSem',h['valid'] and h['part']['role']=='metal' and h['hash'][0]==q2['hash'][0] and h['hash'][2]!=q2['hash'][2] and h['hash'][4]!=q2['hash'][4],h['part']['meta'])
++ roof=hover(0,2.79,-.1);p.screenshot(path=str(out/'blocked.png'))
++ check('blocked hit invalid red preview',roof['visible'] and not roof['valid'] and roof['color']=='e24c49' and roof['rev']==initial['rev'],roof['part']['meta'])
++ p.mouse.click(*pt(0,2.79,-.1));rejected=st()
++ check('red click cannot commit',rejected['rows']==initial['rows'] and rejected['active']=='true' and rejected['rev']==initial['rev'])
++ edge=hover(5.6,.18,-1.5)
++ check('off-platform candidate red or safely hidden',not edge['visible'] or (edge['valid']==False and edge['color']=='e24c49'))
++ good=hover(3.6,.18,-1.4);check('valid hover clears stale blocked hint',p.locator('footer').get_attribute('data-level')=='info');p.screenshot(path=str(out/'valid-click.png'))
++ p.mouse.click(*pt(3.6,.18,-1.4));placed=st()
++ check('one click commits matching canonical component',placed['rev']==initial['rev']+1 and len(placed['rows'])==len(initial['rows'])+1 and placed['rows'][-1][2]==good['part'] and placed['rows'][:-1]==initial['rows'],placed['rows'][-1][2])
++ hashes=p.evaluate("""()=>{const z=bake.bakeSector([m.board.get(m.selected).part],{owner:'corner'});try{return geo(z.geometry)}finally{z.geometry.dispose();}}""")
++ check('committed isolated six buffer hashes match shown ghost',hashes==good['hash'],hashes)
++ check('placement mode stays active',placed['active']=='true')
++ n=hover(3.6,.18,2.4);p.screenshot(path=str(out/'next-preview.png'))
++ check('next ghost available with no further commit',n['visible'] and n['valid'] and n['part']['id']!=good['part']['id'] and n['rev']==placed['rev'])
++ pos=pt(3.6,.18,2.4);p.mouse.move(*pos);p.mouse.down();p.mouse.move(pos[0]-70,pos[1]-30,steps=3);p.mouse.up();drag=st()
++ check('orbit drag does not place',drag['rows']==placed['rows'] and drag['rev']==placed['rev'] and drag['active']=='true')
++ p.keyboard.press('Escape');x=st();check('Esc cancels mode and clears geometry',x['active']=='false' and not x['visible'] and x['rev']==placed['rev'] and x['rows']==placed['rows'] and p.evaluate('m.getPlacementPreview()===null'))
++ p.locator('#undo').click();u=st();check('undo restores seven original component IDs/geometry',len(u['rows'])==len(initial['rows']) and [r[0]+json.dumps(r[2],sort_keys=True) for r in u['rows']]==[r[0]+json.dumps(r[2],sort_keys=True) for r in initial['rows']])
++ check('no page errors or external networking',not errors and not net,[errors,net])
++ p.screenshot(path=str(out/'final.png'));b.close()
++(out/'evidence.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))

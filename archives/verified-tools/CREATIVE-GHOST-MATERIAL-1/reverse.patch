@@ -1,0 +1,37 @@
+diff --git b/tools/creative_corner/app.mjs a/tools/creative_corner/app.mjs
+index dabd9e1..a6d0082 100644
+--- b/tools/creative_corner/app.mjs
++++ a/tools/creative_corner/app.mjs
+@@ -58,14 +58,6 @@ function loadDistrict(value) {
+   if (+value === seed) return tell('已是当前街区');
+   // Existing city pipeline owns planDistrict, generateBuilding, bakeSector and all its resources.
+   const next = createCity({seed:+value,count:6,presetKey:'day',on:parseOff(''),shadowSize:512});
+-  // World-space baked manual geometry uses the same aCol/aUv/aSem contract as a city block.
+-  // Borrow the exact static ShaderMaterial, including its current city-owned uniforms.
+-  const surface = next.blockBatches[0]?.mesh.material;
+-  if (!surface?.isShaderMaterial || surface.uniforms !== next.uniforms) {
+-    next.dispose();
+-    throw Error('City static surface unavailable');
+-  }
+-  manual.material = surface; // detach old borrowed material before its owner disposes it
+   if (city) { scene.remove(city.group); city.dispose(); }
+   city = next;
+   scene.add(city.group);
+@@ -94,7 +86,7 @@ add('台面',0,.56,3.46,.12,.84,.93,'wood',board.revision);
+ add('柜台',0,.56,2.84,.93,.52,0,'wood',board.revision);
+ const initialHead=board.historyHead;
+ let selected='corner/柜台', baked, revision, head, placing=false, pointer, closed=false;
+-const manual = new T.Mesh(new T.BufferGeometry(),null); // bound by loadDistrict before first draw
++const manual = new T.Mesh(new T.BufferGeometry(),new T.MeshStandardMaterial({vertexColors:true}));
+ manual.castShadow=manual.receiveShadow=true;
+ const outline = new T.Box3Helper(new T.Box3(),0xffdaad);
+ // Placement shows the exact canonical vector part that would be committed, in world coordinates.
+@@ -521,7 +513,7 @@ export function close() {
+   clearPlacement();
+   for (const obj of [platform,grid,manual,outline,ghost,ghostOutline,markerOutline]) {
+     obj.geometry.dispose();
+-    if (obj !== manual) obj.material.dispose(); // manual shares the city-owned static shader
++    obj.material.dispose();
+   }
+   marker.geometry.dispose(); previewGood.dispose(); previewBad.dispose();
+   light.shadow.dispose();
