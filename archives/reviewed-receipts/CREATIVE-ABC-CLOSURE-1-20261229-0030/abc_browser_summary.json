@@ -1,0 +1,47 @@
+{
+  "desktop": {
+    "partCount": 5,
+    "windowVoidRayHits": 0,
+    "doorVoidRayHits": 0,
+    "hashBeforeSave": [
+      "caaf81f2",
+      "ce443185",
+      "9afee5b5",
+      "ac856ebe",
+      "e3817ebd",
+      "9b0e3729"
+    ],
+    "hashAfterRestore": [
+      "caaf81f2",
+      "ce443185",
+      "9afee5b5",
+      "ac856ebe",
+      "e3817ebd",
+      "9b0e3729"
+    ],
+    "restoreExactMatch": true,
+    "glError": 0,
+    "pageErrors": 0,
+    "externalRequests": 0,
+    "screenshots": {
+      "01_empty_ground.png": "bef1d8d623e00efdeb924094e8cab3c6c8257f3ab330e11b1ef80141a9dc392e",
+      "02_walls_connected.png": "2b7933a942eca8dac9a1ff7a8b4949861bc702ac120cf041d8aa6025e933b3f0",
+      "03_openings_cut.png": "e7266dfd69adc5e92e85a412320de83ff99d624617bc818472d9eaf12648d69f",
+      "04_roof_generated_edited.png": "88660f1b9c4205960cc0105b4b42f7efdfc098ff39405444e1d8ffc2f0a744c3",
+      "05_restored_same_camera.png": "0bcd3b31adb3c398e0716ea3016b3f4e664cb56076bc660a373f8b12b5f3c7a2"
+    }
+  },
+  "touch": {
+    "viewport": "430x900",
+    "toolbarFitsViewport": true,
+    "openingVoidRayHits": 0,
+    "undoRestored": true,
+    "glError": 0,
+    "pageErrors": 0,
+    "externalRequests": 0,
+    "screenshot": {
+      "06_touch_430x900_opening.png": "e5563853871cfd428f3dd6a1abde52a767dd83e83279116e99bff86fafe06d46"
+    }
+  },
+  "renderer": "Chromium software WebGL2 (SwiftShader)"
+}

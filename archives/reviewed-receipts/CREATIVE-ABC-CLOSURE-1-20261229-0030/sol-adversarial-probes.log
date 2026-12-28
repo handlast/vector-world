@@ -1,0 +1,9 @@
+A-tilt false support {"input":[-0.31794919243112263,2.3532050807568874,0],"actualY":1.3820725003408605,"actualNormal":[-0.4999999843788446,0.8660254128033169,0],"diag":{"hit":true,"reason":"OK","hostId":"t/tilted","version":1,"generation":1,"revision":1,"topY":2.3532050807568874},"expected":"no horizontal support at claimed elevation"}
+A-tilt false stack diagnostic {"kind":"stack_support","hostId":"t/tilted","supportedId":"t/floating","overlapAreaM2":0.15999999999999992,"gapM":0,"angleDeg":0}
+B-stale ray admitted as current {"oldHit":[0,1.3,0.10000000149011612],"nowHits":0,"versionOld":1,"versionNew":2,"revOld":1,"revNew":2,"rejectedExplicitOldRevision":true,"currentLookupOnStaleBake":{"hostId":"t/wall","version":2,"generation":1,"revision":2,"u":2,"v":1.12,"wallWidth":4,"wallHeight":2.4,"wallDepth":0.2}}
+B-second default opening "OPENING_OVERLAP:window_1:window_2"
+C-open gaps promoted to closed wall loop {"gapEachAxis":0.15,"cornerMinGap":0.21213203435596426,"nWestRelation":{"kind":"separated","overlapAreaM2":0,"gapM":null,"angleDeg":0},"validLoops":[["rectangle",["t/s","t/w","t/n","t/e"]]]}
+C-L ridge edit no rendered change {"type":"l_shape","storedAxisFrom":"x","storedAxisTo":"z","oldHash":"0197d44449090ae886ebdfd22bd365ecc283079bae1f4252444be67008896e67","newHash":"0197d44449090ae886ebdfd22bd365ecc283079bae1f4252444be67008896e67","identical":true,"children":8}
+S-513 accepted current board budget {"children":513,"parts":513}
+S-valid save restoration {"error":"RESTORE_INVALID_PARTS_LIST","saveLength":345875}
+S-copy loses pre-save source identity {"before":"t/p","after":"t/copy"}
