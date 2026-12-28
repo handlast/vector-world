@@ -1,0 +1,404 @@
+diff --git a/tools/creative_corner/README.md b/tools/creative_corner/README.md
+index 22ccc63..3e70c30 100644
+--- a/tools/creative_corner/README.md
++++ b/tools/creative_corner/README.md
+@@ -4,7 +4,7 @@
+ ## 操作
+ - 鼠标点选手建构件；右键也可选。拖动空白处旋转视角，滚轮缩放。
+ - 构件旁的三个圆形手柄分别控制宽、高、厚。沿对应方向拖动可预览真实构件的金色轮廓；松开才提交一次事务（宽和厚居中、高固定下沿）。Esc 或失焦取消。正对镜头的方向需稍转视角。手柄的 screen Jacobian 用开始拖动时的 1 米投影测量，拖动方向是近似投影映射；实时预览是原事务 draft.part 的真实烘焙。
+-- 底部是选择、放置墙板、材质圆色色板与撤销。点放置墙板进入连续建造；鼠标移向画布后，真实半透明墙板虚影跟随连续坐标，无网格、无吸附。色板在该模式只修改下一个墙板的预览材料，不改已选旧构件。有效平台顶面命中可点击提交一件，随后保持工具开启；红色虚影代表不可提交，鼠标离开画布则隐藏。Esc 或选择工具退出。保持原平台中心命中准入，不等于支持地形自由放置或构件碰撞检测。
++- 底部是选择、放置墙板、材质圆色色板与撤销。点放置墙板进入连续建造；鼠标移向画布后，真实半透明墙板虚影跟随连续坐标，无网格、无吸附。色板在该模式只修改下一个墙板的预览材料，不改已选旧构件。有效平台或手建构件水平顶面命中可点击提交一件，随后保持工具开启；红色虚影代表不可提交，鼠标离开画布则隐藏。Esc 或选择工具退出。以最近真实命中的顶面作为中心点准入，不等于支持地形自由放置或全场构件碰撞检测。
+ - 顶部右侧「街区」收起种子/生成与街面、全景；左侧「精确尺寸」打开备用构件选择和三项精确输入。按按钮或 Ctrl/⌘+Z 撤销，刷新重置。
+ - 种子只更新既有城市生成器的街景，不改手建板。可以任意合法组合材质，不套审美强制规则。当前四种渲染色使用 aCol，不是完整 PBR。
+ 
+@@ -23,8 +23,7 @@ CHROME=/path/to/chromium CORNER_HTML=/path/to/Vector-World-Ghost.html EVIDENCE=/
+ 
+ Placement remains a real, continuous wall piece, not grid snapping. The translucent
+ body uses the canonical baked color; 12 edges with dark backing and bright yellow
+-tubes mark allowable placement, while red marks the existing platform-top hit
+-rejection. The outline is screen-overlay-style and intentionally not hidden by
++tubes mark allowable placement, while red marks rejected ray hits (see current surface policy below). The outline is screen-overlay-style and intentionally not hidden by
+ other surfaces. It is not evidence of collision testing.
+ 
+ On touch devices, touch/drag the platform to move the wall preview, then use
+@@ -41,3 +40,24 @@ the exact canonical board bake. No extra board, no duplicated part after settle.
+ Undo, seed change, selection and new placement finalize any in-flight visual.
+ Browser checks are in `browser_check_feedback.py`; true Android performance,
+ hardware GPU and audible speaker output remain unverified.
++
++
++### 在真实板面上建造 / surface-host placement
++
++选择任一底部构件类型，在已有手建地/顶板或其他水平顶面瞄准，
++桌面移动指针，手机触摸/拖动，虚影直接落在该顶面。手机仍显式点
++「建造」才提交。顶部支持不是按材质、目录名字或预设高度决定：
++从实际最前方 ray hit 读取原烘焙三角的 memberAt 和当前 VectorPart
++身份/版本，验证朝上且三角顶点高度对应源构件的最高 y，首层平台仍
++沿用其真实顶面。新构件 baseY 直接取权威源坐标，避免 Float32
++射线误差引入缝隙/穿透，预览和单笔创建事务使用同一规格。
++
++角度/材质/视角切换保留同一世界锚点、宿主身份和高度并复核当前命中；
++原顶面被遮挡、变更、侧面、背景市区或无宿主不得提交。桌面关闭角度面板
++引起的 DOM pointerenter 不会偷偷改变世界锚点。支持有意挑出板边，
++仅保证新构件下沿不穿入该真实顶面；不是承重、全物件碰撞、悬空禁止、
++斜面、已建子件随宿主搬动或动态连接系统。
++
++真实离线浏览器复验：`browser_check_surface.py` 验证平台→地板→柱、
++撤销、多高度、旋转后新角落、阻挡侧面和手机显式确认；旧测试的屋顶
++已变为可用真实顶面，负例须选垂直侧面而非旧屋顶。
+diff --git a/tools/creative_corner/app.mjs b/tools/creative_corner/app.mjs
+index 94d69e7..0dfa6ca 100644
+--- a/tools/creative_corner/app.mjs
++++ b/tools/creative_corner/app.mjs
+@@ -134,6 +134,8 @@ function drawEdges(part,valid){
+ markerOutline.material.depthTest=false; markerOutline.renderOrder=9;
+ let blueprintRole='tile', blueprintAngle=0, placement=null, lastPlacement=null, hover=null, touchPlacement=false, touchId=null, cameraMode=false;
+ let rotationOpen=false,rotationDraft=null,rotationOriginal=0;
++let lastScreenPointer=null,overlayExitGuard=null;
++function overlayPointer(e){if(!overlayExitGuard)return false;if(Math.hypot(e.clientX-overlayExitGuard.x,e.clientY-overlayExitGuard.y)<1)return true;overlayExitGuard=null;return false;}
+ const wrapAngle=n=>((n+180)%360+360)%360-180;
+ const deg=rad=>wrapAngle(rad*180/Math.PI);
+ const rad=angle=>angle*Math.PI/180;
+@@ -150,7 +152,7 @@ function rotationUi(){
+ }
+ function closeRotation(commit=false){
+   if(!rotationOpen)return;
+-  if(placing){if(!commit){blueprintAngle=rotationOriginal;restorePlacementAnchor();}rotationOpen=false;rotationUi();return;}
++  if(placing){if(!commit){blueprintAngle=rotationOriginal;restorePlacementAnchor();}overlayExitGuard=lastScreenPointer;rotationOpen=false;rotationUi();return;}
+   const draft=rotationDraft;rotationDraft=null;rotationOpen=false;ghost.visible=ghostOutline.visible=false;clearEdges();
+   ghost.geometry.dispose();ghost.geometry=new T.BufferGeometry();outline.visible=true;
+   try{if(draft){if(commit){draft.commit();refresh();tell('已旋转构件 · 可撤销');}else draft.cancel();}}catch{tell('旋转未应用；构件未变。',true);}
+@@ -358,7 +360,7 @@ function cancel() {
+   closeRotation(false);cameraMode=false;lastPlacement=null;
+   finishAppearance();
+   if(touchId!==null){try{if(canvas.hasPointerCapture(touchId))canvas.releasePointerCapture(touchId);}catch{}touchId=null;}
+-  touchPlacement=false; controls.enabled=true;
++  touchPlacement=false; overlayExitGuard=null; controls.enabled=true;
+   stopResize(false);
+   pointer=null;
+   placing=false;
+@@ -437,7 +439,7 @@ for (const [role,[name,color]] of finishes) {
+       blueprintRole=role;
+       updateToolUi();
+       refreshPlacement();
+-      if(!placement)tell('预览材质：'+name+' · '+(touchPlacement?'触摸空地移动预览':'点击空地放置，Esc 取消'));
++      if(!placement)tell('预览材质：'+name+' · '+(touchPlacement?'触摸真实顶面移动预览':'点击真实顶面放置，Esc 取消'));
+       draw();
+       return;
+     }
+@@ -504,7 +506,7 @@ function chooseBlueprint(item){
+   updateToolUi();
+   refreshPlacement();
+   draw();
+-  tell(touchPlacement?'触摸空地预览'+item.label+'，再点「建造」确认':'移动鼠标预览'+item.label+' · 点击放置 · Esc 退出');
++  tell(touchPlacement?'触摸地面或构件顶面预览'+item.label+'，再点「建造」确认':'移动鼠标预览'+item.label+' · 点击放置 · Esc 退出');
+ }
+ mountCatalog($('catalog'),chooseBlueprint,on);
+ function mouseOnCanvas(e){
+@@ -525,7 +527,33 @@ function hit(e) {
+   try{return ray.intersectObjects([manual,platform,...city.blockBatches.map(b=>b.mesh)],false)[0];}
+   finally{manual.geometry=visibleGeometry;}
+ }
+-const ground=h=>h?.object===platform && h.face.normal.y===1;
++// Derive support exclusively from the foremost real ray hit, its baked
++// triangle ownership, and the current authoritative VectorPart. No role/label
++// exception and no synthetic elevated platform.
++const closeY=(a,b)=>Math.abs(a-b)<=Math.max(2e-6,Math.abs(b)*2**-22);
++function surfaceFromHit(h){
++  if(!h?.face||h.face.normal.y<1-1e-6)return null;
++  if(h.object===platform&&closeY(h.point.y,floorY))return {kind:'platform',id:'platform',topY:floorY};
++  if(h.object!==manual||!baked)return null;
++  const id=baked.memberAt(h);
++  if(!id||!board.has(id))return null;
++  const record=board.get(id), topY=Math.max(...record.part.poly.map(v=>v[1]));
++  // Confirm the hit triangle itself is a horizontal upper face of that
++  // member. Positions are baked Float32; use source Y for the new base so
++  // adjacent surfaces share the same exact authoritative coordinate.
++  const pos=baked.geometry.attributes.position;
++  if(!closeY(h.point.y,topY)||![h.face.a,h.face.b,h.face.c].every(i=>Number.isInteger(i)&&i>=0&&i<pos.count&&closeY(pos.getY(i),topY)))return null;
++  return {kind:'member',id,version:record.version,generation:record.generation,topY};
++}
++function sameSurface(a,b){
++  return !!a&&!!b&&a.kind===b.kind&&a.id===b.id&&a.version===b.version&&a.generation===b.generation&&a.topY===b.topY;
++}
++function makePlacementSpec(x,z,baseY){
++  return {...partSpec(blueprint.label.replace('/','／')+' '+(board.revision+1),x,z,blueprint.widthM,blueprint.height,blueprint.depthM,0,blueprintRole,rad(blueprintAngle)),baseY};
++}
++function blockedReason(h){
++  return h?.object===manual?'请瞄准构件的水平顶面（侧面不可放置）':'须瞄准平台或手建构件的真实水平顶面';
++}
+ function clearPlacement(){
+   if(placement||marker.visible){
+     marker.geometry.dispose(); marker.geometry=new T.BufferGeometry();
+@@ -535,29 +563,28 @@ function clearPlacement(){
+ }
+ function placementAt(e){
+   if(!mouseOnCanvas(e))return null;
+-  const h=hit(e), valid=ground(h);
+-  // On a blocked hit or off-platform ground, show red at the floor position the ray
+-  // points toward. Do not pretend obstacle intersection / support analysis occurred.
++  const h=hit(e),support=surfaceFromHit(h),valid=!!support;
+   const point=valid?h.point:ray.ray.intersectPlane(floorPlane,new T.Vector3());
+   if(!point)return null;
+-  const spec=partSpec(blueprint.label.replace('/','／')+' '+(board.revision+1),point.x,point.z,blueprint.widthM,blueprint.height,blueprint.depthM,0,blueprintRole,rad(blueprintAngle));
+-  const reason=valid?'':'须点击平台顶面空地（不做碰撞检测）';
+-  return {spec,valid,reason,revision:board.revision};
++  const spec=makePlacementSpec(point.x,point.z,support?.topY??floorY);
++  return {spec,valid,support,reason:valid?'':blockedReason(h),revision:board.revision};
+ }
+-function placementHint(valid){
++function placementHint(candidate){
++  const {valid,support,reason}=candidate;
+   $('confirm-placement').disabled=cameraMode||!valid;
+-  const text=valid?(touchPlacement?'虚影已就绪 · 拖动预览，点「建造」确认':'点击放置'+blueprint.label+' · 移动继续预览 · Esc 退出'):'红色虚影：此处不可放置，请移到平台顶面空地';
++  const host=valid&&support?.kind==='member'?' · '+support.id.split('/')[1]+' 顶面':'';
++  const text=valid?(touchPlacement?'虚影已就绪 · 点「建造」确认'+host:'点击放置'+blueprint.label+host+' · Esc 退出'):'红色虚影：'+(reason||'此处不可放置');
+   if(status.textContent!==text||status.dataset.level!==(valid?'info':'error'))tell(text,!valid);
+ }
+ function showPlacement(e){return renderPlacement(placementAt(e));}
+ function renderPlacement(candidate){
+   if(!candidate){clearPlacement();return null;}
+-  // An identical current pointer/role/revision reuses the exact already-baked preview.
++  // An identical current pointer/role/revision/host reuses exact baked preview.
+   if(placement&&candidate.valid===placement.valid&&candidate.revision===placement.revision&&
+-      candidate.spec.id===placement.spec.id&&candidate.spec.role===placement.spec.role&&candidate.spec.yawRad===placement.spec.yawRad&&candidate.spec.widthM===placement.spec.widthM&&candidate.spec.height===placement.spec.height&&candidate.spec.depthM===placement.spec.depthM&&candidate.spec.origin.every((v,i)=>v===placement.spec.origin[i])){placementHint(placement.valid);return placement;}
++      candidate.reason===placement.reason&&(sameSurface(candidate.support,placement.support)||!candidate.support&&!placement.support)&&
++      candidate.spec.baseY===placement.spec.baseY&&candidate.spec.id===placement.spec.id&&candidate.spec.role===placement.spec.role&&candidate.spec.yawRad===placement.spec.yawRad&&candidate.spec.widthM===placement.spec.widthM&&candidate.spec.height===placement.spec.height&&candidate.spec.depthM===placement.spec.depthM&&candidate.spec.origin.every((v,i)=>v===placement.spec.origin[i])){placementHint(placement);return placement;}
+   clearPlacement();
+   try{
+-    // The board's own #createRecord uses this same constructor and zero-delta resize.
+     const part=resizeManualMemberAxis(createManualVectorPart(candidate.spec).part);
+     const bakedPreview=bakeSector([part],{owner:'corner'});
+     bakedPreview.geometry.setAttribute('color',bakedPreview.geometry.attributes.aCol);
+@@ -568,18 +595,31 @@ function renderPlacement(candidate){
+     markerOutline.material.color.setHex(candidate.valid?0x78b494:0xf65c55);
+     marker.visible=true; markerOutline.visible=false;drawEdges(part,candidate.valid);
+     placement={...candidate,part};lastPlacement=placement;
+-    placementHint(placement.valid);
++    placementHint(placement);
+     return placement;
+   }catch{clearPlacement();return null;}
+ }
++// Re-rasterize the same world anchor at its actual elevation, not floorY.
++// Used by camera/angle/palette changes and the final touch confirmation.
++function hitAnchor(x,z,y){
++  const at=projection(new T.Vector3(x,y,z)),r=canvas.getBoundingClientRect();
++  if(!at||at.z>1||at.x<r.left||at.x>=r.right||at.y<r.top||at.y>=r.bottom)return null;
++  return hit({clientX:at.x,clientY:at.y});
++}
++function anchoredSupport(candidate){
++  const [x,z]=candidate.spec.origin,y=candidate.spec.baseY;
++  const h=hitAnchor(x,z,y),actual=surfaceFromHit(h);
++  const samePoint=!!actual&&Math.hypot(h.point.x-x,h.point.z-z)<.001&&closeY(y,actual.topY);
++  // A pre-existing valid anchor may never silently migrate to another member.
++  const valid=samePoint&&(!candidate.support||sameSurface(candidate.support,actual));
++  return {valid,support:valid?actual:candidate.support,reason:valid?'':blockedReason(h)};
++}
+ function restorePlacementAnchor(){
+   if(!placing||!lastPlacement||lastPlacement.revision!==board.revision)return null;
+-  const [x,z]=lastPlacement.spec.origin,at=projection(new T.Vector3(x,floorY,z));
+-  if(!at||at.z>1){clearPlacement();return null;}
+-  const h=hit({clientX:at.x,clientY:at.y});
+-  const valid=ground(h)&&Math.hypot(h.point.x-x,h.point.z-z)<.001;
+-  const spec=partSpec(blueprint.label.replace('/','／')+' '+(board.revision+1),x,z,blueprint.widthM,blueprint.height,blueprint.depthM,0,blueprintRole,rad(blueprintAngle));
+-  return renderPlacement({spec,valid,reason:valid?'':'须点击平台顶面空地（不做碰撞检测）',revision:board.revision});
++  const [x,z]=lastPlacement.spec.origin,y=lastPlacement.spec.baseY;
++  const verified=anchoredSupport(lastPlacement);
++  const spec=makePlacementSpec(x,z,y);
++  return renderPlacement({spec,...verified,revision:board.revision});
+ }
+ function refreshPlacement(){
+   if(!placing)return null;
+@@ -619,15 +659,20 @@ function toggleCameraMode(){
+ let cameraTouchAt=-Infinity;
+ on($('camera-tool'),'pointerup',e=>{if(e.pointerType==='touch'&&e.isPrimary){e.preventDefault();e.stopPropagation();toggleCameraMode();cameraTouchAt=performance.now();}});
+ on($('camera-tool'),'click',e=>{if(e.pointerType==='touch'||performance.now()-cameraTouchAt<400)return;toggleCameraMode();});
+-on(canvas,'pointerenter',e=>{if(e.pointerType==='touch'||cameraMode)return;updateHover(e);if(placing){refreshPlacement();draw();}});
++// Hiding the rotation panel exposes canvas under a stationary cursor. That
++// DOM-induced pointerenter is not an intent to move the world anchor.
++on(document,'pointermove',e=>{if(e.pointerType!=='touch')lastScreenPointer={x:e.clientX,y:e.clientY};},true);
++on(document,'pointerdown',e=>{if(e.pointerType!=='touch')lastScreenPointer={x:e.clientX,y:e.clientY};},true);
++on(canvas,'pointerenter',e=>{if(e.pointerType==='touch'||cameraMode||overlayPointer(e))return;updateHover(e);if(placing){refreshPlacement();draw();}});
+ on(canvas,'pointerdown',e=>{
++  overlayExitGuard=null;
+   if(cameraMode){pointer=null;return;}
+   if(placing&&e.pointerType==='touch'){e.preventDefault();e.stopImmediatePropagation();if(touchId!==null)return;touchPlacement=true;touchId=e.pointerId;controls.enabled=false;canvas.setPointerCapture(e.pointerId);updateHover(e);updateToolUi();refreshPlacement();draw();return;}
+   updateHover(e);
+   pointer=(e.button===0 || !placing&&e.button===2) && e.isPrimary?{id:e.pointerId,x:e.clientX,y:e.clientY,button:e.button,revision}:null;
+ },true);
+ on(canvas,'pointermove',e=>{
+-  if(cameraMode)return;
++  if(cameraMode||e.pointerType!=='touch'&&overlayPointer(e))return;
+   if(placing&&e.pointerType==='touch'){e.preventDefault();e.stopImmediatePropagation();if(touchId===e.pointerId){updateHover(e);refreshPlacement();draw();}return;}
+   updateHover(e);
+   if (pointer && Math.hypot(e.clientX-pointer.x,e.clientY-pointer.y)>4) pointer=null;
+@@ -639,14 +684,16 @@ on(canvas,'pointerleave',e=>{if(cameraMode||rotationOpen)return;if(placing&&touc
+ on(canvas,'pointercancel',e=>{if(cameraMode)return;if(placing&&touchPlacement&&e.pointerType==='touch'){touchId=null;controls.enabled=true;}hover=null;pointer=null;clearPlacement();draw();});
+ on(canvas,'contextmenu',e=>e.preventDefault());
+ function commitPlacement(next){
+-  if(cameraMode||!next?.valid||revision!==board.revision||head!==board.historyHead||next.revision!==board.revision){tell('红色预览不可放置；请点平台顶面空地。',true);draw();return;}
++  if(cameraMode||!next?.valid||revision!==board.revision||head!==board.historyHead||next.revision!==board.revision){tell('红色预览不可放置；请点真实水平顶面。',true);draw();return;}
++  const verified=anchoredSupport(next);
++  if(!verified.valid||!sameSurface(next.support,verified.support)){renderPlacement({...next,valid:false,reason:'原顶面已被遮挡或改变，请重新瞄准'});draw();return;}
+   try{
+     if(rotationOpen)closeRotation(true);
+     finishAppearance();
+     const r=createPartWithOptionalDefaults(board,next.spec,{expectedRevision:next.revision});selected=r.id;
+     clearPlacement();refresh(r.id);placementSound();
+     hover=null;lastPlacement=null;updateToolUi();
+-    draw();tell(blueprint.label+(touchPlacement?'已建造 · 触摸空地预览下一块':'已放置 · 继续移动预览下一块，Esc 退出'));
++    draw();tell(blueprint.label+(touchPlacement?'已建造 · 触摸地面或构件顶面预览下一块':'已放置 · 继续移动预览下一块，Esc 退出'));
+   }catch{clearPlacement();refreshPlacement();draw();tell('无法放置；请检查当前构件。',true);}
+ }
+ on($('confirm-placement'),'click',()=>{if(placing&&touchPlacement)commitPlacement(placement);});
+diff --git a/tools/creative_corner/browser_check_feedback.py b/tools/creative_corner/browser_check_feedback.py
+index 0616502..54ebfd5 100644
+--- a/tools/creative_corner/browser_check_feedback.py
++++ b/tools/creative_corner/browser_check_feedback.py
+@@ -29,8 +29,8 @@ with sync_playwright() as w:
+  p,errors,net=init();initial=stat(p)
+  p.locator('#add').click();p.mouse.move(*pt(p,3.3,.18,-1.4));v=stat(p)
+  check('desktop strong gold outline & canonical preview',v['valid'] and v['visible'] and v['edges']==24 and v['bright']=='ffe15b' and v['rev']==initial['rev'] and not v['grid'],v);p.screenshot(path=str(out/'desktop-ghost.png'))
+- p.mouse.move(*pt(p,0,2.79,-.1));v=stat(p);check('blocked red outline & no audio',not v['valid'] and v['bright']=='ff4844' and not v['anim']['audioPlays']);p.screenshot(path=str(out/'desktop-blocked.png'))
+- p.mouse.click(*pt(p,0,2.79,-.1));check('invalid click no commit/audio',stat(p)['rev']==initial['rev'] and stat(p)['anim']['audioPlays']==0)
++ p.mouse.move(*pt(p,0,.55,.82));v=stat(p);check('blocked red outline & no audio',not v['valid'] and v['bright']=='ff4844' and not v['anim']['audioPlays']);p.screenshot(path=str(out/'desktop-blocked.png'))
++ p.mouse.click(*pt(p,0,.55,.82));check('invalid click no commit/audio',stat(p)['rev']==initial['rev'] and stat(p)['anim']['audioPlays']==0)
+  p.mouse.move(*pt(p,3.3,.18,-1.4));v=stat(p);p.evaluate('watch()');p.mouse.click(*pt(p,3.3,.18,-1.4))
+  p.wait_for_function('!state().anim.active && state().rev===8');s=stat(p);samples=p.evaluate('samples')
+  check('desktop placement once exact board +1',s['count']==8 and s['rev']==8 and p.evaluate('m.board.get(m.selected).part')==v['part'])
+@@ -39,7 +39,7 @@ with sync_playwright() as w:
+  check('one audio initiated or explicitly unavailable',s['anim']['audioPlays']==1 and s['anim']['audioState']=='running' or p.locator('#sound').text_content()=='声音不可用',s['anim'])
+  p.screenshot(path=str(out/'desktop-done.png'))
+  # Two quickly confirmed legal positions; animation cannot leave stale content.
+- p.mouse.move(*pt(p,3.6,.18,2.4));p.mouse.click(*pt(p,3.6,.18,2.4));p.mouse.move(*pt(p,-3.6,.18,-1.4));v2=stat(p)
++ p.mouse.move(*pt(p,3.6,.18,.6));p.mouse.click(*pt(p,3.6,.18,.6));p.mouse.move(*pt(p,-3.6,.18,-1.4));v2=stat(p)
+  if v2['valid']:p.mouse.click(*pt(p,-3.6,.18,-1.4))
+  p.locator('#undo').click();p.wait_for_function('!state().anim.active');s=stat(p);check('fast placement + undo restores exact board draw without visible temp',s['final'] and not s['tempVisible'] and s['material'])
+  check('desktop no page errors/network',not errors and not net,[errors,net]);p.close()
+diff --git a/tools/creative_corner/browser_check_ghost.py b/tools/creative_corner/browser_check_ghost.py
+index d6aa958..03562cc 100644
+--- a/tools/creative_corner/browser_check_ghost.py
++++ b/tools/creative_corner/browser_check_ghost.py
+@@ -32,15 +32,15 @@ with sync_playwright() as w:
+  p.locator('#add').click();a=st();check('wall mode active, no stale ghost over tool',a['active']=='true' and not a['visible'] and not a['grid'] and a['rev']==initial['rev'])
+  q1=hover(3.3,.18,-1.4);p.screenshot(path=str(out/'preview-tile.png'))
+  check('hover canonical part no commit',q1['visible'] and q1['valid'] and q1['rev']==initial['rev'] and q1['alias'] and q1['opacity']<1 and not q1['grid'] and abs(q1['part']['meta']['origin'][0]-3.3)<1e-4,q1['part']['meta'])
+- q2=hover(3.6,.18,2.4)
++ q2=hover(3.6,.18,.6)
+  check('second hover moves actual geometry',q2['visible'] and q2['valid'] and q2['rev']==initial['rev'] and q2['part']['meta']['origin']!=q1['part']['meta']['origin'] and q2['hash'][0]!=q1['hash'][0],q2['part']['meta'])
+  p.locator('[data-role=metal]').click();c=st()
+  check('palette updates blueprint, old board unchanged',c['rev']==initial['rev'] and c['rows']==initial['rows'] and c['active']=='true' and not c['visible'])
+- h=hover(3.6,.18,2.4);p.screenshot(path=str(out/'preview-metal.png'))
++ h=hover(3.6,.18,.6);p.screenshot(path=str(out/'preview-metal.png'))
+  check('metal ghost same location different actual aCol/aSem',h['valid'] and h['part']['role']=='metal' and h['hash'][0]==q2['hash'][0] and h['hash'][2]!=q2['hash'][2] and h['hash'][4]!=q2['hash'][4],h['part']['meta'])
+- roof=hover(0,2.79,-.1);p.screenshot(path=str(out/'blocked.png'))
+- check('blocked hit invalid red preview',roof['visible'] and not roof['valid'] and roof['color']=='e24c49' and roof['rev']==initial['rev'],roof['part']['meta'])
+- p.mouse.click(*pt(0,2.79,-.1));rejected=st()
++ side=hover(0,.55,.82);p.screenshot(path=str(out/'blocked.png'))
++ check('blocked hit invalid red preview',side['visible'] and not side['valid'] and side['color']=='e24c49' and side['rev']==initial['rev'],side['part']['meta'])
++ p.mouse.click(*pt(0,.55,.82));rejected=st()
+  check('red click cannot commit',rejected['rows']==initial['rows'] and rejected['active']=='true' and rejected['rev']==initial['rev'])
+  edge=hover(5.6,.18,-1.5)
+  check('off-platform candidate red or safely hidden',not edge['visible'] or (edge['valid']==False and edge['color']=='e24c49'))
+@@ -50,9 +50,9 @@ with sync_playwright() as w:
+  hashes=p.evaluate("""()=>{const z=bake.bakeSector([m.board.get(m.selected).part],{owner:'corner'});try{return geo(z.geometry)}finally{z.geometry.dispose();}}""")
+  check('committed isolated six buffer hashes match shown ghost',hashes==good['hash'],hashes)
+  check('placement mode stays active',placed['active']=='true')
+- n=hover(3.6,.18,2.4);p.screenshot(path=str(out/'next-preview.png'))
++ n=hover(3.6,.18,.6);p.screenshot(path=str(out/'next-preview.png'))
+  check('next ghost available with no further commit',n['visible'] and n['valid'] and n['part']['id']!=good['part']['id'] and n['rev']==placed['rev'])
+- pos=pt(3.6,.18,2.4);p.mouse.move(*pos);p.mouse.down();p.mouse.move(pos[0]-70,pos[1]-30,steps=3);p.mouse.up();drag=st()
++ pos=pt(3.6,.18,.6);p.mouse.move(*pos);p.mouse.down();p.mouse.move(pos[0]-70,pos[1]-30,steps=3);p.mouse.up();drag=st()
+  check('orbit drag does not place',drag['rows']==placed['rows'] and drag['rev']==placed['rev'] and drag['active']=='true')
+  p.keyboard.press('Escape');x=st();check('Esc cancels mode and clears geometry',x['active']=='false' and not x['visible'] and x['rev']==placed['rev'] and x['rows']==placed['rows'] and p.evaluate('m.getPlacementPreview()===null'))
+  p.locator('#undo').click();u=st();check('undo restores seven original component IDs/geometry',len(u['rows'])==len(initial['rows']) and [r[0]+json.dumps(r[2],sort_keys=True) for r in u['rows']]==[r[0]+json.dumps(r[2],sort_keys=True) for r in initial['rows']])
+diff --git a/tools/creative_corner/browser_check_surface.py b/tools/creative_corner/browser_check_surface.py
+new file mode 100644
+index 0000000..6a93b55
+--- /dev/null
++++ b/tools/creative_corner/browser_check_surface.py
+@@ -0,0 +1,84 @@
++"""Actual standalone HTML, nearest real horizontal top face and same board placement."""
++from pathlib import Path
++from playwright.sync_api import sync_playwright
++import os,json,shutil,math
++exe=Path(os.environ.get('CHROME') or shutil.which('chromium') or '/usr/bin/chromium')
++html=Path(os.environ['CORNER_HTML']).resolve()
++out=Path(os.environ.get('EVIDENCE','/tmp/surface')).resolve();out.mkdir(parents=True,exist_ok=True)
++results=[]
++def check(name,ok,detail=None):
++ print(name,bool(ok),detail,flush=True);results.append([name,bool(ok),detail]);assert ok,name
++def near(a,b):return abs(a-b)<1e-6
++def top(part):return max(x[1] for x in part['poly'])
++def bottom(part):return min(x[1] for x in part['poly'])
++def world(part,x,y,z):
++ c=math.cos(part['yaw']);s=math.sin(part['yaw'])
++ return [part['origin'][0]+c*x+s*z,y,part['origin'][1]-s*x+c*z]
++with sync_playwright() as w:
++ b=w.chromium.launch(executable_path=str(exe),headless=True,env={**os.environ,'LD_LIBRARY_PATH':str(exe.parent)},args=['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-background-networking'])
++ def init(touch=False):
++  p=b.new_page(viewport={'width':430 if touch else 1280,'height':900 if touch else 800},device_scale_factor=1,has_touch=touch,is_mobile=touch)
++  errors=[];net=[]
++  p.on('pageerror',lambda e:errors.append(str(e)));p.on('request',lambda r:net.append(r.url[:90]) if not r.url.startswith(('file:','data:')) else None)
++  p.route('**/*',lambda r:r.continue_() if r.request.url.startswith(('file:','data:')) else r.abort())
++  p.goto(html.as_uri());p.wait_for_function("document.querySelector('#parts').length===7")
++  p.evaluate("""async()=>{window.m=await import('corner/tools/creative_corner/app.mjs');window.T=await import('corner/web/vendor/three/build/three.module.min.js');window.bake=await import('corner/web/tw-buildings/city/bake.mjs');
++  window.digest=a=>{let h=2166136261;for(const x of new Uint8Array(a.buffer,a.byteOffset,a.byteLength))h=Math.imul(h^x,16777619);return(h>>>0).toString(16)};
++  window.geo=g=>[...['position','normal','aCol','aUv','aSem'].map(k=>digest(g.attributes[k].array)),digest(g.index.array)];
++  window.state=()=>{const q=m.getPlacementPreview(),g=m.placementGhost,e=g.parent.getObjectByName('placement_high_contrast_outline');return{rev:m.board.revision,count:m.board.list().length,q,visible:g.visible,bright:e.children[1].material.color.getHexString(),grid:g.parent.children.some(o=>o.type==='GridHelper'&&o.visible),hash:g.visible?geo(g.geometry):null,selected:m.board.get(m.selected).part,material:m.manual.material===m.city.blockBatches[0].mesh.material,audio:m.getAppearanceFeedback().audioPlays,confirm:!document.querySelector('#confirm-placement').disabled,anim:m.getAppearanceFeedback().active}};
++  window.pt=(x,y,z)=>{let q=new T.Vector3(x,y,z).project(m.camera);return[(q.x+1)*innerWidth/2,(1-q.y)*innerHeight/2]};
++  window.selectedHash=()=>{const r=bake.bakeSector([m.board.get(m.selected).part],{owner:'corner'});try{return geo(r.geometry)}finally{r.geometry.dispose();}};
++  }""")
++  return p, errors, net
++ def stat(p):return p.evaluate('state()')
++ def pt(p,xyz):return p.evaluate('p=>pt(...p)',xyz)
++ def hover(p,xyz):p.mouse.move(*pt(p,xyz));return stat(p)
++ def settle(p,rev):p.wait_for_function(f'!m.getAppearanceFeedback().active && m.board.revision==={rev}');return stat(p)
++ p,errors,net=init();initial=stat(p)
++ p.locator('#add-slab').click();q=hover(p,[3.3,.18,-1.4])
++ check('desktop genuine platform slab preview no edit',q['q']['valid'] and q['q']['support']['kind']=='platform' and q['rev']==7 and near(q['q']['part']['meta']['baseY'],.18) and not q['grid'])
++ p.mouse.click(*pt(p,[3.3,.18,-1.4]));a=settle(p,8);slab=a['selected'];check('desktop slab commit once exact geometry',a['count']==8 and slab==q['q']['part'] and p.evaluate('selectedHash()')==q['hash'])
++ p.locator('#add-post').click();loc=world(slab,0,top(slab),0);h=hover(p,loc)
++ check('real slab top post preview bound to actual host',h['q']['valid'] and h['q']['support']['id']==slab['id'] and h['q']['support']['kind']=='member' and h['q']['part']['meta']['baseY']==top(slab) and h['rev']==8 and h['selected']==slab,h['q'])
++ if os.environ.get('CAPTURE')=='1':p.screenshot(path=str(out/'desktop-post-on-slab-preview.png'),timeout=60000)
++ p.mouse.click(*pt(p,loc));c=settle(p,9);post=c['selected']
++ check('post actual commit on slab no overlap base aligned exact',c['count']==9 and post==h['q']['part'] and bottom(post)==top(slab) and p.evaluate('selectedHash()')==h['hash'] and c['audio']==a['audio']+1 and c['material'])
++ if os.environ.get('CAPTURE')=='1':p.screenshot(path=str(out/'desktop-post-on-slab-built.png'),timeout=60000)
++ p.locator('#undo').click();u=stat(p);check('undo only post, original slab geometry intact',u['count']==8 and u['selected']==slab and p.evaluate('selectedHash()')==q['hash'])
++ # Height edit and arbitrary yaw on original slab using real UI, not synthetic injection.
++ p.locator('#advanced summary').click();p.locator('#height').fill('0.42');p.locator('form').filter(has=p.locator('#height')).locator('button').click();p.locator('#advanced summary').click()
++ r=stat(p);check('slab height updated by actual dimension tool',near(r['selected']['meta']['height'],.42) and r['selected']['id']==slab['id'])
++ p.locator('#rotate').click();p.locator('#rotate-plus').click();p.locator('#rotate-plus').click();p.locator('#rotation-apply').click();r=stat(p);host=r['selected']
++ check('slab actual yaw and new height retained',near(host['yaw'],math.pi/6) and near(top(host),.60) and host['id']==slab['id'])
++ p.locator('#add').click();loc=world(host,1.04,top(host),1.04);h=hover(p,loc)
++ check('rotated slab corner beyond OLD footprint uses live host geometry',loc[0]>slab['origin'][0]+slab['meta']['widthM']/2 and h['q']['valid'] and h['q']['support']['id']==host['id'] and h['q']['part']['meta']['baseY']==top(host),h['q'])
++ p.locator('#rotate').click();p.locator('#rotate-plus').click();p.locator('#rotation-apply').click();rot=stat(p)
++ check('blueprint rotation preserves elevated host and base',rot['q']['valid'] and rot['q']['support']==h['q']['support'] and near(rot['q']['part']['yaw'],math.pi/12) and rot['q']['part']['meta']['baseY']==top(host))
++ p.mouse.move(*pt(p,loc));h=stat(p);p.mouse.click(*pt(p,loc));c=settle(p,r['rev']+1)
++ check('wall on resized rotated slab exact one commit',c['selected']==h['q']['part'] and bottom(c['selected'])==top(host) and p.evaluate('selectedHash()')==h['hash'])
++ p.locator('#undo').click();r=stat(p);check('undo wall preserves resized rotated host',r['selected']==host)
++ # Near side of known thick board is a closer non-top hit: must not "look through" to ground.
++ p.locator('#add-post').click();side=world(host,0,bottom(host)+.035,host['z'][1]);bad=hover(p,side)
++ check('real side is blocked, never promoted to platform',bad['q'] and not bad['q']['valid'] and bad['bright']=='ff4844' and bad['q']['support'] is None,bad['q'])
++ no=bad['rev'];audio=bad['audio'];p.mouse.click(*pt(p,side));na=stat(p);check('side click unchanged board and sound',na['rev']==no and na['audio']==audio)
++ sky=p.evaluate('p=>pt(...p)',[6.5,.18,-1.5]);p.mouse.move(*sky);bad=stat(p);check('outside platform/no supported nearest hit cannot commit',not bad['q'] or not bad['q']['valid'])
++ p.keyboard.press('Escape');check('desktop no page errors or external requests',not errors and not net,[errors,net]);p.close()
++ p,errors,net=init(True);p.locator('#add-slab').tap()
++ for xyz in [(3.3,.18,-1.4),(3,.18,1.1),(2.7,.18,1.9),(-3,.18,1.7),(0,.18,3.)]:
++  xy=pt(p,xyz)
++  if 0<xy[0]<430 and 150<xy[1]<650:
++   p.touchscreen.tap(*xy);q=stat(p)
++   if q['q'] and q['q']['valid']:break
++ check('touch slab preview platform no premature edit',q['q']['valid'] and q['q']['support']['kind']=='platform' and q['rev']==7 and q['confirm'])
++ p.locator('#confirm-placement').tap();a=settle(p,8);slab=a['selected'];check('touch slab commits once',a['count']==8 and slab==q['q']['part'])
++ p.locator('#add-post').tap();loc=world(slab,0,top(slab),0);p.touchscreen.tap(*pt(p,loc));h=stat(p)
++ check('touch on slab previews post without selecting or editing host',h['q']['valid'] and h['q']['support']['id']==slab['id'] and h['selected']==slab and h['rev']==8 and h['confirm'],h['q'])
++ if os.environ.get('CAPTURE')=='1':p.screenshot(path=str(out/'touch-post-on-slab-preview.png'),timeout=60000)
++ # Material/angle updates preserve elevated anchor; confirm only commits actual ghost.
++ p.locator('[data-role=metal]').tap();p.locator('#rotate').tap();p.locator('#rotate-plus').tap();p.locator('#rotation-apply').tap();h=stat(p)
++ check('touch material and angle preserve support elevation',h['q']['valid'] and h['q']['part']['role']=='metal' and h['q']['part']['meta']['baseY']==top(slab) and h['q']['support']['id']==slab['id'] and h['rev']==8 and near(h['q']['part']['yaw'],math.pi/12))
++ p.locator('#confirm-placement').tap();c=settle(p,9);check('touch explicit confirm exact contact no host overlap',c['count']==9 and c['selected']==h['q']['part'] and bottom(c['selected'])==top(slab) and p.evaluate('selectedHash()')==h['hash'] and c['material'])
++ if os.environ.get('CAPTURE')=='1':p.screenshot(path=str(out/'touch-post-on-slab-built.png'),timeout=60000)
++ p.locator('#undo').tap();u=stat(p);check('touch undo only child preserves host',u['count']==8 and u['selected']==slab)
++ check('touch no page errors or external requests',not errors and not net,[errors,net]);p.close();b.close()
++(out/'evidence.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))
