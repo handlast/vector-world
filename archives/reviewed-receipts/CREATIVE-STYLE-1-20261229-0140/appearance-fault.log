@@ -1,0 +1,4 @@
+before {"revision": 8, "art": "stock", "menu": "stock", "appearance": {"active": true, "id": "corner/墙板 8", "progress": 0, "audioPlays": 1, "audioState": "running"}, "geometryCanonical": false}
+after injected error {"art": "stock", "selector": "terrace", "appearance": {"active": true, "id": "corner/墙板 8", "progress": 0, "audioPlays": 1, "audioState": "running"}, "sameCity": true, "cityCount": 1, "oldInScene": true, "canonical": false, "revision": 8, "frozen": 0, "disposeHits": 1, "newDispose": 0, "candidates": [{"parent": false, "children": 15}], "status": "墙板已放置 · 继续移动预览下一块，Esc 退出"}
+pageerrors ["Sol injected active animation disposal failure"]
+manual retry recovers {"art": "terrace", "selector": "terrace", "appearance": {"active": false, "id": null, "progress": 1, "audioPlays": 1, "audioState": "running"}, "canonical": true, "revision": 8}

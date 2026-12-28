@@ -1,0 +1,4 @@
+wide-stock 11 warm_oblique_dusk 24c3b7c3074ce96aaeb426658611c9b79915173c88a3da8ee26f5019ee4d737b
+wide-terrace 11 warm_oblique_dusk c97ae774141c0fe0e9eb805b06a271f50bc95852983a7cae2aa82de15c5633ee
+wide-return 11 warm_oblique_dusk 24c3b7c3074ce96aaeb426658611c9b79915173c88a3da8ee26f5019ee4d737b
+PASS actual camera, stock/terrace/stock exact, no external requests or errors

@@ -1,0 +1,23 @@
+✔ all five real construction recipes share preview/commit geometry and parent/child ownership; alternating material independently selected (99.76037ms)
+✔ true tilted children stay within parent local source basis: yaw+±tilt, source and dimensions preserved, resize and undo (112.365846ms)
+✔ one explicit recipe edit is one revision and undo; legacy solid six buffers exact; glass group child picking (10.331187ms)
+✔ invalid recipes/oversized geometry fail before transaction, source no mutation (1.382544ms)
+✔ open metal cross frames: rotated real holes, disjoint true strips, variable source/strip depth (37.353122ms)
+✔ glass: separate metal and glass children, independent thickness and actual clearance gap rays (7.478745ms)
+✔ concrete precast/solid, metal solid/ribs and wood/brick still chosen by data, not role (24.713125ms)
+✔ negative bounds, unknown fields, excessive budget, illegal thickness, invalid cell and aperture (15.776981ms)
+✔ min-anchored actual local bounds, different width/height/thickness, yaw, and recipe same frame for any role (9.069462ms)
+✔ real visible wood slats with ray-through gaps, yaw 0 and 30°, source stays exact (26.151343ms)
+✔ running-bond independent bricks with half-pitch offset, mortar-gap ray, edge-clipped units (6.892592ms)
+✔ recipe independent of material, width/depth/height, horizontal bar span and offset local source (8.474521ms)
+✔ generic optional rectangular opening splits intersecting units; no geometry in hole (10.695334ms)
+✔ bounded illegal inputs/units/gaps/offset/openings/extreme counts reject; no source writes (3.588499ms)
+✔ upright only rejects true tilted rectangles; canonical Float32 collapse fails rather than fake geometry (1.95427ms)
+ℹ tests 15
+ℹ suites 0
+ℹ pass 15
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 382.422743

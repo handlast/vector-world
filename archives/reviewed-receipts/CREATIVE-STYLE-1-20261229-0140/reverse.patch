@@ -1,0 +1,836 @@
+diff --git a/docs/RESEARCH_TOOL_INDEX.md b/docs/RESEARCH_TOOL_INDEX.md
+index ec16f03dbc02842f38890f71657d1c05421d6837..6732c87decfe5f18de6796b14255a551daf7a5a1 100644
+--- a/docs/RESEARCH_TOOL_INDEX.md
++++ b/docs/RESEARCH_TOOL_INDEX.md
+@@ -139,7 +139,3 @@ node --test tools/tests/VW-162-art-acceptance.test.mjs
+ ### 街角工坊光照候选
+ 
+ [创作入口及复跑](../tools/creative_corner/README.md) · [光照契约](../web/tests/tw-city-lookdev.test.mjs)。DISPLAY_ONLY，createPreviewCity 显式启用 LOOKDEV。适用于已验材料编辑器的独立候选。原生 GPU、真实手机、其他候选合装、生产均待验。
+-
+-### 街角工坊 · 影格街区联合候选
+-
+-[入口与边界](../tools/creative_corner/README.md) · [原美术回归](../web/tests/tw-city-art.test.mjs) · [预览隔离](../web/tests/tw-city-terrace-preview.test.mjs)。DISPLAY_ONLY。CREATIVE-LOOKDEV-1 编辑器沿用固定 6 栋与既有灯光，按需启用 ART-GRAMMAR-1。生产、R3 固定源、跨规模树位、影格高度编辑和权威标签、硬件 GPU 与真机均 WAIT。
+diff --git a/tools/creative_corner/README.md b/tools/creative_corner/README.md
+index bf7397888f372406d0b102c0766c540e7121c1ca..d818b4b651e3c7c44d9859f63976b20ed77e0be5 100644
+--- a/tools/creative_corner/README.md
++++ b/tools/creative_corner/README.md
+@@ -127,16 +127,3 @@ Run standalone acceptance with local Chromium: CORNER_HTML=/path/to/HTML CHROME=
+ 右上角「街区」→「光照」。默认「原版」保留旧白天和原平台灯位。选择「中性晴日」「温暖斜阳」「白天」「黄昏」「东京夜景」时，平台投影方向和玻璃用光跟随城市。切换种子保留光照与手建，刷新重置。灯光不占撤销记录。
+ 城市与不透明构件共享实际材质，新两档沿用 LOOKDEV 的解析天空反射。玻璃仍为原透明预览，平台阴影和城市体块影图各自独立。无新增物理折射、邻楼镜像或手建写回城市影图。
+ 在仓根用 Node 24 运行 `node --test web/tests/tw-city-lookdev.test.mjs` 复测光照事务。浏览器验收需另用同机位原版与新档对照。
+-
+-### 影格街区（街角工坊显示候选）
+-
+-「街区」→「风格」→「影格街区」。默认「原版城市」。切换按上次生成成功的种子立即重建 6 栋，输入框里未提交的文字保持不动。另输正安全整数并按「生成」可换街区。风格、光照不占用手建撤销记录。选择「街面视角」或拖动全景观察，刷新回默认。
+-
+-ART-GRAMMAR-1 取自 60b086bf24ee2de539083231789032951184d3bb。createPreviewCity 显式传 art 为 terrace 后，地块驱动原有的立面、退台与街景分支。旧 createCity 忽略 art。保留 stock 的高度、标签及同次生成接口。影格不支持叠加高度或 onPartTag 选项，无权威标签或固定 R3 来源保证。城市轮廓、部件和部分树位允许变化。未解决跨规模树位与旧换种子释放异常。关闭与重新打开独立 HTML 可重新开始，未保存的编辑会清空。
+-
+-在仓根用 Node 24 执行以下回归。另用独立 HTML 做桌面和模拟触屏同机位核验。候选仅供独审，不表示真机、原生 GPU、物理或生产验收。
+-
+-```bash
+-node --test web/tests/tw-city*.test.mjs
+-node tools/vw_590_source_tags/test_vw_605.mjs
+-```
+diff --git a/tools/creative_corner/app.mjs b/tools/creative_corner/app.mjs
+index 5e0d0b007767bf6469e3cedd45c09eb1196b06d0..fe10ca8974184621654ceefd95958881baa1ced4 100644
+--- a/tools/creative_corner/app.mjs
++++ b/tools/creative_corner/app.mjs
+@@ -83,29 +83,21 @@ grid.material.opacity = .28;
+ grid.visible=false;
+ scene.add(platform,grid);
+ let city,seed;
+-const art=$('art');
+-art.value='stock';
+-function prepareDistrict(districtSeed,key) {
++function loadDistrict(value) {
++  if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(+value)) {
++    tell('请输入不带前导零的正整数种子。街景未变。',true);
++    return;
++  }
++  if (+value === seed) return tell('已是当前街区');
+   // Existing city pipeline owns planDistrict, generateBuilding, bakeSector and all its resources.
+-  const next = createPreviewCity({seed:districtSeed,count:6,art:key,presetKey:cityKey(look),on:parseOff(''),shadowSize:512});
++  const next = createPreviewCity({seed:+value,count:6,presetKey:cityKey(look),on:parseOff(''),shadowSize:512});
+   // World-space baked manual geometry uses the same aCol/aUv/aSem contract as a city block.
+   // Borrow the exact static ShaderMaterial, including its current city-owned uniforms.
+   const surface = next.blockBatches[0]?.mesh.material;
+-  if ((next.district.art ?? 'stock') !== key || next.district.seed !== districtSeed ||
+-      next.buildings.length !== 6 || next.state.preset !== cityKey(look) ||
+-      !surface?.isShaderMaterial || surface.uniforms !== next.uniforms) {
++  if (!surface?.isShaderMaterial || surface.uniforms !== next.uniforms) {
+     next.dispose();
+     throw Error('City static surface unavailable');
+   }
+-  return {next,surface};
+-}
+-function loadDistrict(value) {
+-  if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(+value)) {
+-    tell('请输入不带前导零的正整数种子。街景未变。',true);
+-    return;
+-  }
+-  if (+value === seed) return tell('已是当前街区');
+-  const {next,surface}=prepareDistrict(+value,city?.district.art ?? 'stock');
+   manual.material = baked?.hasGlass?[surface,creativeGlass]:surface; // detach before old city disposal
+   if (city) { scene.remove(city.group); city.dispose(); }
+   city = next;
+@@ -845,27 +837,6 @@ on(lighting,'change',()=>{
+   if (result?.cleanupError) tell('光照已切换，旧影图释放异常。',true);
+   else tell('');
+ });
+-// A style change uses the committed seed, even while the seed field contains a draft.
+-// Validate the complete replacement before touching the live scene or the editor.
+-on(art,'change',()=>{
+-  const previous=city, current=previous.district.art ?? 'stock';
+-  if (art.value===current) return;
+-  let candidate;
+-  try { candidate=prepareDistrict(seed,art.value); }
+-  catch {
+-    art.value=current;
+-    tell('无法切换风格，已保留当前街区。',true);
+-    return;
+-  }
+-  finishAppearance();
+-  city=candidate.next;
+-  manual.material=materialFor(baked);
+-  scene.remove(previous.group);
+-  scene.add(city.group);
+-  try { previous.dispose(); tell('已切换风格 · 街区 '+seed); }
+-  catch { tell('风格已切换，旧街区释放异常。',true); }
+-  draw();
+-});
+ on($('district'),'submit',event=>{
+   event.preventDefault();
+   finishAppearance();cancel();
+diff --git a/tools/creative_corner/index.html b/tools/creative_corner/index.html
+index 8968d40f4eb7b2f58fdc0e7ec1e88f0b55a95ca2..2e42303dc18cc533c4168df6869ac46c707b8dc6 100644
+--- a/tools/creative_corner/index.html
++++ b/tools/creative_corner/index.html
+@@ -30,8 +30,7 @@ svg{width:23px;height:23px;stroke:currentColor;stroke-width:1.7;fill:none;stroke
+ #menu{top:16px;right:18px}#menu summary,#advanced summary{list-style:none;cursor:pointer;font-weight:650;background:var(--paper);box-shadow:0 3px 14px #3332;border:1px solid var(--stroke);border-radius:13px;padding:10px 14px}
+ summary::-webkit-details-marker{display:none}
+ #menu .surface,#advanced .surface{margin-top:8px;background:var(--paper);padding:12px;border:1px solid var(--stroke);border-radius:14px;box-shadow:0 8px 24px #3332;display:grid;gap:9px}
+-#menu .lighting{display:flex;gap:8px;align-items:center}#lighting,#art{flex:1}
+-#menu[open]{z-index:6}#menu .surface{max-height:calc(100dvh - 84px);overflow:auto}
++#menu .lighting{display:flex;gap:8px;align-items:center}#lighting{flex:1}
+ #menu input{width:86px}#menu form{display:flex;gap:5px;align-items:center}
+ #advanced{left:16px;top:77px;font-size:12px}
+ #advanced form{display:flex;align-items:center;gap:5px;margin-top:6px}
+@@ -124,7 +123,6 @@ body:has(#material-note:not([hidden])) #selection{bottom:181px}body:has(#materia
+ <div id="title">街角工坊<small>VECTOR WORLD</small></div>
+ <details id="menu"><summary title="街景与视角">⚙ 街区</summary><div class="surface">
+ <label class="lighting" for="lighting">光照<select id="lighting" autocomplete="off"><option value="original">原版 · 默认</option></select></label>
+-<label class="lighting" for="art">风格<select id="art" autocomplete="off"><option value="stock">原版城市</option><option value="terrace">影格街区</option></select></label>
+ <form id="district" novalidate><label for="seed">种子</label><input id="seed" aria-label="街区种子" inputmode="numeric" value="11"><button>生成</button></form>
+ <button id="sound" aria-pressed="false">声音：开启</button><button id="street">街面视角</button><button id="home">回到全景</button><p id="info"></p>
+ </div></details>
+diff --git a/web/tests/tw-city-art.test.mjs b/web/tests/tw-city-art.test.mjs
+deleted file mode 100644
+index a00fbd887caaecafe48382b2702c4476708eec2b..0000000000000000000000000000000000000000
+--- a/web/tests/tw-city-art.test.mjs
++++ /dev/null
+@@ -1,158 +0,0 @@
+-import test from 'node:test';
+-import assert from 'node:assert/strict';
+-import { registerHooks } from 'node:module';
+-import { createHash } from 'node:crypto';
+-import { planDistrict } from '../tw-buildings/city/district.mjs';
+-import { generateBuilding } from '../tw-buildings/city/grammar.mjs';
+-import { terraceBays } from '../tw-buildings/city/art.mjs';
+-import { parseOff } from '../tw-buildings/city/flags.mjs';
+-import { buildingKey, urbanAlbedoFor, CITY_ROLE_SEM } from '../tw-buildings/city/palette.mjs';
+-
+-registerHooks({resolve(s,c,next) {
+-  return s === 'three' ? {url:new URL('../vendor/three/build/three.module.min.js',import.meta.url).href,shortCircuit:true} : next(s,c);
+-}});
+-const { createPreviewCity: createCity } = await import('../tw-buildings/city/render.mjs');
+-const { REVISION } = await import('three');
+-const sha = data => createHash('sha256').update(data).digest('hex');
+-// JSON.stringify([plan, plan.lots.map(generate), street]) measured on c24d267.
+-const stock = {
+-  11:'2438d003b914afca4630fd6674dc17757d453d385ef053c6cf8052c850abd5b5',
+-  17:'3f79928591ba72fe33b6f1612ac9ac123a37a75e351f001e9c9575d0c7ed6dbc',
+-  23:'c79b719ac3f1a389e36546349a321d143cf0c27f5cf7310476889c4e00175908',
+-};
+-
+-test('invalid requests fail before generation',()=>{
+-  for (const style of [null,'','new','__proto__',1,false,{},['terrace']])
+-    assert.throws(()=>planDistrict(11,30,style),RangeError);
+-  for(const [seed,n] of [[true,30],[NaN,10],[Infinity,1],['11',30],[11,0],[11,31],[11,2.5],[11,null]])
+-    assert.throws(()=>planDistrict(seed,n,'terrace'),RangeError);
+-  assert.throws(()=>generateBuilding({...planDistrict().lots[0],art:'other'},11),RangeError);
+-  assert.deepEqual(planDistrict(11,10,'terrace').lots,planDistrict(11,30,'terrace').lots.slice(0,10));
+-});
+-
+-test('complete bay pitches fit the parcel including a one-bay crown',()=>{
+-  for(const width of [4,5.3,6.7,8,10.31,16.24,21.77,40]) {
+-    const r=terraceBays(width,3.2,true);
+-    assert.ok(r.count>=1 && r.end>=r.pier+.4-1e-9);
+-    assert.ok(Math.abs(r.step/.4-Math.round(r.step/.4))<1e-8);
+-    assert.ok(Math.abs(2*r.end+r.count*r.step-width)<1e-8);
+-  }
+-  for(const width of [true,NaN,Infinity,-1,3.9,41])
+-    assert.throws(()=>terraceBays(width,3.2,false),RangeError);
+-});
+-
+-function sample(seed,art) {
+-  const c=createCity({seed,count:30,art,on:parseOff(''),presetKey:'day'});
+-  try {
+-    assert.equal(REVISION,'180');
+-    const {district,buildings,street}=c;
+-    const source=sha(JSON.stringify([district,buildings,street]));
+-    const parts=buildings.flatMap(b=>b.parts);
+-    const ids=new Set(parts.map(p=>p.id));
+-    assert.equal(ids.size,parts.length);
+-    const variants={};
+-    for (const [i,b] of buildings.entries()) {
+-      const lot=district.lots[i], s=b.spec;
+-      assert.equal(lot.id,b.id);
+-      assert.equal(s.archetype,lot.archetype);
+-      assert.equal(s.totalH,s.groundH+(s.floors-1)*s.floorH);
+-      assert.ok(b.parts.every(p=>p.id.startsWith(b.id+'/')));
+-      if (!art || art==='stock') continue;
+-      const has = suffix=>b.parts.some(p=>p.id.endsWith(suffix));
+-      variants[s.variant]=(variants[s.variant]??0)+1;
+-      const glass=b.parts.find(p=>p.id.endsWith('/main/f1/front/win0'));
+-      assert.equal(glass.role,'glass');
+-      assert.ok(Math.abs(s.d/2-glass.z[1]-s.recessD)<1e-8);
+-      assert.ok(has('/core/main') && !b.parts.some(p=>/\/(media|blade)\//.test(p.id)));
+-      const groups=new Map();
+-      for (const p of b.parts) {
+-        const m=p.id.match(/[/]f([0-9]+)[/]([a-z]+)[/]win([0-9]+)$/);
+-        if (m) {
+-          const key=s.archetype==='mansion' ? [m[1],m[2],Math.floor(+m[3]/2)].join('/') : m[1];
+-          if(groups.has(key)) assert.equal(p.emis>0,groups.get(key));
+-          groups.set(key,p.emis>0);
+-        }
+-        if(p.id.endsWith('/signFace') || p.id.endsWith('/signBox')){
+-          const lintel=b.parts.find(q=>q.id===p.id.replace(/sign(Face|Box)$/,'lintel'));
+-          assert.ok(p.poly[0][1]>=lintel.poly[0][1] && p.poly[2][1]<=lintel.poly[2][1]+1e-7);
+-        }
+-      }
+-      assert.ok(groups.size);
+-      assert.equal(s.hasBeacon,s.totalH>=45);
+-      if(s.setbackFloors) assert.ok(has('/core/setback') && has('/terrace/deck'));
+-      if(s.variant==='house') {
+-        assert.ok(s.floors===2 || s.floors===3);
+-        assert.ok(!has('/roof/penthouse') && has('/roof/gable'));
+-        assert.equal(b.instances.hvacUnits.length,0);
+-        const slope=b.parts.find(p=>p.id.endsWith('/roof/eastSlope'));
+-        assert.ok(slope.poly[0][1]>slope.poly[1][1]);
+-      }
+-      if(s.variant==='mansion') assert.ok(has('/front/balSlab0'));
+-      if(s.variant==='shopfront') assert.ok(has('/front/screen0') && has('/front/eave'));
+-      if(s.variant==='office') assert.ok(has('/main/front/rib1/1'));
+-      if(s.variant==='department') assert.ok(has('/main/front/shelf1') && has('/gf/front/signFace'));
+-      if(s.variant==='curtain_wall') assert.ok(has('/main/f1/front/fin1'));
+-    }
+-    const hash=createHash('sha256');
+-    let covered=0;
+-    for(const {id,baked} of c.blockBatches) {
+-      const group=buildings.filter(b=>b.block===id);
+-      const key=buildingKey(group.flatMap(b=>b.paletteColors));
+-      const src=group.flatMap(b=>b.parts);
+-      const g=baked.geometry, at=g.attributes;
+-      for(const data of [...Object.values(at).map(a=>a.array),g.index.array]) {
+-        assert.ok(data.every(Number.isFinite));
+-        hash.update(data);
+-      }
+-      hash.update(JSON.stringify(baked.ranges));
+-      assert.equal(baked.ranges.length,src.length);
+-      for(const [i,r] of baked.ranges.entries()){
+-        const p=src[i];
+-        assert.equal(p.id,r.id);
+-        const j=r.start+(r.tier==='detail'?baked.lists.macro.length:0);
+-        const k=g.index.getX(j);
+-        assert.equal(at.aSem.getX(k),CITY_ROLE_SEM[p.role]);
+-        const rgb=urbanAlbedoFor(p.role,p.color,key);
+-        for(let n=0;n<3;n++) assert.equal(at.aCol.array[k*3+n],Math.fround(rgb[n]));
+-        if (i%43===0) assert.equal(baked.memberAt({faceIndex:j/3}),p.id);
+-        covered++;
+-      }
+-      baked.apply({detail:false});
+-      assert.equal(g.drawRange.count,baked.lists.macro.length);
+-      assert.equal(baked.memberAt({faceIndex:0}),baked.ranges.find(r=>r.tier==='macro').id);
+-      baked.apply();
+-      assert.equal(g.drawRange.count,g.index.count);
+-    }
+-    assert.equal(covered,parts.length);
+-    const info=c.info(), t=info.tris;
+-    return {source,buffers:hash.digest('hex'),parts:parts.length,signs:parts.filter(p=>p.role==='sign').length,
+-      tris:t.buildings_macro+t.buildings_detail,bytes:info.bytes.buildings_vertex+info.bytes.buildings_index,
+-      variants,buildingIds:buildings.map(b=>b.id),street};
+-  } finally { c.dispose(); }
+-}
+-for(const seed of [11,17,23]) test('stock / terrace / independent stock + terrace replay '+seed,()=>{
+-  const a=sample(seed), b=sample(seed,'terrace');
+-  assert.equal(a.source,stock[seed]);
+-  assert.deepEqual(sample(seed,'stock'),a);
+-  assert.deepEqual(sample(seed,'terrace'),b);
+-  assert.deepEqual(b.buildingIds,a.buildingIds);
+-  assert.notEqual(a.buffers,b.buffers);
+-  assert.ok(b.signs>0 && b.signs<a.signs);
+-  assert.equal(Object.keys(b.variants).length,6);
+-  assert.equal(b.street.parts.length,137);
+-  assert.equal(b.street.instances.trees.length,16);
+-  const fixed=s=>s.parts.filter(p=>!p.id.startsWith('street/grate/'));
+-  assert.deepEqual(fixed(b.street),fixed(a.street));
+-  let moved=0;
+-  for(const [i,t] of b.street.instances.trees.entries()){
+-    const [x,,z]=t.pos, dx=x-a.street.instances.trees[i].pos[0];
+-    assert.deepEqual(b.street.parts.find(p=>p.id==='street/grate/'+i).origin,[x,z]);
+-    assert.ok(Math.abs(dx)<=2.600001);
+-    if(dx) moved++;
+-    for(let j=i*4;j<i*4+4;j++)
+-      assert.ok(Math.abs(b.street.instances.treeCanopies[j].pos[0]-a.street.instances.treeCanopies[j].pos[0]-dx)<1e-8);
+-  }
+-  assert.ok(moved>0);
+-  const summary=({street,buildingIds,...s})=>s;
+-  console.log('ART_RESULT',JSON.stringify({seed,moved,stock:summary(a),terrace:summary(b)}));
+-});
+diff --git a/web/tests/tw-city-terrace-preview.test.mjs b/web/tests/tw-city-terrace-preview.test.mjs
+deleted file mode 100644
+index 7356be1099bbd2db07b60b702671327d1b2c6f00..0000000000000000000000000000000000000000
+--- a/web/tests/tw-city-terrace-preview.test.mjs
++++ /dev/null
+@@ -1,56 +0,0 @@
+-import test from 'node:test';
+-import assert from 'node:assert/strict';
+-import {registerHooks} from 'node:module';
+-import {planDistrict} from '../tw-buildings/city/district.mjs';
+-import {generateBuilding} from '../tw-buildings/city/grammar.mjs';
+-import {parseOff} from '../tw-buildings/city/flags.mjs';
+-import {generateTaggedBuilding, validateTagsAgainstBuilding} from '../../tools/vw_590_source_tags/source_tags.mjs';
+-registerHooks({resolve(s,c,next) {
+-  return s === 'three' ? {url:new URL('../vendor/three/build/three.module.min.js',import.meta.url).href,shortCircuit:true} : next(s,c);
+-}});
+-const {createCity,createPreviewCity}=await import('../tw-buildings/city/render.mjs');
+-const base={seed:17,count:6,presetKey:'day',shadowSize:512,on:parseOff('')};
+-const preview={...base,art:'terrace'};
+-test('legacy entry ignores even a throwing art accessor, preview requires explicit ownership',()=>{
+-  const a=createCity({...base,get art(){throw Error('legacy read art');}});
+-  const b=createPreviewCity(Object.assign(Object.create({art:'terrace'}),base));
+-  try {
+-    assert.deepEqual(a.district,planDistrict(17,6));
+-    assert.deepEqual(a.buildings,b.buildings);
+-    assert.deepEqual(a.street,b.street);
+-  } finally {a.dispose();b.dispose();}
+-});
+-test('untrusted style, broken preset and incompatible lot requests fail before creating a scene',()=>{
+-  let called=false;
+-  for (const art of [null, '', 'constructor', ['terrace'], {toString(){called=true;return 'terrace';}}])
+-    assert.throws(()=>createPreviewCity({...preview,art}),RangeError);
+-  assert.equal(called,false);
+-  for (const patch of [{seed:2**53},{seed:0.5},{count:31},{count:0},{count:1.5},{presetKey:'__proto__'}])
+-    assert.throws(()=>createPreviewCity({...preview,...patch}),RangeError);
+-});
+-test('no authority or stock height rules on display-only variants',()=>{
+-  const lot=planDistrict(17,6).lots[0], art=planDistrict(17,6,'terrace').lots[0];
+-  const old=generateTaggedBuilding(lot,17,{mode:'set_floors',floors:8});
+-  assert.throws(()=>generateTaggedBuilding(art,17),/invalid district lot/);
+-  let calls=0;
+-  assert.throws(()=>generateBuilding(art,17,{onPartTag(){calls++;}}),/terrace preview/);
+-  assert.equal(calls,0);
+-  assert.throws(()=>generateBuilding(art,17,{specOverride:{floors:8}}),/terrace preview/);
+-  assert.throws(()=>validateTagsAgainstBuilding(lot,generateBuilding(art,17),old.tags,17));
+-  assert.equal(validateTagsAgainstBuilding(lot,old.building,old.tags,17),true);
+-});
+-test('preview uses real district and generated parts at both UI seed limits',()=>{
+-  for(const seed of [1,Number.MAX_SAFE_INTEGER]) {
+-    const c=createPreviewCity({...preview,seed,presetKey:'neutral_clear_day'});
+-    try {
+-      const plan=planDistrict(seed,6,'terrace');
+-      assert.deepEqual(c.district,plan);
+-      assert.deepEqual(c.buildings,plan.lots.map(lot=>generateBuilding(lot,seed)));
+-      const geometries=c.blockBatches.map(x=>x.mesh.geometry);
+-      assert.ok(geometries.every(g=>g.attributes.position.count>0));
+-      c.setPreset('warm_oblique_dusk');
+-      assert.equal(c.state.preset,'warm_oblique_dusk');
+-      assert.ok(c.blockBatches.every((x,i)=>x.mesh.geometry===geometries[i]));
+-    } finally { c.dispose(); }
+-  }
+-});
+diff --git a/web/tw-buildings/city/art.mjs b/web/tw-buildings/city/art.mjs
+deleted file mode 100644
+index fb1cd78757495c9e45c4f3931b1eb4d0a03efc1a..0000000000000000000000000000000000000000
+--- a/web/tw-buildings/city/art.mjs
++++ /dev/null
+@@ -1,108 +0,0 @@
+-// A display-only station street. Lengths in metres, palette entries in sRGB hex.
+-// The district owns lot assignment. Art never draws from the stock generator RNG.
+-import { unit } from '../finish/rng.mjs';
+-
+-export function checkArt(art = 'stock') {
+-  if (art !== 'stock' && art !== 'terrace') throw new RangeError('art must be stock or terrace');
+-  return art;
+-}
+-
+-// Derive a fresh spec before cores, bays, emitters, rooftop equipment and volumes.
+-// Keep the source archetype and footprint, including the residential subtypes.
+-export function terraceSpec(lot, source) {
+-  if (!Number.isSafeInteger(lot.seed) || lot.archetype !== source.archetype ||
+-      ![source.w, source.d].every(v => Number.isFinite(v) && v >= 6 && v <= 40))
+-    throw new RangeError('expected a planned lot and its source spec');
+-  const a = source.archetype;
+-  const home = a === 'mansion' && (lot.zone === 'inner' || source.w < 10);
+-  const variant = home ? 'house' : a;
+-  const r = unit('terrace', lot.seed);
+-  const alt = r > .5;
+-  // Base, body, crown. The two wall tones keep adjacent lots related.
+-  const s = { ...source, variant, pal: { ...source.pal },
+-    verticalBlades: 0, fasciaSign: false, cornerMedia: false, roofBillboard: false,
+-    hasCrownGlow: false, hasWaterTank: false, hasBalcony: false, balconyD: 0,
+-    setbackFloors: 0, parapetH: .82, mullionDivs: 2, warmBias: .8 };
+-  const paint = (wall, lobby, metal, spandrel, glass, sign) =>
+-    Object.assign(s.pal, { wall, lobby, metal, spandrel, glass, sign });
+-  let inset = 0;
+-  switch (variant) {
+-    case 'house':
+-      paint(alt ? 0xebd9b8 : 0xd6c6b7, 0x86624c, 0x384651, 0xa97c57, 0x445864, 0xd9ad71);
+-      Object.assign(s, { floors: 2 + Number(alt), groundH: 3.2, floorH: 3.2,
+-        bayW: 3.25, pierFrac: .26, spandrelFrac: .4, recessD: .39, baseLitProb: .43,
+-        parapetH: 0, wallRole: 'precast', lobbyRole: 'wood', gableRise: s.w / 6 });
+-      break;
+-    case 'mansion':
+-      paint(alt ? 0xe1d3bd : 0xc5ada1, 0x644436, 0x423835, 0xb17655, 0x415460, 0xe4be84);
+-      Object.assign(s, { floors: 6 + Math.floor(r * 4), groundH: 4, floorH: 3.2, bayW: 3.6,
+-        pierFrac: .23, recessD: .43, hasBalcony: true, balconyD: 1.36, baseLitProb: .36,
+-        setbackFloors: 1, hasWaterTank: true });
+-      inset = 1.95;
+-      break;
+-    case 'shopfront':
+-      paint(alt ? 0xd69b73 : 0xe4d6bb, 0x46362d, 0x243e41, 0x89684b, 0x324b51,
+-        alt ? 0xffbc6b : 0xf3804c);
+-      Object.assign(s, { floors: 3 + Number(alt), groundH: 4, floorH: 3.2, bayW: 2.8,
+-        pierFrac: .18, recessD: .48, baseLitProb: .32, fasciaSign: true,
+-        awningColor: alt ? 0x8d342a : 0x17504e, lobbyRole: 'wood', parapetH: .62 });
+-      break;
+-    case 'office':
+-      paint(alt ? 0xdbcdb6 : 0xc4c9c7, 0x645950, 0x66503b, 0x475366, 0x294156, 0xe1b170);
+-      Object.assign(s, { groundH: 5.6, bayW: 3.2, pierFrac: .26, spandrelFrac: .27,
+-        recessD: .54, finDepth: .32, setbackFloors: 2, wallRole: 'precast',
+-        baseLitProb: .34, warmBias: .35, parapetH: 1.45 });
+-      inset = 1.68;
+-      break;
+-    case 'curtain_wall':
+-      paint(0x32525d, 0x24434c, alt ? 0x93aaa9 : 0xa8b8c8, 0x1c3b49, 0x255767, 0x88c9c2);
+-      Object.assign(s, { groundH: 5.6, bayW: 4, pierFrac: .09, recessD: .24, finDepth: .39,
+-        spandrelFrac: .2, setbackFloors: 1, baseLitProb: .29, warmBias: .2,
+-        parapetH: 1.95, hasCrownGlow: lot.zone === 'corner' });
+-      inset = 1.12;
+-      break;
+-    case 'department':
+-      paint(alt ? 0xb15a3b : 0xc17a55, 0x603d34, 0x583831, 0xf1dbb6, 0x413e40, 0xffb35e);
+-      Object.assign(s, { groundH: 5.6, bayW: 4.8, pierFrac: .18, spandrelFrac: .38,
+-        recessD: .58, finDepth: .49, fasciaSign: true, baseLitProb: .48,
+-        setbackFloors: 2, parapetH: 1.12, mullionDivs: 3 });
+-      inset = 2.35;
+-      break;
+-    default: throw new RangeError('unsupported archetype');
+-  }
+-  s.setbackInset = Math.max(0, Math.min(inset, Math.min(s.w, s.d) / 2 - 2.65));
+-  if (s.setbackInset < .8) s.setbackFloors = s.setbackInset = 0;
+-  s.totalH = s.groundH + (s.floors - 1) * s.floorH;
+-  s.hasBeacon = s.totalH >= 45;
+-  s.signColors = [s.pal.sign];
+-  return s;
+-}
+-
+-// Shift only the outer cross-street trees, towards the side of a shop instead
+-// of masking its centre. The grate, trunk and four clusters use one anchor.
+-export function crossTreeX(district, x, z) {
+-  if (district.art !== 'terrace') return x;
+-  const lot = district.lots.find(l => l.archetype === 'shopfront' &&
+-    l.x0 <= x && x <= l.x1 && Math.sign(z) === Math.sign(l.cz) &&
+-    Math.abs(l.cz) - l.lotDepth / 2 < 11 && Math.abs(Math.cos(l.frontYaw)) > .99);
+-  if (!lot) return x;
+-  const edge = x < 0 ? lot.x0 : lot.x1;
+-  return x + Math.max(-2.6, Math.min(2.6, edge - Math.sign(x) * .8 - x));
+-}
+-
+-// Fit complete 0.4 m pitches inside an unrounded parcel. The end walls
+-// share the remainder symmetrically. A narrow setback may have just one bay.
+-export function terraceBays(span, target, heavy) {
+-  if (!Number.isFinite(span) || span < 4 || span > 40 || !Number.isFinite(target) || target <= 0 || typeof heavy !== 'boolean')
+-    throw new RangeError('invalid facade');
+-  const pier = heavy && span >= 8 ? .8 : .4;
+-  const clear = span - 2 * (pier + .4);
+-  let best;
+-  for (let count = 1; count <= Math.floor((clear + 1e-9) / 2.4); count++) {
+-    const step = Math.floor((clear + 1e-9) / (.4 * count)) * .4;
+-    const end = (span - count * step) / 2;
+-    const cost = Math.abs(step - target) + Math.max(0, end - pier - 1.2) * 2;
+-    if (!best || cost < best.cost) best = { count, step, end, pier, cost };
+-  }
+-  return best;
+-}
+diff --git a/web/tw-buildings/city/district.mjs b/web/tw-buildings/city/district.mjs
+index ee6956e013d1421799a0031cca0680621aa9c026..ddd7ed231efb6a1d12bfd3e8899e80552be68612 100644
+--- a/web/tw-buildings/city/district.mjs
++++ b/web/tw-buildings/city/district.mjs
+@@ -3,7 +3,6 @@
+ // Lots are ordered outward from the central intersection so count=1 / 10 / 30 slices are
+ // strictly nested from the same camera viewpoint.
+ import { hash32, mulberry32 } from '../finish/rng.mjs';
+-import { checkArt } from './art.mjs';
+ 
+ export const ROAD_Y = 0.0;
+ export const SIDEWALK_H = 0.16;
+@@ -99,14 +98,7 @@ export const MAX_BUILDINGS = RAW_LOTS.length; // 30
+ 
+ // Build deterministic district plan for `seed` and active building `count` (1..30).
+ // Classify the full plan once per seed, then slice; all 5 archetypes are present at count 10 and above.
+-export function checkDistrictArt(art, seed, count) {
+-  checkArt(art);
+-  if (art !== 'stock' && (!Number.isSafeInteger(seed) || !Number.isInteger(count) || count < 1 || count > MAX_BUILDINGS))
+-    throw new RangeError('terrace needs a safe integer seed and 1..30 lots');
+-}
+-
+-export function planDistrict(seed = 11, count = 30, art = 'stock') {
+-  checkDistrictArt(art, seed, count);
++export function planDistrict(seed = 11, count = 30) {
+   const clamped = Math.max(1, Math.min(MAX_BUILDINGS, Math.round(count)));
+   const rnd = mulberry32(hash32(`tokyo-district:${seed}`));
+   const sorted = [...RAW_LOTS].sort((a, b) => a.priority - b.priority);
+@@ -133,7 +125,6 @@ export function planDistrict(seed = 11, count = 30, art = 'stock') {
+     const lotDepth = rot90 ? worldW : worldD;
+ 
+     return {
+-      ...(art === 'stock' ? {} : { art }),
+       index: idx,
+       id: raw.id,
+       block: raw.block,
+@@ -185,7 +176,6 @@ export function planDistrict(seed = 11, count = 30, art = 'stock') {
+ 
+   return {
+     seed,
+-    ...(art === 'stock' ? {} : { art }),
+     count: clamped,
+     maxCount: MAX_BUILDINGS,
+     lots: activeLots,
+diff --git a/web/tw-buildings/city/grammar.mjs b/web/tw-buildings/city/grammar.mjs
+index c6a32db9bd5ff228d1f6ed279477da370ee5df58..b53c3ca741b5df505980cb5aa21ad2eba10bafc0 100644
+--- a/web/tw-buildings/city/grammar.mjs
++++ b/web/tw-buildings/city/grammar.mjs
+@@ -2,7 +2,6 @@
+ // Generates 5 distinct urban archetypes (office, curtain_wall, mansion, shopfront, department)
+ // strictly from real 3D vector members, lot dimensions, and deterministic seeds — zero per-building
+ // special cases and zero texture-faked windows/doors.
+-import { checkArt, terraceBays, terraceSpec } from './art.mjs';
+ import { hash32, mulberry32 } from '../finish/rng.mjs';
+ import { TOKYO_PALETTES, TOKYO_SIGN_ACCENTS } from './palette.mjs';
+ 
+@@ -185,7 +184,7 @@ export function deriveBuildingSpec(lot, seed) {
+     pick(TOKYO_SIGN_ACCENTS, rnd),
+   ];
+ 
+-  const source = {
++  return {
+     archetype: arch,
+     floors,
+     groundH,
+@@ -220,7 +219,6 @@ export function deriveBuildingSpec(lot, seed) {
+     coolingCount: arch === 'office' || arch === 'curtain_wall' || arch === 'department' ? rint(1, 2, rnd) : 0,
+     awningColor: pal.awning ?? pick([0x8c2e28, 0x244c63, 0x32523d, 0x5c4232], rnd),
+   };
+-  return checkArt(Object.hasOwn(lot, 'art') ? lot.art : 'stock') === 'terrace' ? terraceSpec(lot, source) : source;
+ }
+ 
+ const _ALLOWED_SPEC_OVERRIDE_KEYS = new Set(['floors', 'groundH', 'floorH', 'totalH', 'setbackFloors', 'hasBeacon']);
+@@ -296,9 +294,6 @@ export function generateBuilding(lot, seed, options = null) {
+     throw new TypeError('generateBuilding: invalid lot or seed');
+   }
+   const spec = deriveBuildingSpec(lot, seed);
+-  // The height/tag contract is stock-only. Terrace uses different setback and beacon rules.
+-  if (spec.variant && options !== null)
+-    throw new TypeError('terrace preview does not accept height or tag options');
+   const rnd = mulberry32(hash32(`bld:${seed}:${lot.id}:${spec.archetype}`));
+   const origin = [lot.cx, lot.cz];
+   const yaw = lot.frontYaw;
+@@ -315,8 +310,6 @@ export function generateBuilding(lot, seed, options = null) {
+     if (onPartTag) onPartTag({ owner: lot.id, memberId: p.id, role: p.role, lod: p.lod, ...currentTag });
+   };
+ 
+-  const { variant } = spec;
+-  const gallery = variant === 'department';
+   const sideCorner = cornerSideFace(yaw, lot.cornerYaw);
+   const halfW = spec.w * 0.5;
+   const halfD = spec.d * 0.5;
+@@ -413,14 +406,12 @@ export function generateBuilding(lot, seed, options = null) {
+     const isPrimary = face === 'front' || face === sideCorner;
+     const isRear = face === 'back';
+     const span = (face === 'front' || face === 'back') ? hw * 2 : hd * 2;
+-    const bayTarget = isPrimary ? spec.bayW : spec.bayW * 1.25;
+-    const layout = variant && terraceBays(span, bayTarget, gallery || variant === 'office');
+-    const cornerPierW = layout ? layout.end : Math.max(0.42, Math.min(0.85, span * 0.055));
++    const cornerPierW = Math.max(0.42, Math.min(0.85, span * 0.055));
+     const innerSpan = Math.max(1.2, span - cornerPierW * 2);
+-    const nBays = layout ? layout.count : Math.max(isPrimary ? 2 : 1, Math.round(innerSpan / bayTarget));
+-    const bayStep = layout ? layout.step : innerSpan / nBays;
+-    const pierW = layout ? layout.pier : clamp(bayStep * spec.pierFrac, 0.24, 0.95);
+-    const edgeGap = layout ? 0 : .04;
++    const bayTarget = isPrimary ? spec.bayW : spec.bayW * 1.25;
++    const nBays = Math.max(isPrimary ? 2 : 1, Math.round(innerSpan / bayTarget));
++    const bayStep = innerSpan / nBays;
++    const pierW = clamp(bayStep * spec.pierFrac, 0.24, 0.95);
+     const tierY0 = floorY0(fStart);
+     const tierY1 = floorY0(fEnd);
+ 
+@@ -433,36 +424,6 @@ export function generateBuilding(lot, seed, options = null) {
+     push(makeFaceBox(origin, yaw, hw, hd, face, `${lot.id}/${tierName}/${face}/cornerR`, cpRole, cpCol,
+       span * 0.5 - cornerPierW, span * 0.5, tierY0, tierY1, -coreInset, 0, 'macro'));
+ 
+-    // Carry full-height paired stone piers across the office spandrels.
+-    // Main members stay visible at distance, brass insets are near detail.
+-    const belt = (id, y, thickness, reach, color, lod = 'macro') => {
+-      const edge = span / 2;
+-      push(makeFaceBox(origin, yaw, hw, hd, face, lot.id + '/' + tierName + '/' + face + '/' + id,
+-        'metal', color, -edge, edge, y, y + thickness, 0, reach, lod));
+-    };
+-    if (isPrimary && variant === 'office') {
+-      const startY = tierName === 'main' ? floorY0(1) : tierY0;
+-      for (let i = 1; i < nBays; i++) {
+-        const u = -innerSpan / 2 + i * bayStep;
+-        for (const side of [-1, 1]) {
+-          const axis = u + side * pierW * .265;
+-          const radius = pierW * .165;
+-          push(makeFaceBox(origin, yaw, hw, hd, face,
+-            lot.id + '/' + tierName + '/' + face + '/rib' + i + '/' + side,
+-            'precast', spec.pal.wall, axis - radius, axis + radius, startY, tierY1,
+-            0, i % 2 ? .49 : .34, 'macro'));
+-        }
+-      }
+-    }
+-    if (isPrimary && variant === 'shopfront') {
+-      belt('eave', tierY1 - .18, .18, .62, spec.pal.metal);
+-      belt('eaveLip', tierY1, .065, .67, spec.pal.lobby, 'detail');
+-    }
+-    if (gallery && isPrimary) {
+-      belt('cornice', tierY1 - .3, .3, .68, spec.pal.spandrel);
+-      belt('drip', tierY1, .09, .73, spec.pal.metal, 'detail');
+-    }
+-
+     for (let f = fStart; f < fEnd; f++) {
+       if (onPartTag) currentTag = { tier: tierName, floorScope: 'single', floorIndex: f, facadeScope: 'single', facadeName: face };
+       const y0 = floorY0(f);
+@@ -490,7 +451,7 @@ export function generateBuilding(lot, seed, options = null) {
+           const uL = -innerSpan * 0.5 + b * bayStep;
+           const uR = uL + bayStep;
+           const uC = (uL + uR) * 0.5;
+-          const colW = layout ? pierW : Math.max(0.28, pierW * 0.92);
++          const colW = Math.max(0.28, pierW * 0.92);
+ 
+           // Structural ground-floor column between bays
+           if (b > 0) {
+@@ -498,8 +459,8 @@ export function generateBuilding(lot, seed, options = null) {
+               uL - colW * 0.5, uL + colW * 0.5, y0, y1 - lintelH, -coreInset, 0.02, 'macro'));
+           }
+ 
+-          const gL = uL + (b === 0 ? edgeGap : colW * 0.5);
+-          const gR = uR - (b === nBays - 1 ? edgeGap : colW * 0.5);
++          const gL = uL + (b === 0 ? 0.04 : colW * 0.5);
++          const gR = uR - (b === nBays - 1 ? 0.04 : colW * 0.5);
+           if (gR - gL < 0.5) continue;
+ 
+           if (isPrimary) {
+@@ -536,8 +497,7 @@ export function generateBuilding(lot, seed, options = null) {
+               const canopyD = spec.archetype === 'department' || spec.archetype === 'curtain_wall' ? 1.45 : 1.05;
+               const canopyY = y1 - lintelH + 0.05;
+               push(makeFaceBox(origin, yaw, hw, hd, face, `${lot.id}/gf/${face}/canopy`, 'metal', spec.pal.metal,
+-                gallery ? -innerSpan / 2 : Math.max(-innerSpan * 0.5, gL - 0.35),
+-                gallery ? innerSpan / 2 : Math.min(innerSpan * 0.5, gR + 0.35),
++                Math.max(-innerSpan * 0.5, gL - 0.35), Math.min(innerSpan * 0.5, gR + 0.35),
+                 canopyY, canopyY + 0.16, -0.05, canopyD, 'macro'));
+ 
+               // Warm cedar wood soffit underside for mansion / department / boutique entries
+@@ -577,11 +537,10 @@ export function generateBuilding(lot, seed, options = null) {
+         // Illuminated horizontal fascia signboard above ground floor on commercial/office facades
+         if (isPrimary && spec.fasciaSign) {
+           const signH = spec.archetype === 'department' ? 0.72 : 0.52;
+-          const signW = variant ? innerSpan * (gallery ? .37 : .54) : Math.min(innerSpan * 0.86, Math.max(2.6, innerSpan - 0.8));
++          const signW = Math.min(innerSpan * 0.86, Math.max(2.6, innerSpan - 0.8));
+           const signCol = spec.signColors[0];
+-          const sY0 = y1 - lintelH + (variant ? .29 : .14);
+-          // Reserve the 4 cm housing lip on the solid header, including short shops.
+-          const sY1 = Math.min(variant ? y1 - .04 : y1 + .18, sY0 + signH);
++          const sY0 = y1 - lintelH + 0.14;
++          const sY1 = Math.min(y1 + 0.18, sY0 + signH);
+           // Real 3D dark metal signboard housing + recessed emissive sign face
+           push(makeFaceBox(origin, yaw, hw, hd, face, `${lot.id}/gf/${face}/signBox`, 'frame', 0x262b32,
+             -signW * 0.5, signW * 0.5, sY0 - 0.04, sY1 + 0.04, -0.02, 0.18, 'macro'));
+@@ -599,9 +558,8 @@ export function generateBuilding(lot, seed, options = null) {
+       const winY0 = y0 + sillH;
+       const winY1 = y1 - headH;
+ 
+-      const darkBand = variant === 'office' || spec.archetype === 'curtain_wall';
+-      const spRole = darkBand ? 'spandrel' : spec.wallRole;
+-      const spCol = darkBand ? spec.pal.spandrel : spec.pal.wall;
++      const spRole = spec.archetype === 'curtain_wall' ? 'spandrel' : spec.wallRole;
++      const spCol = spec.archetype === 'curtain_wall' ? spec.pal.spandrel : spec.pal.wall;
+ 
+       // Continuous horizontal spandrel bands (bottom sill band + top lintel band)
+       push(makeFaceBox(origin, yaw, hw, hd, face, `${lot.id}/${tierName}/f${f}/${face}/spB`, spRole, spCol,
+@@ -609,14 +567,8 @@ export function generateBuilding(lot, seed, options = null) {
+       push(makeFaceBox(origin, yaw, hw, hd, face, `${lot.id}/${tierName}/f${f}/${face}/spT`, spRole, spCol,
+         -innerSpan * 0.5, innerSpan * 0.5, winY1, y1, -coreInset, 0, 'macro'));
+ 
+-      if (gallery && isPrimary) {
+-        // Alternating deep porcelain shelves over a finer bronze reveal.
+-        const reach = f % 2 ? .72 : .46;
+-        belt('shelf' + f, y0 + .15, .22, reach, spec.pal.spandrel);
+-        belt('reveal' + f, y0 + .37, .06, reach + .025, spec.pal.metal, 'detail');
+-      }
+       // Horizontal projecting slab eyebrow / transom band on curtain_wall & department
+-      if (!gallery && isPrimary && (spec.archetype === 'curtain_wall' || spec.archetype === 'department')) {
++      if (isPrimary && (spec.archetype === 'curtain_wall' || spec.archetype === 'department')) {
+         push(makeFaceBox(origin, yaw, hw, hd, face, `${lot.id}/${tierName}/f${f}/${face}/band`, 'metal', spec.pal.metal,
+           -span * 0.5, span * 0.5, y0 - 0.06, y0 + 0.14, -0.02, spec.finDepth * 0.72, 'detail'));
+       }
+@@ -636,8 +588,8 @@ export function generateBuilding(lot, seed, options = null) {
+             uL - pierW * 0.5, uL + pierW * 0.5, winY0, winY1, -coreInset, 0, 'macro'));
+         }
+ 
+-        const wL = uL + (b === 0 ? edgeGap : pierW * 0.5);
+-        const wR = uR - (b === nBays - 1 ? edgeGap : pierW * 0.5);
++        const wL = uL + (b === 0 ? 0.04 : pierW * 0.5);
++        const wR = uR - (b === nBays - 1 ? 0.04 : pierW * 0.5);
+         if (wR - wL < 0.45) continue;
+ 
+         // Rear non-street faces have fewer, smaller service windows (authentic urban infill!)
+@@ -651,11 +603,7 @@ export function generateBuilding(lot, seed, options = null) {
+         const cellHash = hash32(`${seed}:${lot.id}:${face}:${f}:${b}`) / 4294967296;
+         const cellHash2 = hash32(`${seed}:${lot.id}:${face}:${f}:${b}:t`) / 4294967296;
+         const litProb = clamp(spec.baseLitProb * floorAct * (isPrimary ? 1.0 : 0.55), 0.05, 0.92);
+-        // Share occupancy, not pane grain, within a household or a floor.
+-        const group = spec.archetype === 'mansion' ? face + '/' + Math.floor(b / 2) : 'storey';
+-        const isLit = variant
+-          ? hash32([seed, lot.id, f, group].join(':')) / 4294967296 < spec.baseLitProb
+-          : cellHash < litProb;
++        const isLit = cellHash < litProb;
+         const litIntensity = isLit ? (0.45 + 0.55 * cellHash2) : 0.0;
+         const warmFactor = clamp(spec.warmBias + (cellHash2 - 0.5) * 0.35, 0.05, 0.98);
+ 
+@@ -688,19 +636,9 @@ export function generateBuilding(lot, seed, options = null) {
+               uL - 0.05, uL + 0.05, y0, y1, -0.02, spec.finDepth, 'detail'));
+           }
+ 
+-          // A narrow timber screen on the outer bay leaves a clear shop window.
+-          if ((variant === 'shopfront' || variant === 'house') && b === 0) {
+-            const width = Math.min(.92, (wR - wL) * .38);
+-            for (let i = 0; i < 5; i++) {
+-              const u = wL + i * width / 5;
+-              push(makeFaceBox(origin, yaw, hw, hd, face,
+-                lot.id + '/' + tierName + '/f' + f + '/' + face + '/screen' + i,
+-                'wood', 0x995533, u, u + width * .085, winY0, winY1, -.11, .13, 'detail'));
+-            }
+-          }
+           // Real 3D cantilevered balcony for residential mansion & select mixed shopfronts
+           if (spec.hasBalcony && (!isRear) && (spec.archetype === 'mansion' || (f >= 2 && b % 2 === 0))) {
+-            const bD = spec.balconyD - (variant === 'mansion' && b % 3 === 1 ? .32 : 0);
++            const bD = spec.balconyD;
+             const bL = wL - 0.06;
+             const bR = wR + 0.06;
+             const railH = 1.02;
+@@ -797,38 +735,6 @@ export function generateBuilding(lot, seed, options = null) {
+     }
+   }
+ 
+-  const result = {
+-    id: lot.id,
+-    block: lot.block,
+-    archetype: spec.archetype,
+-    spec,
+-    parts,
+-    instances,
+-    emitters,
+-    occluders,
+-    paletteColors: [spec.pal.wall, spec.pal.spandrel, spec.pal.lobby, spec.pal.metal],
+-  };
+-
+-  // The low residential subtype uses the existing convex-prism baker.
+-  // A solid gable plus two overhanging, sloped sheets replaces flat-roof props.
+-  if (variant === 'house') {
+-    const peak = roofY + spec.gableRise;
+-    const prism = (id, role, color, poly, depth) => push({
+-      id: lot.id + '/roof/' + id, origin, yaw, role, color, poly, z: [-depth, depth],
+-      lod: 'macro', emis: 0, room: 0, seedVal: null,
+-    });
+-    prism('gable', spec.wallRole, spec.pal.wall,
+-      [[-halfW, roofY], [halfW, roofY], [0, peak]], halfD);
+-    for (const side of [-1, 1]) {
+-      const x = side * (halfW + .32), y = roofY - .32 * spec.gableRise / halfW;
+-      const poly = [[0, peak], [x, y], [x, y + .16], [0, peak + .16]];
+-      prism(side < 0 ? 'westSlope' : 'eastSlope', 'metal', spec.pal.metal,
+-        side < 0 ? poly.reverse() : poly, halfD + .44);
+-    }
+-    addOccluder(-halfW / 2, halfW / 2, roofY, peak, -halfD, halfD);
+-    return result;
+-  }
+-
+   // ---- TOP ROOF DECK, PARAPET, ARCHITECTURAL CROWN & ROOFTOP EQUIPMENT ----
+   if (onPartTag) currentTag = { tier: 'roof', floorScope: 'NOT_APPLICABLE', floorIndex: null, facadeScope: 'NOT_APPLICABLE', facadeName: null };
+   push(makeLocalBox(origin, yaw, `${lot.id}/roof/deck`, 'roof', spec.pal.roof,
+@@ -942,5 +848,15 @@ export function generateBuilding(lot, seed, options = null) {
+     instances.beacons.push({ pos: bPos, yaw: 0, scale: [1, 1, 1], seed: rnd() });
+   }
+ 
+-  return result;
++  return {
++    id: lot.id,
++    block: lot.block,
++    archetype: spec.archetype,
++    spec,
++    parts,
++    instances,
++    emitters,
++    occluders,
++    paletteColors: [spec.pal.wall, spec.pal.spandrel, spec.pal.lobby, spec.pal.metal],
++  };
+ }
+diff --git a/web/tw-buildings/city/render.mjs b/web/tw-buildings/city/render.mjs
+index 14cd290607ca9ef68621d72f3f529888e6bfe238..d232d1923425a5ed8ba8b80801038b812792bf4f 100644
+--- a/web/tw-buildings/city/render.mjs
++++ b/web/tw-buildings/city/render.mjs
+@@ -44,9 +44,9 @@ function buildCanopyGeometry(canopies) {
+ 
+ // Existing callers retain stock preset selection and fallback behaviour.
+ export function createCity(options) { return buildCity(options, false); }
+-export function createPreviewCity(options) { return buildCity(options, true, options && Object.hasOwn(options, 'art') ? options.art : 'stock'); }
++export function createPreviewCity(options) { return buildCity(options, true); }
+ 
+-function buildCity({ seed = 11, count = 30, on, presetKey = 'night', shadowSize = 1024, aoCell = 1.6, lightFieldSize = 128 } = {}, preview, art = 'stock') {
++function buildCity({ seed = 11, count = 30, on, presetKey = 'night', shadowSize = 1024, aoCell = 1.6, lightFieldSize = 128 } = {}, preview) {
+   if (preview) previewPreset(presetKey);
+   const tStart = performance.now();
+   const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+@@ -54,7 +54,7 @@ function buildCity({ seed = 11, count = 30, on, presetKey = 'night', shadowSize
+ 
+   // 1. District lot plan
+   let t0 = performance.now();
+-  const district = planDistrict(seed, count, art);
++  const district = planDistrict(seed, count);
+   const districtMs = performance.now() - t0;
+ 
+   // 2. Parametric building generation (zero single-building special cases)
+diff --git a/web/tw-buildings/city/streetscape.mjs b/web/tw-buildings/city/streetscape.mjs
+index 9df281f0faaec3831ba78235f253e66e93ccbdd7..d45c6615390a07bffcd01ed2f79fed45273c8385 100644
+--- a/web/tw-buildings/city/streetscape.mjs
++++ b/web/tw-buildings/city/streetscape.mjs
+@@ -4,7 +4,6 @@
+ //   - Shared instanced prop transforms (streetlights, traffic signals, street trees, left-hand Tokyo vehicles/taxis,
+ //     vending machines, corner bollards/guardrails)
+ //   - Semantic street emitters (streetlight pools, vehicle headlights/taillights, vending machine glow)
+-import { crossTreeX } from './art.mjs';
+ import { hash32, mulberry32 } from '../finish/rng.mjs';
+ import { DISTRICT, ROAD_Y, SIDEWALK_H } from './district.mjs';
+ 
+@@ -220,8 +219,8 @@ export function buildStreetscape(district, seed = 11) {
+     addTree(D.aveRoadHalfW + 1.55, z);
+   }
+   for (const x of [-34, -19.5, 19.5, 34]) {
+-    for (const z of [-D.crossRoadHalfW - 1.35, D.crossRoadHalfW + 1.35])
+-      addTree(crossTreeX(district, x, z), z);
++    addTree(x, -D.crossRoadHalfW - 1.35);
++    addTree(x, D.crossRoadHalfW + 1.35);
+   }
+ 
+   // ---- 7. CORNER PEDESTRIAN GUARDRAILS / BOLLARDS ----
