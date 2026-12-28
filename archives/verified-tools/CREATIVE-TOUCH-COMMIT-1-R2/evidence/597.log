@@ -1,0 +1,14 @@
+VW-597 positive elapsed: 0.95 ms
+✔ VW-597 positive: pointerdown captures, move previews only, pointerup commits exactly once (2.713581ms)
+✔ VW-597 negative: foreign pointerId, duplicate up, cancel/Escape/lostcapture/detach, late move rejected (0.414401ms)
+✔ VW-597 tooth check: stale revision on pointermove auto-cancels instead of committing (0.167275ms)
+✔ VW-597 rework: NaN pointer coords and missing rev rejected at both down and up (0.305736ms)
+✔ VW-597 R2: re-entrant pointerUp inside onRelease cannot double-commit (0.321686ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 109.682895

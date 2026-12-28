@@ -1,0 +1,31 @@
+diff --git a/tools/creative_corner/app.mjs b/tools/creative_corner/app.mjs
+index 53402ccce0b58a1d4fbcb648e73d8578a7ca03ae..9ce492ccbd74b2931126c1aebcce4495d24ded46 100644
+--- a/tools/creative_corner/app.mjs
++++ b/tools/creative_corner/app.mjs
+@@ -1095,12 +1095,12 @@ bindButtonActions({
+     [$('confirm-placement'),()=>{
+       if(placing&&(touchPlacement||adoptedSuggestion)&&touchId===null)commitPlacement(placement);
+     }],
++    [$('cancel-placement'),()=>{cancel();tell('已取消');draw();}],
+     [$('rotation-apply'),()=>{if(rotationOpen){closeRotation(true);draw();}}],
+     [$('rotation-cancel'),()=>{if(rotationOpen){closeRotation(false);draw();tell('已取消旋转');}}],
+     [$('camera-tool'),toggleCameraMode]
+   ])
+ });
+-on($('cancel-placement'),'click',()=>{cancel();tell('已取消');draw();});
+ on($('sound'),'click',sound.toggle);
+ on($('material-sound'),'click',()=>{
+   materialSound=!materialSound;
+diff --git a/tools/creative_corner/button_action.mjs b/tools/creative_corner/button_action.mjs
+index 11db067c09523f2b18a8649f3f5efde13b4388f5..a2c31c0a42ca08f3f7d5695e15a02d4cccd1625f 100644
+--- a/tools/creative_corner/button_action.mjs
++++ b/tools/creative_corner/button_action.mjs
+@@ -65,6 +65,8 @@ export function bindButtonActions({on,signal,board,readSource,actions}) {
+     // Space activates on keyup. Keep the browser's native click unless
+     // the preview changed while the key was held.
+     on(el,'keydown',e=>{
++      // Enter generates a native click on each keydown, including auto-repeat.
++      if(e.isTrusted&&e.key==='Enter'&&e.repeat)e.preventDefault();
+       if(e.key===' '&&!e.repeat)space={el,values:snapshot(el)};
+     });
+     on(el,'keyup',e=>{

@@ -1,0 +1,13 @@
+36 inline modules, 34 unchanged including VW597
+112 old tests passed
+Confirm outside release 0/8 writes
+A1 cancel slips 1 ghosts kept 0 held Enter [[False, True, False, True]]
+B cancel slips 8 ghosts kept 8 held Enter [[False, True, True, True], [False, True, True, True]]
+   [414, 896] 6 intended cancels, 8 camera checks, 17 counterexamples, zero writes, sound or animation
+   [360, 740] 6 intended cancels, 8 camera checks, 17 counterexamples, zero writes, sound or animation
+  R1 matrix 11 valid (10 with nonzero PCM + 1 muted) and 24 rejected, no extra motion or sound
+A2 cancel slips 1 ghosts kept 0 held Enter [[False, True, False, True]]
+A1=B=A2 preview and build, RGBA and geometry/source [('preview', 'b3dc8afbc189ef652bf56db6c3b16a3b7171cd8c76525918e35523710e4875d8', '04e7e211442ed2f975f7569fa1c34add45e34ed7402ff6939149c7eeb696fd42'), ('placed', 'b4c5daa585467abe790eb644271637a29c75eb981ecbdbf8a8e63ebee2527cf6', '7d211ec906775bb74a909ca7a1cf3275e2b23b2aa6acea0c34c1641ff5c3678e')]
+A1=B=A2 same events except time, sound starts, PCM presence and revision ([['pointerdown', 7, True, 'touch', 'confirm-placement', 'confirm-placement', 0, None, 226.5, 594.5], ['gotpointercapture', 7, True, 'touch', 'confirm-placement', 'confirm-placement', 0, None, 226.5, 594.5], ['pointerup', 7, True, 'touch', 'confirm-placement', 'confirm-placement', 0, None, 226.5, 594.5], ['lostpointercapture', 7, True, 'touch', 'confirm-placement', 'confirm-placement', 0, None, 226.5, 594.5]], [[8, 'square', 'running']], True, 8)
+Five materials, real PCM, same board and pixels 7a1d85bfdd8c7411bb36378c20cdbec9820c64ea86c4cfa915573a26d83aa749
+PASS
