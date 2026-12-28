@@ -1,0 +1,672 @@
+diff --git a/tools/creative_corner/app.mjs b/tools/creative_corner/app.mjs
+index 97513a2..94d69e7 100644
+--- a/tools/creative_corner/app.mjs
++++ b/tools/creative_corner/app.mjs
+@@ -3,6 +3,7 @@ import {OrbitControls} from '../../web/vendor/three/examples/jsm/controls/OrbitC
+ import {bakeSector} from '../../web/tw-buildings/city/bake.mjs';
+ import {createCity} from '../../web/tw-buildings/city/render.mjs';
+ import {parseOff} from '../../web/tw-buildings/city/flags.mjs';
++import {catalog,mountCatalog} from './catalog.mjs';
+ import {ManualPartTransactionPort} from '../../research/vw_636/manualPartTransaction.mjs';
+ import {resizeManualMemberAxis} from '../../research/vw_633_635_r5/manualMemberAxisResize.mjs';
+ import {MAX_DIM_M,createManualVectorPart} from '../../research/vw_633_635_r5/manualVectorPartPort.mjs';
+@@ -74,13 +75,14 @@ function loadDistrict(value) {
+ }
+ const finishes = new Map([
+   ['wood',['原木',0xd28a49]],['tile',['陶砖',0xdc6041]],
+-  ['metal',['金属',0x287c7a]],['concrete',['水泥',0xe0ddd2]]
++  ['metal',['金属',0x287c7a]],['concrete',['水泥',0xe0ddd2]],
++  ['glass',['玻璃',0x7ca2bd]]
+ ]);
+ const dimensions = [['widthM','宽度','x'],['height','高度','y'],['depthM','厚度','z']];
+ const board = new ManualPartTransactionPort('corner');
+-function partSpec(name,x,z,w,h,d,base,role) {
++function partSpec(name,x,z,w,h,d,base,role,yawRad=0) {
+   return {id:'corner/'+name,origin:[x,z],baseY:floorY+base,widthM:w,height:h,depthM:d,
+-    role,color:finishes.get(role)[1]};
++    role,color:finishes.get(role)[1],yawRad};
+ }
+ function add(name,x,z,w,h,d,base,role,rev) {
+   return createPartWithOptionalDefaults(board,partSpec(name,x,z,w,h,d,base,role),{expectedRevision:rev});
+@@ -99,7 +101,7 @@ manual.castShadow=manual.receiveShadow=true;
+ const outline = new T.Box3Helper(new T.Box3(),0xffdaad);
+ // Placement shows the exact canonical vector part that would be committed, in world coordinates.
+ // No temporary transaction board; only a transient immutable candidate and its baked geometry.
+-const wall={widthM:1.8,height:1.8,depthM:.18};
++let blueprint=catalog[0];
+ const previewGood=new T.MeshBasicMaterial({color:0xffffff,vertexColors:true,transparent:true,opacity:.65,depthWrite:false,depthTest:false});
+ const previewBad=new T.MeshBasicMaterial({color:0xe24c49,transparent:true,opacity:.56,depthWrite:false,depthTest:false});
+ const marker = new T.Mesh(new T.BufferGeometry(),previewGood);
+@@ -114,10 +116,12 @@ scene.add(strongOutline);
+ const edgeGeometry=new T.CylinderGeometry(1,1,1,8);
+ for(let i=0;i<12;i++)for(const [mat,order] of [[edgeDark,12],[edgeBright,13]]){const mesh=new T.Mesh(edgeGeometry,mat);mesh.renderOrder=order;strongOutline.add(mesh);}
+ function clearEdges(){strongOutline.visible=false;}
+-function drawEdges(box,valid){
++function partPoint(part,x,y,z){const c=Math.cos(part.yaw),n=Math.sin(part.yaw);return new T.Vector3(part.origin[0]+c*x+n*z,y,part.origin[1]-n*x+c*z);}
++function partLimits(part){return {x0:Math.min(...part.poly.map(p=>p[0])),x1:Math.max(...part.poly.map(p=>p[0])),y0:Math.min(...part.poly.map(p=>p[1])),y1:Math.max(...part.poly.map(p=>p[1])),z0:part.z[0],z1:part.z[1]};}
++function drawEdges(part,valid){
+   clearEdges();
+   edgeBright.color.setHex(valid?0xffe15b:0xff4844);
+-  const points=[];for(let i=0;i<8;i++)points.push(new T.Vector3(i&1?box.max.x:box.min.x,i&2?box.max.y:box.min.y,i&4?box.max.z:box.min.z));
++  const b=partLimits(part);const points=[];for(let i=0;i<8;i++)points.push(partPoint(part,i&1?b.x1:b.x0,i&2?b.y1:b.y0,i&4?b.z1:b.z0));
+   let index=0;
+   for(let i=0;i<8;i++)for(const bit of [1,2,4]){const j=i^bit;if(j<i)continue;
+     const a=points[i],b=points[j],axis=b.clone().sub(a),len=axis.length();
+@@ -128,7 +132,43 @@ function drawEdges(box,valid){
+   }strongOutline.visible=true;
+ }
+ markerOutline.material.depthTest=false; markerOutline.renderOrder=9;
+-let blueprintRole='tile', placement=null, hover=null, touchPlacement=false, touchId=null;
++let blueprintRole='tile', blueprintAngle=0, placement=null, lastPlacement=null, hover=null, touchPlacement=false, touchId=null, cameraMode=false;
++let rotationOpen=false,rotationDraft=null,rotationOriginal=0;
++const wrapAngle=n=>((n+180)%360+360)%360-180;
++const deg=rad=>wrapAngle(rad*180/Math.PI);
++const rad=angle=>angle*Math.PI/180;
++function rotationUi(){
++  $('rotate').setAttribute('aria-pressed',String(rotationOpen));$('rotation-panel').hidden=!rotationOpen;
++  $('camera-tool').hidden=!placing;$('camera-tool').setAttribute('aria-pressed',String(cameraMode));
++  $('camera-tool').querySelector('small').textContent=cameraMode?'回建造':'转视角';
++  if(rotationOpen){const angle=placing?blueprintAngle:rotationDraft?deg(rotationDraft.part.yaw):rotationOriginal;
++    $('rotation-angle').value=String(angle);$('angle-readout').textContent=Number(angle.toFixed(1))+'°';
++    $('rotation-apply').textContent=placing?'完成':'应用旋转';
++    $('rotation-apply').disabled=!placing&&!rotationDraft;
++  }
++  $('touch-actions').hidden=!(placing&&touchPlacement);$('confirm-placement').disabled=cameraMode||!placement?.valid;
++}
++function closeRotation(commit=false){
++  if(!rotationOpen)return;
++  if(placing){if(!commit){blueprintAngle=rotationOriginal;restorePlacementAnchor();}rotationOpen=false;rotationUi();return;}
++  const draft=rotationDraft;rotationDraft=null;rotationOpen=false;ghost.visible=ghostOutline.visible=false;clearEdges();
++  ghost.geometry.dispose();ghost.geometry=new T.BufferGeometry();outline.visible=true;
++  try{if(draft){if(commit){draft.commit();refresh();tell('已旋转构件 · 可撤销');}else draft.cancel();}}catch{tell('旋转未应用；构件未变。',true);}
++  rotationUi();draw();
++}
++function rotatePreview(angle){
++  if(!rotationOpen||!Number.isFinite(angle))return;angle=wrapAngle(angle);
++  if(placing){blueprintAngle=angle;restorePlacementAnchor();rotationUi();draw();return;}
++  if(rotationDraft){rotationDraft.cancel();rotationDraft=null;}
++  ghost.visible=ghostOutline.visible=false;clearEdges();
++  if(Math.abs(wrapAngle(angle-rotationOriginal))<1e-8){rotationUi();draw();return;}
++  const record=board.get(selected);
++  try{const yaw=rad(angle);rotationDraft=board.previewControlledEdit(selected,{op:'rotate',expectedRevision:revision,expectedVersion:record.version,transform:p=>({...p,yaw,meta:{...p.meta,yawRad:yaw}})});
++    const result=bakeSector([rotationDraft.part],{owner:'creative_rotate_preview'});ghost.geometry.dispose();ghost.geometry=result.geometry;ghost.visible=true;drawEdges(rotationDraft.part,true);
++  }catch{if(rotationDraft)rotationDraft.cancel();rotationDraft=null;tell('无法旋转该构件；原件未变。',true);}
++  rotationUi();draw();
++}
++export function getRotationPreview(){return {open:rotationOpen,cameraMode,blueprintAngle,draft:rotationDraft?JSON.parse(JSON.stringify(rotationDraft.part)):null};}
+ let appearance=null, appearanceFrame=0;
+ let audioContext=null,audioMuted=false,audioPlays=0;
+ const appearanceMesh=new T.Mesh(new T.BufferGeometry(),null);
+@@ -220,18 +260,22 @@ function projection(point) {
+   if(!Number.isFinite(v.x+v.y+v.z))return null;
+   return {x:r.left+(v.x+1)*r.width/2,y:r.top+(1-v.y)*r.height/2,z:v.z};
+ }
+-function handlePoint(box,axis){
+-  const c=box.getCenter(new T.Vector3());
+-  if(axis==='x')return new T.Vector3(box.max.x,c.y,box.max.z);
+-  if(axis==='y')return new T.Vector3(c.x,box.max.y,box.max.z);
+-  return new T.Vector3(c.x,box.min.y,box.max.z);
++function handlePoint(part,axis){
++  const b=partLimits(part),x=(b.x0+b.x1)/2,y=(b.y0+b.y1)/2;
++  if(axis==='x')return partPoint(part,b.x1,y,b.z1);
++  if(axis==='y')return partPoint(part,x,b.y1,b.z1);
++  return partPoint(part,x,b.y0,b.z1);
++}
++function localDirection(part,axis){
++  if(axis==='y')return new T.Vector3(0,1,0);
++  return axis==='x'?new T.Vector3(Math.cos(part.yaw),0,-Math.sin(part.yaw)):new T.Vector3(Math.sin(part.yaw),0,Math.cos(part.yaw));
+ }
+ function updateHandles(){
+   if(!baked)return;
+-  const box=resizing && ghost.visible?ghostOutline.box:outline.box;
++  const part=resizing?.draft?.part??board.get(selected).part;
+   for(const el of handleEls){
+-    const pt=projection(handlePoint(box,el.dataset.axis));
+-    el.hidden=placing||!pt||pt.z>1||pt.x<17||pt.x>innerWidth-17||pt.y<22||pt.y>innerHeight-85;
++    const pt=projection(handlePoint(part,el.dataset.axis));
++    el.hidden=placing||rotationOpen||!pt||pt.z>1||pt.x<17||pt.x>innerWidth-17||pt.y<22||pt.y>innerHeight-85;
+     if(!el.hidden){el.style.left=pt.x+'px';el.style.top=pt.y+'px';}
+     el.dataset.active=String(resizing?.axis===el.dataset.axis);
+   }
+@@ -263,9 +307,10 @@ function stopResize(commit){
+ }
+ function beginResize(e){
+   const el=e.currentTarget,axis=el.dataset.axis;
+-  if(!e.isPrimary||e.button!==0||placing||closed||resizing)return;
+-  const face=handlePoint(outline.box,axis);
+-  const other=face.clone(); other[axis]+=1;
++  if(!e.isPrimary||e.button!==0||placing||rotationOpen||closed||resizing)return;
++  const part=board.get(selected).part;
++  const face=handlePoint(part,axis);
++  const other=face.clone().add(localDirection(part,axis));
+   const a=projection(face),b=projection(other);
+   if(!a||!b){tell('请转动视角后再调整。',true);return;}
+   const dx=b.x-a.x,dy=b.y-a.y,den=dx*dx+dy*dy;
+@@ -310,6 +355,7 @@ for(const handle of handleEls){
+   on(handle,'lostpointercapture',()=>{if(resizing){stopResize(false);draw();}});
+ }
+ function cancel() {
++  closeRotation(false);cameraMode=false;lastPlacement=null;
+   finishAppearance();
+   if(touchId!==null){try{if(canvas.hasPointerCapture(touchId))canvas.releasePointerCapture(touchId);}catch{}touchId=null;}
+   touchPlacement=false; controls.enabled=true;
+@@ -320,19 +366,19 @@ function cancel() {
+   clearPlacement();
+   outline.visible=true;
+   canvas.style.cursor='grab';
+-  $('add').setAttribute('aria-pressed','false');
+   $('select-mode').setAttribute('aria-pressed','true');
+   updateToolUi();
+ }
+ function updateToolUi(){
+   const p=board.get(selected).part;
+-  const n=placing?wall:p.meta;
++  const n=placing?blueprint:p.meta;
+   const role=placing?blueprintRole:p.role;
+-  $('selection').textContent=(placing?'墙板预览 · '+finishes.get(role)[0]:selected.split('/')[1])+
++  $('selection').textContent=(placing?blueprint.label+'预览 · '+finishes.get(role)[0]:selected.split('/')[1])+
+     ' · '+[n.widthM,n.height,n.depthM].map(v=>+v.toFixed(2)).join(' × ')+' m';
+   for(const el of $('finish').children)el.setAttribute('aria-pressed',String(el.dataset.role===role));
+-  $('touch-actions').hidden=!(placing&&touchPlacement);
+-  $('confirm-placement').disabled=!placement?.valid;
++  for(const el of $('catalog').children)el.setAttribute('aria-pressed',String(placing&&el.dataset.toolId===blueprint.id));
++  $('material-note').hidden=role!=='glass';
++  rotationUi();
+ }
+ function sync() {
+   const record=board.get(selected), p=record.part;
+@@ -342,7 +388,7 @@ function sync() {
+   $('info').textContent='街区 '+seed+' · '+city.buildings.length+' 栋 · 编辑 '+revision;
+   updateToolUi();
+   for (const [key] of dimensions) $(key).value=String(+p.meta[key].toPrecision(13));
+-  // Manual pieces are axis aligned. Read their actual vertices, not nominal dimensions.
++  // Selection bounding box reads actual vertices; resize handles use rotated local axes.
+   outline.box.makeEmpty();
+   const g=baked.geometry, pos=g.attributes.position, v=new T.Vector3();
+   for (let i=0;i<g.drawRange.count;i+=3) {
+@@ -384,7 +430,7 @@ function perform(fn) {
+ for (const [role,[name,color]] of finishes) {
+   const button=document.createElement('button'), sample=document.createElement('i');
+   sample.style.background='#'+color.toString(16).padStart(6,'0');
+-  button.append(sample,name); button.title=name; button.setAttribute('aria-label',name);
++  button.append(sample,name); button.title=role==='glass'?'玻璃（当前仅显示玻璃表面，非透明体）':name; button.setAttribute('aria-label',name);
+   button.dataset.role=role;
+   on(button,'click',()=>{
+     if(placing){
+@@ -444,22 +490,23 @@ on($('district'),'submit',event=>{
+ on($('street'),'click',()=>{cancel(); view(true); tell('街面观察 · 拖动旋转');});
+ on($('home'),'click',()=>{cancel(); view(); tell('');});
+ on($('select-mode'),'click',()=>{cancel();tell('');draw();});
+-on($('add'),'click',()=>{
+-  if (placing) { cancel(); tell('已取消放置'); draw(); return; }
+-  stopResize(false);
++function chooseBlueprint(item){
++  if (placing && blueprint.id===item.id) { cancel(); tell('已取消放置'); draw(); return; }
++  closeRotation(false);stopResize(false);cameraMode=false;controls.enabled=true;
++  blueprint=item;
+   placing=true; touchPlacement=matchMedia('(hover: none) and (pointer: coarse)').matches;
+   outline.visible=false;
+-  blueprintRole='tile';
++  blueprintRole=item.role;blueprintAngle=0;lastPlacement=null;
+   // Continuous placement: never show or snap to a grid by default.
+   grid.visible=false;
+   canvas.style.cursor='crosshair';
+-  $('add').setAttribute('aria-pressed','true');
+   $('select-mode').setAttribute('aria-pressed','false');
+   updateToolUi();
+   refreshPlacement();
+   draw();
+-  tell(touchPlacement?'触摸或拖动空地显示虚影，再点「建造」确认':'移动鼠标预览墙板 · 选择色板 · 点击放置 · Esc 退出');
+-});
++  tell(touchPlacement?'触摸空地预览'+item.label+'，再点「建造」确认':'移动鼠标预览'+item.label+' · 点击放置 · Esc 退出');
++}
++mountCatalog($('catalog'),chooseBlueprint,on);
+ function mouseOnCanvas(e){
+   const r=canvas.getBoundingClientRect();
+   return e && e.clientX>=r.left && e.clientX<r.right &&
+@@ -493,21 +540,21 @@ function placementAt(e){
+   // points toward. Do not pretend obstacle intersection / support analysis occurred.
+   const point=valid?h.point:ray.ray.intersectPlane(floorPlane,new T.Vector3());
+   if(!point)return null;
+-  const spec=partSpec('墙板 '+(board.revision+1),point.x,point.z,wall.widthM,wall.height,wall.depthM,0,blueprintRole);
++  const spec=partSpec(blueprint.label.replace('/','／')+' '+(board.revision+1),point.x,point.z,blueprint.widthM,blueprint.height,blueprint.depthM,0,blueprintRole,rad(blueprintAngle));
+   const reason=valid?'':'须点击平台顶面空地（不做碰撞检测）';
+   return {spec,valid,reason,revision:board.revision};
+ }
+ function placementHint(valid){
+-  $('confirm-placement').disabled=!valid;
+-  const text=valid?(touchPlacement?'虚影已就绪 · 拖动预览，点「建造」确认':'点击放置墙板 · 移动继续预览 · Esc 退出'):'红色虚影：此处不可放置，请移到平台顶面空地';
++  $('confirm-placement').disabled=cameraMode||!valid;
++  const text=valid?(touchPlacement?'虚影已就绪 · 拖动预览，点「建造」确认':'点击放置'+blueprint.label+' · 移动继续预览 · Esc 退出'):'红色虚影：此处不可放置，请移到平台顶面空地';
+   if(status.textContent!==text||status.dataset.level!==(valid?'info':'error'))tell(text,!valid);
+ }
+-function showPlacement(e){
+-  const candidate=placementAt(e);
++function showPlacement(e){return renderPlacement(placementAt(e));}
++function renderPlacement(candidate){
+   if(!candidate){clearPlacement();return null;}
+   // An identical current pointer/role/revision reuses the exact already-baked preview.
+   if(placement&&candidate.valid===placement.valid&&candidate.revision===placement.revision&&
+-      candidate.spec.role===placement.spec.role&&candidate.spec.origin.every((v,i)=>v===placement.spec.origin[i])){placementHint(placement.valid);return placement;}
++      candidate.spec.id===placement.spec.id&&candidate.spec.role===placement.spec.role&&candidate.spec.yawRad===placement.spec.yawRad&&candidate.spec.widthM===placement.spec.widthM&&candidate.spec.height===placement.spec.height&&candidate.spec.depthM===placement.spec.depthM&&candidate.spec.origin.every((v,i)=>v===placement.spec.origin[i])){placementHint(placement.valid);return placement;}
+   clearPlacement();
+   try{
+     // The board's own #createRecord uses this same constructor and zero-delta resize.
+@@ -519,14 +566,25 @@ function showPlacement(e){
+     marker.material=candidate.valid?previewGood:previewBad;
+     markerOutline.box.setFromBufferAttribute(marker.geometry.attributes.position);
+     markerOutline.material.color.setHex(candidate.valid?0x78b494:0xf65c55);
+-    marker.visible=true; markerOutline.visible=false;drawEdges(markerOutline.box,candidate.valid);
+-    placement={...candidate,part};
++    marker.visible=true; markerOutline.visible=false;drawEdges(part,candidate.valid);
++    placement={...candidate,part};lastPlacement=placement;
+     placementHint(placement.valid);
+     return placement;
+   }catch{clearPlacement();return null;}
+ }
++function restorePlacementAnchor(){
++  if(!placing||!lastPlacement||lastPlacement.revision!==board.revision)return null;
++  const [x,z]=lastPlacement.spec.origin,at=projection(new T.Vector3(x,floorY,z));
++  if(!at||at.z>1){clearPlacement();return null;}
++  const h=hit({clientX:at.x,clientY:at.y});
++  const valid=ground(h)&&Math.hypot(h.point.x-x,h.point.z-z)<.001;
++  const spec=partSpec(blueprint.label.replace('/','／')+' '+(board.revision+1),x,z,blueprint.widthM,blueprint.height,blueprint.depthM,0,blueprintRole,rad(blueprintAngle));
++  return renderPlacement({spec,valid,reason:valid?'':'须点击平台顶面空地（不做碰撞检测）',revision:board.revision});
++}
+ function refreshPlacement(){
+-  if(!placing||!hover||(!touchPlacement&&hover.buttons)||!mouseOnCanvas(hover)){clearPlacement();return null;}
++  if(!placing)return null;
++  if(cameraMode)return placement;
++  if(!hover||(!touchPlacement&&hover.buttons)||!mouseOnCanvas(hover)){if(rotationOpen||touchPlacement&&lastPlacement)return restorePlacementAnchor();clearPlacement();return null;}
+   return showPlacement(hover);
+ }
+ // Read-only snapshot for verification; no external mutation of pending construction.
+@@ -536,13 +594,40 @@ export function getPlacementPreview(){
+ function updateHover(e){
+   hover=mouseOnCanvas(e)?{clientX:e.clientX,clientY:e.clientY,buttons:e.buttons}:null;
+ }
+-on(canvas,'pointerenter',e=>{if(e.pointerType==='touch')return;updateHover(e);if(placing){refreshPlacement();draw();}});
++on($('rotate'),'click',()=>{
++  if(rotationOpen){closeRotation(true);draw();return;}
++  if(cameraMode){cameraMode=false;restorePlacementAnchor();}
++  finishAppearance();stopResize(false);rotationOpen=true;
++  rotationOriginal=placing?blueprintAngle:deg(board.get(selected).part.yaw);
++  if(placing)restorePlacementAnchor();else outline.visible=false;
++  rotationUi();draw();
++  tell(placing?'拖动角度条旋转构件虚影；不会自动放置':'拖动角度条预览旋转；点应用旋转确认一次');
++});
++on($('rotation-angle'),'input',e=>rotatePreview(Number(e.target.value)));
++on($('rotate-minus'),'click',()=>rotatePreview(Number($('rotation-angle').value)-15));
++on($('rotate-plus'),'click',()=>rotatePreview(Number($('rotation-angle').value)+15));
++on($('rotation-apply'),'click',()=>{closeRotation(true);draw();});
++on($('rotation-cancel'),'click',()=>{closeRotation(false);draw();tell('已取消旋转');});
++function toggleCameraMode(){
++  if(!placing)return;
++  if(rotationOpen)closeRotation(true);
++  cameraMode=!cameraMode;pointer=null;hover=null;controls.enabled=true;
++  if(cameraMode){restorePlacementAnchor();tell('视角模式 · 拖动转视角，点「回建造」继续放置');}
++  else{restorePlacementAnchor();tell('建造模式 · 继续移动构件虚影');}
++  rotationUi();draw();
++}
++let cameraTouchAt=-Infinity;
++on($('camera-tool'),'pointerup',e=>{if(e.pointerType==='touch'&&e.isPrimary){e.preventDefault();e.stopPropagation();toggleCameraMode();cameraTouchAt=performance.now();}});
++on($('camera-tool'),'click',e=>{if(e.pointerType==='touch'||performance.now()-cameraTouchAt<400)return;toggleCameraMode();});
++on(canvas,'pointerenter',e=>{if(e.pointerType==='touch'||cameraMode)return;updateHover(e);if(placing){refreshPlacement();draw();}});
+ on(canvas,'pointerdown',e=>{
++  if(cameraMode){pointer=null;return;}
+   if(placing&&e.pointerType==='touch'){e.preventDefault();e.stopImmediatePropagation();if(touchId!==null)return;touchPlacement=true;touchId=e.pointerId;controls.enabled=false;canvas.setPointerCapture(e.pointerId);updateHover(e);updateToolUi();refreshPlacement();draw();return;}
+   updateHover(e);
+   pointer=(e.button===0 || !placing&&e.button===2) && e.isPrimary?{id:e.pointerId,x:e.clientX,y:e.clientY,button:e.button,revision}:null;
+ },true);
+ on(canvas,'pointermove',e=>{
++  if(cameraMode)return;
+   if(placing&&e.pointerType==='touch'){e.preventDefault();e.stopImmediatePropagation();if(touchId===e.pointerId){updateHover(e);refreshPlacement();draw();}return;}
+   updateHover(e);
+   if (pointer && Math.hypot(e.clientX-pointer.x,e.clientY-pointer.y)>4) pointer=null;
+@@ -550,23 +635,25 @@ on(canvas,'pointermove',e=>{
+   if(e.buttons){clearPlacement();draw();return;}
+   refreshPlacement();draw();
+ },true);
+-on(canvas,'pointerleave',e=>{if(placing&&touchPlacement&&e.pointerType==='touch')return;hover=null;clearPlacement();draw();});
+-on(canvas,'pointercancel',e=>{if(placing&&touchPlacement&&e.pointerType==='touch'){touchId=null;controls.enabled=true;}hover=null;pointer=null;clearPlacement();draw();});
++on(canvas,'pointerleave',e=>{if(cameraMode||rotationOpen)return;if(placing&&touchPlacement&&e.pointerType==='touch')return;hover=null;clearPlacement();draw();});
++on(canvas,'pointercancel',e=>{if(cameraMode)return;if(placing&&touchPlacement&&e.pointerType==='touch'){touchId=null;controls.enabled=true;}hover=null;pointer=null;clearPlacement();draw();});
+ on(canvas,'contextmenu',e=>e.preventDefault());
+ function commitPlacement(next){
+-  if(!next?.valid||revision!==board.revision||head!==board.historyHead||next.revision!==board.revision){tell('红色预览不可放置；请点平台顶面空地。',true);draw();return;}
++  if(cameraMode||!next?.valid||revision!==board.revision||head!==board.historyHead||next.revision!==board.revision){tell('红色预览不可放置；请点平台顶面空地。',true);draw();return;}
+   try{
++    if(rotationOpen)closeRotation(true);
+     finishAppearance();
+     const r=createPartWithOptionalDefaults(board,next.spec,{expectedRevision:next.revision});selected=r.id;
+     clearPlacement();refresh(r.id);placementSound();
+-    hover=null;updateToolUi();
+-    draw();tell(touchPlacement?'墙板已建造 · 触摸空地预览下一块':'墙板已放置 · 继续移动预览下一块，Esc 退出');
++    hover=null;lastPlacement=null;updateToolUi();
++    draw();tell(blueprint.label+(touchPlacement?'已建造 · 触摸空地预览下一块':'已放置 · 继续移动预览下一块，Esc 退出'));
+   }catch{clearPlacement();refreshPlacement();draw();tell('无法放置；请检查当前构件。',true);}
+ }
+ on($('confirm-placement'),'click',()=>{if(placing&&touchPlacement)commitPlacement(placement);});
+ on($('cancel-placement'),'click',()=>{cancel();tell('已取消');draw();});
+ on($('sound'),'click',()=>{audioMuted=!audioMuted;$('sound').textContent=audioMuted?'声音：关闭':'声音：开启';$('sound').setAttribute('aria-pressed',String(audioMuted));});
+ on(canvas,'pointerup',e=>{
++  if(cameraMode){pointer=null;return;}
+   if(placing&&e.pointerType==='touch'){e.preventDefault();e.stopImmediatePropagation();if(touchId===e.pointerId){touchId=null;controls.enabled=true;updateHover(e);refreshPlacement();draw();}return;}
+   const down=pointer;
+   pointer=null; updateHover(e);
+@@ -577,24 +664,25 @@ on(canvas,'pointerup',e=>{
+     commitPlacement(showPlacement(e));
+     return;
+   }
++  if(rotationOpen)closeRotation(false);
+   const h=hit(e);
+   if(h?.object===manual){
+     selected=baked.memberAt(h);sync();tell('已选中'+selected.split('/')[1]);
+-  }else tell('点击手建构件选中，或先点「放置墙板」');
++  }else tell('点击手建构件选中，或先选下方建造工具');
+ },true);
+ on(window,'keydown',e=>{
+-  if (e.key==='Escape') { cancel(); sync(); tell('已取消'); return; }
++  if (e.key==='Escape') { if(rotationOpen){closeRotation(false);tell('已取消旋转');draw();return;} cancel(); sync(); tell('已取消'); return; }
+   if (e.target.matches('input,select,textarea') || e.repeat) return;
+   if ((e.ctrlKey||e.metaKey) && !e.shiftKey && e.key.toLowerCase()==='z') {e.preventDefault();undo();}
+ });
+ on(window,'blur',()=>{cancel(); tell(''); draw();});
+-function viewChanged(){if(placing){refreshPlacement();}draw();}
++function viewChanged(){if(placing&&!cameraMode){refreshPlacement();}draw();}
+ controls.addEventListener('change',viewChanged);
+ const observer=new ResizeObserver(size);
+ observer.observe(canvas);
+ export function close() {
+   if (closed) return;
+-  finishAppearance();
++  closeRotation(false);finishAppearance();
+   closed=true;
+   if(audioContext)audioContext.close().catch(()=>{});
+   subscription.abort();
+@@ -619,5 +707,5 @@ cancel();
+ size();
+ view();
+ refresh();
+-tell('点选构件，拖动圆形手柄直接调整。左键旋转 · 右键选中');
++tell('选择下方构件类型开始建造；点选已有构件可拖动手柄调整。');
+ setTimeout(()=>{if(status.dataset.level==='info'&&!placing&&!resizing)tell('');},6500);
+diff --git a/tools/creative_corner/browser_check_catalog.py b/tools/creative_corner/browser_check_catalog.py
+new file mode 100644
+index 0000000..7ab5a85
+--- /dev/null
++++ b/tools/creative_corner/browser_check_catalog.py
+@@ -0,0 +1,78 @@
++"""Offline real Chromium catalog verification; CORNER_HTML points to self-contained artifact."""
++from pathlib import Path
++from playwright.sync_api import sync_playwright
++import os, shutil, json
++html=Path(os.environ['CORNER_HTML']).resolve()
++out=Path(os.environ.get('EVIDENCE','/tmp/catalog'));out.mkdir(parents=True,exist_ok=True)
++exe=Path(os.environ.get('CHROME') or shutil.which('chromium') or '/usr/bin/chromium')
++cases=[('wall','墙板',[1.8,1.8,.18],'tile'),('slab','地/顶板',[2.4,.18,2.4],'concrete'),('post','立柱',[.28,2.4,.28],'wood'),('beam','横梁',[2.4,.3,.3],'wood'),('glass','玻璃板',[1.8,1.6,.04],'glass')]
++def run(p, touch=False):
++ errors=[];net=[]
++ p.on('pageerror',lambda e:errors.append(str(e)));p.on('request',lambda r:net.append(r.url) if not r.url.startswith(('file:','data:')) else None)
++ p.route('**/*',lambda r:r.continue_() if r.request.url.startswith(('file:','data:')) else r.abort())
++ p.goto(html.as_uri())
++ p.wait_for_function("document.querySelector('#parts').length===7")
++ p.evaluate("""async()=>{window.m=await import('corner/tools/creative_corner/app.mjs');window.T=await import('corner/web/vendor/three/build/three.module.min.js');window.b=await import('corner/web/tw-buildings/city/bake.mjs');
++ window.pt=(x,y,z)=>{let q=new T.Vector3(x,y,z).project(m.camera);return[(q.x+1)*innerWidth/2,(1-q.y)*innerHeight/2]};
++ window.geo=g=>['position','normal','aCol','aUv','aSem'].map(k=>Array.from(g.attributes[k].array)).concat([Array.from(g.index.array)]);
++ window.state=()=>{let q=m.getPlacementPreview(), g=m.placementGhost;return {q,rev:m.board.revision,n:m.board.list().length,valid:q?.valid,visible:g.visible,edges:g.parent.getObjectByName('placement_high_contrast_outline').visible,grid:g.parent.children.some(o=>o.type==='GridHelper'&&o.visible),mesh:m.manual.material===m.city.blockBatches[0].mesh.material,gl:m.renderer.getContext().getError(),geo:g.visible?geo(g.geometry):null}};
++ window.actual=()=>{let p=m.board.get(m.selected).part,g=b.bakeSector([p],{owner:'corner'}).geometry;try{return {p,geo:geo(g)}}finally{g.dispose()}}
++ }""")
++ return errors,net
++def same_case(p,case,touch=False):
++ id,label,dims,role=case
++ loc=p.locator('[data-tool-id='+id+']')
++ if touch:loc.tap()
++ else:loc.focus();p.keyboard.press('Space')
++ assert loc.get_attribute('aria-pressed')=='true',id
++ assert label in p.locator('#selection').text_content()
++ assert loc.is_visible()
++ if id=='glass':assert p.locator('#material-note').is_visible() and '不透视' in p.locator('#material-note').text_content()
++ xy=None
++ for xyz in [(3.3,.18,-1.4),(3,.18,1.1),(2.7,.18,1.9),(-3,.18,1.7),(0,.18,3.)]:
++  xy=p.evaluate('a=>pt(...a)',xyz)
++  if touch:
++   if not (0<xy[0]<430 and 70<xy[1]<650):continue
++   p.touchscreen.tap(*xy)
++  else:p.mouse.move(*xy)
++  s=p.evaluate('state()')
++  if s['valid']: break
++ assert s['valid'] and s['visible'] and s['edges'] and not s['grid'] and s['mesh'] and s['gl']==0
++ assert s['q']['part']['role']==role
++ meta=s['q']['part']['meta'];actual=[meta[k] for k in ('widthM','height','depthM')]
++ assert all(abs(a-b)<1e-8 for a,b in zip(actual,dims)),actual
++ if os.environ.get('CAPTURE')=='1':p.screenshot(timeout=90000,path=str(out/(('touch-' if touch else 'desktop-')+id+'.png')))
++ # Explicit ground-only preview; never modify existing board by selecting.
++ assert s['n']==7
++ if touch:
++  assert p.locator('#confirm-placement').is_enabled()
++  p.locator('#confirm-placement').tap()
++ else:p.mouse.click(*xy)
++ p.wait_for_function('!m.getAppearanceFeedback().active')
++ a=p.evaluate('actual()')
++ assert a['p']==s['q']['part'] and a['geo']==s['geo'],id
++ assert p.evaluate('m.board.list().length')==8
++ if touch:p.locator('#undo').tap()
++ else:p.keyboard.press('Control+z')
++ assert p.evaluate('m.board.list().length')==7
++ print('PASS',id,'touch' if touch else 'desktop',dims,'actual canonical and undo',flush=True)
++with sync_playwright() as w:
++ b=w.chromium.launch(executable_path=str(exe),headless=True,env={**os.environ,'LD_LIBRARY_PATH':str(exe.parent)},args=['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-background-networking'])
++ p=b.new_page(viewport={'width':1280,'height':800})
++ errors,net=run(p)
++ for case in cases:same_case(p,case)
++ # New material can be selected independently from shape, with source dimensions/position unchanged.
++ p.locator('#add-post').click();xy=p.evaluate('pt(3.3,.18,-1.4)');p.mouse.move(*xy);a=p.evaluate('state()')['q']
++ p.locator('[data-role=metal]').click();p.mouse.move(*xy);c=p.evaluate('state()')['q']
++ assert a['part']['meta']==c['part']['meta'] and c['part']['role']=='metal'
++ p.keyboard.press('Escape')
++ assert not p.evaluate('state()')['visible']
++ assert not errors and not net,(errors,net)
++ print('PASS desktop no errors/network, role independence',flush=True);p.close()
++ p=b.new_page(viewport={'width':430,'height':900},is_mobile=True,has_touch=True,device_scale_factor=1)
++ errors,net=run(p,True)
++ assert p.evaluate("()=>[...document.querySelectorAll('[data-tool-id],#finish button')].every(el=>{let r=el.getBoundingClientRect();return r.x>=0&&r.right<=innerWidth})")
++ for case in cases:same_case(p,case,True)
++ assert not errors and not net,(errors,net)
++ print('PASS touch no errors/network, five labels in viewport',flush=True)
++ p.close();b.close()
+diff --git a/tools/creative_corner/browser_check_rotation.py b/tools/creative_corner/browser_check_rotation.py
+new file mode 100644
+index 0000000..e15f83e
+--- /dev/null
++++ b/tools/creative_corner/browser_check_rotation.py
+@@ -0,0 +1,80 @@
++from pathlib import Path
++from playwright.sync_api import sync_playwright
++import os,json,shutil,math
++exe=Path(os.environ.get('CHROME') or shutil.which('chromium') or '/usr/bin/chromium')
++html=Path(os.environ['CORNER_HTML']).resolve();out=Path(os.environ.get('EVIDENCE','/tmp/rotation')).resolve();out.mkdir(parents=True,exist_ok=True)
++results=[]
++def check(name,ok,detail=None):
++ print(name,bool(ok),detail,flush=True);results.append([name,bool(ok),detail]);assert ok,name
++def angle(p):return p['yaw']*180/math.pi
++def near(a,b):return abs(a-b)<1e-6
++def intrinsic(p):return [p['id'],p['role'],p['color'],p['origin'],p['meta']['widthM'],p['meta']['height'],p['meta']['depthM'],p['meta']['baseY']]
++with sync_playwright() as w:
++ b=w.chromium.launch(executable_path=str(exe),headless=True,env={**os.environ,'LD_LIBRARY_PATH':str(exe.parent)},args=['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-background-networking'])
++ def init(touch=False):
++  p=b.new_page(viewport={'width':430 if touch else 1280,'height':900 if touch else 800},device_scale_factor=1,has_touch=touch,is_mobile=touch)
++  errors=[];net=[]
++  p.on('pageerror',lambda e:errors.append(str(e)));p.on('request',lambda r:net.append(r.url[:90]) if not r.url.startswith(('file:','data:')) else None)
++  p.route('**/*',lambda r:r.continue_() if r.request.url.startswith(('file:','data:')) else r.abort())
++  p.goto(html.as_uri());p.wait_for_function("document.querySelector('#parts').length===7")
++  p.evaluate("""async()=>{window.m=await import('corner/tools/creative_corner/app.mjs');window.T=await import('corner/web/vendor/three/build/three.module.min.js');window.bake=await import('corner/web/tw-buildings/city/bake.mjs');
++  window.digest=a=>{let h=2166136261;for(const x of new Uint8Array(a.buffer,a.byteOffset,a.byteLength))h=Math.imul(h^x,16777619);return(h>>>0).toString(16)};
++  window.geo=g=>[...['position','normal','aCol','aUv','aSem'].map(k=>digest(g.attributes[k].array)),digest(g.index.array)];
++  window.state=()=>{const v=m.getPlacementPreview(), r=m.getRotationPreview(),g=m.placementGhost,e=g.parent.getObjectByName('placement_high_contrast_outline');return{rev:m.board.revision,count:m.board.list().length,part:v?.part??null,valid:v?.valid??null,visible:g.visible,edges:e.visible?e.children.length:0,edge0:e.visible?e.children[0].quaternion.toArray():null,grid:g.parent.children.some(o=>o.type==='GridHelper'&&o.visible),hash:g.visible?geo(g.geometry):null,rotation:r,selected:m.board.get(m.selected).part,camera:m.camera.position.toArray(),confirm:!document.querySelector('#confirm-placement').disabled,material:m.manual.material===m.city.blockBatches[0].mesh.material,audio:m.getAppearanceFeedback().audioPlays}};
++  window.pt=(x,y,z)=>{let q=new T.Vector3(x,y,z).project(m.camera);return[(q.x+1)*innerWidth/2,(1-q.y)*innerHeight/2]};
++  window.selectedHash=()=>{const r=bake.bakeSector([m.board.get(m.selected).part],{owner:'corner'});try{return geo(r.geometry)}finally{r.geometry.dispose();}};
++  }""")
++  return p,errors,net
++ def stat(p):return p.evaluate('state()')
++ def pt(p,x,y,z):return p.evaluate('p=>pt(...p)',[x,y,z])
++ p,errors,net=init();initial=stat(p)
++ p.locator('#add').click();p.mouse.move(*pt(p,3.3,.18,-1.4));q=stat(p)
++ p.locator('#rotate').click();p.locator('#rotate-plus').click();p.locator('#rotate-plus').click();r=stat(p)
++ check('blueprint true noncardinal rotation without edit',r['visible'] and r['valid'] and near(angle(r['part']),30) and r['hash'][0]!=q['hash'][0] and r['hash'][1]!=q['hash'][1] and r['rev']==initial['rev'] and r['camera']==q['camera'] and r['edges']==24 and not r['grid'])
++ # Slider keyboard yields arbitrary angle not just 15-degree increments.
++ p.locator('#rotation-angle').press('ArrowRight');r=stat(p);check('slider permits arbitrary 31 degrees',near(angle(r['part']),31) and r['rev']==initial['rev'])
++ if os.environ.get('CAPTURE')=='1':p.screenshot(path=str(out/'desktop-rotation.png'),timeout=60000)
++ p.locator('#rotation-apply').click();p.mouse.move(*pt(p,3.3,.18,-1.4));r=stat(p);p.mouse.click(*pt(p,3.3,.18,-1.4));p.wait_for_function('!m.getAppearanceFeedback().active && m.board.revision===8');c=stat(p)
++ check('placement commits identical orientation and six buffers once',c['rev']==8 and c['count']==8 and c['selected']==r['part'] and p.evaluate('selectedHash()')==r['hash'] and c['material'])
++ p.keyboard.press('Escape');p.locator('#rotate').click();p.locator('#rotate-plus').click();d=stat(p)
++ check('existing selected piece rotates in noncommitting draft',d['rev']==8 and d['selected']==c['selected'] and near(angle(d['rotation']['draft']),46) and d['edges']==24 and intrinsic(d['rotation']['draft'])==intrinsic(c['selected']))
++ p.locator('#rotation-apply').click();e=stat(p);check('selected rotate once retains identity dimensions and material',e['rev']==9 and near(angle(e['selected']),46) and intrinsic(e['selected'])==intrinsic(c['selected']) and e['audio']==c['audio'] and e['material'])
++ p.locator('#undo').click();u=stat(p);check('one undo restores exact 31-degree geometry',u['selected']==c['selected'] and p.evaluate('selectedHash()')==r['hash'])
++ p.locator('#rotate').click();p.locator('#rotate-minus').click();p.keyboard.press('Escape');z=stat(p);check('cancel selected rotation no mutation',z['rev']==u['rev'] and z['selected']==u['selected'] and not z['rotation']['open'])
++ # Rotated local x handle changes width but retains yaw, height and thickness.
++ handle=p.locator('#handle-x');bb=handle.bounding_box();check('rotated local x handle visible',bb is not None)
++ x,y=bb['x']+bb['width']/2,bb['y']+bb['height']/2
++ p.mouse.move(x,y);p.mouse.down();p.mouse.move(x+25,y-10,steps=4);p.mouse.up();after=stat(p)
++ check('local width drag retains rotated yaw and other dimensions',after['rev']==z['rev']+1 and near(angle(after['selected']),31) and after['selected']['meta']['widthM']!=z['selected']['meta']['widthM'] and near(after['selected']['meta']['height'],z['selected']['meta']['height']) and near(after['selected']['meta']['depthM'],z['selected']['meta']['depthM']))
++ check('desktop no errors/network',not errors and not net,[errors,net]);p.close()
++ p,errors,net=init(True);initial=stat(p);p.locator('#add-post').tap()
++ for xyz in [(3.3,.18,-1.4),(3,.18,1.1),(2.7,.18,1.9),(-3,.18,1.7),(0,.18,3.)]:
++  start=pt(p,*xyz)
++  if 0<start[0]<430 and 150<start[1]<650:
++   p.touchscreen.tap(*start);t=stat(p)
++   if t['valid']:break
++ t=stat(p)
++ check('touch multi-tool post dimensions and material', t['valid'] and t['part']['role']=='wood' and near(t['part']['meta']['widthM'],.28) and near(t['part']['meta']['height'],2.4))
++ check('touch initial ghost',t['visible'] and t['valid'] and t['rev']==initial['rev'])
++ p.locator('#rotate').tap();p.locator('#rotate-plus').tap();p.locator('#rotate-plus').tap();r=stat(p)
++ check('touch rotation 30 degrees preview same origin',r['valid'] and r['visible'] and r['part']['origin']==t['part']['origin'] and near(angle(r['part']),30) and r['rev']==initial['rev'] and r['camera']==t['camera'])
++ if os.environ.get('CAPTURE')=='1':p.screenshot(path=str(out/'touch-rotation.png'),timeout=60000)
++ p.locator('#rotation-apply').tap();p.locator('#camera-tool').tap();s=stat(p)
++ check('touch view mode separate from build, confirm guarded',s['rotation']['cameraMode'] and not s['confirm'] and s['part']['origin']==r['part']['origin'])
++ cdp=p.context.new_cdp_session(p)
++ def touch(kind,xy=None):cdp.send('Input.dispatchTouchEvent',{'type':kind,'touchPoints':[] if xy is None else [{'x':xy[0],'y':xy[1],'id':1}]})
++ touch('touchStart',(200,350));touch('touchMove',(247,364));touch('touchEnd')
++ o=stat(p);check('touch camera actually orbits while ghost intact',o['camera']!=s['camera'] and o['rev']==initial['rev'] and o['part']==s['part'] and o['visible'] and not o['confirm'])
++ p.locator('#camera-tool').tap();a=stat(p);check('return to build retains angle and original world position',not a['rotation']['cameraMode'] and a['part']['origin']==s['part']['origin'] and near(angle(a['part']),30) and a['rev']==initial['rev'],None)
++ if not a['valid']:
++  for pos in [(3,.18,2.2),(-3,.18,2.2),(2.9,.18,-1),(0,.18,3)]:
++   xy=pt(p,*pos)
++   if 5<xy[0]<425 and 70<xy[1]<730:p.touchscreen.tap(*xy);a=stat(p)
++   if a['valid']:break
++ check('touch restored editable 30-degree ghost',a['valid'] and a['visible'] and a['confirm'] and near(angle(a['part']),30))
++ p.locator('#confirm-placement').tap();p.wait_for_function('!m.getAppearanceFeedback().active && m.board.revision===8');c=stat(p)
++ check('touch confirm one canonical rotated part',c['rev']==8 and c['count']==8 and c['selected']==a['part'] and p.evaluate('selectedHash()')==a['hash'] and c['material'])
++ p.locator('#cancel-placement').tap();p.locator('#rotate').tap();p.locator('#rotate-plus').tap();p.locator('#rotation-cancel').tap();d=stat(p)
++ check('touch selected rotation cancel safe',d['rev']==c['rev'] and d['selected']==c['selected'] and not d['rotation']['open'])
++ check('touch no errors/network',not errors and not net,[errors,net]);p.close();b.close()
++(out/'evidence.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))
+diff --git a/tools/creative_corner/catalog.mjs b/tools/creative_corner/catalog.mjs
+new file mode 100644
+index 0000000..1651e11
+--- /dev/null
++++ b/tools/creative_corner/catalog.mjs
+@@ -0,0 +1,19 @@
++// Five named blueprints, all using the same canonical rectangular vector-part constructor.
++// These are initial values, not restrictions on material, shape dimensions or orientation.
++export const catalog = Object.freeze([
++  {id:'wall',label:'墙板',buttonId:'add',widthM:1.8,height:1.8,depthM:.18,role:'tile',path:'M3 4h18v16H3zM3 12h18M12 4v8M8 12v8'},
++  {id:'slab',label:'地/顶板',buttonId:'add-slab',widthM:2.4,height:.18,depthM:2.4,role:'concrete',path:'m2 11 10-6 10 6-10 6zM2 11v4l10 6 10-6v-4M12 17v4'},
++  {id:'post',label:'立柱',buttonId:'add-post',widthM:.28,height:2.4,depthM:.28,role:'wood',path:'m8 5 4-2 4 2-4 2zM8 5v14l4 2 4-2V5M12 7v14'},
++  {id:'beam',label:'横梁',buttonId:'add-beam',widthM:2.4,height:.3,depthM:.3,role:'wood',path:'m2 10 16-4 4 4-16 4zM2 10v5l4 4 16-4v-5M6 14v5'},
++  {id:'glass',label:'玻璃板',buttonId:'add-glass',widthM:1.8,height:1.6,depthM:.04,role:'glass',path:'m4 5 13-2v16l-13 2zM17 3l3 2v16l-3-2M7 13l7-7m-7 11 7-7'},
++].map(Object.freeze));
++export function mountCatalog(root, onSelect, on) {
++  for (const item of catalog) {
++    const button=document.createElement('button');
++    button.id=item.buttonId;button.dataset.toolId=item.id;button.className='tool blueprint';
++    button.setAttribute('aria-pressed','false');
++    button.title='放置'+item.label;button.setAttribute('aria-label','放置'+item.label);
++    button.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+item.path+'"/></svg><span>'+item.label+'</span>';
++    on(button,'click',()=>onSelect(item));root.append(button);
++  }
++}
+diff --git a/tools/creative_corner/index.html b/tools/creative_corner/index.html
+index 9a9a566..9656aaf 100644
+--- a/tools/creative_corner/index.html
++++ b/tools/creative_corner/index.html
+@@ -11,17 +11,17 @@
+ body{margin:0;background:#c3dbe2;overflow:hidden}
+ canvas{width:100%;height:100dvh;display:block;touch-action:none;outline:none}
+ button,input,select{font:inherit;color:var(--ink);background:#fffdf5;border:1px solid var(--stroke);border-radius:12px;padding:8px 12px;min-width:0}
+-button,select{cursor:pointer;font-weight:600}button:hover:enabled,select:hover{background:#eee9d7}button:disabled{opacity:.35;cursor:default}
++button,select{touch-action:manipulation;cursor:pointer;font-weight:600}button:hover:enabled,select:hover{background:#eee9d7}button:disabled{opacity:.35;cursor:default}
+ :focus-visible{outline:3px solid #d29945;outline-offset:2px}
+ svg{width:23px;height:23px;stroke:currentColor;stroke-width:1.7;fill:none;stroke-linecap:round;stroke-linejoin:round}
+-#title,#tools,#menu,#advanced,footer,#selection,#handles,#touch-actions{position:fixed;z-index:2}
++#title,#tools,#menu,#advanced,footer,#selection,#handles,#touch-actions,#rotation-panel{position:fixed;z-index:2}
+ #title{left:20px;top:18px;color:#354743;text-shadow:0 1px 3px #fff8;font-weight:650;letter-spacing:.12em;font-size:15px;pointer-events:none}
+ #title small{display:block;font-size:10px;letter-spacing:.24em;opacity:.7;margin-top:3px}
+ #tools{left:50%;bottom:23px;transform:translateX(-50%);display:flex;align-items:center;gap:5px;padding:7px;background:var(--paper);border:1px solid #d9d1ba;border-radius:17px;box-shadow:0 8px 22px #423a342b}
+ #tools .tool{display:grid;place-items:center;min-width:45px;height:45px;padding:5px;border:1px solid transparent;border-radius:11px;background:none}
+ #tools .tool[aria-pressed=true]{background:#dce3cf;border-color:#b7c2a2;color:#42573a}
+ #tools .tool:hover:enabled{background:#eee9d7}
+-#tools .tool svg{width:25px;height:25px}
++#tools .tool svg{width:25px;height:25px}#tools .tool[hidden]{display:none}#tools .label-tool{gap:0;grid-template-rows:24px 12px;min-width:45px}#tools .label-tool small{font-size:9px;white-space:nowrap;line-height:1}
+ .sep{width:1px;height:29px;background:var(--stroke);margin:0 3px}
+ #finish{display:flex;gap:6px;align-items:center}
+ #finish button{font-size:0;width:29px;height:29px;padding:3px;border:2px solid transparent;border-radius:50%;background:none}
+@@ -47,6 +47,35 @@ footer[data-level=error]{background:#ffdfce;color:#793e2f}footer:empty{display:n
+ #measure{position:absolute;transform:translate(-50%,-100%);background:#554c35ed;color:#fff9e5;padding:5px 10px;border-radius:8px;font-variant-numeric:tabular-nums;font-size:12px;white-space:nowrap;pointer-events:none}
+ #touch-actions{left:50%;bottom:164px;transform:translateX(-50%);display:flex;gap:9px;background:#fffbed;padding:6px;border-radius:15px;box-shadow:0 4px 18px #3335}#touch-actions[hidden]{display:none}#confirm-placement{color:#fff;background:#537340;border-color:#435e34;min-width:94px}#confirm-placement:disabled{opacity:.4}#touch-actions button{min-height:41px}
+ @media(max-width:560px){#title{left:10px;top:12px;font-size:12px}#title small{display:none}#menu{top:9px;right:9px}#menu summary,#advanced summary{padding:7px 10px}#advanced{left:8px;top:43px}#tools{padding:4px;bottom:13px;gap:2px}.sep{margin:0 1px}#tools .tool{min-width:37px;height:37px}#finish{gap:1px}#finish button{width:25px;height:25px}#selection{bottom:67px}footer{bottom:97px;width:max-content;max-width:95vw}.handle{width:33px;height:33px}}
++
++/* Named construction blueprints: compact, two-row dock with readable touch targets. */
++#tools{display:grid;gap:4px;padding:6px 9px;max-width:calc(100vw - 12px);bottom:13px}
++.tool-row{display:flex;gap:4px;align-items:center;justify-content:center}
++#catalog{display:flex;gap:3px;align-items:center}
++#tools .tool{display:flex;flex-direction:column;justify-content:center;gap:1px;min-width:47px;height:51px;padding:3px;font-size:11px;white-space:nowrap}
++#tools .tool svg{width:23px;height:23px}
++#finish{gap:4px;flex-wrap:nowrap}
++#finish button{display:flex;align-items:center;gap:4px;font-size:11px;width:auto;height:34px;min-width:42px;padding:3px 6px;border-radius:9px;white-space:nowrap}
++#finish i{width:16px;height:16px;flex:none}
++.row-label{font-size:11px;color:#625e50;white-space:nowrap}
++#selection{bottom:119px}footer{bottom:151px}#touch-actions{bottom:194px}
++#material-note{font-size:10px;color:#5d5d52;text-align:center}
++#material-note[hidden]{display:none}
++body:has(#material-note:not([hidden])) #selection{bottom:137px}body:has(#material-note:not([hidden])) footer{bottom:169px}body:has(#material-note:not([hidden])) #touch-actions{bottom:213px}
++@media(max-width:560px){#tools{padding:4px;gap:3px} .tool-row{gap:1px}#catalog{gap:1px}
++#tools .tool{min-width:42px;height:47px;font-size:10px;padding:2px}
++#tools .tool svg{width:21px;height:21px}#finish{gap:2px}#finish button{padding:2px 4px;min-width:39px;height:34px}#finish i{width:13px;height:13px}
++#selection{bottom:113px}footer{bottom:144px}#touch-actions{bottom:186px} }
++@media(max-width:340px){#tools .tool{min-width:39px;font-size:10px} #finish button{min-width:36px;padding:2px} }
++#rotation-panel{left:50%;bottom:223px;transform:translateX(-50%);display:grid;grid-template-columns:auto minmax(105px,180px) auto;gap:6px;align-items:center;background:#fffbed;padding:10px;border-radius:15px;border:1px solid var(--stroke);box-shadow:0 4px 18px #3335;width:max-content;max-width:96vw}#rotation-panel[hidden]{display:none}#rotation-panel .rotation-header,#rotation-panel .rotation-actions{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:8px}#rotation-panel input{width:100%;padding:0;accent-color:#687c58}#rotation-panel button{padding:6px 9px;min-height:34px}#rotation-apply{background:#537340;color:white;border-color:#435e34}
++#rotation-panel{bottom:257px}body:has(#material-note:not([hidden])) #rotation-panel{bottom:278px}
++#tools .label-tool{min-width:43px;height:34px;flex-direction:row;gap:3px;border:1px solid #d9d1ba;padding:3px 5px}#tools .label-tool svg{width:17px;height:17px}#tools .label-tool small{font-size:10px}
++#tools .tool[hidden]{display:none}
++#tools .utility-row{border-top:1px solid #e7dfc9;padding-top:3px;gap:5px}
++#selection{bottom:163px}footer{bottom:194px}#touch-actions{bottom:236px}#rotation-panel{bottom:294px}
++body:has(#material-note:not([hidden])) #selection{bottom:181px}body:has(#material-note:not([hidden])) footer{bottom:212px}body:has(#material-note:not([hidden])) #touch-actions{bottom:254px}body:has(#material-note:not([hidden])) #rotation-panel{bottom:312px}
++@media(max-width:560px){#selection{bottom:150px}footer{bottom:181px}#touch-actions{bottom:223px}#rotation-panel{bottom:280px}body:has(#material-note:not([hidden])) #selection{bottom:168px}body:has(#material-note:not([hidden])) footer{bottom:199px}body:has(#material-note:not([hidden])) #touch-actions{bottom:241px}body:has(#material-note:not([hidden])) #rotation-panel{bottom:298px}}
++@media(max-width:560px){#rotation-panel{top:96px;bottom:auto}body:has(#material-note:not([hidden])) #rotation-panel{top:96px;bottom:auto}}
+ </style>
+ <script type="importmap">{"imports":{"three":"../../web/vendor/three/build/three.module.min.js"}}</script>
+ </head>
+@@ -68,13 +97,17 @@ footer[data-level=error]{background:#ffdfce;color:#793e2f}footer:empty{display:n
+ </div>
+ <div id="selection"></div>
+ <div id="tools" role="toolbar" aria-label="建造工具">
+-<button id="select-mode" class="tool" aria-pressed="true" title="选择与调整" aria-label="选择与调整"><svg viewBox="0 0 24 24"><path d="m5 4 13 10-7 1-3 6Z"/></svg></button>
+-<button id="add" class="tool" aria-pressed="false" title="放置墙板" aria-label="放置墙板"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 12h16M12 5v7M9 12v7"/></svg></button>
+-<div class="sep"></div><div id="finish" aria-label="材质色板"></div><div class="sep"></div>
+-<button id="undo" class="tool" disabled title="撤销" aria-label="撤销"><svg viewBox="0 0 24 24"><path d="m9 5-5 5 5 5M4 10h10a6 6 0 0 1 6 6v2"/></svg></button>
++<div class="tool-row" aria-label="构件类型">
++<button id="select-mode" class="tool" aria-pressed="true" title="选择与调整" aria-label="选择与调整"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 4 13 10-7 1-3 6Z"/></svg><span>选择</span></button>
++<div class="sep"></div><div id="catalog" role="group" aria-label="建造构件"></div>
++<div class="sep"></div><button id="undo" class="tool" disabled title="撤销" aria-label="撤销"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5-5 5 5 5M4 10h10a6 6 0 0 1 6 6v2"/></svg><span>撤销</span></button>
++</div>
++<div class="tool-row"><span class="row-label">材质</span><div id="finish" role="group" aria-label="构件材质"></div></div>
++<div class="tool-row utility-row"><button id="rotate" class="tool label-tool" aria-pressed="false" title="旋转构件" aria-label="旋转构件"><svg viewBox="0 0 24 24"><path d="M5 11a7 7 0 1 1 2 6M3 6v5h5M11 12h4v4h-4z"/></svg><small>转构件</small></button><button id="camera-tool" hidden class="tool label-tool" aria-pressed="false" title="转动视角" aria-label="转动视角"><svg viewBox="0 0 24 24"><path d="M3 7h4l2-2h6l2 2h4v12H3z"/><circle cx="12" cy="13" r="4"/></svg><small>转视角</small></button></div>
++<div id="material-note" hidden>玻璃：当前仅表面效果，不透视</div>
+ </div>
+ <div id="touch-actions" hidden><button id="cancel-placement">取消</button><button id="confirm-placement" disabled>✓ 建造</button></div>
+-<footer role="status" aria-live="polite">正在生成街景…</footer>
++<div id="rotation-panel" hidden><div class="rotation-header"><strong>构件旋转</strong><output id="angle-readout">0°</output></div><button id="rotate-minus" aria-label="向左旋转15度">−15°</button><input id="rotation-angle" type="range" min="-180" max="180" step="1" value="0" aria-label="旋转角度"><button id="rotate-plus" aria-label="向右旋转15度">+15°</button><div class="rotation-actions"><button id="rotation-cancel">取消</button><button id="rotation-apply">应用旋转</button></div></div><footer role="status" aria-live="polite">正在生成街景…</footer>
+ <script type="module" src="./app.mjs"></script>
+ </body>
+ </html>
