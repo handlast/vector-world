@@ -1,0 +1,568 @@
+diff --git b/web/tests/tw-city-lookdev.test.mjs a/web/tests/tw-city-lookdev.test.mjs
+deleted file mode 100644
+index 1cb421ca0b0850cf9d0ee10bc6d1884cc335a891..0000000000000000000000000000000000000000
+--- b/web/tests/tw-city-lookdev.test.mjs
++++ /dev/null
+@@ -1,155 +0,0 @@
+-import test from 'node:test';
+-import assert from 'node:assert/strict';
+-import { registerHooks } from 'node:module';
+-import { createHash } from 'node:crypto';
+-import { parseOff } from '../tw-buildings/city/flags.mjs';
+-import { CITY_PRESETS } from '../tw-buildings/city/light.mjs';
+-import { previewKeys, previewPreset, definePreset } from '../tw-buildings/city/preview.mjs';
+-
+-registerHooks({ resolve(s, c, next) {
+-  return s === 'three' ? { url: new URL('../vendor/three/build/three.module.min.js', import.meta.url).href, shortCircuit: true } : next(s, c);
+-} });
+-const { createCity } = await import('../tw-buildings/city/render.mjs');
+-const { applyPresetAtomic } = await import('../tw-buildings/city/preset-tx.mjs');
+-const { bakeDistrictSunDepth } = await import('../tw-buildings/city/volumes.mjs');
+-const { DataTexture, Vector3 } = await import('three');
+-
+-const A = 'neutral_clear_day', B = 'warm_oblique_dusk';
+-const options = { count: 1, seed: 11, on: parseOff(''), shadowSize: 128, lightFieldSize: 16 };
+-const hash = data => createHash('sha256').update(data).digest('hex');
+-const shadow = c => hash(c.uniforms.uShadow.value.image.data);
+-
+-for (const [key, exposure, fog, night] of [
+-  ['night', 1.08, .0052, 1], ['day', 1.02, .0022, 0], ['dusk', 1.04, .0034, .52],
+-  [A, 1, .0018, 0], [B, 1.02, .0028, .52],
+-]) test('createCity and material uniforms: ' + key, t => {
+-  const c = createCity(key === 'night' ? options : { ...options, presetKey: key });
+-  t.after(() => c.dispose());
+-  const u = c.uniforms, p = previewPreset(key);
+-  assert.equal(c.state.preset, key);
+-  assert.equal(u.uExposure.value, exposure);
+-  assert.equal(u.uFogDen.value, fog);
+-  assert.equal(u.uNight.value, night);
+-  assert.equal(u.uSharedSky.value, +(key === A || key === B));
+-  for (const child of c.group.children) assert.equal(child.material.uniforms, u);
+-  for (const k of ['SunDir', 'SunCol', 'SkyCol', 'HorCol', 'GndCol', 'FogCol', 'UrbanGlow']) {
+-    assert.ok(u['u' + k].value instanceof Vector3);
+-    assert.deepEqual(u['u' + k].value.toArray(), p[k[0].toLowerCase() + k.slice(1)]);
+-  }
+-  assert.ok(u.uShadow.value instanceof DataTexture);
+-  assert.equal(u.uShadow.value, c.state.sun.tex);
+-  assert.ok(c.state.sun.L.distanceTo(u.uSunDir.value) < 1e-12);
+-  assert.ok(u.uShadow.value.image.data.some(x => x > 0));
+-  assert.deepEqual(u.uShU.value, c.state.sun.U);
+-  assert.deepEqual(u.uShV.value, c.state.sun.V);
+-});
+-
+-test('A/B/A on the same city restores depth bytes and keeps geometry and material identities', () => {
+-  const c = createCity({ ...options, presetKey: A, count: 30, seed: 23 });
+-  const meshes = c.group.children.map(m => [m, m.material, m.geometry]);
+-  const initial = shadow(c), u = c.uniforms, dir = u.uSunDir.value;
+-  const ao = u.uAO.value, lights = u.uLightField.value;
+-  let disposed = 0;
+-  try {
+-    for (const key of [B, A, 'night']) {
+-      const old = u.uShadow.value;
+-      old.addEventListener('dispose', () => disposed++);
+-      assert.ok(c.setPreset(key).committed);
+-      assert.notEqual(old, u.uShadow.value);
+-      assert.equal(u.uSunDir.value, dir);
+-      assert.deepEqual(dir.toArray(), previewPreset(key).sunDir);
+-      assert.equal(u.uSharedSky.value, +(key !== 'night'));
+-      assert.equal(shadow(c) === initial, key === A);
+-      assert.equal(u.uAO.value, ao);
+-      assert.equal(u.uLightField.value, lights);
+-      for (const [m, material, geometry] of meshes) {
+-        assert.equal(m.material, material);
+-        assert.equal(m.geometry, geometry);
+-      }
+-    }
+-    assert.equal(disposed, 3);
+-    u.uShadow.value.addEventListener('dispose', () => disposed++);
+-  } finally { c.dispose(); }
+-  assert.equal(disposed, 4);
+-});
+-
+-test('unknown, prototype, empty and coercible keys fail without changing the city', t => {
+-  const c = createCity({ ...options, presetKey: A });
+-  t.after(() => c.dispose());
+-  const old = c.state.sun;
+-  for (const key of ['foggy', '__proto__', 'constructor', 'toString', '', null, ['day'], { toString: () => A }]) {
+-    assert.throws(() => createCity({ ...options, presetKey: key }), /INVALID_PRESET_KEY/);
+-    assert.throws(() => c.setPreset(key), /INVALID_PRESET_KEY/);
+-    assert.equal(c.state.sun, old);
+-    assert.equal(c.state.preset, A);
+-    assert.equal(c.state.bakes.shadow_ms.length, 1);
+-  }
+-});
+-
+-test('frozen, disjoint vectors including inherited day and dusk colours', () => {
+-  assert.deepEqual(Object.keys(CITY_PRESETS), ['day', 'dusk', 'night']);
+-  assert.deepEqual(previewKeys, ['night', 'dusk', 'day', A, B]);
+-  for (const key of previewKeys) {
+-    const parent = CITY_PRESETS[key === A ? 'day' : key === B ? 'dusk' : key];
+-    for (const [field, v] of Object.entries(previewPreset(key))) if (Array.isArray(v)) {
+-      assert.notEqual(v, parent[field]);
+-      assert.throws(() => { v[0] = 99; }, TypeError);
+-    }
+-  }
+-});
+-
+-test('reject invalid preset authoring inputs at publication', () => {
+-  for (const bad of [
+-    { exposure: 0 }, { exposure: NaN }, { ambI: Infinity }, { fogDen: -.01 },
+-    { skyCol: undefined }, { fogCol: [0, 0] }, { gndCol: [0, , 0] },
+-    { sunCol: [-1, 1, 2] }, { horCol: [1, NaN, 1] }, { skyCol: [2, 1, 1] },
+-    { sunDir: [0, 1, 0] }, { sunDir: [0, 0, 1] }, { sunDir: [0, -.6, .8] }, { sunDir: [2, .5, 0] },
+-  ]) assert.throws(() => definePreset({ ...CITY_PRESETS.day, ...bad }), RangeError);
+-  assert.throws(() => definePreset(Object.create(CITY_PRESETS.day)), RangeError);
+-  assert.throws(() => definePreset({ ambI: .8, fogDen: .002, exposure: 0 }), RangeError);
+-});
+-
+-test('failed bake, malformed payload and commit failure keep the live light and release candidates', t => {
+-  const c = createCity({ ...options, presetKey: A }), u = c.uniforms, old = c.state.sun;
+-  t.after(() => c.dispose());
+-  let releases = 0, lost = 0;
+-  old.tex.addEventListener('dispose', () => lost++);
+-  function bake(occ, dir) {
+-    const sun = bakeDistrictSunDepth(occ, dir, 64);
+-    sun.tex.addEventListener('dispose', () => releases++);
+-    return sun;
+-  }
+-  function fails(bakeShadowFn, expected) {
+-    assert.throws(() => applyPresetAtomic(c, B, { bakeShadowFn }), expected);
+-    assert.equal(c.state.preset, A);
+-    assert.equal(c.state.sun, old);
+-    assert.equal(u.uShadow.value, old.tex);
+-    assert.equal(u.uExposure.value, 1);
+-    assert.deepEqual(u.uSunDir.value.toArray(), previewPreset(A).sunDir);
+-    assert.equal(c.state.bakes.shadow_ms.length, 1);
+-    assert.equal(lost, 0);
+-  }
+-  fails(() => { throw new Error('failed bake'); }, /failed bake/);
+-  fails(() => null, /INVALID_SHADOW/);
+-  fails((...args) => ({ ...bake(...args), U: null }), /INVALID_SHADOW/);
+-  fails((...args) => ({ ...bake(...args), texelWorld: NaN }), /INVALID_SHADOW/);
+-  fails(() => ({ ...old, texelWorld: 0 }), /INVALID_SHADOW/);
+-  assert.equal(releases, 2);
+-  Object.freeze(c.state.bakes.shadow_ms);
+-  fails(bake, TypeError);
+-  assert.equal(releases, 3);
+-});
+-
+-test('throwing retired texture listener is separate from commit', t => {
+-  const c = createCity(options), old = c.state.sun.tex;
+-  t.after(() => c.dispose());
+-  let disposed = 0;
+-  old.addEventListener('dispose', () => { disposed++; throw new Error('retired'); });
+-  const r = c.setPreset(B);
+-  assert.ok(r.committed && !r.rolledBack);
+-  assert.equal(r.cleanupError.message, 'retired');
+-  assert.equal(disposed, 1);
+-  assert.equal(c.state.preset, B);
+-  assert.notEqual(c.uniforms.uShadow.value, old);
+-  assert.equal(c.uniforms.uExposure.value, 1.02);
+-});
+diff --git b/web/tw-buildings/city/README.md a/web/tw-buildings/city/README.md
+index 70ff55254d9ae32f7afbb47803f4752560ad8b59..c3fc45000c6be3d00995927b9736c29640660200 100644
+--- b/web/tw-buildings/city/README.md
++++ a/web/tw-buildings/city/README.md
+@@ -21,7 +21,7 @@ Open `http://127.0.0.1:8901/tw-buildings/city/`.
+ | :--- | :--- | :--- |
+ | `count` | `1`..`30` | Active building count from the unified 30-lot plan (default: `30`) |
+ | `seed` | Safe integer | Deterministic district & building grammar seed (default: `11`) |
+-| `preset` | `night` \| `dusk` \| `day` \| `neutral_clear_day` \| `warm_oblique_dusk` | Time-of-day lighting preset (default: `night`) |
++| `preset` | `night` \| `dusk` \| `day` | Time-of-day lighting preset (default: `night`) |
+ | `cam` | `hero` \| `avenue` \| `aerial` \| `corner` \| `closeup_office` \| `closeup_mansion` \| `closeup_shop` \| `rooftop` | Named inspection camera preset |
+ | `off` | Comma-separated flag keys | Disable specific features (e.g. `?off=shadow,ao,lights`) |
+ | `animate` | `0` \| `1` | Toggle continuous animation loop (default: `1`) |
+@@ -49,16 +49,3 @@ node --test web/tests/tw-form.test.mjs web/tests/tw-finish.test.mjs web/tests/tw
+ - The reported GPU interval is a rendering timer-query result, if supported. An unavailable or disjoint query is not a usable sample. Warm-up queries are discarded before measuring.
+ - `first_render_cpu_wall_ms` measures JavaScript-side first-draw wall time (camera/LOD update, renderer submission, and any synchronous driver work). It does not wait for GPU completion. `cold_total_ms` combines this with scene build/rebuild wall time, which may include disposing the prior scene and may reuse a shader already compiled in the same browser context. If a benchmark only switches lights or camera, the cold fields still describe the last build.
+ - Upload counters report bytes submitted through wrapped WebGL calls, not VRAM use. Resource lifecycle counts only count the tracked live GL/Three.js objects, not driver memory or proof of no JS heap leaks. The script records the reported renderer and runs Edge headless with vsync disabled; the measurements are not desktop gameplay FPS.
+-
+-### LOOKDEV-1 · static preview only
+-
+-Use the time menu or open [中性晴日](./?seed=11&count=30&cam=avenue&preset=neutral_clear_day&t=2.5)
+-and [温暖斜阳](./?seed=11&count=30&cam=avenue&preset=warm_oblique_dusk&t=2.5).
+-Both use the visible sky gradient for analytic environment reflections. Reflected
+-buildings and glass transmission are outside this approximation. The three stock
+-choices retain their original lighting. Omit preset for night. Unknown keys fail.
+-
+-`createCity({ presetKey, on: parseOff('') })` and `city.setPreset(key)` use the same
+-keys. A failed shadow bake throws before switching. On success check
+-`result.committed` and any `result.cleanupError` separately. The latter concerns
+-the retired texture only. Use `city.dispose()` when finished.
+diff --git b/web/tw-buildings/city/app.mjs a/web/tw-buildings/city/app.mjs
+index 91610e0919cf15e282b817bea24a85a26ee39037..9a57f45167c5f50c7582b54a648889c985d8b249 100644
+--- b/web/tw-buildings/city/app.mjs
++++ a/web/tw-buildings/city/app.mjs
+@@ -6,7 +6,7 @@ import { UploadMeter } from '../finish/perf.mjs';
+ import { CityFramePerf } from './perf.mjs';
+ import { sha256Hex } from '../finish/rng.mjs';
+ import { FEATURES, parseOff, flagString, parseDistrictParams } from './flags.mjs';
+-import { previewKeys, previewPreset } from './preview.mjs';
++import { CITY_PRESETS, CITY_PRESET_KEYS } from './light.mjs';
+ import { checkDistrictArt } from './district.mjs';
+ import { createCity } from './render.mjs';
+ 
+@@ -70,8 +70,6 @@ async function start() {
+   const { count: initCount, seed: initSeed } = parseDistrictParams(params);
+   const art = params.get('art') ?? 'stock';
+   checkDistrictArt(art, initSeed, initCount);
+-  const initPreset = params.get('preset') ?? 'night';
+-  previewPreset(initPreset);
+   const canvas = document.querySelector('canvas');
+   const gpu = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+   gpu.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+@@ -82,6 +80,7 @@ async function start() {
+   orb.enableDamping = false;
+   const perf = new CityFramePerf(gpu);
+ 
++  const initPreset = CITY_PRESET_KEYS.includes(params.get('preset')) ? params.get('preset') : 'night';
+   const initCam = Object.hasOwn(CAM_PRESETS, params.get('cam')) ? params.get('cam') : 'hero';
+ 
+   const S = {
+@@ -105,7 +104,7 @@ async function start() {
+   const countSel = el('count'), presetSel = el('preset'), camSel = el('cam');
+   if (![1, 10, 30].includes(S.count)) countSel.add(new Option(`${S.count} 栋`, String(S.count)));
+   countSel.value = String(S.count);
+-  for (const k of previewKeys) presetSel.add(new Option(previewPreset(k).label, k));
++  for (const k of CITY_PRESET_KEYS) presetSel.add(new Option(CITY_PRESETS[k].label, k));
+   presetSel.value = S.preset;
+   camSel.value = S.camName;
+ 
+@@ -235,17 +234,7 @@ async function start() {
+ 
+   // ---- UI handlers ----
+   countSel.onchange = () => { S.count = Number(countSel.value); buildCity(); };
+-  function changePreset(key) {
+-    const result = city.setPreset(key);
+-    S.preset = presetSel.value = key;
+-    dirty = true;
+-    updateStatus();
+-    if (result.cleanupError) console.warn('旧影图清理异常', result.cleanupError);
+-  }
+-  presetSel.onchange = () => {
+-    try { changePreset(presetSel.value); }
+-    catch (error) { presetSel.value = S.preset; say(error.message); }
+-  };
++  presetSel.onchange = () => { S.preset = presetSel.value; city?.setPreset(S.preset); dirty = true; updateStatus(); };
+   camSel.onchange = () => { setCam(camSel.value); };
+   el('seedBtn').onclick = () => { S.seed = (S.seed + 12) >>> 0; buildCity(); };
+   el('reset').onclick = () => { setCam('hero'); };
+@@ -380,8 +369,6 @@ async function start() {
+       frozenT: S.frozenT,
+     }),
+     async set(o = {}) {
+-      const hasPreset = Object.hasOwn(o, 'preset');
+-      if (hasPreset) previewPreset(o.preset);
+       const nextArt = o.art === undefined ? S.art : o.art;
+       checkDistrictArt(nextArt, o.seed === undefined ? S.seed : o.seed, o.count === undefined ? S.count : o.count);
+       let needRebuild = nextArt !== S.art;
+@@ -398,17 +385,16 @@ async function start() {
+         needRebuild = true;
+       }
+       if (o.seed !== undefined && o.seed !== S.seed) { S.seed = o.seed; needRebuild = true; }
++      if (o.preset && o.preset !== S.preset) { S.preset = o.preset; presetSel.value = S.preset; }
+       if (o.off !== undefined) {
+         for (const k of Object.keys(S.on)) S.on[k] = true;
+         for (const k of o.off) S.on[k] = false;
+         featBox.querySelectorAll('input').forEach(c => c.checked = S.on[c.dataset.k]);
+       }
+       if (o.cam) setCam(o.cam);
+-      if (needRebuild) {
+-        if (hasPreset) S.preset = presetSel.value = o.preset;
+-        buildCity();
+-      } else {
+-        if (hasPreset) changePreset(o.preset);
++      if (needRebuild) buildCity();
++      else {
++        if (o.preset) city?.setPreset(S.preset);
+         if (o.off !== undefined) applyFlags();
+       }
+       dirty = true;
+diff --git b/web/tw-buildings/city/preset-tx.mjs a/web/tw-buildings/city/preset-tx.mjs
+deleted file mode 100644
+index fc2e9de918f51e7bd9d7cbf5d887f1d6895e1305..0000000000000000000000000000000000000000
+--- b/web/tw-buildings/city/preset-tx.mjs
++++ /dev/null
+@@ -1,75 +0,0 @@
+-// VW-609 R3, adapted to the shared preview uniforms. Stage the bake before publishing
+-// any light values. A dispose listener may throw after the new state is already live.
+-import { DataTexture, Vector3, FloatType, RedFormat } from 'three';
+-import { bakeDistrictSunDepth } from './volumes.mjs';
+-import { previewPreset } from './preview.mjs';
+-
+-export function applyPresetAtomic({ state, uniforms, buildings }, key, {
+-  occluders, shadowSize = 1024, bakeShadowFn = bakeDistrictSunDepth,
+-} = {}) {
+-  const p = previewPreset(key);
+-  const old = state.sun, previousKey = state.preset;
+-  const times = state.bakes.shadow_ms, length = times.length;
+-  let sun;
+-  try {
+-    sun = bakeShadowFn(occluders ?? buildings.flatMap(b => b.occluders), p.sunDir, shadowSize);
+-    const image = sun?.tex?.image;
+-    if (!(sun?.tex instanceof DataTexture) || sun.tex.type !== FloatType ||
+-        sun.tex.format !== RedFormat || typeof sun.tex.dispose !== 'function' || !(image?.data instanceof Float32Array) ||
+-        !Number.isInteger(sun.S) || sun.S <= 0 || image.width !== sun.S || image.height !== sun.S ||
+-        image.data.length !== sun.S ** 2 || sun.bytes !== image.data.byteLength ||
+-        ![sun.U, sun.V, sun.min, sun.scale].every(v => v instanceof Vector3 && v.toArray().every(Number.isFinite)) ||
+-        !Number.isFinite(sun.texelWorld) || sun.texelWorld <= 0 || !Number.isFinite(sun.ms) || sun.ms < 0)
+-      throw new TypeError('INVALID_SHADOW_BAKE_RESULT');
+-
+-    const values = {
+-      uSunDir: p.sunDir, uSunCol: p.sunCol, uSkyCol: p.skyCol, uHorCol: p.horCol,
+-      uGndCol: p.gndCol, uFogCol: p.fogCol, uUrbanGlow: p.urbanGlow, uFogDen: p.fogDen,
+-      uExposure: p.exposure, uNight: p.night, uAmbI: p.ambI, uLampOn: p.lampOn,
+-      uSignOn: p.signOn, uWetness: p.wetness, uMoon: p.moon, uSharedSky: p.sharedSky ? 1 : 0,
+-      uShadow: sun.tex, uShU: sun.U, uShV: sun.V, uShMin: sun.min, uShScale: sun.scale,
+-      uShTexel: sun.texelWorld,
+-    };
+-    const previous = [];
+-    try {
+-      for (const [name, next] of Object.entries(values)) {
+-        const u = uniforms[name];
+-        if (u.value?.isVector3) {
+-          const vector = u.value, saved = vector.clone();
+-          previous.push(() => vector.set(saved.x, saved.y, saved.z));
+-          if (Array.isArray(next)) vector.fromArray(next);
+-          else vector.copy(next);
+-        } else {
+-          const saved = u.value;
+-          u.value = next;
+-          previous.push(() => { u.value = saved; });
+-        }
+-      }
+-      times.push(Math.round(sun.ms * 100) / 100);
+-      state.sun = sun;
+-      state.preset = key;
+-    } catch (error) {
+-      for (const restore of previous.reverse()) restore();
+-      state.sun = old;
+-      state.preset = previousKey;
+-      if (times.length !== length) times.length = length;
+-      throw error;
+-    }
+-  } catch (error) {
+-    error.rolledBack = true;
+-    error.candidateDisposed = false;
+-    if (sun?.tex && sun.tex !== old?.tex) {
+-      try { sun.tex.dispose(); error.candidateDisposed = true; }
+-      catch (cleanupError) { error.cleanupError = cleanupError; }
+-    }
+-    throw error;
+-  }
+-
+-  const replacedOldTexture = Boolean(old && old.tex !== sun.tex);
+-  const result = { ok: true, committed: true, rolledBack: false, preset: key, replacedOldTexture };
+-  if (replacedOldTexture) {
+-    try { old.tex.dispose(); }
+-    catch (error) { result.cleanupError = error; }
+-  }
+-  return result;
+-}
+diff --git b/web/tw-buildings/city/preview.mjs a/web/tw-buildings/city/preview.mjs
+deleted file mode 100644
+index 74a061fee28a0a0495788cb7f4a6263d2921821b..0000000000000000000000000000000000000000
+--- b/web/tw-buildings/city/preview.mjs
++++ /dev/null
+@@ -1,50 +0,0 @@
+-// Static preview only. Keep CITY_PRESETS and its production consumers on the three stock keys.
+-import { CITY_PRESETS, CITY_PRESET_KEYS } from './light.mjs';
+-
+-// Validate once when publishing an immutable preset. Linear sunlight can exceed 1.
+-export function definePreset(input) {
+-  const p = { __proto__: null, ...input };
+-  const inRange = (x, lo, hi) => Number.isFinite(x) && x >= lo && x <= hi;
+-  for (const k of ['sunDir', 'sunCol', 'skyCol', 'horCol', 'gndCol', 'fogCol', 'urbanGlow']) {
+-    const v = p[k];
+-    const [lo, hi] = k === 'sunDir' ? [-1, 1] : [0, k === 'sunCol' ? 4 : 1];
+-    if (!Array.isArray(v) || v.length !== 3 || ![0, 1, 2].every(i => Object.hasOwn(v, i) && inRange(v[i], lo, hi)))
+-      throw new RangeError('Invalid lighting vector ' + k);
+-    p[k] = Object.freeze([v[0], v[1], v[2]]);
+-  }
+-  // The light-space basis crosses the direction with world up.
+-  if (Math.abs(Math.hypot(...p.sunDir) - 1) > 1e-6 || p.sunDir[1] <= 0 || p.sunDir[1] >= 1 ||
+-      Math.hypot(p.sunDir[0], p.sunDir[2]) < 1e-6)
+-    throw new RangeError('Invalid sun elevation');
+-  if (!inRange(p.exposure, 0, 2.5) || p.exposure === 0 || !inRange(p.ambI, .2, 2) ||
+-      !inRange(p.fogDen, 0, .02) || !['night', 'lampOn', 'signOn', 'wetness', 'moon'].every(k => inRange(p[k], 0, 1)))
+-    throw new RangeError('Invalid lighting scalar');
+-  return Object.freeze(p);
+-}
+-
+-// VW-632/291. Retain the parent fog colour, window occupancy and lamp/sign response.
+-const norm = v => {
+-  const length = Math.hypot(...v);
+-  return v.map(x => x / length);
+-};
+-const presets = Object.freeze({
+-  ...Object.fromEntries(CITY_PRESET_KEYS.map(k => [k, definePreset(CITY_PRESETS[k])])),
+-  neutral_clear_day: definePreset({
+-    ...CITY_PRESETS.day, label: '中性晴日', sharedSky: true,
+-    sunDir: norm([.56, .70, .44]), sunCol: [2, 1.92, 1.76],
+-    skyCol: [.24, .46, .82], horCol: [.60, .73, .86], gndCol: [.20, .21, .22],
+-    ambI: .88, fogDen: .0018, exposure: 1,
+-  }),
+-  warm_oblique_dusk: definePreset({
+-    ...CITY_PRESETS.dusk, label: '温暖斜阳', sharedSky: true,
+-    sunDir: norm([.82, .28, .50]), sunCol: [2.35, 1.28, .62],
+-    skyCol: [.14, .22, .46], horCol: [.78, .44, .30], gndCol: [.18, .14, .16],
+-    ambI: .84, fogDen: .0028, exposure: 1.02,
+-  }),
+-});
+-
+-export const previewKeys = Object.freeze(Object.keys(presets));
+-export function previewPreset(key) {
+-  if (typeof key !== 'string' || !Object.hasOwn(presets, key)) throw new RangeError('INVALID_PRESET_KEY');
+-  return presets[key];
+-}
+diff --git b/web/tw-buildings/city/render.mjs a/web/tw-buildings/city/render.mjs
+index 6013a722828922aea1ad20fcf2a15cd32c3d6923..2d13e13876323804317495e1669189afb627b18c 100644
+--- b/web/tw-buildings/city/render.mjs
++++ a/web/tw-buildings/city/render.mjs
+@@ -12,9 +12,8 @@ import { planDistrict } from './district.mjs';
+ import { generateBuilding } from './grammar.mjs';
+ import { buildStreetscape } from './streetscape.mjs';
+ import { bakeSector, buildInstancedPropGeometry, PROP_TEMPLATES } from './bake.mjs';
+-import { bakeDistrictAO, bakeUrbanLightField, selectLocalLights, MAX_CITY_LOCAL_LIGHTS } from './volumes.mjs';
+-import { previewPreset } from './preview.mjs';
+-import { applyPresetAtomic } from './preset-tx.mjs';
++import { bakeDistrictSunDepth, bakeDistrictAO, bakeUrbanLightField, selectLocalLights, MAX_CITY_LOCAL_LIGHTS } from './volumes.mjs';
++import { CITY_PRESETS } from './light.mjs';
+ import { CITY_VS, CITY_INST_VS, CITY_FS, CANOPY_VS, CANOPY_FS, CITY_SKY_VS, CITY_SKY_FS } from './shaders.mjs';
+ 
+ function buildCanopyGeometry(canopies) {
+@@ -42,7 +41,6 @@ function buildCanopyGeometry(canopies) {
+ }
+ 
+ export function createCity({ seed = 11, count = 30, art = 'stock', on, presetKey = 'night', shadowSize = 1024, aoCell = 1.6, lightFieldSize = 128 } = {}) {
+-  previewPreset(presetKey); // Reject before allocating any city resources.
+   const tStart = performance.now();
+   const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+   const V4 = (x = 0, y = 0, z = 0, w = 0) => new THREE.Vector4(x, y, z, w);
+@@ -114,7 +112,6 @@ export function createCity({ seed = 11, count = 30, art = 'stock', on, presetKey
+     uCam: { value: V3() }, uTime: { value: 0 },
+     uSunDir: { value: V3(0, 1, 0) }, uSunCol: { value: V3() }, uSkyCol: { value: V3() }, uHorCol: { value: V3() },
+     uGndCol: { value: V3() }, uFogCol: { value: V3() }, uUrbanGlow: { value: V3() },
+-    uSharedSky: { value: 0 },
+     uFogDen: { value: 0 }, uExposure: { value: 1 }, uNight: { value: 1 }, uAmbI: { value: 1 },
+     uLampOn: { value: 1 }, uSignOn: { value: 1 }, uWetness: { value: 0.4 }, uMoon: { value: 1 },
+     uFa: { value: V4(1, 1, 1, 1) }, uFb: { value: V4(1, 1, 1, 1) }, uFc: { value: V4(1, 1, 1, 0) },
+@@ -212,6 +209,20 @@ export function createCity({ seed = 11, count = 30, art = 'stock', on, presetKey
+     },
+   };
+ 
++  function rebakeShadow() {
++    const P = CITY_PRESETS[S.preset];
++    const old = S.sun;
++    S.sun = bakeDistrictSunDepth(occluders, P.sunDir, shadowSize);
++    old?.tex.dispose();
++    U.uShadow.value = S.sun.tex;
++    U.uShU.value.copy(S.sun.U);
++    U.uShV.value.copy(S.sun.V);
++    U.uShMin.value.copy(S.sun.min);
++    U.uShScale.value.copy(S.sun.scale);
++    U.uShTexel.value = S.sun.texelWorld;
++    S.bakes.shadow_ms.push(Math.round(S.sun.ms * 100) / 100);
++  }
++
+   function applyBlockIndices() {
+     for (const bb of blockBatches) {
+       const showDetail = S.on.geo && (!S.on.lod || !bb.lodFar);
+@@ -221,7 +232,24 @@ export function createCity({ seed = 11, count = 30, art = 'stock', on, presetKey
+   }
+ 
+   function setPreset(key) {
+-    return applyPresetAtomic({ state: S, uniforms: U, buildings }, key, { occluders, shadowSize });
++    const P = CITY_PRESETS[key] ?? CITY_PRESETS.night;
++    S.preset = CITY_PRESETS[key] ? key : 'night';
++    U.uSunDir.value.set(...P.sunDir);
++    U.uSunCol.value.set(...P.sunCol);
++    U.uSkyCol.value.set(...P.skyCol);
++    U.uHorCol.value.set(...P.horCol);
++    U.uGndCol.value.set(...P.gndCol);
++    U.uFogCol.value.set(...P.fogCol);
++    U.uUrbanGlow.value.set(...P.urbanGlow);
++    U.uFogDen.value = P.fogDen;
++    U.uExposure.value = P.exposure;
++    U.uNight.value = P.night;
++    U.uAmbI.value = P.ambI;
++    U.uLampOn.value = P.lampOn;
++    U.uSignOn.value = P.signOn;
++    U.uWetness.value = P.wetness;
++    U.uMoon.value = P.moon;
++    rebakeShadow();
+   }
+ 
+   function setFlags(next) {
+@@ -262,8 +290,7 @@ export function createCity({ seed = 11, count = 30, art = 'stock', on, presetKey
+   }
+ 
+   setFlags(on);
+-  try { setPreset(presetKey); }
+-  catch (error) { dispose(); throw error; }
++  setPreset(presetKey);
+   S.bakes.total_build_ms = Math.round((performance.now() - tStart) * 100) / 100;
+ 
+   function pickMember(raycaster) {
+diff --git b/web/tw-buildings/city/shaders.mjs a/web/tw-buildings/city/shaders.mjs
+index c237b813e113b42852413c55a17f985db0e6fd1a..b68317701aedfbd6e87749d090e3ba51a9d30751 100644
+--- b/web/tw-buildings/city/shaders.mjs
++++ a/web/tw-buildings/city/shaders.mjs
+@@ -5,7 +5,6 @@ import { NOISE, SKY_VS } from '../finish/shaders.mjs';
+ export const CITY_UNIFORMS = /* glsl */`
+ uniform vec3 uCam; uniform float uTime;
+ uniform vec3 uSunDir,uSunCol,uSkyCol,uHorCol,uGndCol,uFogCol,uUrbanGlow;
+-uniform float uSharedSky;
+ uniform float uFogDen,uExposure,uNight,uAmbI,uLampOn,uSignOn,uWetness,uMoon;
+ uniform vec4 uFa; // x mat, y detail, z lod, w sun
+ uniform vec4 uFb; // x shadow, y ao, z lights, w interior
+@@ -16,19 +15,7 @@ uniform sampler2D uLightField; uniform vec4 uLFRect;
+ uniform float uLCount; uniform vec4 uLP[16]; uniform vec4 uLC[16];
+ `;
+ 
+-// One base gradient for visible sky and reflected rays in the two preview looks.
+-// Clouds and the sun disc stay in the background, with a broad glint in reflections.
+-const SKY_BASE = /* glsl */`
+-vec3 skyBase(float y){
+- vec3 c=mix(uHorCol,uSkyCol,pow(clamp(y,0.,1.),.48));
+- float ground=uSharedSky>.5?smoothstep(0.,.35,-y):smoothstep(0.,-.35,y);
+- if(y<0.)c=mix(uHorCol,uGndCol*.85+uSkyCol*.25,ground);
+- float glow=exp(-abs(y)*5.2)*uNight;
+- return c+uUrbanGlow*glow*1.35;}
+-`;
+-
+ const CITY_LIGHTING = /* glsl */`
+-${SKY_BASE}
+ struct S{vec3 alb;float rough;float spec;float h;float ao;vec3 emis;float metal;};
+ float fbmL(vec2 p,float f0,float fp,int octs){
+  float s=0.,a=.5,f=f0;
+@@ -41,10 +28,6 @@ vec3 bumpN(vec3 n,vec3 p,float h){
+  vec3 r1=cross(dpdy,n),r2=cross(n,dpdx);float det=dot(dpdx,r1);
+  vec3 g=sign(det)*(dhx*r1+dhy*r2);return normalize(abs(det)*n-g);}
+ vec3 skyEnv(vec3 d){
+- if(uSharedSky>.5){
+-  float y=clamp(d.y,-1.,1.);
+-  return skyBase(y)+uSunCol*pow(clamp(dot(d,uSunDir),0.,1.),48.)*.14;
+- }
+  float t=clamp(d.y*.5+.5,0.,1.);
+  vec3 c=mix(uHorCol,uSkyCol,smoothstep(.5,.95,t));
+  c=mix(uGndCol*.85,c,smoothstep(.38,.52,t));
+@@ -430,11 +413,16 @@ export const CITY_SKY_FS = /* glsl */`
+ precision highp float;
+ varying vec2 vNdc;
+ uniform vec3 uCamR,uCamU,uCamF;uniform vec2 uTan;
+-${CITY_UNIFORMS}${NOISE}${SKY_BASE}
++${CITY_UNIFORMS}${NOISE}
+ void main(){
+  vec3 d=normalize(uCamF+vNdc.x*uTan.x*uCamR+vNdc.y*uTan.y*uCamU);
+  float t=d.y;
+- vec3 c=skyBase(t);
++ vec3 c=mix(uHorCol,uSkyCol,pow(clamp(t,0.,1.),.48));
++ vec3 below=mix(uHorCol,uGndCol*.85+uSkyCol*.25,smoothstep(0.,-.35,t));
++ c=t>=0.?c:below;
++ // Megalopolis urban night sky glow near horizon
++ float horGlow=exp(-abs(t)*5.2)*uNight;
++ c+=uUrbanGlow*horGlow*1.35;
+  if(t>0.){
+   float sd=max(dot(d,uSunDir),0.);
+   float day=1.-uNight;

@@ -7,6 +7,7 @@
 
 | 工具 | 固定基线 | 候选树 | 验收与适用范围 |
 |---|---|---|---|
+| [LOOKDEV-1](LOOKDEV-1/USAGE.md) | review/art-grammar-1 60b086bf | 7d4d30569a7fb7013b6dd93dbc3868e212107feb | 68/68根复跑，真实软件WebGL2 A/B/A及18原档像素守恒；两套可选静态光照与共享解析天空反射，原生GPU/生产WAIT |
 | [GROUND-STREET-1](GROUND-STREET-1/USAGE.md) | c24d267 | 6ebe69337fc0a82d678c6dd377e15435e74229f4 | 13/13根复跑，独立文字种子接缝17样点零差、484真实三角，精确逆回；只东南横街真实坡面与人行道切片，整街/浏览器/GPU/生产WAIT；可另与926cd4e7合装，仍非生产 |
 | [WALL-OPENING-1](WALL-OPENING-1/GUIDE.md) | c24d267 | 24667f1fb40b00c39b8a4f07d1c7302dca90c225 | 24/24，静态墙片开口与材质层；UI/GPU/生产未验 |
 | [EYE-SOURCE-2](EYE-SOURCE-2/EYE-SOURCE-2.guide.md) | c24d267 | 9c7c2e0a048daffd1ebaefecdbbf5acd5a097634 | 20/20，固定两栋静态建筑编辑数据、来源与属性；UI/GPU/生产未验 |
