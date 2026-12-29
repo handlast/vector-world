@@ -1,0 +1,317 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Mon, 28 Dec 2026 21:51:08 +0000
+Subject: [PATCH] VW-424/425/464: independent glass order independence and
+ local-bake equivalence gate
+
+---
+ research/vw_0450_0520_b4/glassAndBakeGate.mjs |  86 ++++++++
+ .../vw_0450_0520_b4/test_glassAndBakeGate.mjs | 203 ++++++++++++++++++
+ 2 files changed, 289 insertions(+)
+ create mode 100644 research/vw_0450_0520_b4/glassAndBakeGate.mjs
+ create mode 100644 research/vw_0450_0520_b4/test_glassAndBakeGate.mjs
+
+diff --git a/research/vw_0450_0520_b4/glassAndBakeGate.mjs b/research/vw_0450_0520_b4/glassAndBakeGate.mjs
+new file mode 100644
+index 0000000..a39bbb3
+--- /dev/null
++++ b/research/vw_0450_0520_b4/glassAndBakeGate.mjs
+@@ -0,0 +1,86 @@
++import { renderTransparentPixel } from './../vw_0450_0520_b1/glassDrawOrder.mjs';
++
++function floatArraysEqual(a, b, eps = 1e-6) {
++  if (!a || !b || a.length !== b.length) return false;
++  for (let i = 0; i < a.length; i++) {
++    if (Math.abs(a[i] - b[i]) > eps) return false;
++  }
++  return true;
++}
++
++/**
++ * Independent verifier checking that local dirty-range bake matches a full bake
++ * byte-for-byte across BOTH position AND world-space UV buffers, and that no
++ * forged acceleration claim hides missing UV updates.
++ */
++export function verifyLocalBakeEquivalence(localBake, fullRefBake, { prevBake = null, dirtyIds = [] } = {}) {
++  if (!localBake || localBake.status !== 'OK' || !fullRefBake || fullRefBake.status !== 'OK') {
++    return { valid: false, reason: 'bake_not_ok' };
++  }
++  if (localBake.totalChildren !== fullRefBake.totalChildren) {
++    return { valid: false, reason: 'child_count_mismatch' };
++  }
++  if (!floatArraysEqual(localBake.position, fullRefBake.position)) {
++    return { valid: false, reason: 'position_mismatch_vs_full' };
++  }
++  if (!floatArraysEqual(localBake.uv, fullRefBake.uv)) {
++    return { valid: false, reason: 'uv_mismatch_vs_full' };
++  }
++  // If previous bake is supplied, verify untouched siblings stayed strictly identical.
++  if (prevBake && prevBake.status === 'OK' && localBake.mode === 'LOCAL_DIRTY_RANGE') {
++    const dirtySet = new Set(dirtyIds);
++    for (const [id, range] of prevBake.ranges.entries()) {
++      if (dirtySet.has(id)) continue;
++      for (let i = range.posStart; i < range.posStart + range.posCount; i++) {
++        if (localBake.position[i] !== prevBake.position[i]) {
++          return { valid: false, reason: `sibling_position_mutated:${id}` };
++        }
++      }
++      for (let i = range.uvStart; i < range.uvStart + range.uvCount; i++) {
++        if (localBake.uv[i] !== prevBake.uv[i]) {
++          return { valid: false, reason: `sibling_uv_mutated:${id}` };
++        }
++      }
++    }
++  }
++  return {
++    valid: true,
++    reason: 'ok',
++    mode: localBake.mode,
++    dirtyBytes: localBake.dirtyBytes,
++    fullBytes: fullRefBake.cpuBytes,
++  };
++}
++
++/**
++ * Verify that two transparent panes produce identical pixels regardless of
++ * insertion order (A->B vs B->A) from both front and back camera viewpoints.
++ */
++export function verifyGlassOrderIndependence({ backgroundRgb, paneNear, paneFar, frontCam, backCam }) {
++  if (!backgroundRgb || !paneNear || !paneFar || !frontCam || !backCam) {
++    return { valid: false, reason: 'missing_glass_gate_input' };
++  }
++  const fAB = renderTransparentPixel(backgroundRgb, [paneNear, paneFar], frontCam.pos, frontCam.fwd);
++  const fBA = renderTransparentPixel(backgroundRgb, [paneFar, paneNear], frontCam.pos, frontCam.fwd);
++  const bAB = renderTransparentPixel(backgroundRgb, [paneNear, paneFar], backCam.pos, backCam.fwd);
++  const bBA = renderTransparentPixel(backgroundRgb, [paneFar, paneNear], backCam.pos, backCam.fwd);
++
++  if (fAB.status !== 'OK' || fBA.status !== 'OK' || bAB.status !== 'OK' || bBA.status !== 'OK') {
++    return { valid: false, reason: 'sorter_not_ok', status: fAB.status };
++  }
++  const same = (a, b) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
++  if (!same(fAB.rgb, fBA.rgb)) {
++    return { valid: false, reason: 'front_order_dependent' };
++  }
++  if (!same(bAB.rgb, bBA.rgb)) {
++    return { valid: false, reason: 'back_order_dependent' };
++  }
++  return {
++    valid: true,
++    reason: 'ok',
++    frontRgb: fAB.rgb,
++    backRgb: bAB.rgb,
++    frontDrawOrder: fAB.drawOrder,
++    backDrawOrder: bAB.drawOrder,
++  };
++}
+diff --git a/research/vw_0450_0520_b4/test_glassAndBakeGate.mjs b/research/vw_0450_0520_b4/test_glassAndBakeGate.mjs
+new file mode 100644
+index 0000000..73db730
+--- /dev/null
++++ b/research/vw_0450_0520_b4/test_glassAndBakeGate.mjs
+@@ -0,0 +1,203 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { fullBakeBoard, localBakeUpdate } from '../vw_0450_0520_b2/localDirtyBake.mjs';
++import { verifyLocalBakeEquivalence, verifyGlassOrderIndependence } from './glassAndBakeGate.mjs';
++
++function makeWalls(n) {
++  return Array.from({ length: n }, (_, i) => ({
++    id: `w/${i}`,
++    origin: [i * 4, 0],
++    baseY: 0,
++    childCount: 45,
++    family: 'staggered_brick',
++  }));
++}
++
++const paneNear = { id: 'near', center: [0, 1, 1.6], color: [220, 60, 60], alpha: 0.3 };
++const paneFar = { id: 'far', center: [0, 1, 0], color: [60, 90, 220], alpha: 0.3 };
++const frontCam = { pos: [0, 1, 5], fwd: [0, 0, -1] };
++const backCam = { pos: [0, 1, -5], fwd: [0, 0, 1] };
++const bg = [200, 200, 200];
++
++const t0 = performance.now();
++let pos = 0;
++let neg = 0;
++const testPos = (name, fn) => { fn(); pos += 1; console.log(`  [PASS+] ${name}`); };
++const testNeg = (name, fn) => { fn(); neg += 1; console.log(`  [PASS-] ${name}`); };
++
++console.log('=== b4 (04:50/05:20): VW-424/425/464 Independent Glass & Local-Bake Gate Tests ===');
++
++// Positive tests (>=8)
++testPos('P1: local dirty-range move passes full equivalence gate vs FULL_BAKE', () => {
++  const a = makeWalls(4);
++  const b = a.map((w, i) => (i === 0 ? { ...w, origin: [0.125, 0] } : w));
++  const ba = fullBakeBoard(a);
++  const localB = localBakeUpdate(ba, b, ['w/0']);
++  const fullB = fullBakeBoard(b);
++  const v = verifyLocalBakeEquivalence(localB, fullB, { prevBake: ba, dirtyIds: ['w/0'] });
++  assert.equal(v.valid, true);
++  assert.equal(v.dirtyBytes, 71280);
++  assert.equal(v.fullBytes, 285120);
++});
++
++testPos('P2: full A1 -> B -> C(topology) -> A2 sequence passes gate', () => {
++  const a = makeWalls(4);
++  const b = a.map((w, i) => (i === 0 ? { ...w, origin: [0.125, 0] } : w));
++  const c = [...b, { id: 'w/4', origin: [16, 0], childCount: 45, family: 'staggered_brick' }];
++  const bakeA1 = fullBakeBoard(a);
++  const bakeB = localBakeUpdate(bakeA1, b, ['w/0']);
++  const bakeC = localBakeUpdate(bakeB, c, ['w/4']);
++  const bakeA2 = localBakeUpdate(bakeC, a, ['w/0']);
++  assert.equal(verifyLocalBakeEquivalence(bakeB, fullBakeBoard(b)).valid, true);
++  assert.equal(verifyLocalBakeEquivalence(bakeC, fullBakeBoard(c)).valid, true);
++  assert.equal(verifyLocalBakeEquivalence(bakeA2, bakeA1).valid, true);
++});
++
++testPos('P3: glass order independence passes for different-color front & back cameras', () => {
++  const v = verifyGlassOrderIndependence({ backgroundRgb: bg, paneNear, paneFar, frontCam, backCam });
++  assert.equal(v.valid, true);
++  assert.deepEqual(v.frontDrawOrder, ['far', 'near']);
++  assert.deepEqual(v.backDrawOrder, ['near', 'far']);
++});
++
++testPos('P4: glass order independence preserves zero-diff for identical-color panes', () => {
++  const same = { ...paneFar, color: paneNear.color };
++  const v = verifyGlassOrderIndependence({ backgroundRgb: bg, paneNear, paneFar: same, frontCam, backCam });
++  assert.equal(v.valid, true);
++  assert.deepEqual(v.frontRgb, v.backRgb);
++});
++
++testPos('P5: full-bake vs full-bake passes equivalence gate', () => {
++  const w = makeWalls(2);
++  assert.equal(verifyLocalBakeEquivalence(fullBakeBoard(w), fullBakeBoard(w)).valid, true);
++});
++
++testPos('P6: diagonal glass camera passes order independence', () => {
++  const v = verifyGlassOrderIndependence({
++    backgroundRgb: bg,
++    paneNear: { id: 'n', center: [1, 0, 1], color: [200, 100, 100], alpha: 0.3 },
++    paneFar: { id: 'f', center: [-1, 0, -1], color: [100, 100, 200], alpha: 0.3 },
++    frontCam: { pos: [4, 0, 4], fwd: [-1, 0, -1] },
++    backCam: { pos: [-4, 0, -4], fwd: [1, 0, 1] },
++  });
++  assert.equal(v.valid, true);
++});
++
++testPos('P7: multi-wall dirty update passes sibling check', () => {
++  const a = makeWalls(4);
++  const b = a.map((w, i) => (i < 2 ? { ...w, origin: [w.origin[0] + 0.25, 0] } : w));
++  const ba = fullBakeBoard(a);
++  const lb = localBakeUpdate(ba, b, ['w/0', 'w/1']);
++  assert.equal(verifyLocalBakeEquivalence(lb, fullBakeBoard(b), { prevBake: ba, dirtyIds: ['w/0', 'w/1'] }).valid, true);
++});
++
++testPos('P8: glass panes with different alphas stay order independent', () => {
++  const v = verifyGlassOrderIndependence({
++    backgroundRgb: bg,
++    paneNear: { ...paneNear, alpha: 0.2 },
++    paneFar: { ...paneFar, alpha: 0.5 },
++    frontCam,
++    backCam,
++  });
++  assert.equal(v.valid, true);
++});
++
++// Negative tests (>=12)
++testNeg('N1: forged local bake dropping world-space UV update is caught', () => {
++  const a = makeWalls(2);
++  const b = a.map((w, i) => (i === 0 ? { ...w, origin: [0.5, 0] } : w));
++  const ba = fullBakeBoard(a);
++  const localB = localBakeUpdate(ba, b, ['w/0']);
++  const tampered = { ...localB, uv: new Float32Array(ba.uv) }; // kept stale UV!
++  assert.equal(verifyLocalBakeEquivalence(tampered, fullBakeBoard(b)).reason, 'uv_mismatch_vs_full');
++});
++
++testNeg('N2: forged local bake dropping position update is caught', () => {
++  const a = makeWalls(2);
++  const b = a.map((w, i) => (i === 0 ? { ...w, origin: [0.5, 0] } : w));
++  const ba = fullBakeBoard(a);
++  const localB = localBakeUpdate(ba, b, ['w/0']);
++  const tampered = { ...localB, position: new Float32Array(ba.position) };
++  assert.equal(verifyLocalBakeEquivalence(tampered, fullBakeBoard(b)).reason, 'position_mismatch_vs_full');
++});
++
++testNeg('N3: mutated untouched sibling position is caught', () => {
++  const a = makeWalls(2);
++  const b = a.map((w, i) => (i === 0 ? { ...w, origin: [0.5, 0] } : w));
++  const ba = fullBakeBoard(a);
++  const localB = localBakeUpdate(ba, b, ['w/0']);
++  const badPos = new Float32Array(localB.position);
++  badPos[ba.ranges.get('w/1').posStart] += 0.1;
++  const v = verifyLocalBakeEquivalence({ ...localB, position: badPos }, { ...fullBakeBoard(b), position: badPos }, { prevBake: ba, dirtyIds: ['w/0'] });
++  assert.equal(v.reason, 'sibling_position_mutated:w/1');
++});
++
++testNeg('N4: mutated untouched sibling UV is caught', () => {
++  const a = makeWalls(2);
++  const b = a.map((w, i) => (i === 0 ? { ...w, origin: [0.5, 0] } : w));
++  const ba = fullBakeBoard(a);
++  const localB = localBakeUpdate(ba, b, ['w/0']);
++  const badUv = new Float32Array(localB.uv);
++  badUv[ba.ranges.get('w/1').uvStart] += 0.1;
++  const v = verifyLocalBakeEquivalence({ ...localB, uv: badUv }, { ...fullBakeBoard(b), uv: badUv }, { prevBake: ba, dirtyIds: ['w/0'] });
++  assert.equal(v.reason, 'sibling_uv_mutated:w/1');
++});
++
++testNeg('N5: child count mismatch caught', () => {
++  const b1 = fullBakeBoard(makeWalls(2));
++  const b2 = fullBakeBoard(makeWalls(3));
++  assert.equal(verifyLocalBakeEquivalence(b1, b2).reason, 'child_count_mismatch');
++});
++
++testNeg('N6: REJECTED bake fails equivalence gate', () => {
++  assert.equal(verifyLocalBakeEquivalence({ status: 'REJECTED' }, fullBakeBoard(makeWalls(1))).reason, 'bake_not_ok');
++});
++
++testNeg('N7: null bake fails equivalence gate', () => {
++  assert.equal(verifyLocalBakeEquivalence(null, null).reason, 'bake_not_ok');
++});
++
++testNeg('N8: intersecting glass panes fail gate with WAIT_INPUT', () => {
++  const v = verifyGlassOrderIndependence({
++    backgroundRgb: bg,
++    paneNear: { ...paneNear, intersectsOther: true },
++    paneFar,
++    frontCam,
++    backCam,
++  });
++  assert.equal(v.valid, false);
++  assert.equal(v.status, 'WAIT_INPUT');
++});
++
++testNeg('N9: missing glass gate input caught', () => {
++  assert.equal(verifyGlassOrderIndependence({}).reason, 'missing_glass_gate_input');
++});
++
++testNeg('N10: duplicate pane ID fails glass gate', () => {
++  const v = verifyGlassOrderIndependence({
++    backgroundRgb: bg,
++    paneNear,
++    paneFar: { ...paneFar, id: paneNear.id },
++    frontCam,
++    backCam,
++  });
++  assert.equal(v.valid, false);
++});
++
++testNeg('N11: invalid pane alpha fails glass gate', () => {
++  const v = verifyGlassOrderIndependence({
++    backgroundRgb: bg,
++    paneNear: { ...paneNear, alpha: 2.0 },
++    paneFar,
++    frontCam,
++    backCam,
++  });
++  assert.equal(v.valid, false);
++});
++
++testNeg('N12: missing backCam fails glass gate', () => {
++  assert.equal(verifyGlassOrderIndependence({ backgroundRgb: bg, paneNear, paneFar, frontCam }).reason, 'missing_glass_gate_input');
++});
++
++const elapsedMs = (performance.now() - t0).toFixed(3);
++console.log(`SUMMARY b4: ${pos} positive, ${neg} negative, ${pos + neg}/${pos + neg} PASS in ${elapsedMs} ms`);
+-- 
+2.39.5
+

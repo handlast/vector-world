@@ -1,0 +1,253 @@
+From b929ee0cdb4973b17f0f3bd7db1938279861953c Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Mon, 28 Dec 2026 22:59:35 +0000
+Subject: [PATCH] vw_0650_b1: add cancel edge-release guard and non-repeat key
+ toggle latch
+
+---
+ research/vw_0650_b1/cancelAndKeyGuard.mjs     | 101 ++++++++++++++
+ .../vw_0650_b1/test_cancelAndKeyGuard.mjs     | 124 ++++++++++++++++++
+ 2 files changed, 225 insertions(+)
+ create mode 100644 research/vw_0650_b1/cancelAndKeyGuard.mjs
+ create mode 100644 research/vw_0650_b1/test_cancelAndKeyGuard.mjs
+
+diff --git a/research/vw_0650_b1/cancelAndKeyGuard.mjs b/research/vw_0650_b1/cancelAndKeyGuard.mjs
+new file mode 100644
+index 0000000..ec0de14
+--- /dev/null
++++ b/research/vw_0650_b1/cancelAndKeyGuard.mjs
+@@ -0,0 +1,101 @@
++function pointInRect(x, y, rect) {
++  return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
++}
++
++/**
++ * Guard for the adjacent "cancel placement" button so a short 2px-in -> 2px-out
++ * edge release never wipes out an active valid ghost preview.
++ */
++export class CancelButtonGuard {
++  constructor({ buttonId = 'cancel-placement' } = {}) {
++    this.buttonId = buttonId;
++    this._active = null;
++    this.cancelActionCount = 0;
++    this.rejectedCount = 0;
++  }
++
++  onPointerDown(ev, { previewRevision, hasActiveGhost, buttonRect } = {}) {
++    if (!ev || !ev.isPrimary) return { accepted: false, reason: 'non_primary_pointer' };
++    if (!hasActiveGhost) return { accepted: false, reason: 'no_active_ghost' };
++    if (!buttonRect || buttonRect.right <= buttonRect.left || buttonRect.bottom <= buttonRect.top) {
++      return { accepted: false, reason: 'invalid_button_rect' };
++    }
++    if (ev.hitElementId !== this.buttonId) return { accepted: false, reason: 'down_outside_button' };
++    if (!pointInRect(ev.clientX, ev.clientY, buttonRect)) return { accepted: false, reason: 'down_point_outside_rect' };
++    this._active = { pointerId: ev.pointerId, previewRevision, rect: { ...buttonRect } };
++    return { accepted: true, reason: 'captured' };
++  }
++
++  onPointerCancel(ev) {
++    if (!this._active) return { handled: false, reason: 'no_active_pointer' };
++    if (ev && ev.pointerId !== this._active.pointerId) return { handled: false, reason: 'pointer_id_mismatch' };
++    this._active = null;
++    this.rejectedCount += 1;
++    return { handled: true, ghostCleared: false, reason: 'pointer_cancel' };
++  }
++
++  onPointerUp(ev, { currentPreviewRevision, onClearGhost } = {}) {
++    if (!this._active) return { ghostCleared: false, reason: 'no_active_pointer' };
++    const active = this._active;
++    if (!ev || ev.pointerId !== active.pointerId) return { ghostCleared: false, reason: 'pointer_id_mismatch' };
++    this._active = null;
++
++    if (currentPreviewRevision !== active.previewRevision) {
++      this.rejectedCount += 1;
++      return { ghostCleared: false, reason: 'stale_preview_revision' };
++    }
++    if (ev.hitElementId !== this.buttonId) {
++      this.rejectedCount += 1;
++      return { ghostCleared: false, reason: 'released_outside_hit_element' };
++    }
++    if (!pointInRect(ev.clientX, ev.clientY, active.rect)) {
++      this.rejectedCount += 1;
++      return { ghostCleared: false, reason: 'released_outside_button_rect' };
++    }
++    this.cancelActionCount += 1;
++    if (typeof onClearGhost === 'function') onClearGhost();
++    return { ghostCleared: true, reason: 'cancelled_by_tap' };
++  }
++}
++
++/**
++ * State-based keydown/keyup latch blocking auto-repeat toggling (e.g. holding Enter
++ * to toggle camera mode). Uses NO global time debounce.
++ */
++export class KeyToggleLatch {
++  constructor({ allowedKeys = ['Enter', ' '] } = {}) {
++    this.allowedKeys = new Set(allowedKeys);
++    this._held = new Set();
++    this.toggleCount = 0;
++    this.ignoredRepeatCount = 0;
++  }
++
++  onKeyDown(ev, { onToggle } = {}) {
++    if (!ev || typeof ev.key !== 'string' || !this.allowedKeys.has(ev.key)) {
++      return { toggled: false, reason: 'unsupported_key' };
++    }
++    if (ev.isComposing) {
++      return { toggled: false, reason: 'ime_composing' };
++    }
++    if (ev.repeat === true || this._held.has(ev.key)) {
++      this.ignoredRepeatCount += 1;
++      return { toggled: false, reason: 'repeat_ignored' };
++    }
++    this._held.add(ev.key);
++    this.toggleCount += 1;
++    if (typeof onToggle === 'function') onToggle(ev.key);
++    return { toggled: true, reason: 'fresh_press' };
++  }
++
++  onKeyUp(ev) {
++    if (!ev || typeof ev.key !== 'string') return { released: false, reason: 'invalid_key' };
++    const existed = this._held.delete(ev.key);
++    return { released: existed, reason: existed ? 'released' : 'not_held' };
++  }
++
++  onBlur() {
++    const count = this._held.size;
++    this._held.clear();
++    return { cleared: count };
++  }
++}
+diff --git a/research/vw_0650_b1/test_cancelAndKeyGuard.mjs b/research/vw_0650_b1/test_cancelAndKeyGuard.mjs
+new file mode 100644
+index 0000000..8492abc
+--- /dev/null
++++ b/research/vw_0650_b1/test_cancelAndKeyGuard.mjs
+@@ -0,0 +1,124 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { CancelButtonGuard, KeyToggleLatch } from './cancelAndKeyGuard.mjs';
++
++const t0 = performance.now();
++let pos = 0;
++let neg = 0;
++const RECT = { left: 20, top: 640, right: 110, bottom: 700 };
++
++function checkPos(fn) { fn(); pos += 1; }
++function checkNeg(fn) { fn(); neg += 1; }
++
++// Positive (>= 8)
++checkPos(() => {
++  const g = new CancelButtonGuard();
++  let ghost = true;
++  assert.equal(g.onPointerDown({ pointerId: 1, isPrimary: true, clientX: 60, clientY: 670, hitElementId: 'cancel-placement' }, { previewRevision: 7, hasActiveGhost: ghost, buttonRect: RECT }).accepted, true);
++  const r = g.onPointerUp({ pointerId: 1, clientX: 60, clientY: 670, hitElementId: 'cancel-placement' }, { currentPreviewRevision: 7, onClearGhost: () => { ghost = false; } });
++  assert.equal(r.ghostCleared, true);
++  assert.equal(ghost, false);
++});
++checkPos(() => {
++  const g = new CancelButtonGuard();
++  g.onPointerDown({ pointerId: 1, isPrimary: true, clientX: RECT.left, clientY: RECT.top, hitElementId: 'cancel-placement' }, { previewRevision: 1, hasActiveGhost: true, buttonRect: RECT });
++  assert.equal(g.onPointerUp({ pointerId: 1, clientX: RECT.right, clientY: RECT.bottom, hitElementId: 'cancel-placement' }, { currentPreviewRevision: 1 }).ghostCleared, true);
++});
++checkPos(() => {
++  const g = new CancelButtonGuard({ buttonId: 'btn-cancel' });
++  g.onPointerDown({ pointerId: 2, isPrimary: true, clientX: 60, clientY: 670, hitElementId: 'btn-cancel' }, { previewRevision: 3, hasActiveGhost: true, buttonRect: RECT });
++  assert.equal(g.onPointerUp({ pointerId: 2, clientX: 60, clientY: 670, hitElementId: 'btn-cancel' }, { currentPreviewRevision: 3 }).ghostCleared, true);
++});
++checkPos(() => {
++  const g = new CancelButtonGuard();
++  g.onPointerDown({ pointerId: 1, isPrimary: true, clientX: 60, clientY: 670, hitElementId: 'cancel-placement' }, { previewRevision: 1, hasActiveGhost: true, buttonRect: RECT });
++  assert.equal(g.onPointerCancel({ pointerId: 1 }).ghostCleared, false);
++  g.onPointerDown({ pointerId: 2, isPrimary: true, clientX: 60, clientY: 670, hitElementId: 'cancel-placement' }, { previewRevision: 1, hasActiveGhost: true, buttonRect: RECT });
++  assert.equal(g.onPointerUp({ pointerId: 2, clientX: 60, clientY: 670, hitElementId: 'cancel-placement' }, { currentPreviewRevision: 1 }).ghostCleared, true);
++});
++checkPos(() => {
++  const l = new KeyToggleLatch();
++  let c = 0;
++  assert.equal(l.onKeyDown({ key: 'Enter', repeat: false }, { onToggle: () => { c += 1; } }).toggled, true);
++  assert.equal(c, 1);
++});
++checkPos(() => {
++  const l = new KeyToggleLatch();
++  assert.equal(l.onKeyDown({ key: 'Enter', repeat: false }).toggled, true);
++  assert.equal(l.onKeyUp({ key: 'Enter' }).released, true);
++  assert.equal(l.onKeyDown({ key: 'Enter', repeat: false }).toggled, true);
++  assert.equal(l.toggleCount, 2);
++});
++checkPos(() => {
++  const l = new KeyToggleLatch();
++  assert.equal(l.onKeyDown({ key: ' ', repeat: false }).toggled, true);
++  assert.equal(l.onKeyUp({ key: ' ' }).released, true);
++});
++checkPos(() => {
++  const l = new KeyToggleLatch();
++  l.onKeyDown({ key: 'Enter', repeat: false });
++  assert.equal(l.onBlur().cleared, 1);
++  assert.equal(l.onKeyDown({ key: 'Enter', repeat: false }).toggled, true);
++});
++
++// Negative (>= 12)
++checkNeg(() => {
++  // 2px in -> 2px out edge release on cancel MUST NOT clear valid ghost!
++  const g = new CancelButtonGuard();
++  let ghost = true;
++  g.onPointerDown({ pointerId: 1, isPrimary: true, clientX: 108, clientY: 670, hitElementId: 'cancel-placement' }, { previewRevision: 7, hasActiveGhost: ghost, buttonRect: RECT });
++  const r = g.onPointerUp({ pointerId: 1, target: 'cancel-placement', clientX: 112, clientY: 670, hitElementId: 'touch-actions' }, { currentPreviewRevision: 7, onClearGhost: () => { ghost = false; } });
++  assert.equal(r.ghostCleared, false);
++  assert.equal(ghost, true);
++});
++checkNeg(() => {
++  const g = new CancelButtonGuard();
++  g.onPointerDown({ pointerId: 1, isPrimary: true, clientX: 22, clientY: 670, hitElementId: 'cancel-placement' }, { previewRevision: 7, hasActiveGhost: true, buttonRect: RECT });
++  assert.equal(g.onPointerUp({ pointerId: 1, clientX: 18, clientY: 670, hitElementId: 'cancel-placement' }, { currentPreviewRevision: 7 }).reason, 'released_outside_button_rect');
++});
++checkNeg(() => {
++  const g = new CancelButtonGuard();
++  assert.equal(g.onPointerDown({ pointerId: 1, isPrimary: false, clientX: 60, clientY: 670, hitElementId: 'cancel-placement' }, { previewRevision: 7, hasActiveGhost: true, buttonRect: RECT }).reason, 'non_primary_pointer');
++});
++checkNeg(() => {
++  const g = new CancelButtonGuard();
++  assert.equal(g.onPointerDown({ pointerId: 1, isPrimary: true, clientX: 60, clientY: 670, hitElementId: 'cancel-placement' }, { previewRevision: 7, hasActiveGhost: false, buttonRect: RECT }).reason, 'no_active_ghost');
++});
++checkNeg(() => {
++  const g = new CancelButtonGuard();
++  assert.equal(g.onPointerDown({ pointerId: 1, isPrimary: true, clientX: 60, clientY: 670, hitElementId: 'cancel-placement' }, { previewRevision: 7, hasActiveGhost: true, buttonRect: { left: 100, right: 50, top: 0, bottom: 10 } }).reason, 'invalid_button_rect');
++});
++checkNeg(() => {
++  const g = new CancelButtonGuard();
++  assert.equal(g.onPointerDown({ pointerId: 1, isPrimary: true, clientX: 60, clientY: 670, hitElementId: 'confirm-placement' }, { previewRevision: 7, hasActiveGhost: true, buttonRect: RECT }).reason, 'down_outside_button');
++});
++checkNeg(() => {
++  const g = new CancelButtonGuard();
++  assert.equal(g.onPointerDown({ pointerId: 1, isPrimary: true, clientX: 5, clientY: 670, hitElementId: 'cancel-placement' }, { previewRevision: 7, hasActiveGhost: true, buttonRect: RECT }).reason, 'down_point_outside_rect');
++});
++checkNeg(() => {
++  const g = new CancelButtonGuard();
++  g.onPointerDown({ pointerId: 1, isPrimary: true, clientX: 60, clientY: 670, hitElementId: 'cancel-placement' }, { previewRevision: 7, hasActiveGhost: true, buttonRect: RECT });
++  assert.equal(g.onPointerUp({ pointerId: 1, clientX: 60, clientY: 670, hitElementId: 'cancel-placement' }, { currentPreviewRevision: 8 }).reason, 'stale_preview_revision');
++});
++checkNeg(() => {
++  const l = new KeyToggleLatch();
++  l.onKeyDown({ key: 'Enter', repeat: false });
++  assert.equal(l.onKeyDown({ key: 'Enter', repeat: true }).reason, 'repeat_ignored');
++  assert.equal(l.onKeyDown({ key: 'Enter', repeat: false }).reason, 'repeat_ignored'); // still held without keyup
++});
++checkNeg(() => {
++  const l = new KeyToggleLatch();
++  assert.equal(l.onKeyDown({ key: 'Escape', repeat: false }).reason, 'unsupported_key');
++});
++checkNeg(() => {
++  const l = new KeyToggleLatch();
++  assert.equal(l.onKeyDown({ key: 'Enter', isComposing: true }).reason, 'ime_composing');
++});
++checkNeg(() => {
++  const l = new KeyToggleLatch();
++  assert.equal(l.onKeyUp({ key: 'Enter' }).released, false);
++});
++
++const ms = (performance.now() - t0).toFixed(3);
++console.log(`PASS cancelAndKeyGuard: pos=${pos} neg=${neg} total=${pos + neg} time_ms=${ms}`);
+-- 
+2.39.5
+

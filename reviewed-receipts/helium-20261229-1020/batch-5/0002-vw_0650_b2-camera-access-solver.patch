@@ -1,0 +1,248 @@
+From b98150bdbb4e14b79317629eb81750c63b8ddef2 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Mon, 28 Dec 2026 22:59:35 +0000
+Subject: [PATCH] vw_0650_b2: add ray-anchored zoom and camera-basis pan solver
+
+---
+ research/vw_0650_b2/cameraAccessSolver.mjs    | 141 ++++++++++++++++++
+ .../vw_0650_b2/test_cameraAccessSolver.mjs    |  80 ++++++++++
+ 2 files changed, 221 insertions(+)
+ create mode 100644 research/vw_0650_b2/cameraAccessSolver.mjs
+ create mode 100644 research/vw_0650_b2/test_cameraAccessSolver.mjs
+
+diff --git a/research/vw_0650_b2/cameraAccessSolver.mjs b/research/vw_0650_b2/cameraAccessSolver.mjs
+new file mode 100644
+index 0000000..f3b89ee
+--- /dev/null
++++ b/research/vw_0650_b2/cameraAccessSolver.mjs
+@@ -0,0 +1,141 @@
++function add3(a, b) { return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]; }
++function sub3(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
++function mul3(a, s) { return [a[0] * s, a[1] * s, a[2] * s]; }
++function len3(a) { return Math.hypot(a[0], a[1], a[2]); }
++function dot3(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
++function cross3(a, b) {
++  return [
++    a[1] * b[2] - a[2] * b[1],
++    a[2] * b[0] - a[0] * b[2],
++    a[0] * b[1] - a[1] * b[0],
++  ];
++}
++function norm3(a) {
++  const l = len3(a);
++  if (l < 1e-12) return null;
++  return [a[0] / l, a[1] / l, a[2] / l];
++}
++
++function isVec3(v) {
++  return Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === 'number' && Number.isFinite(n));
++}
++
++export function buildCameraBasis(position, target, worldUp = [0, 1, 0]) {
++  const forward = norm3(sub3(target, position));
++  if (!forward) return null;
++  const right = norm3(cross3(forward, worldUp));
++  if (!right) return null;
++  const up = norm3(cross3(right, forward));
++  if (!up) return null;
++  return { forward, right, up };
++}
++
++/**
++ * Computes pan translation in camera right/up plane while preserving distance & attitude.
++ */
++export function applyCameraPan({
++  position,
++  target,
++  panRightWorld = 0,
++  panUpWorld = 0,
++  maxRadius = 50,
++} = {}) {
++  if (!isVec3(position) || !isVec3(target)) return { ok: false, reason: 'invalid_camera_vec' };
++  if (!Number.isFinite(panRightWorld) || !Number.isFinite(panUpWorld)) return { ok: false, reason: 'invalid_pan_delta' };
++  if (!Number.isFinite(maxRadius) || maxRadius <= 0) return { ok: false, reason: 'invalid_max_radius' };
++
++  const basis = buildCameraBasis(position, target);
++  if (!basis) return { ok: false, reason: 'degenerate_camera_basis' };
++
++  const shift = add3(mul3(basis.right, panRightWorld), mul3(basis.up, panUpWorld));
++  let nextTarget = add3(target, shift);
++  let nextPosition = add3(position, shift);
++
++  // Keep target inside world radius softly without changing view offset.
++  const tDist = len3(nextTarget);
++  if (tDist > maxRadius) {
++    const clampScale = maxRadius / tDist;
++    const clampedTarget = mul3(nextTarget, clampScale);
++    const offset = sub3(nextPosition, nextTarget);
++    nextTarget = clampedTarget;
++    nextPosition = add3(clampedTarget, offset);
++  }
++
++  return {
++    ok: true,
++    position: nextPosition,
++    target: nextTarget,
++    distance: len3(sub3(nextPosition, nextTarget)),
++  };
++}
++
++/**
++ * Zooms camera toward an anchored world point (from raycast or pinch midpoint)
++ * instead of blindly pulling toward world center, eliminating off-center pixel drift.
++ * When anchorPoint is null (empty background), falls back explicitly to target center.
++ */
++export function applyAnchoredZoom({
++  position,
++  target,
++  anchorPoint = null,
++  zoomFactor,
++  minDistance = 2.8,
++  maxDistance = 14.0,
++} = {}) {
++  if (!isVec3(position) || !isVec3(target)) return { ok: false, reason: 'invalid_camera_vec' };
++  if (anchorPoint !== null && !isVec3(anchorPoint)) return { ok: false, reason: 'invalid_anchor' };
++  if (!Number.isFinite(zoomFactor) || zoomFactor <= 0) return { ok: false, reason: 'invalid_zoom_factor' };
++  if (!Number.isFinite(minDistance) || !Number.isFinite(maxDistance) || minDistance <= 0 || maxDistance <= minDistance) {
++    return { ok: false, reason: 'invalid_distance_bounds' };
++  }
++
++  const offset = sub3(position, target);
++  const curDist = len3(offset);
++  if (curDist < 1e-6) return { ok: false, reason: 'degenerate_distance' };
++
++  const clampedDist = Math.min(maxDistance, Math.max(minDistance, curDist * zoomFactor));
++  const actualScale = clampedDist / curDist;
++
++  // If no hit point (empty sky/background), anchor explicitly at current target.
++  const anchor = anchorPoint ?? target;
++  const anchorMode = anchorPoint ? 'ray_anchor' : 'target_center_fallback';
++
++  // Scale both position and target around anchorPoint so anchor stays fixed in screen space!
++  const nextPosition = add3(anchor, mul3(sub3(position, anchor), actualScale));
++  const nextTarget = add3(anchor, mul3(sub3(target, anchor), actualScale));
++
++  return {
++    ok: true,
++    anchorMode,
++    position: nextPosition,
++    target: nextTarget,
++    distance: len3(sub3(nextPosition, nextTarget)),
++    clamped: clampedDist !== curDist * zoomFactor,
++  };
++}
++
++/**
++ * Projects a world point into viewport CSS coordinates for drift verification.
++ */
++export function projectPointToScreen({ point, position, target, fovDeg = 45, width, height, zoom = 1 }) {
++  if (!isVec3(point) || !isVec3(position) || !isVec3(target)) return null;
++  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null;
++  if (!Number.isFinite(zoom) || zoom <= 0) return null;
++
++  const basis = buildCameraBasis(position, target);
++  if (!basis) return null;
++  const rel = sub3(point, position);
++  const xCam = dot3(rel, basis.right);
++  const yCam = dot3(rel, basis.up);
++  const zCam = dot3(rel, basis.forward);
++  if (zCam <= 1e-4) return { visible: false, behind: true, x: NaN, y: NaN, ndcX: NaN, ndcY: NaN };
++
++  const f = (1 / Math.tan((fovDeg * Math.PI) / 360)) * zoom;
++  const aspect = width / height;
++  const ndcX = (xCam * f) / (aspect * zCam);
++  const ndcY = (yCam * f) / zCam;
++  const sx = (ndcX * 0.5 + 0.5) * width;
++  const sy = (0.5 - ndcY * 0.5) * height;
++  const visible = ndcX >= -1 && ndcX <= 1 && ndcY >= -1 && ndcY <= 1;
++  return { visible, behind: false, x: sx, y: sy, ndcX, ndcY, depth: zCam };
++}
+diff --git a/research/vw_0650_b2/test_cameraAccessSolver.mjs b/research/vw_0650_b2/test_cameraAccessSolver.mjs
+new file mode 100644
+index 0000000..5f4b833
+--- /dev/null
++++ b/research/vw_0650_b2/test_cameraAccessSolver.mjs
+@@ -0,0 +1,80 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { buildCameraBasis, applyCameraPan, applyAnchoredZoom, projectPointToScreen } from './cameraAccessSolver.mjs';
++
++const t0 = performance.now();
++let pos = 0;
++let neg = 0;
++
++function checkPos(fn) { fn(); pos += 1; }
++function checkNeg(fn) { fn(); neg += 1; }
++
++// Positive (>= 8)
++checkPos(() => {
++  const b = buildCameraBasis([0, 5, 8], [0, 1, 0]);
++  assert.ok(b && b.forward && b.right && b.up);
++});
++checkPos(() => {
++  const r = applyCameraPan({ position: [0, 5, 8], target: [0, 1, 0], panRightWorld: 1.5, panUpWorld: 0.5 });
++  assert.equal(r.ok, true);
++  assert.ok(Math.abs(r.distance - Math.hypot(0, 4, 8)) < 1e-9);
++});
++checkPos(() => {
++  const anchor = [-1.4, 1.1, 0.3];
++  const cam = [0, 5.2, 7.1];
++  const tgt = [0, 1.25, 0];
++  const p0 = projectPointToScreen({ point: anchor, position: cam, target: tgt, width: 1280, height: 800 });
++  const z = applyAnchoredZoom({ position: cam, target: tgt, anchorPoint: anchor, zoomFactor: 0.6 });
++  assert.equal(z.ok, true);
++  assert.equal(z.anchorMode, 'ray_anchor');
++  const p1 = projectPointToScreen({ point: anchor, position: z.position, target: z.target, width: 1280, height: 800 });
++  assert.ok(Math.hypot(p1.x - p0.x, p1.y - p0.y) < 1e-6);
++});
++checkPos(() => {
++  const z = applyAnchoredZoom({ position: [0, 5, 8], target: [0, 1, 0], anchorPoint: null, zoomFactor: 0.7 });
++  assert.equal(z.ok, true);
++  assert.equal(z.anchorMode, 'target_center_fallback');
++});
++checkPos(() => {
++  const z = applyAnchoredZoom({ position: [0, 5, 8], target: [0, 1, 0], anchorPoint: [0, 1, 0], zoomFactor: 0.01, minDistance: 2.8, maxDistance: 14 });
++  assert.equal(z.ok, true);
++  assert.equal(z.clamped, true);
++  assert.ok(Math.abs(z.distance - 2.8) < 1e-6);
++});
++checkPos(() => {
++  const z = applyAnchoredZoom({ position: [0, 5, 8], target: [0, 1, 0], anchorPoint: [0, 1, 0], zoomFactor: 100, minDistance: 2.8, maxDistance: 14 });
++  assert.equal(z.clamped, true);
++  assert.ok(Math.abs(z.distance - 14) < 1e-6);
++});
++checkPos(() => {
++  const r = applyCameraPan({ position: [0, 5, 8], target: [0, 1, 0], panRightWorld: 100, panUpWorld: 0, maxRadius: 20 });
++  assert.equal(r.ok, true);
++  assert.ok(Math.hypot(...r.target) <= 20 + 1e-6);
++});
++checkPos(() => {
++  const p = projectPointToScreen({ point: [0, 1, 0], position: [0, 1, 10], target: [0, 1, 0], width: 800, height: 600 });
++  assert.equal(p.visible, true);
++  assert.ok(Math.abs(p.x - 400) < 1e-6);
++  assert.ok(Math.abs(p.y - 300) < 1e-6);
++});
++
++// Negative (>= 12)
++checkNeg(() => assert.equal(buildCameraBasis([0, 0, 0], [0, 0, 0]), null));
++checkNeg(() => assert.equal(buildCameraBasis([0, 10, 0], [0, 0, 0], [0, 1, 0]), null));
++checkNeg(() => assert.equal(applyCameraPan({ position: null, target: [0, 0, 0] }).reason, 'invalid_camera_vec'));
++checkNeg(() => assert.equal(applyCameraPan({ position: [0, 5, 8], target: [0, 1, 0], panRightWorld: NaN }).reason, 'invalid_pan_delta'));
++checkNeg(() => assert.equal(applyCameraPan({ position: [0, 5, 8], target: [0, 1, 0], maxRadius: -1 }).reason, 'invalid_max_radius'));
++checkNeg(() => assert.equal(applyCameraPan({ position: [0, 5, 0], target: [0, 5, 0] }).reason, 'degenerate_camera_basis'));
++checkNeg(() => assert.equal(applyAnchoredZoom({ position: [0, 5, 8], target: [0, 1, 0], zoomFactor: 0 }).reason, 'invalid_zoom_factor'));
++checkNeg(() => assert.equal(applyAnchoredZoom({ position: [0, 5, 8], target: [0, 1, 0], zoomFactor: -1 }).reason, 'invalid_zoom_factor'));
++checkNeg(() => assert.equal(applyAnchoredZoom({ position: [0, 5, 8], target: [0, 1, 0], anchorPoint: [1, 2], zoomFactor: 0.8 }).reason, 'invalid_anchor'));
++checkNeg(() => assert.equal(applyAnchoredZoom({ position: [0, 5, 8], target: [0, 1, 0], zoomFactor: 0.8, minDistance: 10, maxDistance: 5 }).reason, 'invalid_distance_bounds'));
++checkNeg(() => assert.equal(applyAnchoredZoom({ position: [0, 1, 0], target: [0, 1, 0], zoomFactor: 0.8 }).reason, 'degenerate_distance'));
++checkNeg(() => {
++  const p = projectPointToScreen({ point: [0, 1, 20], position: [0, 1, 10], target: [0, 1, 0], width: 800, height: 600 });
++  assert.equal(p.visible, false);
++  assert.equal(p.behind, true);
++});
++
++const ms = (performance.now() - t0).toFixed(3);
++console.log(`PASS cameraAccessSolver: pos=${pos} neg=${neg} total=${pos + neg} time_ms=${ms}`);
+-- 
+2.39.5
+

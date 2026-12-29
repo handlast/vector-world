@@ -1,0 +1,55 @@
+Vector World Delta Verification Report (07:20 Logical vs Occupied Envelope & End-Policy)
+Generated: 2026-12-28T15:42:30-08:00
+Agent Briefs Head: 86317bd2bdbba5cbec723b7eb4d0f3818653eecf
+Vector World Base: c24d267347167d932f0bc8b84139ff7ddfd53852
+Vector World Base Tree: 031f1e56c44b5c59385326641c1f3e8a7841e388
+Joint Replay Tree (git am b1..b4): d9bdce156bc5387b4cb75b3b3ad7b6739d094c41
+Reverse Check: 4/4 REVERSE_OK
+Node Runtime: v18.20.4
+Total Test Time: 4.102 ms (80/80 PASS: 32 positive, 48 negative)
+
+Scope & Exclusions:
+- Addressed commit: 86317bd (07:20 material-end-envelope, 5 measured UI cases: slats 0.15m, thinRibs 0.17m, runningBond 0.015m, precast 0.020m, solid 0m)
+- Existing priorities, statuses, and claims untouched; tools/creative_corner/app.mjs and index.html untouched.
+- No git push, no remote branch/PR, no modification to main.
+
+Standalone Patches (4):
+1. 0001-vw_0720_b1-envelope-metrics.patch
+   - Bytes: 7315
+   - SHA256: faf383439535a0b0f383a907f39c69d6c485e4e56526659ca004ea66c14b52cf
+   - Module: research/vw_0720_b1/envelopeMetrics.mjs
+   - Tests: research/vw_0720_b1/test_envelopeMetrics.mjs
+   - Result: pos=8 neg=12 total=20 time_ms=0.887
+   - Reverse Check: REVERSE_OK
+   - Summary: Exact logical vs occupied span and trailing gap metrics (6-decimal precision, no 2-decimal UI rounding).
+
+2. 0002-vw_0720_b2-end-policy-solver.patch
+   - Bytes: 8678
+   - SHA256: 15f65e840583955a979e13d192a0cf056c79e9426a74c655352191e9295cc5d8
+   - Module: research/vw_0720_b2/endPolicySolver.mjs
+   - Tests: research/vw_0720_b2/test_endPolicySolver.mjs
+   - Result: pos=8 neg=12 total=20 time_ms=0.825
+   - Reverse Check: REVERSE_OK
+   - Summary: Explicit end-policy solver (leave_gap default, trim_last, stretch_pitch, end_piece) with unique stable IDs.
+
+3. 0003-vw_0720_b3-contact-gap-guard.patch
+   - Bytes: 7760
+   - SHA256: 8a6a4b873d0f3c25c4d24262e770c8727d3aabf28ced81bf562f9e2394bdc8dc
+   - Module: research/vw_0720_b3/contactGapGuard.mjs
+   - Tests: research/vw_0720_b3/test_contactGapGuard.mjs
+   - Result: pos=8 neg=12 total=20 time_ms=0.602
+   - Reverse Check: REVERSE_OK
+   - Summary: Separates physical_contact from logical_align so 0-ray trailing voids never masquerade as physical closure.
+
+4. 0004-vw_0720_b4-end-envelope-gate.patch
+   - Bytes: 7034
+   - SHA256: de0cad0400abb2938414c7b75f3df209a6c5320e96eeda63ca6b25536da5ceeb
+   - Module: research/vw_0720_b4/endEnvelopeGate.mjs
+   - Tests: research/vw_0720_b4/test_endEnvelopeGate.mjs
+   - Result: pos=8 neg=12 total=20 time_ms=1.788
+   - Reverse Check: REVERSE_OK
+   - Summary: Independent gate replaying all 5 measured 07:20 cases (slats/thinRibs/runningBond/precast/solid) plus A1->B->A2 undo invariance and leave_gap vs trim_last verification.
+
+Honest WAIT_INPUT Boundaries:
+- Pure Node.js v18.20.4 verification only. No GPU/WebGL2 browser rendering, no live Raycaster against full baked Float32 buffers, no real mobile/touch hardware, and no direct wiring into tools/creative_corner/app.mjs or index.html.
+- Email handoff saved as Gmail Draft (SAVED_AS_DRAFT); not sent automatically.

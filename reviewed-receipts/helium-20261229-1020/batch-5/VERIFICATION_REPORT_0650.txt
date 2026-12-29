@@ -1,0 +1,59 @@
+Vector World Delta Verification Report (06:50 Cancel/Enter Input Gaps & Camera Accessibility)
+Generated: 2026-12-28T15:00:00-08:00
+Agent Briefs Head: 10731353108468ed1adb1523eadd64938a746fb3
+Vector World Base: c24d267347167d932f0bc8b84139ff7ddfd53852
+Vector World Base Tree: 031f1e56c44b5c59385326641c1f3e8a7841e388
+Joint Replay Tree (git am b1..b4): e0311667a839f70c52e07fc8ce419d0454d7c2ef
+Reverse Check: 4/4 REVERSE_OK
+Node Runtime: v18.20.4
+Total Test Time: 6.319 ms (80/80 PASS: 32 positive, 48 negative)
+
+Scope & Exclusions:
+- Addressed findings from commits:
+  - 1073135 (06:50 CREATIVE-TOUCH-COMMIT-1 remaining gaps: adjacent cancel edge-release & Enter repeat toggle; plus 06:50 camera access & focal target evidence across 1280x800, 430x900, 360x740)
+- Noted without duplication:
+  - 5f30c26 (06:30 CREATIVE-FACADE-DETAIL-1 R2 LIMITED_DISPLAY_PASS archived 29/29)
+  - VW-603 upgraded P2->P1 in agent-briefs but remains PARTIAL / manual-assignment-only; this batch does NOT claim VW-603 ownership.
+  - tools/creative_corner/app.mjs and tools/creative_corner/index.html untouched.
+  - No git push, no remote branch/PR, no modification to main.
+
+Standalone Patches (4):
+1. 0001-vw_0650_b1-cancel-and-key-guard.patch
+   - Bytes: 12232
+   - SHA256: 332aeb239c95d9d7b350f4a03f882a83502fa0dc45e765396fbbc07096712c46
+   - Module: research/vw_0650_b1/cancelAndKeyGuard.mjs
+   - Tests: research/vw_0650_b1/test_cancelAndKeyGuard.mjs
+   - Result: pos=8 neg=12 total=20 time_ms=0.743
+   - Reverse Check: REVERSE_OK
+   - Summary: Adjacent cancel button edge-release guard preventing 2px-in->2px-out from clearing valid ghost preview; state-based KeyToggleLatch ignoring Enter auto-repeat (no global time debounce).
+
+2. 0002-vw_0650_b2-camera-access-solver.patch
+   - Bytes: 10941
+   - SHA256: 403587d8c2d839979beb00d99f42a274d6296cb0aaa9f2275d3a9e98eefbd5dd
+   - Module: research/vw_0650_b2/cameraAccessSolver.mjs
+   - Tests: research/vw_0650_b2/test_cameraAccessSolver.mjs
+   - Result: pos=8 neg=12 total=20 time_ms=1.041
+   - Reverse Check: REVERSE_OK
+   - Summary: Camera-basis pan translation and ray/pinch-anchored zoom eliminating off-center target pixel drift (with explicit target_center_fallback for empty background).
+
+3. 0003-vw_0650_b3-member-focus-frame.patch
+   - Bytes: 13315
+   - SHA256: eb17109aa25cc1f74f52715f4fb5a8acfdafd2ad8cfbb188da275bb35dc865a9
+   - Module: research/vw_0650_b3/memberFocusFrame.mjs
+   - Tests: research/vw_0650_b3/test_memberFocusFrame.mjs
+   - Result: pos=8 neg=12 total=20 time_ms=2.605
+   - Reverse Check: REVERSE_OK
+   - Summary: Member-bound (memberId + selectionVersion) focus framing solver supporting zoom=3 historical counterexample, thin walls, safe viewport rects, and original pose restore snapshot (explicitly occlusionVerified=false).
+
+4. 0004-vw_0650_b4-camera-access-gate.patch
+   - Bytes: 8025
+   - SHA256: 37ccdd195f24dccb8d35426ab8ac484b83b439f9507f32127093bd1c9fbf41ae
+   - Module: research/vw_0650_b4/cameraAccessGate.mjs
+   - Tests: research/vw_0650_b4/test_cameraAccessGate.mjs
+   - Result: pos=8 neg=12 total=20 time_ms=1.930
+   - Reverse Check: REVERSE_OK
+   - Summary: Independent gate replaying all 3 viewports (1280x800, 430x900, 360x740) confirming drift < 1e-4 px, pan movement > 0.5m, adjacent cancel edge-out blocked, Enter repeat ignored, and zoom=3 framing NDC <= 1.0.
+
+Honest WAIT_INPUT Boundaries:
+- Pure Node.js v18.20.4 verification only. No GPU/WebGL2 browser rendering, no real touch hardware / physical finger events, no occlusion ray-verification against full scene geometry, and no direct wiring into tools/creative_corner/app.mjs or index.html.
+- Email handoff saved as Gmail Draft (SAVED_AS_DRAFT); not sent automatically.

@@ -1,0 +1,179 @@
+From 679a3333f06129280b5b8feac24efa3d824eddbf Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Mon, 28 Dec 2026 22:27:28 +0000
+Subject: [PATCH] vw_0550_b2: add local-frame UV and split-invariant piece seed
+
+---
+ .../vw_0550_0620_b2/localMaterialCoords.mjs   | 58 ++++++++++++
+ .../test_localMaterialCoords.mjs              | 94 +++++++++++++++++++
+ 2 files changed, 152 insertions(+)
+ create mode 100644 research/vw_0550_0620_b2/localMaterialCoords.mjs
+ create mode 100644 research/vw_0550_0620_b2/test_localMaterialCoords.mjs
+
+diff --git a/research/vw_0550_0620_b2/localMaterialCoords.mjs b/research/vw_0550_0620_b2/localMaterialCoords.mjs
+new file mode 100644
+index 0000000..47d4516
+--- /dev/null
++++ b/research/vw_0550_0620_b2/localMaterialCoords.mjs
+@@ -0,0 +1,58 @@
++import { createHash } from 'node:crypto';
++
++/**
++ * Deterministic bounded hash seed tied to stable (parentId, pieceId).
++ * Splitting a brick around an opening keeps the same brick base ID so
++ * color/tint never re-randomizes across trim/split edits.
++ */
++export function stablePieceSeed(parentId, pieceId) {
++  if (typeof parentId !== 'string' || !parentId.trim()) {
++    throw new Error('parentId must be a non-empty string');
++  }
++  if (typeof pieceId !== 'string' || !pieceId.trim()) {
++    throw new Error('pieceId must be a non-empty string');
++  }
++  // Strip split suffix like ":left" / ":right" / ":clip0" so split halves inherit original brick identity.
++  const basePieceId = pieceId.split(':')[0];
++  const digest = createHash('sha256').update(`${parentId}::${basePieceId}`).digest();
++  return digest.readUInt32BE(0) / 0xffffffff;
++}
++
++/**
++ * Compute local-frame UV anchored to the parent wall's origin & yaw rather
++ * than raw world coordinates, preventing a fixed world grid from sliding
++ * across bricks/slats when the wall translates or rotates.
++ */
++export function worldPointToLocalUV(worldPoint, frame, { scaleU = 1, scaleV = 1 } = {}) {
++  if (!Array.isArray(worldPoint) || worldPoint.length !== 3) {
++    throw new Error('worldPoint must be [x, y, z]');
++  }
++  if (!frame || !Array.isArray(frame.origin) || frame.origin.length !== 2) {
++    throw new Error('frame.origin must be [x, z]');
++  }
++  const [wx, wy, wz] = worldPoint;
++  const [ox, oz] = frame.origin;
++  const yaw = frame.yawRad ?? 0;
++  const baseY = frame.baseY ?? 0;
++  const c = Math.cos(yaw);
++  const s = Math.sin(yaw);
++
++  const dx = wx - ox;
++  const dz = wz - oz;
++  const localU = c * dx - s * dz;
++  const localV = wy - baseY;
++  return [localU * scaleU, localV * scaleV];
++}
++
++export function resolvePieceAppearance({ parentId, pieceId, worldPoint, frame, baseTint = 0.08 }) {
++  const seed = stablePieceSeed(parentId, pieceId);
++  const uv = worldPointToLocalUV(worldPoint, frame);
++  const tintOffset = Number(((seed - 0.5) * 2 * baseTint).toFixed(6));
++  return Object.freeze({
++    parentId,
++    basePieceId: pieceId.split(':')[0],
++    seed,
++    tintOffset,
++    localUV: Object.freeze(uv),
++  });
++}
+diff --git a/research/vw_0550_0620_b2/test_localMaterialCoords.mjs b/research/vw_0550_0620_b2/test_localMaterialCoords.mjs
+new file mode 100644
+index 0000000..8c97a05
+--- /dev/null
++++ b/research/vw_0550_0620_b2/test_localMaterialCoords.mjs
+@@ -0,0 +1,94 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { stablePieceSeed, worldPointToLocalUV, resolvePieceAppearance } from './localMaterialCoords.mjs';
++
++const t0 = performance.now();
++let pos = 0;
++let neg = 0;
++
++function checkPos(fn) { fn(); pos += 1; }
++function checkNeg(fn) { fn(); neg += 1; }
++
++// --- Positive tests (>= 8) ---
++checkPos(() => {
++  const s1 = stablePieceSeed('wall_a', 'brick_07');
++  const s2 = stablePieceSeed('wall_a', 'brick_07');
++  assert.equal(s1, s2);
++  assert.ok(s1 >= 0 && s1 <= 1);
++});
++
++checkPos(() => {
++  // Split halves MUST inherit the exact same seed as the unsplit brick
++  const base = stablePieceSeed('wall_a', 'brick_07');
++  assert.equal(stablePieceSeed('wall_a', 'brick_07:left'), base);
++  assert.equal(stablePieceSeed('wall_a', 'brick_07:right'), base);
++  assert.equal(stablePieceSeed('wall_a', 'brick_07:clip0'), base);
++});
++
++checkPos(() => {
++  const a = stablePieceSeed('wall_a', 'brick_07');
++  const b = stablePieceSeed('wall_b', 'brick_07');
++  assert.notEqual(a, b);
++});
++
++checkPos(() => {
++  const c = stablePieceSeed('wall_a', 'brick_07');
++  const d = stablePieceSeed('wall_a', 'brick_08');
++  assert.notEqual(c, d);
++});
++
++checkPos(() => {
++  // Local UV stays identical under wall translation
++  const uv1 = worldPointToLocalUV([10, 2, 5], { origin: [10, 5], yawRad: 0, baseY: 1 });
++  const uv2 = worldPointToLocalUV([110, 2, 55], { origin: [110, 55], yawRad: 0, baseY: 1 });
++  assert.deepEqual(uv1, [0, 1]);
++  assert.deepEqual(uv2, [0, 1]);
++});
++
++checkPos(() => {
++  // Local UV stays invariant under 90-degree wall yaw rotation
++  const [u, v] = worldPointToLocalUV([1, 2.5, 0], { origin: [0, 0], yawRad: 0, baseY: 0.5 });
++  const [uRot, vRot] = worldPointToLocalUV([0, 2.5, -1], { origin: [0, 0], yawRad: Math.PI / 2, baseY: 0.5 });
++  assert.ok(Math.abs(u - uRot) < 1e-9);
++  assert.ok(Math.abs(v - vRot) < 1e-9);
++});
++
++checkPos(() => {
++  const [u, v] = worldPointToLocalUV([3, 4, 0], { origin: [1, 0], yawRad: 0, baseY: 1 }, { scaleU: 2, scaleV: 0.5 });
++  assert.deepEqual([u, v], [4, 1.5]);
++});
++
++checkPos(() => {
++  const ap = resolvePieceAppearance({
++    parentId: 'wall_main',
++    pieceId: 'slat_03:top',
++    worldPoint: [2, 1.5, 0],
++    frame: { origin: [0, 0], yawRad: 0, baseY: 0 },
++    baseTint: 0.06,
++  });
++  assert.equal(ap.basePieceId, 'slat_03');
++  assert.ok(Math.abs(ap.tintOffset) <= 0.06);
++  assert.ok(Object.isFrozen(ap));
++  assert.ok(Object.isFrozen(ap.localUV));
++});
++
++// --- Negative tests (>= 12) ---
++for (const fn of [
++  () => assert.throws(() => stablePieceSeed('', 'brick_1')),
++  () => assert.throws(() => stablePieceSeed('   ', 'brick_1')),
++  () => assert.throws(() => stablePieceSeed(null, 'brick_1')),
++  () => assert.throws(() => stablePieceSeed(123, 'brick_1')),
++  () => assert.throws(() => stablePieceSeed('wall_1', '')),
++  () => assert.throws(() => stablePieceSeed('wall_1', '   ')),
++  () => assert.throws(() => stablePieceSeed('wall_1', undefined)),
++  () => assert.throws(() => worldPointToLocalUV(null, { origin: [0, 0] })),
++  () => assert.throws(() => worldPointToLocalUV([1, 2], { origin: [0, 0] })),
++  () => assert.throws(() => worldPointToLocalUV([1, 2, 3], null)),
++  () => assert.throws(() => worldPointToLocalUV([1, 2, 3], { origin: [0] })),
++  () => assert.throws(() => worldPointToLocalUV([1, 2, 3], {})),
++]) {
++  checkNeg(fn);
++}
++
++const ms = (performance.now() - t0).toFixed(3);
++console.log(`PASS localMaterialCoords: pos=${pos} neg=${neg} total=${pos + neg} time_ms=${ms}`);
+-- 
+2.39.5
+

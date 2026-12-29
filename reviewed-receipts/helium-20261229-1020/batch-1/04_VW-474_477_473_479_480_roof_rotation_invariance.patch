@@ -1,0 +1,563 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Verify Bot <verify@vector-world.local>
+Date: Mon, 28 Dec 2026 19:52:14 +0000
+Subject: [PATCH] VW-474/477/473/479/480: roof rotation invariance and overhang
+ 24-case matrix
+
+---
+ .../roofRotationInvariant.mjs                 | 318 ++++++++++++++++++
+ .../test_roofRotationInvariant.mjs            | 217 ++++++++++++
+ 2 files changed, 535 insertions(+)
+ create mode 100644 research/vw_0220_0250_0320_b4/roofRotationInvariant.mjs
+ create mode 100644 research/vw_0220_0250_0320_b4/test_roofRotationInvariant.mjs
+
+diff --git a/research/vw_0220_0250_0320_b4/roofRotationInvariant.mjs b/research/vw_0220_0250_0320_b4/roofRotationInvariant.mjs
+new file mode 100644
+index 0000000..8f86147
+--- /dev/null
++++ b/research/vw_0220_0250_0320_b4/roofRotationInvariant.mjs
+@@ -0,0 +1,318 @@
++const EPS = 1e-6;
++const GAP_EPS = 1e-5;
++
++function vecSub(a, b) {
++  return [a[0] - b[0], a[1] - b[1]];
++}
++
++function vecLen(a) {
++  return Math.hypot(a[0], a[1]);
++}
++
++function vecDot(a, b) {
++  return a[0] * b[0] + a[1] * b[1];
++}
++
++function vecCross2(a, b) {
++  return a[0] * b[1] - a[1] * b[0];
++}
++
++function normalize2(a) {
++  const l = vecLen(a);
++  if (l <= 1e-12) throw new Error('Zero-length edge vector');
++  return [a[0] / l, a[1] / l];
++}
++
++function cross3(a, b) {
++  return [
++    a[1] * b[2] - a[2] * b[1],
++    a[2] * b[0] - a[0] * b[2],
++    a[0] * b[1] - a[1] * b[0],
++  ];
++}
++
++function normalize3(a) {
++  const l = Math.hypot(a[0], a[1], a[2]);
++  if (l <= 1e-12) throw new Error('Degenerate triangle normal');
++  return [a[0] / l, a[1] / l, a[2] / l];
++}
++
++export function extractWallSegmentXZ(wall) {
++  const c = Math.cos(wall.yawRad ?? 0);
++  const s = Math.sin(wall.yawRad ?? 0);
++  const halfW = wall.widthM / 2;
++  const [ox, oz] = wall.origin;
++  const p0 = [ox - c * halfW, oz + s * halfW];
++  const p1 = [ox + c * halfW, oz - s * halfW];
++  return {
++    id: wall.id,
++    boardUuid: wall.boardUuid ?? null,
++    p0,
++    p1,
++    topY: (wall.baseY ?? 0) + wall.height,
++    length: wall.widthM,
++  };
++}
++
++// Reorder 4 wall segments into a closed cycle and validate strict endpoint closure (NO 0.25m silent snap).
++function orderClosedQuad(segments) {
++  if (segments.length !== 4) {
++    return { ok: false, reason: 'only_4_wall_rectangle_supported' };
++  }
++  const seenIds = new Set();
++  const boardIds = new Set();
++  for (const seg of segments) {
++    if (seenIds.has(seg.id)) return { ok: false, reason: 'duplicate_wall_id' };
++    seenIds.add(seg.id);
++    if (seg.boardUuid) boardIds.add(seg.boardUuid);
++  }
++  if (boardIds.size > 1) {
++    return { ok: false, reason: 'cross_board_wall_mix' };
++  }
++
++  const ordered = [segments[0]];
++  const used = new Set([0]);
++  let cursor = segments[0].p1;
++  const corners = [segments[0].p0, segments[0].p1];
++
++  while (ordered.length < 4) {
++    let bestIdx = -1;
++    let bestDist = Infinity;
++    let flip = false;
++    for (let i = 0; i < segments.length; i++) {
++      if (used.has(i)) continue;
++      const d0 = vecLen(vecSub(segments[i].p0, cursor));
++      const d1 = vecLen(vecSub(segments[i].p1, cursor));
++      if (d0 < bestDist) {
++        bestDist = d0;
++        bestIdx = i;
++        flip = false;
++      }
++      if (d1 < bestDist) {
++        bestDist = d1;
++        bestIdx = i;
++        flip = true;
++      }
++    }
++    if (bestIdx === -1 || bestDist > GAP_EPS) {
++      return { ok: false, reason: 'open_gap', maxGap: bestDist };
++    }
++    used.add(bestIdx);
++    const seg = segments[bestIdx];
++    ordered.push(seg);
++    cursor = flip ? seg.p0 : seg.p1;
++    if (ordered.length < 4) corners.push(cursor);
++  }
++
++  const closingGap = vecLen(vecSub(cursor, corners[0]));
++  if (closingGap > GAP_EPS) {
++    return { ok: false, reason: 'open_gap', maxGap: closingGap };
++  }
++
++  return { ok: true, ordered, corners, maxGap: closingGap };
++}
++
++function makeTriangle(a, b, c) {
++  const ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
++  const ac = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
++  let n = normalize3(cross3(ab, ac));
++  let verts = [a, b, c];
++  if (n[1] < 0) {
++    verts = [a, c, b];
++    n = [-n[0], -n[1], -n[2]];
++  }
++  return Object.freeze({
++    vertices: Object.freeze(verts.map((v) => Object.freeze([...v]))),
++    normal: Object.freeze(n),
++  });
++}
++
++// Rotating Calipers principle for 4-edge rectangle: derive orthonormal frame strictly
++// from real edge directions, never from world AABB.
++export function suggestRotationInvariantRoof(walls, { slope = 0.5, overhangM = 0 } = {}) {
++  if (!Array.isArray(walls)) throw new Error('walls must be an array');
++  if (typeof slope !== 'number' || !Number.isFinite(slope) || slope <= 0) {
++    throw new Error('slope must be a positive finite number');
++  }
++  if (typeof overhangM !== 'number' || !Number.isFinite(overhangM) || overhangM < 0) {
++    throw new Error('overhangM must be a non-negative finite number');
++  }
++
++  const segs = walls.map(extractWallSegmentXZ);
++  const topY = segs[0]?.topY ?? 0;
++  for (const s of segs) {
++    if (Math.abs(s.topY - topY) > EPS) {
++      return { status: 'REJECTED', reason: 'mismatched_wall_top_heights' };
++    }
++  }
++
++  const cycle = orderClosedQuad(segs);
++  if (!cycle.ok) {
++    return { status: 'REJECTED', reason: cycle.reason, maxGap: cycle.maxGap ?? null };
++  }
++
++  const c = cycle.corners;
++  const e0 = vecSub(c[1], c[0]);
++  const e1 = vecSub(c[2], c[1]);
++  const e2 = vecSub(c[3], c[2]);
++  const e3 = vecSub(c[0], c[3]);
++
++  const l0 = vecLen(e0);
++  const l1 = vecLen(e1);
++  const l2 = vecLen(e2);
++  const l3 = vecLen(e3);
++  if (Math.min(l0, l1, l2, l3) <= EPS) {
++    return { status: 'REJECTED', reason: 'degenerate_edge_length' };
++  }
++
++  // Require true rectangle: opposite edges equal, adjacent edges orthogonal.
++  const uAxis = normalize2(e0);
++  const vRaw = normalize2(e1);
++  const orthoErr01 = Math.abs(vecDot(uAxis, vRaw));
++  const orthoErr12 = Math.abs(vecDot(vRaw, normalize2(e2)));
++  const orthoErr23 = Math.abs(vecDot(normalize2(e2), normalize2(e3)));
++  const oppErr02 = Math.abs(l0 - l2);
++  const oppErr13 = Math.abs(l1 - l3);
++  if (orthoErr01 > 1e-4 || orthoErr12 > 1e-4 || orthoErr23 > 1e-4 || oppErr02 > 1e-4 || oppErr13 > 1e-4) {
++    return { status: 'REJECTED', reason: 'non_rectangular_quad' };
++  }
++
++  // Ensure right-handed orthonormal frame (uAxis x vAxis > 0 in XZ).
++  let vAxis = [-uAxis[1], uAxis[0]];
++  if (vecCross2(uAxis, vRaw) < 0) {
++    vAxis = [uAxis[1], -uAxis[0]];
++  }
++
++  const center = [
++    (c[0][0] + c[1][0] + c[2][0] + c[3][0]) / 4,
++    (c[0][1] + c[1][1] + c[2][1] + c[3][1]) / 4,
++  ];
++
++  // Pick long axis as U (width >= depth) so ridge is deterministic across 0/90 deg rotations.
++  let axisU = uAxis;
++  let axisV = vAxis;
++  let halfU = l0 / 2;
++  let halfV = l1 / 2;
++  if (halfV > halfU) {
++    axisU = vAxis;
++    axisV = [-uAxis[0], -uAxis[1]];
++    [halfU, halfV] = [halfV, halfU];
++  }
++
++  const extU = halfU + overhangM;
++  const extV = halfV + overhangM;
++  const toWorld = (u, y, v) => [
++    center[0] + axisU[0] * u + axisV[0] * v,
++    y,
++    center[1] + axisU[1] * u + axisV[1] * v,
++  ];
++
++  const isSquare = Math.abs(extU - extV) <= EPS;
++  const ridgeY = topY + halfV * slope;
++  const eaveY = topY - overhangM * slope;
++
++  const bl = toWorld(-extU, eaveY, -extV);
++  const br = toWorld(extU, eaveY, -extV);
++  const tr = toWorld(extU, eaveY, extV);
++  const tl = toWorld(-extU, eaveY, extV);
++
++  const faces = [];
++  let ridgePoints = [];
++  let ridgeKind = 'pyramid';
++
++  if (isSquare) {
++    const apex = toWorld(0, ridgeY, 0);
++    faces.push(
++      makeTriangle(bl, br, apex),
++      makeTriangle(br, tr, apex),
++      makeTriangle(tr, tl, apex),
++      makeTriangle(tl, bl, apex),
++    );
++    ridgePoints = [apex];
++    ridgeKind = 'pyramid';
++  } else {
++    const rLen = extU - extV;
++    const r0 = toWorld(-rLen, ridgeY, 0);
++    const r1 = toWorld(rLen, ridgeY, 0);
++    faces.push(
++      // Two trapezoidal long slopes split into 2 triangles each + 2 hip triangles = 6 triangles total.
++      makeTriangle(bl, br, r1),
++      makeTriangle(bl, r1, r0),
++      makeTriangle(br, tr, r1),
++      makeTriangle(tr, tl, r0),
++      makeTriangle(tr, r0, r1),
++      makeTriangle(tl, bl, r0),
++    );
++    ridgePoints = [r0, r1];
++    ridgeKind = 'hip_ridge';
++  }
++
++  return Object.freeze({
++    status: 'OK',
++    ridgeKind,
++    center: Object.freeze(center),
++    axisU: Object.freeze(axisU),
++    axisV: Object.freeze(axisV),
++    halfWidthM: halfU,
++    halfDepthM: halfV,
++    overhangM,
++    slope,
++    expectedFootprintArea: (2 * extU) * (2 * extV),
++    ridgePoints: Object.freeze(ridgePoints.map((p) => Object.freeze(p))),
++    faces: Object.freeze(faces),
++    maxGap: cycle.maxGap,
++  });
++}
++
++// Independent verifier using caller-supplied local inverse transform (never trusting roof self-reports).
++export function verifyRoofIndependent(roof, { expectedW, expectedD, overhangM, slope, worldToLocal }) {
++  if (!roof || roof.status !== 'OK') {
++    return { valid: false, reason: 'roof_not_ok' };
++  }
++  const verts = roof.faces.flatMap((f) => f.vertices.map(worldToLocal));
++  const xs = verts.map((v) => v[0]);
++  const zs = verts.map((v) => v[2]);
++  const u0 = Math.min(...xs);
++  const u1 = Math.max(...xs);
++  const v0 = Math.min(...zs);
++  const v1 = Math.max(...zs);
++
++  const area = roof.faces.reduce((sum, f) => {
++    const [a, b, c] = f.vertices.map(worldToLocal);
++    return sum + Math.abs((b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2])) / 2;
++  }, 0);
++
++  const expectedArea = (expectedW + 2 * overhangM) * (expectedD + 2 * overhangM);
++  const slopes = roof.faces.map((f) => Math.hypot(f.normal[0], f.normal[2]) / f.normal[1]);
++  const maxSlopeErr = Math.max(...slopes.map((s) => Math.abs(s - slope)));
++
++  const halfW = expectedW / 2;
++  const halfD = expectedD / 2;
++  const actualOverhang = [-halfW - u0, u1 - halfW, -halfD - v0, v1 - halfD];
++  const maxOverhangErr = Math.max(...actualOverhang.map((o) => Math.abs(o - overhangM)));
++
++  const expectedFaces = Math.abs(expectedW - expectedD) <= EPS ? 4 : 6;
++  const expectedRidgeCount = expectedFaces === 4 ? 1 : 2;
++  const areaErr = Math.abs(area - expectedArea);
++
++  const valid =
++    areaErr < 1e-6 &&
++    maxSlopeErr < 1e-6 &&
++    maxOverhangErr < 1e-6 &&
++    roof.faces.length === expectedFaces &&
++    roof.ridgePoints.length === expectedRidgeCount;
++
++  return {
++    valid,
++    area,
++    expectedArea,
++    areaErr,
++    maxSlopeErr,
++    actualOverhang,
++    maxOverhangErr,
++    faces: roof.faces.length,
++    expectedFaces,
++    ridgeCount: roof.ridgePoints.length,
++    expectedRidgeCount,
++  };
++}
+diff --git a/research/vw_0220_0250_0320_b4/test_roofRotationInvariant.mjs b/research/vw_0220_0250_0320_b4/test_roofRotationInvariant.mjs
+new file mode 100644
+index 0000000..faa6534
+--- /dev/null
++++ b/research/vw_0220_0250_0320_b4/test_roofRotationInvariant.mjs
+@@ -0,0 +1,217 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import {
++  suggestRotationInvariantRoof,
++  verifyRoofIndependent,
++} from './roofRotationInvariant.mjs';
++
++function makeRectWalls(w, d, yaw, origin = [7, 4], boardUuid = 'board-A', topY = 3) {
++  const c = Math.cos(yaw);
++  const s = Math.sin(yaw);
++  const world = ([x, z]) => [origin[0] + c * x + s * z, origin[1] - s * x + c * z];
++  const worldToLocal = ([x, y, z]) => [
++    c * (x - origin[0]) - s * (z - origin[1]),
++    y,
++    s * (x - origin[0]) + c * (z - origin[1]),
++  ];
++  const walls = [
++    ['n', [0, -d / 2], w, 0],
++    ['e', [w / 2, 0], d, Math.PI / 2],
++    ['s', [0, d / 2], w, 0],
++    ['w', [-w / 2, 0], d, Math.PI / 2],
++  ].map(([id, o, widthM, angle]) => ({
++    id: `manual/${id}`,
++    boardUuid,
++    origin: world(o),
++    widthM,
++    depthM: 0.04,
++    height: topY,
++    baseY: 0,
++    yawRad: angle + yaw,
++  }));
++  return { walls, worldToLocal };
++}
++
++const t0 = performance.now();
++let pos = 0;
++let neg = 0;
++const testPos = (name, fn) => { fn(); pos += 1; console.log(`  [PASS+] ${name}`); };
++const testNeg = (name, fn) => { fn(); neg += 1; console.log(`  [PASS-] ${name}`); };
++
++console.log('=== b4: Roof Rotation Invariance & Overhang Tests (03:20 24-Case Matrix) ===');
++
++// Positive tests (>=8)
++testPos('P1: all 24 rotation/overhang cases (6x12 & 6x6, yaw 0/0.0001/0.001/0.37/PI/4/PI/2, overhang 0/0.4) pass exact invariants', () => {
++  const dims = [[6, 12], [6, 6]];
++  const yaws = [0, 0.0001, 0.001, 0.37, Math.PI / 4, Math.PI / 2];
++  const overhangs = [0, 0.4];
++  let count = 0;
++
++  for (const [w, d] of dims) {
++    for (const yaw of yaws) {
++      for (const overhangM of overhangs) {
++        const { walls, worldToLocal } = makeRectWalls(w, d, yaw);
++        const beforeSnap = JSON.stringify(walls);
++        const roof = suggestRotationInvariantRoof(walls, { slope: 0.5, overhangM });
++        assert.equal(roof.status, 'OK');
++        assert.equal(JSON.stringify(walls), beforeSnap); // source walls untouched
++
++        const v = verifyRoofIndependent(roof, { expectedW: w, expectedD: d, overhangM, slope: 0.5, worldToLocal });
++        assert.equal(
++          v.valid,
++          true,
++          `w=${w} d=${d} yaw=${yaw} oh=${overhangM}: areaErr=${v.areaErr} slopeErr=${v.maxSlopeErr} ohErr=${v.maxOverhangErr} faces=${v.faces}`,
++        );
++        count += 1;
++      }
++    }
++  }
++  assert.equal(count, 24);
++});
++
++testPos('P2: 6x12 rectangle preserves 6 triangles & 2-endpoint ridge across tiny angle 0.001 & PI/4', () => {
++  for (const yaw of [0.001, 0.37, Math.PI / 4]) {
++    const { walls } = makeRectWalls(6, 12, yaw);
++    const roof = suggestRotationInvariantRoof(walls, { slope: 0.5, overhangM: 0.4 });
++    assert.equal(roof.ridgeKind, 'hip_ridge');
++    assert.equal(roof.faces.length, 6);
++    assert.equal(roof.ridgePoints.length, 2);
++  }
++});
++
++testPos('P3: 6x12 overhang 0.4m area equals exactly 87.04 m^2 regardless of yaw', () => {
++  for (const yaw of [0, 0.0001, 0.001, 0.37, Math.PI / 4, Math.PI / 2]) {
++    const { walls, worldToLocal } = makeRectWalls(6, 12, yaw);
++    const roof = suggestRotationInvariantRoof(walls, { slope: 0.5, overhangM: 0.4 });
++    const v = verifyRoofIndependent(roof, { expectedW: 6, expectedD: 12, overhangM: 0.4, slope: 0.5, worldToLocal });
++    assert.ok(Math.abs(v.area - 87.04) < 1e-6);
++  }
++});
++
++testPos('P4: 6x6 overhang 0.4m area equals exactly 46.24 m^2 with pyramid apex', () => {
++  const { walls, worldToLocal } = makeRectWalls(6, 6, 0.37);
++  const roof = suggestRotationInvariantRoof(walls, { slope: 0.5, overhangM: 0.4 });
++  assert.equal(roof.ridgeKind, 'pyramid');
++  assert.equal(roof.faces.length, 4);
++  const v = verifyRoofIndependent(roof, { expectedW: 6, expectedD: 6, overhangM: 0.4, slope: 0.5, worldToLocal });
++  assert.ok(Math.abs(v.area - 46.24) < 1e-6);
++});
++
++testPos('P5: translating walls by +50m produces identical area/slope/overhang', () => {
++  const { walls, worldToLocal } = makeRectWalls(6, 12, 0.37, [57, 54]);
++  const roof = suggestRotationInvariantRoof(walls, { slope: 0.5, overhangM: 0.4 });
++  const v = verifyRoofIndependent(roof, { expectedW: 6, expectedD: 12, overhangM: 0.4, slope: 0.5, worldToLocal });
++  assert.equal(v.valid, true);
++});
++
++testPos('P6: shuffled wall input order produces valid closed roof', () => {
++  const { walls, worldToLocal } = makeRectWalls(6, 12, 0.37);
++  const shuffled = [walls[2], walls[0], walls[3], walls[1]];
++  const roof = suggestRotationInvariantRoof(shuffled, { slope: 0.5, overhangM: 0.4 });
++  const v = verifyRoofIndependent(roof, { expectedW: 6, expectedD: 12, overhangM: 0.4, slope: 0.5, worldToLocal });
++  assert.equal(v.valid, true);
++});
++
++testPos('P7: steep slope 1.0 yields uniform 1.0 slope across all faces', () => {
++  const { walls, worldToLocal } = makeRectWalls(6, 12, 0.25);
++  const roof = suggestRotationInvariantRoof(walls, { slope: 1.0, overhangM: 0.2 });
++  const v = verifyRoofIndependent(roof, { expectedW: 6, expectedD: 12, overhangM: 0.2, slope: 1.0, worldToLocal });
++  assert.equal(v.valid, true);
++});
++
++testPos('P8: elevated wall group (baseY=2, height=3) places eaves relative to topY=5', () => {
++  const { walls } = makeRectWalls(6, 6, 0, [0, 0], 'b1', 3);
++  walls.forEach((w) => { w.baseY = 2; });
++  const roof = suggestRotationInvariantRoof(walls, { slope: 0.5, overhangM: 0 });
++  assert.equal(roof.status, 'OK');
++  assert.ok(Math.abs(roof.ridgePoints[0][1] - (5 + 3 * 0.5)) < 1e-6);
++});
++
++// Negative tests (>=12)
++testNeg('N1: 21.2cm open gap is REJECTED (never silently snapped closed)', () => {
++  const { walls } = makeRectWalls(6, 6, 0);
++  walls[1].origin = [walls[1].origin[0] + 0.212, walls[1].origin[1]];
++  const roof = suggestRotationInvariantRoof(walls, { slope: 0.5, overhangM: 0 });
++  assert.equal(roof.status, 'REJECTED');
++  assert.equal(roof.reason, 'open_gap');
++});
++
++testNeg('N2: duplicate wall ID is rejected', () => {
++  const { walls } = makeRectWalls(6, 6, 0);
++  walls[2].id = walls[0].id;
++  const roof = suggestRotationInvariantRoof(walls);
++  assert.equal(roof.status, 'REJECTED');
++  assert.equal(roof.reason, 'duplicate_wall_id');
++});
++
++testNeg('N3: cross-board wall mix is rejected', () => {
++  const { walls } = makeRectWalls(6, 6, 0, [0, 0], 'board-A');
++  walls[3].boardUuid = 'board-B';
++  const roof = suggestRotationInvariantRoof(walls);
++  assert.equal(roof.status, 'REJECTED');
++  assert.equal(roof.reason, 'cross_board_wall_mix');
++});
++
++testNeg('N4: 3-wall triangle is rejected as unsupported', () => {
++  const { walls } = makeRectWalls(6, 6, 0);
++  const roof = suggestRotationInvariantRoof(walls.slice(0, 3));
++  assert.equal(roof.status, 'REJECTED');
++  assert.equal(roof.reason, 'only_4_wall_rectangle_supported');
++});
++
++testNeg('N5: 5-wall pentagon is rejected as unsupported', () => {
++  const { walls } = makeRectWalls(6, 6, 0);
++  const roof = suggestRotationInvariantRoof([...walls, { ...walls[0], id: 'extra' }]);
++  assert.equal(roof.status, 'REJECTED');
++  assert.equal(roof.reason, 'only_4_wall_rectangle_supported');
++});
++
++testNeg('N6: mismatched wall top heights are rejected', () => {
++  const { walls } = makeRectWalls(6, 6, 0);
++  walls[0].height = 4.2;
++  const roof = suggestRotationInvariantRoof(walls);
++  assert.equal(roof.status, 'REJECTED');
++  assert.equal(roof.reason, 'mismatched_wall_top_heights');
++});
++
++testNeg('N7: skewed non-rectangular parallelogram is rejected', () => {
++  const walls = [
++    { id: 'a', boardUuid: 'b', origin: [0, 0], widthM: 4, depthM: 0.04, height: 3, baseY: 0, yawRad: 0 },
++    { id: 'b', boardUuid: 'b', origin: [2.5, 1.5], widthM: Math.hypot(1, 3), depthM: 0.04, height: 3, baseY: 0, yawRad: -Math.atan2(3, 1) },
++    { id: 'c', boardUuid: 'b', origin: [1, 3], widthM: 4, depthM: 0.04, height: 3, baseY: 0, yawRad: 0 },
++    { id: 'd', boardUuid: 'b', origin: [-1.5, 1.5], widthM: Math.hypot(1, 3), depthM: 0.04, height: 3, baseY: 0, yawRad: -Math.atan2(3, 1) },
++  ];
++  const roof = suggestRotationInvariantRoof(walls);
++  assert.equal(roof.status, 'REJECTED');
++  assert.equal(roof.reason, 'non_rectangular_quad');
++});
++
++testNeg('N8: zero slope throws', () => {
++  const { walls } = makeRectWalls(6, 6, 0);
++  assert.throws(() => suggestRotationInvariantRoof(walls, { slope: 0 }), /positive finite/);
++});
++
++testNeg('N9: negative overhang throws', () => {
++  const { walls } = makeRectWalls(6, 6, 0);
++  assert.throws(() => suggestRotationInvariantRoof(walls, { overhangM: -0.2 }), /non-negative finite/);
++});
++
++testNeg('N10: non-array walls throws', () => {
++  assert.throws(() => suggestRotationInvariantRoof(null), /must be an array/);
++});
++
++testNeg('N11: verifyRoofIndependent rejects REJECTED roof object', () => {
++  const res = verifyRoofIndependent({ status: 'REJECTED' }, { expectedW: 6, expectedD: 6, overhangM: 0, slope: 0.5, worldToLocal: (v) => v });
++  assert.equal(res.valid, false);
++});
++
++testNeg('N12: verifyRoofIndependent catches mismatched overhang expectation', () => {
++  const { walls, worldToLocal } = makeRectWalls(6, 12, 0.37);
++  const roof = suggestRotationInvariantRoof(walls, { slope: 0.5, overhangM: 0 });
++  const v = verifyRoofIndependent(roof, { expectedW: 6, expectedD: 12, overhangM: 0.4, slope: 0.5, worldToLocal });
++  assert.equal(v.valid, false);
++  assert.ok(v.maxOverhangErr > 0.39);
++});
++
++const elapsedMs = (performance.now() - t0).toFixed(3);
++console.log(`SUMMARY b4: ${pos} positive, ${neg} negative, ${pos + neg}/${pos + neg} PASS in ${elapsedMs} ms`);
+-- 
+2.39.5
+

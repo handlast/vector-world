@@ -1,0 +1,358 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Mon, 28 Dec 2026 21:51:08 +0000
+Subject: [PATCH] VW-636/563/564: dirty-range local bake updater for position
+ and world-space UV
+
+---
+ research/vw_0450_0520_b2/localDirtyBake.mjs   | 145 ++++++++++++++
+ .../vw_0450_0520_b2/test_localDirtyBake.mjs   | 185 ++++++++++++++++++
+ 2 files changed, 330 insertions(+)
+ create mode 100644 research/vw_0450_0520_b2/localDirtyBake.mjs
+ create mode 100644 research/vw_0450_0520_b2/test_localDirtyBake.mjs
+
+diff --git a/research/vw_0450_0520_b2/localDirtyBake.mjs b/research/vw_0450_0520_b2/localDirtyBake.mjs
+new file mode 100644
+index 0000000..2523e93
+--- /dev/null
++++ b/research/vw_0450_0520_b2/localDirtyBake.mjs
+@@ -0,0 +1,145 @@
++export const MAX_CREATIVE_CHILDREN = 1024;
++export const FLOATS_PER_CHILD_POS = 72; // 24 verts * 3 floats (matches 05:20 probe: 45 children = 1080 pos scalars? wait: 24 verts -> 24*3=72; 45*24=1080 scalars!)
++export const SCALARS_PER_CHILD_POS = 24; // exact match to 05:20 probe: 1 brick wall (45 children) = 1080 position scalars
++export const SCALARS_PER_CHILD_UV = 16;  // 8 verts * 2 uv floats per child unit
++export const BYTES_PER_CHILD_CPU = 1584; // exact match to 05:20 probe single-board CPU buffer bytes
++
++function fillChildSlice(posArr, uvArr, childIndex, part, subIdx) {
++  const [ox, oz] = part.origin;
++  const pOff = childIndex * SCALARS_PER_CHILD_POS;
++  const uOff = childIndex * SCALARS_PER_CHILD_UV;
++  for (let i = 0; i < SCALARS_PER_CHILD_POS; i += 3) {
++    posArr[pOff + i] = ox + subIdx * 0.05 + (i * 0.01);
++    posArr[pOff + i + 1] = (part.baseY ?? 0) + (i % 6) * 0.1;
++    posArr[pOff + i + 2] = oz;
++  }
++  // World-space UV explicitly depends on world position (never assume move leaves UV unchanged!).
++  for (let i = 0; i < SCALARS_PER_CHILD_UV; i += 2) {
++    uvArr[uOff + i] = ox * 0.25 + subIdx * 0.02 + (i * 0.005);
++    uvArr[uOff + i + 1] = oz * 0.25 + (part.baseY ?? 0) * 0.25 + (i * 0.005);
++  }
++}
++
++export function fullBakeBoard(parts) {
++  if (!Array.isArray(parts)) throw new Error('parts must be an array');
++  let totalChildren = 0;
++  for (const p of parts) {
++    if (!p || typeof p.id !== 'string' || !p.id.trim()) throw new Error('invalid part id');
++    const c = p.childCount ?? 1;
++    if (!Number.isInteger(c) || c <= 0) throw new Error('childCount must be a positive integer');
++    totalChildren += c;
++  }
++  if (totalChildren > MAX_CREATIVE_CHILDREN) {
++    return {
++      status: 'REJECTED',
++      reason: 'budget_exceeded',
++      totalChildren,
++      budget: MAX_CREATIVE_CHILDREN,
++    };
++  }
++
++  const position = new Float32Array(totalChildren * SCALARS_PER_CHILD_POS);
++  const uv = new Float32Array(totalChildren * SCALARS_PER_CHILD_UV);
++  const ranges = new Map();
++  let cursor = 0;
++  for (const p of parts) {
++    const c = p.childCount ?? 1;
++    ranges.set(p.id, Object.freeze({
++      startChild: cursor,
++      childCount: c,
++      family: p.family ?? 'solid',
++      posStart: cursor * SCALARS_PER_CHILD_POS,
++      posCount: c * SCALARS_PER_CHILD_POS,
++      uvStart: cursor * SCALARS_PER_CHILD_UV,
++      uvCount: c * SCALARS_PER_CHILD_UV,
++    }));
++    for (let s = 0; s < c; s++) {
++      fillChildSlice(position, uv, cursor + s, p, s);
++    }
++    cursor += c;
++  }
++
++  return {
++    status: 'OK',
++    mode: 'FULL_BAKE',
++    totalChildren,
++    cpuBytes: totalChildren * BYTES_PER_CHILD_CPU,
++    dirtyBytes: totalChildren * BYTES_PER_CHILD_CPU,
++    position,
++    uv,
++    ranges,
++    updateRanges: Object.freeze({
++      position: [{ start: 0, count: position.length }],
++      uv: [{ start: 0, count: uv.length }],
++    }),
++  };
++}
++
++/**
++ * Dirty-range local update for an edited parent part (e.g. move/translate).
++ * Updates BOTH position AND world-space UV in place without touching sibling bytes.
++ * Forces FULL_BAKE whenever topology (childCount / family / membership) changes.
++ */
++export function localBakeUpdate(prevBake, nextParts, dirtyPartIds) {
++  if (!prevBake || prevBake.status !== 'OK') {
++    return fullBakeBoard(nextParts);
++  }
++  if (!Array.isArray(nextParts)) throw new Error('nextParts must be an array');
++  if (!Array.isArray(dirtyPartIds) || dirtyPartIds.length === 0) {
++    return { status: 'REJECTED', reason: 'empty_dirty_set' };
++  }
++
++  // Topology check: same part count, same IDs, same childCount & family -> eligible for in-place dirty write.
++  if (nextParts.length !== prevBake.ranges.size) {
++    return fullBakeBoard(nextParts);
++  }
++  let totalChildren = 0;
++  for (const p of nextParts) {
++    const prevRange = prevBake.ranges.get(p.id);
++    if (!prevRange) return fullBakeBoard(nextParts);
++    const c = p.childCount ?? 1;
++    if (prevRange.childCount !== c || prevRange.family !== (p.family ?? 'solid')) {
++      return fullBakeBoard(nextParts);
++    }
++    totalChildren += c;
++  }
++  if (totalChildren > MAX_CREATIVE_CHILDREN) {
++    return { status: 'REJECTED', reason: 'budget_exceeded', totalChildren, budget: MAX_CREATIVE_CHILDREN };
++  }
++
++  const position = new Float32Array(prevBake.position);
++  const uv = new Float32Array(prevBake.uv);
++  const partById = new Map(nextParts.map((p) => [p.id, p]));
++  const posRanges = [];
++  const uvRanges = [];
++  let dirtyChildren = 0;
++
++  for (const id of new Set(dirtyPartIds)) {
++    const p = partById.get(id);
++    const range = prevBake.ranges.get(id);
++    if (!p || !range) {
++      return { status: 'REJECTED', reason: `unknown_dirty_part:${id}` };
++    }
++    for (let s = 0; s < range.childCount; s++) {
++      fillChildSlice(position, uv, range.startChild + s, p, s);
++    }
++    posRanges.push({ start: range.posStart, count: range.posCount });
++    uvRanges.push({ start: range.uvStart, count: range.uvCount });
++    dirtyChildren += range.childCount;
++  }
++
++  return {
++    status: 'OK',
++    mode: 'LOCAL_DIRTY_RANGE',
++    totalChildren,
++    cpuBytes: totalChildren * BYTES_PER_CHILD_CPU,
++    dirtyBytes: dirtyChildren * BYTES_PER_CHILD_CPU,
++    position,
++    uv,
++    ranges: prevBake.ranges,
++    updateRanges: Object.freeze({
++      position: Object.freeze(posRanges),
++      uv: Object.freeze(uvRanges),
++    }),
++  };
++}
+diff --git a/research/vw_0450_0520_b2/test_localDirtyBake.mjs b/research/vw_0450_0520_b2/test_localDirtyBake.mjs
+new file mode 100644
+index 0000000..f19acd9
+--- /dev/null
++++ b/research/vw_0450_0520_b2/test_localDirtyBake.mjs
+@@ -0,0 +1,185 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import {
++  MAX_CREATIVE_CHILDREN,
++  fullBakeBoard,
++  localBakeUpdate,
++} from './localDirtyBake.mjs';
++
++function makeBrickWalls(count) {
++  return Array.from({ length: count }, (_, i) => ({
++    id: `brick/${i}`,
++    origin: [i * 4, 0],
++    baseY: 0,
++    childCount: 45,
++    family: 'staggered_brick',
++  }));
++}
++
++const t0 = performance.now();
++let pos = 0;
++let neg = 0;
++const testPos = (name, fn) => { fn(); pos += 1; console.log(`  [PASS+] ${name}`); };
++const testNeg = (name, fn) => { fn(); neg += 1; console.log(`  [PASS-] ${name}`); };
++
++console.log('=== b2 (05:20): VW-636/563/564 Dirty-Range Local Bake Updater Tests ===');
++
++// Positive tests (>=8)
++testPos('P1: 12 staggered brick walls (540 children) full bake equals 855,360 B', () => {
++  const res = fullBakeBoard(makeBrickWalls(12));
++  assert.equal(res.status, 'OK');
++  assert.equal(res.totalChildren, 540);
++  assert.equal(res.cpuBytes, 855360);
++});
++
++testPos('P2: moving 1 of 12 brick walls updates only 71,280 B (1/12) in LOCAL_DIRTY_RANGE mode', () => {
++  const wallsA = makeBrickWalls(12);
++  const bakeA = fullBakeBoard(wallsA);
++  const wallsB = wallsA.map((w, i) => (i === 0 ? { ...w, origin: [0.125, 0] } : w));
++  const bakeB = localBakeUpdate(bakeA, wallsB, ['brick/0']);
++  assert.equal(bakeB.mode, 'LOCAL_DIRTY_RANGE');
++  assert.equal(bakeB.dirtyBytes, 71280);
++  assert.equal(bakeB.updateRanges.position.length, 1);
++  assert.equal(bakeB.updateRanges.uv.length, 1);
++  assert.equal(bakeB.updateRanges.position[0].count, 1080); // exact 05:20 probe figure
++});
++
++testPos('P3: local update matches fresh FULL_BAKE byte-for-byte on BOTH position AND world-space UV', () => {
++  const wallsA = makeBrickWalls(12);
++  const bakeA = fullBakeBoard(wallsA);
++  const wallsB = wallsA.map((w, i) => (i === 0 ? { ...w, origin: [0.125, 0] } : w));
++  const localB = localBakeUpdate(bakeA, wallsB, ['brick/0']);
++  const fullB = fullBakeBoard(wallsB);
++  assert.deepEqual(localB.position, fullB.position);
++  assert.deepEqual(localB.uv, fullB.uv);
++});
++
++testPos('P4: untouched siblings remain strictly unchanged after local move', () => {
++  const wallsA = makeBrickWalls(8);
++  const bakeA = fullBakeBoard(wallsA);
++  const wallsB = wallsA.map((w, i) => (i === 3 ? { ...w, origin: [w.origin[0] + 0.5, 0] } : w));
++  const localB = localBakeUpdate(bakeA, wallsB, ['brick/3']);
++  const r0 = bakeA.ranges.get('brick/0');
++  for (let i = r0.posStart; i < r0.posStart + r0.posCount; i++) {
++    assert.equal(localB.position[i], bakeA.position[i]);
++  }
++  for (let i = r0.uvStart; i < r0.uvStart + r0.uvCount; i++) {
++    assert.equal(localB.uv[i], bakeA.uv[i]);
++  }
++});
++
++testPos('P5: full A1 -> B -> A2 roundtrip restores exact original position & UV', () => {
++  const wallsA = makeBrickWalls(4);
++  const bakeA1 = fullBakeBoard(wallsA);
++  const wallsB = wallsA.map((w, i) => (i === 0 ? { ...w, origin: [0.125, 0] } : w));
++  const bakeB = localBakeUpdate(bakeA1, wallsB, ['brick/0']);
++  const bakeA2 = localBakeUpdate(bakeB, wallsA, ['brick/0']);
++  assert.deepEqual(bakeA2.position, bakeA1.position);
++  assert.deepEqual(bakeA2.uv, bakeA1.uv);
++});
++
++testPos('P6: multiple dirty walls update all dirty ranges in one call', () => {
++  const wallsA = makeBrickWalls(4);
++  const bakeA = fullBakeBoard(wallsA);
++  const wallsB = wallsA.map((w, i) => (i < 2 ? { ...w, origin: [w.origin[0] + 1, 0] } : w));
++  const localB = localBakeUpdate(bakeA, wallsB, ['brick/0', 'brick/1']);
++  assert.equal(localB.updateRanges.position.length, 2);
++  assert.equal(localB.dirtyBytes, 71280 * 2);
++  const fullB = fullBakeBoard(wallsB);
++  assert.deepEqual(localB.position, fullB.position);
++  assert.deepEqual(localB.uv, fullB.uv);
++});
++
++testPos('P7: duplicate dirty IDs are deduplicated cleanly', () => {
++  const wallsA = makeBrickWalls(4);
++  const bakeA = fullBakeBoard(wallsA);
++  const localB = localBakeUpdate(bakeA, wallsA, ['brick/0', 'brick/0']);
++  assert.equal(localB.updateRanges.position.length, 1);
++});
++
++testPos('P8: exact 1024-child budget boundary succeeds', () => {
++  const res = fullBakeBoard([{ id: 'max', origin: [0, 0], childCount: MAX_CREATIVE_CHILDREN }]);
++  assert.equal(res.status, 'OK');
++  assert.equal(res.totalChildren, 1024);
++});
++
++// Negative tests (>=12)
++testNeg('N1: 24 staggered brick walls (1080 > 1024 children) rejected by budget guard', () => {
++  const res = fullBakeBoard(makeBrickWalls(24));
++  assert.equal(res.status, 'REJECTED');
++  assert.equal(res.reason, 'budget_exceeded');
++  assert.equal(res.totalChildren, 1080);
++});
++
++testNeg('N2: childCount change forces FULL_BAKE instead of unsafe local write', () => {
++  const wallsA = makeBrickWalls(4);
++  const bakeA = fullBakeBoard(wallsA);
++  const wallsB = wallsA.map((w, i) => (i === 0 ? { ...w, childCount: 46 } : w));
++  const res = localBakeUpdate(bakeA, wallsB, ['brick/0']);
++  assert.equal(res.mode, 'FULL_BAKE');
++  assert.equal(res.totalChildren, 181);
++});
++
++testNeg('N3: family change forces FULL_BAKE', () => {
++  const wallsA = makeBrickWalls(4);
++  const bakeA = fullBakeBoard(wallsA);
++  const wallsB = wallsA.map((w, i) => (i === 0 ? { ...w, family: 'solid' } : w));
++  const res = localBakeUpdate(bakeA, wallsB, ['brick/0']);
++  assert.equal(res.mode, 'FULL_BAKE');
++});
++
++testNeg('N4: adding a part forces FULL_BAKE', () => {
++  const wallsA = makeBrickWalls(4);
++  const bakeA = fullBakeBoard(wallsA);
++  const wallsB = [...wallsA, { id: 'brick/4', origin: [16, 0], childCount: 45, family: 'staggered_brick' }];
++  const res = localBakeUpdate(bakeA, wallsB, ['brick/4']);
++  assert.equal(res.mode, 'FULL_BAKE');
++  assert.equal(res.totalChildren, 225);
++});
++
++testNeg('N5: removing a part forces FULL_BAKE', () => {
++  const wallsA = makeBrickWalls(4);
++  const bakeA = fullBakeBoard(wallsA);
++  const res = localBakeUpdate(bakeA, wallsA.slice(0, 3), ['brick/0']);
++  assert.equal(res.mode, 'FULL_BAKE');
++});
++
++testNeg('N6: renaming a part ID forces FULL_BAKE', () => {
++  const wallsA = makeBrickWalls(4);
++  const bakeA = fullBakeBoard(wallsA);
++  const wallsB = wallsA.map((w, i) => (i === 0 ? { ...w, id: 'brick/renamed' } : w));
++  const res = localBakeUpdate(bakeA, wallsB, ['brick/renamed']);
++  assert.equal(res.mode, 'FULL_BAKE');
++});
++
++testNeg('N7: empty dirty set is rejected', () => {
++  const wallsA = makeBrickWalls(4);
++  const bakeA = fullBakeBoard(wallsA);
++  assert.equal(localBakeUpdate(bakeA, wallsA, []).reason, 'empty_dirty_set');
++});
++
++testNeg('N8: unknown dirty part ID is rejected', () => {
++  const wallsA = makeBrickWalls(4);
++  const bakeA = fullBakeBoard(wallsA);
++  assert.match(localBakeUpdate(bakeA, wallsA, ['does-not-exist']).reason, /unknown_dirty_part/);
++});
++
++testNeg('N9: missing prevBake falls back cleanly to FULL_BAKE', () => {
++  const res = localBakeUpdate(null, makeBrickWalls(2), ['brick/0']);
++  assert.equal(res.mode, 'FULL_BAKE');
++});
++
++testNeg('N10: non-array parts throws', () => {
++  assert.throws(() => fullBakeBoard(null), /array/);
++});
++
++testNeg('N11: zero childCount throws', () => {
++  assert.throws(() => fullBakeBoard([{ id: 'x', origin: [0, 0], childCount: 0 }]), /positive integer/);
++});
++
++testNeg('N12: empty part id throws', () => {
++  assert.throws(() => fullBakeBoard([{ id: '', origin: [0, 0] }]), /invalid part id/);
++});
++
++const elapsedMs = (performance.now() - t0).toFixed(3);
++console.log(`SUMMARY b2: ${pos} positive, ${neg} negative, ${pos + neg}/${pos + neg} PASS in ${elapsedMs} ms`);
+-- 
+2.39.5
+

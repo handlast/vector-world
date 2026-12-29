@@ -1,0 +1,247 @@
+[
+  {
+    "batch": 0,
+    "name": "01_VW-636_commit_provenance_credential.patch",
+    "bytes": 20222,
+    "sha256": "d2cceb671db1d88e11030b3e0b296b860052461b075b3156cb599893cdaa7c46",
+    "matches_report": true
+  },
+  {
+    "batch": 0,
+    "name": "02_CREATIVE-FEEDBACK-1_sound_create_credential_gate.patch",
+    "bytes": 15275,
+    "sha256": "3e8756c510bfa03b5ac1df9dc731a090a3c3d52e366bf0580134d51e9fa10ee7",
+    "matches_report": true
+  },
+  {
+    "batch": 0,
+    "name": "03_VW-657_617_658_177_653_rotated_wall_frame_ray_matrix.patch",
+    "bytes": 19768,
+    "sha256": "073b9faf521cc74d4a75ec3e64d7369320c519e355ce76fa7530f726f9c6b7ef",
+    "matches_report": true
+  },
+  {
+    "batch": 0,
+    "name": "04_VW-474_477_473_479_480_roof_rotation_invariance.patch",
+    "bytes": 20616,
+    "sha256": "329e1218db3dce81b61b9da5575f234d9750fa3a497b4a9ad43779dcd6272075",
+    "matches_report": true
+  },
+  {
+    "batch": 0,
+    "name": "VERIFICATION_REPORT_0220_0250_0320.txt",
+    "bytes": 2944,
+    "sha256": "5e01a0a6aada77f97f194c30820ff7e910298827780868b34d78e9c1abdd03e5",
+    "matches_report": null
+  },
+  {
+    "batch": 1,
+    "name": "01_VW-569_durable_save_state_machine.patch",
+    "bytes": 14383,
+    "sha256": "42f3bc13f5178750f6832c4189cbd0cee583eb616594917ac056a2caf7e17ee7",
+    "matches_report": true
+  },
+  {
+    "batch": 1,
+    "name": "02_VW-606_565_582_atomic_scene_restore.patch",
+    "bytes": 15711,
+    "sha256": "5427ddb880d0ac29c323a220f91d885769882ba2d63d1c67919666b93d0de72d",
+    "matches_report": true
+  },
+  {
+    "batch": 1,
+    "name": "03_VW-299_306_dynamic_shadow_receiver.patch",
+    "bytes": 12670,
+    "sha256": "b3d275f157a72f92c6b994a0e0bd62c83e74502f472b51d811aa89604eea91d3",
+    "matches_report": true
+  },
+  {
+    "batch": 1,
+    "name": "04_VW-424_425_464_shadow_and_restore_aba_gate.patch",
+    "bytes": 12003,
+    "sha256": "b35a071a8a8ef7337b2e0b90bacfc40f944c92c6930a342272b06bd333452662",
+    "matches_report": true
+  },
+  {
+    "batch": 1,
+    "name": "VERIFICATION_REPORT_0350_0420.txt",
+    "bytes": 2354,
+    "sha256": "23973ac7cf78efd9b07b8163e53dc7bb6c5e978c8c580a657b23b54a9b5c1590",
+    "matches_report": null
+  },
+  {
+    "batch": 2,
+    "name": "01_VW-340_341_347_glass_draw_order_sort.patch",
+    "bytes": 11015,
+    "sha256": "c8d90f242fa782c072d17a5c619cdb90bb5beff0dca0d872dc43506292683678",
+    "matches_report": true
+  },
+  {
+    "batch": 2,
+    "name": "02_VW-636_563_564_local_dirty_bake.patch",
+    "bytes": 14068,
+    "sha256": "1fd27199465bc1ac1ed7919bdded1dab1a0887fafccdcdd0b11b1ac9e3fde08c",
+    "matches_report": true
+  },
+  {
+    "batch": 2,
+    "name": "03_VW-565_582_606_attribute_upload_manager.patch",
+    "bytes": 12107,
+    "sha256": "891c39d0e1cc1e22ac654d0ebca1e9a24a8383bf1ce61e5a07df0a58cde6cbd8",
+    "matches_report": true
+  },
+  {
+    "batch": 2,
+    "name": "04_VW-424_425_464_glass_and_bake_gate.patch",
+    "bytes": 13103,
+    "sha256": "4295c4a51a1cdfce825a1d1ec4d90c92e4980569a992eb585b6a844ba7af4265",
+    "matches_report": true
+  },
+  {
+    "batch": 2,
+    "name": "VERIFICATION_REPORT_0450_0520.txt",
+    "bytes": 2301,
+    "sha256": "a710fa35241f0a4582675f1aaa5d8191636e7acc435d3e5e50da210ed4691ce0",
+    "matches_report": null
+  },
+  {
+    "batch": 3,
+    "name": "0001-vw_0550_b1-surface-pattern-policy.patch",
+    "bytes": 9518,
+    "sha256": "bd05896d81b9c7b6012ed1a3847c33e431397b05a30da218548d61c6f0d9d89a",
+    "matches_report": true
+  },
+  {
+    "batch": 3,
+    "name": "0002-vw_0550_b2-local-material-coords.patch",
+    "bytes": 6852,
+    "sha256": "bd5aabd267c562c5369141bdada728e7c2389640cec9f25f0e86137438a3c363",
+    "matches_report": true
+  },
+  {
+    "batch": 3,
+    "name": "0003-vw_0620_b3-touch-confirm-guard.patch",
+    "bytes": 14189,
+    "sha256": "f4696e4948df0f84403c707e958f3aed172825049228721bd52d88275c0521ee",
+    "matches_report": true
+  },
+  {
+    "batch": 3,
+    "name": "0004-vw_0550_0620_b4-double-pattern-and-touch-gate.patch",
+    "bytes": 10029,
+    "sha256": "d265ff6aa826e8d5dc666c769fef6422018aa5a11c649a86bcf320b61fdcb6db",
+    "matches_report": true
+  },
+  {
+    "batch": 3,
+    "name": "VERIFICATION_REPORT_0550_0620.txt",
+    "bytes": 3422,
+    "sha256": "73ca1356268cbf41072162aa13addc9db5459c450d0cdf1620193201e5556ab4",
+    "matches_report": null
+  },
+  {
+    "batch": 4,
+    "name": "0001-vw_0650_b1-cancel-and-key-guard.patch",
+    "bytes": 12232,
+    "sha256": "332aeb239c95d9d7b350f4a03f882a83502fa0dc45e765396fbbc07096712c46",
+    "matches_report": true
+  },
+  {
+    "batch": 4,
+    "name": "0002-vw_0650_b2-camera-access-solver.patch",
+    "bytes": 10941,
+    "sha256": "403587d8c2d839979beb00d99f42a274d6296cb0aaa9f2275d3a9e98eefbd5dd",
+    "matches_report": true
+  },
+  {
+    "batch": 4,
+    "name": "0003-vw_0650_b3-member-focus-frame.patch",
+    "bytes": 13315,
+    "sha256": "eb17109aa25cc1f74f52715f4fb5a8acfdafd2ad8cfbb188da275bb35dc865a9",
+    "matches_report": true
+  },
+  {
+    "batch": 4,
+    "name": "0004-vw_0650_b4-camera-access-gate.patch",
+    "bytes": 8025,
+    "sha256": "37ccdd195f24dccb8d35426ab8ac484b83b439f9507f32127093bd1c9fbf41ae",
+    "matches_report": true
+  },
+  {
+    "batch": 4,
+    "name": "VERIFICATION_REPORT_0650.txt",
+    "bytes": 3706,
+    "sha256": "a7483b644826d178290d3a601ef2b72f661dfce7f8e8b2a83996a73e5f25c156",
+    "matches_report": null
+  },
+  {
+    "batch": 5,
+    "name": "0001-vw_0720_b1-envelope-metrics.patch",
+    "bytes": 7315,
+    "sha256": "faf383439535a0b0f383a907f39c69d6c485e4e56526659ca004ea66c14b52cf",
+    "matches_report": true
+  },
+  {
+    "batch": 5,
+    "name": "0002-vw_0720_b2-end-policy-solver.patch",
+    "bytes": 8678,
+    "sha256": "15f65e840583955a979e13d192a0cf056c79e9426a74c655352191e9295cc5d8",
+    "matches_report": true
+  },
+  {
+    "batch": 5,
+    "name": "0003-vw_0720_b3-contact-gap-guard.patch",
+    "bytes": 7760,
+    "sha256": "8a6a4b873d0f3c25c4d24262e770c8727d3aabf28ced81bf562f9e2394bdc8dc",
+    "matches_report": true
+  },
+  {
+    "batch": 5,
+    "name": "0004-vw_0720_b4-end-envelope-gate.patch",
+    "bytes": 7034,
+    "sha256": "de0cad0400abb2938414c7b75f3df209a6c5320e96eeda63ca6b25536da5ceeb",
+    "matches_report": true
+  },
+  {
+    "batch": 5,
+    "name": "VERIFICATION_REPORT_0720.txt",
+    "bytes": 3079,
+    "sha256": "66e1de1ae4312ad201edaf4de427adf60601f2d8a3f3e56a901c12e51d78e3b6",
+    "matches_report": null
+  },
+  {
+    "batch": 6,
+    "name": "0001-vw_0820_b1-selected-part-remove-port.patch",
+    "bytes": 8220,
+    "sha256": "a8ad876b47de26ba41ba4335155f6e9c2a78fb39dbb6ff35f609925a3dc51841",
+    "matches_report": true
+  },
+  {
+    "batch": 6,
+    "name": "0002-vw_0820_b2-remove-button-and-key-guard.patch",
+    "bytes": 11866,
+    "sha256": "5a56eaa53fafb6a6293d5ab390d1507872a2be9918dca00daa05a65ceb6c82b0",
+    "matches_report": true
+  },
+  {
+    "batch": 6,
+    "name": "0003-vw_0820_b3-remove-undo-ledger.patch",
+    "bytes": 9457,
+    "sha256": "df37d152f54084a77631d44f822f5040e0ad35fe4121daeba2b55c5cfced61ae",
+    "matches_report": true
+  },
+  {
+    "batch": 6,
+    "name": "0004-vw_0820_b4-selected-remove-gate.patch",
+    "bytes": 8515,
+    "sha256": "64ab2df609ffb0331ab0fd354138e9b8516bb7a06239ea31b5a720f30b8c1e69",
+    "matches_report": true
+  },
+  {
+    "batch": 6,
+    "name": "VERIFICATION_REPORT_0820.txt",
+    "bytes": 3407,
+    "sha256": "dd4f8d6c8aeca48e4e2a7997332c6614b0753e55b1cff7fb0c5252b052c97f44",
+    "matches_report": null
+  }
+]

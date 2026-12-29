@@ -1,0 +1,36 @@
+Vector World 03:50 / 04:20 Delta Verification Report
+Date: 2026-12-28 (PT)
+Base Commit: handlast/vector-world main c24d267347167d932f0bc8b84139ff7ddfd53852
+Base Tree: 031f1e56c44b5c59385326641c1f3e8a7841e388
+Joint Tree After 4 Standalone Patches (git am): fe8bc733ee3223493a135959638a71e86feacc53
+Reverse Check: 4/4 REVERSE_OK (git apply --check -R)
+Agent Briefs Head: d966a5eeed4eb2ee16c28f0c09c11610ce1664d9 (plus 3c08a77)
+Runtime: Node.js v18.20.4 (CPU ms only, no GPU/browser/Android)
+
+Summary of Tests:
+- b1 (VW-569 save durability state machine): 8 positive, 12 negative, 20/20 PASS in 3.859 ms
+- b2 (VW-606/565/582 atomic stage->commit->cleanup scene restore): 8 positive, 12 negative, 20/20 PASS in 4.565 ms
+- b3 (VW-299/306 dynamic shadow receiver eligibility & direct/indirect separation): 8 positive, 12 negative, 20/20 PASS in 3.814 ms
+- b4 (VW-424/425/464 independent shadow toggle pixel ledger & save/restore A1/B/A2 gate): 8 positive, 12 negative, 20/20 PASS in 3.113 ms
+- Total: 80/80 PASS in 15.351 ms
+
+Standalone Patches (SHA256 | bytes | filename):
+1. 42f3bc13f5178750f6832c4189cbd0cee583eb616594917ac056a2caf7e17ee7 | 14383 | 01_VW-569_durable_save_state_machine.patch
+2. 5427ddb880d0ac29c323a220f91d885769882ba2d63d1c67919666b93d0de72d | 15711 | 02_VW-606_565_582_atomic_scene_restore.patch
+3. b3d275f157a72f92c6b994a0e0bd62c83e74502f472b51d811aa89604eea91d3 | 12670 | 03_VW-299_306_dynamic_shadow_receiver.patch
+4. b35a071a8a8ef7337b2e0b90bacfc40f944c92c6930a342272b06bd333452662 | 12003 | 04_VW-424_425_464_shadow_and_restore_aba_gate.patch
+
+Scope & Non-Duplication:
+- Does NOT touch tools/creative_corner/app.mjs or tools/creative_corner/index.html.
+- Does NOT duplicate prior draft batches (00:20, 02:01, 02:20-03:20).
+- New modules live strictly under research/vw_0350_0420_b{1..4}/.
+
+WAIT_INPUT (honest boundaries):
+- Transparent/glass shadow receiver (b3 returns WAIT_INPUT).
+- Real Chromium/WebGL2 pixel readback, browser localStorage file:// quota behavior across Android/iOS, native GPU shadow map wiring into app.mjs, and real mobile testing.
+
+Reproduction Commands (from repo root after git am):
+node research/vw_0350_0420_b1/test_durableSave.mjs
+node research/vw_0350_0420_b2/test_atomicRestore.mjs
+node research/vw_0350_0420_b3/test_dynamicShadowReceiver.mjs
+node research/vw_0350_0420_b4/test_shadowAndRestoreGate.mjs

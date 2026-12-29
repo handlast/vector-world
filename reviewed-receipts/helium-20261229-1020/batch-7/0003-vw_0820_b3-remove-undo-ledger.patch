@@ -1,0 +1,216 @@
+From e5beff32c8acac47cd14ebf4ce7ed0ea57e0a4e8 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 00:29:01 +0000
+Subject: [PATCH] vw_0820_b3: add reversible remove/undo ledger preserving
+ sequence and references
+
+---
+ research/vw_0820_b3/removeUndoLedger.mjs      |  81 +++++++++++++
+ research/vw_0820_b3/test_removeUndoLedger.mjs | 107 ++++++++++++++++++
+ 2 files changed, 188 insertions(+)
+ create mode 100644 research/vw_0820_b3/removeUndoLedger.mjs
+ create mode 100644 research/vw_0820_b3/test_removeUndoLedger.mjs
+
+diff --git a/research/vw_0820_b3/removeUndoLedger.mjs b/research/vw_0820_b3/removeUndoLedger.mjs
+new file mode 100644
+index 0000000..4af5b2b
+--- /dev/null
++++ b/research/vw_0820_b3/removeUndoLedger.mjs
+@@ -0,0 +1,81 @@
++import { planRemoveSelectedPart } from '../vw_0820_b1/selectedPartRemovePort.mjs';
++
++/**
++ * Transactional board ledger supporting parent-part remove and exact undo.
++ * Undo increments revision monotonically (e.g. 7 -> 8 -> 9) while restoring
++ * the exact original record sequence, object references, and selectionId.
++ */
++export class RemoveUndoLedger {
++  constructor({ records = [], revision = 0, selectedSourceId = null } = {}) {
++    this.records = [...records];
++    this.revision = revision;
++    this.selectedSourceId = selectedSourceId;
++    this._undoStack = [];
++    this.audioEvents = 0;
++  }
++
++  snapshot() {
++    return {
++      revision: this.revision,
++      selectedSourceId: this.selectedSourceId,
++      recordIds: this.records.map((r) => r.sourceId),
++      records: [...this.records],
++      undoDepth: this._undoStack.length,
++    };
++  }
++
++  removeSelected({ expectedRevision, expectedVersion, hasPersistentDependents = false, isEditingText = false, isMoving = false } = {}) {
++    const plan = planRemoveSelectedPart({
++      board: { records: this.records, revision: this.revision },
++      selectedSourceId: this.selectedSourceId,
++      expectedRevision,
++      expectedVersion,
++      hasPersistentDependents,
++      isEditingText,
++      isMoving,
++    });
++    if (!plan.ok) return plan;
++
++    this._undoStack.push({
++      kind: 'remove',
++      index: plan.removedIndex,
++      record: plan.removedRecord,
++      prevSelectionId: this.selectedSourceId,
++    });
++    this.records = plan.nextRecords;
++    this.revision = plan.nextRevision;
++    this.selectedSourceId = null;
++    return {
++      ok: true,
++      audioPlayed: false,
++      revision: this.revision,
++      removedId: plan.removedRecord.sourceId,
++      remainingCount: this.records.length,
++      undoDepth: this._undoStack.length,
++    };
++  }
++
++  undo() {
++    if (this._undoStack.length === 0) {
++      return { ok: false, audioPlayed: false, reason: 'undo_stack_empty' };
++    }
++    const entry = this._undoStack.pop();
++    if (entry.kind !== 'remove') {
++      return { ok: false, audioPlayed: false, reason: 'unsupported_entry' };
++    }
++    const restored = [...this.records];
++    restored.splice(entry.index, 0, entry.record);
++    this.records = restored;
++    this.revision += 1;
++    this.selectedSourceId = entry.prevSelectionId;
++    return {
++      ok: true,
++      audioPlayed: false,
++      revision: this.revision,
++      restoredId: entry.record.sourceId,
++      selectedSourceId: this.selectedSourceId,
++      count: this.records.length,
++      undoDepth: this._undoStack.length,
++    };
++  }
++}
+diff --git a/research/vw_0820_b3/test_removeUndoLedger.mjs b/research/vw_0820_b3/test_removeUndoLedger.mjs
+new file mode 100644
+index 0000000..76674b6
+--- /dev/null
++++ b/research/vw_0820_b3/test_removeUndoLedger.mjs
+@@ -0,0 +1,107 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { RemoveUndoLedger } from './removeUndoLedger.mjs';
++
++const t0 = performance.now();
++let pos = 0;
++let neg = 0;
++function checkPos(fn) { fn(); pos += 1; }
++function checkNeg(fn) { fn(); neg += 1; }
++
++const fx = () => [
++  { sourceId: 'a', version: 1, origin: 'manual' },
++  { sourceId: 'b', version: 2, origin: 'manual' },
++  { sourceId: 'c', version: 3, origin: 'manual' },
++];
++
++// Positive (>= 8)
++checkPos(() => {
++  const orig = fx();
++  const l = new RemoveUndoLedger({ records: orig, revision: 7, selectedSourceId: 'c' });
++  const r = l.removeSelected({ expectedRevision: 7, expectedVersion: 3 });
++  assert.equal(r.ok, true);
++  assert.equal(r.revision, 8);
++  assert.equal(r.remainingCount, 2);
++});
++checkPos(() => {
++  const orig = fx();
++  const l = new RemoveUndoLedger({ records: orig, revision: 7, selectedSourceId: 'a' });
++  l.removeSelected({ expectedRevision: 7, expectedVersion: 1 });
++  const u = l.undo();
++  assert.equal(u.ok, true);
++  assert.equal(u.revision, 9);
++  assert.equal(u.selectedSourceId, 'a');
++  assert.equal(orig.every((rec, i) => l.records[i] === rec), true);
++});
++checkPos(() => {
++  const orig = fx();
++  const l = new RemoveUndoLedger({ records: orig, revision: 7, selectedSourceId: 'b' });
++  l.removeSelected({ expectedRevision: 7, expectedVersion: 2 });
++  assert.deepEqual(l.snapshot().recordIds, ['a', 'c']);
++  l.undo();
++  assert.deepEqual(l.snapshot().recordIds, ['a', 'b', 'c']);
++});
++checkPos(() => {
++  const l = new RemoveUndoLedger({ records: fx(), revision: 0, selectedSourceId: 'a' });
++  l.removeSelected({ expectedRevision: 0, expectedVersion: 1 });
++  l.selectedSourceId = 'b';
++  l.removeSelected({ expectedRevision: 1, expectedVersion: 2 });
++  assert.equal(l.snapshot().undoDepth, 2);
++  l.undo();
++  l.undo();
++  assert.deepEqual(l.snapshot().recordIds, ['a', 'b', 'c']);
++});
++checkPos(() => {
++  const l = new RemoveUndoLedger({ records: fx(), revision: 7, selectedSourceId: 'c' });
++  l.removeSelected({ expectedRevision: 7, expectedVersion: 3 });
++  assert.equal(l.selectedSourceId, null);
++  assert.equal(l.audioEvents, 0);
++});
++checkPos(() => {
++  const l = new RemoveUndoLedger({ records: [{ sourceId: 'solo', version: 1, origin: 'manual' }], revision: 1, selectedSourceId: 'solo' });
++  assert.equal(l.removeSelected({ expectedRevision: 1, expectedVersion: 1 }).remainingCount, 0);
++  assert.equal(l.undo().count, 1);
++});
++checkPos(() => {
++  const l = new RemoveUndoLedger({ records: fx(), revision: 7, selectedSourceId: 'a' });
++  const s = l.snapshot();
++  assert.equal(s.revision, 7);
++  assert.equal(s.undoDepth, 0);
++});
++checkPos(() => {
++  const orig = fx();
++  const l = new RemoveUndoLedger({ records: orig, revision: 7, selectedSourceId: 'b' });
++  l.removeSelected({ expectedRevision: 7, expectedVersion: 2 });
++  assert.equal(l.records[0], orig[0]);
++  assert.equal(l.records[1], orig[2]);
++});
++
++// Negative (>= 12)
++checkNeg(() => assert.equal(new RemoveUndoLedger({ records: fx(), revision: 7, selectedSourceId: 'a' }).undo().reason, 'undo_stack_empty'));
++checkNeg(() => assert.equal(new RemoveUndoLedger({ records: fx(), revision: 7, selectedSourceId: null }).removeSelected({ expectedRevision: 7, expectedVersion: 1 }).reason, 'no_selection'));
++checkNeg(() => assert.equal(new RemoveUndoLedger({ records: fx(), revision: 7, selectedSourceId: 'a' }).removeSelected({ expectedRevision: 6, expectedVersion: 1 }).reason, 'stale_revision'));
++checkNeg(() => assert.equal(new RemoveUndoLedger({ records: fx(), revision: 7, selectedSourceId: 'a' }).removeSelected({ expectedRevision: 7, expectedVersion: 99 }).reason, 'stale_version'));
++checkNeg(() => assert.equal(new RemoveUndoLedger({ records: fx(), revision: 7, selectedSourceId: 'zzz' }).removeSelected({ expectedRevision: 7, expectedVersion: 1 }).reason, 'unknown_source_id'));
++checkNeg(() => assert.equal(new RemoveUndoLedger({ records: [{ sourceId: 's', version: 1, origin: 'seed' }], revision: 7, selectedSourceId: 's' }).removeSelected({ expectedRevision: 7, expectedVersion: 1 }).reason, 'non_manual_part_protected'));
++checkNeg(() => assert.equal(new RemoveUndoLedger({ records: fx(), revision: 7, selectedSourceId: 'a' }).removeSelected({ expectedRevision: 7, expectedVersion: 1, hasPersistentDependents: true }).reason, 'has_persistent_dependents'));
++checkNeg(() => assert.equal(new RemoveUndoLedger({ records: fx(), revision: 7, selectedSourceId: 'a' }).removeSelected({ expectedRevision: 7, expectedVersion: 1, isEditingText: true }).reason, 'text_input_focused'));
++checkNeg(() => assert.equal(new RemoveUndoLedger({ records: fx(), revision: 7, selectedSourceId: 'a' }).removeSelected({ expectedRevision: 7, expectedVersion: 1, isMoving: true }).reason, 'move_in_progress'));
++checkNeg(() => {
++  const l = new RemoveUndoLedger({ records: fx(), revision: 7, selectedSourceId: 'a' });
++  l.removeSelected({ expectedRevision: 7, expectedVersion: 1 });
++  // Cannot remove again while selection is cleared
++  assert.equal(l.removeSelected({ expectedRevision: 8, expectedVersion: 2 }).reason, 'no_selection');
++});
++checkNeg(() => {
++  const l = new RemoveUndoLedger({ records: fx(), revision: 7, selectedSourceId: 'a' });
++  l.removeSelected({ expectedRevision: 7, expectedVersion: 1 });
++  l.undo();
++  // Second undo on empty stack fails cleanly
++  assert.equal(l.undo().reason, 'undo_stack_empty');
++});
++checkNeg(() => {
++  const l = new RemoveUndoLedger({ records: [], revision: 0, selectedSourceId: 'x' });
++  assert.equal(l.removeSelected({ expectedRevision: 0, expectedVersion: 1 }).reason, 'unknown_source_id');
++});
++
++console.log(`PASS removeUndoLedger: pos=${pos} neg=${neg} total=${pos + neg} time_ms=${(performance.now() - t0).toFixed(3)}`);
+-- 
+2.39.5
+

@@ -1,0 +1,496 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Verify Bot <verify@vector-world.local>
+Date: Mon, 28 Dec 2026 19:52:14 +0000
+Subject: [PATCH] VW-657/617/658/177/653: rotated wall frame, Liang-Barsky
+ clip, 18-case ray matrix
+
+---
+ .../test_wallOpeningFrame.mjs                 | 209 ++++++++++++++
+ .../vw_0220_0250_0320_b3/wallOpeningFrame.mjs | 259 ++++++++++++++++++
+ 2 files changed, 468 insertions(+)
+ create mode 100644 research/vw_0220_0250_0320_b3/test_wallOpeningFrame.mjs
+ create mode 100644 research/vw_0220_0250_0320_b3/wallOpeningFrame.mjs
+
+diff --git a/research/vw_0220_0250_0320_b3/test_wallOpeningFrame.mjs b/research/vw_0220_0250_0320_b3/test_wallOpeningFrame.mjs
+new file mode 100644
+index 0000000..b23aadd
+--- /dev/null
++++ b/research/vw_0220_0250_0320_b3/test_wallOpeningFrame.mjs
+@@ -0,0 +1,209 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import {
++  createWallFrame,
++  liangBarskyClip2D,
++  planPathWallOpening,
++  buildWallSolidsLocal,
++  probeWallRayHits,
++} from './wallOpeningFrame.mjs';
++
++const t0 = performance.now();
++let pos = 0;
++let neg = 0;
++const testPos = (name, fn) => { fn(); pos += 1; console.log(`  [PASS+] ${name}`); };
++const testNeg = (name, fn) => { fn(); neg += 1; console.log(`  [PASS-] ${name}`); };
++
++console.log('=== b3: Rotated Wall Frame & Liang-Barsky Ray Matrix Tests ===');
++
++// Positive tests (>=8)
++testPos('P1: full 18-case rotated wall matrix (yaw 0/0.37/PI/2, baseY 0/2, path x -1/0/+1) passes 18/18 with ray 6->0 at hole center', () => {
++  const yaws = [0, 0.37, Math.PI / 2];
++  const baseYs = [0, 2];
++  const pathXs = [-1, 0, 1];
++  let passed = 0;
++
++  for (const yaw of yaws) {
++    for (const baseY of baseYs) {
++      for (const px of pathXs) {
++        const wall = { origin: [7, 4], widthM: 4, height: 3, depthM: 0.4, baseY, yawRad: yaw };
++        const frame = createWallFrame(wall);
++        const c = Math.cos(yaw);
++        const s = Math.sin(yaw);
++        // World ray perpendicular to wall through local (u = 2 + px, w = 0.2)
++        const p0Local = [2 + px, 1, -2];
++        const p1Local = [2 + px, 1, 2];
++        const p0 = frame.localToWorld(p0Local[0], p0Local[1], p0Local[2]);
++        const p1 = frame.localToWorld(p1Local[0], p1Local[1], p1Local[2]);
++
++        const plan = planPathWallOpening(wall, {
++          p0: [p0[0], p0[2]],
++          p1: [p1[0], p1[2]],
++          widthM: 0.8,
++          heightM: 2.0,
++          baseY,
++        });
++        assert.equal(plan.status, 'OK', `failed for yaw=${yaw} baseY=${baseY} px=${px}`);
++        assert.ok(Math.abs(plan.opening.centerU - (2 + px)) < 1e-6);
++        assert.equal(plan.opening.vMin, 0);
++        assert.equal(plan.opening.vMax, 2.0);
++        assert.equal(plan.opening.hasLintel, true);
++
++        const solidBefore = buildWallSolidsLocal(frame, []);
++        const solidAfter = buildWallSolidsLocal(frame, [plan.opening]);
++
++        // Ray direction along local +Z transformed to world: [s, 0, c]
++        const dir = [s, 0, c];
++        const holeRayOrigin = frame.localToWorld(2 + px, 1.0, -2);
++        const lintelRayOrigin = frame.localToWorld(2 + px, 2.5, -2);
++        const solidSideOrigin = frame.localToWorld(px <= 0 ? 3.8 : 0.2, 1.0, -2);
++
++        assert.equal(probeWallRayHits(frame, solidBefore, holeRayOrigin, dir, 6), 6);
++        assert.equal(probeWallRayHits(frame, solidAfter, holeRayOrigin, dir, 6), 0);
++        assert.equal(probeWallRayHits(frame, solidAfter, lintelRayOrigin, dir, 6), 6);
++        assert.equal(probeWallRayHits(frame, solidAfter, solidSideOrigin, dir, 6), 6);
++        passed += 1;
++      }
++    }
++  }
++  assert.equal(passed, 18);
++});
++
++testPos('P2: localToWorld and worldToLocal are exact inverses', () => {
++  const f = createWallFrame({ origin: [12.3, -4.7], widthM: 6, height: 3.5, depthM: 0.4, baseY: 1.5, yawRad: 0.73 });
++  const lp = [1.25, 2.1, 0.3];
++  const wp = f.localToWorld(...lp);
++  const back = f.worldToLocal(...wp);
++  for (let i = 0; i < 3; i++) assert.ok(Math.abs(back[i] - lp[i]) < 1e-9);
++});
++
++testPos('P3: skewed diagonal path crossing wall clips accurately via Liang-Barsky', () => {
++  const clip = liangBarskyClip2D([1.0, -1.0], [3.0, 1.4], 4, 0.4);
++  assert.equal(clip.hit, true);
++  assert.ok(clip.entry[1] >= -1e-9 && clip.exit[1] <= 0.4 + 1e-9);
++  assert.ok(clip.centerU > 1.8 && clip.centerU < 2.2);
++});
++
++testPos('P4: elevated window opening preserves both sill and lintel solids', () => {
++  const wall = { origin: [0, 0], widthM: 4, height: 3, depthM: 0.4, baseY: 0, yawRad: 0 };
++  const plan = planPathWallOpening(wall, { p0: [0, -1], p1: [0, 1], widthM: 1, heightM: 1, baseY: 1 });
++  assert.equal(plan.status, 'OK');
++  const solids = buildWallSolidsLocal(plan.frame, [plan.opening]);
++  assert.equal(solids.length, 4); // left pier, sill, lintel, right pier
++  assert.equal(probeWallRayHits(plan.frame, solids, [0, 0.5, -2], [0, 0, 1], 6), 6);
++  assert.equal(probeWallRayHits(plan.frame, solids, [0, 1.5, -2], [0, 0, 1], 6), 0);
++  assert.equal(probeWallRayHits(plan.frame, solids, [0, 2.5, -2], [0, 0, 1], 6), 6);
++});
++
++testPos('P5: two non-overlapping openings on same wall both clear ray hits', () => {
++  const wall = { origin: [0, 0], widthM: 6, height: 3, depthM: 0.4, baseY: 0, yawRad: 0 };
++  const p1 = planPathWallOpening(wall, { p0: [-1.5, -1], p1: [-1.5, 1], widthM: 0.8, heightM: 2, baseY: 0 });
++  const p2 = planPathWallOpening(wall, { p0: [1.5, -1], p1: [1.5, 1], widthM: 0.8, heightM: 2, baseY: 0 }, { existingOpenings: [p1.opening] });
++  assert.equal(p1.status, 'OK');
++  assert.equal(p2.status, 'OK');
++  const solids = buildWallSolidsLocal(p1.frame, [p1.opening, p2.opening]);
++  assert.equal(probeWallRayHits(p1.frame, solids, [-1.5, 1, -2], [0, 0, 1], 6), 0);
++  assert.equal(probeWallRayHits(p1.frame, solids, [1.5, 1, -2], [0, 0, 1], 6), 0);
++  assert.equal(probeWallRayHits(p1.frame, solids, [0, 1, -2], [0, 0, 1], 6), 6);
++});
++
++testPos('P6: allowFullSpan explicitly clamps wide opening to wall bounds', () => {
++  const wall = { origin: [0, 0], widthM: 4, height: 3, depthM: 0.4, baseY: 0, yawRad: 0 };
++  const plan = planPathWallOpening(wall, { p0: [0, -1], p1: [0, 1], widthM: 5, heightM: 2, baseY: 0 }, { allowFullSpan: true });
++  assert.equal(plan.status, 'OK');
++  assert.equal(plan.opening.uMin, 0);
++  assert.equal(plan.opening.uMax, 4);
++});
++
++testPos('P7: baseY elevation handles wall starting at y=10 accurately', () => {
++  const wall = { origin: [0, 0], widthM: 4, height: 3, depthM: 0.4, baseY: 10, yawRad: 0 };
++  const plan = planPathWallOpening(wall, { p0: [0, -1], p1: [0, 1], widthM: 1, heightM: 2, baseY: 10 });
++  assert.equal(plan.status, 'OK');
++  assert.equal(plan.opening.vMin, 0);
++  assert.equal(plan.opening.vMax, 2);
++});
++
++testPos('P8: full-height opening reports hasLintel=false', () => {
++  const wall = { origin: [0, 0], widthM: 4, height: 3, depthM: 0.4, baseY: 0, yawRad: 0 };
++  const plan = planPathWallOpening(wall, { p0: [0, -1], p1: [0, 1], widthM: 1, heightM: 3, baseY: 0 });
++  assert.equal(plan.status, 'OK');
++  assert.equal(plan.opening.hasLintel, false);
++});
++
++// Negative tests (>=12)
++testNeg('N1: arch shape honestly returns WAIT_INPUT', () => {
++  const wall = { origin: [0, 0], widthM: 4, height: 3, depthM: 0.4, baseY: 0, yawRad: 0 };
++  const plan = planPathWallOpening(wall, { p0: [0, -1], p1: [0, 1], widthM: 1, heightM: 2 }, { shape: 'arch' });
++  assert.equal(plan.status, 'WAIT_INPUT');
++  assert.equal(plan.reason, 'arch_geometry_not_implemented');
++});
++
++testNeg('N2: boundary-tangent path grazing outer wall face is rejected', () => {
++  const clip = liangBarskyClip2D([0, 0], [4, 0], 4, 0.4);
++  assert.equal(clip.hit, false);
++  assert.equal(clip.reason, 'boundary_tangent');
++});
++
++testNeg('N3: parallel outside path is rejected', () => {
++  const clip = liangBarskyClip2D([0, -0.5], [4, -0.5], 4, 0.4);
++  assert.equal(clip.hit, false);
++  assert.equal(clip.reason, 'parallel_outside');
++});
++
++testNeg('N4: degenerate zero-length path segment is rejected', () => {
++  const clip = liangBarskyClip2D([2, 0.2], [2, 0.2], 4, 0.4);
++  assert.equal(clip.hit, false);
++  assert.equal(clip.reason, 'degenerate_zero_length');
++});
++
++testNeg('N5: oversized opening without allowFullSpan is rejected', () => {
++  const wall = { origin: [0, 0], widthM: 4, height: 3, depthM: 0.4, baseY: 0, yawRad: 0 };
++  const plan = planPathWallOpening(wall, { p0: [0, -1], p1: [0, 1], widthM: 4.5, heightM: 2, baseY: 0 });
++  assert.equal(plan.status, 'REJECTED');
++  assert.equal(plan.reason, 'opening_out_of_bounds');
++});
++
++testNeg('N6: opening taller than wall is rejected', () => {
++  const wall = { origin: [0, 0], widthM: 4, height: 3, depthM: 0.4, baseY: 0, yawRad: 0 };
++  const plan = planPathWallOpening(wall, { p0: [0, -1], p1: [0, 1], widthM: 1, heightM: 3.5, baseY: 0 });
++  assert.equal(plan.status, 'REJECTED');
++  assert.equal(plan.reason, 'opening_vertical_out_of_bounds');
++});
++
++testNeg('N7: opening below wall baseY is rejected', () => {
++  const wall = { origin: [0, 0], widthM: 4, height: 3, depthM: 0.4, baseY: 2, yawRad: 0 };
++  const plan = planPathWallOpening(wall, { p0: [0, -1], p1: [0, 1], widthM: 1, heightM: 2, baseY: 1 });
++  assert.equal(plan.status, 'REJECTED');
++  assert.equal(plan.reason, 'opening_vertical_out_of_bounds');
++});
++
++testNeg('N8: overlapping opening conflict is rejected', () => {
++  const wall = { origin: [0, 0], widthM: 4, height: 3, depthM: 0.4, baseY: 0, yawRad: 0 };
++  const p1 = planPathWallOpening(wall, { p0: [0, -1], p1: [0, 1], widthM: 1.2, heightM: 2, baseY: 0 });
++  const p2 = planPathWallOpening(wall, { p0: [0.4, -1], p1: [0.4, 1], widthM: 1.2, heightM: 2, baseY: 0 }, { existingOpenings: [p1.opening] });
++  assert.equal(p2.status, 'REJECTED');
++  assert.equal(p2.reason, 'opening_overlap_conflict');
++});
++
++testNeg('N9: zero-thickness wall throws', () => {
++  assert.throws(() => createWallFrame({ origin: [0, 0], widthM: 4, height: 3, depthM: 0 }), /strictly positive/);
++});
++
++testNeg('N10: NaN yaw throws', () => {
++  assert.throws(() => createWallFrame({ origin: [0, 0], widthM: 4, height: 3, depthM: 0.4, yawRad: Number.NaN }), /finite number/);
++});
++
++testNeg('N11: zero-width opening throws', () => {
++  const wall = { origin: [0, 0], widthM: 4, height: 3, depthM: 0.4, baseY: 0, yawRad: 0 };
++  assert.throws(() => planPathWallOpening(wall, { p0: [0, -1], p1: [0, 1], widthM: 0, heightM: 2 }), /strictly positive/);
++});
++
++testNeg('N12: near-edge path pushing opening outside left edge is rejected', () => {
++  const wall = { origin: [0, 0], widthM: 4, height: 3, depthM: 0.4, baseY: 0, yawRad: 0 };
++  const plan = planPathWallOpening(wall, { p0: [-1.8, -1], p1: [-1.8, 1], widthM: 0.8, heightM: 2, baseY: 0 });
++  assert.equal(plan.status, 'REJECTED');
++  assert.equal(plan.reason, 'opening_out_of_bounds');
++});
++
++const elapsedMs = (performance.now() - t0).toFixed(3);
++console.log(`SUMMARY b3: ${pos} positive, ${neg} negative, ${pos + neg}/${pos + neg} PASS in ${elapsedMs} ms`);
+diff --git a/research/vw_0220_0250_0320_b3/wallOpeningFrame.mjs b/research/vw_0220_0250_0320_b3/wallOpeningFrame.mjs
+new file mode 100644
+index 0000000..cbcdaaa
+--- /dev/null
++++ b/research/vw_0220_0250_0320_b3/wallOpeningFrame.mjs
+@@ -0,0 +1,259 @@
++const EPS = 1e-9;
++
++function validateFinite(name, v) {
++  if (typeof v !== 'number' || !Number.isFinite(v)) {
++    throw new Error(`${name} must be a finite number`);
++  }
++}
++
++export function createWallFrame(wall) {
++  if (!wall || !Array.isArray(wall.origin) || wall.origin.length !== 2) {
++    throw new Error('wall.origin must be [x, z]');
++  }
++  const [ox, oz] = wall.origin;
++  validateFinite('origin[0]', ox);
++  validateFinite('origin[1]', oz);
++  validateFinite('widthM', wall.widthM);
++  validateFinite('height', wall.height);
++  validateFinite('depthM', wall.depthM);
++  validateFinite('baseY', wall.baseY ?? 0);
++  validateFinite('yawRad', wall.yawRad ?? 0);
++
++  if (wall.widthM <= EPS || wall.height <= EPS || wall.depthM <= EPS) {
++    throw new Error('Wall dimensions must be strictly positive');
++  }
++
++  const yaw = wall.yawRad ?? 0;
++  const baseY = wall.baseY ?? 0;
++  const c = Math.cos(yaw);
++  const s = Math.sin(yaw);
++
++  // Panel-local convention:
++  // u in [0, widthM] from left edge (-width/2)
++  // v in [0, height] from baseY
++  // w in [0, depthM] from low face (-depth/2)
++  function localToWorld(u, v, w) {
++    const lx = u - wall.widthM / 2;
++    const ly = v + baseY;
++    const lz = w - wall.depthM / 2;
++    return [ox + c * lx + s * lz, ly, oz - s * lx + c * lz];
++  }
++
++  function worldToLocal(wx, wy, wz) {
++    const dx = wx - ox;
++    const dz = wz - oz;
++    const lx = c * dx - s * dz;
++    const lz = s * dx + c * dz;
++    return [lx + wall.widthM / 2, wy - baseY, lz + wall.depthM / 2];
++  }
++
++  function worldDirToLocal(dx, dy, dz) {
++    return [c * dx - s * dz, dy, s * dx + c * dz];
++  }
++
++  return Object.freeze({
++    origin: Object.freeze([ox, oz]),
++    widthM: wall.widthM,
++    height: wall.height,
++    depthM: wall.depthM,
++    baseY,
++    yawRad: yaw,
++    localToWorld,
++    worldToLocal,
++    worldDirToLocal,
++  });
++}
++
++// 2D Liang-Barsky segment clipping against axis-aligned box [0, W] x [0, D].
++export function liangBarskyClip2D(p0, p1, widthM, depthM) {
++  const [x0, z0] = p0;
++  const [x1, z1] = p1;
++  const dx = x1 - x0;
++  const dz = z1 - z0;
++  const len = Math.hypot(dx, dz);
++  if (len <= EPS) {
++    return { hit: false, reason: 'degenerate_zero_length' };
++  }
++
++  let t0 = 0;
++  let t1 = 1;
++  const checks = [
++    [-dx, x0],
++    [dx, widthM - x0],
++    [-dz, z0],
++    [dz, depthM - z0],
++  ];
++
++  for (const [p, q] of checks) {
++    if (Math.abs(p) <= EPS) {
++      if (q < -EPS) return { hit: false, reason: 'parallel_outside' };
++      if (Math.abs(q) <= EPS) {
++        return { hit: false, reason: 'boundary_tangent' };
++      }
++      continue;
++    }
++    const r = q / p;
++    if (p < 0) {
++      if (r > t1 + EPS) return { hit: false, reason: 'outside' };
++      if (r > t0) t0 = r;
++    } else {
++      if (r < t0 - EPS) return { hit: false, reason: 'outside' };
++      if (r < t1) t1 = r;
++    }
++  }
++
++  if (t1 - t0 <= EPS) {
++    return { hit: false, reason: 'boundary_tangent' };
++  }
++
++  const entry = [x0 + t0 * dx, z0 + t0 * dz];
++  const exit = [x0 + t1 * dx, z0 + t1 * dz];
++
++  // Check if path crosses strictly along boundary face without penetrating interior depth.
++  const midZ = (entry[1] + exit[1]) / 2;
++  const midX = (entry[0] + exit[0]) / 2;
++  if (midZ <= EPS || midZ >= depthM - EPS || midX <= EPS || midX >= widthM - EPS) {
++    return { hit: false, reason: 'boundary_tangent' };
++  }
++
++  return {
++    hit: true,
++    t0,
++    t1,
++    entry,
++    exit,
++    centerU: midX,
++  };
++}
++
++export function planPathWallOpening(wall, path, opts = {}) {
++  const { shape = 'rect', allowFullSpan = false, existingOpenings = [] } = opts;
++  if (shape === 'arch') {
++    return { status: 'WAIT_INPUT', reason: 'arch_geometry_not_implemented' };
++  }
++  if (!path || !Array.isArray(path.p0) || !Array.isArray(path.p1)) {
++    throw new Error('path requires p0 and p1 world [x, z] points');
++  }
++  validateFinite('path.widthM', path.widthM);
++  validateFinite('path.heightM', path.heightM);
++  if (path.widthM <= EPS || path.heightM <= EPS) {
++    throw new Error('path opening dimensions must be strictly positive');
++  }
++
++  const frame = createWallFrame(wall);
++  const lp0 = frame.worldToLocal(path.p0[0], frame.baseY, path.p0[1]);
++  const lp1 = frame.worldToLocal(path.p1[0], frame.baseY, path.p1[1]);
++
++  const clip = liangBarskyClip2D([lp0[0], lp0[2]], [lp1[0], lp1[2]], frame.widthM, frame.depthM);
++  if (!clip.hit) {
++    return { status: 'REJECTED', reason: clip.reason };
++  }
++
++  const uMin = clip.centerU - path.widthM / 2;
++  const uMax = clip.centerU + path.widthM / 2;
++  const vMin = (path.baseY ?? frame.baseY) - frame.baseY;
++  const vMax = vMin + path.heightM;
++
++  if (vMin < -EPS || vMax > frame.height + EPS) {
++    return { status: 'REJECTED', reason: 'opening_vertical_out_of_bounds' };
++  }
++
++  if (!allowFullSpan && (uMin < -EPS || uMax > frame.widthM + EPS)) {
++    return { status: 'REJECTED', reason: 'opening_out_of_bounds' };
++  }
++
++  const clampedUMin = Math.max(0, uMin);
++  const clampedUMax = Math.min(frame.widthM, uMax);
++  if (clampedUMax - clampedUMin <= EPS) {
++    return { status: 'REJECTED', reason: 'opening_empty_after_clip' };
++  }
++
++  // Deduplicate / reject overlapping existing openings.
++  for (const existing of existingOpenings) {
++    const overlapU = Math.min(clampedUMax, existing.uMax) - Math.max(clampedUMin, existing.uMin);
++    const overlapV = Math.min(vMax, existing.vMax) - Math.max(vMin, existing.vMin);
++    if (overlapU > EPS && overlapV > EPS) {
++      return { status: 'REJECTED', reason: 'opening_overlap_conflict' };
++    }
++  }
++
++  return {
++    status: 'OK',
++    frame,
++    opening: Object.freeze({
++      uMin: clampedUMin,
++      uMax: clampedUMax,
++      vMin,
++      vMax,
++      wMin: 0,
++      wMax: frame.depthM,
++      centerU: (clampedUMin + clampedUMax) / 2,
++      centerV: (vMin + vMax) / 2,
++      hasLintel: frame.height - vMax > EPS,
++    }),
++    clip,
++  };
++}
++
++// Build solid AABBs in panel-local coordinates (left pier, right pier, lintel, optional sill)
++// matching the 6-face slab convention for ray hit counting.
++export function buildWallSolidsLocal(frame, openings = []) {
++  if (openings.length === 0) {
++    return [{ uMin: 0, uMax: frame.widthM, vMin: 0, vMax: frame.height, wMin: 0, wMax: frame.depthM }];
++  }
++  const sorted = [...openings].sort((a, b) => a.uMin - b.uMin);
++  const solids = [];
++  let cursorU = 0;
++
++  for (const op of sorted) {
++    if (op.uMin > cursorU + EPS) {
++      solids.push({ uMin: cursorU, uMax: op.uMin, vMin: 0, vMax: frame.height, wMin: 0, wMax: frame.depthM });
++    }
++    if (op.vMin > EPS) {
++      solids.push({ uMin: op.uMin, uMax: op.uMax, vMin: 0, vMax: op.vMin, wMin: 0, wMax: frame.depthM });
++    }
++    if (op.vMax < frame.height - EPS) {
++      solids.push({ uMin: op.uMin, uMax: op.uMax, vMin: op.vMax, vMax: frame.height, wMin: 0, wMax: frame.depthM });
++    }
++    cursorU = Math.max(cursorU, op.uMax);
++  }
++  if (cursorU < frame.widthM - EPS) {
++    solids.push({ uMin: cursorU, uMax: frame.widthM, vMin: 0, vMax: frame.height, wMin: 0, wMax: frame.depthM });
++  }
++  return solids;
++}
++
++function rayIntersectsBox(orig, dir, box) {
++  const mins = [box.uMin, box.vMin, box.wMin];
++  const maxs = [box.uMax, box.vMax, box.wMax];
++  let tMin = -Infinity;
++  let tMax = Infinity;
++  for (let i = 0; i < 3; i++) {
++    if (Math.abs(dir[i]) <= EPS) {
++      if (orig[i] < mins[i] - EPS || orig[i] > maxs[i] + EPS) return false;
++    } else {
++      let ta = (mins[i] - orig[i]) / dir[i];
++      let tb = (maxs[i] - orig[i]) / dir[i];
++      if (ta > tb) [ta, tb] = [tb, ta];
++      tMin = Math.max(tMin, ta);
++      tMax = Math.min(tMax, tb);
++      if (tMin > tMax + EPS) return false;
++    }
++  }
++  return tMax >= -EPS;
++}
++
++// Count ray intersections across the 6-layer slab probe matching the 02:50 real-frame test.
++export function probeWallRayHits(frame, solids, worldOrigin, worldDir, layers = 6) {
++  const lo = frame.worldToLocal(worldOrigin[0], worldOrigin[1], worldOrigin[2]);
++  const ld = frame.worldDirToLocal(worldDir[0], worldDir[1], worldDir[2]);
++  let hits = 0;
++  for (let i = 0; i < layers; i++) {
++    const offset = ((i + 0.5) / layers - 0.5) * 0.02;
++    const sample = [lo[0] + offset, lo[1], lo[2]];
++    if (solids.some((b) => rayIntersectsBox(sample, ld, b))) {
++      hits += 1;
++    }
++  }
++  return hits;
++}
+-- 
+2.39.5
+

@@ -1,0 +1,165 @@
+From a1eac7e644c93b4c72cb9e82d589e2796556a061 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Mon, 28 Dec 2026 23:42:10 +0000
+Subject: [PATCH] vw_0720_b3: add physical contact vs logical alignment edge
+ guard
+
+---
+ research/vw_0720_b3/contactGapGuard.mjs      | 56 ++++++++++++++
+ research/vw_0720_b3/test_contactGapGuard.mjs | 81 ++++++++++++++++++++
+ 2 files changed, 137 insertions(+)
+ create mode 100644 research/vw_0720_b3/contactGapGuard.mjs
+ create mode 100644 research/vw_0720_b3/test_contactGapGuard.mjs
+
+diff --git a/research/vw_0720_b3/contactGapGuard.mjs b/research/vw_0720_b3/contactGapGuard.mjs
+new file mode 100644
+index 0000000..c06afda
+--- /dev/null
++++ b/research/vw_0720_b3/contactGapGuard.mjs
+@@ -0,0 +1,56 @@
++/**
++ * Evaluates whether a neighbor element truly touches the physical sub-geometry
++ * of a panel or only aligns with its logical outer envelope (0-ray void).
++ */
++export function evaluateEdgeContact({
++  occupiedBounds,
++  logicalBounds,
++  neighborEdge,
++  mode = 'physical_contact',
++  toleranceM = 0.002,
++} = {}) {
++  if (!occupiedBounds || !Number.isFinite(occupiedBounds.start) || !Number.isFinite(occupiedBounds.end) || occupiedBounds.end <= occupiedBounds.start) {
++    return { ok: false, reason: 'invalid_occupied_bounds' };
++  }
++  if (!logicalBounds || !Number.isFinite(logicalBounds.start) || !Number.isFinite(logicalBounds.end) || logicalBounds.end <= logicalBounds.start) {
++    return { ok: false, reason: 'invalid_logical_bounds' };
++  }
++  if (!Number.isFinite(neighborEdge)) {
++    return { ok: false, reason: 'invalid_neighbor_edge' };
++  }
++  if (mode !== 'physical_contact' && mode !== 'logical_align') {
++    return { ok: false, reason: `unknown_mode:${String(mode)}` };
++  }
++  if (!Number.isFinite(toleranceM) || toleranceM < 0) {
++    return { ok: false, reason: 'invalid_tolerance' };
++  }
++
++  const distOccupied = Math.abs(neighborEdge - occupiedBounds.end);
++  const distLogical = Math.abs(neighborEdge - logicalBounds.end);
++  const physicalTouch = distOccupied <= toleranceM;
++  const logicalTouch = distLogical <= toleranceM;
++
++  if (mode === 'physical_contact') {
++    return {
++      ok: true,
++      mode,
++      connected: physicalTouch,
++      physicalContact: physicalTouch,
++      logicalAligned: logicalTouch,
++      gapToPhysicalM: Number(distOccupied.toFixed(6)),
++      gapToLogicalM: Number(distLogical.toFixed(6)),
++      reason: physicalTouch ? 'physical_contact_verified' : (logicalTouch ? 'logical_void_only' : 'separated'),
++    };
++  }
++
++  return {
++    ok: true,
++    mode,
++    connected: logicalTouch,
++    physicalContact: physicalTouch,
++    logicalAligned: logicalTouch,
++    gapToPhysicalM: Number(distOccupied.toFixed(6)),
++    gapToLogicalM: Number(distLogical.toFixed(6)),
++    reason: logicalTouch ? (physicalTouch ? 'physical_and_logical_aligned' : 'logical_aligned_with_void') : 'separated',
++  };
++}
+diff --git a/research/vw_0720_b3/test_contactGapGuard.mjs b/research/vw_0720_b3/test_contactGapGuard.mjs
+new file mode 100644
+index 0000000..3be878e
+--- /dev/null
++++ b/research/vw_0720_b3/test_contactGapGuard.mjs
+@@ -0,0 +1,81 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { evaluateEdgeContact } from './contactGapGuard.mjs';
++
++const t0 = performance.now();
++let pos = 0;
++let neg = 0;
++function checkPos(fn) { fn(); pos += 1; }
++function checkNeg(fn) { fn(); neg += 1; }
++
++// Positive (>= 8)
++checkPos(() => {
++  const r = evaluateEdgeContact({ occupiedBounds: { start: 0, end: 1.79 }, logicalBounds: { start: 0, end: 1.79 }, neighborEdge: 1.79 });
++  assert.equal(r.ok, true);
++  assert.equal(r.connected, true);
++  assert.equal(r.reason, 'physical_contact_verified');
++});
++checkPos(() => {
++  // 0.15m slats trailing void: physical_contact MUST reject as logical_void_only!
++  const r = evaluateEdgeContact({ occupiedBounds: { start: 0, end: 1.64 }, logicalBounds: { start: 0, end: 1.79 }, neighborEdge: 1.79, mode: 'physical_contact' });
++  assert.equal(r.ok, true);
++  assert.equal(r.connected, false);
++  assert.equal(r.physicalContact, false);
++  assert.equal(r.logicalAligned, true);
++  assert.equal(r.reason, 'logical_void_only');
++});
++checkPos(() => {
++  // Same 0.15m gap under explicit logical_align mode is allowed and clearly labeled
++  const r = evaluateEdgeContact({ occupiedBounds: { start: 0, end: 1.64 }, logicalBounds: { start: 0, end: 1.79 }, neighborEdge: 1.79, mode: 'logical_align' });
++  assert.equal(r.ok, true);
++  assert.equal(r.connected, true);
++  assert.equal(r.physicalContact, false);
++  assert.equal(r.reason, 'logical_aligned_with_void');
++});
++checkPos(() => {
++  const r = evaluateEdgeContact({ occupiedBounds: { start: 0, end: 1.64 }, logicalBounds: { start: 0, end: 1.79 }, neighborEdge: 1.64, mode: 'physical_contact' });
++  assert.equal(r.connected, true);
++  assert.equal(r.gapToPhysicalM, 0);
++});
++checkPos(() => {
++  const r = evaluateEdgeContact({ occupiedBounds: { start: 0, end: 1.64 }, logicalBounds: { start: 0, end: 1.79 }, neighborEdge: 1.641, mode: 'physical_contact', toleranceM: 0.002 });
++  assert.equal(r.connected, true);
++});
++checkPos(() => {
++  const r = evaluateEdgeContact({ occupiedBounds: { start: 0, end: 1.79 }, logicalBounds: { start: 0, end: 1.79 }, neighborEdge: 1.79, mode: 'logical_align' });
++  assert.equal(r.reason, 'physical_and_logical_aligned');
++});
++checkPos(() => {
++  const r = evaluateEdgeContact({ occupiedBounds: { start: 0, end: 1.15 }, logicalBounds: { start: 0, end: 1.32 }, neighborEdge: 1.32, mode: 'physical_contact' });
++  assert.equal(r.gapToPhysicalM, 0.17);
++  assert.equal(r.connected, false);
++});
++checkPos(() => {
++  const r = evaluateEdgeContact({ occupiedBounds: { start: 0, end: 2.225 }, logicalBounds: { start: 0, end: 2.245 }, neighborEdge: 2.245, mode: 'physical_contact' });
++  assert.equal(r.gapToPhysicalM, 0.02);
++  assert.equal(r.connected, false);
++});
++
++// Negative (>= 12)
++for (const [args, reason] of [
++  [{}, 'invalid_occupied_bounds'],
++  [{ occupiedBounds: { start: 2, end: 1 }, logicalBounds: { start: 0, end: 2 }, neighborEdge: 2 }, 'invalid_occupied_bounds'],
++  [{ occupiedBounds: { start: 0, end: 0 }, logicalBounds: { start: 0, end: 2 }, neighborEdge: 2 }, 'invalid_occupied_bounds'],
++  [{ occupiedBounds: { start: 0, end: 1 }, logicalBounds: null, neighborEdge: 1 }, 'invalid_logical_bounds'],
++  [{ occupiedBounds: { start: 0, end: 1 }, logicalBounds: { start: 2, end: 1 }, neighborEdge: 1 }, 'invalid_logical_bounds'],
++  [{ occupiedBounds: { start: 0, end: 1 }, logicalBounds: { start: 0, end: 1 }, neighborEdge: NaN }, 'invalid_neighbor_edge'],
++  [{ occupiedBounds: { start: 0, end: 1 }, logicalBounds: { start: 0, end: 1 }, neighborEdge: Infinity }, 'invalid_neighbor_edge'],
++  [{ occupiedBounds: { start: 0, end: 1 }, logicalBounds: { start: 0, end: 1 }, neighborEdge: 1, mode: 'auto_snap' }, 'unknown_mode:auto_snap'],
++  [{ occupiedBounds: { start: 0, end: 1 }, logicalBounds: { start: 0, end: 1 }, neighborEdge: 1, toleranceM: -0.01 }, 'invalid_tolerance'],
++  [{ occupiedBounds: { start: 0, end: 1 }, logicalBounds: { start: 0, end: 1 }, neighborEdge: 1, toleranceM: NaN }, 'invalid_tolerance'],
++  [{ occupiedBounds: { start: 0, end: 1 }, logicalBounds: { start: 0, end: 1 }, neighborEdge: 1, mode: '' }, 'unknown_mode:'],
++  [{ occupiedBounds: { start: 0, end: 1 }, logicalBounds: { start: 0, end: 1 }, neighborEdge: null }, 'invalid_neighbor_edge'],
++]) {
++  checkNeg(() => {
++    const r = evaluateEdgeContact(args);
++    assert.equal(r.ok, false);
++    assert.equal(r.reason, reason);
++  });
++}
++
++console.log(`PASS contactGapGuard: pos=${pos} neg=${neg} total=${pos + neg} time_ms=${(performance.now() - t0).toFixed(3)}`);
+-- 
+2.39.5
+

@@ -1,0 +1,184 @@
+From 34b8bc963fd3c2eb5c18aaddaed7511cf759f7d1 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 00:29:01 +0000
+Subject: [PATCH] vw_0820_b1: add parent-granularity selected-part remove port
+
+---
+ .../vw_0820_b1/selectedPartRemovePort.mjs     | 59 +++++++++++
+ .../test_selectedPartRemovePort.mjs           | 98 +++++++++++++++++++
+ 2 files changed, 157 insertions(+)
+ create mode 100644 research/vw_0820_b1/selectedPartRemovePort.mjs
+ create mode 100644 research/vw_0820_b1/test_selectedPartRemovePort.mjs
+
+diff --git a/research/vw_0820_b1/selectedPartRemovePort.mjs b/research/vw_0820_b1/selectedPartRemovePort.mjs
+new file mode 100644
+index 0000000..55931bd
+--- /dev/null
++++ b/research/vw_0820_b1/selectedPartRemovePort.mjs
+@@ -0,0 +1,59 @@
++/**
++ * Parent-granularity removal validator and immutable transition builder.
++ * Only removes an explicitly selected manual parent part (never seed city parts,
++ * dependent hosts, or orphan child slats/bricks). Plays ZERO placement audio.
++ */
++export function planRemoveSelectedPart({
++  board,
++  selectedSourceId,
++  expectedRevision,
++  expectedVersion,
++  hasPersistentDependents = false,
++  isEditingText = false,
++  isMoving = false,
++} = {}) {
++  if (!board || !Array.isArray(board.records) || typeof board.revision !== 'number') {
++    return { ok: false, audioPlayed: false, reason: 'invalid_board' };
++  }
++  if (isEditingText) {
++    return { ok: false, audioPlayed: false, reason: 'text_input_focused' };
++  }
++  if (isMoving) {
++    return { ok: false, audioPlayed: false, reason: 'move_in_progress' };
++  }
++  if (typeof selectedSourceId !== 'string' || !selectedSourceId.trim()) {
++    return { ok: false, audioPlayed: false, reason: 'no_selection' };
++  }
++  if (typeof expectedRevision !== 'number' || board.revision !== expectedRevision) {
++    return { ok: false, audioPlayed: false, reason: 'stale_revision' };
++  }
++
++  const index = board.records.findIndex((r) => r && r.sourceId === selectedSourceId);
++  if (index === -1) {
++    return { ok: false, audioPlayed: false, reason: 'unknown_source_id' };
++  }
++  const target = board.records[index];
++  if (typeof expectedVersion !== 'number' || target.version !== expectedVersion) {
++    return { ok: false, audioPlayed: false, reason: 'stale_version' };
++  }
++  if (target.origin !== 'manual') {
++    return { ok: false, audioPlayed: false, reason: 'non_manual_part_protected' };
++  }
++  if (hasPersistentDependents || (Array.isArray(target.dependentIds) && target.dependentIds.length > 0)) {
++    return { ok: false, audioPlayed: false, reason: 'has_persistent_dependents' };
++  }
++
++  // Keep exact object references for all untouched sibling records.
++  const nextRecords = board.records.slice(0, index).concat(board.records.slice(index + 1));
++  return {
++    ok: true,
++    audioPlayed: false,
++    removedIndex: index,
++    removedRecord: target,
++    removedChildCount: Array.isArray(target.children) ? target.children.length : 0,
++    prevRevision: board.revision,
++    nextRevision: board.revision + 1,
++    nextRecords,
++    nextSelectionId: null,
++  };
++}
+diff --git a/research/vw_0820_b1/test_selectedPartRemovePort.mjs b/research/vw_0820_b1/test_selectedPartRemovePort.mjs
+new file mode 100644
+index 0000000..a6cb376
+--- /dev/null
++++ b/research/vw_0820_b1/test_selectedPartRemovePort.mjs
+@@ -0,0 +1,98 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { planRemoveSelectedPart } from './selectedPartRemovePort.mjs';
++
++const t0 = performance.now();
++let pos = 0;
++let neg = 0;
++function checkPos(fn) { fn(); pos += 1; }
++function checkNeg(fn) { fn(); neg += 1; }
++
++const makeBoard = () => ({
++  revision: 7,
++  records: [
++    { sourceId: 'backplate', version: 1, origin: 'manual', children: ['b0', 'b1'] },
++    { sourceId: 'seed_house', version: 1, origin: 'seed', children: ['s0'] },
++    { sourceId: 'host_wall', version: 2, origin: 'manual', dependentIds: ['win_1'], children: ['h0'] },
++    { sourceId: 'counter', version: 3, origin: 'manual', children: ['c0', 'c1', 'c2', 'c3'] },
++  ],
++});
++
++// Positive (>= 8)
++checkPos(() => {
++  const b = makeBoard();
++  const r = planRemoveSelectedPart({ board: b, selectedSourceId: 'counter', expectedRevision: 7, expectedVersion: 3 });
++  assert.equal(r.ok, true);
++  assert.equal(r.audioPlayed, false);
++  assert.equal(r.nextRevision, 8);
++  assert.equal(r.nextRecords.length, 3);
++  assert.equal(r.removedChildCount, 4);
++  assert.equal(r.nextSelectionId, null);
++});
++checkPos(() => {
++  const b = makeBoard();
++  const r = planRemoveSelectedPart({ board: b, selectedSourceId: 'backplate', expectedRevision: 7, expectedVersion: 1 });
++  assert.equal(r.ok, true);
++  assert.equal(r.removedIndex, 0);
++  assert.equal(r.nextRecords[0], b.records[1]);
++});
++checkPos(() => {
++  const b = makeBoard();
++  const r = planRemoveSelectedPart({ board: b, selectedSourceId: 'counter', expectedRevision: 7, expectedVersion: 3 });
++  // Untouched sibling references MUST remain identical
++  assert.equal(r.nextRecords[0], b.records[0]);
++  assert.equal(r.nextRecords[1], b.records[1]);
++  assert.equal(r.nextRecords[2], b.records[2]);
++});
++checkPos(() => {
++  const b = makeBoard();
++  const origLen = b.records.length;
++  planRemoveSelectedPart({ board: b, selectedSourceId: 'counter', expectedRevision: 7, expectedVersion: 3 });
++  assert.equal(b.records.length, origLen); // pure / non-mutating
++});
++checkPos(() => {
++  const r = planRemoveSelectedPart({ board: { revision: 0, records: [{ sourceId: 'only', version: 0, origin: 'manual' }] }, selectedSourceId: 'only', expectedRevision: 0, expectedVersion: 0 });
++  assert.equal(r.ok, true);
++  assert.equal(r.nextRecords.length, 0);
++  assert.equal(r.removedChildCount, 0);
++});
++checkPos(() => {
++  const r = planRemoveSelectedPart({ board: { revision: 5, records: [{ sourceId: 'p', version: 2, origin: 'manual', dependentIds: [] }] }, selectedSourceId: 'p', expectedRevision: 5, expectedVersion: 2 });
++  assert.equal(r.ok, true);
++});
++checkPos(() => {
++  const b = makeBoard();
++  const r = planRemoveSelectedPart({ board: b, selectedSourceId: 'counter', expectedRevision: 7, expectedVersion: 3, isEditingText: false, isMoving: false, hasPersistentDependents: false });
++  assert.equal(r.prevRevision, 7);
++});
++checkPos(() => {
++  const b = makeBoard();
++  const r = planRemoveSelectedPart({ board: b, selectedSourceId: 'backplate', expectedRevision: 7, expectedVersion: 1 });
++  assert.equal(r.removedRecord, b.records[0]);
++});
++
++// Negative (>= 12)
++const b0 = makeBoard();
++for (const [args, reason] of [
++  [{}, 'invalid_board'],
++  [{ board: { revision: 7 } }, 'invalid_board'],
++  [{ board: b0, selectedSourceId: 'counter', expectedRevision: 7, expectedVersion: 3, isEditingText: true }, 'text_input_focused'],
++  [{ board: b0, selectedSourceId: 'counter', expectedRevision: 7, expectedVersion: 3, isMoving: true }, 'move_in_progress'],
++  [{ board: b0, selectedSourceId: '', expectedRevision: 7, expectedVersion: 3 }, 'no_selection'],
++  [{ board: b0, selectedSourceId: null, expectedRevision: 7, expectedVersion: 3 }, 'no_selection'],
++  [{ board: b0, selectedSourceId: 'counter', expectedRevision: 6, expectedVersion: 3 }, 'stale_revision'],
++  [{ board: b0, selectedSourceId: 'missing', expectedRevision: 7, expectedVersion: 1 }, 'unknown_source_id'],
++  [{ board: b0, selectedSourceId: 'counter', expectedRevision: 7, expectedVersion: 99 }, 'stale_version'],
++  [{ board: b0, selectedSourceId: 'seed_house', expectedRevision: 7, expectedVersion: 1 }, 'non_manual_part_protected'],
++  [{ board: b0, selectedSourceId: 'host_wall', expectedRevision: 7, expectedVersion: 2 }, 'has_persistent_dependents'],
++  [{ board: b0, selectedSourceId: 'counter', expectedRevision: 7, expectedVersion: 3, hasPersistentDependents: true }, 'has_persistent_dependents'],
++]) {
++  checkNeg(() => {
++    const r = planRemoveSelectedPart(args);
++    assert.equal(r.ok, false);
++    assert.equal(r.audioPlayed, false);
++    assert.equal(r.reason, reason);
++  });
++}
++
++console.log(`PASS selectedPartRemovePort: pos=${pos} neg=${neg} total=${pos + neg} time_ms=${(performance.now() - t0).toFixed(3)}`);
+-- 
+2.39.5
+

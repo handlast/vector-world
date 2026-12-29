@@ -1,0 +1,40 @@
+Vector World 02:20 / 02:50 / 03:20 Delta Verification Report
+Date: 2026-12-28 (PT)
+Base Commit: handlast/vector-world main c24d267347167d932f0bc8b84139ff7ddfd53852
+Base Tree: 031f1e56c44b5c59385326641c1f3e8a7841e388
+Joint Tree After 4 Standalone Patches (git am): 845dd225cc922b12043a0e571a48255f84663b3b
+Reverse Check: 4/4 REVERSE_OK (git apply --check -R)
+Agent Briefs Head: 2ce3b5aad07b656a10190b954a3ddf96f19b8209 (plus 3788418, 8087b5e, e9ab013)
+Runtime: Node.js v18.20.4 (CPU ms only, no GPU/browser/Android)
+
+Summary of Tests:
+- b1 (VW-636 commit provenance credential): 8 positive, 13 negative, 21/21 PASS in 5.644 ms
+- b2 (CREATIVE-FEEDBACK-1 D sound helper create credential gate): 8 positive, 12 negative, 20/20 PASS in 9.723 ms
+- b3 (VW-657/617/658/177/653 rotated wall frame + Liang-Barsky + 18-case ray matrix): 8 positive, 12 negative, 20/20 PASS in 9.125 ms
+- b4 (VW-474/477/473/479/480 roof rotation invariance + overhang 24-case matrix): 8 positive, 12 negative, 20/20 PASS in 9.379 ms
+- Total: 81/81 PASS in 33.871 ms
+
+Standalone Patches (SHA256 | bytes | filename):
+1. d2cceb671db1d88e11030b3e0b296b860052461b075b3156cb599893cdaa7c46 | 20222 | 01_VW-636_commit_provenance_credential.patch
+2. 3e8756c510bfa03b5ac1df9dc731a090a3c3d52e366bf0580134d51e9fa10ee7 | 15275 | 02_CREATIVE-FEEDBACK-1_sound_create_credential_gate.patch
+3. 073b9faf521cc74d4a75ec3e64d7369320c519e355ce76fa7530f726f9c6b7ef | 19768 | 03_VW-657_617_658_177_653_rotated_wall_frame_ray_matrix.patch
+4. 329e1218db3dce81b61b9da5575f234d9750fa3a497b4a9ad43779dcd6272075 | 20616 | 04_VW-474_477_473_479_480_roof_rotation_invariance.patch
+
+Scope & Non-Duplication:
+- Does NOT touch tools/creative_corner/app.mjs or tools/creative_corner/index.html.
+- Does NOT duplicate Astra CREATIVE-SOUND-1 audio synthesis kernel or batch_0020_craft_8 / batch_0201_fixes_5.
+- New modules live strictly under research/vw_0220_0250_0320_b{1..4}/.
+- Real bugs caught during independent verification:
+  * b1: WeakMap registry catches cloned { ...receipt } with copied Symbol brand as forged_or_cloned_credential.
+  * b4: Initial ridgeY = topY + extV * slope introduced 0.0588235 slope error with overhang=0.4m; corrected to ridgeY = topY + halfV * slope, bringing maxSlopeErr < 1e-6, areaErr < 1e-6, and maxOverhangErr < 1e-6 across all 24 rotation/overhang cases.
+
+WAIT_INPUT (honest boundaries):
+- Arch opening geometry (b3 shape='arch' returns WAIT_INPUT).
+- Real WebGL2/GPU rendering, browser UI wiring into app.mjs, hardware audio speaker/phone playback, and real-world Android testing.
+- Non-rectangular / concave / hole polygons and multi-story roof compilation in b4.
+
+Reproduction Commands (from repo root after git am):
+node research/vw_0220_0250_0320_b1/test_commitProvenance.mjs
+node research/vw_0220_0250_0320_b2/test_placementSoundGate.mjs
+node research/vw_0220_0250_0320_b3/test_wallOpeningFrame.mjs
+node research/vw_0220_0250_0320_b4/test_roofRotationInvariant.mjs

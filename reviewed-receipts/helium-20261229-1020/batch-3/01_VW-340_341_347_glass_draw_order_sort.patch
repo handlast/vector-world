@@ -1,0 +1,271 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Mon, 28 Dec 2026 21:51:08 +0000
+Subject: [PATCH] VW-340/341/347: camera-space back-to-front transparent glass
+ sorter and over compositor
+
+---
+ research/vw_0450_0520_b1/glassDrawOrder.mjs   | 101 +++++++++++++
+ .../vw_0450_0520_b1/test_glassDrawOrder.mjs   | 142 ++++++++++++++++++
+ 2 files changed, 243 insertions(+)
+ create mode 100644 research/vw_0450_0520_b1/glassDrawOrder.mjs
+ create mode 100644 research/vw_0450_0520_b1/test_glassDrawOrder.mjs
+
+diff --git a/research/vw_0450_0520_b1/glassDrawOrder.mjs b/research/vw_0450_0520_b1/glassDrawOrder.mjs
+new file mode 100644
+index 0000000..64f7adf
+--- /dev/null
++++ b/research/vw_0450_0520_b1/glassDrawOrder.mjs
+@@ -0,0 +1,101 @@
++const EPS = 1e-6;
++
++function vecSub(a, b) {
++  return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
++}
++
++function vecDot(a, b) {
++  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
++}
++
++function normalize3(v) {
++  const len = Math.hypot(v[0], v[1], v[2]);
++  if (len <= 1e-12) throw new Error('Zero-length camera forward vector');
++  return [v[0] / len, v[1] / len, v[2] / len];
++}
++
++/**
++ * Sort non-intersecting transparent glass panes strictly back-to-front
++ * in camera space (never mutating authoritative board order or using fixed world Z).
++ */
++export function sortTransparentPanesBackToFront(panes, cameraPos, cameraForward) {
++  if (!Array.isArray(panes)) throw new Error('panes must be an array');
++  if (!Array.isArray(cameraPos) || cameraPos.length !== 3) throw new Error('cameraPos must be [x,y,z]');
++  const fwd = normalize3(cameraForward);
++
++  const seenIds = new Set();
++  const entries = [];
++  for (const p of panes) {
++    if (!p || typeof p.id !== 'string' || !p.id.trim()) {
++      return { status: 'REJECTED', reason: 'invalid_pane_id' };
++    }
++    if (seenIds.has(p.id)) {
++      return { status: 'REJECTED', reason: 'duplicate_pane_id' };
++    }
++    seenIds.add(p.id);
++    if (!Array.isArray(p.center) || p.center.length !== 3) {
++      return { status: 'REJECTED', reason: 'invalid_pane_center' };
++    }
++    if (typeof p.alpha !== 'number' || p.alpha < 0 || p.alpha > 1) {
++      return { status: 'REJECTED', reason: 'invalid_pane_alpha' };
++    }
++    if (p.intersectsOther === true) {
++      return { status: 'WAIT_INPUT', reason: 'intersecting_transparent_requires_oit' };
++    }
++    const rel = vecSub(p.center, cameraPos);
++    const viewDepth = vecDot(rel, fwd);
++    entries.push({ pane: p, viewDepth });
++  }
++
++  // Sort strictly descending by camera viewDepth (farthest first -> over -> nearest last).
++  entries.sort((a, b) => {
++    const d = b.viewDepth - a.viewDepth;
++    if (Math.abs(d) > EPS) return d;
++    return a.pane.id.localeCompare(b.pane.id);
++  });
++
++  return {
++    status: 'OK',
++    ordered: Object.freeze(entries.map((e) => Object.freeze({
++      id: e.pane.id,
++      parentId: e.pane.parentId ?? e.pane.id,
++      viewDepth: e.viewDepth,
++      color: Object.freeze([...e.pane.color]),
++      alpha: e.pane.alpha,
++    }))),
++  };
++}
++
++/**
++ * Standard back-to-front Porter-Duff "over" compositing in RGB [0..255]
++ * given an ordered list of panes (farthest -> nearest).
++ */
++export function compositeBackToFront(backgroundRgb, orderedPanes) {
++  if (!Array.isArray(backgroundRgb) || backgroundRgb.length !== 3) {
++    throw new Error('backgroundRgb must be [r,g,b]');
++  }
++  let r = backgroundRgb[0];
++  let g = backgroundRgb[1];
++  let b = backgroundRgb[2];
++  for (const p of orderedPanes) {
++    const a = p.alpha;
++    const inv = 1 - a;
++    r = p.color[0] * a + r * inv;
++    g = p.color[1] * a + g * inv;
++    b = p.color[2] * a + b * inv;
++  }
++  return [Math.round(r), Math.round(g), Math.round(b)];
++}
++
++/**
++ * Convenience helper: compute order-independent glass pixel color from any camera.
++ */
++export function renderTransparentPixel(backgroundRgb, panes, cameraPos, cameraForward) {
++  const sorted = sortTransparentPanesBackToFront(panes, cameraPos, cameraForward);
++  if (sorted.status !== 'OK') return sorted;
++  return {
++    status: 'OK',
++    rgb: compositeBackToFront(backgroundRgb, sorted.ordered),
++    drawOrder: sorted.ordered.map((p) => p.id),
++  };
++}
+diff --git a/research/vw_0450_0520_b1/test_glassDrawOrder.mjs b/research/vw_0450_0520_b1/test_glassDrawOrder.mjs
+new file mode 100644
+index 0000000..2cdb7d5
+--- /dev/null
++++ b/research/vw_0450_0520_b1/test_glassDrawOrder.mjs
+@@ -0,0 +1,142 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import {
++  sortTransparentPanesBackToFront,
++  compositeBackToFront,
++  renderTransparentPixel,
++} from './glassDrawOrder.mjs';
++
++const paneRed = { id: 'p_red', parentId: 'win/1', center: [0, 1, 0], color: [220, 60, 60], alpha: 0.3 };
++const paneBlue = { id: 'p_blue', parentId: 'win/2', center: [0, 1, 1.6], color: [60, 90, 220], alpha: 0.3 };
++const frontCam = { pos: [0, 1, 5], fwd: [0, 0, -1] };
++const backCam = { pos: [0, 1, -5], fwd: [0, 0, 1] };
++const bg = [200, 200, 200];
++
++const t0 = performance.now();
++let pos = 0;
++let neg = 0;
++const testPos = (name, fn) => { fn(); pos += 1; console.log(`  [PASS+] ${name}`); };
++const testNeg = (name, fn) => { fn(); neg += 1; console.log(`  [PASS-] ${name}`); };
++
++console.log('=== b1 (04:50): VW-340/341/347 Glass Back-to-Front Sort Tests ===');
++
++// Positive tests (>=8)
++testPos('P1: front camera produces identical RGB regardless of A->B vs B->A insertion order', () => {
++  const ab = renderTransparentPixel(bg, [paneRed, paneBlue], frontCam.pos, frontCam.fwd);
++  const ba = renderTransparentPixel(bg, [paneBlue, paneRed], frontCam.pos, frontCam.fwd);
++  assert.equal(ab.status, 'OK');
++  assert.deepEqual(ab.rgb, ba.rgb);
++  assert.deepEqual(ab.drawOrder, ['p_red', 'p_blue']);
++  assert.deepEqual(ba.drawOrder, ['p_red', 'p_blue']);
++});
++
++testPos('P2: back camera reverses draw order & stays insertion-order independent', () => {
++  const ab = renderTransparentPixel(bg, [paneRed, paneBlue], backCam.pos, backCam.fwd);
++  const ba = renderTransparentPixel(bg, [paneBlue, paneRed], backCam.pos, backCam.fwd);
++  assert.deepEqual(ab.rgb, ba.rgb);
++  assert.deepEqual(ab.drawOrder, ['p_blue', 'p_red']);
++});
++
++testPos('P3: different-color panes genuinely differ between front and back cameras', () => {
++  const f = renderTransparentPixel(bg, [paneRed, paneBlue], frontCam.pos, frontCam.fwd);
++  const b = renderTransparentPixel(bg, [paneRed, paneBlue], backCam.pos, backCam.fwd);
++  assert.notDeepEqual(f.rgb, b.rgb);
++});
++
++testPos('P4: same-color parallel panes yield zero difference between front and back cameras', () => {
++  const p1 = { id: 'a', center: [0, 0, 0], color: [100, 140, 220], alpha: 0.3 };
++  const p2 = { id: 'b', center: [0, 0, 1.6], color: [100, 140, 220], alpha: 0.3 };
++  const f = renderTransparentPixel(bg, [p1, p2], frontCam.pos, frontCam.fwd);
++  const b = renderTransparentPixel(bg, [p1, p2], backCam.pos, backCam.fwd);
++  assert.deepEqual(f.rgb, b.rgb);
++});
++
++testPos('P5: single pane alpha=1.0 fully occludes background', () => {
++  const rgb = compositeBackToFront(bg, [{ color: [12, 34, 56], alpha: 1 }]);
++  assert.deepEqual(rgb, [12, 34, 56]);
++});
++
++testPos('P6: single pane alpha=0.0 leaves background exact', () => {
++  const rgb = compositeBackToFront(bg, [{ color: [12, 34, 56], alpha: 0 }]);
++  assert.deepEqual(rgb, bg);
++});
++
++testPos('P7: parentId provenance is preserved through camera-space sort', () => {
++  const s = sortTransparentPanesBackToFront([paneBlue, paneRed], frontCam.pos, frontCam.fwd);
++  assert.equal(s.ordered[0].parentId, 'win/1');
++  assert.equal(s.ordered[1].parentId, 'win/2');
++});
++
++testPos('P8: diagonal camera axis sorts strictly by dot-product view depth', () => {
++  const p1 = { id: 'd1', center: [0, 0, 0], color: [200, 0, 0], alpha: 0.3 };
++  const p2 = { id: 'd2', center: [2, 0, 2], color: [0, 0, 200], alpha: 0.3 };
++  const s = sortTransparentPanesBackToFront([p1, p2], [5, 0, 5], [-1, 0, -1]);
++  assert.equal(s.ordered[0].id, 'd1');
++  assert.equal(s.ordered[1].id, 'd2');
++});
++
++// Negative tests (>=12)
++testNeg('N1: intersecting panes honestly return WAIT_INPUT requiring OIT', () => {
++  const bad = { ...paneRed, intersectsOther: true };
++  const res = sortTransparentPanesBackToFront([bad, paneBlue], frontCam.pos, frontCam.fwd);
++  assert.equal(res.status, 'WAIT_INPUT');
++  assert.equal(res.reason, 'intersecting_transparent_requires_oit');
++});
++
++testNeg('N2: duplicate pane ID rejected', () => {
++  const res = sortTransparentPanesBackToFront([paneRed, { ...paneBlue, id: paneRed.id }], frontCam.pos, frontCam.fwd);
++  assert.equal(res.status, 'REJECTED');
++  assert.equal(res.reason, 'duplicate_pane_id');
++});
++
++testNeg('N3: empty pane ID rejected', () => {
++  const res = sortTransparentPanesBackToFront([{ ...paneRed, id: '  ' }], frontCam.pos, frontCam.fwd);
++  assert.equal(res.status, 'REJECTED');
++});
++
++testNeg('N4: alpha > 1 rejected', () => {
++  const res = sortTransparentPanesBackToFront([{ ...paneRed, alpha: 1.5 }], frontCam.pos, frontCam.fwd);
++  assert.equal(res.reason, 'invalid_pane_alpha');
++});
++
++testNeg('N5: alpha < 0 rejected', () => {
++  const res = sortTransparentPanesBackToFront([{ ...paneRed, alpha: -0.1 }], frontCam.pos, frontCam.fwd);
++  assert.equal(res.reason, 'invalid_pane_alpha');
++});
++
++testNeg('N6: invalid pane center rejected', () => {
++  const res = sortTransparentPanesBackToFront([{ ...paneRed, center: [0, 1] }], frontCam.pos, frontCam.fwd);
++  assert.equal(res.reason, 'invalid_pane_center');
++});
++
++testNeg('N7: zero-length camera forward throws', () => {
++  assert.throws(() => sortTransparentPanesBackToFront([paneRed], [0, 0, 0], [0, 0, 0]), /Zero-length/);
++});
++
++testNeg('N8: non-array panes throws', () => {
++  assert.throws(() => sortTransparentPanesBackToFront(null, frontCam.pos, frontCam.fwd), /array/);
++});
++
++testNeg('N9: invalid cameraPos throws', () => {
++  assert.throws(() => sortTransparentPanesBackToFront([paneRed], [0, 0], frontCam.fwd), /cameraPos/);
++});
++
++testNeg('N10: invalid backgroundRgb throws', () => {
++  assert.throws(() => compositeBackToFront([255], []), /backgroundRgb/);
++});
++
++testNeg('N11: equal-depth panes tie-break deterministically by ID', () => {
++  const a = { id: 'z_id', center: [0, 0, 1], color: [255, 0, 0], alpha: 0.3 };
++  const b = { id: 'a_id', center: [2, 0, 1], color: [0, 0, 255], alpha: 0.3 };
++  const s = sortTransparentPanesBackToFront([a, b], frontCam.pos, frontCam.fwd);
++  assert.deepEqual(s.ordered.map((x) => x.id), ['a_id', 'z_id']);
++});
++
++testNeg('N12: empty pane list returns background unchanged', () => {
++  const res = renderTransparentPixel(bg, [], frontCam.pos, frontCam.fwd);
++  assert.deepEqual(res.rgb, bg);
++  assert.deepEqual(res.drawOrder, []);
++});
++
++const elapsedMs = (performance.now() - t0).toFixed(3);
++console.log(`SUMMARY b1: ${pos} positive, ${neg} negative, ${pos + neg}/${pos + neg} PASS in ${elapsedMs} ms`);
+-- 
+2.39.5
+

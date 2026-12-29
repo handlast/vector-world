@@ -1,0 +1,263 @@
+{
+  "rows": [
+    {
+      "role": "wood",
+      "construction": "solid",
+      "children": 1,
+      "policy": "OK"
+    },
+    {
+      "role": "wood",
+      "construction": "slats",
+      "children": 7,
+      "policy": "OK"
+    },
+    {
+      "role": "wood",
+      "construction": "runningBond",
+      "children": 35,
+      "policy": "REJECTED"
+    },
+    {
+      "role": "wood",
+      "construction": "precast",
+      "children": 4,
+      "policy": "REJECTED"
+    },
+    {
+      "role": "wood",
+      "construction": "thinRibs",
+      "children": 8,
+      "policy": "REJECTED"
+    },
+    {
+      "role": "wood",
+      "construction": "openFrame",
+      "children": 24,
+      "policy": "REJECTED"
+    },
+    {
+      "role": "wood",
+      "construction": "glazedFrame",
+      "children": 30,
+      "policy": "REJECTED"
+    },
+    {
+      "role": "tile",
+      "construction": "solid",
+      "children": 1,
+      "policy": "OK"
+    },
+    {
+      "role": "tile",
+      "construction": "slats",
+      "children": 7,
+      "policy": "REJECTED"
+    },
+    {
+      "role": "tile",
+      "construction": "runningBond",
+      "children": 35,
+      "policy": "OK"
+    },
+    {
+      "role": "tile",
+      "construction": "precast",
+      "children": 4,
+      "policy": "REJECTED"
+    },
+    {
+      "role": "tile",
+      "construction": "thinRibs",
+      "children": 8,
+      "policy": "REJECTED"
+    },
+    {
+      "role": "tile",
+      "construction": "openFrame",
+      "children": 24,
+      "policy": "REJECTED"
+    },
+    {
+      "role": "tile",
+      "construction": "glazedFrame",
+      "children": 30,
+      "policy": "REJECTED"
+    },
+    {
+      "role": "concrete",
+      "construction": "solid",
+      "children": 1,
+      "policy": "OK"
+    },
+    {
+      "role": "concrete",
+      "construction": "slats",
+      "children": 7,
+      "policy": "OK"
+    },
+    {
+      "role": "concrete",
+      "construction": "runningBond",
+      "children": 35,
+      "policy": "OK"
+    },
+    {
+      "role": "concrete",
+      "construction": "precast",
+      "children": 4,
+      "policy": "REJECTED"
+    },
+    {
+      "role": "concrete",
+      "construction": "thinRibs",
+      "children": 8,
+      "policy": "REJECTED"
+    },
+    {
+      "role": "concrete",
+      "construction": "openFrame",
+      "children": 24,
+      "policy": "REJECTED"
+    },
+    {
+      "role": "concrete",
+      "construction": "glazedFrame",
+      "children": 30,
+      "policy": "REJECTED"
+    },
+    {
+      "role": "metal",
+      "construction": "solid",
+      "children": 1,
+      "policy": "OK"
+    },
+    {
+      "role": "metal",
+      "construction": "slats",
+      "children": 7,
+      "policy": "OK"
+    },
+    {
+      "role": "metal",
+      "construction": "runningBond",
+      "children": 35,
+      "policy": "OK"
+    },
+    {
+      "role": "metal",
+      "construction": "precast",
+      "children": 4,
+      "policy": "REJECTED"
+    },
+    {
+      "role": "metal",
+      "construction": "thinRibs",
+      "children": 8,
+      "policy": "REJECTED"
+    },
+    {
+      "role": "metal",
+      "construction": "openFrame",
+      "children": 24,
+      "policy": "REJECTED"
+    },
+    {
+      "role": "metal",
+      "construction": "glazedFrame",
+      "children": 30,
+      "policy": "REJECTED"
+    },
+    {
+      "role": "glass",
+      "construction": "solid",
+      "children": 1,
+      "policy": "OK"
+    },
+    {
+      "role": "glass",
+      "construction": "slats",
+      "children": 7,
+      "policy": "OK"
+    },
+    {
+      "role": "glass",
+      "construction": "runningBond",
+      "children": 35,
+      "policy": "OK"
+    },
+    {
+      "role": "glass",
+      "construction": "precast",
+      "children": 4,
+      "policy": "REJECTED"
+    },
+    {
+      "role": "glass",
+      "construction": "thinRibs",
+      "children": 8,
+      "policy": "REJECTED"
+    },
+    {
+      "role": "glass",
+      "construction": "openFrame",
+      "children": 24,
+      "policy": "REJECTED"
+    },
+    {
+      "role": "glass",
+      "construction": "glazedFrame",
+      "children": 30,
+      "policy": "REJECTED"
+    }
+  ],
+  "split": [
+    {
+      "whole": "test/part/derived/panel/r0c0/whole",
+      "fragment": "test/part/derived/panel/r0c0/left",
+      "sameSeed": false
+    },
+    {
+      "whole": "test/part/derived/panel/r0c0/whole",
+      "fragment": "test/part/derived/panel/r0c0/right",
+      "sameSeed": false
+    },
+    {
+      "whole": "test/part/derived/panel/r0c0/whole",
+      "fragment": "test/part/derived/panel/r0c0/bottom",
+      "sameSeed": false
+    },
+    {
+      "whole": "test/part/derived/panel/r0c0/whole",
+      "fragment": "test/part/derived/panel/r0c0/top",
+      "sameSeed": false
+    }
+  ],
+  "malformed": [
+    {
+      "accepted": true,
+      "uv": [
+        null,
+        0
+      ]
+    },
+    {
+      "accepted": true,
+      "uv": [
+        null,
+        0
+      ]
+    },
+    {
+      "accepted": true,
+      "uv": [
+        null,
+        0
+      ]
+    }
+  ],
+  "summary": {
+    "realAccepted": 35,
+    "realAcceptedPolicyRejected": 22
+  }
+}

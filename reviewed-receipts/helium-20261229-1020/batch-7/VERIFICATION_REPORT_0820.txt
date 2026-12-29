@@ -1,0 +1,57 @@
+Vector World Delta Verification Report (08:20 Reversible Selected-Part Removal)
+Generated: 2026-12-28T16:29:15-08:00
+Agent Briefs Head: d2cd612c13c667d2591cf56cda5b592fe1bc7c69
+Vector World Base: c24d267347167d932f0bc8b84139ff7ddfd53852
+Vector World Base Tree: 031f1e56c44b5c59385326641c1f3e8a7841e388
+Joint Replay Tree (git am b1..b4): 442a3817cffa220eafde98ce8aeec31faadc2da2
+Reverse Check: 4/4 REVERSE_OK
+Node Runtime: v18.20.4
+Total Test Time: 5.244 ms (80/80 PASS: 32 positive, 48 negative)
+
+Scope & Exclusions:
+- Addressed commit: d2cd612 (08:20 creative-remove-access; explicitly invited bounded Helium prep for unclaimed selected-part removal).
+- Noted without duplication:
+  - 6d24f9d (07:50 move-access) & d2cd612 CREATIVE-SELECTED-MOVE-1 (LIMITED_PREVIEW_PASS, 80/80 archived) — NOT redone.
+  - tools/creative_corner/app.mjs and index.html untouched; existing VW statuses/claims untouched.
+  - No git push, no remote branch/PR, no modification to main.
+
+Standalone Patches (4):
+1. 0001-vw_0820_b1-selected-part-remove-port.patch
+   - Bytes: 8220
+   - SHA256: a8ad876b47de26ba41ba4335155f6e9c2a78fb39dbb6ff35f609925a3dc51841
+   - Module: research/vw_0820_b1/selectedPartRemovePort.mjs
+   - Tests: research/vw_0820_b1/test_selectedPartRemovePort.mjs
+   - Result: pos=8 neg=12 total=20 time_ms=0.709
+   - Reverse Check: REVERSE_OK
+   - Summary: Parent-granularity removal validator preserving exact sibling object references, protecting seed/dependent parts, playing zero placement audio.
+
+2. 0002-vw_0820_b2-remove-button-and-key-guard.patch
+   - Bytes: 11866
+   - SHA256: 5a56eaa53fafb6a6293d5ab390d1507872a2be9918dca00daa05a65ceb6c82b0
+   - Module: research/vw_0820_b2/removeButtonAndKeyGuard.mjs
+   - Tests: research/vw_0820_b2/test_removeButtonAndKeyGuard.mjs
+   - Result: pos=8 neg=12 total=20 time_ms=0.930
+   - Reverse Check: REVERSE_OK
+   - Summary: Discrete remove button pointer guard (blocks edge-release & disabled states) plus Delete/Backspace guard (blocks text-input focus, IME, and auto-repeat).
+
+3. 0003-vw_0820_b3-remove-undo-ledger.patch
+   - Bytes: 9457
+   - SHA256: df37d152f54084a77631d44f822f5040e0ad35fe4121daeba2b55c5cfced61ae
+   - Module: research/vw_0820_b3/removeUndoLedger.mjs
+   - Tests: research/vw_0820_b3/test_removeUndoLedger.mjs
+   - Result: pos=8 neg=12 total=20 time_ms=2.379
+   - Reverse Check: REVERSE_OK
+   - Summary: Reversible remove/undo ledger incrementing revision monotonically (7->8->9) while restoring exact original sequence, object references, and selectionId.
+
+4. 0004-vw_0820_b4-selected-remove-gate.patch
+   - Bytes: 8515
+   - SHA256: 64ab2df609ffb0331ab0fd354138e9b8516bb7a06239ea31b5a720f30b8c1e69
+   - Module: research/vw_0820_b4/selectedRemoveGate.mjs
+   - Tests: research/vw_0820_b4/test_selectedRemoveGate.mjs
+   - Result: pos=8 neg=12 total=20 time_ms=1.226
+   - Reverse Check: REVERSE_OK
+   - Summary: Independent 4-case 08:20 gate (remove last counter, remove earliest backplate, stale rev/version zero-write rejection, text-focus Delete + edge-release block).
+
+Honest WAIT_INPUT Boundaries:
+- Pure Node.js v18.20.4 verification only. No GPU/WebGL2 browser rendering, no full 6-buffer rebake inside Chromium, no real mobile touch screen, no persistent host-dependent relationship graph wiring, and no edits to tools/creative_corner/app.mjs or index.html.
+- Email handoff saved as Gmail Draft (SAVED_AS_DRAFT); not sent automatically.

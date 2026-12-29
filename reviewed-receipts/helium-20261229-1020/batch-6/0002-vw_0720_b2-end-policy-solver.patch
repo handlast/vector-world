@@ -1,0 +1,224 @@
+From 786aaa814495c85cd43ffe52c0463ff18b0e8d44 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Mon, 28 Dec 2026 23:42:10 +0000
+Subject: [PATCH] vw_0720_b2: add explicit construction end-policy solver with
+ stable piece IDs
+
+---
+ research/vw_0720_b2/endPolicySolver.mjs      | 111 +++++++++++++++++++
+ research/vw_0720_b2/test_endPolicySolver.mjs |  85 ++++++++++++++
+ 2 files changed, 196 insertions(+)
+ create mode 100644 research/vw_0720_b2/endPolicySolver.mjs
+ create mode 100644 research/vw_0720_b2/test_endPolicySolver.mjs
+
+diff --git a/research/vw_0720_b2/endPolicySolver.mjs b/research/vw_0720_b2/endPolicySolver.mjs
+new file mode 100644
+index 0000000..332745e
+--- /dev/null
++++ b/research/vw_0720_b2/endPolicySolver.mjs
+@@ -0,0 +1,111 @@
++export const END_POLICIES = Object.freeze({
++  LEAVE_GAP: 'leave_gap',
++  TRIM_LAST: 'trim_last',
++  STRETCH_PITCH: 'stretch_pitch',
++  END_PIECE: 'end_piece',
++});
++
++/**
++ * Generates deterministic 1D piece intervals with explicit end-policy semantics.
++ * Default is LEAVE_GAP so existing recipes and intentional voids are never silently altered.
++ */
++export function solvePanelIntervals({
++  parentId,
++  logicalSpan,
++  pieceWidth,
++  gap,
++  policy = END_POLICIES.LEAVE_GAP,
++  minTrimWidth = 0.01,
++} = {}) {
++  if (typeof parentId !== 'string' || !parentId.trim()) {
++    return { ok: false, reason: 'invalid_parent_id' };
++  }
++  if (!Number.isFinite(logicalSpan) || logicalSpan <= 0) {
++    return { ok: false, reason: 'invalid_logical_span' };
++  }
++  if (!Number.isFinite(pieceWidth) || pieceWidth <= 0) {
++    return { ok: false, reason: 'invalid_piece_width' };
++  }
++  if (!Number.isFinite(gap) || gap < 0) {
++    return { ok: false, reason: 'invalid_gap' };
++  }
++  if (!Object.values(END_POLICIES).includes(policy)) {
++    return { ok: false, reason: `unknown_policy:${String(policy)}` };
++  }
++  if (!Number.isFinite(minTrimWidth) || minTrimWidth <= 0) {
++    return { ok: false, reason: 'invalid_min_trim_width' };
++  }
++
++  const pitch = pieceWidth + gap;
++  // Number of full pieces that fit strictly inside logicalSpan
++  const fullCount = Math.floor((logicalSpan + gap + 1e-9) / pitch);
++  if (fullCount < 1) {
++    if (policy === END_POLICIES.TRIM_LAST || policy === END_POLICIES.END_PIECE) {
++      return {
++        ok: true,
++        policy,
++        parentId,
++        pieces: [{ id: `${parentId}:0`, kind: policy === END_POLICIES.TRIM_LAST ? 'trimmed' : 'end_piece', start: 0, end: Number(logicalSpan.toFixed(6)) }],
++        trailingGap: 0,
++      };
++    }
++    return { ok: false, reason: 'span_smaller_than_piece' };
++  }
++
++  const pieces = [];
++  if (policy === END_POLICIES.STRETCH_PITCH) {
++    const effPitch = fullCount === 1 ? 0 : (logicalSpan - pieceWidth) / (fullCount - 1);
++    const effGap = fullCount === 1 ? 0 : Math.max(0, effPitch - pieceWidth);
++    for (let i = 0; i < fullCount; i += 1) {
++      const start = i * (pieceWidth + effGap);
++      pieces.push({ id: `${parentId}:${i}`, kind: 'full', start: Number(start.toFixed(6)), end: Number((start + pieceWidth).toFixed(6)) });
++    }
++    const endPos = pieces[pieces.length - 1].end;
++    return {
++      ok: true,
++      policy,
++      parentId,
++      effectiveGap: Number(effGap.toFixed(6)),
++      pieces,
++      trailingGap: Number(Math.max(0, logicalSpan - endPos).toFixed(6)),
++    };
++  }
++
++  for (let i = 0; i < fullCount; i += 1) {
++    const start = i * pitch;
++    pieces.push({ id: `${parentId}:${i}`, kind: 'full', start: Number(start.toFixed(6)), end: Number((start + pieceWidth).toFixed(6)) });
++  }
++
++  const lastEnd = pieces[pieces.length - 1].end;
++  const remainder = logicalSpan - lastEnd;
++
++  if (policy === END_POLICIES.LEAVE_GAP) {
++    return {
++      ok: true,
++      policy,
++      parentId,
++      pieces,
++      trailingGap: Number(Math.max(0, remainder).toFixed(6)),
++    };
++  }
++
++  const remStart = lastEnd + gap;
++  const remWidth = logicalSpan - remStart;
++  if (remWidth >= minTrimWidth) {
++    pieces.push({
++      id: `${parentId}:${fullCount}`,
++      kind: policy === END_POLICIES.TRIM_LAST ? 'trimmed' : 'end_piece',
++      start: Number(remStart.toFixed(6)),
++      end: Number(logicalSpan.toFixed(6)),
++    });
++    return { ok: true, policy, parentId, pieces, trailingGap: 0 };
++  }
++
++  return {
++    ok: true,
++    policy,
++    parentId,
++    pieces,
++    trailingGap: Number(Math.max(0, remainder).toFixed(6)),
++  };
++}
+diff --git a/research/vw_0720_b2/test_endPolicySolver.mjs b/research/vw_0720_b2/test_endPolicySolver.mjs
+new file mode 100644
+index 0000000..a707a64
+--- /dev/null
++++ b/research/vw_0720_b2/test_endPolicySolver.mjs
+@@ -0,0 +1,85 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { solvePanelIntervals, END_POLICIES } from './endPolicySolver.mjs';
++
++const t0 = performance.now();
++let pos = 0;
++let neg = 0;
++function checkPos(fn) { fn(); pos += 1; }
++function checkNeg(fn) { fn(); neg += 1; }
++
++// Positive (>= 8)
++checkPos(() => {
++  const r = solvePanelIntervals({ parentId: 'w1', logicalSpan: 1.79, pieceWidth: 0.14, gap: 0.16 });
++  assert.equal(r.ok, true);
++  assert.equal(r.policy, END_POLICIES.LEAVE_GAP);
++  assert.ok(r.trailingGap > 0);
++});
++checkPos(() => {
++  const r = solvePanelIntervals({ parentId: 'w1', logicalSpan: 1.85, pieceWidth: 0.14, gap: 0.16, policy: END_POLICIES.TRIM_LAST });
++  assert.equal(r.ok, true);
++  assert.equal(r.trailingGap, 0);
++  assert.equal(r.pieces[r.pieces.length - 1].kind, 'trimmed');
++});
++checkPos(() => {
++  const r = solvePanelIntervals({ parentId: 'w1', logicalSpan: 1.85, pieceWidth: 0.14, gap: 0.16, policy: END_POLICIES.END_PIECE });
++  assert.equal(r.ok, true);
++  assert.equal(r.trailingGap, 0);
++  assert.equal(r.pieces[r.pieces.length - 1].kind, 'end_piece');
++});
++checkPos(() => {
++  const r = solvePanelIntervals({ parentId: 'w1', logicalSpan: 1.79, pieceWidth: 0.14, gap: 0.16, policy: END_POLICIES.STRETCH_PITCH });
++  assert.equal(r.ok, true);
++  assert.equal(r.trailingGap, 0);
++  assert.ok(r.effectiveGap >= 0.16);
++});
++checkPos(() => {
++  const r = solvePanelIntervals({ parentId: 'w1', logicalSpan: 1.0, pieceWidth: 0.25, gap: 0 });
++  assert.equal(r.ok, true);
++  assert.equal(r.pieces.length, 4);
++  assert.equal(r.trailingGap, 0);
++});
++checkPos(() => {
++  // Unique stable IDs with zero duplicates
++  const r = solvePanelIntervals({ parentId: 'wall_42', logicalSpan: 2.0, pieceWidth: 0.2, gap: 0.05 });
++  const ids = r.pieces.map((p) => p.id);
++  assert.equal(new Set(ids).size, ids.length);
++  assert.equal(ids[0], 'wall_42:0');
++});
++checkPos(() => {
++  // Span smaller than piece allowed for TRIM_LAST
++  const r = solvePanelIntervals({ parentId: 'w_sm', logicalSpan: 0.1, pieceWidth: 0.2, gap: 0.05, policy: END_POLICIES.TRIM_LAST });
++  assert.equal(r.ok, true);
++  assert.equal(r.pieces.length, 1);
++  assert.equal(r.pieces[0].end, 0.1);
++});
++checkPos(() => {
++  // Span smaller than piece allowed for END_PIECE
++  const r = solvePanelIntervals({ parentId: 'w_sm', logicalSpan: 0.1, pieceWidth: 0.2, gap: 0.05, policy: END_POLICIES.END_PIECE });
++  assert.equal(r.ok, true);
++  assert.equal(r.pieces[0].kind, 'end_piece');
++});
++
++// Negative (>= 12)
++for (const [args, reason] of [
++  [{}, 'invalid_parent_id'],
++  [{ parentId: '  ', logicalSpan: 1, pieceWidth: 0.2, gap: 0.05 }, 'invalid_parent_id'],
++  [{ parentId: 'w', logicalSpan: 0, pieceWidth: 0.2, gap: 0.05 }, 'invalid_logical_span'],
++  [{ parentId: 'w', logicalSpan: -1, pieceWidth: 0.2, gap: 0.05 }, 'invalid_logical_span'],
++  [{ parentId: 'w', logicalSpan: 1, pieceWidth: 0, gap: 0.05 }, 'invalid_piece_width'],
++  [{ parentId: 'w', logicalSpan: 1, pieceWidth: -0.2, gap: 0.05 }, 'invalid_piece_width'],
++  [{ parentId: 'w', logicalSpan: 1, pieceWidth: 0.2, gap: -0.01 }, 'invalid_gap'],
++  [{ parentId: 'w', logicalSpan: 1, pieceWidth: 0.2, gap: NaN }, 'invalid_gap'],
++  [{ parentId: 'w', logicalSpan: 1, pieceWidth: 0.2, gap: 0.05, policy: 'squash' }, 'unknown_policy:squash'],
++  [{ parentId: 'w', logicalSpan: 1, pieceWidth: 0.2, gap: 0.05, minTrimWidth: 0 }, 'invalid_min_trim_width'],
++  [{ parentId: 'w', logicalSpan: 0.1, pieceWidth: 0.2, gap: 0.05, policy: END_POLICIES.LEAVE_GAP }, 'span_smaller_than_piece'],
++  [{ parentId: 'w', logicalSpan: 0.1, pieceWidth: 0.2, gap: 0.05, policy: END_POLICIES.STRETCH_PITCH }, 'span_smaller_than_piece'],
++]) {
++  checkNeg(() => {
++    const r = solvePanelIntervals(args);
++    assert.equal(r.ok, false);
++    assert.equal(r.reason, reason);
++  });
++}
++
++console.log(`PASS endPolicySolver: pos=${pos} neg=${neg} total=${pos + neg} time_ms=${(performance.now() - t0).toFixed(3)}`);
+-- 
+2.39.5
+

@@ -1,0 +1,14 @@
+import {pathToFileURL} from 'node:url';
+const root=process.argv[2],he='/tmp/vw-he-20261229-1020/2/checkout/research',get=async p=>import(pathToFileURL(p).href);
+const {ManualPartTransactionPort:P}=await get(root+'/research/vw_636/manualPartTransaction.mjs');
+const {bakeCreativeParts:bake}=await get(root+'/tools/creative_corner/creative_material_consumer.mjs');
+const {fullBakeBoard,localBakeUpdate}=await get(he+'/vw_0450_0520_b2/localDirtyBake.mjs');
+const {renderTransparentPixel:render}=await get(he+'/vw_0450_0520_b1/glassDrawOrder.mjs');
+const {AttributeUploadManager:M}=await get(he+'/vw_0450_0520_b3/attributeUploadManager.mjs');
+const p=new P('test');p.create({id:'test/part',role:'tile',color:0x888888,widthM:2,height:1.6,depthM:.12,origin:[0,0],construction:'runningBond'});
+const a=bake([p.get('test/part').part]),parts=[{id:'test/part',origin:[0,0],baseY:0,childCount:a.totalChildren,family:'runningBond'}],b=fullBakeBoard(parts);
+const panes=[{id:'a',center:[0,0,-3],alpha:NaN,color:[255,0,0]}];const invalidGlass=render([0,0,0],panes,[0,0,0],[0,0,-1]);
+const nonfiniteDepth=render([0,0,0],[{...panes[0],alpha:.5,center:[0,0,NaN]}],[0,0,0],[0,0,-1]);
+const m=new M();const q1={id:'same',array:new Float32Array([1,2,3])},q2={id:'same',array:new Float32Array([9,8,7])};m.publish(1,{position:q1});const alias=m.publish(2,{position:q2});
+const duplicate=fullBakeBoard([parts[0],parts[0]]);
+console.log(JSON.stringify({real:{children:a.totalChildren,position:a.geometry.attributes.position.array.length,uv:a.geometry.attributes.aUv.array.length,otherAttributes:Object.keys(a.geometry.attributes),indices:a.geometry.index.array.length},model:{children:b.totalChildren,position:b.position.length,uv:b.uv.length,cpuBytesClaim:b.cpuBytes,actualTwoBuffers:b.position.byteLength+b.uv.byteLength},invalidGlass,nonfiniteDepth,alias,distinctBuffer:q1.array!==q2.array,duplicate:{status:duplicate.status,totalChildren:duplicate.totalChildren,uniqueRanges:duplicate.ranges.size}},null,2));a.geometry.dispose();

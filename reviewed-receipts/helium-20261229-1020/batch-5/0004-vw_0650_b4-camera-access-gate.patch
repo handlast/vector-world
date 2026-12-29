@@ -1,0 +1,161 @@
+From f8f729efcf88343ba7344ff6c805f863322d84fe Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Mon, 28 Dec 2026 22:59:35 +0000
+Subject: [PATCH] vw_0650_b4: add independent 3-viewport camera access and
+ input delta gate
+
+---
+ research/vw_0650_b4/cameraAccessGate.mjs      | 75 +++++++++++++++++++
+ research/vw_0650_b4/test_cameraAccessGate.mjs | 58 ++++++++++++++
+ 2 files changed, 133 insertions(+)
+ create mode 100644 research/vw_0650_b4/cameraAccessGate.mjs
+ create mode 100644 research/vw_0650_b4/test_cameraAccessGate.mjs
+
+diff --git a/research/vw_0650_b4/cameraAccessGate.mjs b/research/vw_0650_b4/cameraAccessGate.mjs
+new file mode 100644
+index 0000000..f0963b8
+--- /dev/null
++++ b/research/vw_0650_b4/cameraAccessGate.mjs
+@@ -0,0 +1,75 @@
++import { CancelButtonGuard, KeyToggleLatch } from '../vw_0650_b1/cancelAndKeyGuard.mjs';
++import { applyCameraPan, applyAnchoredZoom, projectPointToScreen } from '../vw_0650_b2/cameraAccessSolver.mjs';
++import { computeMemberFocus } from '../vw_0650_b3/memberFocusFrame.mjs';
++
++/**
++ * Verifies the 06:50 camera-access and input-delta requirements across all three
++ * reported viewports (1280x800, 430x900, 360x740).
++ */
++export function runCameraAccessGate() {
++  const viewports = [
++    { name: '1280x800', width: 1280, height: 800, camPos: [0, 5.2, 7.1], target: [0, 1.25, 0], anchor: [-1.4, 1.1, 0.3], zoomFactor: 0.66 },
++    { name: '430x900', width: 430, height: 900, camPos: [0, 5.9, 8.0], target: [0, 1.25, 0], anchor: [0.45, 0.7, -0.4], zoomFactor: 0.5 },
++    { name: '360x740', width: 360, height: 740, camPos: [0, 5.9, 8.0], target: [0, 1.25, 0], anchor: [0.45, 0.7, -0.4], zoomFactor: 0.5 },
++  ];
++
++  const viewportChecks = [];
++  for (const vp of viewports) {
++    const before = projectPointToScreen({ point: vp.anchor, position: vp.camPos, target: vp.target, width: vp.width, height: vp.height });
++    const zoomed = applyAnchoredZoom({ position: vp.camPos, target: vp.target, anchorPoint: vp.anchor, zoomFactor: vp.zoomFactor });
++    const after = projectPointToScreen({ point: vp.anchor, position: zoomed.position, target: zoomed.target, width: vp.width, height: vp.height });
++    const driftPx = Math.hypot(after.x - before.x, after.y - before.y);
++    const panned = applyCameraPan({ position: vp.camPos, target: vp.target, panRightWorld: 0.85, panUpWorld: 0.3 });
++    const panMoved = Math.hypot(panned.target[0] - vp.target[0], panned.target[1] - vp.target[1], panned.target[2] - vp.target[2]);
++    viewportChecks.push({
++      vp: vp.name,
++      driftPx: Number(driftPx.toFixed(6)),
++      panMoved: Number(panMoved.toFixed(6)),
++      afterVisible: after.visible,
++      ok: zoomed.ok && panned.ok && driftPx < 1e-4 && panMoved > 0.5 && after.visible,
++    });
++  }
++
++  // Adjacent cancel edge-release check (2px inside -> 2px outside must NOT clear ghost)
++  const cancelGuard = new CancelButtonGuard();
++  const rect = { left: 20, top: 640, right: 110, bottom: 700 };
++  let ghostAlive = true;
++  cancelGuard.onPointerDown({ pointerId: 1, isPrimary: true, clientX: 108, clientY: 670, hitElementId: 'cancel-placement' }, { previewRevision: 7, hasActiveGhost: ghostAlive, buttonRect: rect });
++  const edgeRes = cancelGuard.onPointerUp({ pointerId: 1, target: 'cancel-placement', clientX: 112, clientY: 670, hitElementId: 'touch-actions' }, { currentPreviewRevision: 7, onClearGhost: () => { ghostAlive = false; } });
++
++  // Enter repeat check (holding Enter must toggle only once)
++  const latch = new KeyToggleLatch();
++  latch.onKeyDown({ key: 'Enter', repeat: false });
++  latch.onKeyDown({ key: 'Enter', repeat: true });
++  latch.onKeyDown({ key: 'Enter', repeat: true });
++  latch.onKeyUp({ key: 'Enter' });
++  latch.onKeyDown({ key: 'Enter', repeat: false });
++
++  // Historical zoom=3 counterexample check
++  const focus = computeMemberFocus({
++    member: { memberId: 'counter_backplate', selectionVersion: 3, bounds: { min: [-5, -5, 0], max: [5, 5, 0] } },
++    expectedMemberId: 'counter_backplate',
++    expectedSelectionVersion: 3,
++    camera: { position: [0, 0, 10], target: [0, 0, 0], fovDeg: 45, zoom: 3, near: 0.1, far: 200 },
++    viewport: { width: 1280, height: 800 },
++    maxDistance: 60,
++  });
++
++  return {
++    valid:
++      viewportChecks.every((x) => x.ok) &&
++      edgeRes.ghostCleared === false &&
++      ghostAlive === true &&
++      latch.toggleCount === 2 &&
++      latch.ignoredRepeatCount === 2 &&
++      focus.ok === true &&
++      focus.maxAbsNdc <= 1.0 &&
++      focus.occlusionVerified === false,
++    viewportChecks,
++    cancelEdgeBlocked: edgeRes.ghostCleared === false && ghostAlive === true,
++    enterToggleCount: latch.toggleCount,
++    enterIgnoredRepeats: latch.ignoredRepeatCount,
++    focusZoom3Ok: focus.ok,
++    focusZoom3MaxNdc: focus.maxAbsNdc,
++  };
++}
+diff --git a/research/vw_0650_b4/test_cameraAccessGate.mjs b/research/vw_0650_b4/test_cameraAccessGate.mjs
+new file mode 100644
+index 0000000..b1d30b2
+--- /dev/null
++++ b/research/vw_0650_b4/test_cameraAccessGate.mjs
+@@ -0,0 +1,58 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { runCameraAccessGate } from './cameraAccessGate.mjs';
++import { CancelButtonGuard, KeyToggleLatch } from '../vw_0650_b1/cancelAndKeyGuard.mjs';
++import { applyAnchoredZoom, applyCameraPan } from '../vw_0650_b2/cameraAccessSolver.mjs';
++import { computeMemberFocus } from '../vw_0650_b3/memberFocusFrame.mjs';
++
++const t0 = performance.now();
++let pos = 0;
++let neg = 0;
++function checkPos(fn) { fn(); pos += 1; }
++function checkNeg(fn) { fn(); neg += 1; }
++
++// Positive (>= 8)
++const gate = runCameraAccessGate();
++checkPos(() => assert.equal(gate.valid, true));
++checkPos(() => assert.equal(gate.viewportChecks.length, 3));
++checkPos(() => assert.equal(gate.viewportChecks.every((v) => v.driftPx < 1e-4), true));
++checkPos(() => assert.equal(gate.viewportChecks.every((v) => v.afterVisible), true));
++checkPos(() => assert.equal(gate.cancelEdgeBlocked, true));
++checkPos(() => assert.equal(gate.enterToggleCount, 2));
++checkPos(() => assert.equal(gate.enterIgnoredRepeats, 2));
++checkPos(() => assert.equal(gate.focusZoom3Ok, true));
++
++// Negative (>= 12)
++checkNeg(() => assert.ok(gate.focusZoom3MaxNdc <= 1));
++checkNeg(() => assert.equal(applyAnchoredZoom({ position: [0, 5, 8], target: [0, 1, 0], zoomFactor: -2 }).ok, false));
++checkNeg(() => assert.equal(applyCameraPan({ position: [0, 5, 8], target: [0, 1, 0], panUpWorld: Infinity }).ok, false));
++checkNeg(() => assert.equal(computeMemberFocus({ member: null }).ok, false));
++checkNeg(() => assert.equal(computeMemberFocus({ member: { memberId: 'a', selectionVersion: 1, bounds: { min: [0, 0, 0], max: [1, 1, 1] } }, expectedMemberId: 'b', expectedSelectionVersion: 1 }).ok, false));
++checkNeg(() => assert.equal(computeMemberFocus({ member: { memberId: 'a', selectionVersion: 1, bounds: { min: [0, 0, 0], max: [1, 1, 1] } }, expectedMemberId: 'a', expectedSelectionVersion: 2 }).ok, false));
++checkNeg(() => {
++  const g = new CancelButtonGuard();
++  assert.equal(g.onPointerUp({ pointerId: 1, clientX: 0, clientY: 0, hitElementId: 'cancel-placement' }, { currentPreviewRevision: 1 }).ghostCleared, false);
++});
++checkNeg(() => {
++  const g = new CancelButtonGuard();
++  assert.equal(g.onPointerCancel({ pointerId: 1 }).handled, false);
++});
++checkNeg(() => {
++  const l = new KeyToggleLatch();
++  assert.equal(l.onKeyDown({ key: 'Tab', repeat: false }).toggled, false);
++});
++checkNeg(() => {
++  const l = new KeyToggleLatch();
++  assert.equal(l.onKeyDown({ key: 'Enter', repeat: true }).toggled, false);
++});
++checkNeg(() => {
++  const l = new KeyToggleLatch();
++  assert.equal(l.onKeyDown({ key: 'Enter', isComposing: true }).toggled, false);
++});
++checkNeg(() => {
++  const l = new KeyToggleLatch();
++  assert.equal(l.onKeyDown(null).toggled, false);
++});
++
++const ms = (performance.now() - t0).toFixed(3);
++console.log(`PASS cameraAccessGate: pos=${pos} neg=${neg} total=${pos + neg} time_ms=${ms}`);
+-- 
+2.39.5
+

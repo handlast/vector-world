@@ -1,0 +1,228 @@
+From 56d30bd8ed9aac8f3fe7a49d9270cff10b5a7027 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Mon, 28 Dec 2026 22:27:28 +0000
+Subject: [PATCH] vw_0550_0620_b4: add independent double-pattern checker and
+ 16-case touch matrix gate
+
+---
+ .../doublePatternAndTouchGate.mjs             | 114 ++++++++++++++++++
+ .../test_doublePatternAndTouchGate.mjs        |  86 +++++++++++++
+ 2 files changed, 200 insertions(+)
+ create mode 100644 research/vw_0550_0620_b4/doublePatternAndTouchGate.mjs
+ create mode 100644 research/vw_0550_0620_b4/test_doublePatternAndTouchGate.mjs
+
+diff --git a/research/vw_0550_0620_b4/doublePatternAndTouchGate.mjs b/research/vw_0550_0620_b4/doublePatternAndTouchGate.mjs
+new file mode 100644
+index 0000000..059a1b8
+--- /dev/null
++++ b/research/vw_0550_0620_b4/doublePatternAndTouchGate.mjs
+@@ -0,0 +1,114 @@
++import { resolveSurfacePatternPolicy } from '../vw_0550_0620_b1/surfacePatternPolicy.mjs';
++import { TouchConfirmGuard } from '../vw_0550_0620_b3/touchConfirmGuard.mjs';
++
++/**
++ * Independent gate checking that subdivided real geometry (runningBond bricks,
++ * wood slats) never receives duplicate shader-drawn seams/stripes, while solid
++ * slabs retain their optional procedural pattern.
++ */
++export function verifyNoDoublePattern(cases) {
++  if (!Array.isArray(cases) || cases.length === 0) {
++    return { valid: false, reason: 'empty_cases' };
++  }
++  const failures = [];
++  for (const c of cases) {
++    const policy = resolveSurfacePatternPolicy(c);
++    if (policy.status !== 'OK') {
++      failures.push({ id: c.id ?? `${c.role}/${c.construction}`, reason: policy.reason });
++      continue;
++    }
++    if (c.construction === 'runningBond' && policy.drawProceduralSeams) {
++      failures.push({ id: c.id, reason: 'double_seam_on_runningBond' });
++    }
++    if (c.construction === 'slats' && (policy.drawProceduralSeams || policy.drawProceduralStripes)) {
++      failures.push({ id: c.id, reason: 'double_stripe_on_slats' });
++    }
++    if (c.expectSolidProcedural && c.construction === 'solid' && c.role === 'tile' && !policy.drawProceduralSeams) {
++      failures.push({ id: c.id, reason: 'missing_solid_tile_procedural_seam' });
++    }
++    if (c.expectSolidProcedural && c.construction === 'solid' && c.role === 'wood' && !policy.drawProceduralStripes) {
++      failures.push({ id: c.id, reason: 'missing_solid_wood_procedural_stripe' });
++    }
++  }
++  return {
++    valid: failures.length === 0,
++    checked: cases.length,
++    failures,
++  };
++}
++
++/**
++ * Replays the full 06:20 16-case touch matrix across 360x740 and 430x900 viewports:
++ * 2 center taps, 2 long drags (pointercancel), 2 explicit cancels,
++ * 8 short edge-outs (2px inside -> 2px outside), and 2 outside-in starts.
++ */
++export function runTouchMatrix16() {
++  const viewports = [
++    { name: '360x740', rect: { left: 100, top: 640, right: 260, bottom: 700 } },
++    { name: '430x900', rect: { left: 135, top: 790, right: 295, bottom: 850 } },
++  ];
++  const results = [];
++
++  for (const vp of viewports) {
++    const r = vp.rect;
++    const cx = (r.left + r.right) / 2;
++    const cy = (r.top + r.bottom) / 2;
++
++    // 1. Center tap -> MUST commit once
++    {
++      const g = new TouchConfirmGuard();
++      g.onPointerDown({ pointerId: 1, isPrimary: true, clientX: cx, clientY: cy, hitElementId: 'confirm-placement' }, { previewRevision: 7, buttonRect: r });
++      const res = g.onPointerUp({ pointerId: 1, clientX: cx, clientY: cy, hitElementId: 'confirm-placement' }, { currentPreviewRevision: 7 });
++      results.push({ vp: vp.name, case: 'center_tap', committed: res.committed, expected: true, ok: res.committed === true && g.audioPlayCount === 1 });
++    }
++
++    // 2. Long drag -> pointercancel -> MUST NOT commit
++    {
++      const g = new TouchConfirmGuard();
++      g.onPointerDown({ pointerId: 1, isPrimary: true, clientX: cx, clientY: cy, hitElementId: 'confirm-placement' }, { previewRevision: 7, buttonRect: r });
++      g.onPointerCancel({ pointerId: 1 });
++      results.push({ vp: vp.name, case: 'long_drag_cancel', committed: g.commitCount > 0, expected: false, ok: g.commitCount === 0 && g.audioPlayCount === 0 });
++    }
++
++    // 3. Explicit touchCancel -> MUST NOT commit
++    {
++      const g = new TouchConfirmGuard();
++      g.onPointerDown({ pointerId: 2, isPrimary: true, clientX: cx, clientY: cy, hitElementId: 'confirm-placement' }, { previewRevision: 7, buttonRect: r });
++      g.onPointerCancel({ pointerId: 2 });
++      results.push({ vp: vp.name, case: 'explicit_cancel', committed: g.commitCount > 0, expected: false, ok: g.commitCount === 0 && g.audioPlayCount === 0 });
++    }
++
++    // 4. Outside-in start -> MUST NOT commit
++    {
++      const g = new TouchConfirmGuard();
++      g.onPointerDown({ pointerId: 1, isPrimary: true, clientX: r.left - 10, clientY: cy, hitElementId: 'canvas' }, { previewRevision: 7, buttonRect: r });
++      const res = g.onPointerUp({ pointerId: 1, clientX: cx, clientY: cy, hitElementId: 'confirm-placement' }, { currentPreviewRevision: 7 });
++      results.push({ vp: vp.name, case: 'outside_in', committed: res.committed, expected: false, ok: res.committed === false && g.audioPlayCount === 0 });
++    }
++
++    // 5-8. Four 4px short edge-outs (2px inside -> 2px outside) with implicit capture spoofing event.target
++    const edges = [
++      ['edge_left', r.left + 2, cy, r.left - 2, cy],
++      ['edge_right', r.right - 2, cy, r.right + 2, cy],
++      ['edge_top', cx, r.top + 2, cx, r.top - 2],
++      ['edge_bottom', cx, r.bottom - 2, cx, r.bottom + 2],
++    ];
++    for (const [name, x0, y0, x1, y1] of edges) {
++      const g = new TouchConfirmGuard();
++      g.onPointerDown({ pointerId: 1, isPrimary: true, clientX: x0, clientY: y0, hitElementId: 'confirm-placement' }, { previewRevision: 7, buttonRect: r });
++      // Browser implicit capture sets event.target='confirm-placement', while true hitElementId='touch-actions'!
++      const res = g.onPointerUp(
++        { pointerId: 1, target: 'confirm-placement', clientX: x1, clientY: y1, hitElementId: 'touch-actions' },
++        { currentPreviewRevision: 7 },
++      );
++      results.push({ vp: vp.name, case: name, committed: res.committed, expected: false, ok: res.committed === false && g.audioPlayCount === 0 && g.historyDepth === 0 });
++    }
++  }
++
++  return {
++    valid: results.length === 16 && results.every((x) => x.ok),
++    total: results.length,
++    passed: results.filter((x) => x.ok).length,
++    results,
++  };
++}
+diff --git a/research/vw_0550_0620_b4/test_doublePatternAndTouchGate.mjs b/research/vw_0550_0620_b4/test_doublePatternAndTouchGate.mjs
+new file mode 100644
+index 0000000..bbee7f8
+--- /dev/null
++++ b/research/vw_0550_0620_b4/test_doublePatternAndTouchGate.mjs
+@@ -0,0 +1,86 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { verifyNoDoublePattern, runTouchMatrix16 } from './doublePatternAndTouchGate.mjs';
++
++const t0 = performance.now();
++let pos = 0;
++let neg = 0;
++
++function checkPos(fn) { fn(); pos += 1; }
++function checkNeg(fn) { fn(); neg += 1; }
++
++// --- Positive tests (>= 8) ---
++checkPos(() => {
++  const res = verifyNoDoublePattern([
++    { id: 'brick_wall', role: 'tile', construction: 'runningBond' },
++    { id: 'wood_slats', role: 'wood', construction: 'slats' },
++    { id: 'solid_tile', role: 'tile', construction: 'solid', expectSolidProcedural: true },
++    { id: 'solid_wood', role: 'wood', construction: 'solid', expectSolidProcedural: true },
++  ]);
++  assert.equal(res.valid, true);
++  assert.equal(res.checked, 4);
++  assert.equal(res.failures.length, 0);
++});
++
++checkPos(() => {
++  const res = verifyNoDoublePattern([{ id: 'glass_pane', role: 'glass', construction: 'solid' }]);
++  assert.equal(res.valid, true);
++});
++
++checkPos(() => {
++  const res = verifyNoDoublePattern([{ id: 'stone_slab', role: 'stone', construction: 'solid' }]);
++  assert.equal(res.valid, true);
++});
++
++checkPos(() => {
++  const res = verifyNoDoublePattern([{ id: 'metal_panel', role: 'metal', construction: 'solid' }]);
++  assert.equal(res.valid, true);
++});
++
++checkPos(() => {
++  const res = verifyNoDoublePattern([{ id: 'concrete_bond', role: 'concrete', construction: 'runningBond' }]);
++  assert.equal(res.valid, true);
++});
++
++checkPos(() => {
++  const res = verifyNoDoublePattern([{ id: 'solid_tile_no_proc', role: 'tile', construction: 'solid', allowSolidProcedural: false }]);
++  assert.equal(res.valid, true);
++});
++
++checkPos(() => {
++  const m = runTouchMatrix16();
++  assert.equal(m.valid, true);
++  assert.equal(m.total, 16);
++  assert.equal(m.passed, 16);
++});
++
++checkPos(() => {
++  const m = runTouchMatrix16();
++  const edgeOuts = m.results.filter((x) => x.case.startsWith('edge_'));
++  assert.equal(edgeOuts.length, 8);
++  assert.equal(edgeOuts.every((x) => x.committed === false && x.ok === true), true);
++});
++
++// --- Negative tests (>= 12) ---
++for (const badCases of [
++  undefined,
++  null,
++  [],
++  [{ id: 'bad_role', role: 'plastic', construction: 'solid' }],
++  [{ id: 'bad_cons', role: 'tile', construction: 'panel' }],
++  [{ id: 'bad_combo_1', role: 'tile', construction: 'slats' }],
++  [{ id: 'bad_combo_2', role: 'wood', construction: 'runningBond' }],
++  [{ id: 'missing_tile_proc', role: 'tile', construction: 'solid', allowSolidProcedural: false, expectSolidProcedural: true }],
++  [{ id: 'missing_wood_proc', role: 'wood', construction: 'solid', allowSolidProcedural: false, expectSolidProcedural: true }],
++  [{ id: 'missing_role', construction: 'solid' }],
++  [{ id: 'missing_cons', role: 'stone' }],
++  [{ id: 'mixed_bad', role: 'tile', construction: 'runningBond' }, { id: 'bad2', role: 'wood', construction: 'runningBond' }],
++]) {
++  checkNeg(() => {
++    const res = verifyNoDoublePattern(badCases);
++    assert.equal(res.valid, false);
++  });
++}
++
++const ms = (performance.now() - t0).toFixed(3);
++console.log(`PASS doublePatternAndTouchGate: pos=${pos} neg=${neg} total=${pos + neg} time_ms=${ms}`);
+-- 
+2.39.5
+

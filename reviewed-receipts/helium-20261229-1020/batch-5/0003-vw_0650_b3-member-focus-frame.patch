@@ -1,0 +1,295 @@
+From 27cadee134947de9483208866f6c7742bafe2a93 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Mon, 28 Dec 2026 22:59:35 +0000
+Subject: [PATCH] vw_0650_b3: add member-bound zoom-aware camera focus framing
+ solver
+
+---
+ research/vw_0650_b3/memberFocusFrame.mjs      | 149 ++++++++++++++++++
+ research/vw_0650_b3/test_memberFocusFrame.mjs | 118 ++++++++++++++
+ 2 files changed, 267 insertions(+)
+ create mode 100644 research/vw_0650_b3/memberFocusFrame.mjs
+ create mode 100644 research/vw_0650_b3/test_memberFocusFrame.mjs
+
+diff --git a/research/vw_0650_b3/memberFocusFrame.mjs b/research/vw_0650_b3/memberFocusFrame.mjs
+new file mode 100644
+index 0000000..7436b96
+--- /dev/null
++++ b/research/vw_0650_b3/memberFocusFrame.mjs
+@@ -0,0 +1,149 @@
++import { buildCameraBasis, projectPointToScreen } from '../vw_0650_b2/cameraAccessSolver.mjs';
++
++function isValidBounds(b) {
++  if (!b || !Array.isArray(b.min) || !Array.isArray(b.max) || b.min.length !== 3 || b.max.length !== 3) return false;
++  for (let i = 0; i < 3; i += 1) {
++    if (!Number.isFinite(b.min[i]) || !Number.isFinite(b.max[i]) || b.max[i] < b.min[i]) return false;
++  }
++  return true;
++}
++
++/**
++ * Pure read-only focus framing bound strictly to (memberId, selectionVersion).
++ * Handles zoom > 1 (including historical zoom=3 counterexample), thin walls,
++ * safe viewport rects excluding DOM chrome, and preserves original camera pose.
++ */
++export function computeMemberFocus({
++  member,
++  expectedMemberId,
++  expectedSelectionVersion,
++  camera,
++  viewport,
++  safeRect = null,
++  minDistance = 2.8,
++  maxDistance = 14.0,
++  padding = 1.25,
++} = {}) {
++  if (!member || typeof member.memberId !== 'string' || !member.memberId.trim()) {
++    return { ok: false, reason: 'missing_member' };
++  }
++  if (!expectedMemberId || member.memberId !== expectedMemberId) {
++    return { ok: false, reason: 'member_id_mismatch' };
++  }
++  if (typeof expectedSelectionVersion !== 'number' || member.selectionVersion !== expectedSelectionVersion) {
++    return { ok: false, reason: 'stale_selection_version' };
++  }
++  if (!isValidBounds(member.bounds)) {
++    return { ok: false, reason: 'invalid_member_bounds' };
++  }
++  if (!camera || !Array.isArray(camera.position) || !Array.isArray(camera.target)) {
++    return { ok: false, reason: 'invalid_camera' };
++  }
++  if (!viewport || !Number.isFinite(viewport.width) || !Number.isFinite(viewport.height) || viewport.width <= 0 || viewport.height <= 0) {
++    return { ok: false, reason: 'invalid_viewport' };
++  }
++
++  const zoom = camera.zoom ?? 1;
++  const fovDeg = camera.fovDeg ?? 45;
++  const near = camera.near ?? 0.1;
++  const far = camera.far ?? 100;
++  if (!Number.isFinite(zoom) || zoom <= 0) return { ok: false, reason: 'invalid_zoom' };
++  if (!Number.isFinite(fovDeg) || fovDeg <= 1 || fovDeg >= 179) return { ok: false, reason: 'invalid_fov' };
++  if (!Number.isFinite(near) || !Number.isFinite(far) || near <= 0 || far <= near) return { ok: false, reason: 'invalid_clip_planes' };
++
++  const effRect = safeRect ?? { left: 0, top: 0, right: viewport.width, bottom: viewport.height };
++  if (effRect.right <= effRect.left || effRect.bottom <= effRect.top) {
++    return { ok: false, reason: 'invalid_safe_rect' };
++  }
++
++  const basis = buildCameraBasis(camera.position, camera.target);
++  if (!basis) return { ok: false, reason: 'degenerate_camera_basis' };
++
++  const { min, max } = member.bounds;
++  const center = [
++    (min[0] + max[0]) * 0.5,
++    (min[1] + max[1]) * 0.5,
++    (min[2] + max[2]) * 0.5,
++  ];
++
++  // Safe fraction of full NDC box occupied by unobstructed viewport area.
++  const safeFracW = Math.min(1, (effRect.right - effRect.left) / viewport.width);
++  const safeFracH = Math.min(1, (effRect.bottom - effRect.top) / viewport.height);
++  const halfFovRad = (fovDeg * Math.PI) / 360;
++  const effTanV = Math.tan(halfFovRad) / zoom;
++  const effTanH = effTanV * (viewport.width / viewport.height);
++
++  // Project all 8 AABB corners onto camera basis to get exact framing extent (works for thin walls too).
++  let maxRight = 0;
++  let maxUp = 0;
++  let maxBack = 0;
++  const corners = [];
++  for (const x of [min[0], max[0]]) {
++    for (const y of [min[1], max[1]]) {
++      for (const z of [min[2], max[2]]) {
++        corners.push([x, y, z]);
++        const dx = x - center[0];
++        const dy = y - center[1];
++        const dz = z - center[2];
++        const r = Math.abs(dx * basis.right[0] + dy * basis.right[1] + dz * basis.right[2]);
++        const u = Math.abs(dx * basis.up[0] + dy * basis.up[1] + dz * basis.up[2]);
++        const f = -(dx * basis.forward[0] + dy * basis.forward[1] + dz * basis.forward[2]);
++        if (r > maxRight) maxRight = r;
++        if (u > maxUp) maxUp = u;
++        if (f > maxBack) maxBack = f;
++      }
++    }
++  }
++
++  const reqDistH = (maxRight * padding) / (effTanH * safeFracW) + maxBack;
++  const reqDistV = (maxUp * padding) / (effTanV * safeFracH) + maxBack;
++  const reqDist = Math.max(reqDistH, reqDistV, minDistance, near + maxBack + 0.25);
++
++  if (reqDist > maxDistance) {
++    return {
++      ok: false,
++      reason: 'exceeds_max_distance',
++      requiredDistance: Number(reqDist.toFixed(4)),
++      maxDistance,
++    };
++  }
++  if (reqDist >= far) {
++    return { ok: false, reason: 'exceeds_far_clip' };
++  }
++
++  const nextPosition = [
++    center[0] - basis.forward[0] * reqDist,
++    center[1] - basis.forward[1] * reqDist,
++    center[2] - basis.forward[2] * reqDist,
++  ];
++
++  // Verify every corner projects inside NDC [-1, 1] with the real zoom.
++  let maxAbsNdc = 0;
++  for (const c of corners) {
++    const p = projectPointToScreen({
++      point: c,
++      position: nextPosition,
++      target: center,
++      fovDeg,
++      width: viewport.width,
++      height: viewport.height,
++      zoom,
++    });
++    if (!p || !p.visible) {
++      return { ok: false, reason: 'corner_clipped' };
++    }
++    maxAbsNdc = Math.max(maxAbsNdc, Math.abs(p.ndcX), Math.abs(p.ndcY));
++  }
++
++  return {
++    ok: true,
++    memberId: member.memberId,
++    selectionVersion: member.selectionVersion,
++    target: center,
++    position: nextPosition,
++    distance: Number(reqDist.toFixed(4)),
++    maxAbsNdc: Number(maxAbsNdc.toFixed(5)),
++    restorePose: { position: [...camera.position], target: [...camera.target], zoom },
++    occlusionVerified: false, // explicit: projection only, never claims unoccluded
++  };
++}
+diff --git a/research/vw_0650_b3/test_memberFocusFrame.mjs b/research/vw_0650_b3/test_memberFocusFrame.mjs
+new file mode 100644
+index 0000000..34b59d8
+--- /dev/null
++++ b/research/vw_0650_b3/test_memberFocusFrame.mjs
+@@ -0,0 +1,118 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { computeMemberFocus } from './memberFocusFrame.mjs';
++
++const t0 = performance.now();
++let pos = 0;
++let neg = 0;
++
++function checkPos(fn) { fn(); pos += 1; }
++function checkNeg(fn) { fn(); neg += 1; }
++
++const BASE_CAM = { position: [0, 5, 10], target: [0, 1, 0], fovDeg: 45, zoom: 1, near: 0.1, far: 200 };
++const BASE_MEMBER = { memberId: 'counter_1', selectionVersion: 4, bounds: { min: [-1, 0, -0.5], max: [1, 2, 0.5] } };
++
++// Positive (>= 8)
++checkPos(() => {
++  const r = computeMemberFocus({ member: BASE_MEMBER, expectedMemberId: 'counter_1', expectedSelectionVersion: 4, camera: BASE_CAM, viewport: { width: 1280, height: 800 } });
++  assert.equal(r.ok, true);
++  assert.ok(r.maxAbsNdc <= 1);
++  assert.equal(r.occlusionVerified, false);
++});
++checkPos(() => {
++  // Historical zoom=3 counterexample passes with NDC <= 1
++  const r = computeMemberFocus({
++    member: { memberId: 'panel_z3', selectionVersion: 1, bounds: { min: [-5, -5, 0], max: [5, 5, 0] } },
++    expectedMemberId: 'panel_z3',
++    expectedSelectionVersion: 1,
++    camera: { position: [0, 0, 10], target: [0, 0, 0], fovDeg: 45, zoom: 3, near: 0.1, far: 200 },
++    viewport: { width: 1280, height: 800 },
++    maxDistance: 60,
++  });
++  assert.equal(r.ok, true);
++  assert.ok(r.maxAbsNdc <= 1);
++});
++checkPos(() => {
++  // Thin wall (zero thickness in Z) works cleanly
++  const r = computeMemberFocus({
++    member: { memberId: 'thin_wall', selectionVersion: 2, bounds: { min: [-2, 0, 0], max: [2, 3, 0] } },
++    expectedMemberId: 'thin_wall',
++    expectedSelectionVersion: 2,
++    camera: BASE_CAM,
++    viewport: { width: 1280, height: 800 },
++    maxDistance: 30,
++  });
++  assert.equal(r.ok, true);
++});
++checkPos(() => {
++  // Safe rect deducting UI chrome increases required distance
++  const full = computeMemberFocus({ member: BASE_MEMBER, expectedMemberId: 'counter_1', expectedSelectionVersion: 4, camera: BASE_CAM, viewport: { width: 1280, height: 800 }, maxDistance: 30 });
++  const safe = computeMemberFocus({ member: BASE_MEMBER, expectedMemberId: 'counter_1', expectedSelectionVersion: 4, camera: BASE_CAM, viewport: { width: 1280, height: 800 }, safeRect: { left: 100, top: 100, right: 900, bottom: 600 }, maxDistance: 30 });
++  assert.equal(safe.ok, true);
++  assert.ok(safe.distance >= full.distance);
++});
++checkPos(() => {
++  // Restores original pose snapshot accurately
++  const r = computeMemberFocus({ member: BASE_MEMBER, expectedMemberId: 'counter_1', expectedSelectionVersion: 4, camera: BASE_CAM, viewport: { width: 430, height: 900 }, maxDistance: 30 });
++  assert.equal(r.ok, true);
++  assert.deepEqual(r.restorePose.position, BASE_CAM.position);
++  assert.deepEqual(r.restorePose.target, BASE_CAM.target);
++  assert.equal(r.restorePose.zoom, BASE_CAM.zoom);
++});
++checkPos(() => {
++  // Small mobile viewport 360x740 frames cleanly
++  const r = computeMemberFocus({ member: BASE_MEMBER, expectedMemberId: 'counter_1', expectedSelectionVersion: 4, camera: BASE_CAM, viewport: { width: 360, height: 740 }, maxDistance: 30 });
++  assert.equal(r.ok, true);
++  assert.ok(r.maxAbsNdc <= 1);
++});
++checkPos(() => {
++  // Point-like member respects minDistance
++  const r = computeMemberFocus({
++    member: { memberId: 'dot', selectionVersion: 1, bounds: { min: [0, 1, 0], max: [0, 1, 0] } },
++    expectedMemberId: 'dot',
++    expectedSelectionVersion: 1,
++    camera: BASE_CAM,
++    viewport: { width: 1280, height: 800 },
++    minDistance: 2.8,
++  });
++  assert.equal(r.ok, true);
++  assert.ok(Math.abs(r.distance - 2.8) < 1e-6);
++});
++checkPos(() => {
++  // Rotated oblique camera preserves target at member center
++  const r = computeMemberFocus({
++    member: BASE_MEMBER,
++    expectedMemberId: 'counter_1',
++    expectedSelectionVersion: 4,
++    camera: { position: [7, 6, 7], target: [0, 1, 0], fovDeg: 45, zoom: 1, near: 0.1, far: 200 },
++    viewport: { width: 1280, height: 800 },
++    maxDistance: 30,
++  });
++  assert.equal(r.ok, true);
++  assert.deepEqual(r.target, [0, 1, 0]);
++});
++
++// Negative (>= 12)
++for (const [args, reason] of [
++  [{}, 'missing_member'],
++  [{ member: { memberId: '', selectionVersion: 1, bounds: BASE_MEMBER.bounds }, expectedMemberId: '', expectedSelectionVersion: 1, camera: BASE_CAM, viewport: { width: 800, height: 600 } }, 'missing_member'],
++  [{ member: BASE_MEMBER, expectedMemberId: 'fake_id', expectedSelectionVersion: 4, camera: BASE_CAM, viewport: { width: 800, height: 600 } }, 'member_id_mismatch'],
++  [{ member: BASE_MEMBER, expectedMemberId: 'counter_1', expectedSelectionVersion: 99, camera: BASE_CAM, viewport: { width: 800, height: 600 } }, 'stale_selection_version'],
++  [{ member: { ...BASE_MEMBER, bounds: { min: [2, 0, 0], max: [1, 2, 1] } }, expectedMemberId: 'counter_1', expectedSelectionVersion: 4, camera: BASE_CAM, viewport: { width: 800, height: 600 } }, 'invalid_member_bounds'],
++  [{ member: BASE_MEMBER, expectedMemberId: 'counter_1', expectedSelectionVersion: 4, camera: null, viewport: { width: 800, height: 600 } }, 'invalid_camera'],
++  [{ member: BASE_MEMBER, expectedMemberId: 'counter_1', expectedSelectionVersion: 4, camera: BASE_CAM, viewport: { width: 0, height: 600 } }, 'invalid_viewport'],
++  [{ member: BASE_MEMBER, expectedMemberId: 'counter_1', expectedSelectionVersion: 4, camera: { ...BASE_CAM, zoom: 0 }, viewport: { width: 800, height: 600 } }, 'invalid_zoom'],
++  [{ member: BASE_MEMBER, expectedMemberId: 'counter_1', expectedSelectionVersion: 4, camera: { ...BASE_CAM, fovDeg: 180 }, viewport: { width: 800, height: 600 } }, 'invalid_fov'],
++  [{ member: BASE_MEMBER, expectedMemberId: 'counter_1', expectedSelectionVersion: 4, camera: { ...BASE_CAM, near: 5, far: 5 }, viewport: { width: 800, height: 600 } }, 'invalid_clip_planes'],
++  [{ member: BASE_MEMBER, expectedMemberId: 'counter_1', expectedSelectionVersion: 4, camera: BASE_CAM, viewport: { width: 800, height: 600 }, safeRect: { left: 500, top: 100, right: 200, bottom: 300 } }, 'invalid_safe_rect'],
++  [{ member: { memberId: 'huge', selectionVersion: 1, bounds: { min: [-20, -20, -20], max: [20, 20, 20] } }, expectedMemberId: 'huge', expectedSelectionVersion: 1, camera: BASE_CAM, viewport: { width: 800, height: 600 }, maxDistance: 14 }, 'exceeds_max_distance'],
++]) {
++  checkNeg(() => {
++    const r = computeMemberFocus(args);
++    assert.equal(r.ok, false);
++    assert.equal(r.reason, reason);
++  });
++}
++
++const ms = (performance.now() - t0).toFixed(3);
++console.log(`PASS memberFocusFrame: pos=${pos} neg=${neg} total=${pos + neg} time_ms=${ms}`);
+-- 
+2.39.5
+

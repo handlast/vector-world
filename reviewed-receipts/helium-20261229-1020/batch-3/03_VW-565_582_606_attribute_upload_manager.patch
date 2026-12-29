@@ -1,0 +1,311 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Mon, 28 Dec 2026 21:51:08 +0000
+Subject: [PATCH] VW-565/582/606: alias-safe attribute ownership and bufferData
+ vs bufferSubData manager
+
+---
+ .../attributeUploadManager.mjs                | 105 +++++++++++
+ .../test_attributeUploadManager.mjs           | 178 ++++++++++++++++++
+ 2 files changed, 283 insertions(+)
+ create mode 100644 research/vw_0450_0520_b3/attributeUploadManager.mjs
+ create mode 100644 research/vw_0450_0520_b3/test_attributeUploadManager.mjs
+
+diff --git a/research/vw_0450_0520_b3/attributeUploadManager.mjs b/research/vw_0450_0520_b3/attributeUploadManager.mjs
+new file mode 100644
+index 0000000..7cbba8f
+--- /dev/null
++++ b/research/vw_0450_0520_b3/attributeUploadManager.mjs
+@@ -0,0 +1,105 @@
++/**
++ * Alias-safe BufferAttribute ownership & fixed-vs-variable capacity upload policy
++ * modeled after Three.js r180 WebGLAttributes.js.
++ */
++export class AttributeUploadManager {
++  constructor() {
++    this._activeVersion = 0;
++    this._activeBuffers = new Map(); // attrName -> { id, array, byteLength, disposed }
++    this._refCounts = new Map();     // bufferId -> count of attrNames referencing it
++    this.uploadCalls = [];
++    this.disposeCount = 0;
++  }
++
++  get activeVersion() {
++    return this._activeVersion;
++  }
++
++  get liveUniqueBufferCount() {
++    let count = 0;
++    for (const c of this._refCounts.values()) if (c > 0) count += 1;
++    return count;
++  }
++
++  _incRef(buf) {
++    this._refCounts.set(buf.id, (this._refCounts.get(buf.id) ?? 0) + 1);
++  }
++
++  _decRefAndMaybeDispose(buf) {
++    const next = (this._refCounts.get(buf.id) ?? 0) - 1;
++    if (next <= 0) {
++      this._refCounts.delete(buf.id);
++      if (!buf.disposed) {
++        buf.disposed = true;
++        this.disposeCount += 1;
++      }
++    } else {
++      this._refCounts.set(buf.id, next);
++    }
++  }
++
++  publish(version, attrs, { updateRanges = null, cancelled = false } = {}) {
++    if (cancelled) {
++      return { status: 'CANCELLED', applied: false };
++    }
++    if (!Number.isInteger(version) || version <= 0) {
++      return { status: 'REJECTED', reason: 'invalid_version', applied: false };
++    }
++    if (version <= this._activeVersion) {
++      return { status: 'REJECTED_STALE_VERSION', reason: `stale:${version}<=${this._activeVersion}`, applied: false };
++    }
++    if (!attrs || typeof attrs !== 'object' || Object.keys(attrs).length === 0) {
++      return { status: 'REJECTED', reason: 'empty_attributes', applied: false };
++    }
++
++    const actions = [];
++    const oldBuffers = new Map(this._activeBuffers);
++    const nextBuffers = new Map();
++
++    // First validate all incoming entries before mutating state.
++    for (const [name, buf] of Object.entries(attrs)) {
++      if (!buf || typeof buf.id !== 'string' || !buf.array || typeof buf.array.byteLength !== 'number') {
++        return { status: 'REJECTED', reason: `invalid_buffer:${name}`, applied: false };
++      }
++    }
++
++    // Increment refs on incoming buffers FIRST so shared aliases across old/new are never prematurely freed.
++    for (const [name, buf] of Object.entries(attrs)) {
++      const prev = oldBuffers.get(name);
++      if (prev && prev.id === buf.id && prev.array.byteLength === buf.array.byteLength) {
++        const ranges = updateRanges?.[name];
++        actions.push({
++          attr: name,
++          api: ranges && ranges.length > 0 ? 'bufferSubData' : 'noop_reuse',
++          byteLength: buf.array.byteLength,
++          ranges: ranges ?? [],
++        });
++      } else {
++        actions.push({
++          attr: name,
++          api: 'bufferData',
++          byteLength: buf.array.byteLength,
++          ranges: [],
++        });
++      }
++      this._incRef(buf);
++      nextBuffers.set(name, buf);
++    }
++
++    // Commit new active map and decrement old refs (releasing only buffers with refCount == 0).
++    this._activeBuffers = nextBuffers;
++    this._activeVersion = version;
++    for (const prev of oldBuffers.values()) {
++      this._decRefAndMaybeDispose(prev);
++    }
++    this.uploadCalls.push({ version, actions });
++
++    return {
++      status: 'COMMITTED',
++      applied: true,
++      version,
++      actions,
++      liveUniqueBuffers: this.liveUniqueBufferCount,
++    };
++  }
++}
+diff --git a/research/vw_0450_0520_b3/test_attributeUploadManager.mjs b/research/vw_0450_0520_b3/test_attributeUploadManager.mjs
+new file mode 100644
+index 0000000..2c89cec
+--- /dev/null
++++ b/research/vw_0450_0520_b3/test_attributeUploadManager.mjs
+@@ -0,0 +1,178 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { AttributeUploadManager } from './attributeUploadManager.mjs';
++
++const makeBuf = (id, len = 64) => ({ id, array: new Float32Array(len), disposed: false });
++
++const t0 = performance.now();
++let pos = 0;
++let neg = 0;
++const testPos = (name, fn) => { fn(); pos += 1; console.log(`  [PASS+] ${name}`); };
++const testNeg = (name, fn) => { fn(); neg += 1; console.log(`  [PASS-] ${name}`); };
++
++console.log('=== b3 (05:20): VW-565/582/606 Alias-Safe Attribute Upload Manager Tests ===');
++
++// Positive tests (>=8)
++testPos('P1: initial publish uses bufferData for new attributes', () => {
++  const mgr = new AttributeUploadManager();
++  const res = mgr.publish(1, { position: makeBuf('p1'), uv: makeBuf('u1') });
++  assert.equal(res.status, 'COMMITTED');
++  assert.equal(res.actions.every((a) => a.api === 'bufferData'), true);
++  assert.equal(mgr.liveUniqueBufferCount, 2);
++});
++
++testPos('P2: same buffer id & byteLength with updateRanges uses bufferSubData', () => {
++  const mgr = new AttributeUploadManager();
++  const p = makeBuf('p1', 128);
++  const u = makeBuf('u1', 64);
++  mgr.publish(1, { position: p, uv: u });
++  const res = mgr.publish(2, { position: p, uv: u }, { updateRanges: { position: [{ start: 0, count: 24 }] } });
++  const posAction = res.actions.find((a) => a.attr === 'position');
++  assert.equal(posAction.api, 'bufferSubData');
++  assert.equal(posAction.ranges[0].count, 24);
++  assert.equal(mgr.disposeCount, 0);
++});
++
++testPos('P3: same buffer id without updateRanges uses noop_reuse', () => {
++  const mgr = new AttributeUploadManager();
++  const p = makeBuf('p1');
++  mgr.publish(1, { position: p });
++  const res = mgr.publish(2, { position: p });
++  assert.equal(res.actions[0].api, 'noop_reuse');
++});
++
++testPos('P4: aliased buffer shared by two attributes is NEVER double-disposed', () => {
++  const mgr = new AttributeUploadManager();
++  const shared = makeBuf('shared-color', 32);
++  mgr.publish(1, { color: shared, colorAlias: shared });
++  assert.equal(mgr.liveUniqueBufferCount, 1);
++  mgr.publish(2, { color: makeBuf('c2', 32), colorAlias: makeBuf('c3', 32) });
++  assert.equal(shared.disposed, true);
++  assert.equal(mgr.disposeCount, 1);
++});
++
++testPos('P5: partial alias replacement keeps shared buffer alive until last ref releases', () => {
++  const mgr = new AttributeUploadManager();
++  const shared = makeBuf('shared-color', 32);
++  mgr.publish(1, { color: shared, colorAlias: shared });
++  mgr.publish(2, { color: makeBuf('c2', 32), colorAlias: shared });
++  assert.equal(shared.disposed, false);
++  assert.equal(mgr.disposeCount, 0);
++  mgr.publish(3, { color: makeBuf('c3', 32) });
++  assert.equal(shared.disposed, true);
++  assert.equal(mgr.disposeCount, 2); // shared + c2
++});
++
++testPos('P6: capacity change on new buffer triggers bufferData and frees old buffer', () => {
++  const mgr = new AttributeUploadManager();
++  const p1 = makeBuf('p1', 64);
++  const p2 = makeBuf('p2', 128);
++  mgr.publish(1, { position: p1 });
++  const res = mgr.publish(2, { position: p2 });
++  assert.equal(res.actions[0].api, 'bufferData');
++  assert.equal(p1.disposed, true);
++  assert.equal(p2.disposed, false);
++});
++
++testPos('P7: same buffer id with resized array triggers bufferData replacement', () => {
++  const mgr = new AttributeUploadManager();
++  mgr.publish(1, { position: { id: 'p1', array: new Float32Array(32), disposed: false } });
++  const res = mgr.publish(2, { position: { id: 'p1', array: new Float32Array(64), disposed: false } });
++  assert.equal(res.actions[0].api, 'bufferData');
++});
++
++testPos('P8: uploadCalls log preserves full versioned history', () => {
++  const mgr = new AttributeUploadManager();
++  mgr.publish(1, { position: makeBuf('p1') });
++  mgr.publish(2, { position: makeBuf('p2') });
++  assert.equal(mgr.uploadCalls.length, 2);
++  assert.equal(mgr.activeVersion, 2);
++});
++
++// Negative tests (>=12)
++testNeg('N1: stale version (< activeVersion) is rejected without touching active buffers', () => {
++  const mgr = new AttributeUploadManager();
++  const p1 = makeBuf('p1');
++  mgr.publish(5, { position: p1 });
++  const res = mgr.publish(4, { position: makeBuf('p_old') });
++  assert.equal(res.status, 'REJECTED_STALE_VERSION');
++  assert.equal(res.applied, false);
++  assert.equal(p1.disposed, false);
++});
++
++testNeg('N2: duplicate version (== activeVersion) is rejected', () => {
++  const mgr = new AttributeUploadManager();
++  mgr.publish(2, { position: makeBuf('p1') });
++  assert.equal(mgr.publish(2, { position: makeBuf('p2') }).status, 'REJECTED_STALE_VERSION');
++});
++
++testNeg('N3: cancelled publish does not advance version or dispose buffers', () => {
++  const mgr = new AttributeUploadManager();
++  const p1 = makeBuf('p1');
++  mgr.publish(1, { position: p1 });
++  const res = mgr.publish(2, { position: makeBuf('p2') }, { cancelled: true });
++  assert.equal(res.status, 'CANCELLED');
++  assert.equal(mgr.activeVersion, 1);
++  assert.equal(p1.disposed, false);
++});
++
++testNeg('N4: zero version rejected', () => {
++  const mgr = new AttributeUploadManager();
++  assert.equal(mgr.publish(0, { position: makeBuf('p1') }).reason, 'invalid_version');
++});
++
++testNeg('N5: negative version rejected', () => {
++  const mgr = new AttributeUploadManager();
++  assert.equal(mgr.publish(-1, { position: makeBuf('p1') }).reason, 'invalid_version');
++});
++
++testNeg('N6: non-integer version rejected', () => {
++  const mgr = new AttributeUploadManager();
++  assert.equal(mgr.publish(1.5, { position: makeBuf('p1') }).reason, 'invalid_version');
++});
++
++testNeg('N7: empty attrs object rejected', () => {
++  const mgr = new AttributeUploadManager();
++  assert.equal(mgr.publish(1, {}).reason, 'empty_attributes');
++});
++
++testNeg('N8: null attrs rejected', () => {
++  const mgr = new AttributeUploadManager();
++  assert.equal(mgr.publish(1, null).reason, 'empty_attributes');
++});
++
++testNeg('N9: buffer missing id rejected before mutating active state', () => {
++  const mgr = new AttributeUploadManager();
++  const p1 = makeBuf('p1');
++  mgr.publish(1, { position: p1 });
++  const res = mgr.publish(2, { position: { array: new Float32Array(8) } });
++  assert.equal(res.status, 'REJECTED');
++  assert.equal(mgr.activeVersion, 1);
++  assert.equal(p1.disposed, false);
++});
++
++testNeg('N10: buffer missing typed array rejected', () => {
++  const mgr = new AttributeUploadManager();
++  assert.equal(mgr.publish(1, { position: { id: 'p1' } }).status, 'REJECTED');
++});
++
++testNeg('N11: mixed valid + invalid attrs rolls back completely without disposing old', () => {
++  const mgr = new AttributeUploadManager();
++  const p1 = makeBuf('p1');
++  mgr.publish(1, { position: p1 });
++  const res = mgr.publish(2, { position: makeBuf('p2'), broken: null });
++  assert.equal(res.status, 'REJECTED');
++  assert.equal(p1.disposed, false);
++  assert.equal(mgr.activeVersion, 1);
++});
++
++testNeg('N12: empty updateRanges array on reused buffer uses noop_reuse (not empty bufferSubData)', () => {
++  const mgr = new AttributeUploadManager();
++  const p = makeBuf('p1');
++  mgr.publish(1, { position: p });
++  const res = mgr.publish(2, { position: p }, { updateRanges: { position: [] } });
++  assert.equal(res.actions[0].api, 'noop_reuse');
++});
++
++const elapsedMs = (performance.now() - t0).toFixed(3);
++console.log(`SUMMARY b3: ${pos} positive, ${neg} negative, ${pos + neg}/${pos + neg} PASS in ${elapsedMs} ms`);
+-- 
+2.39.5
+

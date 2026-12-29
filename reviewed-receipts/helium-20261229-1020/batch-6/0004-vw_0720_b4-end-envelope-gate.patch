@@ -1,0 +1,158 @@
+From 3305dce20a393d80a075b5ea5eff0356ff0e46be Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Mon, 28 Dec 2026 23:42:10 +0000
+Subject: [PATCH] vw_0720_b4: add independent 5-case 07:20 end-envelope gate
+
+---
+ research/vw_0720_b4/endEnvelopeGate.mjs      | 92 ++++++++++++++++++++
+ research/vw_0720_b4/test_endEnvelopeGate.mjs | 39 +++++++++
+ 2 files changed, 131 insertions(+)
+ create mode 100644 research/vw_0720_b4/endEnvelopeGate.mjs
+ create mode 100644 research/vw_0720_b4/test_endEnvelopeGate.mjs
+
+diff --git a/research/vw_0720_b4/endEnvelopeGate.mjs b/research/vw_0720_b4/endEnvelopeGate.mjs
+new file mode 100644
+index 0000000..b6d717d
+--- /dev/null
++++ b/research/vw_0720_b4/endEnvelopeGate.mjs
+@@ -0,0 +1,92 @@
++import { measureConstructionEnvelope } from '../vw_0720_b1/envelopeMetrics.mjs';
++import { solvePanelIntervals, END_POLICIES } from '../vw_0720_b2/endPolicySolver.mjs';
++import { evaluateEdgeContact } from '../vw_0720_b3/contactGapGuard.mjs';
++
++/**
++ * Replays all 5 measured 07:20 cases (slats, thinRibs, runningBond, precast, solid)
++ * verifying exact terminal gaps, 0-ray void rejection under physical_contact mode,
++ * optional end-policy closure, and A1 -> B -> A2 undo source equality.
++ */
++export function runEndEnvelopeGate() {
++  const cases = [
++    {
++      name: 'slats',
++      axis: 'width',
++      spanA: 1.64,
++      spanB: 1.79,
++      expectedGapB: 0.15,
++      piecesA: [{ start: 0, end: 1.64 }],
++      piecesB: [{ start: 0, end: 1.64 }],
++      expectVoid: true,
++    },
++    {
++      name: 'thinRibs',
++      axis: 'width',
++      spanA: 1.15,
++      spanB: 1.32,
++      expectedGapB: 0.17,
++      piecesA: [{ start: 0, end: 1.15 }],
++      piecesB: [{ start: 0, end: 1.15 }],
++      expectVoid: true,
++    },
++    {
++      name: 'runningBond',
++      axis: 'height',
++      spanA: 1.66,
++      spanB: 1.675,
++      expectedGapB: 0.015,
++      piecesA: [{ start: 0, end: 1.66 }],
++      piecesB: [{ start: 0, end: 1.66 }],
++      expectVoid: true,
++    },
++    {
++      name: 'precast',
++      axis: 'width',
++      spanA: 2.225,
++      spanB: 2.245,
++      expectedGapB: 0.02,
++      piecesA: [{ start: 0, end: 2.225 }],
++      piecesB: [{ start: 0, end: 2.225 }],
++      expectVoid: true,
++    },
++    {
++      name: 'solid',
++      axis: 'width',
++      spanA: 1.64,
++      spanB: 1.79,
++      expectedGapB: 0,
++      piecesA: [{ start: 0, end: 1.64 }],
++      piecesB: [{ start: 0, end: 1.79 }],
++      expectVoid: false,
++    },
++  ];
++
++  const results = [];
++  for (const c of cases) {
++    const mA1 = measureConstructionEnvelope({ construction: c.name, axis: c.axis, logicalSpan: c.spanA, pieces: c.piecesA });
++    const mB = measureConstructionEnvelope({ construction: c.name, axis: c.axis, logicalSpan: c.spanB, pieces: c.piecesB });
++    const mA2 = measureConstructionEnvelope({ construction: c.name, axis: c.axis, logicalSpan: c.spanA, pieces: c.piecesA });
++    const phys = evaluateEdgeContact({ occupiedBounds: mB.occupiedBounds, logicalBounds: mB.logicalBounds, neighborEdge: c.spanB, mode: 'physical_contact' });
++
++    const ok =
++      mA1.ok && mB.ok && mA2.ok && phys.ok &&
++      Math.abs(mB.trailingGap - c.expectedGapB) < 1e-6 &&
++      mB.hasPhysicalVoidAtEnd === c.expectVoid &&
++      phys.physicalContact === !c.expectVoid &&
++      mA1.occupiedSpan === mA2.occupiedSpan &&
++      mA1.logicalSpan === mA2.logicalSpan;
++
++    results.push({ name: c.name, trailingGapB: mB.trailingGap, physicalContact: phys.physicalContact, contactReason: phys.reason, ok });
++  }
++
++  // Verify explicit TRIM_LAST closes trailing gap cleanly while default LEAVE_GAP preserves it.
++  const leave = solvePanelIntervals({ parentId: 'slat_w', logicalSpan: 1.85, pieceWidth: 0.14, gap: 0.16, policy: END_POLICIES.LEAVE_GAP });
++  const trim = solvePanelIntervals({ parentId: 'slat_w', logicalSpan: 1.85, pieceWidth: 0.14, gap: 0.16, policy: END_POLICIES.TRIM_LAST });
++
++  return {
++    valid: results.every((r) => r.ok) && leave.ok && trim.ok && leave.trailingGap > 0 && trim.trailingGap === 0,
++    cases: results,
++    leaveGapTrailing: leave.trailingGap,
++    trimLastTrailing: trim.trailingGap,
++  };
++}
+diff --git a/research/vw_0720_b4/test_endEnvelopeGate.mjs b/research/vw_0720_b4/test_endEnvelopeGate.mjs
+new file mode 100644
+index 0000000..7a79f9b
+--- /dev/null
++++ b/research/vw_0720_b4/test_endEnvelopeGate.mjs
+@@ -0,0 +1,39 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { runEndEnvelopeGate } from './endEnvelopeGate.mjs';
++import { measureConstructionEnvelope } from '../vw_0720_b1/envelopeMetrics.mjs';
++import { solvePanelIntervals } from '../vw_0720_b2/endPolicySolver.mjs';
++import { evaluateEdgeContact } from '../vw_0720_b3/contactGapGuard.mjs';
++
++const t0 = performance.now();
++let pos = 0;
++let neg = 0;
++function checkPos(fn) { fn(); pos += 1; }
++function checkNeg(fn) { fn(); neg += 1; }
++
++const gate = runEndEnvelopeGate();
++// Positive (>= 8)
++checkPos(() => assert.equal(gate.valid, true));
++checkPos(() => assert.equal(gate.cases.length, 5));
++checkPos(() => assert.equal(gate.cases.find((c) => c.name === 'slats').trailingGapB, 0.15));
++checkPos(() => assert.equal(gate.cases.find((c) => c.name === 'thinRibs').trailingGapB, 0.17));
++checkPos(() => assert.equal(gate.cases.find((c) => c.name === 'runningBond').trailingGapB, 0.015));
++checkPos(() => assert.equal(gate.cases.find((c) => c.name === 'precast').trailingGapB, 0.02));
++checkPos(() => assert.equal(gate.cases.find((c) => c.name === 'solid').physicalContact, true));
++checkPos(() => assert.equal(gate.trimLastTrailing, 0));
++
++// Negative (>= 12)
++checkNeg(() => assert.equal(gate.cases.find((c) => c.name === 'slats').physicalContact, false));
++checkNeg(() => assert.equal(gate.cases.find((c) => c.name === 'thinRibs').physicalContact, false));
++checkNeg(() => assert.equal(gate.cases.find((c) => c.name === 'runningBond').physicalContact, false));
++checkNeg(() => assert.equal(gate.cases.find((c) => c.name === 'precast').physicalContact, false));
++checkNeg(() => assert.equal(gate.cases.find((c) => c.name === 'slats').contactReason, 'logical_void_only'));
++checkNeg(() => assert.ok(gate.leaveGapTrailing > 0));
++checkNeg(() => assert.equal(measureConstructionEnvelope({}).ok, false));
++checkNeg(() => assert.equal(measureConstructionEnvelope({ construction: 'slats', axis: 'width', logicalSpan: 1, pieces: [] }).ok, false));
++checkNeg(() => assert.equal(solvePanelIntervals({}).ok, false));
++checkNeg(() => assert.equal(solvePanelIntervals({ parentId: 'w', logicalSpan: 1, pieceWidth: 0.2, gap: 0.05, policy: 'bogus' }).ok, false));
++checkNeg(() => assert.equal(evaluateEdgeContact({}).ok, false));
++checkNeg(() => assert.equal(evaluateEdgeContact({ occupiedBounds: { start: 0, end: 1 }, logicalBounds: { start: 0, end: 1.2 }, neighborEdge: 1.2, mode: 'bad' }).ok, false));
++
++console.log(`PASS endEnvelopeGate: pos=${pos} neg=${neg} total=${pos + neg} time_ms=${(performance.now() - t0).toFixed(3)}`);
+-- 
+2.39.5
+

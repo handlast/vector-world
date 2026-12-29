@@ -1,0 +1,140 @@
+From 80b491eeb34561fe899f3ee7e35f2c9d775c4bf5 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 00:29:01 +0000
+Subject: [PATCH] vw_0820_b4: add independent 08:20 selected-part remove gate
+
+---
+ research/vw_0820_b4/selectedRemoveGate.mjs    | 65 +++++++++++++++++++
+ .../vw_0820_b4/test_selectedRemoveGate.mjs    | 48 ++++++++++++++
+ 2 files changed, 113 insertions(+)
+ create mode 100644 research/vw_0820_b4/selectedRemoveGate.mjs
+ create mode 100644 research/vw_0820_b4/test_selectedRemoveGate.mjs
+
+diff --git a/research/vw_0820_b4/selectedRemoveGate.mjs b/research/vw_0820_b4/selectedRemoveGate.mjs
+new file mode 100644
+index 0000000..e4888dc
+--- /dev/null
++++ b/research/vw_0820_b4/selectedRemoveGate.mjs
+@@ -0,0 +1,65 @@
++import { RemoveUndoLedger } from '../vw_0820_b3/removeUndoLedger.mjs';
++import { RemoveInputGuard } from '../vw_0820_b2/removeButtonAndKeyGuard.mjs';
++
++function makeFixture7() {
++  return [
++    { sourceId: 'backplate', version: 1, origin: 'manual', children: ['b0', 'b1', 'b2'] },
++    { sourceId: 'frame_left', version: 1, origin: 'manual', children: ['fl0'] },
++    { sourceId: 'frame_right', version: 1, origin: 'manual', children: ['fr0'] },
++    { sourceId: 'shelf_1', version: 2, origin: 'manual', children: ['s0', 's1'] },
++    { sourceId: 'awning', version: 1, origin: 'manual', children: ['a0', 'a1', 'a2'] },
++    { sourceId: 'pillar', version: 1, origin: 'manual', children: ['p0'] },
++    { sourceId: 'counter', version: 3, origin: 'manual', children: ['c0', 'c1', 'c2', 'c3'] },
++  ];
++}
++
++/**
++ * Replays the 08:20 4-case remove/undo verification contract:
++ * 1) Remove last member (counter) & undo exact references/order/rev 7->8->9
++ * 2) Remove earliest non-last member (backplate) & undo exact order/rev 7->8->9
++ * 3) Reject stale revision/version with zero mutation
++ * 4) Block Delete while text input is focused & block edge-release on remove button
++ */
++export function runSelectedRemoveGate() {
++  // Case 1: last member (counter)
++  const f1 = makeFixture7();
++  const l1 = new RemoveUndoLedger({ records: f1, revision: 7, selectedSourceId: 'counter' });
++  const r1 = l1.removeSelected({ expectedRevision: 7, expectedVersion: 3 });
++  const sibsMatch1 = f1.slice(0, 6).every((rec, i) => l1.records[i] === rec);
++  const u1 = l1.undo();
++  const exactRestore1 = l1.revision === 9 && l1.selectedSourceId === 'counter' && f1.every((rec, i) => l1.records[i] === rec);
++
++  // Case 2: earliest non-last member (backplate)
++  const f2 = makeFixture7();
++  const l2 = new RemoveUndoLedger({ records: f2, revision: 7, selectedSourceId: 'backplate' });
++  const r2 = l2.removeSelected({ expectedRevision: 7, expectedVersion: 1 });
++  const sibsMatch2 = f2.slice(1).every((rec, i) => l2.records[i] === rec);
++  const u2 = l2.undo();
++  const exactRestore2 = l2.revision === 9 && l2.selectedSourceId === 'backplate' && f2.every((rec, i) => l2.records[i] === rec);
++
++  // Case 3: stale revision / stale version zero-write rejection
++  const l3 = new RemoveUndoLedger({ records: makeFixture7(), revision: 7, selectedSourceId: 'counter' });
++  const badRev = l3.removeSelected({ expectedRevision: 6, expectedVersion: 3 });
++  const badVer = l3.removeSelected({ expectedRevision: 7, expectedVersion: 99 });
++  const zeroWrite = l3.revision === 7 && l3.records.length === 7 && l3.snapshot().undoDepth === 0;
++
++  // Case 4: Delete during text focus & edge-release on remove button blocked
++  const g = new RemoveInputGuard();
++  const textBlocked = g.onKeyDown({ key: 'Delete', repeat: false }, { hasSelection: true, isMoving: false, isEditingText: true });
++  const rect = { left: 200, top: 640, right: 290, bottom: 700 };
++  g.onPointerDown({ pointerId: 1, isPrimary: true, clientX: 288, clientY: 670, hitElementId: 'remove-selected-part' }, { revision: 7, buttonRect: rect, hasSelection: true, isMoving: false, isEditingText: false });
++  const edgeBlocked = g.onPointerUp({ pointerId: 1, clientX: 292, clientY: 670, hitElementId: 'touch-actions' }, { currentRevision: 7 });
++
++  return {
++    valid:
++      r1.ok && r1.revision === 8 && sibsMatch1 && u1.ok && exactRestore1 &&
++      r2.ok && r2.revision === 8 && sibsMatch2 && u2.ok && exactRestore2 &&
++      !badRev.ok && !badVer.ok && zeroWrite &&
++      !textBlocked.triggered && !edgeBlocked.triggered &&
++      l1.audioEvents === 0 && l2.audioEvents === 0,
++    case1Restored: exactRestore1,
++    case2Restored: exactRestore2,
++    staleRejected: !badRev.ok && !badVer.ok && zeroWrite,
++    inputGuardsBlocked: !textBlocked.triggered && !edgeBlocked.triggered,
++  };
++}
+diff --git a/research/vw_0820_b4/test_selectedRemoveGate.mjs b/research/vw_0820_b4/test_selectedRemoveGate.mjs
+new file mode 100644
+index 0000000..589bf97
+--- /dev/null
++++ b/research/vw_0820_b4/test_selectedRemoveGate.mjs
+@@ -0,0 +1,48 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { runSelectedRemoveGate } from './selectedRemoveGate.mjs';
++import { planRemoveSelectedPart } from '../vw_0820_b1/selectedPartRemovePort.mjs';
++import { RemoveInputGuard } from '../vw_0820_b2/removeButtonAndKeyGuard.mjs';
++import { RemoveUndoLedger } from '../vw_0820_b3/removeUndoLedger.mjs';
++
++const t0 = performance.now();
++let pos = 0;
++let neg = 0;
++function checkPos(fn) { fn(); pos += 1; }
++function checkNeg(fn) { fn(); neg += 1; }
++
++const gate = runSelectedRemoveGate();
++// Positive (>= 8)
++checkPos(() => assert.equal(gate.valid, true));
++checkPos(() => assert.equal(gate.case1Restored, true));
++checkPos(() => assert.equal(gate.case2Restored, true));
++checkPos(() => assert.equal(gate.staleRejected, true));
++checkPos(() => assert.equal(gate.inputGuardsBlocked, true));
++checkPos(() => {
++  const l = new RemoveUndoLedger({ records: [{ sourceId: 'x', version: 1, origin: 'manual' }], revision: 1, selectedSourceId: 'x' });
++  assert.equal(l.removeSelected({ expectedRevision: 1, expectedVersion: 1 }).audioPlayed, false);
++});
++checkPos(() => {
++  const g = new RemoveInputGuard();
++  assert.equal(g.canActivate({ hasSelection: true, isMoving: false, isEditingText: false }), true);
++});
++checkPos(() => {
++  const r = planRemoveSelectedPart({ board: { revision: 2, records: [{ sourceId: 'p', version: 4, origin: 'manual', children: ['c0', 'c1'] }] }, selectedSourceId: 'p', expectedRevision: 2, expectedVersion: 4 });
++  assert.equal(r.removedChildCount, 2);
++});
++
++// Negative (>= 12)
++checkNeg(() => assert.equal(planRemoveSelectedPart({}).ok, false));
++checkNeg(() => assert.equal(planRemoveSelectedPart({ board: { revision: 1, records: [{ sourceId: 's', version: 1, origin: 'seed' }] }, selectedSourceId: 's', expectedRevision: 1, expectedVersion: 1 }).ok, false));
++checkNeg(() => assert.equal(planRemoveSelectedPart({ board: { revision: 1, records: [{ sourceId: 'm', version: 1, origin: 'manual', dependentIds: ['d1'] }] }, selectedSourceId: 'm', expectedRevision: 1, expectedVersion: 1 }).ok, false));
++checkNeg(() => assert.equal(planRemoveSelectedPart({ board: { revision: 1, records: [{ sourceId: 'm', version: 1, origin: 'manual' }] }, selectedSourceId: 'm', expectedRevision: 1, expectedVersion: 1, isEditingText: true }).ok, false));
++checkNeg(() => assert.equal(planRemoveSelectedPart({ board: { revision: 1, records: [{ sourceId: 'm', version: 1, origin: 'manual' }] }, selectedSourceId: 'm', expectedRevision: 1, expectedVersion: 1, isMoving: true }).ok, false));
++checkNeg(() => assert.equal(new RemoveInputGuard().onKeyDown({ key: 'Delete', repeat: true }, { hasSelection: true }).triggered, false));
++checkNeg(() => assert.equal(new RemoveInputGuard().onKeyDown({ key: 'Delete', repeat: false }, { hasSelection: true, isEditingText: true }).triggered, false));
++checkNeg(() => assert.equal(new RemoveInputGuard().onKeyDown({ key: 'Backspace', repeat: false }, { hasSelection: false }).triggered, false));
++checkNeg(() => assert.equal(new RemoveInputGuard().onPointerUp({ pointerId: 1, clientX: 0, clientY: 0, hitElementId: 'remove-selected-part' }, { currentRevision: 1 }).triggered, false));
++checkNeg(() => assert.equal(new RemoveInputGuard().onPointerCancel({ pointerId: 1 }).handled, false));
++checkNeg(() => assert.equal(new RemoveUndoLedger().undo().ok, false));
++checkNeg(() => assert.equal(new RemoveUndoLedger().removeSelected({ expectedRevision: 0, expectedVersion: 1 }).ok, false));
++
++console.log(`PASS selectedRemoveGate: pos=${pos} neg=${neg} total=${pos + neg} time_ms=${(performance.now() - t0).toFixed(3)}`);
+-- 
+2.39.5
+

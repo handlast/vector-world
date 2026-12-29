@@ -1,0 +1,345 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Mon, 28 Dec 2026 20:55:07 +0000
+Subject: [PATCH] VW-299/306: dynamic shadow receiver eligibility and
+ direct-indirect light separation
+
+---
+ .../vw_0350_0420_b3/dynamicShadowReceiver.mjs |  93 ++++++++
+ .../test_dynamicShadowReceiver.mjs            | 224 ++++++++++++++++++
+ 2 files changed, 317 insertions(+)
+ create mode 100644 research/vw_0350_0420_b3/dynamicShadowReceiver.mjs
+ create mode 100644 research/vw_0350_0420_b3/test_dynamicShadowReceiver.mjs
+
+diff --git a/research/vw_0350_0420_b3/dynamicShadowReceiver.mjs b/research/vw_0350_0420_b3/dynamicShadowReceiver.mjs
+new file mode 100644
+index 0000000..0dfe897
+--- /dev/null
++++ b/research/vw_0350_0420_b3/dynamicShadowReceiver.mjs
+@@ -0,0 +1,93 @@
++/**
++ * Dynamic shadow receiver eligibility & direct/indirect light separation
++ * per Three.js r180 ShaderMaterial.js and lights_fragment_begin.glsl.js.
++ *
++ * Flags alone (castShadow/receiveShadow=true) DO NOT constitute a real receiver
++ * on a custom ShaderMaterial without lights=true + native shadowMap sampler/chunk.
++ */
++export function evaluateDynamicShadowReceiver(materialSpec) {
++  if (!materialSpec || typeof materialSpec !== 'object') {
++    return { status: 'REJECTED', reason: 'invalid_material_spec', receivesDynamicShadow: false };
++  }
++  if (materialSpec.transparent === true || materialSpec.role === 'glass') {
++    return { status: 'WAIT_INPUT', reason: 'transparent_shadow_receiver_unsupported', receivesDynamicShadow: false };
++  }
++  if (materialSpec.isStaticCityBaked === true) {
++    return { status: 'STATIC_ONLY', reason: 'static_city_baked_uShadow_uAO', receivesDynamicShadow: false };
++  }
++  if (materialSpec.receiveShadow !== true) {
++    return { status: 'DISABLED', reason: 'receive_shadow_flag_false', receivesDynamicShadow: false };
++  }
++  if (materialSpec.type === 'ShaderMaterial') {
++    if (materialSpec.lights !== true) {
++      return { status: 'INVALID_FLAG_ONLY', reason: 'shader_material_lights_disabled', receivesDynamicShadow: false };
++    }
++    if (materialSpec.hasShadowMapSampler !== true || materialSpec.hasShadowChunk !== true) {
++      return { status: 'INVALID_FLAG_ONLY', reason: 'shader_material_missing_shadow_chunk_or_sampler', receivesDynamicShadow: false };
++    }
++  } else if (materialSpec.type !== 'MeshStandardMaterial' && materialSpec.type !== 'MeshLambertMaterial') {
++    return { status: 'WAIT_INPUT', reason: `unverified_material_type:${String(materialSpec.type)}`, receivesDynamicShadow: false };
++  }
++  if (materialSpec.lightCastShadow !== true) {
++    return { status: 'DISABLED', reason: 'light_cast_shadow_false', receivesDynamicShadow: false };
++  }
++  if (materialSpec.multipliesAOByDynamicShadow === true) {
++    return { status: 'INVALID_DOUBLE_OCCLUSION', reason: 'ao_double_multiplied_by_dynamic_shadow', receivesDynamicShadow: false };
++  }
++  return { status: 'OK', reason: 'real_dynamic_shadow_receiver', receivesDynamicShadow: true };
++}
++
++function clamp01(x) {
++  return Math.max(0, Math.min(1, x));
++}
++
++/**
++ * Three.js r180 lights_fragment_begin responsibility boundary:
++ *   final = albedo * (directSun * dynamicShadowVisibility + indirectFill * staticAO)
++ * Dynamic shadow modulates ONLY the direct sun term; never multiplies ambient/AO/sky fill.
++ */
++export function shadeDirectAndIndirect({
++  albedo,
++  directSun,
++  indirectFill,
++  staticAO = 1,
++  dynamicShadowVisibility = 1,
++  castShadowEnabled = true,
++}) {
++  if (!Array.isArray(albedo) || albedo.length !== 3) {
++    throw new Error('albedo must be [r, g, b]');
++  }
++  if (!Array.isArray(directSun) || directSun.length !== 3) {
++    throw new Error('directSun must be [r, g, b]');
++  }
++  if (!Array.isArray(indirectFill) || indirectFill.length !== 3) {
++    throw new Error('indirectFill must be [r, g, b]');
++  }
++  const ao = clamp01(staticAO);
++  const vis = castShadowEnabled ? clamp01(dynamicShadowVisibility) : 1;
++  return albedo.map((a, i) => {
++    const val = a * (directSun[i] * vis + indirectFill[i] * ao);
++    return Number(Math.max(0, Math.min(255, val)).toFixed(3));
++  });
++}
++
++export function isSunSyncedWithShaderUniform(lightDir, uSunDir, toleranceDeg = 0.5) {
++  if (!Array.isArray(lightDir) || !Array.isArray(uSunDir) || lightDir.length !== 3 || uSunDir.length !== 3) {
++    return { synced: false, reason: 'invalid_direction_vector' };
++  }
++  const lLen = Math.hypot(...lightDir);
++  const uLen = Math.hypot(...uSunDir);
++  if (lLen <= 1e-9 || uLen <= 1e-9) {
++    return { synced: false, reason: 'zero_length_direction' };
++  }
++  const dot =
++    (lightDir[0] * uSunDir[0] + lightDir[1] * uSunDir[1] + lightDir[2] * uSunDir[2]) /
++    (lLen * uLen);
++  const clamped = Math.max(-1, Math.min(1, dot));
++  const angleDeg = (Math.acos(clamped) * 180) / Math.PI;
++  return {
++    synced: angleDeg <= toleranceDeg,
++    angleDeg,
++    reason: angleDeg <= toleranceDeg ? 'synced' : 'sun_direction_mismatch',
++  };
++}
+diff --git a/research/vw_0350_0420_b3/test_dynamicShadowReceiver.mjs b/research/vw_0350_0420_b3/test_dynamicShadowReceiver.mjs
+new file mode 100644
+index 0000000..e992f2b
+--- /dev/null
++++ b/research/vw_0350_0420_b3/test_dynamicShadowReceiver.mjs
+@@ -0,0 +1,224 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import {
++  evaluateDynamicShadowReceiver,
++  shadeDirectAndIndirect,
++  isSunSyncedWithShaderUniform,
++} from './dynamicShadowReceiver.mjs';
++
++const t0 = performance.now();
++let pos = 0;
++let neg = 0;
++const testPos = (name, fn) => { fn(); pos += 1; console.log(`  [PASS+] ${name}`); };
++const testNeg = (name, fn) => { fn(); neg += 1; console.log(`  [PASS-] ${name}`); };
++
++console.log('=== b3 (04:20): VW-299/306 Dynamic Shadow Receiver & Direct/Indirect Separation Tests ===');
++
++// Positive tests (>=8)
++testPos('P1: ShaderMaterial with lights=true, shadow sampler, and shadow chunk passes', () => {
++  const res = evaluateDynamicShadowReceiver({
++    type: 'ShaderMaterial',
++    lights: true,
++    hasShadowMapSampler: true,
++    hasShadowChunk: true,
++    receiveShadow: true,
++    lightCastShadow: true,
++  });
++  assert.equal(res.status, 'OK');
++  assert.equal(res.receivesDynamicShadow, true);
++});
++
++testPos('P2: MeshStandardMaterial positive control passes', () => {
++  const res = evaluateDynamicShadowReceiver({
++    type: 'MeshStandardMaterial',
++    receiveShadow: true,
++    lightCastShadow: true,
++  });
++  assert.equal(res.status, 'OK');
++  assert.equal(res.receivesDynamicShadow, true);
++});
++
++testPos('P3: MeshLambertMaterial passes', () => {
++  const res = evaluateDynamicShadowReceiver({
++    type: 'MeshLambertMaterial',
++    receiveShadow: true,
++    lightCastShadow: true,
++  });
++  assert.equal(res.status, 'OK');
++});
++
++testPos('P4: direct/indirect shading modulates ONLY directSun when in shadow (indirect AO preserved)', () => {
++  const lit = shadeDirectAndIndirect({
++    albedo: [200, 180, 160],
++    directSun: [0.8, 0.7, 0.6],
++    indirectFill: [0.3, 0.3, 0.4],
++    staticAO: 0.9,
++    dynamicShadowVisibility: 1.0,
++    castShadowEnabled: true,
++  });
++  const shadowed = shadeDirectAndIndirect({
++    albedo: [200, 180, 160],
++    directSun: [0.8, 0.7, 0.6],
++    indirectFill: [0.3, 0.3, 0.4],
++    staticAO: 0.9,
++    dynamicShadowVisibility: 0.0,
++    castShadowEnabled: true,
++  });
++  // Shadow removes directSun completely but keeps exact indirectFill * staticAO.
++  assert.deepEqual(shadowed, [54, 48.6, 57.6]);
++  assert.ok(lit[0] > shadowed[0]);
++});
++
++testPos('P5: toggling castShadowEnabled=false restores full directSun on occluded pixel', () => {
++  const off = shadeDirectAndIndirect({
++    albedo: [200, 200, 200],
++    directSun: [0.5, 0.5, 0.5],
++    indirectFill: [0.2, 0.2, 0.2],
++    dynamicShadowVisibility: 0.0,
++    castShadowEnabled: false,
++  });
++  assert.deepEqual(off, [140, 140, 140]);
++});
++
++testPos('P6: unoccluded pixel (vis=1.0) is identical with castShadow ON vs OFF', () => {
++  const on = shadeDirectAndIndirect({
++    albedo: [180, 150, 120],
++    directSun: [0.7, 0.6, 0.5],
++    indirectFill: [0.25, 0.25, 0.3],
++    dynamicShadowVisibility: 1.0,
++    castShadowEnabled: true,
++  });
++  const off = shadeDirectAndIndirect({
++    albedo: [180, 150, 120],
++    directSun: [0.7, 0.6, 0.5],
++    indirectFill: [0.25, 0.25, 0.3],
++    dynamicShadowVisibility: 1.0,
++    castShadowEnabled: false,
++  });
++  assert.deepEqual(on, off);
++});
++
++testPos('P7: matching sun lightDir and shader uSunDir reports synced=true', () => {
++  const res = isSunSyncedWithShaderUniform([0.6, 0.8, 0], [6, 8, 0]);
++  assert.equal(res.synced, true);
++  assert.ok(res.angleDeg < 1e-6);
++});
++
++testPos('P8: static city baked material is honestly classified STATIC_ONLY', () => {
++  const res = evaluateDynamicShadowReceiver({
++    type: 'ShaderMaterial',
++    isStaticCityBaked: true,
++    receiveShadow: true,
++  });
++  assert.equal(res.status, 'STATIC_ONLY');
++  assert.equal(res.receivesDynamicShadow, false);
++});
++
++// Negative tests (>=12)
++testNeg('N1: flag-only ShaderMaterial (lights=false) is rejected as INVALID_FLAG_ONLY', () => {
++  const res = evaluateDynamicShadowReceiver({
++    type: 'ShaderMaterial',
++    lights: false,
++    receiveShadow: true,
++    lightCastShadow: true,
++  });
++  assert.equal(res.status, 'INVALID_FLAG_ONLY');
++  assert.equal(res.reason, 'shader_material_lights_disabled');
++});
++
++testNeg('N2: ShaderMaterial with lights=true but missing shadow sampler/chunk is rejected', () => {
++  const res = evaluateDynamicShadowReceiver({
++    type: 'ShaderMaterial',
++    lights: true,
++    hasShadowMapSampler: false,
++    hasShadowChunk: false,
++    receiveShadow: true,
++    lightCastShadow: true,
++  });
++  assert.equal(res.status, 'INVALID_FLAG_ONLY');
++  assert.equal(res.reason, 'shader_material_missing_shadow_chunk_or_sampler');
++});
++
++testNeg('N3: ShaderMaterial missing only shadow chunk is rejected', () => {
++  const res = evaluateDynamicShadowReceiver({
++    type: 'ShaderMaterial',
++    lights: true,
++    hasShadowMapSampler: true,
++    hasShadowChunk: false,
++    receiveShadow: true,
++    lightCastShadow: true,
++  });
++  assert.equal(res.status, 'INVALID_FLAG_ONLY');
++});
++
++testNeg('N4: double-multiplying AO by dynamic shadow is rejected', () => {
++  const res = evaluateDynamicShadowReceiver({
++    type: 'ShaderMaterial',
++    lights: true,
++    hasShadowMapSampler: true,
++    hasShadowChunk: true,
++    receiveShadow: true,
++    lightCastShadow: true,
++    multipliesAOByDynamicShadow: true,
++  });
++  assert.equal(res.status, 'INVALID_DOUBLE_OCCLUSION');
++});
++
++testNeg('N5: transparent glass material honestly returns WAIT_INPUT', () => {
++  const res = evaluateDynamicShadowReceiver({
++    type: 'MeshStandardMaterial',
++    transparent: true,
++    role: 'glass',
++    receiveShadow: true,
++    lightCastShadow: true,
++  });
++  assert.equal(res.status, 'WAIT_INPUT');
++});
++
++testNeg('N6: receiveShadow=false returns DISABLED', () => {
++  const res = evaluateDynamicShadowReceiver({
++    type: 'MeshStandardMaterial',
++    receiveShadow: false,
++    lightCastShadow: true,
++  });
++  assert.equal(res.status, 'DISABLED');
++});
++
++testNeg('N7: lightCastShadow=false returns DISABLED', () => {
++  const res = evaluateDynamicShadowReceiver({
++    type: 'MeshStandardMaterial',
++    receiveShadow: true,
++    lightCastShadow: false,
++  });
++  assert.equal(res.status, 'DISABLED');
++});
++
++testNeg('N8: unknown material type returns WAIT_INPUT', () => {
++  const res = evaluateDynamicShadowReceiver({
++    type: 'CustomMysteryMaterial',
++    receiveShadow: true,
++    lightCastShadow: true,
++  });
++  assert.equal(res.status, 'WAIT_INPUT');
++});
++
++testNeg('N9: null material spec rejected', () => {
++  assert.equal(evaluateDynamicShadowReceiver(null).status, 'REJECTED');
++});
++
++testNeg('N10: diverged sun direction (>0.5 deg) reports synced=false', () => {
++  const res = isSunSyncedWithShaderUniform([0, 1, 0], [0.5, 0.866, 0]);
++  assert.equal(res.synced, false);
++  assert.equal(res.reason, 'sun_direction_mismatch');
++});
++
++testNeg('N11: zero-length sun vector reports synced=false', () => {
++  assert.equal(isSunSyncedWithShaderUniform([0, 0, 0], [0, 1, 0]).synced, false);
++});
++
++testNeg('N12: invalid albedo throws in shadeDirectAndIndirect', () => {
++  assert.throws(() => shadeDirectAndIndirect({ albedo: [1], directSun: [1, 1, 1], indirectFill: [0, 0, 0] }), /albedo/);
++});
++
++const elapsedMs = (performance.now() - t0).toFixed(3);
++console.log(`SUMMARY b3: ${pos} positive, ${neg} negative, ${pos + neg}/${pos + neg} PASS in ${elapsedMs} ms`);
+-- 
+2.39.5
+

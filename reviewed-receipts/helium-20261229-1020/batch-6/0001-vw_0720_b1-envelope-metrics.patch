@@ -1,0 +1,170 @@
+From 33dbad310adcf3f40e8acd78fd85b1072d547fd9 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Mon, 28 Dec 2026 23:42:09 +0000
+Subject: [PATCH] vw_0720_b1: add exact logical vs occupied envelope metrics
+
+---
+ research/vw_0720_b1/envelopeMetrics.mjs      | 67 +++++++++++++++++
+ research/vw_0720_b1/test_envelopeMetrics.mjs | 76 ++++++++++++++++++++
+ 2 files changed, 143 insertions(+)
+ create mode 100644 research/vw_0720_b1/envelopeMetrics.mjs
+ create mode 100644 research/vw_0720_b1/test_envelopeMetrics.mjs
+
+diff --git a/research/vw_0720_b1/envelopeMetrics.mjs b/research/vw_0720_b1/envelopeMetrics.mjs
+new file mode 100644
+index 0000000..854a01b
+--- /dev/null
++++ b/research/vw_0720_b1/envelopeMetrics.mjs
+@@ -0,0 +1,67 @@
++const EPS = 1e-9;
++
++function roundExact(v) {
++  return Number(v.toFixed(6));
++}
++
++/**
++ * Computes exact logical span vs physical occupied span from real child intervals
++ * [{ start, end }] along a single axis (width or height), preserving full precision
++ * instead of 2-decimal rounded UI strings.
++ */
++export function measureConstructionEnvelope({
++  construction,
++  axis,
++  logicalStart = 0,
++  logicalSpan,
++  pieces,
++} = {}) {
++  if (typeof construction !== 'string' || !construction.trim()) {
++    return { ok: false, reason: 'invalid_construction' };
++  }
++  if (axis !== 'width' && axis !== 'height') {
++    return { ok: false, reason: 'invalid_axis' };
++  }
++  if (!Number.isFinite(logicalStart) || !Number.isFinite(logicalSpan) || logicalSpan <= 0) {
++    return { ok: false, reason: 'invalid_logical_span' };
++  }
++  if (!Array.isArray(pieces) || pieces.length === 0) {
++    return { ok: false, reason: 'empty_pieces' };
++  }
++
++  let occMin = Infinity;
++  let occMax = -Infinity;
++  for (const p of pieces) {
++    if (!p || !Number.isFinite(p.start) || !Number.isFinite(p.end) || p.end <= p.start) {
++      return { ok: false, reason: 'invalid_piece_interval' };
++    }
++    if (p.start < occMin) occMin = p.start;
++    if (p.end > occMax) occMax = p.end;
++  }
++
++  const logicalEnd = logicalStart + logicalSpan;
++  const leadingGap = Math.max(0, occMin - logicalStart);
++  const trailingGap = Math.max(0, logicalEnd - occMax);
++  const overflow = occMax > logicalEnd + EPS || occMin < logicalStart - EPS;
++  const occupiedSpan = occMax - occMin;
++
++  let status = 'full_fit';
++  if (overflow) status = 'overflow_clipped';
++  else if (construction === 'solid' && trailingGap <= EPS && leadingGap <= EPS) status = 'solid_exact';
++  else if (trailingGap > EPS || leadingGap > EPS) status = 'trailing_logical_gap';
++
++  return {
++    ok: true,
++    construction,
++    axis,
++    pieceCount: pieces.length,
++    logicalSpan: roundExact(logicalSpan),
++    occupiedSpan: roundExact(occupiedSpan),
++    leadingGap: roundExact(leadingGap),
++    trailingGap: roundExact(trailingGap),
++    occupiedBounds: { start: roundExact(occMin), end: roundExact(occMax) },
++    logicalBounds: { start: roundExact(logicalStart), end: roundExact(logicalEnd) },
++    hasPhysicalVoidAtEnd: trailingGap > EPS,
++    status,
++  };
++}
+diff --git a/research/vw_0720_b1/test_envelopeMetrics.mjs b/research/vw_0720_b1/test_envelopeMetrics.mjs
+new file mode 100644
+index 0000000..cae0989
+--- /dev/null
++++ b/research/vw_0720_b1/test_envelopeMetrics.mjs
+@@ -0,0 +1,76 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { measureConstructionEnvelope } from './envelopeMetrics.mjs';
++
++const t0 = performance.now();
++let pos = 0;
++let neg = 0;
++function checkPos(fn) { fn(); pos += 1; }
++function checkNeg(fn) { fn(); neg += 1; }
++
++// Positive (>= 8)
++checkPos(() => {
++  const r = measureConstructionEnvelope({ construction: 'slats', axis: 'width', logicalSpan: 1.79, pieces: [{ start: 0, end: 1.64 }] });
++  assert.equal(r.ok, true);
++  assert.equal(r.trailingGap, 0.15);
++  assert.equal(r.hasPhysicalVoidAtEnd, true);
++  assert.equal(r.status, 'trailing_logical_gap');
++});
++checkPos(() => {
++  const r = measureConstructionEnvelope({ construction: 'thinRibs', axis: 'width', logicalSpan: 1.32, pieces: [{ start: 0, end: 1.15 }] });
++  assert.equal(r.trailingGap, 0.17);
++});
++checkPos(() => {
++  const r = measureConstructionEnvelope({ construction: 'runningBond', axis: 'height', logicalSpan: 1.675, pieces: [{ start: 0, end: 1.66 }] });
++  assert.equal(r.trailingGap, 0.015);
++});
++checkPos(() => {
++  const r = measureConstructionEnvelope({ construction: 'precast', axis: 'width', logicalSpan: 2.245, pieces: [{ start: 0, end: 2.225 }] });
++  assert.equal(r.trailingGap, 0.02);
++});
++checkPos(() => {
++  const r = measureConstructionEnvelope({ construction: 'solid', axis: 'width', logicalSpan: 1.79, pieces: [{ start: 0, end: 1.79 }] });
++  assert.equal(r.trailingGap, 0);
++  assert.equal(r.hasPhysicalVoidAtEnd, false);
++  assert.equal(r.status, 'solid_exact');
++});
++checkPos(() => {
++  const r = measureConstructionEnvelope({ construction: 'slats', axis: 'width', logicalStart: 1.0, logicalSpan: 1.5, pieces: [{ start: 1.1, end: 2.4 }] });
++  assert.equal(r.leadingGap, 0.1);
++  assert.equal(r.trailingGap, 0.1);
++  assert.equal(r.occupiedSpan, 1.3);
++});
++checkPos(() => {
++  const r = measureConstructionEnvelope({ construction: 'slats', axis: 'width', logicalSpan: 1.0, pieces: [{ start: 0, end: 0.4 }, { start: 0.5, end: 0.9 }] });
++  assert.equal(r.pieceCount, 2);
++  assert.equal(r.occupiedSpan, 0.9);
++  assert.equal(r.trailingGap, 0.1);
++});
++checkPos(() => {
++  const r = measureConstructionEnvelope({ construction: 'solid', axis: 'height', logicalSpan: 2.0, pieces: [{ start: 0, end: 2.1 }] });
++  assert.equal(r.status, 'overflow_clipped');
++});
++
++// Negative (>= 12)
++for (const [args, reason] of [
++  [{}, 'invalid_construction'],
++  [{ construction: '', axis: 'width', logicalSpan: 1, pieces: [{ start: 0, end: 1 }] }, 'invalid_construction'],
++  [{ construction: 'slats', axis: 'depth', logicalSpan: 1, pieces: [{ start: 0, end: 1 }] }, 'invalid_axis'],
++  [{ construction: 'slats', axis: 'width', logicalSpan: 0, pieces: [{ start: 0, end: 1 }] }, 'invalid_logical_span'],
++  [{ construction: 'slats', axis: 'width', logicalSpan: -2, pieces: [{ start: 0, end: 1 }] }, 'invalid_logical_span'],
++  [{ construction: 'slats', axis: 'width', logicalSpan: NaN, pieces: [{ start: 0, end: 1 }] }, 'invalid_logical_span'],
++  [{ construction: 'slats', axis: 'width', logicalStart: Infinity, logicalSpan: 1, pieces: [{ start: 0, end: 1 }] }, 'invalid_logical_span'],
++  [{ construction: 'slats', axis: 'width', logicalSpan: 1, pieces: [] }, 'empty_pieces'],
++  [{ construction: 'slats', axis: 'width', logicalSpan: 1, pieces: null }, 'empty_pieces'],
++  [{ construction: 'slats', axis: 'width', logicalSpan: 1, pieces: [{ start: 0.5, end: 0.5 }] }, 'invalid_piece_interval'],
++  [{ construction: 'slats', axis: 'width', logicalSpan: 1, pieces: [{ start: 0.8, end: 0.2 }] }, 'invalid_piece_interval'],
++  [{ construction: 'slats', axis: 'width', logicalSpan: 1, pieces: [{ start: 0, end: NaN }] }, 'invalid_piece_interval'],
++]) {
++  checkNeg(() => {
++    const r = measureConstructionEnvelope(args);
++    assert.equal(r.ok, false);
++    assert.equal(r.reason, reason);
++  });
++}
++
++console.log(`PASS envelopeMetrics: pos=${pos} neg=${neg} total=${pos + neg} time_ms=${(performance.now() - t0).toFixed(3)}`);
+-- 
+2.39.5
+

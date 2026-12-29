@@ -1,0 +1,65 @@
+{
+  "real": {
+    "children": 35,
+    "position": 2520,
+    "uv": 1680,
+    "otherAttributes": [
+      "position",
+      "normal",
+      "aCol",
+      "aUv",
+      "aSem",
+      "color"
+    ],
+    "indices": 1260
+  },
+  "model": {
+    "children": 35,
+    "position": 840,
+    "uv": 560,
+    "cpuBytesClaim": 55440,
+    "actualTwoBuffers": 5600
+  },
+  "invalidGlass": {
+    "status": "OK",
+    "rgb": [
+      null,
+      null,
+      null
+    ],
+    "drawOrder": [
+      "a"
+    ]
+  },
+  "nonfiniteDepth": {
+    "status": "OK",
+    "rgb": [
+      128,
+      0,
+      0
+    ],
+    "drawOrder": [
+      "a"
+    ]
+  },
+  "alias": {
+    "status": "COMMITTED",
+    "applied": true,
+    "version": 2,
+    "actions": [
+      {
+        "attr": "position",
+        "api": "noop_reuse",
+        "byteLength": 12,
+        "ranges": []
+      }
+    ],
+    "liveUniqueBuffers": 1
+  },
+  "distinctBuffer": true,
+  "duplicate": {
+    "status": "OK",
+    "totalChildren": 70,
+    "uniqueRanges": 1
+  }
+}

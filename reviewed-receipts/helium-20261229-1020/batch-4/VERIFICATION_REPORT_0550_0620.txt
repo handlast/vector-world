@@ -1,0 +1,59 @@
+Vector World Delta Verification Report (05:50 Double-Pattern & 06:20 Touch Edge-Release)
+Generated: 2026-12-28T14:27:00-08:00
+Agent Briefs Head: ddeb1efb0387ecf4630828e4d164fcd69525523b
+Vector World Base: c24d267347167d932f0bc8b84139ff7ddfd53852
+Vector World Base Tree: 031f1e56c44b5c59385326641c1f3e8a7841e388
+Joint Replay Tree (git am b1..b4): dc50c2ab03e9dfef92c1553eda8ce9aa93bdba2c
+Reverse Check: 4/4 REVERSE_OK
+Node Runtime: v18.20.4
+Total Test Time: 5.108 ms (80/80 PASS: 32 positive, 48 negative)
+
+Scope & Exclusions:
+- Addressed commits:
+  - c9c96ad (05:50 Double-Pattern on runningBond bricks & wood slats)
+  - ddeb1ef (06:20 Touch edge-release implicit-capture bug on 360x740 & 430x900)
+- Excluded / not duplicated:
+  - ea7c871 (06:15 Facade R1 REVISE — explicitly assigned back to original cloud task)
+  - tools/creative_corner/app.mjs and tools/creative_corner/index.html untouched
+  - No git push, no remote branch/PR, no modification to main
+
+Standalone Patches (4):
+1. 0001-vw_0550_b1-surface-pattern-policy.patch
+   - Bytes: 9518
+   - SHA256: bd05896d81b9c7b6012ed1a3847c33e431397b05a30da218548d61c6f0d9d89a
+   - Module: research/vw_0550_0620_b1/surfacePatternPolicy.mjs
+   - Tests: research/vw_0550_0620_b1/test_surfacePatternPolicy.mjs
+   - Result: pos=8 neg=12 total=20 time_ms=0.403
+   - Reverse Check: REVERSE_OK
+   - Summary: 3-layer role x construction policy suppressing procedural seams on runningBond and stripes on wood slats while preserving solid procedural patterns and per-piece variation.
+
+2. 0002-vw_0550_b2-local-material-coords.patch
+   - Bytes: 6852
+   - SHA256: bd5aabd267c562c5369141bdada728e7c2389640cec9f25f0e86137438a3c363
+   - Module: research/vw_0550_0620_b2/localMaterialCoords.mjs
+   - Tests: research/vw_0550_0620_b2/test_localMaterialCoords.mjs
+   - Result: pos=8 neg=12 total=20 time_ms=2.343
+   - Reverse Check: REVERSE_OK
+   - Summary: Local-frame UV anchored to parent wall origin/yaw plus split-invariant SHA-256 piece seed (stripping :left/:right/:clip0 suffixes).
+
+3. 0003-vw_0620_b3-touch-confirm-guard.patch
+   - Bytes: 14189
+   - SHA256: f4696e4948df0f84403c707e958f3aed172825049228721bd52d88275c0521ee
+   - Module: research/vw_0550_0620_b3/touchConfirmGuard.mjs
+   - Tests: research/vw_0550_0620_b3/test_touchConfirmGuard.mjs
+   - Result: pos=8 neg=12 total=20 time_ms=0.936
+   - Reverse Check: REVERSE_OK
+   - Summary: Guarded pointerdown/pointercancel/pointerup controller requiring real hitElementId and coordinates inside buttonRect, defeating implicit-capture spoofed event.target.
+
+4. 0004-vw_0550_0620_b4-double-pattern-and-touch-gate.patch
+   - Bytes: 10029
+   - SHA256: d265ff6aa826e8d5dc666c769fef6422018aa5a11c649a86bcf320b61fdcb6db
+   - Module: research/vw_0550_0620_b4/doublePatternAndTouchGate.mjs
+   - Tests: research/vw_0550_0620_b4/test_doublePatternAndTouchGate.mjs
+   - Result: pos=8 neg=12 total=20 time_ms=1.426
+   - Reverse Check: REVERSE_OK
+   - Summary: Independent double-pattern checker plus full 16-case touch matrix replay across 360x740 and 430x900 viewports (8/8 short edge-outs blocked, 0 audio/history commits).
+
+Honest WAIT_INPUT Boundaries:
+- Pure Node.js v18.20.4 verification only. No GPU/WebGL2 browser rendering, no physical Android/iOS touch screen or real finger events, and no direct wiring into tools/creative_corner/app.mjs or index.html.
+- Email handoff saved as Gmail Draft (SAVED_AS_DRAFT); not sent automatically.

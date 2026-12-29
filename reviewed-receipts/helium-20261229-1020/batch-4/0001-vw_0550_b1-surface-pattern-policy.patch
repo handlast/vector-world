@@ -1,0 +1,252 @@
+From 395df90cfe30c194ffbe3a541ebe31767436dad5 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Mon, 28 Dec 2026 22:27:28 +0000
+Subject: [PATCH] vw_0550_b1: add 3-layer role x construction surface pattern
+ policy
+
+---
+ .../vw_0550_0620_b1/surfacePatternPolicy.mjs  | 114 ++++++++++++++++++
+ .../test_surfacePatternPolicy.mjs             | 110 +++++++++++++++++
+ 2 files changed, 224 insertions(+)
+ create mode 100644 research/vw_0550_0620_b1/surfacePatternPolicy.mjs
+ create mode 100644 research/vw_0550_0620_b1/test_surfacePatternPolicy.mjs
+
+diff --git a/research/vw_0550_0620_b1/surfacePatternPolicy.mjs b/research/vw_0550_0620_b1/surfacePatternPolicy.mjs
+new file mode 100644
+index 0000000..c46a7b6
+--- /dev/null
++++ b/research/vw_0550_0620_b1/surfacePatternPolicy.mjs
+@@ -0,0 +1,114 @@
++export const CONSTRUCTIONS = Object.freeze({
++  SOLID: 'solid',
++  RUNNING_BOND: 'runningBond',
++  SLATS: 'slats',
++});
++
++export const ROLES = Object.freeze({
++  TILE: 'tile',
++  WOOD: 'wood',
++  STONE: 'stone',
++  CONCRETE: 'concrete',
++  METAL: 'metal',
++  GLASS: 'glass',
++});
++
++/**
++ * 3-layer separation: role x construction -> surface shading policy.
++ * Real subdivided geometry (runningBond bricks, wood slats) already has real
++ * physical gaps, so shader-drawn fake seams/stripes MUST be suppressed while
++ * preserving micro-grain and bounded per-piece variation. Solid slabs keep
++ * their optional procedural pattern.
++ */
++export function resolveSurfacePatternPolicy({ role, construction, allowSolidProcedural = true } = {}) {
++  if (!Object.values(ROLES).includes(role)) {
++    return { status: 'REJECTED', reason: `unknown_role:${String(role)}` };
++  }
++  if (!Object.values(CONSTRUCTIONS).includes(construction)) {
++    return { status: 'REJECTED', reason: `unknown_construction:${String(construction)}` };
++  }
++  if (role === ROLES.GLASS) {
++    return {
++      status: 'OK',
++      role,
++      construction,
++      drawProceduralSeams: false,
++      drawProceduralStripes: false,
++      drawMicroGrain: false,
++      perPieceTint: false,
++      edgeHighlight: 'none',
++    };
++  }
++
++  const hasRealSubdivision =
++    construction === CONSTRUCTIONS.RUNNING_BOND || construction === CONSTRUCTIONS.SLATS;
++
++  if (role === ROLES.TILE) {
++    if (construction === CONSTRUCTIONS.RUNNING_BOND) {
++      return {
++        status: 'OK',
++        role,
++        construction,
++        drawProceduralSeams: false, // real 2.5cm/2.0cm gaps already exist in geometry
++        drawProceduralStripes: false,
++        drawMicroGrain: true,
++        perPieceTint: true,
++        edgeHighlight: 'subtle_normal',
++      };
++    }
++    if (construction === CONSTRUCTIONS.SOLID) {
++      return {
++        status: 'OK',
++        role,
++        construction,
++        drawProceduralSeams: Boolean(allowSolidProcedural),
++        drawProceduralStripes: false,
++        drawMicroGrain: true,
++        perPieceTint: false,
++        edgeHighlight: 'none',
++      };
++    }
++    return { status: 'REJECTED', reason: `unsupported_role_construction:${role}/${construction}` };
++  }
++
++  if (role === ROLES.WOOD) {
++    if (construction === CONSTRUCTIONS.SLATS) {
++      return {
++        status: 'OK',
++        role,
++        construction,
++        drawProceduralSeams: false,
++        drawProceduralStripes: false, // real 14cm slats / 16cm pitch already exist
++        drawMicroGrain: true,
++        perPieceTint: true,
++        grainAxis: 'piece_local_long_axis',
++        edgeHighlight: 'subtle_normal',
++      };
++    }
++    if (construction === CONSTRUCTIONS.SOLID) {
++      return {
++        status: 'OK',
++        role,
++        construction,
++        drawProceduralSeams: false,
++        drawProceduralStripes: Boolean(allowSolidProcedural),
++        drawMicroGrain: true,
++        perPieceTint: false,
++        grainAxis: 'piece_local_long_axis',
++        edgeHighlight: 'none',
++      };
++    }
++    return { status: 'REJECTED', reason: `unsupported_role_construction:${role}/${construction}` };
++  }
++
++  return {
++    status: 'OK',
++    role,
++    construction,
++    drawProceduralSeams: false,
++    drawProceduralStripes: false,
++    drawMicroGrain: true,
++    perPieceTint: hasRealSubdivision,
++    edgeHighlight: hasRealSubdivision ? 'subtle_normal' : 'none',
++  };
++}
+diff --git a/research/vw_0550_0620_b1/test_surfacePatternPolicy.mjs b/research/vw_0550_0620_b1/test_surfacePatternPolicy.mjs
+new file mode 100644
+index 0000000..a2775db
+--- /dev/null
++++ b/research/vw_0550_0620_b1/test_surfacePatternPolicy.mjs
+@@ -0,0 +1,110 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { CONSTRUCTIONS, ROLES, resolveSurfacePatternPolicy } from './surfacePatternPolicy.mjs';
++
++const t0 = performance.now();
++let pos = 0;
++let neg = 0;
++
++function checkPos(name, fn) {
++  fn();
++  pos += 1;
++}
++function checkNeg(name, fn) {
++  fn();
++  neg += 1;
++}
++
++// --- Positive tests (>= 8) ---
++checkPos('tile runningBond suppresses fake seams & keeps microGrain + perPieceTint', () => {
++  const r = resolveSurfacePatternPolicy({ role: ROLES.TILE, construction: CONSTRUCTIONS.RUNNING_BOND });
++  assert.equal(r.status, 'OK');
++  assert.equal(r.drawProceduralSeams, false);
++  assert.equal(r.drawProceduralStripes, false);
++  assert.equal(r.drawMicroGrain, true);
++  assert.equal(r.perPieceTint, true);
++  assert.equal(r.edgeHighlight, 'subtle_normal');
++});
++
++checkPos('tile solid preserves procedural seams by default', () => {
++  const r = resolveSurfacePatternPolicy({ role: ROLES.TILE, construction: CONSTRUCTIONS.SOLID });
++  assert.equal(r.status, 'OK');
++  assert.equal(r.drawProceduralSeams, true);
++  assert.equal(r.drawMicroGrain, true);
++  assert.equal(r.perPieceTint, false);
++});
++
++checkPos('tile solid can explicitly disable procedural seams', () => {
++  const r = resolveSurfacePatternPolicy({ role: ROLES.TILE, construction: CONSTRUCTIONS.SOLID, allowSolidProcedural: false });
++  assert.equal(r.status, 'OK');
++  assert.equal(r.drawProceduralSeams, false);
++});
++
++checkPos('wood slats suppresses fake stripes & keeps local grain axis', () => {
++  const r = resolveSurfacePatternPolicy({ role: ROLES.WOOD, construction: CONSTRUCTIONS.SLATS });
++  assert.equal(r.status, 'OK');
++  assert.equal(r.drawProceduralSeams, false);
++  assert.equal(r.drawProceduralStripes, false);
++  assert.equal(r.drawMicroGrain, true);
++  assert.equal(r.perPieceTint, true);
++  assert.equal(r.grainAxis, 'piece_local_long_axis');
++});
++
++checkPos('wood solid preserves procedural stripes by default', () => {
++  const r = resolveSurfacePatternPolicy({ role: ROLES.WOOD, construction: CONSTRUCTIONS.SOLID });
++  assert.equal(r.status, 'OK');
++  assert.equal(r.drawProceduralStripes, true);
++  assert.equal(r.drawProceduralSeams, false);
++  assert.equal(r.grainAxis, 'piece_local_long_axis');
++});
++
++checkPos('glass disables seams, stripes, microGrain, and perPieceTint', () => {
++  const r = resolveSurfacePatternPolicy({ role: ROLES.GLASS, construction: CONSTRUCTIONS.SOLID });
++  assert.equal(r.status, 'OK');
++  assert.equal(r.drawProceduralSeams, false);
++  assert.equal(r.drawProceduralStripes, false);
++  assert.equal(r.drawMicroGrain, false);
++  assert.equal(r.perPieceTint, false);
++  assert.equal(r.edgeHighlight, 'none');
++});
++
++checkPos('stone solid uses microGrain without procedural seams', () => {
++  const r = resolveSurfacePatternPolicy({ role: ROLES.STONE, construction: CONSTRUCTIONS.SOLID });
++  assert.equal(r.status, 'OK');
++  assert.equal(r.drawProceduralSeams, false);
++  assert.equal(r.drawMicroGrain, true);
++  assert.equal(r.perPieceTint, false);
++});
++
++checkPos('concrete runningBond enables perPieceTint without fake seams', () => {
++  const r = resolveSurfacePatternPolicy({ role: ROLES.CONCRETE, construction: CONSTRUCTIONS.RUNNING_BOND });
++  assert.equal(r.status, 'OK');
++  assert.equal(r.drawProceduralSeams, false);
++  assert.equal(r.perPieceTint, true);
++  assert.equal(r.edgeHighlight, 'subtle_normal');
++});
++
++// --- Negative tests (>= 12) ---
++for (const [label, input, expectedReason] of [
++  ['empty call', undefined, 'unknown_role:undefined'],
++  ['empty object', {}, 'unknown_role:undefined'],
++  ['unknown role string', { role: 'brick', construction: 'solid' }, 'unknown_role:brick'],
++  ['null role', { role: null, construction: 'solid' }, 'unknown_role:null'],
++  ['numeric role', { role: 42, construction: 'solid' }, 'unknown_role:42'],
++  ['unknown construction', { role: 'tile', construction: 'shingles' }, 'unknown_construction:shingles'],
++  ['missing construction', { role: 'wood' }, 'unknown_construction:undefined'],
++  ['null construction', { role: 'wood', construction: null }, 'unknown_construction:null'],
++  ['tile + slats unsupported', { role: 'tile', construction: 'slats' }, 'unsupported_role_construction:tile/slats'],
++  ['wood + runningBond unsupported', { role: 'wood', construction: 'runningBond' }, 'unsupported_role_construction:wood/runningBond'],
++  ['uppercase role rejected', { role: 'TILE', construction: 'solid' }, 'unknown_role:TILE'],
++  ['uppercase construction rejected', { role: 'tile', construction: 'SOLID' }, 'unknown_construction:SOLID'],
++]) {
++  checkNeg(label, () => {
++    const r = resolveSurfacePatternPolicy(input);
++    assert.equal(r.status, 'REJECTED');
++    assert.equal(r.reason, expectedReason);
++  });
++}
++
++const ms = (performance.now() - t0).toFixed(3);
++console.log(`PASS surfacePatternPolicy: pos=${pos} neg=${neg} total=${pos + neg} time_ms=${ms}`);
+-- 
+2.39.5
+

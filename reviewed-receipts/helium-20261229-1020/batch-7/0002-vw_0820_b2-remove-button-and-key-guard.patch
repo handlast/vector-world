@@ -1,0 +1,226 @@
+From e0ae8c543ff96743a7287e6794576e6497e8b58a Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 00:29:01 +0000
+Subject: [PATCH] vw_0820_b2: add remove button pointer and Delete/Backspace
+ key guard
+
+---
+ .../vw_0820_b2/removeButtonAndKeyGuard.mjs    |  83 +++++++++++++
+ .../test_removeButtonAndKeyGuard.mjs          | 115 ++++++++++++++++++
+ 2 files changed, 198 insertions(+)
+ create mode 100644 research/vw_0820_b2/removeButtonAndKeyGuard.mjs
+ create mode 100644 research/vw_0820_b2/test_removeButtonAndKeyGuard.mjs
+
+diff --git a/research/vw_0820_b2/removeButtonAndKeyGuard.mjs b/research/vw_0820_b2/removeButtonAndKeyGuard.mjs
+new file mode 100644
+index 0000000..0e7e0cc
+--- /dev/null
++++ b/research/vw_0820_b2/removeButtonAndKeyGuard.mjs
+@@ -0,0 +1,83 @@
++function pointInRect(x, y, rect) {
++  return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
++}
++
++export class RemoveInputGuard {
++  constructor({ buttonId = 'remove-selected-part' } = {}) {
++    this.buttonId = buttonId;
++    this._active = null;
++    this._heldKeys = new Set();
++    this.removeTriggerCount = 0;
++    this.rejectedCount = 0;
++  }
++
++  canActivate({ hasSelection, isMoving, isEditingText } = {}) {
++    return Boolean(hasSelection) && !isMoving && !isEditingText;
++  }
++
++  onPointerDown(ev, { revision, buttonRect, hasSelection, isMoving, isEditingText } = {}) {
++    if (!ev || !ev.isPrimary) return { accepted: false, reason: 'non_primary_pointer' };
++    if (!this.canActivate({ hasSelection, isMoving, isEditingText })) {
++      return { accepted: false, reason: 'control_disabled' };
++    }
++    if (!buttonRect || buttonRect.right <= buttonRect.left || buttonRect.bottom <= buttonRect.top) {
++      return { accepted: false, reason: 'invalid_button_rect' };
++    }
++    if (ev.hitElementId !== this.buttonId) return { accepted: false, reason: 'down_outside_button' };
++    if (!pointInRect(ev.clientX, ev.clientY, buttonRect)) return { accepted: false, reason: 'down_point_outside_rect' };
++    this._active = { pointerId: ev.pointerId, revision, rect: { ...buttonRect } };
++    return { accepted: true, reason: 'captured' };
++  }
++
++  onPointerCancel(ev) {
++    if (!this._active) return { handled: false, reason: 'no_active_pointer' };
++    if (ev && ev.pointerId !== this._active.pointerId) return { handled: false, reason: 'pointer_id_mismatch' };
++    this._active = null;
++    this.rejectedCount += 1;
++    return { handled: true, triggered: false, reason: 'pointer_cancel' };
++  }
++
++  onPointerUp(ev, { currentRevision, onRemove } = {}) {
++    if (!this._active) return { triggered: false, audioPlayed: false, reason: 'no_active_pointer' };
++    const active = this._active;
++    if (!ev || ev.pointerId !== active.pointerId) return { triggered: false, audioPlayed: false, reason: 'pointer_id_mismatch' };
++    this._active = null;
++
++    if (currentRevision !== active.revision) {
++      this.rejectedCount += 1;
++      return { triggered: false, audioPlayed: false, reason: 'stale_revision' };
++    }
++    if (ev.hitElementId !== this.buttonId || !pointInRect(ev.clientX, ev.clientY, active.rect)) {
++      this.rejectedCount += 1;
++      return { triggered: false, audioPlayed: false, reason: 'released_outside_button' };
++    }
++    this.removeTriggerCount += 1;
++    if (typeof onRemove === 'function') onRemove();
++    return { triggered: true, audioPlayed: false, reason: 'removed_by_button' };
++  }
++
++  onKeyDown(ev, { hasSelection, isMoving, isEditingText, onRemove } = {}) {
++    if (!ev || (ev.key !== 'Delete' && ev.key !== 'Backspace')) {
++      return { triggered: false, audioPlayed: false, reason: 'unsupported_key' };
++    }
++    if (isEditingText || ev.isComposing) {
++      return { triggered: false, audioPlayed: false, reason: 'text_input_focused' };
++    }
++    if (!this.canActivate({ hasSelection, isMoving, isEditingText: false })) {
++      return { triggered: false, audioPlayed: false, reason: 'control_disabled' };
++    }
++    if (ev.repeat === true || this._heldKeys.has(ev.key)) {
++      this.rejectedCount += 1;
++      return { triggered: false, audioPlayed: false, reason: 'repeat_ignored' };
++    }
++    this._heldKeys.add(ev.key);
++    this.removeTriggerCount += 1;
++    if (typeof onRemove === 'function') onRemove();
++    return { triggered: true, audioPlayed: false, reason: 'removed_by_key' };
++  }
++
++  onKeyUp(ev) {
++    if (!ev || typeof ev.key !== 'string') return { released: false };
++    return { released: this._heldKeys.delete(ev.key) };
++  }
++}
+diff --git a/research/vw_0820_b2/test_removeButtonAndKeyGuard.mjs b/research/vw_0820_b2/test_removeButtonAndKeyGuard.mjs
+new file mode 100644
+index 0000000..167830d
+--- /dev/null
++++ b/research/vw_0820_b2/test_removeButtonAndKeyGuard.mjs
+@@ -0,0 +1,115 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { RemoveInputGuard } from './removeButtonAndKeyGuard.mjs';
++
++const t0 = performance.now();
++let pos = 0;
++let neg = 0;
++const RECT = { left: 200, top: 640, right: 290, bottom: 700 };
++function checkPos(fn) { fn(); pos += 1; }
++function checkNeg(fn) { fn(); neg += 1; }
++
++// Positive (>= 8)
++checkPos(() => {
++  const g = new RemoveInputGuard();
++  let calls = 0;
++  assert.equal(g.onPointerDown({ pointerId: 1, isPrimary: true, clientX: 240, clientY: 670, hitElementId: 'remove-selected-part' }, { revision: 7, buttonRect: RECT, hasSelection: true, isMoving: false, isEditingText: false }).accepted, true);
++  const r = g.onPointerUp({ pointerId: 1, clientX: 240, clientY: 670, hitElementId: 'remove-selected-part' }, { currentRevision: 7, onRemove: () => { calls += 1; } });
++  assert.equal(r.triggered, true);
++  assert.equal(r.audioPlayed, false);
++  assert.equal(calls, 1);
++});
++checkPos(() => {
++  const g = new RemoveInputGuard();
++  g.onPointerDown({ pointerId: 1, isPrimary: true, clientX: RECT.left, clientY: RECT.top, hitElementId: 'remove-selected-part' }, { revision: 1, buttonRect: RECT, hasSelection: true, isMoving: false, isEditingText: false });
++  assert.equal(g.onPointerUp({ pointerId: 1, clientX: RECT.right, clientY: RECT.bottom, hitElementId: 'remove-selected-part' }, { currentRevision: 1 }).triggered, true);
++});
++checkPos(() => {
++  const g = new RemoveInputGuard({ buttonId: 'btn-del' });
++  g.onPointerDown({ pointerId: 2, isPrimary: true, clientX: 240, clientY: 670, hitElementId: 'btn-del' }, { revision: 2, buttonRect: RECT, hasSelection: true, isMoving: false, isEditingText: false });
++  assert.equal(g.onPointerUp({ pointerId: 2, clientX: 240, clientY: 670, hitElementId: 'btn-del' }, { currentRevision: 2 }).triggered, true);
++});
++checkPos(() => {
++  const g = new RemoveInputGuard();
++  const r = g.onKeyDown({ key: 'Delete', repeat: false }, { hasSelection: true, isMoving: false, isEditingText: false });
++  assert.equal(r.triggered, true);
++  assert.equal(r.audioPlayed, false);
++});
++checkPos(() => {
++  const g = new RemoveInputGuard();
++  const r = g.onKeyDown({ key: 'Backspace', repeat: false }, { hasSelection: true, isMoving: false, isEditingText: false });
++  assert.equal(r.triggered, true);
++  assert.equal(g.onKeyUp({ key: 'Backspace' }).released, true);
++});
++checkPos(() => {
++  const g = new RemoveInputGuard();
++  g.onKeyDown({ key: 'Delete', repeat: false }, { hasSelection: true, isMoving: false, isEditingText: false });
++  g.onKeyUp({ key: 'Delete' });
++  g.onKeyDown({ key: 'Delete', repeat: false }, { hasSelection: true, isMoving: false, isEditingText: false });
++  assert.equal(g.removeTriggerCount, 2);
++});
++checkPos(() => {
++  const g = new RemoveInputGuard();
++  g.onPointerDown({ pointerId: 1, isPrimary: true, clientX: 240, clientY: 670, hitElementId: 'remove-selected-part' }, { revision: 1, buttonRect: RECT, hasSelection: true, isMoving: false, isEditingText: false });
++  assert.equal(g.onPointerCancel({ pointerId: 1 }).triggered, false);
++  g.onPointerDown({ pointerId: 2, isPrimary: true, clientX: 240, clientY: 670, hitElementId: 'remove-selected-part' }, { revision: 1, buttonRect: RECT, hasSelection: true, isMoving: false, isEditingText: false });
++  assert.equal(g.onPointerUp({ pointerId: 2, clientX: 240, clientY: 670, hitElementId: 'remove-selected-part' }, { currentRevision: 1 }).triggered, true);
++});
++checkPos(() => {
++  const g = new RemoveInputGuard();
++  assert.equal(g.canActivate({ hasSelection: true, isMoving: false, isEditingText: false }), true);
++});
++
++// Negative (>= 12)
++checkNeg(() => {
++  const g = new RemoveInputGuard();
++  assert.equal(g.onPointerDown({ pointerId: 1, isPrimary: false, clientX: 240, clientY: 670, hitElementId: 'remove-selected-part' }, { revision: 1, buttonRect: RECT, hasSelection: true }).reason, 'non_primary_pointer');
++});
++checkNeg(() => {
++  const g = new RemoveInputGuard();
++  assert.equal(g.onPointerDown({ pointerId: 1, isPrimary: true, clientX: 240, clientY: 670, hitElementId: 'remove-selected-part' }, { revision: 1, buttonRect: RECT, hasSelection: false }).reason, 'control_disabled');
++});
++checkNeg(() => {
++  const g = new RemoveInputGuard();
++  assert.equal(g.onPointerDown({ pointerId: 1, isPrimary: true, clientX: 240, clientY: 670, hitElementId: 'remove-selected-part' }, { revision: 1, buttonRect: RECT, hasSelection: true, isMoving: true }).reason, 'control_disabled');
++});
++checkNeg(() => {
++  const g = new RemoveInputGuard();
++  assert.equal(g.onPointerDown({ pointerId: 1, isPrimary: true, clientX: 240, clientY: 670, hitElementId: 'remove-selected-part' }, { revision: 1, buttonRect: { left: 10, right: 5, top: 0, bottom: 10 }, hasSelection: true }).reason, 'invalid_button_rect');
++});
++checkNeg(() => {
++  const g = new RemoveInputGuard();
++  assert.equal(g.onPointerDown({ pointerId: 1, isPrimary: true, clientX: 240, clientY: 670, hitElementId: 'canvas' }, { revision: 1, buttonRect: RECT, hasSelection: true }).reason, 'down_outside_button');
++});
++checkNeg(() => {
++  const g = new RemoveInputGuard();
++  assert.equal(g.onPointerDown({ pointerId: 1, isPrimary: true, clientX: 10, clientY: 670, hitElementId: 'remove-selected-part' }, { revision: 1, buttonRect: RECT, hasSelection: true }).reason, 'down_point_outside_rect');
++});
++checkNeg(() => {
++  const g = new RemoveInputGuard();
++  g.onPointerDown({ pointerId: 1, isPrimary: true, clientX: 288, clientY: 670, hitElementId: 'remove-selected-part' }, { revision: 7, buttonRect: RECT, hasSelection: true });
++  assert.equal(g.onPointerUp({ pointerId: 1, clientX: 292, clientY: 670, hitElementId: 'touch-actions' }, { currentRevision: 7 }).reason, 'released_outside_button');
++});
++checkNeg(() => {
++  const g = new RemoveInputGuard();
++  g.onPointerDown({ pointerId: 1, isPrimary: true, clientX: 240, clientY: 670, hitElementId: 'remove-selected-part' }, { revision: 7, buttonRect: RECT, hasSelection: true });
++  assert.equal(g.onPointerUp({ pointerId: 1, clientX: 240, clientY: 670, hitElementId: 'remove-selected-part' }, { currentRevision: 8 }).reason, 'stale_revision');
++});
++checkNeg(() => {
++  const g = new RemoveInputGuard();
++  assert.equal(g.onKeyDown({ key: 'Enter', repeat: false }, { hasSelection: true }).reason, 'unsupported_key');
++});
++checkNeg(() => {
++  const g = new RemoveInputGuard();
++  assert.equal(g.onKeyDown({ key: 'Delete', repeat: false }, { hasSelection: true, isEditingText: true }).reason, 'text_input_focused');
++});
++checkNeg(() => {
++  const g = new RemoveInputGuard();
++  assert.equal(g.onKeyDown({ key: 'Delete', repeat: false }, { hasSelection: false }).reason, 'control_disabled');
++});
++checkNeg(() => {
++  const g = new RemoveInputGuard();
++  assert.equal(g.onKeyDown({ key: 'Delete', repeat: true }, { hasSelection: true }).reason, 'repeat_ignored');
++});
++
++console.log(`PASS removeButtonAndKeyGuard: pos=${pos} neg=${neg} total=${pos + neg} time_ms=${(performance.now() - t0).toFixed(3)}`);
+-- 
+2.39.5
+

@@ -1,0 +1,403 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Mon, 28 Dec 2026 20:55:07 +0000
+Subject: [PATCH] VW-569: save durability state machine with QuotaExceededError
+ preservation and readback verify
+
+---
+ research/vw_0350_0420_b1/durableSave.mjs      | 197 ++++++++++++++++++
+ research/vw_0350_0420_b1/test_durableSave.mjs | 178 ++++++++++++++++
+ 2 files changed, 375 insertions(+)
+ create mode 100644 research/vw_0350_0420_b1/durableSave.mjs
+ create mode 100644 research/vw_0350_0420_b1/test_durableSave.mjs
+
+diff --git a/research/vw_0350_0420_b1/durableSave.mjs b/research/vw_0350_0420_b1/durableSave.mjs
+new file mode 100644
+index 0000000..c037842
+--- /dev/null
++++ b/research/vw_0350_0420_b1/durableSave.mjs
+@@ -0,0 +1,197 @@
++export const SAVE_STATUS = Object.freeze({
++  JSON_GENERATED_ONLY: 'JSON_GENERATED_ONLY',
++  PERSISTED_AND_READBACK_VERIFIED: 'PERSISTED_AND_READBACK_VERIFIED',
++  EXPORT_OR_COPY_ONLY_UNPERSISTED: 'EXPORT_OR_COPY_ONLY_UNPERSISTED',
++  FAILED_EXPORT_REQUIRED: 'FAILED_EXPORT_REQUIRED',
++});
++
++export const SUPPORTED_SCHEMA_VERSION = 1;
++
++function canonicalSceneJson(scene) {
++  if (!scene || typeof scene !== 'object') {
++    throw new Error('scene must be a non-null object');
++  }
++  if (!Number.isInteger(scene.seed) || scene.seed < 0) {
++    throw new Error('scene.seed must be a non-negative integer');
++  }
++  if (!Array.isArray(scene.parts)) {
++    throw new Error('scene.parts must be an array');
++  }
++  const payload = {
++    schemaVersion: scene.schemaVersion ?? SUPPORTED_SCHEMA_VERSION,
++    seed: scene.seed,
++    parts: scene.parts.map((p) => {
++      if (!p || typeof p.id !== 'string' || !p.id.trim()) {
++        throw new Error('each part requires a non-empty string id');
++      }
++      const copy = {};
++      for (const k of Object.keys(p).sort()) {
++        copy[k] = p[k];
++      }
++      return copy;
++    }),
++  };
++  return JSON.stringify(payload);
++}
++
++/**
++ * Attempt durable save to a Storage-like backend (localStorage interface).
++ * Never swallows QuotaExceededError / SecurityError and never trusts a write
++ * without exact byte-for-byte readback verification.
++ */
++export function saveSceneDurable(storage, key, scene, { exportAvailable = true } = {}) {
++  if (typeof key !== 'string' || !key.trim()) {
++    throw new Error('storage key must be a non-empty string');
++  }
++  const json = canonicalSceneJson(scene);
++  const byteLength = Buffer.byteLength(json, 'utf8');
++  const partCount = scene.parts.length;
++
++  // Missing storage backend (e.g., restricted file: sandbox or private mode).
++  if (!storage || typeof storage.setItem !== 'function' || typeof storage.getItem !== 'function') {
++    return Object.freeze({
++      status: exportAvailable
++        ? SAVE_STATUS.EXPORT_OR_COPY_ONLY_UNPERSISTED
++        : SAVE_STATUS.JSON_GENERATED_ONLY,
++      persisted: false,
++      readbackVerified: false,
++      previousPreserved: true,
++      byteLength,
++      partCount,
++      seed: scene.seed,
++      exportJson: json,
++      error: 'storage_unavailable',
++    });
++  }
++
++  let previousValue = null;
++  try {
++    previousValue = storage.getItem(key);
++  } catch (err) {
++    return Object.freeze({
++      status: SAVE_STATUS.FAILED_EXPORT_REQUIRED,
++      persisted: false,
++      readbackVerified: false,
++      previousPreserved: true,
++      byteLength,
++      partCount,
++      seed: scene.seed,
++      exportJson: json,
++      error: err?.name || 'storage_read_error',
++    });
++  }
++
++  try {
++    storage.setItem(key, json);
++  } catch (err) {
++    // Check that previous value was not corrupted or erased on failed write.
++    let intact = false;
++    try {
++      intact = storage.getItem(key) === previousValue;
++    } catch {
++      intact = false;
++    }
++    return Object.freeze({
++      status: SAVE_STATUS.FAILED_EXPORT_REQUIRED,
++      persisted: false,
++      readbackVerified: false,
++      previousPreserved: intact,
++      byteLength,
++      partCount,
++      seed: scene.seed,
++      exportJson: json,
++      error: err?.name || err?.message || 'storage_write_error',
++    });
++  }
++
++  // Mandatory exact byte-for-byte readback check.
++  let readback = null;
++  try {
++    readback = storage.getItem(key);
++  } catch (err) {
++    return Object.freeze({
++      status: SAVE_STATUS.FAILED_EXPORT_REQUIRED,
++      persisted: false,
++      readbackVerified: false,
++      previousPreserved: false,
++      byteLength,
++      partCount,
++      seed: scene.seed,
++      exportJson: json,
++      error: err?.name || 'readback_error',
++    });
++  }
++
++  if (readback !== json) {
++    return Object.freeze({
++      status: SAVE_STATUS.FAILED_EXPORT_REQUIRED,
++      persisted: false,
++      readbackVerified: false,
++      previousPreserved: readback === previousValue,
++      byteLength,
++      partCount,
++      seed: scene.seed,
++      exportJson: json,
++      error: 'readback_mismatch',
++    });
++  }
++
++  return Object.freeze({
++    status: SAVE_STATUS.PERSISTED_AND_READBACK_VERIFIED,
++    persisted: true,
++    readbackVerified: true,
++    previousPreserved: true,
++    byteLength,
++    partCount,
++    seed: scene.seed,
++    exportJson: json,
++    error: null,
++  });
++}
++
++export function loadSceneFromJson(rawJson, { expectedSchemaVersion = SUPPORTED_SCHEMA_VERSION } = {}) {
++  if (typeof rawJson !== 'string' || !rawJson.trim()) {
++    return { ok: false, reason: 'empty_json' };
++  }
++  let parsed;
++  try {
++    parsed = JSON.parse(rawJson);
++  } catch {
++    return { ok: false, reason: 'invalid_json' };
++  }
++  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
++    return { ok: false, reason: 'invalid_root_type' };
++  }
++  if (parsed.schemaVersion !== expectedSchemaVersion) {
++    return {
++      ok: false,
++      reason: 'unsupported_schema_version',
++      foundVersion: parsed.schemaVersion,
++      preserveRaw: true,
++    };
++  }
++  if (!Number.isInteger(parsed.seed) || parsed.seed < 0) {
++    return { ok: false, reason: 'invalid_seed' };
++  }
++  if (!Array.isArray(parsed.parts)) {
++    return { ok: false, reason: 'invalid_parts_array' };
++  }
++  const seenIds = new Set();
++  for (const p of parsed.parts) {
++    if (!p || typeof p.id !== 'string' || !p.id.trim()) {
++      return { ok: false, reason: 'invalid_part_id' };
++    }
++    if (seenIds.has(p.id)) {
++      return { ok: false, reason: 'duplicate_part_id' };
++    }
++    seenIds.add(p.id);
++  }
++  return {
++    ok: true,
++    scene: Object.freeze({
++      schemaVersion: parsed.schemaVersion,
++      seed: parsed.seed,
++      parts: Object.freeze(parsed.parts.map((p) => Object.freeze({ ...p }))),
++    }),
++  };
++}
+diff --git a/research/vw_0350_0420_b1/test_durableSave.mjs b/research/vw_0350_0420_b1/test_durableSave.mjs
+new file mode 100644
+index 0000000..5f1101f
+--- /dev/null
++++ b/research/vw_0350_0420_b1/test_durableSave.mjs
+@@ -0,0 +1,178 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { saveSceneDurable, loadSceneFromJson, SAVE_STATUS } from './durableSave.mjs';
++
++function makeMockStorage({ quotaBytes = Infinity, failRead = false, failWriteErr = null, corruptReadback = false } = {}) {
++  const map = new Map();
++  return {
++    _map: map,
++    getItem(k) {
++      if (failRead) throw new Error('SecurityError');
++      return map.has(k) ? map.get(k) : null;
++    },
++    setItem(k, v) {
++      if (failWriteErr) {
++        const e = new Error(failWriteErr);
++        e.name = failWriteErr;
++        throw e;
++      }
++      if (Buffer.byteLength(v, 'utf8') > quotaBytes) {
++        const e = new Error('Quota exceeded');
++        e.name = 'QuotaExceededError';
++        throw e;
++      }
++      map.set(k, corruptReadback ? `${v}X` : v);
++    },
++  };
++}
++
++const sceneA = { seed: 11, parts: [{ id: 'w1', origin: [0, 0], widthM: 4 }] };
++const sceneB = { seed: 17, parts: [{ id: 'w1', origin: [0, 0], widthM: 4 }, { id: 'w2', origin: [4, 0], widthM: 4 }] };
++
++const t0 = performance.now();
++let pos = 0;
++let neg = 0;
++const testPos = (name, fn) => { fn(); pos += 1; console.log(`  [PASS+] ${name}`); };
++const testNeg = (name, fn) => { fn(); neg += 1; console.log(`  [PASS-] ${name}`); };
++
++console.log('=== b1 (03:50): VW-569 Save Durability State Machine Tests ===');
++
++// Positive tests (>=8)
++testPos('P1: normal save persists and verifies exact byte-for-byte readback', () => {
++  const st = makeMockStorage();
++  const res = saveSceneDurable(st, 'vw.save', sceneA);
++  assert.equal(res.status, SAVE_STATUS.PERSISTED_AND_READBACK_VERIFIED);
++  assert.equal(res.persisted, true);
++  assert.equal(res.readbackVerified, true);
++  assert.equal(res.partCount, 1);
++  assert.equal(res.seed, 11);
++  assert.equal(st.getItem('vw.save'), res.exportJson);
++});
++
++testPos('P2: overwriting A with B succeeds when quota permits', () => {
++  const st = makeMockStorage();
++  saveSceneDurable(st, 'vw.save', sceneA);
++  const res = saveSceneDurable(st, 'vw.save', sceneB);
++  assert.equal(res.status, SAVE_STATUS.PERSISTED_AND_READBACK_VERIFIED);
++  assert.equal(res.partCount, 2);
++  assert.equal(res.seed, 17);
++});
++
++testPos('P3: loadSceneFromJson roundtrips saved JSON faithfully', () => {
++  const st = makeMockStorage();
++  const saved = saveSceneDurable(st, 'vw.save', sceneB);
++  const loaded = loadSceneFromJson(saved.exportJson);
++  assert.equal(loaded.ok, true);
++  assert.equal(loaded.scene.seed, 17);
++  assert.equal(loaded.scene.parts.length, 2);
++});
++
++testPos('P4: empty parts list is a valid scene save', () => {
++  const st = makeMockStorage();
++  const res = saveSceneDurable(st, 'vw.save', { seed: 0, parts: [] });
++  assert.equal(res.status, SAVE_STATUS.PERSISTED_AND_READBACK_VERIFIED);
++  assert.equal(res.partCount, 0);
++});
++
++testPos('P5: unavailable storage with exportAvailable=true returns EXPORT_OR_COPY_ONLY_UNPERSISTED with full JSON', () => {
++  const res = saveSceneDurable(null, 'vw.save', sceneB, { exportAvailable: true });
++  assert.equal(res.status, SAVE_STATUS.EXPORT_OR_COPY_ONLY_UNPERSISTED);
++  assert.equal(res.persisted, false);
++  assert.ok(res.exportJson.includes('"seed":17'));
++});
++
++testPos('P6: unavailable storage with exportAvailable=false returns JSON_GENERATED_ONLY', () => {
++  const res = saveSceneDurable(null, 'vw.save', sceneA, { exportAvailable: false });
++  assert.equal(res.status, SAVE_STATUS.JSON_GENERATED_ONLY);
++  assert.equal(res.persisted, false);
++});
++
++testPos('P7: QuotaExceededError preserves previous save A while still returning exportJson for B', () => {
++  const st = makeMockStorage({ quotaBytes: 90 });
++  const aRes = saveSceneDurable(st, 'vw.save', sceneA);
++  assert.equal(aRes.persisted, true);
++  const bRes = saveSceneDurable(st, 'vw.save', sceneB);
++  assert.equal(bRes.status, SAVE_STATUS.FAILED_EXPORT_REQUIRED);
++  assert.equal(bRes.error, 'QuotaExceededError');
++  assert.equal(bRes.previousPreserved, true);
++  assert.equal(st.getItem('vw.save'), aRes.exportJson);
++  assert.ok(bRes.exportJson.includes('"seed":17'));
++});
++
++testPos('P8: canonical JSON key ordering is deterministic regardless of input property order', () => {
++  const s1 = { seed: 5, parts: [{ widthM: 4, id: 'w1' }] };
++  const s2 = { seed: 5, parts: [{ id: 'w1', widthM: 4 }] };
++  const r1 = saveSceneDurable(makeMockStorage(), 'k', s1);
++  const r2 = saveSceneDurable(makeMockStorage(), 'k', s2);
++  assert.equal(r1.exportJson, r2.exportJson);
++});
++
++// Negative tests (>=12)
++testNeg('N1: QuotaExceededError is never reported as success', () => {
++  const st = makeMockStorage({ failWriteErr: 'QuotaExceededError' });
++  const res = saveSceneDurable(st, 'vw.save', sceneB);
++  assert.equal(res.persisted, false);
++  assert.equal(res.status, SAVE_STATUS.FAILED_EXPORT_REQUIRED);
++});
++
++testNeg('N2: SecurityError on write returns FAILED_EXPORT_REQUIRED', () => {
++  const st = makeMockStorage({ failWriteErr: 'SecurityError' });
++  const res = saveSceneDurable(st, 'vw.save', sceneA);
++  assert.equal(res.persisted, false);
++  assert.equal(res.error, 'SecurityError');
++});
++
++testNeg('N3: SecurityError on read returns FAILED_EXPORT_REQUIRED', () => {
++  const st = makeMockStorage({ failRead: true });
++  const res = saveSceneDurable(st, 'vw.save', sceneA);
++  assert.equal(res.persisted, false);
++  assert.equal(res.status, SAVE_STATUS.FAILED_EXPORT_REQUIRED);
++});
++
++testNeg('N4: corrupted readback fails verification', () => {
++  const st = makeMockStorage({ corruptReadback: true });
++  const res = saveSceneDurable(st, 'vw.save', sceneA);
++  assert.equal(res.persisted, false);
++  assert.equal(res.readbackVerified, false);
++  assert.equal(res.error, 'readback_mismatch');
++});
++
++testNeg('N5: loadSceneFromJson rejects empty string', () => {
++  assert.equal(loadSceneFromJson('').reason, 'empty_json');
++});
++
++testNeg('N6: loadSceneFromJson rejects invalid JSON syntax', () => {
++  assert.equal(loadSceneFromJson('{bad').reason, 'invalid_json');
++});
++
++testNeg('N7: loadSceneFromJson rejects array root', () => {
++  assert.equal(loadSceneFromJson('[]').reason, 'invalid_root_type');
++});
++
++testNeg('N8: loadSceneFromJson rejects unknown schemaVersion and flags preserveRaw', () => {
++  const res = loadSceneFromJson(JSON.stringify({ schemaVersion: 99, seed: 1, parts: [] }));
++  assert.equal(res.ok, false);
++  assert.equal(res.reason, 'unsupported_schema_version');
++  assert.equal(res.preserveRaw, true);
++});
++
++testNeg('N9: loadSceneFromJson rejects negative seed', () => {
++  const res = loadSceneFromJson(JSON.stringify({ schemaVersion: 1, seed: -3, parts: [] }));
++  assert.equal(res.reason, 'invalid_seed');
++});
++
++testNeg('N10: loadSceneFromJson rejects duplicate part IDs', () => {
++  const res = loadSceneFromJson(JSON.stringify({ schemaVersion: 1, seed: 1, parts: [{ id: 'w1' }, { id: 'w1' }] }));
++  assert.equal(res.reason, 'duplicate_part_id');
++});
++
++testNeg('N11: saveSceneDurable throws on empty key', () => {
++  assert.throws(() => saveSceneDurable(makeMockStorage(), '   ', sceneA), /key/);
++});
++
++testNeg('N12: saveSceneDurable throws on invalid seed', () => {
++  assert.throws(() => saveSceneDurable(makeMockStorage(), 'k', { seed: '11', parts: [] }), /seed/);
++});
++
++const elapsedMs = (performance.now() - t0).toFixed(3);
++console.log(`SUMMARY b1: ${pos} positive, ${neg} negative, ${pos + neg}/${pos + neg} PASS in ${elapsedMs} ms`);
+-- 
+2.39.5
+

@@ -1,0 +1,36 @@
+Vector World 04:50 / 05:20 Delta Verification Report
+Date: 2026-12-28 (PT)
+Base Commit: handlast/vector-world main c24d267347167d932f0bc8b84139ff7ddfd53852
+Base Tree: 031f1e56c44b5c59385326641c1f3e8a7841e388
+Joint Tree After 4 Standalone Patches (git am): ebff7d5b05390e9712e05d54866e0c35443dfd5a
+Reverse Check: 4/4 REVERSE_OK (git apply --check -R)
+Agent Briefs Head: 070df058fed762155fbcb469bc2847f36b5baf75 (plus e9ca697)
+Runtime: Node.js v18.20.4 (CPU ms only, no GPU/browser/Android)
+
+Summary of Tests:
+- b1 (VW-340/341/347 camera-space glass back-to-front sorter): 8 positive, 12 negative, 20/20 PASS in 12.962 ms
+- b2 (VW-636/563/564 dirty-range local bake updater): 8 positive, 12 negative, 20/20 PASS in 21.599 ms
+- b3 (VW-565/582/606 alias-safe attribute upload manager): 8 positive, 12 negative, 20/20 PASS in 3.269 ms
+- b4 (VW-424/425/464 independent glass order & local-bake equivalence gate): 8 positive, 12 negative, 20/20 PASS in 18.028 ms
+- Total: 80/80 PASS in 55.858 ms
+
+Standalone Patches (SHA256 | bytes | filename):
+1. c8d90f242fa782c072d17a5c619cdb90bb5beff0dca0d872dc43506292683678 | 11015 | 01_VW-340_341_347_glass_draw_order_sort.patch
+2. 1fd27199465bc1ac1ed7919bdded1dab1a0887fafccdcdd0b11b1ac9e3fde08c | 14068 | 02_VW-636_563_564_local_dirty_bake.patch
+3. 891c39d0e1cc1e22ac654d0ebca1e9a24a8383bf1ce61e5a07df0a58cde6cbd8 | 12107 | 03_VW-565_582_606_attribute_upload_manager.patch
+4. 4295c4a51a1cdfce825a1d1ec4d90c92e4980569a992eb585b6a844ba7af4265 | 13103 | 04_VW-424_425_464_glass_and_bake_gate.patch
+
+Scope & Non-Duplication:
+- Does NOT touch tools/creative_corner/app.mjs or tools/creative_corner/index.html.
+- Does NOT duplicate prior draft batches (00:20, 02:01, 02:20-03:20, 03:50-04:20).
+- New modules live strictly under research/vw_0450_0520_b{1..4}/.
+
+WAIT_INPUT (honest boundaries):
+- Intersecting transparent planes / general OIT (b1 returns WAIT_INPUT).
+- Real WebGL2/GPU draw-call timing, LoAF user-interaction latency, native refraction/reflection, and mobile hardware testing.
+
+Reproduction Commands (from repo root after git am):
+node research/vw_0450_0520_b1/test_glassDrawOrder.mjs
+node research/vw_0450_0520_b2/test_localDirtyBake.mjs
+node research/vw_0450_0520_b3/test_attributeUploadManager.mjs
+node research/vw_0450_0520_b4/test_glassAndBakeGate.mjs

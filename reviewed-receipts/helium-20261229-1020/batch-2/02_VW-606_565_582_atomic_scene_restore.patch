@@ -1,0 +1,398 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Mon, 28 Dec 2026 20:55:07 +0000
+Subject: [PATCH] VW-606/565/582: atomic stage-commit-cleanup scene restore
+ preventing dispose split state
+
+---
+ research/vw_0350_0420_b2/atomicRestore.mjs    | 128 +++++++++
+ .../vw_0350_0420_b2/test_atomicRestore.mjs    | 242 ++++++++++++++++++
+ 2 files changed, 370 insertions(+)
+ create mode 100644 research/vw_0350_0420_b2/atomicRestore.mjs
+ create mode 100644 research/vw_0350_0420_b2/test_atomicRestore.mjs
+
+diff --git a/research/vw_0350_0420_b2/atomicRestore.mjs b/research/vw_0350_0420_b2/atomicRestore.mjs
+new file mode 100644
+index 0000000..67f0756
+--- /dev/null
++++ b/research/vw_0350_0420_b2/atomicRestore.mjs
+@@ -0,0 +1,128 @@
++import { loadSceneFromJson } from '../vw_0350_0420_b1/durableSave.mjs';
++
++/**
++ * Atomic stage -> validate -> commit -> cleanup restore controller.
++ * Fixes both 03:50 real failure modes:
++ *   1. old city.dispose() throwing must NOT leave cityAttached=false or lose state.
++ *   2. old manual.geometry.dispose() throwing must NOT leave half-new board/seed + half-old geometry.
++ *   3. UI seed input is ALWAYS synced from the single committed scene.seed.
++ */
++export class AtomicSceneRestorer {
++  constructor({ initialState, buildCity, buildGeometry, uiSeedSink } = {}) {
++    if (!initialState) throw new Error('initialState is required');
++    if (typeof buildCity !== 'function') throw new Error('buildCity factory is required');
++    if (typeof buildGeometry !== 'function') throw new Error('buildGeometry factory is required');
++    this._buildCity = buildCity;
++    this._buildGeometry = buildGeometry;
++    this._uiSeedSink = typeof uiSeedSink === 'function' ? uiSeedSink : () => {};
++    this._state = Object.freeze({
++      seed: initialState.seed,
++      parts: Object.freeze([...initialState.parts]),
++      city: initialState.city,
++      geometry: initialState.geometry,
++      cityAttached: true,
++      renderCanonical: true,
++      revision: initialState.revision ?? 1,
++    });
++    this._uiSeedSink(this._state.seed);
++  }
++
++  get state() {
++    return this._state;
++  }
++
++  restoreFromJson(rawJson, { cancelled = false } = {}) {
++    if (cancelled) {
++      return {
++        status: 'CANCELLED',
++        committed: false,
++        previousPreserved: true,
++        cleanupWarnings: [],
++        state: this._state,
++      };
++    }
++
++    const loaded = loadSceneFromJson(rawJson);
++    if (!loaded.ok) {
++      return {
++        status: 'REJECTED',
++        reason: loaded.reason,
++        committed: false,
++        previousPreserved: true,
++        cleanupWarnings: [],
++        state: this._state,
++      };
++    }
++
++    const target = loaded.scene;
++    let stagedCity = null;
++    let stagedGeometry = null;
++
++    // PHASE 1: STAGE (build all replacements BEFORE touching active state or disposing anything old).
++    try {
++      stagedCity = this._buildCity(target.seed);
++      if (!stagedCity || typeof stagedCity.dispose !== 'function') {
++        throw new Error('staged city missing dispose handle');
++      }
++      stagedGeometry = this._buildGeometry(target.parts);
++      if (!stagedGeometry || typeof stagedGeometry.dispose !== 'function') {
++        throw new Error('staged geometry missing dispose handle');
++      }
++      if (stagedGeometry.vertexCount !== target.parts.length * 864) {
++        throw new Error(`staged geometry canonical mismatch: ${stagedGeometry.vertexCount}`);
++      }
++    } catch (err) {
++      // Dispose anything partially staged; active state remains 100% untouched.
++      try { stagedCity?.dispose(); } catch { /* ignore staged cleanup error */ }
++      try { stagedGeometry?.dispose(); } catch { /* ignore staged cleanup error */ }
++      return {
++        status: 'STAGE_FAILED',
++        reason: err?.message || 'stage_error',
++        committed: false,
++        previousPreserved: true,
++        cleanupWarnings: [],
++        state: this._state,
++      };
++    }
++
++    // PHASE 2: ATOMIC COMMIT (swap entire state snapshot and sync UI seed from single source of truth).
++    const oldCity = this._state.city;
++    const oldGeometry = this._state.geometry;
++    const nextState = Object.freeze({
++      seed: target.seed,
++      parts: target.parts,
++      city: stagedCity,
++      geometry: stagedGeometry,
++      cityAttached: true,
++      renderCanonical: true,
++      revision: this._state.revision + 1,
++    });
++    this._state = nextState;
++    this._uiSeedSink(nextState.seed);
++
++    // PHASE 3: CLEANUP (errors here are surfaced honestly as warnings; NEVER roll back or claim failure of a committed state).
++    const cleanupWarnings = [];
++    if (oldCity && oldCity !== stagedCity) {
++      try {
++        oldCity.dispose();
++      } catch (err) {
++        cleanupWarnings.push(`old_city_dispose_failed:${err?.message || 'error'}`);
++      }
++    }
++    if (oldGeometry && oldGeometry !== stagedGeometry) {
++      try {
++        oldGeometry.dispose();
++      } catch (err) {
++        cleanupWarnings.push(`old_geometry_dispose_failed:${err?.message || 'error'}`);
++      }
++    }
++
++    return {
++      status: cleanupWarnings.length > 0 ? 'COMMITTED_WITH_CLEANUP_WARNING' : 'COMMITTED',
++      committed: true,
++      previousPreserved: false,
++      cleanupWarnings,
++      state: this._state,
++    };
++  }
++}
+diff --git a/research/vw_0350_0420_b2/test_atomicRestore.mjs b/research/vw_0350_0420_b2/test_atomicRestore.mjs
+new file mode 100644
+index 0000000..38a6f5a
+--- /dev/null
++++ b/research/vw_0350_0420_b2/test_atomicRestore.mjs
+@@ -0,0 +1,242 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { AtomicSceneRestorer } from './atomicRestore.mjs';
++
++function makeHandles({ throwCityDispose = false, throwGeomDispose = false, badVertexCount = false } = {}) {
++  const liveCities = new Set();
++  const liveGeoms = new Set();
++  let uiSeed = null;
++
++  const buildCity = (seed) => {
++    const city = {
++      seed,
++      disposed: false,
++      dispose() {
++        if (throwCityDispose && seed === 17) throw new Error('injected city.dispose failure');
++        this.disposed = true;
++        liveCities.delete(this);
++      },
++    };
++    liveCities.add(city);
++    return city;
++  };
++
++  const buildGeometry = (parts) => {
++    const geom = {
++      vertexCount: badVertexCount ? 123 : parts.length * 864,
++      disposed: false,
++      dispose() {
++        if (throwGeomDispose && parts.length === 1) throw new Error('injected geometry.dispose failure');
++        this.disposed = true;
++        liveGeoms.delete(this);
++      },
++    };
++    liveGeoms.add(geom);
++    return geom;
++  };
++
++  const restorer = new AtomicSceneRestorer({
++    initialState: {
++      seed: 11,
++      parts: [{ id: 'w1' }],
++      city: buildCity(11),
++      geometry: buildGeometry([{ id: 'w1' }]),
++      revision: 1,
++    },
++    buildCity,
++    buildGeometry,
++    uiSeedSink: (s) => { uiSeed = s; },
++  });
++
++  return { restorer, liveCities, liveGeoms, getUiSeed: () => uiSeed };
++}
++
++const jsonA = JSON.stringify({ schemaVersion: 1, seed: 11, parts: [{ id: 'w1' }] });
++const jsonB = JSON.stringify({ schemaVersion: 1, seed: 17, parts: [{ id: 'w1' }, { id: 'w2' }] });
++
++const t0 = performance.now();
++let pos = 0;
++let neg = 0;
++const testPos = (name, fn) => { fn(); pos += 1; console.log(`  [PASS+] ${name}`); };
++const testNeg = (name, fn) => { fn(); neg += 1; console.log(`  [PASS-] ${name}`); };
++
++console.log('=== b2 (03:50): VW-606/565/582 Atomic Stage->Commit->Cleanup Restore Tests ===');
++
++// Positive tests (>=8)
++testPos('P1: clean restore from A (seed 11, 1 part) to B (seed 17, 2 parts) updates state & UI seed atomically', () => {
++  const { restorer, liveCities, liveGeoms, getUiSeed } = makeHandles();
++  const res = restorer.restoreFromJson(jsonB);
++  assert.equal(res.status, 'COMMITTED');
++  assert.equal(res.committed, true);
++  assert.equal(restorer.state.seed, 17);
++  assert.equal(getUiSeed(), 17);
++  assert.equal(restorer.state.geometry.vertexCount, 1728);
++  assert.equal(restorer.state.cityAttached, true);
++  assert.equal(restorer.state.renderCanonical, true);
++  assert.equal(liveCities.size, 1);
++  assert.equal(liveGeoms.size, 1);
++});
++
++testPos('P2: full A1 -> B -> A2 roundtrip restores canonical seed/vertices and zero leaked handles', () => {
++  const { restorer, liveCities, liveGeoms, getUiSeed } = makeHandles();
++  assert.equal(restorer.restoreFromJson(jsonB).status, 'COMMITTED');
++  assert.equal(restorer.restoreFromJson(jsonA).status, 'COMMITTED');
++  assert.equal(restorer.state.seed, 11);
++  assert.equal(getUiSeed(), 11);
++  assert.equal(restorer.state.geometry.vertexCount, 864);
++  assert.equal(restorer.state.revision, 3);
++  assert.equal(liveCities.size, 1);
++  assert.equal(liveGeoms.size, 1);
++});
++
++testPos('P3: injected old city.dispose failure commits A cleanly with honest cleanupWarning (cityAttached stays true)', () => {
++  const { restorer, getUiSeed } = makeHandles({ throwCityDispose: true });
++  restorer.restoreFromJson(jsonB);
++  const res = restorer.restoreFromJson(jsonA);
++  assert.equal(res.status, 'COMMITTED_WITH_CLEANUP_WARNING');
++  assert.equal(res.committed, true);
++  assert.equal(res.cleanupWarnings.length, 1);
++  assert.match(res.cleanupWarnings[0], /old_city_dispose_failed/);
++  assert.equal(restorer.state.seed, 11);
++  assert.equal(getUiSeed(), 11);
++  assert.equal(restorer.state.cityAttached, true);
++  assert.equal(restorer.state.renderCanonical, true);
++});
++
++testPos('P4: injected old geometry.dispose failure commits B completely (no half-A/half-B split)', () => {
++  const { restorer, getUiSeed } = makeHandles({ throwGeomDispose: true });
++  const res = restorer.restoreFromJson(jsonB);
++  assert.equal(res.status, 'COMMITTED_WITH_CLEANUP_WARNING');
++  assert.equal(res.committed, true);
++  assert.match(res.cleanupWarnings[0], /old_geometry_dispose_failed/);
++  assert.equal(restorer.state.seed, 17);
++  assert.equal(getUiSeed(), 17);
++  assert.equal(restorer.state.geometry.vertexCount, 1728);
++  assert.equal(restorer.state.renderCanonical, true);
++});
++
++testPos('P5: initial UI seed is synced at construction', () => {
++  const { getUiSeed } = makeHandles();
++  assert.equal(getUiSeed(), 11);
++});
++
++testPos('P6: cancelling restore preserves active state untouched', () => {
++  const { restorer, getUiSeed } = makeHandles();
++  const res = restorer.restoreFromJson(jsonB, { cancelled: true });
++  assert.equal(res.status, 'CANCELLED');
++  assert.equal(res.previousPreserved, true);
++  assert.equal(restorer.state.seed, 11);
++  assert.equal(getUiSeed(), 11);
++  assert.equal(restorer.state.revision, 1);
++});
++
++testPos('P7: restoring empty scene succeeds cleanly with 0 vertices', () => {
++  const { restorer, getUiSeed } = makeHandles();
++  const emptyJson = JSON.stringify({ schemaVersion: 1, seed: 0, parts: [] });
++  const res = restorer.restoreFromJson(emptyJson);
++  assert.equal(res.status, 'COMMITTED');
++  assert.equal(restorer.state.geometry.vertexCount, 0);
++  assert.equal(getUiSeed(), 0);
++});
++
++testPos('P8: state snapshot is frozen against accidental external mutation', () => {
++  const { restorer } = makeHandles();
++  assert.equal(Object.isFrozen(restorer.state), true);
++  assert.equal(Object.isFrozen(restorer.state.parts), true);
++});
++
++// Negative tests (>=12)
++testNeg('N1: canonical vertex mismatch during stage aborts before commit & preserves A', () => {
++  const { restorer, liveCities, liveGeoms, getUiSeed } = makeHandles({ badVertexCount: true });
++  const res = restorer.restoreFromJson(jsonB);
++  assert.equal(res.status, 'STAGE_FAILED');
++  assert.equal(res.committed, false);
++  assert.equal(res.previousPreserved, true);
++  assert.equal(restorer.state.seed, 11);
++  assert.equal(getUiSeed(), 11);
++  assert.equal(liveCities.size, 1);
++  assert.equal(liveGeoms.size, 1);
++});
++
++testNeg('N2: buildCity throwing during stage leaves active state untouched', () => {
++  const restorer = new AtomicSceneRestorer({
++    initialState: { seed: 11, parts: [], city: { dispose() {} }, geometry: { vertexCount: 0, dispose() {} } },
++    buildCity: () => { throw new Error('city build crash'); },
++    buildGeometry: () => ({ vertexCount: 0, dispose() {} }),
++  });
++  const res = restorer.restoreFromJson(jsonB);
++  assert.equal(res.status, 'STAGE_FAILED');
++  assert.equal(restorer.state.seed, 11);
++});
++
++testNeg('N3: buildGeometry throwing disposes staged city and leaves active state untouched', () => {
++  let stagedCityDisposed = false;
++  const restorer = new AtomicSceneRestorer({
++    initialState: { seed: 11, parts: [], city: { dispose() {} }, geometry: { vertexCount: 0, dispose() {} } },
++    buildCity: () => ({ dispose() { stagedCityDisposed = true; } }),
++    buildGeometry: () => { throw new Error('geom build crash'); },
++  });
++  const res = restorer.restoreFromJson(jsonB);
++  assert.equal(res.status, 'STAGE_FAILED');
++  assert.equal(stagedCityDisposed, true);
++  assert.equal(restorer.state.seed, 11);
++});
++
++testNeg('N4: invalid JSON rejected cleanly without mutating active state', () => {
++  const { restorer } = makeHandles();
++  const res = restorer.restoreFromJson('{not json');
++  assert.equal(res.status, 'REJECTED');
++  assert.equal(res.reason, 'invalid_json');
++  assert.equal(restorer.state.seed, 11);
++});
++
++testNeg('N5: unsupported schemaVersion rejected cleanly', () => {
++  const { restorer } = makeHandles();
++  const res = restorer.restoreFromJson(JSON.stringify({ schemaVersion: 2, seed: 9, parts: [] }));
++  assert.equal(res.status, 'REJECTED');
++  assert.equal(res.reason, 'unsupported_schema_version');
++});
++
++testNeg('N6: empty string rejected cleanly', () => {
++  const { restorer } = makeHandles();
++  assert.equal(restorer.restoreFromJson('').status, 'REJECTED');
++});
++
++testNeg('N7: duplicate part IDs rejected cleanly', () => {
++  const { restorer } = makeHandles();
++  const dup = JSON.stringify({ schemaVersion: 1, seed: 17, parts: [{ id: 'w1' }, { id: 'w1' }] });
++  assert.equal(restorer.restoreFromJson(dup).reason, 'duplicate_part_id');
++});
++
++testNeg('N8: staged city missing dispose method fails stage', () => {
++  const restorer = new AtomicSceneRestorer({
++    initialState: { seed: 11, parts: [], city: { dispose() {} }, geometry: { vertexCount: 0, dispose() {} } },
++    buildCity: () => ({}),
++    buildGeometry: () => ({ vertexCount: 0, dispose() {} }),
++  });
++  assert.equal(restorer.restoreFromJson(jsonB).status, 'STAGE_FAILED');
++});
++
++testNeg('N9: staged geometry missing dispose method fails stage', () => {
++  const restorer = new AtomicSceneRestorer({
++    initialState: { seed: 11, parts: [], city: { dispose() {} }, geometry: { vertexCount: 0, dispose() {} } },
++    buildCity: () => ({ dispose() {} }),
++    buildGeometry: () => ({ vertexCount: 1728 }),
++  });
++  assert.equal(restorer.restoreFromJson(jsonB).status, 'STAGE_FAILED');
++});
++
++testNeg('N10: missing initialState throws', () => {
++  assert.throws(() => new AtomicSceneRestorer({ buildCity: () => {}, buildGeometry: () => {} }), /initialState/);
++});
++
++testNeg('N11: missing buildCity throws', () => {
++  assert.throws(() => new AtomicSceneRestorer({ initialState: { seed: 1, parts: [] }, buildGeometry: () => {} }), /buildCity/);
++});
++
++testNeg('N12: missing buildGeometry throws', () => {
++  assert.throws(() => new AtomicSceneRestorer({ initialState: { seed: 1, parts: [] }, buildCity: () => {} }), /buildGeometry/);
++});
++
++const elapsedMs = (performance.now() - t0).toFixed(3);
++console.log(`SUMMARY b2: ${pos} positive, ${neg} negative, ${pos + neg}/${pos + neg} PASS in ${elapsedMs} ms`);
+-- 
+2.39.5
+
