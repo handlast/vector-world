@@ -1,0 +1,1058 @@
+[
+  {
+    "yaw": 0,
+    "gap": 0,
+    "triangles": 24,
+    "actualEdges": 18,
+    "coplanar": 6,
+    "contactEdgeCount": 4,
+    "untaggedFalseWear": 4,
+    "taggedFalseWear": 0,
+    "exposedNonzero": 8,
+    "actual": [
+      {
+        "key": "-0.14000,2.40000,-0.14000|0.14000,2.40000,-0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "0.14000,0.00000,-0.14000|0.14000,2.40000,-0.14000",
+        "cos": 0,
+        "internal": true,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "INTERNAL_SEAM",
+        "taggedWeight": 0
+      },
+      {
+        "key": "-0.14000,2.40000,-0.14000|0.14000,0.00000,-0.14000",
+        "cos": 1,
+        "internal": false,
+        "untagged": "COPLANAR_DIAGONAL",
+        "untaggedWeight": 0,
+        "tagged": "COPLANAR_DIAGONAL",
+        "taggedWeight": 0
+      },
+      {
+        "key": "-0.14000,0.00000,-0.14000|0.14000,0.00000,-0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "-0.14000,0.00000,-0.14000|-0.14000,2.40000,-0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "-0.14000,0.00000,0.14000|0.14000,0.00000,0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "0.14000,0.00000,0.14000|0.14000,2.40000,0.14000",
+        "cos": 0,
+        "internal": true,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "INTERNAL_SEAM",
+        "taggedWeight": 0
+      },
+      {
+        "key": "-0.14000,0.00000,0.14000|0.14000,2.40000,0.14000",
+        "cos": 1,
+        "internal": false,
+        "untagged": "COPLANAR_DIAGONAL",
+        "untaggedWeight": 0,
+        "tagged": "COPLANAR_DIAGONAL",
+        "taggedWeight": 0
+      },
+      {
+        "key": "-0.14000,2.40000,0.14000|0.14000,2.40000,0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "-0.14000,0.00000,0.14000|-0.14000,2.40000,0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "0.14000,0.00000,-0.14000|0.14000,0.00000,0.14000",
+        "cos": 0,
+        "internal": true,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "INTERNAL_SEAM",
+        "taggedWeight": 0
+      },
+      {
+        "key": "-0.14000,0.00000,-0.14000|0.14000,0.00000,0.14000",
+        "cos": 1,
+        "internal": false,
+        "untagged": "COPLANAR_DIAGONAL",
+        "untaggedWeight": 0,
+        "tagged": "COPLANAR_DIAGONAL",
+        "taggedWeight": 0
+      },
+      {
+        "key": "-0.14000,0.00000,-0.14000|-0.14000,0.00000,0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "0.14000,2.40000,-0.14000|0.14000,2.40000,0.14000",
+        "cos": 0,
+        "internal": true,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "INTERNAL_SEAM",
+        "taggedWeight": 0
+      },
+      {
+        "key": "0.14000,0.00000,-0.14000|0.14000,2.40000,0.14000",
+        "cos": 1,
+        "internal": false,
+        "untagged": "COPLANAR_DIAGONAL",
+        "untaggedWeight": 0,
+        "tagged": "COPLANAR_DIAGONAL",
+        "taggedWeight": 0
+      },
+      {
+        "key": "-0.14000,2.40000,-0.14000|-0.14000,2.40000,0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "-0.14000,2.40000,0.14000|0.14000,2.40000,-0.14000",
+        "cos": 1,
+        "internal": false,
+        "untagged": "COPLANAR_DIAGONAL",
+        "untaggedWeight": 0,
+        "tagged": "COPLANAR_DIAGONAL",
+        "taggedWeight": 0
+      },
+      {
+        "key": "-0.14000,0.00000,0.14000|-0.14000,2.40000,-0.14000",
+        "cos": 1,
+        "internal": false,
+        "untagged": "COPLANAR_DIAGONAL",
+        "untaggedWeight": 0,
+        "tagged": "COPLANAR_DIAGONAL",
+        "taggedWeight": 0
+      }
+    ],
+    "boardUnchanged": true
+  },
+  {
+    "yaw": 0,
+    "gap": 0.02,
+    "triangles": 24,
+    "actualEdges": 18,
+    "coplanar": 6,
+    "contactEdgeCount": 0,
+    "untaggedFalseWear": 0,
+    "taggedFalseWear": 0,
+    "exposedNonzero": 12,
+    "actual": [
+      {
+        "key": "-0.14000,2.40000,-0.14000|0.14000,2.40000,-0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "0.14000,0.00000,-0.14000|0.14000,2.40000,-0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "-0.14000,2.40000,-0.14000|0.14000,0.00000,-0.14000",
+        "cos": 1,
+        "internal": false,
+        "untagged": "COPLANAR_DIAGONAL",
+        "untaggedWeight": 0,
+        "tagged": "COPLANAR_DIAGONAL",
+        "taggedWeight": 0
+      },
+      {
+        "key": "-0.14000,0.00000,-0.14000|0.14000,0.00000,-0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "-0.14000,0.00000,-0.14000|-0.14000,2.40000,-0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "-0.14000,0.00000,0.14000|0.14000,0.00000,0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "0.14000,0.00000,0.14000|0.14000,2.40000,0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "-0.14000,0.00000,0.14000|0.14000,2.40000,0.14000",
+        "cos": 1,
+        "internal": false,
+        "untagged": "COPLANAR_DIAGONAL",
+        "untaggedWeight": 0,
+        "tagged": "COPLANAR_DIAGONAL",
+        "taggedWeight": 0
+      },
+      {
+        "key": "-0.14000,2.40000,0.14000|0.14000,2.40000,0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "-0.14000,0.00000,0.14000|-0.14000,2.40000,0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "0.14000,0.00000,-0.14000|0.14000,0.00000,0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "-0.14000,0.00000,-0.14000|0.14000,0.00000,0.14000",
+        "cos": 1,
+        "internal": false,
+        "untagged": "COPLANAR_DIAGONAL",
+        "untaggedWeight": 0,
+        "tagged": "COPLANAR_DIAGONAL",
+        "taggedWeight": 0
+      },
+      {
+        "key": "-0.14000,0.00000,-0.14000|-0.14000,0.00000,0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "0.14000,2.40000,-0.14000|0.14000,2.40000,0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "0.14000,0.00000,-0.14000|0.14000,2.40000,0.14000",
+        "cos": 1,
+        "internal": false,
+        "untagged": "COPLANAR_DIAGONAL",
+        "untaggedWeight": 0,
+        "tagged": "COPLANAR_DIAGONAL",
+        "taggedWeight": 0
+      },
+      {
+        "key": "-0.14000,2.40000,-0.14000|-0.14000,2.40000,0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "-0.14000,2.40000,0.14000|0.14000,2.40000,-0.14000",
+        "cos": 1,
+        "internal": false,
+        "untagged": "COPLANAR_DIAGONAL",
+        "untaggedWeight": 0,
+        "tagged": "COPLANAR_DIAGONAL",
+        "taggedWeight": 0
+      },
+      {
+        "key": "-0.14000,0.00000,0.14000|-0.14000,2.40000,-0.14000",
+        "cos": 1,
+        "internal": false,
+        "untagged": "COPLANAR_DIAGONAL",
+        "untaggedWeight": 0,
+        "tagged": "COPLANAR_DIAGONAL",
+        "taggedWeight": 0
+      }
+    ],
+    "boardUnchanged": true
+  },
+  {
+    "yaw": 0.37,
+    "gap": 0,
+    "triangles": 24,
+    "actualEdges": 18,
+    "coplanar": 6,
+    "contactEdgeCount": 4,
+    "untaggedFalseWear": 4,
+    "taggedFalseWear": 0,
+    "exposedNonzero": 8,
+    "actual": [
+      {
+        "key": "-0.14000,2.40000,-0.14000|0.14000,2.40000,-0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "0.14000,0.00000,-0.14000|0.14000,2.40000,-0.14000",
+        "cos": 0,
+        "internal": true,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "INTERNAL_SEAM",
+        "taggedWeight": 0
+      },
+      {
+        "key": "-0.14000,2.40000,-0.14000|0.14000,0.00000,-0.14000",
+        "cos": 0.9999999620136499,
+        "internal": false,
+        "untagged": "COPLANAR_DIAGONAL",
+        "untaggedWeight": 0,
+        "tagged": "COPLANAR_DIAGONAL",
+        "taggedWeight": 0
+      },
+      {
+        "key": "-0.14000,0.00000,-0.14000|0.14000,0.00000,-0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "-0.14000,0.00000,-0.14000|-0.14000,2.40000,-0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "-0.14000,0.00000,0.14000|0.14000,0.00000,0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "0.14000,0.00000,0.14000|0.14000,2.40000,0.14000",
+        "cos": 0,
+        "internal": true,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "INTERNAL_SEAM",
+        "taggedWeight": 0
+      },
+      {
+        "key": "-0.14000,0.00000,0.14000|0.14000,2.40000,0.14000",
+        "cos": 0.9999999620136499,
+        "internal": false,
+        "untagged": "COPLANAR_DIAGONAL",
+        "untaggedWeight": 0,
+        "tagged": "COPLANAR_DIAGONAL",
+        "taggedWeight": 0
+      },
+      {
+        "key": "-0.14000,2.40000,0.14000|0.14000,2.40000,0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "-0.14000,0.00000,0.14000|-0.14000,2.40000,0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "0.14000,0.00000,-0.14000|0.14000,0.00000,0.14000",
+        "cos": 0,
+        "internal": true,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "INTERNAL_SEAM",
+        "taggedWeight": 0
+      },
+      {
+        "key": "-0.14000,0.00000,-0.14000|0.14000,0.00000,0.14000",
+        "cos": 1,
+        "internal": false,
+        "untagged": "COPLANAR_DIAGONAL",
+        "untaggedWeight": 0,
+        "tagged": "COPLANAR_DIAGONAL",
+        "taggedWeight": 0
+      },
+      {
+        "key": "-0.14000,0.00000,-0.14000|-0.14000,0.00000,0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "0.14000,2.40000,-0.14000|0.14000,2.40000,0.14000",
+        "cos": 0,
+        "internal": true,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "INTERNAL_SEAM",
+        "taggedWeight": 0
+      },
+      {
+        "key": "0.14000,0.00000,-0.14000|0.14000,2.40000,0.14000",
+        "cos": 0.9999999620136499,
+        "internal": false,
+        "untagged": "COPLANAR_DIAGONAL",
+        "untaggedWeight": 0,
+        "tagged": "COPLANAR_DIAGONAL",
+        "taggedWeight": 0
+      },
+      {
+        "key": "-0.14000,2.40000,-0.14000|-0.14000,2.40000,0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "-0.14000,2.40000,0.14000|0.14000,2.40000,-0.14000",
+        "cos": 1,
+        "internal": false,
+        "untagged": "COPLANAR_DIAGONAL",
+        "untaggedWeight": 0,
+        "tagged": "COPLANAR_DIAGONAL",
+        "taggedWeight": 0
+      },
+      {
+        "key": "-0.14000,0.00000,0.14000|-0.14000,2.40000,-0.14000",
+        "cos": 0.9999999620136499,
+        "internal": false,
+        "untagged": "COPLANAR_DIAGONAL",
+        "untaggedWeight": 0,
+        "tagged": "COPLANAR_DIAGONAL",
+        "taggedWeight": 0
+      }
+    ],
+    "boardUnchanged": true
+  },
+  {
+    "yaw": 0.37,
+    "gap": 0.02,
+    "triangles": 24,
+    "actualEdges": 18,
+    "coplanar": 6,
+    "contactEdgeCount": 0,
+    "untaggedFalseWear": 0,
+    "taggedFalseWear": 0,
+    "exposedNonzero": 12,
+    "actual": [
+      {
+        "key": "-0.14000,2.40000,-0.14000|0.14000,2.40000,-0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "0.14000,0.00000,-0.14000|0.14000,2.40000,-0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "-0.14000,2.40000,-0.14000|0.14000,0.00000,-0.14000",
+        "cos": 0.9999999620136499,
+        "internal": false,
+        "untagged": "COPLANAR_DIAGONAL",
+        "untaggedWeight": 0,
+        "tagged": "COPLANAR_DIAGONAL",
+        "taggedWeight": 0
+      },
+      {
+        "key": "-0.14000,0.00000,-0.14000|0.14000,0.00000,-0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "-0.14000,0.00000,-0.14000|-0.14000,2.40000,-0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "-0.14000,0.00000,0.14000|0.14000,0.00000,0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "0.14000,0.00000,0.14000|0.14000,2.40000,0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "-0.14000,0.00000,0.14000|0.14000,2.40000,0.14000",
+        "cos": 0.9999999620136499,
+        "internal": false,
+        "untagged": "COPLANAR_DIAGONAL",
+        "untaggedWeight": 0,
+        "tagged": "COPLANAR_DIAGONAL",
+        "taggedWeight": 0
+      },
+      {
+        "key": "-0.14000,2.40000,0.14000|0.14000,2.40000,0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "-0.14000,0.00000,0.14000|-0.14000,2.40000,0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "0.14000,0.00000,-0.14000|0.14000,0.00000,0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "-0.14000,0.00000,-0.14000|0.14000,0.00000,0.14000",
+        "cos": 1,
+        "internal": false,
+        "untagged": "COPLANAR_DIAGONAL",
+        "untaggedWeight": 0,
+        "tagged": "COPLANAR_DIAGONAL",
+        "taggedWeight": 0
+      },
+      {
+        "key": "-0.14000,0.00000,-0.14000|-0.14000,0.00000,0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "0.14000,2.40000,-0.14000|0.14000,2.40000,0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "0.14000,0.00000,-0.14000|0.14000,2.40000,0.14000",
+        "cos": 0.9999999620136499,
+        "internal": false,
+        "untagged": "COPLANAR_DIAGONAL",
+        "untaggedWeight": 0,
+        "tagged": "COPLANAR_DIAGONAL",
+        "taggedWeight": 0
+      },
+      {
+        "key": "-0.14000,2.40000,-0.14000|-0.14000,2.40000,0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "-0.14000,2.40000,0.14000|0.14000,2.40000,-0.14000",
+        "cos": 1,
+        "internal": false,
+        "untagged": "COPLANAR_DIAGONAL",
+        "untaggedWeight": 0,
+        "tagged": "COPLANAR_DIAGONAL",
+        "taggedWeight": 0
+      },
+      {
+        "key": "-0.14000,0.00000,0.14000|-0.14000,2.40000,-0.14000",
+        "cos": 0.9999999620136499,
+        "internal": false,
+        "untagged": "COPLANAR_DIAGONAL",
+        "untaggedWeight": 0,
+        "tagged": "COPLANAR_DIAGONAL",
+        "taggedWeight": 0
+      }
+    ],
+    "boardUnchanged": true
+  },
+  {
+    "yaw": 1.5707963267948966,
+    "gap": 0,
+    "triangles": 24,
+    "actualEdges": 18,
+    "coplanar": 6,
+    "contactEdgeCount": 4,
+    "untaggedFalseWear": 4,
+    "taggedFalseWear": 0,
+    "exposedNonzero": 8,
+    "actual": [
+      {
+        "key": "-0.14000,2.40000,-0.14000|0.14000,2.40000,-0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "0.14000,0.00000,-0.14000|0.14000,2.40000,-0.14000",
+        "cos": 0,
+        "internal": true,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "INTERNAL_SEAM",
+        "taggedWeight": 0
+      },
+      {
+        "key": "-0.14000,2.40000,-0.14000|0.14000,0.00000,-0.14000",
+        "cos": 1,
+        "internal": false,
+        "untagged": "COPLANAR_DIAGONAL",
+        "untaggedWeight": 0,
+        "tagged": "COPLANAR_DIAGONAL",
+        "taggedWeight": 0
+      },
+      {
+        "key": "-0.14000,0.00000,-0.14000|0.14000,0.00000,-0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "-0.14000,0.00000,-0.14000|-0.14000,2.40000,-0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "-0.14000,0.00000,0.14000|0.14000,0.00000,0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "0.14000,0.00000,0.14000|0.14000,2.40000,0.14000",
+        "cos": 0,
+        "internal": true,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "INTERNAL_SEAM",
+        "taggedWeight": 0
+      },
+      {
+        "key": "-0.14000,0.00000,0.14000|0.14000,2.40000,0.14000",
+        "cos": 1,
+        "internal": false,
+        "untagged": "COPLANAR_DIAGONAL",
+        "untaggedWeight": 0,
+        "tagged": "COPLANAR_DIAGONAL",
+        "taggedWeight": 0
+      },
+      {
+        "key": "-0.14000,2.40000,0.14000|0.14000,2.40000,0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "-0.14000,0.00000,0.14000|-0.14000,2.40000,0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "0.14000,0.00000,-0.14000|0.14000,0.00000,0.14000",
+        "cos": 0,
+        "internal": true,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "INTERNAL_SEAM",
+        "taggedWeight": 0
+      },
+      {
+        "key": "-0.14000,0.00000,-0.14000|0.14000,0.00000,0.14000",
+        "cos": 1,
+        "internal": false,
+        "untagged": "COPLANAR_DIAGONAL",
+        "untaggedWeight": 0,
+        "tagged": "COPLANAR_DIAGONAL",
+        "taggedWeight": 0
+      },
+      {
+        "key": "-0.14000,0.00000,-0.14000|-0.14000,0.00000,0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "0.14000,2.40000,-0.14000|0.14000,2.40000,0.14000",
+        "cos": 0,
+        "internal": true,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "INTERNAL_SEAM",
+        "taggedWeight": 0
+      },
+      {
+        "key": "0.14000,0.00000,-0.14000|0.14000,2.40000,0.14000",
+        "cos": 1,
+        "internal": false,
+        "untagged": "COPLANAR_DIAGONAL",
+        "untaggedWeight": 0,
+        "tagged": "COPLANAR_DIAGONAL",
+        "taggedWeight": 0
+      },
+      {
+        "key": "-0.14000,2.40000,-0.14000|-0.14000,2.40000,0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "-0.14000,2.40000,0.14000|0.14000,2.40000,-0.14000",
+        "cos": 1,
+        "internal": false,
+        "untagged": "COPLANAR_DIAGONAL",
+        "untaggedWeight": 0,
+        "tagged": "COPLANAR_DIAGONAL",
+        "taggedWeight": 0
+      },
+      {
+        "key": "-0.14000,0.00000,0.14000|-0.14000,2.40000,-0.14000",
+        "cos": 1,
+        "internal": false,
+        "untagged": "COPLANAR_DIAGONAL",
+        "untaggedWeight": 0,
+        "tagged": "COPLANAR_DIAGONAL",
+        "taggedWeight": 0
+      }
+    ],
+    "boardUnchanged": true
+  },
+  {
+    "yaw": 1.5707963267948966,
+    "gap": 0.02,
+    "triangles": 24,
+    "actualEdges": 18,
+    "coplanar": 6,
+    "contactEdgeCount": 0,
+    "untaggedFalseWear": 0,
+    "taggedFalseWear": 0,
+    "exposedNonzero": 12,
+    "actual": [
+      {
+        "key": "-0.14000,2.40000,-0.14000|0.14000,2.40000,-0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "0.14000,0.00000,-0.14000|0.14000,2.40000,-0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "-0.14000,2.40000,-0.14000|0.14000,0.00000,-0.14000",
+        "cos": 1,
+        "internal": false,
+        "untagged": "COPLANAR_DIAGONAL",
+        "untaggedWeight": 0,
+        "tagged": "COPLANAR_DIAGONAL",
+        "taggedWeight": 0
+      },
+      {
+        "key": "-0.14000,0.00000,-0.14000|0.14000,0.00000,-0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "-0.14000,0.00000,-0.14000|-0.14000,2.40000,-0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "-0.14000,0.00000,0.14000|0.14000,0.00000,0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "0.14000,0.00000,0.14000|0.14000,2.40000,0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "-0.14000,0.00000,0.14000|0.14000,2.40000,0.14000",
+        "cos": 1,
+        "internal": false,
+        "untagged": "COPLANAR_DIAGONAL",
+        "untaggedWeight": 0,
+        "tagged": "COPLANAR_DIAGONAL",
+        "taggedWeight": 0
+      },
+      {
+        "key": "-0.14000,2.40000,0.14000|0.14000,2.40000,0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "-0.14000,0.00000,0.14000|-0.14000,2.40000,0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "0.14000,0.00000,-0.14000|0.14000,0.00000,0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "-0.14000,0.00000,-0.14000|0.14000,0.00000,0.14000",
+        "cos": 1,
+        "internal": false,
+        "untagged": "COPLANAR_DIAGONAL",
+        "untaggedWeight": 0,
+        "tagged": "COPLANAR_DIAGONAL",
+        "taggedWeight": 0
+      },
+      {
+        "key": "-0.14000,0.00000,-0.14000|-0.14000,0.00000,0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "0.14000,2.40000,-0.14000|0.14000,2.40000,0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "0.14000,0.00000,-0.14000|0.14000,2.40000,0.14000",
+        "cos": 1,
+        "internal": false,
+        "untagged": "COPLANAR_DIAGONAL",
+        "untaggedWeight": 0,
+        "tagged": "COPLANAR_DIAGONAL",
+        "taggedWeight": 0
+      },
+      {
+        "key": "-0.14000,2.40000,-0.14000|-0.14000,2.40000,0.14000",
+        "cos": 0,
+        "internal": false,
+        "untagged": "EXPOSED_CORNER",
+        "untaggedWeight": 0.455,
+        "tagged": "EXPOSED_CORNER",
+        "taggedWeight": 0.455
+      },
+      {
+        "key": "-0.14000,2.40000,0.14000|0.14000,2.40000,-0.14000",
+        "cos": 1,
+        "internal": false,
+        "untagged": "COPLANAR_DIAGONAL",
+        "untaggedWeight": 0,
+        "tagged": "COPLANAR_DIAGONAL",
+        "taggedWeight": 0
+      },
+      {
+        "key": "-0.14000,0.00000,0.14000|-0.14000,2.40000,-0.14000",
+        "cos": 1,
+        "internal": false,
+        "untagged": "COPLANAR_DIAGONAL",
+        "untaggedWeight": 0,
+        "tagged": "COPLANAR_DIAGONAL",
+        "taggedWeight": 0
+      }
+    ],
+    "boardUnchanged": true
+  }
+]
